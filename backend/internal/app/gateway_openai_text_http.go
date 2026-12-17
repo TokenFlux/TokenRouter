@@ -11,10 +11,11 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/openaiattempt"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/textattempt"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/telemetry"
 	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	openaiwire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -70,7 +71,7 @@ func provideOpenAITextHTTP(
 	moderator *moderation.ContentModerationService,
 	prompts *promptpolicy.Service,
 	cfg *config.Config,
-	runtime *openaiattempt.Runtime,
+	runtime *textattempt.Runtime,
 	activity *gatewayRequestActivity,
 	planner *gatewayadapter.RoutePlanner, cache session.GatewayCache,
 	messages *messageHTTPBindings,
@@ -81,7 +82,7 @@ func provideOpenAITextHTTP(
 	if messages != nil {
 		bindings.ClientVersions = messages.bindings.ClientVersions
 	}
-	result := gatewayhttp.NewBoundTextHandler(options, bindings, prompts, textflow.NewResponsesExecutor(runtime, textflow.ResponseOptions{MaxSwitches: options.MaxSwitches}, textflow.ResponseOptions{MaxSwitches: options.MaxSwitches, FirstOutputBudget: true}))
+	result := gatewayhttp.NewBoundTextHandler(options, bindings, prompts, textflow.NewExecutor(runtime, textflow.Options{MaxSwitches: options.MaxSwitches, MaxGeminiSwitches: options.MaxGeminiSwitches, Observe: telemetry.Failover}))
 	result.BindRequestActivity(activity.Enter)
 	return result
 }
@@ -91,8 +92,11 @@ func provideOpenAITextHTTP(
 // become a Compact duration, and ForceCodexCLI is copied from startup
 // configuration.
 func openAITextOptions(cfg *config.Config) gatewayhttp.TextOptions {
-	options := gatewayhttp.TextOptions{MaxSwitches: 3}
+	options := gatewayhttp.TextOptions{MaxSwitches: 10, MaxGeminiSwitches: 3}
 	if cfg != nil {
+		if cfg.Gateway.Failover.MaxProviderSwitchesGemini > 0 {
+			options.MaxGeminiSwitches = cfg.Gateway.Failover.MaxProviderSwitchesGemini
+		}
 		options.ForceCodexCLI = cfg.Gateway.OpenAI.Codex.ForceCLI
 		options.MaxBodyBytes = cfg.Gateway.MaxRequestBodyBytes
 		if cfg.Gateway.Failover.MaxProviderSwitches > 0 {

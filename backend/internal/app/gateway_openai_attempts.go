@@ -1,19 +1,25 @@
 package app
 
 import (
+	"context"
+
+	"github.com/gin-gonic/gin"
+
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/openaiattempt"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/textattempt"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	openaiwire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
+	"github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
 // gateway_openai_attempts.go constructs shared OpenAI attempt bindings and
@@ -40,7 +46,7 @@ func provideOpenAIAttemptBindings(
 	unified *gatewayhttp.UnifiedTextExecutor,
 	generic *selection.Generic,
 	funding *admission.FundingAdmission, subscriptions *billing.SubscriptionService, planner *gatewaycapture.RoutePlanner, cache session.GatewayCache,
-) openaiattempt.Bindings {
+) textattempt.Bindings {
 	support := &attemptsupport.Support{Rules: rules, Cyber: cyber, Submission: gatewayhttp.NewCompletionSubmission(worker, true)}
 	if resources != nil {
 		support.Concurrency = resources.Concurrency
@@ -51,9 +57,9 @@ func provideOpenAIAttemptBindings(
 	if moderator != nil {
 		support.Moderation = moderator
 	}
-	b := openaiattempt.Bindings{Support: support, Recorder: records.OpenAI}
+	b := textattempt.Bindings{Support: support, Recorder: records.OpenAI, NativeRecorder: records.Forward}
 	if keys != nil && funding != nil && planner != nil {
-		b.Fallback = openaiattempt.GroupFallbackPorts{
+		b.Fallback = textattempt.GroupFallbackPorts{
 			Plan:    planner.PlanKey,
 			Resolve: provideRuntimeGroupFallbackResolver(keys, funding, subscriptions, cache),
 		}
@@ -69,9 +75,25 @@ func provideOpenAIAttemptBindings(
 		b.Selection.UpdateCodexUsageSnapshotFromHeaders = s.Text.CodexUsage.Headers
 	}
 	if generic != nil {
-		b.Sessions = openaiattempt.SessionPorts{New: generic.NewSessionAttempts, Track: generic.TrackSessionAttempt, IncrementRPM: generic.IncrementProviderRPM}
+		b.Selection.SingleProviderGroup = generic.IsSingleAntigravityProviderGroup
+		b.Sessions = textattempt.SessionPorts{New: generic.NewSessionAttempts, Track: generic.TrackSessionAttempt, IncrementRPM: generic.IncrementProviderRPM}
 	}
 	if unified != nil {
+		b.Pricing = unified.Pricing
+		b.CostGuard = unified.CostGuard
+		b.Forward.ForwardGeminiConverted = func(ctx context.Context, c *gin.Context, target *gatewaycapture.ExecutionProvider, body []byte, cache, requested, mapped string, stream bool) (*forward.OpenAIResult, error) {
+			return unified.GenerateContent(ctx, c, target, body, cache, requested, mapped, stream)
+		}
+		if unified.Antigravity != nil {
+			b.Forward.ForwardAntigravityGemini = unified.Antigravity.ForwardGemini
+			b.Forward.WriteMappedClaudeError = unified.Antigravity.WriteMappedClaudeError
+		}
+		if unified.Gemini != nil {
+			b.Forward.ForwardGeminiNative = unified.Gemini.ForwardNative
+			if unified.Gemini.Runtime != nil {
+				b.Forward.GeminiAttributes = unified.Gemini.Runtime.Attributes
+			}
+		}
 		b.Forward.Images = unified.Images
 		b.Forward.Forward = unified.Responses
 		b.Forward.ForwardAsAnthropic = unified.Messages
@@ -102,13 +124,25 @@ func provideOpenAIAttemptBindings(
 
 // provideOpenAITextAttemptRuntime creates text attempt state from the assembled
 // bindings.
-func provideOpenAITextAttemptRuntime(b openaiattempt.Bindings) *openaiattempt.Runtime {
-	return openaiattempt.New(b)
+func provideOpenAITextAttemptRuntime(b textattempt.Bindings, digest *session.DigestSessionStore, cooldown *provider.RetryCooldown, unified *gatewayhttp.UnifiedTextExecutor, auxiliary *gatewayhttp.OpenAIAuxiliary) *textattempt.Runtime {
+	if digest != nil {
+		b.Forward.SaveGeminiSession = messageDigestSave(digest)
+	}
+	if cooldown != nil {
+		b.Selection.TempUnschedule = messageRetryCooldown(cooldown)
+	}
+	if unified != nil {
+		b.Forward.ForwardGeminiCountTokens = func(ctx context.Context, c *gin.Context, target *gatewaycapture.ExecutionProvider, body []byte, requested, mapped string) error {
+			return gatewayhttp.ForwardConvertedGeminiCountTokens(ctx, c, target, body, requested, mapped, unified.Anthropic, auxiliary)
+		}
+	}
+
+	return textattempt.New(b)
 }
 
 // provideTransportBindings limits media and WS to shared transport services.
 // Text request state and group recovery remain owned by the text runtime.
-func provideTransportBindings(b openaiattempt.Bindings) attemptsupport.Bindings {
+func provideTransportBindings(b textattempt.Bindings) attemptsupport.Bindings {
 	return attemptsupport.Bindings{
 		Support: b.Support, Recorder: b.Recorder, Diagnoser: b.Diagnoser,
 		Forward: attemptsupport.ForwardPorts{

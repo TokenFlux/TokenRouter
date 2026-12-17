@@ -13,13 +13,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/textattempt"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/telemetry"
-	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/gemini"
@@ -94,15 +91,13 @@ func provideMessageHTTPBindings(
 
 // provideGeminiServices supplies native action support to the text entry.
 func provideGeminiServices(
-	shared *messageHTTPBindings, digest *session.DigestSessionStore, runtime *textattempt.Runtime, choices *selection.Generic, resources *gatewayhttp.OpenAIHTTPResources,
+	shared *messageHTTPBindings, digest *session.DigestSessionStore, choices *selection.Generic, resources *gatewayhttp.OpenAIHTTPResources,
 ) gatewayhttp.GeminiServices {
-	options := textflow.MessageOptions{MaxSwitches: shared.options.MaxGeminiSwitches, CompletePartialFailure: true, Observe: telemetry.Failover}
 	return gatewayhttp.GeminiServices{
 		Images: resources, Concurrency: shared.concurrency, NewID: uuid.NewString,
 		Sessions: gatewayhttp.GeminiHTTPBindings{
 			ValidateModel: gemini.IsSafeGeminiModelPathSegment, Lookup: shared.bindings.CachedSession,
 			Find: messageDigestFind(digest), Bind: choices.BindStickySession,
 		},
-		Executor: textflow.NewMessagesExecutor(runtime, options, options),
 	}
 }

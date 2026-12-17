@@ -5,7 +5,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	protocolgemini "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
@@ -19,7 +18,6 @@ type GeminiServices struct {
 	Images      *OpenAIHTTPResources
 	Concurrency *ConcurrencyHelper
 	NewID       func() string
-	Executor    execution.Executor
 }
 
 // GeminiSessions provides the digest fallback after a sticky miss.

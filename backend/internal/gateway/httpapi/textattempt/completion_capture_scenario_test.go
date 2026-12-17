@@ -1,4 +1,4 @@
-package openaiattempt
+package textattempt
 
 import (
 	"bytes"
@@ -40,21 +40,6 @@ import (
 // body, and HTTP metadata while the submitted task waits in the worker queue,
 // then drain the pool to check the recording and settlement input still
 // reflects the captured request values.
-
-// completionAttempt exposes group switching and completion capture for
-// protocol-specific fixtures.
-type completionAttempt interface {
-	// Complete captures the current result and submits a usage-recording
-	// task. A nil result returns before using recorder or submission
-	// bindings. The test can mutate source state after capture and before
-	// the queued worker executes that task.
-	Complete()
-	// TryGroupFallback attempts the fixture's configured destination before
-	// completion capture. Its handled and retry flags let tests verify the
-	// effective key and mapping were replaced before invoking the
-	// protocol-specific Complete operation.
-	TryGroupFallback(error) (bool, bool)
-}
 
 // completionCaptureEffects retains settlement input delivered by the deferred
 // recording task.
@@ -165,7 +150,7 @@ func TestCompletionCaptureBeforeSubmission(t *testing.T) {
 							},
 						},
 					})
-					base := &responsesAttemptBridge{
+					base := &textSession{
 						bindings: runtime.bindings, c: c, apiKey: original, provider: target, result: result,
 						subject: authctx.AuthSubject{UserID: 30}, reqModel: "client-model", nativeCompactionV2: true,
 						body: []byte(`{"model":"client-model","reasoning":{"effort":"high"}}`),
@@ -175,15 +160,7 @@ func TestCompletionCaptureBeforeSubmission(t *testing.T) {
 					require.True(t, handled)
 					require.True(t, retry)
 					require.Same(t, key, active.apiKey)
-					if entry.name == "messages" {
-						// Give the embedded bridge a
-						// conflicting mapping so
-						// Messages completion
-						// assertions prove it captures
-						// groupMappingMsg rather than
-						// the shared base field.
-						active.groupMapping = routing.GroupMappingResult{Mapped: true, MappedModel: "other-entry", PricingConfigID: 999}
-					}
+					require.Equal(t, mapping, active.groupMapping)
 					wantHash := billing.HashUsageRequestPayload(active.body)
 					if entry.name == "chat" {
 						wantHash = "client:local-before"
@@ -259,27 +236,16 @@ func TestCompletionCaptureBeforeSubmission(t *testing.T) {
 func TestCompletionCaptureNilResultDoesNotSubmit(t *testing.T) {
 	for _, entry := range []string{"responses", "chat", "messages"} {
 		t.Run(entry, func(t *testing.T) {
-			attempt, _ := newCompletionAttempt(entry, &responsesAttemptBridge{})
+			attempt, _ := newCompletionAttempt(entry, &textSession{})
 			require.NotPanics(t, attempt.Complete)
 		})
 	}
 }
 
-// newCompletionAttempt creates the protocol fixture and returns its active base
-// bridge. Chat and Messages copy the supplied base struct while retaining its
-// reference fields; unknown names use the Responses base directly for the
-// shared assertions.
-func newCompletionAttempt(entry string, base *responsesAttemptBridge) (completionAttempt, *responsesAttemptBridge) {
-	switch entry {
-	case "chat":
-		attempt := &openAIChatAttemptBridge{responsesAttemptBridge: *base}
-		return attempt, &attempt.responsesAttemptBridge
-	case "messages":
-		attempt := &openAIMessageAttemptBridge{responsesAttemptBridge: *base}
-		return attempt, &attempt.responsesAttemptBridge
-	default:
-		return base, base
-	}
+// newCompletionAttempt supplies the same session with a different input protocol.
+func newCompletionAttempt(entry string, base *textSession) (*textSession, *textSession) {
+	base.source = map[string]protocol.ProtocolID{"chat": protocol.ProtocolOpenAIChatCompletions, "messages": protocol.ProtocolAnthropicMessages, "responses": protocol.ProtocolOpenAIResponses}[entry]
+	return base, base
 }
 
 // ProviderUsed accepts provider observations without adding state to the
@@ -348,7 +314,7 @@ func TestAttemptForwardSkipsAndSharesCyberPayloadHash(t *testing.T) {
 					},
 				},
 			})
-			base := &responsesAttemptBridge{
+			base := &textSession{
 				bindings:    runtime.bindings,
 				c:           c,
 				apiKey:      &apikey.APIKey{ID: 1, User: &identity.User{ID: 2}},
@@ -360,16 +326,14 @@ func TestAttemptForwardSkipsAndSharesCyberPayloadHash(t *testing.T) {
 			}
 			switch entry {
 			case "chat":
-				attempt := &openAIChatAttemptBridge{responsesAttemptBridge: *base}
+				attempt, _ := newCompletionAttempt("chat", base)
 				_ = attempt.Forward()
 				require.Zero(t, cyberTasks.calls)
 				require.False(t, attempt.hasRequestPayloadHash)
 				attempt.Complete()
 				require.False(t, attempt.hasRequestPayloadHash)
 			case "messages":
-				attempt := &openAIMessageAttemptBridge{
-					responsesAttemptBridge: *base,
-				}
+				attempt, _ := newCompletionAttempt("messages", base)
 				_ = attempt.Forward()
 				require.Zero(t, cyberTasks.calls)
 				require.False(t, attempt.hasRequestPayloadHash)
@@ -449,7 +413,7 @@ func TestAttemptForwardSkipsAndSharesCyberPayloadHash(t *testing.T) {
 				},
 			})
 			groupID := int64(2)
-			base := &responsesAttemptBridge{
+			base := &textSession{
 				bindings: runtime.bindings,
 				c:        c,
 				apiKey: &apikey.APIKey{
@@ -467,9 +431,7 @@ func TestAttemptForwardSkipsAndSharesCyberPayloadHash(t *testing.T) {
 				sessionHashBody: body,
 			}
 			if entry.name == "messages" {
-				attempt := &openAIMessageAttemptBridge{
-					responsesAttemptBridge: *base,
-				}
+				attempt, _ := newCompletionAttempt("messages", base)
 				_ = attempt.Forward()
 				require.Equal(t, 1, cyberTasks.calls)
 				require.True(t, attempt.cyberPolicyHandled)

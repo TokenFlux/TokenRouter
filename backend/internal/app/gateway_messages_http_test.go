@@ -246,7 +246,7 @@ func gatewaySessionResponse(status int, stream bool) *http.Response {
 func newGatewaySessionLimitFixture(t *testing.T, providerType string, failover bool, upstream *gatewaySessionUpstreamStub) (*messageEndpointsFixture, *apikey.APIKey, *gatewaySessionObservations) {
 	t.Helper()
 	groupID := int64(11)
-	group := &routing.Group{ID: groupID, Hydrated: true, Status: billing.StatusActive, RateMultiplier: 1}
+	group := &routing.Group{AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages}, ID: groupID, Hydrated: true, Status: billing.StatusActive, RateMultiplier: 1}
 	providers := []*gatewayprovider.ExecutionProvider{{
 		Record: providercore.Record{
 			LoadLocation: time.LoadLocation, ID: 12, Name: "session-test", Platform: capability.PlatformAnthropic, Type: providerType,

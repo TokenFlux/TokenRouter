@@ -13,12 +13,12 @@
 //
 // Entry points:
 //   - routes.go registers text, media, model-list, and realtime routes with admission middleware.
-//   - openai_text.go defines text request data and execution interfaces.
+//   - text_admission.go handles common preparation for all HTTP text generation.
 //   - openai_responses_execution.go executes a Responses attempt and dispatches the upstream protocol.
 //
 // File groups:
 //   - authorization.go, api_key*.go, and routes*.go handle authentication, key model rewriting, and protocol admission.
-//   - messages*.go and gemini_*.go prepare Antigravity Messages and Gemini entries, errors, and token counts.
+//   - messages*.go and gemini_*.go supply shared metadata, Gemini sessions, errors and token counts.
 //   - openai_text*.go and openai_protocol_execution*.go handle OpenAI text entries and protocol execution.
 //   - openai_request*.go, codex*.go, and session_identity.go prepare outbound messages, client identity, and session IDs.
 //   - openai_response*.go, output*.go, and response_tool_restoration.go read responses, restore tool names, and write output.

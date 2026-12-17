@@ -19,11 +19,13 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/config"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
+	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -181,9 +183,12 @@ func TestOpenCodePublicNativeHTTP(t *testing.T) {
 					shared := provideMessageHTTPBindings(planner, nil, nil, funding, nil, nil, nil, nil, concurrency, cfg, choices, keys, nil)
 					digest := session.NewDigestSessionStore()
 					gemini := provideGeminiExecutor(provideGeminiForward(providers, nil, nil, nil, transport, nil, cfg, activity, nil, provideGeminiToolCalls()))
-					runtime := provideMessageAttemptRuntime(nil, digest, nil, nil, gemini, funding, keys, recorders, shared, nil, nil, nil, cfg, nil, choices, nil, nil, prices, nil, nil, nil)
-					handler := gatewayhttp.NewBoundTextHandler(gatewayhttp.TextOptions{}, gatewayhttp.TextBindings{PlanRoute: shared.bindings.PlanRoute, Funding: funding, ClientGroupFallback: shared.bindings.ClientGroupFallback, IsolateSession: shared.bindings.IsolateSession}, shared.prompt, nil)
-					handler.Gemini = provideGeminiServices(shared, digest, runtime, choices, resources)
+					unified := &gatewayhttp.UnifiedTextExecutor{Gemini: gemini, Pricing: &admission.ModelPricing{Resolver: prices}}
+					compat := selection.NewCompatible(selection.CompatibleDependencies{Generic: choices, Reads: selection.Reads{Providers: providers}, Shared: selection.Shared{Concurrency: concurrency}}, selection.DefaultOptions())
+					b := provideOpenAIAttemptBindings(nil, keys, &gatewayhttp.OpenAIHTTPResources{Concurrency: shared.concurrency}, nil, nil, nil, recorders, nil, nil, compat, unified, choices, funding, nil, planner, nil)
+					runtime := provideOpenAITextAttemptRuntime(b, digest, nil, unified, nil)
+					handler := gatewayhttp.NewBoundTextHandler(gatewayhttp.TextOptions{}, gatewayhttp.TextBindings{PlanRoute: shared.bindings.PlanRoute, Funding: funding, ClientGroupFallback: shared.bindings.ClientGroupFallback, IsolateSession: shared.bindings.IsolateSession}, shared.prompt, textflow.NewExecutor(runtime, textflow.Options{MaxGeminiSwitches: 3}))
+					handler.Gemini = provideGeminiServices(shared, digest, choices, resources)
 					handler.BindRequestActivity(activity.Enter)
 					router.POST("/v1beta/models/*modelAction",
 						middleware.GoogleAPIKeyAuth, middleware.RequireGroupGoogle,

@@ -22,15 +22,15 @@ type responseFixture struct {
 	// skipFirst sets Skip on the first captured selection. That fixture path
 	// tests candidate exclusion before forwarding while the ordinary switch
 	// counter stays unchanged.
-	skipFirst                                                            bool            // skip first unsupported continuation candidate
-	selected, forwarded, completed, switched, waited, partial, exhausted int             // selection callback invocations, forwarding callback invocations, completion capture calls, switch observation calls, retry delay observations, partial-image handling calls and exhaustion handling calls
-	providers                                                            []int64         // selected provider identifiers in order
-	failures, failed, successes                                          int             // OtherFailure callback invocations, Failed callback invocations and Success callback invocations
-	selectErrAt                                                          int             // optional 1-based Select invocation where selection fails
-	selectErr                                                            error           // error returned once selectErrAt is reached
-	selectionFailureCalls                                                int             // SelectionFailure invocation count
-	selectionFailureExcluded                                             int             // excluded count reported to SelectionFailure
-	selectionFailureLast                                                 *AttemptFailure // prior failure reported to SelectionFailure
+	skipFirst                                                    bool            // skip first unsupported continuation candidate
+	selected, forwarded, completed, switched, retries, exhausted int             // selection callback invocations, forwarding callback invocations, completion capture calls, switch observation calls, retry delay observations, partial-image handling calls and exhaustion handling calls
+	providers                                                    []int64         // selected provider identifiers in order
+	failures, successes                                          int             // OtherFailure callback invocations, Failed callback invocations and Success callback invocations
+	selectErrAt                                                  int             // optional 1-based Select invocation where selection fails
+	selectErr                                                    error           // error returned once selectErrAt is reached
+	selectionFailureCalls                                        int             // SelectionFailure invocation count
+	selectionFailureExcluded                                     int             // excluded count reported to SelectionFailure
+	selectionFailureLast                                         *AttemptFailure // prior failure reported to SelectionFailure
 }
 
 // Context returns an active background context for Responses fixture waiting.
@@ -46,6 +46,9 @@ func (*responseFixture) CanAttempt() bool { return true }
 func (p *responseFixture) Select(excluded map[int64]struct{}) (Selection, error) {
 	p.selected++
 	if p.selectErrAt > 0 && p.selected >= p.selectErrAt {
+		if p.selected > 1 && len(excluded) == 0 {
+			p.retries++
+		}
 		return Selection{}, p.selectErr
 	}
 	id := int64(1)
@@ -55,6 +58,9 @@ func (p *responseFixture) Select(excluded map[int64]struct{}) (Selection, error)
 	selected := Selection{Provider: provider.ProviderSnapshot{ID: id}, RetryLimit: 2, Available: true}
 	if p.skipFirst && p.selected == 1 {
 		selected.Skip = &AttemptFailure{Cause: errors.New("HTTP continuation unsupported")}
+	}
+	if len(p.providers) > 0 && p.providers[len(p.providers)-1] == id {
+		p.retries++
 	}
 	p.providers = append(p.providers, id)
 	return selected, nil
@@ -84,16 +90,9 @@ func (p *responseFixture) Forward() Outcome {
 	return p.outcomes[index]
 }
 
-// PartialImages counts the loop's retained partial-image error handling
-// callback.
-func (p *responseFixture) PartialImages(error) { p.partial++ }
-
 // RetryReady permits every classified fixture failure to enter recovery
 // decisions.
 func (*responseFixture) RetryReady(*AttemptFailure) bool { return true }
-
-// RetryWait counts an observed same-provider delay before the loop waits.
-func (p *responseFixture) RetryWait(*AttemptFailure, int, int, time.Duration) { p.waited++ }
 
 // Exhausted counts terminal classified recovery failures in this Responses
 // fixture.
@@ -101,18 +100,11 @@ func (p *responseFixture) Exhausted(*AttemptFailure) { p.exhausted++ }
 
 // Switched counts ordinary provider-switch observations before final budget
 // evaluation.
-func (p *responseFixture) Switched() { p.switched++ }
-
-// Switching accepts allowed-transition details without modifying this fixture's
-// counters.
-func (*responseFixture) Switching(*AttemptFailure, int, int) {}
+func (p *responseFixture) Switched(*AttemptFailure, int, int) { p.switched++ }
 
 // OtherFailure counts ordinary or native-partial error handling before
 // completion.
 func (p *responseFixture) OtherFailure(error) { p.failures++ }
-
-// Failed counts final failure handling after a fixture result is captured.
-func (p *responseFixture) Failed() { p.failed++ }
 
 // Complete counts completion capture requested by the Responses loop.
 func (p *responseFixture) Complete() { p.completed++ }
@@ -131,7 +123,8 @@ func (*responseFixture) Completed(int) {}
 // it.
 func TestResponsesUnsupportedContinuationSkipsWithoutSwitchBudget(t *testing.T) {
 	p := &responseFixture{skipFirst: true, outcomes: []Outcome{{HasResult: true}}}
-	RunResponses(ResponseOptions{MaxSwitches: 0}, p)
+	_, runErr := Run(Options{MaxSwitches: 0}, p)
+	require.NoError(t, runErr)
 	require.Equal(t, []int64{1, 2}, p.providers)
 	require.Equal(t, 1, p.forwarded)
 	require.Zero(t, p.switched)
@@ -145,9 +138,10 @@ func TestResponsesSameProviderBudgetThenSingleCompletion(t *testing.T) {
 	cause := errors.New("temporary failure")
 	failed := Outcome{Err: cause, Failure: &AttemptFailure{Cause: cause, Policy: &failover.FailureInfo{StatusCode: 503, RetryNext: true, RetryableOnSameProvider: true, SameProviderRetryMax: 1, SameProviderRetryDelay: time.Millisecond}}}
 	p := &responseFixture{outcomes: []Outcome{failed, failed, {HasResult: true}}}
-	RunResponses(ResponseOptions{MaxSwitches: 1}, p)
+	_, runErr := Run(Options{MaxSwitches: 1}, p)
+	require.NoError(t, runErr)
 	require.Equal(t, []int64{1, 1, 2}, p.providers)
-	require.Equal(t, 1, p.waited)
+	require.Equal(t, 1, p.retries)
 	require.Equal(t, 1, p.switched)
 	require.Equal(t, 1, p.completed)
 }
@@ -158,9 +152,10 @@ func TestResponsesSameProviderBudgetThenSingleCompletion(t *testing.T) {
 func TestResponsesPartialImagesDoNotRetry(t *testing.T) {
 	cause := errors.New("stream interrupted")
 	p := &responseFixture{outcomes: []Outcome{{Images: true, Err: cause, HasResult: true, Failure: &AttemptFailure{Cause: cause, Policy: &failover.FailureInfo{RetryNext: true}}}}}
-	RunResponses(ResponseOptions{MaxSwitches: 3}, p)
+	_, runErr := Run(Options{MaxSwitches: 3}, p)
+	require.Error(t, runErr)
 	require.Equal(t, 1, p.forwarded)
-	require.Equal(t, 1, p.partial)
+	require.Equal(t, 1, p.successes)
 	require.Zero(t, p.switched)
 	require.Equal(t, 1, p.completed)
 }
@@ -173,7 +168,8 @@ func TestResponsesFirstOutputRecoveryHasSeparateBudget(t *testing.T) {
 	cause := errors.New("no semantic output")
 	failure := Outcome{FirstOutputRecovery: true, Err: cause, Failure: &AttemptFailure{Cause: cause, Policy: &failover.FailureInfo{RetryNext: true}}}
 	p := &responseFixture{outcomes: []Outcome{failure, failure}}
-	RunResponses(ResponseOptions{MaxSwitches: 10, FirstOutputBudget: true}, p)
+	_, runErr := Run(Options{MaxSwitches: 10}, p)
+	require.Error(t, runErr)
 	require.Equal(t, 2, p.forwarded)
 	require.Equal(t, 1, p.switched)
 	require.Equal(t, 1, p.exhausted)
@@ -204,11 +200,17 @@ func TestResponsesSameProviderRetrySelectionFailureRetainsLastFailure(t *testing
 		selectErrAt: 2,
 		selectErr:   errors.New("no available providers"),
 	}
-	RunResponses(ResponseOptions{MaxSwitches: 3}, p)
+	_, runErr := Run(Options{MaxSwitches: 3}, p)
+	require.Error(t, runErr)
 	require.Equal(t, 1, p.forwarded)
-	require.Equal(t, 1, p.waited)
+	require.Equal(t, 1, p.retries)
 	require.Equal(t, 1, p.selectionFailureCalls)
 	require.Zero(t, p.selectionFailureExcluded)
 	require.NotNil(t, p.selectionFailureLast)
 	require.ErrorIs(t, p.selectionFailureLast.Cause, cause)
 }
+
+func (*responseFixture) Begin()                                                               {}
+func (*responseFixture) Finish(bool)                                                          {}
+func (*responseFixture) TryGroupFallback(error) (bool, bool)                                  { return false, false }
+func (*responseFixture) TempUnscheduleRetryableError(context.Context, int64, *AttemptFailure) {}

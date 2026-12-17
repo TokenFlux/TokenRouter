@@ -1,4 +1,4 @@
-package openaiattempt
+package textattempt
 
 import (
 	"net/http"
@@ -13,6 +13,7 @@ import (
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
+	wire "github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
@@ -39,7 +40,7 @@ func TestOpenAIAttemptBridgesSelectionFailureWithPriorFailoverUsesExhausted(t *t
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 		streamStarted := false
-		bridge := &responsesAttemptBridge{
+		bridge := &textSession{
 			bindings:      runtime.bindings,
 			c:             c,
 			apiKey:        &apikey.APIKey{GroupID: groupID},
@@ -57,15 +58,14 @@ func TestOpenAIAttemptBridgesSelectionFailureWithPriorFailoverUsesExhausted(t *t
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 		streamStarted := false
-		bridge := &openAIChatAttemptBridge{
-			responsesAttemptBridge: responsesAttemptBridge{
-				bindings:      runtime.bindings,
-				c:             c,
-				apiKey:        &apikey.APIKey{GroupID: groupID},
-				reqModel:      "gpt-5.4",
-				streamStarted: &streamStarted,
-				reqLog:        zap.NewNop(),
-			},
+		bridge := &textSession{
+			source:        wire.ProtocolOpenAIChatCompletions,
+			bindings:      runtime.bindings,
+			c:             c,
+			apiKey:        &apikey.APIKey{GroupID: groupID},
+			reqModel:      "gpt-5.4",
+			streamStarted: &streamStarted,
+			reqLog:        zap.NewNop(),
 		}
 		bridge.SelectionFailure(selectErr, 0, last)
 		require.Equal(t, http.StatusTooManyRequests, rec.Code)
@@ -77,15 +77,14 @@ func TestOpenAIAttemptBridgesSelectionFailureWithPriorFailoverUsesExhausted(t *t
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
 		streamStarted := false
-		bridge := &openAIMessageAttemptBridge{
-			responsesAttemptBridge: responsesAttemptBridge{
-				bindings:      runtime.bindings,
-				c:             c,
-				apiKey:        &apikey.APIKey{GroupID: groupID},
-				reqModel:      "gpt-5.4",
-				streamStarted: &streamStarted,
-				reqLog:        zap.NewNop(),
-			},
+		bridge := &textSession{
+			source:        wire.ProtocolAnthropicMessages,
+			bindings:      runtime.bindings,
+			c:             c,
+			apiKey:        &apikey.APIKey{GroupID: groupID},
+			reqModel:      "gpt-5.4",
+			streamStarted: &streamStarted,
+			reqLog:        zap.NewNop(),
 		}
 		bridge.SelectionFailure(selectErr, 0, last)
 		require.Equal(t, http.StatusTooManyRequests, rec.Code)

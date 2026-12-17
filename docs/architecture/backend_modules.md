@@ -59,8 +59,7 @@ backend/
 │   │   ├── httpapi/                                     网关协议入口路由与响应写出
 │   │   │   ├── attemptsupport/                          文本、媒体和 WS 共用的 HTTP 调度与响应支持
 │   │   │   ├── mediaentry/                              图片、视频、音频、嵌入及搜索入口的请求适配
-│   │   │   ├── openaiattempt/                           OpenAI 兼容文本入口的逐次尝试绑定
-│   │   │   └── textattempt/                             Messages 与 Gemini 入口的逐次尝试绑定
+│   │   │   └── textattempt/                             统一 HTTP 文本选号、资源管理、单次转发与完成快照
 │   │   ├── live/                                        Live 创建、会话身份、模型状态和观察者编排
 │   │   ├── media/                                       媒体生成、视频归属、搜索与 Realtime 用例
 │   │   ├── modeldisplay/                                公开模型目录的展示数据和能力信息

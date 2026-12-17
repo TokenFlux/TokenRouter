@@ -8,12 +8,14 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/egress"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
@@ -28,8 +30,9 @@ import (
 // and failure through the Gemini Messages adapter. Retry acquisition must retain
 // the initial admission endpoint without extending preprocessing.
 func TestGeminiMessagesAcquireAdmissionTiming(t *testing.T) {
-	testProviderAdmissionTiming(t, "/v1/messages", func(base messageAttemptBridge) admissionTimingAttempt {
-		bridge := &geminiMessageAttemptBridge{messageAttemptBridge: base}
+	testProviderAdmissionTiming(t, "/v1/messages", func(base textSession) admissionTimingAttempt {
+		base.source = protocol.ProtocolAnthropicMessages
+		bridge := &base
 		return admissionTimingAttempt{acquire: bridge.Acquire, release: &bridge.providerReleaseFunc}
 	})
 }
@@ -42,12 +45,12 @@ func TestGeminiMessagesForwardSkipsScheduleReportOnModelAttributeError(t *testin
 	reported := 0
 	runtime := New(Bindings{
 		Forward: ForwardPorts{
-			ForwardGemini: func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, []byte) (*forwardcore.MessagesResult, error) {
+			ForwardAsAnthropic: func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, []byte, string, string, ...egress.TLSFingerprintRouterMatchResult) (*forwardcore.OpenAIResult, error) {
 				return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "ultra effort unsupported")
 			},
 		},
 		Selection: SelectionPorts{
-			ReportSchedule: func(*gatewaycapture.SelectionResult, int64, bool, *forwardcore.MessagesResult) {
+			ReportSelection: func(*gatewaycapture.SelectionResult, int64, string, bool, *int) {
 				reported++
 			},
 		},
@@ -60,19 +63,20 @@ func TestGeminiMessagesForwardSkipsScheduleReportOnModelAttributeError(t *testin
 	execProv := &gatewaycapture.ExecutionProvider{
 		Record: provider.Record{ID: 77, Platform: capability.PlatformGemini},
 	}
-	bridge := &geminiMessageAttemptBridge{
-		messageAttemptBridge: messageAttemptBridge{
-			fixed:     runtime.dependencies,
-			c:         c,
-			apiKey:    &apikey.APIKey{ID: 5},
-			provider:  execProv,
-			selection: &gatewaycapture.SelectionResult{Provider: execProv},
-		},
+	bridge := &textSession{
+		source:        protocol.ProtocolAnthropicMessages,
+		bindings:      runtime.bindings,
+		c:             c,
+		apiKey:        &apikey.APIKey{ID: 5},
+		provider:      execProv,
+		selection:     &gatewaycapture.SelectionResult{Provider: execProv},
+		streamStarted: new(bool), reqLog: zap.NewNop(),
 		forwardModel: "gemini-2.5-pro",
 		forwardBody:  []byte(`{"model":"gemini-2.5-pro"}`),
 	}
 
-	out := bridge.Forward(textflow.AttemptState{})
+	out := bridge.Forward()
+	bridge.OtherFailure(out.Err)
 	require.Error(t, out.Err)
 	require.Zero(t, reported)
 }

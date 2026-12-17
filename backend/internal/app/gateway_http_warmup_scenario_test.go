@@ -21,6 +21,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -101,9 +102,10 @@ func TestGatewayHandlerMessages_InterceptWarmup_AntigravityProvider_MixedSchedul
 	providerID := int64(1001)
 
 	group := &routing.Group{
-		ID:       groupID,
-		Hydrated: true,
-		Status:   billing.StatusActive,
+		AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages},
+		ID:               groupID,
+		Hydrated:         true,
+		Status:           billing.StatusActive,
 	}
 
 	provider := &gatewayprovider.ExecutionProvider{
@@ -191,9 +193,10 @@ func TestGatewayHandlerMessages_InterceptWarmup_AntigravityProvider_ForcePlatfor
 	providerID := int64(1002)
 
 	group := &routing.Group{
-		ID:       groupID,
-		Hydrated: true,
-		Status:   billing.StatusActive,
+		AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages},
+		ID:               groupID,
+		Hydrated:         true,
+		Status:           billing.StatusActive,
 	}
 
 	provider := &gatewayprovider.ExecutionProvider{

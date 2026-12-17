@@ -5,6 +5,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
@@ -29,7 +30,7 @@ type TextRequest struct {
 // continuation is always pinned to the originating credential.
 func (s *Compatible) SelectText(ctx context.Context, in TextRequest) (*gatewayprovider.SelectionResult, scheduler.PlatformDecision, error) {
 	capability := in.RequiredCapability
-	if capability == "" {
+	if intent := requeststate.ImageIntentFromContext(ctx); capability == "" && !intent.Explicit && !intent.Infer {
 		capability = provider.OpenAIEndpointCapabilityTextGeneration
 	}
 	return s.SelectProviderWithSchedulerForCapabilityAndRoutingModel(ctx, in.GroupID, in.PreviousResponseID, in.SessionHash, in.RequestedModel, in.RoutingModel, in.Excluded, egress.OpenAIUpstreamTransportAny, capability, in.RequireCompact, false, in.ForcedPlatform)

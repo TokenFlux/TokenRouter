@@ -105,6 +105,6 @@ func (h *TextHandler) prepareMessages(c *gin.Context, in *textIngress) {
 
 	h.dispatchText(c, in, TextCall{
 		Route: groupMappingMsgRoutePlan, Mapping: groupMappingMsg, Key: apiKey, Log: reqLog, Body: body, Model: reqModel, Stream: reqStream,
-		ForwardBody: admitted, ProviderLayerModel: providerLayerModel,
+		ForwardBody: admitted, ForwardModel: providerLayerModel,
 	})
 }

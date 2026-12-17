@@ -9,7 +9,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 )
 
-// Exercise the same request through messages.go and responses.go to pin
+// Exercise the same request through loop.go and outcome.go to pin
 // dispatch and completion counts independently of the HTTP protocol.
 func TestTextSwitchAndCompletion(t *testing.T) {
 	for _, tc := range []struct {
@@ -25,13 +25,10 @@ func TestTextSwitchAndCompletion(t *testing.T) {
 			cause := errors.New("upstream unavailable")
 			fail := Outcome{Err: cause, Failure: &AttemptFailure{Cause: cause, Policy: &failover.FailureInfo{StatusCode: 502, RetryNext: tc.allow}}}
 			success := Outcome{HasResult: true}
-			m := &messageFixture{outcomes: []Outcome{fail, success}}
-			RunMessages(MessageOptions{MaxSwitches: tc.budget}, m)
 			r := &responseFixture{outcomes: []Outcome{fail, success}}
-			RunResponses(ResponseOptions{MaxSwitches: tc.budget}, r)
-			require.Equal(t, tc.calls, m.forwards)
+			_, err := Run(Options{MaxSwitches: tc.budget}, r)
+			require.Equal(t, tc.completed == 1, err == nil)
 			require.Equal(t, tc.calls, r.forwarded)
-			require.Equal(t, tc.completed, m.completed)
 			require.Equal(t, tc.completed, r.completed)
 		})
 	}

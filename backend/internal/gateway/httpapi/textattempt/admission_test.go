@@ -13,7 +13,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/antigravity"
@@ -28,14 +30,14 @@ import (
 // failed acquisition through the Messages adapter. Successful retries must preserve
 // the initial admission timestamp and keep later waiting separate.
 func TestMessagesAcquireAdmissionTiming(t *testing.T) {
-	testProviderAdmissionTiming(t, "/antigravity/v1/messages", func(base messageAttemptBridge) admissionTimingAttempt {
+	testProviderAdmissionTiming(t, "/antigravity/v1/messages", func(base textSession) admissionTimingAttempt {
 		bridge := &base
 		return admissionTimingAttempt{acquire: bridge.Acquire, release: &bridge.providerReleaseFunc}
 	})
 }
 
 // TestMessagesAttemptBridge_ClientDisconnectSkipsFallback exercises
-// messageAttemptBridge.OtherFailure when a client cancels an unwritten or
+// textSession.OtherFailure when a client cancels an unwritten or
 // keepalive-committed request. Disconnected clients must select 499 or keep
 // committed 200 without invoking fallback 502 error synthesis.
 func TestMessagesAttemptBridge_ClientDisconnectSkipsFallback(t *testing.T) {
@@ -55,15 +57,9 @@ func TestMessagesAttemptBridge_ClientDisconnectSkipsFallback(t *testing.T) {
 		}
 		cancel()
 
-		fallbackCalls := 0
 		streamStarted := false
-		bridge := &messageAttemptBridge{
-			fixed: &messageExecutionDependencies{
-				ensureForwardErrorResponse: func(*gin.Context, bool) bool {
-					fallbackCalls++
-					return true
-				},
-			},
+		bridge := &textSession{
+			source:                  protocol.ProtocolAnthropicMessages,
 			c:                       c,
 			reqLog:                  zap.NewNop(),
 			streamStarted:           &streamStarted,
@@ -73,7 +69,7 @@ func TestMessagesAttemptBridge_ClientDisconnectSkipsFallback(t *testing.T) {
 
 		bridge.OtherFailure(context.Canceled)
 
-		require.Zero(t, fallbackCalls)
+		require.False(t, bridge.wroteFallback)
 		if committedSSE {
 			require.Equal(t, http.StatusOK, rec.Code)
 		} else {
@@ -107,35 +103,35 @@ func TestMessagesAttemptBridge_FeedbackHygieneDedupAndStickyRebind(t *testing.T)
 		AdvancedScheduler:     true,
 		StickyRebindOnSuccess: true,
 	}
-	bridge := &messageAttemptBridge{
-		fixed: &messageExecutionDependencies{
-			reportSchedule: func(_ *gatewayprovider.SelectionResult, _ int64, _ bool, _ *forwardcore.MessagesResult) {
-				scheduleReports++
-			},
-			bindSticky: func(_ context.Context, _ *int64, _ string, providerID int64) error {
-				reboundProviderID = providerID
-				return nil
-			},
+	bridge := &textSession{
+		source: protocol.ProtocolAnthropicMessages,
+		bindings: Bindings{
+			Selection: SelectionPorts{ReportSelection: func(_ *gatewayprovider.SelectionResult, _ int64, _ string, _ bool, _ *int) { scheduleReports++ }},
+			Support:   &attemptsupport.Support{Sticky: stickyFunc(func(_ context.Context, _ *int64, _ string, id int64) error { reboundProviderID = id; return nil })},
 		},
-		c:                      c,
-		reqLog:                 zap.NewNop(),
-		currentAPIKey:          &apikey.APIKey{ID: 1, GroupID: &groupID},
-		sessionKey:             "claude-session",
-		sessionBoundProviderID: 7701,
-		selection:              selection,
-		provider:               target,
+		c:           c,
+		reqLog:      zap.NewNop(),
+		apiKey:      &apikey.APIKey{ID: 1, GroupID: &groupID},
+		sessionHash: "claude-session",
+
+		selection: selection,
+		provider:  target,
 	}
 
-	bridge.reportAttemptSchedule(&anthropic.BetaBlockedError{Message: "beta blocked"})
-	bridge.reportAttemptSchedule(&antigravity.PromptTooLongError{StatusCode: http.StatusBadRequest})
+	report := func(err error) {
+		status, _ := attemptsupport.GetContextInt64(c, gatewayhttp.OpsUpstreamStatusCodeKey)
+		bridge.reportAttemptScheduleResult("", false, nil, int(status), err)
+	}
+	report(&anthropic.BetaBlockedError{Message: "beta blocked"})
+	report(&antigravity.PromptTooLongError{StatusCode: http.StatusBadRequest})
 	c.Set(gatewayhttp.OpsUpstreamStatusCodeKey, int64(http.StatusBadRequest))
-	bridge.reportAttemptSchedule(http.ErrBodyNotAllowed)
+	report(http.ErrBodyNotAllowed)
 	require.Zero(t, scheduleReports)
 
 	c.Set(gatewayhttp.OpsUpstreamStatusCodeKey, int64(http.StatusBadGateway))
 	failover502 := &forwardcore.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
-	bridge.reportAttemptSchedule(failover502)
-	bridge.reportAttemptSchedule(failover502)
+	report(failover502)
+	report(failover502)
 	require.Equal(t, 1, scheduleReports)
 
 	bridge.Success()

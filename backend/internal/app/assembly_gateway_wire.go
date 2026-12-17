@@ -33,7 +33,6 @@ var (
 		provideLiveExecution,
 		gatewaySearchProviders,
 		provideMessageHTTPBindings,
-		provideMessageAttemptRuntime,
 		provideGatewayRequestActivity,
 		provideModelsHTTP,
 		provideResponsesWSHTTP,

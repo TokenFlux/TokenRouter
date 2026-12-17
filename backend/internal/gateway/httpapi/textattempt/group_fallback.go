@@ -1,9 +1,10 @@
-package openaiattempt
+package textattempt
 
 import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
@@ -53,7 +54,7 @@ type GroupFallbackPorts struct {
 // binds the new key and subscription with the new route, rebuilds the body from
 // canonical input, and resets session attempts before requesting another
 // provider attempt.
-func (b *responsesAttemptBridge) TryGroupFallback(cause error) (handled, retry bool) {
+func (b *textSession) TryGroupFallback(cause error) (handled, retry bool) {
 	var tooLong *antigravity.PromptTooLongError
 	if !errors.As(cause, &tooLong) || b.groupFallbackUsed || b.apiKey == nil || b.apiKey.Group == nil || !b.CanAttempt() || b.c.Writer.Written() || (b.streamStarted != nil && *b.streamStarted) {
 		return false, false
@@ -61,6 +62,10 @@ func (b *responsesAttemptBridge) TryGroupFallback(cause error) (handled, retry b
 	target := b.apiKey.Group.FallbackGroupIDOnInvalidRequest
 	ports := b.bindings.Fallback
 	if target == nil || *target <= 0 || *target == b.apiKey.Group.ID || ports.Resolve == nil || ports.Plan == nil {
+		if source, _ := requeststate.ClientProtocolFromContext(b.Context()); source == protocol.ProtocolAnthropicMessages && b.bindings.Forward.WriteMappedClaudeError != nil && b.provider != nil {
+			_ = b.bindings.Forward.WriteMappedClaudeError(b.c, b.provider, tooLong.StatusCode, tooLong.RequestID, tooLong.Body)
+			return true, false
+		}
 		return false, false
 	}
 	// Consume the single destination attempt before authorization,
@@ -70,17 +75,16 @@ func (b *responsesAttemptBridge) TryGroupFallback(cause error) (handled, retry b
 	source, _ := requeststate.ClientProtocolFromContext(b.Context())
 	key, subscription, err := ports.Resolve(b.Context(), b.apiKey, *target, source)
 	if err != nil {
-		status, kind, message, _ := gatewayhttp.BillingErrorDetails(err)
-		gatewayhttp.MarkOpsClientBusinessLimited(b.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)
-		if source == protocol.ProtocolAnthropicMessages {
-			gatewayhttp.DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(b.c, status, kind, message, *b.streamStarted)
-		} else {
-			gatewayhttp.DefaultOpenAIErrorOutput().StreamError(b.c, status, kind, message, *b.streamStarted)
+		status, kind, message, retryAfter := gatewayhttp.BillingErrorDetails(err)
+		if retryAfter > 0 {
+			b.c.Header("Retry-After", strconv.Itoa(retryAfter))
 		}
+		gatewayhttp.MarkOpsClientBusinessLimited(b.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)
+		b.writeError(status, kind, "", message)
 		return true, false
 	}
 	if key == nil || key.Group == nil || key.GroupID == nil || *key.GroupID != *target || key.Group.ID != *target || !key.Group.IsActive() || !key.Group.AllowsClientProtocol(source) {
-		gatewayhttp.DefaultOpenAIErrorOutput().StreamError(b.c, http.StatusForbidden, "permission_error", "fallback group does not allow this protocol", *b.streamStarted)
+		b.writeError(http.StatusForbidden, "permission_error", "", "fallback group does not allow this protocol")
 		return true, false
 	}
 	// The destination may deny a mode the original group allowed. Reject
@@ -107,20 +111,25 @@ func (b *responsesAttemptBridge) TryGroupFallback(cause error) (handled, retry b
 	ctx, plan, admitted, err := gatewayhttp.PrepareTextRoute(ctx, key.Group, plan, source, b.body)
 	if err != nil {
 		gatewayhttp.MarkOpsClientBusinessLimited(b.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)
-		if source == protocol.ProtocolAnthropicMessages {
-			gatewayhttp.DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(b.c, http.StatusForbidden, "permission_error", err.Error(), false)
-		} else {
-			gatewayhttp.DefaultOpenAIErrorOutput().StreamError(b.c, http.StatusForbidden, "permission_error", err.Error(), false)
-		}
+		b.writeError(http.StatusForbidden, "permission_error", "", err.Error())
 		return true, false
 	}
 	b.c.Request = b.c.Request.WithContext(ctx)
 	b.c.Set("gateway_effective_key", key)
+	b.c.Set(gatewayhttp.ContextKeySubscription, subscription)
 	b.c.Set(string(keyhttp.ContextKeyAPIKey), key)
 	b.apiKey, b.subscription, b.selectionCtx = key, subscription, ctx
 	b.groupMapping = plan.Mapping()
 	b.forwardModel = b.groupMapping.MappedModel
+	if b.forwardModel == "" {
+		b.forwardModel = b.reqModel
+	}
 	b.prepareForwardBody(admitted)
+	if b.source == protocol.ProtocolGeminiGenerateContent {
+		b.signatureState = requeststate.GeminiSignatureState{BoundProviderID: requeststate.ExecutionHintsFromContext(ctx).PrefetchedStickyProviderID.Value}
+		b.useDigestFallback = false
+		b.cleanNativeSignatures = true
+	}
 	// Retire old-group session registrations after the new request state is
 	// installed; Reset allows subsequent acquisitions to register
 	// destination-group attempts independently.
@@ -130,25 +139,9 @@ func (b *responsesAttemptBridge) TryGroupFallback(cause error) (handled, retry b
 	return true, true
 }
 
-// TryGroupFallback applies the shared group switch to Messages-specific routing
-// state. When the shared switch requests retry, it replaces the Messages
-// mapping and provider-layer/current routing models. Other outcomes retain
-// those fields and their handled/retry flags.
-func (b *openAIMessageAttemptBridge) TryGroupFallback(cause error) (bool, bool) {
-	handled, retry := b.responsesAttemptBridge.TryGroupFallback(cause)
-	if retry {
-		b.groupMappingMsg = b.groupMapping
-		b.providerLayerModel = b.forwardModel
-		b.currentRoutingModel = b.forwardModel
-	}
-	return handled, retry
-}
-
-// prepareForwardBody retains canonical b.body for fallback and attribution.
-// All providers in this group receive the same mapped effort and identity.
-func (b *responsesAttemptBridge) prepareForwardBody(admitted []byte) {
+func (b *textSession) prepareForwardBody(admitted []byte) {
 	b.forwardBody = admitted
-	if b.groupMapping.Mapped && b.bindings.Forward.ReplaceModelInBody != nil {
+	if b.source != protocol.ProtocolGeminiGenerateContent && b.groupMapping.Mapped && b.bindings.Forward.ReplaceModelInBody != nil {
 		b.forwardBody = b.bindings.Forward.ReplaceModelInBody(admitted, b.groupMapping.MappedModel)
 	}
 }

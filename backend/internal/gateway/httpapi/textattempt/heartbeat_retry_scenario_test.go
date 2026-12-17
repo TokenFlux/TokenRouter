@@ -1,4 +1,4 @@
-package openaiattempt
+package textattempt
 
 import (
 	"context"
@@ -27,28 +27,27 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
-// heartbeat_retry_scenario_test.go covers openai_chat_attempts.go,
-// openai_messages_attempts.go, responses_attempts.go, and support.go with
+// heartbeat_retry_scenario_test.go covers admission.go, errors.go and feedback.go with
 // heartbeat commitment before a provider failure or retry exhaustion.
 
 // heartbeatRetryPorts runs real retry decisions inside the ordinary provider loop.
 type heartbeatRetryPorts struct {
-	textflow.ResponsePorts              // real protocol retry adapter
-	t                      *testing.T   // active assertion scope
-	c                      *gin.Context // shared client response
-	attempts               int          // selected provider count
-	completedSwitches      int          // successful switch count
+	textflow.Ports                 // real protocol retry adapter
+	t                 *testing.T   // active assertion scope
+	c                 *gin.Context // shared client response
+	attempts          int          // selected provider count
+	completedSwitches int          // successful switch count
 }
 
 // heartbeatFailurePorts drives real bridge failure presentation after a first
 // attempt commits HTTP 200 SSE via heartbeats while streamStarted stays false.
 type heartbeatFailurePorts struct {
-	textflow.ResponsePorts              // real protocol attempt bridge
-	t                      *testing.T   // active assertion scope
-	c                      *gin.Context // shared client response
-	heartbeat              string       // protocol idle heartbeat frame
-	failover               bool         // true returns UpstreamFailoverError
-	attempts               int          // selected provider count
+	textflow.Ports              // real protocol attempt bridge
+	t              *testing.T   // active assertion scope
+	c              *gin.Context // shared client response
+	heartbeat      string       // protocol idle heartbeat frame
+	failover       bool         // true returns UpstreamFailoverError
+	attempts       int          // selected provider count
 }
 
 // stickyRebindStub records sticky-session writes requested by Success after a
@@ -69,8 +68,8 @@ type moderationWarningSpy struct {
 // queue heartbeat commits HTTP 200. More heartbeat bytes preserve replay, while
 // the first business bytes prevent the next provider from extending that stream.
 func TestTextAttemptsRetryAfterQueueHeartbeat(t *testing.T) {
-	for _, protocol := range []string{"chat", "messages"} {
-		t.Run(protocol, func(t *testing.T) {
+	for _, entry := range []string{"chat", "messages"} {
+		t.Run(entry, func(t *testing.T) {
 			rec := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(rec)
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
@@ -82,10 +81,10 @@ func TestTextAttemptsRetryAfterQueueHeartbeat(t *testing.T) {
 			require.True(t, c.Writer.Written())
 			runtime := New(Bindings{
 				Selection: SelectionPorts{
-					ReportOpenAIProviderScheduleResult: func(*gatewayprovider.ExecutionProvider, string, bool, *int, ...error) bool { return true },
+					ReportSelection: func(*gatewayprovider.SelectionResult, int64, string, bool, *int) {},
 				},
 			})
-			base := responsesAttemptBridge{
+			base := textSession{
 				c: c, reqLog: zap.NewNop(), provider: &gatewayprovider.ExecutionProvider{},
 				writerSizeBeforeForward: gatewayhttp.HeartbeatAdjustedWrittenSize(c),
 				bindings:                runtime.bindings,
@@ -94,12 +93,13 @@ func TestTextAttemptsRetryAfterQueueHeartbeat(t *testing.T) {
 			require.NoError(t, err)
 			gatewayhttp.RecordStreamHeartbeat(c, n)
 			ports := &heartbeatRetryPorts{t: t, c: c}
-			if protocol == "chat" {
-				ports.ResponsePorts = &openAIChatAttemptBridge{responsesAttemptBridge: base}
+			if entry == "chat" {
+				ports.Ports = sessionFor(base, protocol.ProtocolOpenAIChatCompletions)
 			} else {
-				ports.ResponsePorts = &openAIMessageAttemptBridge{responsesAttemptBridge: base}
+				ports.Ports = sessionFor(base, protocol.ProtocolAnthropicMessages)
 			}
-			textflow.RunResponses(textflow.ResponseOptions{MaxSwitches: 1}, ports)
+			_, runErr := textflow.Run(textflow.Options{MaxSwitches: 1}, ports)
+			require.NoError(t, runErr)
 			require.Equal(t, 2, ports.attempts)
 			require.Equal(t, 1, ports.completedSwitches)
 			require.Contains(t, rec.Body.String(), "data: second provider")
@@ -143,10 +143,7 @@ func (p *heartbeatRetryPorts) Forward() textflow.Outcome {
 }
 
 // Switched leaves scheduling feedback outside this output-boundary test fixture.
-func (p *heartbeatRetryPorts) Switched() {}
-
-// Switching leaves provider transition logging outside this output-boundary fixture.
-func (p *heartbeatRetryPorts) Switching(*textflow.AttemptFailure, int, int) {}
+func (p *heartbeatRetryPorts) Switched(*textflow.AttemptFailure, int, int) {}
 
 // Success accepts the healthy second provider without recording production feedback.
 func (p *heartbeatRetryPorts) Success() {}
@@ -176,7 +173,7 @@ func TestTextAttemptsHeartbeatCommitEmitsSSEErrorOnFailure(t *testing.T) {
 	}
 	modes := []struct {
 		name        string // failure scenario label
-		maxSwitches int    // switch budget for RunResponses
+		maxSwitches int    // switch budget for Run
 		failover    bool   // whether Forward returns UpstreamFailoverError
 	}{
 		{"single_provider_selection_failure", 1, true},
@@ -196,10 +193,10 @@ func TestTextAttemptsHeartbeatCommitEmitsSSEErrorOnFailure(t *testing.T) {
 				runtime := New(Bindings{
 					Selection: SelectionPorts{
 						ObserveOpenAIProviderHealthFailure: func(context.Context, *gatewayprovider.ExecutionProvider, error) bool { return false },
-						ReportOpenAIProviderScheduleResult: func(*gatewayprovider.ExecutionProvider, string, bool, *int, ...error) bool { return true },
+						ReportSelection:                    func(*gatewayprovider.SelectionResult, int64, string, bool, *int) {},
 					},
 				})
-				base := responsesAttemptBridge{
+				base := textSession{
 					c:                       c,
 					reqLog:                  zap.NewNop(),
 					provider:                &gatewayprovider.ExecutionProvider{},
@@ -215,14 +212,15 @@ func TestTextAttemptsHeartbeatCommitEmitsSSEErrorOnFailure(t *testing.T) {
 				}
 				switch proto.name {
 				case "messages":
-					ports.ResponsePorts = &openAIMessageAttemptBridge{responsesAttemptBridge: base}
+					ports.Ports = sessionFor(base, protocol.ProtocolAnthropicMessages)
 				case "chat":
-					ports.ResponsePorts = &openAIChatAttemptBridge{responsesAttemptBridge: base}
+					ports.Ports = sessionFor(base, protocol.ProtocolOpenAIChatCompletions)
 				default:
-					ports.ResponsePorts = &base
+					ports.Ports = &base
 				}
 
-				textflow.RunResponses(textflow.ResponseOptions{MaxSwitches: mode.maxSwitches}, ports)
+				_, runErr := textflow.Run(textflow.Options{MaxSwitches: mode.maxSwitches}, ports)
+				require.Error(t, runErr)
 
 				require.Equal(t, http.StatusOK, rec.Code)
 				body := rec.Body.String()
@@ -297,13 +295,13 @@ func TestSupportEnsureAnthropicErrorResponse_HeartbeatAndTerminalDedup(t *testin
 	})
 }
 
-// TestOpenAIAttemptBridges_ClientDisconnectSkipsFallbackAndSchedulePenalty
+// TestTextSession_ClientDisconnectSkipsFallbackAndSchedulePenalty
 // cancels client contexts before and after a keepalive commits HTTP 200 across
-// Chat, Responses, and OpenAI Messages bridges. Disconnected clients must leave
+// Chat, Responses, and Messages requests. Disconnected clients must leave
 // committed headers untouched or select 499 without writing 502 errors,
 // recording OpsStreamError, or reporting provider schedule failures, while
 // upstream deadlines on live clients still emit fallback output and feedback.
-func TestOpenAIAttemptBridges_ClientDisconnectSkipsFallbackAndSchedulePenalty(t *testing.T) {
+func TestTextSession_ClientDisconnectSkipsFallbackAndSchedulePenalty(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	bridges := []struct {
@@ -317,20 +315,19 @@ func TestOpenAIAttemptBridges_ClientDisconnectSkipsFallbackAndSchedulePenalty(t 
 			path:        "/v1/chat/completions",
 			wantErrType: "upstream_error",
 			run: func(c *gin.Context, rt *Runtime, streamStarted *bool, err error) bool {
-				b := &openAIChatAttemptBridge{
-					responsesAttemptBridge: responsesAttemptBridge{
-						bindings:                rt.bindings,
-						c:                       c,
-						apiKey:                  &apikey.APIKey{ID: 1},
-						reqModel:                "gemini-4-argon",
-						reqLog:                  zap.NewNop(),
-						streamStarted:           streamStarted,
-						provider:                gatewayprovider.NewExecutionProvider(&provider.Record{ID: 3752, Platform: provider.PlatformGemini}),
-						writerSizeBeforeForward: gatewayhttp.HeartbeatAdjustedWrittenSize(c),
-					},
+				b := &textSession{
+					source:                  protocol.ProtocolOpenAIChatCompletions,
+					bindings:                rt.bindings,
+					c:                       c,
+					apiKey:                  &apikey.APIKey{ID: 1},
+					reqModel:                "gemini-4-argon",
+					reqLog:                  zap.NewNop(),
+					streamStarted:           streamStarted,
+					provider:                gatewayprovider.NewExecutionProvider(&provider.Record{ID: 3752, Platform: provider.PlatformGemini}),
+					writerSizeBeforeForward: gatewayhttp.HeartbeatAdjustedWrittenSize(c),
 				}
 				b.OtherFailure(err)
-				b.Failed()
+
 				return b.wroteFallback
 			},
 		},
@@ -339,7 +336,7 @@ func TestOpenAIAttemptBridges_ClientDisconnectSkipsFallbackAndSchedulePenalty(t 
 			path:        "/v1/responses",
 			wantErrType: "upstream_error",
 			run: func(c *gin.Context, rt *Runtime, streamStarted *bool, err error) bool {
-				b := &responsesAttemptBridge{
+				b := &textSession{
 					bindings:                rt.bindings,
 					c:                       c,
 					apiKey:                  &apikey.APIKey{ID: 1},
@@ -351,7 +348,7 @@ func TestOpenAIAttemptBridges_ClientDisconnectSkipsFallbackAndSchedulePenalty(t 
 					writerSizeBeforeForward: gatewayhttp.HeartbeatAdjustedWrittenSize(c),
 				}
 				b.OtherFailure(err)
-				b.Failed()
+
 				return b.wroteFallback
 			},
 		},
@@ -360,21 +357,19 @@ func TestOpenAIAttemptBridges_ClientDisconnectSkipsFallbackAndSchedulePenalty(t 
 			path:        "/v1/messages",
 			wantErrType: "api_error",
 			run: func(c *gin.Context, rt *Runtime, streamStarted *bool, err error) bool {
-				b := &openAIMessageAttemptBridge{
-					responsesAttemptBridge: responsesAttemptBridge{
-						bindings:                rt.bindings,
-						c:                       c,
-						apiKey:                  &apikey.APIKey{ID: 1},
-						reqModel:                "gemini-4-argon",
-						reqLog:                  zap.NewNop(),
-						streamStarted:           streamStarted,
-						provider:                gatewayprovider.NewExecutionProvider(&provider.Record{ID: 3752, Platform: provider.PlatformGemini}),
-						writerSizeBeforeForward: gatewayhttp.HeartbeatAdjustedWrittenSize(c),
-					},
-					currentRoutingModel: "gemini-4-argon",
+				b := &textSession{
+					source:                  protocol.ProtocolAnthropicMessages,
+					bindings:                rt.bindings,
+					c:                       c,
+					apiKey:                  &apikey.APIKey{ID: 1},
+					reqModel:                "gemini-4-argon",
+					reqLog:                  zap.NewNop(),
+					streamStarted:           streamStarted,
+					provider:                gatewayprovider.NewExecutionProvider(&provider.Record{ID: 3752, Platform: provider.PlatformGemini}),
+					writerSizeBeforeForward: gatewayhttp.HeartbeatAdjustedWrittenSize(c),
 				}
 				b.OtherFailure(err)
-				b.Failed()
+
 				return b.wroteFallback
 			},
 		},
@@ -403,10 +398,7 @@ func TestOpenAIAttemptBridges_ClientDisconnectSkipsFallbackAndSchedulePenalty(t 
 				scheduleReports := 0
 				rt := New(Bindings{
 					Selection: SelectionPorts{
-						ReportOpenAIProviderScheduleResult: func(*gatewayprovider.ExecutionProvider, string, bool, *int, ...error) bool {
-							scheduleReports++
-							return false
-						},
+						ReportSelection: func(*gatewayprovider.SelectionResult, int64, string, bool, *int) { scheduleReports++ },
 					},
 				})
 
@@ -435,10 +427,7 @@ func TestOpenAIAttemptBridges_ClientDisconnectSkipsFallbackAndSchedulePenalty(t 
 			scheduleReports := 0
 			rt := New(Bindings{
 				Selection: SelectionPorts{
-					ReportOpenAIProviderScheduleResult: func(*gatewayprovider.ExecutionProvider, string, bool, *int, ...error) bool {
-						scheduleReports++
-						return false
-					},
+					ReportSelection: func(*gatewayprovider.SelectionResult, int64, string, bool, *int) { scheduleReports++ },
 				},
 			})
 
@@ -488,13 +477,7 @@ func (p *heartbeatFailurePorts) Forward() textflow.Outcome {
 }
 
 // Switched leaves provider-switch metrics outside this failure fixture.
-func (p *heartbeatFailurePorts) Switched() {}
-
-// Switching leaves provider-switch logging outside this failure fixture.
-func (p *heartbeatFailurePorts) Switching(*textflow.AttemptFailure, int, int) {}
-
-// Failed leaves post-OtherFailure logging outside this failure fixture.
-func (p *heartbeatFailurePorts) Failed() {}
+func (p *heartbeatFailurePorts) Switched(*textflow.AttemptFailure, int, int) {}
 
 // assertValidSSEStreamOnly checks that every non-blank line in body is valid
 // SSE framing and every data line contains valid JSON without trailing raw JSON.
@@ -523,12 +506,12 @@ func (s *stickyRebindStub) BindStickySession(_ context.Context, groupID *int64, 
 	return nil
 }
 
-// TestResponsesAttemptBridge_FeedbackHygieneDedupFastSwitchAndStickyRebind
+// TestResponsesSession_FeedbackHygieneDedupFastSwitchAndStickyRebind
 // exercises OpenAI attempt reporting across client validation errors, repeated
 // pool retries, mid-stream upstream failures, and health-escaped completions.
 // It verifies that client 400s skip penalties, retries deduplicate to one
 // failure, mid-stream errors report health decay, and escaped sessions rebind.
-func TestResponsesAttemptBridge_FeedbackHygieneDedupFastSwitchAndStickyRebind(t *testing.T) {
+func TestResponsesSession_FeedbackHygieneDedupFastSwitchAndStickyRebind(t *testing.T) {
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
@@ -560,7 +543,7 @@ func TestResponsesAttemptBridge_FeedbackHygieneDedupFastSwitchAndStickyRebind(t 
 		},
 		Support: &attemptsupport.Support{Sticky: sticky},
 	})
-	bridge := &responsesAttemptBridge{
+	bridge := &textSession{
 		c:            c,
 		reqLog:       zap.NewNop(),
 		apiKey:       &apikey.APIKey{ID: 1, GroupID: &groupID},
@@ -594,17 +577,17 @@ func TestResponsesAttemptBridge_FeedbackHygieneDedupFastSwitchAndStickyRebind(t 
 	require.Equal(t, int64(9001), sticky.boundProviderID)
 }
 
-// TestOpenAIAttemptBridges_HandleAnthropicBetaBlockedErrorLocally exercises
+// TestTextSession_HandleAnthropicBetaBlockedErrorLocally exercises
 // Responses, Chat Completions, and mixed-platform Messages attempt bridges when
 // forwarding returns a local Anthropic BetaBlockedError. Each bridge writes
 // HTTP 400 invalid_request_error, marks Ops client business limitation, and
 // skips Cyber warnings and negative scheduler feedback.
-func TestOpenAIAttemptBridges_HandleAnthropicBetaBlockedErrorLocally(t *testing.T) {
+func TestTextSession_HandleAnthropicBetaBlockedErrorLocally(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	blockedErr := &anthropic.BetaBlockedError{
 		Message: "beta feature fast-mode-2026-02-01 is not allowed",
 	}
-	require.True(t, shouldSkipOpenAIAttemptScheduleFailure(blockedErr, 0))
+	require.True(t, shouldSkipScheduleFailure(blockedErr, 0))
 
 	target := &gatewayprovider.ExecutionProvider{
 		Record: provider.Record{ID: 777, Platform: "anthropic", Type: "apikey"},
@@ -619,21 +602,20 @@ func TestOpenAIAttemptBridges_HandleAnthropicBetaBlockedErrorLocally(t *testing.
 			name: "responses",
 			path: "/v1/responses",
 			run: func(c *gin.Context, rt *Runtime, started *bool) {
-				b := &responsesAttemptBridge{
+				b := &textSession{
 					bindings: rt.bindings, c: c, reqLog: zap.NewNop(), provider: target, reqModel: "claude-opus-4-6", streamStarted: started,
 				}
 				b.OtherFailure(blockedErr)
-				require.True(t, b.localPolicyDenied)
+				require.True(t, gatewayhttp.HasOpsClientBusinessLimited(b.c))
 			},
 		},
 		{
 			name: "chat",
 			path: "/v1/chat/completions",
 			run: func(c *gin.Context, rt *Runtime, started *bool) {
-				b := &openAIChatAttemptBridge{
-					responsesAttemptBridge: responsesAttemptBridge{
-						bindings: rt.bindings, c: c, reqLog: zap.NewNop(), provider: target, reqModel: "claude-opus-4-6", streamStarted: started,
-					},
+				b := &textSession{
+					source:   protocol.ProtocolOpenAIChatCompletions,
+					bindings: rt.bindings, c: c, reqLog: zap.NewNop(), provider: target, reqModel: "claude-opus-4-6", streamStarted: started,
 				}
 				b.OtherFailure(blockedErr)
 			},
@@ -642,11 +624,9 @@ func TestOpenAIAttemptBridges_HandleAnthropicBetaBlockedErrorLocally(t *testing.
 			name: "messages",
 			path: "/v1/messages",
 			run: func(c *gin.Context, rt *Runtime, started *bool) {
-				b := &openAIMessageAttemptBridge{
-					responsesAttemptBridge: responsesAttemptBridge{
-						bindings: rt.bindings, c: c, reqLog: zap.NewNop(), provider: target, reqModel: "claude-opus-4-6", streamStarted: started,
-					},
-					currentRoutingModel: "claude-opus-4-6",
+				b := &textSession{
+					source:   protocol.ProtocolAnthropicMessages,
+					bindings: rt.bindings, c: c, reqLog: zap.NewNop(), provider: target, reqModel: "claude-opus-4-6", streamStarted: started,
 				}
 				b.OtherFailure(blockedErr)
 			},
@@ -663,10 +643,7 @@ func TestOpenAIAttemptBridges_HandleAnthropicBetaBlockedErrorLocally(t *testing.
 			scheduleReports := 0
 			rt := New(Bindings{
 				Selection: SelectionPorts{
-					ReportOpenAIProviderScheduleResult: func(*gatewayprovider.ExecutionProvider, string, bool, *int, ...error) bool {
-						scheduleReports++
-						return false
-					},
+					ReportSelection: func(*gatewayprovider.SelectionResult, int64, string, bool, *int) { scheduleReports++ },
 				},
 				Support: &attemptsupport.Support{Moderation: moderationSpy},
 			})
@@ -706,4 +683,9 @@ func (s *moderationWarningSpy) CyberWarningInScope(context.Context, moderation.C
 // local moderation spy fixtures.
 func (s *moderationWarningSpy) CyberSessionBlockGroupInScope(context.Context, *int64) (bool, error) {
 	return false, nil
+}
+
+func sessionFor(base textSession, source protocol.ProtocolID) *textSession {
+	base.source = source
+	return &base
 }

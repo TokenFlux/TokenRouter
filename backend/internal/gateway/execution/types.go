@@ -31,10 +31,10 @@ type Executor interface {
 
 // TextState retains adapter-prepared text inputs for a single request.
 type TextState struct {
-	SelectionContext     context.Context // adapter-provided provider selection context
-	SelectionSessionHash string          // sticky hash used for selection
-	Action               string          // Gemini native request action name
-	UseDigestFallback    bool            // Gemini digest recovery is enabled
+	SelectionContext context.Context // adapter-provided provider selection context
+
+	Action            string // Gemini native request action name
+	UseDigestFallback bool   // Gemini digest recovery is enabled
 	// DigestChain, PrefixHash, SessionUUID, and MatchedDigestChain describe one
 	// Gemini digest recovery lookup. The adapter captures these together after
 	// sticky lookup misses, and the native attempt uses that prepared evidence.
@@ -45,15 +45,15 @@ type TextState struct {
 	DigestChain, PrefixHash, SessionUUID, MatchedDigestChain string
 	SignatureState                                           requeststate.GeminiSignatureState // Gemini thought-signature routing state
 	SessionHashBody                                          []byte                            // payload used for session hashing
-	// ForwardModel, PreviousResponseID, ProviderLayerModel, and PromptCacheKey
+	// ForwardModel, PreviousResponseID, and PromptCacheKey
 	// carry distinct prepared request roles. Attempt adapters retain these values
 	// while resolving the chosen provider, avoiding another interpretation of
 	// client input.
 	// ForwardModel is the model prepared for forwarding.
 	// PreviousResponseID identifies the requested response continuation.
-	// ProviderLayerModel is the model entering provider policy.
+
 	// PromptCacheKey identifies the client prompt cache scope.
-	ForwardModel, PreviousResponseID, ProviderLayerModel, PromptCacheKey string
+	ForwardModel, PreviousResponseID, PromptCacheKey string
 	// NativeCompactionV2, LegacyCompact, and RequireCompact carry independently
 	// prepared compaction choices into OpenAI attempts. The adapter resolves these
 	// flags before execution, and provider capability checks use the retained
@@ -66,12 +66,9 @@ type TextState struct {
 	RoutingStart                                      time.Time                         // routing phase start wall-clock time
 	Mapping                                           routing.GroupMappingResult        // resolved group model mapping result
 
-	Protocol        protocol.ProtocolID         // inbound wire protocol, independent of the selected provider
-	Parsed          *requeststate.ParsedRequest // retained parsed client request pointer
-	Platform        string                      // adapter-selected request platform label
-	BoundProviderID int64                       // previously bound session provider identifier
-	GeminiBody      []byte                      // mapped Gemini request payload bytes
-	GeminiModel     string                      // prepared Gemini forward model name
+	Protocol protocol.ProtocolID // inbound wire protocol, independent of the selected provider
+
+	Platform string // adapter-selected request platform label
 }
 
 // Request carries authenticated, routed input for one synchronous gateway

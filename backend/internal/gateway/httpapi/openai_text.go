@@ -48,6 +48,7 @@ const (
 // uses body size, Compact interval and force-client diagnostic values
 // directly.
 type TextOptions struct {
+	MaxGeminiSwitches int
 	// MaxBodyBytes bounds normalized lenient JSON bytes after reading and
 	// decoding. A nonpositive value uses the normalizer's 64 MiB default.
 	MaxBodyBytes int64
@@ -110,12 +111,7 @@ type TextCall struct {
 	RoutingStart time.Time // routing-phase start timestamp
 	// selected Responses capability requirement
 	RequiredCapability provider.OpenAIEndpointCapability
-	// ProviderLayerModel and PromptCacheKey carry protocol-specific preparation
-	// values into execution. Messages supplies the provider-layer model, while
-	// Chat and Messages pass their upstream cache seed separately from SessionHash.
-	// ProviderLayerModel: prepared Messages provider-rule model.
-	// PromptCacheKey: prepared upstream cache identity.
-	ProviderLayerModel, PromptCacheKey string
+	PromptCacheKey     string
 	// request-scoped structured diagnostic logger
 	Log *zap.Logger
 }
@@ -325,7 +321,7 @@ func (h *TextHandler) executeText(c *gin.Context, call TextCall) {
 		SessionHash: call.SessionHash,
 		AttemptBody: call.ForwardBody,
 
-		Text: execution.TextState{Protocol: call.Protocol, Platform: call.Platform, SelectionContext: call.SelectionContext, Mapping: call.Mapping, SessionHashBody: call.SessionHashBody, ForwardModel: call.ForwardModel, PreviousResponseID: call.PreviousResponseID, ProviderLayerModel: call.ProviderLayerModel, PromptCacheKey: call.PromptCacheKey, NativeCompactionV2: call.NativeCompactionV2, LegacyCompact: call.LegacyCompact, RequireCompact: call.RequireCompact, RequiredCapability: call.RequiredCapability, RoutingStart: call.RoutingStart},
+		Text: execution.TextState{Protocol: call.Protocol, Platform: call.Platform, SelectionContext: call.SelectionContext, Mapping: call.Mapping, SessionHashBody: call.SessionHashBody, ForwardModel: call.ForwardModel, PreviousResponseID: call.PreviousResponseID, PromptCacheKey: call.PromptCacheKey, NativeCompactionV2: call.NativeCompactionV2, LegacyCompact: call.LegacyCompact, RequireCompact: call.RequireCompact, RequiredCapability: call.RequiredCapability, RoutingStart: call.RoutingStart},
 	}
 	output := &MessagesOutput{ResponseSink: NewResponseSink(c), HTTP: c, Log: call.Log, StreamStarted: call.StreamStarted}
 	// Execution owns client output through this sink. The adapter discards its

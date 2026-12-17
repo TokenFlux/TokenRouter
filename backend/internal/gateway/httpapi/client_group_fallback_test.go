@@ -128,7 +128,7 @@ func TestClientGroupFallbackPrecedesPoliciesAndExecution(t *testing.T) {
 			case "gemini":
 				c.Params = gin.Params{{Key: "modelAction", Value: "/client-model:generateContent"}}
 				handler := NewBoundTextHandler(TextOptions{}, openai, prompt, executor)
-				handler.Gemini = GeminiServices{Sessions: GeminiHTTPBindings{ValidateModel: func(string) bool { return true }, Lookup: func(context.Context, *int64, string) (int64, error) { return 0, nil }}, Concurrency: concurrency, Executor: executor}
+				handler.Gemini = GeminiServices{Sessions: GeminiHTTPBindings{ValidateModel: func(string) bool { return true }, Lookup: func(context.Context, *int64, string) (int64, error) { return 0, nil }}, Concurrency: concurrency}
 				handler.GeminiV1BetaModels(c)
 			}
 			require.Equal(t, http.StatusOK, response.Code, response.Body.String())

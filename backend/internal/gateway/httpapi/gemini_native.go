@@ -173,6 +173,7 @@ func (h *TextHandler) prepareGemini(c *gin.Context, in *textIngress) {
 			releaseImage()
 		}
 	}()
+	original := body
 	groupMappingRoutePlan, body, err := bindTextRoute(c, apiKey.Group, h.backend.Plan(c.Request.Context(), apiKey, modelName), protocol.ProtocolGeminiGenerateContent, body)
 	if err != nil {
 		WriteGoogleError(c, http.StatusForbidden, err.Error())
@@ -310,27 +311,24 @@ func (h *TextHandler) prepareGemini(c *gin.Context, in *textIngress) {
 		UserID:      authSubject.UserID,
 		Concurrency: authSubject.Concurrency,
 		Stream:      stream,
-		Body:        body,
-		Model:       reqModel,
+		Body:        original, AttemptBody: body,
+		Model: reqModel,
 		Funding: execution.FundingState{
 			Key:          apiKey,
 			Subscription: subscription,
 		},
 		SessionHash: sessionKey,
 		Text: execution.TextState{
-			Protocol:           protocol.ProtocolGeminiGenerateContent,
-			BoundProviderID:    sessionBoundProviderID,
-			GeminiModel:        modelName,
+			Protocol: protocol.ProtocolGeminiGenerateContent, Platform: EffectiveAPIKeyPlatform(c, apiKey),
+			ForwardModel:       modelName,
 			Action:             action,
 			UseDigestFallback:  useDigestFallback,
 			DigestChain:        geminiDigestChain,
 			PrefixHash:         geminiPrefixHash,
 			SessionUUID:        geminiSessionUUID,
 			MatchedDigestChain: matchedDigestChain,
-			SignatureState: requeststate.GeminiSignatureState{
-				BoundProviderID: sessionBoundProviderID,
-			},
-			Mapping: groupMapping,
+			SignatureState:     requeststate.GeminiSignatureState{BoundProviderID: sessionBoundProviderID},
+			Mapping:            groupMapping,
 		},
 	}
 	output := &MessagesOutput{
@@ -345,7 +343,7 @@ func (h *TextHandler) prepareGemini(c *gin.Context, in *textIngress) {
 	}
 	// The bound executor is responsible for terminal client output. This admission
 	// adapter discards its result and error after supplying synchronous HTTP output.
-	_, _ = h.Gemini.Executor.Execute(c.Request.Context(), request, output)
+	_, _ = h.executor.Execute(c.Request.Context(), request, output)
 }
 
 // ParseGeminiModelAction separates the model from its action after trimming

@@ -1,4 +1,4 @@
-package openaiattempt
+package textattempt
 
 import (
 	"context"
@@ -66,7 +66,7 @@ func TestGroupFallbackRebuildsPlanAndKeepsForcedPlatform(t *testing.T) {
 		}},
 	})
 	started := false
-	bridge := &responsesAttemptBridge{bindings: runtime.bindings, c: c, apiKey: original, reqModel: "public-model", body: []byte(`{"model":"public-model","output_config":{"effort":"high"}}`), forwardBody: []byte(`{"model":"old-model","output_config":{"effort":"medium"}}`), streamStarted: &started}
+	bridge := &textSession{bindings: runtime.bindings, c: c, apiKey: original, reqModel: "public-model", body: []byte(`{"model":"public-model","output_config":{"effort":"high"}}`), forwardBody: []byte(`{"model":"old-model","output_config":{"effort":"medium"}}`), streamStarted: &started}
 	handled, retry := bridge.TryGroupFallback(&antigravity.PromptTooLongError{})
 	require.True(t, handled)
 	require.True(t, retry)
@@ -104,7 +104,7 @@ func TestGroupFallbackStopsAfterOutputOrCancellation(t *testing.T) {
 				cancel()
 			}
 			targetID := int64(2)
-			bridge := &responsesAttemptBridge{c: c, apiKey: &apikey.APIKey{Group: &routing.Group{ID: 1, FallbackGroupIDOnInvalidRequest: &targetID}}, streamStarted: &started}
+			bridge := &textSession{c: c, apiKey: &apikey.APIKey{Group: &routing.Group{ID: 1, FallbackGroupIDOnInvalidRequest: &targetID}}, streamStarted: &started}
 			handled, retry := bridge.TryGroupFallback(&antigravity.PromptTooLongError{})
 			require.False(t, handled)
 			require.False(t, retry)
@@ -135,7 +135,7 @@ func TestGroupFallbackDeniesPersistent(t *testing.T) {
 			return routing.RoutePlan{}
 		},
 	}})
-	bridge := &responsesAttemptBridge{bindings: runtime.bindings, c: c, apiKey: original, streamStarted: new(false)}
+	bridge := &textSession{bindings: runtime.bindings, c: c, apiKey: original, streamStarted: new(false)}
 	handled, retry := bridge.TryGroupFallback(&antigravity.PromptTooLongError{})
 	require.True(t, handled)
 	require.False(t, retry)

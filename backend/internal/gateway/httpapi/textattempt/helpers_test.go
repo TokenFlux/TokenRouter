@@ -17,6 +17,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/testkit"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
@@ -37,10 +38,12 @@ type admissionTimingAttempt struct {
 	release *func()
 }
 
+type stickyFunc func(context.Context, *int64, string, int64) error
+
 // testProviderAdmissionTiming checks acquisition, retry classification and failed
 // admission for one adapter factory. The factory receives selected request state
 // and returns the adapter's actual Acquire method without inserting timing hooks.
-func testProviderAdmissionTiming(t *testing.T, path string, build func(messageAttemptBridge) admissionTimingAttempt) {
+func testProviderAdmissionTiming(t *testing.T, path string, build func(textSession) admissionTimingAttempt) {
 	t.Helper()
 	for _, scenario := range []struct {
 		name     string // acquisition scenario name
@@ -73,7 +76,8 @@ func testProviderAdmissionTiming(t *testing.T, path string, build func(messageAt
 					c.Request = c.Request.WithContext(ctx)
 					cache := &testkit.ConcurrencySequence{ProviderSeq: []bool{true}}
 					if scenario.queued {
-						cache.ProviderSeq = []bool{false, true}
+						// The fast acquire and the first queued probe must both miss.
+						cache.ProviderSeq = []bool{false, false, true}
 					}
 					if scenario.timeout || scenario.canceled {
 						cache.ProviderSeq = nil
@@ -88,17 +92,19 @@ func testProviderAdmissionTiming(t *testing.T, path string, build func(messageAt
 					defer func() { require.NoError(t, concurrency.StopContext(context.Background())) }()
 					helper := httpapi.NewConcurrencyHelper(concurrency, httpapi.SSEPingFormatNone, 0)
 					runtime := New(Bindings{
-						Concurrency: helper,
-						Selection: SelectionPorts{BindSticky: func(context.Context, *int64, string, int64) error {
-							before := stages.Snapshot()
-							require.Equal(t, int64(1), before["timing_admitted"])
-							require.Contains(t, before, "provider_slot_acquired_ms")
-							// A slow failed affinity write retains usable capacity. Its elapsed
-							// time must not become part of the already completed admission.
-							time.Sleep(time.Second)
-							require.Equal(t, before, stages.Snapshot())
-							return errors.New("sticky store unavailable")
-						}},
+						Support: &attemptsupport.Support{
+							Concurrency: helper,
+							Sticky: stickyFunc(func(context.Context, *int64, string, int64) error {
+								before := stages.Snapshot()
+								require.Equal(t, int64(1), before["timing_admitted"])
+								require.Contains(t, before, "provider_slot_acquired_ms")
+								// A slow failed affinity write retains usable capacity. Its elapsed
+								// time must not become part of the already completed admission.
+								time.Sleep(time.Second)
+								require.Equal(t, before, stages.Snapshot())
+								return errors.New("sticky store unavailable")
+							}),
+						},
 					})
 					key := &apikey.APIKey{}
 					target := gatewayprovider.NewExecutionProvider(&provider.Record{ID: 7})
@@ -117,11 +123,11 @@ func testProviderAdmissionTiming(t *testing.T, path string, build func(messageAt
 						selection.WaitPlan = plan
 					}
 					started := false
-					attempt := build(messageAttemptBridge{
-						fixed:           runtime.dependencies,
-						c:               c,
-						apiKey:          key,
-						currentAPIKey:   key,
+					attempt := build(textSession{
+						bindings: runtime.bindings, sessionHash: "fixture",
+						c:      c,
+						apiKey: key,
+
 						provider:        target,
 						selection:       selection,
 						reqLog:          zap.NewNop(),
@@ -182,7 +188,8 @@ func testProviderAdmissionTiming(t *testing.T, path string, build func(messageAt
 					selection.ReleaseFunc = nil
 					selection.WaitPlan = plan
 					plan.ProviderID = 8
-					cache.ProviderSeq = []bool{false, true}
+					// The fast acquire and the first queued probe must both miss.
+					cache.ProviderSeq = []bool{false, false, true}
 					require.True(t, attempt.acquire())
 					afterRetry := stages.Snapshot()
 					for _, field := range []string{
@@ -213,4 +220,8 @@ func testProviderAdmissionTiming(t *testing.T, path string, build func(messageAt
 			})
 		})
 	}
+}
+
+func (f stickyFunc) BindStickySession(ctx context.Context, group *int64, hash string, id int64) error {
+	return f(ctx, group, hash, id)
 }

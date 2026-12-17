@@ -1,4 +1,4 @@
-package openaiattempt
+package textattempt
 
 import (
 	"context"
@@ -7,10 +7,11 @@ import (
 
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
-// sessions.go tracks provider registrations across Responses attempts.
+// sessions.go tracks provider registrations across text attempts.
 // The first selection can reuse a prefetched provider binding scoped to the
 // request's group. When the request changes groups, selection consults the
 // destination group's binding before trying another provider.
@@ -40,12 +41,14 @@ type SessionPorts struct {
 // request. A configured sticky reader uses the current group and session;
 // group-bound results are published to request and selection contexts before
 // the optional SessionAttempts object is constructed.
-func (b *responsesAttemptBridge) Begin() {
-	if b.bindings.Sessions.StickyProviderID != nil {
+func (b *textSession) Begin() {
+	if b.bindings.Sessions.StickyProviderID != nil && b.source != protocol.ProtocolGeminiGenerateContent {
 		id := b.bindings.Sessions.StickyProviderID(b.Context(), b.apiKey.GroupID, b.sessionHash)
 		if b.apiKey.GroupID != nil {
 			b.c.Request = b.c.Request.WithContext(requeststate.WithPrefetchedStickySession(b.Context(), id, *b.apiKey.GroupID))
-			b.selectionCtx = b.c.Request.Context()
+			if b.selectionCtx != nil {
+				b.selectionCtx = requeststate.WithPrefetchedStickySession(b.selectionCtx, id, *b.apiKey.GroupID)
+			}
 		}
 	}
 	if b.bindings.Sessions.New != nil {
@@ -58,7 +61,7 @@ func (b *responsesAttemptBridge) Begin() {
 // tolerates repeated finishing, but the Anthropic soft-RPM callback can run
 // again on another eligible invocation; its failure is logged after session
 // finishing.
-func (b *responsesAttemptBridge) Finish(served bool) {
+func (b *textSession) Finish(served bool) {
 	if b.sessionAttempts != nil {
 		// Resolve registration retention before the soft-RPM update so
 		// a failed diagnostic counter write cannot leave this request's

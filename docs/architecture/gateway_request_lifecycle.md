@@ -100,7 +100,7 @@
 
 运行时关键不变量：
 
-- 故障转移边界：Messages、Responses、Chat 共用提供商切换循环，Gemini 生成动作使用独立循环；平台单次交换、单步协议转换和 Compact 错误恢复在当前提供商内完成，不重入外层切换循环。
+- 故障转移边界：Messages、Responses、Chat、Gemini 生成动作共用一个提供商切换循环；平台单次交换、单步协议转换和 Compact 错误恢复在当前提供商内完成，不重入外层切换循环。
 - 尝试级状态隔离：每次 attempt 创建独立状态（如图片意图提示在分组改写后重判，不跨尝试残留）。分组在读写时均复制，后续 attempt 绑定新分组而不改写先前快照；telemetry 只保存关联观测信息。
 - Messages 标准和 Antigravity 专用入口共用会话哈希、隔离和缓存身份规则，专用入口通过平台过滤限制候选。选号前解析 Claude Code、版本和 Thinking 身份，选号后再执行平台专有策略、warmup 拦截和串行队列。
 - 共享资源与释放：用户槽绑定等待前请求 context（取消即释放），图片本地限流保留独立等待、拒绝和作用域；Responses 失效密文在 HTTP 与 WS 间共享会话存储和 TTL，HTTP 转 WS 时沿用已解析的模型映射与请求变换。
@@ -222,7 +222,8 @@ client_model
 
 - 退避策略：普通同提供商重试固定等待 500ms；标记为请求级瞬时故障的容量错误按 500ms、1s、2s、4s 指数退避，上限 8s；客户端取消立即打断等待。
 - 冷却与停调：提供商健康模块按错误分类写入临时不可调度；Messages 重试用尽后的冷却跳过请求级瞬时故障和池模式提供商；HTTP 非 2xx 本身不直接停调提供商。
-- 选号耗尽后的单提供商重试与等待有固定上限，客户端取消立即停止选号和等待。粘性绑定只影响选号与会话复用，换号后的用量遵循[客户端用量与缓存](../interfaces/protocol_capabilities.md#client_usage_cache)规则。
+- 已获准重试的上游 503 遇到临时容量耗尽时，全请求最多等待 2 秒重选一次。只解除本轮临时 503 排除，保留硬性资格限制、冷却、会话归属和已耗预算。客户端取消立即停止选号和等待。
+- 粘性绑定只影响选号与会话复用，换号后的用量遵循[客户端用量与缓存](../interfaces/protocol_capabilities.md#client_usage_cache)规则。
 
 <a id="protocol_conversion_boundary"></a>
 ## 转发与流式输出
@@ -365,7 +366,7 @@ Qoder 提供商参与普通文本入口的提供商循环，在尚未写出业�
 - 上游风控警告：统一经 `forward.UpstreamWarning` 传递，收到警告不代表请求可结算。
 - OpenAI `cyber_policy`：在 provider 层识别，当前 HTTP 或 WS turn 首次标记与清除由 HTTP 层调 `moderationflow.Mark`（保留标记键、截断正文和已观测用量，清除后下一 turn 才接新证据）；已透传错误经哨兵通知收尾，不影响换号、写入和扣费资格。
 - Grok 执行边界：文本、图片、视频和 Voice 共用执行器、取消策略与活动屏障；Chat 转 Responses 不适用时回到同次派发的原生 Chat 路径；档位规则在调用点读取设置和价格（WS 复用当前 turn 快照）；运行时只有一个切换循环、一个资金记录器和一套缓存。
-- OpenAI 兼容文本：Raw Chat、原生 Anthropic、Messages 与透传共用提供商切换循环。Messages 转 Responses 始终重放完整历史并配 `prompt_cache_key`；兼容 Responses 按提供商、Key 与缓存隔离键维护进程内回合状态及 TTL，Codex 额度观察节流后异步写回。
+- 文本协议：原生、转换和透传共享一次选号与尝试资源管理。Messages 转 Responses 始终重放完整历史并配 `prompt_cache_key`；兼容 Responses 按提供商、Key 与缓存隔离键维护进程内回合状态及 TTL，Codex 额度观察节流后异步写回。
 
 ### 图片与 Compact 流控及性能快照
 

@@ -14,6 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -28,9 +29,9 @@ import (
 // pointer while keeping distinct state and preserving the first request’s
 // model after the second opens.
 func TestFixedMessagesOpenUsesBoundDependenciesAndExplicitState(t *testing.T) {
-	dependencies := &messageExecutionDependencies{}
-	runtime := &Runtime{dependencies: dependencies}
-	var previous *messageAttemptBridge
+	dependencies := &attemptsupport.Support{}
+	runtime := New(Bindings{Support: dependencies})
+	var previous *textSession
 	for _, model := range []string{"first", "second"} {
 		writer := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(writer)
@@ -40,9 +41,9 @@ func TestFixedMessagesOpenUsesBoundDependenciesAndExplicitState(t *testing.T) {
 		input := execution.Request{Model: model, Body: []byte(model), UserID: 5, Funding: execution.FundingState{Key: &apikey.APIKey{ID: 9}}}
 		ports, err := runtime.Open(context.Background(), input, sink)
 		require.NoError(t, err)
-		state, ok := ports.(*messageAttemptBridge)
+		state, ok := ports.(*textSession)
 		require.True(t, ok)
-		require.Same(t, dependencies, state.fixed)
+		require.Same(t, dependencies, state.bindings.Support)
 		require.Equal(t, model, state.reqModel)
 		require.Equal(t, int64(9), state.apiKey.ID)
 		if previous != nil {

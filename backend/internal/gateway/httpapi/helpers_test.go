@@ -49,7 +49,6 @@ import (
 	gatewaysession "github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	sessiontestkit "github.com/TokenFlux/TokenRouter/internal/gateway/session/testkit"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
-	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
@@ -555,15 +554,6 @@ type openAITextEntryProbe struct {
 	// funding and other nested references. Tests inspect it before
 	// modifying the shared fixture input.
 	call *TextCall
-}
-
-// openAITextNoAttempt is the inactive ResponsePorts value returned by the
-// fixture Execution method. CanAttempt is its configured operation; direct loop
-// callers stop when it returns false before consulting the embedded methods.
-type openAITextNoAttempt struct {
-	// ResponsePorts stays unconfigured; CanAttempt ends a direct loop
-	// before another required operation can reach this nil interface.
-	textflow.ResponsePorts /* unconfigured attempt-loop methods */
 }
 
 // openAITextReadProbe counts attempted reads through its configured request
@@ -2767,20 +2757,6 @@ func (p *openAITextEntryProbe) MessageProviderModel(_ context.Context, _ *apikey
 	return model
 }
 
-// Execution retains a copied HTTP call and returns inactive direct-loop ports.
-// Nested references stay shared, and callers stop after CanAttempt returns
-// false because the embedded operations are unconfigured. Handler construction
-// uses this probe's separate Execute method for unified execution.
-func (p *openAITextEntryProbe) Execution(_ *gin.Context, call TextCall) textflow.ResponsePorts {
-	p.mark("execution")
-	p.call = &call
-	return openAITextNoAttempt{}
-}
-
-// CanAttempt disables upstream selection after the fixture enters shared
-// execution.
-func (openAITextNoAttempt) CanAttempt() bool { return false }
-
 // Read counts attempted fixture reads and delegates to its configured reader.
 func (b *openAITextReadProbe) Read(p []byte) (int, error) { b.reads++; return b.Reader.Read(p) }
 
@@ -2821,7 +2797,7 @@ func (p *openAITextEntryProbe) Execute(_ context.Context, in execution.Request, 
 	case protocol.ProtocolAnthropicMessages:
 		proto = protocol.ProtocolAnthropicMessages
 	}
-	p.call = &TextCall{Protocol: proto, Key: in.Funding.Key, Subscription: in.Funding.Subscription, Body: in.Body, ForwardBody: in.AttemptBody, SessionHashBody: in.Text.SessionHashBody, Model: in.Model, ForwardModel: in.Text.ForwardModel, Stream: in.Stream, Mapping: in.Text.Mapping, SessionHash: in.SessionHash, SelectionContext: in.Text.SelectionContext, PreviousResponseID: in.Text.PreviousResponseID, ProviderLayerModel: in.Text.ProviderLayerModel, PromptCacheKey: in.Text.PromptCacheKey, NativeCompactionV2: in.Text.NativeCompactionV2, LegacyCompact: in.Text.LegacyCompact}
+	p.call = &TextCall{Protocol: proto, Key: in.Funding.Key, Subscription: in.Funding.Subscription, Body: in.Body, ForwardBody: in.AttemptBody, SessionHashBody: in.Text.SessionHashBody, Model: in.Model, ForwardModel: in.Text.ForwardModel, Stream: in.Stream, Mapping: in.Text.Mapping, SessionHash: in.SessionHash, SelectionContext: in.Text.SelectionContext, PreviousResponseID: in.Text.PreviousResponseID, PromptCacheKey: in.Text.PromptCacheKey, NativeCompactionV2: in.Text.NativeCompactionV2, LegacyCompact: in.Text.LegacyCompact}
 	return execution.ExecutionResult{}, nil
 }
 
