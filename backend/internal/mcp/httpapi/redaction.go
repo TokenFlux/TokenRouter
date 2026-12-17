@@ -214,6 +214,12 @@ func publicMCPField(operation, path, key string, value any) bool {
 			return true
 		}
 	}
+	// This setting is a numeric sample threshold. Keep credential-like
+	// strings and identically named fields outside the settings DTO masked.
+	if metadataNumber.accepts(value) && ((operation == "settings.list" || operation == "settings.update") && path == "response/data/marketplace_metrics_min_input_tokens" ||
+		operation == "settings.update" && path == "arguments/body/marketplace_metrics_min_input_tokens") {
+		return true
+	}
 	if path == "response/code" {
 		return metadataNumber.accepts(value) || metadataString.accepts(value)
 	}

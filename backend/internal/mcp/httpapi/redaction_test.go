@@ -70,6 +70,10 @@ func TestRedactionScopesAmbiguousNames(t *testing.T) {
 		input     string // original management JSON
 		want      string // expected redacted JSON
 	}{
+		{"settings.list", "response", `{"data":{"marketplace_metrics_min_input_tokens":10000}}`, `{"data":{"marketplace_metrics_min_input_tokens":10000}}`},
+		{"settings.update", "arguments", `{"body":{"marketplace_metrics_min_input_tokens":0}}`, `{"body":{"marketplace_metrics_min_input_tokens":0}}`},
+		{"settings.update", "response", `{"data":{"marketplace_metrics_min_input_tokens":"private"}}`, `{"data":{"marketplace_metrics_min_input_tokens":"***"}}`},
+		{"fixture.get", "response", `{"data":{"marketplace_metrics_min_input_tokens":1234}}`, `{"data":{"marketplace_metrics_min_input_tokens":"***"}}`},
 		{"pricing.defaults.list", "response", `{"data":{"items":[{"prices":[{"key":"input"}],"context_intervals":[{"prices":[{"key":"output"}]}],"key":"private"}]}}`, `{"data":{"items":[{"prices":[{"key":"input"}],"context_intervals":[{"prices":[{"key":"output"}]}],"key":"***"}]}}`},
 		{"other.operation", "response", `{"data":{"items":[{"prices":[{"key":"private"}]}]}}`, `{"data":{"items":[{"prices":[{"key":"***"}]}]}}`},
 		{"pricing.defaults.list", "response", `{"data":{"items":{"*":{"prices":[{"key":"private"}]}},"items/*/prices":[{"key":"private"}]}}`, `{"data":{"items":{"*":{"prices":[{"key":"***"}]}},"items/*/prices":[{"key":"***"}]}}`},
