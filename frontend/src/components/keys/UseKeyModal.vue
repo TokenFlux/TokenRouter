@@ -136,6 +136,31 @@
           ><code>{{ file.content }}</code></pre>
         </div>
       </template>
+      <details
+        v-if="
+          compositeGroups?.some((binding) =>
+            binding.group?.allowed_protocols?.includes('openai_responses'),
+          ) ||
+          (group && activeClient === 'codex' && clients.includes('codex'))
+        "
+        class="rounded-control border border-gray-200 p-3 dark:border-dark-600"
+      >
+        <summary class="cursor-pointer text-sm font-medium">{{
+          t('keys.useKeyModal.codexCatalog')
+        }}</summary>
+        <p class="input-hint mt-2">{{ t('keys.useKeyModal.codexCatalogHint') }}</p>
+        <div class="mt-2 flex items-center justify-between gap-3">
+          <code class="min-w-0 break-all text-xs">{{ catalogSetting }}</code>
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm shrink-0"
+            data-testid="copy-codex-catalog"
+            @click="copyContent(catalogSetting, -1)"
+          >
+            {{ t(copiedIndex === -1 ? 'keys.useKeyModal.copied' : 'keys.useKeyModal.copy') }}
+          </button>
+        </div>
+      </details>
     </div>
   </BaseDialog>
 </template>
@@ -156,6 +181,7 @@ import {
   availableClients,
   buildClientConfig,
   clientProtocol,
+  codexCatalogSetting,
   CLIENT_ICON_KEYS,
   CLIENT_LABELS,
   modelsForProtocol,
@@ -226,6 +252,8 @@ const websocketAllowed = computed(
     (!props.group?.model_protocols ||
       props.group.model_protocols[selectedModel.value]?.includes('openai_responses_websocket')),
 )
+// catalogSetting inherits the provider's origin and path, including deployment prefixes.
+const catalogSetting = computed(() => codexCatalogSetting(props.baseUrl || window.location.origin))
 // files builds configuration only for an available protocol and selected listed model, using
 // the current origin when the configured base URL is empty.
 const files = computed(() =>

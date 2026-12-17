@@ -201,3 +201,19 @@ func TestPersistentAuthSnapshot(t *testing.T) {
 		require.Equal(t, disabled, KeyGroupFromAuthSnapshot(&snapshot).OpenAIPersistentDisabled)
 	}
 }
+
+// TestCodexCatalogAuthSnapshot verifies the feature survives cached group
+// serialization and mutations of either side remain request-local.
+func TestCodexCatalogAuthSnapshot(t *testing.T) {
+	group := &routing.Group{RoutingPolicy: routing.GroupRoutingPolicy{FeaturesConfig: map[string]any{"codex_model_catalog": false}}}
+	snapshot := KeyAuthGroupSnapshotFromGroup(group)
+	group.RoutingPolicy.FeaturesConfig["codex_model_catalog"] = true
+	raw, err := json.Marshal(snapshot)
+	require.NoError(t, err)
+	var stored APIKeyAuthGroupSnapshot
+	require.NoError(t, json.Unmarshal(raw, &stored))
+	restored := KeyGroupFromAuthSnapshot(&stored)
+	require.False(t, restored.RoutingPolicy.FeaturesConfig.CodexModelCatalogEnabled())
+	restored.RoutingPolicy.FeaturesConfig["codex_model_catalog"] = true
+	require.False(t, stored.RoutingPolicy.FeaturesConfig.CodexModelCatalogEnabled())
+}

@@ -889,6 +889,11 @@ func TestModelPolicyEffortModelMapping(t *testing.T) {
 	require.False(t, policy.AllowsModel(highCtx, "claude-opus-5-5"))
 	require.True(t, policy.AllowsModel(lowCtx, "claude-opus-5-5"))
 	require.Equal(t, []string{"claude-opus-5-5-low"}, policy.ListingModels(emptyCtx, "claude-opus-5-5"))
+	variants := policy.listingVariants(emptyCtx, "claude-opus-5-5")
+	require.Len(t, variants, 1)
+	require.Equal(t, "claude-opus-5-5-low", variants[0].ID)
+	require.False(t, variants[0].Scope.Ordinary)
+	require.Contains(t, variants[0].Scope.Matched, "low")
 
 	require.True(t, policy.ShouldStripWireEffort(highCtx, "claude-opus-5-5"))
 	require.False(t, policy.ShouldStripWireEffort(emptyCtx, "claude-opus-5-5"))

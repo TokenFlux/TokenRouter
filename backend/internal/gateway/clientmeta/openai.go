@@ -294,6 +294,24 @@ func canonicalizeCodexOriginator(name string) string {
 	return name
 }
 
+// MatchesCodexCatalogClient recognizes an official client or the paired
+// headers emitted for an app-server clientInfo name. The caller validates
+// clientVersion before using this presentation hint.
+func MatchesCodexCatalogClient(userAgent, originator, clientVersion string) bool {
+	if clientVersion == "" {
+		return false
+	}
+	if IsCodexOfficialClientByHeaders(userAgent, originator) {
+		return true
+	}
+	name, _, ok := strings.Cut(userAgent, "/")
+	if !ok || !isSaneCodexOriginator(originator) || name != originator {
+		return false
+	}
+	version, ok := ParseCodexEngineVersion(userAgent)
+	return ok && version == clientVersion
+}
+
 // ParseCodexEngineVersion extracts X.Y.Z from `{originator}/{X.Y.Z} (...)`.
 // The version lies after the first slash and before a space or opening parenthesis.
 // OpenAI's CodexClientVersionFromUA uses the reported release when selecting

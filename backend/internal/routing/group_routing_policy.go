@@ -119,6 +119,11 @@ func DecodeGroupRoutingPolicy(raw []byte) GroupRoutingPolicy {
 // rewriting it, permits trailing wildcards in mapping sources and allowlist
 // patterns, and bounds pattern byte lengths and allowlist entry counts.
 func ValidateGroupRoutingPolicy(p GroupRoutingPolicy) error {
+	if value, found := p.FeaturesConfig["codex_model_catalog"]; found {
+		if _, ok := value.(bool); !ok {
+			return apperror.BadRequest("INVALID_ROUTING_POLICY", "codex_model_catalog must be a boolean")
+		}
+	}
 	switch p.RestrictionModelSource {
 	case "", BillingModelSourceRequested, BillingModelSourceGroupMapped, BillingModelSourceUpstream:
 	default:

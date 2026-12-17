@@ -149,6 +149,26 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
+// Both forms default to discovery, preserve the independent custom list setting,
+// and restore an explicit opt-out on the next edit.
+it.each(['create', 'edit'] as const)('%s 独立保存 Codex 模型清单开关', async (mode) => {
+  const wrapper = await open(mode, 'mixed', {})
+  const selector = '[data-setting="codex_model_catalog"]'
+  const control = wrapper.get(selector)
+  expect(control.attributes('aria-checked')).toBe('true')
+  await control.trigger('click')
+  await wrapper.get(`#${mode}-group-form`).trigger('submit')
+  await flushPromises()
+  const payload =
+    mode === 'create' ? groups.create.mock.calls[0][0] : groups.update.mock.calls[0][1]
+  expect(payload.routing_policy.features_config.codex_model_catalog).toBe(false)
+  expect(payload.models_list_config.enabled).toBe(false)
+  const reopened = await open('edit', 'mixed', { routing_policy: payload.routing_policy })
+  expect(reopened.get(selector).attributes('aria-checked')).toBe('false')
+  await reopened.get(selector).trigger('click')
+  expect(reopened.get(selector).attributes('aria-checked')).toBe('true')
+})
+
 // Both editor modes start with visible discounts and user rates. Saving and reopening carries each
 // independent switch through payload and hydration, while edits retain unrelated compatibility settings.
 it.each(['create', 'edit'] as const)('%s 保存并重新打开优惠和用户倍率显示开关', async (mode) => {

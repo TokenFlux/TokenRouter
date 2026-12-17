@@ -191,6 +191,7 @@ func TestDuplicateGroupCopiesConfigurationDeeplyAndResetsRuntimeState(t *testing
 		RoutingPolicy: routing.GroupRoutingPolicy{
 			Enabled: true,
 			FeaturesConfig: map[string]any{
+				"codex_model_catalog":              false,
 				"hide_marketplace_max_discount":    true,
 				"hide_marketplace_rate_multiplier": false,
 			},
@@ -261,6 +262,7 @@ func TestDuplicateGroupCopiesConfigurationDeeplyAndResetsRuntimeState(t *testing
 	require.Equal(t, source.SessionIsolationEnabled, duplicate.SessionIsolationEnabled)
 	require.Equal(t, source.RateMultiplier, duplicate.RateMultiplier)
 	require.Equal(t, source.RoutingPolicy, duplicate.RoutingPolicy)
+	require.False(t, duplicate.RoutingPolicy.FeaturesConfig.CodexModelCatalogEnabled())
 	require.Equal(t, source.ForceOpenAIFast, duplicate.ForceOpenAIFast)
 	require.Equal(t, source.OpenAIFastAllowedTiers, duplicate.OpenAIFastAllowedTiers)
 	require.Equal(t, source.OpenAIFastDisallowedAction, duplicate.OpenAIFastDisallowedAction)

@@ -92,6 +92,25 @@ func CodexBaseInstructionsForModel(model string) string {
 	return DefaultInstructions
 }
 
+// CatalogInstructions returns only a known model's published template.
+// Discovery must not assign the upstream compatibility fallback to unrelated models.
+func CatalogInstructions(model string) string {
+	name := codexPromptModelID(model)
+	// Upstream compatibility intentionally recognizes arbitrary codex-like
+	// names. Only concrete published families receive those instructions here.
+	switch name {
+	case "gpt-5.5":
+		return instructionsGPT55
+	case "codex-auto-review", "gpt-5-codex", "gpt-5.1-codex", "gpt-5.1-codex-mini", "gpt-5.2-codex", "gpt-5.3-codex", "gpt-5.3-codex-spark":
+		return DefaultInstructions
+	}
+	if strings.Contains(name, "codex") {
+		return ""
+	}
+	prompt, _ := lookupCodexInstructions(model)
+	return prompt
+}
+
 // lookupCodexInstructions returns the model's template and whether OAuth
 // passthrough applies the Codex instruction rule. Callers that only validate
 // the field need the second result even when the template is empty.

@@ -9,6 +9,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/antigravity"
@@ -540,22 +541,47 @@ func (p ModelPolicy) AllowsModel(ctx context.Context, model string) bool {
 // alongside each matched effort branch and includes only supported, permitted
 // targets so effort-only aliases do not emit unwhitelisted base spellings.
 func (p ModelPolicy) ListingModels(ctx context.Context, requested string) []string {
-	models := make([]string, 0, 2)
-	seen := make(map[string]struct{}, 2)
-	add := func(model string) {
+	variants := p.listingVariants(ctx, requested)
+	names := make([]string, len(variants))
+	for i, variant := range variants {
+		names[i] = variant.ID
+	}
+	return names
+}
+
+// listingVariants preserves model identity and effort eligibility in one pass.
+func (p ModelPolicy) listingVariants(ctx context.Context, requested string) []routing.CatalogueModel {
+	models := make([]routing.CatalogueModel, 0, 2)
+	if p.Record == nil {
+		return models
+	}
+	efforts := p.matchedEfforts(requested)
+	seen := make(map[string]int, 2)
+	add := func(model, effort string) {
 		model = strings.TrimSpace(model)
 		if model == "" {
 			return
 		}
 		key := strings.ToLower(model)
-		if _, exists := seen[key]; exists {
+		index, found := seen[key]
+		if !found {
+			index = len(models)
+			seen[key] = index
+			models = append(models, routing.CatalogueModel{ID: model})
+		}
+		if len(efforts) == 0 {
 			return
 		}
-		seen[key] = struct{}{}
-		models = append(models, model)
-	}
-	if p.Record == nil {
-		return models
+		// A single identity can serve both ordinary and mapped requests.
+		if models[index].Scope == nil {
+			models[index].Scope = &routing.CatalogueEffortScope{Overrides: efforts, Strip: provider.StripEffortOnEffortModelMapping(p.Record)}
+		}
+		scope := models[index].Scope
+		if effort == "" {
+			scope.Ordinary = true
+		} else {
+			scope.Matched = append(scope.Matched, effort)
+		}
 	}
 	addVariant := func(variantCtx context.Context, policy ModelPolicy, requireSupport bool) {
 		if policy.Record.Platform == capability.PlatformAntigravity {
@@ -563,11 +589,11 @@ func (p ModelPolicy) ListingModels(ctx context.Context, requested string) []stri
 			// Evaluate both contexts before deduplication so one rejected variant cannot hide the other.
 			plain := requeststate.WithThinkingEnabled(variantCtx, false)
 			if policy.AllowsModel(plain, requested) && policy.Supports(plain, requested) {
-				add(policy.UpstreamModel(plain, requested))
+				add(policy.UpstreamModel(plain, requested), policy.Effort)
 			}
 			thinking := requeststate.WithThinkingEnabled(variantCtx, true)
 			if policy.AllowsModel(thinking, requested) && policy.Supports(thinking, requested) {
-				add(policy.UpstreamModel(thinking, requested))
+				add(policy.UpstreamModel(thinking, requested), policy.Effort)
 			}
 			return
 		}
@@ -577,10 +603,9 @@ func (p ModelPolicy) ListingModels(ctx context.Context, requested string) []stri
 		if requireSupport && !policy.Supports(variantCtx, requested) {
 			return
 		}
-		add(policy.UpstreamModel(variantCtx, requested))
+		add(policy.UpstreamModel(variantCtx, requested), policy.Effort)
 	}
 
-	efforts := p.matchedEfforts(requested)
 	if len(efforts) == 0 {
 		addVariant(ctx, p, false)
 		return models

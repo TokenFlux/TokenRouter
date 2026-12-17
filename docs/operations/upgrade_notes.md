@@ -18,6 +18,11 @@
 
 ## 未发布与近期升级
 
+### Codex 自动发现
+
+- 新旧分组均默认开启[原生模型清单](../interfaces/model_catalog_and_marketplace.md#codex_model_catalog)，无需迁移。支持 HTTPS 自动发现的 Codex 刷新后可能用网关目录替代内置型号，部分型号专属功能可能变化。
+- 升级后抽查普通与复合 Key 的模型选择器、默认推理档位和工具。可在分组「模型」页逐组关闭；手动设置过 `model_catalog_url` 的客户端须删除该行。清单存在客户端缓存，实际权限始终由网关核验。
+
 <a id="config_version_3"></a>
 ### 配置文件版本 3 与大图交付
 

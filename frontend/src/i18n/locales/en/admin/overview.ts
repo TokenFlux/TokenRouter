@@ -673,6 +673,9 @@ export default {
       billingAndStatus: 'Billing & status',
       marketplace: 'Model marketplace display',
       showMaxDiscount: 'Show maximum discount tag',
+      codexModelCatalog: 'Codex model catalog',
+      codexModelCatalogHint:
+        'Let Codex discover this group’s coding models, reasoning levels and context windows. You can still specify models manually when this is off.',
       showMaxDiscountHint:
         'Show the maximum discount in the marketplace group header when a discount is available.',
       showRateMultiplier: 'Show multipliers to users',

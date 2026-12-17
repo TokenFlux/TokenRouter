@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
@@ -1623,4 +1624,68 @@ func TestGatewayRoutesCodexModelsManifestPathIsRemoved(t *testing.T) {
 	require.NotEmpty(t, registered[http.MethodPost+" /backend-api/codex/responses"])
 	require.Empty(t, registered[http.MethodGet+" /backend-api/codex/models"])
 	require.Equal(t, registered[http.MethodGet+" /v1/models"], registered[http.MethodGet+" /models"])
+}
+
+// TestProtocolLabCodexCatalogEffortBranches exercises the full resolver and
+// both registered discovery paths. The base supports high, but the provider
+// redirects that effort to a model that cannot use tools at high. A separate
+// mapping hits a non-whitelisted target and must not fall back to the base.
+func TestProtocolLabCodexCatalogEffortBranches(t *testing.T) {
+	attrs := modelcatalog.Attributes{
+		Context: new(48000), InputModalities: new([]string{"text", "image"}), OutputModalities: new([]string{"text"}),
+		ToolCall: new(true), Reasoning: new(true), DefaultReasoningEffort: new("medium"),
+		ReasoningOptions: new([]modelcatalog.ReasoningOption{{Type: "effort", Values: []*string{new("low"), new("medium"), new("high"), new("max")}}}),
+	}
+	variant := attrs.Clone()
+	variant.Context = new(32000)
+	variant.Conditions = new(modelcatalog.ParameterConditions{"tool_call": {Efforts: []string{"medium"}}})
+	for _, strip := range []bool{false, true} {
+		t.Run(map[bool]string{true: "stripped", false: "forwarded"}[strip], func(t *testing.T) {
+			lab := newProtocolLabRouter(t, labOptions{
+				AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
+				Providers: []labProvider{
+					{
+						Platform: "openai", Models: []string{"base", "variant"}, ModelMapping: map[string]string{"coding": "base"},
+						Credentials: map[string]any{
+							provider.EffortModelMappingCredentialKey:            map[string]any{"coding": map[string]any{"high": "variant", "low": "blocked"}},
+							provider.EffortModelMappingStripEffortCredentialKey: strip,
+						},
+					},
+					{Platform: "anthropic", Model: "converted", EnabledProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages}},
+				},
+				ModelAttributeRules: []routing.ModelAttributeRule{{Models: []string{"base", "converted"}, Attributes: attrs}, {Models: []string{"variant"}, Attributes: variant}},
+			})
+			lab.groupMu.Lock()
+			lab.group.ModelsListConfig = routing.GroupModelsListConfig{Enabled: true, Models: []string{"coding", "converted"}}
+			lab.group.MaxReasoningEffort = "high"
+			lab.groupMu.Unlock()
+			get := func(path string) *httptest.ResponseRecorder {
+				req := httptest.NewRequest(http.MethodGet, path, nil)
+				req.Header.Set("Authorization", "Bearer "+lab.APIKey)
+				req.Header.Set("User-Agent", "codex-tui/0.177.4")
+				w := httptest.NewRecorder()
+				lab.ServeHTTP(w, req)
+				return w
+			}
+			for _, path := range []string{"/v1/models?format=codex", "/models?client_version=0.177.4"} {
+				w := get(path)
+				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+				list := gjson.Parse(w.Body.String())
+				require.JSONEq(t, `["coding","converted"]`, list.Get("models.#.slug").Raw)
+				require.Equal(t, int64(32000), list.Get("models.0.context_window").Int())
+				want := `["medium"]`
+				if strip {
+					want = `["medium","high"]`
+				}
+				require.JSONEq(t, want, list.Get("models.0.supported_reasoning_levels.#.effort").Raw)
+			}
+			lab.groupMu.Lock()
+			lab.group.RoutingPolicy = routing.GroupRoutingPolicy{Enabled: true, FeaturesConfig: map[string]any{"codex_model_catalog": false}}
+			lab.groupMu.Unlock()
+			require.Equal(t, http.StatusForbidden, get("/v1/models?format=codex").Code)
+			standard := get("/models?client_version=0.177.4")
+			require.JSONEq(t, `["coding","converted"]`, gjson.Get(standard.Body.String(), "data.#.id").Raw)
+			require.False(t, gjson.Get(standard.Body.String(), "models").Exists())
+		})
+	}
 }

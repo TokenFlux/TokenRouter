@@ -143,3 +143,18 @@ func TestIsOpenAICodexModelIncludesGPT6MinorVariants(t *testing.T) {
 		}
 	}
 }
+
+// TestCatalogInstructions distinguishes a pinned template from the legacy
+// upstream fallback and ignores unregistered models with a Codex-like name.
+func TestCatalogInstructions(t *testing.T) {
+	for _, model := range []string{"gpt-5.5", "gpt-6.3-astra", "openai/gpt-5.1-codex-max", "gpt-5.2-pro"} {
+		if got := CatalogInstructions(model); got == "" || got != CodexBaseInstructionsForModel(model) {
+			t.Errorf("missing known template for %q", model)
+		}
+	}
+	for _, model := range []string{"gpt-6.9-astra", "codex-future", "other-codex", "unknown"} {
+		if CatalogInstructions(model) != "" {
+			t.Errorf("unexpected template for %q", model)
+		}
+	}
+}

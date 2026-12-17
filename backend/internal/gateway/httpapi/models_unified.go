@@ -1,14 +1,12 @@
 package httpapi
 
 import (
-	"net/http"
-
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 )
 
-// models_unified.go writes a unified model list with group display overrides
+// models_unified.go builds a unified model list with group display overrides
 // and Grok-specific effort metadata.
 // An unrestricted model list presents admitted IDs in one OpenAI envelope
 // even when their eligible routes cross platforms. Catalogue display metadata
@@ -24,7 +22,7 @@ import (
 // builder. These fields describe presentation of already admitted names, so
 // callers resolve requestability before writing this response.
 
-// WriteUnifiedModelsList presents supplied requestable IDs with catalogue
+// unifiedModelItems presents supplied requestable IDs with catalogue
 // metadata and request-local display attributes. Callers resolve eligibility
 // before invoking this writer; empty input produces an allocated empty JSON
 // data array. A nonnil group display-name override replaces the catalogue
@@ -36,11 +34,7 @@ import (
 // resolved effort choices. Ordinary entries keep catalogue ownership and
 // creation time. Model and attribute reads therefore enrich the supplied IDs
 // without introducing additional list entries.
-func (h *ModelsHandler) WriteUnifiedModelsList(c *gin.Context, ids []string) {
-	if len(ids) == 0 {
-		c.JSON(http.StatusOK, gin.H{"object": "list", "data": []any{}})
-		return
-	}
+func (h *ModelsHandler) unifiedModelItems(c *gin.Context, ids []string) []gin.H {
 	models := make([]gin.H, 0, len(ids))
 	for _, id := range ids {
 		model := h.catalog.Model(id)
@@ -57,7 +51,7 @@ func (h *ModelsHandler) WriteUnifiedModelsList(c *gin.Context, ids []string) {
 		}
 		models = append(models, item)
 	}
-	c.JSON(http.StatusOK, gin.H{"object": "list", "data": models})
+	return models
 }
 
 // unifiedGrokModel builds xAI display fields with optional effort-selection

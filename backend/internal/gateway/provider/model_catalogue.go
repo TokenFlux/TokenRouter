@@ -91,6 +91,11 @@ func (v catalogueRules) UpstreamModels(ctx context.Context, model string) []stri
 	return v.policy.ListingModels(ctx, model)
 }
 
+// UpstreamVariants additionally retains the permitted effort branches of each target.
+func (v catalogueRules) UpstreamVariants(ctx context.Context, model string) []routing.CatalogueModel {
+	return v.policy.listingVariants(ctx, model)
+}
+
 // CatalogueRules captures model rules and returns their routing catalogue
 // adapter for repeated candidate queries. Preparing an already prepared policy
 // reuses its snapshot; the provider record remains borrowed for other
@@ -115,7 +120,15 @@ func CatalogueProvider(value *provider.Record, route requeststate.AttemptRoute) 
 	for i, g := range value.ProviderGroups {
 		groups[i] = g.GroupID
 	}
-	return routing.CatalogueProvider{ProviderSnapshot: snapshot, GroupIDs: slices.Clone(value.GroupIDs), ProviderGroupIDs: groups, Passthrough: value.IsOpenAIPassthroughEnabled(), Rules: policy.CatalogueRules()}
+	return routing.CatalogueProvider{
+		ProviderSnapshot: snapshot,
+		GroupIDs:         slices.Clone(value.GroupIDs),
+		ProviderGroupIDs: groups,
+		Passthrough:      value.IsOpenAIPassthroughEnabled(),
+		Rules:            policy.CatalogueRules(),
+		ClaudeCodeOnly:   value.IsClaudeCodeOnlyEnabled(),
+		PrivacyUnset:     !value.IsPrivacySet(),
+	}
 }
 
 // CatalogueProviders prepares each supplied record with an empty attempt route

@@ -9,6 +9,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -274,6 +275,41 @@ func (s *ModelAttributeSession) Resolve(ctx context.Context, groupID int64, targ
 	// group.
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	group := s.groupLocked(ctx, groupID)
+	if group.err != nil {
+		// The retained load or copy failed, so report configuration unavailability on
+		// every attempt instead of silently resolving against a different profile.
+		return modelrules.Resolution{}, apperror.ServiceUnavailable("MODEL_ATTRIBUTES_UNAVAILABLE", "model attribute configuration is unavailable")
+	}
+	key := target.Key()
+	if result, ok := group.resolutions[key]; ok {
+		return result.Clone(), nil
+	}
+	result := s.service.resolve(s.view, group.config, target, s.service.identityCandidates())
+	// Retain detached values before returning the computed result; caller edits to
+	// its attributes or input cap cannot modify a later cache-hit resolution.
+	group.resolutions[key] = result.Clone()
+	return result, nil
+}
+
+// DisplayModels shares the session profile with gateway route eligibility.
+// Administrative batch fallback keeps the service's independent read semantics.
+func (s *ModelAttributeSession) DisplayModels(ctx context.Context, groupID int64, models []RequestableModel) (map[string]EffectiveModelAttributes, error) {
+	if s == nil || s.service == nil {
+		return nil, apperror.ServiceUnavailable("MODEL_ATTRIBUTES_UNAVAILABLE", "model attribute configuration is unavailable")
+	}
+	s.mu.Lock()
+	group := s.groupLocked(ctx, groupID)
+	s.mu.Unlock()
+	if group.err != nil {
+		return nil, group.err
+	}
+	return s.service.resolveModels(s.view, group.config, models, locale.FromContext(ctx)), nil
+}
+
+// groupLocked pins the profile or its load failure for all uses of a group,
+// including display metadata. Callers hold the session mutex.
+func (s *ModelAttributeSession) groupLocked(ctx context.Context, groupID int64) attributeGroupResult {
 	group, found := s.groups[groupID]
 	if !found {
 		group.resolutions = make(map[modelrules.TargetKey]modelrules.Resolution)
@@ -292,20 +328,7 @@ func (s *ModelAttributeSession) Resolve(ctx context.Context, groupID int64, targ
 		}
 		s.groups[groupID] = group
 	}
-	if group.err != nil {
-		// The retained load or copy failed, so report configuration unavailability on
-		// every attempt instead of silently resolving against a different profile.
-		return modelrules.Resolution{}, apperror.ServiceUnavailable("MODEL_ATTRIBUTES_UNAVAILABLE", "model attribute configuration is unavailable")
-	}
-	key := target.Key()
-	if result, ok := group.resolutions[key]; ok {
-		return result.Clone(), nil
-	}
-	result := s.service.resolve(s.view, group.config, target, s.service.identityCandidates())
-	// Retain detached values before returning the computed result; caller edits to
-	// its attributes or input cap cannot modify a later cache-hit resolution.
-	group.resolutions[key] = result.Clone()
-	return result, nil
+	return group
 }
 
 // resolve detects the target's service identity and merges its matching active

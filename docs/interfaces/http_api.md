@@ -11,7 +11,7 @@
 - [认证与安全机制](#认证与安全机制)：各类凭据的授权范围与外部支付管理集成。
 - [关键业务接口约定](#关键业务接口约定)：
   - [身份登录与 One Tap](#身份登录与-one-tap)、[API Key 结算策略](#api-key-结算策略)、[API Key 凭据轮换](#api_key_rotation)。
-  - [分组协议、价格与路由策略](#分组协议价格与路由策略)、[提供商管理、测试与调度诊断](#提供商管理测试与调度诊断)、[创作台接口与管理设置](#创作台接口与管理设置)。
+  - [Codex 模型发现](#codex_model_discovery)、[分组协议、价格与路由策略](#分组协议价格与路由策略)、[提供商管理、测试与调度诊断](#提供商管理测试与调度诊断)、[创作台接口与管理设置](#创作台接口与管理设置)。
   - [支付管理恢复](#payment_admin_recovery)、[用户专属充值倍率与下单校验](#personal_recharge_multiplier_api)、[订阅自助撤销](#subscription_self_revoke_api)、[使用记录后台导出与统计筛选](#usage_export_tasks_api)。
   - [公告接口](#announcement_api)、[社交分享封面](#social_share_image)、[站点页面](#site_pages)、[备份与系统维护](#备份与系统维护)、[SystemOne 与 MCP OAuth 入口](#systemone-与-mcp-oauth-入口)。
 - [面板命令幂等](#write_idempotency)：幂等键构成、重放、冲突和存储故障策略。
@@ -155,6 +155,20 @@ RequestLogger
 
 - 错误处理：非正整数 ID 返回 `400`；Key 不存在、不属于当前用户或系统托管统一返回 `404`；团队 Key 返回与编辑操作一致的团队上下文错误；读取后被并发修改返回 `409 API_KEY_ROTATION_CONFLICT`，调用方须刷新后重试。
 - 领域语义：配置与用量保留、缓存失效及并发轮换规则见 [API Key 凭据轮换](../domains/identity_and_tenancy.md#api_key_rotation)。
+
+<a id="codex_model_discovery"></a>
+### Codex 模型发现
+
+`GET /v1/models` 与裸 `GET /models` 复用 Key 鉴权、权益检查和本地目录，响应标记 `Cache-Control: private, no-store`。[分组开关与清单字段](model_catalog_and_marketplace.md#codex_model_catalog)只控制额外的 Codex 表示。
+
+| 条件 | 行为 |
+| --- | --- |
+| 普通请求 | 保留标准 `object` 与 `data` |
+| 合法 `client_version` 且识别为 Codex 官方客户端，或同版本自定义 app-server 的 Originator 与 UA 配对 | 在标准响应中追加 `models`。无合格条目或完整 JSON 超过 1 MiB 时省略该字段，允许客户端回退 |
+| 显式 `?format=codex`，优先于自动识别 | 仅返回 `models` 数组，无合格条目返回空数组。全部可见分组关闭时返回 403 `CODEX_MODEL_CATALOG_DISABLED`。无需身份提示，不受自动发现体积限制 |
+| 清单目录或属性解析失败 | 返回 503 `MODEL_ATTRIBUTES_UNAVAILABLE` |
+
+客户端标识只参与格式协商。清单不代理上游，`/backend-api/codex/models` 保留 404。
 
 ### 分组协议、价格与路由策略
 

@@ -158,6 +158,15 @@
         @select-provider="(rule, provider) => emit('selectProvider', rule, provider)"
         @remove-provider="(rule, id) => emit('removeProvider', rule, id)"
       />
+      <SettingsSection>
+        <SettingToggleRow
+          :id="`${idPrefix}-codex-model-catalog`"
+          v-model="codexModelCatalog"
+          :label="t('admin.groups.settings.codexModelCatalog')"
+          :hint="t('admin.groups.settings.codexModelCatalogHint')"
+          setting="codex_model_catalog"
+        />
+      </SettingsSection>
       <GroupModelsListFields
         :id-prefix="idPrefix"
         :state="modelsList"
@@ -814,6 +823,21 @@ const savedProbeProtocolLabel = computed(
       (entry) => entry.id === form.value.availability_probe_protocol,
     )?.name ?? form.value.availability_probe_protocol,
 )
+
+// codexModelCatalog treats missing values on old and new groups as enabled.
+// Editing the independent discovery switch retains all other feature settings.
+const codexModelCatalog = computed({
+  get: () => form.value.routing_policy.features_config.codex_model_catalog !== false,
+  set: (enabled: boolean) => {
+    form.value.routing_policy = {
+      ...form.value.routing_policy,
+      features_config: {
+        ...form.value.routing_policy.features_config,
+        codex_model_catalog: enabled,
+      },
+    }
+  },
+})
 
 // showMarketplaceMaxDiscount controls the marketplace discount badge independently
 // of the group's user-facing rate visibility.

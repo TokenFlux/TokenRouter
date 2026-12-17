@@ -652,6 +652,9 @@ export default {
       billingAndStatus: '计费与状态',
       marketplace: '模型广场展示',
       showMaxDiscount: '显示「最高优惠」标签',
+      codexModelCatalog: 'Codex 模型清单',
+      codexModelCatalogHint:
+        '让 Codex 自动发现本组可用的编码模型、推理档位和上下文窗口。关闭后仍可手动指定模型。',
       showMaxDiscountHint: '在模型广场的分组标题处显示最高优惠，有有效折扣时展示。',
       showRateMultiplier: '向用户显示倍率',
       showRateMultiplierHint:

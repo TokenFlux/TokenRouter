@@ -76,6 +76,21 @@ describe('按客户端能力配置 Key', () => {
     ])
     expect(wrapper.get('pre').text()).toContain('model = "gpt-custom"')
   })
+  // The optional compatibility line uses the same deployment prefix and never
+  // includes the credential or changes the normal generated configuration.
+  it('单独复制旧版 Codex 兼容地址并保留部署前缀', async () => {
+    const wrapper = create()
+    await wrapper.setProps({ baseUrl: 'https://api.example.com/proxy/v1/' })
+    const selector = '[data-testid="copy-codex-catalog"]'
+    expect(wrapper.find(selector).exists()).toBe(false)
+    await wrapper.findAll('[role="tab"]')[1].trigger('click')
+    expect(wrapper.get('pre').text()).not.toContain('model_catalog_url')
+    await wrapper.get(selector).trigger('click')
+    expect(copy).toHaveBeenLastCalledWith(
+      'model_catalog_url = "https://api.example.com/proxy/v1/models?format=codex"',
+    )
+    wrapper.unmount()
+  })
   // A bound group has no requestable models in its catalog. The test protects the empty-
   // model explanation and rejects configuration containing an invented example model.
   it('没有可请求模型时不写入默认示例', () => {
@@ -125,6 +140,7 @@ describe('按客户端能力配置 Key', () => {
       compositeGroups: [{ group_id: 7, prefix: 'shared', group: mixedGroup }],
     })
     expect(wrapper.text()).toContain('shared/claude-custom')
+    expect(wrapper.text()).toContain('model_catalog_url')
     await wrapper.get('button').trigger('click')
     expect(copy).toHaveBeenCalledWith('shared/claude-custom')
     wrapper.unmount()

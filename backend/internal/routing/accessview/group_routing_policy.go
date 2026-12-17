@@ -48,6 +48,14 @@ type GroupRoutingPolicy struct {
 	FeaturesConfig GroupFeaturesConfig `json:"features_config"`
 }
 
+// CodexModelCatalogEnabled preserves automatic discovery for older groups.
+// Only an explicit false opts out, independently of the custom model list.
+// @project-doc docs/interfaces/model_catalog_and_marketplace.md#codex_model_catalog
+func (f GroupFeaturesConfig) CodexModelCatalogEnabled() bool {
+	enabled, ok := f["codex_model_catalog"].(bool)
+	return !ok || enabled
+}
+
 // HideRateMultiplier reports whether user-facing views should suppress group
 // and personal rates. Only an explicit boolean true under the original
 // marketplace key hides them, so older groups keep their display defaults.
@@ -64,6 +72,10 @@ func (GroupFeaturesConfig) JSONSchemaDefinition() map[string]any {
 		"type":        []string{"object", "null"},
 		"description": "Group feature toggles for gateway compatibility and user-facing displays. Unknown keys are preserved.",
 		"properties": map[string]any{
+			"codex_model_catalog": map[string]any{
+				"type": "boolean", "default": true,
+				"description": "Include eligible coding models from this group in Codex model discovery. Does not change request admission.",
+			},
 			"marketplace_runtime_metrics": map[string]any{
 				"type":        []string{"object", "null"},
 				"description": "Opt-in model runtime performance curves shown on the model marketplace; all metrics default to false.",

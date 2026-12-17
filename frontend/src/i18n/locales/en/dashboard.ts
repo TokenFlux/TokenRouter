@@ -296,6 +296,9 @@ export default {
       shell: 'Shell',
       noModels: 'This group has no models available for this client',
       directAuth: 'Store the API key in the configuration file',
+      codexCatalog: 'Model catalog for older Codex clients',
+      codexCatalogHint:
+        'Recent Codex clients discover models automatically over HTTPS. For older clients, paste this line under [model_providers.tokenrouter] in config.toml. If the group disables discovery, remove the line to restore the bundled list.',
       directAuthDescription:
         'Writes the key to config.toml instead of generating auth.json, so any existing sign-in stays untouched.',
       websocketDescription:

@@ -28,6 +28,31 @@ import (
 // identity; conflicting final names are marked ambiguous so display callers can
 // report unknown pricing rather than choose a provider arbitrarily.
 
+// CatalogueModel retains the wire identity and any provider effort branches
+// that reach it. An unrestricted provider leaves Scope nil.
+type CatalogueModel struct {
+	ID    string                // final upstream model
+	Scope *CatalogueEffortScope // optional routing constraints
+}
+
+// CatalogueEffortScope separates the ordinary route from effort-specific
+// overrides. Overrides includes blocked branches so their efforts cannot
+// silently reselect the ordinary model after eligibility filtering.
+type CatalogueEffortScope struct {
+	Overrides []string // all matching effort rules
+	Matched   []string // permitted overrides selecting this target
+	Ordinary  bool     // target also reachable without an override
+	Strip     bool     // matched overrides consume the effort before encoding
+}
+
+// CatalogueRoutePolicy retains client restrictions that cannot be inferred
+// from attributes, even when two providers use the same model identity.
+type CatalogueRoutePolicy struct {
+	Efforts        *CatalogueEffortScope // selection by wire effort
+	ClaudeCodeOnly bool                  // rejects Responses clients
+	PrivacyUnset   bool                  // excludes this provider from privacy-required groups
+}
+
 // RequestableModel records an eligible client identity, its execution routes,
 // and its public pricing identity.
 type RequestableModel struct {
@@ -35,8 +60,11 @@ type RequestableModel struct {
 	// client/upstream protocol identity for attribute resolution. Compact adapters
 	// can select a different final model from UpstreamModels.
 	AttributeTargets []modelrules.Target
-	UpstreamModels   []string                // eligible final upstream names
-	Protocols        []capability.ProtocolID // supported client entry protocols
+	// RoutePolicies is sparse and indexed by AttributeTargets position. Two
+	// accounts may serve the same target under different branch conditions.
+	RoutePolicies  map[int]CatalogueRoutePolicy `json:"-"`
+	UpstreamModels []string                     // eligible final upstream names
+	Protocols      []capability.ProtocolID      // supported client entry protocols
 	// NativeProtocols contains a client protocol when every provider contributing
 	// that protocol executes it directly. A converted contributing route removes
 	// that marker while Protocols still includes the entry.
@@ -87,6 +115,8 @@ type CatalogueRules interface {
 	// input under prepared provider rules. The resolver applies any upstream-stage
 	// group restriction to each returned name before retaining routes.
 	UpstreamModels(context.Context, string) []string
+	// UpstreamVariants preserves branch constraints for route projection.
+	UpstreamVariants(context.Context, string) []CatalogueModel
 }
 
 // CatalogueProvider combines copied candidate fields with prepared rules for a
@@ -99,6 +129,8 @@ type CatalogueProvider struct {
 	// providers have already been scoped by their caller.
 	GroupIDs         []int64 // direct provider membership identifiers
 	ProviderGroupIDs []int64 // relationship-derived membership identifiers
+	ClaudeCodeOnly   bool    // restricted to Claude Code clients
+	PrivacyUnset     bool    // required privacy settings absent
 	Passthrough      bool    // provider passthrough mode hint
 	// Rules is the required prepared model-rule implementation for this provider.
 	// Its adapter can retain the original record, so callers keep that
@@ -158,6 +190,24 @@ type requestableQuery struct {
 	billingSource  string                      // chosen public billing stage
 	candidates     []string                    // finite ordered concrete identities
 	result         RequestableModelsResult     // initial query restriction evidence
+}
+
+// Select reports whether the target serves this effort and the effort seen
+// by its encoder. An empty effort selects the ordinary route.
+func (s *CatalogueEffortScope) Select(effort string) (string, bool) {
+	if s == nil {
+		return effort, true
+	}
+	if !slices.Contains(s.Overrides, effort) {
+		return effort, s.Ordinary
+	}
+	if !slices.Contains(s.Matched, effort) {
+		return "", false
+	}
+	if s.Strip {
+		return "", true
+	}
+	return effort, true
 }
 
 // ResolveWithProviders returns the eligible catalogue from finite configured
@@ -524,6 +574,7 @@ func (q *requestableQuery) resolve(ctx context.Context, requestedModel string) (
 
 	upstreamModels := make([]string, 0, len(providers))
 	var attributeTargets []modelrules.Target
+	var routePolicies map[int]CatalogueRoutePolicy
 	var protocols []capability.ProtocolID
 	// Each client entry combines all contributing provider routes. One converted
 	// route clears its native marker so display consumers do not infer universal
@@ -538,7 +589,8 @@ func (q *requestableQuery) resolve(ctx context.Context, requestedModel string) (
 		if !provider.Rules.Supports(ctx, groupMappedModel) {
 			continue
 		}
-		for _, upstreamModel := range provider.Rules.UpstreamModels(ctx, groupMappedModel) {
+		for _, variant := range provider.Rules.UpstreamVariants(ctx, groupMappedModel) {
+			upstreamModel := variant.ID
 			if policy != nil && policy.RestrictModels && policy.RestrictionSource() == BillingModelSourceUpstream && policy.IsModelRestricted(upstreamModel) {
 				continue
 			}
@@ -572,6 +624,16 @@ func (q *requestableQuery) resolve(ctx context.Context, requestedModel string) (
 						continue
 					}
 				}
+				if source == capability.ProtocolOpenAIResponses && (variant.Scope != nil || provider.ClaudeCodeOnly || provider.PrivacyUnset) {
+					if routePolicies == nil {
+						routePolicies = make(map[int]CatalogueRoutePolicy)
+					}
+					routePolicies[len(attributeTargets)] = CatalogueRoutePolicy{
+						Efforts:        variant.Scope,
+						ClaudeCodeOnly: provider.ClaudeCodeOnly,
+						PrivacyUnset:   provider.PrivacyUnset,
+					}
+				}
 				attributeTargets = append(attributeTargets, target)
 				contributed = true
 				if source == "" {
@@ -601,7 +663,14 @@ func (q *requestableQuery) resolve(ctx context.Context, requestedModel string) (
 		}
 	}
 	slices.Sort(upstreamModels)
-	resolved := RequestableModel{ID: requestedModel, Protocols: protocols, NativeProtocols: nativeProtocols, UpstreamModels: slices.Compact(upstreamModels), AttributeTargets: attributeTargets}
+	resolved := RequestableModel{
+		ID:               requestedModel,
+		Protocols:        protocols,
+		NativeProtocols:  nativeProtocols,
+		UpstreamModels:   slices.Compact(upstreamModels),
+		AttributeTargets: attributeTargets,
+		RoutePolicies:    routePolicies,
+	}
 	switch billingSource {
 	case BillingModelSourceRequested:
 		resolved.PricingModel = requestedModel

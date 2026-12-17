@@ -169,70 +169,47 @@ func customListEnabled(g *routing.Group) bool {
 	return (&routing.Group{ModelsListConfig: g.ModelsListConfig}).CustomModelsListEnabled()
 }
 
-// Models resolves locally eligible model IDs and writes their selected
-// response envelope. It reads current Key and route platform data, and a
-// composite Key delegates to authorized binding aggregation. Custom lists are
-// applied before concrete Key aliases are appended.
-//
-// The initial eligible routes also supply group display attributes. A forced
-// platform constrains ordinary-Key resolution and protocol presentation; an
-// unrestricted list uses the unified OpenAI envelope. An empty resolution
-// remains empty, so metadata lookup cannot introduce a model that failed
-// configured eligibility.
+// Models resolves the local catalogue once for both standard discovery
+// and optional Codex metadata. Forced-platform endpoints retain their
+// existing presentation.
 func (h *ModelsHandler) Models(c *gin.Context) {
 	done, accepted := h.BeginRequest(c, "openai")
 	if !accepted {
 		return
 	}
 	defer done()
-
-	apiKey, _ := h.backend.Access(c)
-	if apiKey != nil && apiKey.IsComposite {
-		models := h.CompositeRequestableModels(c, apiKey, "")
-		if !c.IsAborted() {
-			h.WriteCompositeModelsList(c, models)
-		}
-		return
-	}
-
-	var groupID *int64
+	c.Header("Cache-Control", "private, no-store")
+	key, _ := h.backend.Access(c)
 	var platform string
-
-	if apiKey != nil && apiKey.Group != nil {
-		groupID = &apiKey.Group.ID
+	if forced, ok := h.backend.ForcedPlatform(c); ok {
+		platform = strings.TrimSpace(forced)
 	}
-	if forcedPlatform, ok := h.backend.ForcedPlatform(c); ok && strings.TrimSpace(forcedPlatform) != "" {
-		platform = forcedPlatform
-	}
-
-	// Resolve configured candidate routes before metadata lookup so display names
-	// and Key aliases cannot add models that group or provider policy rejected.
-	resolution := h.backend.Resolve(c.Request.Context(), groupID, platform)
-	if resolution.Err != nil {
-		DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, http.StatusServiceUnavailable, "api_error", "MODEL_ATTRIBUTES_UNAVAILABLE", resolution.Err.Error(), false, false)
-		return
-	}
-	h.captureModelAttributes(c, groupID, resolution.Models, "")
-	availableModels := routing.RequestableModelIDs(resolution.Models)
-	if apiKey != nil && apiKey.Group != nil && customListEnabled(apiKey.Group) {
-		// Intersect before adding aliases so their target needs to remain visible
-		// under both configured request eligibility and the group display selection.
-		availableModels = FilterModelsByCustomList(availableModels, nil, apiKey.Group.ModelsListConfig.Models)
-		availableModels = apikey.AppendAPIKeyModelAliases(availableModels, apiKey.ModelMapping)
-		h.WriteCustomModelsList(c, platform, availableModels)
-		return
-	}
-	if apiKey != nil {
-		availableModels = apikey.AppendAPIKeyModelAliases(availableModels, apiKey.ModelMapping)
-	}
-
-	// An unrestricted catalogue combines platforms in one OpenAI list envelope,
-	// while each entry retains its own resolved display and ownership metadata.
+	mode := standardCatalog
 	if platform == "" {
-		h.WriteUnifiedModelsList(c, availableModels)
+		mode = codexCatalogMode(c)
+	}
+	list, err := h.resolveModelList(c, key, platform, mode)
+	if err != nil {
+		DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, http.StatusServiceUnavailable, "api_error", "MODEL_ATTRIBUTES_UNAVAILABLE", err.Error(), false, false)
 		return
 	}
-	h.WriteDefaultModelsList(c, platform, availableModels)
+	if mode == explicitCodexCatalog {
+		if !list.enabled {
+			DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, http.StatusForbidden, "permission_error", "CODEX_MODEL_CATALOG_DISABLED", "Codex model catalog is disabled for this API key's groups", false, false)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"models": list.codex})
+		return
+	}
+	if key != nil && key.IsComposite {
+		list.write(c, compositeModelItems(list.ids))
+	} else if platform == "" {
+		list.write(c, h.unifiedModelItems(c, list.ids))
+	} else if key != nil && customListEnabled(key.Group) {
+		h.WriteCustomModelsList(c, platform, list.ids)
+	} else {
+		h.WriteDefaultModelsList(c, platform, list.ids)
+	}
 }
 
 // AntigravityModels lists names eligible for the forced Antigravity route in
@@ -252,92 +229,21 @@ func (h *ModelsHandler) AntigravityModels(c *gin.Context) {
 	defer done()
 
 	apiKey, _ := h.backend.Access(c)
+	c.Header("Cache-Control", "private, no-store")
+	list, err := h.resolveModelList(c, apiKey, capability.PlatformAntigravity, standardCatalog)
+	if err != nil {
+		if apiKey != nil && apiKey.IsComposite {
+			DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, http.StatusServiceUnavailable, "api_error", "MODEL_ATTRIBUTES_UNAVAILABLE", err.Error(), false, false)
+		} else {
+			DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(c, http.StatusServiceUnavailable, "api_error", err.Error(), false)
+		}
+		return
+	}
 	if apiKey != nil && apiKey.IsComposite {
-		models := h.CompositeRequestableModels(c, apiKey, capability.PlatformAntigravity)
-		if !c.IsAborted() {
-			h.WriteCompositeModelsList(c, models)
-		}
+		list.write(c, compositeModelItems(list.ids))
 		return
 	}
-	var groupID *int64
-	if apiKey != nil && apiKey.Group != nil {
-		value := apiKey.Group.ID
-		groupID = &value
-	}
-	if h != nil && h.backend.Available() {
-		resolution := h.backend.Resolve(c.Request.Context(), groupID, capability.PlatformAntigravity)
-		if resolution.Err != nil {
-			DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(c, http.StatusServiceUnavailable, "api_error", resolution.Err.Error(), false)
-			return
-		}
-		modelIDs := routing.RequestableModelIDs(resolution.Models)
-		if apiKey != nil && apiKey.Group != nil && customListEnabled(apiKey.Group) {
-			modelIDs = FilterModelsByCustomList(modelIDs, nil, apiKey.Group.ModelsListConfig.Models)
-		}
-		if apiKey != nil {
-			modelIDs = apikey.AppendAPIKeyModelAliases(modelIDs, apiKey.ModelMapping)
-		}
-		if len(modelIDs) > 0 || resolution.Restricted || groupID != nil {
-			h.WriteClaudeCompatiblePlatformModelsList(c, capability.PlatformAntigravity, modelIDs)
-			return
-		}
-	} else if groupID != nil {
-		h.WriteClaudeCompatiblePlatformModelsList(c, capability.PlatformAntigravity, nil)
-		return
-	}
-	h.WriteClaudeCompatiblePlatformModelsList(c, capability.PlatformAntigravity, nil)
-}
-
-// CompositeRequestableModels aggregates prefixed model IDs from authorized
-// composite bindings in their saved order. Missing handler, catalogue,
-// request or Key returns nil, as does a missing required subscription. Each
-// group first passes user, activity and subscription checks.
-//
-// Configured candidates are resolved under the optional platform restriction,
-// intersected with custom lists, and expanded with concrete Key aliases. The
-// binding prefix is added after these checks so one public name identifies
-// its group and eligible model. Duplicate prefixed IDs retain their first
-// occurrence in the aggregate.
-func (h *ModelsHandler) CompositeRequestableModels(c *gin.Context, apiKey *apikey.APIKey, requiredPlatform string) []string {
-	if h == nil || !h.backend.Available() || c == nil || c.Request == nil || apiKey == nil {
-		return nil
-	}
-	preferredSubscription, ready := h.CompositePreferredSubscription(c, apiKey)
-	if !ready {
-		return nil
-	}
-	ctx := h.primeCompositeGroupAttributes(c.Request.Context(), apiKey, preferredSubscription, nil)
-	models := make([]string, 0)
-	seen := make(map[string]struct{})
-	for _, binding := range apiKey.CompositeGroups {
-		group := binding.Group
-		if !CompositeGroupAvailableToUser(apiKey, preferredSubscription, group) {
-			continue
-		}
-		groupID := group.ID
-		resolution := h.backend.Resolve(ctx, &groupID, requiredPlatform)
-		if resolution.Err != nil {
-			DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, http.StatusServiceUnavailable, "api_error", "MODEL_ATTRIBUTES_UNAVAILABLE", resolution.Err.Error(), false, false)
-			c.Abort()
-			return nil
-		}
-		available := routing.RequestableModelIDs(resolution.Models)
-		if customListEnabled(group) {
-			available = FilterModelsByCustomList(available, nil, group.ModelsListConfig.Models)
-		}
-		// Expand aliases within each eligible group before adding its prefix. This
-		// prevents an alias from borrowing target availability from a different binding.
-		available = apikey.AppendAPIKeyModelAliases(available, apiKey.ModelMapping)
-		for _, model := range available {
-			prefixed := binding.Prefix + "/" + model
-			if _, exists := seen[prefixed]; exists {
-				continue
-			}
-			seen[prefixed] = struct{}{}
-			models = append(models, prefixed)
-		}
-	}
-	return models
+	h.WriteClaudeCompatiblePlatformModelsList(c, capability.PlatformAntigravity, list.ids)
 }
 
 // CompositePreferredSubscription supplies subscription-only catalogue
@@ -387,11 +293,11 @@ func (h *ModelsHandler) primeCompositeGroupAttributes(
 	return ctx
 }
 
-// WriteCompositeModelsList writes already-prefixed IDs in the OpenAI list
+// compositeModelItems formats already-prefixed IDs in the OpenAI list
 // envelope. It uses the public ID as display name, TokenRouter ownership, and
 // empty or zero timestamps because group aggregation supplies no merged
 // vendor metadata.
-func (h *ModelsHandler) WriteCompositeModelsList(c *gin.Context, modelIDs []string) {
+func compositeModelItems(modelIDs []string) []gin.H {
 	models := make([]gin.H, 0, len(modelIDs))
 	for _, modelID := range modelIDs {
 		models = append(models, gin.H{
@@ -399,7 +305,7 @@ func (h *ModelsHandler) WriteCompositeModelsList(c *gin.Context, modelIDs []stri
 			"created_at": "", "owned_by": "token-router", "display_name": modelID,
 		})
 	}
-	c.JSON(http.StatusOK, gin.H{"object": "list", "data": models})
+	return models
 }
 
 // WriteModelsList writes Claude-compatible entries using the supplied IDs and
@@ -427,7 +333,7 @@ func (h *ModelsHandler) WriteModelsList(c *gin.Context, modelIDs []string) {
 func (h *ModelsHandler) WriteCustomModelsList(c *gin.Context, platform string, modelIDs []string) {
 	switch platform {
 	case "", capability.PlatformOpenAI:
-		h.WriteUnifiedModelsList(c, modelIDs)
+		c.JSON(http.StatusOK, gin.H{"object": "list", "data": h.unifiedModelItems(c, modelIDs)})
 	case capability.PlatformGrok:
 		h.WriteGrokModelsList(c, modelIDs)
 	default:

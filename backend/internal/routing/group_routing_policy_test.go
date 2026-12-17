@@ -127,3 +127,16 @@ func TestGroupPolicyReadFailureDoesNotAllowRequests(t *testing.T) {
 	require.True(t, corrupt.Enabled)
 	require.True(t, corrupt.RestrictModels)
 }
+
+// TestCodexModelCatalogPolicy checks the upgrade default and boolean-only writes.
+func TestCodexModelCatalogPolicy(t *testing.T) {
+	var policy GroupRoutingPolicy
+	require.True(t, policy.FeaturesConfig.CodexModelCatalogEnabled())
+	for _, enabled := range []bool{true, false} {
+		policy.FeaturesConfig = map[string]any{"codex_model_catalog": enabled}
+		require.NoError(t, ValidateGroupRoutingPolicy(policy))
+		require.Equal(t, enabled, policy.FeaturesConfig.CodexModelCatalogEnabled())
+	}
+	policy.FeaturesConfig["codex_model_catalog"] = "false"
+	require.Error(t, ValidateGroupRoutingPolicy(policy))
+}

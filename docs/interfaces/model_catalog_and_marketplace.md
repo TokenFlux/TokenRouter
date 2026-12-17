@@ -5,6 +5,7 @@
 ## 章节导航
 
 - [目录解析](#目录解析)：修改 `/models`、默认模型或可请求交集时读取。
+- [Codex 原生模型清单](#codex_model_catalog)：分组开关、编码模型准入、最小元数据和客户端配置。
 - [市场可见性](#市场可见性)：修改公开分组过滤、品牌或排序时读取。
 - [模型运行数据](#marketplace_runtime_metrics)：核对指标、样本阈值及展示规则时读取。
 - [目录元数据查询](#目录元数据查询)：修改名称写法、档位别名和能力来源时读取。
@@ -73,6 +74,25 @@
 - Key 列表内嵌分组缺少目录时，前端按分组 ID 复用可见分组列表。`/api/v1/groups/available` 的 `include_models` 默认为 `true`，使用记录和仪表盘筛选传 `false` 以跳过模型、协议和属性解析。
 - Claude Code、Codex、Gemini、Grok、OpenCode 和 CC Switch 的导出按所选客户端协议与实际模型生成：存在 `model_protocols` 时按其过滤，目录为空时不虚构示例。
 - 导出遇到 Key 级映射（精确或最长末尾通配符）时按一跳目标整理模型和协议，复合 Key 示例加回绑定前缀；导出不会按品牌或模型名追加 `/antigravity` 等强制平台路径，`tf` CLI 回环协议保持原格式。
+
+<a id="codex_model_catalog"></a>
+## Codex 原生模型清单
+
+分组「模型」页的 `routing_policy.features_config.codex_model_catalog` 为独立布尔开关，缺省开启。关闭仅移除该组的 Codex 清单条目，保留标准列表与手动请求资格。接口协商和体积限制见 [HTTP 接口](http_api.md#codex_model_discovery)。
+
+### 资格和能力
+
+- 与标准列表共享本地候选、分组顺序、自定义列表和 [Key 权限](../domains/api_key_routing.md#model_list_projection)。复合 Key 先按绑定逐组验证授权和指定订阅，再按开关选组。精确别名和命中通配规则的具体名称继承一跳目标的资格与属性，最后加前缀。通配来源不展开。
+- 仅考虑允许 Responses HTTP 的分组和实际承接该入口的路线（含转换），不将 Chat、WS 或 Compact 入口的属性混入。默认请求须有可用路线，各路线须明确支持文本输入输出、工具调用及正数上下文。沿用 [属性解析](#model_attributes) 和同一请求快照，不查询上游。
+- 仅展示普通推理档位。按提供商普通及 effort 分支核实可达目标，工具条件以实际编码时的推理状态求值。省略会被分组改写、降档、拒绝、目标不支持或无法调用工具的选择。预算型思考不换算为档位。订阅、计费、传输和最终请求准入仍由网关执行。
+- 模态只发布各路线共同接受的 text、image、audio，音频还须通过 Responses 编码能力检查。上下文取共同的最小已知窗口并受输入上限约束。仅所有路线声明一致且可选的默认推理档位才下发。
+
+### 客户端行为
+
+- 完整公开请求名作为 `slug`，别名和带前缀的名称同时用作展示名。优先级沿用目录顺序。固定发送 Codex 所需的可见性、API 标记、Shell、工具截断、verbosity、推理选项和空实验工具数组，已验证的工具路线使用 freeform 补丁工具。
+- `model_messages.instructions_template` 只取已确认 OpenAI 目标的[内置模板](openai_upstream.md#codex_instructions)。跨厂商、模板不一致或未知型号使用中性编码指令。上游返回的指令、权限配置和内部路由身份均不对外传递。
+- 远程清单替代客户端内置清单，同名型号不合并。未发送的压缩阈值、加速档、审批、多代理、Lite、持续推理等配置采用客户端通用默认行为，可能与原生型号预设不同。
+- Codex 默认导出保留原有两种鉴权方式。旧版可从密钥使用说明单独复制同源的 `model_catalog_url` 到 provider 配置中。分组关闭后，删除该行以恢复客户端默认发现。复合 Key 保持 HTTP 限制。
 
 <a id="marketplace_visibility"></a>
 ## 市场可见性

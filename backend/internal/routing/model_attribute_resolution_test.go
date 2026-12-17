@@ -59,6 +59,9 @@ func TestModelAttributeSessionSnapshotAndConcurrentReads(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 100, *first.Attributes.OutputLimit)
 	limit = 200
+	display, err := session.DisplayModels(ctx, 1, []RequestableModel{{ID: "alias", AttributeTargets: []modelrules.Target{target}}})
+	require.NoError(t, err)
+	require.Equal(t, 100, *display["alias"].OutputLimit)
 	var workers sync.WaitGroup
 	// Concurrent callers reuse the captured profile and receive detached cache
 	// results, so their mutations must not affect each other or the retained

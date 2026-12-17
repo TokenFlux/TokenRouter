@@ -158,6 +158,14 @@ export function availableClients(protocols: readonly ProtocolID[]): ClientKind[]
  * quote converts a string to the JSON literal used in generated configuration.
  */
 const quote = (value: string) => JSON.stringify(value)
+
+/** gatewayRoot strips an existing API version before constructing provider URLs. */
+const gatewayRoot = (url: string) => url.replace(/\/+$/, '').replace(/\/v1(?:beta)?$/, '')
+
+/** codexCatalogSetting is copied separately so automatic discovery stays the default. */
+export function codexCatalogSetting(baseUrl: string): string {
+  return `model_catalog_url = ${quote(`${gatewayRoot(baseUrl)}/v1/models?format=codex`)}`
+}
 /**
  * unixQuote represents a value as a single shell argument using single-quoted
  * segments. Ordinary characters remain inside those segments, including dollar
@@ -235,7 +243,7 @@ export function buildClientConfig(input: {
 }): ClientConfigFile[] {
   if (!input.model || input.model.includes('*')) return []
   const { client, protocol, model, apiKey, shell } = input
-  const base = input.baseUrl.replace(/\/+$/, '').replace(/\/v1(?:beta)?$/, '')
+  const base = gatewayRoot(input.baseUrl)
   const apiBase = `${base}/v1`
   const terminal = shell === 'unix' ? 'Terminal' : shell === 'cmd' ? 'CMD' : 'PowerShell'
   if (client === 'claude')

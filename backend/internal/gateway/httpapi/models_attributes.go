@@ -52,9 +52,9 @@ type modelDisplayAttributes struct {
 // Map value assignments retain shared nested attribute storage, so display
 // consumers treat those values as read-only. Request-local state subsequently
 // controls lookup even when a requested model has no stored attributes.
-func (h *ModelsHandler) captureModelAttributes(c *gin.Context, groupID *int64, models []routing.RequestableModel, prefix string) {
+func (h *ModelsHandler) captureModelAttributes(c *gin.Context, groupID *int64, models []routing.RequestableModel, prefix string) error {
 	if h.attributes == nil || groupID == nil {
-		return
+		return nil
 	}
 	value := &modelDisplayAttributes{values: map[string]modelcatalog.Attributes{}, grok: map[string]bool{}}
 	if prior := modelDisplayFromContext(c); prior != nil {
@@ -62,7 +62,9 @@ func (h *ModelsHandler) captureModelAttributes(c *gin.Context, groupID *int64, m
 	}
 	// Attribute errors do not remove eligible routes. Continue collecting their
 	// platform flags so display can classify Grok entries with unknown attributes.
-	attributes, err := h.attributes.ResolveModels(c.Request.Context(), *groupID, models)
+	ctx := c.Request.Context()
+	session := routing.ModelAttributesFromContext(ctx)
+	attributes, err := session.DisplayModels(ctx, *groupID, models)
 	for _, model := range models {
 		id := prefix + model.ID
 		if err == nil {
@@ -83,6 +85,7 @@ func (h *ModelsHandler) captureModelAttributes(c *gin.Context, groupID *int64, m
 		}
 	}
 	c.Set(modelAttributesContextKey, value)
+	return err
 }
 
 // displayAttributes chooses display metadata for a public model ID while

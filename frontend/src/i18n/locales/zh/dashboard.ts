@@ -283,6 +283,9 @@ export default {
       shell: '终端环境',
       noModels: '此分组没有适用于当前客户端的模型',
       directAuth: '将 API Key 写入配置文件',
+      codexCatalog: '旧版 Codex 模型清单配置',
+      codexCatalogHint:
+        '新版 Codex 会自动发现 HTTPS 网关的模型。旧版可将下方一行粘贴到 config.toml 的 [model_providers.tokenrouter] 下。分组关闭清单后，删除该行即可恢复内置列表。',
       directAuthDescription:
         '开启后 Key 写入 config.toml，不再生成 auth.json，已有的登录信息不会被覆盖。',
       websocketDescription:
