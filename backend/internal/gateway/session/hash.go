@@ -20,8 +20,8 @@ import (
 // includes client-source fields when SessionContext is present. A supplied
 // context can therefore produce a hash even when there is no message text.
 //
-// Messages and Gemini fallback hashing includes all extracted message text, so
-// a longer transcript can change the hash. Responses uses leading instruction
+// Messages uses all readable text. Gemini stops at the first model turn so
+// a returned thought signature keeps the original affinity. Responses uses leading instruction
 // text and the first user or input-text anchor when no message text was
 // appended, keeping later turns out of that seed. Text is concatenated without
 // delimiters between content pieces, and roles or nontext media do not enter
@@ -251,6 +251,11 @@ func AppendMessageTextsFromRaw(builder *strings.Builder, raw []byte) {
 		// Gemini stores content in parts. Use those text fields when content is
 		// absent so the shared fallback can read that protocol's parsed message range.
 		parts := msg.Get("parts")
+		// The first model turn and all following tool responses carry
+		// provider-bound signatures. Keep the same key as the opening prompt.
+		if parts.IsArray() && msg.Get("role").String() == "model" {
+			return false
+		}
 		if parts.IsArray() {
 			parts.ForEach(func(_, part gjson.Result) bool {
 				if text := part.Get("text").String(); text != "" {

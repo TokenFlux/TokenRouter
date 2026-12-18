@@ -654,10 +654,8 @@ func TestGenerateSessionHash_GeminiSameContentsSameHash(t *testing.T) {
 	require.Equal(t, h1, h2, "same Gemini contents should produce identical hash")
 }
 
-// TestGenerateSessionHash_GeminiMultiTurnHashChanges extends a Gemini request
-// with a model reply and later question. Both hashes are nonempty and differ
-// as the parsed parts add readable message text to the fallback.
-func TestGenerateSessionHash_GeminiMultiTurnHashChanges(t *testing.T) {
+// A tool or assistant continuation extends the opening user turn without changing its provider affinity.
+func TestGenerateSessionHashGeminiStableAcrossTurns(t *testing.T) {
 	svc := &hashTestAdapter{}
 	ctx := &SessionContext{ClientIP: "1.2.3.4", UserAgent: "gemini-cli", APIKeyID: 1}
 	round1 := mustParseGeminiSessionHashRequest(t, geminiSessionBody(nil, []any{geminiMsg("user", "hello")}), ctx)
@@ -667,7 +665,7 @@ func TestGenerateSessionHash_GeminiMultiTurnHashChanges(t *testing.T) {
 	h2 := svc.GenerateSessionHash(round2)
 	require.NotEmpty(t, h1)
 	require.NotEmpty(t, h2)
-	require.NotEqual(t, h1, h2, "Gemini multi-turn should produce different hashes per round")
+	require.Equal(t, h1, h2)
 }
 
 // TestGenerateSessionHash_GeminiDifferentUsersSameContentDifferentHash uses
@@ -729,11 +727,8 @@ func TestGenerateSessionHash_GeminiNonTextPartsIgnored(t *testing.T) {
 	require.NotEmpty(t, h, "Gemini message with mixed parts should still produce a hash from text parts")
 }
 
-// TestGenerateSessionHash_GeminiMultiTurnHashNotSticky compares three growing
-// Gemini transcripts under one source identity. The three hashes differ
-// pairwise, and reparsing the second transcript returns its previous hash for
-// unchanged content.
-func TestGenerateSessionHash_GeminiMultiTurnHashNotSticky(t *testing.T) {
+// A growing conversation keeps its original provider binding and seed.
+func TestGeminiOpeningTurnRemainsSticky(t *testing.T) {
 	svc := &hashTestAdapter{}
 	ctx := &SessionContext{ClientIP: "10.0.0.1", UserAgent: "gemini-cli", APIKeyID: 42}
 	rounds := []string{
@@ -748,10 +743,10 @@ func TestGenerateSessionHash_GeminiMultiTurnHashNotSticky(t *testing.T) {
 		hashes[i] = svc.GenerateSessionHash(parsed)
 		require.NotEmpty(t, hashes[i], "round %d hash should not be empty", i+1)
 	}
-	require.NotEqual(t, hashes[0], hashes[1], "round 1 vs 2 hash should differ (contents grow)")
-	require.NotEqual(t, hashes[1], hashes[2], "round 2 vs 3 hash should differ (contents grow)")
-	require.NotEqual(t, hashes[0], hashes[2], "round 1 vs 3 hash should differ")
-
+	require.Equal(t, hashes[0], hashes[1])
+	require.Equal(t, hashes[1], hashes[2])
+	differentSystem := strings.Replace(rounds[1], "coding assistant", "travel assistant", 1)
+	require.NotEqual(t, hashes[0], svc.GenerateSessionHash(mustParseGeminiSessionHashRequest(t, differentSystem, ctx)))
 	parsedAgain := mustParseGeminiSessionHashRequest(t, rounds[1], ctx)
 	h2Again := svc.GenerateSessionHash(parsedAgain)
 	require.Equal(t, hashes[1], h2Again, "retry of same round should produce same hash")
