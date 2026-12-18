@@ -178,11 +178,10 @@ func applyProbeSampling(run *TestRun, lookup ModelAttributeLookup, value *provid
 		return err
 	}
 	resolved = resolved.ForRequest(modelrules.RequestState{})
-	if resolved.Attributes.Temperature != nil && !*resolved.Attributes.Temperature {
-		delete(payload, "temperature")
-	}
-	if resolved.Attributes.TopP != nil && !*resolved.Attributes.TopP {
-		delete(payload, "top_p")
+	for _, field := range []string{"temperature", "top_p"} {
+		if !resolved.AllowsSampling(field) {
+			delete(payload, field)
+		}
 	}
 	return nil
 }

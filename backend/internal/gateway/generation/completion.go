@@ -3,7 +3,7 @@ package generation
 import (
 	"strings"
 
-	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -11,7 +11,7 @@ import (
 
 // RecordImmediateImages requires an observed image and a priceable model.
 // Video submission retains its evidence for task completion instead.
-func RecordImmediateImages(operation routing.Operation, requestModel string, imageCount int) bool {
+func RecordImmediateImages(operation capability.Operation, requestModel string, imageCount int) bool {
 	return operation.IsImage() && imageCount > 0 && strings.TrimSpace(requestModel) != ""
 }
 

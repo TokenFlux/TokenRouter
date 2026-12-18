@@ -6,6 +6,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // attempt_route.go resolves provider protocol attempts from request routing
@@ -37,7 +38,7 @@ type AttemptRoute struct {
 func (a AttemptRoute) Protocol() protocol.ProtocolID { return a.candidate.UpstreamProtocol }
 
 // Operation identifies the selected work even for protocol-only callers.
-func (a AttemptRoute) Operation() routing.Operation { return a.candidate.Operation }
+func (a AttemptRoute) Operation() capability.Operation { return a.candidate.Operation }
 
 // Candidate returns the captured candidate by value and reports whether an
 // admitted plan supplied it. An unplanned compatibility route can still have a

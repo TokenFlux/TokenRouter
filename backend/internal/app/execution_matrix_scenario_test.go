@@ -11,7 +11,6 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
-	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	routinghttp "github.com/TokenFlux/TokenRouter/internal/routing/httpapi"
 )
@@ -35,7 +34,7 @@ func TestGatewayExecutionMatrix(t *testing.T) {
 		spec, ok := contracts[entry.ID]
 		require.True(t, ok, "missing contract for %s", entry.ID)
 		require.NotEmpty(t, spec.test)
-		op := routing.PlanExecution(entry.ID, entry.ID, protocol.ImageIntent{}).Operation
+		op := capability.PlanExecution(entry.ID, entry.ID, protocol.ImageIntent{}).Operation
 		require.Equal(t, spec.operation, string(op))
 		require.NotEmpty(t, op.Lifecycle())
 		fmt.Fprintf(&out, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", entry.ID, entry.Endpoint, spec.operation, spec.wire, spec.recovery, spec.completion, spec.test)
@@ -94,7 +93,7 @@ func checkExecutionTargets(t *testing.T, out *strings.Builder, p capability.Prov
 		if !allowed {
 			continue
 		}
-		plan := routing.PlanExecution(source, got, intent)
+		plan := capability.PlanExecution(source, got, intent)
 		require.Equal(t, operation, string(plan.Operation))
 		require.Equal(t, target.ID, plan.UpstreamProtocol)
 		require.Contains(t, native, got)

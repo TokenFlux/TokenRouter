@@ -1,4 +1,4 @@
-package routing
+package capability
 
 import "github.com/TokenFlux/TokenRouter/internal/protocol"
 

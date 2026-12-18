@@ -8,7 +8,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
-	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
@@ -57,7 +57,7 @@ type GenerationOutcome struct {
 // GenerationRequest borrows the original input for all attempts. Task reads
 // carry the creating provider, never a new prompt or a fresh billing identity.
 type GenerationRequest struct {
-	Operation       routing.Operation
+	Operation       capability.Operation
 	Body            []byte
 	Stream          bool
 	MaxSwitches     int
@@ -156,8 +156,8 @@ type GenerationPorts interface {
 // @project-doc docs/architecture/gateway_request_lifecycle.md#upstream_attempt_ownership
 func Run(ctx context.Context, request GenerationRequest, p GenerationPorts) {
 	image := request.Operation.IsImage()
-	lookup := request.Operation == routing.VideoStatus || request.Operation == routing.VideoContent
-	submit := request.Operation.Lifecycle() == routing.JobLifecycle
+	lookup := request.Operation == capability.VideoStatus || request.Operation == capability.VideoContent
+	submit := request.Operation.Lifecycle() == capability.JobLifecycle
 	if !image && !lookup && !submit {
 		p.EndGeneration(GenerationFailure{Stage: "unexpected", Err: errors.New("unsupported generation operation")})
 		return

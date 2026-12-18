@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/jev"
@@ -83,7 +84,7 @@ func (t openCodeTestTarget) Execute(ctx context.Context, request provider.Prepar
 	}
 	run.ProtocolRoute = request.ProtocolRoute
 	if run.ProtocolRoute.ClientProtocol == "" {
-		run.ProtocolRoute = provider.TestProtocolRoute{ClientProtocol: resolved.Protocol, UpstreamProtocol: resolved.Protocol}
+		run.ProtocolRoute = provider.TestProtocolRoute(capability.PlanExecution(resolved.Protocol, resolved.Protocol, protocol.ImageIntent{}))
 	}
 	run.Context = provider.WithTestProtocolRoute(run.Context, run.ProtocolRoute)
 	probe := nativeProbe{

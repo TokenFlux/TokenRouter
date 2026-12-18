@@ -11,7 +11,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
-	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // generationStub scripts media outcomes and observes serial lifecycle
@@ -122,7 +122,7 @@ func (p *generationStub) EndGeneration(f GenerationFailure) {
 // or terminal callback.
 func TestImagesLoopPartialOutputCompletesAndStopsKeepalive(t *testing.T) {
 	p := &generationStub{outcomes: []GenerationOutcome{{Result: &gatewayexecution.Observation{ImageResult: gatewayexecution.ImageResult{ImageCount: 2}}, Err: errors.New("tail failure")}}}
-	Run(context.Background(), GenerationRequest{Operation: routing.GenerateImage, RoutingStarted: time.Now()}, p)
+	Run(context.Background(), GenerationRequest{Operation: capability.GenerateImage, RoutingStarted: time.Now()}, p)
 	require.Equal(t, 1, p.released)
 	require.Equal(t, 1, p.completed)
 	require.Empty(t, p.reports)
@@ -136,7 +136,7 @@ func TestImagesLoopPartialOutputCompletesAndStopsKeepalive(t *testing.T) {
 // selected.
 func TestImagesLoopStopsSwitchingAfterOutput(t *testing.T) {
 	p := &generationStub{outcomes: []GenerationOutcome{{Err: errors.New("upstream"), Failure: &failover.FailureInfo{RetryNext: true}, OutputChanged: true}}}
-	Run(context.Background(), GenerationRequest{Operation: routing.GenerateImage, MaxSwitches: 3, RoutingStarted: time.Now()}, p)
+	Run(context.Background(), GenerationRequest{Operation: capability.GenerateImage, MaxSwitches: 3, RoutingStarted: time.Now()}, p)
 	require.Equal(t, 1, p.selected)
 	require.Equal(t, []bool{false}, p.reports)
 	require.Equal(t, "exhausted", p.terminal.Stage)
@@ -149,12 +149,12 @@ func TestImagesLoopStopsSwitchingAfterOutput(t *testing.T) {
 // before one later completion.
 func TestImagesLoopPreservesUserErrorAndSameProviderRetry(t *testing.T) {
 	p := &generationStub{outcomes: []GenerationOutcome{{Err: errors.New("bad prompt"), ImageError: true}}}
-	Run(context.Background(), GenerationRequest{Operation: routing.GenerateImage, Stream: true, RoutingStarted: time.Now()}, p)
+	Run(context.Background(), GenerationRequest{Operation: capability.GenerateImage, Stream: true, RoutingStarted: time.Now()}, p)
 	require.Equal(t, []bool{true}, p.reports)
 	require.Zero(t, p.completed)
 	require.Zero(t, p.switched)
 	p = &generationStub{outcomes: []GenerationOutcome{{Err: errors.New("retry"), Failure: &failover.FailureInfo{RetryableOnSameProvider: true, RetryNext: true, SameProviderRetryDelay: time.Millisecond}}, {Result: &gatewayexecution.Observation{ImageResult: gatewayexecution.ImageResult{ImageCount: 1}}}}}
-	Run(context.Background(), GenerationRequest{Operation: routing.GenerateImage, MaxSwitches: 1, RoutingStarted: time.Now()}, p)
+	Run(context.Background(), GenerationRequest{Operation: capability.GenerateImage, MaxSwitches: 1, RoutingStarted: time.Now()}, p)
 	require.Equal(t, 2, p.released)
 	require.Equal(t, 1, p.completed)
 	require.Zero(t, p.switched)
@@ -168,7 +168,7 @@ func TestImagesLoopTerminalProtocolErrorDoesNotRegenerate(t *testing.T) {
 		{Err: errors.New("invalid upstream streaming response"), ImageError: true, ImageErrorRetryable: true, Failure: &failover.FailureInfo{RetryableOnSameProvider: true, RetryNext: true}},
 		{Result: &gatewayexecution.Observation{ImageResult: gatewayexecution.ImageResult{ImageCount: 1}}},
 	}}
-	Run(t.Context(), GenerationRequest{Operation: routing.GenerateImage, Stream: true, MaxSwitches: 3}, p)
+	Run(t.Context(), GenerationRequest{Operation: capability.GenerateImage, Stream: true, MaxSwitches: 3}, p)
 	require.Equal(t, 1, p.selected)
 	require.Equal(t, 1, p.released)
 	require.Zero(t, p.completed)
@@ -182,12 +182,12 @@ func TestImagesLoopTerminalProtocolErrorDoesNotRegenerate(t *testing.T) {
 // without scheduling feedback or provider switching.
 func TestGrokLoopBoundLookupDoesNotSwitchOrProbeEligibility(t *testing.T) {
 	p := &generationStub{}
-	Run(context.Background(), GenerationRequest{Operation: routing.VideoStatus, BoundProviderID: 8, RoutingStarted: time.Now()}, p)
+	Run(context.Background(), GenerationRequest{Operation: capability.VideoStatus, BoundProviderID: 8, RoutingStarted: time.Now()}, p)
 	require.Equal(t, "bound_unavailable", p.terminal.Stage)
 	require.Zero(t, p.activated)
 	require.Zero(t, p.acquired)
 	p = &generationStub{outcomes: []GenerationOutcome{{Err: errors.New("lookup"), Failure: &failover.FailureInfo{RetryNext: true}, ReportFailure: false}}}
-	Run(context.Background(), GenerationRequest{Operation: routing.VideoStatus, BoundProviderID: 1, RoutingStarted: time.Now()}, p)
+	Run(context.Background(), GenerationRequest{Operation: capability.VideoStatus, BoundProviderID: 1, RoutingStarted: time.Now()}, p)
 	require.Equal(t, 1, p.released)
 	require.Empty(t, p.reports)
 	require.Zero(t, p.switched)
@@ -200,12 +200,12 @@ func TestGrokLoopBoundLookupDoesNotSwitchOrProbeEligibility(t *testing.T) {
 // admission and an early departure with no terminal callback.
 func TestGrokLoopEligibilityAndCancellationBudgets(t *testing.T) {
 	p := &generationStub{rejected: true}
-	Run(context.Background(), GenerationRequest{Operation: routing.GenerateVideo, MaxSwitches: 1, RoutingStarted: time.Now()}, p)
+	Run(context.Background(), GenerationRequest{Operation: capability.GenerateVideo, MaxSwitches: 1, RoutingStarted: time.Now()}, p)
 	require.Equal(t, 2, p.selected)
 	require.Zero(t, p.acquired)
 	require.Equal(t, "ineligible", p.terminal.Stage)
 	p = &generationStub{gone: true}
-	Run(context.Background(), GenerationRequest{Operation: routing.GenerateVideo}, p)
+	Run(context.Background(), GenerationRequest{Operation: capability.GenerateVideo}, p)
 	require.Zero(t, p.selected)
 	require.Nil(t, p.terminal)
 }
@@ -214,7 +214,7 @@ func TestGrokLoopEligibilityAndCancellationBudgets(t *testing.T) {
 // general selection, including when spare capacity is available.
 func TestBoundContentRefusesUnownedRead(t *testing.T) {
 	p := &generationStub{}
-	Run(t.Context(), GenerationRequest{Operation: routing.VideoContent}, p)
+	Run(t.Context(), GenerationRequest{Operation: capability.VideoContent}, p)
 	require.Equal(t, "bound_unavailable", p.terminal.Stage)
 	require.Zero(t, p.selected)
 	require.Zero(t, p.acquired)

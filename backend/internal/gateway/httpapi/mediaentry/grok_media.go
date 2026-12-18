@@ -20,6 +20,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/server/clientip"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 )
@@ -111,7 +112,7 @@ func grokMediaScheduleModel(provider *gatewaycapture.ExecutionProvider, routingM
 // isGrokVideoCreateEndpoint reports whether this media endpoint starts
 // asynchronous video work.
 func isGrokVideoCreateEndpoint(endpoint grok.GrokMediaEndpoint) bool {
-	return gatewaycapture.GrokMediaPlan(endpoint).Operation.Lifecycle() == routing.JobLifecycle
+	return gatewaycapture.GrokMediaPlan(endpoint).Operation.Lifecycle() == capability.JobLifecycle
 }
 
 // shouldRecordGrokMediaUsage permits immediate recording for a nonnil image

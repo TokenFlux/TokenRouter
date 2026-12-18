@@ -150,7 +150,7 @@ func TestProbeSelectUsesEntryRoute(t *testing.T) {
 				}
 				require.NoError(t, err)
 				require.Equal(t, "group-model", target.ModelID)
-				require.Equal(t, providercore.TestProtocolRoute{ClientProtocol: tc.entry, UpstreamProtocol: tc.want}, target.ProtocolRoute)
+				require.Equal(t, providercore.TestProtocolRoute{ClientProtocol: tc.entry, UpstreamProtocol: tc.want, Operation: capability.Conversation}, target.ProtocolRoute)
 				group.AllowedProtocols = nil
 				_, err = probe.Select(requeststate.WithGroup(t.Context(), group), routing.GroupAvailabilityProbeDueGroup{GroupID: 59, Config: routing.GroupAvailabilityProbeConfig{Protocol: tc.entry}}, "alias")
 				require.ErrorContains(t, err, "does not allow")
@@ -318,7 +318,7 @@ func TestProbeSelectAllowsClaudeCodeOnlyGroup(t *testing.T) {
 				require.Equal(t, requested, target.ModelID)
 				if entry != "" {
 					require.Equal(t, providercore.TestProtocolRoute{
-						ClientProtocol:   entry,
+						ClientProtocol: entry, Operation: capability.Conversation,
 						UpstreamProtocol: capability.ProtocolAnthropicMessages,
 					}, target.ProtocolRoute)
 				}

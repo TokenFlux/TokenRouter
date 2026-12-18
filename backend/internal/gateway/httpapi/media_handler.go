@@ -18,6 +18,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewayvideo "github.com/TokenFlux/TokenRouter/internal/gateway/video"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 )
@@ -366,7 +367,7 @@ func (h *MediaHandler) Images(c *gin.Context) {
 	}
 	ctx := h.ports.ImageContext(c)
 	input := GenerationHTTPInput{Subject: subject, ContentType: c.GetHeader("Content-Type"), Parsed: parsed, Body: body, RequestModel: requestModel, RoutingModel: routingModel, SessionHash: sessionHash, Mapping: mapping}
-	plan := routing.PlanExecution(parsed.Protocol(), parsed.Protocol(), parsed.ImageIntent())
+	plan := capability.PlanExecution(parsed.Protocol(), parsed.Protocol(), parsed.ImageIntent())
 	gatewaygeneration.Run(ctx, gatewaygeneration.GenerationRequest{Operation: plan.Operation, Body: body, Stream: parsed.Stream, MaxSwitches: h.ports.MaxSwitches(), RoutingStarted: routingStarted}, h.ports.NewGenerationPorts(c, input, log, &streamStarted))
 }
 
@@ -430,8 +431,8 @@ func (h *MediaHandler) GrokMedia(c *gin.Context, endpoint, requestID string) {
 		return
 	}
 	operation := gatewayprovider.GrokMediaPlan(grok.GrokMediaEndpoint(endpoint)).Operation
-	lookup := operation.Lifecycle() == routing.ResourceLifecycle
-	generation := operation.Lifecycle() == routing.JobLifecycle || operation.IsImage()
+	lookup := operation.Lifecycle() == capability.ResourceLifecycle
+	generation := operation.Lifecycle() == capability.JobLifecycle || operation.IsImage()
 	var body []byte
 	contentType := c.GetHeader("Content-Type")
 	if !lookup {
@@ -445,7 +446,7 @@ func (h *MediaHandler) GrokMedia(c *gin.Context, endpoint, requestID string) {
 		}
 	}
 	parsed := h.ports.ParseGrok(contentType, body)
-	if operation.Lifecycle() == routing.JobLifecycle {
+	if operation.Lifecycle() == capability.JobLifecycle {
 		if err := pricing.ValidateVideoBillingResolution(parsed.VideoResolution); err != nil {
 			h.ports.Error(c, 400, "invalid_request_error", err.Error())
 			return
@@ -543,7 +544,7 @@ func (h *MediaHandler) GrokMedia(c *gin.Context, endpoint, requestID string) {
 		return
 	}
 	created := ""
-	if operation.Lifecycle() == routing.JobLifecycle {
+	if operation.Lifecycle() == capability.JobLifecycle {
 		created = gatewayvideo.GrokVideoPendingCreatedAtNow()
 	}
 	input := GenerationHTTPInput{Grok: true, Subject: subject, Body: body, RequestModel: requestModel, RoutingModel: routingModel, SessionHash: sessionHash, Mapping: mapping, Endpoint: endpoint, RequestID: requestID, ContentType: forwardType, BoundProviderID: bound, VideoCreated: created}

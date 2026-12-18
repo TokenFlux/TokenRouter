@@ -120,9 +120,9 @@ func (d *Dependencies) Execute(
 		request:          gatewayimage.ConstructIR(run, payload),
 		initial:          initial,
 	}
-	op := routing.GenerateImage
+	op := capability.GenerateImage
 	if session.request.ImageIntent().Edit {
-		op = routing.EditImage
+		op = capability.EditImage
 	}
 	gatewaygeneration.Run(ctx, gatewaygeneration.GenerationRequest{
 		Operation:      op,

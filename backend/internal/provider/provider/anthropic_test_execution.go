@@ -462,11 +462,10 @@ func (s *AnthropicProviderTest) applyModelAttributes(ctx context.Context, value 
 	// The selected service model supplies these sampling permissions. Remove
 	// explicitly disallowed fields while unknown flags retain the probe builder's
 	// defaults for that target.
-	if resolved.Attributes.Temperature != nil && !*resolved.Attributes.Temperature {
-		delete(payload, "temperature")
-	}
-	if resolved.Attributes.TopP != nil && !*resolved.Attributes.TopP {
-		delete(payload, "top_p")
+	for _, field := range []string{"temperature", "top_p"} {
+		if !resolved.AllowsSampling(field) {
+			delete(payload, field)
+		}
 	}
 	return nil
 }

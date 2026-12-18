@@ -37,8 +37,8 @@ func applyGeminiModelParameters(ctx context.Context, target *gatewayprovider.Exe
 	// route marks unsupported.
 	for _, configName := range []string{"generationConfig", "generation_config"} {
 		config := gjson.GetBytes(body, configName)
-		for key, support := range map[string]*bool{"temperature": result.Attributes.Temperature, "topP": result.Attributes.TopP, "top_p": result.Attributes.TopP} {
-			if support == nil || *support || !config.Get(key).Exists() {
+		for _, key := range []string{"temperature", "topP", "top_p"} {
+			if result.AllowsSampling(key) || !config.Get(key).Exists() {
 				continue
 			}
 			body, err = sjson.DeleteBytes(body, configName+"."+key)

@@ -416,7 +416,7 @@ func (s *TestService) execute(ctx context.Context, request TestRequest, sink Tes
 		case capability.ProtocolSystemOne:
 			kind = ProviderTestTypeDecision
 		case capability.ProtocolGeminiGenerateContent:
-			if request.ProtocolRoute.Image || request.ProtocolRoute.UpstreamProtocol == capability.ProtocolImagesGenerations {
+			if request.ProtocolRoute.Operation.IsImage() || request.ProtocolRoute.UpstreamProtocol == capability.ProtocolImagesGenerations {
 				kind = ProviderTestTypeImage
 			} else if info.Platform == PlatformGemini {
 				kind, explicit = "", false

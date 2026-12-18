@@ -157,11 +157,7 @@ func (s Probe) selectProtocolTarget(ctx context.Context, due routing.GroupAvaila
 			continue
 		}
 		candidate, ok := target.Route.Candidate()
-		route := provider.TestProtocolRoute{
-			ClientProtocol:   candidate.ClientProtocol,
-			UpstreamProtocol: candidate.UpstreamProtocol,
-			Image:            candidate.Operation.IsImage() && candidate.ClientProtocol == capability.ProtocolGeminiGenerateContent,
-		}
+		route := provider.TestProtocolRoute(candidate.ExecutionPlan)
 		if ok && route.SupportsProvider(gatewayprovider.ExecutionSnapshot(selected), plan.Models().GroupMappedModel) {
 			return routing.GroupProbeTarget{
 				RequestedModel: model, Attributes: routing.ModelAttributesFromContext(ctx),

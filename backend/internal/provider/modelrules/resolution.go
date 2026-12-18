@@ -561,3 +561,16 @@ func clonePointer[T any](p *T) *T {
 	}
 	return new(*p)
 }
+
+// AllowsSampling retains controls whose support is unknown. Callers pass the
+// provider's spelling and edit either a probe payload or the original bytes.
+func (r *Resolution) AllowsSampling(field string) bool {
+	var supported *bool
+	switch field {
+	case "temperature":
+		supported = r.Attributes.Temperature
+	case "top_p", "topP":
+		supported = r.Attributes.TopP
+	}
+	return supported == nil || *supported
+}

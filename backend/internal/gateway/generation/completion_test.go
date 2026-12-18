@@ -5,12 +5,12 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 func TestCompletion(t *testing.T) {
-	require.True(t, RecordImmediateImages(routing.GenerateImage, "m", 1))
-	require.False(t, RecordImmediateImages(routing.GenerateVideo, "m", 1))
-	require.False(t, RecordImmediateImages(routing.VideoStatus, "m", 1))
-	require.False(t, RecordImmediateImages(routing.GenerateImage, "m", 0))
+	require.True(t, RecordImmediateImages(capability.GenerateImage, "m", 1))
+	require.False(t, RecordImmediateImages(capability.GenerateVideo, "m", 1))
+	require.False(t, RecordImmediateImages(capability.VideoStatus, "m", 1))
+	require.False(t, RecordImmediateImages(capability.GenerateImage, "m", 0))
 }

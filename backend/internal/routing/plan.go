@@ -92,7 +92,7 @@ type RoutePlan struct {
 // CandidatePlan records the provider and protocol selected for one request
 // attempt.
 type CandidatePlan struct {
-	ExecutionPlan
+	capability.ExecutionPlan
 	ModelMappingMatched  bool       // one-hop provider mapping match
 	EffortMappingMatched bool       // effort-scoped provider mapping match
 	Models               ModelChain // attempt-specific model identity stages
@@ -171,7 +171,7 @@ func (p RoutePlan) ResolveCandidate(candidate provider.ProviderSnapshot) (Candid
 	models := p.models
 	models.ProviderMappedModel = resolved.Model
 	return CandidatePlan{
-		ExecutionPlan:        PlanExecution(p.clientProtocol, resolved.Protocol, p.imageIntent),
+		ExecutionPlan:        capability.PlanExecution(p.clientProtocol, resolved.Protocol, p.imageIntent),
 		Models:               models,
 		ModelMappingMatched:  resolved.MappingMatched,
 		EffortMappingMatched: resolved.EffortMappingMatched,

@@ -704,11 +704,10 @@ func ApplyModelAttributeParameters(body []byte, result modelrules.Resolution) ([
 		inboundAnthropicEffort = mapped
 	}
 	remove := append([]string(nil), result.Rules.DropFields...)
-	if value := result.Attributes.Temperature; value != nil && !*value {
-		remove = append(remove, "temperature")
-	}
-	if value := result.Attributes.TopP; value != nil && !*value {
-		remove = append(remove, "top_p")
+	for _, field := range []string{"temperature", "top_p"} {
+		if !result.AllowsSampling(field) {
+			remove = append(remove, field)
+		}
 	}
 	// Output clamping belongs to the final resolved route, after conditional
 	// attributes have selected their restrictions; the Ollama helper retains bytes on declined edits.
