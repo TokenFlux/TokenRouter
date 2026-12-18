@@ -14,6 +14,7 @@ import (
 // inputTokenFixture supplies input-count outcomes and records selection,
 // exclusions and terminal handling.
 type inputTokenFixture struct {
+	released int
 	// ctx is returned for same-provider waiting. Tests supply a nonnil context,
 	// including an already canceled one to stop before the next scripted count.
 	ctx context.Context // context used for retry waiting
@@ -36,7 +37,11 @@ func (p *inputTokenFixture) Select(ids map[int64]struct{}, _ int64) (Selection, 
 	p.selected++
 	_, yes := ids[1]
 	p.excluded = append(p.excluded, yes)
-	return Selection{Provider: provider.ProviderSnapshot{ID: 1}, RetryLimit: 1}, true, nil
+	id := int64(1)
+	if yes {
+		id = 2
+	}
+	return Selection{Provider: provider.ProviderSnapshot{ID: id}, RetryLimit: 1}, true, nil
 }
 
 // SelectionFailed records terminal input-count selection handling for fixture
@@ -95,3 +100,5 @@ func TestInputTokensRetryBoundaries(t *testing.T) {
 		require.Equal(t, 2, p.forwarded)
 	})
 }
+
+func (p *inputTokenFixture) Release() { p.released++ }

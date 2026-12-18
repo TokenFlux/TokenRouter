@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -240,5 +241,37 @@ func TestRecoveryMessagesImageOnlyModelRejected(t *testing.T) {
 		if rec.Code != 400 {
 			t.Error("typed error baseline changed")
 		}
+	}
+}
+
+func TestRetryAfterSurvivesSelectionExhaustion(t *testing.T) {
+	for _, mode := range []routing.GroupSchedulerType{routing.GroupSchedulerTypeBasic, routing.GroupSchedulerTypeAdvanced} {
+		t.Run(string(mode), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				group := &routing.Group{ID: 91, Hydrated: true, SchedulerType: mode, Status: routing.StatusActive, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages}}
+				p := gatewayprovider.NewExecutionProvider(&provider.Record{ID: 1, Priority: 1, Platform: "anthropic", Type: provider.ProviderTypeAPIKey, Status: provider.StatusActive, Schedulable: true, Concurrency: 2, GroupIDs: []int64{91}, Credentials: map[string]any{"model_whitelist": []string{"*"}, "pool_mode": true, "pool_mode_retry_count": 3}})
+				repo := &recoveryProviders{providers: []gatewayprovider.ExecutionProvider{*p}}
+				choices := selection.NewCompatible(selection.CompatibleDependencies{Reads: selection.Reads{Providers: repo}}, selection.DefaultOptions())
+				ctx := requeststate.WithClientProtocol(requeststate.WithGroup(t.Context(), group), protocol.ProtocolAnthropicMessages)
+				rec := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(rec)
+				c.Request = httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", nil)
+				start := time.Now()
+				var calls []time.Duration
+				rt := New(Bindings{Selection: SelectionPorts{SelectText: choices.SelectText}, Forward: ForwardPorts{Exchange: func(_ context.Context, _ *gin.Context, p *gatewayprovider.ExecutionProvider, _ gatewayhttp.TextExchange) (*forward.OpenAIResult, error) {
+					calls = append(calls, time.Since(start))
+					if len(calls) == 1 {
+						return nil, &forward.UpstreamFailoverError{StatusCode: 503, RetryableOnSameProvider: true, ResponseHeaders: map[string][]string{"Retry-After": {"30"}}}
+					}
+					return &forward.OpenAIResult{Model: "claude-test"}, nil
+				}}})
+				s := &textSession{bindings: rt.bindings, c: c, source: protocol.ProtocolAnthropicMessages, reqLog: zap.NewNop(), streamStarted: new(bool), apiKey: &apikey.APIKey{ID: 1, Group: group, GroupID: &group.ID}, reqModel: "claude-test", forwardModel: "claude-test", sessionHash: "session"}
+				_, err := text.Run(text.Options{MaxSwitches: 2}, s)
+				require.Error(t, err)
+				require.Equal(t, []time.Duration{0}, calls)
+				require.Equal(t, "30", rec.Header().Get("Retry-After"))
+				require.Zero(t, time.Since(start))
+			})
+		})
 	}
 }

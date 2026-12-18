@@ -89,10 +89,10 @@ type UpstreamFailoverError struct {
 	// RetryableOnSameProvider permits retries before provider switching. Actual
 	// eligibility still depends on the caller's count cap and the supplied deadline.
 	RetryableOnSameProvider bool
+	ProviderBlocked         bool // quota, cooldown or policy forbids any reuse of this provider
 	// SameProviderRetryDelay, SameProviderRetryDeadline, and SameProviderRetryMax
 	// are interpreted together by failover state. A positive delay overrides
-	// backoff; a deadline without a specific cap uses a time window beyond the
-	// ordinary pool count. A positive cap requires a positive caller count limit
+	// backoff. Deadlines only narrow the ordinary count allowance. A positive cap requires a positive caller count limit
 	// and uses the smaller of those two limits.
 	SameProviderRetryDelay    time.Duration // requested same-provider wait duration
 	SameProviderRetryDeadline time.Time     // same-provider retry window deadline
@@ -206,6 +206,7 @@ func (e *UpstreamFailoverError) RetryFailure() *failover.FailureInfo {
 	}
 	return &failover.FailureInfo{
 		StatusCode:                e.StatusCode,
+		ProviderBlocked:           e.ProviderBlocked || e.IsCredentialFailure(),
 		RetryableOnSameProvider:   e.RetryableOnSameProvider,
 		RequestScopedTransient:    e.RequestScopedTransient,
 		SameProviderRetryDelay:    delay,

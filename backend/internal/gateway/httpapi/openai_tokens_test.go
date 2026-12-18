@@ -184,3 +184,5 @@ func TestResponsesInputTokens_PreviousResponseIDValidation(t *testing.T) {
 		require.Contains(t, p.events, "input-forward")
 	})
 }
+
+func (p *inputTokensLoopProbe) Release() { p.parent.mark("input-release") }

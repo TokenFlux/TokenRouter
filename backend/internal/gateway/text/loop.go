@@ -21,6 +21,7 @@ type Ports interface {
 	CanAttempt() bool
 	Select(map[int64]struct{}, int64) (Selection, error)
 	Acquire() bool
+	Release()
 	Forward() Outcome
 	RecoveryPorts
 	ResultPorts
@@ -102,6 +103,23 @@ func Run(options Options, p Ports) (result execution.ExecutionResult, err error)
 		}
 		if !p.Acquire() {
 			return result, ErrExecutionRejected
+		}
+		// Capacity and queue waits may consume the remaining provider window.
+		if !state.CanDispatch(p.Context(), selected.Provider.ID) {
+			p.Release()
+			if !p.CanAttempt() {
+				return result, rejected(p.Context().Err())
+			}
+			last := state.LastFailoverErr
+			if last == nil {
+				return result, ErrExecutionRejected
+			}
+			if state.Switch(p.Context(), selected.Provider.ID).Action != failover.SwitchProvider {
+				p.Exhausted(last)
+				return result, last.Cause
+			}
+			p.Switched(last, state.SwitchCount, state.MaxSwitches)
+			continue
 		}
 		out := p.Forward()
 		result = execution.ExecutionResult{Attempts: result.Attempts + 1, Attempt: out.Attempt, Provider: selected.Provider, Plan: selected.Plan, PlanProvided: selected.PlanProvided}

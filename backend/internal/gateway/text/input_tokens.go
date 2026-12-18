@@ -44,6 +44,7 @@ type InputTokensPorts interface {
 	// selects ordinary terminal handling or retry policy without generating
 	// inference completion work.
 	Forward(Selection) *AttemptFailure
+	Release()
 	// ForwardFailed handles an unclassified count failure with selected provider
 	// metadata. Forward has already retired its resource, and the loop ends
 	// without consuming another retry or switch opportunity.
@@ -84,6 +85,17 @@ func RunInputTokens(p InputTokensPorts, maxSwitches int) {
 			return
 		}
 		pin = 0
+		if !state.CanDispatch(p.Context(), selected.Provider.ID) {
+			p.Release()
+			if p.Context().Err() != nil {
+				return
+			}
+			if state.Switch(p.Context(), selected.Provider.ID).Action != failover.SwitchProvider {
+				p.Exhausted(state.LastFailoverErr)
+				return
+			}
+			continue
+		}
 		failure := p.Forward(selected)
 		if failure == nil {
 			return

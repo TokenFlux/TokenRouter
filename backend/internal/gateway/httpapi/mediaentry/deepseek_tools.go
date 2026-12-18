@@ -173,6 +173,21 @@ func (p *deepSeekToolRun) Execute(ctx context.Context, maxSwitches int) error {
 		if !acquired {
 			return nil
 		}
+		if !retries.CanDispatch(ctx, snapshot.ID) {
+			if release != nil {
+				release()
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if switches >= maxSwitches {
+				return lastErr
+			}
+			p.h.bindings.Common.Selection.RecordOpenAIProviderSwitchForSelection(selected)
+			excluded[snapshot.ID] = struct{}{}
+			switches++
+			continue
+		}
 		gatewayhttp.SetOpsLatencyMs(p.c, gatewayhttp.OpsRoutingLatencyMsKey, time.Since(routingStarted).Milliseconds())
 
 		attemptStarted := time.Now()

@@ -124,6 +124,7 @@ func (p *heartbeatRetryPorts) Select(excluded map[int64]struct{}, pin int64) (te
 }
 
 // Acquire supplies immediate capacity for the selected local provider fixture.
+func (p *heartbeatRetryPorts) Release()      { p.t.Fatal("unexpected pre-dispatch cancellation") }
 func (p *heartbeatRetryPorts) Acquire() bool { return true }
 
 // Forward fails the first provider after a heartbeat and completes the second.
@@ -456,6 +457,7 @@ func (p *heartbeatFailurePorts) Select(excluded map[int64]struct{}, pin int64) (
 }
 
 // Acquire grants immediate capacity for the local failure fixture.
+func (p *heartbeatFailurePorts) Release()      { p.t.Fatal("unexpected pre-dispatch cancellation") }
 func (p *heartbeatFailurePorts) Acquire() bool { return true }
 
 // Forward commits HTTP 200 text/event-stream with one heartbeat without setting

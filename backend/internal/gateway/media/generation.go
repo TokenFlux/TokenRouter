@@ -239,6 +239,22 @@ func RunImages(ctx context.Context, request GenerationRequest, p GenerationPorts
 		if !acquired {
 			return
 		}
+		if !retries.CanDispatch(ctx, selected.Provider.ID) {
+			if release != nil {
+				release()
+			}
+			if ctx.Err() != nil || p.GenerationClientGone() {
+				return
+			}
+			if request.VideoLookup || switches >= request.MaxSwitches {
+				p.EndGeneration(GenerationFailure{Stage: "exhausted", Outcome: last})
+				return
+			}
+			p.SwitchGeneration(selected)
+			excluded[selected.Provider.ID] = struct{}{}
+			switches++
+			continue
+		}
 		p.ObserveGeneration(GenerationEvent{Kind: "routing", Elapsed: time.Since(request.RoutingStarted)})
 		// Start a nonstream keepalive only while no stopper has been retained, so
 		// a valid returned callback spans recovery and is closed by the loop
@@ -281,7 +297,7 @@ func RunImages(ctx context.Context, request GenerationRequest, p GenerationPorts
 			// Failure feedback has already been sent when writer changes stop
 			// recovery, preventing another image attempt from appending output after
 			// this response has progressed.
-			if result.OutputChanged {
+			if result.OutputChanged || !result.Failure.RetryNext {
 				p.ObserveGeneration(GenerationEvent{Kind: "after_output", Selection: selected, Outcome: result})
 				p.EndGeneration(GenerationFailure{Stage: "exhausted", Outcome: result})
 				return
@@ -407,6 +423,22 @@ func RunGrokMedia(ctx context.Context, request GenerationRequest, p GenerationPo
 		release, acquired := p.AcquireGeneration(ctx, selected)
 		if !acquired {
 			return
+		}
+		if !retries.CanDispatch(ctx, selected.Provider.ID) {
+			if release != nil {
+				release()
+			}
+			if ctx.Err() != nil || p.GenerationClientGone() {
+				return
+			}
+			if request.VideoLookup || switches >= request.MaxSwitches {
+				p.EndGeneration(GenerationFailure{Stage: "exhausted", Outcome: last})
+				return
+			}
+			p.SwitchGeneration(selected)
+			excluded[selected.Provider.ID] = struct{}{}
+			switches++
+			continue
 		}
 		p.ObserveGeneration(GenerationEvent{Kind: "routing", Elapsed: time.Since(request.RoutingStarted)})
 		started := time.Now()

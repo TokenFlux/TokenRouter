@@ -2,6 +2,7 @@ package forward
 
 import (
 	"context"
+	"net/http"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -270,4 +271,30 @@ func TestRetryAfterCannotBeShortenedToFitBudget(t *testing.T) {
 		f := &UpstreamFailoverError{StatusCode: 429, RetryableOnSameProvider: true, ResponseHeaders: map[string][]string{"Retry-After": {tt.value}}}
 		require.Equal(t, tt.allowed, failover.SameProviderRetryAllowed(f.RetryFailure(), 0, 3), tt.value)
 	}
+}
+
+// Reopening must leave slow, permanently blocked and expired providers excluded.
+func TestReopenRespectsIndividualProviderWindows(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		s := failover.NewFailoverState[*UpstreamFailoverError](5)
+		for i, f := range []*UpstreamFailoverError{
+			{StatusCode: 503, ResponseHeaders: http.Header{"Retry-After": {"30"}}},
+			{StatusCode: 503, ProviderBlocked: true, RetryableOnSameProvider: true},
+			{StatusCode: 503, SameProviderRetryDeadline: time.Now().Add(time.Second)},
+			{StatusCode: 503, ResponseHeaders: http.Header{"Retry-After": {"2"}}},
+		} {
+			d := s.Recover(ctx, nil, failover.Recovery{ProviderID: int64(i + 1), RetryLimit: 1}, f)
+			require.Equal(t, failover.SwitchProvider, d.Action)
+		}
+		d := s.SelectionExhausted(ctx)
+		require.Equal(t, failover.ReopenCandidates, d.Action)
+		require.False(t, s.CanDispatch(ctx, 4))
+		time.Sleep(d.Delay)
+		for _, id := range []int64{1, 2, 3} {
+			require.False(t, s.CanDispatch(ctx, id))
+		}
+		require.True(t, s.CanDispatch(ctx, 4))
+		require.Equal(t, 4, s.SwitchCount)
+	})
 }

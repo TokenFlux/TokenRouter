@@ -38,10 +38,7 @@ func (b *textSession) Forward() textflow.Outcome {
 		ctx = requeststate.WithProviderSwitchCount(ctx, b.switchCount)
 	}
 	out := func() textflow.Outcome {
-		if release := b.providerReleaseFunc; release != nil {
-			defer release()
-			b.providerReleaseFunc = nil
-		}
+		defer b.Release()
 		if b.source == protocol.ProtocolGeminiGenerateContent {
 			return b.forwardGemini(ctx)
 		}

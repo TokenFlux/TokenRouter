@@ -23,6 +23,8 @@ type recoveryFixture struct {
 	served      bool
 }
 
+type delayedAcquire struct{ *responseFixture }
+
 func (p *recoveryFixture) Finish(served bool) { p.served = served }
 
 func (p *recoveryFixture) Select(ids map[int64]struct{}, pin int64) (Selection, error) {
@@ -52,4 +54,35 @@ func TestTextRecoveryDoesNotRenewBudgets(t *testing.T) {
 		require.Zero(t, p.completed)
 		require.False(t, p.served)
 	})
+}
+
+func (p *delayedAcquire) Acquire() bool {
+	if p.forwarded == 1 {
+		time.Sleep(2 * time.Second)
+	}
+	return true
+}
+
+func TestRetryWindowExpiresInQueue(t *testing.T) {
+	for _, budget := range []int{0, 1} {
+		synctest.Test(t, func(t *testing.T) {
+			initial := time.Now()
+			e := errors.New("throttled")
+			f := &AttemptFailure{Cause: e, Policy: &failover.FailureInfo{StatusCode: 429, RetryNext: true, RetryableOnSameProvider: true, SameProviderRetryDelay: time.Millisecond * 500, SameProviderRetryDeadline: initial.Add(time.Second)}}
+			ports := &delayedAcquire{&responseFixture{outcomes: []Outcome{{Err: e, Failure: f}, {HasResult: true}}}}
+			out, err := Run(Options{MaxSwitches: budget}, ports)
+			require.Equal(t, 1, ports.released)
+			require.Equal(t, 1+budget, out.Attempts)
+			require.Equal(t, budget, ports.switched)
+			if budget == 0 {
+				require.ErrorIs(t, err, e)
+				require.Equal(t, 1, ports.exhausted)
+				require.Zero(t, ports.completed)
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, int64(2), out.Provider.ID)
+				require.Equal(t, 1, ports.completed)
+			}
+		})
+	}
 }

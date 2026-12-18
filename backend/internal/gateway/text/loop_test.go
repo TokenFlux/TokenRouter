@@ -22,15 +22,15 @@ type responseFixture struct {
 	// skipFirst sets Skip on the first captured selection. That fixture path
 	// tests candidate exclusion before forwarding while the ordinary switch
 	// counter stays unchanged.
-	skipFirst                                                    bool            // skip first unsupported continuation candidate
-	selected, forwarded, completed, switched, retries, exhausted int             // selection callback invocations, forwarding callback invocations, completion capture calls, switch observation calls, retry delay observations, partial-image handling calls and exhaustion handling calls
-	providers                                                    []int64         // selected provider identifiers in order
-	failures, successes                                          int             // OtherFailure callback invocations, Failed callback invocations and Success callback invocations
-	selectErrAt                                                  int             // optional 1-based Select invocation where selection fails
-	selectErr                                                    error           // error returned once selectErrAt is reached
-	selectionFailureCalls                                        int             // SelectionFailure invocation count
-	selectionFailureExcluded                                     int             // excluded count reported to SelectionFailure
-	selectionFailureLast                                         *AttemptFailure // prior failure reported to SelectionFailure
+	skipFirst                                                              bool            // skip first unsupported continuation candidate
+	released, selected, forwarded, completed, switched, retries, exhausted int             // selection callback invocations, forwarding callback invocations, completion capture calls, switch observation calls, retry delay observations, partial-image handling calls and exhaustion handling calls
+	providers                                                              []int64         // selected provider identifiers in order
+	failures, successes                                                    int             // OtherFailure callback invocations, Failed callback invocations and Success callback invocations
+	selectErrAt                                                            int             // optional 1-based Select invocation where selection fails
+	selectErr                                                              error           // error returned once selectErrAt is reached
+	selectionFailureCalls                                                  int             // SelectionFailure invocation count
+	selectionFailureExcluded                                               int             // excluded count reported to SelectionFailure
+	selectionFailureLast                                                   *AttemptFailure // prior failure reported to SelectionFailure
 }
 
 // Context returns an active background context for Responses fixture waiting.
@@ -76,6 +76,7 @@ func (p *responseFixture) SelectionFailure(_ error, excludedCount int, last *Att
 
 // Acquire permits fixture forwarding while no external provider resource is
 // owned.
+func (p *responseFixture) Release()    { p.released++ }
 func (*responseFixture) Acquire() bool { return true }
 
 // Forward advances the supplied outcome cursor and returns its retained value.

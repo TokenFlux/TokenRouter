@@ -162,6 +162,21 @@ func RunAlphaSearch(ctx context.Context, body []byte, maxSwitches int, ports Alp
 		if !acquired {
 			return nil
 		}
+		if !retries.CanDispatch(ctx, selected.ID) {
+			if release != nil {
+				release()
+			}
+			if ctx.Err() != nil || ports.AlphaClientGone() {
+				return nil
+			}
+			if switches >= maxSwitches {
+				return &AlphaFailure{Stage: "exhausted", Outcome: last}
+			}
+			ports.SwitchAlpha(selection)
+			excluded[selected.ID] = struct{}{}
+			switches++
+			continue
+		}
 		ports.ObserveAlpha(AlphaEvent{Kind: "routing", Elapsed: time.Since(routingStarted)})
 		started := time.Now()
 		// Keep the acquired slot around forwarding only; deferred release finishes

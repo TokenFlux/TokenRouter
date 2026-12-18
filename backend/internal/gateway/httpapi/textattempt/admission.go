@@ -58,3 +58,11 @@ func (b *textSession) RetryReady(failure *textflow.AttemptFailure) bool {
 	}
 	return true
 }
+
+// Release retires an acquired slot on dispatch or an expired reservation.
+func (b *textSession) Release() {
+	if release := b.providerReleaseFunc; release != nil {
+		b.providerReleaseFunc = nil
+		release()
+	}
+}

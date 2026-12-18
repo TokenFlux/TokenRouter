@@ -106,6 +106,18 @@ func RunCountTokens(p CountPorts, maxSwitches int, observe failover.Observe) {
 			p.ReleaseSession(selected)
 			return
 		}
+		if !state.CanDispatch(p.Context(), selected.Provider.ID) {
+			p.ReleaseSession(selected)
+			if p.Context().Err() != nil {
+				p.Canceled()
+				return
+			}
+			if state.Switch(p.Context(), selected.Provider.ID).Action != failover.SwitchProvider {
+				p.Exhausted(selected, state.LastFailoverErr)
+				return
+			}
+			continue
+		}
 		failure := p.Forward(selected)
 		if failure == nil {
 			return

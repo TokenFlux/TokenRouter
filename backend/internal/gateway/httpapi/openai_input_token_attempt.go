@@ -119,9 +119,7 @@ func (p *inputTokensAttemptBridge) Forward(_ textflow.Selection) *textflow.Attem
 	// including errors, so a retry wait cannot retain capacity from the
 	// completed count.
 	err := func() error {
-		if p.selection.Release != nil {
-			defer p.selection.Release()
-		}
+		defer p.Release()
 		return p.selection.Target.ForwardInputTokens(p.Context(), p.c, p.call.Body)
 	}()
 	SetOpsLatencyMs(p.c, OpsResponseLatencyMsKey, time.Since(start).Milliseconds())
@@ -173,4 +171,12 @@ func (p *inputTokensAttemptBridge) Exhausted(failure *textflow.AttemptFailure) {
 			writeOpenAITokenError(c, status, kind, message)
 		},
 	)
+}
+
+// Release also retires select-only resources when a pinned window expires.
+func (p *inputTokensAttemptBridge) Release() {
+	if release := p.selection.Release; release != nil {
+		p.selection.Release = nil
+		release()
+	}
 }

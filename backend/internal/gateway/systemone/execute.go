@@ -110,7 +110,7 @@ func Run(ctx context.Context, maxSwitches int, ports Ports) error {
 			if release != nil {
 				defer release()
 			}
-			return runSelected(ctx, ports)
+			return runSelected(ctx, ports, selected.ID)
 		}()
 		if !outcome.canRetry() {
 			return outcome.Err
@@ -141,8 +141,9 @@ func Run(ctx context.Context, maxSwitches int, ports Ports) error {
 // policy with its provider limit. Waiting uses the failure's selected delay
 // and context cancellation; interruption returns the context error alone and
 // prevents another Forward call on that lease.
-func runSelected(ctx context.Context, ports Ports) Outcome {
-	for retries := 0; ; retries++ {
+func runSelected(ctx context.Context, ports Ports, id int64) Outcome {
+	retries := make(failover.ProviderRetries)
+	for {
 		outcome := ports.Forward(ctx)
 		ports.Report(ctx, outcome)
 		// Retain completion for served work even when its exchange reports an output
@@ -155,15 +156,21 @@ func runSelected(ctx context.Context, ports Ports) Outcome {
 				ports.MissingUsage(ctx, outcome.Result)
 			}
 		}
-		if !outcome.canRetry() || !failover.SameProviderRetryAllowed(outcome.Failure, retries, outcome.RetryLimit) {
+		if !outcome.canRetry() {
+			return outcome
+		}
+		retry, ok := retries.Reserve(ctx, id, outcome.Failure, outcome.RetryLimit)
+		if !ok {
 			return outcome
 		}
 		// Wait under the same provider slot after retry admission, with cancellation
 		// preventing another inference call even when the ordinary retry count would
 		// still permit it.
-		delay := failover.SameProviderRetryDelayFor(outcome.Failure, retries+1)
-		if !failover.SleepWithContext(ctx, delay) {
+		if !failover.SleepWithContext(ctx, retry.Delay) {
 			return Outcome{Err: ctx.Err()}
+		}
+		if !retries.CanDispatch(ctx, id) {
+			return outcome
 		}
 	}
 }
