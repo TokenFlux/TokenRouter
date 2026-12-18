@@ -49,50 +49,50 @@ backend/
 │   │   └── urlpolicy/                                   上游地址、允许列表和重定向校验策略
 │   ├── gateway/                                         请求准入、平台尝试、输出和完成编排
 │   │   ├── admission/                                   消费资格与分组准入
+│   │   ├── audio/                                       语音合成、识别和声音资源请求
 │   │   ├── clientmeta/                                  客户端识别、版本规则与审查亲缘线索解析
 │   │   ├── compact/                                     压缩请求恢复、流观察与回退规则
 │   │   ├── completion/                                  完成快照、结算、记录和有界任务池
-│   │   ├── errorpolicy/                                 最终错误规则匹配、改写与配置快照
-│   │   ├── execution/                                   请求、执行契约、原生用量与结果观测
-│   │   ├── failover/                                    切号状态、重试预算与退避
-│   │   ├── httpapi/                                     网关协议入口路由与响应写出
-│   │   │   ├── attemptsupport/                          文本、媒体和 WS 共用的 HTTP 调度与响应支持
-│   │   │   ├── mediaentry/                              图片、视频、音频、嵌入及搜索入口的请求适配
-│   │   │   └── textattempt/                             统一 HTTP 文本选号、资源管理、单次转发与完成快照
-│   │   ├── live/                                        Live 创建、会话身份、模型状态和观察者编排
-│   │   ├── audio/                                       语音合成、识别和声音资源请求
 │   │   ├── conversation/                                对话与多模态推理的提供商循环、恢复和完成资格
 │   │   ├── counting/                                    无计费的 Messages 与 Responses 计数循环
 │   │   ├── document/                                    OCR 与转写文件的上传限制、诊断边界
 │   │   ├── embedding/                                   向量请求资源获取与用量交接
+│   │   ├── errorpolicy/                                 最终错误规则匹配、改写与配置快照
+│   │   ├── execution/                                   请求、执行契约、原生用量与结果观测
+│   │   ├── failover/                                    切号状态、重试预算与退避
 │   │   ├── generation/                                  图片与视频共用的候选循环、尝试释放和重试窗口
+│   │   ├── httpapi/                                     网关协议入口路由与响应写出
+│   │   │   ├── attemptsupport/                          文本、媒体和 WS 共用的 HTTP 调度与响应支持
+│   │   │   ├── mediaentry/                              图片、视频、音频、嵌入及搜索入口的请求适配
+│   │   │   └── textattempt/                             统一 HTTP 文本选号、资源管理、单次转发与完成快照
 │   │   ├── image/                                       生图意图、权限与成图判断
-│   │   ├── realtime/                                    语音连接准入、租约与音频时长观测
-│   │   ├── search/                                      独立搜索选择、错误分类与完成处理
-│   │   ├── video/                                       任务归属、状态、下载与延迟结算
+│   │   ├── live/                                        Live 创建、会话身份、模型状态和观察者编排
 │   │   ├── modeldisplay/                                公开模型目录的展示数据和能力信息
 │   │   ├── modeltrace/                                  Key、分组、工具模型的变换追踪与响应恢复
 │   │   ├── moderationflow/                              网关审核主体、Cyber 标记与完成输入
 │   │   ├── promptpolicy/                                用户提示词替换及运行规则缓存
 │   │   ├── provider/                                    组合提供商、路由、传输与平台执行的具体适配
-│   │   │   ├── generatecontent/                         Gemini 与 Antigravity 请求准备和协议执行适配
-│   │   │   ├── credentials/                             请求内令牌获取、失败恢复及共享身份封锁
-│   │   │   ├── health/                                  请求健康证据与代理断流反馈
 │   │   │   ├── chat/                                    Chat 原生与转换请求执行
+│   │   │   ├── credentials/                             请求内令牌获取、失败恢复及共享身份封锁
+│   │   │   ├── generatecontent/                         Gemini 与 Antigravity 请求准备和协议执行适配
+│   │   │   ├── health/                                  请求健康证据与代理断流反馈
 │   │   │   ├── images/                                  网关与创作台共享的生图 IR 适配、上游执行、健康与诊断
 │   │   │   ├── messages/                                Anthropic Messages、计数和兼容协议执行适配
 │   │   │   ├── modelidentity/                           平台模型别名、推理身份和定价身份
-│   │   │   ├── responses/                               Responses 原生、转换、透传与 Grok 专用执行适配
 │   │   │   ├── requestdebug/                            请求调试追踪和文件句柄管理
+│   │   │   ├── responses/                               Responses 原生、转换、透传与 Grok 专用执行适配
 │   │   │   ├── selection/                               通用、OpenAI/Grok、Gemini 选号和诊断数据
 │   │   │   └── transport/                               请求级出站策略与平台 HTTP 传输组合
+│   │   ├── realtime/                                    语音连接准入、租约与音频时长观测
 │   │   ├── requeststate/                                请求及尝试副本、路由提示、工具恢复与凭据预算
+│   │   ├── search/                                      独立搜索选择、错误分类与完成处理
 │   │   ├── searchtools/                                 工具识别、启用规则、搜索模拟与合成输出
 │   │   ├── session/                                     会话摘要、隔离、归属与续接状态
 │   │   ├── systemone/                                   SystemOne 决策请求的提供商尝试与完成判断
 │   │   ├── telemetry/                                   完成观测、诊断与缺失用量采样
 │   │   ├── tierpolicy/                                  Fast/Ultrafast 服务档位准入与分组/Key 策略解析
 │   │   ├── tokenestimate/                               本地 token 数估算
+│   │   ├── video/                                       任务归属、状态、下载与延迟结算
 │   │   └── ws/                                          Responses WS 会话、恢复与在线参数
 │   │       └── httpapi/                                 WS 升级、逐轮执行与 HTTP 转换
 │   ├── idempotency/                                     面板命令认领、重放、冲突与租约清理
@@ -283,7 +283,7 @@ flowchart TB
 <a id="gateway_collaboration"></a>
 ## 网关协作
 
-HTTP 文本由 `gateway/conversation` 编排。恢复策略位于 `gateway/failover`，提供商选择与准入、结果快照及协议输出由 `gateway/httpapi/textattempt` 绑定。模型列表可使用 Gemini 辅助选号，生成请求共用文本选号。媒体、WS 和 Live 自主管理生命周期。
+[全协议执行边界](../decisions/gateway_execution.md)区分业务操作、客户端协议和实际目标。HTTP 文本由 `gateway/conversation` 编排。恢复策略位于 `gateway/failover`，提供商选择与准入、结果快照及协议输出由 `gateway/httpapi/textattempt` 绑定。模型列表可使用 Gemini 辅助选号，生成请求共用文本选号。媒体、WS 和 Live 自主管理生命周期。
 
 以下三张图使用虚线箭头表示运行时调用或能力委托。跨模块能力由 `app` 注入或通过适配器桥接，业务根包之间未必存在直接 Go import。
 

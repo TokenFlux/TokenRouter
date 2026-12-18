@@ -244,6 +244,10 @@ make -C backend generate
 <a id="protocol_conversion_testing"></a>
 ### 协议转换测试与缺陷回归
 
+全协议[执行矩阵](../../backend/internal/app/testdata/golden/execution_matrix.tsv)以单个启用目标枚举原生与可转换组合，区分 Gemini 对话、生图、编辑和 OpenAI 的不同 OAuth 身份。未列出的组合须拒绝。该矩阵表示协议资格，提供商与最终模型还需满足实际执行条件。
+
+`TestGatewayExecutionMatrix` 对照入口、业务操作和辅助权限，`TestExecutionEvidence` 检查对应测试函数仍存在。变更路线时，先补充可执行场景并审查拒绝组合，再对照基线。函数存在检查不代替运行相应测试。平台适配器不能相互导入，旧包路径由架构门禁拒绝。
+
 协议转换与网关兼容路由按 T1 到 T6 分六层验证。T1 到 T5 为无标签单元测试，无需 Docker 与外网；T6 驱动真实 CLI 客户端子进程，默认跳过，推送前快检 `tools/check_changed.py` 不启动 T6。
 
 | 层 | 名称 | 位置 | 验证内容 | 运行时机 |
