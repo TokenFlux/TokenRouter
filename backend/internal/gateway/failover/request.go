@@ -30,7 +30,7 @@ type Request[T, R any] interface {
 	SelectRequest(context.Context, map[int64]struct{}, int64) (Attempt[T], error)
 	AcquireRequest(context.Context, T) (func(), bool)
 	ExchangeRequest(context.Context, T) R
-	FinishRequest(context.Context, T, R) (error, *FailureInfo)
+	FinishRequest(context.Context, T, R) (*FailureInfo, error)
 }
 
 // RetryObserver records provider transitions and delays only for operations
@@ -102,7 +102,7 @@ func RunRequest[T, R any](ctx context.Context, maxSwitches int, p Request[T, R])
 			}
 			return p.ExchangeRequest(ctx, target.Target)
 		}()
-		err, policy := p.FinishRequest(ctx, target.Target, result)
+		policy, err := p.FinishRequest(ctx, target.Target, result)
 		if policy == nil || !policy.RetryNext {
 			return err
 		}

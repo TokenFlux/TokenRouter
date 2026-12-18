@@ -394,7 +394,7 @@ func extractConvertedMessagesSystemBytes(body []byte) json.RawMessage {
 		return nil
 	}
 	raw, _ := requeststate.FindConvertedMember(members, "system")
-	return json.RawMessage(raw)
+	return raw
 }
 
 // Converted request bodies have already been validated by the encoder.

@@ -38,9 +38,9 @@ func (s *requestStub) ExchangeRequest(context.Context, int64) error {
 	return s.outcome
 }
 
-func (s *requestStub) FinishRequest(_ context.Context, _ int64, err error) (error, *FailureInfo) {
+func (s *requestStub) FinishRequest(_ context.Context, _ int64, err error) (*FailureInfo, error) {
 	s.events = append(s.events, "finish")
-	return err, nil
+	return nil, err
 }
 
 func TestStandaloneAttemptReleasesBeforeFinish(t *testing.T) {

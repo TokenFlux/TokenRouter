@@ -267,11 +267,28 @@ func rulesFor(filename, standardLibrary string) []*dependencyRule {
 		rules = append(rules, denyProject(platforms))
 	}
 
-	retired := strings.Fields("internal/service internal/repository internal/handler internal/domain internal/model internal/platform internal/routes internal/app/legacybridge")
+	retired := strings.Fields("internal/service internal/repository internal/handler internal/domain internal/model internal/platform internal/routes internal/app/legacybridge internal/gateway/forward internal/gateway/text internal/gateway/media internal/gateway/provider/openaiforward internal/gateway/provider/messageforward internal/gateway/provider/googleforward internal/gateway/provider/grokforward internal/gateway/provider/imageforward")
 	for i := range retired {
 		retired[i] += "/..."
 	}
 	rules = append(rules, denyProject(retired))
+	// Protocol adapters can consume the common provider services but must
+	// return to the caller to dispatch a different target.
+	if !l.test && within(l.dir, "internal/gateway/provider") {
+		const root = "internal/gateway/provider/"
+		var other []string
+		adapter := false
+		for _, name := range []string{"messages", "responses", "chat", "generatecontent", "images"} {
+			if within(l.dir, root+name) {
+				adapter = true
+			} else {
+				other = append(other, root+name+"/...")
+			}
+		}
+		if adapter {
+			rules = append(rules, denyProject(other))
+		}
+	}
 	if strings.HasPrefix(filename, "internal/") && l.module != "internal/app" && filename != "internal/setup/setup.go" {
 		rules = append(rules, denyProject([]string{"internal/app/..."}))
 	}

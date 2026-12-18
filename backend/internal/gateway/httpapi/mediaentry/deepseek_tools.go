@@ -184,7 +184,7 @@ func (p *deepSeekToolRun) dispatch(ctx context.Context, selected *gatewayprovide
 	return p.h.bindings.Platform.DeepSeekTools(attemptCtx, p.c, selected.Provider, p.kind, p.prepared)
 }
 
-func (p *deepSeekToolRun) FinishRequest(ctx context.Context, selected *gatewayprovider.SelectionResult, outcome toolOutcome) (error, *failover.FailureInfo) {
+func (p *deepSeekToolRun) FinishRequest(ctx context.Context, selected *gatewayprovider.SelectionResult, outcome toolOutcome) (*failover.FailureInfo, error) {
 	gatewayhttp.SetOpsLatencyMs(p.c, gatewayhttp.OpsResponseLatencyMsKey, time.Since(outcome.started).Milliseconds())
 	model := p.input.Model
 	if model == "" {
@@ -198,15 +198,15 @@ func (p *deepSeekToolRun) FinishRequest(ctx context.Context, selected *gatewaypr
 	}
 	failure, ok := errors.AsType[*failover.UpstreamFailoverError](outcome.err)
 	if !ok {
-		return outcome.err, nil
+		return nil, outcome.err
 	}
 	if ctx.Err() == nil && !gatewayhttp.FailoverClientGone(p.c) {
 		p.reportToolScheduleResult(ctx, selected, id, model, false, outcome.err, p.reportedFailures)
 	}
 	if outcome.outputChanged || gatewayhttp.FailoverClientGone(p.c) {
-		return outcome.err, nil
+		return nil, outcome.err
 	}
-	return outcome.err, failure.RetryFailure()
+	return failure.RetryFailure(), outcome.err
 }
 
 func (p *deepSeekToolRun) RequestSwitch() {

@@ -141,11 +141,11 @@ func (a *voiceAttempt) ExchangeRequest(ctx context.Context, selected provider.Pr
 	return a.ForwardVoice(ctx, selected, a.request)
 }
 
-func (a *voiceAttempt) FinishRequest(ctx context.Context, selected provider.ProviderSnapshot, outcome VoiceOutcome) (error, *failover.FailureInfo) {
+func (a *voiceAttempt) FinishRequest(ctx context.Context, selected provider.ProviderSnapshot, outcome VoiceOutcome) (*failover.FailureInfo, error) {
 	if outcome.Err == nil {
 		a.CompleteVoice(ctx, selected, a.request, outcome.Result)
 	} else if outcome.RetryNext {
-		return outcome.Err, &failover.FailureInfo{RetryNext: true}
+		return &failover.FailureInfo{RetryNext: true}, outcome.Err
 	}
 	return nil, nil
 }
