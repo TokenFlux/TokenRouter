@@ -20,6 +20,25 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
+const conversionStreamFixture = "event: message_start\n" +
+	"data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_disc\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-4-6\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":40,\"cache_read_input_tokens\":10,\"output_tokens\":1}}}\n\n" +
+	"event: content_block_start\n" +
+	"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n" +
+	"event: content_block_delta\n" +
+	"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"first chunk\"}}\n\n" +
+	"event: content_block_stop\n" +
+	"data: {\"type\":\"content_block_stop\",\"index\":0}\n\n" +
+	"event: message_delta\n" +
+	"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":19}}\n\n" +
+	"event: message_stop\n" +
+	"data: {\"type\":\"message_stop\"}\n\n"
+
+// firstContentSink measures delivery of actual text, ignoring prelude events.
+type firstContentSink struct {
+	start time.Time
+	first time.Duration
+}
+
 // trailingErrReader delivers data completely before returning trailingErr on
 // the next Read so tests can simulate post-message_stop socket resets.
 type trailingErrReader struct {
@@ -76,7 +95,7 @@ func (s *anthropicConvertedTestSink) Emit(ev upstream.OutputEvent) error {
 
 // newTestResponsesToAnthropicExchange creates a convert.Exchange from clientBody
 // targeting ProtocolAnthropicMessages for reader unit tests.
-func newTestResponsesToAnthropicExchange(t *testing.T, clientBody []byte) *convert.Exchange {
+func newTestResponsesToAnthropicExchange(t testing.TB, clientBody []byte) *convert.Exchange {
 	t.Helper()
 	ex, err := convert.NewExchange(clientBody, convert.Options{
 		Route: convert.Route{
@@ -209,19 +228,7 @@ func TestReadConvertedStreaming_LeadingFrameStagingAndSingleHealthEvaluation(t *
 // across both streaming and buffered readers.
 func TestReadConverted_DisconnectDrainUsageValidationAndOAuthToolRestore(t *testing.T) {
 	t.Run("client_disconnect_continues_draining_trailing_usage", func(t *testing.T) {
-		sseStream := "event: message_start\n" +
-			"data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_disc\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-4-6\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":40,\"cache_read_input_tokens\":10,\"output_tokens\":1}}}\n\n" +
-			"event: content_block_start\n" +
-			"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n" +
-			"event: content_block_delta\n" +
-			"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"first chunk\"}}\n\n" +
-			"event: content_block_stop\n" +
-			"data: {\"type\":\"content_block_stop\",\"index\":0}\n\n" +
-			"event: message_delta\n" +
-			"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":19}}\n\n" +
-			"event: message_stop\n" +
-			"data: {\"type\":\"message_stop\"}\n\n"
-
+		sseStream := conversionStreamFixture
 		sink := &anthropicConvertedTestSink{failAfterWrites: 2}
 		outCtx := upstream.NewDeferredOutputContext(sink)
 		ex := newTestResponsesToAnthropicExchange(t, []byte(`{"model":"gpt-5","stream":true,"input":"hello"}`))
@@ -512,4 +519,33 @@ func TestReadConvertedStreaming_ClientDisconnectThenUpstreamReadErrorPreservesRe
 	require.True(t, res.ClientDisconnect)
 	require.NotNil(t, res.ProtocolConversion)
 	require.Equal(t, 1, res.ProtocolConversion.LossCounts[string(ir.LossReplayTokenDropped)])
+}
+
+func (*firstContentSink) Begin(upstream.OutputHead) error { return nil }
+
+func (s *firstContentSink) Emit(ev upstream.OutputEvent) error {
+	if s.first == 0 && bytes.Contains(ev.Data, []byte("first chunk")) {
+		s.first = time.Since(s.start)
+	}
+	return nil
+}
+
+// BenchmarkMessagesFirstContent measures the synchronous reader up to the first
+// content event and through completion on the same deterministic in-memory SSE.
+func BenchmarkMessagesFirstContent(b *testing.B) {
+	body := []byte(`{"model":"gpt-5","input":"hello","stream":true}`)
+	var total time.Duration
+	b.ReportAllocs()
+	for b.Loop() {
+		ex := newTestResponsesToAnthropicExchange(b, body)
+		resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(conversionStreamFixture))}
+		sink := &firstContentSink{start: time.Now()}
+		result, err := ReadConvertedStreaming(b.Context(), resp, upstream.NewDeferredOutputContext(sink), ex, ConvertedOutputOptions{}, "gpt-5", "claude-opus-4-6", sink.start)
+		_ = resp.Body.Close()
+		if err != nil || result == nil || sink.first == 0 || result.Usage.OutputTokens != 19 {
+			b.Fatalf("first content %s, result %v, err %v", sink.first, result, err)
+		}
+		total += sink.first
+	}
+	b.ReportMetric(float64(total.Nanoseconds())/float64(b.N), "ns/first-content")
 }
