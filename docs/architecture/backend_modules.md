@@ -63,6 +63,7 @@ backend/
 │   │   ├── audio/                                       语音合成、识别和声音资源请求
 │   │   ├── conversation/                                对话与多模态推理的提供商循环、恢复和完成资格
 │   │   ├── counting/                                    无计费的 Messages 与 Responses 计数循环
+│   │   ├── document/                                    OCR 与转写文件的上传限制、诊断边界
 │   │   ├── embedding/                                   向量请求资源获取与用量交接
 │   │   ├── generation/                                  图片与视频共用的候选循环、尝试释放和重试窗口
 │   │   ├── image/                                       生图意图、权限与成图判断

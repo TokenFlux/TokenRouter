@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/document"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/deepseek"
 )
 
@@ -19,10 +20,6 @@ import (
 // and recheck post-wait funding before buffering request bodies, cap OCR and
 // ASR multipart uploads, run content moderation on extracted text, and present
 // terminal errors when no upstream response was committed.
-
-// maxDeepSeekMultipartBodyBytes bounds OCR and ASR multipart uploads to 100 MiB
-// of media plus 4 MiB of multipart framing before buffering into memory.
-const maxDeepSeekMultipartBodyBytes = 104 << 20
 
 // DeepSeekToolsHTTPExecution runs one DeepSeek standalone tool failover loop
 // and presents its terminal error when no output has been written.
@@ -125,11 +122,11 @@ func (h *AuxiliaryHandler) handleDeepSeekTool(c *gin.Context, kind deepseek.Tool
 		h.ports.Error(c, failure.Status, failure.Code, failure.Message)
 		return
 	}
-	isMultipartMedia := kind == deepseek.ToolOCR || kind == deepseek.ToolASR
+	upload := document.UploadFor(kind.ProtocolID())
 	// Cap OCR and ASR multipart bodies below the general gateway limit so oversized
 	// uploads fail with 413 before PrepareToolRequest parses multipart parts.
-	if isMultipartMedia && c.Request != nil && c.Request.Body != nil {
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxDeepSeekMultipartBodyBytes)
+	if upload.Multipart() && c.Request != nil && c.Request.Body != nil {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, upload.BodyLimit())
 	}
 	body, ok := h.base.readBody(c)
 	if !ok {
@@ -139,7 +136,7 @@ func (h *AuxiliaryHandler) handleDeepSeekTool(c *gin.Context, kind deepseek.Tool
 	if err != nil {
 		// Suppress raw body logging on OCR and ASR multipart uploads so binary PDF,
 		// image, or audio bytes are never emitted into structured parse-error logs.
-		if !isMultipartMedia {
+		if !upload.Multipart() {
 			h.ports.ParseFailure(log, body)
 		}
 		errMsg := RequestBodyParseErrorMessage(err)
