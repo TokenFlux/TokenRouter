@@ -192,6 +192,19 @@ func NewOpenAIUpstreamFailure(
 	return failoverErr
 }
 
+// ResponseFailure combines an already observed provider decision with the
+// actual upstream response. No health writes or client output happen here.
+func (p OpenAIFailoverPolicy) ResponseFailure(target *ExecutionProvider, resp *http.Response, body []byte, message string, d providercore.UpstreamErrorDecision) *forwardcore.UpstreamFailoverError {
+	if target.View().IsGrok() {
+		return GrokFailure(target, resp.StatusCode, resp.Header, body, d)
+	}
+	policy := ExecutionErrorPolicy(target)
+	if !d.ShouldFailover(policy, resp.StatusCode, ShouldFailoverOpenAIResponse(resp.StatusCode, message, body)) {
+		return nil
+	}
+	return p.NewProviderFailure(target, resp.StatusCode, resp.Header, body, message, d.BlocksReuse(), d.RetryableOnSameProvider(policy, resp.StatusCode))
+}
+
 // NewProviderFailure builds an upstream failure using the same response
 // headers for classification and retained diagnostics. It delegates OAuth 429
 // eligibility and deadline calculation to

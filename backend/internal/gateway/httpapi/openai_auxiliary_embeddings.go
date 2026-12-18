@@ -15,7 +15,6 @@ import (
 
 	egressadapter "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
-	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
@@ -24,8 +23,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	openaiprotocol "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
-	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
@@ -172,87 +169,34 @@ func (s *OpenAIAuxiliary) ForwardEmbeddings(
 
 		HTTPError: func(resp *http.Response, respBody []byte) error {
 			upstreamMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(respBody)))
-			var decision providercore.UpstreamErrorDecision
-			// Invalid client input passes through before
-			// provider-health effects; the shared resolver then
-			// orders policy, generic output, and retryable provider
-			// failures.
-			return gatewaymedia.ResolveEmbeddingFailure(resp.StatusCode, gatewaymedia.EmbeddingFailurePorts{
-				InvalidRequest: func() bool { return openai.IsOpenAIClientInvalidRequestError(resp.StatusCode, upstreamMsg, respBody) },
-				ApplyPolicy: func() {
-					if provider.Record.Platform == capability.PlatformGrok {
-						decision = gatewayprovider.ApplyGrokExecutionHealth(ctx, s.Output.GrokHealth, provider, resp.StatusCode, resp.Header, respBody, "", upstreamModel)
-					} else {
-						decision = gatewayprovider.ApplyOpenAIResponseHealth(ctx, s.Output.Health, provider, resp.StatusCode, resp.Header, respBody, false, upstreamModel)
-					}
-				},
-				Generic: func() bool { return decision.ShouldReturnGenericError() },
-				Failover: func() bool {
-					defaultFailover := gatewayprovider.ShouldFailoverOpenAIResponse(resp.StatusCode, upstreamMsg, respBody)
-					if provider.Record.Platform == capability.PlatformGrok {
-						defaultFailover = gatewayprovider.ShouldFailoverGrokResponse(resp.StatusCode, respBody)
-					}
-					return decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode, defaultFailover)
-				},
-				RecordFailover: func() {
-					upstreamDetail := ""
-					if s.Output.Options.LogUpstreamErrorBody {
-						maxBytes := s.Output.Options.LogUpstreamErrorBodyMaxBytes
-						if maxBytes <= 0 {
-							maxBytes = 2048
-						}
-						// Cap optional diagnostics at a
-						// UTF-8 boundary while
-						// returning captured response
-						// bytes separately for the
-						// outer retry classification
-						// and error handling.
-						upstreamDetail = logredact.TruncateUTF8(string(respBody), maxBytes)
-					}
-					AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
-						Platform: provider.Record.Platform,
-
-						ProviderID: provider.Record.ID,
-
-						ProviderName: provider.Record.Name,
-
-						UpstreamStatusCode: resp.StatusCode,
-
-						UpstreamRequestID: resp.Header.Get("x-request-id"),
-
-						Kind: "failover",
-
-						Message: upstreamMsg,
-
-						Detail: upstreamDetail,
-					}, telemetry.RequestAttemptFromResponse(resp))
-				},
-				NewFailover: func() error {
-					// Failover construction reapplies
-					// OpenAI health and uses its stop
-					// result to gate pool retries after the
-					// shared resolver applied the initial
-					// policy.
-					shouldDisable := gatewayprovider.ApplyOpenAIResponseHealth(ctx, s.Output.Health, provider, resp.StatusCode, resp.Header, respBody, false, upstreamModel).StopScheduling
-					retryableOnSameProvider := !shouldDisable && provider.View().IsPoolMode() && provider.View().IsPoolModeRetryableStatus(resp.StatusCode)
-					// OAuth 429 and access-state failures
-					// carry typed recovery metadata;
-					// ordinary embedding failures retain
-					// the status/body shape used by the
-					// outer media retry loop.
-					if provider.View().IsOpenAIOAuth() && resp.StatusCode == http.StatusTooManyRequests {
-						return (gatewayprovider.OpenAIFailoverPolicy{Health: s.Output.Health}).NewProviderFailure(provider, resp.StatusCode, resp.Header, respBody, upstreamMsg, shouldDisable, retryableOnSameProvider)
-					}
-					if gatewayprovider.IsOpenAIHTTPUpstreamAccessStateError(resp.StatusCode, upstreamMsg, respBody) {
-						return gatewayprovider.NewOpenAIUpstreamFailure(resp.StatusCode, resp.Header, respBody, upstreamMsg, retryableOnSameProvider)
-					}
-					return &forwardcore.UpstreamFailoverError{StatusCode: resp.StatusCode, ResponseBody: respBody, RetryableOnSameProvider: retryableOnSameProvider}
-				},
-				Forward: func() { WriteEmbeddingsUpstreamResponse(c, resp, respBody, s.Output.Headers) },
-				Write: func(response gatewaymedia.ErrorResponse) {
-					WriteEmbeddingsError(c, response.Status, response.Type, response.Message)
-				},
-			})
+			if openai.IsOpenAIClientInvalidRequestError(resp.StatusCode, upstreamMsg, respBody) {
+				WriteEmbeddingsUpstreamResponse(c, resp, respBody, s.Output.Headers)
+				return fmt.Errorf("upstream invalid request: %d", resp.StatusCode)
+			}
+			decision := s.Output.ApplyHTTPFailure(ctx, resp, provider, respBody, upstreamModel)
+			if decision.ShouldReturnGenericError() {
+				WriteEmbeddingsError(c, http.StatusInternalServerError, "upstream_error", "Upstream gateway error")
+				return fmt.Errorf("upstream error: %d (not in custom error codes)", resp.StatusCode)
+			}
+			failure := (gatewayprovider.OpenAIFailoverPolicy{Health: s.Output.Health}).ResponseFailure(provider, resp, respBody, upstreamMsg, decision)
+			if failure == nil {
+				WriteEmbeddingsUpstreamResponse(c, resp, respBody, s.Output.Headers)
+				return fmt.Errorf("upstream returned status %d", resp.StatusCode)
+			}
+			detail := ""
+			if s.Output.Options.LogUpstreamErrorBody {
+				limit := s.Output.Options.LogUpstreamErrorBodyMaxBytes
+				if limit <= 0 {
+					limit = 2048
+				}
+				detail = logredact.TruncateUTF8(string(respBody), limit)
+			}
+			AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+				Platform: provider.Record.Platform, ProviderID: provider.Record.ID, ProviderName: provider.Record.Name,
+				UpstreamStatusCode: resp.StatusCode, UpstreamRequestID: resp.Header.Get("x-request-id"),
+				Kind: "failover", Message: upstreamMsg, Detail: detail,
+			}, telemetry.RequestAttemptFromResponse(resp))
+			return failure
 		},
 
 		ReadBody: func(reader io.Reader) ([]byte, error) {

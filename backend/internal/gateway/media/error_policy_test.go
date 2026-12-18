@@ -8,18 +8,12 @@ import (
 )
 
 // TestMediaErrorPoliciesPreserveLazySideEffectsAndPriority injects early
-// invalid-input, content, Alpha authentication and image-recovery
+// content, Alpha authentication and image-recovery
 // decisions. Each case checks that its selected result bypasses later
 // callbacks, including health effects or ordinary failover classification.
 func TestMediaErrorPoliciesPreserveLazySideEffectsAndPriority(t *testing.T) {
 	// Leave unreachable callbacks unbound or make them fail the case, so each
 	// early decision protects its ordering before later effects can run.
-	t.Run("embedding invalid input", func(t *testing.T) {
-		var order []string
-		err := ResolveEmbeddingFailure(400, EmbeddingFailurePorts{InvalidRequest: func() bool { return true }, Forward: func() { order = append(order, "forward") }, ApplyPolicy: func() { t.Fatal("invalid request must not write provider health") }})
-		require.EqualError(t, err, "upstream invalid request: 400")
-		require.Equal(t, []string{"forward"}, order)
-	})
 	t.Run("grok content wins over custom generic", func(t *testing.T) {
 		var response ErrorResponse
 		err := ResolveGrokFailure(403, "upstream", GrokFailurePorts{ContentRejection: func() (bool, string) { return true, "policy" }, Observe: func(kind, message string) { require.Equal(t, "http_error", kind); require.Equal(t, "policy", message) }, Write: func(v ErrorResponse) { response = v }, Generic: func() bool { t.Fatal("content rejection must precede generic policy"); return true }})

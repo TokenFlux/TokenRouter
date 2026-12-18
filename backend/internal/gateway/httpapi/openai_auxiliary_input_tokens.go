@@ -237,25 +237,13 @@ func (s *OpenAIAuxiliary) handleResponsesInputTokensUpstreamError(
 	body []byte,
 ) error {
 	upstreamMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(body)))
-	var decision providercore.UpstreamErrorDecision
-	if provider.Record.Platform == capability.PlatformGrok {
-		decision = gatewayprovider.ApplyGrokExecutionHealth(ctx, s.Output.GrokHealth, provider, resp.StatusCode, resp.Header, body, "", prepared.UpstreamModel)
-	} else {
-		decision = gatewayprovider.ApplyOpenAIResponseHealth(ctx, s.Output.Health, provider, resp.StatusCode, resp.Header, body, false, prepared.UpstreamModel)
-	}
+	decision := s.Output.ApplyHTTPFailure(ctx, resp, provider, body, prepared.UpstreamModel)
 	if decision.ShouldReturnGenericError() {
 		writeOpenAIResponsesInputTokensError(c, http.StatusInternalServerError, "upstream_error", "Upstream gateway error")
 		return fmt.Errorf("responses input_tokens: upstream error %d (custom policy)", resp.StatusCode)
 	}
-	defaultFailover := gatewayprovider.ShouldFailoverOpenAIResponse(resp.StatusCode, upstreamMsg, body)
-	if provider.Record.Platform == capability.PlatformGrok {
-		defaultFailover = gatewayprovider.ShouldFailoverGrokResponse(resp.StatusCode, body)
-	}
-	// Return retry classification with captured response evidence before
-	// writing a client error, keeping the preflight loop's provider-switch
-	// opportunity available for this failure.
-	if decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode, defaultFailover) {
-		return gatewayprovider.HTTPFailure(provider, resp, body, decision)
+	if failure := (gatewayprovider.OpenAIFailoverPolicy{Health: s.Output.Health}).ResponseFailure(provider, resp, body, upstreamMsg, decision); failure != nil {
+		return failure
 	}
 	SetOpsUpstreamError(c, resp.StatusCode, upstreamMsg, "")
 	if resp.StatusCode == http.StatusBadRequest {

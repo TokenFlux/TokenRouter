@@ -88,7 +88,7 @@ func textFailureFixture(store gatewayprovider.ExecutionProviderStore, observe bo
 	grokHealth := &provideradapter.GrokHealth{NormalizeModel: func(value *providercore.Record, model string) string {
 		return (gatewayprovider.ModelPolicy{Record: value}).NormalizeOpenAI(model)
 	}, Store: store, Health: health, Runtime: blocks, ModelTransient: models}
-	return &OpenAITextExecutor{Output: &OpenAIResponseOutput{Health: &provideradapter.OpenAIResponseHealth{Health: health, Runtime: blocks, ModelTransient: models}}, Grok: &GrokExecutor{Health: grokHealth}}
+	return &OpenAITextExecutor{Output: &OpenAIResponseOutput{GrokHealth: grokHealth, Health: &provideradapter.OpenAIResponseHealth{Health: health, Runtime: blocks, ModelTransient: models}}, Grok: &GrokExecutor{Health: grokHealth}}
 }
 
 // TestOpenAIRequestBodyLimitFailover_CompatAndWSBridgeKeepProviderFailover
@@ -293,6 +293,7 @@ func TestOpenAIPoolModeTempRule_StopsSameProviderRetryAndIsolatesBlockToModel(t 
 
 	require.NotNil(t, failoverErr)
 	require.False(t, failoverErr.RetryableOnSameProvider)
+	require.True(t, failoverErr.ProviderBlocked)
 	require.Zero(t, repo.TempCalls)
 	require.Equal(t, 0, repo.SetErrCalls)
 	require.Equal(t, billing.StatusActive, provider.Record.Status)

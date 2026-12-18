@@ -14,7 +14,7 @@ import (
 // state, output can commit a response, and a returned failover error
 // directs another attempt.
 //
-// Grok content rejection and embedding invalid input bypass ordinary
+// Grok content rejection bypasses ordinary
 // provider policy; Alpha unsupported endpoints can switch while selected
 // statuses suppress health effects. Image authorization recovery precedes
 // ordinary classification, and image-response cyber warnings are written
@@ -57,42 +57,6 @@ type GrokFailurePorts struct {
 	// callback returns no write error, so ResolveGrokFailure returns its
 	// separately constructed forwarding error.
 	Write func(ErrorResponse) // selected error response emitter
-}
-
-// EmbeddingFailurePorts supplies embedding invalid-input, provider-state
-// and failover handling.
-type EmbeddingFailurePorts struct {
-	// InvalidRequest runs first; true forwards the captured upstream response
-	// and bypasses provider policy. Other callbacks are required only when
-	// their later paths are reached.
-	InvalidRequest func() bool // invalid client request predicate
-	// ApplyPolicy runs after invalid input is declined and before Generic or
-	// Failover. It can publish adapter-owned provider effects that those later
-	// predicates inspect.
-	ApplyPolicy func() // embedding provider-state policy callback
-	// Generic runs after ApplyPolicy and precedes failover. True writes a
-	// fixed 500 response, then returns the resolver's status-specific error.
-	Generic func() bool // generic embedding response predicate
-	// Failover is evaluated after provider policy and generic response
-	// handling. True selects RecordFailover and NewFailover rather than
-	// forwarding the captured response.
-	Failover func() bool // embedding provider recovery predicate
-	// RecordFailover runs before NewFailover only when switching is selected.
-	// The callback owns its observation effects; these two calls do not form a
-	// transaction.
-	RecordFailover func() // recovery observation side-effect callback
-	// NewFailover supplies the returned recovery error after RecordFailover.
-	// Its result is returned directly, so the caller provides the
-	// classification consumed by the embedding loop.
-	NewFailover func() error // embedding classified failure constructor
-	// Forward emits the captured upstream response for invalid input or final
-	// nonfailover handling. ResolveEmbeddingFailure separately returns its
-	// status error after the callback has run.
-	Forward func() // captured upstream error response emitter
-	// Write is required for the generic-response path after provider policy.
-	// It serializes the selected ErrorResponse, while the resolver constructs
-	// and returns a separate forwarding error.
-	Write func(ErrorResponse) // generic client response emitter
 }
 
 // AlphaFailurePorts binds search endpoint recovery to optional preparation
@@ -239,38 +203,6 @@ func ResolveGrokFailure(status int, message string, p GrokFailurePorts) error {
 	}
 	p.Write(ErrorResponse{Status: status, Type: typ, Message: message})
 	return fmt.Errorf("upstream error: %d %s", status, message)
-}
-
-// ResolveEmbeddingFailure returns embedding failure handling in
-// invalid-input, provider-policy, generic and failover order. Callers bind
-// each reached callback; invalid input forwards immediately before any
-// provider effect or later classification.
-//
-// Ordinary policy runs before generic handling, then selected failover
-// records observation before constructing its returned error. A declined
-// switch forwards the captured response, and both forwarding paths return
-// separately constructed status errors. Those callbacks retain
-// request/response state externally; the ordered effects and output are not
-// rolled back when a later callback returns its result.
-func ResolveEmbeddingFailure(status int, p EmbeddingFailurePorts) error {
-	// Forward invalid input immediately before any provider-policy side
-	// effects, keeping a client request classification from updating provider
-	// state through the ordinary error path.
-	if p.InvalidRequest() {
-		p.Forward()
-		return fmt.Errorf("upstream invalid request: %d", status)
-	}
-	p.ApplyPolicy()
-	if p.Generic() {
-		p.Write(ErrorResponse{Status: 500, Type: "upstream_error", Message: "Upstream gateway error"})
-		return fmt.Errorf("upstream error: %d (not in custom error codes)", status)
-	}
-	if p.Failover() {
-		p.RecordFailover()
-		return p.NewFailover()
-	}
-	p.Forward()
-	return fmt.Errorf("upstream returned status %d", status)
 }
 
 // ResolveAlphaFailure returns selected search recovery or nil when both

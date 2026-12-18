@@ -10,7 +10,6 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
-	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -52,10 +51,6 @@ func (s *OpenAITextExecutor) httpFailover(
 	upstreamMsg string,
 	upstreamModel string,
 ) *forwardcore.UpstreamFailoverError {
-	shouldFailover := gatewayprovider.ShouldFailoverOpenAIResponse(resp.StatusCode, upstreamMsg, respBody)
-	if provider != nil && provider.Record.Platform == capability.PlatformGrok {
-		shouldFailover = gatewayprovider.ShouldFailoverGrokResponse(resp.StatusCode, respBody)
-	}
 	// These payloads describe input or content rejection for the current request;
 	// provider cooldown or pool recovery would attribute that rejection to another scope.
 	if detectHit, _, _ := openai.DetectOpenAICyberPolicy(respBody); detectHit || gatewayprovider.IsOpenAICyberWarningPayload(respBody, upstreamMsg) ||
@@ -66,16 +61,12 @@ func (s *OpenAITextExecutor) httpFailover(
 	}
 	// Direct non-Grok calls without HTTP state follow the default rejection gate;
 	// only default failover reaches health, while Grok still uses its platform policy.
-	if c == nil && !shouldFailover && (provider == nil || provider.Record.Platform != capability.PlatformGrok) {
+	if c == nil && (provider == nil || !provider.View().IsGrok()) && !gatewayprovider.ShouldFailoverOpenAIResponse(resp.StatusCode, upstreamMsg, respBody) {
 		return nil
 	}
-	var decision providercore.UpstreamErrorDecision
-	if provider != nil && provider.Record.Platform == capability.PlatformGrok {
-		decision = gatewayprovider.ApplyGrokExecutionHealth(ctx, s.Grok.Health, provider, resp.StatusCode, resp.Header, respBody, "", upstreamModel)
-	} else {
-		decision = gatewayprovider.ApplyOpenAIResponseHealth(ctx, s.Output.Health, provider, resp.StatusCode, resp.Header, respBody, false, upstreamModel)
-	}
-	if decision.ShouldReturnGenericError() || !decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode, shouldFailover) {
+	decision := s.Output.ApplyHTTPFailure(ctx, resp, provider, respBody, upstreamModel)
+	failure := (gatewayprovider.OpenAIFailoverPolicy{Health: s.Output.Health}).ResponseFailure(provider, resp, respBody, upstreamMsg, decision)
+	if failure == nil {
 		return nil
 	}
 	upstreamDetail := ""
@@ -98,14 +89,5 @@ func (s *OpenAITextExecutor) httpFailover(
 		Message:            upstreamMsg,
 		Detail:             upstreamDetail,
 	})
-	if provider.View().IsGrok() {
-		return gatewayprovider.HTTPFailure(provider, resp, respBody, decision)
-	}
-	return gatewayprovider.NewOpenAIUpstreamFailure(
-		resp.StatusCode,
-		resp.Header,
-		respBody,
-		upstreamMsg,
-		decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode),
-	)
+	return failure
 }

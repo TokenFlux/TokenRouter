@@ -16,6 +16,7 @@ import (
 
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -195,11 +196,11 @@ func TestForwardEmbeddings_AccessStateUsesTypedFailover(t *testing.T) {
 	require.False(t, c.Writer.Written())
 }
 
-// TestForwardEmbeddings_NonAccessFailoverKeepsLegacyShape returns a generic 429
+// TestForwardEmbeddings_RateLimitRetainsHeaders returns a generic 429
 // from embedding execution. It checks retry evidence retains empty typed
 // access-state metadata and leaves the client response available for provider
 // recovery.
-func TestForwardEmbeddings_NonAccessFailoverKeepsLegacyShape(t *testing.T) {
+func TestForwardEmbeddings_RateLimitRetainsHeaders(t *testing.T) {
 	reqBody := []byte(`{"model":"text-embedding-3-small","input":"hello"}`)
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
@@ -207,7 +208,7 @@ func TestForwardEmbeddings_NonAccessFailoverKeepsLegacyShape(t *testing.T) {
 
 	upstream := &auxiliaryHTTPRecorder{resp: &http.Response{
 		StatusCode: http.StatusTooManyRequests,
-		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Header:     http.Header{"Content-Type": {"application/json"}, "Retry-After": {"30"}},
 		Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"rate limited"}}`)),
 	}}
 	svc := newAuxiliaryFixture(auxiliaryFixtureInputs{transport: upstream})
@@ -233,6 +234,69 @@ func TestForwardEmbeddings_NonAccessFailoverKeepsLegacyShape(t *testing.T) {
 	require.Empty(t, failoverErr.Reason)
 	require.Zero(t, failoverErr.ClientStatusCode)
 	require.Empty(t, failoverErr.ClientMessage)
-	require.Nil(t, failoverErr.ResponseHeaders)
+	require.Equal(t, "30", http.Header(failoverErr.ResponseHeaders).Get("Retry-After"))
+	require.Equal(t, 30*time.Second, failoverErr.RetryFailure().SameProviderRetryDelay)
 	require.False(t, c.Writer.Written())
+}
+
+func TestForwardEmbeddingsUsesSelectedProviderPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"invalid client input", 400, `{"error":{"type":"invalid_request_error","code":"property_name_above_max_length","message":"property too long"}}`},
+		{"single model cooldown", 503, `{"error":{"message":"temporarily unavailable"}}`},
+		{"pool quota exhausted", 429, `{"error":{"code":"rate_limit_exceeded","message":"quota exhausted"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := []byte(`{"model":"text-embedding-3-small","input":"hello"}`)
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/embeddings", bytes.NewReader(req))
+			h := http.Header{"Content-Type": {"application/json"}}
+			if tc.status == 429 {
+				h.Set("Retry-After", "30")
+				h.Set("X-Codex-Primary-Used-Percent", "100")
+				h.Set("X-Codex-Primary-Reset-After-Seconds", "3600")
+				h.Set("X-Codex-Primary-Window-Minutes", "300")
+			}
+			transport := &auxiliaryHTTPRecorder{resp: &http.Response{
+				StatusCode: tc.status, Header: h, Body: io.NopCloser(strings.NewReader(tc.body)),
+			}}
+			store := &gatewaytestkit.ErrorPolicyStore{}
+			observer := gatewaytestkit.NewHealthObserver(gatewaytestkit.HealthInput{Store: store})
+			svc := newAuxiliaryFixture(auxiliaryFixtureInputs{transport: transport, store: store, observer: observer})
+			provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{
+				LoadLocation: time.LoadLocation, ID: 45, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey,
+				Credentials: map[string]any{
+					"api_key": "sk-test", "pool_mode": true,
+					"pool_mode_retry_status_codes": []any{float64(400), float64(429), float64(503)},
+					"temp_unschedulable_enabled":   true,
+					"temp_unschedulable_rules": []any{
+						map[string]any{"error_code": float64(503), "keywords": []any{"unavailable"}, "duration_minutes": float64(30)},
+					},
+				},
+			}}
+			result, err := svc.ForwardEmbeddings(t.Context(), c, provider, req, "")
+			require.Nil(t, result)
+			if tc.status == 400 {
+				require.EqualError(t, err, "upstream invalid request: 400")
+				require.Equal(t, 400, rec.Code)
+				require.JSONEq(t, tc.body, rec.Body.String())
+				return
+			}
+			var f *forwardcore.UpstreamFailoverError
+			require.ErrorAs(t, err, &f)
+			require.False(t, c.Writer.Written())
+			require.True(t, f.RetryFailure().ProviderBlocked)
+			require.False(t, f.RetryFailure().RetryableOnSameProvider)
+			if tc.status == 503 {
+				require.Len(t, store.ModelRateLimitCalls, 1)
+				require.Equal(t, "text-embedding-3-small", store.ModelRateLimitCalls[0].Scope)
+			} else {
+				require.Equal(t, 30*time.Second, f.RetryFailure().SameProviderRetryDelay)
+			}
+		})
+	}
 }
