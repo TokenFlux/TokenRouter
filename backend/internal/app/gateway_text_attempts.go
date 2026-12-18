@@ -48,7 +48,6 @@ func provideTextAttemptBindings(
 		b.Selection.ObserveOpenAIProviderHealthFailure = common.Selection.ObserveOpenAIProviderHealthFailure
 	}
 	if generic != nil {
-		b.Selection.SingleProviderGroup = generic.IsSingleAntigravityProviderGroup
 		b.Sessions.New = generic.NewSessionAttempts
 		b.Sessions.Track = generic.TrackSessionAttempt
 		b.Sessions.IncrementRPM = generic.IncrementProviderRPM

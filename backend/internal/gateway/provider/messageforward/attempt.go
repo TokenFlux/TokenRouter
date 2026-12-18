@@ -467,7 +467,11 @@ func (a *attempt) Failover400(body []byte) bool { return messageFailover400(body
 // orchestration. Response bytes remain shared with its input, and retry carries
 // the caller eligibility for same-provider replay.
 func (a *attempt) FailoverError(status int, body []byte, retry bool) error {
-	return &forwardcore.UpstreamFailoverError{StatusCode: status, ResponseBody: body, RetryableOnSameProvider: retry}
+	failure := &forwardcore.UpstreamFailoverError{StatusCode: status, ResponseBody: body, RetryableOnSameProvider: retry}
+	if a.response != nil {
+		failure.ResponseHeaders = a.response.Header.Clone()
+	}
+	return failure
 }
 
 // IsFailover reports whether the error chain contains an UpstreamFailoverError.

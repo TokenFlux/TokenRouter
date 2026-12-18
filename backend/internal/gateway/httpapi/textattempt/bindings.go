@@ -46,8 +46,7 @@ type ForwardPorts struct {
 // SelectionPorts binds compatible selection, scheduling feedback, and quota
 // observations.
 type SelectionPorts struct {
-	SingleProviderGroup func(context.Context, *int64) bool
-	TempUnschedule      func(context.Context, int64, *forwardcore.UpstreamFailoverError)
+	TempUnschedule func(context.Context, int64, *forwardcore.UpstreamFailoverError)
 
 	// selection-specific schedule feedback callback
 	ReportSelection func(*gatewaycapture.SelectionResult, int64, string, bool, *int)

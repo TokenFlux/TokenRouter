@@ -330,20 +330,6 @@ func (s *Generic) listSchedulableProviders(ctx context.Context, groupID *int64, 
 	return providers, false, nil
 }
 
-// IsSingleAntigravityProviderGroup reports whether the filtered Antigravity
-// list contains one candidate. Read failures return false; handlers use a true
-// result to enable single-provider retry before capacity-error cooldown
-// handling.
-func (s *Generic) IsSingleAntigravityProviderGroup(ctx context.Context, groupID *int64) bool {
-	providers, _, err := s.listSchedulableProviders(ctx, groupID, capability.PlatformAntigravity, true)
-	// An unavailable list cannot establish single-provider retry eligibility. Let
-	// the handler use ordinary capacity-error handling when this query fails.
-	if err != nil {
-		return false
-	}
-	return len(providers) == 1
-}
-
 // isProviderAllowedForPlatform reports a nonnil target matching the optional
 // forced platform. An empty platform admits every platform, and useMixed is
 // retained as a compatibility input without changing this check.

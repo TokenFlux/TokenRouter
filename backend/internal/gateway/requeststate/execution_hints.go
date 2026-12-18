@@ -71,7 +71,6 @@ type ExecutionHints struct {
 	// consumers compare the saved group before reusing the provider.
 	PrefetchedStickyProviderID Hint[int64] // prefetched sticky provider identifier
 	PrefetchedStickyGroupID    Hint[int64] // group owning prefetched stickiness
-	SingleProviderRetry        Hint[bool]  // explicit single-provider retry state
 	ProviderSwitchCount        Hint[int]   // explicit provider-switch count
 	// ClientModel and MappedModel carry URL-routed logical and group-mapped model
 	// names when the inbound wire body omits a top-level model field.
@@ -286,13 +285,6 @@ func WithPrefetchedStickySession(ctx context.Context, providerID, groupID int64)
 	})
 }
 
-// WithSingleProviderRetry stores the retry-state bool with its presence bit set
-// in derived hints. It retains explicit false as evidence distinct from
-// absence, while nil ctx yields nil.
-func WithSingleProviderRetry(ctx context.Context, value bool) context.Context {
-	return updateHints(ctx, func(h *ExecutionHints) { h.SingleProviderRetry = Hint[bool]{value, true} })
-}
-
 // WithProviderSwitchCount stores the supplied switch count with its presence
 // bit set in derived hints. Zero is an explicit count; validation or clamping
 // remains with callers, and nil ctx yields nil.
@@ -347,14 +339,6 @@ func PrefetchedStickyProviderIDFromContext(ctx context.Context) (int64, bool) {
 // result.
 func PrefetchedStickyGroupIDFromContext(ctx context.Context) (int64, bool) {
 	h := ExecutionHintsFromContext(ctx).PrefetchedStickyGroupID
-	return h.Value, h.Set
-}
-
-// SingleProviderRetryFromContext returns retry-state evidence and its presence
-// flag. Missing or nil context gives false, false, while explicit false keeps
-// true presence for caller decisions that distinguish an omitted value.
-func SingleProviderRetryFromContext(ctx context.Context) (bool, bool) {
-	h := ExecutionHintsFromContext(ctx).SingleProviderRetry
 	return h.Value, h.Set
 }
 

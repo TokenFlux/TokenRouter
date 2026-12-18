@@ -418,7 +418,6 @@ func TestNativeGeminiConsecutive429SelectionExhaustedReturns429AndUpstreamOpsAtt
 					}
 					return nil, scheduler.PlatformDecision{}, scheduler.ErrNoAvailableProviders
 				},
-				SingleProviderGroup:                    func(context.Context, *int64) bool { return false },
 				ReportSelection:                        func(*gatewayprovider.SelectionResult, int64, string, bool, *int) {},
 				RecordOpenAIProviderSwitchForSelection: func(*gatewayprovider.SelectionResult) {},
 				TempUnschedule:                         func(context.Context, int64, *forward.UpstreamFailoverError) {},
@@ -583,7 +582,6 @@ func TestNativeGeminiAttemptBridge_MixedGroupFailoverPreservesImmutableBodyAndUn
 				}
 				return &gatewayprovider.SelectionResult{Provider: geminiProv, Acquired: true, ReleaseFunc: func() {}}, scheduler.PlatformDecision{}, nil
 			},
-			SingleProviderGroup:                    func(context.Context, *int64) bool { return false },
 			ReportSelection:                        func(*gatewayprovider.SelectionResult, int64, string, bool, *int) {},
 			RecordOpenAIProviderSwitchForSelection: func(*gatewayprovider.SelectionResult) {},
 			TempUnschedule:                         func(context.Context, int64, *forward.UpstreamFailoverError) {},

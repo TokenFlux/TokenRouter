@@ -49,7 +49,6 @@ func (s *Antigravity) antigravityRetryAdapter(p antigravityRetryLoopParams) (*an
 		Body:                p.body,
 		RequestedModel:      p.requestedModel,
 		Thinking:            requeststate.HealthThinking(p.ctx),
-		SingleProvider:      isSingleProviderRetry(p.ctx),
 		UserAgent:           p.userAgent,
 		PolicyModelFallback: requeststate.HealthModel(p.ctx, nil),
 

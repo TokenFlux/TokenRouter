@@ -200,11 +200,11 @@ func (a *geminiExecutionAdapter) IsSwitchError(err error) bool {
 // The supplied body stays shared with the error. The loop checks its
 // remaining budget before acting on same-provider retry permission.
 func (a *geminiExecutionAdapter) Failover(status int, body []byte, retry bool) error {
-	return &forwardcore.UpstreamFailoverError{
-		StatusCode:              status,
-		ResponseBody:            body,
-		RetryableOnSameProvider: retry,
+	var headers http.Header
+	if a.response != nil {
+		headers = a.response.Header
 	}
+	return antigravityFailure(a.provider, status, headers, body, retry)
 }
 
 // ClientCanceled reports whether the active inbound HTTP request context has
@@ -402,4 +402,23 @@ func (a *geminiExecutionAdapter) Execute(ctx context.Context, in forwardcore.Gem
 		err = errors.Join(err, a.c.GoogleError(streamError.Status, streamError.Message))
 	}
 	return result, err
+}
+
+// Structured Google retry hints only narrow or enable an ordinary retry.
+// A real model restriction or exhausted quota always requires another provider.
+func antigravityFailure(target *gatewayprovider.ExecutionProvider, status int, headers http.Header, body []byte, retry bool) *forwardcore.UpstreamFailoverError {
+	f := &forwardcore.UpstreamFailoverError{StatusCode: status, ResponseBody: body, ResponseHeaders: headers.Clone(), Platform: target.Record.Platform, RetryableOnSameProvider: retry || (target.View().IsPoolMode() && target.View().IsPoolModeRetryableStatus(status))}
+	if status != 429 && status != 503 {
+		return f
+	}
+	d := antigravity.ClassifyAntigravitySmartRetry(true, body)
+	switch {
+	case status == 429 && antigravity.ClassifyAntigravity429(body) == antigravity.Antigravity429QuotaExhausted, d.Kind == antigravity.SmartRetryModelLimit:
+		f.RetryableOnSameProvider = false
+	case d.Kind == antigravity.SmartRetryCapacity || d.Kind == antigravity.SmartRetryShort:
+		f.RetryableOnSameProvider = !target.View().IsPoolMode() || target.View().IsPoolModeRetryableStatus(status)
+		f.SameProviderRetryDelay = d.WaitDuration
+		f.RequestScopedTransient = true
+	}
+	return f
 }

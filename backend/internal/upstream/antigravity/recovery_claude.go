@@ -165,7 +165,7 @@ func RecoverClaudeIR(
 		}
 
 		lastGeminiBody := input.InitialGeminiBody
-		for _, stage := range stages {
+		for index, stage := range stages {
 			reencodedGemini, stageLosses, changed, txErr := input.Exchange.ReencodeUpstreamLosses(stage.mutate)
 			if txErr != nil || !changed || (len(lastGeminiBody) > 0 && bytes.Equal(reencodedGemini, lastGeminiBody)) {
 				continue
@@ -190,6 +190,13 @@ func RecoverClaudeIR(
 
 			logger.LegacyPrintf("service.antigravity_gateway", "Antigravity provider %d: detected signature-related 400, retrying once (%s)", input.ProviderID, stage.name)
 
+			repairKind := upstream.RepairSignature
+			if index != 0 {
+				repairKind = upstream.RepairToolHistory
+			}
+			if !upstream.TakeRepair(ctx, repairKind) {
+				continue
+			}
 			retryResp, retryErr := options.Retry(wrappedRetryBody)
 			if retryErr != nil {
 				if options.Observe != nil {
@@ -286,7 +293,7 @@ func RecoverClaudeIR(
 			reencodedBudget, budgetLosses, changed, txErr := input.Exchange.ReencodeUpstreamLosses(func(req *ir.Request, dialect *convert.Dialect, _ *convert.ReencodeEditor) (bool, error) {
 				return applyIRBudgetRectification(req, dialect, options.BudgetTokens, options.MinMaxTokens, options.MaxTokens), nil
 			})
-			if txErr == nil && changed && options.Retry != nil {
+			if txErr == nil && changed && options.Retry != nil && upstream.TakeRepair(ctx, upstream.RepairThinkingBudget) {
 				wrappedBudget, wrapErr := wrapClaudeRecoveryGeminiBody(
 					input.ProjectID,
 					input.Model,

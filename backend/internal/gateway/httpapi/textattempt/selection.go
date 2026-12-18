@@ -13,11 +13,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
@@ -100,14 +98,6 @@ func (b *textSession) Select(excluded map[int64]struct{}, pin int64) (textflow.S
 		picked := b.selectedView()
 		picked.Skip = &textflow.AttemptFailure{Cause: skipped, Policy: skipped.RetryFailure()}
 		return picked, nil
-	}
-	// The single-provider hint is consumed by Antigravity alone. Query
-	// group capacity only when the selected platform needs its retry policy.
-	if b.provider.Record.Platform == capability.PlatformAntigravity && b.bindings.Selection.SingleProviderGroup != nil {
-		if _, known := requeststate.SingleProviderRetryFromContext(b.Context()); !known {
-			single := b.bindings.Selection.SingleProviderGroup(b.Context(), b.apiKey.GroupID)
-			b.c.Request = b.c.Request.WithContext(requeststate.WithSingleProviderRetry(b.Context(), single))
-		}
 	}
 	b.sessionHash = attemptsupport.EnsureOpenAIPoolModeSessionHash(b.sessionHash, b.provider)
 	b.reqLog.Debug("openai.provider_selected", zap.Int64("provider_id", b.provider.Record.ID), zap.String("provider_name", b.provider.Record.Name))

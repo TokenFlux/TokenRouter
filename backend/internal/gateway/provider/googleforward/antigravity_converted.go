@@ -601,11 +601,7 @@ func (s *Antigravity) classifyAntigravityConvertedStreamFailure(
 				}
 				c.Observe(event)
 				return antigravity.ConvertedStreamFailure{
-					Failover: &forwardcore.UpstreamFailoverError{
-						StatusCode:      streamErr.Status,
-						ResponseBody:    body,
-						ResponseHeaders: upstreamHeaders.Clone(),
-					},
+					Failover: antigravityFailure(targetProvider, streamErr.Status, upstreamHeaders, body, false),
 				}, false
 			}
 		}
@@ -927,11 +923,7 @@ func (s *Antigravity) handleAntigravityConvertedHTTPError(
 			return antigravityCredentialRejectedError(resp, respBody)
 		}
 		c.Observe(event)
-		return &forwardcore.UpstreamFailoverError{
-			StatusCode:      resp.StatusCode,
-			ResponseBody:    respBody,
-			ResponseHeaders: resp.Header.Clone(),
-		}
+		return antigravityFailure(targetProvider, resp.StatusCode, resp.Header, respBody, false)
 	}
 
 	// Deliver untimed protocol-specific terminal SSE frames (including Messages

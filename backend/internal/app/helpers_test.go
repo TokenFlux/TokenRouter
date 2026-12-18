@@ -6077,7 +6077,6 @@ func buildProtocolLabAntigravityExecutor(
 		LogConfig:      opts.LogConfig,
 		TruncateString: logredact.TruncateUTF8,
 		SafeURL:        logredact.SafeUpstreamURL,
-		Capacity:       antigravity.NewCapacityTracker(),
 	}
 	observer := &provideradapter.AntigravityErrorObserver{
 		Health:          agHealth,

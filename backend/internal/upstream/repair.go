@@ -15,6 +15,7 @@ const (
 	RepairToolHistory
 	RepairThinkingBudget
 	RepairCredits
+	RepairEndpoint
 )
 
 type repairKey struct{}

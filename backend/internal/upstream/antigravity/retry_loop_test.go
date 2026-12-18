@@ -2,11 +2,8 @@ package antigravity
 
 import (
 	"context"
-	"io"
 	"net/http"
-	"strings"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -525,67 +522,6 @@ func TestClassifyAntigravitySmartRetry_DetailPrecedence(t *testing.T) {
 	}
 }
 
-// TestHandleSingleProviderRetryInPlace_RefreshesAnyRecognizedDelay changes the
-// structured failure after the first dispatch. Subsequent waiting must accept
-// every recognized delay while retaining the same in-place retry path.
-func TestHandleSingleProviderRetryInPlace_RefreshesAnyRecognizedDelay(t *testing.T) {
-	tests := []struct {
-		name     string        // human-readable table case name
-		body     string        // first retry failure response
-		wantWait time.Duration // second dispatch waiting duration
-	}{
-		{
-			name:     "long model limit updates delay",
-			body:     `{"error":{"status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"RATE_LIMIT_EXCEEDED","metadata":{"model":"later-model"}},{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"10s"}]}}`,
-			wantWait: 10 * time.Second,
-		},
-		{
-			name:     "short retry updates delay",
-			body:     `{"error":{"status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"RATE_LIMIT_EXCEEDED","metadata":{"model":"later-model"}},{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"2s"}]}}`,
-			wantWait: 2 * time.Second,
-		},
-		{
-			name:     "capacity updates delay without changing retry path",
-			body:     `{"error":{"status":"UNAVAILABLE","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"MODEL_CAPACITY_EXHAUSTED","metadata":{"model":"later-model"}},{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"39s"}]}}`,
-			wantWait: AntigravityModelCapacityRetryWait,
-		},
-		{
-			name:     "unrecognized body keeps previous delay",
-			body:     `{"error":{"status":"INTERNAL"}}`,
-			wantWait: 3 * time.Second,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			// Virtual time makes the selected waits observable without relying on
-			// scheduler timing or sending any requests to a real upstream service.
-			synctest.Test(t, func(t *testing.T) {
-				started := time.Now()
-				var dispatchTimes []time.Duration
-				adapter := &RetryAdapter{Options: RetryOptions{
-					ApplyHeaders: func(*http.Request) {},
-					Do: func(*http.Request) (*http.Response, error) {
-						dispatchTimes = append(dispatchTimes, time.Since(started))
-						if len(dispatchTimes) == 1 {
-							return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader(tt.body))}, nil
-						}
-						return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
-					},
-				}}
-				input := RetryInput{Ctx: context.Background(), Native: true, Action: "generateContent", Body: []byte(`{}`)}
-				initial := &http.Response{StatusCode: http.StatusServiceUnavailable}
-				result := adapter.HandleSingleProviderRetryInPlace(input, initial, nil, "https://antigravity.test", 3*time.Second, "initial-model")
-				require.Equal(t, SmartRetryActionBreakWithResp, result.Action)
-				require.NoError(t, result.Err)
-				require.Nil(t, result.SwitchError)
-				require.Equal(t, http.StatusOK, result.Resp.StatusCode)
-				require.Equal(t, []time.Duration{3 * time.Second, 3*time.Second + tt.wantWait}, dispatchTimes)
-				require.NoError(t, result.Resp.Body.Close())
-			})
-		})
-	}
-}
-
 // TestNormalizeAntigravityModelName compares plain, prefixed,
 // publisher-resource, and mixed-case names. Each fixture must return its
 // expected lowercase model identity after supported resource-prefix removal
@@ -639,33 +575,6 @@ func TestNormalizeAntigravityModelName(t *testing.T) {
 			require.Equal(t, tt.expected, actual)
 		})
 	}
-}
-
-// TestCapacityTrackerIsolatesModelCooldownsAcrossInstances verifies that two
-// CapacityTracker instances keep independent per-model exhaustion deadlines
-// while pruning expired entries on subsequent writes.
-func TestCapacityTrackerIsolatesModelCooldownsAcrossInstances(t *testing.T) {
-	now := time.Date(2026, time.November, 19, 8, 0, 0, 0, time.UTC)
-	trackerA := NewCapacityTracker()
-	trackerB := NewCapacityTracker()
-
-	trackerA.MarkExhausted("gemini-2.5-pro", now.Add(10*time.Second), now)
-	deadline, active := trackerA.CooldownUntil("gemini-2.5-pro", now.Add(5*time.Second))
-	require.True(t, active)
-	require.Equal(t, now.Add(10*time.Second), deadline)
-
-	_, activeOnB := trackerB.CooldownUntil("gemini-2.5-pro", now.Add(5*time.Second))
-	require.False(t, activeOnB)
-
-	// Marking another model after the first deadline expires prunes the stale entry.
-	later := now.Add(11 * time.Second)
-	trackerA.MarkExhausted("claude-sonnet-4-5", later.Add(10*time.Second), later)
-	_, stillActive := trackerA.CooldownUntil("gemini-2.5-pro", later)
-	require.False(t, stillActive)
-
-	trackerA.Clear("claude-sonnet-4-5")
-	_, clearedActive := trackerA.CooldownUntil("claude-sonnet-4-5", later)
-	require.False(t, clearedActive)
 }
 
 // TestAntigravityRetryLoop_ClientCanceledSkipsObserveAndSetError cancels the

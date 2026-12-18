@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
+
 	logger "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	googlewire "github.com/TokenFlux/TokenRouter/internal/protocol/google"
@@ -145,7 +147,7 @@ func RecoverGemini(ctx context.Context, input GeminiRecoveryInput, resp *http.Re
 			}
 		}
 		retryWrappedBody, wrapErr := WrapV1InternalRequest(projectID, mappedModel, cleanedInjectedBody)
-		if wrapErr == nil {
+		if wrapErr == nil && upstream.TakeRepair(ctx, upstream.RepairSignature) {
 			retryResult, retryErr := options.Retry(retryWrappedBody)
 			if retryErr == nil {
 				retryResp := retryResult

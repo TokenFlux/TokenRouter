@@ -5,7 +5,6 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -67,9 +66,6 @@ type AntigravityRetryRequest struct {
 	// Thinking selects the final Sonnet variant for window and policy keys when
 	// supplied. Nil retains the mapped suffix for those admission checks.
 	Thinking *bool
-	// SingleProvider permits in-place platform recovery when an existing
-	// model window would otherwise trigger a provider switch.
-	SingleProvider bool
 	// UserAgent overrides platform request headers when nonblank after trimming.
 	// The selected value is applied after the platform creates each retry request.
 	UserAgent string
@@ -133,11 +129,6 @@ type AntigravityRetry struct {
 	// Configure it before the retry loop reaches its URL logging or
 	// observation path.
 	SafeURL func(string) string
-	// Capacity tracks shared MODEL_CAPACITY_EXHAUSTED cooldown deadlines across
-	// attempts bound by this service; nil allocates a lazy instance-local tracker.
-	Capacity        *antigravity.CapacityTracker
-	capacityOnce    sync.Once                    // guards lazy defaultCapacity initialization
-	defaultCapacity *antigravity.CapacityTracker // fallback tracker when Capacity is nil
 }
 
 // WithDo returns a shallow copy of s configured with do as its default
@@ -157,20 +148,7 @@ func (s *AntigravityRetry) WithDo(do func(*http.Request, string, int64, int) (*h
 		LogConfig:      s.LogConfig,
 		TruncateString: s.TruncateString,
 		SafeURL:        s.SafeURL,
-		Capacity:       s.capacityTracker(),
 	}
-}
-
-// capacityTracker returns the configured Capacity tracker or initializes a
-// service-scoped fallback tracker once.
-func (s *AntigravityRetry) capacityTracker() *antigravity.CapacityTracker {
-	if s.Capacity != nil {
-		return s.Capacity
-	}
-	s.capacityOnce.Do(func() {
-		s.defaultCapacity = antigravity.NewCapacityTracker()
-	})
-	return s.defaultCapacity
 }
 
 // Bind constructs platform input and callbacks for one Antigravity attempt.
@@ -199,7 +177,7 @@ func (s *AntigravityRetry) Bind(p AntigravityRetryRequest) (*antigravity.RetryAd
 	}
 	input := antigravity.RetryInput{
 		Ctx: p.Context, Prefix: p.Prefix, ProviderID: value.ID, ProviderName: value.Name,
-		Native: value.Platform == provider.PlatformAntigravity, OveragesEnabled: value.IsOveragesEnabled(), SingleProvider: p.SingleProvider,
+		Native: value.Platform == provider.PlatformAntigravity, OveragesEnabled: value.IsOveragesEnabled(),
 		AccessToken: p.AccessToken, Action: p.Action, Body: p.Body, RequestedModel: p.RequestedModel,
 		CreditsExhausted: func() bool {
 			reset := value.ModelRateLimitResetAt(provider.CreditsExhaustedKey)
@@ -289,7 +267,6 @@ func (s *AntigravityRetry) Bind(p AntigravityRetryRequest) (*antigravity.RetryAd
 		CreditsFailure:       func(model string, resp *http.Response, err error) { s.creditsFailure(p, model, resp, err); changed() },
 		Internal500Exhausted: func() { s.Health.HandleInternal500RetryExhausted(p.Context, p.Prefix, value); changed() },
 		ResetInternal500:     func() { s.Health.ResetInternal500Counter(p.Context, p.Prefix, value.ID) },
-		Capacity:             s.capacityTracker(),
 	}
 	if p.LogConfig != nil {
 		options.LogBody, options.LogMaxBytes = p.LogConfig()

@@ -75,13 +75,6 @@ func (s *Antigravity) shouldFailoverUpstreamError(statusCode int) bool {
 	}
 }
 
-// isSingleProviderRetry reads the context flag enabling single-provider retry
-// behavior.
-func isSingleProviderRetry(ctx context.Context) bool {
-	v, _ := requeststate.SingleProviderRetryFromContext(ctx)
-	return v
-}
-
 // clearStickySession removes the supplied group/session provider binding when a
 // cache and session exist. Nil runtime, missing cache, or blank session skips
 // deletion; failed deletion is logged for diagnostics.
