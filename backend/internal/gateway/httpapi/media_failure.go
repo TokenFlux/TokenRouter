@@ -44,11 +44,9 @@ type MediaFailureContext struct {
 	// Grok: current platform branch. Generation: generation endpoint flag.
 	// StreamStarted: image stream startup state.
 	Grok, Generation, StreamStarted bool
-	// BoundProviderID names the saved video owner; ProviderID names the current
-	// attempt in logs. A rejected selection can differ from both retained values.
-	// BoundProviderID: saved video provider. ProviderID: current selected provider.
-	BoundProviderID, ProviderID int64
-	WriterBefore                int // preattempt writer byte count
+	// ProviderID names the selected target.
+	ProviderID   int64
+	WriterBefore int // preattempt writer byte count
 	// Context supplies writer size for unexpected image failures. That branch
 	// requires a usable context and writer after warning handling returns.
 	Context *gin.Context
@@ -193,9 +191,6 @@ func writeGrokGenerationFailure(f gatewaygeneration.GenerationFailure, state Med
 	case "ineligible":
 		p.MediaCapacity(nil, false)
 		p.MediaError(503, "grok_media_no_eligible_provider", "No eligible Grok media providers", false)
-	case "bound_unavailable":
-		state.Log.Warn("grok_media.video_lookup_bound_provider_unavailable", zap.Int64("bound_provider_id", state.BoundProviderID), zap.Int64("selected_provider_id", f.SelectedID))
-		p.MediaError(404, "not_found_error", "Video request not found", false)
 	case "selection", "empty_selection":
 		if state.Generation && (f.Stage == "empty_selection" || (p.MediaNoAvailable(f.Err) && ((f.Excluded == 0 && f.Outcome.Failure == nil && f.Outcome.Err == nil) || (f.EligibilityRejected && f.Outcome.Err == nil)))) {
 			p.MediaCapacity(f.Err, f.Stage != "empty_selection")

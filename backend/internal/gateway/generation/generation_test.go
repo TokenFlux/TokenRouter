@@ -176,22 +176,15 @@ func TestImagesLoopTerminalProtocolErrorDoesNotRegenerate(t *testing.T) {
 	require.Equal(t, []bool{false}, p.reports)
 }
 
-// TestGrokLoopBoundLookupDoesNotSwitchOrProbeEligibility supplies a
-// mismatched task provider before a matching lookup failure. It checks
-// rejection before activation/admission, then exhausted lookup handling
-// without scheduling feedback or provider switching.
-func TestGrokLoopBoundLookupDoesNotSwitchOrProbeEligibility(t *testing.T) {
-	p := &generationStub{}
-	Run(context.Background(), GenerationRequest{Operation: capability.VideoStatus, BoundProviderID: 8, RoutingStarted: time.Now()}, p)
-	require.Equal(t, "bound_unavailable", p.terminal.Stage)
-	require.Zero(t, p.activated)
-	require.Zero(t, p.acquired)
-	p = &generationStub{outcomes: []GenerationOutcome{{Err: errors.New("lookup"), Failure: &failover.FailureInfo{RetryNext: true}, ReportFailure: false}}}
-	Run(context.Background(), GenerationRequest{Operation: capability.VideoStatus, BoundProviderID: 1, RoutingStarted: time.Now()}, p)
-	require.Equal(t, 1, p.released)
-	require.Empty(t, p.reports)
-	require.Zero(t, p.switched)
-	require.Equal(t, "exhausted", p.terminal.Stage)
+// TestGenerationRejectsTaskReads ensures status and content can never enter the general candidate pool.
+func TestGenerationRejectsTaskReads(t *testing.T) {
+	for _, op := range []capability.Operation{capability.VideoStatus, capability.VideoContent} {
+		p := &generationStub{}
+		Run(t.Context(), GenerationRequest{Operation: op}, p)
+		require.Zero(t, p.selected)
+		require.Zero(t, p.acquired)
+		require.Equal(t, "unexpected", p.terminal.Stage)
+	}
 }
 
 // TestGrokLoopEligibilityAndCancellationBudgets repeatedly rejects
@@ -208,14 +201,4 @@ func TestGrokLoopEligibilityAndCancellationBudgets(t *testing.T) {
 	Run(context.Background(), GenerationRequest{Operation: capability.GenerateVideo}, p)
 	require.Zero(t, p.selected)
 	require.Nil(t, p.terminal)
-}
-
-// TestBoundContentRefusesUnownedRead prevents an unresolved task from entering
-// general selection, including when spare capacity is available.
-func TestBoundContentRefusesUnownedRead(t *testing.T) {
-	p := &generationStub{}
-	Run(t.Context(), GenerationRequest{Operation: capability.VideoContent}, p)
-	require.Equal(t, "bound_unavailable", p.terminal.Stage)
-	require.Zero(t, p.selected)
-	require.Zero(t, p.acquired)
 }

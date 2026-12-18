@@ -90,7 +90,7 @@ type generationRequestAdapter struct {
 	// requestID: existing video task identifier. contentType: forwarding content type.
 	// videoCreated: video creation start time.
 	requestID, contentType, videoCreated string
-	boundProviderID                      int64 // saved video owner provider
+
 	// selection and decision are replaced together by SelectGeneration. Subsequent
 	// methods use this retained target instead of their snapshot parameter, so
 	// callers perform one selection and its callbacks serially per request.
@@ -149,7 +149,13 @@ func (p *generationRequestAdapter) ActivateGeneration(_ gatewaygeneration.Genera
 // observations can require the optional runtime probe, and the media loop
 // handles rejection before acquisition.
 func (p *generationRequestAdapter) GenerationEligible(ctx context.Context, _ gatewaygeneration.GenerationSelection) (bool, string, error) {
-	return p.h.ensureGrokMediaProviderEligibility(ctx, p.selection.Provider)
+	eligible, reason, err := p.h.ensureGrokMediaProviderEligibility(ctx, p.selection.Provider)
+	// The scheduler may already own capacity before the eligibility probe.
+	if !eligible && p.selection.Acquired && p.selection.ReleaseFunc != nil {
+		p.selection.ReleaseFunc()
+		p.selection.ReleaseFunc = nil
+	}
+	return eligible, reason, err
 }
 
 // AcquireGeneration obtains the retained target's provider capacity using
@@ -332,7 +338,7 @@ func (p *generationRequestAdapter) ObserveGeneration(e gatewaygeneration.Generat
 }
 
 // EndGeneration presents terminal stage evidence using current target,
-// saved-video owner and writer baseline. A usable shared stream flag is
+// writer baseline. A usable shared stream flag is
 // required; absent selection yields provider ID zero while failure-specific
 // output remains in WriteGenerationFailure. A committed image SSE heartbeat
 // keeps terminal failures marked failed despite wire HTTP 200, while canceled
@@ -357,7 +363,7 @@ func (p *generationRequestAdapter) EndGeneration(f gatewaygeneration.GenerationF
 	if p.selection != nil && p.selection.Provider != nil {
 		id = p.selection.Provider.Record.ID
 	}
-	gatewayhttp.WriteGenerationFailure(f, gatewayhttp.MediaFailureContext{Grok: p.usesGrok(), Generation: p.endpoint.IsGenerationRequest(), StreamStarted: *p.streamStarted, BoundProviderID: p.boundProviderID, ProviderID: id, WriterBefore: p.writerBefore, Context: p.c, Log: p.reqLog}, p)
+	gatewayhttp.WriteGenerationFailure(f, gatewayhttp.MediaFailureContext{Grok: p.usesGrok(), Generation: p.endpoint.IsGenerationRequest(), StreamStarted: *p.streamStarted, ProviderID: id, WriterBefore: p.writerBefore, Context: p.c, Log: p.reqLog}, p)
 }
 
 // CompleteGeneration records successful or retained partial media
@@ -458,13 +464,7 @@ func (p *generationRequestAdapter) completeImages(result *gatewayexecution.Obser
 // user, Key and selected provider. The stored start timestamp comes from HTTP
 // entry before provider attempts.
 //
-// Status and content lookup record a related task state with task and billing
-// aliases, then try preparing billable completion. The task ID identifies
-// upstream ownership, while the claimed observation carries the
-// financial identity shared across polling. Other eligible media results use
-// immediate recording with retained source bytes and group mapping. Callers
-// provide current selection, request authentication and a usable Runtime task
-// service.
+// Saved video reads are handled separately by AccessVideo.
 func (p *generationRequestAdapter) completeGrok(requestCtx context.Context, result *gatewayexecution.Observation) {
 	if result == nil {
 		return
@@ -479,16 +479,6 @@ func (p *generationRequestAdapter) completeGrok(requestCtx context.Context, resu
 			GroupID: p.apiKey.GroupID, UserID: p.subject.UserID, KeyID: p.apiKey.ID, ProviderID: provider.Record.ID,
 			Model: p.requestModel, OriginalModel: gatewayhttp.ClientRequestedModel(p.c, p.requestModel), StartedAt: p.videoCreated,
 		}, result, grokVideoObserver{log: p.reqLog})
-	case p.endpoint.IsVideoLookupRequest():
-		key := gatewayvideo.TaskKey{ID: strings.TrimSpace(p.requestID), UserID: p.subject.UserID, KeyID: p.apiKey.ID}
-		key.RecordState(requestCtx, result.VideoState)
-		if !p.h.bindings.Dependencies.Gateway {
-			return
-		}
-		billable := p.h.bindings.VideoTasks().ClaimObservation(requestCtx, key, result, grokVideoObserver{log: p.reqLog})
-		if billable != nil {
-			recordGrokMediaUsage(p.c, p.h, p.reqLog, p.apiKey, p.subject, p.subscription, provider, billable, billable.Model, p.groupMapping, p.body, key.ID)
-		}
 	case shouldRecordGrokMediaUsage(p.endpoint, p.requestModel, result):
 		recordGrokMediaUsage(p.c, p.h, p.reqLog, p.apiKey, p.subject, p.subscription, provider, result, p.requestModel, p.groupMapping, p.body, p.requestID)
 	}

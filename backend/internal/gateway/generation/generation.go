@@ -13,7 +13,7 @@ import (
 )
 
 // generation.go owns provider selection and recovery for image requests,
-// video submission and bound video reads. Only images support partial output
+// video submission. Only images support partial output
 // completion. Submitted tasks defer billing until a later status observation.
 // An attempt releases its slot before any feedback or completion callback.
 
@@ -54,15 +54,13 @@ type GenerationOutcome struct {
 	ImageErrorType, ImageErrorCode string // classified image error type and classified image error code
 }
 
-// GenerationRequest borrows the original input for all attempts. Task reads
-// carry the creating provider, never a new prompt or a fresh billing identity.
+// GenerationRequest borrows the original input for all generation attempts.
 type GenerationRequest struct {
-	Operation       capability.Operation
-	Body            []byte
-	Stream          bool
-	MaxSwitches     int
-	RoutingStarted  time.Time
-	BoundProviderID int64
+	Operation      capability.Operation
+	Body           []byte
+	Stream         bool
+	MaxSwitches    int
+	RoutingStarted time.Time
 }
 
 // GenerationEvent carries the current media-loop stage and its available
@@ -89,7 +87,6 @@ type GenerationFailure struct {
 	Outcome             GenerationOutcome // terminal or last switched outcome
 	Excluded            int               // excluded IDs at selection failure
 	EligibilityRejected bool              // prior eligibility rejection was observed
-	SelectedID          int64             // mismatched bound-task selected provider ID
 }
 
 // GenerationPorts supplies media selection, admission, output handling,
@@ -151,19 +148,13 @@ type GenerationPorts interface {
 	EndGeneration(GenerationFailure)
 }
 
-// Run retains a single dispatch budget across the entire operation. Lookups
-// never switch providers or consume eligibility checks for new generations.
+// Run retains one dispatch budget for image generation and video submission.
 // @project-doc docs/architecture/gateway_request_lifecycle.md#upstream_attempt_ownership
 func Run(ctx context.Context, request GenerationRequest, p GenerationPorts) {
 	image := request.Operation.IsImage()
-	lookup := request.Operation == capability.VideoStatus || request.Operation == capability.VideoContent
 	submit := request.Operation.Lifecycle() == capability.JobLifecycle
-	if !image && !lookup && !submit {
+	if !image && !submit {
 		p.EndGeneration(GenerationFailure{Stage: "unexpected", Err: errors.New("unsupported generation operation")})
-		return
-	}
-	if lookup && request.BoundProviderID <= 0 {
-		p.EndGeneration(GenerationFailure{Stage: "bound_unavailable"})
 		return
 	}
 	if !image && request.MaxSwitches <= 0 {
@@ -194,7 +185,7 @@ func Run(ctx context.Context, request GenerationRequest, p GenerationPorts) {
 			return
 		}
 		selected, present, err := p.SelectGeneration(scheduler.WithRetryProvider(ctx, pin), excluded)
-		if pin != 0 && (errors.Is(err, scheduler.ErrNoAvailableProviders) || err == nil && !present) && switches < request.MaxSwitches && !lookup {
+		if pin != 0 && (errors.Is(err, scheduler.ErrNoAvailableProviders) || err == nil && !present) && switches < request.MaxSwitches {
 			excluded[pin] = struct{}{}
 			switches++
 			pin = 0
@@ -212,10 +203,6 @@ func Run(ctx context.Context, request GenerationRequest, p GenerationPorts) {
 		}
 		if !present {
 			p.EndGeneration(GenerationFailure{Stage: "empty_selection"})
-			return
-		}
-		if request.BoundProviderID > 0 && selected.Provider.ID != request.BoundProviderID {
-			p.EndGeneration(GenerationFailure{Stage: "bound_unavailable", SelectedID: selected.Provider.ID})
 			return
 		}
 		if !image {
@@ -247,7 +234,7 @@ func Run(ctx context.Context, request GenerationRequest, p GenerationPorts) {
 			if ctx.Err() != nil || p.GenerationClientGone() {
 				return
 			}
-			if lookup || switches >= request.MaxSwitches {
+			if switches >= request.MaxSwitches {
 				p.EndGeneration(GenerationFailure{Stage: "exhausted", Outcome: last})
 				return
 			}
@@ -288,7 +275,7 @@ func Run(ctx context.Context, request GenerationRequest, p GenerationPorts) {
 			if !retryImage(ctx, p, selected, result) {
 				return
 			}
-		} else if !retryVideo(ctx, p, selected, result, lookup) {
+		} else if !retryVideo(ctx, p, selected, result) {
 			return
 		}
 		retryLimit := failover.EffectiveSameProviderRetryLimit(result.Failure, selected.RetryLimit)
@@ -356,9 +343,8 @@ func retryImage(ctx context.Context, p GenerationPorts, selected GenerationSelec
 	return true
 }
 
-// retryVideo honors the adapter's feedback decision before checking whether
-// the task is already bound to a specific provider.
-func retryVideo(ctx context.Context, p GenerationPorts, selected GenerationSelection, result GenerationOutcome, lookup bool) bool {
+// retryVideo checks feedback and output before retrying a submission.
+func retryVideo(ctx context.Context, p GenerationPorts, selected GenerationSelection, result GenerationOutcome) bool {
 	if result.Failure == nil {
 		p.ReportGeneration(ctx, selected, nil, false, nil)
 		p.EndGeneration(GenerationFailure{Stage: "unexpected", Err: result.Err, Outcome: result})
@@ -371,10 +357,7 @@ func retryVideo(ctx context.Context, p GenerationPorts, selected GenerationSelec
 	if result.ReportFailure {
 		p.ReportGeneration(ctx, selected, nil, false, nil)
 	}
-	// Committed output, denied RetryNext or task lookup closes all recovery,
-	// keeping lookup on its creating provider and preventing repeated output
-	// through another attempt.
-	if result.OutputChanged || !result.Failure.RetryNext || lookup {
+	if result.OutputChanged || !result.Failure.RetryNext {
 		p.EndGeneration(GenerationFailure{Stage: "exhausted", Outcome: result})
 		return false
 	}

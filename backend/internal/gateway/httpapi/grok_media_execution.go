@@ -86,7 +86,7 @@ func ExtractGrokVideoBillingFromStatusBody(statusBody []byte, pending *gatewayvi
 	return &gatewayexecution.Observation{ResponseID: value.ResponseID, ModelIdentity: gatewayexecution.ModelIdentity{Model: value.Model, BillingModel: value.BillingModel, UpstreamModel: value.UpstreamModel}, VideoResult: gatewayexecution.VideoResult{VideoCount: value.VideoCount, VideoResolution: value.VideoResolution, VideoDurationSeconds: value.VideoDurationSeconds}}
 }
 
-// ForwardGrokMedia executes a selected Grok media endpoint and returns
+// ForwardGrokMedia executes image or video submission or status and returns
 // observations for request completion. The provider is required and must be
 // Grok; video-content endpoints take their dedicated status-and-download path.
 // Other requests are prepared, normalized and mapped before transport, with
@@ -146,7 +146,7 @@ func (s *GrokExecutor) ForwardGrokMedia(
 		return nil, err
 	}
 	if endpoint == grok.GrokMediaEndpointVideoContent {
-		return s.forwardGrokMediaVideoContent(ctx, c, provider, token, requestID, startTime)
+		return nil, errors.New("video downloads require bound content access")
 	}
 	targetURL, err := s.Routes.Media(provider, endpoint, requestID)
 	if err != nil {
@@ -350,26 +350,18 @@ func (s *GrokExecutor) ForwardGrokMedia(
 	}, err
 }
 
-// forwardGrokMediaVideoContent opens task status and its validated content
-// resource, then streams safe content headers and bytes. The request owner
-// supplies the bound provider and task identity; the acquired resource is
-// closed after output to release its platform activity.
-//
-// Range input is carried to the content request, and grok.OpenVideoContent
-// distinguishes authenticated relay paths from signed vendor URLs. A completed
-// status can also supply video units even when this call was for download. The
-// returned result carries those observations; saved creation metadata and
-// settlement claiming remain in the media completion owner. The status and
-// download exchanges retain separate dispatch references. Opening the download
-// completes status processing; the final return records the download outcome,
-// including body-read and downstream-write failures after successful headers.
-func (s *GrokExecutor) forwardGrokMediaVideoContent(
-	ctx context.Context,
-	c *gin.Context,
-	provider *gatewayprovider.ExecutionProvider,
-	token, requestID string,
-	startTime time.Time,
-) (result *gatewayexecution.Observation, failure error) {
+// ForwardVideoContent publishes the validated task receipt before opening the
+// download. A later error retains the receipt while delivery diagnostics belong
+// to the download exchange. No media bytes are retained for settlement.
+func (s *GrokExecutor) ForwardVideoContent(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, requestID string, observe func(*gatewayexecution.Observation)) (result *gatewayexecution.Observation, failure error) {
+	startTime := time.Now()
+	if provider == nil || provider.Record.Platform != capability.PlatformGrok || strings.TrimSpace(requestID) == "" {
+		return nil, errors.New("missing Grok video owner")
+	}
+	token, _, err := s.Credentials.Resolve(ctx, RequestCredentialBudget(c), CredentialObserver{Context: c}, provider)
+	if err != nil {
+		return nil, err
+	}
 	statusURL, err := s.Routes.Media(provider, grok.GrokMediaEndpointVideoStatus, requestID)
 	if err != nil {
 		return nil, err
@@ -392,6 +384,21 @@ func (s *GrokExecutor) forwardGrokMediaVideoContent(
 	var dispatch telemetry.RequestAttemptRef
 	defer func() { telemetry.ObserveRequestResult(ctx, dispatch, failure) }()
 	resource, err := grok.OpenVideoContent(upstreamCtx, grok.VideoContentOptions{
+		ObserveStatus: func(body []byte, headers http.Header, statusID string) {
+			receipt := ExtractGrokVideoBillingFromStatusBody(body, nil, requestID)
+			if receipt == nil {
+				receipt = &gatewayexecution.Observation{}
+			}
+			receipt.VideoState = gatewayvideo.GrokVideoRequestState(body)
+			receipt.RequestAttempt = dispatch
+			receipt.UpstreamHeaders = headers
+			receipt.RequestID = statusID
+			receipt.Duration = time.Since(startTime)
+			result = receipt
+			if observe != nil {
+				observe(receipt)
+			}
+		},
 		StatusURL: statusURL,
 		RequestID: requestID,
 		Token:     token,
@@ -430,43 +437,24 @@ func (s *GrokExecutor) forwardGrokMediaVideoContent(
 		},
 		Enter: s.Enter,
 	})
-	if handled {
+	if handled && result == nil {
 		return handledResult, err
 	}
-	if err != nil {
-		return nil, err
+	if err != nil || resource == nil {
+		return result, err
 	}
-	// This content resource also carries the attempt activity release, so close
-	// it after forwarding succeeds or fails to finish both body and activity ownership.
 	defer func() { _ = resource.Close() }()
 	contentResp := &http.Response{StatusCode: resource.StatusCode, ContentLength: resource.ContentLength, Header: resource.Headers, Body: resource}
-	contentRequestID := resource.RequestID
-	statusBody := resource.StatusBody
-
 	s.Health.ObserveResponse(ctx, provider.View(), contentResp.Header, contentResp.StatusCode, "")
-	if err := WriteGrokMediaContentResponse(c, contentResp, func() { MarkResponseCommitted(c) }); err != nil {
-		return nil, err
-	}
-	// Content download also observes completion: done with video.url yields billing units.
-	// The handler merges pending billing data and claims settlement as it does for status polling.
-	result = &gatewayexecution.Observation{
-		RequestAttempt:  dispatch,
-		RequestID:       contentRequestID,
-		VideoResult:     gatewayexecution.VideoResult{VideoState: gatewayvideo.GrokVideoRequestState(statusBody)},
-		UpstreamHeaders: contentResp.Header,
-		ResponseHeaders: contentResp.Header.Clone(),
-		Duration:        time.Since(startTime),
-	}
-	if billed := ExtractGrokVideoBillingFromStatusBody(statusBody, nil, requestID); billed != nil {
-		result.ResponseID = requeststate.FirstNonEmpty(billed.ResponseID, strings.TrimSpace(requestID))
-		result.Model = billed.Model
-		result.BillingModel = billed.BillingModel
-		result.UpstreamModel = billed.UpstreamModel
-		result.VideoCount = billed.VideoCount
-		result.VideoResolution = billed.VideoResolution
-		result.VideoDurationSeconds = billed.VideoDurationSeconds
-	}
-	return result, nil
+	// Keep the status snapshot immutable, including its dispatch and headers.
+	delivered := *result
+	delivered.RequestAttempt = dispatch
+	delivered.RequestID = resource.RequestID
+	delivered.UpstreamHeaders = contentResp.Header
+	delivered.ResponseHeaders = contentResp.Header.Clone()
+	err = WriteGrokMediaContentResponse(c, contentResp, func() { MarkResponseCommitted(c) })
+	delivered.Duration = time.Since(startTime)
+	return &delivered, err
 }
 
 // isGrokCLIProxyTarget reports whether the URL uses the Grok CLI proxy target.

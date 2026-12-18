@@ -94,8 +94,7 @@ type GenerationHTTPInput struct {
 	Body   []byte                 // original media request bytes
 	// RequestModel keeps the parsed model; RoutingModel is the entry's
 	// selection model, which Images group-maps before construction.
-	// SessionHash retains an explicit client identity or a saved-video
-	// correlation identity.
+	// SessionHash retains an explicit client identity.
 	// RequestModel: parsed request model. RoutingModel: provider selection
 	// model.
 	// SessionHash: retained selection session hash.
@@ -111,10 +110,6 @@ type GenerationHTTPInput struct {
 	// ContentType: forwarding media content type.
 	// VideoCreated: video creation start time.
 	Endpoint, RequestID, ContentType, VideoCreated string
-	// BoundProviderID pins video lookup to its saved provider when
-	// positive. Ordinary generation leaves it zero and selects from current
-	// eligible providers.
-	BoundProviderID int64
 }
 
 // MediaHTTPPorts binds admission, routing and request-local attempt creation
@@ -211,6 +206,8 @@ type MediaHTTPPorts interface {
 	// flag remains shared with HTTP admission, and successful completion is
 	// captured before request teardown.
 	NewGenerationPorts(*gin.Context, GenerationHTTPInput, *zap.Logger, *bool) gatewaygeneration.GenerationPorts
+	// AccessVideo reads saved state or content only from the authorized owner.
+	AccessVideo(*gin.Context, grok.GrokMediaEndpoint, string, int64, *zap.Logger, *bool)
 	// MaxSwitches returns the configured media provider transition
 	// allowance for this request.
 	MaxSwitches() int
@@ -400,9 +397,7 @@ func (h *MediaHandler) GrokVideoContent(c *gin.Context) {
 //
 // An unresolved composite lookup restores the saved group and provider before
 // execution, and that case skips the subsequent funding check. Other requests
-// check funding after user admission. Lookup replaces explicit-session
-// selection with the task's user-and-Key correlation hash and positive saved
-// provider ID. Group mapping rewrites forwarding bytes while original input
+// check funding after user admission. Lookup bypasses scheduling after resolving the task owner. Group mapping rewrites forwarding bytes while original input
 // stays retained, and one video creation timestamp is carried through the
 // attempt adapter. New video requests also validate the resolution before
 // admission so their eventual usage label fits persistent storage.
@@ -517,16 +512,7 @@ func (h *MediaHandler) GrokMedia(c *gin.Context, endpoint, requestID string) {
 			return
 		}
 	}
-	seed := body
-	if len(seed) == 0 && strings.TrimSpace(requestID) != "" {
-		seed = []byte(requestID)
-	}
-	sessionHash := h.ports.ExplicitSession(c, seed)
-	// Use task, user and Key correlation for lookup rather than a
-	// caller-supplied session hint, so retrieval cannot migrate a saved
-	// task to another provider.
 	if lookup {
-		sessionHash = gatewayvideo.GrokMediaVideoRequestSessionHash(requestID, subject.UserID, access.ID)
 		if bound <= 0 {
 			var err error
 			bound, err = h.ports.ResolveVideoProvider(c.Request.Context(), access.GroupID, requestID, subject.UserID, access.ID)
@@ -536,7 +522,10 @@ func (h *MediaHandler) GrokMedia(c *gin.Context, endpoint, requestID string) {
 				return
 			}
 		}
+		h.ports.AccessVideo(c, grok.GrokMediaEndpoint(endpoint), strings.TrimSpace(requestID), bound, log, &streamStarted)
+		return
 	}
+	sessionHash := h.ports.ExplicitSession(c, body)
 	ctx, mapping := h.ports.Plan(c, routingModel, false)
 	forwardBody, forwardType, err := gatewaygeneration.RewriteMappedMediaBody(body, contentType, mapping.Mapped, mapping.MappedModel)
 	if err != nil {
@@ -547,8 +536,8 @@ func (h *MediaHandler) GrokMedia(c *gin.Context, endpoint, requestID string) {
 	if operation.Lifecycle() == capability.JobLifecycle {
 		created = gatewayvideo.GrokVideoPendingCreatedAtNow()
 	}
-	input := GenerationHTTPInput{Grok: true, Subject: subject, Body: body, RequestModel: requestModel, RoutingModel: routingModel, SessionHash: sessionHash, Mapping: mapping, Endpoint: endpoint, RequestID: requestID, ContentType: forwardType, BoundProviderID: bound, VideoCreated: created}
-	gatewaygeneration.Run(ctx, gatewaygeneration.GenerationRequest{Body: forwardBody, MaxSwitches: h.ports.MaxSwitches(), RoutingStarted: time.Now(), Operation: operation, BoundProviderID: bound}, h.ports.NewGenerationPorts(c, input, log, &streamStarted))
+	input := GenerationHTTPInput{Grok: true, Subject: subject, Body: body, RequestModel: requestModel, RoutingModel: routingModel, SessionHash: sessionHash, Mapping: mapping, Endpoint: endpoint, RequestID: requestID, ContentType: forwardType, VideoCreated: created}
+	gatewaygeneration.Run(ctx, gatewaygeneration.GenerationRequest{Body: forwardBody, MaxSwitches: h.ports.MaxSwitches(), RoutingStarted: time.Now(), Operation: operation}, h.ports.NewGenerationPorts(c, input, log, &streamStarted))
 }
 
 // recoverMedia intercepts a panic when deferred directly by a media entry. It

@@ -58,6 +58,7 @@ func provideTransportBindings(
 			return choices.ReportOpenAIProviderScheduleResult(a, model, success, first, errs...)
 		}
 		b.Selection.SelectProviderWithSchedulerForCapability = choices.SelectProviderWithSchedulerForCapability
+		b.Selection.BoundVideo = choices.BoundVideo
 		b.Selection.SelectImages = choices.SelectProviderWithSchedulerForImages
 		b.Selection.RecordSwitch = choices.RecordOpenAIProviderSwitch
 		b.Selection.ReportSelection = choices.ReportOpenAIProviderScheduleResultForSelection

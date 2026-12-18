@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -198,17 +199,22 @@ func recordGrokMediaUsage(
 	videoTasks := h.bindings.VideoTasks()
 	actorID, keyID := subject.UserID, apiKey.ID
 	h.submitOpenAIUsageRecordTask(c, result, func(ctx context.Context) {
-		if err := completionRecorder.Record(ctx, completionInput); err != nil {
-			// Failed persistence leaves this completion unrecorded; attempt to release
-			// its claim so a later observation can retry, and report release failures.
-			if videoTaskID != "" {
-				if releaseErr := videoTasks.ReleaseGrokVideoBilling(ctx, videoTaskID, actorID, keyID); releaseErr != nil {
-					reqLog.Warn("grok_media.video_billing_claim_release_failed",
-						zap.String("request_id", videoTaskID),
-						zap.Error(releaseErr),
-					)
-				}
+		// A failed or panicking recorder cannot leave a 48-hour claim behind.
+		// The worker deadline may already have expired when cleanup starts.
+		recorded := false
+		defer func() {
+			if videoTaskID == "" || recorded {
+				return
 			}
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if releaseErr := videoTasks.ReleaseGrokVideoBilling(cleanup, videoTaskID, actorID, keyID); releaseErr != nil {
+				reqLog.Warn("grok_media.video_billing_claim_release_failed", zap.String("request_id", videoTaskID), zap.Error(releaseErr))
+			}
+		}()
+		err := completionRecorder.Record(ctx, completionInput)
+		recorded = err == nil
+		if err != nil {
 			completionLog.Error("grok_media.record_usage_failed", zap.Error(err))
 			reqLog.Debug("grok_media.record_usage_failed", zap.Error(err))
 		}

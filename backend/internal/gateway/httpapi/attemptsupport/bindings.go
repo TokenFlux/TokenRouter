@@ -38,6 +38,8 @@ type ForwardPorts struct {
 // SelectionPorts binds compatible selection, scheduling feedback, and quota
 // observations.
 type SelectionPorts struct {
+	// BoundVideo loads one saved task owner without consulting affinity.
+	BoundVideo func(context.Context, *int64, int64) (*gatewaycapture.SelectionResult, error)
 	// image capability selector callback
 	SelectImages func(context.Context, *int64, string, string, map[int64]struct{}) (*gatewaycapture.SelectionResult, scheduler.PlatformDecision, error)
 	// provider switch metric callback

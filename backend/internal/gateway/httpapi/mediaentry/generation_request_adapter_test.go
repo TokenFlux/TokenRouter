@@ -15,6 +15,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
@@ -22,6 +23,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewayvideo "github.com/TokenFlux/TokenRouter/internal/gateway/video"
+	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -132,9 +134,30 @@ func TestCompleteGrokRecordsVideoTerminalState(t *testing.T) {
 				}
 			})
 			tasks := gatewayvideo.NewVideoTasks(nil, nil, gatewayvideo.VideoOptions{})
-			runtime := New(Bindings{Dependencies: gatewayhttp.OpenAIDependencies{Gateway: true}, VideoTasks: func() *gatewayvideo.VideoTasks { return tasks }})
-			adapter := &generationRequestAdapter{h: runtime, apiKey: &apikey.APIKey{ID: 1}, selection: &gatewayadapter.SelectionResult{Provider: &gatewayadapter.ExecutionProvider{}}, endpoint: grok.GrokMediaEndpointVideoStatus, requestID: "video-1"}
-			adapter.completeGrok(ctx, &gatewayexecution.Observation{VideoResult: gatewayexecution.VideoResult{VideoState: state}})
+			released := 0
+			target := gatewayadapter.NewExecutionProvider(&provider.Record{ID: 7, Platform: capability.PlatformGrok})
+			runtime := New(Bindings{
+				Common: attemptsupport.Bindings{Support: &attemptsupport.Support{}, Selection: attemptsupport.SelectionPorts{
+					BoundVideo: func(_ context.Context, _ *int64, id int64) (*gatewayadapter.SelectionResult, error) {
+						require.EqualValues(t, 7, id)
+						return &gatewayadapter.SelectionResult{Provider: target, Acquired: true, ReleaseFunc: func() { released++ }}, nil
+					},
+					ReportOpenAIProviderScheduleResult: func(*gatewayadapter.ExecutionProvider, string, bool, *int, ...error) bool { return true },
+				}},
+				Platform: PlatformPorts{GrokMedia: func(_ context.Context, _ *gin.Context, got *gatewayadapter.ExecutionProvider, endpoint grok.GrokMediaEndpoint, id string, _ *upstream.ImageRequest, _ []byte, _ string) (*gatewayexecution.Observation, error) {
+					require.Same(t, target, got)
+					require.Equal(t, grok.GrokMediaEndpointVideoStatus, endpoint)
+					require.Equal(t, "video-1", id)
+					return &gatewayexecution.Observation{VideoResult: gatewayexecution.VideoResult{VideoState: state}}, nil
+				}},
+				VideoTasks: func() *gatewayvideo.VideoTasks { return tasks },
+			})
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequestWithContext(ctx, http.MethodGet, "/v1/videos/video-1", nil)
+			c.Set(string(keyhttp.ContextKeyAPIKey), &apikey.APIKey{ID: 1})
+			c.Set(authctx.ContextKeyUser, authctx.AuthSubject{UserID: 11})
+			(mediaHTTPAdapter{runtime}).AccessVideo(c, grok.GrokMediaEndpointVideoStatus, "video-1", 7, zap.NewNop(), new(bool))
+			require.Equal(t, 1, released)
 			require.Equal(t, state, child.State)
 			require.Equal(t, "poll", child.ParentRequestID)
 			require.Contains(t, child.Aliases, telemetry.RequestAlias{Kind: "billing", Value: "grok-video:video-1"})

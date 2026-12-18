@@ -174,9 +174,8 @@ func TestForwardGrokMediaContentUsesUpstreamCredentialAndStreamsRange(t *testing
 		"Range": "bytes=0-12",
 	})
 
-	result, err := svc.ForwardGrokMedia(
-		context.Background(), c, grokMediaContentTestProvider(),
-		grok.GrokMediaEndpointVideoContent, "task-1", nil, nil, "",
+	result, err := svc.ForwardVideoContent(
+		context.Background(), c, grokMediaContentTestProvider(), "task-1", nil,
 	)
 
 	require.NoError(t, err)
@@ -214,9 +213,8 @@ func TestForwardGrokMediaContentStreamsFullResponseWithSafeDefaults(t *testing.T
 	svc := grokMediaFixture(upstream)
 	c, recorder := grokMediaContentTestContext(http.MethodGet, "https://api.example/v1/videos/task-1/content", nil)
 
-	_, err := svc.ForwardGrokMedia(
-		context.Background(), c, grokMediaContentTestProvider(),
-		grok.GrokMediaEndpointVideoContent, "task-1", nil, nil, "",
+	_, err := svc.ForwardVideoContent(
+		context.Background(), c, grokMediaContentTestProvider(), "task-1", nil,
 	)
 
 	require.NoError(t, err)
@@ -252,9 +250,8 @@ func TestForwardGrokMediaContentPreservesRangeNotSatisfiable(t *testing.T) {
 		"Range": "bytes=500-600",
 	})
 
-	_, err := svc.ForwardGrokMedia(
-		context.Background(), c, grokMediaContentTestProvider(),
-		grok.GrokMediaEndpointVideoContent, "task-1", nil, nil, "",
+	_, err := svc.ForwardVideoContent(
+		context.Background(), c, grokMediaContentTestProvider(), "task-1", nil,
 	)
 
 	require.NoError(t, err)
@@ -294,9 +291,8 @@ func TestForwardGrokMediaContentFetchesValidatedSignedURLWithoutCredentials(t *t
 		"Range": "bytes=0-12",
 	})
 
-	_, err := svc.ForwardGrokMedia(
-		context.Background(), c, provider,
-		grok.GrokMediaEndpointVideoContent, "task-1", nil, nil, "",
+	_, err := svc.ForwardVideoContent(
+		context.Background(), c, provider, "task-1", nil,
 	)
 
 	require.NoError(t, err)
@@ -337,9 +333,8 @@ func TestForwardGrokMediaContentFollowsAuthenticatedTokenRouterRelay(t *testing.
 			svc := grokMediaFixture(upstream)
 			c, recorder := grokMediaContentTestContext(http.MethodGet, "https://api.example/v1/videos/task-1/content", nil)
 
-			_, err := svc.ForwardGrokMedia(
-				context.Background(), c, grokMediaContentTestProvider(),
-				grok.GrokMediaEndpointVideoContent, "task-1", nil, nil, "",
+			_, err := svc.ForwardVideoContent(
+				context.Background(), c, grokMediaContentTestProvider(), "task-1", nil,
 			)
 
 			require.NoError(t, err)
@@ -365,9 +360,8 @@ func TestForwardGrokMediaContentRejectsUntrustedSignedURL(t *testing.T) {
 	svc := grokMediaFixture(upstream)
 	c, _ := grokMediaContentTestContext(http.MethodGet, "https://api.example/v1/videos/task-1/content", nil)
 
-	_, err := svc.ForwardGrokMedia(
-		context.Background(), c, grokMediaContentTestProvider(),
-		grok.GrokMediaEndpointVideoContent, "task-1", nil, nil, "",
+	_, err := svc.ForwardVideoContent(
+		context.Background(), c, grokMediaContentTestProvider(), "task-1", nil,
 	)
 
 	require.ErrorContains(t, err, "unsupported video content URL")
@@ -1725,7 +1719,7 @@ func TestVideoContentKeepsDispatchAndTerminalOutcomes(t *testing.T) {
 			transport := &diagnosticHTTPTransport{pool: httpclient.NewUpstreamPool(), responses: []*http.Response{status, content}}
 			c, _ := grokMediaContentTestContext(http.MethodGet, "https://api.example/v1/videos/task-1/content", nil)
 			c.Request = c.Request.WithContext(ctx)
-			result, err := grokMediaFixture(transport).ForwardGrokMedia(ctx, c, target, grok.GrokMediaEndpointVideoContent, "task-1", nil, nil, "")
+			result, err := grokMediaFixture(transport).ForwardVideoContent(ctx, c, target, "task-1", nil)
 			if strings.HasPrefix(mode, "status_") {
 				require.Error(t, err)
 				require.Len(t, saved.Attempts, 1)
@@ -1767,4 +1761,26 @@ func grokMediaFixtureAttributes() *routing.ModelAttributeService {
 			return testkit.OfflineView().Resolve(modelrules.Target{Platform: "grok", Model: model}, modelcatalog.Attributes{}).Attributes
 		}
 	}}}
+}
+
+// TestCompletedBeforeDownloadFailure retains the status receipt after a subsequent binary read failure.
+func TestVideoCompletedBeforeDownloadFailure(t *testing.T) {
+	target := grokMediaContentTestProvider()
+	target.Record.ID = 7
+	status := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"status":"done","model":"grok-imagine-video-1.5","video":{"url":"https://vidgen.x.ai/a.mp4","duration":9}}`))}
+	content := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"video/mp4"}}, Body: &openAIImagesReadErrorBody{err: io.ErrUnexpectedEOF}}
+	transport := &diagnosticHTTPTransport{pool: httpclient.NewUpstreamPool(), responses: []*http.Response{status, content}}
+	c, _ := grokMediaContentTestContext(http.MethodGet, "https://api.example/v1/videos/task-1/content", nil)
+	var receipt *gatewayexecution.Observation
+	result, err := grokMediaFixture(transport).ForwardVideoContent(c.Request.Context(), c, target, "task-1", func(status *gatewayexecution.Observation) {
+		require.Nil(t, receipt)
+		receipt = status
+	})
+	require.NotNil(t, receipt)
+	require.Equal(t, 9, receipt.VideoDurationSeconds)
+	require.NotSame(t, receipt, result)
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	if result == nil || result.VideoCount != 1 {
+		t.Error("lost completion evidence")
+	}
 }

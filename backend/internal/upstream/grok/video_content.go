@@ -29,6 +29,9 @@ import (
 // VideoContentOptions supplies task status, download transport, and resource
 // lifecycle hooks for Grok video content.
 type VideoContentOptions struct {
+	// ObserveStatus runs synchronously once after validating the status body and
+	// download destination. Its borrowed arguments identify the status exchange.
+	ObserveStatus func([]byte, http.Header, string)
 	// StatusURL locates task state, RequestID distinguishes this task's relay
 	// URL, and Range is forwarded after trimming. The caller checks task
 	// ownership and validates its configured status and relay endpoints before
@@ -210,6 +213,9 @@ func OpenVideoContent(ctx context.Context, options VideoContentOptions) (content
 	if err != nil {
 		latency()
 		return nil, err
+	}
+	if options.ObserveStatus != nil {
+		options.ObserveStatus(statusBody, statusResp.Header, statusRequestID)
 	}
 	signedContent := contentURL != ""
 	// Missing or relay-shaped status URLs use the caller's authenticated content

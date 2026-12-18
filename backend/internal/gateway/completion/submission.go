@@ -22,6 +22,16 @@ import (
 // Pool-accepted work uses the pool's own timeout and panic handling. The inline
 // retry runs after the pool reports rejection and belongs to the submitting caller.
 
+const (
+	// BestEffort follows the configured overflow policy.
+	BestEffort SubmissionPolicy = iota
+	// Mandatory executes rejected work inline, including on queue overflow.
+	Mandatory
+)
+
+// SubmissionPolicy specifies whether a rejected task can be discarded.
+type SubmissionPolicy uint8
+
 // SubmissionEvent describes synchronous fallback or a panic for the app logging callback.
 type SubmissionEvent struct {
 	Mandatory bool // mandatory submission flag
@@ -54,7 +64,8 @@ type SubmissionOptions struct {
 // first receives a fallback notice after rejection and can later receive a
 // recovered task panic. Callers snapshot mutable task inputs before submission
 // and wait for their own inline work during shutdown.
-func SubmitTask(pool *UsageRecordWorkerPool, source context.Context, task UsageRecordTask, mandatory bool, options SubmissionOptions) {
+func SubmitTask(pool *UsageRecordWorkerPool, source context.Context, task UsageRecordTask, policy SubmissionPolicy, options SubmissionOptions) {
+	mandatory := policy == Mandatory
 	if task == nil {
 		return
 	}

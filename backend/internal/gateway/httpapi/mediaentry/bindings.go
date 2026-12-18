@@ -59,6 +59,8 @@ type PlatformPorts struct {
 	Images func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, []byte, *upstream.ImageRequest, ...egress.TLSFingerprintRouterMatchResult) (*gatewayexecution.Observation, error)
 	// selected-provider Grok media execution
 	GrokMedia func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, grok.GrokMediaEndpoint, string, *upstream.ImageRequest, []byte, string) (*gatewayexecution.Observation, error)
+	// VideoContent reports the validated status before attempting delivery.
+	VideoContent func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, string, func(*gatewayexecution.Observation)) (*gatewayexecution.Observation, error)
 	// selected-provider Embeddings request execution
 	Embeddings func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, []byte, string) (*gatewayexecution.Observation, error)
 	// selected-provider AlphaSearch request execution
@@ -137,16 +139,15 @@ type Runtime struct {
 // usable.
 func New(b Bindings) *Runtime { return &Runtime{bindings: b} }
 
-// submitOpenAIUsageRecordTask submits completion using the result's observed
-// image count. Nil results contribute zero; positive image counts require
-// mandatory submission, while other outcomes use the configured ordinary
-// worker submission policy.
+// submitOpenAIUsageRecordTask protects irreversible image output and an
+// already claimed video from the ordinary queue's drop and sample policies.
 func (h *Runtime) submitOpenAIUsageRecordTask(c *gin.Context, result *gatewayexecution.Observation, task completion.UsageRecordTask) {
-	images := 0
-	if result != nil {
-		images = result.ImageCount
+	submission := h.bindings.Common.Support.Submission
+	if result != nil && (result.ImageCount > 0 || result.VideoCount > 0) {
+		submission.SubmitMandatory(c, task)
+		return
 	}
-	h.bindings.Common.Support.Submission.SubmitImages(c.Request.Context(), images, task)
+	submission.Submit(c, task)
 }
 
 // checkContentModeration runs the shared media content check with a copied

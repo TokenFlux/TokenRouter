@@ -34,7 +34,7 @@ func TestUsagePerformanceDroppedSubmissionDoesNotCreateUsage(t *testing.T) {
 	p.Values["request_body_read_ms"] = 4
 	p.Values["upstream_first_output_ms"] = 20
 	ctx = timing.WithPerformance(ctx, p)
-	SubmitTask(pool, ctx, func(context.Context) { t.Error("dropped completion executed") }, false, SubmissionOptions{})
+	SubmitTask(pool, ctx, func(context.Context) { t.Error("dropped completion executed") }, BestEffort, SubmissionOptions{})
 	require.Equal(t, "not_persisted", saved.UsageWriteState)
 	require.Equal(t, "completed", saved.State)
 	require.Equal(t, int64(4), saved.FailureTimings["request_body_read_ms"])
@@ -67,7 +67,7 @@ func TestSubmitTaskTerminalDiagnostics(t *testing.T) {
 				if tc.panicTask {
 					panic("completion interrupted")
 				}
-			}, false, SubmissionOptions{RecoverPanic: true})
+			}, BestEffort, SubmissionOptions{RecoverPanic: true})
 			require.Equal(t, tc.state, saved.UsageWriteState)
 			require.NotEmpty(t, saved.UsageWriteError)
 			if tc.acknowledged {
@@ -96,7 +96,7 @@ func TestSubmitTaskCostHoldHandoffAndDrop(t *testing.T) {
 			// Request exit release must be a no-op once ownership transferred.
 			handle.Release(t.Context())
 			sawUnreleasedDuringTask = released == 0
-		}, false, SubmissionOptions{})
+		}, BestEffort, SubmissionOptions{})
 
 		require.True(t, sawUnreleasedDuringTask)
 		require.Equal(t, 1, released)
@@ -118,7 +118,7 @@ func TestSubmitTaskCostHoldHandoffAndDrop(t *testing.T) {
 			"u:1": func(context.Context) { released++ },
 		})
 
-		SubmitTask(pool, ctx, func(context.Context) { t.Error("dropped completion executed") }, false, SubmissionOptions{})
+		SubmitTask(pool, ctx, func(context.Context) { t.Error("dropped completion executed") }, BestEffort, SubmissionOptions{})
 		require.Equal(t, 1, released)
 
 		close(release)

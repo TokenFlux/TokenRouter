@@ -78,7 +78,7 @@ func completionSource(c *gin.Context) context.Context {
 // Nil tasks are ignored by SubmitTask. A pool may execute asynchronously or
 // apply its overflow policy; configured stopped-pool fallback and nil-pool submission run inline.
 func (s CompletionSubmission) Submit(c *gin.Context, task completion.UsageRecordTask) {
-	completion.SubmitTask(s.pool, completionSource(c), task, false, s.options)
+	completion.SubmitTask(s.pool, completionSource(c), task, completion.BestEffort, s.options)
 }
 
 // SubmitMandatory requires dropped completion work to execute through inline fallback.
@@ -86,7 +86,7 @@ func (s CompletionSubmission) Submit(c *gin.Context, task completion.UsageRecord
 // captures request data before submitting the task, whose correlation context is
 // provided by completion's wrapper.
 func (s CompletionSubmission) SubmitMandatory(c *gin.Context, task completion.UsageRecordTask) {
-	completion.SubmitTask(s.pool, completionSource(c), task, true, s.options)
+	completion.SubmitTask(s.pool, completionSource(c), task, completion.Mandatory, s.options)
 }
 
 // SubmitImages marks completion mandatory when a positive image count has been confirmed.
@@ -94,5 +94,9 @@ func (s CompletionSubmission) SubmitMandatory(c *gin.Context, task completion.Us
 // SubmitTask's fallback for a dropped task. Source identifies the completed
 // request or socket turn independently of any later Gin request context changes.
 func (s CompletionSubmission) SubmitImages(source context.Context, images int, task completion.UsageRecordTask) {
-	completion.SubmitTask(s.pool, source, task, images > 0, s.options)
+	policy := completion.BestEffort
+	if images > 0 {
+		policy = completion.Mandatory
+	}
+	completion.SubmitTask(s.pool, source, task, policy, s.options)
 }
