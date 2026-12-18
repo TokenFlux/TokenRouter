@@ -37,7 +37,6 @@ const (
 // uses body size, Compact interval and force-client diagnostic values
 // directly.
 type TextOptions struct {
-	MaxGeminiSwitches int
 	// MaxBodyBytes bounds normalized lenient JSON bytes after reading and
 	// decoding. A nonpositive value uses the normalizer's 64 MiB default.
 	MaxBodyBytes int64

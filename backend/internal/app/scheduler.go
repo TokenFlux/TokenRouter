@@ -43,7 +43,6 @@ type schedulerSharedState struct {
 	Feedback   *scheduler.RuntimeStats    // provider execution feedback
 	Settings   *scheduler.SettingsRuntime // effective runtime settings
 	Parameters *scheduler.Parameters      // group parameter resolver
-	Sticky     *scheduler.StickyStats     // affinity compatibility counters
 }
 
 // provideSchedulerCache constructs the provider snapshot cache with optional
@@ -181,7 +180,7 @@ func provideSchedulerSharedState(cfg *config.Config, source settings.Repository)
 	state := &schedulerSharedState{Feedback: scheduler.NewRuntimeStats(time.Now), Settings: scheduler.NewSettingsRuntime(scheduler.Diagnostics{
 		Logf: logging.LegacyPrintf, Event: logging.Event,
 	},
-	), Sticky: &scheduler.StickyStats{}}
+	)}
 	state.Parameters = scheduler.NewParameters(state.Settings, source, schedulerParameterDefaults(cfg))
 	return state
 }

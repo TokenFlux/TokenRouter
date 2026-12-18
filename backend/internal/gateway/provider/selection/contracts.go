@@ -118,9 +118,6 @@ type CompatibleDependencies struct {
 	// ProxyCircuit supplies stream-quarantine observations. NewCompatible creates
 	// a circuit using egress defaults when no instance is supplied.
 	ProxyCircuit *egress.ProxyStreamCircuit
-	// StickyStats holds hash-migration observations. NewCompatible allocates a
-	// selector-local counter set when the application omits a shared instance.
-	StickyStats *schedulercore.StickyStats
 	// FreeQuota and NewAdvancedFreeQuota serve different selection caches: basic
 	// calls share FreeQuota, while each advanced picker publishes a gate constructed by the factory.
 	FreeQuota            *provider.FreeQuotaGate        // basic Grok soft gate
@@ -141,10 +138,8 @@ type Options struct {
 	// StickyTTL and ResponseTTL feed SessionStickyTTL and OpenAIHTTPResponseStickyTTL
 	// respectively. Those compatible helpers use a positive supplied duration or
 	// one hour when the corresponding configured value is nonpositive.
-	StickyTTL         time.Duration // session binding lifetime
-	ResponseTTL       time.Duration // response binding lifetime
-	ReadLegacySticky  bool          // legacy hash lookup
-	WriteLegacySticky bool          // legacy hash dual write
+	StickyTTL   time.Duration // session binding lifetime
+	ResponseTTL time.Duration // response binding lifetime
 }
 
 // DefaultOptions returns startup defaults for callers that omit process
@@ -154,9 +149,7 @@ func DefaultOptions() Options {
 	return Options{
 		Scheduling: schedulercore.FlowOptions{StickySessionMaxWaiting: 3, StickySessionWaitTimeout: 45 * time.Second, FallbackWaitTimeout: 30 * time.Second, FallbackMaxWaiting: 100, LoadBatchEnabled: true},
 
-		StickyTTL:         time.Hour,
-		ResponseTTL:       time.Hour,
-		ReadLegacySticky:  true,
-		WriteLegacySticky: true,
+		StickyTTL:   time.Hour,
+		ResponseTTL: time.Hour,
 	}
 }

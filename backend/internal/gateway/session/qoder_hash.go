@@ -52,7 +52,7 @@ func QoderHashFromSeed(seed string) string {
 	if seed == "" {
 		return ""
 	}
-	hash, _ := scheduler.DeriveSessionHashes("qoder:" + seed)
+	hash := scheduler.DeriveSessionHash("qoder:" + seed)
 	return hash
 }
 

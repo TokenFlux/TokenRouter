@@ -38,17 +38,11 @@ func TestProviderRuntimeBlockBindingSharesRecoveryFence(t *testing.T) {
 	require.Greater(t, state.ManagedRecoveryFence(value.Record.ID), fence)
 }
 
-// TestSchedulerSharedStateBindsLegacyConsumers constructs two isolated
-// application states and reports through one selection binding. It checks
-// settings/sticky objects differ, only the bound feedback changes, and the
-// initial compatibility read count is zero.
-func TestSchedulerSharedStateBindsLegacyConsumers(t *testing.T) {
+// Feedback is isolated between application instances.
+func TestSchedulerSharedStateIsolatesFeedback(t *testing.T) {
 	state := provideSchedulerSharedState(nil, nil)
-	snapshot := gatewayCompatibilitySnapshot(state)
-	require.Equal(t, int64(0), snapshot.ReadTotal)
 	other := provideSchedulerSharedState(nil, nil)
 	require.NotSame(t, state.Settings, other.Settings)
-	require.NotSame(t, state.Sticky, other.Sticky)
 	// Reports through the bound execution entry affect only that application instance.
 	selection.NewGeneric(selection.GenericDependencies{Shared: provideSelectionShared(nil, nil, nil, nil, state)}, selection.DefaultOptions()).ReportAdvancedProviderScheduleResult(&gatewayprovider.SelectionResult{AdvancedScheduler: true}, 51, false, nil)
 	observed, _, _ := state.Feedback.Snapshot(51)

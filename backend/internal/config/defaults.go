@@ -370,7 +370,6 @@ func defaultConfig() Config {
 	cfg.Gateway.Anthropic.InjectBetaForAPIKey = false
 	cfg.Gateway.Failover.MessagesOn400 = false
 	cfg.Gateway.Failover.MaxProviderSwitches = 10
-	cfg.Gateway.Failover.MaxProviderSwitchesGemini = 3
 	cfg.Gateway.OpenAI.Codex.ForceCLI = false
 	cfg.Gateway.OpenAI.Codex.ImageGenerationBridgeEnabled = false
 	cfg.Gateway.OpenAI.PassthroughAllowTimeoutHeaders = false
@@ -398,8 +397,6 @@ func defaultConfig() Config {
 	cfg.Scheduling.Advanced.EWMAErrorRateAlpha = 0.2
 	cfg.Scheduling.Advanced.EWMATTFTAlpha = 0.2
 	cfg.Scheduling.SessionAffinity.TTLSeconds = 3600
-	cfg.Scheduling.SessionAffinity.ReadLegacyHash = true
-	cfg.Scheduling.SessionAffinity.DualWriteLegacyHash = true
 	cfg.Scheduling.SessionAffinity.ResponseIDTTLSeconds = 3600
 	cfg.Scheduling.Advanced.ScoreWeights.Priority = 1.0
 	cfg.Scheduling.Advanced.ScoreWeights.Load = 1.0

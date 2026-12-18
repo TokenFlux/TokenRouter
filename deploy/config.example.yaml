@@ -1,4 +1,4 @@
-config_version: 3
+config_version: 4
 # config.example.yaml documents startup configuration. Copy it to the
 # selected CONFIG_FILE or data directory and supply the referenced password.
 # File values override code defaults; environment variables have no implicit
@@ -561,6 +561,8 @@ gateway:
   failover:
     # Allow failover on selected 400 errors (default: off)
     messages_on_400: false
+    # Maximum provider switches for a request, shared by all text protocols.
+    max_provider_switches: 10
   # Max request body size in bytes (default: 256MB)
   max_request_body_bytes: 268435456
   # SSE max line size in bytes (default: 40MB)
@@ -571,10 +573,6 @@ scheduling:
     response_id_ttl_seconds: 3600
     # Provider session record lifetime (seconds).
     ttl_seconds: 3600
-    # Read the older Redis session-hash format while legacy entries remain live.
-    read_legacy_hash: true
-    # Write both Redis session-hash formats during the data-compatibility window.
-    dual_write_legacy_hash: true
   sticky_provider_wait:
     # Sticky session wait timeout (duration)
     timeout_seconds: 120

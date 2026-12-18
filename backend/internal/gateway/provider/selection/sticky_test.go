@@ -48,7 +48,7 @@ func guardianAffinityTestContext(t *testing.T, model, subagent, parentHeader, me
 // affinity intact.
 func TestOpenAIProviderSchedulerGuardianAffinitySelectsParent(t *testing.T) {
 	parentID := "22222222-2222-4222-8222-222222222222"
-	parentHash, _ := schedulercore.DeriveSessionHashes(parentID)
+	parentHash := schedulercore.DeriveSessionHash(parentID)
 	groupID := int64(102001)
 	providers := []gatewayprovider.ExecutionProvider{
 		{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 39001, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Status: billing.StatusActive, Schedulable: true, Concurrency: 1, Priority: 10, GroupIDs: []int64{groupID}, Credentials: map[string]any{"model_whitelist": []string{"*"}, "access_token": "parent", "plan_type": "team"}}},
@@ -68,6 +68,7 @@ func TestOpenAIProviderSchedulerGuardianAffinitySelectsParent(t *testing.T) {
 
 	ctx := guardianAffinityTestContext(t, clientmeta.CodexAutoReviewModel, "guardian", parentID, "")
 	ctx = withAdvancedSchedulerTestGroup(ctx, groupID)
+	ctx = requeststate.WithPrefetchedStickySession(ctx, 39002, groupID)
 
 	selection, decision, err := svc.SelectProviderWithScheduler(ctx, &groupID, "", "child-session", clientmeta.CodexAutoReviewModel, nil, egress.OpenAIUpstreamTransportAny, false)
 	require.NoError(t, err)
@@ -85,69 +86,23 @@ func TestOpenAIProviderSchedulerGuardianAffinitySelectsParent(t *testing.T) {
 	require.Equal(t, int64(39001), cache.sessionBindings["openai:"+parentHash])
 }
 
-// TestGetStickySessionProviderID_FallbackToLegacyKey populates only the legacy
-// session key while legacy reads are enabled. Selection resolves that provider
-// and increments the shared fallback attempt and hit counters.
-func TestGetStickySessionProviderID_FallbackToLegacyKey(t *testing.T) {
-	stats := &schedulercore.StickyStats{}
-	beforeFallbackTotal, beforeFallbackHit, _ := stats.Snapshot()
-
-	cache := &stickyCacheFixture{
-		sessionBindings: map[string]int64{
-			"openai:legacy-hash": 42,
-		},
+func TestStickyBindingUsesSingleKey(t *testing.T) {
+	for _, hash := range []string{"abcd", schedulercore.GeminiSessionKey("abcd")} {
+		cache := &stickyCacheFixture{sessionBindings: map[string]int64{}}
+		svc := NewCompatible(CompatibleDependencies{Shared: Shared{Cache: cache}}, DefaultOptions())
+		group := int64(22)
+		ctx := t.Context()
+		require.NoError(t, svc.setStickySessionProviderID(ctx, &group, hash, 9, time.Hour))
+		expected := "openai:abcd"
+		if hash != "abcd" {
+			expected = "gemini:abcd"
+		}
+		require.Equal(t, map[string]int64{expected: 9}, cache.sessionBindings)
+		id, err := svc.getStickySessionProviderID(ctx, &group, hash)
+		require.NoError(t, err)
+		require.Equal(t, int64(9), id)
+		require.NoError(t, svc.refreshStickySessionTTL(ctx, &group, hash, time.Hour))
+		require.NoError(t, svc.deleteStickySessionProviderID(ctx, &group, hash))
+		require.Empty(t, cache.sessionBindings)
 	}
-	svc := NewCompatible(CompatibleDependencies{Shared: Shared{
-		Cache: cache,
-	}, StickyStats: stats}, Options{StickyTTL: time.Hour, ReadLegacySticky: true, WriteLegacySticky: false})
-
-	ctx := requeststate.WithOpenAILegacySessionHash(context.Background(), "legacy-hash")
-
-	providerID, err := svc.getStickySessionProviderID(ctx, nil, "new-hash")
-	require.NoError(t, err)
-	require.Equal(t, int64(42), providerID)
-
-	afterFallbackTotal, afterFallbackHit, _ := stats.Snapshot()
-	require.Equal(t, beforeFallbackTotal+1, afterFallbackTotal)
-	require.Equal(t, beforeFallbackHit+1, afterFallbackHit)
-}
-
-// TestSetStickySessionProviderID_DualWriteOldEnabled supplies current and
-// legacy hashes with dual writing enabled. Both keys receive the same provider
-// and the shared dual-write counter records the completed migration write.
-func TestSetStickySessionProviderID_DualWriteOldEnabled(t *testing.T) {
-	stats := &schedulercore.StickyStats{}
-	_, _, beforeDualWriteTotal := stats.Snapshot()
-
-	cache := &stickyCacheFixture{sessionBindings: map[string]int64{}}
-	svc := NewCompatible(CompatibleDependencies{Shared: Shared{
-		Cache: cache,
-	}, StickyStats: stats}, Options{StickyTTL: time.Hour, ReadLegacySticky: false, WriteLegacySticky: true})
-
-	ctx := requeststate.WithOpenAILegacySessionHash(context.Background(), "legacy-hash")
-
-	err := svc.setStickySessionProviderID(ctx, nil, "new-hash", 9, openaiStickySessionTTL)
-	require.NoError(t, err)
-	require.Equal(t, int64(9), cache.sessionBindings["openai:new-hash"])
-	require.Equal(t, int64(9), cache.sessionBindings["openai:legacy-hash"])
-
-	_, _, afterDualWriteTotal := stats.Snapshot()
-	require.Equal(t, beforeDualWriteTotal+1, afterDualWriteTotal)
-}
-
-// TestSetStickySessionProviderID_DualWriteOldDisabled supplies a legacy hash
-// while migration writes are disabled. Only the current key receives the
-// provider, protecting the selector's configured write policy for the binding.
-func TestSetStickySessionProviderID_DualWriteOldDisabled(t *testing.T) {
-	cache := &stickyCacheFixture{sessionBindings: map[string]int64{}}
-	svc := NewCompatible(CompatibleDependencies{Shared: Shared{
-		Cache: cache,
-	}, StickyStats: nil}, Options{StickyTTL: time.Hour, ReadLegacySticky: false, WriteLegacySticky: false})
-
-	ctx := requeststate.WithOpenAILegacySessionHash(context.Background(), "legacy-hash")
-	err := svc.setStickySessionProviderID(ctx, nil, "new-hash", 9, openaiStickySessionTTL)
-	require.NoError(t, err)
-	require.Equal(t, int64(9), cache.sessionBindings["openai:new-hash"])
-	_, exists := cache.sessionBindings["openai:legacy-hash"]
-	require.False(t, exists)
 }

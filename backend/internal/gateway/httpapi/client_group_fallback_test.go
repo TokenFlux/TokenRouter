@@ -7,7 +7,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
@@ -239,7 +238,7 @@ func TestCountTokensResolvesClientGroupBeforeFundingAndPlanning(t *testing.T) {
 	fixture := &countHTTPContract{t: t, group: targetID}
 	funds := &clientFallbackFunding{t: t}
 	ports := CountHTTPPorts{
-		Executor: fixture, Funding: funds, ReadAccess: func(*gin.Context) (*apikey.APIKey, bool) { return source, true }, ObserveCompatibility: func(*zap.Logger) {},
+		Executor: fixture, Funding: funds, ReadAccess: func(*gin.Context) (*apikey.APIKey, bool) { return source, true },
 		ClientGroupFallback: func(ctx context.Context, key *apikey.APIKey, p protocol.ProtocolID) (*apikey.APIKey, *billing.UserSubscription, error) {
 			require.False(t, requeststate.IsClaudeCodeClient(ctx))
 			require.Equal(t, protocol.ProtocolAnthropicMessages, p)

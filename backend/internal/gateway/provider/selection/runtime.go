@@ -72,7 +72,6 @@ type Compatible struct {
 	proxyCircuit       *egress.ProxyStreamCircuit     // proxy stream-quarantine observations
 	proxyFailOpenLogAt atomic.Int64                   // warning time in Unix nanoseconds
 	responseState      *session.OpenAIWSStateStore    // response affinity store
-	stickyMetrics      *schedulercore.StickyStats     // hash-migration observation counters
 	// pickerOnce publishes picker after its statistics are available. Selection,
 	// metrics, and diagnostics then reuse this picker for the lifetime of the compatible selector.
 	pickerOnce sync.Once    // picker publication barrier
@@ -163,9 +162,6 @@ func NewCompatible(deps CompatibleDependencies, options Options) *Compatible {
 	if deps.ProxyCircuit == nil {
 		deps.ProxyCircuit = egress.NewProxyStreamCircuit(egress.DefaultProxyStreamCircuitSettings())
 	}
-	if deps.StickyStats == nil {
-		deps.StickyStats = &schedulercore.StickyStats{}
-	}
 	var groups func(context.Context, int64) (*routing.Group, error)
 	if deps.Groups != nil {
 		groups = deps.Groups.GetByID
@@ -192,7 +188,6 @@ func NewCompatible(deps CompatibleDependencies, options Options) *Compatible {
 		modelTransient: deps.ModelTransient,
 		proxyCircuit:   deps.ProxyCircuit,
 		responseState:  deps.Responses,
-		stickyMetrics:  deps.StickyStats,
 	}
 }
 

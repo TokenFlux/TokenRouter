@@ -78,8 +78,7 @@ func TestCountTokensNativeHTTPAttemptContract(t *testing.T) {
 	key := &apikey.APIKey{ID: 7, GroupID: &fixture.group, Group: &routing.Group{ID: fixture.group, ReasoningEffortMappings: []routing.ReasoningEffortMapping{{From: "max", To: "medium", Model: "attempt-0"}, {From: "medium", To: "low"}}}}
 	ports := CountHTTPPorts{
 		Executor: fixture, Funding: fixture, Diagnoser: routing.ModelAvailabilityDiagnoserFunc(unexpectedCountModelDiagnosis),
-		ReadAccess:           func(*gin.Context) (*apikey.APIKey, bool) { return key, true },
-		ObserveCompatibility: func(*zap.Logger) {},
+		ReadAccess: func(*gin.Context) (*apikey.APIKey, bool) { return key, true },
 		BusinessError: func(*gin.Context, error, bool, func(int, string, string, bool)) bool {
 			t.Fatal("未预期的选择失败")
 			return false
@@ -114,11 +113,10 @@ func TestCountTokensPreservesValidationBoundaryErrors(t *testing.T) {
 	fixture := &countHTTPContract{t: t, group: 42}
 	key := &apikey.APIKey{ID: 7, GroupID: &fixture.group, Group: &routing.Group{}}
 	ports := CountHTTPPorts{
-		Executor:             fixture,
-		Funding:              fixture,
-		Diagnoser:            routing.ModelAvailabilityDiagnoserFunc(unexpectedCountModelDiagnosis),
-		ReadAccess:           func(*gin.Context) (*apikey.APIKey, bool) { return key, true },
-		ObserveCompatibility: func(*zap.Logger) {},
+		Executor:   fixture,
+		Funding:    fixture,
+		Diagnoser:  routing.ModelAvailabilityDiagnoserFunc(unexpectedCountModelDiagnosis),
+		ReadAccess: func(*gin.Context) (*apikey.APIKey, bool) { return key, true },
 	}
 	handler := NewCountTokensHandler(96, 2, ports, fixture)
 

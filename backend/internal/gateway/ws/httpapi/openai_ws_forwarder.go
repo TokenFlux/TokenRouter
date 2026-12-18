@@ -286,7 +286,7 @@ func (s *OpenAIWebSocketExecutor) bindOpenAIWSResponseSessionOwner(ctx context.C
 			)
 		}
 	}
-	responseHash, _ := scheduler.DeriveSessionHashes(responseID)
+	responseHash := scheduler.DeriveSessionHash(responseID)
 	if responseHash == "" {
 		return
 	}

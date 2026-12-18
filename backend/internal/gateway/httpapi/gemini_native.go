@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/scheduler"
+
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
@@ -212,10 +214,7 @@ func (h *TextHandler) prepareGemini(c *gin.Context, in *textIngress) {
 	// Release cached validation entries after session parsing finishes so ordinary
 	// SDK requests reuse ingress validation once and streaming retains no memo state.
 	requeststate.ClearBodyValidationMemo(c.Request.Context())
-	sessionKey := sessionHash
-	if sessionHash != "" {
-		sessionKey = "gemini:" + sessionHash
-	}
+	sessionKey := scheduler.GeminiSessionKey(sessionHash)
 	if explicitGeminiCLISession {
 		if err := h.backend.Isolate(c.Request.Context(), apiKey, authSubject.UserID, session.SessionIsolationSourceGemini, sessionKey); geminiNativeIsolationError(c, err) {
 			return

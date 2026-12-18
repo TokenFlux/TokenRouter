@@ -35,8 +35,6 @@ type CountTokensBackend interface {
 	// A successful result supplies a usable key for logging and group preparation;
 	// failed lookup ends the request before any body or funding work.
 	Access(*gin.Context) (*apikey.APIKey, bool)
-	// CompatibilityMetrics samples session-compatibility observations after count request handling finishes.
-	CompatibilityMetrics(*zap.Logger)
 	// ObserveRequest records the current model and stream fields for request diagnostics.
 	ObserveRequest(*gin.Context, string, bool)
 	// ObserveEndpoint records the parsed count request's streaming type for HTTP diagnostics.
@@ -126,7 +124,6 @@ func (h *CountTokensHandler) CountTokens(c *gin.Context) {
 		zap.Int64("api_key_id", apiKey.ID),
 		zap.Any("group_id", apiKey.GroupID),
 	)
-	defer h.backend.CompatibilityMetrics(reqLog)
 
 	ensureRequestValidationMemo(c)
 	body, err := ReadLenientJSONRequestBodyWithPrealloc(c.Request, h.maxBodyBytes)

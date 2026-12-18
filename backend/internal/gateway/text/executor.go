@@ -7,7 +7,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
-	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -23,9 +22,8 @@ type Runtime interface {
 
 // Options separates configured ceilings from per-provider retry policy.
 type Options struct {
-	MaxSwitches       int
-	MaxGeminiSwitches int
-	Observe           failover.Observe
+	MaxSwitches int
+	Observe     failover.Observe
 }
 
 type Executor struct {
@@ -46,9 +44,5 @@ func (e *Executor) Execute(ctx context.Context, in execution.Request, sink upstr
 	if err != nil {
 		return execution.ExecutionResult{}, err
 	}
-	options := e.options
-	if in.Text.Protocol == protocol.ProtocolGeminiGenerateContent {
-		options.MaxSwitches = options.MaxGeminiSwitches
-	}
-	return Run(options, session)
+	return Run(e.options, session)
 }

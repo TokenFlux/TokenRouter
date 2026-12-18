@@ -46,7 +46,7 @@ func EntryFallbackSeed(userID, keyID int64, groupID *int64) string {
 // entrySeedHash derives the scheduler hash used to isolate a previous response
 // identifier.
 func entrySeedHash(seed string) string {
-	value, _ := scheduler.DeriveSessionHashes(seed)
+	value := scheduler.DeriveSessionHash(seed)
 	return value
 }
 

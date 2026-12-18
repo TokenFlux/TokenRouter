@@ -120,8 +120,6 @@ type UserMessageQueueConfig struct {
 type GatewayFailoverConfig struct {
 	// Maximum provider switches after upstream errors.
 	MaxProviderSwitches int `yaml:"max_provider_switches"`
-	// Separate maximum provider switches for Gemini.
-	MaxProviderSwitchesGemini int `yaml:"max_provider_switches_gemini"`
 	// MessagesOn400 permits provider switching for the selected recoverable HTTP
 	// 400 cases interpreted by gateway error handling. It defaults false and does
 	// not classify every 400 response as retryable.
@@ -650,12 +648,8 @@ type SchedulingLoadBatchConfig struct {
 	Enabled bool `yaml:"enabled"`
 }
 
-// SessionAffinityConfig controls session and response affinity expiry and Redis hash-format compatibility.
+// SessionAffinityConfig controls session and response affinity expiry.
 type SessionAffinityConfig struct {
-	// legacy session affinity write switch
-	DualWriteLegacyHash bool `yaml:"dual_write_legacy_hash"`
-	// legacy session affinity read switch
-	ReadLegacyHash bool `yaml:"read_legacy_hash"`
 	// response-ID affinity retention seconds
 	ResponseIDTTLSeconds int `yaml:"response_id_ttl_seconds"`
 	// session affinity retention seconds

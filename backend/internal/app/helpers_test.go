@@ -27,7 +27,6 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
-	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
@@ -1425,7 +1424,7 @@ func newGatewayHTTPEndpoints(input gatewayHTTPFixtureInput) *gatewayHTTPEndpoint
 		options.MaxSwitches = input.MaxSwitches
 		bindings := textBindings(responses, input.Funding, input.Keys, resources(), cyber, input.Rules, input.Moderator, planner, cache, nil)
 		attempts := provideTextAttemptBindings(common, GatewayCompletionRecorders{Forward: input.NativeRecorder}, input.Choices, input.Generic, unified, input.Availability)
-		executor := textflow.NewExecutor(provideTextAttemptRuntime(attempts, input.Cooldown, unified, input.Auxiliary), textflow.Options{MaxSwitches: input.MaxSwitches, MaxGeminiSwitches: options.MaxGeminiSwitches, Observe: telemetry.Failover})
+		executor := textflow.NewExecutor(provideTextAttemptRuntime(attempts, input.Cooldown, unified, input.Auxiliary), textflow.Options{MaxSwitches: input.MaxSwitches, Observe: telemetry.Failover})
 		return gatewayhttp.NewBoundTextHandler(options, bindings, input.Prompts, executor)
 	}
 	ws := func() *wshttp.ResponsesWSHandler {
@@ -1535,7 +1534,7 @@ func (s *gatewayExecutionPricingConfigRows) GetGroupPlatforms(ctx context.Contex
 // diagnostics from the same inputs.
 func newGatewayExecutionHandlerWithPricingConfigForTest(repo gatewayprovider.ExecutionProviderStore, pricingConfigService *routing.PricingConfigService) *messageEndpointsFixture {
 	source, choices, messages := newGenericExecutionAndSelectionFixture(repo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, pricingConfigService, nil, responseHeaderFilterForTest(nil))
-	return newMessageEndpointsFixture(source, messages, nil, nil, gatewayhttp.TextOptions{MaxBodyBytes: textOptions(nil).MaxBodyBytes, MaxSwitches: 0, MaxGeminiSwitches: 0}, newExecutionAvailabilityForTest(repo, pricingConfigService, nil), choices)
+	return newMessageEndpointsFixture(source, messages, nil, nil, gatewayhttp.TextOptions{MaxBodyBytes: textOptions(nil).MaxBodyBytes, MaxSwitches: 0}, newExecutionAvailabilityForTest(repo, pricingConfigService, nil), choices)
 }
 
 // newGatewayExecutionPricingConfigServiceForTest replaces the configuration's
@@ -3184,7 +3183,6 @@ func newOpenAIExecutionAndSelectionFixture(
 	}
 	blocks := providercore.NewRuntimeBlockState(time.Now)
 	feedback := scheduler.NewRuntimeStats(time.Now)
-	sticky := &scheduler.StickyStats{}
 	var quota *providercore.QuotaSettingsCache
 	if settingService != nil {
 		quota = settingService.Quota
@@ -3206,7 +3204,6 @@ func newOpenAIExecutionAndSelectionFixture(
 		ModelTransient: modelTransient,
 
 		ProxyCircuit: proxyCircuit,
-		StickyStats:  sticky,
 	}, selectionOptions(cfg))
 	credentials := gatewaytestkit.RequestCredentials(providerRepo, executionCredentials, grokTokenProvider, blocks)
 	executionCredentials = credentials.Source
@@ -3960,7 +3957,7 @@ func RegisterGatewayRoutes(
 	}
 	countTokensHTTP := h.CountTokensHTTP
 	if countTokensHTTP == nil && h.TextEnabled {
-		countTokensHTTP = gatewayhttp.NewCountTokensHandler(cfg.Gateway.MaxRequestBodyBytes, 0, gatewayhttp.CountHTTPPorts{ReadAccess: keyhttp.GetAPIKeyFromContext, Funding: routeCountUnavailable{}, ObserveCompatibility: func(*zap.Logger) {}}, (*promptpolicy.Service)(nil))
+		countTokensHTTP = gatewayhttp.NewCountTokensHandler(cfg.Gateway.MaxRequestBodyBytes, 0, gatewayhttp.CountHTTPPorts{ReadAccess: keyhttp.GetAPIKeyFromContext, Funding: routeCountUnavailable{}}, (*promptpolicy.Service)(nil))
 	}
 	commonOpenAI := provideTransportBindings(nil, nil, nil, nil, nil, nil, GatewayCompletionRecorders{}, nil, nil, nil, nil)
 	openAIRuntime := textattempt.New(textattempt.Bindings{Support: commonOpenAI.Support})
@@ -5402,7 +5399,6 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	cfg.Security.URLAllowlist.AllowInsecureHTTP = true
 	cfg.Security.URLAllowlist.AllowPrivateHosts = true
 	cfg.Gateway.Failover.MaxProviderSwitches = maxSwitches
-	cfg.Gateway.Failover.MaxProviderSwitchesGemini = maxSwitches
 	cfg.Gateway.MaxRequestBodyBytes = 4 << 20
 	cfg.Gateway.TextMaxRequestBodyBytes = 4 << 20
 	cfg.Gateway.UpstreamResponseMaxBytes = 16 << 20
@@ -5527,7 +5523,6 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	planner := gatewayprovider.NewRoutePlanner(pricingConfigs)
 	stateStore := session.NewOpenAIWSStateStore(cache, gatewayprovider.LogOpenAIWSModeInfo)
 	schedulerState := &schedulerSharedState{
-		Sticky:   &scheduler.StickyStats{},
 		Feedback: scheduler.NewRuntimeStats(time.Now),
 	}
 	lab.feedback = schedulerState.Feedback
@@ -5555,7 +5550,6 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		RuntimeBlocks:  blocks,
 		ModelTransient: modelTransient,
 		ProxyCircuit:   proxyCircuit,
-		StickyStats:    schedulerState.Sticky,
 	}, selectionOptions(cfg))
 
 	origins := session.NewCodexTurnOrigins(time.Now)
@@ -5764,7 +5758,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	textHTTP := endpoints.textHandler()
 	textHTTP.Gemini = provideGeminiServices(genericChoices, resources)
 	countTokensHTTP := provideCountTokensHTTP(
-		planner, messagesExec, schedulerState, funding, nil, cfg, activity,
+		planner, messagesExec, funding, nil, cfg, activity,
 		nil, availability, genericChoices, retryCooldown, source.Auxiliary, geminiExec, clientFallback,
 	)
 	lab.countTokens = countTokensHTTP

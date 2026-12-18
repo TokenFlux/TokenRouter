@@ -24,8 +24,7 @@ import (
 // Selected or forced platform evidence determines whether Grok-specific
 // conversation and model qualification participate.
 //
-// The current scheduling hash and legacy compatibility hash are derived
-// together from one final seed. Explicit-only media callers skip content
+// The scheduling hash uses one final seed. Explicit-only media callers skip content
 // fallback and Grok model qualification, while ordinary text hashing can use
 // both. Review-parent affinity binds separately to validated lineage, keeping a
 // parent conversation signal distinct from per-turn request identifiers and
@@ -59,7 +58,7 @@ var (
 	clientSessionIDHeaders = append(append([]string(nil), explicitOpenAIHeaderSessionNames...), ClaudeCodeSessionHeader)
 )
 
-// WithOpenAIGuardianParentAffinity binds current and legacy hashes for an
+// WithOpenAIGuardianParentAffinity binds the current session hash for an
 // unambiguous Codex review parent. Nil context, missing Gin context or
 // unrelated models retain the supplied context. A live request is required when
 // lineage headers are read; validated header/body evidence supplies the parent
@@ -72,11 +71,11 @@ func WithOpenAIGuardianParentAffinity(ctx context.Context, c *gin.Context, body 
 	if parent == "" {
 		return ctx
 	}
-	current, legacy := scheduler.DeriveSessionHashes(parent)
+	current := scheduler.DeriveSessionHash(parent)
 	if current == "" {
 		return ctx
 	}
-	return requeststate.WithGuardianParentAffinity(ctx, requeststate.GuardianParentAffinity{CurrentSessionHash: current, LegacySessionHash: legacy})
+	return requeststate.WithGuardianParentAffinity(ctx, requeststate.GuardianParentAffinity{CurrentSessionHash: current})
 }
 
 // ExplicitOpenAIHeaderSessionID returns the first nonblank trimmed supported
@@ -143,8 +142,7 @@ func ExplicitOpenAIRequestSessionID(c *gin.Context, body []byte) string {
 	return sessionID
 }
 
-// GenerateExplicitOpenAISessionHash hashes the resolved explicit signal and
-// attaches its legacy hash to request context. Missing signals return empty,
+// GenerateExplicitOpenAISessionHash hashes the resolved explicit signal. Missing signals return empty,
 // and content is not used as fallback. The explicit seed is not model-qualified
 // by Grok affinity handling here.
 func GenerateExplicitOpenAISessionHash(c *gin.Context, body []byte) string {
@@ -153,9 +151,7 @@ func GenerateExplicitOpenAISessionHash(c *gin.Context, body []byte) string {
 		return ""
 	}
 
-	currentHash, legacyHash := scheduler.DeriveSessionHashes(sessionID)
-	AttachOpenAILegacySessionHash(c, legacyHash)
-	return currentHash
+	return scheduler.DeriveSessionHash(sessionID)
 }
 
 // GenerateOpenAISessionHash derives routing affinity from explicit signals or
@@ -163,9 +159,7 @@ func GenerateExplicitOpenAISessionHash(c *gin.Context, body []byte) string {
 // context requires its request.
 //
 // Grok context qualifies the chosen seed with normalized model identity before
-// hashing, keeping its model-specific affinity distinct. Current and legacy
-// hashes come from the same final seed, with the legacy value attached for
-// compatibility lookup. Content fallback rules belong to OpenAIContentSeed, so
+// hashing, keeping its model-specific affinity distinct. Content fallback rules belong to OpenAIContentSeed, so
 // only the content that helper selects can affect subsequent turn affinity.
 func GenerateOpenAISessionHash(c *gin.Context, body []byte) string {
 	if c == nil {
@@ -190,15 +184,13 @@ func GenerateOpenAISessionHash(c *gin.Context, body []byte) string {
 		sessionID = gatewaysession.GrokStickyAffinitySeed(sessionID, body)
 	}
 
-	currentHash, legacyHash := scheduler.DeriveSessionHashes(sessionID)
-	AttachOpenAILegacySessionHash(c, legacyHash)
-	return currentHash
+	return scheduler.DeriveSessionHash(sessionID)
 }
 
 // GenerateOpenAISessionHashWithFallback uses normal explicit/content resolution
 // before a trimmed fallback seed. Blank fallback returns empty when normal
 // resolution failed; a nonblank fallback can still produce a hash with nil Gin
-// context, though legacy attachment then has no request to update.
+// context.
 func GenerateOpenAISessionHashWithFallback(c *gin.Context, body []byte, fallbackSeed string) string {
 	sessionHash := GenerateOpenAISessionHash(c, body)
 	if sessionHash != "" {
@@ -213,9 +205,7 @@ func GenerateOpenAISessionHashWithFallback(c *gin.Context, body []byte, fallback
 		return ""
 	}
 
-	currentHash, legacyHash := scheduler.DeriveSessionHashes(seed)
-	AttachOpenAILegacySessionHash(c, legacyHash)
-	return currentHash
+	return scheduler.DeriveSessionHash(seed)
 }
 
 // ClaudeCodeSessionIDFromHeader returns the sanitized Claude session signal for
@@ -263,15 +253,4 @@ func IsGrokRequestContext(c *gin.Context) bool {
 		}
 	}
 	return strings.TrimSpace(c.GetHeader(GrokConversationIDHeader)) != ""
-}
-
-// AttachOpenAILegacySessionHash stores the supplied legacy affinity value in
-// request context. Missing contexts or requests skip the update, and blank
-// values remain valid assignments so callers can replace an earlier
-// compatibility hash.
-func AttachOpenAILegacySessionHash(c *gin.Context, legacyHash string) {
-	if c == nil || c.Request == nil {
-		return
-	}
-	c.Request = c.Request.WithContext(requeststate.WithOpenAILegacySessionHash(c.Request.Context(), legacyHash))
 }

@@ -133,7 +133,7 @@ func NewVideoTasks(owners session.GatewayCache, billing session.GrokVideoBilling
 // videoSessionHash returns the scheduler's current session digest for the
 // supplied seed.
 func videoSessionHash(seed string) string {
-	current, _ := scheduler.DeriveSessionHashes(seed)
+	current := scheduler.DeriveSessionHash(seed)
 	return current
 }
 

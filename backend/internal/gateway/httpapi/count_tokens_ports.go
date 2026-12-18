@@ -79,8 +79,7 @@ type CountHTTPPorts struct {
 	} // selected funding admission
 	// ReadAccess supplies a key when EffectiveAPIKey is absent. Its returned key
 	// is copied before preparation, while an effective key is returned as stored.
-	ReadAccess           func(*gin.Context) (*apikey.APIKey, bool)
-	ObserveCompatibility func(*zap.Logger) // compatibility metric observation
+	ReadAccess func(*gin.Context) (*apikey.APIKey, bool)
 	// BusinessError can write a selection rejection through the supplied callback.
 	// True means that output was handled; false permits model-availability classification.
 	BusinessError func(*gin.Context, error, bool, func(int, string, string, bool)) bool
@@ -161,9 +160,6 @@ func (p CountHTTPPorts) Access(c *gin.Context) (*apikey.APIKey, bool) {
 	key, ok := p.ReadAccess(c)
 	return apikey.CopyAPIKey(key), ok
 }
-
-// CompatibilityMetrics invokes the bound compatibility observer with the count request logger.
-func (p CountHTTPPorts) CompatibilityMetrics(log *zap.Logger) { p.ObserveCompatibility(log) }
 
 // ObserveRequest records parsed model and stream values in the HTTP Ops context.
 func (p CountHTTPPorts) ObserveRequest(c *gin.Context, model string, stream bool) {

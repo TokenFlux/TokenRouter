@@ -189,12 +189,6 @@ func TestLoadDefaultOpenAIWSConfig(t *testing.T) {
 	if cfg.Scheduling.Advanced.EWMATTFTAlpha != 0.2 {
 		t.Fatalf("Gateway.AdvancedScheduler.EWMATTFTAlpha = %v, want 0.2", cfg.Scheduling.Advanced.EWMATTFTAlpha)
 	}
-	if !cfg.Scheduling.SessionAffinity.ReadLegacyHash {
-		t.Fatalf("Gateway.OpenAIWS.SessionHashReadOldFallback = false, want true")
-	}
-	if !cfg.Scheduling.SessionAffinity.DualWriteLegacyHash {
-		t.Fatalf("Gateway.OpenAIWS.SessionHashDualWriteOld = false, want true")
-	}
 	if cfg.Scheduling.SessionAffinity.ResponseIDTTLSeconds != 3600 {
 		t.Fatalf("Gateway.OpenAIWS.StickyResponseIDTTLSeconds = %d, want 3600", cfg.Scheduling.SessionAffinity.ResponseIDTTLSeconds)
 	}

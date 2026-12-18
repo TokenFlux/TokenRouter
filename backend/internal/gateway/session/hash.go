@@ -434,6 +434,6 @@ func MessagesMetadataSession(claudeSessionID, sessionHash, promptCacheKey, reqMo
 // The scheduler trims input and returns empty for blank text; this helper discards
 // the legacy hash because MessagesMetadataSession consumes the current value.
 func currentSessionHash(seed string) string {
-	current, _ := scheduler.DeriveSessionHashes(seed)
+	current := scheduler.DeriveSessionHash(seed)
 	return current
 }

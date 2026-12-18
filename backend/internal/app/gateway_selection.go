@@ -10,7 +10,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
@@ -121,8 +120,6 @@ func selectionOptions(cfg *config.Config) selection.Options {
 	s := cfg.Scheduling
 	options.Scheduling = scheduler.FlowOptions{LoadBatchEnabled: s.LoadBatch.Enabled, PreferSoonestReset: s.PreferSoonestReset, FallbackMaxWaiting: s.AlternateProviderWait.MaxWaiting, StickySessionMaxWaiting: s.StickyProviderWait.MaxWaiting, FallbackSelectionMode: s.AlternateSelectionMode, FallbackWaitTimeout: time.Duration(s.AlternateProviderWait.TimeoutSeconds) * time.Second, StickySessionWaitTimeout: time.Duration(s.StickyProviderWait.TimeoutSeconds) * time.Second}
 	ws := cfg.Scheduling.SessionAffinity
-	options.ReadLegacySticky = ws.ReadLegacyHash
-	options.WriteLegacySticky = ws.DualWriteLegacyHash
 	if ws.TTLSeconds > 0 {
 		// Session-affinity expiry receives the configured lifetime expressed in seconds.
 		options.StickyTTL = time.Duration(ws.TTLSeconds) * time.Second
@@ -191,7 +188,7 @@ func provideGenericSelection(reads selection.Reads, shared selection.Shared, cfg
 // health and sticky state. state and gates provide required fields; options
 // capture startup policy while quota, response state, and runtime blocks remain
 // shared dependencies.
-func provideCompatibleSelection(generic *selection.Generic, gemini *selection.Gemini, reads selection.Reads, shared selection.Shared, cfg *config.Config, responses *session.OpenAIWSStateStore, quota *provider.QuotaSettingsCache, blocks *provider.RuntimeBlockState, transient *provider.ModelTransientState, proxy *egress.ProxyStreamCircuit, state *schedulerSharedState, gates *selectionFreeQuotaGates) *selection.Compatible {
+func provideCompatibleSelection(generic *selection.Generic, gemini *selection.Gemini, reads selection.Reads, shared selection.Shared, cfg *config.Config, responses *session.OpenAIWSStateStore, quota *provider.QuotaSettingsCache, blocks *provider.RuntimeBlockState, transient *provider.ModelTransientState, proxy *egress.ProxyStreamCircuit, gates *selectionFreeQuotaGates) *selection.Compatible {
 	return selection.NewCompatible(selection.CompatibleDependencies{
 		Generic: generic, Gemini: gemini,
 		Reads:                reads,
@@ -201,7 +198,6 @@ func provideCompatibleSelection(generic *selection.Generic, gemini *selection.Ge
 		RuntimeBlocks:        blocks,
 		ModelTransient:       transient,
 		ProxyCircuit:         proxy,
-		StickyStats:          state.Sticky,
 		FreeQuota:            gates.Compatible,
 		NewAdvancedFreeQuota: gates.Advanced,
 	}, selectionOptions(cfg))
@@ -211,22 +207,6 @@ func provideCompatibleSelection(generic *selection.Generic, gemini *selection.Ge
 // quota precheck.
 func provideGeminiSelection(reads selection.Reads, shared selection.Shared, cfg *config.Config, quota *provider.GeminiPrecheck) *selection.Gemini {
 	return selection.NewGemini(selection.GeminiDependencies{Reads: reads, Shared: shared, QuotaPrecheck: quota}, selectionOptions(cfg))
-}
-
-// gatewayCompatibilitySnapshot returns current sticky totals and the hit
-// fraction. Missing shared state or sticky counters yields an empty snapshot,
-// and a zero total keeps the fraction zero; metadata counters remain unset.
-func gatewayCompatibilitySnapshot(shared *schedulerSharedState) gatewayhttp.CompatibilityLogSnapshot {
-	if shared == nil || shared.Sticky == nil {
-		return gatewayhttp.CompatibilityLogSnapshot{}
-	}
-	total, hit, dual := shared.Sticky.Snapshot()
-	rate := float64(0)
-	if total > 0 {
-		// Compatibility logging displays hits as a fraction of recorded reads.
-		rate = float64(hit) / float64(total)
-	}
-	return gatewayhttp.CompatibilityLogSnapshot{ReadTotal: total, ReadHit: hit, DualWrite: dual, ReadHitRate: rate}
 }
 
 // stopOpenAI429 delegates retry-budget decisions with the provider's OAuth

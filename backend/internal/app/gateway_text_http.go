@@ -84,22 +84,19 @@ func provideTextHTTP(
 	if settings != nil {
 		bindings.ClientVersions = settings.GetClaudeCodeVersionBounds
 	}
-	result := gatewayhttp.NewBoundTextHandler(options, bindings, prompts, textflow.NewExecutor(runtime, textflow.Options{MaxSwitches: options.MaxSwitches, MaxGeminiSwitches: options.MaxGeminiSwitches, Observe: telemetry.Failover}))
+	result := gatewayhttp.NewBoundTextHandler(options, bindings, prompts, textflow.NewExecutor(runtime, textflow.Options{MaxSwitches: options.MaxSwitches, Observe: telemetry.Failover}))
 	result.Gemini = geminiServices
 	result.BindRequestActivity(activity.Enter)
 	return result
 }
 
-// textOptions captures body limits and the standard and Gemini switch limits.
+// textOptions captures body limits and the shared switch limit.
 // Positive configured switches replace the default, positive keepalive seconds
 // become a Compact duration, and ForceCodexCLI is copied from startup
 // configuration.
 func textOptions(cfg *config.Config) gatewayhttp.TextOptions {
-	options := gatewayhttp.TextOptions{MaxSwitches: 10, MaxGeminiSwitches: 3}
+	options := gatewayhttp.TextOptions{MaxSwitches: 10}
 	if cfg != nil {
-		if cfg.Gateway.Failover.MaxProviderSwitchesGemini > 0 {
-			options.MaxGeminiSwitches = cfg.Gateway.Failover.MaxProviderSwitchesGemini
-		}
 		options.ForceCodexCLI = cfg.Gateway.OpenAI.Codex.ForceCLI
 		options.MaxBodyBytes = cfg.Gateway.MaxRequestBodyBytes
 		if cfg.Gateway.Failover.MaxProviderSwitches > 0 {

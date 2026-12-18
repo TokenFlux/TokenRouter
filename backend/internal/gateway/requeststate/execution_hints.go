@@ -16,10 +16,6 @@ import (
 // explicit false or zero, and helper-specific nil-context behavior determines
 // whether a derivation can create state.
 
-// openAILegacySessionHashKey identifies the compatibility session hash kept
-// alongside current request isolation evidence for sticky provider lookup.
-var openAILegacySessionHashKey = openAILegacySessionHashContextKey{}
-
 // agentTaskRecoveryKey identifies the consumed recovery opportunity within an
 // attempt sequence.
 type agentTaskRecoveryKey struct{}
@@ -87,10 +83,6 @@ type ExecutionHints struct {
 // executionHintsKey identifies the scalar execution snapshot stored in request
 // contexts.
 type executionHintsKey struct{}
-
-// openAILegacySessionHashContextKey separates legacy affinity hashes from other
-// context values.
-type openAILegacySessionHashContextKey struct{}
 
 // WithAgentTaskRecovery marks recovery as tried in a derived context for this
 // attempt sequence. Callers provide a nonnil parent; the marker records use of
@@ -379,31 +371,6 @@ func ProviderSwitchCountFromContext(ctx context.Context) (int, bool) {
 // this operation does not resolve identity again, and nil ctx yields nil.
 func WithSessionIsolation(ctx context.Context, source, hash string) context.Context {
 	return updateHints(ctx, func(h *ExecutionHints) { h.SessionIsolationSource, h.SessionIsolationHash = source, hash })
-}
-
-// WithOpenAILegacySessionHash stores a trimmed nonblank compatibility hash in a
-// derived context. Nil ctx returns nil and blank input returns the same parent;
-// blank input therefore does not clear an earlier legacy value.
-func WithOpenAILegacySessionHash(ctx context.Context, legacyHash string) context.Context {
-	if ctx == nil {
-		return nil
-	}
-	trimmed := strings.TrimSpace(legacyHash)
-	if trimmed == "" {
-		return ctx
-	}
-	return context.WithValue(ctx, openAILegacySessionHashKey, trimmed)
-}
-
-// OpenAILegacySessionHashFromContext returns the trimmed compatibility hash or
-// empty when missing. Nil contexts and wrong-type values yield empty; current
-// isolation identity remains in its separate execution-hint fields.
-func OpenAILegacySessionHashFromContext(ctx context.Context) string {
-	if ctx == nil {
-		return ""
-	}
-	value, _ := ctx.Value(openAILegacySessionHashKey).(string)
-	return strings.TrimSpace(value)
 }
 
 // WithClientModel stores a trimmed out-of-band client model name in derived

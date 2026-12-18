@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -16,7 +17,10 @@ import (
 // Historical fields must either move to a decoded key, remain recognized, or
 // have an explicit removal rule; all move destinations must exist in the schema.
 func TestUpgradeV2SchemaCoverage(t *testing.T) {
-	known := knownConfigKeys()
+	known := maps.Clone(knownConfigKeys())
+	for _, key := range v4RetiredKeys {
+		known[key] = nil
+	}
 	for _, move := range v2Moves {
 		require.Contains(t, known, move.New, move.Old)
 	}
@@ -76,7 +80,7 @@ func TestUpgradeV2GoldenExample(t *testing.T) {
 	require.NoError(t, err)
 	expected, err := os.ReadFile("testdata/upgrade/v2_example.yaml")
 	require.NoError(t, err)
-	require.Equal(t, strings.Replace(string(expected), "config_version: 2", "config_version: 3", 1), string(actual))
+	require.Equal(t, strings.Replace(string(expected), "config_version: 2", "config_version: 4", 1), string(actual))
 }
 
 // TestUpgradeV2SemanticCases covers coupled settings and sensitive environment imports.

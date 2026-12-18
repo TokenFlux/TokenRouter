@@ -783,8 +783,6 @@ func selectionOptionsForTest(cfg *config.Config) Options {
 	value := cfg.Scheduling
 	options.Scheduling = schedulercore.FlowOptions{LoadBatchEnabled: value.LoadBatch.Enabled, PreferSoonestReset: value.PreferSoonestReset, FallbackMaxWaiting: value.AlternateProviderWait.MaxWaiting, StickySessionMaxWaiting: value.StickyProviderWait.MaxWaiting, FallbackSelectionMode: value.AlternateSelectionMode, FallbackWaitTimeout: time.Duration(value.AlternateProviderWait.TimeoutSeconds) * time.Second, StickySessionWaitTimeout: time.Duration(value.StickyProviderWait.TimeoutSeconds) * time.Second}
 	ws := cfg.Scheduling.SessionAffinity
-	options.ReadLegacySticky = ws.ReadLegacyHash
-	options.WriteLegacySticky = ws.DualWriteLegacyHash
 	if ws.TTLSeconds > 0 {
 		// Startup configuration stores seconds; sticky callers consume a duration.
 		options.StickyTTL = time.Duration(ws.TTLSeconds) * time.Second

@@ -63,7 +63,7 @@ Pin a version tag or image digest in production, and verify database backups bef
 ## Versioned application configuration
 
 Environment inputs initialize a new installation. Subsequent starts read
-`/app/data/config.yaml`, which contains `config_version: 3`. Edit the persisted file
+`/app/data/config.yaml`, which contains `config_version: 4`. Edit the persisted file
 and restart the service:
 
 ```bash

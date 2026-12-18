@@ -293,7 +293,7 @@ func newGatewaySessionLimitFixture(t *testing.T, providerType string, failover b
 		Logf:  logging.LegacyPrintf,
 		Event: logging.Event,
 	},
-	), gatewayhttp.SSEPingFormatClaude, 0), gatewayhttp.TextOptions{MaxBodyBytes: textOptions(cfg).MaxBodyBytes, MaxSwitches: 1, MaxGeminiSwitches: 0}, newExecutionAvailabilityForTest(nil,
+	), gatewayhttp.SSEPingFormatClaude, 0), gatewayhttp.TextOptions{MaxBodyBytes: textOptions(cfg).MaxBodyBytes, MaxSwitches: 1}, newExecutionAvailabilityForTest(nil,
 		nil, cfg), gatewayChoices,
 	)
 	key := &apikey.APIKey{
