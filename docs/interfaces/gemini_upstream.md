@@ -34,7 +34,7 @@ Gemini 正式支持三类提供商（其余通用导入类型无正式转发实�
 - 免重登补填：遇缺 `project_id`、`SERVICE_DISABLED` 或 `VALIDATION_REQUIRED` 时，按 `session_id + state + sha256(code)` 在会话 TTL 内缓存令牌供补填或验证后重试。
 - 致命拒绝：`UNSUPPORTED_CLIENT` 与 `TOS_VIOLATION` 立即销毁会话并返回诊断。
 - 第三方 API Key 配额边界：无 Google 等级、不写 `tier_id`，不参与按洛杉矶日界计算的本地 RPD/RPM 预检与用量窗口；收到 `429` 时走通用冷却，不按 Google 日配额重置解析。
-- 第三方 API Key 重试委派：普通重试、传输故障换号与 `Retry-After` 上限（8 秒）交由外层网关接管，不走 Google 官方账号本地 5 次退避重试与 GCP 项目配置 `400` 换号。
+- 官方和第三方凭据均由外层网关管理普通重试与换号。一次交换只允许已确认的签名修复重放。GCP 项目配置错误的换号仅适用官方账号。
 - 非 Google 账户差异：OpenCode 等非 Google 提供商仅复用 Gemini 报文处理，不走 Google 项目换号、`countTokens` 估算兜底与本地重试；健康状态用共享错误策略与 Retry-After，同提供商重试最多等 8 秒（普通重试受外层预算限制，签名修复单独有界执行）。
 - OAuth 刷新：刷新支持重试并兼容历史 client 元数据；token provider 在过期前提前刷新，并通过并发锁避免同一提供商重复刷新。
 

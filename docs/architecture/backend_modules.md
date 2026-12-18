@@ -274,6 +274,8 @@ flowchart TB
 <a id="gateway_collaboration"></a>
 ## 网关协作
 
+HTTP 文本由 `gateway/text` 编排。恢复策略位于 `gateway/failover`，提供商选择与准入、结果快照及协议输出由 `gateway/httpapi/textattempt` 绑定。模型列表可使用 Gemini 辅助选号，生成请求共用文本选号。媒体、WS 和 Live 自主管理生命周期。
+
 以下三张图使用虚线箭头表示运行时调用或能力委托。跨模块能力由 `app` 注入或通过适配器桥接，业务根包之间未必存在直接 Go import。
 
 ```mermaid

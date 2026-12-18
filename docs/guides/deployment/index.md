@@ -276,7 +276,7 @@ go build -tags embed -o tokenrouter ./cmd/server
 
 ### 创建管理员
 
-初始管理员只能通过 setup 向导创建（第一次启动时访问 `http://<host>:8080`）。v3 配置不包含初始管理员字段；自动安装使用 `ADMIN_EMAIL` 和 `ADMIN_PASSWORD`。
+初始管理员只能通过 setup 向导创建（第一次启动时访问 `http://<host>:8080`）。v4 配置不包含初始管理员字段；自动安装使用 `ADMIN_EMAIL` 和 `ADMIN_PASSWORD`。
 
 如果在第一次启动前就创建了 `config.yaml`，服务会认为已经配置完成，跳过 setup 向导、直接进入正常模式；这时 `users` 表是空的，第一次登录会返回 `invalid email or password`。所以建议直接运行程序，让向导生成配置：
 
@@ -285,7 +285,7 @@ go build -tags embed -o tokenrouter ./cmd/server
 ./tokenrouter
 ```
 
-向导会引导你完成数据库、Redis 和管理员账号的配置，并写出带 `config_version: 3` 和稳定加密密钥的 `config.yaml`。
+向导会引导你完成数据库、Redis 和管理员账号的配置，并写出带 `config_version: 4` 和稳定加密密钥的 `config.yaml`。
 
 如果已经手动创建了 `config.yaml`，第一次启动前先把它临时移走，触发向导，完成后再恢复：
 
@@ -306,7 +306,7 @@ cp ../deploy/config.example.yaml ./config.yaml
 ```
 
 ```yaml
-config_version: 3
+config_version: 4
 server:
   host: "0.0.0.0"
   port: 8080
@@ -335,7 +335,7 @@ billing:
   fallback_rate_multiplier: 1.0
 ```
 
-密码通过文件中的显式引用读取；不要再用 `GATEWAY_*` 等环境变量覆盖应用配置。旧文件首次启动会按原版本备份到 `config.yaml.v1.bak` 或 `config.yaml.v2.bak` 并自动升级。只读挂载使用 `tokenrouter -migrate-config -config <源文件> -out <输出文件>`，随后替换挂载。回退二进制前恢复旧配置和原部署环境，详见[配置文件版本 3](../../operations/upgrade_notes.md#config_version_3)。
+密码通过文件中的显式引用读取；不要再用 `GATEWAY_*` 等环境变量覆盖应用配置。旧文件首次启动会按原版本备份到 `config.yaml.v1.bak` 、`config.yaml.v2.bak` 或 `config.yaml.v3.bak` 并自动升级。只读挂载使用 `tokenrouter -migrate-config -config <源文件> -out <输出文件>`，随后替换挂载。回退二进制前恢复旧配置和原部署环境，详见[配置文件版本 4](../../operations/upgrade_notes.md#config_version_4)。
 
 ## 常用配置
 

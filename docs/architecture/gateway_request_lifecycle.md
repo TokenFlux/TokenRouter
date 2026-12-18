@@ -131,7 +131,7 @@
 | 协议门禁 | 普通 Key 不读请求体；复合 Key 在认证阶段预读正文放回并按前缀选组后走同一门禁。被禁协议按客户端协议返回 `403`（记 `LocalPolicyDenied`），在选号、重试、回退和结算前结束；Google 入口与通用入口错误检查顺序各自独立 |
 | Responses WS 后续轮次 | 拿到用户槽后、转发前直接回源复核 Key、用户、团队、成员限额、IP、WS 协议许可、Key 过期/总配额、当前订阅、余额和滚动限额。失败或资格失效时释槽并关闭连接，不用旧认证缓存或 Fast 刷新失败默认值放行。连接固定原 Key ID、owner、payer、team 和结算来源，凭据重建或付款/结算来源变更时要求重连；独立快照保证已放行轮次归属不变，已产生用量照常结算 |
 | 非消费与管理入口 | `/v1/usage` 和已有视频任务查询跳过消费准入（额度耗尽或过期仍可取回结果），身份、用户、团队、IP 与归属校验照常执行；用量查询保留指定订阅的失效状态。模型列表对复合 Key 无需选定单个分组，仍执行适用的 Key 额度、余额和订阅检查 |
-| 分组回退 | 无自动默认分组；分组不可用、客户端受限和无效请求仅回退至管理员显式配置目标，目标须重过用户、团队、协议、模型、订阅和资金检查。运行时重发有效 Key、分组、`RoutePlan` 和粘性预取，不改认证缓存；单请求回退次数有上限，已开始输出或已取消不重放 |
+| 分组回退 | 分组不可用或客户端受限时，准入阶段仅回退至显式配置目标。每次重新校验用户、团队、协议、模型、订阅与资金。准入结束后保持有效 Key、分组和路由稳定 |
 
 进入协议 handler 后的预处理顺序：
 
@@ -208,7 +208,7 @@ HTTP 文本生成统一由 `gateway/text` 逐次驱动 `httpapi/textattempt`。�
 
 | 入口 | 执行顺序与资源边界 |
 | --- | --- |
-| Messages `count_tokens` | 先资金预检，再无槽选择，每次尝试从原报文重做分组映射；Anthropic/OpenAI 走上游，Gemini 在 OAuth scope 不足时回退，Grok/Kimi/Zhipu/DeepSeek 本地计数，Qoder/Antigravity/Bedrock 返回不支持；不计费不完成，与文本共用兼容指标采样器 |
+| Messages `count_tokens` | 先资金预检，再无槽选择，每次尝试从原报文重做分组映射；Anthropic/OpenAI 走上游，Gemini 在 OAuth scope 不足时回退，Grok/Kimi/Zhipu/DeepSeek 本地计数，Qoder/Antigravity/Bedrock 返回不支持；不计费不完成 |
 | OpenAI 兼容计数 / Responses `input_tokens` / Grok 估算 | OpenAI 兼容计数先路由规划、资金检查再无槽选择；Responses 预检在携带 `previous_response_id` 时先校验标识前缀与用户归属，再做资金检查、路由规划、来源提供商绑定选号并归还槽位；Grok 本地估算完全本地完成（跳过资金、选号和上游）；均无完成提交 |
 | Gemini `:countTokens` | 随 `/v1beta` 模型动作完成准入与选号，原生 Gemini/Vertex 走上游计数（OAuth 缺 scope 回退本地估算），Antigravity 返回 0，转换目标在 Anthropic（非 Bedrock）与官方 OpenAI 走上游计数、兼容平台与自定义中继走本地估算、Bedrock 与 Qoder 返回 404，均不触发计费完成 |
 | AlphaSearch / Embeddings | 复用固定请求与响应处理，搜索授权元数据由 provider 模块提供 |
@@ -216,11 +216,15 @@ HTTP 文本生成统一由 `gateway/text` 逐次驱动 `httpapi/textattempt`。�
 
 ### 会话哈希
 
-客户端会话 Header、Grok 选号、强制平台、手动信号、内容回退、无状态图片入口与用量日志各有优先级，仅用于日志的 Header 不参与通用选号。内容种子、Grok 模型隔离种子和 Gemini 摘要格式由 `gateway/session` 提供；新旧两种哈希从同一种子派生，旧哈希通过请求状态交给粘性读取。
+客户端会话 Header、Grok 选号、强制平台、手动信号、内容回退、无状态图片入口与用量日志各有优先级，仅用于日志的 Header 不参与通用选号。调度种子使用单一 xxHash64 表示。Guardian 从已验证的父会话身份直接查找绑定，不复用子会话预取。
+
+Gemini 优先使用显式 CLI 会话，再使用包含来源、系统提示和首次模型回复之前用户内容的普通哈希。准入预取、调度、绑定、续期与删除均使用同一分组的 `gemini:<hash>`。没有可靠归属时按签名连续性规则清理裸签名。
 
 ### 故障转移
 
-故障转移只处理包装为 `forward.UpstreamFailoverError` 的可切换错误（含错误阶段、归属、原始响应和重试信息）；OpenAI 特有的容量与请求过大错误在 provider 层识别。`FailoverState` 按提供商 pool-mode 重试预算决定同提供商重试、排除换号、短暂等待或放弃。
+故障转移只处理包装为 `forward.UpstreamFailoverError` 的可切换错误（含错误阶段、归属、原始响应和重试信息）；OpenAI 特有的容量与请求过大错误在 provider 层识别。`FailoverState` 按提供商 pool-mode 重试预算决定同提供商重试、排除换号、一次性重开临时候选或终止。执行器在释放槽位和串行租约后等待，同号重试不得借助负载均衡换号。失败会话在换号前注销。
+
+上游只在发生明确变化时做有界修复，例如凭据刷新、签名清理、工具历史修正、预算重写或切换已配置的目标地址。每个提供商每种修复在同一请求内最多一次。普通 HTTP 失败由执行循环处理，详见[重试与降级](../domains/gateway_policy_controls.md#重试与降级)。
 
 - 退避策略：普通同提供商重试固定等待 500ms；标记为请求级瞬时故障的容量错误按 500ms、1s、2s、4s 指数退避，上限 8s；客户端取消立即打断等待。
 - 冷却与停调：提供商健康模块按错误分类写入临时不可调度；Messages 重试用尽后的冷却跳过请求级瞬时故障和池模式提供商；HTTP 非 2xx 本身不直接停调提供商。

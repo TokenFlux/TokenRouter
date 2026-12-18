@@ -11,7 +11,7 @@
 ### 平台接口、配置与集成
 
 - [HTTP 接口](http_api.md)：全局中间件链、公共/用户/管理/支付/网关路由族、认证凭据矩阵、核心业务接口约定、面板写幂等、错误 envelope 与已移除接口。读取时机：新增或调整 HTTP 路由、鉴权中间件、面板幂等、响应错误格式或兼容头时读取。
-- [配置](configuration.md)：v3 版本化 YAML 配置、旧版本自动迁移备份、`${VAR}` 环境变量引用、PostgreSQL 在线运行时设置与首次初始化边界。读取时机：新增或废弃配置键、修改文件加载校验、系统设置面板或部署环境变量时读取。
+- [配置](configuration.md)：v4 版本化 YAML 配置、旧版本自动迁移备份、`${VAR}` 环境变量引用、PostgreSQL 在线运行时设置与首次初始化边界。读取时机：新增或废弃配置键、修改文件加载校验、系统设置面板或部署环境变量时读取。
 - [MCP 管理接口](mcp_management.md)：管理操作目录校验、专用 MCP 令牌、OAuth 2.1 应用授权（含 CIMD）、四个通用工具、高危操作浏览器确认与文件交付。读取时机：新增管理 API（同步操作目录）、修改 `/mcp` 鉴权、OAuth 授权或确认流时读取。
 - [插件契约](plugin_contracts.md)：`plugin-sdk` manifest schema、`.tar.gz` 包结构、Ed25519 签名索引、宿主-插件 gRPC 协议、Web SDK `HostApi` 与管理 HTTP 接口。读取时机：修改插件 SDK、manifest 字段、打包验签、gRPC 回调方法或插件管理 API 时读取。
 - [tf CLI 网页导入](tf_cli_web_import.md)：控制台跳转 `localhost` 回环协议、URL fragment 会话传递、服务端会话证明、两次用户确认与 CSP/CORS 安全头。读取时机：修改 Keys 页一键导入、回环地址校验、导出会话证明或相关浏览器安全头时读取。
