@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -100,6 +101,12 @@ type VoiceFailure struct {
 	Last        error // last retryable forwarding error
 }
 
+type voiceAttempt struct {
+	VoicePorts
+	request   VoiceRequest
+	exhausted bool
+}
+
 // RunVoice performs at most four provider selections for an admitted voice
 // request. Callers keep body storage stable and return a callable release
 // on successful acquisition; each slot ends before CompleteVoice.
@@ -111,41 +118,34 @@ type VoiceFailure struct {
 // client response; nil-error forwarding invokes completion even with a nil
 // result.
 func RunVoice(ctx context.Context, request VoiceRequest, ports VoicePorts) *VoiceFailure {
-	excluded := make(map[int64]struct{})
-	var last error
-	// Four selections bound voice recovery across provider candidates.
-	for range 4 {
-		selected, present, err := ports.SelectVoice(ctx, excluded)
-		// Selection error or absence reports the saved forwarding history,
-		// leaving the selection error itself unreported because VoiceFailure
-		// models candidate exhaustion for its HTTP consumer.
-		if err != nil || !present {
-			return &VoiceFailure{NoProviders: last == nil, Last: last}
-		}
-		release, acquired := ports.AcquireVoice(ctx, selected)
-		if !acquired {
-			return nil
-		}
-		// Keep slot ownership inside forwarding so completion runs after release,
-		// even when the selected adapter returns an error requiring another
-		// candidate.
-		outcome := func() VoiceOutcome { defer release(); return ports.ForwardVoice(ctx, selected, request) }()
-		if outcome.Err == nil {
-			ports.CompleteVoice(ctx, selected, request, outcome.Result)
-			return nil
-		}
-		// Only adapter-permitted recovery records the failed provider and error,
-		// allowing later selection exhaustion to report forwarding evidence from
-		// the last eligible attempt.
-		if outcome.RetryNext {
-			excluded[selected.ID] = struct{}{}
-			last = outcome.Err
-			continue
-		}
+	attempt := &voiceAttempt{VoicePorts: ports, request: request}
+	err := failover.RunRequest(ctx, 3, attempt)
+	if err == nil && !attempt.exhausted {
 		return nil
 	}
-	if last != nil {
-		return &VoiceFailure{Last: last}
+	return &VoiceFailure{Last: err, NoProviders: err == nil}
+}
+
+func (a *voiceAttempt) SelectRequest(ctx context.Context, excluded map[int64]struct{}, _ int64) (failover.Attempt[provider.ProviderSnapshot], error) {
+	selected, present, err := a.SelectVoice(ctx, excluded)
+	a.exhausted = !present || err != nil
+	// Only an earlier forwarding error is exposed when voice selection fails.
+	return failover.Attempt[provider.ProviderSnapshot]{Target: selected, ProviderID: selected.ID, Available: !a.exhausted}, nil
+}
+
+func (a *voiceAttempt) AcquireRequest(ctx context.Context, selected provider.ProviderSnapshot) (func(), bool) {
+	return a.AcquireVoice(ctx, selected)
+}
+
+func (a *voiceAttempt) ExchangeRequest(ctx context.Context, selected provider.ProviderSnapshot) VoiceOutcome {
+	return a.ForwardVoice(ctx, selected, a.request)
+}
+
+func (a *voiceAttempt) FinishRequest(ctx context.Context, selected provider.ProviderSnapshot, outcome VoiceOutcome) (error, *failover.FailureInfo) {
+	if outcome.Err == nil {
+		a.CompleteVoice(ctx, selected, a.request, outcome.Result)
+	} else if outcome.RetryNext {
+		return outcome.Err, &failover.FailureInfo{RetryNext: true}
 	}
-	return nil
+	return nil, nil
 }

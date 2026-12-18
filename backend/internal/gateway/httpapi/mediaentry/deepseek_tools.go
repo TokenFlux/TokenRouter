@@ -49,6 +49,9 @@ import (
 // deepSeekToolRun retains request identity, validated tool input, and selected
 // provider state across serial failover attempts.
 type deepSeekToolRun struct {
+	routingStarted   time.Time
+	reportedFailures map[int64]struct{}
+
 	h            *Runtime                         // shared media runtime bindings
 	c            *gin.Context                     // active HTTP request context
 	kind         deepseek.ToolKind                // selected DeepSeek tool operation
@@ -59,6 +62,13 @@ type deepSeekToolRun struct {
 	log          *zap.Logger                      // request-scoped diagnostic logger
 	stream       *bool                            // shared admission output-start flag
 	selection    *gatewayprovider.SelectionResult // latest provider selection snapshot
+}
+
+type toolOutcome struct {
+	result        deepseek.ToolResult
+	err           error
+	outputChanged bool
+	started       time.Time
 }
 
 // NewDeepSeekTool constructs a request-scoped DeepSeek standalone tool runner
@@ -120,161 +130,95 @@ func (p *deepSeekToolRun) Execute(ctx context.Context, maxSwitches int) error {
 	if maxSwitches <= 0 {
 		maxSwitches = 3
 	}
-	requiredCap := deepSeekEndpointCapability(p.kind)
+	p.routingStarted = time.Now()
+	p.reportedFailures = make(map[int64]struct{})
+	return failover.RunRequest(ctx, maxSwitches, p)
+}
+
+func (p *deepSeekToolRun) SelectRequest(ctx context.Context, excluded map[int64]struct{}, pin int64) (failover.Attempt[*gatewayprovider.SelectionResult], error) {
+	selected, _, err := p.h.bindings.Common.Selection.SelectProviderWithSchedulerForCapability(
+		scheduler.WithRetryProvider(ctx, pin), p.key.GroupID, "", "", "", excluded, egress.OpenAIUpstreamTransportHTTPSSE,
+		deepSeekEndpointCapability(p.kind), false, false, capability.PlatformDeepseek)
+	if err != nil || selected == nil || selected.Provider == nil {
+		if pin == 0 || err != nil && !errors.Is(err, scheduler.ErrNoAvailableProviders) {
+			p.selection = selected
+		}
+		return failover.Attempt[*gatewayprovider.SelectionResult]{}, err
+	}
+	p.selection = selected
+	snapshot := gatewayprovider.ExecutionSnapshot(selected.Provider)
+	gatewayhttp.SetOpsSelectedProvider(p.c, snapshot)
+	limit := selected.Provider.View().GetPoolModeRetryCount()
+	if selected.DegradedFastSwitch {
+		limit = 0
+	}
+	return failover.Attempt[*gatewayprovider.SelectionResult]{Target: selected, Available: true, ProviderID: snapshot.ID, PoolRetryLimit: &limit}, nil
+}
+
+func (p *deepSeekToolRun) AcquireRequest(_ context.Context, selected *gatewayprovider.SelectionResult) (func(), bool) {
+	return p.h.bindings.Common.Support.AcquireResponsesProviderSlot(p.c, p.key.GroupID, "", selected, false, p.stream, p.log)
+}
+
+func (p *deepSeekToolRun) ExchangeRequest(ctx context.Context, selected *gatewayprovider.SelectionResult) toolOutcome {
+	gatewayhttp.SetOpsLatencyMs(p.c, gatewayhttp.OpsRoutingLatencyMsKey, time.Since(p.routingStarted).Milliseconds())
+	started := time.Now()
+	before := gatewayhttp.HeartbeatAdjustedWrittenSize(p.c)
+	result, err := p.dispatch(ctx, selected)
+	return toolOutcome{result: result, err: err, started: started, outputChanged: gatewayhttp.HeartbeatAdjustedWrittenSize(p.c) != before}
+}
+
+func (p *deepSeekToolRun) dispatch(ctx context.Context, selected *gatewayprovider.SelectionResult) (deepseek.ToolResult, error) {
+	// Funds can drain during a slot wait or earlier failover attempt; recheck
+	// funding with RPM skipped before sending an upstream request.
+	if p.h.bindings.CheckFunding != nil {
+		if failure := (mediaHTTPAdapter{p.h}).checkFunding(p.c, true); failure != nil {
+			if failure.RetryAfter > 0 {
+				p.c.Header("Retry-After", strconv.Itoa(failure.RetryAfter))
+			}
+			gatewayhttp.DefaultOpenAIErrorOutput().WriteError(p.c, failure.Status, failure.Code, failure.Message)
+			return deepseek.ToolResult{}, failure.Err
+		}
+	}
+	reqProvider := telemetry.RequestProvider(p.c.Request.Context())
+	attemptCtx := telemetry.WithRequestProvider(ctx, reqProvider.ProviderID, reqProvider.Header)
+	return p.h.bindings.Platform.DeepSeekTools(attemptCtx, p.c, selected.Provider, p.kind, p.prepared)
+}
+
+func (p *deepSeekToolRun) FinishRequest(ctx context.Context, selected *gatewayprovider.SelectionResult, outcome toolOutcome) (error, *failover.FailureInfo) {
+	gatewayhttp.SetOpsLatencyMs(p.c, gatewayhttp.OpsResponseLatencyMsKey, time.Since(outcome.started).Milliseconds())
 	model := p.input.Model
 	if model == "" {
 		model = p.kind.LogicalModel()
 	}
-
-	excluded := make(map[int64]struct{})
-	retries := make(failover.ProviderRetries)
-	var pin int64
-	reportedFailures := make(map[int64]struct{})
-	switches := 0
-	var lastErr error
-	routingStarted := time.Now()
-
-	for {
-		selected, _, err := p.h.bindings.Common.Selection.SelectProviderWithSchedulerForCapability(
-			scheduler.WithRetryProvider(ctx, pin),
-			p.key.GroupID,
-			"",
-			"",
-			"",
-			excluded,
-			egress.OpenAIUpstreamTransportHTTPSSE,
-			requiredCap,
-			false,
-			false,
-			capability.PlatformDeepseek,
-		)
-		if pin != 0 && (errors.Is(err, scheduler.ErrNoAvailableProviders) || err == nil && (selected == nil || selected.Provider == nil)) {
-			if switches >= maxSwitches {
-				return lastErr
-			}
-			p.h.bindings.Common.Selection.RecordOpenAIProviderSwitchForSelection(p.selection)
-			switches++
-			excluded[pin] = struct{}{}
-			pin = 0
-			continue
-		}
-		pin = 0
-		p.selection = selected
-		if err != nil || selected == nil || selected.Provider == nil {
-			if len(excluded) > 0 && lastErr != nil {
-				return lastErr
-			}
-			return err
-		}
-		snapshot := gatewayprovider.ExecutionSnapshot(selected.Provider)
-		gatewayhttp.SetOpsSelectedProvider(p.c, snapshot)
-
-		release, acquired := p.h.bindings.Common.Support.AcquireResponsesProviderSlot(p.c, p.key.GroupID, "", selected, false, p.stream, p.log)
-		if !acquired {
-			return nil
-		}
-		if !retries.CanDispatch(ctx, snapshot.ID) {
-			if release != nil {
-				release()
-			}
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if switches >= maxSwitches {
-				return lastErr
-			}
-			p.h.bindings.Common.Selection.RecordOpenAIProviderSwitchForSelection(selected)
-			excluded[snapshot.ID] = struct{}{}
-			switches++
-			continue
-		}
-		gatewayhttp.SetOpsLatencyMs(p.c, gatewayhttp.OpsRoutingLatencyMsKey, time.Since(routingStarted).Milliseconds())
-
-		attemptStarted := time.Now()
-		sizeBefore := gatewayhttp.HeartbeatAdjustedWrittenSize(p.c)
-		result, forwardErr := func() (deepseek.ToolResult, error) {
-			if release != nil {
-				defer release()
-			}
-			// Funds can drain during a slot wait or earlier failover attempt; recheck
-			// funding with RPM skipped before sending an upstream request.
-			if p.h.bindings.CheckFunding != nil {
-				if failure := (mediaHTTPAdapter{p.h}).checkFunding(p.c, true); failure != nil {
-					if failure.RetryAfter > 0 {
-						p.c.Header("Retry-After", strconv.Itoa(failure.RetryAfter))
-					}
-					gatewayhttp.DefaultOpenAIErrorOutput().WriteError(p.c, failure.Status, failure.Code, failure.Message)
-					return deepseek.ToolResult{}, failure.Err
-				}
-			}
-			attemptCtx := ctx
-			reqProvider := telemetry.RequestProvider(p.c.Request.Context())
-			attemptCtx = telemetry.WithRequestProvider(attemptCtx, reqProvider.ProviderID, reqProvider.Header)
-			return p.h.bindings.Platform.DeepSeekTools(attemptCtx, p.c, selected.Provider, p.kind, p.prepared)
-		}()
-		gatewayhttp.SetOpsLatencyMs(p.c, gatewayhttp.OpsResponseLatencyMsKey, time.Since(attemptStarted).Milliseconds())
-		outputChanged := gatewayhttp.HeartbeatAdjustedWrittenSize(p.c) != sizeBefore
-
-		if result.Served {
-			p.reportToolScheduleResult(ctx, selected, snapshot.ID, model, true, nil, reportedFailures)
-			p.complete(selected.Provider, result)
-			return nil
-		}
-
-		// Skip negative scheduler feedback and health penalties on client
-		// cancellation, disconnect, or non-failover client/target-site errors so
-		// healthy DeepSeek keys stay schedulable.
-		failoverErr, isFailover := errors.AsType[*failover.UpstreamFailoverError](forwardErr)
-		if isFailover && ctx.Err() == nil && !gatewayhttp.FailoverClientGone(p.c) {
-			p.reportToolScheduleResult(ctx, selected, snapshot.ID, model, false, forwardErr, reportedFailures)
-		}
-		if !isFailover || outputChanged || gatewayhttp.FailoverClientGone(p.c) {
-			return forwardErr
-		}
-
-		retryInfo := failoverErr.RetryFailure()
-		retryLimit := selected.Provider.View().GetPoolModeRetryCount()
-		if selected.DegradedFastSwitch {
-			// Suppress same-provider pool retries on already degraded targets so
-			// the first upstream failure immediately switches to a healthy peer.
-			retryLimit = 0
-		}
-		if retryInfo == nil || !retryInfo.RetryNext {
-			return forwardErr
-		}
-		if retry, ok := retries.Reserve(ctx, snapshot.ID, retryInfo, retryLimit); ok {
-			pin = snapshot.ID
-			lastErr = forwardErr
-			delay := retry.Delay
-			p.log.Warn("deepseek_tools.same_provider_retry",
-				zap.Int64("provider_id", snapshot.ID),
-				zap.Int("upstream_status", retryInfo.StatusCode),
-				zap.Int("retry_limit", retryLimit),
-				zap.Int("retry_count", retry.Count),
-				zap.Duration("retry_delay", delay),
-			)
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-time.After(delay):
-			}
-			continue
-		}
-
-		p.h.bindings.Common.Selection.RecordOpenAIProviderSwitchForSelection(selected)
-		excluded[snapshot.ID] = struct{}{}
-		lastErr = forwardErr
-		if switches >= maxSwitches {
-			return forwardErr
-		}
-		switches++
-		p.log.Warn("deepseek_tools.upstream_failover_switching",
-			zap.Int64("provider_id", snapshot.ID),
-			zap.Int("upstream_status", failoverErr.StatusCode),
-			zap.Int("switch_count", switches),
-			zap.Int("max_switches", maxSwitches),
-		)
+	id := selected.Provider.Record.ID
+	if outcome.result.Served {
+		p.reportToolScheduleResult(ctx, selected, id, model, true, nil, p.reportedFailures)
+		p.complete(selected.Provider, outcome.result)
+		return nil, nil
 	}
+	failure, ok := errors.AsType[*failover.UpstreamFailoverError](outcome.err)
+	if !ok {
+		return outcome.err, nil
+	}
+	if ctx.Err() == nil && !gatewayhttp.FailoverClientGone(p.c) {
+		p.reportToolScheduleResult(ctx, selected, id, model, false, outcome.err, p.reportedFailures)
+	}
+	if outcome.outputChanged || gatewayhttp.FailoverClientGone(p.c) {
+		return outcome.err, nil
+	}
+	return outcome.err, failure.RetryFailure()
+}
+
+func (p *deepSeekToolRun) RequestSwitch() {
+	p.h.bindings.Common.Selection.RecordOpenAIProviderSwitchForSelection(p.selection)
+}
+
+func (p *deepSeekToolRun) RequestRetried(id int64, status, limit int, retry failover.RetryWindow) {
+	p.log.Warn("deepseek_tools.same_provider_retry", zap.Int64("provider_id", id), zap.Int("upstream_status", status), zap.Int("retry_limit", limit), zap.Int("retry_count", retry.Count), zap.Duration("retry_delay", retry.Delay))
+}
+
+func (p *deepSeekToolRun) RequestSwitched(id int64, status, count, limit int) {
+	p.log.Warn("deepseek_tools.upstream_failover_switching", zap.Int64("provider_id", id), zap.Int("upstream_status", status), zap.Int("switch_count", count), zap.Int("max_switches", limit))
 }
 
 // reportToolScheduleResult routes standalone DeepSeek tool outcomes through
