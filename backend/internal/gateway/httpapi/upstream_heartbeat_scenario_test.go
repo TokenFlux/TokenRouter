@@ -70,7 +70,7 @@ func TestUpstreamHeartbeatReaders(t *testing.T) {
 					MaxLineSize: func() int { return upstream.DefaultSSELineLimit }, StreamInterval: func() time.Duration { return 0 },
 					ReverseTools: func(p []byte) []byte { return p },
 				}
-				_, err = anthropic.NativeAnthropicStreaming(c.Request.Context(), resp, out, options, "model", "model", "model", time.Now())
+				_, err = anthropic.NativeAnthropicStreaming(c.Request.Context(), resp, out, options, "model")
 			case "responses", "grok responses":
 				if name == "grok responses" {
 					target.Record.Platform = capability.PlatformGrok

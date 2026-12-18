@@ -141,19 +141,32 @@ func ForwardNativeMessages(ctx context.Context, body []byte, defaultMappedModel 
 		return p.ErrorResponse(resp, billingModel)
 	}
 
-	read := anthropic.NativeAnthropicBuffered
+	output := upstream.NewDeferredOutputContext(p.Sink())
+	options := p.DirectOptions()
+	var observed anthropic.NativeOutput
 	if clientStream {
-		read = anthropic.NativeAnthropicStreaming
+		observed, err = anthropic.NativeAnthropicStreaming(ctx, resp, output, options, upstreamModel)
+	} else {
+		observed, err = anthropic.NativeAnthropicBuffered(ctx, resp, output, options, billingModel)
 	}
-	observed, err := read(ctx, resp, upstream.NewDeferredOutputContext(p.Sink()), p.DirectOptions(), originalModel, billingModel, upstreamModel, startTime)
-	if observed == nil {
+	if observed.Usage == nil {
 		return nil, err
 	}
 	return &gatewayexecution.Observation{
-		RequestID: observed.RequestID, UpstreamHeaders: observed.UpstreamHeaders,
-		ModelIdentity:      gatewayexecution.ModelIdentity{Model: originalModel, BillingModel: billingModel, UpstreamModel: upstreamModel, UpstreamResponseModel: observed.UpstreamResponseModel},
-		ConversationResult: gatewayexecution.ConversationResult{ReasoningEffort: reasoningEffort, RequestedReasoningEffort: requestedReasoningEffort},
-		UpstreamEndpoint:   "/v1/messages", Stream: observed.Stream, Duration: observed.Duration,
-		ClientDisconnect: observed.ClientDisconnect, NativeUsage: &observed.Usage, Usage: AnthropicUsageToOpenAI(&observed.Usage),
+		RequestID:       resp.Header.Get("x-request-id"),
+		UpstreamHeaders: resp.Header,
+		ModelIdentity: gatewayexecution.ModelIdentity{
+			Model: originalModel, BillingModel: billingModel, UpstreamModel: upstreamModel,
+			UpstreamResponseModel: observed.UpstreamResponseModel,
+		},
+		ConversationResult: gatewayexecution.ConversationResult{
+			ReasoningEffort: reasoningEffort, RequestedReasoningEffort: requestedReasoningEffort,
+		},
+		UpstreamEndpoint: "/v1/messages",
+		Stream:           clientStream,
+		Duration:         time.Since(startTime),
+		ClientDisconnect: observed.ClientDisconnect,
+		NativeUsage:      observed.Usage,
+		Usage:            AnthropicUsageToOpenAI(observed.Usage),
 	}, err
 }

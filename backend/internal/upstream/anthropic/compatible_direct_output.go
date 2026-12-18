@@ -54,31 +54,33 @@ type NativeAnthropicOptions struct {
 	HandleTimeout func(context.Context, string)
 }
 
-// NativeAnthropicBuffered reads and validates a native Messages body before
-// forwarding its tool-restored bytes. The execution caller owns response
-// closure, and installed header/body callbacks provide bounded reading and
-// session-window observation. JSON validation accepts a complete raw JSON value
-// before usage parsing. The result keeps native usage for settlement and
-// exposes inclusive input totals for OpenAI consumers. Both projections come
-// from the same response, before restoring tool names for the client.
-func NativeAnthropicBuffered(ctx context.Context, resp *http.Response, c *upstream.OutputContext, o NativeAnthropicOptions, originalModel, billingModel, upstreamModel string, startTime time.Time) (out *upstream.AttemptResult, failure error) {
+// NativeOutput is the evidence added by a direct Messages reader. A nil
+// Usage indicates that the reader failed before observing the response.
+// Keeping only reader-owned fields avoids retaining an entire attempt behind
+// a pointer to its token counters.
+type NativeOutput struct {
+	StreamResult
+	UpstreamResponseModel string
+}
+
+// NativeAnthropicBuffered validates one JSON response and observes the
+// upstream model and usage before restoring client tool names.
+func NativeAnthropicBuffered(ctx context.Context, resp *http.Response, c *upstream.OutputContext, o NativeAnthropicOptions, billingModel string) (NativeOutput, error) {
 	var modelObserver protocol.ResponseModelObserver
-	defer func() {
-		if out != nil {
-			out.UpstreamResponseModel = modelObserver.Model()
-		}
-	}()
 	o.UpdateWindow(ctx, resp.Header)
 
 	body, err := o.ReadBody(resp.Body)
 	if err != nil {
-		return nil, err
+		return NativeOutput{}, err
 	}
 	modelObserver.ObserveAnthropic(body)
 
-	var raw json.RawMessage
-	if err := json.Unmarshal(body, &raw); err != nil {
-		return nil, o.InvalidJSON(ctx, resp, body, err, billingModel)
+	// Valid payloads can stay in the original buffer. Obtain the exact
+	// syntax error for malformed responses without copying valid JSON.
+	if !json.Valid(body) {
+		var raw json.RawMessage
+		err := json.Unmarshal(body, &raw)
+		return NativeOutput{}, o.InvalidJSON(ctx, resp, body, err, billingModel)
 	}
 
 	usage := protocolanthropic.ParseClaudeUsageFromResponseBody(body)
@@ -91,12 +93,9 @@ func NativeAnthropicBuffered(ctx context.Context, resp *http.Response, c *upstre
 	body = o.ReverseTools(body)
 	c.Data(resp.StatusCode, contentType, body)
 
-	return &upstream.AttemptResult{
-		RequestID:       resp.Header.Get("x-request-id"),
-		UpstreamHeaders: resp.Header,
-		Usage:           *usage, HasUsage: usage.HasObservedTokens(), Model: originalModel, UpstreamModel: upstreamModel,
-		Stream:   false,
-		Duration: time.Since(startTime),
+	return NativeOutput{
+		StreamResult:          StreamResult{Usage: usage},
+		UpstreamResponseModel: modelObserver.Model(),
 	}, nil
 }
 
@@ -111,13 +110,8 @@ func NativeAnthropicBuffered(ctx context.Context, resp *http.Response, c *upstre
 // failure stops output but continues usage collection. EOF or scanner failure
 // succeeds after terminal evidence; incomplete input and idle expiry return the
 // accumulated result beside an error.
-func NativeAnthropicStreaming(ctx context.Context, resp *http.Response, c *upstream.OutputContext, o NativeAnthropicOptions, originalModel, _, upstreamModel string, startTime time.Time) (out *upstream.AttemptResult, failure error) {
+func NativeAnthropicStreaming(ctx context.Context, resp *http.Response, c *upstream.OutputContext, o NativeAnthropicOptions, upstreamModel string) (NativeOutput, error) {
 	var modelObserver protocol.ResponseModelObserver
-	defer func() {
-		if out != nil {
-			out.UpstreamResponseModel = modelObserver.Model()
-		}
-	}()
 	o.UpdateWindow(ctx, resp.Header)
 
 	o.CopyHeaders(c.Writer.Header(), resp.Header)
@@ -141,12 +135,18 @@ func NativeAnthropicStreaming(ctx context.Context, resp *http.Response, c *upstr
 	w := c.Writer
 	flusher, ok := w.(http.Flusher)
 	if !ok {
-		return nil, errors.New("streaming not supported")
+		return NativeOutput{}, errors.New("streaming not supported")
 	}
 
 	usage := &upstream.TokenUsage{}
 
 	clientDisconnected := false
+	result := func() NativeOutput {
+		return NativeOutput{
+			StreamResult:          StreamResult{Usage: usage, ClientDisconnect: clientDisconnected},
+			UpstreamResponseModel: modelObserver.Model(),
+		}
+	}
 	sawTerminalEvent := false
 
 	scanner := bufio.NewScanner(resp.Body)
@@ -233,10 +233,9 @@ func NativeAnthropicStreaming(ctx context.Context, resp *http.Response, c *upstr
 					flusher.Flush()
 				}
 				if !sawTerminalEvent {
-					return nativeStreamResult(resp, usage, clientDisconnected, originalModel, upstreamModel, startTime),
-						fmt.Errorf("stream usage incomplete: missing terminal event")
+					return result(), fmt.Errorf("stream usage incomplete: missing terminal event")
 				}
-				return nativeStreamResult(resp, usage, clientDisconnected, originalModel, upstreamModel, startTime), nil
+				return result(), nil
 			}
 			if ev.err != nil {
 				writeFilteredLines(heartbeatFilter.Flush())
@@ -244,22 +243,19 @@ func NativeAnthropicStreaming(ctx context.Context, resp *http.Response, c *upstr
 				// return the collected observation before incomplete-usage handling can
 				// replace that conclusion.
 				if sawTerminalEvent {
-					return nativeStreamResult(resp, usage, clientDisconnected, originalModel, upstreamModel, startTime), nil
+					return result(), nil
 				}
 				if clientDisconnected {
-					return nativeStreamResult(resp, usage, clientDisconnected, originalModel, upstreamModel, startTime),
-						fmt.Errorf("stream usage incomplete after disconnect: %w", ev.err)
+					return result(), fmt.Errorf("stream usage incomplete after disconnect: %w", ev.err)
 				}
 				if errors.Is(ev.err, context.Canceled) || errors.Is(ev.err, context.DeadlineExceeded) {
-					return nativeStreamResult(resp, usage, clientDisconnected, originalModel, upstreamModel, startTime),
-						fmt.Errorf("stream usage incomplete: %w", ev.err)
+					return result(), fmt.Errorf("stream usage incomplete: %w", ev.err)
 				}
 				if errors.Is(ev.err, bufio.ErrTooLong) {
 					o.Log("[Messages passthrough] SSE line too long: provider=%d max_size=%d error=%v", o.ProviderID, maxLineSize, ev.err)
-					return nativeStreamResult(resp, usage, clientDisconnected, originalModel, upstreamModel, startTime), ev.err
+					return result(), ev.err
 				}
-				return nativeStreamResult(resp, usage, clientDisconnected, originalModel, upstreamModel, startTime),
-					fmt.Errorf("stream read error: %w", ev.err)
+				return result(), fmt.Errorf("stream read error: %w", ev.err)
 			}
 
 			line := ev.line
@@ -292,32 +288,11 @@ func NativeAnthropicStreaming(ctx context.Context, resp *http.Response, c *upstr
 				continue
 			}
 			if clientDisconnected {
-				return nativeStreamResult(resp, usage, clientDisconnected, originalModel, upstreamModel, startTime),
-					fmt.Errorf("stream usage incomplete after timeout")
+				return result(), fmt.Errorf("stream usage incomplete after timeout")
 			}
 			o.Log("[Messages passthrough] Stream data interval timeout: provider=%d model=%s interval=%s", o.ProviderID, upstreamModel, streamInterval)
 			o.HandleTimeout(ctx, upstreamModel)
-			return nativeStreamResult(resp, usage, clientDisconnected, originalModel, upstreamModel, startTime),
-				fmt.Errorf("stream data interval timeout")
+			return result(), fmt.Errorf("stream data interval timeout")
 		}
-	}
-}
-
-// nativeStreamResult assembles the current native stream observation
-// for success or failure. Nil usage selects empty token buckets; headers and
-// pointer fields retain supplied storage, while duration is measured from the
-// supplied start time.
-func nativeStreamResult(resp *http.Response, usage *upstream.TokenUsage, clientDisconnect bool, originalModel, upstreamModel string, startTime time.Time) *upstream.AttemptResult {
-	if usage == nil {
-		usage = &upstream.TokenUsage{}
-	}
-	return &upstream.AttemptResult{
-		RequestID:       resp.Header.Get("x-request-id"),
-		UpstreamHeaders: resp.Header,
-		Usage:           *usage, HasUsage: usage.HasObservedTokens(), Model: originalModel, UpstreamModel: upstreamModel,
-		Stream:           true,
-		Duration:         time.Since(startTime),
-		Timings:          nil,
-		ClientDisconnect: clientDisconnect,
 	}
 }
