@@ -374,7 +374,7 @@ func (p *openAINativeAnthropicAdapter) ConvertedOutputOptions(
 	source protocol.ProtocolID,
 	original, billing, model string,
 	requestBodyLen int,
-) forward.ConvertedAnthropicOutputOptions {
+) anthropic.ConvertedOutputOptions {
 	return p.s.Output.ConvertedAnthropicOptions(p.c, p.provider, resp, source, original, billing, model, requestBodyLen)
 }
 

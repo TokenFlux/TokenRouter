@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
@@ -22,6 +23,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	anthropicupstream "github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
+
+type anthropicConvertedTestSink struct {
+	buf bytes.Buffer
+}
 
 // fakeConvertedAnthropicPorts implements ConvertedAnthropicPorts to verify
 // ForwardConvertedAnthropic phase ordering, source-protocol dispatch, and HTTP
@@ -39,6 +44,13 @@ type fakeConvertedAnthropicPorts struct {
 	errSource     protocol.ProtocolID        // client source passed to SourceError
 	errStatus     int                        // HTTP status passed to SourceError
 	sink          anthropicConvertedTestSink // recorded output sink bytes and status
+}
+
+func (*anthropicConvertedTestSink) Begin(upstream.OutputHead) error { return nil }
+
+func (s *anthropicConvertedTestSink) Emit(ev upstream.OutputEvent) error {
+	_, err := s.buf.Write(ev.Data)
+	return err
 }
 
 // Profile returns the configured MessagesProfile snapshot stored on f.
@@ -205,9 +217,9 @@ func (*fakeConvertedAnthropicPorts) ThinkingFallback(effort *string, _ []byte, _
 // Sink returns the in-memory test OutputSink on f.
 func (f *fakeConvertedAnthropicPorts) Sink() upstream.OutputSink { return &f.sink }
 
-// ConvertedOutputOptions returns minimal ConvertedAnthropicOutputOptions configured for unit tests.
-func (*fakeConvertedAnthropicPorts) ConvertedOutputOptions(*http.Response, protocol.ProtocolID, string, string, string, int) ConvertedAnthropicOutputOptions {
-	return ConvertedAnthropicOutputOptions{DefaultErrorType: "server_error"}
+// ConvertedOutputOptions returns minimal anthropicupstream.ConvertedOutputOptions configured for unit tests.
+func (*fakeConvertedAnthropicPorts) ConvertedOutputOptions(*http.Response, protocol.ProtocolID, string, string, string, int) anthropicupstream.ConvertedOutputOptions {
+	return anthropicupstream.ConvertedOutputOptions{DefaultErrorType: "server_error"}
 }
 
 // TestForwardConvertedAnthropic_OrderCacheTTLSigRetryAndCarrierDispatch
@@ -258,7 +270,7 @@ func TestForwardConvertedAnthropic_OrderCacheTTLSigRetryAndCarrierDispatch(t *te
 			t.Run(tc.name, func(t *testing.T) {
 				trial := *ports
 				response := *sig400
-				response.Body = &trailingErrReader{data: strings.NewReader(tc.payload), trailingErr: io.ErrUnexpectedEOF}
+				response.Body = io.NopCloser(io.MultiReader(strings.NewReader(tc.payload), iotest.ErrReader(io.ErrUnexpectedEOF)))
 				trial.responses = []*http.Response{&response}
 				_, failure := ForwardConvertedAnthropic(context.Background(), protocol.ProtocolOpenAIResponses, reqBody, "", &trial)
 				require.Equal(t, tc.retries, trial.sigRetries)

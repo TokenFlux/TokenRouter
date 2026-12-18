@@ -1,4 +1,4 @@
-package openaiforward
+package anthropic
 
 import (
 	"bytes"
@@ -97,12 +97,12 @@ func newTestResponsesToAnthropicExchange(t *testing.T, clientBody []byte) *conve
 	return ex
 }
 
-// TestReadConvertedAnthropicStreaming_LeadingFrameStagingAndSingleHealthEvaluation
+// TestReadConvertedStreaming_LeadingFrameStagingAndSingleHealthEvaluation
 // verifies that non-semantic leading frames stay staged on pre-semantic SSE
 // error events so provider failover proceeds with zero flushed client bytes.
 // Post-semantic error events must evaluate StreamFailure once and close open
 // items with matching sequence_number and response.id via WriteRawTerminalSSE.
-func TestReadConvertedAnthropicStreaming_LeadingFrameStagingAndSingleHealthEvaluation(t *testing.T) {
+func TestReadConvertedStreaming_LeadingFrameStagingAndSingleHealthEvaluation(t *testing.T) {
 	t.Run("pre_semantic_overloaded_error_fails_over_cleanly", func(t *testing.T) {
 		sseStream := "event: message_start\n" +
 			"data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_p1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet-4-5-20250929\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":30,\"output_tokens\":1}}}\n\n" +
@@ -120,23 +120,21 @@ func TestReadConvertedAnthropicStreaming_LeadingFrameStagingAndSingleHealthEvalu
 
 		failoverSentinel := errors.New("switch-provider")
 		healthCalls := 0
-		res, err := ReadConvertedAnthropicStreaming(
+		res, err := ReadConvertedStreaming(
 			context.Background(),
 			resp,
 			outCtx,
 			ex,
-			ConvertedAnthropicOutputOptions{
+			ConvertedOutputOptions{
 				DefaultErrorType: "server_error",
-				StreamFailure: func(_ context.Context, _ []byte, _ string, started bool) ConvertedAnthropicFailure {
+				StreamFailure: func(_ context.Context, _ []byte, _ string, started bool) ConvertedFailure {
 					healthCalls++
 					require.False(t, started, "leading message_start must stay staged before semantic content")
-					return ConvertedAnthropicFailure{Failover: failoverSentinel}
+					return ConvertedFailure{Failover: failoverSentinel}
 				},
 			},
 			"gpt-5",
-			"claude-sonnet-4-5",
 			"claude-sonnet-4-5-20250929",
-			nil,
 			time.Now(),
 		)
 		require.ErrorIs(t, err, failoverSentinel)
@@ -165,22 +163,22 @@ func TestReadConvertedAnthropicStreaming_LeadingFrameStagingAndSingleHealthEvalu
 		}
 
 		healthCalls := 0
-		res, err := ReadConvertedAnthropicStreaming(
+		res, err := ReadConvertedStreaming(
 			context.Background(),
 			resp,
 			outCtx,
 			ex,
-			ConvertedAnthropicOutputOptions{
+			ConvertedOutputOptions{
 				DefaultErrorType: "server_error",
 				WriteRawTerminalSSE: func(data []byte) bool {
 					sink.rawTerminals = append(sink.rawTerminals, bytes.Clone(data))
 					_, _ = sink.buf.Write(data)
 					return true
 				},
-				StreamFailure: func(_ context.Context, _ []byte, msg string, started bool) ConvertedAnthropicFailure {
+				StreamFailure: func(_ context.Context, _ []byte, msg string, started bool) ConvertedFailure {
 					healthCalls++
 					require.True(t, started, "semantic delta already flushed downstream")
-					return ConvertedAnthropicFailure{
+					return ConvertedFailure{
 						Status:  http.StatusServiceUnavailable,
 						Type:    "overloaded_error",
 						Code:    "overloaded_error",
@@ -189,16 +187,14 @@ func TestReadConvertedAnthropicStreaming_LeadingFrameStagingAndSingleHealthEvalu
 				},
 			},
 			"gpt-5",
-			"claude-sonnet-4-5",
 			"claude-sonnet-4-5-20250929",
-			nil,
 			time.Now(),
 		)
 		require.Error(t, err)
 		require.NotNil(t, res)
 		require.Equal(t, 1, healthCalls, "mid-stream error event must evaluate health exactly once")
 		require.Equal(t, "claude-sonnet-4-5-20250929", res.UpstreamResponseModel)
-		require.Equal(t, 25, res.NativeUsage.InputTokens)
+		require.Equal(t, 25, res.Usage.InputTokens)
 		require.Len(t, sink.rawTerminals, 1)
 		require.Contains(t, string(sink.rawTerminals[0]), `"type":"response.failed"`)
 		require.Contains(t, string(sink.rawTerminals[0]), `"sequence_number":`)
@@ -206,12 +202,12 @@ func TestReadConvertedAnthropicStreaming_LeadingFrameStagingAndSingleHealthEvalu
 	})
 }
 
-// TestReadConvertedAnthropic_DisconnectDrainUsageValidationAndOAuthToolRestore
+// TestReadConverted_DisconnectDrainUsageValidationAndOAuthToolRestore
 // exercises post-disconnect trailing message_delta draining and CommittedSSE
 // terminal error promotion before semantic output starts. It also confirms
 // wirejson usage collision guards and pre-decoding OAuth tool-name restoration
 // across both streaming and buffered readers.
-func TestReadConvertedAnthropic_DisconnectDrainUsageValidationAndOAuthToolRestore(t *testing.T) {
+func TestReadConverted_DisconnectDrainUsageValidationAndOAuthToolRestore(t *testing.T) {
 	t.Run("client_disconnect_continues_draining_trailing_usage", func(t *testing.T) {
 		sseStream := "event: message_start\n" +
 			"data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_disc\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-4-6\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":40,\"cache_read_input_tokens\":10,\"output_tokens\":1}}}\n\n" +
@@ -235,16 +231,14 @@ func TestReadConvertedAnthropic_DisconnectDrainUsageValidationAndOAuthToolRestor
 			Body:       io.NopCloser(strings.NewReader(sseStream)),
 		}
 
-		res, err := ReadConvertedAnthropicStreaming(
+		res, err := ReadConvertedStreaming(
 			context.Background(),
 			resp,
 			outCtx,
 			ex,
-			ConvertedAnthropicOutputOptions{DefaultErrorType: "server_error"},
+			ConvertedOutputOptions{DefaultErrorType: "server_error"},
 			"gpt-5",
-			"claude-opus-4-6",
 			"us.anthropic.claude-opus-4-6-v1",
-			nil,
 			time.Now(),
 		)
 		require.NoError(t, err)
@@ -252,10 +246,10 @@ func TestReadConvertedAnthropic_DisconnectDrainUsageValidationAndOAuthToolRestor
 		require.True(t, res.ClientDisconnect)
 		require.Equal(t, "amzn_req_7", res.RequestID)
 		require.Equal(t, "claude-opus-4-6", res.UpstreamResponseModel)
-		require.Equal(t, 40, res.NativeUsage.InputTokens)
-		require.Equal(t, 10, res.NativeUsage.CacheReadInputTokens)
-		require.Equal(t, 19, res.NativeUsage.OutputTokens, "trailing message_delta output_tokens must be drained after disconnect")
-		require.Equal(t, 50, res.Usage.InputTokens)
+		require.Equal(t, 40, res.Usage.InputTokens)
+		require.Equal(t, 10, res.Usage.CacheReadInputTokens)
+		require.Equal(t, 19, res.Usage.OutputTokens, "trailing message_delta output_tokens must be drained after disconnect")
+		require.True(t, res.HasUsage)
 	})
 
 	t.Run("committed_sse_promotes_unstarted_error_and_rejects_colliding_usage", func(t *testing.T) {
@@ -274,12 +268,12 @@ func TestReadConvertedAnthropic_DisconnectDrainUsageValidationAndOAuthToolRestor
 		}
 
 		localTermCalled := false
-		res, err := ReadConvertedAnthropicStreaming(
+		res, err := ReadConvertedStreaming(
 			context.Background(),
 			resp,
 			outCtx,
 			ex,
-			ConvertedAnthropicOutputOptions{
+			ConvertedOutputOptions{
 				DefaultErrorType: "server_error",
 				CommittedSSE:     func() bool { return true },
 				WriteLocalTerminalError: func(status int, errType, _, msg string) {
@@ -291,14 +285,12 @@ func TestReadConvertedAnthropic_DisconnectDrainUsageValidationAndOAuthToolRestor
 			},
 			"gpt-5",
 			"claude-sonnet-4-5",
-			"claude-sonnet-4-5",
-			nil,
 			time.Now(),
 		)
 		require.Error(t, err)
 		require.NotNil(t, res)
 		require.True(t, localTermCalled, "early CommittedSSE must route pre-output errors through WriteLocalTerminalError")
-		require.Zero(t, res.NativeUsage.InputTokens, "colliding Usage/usage keys must be rejected by wirejson.ValidateUsageEnvelope")
+		require.Zero(t, res.Usage.InputTokens, "colliding Usage/usage keys must be rejected by wirejson.ValidateUsageEnvelope")
 	})
 
 	t.Run("buffered_restores_oauth_tool_alias_before_custom_tool_raising", func(t *testing.T) {
@@ -326,20 +318,18 @@ func TestReadConvertedAnthropic_DisconnectDrainUsageValidationAndOAuthToolRestor
 			Body:       io.NopCloser(strings.NewReader(sseStream)),
 		}
 
-		res, err := ReadConvertedAnthropicBuffered(
+		res, err := ReadConvertedBuffered(
 			context.Background(),
 			resp,
 			outCtx,
 			ex,
-			ConvertedAnthropicOutputOptions{
+			ConvertedOutputOptions{
 				RestoreToolNames: func(b []byte) []byte {
 					return bytes.ReplaceAll(b, []byte("oauth_prefixed_apply_patch"), []byte("apply_patch"))
 				},
 			},
 			"gpt-5",
 			"claude-sonnet-4-5",
-			"claude-sonnet-4-5",
-			nil,
 			time.Now(),
 		)
 		require.NoError(t, err)
@@ -349,8 +339,8 @@ func TestReadConvertedAnthropic_DisconnectDrainUsageValidationAndOAuthToolRestor
 		require.Equal(t, "custom_tool_call", gjson.GetBytes(sink.buf.Bytes(), "output.0.type").String())
 		require.Equal(t, "apply_patch", gjson.GetBytes(sink.buf.Bytes(), "output.0.name").String())
 		require.Equal(t, "*** Begin Patch", gjson.GetBytes(sink.buf.Bytes(), "output.0.input").String())
-		require.Equal(t, 20, res.NativeUsage.CacheCreation1hTokens, "upstream 1h cache-creation bucket must remain intact for billing")
-		require.Zero(t, res.NativeUsage.CacheCreation5mTokens)
+		require.Equal(t, 20, res.Usage.CacheCreation1hTokens, "upstream 1h cache-creation bucket must remain intact for billing")
+		require.Zero(t, res.Usage.CacheCreation5mTokens)
 	})
 
 	t.Run("trailing_reset_after_message_stop_or_stop_reason_omits_duplicate_error_frame", func(t *testing.T) {
@@ -380,12 +370,12 @@ func TestReadConvertedAnthropic_DisconnectDrainUsageValidationAndOAuthToolRestor
 		}
 
 		localTerminals := 0
-		res, err := ReadConvertedAnthropicStreaming(
+		res, err := ReadConvertedStreaming(
 			context.Background(),
 			resp,
 			outCtx,
 			ex,
-			ConvertedAnthropicOutputOptions{
+			ConvertedOutputOptions{
 				DefaultErrorType: "server_error",
 				WriteLocalTerminalError: func(int, string, string, string) {
 					localTerminals++
@@ -397,8 +387,6 @@ func TestReadConvertedAnthropic_DisconnectDrainUsageValidationAndOAuthToolRestor
 			},
 			"gpt-5",
 			"claude-sonnet-4-6",
-			"claude-sonnet-4-6",
-			nil,
 			time.Now(),
 		)
 		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
@@ -431,12 +419,12 @@ func TestReadConvertedAnthropic_DisconnectDrainUsageValidationAndOAuthToolRestor
 				trailingErr: io.ErrUnexpectedEOF,
 			},
 		}
-		res2, err2 := ReadConvertedAnthropicStreaming(
+		res2, err2 := ReadConvertedStreaming(
 			context.Background(),
 			resp2,
 			outCtx2,
 			ex2,
-			ConvertedAnthropicOutputOptions{
+			ConvertedOutputOptions{
 				DefaultErrorType: "server_error",
 				WriteLocalTerminalError: func(int, string, string, string) {
 					t.Fatal("WriteLocalTerminalError must not fire when stop_reason and block closures completed")
@@ -444,8 +432,6 @@ func TestReadConvertedAnthropic_DisconnectDrainUsageValidationAndOAuthToolRestor
 			},
 			"gpt-5",
 			"claude-sonnet-4-6",
-			"claude-sonnet-4-6",
-			nil,
 			time.Now(),
 		)
 		require.ErrorIs(t, err2, io.ErrUnexpectedEOF)
@@ -455,13 +441,13 @@ func TestReadConvertedAnthropic_DisconnectDrainUsageValidationAndOAuthToolRestor
 	})
 }
 
-// TestReadConvertedAnthropicStreaming_ClientDisconnectThenUpstreamReadErrorPreservesResponseLosses
+// TestReadConvertedStreaming_ClientDisconnectThenUpstreamReadErrorPreservesResponseLosses
 // reproduces a Chat-to-Anthropic stream carrying a signed thinking block where
 // the downstream client disconnects mid-stream and the upstream subsequently
 // fails during usage draining. The reader must preserve disconnect nil-error
 // settlement while still closing the conversion stream so replay_token_dropped
 // commits onto ProtocolConversion identically to a clean EOF exit.
-func TestReadConvertedAnthropicStreaming_ClientDisconnectThenUpstreamReadErrorPreservesResponseLosses(t *testing.T) {
+func TestReadConvertedStreaming_ClientDisconnectThenUpstreamReadErrorPreservesResponseLosses(t *testing.T) {
 	signedSSE := "event: message_start\n" +
 		"data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_disc_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet-4-6\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":22,\"output_tokens\":0}}}\n\n" +
 		"event: content_block_start\n" +
@@ -511,16 +497,14 @@ func TestReadConvertedAnthropicStreaming_ClientDisconnectThenUpstreamReadErrorPr
 		},
 	}
 
-	res, err := ReadConvertedAnthropicStreaming(
+	res, err := ReadConvertedStreaming(
 		t.Context(),
 		resp,
 		outCtx,
 		ex,
-		ConvertedAnthropicOutputOptions{DefaultErrorType: "server_error"},
+		ConvertedOutputOptions{DefaultErrorType: "server_error"},
 		"gpt-5",
 		"claude-sonnet-4-6",
-		"claude-sonnet-4-6",
-		nil,
 		time.Now(),
 	)
 	require.NoError(t, err, "post-disconnect upstream read error must retain nil error for billing settlement")

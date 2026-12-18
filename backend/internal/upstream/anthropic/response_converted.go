@@ -1,4 +1,4 @@
-package openaiforward
+package anthropic
 
 import (
 	"bytes"
@@ -29,7 +29,7 @@ import (
 // errAnthropicStreamIdle distinguishes dispatch timeouts from a clean SSE end.
 var errAnthropicStreamIdle = errors.New("stream data interval timeout")
 
-// anthropic_converted_output.go reads Anthropic Messages SSE streams (including
+// response_converted.go reads Anthropic Messages SSE streams (including
 // Vertex and EventStream-bridged Bedrock responses) through convert.Exchange for
 // any client protocol while preserving native billing usage and failover windows.
 // OutputContext.NextEvent marks every non-empty payload write as CommitForRetry,
@@ -37,16 +37,16 @@ var errAnthropicStreamIdle = errors.New("stream data interval timeout")
 // initial assistant role chunk immediately would close provider failover before
 // upstream content blocks arrive.
 //
-// ReadConvertedAnthropicStreaming stages non-semantic client frames in memory
+// ReadConvertedStreaming stages non-semantic client frames in memory
 // until the first Semantic==true frame or a clean terminal event arrives,
 // evaluates provider health at most once per upstream error frame through
 // StreamFailure, and keeps draining upstream usage after downstream disconnects.
 // Response headers stay deferred via NewDeferredOutputContext, and committed
 // HTTP 200 SSE streams receive untimed terminal client error frames on failure.
 
-// ConvertedAnthropicFailure describes either a pre-output failover error or the
+// ConvertedFailure describes either a pre-output failover error or the
 // client status, type, code, and message selected for a stream failure.
-type ConvertedAnthropicFailure struct {
+type ConvertedFailure struct {
 	// Failover takes precedence over Status, Type, Code, and Message when non-nil
 	// so pre-semantic retryable upstream errors return to the outer provider loop.
 	Failover error
@@ -56,10 +56,10 @@ type ConvertedAnthropicFailure struct {
 	Message  string // sanitized client-facing failure description
 }
 
-// ConvertedAnthropicOutputOptions binds header copying, tool restoration,
+// ConvertedOutputOptions binds header copying, tool restoration,
 // single-pass failure classification, and untimed terminal SSE writers to one
 // converted Messages response attempt.
-type ConvertedAnthropicOutputOptions struct {
+type ConvertedOutputOptions struct {
 	ProviderID       int64  // selected provider identifier for diagnostics
 	MaxFrameBytes    int    // per-frame SSE accumulation byte limit; <=0 uses default
 	DefaultErrorType string // fallback client error type when classification omits one
@@ -83,7 +83,7 @@ type ConvertedAnthropicOutputOptions struct {
 
 	// StreamFailure classifies an upstream Anthropic SSE error frame and evaluates
 	// provider health policy at most once for that error event.
-	StreamFailure func(ctx context.Context, payload []byte, message string, clientOutputStarted bool) ConvertedAnthropicFailure
+	StreamFailure func(ctx context.Context, payload []byte, message string, clientOutputStarted bool) ConvertedFailure
 	// PreOutputReadFailure optionally converts a pre-semantic transport or
 	// truncation error into an UpstreamFailoverError for outer provider switching.
 	PreOutputReadFailure func(err error) error
@@ -109,11 +109,11 @@ type convertedAnthropicFrameInfo struct {
 type convertedAnthropicUsageCollector struct {
 	usage     upstream.TokenUsage            // normalized native token buckets
 	models    protocol.ResponseModelObserver // raw pre-conversion model observer
-	identity  Result                         // static attempt metadata copied into built results
+	identity  upstream.AttemptResult         // static attempt metadata copied into built results
 	startTime time.Time                      // attempt start timestamp for Duration
 }
 
-// ReadConvertedAnthropicBuffered folds an upstream Anthropic Messages SSE
+// ReadConvertedBuffered folds an upstream Anthropic Messages SSE
 // stream (or EventStream-bridged Bedrock stream) through exchange.Buffer into a
 // single client-protocol JSON body while accumulating native billing usage and
 // raw pre-conversion model observations.
@@ -122,16 +122,15 @@ type convertedAnthropicUsageCollector struct {
 // bytes are written, returning Failover directly when eligible. Idle timeouts
 // close resp.Body early to unblock blocked reads, while normal exits leave
 // resp.Body closure to the caller.
-func ReadConvertedAnthropicBuffered(
+func ReadConvertedBuffered(
 	ctx context.Context,
 	resp *http.Response,
 	c *upstream.OutputContext,
 	exchange *convert.Exchange,
-	options ConvertedAnthropicOutputOptions,
-	originalModel, billingModel, upstreamModel string,
-	reasoningEffort *string,
+	options ConvertedOutputOptions,
+	originalModel, upstreamModel string,
 	startTime time.Time,
-) (result *Result, err error) {
+) (result *upstream.AttemptResult, err error) {
 	if resp == nil || resp.Body == nil {
 		return nil, errors.New("upstream response body is nil")
 	}
@@ -152,7 +151,7 @@ func ReadConvertedAnthropicBuffered(
 
 	requestID := anthropicResponseRequestID(resp.Header)
 	errTypeDefault := defaultAnthropicConvertedErrorType(options.DefaultErrorType, exchange.Info())
-	collector := newConvertedAnthropicUsageCollector(resp, requestID, originalModel, billingModel, upstreamModel, reasoningEffort, startTime, false)
+	collector := newConvertedAnthropicUsageCollector(resp, requestID, originalModel, upstreamModel, startTime, false)
 	buf := exchange.Buffer()
 	defer func() {
 		snap := upstream.FinalizeExchangeConversion(ctx, exchange)
@@ -310,7 +309,7 @@ func ReadConvertedAnthropicBuffered(
 	return collector.Result(false), scanErr
 }
 
-// ReadConvertedAnthropicStreaming converts an upstream Anthropic Messages SSE
+// ReadConvertedStreaming converts an upstream Anthropic Messages SSE
 // stream (or EventStream-bridged Bedrock stream) into client-protocol SSE frames
 // via exchange.Stream while preserving leading-frame failover staging, deferred
 // header commitment, and native billing usage collection.
@@ -320,16 +319,15 @@ func ReadConvertedAnthropicBuffered(
 // switch providers without interleaving partial streams. After client write
 // failures, upstream reading continues until completion or StreamInterval so
 // trailing message_delta usage counters still reach billing.
-func ReadConvertedAnthropicStreaming(
+func ReadConvertedStreaming(
 	ctx context.Context,
 	resp *http.Response,
 	c *upstream.OutputContext,
 	exchange *convert.Exchange,
-	options ConvertedAnthropicOutputOptions,
-	originalModel, billingModel, upstreamModel string,
-	reasoningEffort *string,
+	options ConvertedOutputOptions,
+	originalModel, upstreamModel string,
 	startTime time.Time,
-) (result *Result, err error) {
+) (result *upstream.AttemptResult, err error) {
 	if resp == nil || resp.Body == nil {
 		return nil, errors.New("upstream response body is nil")
 	}
@@ -350,7 +348,7 @@ func ReadConvertedAnthropicStreaming(
 
 	requestID := anthropicResponseRequestID(resp.Header)
 	errTypeDefault := defaultAnthropicConvertedErrorType(options.DefaultErrorType, exchange.Info())
-	collector := newConvertedAnthropicUsageCollector(resp, requestID, originalModel, billingModel, upstreamModel, reasoningEffort, startTime, true)
+	collector := newConvertedAnthropicUsageCollector(resp, requestID, originalModel, upstreamModel, startTime, true)
 	stream := exchange.Stream()
 	var scanErr error
 	defer func() {
@@ -869,8 +867,7 @@ func scanAnthropicSSEFrames(
 func newConvertedAnthropicUsageCollector(
 	resp *http.Response,
 	requestID string,
-	originalModel, billingModel, upstreamModel string,
-	reasoningEffort *string,
+	originalModel, upstreamModel string,
 	startTime time.Time,
 	stream bool,
 ) *convertedAnthropicUsageCollector {
@@ -879,15 +876,12 @@ func newConvertedAnthropicUsageCollector(
 		headers = resp.Header
 	}
 	return &convertedAnthropicUsageCollector{
-		identity: Result{
-			RequestID:        requestID,
-			Headers:          headers,
-			Model:            originalModel,
-			BillingModel:     billingModel,
-			UpstreamModel:    upstreamModel,
-			UpstreamEndpoint: "/v1/messages",
-			ReasoningEffort:  reasoningEffort,
-			Stream:           stream,
+		identity: upstream.AttemptResult{
+			RequestID:       requestID,
+			UpstreamHeaders: headers,
+			Model:           originalModel,
+			UpstreamModel:   upstreamModel,
+			Stream:          stream,
 		},
 		startTime: startTime,
 	}
@@ -913,14 +907,13 @@ func (c *convertedAnthropicUsageCollector) Observe(
 	protocolanthropic.NormalizeStreamUsage(payload, &event, &c.usage)
 }
 
-// Result builds a detached Result snapshot carrying inclusive OpenAI Usage, a
-// separate NativeUsage copy, and the pre-conversion UpstreamResponseModel.
+// Result preserves disjoint native token buckets and the response model
+// before any downstream projection or billing identity selection.
 // Later collector updates do not mutate previously returned Result values.
-func (c *convertedAnthropicUsageCollector) Result(clientDisconnect bool) *Result {
+func (c *convertedAnthropicUsageCollector) Result(clientDisconnect bool) *upstream.AttemptResult {
 	out := c.identity
-	usageCopy := c.usage
-	out.Usage = AnthropicUsageToOpenAI(&usageCopy)
-	out.NativeUsage = &usageCopy
+	out.Usage = c.usage
+	out.HasUsage = c.usage != (upstream.TokenUsage{})
 	out.UpstreamResponseModel = c.models.Model()
 	out.Duration = time.Since(c.startTime)
 	out.ClientDisconnect = clientDisconnect
@@ -930,7 +923,7 @@ func (c *convertedAnthropicUsageCollector) Result(clientDisconnect bool) *Result
 // PartialResult returns c.Result(false) when positive token counters or a raw
 // upstream model declaration were observed prior to buffered failure. Absent
 // usage and model observations return nil so unstarted failures record nothing.
-func (c *convertedAnthropicUsageCollector) PartialResult() *Result {
+func (c *convertedAnthropicUsageCollector) PartialResult() *upstream.AttemptResult {
 	if c.usage == (upstream.TokenUsage{}) && c.models.Model() == "" {
 		return nil
 	}
@@ -1052,12 +1045,12 @@ func parseAnthropicDeltaHasStopReason(raw jsontext.Value) bool {
 // rawErrType or defaultErrType so unit callers still emit structured errors.
 func classifyConvertedAnthropicStreamFailure(
 	ctx context.Context,
-	options ConvertedAnthropicOutputOptions,
+	options ConvertedOutputOptions,
 	defaultErrType string,
 	payload []byte,
 	rawErrType, message string,
 	clientOutputStarted bool,
-) ConvertedAnthropicFailure {
+) ConvertedFailure {
 	if options.StreamFailure != nil {
 		out := options.StreamFailure(ctx, payload, message, clientOutputStarted)
 		if out.Failover != nil {
@@ -1078,7 +1071,7 @@ func classifyConvertedAnthropicStreamFailure(
 	if errType == "" {
 		errType = defaultErrType
 	}
-	return ConvertedAnthropicFailure{
+	return ConvertedFailure{
 		Status:  http.StatusBadGateway,
 		Type:    errType,
 		Code:    strings.TrimSpace(rawErrType),
@@ -1092,7 +1085,7 @@ func classifyConvertedAnthropicStreamFailure(
 // typed JSON error envelope directly via jsonv2.
 func writeConvertedAnthropicUnstartedError(
 	c *upstream.OutputContext,
-	options ConvertedAnthropicOutputOptions,
+	options ConvertedOutputOptions,
 	status int,
 	errType, errCode, errMsg string,
 ) {

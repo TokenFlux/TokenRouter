@@ -73,7 +73,7 @@ func (p *OpenAIResponseOutput) AnthropicDirectOptions(c *gin.Context, provider *
 }
 
 // ConvertedAnthropicOptions binds merged IR Anthropic readers
-// (ReadConvertedAnthropicStreaming and ReadConvertedAnthropicBuffered) to
+// (anthropic.ReadConvertedStreaming and anthropic.ReadConvertedBuffered) to
 // single-pass stream failure classification, OAuth tool-name restoration, and
 // untimed terminal SSE error writers on one HTTP attempt. Callers keep c,
 // provider, and resp alive until reading completes and close resp.Body afterward.
@@ -84,7 +84,7 @@ func (p *OpenAIResponseOutput) ConvertedAnthropicOptions(
 	source protocol.ProtocolID,
 	originalModel, _, upstreamModel string,
 	_ int,
-) forward.ConvertedAnthropicOutputOptions {
+) anthropic.ConvertedOutputOptions {
 	requestID := ""
 	if resp != nil {
 		requestID = resp.Header.Get("x-request-id")
@@ -141,7 +141,7 @@ func (p *OpenAIResponseOutput) ConvertedAnthropicOptions(
 		providerID = provider.Record.ID
 	}
 
-	opts := forward.ConvertedAnthropicOutputOptions{
+	opts := anthropic.ConvertedOutputOptions{
 		ProviderID:       providerID,
 		MaxFrameBytes:    maxFrameBytes,
 		DefaultErrorType: defaultErrType,
@@ -161,7 +161,7 @@ func (p *OpenAIResponseOutput) ConvertedAnthropicOptions(
 		WriteError:              writeUnstarted,
 		WriteLocalTerminalError: writeLocalTerminal,
 		WriteRawTerminalSSE:     func(data []byte) bool { return emitLocalTerminalSSE(c, data) },
-		StreamFailure: func(ctx context.Context, body []byte, message string, started bool) forward.ConvertedAnthropicFailure {
+		StreamFailure: func(ctx context.Context, body []byte, message string, started bool) anthropic.ConvertedFailure {
 			return p.convertedAnthropicStreamFailure(ctx, c, provider, resp, defaultErrType, requestID, upstreamModel, body, message, started)
 		},
 		PreOutputReadFailure: func(err error) error {
@@ -196,7 +196,7 @@ func (p *OpenAIResponseOutput) convertedAnthropicStreamFailure(
 	payload []byte,
 	message string,
 	clientOutputStarted bool,
-) forward.ConvertedAnthropicFailure {
+) anthropic.ConvertedFailure {
 	if ctx == nil {
 		ctx = context.Background()
 		if c != nil && c.Request != nil {
@@ -267,7 +267,7 @@ func (p *OpenAIResponseOutput) convertedAnthropicStreamFailure(
 				Detail:             detail,
 			})
 		}
-		return forward.ConvertedAnthropicFailure{
+		return anthropic.ConvertedFailure{
 			Failover: gatewayprovider.NewOpenAIUpstreamFailure(
 				semanticStatus,
 				respHeaders,
@@ -293,7 +293,7 @@ func (p *OpenAIResponseOutput) convertedAnthropicStreamFailure(
 	}
 
 	if decision.ShouldReturnGenericError() {
-		return forward.ConvertedAnthropicFailure{
+		return anthropic.ConvertedFailure{
 			Status:  http.StatusInternalServerError,
 			Type:    "server_error",
 			Code:    "server_error",
@@ -320,7 +320,7 @@ func (p *OpenAIResponseOutput) convertedAnthropicStreamFailure(
 		}
 	}
 
-	return forward.ConvertedAnthropicFailure{
+	return anthropic.ConvertedFailure{
 		Status:  outStatus,
 		Type:    outType,
 		Code:    outCode,

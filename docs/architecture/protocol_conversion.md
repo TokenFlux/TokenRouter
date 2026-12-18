@@ -297,7 +297,7 @@ Chat 嵌套音频可转为 Responses 内联 data URL（保留同源 PCM 格式�
 | --- | --- | --- |
 | Responses（OpenAI 兼容平台） | 承接跨协议请求及 `/v1/chat/completions` 上带顶层 `input` 的 Cursor 请求；每轮编码完整对话历史并复用摘要链 `prompt_cache_key` | 执行 Todo 守卫与模型参数修正，经 Responses 合并流式/缓冲读取器输出 |
 | Chat（OpenAI 兼容平台） | 直接从 `trc1:plain` 信封恢复推理文本 | 按目标模型属性修正采样与参数，经 Raw Chat 合并流式/缓冲读取器输出 |
-| Messages（Anthropic、Vertex、Bedrock 与兼容端点） | 保持「客户端身份拟态 -> 缓存断点上限裁剪 -> 强制 1h TTL 注入」顺序 | 接入 Bedrock 区域路由、SigV4/API Key 签名与二进制 EventStream 转 SSE 桥，经 Messages 合并读取器输出 |
+| Messages（Anthropic、Vertex、Bedrock 与兼容端点） | 保持「客户端身份拟态 -> 缓存断点上限裁剪 -> 强制 1h TTL 注入」顺序 | 接入 Bedrock 区域路由、SigV4/API Key 签名与二进制 EventStream 转 SSE 桥，由 `upstream/anthropic` 共享读取器处理 SSE 或缓冲结果，保留原生用量分桶 |
 | Grok 跨协议转 Responses | Chat、Gemini 与 Messages 客户端统一设 `Dialect.OmitStoreAndInclude = true` | 按 OAuth 与 API Key 区分免费档伴生工具注入与缓存路由，复用 Responses 合并读取器 |
 | GenerateContent（Gemini 与 OpenCode Gemini） | 含带 `input` 的 Cursor Chat 单跳，按 `(APIKeyID, ProviderID, mappedModel)` 注入 `CallMemory`；`/v1/messages/count_tokens` 清空 `ReplayScheme` 与 `PlaceholderToken` 后包装为 `countTokens` 请求体 | 保留 AI Studio 归一化、Code Assist 包装及 Vertex/OpenCode 头适配，经 Gemini 合并读取器输出 |
 | Antigravity（`v1internal` GenerateContent） | 含带 `input` 的 Cursor Chat 单跳，按模型族推导 `SchemaAntigravity` 方言与 `(APIKeyID, ProviderID, mappedModel)` 作用域 `CallMemory` | 编码后依次执行身份补丁、请求体清洗与 `v1internal` 封装，经 Antigravity 合并读取器输出 |

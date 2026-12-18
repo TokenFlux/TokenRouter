@@ -335,6 +335,8 @@ func TestDependencyBoundaries(t *testing.T) {
 		{"internal/protocol/convert/conformance_scenario_test.go", modulePath + "/internal/upstream/qoder", false},
 		{"internal/gateway/provider/qoder_error.go", modulePath + "/internal/protocol/qoder", true},
 		{"internal/gateway/provider/qoder_error.go", modulePath + "/internal/protocol/codec/qoderchat", false},
+		{"internal/upstream/anthropic/response_converted.go", modulePath + "/internal/protocol/convert", true},
+		{"internal/upstream/anthropic/response_converted.go", modulePath + "/internal/gateway/provider/openaiforward", false},
 		{"internal/upstream/anthropic/request.go", modulePath + "/internal/protocol/convert", false},
 		{"internal/upstream/bedrock/request.go", modulePath + "/internal/protocol/convert", false},
 		{"internal/upstream/deepseek/usage.go", modulePath + "/internal/protocol/convert", false},

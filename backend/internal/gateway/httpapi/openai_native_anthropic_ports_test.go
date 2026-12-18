@@ -20,6 +20,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
 // openai_native_anthropic_ports_test.go verifies dialect passback detection,
@@ -180,7 +181,7 @@ func TestConvertedAnthropicOptions_StreamFailureClassifiesAnthropicErrorTypes(t 
 		Header:     http.Header{"X-Request-Id": []string{"req_anth_err"}},
 	}
 
-	newOpts := func() openaiexecution.ConvertedAnthropicOutputOptions {
+	newOpts := func() anthropic.ConvertedOutputOptions {
 		rec := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)

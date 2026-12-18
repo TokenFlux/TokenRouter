@@ -20,13 +20,14 @@ import (
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
 // anthropic_converted.go executes merged IR protocol conversion onto compatible
 // Anthropic Messages endpoints for OpenAI Responses, Chat Completions, and
 // Gemini GenerateContent clients. All client protocols share one
 // convert.Exchange request pipeline and the merged
-// ReadConvertedAnthropicStreaming and ReadConvertedAnthropicBuffered response
+// anthropic.ReadConvertedStreaming and anthropic.ReadConvertedBuffered response
 // readers without round-tripping requests through lossy subset structs or
 // dropping unknown Extra members.
 //
@@ -134,13 +135,13 @@ type ConvertedAnthropicPorts interface {
 	// ConvertedOutputOptions binds merged Anthropic reader callbacks, single-pass
 	// stream failure policy, and untimed terminal SSE writers to this attempt.
 	// Callers keep the HTTP context and response alive until reading finishes.
-	ConvertedOutputOptions(resp *http.Response, source protocol.ProtocolID, original, billing, model string, requestBodyLen int) ConvertedAnthropicOutputOptions
+	ConvertedOutputOptions(resp *http.Response, source protocol.ProtocolID, original, billing, model string, requestBodyLen int) anthropic.ConvertedOutputOptions
 }
 
 // ForwardConvertedAnthropic converts an OpenAI Responses, Chat Completions, or
 // Gemini GenerateContent request into one Anthropic Messages exchange via
 // convert.Exchange and reads streaming or buffered client output through
-// ReadConvertedAnthropicStreaming or ReadConvertedAnthropicBuffered. Out-of-band
+// anthropic.ReadConvertedStreaming or anthropic.ReadConvertedBuffered. Out-of-band
 // execution hints on ctx supply client model and streaming flags when omitted
 // from wire JSON, and ForwardConvertedAnthropic closes the retained upstream
 // response body when reading or error handling ends.
@@ -381,15 +382,26 @@ func ForwardConvertedAnthropic(
 	output := upstream.NewDeferredOutputContext(p.Sink())
 	outOpts := p.ConvertedOutputOptions(resp, source, originalModel, billingModel, upstreamModel, len(body))
 
-	var result *Result
+	var observed *upstream.AttemptResult
 	var readErr error
 	if clientStream {
-		result, readErr = ReadConvertedAnthropicStreaming(ctx, resp, output, exchange, outOpts, originalModel, billingModel, upstreamModel, reasoningEffort, startTime)
+		observed, readErr = anthropic.ReadConvertedStreaming(ctx, resp, output, exchange, outOpts, originalModel, upstreamModel, startTime)
 	} else {
-		result, readErr = ReadConvertedAnthropicBuffered(ctx, resp, output, exchange, outOpts, originalModel, billingModel, upstreamModel, reasoningEffort, startTime)
+		observed, readErr = anthropic.ReadConvertedBuffered(ctx, resp, output, exchange, outOpts, originalModel, upstreamModel, startTime)
 	}
 
-	if result != nil && result.NativeUsage != nil && strings.TrimSpace(result.NativeUsage.Speed) == "" &&
+	if observed == nil {
+		return nil, readErr
+	}
+	result := &Result{
+		RequestID: observed.RequestID, Headers: observed.UpstreamHeaders,
+		Model: originalModel, BillingModel: billingModel, UpstreamModel: upstreamModel,
+		UpstreamEndpoint: "/v1/messages", UpstreamResponseModel: observed.UpstreamResponseModel,
+		Stream: observed.Stream, ReasoningEffort: reasoningEffort, Duration: observed.Duration,
+		ClientDisconnect: observed.ClientDisconnect, ProtocolConversion: observed.ProtocolConversion,
+		NativeUsage: &observed.Usage, Usage: AnthropicUsageToOpenAI(&observed.Usage),
+	}
+	if strings.TrimSpace(result.NativeUsage.Speed) == "" &&
 		strings.EqualFold(extractConvertedAnthropicSpeedBytes(wireBody), "fast") {
 		result.NativeUsage.Speed = "fast"
 	}

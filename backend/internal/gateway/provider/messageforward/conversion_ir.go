@@ -18,7 +18,6 @@ import (
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/modeltrace"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
@@ -37,7 +36,7 @@ import (
 // conversion_ir.go executes IR-based OpenAI Responses, Chat Completions, and
 // Gemini GenerateContent conversion across Anthropic (OAuth, Setup Token, API
 // Key), Google Vertex service accounts, and AWS Bedrock. All five provider
-// variants share forward.AsConverted and the merged openaiforward response
+// variants share forward.AsConverted and the merged anthropic response
 // readers so request preparation, signature recovery, and leading-frame
 // failover staging behave identically across transports.
 //
@@ -574,7 +573,7 @@ func (a *convertedAttempt) WriteClientError(status int, kind, message string) {
 }
 
 // ReadConverted delegates streaming or buffered response conversion to the
-// shared openaiforward readers over NewDeferredOutputContext. Nil reader results
+// shared anthropic readers over NewDeferredOutputContext. Nil reader results
 // return nil with err, while non-nil results project native token buckets into forward.Result.
 func (a *convertedAttempt) ReadConverted(
 	ctx context.Context,
@@ -587,35 +586,31 @@ func (a *convertedAttempt) ReadConverted(
 	outCtx := upstream.NewDeferredOutputContext(a.c.Sink())
 	opts := a.convertedOutputOptions(originalModel, mappedModel)
 
-	var res *openaiforward.Result
+	var res *upstream.AttemptResult
 	var err error
 	if clientStream {
-		res, err = openaiforward.ReadConvertedAnthropicStreaming(
+		res, err = anthropic.ReadConvertedStreaming(
 			ctx, a.response, outCtx, exchange, opts,
-			originalModel, mappedModel, mappedModel, reasoningEffort, startTime,
+			originalModel, mappedModel, startTime,
 		)
 	} else {
-		res, err = openaiforward.ReadConvertedAnthropicBuffered(
+		res, err = anthropic.ReadConvertedBuffered(
 			ctx, a.response, outCtx, exchange, opts,
-			originalModel, mappedModel, mappedModel, reasoningEffort, startTime,
+			originalModel, mappedModel, startTime,
 		)
 	}
 	if res == nil {
 		return nil, err
 	}
-	var nativeUsage upstream.TokenUsage
-	if res.NativeUsage != nil {
-		nativeUsage = *res.NativeUsage
-	}
 	return &forwardcore.Result{
 		RequestID:                   res.RequestID,
-		UpstreamHeaders:             res.Headers,
-		Usage:                       nativeUsage,
+		UpstreamHeaders:             res.UpstreamHeaders,
+		Usage:                       res.Usage,
 		Model:                       res.Model,
 		UpstreamModel:               res.UpstreamModel,
 		UpstreamResponseServiceTier: a.c.ServiceTier(),
 		UpstreamResponseModel:       res.UpstreamResponseModel,
-		ReasoningEffort:             res.ReasoningEffort,
+		ReasoningEffort:             reasoningEffort,
 		Stream:                      res.Stream,
 		Duration:                    res.Duration,
 		ProtocolConversion:          res.ProtocolConversion,
@@ -623,12 +618,12 @@ func (a *convertedAttempt) ReadConverted(
 	}, err
 }
 
-// convertedOutputOptions builds openaiforward.ConvertedAnthropicOutputOptions
+// convertedOutputOptions builds anthropic.ConvertedOutputOptions
 // with single-pass stream failure classification, OAuth tool-name restoration,
 // and untimed terminal SSE writers. Non-positive MaxLineSize settings default
 // to 500 MiB, and boundaries lacking ConvertedHTTPBoundary fall back to
 // MessageError.
-func (a *convertedAttempt) convertedOutputOptions(originalModel, mappedModel string) openaiforward.ConvertedAnthropicOutputOptions {
+func (a *convertedAttempt) convertedOutputOptions(originalModel, mappedModel string) anthropic.ConvertedOutputOptions {
 	maxFrameBytes := 500 * 1024 * 1024
 	if a.s.options.MaxLineSize > 0 {
 		maxFrameBytes = a.s.options.MaxLineSize
@@ -640,7 +635,7 @@ func (a *convertedAttempt) convertedOutputOptions(originalModel, mappedModel str
 
 	convBoundary, hasConvBoundary := a.c.(ConvertedHTTPBoundary)
 
-	opts := openaiforward.ConvertedAnthropicOutputOptions{
+	opts := anthropic.ConvertedOutputOptions{
 		ProviderID:       providerID,
 		MaxFrameBytes:    maxFrameBytes,
 		DefaultErrorType: "server_error",
@@ -692,7 +687,7 @@ func (a *convertedAttempt) convertedOutputOptions(originalModel, mappedModel str
 			}
 			return false
 		},
-		StreamFailure: func(ctx context.Context, payload []byte, message string, started bool) openaiforward.ConvertedAnthropicFailure {
+		StreamFailure: func(ctx context.Context, payload []byte, message string, started bool) anthropic.ConvertedFailure {
 			return a.classifyStreamFailure(ctx, payload, message, mappedModel, started)
 		},
 		PreOutputReadFailure: func(readErr error) error {
@@ -727,7 +722,7 @@ func (a *convertedAttempt) classifyStreamFailure(
 	payload []byte,
 	message, mappedModel string,
 	clientOutputStarted bool,
-) openaiforward.ConvertedAnthropicFailure {
+) anthropic.ConvertedFailure {
 	rawErrType := extractAnthropicErrorTypeBytes(payload)
 	semanticStatus := mapAnthropicStreamErrorStatus(rawErrType)
 	cleanMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(message))
@@ -752,7 +747,7 @@ func (a *convertedAttempt) classifyStreamFailure(
 	if !clientOutputStarted && !decision.ShouldReturnGenericError() &&
 		decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(a.provider), semanticStatus, forwardcore.ShouldFailover(semanticStatus)) {
 		a.FailoverNotice(semanticStatus, cleanMsg)
-		return openaiforward.ConvertedAnthropicFailure{
+		return anthropic.ConvertedFailure{
 			Failover: a.FailoverError(
 				semanticStatus,
 				payload,
@@ -779,7 +774,7 @@ func (a *convertedAttempt) classifyStreamFailure(
 	}
 
 	if decision.ShouldReturnGenericError() {
-		return openaiforward.ConvertedAnthropicFailure{
+		return anthropic.ConvertedFailure{
 			Status:  http.StatusInternalServerError,
 			Type:    "server_error",
 			Code:    "server_error",
@@ -809,7 +804,7 @@ func (a *convertedAttempt) classifyStreamFailure(
 		}
 	}
 
-	return openaiforward.ConvertedAnthropicFailure{
+	return anthropic.ConvertedFailure{
 		Status:  outStatus,
 		Type:    outType,
 		Code:    rawErrType,

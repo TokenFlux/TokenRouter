@@ -376,6 +376,7 @@ internal/routing/httpapi/dto internal/usage internal/usage/httpapi/dto`, Tests: 
 		"internal/upstream/jev":      {Production: "internal/infra/httpclient/... internal/protocol internal/protocol/systemone internal/upstream internal/upstream/jev/...", Tests: ""},
 		"internal/upstream/anthropic": {Production: `internal/gateway/clientmeta internal/infra/httpclient/... internal/infra/telemetry/... internal/pkg/
 internal/protocol internal/protocol/anthropic internal/routing/capability internal/routing/modelmap
+internal/protocol/convert internal/protocol/ir internal/protocol/sse internal/protocol/wirejson
 internal/upstream internal/upstream/anthropic/...`, Tests: "internal/testutil/rediscontainer"},
 		"internal/upstream/antigravity": {Production: `internal/provider/modelrules internal/modelcatalog internal/infra/httpclient/... internal/infra/telemetry/... internal/pkg/ internal/protocol
 internal/protocol/anthropic internal/protocol/convert internal/protocol/gemini
@@ -467,6 +468,9 @@ internal/upstream/zhipu/...`, Tests: ""},
 		{Scope: "internal/app", Imports: "github.com/imroc/req/v3", Files: "provider_management.go"},
 		{Scope: "internal/infra", Imports: "github.com/imroc/req/v3", Files: "httpclient/pool.go httpclient/req_pool.go httpclient/req_pool_test.go"},
 		{Scope: "internal/upstream/openai", Imports: "github.com/imroc/req/v3", Files: "privacy_client.go"},
+		// Only converted Messages readers need the IR exchange and stream parser.
+		{Scope: "internal/upstream/anthropic", Imports: "internal/protocol/convert internal/protocol/ir internal/protocol/sse", Files: "response_converted.go response_converted_test.go"},
+		{Scope: "internal/upstream/anthropic", Imports: "internal/protocol/wirejson", Files: "response_converted.go"},
 		{Scope: "internal/upstream/anthropic", Imports: "github.com/imroc/req/v3", Files: "oauth_client.go oauth_client_test.go"},
 		{Scope: "internal/provider/provider", Imports: "github.com/imroc/req/v3", Files: "crs_client_test.go openai_authorization_test.go privacy_test.go refresh_errors_test.go"},
 		// Catalogue readers and offline capability fixtures receive permissions only
