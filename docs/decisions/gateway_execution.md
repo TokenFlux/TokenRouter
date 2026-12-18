@@ -59,4 +59,4 @@ OpenAI、DeepSeek、Kimi 等平台可共用部分执行能力。一个兼容平�
 
 智谱自适应 Messages 的默认端点曾在迁移中误选 Chat。原回归测试确定应保留 Messages 优先，修复已纳入提交 `657a8e1a4`。此处没有修改行为基线。
 
-切换不引入双发或长期兼容开关。发布前按[网关验证流程](../operations/development_workflow.md#protocol_conversion_testing)检查实现与场景归属，再按[版本切换说明](../operations/upgrade_notes.md#gateway_execution_cutover)排空和核验。
+本次切换不引入双发或长期兼容开关。路线统计和基准见[验收记录](gateway_execution_validation.md)。发布前按[网关验证流程](../operations/development_workflow.md#protocol_conversion_testing)检查实现与场景归属，再按[版本切换说明](../operations/upgrade_notes.md#gateway_execution_cutover)排空和核验。
