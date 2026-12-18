@@ -100,7 +100,7 @@ func TestMessagesUsageWireJSONGuardNegativeCountersAndSparseDelta(t *testing.T) 
 	startRaw := jsontext.Value(`{"input_tokens":100,"cache_read_input_tokens":40,"cache_creation_input_tokens":60,"cache_creation":{"ephemeral_5m_input_tokens":60},"output_tokens":3,"speed":"fast"}`)
 	var startEv anthropic.AnthropicStreamEvent
 	require.NoError(t, json.Unmarshal(startFrame, &startEv))
-	require.True(t, anthropic.NormalizeStreamUsage(startFrame, &startEv, &gatewayUsage))
+	require.Equal(t, protocol.UsageValid, anthropic.NormalizeStreamUsage(startFrame, &startEv, &gatewayUsage))
 
 	u1, ok, err := tracker.observe(startFrame, startRaw, true)
 	require.NoError(t, err)
@@ -117,7 +117,7 @@ func TestMessagesUsageWireJSONGuardNegativeCountersAndSparseDelta(t *testing.T) 
 	deltaZeroOut := []byte(`{"type":"message_delta","usage":{"output_tokens":0}}`)
 	var deltaZeroEv anthropic.AnthropicStreamEvent
 	require.NoError(t, json.Unmarshal(deltaZeroOut, &deltaZeroEv))
-	require.True(t, anthropic.NormalizeStreamUsage(deltaZeroOut, &deltaZeroEv, &gatewayUsage))
+	require.Equal(t, protocol.UsageValid, anthropic.NormalizeStreamUsage(deltaZeroOut, &deltaZeroEv, &gatewayUsage))
 
 	u2, ok, err := tracker.observe(deltaZeroOut, jsontext.Value(`{"output_tokens":0}`), false)
 	require.NoError(t, err)

@@ -394,6 +394,7 @@ func (s *Antigravity) ForwardConverted(
 		RequestID:             result.RequestID,
 		UpstreamHeaders:       result.UpstreamHeaders,
 		UpstreamResponseModel: result.UpstreamResponseModel,
+		UsageState:            result.TokenState(),
 		Usage:                 result.Usage,
 		Model:                 originalModel,
 		UpstreamModel:         mappedModel,

@@ -353,6 +353,7 @@ func (s *Gemini) ForwardConverted(
 		RequestID:             requestID,
 		UpstreamHeaders:       result.UpstreamHeaders,
 		UpstreamResponseModel: result.UpstreamResponseModel,
+		UsageState:            result.TokenState(),
 		Usage:                 *usage,
 		Model:                 originalModel,
 		UpstreamModel:         mappedModel,

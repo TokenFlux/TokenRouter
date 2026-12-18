@@ -165,6 +165,7 @@ func APIKeyPassthrough(ctx context.Context, p PassthroughPorts, in MessageInput,
 	return &gatewayexecution.NativeResult{
 		RequestID:                   resp.RequestID,
 		UpstreamHeaders:             resp.Headers,
+		UsageState:                  attempt.TokenState(),
 		Usage:                       *usage,
 		Model:                       input.OriginalModel,
 		UpstreamModel:               input.RequestModel,

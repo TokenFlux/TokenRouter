@@ -252,6 +252,7 @@ func embeddingResultView(result *gatewayexecution.Observation) *gatewayembedding
 		return nil
 	}
 	return &gatewayembedding.EmbeddingResult{
+		UsageState:     result.UsageState,
 		RequestAttempt: result.RequestAttempt,
 		RequestID:      result.RequestID,
 		Model:          result.Model,
@@ -272,6 +273,7 @@ func legacyEmbeddingResult(result *gatewayembedding.EmbeddingResult) *gatewayexe
 		return nil
 	}
 	return &gatewayexecution.Observation{
+		UsageState:      result.UsageState,
 		RequestAttempt:  result.RequestAttempt,
 		RequestID:       result.RequestID,
 		ModelIdentity:   gatewayexecution.ModelIdentity{Model: result.Model, BillingModel: result.BillingModel, UpstreamModel: result.UpstreamModel},

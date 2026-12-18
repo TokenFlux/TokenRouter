@@ -14,6 +14,35 @@ package protocol
 // so inclusive output totals are never double-counted and inconsistent totals
 // leave output unchanged.
 
+const (
+	// UsageMissing means no recognized token counters were supplied.
+	UsageMissing UsageState = iota
+	// UsageInvalid retains a rejected observation until usable counters arrive.
+	UsageInvalid
+	// UsageValid includes an explicit zero snapshot.
+	UsageValid
+
+	// InputInclusive counts cache buckets inside total input.
+	InputInclusive InputAccounting = 0
+	// InputDisjoint counts ordinary input separately from cache buckets.
+	InputDisjoint InputAccounting = 1
+)
+
+// UsageState describes wire evidence independently of the quantities billed.
+// Values are ordered so a malformed tail cannot erase earlier usable evidence.
+type UsageState uint8
+
+// InputAccounting distinguishes overlapping and separate prompt counters.
+type InputAccounting uint8
+
+// UsageEvidence is the token snapshot shared by attempt reporting and capture.
+// The counters retain their source semantics until the billing boundary.
+type UsageEvidence struct {
+	State      UsageState
+	Accounting InputAccounting
+	Tokens     TokenUsage
+}
+
 // AudioUsage records the processing mode and quantity consumed by audio pricing.
 type AudioUsage struct {
 	// Mode selects DurationOrUnits' unit in CalculateAudioCost: realtime uses
@@ -101,4 +130,13 @@ func (u *TokenUsage) HasObservedTokens() bool {
 		u.CacheCreation5mTokens > 0 || u.CacheCreation1hTokens > 0 ||
 		u.ImageInputTokens > 0 || u.ImageCacheReadTokens > 0 ||
 		u.ImageOutputTokens > 0
+}
+
+// Evidence preserves explicit zero and invalid observations. Producers of
+// numeric receipts without a wire envelope can still prove positive usage.
+func (u TokenUsage) Evidence(state UsageState, accounting InputAccounting) UsageEvidence {
+	if state == UsageMissing && (u.HasObservedTokens() || u.ServerToolUse.HasCalls()) {
+		state = UsageValid
+	}
+	return UsageEvidence{State: state, Accounting: accounting, Tokens: u}
 }

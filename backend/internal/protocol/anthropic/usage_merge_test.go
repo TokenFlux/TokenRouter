@@ -22,7 +22,7 @@ func TestNormalizeStreamUsageSharesCacheOnlyTailWithClient(t *testing.T) {
 	for _, raw := range frames {
 		var event AnthropicStreamEvent
 		require.NoError(t, json.Unmarshal([]byte(raw), &event))
-		require.True(t, NormalizeStreamUsage([]byte(raw), &event, &usage))
+		require.Equal(t, protocol.UsageValid, NormalizeStreamUsage([]byte(raw), &event, &usage))
 		if event.Usage != nil {
 			require.Equal(t, usage.InputTokens, event.Usage.InputTokens)
 			require.Equal(t, usage.CacheReadInputTokens, event.Usage.CacheReadInputTokens)

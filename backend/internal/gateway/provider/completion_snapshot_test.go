@@ -74,7 +74,7 @@ func TestProjectCompletionResultPreservesMultimodalImageInputTokens(t *testing.T
 	}
 	openAIProjected := ProjectOpenAICompletionResult(&gatewayexecution.Observation{
 		ModelIdentity: gatewayexecution.ModelIdentity{Model: "gemini-3.1-flash-image"},
-		NativeUsage:   &native,
+		Accounting:    protocol.InputDisjoint, UsageState: protocol.UsageValid, NativeUsage: &native,
 	}, &providercore.Record{Platform: providercore.PlatformGemini})
 	require.NotNil(t, openAIProjected)
 	require.Equal(t, 320, openAIProjected.Usage.ImageInputTokens)

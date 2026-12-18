@@ -10,6 +10,7 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -33,13 +34,14 @@ import (
 // NonStreamingResult reports visible output and upstream usage/media
 // observations after buffered response handling.
 type NonStreamingResult struct {
-	Served           bool               // observed visible response output
-	Usage            *wire.ForwardUsage // parsed upstream token observations
-	ResponseID       string             // extracted upstream response identifier
-	ImageCount       int                // observed completed image count
-	ImageFrameCount  int                // encoded output frame billing units
-	ImageOutputSizes []string           // observed produced image dimensions
-	SearchCount      int                // observed hosted search count
+	UsageState       protocol.UsageState // token evidence independent of served output
+	Served           bool                // observed visible response output
+	Usage            *wire.ForwardUsage  // parsed upstream token observations
+	ResponseID       string              // extracted upstream response identifier
+	ImageCount       int                 // observed completed image count
+	ImageFrameCount  int                 // encoded output frame billing units
+	ImageOutputSizes []string            // observed produced image dimensions
+	SearchCount      int                 // observed hosted search count
 }
 
 // NonStreamOptions supplies buffered response conversion, identity restoration,
@@ -125,7 +127,7 @@ func ReadNonStreamingResponse(ctx context.Context, resp *http.Response, c *upstr
 		}
 	}
 
-	usageValue, usageOK := wire.ExtractOpenAIUsageFromJSONBytes(body)
+	usageValue, state, usageOK := wire.ReadUsage(body)
 	if !usageOK {
 		if bodyLooksLikeSSE {
 			options.ObserveSSE(string(body))
@@ -135,7 +137,7 @@ func ReadNonStreamingResponse(ctx context.Context, resp *http.Response, c *upstr
 	}
 	usage := &usageValue
 	if err := wire.ValidateGIFImageOutputs(body); err != nil {
-		return &NonStreamingResult{Usage: usage}, err
+		return &NonStreamingResult{Usage: usage, UsageState: state}, err
 	}
 
 	// Return the requested model identity after capturing upstream usage, so
@@ -175,7 +177,7 @@ func ReadNonStreamingResponse(ctx context.Context, resp *http.Response, c *upstr
 	return &NonStreamingResult{
 		Served: wire.ResponseBodyHasVisibleOutput(body),
 
-		Usage:            usage,
+		Usage: usage, UsageState: state,
 		ResponseID:       responseID,
 		ImageCount:       wire.CountOpenAIResponseImageOutputsFromJSONBytes(body),
 		ImageFrameCount:  wire.CountOpenAIImageFramesFromJSON(body),
@@ -220,8 +222,11 @@ func ReadSSEAsJSON(ctx context.Context, resp *http.Response, c *upstream.OutputC
 	finalResponse, ok := wire.ExtractCodexFinalResponse(bodyText)
 
 	usage := &wire.ForwardUsage{}
+	var state protocol.UsageState
 	if ok {
-		if parsedUsage, parsed := wire.ExtractOpenAIUsageFromJSONBytes(finalResponse); parsed {
+		parsedUsage, observed, parsed := wire.ReadUsage(finalResponse)
+		state = observed
+		if parsed {
 			*usage = parsedUsage
 		}
 		// When the terminal event has an empty output array, reconstruct
@@ -261,7 +266,7 @@ func ReadSSEAsJSON(ctx context.Context, resp *http.Response, c *upstream.OutputC
 			}
 			return nil, options.FailedTerminal(resp, mappedModel, terminalPayload, msg)
 		}
-		usage = wire.ParseSSEUsageFromBody(bodyText)
+		usage, state = wire.ReadSSEUsage(bodyText)
 		if originalModel != mappedModel {
 			bodyText = wire.ReplaceModelInSSEBody(bodyText, mappedModel, originalModel)
 		}
@@ -303,7 +308,7 @@ func ReadSSEAsJSON(ctx context.Context, resp *http.Response, c *upstream.OutputC
 	return &NonStreamingResult{
 		Served: served,
 
-		Usage:            usage,
+		Usage: usage, UsageState: state,
 		ResponseID:       responseID,
 		ImageCount:       wire.CountOpenAIImageOutputsFromSSEBody(bodyText),
 		ImageFrameCount:  wire.CountOpenAIImageFramesFromSSE(bodyText),

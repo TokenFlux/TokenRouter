@@ -289,19 +289,29 @@ func DedupeRepeatedJSONArgumentString(arguments string) (string, bool) {
 // select the policy and serialize aggregate mutation. A true result includes
 // an explicitly reported all-zero snapshot.
 func ParseSSEUsageBytes(data []byte, usage *ForwardUsage) bool {
+	_, ok := ObserveSSEUsage(data, usage)
+	return ok
+}
+
+// ObserveSSEUsage preserves explicit zero evidence under the same SSE merge policy.
+func ObserveSSEUsage(data []byte, usage *ForwardUsage) (protocol.UsageState, bool) {
 	if usage == nil || len(data) == 0 || bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]")) {
-		return false
+		return protocol.UsageMissing, false
 	}
 	// The literal screen skips ordinary delta payloads before validation and
 	// envelope lookup. An escaped usage key can miss this screen even when a
 	// later full JSON parser would recognize it.
 	if !bytes.Contains(data, []byte(`"usage"`)) {
-		return false
+		return protocol.UsageMissing, false
 	}
 	parsedUsage, usageObject, ok := extractOpenAIUsage(data)
 	if !ok {
-		return false
+		if bytes.Contains(data, []byte(`"usage"`)) {
+			return protocol.UsageInvalid, false
+		}
+		return protocol.UsageMissing, false
 	}
+	state := protocol.InspectUsage(usageObject)
 	// Terminal object presence replaces earlier progressive counts as one unit,
 	// including zero fields; merging here would keep stale categories from earlier events.
 	applyObservedCacheWriteDetails(usage, &parsedUsage, usageObject)
@@ -312,10 +322,10 @@ func ParseSSEUsageBytes(data []byte, usage *ForwardUsage) bool {
 			parsedUsage.ServerToolUse = usage.ServerToolUse
 		}
 		*usage = parsedUsage
-		return true
+		return state, true
 	}
 	MergeOpenAIUsageNonZero(usage, parsedUsage)
-	return true
+	return state, true
 }
 
 // MergeOpenAIUsageNonZero replaces each token counter with a positive source
@@ -373,6 +383,16 @@ func MergeOpenAIUsageNonZero(dst *ForwardUsage, src ForwardUsage) {
 func ExtractOpenAIUsageFromJSONBytes(body []byte) (ForwardUsage, bool) {
 	usage, _, ok := extractOpenAIUsage(body)
 	return usage, ok
+}
+
+// ReadUsage returns counter validity alongside the original parser decision.
+// An accepted envelope may still contain no recognized counters.
+func ReadUsage(body []byte) (ForwardUsage, protocol.UsageState, bool) {
+	usage, node, ok := extractOpenAIUsage(body)
+	if !ok && bytes.Contains(body, []byte(`"usage"`)) {
+		return usage, protocol.UsageInvalid, false
+	}
+	return usage, protocol.InspectUsage(node), ok
 }
 
 // extractOpenAIUsage returns parsed counters and the selected raw usage object.
@@ -896,11 +916,19 @@ func ExtractImageGenerationOutputFromSSEData(data []byte, seen map[string]struct
 // zero; payload types determine replacement, and separate event labels are not
 // consulted by this wrapper.
 func ParseSSEUsageFromBody(body string) *ForwardUsage {
-	usage := &ForwardUsage{}
-	ForEachSSEDataPayload(body, func(data []byte) {
-		ParseSSEUsageBytes(data, usage)
-	})
+	usage, _ := ReadSSEUsage(body)
 	return usage
+}
+
+// ReadSSEUsage folds buffered frames without rescanning the body for presence.
+func ReadSSEUsage(body string) (*ForwardUsage, protocol.UsageState) {
+	usage := &ForwardUsage{}
+	var state protocol.UsageState
+	ForEachSSEDataPayload(body, func(data []byte) {
+		observed, _ := ObserveSSEUsage(data, usage)
+		state = max(state, observed)
+	})
+	return usage, state
 }
 
 // ReplaceModelInSSEBody applies the line model patcher to physical data lines
@@ -1165,13 +1193,23 @@ func EffectiveOpenAISSEEventType(payload []byte, eventType string) string {
 // unconditional terminal replacement in ParseSSEUsageBytes. Callers serialize
 // updates and interpret the boolean as observation evidence.
 func ParseSSEUsageBytesWithType(data []byte, eventType string, usage *ForwardUsage) bool {
+	_, ok := ObserveSSEUsageWithType(data, eventType, usage)
+	return ok
+}
+
+// ObserveSSEUsageWithType preserves explicit zero evidence under the same SSE merge policy.
+func ObserveSSEUsageWithType(data []byte, eventType string, usage *ForwardUsage) (protocol.UsageState, bool) {
 	if usage == nil || len(data) == 0 || bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]")) {
-		return false
+		return protocol.UsageMissing, false
 	}
 	parsedUsage, usageObject, ok := extractOpenAIUsage(data)
 	if !ok {
-		return false
+		if bytes.Contains(data, []byte(`"usage"`)) {
+			return protocol.UsageInvalid, false
+		}
+		return protocol.UsageMissing, false
 	}
+	state := protocol.InspectUsage(usageObject)
 	applyObservedCacheWriteDetails(usage, &parsedUsage, usageObject)
 	if OpenAIStreamEventTypeIsTerminal(EffectiveOpenAISSEEventType(data, eventType)) {
 		// A terminal object can be an all-zero placeholder after progressive usage.
@@ -1188,10 +1226,10 @@ func ParseSSEUsageBytesWithType(data []byte, eventType string, usage *ForwardUsa
 			// progressive token counters already accumulated on earlier events.
 			MergeOpenAIUsageNonZero(usage, parsedUsage)
 		}
-		return true
+		return state, true
 	}
 	MergeOpenAIUsageNonZero(usage, parsedUsage)
-	return true
+	return state, true
 }
 
 // OpenAIUsageHasTokens reports any positive counter among the six supported

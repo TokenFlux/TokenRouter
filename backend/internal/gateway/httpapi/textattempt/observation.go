@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -31,15 +32,13 @@ func observedAttempt(result *gatewayexecution.Observation, err error) upstream.A
 		SearchCount:      result.SearchCount,
 		Cancelled:        errors.Is(err, context.Canceled),
 	}
-	out.Usage = upstream.TokenUsage{InputTokens: result.Usage.InputTokens, OutputTokens: result.Usage.OutputTokens, CacheCreationInputTokens: result.Usage.CacheCreationInputTokens, CacheReadInputTokens: result.Usage.CacheReadInputTokens, ImageOutputTokens: result.Usage.ImageOutputTokens}
-	// Native protocol usage supplies its own cache buckets and speed.
-	// Prefer that complete value over generic OpenAI buckets before
-	// deriving the loop's usage-presence observation.
-	if result.NativeUsage != nil {
-		out.Usage = *result.NativeUsage
-	}
-	out.ImageInputTokens = result.Usage.ImageInputTokens
-	out.HasUsage = out.Usage.HasObservedTokens() || result.ImageCount > 0 || result.SearchCount > 0 || result.WebSearchCalls > 0 || result.AudioUsage != nil || result.Usage.ImageInputTokens > 0
+	evidence := result.TokenEvidence()
+	out.Usage = evidence.Tokens
+	out.UsageState = evidence.State
+	out.UpstreamResponseModel = result.UpstreamResponseModel
+	out.ImageInputTokens = evidence.Tokens.ImageInputTokens
+	out.ImageCacheReadTokens = evidence.Tokens.ImageCacheReadTokens
+	out.HasUsage = evidence.State == protocol.UsageValid || result.ImageCount > 0 || result.SearchCount > 0 || result.WebSearchCalls > 0 || result.AudioUsage != nil
 	// Usage-bearing partial results can remain billable after a forwarding
 	// error. Keep that served observation separate from error-free
 	// completion and client HTTP commitment.

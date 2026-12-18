@@ -411,11 +411,11 @@ func NativeTextResult(value *gatewayexecution.NativeResult, endpoint string) *ga
 	// remain shared.
 	usage := value.Usage
 	return &gatewayexecution.Observation{
-		RequestID:          value.RequestID,
-		UpstreamHeaders:    value.UpstreamHeaders,
-		ModelIdentity:      gatewayexecution.ModelIdentity{Model: value.Model, UpstreamModel: value.UpstreamModel, UpstreamResponseModel: value.UpstreamResponseModel},
-		UpstreamEndpoint:   endpoint,
-		NativeUsage:        &usage,
+		RequestID:        value.RequestID,
+		UpstreamHeaders:  value.UpstreamHeaders,
+		ModelIdentity:    gatewayexecution.ModelIdentity{Model: value.Model, UpstreamModel: value.UpstreamModel, UpstreamResponseModel: value.UpstreamResponseModel},
+		UpstreamEndpoint: endpoint,
+		Accounting:       protocol.InputDisjoint, UsageState: value.UsageState, NativeUsage: &usage,
 		Usage:              openaiwire.ForwardUsage{InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, CacheCreationInputTokens: usage.CacheCreationInputTokens, CacheReadInputTokens: usage.CacheReadInputTokens, ImageInputTokens: usage.ImageInputTokens, ImageCacheReadTokens: usage.ImageCacheReadTokens, ImageOutputTokens: usage.ImageOutputTokens},
 		Stream:             value.Stream,
 		Duration:           value.Duration,

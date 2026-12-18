@@ -48,8 +48,9 @@ var (
 // supplies accounting, while Snapshot projects the supported client wire fields.
 // @project-doc docs/interfaces/protocol_capabilities.md#client_usage_cache
 type UsageAccumulator struct {
-	usage ResponsesUsage // accumulated inclusive token counters
-	seen  bool           // object-shaped usage observed
+	state protocol.UsageState // validated presence across sparse observations
+	usage ResponsesUsage      // accumulated inclusive token counters
+	seen  bool                // object-shaped usage observed
 
 	// rawCacheWriteTotal and rawCacheWriteDetails retain the upstream outer
 	// write count and nested TTL split for ForwardUsage accounting even when
@@ -150,6 +151,9 @@ func (a *UsageAccumulator) Observe(raw []byte) *ResponsesUsage {
 // snapshot clears every bucket, while sparse updates preserve omitted categories.
 func (a *UsageAccumulator) observe(raw []byte, imageGen gjson.Result) *ResponsesUsage {
 	if wirejson.ValidateUsageObject(raw) != nil {
+		if len(raw) > 0 {
+			a.state = max(a.state, protocol.UsageInvalid)
+		}
 		// Ambiguous duplicate or non-canonical usage keys and malformed objects
 		// preserve the previous valid observation so accounting and typed snapshots stay aligned.
 		return a.Snapshot()
@@ -173,6 +177,7 @@ func (a *UsageAccumulator) observe(raw []byte, imageGen gjson.Result) *Responses
 		}
 		normalizeResponsesCacheUsage(value, &current)
 	}
+	a.state = max(a.state, protocol.InspectUsage(value))
 	a.seen = true
 	hasInput := usageHasAny(value, "input_tokens", "prompt_tokens", "prompt_cache_miss_tokens")
 	hasOutput := usageHasAny(value, "output_tokens", "completion_tokens")
@@ -267,6 +272,7 @@ func (a *UsageAccumulator) observe(raw []byte, imageGen gjson.Result) *Responses
 // ForwardUsage retains those image buckets without extending the client model.
 func (a *UsageAccumulator) ObserveResponsesEvent(raw []byte, event *ResponsesStreamEvent) *ResponsesUsage {
 	if wirejson.ValidateUsageEnvelope(raw) != nil {
+		a.state = max(a.state, protocol.UsageInvalid)
 		// Replace any unmarshaled usage on an ambiguous envelope with the last
 		// validated snapshot so client events cannot carry uncounted token values.
 		snapshot := a.Snapshot()
@@ -301,12 +307,16 @@ func (a *UsageAccumulator) ObserveResponsesEvent(raw []byte, event *ResponsesStr
 	return snapshot
 }
 
+// State retains usable observations across a malformed or missing tail.
+func (a *UsageAccumulator) State() protocol.UsageState { return a.state }
+
 // ForwardUsage returns accumulated accounting, including raw cache-write
 // observations and image buckets omitted from typed client snapshots. Before
 // any observation it returns zero counters; the returned value owns its fields
 // and cannot mutate this accumulator.
 func (a *UsageAccumulator) ForwardUsage() ForwardUsage {
 	usage := CopyForwardUsage(&a.usage)
+
 	usage.CacheCreationInputTokens = a.rawCacheWriteTotal
 	if a.rawCacheWriteDetails != nil {
 		usage.CacheWriteDetails = new(*a.rawCacheWriteDetails)

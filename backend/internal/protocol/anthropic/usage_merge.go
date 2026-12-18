@@ -141,16 +141,16 @@ func UsageFromTokens(usage protocol.TokenUsage) AnthropicUsage {
 
 // NormalizeStreamUsage reconciles a decoded event with its raw usage observation
 // and writes the accumulated canonical snapshot back into that event. It returns
-// false for unrelated events or absent usage objects, preserving prior counters.
+// UsageMissing for unrelated events or absent usage objects, preserving prior counters.
 //
 // Accounting and client conversion therefore receive the same prompt partition,
 // including compatible aliases, cache-only observations, and explicit lifetime
 // zeroes. Raw reconciliation follows the typed merge to retain existing alias
 // precedence and fields whose presence matters. Only usage nodes are changed;
 // the response identity, content, stop reason, and failure evidence remain intact.
-func NormalizeStreamUsage(payload []byte, event *AnthropicStreamEvent, usage *protocol.TokenUsage) bool {
+func NormalizeStreamUsage(payload []byte, event *AnthropicStreamEvent, usage *protocol.TokenUsage) protocol.UsageState {
 	if event == nil || usage == nil {
-		return false
+		return protocol.UsageMissing
 	}
 	var target *AnthropicUsage
 	var path string
@@ -162,8 +162,13 @@ func NormalizeStreamUsage(payload []byte, event *AnthropicStreamEvent, usage *pr
 	case "message_delta":
 		target, path = event.Usage, "usage"
 	}
-	if target == nil || !gjson.GetBytes(payload, path).IsObject() {
-		return false
+	if path == "" {
+		return protocol.UsageMissing
+	}
+	node := gjson.GetBytes(payload, path)
+	state := protocol.InspectUsage(node)
+	if target == nil || state == protocol.UsageInvalid || !node.IsObject() {
+		return state
 	}
 	hadLifetime := target.CacheCreation != nil
 	MergeAnthropicUsage(usage, *target)
@@ -173,5 +178,5 @@ func NormalizeStreamUsage(payload []byte, event *AnthropicStreamEvent, usage *pr
 		zero5m, zero1h := 0, 0
 		target.CacheCreation = &AnthropicCacheCreation{Ephemeral5mInputTokens: &zero5m, Ephemeral1hInputTokens: &zero1h}
 	}
-	return true
+	return state
 }

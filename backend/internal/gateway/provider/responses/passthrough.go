@@ -20,6 +20,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -344,6 +345,7 @@ func RunPassthrough(ctx context.Context, in PassthroughInput, p PassthroughPorts
 	rejectedFieldRetryState := p.RetryState(body)
 	var resp *http.Response
 	var usage *wire.ForwardUsage
+	var usageState protocol.UsageState
 
 	responseID := ""
 	imageCount := 0
@@ -501,6 +503,7 @@ func RunPassthrough(ctx context.Context, in PassthroughInput, p PassthroughPorts
 			}
 			deliveryErr = handleErr
 			usage = result.Usage
+			usageState = result.UsageState
 
 			responseID = strings.TrimSpace(result.ResponseID)
 			imageCount = result.ImageCount
@@ -534,6 +537,7 @@ func RunPassthrough(ctx context.Context, in PassthroughInput, p PassthroughPorts
 			}
 			deliveryErr = handleErr
 			usage = result.Usage
+			usageState = result.UsageState
 			responseID = strings.TrimSpace(result.ResponseID)
 			imageCount = result.ImageCount
 			imageFrameCount = result.ImageFrameCount
@@ -559,10 +563,10 @@ func RunPassthrough(ctx context.Context, in PassthroughInput, p PassthroughPorts
 	}
 
 	forwardResult := &gatewayexecution.Observation{
-		RequestID:          resp.Header.Get("x-request-id"),
-		UpstreamHeaders:    resp.Header,
-		ResponseID:         responseID,
-		Usage:              *usage,
+		RequestID:       resp.Header.Get("x-request-id"),
+		UpstreamHeaders: resp.Header,
+		ResponseID:      responseID,
+		Usage:           *usage, UsageState: usageState,
 		ModelIdentity:      gatewayexecution.ModelIdentity{Model: reqModel, UpstreamModel: upstreamPassthroughModel},
 		ConversationResult: gatewayexecution.ConversationResult{UpstreamResponseServiceTier: p.ObservedServiceTier(), ServiceTier: p.ResolvedServiceTier(serviceTier), ReasoningEffort: reasoningEffort, OpenAIWSMode: false},
 		Stream:             reqStream,

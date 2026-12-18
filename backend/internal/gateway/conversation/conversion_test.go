@@ -556,7 +556,7 @@ func TestSignatureRepairBudgetAcrossAttempts(t *testing.T) {
 
 	ports.failoverErr = errors.New("retryable")
 	ports.decision = failover.ErrorDecision{Failover: true, RetrySameProvider: true}
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		_, err := AsConverted(ctx, protocolcore.ProtocolOpenAIResponses, ports, ConversionInput{}, reqBody)
 		require.ErrorIs(t, err, ports.failoverErr)
 	}

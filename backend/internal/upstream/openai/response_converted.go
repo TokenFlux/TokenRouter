@@ -17,6 +17,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	logger "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -45,6 +46,7 @@ import (
 // CompatResponseResult carries reader-specific usage and upstream/request
 // metadata for inbound result adaptation.
 type CompatResponseResult struct {
+	UsageState protocol.UsageState // counter validity before projection
 	// ReasoningEffort is the optional request reasoning level. ResolvedTier is the
 	// optional request tier. Both can share caller-owned string storage; readers
 	// lacking these annotations leave them nil, and consumers keep pointed-to values stable.
@@ -302,6 +304,7 @@ func ReadConvertedBuffered(
 
 	resultWithUsage := func() *CompatResponseResult {
 		out := &CompatResponseResult{
+			UsageState:            usageAccumulator.State(),
 			RequestID:             requestID,
 			UpstreamHeaders:       resp.Header,
 			ResponseID:            responseID,
@@ -621,6 +624,7 @@ func ReadConvertedStreaming(
 	resultWithUsage := func() *CompatResponseResult {
 		summaryTier := stream.Summary().ServiceTier
 		out := &CompatResponseResult{
+			UsageState:            usageAccumulator.State(),
 			RequestID:             requestID,
 			UpstreamHeaders:       resp.Header,
 			ResponseID:            responseID,

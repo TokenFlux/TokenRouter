@@ -98,6 +98,12 @@ func TestNativeMessagesUsageReachesRecorder(t *testing.T) {
 						result, target, output, response := forwardNativeUsageScenario(t, platform, client, stream, observation.initial, observation.delta, "")
 						require.NotNil(t, result.NativeUsage)
 						require.Equal(t, observation.want, *result.NativeUsage)
+						expectedState := protocol.UsageValid
+						if observation.name == "missing" {
+							expectedState = protocol.UsageMissing
+						}
+						require.Equal(t, expectedState, result.TokenEvidence().State)
+						require.Equal(t, expectedState, gatewayprovider.ProjectOpenAICompletionResult(result, &target.Record).UsageState)
 						require.Equal(t, observation.want.InputTokens+observation.want.CacheCreationInputTokens+observation.want.CacheReadInputTokens, result.Usage.InputTokens)
 						if client == protocol.ProtocolAnthropicMessages {
 							require.Equal(t, response, output, "native client bytes retain usage and vendor extensions")
@@ -208,6 +214,7 @@ func TestNativeMessagesUsageMalformedSuccessKeepsReaderPolicy(t *testing.T) {
 		result, target, output, response := forwardNativeUsageScenario(t, capability.PlatformOpenCode, protocol.ProtocolAnthropicMessages, false, malformed, "", "")
 		require.Equal(t, response, output)
 		require.Equal(t, protocol.TokenUsage{}, *result.NativeUsage)
+		require.Equal(t, protocol.UsageInvalid, result.TokenEvidence().State)
 		assertNativeUsageRecorded(t, result, target, protocol.TokenUsage{})
 	})
 	for _, client := range []protocol.ProtocolID{protocol.ProtocolOpenAIResponses, protocol.ProtocolOpenAIChatCompletions} {

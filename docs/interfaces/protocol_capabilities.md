@@ -149,6 +149,7 @@ OpenAI API Key 图片流模式：
 | OpenAI Chat / Responses | `prompt_tokens` / `input_tokens` 包含普通输入、缓存读取与缓存写入三桶之和 |
 | Gemini | `promptTokenCount` 包含三桶之和，`cachedContentTokenCount` 映射缓存读取（流式与非流式一致，不单独暴露缓存写入） |
 
+- 用量证据独立保存计数、输入口径和字段状态。Messages 和 Responses 读取器区分缺失、非法与有效上报，显式零值属于有效上报。无效尾帧不覆盖之前有效证据。状态只供内部观测，不改变计价单位、金额计算或客户端字段。
 - 转换求和与强制 TTL：跨协议转换只相加一次，缓存写入总量与 TTL 分档不重复计数；强制覆盖缓存 TTL 时以正数 `cache_creation_input_tokens` 为权威总量，缺失正数总量才取非负分档之和。
 - OpenAI Responses 提示缓存：原生路由保留 `prompt_cache_options` 和内容块上的 `prompt_cache_breakpoint`，显式缓存 TTL 被上游拒绝时兼容重试保留该语义。
 - Responses 缓存写入计费：读取 `input_tokens_details.cache_write_tokens_details` 的 `30m` 与 `12h` 计数交由[缓存写入分档](../domains/routing_and_billing.md#cache_write_pricing)归档；外层写入总数为 0 时由正数分档之和回填。

@@ -461,6 +461,7 @@ func Messages(ctx context.Context, p MessagePorts, in MessageInput, parsed *requ
 	return &gatewayexecution.NativeResult{
 		RequestID:                   resp.RequestID,
 		UpstreamHeaders:             resp.Headers,
+		UsageState:                  attempt.TokenState(),
 		Usage:                       *usage,
 		Model:                       originalModel,
 		UpstreamModel:               mappedModel,

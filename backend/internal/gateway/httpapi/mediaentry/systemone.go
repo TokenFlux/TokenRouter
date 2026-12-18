@@ -179,7 +179,7 @@ func (p *systemOneRun) Report(ctx context.Context, outcome systemone.Outcome) {
 // values after release.
 func (p *systemOneRun) Complete(ctx context.Context, result upstream.AttemptResult) {
 	value := &gatewayexecution.Observation{
-		RequestAttempt:  result.RequestAttempt,
+		RequestAttempt: result.RequestAttempt, UsageState: result.TokenState(),
 		RequestID:       result.RequestID,
 		ModelIdentity:   gatewayexecution.ModelIdentity{Model: p.input.Mapping.MappedModel, UpstreamModel: result.UpstreamModel, UpstreamResponseModel: result.UpstreamResponseModel},
 		UpstreamHeaders: result.UpstreamHeaders,

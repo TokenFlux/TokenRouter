@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -213,6 +214,7 @@ type StreamOptions struct {
 // StreamingResult records independently observed content, usage, commitment,
 // and reader-specific completion metadata.
 type StreamingResult struct {
+	UsageState protocol.UsageState // token evidence independent of served output
 	// Served records visible-payload evidence, which can precede delivery. HasUsage
 	// records successful usage parsing. HttpCommitted reads physical writer state.
 	// RetryCommitted reads caller retry commitment. ClientDisconnected records output
@@ -359,6 +361,7 @@ func ReadStreamingResponse(ctx context.Context, resp *http.Response, c *upstream
 
 	usage := &wire.ForwardUsage{}
 	hasObservedUsage := false
+	var usageState protocol.UsageState
 	semanticOutputSeen := false
 	imageCounter := wire.NewOpenAIImageOutputCounter()
 	var firstOutputScanGuard atomic.Bool
@@ -515,8 +518,8 @@ func ReadStreamingResponse(ctx context.Context, resp *http.Response, c *upstream
 	streamSearchSeen := make(map[string]struct{})
 	resultWithUsage := func() *StreamingResult {
 		return &StreamingResult{
-			Served:             semanticOutputSeen,
-			HasUsage:           hasObservedUsage,
+			Served:   semanticOutputSeen,
+			HasUsage: hasObservedUsage, UsageState: usageState,
 			HttpCommitted:      c.Writer.Written(),
 			RetryCommitted:     options.IsCommitted(),
 			ClientDisconnected: clientDisconnected,
@@ -706,7 +709,9 @@ func ReadStreamingResponse(ctx context.Context, resp *http.Response, c *upstream
 				failedMessage := lifecycle.BeginFailureEvent(eventType, dataBytes)
 				// Snapshot failure usage before policy recording and client trimming;
 				// the later delivery copy can lose usage while monitoring retains consumed-token evidence.
-				hasObservedUsage = wire.ParseSSEUsageBytesWithType(dataBytes, eventType, usage) || hasObservedUsage
+				state, observed := wire.ObserveSSEUsageWithType(dataBytes, eventType, usage)
+				hasObservedUsage = observed || hasObservedUsage
+				usageState = max(usageState, state)
 				if hit, code, msg := DetectOpenAICyberPolicy(dataBytes); hit {
 					cyberHit = true
 					options.MarkCyber(CyberObservation{
@@ -887,7 +892,9 @@ func ReadStreamingResponse(ctx context.Context, resp *http.Response, c *upstream
 				firstOutputFlushed = true
 				stopFirstOutputTimer()
 			}
-			hasObservedUsage = wire.ParseSSEUsageBytesWithType(dataBytes, eventType, usage) || hasObservedUsage
+			state, observed := wire.ObserveSSEUsageWithType(dataBytes, eventType, usage)
+			hasObservedUsage = observed || hasObservedUsage
+			usageState = max(usageState, state)
 			return
 		}
 

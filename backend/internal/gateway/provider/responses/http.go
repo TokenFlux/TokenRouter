@@ -19,6 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -159,6 +160,7 @@ func readHTTPAttemptResponse(ctx context.Context, resp *http.Response, body []by
 	}
 
 	var (
+		usageState          protocol.UsageState
 		usage               *wire.ForwardUsage
 		responseID          string
 		imageCount          int
@@ -191,6 +193,7 @@ func readHTTPAttemptResponse(ctx context.Context, resp *http.Response, body []by
 		performance = timing.PerformanceFromContext(ctx)
 		if streamResult != nil {
 			usage = streamResult.Usage
+			usageState = streamResult.UsageState
 			responseID = strings.TrimSpace(streamResult.ResponseID)
 			imageCount = streamResult.ImageCount
 			imageFrameCount = streamResult.ImageFrameCount
@@ -210,6 +213,7 @@ func readHTTPAttemptResponse(ctx context.Context, resp *http.Response, body []by
 		readErr = err
 		if nonStreamResult != nil {
 			usage = nonStreamResult.Usage
+			usageState = nonStreamResult.UsageState
 			responseID = strings.TrimSpace(nonStreamResult.ResponseID)
 			imageCount = nonStreamResult.ImageCount
 			imageFrameCount = nonStreamResult.ImageFrameCount
@@ -268,10 +272,10 @@ func readHTTPAttemptResponse(ctx context.Context, resp *http.Response, body []by
 		resolvedTier = o.ResolvedServiceTier(tier)
 	}
 	result := &gatewayexecution.Observation{
-		RequestID:          resp.Header.Get("x-request-id"),
-		ResponseID:         responseID,
-		UpstreamHeaders:    resp.Header,
-		Usage:              *usage,
+		RequestID:       resp.Header.Get("x-request-id"),
+		ResponseID:      responseID,
+		UpstreamHeaders: resp.Header,
+		Usage:           *usage, UsageState: usageState,
 		ModelIdentity:      gatewayexecution.ModelIdentity{Model: input.OriginalModel, BillingModel: input.BillingModel, UpstreamModel: upstreamModel},
 		ConversationResult: gatewayexecution.ConversationResult{UpstreamResponseServiceTier: observedTier, ServiceTier: resolvedTier, ReasoningEffort: input.ReasoningEffort},
 		Stream:             input.Stream,

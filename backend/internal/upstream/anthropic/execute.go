@@ -188,6 +188,7 @@ func (Executor) Execute(ctx context.Context, input upstream.AttemptInput, sink u
 		if result.UpstreamResponseModel == "" {
 			result.UpstreamResponseModel = observation.Model
 		}
+		result.UsageState = max(result.UsageState, observation.UsageState)
 		result.HasUsage = result.HasUsage || observation.HasUsage
 		result.Served = result.Served || observation.Semantic
 	}

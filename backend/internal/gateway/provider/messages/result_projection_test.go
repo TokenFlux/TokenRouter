@@ -16,7 +16,7 @@ import (
 // must leave its source observation available unchanged for completion capture.
 func TestResultConversionsRetainIndependentNativeUsage(t *testing.T) {
 	usage := protocol.TokenUsage{InputTokens: 100, OutputTokens: 10, CacheReadInputTokens: 30, CacheCreationInputTokens: 12, CacheCreation5mTokens: 5, CacheCreation1hTokens: 7, Speed: "fast"}
-	source := &gatewayexecution.Observation{Usage: AnthropicUsageToOpenAI(&usage), NativeUsage: &usage}
+	source := &gatewayexecution.Observation{Usage: AnthropicUsageToOpenAI(&usage), Accounting: protocol.InputDisjoint, UsageState: protocol.UsageValid, NativeUsage: &usage}
 	forward := source.DetachUsage()
 	require.Equal(t, 142, forward.Usage.InputTokens)
 	require.Equal(t, usage, *forward.NativeUsage)

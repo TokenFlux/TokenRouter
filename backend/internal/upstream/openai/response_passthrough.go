@@ -15,6 +15,7 @@ import (
 	"github.com/tidwall/sjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -101,6 +102,7 @@ func ReadPassthroughStreaming(ctx context.Context, resp *http.Response, c *upstr
 	}
 
 	usage := &wire.ForwardUsage{}
+	var state protocol.UsageState
 	imageCounter := wire.NewOpenAIImageOutputCounter()
 
 	responseID := ""
@@ -197,7 +199,7 @@ func ReadPassthroughStreaming(ctx context.Context, resp *http.Response, c *upstr
 	// state supplies commitment because the shared StreamingResult flags stay zero here.
 	resultWithUsage := func() *StreamingResult {
 		return &StreamingResult{
-			Usage:            usage,
+			Usage: usage, UsageState: state,
 			ResponseID:       responseID,
 			ImageCount:       imageCounter.Count(),
 			ImageFrameCount:  imageCounter.FrameCount(),
@@ -281,7 +283,8 @@ func ReadPassthroughStreaming(ctx context.Context, resp *http.Response, c *upstr
 					failedMessage := lifecycle.BeginFailureEvent(eventType, dataBytes)
 					// Observe terminal usage before policy recording and client trimming,
 					// retaining consumed-token evidence even when the failure copy later loses its usage field.
-					wire.ParseSSEUsageBytesWithType(dataBytes, eventType, usage)
+					observed, _ := wire.ObserveSSEUsageWithType(dataBytes, eventType, usage)
+					state = max(state, observed)
 					if hit, code, msg := DetectOpenAICyberPolicy(dataBytes); hit {
 						cyberHit = true
 						options.MarkCyber(CyberObservation{
@@ -365,7 +368,8 @@ func ReadPassthroughStreaming(ctx context.Context, resp *http.Response, c *upstr
 					eventType = strings.TrimSpace(gjson.GetBytes(dataBytes, "type").String())
 				}
 				if err := wire.ValidateGIFImageOutputs(dataBytes); err != nil {
-					wire.ParseSSEUsageBytes(dataBytes, usage)
+					observed, _ := wire.ObserveSSEUsage(dataBytes, usage)
+					state = max(state, observed)
 					return resultWithUsage(), err
 				}
 				imageCounter.AddSSEData(dataBytes)
@@ -390,7 +394,8 @@ func ReadPassthroughStreaming(ctx context.Context, resp *http.Response, c *upstr
 					wire.OpenAIResponsesCompletedEventIsEmpty(dataBytes, usage) {
 					return resultWithUsage(), options.EmptyCompleted(upstreamRequestID)
 				}
-				wire.ParseSSEUsageBytesWithType(dataBytes, eventType, usage)
+				observed, _ := wire.ObserveSSEUsageWithType(dataBytes, eventType, usage)
+				state = max(state, observed)
 				line = lifecycle.ApplyLifecycleHeaderAndDuplicate(line, eventType, duplicateTerminal)
 			}
 			if line == "" && lifecycle.BeginEventSeparator(failureDelivered) {
@@ -513,9 +518,12 @@ func ReadPassthroughNonStreaming(ctx context.Context, resp *http.Response, sink 
 	options.NonStream.ObserveTier(body)
 
 	usage := &wire.ForwardUsage{}
+	var state protocol.UsageState
 	usageParsed := false
 	if len(body) > 0 {
-		if parsedUsage, ok := wire.ExtractOpenAIUsageFromJSONBytes(body); ok {
+		parsedUsage, observed, ok := wire.ReadUsage(body)
+		state = observed
+		if ok {
 			*usage = parsedUsage
 			usageParsed = true
 		}
@@ -523,11 +531,11 @@ func ReadPassthroughNonStreaming(ctx context.Context, resp *http.Response, sink 
 	// A non-JSON usage representation can still accompany the buffered body;
 	// retain SSE-observed counters when ordinary JSON paths did not supply a record.
 	if !usageParsed {
-		usage = wire.ParseSSEUsageFromBody(string(body))
+		usage, state = wire.ReadSSEUsage(string(body))
 	}
 	options.MissingUsage(resp, usage, "json", false)
 	if err := wire.ValidateGIFImageOutputs(body); err != nil {
-		return &NonStreamingResult{Usage: usage}, err
+		return &NonStreamingResult{Usage: usage, UsageState: state}, err
 	}
 
 	c := upstream.NewOutputContext(sink)
@@ -558,7 +566,7 @@ func ReadPassthroughNonStreaming(ctx context.Context, resp *http.Response, sink 
 		c.Data(resp.StatusCode, contentType, body)
 	}
 	return &NonStreamingResult{
-		Usage:            usage,
+		Usage: usage, UsageState: state,
 		ResponseID:       responseID,
 		ImageCount:       wire.CountOpenAIResponseImageOutputsFromJSONBytes(body),
 		ImageFrameCount:  wire.CountOpenAIImageFramesFromJSON(body),
@@ -600,9 +608,10 @@ func ReadPassthroughSSEAsJSON(resp *http.Response, sink upstream.OutputSink, opt
 	}
 	finalResponse, ok := wire.ExtractCodexFinalResponse(bodyText)
 
-	usage := wire.ParseSSEUsageFromBody(bodyText)
+	usage, state := wire.ReadSSEUsage(bodyText)
 	if ok {
-		if parsedUsage, parsed := wire.ExtractOpenAIUsageFromJSONBytes(finalResponse); parsed {
+		if parsedUsage, observed, parsed := wire.ReadUsage(finalResponse); parsed {
+			state = max(state, observed)
 			*usage = parsedUsage
 		}
 
@@ -662,7 +671,7 @@ func ReadPassthroughSSEAsJSON(resp *http.Response, sink upstream.OutputSink, opt
 	}
 
 	return &NonStreamingResult{
-		Usage:            usage,
+		Usage: usage, UsageState: state,
 		ResponseID:       responseID,
 		ImageCount:       wire.CountOpenAIImageOutputsFromSSEBody(bodyText),
 		ImageFrameCount:  wire.CountOpenAIImageFramesFromSSE(bodyText),

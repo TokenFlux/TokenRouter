@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
 // TestUsageAccumulatorRetainsIndependentImageBuckets interleaves image details,
@@ -195,4 +197,23 @@ func TestUsageAccumulatorRejectsAmbiguousDuplicateAndCasedUsage(t *testing.T) {
 
 	_, ok := ExtractOpenAIUsageFromJSONBytes(raw)
 	require.False(t, ok)
+}
+
+// TestUsageEvidenceDoesNotEraseSnapshots checks that an invalid tail does not
+// hide earlier observations, including an explicit terminal zero.
+func TestUsageEvidenceDoesNotEraseSnapshots(t *testing.T) {
+	var acc UsageAccumulator
+	require.Equal(t, protocol.UsageMissing, acc.State())
+	acc.Observe([]byte(`{"output_tokens":"broken"}`))
+	require.Equal(t, protocol.UsageInvalid, acc.State())
+	acc.Observe([]byte(`{"input_tokens":0,"output_tokens":0}`))
+	require.Equal(t, protocol.UsageValid, acc.State())
+	acc.Observe([]byte(`{"input_tokens":1,"input_tokens":2}`))
+	require.Equal(t, protocol.UsageValid, acc.State())
+	require.Zero(t, acc.ForwardUsage().InputTokens)
+	for _, body := range []string{`{"usage":{"output_tokens":0}}`, `{"response":{"usage":{"input_tokens":0}}}`} {
+		_, state, ok := ReadUsage([]byte(body))
+		require.True(t, ok)
+		require.Equal(t, protocol.UsageValid, state)
+	}
 }

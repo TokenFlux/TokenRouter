@@ -348,6 +348,7 @@ func (s *Gemini) ForwardNative(ctx context.Context, output Output, provider *gat
 		RequestID:             requestID,
 		UpstreamHeaders:       result.UpstreamHeaders,
 		UpstreamResponseModel: result.UpstreamResponseModel,
+		UsageState:            result.TokenState(),
 		Usage:                 *usage,
 		Model:                 originalModel,
 		UpstreamModel:         mappedModel,

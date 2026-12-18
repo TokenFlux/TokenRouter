@@ -232,8 +232,8 @@ func ForwardConvertedAnthropic(
 		Duration:           result.Duration,
 		ClientDisconnect:   result.ClientDisconnect,
 		ProtocolConversion: result.ProtocolConversion,
-		NativeUsage:        &result.Usage,
-		Usage:              AnthropicUsageToOpenAI(&result.Usage),
+		Accounting:         protocol.InputDisjoint, UsageState: result.UsageState, NativeUsage: &result.Usage,
+		Usage: AnthropicUsageToOpenAI(&result.Usage),
 	}, err
 }
 

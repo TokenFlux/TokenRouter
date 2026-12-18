@@ -18,6 +18,7 @@ import (
 
 // NativeResult holds forwarding observations passed between protocol adapters and completion.
 type NativeResult struct {
+	UsageState protocol.UsageState // validated token presence, including zero
 	// UpstreamResponseModel records the upstream declaration before conversion.
 	// An empty value means no usable declaration was captured for this attempt.
 	UpstreamResponseModel string
@@ -78,11 +79,11 @@ func FromAttempt(result upstream.AttemptResult) *NativeResult {
 		Model:                 result.Model,
 		UpstreamModel:         result.UpstreamModel,
 		UpstreamResponseModel: result.UpstreamResponseModel,
-		Usage:                 result.Usage,
-		Stream:                result.Stream,
-		Duration:              result.Duration,
-		ClientDisconnect:      result.ClientDisconnect,
-		Timings:               result.Timings,
-		ProtocolConversion:    result.ProtocolConversion,
+		Usage:                 result.Usage, UsageState: result.TokenState(),
+		Stream:             result.Stream,
+		Duration:           result.Duration,
+		ClientDisconnect:   result.ClientDisconnect,
+		Timings:            result.Timings,
+		ProtocolConversion: result.ProtocolConversion,
 	}
 }

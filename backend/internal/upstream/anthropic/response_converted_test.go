@@ -549,3 +549,18 @@ func BenchmarkMessagesFirstContent(b *testing.B) {
 	}
 	b.ReportMetric(float64(total.Nanoseconds())/float64(b.N), "ns/first-content")
 }
+
+// TestConvertedReportedZero preserves an explicit usage observation even without a declared model.
+func TestConvertedReportedZero(t *testing.T) {
+	c := newConvertedAnthropicUsageCollector(nil, "id", "client", "up", time.Now(), true)
+	c.Observe("", []byte(`{"type":"message_delta","usage":{"output_tokens":0}}`))
+	require.True(t, c.Result(false).HasUsage)
+	require.NotNil(t, c.PartialResult())
+	require.Equal(t, protocol.UsageValid, c.Result(false).UsageState)
+	c.Observe("", []byte(`{"type":"message_delta","usage":{"output_tokens":"broken"}}`))
+	require.Equal(t, protocol.UsageValid, c.Result(false).UsageState)
+	invalid := newConvertedAnthropicUsageCollector(nil, "id", "client", "up", time.Now(), false)
+	invalid.Observe("", []byte(`{"type":"message_delta","usage":{"output_tokens":"broken"}}`))
+	require.Equal(t, protocol.UsageInvalid, invalid.Result(false).UsageState)
+	require.False(t, invalid.Result(false).HasUsage)
+}

@@ -59,6 +59,7 @@ type NativeAnthropicOptions struct {
 // Keeping only reader-owned fields avoids retaining an entire attempt behind
 // a pointer to its token counters.
 type NativeOutput struct {
+	UsageState protocol.UsageState // validated native counters
 	StreamResult
 	UpstreamResponseModel string
 }
@@ -83,7 +84,7 @@ func NativeAnthropicBuffered(ctx context.Context, resp *http.Response, c *upstre
 		return NativeOutput{}, o.InvalidJSON(ctx, resp, body, err, billingModel)
 	}
 
-	usage := protocolanthropic.ParseClaudeUsageFromResponseBody(body)
+	usage, state := protocolanthropic.ReadMessageUsage(body)
 
 	o.CopyHeaders(c.Writer.Header(), resp.Header)
 	contentType := strings.TrimSpace(resp.Header.Get("Content-Type"))
@@ -94,6 +95,7 @@ func NativeAnthropicBuffered(ctx context.Context, resp *http.Response, c *upstre
 	c.Data(resp.StatusCode, contentType, body)
 
 	return NativeOutput{
+		UsageState:            state,
 		StreamResult:          StreamResult{Usage: usage},
 		UpstreamResponseModel: modelObserver.Model(),
 	}, nil
@@ -139,10 +141,12 @@ func NativeAnthropicStreaming(ctx context.Context, resp *http.Response, c *upstr
 	}
 
 	usage := &upstream.TokenUsage{}
+	var state protocol.UsageState
 
 	clientDisconnected := false
 	result := func() NativeOutput {
 		return NativeOutput{
+			UsageState:            state,
 			StreamResult:          StreamResult{Usage: usage, ClientDisconnect: clientDisconnected},
 			UpstreamResponseModel: modelObserver.Model(),
 		}
@@ -266,7 +270,7 @@ func NativeAnthropicStreaming(ctx context.Context, resp *http.Response, c *upstr
 					sawTerminalEvent = true
 				}
 
-				protocolanthropic.ParseSSEUsagePassthrough(data, usage)
+				state = max(state, protocolanthropic.ParseSSEUsagePassthrough(data, usage))
 			} else {
 				trimmed := strings.TrimSpace(line)
 				if strings.HasPrefix(trimmed, "event:") && StreamEventIsTerminal(strings.TrimSpace(strings.TrimPrefix(trimmed, "event:")), "") {

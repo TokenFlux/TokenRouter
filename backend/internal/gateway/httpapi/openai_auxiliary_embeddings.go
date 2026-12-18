@@ -224,6 +224,7 @@ func (s *OpenAIAuxiliary) ForwardEmbeddings(
 		return nil, err
 	}
 	return &gatewayexecution.Observation{
+		UsageState:      result.UsageState,
 		RequestAttempt:  result.RequestAttempt,
 		RequestID:       result.RequestID,
 		UpstreamHeaders: result.UpstreamHeaders,

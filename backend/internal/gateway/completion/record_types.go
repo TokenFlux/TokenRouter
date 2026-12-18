@@ -10,6 +10,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
@@ -33,9 +34,9 @@ import (
 // and model-source choices shared with billing, usage, and routing consumers.
 const (
 	// InputInclusive includes cache buckets in the reported input total.
-	InputInclusive InputAccounting = 0
+	InputInclusive = protocol.InputInclusive
 	// InputDisjoint counts uncached input separately from cache reads and writes.
-	InputDisjoint InputAccounting = 1
+	InputDisjoint = protocol.InputDisjoint
 
 	BillingModeToken              = pricing.BillingModeToken              // token-count price mode
 	BillingModeImage              = pricing.BillingModeImage              // image-count price mode
@@ -55,10 +56,11 @@ var ErrModelPricingUnavailable = pricing.ErrModelPricingUnavailable
 
 // InputAccounting is selected at the upstream observation boundary. The
 // client protocol and the platform name cannot determine the token layout.
-type InputAccounting uint8
+type InputAccounting = protocol.InputAccounting
 
 // Result contains observed usage and metadata needed for completion processing.
 type Result struct {
+	UsageState protocol.UsageState // raw validity survives asynchronous capture
 	ImageUsage *billing.ImageUsage // Optional per-image quality and source evidence.
 	// Timings owns the frozen observations of the exchange producing this usage.
 	// Completion clones it before asynchronous processing and never mutates its values.

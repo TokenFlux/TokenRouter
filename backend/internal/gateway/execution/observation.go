@@ -27,7 +27,9 @@ import (
 
 // Observation holds OpenAI-compatible execution observations and private WebSocket replay state.
 type Observation struct {
-	RequestAttempt telemetry.RequestAttemptRef `json:"-"` // originating diagnostic dispatch reference
+	Accounting     protocolcore.InputAccounting // selected by the producing reader
+	UsageState     protocolcore.UsageState      // token evidence before compatible projection
+	RequestAttempt telemetry.RequestAttemptRef  `json:"-"` // originating diagnostic dispatch reference
 	// NativeUsage retains separate native token buckets when a non-OpenAI executor
 	// produced this compatible result. Completion uses that evidence to avoid
 	// reinterpreting native cache buckets as inclusive OpenAI input totals.
@@ -256,4 +258,19 @@ func (r *Observation) DetachUsage() *Observation {
 		copy.UpstreamWarning = &warning
 	}
 	return &copy
+}
+
+// TokenEvidence chooses the producer's declared layout even for a missing
+// or zero usage observation. It never guesses a layout from the counters.
+func (r *Observation) TokenEvidence() protocolcore.UsageEvidence {
+	if r.Accounting == protocolcore.InputDisjoint {
+		var tokens protocolcore.TokenUsage
+		if r.NativeUsage != nil {
+			tokens = *r.NativeUsage
+		}
+		return tokens.Evidence(r.UsageState, r.Accounting)
+	}
+	tokens := r.Usage.ImageTokenUsage()
+	tokens.ServerToolUse = r.Usage.ServerToolUse
+	return tokens.Evidence(r.UsageState, r.Accounting)
 }

@@ -2,6 +2,7 @@ package mediaentry
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
@@ -21,7 +22,7 @@ func TestClaimedVideoSurvivesQueueOverflow(t *testing.T) {
 	pool.Start()
 	h := New(Bindings{Common: attemptsupport.Bindings{Support: &attemptsupport.Support{Submission: httpapi.NewCompletionSubmission(pool, true)}}})
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
-	c.Request = httptest.NewRequest("GET", "/v1/videos/example", nil)
+	c.Request = httptest.NewRequest(http.MethodGet, "/v1/videos/example", nil)
 	block, release := make(chan struct{}), make(chan struct{})
 	pool.Submit(func(context.Context) { close(block); <-release })
 	<-block

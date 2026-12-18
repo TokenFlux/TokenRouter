@@ -166,7 +166,7 @@ func ForwardNativeMessages(ctx context.Context, body []byte, defaultMappedModel 
 		Stream:           clientStream,
 		Duration:         time.Since(startTime),
 		ClientDisconnect: observed.ClientDisconnect,
-		NativeUsage:      observed.Usage,
-		Usage:            AnthropicUsageToOpenAI(observed.Usage),
+		Accounting:       protocol.InputDisjoint, UsageState: observed.UsageState, NativeUsage: observed.Usage,
+		Usage: AnthropicUsageToOpenAI(observed.Usage),
 	}, err
 }

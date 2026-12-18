@@ -163,6 +163,8 @@ func imageCompletion(req *ir.Request, diag *images.AttemptDiagnostics, model, en
 	}
 	if usage := diag.Usage; usage != nil {
 		native := usage.ToTokenUsage()
+		out.Accounting = protocol.InputDisjoint
+		out.UsageState = protocol.UsageValid
 		out.NativeUsage = &native
 		out.Usage = openai.ForwardUsage{
 			InputTokens:              native.InputTokens + native.CacheReadInputTokens + native.CacheCreationInputTokens,

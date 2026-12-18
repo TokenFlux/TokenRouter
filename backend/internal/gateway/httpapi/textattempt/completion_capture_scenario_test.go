@@ -99,6 +99,7 @@ func TestCompletionCaptureBeforeSubmission(t *testing.T) {
 					}
 					if mode == "partial" {
 						result.ClientDisconnect = true
+						result.Accounting = protocol.InputDisjoint
 						result.NativeUsage = &protocol.TokenUsage{InputTokens: 10, OutputTokens: 6}
 					}
 					logs, funds := &testkit.UsageLogStore{}, &testkit.SettlementStore{}

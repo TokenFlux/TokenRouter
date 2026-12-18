@@ -894,17 +894,23 @@ func (c *convertedAnthropicUsageCollector) Observe(
 	eventHeader string,
 	payload []byte,
 ) {
-	if len(payload) == 0 || wirejson.ValidateUsageEnvelope(payload) != nil {
+	if len(payload) == 0 {
+		return
+	}
+	if wirejson.ValidateUsageEnvelope(payload) != nil {
+		c.identity.UsageState = max(c.identity.UsageState, protocol.UsageInvalid)
 		return
 	}
 	var event protocolanthropic.AnthropicStreamEvent
 	if err := json.Unmarshal(payload, &event); err != nil {
+		c.identity.UsageState = max(c.identity.UsageState, protocol.UsageInvalid)
 		return
 	}
 	if event.Type == "" {
 		event.Type = strings.TrimSpace(eventHeader)
 	}
-	protocolanthropic.NormalizeStreamUsage(payload, &event, &c.usage)
+	state := protocolanthropic.NormalizeStreamUsage(payload, &event, &c.usage)
+	c.identity.UsageState = max(c.identity.UsageState, state)
 }
 
 // Result preserves disjoint native token buckets and the response model
@@ -913,18 +919,18 @@ func (c *convertedAnthropicUsageCollector) Observe(
 func (c *convertedAnthropicUsageCollector) Result(clientDisconnect bool) *upstream.AttemptResult {
 	out := c.identity
 	out.Usage = c.usage
-	out.HasUsage = c.usage != (upstream.TokenUsage{})
+	out.HasUsage = out.UsageState == protocol.UsageValid
 	out.UpstreamResponseModel = c.models.Model()
 	out.Duration = time.Since(c.startTime)
 	out.ClientDisconnect = clientDisconnect
 	return &out
 }
 
-// PartialResult returns c.Result(false) when positive token counters or a raw
+// PartialResult retains explicitly reported zero counts or a raw
 // upstream model declaration were observed prior to buffered failure. Absent
 // usage and model observations return nil so unstarted failures record nothing.
 func (c *convertedAnthropicUsageCollector) PartialResult() *upstream.AttemptResult {
-	if c.usage == (upstream.TokenUsage{}) && c.models.Model() == "" {
+	if c.identity.UsageState != protocol.UsageValid && c.usage == (upstream.TokenUsage{}) && c.models.Model() == "" {
 		return nil
 	}
 	return c.Result(false)

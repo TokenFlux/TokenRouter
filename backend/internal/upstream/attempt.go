@@ -52,6 +52,8 @@ type AttemptInput struct {
 // Executors can return partial evidence together with an error; the gateway
 // interprets completion eligibility and retry policy for its request protocol.
 type AttemptResult struct {
+	// UsageState preserves wire validity independently of media completion.
+	UsageState     protocol.UsageState
 	RequestAttempt telemetry.RequestAttemptRef `json:"-"` // originating diagnostic dispatch reference
 	// UpstreamResponseModel records the model declared before client-facing
 	// conversion. Empty means this attempt supplied no retained model declaration.
@@ -287,4 +289,16 @@ func CountLosses(losses []ir.Loss) map[string]int {
 		counts[string(loss.Kind)]++
 	}
 	return counts
+}
+
+// TokenState retains the reader's explicit validity when available. Native
+// readers can also flag the presence of zero counters through HasUsage.
+func (r *AttemptResult) TokenState() protocol.UsageState {
+	if r.UsageState != protocol.UsageMissing {
+		return r.UsageState
+	}
+	if r.HasUsage {
+		return protocol.UsageValid
+	}
+	return protocol.UsageMissing
 }

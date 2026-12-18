@@ -266,6 +266,7 @@ func Gemini(ctx context.Context, p GeminiPorts, in GeminiInput) (*gatewayexecuti
 		RequestID:             result.RequestID,
 		UpstreamHeaders:       result.UpstreamHeaders,
 		UpstreamResponseModel: result.UpstreamResponseModel,
+		UsageState:            result.TokenState(),
 		Usage:                 result.Usage,
 		Model:                 originalModel,
 		UpstreamModel:         billingModel,

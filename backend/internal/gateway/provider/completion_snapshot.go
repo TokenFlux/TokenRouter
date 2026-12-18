@@ -10,6 +10,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
@@ -46,10 +47,10 @@ func ChatForwardResult(r *openai.CompatResponseResult, billing string) *gatewaye
 		return nil
 	}
 	return &gatewayexecution.Observation{
-		RequestID:          r.RequestID,
-		ResponseID:         r.ResponseID,
-		UpstreamHeaders:    r.UpstreamHeaders,
-		Usage:              r.Usage,
+		RequestID:       r.RequestID,
+		ResponseID:      r.ResponseID,
+		UpstreamHeaders: r.UpstreamHeaders,
+		Usage:           r.Usage, UsageState: r.UsageState,
 		ModelIdentity:      gatewayexecution.ModelIdentity{Model: r.Model, BillingModel: billing, UpstreamModel: r.UpstreamModel, UpstreamResponseModel: r.UpstreamResponseModel},
 		ConversationResult: gatewayexecution.ConversationResult{UpstreamResponseServiceTier: r.ServiceTier, ServiceTier: r.ResolvedTier, ReasoningEffort: r.ReasoningEffort},
 		Stream:             r.Stream,
@@ -147,7 +148,6 @@ func ProjectMessagesCompletionResult(v *gatewayexecution.NativeResult, a *provid
 		return nil
 	}
 	out := &completion.Result{
-		Accounting:                  completion.InputDisjoint,
 		RequestID:                   v.RequestID,
 		Model:                       v.Model,
 		UpstreamModel:               v.UpstreamModel,
@@ -170,26 +170,10 @@ func ProjectMessagesCompletionResult(v *gatewayexecution.NativeResult, a *provid
 		ImageSizeSource:             v.ImageSizeSource,
 		ImageSizeBreakdown:          v.ImageSizeBreakdown,
 		SearchCount:                 v.SearchCount,
-
-		Usage: completion.TokenUsage{
-			InputTokens:              v.Usage.InputTokens,
-			OutputTokens:             v.Usage.OutputTokens,
-			CacheCreationInputTokens: v.Usage.CacheCreationInputTokens,
-			CacheReadInputTokens:     v.Usage.CacheReadInputTokens,
-			CacheCreation5mTokens:    v.Usage.CacheCreation5mTokens,
-			CacheCreation1hTokens:    v.Usage.CacheCreation1hTokens,
-			ImageInputTokens:         v.Usage.ImageInputTokens,
-			ImageCacheReadTokens:     v.Usage.ImageCacheReadTokens,
-			ImageOutputTokens:        v.Usage.ImageOutputTokens,
-			Speed:                    v.Usage.Speed,
-		},
 	}
+	captureTokenEvidence(out, v.Usage.Evidence(v.UsageState, protocol.InputDisjoint), a)
 	if v.AudioUsage != nil {
 		out.AudioUsage = &completion.AudioUsage{Mode: v.AudioUsage.Mode, DurationOrUnits: v.AudioUsage.DurationOrUnits}
-	}
-	if a != nil && a.Platform == provider.PlatformDeepseek {
-		out.DeepSeekSearchCalls = v.Usage.ServerToolUse.Search + v.Usage.ServerToolUse.ImageSearch
-		out.DeepSeekFetchCalls = v.Usage.ServerToolUse.Fetch
 	}
 	return completion.SnapshotResult(out)
 }
@@ -198,17 +182,12 @@ func ProjectMessagesCompletionResult(v *gatewayexecution.NativeResult, a *provid
 // completion usage and metadata. Nil input returns nil, and header-derived
 // upstream IDs are omitted for WS turns.
 //
-// When NativeUsage is present, it replaces the compatibility token buckets
-// together and marks the result as native. This retains cache-duration buckets
-// and Speed from the original Messages usage so billing does not mix
-// incompatible token representations. SnapshotResult then separates the
-// mutable pointers and collections used by worker normalization.
+// Token evidence determines the cache layout before the snapshot is frozen.
 func ProjectOpenAICompletionResult(v *gatewayexecution.Observation, a *provider.Record) *completion.Result {
 	if v == nil {
 		return nil
 	}
 	out := &completion.Result{
-		Accounting:                  completion.InputInclusive,
 		RequestID:                   v.RequestID,
 		ResponseID:                  v.ResponseID,
 		Model:                       v.Model,
@@ -246,56 +225,37 @@ func ProjectOpenAICompletionResult(v *gatewayexecution.Observation, a *provider.
 		DeepSeekTTSChars:            v.DeepSeekTTSChars,
 		DeepSeekASRHours:            v.DeepSeekASRHours,
 		DeepSeekToolStandalone:      v.DeepSeekToolStandalone,
-
-		Usage: completion.TokenUsage{
-			InputTokens:              v.Usage.InputTokens,
-			OutputTokens:             v.Usage.OutputTokens,
-			CacheCreationInputTokens: v.Usage.CacheCreationInputTokens,
-			CacheReadInputTokens:     v.Usage.CacheReadInputTokens,
-			ImageInputTokens:         v.Usage.ImageInputTokens,
-			ImageCacheReadTokens:     v.Usage.ImageCacheReadTokens,
-			ImageOutputTokens:        v.Usage.ImageOutputTokens,
-		},
 	}
+	captureTokenEvidence(out, v.TokenEvidence(), a)
 	if v.AudioUsage != nil {
 		out.AudioUsage = &completion.AudioUsage{Mode: v.AudioUsage.Mode, DurationOrUnits: v.AudioUsage.DurationOrUnits}
 	}
 	// Forward raw 30m and 12h counters whenever upstream supplied a lifetime
 	// detail object so SettleCacheWrite can reconcile partial, missing-total,
 	// or overreported splits and record administrator anomaly diagnostics.
-	if details := v.Usage.CacheWriteDetails; details != nil {
+	if details := v.Usage.CacheWriteDetails; out.Accounting == protocol.InputInclusive && details != nil {
 		out.Usage.CacheCreation30mTokens = new(details.Tokens30m)
 		out.Usage.CacheCreation12hTokens = new(details.Tokens12h)
 	}
-	// Replace the token set together when the source was native Messages usage;
-	// its cache-duration and Speed fields must accompany that representation into billing.
-	if v.NativeUsage != nil {
-		out.Accounting = completion.InputDisjoint
-		out.Usage = completion.TokenUsage{
-			InputTokens:              v.NativeUsage.InputTokens,
-			OutputTokens:             v.NativeUsage.OutputTokens,
-			CacheCreationInputTokens: v.NativeUsage.CacheCreationInputTokens,
-			CacheReadInputTokens:     v.NativeUsage.CacheReadInputTokens,
-			CacheCreation5mTokens:    v.NativeUsage.CacheCreation5mTokens,
-			CacheCreation1hTokens:    v.NativeUsage.CacheCreation1hTokens,
-			ImageInputTokens:         v.NativeUsage.ImageInputTokens,
-			ImageCacheReadTokens:     v.NativeUsage.ImageCacheReadTokens,
-			ImageOutputTokens:        v.NativeUsage.ImageOutputTokens,
-			Speed:                    v.NativeUsage.Speed,
-		}
+	return completion.SnapshotResult(out)
+}
+
+// captureTokenEvidence projects the authoritative layout once. In particular,
+// server tools must not be counted in both the native and compatible views.
+func captureTokenEvidence(out *completion.Result, e protocol.UsageEvidence, a *provider.Record) {
+	out.Accounting = e.Accounting
+	out.UsageState = e.State
+	u := e.Tokens
+	out.Usage = completion.TokenUsage{
+		InputTokens: u.InputTokens, OutputTokens: u.OutputTokens,
+		CacheCreationInputTokens: u.CacheCreationInputTokens, CacheReadInputTokens: u.CacheReadInputTokens,
+		CacheCreation5mTokens: u.CacheCreation5mTokens, CacheCreation1hTokens: u.CacheCreation1hTokens,
+		ImageInputTokens: u.ImageInputTokens, ImageCacheReadTokens: u.ImageCacheReadTokens, ImageOutputTokens: u.ImageOutputTokens, Speed: u.Speed,
 	}
 	if !out.DeepSeekToolStandalone && a != nil && a.Platform == provider.PlatformDeepseek {
-		// Model-API server-side tool counts come from whichever usage representation
-		// owns this attempt so converted Messages results are not counted twice.
-		if v.NativeUsage != nil {
-			out.DeepSeekSearchCalls += v.NativeUsage.ServerToolUse.Search + v.NativeUsage.ServerToolUse.ImageSearch
-			out.DeepSeekFetchCalls += v.NativeUsage.ServerToolUse.Fetch
-		} else {
-			out.DeepSeekSearchCalls += v.Usage.ServerToolUse.Search + v.Usage.ServerToolUse.ImageSearch
-			out.DeepSeekFetchCalls += v.Usage.ServerToolUse.Fetch
-		}
+		out.DeepSeekSearchCalls += u.ServerToolUse.Search + u.ServerToolUse.ImageSearch
+		out.DeepSeekFetchCalls += u.ServerToolUse.Fetch
 	}
-	return completion.SnapshotResult(out)
 }
 
 // completionUserSummary extracts user fields used when constructing payer
@@ -346,7 +306,7 @@ func ImagesForwardResult(result upstream.AttemptResult, parsed *upstream.ImageRe
 		imageCount = 0
 	}
 	return &gatewayexecution.Observation{
-		RequestAttempt:  result.RequestAttempt,
+		RequestAttempt: result.RequestAttempt, UsageState: result.TokenState(),
 		RequestID:       result.RequestID,
 		UpstreamHeaders: result.UpstreamHeaders,
 		Usage: protocolopenai.ForwardUsage{

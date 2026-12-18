@@ -18,6 +18,7 @@ import (
 
 // Observation holds independent usage, output, completion, and response-model evidence.
 type Observation struct {
+	UsageState protocol.UsageState // validated counter evidence, independent of semantic output
 	// HasUsage, Semantic, and Terminal describe different aspects of one payload.
 	// A usage-only delta can set HasUsage without Semantic or Terminal, and a
 	// message_stop event can set Terminal without reporting either other flag.
@@ -40,7 +41,8 @@ type Observation struct {
 // are absent; callers establish HTTP delivery and JSON validity separately.
 func ObserveMessage(data string) Observation {
 	value := gjson.Parse(data)
-	observed := Observation{HasUsage: hasUsageFields(value.Get("usage")), Terminal: true, Model: protocol.NormalizeResponseModel(protocol.ResponseModelString([]byte(data), "model"))}
+	state := protocol.InspectUsage(value.Get("usage"))
+	observed := Observation{UsageState: state, HasUsage: state == protocol.UsageValid, Terminal: true, Model: protocol.NormalizeResponseModel(protocol.ResponseModelString([]byte(data), "model"))}
 	value.Get("content").ForEach(func(_, block gjson.Result) bool {
 		observed.Semantic = observed.Semantic || semanticBlock(block)
 		return true
@@ -70,7 +72,8 @@ func ObserveEvent(data string) Observation {
 			observed.Model = ""
 		}
 	case "message_delta":
-		observed.HasUsage = hasUsageFields(value.Get("usage"))
+		observed.UsageState = protocol.InspectUsage(value.Get("usage"))
+		observed.HasUsage = observed.UsageState == protocol.UsageValid
 	case "content_block_start":
 		observed.Semantic = semanticBlock(value.Get("content_block"))
 	case "content_block_delta":
@@ -84,19 +87,6 @@ func ObserveEvent(data string) Observation {
 		observed.Terminal = true
 	}
 	return observed
-}
-
-// hasUsageFields reports whether a recognized usage counter is present and
-// nonnull. The counter's value need not be positive, allowing an upstream
-// zero-token report to remain distinct from missing usage evidence.
-func hasUsageFields(value gjson.Result) bool {
-	for _, field := range []string{"input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "cached_tokens", "cache_creation.ephemeral_5m_input_tokens", "cache_creation.ephemeral_1h_input_tokens"} {
-		v := value.Get(field)
-		if v.Exists() && v.Type != gjson.Null {
-			return true
-		}
-	}
-	return false
 }
 
 // semanticBlock reports whether a Messages content block contains observable
