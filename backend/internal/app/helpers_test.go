@@ -903,6 +903,11 @@ type labProvider struct {
 // labOptions configures providers, group protocol routing, and timeouts for
 // newProtocolLabRouter.
 type labOptions struct {
+	SocketDialer openai.WSClientDialer
+	Live         *matrixLive
+
+	// LocalTarget forces all HTTP exchanges onto a disposable test server.
+	LocalTarget         string
 	Recording           *gatewaytestkit.Recording                             // optional persistent stores and calculator for settlement tests
 	Images              config.GatewayImagesConfig                            // optional image admission and stream budgets
 	Providers           []labProvider                                         // ordered provider candidates bound to the lab group
@@ -981,7 +986,8 @@ type protocolLabRouter struct {
 // protocolLabTransport executes outbound upstream HTTP requests through a real
 // httpclient.UpstreamPool with a bounded response-header timeout.
 type protocolLabTransport struct {
-	httpclient.UpstreamTransport // unimplemented interface methods remain unused
+	localTarget                  string // optional forced local server for full-route tests
+	httpclient.UpstreamTransport        // unimplemented interface methods remain unused
 	// pool owns local HTTP keep-alive connections and closes idle sockets in test cleanup.
 	pool          *httpclient.UpstreamPool  // real outbound connection pool
 	headerTimeout time.Duration             // response header wait budget
@@ -4321,6 +4327,13 @@ func (t *protocolLabTransport) Do(req *http.Request, proxy string, id int64, _ i
 		if base == "" && id > 0 && t.providers != nil {
 			base = t.localEndpointOverride(id)
 		}
+		if t.localTarget != "" {
+			parsed, err := url.Parse(t.localTarget)
+			if err != nil || parsed.Hostname() != "127.0.0.1" || parsed.Scheme != "http" || proxy != "" {
+				return nil, errors.New("invalid local test upstream")
+			}
+			base = t.localTarget
+		}
 		if base != "" {
 			if parsed, err := url.Parse(base); err == nil && parsed.Host != "" {
 				cloned := req.Clone(req.Context())
@@ -5460,6 +5473,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	}
 
 	transport := &protocolLabTransport{
+		localTarget:   opts.LocalTarget,
 		pool:          httpclient.NewUpstreamPool(),
 		headerTimeout: headerTimeout,
 		providers:     providerStore,
@@ -5591,7 +5605,10 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 			return (gatewayprovider.ModelPolicy{Record: value}).NormalizeOpenAI(model)
 		},
 	}
-	connections := openaiws.NewOpenAIWSConnections(openAIWSPoolOptions(cfg), nil)
+	connections := openaiws.NewOpenAIWSConnections(openAIWSPoolOptions(cfg), opts.SocketDialer)
+	if opts.SocketDialer != nil {
+		connections.Pool().SetClientDialerForTest(opts.SocketDialer)
+	}
 	tb.Cleanup(connections.Close)
 	agentIdentity := gatewayprovider.NewExecutionAgentIdentity(&providercore.OpenAITaskCoordinator{}, providerStore, nil, connections.InvalidateProvider)
 	output := provideOpenAIResponseOutput(
@@ -5714,7 +5731,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	})
 	qoderRuntime.BindAttemptActivity(activity.Enter)
 
-	imageTargets := provideImageDependencies(cfg, source.Auxiliary, provideOpenAIImages(source.Text, activity), source.Grok, nil, geminiRuntime, nil, nil, nil, nil, nil, activity)
+	imageTargets := provideImageDependencies(cfg, source.Auxiliary, provideOpenAIImages(source.Text, activity), source.Grok, nil, geminiRuntime, geminiRuntime.Tokens, health, nil, nil, nil, activity)
 	imageTargets.GrokProber = nil
 	unified := provideUnifiedTextExecutor(
 		source.Responses, messagesExec, geminiExec, antigravityExec,
@@ -5801,12 +5818,23 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	mediaRuntime := mediaentry.New(mediaBindings(
 		source.Responses, credentials, keys, funding, commonOpenAI, resources, nil, cfg,
 		source.Grok, provideGrokVideoTasks(cache, cfg), source.Auxiliary,
-		provideOpenAIImages(source.Text, activity), planner, cache, nil, nil,
+		provideOpenAIImages(source.Text, activity), planner, cache,
+		provideSystemOneExecutor(cfg, transport, nil, health, prices, activity),
+		provideDeepSeekToolsExecutor(cfg, transport, nil, nil, health, activity),
 	))
 	mediaHTTP := provideMediaHTTP(mediaRuntime, activity)
 	auxiliaryHTTP := provideAuxiliaryHTTP(mediaRuntime, activity)
 	liveHTTP := provideLiveHTTP(nil, nil, nil, nil, nil)
-	searchHTTP := gatewayhttp.NewSearchHandler(gatewayhttp.SearchPorts{})
+	if opts.Live != nil {
+		group.AllowLive = true
+		live := &gatewayhttp.OpenAILiveExecutor{
+			Requests: source.Auxiliary.Requests, Selection: compatChoices, Routes: planner, Usage: recorders.OpenAI,
+			Store: opts.Live, Leases: opts.Live, Attestation: opts.Live, AttestationCipher: openai.NewLiveAttestationCipher("synthetic-secret"),
+			Background: opts.Live.schedule,
+		}
+		liveHTTP = provideLiveHTTP(live, funding, concurrency, nil, activity)
+	}
+	searchHTTP := ProvideGatewaySearchHTTP(&gatewayprovider.GrokSearchExecutor{Transport: transport}, compatChoices, funding, concurrency, keys, nil, nil, cfg, nil, activity, recorders)
 	publicUsage := usagehttp.NewPublicUsageHandler(nil, nil, nil, nil, usagehttp.PublicUsageContext{
 		Key: keyhttp.GetAPIKeyFromContext,
 		Billing: func(c *gin.Context) (*billing.APIKeyBillingContext, bool) {

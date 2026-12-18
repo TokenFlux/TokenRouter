@@ -246,7 +246,9 @@ make -C backend generate
 
 全协议[执行矩阵](../../backend/internal/app/testdata/golden/execution_matrix.tsv)以单个启用目标枚举原生与可转换组合，区分 Gemini 对话、生图、编辑和 OpenAI 的不同 OAuth 身份。未列出的组合须拒绝。该矩阵表示协议资格，提供商与最终模型还需满足实际执行条件。
 
-`TestGatewayExecutionMatrix` 对照入口、业务操作和辅助权限，`TestExecutionEvidence` 检查对应测试函数仍存在。变更路线时，先补充可执行场景并审查拒绝组合，再对照基线。函数存在检查不代替运行相应测试。平台适配器不能相互导入，旧包路径由架构门禁拒绝。
+`TestGatewayExecutionMatrix` 对每个可达组合建立独立子测试，使用应用路由、合成凭据和本地 HTTP 或 WebSocket 上游检查请求、响应及完成记录。新增操作需在 `executionRoute.execute` 或相应场景中提供测试输入、交付标记和完成判据。辅助操作由 `TestExecutionEvidence` 检查测试归属。
+
+运行 `python3 tools/check_gateway_mutations.py` 验证关键回归用例。脚本先在原代码运行指定测试，再用临时 Go overlay 单独引入错误。只有目标用例确实失败才通过，编译错误、找不到测试或替换位置失效均会导致检查失败。脚本无需真实凭据，不更改源码与黄金文件。
 
 协议转换与网关兼容路由按 T1 到 T6 分六层验证。T1 到 T5 为无标签单元测试，无需 Docker 与外网；T6 驱动真实 CLI 客户端子进程，默认跳过，推送前快检 `tools/check_changed.py` 不启动 T6。
 

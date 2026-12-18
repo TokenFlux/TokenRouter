@@ -114,7 +114,7 @@ func TestProtocolLabStage7RouteMatrixComplete(t *testing.T) {
 		for idx, row := range routeRows {
 			subName := fmt.Sprintf("%02d_%s_to_%s_%s_%s", idx+1, row.ClientProtocol, row.Platform, row.ProviderType, row.UpstreamProtocol)
 			t.Run(subName, func(t *testing.T) {
-				runStage7RouteTableGatewayCell(t, row)
+				runStage7RouteTableGatewayCell(t, row, "")
 			})
 		}
 	})
@@ -280,7 +280,7 @@ func scanPackageTopLevelDecls(tb testing.TB, dir string, testsOnly bool) map[str
 // newProtocolLabRouter for a single [route_table]
 // row from testdata/golden/routes.txt. It asserts HTTP 200 status, zero strict
 // upstream request violations, valid client SSE stream grammar, and one settled UsageLog.
-func runStage7RouteTableGatewayCell(t *testing.T, row conversionRouteEntry) {
+func runStage7RouteTableGatewayCell(t *testing.T, row conversionRouteEntry, mode string) {
 	t.Helper()
 	clientSpec := stage7ClientSpecForProtocol(row.ClientProtocol)
 	reqBody := stage7SampleClientStreamRequest(row.ClientProtocol, clientSpec.defaultModel, "Stage 7 ping")
@@ -323,6 +323,8 @@ func runStage7RouteTableGatewayCell(t *testing.T, row conversionRouteEntry) {
 		require.Empty(t, testkit.ValidateStreamGrammar(row.ClientProtocol, frames, testkit.GrammarOptions{}))
 		require.Len(t, qoderUp.Bodies(), 1)
 		require.Len(t, lab.UsageLogs(), 1)
+		require.Equal(t, 14, lab.UsageLogs()[0].InputTokens)
+		require.Equal(t, 4, lab.UsageLogs()[0].OutputTokens)
 		return
 	}
 
@@ -341,7 +343,7 @@ func runStage7RouteTableGatewayCell(t *testing.T, row conversionRouteEntry) {
 		defer upSrv.Close()
 
 		lab := newProtocolLabRouter(t, labOptions{
-			Providers: []labProvider{makeLabProviderSpec(701, 0, upSrv.URL, provSpec)},
+			LocalTarget: upSrv.URL, Providers: []labProvider{withMatrixAuth(t, makeLabProviderSpec(701, 0, upSrv.URL, provSpec), mode)},
 		})
 		gwSrv := httptest.NewServer(lab)
 		defer gwSrv.Close()
@@ -354,6 +356,7 @@ func runStage7RouteTableGatewayCell(t *testing.T, row conversionRouteEntry) {
 		require.NoError(t, fErr)
 		require.Empty(t, testkit.ValidateStreamGrammar(row.ClientProtocol, frames, testkit.GrammarOptions{}))
 		require.Len(t, lab.UsageLogs(), 1)
+		assertMatrixTextExchange(t, lab, mockH, row, mode)
 		return
 	}
 
@@ -367,7 +370,7 @@ func runStage7RouteTableGatewayCell(t *testing.T, row conversionRouteEntry) {
 	defer upSrv.Close()
 
 	lab := newProtocolLabRouter(t, labOptions{
-		Providers: []labProvider{makeLabProviderSpec(701, 0, upSrv.URL, provSpec)},
+		LocalTarget: upSrv.URL, Providers: []labProvider{withMatrixAuth(t, makeLabProviderSpec(701, 0, upSrv.URL, provSpec), mode)},
 	})
 	gwSrv := httptest.NewServer(lab)
 	defer gwSrv.Close()
@@ -384,6 +387,7 @@ func runStage7RouteTableGatewayCell(t *testing.T, row conversionRouteEntry) {
 	require.NoError(t, fErr)
 	require.Empty(t, testkit.ValidateStreamGrammar(row.ClientProtocol, frames, testkit.GrammarOptions{}))
 	require.Len(t, lab.UsageLogs(), 1)
+	assertMatrixTextExchange(t, lab, mockH, row, mode)
 }
 
 // runStage7OffTableClientToolLoweringScopes exercises every HTTP and WebSocket

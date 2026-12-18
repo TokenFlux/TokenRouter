@@ -16,10 +16,16 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewayredis "github.com/TokenFlux/TokenRouter/internal/gateway/rediscache"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/video"
 	"github.com/TokenFlux/TokenRouter/internal/infra/timingwheel"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	providerpg "github.com/TokenFlux/TokenRouter/internal/provider/postgres"
+	"github.com/TokenFlux/TokenRouter/internal/testutil/rediscontainer"
 	usagepg "github.com/TokenFlux/TokenRouter/internal/usage/postgres"
 )
 
@@ -51,7 +57,10 @@ type nativeCompletionSQL struct {
 
 // GetModelPricing returns fixed input and output prices for the completion
 // fixture.
-func (nativeCompletionCatalog) GetModelPricing(string) *pricing.CatalogModelPricing {
+func (nativeCompletionCatalog) GetModelPricing(model string) *pricing.CatalogModelPricing {
+	if model == "grok-imagine-video-1.5" {
+		return &pricing.CatalogModelPricing{CatalogRules: pricing.CatalogRules{VideoPrices: pricing.MediaPrices{"720p": 0.14}}}
+	}
 	return &pricing.CatalogModelPricing{InputCostPerToken: 0.01, OutputCostPerToken: 0.02}
 }
 
@@ -86,6 +95,7 @@ func TestNativeCompletionRuntimeOneFinancialEffect(t *testing.T) {
 	calculator := billing.NewCalculator(nativeCompletionCatalog{}, billing.CalculatorOptions{})
 	prices := billing.NewPriceResolver(nil, calculator, nil, nil, nil)
 	recorders := NewCompletionRecordersForTest(nil, rates, calculator, prices, funds, logs, nil, nil, deferred, nil, nil, health, tasks, cfg)
+	t.Run("video", func(t *testing.T) { verifyVideoSettlementReplay(t, f, recorders.OpenAI) })
 	for _, openAI := range []bool{false, true} {
 		name := "messages"
 		if openAI {
@@ -127,4 +137,57 @@ func TestNativeCompletionRuntimeOneFinancialEffect(t *testing.T) {
 			require.Equal(t, 1, facts)
 		})
 	}
+}
+
+// verifyVideoSettlementReplay covers the interval between a successful SQL
+// commit and a lost acknowledgement. Releasing the Redis claim permits another
+// reader, but its new diagnostic identity cannot cause a second financial effect.
+func verifyVideoSettlementReplay(t *testing.T, f *databaseFixture, recorder *completion.Recorder) {
+	ctx := t.Context()
+	user, err := f.client.User.Create().SetEmail("video@fixture.test").SetPasswordHash("fixture-only").SetBalance(10).Save(ctx)
+	require.NoError(t, err)
+	key, err := f.client.APIKey.Create().SetUserID(user.ID).SetName("video").SetKey("sk-video-fixture").SetQuota(100).SetBillingMode("balance").Save(ctx)
+	require.NoError(t, err)
+	target, err := f.client.Provider.Create().SetName("video").SetPlatform("grok").SetType("apikey").Save(ctx)
+	require.NoError(t, err)
+	const model = "grok-imagine-video-1.5"
+	task := video.TaskKey{ID: "job-replay", UserID: user.ID, KeyID: key.ID}
+	store := gatewayredis.NewGatewayCache(rediscontainer.New(t))
+	claims, ok := store.(session.GrokVideoBillingCache)
+	require.True(t, ok)
+	jobs := video.NewVideoTasks(store, claims, video.VideoOptions{})
+	group := int64(42)
+	jobs.Submit(ctx, video.Submission{UserID: user.ID, KeyID: key.ID, ProviderID: target.ID, GroupID: &group, Model: model}, &execution.Observation{
+		ResponseID: task.ID, VideoResult: execution.VideoResult{VideoResolution: "720p", VideoDurationSeconds: 12},
+	}, nil)
+	for _, requestID := range []string{"download", "poll"} {
+		observed := &execution.Observation{ResponseID: task.ID, VideoResult: execution.VideoResult{VideoState: "completed", VideoCount: 1, VideoDurationSeconds: 9}}
+		receipt := jobs.ClaimObservation(ctx, task, observed, nil)
+		require.NotNil(t, receipt)
+		require.Equal(t, "720p", receipt.VideoResolution)
+		require.Equal(t, 9, receipt.VideoDurationSeconds)
+		require.Nil(t, jobs.ClaimObservation(ctx, task, observed, nil))
+		input := &completion.Input{
+			RequestID: requestID, BillingKey: receipt.RequestID, QuotaUpdates: true,
+			Result:             gatewayprovider.ProjectOpenAICompletionResult(receipt, &provider.Record{ID: target.ID, Platform: "grok"}),
+			APIKey:             &completion.KeySnapshot{ID: key.ID, Key: key.Key, BillingMode: "balance", Quota: 100},
+			User:               &completion.PayerSnapshot{ID: user.ID, Balance: 10},
+			Provider:           &completion.ProviderSnapshot{ID: target.ID, Platform: "grok", Type: "apikey", RateMultiplier: 1},
+			RequestPayloadHash: billing.HashUsageRequestPayload([]byte(task.ID)),
+		}
+		require.Equal(t, "grok-video:job-replay", input.SettlementKey())
+		require.NoError(t, recorder.Record(ctx, input))
+		if requestID == "download" {
+			require.NoError(t, jobs.ReleaseGrokVideoBilling(ctx, task.ID, user.ID, key.ID))
+		}
+	}
+	var balance, quota float64
+	require.NoError(t, f.db.QueryRowContext(ctx, "SELECT balance FROM users WHERE id=$1", user.ID).Scan(&balance))
+	require.NoError(t, f.db.QueryRowContext(ctx, "SELECT quota_used FROM api_keys WHERE id=$1", key.ID).Scan(&quota))
+	const cost = 9 * 0.14
+	require.InDelta(t, 10-cost, balance, 1e-8)
+	require.InDelta(t, cost, quota, 1e-8)
+	var count int
+	require.NoError(t, f.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM usage_logs WHERE billing_key=$1 AND api_key_id=$2 AND video_duration_seconds=9", completion.StableVideoRequestID(task.ID), key.ID).Scan(&count))
+	require.Equal(t, 1, count)
 }
