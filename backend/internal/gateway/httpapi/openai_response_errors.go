@@ -367,11 +367,7 @@ func (p *OpenAIResponseOutput) ResponseError(
 		Detail:             upstreamDetail,
 	}, telemetry.RequestAttemptFromResponse(resp))
 	if kind == "failover" {
-		return nil, &forwardcore.UpstreamFailoverError{
-			StatusCode:              resp.StatusCode,
-			ResponseBody:            body,
-			RetryableOnSameProvider: decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode),
-		}
+		return nil, gatewayprovider.HTTPFailure(provider, resp, body, decision)
 	}
 
 	// Health and recovery are already decided here. Presentation rules may
@@ -593,11 +589,7 @@ func (p *OpenAIResponseOutput) CompatError(
 		Detail:             upstreamDetail,
 	}, telemetry.RequestAttemptFromResponse(resp))
 	if kind == "failover" {
-		return nil, &forwardcore.UpstreamFailoverError{
-			StatusCode:              resp.StatusCode,
-			ResponseBody:            body,
-			RetryableOnSameProvider: decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode),
-		}
+		return nil, gatewayprovider.HTTPFailure(provider, resp, body, decision)
 	}
 
 	// Provider effects and retry eligibility precede presentation rules. Use a

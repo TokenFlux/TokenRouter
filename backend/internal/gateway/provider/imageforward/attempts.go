@@ -959,18 +959,13 @@ func (d *Dependencies) handleGrokHTTPError(
 			return true, gatewayprovider.GrokContentPolicyClientMessage(body)
 		},
 		Generic: decision.ShouldReturnGenericError,
-		Failover: func() bool {
-			return decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(target), resp.StatusCode, gatewayprovider.ShouldFailoverGrokResponse(resp.StatusCode, body))
-		},
-		Retry: func() gatewaymedia.GrokRetry {
-			retryable, delay, deadline, maximum := gatewayprovider.GrokSameProviderRetryMetadata(target, resp.StatusCode, body)
-			return gatewaymedia.GrokRetry{
-				Retryable:       retryable,
-				PolicyRetryable: decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(target), resp.StatusCode),
-				Delay:           delay,
-				Deadline:        deadline,
-				Maximum:         maximum,
+		Failover: func() *forwardcore.UpstreamFailoverError {
+			failure := gatewayprovider.GrokFailure(target, resp.StatusCode, resp.Header, body, decision)
+			if failure != nil {
+				diag.Retryable = true
+				diag.FailoverErr = failure
 			}
+			return failure
 		},
 		Observe: func(_, message string) {
 			if strings.TrimSpace(message) != "" {
@@ -995,21 +990,6 @@ func (d *Dependencies) handleGrokHTTPError(
 			classified := creative.ClassifyCreativeUpstreamFailure(response.Status, code, response.Type, response.Message, prompt, false)
 			diag.UserError = isUserInputErrorCode(classified.Code)
 			diag.TerminalErr = classified
-		},
-		NewFailover: func(retry gatewaymedia.GrokRetry, transient bool) error {
-			failoverErr := &forwardcore.UpstreamFailoverError{
-				StatusCode:                resp.StatusCode,
-				ResponseBody:              body,
-				ResponseHeaders:           resp.Header.Clone(),
-				RetryableOnSameProvider:   retry.Retryable || retry.PolicyRetryable,
-				RequestScopedTransient:    transient,
-				SameProviderRetryDelay:    retry.Delay,
-				SameProviderRetryDeadline: retry.Deadline,
-				SameProviderRetryMax:      retry.Maximum,
-			}
-			diag.Retryable = true
-			diag.FailoverErr = failoverErr
-			return failoverErr
 		},
 	})
 }

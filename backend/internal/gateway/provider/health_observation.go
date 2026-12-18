@@ -4,10 +4,12 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
@@ -136,4 +138,13 @@ func ApplyOpenAIResponseHealth(ctx context.Context, health *provideradapter.Open
 		SelfBuiltImage:           openai.IsOpenAIImagesSelfBuiltRequest(ctx),
 		Transient:                IsTransientProviderFailure(status, body),
 	})
+}
+
+// HTTPFailure snapshots an HTTP failure already admitted for switching.
+// All consumers retain the same evidence and the result of the health veto.
+func HTTPFailure(target *ExecutionProvider, resp *http.Response, body []byte, d provider.UpstreamErrorDecision) *forward.UpstreamFailoverError {
+	if target.View().IsGrok() {
+		return grokProviderFailure(target, resp.StatusCode, resp.Header, body, d, grok.ClassifyGrokUpstreamFailure(resp.StatusCode, body, ""))
+	}
+	return &forward.UpstreamFailoverError{Platform: target.Record.Platform, StatusCode: resp.StatusCode, ResponseBody: body, ResponseHeaders: resp.Header.Clone(), ProviderBlocked: d.BlocksReuse(), RetryableOnSameProvider: d.RetryableOnSameProvider(ExecutionErrorPolicy(target), resp.StatusCode)}
 }

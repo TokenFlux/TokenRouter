@@ -3,10 +3,10 @@ package openaiforward
 import (
 	"context"
 	"net/http"
-	"time"
 
 	"go.uber.org/zap"
 
+	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -91,18 +91,10 @@ type RawChatPorts interface {
 	SendRaw(context.Context, string, []byte, bool, string, string, string) (*http.Response, error)
 	// GrokDecision applies provider health and returns generic, failover, and
 	// same-provider retry choices.
-	GrokDecision(context.Context, *http.Response, []byte, string) RawGrokDecision
+	GrokDecision(context.Context, *http.Response, []byte, string) *forwardcore.UpstreamFailoverError
 	// ObserveGrokError records vendor request identity, message, and handling kind
 	// in request diagnostics.
 	ObserveGrokError(*http.Response, string, string)
-	// GrokRetry resolves same-provider delay, deadline, and attempt-count guidance
-	// from failure evidence.
-	GrokRetry(int, []byte) RawGrokRetry
-	// GrokFailover packages failure evidence and retry guidance for the provider
-	// loop. The installed adapter clones headers and permits reuse when either
-	// health or retry metadata allows it, while request-local transience requires
-	// a metadata-eligible 429.
-	GrokFailover(*http.Response, []byte, RawGrokRetry, bool) error
 	// ChatErrorResponse applies shared Chat failure rules and converts any
 	// returned observation. The execution caller retains response-body cleanup and
 	// honors returned recovery guidance before another provider attempt.
@@ -110,19 +102,4 @@ type RawChatPorts interface {
 	// UpdateGrokUsage observes successful response headers and status for Grok
 	// provider health.
 	UpdateGrokUsage(context.Context, string, http.Header, int)
-}
-
-// RawGrokDecision contains Grok health handling's output and retry decisions.
-type RawGrokDecision struct {
-	// Failover requests provider switching; Generic requests final error output;
-	// RetrySame permits this provider's reuse.
-	Failover, Generic, RetrySame bool
-}
-
-// RawGrokRetry contains the budget and timing for recovery on the same provider.
-type RawGrokRetry struct {
-	Retryable bool          // response permits provider reuse
-	Delay     time.Duration // minimum retry wait
-	Deadline  time.Time     // latest allowed retry time
-	Max       int           // maximum provider retry count
 }

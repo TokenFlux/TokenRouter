@@ -230,9 +230,15 @@ func (p OpenAIFailoverPolicy) NewProviderFailureWithClassificationHeaders(
 		upstreamMsg,
 		retryableOnSameProvider || oauth429Retry,
 	)
+	if shouldDisable {
+		failoverErr.ProviderBlocked = true
+		failoverErr.RetryableOnSameProvider = false
+		return failoverErr
+	}
 	if statusCode == http.StatusTooManyRequests {
 		disposition, _ := provideradapter.ClassifyOpenAI429(classificationHeaders, responseBody)
-		if shouldDisable || disposition != providercore.OpenAI429Transient {
+		if disposition != providercore.OpenAI429Transient {
+			failoverErr.ProviderBlocked = true
 			failoverErr.RetryableOnSameProvider = false
 			return failoverErr
 		}

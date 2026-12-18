@@ -476,7 +476,8 @@ type grokCredentialHandlerUpstream struct {
 	// failureStatus selects a positive per-provider HTTP status after
 	// rate-limit checks and before the payment-failure branch, allowing
 	// mixed-status retry fixtures.
-	failureStatus map[int64]int // configured provider response status
+	failureStatus   map[int64]int              // configured provider response status
+	failureResponse func(int64) *http.Response // optional per-provider HTTP fixture
 	// cancelRequest runs when the payment-failure branch is selected and a
 	// callback is present, after controls have been snapshotted and mu
 	// released.
@@ -2466,6 +2467,7 @@ func (u *grokCredentialHandlerUpstream) Do(req *http.Request, _ string, provider
 	failProviderID := u.failProviderID
 	rateLimited := u.rateLimitIDs[providerID]
 	failureStatus := u.failureStatus[providerID]
+	failureResponse := u.failureResponse
 	cancelRequest := u.cancelRequest
 	u.mu.Unlock()
 	if rateLimited {
@@ -2477,6 +2479,11 @@ func (u *grokCredentialHandlerUpstream) Do(req *http.Request, _ string, provider
 			},
 			Body: io.NopCloser(bytes.NewBufferString(`{"error":{"message":"rate limited"}}`)),
 		}, nil
+	}
+	if failureResponse != nil {
+		if resp := failureResponse(providerID); resp != nil {
+			return resp, nil
+		}
 	}
 	if failureStatus > 0 {
 		return &http.Response{

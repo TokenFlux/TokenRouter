@@ -71,7 +71,7 @@ func DescribeImage(ctx context.Context, p Ports, o Options, in Input, imageURL s
 				}
 				decision := p.Health(ctx, resp.StatusCode, resp.Header, respBody, ComposerVisionModel, false)
 				kind := "http_error"
-				if decision.Failover {
+				if decision.Failure != nil {
 					kind = "failover"
 				}
 				p.Observe(Notice{
@@ -89,8 +89,7 @@ func DescribeImage(ctx context.Context, p Ports, o Options, in Input, imageURL s
 				// Translate health-selected failover into the outer loop's typed failure so
 				// auxiliary usage is not treated as a completed description.
 				if kind == "failover" {
-					retry := p.RetryMetadata(resp.StatusCode, respBody)
-					return true, p.Failure(newFailure(resp, respBody, retry, decision.RetrySameProvider))
+					return true, decision.Failure
 				}
 				return true, fmt.Errorf("grok composer image bridge upstream error: %s", upstreamMsg)
 			}

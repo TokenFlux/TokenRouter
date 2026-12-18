@@ -123,12 +123,6 @@ func (*stubGrokPorts) ShouldMarkTeam(int, []byte) bool { return false }
 // MarkTeam is a no-op team-model cooldown hook for stubbed Grok forwarding unit tests.
 func (*stubGrokPorts) MarkTeam(string) {}
 
-// RetryMetadata returns zero same-provider retry guidance for stubbed Grok error responses.
-func (*stubGrokPorts) RetryMetadata(int, []byte) Retry { return Retry{} }
-
-// Failure returns a sentinel unexpected-EOF error when Forward constructs a provider failover error.
-func (*stubGrokPorts) Failure(Failure) error { return io.ErrUnexpectedEOF }
-
 // ObserveSuccess discards successful upstream status and header health observations in unit tests.
 func (*stubGrokPorts) ObserveSuccess(context.Context, http.Header, int, string) {}
 

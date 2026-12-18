@@ -589,7 +589,8 @@ func (s *GrokExecutor) handleConvertedHTTPError(
 	}
 	decision := gatewayprovider.ApplyGrokExecutionHealth(ctx, health, provider, resp.StatusCode, resp.Header, respBody, "", cooldownModel)
 	kind := "http_error"
-	if decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode, gatewayprovider.ShouldFailoverGrokResponse(resp.StatusCode, respBody)) {
+	failure := gatewayprovider.GrokFailure(provider, resp.StatusCode, resp.Header, respBody, decision)
+	if failure != nil {
 		kind = "failover"
 	}
 	AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
@@ -618,18 +619,8 @@ func (s *GrokExecutor) handleConvertedHTTPError(
 		)
 	}
 
-	if kind == "failover" {
-		retryable, retryDelay, retryDeadline, retryMax := gatewayprovider.GrokSameProviderRetryMetadata(provider, resp.StatusCode, respBody)
-		return &forward.UpstreamFailoverError{
-			StatusCode:                resp.StatusCode,
-			ResponseBody:              respBody,
-			ResponseHeaders:           resp.Header.Clone(),
-			RetryableOnSameProvider:   retryable || decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode),
-			RequestScopedTransient:    retryable && resp.StatusCode == http.StatusTooManyRequests,
-			SameProviderRetryDelay:    retryDelay,
-			SameProviderRetryDeadline: retryDeadline,
-			SameProviderRetryMax:      retryMax,
-		}
+	if failure != nil {
+		return failure
 	}
 
 	if status, errType, errMsg, matched := ApplyErrorPassthroughRule(

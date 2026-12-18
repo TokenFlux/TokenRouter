@@ -104,7 +104,7 @@ func (d UpstreamErrorDecision) ShouldFailoverWithDefaults(
 // provider retry-status rule. Nil providers or other policy results return
 // false, leaving same-provider retry distinct from the failover decision.
 func (d UpstreamErrorDecision) RetryableOnSameProvider(provider *Record, statusCode int) bool {
-	return d.Policy == ErrorPolicyPoolBypassed && provider != nil && provider.IsPoolModeRetryableStatus(statusCode)
+	return !d.BlocksReuse() && d.Policy == ErrorPolicyPoolBypassed && provider != nil && provider.IsPoolModeRetryableStatus(statusCode)
 }
 
 // ErrorDecisionWithoutPersistence classifies custom-code and pool policy when
@@ -275,4 +275,10 @@ func (s *HealthService) ApplyOverload(ctx context.Context, provider *Record) {
 	}
 
 	s.options.Info("provider_overloaded", "provider_id", provider.ID, "until", until)
+}
+
+// BlocksReuse marks a hard health veto for the current request. A pool
+// allowance may narrow eligible statuses but never overrides a health veto.
+func (d UpstreamErrorDecision) BlocksReuse() bool {
+	return d.StopScheduling || d.Policy == ErrorPolicyTempUnscheduled || d.Policy == ErrorPolicyCustomMatched
 }

@@ -280,11 +280,7 @@ func (a *grokForwardAdapter) Health(ctx context.Context, status int, headers htt
 		teamModel = strings.TrimSpace(model)
 	}
 	d := gatewayprovider.ApplyGrokExecutionHealth(ctx, a.s.Health, a.provider, status, headers, body, teamModel, model)
-	return grokforward.Decision{
-		Generic:           d.ShouldReturnGenericError(),
-		Failover:          d.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(a.provider), status, gatewayprovider.ShouldFailoverGrokResponse(status, body)),
-		RetrySameProvider: d.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(a.provider), status),
-	}
+	return grokforward.Decision{Generic: d.ShouldReturnGenericError(), Failure: gatewayprovider.GrokFailure(a.provider, status, headers, body, d)}
 }
 
 // Observe appends grokforward error metadata to the active HTTP request
@@ -322,31 +318,6 @@ func (a *grokForwardAdapter) MarkTeam(model string) {
 	// A ten-minute candidate lets the provider overlay choose its applicable
 	// reset rule while the selected model, rather than sibling models, carries the block.
 	providercore.MarkGrokTeamModelRateLimit(gatewayprovider.ExecutionRecord(a.provider), model, providercore.ResolveGrokTeamRateLimitUntil(time.Now().Add(10*time.Minute), time.Now()))
-}
-
-// RetryMetadata returns same-provider retry guidance derived from provider
-// policy and response bytes. Delay, deadline and maximum remain separate
-// inputs for the outer request loop's retry decision.
-func (a *grokForwardAdapter) RetryMetadata(status int, body []byte) grokforward.Retry {
-	retry, delay, deadline, max := gatewayprovider.GrokSameProviderRetryMetadata(a.provider, status, body)
-	return grokforward.Retry{Retryable: retry, Delay: delay, Deadline: deadline, Max: max}
-}
-
-// Failure converts platform failover data into the shared
-// UpstreamFailoverError value. It retains response byte/header storage and
-// retry metadata so the outer provider loop receives the same attempt
-// evidence.
-func (a *grokForwardAdapter) Failure(f grokforward.Failure) error {
-	return &forwardcore.UpstreamFailoverError{
-		StatusCode:                f.StatusCode,
-		ResponseBody:              f.ResponseBody,
-		ResponseHeaders:           f.ResponseHeaders,
-		RetryableOnSameProvider:   f.RetryableOnSameProvider,
-		RequestScopedTransient:    f.RequestScopedTransient,
-		SameProviderRetryDelay:    f.SameProviderRetryDelay,
-		SameProviderRetryDeadline: f.SameProviderRetryDeadline,
-		SameProviderRetryMax:      f.SameProviderRetryMax,
-	}
 }
 
 // ObserveSuccess forwards response headers and status to Grok provider health

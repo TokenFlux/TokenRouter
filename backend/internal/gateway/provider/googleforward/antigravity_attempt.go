@@ -414,6 +414,7 @@ func antigravityFailure(target *gatewayprovider.ExecutionProvider, status int, h
 	d := antigravity.ClassifyAntigravitySmartRetry(true, body)
 	switch {
 	case status == 429 && antigravity.ClassifyAntigravity429(body) == antigravity.Antigravity429QuotaExhausted, d.Kind == antigravity.SmartRetryModelLimit:
+		f.ProviderBlocked = true
 		f.RetryableOnSameProvider = false
 	case d.Kind == antigravity.SmartRetryCapacity || d.Kind == antigravity.SmartRetryShort:
 		f.RetryableOnSameProvider = !target.View().IsPoolMode() || target.View().IsPoolModeRetryableStatus(status)

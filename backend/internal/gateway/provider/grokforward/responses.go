@@ -204,7 +204,7 @@ func Forward(ctx context.Context, p Ports, o Options, in Input) (*forwardcore.Op
 				}
 				decision := p.Health(ctx, resp.StatusCode, resp.Header, respBody, upstreamModel, true)
 				kind := "http_error"
-				if decision.Failover {
+				if decision.Failure != nil {
 					kind = "failover"
 				}
 				p.Observe(Notice{
@@ -229,8 +229,7 @@ func Forward(ctx context.Context, p Ports, o Options, in Input) (*forwardcore.Op
 				// Return response-derived retry limits with the typed failover error so the
 				// outer loop can decide provider reuse before switching targets.
 				if kind == "failover" {
-					retry := p.RetryMetadata(resp.StatusCode, respBody)
-					return true, p.Failure(newFailure(resp, respBody, retry, decision.RetrySameProvider))
+					return true, decision.Failure
 				}
 				handledResult, handleErr = p.HandleError(ctx, resp, patchedBody, upstreamModel)
 				return true, handleErr

@@ -10,7 +10,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
-	protocolforward "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tokenestimate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
@@ -192,12 +191,7 @@ func (s *OpenAIAuxiliary) ForwardCountTokensAsAnthropic(
 			// distinguish provider recovery from already-written
 			// terminal output.
 			if decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode, defaultFailover) {
-				return &protocolforward.UpstreamFailoverError{
-					StatusCode:              resp.StatusCode,
-					ResponseBody:            respBody,
-					ResponseHeaders:         resp.Header.Clone(),
-					RetryableOnSameProvider: decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode),
-				}
+				return gatewayprovider.HTTPFailure(provider, resp, respBody, decision)
 			}
 
 			upstreamDetail := ""

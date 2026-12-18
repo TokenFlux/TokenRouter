@@ -664,3 +664,9 @@ func NormalizeGrokFailureModelID(model string) string {
 	model = strings.TrimRight(model, ".,;:!?")
 	return strings.TrimSpace(model)
 }
+
+// QuotaExhausted identifies explicit usage or billing exhaustion. Pool
+// defaults cannot turn either class into a transient failure.
+func (d GrokUpstreamFailureDecision) QuotaExhausted() bool {
+	return d.Class == GrokFailureFreeUsage || d.Class == GrokFailureBilling
+}

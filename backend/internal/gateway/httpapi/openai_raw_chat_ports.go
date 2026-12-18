@@ -150,37 +150,13 @@ func (p *openAIRawChatAdapter) RawOptions(r *http.Response, billing, model strin
 // same-provider retry decisions for the runner. It combines the health result
 // with provider error settings and Grok payload classification; the runner
 // separately checks its response-output window.
-func (p *openAIRawChatAdapter) GrokDecision(ctx context.Context, resp *http.Response, b []byte, m string) openaiexecution.RawGrokDecision {
+func (p *openAIRawChatAdapter) GrokDecision(ctx context.Context, resp *http.Response, b []byte, m string) *forwardcore.UpstreamFailoverError {
 	d := gatewayprovider.ApplyGrokExecutionHealth(ctx, p.s.Grok.Health, p.provider, resp.StatusCode, resp.Header, b, "", m)
-	return openaiexecution.RawGrokDecision{Failover: d.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(p.provider), resp.StatusCode, gatewayprovider.ShouldFailoverGrokResponse(resp.StatusCode, b)), Generic: d.ShouldReturnGenericError(), RetrySame: d.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(p.provider), resp.StatusCode)}
+	return gatewayprovider.GrokFailure(p.provider, resp.StatusCode, resp.Header, b, d)
 }
 
 // ObserveGrokError records the selected provider's native Chat rejection in
 // request Ops state.
 func (p *openAIRawChatAdapter) ObserveGrokError(r *http.Response, msg, kind string) {
 	AppendOpsUpstreamError(p.c, ops.OpsUpstreamErrorEvent{Platform: p.provider.Record.Platform, ProviderID: p.provider.Record.ID, ProviderName: p.provider.Record.Name, UpstreamStatusCode: r.StatusCode, UpstreamRequestID: requeststate.FirstNonEmpty(r.Header.Get("x-request-id"), r.Header.Get("xai-request-id")), Kind: kind, Message: msg})
-}
-
-// GrokRetry delegates same-provider retry eligibility, delay, deadline and cap
-// calculation. Ineligible failures return empty metadata, while eligible
-// capacity failures add the provider helper's bounded retry policy for the raw
-// runner to enforce.
-func (p *openAIRawChatAdapter) GrokRetry(status int, b []byte) openaiexecution.RawGrokRetry {
-	retry, delay, deadline, max := gatewayprovider.GrokSameProviderRetryMetadata(p.provider, status, b)
-	return openaiexecution.RawGrokRetry{Retryable: retry, Delay: delay, Deadline: deadline, Max: max}
-}
-
-// GrokFailover packages native Grok failure evidence and recovery metadata for
-// the outer loop. It clones response headers and retains the supplied body
-// bytes, so callers leave those bytes stable while the failure is consumed.
-//
-// Same-provider retry is enabled when either retry metadata or healthRetry
-// permits it. RequestScopedTransient uses the narrower condition that retry
-// metadata is eligible and the HTTP status is 429. Delay, deadline and cap are
-// copied from the metadata even when health alone grants eligibility; the
-// runner applies its own request budget and output-window checks.
-func (p *openAIRawChatAdapter) GrokFailover(r *http.Response, b []byte, retry openaiexecution.RawGrokRetry, healthRetry bool) error {
-	// Health can grant retry with empty metadata; carry the metadata as supplied
-	// so the outer loop still applies its own delay, cap and request budget rules.
-	return &forwardcore.UpstreamFailoverError{StatusCode: r.StatusCode, ResponseBody: b, ResponseHeaders: r.Header.Clone(), RetryableOnSameProvider: retry.Retryable || healthRetry, RequestScopedTransient: retry.Retryable && r.StatusCode == http.StatusTooManyRequests, SameProviderRetryDelay: retry.Delay, SameProviderRetryDeadline: retry.Deadline, SameProviderRetryMax: retry.Max}
 }

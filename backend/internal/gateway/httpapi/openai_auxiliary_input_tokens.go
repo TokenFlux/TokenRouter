@@ -12,7 +12,6 @@ import (
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -256,12 +255,7 @@ func (s *OpenAIAuxiliary) handleResponsesInputTokensUpstreamError(
 	// writing a client error, keeping the preflight loop's provider-switch
 	// opportunity available for this failure.
 	if decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode, defaultFailover) {
-		return &forwardcore.UpstreamFailoverError{
-			StatusCode:              resp.StatusCode,
-			ResponseBody:            body,
-			ResponseHeaders:         resp.Header.Clone(),
-			RetryableOnSameProvider: decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode),
-		}
+		return gatewayprovider.HTTPFailure(provider, resp, body, decision)
 	}
 	SetOpsUpstreamError(c, resp.StatusCode, upstreamMsg, "")
 	if resp.StatusCode == http.StatusBadRequest {

@@ -21,12 +21,7 @@ import (
 // effects. Its inputs also carry output mode and timing so the returned OpenAI
 // result can describe the selected attempt to completion processing.
 //
-// Failure construction combines response retry guidance with the health decision
-// that has already run for the attempt. Either source can permit reuse of the
-// provider, while request-scoped capacity handling requires response-derived
-// retryability and HTTP 429. Headers become an independent snapshot for the
-// provider loop; captured error bytes remain borrowed from the attempt, and
-// previously computed retry deadlines pass through without another clock read.
+// The adapter resolves provider recovery once, before protocol presentation.
 
 // ComposerVisionModel selects the auxiliary image-description model used by Composer before the main text request is sent.
 const ComposerVisionModel = "grok-build-0.1"
@@ -68,35 +63,10 @@ type Options struct {
 	ApplyModelParameters func(context.Context, string, []byte) ([]byte, error)
 }
 
-type (
-	// Decision reports Grok health policy choices for handling one upstream failure.
-	// Generic requests shared error output; Failover requests provider switching;
-	// RetrySameProvider permits another attempt with this provider.
-	Decision struct {
-		// Generic requests shared error output; Failover requests provider switching;
-		// RetrySameProvider permits another attempt with this provider.
-		Generic, Failover, RetrySameProvider bool
-	}
-	// Retry carries response-derived limits for an outer same-provider retry.
-	Retry struct {
-		Retryable bool          // response allows retry
-		Delay     time.Duration // minimum retry delay
-		Deadline  time.Time     // latest retry time
-		Max       int           // maximum retry attempts
-	}
-)
-
-// Failure carries response evidence and retry guidance to the provider loop.
-type Failure struct {
-	StatusCode      int         // upstream HTTP status
-	ResponseBody    []byte      // retained error bytes
-	ResponseHeaders http.Header // upstream response headers
-	// RetryableOnSameProvider permits provider reuse; RequestScopedTransient
-	// identifies a retryable 429 for request-local retry handling.
-	RetryableOnSameProvider, RequestScopedTransient bool
-	SameProviderRetryDelay                          time.Duration // minimum retry delay
-	SameProviderRetryDeadline                       time.Time     // latest retry time
-	SameProviderRetryMax                            int           // maximum retry attempts
+// Decision separates generic rejection from a classified provider failure.
+type Decision struct {
+	Generic bool
+	Failure *forwardcore.UpstreamFailoverError
 }
 
 // Notice describes one upstream HTTP failure for request diagnostics.
@@ -183,11 +153,6 @@ type Ports interface {
 	// MarkTeam applies the selected model's quota cooldown to the provider
 	// overlay.
 	MarkTeam(string)
-	// RetryMetadata returns response-derived delay, deadline, and count guidance
-	// for provider reuse.
-	RetryMetadata(int, []byte) Retry
-	// Failure constructs the failover error consumed by the outer provider loop.
-	Failure(Failure) error
 	// ObserveSuccess records successful response headers and status for provider
 	// health.
 	ObserveSuccess(context.Context, http.Header, int, string)
@@ -221,26 +186,4 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
-}
-
-// newFailure captures response evidence and combines the supplied retry decisions.
-// Callers supply a nonnil response after computing RetryMetadata and applying
-// health policy, keeping their existing observation order and deadline sampling.
-//
-// Either retry source permits provider reuse, while request-scoped transient
-// handling requires a retryable HTTP 429 from response guidance. Headers are
-// cloned for the outer attempt loop; body bytes remain shared with the caller.
-// Delay, deadline, and attempt limits retain the supplied values without new
-// clock reads or provider side effects.
-func newFailure(response *http.Response, body []byte, retry Retry, retrySameProvider bool) Failure {
-	return Failure{
-		StatusCode:                response.StatusCode,
-		ResponseBody:              body,
-		ResponseHeaders:           response.Header.Clone(),
-		RetryableOnSameProvider:   retry.Retryable || retrySameProvider,
-		RequestScopedTransient:    retry.Retryable && response.StatusCode == http.StatusTooManyRequests,
-		SameProviderRetryDelay:    retry.Delay,
-		SameProviderRetryDeadline: retry.Deadline,
-		SameProviderRetryMax:      retry.Max,
-	}
 }

@@ -94,30 +94,41 @@ func TestClassifyGrokUpstreamFailure_GrokSubscriptionRequiredIsBilling(t *testin
 	require.True(t, d.ShouldCooldown)
 }
 
-// TestGrokRetryableOnSameProvider_CapacityAndRateLimit compares model
-// capacity, ordinary rate limits, billing, pool Free exhaustion, invalid
-// capacity text, and another platform. Only the recognized Grok capacity case
-// enables the tested ordinary same-provider replay.
-func TestGrokRetryableOnSameProvider_CapacityAndRateLimit(t *testing.T) {
-	provider := &ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 9105, Platform: capability.PlatformGrok, Type: capability.ProviderTypeOAuth}}
-	require.True(t, GrokRetryableOnSameProvider(provider, http.StatusTooManyRequests,
-		[]byte(`{"error":{"message":"The model is currently at capacity due to high demand"}}`)))
-	require.False(t, GrokRetryableOnSameProvider(provider, http.StatusTooManyRequests,
-		[]byte(`{"error":{"message":"rate limit exceeded"}}`)))
-	require.False(t, GrokRetryableOnSameProvider(provider, http.StatusPaymentRequired,
-		[]byte(`{"error":{"message":"You have run out of credits or need a Grok subscription"}}`)))
-	poolProvider := &ExecutionProvider{Record: providercore.Record{
-		LoadLocation: time.LoadLocation, ID: 9108, Platform: capability.PlatformGrok, Type: capability.ProviderTypeOAuth,
-		Credentials: map[string]any{"pool_mode": true},
-	}}
-	require.False(t, GrokRetryableOnSameProvider(poolProvider, http.StatusTooManyRequests,
-		[]byte(`{"error":{"code":"subscription:free-usage-exhausted"}}`)),
-		"pool free-usage must fail over instead of retrying the exhausted provider")
-	require.False(t, GrokRetryableOnSameProvider(provider, http.StatusBadRequest,
-		[]byte(`{"error":{"message":"capacity field is invalid"}}`)))
-	nonGrok := &ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 9106, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth}}
-	require.False(t, GrokRetryableOnSameProvider(nonGrok, http.StatusTooManyRequests,
-		[]byte(`{"error":{"message":"model at capacity"}}`)))
+// A positive pool policy cannot undo an observed quota, billing or health veto.
+func TestGrokFailureRecoveryEvidence(t *testing.T) {
+	target := &ExecutionProvider{Record: providercore.Record{ID: 9108, Platform: capability.PlatformGrok, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{"pool_mode": true}}}
+	for _, tc := range []struct {
+		name    string
+		status  int
+		msg     string
+		blocked bool
+		retry   bool
+	}{
+		{"quota", 429, "subscription:free-usage-exhausted", true, false},
+		{"rewritten quota", 503, "free usage exhausted", true, false},
+		{"billing", 402, "payment required", true, false},
+		{"capacity", 429, "model capacity exceeded", false, true},
+		{"transient", 503, "unavailable", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := http.Header{"X-Test": {"first", "second"}}
+			body := []byte(tc.msg)
+			f := GrokFailure(target, tc.status, h, body, providercore.UpstreamErrorDecision{Policy: providercore.ErrorPolicyPoolBypassed})
+			require.NotNil(t, f)
+			h["X-Test"][0] = "changed"
+			require.Equal(t, []string{"first", "second"}, f.ResponseHeaders["X-Test"])
+			require.Equal(t, tc.status, f.StatusCode)
+			require.Equal(t, body, f.ResponseBody)
+			require.Equal(t, tc.blocked, f.RetryFailure().ProviderBlocked)
+			require.Equal(t, tc.retry, f.RetryFailure().RetryableOnSameProvider)
+		})
+	}
+	blocked := GrokFailure(target, 503, nil, nil, providercore.UpstreamErrorDecision{StopScheduling: true})
+	require.True(t, blocked.ProviderBlocked)
+	require.False(t, blocked.RetryableOnSameProvider)
+	target.Record.Credentials["pool_mode_retry_status_codes"] = []any{}
+	require.False(t, GrokFailure(target, 429, nil, []byte("model capacity exceeded"), providercore.UpstreamErrorDecision{}).RetryableOnSameProvider)
+	require.Nil(t, GrokFailure(target, 400, nil, []byte("invalid input"), providercore.UpstreamErrorDecision{}))
 }
 
 // TestShouldMarkGrokTeamModelRateLimit_ExcludesCapacity compares capacity,
@@ -135,25 +146,18 @@ func TestShouldMarkGrokTeamModelRateLimit_ExcludesCapacity(t *testing.T) {
 		[]byte(`{"error":{"message":"invalid request"}}`)))
 }
 
-// TestGrokSameProviderRetryMetadata_CapacityDeadline compares capacity with
-// ordinary OAuth rate-limit text. Capacity receives 500 milliseconds, a
-// measured thirty-second deadline, and one retry; ordinary rate limit receives
-// empty replay metadata.
-func TestGrokSameProviderRetryMetadata_CapacityDeadline(t *testing.T) {
-	provider := &ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 9107, Platform: capability.PlatformGrok, Type: capability.ProviderTypeOAuth}}
-	retryable, delay, deadline, retryMax := GrokSameProviderRetryMetadata(provider, http.StatusTooManyRequests,
-		[]byte(`{"error":{"message":"model capacity exceeded"}}`))
-	require.True(t, retryable)
-	require.Equal(t, 500*time.Millisecond, delay)
-	require.WithinDuration(t, time.Now().Add(30*time.Second), deadline, 2*time.Second)
-	require.Equal(t, 1, retryMax)
-
-	retryable, delay, deadline, retryMax = GrokSameProviderRetryMetadata(provider, http.StatusTooManyRequests,
-		[]byte(`{"error":{"message":"rate limit exceeded"}}`))
-	require.False(t, retryable)
-	require.Zero(t, delay)
-	require.True(t, deadline.IsZero())
-	require.Zero(t, retryMax)
+// A temporary model-capacity signal permits one bounded retry on OAuth.
+func TestGrokFailureCapacityDeadline(t *testing.T) {
+	target := &ExecutionProvider{Record: providercore.Record{Platform: capability.PlatformGrok, Type: capability.ProviderTypeOAuth}}
+	f := GrokFailure(target, 429, nil, []byte("model capacity exceeded"), providercore.UpstreamErrorDecision{})
+	require.True(t, f.RetryableOnSameProvider)
+	require.True(t, f.RequestScopedTransient)
+	require.Equal(t, 500*time.Millisecond, f.SameProviderRetryDelay)
+	require.WithinDuration(t, time.Now().Add(30*time.Second), f.SameProviderRetryDeadline, 2*time.Second)
+	require.Equal(t, 1, f.SameProviderRetryMax)
+	f = GrokFailure(target, 429, nil, []byte("rate limit exceeded"), providercore.UpstreamErrorDecision{})
+	require.False(t, f.RetryableOnSameProvider)
+	require.True(t, f.SameProviderRetryDeadline.IsZero())
 }
 
 // TestClassifyGrokUpstreamFailure_ValidationNoCool supplies an invalid

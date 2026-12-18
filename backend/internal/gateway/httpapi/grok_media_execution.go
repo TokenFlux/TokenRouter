@@ -595,12 +595,9 @@ func (s *GrokExecutor) handleGrokMediaErrorResponse(
 			return true, gatewayprovider.GrokContentPolicyClientMessage(body)
 		},
 		Generic: decision.ShouldReturnGenericError,
-		Failover: func() bool {
-			return decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode, gatewayprovider.ShouldFailoverGrokResponse(resp.StatusCode, body))
-		},
-		Retry: func() gatewaymedia.GrokRetry {
-			retryable, delay, deadline, maximum := gatewayprovider.GrokSameProviderRetryMetadata(provider, resp.StatusCode, body)
-			return gatewaymedia.GrokRetry{Retryable: retryable, PolicyRetryable: decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode), Delay: delay, Deadline: deadline, Maximum: maximum}
+		Failover: func() *forwardcore.UpstreamFailoverError {
+			failure := gatewayprovider.GrokFailure(provider, resp.StatusCode, resp.Header, body, decision)
+			return failure
 		},
 		Observe: func(kind, message string) {
 			AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
@@ -621,9 +618,6 @@ func (s *GrokExecutor) handleGrokMediaErrorResponse(
 		Write: func(response gatewaymedia.ErrorResponse) {
 			MarkResponseCommitted(c)
 			WriteGrokMediaErrorResponse(c, response.Status, response.Type, response.Message)
-		},
-		NewFailover: func(retry gatewaymedia.GrokRetry, transient bool) error {
-			return &forwardcore.UpstreamFailoverError{StatusCode: resp.StatusCode, ResponseBody: body, ResponseHeaders: resp.Header.Clone(), RetryableOnSameProvider: retry.Retryable || retry.PolicyRetryable, RequestScopedTransient: transient, SameProviderRetryDelay: retry.Delay, SameProviderRetryDeadline: retry.Deadline, SameProviderRetryMax: retry.Maximum}
 		},
 	})
 }

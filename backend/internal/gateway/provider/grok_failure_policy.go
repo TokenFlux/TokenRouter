@@ -8,6 +8,7 @@ import (
 
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
@@ -39,6 +40,10 @@ func GrokContentPolicyClientMessage(responseBody []byte) string {
 // request; decoder compatibility, method rejection, and selected Grok failure
 // classes permit their specific failover decisions.
 func ShouldFailoverGrokResponse(statusCode int, responseBody []byte) bool {
+	return grokShouldSwitch(statusCode, responseBody, grok.ClassifyGrokUpstreamFailure(statusCode, responseBody, ""))
+}
+
+func grokShouldSwitch(statusCode int, responseBody []byte, decision grok.GrokUpstreamFailureDecision) bool {
 	if grok.IsGrokContentPolicyRejection(statusCode, responseBody) {
 		return false
 	}
@@ -52,7 +57,6 @@ func ShouldFailoverGrokResponse(statusCode int, responseBody []byte) bool {
 	if statusCode == http.StatusMethodNotAllowed {
 		return true
 	}
-	decision := grok.ClassifyGrokUpstreamFailure(statusCode, responseBody, "")
 	switch decision.Class {
 	case grok.GrokFailureFreeUsage, grok.GrokFailureEmptyUpstream, grok.GrokFailureBilling, grok.GrokFailureModelCapacity, grok.GrokFailureCompatibility:
 		return decision.ShouldFailover
@@ -60,48 +64,42 @@ func ShouldFailoverGrokResponse(statusCode int, responseBody []byte) bool {
 	return ShouldFailoverUpstreamStatus(statusCode)
 }
 
-// GrokRetryableOnSameProvider checks Grok-specific same-provider eligibility
-// before pool defaults. Custom handled codes, Free quota, billing, and
-// compatibility failures reject replay, while HTTP 429 model capacity permits
-// bounded retry even outside pool mode.
-func GrokRetryableOnSameProvider(provider *ExecutionProvider, statusCode int, responseBody []byte) bool {
-	if provider == nil || !provider.View().IsGrok() {
-		return false
+// GrokFailure returns the single recovery decision for native, converted and
+// media endpoints. Nil leaves terminal presentation to the current protocol.
+// Health may veto reuse. Pool eligibility can never undo a quota or billing denial.
+func GrokFailure(target *ExecutionProvider, status int, headers http.Header, body []byte, health providercore.UpstreamErrorDecision) *forwardcore.UpstreamFailoverError {
+	if target == nil || !target.View().IsGrok() || health.ShouldReturnGenericError() || grok.IsGrokContentPolicyRejection(status, body) {
+		return nil
 	}
-	// A configured handled status already selects explicit provider error policy.
-	// Keep that policy ahead of pool defaults so this failure cannot silently replay.
-	if provider.View().IsCustomErrorCodesEnabled() && provider.View().ShouldHandleErrorCode(statusCode) {
-		return false
+	evidence := grok.ClassifyGrokUpstreamFailure(status, body, "")
+	if !health.ShouldFailover(ExecutionErrorPolicy(target), status, grokShouldSwitch(status, body, evidence)) {
+		return nil
 	}
-	decision := grok.ClassifyGrokUpstreamFailure(statusCode, responseBody, "")
-	switch decision.Class {
-	case grok.GrokFailureFreeUsage, grok.GrokFailureBilling, grok.GrokFailureCompatibility:
-		// These failures identify quota, billing, or compatibility conditions that
-		// another attempt on the same target does not resolve through pool retry policy.
-		return false
-	case grok.GrokFailureModelCapacity:
-		if statusCode == http.StatusTooManyRequests {
-			return true
-		}
-	}
-	return provider.View().IsPoolMode() && provider.View().IsPoolModeRetryableStatus(statusCode)
+	return grokProviderFailure(target, status, headers, body, health, evidence)
 }
 
-// GrokSameProviderRetryMetadata returns same-provider eligibility plus
-// optional delay, deadline, and explicit retry cap. Ineligible failures return
-// empty metadata; eligible ordinary pool failures use caller budgets, while
-// model capacity adds 500 milliseconds, thirty seconds, and one retry.
-func GrokSameProviderRetryMetadata(provider *ExecutionProvider, statusCode int, responseBody []byte) (bool, time.Duration, time.Time, int) {
-	if !GrokRetryableOnSameProvider(provider, statusCode, responseBody) {
-		return false, 0, time.Time{}, 0
+// grokProviderFailure also serves auxiliary paths whose protocol has already
+// determined that switching is possible. Reuse remains subject to all vetoes.
+func grokProviderFailure(target *ExecutionProvider, status int, headers http.Header, body []byte, health providercore.UpstreamErrorDecision, evidence grok.GrokUpstreamFailureDecision) *forwardcore.UpstreamFailoverError {
+	f := &forwardcore.UpstreamFailoverError{Platform: target.Record.Platform, StatusCode: status, ResponseHeaders: headers.Clone(), ResponseBody: body}
+	if evidence.QuotaExhausted() || evidence.Class == grok.GrokFailureCompatibility || health.BlocksReuse() {
+		f.ProviderBlocked = true
+		return f
 	}
-	decision := grok.ClassifyGrokUpstreamFailure(statusCode, responseBody, "")
-	if decision.Class != grok.GrokFailureModelCapacity {
-		return true, 0, time.Time{}, 0
+	pool := target.View().IsPoolMode()
+	if pool && !target.View().IsPoolModeRetryableStatus(status) {
+		return f
 	}
-	// Each failed attempt creates another deadline, which cannot by itself bound
-	// the whole request. The explicit one-retry cap limits capacity replay across attempts.
-	return true, 500 * time.Millisecond, time.Now().Add(30 * time.Second), 1
+	if status == http.StatusTooManyRequests && evidence.Class == grok.GrokFailureModelCapacity {
+		f.RetryableOnSameProvider = true
+		f.SameProviderRetryDelay = 500 * time.Millisecond
+		f.SameProviderRetryDeadline = time.Now().Add(30 * time.Second)
+		f.SameProviderRetryMax = 1
+	} else {
+		f.RetryableOnSameProvider = pool
+	}
+	f.RequestScopedTransient = f.RetryableOnSameProvider && status == http.StatusTooManyRequests
+	return f
 }
 
 // GrokStreamIdleFailure constructs an empty-upstream failover error for a

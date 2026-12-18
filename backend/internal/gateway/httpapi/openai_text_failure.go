@@ -98,6 +98,9 @@ func (s *OpenAITextExecutor) httpFailover(
 		Message:            upstreamMsg,
 		Detail:             upstreamDetail,
 	})
+	if provider.View().IsGrok() {
+		return gatewayprovider.HTTPFailure(provider, resp, respBody, decision)
+	}
 	return gatewayprovider.NewOpenAIUpstreamFailure(
 		resp.StatusCode,
 		resp.Header,

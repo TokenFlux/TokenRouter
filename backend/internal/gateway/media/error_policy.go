@@ -2,7 +2,8 @@ package media
 
 import (
 	"fmt"
-	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 )
 
 // error_policy.go orders media failure classification, provider policy
@@ -32,19 +33,6 @@ type ErrorResponse struct {
 	Type, Message string // protocol error type and client response message
 }
 
-// GrokRetry carries provider and policy retry evidence into failover
-// construction.
-type GrokRetry struct {
-	// Retryable records provider-specific recovery evidence; PolicyRetryable
-	// records configured policy allowance. The Grok HTTP NewFailover callback
-	// combines them for same-provider retry, while request-transient status
-	// uses Retryable with status 429.
-	Retryable, PolicyRetryable bool          // provider retry evidence and configured policy retry allowance
-	Delay                      time.Duration // suggested same-provider retry delay
-	Deadline                   time.Time     // absolute same-provider retry deadline
-	Maximum                    int           // same-provider retry count override
-}
-
 // GrokFailurePorts supplies lazy content, recovery and final-display
 // decisions for Grok.
 type GrokFailurePorts struct {
@@ -55,14 +43,8 @@ type GrokFailurePorts struct {
 	// Generic runs after content rejection is declined. True writes a fixed
 	// 500 response and returns before any failover or final display rewrite.
 	Generic func() bool // generic response policy predicate
-	// Failover runs after content and generic handling decline. True selects
-	// retry construction before final response rewriting can change status or
-	// text.
-	Failover func() bool // provider recovery policy predicate
-	// Retry is required only after Failover returns true. Its values reach
-	// NewFailover, with the additional boolean derived from Retryable and
-	// upstream status 429.
-	Retry func() GrokRetry // Grok same-provider retry metadata
+	// Failover returns the already classified failure or nil for a terminal response.
+	Failover func() *forward.UpstreamFailoverError
 	// Observe runs on each selected failure path before response writing or
 	// failover construction. The callback owns retaining any captured
 	// request/provider evidence.
@@ -75,10 +57,6 @@ type GrokFailurePorts struct {
 	// callback returns no write error, so ResolveGrokFailure returns its
 	// separately constructed forwarding error.
 	Write func(ErrorResponse) // selected error response emitter
-	// NewFailover returns the selected recovery error from retry metadata and
-	// transient boolean. It is required on the failover path, and the resolver
-	// returns its result directly.
-	NewFailover func(GrokRetry, bool) error // classified Grok failure constructor
 }
 
 // EmbeddingFailurePorts supplies embedding invalid-input, provider-state
@@ -241,10 +219,9 @@ func ResolveGrokFailure(status int, message string, p GrokFailurePorts) error {
 		p.Write(ErrorResponse{Status: 500, Type: "upstream_error", Message: "Upstream gateway error"})
 		return fmt.Errorf("upstream error: %d (not in custom error codes) message=%s", status, message)
 	}
-	if p.Failover() {
+	if failure := p.Failover(); failure != nil {
 		p.Observe("failover", message)
-		retry := p.Retry()
-		return p.NewFailover(retry, retry.Retryable && status == 429)
+		return failure
 	}
 	p.Observe("http_error", message)
 	if response, matched := p.Rewrite(); matched {

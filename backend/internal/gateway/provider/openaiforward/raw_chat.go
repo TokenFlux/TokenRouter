@@ -180,20 +180,12 @@ func RunRawChat(ctx context.Context, body []byte, defaultMappedModel string, p R
 	if resp.StatusCode >= 400 {
 		respBody, upstreamMsg := p.ReadUpstreamError(resp)
 		if profile.Grok {
-			decision := p.GrokDecision(ctx, resp, respBody, upstreamModel)
-			kind := "http_error"
-			if decision.Failover {
-				kind = "failover"
+			failure := p.GrokDecision(ctx, resp, respBody, upstreamModel)
+			if failure != nil {
+				p.ObserveGrokError(resp, upstreamMsg, "failover")
+				return nil, failure
 			}
-			p.ObserveGrokError(resp, upstreamMsg, kind)
-			if decision.Generic {
-				return p.ChatErrorResponse(resp, billingModel)
-			}
-			// Translate the Grok health choice and response-derived retry limits
-			// together into the typed error consumed by the outer provider loop.
-			if kind == "failover" {
-				return nil, p.GrokFailover(resp, respBody, p.GrokRetry(resp.StatusCode, respBody), decision.RetrySame)
-			}
+			p.ObserveGrokError(resp, upstreamMsg, "http_error")
 			return p.ChatErrorResponse(resp, billingModel)
 		}
 		if foErr := p.FailoverHTTP(ctx, resp, respBody, upstreamMsg, upstreamModel); foErr != nil {
