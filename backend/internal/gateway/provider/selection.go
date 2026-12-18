@@ -1,7 +1,7 @@
 package provider
 
 import (
-	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
 )
@@ -51,16 +51,16 @@ type SelectionResult struct {
 // provider eligibility for the text loop. The target must be nonnil; an absent
 // candidate is represented by PlanProvided=false while the snapshot still
 // supplies provider state.
-func CaptureTextSelection(provider *ExecutionProvider) textflow.Selection {
+func CaptureTextSelection(provider *ExecutionProvider) failover.Selection {
 	plan, provided := ExecutionCandidatePlan(provider)
-	return textflow.Selection{Provider: ExecutionSnapshot(provider), RetryLimit: provider.View().GetPoolModeRetryCount(), Plan: plan, PlanProvided: provided}
+	return failover.Selection{Provider: ExecutionSnapshot(provider), RetryLimit: provider.View().GetPoolModeRetryCount(), Plan: plan, PlanProvided: provided}
 }
 
 // CaptureTextSelectionForResult captures text loop routing and suppresses
 // same-provider pool retries when selection requested fast degraded failover.
 // Nil selection metadata or healthy targets retain the provider's configured
 // pool retry count.
-func CaptureTextSelectionForResult(selection *SelectionResult, provider *ExecutionProvider) textflow.Selection {
+func CaptureTextSelectionForResult(selection *SelectionResult, provider *ExecutionProvider) failover.Selection {
 	captured := CaptureTextSelection(provider)
 	if selection != nil && selection.DegradedFastSwitch {
 		// Suppress same-provider pool retries on already degraded targets so

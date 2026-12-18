@@ -12,7 +12,8 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
-	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
@@ -96,7 +97,7 @@ func (s *OpenAIImagesExecutor) handleOpenAIImagesErrorResponse(
 	// Keep warning presentation ahead of health and recovery choices; the
 	// resolver orders these callbacks so configured display rewriting cannot
 	// hide a selected failover decision.
-	return nil, gatewaymedia.ResolveImageResponseFailure(resp.StatusCode, upstreamMsg, gatewaymedia.ImageResponseFailurePorts{
+	return nil, gatewaygeneration.ResolveImageResponseFailure(resp.StatusCode, upstreamMsg, gatewaygeneration.ImageResponseFailurePorts{
 		CyberMessage: func() (string, bool) {
 			if !gatewayprovider.IsOpenAICyberWarningPayload(body, upstreamMsg) {
 				return "", false
@@ -115,7 +116,7 @@ func (s *OpenAIImagesExecutor) handleOpenAIImagesErrorResponse(
 				Detail:             upstreamDetail,
 			}, telemetry.RequestAttemptFromResponse(resp))
 		},
-		Write: func(response gatewaymedia.ErrorResponse) error {
+		Write: func(response gatewaygeneration.ErrorResponse) error {
 			upErr := &openai.OpenAIImagesUpstreamError{StatusCode: response.Status, ErrorType: response.Type, Message: response.Message, UpstreamRequestID: strings.TrimSpace(resp.Header.Get("x-request-id"))}
 			WriteOpenAIImagesUpstreamErrorResponse(c, upErr)
 			return upErr
@@ -137,9 +138,9 @@ func (s *OpenAIImagesExecutor) handleOpenAIImagesErrorResponse(
 		NewFailover: func() error {
 			return &forwardcore.UpstreamFailoverError{StatusCode: resp.StatusCode, ResponseBody: body, RetryableOnSameProvider: decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode)}
 		},
-		Rewrite: func() (gatewaymedia.ErrorResponse, bool) {
+		Rewrite: func() (gatewaygeneration.ErrorResponse, bool) {
 			status, typ, message, matched := ApplyErrorPassthroughRule(c, provider.Record.Platform, resp.StatusCode, body, http.StatusBadGateway, "upstream_error", "Upstream request failed")
-			return gatewaymedia.ErrorResponse{Status: status, Type: typ, Message: logredact.SanitizeUpstreamQueries(message)}, matched
+			return gatewaygeneration.ErrorResponse{Status: status, Type: typ, Message: logredact.SanitizeUpstreamQueries(message)}, matched
 		},
 		DefaultResponse: func() error {
 			upErr := openai.OpenAIImagesUpstreamErrorFromHTTP(resp.StatusCode, resp.Header, body)
@@ -297,7 +298,7 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesOAuth(
 			// Preserve HTTP rejection as its own outcome while the resolver first
 			// tries identity recovery, then applies provider policy or final error
 			// output without counting generated images.
-			retry, err := gatewaymedia.ResolveImageFailure(gatewaymedia.ImageFailurePorts{
+			retry, err := gatewaygeneration.ResolveImageFailure(gatewaygeneration.ImageFailurePorts{
 				Recover: func() (bool, error) {
 					// Try task recovery before provider failure policy for this identity-specific
 					// rejection, using the request flag to keep recursive recovery bounded to once.
@@ -377,7 +378,7 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesOAuth(
 	if httpFailure {
 		return legacyHTTPResult, err
 	}
-	imageCount, retain := gatewaymedia.ImageOutcome(parsed.Stream, true, openai.IsEventStreamResponse(result.UpstreamHeaders), parsed.Image.N, result.ObservedImages, err)
+	imageCount, retain := gatewayimage.ImageOutcome(parsed.Stream, true, openai.IsEventStreamResponse(result.UpstreamHeaders), parsed.Image.N, result.ObservedImages, err)
 	if !retain {
 		return nil, err
 	}

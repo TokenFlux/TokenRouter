@@ -16,8 +16,9 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
-	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaysearch "github.com/TokenFlux/TokenRouter/internal/gateway/search"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
@@ -155,7 +156,7 @@ func (s *OpenAIAuxiliary) ForwardAlphaSearch(
 		},
 		HTTPError: func(resp *http.Response, respBody []byte) error {
 			upstreamMessage := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(respBody)))
-			return gatewaymedia.ResolveAlphaFailure(resp.StatusCode, gatewaymedia.AlphaFailurePorts{
+			return gatewaysearch.ResolveAlphaFailure(resp.StatusCode, gatewaysearch.AlphaFailurePorts{
 				Failover: func() bool {
 					return gatewayprovider.ShouldFailoverOpenAIResponse(resp.StatusCode, upstreamMessage, respBody)
 				},
@@ -395,7 +396,7 @@ func (s *OpenAIAuxiliary) forwardAlphaSearchViaResponsesWebSearch(
 		},
 		HTTPError: func(resp *http.Response, respBody []byte) error {
 			upstreamMessage := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(respBody)))
-			return gatewaymedia.ResolveAlphaFailure(resp.StatusCode, gatewaymedia.AlphaFailurePorts{
+			return gatewaysearch.ResolveAlphaFailure(resp.StatusCode, gatewaysearch.AlphaFailurePorts{
 				Failover: func() bool {
 					return gatewayprovider.ShouldFailoverOpenAIResponse(resp.StatusCode, upstreamMessage, respBody)
 				},
@@ -484,7 +485,7 @@ func (s *OpenAIAuxiliary) buildOpenAIAlphaSearchResponsesWebSearchRequest(ctx co
 		IdentityWithKey: func(headers http.Header, key int64) {
 			openai.ApplyCodexProviderIdentityHeaders(headers, provideradapter.CodexIdentityNamespace(CodexIdentityRecord(c, provider.View())), key)
 		},
-		ResponsesLiteHeader: gatewaymedia.ResponsesLiteHeaderKey,
+		ResponsesLiteHeader: gatewayimage.ResponsesLiteHeaderKey,
 	})
 }
 
@@ -520,7 +521,7 @@ func (s *OpenAIAuxiliary) buildOpenAIAlphaSearchRequest(
 		IdentityWithKey: func(headers http.Header, key int64) {
 			openai.ApplyCodexProviderIdentityHeaders(headers, provideradapter.CodexIdentityNamespace(CodexIdentityRecord(c, provider.View())), key)
 		},
-		ResponsesLiteHeader: gatewaymedia.ResponsesLiteHeaderKey,
+		ResponsesLiteHeader: gatewayimage.ResponsesLiteHeaderKey,
 	})
 }
 
@@ -569,7 +570,7 @@ func (s *OpenAIAuxiliary) ensureOpenAIAlphaSearchAuthMetadata(ctx context.Contex
 // for API-key targets; OAuth and missing providers do not select this
 // endpoint-recovery rule.
 func isOpenAIAlphaSearchEndpointUnsupported(provider *gatewayprovider.ExecutionProvider, statusCode int) bool {
-	return gatewaymedia.AlphaEndpointUnsupported(provider != nil && provider.Record.Type == capability.ProviderTypeAPIKey, statusCode)
+	return gatewaysearch.AlphaEndpointUnsupported(provider != nil && provider.Record.Type == capability.ProviderTypeAPIKey, statusCode)
 }
 
 // openAIAlphaSearchURL selects a standalone target for supported credential

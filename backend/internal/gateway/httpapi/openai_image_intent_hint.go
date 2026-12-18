@@ -3,7 +3,7 @@ package httpapi
 import (
 	"github.com/gin-gonic/gin"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -93,7 +93,7 @@ func ResolveOpenAIImageIntentHint(
 	if imageIntent, known := GetOpenAIImageIntentHint(c); known {
 		return imageIntent
 	}
-	imageIntent := classify(media.OpenAIResponsesEndpoint, requestedModel, canonicalBody)
+	imageIntent := classify(gatewayimage.OpenAIResponsesEndpoint, requestedModel, canonicalBody)
 	SetOpenAIImageIntentHint(c, imageIntent)
 	return imageIntent
 }
@@ -122,7 +122,7 @@ func ResolveOpenAIPassthroughImageIntent(
 		// Stripping and Compact mapping can change this attempt's
 		// eligibility. Reclassify its inputs locally so later providers
 		// still read the canonical request decision.
-		imageIntent = classify(media.OpenAIResponsesEndpoint, attemptRequestedModel, attemptBody)
+		imageIntent = classify(gatewayimage.OpenAIResponsesEndpoint, attemptRequestedModel, attemptBody)
 	}
 	return imageIntent
 }

@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	openaiprotocol "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -384,7 +384,7 @@ func BenchmarkOpenAIPassthroughImageIntentHintLargeBody(b *testing.B) {
 			c.Set(openAIImageIntentHintContextKey, struct{}{})
 			for range attempts {
 				calls++
-				openAIImageIntentHintBenchmarkSink = gatewayprovider.ImageIntent().IsImageGenerationIntent(media.OpenAIResponsesEndpoint, "gpt-5.4", body)
+				openAIImageIntentHintBenchmarkSink = gatewayprovider.ImageIntent().IsImageGenerationIntent(gatewayimage.OpenAIResponsesEndpoint, "gpt-5.4", body)
 			}
 		}
 		b.ReportMetric(float64(calls)/float64(b.N), "classifier_calls/op")

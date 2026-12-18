@@ -31,7 +31,7 @@ import (
 // Creative tasks validate current group policy and admit an initial provider
 // slot during Prepare so temporary capacity shortages stay queued without
 // burning retry attempts. Once running, Execute hands that initial admission to
-// imageforward.Dependencies, which drives gateway/media.RunImages across all eligible
+// imageforward.Dependencies, which drives gateway/generation.Run across all eligible
 // providers in the group (including mixed-platform groups) while updating
 // provider health and recording sanitized Ops error timelines.
 

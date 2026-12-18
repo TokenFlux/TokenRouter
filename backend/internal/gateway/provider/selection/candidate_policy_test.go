@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
@@ -244,7 +244,7 @@ func TestImageToolSelectionChecksEveryProvider(t *testing.T) {
 						selection, _, err := NewCompatible(CompatibleDependencies{Reads: Reads{Providers: repo}}, DefaultOptions()).SelectProviderWithSchedulerForCapability(ctx, &group.ID, "", "", "driver", nil, egress.OpenAIUpstreamTransportHTTPSSE, providercore.OpenAIEndpointCapabilityResponses, false, false)
 						return selection, err
 					}
-					ctx := media.WithResponsesImageSelection(routing.WithModelAttributes(base, service), []byte(`{"tools":[{"type":"image_generation","model":"canvas"}]}`), false)
+					ctx := gatewayimage.WithResponsesImageSelection(routing.WithModelAttributes(base, service), []byte(`{"tools":[{"type":"image_generation","model":"canvas"}]}`), false)
 					selected, err := selectModel(ctx)
 					require.NoError(t, err)
 					require.NotNil(t, selected)
@@ -255,16 +255,16 @@ func TestImageToolSelectionChecksEveryProvider(t *testing.T) {
 					// A new request observes the edited profile, while the first context keeps
 					// its snapshot for any further attempts belonging to that request.
 					attrs.config.Rules = nil
-					ctx = media.WithResponsesImageSelection(routing.WithModelAttributes(base, service), []byte(`{"tools":[{"type":"image_generation","model":"canvas"}]}`), false)
+					ctx = gatewayimage.WithResponsesImageSelection(routing.WithModelAttributes(base, service), []byte(`{"tools":[{"type":"image_generation","model":"canvas"}]}`), false)
 					_, err = selectModel(ctx)
 					require.Equal(t, "MODEL_CAPABILITY_UNKNOWN", apperror.Reason(err))
 					text := []string{"text"}
 					attrs.config.Rules = []routing.ModelAttributeRule{{Models: []string{"canvas"}, Attributes: modelcatalog.Attributes{OutputModalities: &text}}}
-					ctx = media.WithResponsesImageSelection(routing.WithModelAttributes(base, service), []byte(`{"tools":[{"type":"image_generation","model":"canvas"}]}`), false)
+					ctx = gatewayimage.WithResponsesImageSelection(routing.WithModelAttributes(base, service), []byte(`{"tools":[{"type":"image_generation","model":"canvas"}]}`), false)
 					_, err = selectModel(ctx)
 					require.Equal(t, "MODEL_CAPABILITY_UNSUPPORTED", apperror.Reason(err))
 					attrs.failure = errors.New("profile read unavailable")
-					ctx = media.WithResponsesImageSelection(routing.WithModelAttributes(base, service), []byte(`{"tools":[{"type":"image_generation","model":"canvas"}]}`), false)
+					ctx = gatewayimage.WithResponsesImageSelection(routing.WithModelAttributes(base, service), []byte(`{"tools":[{"type":"image_generation","model":"canvas"}]}`), false)
 					_, err = selectModel(ctx)
 					require.Equal(t, "MODEL_ATTRIBUTES_UNAVAILABLE", apperror.Reason(err))
 				})
@@ -295,7 +295,7 @@ func TestImageToolCandidateStripping(t *testing.T) {
 			group := &routing.Group{ID: 91, ResponsesImagePolicy: tc.groupPolicy}
 			ctx := requeststate.WithClientProtocol(requeststate.WithGroup(context.Background(), group), capability.ProtocolOpenAIResponses)
 			ctx = routing.WithModelAttributes(ctx, &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}})
-			ctx = media.WithResponsesImageSelection(ctx, []byte(`{"tools":[{"type":"image_generation","model":"unknown-canvas"}]}`), tc.codex)
+			ctx = gatewayimage.WithResponsesImageSelection(ctx, []byte(`{"tools":[{"type":"image_generation","model":"unknown-canvas"}]}`), tc.codex)
 			require.Equal(t, tc.want, candidateOutputEligibility(ctx, &value, "gpt-5.4"))
 		})
 	}
@@ -315,9 +315,9 @@ func TestImageToolSelectionUsesConvertedDefault(t *testing.T) {
 	value.Record.Credentials[providercore.UpstreamProtocolsKey] = []string{string(capability.ProtocolOpenAIResponses)}
 	ctx := requeststate.WithClientProtocol(requeststate.WithGroup(context.Background(), &routing.Group{ID: 91}), capability.ProtocolOpenAIResponses)
 	ctx = routing.WithModelAttributes(ctx, service)
-	ctx = media.WithResponsesImageSelection(ctx, []byte(`{"tools":[{"type":"image_generation"}]}`), false)
+	ctx = gatewayimage.WithResponsesImageSelection(ctx, []byte(`{"tools":[{"type":"image_generation"}]}`), false)
 	require.Empty(t, candidateOutputEligibility(ctx, &value, "canvas"))
-	require.Equal(t, []string{""}, media.ResponsesImageSelectionFromContext(ctx).Models)
+	require.Equal(t, []string{""}, gatewayimage.ResponsesImageSelectionFromContext(ctx).Models)
 }
 
 // TestGIFCandidateUsesProviderSwitch checks native and Responses GIF requirements.

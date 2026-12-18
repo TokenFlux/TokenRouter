@@ -13,8 +13,9 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/counting"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewaysession "github.com/TokenFlux/TokenRouter/internal/gateway/session"
-	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
@@ -108,34 +109,34 @@ func newNativeTokenEntryProbe(t *testing.T, body string) (*tokenEntryProbeForTes
 func (*inputTokensLoopProbe) Context() context.Context { return context.Background() }
 
 // Select records native preflight selection and returns one synthetic target.
-func (p *inputTokensLoopProbe) Select(map[int64]struct{}, int64) (textflow.Selection, bool, error) {
+func (p *inputTokensLoopProbe) Select(map[int64]struct{}, int64) (failover.Selection, bool, error) {
 	p.parent.mark("input-select:" + p.call.PreviousResponseID)
-	return textflow.Selection{}, true, nil
+	return failover.Selection{}, true, nil
 }
 
 // SelectionFailed records preflight selection failure in the parent sequence.
-func (p *inputTokensLoopProbe) SelectionFailed(error, *textflow.AttemptFailure, bool) {
+func (p *inputTokensLoopProbe) SelectionFailed(error, *failover.AttemptFailure, bool) {
 	p.parent.mark("input-selection-failed")
 }
 
 // Forward records preflight forwarding and completes without failure.
-func (p *inputTokensLoopProbe) Forward(textflow.Selection) *textflow.AttemptFailure {
+func (p *inputTokensLoopProbe) Forward(failover.Selection) *failover.AttemptFailure {
 	p.parent.mark("input-forward")
 	return nil
 }
 
 // ForwardFailed records unclassified preflight failure in the parent sequence.
-func (p *inputTokensLoopProbe) ForwardFailed(textflow.Selection, error) {
+func (p *inputTokensLoopProbe) ForwardFailed(failover.Selection, error) {
 	p.parent.mark("input-forward-failed")
 }
 
 // Exhausted records exhausted preflight retries in the parent sequence.
-func (p *inputTokensLoopProbe) Exhausted(*textflow.AttemptFailure) {
+func (p *inputTokensLoopProbe) Exhausted(*failover.AttemptFailure) {
 	p.parent.mark("input-exhausted")
 }
 
 // InputTokensExecution captures InputTokensCall and returns a loop probe.
-func (p *tokenEntryProbeForTest) InputTokensExecution(_ *gin.Context, call InputTokensCall) textflow.InputTokensPorts {
+func (p *tokenEntryProbeForTest) InputTokensExecution(_ *gin.Context, call InputTokensCall) counting.InputTokensPorts {
 	p.mark("input-execution")
 	return &inputTokensLoopProbe{parent: p, call: call}
 }

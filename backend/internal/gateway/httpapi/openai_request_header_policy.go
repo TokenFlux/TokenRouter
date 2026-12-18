@@ -1,6 +1,6 @@
 package httpapi
 
-import "github.com/TokenFlux/TokenRouter/internal/gateway/media"
+import gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 
 // openai_request_header_policy.go defines allowed outgoing headers for
 // Responses passthrough and raw Chat requests.
@@ -33,21 +33,21 @@ var (
 		// Request builders rewrite device and session identifiers after
 		// this admission check, so client metadata reaches the
 		// provider-namespace isolation step.
-		"installation_id":            true,
-		"x-codex-installation-id":    true,
-		"session-id":                 true,
-		"thread_id":                  true,
-		"thread-id":                  true,
-		"turn_id":                    true,
-		"turn-id":                    true,
-		"window_id":                  true,
-		"window-id":                  true,
-		"x-codex-window-id":          true,
-		"x-client-request-id":        true,
-		"x-codex-beta-features":      true,
-		"x-codex-turn-state":         true,
-		"x-codex-turn-metadata":      true,
-		media.ResponsesLiteHeaderKey: true,
+		"installation_id":                   true,
+		"x-codex-installation-id":           true,
+		"session-id":                        true,
+		"thread_id":                         true,
+		"thread-id":                         true,
+		"turn_id":                           true,
+		"turn-id":                           true,
+		"window_id":                         true,
+		"window-id":                         true,
+		"x-codex-window-id":                 true,
+		"x-client-request-id":               true,
+		"x-codex-beta-features":             true,
+		"x-codex-turn-state":                true,
+		"x-codex-turn-metadata":             true,
+		gatewayimage.ResponsesLiteHeaderKey: true,
 	}
 
 	// openaiPassthroughAllowedHeaders permits passthrough Responses
@@ -55,29 +55,29 @@ var (
 	// are admitted separately according to the request service's
 	// timeout-header permission.
 	openaiPassthroughAllowedHeaders = map[string]bool{
-		"accept":                     true,
-		"accept-language":            true,
-		"content-type":               true,
-		"conversation_id":            true,
-		"openai-beta":                true,
-		"user-agent":                 true,
-		"originator":                 true,
-		"session_id":                 true,
-		"installation_id":            true,
-		"x-codex-installation-id":    true,
-		"session-id":                 true,
-		"thread_id":                  true,
-		"thread-id":                  true,
-		"turn_id":                    true,
-		"turn-id":                    true,
-		"window_id":                  true,
-		"window-id":                  true,
-		"x-codex-window-id":          true,
-		"x-client-request-id":        true,
-		"x-codex-beta-features":      true,
-		"x-codex-turn-state":         true,
-		"x-codex-turn-metadata":      true,
-		media.ResponsesLiteHeaderKey: true,
+		"accept":                            true,
+		"accept-language":                   true,
+		"content-type":                      true,
+		"conversation_id":                   true,
+		"openai-beta":                       true,
+		"user-agent":                        true,
+		"originator":                        true,
+		"session_id":                        true,
+		"installation_id":                   true,
+		"x-codex-installation-id":           true,
+		"session-id":                        true,
+		"thread_id":                         true,
+		"thread-id":                         true,
+		"turn_id":                           true,
+		"turn-id":                           true,
+		"window_id":                         true,
+		"window-id":                         true,
+		"x-codex-window-id":                 true,
+		"x-client-request-id":               true,
+		"x-codex-beta-features":             true,
+		"x-codex-turn-state":                true,
+		"x-codex-turn-metadata":             true,
+		gatewayimage.ResponsesLiteHeaderKey: true,
 	}
 
 	// openaiCCRawAllowedHeaders permits language and user-agent metadata on

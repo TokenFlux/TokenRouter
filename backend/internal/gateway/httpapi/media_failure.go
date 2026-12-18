@@ -5,7 +5,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 )
 
 // media_failure.go selects final media error output from attempt stage,
@@ -115,7 +115,7 @@ type MediaFailurePorts interface {
 // response is attempted only when communication is absent and warning
 // handling has not changed the writer in the relevant case. Logs distinguish
 // an attempted fallback from an existing upstream response.
-func WriteGenerationFailure(f media.GenerationFailure, state MediaFailureContext, p MediaFailurePorts) {
+func WriteGenerationFailure(f gatewaygeneration.GenerationFailure, state MediaFailureContext, p MediaFailurePorts) {
 	if WriteOpenAIModelAttributeError(state.Context, f.Err, state.StreamStarted) {
 		return
 	}
@@ -188,7 +188,7 @@ func WriteGenerationFailure(f media.GenerationFailure, state MediaFailureContext
 // changed output are both absent. Exhaustion carries output change into
 // failover presentation, which determines whether a response can still be
 // written.
-func writeGrokGenerationFailure(f media.GenerationFailure, state MediaFailureContext, p MediaFailurePorts) {
+func writeGrokGenerationFailure(f gatewaygeneration.GenerationFailure, state MediaFailureContext, p MediaFailurePorts) {
 	switch f.Stage {
 	case "ineligible":
 		p.MediaCapacity(nil, false)

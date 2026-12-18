@@ -14,7 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/modeltrace"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -264,7 +264,7 @@ func (p textHTTPBackend) FeatureDenied(c *gin.Context) {
 // ImagePermissionMessage returns the shared client explanation for denied
 // image-generation permission.
 func (p textHTTPBackend) ImagePermissionMessage() string {
-	return media.ImageGenerationPermissionMessage
+	return gatewayimage.ImageGenerationPermissionMessage
 }
 
 // ImageSlot delegates image admission with the current started state and

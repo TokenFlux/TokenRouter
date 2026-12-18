@@ -8,8 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
-	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
@@ -192,7 +192,7 @@ func BenchmarkOpenAIPassthroughImageIntentReuse_LargeBody(b *testing.B) {
 		b.SetBytes(int64(len(body)))
 		b.ReportAllocs()
 		for range b.N {
-			passthroughImageIntentBenchmarkSink = ImageIntent().IsImageGenerationIntent(media.OpenAIResponsesEndpoint, "gpt-5.4", body)
+			passthroughImageIntentBenchmarkSink = ImageIntent().IsImageGenerationIntent(gatewayimage.OpenAIResponsesEndpoint, "gpt-5.4", body)
 		}
 	})
 
@@ -200,8 +200,8 @@ func BenchmarkOpenAIPassthroughImageIntentReuse_LargeBody(b *testing.B) {
 		b.SetBytes(int64(len(body)))
 		b.ReportAllocs()
 		for range b.N {
-			permissionIntent := ImageIntent().IsImageGenerationIntent(media.OpenAIResponsesEndpoint, "gpt-5.4", body)
-			billingIntent := ImageIntent().IsImageGenerationIntent(media.OpenAIResponsesEndpoint, "gpt-5.4", body)
+			permissionIntent := ImageIntent().IsImageGenerationIntent(gatewayimage.OpenAIResponsesEndpoint, "gpt-5.4", body)
+			billingIntent := ImageIntent().IsImageGenerationIntent(gatewayimage.OpenAIResponsesEndpoint, "gpt-5.4", body)
 			passthroughImageIntentBenchmarkSink = permissionIntent && billingIntent
 		}
 	})
@@ -275,7 +275,7 @@ func TestIsImageGenerationIntentForPlatform_GrokCodexDeclarations(t *testing.T) 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			require.Equal(t, tt.want, ImageIntentForPlatform(
-				media.OpenAIResponsesEndpoint,
+				gatewayimage.OpenAIResponsesEndpoint,
 				"grok-4.5",
 				[]byte(tt.body),
 				capability.PlatformGrok,
@@ -295,13 +295,13 @@ func TestIsImageGenerationIntentForPlatform_GrokPreservesHardSignals(t *testing.
 		capability.PlatformGrok,
 	))
 	require.False(t, ImageIntentForPlatform(
-		media.OpenAIResponsesEndpoint,
+		gatewayimage.OpenAIResponsesEndpoint,
 		"gpt-image-2",
 		[]byte(`{"input":"draw"}`),
 		capability.PlatformGrok,
 	))
 	require.False(t, ImageIntentForPlatform(
-		media.OpenAIResponsesEndpoint,
+		gatewayimage.OpenAIResponsesEndpoint,
 		"grok-4.5",
 		[]byte(`{"model":"gpt-image-2","input":"draw"}`),
 		capability.PlatformGrok,
@@ -315,8 +315,8 @@ func TestIsImageGenerationIntentForPlatform_GrokPreservesHardSignals(t *testing.
 func TestIsImageGenerationIntentForPlatform_OtherPlatformsKeepDeclarationSemantics(t *testing.T) {
 	body := []byte(`{"model":"gpt-5.5","tools":[{"type":"namespace","name":"image_gen","tools":[{"type":"function","name":"imagegen"}]}],"input":"write code"}`)
 
-	require.True(t, ImageIntentForPlatform(media.OpenAIResponsesEndpoint, "gpt-5.5", body, capability.PlatformOpenAI))
-	require.True(t, ImageIntentForPlatform(media.OpenAIResponsesEndpoint, "gpt-5.5", body, capability.PlatformAnthropic))
+	require.True(t, ImageIntentForPlatform(gatewayimage.OpenAIResponsesEndpoint, "gpt-5.5", body, capability.PlatformOpenAI))
+	require.True(t, ImageIntentForPlatform(gatewayimage.OpenAIResponsesEndpoint, "gpt-5.5", body, capability.PlatformAnthropic))
 }
 
 // TestIsImageGenerationIntent varies endpoint/model signals, hosted and
@@ -749,7 +749,7 @@ func BenchmarkOpenAIResponsesImageIntentRouting_LargeToolsBody(b *testing.B) {
 		b.ReportAllocs()
 		for range b.N {
 			imageIntent := ImageIntent().IsExplicitImageGenerationIntent("/v1/responses", "gpt-5.4", body)
-			openAIResponsesImageIntentRoutingBenchmarkSink = textflow.ResponsesCapability(imageIntent, platform)
+			openAIResponsesImageIntentRoutingBenchmarkSink = conversation.ResponsesCapability(imageIntent, platform)
 		}
 	})
 

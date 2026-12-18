@@ -29,7 +29,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -6113,7 +6113,7 @@ func TestStripOpenAIImageGenerationToolsFromRawPayload(t *testing.T) {
 
 		require.NoError(t, err)
 		require.True(t, changed)
-		require.False(t, gatewayadapter.ImageIntent().IsImageGenerationIntent(media.OpenAIResponsesEndpoint, "gpt-5.5", updated))
+		require.False(t, gatewayadapter.ImageIntent().IsImageGenerationIntent(gatewayimage.OpenAIResponsesEndpoint, "gpt-5.5", updated))
 		require.True(t, gjson.GetBytes(updated, `tools.#(name=="code_tools")`).Exists())
 		require.Equal(t, "hello", gjson.GetBytes(updated, "input.0.content").String())
 		require.False(t, gjson.GetBytes(updated, "tool_choice").Exists())

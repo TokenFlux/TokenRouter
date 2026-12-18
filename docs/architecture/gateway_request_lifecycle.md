@@ -92,7 +92,9 @@
 | 模块 | 职责边界 |
 | --- | --- |
 | `gateway/httpapi`、`gateway/ws`、`gateway/live` | HTTP/WS/Live 协议适配、同步写入与 Flush、连接与 turn 生命周期 |
-| `gateway/text`、`gateway/forward` | 文本提供商切换循环、计数预检、通用请求准备与转换策略 |
+| `gateway/conversation`、`gateway/counting`、`gateway/forward` | 对话提供商切换循环、计数预检、请求准备与转换策略 |
+| `gateway/generation`、`gateway/image`、`gateway/video` | 生成的选择与恢复、图片收据、视频任务归属与完成认领 |
+| `gateway/audio`、`gateway/realtime`、`gateway/embedding`、`gateway/search` | 语音、实时会话、向量和搜索的资源管理和计量 |
 | `gateway/requeststate`、`gateway/modeltrace` | 报文副本、规范化结果、执行提示、路由状态与响应模型恢复链 |
 | `gateway/provider`、`upstream`、`protocol/{ir,codec,convert}` | 平台凭据与出站策略、上游单次交换、纯协议转换管线 |
 | `gateway/completion`、`gateway/searchtools`、`gateway/moderationflow` | 幂等完成结算、工具模拟与审核完成编排 |
@@ -181,7 +183,7 @@ client_model
 <a id="account_selection_and_failover"></a>
 ## 提供商选择与故障转移
 
-HTTP 文本生成统一由 `gateway/text` 逐次驱动 `httpapi/textattempt`。请求保留客户端协议、原始正文与已准入的分组路由。每轮按当前候选决定原生或转换路线，使用同一解析目标完成能力复核、查价、费用保护与转发。计数操作不提交生成用量。
+HTTP 文本生成统一由 `gateway/conversation` 逐次驱动 `httpapi/textattempt`。请求保留客户端协议、原始正文与已准入的分组路由。每轮按当前候选决定原生或转换路线，使用同一解析目标完成能力复核、查价、费用保护与转发。计数操作不提交生成用量。
 
 选择输入包括分组、请求模型、分组映射结果、会话 hash、已失败提供商集合、端点能力和可选强制平台。先处理客户端限制等分组回退，再按最终分组的 `scheduler_type` 选择 `basic` 或 `advanced`；候选覆盖组内所有平台，组外不参与。
 
@@ -377,6 +379,7 @@ Qoder 提供商参与普通文本入口的提供商循环，在尚未写出业�
 
 ### 图片与 Compact 流控及性能快照
 
+- 图片与视频共用生成循环。生图按实际成图决定部分完成，视频提交先检查媒体资格。状态与下载按创建绑定选定提供商，不重新检查生成资格或换号。
 - 生图尝试在提供商记录补全后复核路线。客户端入口、目标协议和最终图片型号来自同一候选计划，凭据恢复沿用该计划，换号才对新目标重做适配。原生 Images、跨协议转换和创作台共用[模型资格规则](../interfaces/protocol_capabilities.md#group_protocol_routes)。
 - 图片诊断：上游 HTTP 状态取实际响应头，超限为逻辑 502。错误详情仅保留阶段、声明长度、已读取及解码字节数和生效上限；提早拒绝时读取数可能为零，读到超限时只代表下界。
 - 保活与转换：流式图片获槽后、发送前启动保活；上游返 SSE 头后由读取器接续，普通 JSON 与错误保活至读体结束。OpenAI API Key 客户端与端点模式分别解析；图片 JSON 按 `data[]` 转完成事件（仅 URL 时先下为 Base64），SSE 亦可聚合为 JSON。

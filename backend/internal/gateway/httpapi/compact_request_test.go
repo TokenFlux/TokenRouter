@@ -12,7 +12,7 @@ import (
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 
-	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -61,7 +61,7 @@ func TestNormalizeOpenAIResponsesCompactRequest_RemoteV2StaysOnResponses(t *test
 	require.True(t, IsBareOpenAIResponsesPath(c))
 	require.True(t, IsOpenAIRemoteCompactionV2Request(normalized))
 	require.Equal(t, providercore.OpenAIEndpointCapabilityRemoteCompactionV2,
-		textflow.RequiredResponsesCapability(false, true, false, capability.PlatformOpenAI))
+		conversation.RequiredResponsesCapability(false, true, false, capability.PlatformOpenAI))
 	require.Equal(t, body, normalized)
 	require.True(t, gjson.GetBytes(normalized, "stream").Bool())
 	require.True(t, gjson.GetBytes(normalized, "store").Bool())

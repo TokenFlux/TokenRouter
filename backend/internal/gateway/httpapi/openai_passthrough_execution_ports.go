@@ -11,7 +11,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/compact"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	forward "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
@@ -141,7 +141,7 @@ func (p *openAIPassthroughExecutionAdapter) HasContext() bool {
 // LiteHeader reports whether the inbound request header selects Responses
 // Lite.
 func (p *openAIPassthroughExecutionAdapter) LiteHeader() bool {
-	return gatewayadapter.ImageIntent().IsOpenAIResponsesLiteHeader(p.c.GetHeader(media.ResponsesLiteHeader))
+	return gatewayadapter.ImageIntent().IsOpenAIResponsesLiteHeader(p.c.GetHeader(gatewayimage.ResponsesLiteHeader))
 }
 
 // CompatibilityBodyWithSkip runs credential-aware Responses compatibility

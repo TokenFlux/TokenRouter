@@ -6,7 +6,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -168,7 +168,7 @@ func (c *ResponseChain) Inspect(body []byte) (openai.ResponsesFeatures, error) {
 	if err != nil {
 		return features, err
 	}
-	features.Lite = (media.ImageIntentPolicy{}).IsOpenAIResponsesLiteWebSocketPayload(body)
+	features.Lite = (gatewayimage.ImageIntentPolicy{}).IsOpenAIResponsesLiteWebSocketPayload(body)
 	if prior, ok := c.Inherited(body); ok {
 		features.InheritedEffort = true
 		features.Persistent = prior.Effective == openai.PersistentEffort

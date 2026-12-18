@@ -27,7 +27,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	httptestkit "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/testkit"
-	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -185,7 +185,7 @@ func TestOpenAIGatewayHandlerResponses_GrokPassiveImageToolDeclarationBypassesPe
 	rec := runOpenAIResponsesImagePermissionGateTest(t, capability.PlatformGrok, body)
 
 	require.NotEqual(t, http.StatusForbidden, rec.Code)
-	require.NotContains(t, rec.Body.String(), gatewaymedia.ImageGenerationPermissionMessage)
+	require.NotContains(t, rec.Body.String(), gatewayimage.ImageGenerationPermissionMessage)
 }
 
 // TestOpenAIGatewayHandlerResponses_GrokResponsesLiteImageToolDeclarationBypassesPermissionGate
@@ -197,7 +197,7 @@ func TestOpenAIGatewayHandlerResponses_GrokResponsesLiteImageToolDeclarationBypa
 	rec := runOpenAIResponsesImagePermissionGateTest(t, capability.PlatformGrok, body)
 
 	require.NotEqual(t, http.StatusForbidden, rec.Code)
-	require.NotContains(t, rec.Body.String(), gatewaymedia.ImageGenerationPermissionMessage)
+	require.NotContains(t, rec.Body.String(), gatewayimage.ImageGenerationPermissionMessage)
 }
 
 // TestOpenAIGatewayHandlerResponses_ImagePermissionHardSignalsStillRejected
@@ -231,7 +231,7 @@ func TestOpenAIGatewayHandlerResponses_ImagePermissionHardSignalsStillRejected(t
 			rec := runOpenAIResponsesImagePermissionGateTest(t, tt.platform, tt.body)
 
 			require.Equal(t, http.StatusForbidden, rec.Code)
-			require.Contains(t, rec.Body.String(), gatewaymedia.ImageGenerationPermissionMessage)
+			require.Contains(t, rec.Body.String(), gatewayimage.ImageGenerationPermissionMessage)
 		})
 	}
 }
@@ -326,7 +326,7 @@ func TestOpenAIGatewayHandlerImages_DisabledGroupRejectsBeforeScheduling(t *test
 
 	require.Equal(t, http.StatusForbidden, rec.Code)
 	require.Equal(t, "permission_error", gjson.GetBytes(rec.Body.Bytes(), "error.type").String())
-	require.Contains(t, rec.Body.String(), gatewaymedia.ImageGenerationPermissionMessage)
+	require.Contains(t, rec.Body.String(), gatewayimage.ImageGenerationPermissionMessage)
 }
 
 // TestOpenAIGatewayHandlerImagesValidatesGroupMappedModel submits an alias
@@ -348,7 +348,7 @@ func TestOpenAIGatewayHandlerImagesValidatesGroupMappedModel(t *testing.T) {
 		wantStatus int    // expected HTTP status
 		wantText   string // expected rejection message
 	}{
-		{name: "普通别名映射为生图模型", model: "draw-alias", wantStatus: http.StatusForbidden, wantText: gatewaymedia.ImageGenerationPermissionMessage},
+		{name: "普通别名映射为生图模型", model: "draw-alias", wantStatus: http.StatusForbidden, wantText: gatewayimage.ImageGenerationPermissionMessage},
 	}
 
 	for _, tt := range tests {

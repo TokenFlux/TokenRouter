@@ -12,9 +12,9 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/counting"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
-	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -52,7 +52,7 @@ type CountTokensBackend interface {
 	// Execution builds request-specific count attempts from parsed input and session identity.
 	// Callers establish the selected group and funding first, then pass the
 	// returned operations to RunCountTokens for selection, forwarding, and failure cleanup.
-	Execution(*gin.Context, *apikey.APIKey, *requeststate.ParsedRequest, string, *zap.Logger) (textflow.CountPorts, error)
+	Execution(*gin.Context, *apikey.APIKey, *requeststate.ParsedRequest, string, *zap.Logger) (counting.CountPorts, error)
 	// FailoverObservation records the count loop's event and supplied diagnostic values.
 	FailoverObservation(context.Context, string, map[string]any)
 }
@@ -204,5 +204,5 @@ func (h *CountTokensHandler) CountTokens(c *gin.Context) {
 		h.errorResponse(c, http.StatusForbidden, "permission_error", err.Error())
 		return
 	}
-	textflow.RunCountTokens(attempt, h.maxSwitches, h.backend.FailoverObservation)
+	counting.RunCountTokens(attempt, h.maxSwitches, h.backend.FailoverObservation)
 }

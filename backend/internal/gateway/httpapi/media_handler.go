@@ -13,8 +13,10 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
+	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	gatewayvideo "github.com/TokenFlux/TokenRouter/internal/gateway/video"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
@@ -207,7 +209,7 @@ type MediaHTTPPorts interface {
 	// authentication and input facts for serial media attempts. The stream
 	// flag remains shared with HTTP admission, and successful completion is
 	// captured before request teardown.
-	NewGenerationPorts(*gin.Context, GenerationHTTPInput, *zap.Logger, *bool) media.GenerationPorts
+	NewGenerationPorts(*gin.Context, GenerationHTTPInput, *zap.Logger, *bool) gatewaygeneration.GenerationPorts
 	// MaxSwitches returns the configured media provider transition
 	// allowance for this request.
 	MaxSwitches() int
@@ -259,7 +261,7 @@ func (h *MediaHandler) readBody(c *gin.Context) ([]byte, bool) {
 }
 
 // Images admits a parsed image request and delegates serial provider attempts
-// to media.RunImages. Authentication and required services precede body
+// to gatewaygeneration.Run. Authentication and required services precede body
 // reading; group mapping determines selection capability before image
 // permission and moderation. Entry registers image and user cleanup at request
 // exit; shared user admission also releases its reservation on cancellation.
@@ -364,7 +366,8 @@ func (h *MediaHandler) Images(c *gin.Context) {
 	}
 	ctx := h.ports.ImageContext(c)
 	input := GenerationHTTPInput{Subject: subject, ContentType: c.GetHeader("Content-Type"), Parsed: parsed, Body: body, RequestModel: requestModel, RoutingModel: routingModel, SessionHash: sessionHash, Mapping: mapping}
-	media.RunImages(ctx, media.GenerationRequest{Body: body, Stream: parsed.Stream, MaxSwitches: h.ports.MaxSwitches(), RoutingStarted: routingStarted}, h.ports.NewGenerationPorts(c, input, log, &streamStarted))
+	plan := routing.PlanExecution(parsed.Protocol(), parsed.Protocol(), parsed.ImageIntent())
+	gatewaygeneration.Run(ctx, gatewaygeneration.GenerationRequest{Operation: plan.Operation, Body: body, Stream: parsed.Stream, MaxSwitches: h.ports.MaxSwitches(), RoutingStarted: routingStarted}, h.ports.NewGenerationPorts(c, input, log, &streamStarted))
 }
 
 // GrokVideoGeneration dispatches the request to Grok video creation
@@ -426,8 +429,9 @@ func (h *MediaHandler) GrokMedia(c *gin.Context, endpoint, requestID string) {
 	if !h.ports.Dependencies(c, log) {
 		return
 	}
-	lookup := endpoint == "video_status" || endpoint == "video_content"
-	generation := media.IsVideoCreate(endpoint) || endpoint == "images_generations" || endpoint == "images_edits"
+	operation := gatewayprovider.GrokMediaPlan(grok.GrokMediaEndpoint(endpoint)).Operation
+	lookup := operation.Lifecycle() == routing.ResourceLifecycle
+	generation := operation.Lifecycle() == routing.JobLifecycle || operation.IsImage()
 	var body []byte
 	contentType := c.GetHeader("Content-Type")
 	if !lookup {
@@ -441,7 +445,7 @@ func (h *MediaHandler) GrokMedia(c *gin.Context, endpoint, requestID string) {
 		}
 	}
 	parsed := h.ports.ParseGrok(contentType, body)
-	if media.IsVideoCreate(endpoint) {
+	if operation.Lifecycle() == routing.JobLifecycle {
 		if err := pricing.ValidateVideoBillingResolution(parsed.VideoResolution); err != nil {
 			h.ports.Error(c, 400, "invalid_request_error", err.Error())
 			return
@@ -521,7 +525,7 @@ func (h *MediaHandler) GrokMedia(c *gin.Context, endpoint, requestID string) {
 	// caller-supplied session hint, so retrieval cannot migrate a saved
 	// task to another provider.
 	if lookup {
-		sessionHash = media.GrokMediaVideoRequestSessionHash(requestID, subject.UserID, access.ID)
+		sessionHash = gatewayvideo.GrokMediaVideoRequestSessionHash(requestID, subject.UserID, access.ID)
 		if bound <= 0 {
 			var err error
 			bound, err = h.ports.ResolveVideoProvider(c.Request.Context(), access.GroupID, requestID, subject.UserID, access.ID)
@@ -533,17 +537,17 @@ func (h *MediaHandler) GrokMedia(c *gin.Context, endpoint, requestID string) {
 		}
 	}
 	ctx, mapping := h.ports.Plan(c, routingModel, false)
-	forwardBody, forwardType, err := media.RewriteMappedMediaBody(body, contentType, mapping.Mapped, mapping.MappedModel)
+	forwardBody, forwardType, err := gatewaygeneration.RewriteMappedMediaBody(body, contentType, mapping.Mapped, mapping.MappedModel)
 	if err != nil {
 		h.ports.Error(c, 400, "invalid_request_error", "Failed to rewrite request model")
 		return
 	}
 	created := ""
-	if media.IsVideoCreate(endpoint) {
-		created = media.GrokVideoPendingCreatedAtNow()
+	if operation.Lifecycle() == routing.JobLifecycle {
+		created = gatewayvideo.GrokVideoPendingCreatedAtNow()
 	}
 	input := GenerationHTTPInput{Grok: true, Subject: subject, Body: body, RequestModel: requestModel, RoutingModel: routingModel, SessionHash: sessionHash, Mapping: mapping, Endpoint: endpoint, RequestID: requestID, ContentType: forwardType, BoundProviderID: bound, VideoCreated: created}
-	media.RunGrokMedia(ctx, media.GenerationRequest{Body: forwardBody, MaxSwitches: h.ports.MaxSwitches(), RoutingStarted: time.Now(), Generation: generation, VideoLookup: lookup, BoundProviderID: bound}, h.ports.NewGenerationPorts(c, input, log, &streamStarted))
+	gatewaygeneration.Run(ctx, gatewaygeneration.GenerationRequest{Body: forwardBody, MaxSwitches: h.ports.MaxSwitches(), RoutingStarted: time.Now(), Operation: operation, BoundProviderID: bound}, h.ports.NewGenerationPorts(c, input, log, &streamStarted))
 }
 
 // recoverMedia intercepts a panic when deferred directly by a media entry. It

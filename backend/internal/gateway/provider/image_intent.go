@@ -3,7 +3,7 @@ package provider
 import (
 	"strings"
 
-	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
@@ -17,8 +17,8 @@ import (
 
 // ImageIntent binds OpenAI tool recognition to the gateway media image-intent
 // policy.
-func ImageIntent() gatewaymedia.ImageIntentPolicy {
-	return gatewaymedia.NewImageIntentPolicy(gatewaymedia.ImageToolRules{
+func ImageIntent() gatewayimage.ImageIntentPolicy {
+	return gatewayimage.NewImageIntentPolicy(gatewayimage.ImageToolRules{
 		IsImageType:     openai.IsOpenAIImageGenerationType,
 		IsNamespaceName: openai.IsOpenAIImageGenNamespaceName,
 		HasTool:         openai.HasOpenAIImageGenerationTool,

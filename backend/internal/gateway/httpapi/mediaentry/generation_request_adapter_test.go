@@ -17,10 +17,11 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewayvideo "github.com/TokenFlux/TokenRouter/internal/gateway/video"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -67,7 +68,7 @@ func TestEndImagesAfterHeartbeatRecordsFailure(t *testing.T) {
 						cancel()
 					}
 					adapter := &generationRequestAdapter{c: c, h: &Runtime{}, apiKey: &apikey.APIKey{}, requestModel: "gpt-image-2", streamStarted: &started, reqLog: zap.NewNop()}
-					adapter.EndGeneration(media.GenerationFailure{Stage: "empty_selection"})
+					adapter.EndGeneration(gatewaygeneration.GenerationFailure{Stage: "empty_selection"})
 					require.Equal(t, http.StatusOK, rec.Code)
 					require.Equal(t, 1, strings.Count(rec.Body.String(), "event: error\n"))
 					if canceled {
@@ -130,8 +131,8 @@ func TestCompleteGrokRecordsVideoTerminalState(t *testing.T) {
 					child = record
 				}
 			})
-			tasks := media.NewVideoTasks(nil, nil, media.VideoOptions{})
-			runtime := New(Bindings{Dependencies: gatewayhttp.OpenAIDependencies{Gateway: true}, VideoTasks: func() *media.VideoTasks { return tasks }})
+			tasks := gatewayvideo.NewVideoTasks(nil, nil, gatewayvideo.VideoOptions{})
+			runtime := New(Bindings{Dependencies: gatewayhttp.OpenAIDependencies{Gateway: true}, VideoTasks: func() *gatewayvideo.VideoTasks { return tasks }})
 			adapter := &generationRequestAdapter{h: runtime, apiKey: &apikey.APIKey{ID: 1}, selection: &gatewayadapter.SelectionResult{Provider: &gatewayadapter.ExecutionProvider{}}, endpoint: grok.GrokMediaEndpointVideoStatus, requestID: "video-1"}
 			adapter.completeGrok(ctx, &forward.OpenAIResult{VideoState: state})
 			require.Equal(t, state, child.State)
@@ -201,7 +202,7 @@ func TestGenerationCompletionKeepsDispatchThroughForwarding(t *testing.T) {
 				grok:      video,
 				selection: &gatewayadapter.SelectionResult{Provider: gatewayadapter.NewExecutionProvider(&provider.Record{ID: 7, Platform: platform})},
 			}
-			outcome := adapter.ForwardGeneration(root, media.GenerationSelection{}, []byte("{}"))
+			outcome := adapter.ForwardGeneration(root, gatewaygeneration.GenerationSelection{}, []byte("{}"))
 			require.NoError(t, outcome.Err)
 			require.Equal(t, ref, outcome.Result.RequestAttempt)
 			// Start replacement work before capture to distinguish dispatch ownership
@@ -258,15 +259,15 @@ func TestGenerationRequestAdapter_ReportGenerationSkipsClientCancel(t *testing.T
 				},
 			}
 
-			adapter.ReportGeneration(context.Background(), media.GenerationSelection{}, nil, false, context.Canceled)
+			adapter.ReportGeneration(context.Background(), gatewaygeneration.GenerationSelection{}, nil, false, context.Canceled)
 			require.Zero(t, reports)
 
 			canceledCtx, cancel := context.WithCancel(context.Background())
 			cancel()
-			adapter.ReportGeneration(canceledCtx, media.GenerationSelection{}, nil, false, context.DeadlineExceeded)
+			adapter.ReportGeneration(canceledCtx, gatewaygeneration.GenerationSelection{}, nil, false, context.DeadlineExceeded)
 			require.Zero(t, reports)
 
-			adapter.ReportGeneration(context.Background(), media.GenerationSelection{}, nil, false, context.DeadlineExceeded)
+			adapter.ReportGeneration(context.Background(), gatewaygeneration.GenerationSelection{}, nil, false, context.DeadlineExceeded)
 			require.Equal(t, 1, reports)
 		})
 	}

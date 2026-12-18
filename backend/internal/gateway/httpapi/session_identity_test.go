@@ -13,10 +13,10 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewaysession "github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	sessiontestkit "github.com/TokenFlux/TokenRouter/internal/gateway/session/testkit"
+	gatewayvideo "github.com/TokenFlux/TokenRouter/internal/gateway/video"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -124,13 +124,13 @@ func TestGrokMediaVideoRequestBindingIsScopedToUserAndAPIKey(t *testing.T) {
 	c.Request.Header.Set("session_id", "shared-client-session")
 	groupID := int64(7)
 	cache := &sessiontestkit.StickyCache{}
-	tasks := media.NewVideoTasks(cache, nil, media.VideoOptions{})
+	tasks := gatewayvideo.NewVideoTasks(cache, nil, gatewayvideo.VideoOptions{})
 	const userID int64 = 41
 	const apiKeyID int64 = 51
 	require.NotEmpty(t, GenerateExplicitOpenAISessionHash(c, nil))
 	ctx := c.Request.Context()
 
-	hash := media.GrokMediaVideoRequestSessionHash("video-request-123", userID, apiKeyID)
+	hash := gatewayvideo.GrokMediaVideoRequestSessionHash("video-request-123", userID, apiKeyID)
 	require.NotEmpty(t, hash)
 	require.NoError(t, tasks.BindGrokMediaVideoRequestProvider(ctx, &groupID, "video-request-123", userID, apiKeyID, 63))
 

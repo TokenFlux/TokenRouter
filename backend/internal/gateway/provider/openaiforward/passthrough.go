@@ -13,7 +13,7 @@ import (
 	"github.com/tidwall/sjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/compact"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -286,10 +286,10 @@ func RunPassthrough(ctx context.Context, in PassthroughInput, p PassthroughPorts
 	// explicit intent checks the prepared request and selected model before the
 	// group permission decision.
 	imageIntent := p.ImageIntent(reqModel, canonicalImageIntentBody, policyModel, body, attemptImageIntentInvalidated) || attributes.Attributes.OutputOnly("image")
-	explicitImageIntent := attributes.Attributes.OutputOnly("image") || gatewayprovider.ImageIntent().IsExplicitImageGenerationIntent(media.OpenAIResponsesEndpoint, policyModel, body)
+	explicitImageIntent := attributes.Attributes.OutputOnly("image") || gatewayprovider.ImageIntent().IsExplicitImageGenerationIntent(gatewayimage.OpenAIResponsesEndpoint, policyModel, body)
 	if explicitImageIntent && !p.ImageAllowed() {
 		p.FeatureDenied()
-		p.Reject(403, "permission_error", media.ImageGenerationPermissionMessage, "")
+		p.Reject(403, "permission_error", gatewayimage.ImageGenerationPermissionMessage, "")
 		return nil, errors.New("image generation disabled for group")
 	}
 	imageBillingModel := ""

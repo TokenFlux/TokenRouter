@@ -10,13 +10,13 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
-	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -87,7 +87,7 @@ func New(b Bindings) *Runtime {
 	return &Runtime{bindings: b}
 }
 
-func (r *Runtime) Open(ctx context.Context, in execution.Request, sink upstream.OutputSink) (textflow.Ports, error) {
+func (r *Runtime) Open(ctx context.Context, in execution.Request, sink upstream.OutputSink) (conversation.Ports, error) {
 	output, ok := sink.(*gatewayhttp.TextOutput)
 	if !ok || output.HTTP == nil {
 		return nil, errors.New("text execution requires its HTTP output adapter")

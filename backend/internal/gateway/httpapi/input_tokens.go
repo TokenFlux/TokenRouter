@@ -11,8 +11,8 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/counting"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
-	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -179,5 +179,5 @@ func (h *OpenAITokensHandler) ResponsesInputTokens(c *gin.Context) {
 	}
 	requestPlatform := h.backend.Platform(apiKey)
 	sessionHash := h.backend.SessionHash(c, OpenAISelectionSession, body)
-	textflow.RunInputTokens(h.backend.InputTokensExecution(c, InputTokensCall{Key: apiKey, Body: body, Model: reqModel, RoutingModel: routingModel, PreviousResponseID: previousResponseID, Platform: requestPlatform, SessionHash: sessionHash, Log: reqLog}), h.options.MaxSwitches)
+	counting.RunInputTokens(h.backend.InputTokensExecution(c, InputTokensCall{Key: apiKey, Body: body, Model: reqModel, RoutingModel: routingModel, PreviousResponseID: previousResponseID, Platform: requestPlatform, SessionHash: sessionHash, Log: reqLog}), h.options.MaxSwitches)
 }

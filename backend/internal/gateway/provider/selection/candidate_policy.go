@@ -6,7 +6,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
@@ -340,7 +340,7 @@ func withCapabilitySelection(ctx context.Context) (context.Context, *capabilityS
 // and Messages reject image-only output while mixed output remains eligible.
 func candidateOutputEligibility(ctx context.Context, value *gatewayadapter.ExecutionProvider, model string) string {
 	intent := requeststate.ImageIntentFromContext(ctx)
-	tools := media.ResponsesImageSelectionFromContext(ctx)
+	tools := gatewayimage.ResponsesImageSelectionFromContext(ctx)
 	source, _ := requeststate.ClientProtocolFromContext(ctx)
 	textOnly := source == capability.ProtocolOpenAIChatCompletions || source == capability.ProtocolAnthropicMessages
 	imageRequired := intent.Explicit || source == protocol.ProtocolImagesGenerations || source == protocol.ProtocolImagesEdits

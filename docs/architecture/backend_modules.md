@@ -61,7 +61,15 @@ backend/
 │   │   │   ├── mediaentry/                              图片、视频、音频、嵌入及搜索入口的请求适配
 │   │   │   └── textattempt/                             统一 HTTP 文本选号、资源管理、单次转发与完成快照
 │   │   ├── live/                                        Live 创建、会话身份、模型状态和观察者编排
-│   │   ├── media/                                       媒体生成、视频归属、搜索与 Realtime 用例
+│   │   ├── audio/                                       语音合成、识别和声音资源请求
+│   │   ├── conversation/                                对话与多模态推理的提供商循环、恢复和完成资格
+│   │   ├── counting/                                    无计费的 Messages 与 Responses 计数循环
+│   │   ├── embedding/                                   向量请求资源获取与用量交接
+│   │   ├── generation/                                  图片与视频共用的候选循环、尝试释放和重试窗口
+│   │   ├── image/                                       生图意图、权限与成图判断
+│   │   ├── realtime/                                    语音连接准入、租约与音频时长观测
+│   │   ├── search/                                      独立搜索选择、错误分类与完成处理
+│   │   ├── video/                                       任务归属、状态、下载与延迟结算
 │   │   ├── modeldisplay/                                公开模型目录的展示数据和能力信息
 │   │   ├── modeltrace/                                  Key、分组、工具模型的变换追踪与响应恢复
 │   │   ├── moderationflow/                              网关审核主体、Cyber 标记与完成输入
@@ -81,7 +89,6 @@ backend/
 │   │   ├── session/                                     会话摘要、隔离、归属与续接状态
 │   │   ├── systemone/                                   SystemOne 决策请求的提供商尝试与完成判断
 │   │   ├── telemetry/                                   完成观测、诊断与缺失用量采样
-│   │   ├── text/                                        文本提供商循环、计数和输入 token 预检
 │   │   ├── tierpolicy/                                  Fast/Ultrafast 服务档位准入与分组/Key 策略解析
 │   │   ├── tokenestimate/                               本地 token 数估算
 │   │   └── ws/                                          Responses WS 会话、恢复与在线参数
@@ -274,7 +281,7 @@ flowchart TB
 <a id="gateway_collaboration"></a>
 ## 网关协作
 
-HTTP 文本由 `gateway/text` 编排。恢复策略位于 `gateway/failover`，提供商选择与准入、结果快照及协议输出由 `gateway/httpapi/textattempt` 绑定。模型列表可使用 Gemini 辅助选号，生成请求共用文本选号。媒体、WS 和 Live 自主管理生命周期。
+HTTP 文本由 `gateway/conversation` 编排。恢复策略位于 `gateway/failover`，提供商选择与准入、结果快照及协议输出由 `gateway/httpapi/textattempt` 绑定。模型列表可使用 Gemini 辅助选号，生成请求共用文本选号。媒体、WS 和 Live 自主管理生命周期。
 
 以下三张图使用虚线箭头表示运行时调用或能力委托。跨模块能力由 `app` 注入或通过适配器桥接，业务根包之间未必存在直接 Go import。
 

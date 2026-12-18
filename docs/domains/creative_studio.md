@@ -152,7 +152,7 @@ succeeded -> result_lost
 worker 执行与准入顺序：
 
 1. 预留任务并校验租约，读取用户最新并发配置，通过用户并发槽位做一次非阻塞准入；用户槽位满时保持 `queued`、不计尝试次数并按约 1 秒短延迟重排。
-2. 检查任务是否已 `cancelled`，随后委托网关共享生图执行器（`gateway/media.RunImages` 与 `gateway/provider/imageforward`）在组内选号、预占提供商并发槽位并执行同轮 `excluded` 切号与号池重试。若组内所有兼容提供商暂时无空闲槽位，任务保持 `queued`、不计尝试次数、不改计费预占并短延迟重排。
+2. 检查任务是否已 `cancelled`，随后委托网关共享生图执行器（`gateway/generation.Run` 与 `gateway/provider/imageforward`）在组内选号、预占提供商并发槽位并执行同轮 `excluded` 切号与号池重试。若组内所有兼容提供商暂时无空闲槽位，任务保持 `queued`、不计尝试次数、不改计费预占并短延迟重排。
 3. 选定提供商后幂等推进 `running`，调用上游前回调持久化本次实际 `provider_id` 与 `provider`（凭据按本次提供商实时读取），并发起上游生图请求与健康状态观测。
 4. 上游成功后，原子记录成功元数据、输出元数据、结算 token 用量及来源、重算后的 `actual_base_amount_usd` 与 `settle` outbox，再保存 Redis 输出并推进结算。
 

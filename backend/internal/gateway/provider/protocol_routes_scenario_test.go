@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/creative"
-	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -29,7 +29,7 @@ func TestProtocolImagePolicyNormalization(t *testing.T) {
 	group := &routing.Group{AllowedProtocols: []protocolcore.ProtocolID{}, ResponsesImagePolicy: "enabled"}
 	require.NoError(t, routing.NormalizeGroupProtocolPolicy(group, nil))
 	*group = *routing.CloneGroup(group)
-	require.False(t, gatewaymedia.GroupImagePermission(group != nil, group.AllowImageGeneration))
+	require.False(t, gatewayimage.GroupImagePermission(group != nil, group.AllowImageGeneration))
 	require.True(t, routing.GroupAllowsResponsesImages(group))
 	require.Equal(t, providercore.CodexImagePolicyAllow, GroupResponsesExplicitToolPolicy(group, providercore.CodexImagePolicyStrip))
 	group.ResponsesImagePolicy = "block"

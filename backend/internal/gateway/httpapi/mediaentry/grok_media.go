@@ -12,9 +12,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewayvideo "github.com/TokenFlux/TokenRouter/internal/gateway/video"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -62,9 +63,9 @@ func (h *Runtime) resolveCompositeGrokVideoAPIKey(
 	if h == nil || !h.bindings.Dependencies.Gateway || apiKey == nil {
 		return nil, 0, errors.New("grok video request binding is unavailable")
 	}
-	bindings := make([]gatewaymedia.VideoBinding, len(apiKey.CompositeGroups))
+	bindings := make([]gatewayvideo.VideoBinding, len(apiKey.CompositeGroups))
 	for i, binding := range apiKey.CompositeGroups {
-		bindings[i] = gatewaymedia.VideoBinding{GroupID: binding.GroupID, Present: binding.Group != nil}
+		bindings[i] = gatewayvideo.VideoBinding{GroupID: binding.GroupID, Present: binding.Group != nil}
 	}
 	owner, err := h.bindings.VideoTasks().ResolveCompositeVideo(ctx, requestID, userID, apiKey.ID, bindings)
 	if err != nil {
@@ -110,14 +111,14 @@ func grokMediaScheduleModel(provider *gatewaycapture.ExecutionProvider, routingM
 // isGrokVideoCreateEndpoint reports whether this media endpoint starts
 // asynchronous video work.
 func isGrokVideoCreateEndpoint(endpoint grok.GrokMediaEndpoint) bool {
-	return gatewaymedia.IsVideoCreate(string(endpoint))
+	return gatewaycapture.GrokMediaPlan(endpoint).Operation.Lifecycle() == routing.JobLifecycle
 }
 
 // shouldRecordGrokMediaUsage permits immediate recording for a nonnil image
 // result with a usable request model and positive image count. Video creation,
 // status and content paths use their separate completion logic.
 func shouldRecordGrokMediaUsage(endpoint grok.GrokMediaEndpoint, requestModel string, result *forwardcore.OpenAIResult) bool {
-	return result != nil && gatewaymedia.RecordImmediateImages(string(endpoint), requestModel, result.ImageCount)
+	return result != nil && gatewaygeneration.RecordImmediateImages(gatewaycapture.GrokMediaPlan(endpoint).Operation, requestModel, result.ImageCount)
 }
 
 // prepareGrokVideoCompletionBilling merges completed task observations with
@@ -145,7 +146,7 @@ func prepareGrokVideoCompletionBilling(
 		return nil
 	}
 	value := h.bindings.VideoTasks().PrepareCompletion(ctx, subject.UserID, apiKey.ID, taskRequestID,
-		&gatewaymedia.VideoCompletion{RequestID: statusResult.RequestID, ResponseID: statusResult.ResponseID, Model: statusResult.Model, BillingModel: statusResult.BillingModel, UpstreamModel: statusResult.UpstreamModel, ImageCount: statusResult.ImageCount, VideoCount: statusResult.VideoCount, VideoResolution: statusResult.VideoResolution, VideoDurationSeconds: statusResult.VideoDurationSeconds, Duration: statusResult.Duration}, time.Now, grokVideoObserver{log: reqLog})
+		&gatewayvideo.VideoCompletion{RequestID: statusResult.RequestID, ResponseID: statusResult.ResponseID, Model: statusResult.Model, BillingModel: statusResult.BillingModel, UpstreamModel: statusResult.UpstreamModel, ImageCount: statusResult.ImageCount, VideoCount: statusResult.VideoCount, VideoResolution: statusResult.VideoResolution, VideoDurationSeconds: statusResult.VideoDurationSeconds, Duration: statusResult.Duration}, time.Now, grokVideoObserver{log: reqLog})
 	if value == nil {
 		return nil
 	}
@@ -222,7 +223,7 @@ func recordGrokMediaUsage(
 	// captured task ID remains available to undo this request's failed billing claim.
 	if result.VideoCount > 0 {
 		videoTaskID = strings.TrimSpace(firstNonEmptyString(requestID, result.ResponseID))
-		if stable := gatewaymedia.StableGrokVideoBillingRequestID(firstNonEmptyString(result.ResponseID, requestID)); stable != "" {
+		if stable := gatewayvideo.StableGrokVideoBillingRequestID(firstNonEmptyString(result.ResponseID, requestID)); stable != "" {
 			result.RequestID = stable
 		}
 		if len(body) == 0 && videoTaskID != "" {
@@ -280,7 +281,7 @@ func recordGrokMediaUsage(
 // ObserveVideo logs the recognized bind, storage, loading and billing-claim
 // notice kinds. Unknown kinds are ignored; a usable logger is required when a
 // recognized notice emits its task and failure metadata.
-func (o grokVideoObserver) ObserveVideo(n gatewaymedia.VideoNotice) {
+func (o grokVideoObserver) ObserveVideo(n gatewayvideo.VideoNotice) {
 	switch n.Kind {
 	case "bind_failed":
 		o.log.Warn("grok_media.bind_video_request_provider_failed", zap.Int64("provider_id", n.ProviderID), zap.String("request_id", n.TaskID), zap.Error(n.Err))

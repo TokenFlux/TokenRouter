@@ -9,11 +9,11 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
-	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolgemini "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
@@ -149,15 +149,15 @@ func (b *textSession) convertedPromptCacheKey() string {
 	return ""
 }
 
-func (b *textSession) forwardGemini(requestCtx context.Context) textflow.Outcome {
+func (b *textSession) forwardGemini(requestCtx context.Context) conversation.Outcome {
 	attemptProvider, nativeRoute, routeErr := resolveGeminiAttemptTarget(requestCtx, b.provider, b.action)
 	if routeErr != nil {
 		b.reqLog.Error("gemini.pricing_check_failed", zap.Error(routeErr))
 		gatewayhttp.WriteGoogleError(b.c, http.StatusInternalServerError, "Failed to check model pricing")
-		return textflow.Outcome{Err: routeErr, Stop: true}
+		return conversation.Outcome{Err: routeErr, Stop: true}
 	}
 	if b.acquireImage != nil && attemptProvider.Route.Operation().IsImage() && !b.acquireImage() {
-		return textflow.Outcome{Stop: true, Err: errors.New("image generation concurrency limit exceeded")}
+		return conversation.Outcome{Stop: true, Err: errors.New("image generation concurrency limit exceeded")}
 	}
 	if b.action == "countTokens" {
 		var err error
@@ -166,21 +166,21 @@ func (b *textSession) forwardGemini(requestCtx context.Context) textflow.Outcome
 		} else {
 			if b.bindings.Forward.ForwardGeminiCountTokens == nil {
 				gatewayhttp.WriteGoogleError(b.c, http.StatusServiceUnavailable, "Token count service is unavailable")
-				return textflow.Outcome{Stop: true, Err: errors.New("gemini countTokens executor is unavailable")}
+				return conversation.Outcome{Stop: true, Err: errors.New("gemini countTokens executor is unavailable")}
 			}
 			err = b.bindings.Forward.ForwardGeminiCountTokens(requestCtx, b.c, attemptProvider, b.forwardBody, b.reqModel, b.forwardModel)
 		}
-		return textflow.Outcome{Err: err, Attempt: upstream.AttemptResult{Served: err == nil, Cancelled: errors.Is(err, context.Canceled)}}
+		return conversation.Outcome{Err: err, Attempt: upstream.AttemptResult{Served: err == nil, Cancelled: errors.Is(err, context.Canceled)}}
 	}
 	if b.action != "generateContent" && b.action != "streamGenerateContent" {
 		// Native platforms own their action vocabulary. Converted actions must
 		// have a known IR operation before dispatch.
 		if nativeRoute {
 			_, err := b.sendNativeGemini(requestCtx, attemptProvider)
-			return textflow.Outcome{Err: err}
+			return conversation.Outcome{Err: err}
 		}
 		gatewayhttp.WriteGoogleError(b.c, http.StatusNotFound, "Unsupported Gemini action: "+b.action)
-		return textflow.Outcome{Stop: true, Err: errors.New("unsupported Gemini action: " + b.action)}
+		return conversation.Outcome{Stop: true, Err: errors.New("unsupported Gemini action: " + b.action)}
 	}
 	in := gatewayhttp.TextExchange{Source: b.source, Body: b.forwardBody, ClientModel: b.reqModel, MappedModel: b.forwardModel, CacheKey: b.convertedPromptCacheKey(), Stream: b.reqStream}
 	if nativeRoute {
@@ -195,7 +195,7 @@ func (b *textSession) forwardGemini(requestCtx context.Context) textflow.Outcome
 	if err != nil {
 		b.nativeResult = nil
 	}
-	return textflow.Outcome{Attempt: observedAttempt(result, err), Err: err, HasResult: b.nativeResult != nil}
+	return conversation.Outcome{Attempt: observedAttempt(result, err), Err: err, HasResult: b.nativeResult != nil}
 }
 
 // sendNativeGemini replays signatures only after the route passes pricing.

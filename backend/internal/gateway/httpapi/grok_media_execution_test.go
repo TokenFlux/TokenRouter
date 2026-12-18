@@ -21,9 +21,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
+	gatewayvideo "github.com/TokenFlux/TokenRouter/internal/gateway/video"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
@@ -559,15 +559,15 @@ func TestGrokImagineAspectRatioFromSize(t *testing.T) {
 func TestGrokVideoE2EDurationFromCreatedAt(t *testing.T) {
 	t.Parallel()
 	created := time.Now().UTC().Add(-45 * time.Second)
-	d := media.GrokVideoE2EDuration(created.Format(time.RFC3339Nano), time.Now().UTC())
+	d := gatewayvideo.GrokVideoE2EDuration(created.Format(time.RFC3339Nano), time.Now().UTC())
 	// Allow elapsed test time around the forty-five-second creation fixture.
 	require.GreaterOrEqual(t, d, 44*time.Second)
 	require.LessOrEqual(t, d, 47*time.Second)
 
-	require.Equal(t, time.Duration(0), media.GrokVideoE2EDuration("", time.Now()))
-	require.Equal(t, time.Duration(0), media.GrokVideoE2EDuration("not-a-time", time.Now()))
+	require.Equal(t, time.Duration(0), gatewayvideo.GrokVideoE2EDuration("", time.Now()))
+	require.Equal(t, time.Duration(0), gatewayvideo.GrokVideoE2EDuration("not-a-time", time.Now()))
 	// Clamp a future CreatedAt to zero elapsed time to tolerate clock skew.
-	require.Equal(t, time.Duration(0), media.GrokVideoE2EDuration(time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano), time.Now()))
+	require.Equal(t, time.Duration(0), gatewayvideo.GrokVideoE2EDuration(time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano), time.Now()))
 }
 
 // TestGrokVideoPendingCreatedAtStampOnStoreShape uses the creation-stamp
@@ -576,9 +576,9 @@ func TestGrokVideoE2EDurationFromCreatedAt(t *testing.T) {
 func TestGrokVideoPendingCreatedAtStampOnStoreShape(t *testing.T) {
 	t.Parallel()
 	// GrokVideoE2EDuration must parse timestamps produced by GrokVideoPendingCreatedAtNow.
-	stamp := media.GrokVideoPendingCreatedAtNow()
+	stamp := gatewayvideo.GrokVideoPendingCreatedAtNow()
 	require.NotEmpty(t, stamp)
-	d := media.GrokVideoE2EDuration(stamp, time.Now().UTC().Add(2*time.Second))
+	d := gatewayvideo.GrokVideoE2EDuration(stamp, time.Now().UTC().Add(2*time.Second))
 	// Use one-second bounds around the simulated two-second observation to
 	// allow timestamp production and assertion timing.
 	require.GreaterOrEqual(t, d, time.Second)
@@ -594,7 +594,7 @@ func TestGrokMediaUsageCarriesTerminalState(t *testing.T) {
 		body, err := json.Marshal(map[string]string{"status": state})
 		require.NoError(t, err)
 		meta := grokVideoUsageFromResponse(grok.GrokMediaEndpointVideoStatus, grok.GrokMediaRequestInfo{}, body)
-		require.Equal(t, media.GrokVideoRequestState(body), meta.VideoState)
+		require.Equal(t, gatewayvideo.GrokVideoRequestState(body), meta.VideoState)
 		require.NotEmpty(t, meta.VideoState)
 		require.Zero(t, meta.VideoCount)
 	}
@@ -606,24 +606,24 @@ func TestGrokMediaUsageCarriesTerminalState(t *testing.T) {
 func TestIsGrokVideoStatusBillable(t *testing.T) {
 	t.Parallel()
 	// Billing requires status=done and a nonempty video.url.
-	require.True(t, media.IsGrokVideoStatusBillable([]byte(`{
+	require.True(t, gatewayvideo.IsGrokVideoStatusBillable([]byte(`{
 		"status":"done",
 		"model":"grok-imagine-video-1.5",
 		"video":{"url":"https://vidgen.x.ai/x.mp4","duration":8,"respect_moderation":true}
 	}`)))
 
 	// Incomplete or missing status is not billable.
-	require.False(t, media.IsGrokVideoStatusBillable(nil))
-	require.False(t, media.IsGrokVideoStatusBillable([]byte(`{"status":"pending"}`)))
-	require.False(t, media.IsGrokVideoStatusBillable([]byte(`{"status":"expired"}`)))
-	require.False(t, media.IsGrokVideoStatusBillable([]byte(`{"status":"failed"}`)))
+	require.False(t, gatewayvideo.IsGrokVideoStatusBillable(nil))
+	require.False(t, gatewayvideo.IsGrokVideoStatusBillable([]byte(`{"status":"pending"}`)))
+	require.False(t, gatewayvideo.IsGrokVideoStatusBillable([]byte(`{"status":"expired"}`)))
+	require.False(t, gatewayvideo.IsGrokVideoStatusBillable([]byte(`{"status":"failed"}`)))
 	// done without video.url is not billable.
-	require.False(t, media.IsGrokVideoStatusBillable([]byte(`{"status":"done"}`)))
+	require.False(t, gatewayvideo.IsGrokVideoStatusBillable([]byte(`{"status":"done"}`)))
 	// A URL alone is insufficient evidence of completion.
-	require.False(t, media.IsGrokVideoStatusBillable([]byte(`{"url":"https://example.com/v.mp4"}`)))
-	require.False(t, media.IsGrokVideoStatusBillable([]byte(`{"download_url":"/v1/videos/task/content"}`)))
+	require.False(t, gatewayvideo.IsGrokVideoStatusBillable([]byte(`{"url":"https://example.com/v.mp4"}`)))
+	require.False(t, gatewayvideo.IsGrokVideoStatusBillable([]byte(`{"download_url":"/v1/videos/task/content"}`)))
 	// completed is not the accepted done status.
-	require.False(t, media.IsGrokVideoStatusBillable([]byte(`{"status":"completed","video":{"url":"https://vidgen.x.ai/x.mp4"}}`)))
+	require.False(t, gatewayvideo.IsGrokVideoStatusBillable([]byte(`{"status":"completed","video":{"url":"https://vidgen.x.ai/x.mp4"}}`)))
 }
 
 // TestExtractGrokVideoBillingFromStatusBodyPrefersUpstreamParams supplies
@@ -632,7 +632,7 @@ func TestIsGrokVideoStatusBillable(t *testing.T) {
 // resolution remains the billing dimension.
 func TestExtractGrokVideoBillingFromStatusBodyPrefersUpstreamParams(t *testing.T) {
 	t.Parallel()
-	pending := &media.GrokVideoPendingBilling{
+	pending := &gatewayvideo.GrokVideoPendingBilling{
 		Model:                "pending-model",
 		BillingModel:         "pending-billing",
 		UpstreamModel:        "pending-upstream",
@@ -661,7 +661,7 @@ func TestExtractGrokVideoBillingFromStatusBodyPrefersUpstreamParams(t *testing.T
 // observations.
 func TestExtractGrokVideoBillingFromStatusBodyFallsBackToPending(t *testing.T) {
 	t.Parallel()
-	pending := &media.GrokVideoPendingBilling{
+	pending := &gatewayvideo.GrokVideoPendingBilling{
 		Model:                "create-model",
 		BillingModel:         "create-billing",
 		UpstreamModel:        "create-upstream",
@@ -683,7 +683,7 @@ func TestExtractGrokVideoBillingFromStatusBodyFallsBackToPending(t *testing.T) {
 // billing result because neither uses the accepted done completion status.
 func TestExtractGrokVideoBillingRejectsNonDoneStatus(t *testing.T) {
 	t.Parallel()
-	pending := &media.GrokVideoPendingBilling{Model: "m", VideoDurationSeconds: 8, VideoResolution: "720p"}
+	pending := &gatewayvideo.GrokVideoPendingBilling{Model: "m", VideoDurationSeconds: 8, VideoResolution: "720p"}
 	require.Nil(t, ExtractGrokVideoBillingFromStatusBody(
 		[]byte(`{"status":"pending","video":{"url":"https://vidgen.x.ai/x.mp4","duration":8}}`),
 		pending, "req",

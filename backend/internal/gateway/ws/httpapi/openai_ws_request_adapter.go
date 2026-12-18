@@ -9,7 +9,7 @@ import (
 	"github.com/tidwall/sjson"
 
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -201,7 +201,7 @@ func (p *wsRequestAdapter) FeatureDenied() {
 // ImageDeniedMessage returns the fixed explanation for forbidden Responses
 // image generation.
 func (p *wsRequestAdapter) ImageDeniedMessage() string {
-	return gatewaymedia.ImageGenerationPermissionMessage
+	return gatewayimage.ImageGenerationPermissionMessage
 }
 
 // ImageBilling resolves image model, pricing tier and input size from the

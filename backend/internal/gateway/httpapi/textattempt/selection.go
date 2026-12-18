@@ -8,12 +8,12 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
-	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
@@ -21,7 +21,7 @@ import (
 
 // selection.go selects against the current group and retires abandoned providers.
 
-func (b *textSession) Select(excluded map[int64]struct{}, pin int64) (textflow.Selection, error) {
+func (b *textSession) Select(excluded map[int64]struct{}, pin int64) (failover.Selection, error) {
 	b.reqLog.Debug("openai.provider_selecting", zap.Int("excluded_provider_count", len(excluded)))
 	selectStart := time.Now()
 	ctx := b.selectionCtx
@@ -37,16 +37,16 @@ func (b *textSession) Select(excluded map[int64]struct{}, pin int64) (textflow.S
 		timing.ObserveSubstage(b.c.Request.Context(), "scheduler_select_ms", time.Since(selectStart))
 	}
 	if err != nil {
-		return textflow.Selection{}, err
+		return failover.Selection{}, err
 	}
 	if selectionResult == nil || selectionResult.Provider == nil {
-		return textflow.Selection{}, scheduler.ErrNoAvailableProviders
+		return failover.Selection{}, scheduler.ErrNoAvailableProviders
 	}
 	if pin != 0 && selectionResult.Provider.Record.ID != pin {
 		if selectionResult.ReleaseFunc != nil {
 			selectionResult.ReleaseFunc()
 		}
-		return textflow.Selection{}, scheduler.ErrNoAvailableProviders
+		return failover.Selection{}, scheduler.ErrNoAvailableProviders
 	}
 	b.selection = selectionResult
 	if b.sessionAttempts != nil && b.bindings.Sessions.Track != nil {
@@ -94,7 +94,7 @@ func (b *textSession) Select(excluded map[int64]struct{}, pin int64) (textflow.S
 			zap.String("provider_type", b.provider.Record.Type),
 		)
 		picked := b.selectedView()
-		picked.Skip = &textflow.AttemptFailure{Cause: skipped, Policy: skipped.RetryFailure()}
+		picked.Skip = &failover.AttemptFailure{Cause: skipped, Policy: skipped.RetryFailure()}
 		return picked, nil
 	}
 	b.sessionHash = attemptsupport.EnsureOpenAIPoolModeSessionHash(b.sessionHash, b.provider)
@@ -104,14 +104,14 @@ func (b *textSession) Select(excluded map[int64]struct{}, pin int64) (textflow.S
 	return b.selectedView(), nil
 }
 
-func (b *textSession) selectedView() textflow.Selection {
+func (b *textSession) selectedView() failover.Selection {
 	selected := gatewaycapture.CaptureTextSelectionForResult(b.selection, b.provider)
 	selected.Available = true
 	return selected
 }
 
 // Switched retires affinity and logs only non-secret proxy metadata.
-func (b *textSession) Switched(failure *textflow.AttemptFailure, count, limit int) {
+func (b *textSession) Switched(failure *failover.AttemptFailure, count, limit int) {
 	b.switchCount = count
 	fields := []zap.Field{zap.Int64("provider_id", b.provider.Record.ID), zap.Int("upstream_status", failure.Policy.StatusCode), zap.Int("switch_count", count), zap.Int("max_switches", limit)}
 	b.reqLog.Warn("openai.upstream_failover_switching", attemptsupport.AppendOpenAIProviderProxyLogFields(fields, b.provider)...)
@@ -126,7 +126,7 @@ func (b *textSession) Switched(failure *textflow.AttemptFailure, count, limit in
 
 // TempUnscheduleRetryableError applies provider cooldowns after the pool
 // retry window. The health service excludes transient and pool failures.
-func (b *textSession) TempUnscheduleRetryableError(ctx context.Context, id int64, failure *textflow.AttemptFailure) {
+func (b *textSession) TempUnscheduleRetryableError(ctx context.Context, id int64, failure *failover.AttemptFailure) {
 	if b.bindings.Selection.TempUnschedule == nil {
 		return
 	}

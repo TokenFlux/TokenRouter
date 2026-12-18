@@ -6,7 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 )
@@ -51,7 +51,7 @@ func bindResponsesFeatures(c *gin.Context, key *apikey.APIKey, body []byte, code
 	if requested := requeststate.RequestedResponsesEffortFromSelection(body, features.Reasoning); requested != nil {
 		ctx = requeststate.WithRequestedReasoningEffort(ctx, *requested)
 	}
-	features.Lite = (media.ImageIntentPolicy{}).IsOpenAIResponsesLiteHeader(c.GetHeader(media.ResponsesLiteHeader))
+	features.Lite = (gatewayimage.ImageIntentPolicy{}).IsOpenAIResponsesLiteHeader(c.GetHeader(gatewayimage.ResponsesLiteHeader))
 	c.Request = c.Request.WithContext(requeststate.WithResponsesFeatures(ctx, features))
 	return responsesAdmissionOutcome{}
 }

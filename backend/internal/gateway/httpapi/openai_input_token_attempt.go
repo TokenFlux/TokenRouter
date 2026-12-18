@@ -11,9 +11,10 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/counting"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
@@ -41,7 +42,7 @@ type inputTokensAttemptBridge struct {
 // copies the effective key and retains request bytes and diagnostics. Callers
 // provide funding-approved input; the returned adapter handles
 // selected-resource cleanup.
-func (p OpenAITokenPorts) InputTokensExecution(c *gin.Context, call InputTokensCall) textflow.InputTokensPorts {
+func (p OpenAITokenPorts) InputTokensExecution(c *gin.Context, call InputTokensCall) counting.InputTokensPorts {
 	return &inputTokensAttemptBridge{ports: p, c: c, call: call, key: apikey.CopyAPIKey(call.Key)}
 }
 
@@ -53,26 +54,26 @@ func (p *inputTokensAttemptBridge) Context() context.Context { return p.c.Reques
 // retry limit. It records routing latency even on errors. Failed or absent
 // targets return unavailable; a successful target replaces the adapter's
 // current selection.
-func (p *inputTokensAttemptBridge) Select(excluded map[int64]struct{}, pin int64) (textflow.Selection, bool, error) {
+func (p *inputTokensAttemptBridge) Select(excluded map[int64]struct{}, pin int64) (failover.Selection, bool, error) {
 	start := time.Now()
 	selected, err := p.ports.Execution.SelectInputTokens(scheduler.WithRetryProvider(p.Context(), pin), p.key.GroupID, p.call.PreviousResponseID, p.call.SessionHash, p.call.Model, p.call.RoutingModel, excluded, p.call.Platform)
 	SetOpsLatencyMs(p.c, OpsRoutingLatencyMsKey, time.Since(start).Milliseconds())
 	if err != nil {
-		return textflow.Selection{}, false, err
+		return failover.Selection{}, false, err
 	}
 	if selected.Target == nil {
-		return textflow.Selection{}, false, nil
+		return failover.Selection{}, false, nil
 	}
 	provider := selected.Target.Snapshot()
 	if pin != 0 && provider.ID != pin {
 		if selected.Release != nil {
 			selected.Release()
 		}
-		return textflow.Selection{}, false, scheduler.ErrNoAvailableProviders
+		return failover.Selection{}, false, scheduler.ErrNoAvailableProviders
 	}
 	p.selection = selected
 	SetOpsSelectedProvider(p.c, provider)
-	return textflow.Selection{Provider: provider, RetryLimit: selected.Target.RetryLimit()}, true, nil
+	return failover.Selection{Provider: provider, RetryLimit: selected.Target.RetryLimit()}, true, nil
 }
 
 // SelectionFailed writes a final preflight error after target selection fails.
@@ -80,7 +81,7 @@ func (p *inputTokensAttemptBridge) Select(excluded map[int64]struct{}, pin int64
 // classified attempt is formatted through Exhausted. Initial empty selection
 // writes unavailable output; selection business errors and model diagnostics
 // format the remaining cases.
-func (p *inputTokensAttemptBridge) SelectionFailed(err error, last *textflow.AttemptFailure, _ bool) {
+func (p *inputTokensAttemptBridge) SelectionFailed(err error, last *failover.AttemptFailure, _ bool) {
 	if err != nil {
 		p.call.Log.Warn("openai_responses_input_tokens.provider_select_failed", zap.Error(err))
 	}
@@ -113,7 +114,7 @@ func (p *inputTokensAttemptBridge) SelectionFailed(err error, last *textflow.Att
 // Callers invoke it after Select; the selection argument is observation data,
 // while the target comes from p.selection. Nil failure means counting
 // completed, and classified upstream errors expose retry policy to the loop.
-func (p *inputTokensAttemptBridge) Forward(_ textflow.Selection) *textflow.AttemptFailure {
+func (p *inputTokensAttemptBridge) Forward(_ failover.Selection) *failover.AttemptFailure {
 	start := time.Now()
 	// Release the captured provider resource on every forwarding return,
 	// including errors, so a retry wait cannot retain capacity from the
@@ -130,16 +131,16 @@ func (p *inputTokensAttemptBridge) Forward(_ textflow.Selection) *textflow.Attem
 	// loop; ordinary errors remain policy-free and stop that loop through
 	// its terminal observer.
 	if original, ok := errors.AsType[*forwardcore.UpstreamFailoverError](err); ok {
-		return &textflow.AttemptFailure{Cause: err, Policy: original.RetryFailure()}
+		return &failover.AttemptFailure{Cause: err, Policy: original.RetryFailure()}
 	}
-	return &textflow.AttemptFailure{Cause: err}
+	return &failover.AttemptFailure{Cause: err}
 }
 
 // ForwardFailed logs an unclassified input-token count failure with its
 // selected provider ID. When the client disconnected mid-request, it marks
 // unwritten responses with 499 via FailoverClientGone and downgrades logging to
 // info instead of emitting an error-level forward failure.
-func (p *inputTokensAttemptBridge) ForwardFailed(selected textflow.Selection, err error) {
+func (p *inputTokensAttemptBridge) ForwardFailed(selected failover.Selection, err error) {
 	// Mark canceled unwritten input-token requests with 499 and avoid error-level
 	// logs when the client disconnected mid-request.
 	if FailoverClientGone(p.c) {
@@ -153,7 +154,7 @@ func (p *inputTokensAttemptBridge) ForwardFailed(selected textflow.Selection, er
 // upstream failure. Callers supply a nonnil failure. Error-rule matching and
 // Ops hooks operate on that projection after forwarding has already released
 // selected resources.
-func (p *inputTokensAttemptBridge) Exhausted(failure *textflow.AttemptFailure) {
+func (p *inputTokensAttemptBridge) Exhausted(failure *failover.AttemptFailure) {
 	var original *forwardcore.UpstreamFailoverError
 	errors.As(failure.Cause, &original)
 	WriteOpenAIFailoverExhausted(

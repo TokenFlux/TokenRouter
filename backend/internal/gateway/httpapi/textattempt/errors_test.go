@@ -10,9 +10,9 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
@@ -28,7 +28,7 @@ func TestOpenAIAttemptBridgesSelectionFailureWithPriorFailoverUsesExhausted(t *t
 		StatusCode:   http.StatusTooManyRequests,
 		ResponseBody: []byte(`{"error":{"message":"rate limited"}}`),
 	}
-	last := &textflow.AttemptFailure{Cause: failoverErr, Policy: failoverErr.RetryFailure()}
+	last := &failover.AttemptFailure{Cause: failoverErr, Policy: failoverErr.RetryFailure()}
 	selectErr := &routing.GroupModelUnsupportedError{RequestedModel: "gpt-5.4", AvailableModels: []string{"gpt-5.4-mini"}}
 	gid := int64(9)
 	groupID := &gid

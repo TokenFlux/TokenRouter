@@ -47,6 +47,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
@@ -65,7 +66,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/telemetry"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
-	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	wshttp "github.com/TokenFlux/TokenRouter/internal/gateway/ws/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
@@ -1425,7 +1425,7 @@ func newGatewayHTTPEndpoints(input gatewayHTTPFixtureInput) *gatewayHTTPEndpoint
 		options.MaxSwitches = input.MaxSwitches
 		bindings := textBindings(responses, input.Funding, input.Keys, resources(), cyber, input.Rules, input.Moderator, planner, cache, nil)
 		attempts := provideTextAttemptBindings(common, GatewayCompletionRecorders{Forward: input.NativeRecorder}, input.Choices, input.Generic, unified, input.Availability)
-		executor := textflow.NewExecutor(provideTextAttemptRuntime(attempts, input.Cooldown, unified, input.Auxiliary), textflow.Options{MaxSwitches: input.MaxSwitches, Observe: telemetry.Failover})
+		executor := conversation.NewExecutor(provideTextAttemptRuntime(attempts, input.Cooldown, unified, input.Auxiliary), conversation.Options{MaxSwitches: input.MaxSwitches, Observe: telemetry.Failover})
 		return gatewayhttp.NewBoundTextHandler(options, bindings, input.Prompts, executor)
 	}
 	ws := func() *wshttp.ResponsesWSHandler {
@@ -1593,7 +1593,7 @@ func newMessageEndpointsFixture(source *messageExecutionFixture, messages *gatew
 	}
 	b.Forward.ReplaceModelInBody = openaiwire.ReplaceModelInBody
 	runtime := provideTextAttemptRuntime(b, source.Cooldown, unified, nil)
-	messageHandler := gatewayhttp.NewBoundTextHandler(gatewayhttp.TextOptions{MaxBodyBytes: options.MaxBodyBytes}, bindings, (*promptpolicy.Service)(nil), textflow.NewExecutor(runtime, textflow.Options{MaxSwitches: options.MaxSwitches, Observe: telemetry.Failover}))
+	messageHandler := gatewayhttp.NewBoundTextHandler(gatewayhttp.TextOptions{MaxBodyBytes: options.MaxBodyBytes}, bindings, (*promptpolicy.Service)(nil), conversation.NewExecutor(runtime, conversation.Options{MaxSwitches: options.MaxSwitches, Observe: telemetry.Failover}))
 	return &messageEndpointsFixture{
 		Messages: messageHandler.Messages,
 		prepareGatewayAttemptRequest: func(ctx context.Context, parsed *requeststate.ParsedRequest, body []byte, key *apikey.APIKey, model string) (*requeststate.ParsedRequest, routing.GroupMappingResult, error) {

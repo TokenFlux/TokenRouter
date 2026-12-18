@@ -22,7 +22,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/ws"
@@ -798,7 +798,7 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 			return nil, buildErr
 		}
 		if provider.Record.Platform != capability.PlatformGrok && responsesLite {
-			upstreamReq.Header.Set(media.ResponsesLiteHeader, "true")
+			upstreamReq.Header.Set(gatewayimage.ResponsesLiteHeader, "true")
 		}
 		return upstreamReq, nil
 	}

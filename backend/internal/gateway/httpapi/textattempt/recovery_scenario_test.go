@@ -16,6 +16,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
@@ -25,7 +26,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -78,7 +78,7 @@ func TestRecoveryMessagesHonorsFailedProviderRule(t *testing.T) {
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequest(http.MethodPost, path, nil)
 		s := &textSession{bindings: Bindings{Support: &attemptsupport.Support{Rules: svc}}, source: protocol.ProtocolAnthropicMessages, c: c, reqLog: zap.NewNop(), streamStarted: new(bool)}
-		s.Exhausted(&text.AttemptFailure{Cause: failure, Policy: failure.RetryFailure()})
+		s.Exhausted(&failover.AttemptFailure{Cause: failure, Policy: failure.RetryFailure()})
 		require.Equal(t, 429, rec.Code)
 		require.Contains(t, rec.Body.String(), "custom-review")
 		require.True(t, c.GetBool(gatewayhttp.OpsSkipSLAPassthroughKey))
@@ -142,7 +142,7 @@ func testProviderDisappearsDuringRetry(t *testing.T, mode routing.GroupScheduler
 		}},
 	})
 	s := &textSession{bindings: rt.bindings, c: c, source: protocol.ProtocolAnthropicMessages, reqLog: zap.NewNop(), streamStarted: new(bool), apiKey: &apikey.APIKey{ID: 1, Group: group, GroupID: &group.ID}, reqModel: "claude-test", forwardModel: "claude-test", sessionHash: "user-session"}
-	out, err := text.Run(text.Options{MaxSwitches: budget}, s)
+	out, err := conversation.Run(conversation.Options{MaxSwitches: budget}, s)
 	if budget == 2 {
 		require.NoError(t, err)
 		require.Equal(t, []int64{1, 2, 3}, attempts)
@@ -172,11 +172,11 @@ func TestRecoveryMessageCapabilityFailure(t *testing.T) {
 }
 
 func TestRecoveryRateLimitPermitsIndependentProviderPool(t *testing.T) {
-	s := failover.NewFailoverState[*text.AttemptFailure](10)
+	s := failover.NewFailoverState[*failover.AttemptFailure](10)
 	a := failover.Recovery{ProviderID: 1}
 	b := failover.Recovery{ProviderID: 2, RetryLimit: 3}
-	first := s.Recover(t.Context(), nil, a, &text.AttemptFailure{Cause: errors.New("quota"), Policy: &failover.FailureInfo{StatusCode: 429, RetryNext: true}})
-	second := s.Recover(t.Context(), nil, b, &text.AttemptFailure{Cause: errors.New("unavailable"), Policy: &failover.FailureInfo{StatusCode: 503, RetryNext: true, RetryableOnSameProvider: true, SameProviderRetryDelay: time.Millisecond}})
+	first := s.Recover(t.Context(), nil, a, &failover.AttemptFailure{Cause: errors.New("quota"), Policy: &failover.FailureInfo{StatusCode: 429, RetryNext: true}})
+	second := s.Recover(t.Context(), nil, b, &failover.AttemptFailure{Cause: errors.New("unavailable"), Policy: &failover.FailureInfo{StatusCode: 503, RetryNext: true, RetryableOnSameProvider: true, SameProviderRetryDelay: time.Millisecond}})
 	t.Logf("next provider allowed=%v retry after followup allowed=%v switches=%d", first.Action == failover.SwitchProvider, second.Action == failover.RetrySameProvider, s.SwitchCount)
 	if first.Action != failover.SwitchProvider || second.Action != failover.RetrySameProvider || second.ProviderID != 2 {
 		t.Error("unexpected retry sequence")
@@ -266,7 +266,7 @@ func TestRetryAfterSurvivesSelectionExhaustion(t *testing.T) {
 					return &forward.OpenAIResult{Model: "claude-test"}, nil
 				}}})
 				s := &textSession{bindings: rt.bindings, c: c, source: protocol.ProtocolAnthropicMessages, reqLog: zap.NewNop(), streamStarted: new(bool), apiKey: &apikey.APIKey{ID: 1, Group: group, GroupID: &group.ID}, reqModel: "claude-test", forwardModel: "claude-test", sessionHash: "session"}
-				_, err := text.Run(text.Options{MaxSwitches: 2}, s)
+				_, err := conversation.Run(conversation.Options{MaxSwitches: 2}, s)
 				require.Error(t, err)
 				require.Equal(t, []time.Duration{0}, calls)
 				require.Equal(t, "30", rec.Header().Get("Retry-After"))

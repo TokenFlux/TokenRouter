@@ -5,10 +5,10 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
-	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 )
 
 // admission.go binds attempt capacity and checks replay safety against delivered output.
@@ -25,7 +25,7 @@ func (b *textSession) Acquire() bool {
 	return acquired
 }
 
-func (b *textSession) RetryReady(failure *textflow.AttemptFailure) bool {
+func (b *textSession) RetryReady(failure *failover.AttemptFailure) bool {
 	err := failure.Cause
 	var failoverErr *forwardcore.UpstreamFailoverError
 	if !errors.As(err, &failoverErr) {

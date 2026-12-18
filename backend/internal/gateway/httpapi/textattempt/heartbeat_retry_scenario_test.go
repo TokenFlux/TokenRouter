@@ -15,12 +15,13 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
-	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -32,22 +33,22 @@ import (
 
 // heartbeatRetryPorts runs real retry decisions inside the ordinary provider loop.
 type heartbeatRetryPorts struct {
-	textflow.Ports                 // real protocol retry adapter
-	t                 *testing.T   // active assertion scope
-	c                 *gin.Context // shared client response
-	attempts          int          // selected provider count
-	completedSwitches int          // successful switch count
+	conversation.Ports              // real protocol retry adapter
+	t                  *testing.T   // active assertion scope
+	c                  *gin.Context // shared client response
+	attempts           int          // selected provider count
+	completedSwitches  int          // successful switch count
 }
 
 // heartbeatFailurePorts drives real bridge failure presentation after a first
 // attempt commits HTTP 200 SSE via heartbeats while streamStarted stays false.
 type heartbeatFailurePorts struct {
-	textflow.Ports              // real protocol attempt bridge
-	t              *testing.T   // active assertion scope
-	c              *gin.Context // shared client response
-	heartbeat      string       // protocol idle heartbeat frame
-	failover       bool         // true returns UpstreamFailoverError
-	attempts       int          // selected provider count
+	conversation.Ports              // real protocol attempt bridge
+	t                  *testing.T   // active assertion scope
+	c                  *gin.Context // shared client response
+	heartbeat          string       // protocol idle heartbeat frame
+	failover           bool         // true returns UpstreamFailoverError
+	attempts           int          // selected provider count
 }
 
 // stickyRebindStub records sticky-session writes requested by Success after a
@@ -98,7 +99,7 @@ func TestTextAttemptsRetryAfterQueueHeartbeat(t *testing.T) {
 			} else {
 				ports.Ports = sessionFor(base, protocol.ProtocolAnthropicMessages)
 			}
-			_, runErr := textflow.Run(textflow.Options{MaxSwitches: 1}, ports)
+			_, runErr := conversation.Run(conversation.Options{MaxSwitches: 1}, ports)
 			require.NoError(t, runErr)
 			require.Equal(t, 2, ports.attempts)
 			require.Equal(t, 1, ports.completedSwitches)
@@ -114,13 +115,13 @@ func (p *heartbeatRetryPorts) CanAttempt() bool { return true }
 // Select returns a distinct provider and checks the failed target was excluded.
 // The fixture accepts exactly two attempts, preventing an accidental retry loop
 // from silently selecting additional providers or hanging the test.
-func (p *heartbeatRetryPorts) Select(excluded map[int64]struct{}, pin int64) (textflow.Selection, error) {
+func (p *heartbeatRetryPorts) Select(excluded map[int64]struct{}, pin int64) (failover.Selection, error) {
 	p.attempts++
 	require.LessOrEqual(p.t, p.attempts, 2)
 	if p.attempts == 2 {
 		require.Contains(p.t, excluded, int64(1))
 	}
-	return textflow.Selection{Available: true, Provider: provider.ProviderSnapshot{ID: int64(p.attempts)}}, nil
+	return failover.Selection{Available: true, Provider: provider.ProviderSnapshot{ID: int64(p.attempts)}}, nil
 }
 
 // Acquire supplies immediate capacity for the selected local provider fixture.
@@ -130,21 +131,21 @@ func (p *heartbeatRetryPorts) Acquire() bool { return true }
 // Forward fails the first provider after a heartbeat and completes the second.
 // Both attempts share one HTTP response, reproducing the output boundary that
 // previously prevented provider switching after queue heartbeats committed headers.
-func (p *heartbeatRetryPorts) Forward() textflow.Outcome {
+func (p *heartbeatRetryPorts) Forward() conversation.Outcome {
 	if p.attempts == 1 {
 		n, err := p.c.Writer.Write([]byte(": waiting for first provider\n\n"))
 		require.NoError(p.t, err)
 		gatewayhttp.RecordStreamHeartbeat(p.c, n)
 		failure := &forwardcore.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
-		return textflow.Outcome{Err: failure, Failure: &textflow.AttemptFailure{Cause: failure, Policy: failure.RetryFailure()}}
+		return conversation.Outcome{Err: failure, Failure: &failover.AttemptFailure{Cause: failure, Policy: failure.RetryFailure()}}
 	}
 	_, err := p.c.Writer.Write([]byte("data: second provider\n\n"))
 	require.NoError(p.t, err)
-	return textflow.Outcome{}
+	return conversation.Outcome{}
 }
 
 // Switched leaves scheduling feedback outside this output-boundary test fixture.
-func (p *heartbeatRetryPorts) Switched(*textflow.AttemptFailure, int, int) {}
+func (p *heartbeatRetryPorts) Switched(*failover.AttemptFailure, int, int) {}
 
 // Success accepts the healthy second provider without recording production feedback.
 func (p *heartbeatRetryPorts) Success() {}
@@ -220,7 +221,7 @@ func TestTextAttemptsHeartbeatCommitEmitsSSEErrorOnFailure(t *testing.T) {
 					ports.Ports = &base
 				}
 
-				_, runErr := textflow.Run(textflow.Options{MaxSwitches: mode.maxSwitches}, ports)
+				_, runErr := conversation.Run(conversation.Options{MaxSwitches: mode.maxSwitches}, ports)
 				require.Error(t, runErr)
 
 				require.Equal(t, http.StatusOK, rec.Code)
@@ -448,12 +449,12 @@ func (p *heartbeatFailurePorts) CanAttempt() bool { return true }
 
 // Select supplies one provider on the first attempt and reports no available
 // providers once that provider is excluded, reproducing single-provider groups.
-func (p *heartbeatFailurePorts) Select(excluded map[int64]struct{}, pin int64) (textflow.Selection, error) {
+func (p *heartbeatFailurePorts) Select(excluded map[int64]struct{}, pin int64) (failover.Selection, error) {
 	p.attempts++
 	if _, seen := excluded[1]; seen || p.attempts > 1 {
-		return textflow.Selection{}, errors.New("no available providers")
+		return failover.Selection{}, errors.New("no available providers")
 	}
-	return textflow.Selection{Available: true, Provider: provider.ProviderSnapshot{ID: 1}}, nil
+	return failover.Selection{Available: true, Provider: provider.ProviderSnapshot{ID: 1}}, nil
 }
 
 // Acquire grants immediate capacity for the local failure fixture.
@@ -462,7 +463,7 @@ func (p *heartbeatFailurePorts) Acquire() bool { return true }
 
 // Forward commits HTTP 200 text/event-stream with one heartbeat without setting
 // streamStarted, then returns either a 502 failover error or a non-failover error.
-func (p *heartbeatFailurePorts) Forward() textflow.Outcome {
+func (p *heartbeatFailurePorts) Forward() conversation.Outcome {
 	p.c.Header("Content-Type", "text/event-stream")
 	n, err := p.c.Writer.Write([]byte(p.heartbeat))
 	require.NoError(p.t, err)
@@ -470,14 +471,14 @@ func (p *heartbeatFailurePorts) Forward() textflow.Outcome {
 	p.c.Writer.Flush()
 	if p.failover {
 		failure := &forwardcore.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
-		return textflow.Outcome{Err: failure, Failure: &textflow.AttemptFailure{Cause: failure, Policy: failure.RetryFailure()}}
+		return conversation.Outcome{Err: failure, Failure: &failover.AttemptFailure{Cause: failure, Policy: failure.RetryFailure()}}
 	}
 	nonFailover := errors.New("unexpected upstream stream abort")
-	return textflow.Outcome{Err: nonFailover}
+	return conversation.Outcome{Err: nonFailover}
 }
 
 // Switched leaves provider-switch metrics outside this failure fixture.
-func (p *heartbeatFailurePorts) Switched(*textflow.AttemptFailure, int, int) {}
+func (p *heartbeatFailurePorts) Switched(*failover.AttemptFailure, int, int) {}
 
 // assertValidSSEStreamOnly checks that every non-blank line in body is valid
 // SSE framing and every data line contains valid JSON without trailing raw JSON.

@@ -31,7 +31,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	httptestkit "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/testkit"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
@@ -673,7 +673,7 @@ func TestOpenAIGatewayForwardRetriesExplicitNativeCompactHTTPFailureOnce(t *test
 			c.Request.Body = io.NopCloser(bytes.NewReader(body))
 			c.Request.Header.Set("Content-Type", "application/json")
 			if tc.lite {
-				c.Request.Header.Set(media.ResponsesLiteHeader, "true")
+				c.Request.Header.Set(gatewayimage.ResponsesLiteHeader, "true")
 			}
 			MarkOpenAINativeCompactionV2(c)
 
@@ -3693,7 +3693,7 @@ func TestOpenAIGatewayServiceForward_CodexImageInjectionRespectsGroupCapability(
 			svc.ImageBridge.DefaultEnabled = tt.bridgeEnabled
 			c, _ := newOpenAIImageGenerationControlTestContext(tt.allowImages, "codex_cli_rs/0.98.0")
 			if tt.responsesLite {
-				c.Request.Header.Set(media.ResponsesLiteHeader, "true")
+				c.Request.Header.Set(gatewayimage.ResponsesLiteHeader, "true")
 			}
 			provider := newOpenAIImageGenerationControlTestProvider()
 
@@ -3713,7 +3713,7 @@ func TestOpenAIGatewayServiceForward_CodexImageInjectionRespectsGroupCapability(
 			if tt.responsesLite {
 				expectedLiteHeader = "true"
 			}
-			require.Equal(t, expectedLiteHeader, upstream.lastReq.Header.Get(media.ResponsesLiteHeader))
+			require.Equal(t, expectedLiteHeader, upstream.lastReq.Header.Get(gatewayimage.ResponsesLiteHeader))
 			instructions := gjson.GetBytes(upstream.lastBody, "instructions").String()
 			require.Equal(t, tt.wantInjected, strings.Contains(instructions, "image_generation"))
 		})
@@ -4799,7 +4799,7 @@ func TestOpenAIGatewayService_OAuthDefaultInstructions(t *testing.T) {
 
 			body := map[string]any{"model": tc.model, "stream": !tc.compact, "store": true, "input": "hi"}
 			if tc.liteInput != "" {
-				c.Request.Header.Set(media.ResponsesLiteHeader, "true")
+				c.Request.Header.Set(gatewayimage.ResponsesLiteHeader, "true")
 				body["input"] = json.RawMessage(tc.liteInput)
 			}
 			if tc.instructions != "" {
@@ -6553,7 +6553,7 @@ func TestOpenAIGatewayServiceForward_NormalizesResponsesLiteToolsForOAuth(t *tes
 			c, _ := gin.CreateTestContext(rec)
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(nil))
 			c.Request.Header.Set("User-Agent", "codex_cli_rs/0.144.1")
-			c.Request.Header.Set(media.ResponsesLiteHeader, "true")
+			c.Request.Header.Set(gatewayimage.ResponsesLiteHeader, "true")
 			upstream := &auxiliaryHTTPRecorder{resp: &http.Response{
 				StatusCode: http.StatusOK,
 				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
@@ -6589,7 +6589,7 @@ func TestOpenAIGatewayServiceForward_NormalizesResponsesLiteToolsForOAuth(t *tes
 
 			require.NoError(t, err)
 			require.NotNil(t, result)
-			require.Equal(t, "true", upstream.lastReq.Header.Get(media.ResponsesLiteHeader))
+			require.Equal(t, "true", upstream.lastReq.Header.Get(gatewayimage.ResponsesLiteHeader))
 			require.True(t, gjson.GetBytes(upstream.lastBody, "parallel_tool_calls").Exists())
 			require.False(t, gjson.GetBytes(upstream.lastBody, "parallel_tool_calls").Bool())
 			require.Equal(t, "high", gjson.GetBytes(upstream.lastBody, "reasoning.effort").String())
@@ -6605,7 +6605,7 @@ func TestOpenAIGatewayServiceForward_NormalizesResponsesLiteToolsForOAuth(t *tes
 			badRec := httptest.NewRecorder()
 			badCtx, _ := gin.CreateTestContext(badRec)
 			badCtx.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(nil))
-			badCtx.Request.Header.Set(media.ResponsesLiteHeader, "true")
+			badCtx.Request.Header.Set(gatewayimage.ResponsesLiteHeader, "true")
 			badUpstream := &auxiliaryHTTPRecorder{}
 			svc.Requests.Transport = badUpstream
 
@@ -6629,7 +6629,7 @@ func TestOpenAIGatewayServiceForward_NormalizesResponsesLiteToolsForOAuth(t *tes
 				rec := httptest.NewRecorder()
 				requestCtx, _ := gin.CreateTestContext(rec)
 				requestCtx.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(nil))
-				requestCtx.Request.Header.Set(media.ResponsesLiteHeader, "true")
+				requestCtx.Request.Header.Set(gatewayimage.ResponsesLiteHeader, "true")
 
 				result, err = svc.Forward(context.Background(), requestCtx, provider, []byte(malformed.body))
 
@@ -6656,7 +6656,7 @@ func TestOpenAIGatewayServiceForward_DisablesResponsesLiteParallelToolCallsForAP
 			rec := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(rec)
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(nil))
-			c.Request.Header.Set(media.ResponsesLiteHeader, "true")
+			c.Request.Header.Set(gatewayimage.ResponsesLiteHeader, "true")
 			SetOpenAIClientTransport(c, OpenAIClientTransportHTTP)
 			upstream := &auxiliaryHTTPRecorder{resp: &http.Response{
 				StatusCode: http.StatusOK,
@@ -6690,7 +6690,7 @@ func TestOpenAIGatewayServiceForward_DisablesResponsesLiteParallelToolCallsForAP
 
 			require.NoError(t, err)
 			require.NotNil(t, result)
-			require.Equal(t, "true", upstream.lastReq.Header.Get(media.ResponsesLiteHeader))
+			require.Equal(t, "true", upstream.lastReq.Header.Get(gatewayimage.ResponsesLiteHeader))
 			require.True(t, gjson.GetBytes(upstream.lastBody, "parallel_tool_calls").Exists())
 			require.False(t, gjson.GetBytes(upstream.lastBody, "parallel_tool_calls").Bool())
 			require.Equal(t, "current_turn", gjson.GetBytes(upstream.lastBody, "reasoning.context").String())

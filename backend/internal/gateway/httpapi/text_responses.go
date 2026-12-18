@@ -9,10 +9,10 @@ import (
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
-	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
@@ -220,7 +220,7 @@ func (h *TextHandler) prepareResponses(c *gin.Context, in *textIngress) {
 	// Client-declared image intent controls permissions, concurrency, and provider capability; broader intent
 	// guides tools and billing.
 	imageIntent := h.backend.ExplicitImageIntent("/v1/responses", routingModel, forwardBody)
-	selectionCtx := media.WithResponsesImageSelection(c.Request.Context(), forwardBody, isCodexClient)
+	selectionCtx := gatewayimage.WithResponsesImageSelection(c.Request.Context(), forwardBody, isCodexClient)
 	if imageIntent {
 		// Use group-mapped client image intent for the image-family concurrency marker.
 		selectionCtx = h.backend.ImageContext(selectionCtx)
@@ -260,7 +260,7 @@ func (h *TextHandler) prepareResponses(c *gin.Context, in *textIngress) {
 	}
 
 	requestPlatform := EffectiveAPIKeyPlatform(c, apiKey)
-	capability := textflow.RequiredResponsesCapability(imageIntent, nativeCompactionV2, legacyCompact, requestPlatform)
+	capability := conversation.RequiredResponsesCapability(imageIntent, nativeCompactionV2, legacyCompact, requestPlatform)
 	h.dispatchText(c, in, apiKey, reqLog, execution.Request{
 		Route: groupMappingRoutePlan, Body: body, Model: reqModel, Stream: reqStream,
 		AttemptBody: forwardBody, Text: execution.TextState{

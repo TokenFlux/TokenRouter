@@ -13,10 +13,11 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
-	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewayvideo "github.com/TokenFlux/TokenRouter/internal/gateway/video"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -105,7 +106,7 @@ type generationRequestAdapter struct {
 // ordinary Images use their parsed capability. Missing selection or provider
 // returns false with any selection error, and later callbacks use this
 // retained target.
-func (p *generationRequestAdapter) SelectGeneration(ctx context.Context, excluded map[int64]struct{}) (gatewaymedia.GenerationSelection, bool, error) {
+func (p *generationRequestAdapter) SelectGeneration(ctx context.Context, excluded map[int64]struct{}) (gatewaygeneration.GenerationSelection, bool, error) {
 	var err error
 	if !p.grok || p.endpoint == upstreamgrok.GrokMediaEndpointImagesGenerations || p.endpoint == upstreamgrok.GrokMediaEndpointImagesEdits {
 		if p.grok {
@@ -116,16 +117,16 @@ func (p *generationRequestAdapter) SelectGeneration(ctx context.Context, exclude
 		p.selection, p.decision, err = p.h.bindings.Common.Selection.SelectProviderWithSchedulerForCapability(ctx, p.apiKey.GroupID, "", p.sessionHash, p.routingModel, excluded, egress.OpenAIUpstreamTransportHTTPSSE, grokMediaRequiredCapability(p.endpoint), false, false, capability.PlatformGrok)
 	}
 	if p.selection == nil || p.selection.Provider == nil {
-		return gatewaymedia.GenerationSelection{}, false, err
+		return gatewaygeneration.GenerationSelection{}, false, err
 	}
-	return gatewaymedia.GenerationSelection{Provider: gatewaycapture.ExecutionSnapshot(p.selection.Provider), RetryLimit: p.selection.Provider.View().GetPoolModeRetryCount()}, true, err
+	return gatewaygeneration.GenerationSelection{Provider: gatewaycapture.ExecutionSnapshot(p.selection.Provider), RetryLimit: p.selection.Provider.View().GetPoolModeRetryCount()}, true, err
 }
 
 // ActivateGeneration installs selected-target metadata before provider
 // admission using retained selection state. Ordinary Images adapts its
 // endpoint when the target is Grok, and pool-mode selection can supply a
 // session hash before Ops records the target.
-func (p *generationRequestAdapter) ActivateGeneration(_ gatewaymedia.GenerationSelection) {
+func (p *generationRequestAdapter) ActivateGeneration(_ gatewaygeneration.GenerationSelection) {
 	provider := p.selection.Provider
 	if !p.grok && p.usesGrok() {
 		p.endpoint = upstreamgrok.GrokMediaEndpointImagesGenerations
@@ -147,7 +148,7 @@ func (p *generationRequestAdapter) ActivateGeneration(_ gatewaymedia.GenerationS
 // current target. Call it after usable selection; missing billing
 // observations can require the optional runtime probe, and the media loop
 // handles rejection before acquisition.
-func (p *generationRequestAdapter) GenerationEligible(ctx context.Context, _ gatewaymedia.GenerationSelection) (bool, string, error) {
+func (p *generationRequestAdapter) GenerationEligible(ctx context.Context, _ gatewaygeneration.GenerationSelection) (bool, string, error) {
 	return p.h.ensureGrokMediaProviderEligibility(ctx, p.selection.Provider)
 }
 
@@ -155,7 +156,7 @@ func (p *generationRequestAdapter) GenerationEligible(ctx context.Context, _ gat
 // parsed image stream mode when available. Call it after selection and
 // activation; false means HTTP admission handled rejection, while the media
 // loop owns returned cleanup.
-func (p *generationRequestAdapter) AcquireGeneration(_ context.Context, _ gatewaymedia.GenerationSelection) (func(), bool) {
+func (p *generationRequestAdapter) AcquireGeneration(_ context.Context, _ gatewaygeneration.GenerationSelection) (func(), bool) {
 	stream := false
 	if p.parsed != nil {
 		stream = p.parsed.Stream
@@ -182,7 +183,7 @@ func (p *generationRequestAdapter) StartGenerationKeepalive() func() {
 // output distinct from actual media response content. Classified upstream
 // failures contribute retry evidence, while image errors retain their own
 // retryable, status, category and code observations for terminal handling.
-func (p *generationRequestAdapter) ForwardGeneration(ctx context.Context, _ gatewaymedia.GenerationSelection, body []byte) gatewaymedia.GenerationOutcome {
+func (p *generationRequestAdapter) ForwardGeneration(ctx context.Context, _ gatewaygeneration.GenerationSelection, body []byte) gatewaygeneration.GenerationOutcome {
 	selected := telemetry.RequestProvider(p.c.Request.Context())
 	ctx = telemetry.WithRequestProvider(ctx, selected.ProviderID, selected.Header)
 	provider := p.selection.Provider
@@ -203,7 +204,7 @@ func (p *generationRequestAdapter) ForwardGeneration(ctx context.Context, _ gate
 		}
 	}
 	after := gatewayhttp.HeartbeatAdjustedWrittenSize(p.c)
-	outcome := gatewaymedia.GenerationOutcome{Result: result, Err: err, OutputChanged: after != p.writerBefore}
+	outcome := gatewaygeneration.GenerationOutcome{Result: result, Err: err, OutputChanged: after != p.writerBefore}
 	if failure, ok := errors.AsType[*forwardcore.UpstreamFailoverError](err); ok {
 		outcome.Failure = failure.RetryFailure()
 		outcome.ReportFailure = failure.ShouldReportProviderScheduleFailure()
@@ -224,7 +225,7 @@ func (p *generationRequestAdapter) ForwardGeneration(ctx context.Context, _ gate
 // Grok selects its media scheduling model and passes no error detail; other
 // targets derive the OpenAI scheduling model and retain an error on failed
 // feedback.
-func (p *generationRequestAdapter) ReportGeneration(ctx context.Context, _ gatewaymedia.GenerationSelection, result *forwardcore.OpenAIResult, success bool, err error) {
+func (p *generationRequestAdapter) ReportGeneration(ctx context.Context, _ gatewaygeneration.GenerationSelection, result *forwardcore.OpenAIResult, success bool, err error) {
 	// Client cancellation does not reflect provider health; skip negative
 	// feedback for both Grok and OpenAI media targets.
 	if !success && (errors.Is(err, context.Canceled) || (ctx != nil && ctx.Err() != nil)) {
@@ -244,7 +245,7 @@ func (p *generationRequestAdapter) ReportGeneration(ctx context.Context, _ gatew
 
 // SwitchGeneration records provider-transition feedback for the retained
 // current selection.
-func (p *generationRequestAdapter) SwitchGeneration(gatewaymedia.GenerationSelection) {
+func (p *generationRequestAdapter) SwitchGeneration(gatewaygeneration.GenerationSelection) {
 	p.h.bindings.Common.Selection.RecordOpenAIProviderSwitchForSelection(p.selection)
 }
 
@@ -276,7 +277,7 @@ func (p *generationRequestAdapter) logSchedule() {
 // observations are written in milliseconds before stage-specific logging,
 // keeping response handling and upstream latency represented separately in
 // Ops.
-func (p *generationRequestAdapter) ObserveGeneration(e gatewaymedia.GenerationEvent) {
+func (p *generationRequestAdapter) ObserveGeneration(e gatewaygeneration.GenerationEvent) {
 	name := "openai.images"
 	if p.usesGrok() {
 		name = "grok_media"
@@ -338,7 +339,7 @@ func (p *generationRequestAdapter) ObserveGeneration(e gatewaymedia.GenerationEv
 // requests retain their existing lifecycle classification.
 // Call after provider recovery ends; successfully retained image results use
 // CompleteGeneration, including partial output with a tail error.
-func (p *generationRequestAdapter) EndGeneration(f gatewaymedia.GenerationFailure) {
+func (p *generationRequestAdapter) EndGeneration(f gatewaygeneration.GenerationFailure) {
 	if !p.usesGrok() &&
 		p.c.Request.Context().Err() == nil &&
 		(gatewayhttp.StopOpenAICompactSSEKeepaliveCommitted(p.c) || *p.streamStarted) {
@@ -363,7 +364,7 @@ func (p *generationRequestAdapter) EndGeneration(f gatewaymedia.GenerationFailur
 // observations for the current target. Grok completion requires a nonnil
 // result; Images completion also requires retained parsed input, and both
 // capture request facts before asynchronous recording begins.
-func (p *generationRequestAdapter) CompleteGeneration(ctx context.Context, _ gatewaymedia.GenerationSelection, result *forwardcore.OpenAIResult) {
+func (p *generationRequestAdapter) CompleteGeneration(ctx context.Context, _ gatewaygeneration.GenerationSelection, result *forwardcore.OpenAIResult) {
 	if p.usesGrok() {
 		p.completeGrok(ctx, result)
 	} else {
@@ -472,7 +473,7 @@ func (p *generationRequestAdapter) completeGrok(requestCtx context.Context, resu
 	if isGrokVideoCreateEndpoint(endpoint) && strings.TrimSpace(result.ResponseID) != "" {
 		// Creation stores pending pricing beside saved provider ownership. Later status
 		// or content observation claims completion before submitting the stable billing key.
-		pending := gatewaymedia.GrokVideoPendingBilling{
+		pending := gatewayvideo.GrokVideoPendingBilling{
 			Model:                requestModel,
 			BillingModel:         firstNonEmptyString(result.BillingModel, requestModel),
 			UpstreamModel:        result.UpstreamModel,
@@ -488,7 +489,7 @@ func (p *generationRequestAdapter) completeGrok(requestCtx context.Context, resu
 	// retaining the upstream task alias and this Key's separate related-request record.
 	if endpoint == upstreamgrok.GrokMediaEndpointVideoStatus || endpoint == upstreamgrok.GrokMediaEndpointVideoContent {
 		taskID := strings.TrimSpace(requestID)
-		billingKey := gatewaymedia.StableGrokVideoBillingRequestID(taskID)
+		billingKey := gatewayvideo.StableGrokVideoBillingRequestID(taskID)
 		telemetry.RecordRelatedRequest(requestCtx, telemetry.RequestRecord{RequestID: telemetry.StableRequestID(fmt.Sprintf("%d/%s", apiKey.ID, billingKey)), State: firstNonEmptyString(result.VideoState, "running"), Aliases: []telemetry.RequestAlias{{Kind: "task", Value: taskID}, {Kind: "billing", Value: billingKey}}})
 		if billResult := prepareGrokVideoCompletionBilling(requestCtx, h, reqLog, apiKey, subject, taskID, result); billResult != nil {
 			recordGrokMediaUsage(c, h, reqLog, apiKey, subject, subscription, provider, billResult, billResult.Model, groupMapping, body, taskID)
@@ -585,7 +586,7 @@ func (p *generationRequestAdapter) MediaCyber(err error) {
 // MediaReportUnexpected reports the current target's failed scheduling result
 // using forwarding observations.
 func (p *generationRequestAdapter) MediaReportUnexpected(result *forwardcore.OpenAIResult, err error) {
-	p.ReportGeneration(p.c.Request.Context(), gatewaymedia.GenerationSelection{}, result, false, err)
+	p.ReportGeneration(p.c.Request.Context(), gatewaygeneration.GenerationSelection{}, result, false, err)
 }
 
 // MediaCommunicated reports the adapter's evidence that an error response

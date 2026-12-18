@@ -11,7 +11,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/modeltrace"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
@@ -408,7 +408,7 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 		// attribute session before inspecting candidates, including after provider failover.
 		attemptRecords := requestRecords.attempt()
 		selectionCtx := attemptRecords.context(initialSchedulingCtx, 1)
-		selectionCtx = media.WithResponsesImageSelection(selectionCtx, wsAttemptMessage, in.Codex)
+		selectionCtx = gatewayimage.WithResponsesImageSelection(selectionCtx, wsAttemptMessage, in.Codex)
 		selection, scheduleDecision, err := p.Select(selectionCtx, previousResponseID, sessionHash, selectionModel, failedProviderIDs, requiredCapability, previousResponseCanMove, requestPlatform)
 		if err != nil {
 			reqLog.Warn("openai.websocket_provider_select_failed",
@@ -562,7 +562,7 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 				turnCtx, turnMapping := p.Plan(turnCtx, redirectedModel)
 				mappedPayload, turnRoutingModel, _ := p.ImageIntent(redirectedModel, payload, turnMapping)
 				turnImageIntent := p.ExplicitImage(turnRoutingModel, mappedPayload)
-				turnCtx = media.WithResponsesImageSelection(turnCtx, mappedPayload, in.Codex)
+				turnCtx = gatewayimage.WithResponsesImageSelection(turnCtx, mappedPayload, in.Codex)
 
 				if turnImageIntent && !p.ImagesAllowed() {
 					p.FeatureDenied()

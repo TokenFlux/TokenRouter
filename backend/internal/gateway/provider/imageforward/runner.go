@@ -13,7 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
-	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
@@ -24,7 +24,7 @@ import (
 )
 
 // runner.go drives multi-provider image execution and same-turn failover across
-// OpenAI, Gemini, and Grok accounts using gateway/media.RunImages.
+// OpenAI, Gemini, and Grok accounts using gateway/generation.Run.
 // Creative Studio reuses the public gateway's failover loop and single-attempt
 // exchange, retaining its own provider-slot admission and worker feedback.
 //
@@ -33,7 +33,7 @@ import (
 // Attempt diagnostics are scrubbed of prompt echoes, credentials, and raw
 // bodies before asynchronous submission to ops.ErrorLogQueue.
 
-// runSession implements gatewaymedia.GenerationPorts for one Execute invocation.
+// runSession implements gatewaygeneration.GenerationPorts for one Execute invocation.
 type runSession struct {
 	runner           *Dependencies        // owning failover runner and shared dependencies
 	group            *routing.Group       // cloned target group snapshot for this run
@@ -52,7 +52,7 @@ type runSession struct {
 
 	// currentSel, currentModel, currentRel, currentDiag, lastDiag, and
 	// hasLastDiag track per-attempt selection and failure observations across
-	// RunImages callbacks.
+	// generation.Run callbacks.
 	currentRoute creative.OperationRoute          // authorized client entry and forced platform
 	currentSel   *gatewayprovider.SelectionResult // active attempt scheduler selection
 	currentModel string                           // validated upstream model for currentSel
@@ -72,7 +72,7 @@ type runSession struct {
 }
 
 // WrapIdempotentRelease wraps fn in a sync.Once guard so worker slot leases and
-// in-turn RunImages attempt releases can safely share initial slot cleanup.
+// in-turn generation.Run attempt releases can safely share initial slot cleanup.
 func WrapIdempotentRelease(fn func()) func() {
 	if fn == nil {
 		return nil
@@ -83,7 +83,7 @@ func WrapIdempotentRelease(fn func()) func() {
 	}
 }
 
-// Execute runs run and payload through gatewaymedia.RunImages starting from an
+// Execute runs run and payload through gatewaygeneration.Run starting from an
 // optional pre-admitted initial provider and failing over across remaining
 // eligible group providers on recoverable upstream errors.
 func (d *Dependencies) Execute(
@@ -118,7 +118,12 @@ func (d *Dependencies) Execute(
 		request:          ConstructIR(run, payload),
 		initial:          initial,
 	}
-	gatewaymedia.RunImages(ctx, gatewaymedia.GenerationRequest{
+	op := routing.GenerateImage
+	if session.request.ImageIntent().Edit {
+		op = routing.EditImage
+	}
+	gatewaygeneration.Run(ctx, gatewaygeneration.GenerationRequest{
+		Operation:      op,
 		MaxSwitches:    maxSwitches,
 		RoutingStarted: time.Now(),
 	}, session)
@@ -165,7 +170,7 @@ func (d *Dependencies) Execute(
 
 // SelectGeneration returns the pre-admitted initial provider on attempt zero and
 // queries schedulers across eligible group platforms on subsequent failover hops.
-func (s *runSession) SelectGeneration(ctx context.Context, excluded map[int64]struct{}) (gatewaymedia.GenerationSelection, bool, error) {
+func (s *runSession) SelectGeneration(ctx context.Context, excluded map[int64]struct{}) (gatewaygeneration.GenerationSelection, bool, error) {
 	s.currentSel = nil
 	s.currentModel = ""
 	s.currentRel = nil
@@ -220,15 +225,15 @@ func (s *runSession) SelectGeneration(ctx context.Context, excluded map[int64]st
 			localExcluded[providerID] = struct{}{}
 		}
 	}
-	return gatewaymedia.GenerationSelection{}, false, lastSelectErr
+	return gatewaygeneration.GenerationSelection{}, false, lastSelectErr
 }
 
 // ActivateGeneration satisfies GenerationPorts; current target state is already
 // installed by SelectGeneration.
-func (s *runSession) ActivateGeneration(_ gatewaymedia.GenerationSelection) {}
+func (s *runSession) ActivateGeneration(_ gatewaygeneration.GenerationSelection) {}
 
 // GenerationEligible checks Grok quota eligibility when invoked by Grok loops.
-func (s *runSession) GenerationEligible(ctx context.Context, _ gatewaymedia.GenerationSelection) (bool, string, error) {
+func (s *runSession) GenerationEligible(ctx context.Context, _ gatewaygeneration.GenerationSelection) (bool, string, error) {
 	if s.currentSel == nil || s.currentSel.Provider == nil {
 		return false, "missing_provider", nil
 	}
@@ -236,8 +241,8 @@ func (s *runSession) GenerationEligible(ctx context.Context, _ gatewaymedia.Gene
 }
 
 // AcquireGeneration hands the already-acquired provider slot release callback to
-// gatewaymedia.RunImages so the slot is released as soon as ForwardGeneration returns.
-func (s *runSession) AcquireGeneration(_ context.Context, _ gatewaymedia.GenerationSelection) (func(), bool) {
+// gatewaygeneration.Run so the slot is released as soon as ForwardGeneration returns.
+func (s *runSession) AcquireGeneration(_ context.Context, _ gatewaygeneration.GenerationSelection) (func(), bool) {
 	if s.currentSel == nil || s.currentSel.Provider == nil {
 		return nil, false
 	}
@@ -255,11 +260,11 @@ func (s *runSession) StartGenerationKeepalive() func() { return nil }
 
 // ForwardGeneration executes one attempt against the selected provider and maps
 // outputs, usage, and retry/terminal classifications into GenerationOutcome.
-func (s *runSession) ForwardGeneration(ctx context.Context, _ gatewaymedia.GenerationSelection, _ []byte) gatewaymedia.GenerationOutcome {
+func (s *runSession) ForwardGeneration(ctx context.Context, _ gatewaygeneration.GenerationSelection, _ []byte) gatewaygeneration.GenerationOutcome {
 	if s.currentSel == nil || s.currentSel.Provider == nil {
 		err := creative.CreativeNonRetryableError("selected image provider is unavailable")
 		s.terminalErr = err
-		return gatewaymedia.GenerationOutcome{Err: err, ImageError: true, ImageErrorRetryable: false}
+		return gatewaygeneration.GenerationOutcome{Err: err, ImageError: true, ImageErrorRetryable: false}
 	}
 	prov := s.currentSel.Provider
 	execCtx := s.prepareAttemptContext(ctx)
@@ -279,7 +284,7 @@ func (s *runSession) ForwardGeneration(ctx context.Context, _ gatewaymedia.Gener
 
 	if diag.FailoverErr != nil {
 		s.appendOpsAttemptEvent(prov, diag, "failover")
-		outcome := gatewaymedia.GenerationOutcome{
+		outcome := gatewaygeneration.GenerationOutcome{
 			Err:           diag.FailoverErr,
 			OutputChanged: false,
 		}
@@ -293,7 +298,7 @@ func (s *runSession) ForwardGeneration(ctx context.Context, _ gatewaymedia.Gener
 	if diag.TerminalErr != nil {
 		s.appendOpsAttemptEvent(prov, diag, "http_error")
 		s.terminalErr = diag.TerminalErr
-		return gatewaymedia.GenerationOutcome{
+		return gatewaygeneration.GenerationOutcome{
 			Err:                 diag.TerminalErr,
 			ImageError:          true,
 			ImageErrorRetryable: !diag.UserError && creative.IsRetryableCreativeError(diag.TerminalErr),
@@ -309,13 +314,13 @@ func (s *runSession) ForwardGeneration(ctx context.Context, _ gatewaymedia.Gener
 		UpstreamModel: s.currentModel,
 		ImageCount:    diag.ObservedImages,
 	}
-	return gatewaymedia.GenerationOutcome{Result: genResult}
+	return gatewaygeneration.GenerationOutcome{Result: genResult}
 }
 
 // ReportGeneration updates scheduler EWMA and load-awareness metrics for the
 // completed or failed attempt, skipping negative penalties on cancellations and
 // user-input rejections.
-func (s *runSession) ReportGeneration(ctx context.Context, _ gatewaymedia.GenerationSelection, _ *forwardcore.OpenAIResult, success bool, err error) {
+func (s *runSession) ReportGeneration(ctx context.Context, _ gatewaygeneration.GenerationSelection, _ *forwardcore.OpenAIResult, success bool, err error) {
 	if s.currentSel == nil || s.currentSel.Provider == nil {
 		return
 	}
@@ -348,8 +353,8 @@ func (s *runSession) ReportGeneration(ctx context.Context, _ gatewaymedia.Genera
 
 // CompleteGeneration records the winning provider's outputs, platform, upstream
 // model, service tier, and token usage for the caller.
-func (s *runSession) CompleteGeneration(ctx context.Context, _ gatewaymedia.GenerationSelection, result *forwardcore.OpenAIResult) {
-	s.ReportGeneration(ctx, gatewaymedia.GenerationSelection{}, result, true, nil)
+func (s *runSession) CompleteGeneration(ctx context.Context, _ gatewaygeneration.GenerationSelection, result *forwardcore.OpenAIResult) {
+	s.ReportGeneration(ctx, gatewaygeneration.GenerationSelection{}, result, true, nil)
 	if s.currentSel == nil || s.currentSel.Provider == nil {
 		return
 	}
@@ -374,16 +379,16 @@ func (s *runSession) CompleteGeneration(ctx context.Context, _ gatewaymedia.Gene
 	}
 }
 
-// SwitchGeneration satisfies GenerationPorts when RunImages transitions providers.
-func (s *runSession) SwitchGeneration(_ gatewaymedia.GenerationSelection) {}
+// SwitchGeneration satisfies GenerationPorts when generation.Run transitions providers.
+func (s *runSession) SwitchGeneration(_ gatewaygeneration.GenerationSelection) {}
 
 // GenerationClientGone reports whether the worker lease context has cancelled.
 func (s *runSession) GenerationClientGone() bool {
 	return s.ctx != nil && s.ctx.Err() != nil
 }
 
-// ObserveGeneration captures routing elapsed latency across RunImages phases.
-func (s *runSession) ObserveGeneration(event gatewaymedia.GenerationEvent) {
+// ObserveGeneration captures routing elapsed latency across generation.Run phases.
+func (s *runSession) ObserveGeneration(event gatewaygeneration.GenerationEvent) {
 	if event.Kind == "routing" {
 		s.routingLatencyMs = event.Elapsed.Milliseconds()
 	}
@@ -391,7 +396,7 @@ func (s *runSession) ObserveGeneration(event gatewaymedia.GenerationEvent) {
 
 // EndGeneration converts terminal exhaustion or empty-selection states into a
 // sanitized CreativeUpstreamError carrying retry eligibility for queue workers.
-func (s *runSession) EndGeneration(failure gatewaymedia.GenerationFailure) {
+func (s *runSession) EndGeneration(failure gatewaygeneration.GenerationFailure) {
 	if s.terminalErr != nil {
 		return
 	}
@@ -477,29 +482,29 @@ func (d *Dependencies) ResolveCreativeTarget(ctx context.Context, value *gateway
 // admit checks both a pre-acquired slot and a newly selected provider against
 // the current group mapping. A slot acquired during Prepare carries no authority
 // to use a model that is no longer allowed when execution starts.
-func (s *runSession) admit(ctx context.Context, route creative.OperationRoute, sel *gatewayprovider.SelectionResult) (gatewaymedia.GenerationSelection, bool) {
+func (s *runSession) admit(ctx context.Context, route creative.OperationRoute, sel *gatewayprovider.SelectionResult) (gatewaygeneration.GenerationSelection, bool) {
 	if sel.Provider.Record.Platform != route.Platform {
-		return gatewaymedia.GenerationSelection{}, false
+		return gatewaygeneration.GenerationSelection{}, false
 	}
 	s.currentRoute = route
 	ctx = s.prepareAttemptContext(ctx)
 	target, err := s.runner.ResolveCreativeTarget(ctx, sel.Provider, s.groupMappedModel)
 	if err != nil {
-		return gatewaymedia.GenerationSelection{}, false
+		return gatewaygeneration.GenerationSelection{}, false
 	}
 	model := target.Capabilities.Target.Model
 	if s.allowUpstream != nil && !s.allowUpstream(model) {
-		return gatewaymedia.GenerationSelection{}, false
+		return gatewaygeneration.GenerationSelection{}, false
 	}
 	if !s.supportsCreativeOptions(target) {
-		return gatewaymedia.GenerationSelection{}, false
+		return gatewaygeneration.GenerationSelection{}, false
 	}
 	selected := *sel
 	selected.Provider = target
 	s.currentSel = &selected
 	s.currentModel = model
 	s.currentRel = WrapIdempotentRelease(sel.ReleaseFunc)
-	return gatewaymedia.GenerationSelection{
+	return gatewaygeneration.GenerationSelection{
 		Provider:   gatewayprovider.ExecutionSnapshot(target),
 		RetryLimit: target.View().GetPoolModeRetryCount(),
 	}, true

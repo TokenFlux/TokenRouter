@@ -19,12 +19,12 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	opscore "github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
@@ -459,7 +459,7 @@ func TestNativeGeminiConsecutive429SelectionExhaustedReturns429AndUpstreamOpsAtt
 			reqStream:     true,
 		}
 
-		_, runErr := text.Run(text.Options{MaxSwitches: 3}, bridge)
+		_, runErr := conversation.Run(conversation.Options{MaxSwitches: 3}, bridge)
 		require.ErrorIs(t, runErr, scheduler.ErrNoAvailableProviders)
 
 		require.Equal(t, 3, forwardCalls)
@@ -634,7 +634,7 @@ func TestNativeGeminiAttemptBridge_MixedGroupFailoverPreservesImmutableBodyAndUn
 		action:        "generateContent",
 	}
 
-	_, runErr := text.Run(text.Options{MaxSwitches: 2}, bridge)
+	_, runErr := conversation.Run(conversation.Options{MaxSwitches: 2}, bridge)
 	require.NoError(t, runErr)
 
 	require.Equal(t, http.StatusOK, rec.Code)

@@ -11,7 +11,7 @@ import (
 	"github.com/tidwall/sjson"
 	"go.uber.org/zap"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
@@ -1140,7 +1140,7 @@ func ValidateResponsesImageModels(ctx context.Context, value *ExecutionProvider,
 // image identity and validates its output capability. Text-driver names never
 // supply a billing hint; a native tool without a model uses its registered
 // default, which undergoes the same route attribute validation.
-func ResolveResponsesImageBilling(ctx context.Context, value *ExecutionProvider, body []byte, service *routing.ModelAttributeService) (media.OpenAIResponsesImageBillingConfig, error) {
+func ResolveResponsesImageBilling(ctx context.Context, value *ExecutionProvider, body []byte, service *routing.ModelAttributeService) (gatewayimage.OpenAIResponsesImageBillingConfig, error) {
 	if routing.ModelAttributesFromContext(ctx) == nil {
 		ctx = routing.WithModelAttributes(ctx, service)
 	}
@@ -1148,7 +1148,7 @@ func ResolveResponsesImageBilling(ctx context.Context, value *ExecutionProvider,
 	if value != nil && value.Route.Protocol() != "" {
 		protocol = string(value.Route.Protocol())
 	}
-	models := media.ResponsesImageModels(body)
+	models := gatewayimage.ResponsesImageModels(body)
 	confirmed := ""
 	if value != nil && value.Capabilities != nil && value.Capabilities.Attributes.OutputOnly("image") {
 		confirmed = value.Capabilities.Target.Model
@@ -1158,13 +1158,13 @@ func ResolveResponsesImageBilling(ctx context.Context, value *ExecutionProvider,
 			var err error
 			confirmed, err = DefaultImageToolModel(ctx, value)
 			if err != nil {
-				return media.OpenAIResponsesImageBillingConfig{}, err
+				return gatewayimage.OpenAIResponsesImageBillingConfig{}, err
 			}
 		}
 		models[0] = confirmed
 	}
 	if err := ValidateResponsesImageModels(ctx, value, models, service, protocol); err != nil {
-		return media.OpenAIResponsesImageBillingConfig{}, err
+		return gatewayimage.OpenAIResponsesImageBillingConfig{}, err
 	}
 	config, err := ImageIntent().ResolveOpenAIResponsesImageBillingConfigDetailedFromBody(body, confirmed)
 	if err != nil || config.Model == "" {

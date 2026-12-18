@@ -12,7 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
-	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
@@ -38,7 +38,7 @@ import (
 // and administrator error-passthrough rules.
 //
 // Recoverable upstream failures produce typed UpstreamFailoverError results so
-// gateway/media.RunImages can switch to another candidate provider in the same
+// gateway/generation.Run can switch to another candidate provider in the same
 // turn. User-input, content-policy, copyright, and no-image rejections produce
 // terminal nonretryable classifications with UserError set so scheduler EWMA
 // does not penalize healthy providers for user prompts.
@@ -292,7 +292,7 @@ func (d *Dependencies) executeOpenAIAttempt(
 			upstreamMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(respBody)))
 			diag.RawMessage = upstreamMsg
 			var decision providercore.UpstreamErrorDecision
-			recovered, failureErr := gatewaymedia.ResolveImageFailure(gatewaymedia.ImageFailurePorts{
+			recovered, failureErr := gatewaygeneration.ResolveImageFailure(gatewaygeneration.ImageFailurePorts{
 				Recover: func() (bool, error) {
 					if !oauth || d.Identity == nil || requeststate.AgentTaskRecoveryTried(ctx) ||
 						!d.Identity.UsesAgentIdentity(ctx, target) || !openai.IsAgentTaskInvalidHTTPResponse(resp.StatusCode, respBody) {
@@ -410,7 +410,7 @@ func (d *Dependencies) resolveOpenAIHTTPResponseFailure(
 	diag *AttemptDiagnostics,
 ) error {
 	var decision providercore.UpstreamErrorDecision
-	err := gatewaymedia.ResolveImageResponseFailure(resp.StatusCode, upstreamMsg, gatewaymedia.ImageResponseFailurePorts{
+	err := gatewaygeneration.ResolveImageResponseFailure(resp.StatusCode, upstreamMsg, gatewaygeneration.ImageResponseFailurePorts{
 		CyberMessage: func() (string, bool) {
 			if !gatewayprovider.IsOpenAICyberWarningPayload(body, upstreamMsg) {
 				return "", false
@@ -422,7 +422,7 @@ func (d *Dependencies) resolveOpenAIHTTPResponseFailure(
 				diag.RawMessage = message
 			}
 		},
-		Write: func(response gatewaymedia.ErrorResponse) error {
+		Write: func(response gatewaygeneration.ErrorResponse) error {
 			diag.StatusCode = response.Status
 			diag.ErrorType = response.Type
 			diag.RawMessage = response.Message
@@ -458,12 +458,12 @@ func (d *Dependencies) resolveOpenAIHTTPResponseFailure(
 			diag.Retryable = true
 			return failoverErr
 		},
-		Rewrite: func() (gatewaymedia.ErrorResponse, bool) {
+		Rewrite: func() (gatewaygeneration.ErrorResponse, bool) {
 			matched := d.applyPassthroughRule(target.Record.Platform, resp.StatusCode, body, diag)
 			if !matched {
-				return gatewaymedia.ErrorResponse{}, false
+				return gatewaygeneration.ErrorResponse{}, false
 			}
-			return gatewaymedia.ErrorResponse{
+			return gatewaygeneration.ErrorResponse{
 				Status:  diag.StatusCode,
 				Type:    "upstream_error",
 				Message: logredact.SanitizeUpstreamQueries(diag.RawMessage),
@@ -951,7 +951,7 @@ func (d *Dependencies) handleGrokHTTPError(
 	}
 	diag.RawMessage = upstreamMsg
 
-	return gatewaymedia.ResolveGrokFailure(resp.StatusCode, upstreamMsg, gatewaymedia.GrokFailurePorts{
+	return gatewaygeneration.ResolveGrokFailure(resp.StatusCode, upstreamMsg, gatewaygeneration.GrokFailurePorts{
 		ContentRejection: func() (bool, string) {
 			if !grok.IsGrokContentPolicyRejection(resp.StatusCode, body) {
 				return false, ""
@@ -972,17 +972,17 @@ func (d *Dependencies) handleGrokHTTPError(
 				diag.RawMessage = message
 			}
 		},
-		Rewrite: func() (gatewaymedia.ErrorResponse, bool) {
+		Rewrite: func() (gatewaygeneration.ErrorResponse, bool) {
 			if !d.applyPassthroughRule(target.Record.Platform, resp.StatusCode, body, diag) {
-				return gatewaymedia.ErrorResponse{}, false
+				return gatewaygeneration.ErrorResponse{}, false
 			}
-			return gatewaymedia.ErrorResponse{
+			return gatewaygeneration.ErrorResponse{
 				Status:  diag.StatusCode,
 				Type:    "upstream_error",
 				Message: diag.RawMessage,
 			}, true
 		},
-		Write: func(response gatewaymedia.ErrorResponse) {
+		Write: func(response gatewaygeneration.ErrorResponse) {
 			code := ""
 			if response.Status == http.StatusForbidden && grok.IsGrokContentPolicyRejection(resp.StatusCode, body) {
 				code = creative.CreativeErrorCodeContentPolicyBlocked

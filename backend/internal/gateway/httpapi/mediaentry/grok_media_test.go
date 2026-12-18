@@ -15,9 +15,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewayvideo "github.com/TokenFlux/TokenRouter/internal/gateway/video"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -263,8 +264,8 @@ func (s *compositeGrokVideoCacheStub) GetSessionOwnerGroupID(context.Context, in
 func TestResolveCompositeGrokVideoAPIKeyUsesPersistedOwnerAfterMappingRemoval(t *testing.T) {
 	cache := &compositeGrokVideoCacheStub{groupID: 20, providerID: 88, ownerID: 20}
 	// Use the persisted task owner even when the key no longer has the group mapping.
-	tasks := gatewaymedia.NewVideoTasks(cache, nil, gatewaymedia.VideoOptions{})
-	handler := New(Bindings{Dependencies: gatewayhttp.OpenAIDependencies{Gateway: true}, VideoTasks: func() *gatewaymedia.VideoTasks { return tasks }})
+	tasks := gatewayvideo.NewVideoTasks(cache, nil, gatewayvideo.VideoOptions{})
+	handler := New(Bindings{Dependencies: gatewayhttp.OpenAIDependencies{Gateway: true}, VideoTasks: func() *gatewayvideo.VideoTasks { return tasks }})
 
 	apiKey := &apikey.APIKey{ID: 33, UserID: 44, IsComposite: true}
 
@@ -291,8 +292,8 @@ func TestResolveCompositeGrokVideoAPIKeyRestoresBoundGroup(t *testing.T) {
 	grokGroup := &routing.Group{ID: 20, Status: billing.StatusActive}
 	cache := &compositeGrokVideoCacheStub{groupID: grokGroup.ID, providerID: 88}
 	// Resolve the task against the key's composite groups.
-	tasks := gatewaymedia.NewVideoTasks(cache, nil, gatewaymedia.VideoOptions{})
-	handler := New(Bindings{Dependencies: gatewayhttp.OpenAIDependencies{Gateway: true}, VideoTasks: func() *gatewaymedia.VideoTasks { return tasks }})
+	tasks := gatewayvideo.NewVideoTasks(cache, nil, gatewayvideo.VideoOptions{})
+	handler := New(Bindings{Dependencies: gatewayhttp.OpenAIDependencies{Gateway: true}, VideoTasks: func() *gatewayvideo.VideoTasks { return tasks }})
 
 	apiKey := &apikey.APIKey{
 		ID: 33, UserID: 44, IsComposite: true,
@@ -316,5 +317,5 @@ func TestResolveCompositeGrokVideoAPIKeyRestoresBoundGroup(t *testing.T) {
 // applied flag and destination. Absent or unusable mapping keeps body and
 // Content-Type; selected mappings use the Grok codec for the representation.
 func applyGrokMediaGroupMapping(body []byte, contentType string, mapping routing.GroupMappingResult) ([]byte, string, error) {
-	return gatewaymedia.RewriteMappedMediaBody(body, contentType, mapping.Mapped, mapping.MappedModel)
+	return gatewaygeneration.RewriteMappedMediaBody(body, contentType, mapping.Mapped, mapping.MappedModel)
 }

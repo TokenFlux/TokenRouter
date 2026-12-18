@@ -7,11 +7,11 @@ import (
 	"go.uber.org/zap"
 
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -32,7 +32,7 @@ func (b *textSession) writeError(status int, kind, code, message string) {
 	}
 }
 
-func (b *textSession) SelectionFailure(err error, excluded int, last *textflow.AttemptFailure) {
+func (b *textSession) SelectionFailure(err error, excluded int, last *failover.AttemptFailure) {
 	if gatewayhttp.IsResponseCommitted(b.c) || gatewayhttp.TerminalSSEDelivered(b.c) || gatewayhttp.FailoverClientGone(b.c) {
 		return
 	}
@@ -64,7 +64,7 @@ func (b *textSession) SelectionFailure(err error, excluded int, last *textflow.A
 	b.writeError(cls.Status, cls.ErrType, "", cls.Message)
 }
 
-func (b *textSession) Exhausted(failure *textflow.AttemptFailure) {
+func (b *textSession) Exhausted(failure *failover.AttemptFailure) {
 	if gatewayhttp.IsResponseCommitted(b.c) || gatewayhttp.TerminalSSEDelivered(b.c) || gatewayhttp.FailoverClientGone(b.c) {
 		return
 	}

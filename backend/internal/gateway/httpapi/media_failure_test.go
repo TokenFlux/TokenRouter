@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 )
 
 // mediaFailureProbe captures classifications and client errors from terminal
@@ -59,13 +59,13 @@ func (p *mediaFailureProbe) MediaNoAvailable(error) bool { return true }
 // path.
 func TestMediaFailureHTTPPreservesImageCapacityAndGrokEligibility(t *testing.T) {
 	p := &mediaFailureProbe{result: MediaNoProvider{Status: 503, Type: "api_error", Message: "original"}}
-	WriteGenerationFailure(media.GenerationFailure{Stage: "empty_selection"}, MediaFailureContext{Log: zap.NewNop()}, p)
+	WriteGenerationFailure(gatewaygeneration.GenerationFailure{Stage: "empty_selection"}, MediaFailureContext{Log: zap.NewNop()}, p)
 	require.Equal(t, 503, p.status)
 	require.Equal(t, "No available compatible providers", p.message)
 	require.True(t, p.stream)
 	require.False(t, p.conditional)
 	p = &mediaFailureProbe{}
-	WriteGenerationFailure(media.GenerationFailure{Stage: "selection", Err: errors.New("no provider"), EligibilityRejected: true, Excluded: 2}, MediaFailureContext{Grok: true, Generation: true, Log: zap.NewNop()}, p)
+	WriteGenerationFailure(gatewaygeneration.GenerationFailure{Stage: "selection", Err: errors.New("no provider"), EligibilityRejected: true, Excluded: 2}, MediaFailureContext{Grok: true, Generation: true, Log: zap.NewNop()}, p)
 	require.Equal(t, 503, p.status)
 	require.Equal(t, "grok_media_no_eligible_provider", p.typ)
 	require.Zero(t, p.classified)
@@ -103,7 +103,7 @@ func TestWriteGenerationFailure_ClientDisconnectSkipsFallback(t *testing.T) {
 				// them fails immediately.
 				p := &mediaFailureProbe{}
 				WriteGenerationFailure(
-					media.GenerationFailure{Stage: "unexpected", Err: context.Canceled},
+					gatewaygeneration.GenerationFailure{Stage: "unexpected", Err: context.Canceled},
 					MediaFailureContext{Grok: grokMode, ProviderID: 9, Context: c, Log: zap.NewNop()},
 					p,
 				)

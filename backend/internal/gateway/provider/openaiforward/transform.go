@@ -8,7 +8,7 @@ import (
 
 	"github.com/tidwall/gjson"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -213,7 +213,7 @@ func TransformRequest(ctx context.Context, prepared *Prelude, profile Profile, p
 		imageIntent = canonicalImageIntent
 	}
 	if explicitImageIntent && !imageGenerationAllowed {
-		p.Reject(Rejection{Status: 403, Type: "permission_error", Message: media.ImageGenerationPermissionMessage, FeatureDenied: true})
+		p.Reject(Rejection{Status: 403, Type: "permission_error", Message: gatewayimage.ImageGenerationPermissionMessage, FeatureDenied: true})
 		return nil, errors.New("image generation disabled for group")
 	}
 
@@ -282,7 +282,7 @@ func TransformRequest(ctx context.Context, prepared *Prelude, profile Profile, p
 	imageIntent = imageIntent || gatewayprovider.ImageIntent().IsImageGenerationIntent("/v1/responses", reqModel, nil) || attributes.Attributes.OutputOnly("image")
 	explicitImageIntent = explicitImageIntent || gatewayprovider.ImageIntent().IsExplicitImageGenerationIntent("/v1/responses", reqModel, nil) || attributes.Attributes.OutputOnly("image")
 	if explicitImageIntent && !imageGenerationAllowed {
-		p.Reject(Rejection{Status: 403, Type: "permission_error", Message: media.ImageGenerationPermissionMessage, FeatureDenied: true})
+		p.Reject(Rejection{Status: 403, Type: "permission_error", Message: gatewayimage.ImageGenerationPermissionMessage, FeatureDenied: true})
 		return nil, errors.New("image generation disabled for group")
 	}
 

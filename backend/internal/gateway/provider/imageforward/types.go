@@ -112,7 +112,7 @@ type AttemptDiagnostics struct {
 	RequestID          string    // upstream request correlation header
 	SkipOps            bool      // administrator passthrough rule requested skip_monitoring
 	ExcludeSLA         bool      // administrator passthrough rule requested exclude_from_sla
-	FailoverErr        error     // non-nil when gateway/media.RunImages should switch providers
+	FailoverErr        error     // non-nil when gateway/generation.Run should switch providers
 	TerminalErr        error     // terminal classified CreativeUpstreamError when switching declines
 	ServedImageQuality string    // Quality reported on an image receipt.
 	Usage              *ir.Usage // disjoint counters retained independently of output delivery

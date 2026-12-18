@@ -10,10 +10,11 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/counting"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/telemetry"
-	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	openaiprotocol "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -202,7 +203,7 @@ func (p CountHTTPPorts) FailoverObservation(ctx context.Context, event string, v
 // Callers supply a usable key and parsed request after funding preflight.
 // The initial plan receives Messages protocol, and attempt state retains a copied
 // key alongside the original parsed input and selection hash.
-func (p CountHTTPPorts) Execution(c *gin.Context, key *apikey.APIKey, parsed *requeststate.ParsedRequest, hash string, log *zap.Logger) (textflow.CountPorts, error) {
+func (p CountHTTPPorts) Execution(c *gin.Context, key *apikey.APIKey, parsed *requeststate.ParsedRequest, hash string, log *zap.Logger) (counting.CountPorts, error) {
 	plan := p.Executor.PlanCountRoute(c.Request.Context(), key, parsed.Model).WithClientProtocol(protocol.ProtocolAnthropicMessages)
 	c.Request = c.Request.WithContext(requeststate.WithGroup(c.Request.Context(), key.Group))
 	_, admitted, err := bindTextRoute(c, key.Group, plan, protocol.ProtocolAnthropicMessages, parsed.Body.Bytes())
@@ -257,15 +258,15 @@ func (b *countAttempt) Context() context.Context { return b.c.Request.Context() 
 // Select chooses and stores a count target using the original model and exclusions.
 // Errors leave the previous target stored. Success records provider observations
 // and returns its snapshot and retry limit; later operations use this selected target.
-func (b *countAttempt) Select(excluded map[int64]struct{}, pin int64) (textflow.Selection, error) {
+func (b *countAttempt) Select(excluded map[int64]struct{}, pin int64) (failover.Selection, error) {
 	target, err := b.ports.Executor.SelectCountTarget(scheduler.WithRetryProvider(b.Context(), pin), b.key.GroupID, b.hash, b.parsed.Model, excluded)
 	if err != nil {
-		return textflow.Selection{}, err
+		return failover.Selection{}, err
 	}
 	b.target = target
 	value := target.Snapshot()
 	SetOpsSelectedProvider(b.c, value)
-	return textflow.Selection{Provider: value, RetryLimit: target.RetryLimit()}, nil
+	return failover.Selection{Provider: value, RetryLimit: target.RetryLimit()}, nil
 }
 
 // SelectionFailed writes the terminal error after provider selection stops.
@@ -278,7 +279,7 @@ func (b *countAttempt) Select(excluded map[int64]struct{}, pin int64) (textflow.
 // the captured cause priority keeps its upstream evidence available to Failure.
 // With no such cause, diagnostics use the original model and current group;
 // business handling can finish first without adding a second error envelope.
-func (b *countAttempt) SelectionFailed(err error, last *textflow.AttemptFailure) {
+func (b *countAttempt) SelectionFailed(err error, last *failover.AttemptFailure) {
 	b.log.Warn("gateway.count_tokens_select_provider_failed", zap.Error(err))
 	if last != nil {
 		// Selection can fail after a provider already returned a concrete failure.
@@ -301,7 +302,7 @@ func (b *countAttempt) SelectionFailed(err error, last *textflow.AttemptFailure)
 // Prepare rebuilds mapped input from the original parsed body for the current attempt.
 // A clone or reparse failure writes a local bad-request response and returns
 // false, stopping the loop before forwarding this selected target.
-func (b *countAttempt) Prepare(_ textflow.Selection) bool {
+func (b *countAttempt) Prepare(_ failover.Selection) bool {
 	var err error
 	b.attempt, _, err = PrepareGroupAttempt(b.Context(), b.parsed, b.body, b.key, b.parsed.Model, b.ports.Executor.PlanCountRoute)
 	if err != nil {
@@ -314,15 +315,15 @@ func (b *countAttempt) Prepare(_ textflow.Selection) bool {
 // Forward runs the stored target with the freshly prepared count request.
 // Nil error ends the loop. A typed failover error adds retry policy to the
 // captured cause, while other errors remain terminal failures for observation and session release.
-func (b *countAttempt) Forward(_ textflow.Selection) *textflow.AttemptFailure {
+func (b *countAttempt) Forward(_ failover.Selection) *failover.AttemptFailure {
 	err := b.target.ForwardCountTokens(b.Context(), b.c, b.attempt)
 	if err == nil {
 		return nil
 	}
 	if original, ok := errors.AsType[*forwardcore.UpstreamFailoverError](err); ok {
-		return &textflow.AttemptFailure{Cause: err, Policy: original.RetryFailure()}
+		return &failover.AttemptFailure{Cause: err, Policy: original.RetryFailure()}
 	}
-	return &textflow.AttemptFailure{Cause: err}
+	return &failover.AttemptFailure{Cause: err}
 }
 
 // ForwardFailed logs a terminal count error with the selected provider
@@ -330,7 +331,7 @@ func (b *countAttempt) Forward(_ textflow.Selection) *textflow.AttemptFailure {
 // responses with 499 via FailoverClientGone and downgrades logging to info;
 // local Anthropic beta policy blocks mark Ops client business limitation and
 // return without emitting an error-level forward failure.
-func (b *countAttempt) ForwardFailed(selected textflow.Selection, err error) {
+func (b *countAttempt) ForwardFailed(selected failover.Selection, err error) {
 	// Mark canceled unwritten count requests with 499 and avoid error-level logs
 	// when the client disconnected mid-request or hit a local beta policy block.
 	if FailoverClientGone(b.c) {
@@ -347,7 +348,7 @@ func (b *countAttempt) ForwardFailed(selected textflow.Selection, err error) {
 // ReleaseSession releases the stored count target's reservation using the original hash.
 // A background context makes this cleanup independent of request cancellation.
 // The loop calls it after failed forwarding and before reselection or terminal handling.
-func (b *countAttempt) ReleaseSession(_ textflow.Selection) {
+func (b *countAttempt) ReleaseSession(_ failover.Selection) {
 	// Failed forwarding can coincide with client cancellation. Release the target's
 	// session through an independent context so canceled request work does not suppress that cleanup.
 	b.target.ReleaseSession(context.Background(), b.hash)
@@ -357,14 +358,14 @@ func (b *countAttempt) ReleaseSession(_ textflow.Selection) {
 func (b *countAttempt) Canceled() { FailoverClientGone(b.c) }
 
 // Exhausted writes the retained failure using the last selected provider's platform.
-func (b *countAttempt) Exhausted(selected textflow.Selection, last *textflow.AttemptFailure) {
+func (b *countAttempt) Exhausted(selected failover.Selection, last *failover.AttemptFailure) {
 	b.exhausted(last, selected.Provider.Platform)
 }
 
 // exhausted extracts a typed failure and invokes the bound terminal error writer.
 // An absent last failure or unmatched cause passes nil to that writer.
 // The supplied platform identifies the last selection, or remains empty after selection exhaustion.
-func (b *countAttempt) exhausted(last *textflow.AttemptFailure, platform string) {
+func (b *countAttempt) exhausted(last *failover.AttemptFailure, platform string) {
 	var original *forwardcore.UpstreamFailoverError
 	if last != nil {
 		errors.As(last.Cause, &original)
@@ -375,7 +376,7 @@ func (b *countAttempt) exhausted(last *textflow.AttemptFailure, platform string)
 // TempUnscheduleRetryableError applies scheduling feedback when the cause contains typed upstream failure.
 // The count loop supplies a nonnil failure. Causes without that type are
 // ignored, leaving provider feedback to the classification that produced the attempt failure.
-func (b *countAttempt) TempUnscheduleRetryableError(ctx context.Context, id int64, failure *textflow.AttemptFailure) {
+func (b *countAttempt) TempUnscheduleRetryableError(ctx context.Context, id int64, failure *failover.AttemptFailure) {
 	if original, ok := errors.AsType[*forwardcore.UpstreamFailoverError](failure.Cause); ok {
 		b.ports.Executor.TempUnscheduleRetryableError(ctx, id, original)
 	}

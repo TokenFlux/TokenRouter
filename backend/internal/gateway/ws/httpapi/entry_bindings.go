@@ -20,7 +20,7 @@ import (
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
-	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -353,7 +353,7 @@ func (p *openAIWSEntryAdapter) ImagesAllowed() bool {
 // ImageDeniedMessage returns the standard explanation for denied image
 // generation permission.
 func (p *openAIWSEntryAdapter) ImageDeniedMessage() string {
-	return gatewaymedia.ImageGenerationPermissionMessage
+	return gatewayimage.ImageGenerationPermissionMessage
 }
 
 // PolicyDenied marks a local policy refusal in the Gin request's Ops

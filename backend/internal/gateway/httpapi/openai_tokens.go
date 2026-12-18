@@ -8,7 +8,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/text"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/counting"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
@@ -85,7 +85,7 @@ type OpenAITokenBackend interface {
 	// Responses counting retry loop. Each forward releases any returned
 	// selection resource before it completes. The loop uses the selected
 	// provider's retry allowance and handler switch budget.
-	InputTokensExecution(*gin.Context, InputTokensCall) text.InputTokensPorts
+	InputTokensExecution(*gin.Context, InputTokensCall) counting.InputTokensPorts
 }
 
 // OpenAITokensHandler serves auxiliary token counts with protocol-specific HTTP

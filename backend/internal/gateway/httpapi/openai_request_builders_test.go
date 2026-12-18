@@ -17,7 +17,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
@@ -668,7 +668,7 @@ func TestOpenAIBuildUpstreamRequestRouterEmptyUAUsesProviderFallback(t *testing.
 // request.
 func TestOpenAIBuildUpstreamRequestOpenAIPassthroughForwardsResponsesLiteHeader(t *testing.T) {
 	c, _ := newOpenAIImageGenerationControlTestContext(true, "codex_cli_rs/0.98.0")
-	c.Request.Header.Set(media.ResponsesLiteHeader, "true")
+	c.Request.Header.Set(gatewayimage.ResponsesLiteHeader, "true")
 
 	svc := newOpenAIImageGenerationControlTestService(&auxiliaryHTTPRecorder{})
 	req, err := svc.Requests.BuildPassthrough(
@@ -680,7 +680,7 @@ func TestOpenAIBuildUpstreamRequestOpenAIPassthroughForwardsResponsesLiteHeader(
 	)
 
 	require.NoError(t, err)
-	require.Equal(t, "true", req.Header.Get(media.ResponsesLiteHeader))
+	require.Equal(t, "true", req.Header.Get(gatewayimage.ResponsesLiteHeader))
 }
 
 // TestOpenCodeSessionForwardedByResponsesBuildersAfterProviderOverride

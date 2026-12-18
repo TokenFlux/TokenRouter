@@ -11,11 +11,11 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
@@ -145,6 +145,6 @@ func TestHandledErrorClosesTextReplay(t *testing.T) {
 	gatewayhttp.MarkResponseCommitted(c)
 	b := &textSession{source: protocol.ProtocolOpenAIResponses, c: c, reqLog: zap.NewNop(), streamStarted: new(bool), provider: gatewayprovider.NewExecutionProvider(&provider.Record{ID: 42}), writerSizeBeforeForward: gatewayhttp.HeartbeatAdjustedWrittenSize(c)}
 	failure := &forwardcore.UpstreamFailoverError{StatusCode: 503, SafeToFailoverAfterWrite: true}
-	require.False(t, b.RetryReady(&textflow.AttemptFailure{Cause: failure, Policy: failure.RetryFailure()}))
+	require.False(t, b.RetryReady(&failover.AttemptFailure{Cause: failure, Policy: failure.RetryFailure()}))
 	require.Empty(t, rec.Body.String())
 }

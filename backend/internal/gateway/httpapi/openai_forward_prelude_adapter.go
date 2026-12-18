@@ -10,7 +10,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	forward "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -159,7 +159,7 @@ func (p openAIForwardPreludeAdapter) Reject(v forward.Rejection) {
 // LiteHeader reports whether the inbound header declares Responses Lite
 // execution.
 func (p openAIForwardPreludeAdapter) LiteHeader() bool {
-	return gatewayprovider.ImageIntent().IsOpenAIResponsesLiteHeader(p.c.GetHeader(media.ResponsesLiteHeader))
+	return gatewayprovider.ImageIntent().IsOpenAIResponsesLiteHeader(p.c.GetHeader(gatewayimage.ResponsesLiteHeader))
 }
 
 // LitePayload delegates credential-specific Responses Lite cleanup and returns

@@ -11,7 +11,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/requestcontext"
@@ -499,7 +499,7 @@ func TestEntryClientDisconnectKeepsUpstream(t *testing.T) {
 // The returned slot is acquired with a no-op cleanup, matching the base fixture's
 // admission behavior while capturing the actual selection context.
 func (p *imageSelectionEntry) Select(ctx context.Context, _ string, _ string, _ string, _ map[int64]struct{}, _ bool, _ bool, _ string) (*EntrySelection, EntryDecision, error) {
-	requirements := media.ResponsesImageSelectionFromContext(ctx)
+	requirements := gatewayimage.ResponsesImageSelectionFromContext(ctx)
 	require.Equal(p.t, []string{"canvas"}, requirements.Models)
 	require.True(p.t, requirements.Codex)
 	p.selected = routing.ModelAttributesFromContext(ctx)

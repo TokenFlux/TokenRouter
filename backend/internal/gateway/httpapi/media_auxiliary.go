@@ -13,7 +13,11 @@ import (
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayaudio "github.com/TokenFlux/TokenRouter/internal/gateway/audio"
+	gatewayembedding "github.com/TokenFlux/TokenRouter/internal/gateway/embedding"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/realtime"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	gatewaysearch "github.com/TokenFlux/TokenRouter/internal/gateway/search"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -52,7 +56,7 @@ type AuxiliaryHTTPInput struct {
 // RealtimeHTTPExecution supplies admitted frame relay and measured-audio
 // completion for HTTP Realtime.
 type RealtimeHTTPExecution interface {
-	media.RealtimePorts // upstream admission and dial operations
+	realtime.RealtimePorts // upstream admission and dial operations
 	// Relay exchanges frames between client and admitted upstream connection,
 	// returning whether audio was observed. The HTTP caller owns both connection
 	// lifetimes and uses the returned error to decide completion eligibility.
@@ -97,11 +101,11 @@ type AuxiliaryHTTPPorts interface {
 	ModerateVoice(*gin.Context, *zap.Logger, MediaSubject, []byte) bool
 	// NewVoice creates request-local Grok Voice operations with retained Key and
 	// subscription.
-	NewVoice(*gin.Context, AuxiliaryHTTPInput, *zap.Logger) media.VoicePorts
+	NewVoice(*gin.Context, AuxiliaryHTTPInput, *zap.Logger) gatewayaudio.VoicePorts
 	// EndVoice presents terminal Voice selection or failover exhaustion when the
 	// result requires it. Nil failure leaves the successful response intact;
 	// unclassified forwarding output is owned by its platform adapter.
-	EndVoice(*gin.Context, *media.VoiceFailure)
+	EndVoice(*gin.Context, *gatewayaudio.VoiceFailure)
 	// NewRealtime creates request-local Grok admission, relay and completion
 	// operations.
 	NewRealtime(*gin.Context, *zap.Logger) RealtimeHTTPExecution
@@ -128,22 +132,22 @@ type mediaClientFrames struct {
 // EmbeddingHTTPExecution adds terminal HTTP presentation to the media
 // Embeddings attempt operations.
 type EmbeddingHTTPExecution interface {
-	media.EmbeddingsPorts // media Embeddings attempt operations
+	gatewayembedding.EmbeddingsPorts // media Embeddings attempt operations
 	// EndEmbeddingFailure presents the terminal Embeddings stage after the media
 	// loop returns. A nil value leaves successful output intact, while failed
 	// selection and forwarding use their recorded output state.
-	EndEmbeddingFailure(*media.EmbeddingFailure)
+	EndEmbeddingFailure(*gatewayembedding.EmbeddingFailure)
 }
 
 // AlphaHTTPExecution adds terminal HTTP presentation to the media AlphaSearch
 // attempt operations.
 type AlphaHTTPExecution interface {
-	media.AlphaPorts // media AlphaSearch attempt operations
+	gatewaysearch.AlphaPorts // media AlphaSearch attempt operations
 	// EndAlphaFailure presents terminal AlphaSearch selection, forwarding or
 	// exhaustion state. A nil value leaves successful output intact, and
 	// existing response bytes constrain any generic error appended for a
 	// failure.
-	EndAlphaFailure(*media.AlphaFailure)
+	EndAlphaFailure(*gatewaysearch.AlphaFailure)
 }
 
 // NewAuxiliaryHandler binds auxiliary operations and shared media
@@ -159,7 +163,7 @@ func NewAuxiliaryHandler(ports AuxiliaryHTTPPorts) *AuxiliaryHandler {
 // delay.
 //
 // The request-local execution adapter receives the parsed model and group
-// mapping while media.RunEmbeddings receives the original bytes. That
+// mapping while gatewayembedding.RunEmbeddings receives the original bytes. That
 // division lets each selected attempt rebuild forwarding input from the same
 // request identity. The media loop returns terminal failure state for HTTP
 // presentation, and request exit releases the user reservation.
@@ -195,7 +199,7 @@ func (h *AuxiliaryHandler) Embeddings(c *gin.Context) {
 		h.ports.Error(c, 400, "invalid_request_error", RequestBodyParseErrorMessage(err))
 		return
 	}
-	model, ok := media.RequiredModel(body, false)
+	model, ok := requeststate.RequiredModel(body, false)
 	if !ok {
 		h.ports.Error(c, 400, "invalid_request_error", "model is required")
 		return
@@ -220,7 +224,7 @@ func (h *AuxiliaryHandler) Embeddings(c *gin.Context) {
 		return
 	}
 	p := h.ports.NewEmbeddings(c, AuxiliaryHTTPInput{Subject: subject, Model: model, Body: body, Mapping: mapping}, log, &streamStarted)
-	p.EndEmbeddingFailure(media.RunEmbeddings(c.Request.Context(), body, h.ports.MaxSwitches(), p))
+	p.EndEmbeddingFailure(gatewayembedding.RunEmbeddings(c.Request.Context(), body, h.ports.MaxSwitches(), p))
 }
 
 // AlphaSearch admits a JSON search request, retains original input and
@@ -230,7 +234,7 @@ func (h *AuxiliaryHandler) Embeddings(c *gin.Context) {
 // field.
 //
 // The adapter retains original bytes for completion while
-// media.RunAlphaSearch receives mapped forwarding bytes. Both forms refer to
+// gatewaysearch.RunAlphaSearch receives mapped forwarding bytes. Both forms refer to
 // the same admitted request, so retries keep the selection identity and
 // successful completion can hash its source payload. Directly deferred media
 // recovery attempts a terminal protocol error on panic before logging the
@@ -269,7 +273,7 @@ func (h *AuxiliaryHandler) AlphaSearch(c *gin.Context) {
 		h.ports.Error(c, 400, "invalid_request_error", RequestBodyParseErrorMessage(err))
 		return
 	}
-	model, ok := media.RequiredModel(body, true)
+	model, ok := requeststate.RequiredModel(body, true)
 	if !ok {
 		h.ports.Error(c, 400, "invalid_request_error", "model is required")
 		return
@@ -298,7 +302,7 @@ func (h *AuxiliaryHandler) AlphaSearch(c *gin.Context) {
 	}
 	hash := h.ports.FallbackSession(c, strings.TrimSpace(gjson.GetBytes(body, "id").String()))
 	p := h.ports.NewAlphaSearch(c, AuxiliaryHTTPInput{Subject: subject, Model: model, Body: body, Mapping: mapping, SessionHash: hash}, log, &streamStarted)
-	p.EndAlphaFailure(media.RunAlphaSearch(c.Request.Context(), forward, h.ports.MaxSwitches(), p))
+	p.EndAlphaFailure(gatewaysearch.RunAlphaSearch(c.Request.Context(), forward, h.ports.MaxSwitches(), p))
 }
 
 // GrokVoice checks group availability and funding before reading its
@@ -346,7 +350,7 @@ func (h *AuxiliaryHandler) GrokVoice(c *gin.Context, endpoint string) {
 		auditBody := body
 		// Present extracted TTS text to the Chat moderation protocol. If extraction
 		// or object encoding supplies no replacement, moderation receives the original bytes.
-		if input := media.TTSInputText(body); input != "" {
+		if input := gatewayaudio.TTSInputText(body); input != "" {
 			if b, err := json.Marshal(struct {
 				Messages []map[string]string `json:"messages"` // extracted TTS audit message
 			}{Messages: []map[string]string{{"role": "user", "content": input}}}); err == nil {
@@ -362,7 +366,7 @@ func (h *AuxiliaryHandler) GrokVoice(c *gin.Context, endpoint string) {
 	}
 	log := h.ports.Logger(c, "handler.openai_gateway.grok_voice", zap.String("endpoint", endpoint))
 	p := h.ports.NewVoice(c, AuxiliaryHTTPInput{Endpoint: endpoint}, log)
-	h.ports.EndVoice(c, media.RunVoice(c.Request.Context(), media.VoiceRequest{Endpoint: endpoint, Body: body, ContentType: contentType}, p))
+	h.ports.EndVoice(c, gatewayaudio.RunVoice(c.Request.Context(), gatewayaudio.VoiceRequest{Endpoint: endpoint, Body: body, ContentType: contentType}, p))
 }
 
 // GrokRealtime admits a WebSocket request and opens a Grok upstream before
@@ -409,7 +413,7 @@ func (h *AuxiliaryHandler) GrokRealtime(c *gin.Context) {
 		model = "grok-voice-latest"
 	}
 	p := h.ports.NewRealtime(c, log)
-	admitted := media.OpenRealtime(c.Request.Context(), model, h.ports.RealtimeDialTimeout(), p)
+	admitted := realtime.OpenRealtime(c.Request.Context(), model, h.ports.RealtimeDialTimeout(), p)
 	if admitted.WaitRejected {
 		return
 	}
@@ -442,7 +446,7 @@ func (h *AuxiliaryHandler) GrokRealtime(c *gin.Context) {
 			return
 		}
 	}
-	if media.RealtimeAudioUsage(elapsed, observed) != nil {
+	if realtime.RealtimeAudioUsage(elapsed, observed) != nil {
 		p.CompleteRealtime(c.Request.Context(), lease.Provider, model, elapsed)
 	}
 }

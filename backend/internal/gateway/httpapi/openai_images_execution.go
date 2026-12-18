@@ -12,7 +12,8 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
-	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -245,7 +246,7 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesAPIKey(
 			// Apply policy only after HTTP failure qualifies for failover. Keep
 			// access-state errors typed so the outer media attempt can select recovery
 			// from the rejection rather than count it as image output.
-			_, err := gatewaymedia.ResolveImageFailure(gatewaymedia.ImageFailurePorts{
+			_, err := gatewaygeneration.ResolveImageFailure(gatewaygeneration.ImageFailurePorts{
 				Failover: func() bool {
 					return gatewayprovider.ShouldFailoverOpenAIResponse(resp.StatusCode, upstreamMsg, respBody)
 				},
@@ -297,7 +298,7 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesAPIKey(
 	}
 	// Requested-count substitution belongs to eligible successful transport paths.
 	// Failed attempts need positive streamed image evidence before retaining a result.
-	imageCount, retain := gatewaymedia.ImageOutcome(parsed.Stream, false, upstreamopenai.IsEventStreamResponse(result.UpstreamHeaders), parsed.Image.N, result.ObservedImages, err)
+	imageCount, retain := gatewayimage.ImageOutcome(parsed.Stream, false, upstreamopenai.IsEventStreamResponse(result.UpstreamHeaders), parsed.Image.N, result.ObservedImages, err)
 	if !retain {
 		return nil, err
 	}

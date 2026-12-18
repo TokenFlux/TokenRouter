@@ -16,9 +16,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
+	gatewayvideo "github.com/TokenFlux/TokenRouter/internal/gateway/video"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -117,7 +117,7 @@ type Bindings struct {
 	// VideoTasks supplies the shared saved-owner and deferred-video-billing
 	// service. Video lookup and accepted creation completion require this
 	// callback and a usable returned service.
-	VideoTasks func() *media.VideoTasks
+	VideoTasks func() *gatewayvideo.VideoTasks
 	// optional Grok billing eligibility probe EligibilityProber is optional
 	// when cached policy observations determine eligibility. Missing
 	// billing observations require the probe; absent binding then returns

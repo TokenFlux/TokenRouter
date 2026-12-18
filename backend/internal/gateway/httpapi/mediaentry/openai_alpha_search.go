@@ -14,8 +14,8 @@ import (
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
-	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaysearch "github.com/TokenFlux/TokenRouter/internal/gateway/search"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -137,20 +137,20 @@ func (h *Runtime) recordAlphaSearchUsage(
 // current Key group and session hash. Missing selection or provider returns
 // false with any error; successful results include that target's configured
 // same-provider retry allowance.
-func (p *alphaRequestAdapter) SelectAlpha(ctx context.Context, excluded map[int64]struct{}) (gatewaymedia.AlphaSelection, bool, error) {
+func (p *alphaRequestAdapter) SelectAlpha(ctx context.Context, excluded map[int64]struct{}) (gatewaysearch.AlphaSelection, bool, error) {
 	selected, _, err := p.h.bindings.Common.Selection.SelectProviderWithSchedulerForCapability(ctx, p.apiKey.GroupID, "", p.sessionHash, p.requestedModel, excluded, egress.OpenAIUpstreamTransportHTTPSSE, providercore.OpenAIEndpointCapabilityAlphaSearch, false, false, "")
 	p.selection = selected
 	if selected == nil || selected.Provider == nil {
-		return gatewaymedia.AlphaSelection{}, false, err
+		return gatewaysearch.AlphaSelection{}, false, err
 	}
-	return gatewaymedia.AlphaSelection{Provider: gatewaycapture.ExecutionSnapshot(selected.Provider), RetryLimit: selected.Provider.View().GetPoolModeRetryCount()}, true, err
+	return gatewaysearch.AlphaSelection{Provider: gatewaycapture.ExecutionSnapshot(selected.Provider), RetryLimit: selected.Provider.View().GetPoolModeRetryCount()}, true, err
 }
 
 // AcquireAlpha obtains capacity for the retained target after successful
 // selection. The snapshot parameter is informational; the media loop releases
 // returned cleanup when forwarding ends before scheduling feedback or
 // completion.
-func (p *alphaRequestAdapter) AcquireAlpha(_ context.Context, _ gatewaymedia.AlphaSelection) (func(), bool) {
+func (p *alphaRequestAdapter) AcquireAlpha(_ context.Context, _ gatewaysearch.AlphaSelection) (func(), bool) {
 	return p.h.bindings.Common.Support.AcquireResponsesProviderSlot(p.c, p.apiKey.GroupID, p.sessionHash, p.selection, false, p.streamStarted, p.reqLog)
 }
 
@@ -164,7 +164,7 @@ func (p *alphaRequestAdapter) AcquireAlpha(_ context.Context, _ gatewaymedia.Alp
 // upstream errors contribute retry failure evidence while retaining their
 // direct error. The media loop combines those observations with its own retry
 // counters and current client availability.
-func (p *alphaRequestAdapter) ForwardAlpha(ctx context.Context, _ gatewaymedia.AlphaSelection, body []byte) gatewaymedia.AlphaOutcome {
+func (p *alphaRequestAdapter) ForwardAlpha(ctx context.Context, _ gatewaysearch.AlphaSelection, body []byte) gatewaysearch.AlphaOutcome {
 	selected := telemetry.RequestProvider(p.c.Request.Context())
 	ctx = telemetry.WithRequestProvider(ctx, selected.ProviderID, selected.Header)
 	size := gatewayhttp.HeartbeatAdjustedWrittenSize(p.c)
@@ -175,7 +175,7 @@ func (p *alphaRequestAdapter) ForwardAlpha(ctx context.Context, _ gatewaymedia.A
 	if err == nil {
 		result, err = p.h.bindings.Platform.AlphaSearch(ctx, p.c, provider, body, match)
 	}
-	outcome := gatewaymedia.AlphaOutcome{Result: result, Err: err, OutputChanged: gatewayhttp.HeartbeatAdjustedWrittenSize(p.c) != size}
+	outcome := gatewaysearch.AlphaOutcome{Result: result, Err: err, OutputChanged: gatewayhttp.HeartbeatAdjustedWrittenSize(p.c) != size}
 	if failure, ok := errors.AsType[*forwardcore.UpstreamFailoverError](err); ok {
 		outcome.Failure = failure.RetryFailure()
 	}
@@ -186,7 +186,7 @@ func (p *alphaRequestAdapter) ForwardAlpha(ctx context.Context, _ gatewaymedia.A
 // observations from the supplied search result. Client cancellations skip
 // failed feedback; remaining successes pass no error and failures retain the
 // supplied error after the media loop releases provider capacity.
-func (p *alphaRequestAdapter) ReportAlpha(ctx context.Context, _ gatewaymedia.AlphaSelection, result *forwardcore.OpenAIResult, success bool, err error) {
+func (p *alphaRequestAdapter) ReportAlpha(ctx context.Context, _ gatewaysearch.AlphaSelection, result *forwardcore.OpenAIResult, success bool, err error) {
 	// Skip negative scheduler feedback when request cancellation ended the attempt
 	// so disconnected clients never degrade healthy Alpha Search providers.
 	if !success && (errors.Is(err, context.Canceled) || (ctx != nil && ctx.Err() != nil)) {
@@ -204,13 +204,13 @@ func (p *alphaRequestAdapter) ReportAlpha(ctx context.Context, _ gatewaymedia.Al
 // original body and admitted funding. RunAlphaSearch guards result presence
 // before this callback; recording synchronously captures metadata before
 // mandatory asynchronous submission.
-func (p *alphaRequestAdapter) CompleteAlpha(_ context.Context, _ gatewaymedia.AlphaSelection, result *forwardcore.OpenAIResult) {
+func (p *alphaRequestAdapter) CompleteAlpha(_ context.Context, _ gatewaysearch.AlphaSelection, result *forwardcore.OpenAIResult) {
 	p.h.recordAlphaSearchUsage(p.c, p.apiKey, p.selection.Provider, p.subscription, p.groupMapping, p.requestedModel, p.originalBody, result, p.userID)
 }
 
 // SwitchAlpha records a provider transition through the shared platform
 // observation callback.
-func (p *alphaRequestAdapter) SwitchAlpha(gatewaymedia.AlphaSelection) {
+func (p *alphaRequestAdapter) SwitchAlpha(gatewaysearch.AlphaSelection) {
 	p.h.bindings.Platform.ReportSwitch()
 }
 
@@ -222,7 +222,7 @@ func (p *alphaRequestAdapter) AlphaClientGone() bool { return gatewayhttp.Failov
 // stages for HTTP diagnostics. Retry, forward-canceled and switch events
 // require their failure observations; the media loop supplies those values
 // for these event kinds.
-func (p *alphaRequestAdapter) ObserveAlpha(e gatewaymedia.AlphaEvent) {
+func (p *alphaRequestAdapter) ObserveAlpha(e gatewaysearch.AlphaEvent) {
 	switch e.Kind {
 	case "selected":
 		gatewayhttp.SetOpsSelectedProvider(p.c, e.Provider)
@@ -257,7 +257,7 @@ func (p *alphaRequestAdapter) ObserveAlpha(e gatewaymedia.AlphaEvent) {
 // Capacity marking remains separate from model denial, and logging uses the
 // retained selected target. A usable shared stream-state pointer and request
 // logger are required by these presentation paths.
-func (p *alphaRequestAdapter) renderFailure(f *gatewaymedia.AlphaFailure) {
+func (p *alphaRequestAdapter) renderFailure(f *gatewaysearch.AlphaFailure) {
 	if f == nil {
 		return
 	}

@@ -8,18 +8,19 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
-	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
 // forward.go manages a single exchange and separates HTTP commitment from actual output.
 
 // Forward retires provider capacity before recovery, feedback and capture.
-func (b *textSession) Forward() textflow.Outcome {
+func (b *textSession) Forward() conversation.Outcome {
 	b.nativeResult, b.result = nil, nil
 	b.cyberPolicyHandled = false
 	if b.forwardBody == nil {
@@ -37,7 +38,7 @@ func (b *textSession) Forward() textflow.Outcome {
 	if b.switchCount > 0 {
 		ctx = requeststate.WithProviderSwitchCount(ctx, b.switchCount)
 	}
-	out := func() textflow.Outcome {
+	out := func() conversation.Outcome {
 		defer b.Release()
 		if b.source == protocol.ProtocolGeminiGenerateContent {
 			return b.forwardGemini(ctx)
@@ -68,7 +69,7 @@ func (b *textSession) Forward() textflow.Outcome {
 		snapshot.Platform = b.provider.Record.Platform
 		snapshot.ResponseHeaders = http.Header(retry.ResponseHeaders).Clone()
 		snapshot.ResponseBody = bytes.Clone(retry.ResponseBody)
-		out.Failure = &textflow.AttemptFailure{Cause: &snapshot, Policy: snapshot.RetryFailure()}
+		out.Failure = &failover.AttemptFailure{Cause: &snapshot, Policy: snapshot.RetryFailure()}
 		out.FirstOutputRecovery = retry.SafeToFailoverAfterWrite
 	}
 	return out
@@ -76,7 +77,7 @@ func (b *textSession) Forward() textflow.Outcome {
 
 // forwardConversation applies client constraints before dispatch. Only
 // Responses can carry passthrough-dependent encrypted reasoning.
-func (b *textSession) forwardConversation(ctx context.Context) textflow.Outcome {
+func (b *textSession) forwardConversation(ctx context.Context) conversation.Outcome {
 	f := b.bindings.Forward
 	in := gatewayhttp.TextExchange{Source: b.source, Body: b.forwardBody, CacheKey: b.promptCacheKey, ClientModel: b.reqModel, Stream: b.reqStream}
 	switch b.source {
@@ -87,7 +88,7 @@ func (b *textSession) forwardConversation(ctx context.Context) textflow.Outcome 
 		}
 		if f.EnforceOpenAIClientPolicyForRequest != nil {
 			if err := f.EnforceOpenAIClientPolicyForRequest(ctx, b.c, b.provider, b.forwardBody, tls); err != nil {
-				return textflow.Outcome{Stop: true, Err: err}
+				return conversation.Outcome{Stop: true, Err: err}
 			}
 		}
 		in.TLS = []egress.TLSFingerprintRouterMatchResult{tls}
@@ -100,16 +101,16 @@ func (b *textSession) forwardConversation(ctx context.Context) textflow.Outcome 
 	}
 	result, err := f.Exchange(ctx, b.c, b.provider, in)
 	if b.source == protocol.ProtocolAnthropicMessages && gatewayhttp.NativeMessageIntercepted(b.c) {
-		return textflow.Outcome{Stop: true}
+		return conversation.Outcome{Stop: true}
 	}
 	return b.observeResult(result, err)
 }
 
 // observeResult captures usage independently from the HTTP commit point.
-func (b *textSession) observeResult(result *forwardcore.OpenAIResult, err error) textflow.Outcome {
+func (b *textSession) observeResult(result *forwardcore.OpenAIResult, err error) conversation.Outcome {
 	b.result = result
 	if _, rejected := errors.AsType[*gatewayhttp.TextPreparationError](err); rejected {
-		return textflow.Outcome{Stop: true, Err: err}
+		return conversation.Outcome{Stop: true, Err: err}
 	}
 	if gatewayhttp.GetOpsCyberPolicy(b.c) != nil {
 		input := b.body
@@ -119,5 +120,5 @@ func (b *textSession) observeResult(result *forwardcore.OpenAIResult, err error)
 		b.cyberPolicyHandled = b.support().RecordCyberPolicyIfMarked(b.c, b.apiKey, b.provider, b.subscription, b.reqModel, err != nil, input, gatewayhttp.ClientRequestedUsageFields(b.c, b.groupMapping, b.reqModel, ""), b.payloadHash(), b.nativeCompactionV2)
 	}
 	attempt := observedAttempt(result, err)
-	return textflow.Outcome{Attempt: attempt, Err: err, HasResult: result != nil, Images: attempt.ObservedImages > 0, NativePartial: err != nil && result != nil && result.NativeUsage != nil && attempt.HasUsage}
+	return conversation.Outcome{Attempt: attempt, Err: err, HasResult: result != nil, Images: attempt.ObservedImages > 0, NativePartial: err != nil && result != nil && result.NativeUsage != nil && attempt.HasUsage}
 }
