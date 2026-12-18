@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 )
 
@@ -35,7 +36,8 @@ type RelayInput struct {
 // RelayResult retains aggregate observations returned by the relay controller.
 // Any started upstream reader is joined before final settlement.
 type RelayResult struct {
-	RequestModel string // relay retained request model
+	UsageState   protocol.UsageState // validity for this settlement scope
+	RequestModel string              // relay retained request model
 	// terminal upstream service tier
 	ResponseServiceTier string
 	// observed upstream response model
@@ -61,7 +63,8 @@ type RelayResult struct {
 // RelayTurnResult retains one response turn's usage, terminal metadata, and
 // observed timing.
 type RelayTurnResult struct {
-	RequestModel string // initial relay request model
+	UsageState   protocol.UsageState // validity for this settlement scope
+	RequestModel string              // initial relay request model
 	// current terminal response tier
 	ResponseServiceTier string
 	// current observed response model

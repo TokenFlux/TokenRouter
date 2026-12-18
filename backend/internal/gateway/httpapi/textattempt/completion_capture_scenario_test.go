@@ -446,3 +446,15 @@ func TestAttemptForwardSkipsAndSharesCyberPayloadHash(t *testing.T) {
 		})
 	}
 }
+
+// TestExplicitZeroDoesNotCloseRecovery checks that reporting a zero does not
+// convert an unserved attempt into billable partial work.
+func TestExplicitZeroDoesNotCloseRecovery(t *testing.T) {
+	result := &gatewayexecution.Observation{Accounting: protocol.InputDisjoint, UsageState: protocol.UsageValid}
+	attempt := observedAttempt(result, errors.New("before content"))
+	require.True(t, attempt.HasUsage)
+	require.False(t, attempt.Served)
+	require.Equal(t, protocol.UsageValid, attempt.UsageState)
+	result.UsageState = protocol.UsageMissing
+	require.False(t, observedAttempt(result, nil).HasUsage)
+}

@@ -140,7 +140,8 @@ func UsageFromTokens(usage protocol.TokenUsage) AnthropicUsage {
 }
 
 // NormalizeStreamUsage reconciles a decoded event with its raw usage observation
-// and writes the accumulated canonical snapshot back into that event. It returns
+// and writes the accumulated canonical snapshot back into that event. The caller
+// validates the envelope before decoding the event. The function returns
 // UsageMissing for unrelated events or absent usage objects, preserving prior counters.
 //
 // Accounting and client conversion therefore receive the same prompt partition,
@@ -165,14 +166,15 @@ func NormalizeStreamUsage(payload []byte, event *AnthropicStreamEvent, usage *pr
 	if path == "" {
 		return protocol.UsageMissing
 	}
-	node := gjson.GetBytes(payload, path)
+	parsed := gjson.Parse(string(payload))
+	node := parsed.Get(path)
 	state := protocol.InspectUsage(node)
 	if target == nil || state == protocol.UsageInvalid || !node.IsObject() {
 		return state
 	}
 	hadLifetime := target.CacheCreation != nil
 	MergeAnthropicUsage(usage, *target)
-	ParseSSEUsagePassthrough(string(payload), usage)
+	mergeEventUsage(parsed, node, parsed.Get("type").String(), usage)
 	*target = UsageFromTokens(*usage)
 	if hadLifetime && target.CacheCreation == nil {
 		zero5m, zero1h := 0, 0

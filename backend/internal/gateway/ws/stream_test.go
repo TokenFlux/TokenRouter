@@ -184,9 +184,10 @@ func (*streamReplayTestPort) ShouldParseUsage(event string) bool {
 // ParseUsage writes fixed positive input and output token counts into u when
 // RelayTurn observes a terminal usage frame. Callers pass a non-nil ForwardUsage
 // pointer owned by the active turn.
-func (*streamReplayTestPort) ParseUsage(_ []byte, u *wire.ForwardUsage) {
+func (*streamReplayTestPort) ParseUsage(_ []byte, u *wire.ForwardUsage) protocol.UsageState {
 	u.InputTokens = 5
 	u.OutputTokens = 2
+	return protocol.UsageValid
 }
 
 // MarkCyber performs no risk updates in unit tests.

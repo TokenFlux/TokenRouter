@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
 // The ingress benchmark sinks retain extracted field text and decoded maps
@@ -209,4 +211,13 @@ func BenchmarkOpenAIWSEventEnvelopeParse(b *testing.B) {
 		benchmarkOpenAIWSStringSink = responseID
 		benchmarkOpenAIWSBoolSink = response.Exists()
 	}
+}
+
+// TestWSUsageEvidence distinguishes sparse, invalid and zero terminal observations.
+func TestWSUsageEvidence(t *testing.T) {
+	var usage ForwardUsage
+	require.Equal(t, protocol.UsageMissing, ObserveWSUsage([]byte(`{"type":"response.completed"}`), &usage))
+	require.Equal(t, protocol.UsageInvalid, ObserveWSUsage([]byte(`{"response":{"usage":{"output_tokens":"oops"}}}`), &usage))
+	require.Equal(t, protocol.UsageValid, ObserveWSUsage([]byte(`{"response":{"usage":{"output_tokens":0}}}`), &usage))
+	require.Zero(t, usage.OutputTokens)
 }

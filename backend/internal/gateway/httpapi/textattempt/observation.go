@@ -38,11 +38,12 @@ func observedAttempt(result *gatewayexecution.Observation, err error) upstream.A
 	out.UpstreamResponseModel = result.UpstreamResponseModel
 	out.ImageInputTokens = evidence.Tokens.ImageInputTokens
 	out.ImageCacheReadTokens = evidence.Tokens.ImageCacheReadTokens
-	out.HasUsage = evidence.State == protocol.UsageValid || result.ImageCount > 0 || result.SearchCount > 0 || result.WebSearchCalls > 0 || result.AudioUsage != nil
+	measured := out.Usage.HasObservedTokens() || result.ImageCount > 0 || result.SearchCount > 0 || result.WebSearchCalls > 0 || result.AudioUsage != nil
+	out.HasUsage = evidence.State == protocol.UsageValid || measured
 	// Usage-bearing partial results can remain billable after a forwarding
 	// error. Keep that served observation separate from error-free
 	// completion and client HTTP commitment.
-	out.Served = err == nil || out.HasUsage
+	out.Served = err == nil || measured
 	out.Timings = result.Timings.Clone()
 	if result.ServiceTier != nil {
 		out.ServiceTier = *result.ServiceTier

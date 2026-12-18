@@ -194,6 +194,7 @@ func (Executor) Execute(ctx context.Context, input upstream.AttemptInput, sink u
 		}
 		modelObserver.ObserveGemini(payload)
 		observed := geminiwire.ObservePayload(payload)
+		result.UsageState = max(result.UsageState, observed.UsageState)
 		result.HasUsage = result.HasUsage || observed.HasUsage
 		result.Served = result.Served || observed.Semantic
 

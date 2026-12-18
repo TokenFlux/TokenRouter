@@ -16,6 +16,9 @@ import (
 func TestObservePayload_SeparatesUsageSemanticAndTerminalEvidence(t *testing.T) {
 	usageOnly := ObservePayload([]byte(`{"usageMetadata":{"promptTokenCount":0}}`))
 	require.True(t, usageOnly.HasUsage)
+	require.Equal(t, protocol.UsageValid, usageOnly.UsageState)
+	require.Equal(t, protocol.UsageMissing, ObservePayload([]byte(`{}`)).UsageState)
+	require.Equal(t, protocol.UsageInvalid, ObservePayload([]byte(`{"usageMetadata":{"promptTokenCount":"broken"}}`)).UsageState)
 	require.False(t, usageOnly.Semantic)
 	require.False(t, usageOnly.Terminal)
 

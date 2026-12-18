@@ -120,5 +120,5 @@ func (b *textSession) observeResult(result *gatewayexecution.Observation, err er
 		b.cyberPolicyHandled = b.support().RecordCyberPolicyIfMarked(b.c, b.apiKey, b.provider, b.subscription, b.reqModel, err != nil, input, gatewayhttp.ClientRequestedUsageFields(b.c, b.groupMapping, b.reqModel, ""), b.payloadHash(), b.nativeCompactionV2)
 	}
 	attempt := observedAttempt(result, err)
-	return conversation.Outcome{Attempt: attempt, Err: err, HasResult: result != nil, Images: attempt.ObservedImages > 0, NativePartial: err != nil && result != nil && result.Accounting == protocol.InputDisjoint && attempt.HasUsage}
+	return conversation.Outcome{Attempt: attempt, Err: err, HasResult: result != nil, Images: attempt.ObservedImages > 0, NativePartial: err != nil && result != nil && result.Accounting == protocol.InputDisjoint && attempt.Served}
 }

@@ -22,7 +22,8 @@ func InspectUsage(value gjson.Result) UsageState {
 	state := UsageMissing
 	value.ForEach(func(key, v gjson.Result) bool {
 		switch key.String() {
-		case "input_tokens", "output_tokens", "total_tokens", "prompt_tokens", "completion_tokens",
+		case "promptTokenCount", "candidatesTokenCount", "totalTokenCount", "cachedContentTokenCount", "thoughtsTokenCount",
+			"input_tokens", "output_tokens", "total_tokens", "prompt_tokens", "completion_tokens",
 			"cache_creation_input_tokens", "cache_read_input_tokens", "cached_tokens",
 			"prompt_cache_hit_tokens", "prompt_cache_miss_tokens":
 			state = counterState(v)

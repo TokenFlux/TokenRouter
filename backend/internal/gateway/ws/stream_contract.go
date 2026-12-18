@@ -6,6 +6,7 @@ import (
 	"time"
 
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 )
 
@@ -162,7 +163,7 @@ type StreamPort interface {
 	// The protocol adapter can replace terminal counts or merge positive interim
 	// buckets, so RelayTurn retains one mutable observation across all turn
 	// events.
-	ParseUsage([]byte, *wire.ForwardUsage)
+	ParseUsage([]byte, *wire.ForwardUsage) protocol.UsageState
 	// MarkCyber records upstream risk evidence using the current payload and
 	// observed turn usage.
 	MarkCyber([]byte, *wire.ForwardUsage)

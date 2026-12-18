@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 )
 
@@ -2471,4 +2472,24 @@ func TestRelayZeroTerminalKeepsEntireCacheWriteObservation(t *testing.T) {
 		InputTokens: 12000, OutputTokens: 10, CacheReadInputTokens: 4000, CacheCreationInputTokens: 7000,
 		CacheWriteDetails: &openai.CacheWriteTokensDetails{Tokens30m: 3000, Tokens12h: 4000},
 	}, finalizeRelayTurnUsage(state))
+}
+
+// TestRelayEvidencePerTurn separates an explicit zero, a missing observation
+// and a malformed terminal while keeping finalized session evidence.
+func TestRelayEvidencePerTurn(t *testing.T) {
+	state := &relayState{}
+	for _, tc := range []struct {
+		body string
+		want protocol.UsageState
+	}{
+		{`{"usage":{"input_tokens":0,"output_tokens":0}}`, protocol.UsageValid},
+		{`{}`, protocol.UsageMissing},
+		{`{"usage":{"output_tokens":"bad"}}`, protocol.UsageInvalid},
+	} {
+		parseUsageAndAccumulate(state, []byte(tc.body), "response.completed", nil)
+		observed := finalizeObservedRelayTerminal(state, observedUpstreamEvent{eventType: "response.completed"}, time.Now())
+		require.Equal(t, tc.want, observed.usageState)
+		require.Equal(t, protocol.UsageMissing, state.turnState)
+		require.Equal(t, protocol.UsageValid, state.usageState)
+	}
 }

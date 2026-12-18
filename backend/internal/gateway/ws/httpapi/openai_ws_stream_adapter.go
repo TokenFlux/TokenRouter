@@ -11,6 +11,7 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
@@ -147,8 +148,8 @@ func (p *wsStreamAdapter) ShouldParseUsage(event string) bool {
 
 // ParseUsage applies terminal-response usage extraction to the supplied
 // mutable usage accumulator.
-func (p *wsStreamAdapter) ParseUsage(body []byte, usage *wire.ForwardUsage) {
-	wire.ParseWSResponseUsageFromCompletedEvent(body, usage)
+func (p *wsStreamAdapter) ParseUsage(body []byte, usage *wire.ForwardUsage) protocol.UsageState {
+	return wire.ObserveWSUsage(body, usage)
 }
 
 // MarkCyber records policy evidence and parsed usage for a pooled upstream

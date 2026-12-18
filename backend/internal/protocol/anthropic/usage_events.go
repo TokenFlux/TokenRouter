@@ -46,9 +46,20 @@ func ParseSSEUsagePassthrough(data string, usage *protocol.TokenUsage) protocol.
 
 	parsed := gjson.Parse(data)
 	kind := parsed.Get("type").String()
+	node := parsed.Get("usage")
+	if kind == "message_start" {
+		node = parsed.Get("message.usage")
+	}
+	mergeEventUsage(parsed, node, kind, usage)
+	return protocol.InspectUsage(node)
+}
+
+// mergeEventUsage reconciles a validated event with its selected usage node.
+// Converted and direct readers use the same precedence for sparse updates.
+func mergeEventUsage(parsed, usageNode gjson.Result, kind string, usage *protocol.TokenUsage) {
 	switch kind {
 	case "message_start":
-		msgUsage := parsed.Get("message.usage")
+		msgUsage := usageNode
 		if msgUsage.Exists() {
 			if speed := strings.TrimSpace(msgUsage.Get("speed").String()); speed != "" {
 				usage.Speed = speed
@@ -67,7 +78,7 @@ func ParseSSEUsagePassthrough(data string, usage *protocol.TokenUsage) protocol.
 			}
 		}
 	case "message_delta":
-		deltaUsage := parsed.Get("usage")
+		deltaUsage := usageNode
 		if deltaUsage.Exists() {
 			if speed := strings.TrimSpace(deltaUsage.Get("speed").String()); speed != "" {
 				usage.Speed = speed
@@ -125,13 +136,8 @@ func ParseSSEUsagePassthrough(data string, usage *protocol.TokenUsage) protocol.
 
 	// Kimi's initial input_tokens can include cached work, unlike its later
 	// uncached count. Normalize the stable prompt total after cache aliases are resolved.
-	usageNode := parsed.Get("usage")
-	if kind == "message_start" {
-		usageNode = parsed.Get("message.usage")
-	}
 	NormalizeAnthropicCompatiblePromptUsage(usageNode, usage)
 	ApplyAnthropicServerToolUse(usageNode, usage)
-	return protocol.InspectUsage(usageNode)
 }
 
 // ApplyAnthropicServerToolUse reads successful server-side tool counters from a

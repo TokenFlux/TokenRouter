@@ -23,6 +23,7 @@ import (
 
 // Observation records independent usage, output, and termination evidence.
 type Observation struct {
+	UsageState protocol.UsageState // validated token counts carried independently of completion
 	// HasUsage, Semantic, and Terminal describe independent fields in one
 	// payload. A candidate finish reason can appear without content or usage,
 	// and reported usage does not imply a completed candidate.
@@ -66,12 +67,8 @@ func ObservePayload(payload []byte) Observation {
 	value := gjson.ParseBytes(payload)
 	observed := Observation{}
 	usage := value.Get("usageMetadata")
-	for _, field := range []string{"promptTokenCount", "candidatesTokenCount", "totalTokenCount", "cachedContentTokenCount", "thoughtsTokenCount"} {
-		v := usage.Get(field)
-		if v.Exists() && v.Type != gjson.Null {
-			observed.HasUsage = true
-		}
-	}
+	observed.UsageState = protocol.InspectUsage(usage)
+	observed.HasUsage = observed.UsageState == protocol.UsageValid
 	value.Get("candidates").ForEach(func(_, candidate gjson.Result) bool {
 		if candidate.Get("finishReason").String() != "" {
 			observed.Terminal = true

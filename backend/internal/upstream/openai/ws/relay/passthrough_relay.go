@@ -73,6 +73,7 @@ type Usage struct {
 // RelayResult combines settled session usage with the latest retained upstream
 // response metadata.
 type RelayResult struct {
+	UsageState protocol.UsageState // validity for this settlement scope
 	// RequestModel is trimmed from the initial client frame and remains that model
 	// across subsequent requests in this relay.
 	RequestModel string
@@ -109,6 +110,7 @@ type RelayResult struct {
 // RelayTurnResult reports usage and timing from one terminal settlement to
 // gateway completion hooks.
 type RelayTurnResult struct {
+	UsageState protocol.UsageState // validity for this settlement scope
 	// RequestModel comes from the relay's initial client frame; gateway completion
 	// consumers can use their separately captured model for later turns.
 	RequestModel string
@@ -249,6 +251,8 @@ type RelayTraceEvent struct {
 // reader. Relay joins that reader before final settlement; pendingTurnStart
 // separately transfers one client-side start through an atomic pointer.
 type relayState struct {
+	turnState        protocol.UsageState                      // pending turn evidence resets at finalization
+	usageState       protocol.UsageState                      // valid receipt in any settled turn
 	beginPerformance func(int, time.Time) *timing.Performance // accepted-turn observation factory
 	dispatchedTurns  int                                      // client-worker dispatch sequence
 
@@ -305,6 +309,7 @@ type relayExitSignal struct {
 // observedUpstreamEvent carries event identity and the values available after
 // terminal settlement.
 type observedUpstreamEvent struct {
+	usageState protocol.UsageState // captured before retiring the turn
 	// terminal becomes true after usage settlement; a newly observed bare error
 	// retains false while waiting for a following failed terminal.
 	terminal  bool
@@ -1285,6 +1290,7 @@ func finalizeObservedRelayTerminal(state *relayState, observed observedUpstreamE
 	// Move the selected snapshot into session totals before retiring timing,
 	// leaving subsequent progress observation an empty held usage value for the
 	// next settlement.
+	observed.usageState = state.turnState
 	observed.usage = finalizeRelayTurnUsage(state)
 	observed.terminal = true
 	responseID := strings.TrimSpace(observed.responseID)
@@ -1351,6 +1357,7 @@ func emitTurnComplete(
 		ResponseServiceTier:   observed.responseServiceTier,
 		UpstreamResponseModel: observed.responseModel,
 		Usage:                 observed.usage,
+		UsageState:            observed.usageState,
 		RequestID:             responseID,
 		TerminalEventType:     observed.eventType,
 		StartedAt:             observed.startedAt,
@@ -1577,6 +1584,7 @@ func parseUsageAndAccumulate(
 	// A non-object usage value leaves the held snapshot intact; report parsing
 	// failure while the frame-forwarding path can still deliver the terminal event.
 	if usageRaw == "" || !strings.HasPrefix(usageRaw, "{") {
+		state.turnState = max(state.turnState, protocol.UsageInvalid)
 		recordUsageParseFailure()
 		if onParseFailure != nil {
 			onParseFailure(eventType, usageRaw)
@@ -1613,6 +1621,7 @@ func parseUsageAndAccumulate(
 	// usage survives and partially parsed counters cannot reach its accounting
 	// state.
 	if !inputOK || !outputOK || !cachedOK {
+		state.turnState = max(state.turnState, protocol.UsageInvalid)
 		recordUsageParseFailure()
 		if onParseFailure != nil {
 			onParseFailure(eventType, usageRaw)
@@ -1621,6 +1630,7 @@ func parseUsageAndAccumulate(
 	}
 	// Classify complete zero observations before filling omitted counters. The
 	// WebSocket relay keeps its positive prior usage intact for terminal placeholders.
+	state.turnState = max(state.turnState, protocol.InspectUsage(usageResult))
 	previousDetails := state.turnUsage.CacheWriteDetails
 	if previousDetails != nil && inputTokens == 0 && outputTokens == 0 {
 		rawUsage, _ := openai.OpenAIUsageFromGJSON(usageResult)
@@ -1754,6 +1764,8 @@ func finalizeRelayTurnUsage(state *relayState) Usage {
 	}
 	state.usage.CacheReadInputTokens += turnUsage.CacheReadInputTokens
 	state.usage.ImageOutputTokens += turnUsage.ImageOutputTokens
+	state.usageState = max(state.usageState, state.turnState)
+	state.turnState = protocol.UsageMissing
 	state.turnUsage = Usage{}
 	return turnUsage
 }
@@ -1790,6 +1802,7 @@ func enrichResult(result *RelayResult, state *relayState, duration time.Duration
 	result.RequestModel = state.requestModel
 	result.ResponseServiceTier = state.lastResponseServiceTier
 	result.UpstreamResponseModel = state.lastResponseModel
+	result.UsageState = state.usageState
 	result.Usage = state.usage
 	result.RequestID = state.lastResponseID
 	result.TerminalEventType = state.terminalEventType

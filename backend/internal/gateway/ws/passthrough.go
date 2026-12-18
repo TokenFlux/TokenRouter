@@ -687,7 +687,8 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 					turnOriginalModel = turn.RequestModel
 				}
 				turnResult := &gatewayexecution.Observation{
-					RequestID: turn.RequestID,
+					RequestID:  turn.RequestID,
+					UsageState: turn.UsageState,
 					Usage: wire.ForwardUsage{
 						InputTokens:              turn.Usage.InputTokens,
 						OutputTokens:             turn.Usage.OutputTokens,
@@ -815,7 +816,8 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 	}
 
 	result := &gatewayexecution.Observation{
-		RequestID: relayResult.RequestID,
+		RequestID:  relayResult.RequestID,
+		UsageState: relayResult.UsageState,
 		Usage: wire.ForwardUsage{
 			InputTokens:              relayResult.Usage.InputTokens,
 			OutputTokens:             relayResult.Usage.OutputTokens,

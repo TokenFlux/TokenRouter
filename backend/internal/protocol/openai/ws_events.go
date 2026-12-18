@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/tidwall/gjson"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
 // ws_events.go classifies WebSocket events, extracts envelope fields, and
@@ -153,23 +155,32 @@ func WSMessageLikelyContainsToolCalls(message []byte) bool {
 // and account for this replacement-versus-merge distinction across one turn's
 // ordered observations.
 func ParseWSResponseUsageFromCompletedEvent(message []byte, usage *ForwardUsage) {
+	ObserveWSUsage(message, usage)
+}
+
+// ObserveWSUsage merges the selected counters and retains their validity.
+// Explicit zero terminal placeholders keep earlier positive counts.
+func ObserveWSUsage(message []byte, usage *ForwardUsage) protocol.UsageState {
 	if usage == nil || len(message) == 0 || !bytes.Contains(message, []byte(`"usage"`)) {
-		return
+		return protocol.UsageMissing
 	}
 	if parsedUsage, raw, ok := extractOpenAIUsage(message); ok {
+		state := protocol.InspectUsage(raw)
 		applyObservedCacheWriteDetails(usage, &parsedUsage, raw)
 		if OpenAIStreamEventTypeIsTerminal(EffectiveOpenAISSEEventType(message, "")) {
 			// A terminal snapshot with no positive counter retains earlier positive
 			// counts. A snapshot with any positive field replaces all buckets,
 			// including its other zero or negative values.
 			if !OpenAIUsageHasTokens(&parsedUsage) && OpenAIUsageHasTokens(usage) {
-				return
+				return state
 			}
 			*usage = parsedUsage
 		} else {
 			MergeOpenAIUsageNonZero(usage, parsedUsage)
 		}
+		return state
 	}
+	return protocol.UsageInvalid
 }
 
 // ParseWSErrorEventFields returns trimmed gjson string representations of the

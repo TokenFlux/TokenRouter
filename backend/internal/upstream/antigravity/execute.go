@@ -200,6 +200,7 @@ func (Executor) Execute(ctx context.Context, input upstream.AttemptInput, sink u
 			}
 			modelObserver.ObserveGemini(body)
 			observed := geminiwire.ObservePayload(body)
+			result.UsageState = max(result.UsageState, observed.UsageState)
 			if observed.HasUsage {
 				if usage, okUsage := rawUsage.observe(body); okUsage {
 					if usage != nil {
@@ -226,6 +227,7 @@ func (Executor) Execute(ctx context.Context, input upstream.AttemptInput, sink u
 			body, _ := (&ResponseAdapter{}).UnwrapV1InternalResponse([]byte(data))
 			modelObserver.ObserveGemini(body)
 			observed := geminiwire.ObservePayload(body)
+			result.UsageState = max(result.UsageState, observed.UsageState)
 			hasUsage, served := observed.HasUsage, observed.Semantic
 			if hasUsage {
 				for _, field := range []string{"promptTokenCount", "candidatesTokenCount", "cachedContentTokenCount", "thoughtsTokenCount", "totalTokenCount", "candidatesTokensDetails"} {

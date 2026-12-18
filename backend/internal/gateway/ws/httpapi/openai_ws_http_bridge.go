@@ -922,6 +922,7 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 
 	responseID := ""
 	usage := openai.ForwardUsage{}
+	var usageState protocolcore.UsageState
 	imageCounter := openai.NewOpenAIImageOutputCounter()
 
 	reqStream := openai.WSPayloadBoolFromRaw(body, "stream", true)
@@ -954,6 +955,7 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 			RequestID:      responseID,
 			ResponseID:     responseID,
 			Usage:          usage,
+			UsageState:     usageState,
 			ModelIdentity:  gatewayexecution.ModelIdentity{Model: originalModel, BillingModel: billingModel, UpstreamModel: mappedModel, UpstreamResponseModel: responseModelObserver.Model()},
 			ConversationResult: gatewayexecution.ConversationResult{UpstreamResponseServiceTier: responseModelObserver.ServiceTier(), ServiceTier: gatewayhttp.ResolvedOpenAIUpstreamServiceTierFromObserver(responseModelObserver, requeststate.ExtractOpenAIServiceTierFromBody(body)), ReasoningEffort: gatewayprovider.ApplyThinkingEnabledFallbackWithResolution(
 				requeststate.ResponsesEffort(body, codex),
@@ -1090,7 +1092,7 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 			tokenEventCount++
 		}
 		if openai.WSMessageShouldParseUsage(eventType, upstreamMessage) {
-			openai.ParseWSResponseUsageFromCompletedEvent(upstreamMessage, &usage)
+			usageState = max(usageState, openai.ObserveWSUsage(upstreamMessage, &usage))
 		}
 		if eventType == "error" || eventType == "response.failed" {
 			gatewayhttp.MarkOpenAICyberPolicyEvent(c, upstreamMessage, resp.StatusCode, &usage)

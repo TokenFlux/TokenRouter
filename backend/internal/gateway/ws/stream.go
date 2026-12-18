@@ -110,6 +110,7 @@ func RelayTurn(ctx context.Context, p StreamPort, lease StreamLease, input Clien
 
 	responseID := ""
 	usage := wire.ForwardUsage{}
+	var usageState protocol.UsageState
 	imageCounter := p.ImageCounter()
 
 	reqStream := p.Streaming(payload)
@@ -134,6 +135,7 @@ func RelayTurn(ctx context.Context, p StreamPort, lease StreamLease, input Clien
 		result := &gatewayexecution.Observation{
 			RequestID:          responseID,
 			Usage:              usage,
+			UsageState:         usageState,
 			ModelIdentity:      gatewayexecution.ModelIdentity{Model: originalModel, UpstreamModel: mappedModel, UpstreamResponseModel: modelObserver.Model()},
 			ConversationResult: gatewayexecution.ConversationResult{UpstreamResponseServiceTier: p.ResponseTier(), ServiceTier: p.ResolvedTier(payload), ReasoningEffort: p.Reasoning(payload, mappedModel, originalModel), RequestedReasoningEffort: requestedReasoningEffort, OpenAIWSMode: true, UpstreamTerminalEvent: terminalEvent},
 			Stream:             reqStream,
@@ -197,7 +199,7 @@ func RelayTurn(ctx context.Context, p StreamPort, lease StreamLease, input Clien
 		// execution observation.
 		// @project-doc docs/domains/content_moderation.md#upstream_cyber_policy
 		if p.ShouldParseUsage(eventType) {
-			p.ParseUsage(upstreamMessage, &usage)
+			usageState = max(usageState, p.ParseUsage(upstreamMessage, &usage))
 		}
 		if eventType == "error" || eventType == "response.failed" {
 			p.MarkCyber(upstreamMessage, &usage)

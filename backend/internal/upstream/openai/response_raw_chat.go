@@ -252,9 +252,10 @@ func ReadRawChatStreaming(c *upstream.OutputContext, resp *http.Response, option
 				terminal.ObserveDataLine(trimmedPayload)
 				if trimmedPayload != "[DONE]" {
 					options.Observe([]byte(trimmedPayload), wire.OpenAIChatCompletionServiceTierEventType([]byte(trimmedPayload)))
-					if u := wire.ExtractCCStreamUsage(payload); u != nil {
+					u, observed := wire.ReadChatUsage(payload)
+					state = max(state, observed)
+					if u != nil {
 						usage = *u
-						state = protocol.UsageValid
 					}
 				}
 			}
@@ -398,13 +399,14 @@ func ReadRawChatBuffered(c *upstream.OutputContext, resp *http.Response, options
 		// replacing earlier ones.
 		options.ObserveSSE(string(respBody))
 		wire.ForEachOpenAISSEFrame(string(respBody), func(_ string, payload []byte) {
-			if parsed, ok := wire.ExtractOpenAIUsageFromJSONBytes(payload); ok {
+			parsed, observed, ok := wire.ReadUsage(payload)
+			state = max(state, observed)
+			if ok {
 				usage = parsed
-				state = protocol.UsageValid
 			}
-			if parsed := wire.ExtractCCStreamUsage(string(payload)); parsed != nil {
-				usage = *parsed
-				state = protocol.UsageValid
+			if direct, validity := wire.ReadChatUsage(string(payload)); direct != nil {
+				state = max(state, validity)
+				usage = *direct
 			}
 		})
 	} else {

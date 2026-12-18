@@ -290,6 +290,8 @@ func (a *UsageAccumulator) ObserveResponsesEvent(raw []byte, event *ResponsesStr
 	for _, prefix := range []string{"", "response."} {
 		if node := value.Get(prefix + "usage"); node.IsObject() {
 			a.observe([]byte(node.Raw), value.Get(prefix+"tool_usage.image_gen"))
+		} else if node.Exists() {
+			a.state = max(a.state, protocol.UsageInvalid)
 		}
 	}
 	snapshot := a.Snapshot()
