@@ -78,9 +78,6 @@ type UserAcquireOptions struct {
 // waitObservationKey isolates the HTTP observer from scheduler resource ownership.
 type waitObservationKey struct{}
 
-// admissionObservationKey separates provider admission from queue duration reporting.
-type admissionObservationKey struct{}
-
 // Error formats a capacity-limit message or a wait-timeout message for the
 // selected slot type.
 func (e *ConcurrencyError) Error() string {
@@ -102,20 +99,6 @@ func (e *WaitQueueFullError) Error() string {
 // and resource release remains unchanged.
 func WithWaitObservation(ctx context.Context, observe func(string, time.Duration)) context.Context {
 	return context.WithValue(ctx, waitObservationKey{}, observe)
-}
-
-// WithAdmissionObservation installs an observer for accepted HTTP provider targets.
-// Callers notify only after selection and resource acquisition succeed. Rejected
-// candidates must not freeze the request's initial admission breakdown.
-func WithAdmissionObservation(ctx context.Context, observe func()) context.Context {
-	return context.WithValue(ctx, admissionObservationKey{}, observe)
-}
-
-// ObserveAdmission reports an accepted provider when the caller installed observation.
-func ObserveAdmission(ctx context.Context) {
-	if observe, ok := ctx.Value(admissionObservationKey{}).(func()); ok {
-		observe()
-	}
 }
 
 // WaitForSlot polls until a slot is acquired, an observer fails, cancellation

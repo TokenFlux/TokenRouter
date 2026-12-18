@@ -149,23 +149,6 @@ func DeleteOpenAIHeaderEqualFold(headers http.Header, name string) {
 	}
 }
 
-// SetOpenAICodexRoutingHintFromBody clears stale routing hints and, for OAuth-like
-// providers, extracts final model and service_tier values from body without
-// unescaping unrelated payload fields. Non-OAuth providers delete inherited hints
-// without scanning body, while missing or null fields render empty before
-// SetOpenAICodexRoutingHint validates them.
-func SetOpenAICodexRoutingHintFromBody(headers http.Header, provider *gatewayprovider.ExecutionProvider, body []byte) {
-	if headers == nil {
-		return
-	}
-	DeleteOpenAIHeaderEqualFold(headers, OpenAICodexRoutingHintHeader)
-	if provider == nil || !provider.View().IsOpenAIOAuthLike() {
-		return
-	}
-	model, serviceTier := readOpenAIRoutingBodyFields(body)
-	SetOpenAICodexRoutingHint(headers, provider, model, serviceTier)
-}
-
 // BindOpenAIHTTPRoutingCallbacks returns paired RoutingHint and Diagnostics
 // callbacks for one HTTP request build. Callers must keep each body slice
 // immutable across the paired invocations and pass a distinct slice when rewriting

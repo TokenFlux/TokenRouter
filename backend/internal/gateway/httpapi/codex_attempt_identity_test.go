@@ -11,6 +11,7 @@ import (
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
 // Fingerprint state can outlive a failed attempt in Gin context, so applying it
@@ -78,7 +79,7 @@ func TestApplyStagedCodexFingerprintRejectsDifferentOAuthProvider(t *testing.T) 
 	assert.Empty(t, h.Get("x-codex-installation-id"))
 
 	body := map[string]any{"client_metadata": map[string]any{"session_id": "provider-b-session"}}
-	assert.False(t, ApplyStagedCodexFingerprintClientMetadata(c, providerB, body))
+	assert.False(t, openai.ApplyCodexFingerprintClientMetadata(body, StagedCodexFingerprintIDs(c, providerB)))
 	clientMetadata, ok := body["client_metadata"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "provider-b-session", clientMetadata["session_id"])

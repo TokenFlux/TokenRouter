@@ -26,6 +26,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
+// errAnthropicStreamIdle distinguishes dispatch timeouts from a clean SSE end.
+var errAnthropicStreamIdle = errors.New("stream data interval timeout")
+
 // anthropic_converted_output.go reads Anthropic Messages SSE streams (including
 // Vertex and EventStream-bridged Bedrock responses) through convert.Exchange for
 // any client protocol while preserving native billing usage and failover windows.
@@ -236,7 +239,7 @@ func ReadConvertedAnthropicBuffered(
 		return collector.PartialResult(), immediateErr
 	}
 
-	if errors.Is(scanErr, ErrAnthropicStreamIdle) {
+	if errors.Is(scanErr, errAnthropicStreamIdle) {
 		if options.HandleTimeout != nil {
 			options.HandleTimeout(ctx, upstreamModel)
 		}
@@ -669,7 +672,7 @@ func ReadConvertedAnthropicStreaming(
 		return collector.Result(clientDisconnected), streamNonFailoverErr
 	}
 
-	if errors.Is(scanErr, ErrAnthropicStreamIdle) {
+	if errors.Is(scanErr, errAnthropicStreamIdle) {
 		if clientDisconnected {
 			return collector.Result(true), nil
 		}
@@ -856,7 +859,7 @@ func scanAnthropicSSEFrames(
 			// Close the upstream body to unblock a goroutine waiting inside Read
 			// before returning the idle timeout sentinel to the caller.
 			_ = body.Close()
-			return ErrAnthropicStreamIdle
+			return errAnthropicStreamIdle
 		}
 	}
 }

@@ -96,11 +96,3 @@ func StagedCodexFingerprintIDs(c *gin.Context, value *provider.Record) *openai.F
 func ApplyStagedCodexFingerprintHeaders(c *gin.Context, value *provider.Record, h http.Header) {
 	openai.ApplyCodexFingerprintHeaders(h, StagedCodexFingerprintIDs(c, value))
 }
-
-// ApplyStagedCodexFingerprintClientMetadata rewrites body identity with eligible staged IDs.
-// It returns whether the upstream helper modified metadata or prompt_cache_key.
-// Body and captured original-session state can change, so callers use the same
-// staged fingerprint object for the corresponding outbound headers.
-func ApplyStagedCodexFingerprintClientMetadata(c *gin.Context, value *provider.Record, body map[string]any) bool {
-	return openai.ApplyCodexFingerprintClientMetadata(body, StagedCodexFingerprintIDs(c, value))
-}

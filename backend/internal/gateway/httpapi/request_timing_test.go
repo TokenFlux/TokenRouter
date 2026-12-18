@@ -25,7 +25,6 @@ import (
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
-	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/server/middleware"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -198,8 +197,9 @@ func TestTextRequestTimingScope(t *testing.T) {
 		})
 	}
 	ctx, stages := timing.WithStages(context.Background(), time.Now(), nil)
-	ctx = scheduler.WithAdmissionObservation(ctx, stages.Admit)
-	scheduler.ObserveAdmission(ctx)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", nil)
+	MarkOpsProviderSlotAcquired(c)
 	require.Equal(t, int64(1), stages.Snapshot()["timing_admitted"])
 }
 

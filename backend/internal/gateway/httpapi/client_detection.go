@@ -43,21 +43,6 @@ type ClientDetection struct {
 	Version    string                        // extracted CLI version
 }
 
-// SetClaudeCodeClientContext stores client identity in the HTTP request context for later processing.
-// Missing contexts or requests are ignored. The probe marker already in context
-// participates in detection; a version is stored only for a recognized client
-// with a nonempty extracted version. An existing version value remains in the
-// context when this detection supplies no publishable version.
-func SetClaudeCodeClientContext(c *gin.Context, body []byte, parsed *requeststate.ParsedRequest) {
-	if c == nil || c.Request == nil {
-		return
-	}
-	probe, _ := requeststate.IsMaxTokensOneHaikuRequestFromContext(c.Request.Context())
-	result := DetectClaudeCodeRequest(c, body, parsed, probe)
-	ctx := applyClaudeCodeDetection(c.Request.Context(), result)
-	c.Request = c.Request.WithContext(ctx)
-}
-
 // applyClaudeCodeDetection writes the boolean classification and specific
 // launch surface together into execution hints, updating version when nonempty.
 func applyClaudeCodeDetection(ctx context.Context, result ClientDetection) context.Context {

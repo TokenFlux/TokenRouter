@@ -96,16 +96,17 @@ func TestOpenAIHTTPRoutingHeadersAndDiagnostics_SingleScanStaleCleanupAndDetachm
 			"x-codex-routing-hint": {"model=old-lower"},
 			"X-CODEX-ROUTING-HINT": {"model=old-upper"},
 		}
+		routingHint, diagnostics := BindOpenAIHTTPRoutingCallbacks(ctx, apiKeyProvider, "http_passthrough")
 		staleVals := []string{"model=stale"}
 		allocs := testing.AllocsPerRun(10, func() {
 			headers["x-codex-routing-hint"] = staleVals
-			SetOpenAICodexRoutingHintFromBody(headers, apiKeyProvider, largeBody)
+			routingHint(headers, largeBody)
 		})
 		require.Equal(t, 0.0, allocs)
 		require.Empty(t, headers.Values(OpenAICodexRoutingHintHeader))
 
 		headers[" X-Codex-Routing-Hint "] = []string{"model=stale-spaced"}
-		routingHint, diagnostics := BindOpenAIHTTPRoutingCallbacks(ctx, apiKeyProvider, "http_passthrough")
+
 		routingHint(headers, largeBody)
 		require.Empty(t, headers)
 

@@ -120,7 +120,6 @@ func TextRequestTiming() gin.HandlerFunc {
 		stages.SetStream(strings.HasSuffix(path, ":streamGenerateContent"))
 		stages.SetContentLength(c.Request.ContentLength)
 		ctx = scheduler.WithWaitObservation(ctx, stages.Wait)
-		ctx = scheduler.WithAdmissionObservation(ctx, stages.Admit)
 		c.Request = c.Request.WithContext(ctx)
 		c.Request.Body = stages.ReadBody(c.Request.Body)
 		writer := &timingWriter{ResponseWriter: c.Writer, stages: stages, ctx: ctx}
