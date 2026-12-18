@@ -12,7 +12,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
@@ -96,7 +95,6 @@ type generationRequestAdapter struct {
 	// callers perform one selection and its callbacks serially per request.
 	selection *gatewaycapture.SelectionResult // retained current provider target
 	decision  scheduler.PlatformDecision      // current provider scheduling observations
-	oauth429  failover.OAuth429State          // request-local OAuth recovery state
 	// writerBefore tracks preattempt output, excluding JSON padding for OpenAI
 	// Images while using physical writer size on the Grok execution path.
 	writerBefore int
@@ -248,14 +246,6 @@ func (p *generationRequestAdapter) ReportGeneration(ctx context.Context, _ gatew
 // current selection.
 func (p *generationRequestAdapter) SwitchGeneration(gatewaymedia.GenerationSelection) {
 	p.h.bindings.Common.Selection.RecordOpenAIProviderSwitchForSelection(p.selection)
-}
-
-// StopGeneration429 applies the Runtime's OAuth stopping policy to the
-// current target. The policy mutates request-local oauth429 state, so callers
-// invoke it serially after transition count advances and before another
-// selection.
-func (p *generationRequestAdapter) StopGeneration429(_ gatewaymedia.GenerationSelection, status, count int) bool {
-	return p.h.bindings.Platform.Stop429(p.selection.Provider, status, count, &p.oauth429)
 }
 
 // GenerationClientGone reports shared HTTP failure handling's observed client

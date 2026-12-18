@@ -11,7 +11,6 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/modeltrace"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -355,7 +354,6 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 	switchCount := 0
 	failedProviderIDs := make(map[int64]struct{})
 	var lastFailoverErr *EntryFailure
-	var oauth429FailoverState failover.OAuth429State
 	wsAttemptMessage := append([]byte(nil), firstMessage...)
 	selectionModel := reqModel
 	// Provider replacement releases its slot before another selection but
@@ -384,10 +382,6 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 			return false
 		}
 		switchCount++
-		if selection.Target.Stop429(failoverErr.StatusCode, switchCount, &oauth429FailoverState) {
-			p.CloseFailover(failoverErr)
-			return false
-		}
 		reqLog.Warn("openai.websocket_upstream_failover_switching",
 			EntryInt64("provider_id", provider.ID),
 			EntryInt("upstream_status", failoverErr.StatusCode),

@@ -170,8 +170,6 @@ func TestNewFailoverState(t *testing.T) {
 			require.Equal(t, 0, fs.SwitchCount)
 			require.NotNil(t, fs.FailedProviderIDs)
 			require.Empty(t, fs.FailedProviderIDs)
-			require.NotNil(t, fs.SameProviderRetryCount)
-			require.Empty(t, fs.SameProviderRetryCount)
 			require.Nil(t, fs.LastFailoverErr)
 		})
 	})
@@ -276,5 +274,15 @@ func newTestFailoverErr(statusCode int, retryable bool) *UpstreamFailoverError {
 	return &UpstreamFailoverError{
 		StatusCode:              statusCode,
 		RetryableOnSameProvider: retryable,
+	}
+}
+
+func TestRetryAfterCannotBeShortenedToFitBudget(t *testing.T) {
+	for _, tt := range []struct {
+		value   string
+		allowed bool
+	}{{"0.75", true}, {"8", true}, {"9", false}, {"3600", false}} {
+		f := &UpstreamFailoverError{StatusCode: 429, RetryableOnSameProvider: true, ResponseHeaders: map[string][]string{"Retry-After": {tt.value}}}
+		require.Equal(t, tt.allowed, failover.SameProviderRetryAllowed(f.RetryFailure(), 0, 3), tt.value)
 	}
 }

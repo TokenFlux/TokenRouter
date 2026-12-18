@@ -2,7 +2,10 @@ package media
 
 import (
 	"context"
+	"errors"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
@@ -164,11 +167,6 @@ type GenerationPorts interface {
 	// transitions; eligibility rejection uses its separate exclusion path
 	// without this callback.
 	SwitchGeneration(GenerationSelection)
-	// StopGeneration429 can end recovery after transition count advances for a
-	// classified failure. True sends terminal exhausted handling before
-	// another selection; eligibility rejection does not invoke this
-	// status-specific callback.
-	StopGeneration429(GenerationSelection, int, int) bool
 	// GenerationClientGone reports adapter-observed client departure for early
 	// termination. Grok checks it before selection, while image execution
 	// checks selection/forwarding failure paths; it is distinct from ctx
@@ -198,7 +196,8 @@ type GenerationPorts interface {
 // forwarding, so the adapter owns that case.
 func RunImages(ctx context.Context, request GenerationRequest, p GenerationPorts) {
 	excluded := map[int64]struct{}{}
-	retries := map[int64]int{}
+	retries := make(failover.ProviderRetries)
+	var pin int64
 	switches := 0
 	var last GenerationOutcome
 	var stopKeepalive func()
@@ -212,7 +211,17 @@ func RunImages(ctx context.Context, request GenerationRequest, p GenerationPorts
 	}()
 	for {
 		p.ObserveGeneration(GenerationEvent{Kind: "selecting", Excluded: len(excluded)})
-		selected, present, err := p.SelectGeneration(ctx, excluded)
+		if ctx.Err() != nil {
+			return
+		}
+		selected, present, err := p.SelectGeneration(scheduler.WithRetryProvider(ctx, pin), excluded)
+		if pin != 0 && (errors.Is(err, scheduler.ErrNoAvailableProviders) || err == nil && !present) && switches < request.MaxSwitches && !request.VideoLookup {
+			excluded[pin] = struct{}{}
+			switches++
+			pin = 0
+			continue
+		}
+		pin = 0
 		if err != nil {
 			if p.GenerationClientGone() {
 				p.ObserveGeneration(GenerationEvent{Kind: "select_canceled", Outcome: GenerationOutcome{Err: err}})
@@ -290,10 +299,10 @@ func RunImages(ctx context.Context, request GenerationRequest, p GenerationPorts
 			// Spend this provider's repeat allowance before switching, then wait on
 			// its delay and ctx.Done together; when cancellation wins that select,
 			// return before another selection.
-			if result.Failure.RetryableOnSameProvider && failover.SameProviderRetryAllowed(result.Failure, retries[selected.Provider.ID], retryLimit) {
-				retries[selected.Provider.ID]++
-				delay := failover.SameProviderRetryDelayFor(result.Failure, retries[selected.Provider.ID])
-				p.ObserveGeneration(GenerationEvent{Kind: "retry", Selection: selected, Outcome: result, RetryCount: retries[selected.Provider.ID], RetryLimit: retryLimit, Delay: delay})
+			if retry, ok := retries.Reserve(ctx, selected.Provider.ID, result.Failure, retryLimit); ok {
+				pin = selected.Provider.ID
+				delay := retry.Delay
+				p.ObserveGeneration(GenerationEvent{Kind: "retry", Selection: selected, Outcome: result, RetryCount: retry.Count, RetryLimit: retryLimit, Delay: delay})
 				select {
 				case <-ctx.Done():
 					return
@@ -311,10 +320,6 @@ func RunImages(ctx context.Context, request GenerationRequest, p GenerationPorts
 				return
 			}
 			switches++
-			if p.StopGeneration429(selected, result.Failure.StatusCode, switches) {
-				p.EndGeneration(GenerationFailure{Stage: "exhausted", Outcome: result})
-				return
-			}
 			p.ObserveGeneration(GenerationEvent{Kind: "switch", Selection: selected, Outcome: result, Switches: switches, MaxSwitches: request.MaxSwitches})
 			continue
 		}
@@ -344,7 +349,8 @@ func RunGrokMedia(ctx context.Context, request GenerationRequest, p GenerationPo
 		request.MaxSwitches = 3
 	}
 	excluded := map[int64]struct{}{}
-	retries := map[int64]int{}
+	retries := make(failover.ProviderRetries)
+	var pin int64
 	switches := 0
 	rejected := false
 	var last GenerationOutcome
@@ -352,7 +358,17 @@ func RunGrokMedia(ctx context.Context, request GenerationRequest, p GenerationPo
 		if p.GenerationClientGone() {
 			return
 		}
-		selected, present, err := p.SelectGeneration(ctx, excluded)
+		if ctx.Err() != nil {
+			return
+		}
+		selected, present, err := p.SelectGeneration(scheduler.WithRetryProvider(ctx, pin), excluded)
+		if pin != 0 && (errors.Is(err, scheduler.ErrNoAvailableProviders) || err == nil && !present) && switches < request.MaxSwitches && !request.VideoLookup {
+			excluded[pin] = struct{}{}
+			switches++
+			pin = 0
+			continue
+		}
+		pin = 0
 		if err != nil {
 			if p.GenerationClientGone() {
 				p.ObserveGeneration(GenerationEvent{Kind: "select_canceled", Outcome: GenerationOutcome{Err: err}})
@@ -433,10 +449,10 @@ func RunGrokMedia(ctx context.Context, request GenerationRequest, p GenerationPo
 			// Spend this provider's repeat allowance before switching, then wait on
 			// its delay and ctx.Done together; when cancellation wins that select,
 			// return before another selection.
-			if result.Failure.RetryableOnSameProvider && failover.SameProviderRetryAllowed(result.Failure, retries[selected.Provider.ID], retryLimit) {
-				retries[selected.Provider.ID]++
-				delay := failover.SameProviderRetryDelayFor(result.Failure, retries[selected.Provider.ID])
-				p.ObserveGeneration(GenerationEvent{Kind: "retry", Selection: selected, Outcome: result, RetryCount: retries[selected.Provider.ID], RetryLimit: retryLimit, Delay: delay})
+			if retry, ok := retries.Reserve(ctx, selected.Provider.ID, result.Failure, retryLimit); ok {
+				pin = selected.Provider.ID
+				delay := retry.Delay
+				p.ObserveGeneration(GenerationEvent{Kind: "retry", Selection: selected, Outcome: result, RetryCount: retry.Count, RetryLimit: retryLimit, Delay: delay})
 				select {
 				case <-ctx.Done():
 					return
@@ -454,10 +470,6 @@ func RunGrokMedia(ctx context.Context, request GenerationRequest, p GenerationPo
 				return
 			}
 			switches++
-			if p.StopGeneration429(selected, result.Failure.StatusCode, switches) {
-				p.EndGeneration(GenerationFailure{Stage: "exhausted", Outcome: result})
-				return
-			}
 			p.ObserveGeneration(GenerationEvent{Kind: "switch", Selection: selected, Outcome: result, Switches: switches, MaxSwitches: request.MaxSwitches})
 			continue
 		}

@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -198,10 +197,6 @@ type EntryTarget interface {
 	// statistics.
 	Switched()
 	// Stop429 evaluates whether OAuth 429 state ends the replacement-provider
-	// loop. The caller supplies the incremented switch count and shared request
-	// state after excluding the failed provider from further selection.
-	Stop429(int, int, *failover.OAuth429State) bool
-	// Credential obtains and retains credentials for this selected execution
 	// target. RunEntry calls it after provider admission and before client policy
 	// checks; failures can enter the configured provider failover path.
 	Credential(context.Context) error

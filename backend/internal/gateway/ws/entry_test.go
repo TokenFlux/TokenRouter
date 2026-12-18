@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -371,10 +370,6 @@ func (*keyLimitTarget) RecordMarked(context.Context, string, bool, []byte, routi
 // Switched ignores scheduler statistics while the fixture counts actual
 // execution attempts.
 func (*keyLimitTarget) Switched() {}
-
-// Stop429 allows the fixture's retry path to continue within its configured
-// switch budget.
-func (*keyLimitTarget) Stop429(int, int, *failover.OAuth429State) bool { return false }
 
 // LogFailure discards diagnostics while the fixture asserts entry's slot and
 // callback state.

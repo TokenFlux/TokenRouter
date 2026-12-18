@@ -2,7 +2,10 @@ package media
 
 import (
 	"context"
+	"errors"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
@@ -91,11 +94,6 @@ type AlphaPorts interface {
 	// provider from future selection. It also runs when the switch allowance
 	// is already exhausted, before the loop returns its terminal failure.
 	SwitchAlpha(AlphaSelection)
-	// StopAlpha429 decides whether a classified status ends switching after
-	// the switch counter advances. It receives the selected provider and
-	// updated count, and true returns an exhausted failure before another
-	// selection.
-	StopAlpha429(AlphaSelection, int, int) bool
 	// ObserveAlpha receives an execution event synchronously at the indicated
 	// stage. Event result pointers and provider data retain their supplied
 	// references; observers arrange any copying needed for later processing.
@@ -132,12 +130,23 @@ func RunAlphaSearch(ctx context.Context, body []byte, maxSwitches int, ports Alp
 		maxSwitches = 3
 	}
 	excluded := make(map[int64]struct{})
-	retries := make(map[int64]int)
+	retries := make(failover.ProviderRetries)
+	var pin int64
 	var last AlphaOutcome
 	switches := 0
 	routingStarted := time.Now()
 	for {
-		selection, present, err := ports.SelectAlpha(ctx, excluded)
+		if ctx.Err() != nil {
+			return nil
+		}
+		selection, present, err := ports.SelectAlpha(scheduler.WithRetryProvider(ctx, pin), excluded)
+		if pin != 0 && (errors.Is(err, scheduler.ErrNoAvailableProviders) || err == nil && !present) && switches < maxSwitches {
+			excluded[pin] = struct{}{}
+			switches++
+			pin = 0
+			continue
+		}
+		pin = 0
 		// When selection fails or yields no candidate, client departure
 		// suppresses final HTTP error handling because the adapter no longer has
 		// a usable recipient.
@@ -180,7 +189,7 @@ func RunAlphaSearch(ctx context.Context, body []byte, maxSwitches int, ports Alp
 		// Scheduling has already observed this failed attempt. Changed output
 		// prevents retrying its body through another attempt that could append an
 		// incompatible response.
-		if outcome.OutputChanged {
+		if outcome.OutputChanged || !outcome.Failure.RetryNext {
 			return &AlphaFailure{Stage: "exhausted", Outcome: outcome}
 		}
 		// After failure feedback, client departure stops recovery and suppresses
@@ -196,10 +205,10 @@ func RunAlphaSearch(ctx context.Context, body []byte, maxSwitches int, ports Alp
 		// Retryable classification and remaining provider allowance select a wait
 		// on delay and ctx.Done; when cancellation wins that select, return
 		// before the next selection.
-		if outcome.Failure.RetryableOnSameProvider && failover.SameProviderRetryAllowed(outcome.Failure, retries[selected.ID], selection.RetryLimit) {
-			retries[selected.ID]++
-			delay := failover.SameProviderRetryDelayFor(outcome.Failure, retries[selected.ID])
-			ports.ObserveAlpha(AlphaEvent{Kind: "retry", Provider: selected, Outcome: outcome, RetryLimit: selection.RetryLimit, RetryCount: retries[selected.ID], RetryDelay: delay})
+		if retry, ok := retries.Reserve(ctx, selected.ID, outcome.Failure, selection.RetryLimit); ok {
+			pin = selected.ID
+			delay := retry.Delay
+			ports.ObserveAlpha(AlphaEvent{Kind: "retry", Provider: selected, Outcome: outcome, RetryLimit: selection.RetryLimit, RetryCount: retry.Count, RetryDelay: delay})
 			select {
 			case <-ctx.Done():
 				return nil
@@ -216,9 +225,6 @@ func RunAlphaSearch(ctx context.Context, body []byte, maxSwitches int, ports Alp
 			return &AlphaFailure{Stage: "exhausted", Outcome: outcome}
 		}
 		switches++
-		if ports.StopAlpha429(selection, outcome.Failure.StatusCode, switches) {
-			return &AlphaFailure{Stage: "exhausted", Outcome: outcome}
-		}
 		ports.ObserveAlpha(AlphaEvent{Kind: "switch", Provider: selected, Outcome: outcome, Switches: switches, MaxSwitches: maxSwitches})
 	}
 }

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
+
 	"github.com/tidwall/gjson"
 
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
@@ -260,6 +262,13 @@ func (p OpenAIFailoverPolicy) NewProviderFailureWithClassificationHeaders(
 		upstreamMsg,
 		retryableOnSameProvider || oauth429Retry,
 	)
+	if statusCode == http.StatusTooManyRequests {
+		disposition, _ := provideradapter.ClassifyOpenAI429(classificationHeaders, responseBody)
+		if shouldDisable || disposition != providercore.OpenAI429Transient {
+			failoverErr.RetryableOnSameProvider = false
+			return failoverErr
+		}
+	}
 	if oauth429Retry {
 		failoverErr.SameProviderRetryDeadline = p.Health.RetryDeadline(ExecutionRecord(provider))
 		failoverErr.SameProviderRetryDelay = OpenAI429RetryDelay(responseHeaders, failoverErr.SameProviderRetryDeadline)

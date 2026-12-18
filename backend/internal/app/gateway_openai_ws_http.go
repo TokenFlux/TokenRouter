@@ -121,7 +121,6 @@ func responsesWSBindings(source *wshttp.OpenAIWebSocketExecutor, credentials *ga
 			return choices.BindStickySessionWithTTL(ctx, groupID, hash, id, ttl)
 		}
 		b.ReportSelection = common.Selection.ReportSelection
-		b.Stop429 = stopOpenAI429
 		b.Credential = credentials.Resolve
 		b.ResolveRouting = choices.ResolveOpenAIWSRoutingModelForProvider
 		b.BeginPreemption = source.BeginOpenAIWSIngressSessionPreemption

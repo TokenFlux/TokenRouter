@@ -126,7 +126,6 @@ func mediaBindings(
 		b.Platform.RealtimeError = grok.HandleGrokRealtimeUpstreamError
 		b.Platform.RelayRealtime = grok.RelayGrokRealtimeFrames
 		b.Platform.Credential = credentials.Resolve
-		b.Platform.Stop429 = stopOpenAI429
 		b.Platform.ReportSwitch = common.Selection.RecordSwitch
 	}
 	return b

@@ -99,11 +99,6 @@ func (p *generationStub) CompleteGeneration(context.Context, GenerationSelection
 // during fixture recovery.
 func (p *generationStub) SwitchGeneration(GenerationSelection) { p.switched++ }
 
-// StopGeneration429 returns false for every provider, status and count.
-// Test recovery therefore stops through loop budgets or output/lookup
-// decisions, independently of status-specific adapter termination policy.
-func (p *generationStub) StopGeneration429(GenerationSelection, int, int) bool { return false }
-
 // GenerationClientGone returns the fixture's adapter-departure flag for
 // loop handling.
 func (p *generationStub) GenerationClientGone() bool { return p.gone }

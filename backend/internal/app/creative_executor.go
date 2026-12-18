@@ -193,7 +193,6 @@ func provideImageDependencies(
 		ErrorRules:   errorRules,
 		OpsService:   opsService,
 		OpsQueue:     opsQueue,
-		StopOAuth429: stopOpenAI429,
 		MaxSwitches:  maxSwitches,
 	}
 	if activity != nil {

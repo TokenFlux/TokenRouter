@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
+
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
@@ -198,11 +200,16 @@ func (e *UpstreamFailoverError) RetryFailure() *failover.FailureInfo {
 	if e == nil {
 		return nil
 	}
+	delay := e.SameProviderRetryDelay
+	now := time.Now()
+	if reset := upstream.RetryAfterResetTime(e.ResponseHeaders, now); reset != nil {
+		delay = max(delay, reset.Sub(now))
+	}
 	return &failover.FailureInfo{
 		StatusCode:                e.StatusCode,
 		RetryableOnSameProvider:   e.RetryableOnSameProvider,
 		RequestScopedTransient:    e.RequestScopedTransient,
-		SameProviderRetryDelay:    e.SameProviderRetryDelay,
+		SameProviderRetryDelay:    delay,
 		SameProviderRetryDeadline: e.SameProviderRetryDeadline,
 		SameProviderRetryMax:      e.SameProviderRetryMax,
 		RetryNext:                 e.ShouldRetryNextProvider(),

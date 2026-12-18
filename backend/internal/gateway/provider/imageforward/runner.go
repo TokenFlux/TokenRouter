@@ -12,7 +12,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -62,7 +61,6 @@ type runSession struct {
 	lastDiag     AttemptDiagnostics               // most recent failed attempt diagnostics
 	hasLastDiag  bool                             // true after at least one failed attempt
 
-	oauth429          failover.OAuth429State       // cumulative OAuth 429 counter across switches
 	upstreamErrors    []*ops.OpsUpstreamErrorEvent // sanitized per-attempt Ops timeline events
 	routingLatencyMs  int64                        // cumulative provider selection latency in ms
 	upstreamLatencyMs int64                        // cumulative outbound HTTP exchange latency in ms
@@ -378,14 +376,6 @@ func (s *runSession) CompleteGeneration(ctx context.Context, _ gatewaymedia.Gene
 
 // SwitchGeneration satisfies GenerationPorts when RunImages transitions providers.
 func (s *runSession) SwitchGeneration(_ gatewaymedia.GenerationSelection) {}
-
-// StopGeneration429 applies configured OAuth 429 switch limits when bound.
-func (s *runSession) StopGeneration429(_ gatewaymedia.GenerationSelection, statusCode int, switches int) bool {
-	if s.runner.StopOAuth429 == nil || s.currentSel == nil || s.currentSel.Provider == nil {
-		return false
-	}
-	return s.runner.StopOAuth429(s.currentSel.Provider, statusCode, switches, &s.oauth429)
-}
 
 // GenerationClientGone reports whether the worker lease context has cancelled.
 func (s *runSession) GenerationClientGone() bool {

@@ -17,7 +17,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
@@ -89,7 +88,6 @@ type Bindings struct {
 	Isolate         func(context.Context, *apikey.APIKey, int64, string, string) error                                                                          // session group ownership checker
 	ResponseOwner   func() session.HTTPResponseOwnerReader                                                                                                      // grouped response ownership reader
 	ReportSelection func(*gatewayprovider.SelectionResult, int64, string, bool, *int)                                                                           // selected provider outcome reporter
-	Stop429         func(*gatewayprovider.ExecutionProvider, int, int, *failover.OAuth429State) bool                                                            // OAuth 429 switch stopping policy
 	Credential      func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider) (string, string, error)                                             // provider request credential resolver
 	ResolveRouting  func(context.Context, *int64, *gatewayprovider.ExecutionProvider, string, provider.OpenAIEndpointCapability) (string, error)                // selected provider eligibility resolver
 	BeginPreemption func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte) (context.Context, func(), bool)                             // session replacement registration callback
@@ -724,12 +722,6 @@ func (t *openAIWSEntryTarget) Report(model string, ok bool, first *int) {
 // scheduler statistics.
 func (t *openAIWSEntryTarget) Switched() {
 	t.root.bindings.Common.Selection.RecordOpenAIProviderSwitchForSelection(t.selection)
-}
-
-// Stop429 asks the bound OAuth policy whether status and switch history end
-// provider replacement.
-func (t *openAIWSEntryTarget) Stop429(status, count int, state *failover.OAuth429State) bool {
-	return t.root.bindings.Stop429(t.provider, status, count, state)
 }
 
 // Credential resolves request credentials for the selected provider and

@@ -13,7 +13,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
@@ -81,7 +80,6 @@ type PlatformPorts struct {
 	// selected-provider credential resolution callback
 	Credential func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider) (string, string, error)
 	// OAuth status-specific retry stopping
-	Stop429      func(*gatewayadapter.ExecutionProvider, int, int, *failover.OAuth429State) bool
 	ReportSwitch func() // AlphaSearch provider transition observation
 }
 

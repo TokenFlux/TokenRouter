@@ -82,17 +82,16 @@ type TempUnscheduler[E Failure] interface {
 // the state supplies no synchronization for concurrent loops.
 type FailoverState[E Failure] struct {
 	observe Observe // optional synchronous recovery event observer
+	retries ProviderRetries
 	// SwitchCount and MaxSwitches count outer provider changes. Same-provider
 	// retries keep this count unchanged; reaching the maximum ends a further switch.
-	SwitchCount            int                // provider switches already consumed
-	MaxSwitches            int                // configured provider switch allowance
-	FailedProviderIDs      map[int64]struct{} // request-local failed provider exclusions
-	SameProviderRetryCount map[int64]int      // retry counts by provider identifier
-	LastFailoverErr        E                  // last classified upstream failure
-	selectionReopened      bool
-	deadlines              map[int64]time.Time
-	permanent              map[int64]struct{} // ineligible for a 503 reopening
-	firstOutputSwitches    int
+	SwitchCount         int                // provider switches already consumed
+	MaxSwitches         int                // configured provider switch allowance
+	FailedProviderIDs   map[int64]struct{} // request-local failed provider exclusions
+	LastFailoverErr     E                  // last classified upstream failure
+	selectionReopened   bool
+	permanent           map[int64]struct{} // ineligible for a 503 reopening
+	firstOutputSwitches int
 }
 
 // Recovery describes the actual selected credential and the failed exchange.
@@ -157,12 +156,10 @@ func NewFailoverState[E Failure](maxSwitches int, observers ...Observe) *Failove
 		observe = observers[0]
 	}
 	return &FailoverState[E]{
-		observe:                observe,
-		MaxSwitches:            maxSwitches,
-		FailedProviderIDs:      make(map[int64]struct{}),
-		permanent:              make(map[int64]struct{}),
-		deadlines:              make(map[int64]time.Time),
-		SameProviderRetryCount: make(map[int64]int),
+		retries: make(ProviderRetries), observe: observe,
+		MaxSwitches:       maxSwitches,
+		FailedProviderIDs: make(map[int64]struct{}),
+		permanent:         make(map[int64]struct{}),
 	}
 }
 
@@ -188,22 +185,11 @@ func (s *FailoverState[E]) Recover(ctx context.Context, service TempUnscheduler[
 		return Decision{Reason: "first_output_exhausted"}
 	}
 	id := attempt.ProviderID
-	count := s.SameProviderRetryCount[id]
-	failure := *policy
-	if deadline := s.deadlines[id]; !deadline.IsZero() && (failure.SameProviderRetryDeadline.IsZero() || deadline.Before(failure.SameProviderRetryDeadline)) {
-		failure.SameProviderRetryDeadline = deadline
-	} else if !failure.SameProviderRetryDeadline.IsZero() {
-		s.deadlines[id] = failure.SameProviderRetryDeadline
+	if retry, ok := s.retries.Reserve(ctx, id, policy, attempt.RetryLimit); ok {
+		s.emit(ctx, "gateway.failover_same_provider_retry", map[string]any{"provider_id": id, "upstream_status": policy.StatusCode, "same_provider_retry_count": retry.Count, "same_provider_retry_max": EffectiveSameProviderRetryLimit(policy, attempt.RetryLimit), "retry_delay": retry.Delay})
+		return Decision{Action: RetrySameProvider, ProviderID: id, Delay: retry.Delay}
 	}
-	if SameProviderRetryAllowed(&failure, count, attempt.RetryLimit) {
-		delay := SameProviderRetryDelayFor(&failure, count+1)
-		if deadline, ok := ctx.Deadline(); !ok || time.Now().Add(delay).Before(deadline) {
-			s.SameProviderRetryCount[id]++
-			s.emit(ctx, "gateway.failover_same_provider_retry", map[string]any{"provider_id": id, "upstream_status": failure.StatusCode, "same_provider_retry_count": count + 1, "same_provider_retry_max": EffectiveSameProviderRetryLimit(&failure, attempt.RetryLimit), "retry_delay": delay})
-			return Decision{Action: RetrySameProvider, ProviderID: id, Delay: delay}
-		}
-	}
-	if failure.RetryableOnSameProvider && service != nil {
+	if policy.RetryableOnSameProvider && service != nil {
 		service.TempUnscheduleRetryableError(ctx, id, err)
 	}
 	return s.Switch(ctx, id)
@@ -283,4 +269,36 @@ func EffectiveSameProviderRetryLimit(failure *FailureInfo, limit int) int {
 		return failure.SameProviderRetryMax
 	}
 	return limit
+}
+
+// ProviderRetries belongs to one request. Each provider has an independent
+// allowance and its earliest observed deadline remains binding.
+type ProviderRetries map[int64]RetryWindow
+
+type RetryWindow struct {
+	Count    int
+	Delay    time.Duration
+	deadline time.Time
+}
+
+func (r ProviderRetries) Reserve(ctx context.Context, id int64, failure *FailureInfo, limit int) (RetryWindow, bool) {
+	if ctx.Err() != nil || failure == nil || !failure.RetryNext {
+		return RetryWindow{}, false
+	}
+	window := r[id]
+	requestDeadline, _ := ctx.Deadline()
+	for _, deadline := range []time.Time{failure.SameProviderRetryDeadline, requestDeadline} {
+		if !deadline.IsZero() && (window.deadline.IsZero() || deadline.Before(window.deadline)) {
+			window.deadline = deadline
+		}
+	}
+	f := *failure
+	f.SameProviderRetryDeadline = window.deadline
+	if !SameProviderRetryAllowed(&f, window.Count, limit) {
+		return RetryWindow{}, false
+	}
+	window.Count++
+	window.Delay = SameProviderRetryDelayFor(&f, window.Count)
+	r[id] = window
+	return window, true
 }

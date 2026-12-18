@@ -76,11 +76,6 @@ func (p *alphaPortsStub) CompleteAlpha(context.Context, AlphaSelection, *forward
 // recovery decisions.
 func (p *alphaPortsStub) SwitchAlpha(AlphaSelection) { p.switched++ }
 
-// StopAlpha429 returns false for every scripted status and switch count.
-// These tests therefore observe budget exhaustion and output handling
-// without a status-specific adapter stop changing the loop path.
-func (p *alphaPortsStub) StopAlpha429(AlphaSelection, int, int) bool { return false }
-
 // ObserveAlpha invokes an optional cancellation callback when retry is
 // observed. The loop emits that event before waiting, so the fixture can
 // test canceled delay without relying on wall-clock sleep.
@@ -105,7 +100,7 @@ func TestAlphaSearchSameProviderBudgetAndCanceledDelay(t *testing.T) {
 	// Use a retryable failure with a short configured wait, so the observer
 	// can exercise cancellation at the same recovery phase as ordinary
 	// same-provider success.
-	retry := AlphaOutcome{Err: errors.New("retry"), Failure: &failover.FailureInfo{RetryableOnSameProvider: true, SameProviderRetryDelay: time.Millisecond}}
+	retry := AlphaOutcome{Err: errors.New("retry"), Failure: &failover.FailureInfo{RetryNext: true, RetryableOnSameProvider: true, SameProviderRetryDelay: time.Millisecond}}
 	p := &alphaPortsStub{outcomes: []AlphaOutcome{retry, {Result: &forward.OpenAIResult{WebSearchCalls: 1}}}}
 	require.Nil(t, RunAlphaSearch(context.Background(), nil, 3, p))
 	require.Equal(t, 2, p.selected)
