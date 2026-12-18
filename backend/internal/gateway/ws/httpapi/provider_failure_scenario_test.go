@@ -63,7 +63,8 @@ func TestOpenAIWSRateLimitFailoverError_OAuthKeepsSameProviderDeadline(t *testin
 	require.True(t, oauthErr.RetryableOnSameProvider)
 	require.False(t, oauthErr.SameProviderRetryDeadline.IsZero())
 	require.Equal(t, 30*time.Second, oauthErr.RetryFailure().SameProviderRetryDelay)
-	require.False(t, failover.SameProviderRetryAllowed(oauthErr.RetryFailure(), 0, 3))
+	_, allowed := failover.ProviderRetries{}.Reserve(t.Context(), 1, oauthErr.RetryFailure(), 3)
+	require.False(t, allowed)
 	require.Equal(t, body, oauthErr.ResponseBody)
 	require.Equal(t, "30", http.Header(oauthErr.ResponseHeaders).Get("Retry-After"))
 

@@ -87,49 +87,29 @@ func TestSameProviderRetryDelayFor(t *testing.T) {
 	})
 }
 
-func TestRetryDeadlineCannotBypassPoolCount(t *testing.T) {
+func TestRetryReservationRespectsAllLimits(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		err := &UpstreamFailoverError{
-			RetryableOnSameProvider:   true,
-			SameProviderRetryDeadline: time.Now().Add(time.Minute),
+		future := time.Now().Add(time.Minute)
+		for _, tc := range []struct {
+			name              string
+			count, limit, max int
+			deadline          time.Time
+			enabled, allowed  bool
+		}{
+			{"disabled", 0, 0, 1, future, true, false},
+			{"count exhausted", 100, 3, 0, future, true, false},
+			{"deadline expired", 0, 100, 0, time.Now().Add(-time.Second), true, false},
+			{"deadline without permission", 0, 3, 0, future, false, false},
+			{"last slot", 2, 3, 0, time.Time{}, true, true},
+			{"at limit", 3, 3, 0, time.Time{}, true, false},
+			{"first capped retry", 0, 3, 1, future, true, true},
+			{"at error cap", 1, 3, 1, future, true, false},
+		} {
+			retries := failover.ProviderRetries{1: {Count: tc.count}}
+			f := &UpstreamFailoverError{RetryableOnSameProvider: tc.enabled, SameProviderRetryDeadline: tc.deadline, SameProviderRetryMax: tc.max}
+			_, ok := retries.Reserve(t.Context(), 1, f.RetryFailure(), tc.limit)
+			require.Equal(t, tc.allowed, ok, tc.name)
 		}
-		require.False(t, failover.SameProviderRetryAllowed(err.RetryFailure(), 100, 0))
-		require.False(t, failover.SameProviderRetryAllowed(err.RetryFailure(), 100, failover.MaxSameProviderRetries))
-		err.SameProviderRetryDeadline = time.Now().Add(-time.Second)
-		require.False(t, failover.SameProviderRetryAllowed(err.RetryFailure(), 0, 100))
-	})
-}
-
-// TestSameProviderRetryAllowedRequiresOptInAndDefaultsToCountLimit checks retry
-// permission before ordinary count eligibility. A future deadline without
-// opt-in is rejected, and the opted-in no-deadline fixture stops when its count
-// reaches the supplied limit.
-func TestSameProviderRetryAllowedRequiresOptInAndDefaultsToCountLimit(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		err := &UpstreamFailoverError{SameProviderRetryDeadline: time.Now().Add(time.Minute)}
-		require.False(t, failover.SameProviderRetryAllowed(err.RetryFailure(), 0, failover.MaxSameProviderRetries))
-
-		err.RetryableOnSameProvider = true
-		err.SameProviderRetryDeadline = time.Time{}
-		require.True(t, failover.SameProviderRetryAllowed(err.RetryFailure(), failover.MaxSameProviderRetries-1, failover.MaxSameProviderRetries))
-		require.False(t, failover.SameProviderRetryAllowed(err.RetryFailure(), failover.MaxSameProviderRetries, failover.MaxSameProviderRetries))
-	})
-}
-
-// TestSameProviderRetryAllowedHonorsErrorMaxBeforeDeadline combines a future
-// deadline with an error-specific one-retry cap. The first retry is eligible,
-// reaching that cap stops retries, and a zero caller allowance remains
-// disabled.
-func TestSameProviderRetryAllowedHonorsErrorMaxBeforeDeadline(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		err := &UpstreamFailoverError{
-			RetryableOnSameProvider:   true,
-			SameProviderRetryDeadline: time.Now().Add(time.Minute),
-			SameProviderRetryMax:      1,
-		}
-		require.True(t, failover.SameProviderRetryAllowed(err.RetryFailure(), 0, failover.MaxSameProviderRetries))
-		require.False(t, failover.SameProviderRetryAllowed(err.RetryFailure(), 1, failover.MaxSameProviderRetries))
-		require.False(t, failover.SameProviderRetryAllowed(err.RetryFailure(), 0, 0), "an explicit zero retry budget remains disabled")
 	})
 }
 
@@ -269,7 +249,8 @@ func TestRetryAfterCannotBeShortenedToFitBudget(t *testing.T) {
 		allowed bool
 	}{{"0.75", true}, {"8", true}, {"9", false}, {"3600", false}} {
 		f := &UpstreamFailoverError{StatusCode: 429, RetryableOnSameProvider: true, ResponseHeaders: map[string][]string{"Retry-After": {tt.value}}}
-		require.Equal(t, tt.allowed, failover.SameProviderRetryAllowed(f.RetryFailure(), 0, 3), tt.value)
+		_, allowed := failover.ProviderRetries{}.Reserve(t.Context(), 1, f.RetryFailure(), 3)
+		require.Equal(t, tt.allowed, allowed, tt.value)
 	}
 }
 

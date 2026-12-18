@@ -70,10 +70,7 @@ func (r *Record) IsPoolMode() bool {
 // DefaultPoolModeRetryCount; parsed values below zero or above
 // MaxPoolModeRetryCount are clamped to those limits.
 //
-// Gateway failover can narrow this count with an error-specific maximum. An
-// uncapped retry deadline is evaluated independently and can admit retries after
-// the ordinary count is spent, so this accessor alone does not impose a limit
-// on every retry path.
+// An error-specific maximum or an earlier deadline can only reduce this allowance.
 func (r *Record) GetPoolModeRetryCount() int {
 	if r == nil || !r.IsPoolMode() || r.Credentials == nil {
 		return DefaultPoolModeRetryCount

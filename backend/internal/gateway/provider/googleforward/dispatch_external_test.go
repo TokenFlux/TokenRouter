@@ -28,15 +28,16 @@ func TestAntigravityClassifiedExchangeFailure(t *testing.T) {
 	for _, tc := range []string{"transport", "dial", "ambiguous", "canceled", "429", "503"} {
 		t.Run(tc, func(t *testing.T) {
 			stub := &queuedHTTPUpstreamStub{}
-			if tc == "transport" {
+			switch tc {
+			case "transport":
 				stub.errors = []error{errors.New("dial tcp: connection refused")}
-			} else if tc == "dial" {
+			case "dial":
 				stub.errors = []error{&net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}}
-			} else if tc == "canceled" {
+			case "canceled":
 				stub.errors = []error{context.Canceled}
-			} else if tc == "ambiguous" {
+			case "ambiguous":
 				stub.errors = []error{io.ErrUnexpectedEOF}
-			} else {
+			default:
 				status := 429
 				body := limited
 				if tc == "503" {

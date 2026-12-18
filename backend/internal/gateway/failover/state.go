@@ -141,17 +141,6 @@ func SameProviderRetryDelayFor(failoverErr *FailureInfo, retryCount int) time.Du
 	return delay
 }
 
-// SameProviderRetryAllowed enforces both limits. A deadline may shorten
-// the configured count window, but cannot extend it or enable a disabled pool.
-func SameProviderRetryAllowed(f *FailureInfo, count, limit int) bool {
-	wait := SameProviderRetryDelayFor(f, count+1)
-	return f.permitsRetry(count, limit, wait) && (RetryWindow{deadline: f.SameProviderRetryDeadline}).allows(time.Now().Add(wait))
-}
-
-func (f *FailureInfo) permitsRetry(count, limit int, wait time.Duration) bool {
-	return f != nil && !f.ProviderBlocked && f.RetryableOnSameProvider && count < EffectiveSameProviderRetryLimit(f, limit) && wait <= MaxRequestScopedRetryDelay
-}
-
 // NewFailoverState creates empty request-local retry and exclusion maps with
 // the supplied switch budget. It retains the first optional observer.
 // Negative switch budgets are stored as supplied.
@@ -326,7 +315,8 @@ func (r ProviderRetries) Reserve(ctx context.Context, id int64, failure *Failure
 	}
 	r[id] = window
 	delay := SameProviderRetryDelayFor(failure, window.Count+1)
-	if !failure.permitsRetry(window.Count, limit, delay) || !window.allows(now.Add(delay)) {
+	if !failure.RetryableOnSameProvider || window.Count >= EffectiveSameProviderRetryLimit(failure, limit) ||
+		delay > MaxRequestScopedRetryDelay || !window.allows(now.Add(delay)) {
 		return RetryWindow{}, false
 	}
 	window.Count++
