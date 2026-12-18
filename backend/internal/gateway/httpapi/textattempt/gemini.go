@@ -213,3 +213,13 @@ func (b *textSession) sendNativeGemini(ctx context.Context, target *gatewaycaptu
 	}
 	return b.nativeResult, err
 }
+
+// derefGroupID returns the pointed-to group identifier or zero for absence.
+// Callers use zero as the missing-group value in session operations; positive
+// group validation remains with request admission.
+func derefGroupID(value *int64) int64 {
+	if value == nil {
+		return 0
+	}
+	return *value
+}

@@ -242,7 +242,6 @@ func TestTextAttemptsHeartbeatCommitEmitsSSEErrorOnFailure(t *testing.T) {
 // must emit an SSE error with Ops status, while non-SSE and terminated streams
 // must skip duplicate fallback output.
 func TestSupportEnsureAnthropicErrorResponse_HeartbeatAndTerminalDedup(t *testing.T) {
-
 	t.Run("heartbeat committed SSE emits error", func(t *testing.T) {
 		rec := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(rec)

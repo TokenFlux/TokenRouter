@@ -39,24 +39,6 @@ import (
 // effective group. Each provider attempt repeats this decision before
 // forwarding begins.
 
-// CheckTextModelPricing checks the billing model this attempt would use after
-// protocol and model resolution. Nil pricing skips price lookup after output
-// eligibility; image-only models use media pricing on supported entries. Supply mapped as the
-// current group-routed name; a route plan supplies its mapping fields and
-// requested name when present.
-//
-// Provider policy interprets mapped to obtain the upstream name, with Compact
-// mappings applied for its eligible Responses profile. WebSocket and HTTP
-// passthrough choose distinct completion billing inputs, then the shared
-// completion selector applies the configured requested, group-mapped or
-// upstream source. The resulting name is checked in the effective Key group,
-// keeping that chosen source authoritative even when another name has a known
-// price.
-func CheckTextModelPricing(ctx context.Context, prices *admission.ModelPricing, key *apikey.APIKey, target *gatewayprovider.ExecutionProvider, requested, mapped string, compact *CompactExecutor, source protocol.ProtocolID) error {
-	_, _, err := ResolveTextModelPricing(ctx, prices, key, target, requested, mapped, compact, source)
-	return err
-}
-
 // ResolveTextModelPricing resolves the attempt's billing model and pricing
 // record after protocol and model resolution, rejecting unpriced models or
 // image-only routes before upstream forwarding.

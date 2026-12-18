@@ -22,14 +22,6 @@ import (
 // model-support attribution.
 type noProviderErrorClassification = gatewayhttp.SelectionErrorResponse
 
-// classifySelectionFailureError refines fallback output using scheduler error
-// evidence. It delegates model-not-found precedence and rate-limit recognition
-// to the shared HTTP classifier, returning fallback when the error supplies no
-// stronger classification.
-func classifySelectionFailureError(err error, fallback noProviderErrorClassification) noProviderErrorClassification {
-	return gatewayhttp.RefineSelectionError(err, fallback)
-}
-
 // classifyNoProviderError diagnoses selection against the effective key's
 // optional group. The routing model controls lookup and displayModel controls
 // client text. Missing key data passes a nil group to the shared classifier's
@@ -71,25 +63,4 @@ func ClassifyNoProviderErrorFromGin(
 		gatewayhttp.MarkOpsClientBusinessLimited(c, gatewayhttp.OpsClientBusinessLimitedReasonLocalModelConfiguration)
 	}
 	return classification
-}
-
-// ClassifyOpenAICompatibleNoProviderErrorFromGin diagnoses compatible model
-// availability for the effective key. Its platform argument comes from the
-// shared compatible-request resolver, allowing mixed-group lookup when that
-// resolver supplies an empty filter.
-func ClassifyOpenAICompatibleNoProviderErrorFromGin(
-	c *gin.Context,
-	diag routing.ModelAvailabilityDiagnoser,
-	apiKey *apikey.APIKey,
-	routingModel string,
-	displayModel string,
-) noProviderErrorClassification {
-	return ClassifyNoProviderErrorFromGin(
-		c,
-		diag,
-		apiKey,
-		routingModel,
-		displayModel,
-		gatewayhttp.OpenAICompatibleRequestPlatform(apiKey),
-	)
 }

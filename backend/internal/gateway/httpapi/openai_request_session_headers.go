@@ -275,26 +275,3 @@ func LogOpenAIRoutingDiagnostics(
 		zap.String("ws_affinity_decision", strings.TrimSpace(wsAffinityDecision)),
 	)
 }
-
-// LogOpenAIRoutingDiagnosticsFromBody logs route values from the final outgoing
-// payload. It derives hint presence from the outgoing header map and passes the
-// transport and WebSocket affinity decision to the shared diagnostic logger.
-func LogOpenAIRoutingDiagnosticsFromBody(
-	ctx context.Context,
-	provider *gatewayprovider.ExecutionProvider,
-	transport string,
-	headers http.Header,
-	body []byte,
-	wsAffinityDecision string,
-) {
-	model, serviceTier := readOpenAIRoutingBodyFields(body)
-	LogOpenAIRoutingDiagnostics(
-		ctx,
-		provider,
-		transport,
-		model,
-		serviceTier,
-		strings.TrimSpace(headers.Get(OpenAICodexRoutingHintHeader)) != "",
-		wsAffinityDecision,
-	)
-}

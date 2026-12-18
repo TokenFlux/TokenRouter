@@ -38,7 +38,7 @@ func TestStreamHeartbeatAccounting(t *testing.T) {
 			}
 			require.Equal(t, count, StreamHeartbeatBytes(c))
 			require.Equal(t, -1, HeartbeatAdjustedWrittenSize(c))
-			require.True(t, StreamHasOnlyHeartbeats(c))
+			require.LessOrEqual(t, HeartbeatAdjustedWrittenSize(c), 0)
 			output := upstream.NewOutputContext(NewResponseSink(c))
 			require.True(t, output.Writer.Written())
 			require.False(t, output.Writer.ContentWritten())
@@ -46,10 +46,15 @@ func TestStreamHeartbeatAccounting(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, output.Writer.ContentWritten())
 			require.Equal(t, len("data: content\n\n"), HeartbeatAdjustedWrittenSize(c))
-			require.False(t, StreamHasOnlyHeartbeats(c))
+			require.Positive(t, HeartbeatAdjustedWrittenSize(c))
 			require.True(t, NewResponseSink(c).OutputState().ContentCommitted)
 		})
 	}
 	require.Zero(t, StreamHeartbeatBytes(nil))
 	require.Equal(t, -1, HeartbeatAdjustedWrittenSize(nil))
+}
+
+func StreamHeartbeatBytes(c *gin.Context) int {
+	count, _ := streamHeartbeatSnapshot(c)
+	return count
 }

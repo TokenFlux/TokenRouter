@@ -4,9 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/TokenFlux/TokenRouter/internal/scheduler"
-
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
+	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
 // count_tokens.go runs Anthropic-style token-count attempts with provider

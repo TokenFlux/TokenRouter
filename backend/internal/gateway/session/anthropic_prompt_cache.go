@@ -2,7 +2,6 @@ package session
 
 import (
 	"bytes"
-	"encoding/json"
 	"encoding/json/jsontext"
 	"fmt"
 	"strings"
@@ -41,38 +40,6 @@ type AnthropicPromptCache struct {
 	// clock supplies concurrent lookup and binding time; injected mutable state
 	// requires caller synchronization.
 	clock func() time.Time
-}
-
-// BuildAnthropicDigestChain hashes supplied system and message JSON bytes into an
-// ordered, role-labelled chain. A nil request or absent usable content returns an
-// empty chain. System null is omitted; messages with empty bytes are omitted,
-// while other message bytes, including null, participate.
-//
-// Only the exact trimmed assistant role receives an assistant prefix. Every
-// other role receives a user prefix, and the raw content representation affects
-// each hash. Callers use this chain for prefix continuity, so reformatting JSON
-// or changing role classification can change which binding matches.
-func BuildAnthropicDigestChain(req *protocolanthropic.AnthropicRequest) string {
-	if req == nil {
-		return ""
-	}
-
-	parts := make([]string, 0, len(req.Messages)+1)
-	if len(req.System) > 0 && strings.TrimSpace(string(req.System)) != "" && strings.TrimSpace(string(req.System)) != "null" {
-		parts = append(parts, "s:"+upstream.ShortHash(req.System))
-	}
-	for _, msg := range req.Messages {
-		content := msg.Content
-		if len(content) == 0 || strings.TrimSpace(string(content)) == "" {
-			continue
-		}
-		prefix := "u"
-		if strings.TrimSpace(msg.Role) == "assistant" {
-			prefix = "a"
-		}
-		parts = append(parts, prefix+":"+upstream.ShortHash(content))
-	}
-	return strings.Join(parts, "-")
 }
 
 // anthropicDigestNamespace separates provider/key pairs with decimal IDs and delimiters.
@@ -173,41 +140,6 @@ func AnthropicDigestPromptCacheKey(digestChain string) string {
 		return ""
 	}
 	return "anthropic-digest-" + upstream.HashSensitiveValueForLog(digestChain)
-}
-
-// AnthropicMetadataPromptCacheKey derives a prompt key from parsed client identity.
-// A nil request, malformed metadata, unrecognized user_id, or blank session ID
-// returns empty. Device, account, and session components are trimmed before joining.
-//
-// The seed includes an anthropic-metadata label and separates the three identity
-// components with vertical bars before hashing. Component values are unescaped,
-// so embedded bars can give distinct identity tuples the same seed. Compatible
-// Messages requests can use this declared identity independently of content changes.
-// The parser defines accepted user_id formats; callers still apply their provider
-// and API Key isolation when using the resulting key.
-func AnthropicMetadataPromptCacheKey(req *protocolanthropic.AnthropicRequest) string {
-	if req == nil || len(req.Metadata) == 0 {
-		return ""
-	}
-	var metadata struct {
-		UserID string `json:"user_id"` // encoded client identity string
-	}
-	// Malformed metadata cannot identify a reusable session; let the caller
-	// choose its other prompt-key evidence by returning an empty candidate.
-	if err := json.Unmarshal(req.Metadata, &metadata); err != nil {
-		return ""
-	}
-	parsed := protocolanthropic.ParseMetadataUserID(metadata.UserID)
-	if parsed == nil || strings.TrimSpace(parsed.SessionID) == "" {
-		return ""
-	}
-	seed := strings.Join([]string{
-		"anthropic-metadata",
-		strings.TrimSpace(parsed.DeviceID),
-		strings.TrimSpace(parsed.AccountUUID),
-		strings.TrimSpace(parsed.SessionID),
-	}, "|")
-	return "anthropic-metadata-" + upstream.HashSensitiveValueForLog(seed)
 }
 
 // BuildAnthropicDigestChainBytes hashes top-level system and messages[].content
@@ -412,23 +344,6 @@ func formatAnthropicMetadataPromptCacheKey(userID string) string {
 		strings.TrimSpace(parsed.SessionID),
 	}, "|")
 	return "anthropic-metadata-" + upstream.HashSensitiveValueForLog(seed)
-}
-
-// CloneAnthropicDigestRequest returns a shallow request copy with separate nonempty
-// system bytes and message-slice storage. Nil returns nil; message content,
-// metadata, and other nested values remain shared and need caller-controlled mutation.
-func CloneAnthropicDigestRequest(req *protocolanthropic.AnthropicRequest) *protocolanthropic.AnthropicRequest {
-	if req == nil {
-		return nil
-	}
-	cp := *req
-	if len(req.System) > 0 {
-		cp.System = append(json.RawMessage(nil), req.System...)
-	}
-	if len(req.Messages) > 0 {
-		cp.Messages = append([]protocolanthropic.AnthropicMessage(nil), req.Messages...)
-	}
-	return &cp
 }
 
 // now returns the configured clock reading for cache expiration calculations.

@@ -8,6 +8,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
+type retryProviderKey struct{}
+
 // generic_selection_routes.go selects provider execution data from model
 // routes, session bindings, and the ordinary group pool.
 // A model route supplies a preferred provider list inside the already admitted
@@ -399,8 +401,6 @@ func WithRetryProvider(ctx context.Context, id int64) context.Context {
 	}
 	return context.WithValue(ctx, retryProviderKey{}, id)
 }
-
-type retryProviderKey struct{}
 
 func RetryProvider(ctx context.Context) int64 {
 	id, _ := ctx.Value(retryProviderKey{}).(int64)

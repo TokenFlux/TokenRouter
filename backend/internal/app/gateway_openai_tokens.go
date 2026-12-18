@@ -54,17 +54,6 @@ func (p openAITokenExecution) TokenSessionHash(c *gin.Context, body []byte) stri
 	return gatewayhttp.GenerateOpenAISessionHash(c, body)
 }
 
-// SelectCount delegates platform-aware auxiliary selection and wraps its
-// returned provider. An absent provider returns nil with the selection error;
-// an available provider is retained together with any returned error.
-func (p openAITokenExecution) SelectCount(ctx context.Context, group *int64, hash, model, platform string) (gatewayhttp.OpenAICountTarget, error) {
-	value, err := p.choices.SelectProviderForTokenCount(ctx, group, hash, model, provider.OpenAIEndpointCapabilityTextGeneration, platform)
-	if value == nil {
-		return nil, err
-	}
-	return openAITokenTarget{source: p.OpenAIAuxiliary, value: value}, err
-}
-
 // SelectInputTokens selects a counting provider with select-only scheduler
 // context, enforcing Responses continuation affinity when previousResponseID is
 // supplied. Absent or failed selection returns an empty result; when selection
@@ -97,12 +86,6 @@ func (t openAITokenTarget) Snapshot() provider.ProviderSnapshot {
 // RetryLimit returns the selected provider's same-provider retry count for
 // counting.
 func (t openAITokenTarget) RetryLimit() int { return t.value.View().GetPoolModeRetryCount() }
-
-// ForwardCount delegates Anthropic-shaped token counting to the selected
-// auxiliary executor.
-func (t openAITokenTarget) ForwardCount(ctx context.Context, c *gin.Context, body []byte, model string) error {
-	return t.source.ForwardCountTokensAsAnthropic(ctx, c, t.value, body, model)
-}
 
 // ForwardInputTokens delegates Responses input-token forwarding using the
 // selected provider.

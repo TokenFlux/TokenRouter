@@ -91,7 +91,7 @@ func TestClassifyNoProviderError_NilDiagnoser_Falls503(t *testing.T) {
 func TestClassifySelectionFailureError_RateLimitedPool(t *testing.T) {
 	fallback := noProviderErrorClassification{Status: http.StatusServiceUnavailable, ErrType: "api_error", Message: "Service temporarily unavailable"}
 
-	got := classifySelectionFailureError(
+	got := gatewayhttp.RefineSelectionError(
 		fmt.Errorf("no available providers supporting model: gpt-5.6-sol (total=3 eligible=0 model_rate_limited=3)"),
 		fallback,
 	)
@@ -99,8 +99,8 @@ func TestClassifySelectionFailureError_RateLimitedPool(t *testing.T) {
 	require.Equal(t, http.StatusTooManyRequests, got.Status)
 	require.Equal(t, "rate_limit_error", got.ErrType)
 	require.Contains(t, got.Message, "rate-limited")
-	require.Equal(t, fallback, classifySelectionFailureError(fmt.Errorf("model_rate_limited=0"), fallback))
-	require.Equal(t, fallback, classifySelectionFailureError(fmt.Errorf("no available providers"), fallback))
+	require.Equal(t, fallback, gatewayhttp.RefineSelectionError(fmt.Errorf("model_rate_limited=0"), fallback))
+	require.Equal(t, fallback, gatewayhttp.RefineSelectionError(fmt.Errorf("no available providers"), fallback))
 }
 
 // TestClassifyNoProviderError_NilAPIKey_Falls503 supplies a diagnoser but no
@@ -187,7 +187,7 @@ func TestClassifyOpenAICompatibleNoProviderErrorUsesMixedPool(t *testing.T) {
 		},
 	}
 
-	cls := ClassifyOpenAICompatibleNoProviderErrorFromGin(c, fd, apiKey, "grok-4.5", "grok-4.5")
+	cls := ClassifyNoProviderErrorFromGin(c, fd, apiKey, "grok-4.5", "grok-4.5", gatewayhttp.OpenAICompatibleRequestPlatform(apiKey))
 
 	require.Equal(t, http.StatusNotFound, cls.Status)
 	require.Equal(t, "model_not_found", cls.ErrType)
@@ -314,7 +314,7 @@ func TestClassifySelectionFailureError_ModelNotFoundIsNotOverriddenByRateLimited
 		ModelNotFound: true,
 	}
 
-	got := classifySelectionFailureError(
+	got := gatewayhttp.RefineSelectionError(
 		fmt.Errorf("no available OpenAI providers supporting model: gpt-5.3-codex "+
 			"(pool=9, filtered: model_not_supported=8 model_rate_limited=1)"),
 		modelNotFound,
@@ -334,7 +334,7 @@ func TestClassifySelectionFailureError_CallSiteChainKeepsModelNotFoundAttributio
 	apiKey := &apikey.APIKey{GroupID: ptrInt64(43)}
 
 	cls := ClassifyNoProviderErrorFromGin(c, fd, apiKey, "gpt-5.3-codex", "gpt-5.3-codex", capability.PlatformOpenAI)
-	cls = classifySelectionFailureError(
+	cls = gatewayhttp.RefineSelectionError(
 		fmt.Errorf("no available OpenAI providers supporting model: gpt-5.3-codex "+
 			"(pool=9, filtered: model_not_supported=8 model_rate_limited=1)"),
 		cls,
@@ -359,7 +359,7 @@ func TestClassifySelectionFailureError_StillUpgradesNonModelNotFoundFallback(t *
 		Message: "Service temporarily unavailable",
 	}
 
-	got := classifySelectionFailureError(
+	got := gatewayhttp.RefineSelectionError(
 		fmt.Errorf("no available providers supporting model: gpt-5.6-sol (total=3 eligible=0 model_rate_limited=3)"),
 		fallback,
 	)

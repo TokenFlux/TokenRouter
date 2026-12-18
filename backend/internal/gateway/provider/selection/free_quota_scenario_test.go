@@ -44,7 +44,7 @@ func TestOpenAIProviderSchedulerLoadBalanceAppliesGrokFreeQuotaGate(t *testing.T
 		return len(providerIDs(filtered)) == 1 && providerIDs(filtered)[0] == 2
 	}, 2*time.Second, 10*time.Millisecond)
 
-	core, scope := picker.platformSelector()
+	core, scope := picker.platformSelectorForContext(context.Background())
 	result, _, _, _, err := core.SelectByLoadBalance(context.Background(), schedulercore.PlatformSelectionInput{GroupID: selectionFixtureGroupID(context.Background()), Platform: capability.PlatformGrok})
 	selection := scope.restore(result)
 

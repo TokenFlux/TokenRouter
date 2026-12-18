@@ -30,12 +30,6 @@ import (
 // result conversion use the same lookup, carrying release handles and wait
 // plans back to the gateway after selection.
 
-// platformSelector builds a compatible scheduler adapter using a background
-// context when no request context is supplied.
-func (s *compatiblePicker) platformSelector() (*schedulercore.PlatformSelector, *projectionScope) {
-	return s.platformSelectorForContext(context.Background())
-}
-
 // platformSelectorForContext builds a compatible scheduler adapter with a new
 // per-call target lookup bound to reqCtx. Callers supply a picker with its
 // constructed Compatible service; optional repository, cache, and snapshot

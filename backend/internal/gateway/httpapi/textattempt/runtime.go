@@ -28,7 +28,7 @@ import (
 // runtime.go owns immutable request input, group state and the current provider attempt.
 
 type textSession struct {
-	repairs        upstream.RepairBudget
+	repairs        *upstream.RepairBudget
 	source         protocol.ProtocolID
 	promptCacheKey string
 	switchCount    int
@@ -54,8 +54,8 @@ type textSession struct {
 	body, forwardBody, sessionHashBody                                       []byte
 	reqModel, forwardModel, sessionHash, previousResponseID, requestPlatform string
 
-	reqStream, nativeCompactionV2, legacyCompact, requireCompact bool
-	streamStarted                                                *bool
+	reqStream, nativeCompactionV2, requireCompact bool
+	streamStarted                                 *bool
 
 	selectionCtx       context.Context
 	groupMapping       routing.GroupMappingResult
@@ -96,6 +96,7 @@ func (r *Runtime) Open(ctx context.Context, in execution.Request, sink upstream.
 	// The admitted body is immutable. Rebuild provider-specific bytes from
 	// this snapshot on every attempt, even after a failed conversion.
 	base := textSession{
+		repairs:  new(upstream.RepairBudget),
 		bindings: r.bindings,
 		c:        output.HTTP,
 		apiKey:   apikey.CopyAPIKey(in.Funding.Key),
@@ -115,7 +116,6 @@ func (r *Runtime) Open(ctx context.Context, in execution.Request, sink upstream.
 		requestPlatform:    in.Text.Platform,
 		reqStream:          in.Stream,
 		nativeCompactionV2: in.Text.NativeCompactionV2,
-		legacyCompact:      in.Text.LegacyCompact,
 		requireCompact:     in.Text.RequireCompact,
 		streamStarted:      output.StreamStarted,
 		selectionCtx:       in.Text.SelectionContext,

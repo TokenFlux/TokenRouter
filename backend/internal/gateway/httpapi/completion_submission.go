@@ -55,15 +55,6 @@ func NewCompletionSubmission(pool *completion.UsageRecordWorkerPool, openAI bool
 	}}
 }
 
-// NewQoderCompletionSubmission does not retry ordinary pool-rejected tasks inline.
-// With no pool, it runs tasks with source values in a context detached from cancellation.
-// The constructor enables PreserveSourceValues while leaving stopped-pool
-// fallback and inline panic recovery disabled. Mandatory submission still uses
-// SubmitTask's mandatory-overflow rule regardless of this constructor's ordinary policy.
-func NewQoderCompletionSubmission(pool *completion.UsageRecordWorkerPool) CompletionSubmission {
-	return CompletionSubmission{pool: pool, options: completion.SubmissionOptions{PreserveSourceValues: true}}
-}
-
 // CompletionContext snapshots correlation fields and the model mapping chain for completion work.
 // Missing HTTP request data supplies a background source. The delegated snapshot
 // holds completion correlation values rather than the mutable Gin context, and

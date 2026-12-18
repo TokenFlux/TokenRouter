@@ -13,8 +13,7 @@
 //
 // File groups:
 //   - basic_selection.go, scoring.go, generic_selection*.go,
-//     platform_selection*.go, platform_basic_selection.go, and
-//     gemini_selection.go order eligible metadata.
+//     platform_selection*.go and platform_basic_selection.go order eligible metadata.
 //   - selection.go, selection_context.go, lease.go, runtime.go,
 //     bucket_lease.go, and live_lease.go own selection inputs, request
 //     resources, and worker lifetimes.

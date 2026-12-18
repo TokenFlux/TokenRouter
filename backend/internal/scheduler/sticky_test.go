@@ -20,11 +20,11 @@ func TestDefaultOpenAIProviderScheduler_ShouldEscapeStickyProvider_ThresholdBoun
 	stats.Report(providerID, true, &ttft)
 	stats.Report(providerID, false, nil)
 	stats.Report(providerID, true, nil)
-	reason, errorRate, observedTTFT, shouldEscape := ShouldEscapeSticky(stats, providerID, policy.StickyEscapeConfig{
+	reason, errorRate, observedTTFT, shouldEscape := ShouldEscapeStickyModelsAt(stats, providerID, policy.StickyEscapeConfig{
 		Enabled:   true,
 		TtftMs:    15000,
 		ErrorRate: 0.5,
-	})
+	}, stats.nowTime())
 	require.False(t, shouldEscape)
 	require.Empty(t, reason)
 	require.InDelta(t, 0.16, errorRate, 1e-9)
@@ -33,18 +33,18 @@ func TestDefaultOpenAIProviderScheduler_ShouldEscapeStickyProvider_ThresholdBoun
 	for range 4 {
 		stats.Report(providerID, false, nil)
 	}
-	reason, errorRate, _, shouldEscape = ShouldEscapeSticky(stats, providerID, policy.StickyEscapeConfig{
+	reason, errorRate, _, shouldEscape = ShouldEscapeStickyModelsAt(stats, providerID, policy.StickyEscapeConfig{
 		Enabled:   true,
 		TtftMs:    15000,
 		ErrorRate: 1,
-	})
+	}, stats.nowTime())
 	require.False(t, shouldEscape)
 	require.Empty(t, reason)
-	reason, errorRate, observedTTFT, shouldEscape = ShouldEscapeSticky(stats, providerID, policy.StickyEscapeConfig{
+	reason, errorRate, observedTTFT, shouldEscape = ShouldEscapeStickyModelsAt(stats, providerID, policy.StickyEscapeConfig{
 		Enabled:   true,
 		TtftMs:    15000,
 		ErrorRate: errorRate,
-	})
+	}, stats.nowTime())
 	require.False(t, shouldEscape)
 	require.Empty(t, reason)
 	require.InDelta(t, 0.655936, errorRate, 1e-9)
@@ -65,12 +65,12 @@ func TestShouldEscapeStickyAt_ConsecutiveFailuresAndStaleTTFT(t *testing.T) {
 	stats.ReportForModel(providerID, "gpt-5.4", false, nil, lowAlpha)
 	stats.ReportForModel(providerID, "gpt-5.4", false, nil, lowAlpha)
 
-	reason, errorRate, _, shouldEscape := ShouldEscapeStickyAt(stats, providerID, "gpt-5.4", policy.StickyEscapeConfig{
+	reason, errorRate, _, shouldEscape := ShouldEscapeStickyModelsAt(stats, providerID, policy.StickyEscapeConfig{
 		Enabled:             true,
 		TtftMs:              15000,
 		ErrorRate:           0.25,
 		ConsecutiveFailures: 2,
-	}, now)
+	}, now, "gpt-5.4")
 	require.True(t, shouldEscape)
 	require.Equal(t, "consecutive_failures", reason)
 	require.True(t, IsHealthStickyEscapeReason(reason))
@@ -90,11 +90,11 @@ func TestShouldEscapeStickyAt_ConsecutiveFailuresAndStaleTTFT(t *testing.T) {
 
 	// After 25 idle minutes, TTFT freshness drops below 0.25 so stale slowness
 	// no longer forces permanent sticky escape.
-	reason, _, _, shouldEscape = ShouldEscapeStickyAt(stats, providerID, "gpt-5.4", policy.StickyEscapeConfig{
+	reason, _, _, shouldEscape = ShouldEscapeStickyModelsAt(stats, providerID, policy.StickyEscapeConfig{
 		Enabled:   true,
 		TtftMs:    15000,
 		ErrorRate: 0.5,
-	}, now.Add(25*time.Minute))
+	}, now.Add(25*time.Minute), "gpt-5.4")
 	require.False(t, shouldEscape)
 	require.Empty(t, reason)
 }

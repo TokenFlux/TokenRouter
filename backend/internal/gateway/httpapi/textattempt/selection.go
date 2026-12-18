@@ -23,8 +23,6 @@ import (
 
 func (b *textSession) Select(excluded map[int64]struct{}, pin int64) (textflow.Selection, error) {
 	b.reqLog.Debug("openai.provider_selecting", zap.Int("excluded_provider_count", len(excluded)))
-	var scheduleDecision scheduler.PlatformDecision
-	var err error
 	selectStart := time.Now()
 	ctx := b.selectionCtx
 	if ctx == nil {

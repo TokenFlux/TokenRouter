@@ -6,15 +6,13 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"go.uber.org/zap"
-
-	"github.com/TokenFlux/TokenRouter/internal/protocol"
-
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 

@@ -61,30 +61,6 @@ func StickyKey(hash string) string {
 	return "openai:" + hash
 }
 
-// ShouldEscapeSticky compares shared provider feedback at the runtime's clock
-// with the supplied request policy and returns the observed values and escape
-// reason. Disabled policy, missing stats, or nonpositive IDs produce no escape.
-func ShouldEscapeSticky(stats *RuntimeStats, providerID int64, cfg policy.StickyEscapeConfig) (reason string, errorRate float64, ttft float64, shouldEscape bool) {
-	if !cfg.Enabled || stats == nil || providerID <= 0 {
-		return "", 0, 0, false
-	}
-	return ShouldEscapeStickyAt(stats, providerID, "", cfg, stats.nowTime())
-}
-
-// ShouldEscapeStickyAt compares time-decayed provider and model feedback at
-// now with cfg and returns the escape reason alongside observed error fraction
-// and latency. Disabled policy, missing stats, or nonpositive IDs produce no
-// escape.
-func ShouldEscapeStickyAt(
-	stats *RuntimeStats,
-	providerID int64,
-	model string,
-	cfg policy.StickyEscapeConfig,
-	now time.Time,
-) (reason string, errorRate float64, ttft float64, shouldEscape bool) {
-	return ShouldEscapeStickyModelsAt(stats, providerID, cfg, now, model)
-}
-
 // ShouldEscapeStickyModelsAt compares time-decayed provider and model feedback
 // at now across ordered candidate model aliases and returns the escape reason
 // with observed error fraction and latency. Disabled policy, missing stats, or

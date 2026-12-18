@@ -1,15 +1,13 @@
 package session
 
 import (
-	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
-
-	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 )
 
 // TestAnthropicPromptCacheScopePrefixAndExpiry binds and extends a Messages digest
@@ -81,19 +79,13 @@ func TestBuildAnthropicDigestChainBytesAndMetadataKeyParity(t *testing.T) {
 		]
 	}`)
 
-	var req protocolanthropic.AnthropicRequest
-	require.NoError(t, json.Unmarshal(body, &req))
-
-	require.Equal(t, BuildAnthropicDigestChain(&req), BuildAnthropicDigestChainBytes(body))
-	require.NotEmpty(t, BuildAnthropicDigestChainBytes(body))
-	require.Equal(t, AnthropicMetadataPromptCacheKey(&req), AnthropicMetadataPromptCacheKeyBytes(body))
+	parts := strings.Split(BuildAnthropicDigestChainBytes(body), "-")
+	require.Len(t, parts, 4)
+	for i, role := range []string{"s:", "u:", "a:", "u:"} {
+		require.True(t, strings.HasPrefix(parts[i], role))
+	}
 	require.NotEmpty(t, AnthropicMetadataPromptCacheKeyBytes(body))
-
-	nullSysBody := []byte(`{"model":"claude-sonnet-4-5","system":null,"messages":[{"role":"user","content":"hi"}]}`)
-	var nullSysReq protocolanthropic.AnthropicRequest
-	require.NoError(t, json.Unmarshal(nullSysBody, &nullSysReq))
-	require.Equal(t, BuildAnthropicDigestChain(&nullSysReq), BuildAnthropicDigestChainBytes(nullSysBody))
-
+	require.Equal(t, BuildAnthropicDigestChainBytes([]byte(`{"messages":[{"role":"user","content":"hi"}]}`)), BuildAnthropicDigestChainBytes([]byte(`{"system":null,"messages":[{"role":"user","content":"hi"}]}`)))
 	require.Empty(t, BuildAnthropicDigestChainBytes(nil))
 	require.Empty(t, BuildAnthropicDigestChainBytes([]byte(`{invalid`)))
 	require.Empty(t, AnthropicMetadataPromptCacheKeyBytes([]byte(`{"metadata":{"user_id":"plain"}}`)))

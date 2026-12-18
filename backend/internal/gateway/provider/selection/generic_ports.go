@@ -134,20 +134,6 @@ func (g *projectionScope) oldValues(values []schedulercore.FlowProvider) []gatew
 	return out
 }
 
-// pointers converts each execution pointer and registers it in this
-// invocation's lookup. Nil slices remain nil, and nil elements stay nil so
-// scheduler callers retain the source candidate shape.
-func (g *projectionScope) pointers(values []*gatewayprovider.ExecutionProvider) []*schedulercore.FlowProvider {
-	if values == nil {
-		return nil
-	}
-	out := make([]*schedulercore.FlowProvider, len(values))
-	for i, a := range values {
-		out[i] = g.provider(a)
-	}
-	return out
-}
-
 // selection converts a gateway result for scheduler callbacks using this
 // scope's provider association. Nil input remains nil; release and wait handles
 // stay shared, while present feedback alpha values receive a separate value.

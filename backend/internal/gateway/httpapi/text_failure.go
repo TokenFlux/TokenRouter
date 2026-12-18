@@ -30,7 +30,7 @@ func WriteTextFailure(c *gin.Context, source protocol.ProtocolID, rules *errorpo
 			if kind == "server_error" {
 				kind = "api_error"
 			}
-			if status == 529 {
+			if failure != nil && failure.StatusCode == 529 && status == http.StatusServiceUnavailable && kind == "upstream_error" {
 				kind = "overloaded_error"
 			}
 			DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(c, status, kind, message, stream)

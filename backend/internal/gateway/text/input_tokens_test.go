@@ -32,7 +32,7 @@ func (p *inputTokenFixture) Context() context.Context { return p.ctx }
 // Select returns provider one with one same-provider retry and records its
 // exclusion. The fixture observes the supplied exclusion set instead of
 // enforcing it, so tests inspect the loop's produced state.
-func (p *inputTokenFixture) Select(ids map[int64]struct{}) (Selection, bool, error) {
+func (p *inputTokenFixture) Select(ids map[int64]struct{}, _ int64) (Selection, bool, error) {
 	p.selected++
 	_, yes := ids[1]
 	p.excluded = append(p.excluded, yes)
@@ -84,8 +84,8 @@ func TestInputTokensRetryBoundaries(t *testing.T) {
 		cancel()
 		p := &inputTokenFixture{ctx: ctx, results: []*AttemptFailure{{Cause: failure, Policy: &failover.FailureInfo{RetryNext: true, RetryableOnSameProvider: true}}}}
 		RunInputTokens(p, 3)
-		require.Equal(t, 1, p.selected)
-		require.Equal(t, 1, p.forwarded)
+		require.Zero(t, p.selected)
+		require.Zero(t, p.forwarded)
 		require.False(t, p.exhausted)
 	})
 	t.Run("切换时排除失败提供商", func(t *testing.T) {

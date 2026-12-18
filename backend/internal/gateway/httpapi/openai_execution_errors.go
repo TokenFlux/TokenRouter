@@ -95,26 +95,6 @@ func WriteForwardAnthropicErrorBody(c *gin.Context, statusCode int, body []byte)
 	c.Data(statusCode, "application/json; charset=utf-8", wrapped)
 }
 
-// BuildForwardAnthropicStreamError encodes trimmed type and message in an
-// Anthropic SSE error. The returned string includes event and data lines with
-// a blank terminator; serialization failure uses the fixed policy-rejection
-// envelope.
-func BuildForwardAnthropicStreamError(errType, message string) string {
-	payload, err := json.Marshal(gin.H{
-		"type": "error",
-		"error": gin.H{
-			"type":    strings.TrimSpace(errType),
-			"message": strings.TrimSpace(message),
-		},
-	})
-	// A failed serialization still needs complete protocol framing; return the
-	// fixed rejection event so the caller can end the active client stream.
-	if err != nil {
-		return `event: error` + "\n" + `data: {"type":"error","error":{"type":"invalid_request_error","message":"Request blocked by upstream cyber-security policy"}}` + "\n\n"
-	}
-	return "event: error\ndata: " + string(payload) + "\n\n"
-}
-
 // WriteForwardChatError marks terminal response state before writing the Chat
 // JSON error, or emits a terminal SSE error frame when event-stream framing is
 // already committed. Callers provide the chosen client status and live context;
@@ -147,26 +127,6 @@ func WriteForwardChatErrorBody(c *gin.Context, statusCode int, body []byte) {
 		return
 	}
 	c.Data(statusCode, "application/json; charset=utf-8", body)
-}
-
-// BuildForwardChatStreamError encodes a trimmed classification code and
-// message in Chat SSE data. The error type is invalid_request_error, and a
-// serialization failure returns the fixed cyber-policy payload with complete
-// SSE termination.
-func BuildForwardChatStreamError(code, message string) string {
-	payload, err := json.Marshal(gin.H{
-		"error": gin.H{
-			"type":    "invalid_request_error",
-			"code":    strings.TrimSpace(code),
-			"message": strings.TrimSpace(message),
-		},
-	})
-	// A failed serialization still needs complete protocol framing; return the
-	// fixed rejection event so the caller can end the active client stream.
-	if err != nil {
-		return `data: {"error":{"type":"invalid_request_error","code":"cyber_policy","message":"Request blocked by upstream cyber-security policy"}}` + "\n\n"
-	}
-	return "data: " + string(payload) + "\n\n"
 }
 
 // WriteForwardResponsesFallbackError writes the selected error type and

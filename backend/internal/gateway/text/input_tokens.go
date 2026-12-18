@@ -2,8 +2,10 @@ package text
 
 import (
 	"context"
+	"errors"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
+	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
 // input_tokens.go runs Responses input-token counting with separate
@@ -32,7 +34,7 @@ type InputTokensPorts interface {
 	// reports availability. It can return provider resources owned by Forward, and
 	// selection failure receives the last classified attempt for terminal
 	// formatting.
-	Select(map[int64]struct{}) (Selection, bool, error)
+	Select(map[int64]struct{}, int64) (Selection, bool, error)
 	// SelectionFailed handles selection error or unavailable target alongside
 	// preceding failure and availability evidence. The adapter owns final output;
 	// the loop performs no new Forward after this callback.
@@ -65,16 +67,23 @@ type InputTokensPorts interface {
 // directly and leaves provider health effects, request output and resources to
 // adapters.
 func RunInputTokens(p InputTokensPorts, maxSwitches int) {
-	excluded := make(map[int64]struct{})
-	same := make(map[int64]int)
-	var last *AttemptFailure
-	switches := 0
-	for {
-		selected, available, err := p.Select(excluded)
+	state := failover.NewFailoverState[*AttemptFailure](maxSwitches)
+	var pin int64
+	for p.Context().Err() == nil {
+		selected, available, err := p.Select(state.FailedProviderIDs, pin)
 		if err != nil || !available {
-			p.SelectionFailed(err, last, available)
+			if pin != 0 && (err == nil || errors.Is(err, scheduler.ErrNoAvailableProviders)) {
+				if state.Switch(p.Context(), pin).Action == failover.SwitchProvider {
+					pin = 0
+					continue
+				}
+				p.Exhausted(state.LastFailoverErr)
+				return
+			}
+			p.SelectionFailed(err, state.LastFailoverErr, available)
 			return
 		}
+		pin = 0
 		failure := p.Forward(selected)
 		if failure == nil {
 			return
@@ -83,27 +92,20 @@ func RunInputTokens(p InputTokensPorts, maxSwitches int) {
 			p.ForwardFailed(selected, failure.Cause)
 			return
 		}
-		if !failure.Policy.RetryNext {
-			p.Exhausted(failure)
-			return
-		}
-		// Retain the classified failure before same-provider retry so a follow-up
-		// selection error preserves the upstream cause even with zero exclusions.
-		last = failure
-		if failure.Policy.RetryableOnSameProvider && same[selected.Provider.ID] < selected.RetryLimit {
-			same[selected.Provider.ID]++
-			// Forward has already released its selected provider resource. When the wait
-			// observes cancellation, return before selecting or forwarding another count attempt.
-			if !failover.SleepWithContext(p.Context(), failover.SameProviderRetryDelay) {
+		d := state.Recover(p.Context(), nil, failover.Recovery{ProviderID: selected.Provider.ID, RetryLimit: selected.RetryLimit}, failure)
+		switch d.Action {
+		case failover.SwitchProvider:
+			continue
+		case failover.RetrySameProvider:
+			pin = d.ProviderID
+			if !failover.SleepWithContext(p.Context(), d.Delay) {
 				return
 			}
-			continue
-		}
-		excluded[selected.Provider.ID] = struct{}{}
-		if switches >= maxSwitches {
-			p.Exhausted(failure)
+		default:
+			if p.Context().Err() == nil {
+				p.Exhausted(failure)
+			}
 			return
 		}
-		switches++
 	}
 }

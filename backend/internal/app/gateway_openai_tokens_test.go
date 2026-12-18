@@ -37,14 +37,14 @@ func TestOpenAITokenAssemblyKeepsReadAndStopBoundaries(t *testing.T) {
 		writer := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(writer)
 		body := &protocolGateTrackingReader{}
-		c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages/count_tokens", body)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses/input_tokens", body)
 		c.Set(string(keyhttp.ContextKeyAPIKey), &apikey.APIKey{ID: 9, UserID: 7})
 		c.Set(authctx.ContextKeyUser, authctx.AuthSubject{UserID: 7})
 		if stopped {
 			second.ResponsesInputTokens(c)
 			require.Contains(t, writer.Body.String(), "Service is shutting down")
 		} else {
-			first.CountTokens(c)
+			first.ResponsesInputTokens(c)
 			require.Contains(t, writer.Body.String(), "Service temporarily unavailable")
 		}
 		require.Equal(t, http.StatusServiceUnavailable, writer.Code)

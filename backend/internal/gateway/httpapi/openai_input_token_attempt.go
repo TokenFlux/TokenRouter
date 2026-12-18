@@ -14,6 +14,7 @@ import (
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
+	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
 // openai_input_token_attempt.go adapts input-token provider selection and
@@ -52,9 +53,9 @@ func (p *inputTokensAttemptBridge) Context() context.Context { return p.c.Reques
 // retry limit. It records routing latency even on errors. Failed or absent
 // targets return unavailable; a successful target replaces the adapter's
 // current selection.
-func (p *inputTokensAttemptBridge) Select(excluded map[int64]struct{}) (textflow.Selection, bool, error) {
+func (p *inputTokensAttemptBridge) Select(excluded map[int64]struct{}, pin int64) (textflow.Selection, bool, error) {
 	start := time.Now()
-	selected, err := p.ports.Execution.SelectInputTokens(p.Context(), p.key.GroupID, p.call.PreviousResponseID, p.call.SessionHash, p.call.Model, p.call.RoutingModel, excluded, p.call.Platform)
+	selected, err := p.ports.Execution.SelectInputTokens(scheduler.WithRetryProvider(p.Context(), pin), p.key.GroupID, p.call.PreviousResponseID, p.call.SessionHash, p.call.Model, p.call.RoutingModel, excluded, p.call.Platform)
 	SetOpsLatencyMs(p.c, OpsRoutingLatencyMsKey, time.Since(start).Milliseconds())
 	if err != nil {
 		return textflow.Selection{}, false, err
@@ -62,8 +63,14 @@ func (p *inputTokensAttemptBridge) Select(excluded map[int64]struct{}) (textflow
 	if selected.Target == nil {
 		return textflow.Selection{}, false, nil
 	}
-	p.selection = selected
 	provider := selected.Target.Snapshot()
+	if pin != 0 && provider.ID != pin {
+		if selected.Release != nil {
+			selected.Release()
+		}
+		return textflow.Selection{}, false, scheduler.ErrNoAvailableProviders
+	}
+	p.selection = selected
 	SetOpsSelectedProvider(p.c, provider)
 	return textflow.Selection{Provider: provider, RetryLimit: selected.Target.RetryLimit()}, true, nil
 }

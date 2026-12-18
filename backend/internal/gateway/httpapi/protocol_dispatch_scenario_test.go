@@ -528,18 +528,6 @@ func (*tokenExecutionContract) ApplyUserPromptReplacementToBody(_ context.Contex
 	return body
 }
 
-// SelectCount records selection and requires the fixed session, mapped model
-// and unspecified platform. It returns provider one for direct Messages count
-// forwarding, with the serial counter available for call-order assertions.
-func (f *tokenExecutionContract) SelectCount(_ context.Context, _ *int64, hash, model, platform string) (OpenAICountTarget, error) {
-	f.events = append(f.events, "select")
-	f.selections++
-	require.Equal(f.t, "token-session", hash)
-	require.Equal(f.t, "group-model", model)
-	require.Empty(f.t, platform)
-	return tokenContractTarget{f: f, id: 1}, nil
-}
-
 // SelectInputTokens records numbered provider selection while checking client
 // and mapped model identity separately. Second selection requires provider one
 // excluded; each returned release callback records invocation, so tests can
@@ -569,19 +557,6 @@ func (t tokenContractTarget) Snapshot() providercore.ProviderSnapshot {
 // RetryLimit disables retry on the same token fixture provider.
 func (tokenContractTarget) RetryLimit() int { return 0 }
 
-// ForwardCount records exchange order after requiring auth latency observation
-// and mapped body/model identity. It writes the fixed input_tokens 17 response,
-// allowing the test to compare adapter preparation with native count output.
-func (t tokenContractTarget) ForwardCount(_ context.Context, c *gin.Context, body []byte, model string) error {
-	_, observed := c.Get(OpsAuthLatencyMsKey)
-	require.True(t.f.t, observed)
-	t.f.events = append(t.f.events, "forward")
-	require.Equal(t.f.t, "group-model", model)
-	require.Equal(t.f.t, "group-model", gjson.GetBytes(body, "model").String())
-	c.JSON(http.StatusOK, gin.H{"input_tokens": 17})
-	return nil
-}
-
 // ForwardInputTokens records exchange order and requires mapped body model
 // identity. Provider one returns retryable 503; another target writes
 // input_tokens 17, exposing provider exclusion and release order through the
@@ -603,33 +578,20 @@ func (t tokenContractTarget) ForwardInputTokens(_ context.Context, c *gin.Contex
 // funding/planning order, two released attempts for Responses failover, and the
 // same successful token-count JSON.
 func TestOpenAITokensNativeHTTPContracts(t *testing.T) {
-	for _, inputTokens := range []bool{false, true} {
-		name := "messages-count"
-		if inputTokens {
-			name = "responses-input"
-		}
-		t.Run(name, func(t *testing.T) {
-			fixture := &tokenExecutionContract{t: t}
-			handler := NewOpenAITokensHandler(OpenAITokenOptions{MaxSwitches: 2}, OpenAITokenPorts{Execution: fixture, Funding: fixture, Diagnoser: routing.ModelAvailabilityDiagnoserFunc(unexpectedCountModelDiagnosis), ResolvedDiagnoser: routing.ModelAvailabilityDiagnoserFunc(unexpectedCountModelDiagnosis)}, fixture)
-			writer := httptest.NewRecorder()
-			c, _ := gin.CreateTestContext(writer)
-			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses/input_tokens", strings.NewReader(`{"model":"client-model","input":"hello","messages":[{"role":"user","content":"hello"}]}`))
-			group := int64(7)
-			c.Set(string(keyhttp.ContextKeyAPIKey), &apikey.APIKey{ID: 9, UserID: 7, GroupID: &group, Group: &routing.Group{
-				ID: group, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIResponses},
-			}})
-			c.Set(authctx.ContextKeyUser, authctx.AuthSubject{UserID: 7})
-			if inputTokens {
-				handler.ResponsesInputTokens(c)
-				require.Equal(t, []string{"funding", "plan", "session", "select", "forward", "release", "select", "forward", "release"}, fixture.events)
-			} else {
-				handler.CountTokens(c)
-				require.Equal(t, []string{"plan", "funding", "session", "select", "forward"}, fixture.events)
-			}
-			require.Equal(t, http.StatusOK, writer.Code)
-			require.JSONEq(t, `{"input_tokens":17}`, writer.Body.String())
-		})
-	}
+	fixture := &tokenExecutionContract{t: t}
+	handler := NewOpenAITokensHandler(OpenAITokenOptions{MaxSwitches: 2}, OpenAITokenPorts{Execution: fixture, Funding: fixture, Diagnoser: routing.ModelAvailabilityDiagnoserFunc(unexpectedCountModelDiagnosis), ResolvedDiagnoser: routing.ModelAvailabilityDiagnoserFunc(unexpectedCountModelDiagnosis)}, fixture)
+	writer := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(writer)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses/input_tokens", strings.NewReader(`{"model":"client-model","input":"hello","messages":[{"role":"user","content":"hello"}]}`))
+	group := int64(7)
+	c.Set(string(keyhttp.ContextKeyAPIKey), &apikey.APIKey{ID: 9, UserID: 7, GroupID: &group, Group: &routing.Group{
+		ID: group, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIResponses},
+	}})
+	c.Set(authctx.ContextKeyUser, authctx.AuthSubject{UserID: 7})
+	handler.ResponsesInputTokens(c)
+	require.Equal(t, []string{"funding", "plan", "session", "select", "forward", "release", "select", "forward", "release"}, fixture.events)
+	require.Equal(t, http.StatusOK, writer.Code)
+	require.JSONEq(t, `{"input_tokens":17}`, writer.Body.String())
 }
 
 // TestProtocolForwardUsesConfiguredTarget pairs four provider platforms with

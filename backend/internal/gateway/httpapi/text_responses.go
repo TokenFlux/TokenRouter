@@ -266,7 +266,7 @@ func (h *TextHandler) prepareResponses(c *gin.Context, in *textIngress) {
 		AttemptBody: forwardBody, Text: execution.TextState{
 			SessionHashBody: sessionHashBody, ForwardModel: forwardModel,
 			PreviousResponseID: previousResponseID, NativeCompactionV2: nativeCompactionV2,
-			LegacyCompact: legacyCompact, RequireCompact: legacyCompact,
+			RequireCompact:   legacyCompact,
 			SelectionContext: selectionCtx, RequiredCapability: capability,
 		},
 	})

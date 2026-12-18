@@ -1217,11 +1217,11 @@ func TestOpenAIGatewayService_SelectProviderForModelWithExclusions_AdvancedGroup
 	require.Zero(t, concurrencyCache.acquireCalls, "仅选提供商入口不得占用真实并发槽")
 }
 
-// TestOpenAIGatewayService_SelectProviderForTokenCount_DoesNotAcquireGenerationSlot
+// TestSelectProviderForModelDoesNotAcquireGenerationSlot
 // mixes platforms and endpoint capabilities with a full generation target.
 // Token counting selects the eligible requested-platform provider and makes no
 // generation-slot acquisition.
-func TestOpenAIGatewayService_SelectProviderForTokenCount_DoesNotAcquireGenerationSlot(t *testing.T) {
+func TestSelectProviderForModelDoesNotAcquireGenerationSlot(t *testing.T) {
 	ctx := context.Background()
 	groupID := int64(10115)
 	acquiredIDs := make([]int64, 0)
@@ -1266,14 +1266,7 @@ func TestOpenAIGatewayService_SelectProviderForTokenCount_DoesNotAcquireGenerati
 		},
 	}, &config.Config{})
 
-	provider, err := svc.SelectProviderForTokenCount(
-		ctx,
-		&groupID,
-		"",
-		"gpt-5.1",
-		providercore.OpenAIEndpointCapabilityTextGeneration,
-		capability.PlatformOpenAI,
-	)
+	provider, err := svc.SelectProviderForModel(ctx, &groupID, "", "gpt-5.1")
 	require.NoError(t, err)
 	require.NotNil(t, provider)
 	require.Equal(t, int64(36501), provider.Record.ID)

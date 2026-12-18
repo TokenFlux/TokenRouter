@@ -71,16 +71,6 @@ func (s *AntigravityExecutor) ForwardConverted(
 	return s.Runtime.ForwardConverted(ctx, NewGoogleBoundary(c, s.Runtime.Options, true), a, source, body)
 }
 
-// Forward delegates Anthropic Messages execution to the bound Antigravity
-// runtime's ForwardConverted entry with request-local HTTP output. The caller
-// retains provider selection and completion ownership, including any partial
-// result returned with an error.
-func (s *AntigravityExecutor) Forward(
-	ctx context.Context, c *gin.Context, a *gatewayadapter.ExecutionProvider, body []byte,
-) (*forward.MessagesResult, error) {
-	return s.Runtime.ForwardConverted(ctx, NewGoogleBoundary(c, s.Runtime.Options, true), a, protocol.ProtocolAnthropicMessages, body)
-}
-
 // ForwardGemini delegates a Gemini-format attempt to Antigravity. Optional
 // session settings identify the binding to clear on rate limits. Output uses the
 // native client format; outer orchestration owns provider switching and

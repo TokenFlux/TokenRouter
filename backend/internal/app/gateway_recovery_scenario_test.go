@@ -1,6 +1,7 @@
 package app
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -18,7 +19,7 @@ func TestRecoveryGrokPoolAfterRateLimit(t *testing.T) {
 	upstream.failureStatus[802] = 503
 	upstream.mu.Unlock()
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest("POST", "/openai/v1/responses", strings.NewReader(`{"model":"grok","input":"hello","stream":false}`))
+	r := httptest.NewRequest(http.MethodPost, "/openai/v1/responses", strings.NewReader(`{"model":"grok","input":"hello","stream":false}`))
 	r.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(w, r)
 	t.Logf("status=%d providers=%v", w.Code, upstream.providerHits())

@@ -27,8 +27,12 @@ type openAIProviderLoadPlan struct {
 // fixture targets and loads. It copies candidate IDs, priorities, and scores
 // from the plan snapshot into the value used by assertions.
 func (s *compatiblePicker) buildOpenAIProviderLoadPlan(ctx context.Context, req schedulercore.PlatformSelectionInput, values []*gatewayprovider.ExecutionProvider, loads map[int64]*schedulercore.ProviderLoadInfo) openAIProviderLoadPlan {
-	core, scope := s.platformSelector()
-	plan := core.BuildPlan(ctx, req, scope.pointers(values), loads)
+	core, scope := s.platformSelectorForContext(context.Background())
+	flowProviders := make([]*schedulercore.FlowProvider, len(values))
+	for i, value := range values {
+		flowProviders[i] = scope.provider(value)
+	}
+	plan := core.BuildPlan(ctx, req, flowProviders, loads)
 	var candidates []schedulercore.CandidateScore
 	for _, value := range plan.CandidatesSnapshot() {
 		candidates = append(candidates, schedulercore.CandidateScore{Provider: &schedulercore.ScoreProvider{ID: value.Provider.ID, Priority: value.Provider.Priority}, Score: value.Score})
@@ -270,7 +274,7 @@ func TestOpenAIGatewayService_SelectProviderWithScheduler_DBFreshGroupRecheckRel
 
 	scheduler := &compatiblePicker{service: svc}
 
-	core, scope := scheduler.platformSelector()
+	core, scope := scheduler.platformSelectorForContext(context.Background())
 	candidates := []schedulercore.PlatformCandidateScore{
 		{Provider: scope.provider(stalePrimary), LoadInfo: &schedulercore.ProviderLoadInfo{ProviderID: stalePrimary.Record.ID}},
 		{Provider: scope.provider(staleBackup), LoadInfo: &schedulercore.ProviderLoadInfo{ProviderID: staleBackup.Record.ID}},

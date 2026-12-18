@@ -47,7 +47,7 @@ func (b *textSession) SelectionFailure(err error, excluded int, last *textflow.A
 	if gatewayhttp.WriteGroupSelectionBusinessError(b.c, err, b.streamStarted != nil && *b.streamStarted, keyhttp.GetAPIKeyFromContext, gatewaycapture.ModelDisplayCatalogue{}, func(status int, kind, msg string, _ bool) { b.writeError(status, kind, "", msg) }) {
 		return
 	}
-	if b.legacyCompact && errors.Is(err, scheduler.ErrNoAvailableCompactProviders) {
+	if b.requireCompact && errors.Is(err, scheduler.ErrNoAvailableCompactProviders) {
 		gatewayhttp.MarkOpsRoutingCapacityLimited(b.c)
 		b.writeError(http.StatusServiceUnavailable, "compact_not_supported", "", "No available providers support /responses/compact")
 		return

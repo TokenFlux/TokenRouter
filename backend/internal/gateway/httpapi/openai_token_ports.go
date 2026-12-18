@@ -14,7 +14,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewaysession "github.com/TokenFlux/TokenRouter/internal/gateway/session"
-	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -28,19 +27,6 @@ import (
 // reader, response-ownership reader, and request-local body cache, then use
 // the dedicated count loops to execute auxiliary queries with their own error
 // output.
-
-// OpenAICountTarget binds a selected provider snapshot to one
-// Messages-compatible count.
-type OpenAICountTarget interface {
-	// Snapshot returns selected-provider metadata for count observations
-	// and error logs.
-	Snapshot() provider.ProviderSnapshot
-	// ForwardCount executes the selected target's Messages-compatible token
-	// query. Callers supply mapped body bytes and the provider-layer model.
-	// The target writes count or protocol error output and returns its
-	// execution error.
-	ForwardCount(context.Context, *gin.Context, []byte, string) error
-}
 
 // InputTokensTarget binds provider metadata and retry allowance to native input
 // counting.
@@ -83,11 +69,6 @@ type OpenAITokenExecution interface {
 	// reused through any native preflight retries associated with the same
 	// request.
 	TokenSessionHash(*gin.Context, []byte) string
-	// SelectCount selects a compatible count target using group, session,
-	// model, and platform. This operation uses slot-free selection after
-	// group admission. A target may accompany an error; callers
-	// forward only when selection succeeds.
-	SelectCount(context.Context, *int64, string, string, string) (OpenAICountTarget, error)
 	// SelectInputTokens selects a native count target using group, optional
 	// previous_response_id, session hash, client and routing models, and an
 	// excluded-provider set. Selection uses select-only scheduler context.
@@ -151,15 +132,6 @@ func (p OpenAITokenPorts) Dependencies(c *gin.Context, log *zap.Logger) bool {
 	return false
 }
 
-// AllowsMessages reports whether a copied key's group permits Messages protocol
-// input. Missing key or group returns true for this adapter check. Earlier
-// authentication and later entry validation establish whether the request can
-// proceed.
-func (OpenAITokenPorts) AllowsMessages(key *apikey.APIKey) bool {
-	key = apikey.CopyAPIKey(key)
-	return key == nil || key.Group == nil || key.Group.AllowsClientProtocol(protocol.ProtocolAnthropicMessages)
-}
-
 // PolicyDenied marks the token request as limited by local protocol policy.
 func (OpenAITokenPorts) PolicyDenied(c *gin.Context) {
 	MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
@@ -195,14 +167,6 @@ func (OpenAITokenPorts) PreviousKind(id string) string {
 // preflight request.
 func (p OpenAITokenPorts) ValidateOwner(ctx context.Context, group int64, id string, user, key int64) (bool, error) {
 	return gatewaysession.ValidateHTTPResponseOwner(ctx, p.ResponseOwner, group, id, user, key)
-}
-
-// MessageProviderModel trims the group model and registers its model-trace
-// stage. The key parameter is unused by this adapter. Callers keep the client
-// model separately for diagnostics and pass this returned name to provider
-// selection.
-func (OpenAITokenPorts) MessageProviderModel(ctx context.Context, key *apikey.APIKey, model string) string {
-	return ResolveOpenAIMessagesProviderLayerModelForRequest(ctx, model)
 }
 
 // MappedBodyCache creates a request-local cache of model-rewritten body bytes.

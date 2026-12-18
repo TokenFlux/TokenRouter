@@ -45,17 +45,16 @@ type TextState struct {
 
 	// PromptCacheKey identifies the client prompt cache scope.
 	ForwardModel, PreviousResponseID, PromptCacheKey string
-	// NativeCompactionV2, LegacyCompact, and RequireCompact carry independently
+	// NativeCompactionV2 and RequireCompact carry independently
 	// prepared compaction choices into OpenAI attempts. The adapter resolves these
 	// flags before execution, and provider capability checks use the retained
 	// requirement.
 	// NativeCompactionV2 selects the native compaction request form.
-	// LegacyCompact marks the legacy compact request form.
 	// RequireCompact requests a compact-capable provider target.
-	NativeCompactionV2, LegacyCompact, RequireCompact bool
-	RequiredCapability                                provider.OpenAIEndpointCapability // required OpenAI endpoint capability
-	RoutingStart                                      time.Time                         // routing phase start wall-clock time
-	Mapping                                           routing.GroupMappingResult        // resolved group model mapping result
+	NativeCompactionV2, RequireCompact bool
+	RequiredCapability                 provider.OpenAIEndpointCapability // required OpenAI endpoint capability
+	RoutingStart                       time.Time                         // routing phase start wall-clock time
+	Mapping                            routing.GroupMappingResult        // resolved group model mapping result
 
 	Protocol protocol.ProtocolID // inbound wire protocol, independent of the selected provider
 

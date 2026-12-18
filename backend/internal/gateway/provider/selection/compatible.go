@@ -137,47 +137,6 @@ func resolveCompatibleModelRejectionPool(
 	)
 }
 
-// SelectProviderForTokenCount selects an unbilled target after platform, model,
-// capability, and runtime checks. It uses basic slot-free selection even for
-// auxiliary counting, so the caller can invoke counting without occupying
-// generation capacity.
-func (s *Compatible) SelectProviderForTokenCount(
-	ctx context.Context,
-	groupID *int64,
-	sessionHash string,
-	requestedModel string,
-	requiredCapability providercore.OpenAIEndpointCapability,
-	platform string,
-) (*gatewayprovider.ExecutionProvider, error) {
-	ctx = s.withOpenAIQuotaAutoPauseContext(ctx)
-	return s.selectProviderForModelWithExclusions(
-		ctx,
-		groupID,
-		platform,
-		sessionHash,
-		requestedModel,
-		nil,
-		false,
-		0,
-		requiredCapability,
-	)
-}
-
-// noAvailableOpenAISelectionErrorForRoutingWithDetails classifies compatible
-// selection exhaustion for the caller. Compact rejection takes precedence,
-// followed by routing's typed model error when the first supplied provider
-// collection supports that diagnosis under the lazily resolved group policy
-// and request effort.
-//
-// Other failures carry the client model and optional details in
-// openAINoAvailableSelectionError. That wrapper keeps ErrNoAvailableProviders
-// available through errors.Is while retaining the human-readable pool
-// diagnostics. Model support uses routingModel, keeping the provider-layer name
-// separate from the client name shown in the error.
-func noAvailableOpenAISelectionErrorForRoutingWithDetails(ctx context.Context, resolvePolicy func() *routing.GroupPolicyView, requestedModel string, routingModel string, compactBlocked bool, details string, providers ...[]gatewayprovider.ExecutionProvider) error {
-	return noAvailableOpenAISelectionErrorForPool(ctx, nil, selectionGroupIDFromContext(ctx), "", resolvePolicy, requestedModel, routingModel, compactBlocked, details, providers...)
-}
-
 // noAvailableOpenAISelectionErrorForPool classifies compatible selection
 // exhaustion using static model support and optional persistent group-member
 // confirmation. Policy lookup runs lazily only after persistent static checks

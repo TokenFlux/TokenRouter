@@ -14,15 +14,6 @@ import "github.com/gin-gonic/gin"
 // a heartbeat between the two reads and incorrectly close a retry window.
 // Ordinary request-side counters remain serialized by the request goroutine.
 
-// StreamHeartbeatBytes returns the combined bytes accepted from all heartbeat
-// sources for this request. Nil contexts return zero; callers serialize ordinary
-// request-side recording before inspecting the accumulated count.
-// @project-doc docs/architecture/gateway_request_lifecycle.md#sse_keepalive
-func StreamHeartbeatBytes(c *gin.Context) int {
-	count, _ := streamHeartbeatSnapshot(c)
-	return count
-}
-
 // HeartbeatAdjustedWrittenSize reports response bytes after excluding every
 // recorded heartbeat source. Nil output returns Gin's unwritten sentinel, -1.
 //

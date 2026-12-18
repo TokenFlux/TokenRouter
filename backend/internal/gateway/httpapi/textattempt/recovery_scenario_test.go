@@ -10,9 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/require"
-
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
@@ -24,8 +23,8 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/text"
-	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -33,23 +32,35 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
-type reviewSessions struct {
+type registrationLog struct {
 	scheduler.SessionLimitCache
 	dropped []int64
-}
-
-func (c *reviewSessions) UnregisterSession(_ context.Context, id int64, _ string) error {
-	c.dropped = append(c.dropped, id)
-	return nil
 }
 
 type ruleRepo struct {
 	errorpolicy.ErrorPassthroughRepository
 }
 
+type recoveryProviders struct {
+	selection.Providers
+	failure   error
+	providers []gatewayprovider.ExecutionProvider
+}
+
+type recoverySessions struct {
+	registrationLog
+	registered []int64
+}
+
+func (c *registrationLog) UnregisterSession(_ context.Context, id int64, _ string) error {
+	c.dropped = append(c.dropped, id)
+	return nil
+}
+
 func (ruleRepo) List(context.Context) ([]*errorpolicy.ErrorPassthroughRule, error) {
 	return []*errorpolicy.ErrorPassthroughRule{{Name: "Review", Enabled: true, Platforms: []string{"antigravity"}, MatchMode: "any", ErrorCodes: []int{503}, ResponseCode: new(429), CustomMessage: new("custom-review"), SkipSLA: true}}, nil
 }
+
 func TestRecoveryMessagesHonorsFailedProviderRule(t *testing.T) {
 	svc := errorpolicy.NewErrorPassthroughService(ruleRepo{}, nil)
 	if e := svc.StartContext(t.Context()); e != nil {
@@ -73,16 +84,11 @@ func TestRecoveryMessagesHonorsFailedProviderRule(t *testing.T) {
 	}
 }
 
-type reviewRepo struct {
-	selection.Providers
-	failure   error
-	providers []gatewayprovider.ExecutionProvider
-}
-
-func (r *reviewRepo) ListSchedulableByGroupIDAndPlatforms(_ context.Context, _ int64, _ []string) ([]gatewayprovider.ExecutionProvider, error) {
+func (r *recoveryProviders) ListSchedulableByGroupIDAndPlatforms(_ context.Context, _ int64, _ []string) ([]gatewayprovider.ExecutionProvider, error) {
 	return r.providers, r.failure
 }
-func (r *reviewRepo) GetByID(_ context.Context, id int64) (*gatewayprovider.ExecutionProvider, error) {
+
+func (r *recoveryProviders) GetByID(_ context.Context, id int64) (*gatewayprovider.ExecutionProvider, error) {
 	for _, v := range r.providers {
 		if v.Record.ID == id {
 			return &v, nil
@@ -91,24 +97,23 @@ func (r *reviewRepo) GetByID(_ context.Context, id int64) (*gatewayprovider.Exec
 	return nil, errors.New("provider unbound")
 }
 
-type reviewLiveSessions struct {
-	reviewSessions
-	registered []int64
-}
-
-func (s *reviewLiveSessions) RegisterSession(_ context.Context, id int64, _ string, _ int, _ time.Duration) (bool, error) {
+func (s *recoverySessions) RegisterSession(_ context.Context, id int64, _ string, _ int, _ time.Duration) (bool, error) {
 	s.registered = append(s.registered, id)
 	return true, nil
 }
+
 func TestRecoveryPinnedProviderUnavailable(t *testing.T) {
 	for _, mode := range []routing.GroupSchedulerType{routing.GroupSchedulerTypeBasic, routing.GroupSchedulerTypeAdvanced} {
-		t.Run(string(mode), func(t *testing.T) { testProviderDisappearsDuringRetry(t, mode) })
+		for _, budget := range []int{1, 2} {
+			t.Run(fmt.Sprintf("%s/budget-%d", mode, budget), func(t *testing.T) { testProviderDisappearsDuringRetry(t, mode, budget) })
+		}
 	}
 }
-func testProviderDisappearsDuringRetry(t *testing.T, mode routing.GroupSchedulerType) {
-	sessions := &reviewLiveSessions{}
+
+func testProviderDisappearsDuringRetry(t *testing.T, mode routing.GroupSchedulerType, budget int) {
+	sessions := &recoverySessions{}
 	group := &routing.Group{ID: 91, Hydrated: true, SchedulerType: mode, Status: routing.StatusActive, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages}}
-	repo := &reviewRepo{}
+	repo := &recoveryProviders{}
 	for i := 1; i <= 3; i++ {
 		p := gatewayprovider.NewExecutionProvider(&provider.Record{ID: int64(i), Priority: i, Platform: "anthropic", Type: "oauth", Status: provider.StatusActive, Schedulable: true, Concurrency: 2, GroupIDs: []int64{91}, Extra: map[string]any{"max_sessions": 1}, Credentials: map[string]any{"model_whitelist": []string{"*"}}})
 		repo.providers = append(repo.providers, *p)
@@ -120,7 +125,8 @@ func testProviderDisappearsDuringRetry(t *testing.T, mode routing.GroupScheduler
 	c, _ := gin.CreateTestContext(rec)
 	c.Request = httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", nil)
 	var attempts []int64
-	rt := New(Bindings{Sessions: SessionPorts{New: generic.NewSessionAttempts, Track: generic.TrackSessionAttempt},
+	rt := New(Bindings{
+		Sessions:  SessionPorts{New: generic.NewSessionAttempts, Track: generic.TrackSessionAttempt},
 		Selection: SelectionPorts{SelectText: choices.SelectText},
 		Forward: ForwardPorts{Exchange: func(_ context.Context, _ *gin.Context, p *gatewayprovider.ExecutionProvider, _ gatewayhttp.TextExchange) (*forward.OpenAIResult, error) {
 			attempts = append(attempts, p.Record.ID)
@@ -132,15 +138,24 @@ func testProviderDisappearsDuringRetry(t *testing.T, mode routing.GroupScheduler
 				return nil, &forward.UpstreamFailoverError{StatusCode: 502, RetryableOnSameProvider: true, SameProviderRetryDelay: time.Millisecond}
 			}
 			return &forward.OpenAIResult{Model: "claude-test"}, nil
-		}}})
+		}},
+	})
 	s := &textSession{bindings: rt.bindings, c: c, source: protocol.ProtocolAnthropicMessages, reqLog: zap.NewNop(), streamStarted: new(bool), apiKey: &apikey.APIKey{ID: 1, Group: group, GroupID: &group.ID}, reqModel: "claude-test", forwardModel: "claude-test", sessionHash: "user-session"}
-	out, err := text.Run(text.Options{MaxSwitches: 1}, s)
-	t.Logf("max=1 provider sequence=%v switches=%d servedBy=%d registered=%v sessionsUnregistered=%v err=%v", attempts, s.switchCount, out.Provider.ID, sessions.registered, sessions.dropped, err)
+	out, err := text.Run(text.Options{MaxSwitches: budget}, s)
+	if budget == 2 {
+		require.NoError(t, err)
+		require.Equal(t, []int64{1, 2, 3}, attempts)
+		require.Equal(t, int64(3), out.Provider.ID)
+		require.Equal(t, 2, s.switchCount)
+		require.ElementsMatch(t, []int64{1, 2}, sessions.dropped)
+		return
+	}
 	require.Error(t, err)
 	require.Equal(t, []int64{1, 2}, attempts)
 	require.Equal(t, 1, s.switchCount)
 	require.ElementsMatch(t, sessions.registered, sessions.dropped)
 }
+
 func TestRecoveryMessageCapabilityFailure(t *testing.T) {
 	for _, proto := range []protocol.ProtocolID{protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIChatCompletions, protocol.ProtocolGeminiGenerateContent} {
 		rec := httptest.NewRecorder()
@@ -154,6 +169,7 @@ func TestRecoveryMessageCapabilityFailure(t *testing.T) {
 		}
 	}
 }
+
 func TestRecoveryRateLimitPermitsIndependentProviderPool(t *testing.T) {
 	s := failover.NewFailoverState[*text.AttemptFailure](10)
 	a := failover.Recovery{ProviderID: 1}
@@ -165,10 +181,11 @@ func TestRecoveryRateLimitPermitsIndependentProviderPool(t *testing.T) {
 		t.Error("unexpected retry sequence")
 	}
 }
+
 func TestRecoveryGeminiRedactsSelectionDiagnostics(t *testing.T) {
 	group := &routing.Group{ID: 91, Hydrated: true, Status: routing.StatusActive, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent}}
 	ctx := requeststate.WithClientProtocol(requeststate.WithGroup(t.Context(), group), protocol.ProtocolGeminiGenerateContent)
-	repo := &reviewRepo{}
+	repo := &recoveryProviders{}
 	choices := selection.NewCompatible(selection.CompatibleDependencies{Reads: selection.Reads{Providers: repo}}, selection.DefaultOptions())
 	input := selection.TextRequest{GroupID: &group.ID, RequestedModel: "gpt-5", RoutingModel: "gpt-5"}
 	_, _, err := choices.SelectText(ctx, input)
@@ -202,8 +219,8 @@ func TestRecoveryGeminiRedactsSelectionDiagnostics(t *testing.T) {
 func TestRecoveryMessagesImageOnlyModelRejected(t *testing.T) {
 	group := &routing.Group{ID: 91, Hydrated: true, Status: routing.StatusActive, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages}}
 	ctx := requeststate.WithClientProtocol(requeststate.WithGroup(t.Context(), group), protocol.ProtocolAnthropicMessages)
-	ctx = routing.WithModelAttributes(ctx, &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}})
-	repo := &reviewRepo{}
+	ctx = routing.WithModelAttributes(ctx, testkit.RuntimeReaders(nil).Attributes)
+	repo := &recoveryProviders{}
 	p := gatewayprovider.NewExecutionProvider(&provider.Record{ID: 7, Platform: "openai", Type: "apikey", Status: provider.StatusActive, Schedulable: true, Concurrency: 2, GroupIDs: []int64{91}, Credentials: map[string]any{"model_whitelist": []string{"*"}, "upstream_protocols": []any{"openai_responses"}}})
 	repo.providers = []gatewayprovider.ExecutionProvider{*p}
 	choices := selection.NewCompatible(selection.CompatibleDependencies{Reads: selection.Reads{Providers: repo}}, selection.DefaultOptions())

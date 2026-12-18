@@ -73,23 +73,6 @@ func RecordStreamHeartbeat(c *gin.Context, written int) {
 	c.Set(gatewayStreamHeartbeatBytesKey, bytes+written)
 }
 
-// StreamHasOnlyHeartbeats reports whether positive recorded keepalive bytes
-// account for the complete writer size. Missing contexts, writers or accounting
-// return false, so an unrecorded output cannot qualify merely because its body
-// resembles a heartbeat.
-//
-// The comparison combines all heartbeat counters with the writer's current byte
-// count. Any extra byte makes it false; it classifies output by recorded size
-// rather than parsing event contents. Callers coordinate recording with output
-// before using the result to decide whether a terminal failure may be appended.
-func StreamHasOnlyHeartbeats(c *gin.Context) bool {
-	if c == nil || c.Writer == nil {
-		return false
-	}
-	heartbeatBytes, size := streamHeartbeatSnapshot(c)
-	return heartbeatBytes > 0 && size == heartbeatBytes
-}
-
 // NewConcurrencyHelper binds slot management and wait output to HTTP requests.
 // Nonpositive intervals use DefaultPingInterval. A nonnil first supplied
 // resolver replaces effective-Key lookup; later variadic entries are ignored
