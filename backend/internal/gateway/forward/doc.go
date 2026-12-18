@@ -22,6 +22,6 @@
 //     adapter contracts, and OAuth client preparation.
 //   - failure.go, grok_credential_failure.go, invalid_json.go, qoder_error.go, and
 //     upstream_warning.go carry classified failures or captured warning evidence.
-//   - result.go, openai_result.go, messages_result.go, and response_observer.go keep
+//   - result.go, openai_result.go, and response_observer.go keep
 //     usage, replay values, and raw model/tier observations for completion.
 package forward

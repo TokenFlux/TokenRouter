@@ -70,7 +70,7 @@ func (s *Gemini) ForwardConverted(
 	targetProvider *gatewayprovider.ExecutionProvider,
 	source protocol.ProtocolID,
 	body []byte,
-) (*forward.MessagesResult, error) {
+) (*forward.Result, error) {
 	switch source {
 	case protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIResponses, protocol.ProtocolOpenAIChatCompletions:
 	default:
@@ -220,7 +220,7 @@ func (s *Gemini) ForwardConverted(
 		requestID                  string
 		upstreamHeaders            http.Header
 		reasoningEffort            *string
-		compatibilityResult        *forward.MessagesResult
+		compatibilityResult        *forward.Result
 		stopped                    bool
 		alreadyPresentedInClassify bool
 	)
@@ -301,7 +301,7 @@ func (s *Gemini) ForwardConverted(
 
 	target.BeforeResponse = func(respCtx context.Context, resp *http.Response, requestIDHeader string) (bool, error) {
 		var callbackErr error
-		compatibilityResult, callbackErr = func() (*forward.MessagesResult, error) {
+		compatibilityResult, callbackErr = func() (*forward.Result, error) {
 			requestID = resp.Header.Get(requestIDHeader)
 			if requestID == "" {
 				requestID = resp.Header.Get("x-goog-request-id")
@@ -347,7 +347,7 @@ func (s *Gemini) ForwardConverted(
 	imageSize := pricing.NormalizeImageBillingTierOrDefault(imageInputSize)
 	imageCount := max(c.imageCount(originalModel, mappedModel), result.ObservedImages)
 
-	return &forward.MessagesResult{
+	return &forward.Result{
 		RequestID:             requestID,
 		UpstreamHeaders:       result.UpstreamHeaders,
 		UpstreamResponseModel: result.UpstreamResponseModel,
@@ -637,7 +637,7 @@ func (s *Gemini) writeConvertedClientError(
 }
 
 // extractConvertedGeminiEffort derives the recorded reasoning effort attached
-// to MessagesResult for OpenAI Responses, Chat Completions (including Cursor
+// to Result for OpenAI Responses, Chat Completions (including Cursor
 // input-shaped Chat requests carrying top-level reasoning_effort), or
 // StripEffort Anthropic Messages requests. Non-stripped Anthropic Messages
 // requests return nil so outer completion fills effort rules.

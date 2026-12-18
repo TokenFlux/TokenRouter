@@ -199,7 +199,7 @@ func (b *textSession) forwardGemini(requestCtx context.Context) textflow.Outcome
 }
 
 // sendNativeGemini replays signatures only after the route passes pricing.
-func (b *textSession) sendNativeGemini(ctx context.Context, target *gatewaycapture.ExecutionProvider) (*forwardcore.MessagesResult, error) {
+func (b *textSession) sendNativeGemini(ctx context.Context, target *gatewaycapture.ExecutionProvider) (*forwardcore.Result, error) {
 	body, err := b.prepareNativeAttemptBody(ctx, target)
 	if err != nil {
 		gatewayhttp.MarkOpsClientBusinessLimited(b.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)

@@ -10,7 +10,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
@@ -400,15 +399,4 @@ func (a *attempt) observeImages(body []byte) {
 // and request names cannot fabricate billable output when a response contains none.
 func (a *attempt) imageCount(_, _ string) int {
 	return a.Images
-}
-
-// messagesResult returns a new outer MessagesResult when forwarding
-// observations exist. Reference-valued fields remain shared with the original
-// result, and nil input returns nil for absent completion observations.
-func messagesResult(value *forward.Result) *forward.MessagesResult {
-	if value == nil {
-		return nil
-	}
-	copy := forward.MessagesResult(*value)
-	return &copy
 }

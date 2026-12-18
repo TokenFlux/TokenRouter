@@ -25,7 +25,7 @@ import (
 func (s *Antigravity) ForwardGemini(
 	ctx context.Context, output Output, provider *gatewayprovider.ExecutionProvider,
 	originalModel, action string, stream bool, body []byte, options ...forwardcore.GeminiSessionOption,
-) (*forwardcore.MessagesResult, error) {
+) (*forwardcore.Result, error) {
 	ctx = requeststate.WithClientProtocol(ctx, protocol.ProtocolGeminiGenerateContent)
 	if routing.ModelAttributesFromContext(ctx) == nil {
 		ctx = routing.WithModelAttributes(ctx, s.Attributes)
@@ -56,5 +56,5 @@ func (s *Antigravity) ForwardGemini(
 	}
 	adapter.prefix = input.Prefix
 	result, err := forwardcore.Gemini(ctx, adapter, input)
-	return messagesResult(result), err
+	return result, err
 }

@@ -81,7 +81,7 @@ func TestProjectCompletionResultPreservesMultimodalImageInputTokens(t *testing.T
 	require.Equal(t, 128, openAIProjected.Usage.ImageCacheReadTokens)
 	require.Equal(t, 1000, openAIProjected.Usage.ImageOutputTokens)
 
-	messagesProjected := ProjectMessagesCompletionResult(&forwardcore.MessagesResult{
+	messagesProjected := ProjectMessagesCompletionResult(&forwardcore.Result{
 		Model: "gemini-3.1-flash-image",
 		Usage: native,
 	}, &providercore.Record{Platform: providercore.PlatformGemini})

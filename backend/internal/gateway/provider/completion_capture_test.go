@@ -198,7 +198,7 @@ func TestCompletionIdentifiersUseSelectedHeader(t *testing.T) {
 			target := &providercore.Record{ID: 7, Extra: map[string]any{providercore.ProviderExtraUpstreamRequestIDHeader: header}}
 			var actual *string
 			if messages {
-				out := CaptureMessages(ctx, &MessagesCapture{Provider: target, Result: &forward.MessagesResult{RequestID: "unselected", Model: "model", UpstreamHeaders: headers}})
+				out := CaptureMessages(ctx, &MessagesCapture{Provider: target, Result: &forward.Result{RequestID: "unselected", Model: "model", UpstreamHeaders: headers}})
 				actual = out.Result.UpstreamRequestID
 			} else {
 				out := CaptureOpenAI(ctx, &OpenAICapture{Provider: target, Result: &forward.OpenAIResult{RequestID: "unselected", ResponseID: "resp_result", Model: "model", UpstreamHeaders: headers}})
@@ -344,7 +344,7 @@ func TestCaptureMessages_GeminiThinkingLevel(t *testing.T) {
 				finalEffort = &v
 			}
 			body := []byte(tc.body)
-			res := &forward.MessagesResult{
+			res := &forward.Result{
 				RequestID:       "req-gemini-1",
 				Model:           "gemini-4-hydrogen",
 				UpstreamModel:   "gemini-4-hydrogen",

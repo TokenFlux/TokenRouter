@@ -112,7 +112,7 @@ func (s *Generic) SelectProviderWithLoadAwareness(ctx context.Context, groupID *
 // latency for an advanced result with a positive provider ID. Captured alpha
 // settings take precedence so feedback follows the policy used during that
 // request's selection.
-func (s *Generic) ReportAdvancedProviderScheduleResult(selection *gatewayprovider.SelectionResult, providerID int64, success bool, result *forwardcore.MessagesResult) {
+func (s *Generic) ReportAdvancedProviderScheduleResult(selection *gatewayprovider.SelectionResult, providerID int64, success bool, result *forwardcore.Result) {
 	if s == nil || selection == nil || !selection.AdvancedScheduler || providerID <= 0 {
 		return
 	}

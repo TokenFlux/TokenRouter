@@ -301,7 +301,7 @@ func (r *gatewayStandaloneSearchRun) Complete(c *gin.Context, req searchtools.St
 	// remain available. The worker closure reads completionInput, so later
 	// request cleanup cannot replace its recording identities.
 	completionInput := gatewaycapture.CaptureMessages(CompletionContext(c), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			Model:       "grok-" + strings.ReplaceAll(searchLabel, "_", "-"),
 			SearchCount: 1,
 			Duration:    0,

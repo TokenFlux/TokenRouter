@@ -285,7 +285,7 @@ func (unifiedRecordModels) Candidates(model string, _ ...string) []string { retu
 // interpretation subtracting cache counts.
 func TestUnifiedNativeUsageSurvivesCaptureAndRecord(t *testing.T) {
 	tier := "priority"
-	native := &forward.MessagesResult{RequestID: "native-usage", Model: "claude-sonnet-4-5", UpstreamModel: "claude-sonnet-4-5", Usage: protocol.TokenUsage{InputTokens: 100, OutputTokens: 10, CacheReadInputTokens: 30, CacheCreationInputTokens: 12, CacheCreation5mTokens: 5, CacheCreation1hTokens: 7, Speed: "fast"}, Stream: true, ClientDisconnect: true, ServiceTier: &tier, Duration: time.Second}
+	native := &forward.Result{RequestID: "native-usage", Model: "claude-sonnet-4-5", UpstreamModel: "claude-sonnet-4-5", Usage: protocol.TokenUsage{InputTokens: 100, OutputTokens: 10, CacheReadInputTokens: 30, CacheCreationInputTokens: 12, CacheCreation5mTokens: 5, CacheCreation1hTokens: 7, Speed: "fast"}, Stream: true, ClientDisconnect: true, ServiceTier: &tier, Duration: time.Second}
 	result := NativeTextResult(native, "/v1/messages")
 	require.NotNil(t, result.NativeUsage)
 	require.Equal(t, native.Usage, *result.NativeUsage)

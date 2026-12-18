@@ -71,7 +71,7 @@ func (s *Antigravity) ForwardConverted(
 	targetProvider *gatewayprovider.ExecutionProvider,
 	source protocol.ProtocolID,
 	body []byte,
-) (*forwardcore.MessagesResult, error) {
+) (*forwardcore.Result, error) {
 	switch source {
 	case protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIResponses, protocol.ProtocolOpenAIChatCompletions:
 	default:
@@ -389,7 +389,7 @@ func (s *Antigravity) ForwardConverted(
 	imageSize := pricing.NormalizeImageBillingTierOrDefault(imageInputSize)
 	imageCount := max(c.imageCount(originalModel, mappedModel), result.ObservedImages)
 
-	return &forwardcore.MessagesResult{
+	return &forwardcore.Result{
 		RequestID:             result.RequestID,
 		UpstreamHeaders:       result.UpstreamHeaders,
 		UpstreamResponseModel: result.UpstreamResponseModel,

@@ -22,7 +22,7 @@ func StampOpenAIRequestedReasoningEffort(result *forwardcore.OpenAIResult, c *gi
 }
 
 // StampForwardRequestedReasoningEffort binds the same choice on native paths.
-func StampForwardRequestedReasoningEffort(result *forwardcore.MessagesResult, c *gin.Context) {
+func StampForwardRequestedReasoningEffort(result *forwardcore.Result, c *gin.Context) {
 	if result == nil || c == nil || c.Request == nil {
 		return
 	}

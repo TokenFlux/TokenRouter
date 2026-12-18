@@ -46,7 +46,7 @@ func (e *MessagesExecutor) ApplyBedrockCCCompat(c *gin.Context, body []byte, mod
 // Forward executes the selected provider with parsed Messages input and a new
 // HTTP output adapter. The runtime owns platform preparation and response-body
 // lifetime; outer orchestration interprets the returned result and error.
-func (e *MessagesExecutor) Forward(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, parsed *requeststate.ParsedRequest) (*forward.MessagesResult, error) {
+func (e *MessagesExecutor) Forward(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, parsed *requeststate.ParsedRequest) (*forward.Result, error) {
 	return e.runtime.Execute(ctx, NewMessageForwardBoundary(c, e.filter), target, parsed)
 }
 
@@ -60,6 +60,6 @@ func (e *MessagesExecutor) ForwardCountTokens(ctx context.Context, c *gin.Contex
 // ForwardConverted delegates IR-based OpenAI Chat or Responses conversion across
 // Anthropic, Vertex, and Bedrock providers through e.runtime.Converted with a
 // fresh request-local MessageForwardBoundary.
-func (e *MessagesExecutor) ForwardConverted(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, source protocol.ProtocolID, body []byte) (*forward.MessagesResult, error) {
+func (e *MessagesExecutor) ForwardConverted(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, source protocol.ProtocolID, body []byte) (*forward.Result, error) {
 	return e.runtime.Converted(ctx, NewMessageForwardBoundary(c, e.filter), target, source, body)
 }

@@ -43,6 +43,38 @@ type rawForwardJSONMember struct {
 	value jsontext.Value // verbatim raw JSON value bytes
 }
 
+// MessagesConversion captures the identities resolved by the caller before
+// encoding. A recovery reuses this input and the same exchange.
+type MessagesConversion struct {
+	Source                     protocolcore.ProtocolID
+	Body                       []byte
+	ClientModel, UpstreamModel string
+	ClientStream               *bool
+	Dialect                    convert.Dialect
+	Passback, Mimic            bool
+	StartedAt                  time.Time
+}
+
+// MessagesTarget owns credentials, request construction and the current
+// response. The exchange owns response closure, including the first rejection.
+type MessagesTarget interface {
+	ConversionRuntime() convert.Runtime
+	WriteClientError(int, string, string)
+	Open(context.Context, MessagesConversion, bool) error
+	Mimic(context.Context, []byte, json.RawMessage, string) []byte
+	Prepare(context.Context, []byte, string, bool) ([]byte, error)
+	Send(context.Context) (Response, error)
+	ReadRejection() ([]byte, string)
+	IsSignatureError(context.Context, []byte) bool
+	ObserveSignatureRetry(int, []byte, string)
+	Reject(context.Context, int, string, []byte, string) error
+	ClientEffort([]byte, bool, string, string) *string
+	ThinkingFallback(*string, []byte, string) *string
+	ReadConverted(context.Context, *convert.Exchange, bool, string, string, *string, time.Time) (*Result, error)
+}
+
+type platformMessages struct{ ConvertedMessagesPorts }
+
 // AsConverted executes one IR-based OpenAI Responses, Chat, or Gemini
 // GenerateContent attempt against an Anthropic, Vertex, or Bedrock Messages
 // provider and delegates response reading to the merged output reader. Legacy
@@ -117,6 +149,20 @@ func AsConverted(
 		return nil, fmt.Errorf("resolve anthropic conversion dialect: %w", err)
 	}
 
+	return RunMessagesConversion(ctx, MessagesConversion{
+		Source: source, Body: body, ClientModel: originalModel, UpstreamModel: mappedModel,
+		ClientStream: in.ClientStream, Dialect: dialect, Passback: passback,
+		Mimic: in.OAuth && !in.Bedrock, StartedAt: startTime,
+	}, platformMessages{p})
+}
+
+// RunMessagesConversion converts once, then rebuilds the signed request for
+// at most one recoverable rejection. A failed rebuild never reuses the first
+// response, and a final rejection is read only once even after partial I/O.
+func RunMessagesConversion(ctx context.Context, in MessagesConversion, p MessagesTarget) (*Result, error) {
+	source, body := in.Source, in.Body
+	originalModel, mappedModel := in.ClientModel, in.UpstreamModel
+	dialect := in.Dialect
 	exchange, err := convert.NewExchange(body, convert.Options{
 		Route: convert.Route{
 			Client:   source,
@@ -145,30 +191,17 @@ func AsConverted(
 	}
 
 	clientStream := exchange.Info().Stream
-	noticeLabel := "gateway forward_as_chat_completions: model mapping applied"
-	switch source {
-	case protocolcore.ProtocolOpenAIResponses:
-		noticeLabel = "gateway forward_as_responses: model mapping applied"
-	case protocolcore.ProtocolGeminiGenerateContent:
-		noticeLabel = "gateway forward_as_gemini_generate_content: model mapping applied"
-	}
-	p.ModelNotice(noticeLabel, originalModel, mappedModel, clientStream)
-
-	if err := p.Credential(ctx); err != nil {
-		return nil, fmt.Errorf("get access token: %w", err)
+	if err := p.Open(ctx, in, clientStream); err != nil {
+		return nil, err
 	}
 
-	// OAuth mimicry applies only to direct Anthropic OAuth exchanges; Bedrock
-	// Invoke requests never carry Claude Code OAuth headers or mimic markers.
-	shouldMimicClaudeCode := in.OAuth && !in.Bedrock
 	dispatchOnce := func(candidateBase []byte, losses protocolanthropic.SignatureRetryLosses) (Response, []byte, error) {
 		prepared := candidateBase
-		if shouldMimicClaudeCode {
+		if in.Mimic {
 			systemRaw := extractConvertedMessagesSystemBytes(candidateBase)
 			prepared = p.Mimic(ctx, prepared, systemRaw, mappedModel)
 		}
-		prepared = p.CachePolicy(ctx, prepared, mappedModel)
-		wire, buildErr := p.Build(ctx, prepared, mappedModel, true, shouldMimicClaudeCode)
+		wire, buildErr := p.Prepare(ctx, prepared, mappedModel, in.Mimic)
 		if buildErr != nil {
 			return Response{}, nil, fmt.Errorf("build upstream request: %w", buildErr)
 		}
@@ -194,44 +227,35 @@ func AsConverted(
 		}
 	}()
 
-	var preReadErrBody []byte
-	preReadDone := false
-	if resp.StatusCode == 400 {
-		respBody, _ := p.ReadErrorBody()
-		preReadErrBody = respBody
-		preReadDone = true
-		if protocolanthropic.CompleteErrorObject(respBody) && p.IsSignatureError(ctx, respBody) {
-			// Cross-model Claude attempts can reject replayed trc1:anthropic
-			// signatures with HTTP 400; strip historical reasoning signatures
-			// losslessly via jsontext and retry once on the same provider.
-			if strippedBase, stripped, losses := protocolanthropic.StripMessagesSignatureBlocksWithLosses(baseAnthropicBody, passback); stripped {
-				p.ObserveSignatureRetry(resp.StatusCode, respBody, p.ErrorMessage(respBody))
-				if resp.Close != nil {
-					prevClose := resp.Close
-					resp.Close = nil
-					prevClose()
-				}
-				retryResp, retryWire, retryErr := dispatchOnce(strippedBase, losses)
-				if retryErr != nil {
-					return nil, retryErr
-				}
-				resp = retryResp
-				wireBody = retryWire
-				baseAnthropicBody = strippedBase
-				preReadErrBody = nil
-				preReadDone = false
-			}
-		}
-	}
-
 	if resp.StatusCode >= 400 {
-		return nil, handleConvertedHTTPError(ctx, p, resp.StatusCode, mappedModel, preReadErrBody, preReadDone)
+		payload, message := p.ReadRejection()
+		if resp.StatusCode != 400 || !protocolanthropic.CompleteErrorObject(payload) || !p.IsSignatureError(ctx, payload) {
+			return nil, p.Reject(ctx, resp.StatusCode, mappedModel, payload, message)
+		}
+		stripped, changed, losses := protocolanthropic.StripMessagesSignatureBlocksWithLosses(baseAnthropicBody, in.Passback)
+		if !changed {
+			return nil, p.Reject(ctx, resp.StatusCode, mappedModel, payload, message)
+		}
+		p.ObserveSignatureRetry(resp.StatusCode, payload, message)
+		if resp.Close != nil {
+			resp.Close()
+			resp.Close = nil
+		}
+		baseAnthropicBody = stripped
+		resp, wireBody, err = dispatchOnce(stripped, losses)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode >= 400 {
+			payload, message = p.ReadRejection()
+			return nil, p.Reject(ctx, resp.StatusCode, mappedModel, payload, message)
+		}
 	}
 
 	isChat := source == protocolcore.ProtocolOpenAIChatCompletions
 	var reasoningEffort *string
 	if source != protocolcore.ProtocolGeminiGenerateContent {
-		reasoningEffort = p.Effort(body, isChat, mappedModel, originalModel)
+		reasoningEffort = p.ClientEffort(body, isChat, mappedModel, originalModel)
 	}
 	if convertedEffort := extractConvertedMessagesEffortBytes(baseAnthropicBody); convertedEffort != nil {
 		reasoningEffort = convertedEffort
@@ -249,7 +273,7 @@ func AsConverted(
 	}
 	reasoningEffort = p.ThinkingFallback(reasoningEffort, fallbackBody, mappedModel)
 
-	result, handleErr := p.ReadConverted(ctx, exchange, clientStream, originalModel, mappedModel, reasoningEffort, startTime)
+	result, handleErr := p.ReadConverted(ctx, exchange, clientStream, originalModel, mappedModel, reasoningEffort, in.StartedAt)
 	// Fill missing response speed from the outgoing wire hint without overriding
 	// any explicit speed reported by the upstream stream.
 	if result != nil && strings.TrimSpace(result.Usage.Speed) == "" &&
@@ -300,25 +324,37 @@ func ExtractEffort(body []byte, chat bool, normalize func(string, string) string
 	return &value
 }
 
-// handleConvertedHTTPError classifies an upstream HTTP >= 400 failure on
-// AsConverted using already-captured bytes when preReadDone is true or reading
-// error bytes once otherwise. Generic provider decisions emit HTTP 500 before
-// failover checks, and non-failover statuses map >= 500 responses to 502.
-func handleConvertedHTTPError(
-	ctx context.Context,
-	p ConvertedMessagesPorts,
-	status int,
-	mappedModel string,
-	preReadBody []byte,
-	preReadDone bool,
-) error {
-	respBody := preReadBody
-	if !preReadDone {
-		// Retain available partial diagnostic bytes even if reading reports an
-		// error so health classification and failover still inspect captured text.
-		respBody, _ = p.ReadErrorBody()
+func (p platformMessages) Open(ctx context.Context, in MessagesConversion, stream bool) error {
+	source, originalModel, mappedModel, clientStream := in.Source, in.ClientModel, in.UpstreamModel, stream
+	noticeLabel := "gateway forward_as_chat_completions: model mapping applied"
+	switch source {
+	case protocolcore.ProtocolOpenAIResponses:
+		noticeLabel = "gateway forward_as_responses: model mapping applied"
+	case protocolcore.ProtocolGeminiGenerateContent:
+		noticeLabel = "gateway forward_as_gemini_generate_content: model mapping applied"
 	}
-	upstreamMsg := p.ErrorMessage(respBody)
+	p.ModelNotice(noticeLabel, originalModel, mappedModel, clientStream)
+
+	if err := p.Credential(ctx); err != nil {
+		return fmt.Errorf("get access token: %w", err)
+	}
+	return nil
+}
+
+func (p platformMessages) Prepare(ctx context.Context, body []byte, model string, mimic bool) ([]byte, error) {
+	return p.Build(ctx, p.CachePolicy(ctx, body, model), model, true, mimic)
+}
+
+func (p platformMessages) ClientEffort(body []byte, chat bool, upstreamModel, originalModel string) *string {
+	return p.Effort(body, chat, upstreamModel, originalModel)
+}
+
+func (p platformMessages) ReadRejection() ([]byte, string) {
+	body, _ := p.ReadErrorBody()
+	return body, p.ErrorMessage(body)
+}
+
+func (p platformMessages) Reject(ctx context.Context, status int, mappedModel string, respBody []byte, upstreamMsg string) error {
 	decision := p.Health(ctx, status, respBody, mappedModel)
 
 	if decision.Generic {
@@ -365,11 +401,13 @@ func patchConvertedMessagesBodyBytes(body []byte, mappedModel string) ([]byte, e
 	if err != nil {
 		return nil, err
 	}
-	rawModel, err := jsonv2.Marshal(mappedModel, jsontext.AllowInvalidUTF8(true))
-	if err != nil {
-		return nil, err
+	if mappedModel != "" {
+		rawModel, err := jsonv2.Marshal(mappedModel, jsontext.AllowInvalidUTF8(true))
+		if err != nil {
+			return nil, err
+		}
+		members = upsertForwardJSONMember(members, "model", rawModel)
 	}
-	members = upsertForwardJSONMember(members, "model", rawModel)
 	members = upsertForwardJSONMember(members, "stream", jsontext.Value("true"))
 	return encodeForwardJSONObject(members)
 }

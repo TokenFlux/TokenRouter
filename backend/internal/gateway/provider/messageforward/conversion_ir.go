@@ -578,7 +578,7 @@ func (a *convertedAttempt) WriteClientError(status int, kind, message string) {
 func (a *convertedAttempt) ReadConverted(
 	ctx context.Context,
 	exchange *convert.Exchange,
-	clientStream bool,
+	_ bool,
 	originalModel, mappedModel string,
 	reasoningEffort *string,
 	startTime time.Time,
@@ -586,36 +586,11 @@ func (a *convertedAttempt) ReadConverted(
 	outCtx := upstream.NewDeferredOutputContext(a.c.Sink())
 	opts := a.convertedOutputOptions(originalModel, mappedModel)
 
-	var res *upstream.AttemptResult
-	var err error
-	if clientStream {
-		res, err = anthropic.ReadConvertedStreaming(
-			ctx, a.response, outCtx, exchange, opts,
-			originalModel, mappedModel, startTime,
-		)
-	} else {
-		res, err = anthropic.ReadConvertedBuffered(
-			ctx, a.response, outCtx, exchange, opts,
-			originalModel, mappedModel, startTime,
-		)
+	result, err := gatewayprovider.ReadMessagesOutput(ctx, a.response, outCtx, exchange, opts, originalModel, mappedModel, reasoningEffort, startTime)
+	if result != nil {
+		result.UpstreamResponseServiceTier = a.c.ServiceTier()
 	}
-	if res == nil {
-		return nil, err
-	}
-	return &forwardcore.Result{
-		RequestID:                   res.RequestID,
-		UpstreamHeaders:             res.UpstreamHeaders,
-		Usage:                       res.Usage,
-		Model:                       res.Model,
-		UpstreamModel:               res.UpstreamModel,
-		UpstreamResponseServiceTier: a.c.ServiceTier(),
-		UpstreamResponseModel:       res.UpstreamResponseModel,
-		ReasoningEffort:             reasoningEffort,
-		Stream:                      res.Stream,
-		Duration:                    res.Duration,
-		ProtocolConversion:          res.ProtocolConversion,
-		ClientDisconnect:            res.ClientDisconnect,
-	}, err
+	return result, err
 }
 
 // convertedOutputOptions builds anthropic.ConvertedOutputOptions

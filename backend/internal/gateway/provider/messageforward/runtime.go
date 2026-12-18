@@ -21,7 +21,7 @@ import (
 // the selected provider. gateway/forward controls preparation and partial
 // results; the outer gateway selects any replacement provider.
 // @project-doc docs/architecture/gateway_request_lifecycle.md#protocol_conversion_boundary
-func (r *Runtime) Execute(ctx context.Context, output HTTPBoundary, target *gatewayadapter.ExecutionProvider, parsed *requeststate.ParsedRequest) (*forward.MessagesResult, error) {
+func (r *Runtime) Execute(ctx context.Context, output HTTPBoundary, target *gatewayadapter.ExecutionProvider, parsed *requeststate.ParsedRequest) (*forward.Result, error) {
 	var preStripEffort *string
 	if parsed != nil && gatewayadapter.ExecutionModelPolicy(target).ShouldStripWireEffort(ctx, parsed.Model) {
 		preStripEffort = protocol.NormalizeClaudeOutputEffort(parsed.OutputEffort)
@@ -29,7 +29,7 @@ func (r *Runtime) Execute(ctx context.Context, output HTTPBoundary, target *gate
 	adapter := newAttemptWithContext(ctx, r, output, target)
 	adapter.state.APIKeyID = parsedAPIKeyID(parsed)
 	result, err := forward.Messages(ctx, adapter, adapter.input(), parsed)
-	out := messagesResult(result)
+	out := result
 	// Preserve pre-strip Claude effort for usage recording when wire effort
 	// stripping cleared output_config.effort on the adopted outbound payload.
 	if out != nil && out.ReasoningEffort == nil && preStripEffort != nil {
@@ -57,7 +57,7 @@ func (r *Runtime) Count(ctx context.Context, output HTTPBoundary, target *gatewa
 // targets via forward.AsConverted. Out-of-band client model, group-mapped
 // model, and stream hints stored on ctx populate ConversionInput for URL-routed
 // Gemini requests, while returned partial observations remain paired with any error.
-func (r *Runtime) Converted(ctx context.Context, output HTTPBoundary, target *gatewayadapter.ExecutionProvider, source protocol.ProtocolID, body []byte) (*forward.MessagesResult, error) {
+func (r *Runtime) Converted(ctx context.Context, output HTTPBoundary, target *gatewayadapter.ExecutionProvider, source protocol.ProtocolID, body []byte) (*forward.Result, error) {
 	if r != nil && r.dependencies.Enter != nil {
 		done, err := r.dependencies.Enter()
 		if err != nil {
@@ -89,19 +89,7 @@ func (r *Runtime) Converted(ctx context.Context, output HTTPBoundary, target *ga
 		MappedModel:  mappedModel,
 		ClientStream: clientStream,
 	}
-	result, err := forward.AsConverted(ctx, source, adapter, in, body)
-	return messagesResult(result), err
-}
-
-// messagesResult returns a new outer MessagesResult value when a forwarding
-// result exists. Reference-valued fields remain shared with the source result;
-// nil input returns nil for absent observations.
-func messagesResult(result *forward.Result) *forward.MessagesResult {
-	if result == nil {
-		return nil
-	}
-	copy := forward.MessagesResult(*result)
-	return &copy
+	return forward.AsConverted(ctx, source, adapter, in, body)
 }
 
 // parsedAPIKeyID extracts the authenticated API Key identifier from parsed

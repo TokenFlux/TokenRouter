@@ -130,7 +130,7 @@ func ProjectCompletionPayer(v *identity.User) *completion.PayerSnapshot {
 // image metadata, and optional audio units for completion. Nil input returns
 // nil; header-derived upstream IDs follow provider configuration, and
 // SnapshotResult copies its supported mutable metadata before return.
-func ProjectMessagesCompletionResult(v *forwardcore.MessagesResult, a *provider.Record) *completion.Result {
+func ProjectMessagesCompletionResult(v *forwardcore.Result, a *provider.Record) *completion.Result {
 	if v == nil {
 		return nil
 	}

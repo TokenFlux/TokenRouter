@@ -89,7 +89,7 @@ func TestGatewayServiceRecordUsage_BillingUsesDetachedContext(t *testing.T) {
 	cancel()
 
 	err := svc.RecordMessages(reqCtx, &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID: "gateway_detached_ctx",
 			Usage: upstream.TokenUsage{
 				InputTokens:  10,
@@ -128,7 +128,7 @@ func TestGatewayServiceRecordUsage_BillingFingerprintIncludesRequestPayloadHash(
 
 	payloadHash := billing.HashUsageRequestPayload([]byte(`{"messages":[{"role":"user","content":"hello"}]}`))
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID: "gateway_payload_hash",
 			Usage: upstream.TokenUsage{
 				InputTokens:  10,
@@ -158,7 +158,7 @@ func TestGatewayServiceRecordUsage_BillingFingerprintFallsBackToContextRequestID
 
 	ctx := context.WithValue(context.Background(), telemetry.RequestID, "req-local-123")
 	err := svc.RecordMessages(ctx, &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID: "gateway_payload_fallback",
 			Usage: upstream.TokenUsage{
 				InputTokens:  10,
@@ -186,7 +186,7 @@ func TestGatewayServiceRecordUsage_PreservesRequestedAndUpstreamModels(t *testin
 	mappedModel := "claude-sonnet-4-20250514"
 
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID:     "gateway_models_split",
 			Usage:         upstream.TokenUsage{InputTokens: 10, OutputTokens: 6},
 			Model:         "claude-sonnet-4",
@@ -214,7 +214,7 @@ func TestGatewayServiceRecordUsage_PreservesGroupMappedUpstreamModel(t *testing.
 	svc := newGatewayRecordUsageServiceForTest(usageRepo, &completiontestkit.UserStore{}, &completiontestkit.SubscriptionStore{})
 
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID:     "gateway_channel_mapping_models",
 			Usage:         upstream.TokenUsage{InputTokens: 10, OutputTokens: 6},
 			Model:         "gpt-5.6-terra",
@@ -247,7 +247,7 @@ func TestGatewayServiceRecordUsage_PreservesLoopedPricingConfigAndProviderUpstre
 	svc := newGatewayRecordUsageServiceForTest(usageRepo, &completiontestkit.UserStore{}, &completiontestkit.SubscriptionStore{})
 
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID:     "gateway_looped_mapping_models",
 			Usage:         upstream.TokenUsage{InputTokens: 10, OutputTokens: 6},
 			Model:         "gpt-5.6-terra",
@@ -288,7 +288,7 @@ func TestGatewayServiceRecordUsage_QoderUsesStandardRequestedModelPricing(t *tes
 	require.NoError(t, err)
 
 	err = svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID:     "qoder_standard_requested_model_pricing",
 			Usage:         usage,
 			Model:         "gpt-5.4",
@@ -335,7 +335,7 @@ func TestGatewayServiceRecordUsage_QoderGroupMappedBasisDoesNotUseRequestedStand
 	usage := upstream.TokenUsage{InputTokens: 1200, OutputTokens: 300}
 	groupID := int64(42)
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID:     "qoder_group_mapped_standard_requested_model_pricing",
 			Usage:         usage,
 			Model:         "gpt-5.4",
@@ -378,7 +378,7 @@ func TestGatewayServiceRecordUsage_QoderGroupMappedImageBasisDoesNotUseGlobalFal
 
 	groupID := int64(43)
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID:     "qoder_group_mapped_standard_requested_image_pricing",
 			Model:         "gpt-image-1",
 			UpstreamModel: "ultimate",
@@ -427,7 +427,7 @@ func TestGatewayServiceRecordUsage_QoderGroupMappedImageDoesNotUseGlobalFallback
 
 	groupID := int64(44)
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID:     "qoder_group_mapped_custom_alias_image_unpriced",
 			Model:         "qmodel",
 			UpstreamModel: "qmodel",
@@ -492,7 +492,7 @@ func TestGatewayServiceRecordUsage_QoderRequestedBasisDoesNotFallBackToGroupMapp
 
 	usage := upstream.TokenUsage{InputTokens: 100, OutputTokens: 200}
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID:     "qoder_requested_source_group_mapped_manual_pricing",
 			Usage:         usage,
 			Model:         "ultimate",
@@ -535,7 +535,7 @@ func TestGatewayServiceRecordUsage_QoderRequestedImageDoesNotUseGlobalFallback(t
 
 	groupID := int64(46)
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID:     "qoder_requested_source_custom_image_unpriced",
 			Model:         "ultimate",
 			UpstreamModel: "ultimate",
@@ -590,7 +590,7 @@ func TestGatewayServiceRecordUsage_QoderAliasesInheritAvailableBuiltinPrices(t *
 
 			usage := upstream.TokenUsage{InputTokens: 1200, OutputTokens: 300, CacheCreationInputTokens: 50, CacheReadInputTokens: 25}
 			err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-				Result: &forwardcore.MessagesResult{
+				Result: &forwardcore.Result{
 					RequestID:     "qoder_alias_" + alias,
 					Usage:         usage,
 					Model:         alias,
@@ -639,7 +639,7 @@ func TestGatewayServiceRecordUsage_QoderGroupMappedRouteKeyWithoutManualPricingU
 
 	usage := upstream.TokenUsage{InputTokens: 1200, OutputTokens: 300, CacheCreationInputTokens: 50, CacheReadInputTokens: 25}
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID:     "qoder_group_mapped_route_key",
 			Usage:         usage,
 			Model:         "qmodel",
@@ -698,7 +698,7 @@ func TestGatewayServiceRecordUsage_QoderGroupMappedBasisDoesNotUseOriginalAliasP
 
 	usage := upstream.TokenUsage{InputTokens: 1200, OutputTokens: 300}
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID:     "qoder_group_mapped_route_key_original_alias_pricing",
 			Usage:         usage,
 			Model:         "qmodel",
@@ -765,7 +765,7 @@ func TestGatewayServiceRecordUsage_QoderGroupMappedBasisUsesRouteKeyPricing(t *t
 	usage := upstream.TokenUsage{InputTokens: 1200, OutputTokens: 300}
 	expectedCost := float64(usage.InputTokens)*routeInputPrice + float64(usage.OutputTokens)*routeOutputPrice
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID:     "qoder_alias_price_over_route_price",
 			Usage:         usage,
 			Model:         "qmodel",
@@ -825,7 +825,7 @@ func TestGatewayServiceRecordUsage_QoderImplicitRequestedBasisDoesNotInferRouteK
 
 	usage := upstream.TokenUsage{InputTokens: 1200, OutputTokens: 300}
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID:     "qoder_default_alias_route_key_pricing",
 			Usage:         usage,
 			Model:         "qwen3.7-plus",
@@ -884,7 +884,7 @@ func TestGatewayServiceRecordUsage_QoderGroupMappedBlankRouteKeyDoesNotUseOrigin
 
 	usage := upstream.TokenUsage{InputTokens: 1200, OutputTokens: 300}
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID:     "qoder_blank_route_key_original_alias_pricing",
 			Usage:         usage,
 			Model:         "qmodel",
@@ -942,7 +942,7 @@ func TestGatewayServiceRecordUsage_QoderGroupMappedBasisIgnoresRequestedCustomPa
 	usage := upstream.TokenUsage{InputTokens: 100, OutputTokens: 100000}
 
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID:     "qoder_group_mapped_custom_alias_partial_pricing",
 			Usage:         usage,
 			Model:         "qmodel",
@@ -999,7 +999,7 @@ func TestGatewayServiceRecordUsage_QoderGroupMappedBasisIgnoresRequestedStandard
 
 	usage := upstream.TokenUsage{InputTokens: 100, OutputTokens: 100000}
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID:     "qoder_group_mapped_standard_model_partial_pricing",
 			Usage:         usage,
 			Model:         "qmodel",
@@ -1058,7 +1058,7 @@ func TestGatewayServiceRecordUsage_QoderProviderMappedCustomAliasPartialManualPr
 	expectedCost := float64(usage.InputTokens) * inputPrice
 
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID:     "qoder_provider_mapped_custom_alias_partial_pricing",
 			Usage:         usage,
 			Model:         "custom-qoder",
@@ -1102,7 +1102,7 @@ func TestGatewayServiceRecordUsage_QoderCustomMappedRouteKeyWithoutManualPricing
 
 	usage := upstream.TokenUsage{InputTokens: 1200, OutputTokens: 300, CacheCreationInputTokens: 50, CacheReadInputTokens: 25}
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID:     "qoder_custom_alias_route_key",
 			Usage:         usage,
 			Model:         "custom-qoder-model",
@@ -1139,7 +1139,7 @@ func TestGatewayServiceRecordUsage_QoderProviderMappedImageDoesNotUseGlobalFallb
 	svc := newGatewayRecordUsageServiceWithBillingRepoForTest(usageRepo, billingRepo, &completiontestkit.UserStore{}, &completiontestkit.SubscriptionStore{})
 
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID:     "qoder_custom_image_alias_route_key",
 			Usage:         upstream.TokenUsage{InputTokens: 10, OutputTokens: 5},
 			Model:         "custom-qoder-image",
@@ -1190,7 +1190,7 @@ func TestGatewayServiceRecordUsage_QoderUpstreamBasisDoesNotUseRequestedStandard
 
 	usage := upstream.TokenUsage{InputTokens: 1200, OutputTokens: 300}
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID:     "qoder_upstream_billing_source_route_key",
 			Usage:         usage,
 			Model:         "gpt-5.4-mini",
@@ -1240,7 +1240,7 @@ func TestGatewayServiceRecordUsage_QoderUpstreamBasisUsesStandardUpstreamPricing
 	require.NoError(t, err)
 
 	err = svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID:     "qoder_manual_only_requested_standard_upstream",
 			Usage:         usage,
 			Model:         "qwen3.7-plus",
@@ -1310,7 +1310,7 @@ func TestGatewayServiceRecordUsage_QoderGroupMappedProviderStatsUsesOriginalAlia
 
 	usage := upstream.TokenUsage{InputTokens: 100, OutputTokens: 50}
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID:     "qoder_group_mapped_provider_stats_alias",
 			Usage:         usage,
 			Model:         "qmodel",
@@ -1363,7 +1363,7 @@ func TestGatewayServiceRecordUsage_QoderBlankConfigPricingUsesZeroCost(t *testin
 
 	usage := upstream.TokenUsage{InputTokens: 1200, OutputTokens: 300, CacheCreationInputTokens: 50, CacheReadInputTokens: 25}
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID:     "qoder_alias_blank_channel_pricing",
 			Usage:         usage,
 			Model:         "auto",
@@ -1417,7 +1417,7 @@ func TestGatewayServiceRecordUsage_QoderManualConfigPricingOverridesDefaultAlias
 
 	usage := upstream.TokenUsage{InputTokens: 1200, OutputTokens: 300}
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID:     "qoder_alias_manual_pricing",
 			Usage:         usage,
 			Model:         "auto",
@@ -1456,7 +1456,7 @@ func TestGatewayServiceRecordUsage_EmptyImageSizeDefaultsBeforeBillingAndPersist
 	svc := newGatewayRecordUsageServiceForTest(usageRepo, &completiontestkit.UserStore{}, &completiontestkit.SubscriptionStore{})
 
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID:      "gateway_image_default_size",
 			Model:          "gemini-image",
 			ImageCount:     1,
@@ -1525,7 +1525,7 @@ func TestNativeImageInputPricing(t *testing.T) {
 			svc.Dependencies.Prices = billingtestkit.PriceResolver(routingtestkit.ModelConfigFromData(cache), NewBillingService(nil))
 
 			err := svc.RecordMessages(t.Context(), &gatewaycapture.MessagesCapture{
-				Result: &forwardcore.MessagesResult{
+				Result: &forwardcore.Result{
 					RequestID: "native-image-input",
 					Model:     model,
 					Usage: upstream.TokenUsage{
@@ -1568,7 +1568,7 @@ func TestGatewayServiceRecordUsage_PeakRateAffectsTokenModeImageOutputTokens(t *
 	svc.Dependencies.Prices = newOpenAITokenImageConfigPricingResolverForTest(t, groupID, "gemini-image")
 
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID:  "gateway_peak_image_tokens",
 			Model:      "gemini-image",
 			ImageCount: 1,
@@ -1631,7 +1631,7 @@ func TestGatewayServiceRecordUsage_UsageLogWriteErrorDoesNotSkipBilling(t *testi
 	svc := newGatewayRecordUsageServiceForTest(usageRepo, userRepo, subRepo)
 
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID: "gateway_not_persisted",
 			Usage: upstream.TokenUsage{
 				InputTokens:  10,
@@ -1675,7 +1675,7 @@ func TestGatewayServiceRecordUsageWithLongContext_BillingUsesDetachedContext(t *
 	cancel()
 
 	err := svc.RecordMessages(reqCtx, &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID: "gateway_long_context_detached_ctx",
 			Usage: upstream.TokenUsage{
 				InputTokens:  12,
@@ -1715,7 +1715,7 @@ func TestGatewayServiceRecordUsage_UsesFallbackRequestIDForUsageLog(t *testing.T
 
 	ctx := context.WithValue(context.Background(), telemetry.RequestID, "gateway-local-fallback")
 	err := svc.RecordMessages(ctx, &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID: "",
 			Usage: upstream.TokenUsage{
 				InputTokens:  10,
@@ -1746,7 +1746,7 @@ func TestGatewayServiceRecordUsage_PrefersClientRequestIDOverUpstreamRequestID(t
 	ctx := context.WithValue(context.Background(), telemetry.ClientRequestID, "client-stable-123")
 	ctx = context.WithValue(ctx, telemetry.RequestID, "req-local-ignored")
 	err := svc.RecordMessages(ctx, &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID: "upstream-volatile-456",
 			Usage: upstream.TokenUsage{
 				InputTokens:  10,
@@ -1777,7 +1777,7 @@ func TestGatewayServiceRecordUsage_GeneratesRequestIDWhenAllSourcesMissing(t *te
 	svc := newGatewayRecordUsageServiceWithBillingRepoForTest(usageRepo, billingRepo, &completiontestkit.UserStore{}, &completiontestkit.SubscriptionStore{})
 
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID: "",
 			Usage: upstream.TokenUsage{
 				InputTokens:  10,
@@ -1813,7 +1813,7 @@ func TestGatewayServiceRecordUsage_DroppedUsageLogFallsBackToSyncCreate(t *testi
 	svc := newGatewayRecordUsageServiceWithBillingRepoForTest(usageRepo, billingRepo, &completiontestkit.UserStore{}, &completiontestkit.SubscriptionStore{})
 
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID: "gateway_drop_usage_log",
 			Usage: upstream.TokenUsage{
 				InputTokens:  10,
@@ -1848,7 +1848,7 @@ func TestGatewayServiceRecordUsage_BillingErrorWritesUnsettledUsageLog(t *testin
 	svc := newGatewayRecordUsageServiceWithBillingRepoForTest(usageRepo, billingRepo, userRepo, subRepo)
 
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID: "gateway_billing_fail",
 			Usage: upstream.TokenUsage{
 				InputTokens:  10,
@@ -1883,7 +1883,7 @@ func TestGatewayServiceRecordUsage_ReasoningEffortPersisted(t *testing.T) {
 
 	effort := "max"
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID: "effort_test",
 			Usage: upstream.TokenUsage{
 				InputTokens:  10,
@@ -1912,7 +1912,7 @@ func TestGatewayServiceRecordUsage_ReasoningEffortNil(t *testing.T) {
 	svc := newGatewayRecordUsageServiceForTest(usageRepo, &completiontestkit.UserStore{}, &completiontestkit.SubscriptionStore{})
 
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID: "no_effort_test",
 			Usage: upstream.TokenUsage{
 				InputTokens:  10,
@@ -1941,7 +1941,7 @@ func TestGatewayServiceRecordUsage_FastSpeedDowngradedByUpstreamResponse(t *test
 
 	tier := "fast"
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID:                   "fast_downgraded_test",
 			Usage:                       upstream.TokenUsage{InputTokens: 100, OutputTokens: 50},
 			Model:                       "claude-opus-5",
@@ -1979,7 +1979,7 @@ func TestGatewayServiceRecordUsage_FastSpeedHonouredKeepsPremium(t *testing.T) {
 
 	tier := "fast"
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.MessagesResult{
+		Result: &forwardcore.Result{
 			RequestID:                   "fast_honoured_test",
 			Usage:                       upstream.TokenUsage{InputTokens: 100, OutputTokens: 50},
 			Model:                       "claude-opus-5",

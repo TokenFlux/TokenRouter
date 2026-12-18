@@ -66,3 +66,23 @@ type Result struct {
 	// observed. Result copies retain this pointer, so mutation requires a caller-owned copy.
 	AudioUsage *protocol.AudioUsage
 }
+
+// FromAttempt creates a Result from a platform attempt's model,
+// token usage, timing, and disconnect observations. Callers add headers, media,
+// and policy metadata separately; Timings retains the attempt's pointer
+// rather than allocating an independent measurement.
+func FromAttempt(result upstream.AttemptResult) *Result {
+	return &Result{
+		RequestID:             result.RequestID,
+		UpstreamHeaders:       result.UpstreamHeaders,
+		Model:                 result.Model,
+		UpstreamModel:         result.UpstreamModel,
+		UpstreamResponseModel: result.UpstreamResponseModel,
+		Usage:                 result.Usage,
+		Stream:                result.Stream,
+		Duration:              result.Duration,
+		ClientDisconnect:      result.ClientDisconnect,
+		Timings:               result.Timings,
+		ProtocolConversion:    result.ProtocolConversion,
+	}
+}

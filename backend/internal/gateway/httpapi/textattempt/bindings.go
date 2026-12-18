@@ -22,8 +22,8 @@ import (
 // ForwardPorts binds synchronous selected-provider execution and request
 // preparation callbacks.
 type ForwardPorts struct {
-	ForwardAntigravityGemini func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, string, string, bool, []byte, ...forwardcore.GeminiSessionOption) (*forwardcore.MessagesResult, error)
-	ForwardGeminiNative      func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, string, string, bool, []byte) (*forwardcore.MessagesResult, error)
+	ForwardAntigravityGemini func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, string, string, bool, []byte, ...forwardcore.GeminiSessionOption) (*forwardcore.Result, error)
+	ForwardGeminiNative      func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, string, string, bool, []byte) (*forwardcore.Result, error)
 
 	ForwardGeminiCountTokens func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, []byte, string, string) error
 	GeminiAttributes         *routing.ModelAttributeService

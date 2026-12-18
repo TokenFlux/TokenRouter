@@ -161,10 +161,7 @@ func (r *Runtime) bedrock(
 	if err != nil {
 		return nil, err
 	}
-	message := forward.MessagesFromAttempt(result)
-	converted := (*forward.Result)(message)
-	converted.UpstreamHeaders = result.UpstreamHeaders
-	return converted, nil
+	return forward.FromAttempt(result), nil
 }
 
 // bedrockError preserves the upstream body and model for health and failover.

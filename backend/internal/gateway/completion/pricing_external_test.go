@@ -153,7 +153,7 @@ func TestGatewayServiceCalculateRecordUsageCost_PricingConfigImageBillingUsesIma
 	}, completion.RecorderOptions{DefaultMultiplier: 1})
 
 	cost := svc.CalculateRecordUsageCost(
-		context.Background(), gatewaycapture.ProjectMessagesCompletionResult(&forwardcore.MessagesResult{Model: "gemini-image", ImageCount: 2, ImageSize: "1K"},
+		context.Background(), gatewaycapture.ProjectMessagesCompletionResult(&forwardcore.Result{Model: "gemini-image", ImageCount: 2, ImageSize: "1K"},
 
 			nil), gatewaycapture.ProjectCompletionKey(&apikey.APIKey{GroupID: i64p(groupID), Group: &routing.Group{ID: groupID}}), gatewaycapture.ProjectCompletionProvider(nil), "gemini-image",
 		"gemini-image",
@@ -198,7 +198,7 @@ func TestGatewayServiceCalculateRecordUsageCost_PricingConfigImageBillingUsesSiz
 	}, completion.RecorderOptions{DefaultMultiplier: 1})
 
 	cost := svc.CalculateRecordUsageCost(
-		context.Background(), gatewaycapture.ProjectMessagesCompletionResult(&forwardcore.MessagesResult{Model: "gemini-image", ImageCount: 2, ImageSize: "4K"},
+		context.Background(), gatewaycapture.ProjectMessagesCompletionResult(&forwardcore.Result{Model: "gemini-image", ImageCount: 2, ImageSize: "4K"},
 
 			nil), gatewaycapture.ProjectCompletionKey(&apikey.APIKey{GroupID: i64p(groupID), Group: &routing.Group{ID: groupID}}), gatewaycapture.ProjectCompletionProvider(nil), "gemini-image",
 		"gemini-image",
@@ -229,7 +229,7 @@ func TestGatewayServiceCalculateRecordUsageCost_UsesSharedImagePrice(t *testing.
 	}, completion.RecorderOptions{DefaultMultiplier: 1})
 
 	cost := svc.CalculateRecordUsageCost(
-		context.Background(), gatewaycapture.ProjectMessagesCompletionResult(&forwardcore.MessagesResult{Model: "gemini-image", ImageCount: 2, ImageSize: pricing.ImageBillingSize2K},
+		context.Background(), gatewaycapture.ProjectMessagesCompletionResult(&forwardcore.Result{Model: "gemini-image", ImageCount: 2, ImageSize: pricing.ImageBillingSize2K},
 
 			nil), gatewaycapture.ProjectCompletionKey(&apikey.APIKey{
 			GroupID: i64p(groupID),
@@ -277,7 +277,7 @@ func TestGatewayServiceCalculateRecordUsageCost_PricingConfigImageBillingNormali
 	}, completion.RecorderOptions{DefaultMultiplier: 1})
 
 	cost := svc.CalculateRecordUsageCost(
-		context.Background(), gatewaycapture.ProjectMessagesCompletionResult(&forwardcore.MessagesResult{Model: "gemini-image", ImageCount: 2, ImageSize: ""},
+		context.Background(), gatewaycapture.ProjectMessagesCompletionResult(&forwardcore.Result{Model: "gemini-image", ImageCount: 2, ImageSize: ""},
 
 			nil), gatewaycapture.ProjectCompletionKey(&apikey.APIKey{GroupID: i64p(groupID), Group: &routing.Group{ID: groupID}}), gatewaycapture.ProjectCompletionProvider(nil), "gemini-image",
 		"gemini-image",

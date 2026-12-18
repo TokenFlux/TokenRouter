@@ -86,7 +86,7 @@ type TextExchange struct {
 	CacheKey, ClientModel, MappedModel string
 	Stream                             bool
 	TLS                                []egress.TLSFingerprintRouterMatchResult
-	NativeGemini                       func(context.Context, *gatewayadapter.ExecutionProvider) (*forward.MessagesResult, error)
+	NativeGemini                       func(context.Context, *gatewayadapter.ExecutionProvider) (*forward.Result, error)
 }
 
 // EnforceClient installs the supplied execution context and checks
@@ -209,7 +209,7 @@ func usesOpenAIExecutor(target *gatewayadapter.ExecutionProvider) bool {
 // retry; failed refresh leaves the first execution error. No provider selection
 // is repeated by this function.
 func (e *UnifiedTextExecutor) native(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, body []byte, source protocol.ProtocolID) (*forward.OpenAIResult, error) {
-	var result *forward.MessagesResult
+	var result *forward.Result
 	var err error
 	// Clear the previous native endpoint before dispatch so a failed attempt
 	// cannot retain attribution from a different platform or earlier exchange.
@@ -255,7 +255,7 @@ func (e *UnifiedTextExecutor) native(ctx context.Context, c *gin.Context, target
 // forwardGemini runs one Gemini-encoded exchange for the client source and
 // records the Gemini endpoint before dispatching through ForwardConverted;
 // partial results remain available alongside errors for caller conversion.
-func (e *UnifiedTextExecutor) forwardGemini(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, body []byte, source protocol.ProtocolID) (*forward.MessagesResult, error) {
+func (e *UnifiedTextExecutor) forwardGemini(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, body []byte, source protocol.ProtocolID) (*forward.Result, error) {
 	SetActualUpstreamEndpoint(c, EndpointGeminiModels)
 	return e.Gemini.ForwardConverted(ctx, c, target, source, body)
 }
@@ -264,7 +264,7 @@ func (e *UnifiedTextExecutor) forwardGemini(ctx context.Context, c *gin.Context,
 // the Antigravity GenerateContent endpoint before dispatching through
 // ForwardConverted with the caller's original protocol. The outer request
 // loop handles any provider-switch error returned by this attempt.
-func (e *UnifiedTextExecutor) forwardAntigravity(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, body []byte, source protocol.ProtocolID) (*forward.MessagesResult, error) {
+func (e *UnifiedTextExecutor) forwardAntigravity(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, body []byte, source protocol.ProtocolID) (*forward.Result, error) {
 	SetActualUpstreamEndpoint(c, EndpointAntigravityGenerateContent)
 	return e.Antigravity.ForwardConverted(ctx, c, target, source, body)
 }
@@ -286,7 +286,7 @@ func (e *UnifiedTextExecutor) forwardQoderConverted(
 	target *gatewayadapter.ExecutionProvider,
 	body []byte,
 	source protocol.ProtocolID,
-) (*forward.MessagesResult, error) {
+) (*forward.Result, error) {
 	before := HeartbeatAdjustedWrittenSize(c)
 	result, err := forwardQoderAttempt(ctx, c, e.Qoder, &target.Record, body, source, true)
 	// Retry once on the same Qoder provider when credentials can refresh and no
@@ -392,7 +392,7 @@ func buildQoderFailoverError(err error) *forward.UpstreamFailoverError {
 // preventing subtraction intended for OpenAI total-input counts from changing
 // native billed input. Callers capture the result before mutating shared
 // metadata or handing work to an asynchronous recorder.
-func NativeTextResult(value *forward.MessagesResult, endpoint string) *forward.OpenAIResult {
+func NativeTextResult(value *forward.Result, endpoint string) *forward.OpenAIResult {
 	if value == nil {
 		return nil
 	}

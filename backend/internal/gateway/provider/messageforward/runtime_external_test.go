@@ -1599,7 +1599,7 @@ func TestMaxReasoningPricing_AnthropicForwardReportsOutboundEffort(t *testing.T)
 				provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 1, Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "test-key", "base_url": "https://api.anthropic.com"}}}
 				c, _ := gin.CreateTestContext(httptest.NewRecorder())
 				c.Request = httptest.NewRequest(http.MethodPost, "/v1/"+protocol, nil)
-				var result *forwardcore.MessagesResult
+				var result *forwardcore.Result
 				var err error
 				if protocol == "responses" {
 					result, err = svc.ForwardConverted(c.Request.Context(), c, provider, protocolcore.ProtocolOpenAIResponses, []byte(`{"model":"claude-fable-5-1","input":"hi","reasoning":{"effort":"`+effort+`"}}`))
@@ -1679,7 +1679,7 @@ func TestAnthropicConversionPreservesResponseModel(t *testing.T) {
 					}
 					body, err := json.Marshal(request)
 					require.NoError(t, err)
-					var result *forwardcore.MessagesResult
+					var result *forwardcore.Result
 					if wire == "responses" {
 						result, err = executor.ForwardConverted(c.Request.Context(), c, target, protocolcore.ProtocolOpenAIResponses, body)
 					} else {

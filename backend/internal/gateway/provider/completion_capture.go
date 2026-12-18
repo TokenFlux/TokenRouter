@@ -45,7 +45,7 @@ type MessagesCapture struct {
 	// returning from capture permits submitting that snapshot to asynchronous completion.
 	//
 	// forwarding result usage evidence
-	Result *forwardcore.MessagesResult
+	Result *forwardcore.Result
 	// admitted request API Key
 	APIKey *apikey.APIKey
 	// completion payer user input

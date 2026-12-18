@@ -48,7 +48,7 @@ func forwardQoderAttempt(
 	wire protocol.ProtocolID,
 	deferRetryableCommitted bool,
 	responseModels ...string,
-) (*forward.MessagesResult, error) {
+) (*forward.Result, error) {
 	responseModel := qoder.FirstNonEmptyQoder(responseModels...)
 	// Preserve an explicit response-model override when supplied; body identity
 	// and out-of-band requeststate ClientModel are the fallbacks so converted
@@ -87,7 +87,7 @@ func forwardQoderAttempt(
 			return nil, err
 		}
 	}
-	return &forward.MessagesResult{
+	return &forward.Result{
 		RequestID:             result.RequestID,
 		UpstreamHeaders:       result.UpstreamHeaders,
 		Model:                 result.Model,

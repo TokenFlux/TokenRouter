@@ -49,7 +49,7 @@ type CompatibleSelector interface {
 // GeminiSelector preserves generic scheduler admission and timing feedback.
 type GeminiSelector interface {
 	SelectProviderWithLoadAwareness(context.Context, *int64, string, string, map[int64]struct{}) (*gatewayprovider.SelectionResult, error)
-	ReportAdvancedProviderScheduleResult(*gatewayprovider.SelectionResult, int64, bool, *forward.MessagesResult)
+	ReportAdvancedProviderScheduleResult(*gatewayprovider.SelectionResult, int64, bool, *forward.Result)
 }
 
 // Dependencies holds shared Gin-free execution, scheduling, health, error-rule,

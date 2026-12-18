@@ -1,11 +1,8 @@
 package openaiforward
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"encoding/json/jsontext"
-	jsonv2 "encoding/json/v2"
 	"fmt"
 	"net/http"
 	"strings"
@@ -13,29 +10,19 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
-// anthropic_converted.go executes merged IR protocol conversion onto compatible
-// Anthropic Messages endpoints for OpenAI Responses, Chat Completions, and
-// Gemini GenerateContent clients. All client protocols share one
-// convert.Exchange request pipeline and the merged
-// anthropic.ReadConvertedStreaming and anthropic.ReadConvertedBuffered response
-// readers without round-tripping requests through lossy subset structs or
-// dropping unknown Extra members.
-//
-// Pre-conversion continuation guards trim latest-turn Responses histories and
-// preserve Claude Code todo guards on raw bytes before IR decoding. Post-encoding
-// preparation runs Mimic -> FilterSearch -> PrepareModel -> CachePolicy in strict
-// order, while cross-model thinking signature HTTP 400 rejections trigger one
-// lossless jsontext stripping retry before provider health and failover evaluation run.
+// anthropic_converted.go binds third-party Messages credentials, model
+// preparation and HTTP failure policy to the common conversion exchange.
+// Every build applies search cleanup and model attributes before cache policy.
 
 // ConvertedAnthropicPorts supplies dialect resolution, lossless preparation,
 // signature recovery, and merged reader bindings for ForwardConvertedAnthropic.
@@ -138,19 +125,20 @@ type ConvertedAnthropicPorts interface {
 	ConvertedOutputOptions(resp *http.Response, source protocol.ProtocolID, original, billing, model string, requestBodyLen int) anthropic.ConvertedOutputOptions
 }
 
-// ForwardConvertedAnthropic converts an OpenAI Responses, Chat Completions, or
-// Gemini GenerateContent request into one Anthropic Messages exchange via
-// convert.Exchange and reads streaming or buffered client output through
-// anthropic.ReadConvertedStreaming or anthropic.ReadConvertedBuffered. Out-of-band
-// execution hints on ctx supply client model and streaming flags when omitted
-// from wire JSON, and ForwardConvertedAnthropic closes the retained upstream
-// response body when reading or error handling ends.
-//
-// Outgoing preparation preserves Mimic -> FilterSearch -> PrepareModel ->
-// CachePolicy ordering across both initial sends and signature retries. When an
-// upstream rejects replayed cross-model thinking signatures with HTTP 400, the
-// first response body is closed and one lossless jsontext signature-stripping
-// retry runs on the same provider before FailoverHTTP evaluates health policy.
+// compatibleMessages owns the HTTP request and response of one attempt.
+type compatibleMessages struct {
+	ConvertedAnthropicPorts
+	source                 protocol.ProtocolID
+	billingModel, key, url string
+	profile                MessagesProfile
+	clientInfo             convertedClientBodyInfo
+	request                *http.Request
+	response               *http.Response
+	bodyLen                int
+}
+
+// ForwardConvertedAnthropic resolves a compatible endpoint before delegating
+// conversion, signature recovery and response closure to the shared runner.
 func ForwardConvertedAnthropic(
 	ctx context.Context,
 	source protocol.ProtocolID,
@@ -222,269 +210,103 @@ func ForwardConvertedAnthropic(
 		return nil, fmt.Errorf("resolve anthropic dialect: %w", err)
 	}
 
-	exchange, err := convert.NewExchange(body, convert.Options{
-		Route: convert.Route{
-			Client:   source,
-			Upstream: protocol.ProtocolAnthropicMessages,
-			Dialect:  dialect,
-		},
-		ClientModel:  originalModel,
-		ClientStream: clientStreamPtr,
-		Runtime:      p.ConversionRuntime(),
-	})
-	if err != nil {
-		p.SourceError(source, http.StatusBadRequest, "invalid_request_error", err.Error())
-		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", err.Error()).WithCause(fmt.Errorf("convert %s to anthropic: %w", source, err))
+	target := &compatibleMessages{
+		ConvertedAnthropicPorts: p, source: source, billingModel: billingModel, profile: profile,
+		clientInfo: clientInfo, bodyLen: len(body),
 	}
-
-	baseAnthropicBody, err := exchange.UpstreamRequest()
-	if err != nil {
-		p.SourceError(source, http.StatusBadRequest, "invalid_request_error", err.Error())
-		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", err.Error()).WithCause(fmt.Errorf("encode converted anthropic request: %w", err))
-	}
-	upstream.ObserveExchangeConversion(ctx, exchange)
-
-	baseAnthropicBody, err = patchConvertedAnthropicBodyBytes(baseAnthropicBody, upstreamModel)
-	if err != nil {
-		return nil, fmt.Errorf("patch converted anthropic request: %w", err)
-	}
-
-	clientStream := exchange.Info().Stream
-	debugLabel := "openai chat_completions (ir): forwarding via native anthropic endpoint"
-	switch source {
-	case protocol.ProtocolOpenAIResponses:
-		debugLabel = "openai responses (ir): forwarding via native anthropic endpoint"
-	case protocol.ProtocolGeminiGenerateContent:
-		debugLabel = "openai gemini_generate_content (ir): forwarding via native anthropic endpoint"
-	}
-	p.Debug(debugLabel,
-		zap.Int64("provider_id", profile.ID),
-		zap.String("original_model", originalModel),
-		zap.String("billing_model", billingModel),
-		zap.String("upstream_model", upstreamModel),
-		zap.Bool("client_stream", clientStream),
-	)
-
-	apiKey := strings.TrimSpace(p.ProtocolAPIKey())
-	if apiKey == "" {
-		return nil, fmt.Errorf("provider %d missing api_key", profile.ID)
-	}
-	targetURL, err := p.TargetURL()
-	if err != nil {
+	result, err := forward.RunMessagesConversion(ctx, forward.MessagesConversion{
+		Source: source, Body: body, ClientModel: originalModel, UpstreamModel: upstreamModel,
+		ClientStream: clientStreamPtr, Dialect: dialect, Passback: passback, Mimic: profile.OAuth, StartedAt: startTime,
+	}, target)
+	if result == nil {
 		return nil, err
 	}
-	p.PrepareTransport()
-
-	sendOnce := func(candidateBase []byte, losses protocolanthropic.SignatureRetryLosses) (*http.Response, []byte, error) {
-		prepared := candidateBase
-		if profile.OAuth {
-			prepared = p.Mimic(ctx, prepared, extractConvertedAnthropicSystemBytes(candidateBase), upstreamModel)
-		}
-		prepared = p.FilterSearch(prepared, upstreamModel)
-		var prepErr error
-		prepared, prepErr = p.PrepareModel(ctx, prepared, upstreamModel)
-		if prepErr != nil {
-			return nil, nil, prepErr
-		}
-		prepared = p.CachePolicy(ctx, prepared, upstreamModel)
-
-		upstreamCtx, releaseUpstreamCtx := p.StreamContext(ctx, true)
-		upstreamReq, wireBody, buildErr := p.BuildConvertedNative(upstreamCtx, prepared, apiKey, targetURL)
-		releaseUpstreamCtx()
-		if buildErr != nil {
-			return nil, nil, fmt.Errorf("build upstream request: %w", buildErr)
-		}
-		if losses.Tokens > 0 || losses.Reasoning > 0 {
-			// Prepare the diagnostic snapshot only after the replacement payload
-			// builds successfully and before the transport assigns its dispatch ordinal.
-			upstream.StageSignatureRetry(ctx, exchange, losses.Tokens, losses.Reasoning)
-		}
-		sentResp, sendErr := p.SendNative(upstreamReq)
-		if sendErr != nil {
-			if sentResp != nil && sentResp.Body != nil {
-				_ = sentResp.Body.Close()
-			}
-			return nil, nil, p.TransportErrorNative(ctx, sendErr)
-		}
-		return sentResp, wireBody, nil
-	}
-
-	resp, wireBody, err := sendOnce(baseAnthropicBody, protocolanthropic.SignatureRetryLosses{})
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		if resp != nil && resp.Body != nil {
-			_ = resp.Body.Close()
-		}
-	}()
-
-	var preReadBody []byte
-	var preReadMsg string
-	preReadDone := false
-	if resp.StatusCode == http.StatusBadRequest {
-		preReadBody, preReadMsg = p.ReadUpstreamError(resp)
-		preReadDone = true
-		if protocolanthropic.CompleteErrorObject(preReadBody) && p.IsSignatureError(ctx, preReadBody) {
-			// Strip rejected historical thinking signatures losslessly via jsontext
-			// and retry once on the same provider before falling back to HTTP 400.
-			if strippedBase, stripped, losses := protocolanthropic.StripMessagesSignatureBlocksWithLosses(baseAnthropicBody, passback); stripped {
-				p.ObserveSignatureRetry(resp, preReadBody, preReadMsg)
-				_ = resp.Body.Close()
-				resp = nil
-				retryResp, retryWire, retryErr := sendOnce(strippedBase, losses)
-				if retryErr != nil {
-					return nil, retryErr
-				}
-				resp = retryResp
-				wireBody = retryWire
-				baseAnthropicBody = strippedBase
-				preReadBody = nil
-				preReadMsg = ""
-				preReadDone = false
-			}
-		}
-	}
-
-	if resp.StatusCode >= http.StatusBadRequest {
-		if !preReadDone {
-			preReadBody, preReadMsg = p.ReadUpstreamError(resp)
-		}
-		if foErr := p.FailoverHTTP(ctx, resp, preReadBody, preReadMsg, upstreamModel); foErr != nil {
-			return nil, foErr
-		}
-		p.SourceError(source, p.MapStatus(resp.StatusCode), "server_error", preReadMsg)
-		return nil, fmt.Errorf("upstream error: %d %s", resp.StatusCode, preReadMsg)
-	}
-
-	var reasoningEffort *string
-	if source == protocol.ProtocolOpenAIResponses || (source == protocol.ProtocolOpenAIChatCompletions && !clientInfo.hasMessages && clientInfo.hasInput) {
-		reasoningEffort = p.ResponsesEffort(body, upstreamModel, billingModel, originalModel)
-	} else if source != protocol.ProtocolGeminiGenerateContent {
-		reasoningEffort = p.ChatEffort(body, upstreamModel, billingModel, originalModel)
-	}
-	if convertedEffort := extractConvertedAnthropicEffortBytes(baseAnthropicBody); convertedEffort != nil {
-		reasoningEffort = convertedEffort
-	}
-	// Retain pre-stripping or Gemini thinkingLevel effort for billing when
-	// outgoing Anthropic wire encoding omits output_config.effort.
-	if reasoningEffort == nil && (dialect.StripEffort || source == protocol.ProtocolGeminiGenerateContent) {
-		if preStrip := protocol.NormalizeClaudeOutputEffort(exchange.Info().Effort); preStrip != nil {
-			reasoningEffort = preStrip
-		}
-	}
-	fallbackBody := body
-	if source == protocol.ProtocolGeminiGenerateContent {
-		fallbackBody = baseAnthropicBody
-	}
-	reasoningEffort = p.ThinkingFallback(reasoningEffort, fallbackBody, billingModel)
-
-	output := upstream.NewDeferredOutputContext(p.Sink())
-	outOpts := p.ConvertedOutputOptions(resp, source, originalModel, billingModel, upstreamModel, len(body))
-
-	var observed *upstream.AttemptResult
-	var readErr error
-	if clientStream {
-		observed, readErr = anthropic.ReadConvertedStreaming(ctx, resp, output, exchange, outOpts, originalModel, upstreamModel, startTime)
-	} else {
-		observed, readErr = anthropic.ReadConvertedBuffered(ctx, resp, output, exchange, outOpts, originalModel, upstreamModel, startTime)
-	}
-
-	if observed == nil {
-		return nil, readErr
-	}
-	result := &Result{
-		RequestID: observed.RequestID, Headers: observed.UpstreamHeaders,
+	return &Result{
+		RequestID: result.RequestID, Headers: result.UpstreamHeaders,
 		Model: originalModel, BillingModel: billingModel, UpstreamModel: upstreamModel,
-		UpstreamEndpoint: "/v1/messages", UpstreamResponseModel: observed.UpstreamResponseModel,
-		Stream: observed.Stream, ReasoningEffort: reasoningEffort, Duration: observed.Duration,
-		ClientDisconnect: observed.ClientDisconnect, ProtocolConversion: observed.ProtocolConversion,
-		NativeUsage: &observed.Usage, Usage: AnthropicUsageToOpenAI(&observed.Usage),
-	}
-	if strings.TrimSpace(result.NativeUsage.Speed) == "" &&
-		strings.EqualFold(extractConvertedAnthropicSpeedBytes(wireBody), "fast") {
-		result.NativeUsage.Speed = "fast"
-	}
-	return result, readErr
+		UpstreamEndpoint: "/v1/messages", UpstreamResponseModel: result.UpstreamResponseModel,
+		Stream: result.Stream, ReasoningEffort: result.ReasoningEffort, Duration: result.Duration,
+		ClientDisconnect: result.ClientDisconnect, ProtocolConversion: result.ProtocolConversion,
+		NativeUsage: &result.Usage, Usage: AnthropicUsageToOpenAI(&result.Usage),
+	}, err
 }
 
-// patchConvertedAnthropicBodyBytes sets top-level model to upstreamModel (when
-// non-empty) and stream to true on an encoded Anthropic Messages JSON object via
-// ordered jsontext members. Unknown Extra fields and 64-bit integer literals
-// remain intact; malformed JSON objects return a decoding error.
-func patchConvertedAnthropicBodyBytes(body []byte, upstreamModel string) ([]byte, error) {
-	members, err := readConvertedObjectMembers(body)
-	if err != nil {
-		return nil, err
-	}
-	if upstreamModel != "" {
-		rawModel, mErr := jsonv2.Marshal(upstreamModel, jsontext.AllowInvalidUTF8(true))
-		if mErr != nil {
-			return nil, mErr
-		}
-		members = upsertConvertedMember(members, "model", rawModel)
-	}
-	members = upsertConvertedMember(members, "stream", jsontext.Value("true"))
-	return encodeConvertedObjectMembers(members)
+func (p *compatibleMessages) WriteClientError(status int, kind, message string) {
+	p.SourceError(p.source, status, kind, message)
 }
 
-// extractConvertedAnthropicSystemBytes returns a cloned raw JSON value of
-// top-level "system" from body via jsontext. Absent system fields or malformed
-// JSON objects return nil so OAuth mimicry skips empty system extraction.
-func extractConvertedAnthropicSystemBytes(body []byte) json.RawMessage {
-	members, err := readConvertedObjectMembers(body)
+func (p *compatibleMessages) Open(_ context.Context, in forward.MessagesConversion, clientStream bool) error {
+	p.Debug("forwarding via compatible Messages endpoint",
+		zap.String("source", string(p.source)), zap.Int64("provider_id", p.profile.ID),
+		zap.String("original_model", in.ClientModel), zap.String("billing_model", p.billingModel),
+		zap.String("upstream_model", in.UpstreamModel), zap.Bool("client_stream", clientStream))
+	p.key = strings.TrimSpace(p.ProtocolAPIKey())
+	if p.key == "" {
+		return fmt.Errorf("provider %d missing api_key", p.profile.ID)
+	}
+	url, err := p.TargetURL()
 	if err != nil {
-		return nil
+		return err
 	}
-	if rawSys, ok := findConvertedMember(members, "system"); ok {
-		return json.RawMessage(bytes.Clone(rawSys))
-	}
+	p.url = url
+	p.PrepareTransport()
 	return nil
 }
 
-// extractConvertedAnthropicEffortBytes extracts and normalizes top-level
-// output_config.effort from body via jsontext. Missing output_config objects,
-// non-string effort fields, or unrecognized effort levels return nil so caller
-// effort observations remain intact.
-func extractConvertedAnthropicEffortBytes(body []byte) *string {
-	members, err := readConvertedObjectMembers(body)
+func (p *compatibleMessages) Prepare(ctx context.Context, body []byte, model string, _ bool) ([]byte, error) {
+	body, err := p.PrepareModel(ctx, p.FilterSearch(body, model), model)
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	rawOC, ok := findConvertedMember(members, "output_config")
-	if !ok || len(rawOC) == 0 || rawOC[0] != '{' {
-		return nil
-	}
-	ocMembers, err := readConvertedObjectMembers(rawOC)
-	if err != nil {
-		return nil
-	}
-	rawEffort, ok := findConvertedMember(ocMembers, "effort")
-	if !ok {
-		return nil
-	}
-	var effort string
-	if jsonv2.Unmarshal(rawEffort, &effort, jsontext.AllowInvalidUTF8(true)) != nil {
-		return nil
-	}
-	return protocol.NormalizeClaudeOutputEffort(effort)
+	body = p.CachePolicy(ctx, body, model)
+	upstreamCtx, release := p.StreamContext(ctx, true)
+	defer release()
+	req, wire, err := p.BuildConvertedNative(upstreamCtx, body, p.key, p.url)
+	p.request = req
+	return wire, err
 }
 
-// extractConvertedAnthropicSpeedBytes reads top-level "speed" from wireBody via
-// jsontext and returns its trimmed string value. Missing fields, non-string
-// values, or malformed objects return an empty string.
-func extractConvertedAnthropicSpeedBytes(wireBody []byte) string {
-	members, err := readConvertedObjectMembers(wireBody)
+func (p *compatibleMessages) Send(ctx context.Context) (forward.Response, error) {
+	resp, err := p.SendNative(p.request)
 	if err != nil {
-		return ""
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		return forward.Response{}, p.TransportErrorNative(ctx, err)
 	}
-	rawSpeed, ok := findConvertedMember(members, "speed")
-	if !ok {
-		return ""
+	p.response = resp
+	return forward.Response{StatusCode: resp.StatusCode, Close: func() { _ = resp.Body.Close() }}, nil
+}
+
+func (p *compatibleMessages) ReadRejection() ([]byte, string) {
+	return p.ReadUpstreamError(p.response)
+}
+
+func (p *compatibleMessages) ObserveSignatureRetry(_ int, body []byte, message string) {
+	p.ConvertedAnthropicPorts.ObserveSignatureRetry(p.response, body, message)
+}
+
+func (p *compatibleMessages) Reject(ctx context.Context, status int, model string, body []byte, message string) error {
+	if err := p.FailoverHTTP(ctx, p.response, body, message, model); err != nil {
+		return err
 	}
-	var speed string
-	if jsonv2.Unmarshal(rawSpeed, &speed, jsontext.AllowInvalidUTF8(true)) != nil {
-		return ""
+	p.WriteClientError(p.MapStatus(status), "server_error", message)
+	return fmt.Errorf("upstream error: %d %s", status, message)
+}
+
+func (p *compatibleMessages) ClientEffort(body []byte, chat bool, upstreamModel, originalModel string) *string {
+	if chat && (p.clientInfo.hasMessages || !p.clientInfo.hasInput) {
+		return p.ChatEffort(body, upstreamModel, p.billingModel, originalModel)
 	}
-	return strings.TrimSpace(speed)
+	return p.ResponsesEffort(body, upstreamModel, p.billingModel, originalModel)
+}
+
+func (p *compatibleMessages) ThinkingFallback(effort *string, body []byte, _ string) *string {
+	return p.ConvertedAnthropicPorts.ThinkingFallback(effort, body, p.billingModel)
+}
+
+func (p *compatibleMessages) ReadConverted(ctx context.Context, exchange *convert.Exchange, _ bool, original, model string, effort *string, start time.Time) (*forward.Result, error) {
+	output := upstream.NewDeferredOutputContext(p.Sink())
+	opts := p.ConvertedOutputOptions(p.response, p.source, original, p.billingModel, model, p.bodyLen)
+	return gatewayprovider.ReadMessagesOutput(ctx, p.response, output, exchange, opts, original, model, effort, start)
 }

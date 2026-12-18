@@ -33,7 +33,7 @@ type textSession struct {
 	promptCacheKey string
 	switchCount    int
 
-	nativeResult *forwardcore.MessagesResult
+	nativeResult *forwardcore.Result
 
 	action            string
 	geminiConcurrency *gatewayhttp.ConcurrencyHelper

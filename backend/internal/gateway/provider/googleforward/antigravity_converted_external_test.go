@@ -467,7 +467,7 @@ func TestAntigravityForwardConverted_ClientValidationAndWhitelistSkipSchedulerPe
 				}
 
 				boundary := gatewayhttp.NewGoogleBoundary(c, svc.Options, true)
-				var res *forwardcore.MessagesResult
+				var res *forwardcore.Result
 				var err error
 				switch tc.source {
 				case protocol.ProtocolAnthropicMessages:

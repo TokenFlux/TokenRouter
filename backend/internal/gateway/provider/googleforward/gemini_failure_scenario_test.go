@@ -322,7 +322,7 @@ func forwardGeminiFailureClient(
 	output googleforward.Output,
 	provider *gatewayprovider.ExecutionProvider,
 	client string,
-) (*forwardcore.MessagesResult, error) {
+) (*forwardcore.Result, error) {
 	switch client {
 	case "messages":
 		return svc.ForwardConverted(context.Background(), output, provider, protocol.ProtocolAnthropicMessages, []byte(`{"model":"gemini-2.5-flash","max_tokens":32,"messages":[{"role":"user","content":"hi"}]}`))

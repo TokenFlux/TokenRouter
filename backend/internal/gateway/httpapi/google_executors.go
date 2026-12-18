@@ -38,7 +38,7 @@ func (s *GeminiExecutor) ForwardConverted(
 	a *gatewayadapter.ExecutionProvider,
 	source protocol.ProtocolID,
 	body []byte,
-) (*forward.MessagesResult, error) {
+) (*forward.Result, error) {
 	return s.Runtime.ForwardConverted(ctx, NewGoogleBoundary(c, s.Runtime.Options, false), a, source, body)
 }
 
@@ -46,14 +46,14 @@ func (s *GeminiExecutor) ForwardConverted(
 // ForwardConverted entry with request-local HTTP output. The caller retains
 // provider selection and completion ownership, including any partial result
 // returned with an error.
-func (s *GeminiExecutor) Forward(ctx context.Context, c *gin.Context, a *gatewayadapter.ExecutionProvider, body []byte) (*forward.MessagesResult, error) {
+func (s *GeminiExecutor) Forward(ctx context.Context, c *gin.Context, a *gatewayadapter.ExecutionProvider, body []byte) (*forward.Result, error) {
 	return s.Runtime.ForwardConverted(ctx, NewGoogleBoundary(c, s.Runtime.Options, false), a, protocol.ProtocolAnthropicMessages, body)
 }
 
 // ForwardNative delegates one Gemini model action with its explicit stream
 // flag and body. The runtime uses Google-format output, and the caller
 // interprets observed usage and any failure for completion.
-func (s *GeminiExecutor) ForwardNative(ctx context.Context, c *gin.Context, a *gatewayadapter.ExecutionProvider, model, action string, stream bool, body []byte) (*forward.MessagesResult, error) {
+func (s *GeminiExecutor) ForwardNative(ctx context.Context, c *gin.Context, a *gatewayadapter.ExecutionProvider, model, action string, stream bool, body []byte) (*forward.Result, error) {
 	return s.Runtime.ForwardNative(ctx, NewGoogleBoundary(c, s.Runtime.Options, false), a, model, action, stream, body)
 }
 
@@ -67,7 +67,7 @@ func (s *AntigravityExecutor) ForwardConverted(
 	a *gatewayadapter.ExecutionProvider,
 	source protocol.ProtocolID,
 	body []byte,
-) (*forward.MessagesResult, error) {
+) (*forward.Result, error) {
 	return s.Runtime.ForwardConverted(ctx, NewGoogleBoundary(c, s.Runtime.Options, true), a, source, body)
 }
 
@@ -78,6 +78,6 @@ func (s *AntigravityExecutor) ForwardConverted(
 func (s *AntigravityExecutor) ForwardGemini(
 	ctx context.Context, c *gin.Context, a *gatewayadapter.ExecutionProvider,
 	model, action string, stream bool, body []byte, options ...forward.GeminiSessionOption,
-) (*forward.MessagesResult, error) {
+) (*forward.Result, error) {
 	return s.Runtime.ForwardGemini(ctx, NewGoogleBoundary(c, s.Runtime.Options, true), a, model, action, stream, body, options...)
 }
