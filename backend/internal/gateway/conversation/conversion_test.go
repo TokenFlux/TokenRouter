@@ -18,6 +18,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // asConvertedTestPorts implements ConvertedMessagesPorts to record phase order,
@@ -524,4 +525,47 @@ func TestAsConverted_GeminiOutOfBandModelAndStream(t *testing.T) {
 	require.Len(t, ports.builtBodies, 1)
 	require.Equal(t, "claude-sonnet-4-5", gjson.GetBytes(ports.builtBodies[0], "model").String())
 	require.True(t, gjson.GetBytes(ports.builtBodies[0], "stream").Bool())
+}
+
+// TestSignatureRepairBudgetAcrossAttempts re-enters conversion after a retryable rejection on the repaired exchange.
+func TestSignatureRepairBudgetAcrossAttempts(t *testing.T) {
+	carrier, err := ir.FormatCarrier(ir.Carrier{
+		Scheme: ir.SchemeAnthropic,
+		Data:   "EqQBSonnetSignature",
+		Text:   "Verify sonnet plan before calling tool.",
+	})
+	require.NoError(t, err)
+
+	reqBody := []byte(`{"model":"gpt-5","stream":true,"reasoning":{"effort":"max"},"input":[{"type":"message","role":"user","content":"start"},{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"` + carrier + `"},{"type":"function_call","call_id":"call_1","name":"lookup","arguments":"{\"id\":9007199254740993}"},{"type":"function_call_output","call_id":"call_1","output":"ok"}],"tools":[{"type":"function","name":"lookup","parameters":{"type":"object","properties":{"id":{"type":"integer"}}}}]}`)
+
+	ports := &asConvertedTestPorts{
+		mappedModel: "claude-opus-4-6",
+		dialect: convert.Dialect{
+			Tools:            convert.ToolSupportFunction,
+			ToolNameMaxBytes: 128,
+			ReplayScheme:     ir.SchemeAnthropic,
+		},
+		wireSpeed: "fast",
+		statuses:  []int{400, 503, 400, 200},
+		errBody:   []byte(`{"type":"error","error":{"type":"invalid_request_error","message":"messages.1.content.0.thinking.signature: Invalid signature"}}`),
+		sigMatch:  true,
+	}
+
+	budget := new(upstream.RepairBudget)
+	ctx := budget.Bind(t.Context(), 99)
+
+	ports.failoverErr = errors.New("retryable")
+	ports.decision = failover.ErrorDecision{Failover: true, RetrySameProvider: true}
+	for i := 0; i < 2; i++ {
+		_, err := AsConverted(ctx, protocolcore.ProtocolOpenAIResponses, ports, ConversionInput{}, reqBody)
+		require.ErrorIs(t, err, ports.failoverErr)
+	}
+	require.Equal(t, 1, ports.sigRetryCount)
+	require.Len(t, ports.builtBodies, 3)
+	require.Equal(t, ports.builtBodies[1], ports.builtBodies[2])
+	require.NotContains(t, string(ports.builtBodies[2]), "EqQBSonnetSignature")
+	_, err = AsConverted(budget.Bind(t.Context(), 100), protocolcore.ProtocolOpenAIResponses, ports, ConversionInput{}, reqBody)
+	require.NoError(t, err)
+	require.Equal(t, ports.builtBodies[0], ports.builtBodies[3])
+	require.False(t, upstream.RepairUsed(budget.Bind(t.Context(), 100), upstream.RepairSignature))
 }

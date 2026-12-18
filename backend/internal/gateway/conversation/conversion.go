@@ -211,7 +211,13 @@ func RunMessagesConversion(ctx context.Context, in MessagesConversion, p Message
 		return sentResp, wire, nil
 	}
 
-	resp, wireBody, err := dispatchOnce(baseAnthropicBody, protocolanthropic.SignatureRetryLosses{})
+	// The outer retry reconstructs fresh IR. Reapply only this provider's
+	// previous correction to that encoding, before mimicry or caching.
+	var previousLosses protocolanthropic.SignatureRetryLosses
+	if upstream.RepairUsed(ctx, upstream.RepairSignature) {
+		baseAnthropicBody, _, previousLosses = protocolanthropic.StripMessagesSignatureBlocksWithLosses(baseAnthropicBody, in.Passback)
+	}
+	resp, wireBody, err := dispatchOnce(baseAnthropicBody, previousLosses)
 	if err != nil {
 		return nil, err
 	}
@@ -227,7 +233,7 @@ func RunMessagesConversion(ctx context.Context, in MessagesConversion, p Message
 			return nil, p.Reject(ctx, resp.StatusCode, mappedModel, payload, message)
 		}
 		stripped, changed, losses := protocolanthropic.StripMessagesSignatureBlocksWithLosses(baseAnthropicBody, in.Passback)
-		if !changed {
+		if !changed || !upstream.TakeRepair(ctx, upstream.RepairSignature) {
 			return nil, p.Reject(ctx, resp.StatusCode, mappedModel, payload, message)
 		}
 		p.ObserveSignatureRetry(resp.StatusCode, payload, message)

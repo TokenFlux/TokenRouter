@@ -5,6 +5,8 @@ import (
 	"sync"
 )
 
+// repair.go tracks corrected requests across ordinary retries on the same provider.
+
 const (
 	RepairCredentials RepairKind = iota
 	RepairSignature
@@ -34,8 +36,22 @@ type RepairBudget struct {
 	used map[int64]uint64
 }
 
+// Bind selects the request-local allowance for this provider.
 func (b *RepairBudget) Bind(ctx context.Context, providerID int64) context.Context {
 	return context.WithValue(ctx, repairKey{}, repairScope{b, providerID})
+}
+
+// RepairUsed lets a repeated attempt rebuild an already repaired request
+// without retaining customer content or consuming another provider's budget.
+func RepairUsed(ctx context.Context, kind RepairKind) bool {
+	scope, ok := ctx.Value(repairKey{}).(repairScope)
+	if !ok {
+		return false
+	}
+	b := scope.budget
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.used[scope.id]&(uint64(1)<<kind) != 0
 }
 
 // TakeRepair returns permission for one corrected replay per provider and
