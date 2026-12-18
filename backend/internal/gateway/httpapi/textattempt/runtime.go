@@ -66,9 +66,9 @@ type textSession struct {
 	provider            *gatewaycapture.ExecutionProvider
 	providerReleaseFunc func()
 
-	result                            *forwardcore.OpenAIResult
-	writerSizeBeforeForward           int
-	cyberPolicyHandled, wroteFallback bool
+	result                  *forwardcore.OpenAIResult
+	writerSizeBeforeForward int
+	cyberPolicyHandled      bool
 
 	requestPayloadHash    string // cached HashUsageRequestPayload(body)
 	hasRequestPayloadHash bool   // whether requestPayloadHash is populated

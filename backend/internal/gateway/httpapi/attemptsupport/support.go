@@ -117,67 +117,6 @@ func (h *Support) HandleOpenAISelectionBusinessError(c *gin.Context, err error, 
 	})
 }
 
-// HandleAnthropicFailoverExhausted writes terminal retry failure using Messages
-// error framing. Callers supply a nonnil failure and the current stream marker.
-// Oversized request classification takes precedence, followed by credential and
-// capacity failures with client-safe messages; remaining statuses use the
-// shared upstream-error mapping.
-func (h *Support) HandleAnthropicFailoverExhausted(c *gin.Context, failoverErr *forwardcore.UpstreamFailoverError, streamStarted bool) {
-	if failoverErr != nil && gatewayprovider.IsOpenAIRequestBodyTooLarge(failoverErr) {
-		gatewayhttp.SetOpsUpstreamError(c, http.StatusRequestEntityTooLarge, forwardcore.OpenAIRequestBodyTooLargeClientMessage, "")
-		gatewayhttp.DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(
-			c,
-			http.StatusRequestEntityTooLarge,
-			"invalid_request_error",
-			forwardcore.OpenAIRequestBodyTooLargeClientMessage,
-			streamStarted,
-		)
-		return
-	}
-	if failoverErr != nil {
-		gatewayhttp.CopyFailoverRetryAfter(c, failoverErr.ResponseHeaders)
-	}
-	if failoverErr != nil && failoverErr.IsCredentialFailure() {
-		status, message := gatewayhttp.CredentialFailoverClientResponse(failoverErr)
-		gatewayhttp.DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(c, status, "api_error", message, streamStarted)
-		return
-	}
-	if failoverErr != nil && gatewayprovider.IsOpenAICapacityShed(failoverErr) && strings.TrimSpace(failoverErr.ClientMessage) != "" {
-		status := failoverErr.ClientStatusCode
-		if status <= 0 {
-			status = http.StatusServiceUnavailable
-		}
-		gatewayhttp.DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(c, status, "api_error", failoverErr.ClientMessage, streamStarted)
-		return
-	}
-	status, errType, errMsg := gatewayhttp.MapOpenAIUpstreamError(failoverErr.StatusCode)
-	gatewayhttp.DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(c, status, errType, errMsg, streamStarted)
-}
-
-// EnsureAnthropicErrorResponse supplies a default Messages upstream error when
-// the response still lacks a final failure. Nil contexts, missing writers,
-// semantically committed responses, delivered terminal SSE frames, and non-SSE
-// written responses return false.
-//
-// An open event stream that has only delivered heartbeats or partial content
-// promotes streamStarted so the fallback emits an Anthropic SSE error event
-// rather than appending raw JSON.
-func (h *Support) EnsureAnthropicErrorResponse(c *gin.Context, streamStarted bool) bool {
-	if c == nil || c.Writer == nil || gatewayhttp.IsResponseCommitted(c) || gatewayhttp.TerminalSSEDelivered(c) {
-		return false
-	}
-	if c.Writer.Written() {
-		// Non-SSE headers or bodies belong to an already written response; only an
-		// open event stream can accept an appended fallback SSE error frame.
-		if !gatewayhttp.CommittedSSE(c) {
-			return false
-		}
-		streamStarted = true
-	}
-	gatewayhttp.DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(c, http.StatusBadGateway, "api_error", "Upstream request failed", streamStarted)
-	return true
-}
-
 // AcquireResponsesProviderSlot acquires selected capacity with the default
 // OpenAI error writer. It delegates waiting and cancellation to
 // AcquireOpenAIProviderSlot. The caller owns any returned release callback and

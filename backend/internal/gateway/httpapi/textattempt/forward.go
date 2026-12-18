@@ -1,6 +1,7 @@
 package textattempt
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -63,7 +64,11 @@ func (b *textSession) Forward() textflow.Outcome {
 	out.Attempt.HTTPCommitted = b.c.Writer.Written()
 	out.Attempt.RetryCommitted = outputChanged || gatewayhttp.IsResponseCommitted(b.c)
 	if retry, ok := errors.AsType[*forwardcore.UpstreamFailoverError](out.Err); ok {
-		out.Failure = &textflow.AttemptFailure{Cause: retry, Policy: retry.RetryFailure()}
+		snapshot := *retry
+		snapshot.Platform = b.provider.Record.Platform
+		snapshot.ResponseHeaders = http.Header(retry.ResponseHeaders).Clone()
+		snapshot.ResponseBody = bytes.Clone(retry.ResponseBody)
+		out.Failure = &textflow.AttemptFailure{Cause: &snapshot, Policy: snapshot.RetryFailure()}
 		out.FirstOutputRecovery = retry.SafeToFailoverAfterWrite
 	}
 	return out

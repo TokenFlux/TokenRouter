@@ -77,7 +77,7 @@ func TestOpenCodeGeminiErrorRulesUseExplicitProvider(t *testing.T) {
 		c, _ := gin.CreateTestContext(writer)
 		gatewayhttp.BindErrorPassthroughService(c, rules)
 		if exhausted {
-			gatewayhttp.MessagesErrorOutput{Rules: rules}.GeminiExhausted(c, &forward.UpstreamFailoverError{Platform: providercore.PlatformOpenCode, StatusCode: 422, ResponseBody: body, ResponseHeaders: http.Header{"Retry-After": {"30"}}})
+			gatewayhttp.WriteTextFailure(c, protocol.ProtocolGeminiGenerateContent, rules, &forward.UpstreamFailoverError{Platform: providercore.PlatformOpenCode, StatusCode: 422, ResponseBody: body, ResponseHeaders: http.Header{"Retry-After": {"30"}}}, false)
 		} else {
 			svc := newGeminiFixture(geminiDependencies{})
 			value := &gatewayprovider.ExecutionProvider{Record: providercore.Record{Platform: providercore.PlatformOpenCode}}

@@ -242,7 +242,6 @@ func TestTextAttemptsHeartbeatCommitEmitsSSEErrorOnFailure(t *testing.T) {
 // must emit an SSE error with Ops status, while non-SSE and terminated streams
 // must skip duplicate fallback output.
 func TestSupportEnsureAnthropicErrorResponse_HeartbeatAndTerminalDedup(t *testing.T) {
-	support := &attemptsupport.Support{}
 
 	t.Run("heartbeat committed SSE emits error", func(t *testing.T) {
 		rec := httptest.NewRecorder()
@@ -254,7 +253,7 @@ func TestSupportEnsureAnthropicErrorResponse_HeartbeatAndTerminalDedup(t *testin
 		gatewayhttp.RecordStreamHeartbeat(c, n)
 		c.Writer.Flush()
 
-		wrote := support.EnsureAnthropicErrorResponse(c, false)
+		wrote := gatewayhttp.EnsureAnthropicErrorResponse(c, false)
 		require.True(t, wrote)
 		require.Equal(t, http.StatusOK, rec.Code)
 		require.Contains(t, rec.Body.String(), "event: error\n")
@@ -270,7 +269,7 @@ func TestSupportEnsureAnthropicErrorResponse_HeartbeatAndTerminalDedup(t *testin
 		c.Request = httptest.NewRequest(http.MethodPost, gatewayhttp.EndpointMessages, nil)
 		c.JSON(http.StatusBadRequest, gin.H{"type": "error", "error": gin.H{"type": "invalid_request_error", "message": "bad"}})
 
-		wrote := support.EnsureAnthropicErrorResponse(c, false)
+		wrote := gatewayhttp.EnsureAnthropicErrorResponse(c, false)
 		require.False(t, wrote)
 		require.NotContains(t, rec.Body.String(), "event: error")
 	})
@@ -284,7 +283,7 @@ func TestSupportEnsureAnthropicErrorResponse_HeartbeatAndTerminalDedup(t *testin
 			require.NoError(t, err)
 			gatewayhttp.DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(c, http.StatusBadGateway, "upstream_error", "boom", false)
 			require.True(t, gatewayhttp.TerminalSSEDelivered(c))
-			wroteFallback = support.EnsureAnthropicErrorResponse(c, false)
+			wroteFallback = gatewayhttp.EnsureAnthropicErrorResponse(c, false)
 		})
 		rec := httptest.NewRecorder()
 		engine.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, gatewayhttp.EndpointMessages, nil))
@@ -328,7 +327,7 @@ func TestTextSession_ClientDisconnectSkipsFallbackAndSchedulePenalty(t *testing.
 				}
 				b.OtherFailure(err)
 
-				return b.wroteFallback
+				return gatewayhttp.HeartbeatAdjustedWrittenSize(c) > b.writerSizeBeforeForward
 			},
 		},
 		{
@@ -349,7 +348,7 @@ func TestTextSession_ClientDisconnectSkipsFallbackAndSchedulePenalty(t *testing.
 				}
 				b.OtherFailure(err)
 
-				return b.wroteFallback
+				return gatewayhttp.HeartbeatAdjustedWrittenSize(c) > b.writerSizeBeforeForward
 			},
 		},
 		{
@@ -370,7 +369,7 @@ func TestTextSession_ClientDisconnectSkipsFallbackAndSchedulePenalty(t *testing.
 				}
 				b.OtherFailure(err)
 
-				return b.wroteFallback
+				return gatewayhttp.HeartbeatAdjustedWrittenSize(c) > b.writerSizeBeforeForward
 			},
 		},
 	}

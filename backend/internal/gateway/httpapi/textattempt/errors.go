@@ -41,21 +41,10 @@ func (b *textSession) SelectionFailure(err error, excluded int, last *textflow.A
 		b.Exhausted(last)
 		return
 	}
-	if b.source == protocol.ProtocolGeminiGenerateContent {
-		if routing.IsModelAttributeError(err) {
-			failure := apperror.FromError(err)
-			gatewayhttp.MarkOpsClientBusinessLimited(b.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalFeatureGate)
-			gatewayhttp.WriteGoogleError(b.c, int(failure.Code), failure.Message)
-			return
-		}
-		if handleGeminiGroupModelUnsupportedError(b.c, err) {
-			return
-		}
-	} else if b.source == protocol.ProtocolAnthropicMessages {
-		if gatewayhttp.WriteGroupSelectionBusinessError(b.c, err, *b.streamStarted, keyhttp.GetAPIKeyFromContext, gatewaycapture.ModelDisplayCatalogue{}, func(status int, kind, msg string, _ bool) { b.writeError(status, kind, "", msg) }) {
-			return
-		}
-	} else if gatewayhttp.WriteOpenAIModelAttributeError(b.c, err, *b.streamStarted) || b.support().HandleOpenAISelectionBusinessError(b.c, err, *b.streamStarted) {
+	if b.localFailure(err) {
+		return
+	}
+	if gatewayhttp.WriteGroupSelectionBusinessError(b.c, err, b.streamStarted != nil && *b.streamStarted, keyhttp.GetAPIKeyFromContext, gatewaycapture.ModelDisplayCatalogue{}, func(status int, kind, msg string, _ bool) { b.writeError(status, kind, "", msg) }) {
 		return
 	}
 	if b.legacyCompact && errors.Is(err, scheduler.ErrNoAvailableCompactProviders) {
@@ -71,9 +60,6 @@ func (b *textSession) SelectionFailure(err error, excluded int, last *textflow.A
 	cls = gatewayhttp.RefineSelectionError(err, cls)
 	if !cls.ModelNotFound {
 		gatewayhttp.MarkOpsRoutingCapacityLimitedIfNoAvailable(b.c, err)
-		if b.source == protocol.ProtocolGeminiGenerateContent {
-			cls.Message = "No available Gemini providers: " + err.Error()
-		}
 	}
 	b.writeError(cls.Status, cls.ErrType, "", cls.Message)
 }
@@ -86,15 +72,7 @@ func (b *textSession) Exhausted(failure *textflow.AttemptFailure) {
 	if failure != nil {
 		errors.As(failure.Cause, &original)
 	}
-	if b.source == protocol.ProtocolGeminiGenerateContent {
-		gatewayhttp.MessagesErrorOutput{Rules: b.support().Rules}.GeminiExhausted(b.c, original)
-	} else if original == nil {
-		b.writeError(http.StatusBadGateway, "api_error", "", "Upstream request failed")
-	} else if b.source == protocol.ProtocolAnthropicMessages {
-		b.support().HandleAnthropicFailoverExhausted(b.c, original, *b.streamStarted)
-	} else {
-		b.support().HandleFailoverExhausted(b.c, original, *b.streamStarted)
-	}
+	gatewayhttp.WriteTextFailure(b.c, b.source, b.support().Rules, original, b.streamStarted != nil && *b.streamStarted)
 }
 
 func (b *textSession) OtherFailure(err error) {
@@ -105,14 +83,10 @@ func (b *textSession) OtherFailure(err error) {
 		gatewayhttp.MarkOpsClientBusinessLimited(b.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)
 		if !gatewayhttp.IsResponseCommitted(b.c) && !gatewayhttp.TerminalSSEDelivered(b.c) {
 			b.writeError(http.StatusBadRequest, "invalid_request_error", "", msg)
-			b.wroteFallback = true
 		}
 		return
 	}
-	if routing.IsModelAttributeError(err) {
-		if !gatewayhttp.IsResponseCommitted(b.c) {
-			b.writeError(http.StatusBadRequest, "invalid_request_error", "", apperror.FromError(err).Message)
-		}
+	if b.localFailure(err) {
 		return
 	}
 	statusCode := 0
@@ -133,13 +107,34 @@ func (b *textSession) OtherFailure(err error) {
 	}
 	switch b.source {
 	case protocol.ProtocolAnthropicMessages:
-		b.wroteFallback = b.support().EnsureAnthropicErrorResponse(b.c, *b.streamStarted)
+		gatewayhttp.EnsureAnthropicErrorResponse(b.c, b.streamStarted != nil && *b.streamStarted)
 	case protocol.ProtocolGeminiGenerateContent:
 		if !gatewayhttp.IsResponseCommitted(b.c) && (!b.c.Writer.Written() || gatewayhttp.CommittedSSE(b.c)) {
 			gatewayhttp.WriteGoogleError(b.c, http.StatusBadGateway, "Upstream request failed")
 		}
 	default:
-		b.wroteFallback = b.support().EnsureOpenAIStreamReadErrorResponse(b.c, err, *b.streamStarted) || gatewayhttp.DefaultOpenAIErrorOutput().EnsureResponse(b.c, *b.streamStarted, err)
+		if !b.support().EnsureOpenAIStreamReadErrorResponse(b.c, err, b.streamStarted != nil && *b.streamStarted) {
+			gatewayhttp.DefaultOpenAIErrorOutput().EnsureResponse(b.c, b.streamStarted != nil && *b.streamStarted, err)
+		}
 	}
 	b.reqLog.Warn("gateway.forward_failed", zap.Int64("provider_id", b.provider.Record.ID), zap.Error(err))
+}
+
+// localFailure handles typed admission errors whether discovered while
+// inspecting the candidate pool or revalidating the selected target.
+func (b *textSession) localFailure(err error) bool {
+	reason := apperror.Reason(err)
+	switch reason {
+	case "IMAGE_GIF_UNSUPPORTED", "IMAGE_GIF_PARAMS_INVALID", "CONTINUATION_UNSUPPORTED", gatewaycapture.NativeChatFunctionToolsUnsupported:
+	default:
+		if !routing.IsModelAttributeError(err) {
+			return false
+		}
+	}
+	if !gatewayhttp.IsResponseCommitted(b.c) && !gatewayhttp.TerminalSSEDelivered(b.c) {
+		failure := apperror.FromError(err)
+		gatewayhttp.MarkOpsClientBusinessLimited(b.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalFeatureGate)
+		b.writeError(int(failure.Code), "invalid_request_error", reason, failure.Message)
+	}
+	return true
 }

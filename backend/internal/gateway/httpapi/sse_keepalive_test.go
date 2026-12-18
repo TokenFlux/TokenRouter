@@ -1012,7 +1012,7 @@ func TestTerminalSSEDeliveredWithoutKeepaliveMiddlewareSuppressesDuplicateFallba
 
 		require.True(t, TerminalSSEDelivered(c))
 		require.False(t, DefaultOpenAIErrorOutput().EnsureFallback(c, true))
-		require.False(t, (MessagesErrorOutput{}).EnsureResponse(c, true))
+		require.False(t, EnsureAnthropicErrorResponse(c, true))
 		require.Equal(t, 1, strings.Count(rec.Body.String(), "event: error\n"))
 		assertKeepaliveSSEBodyValid(t, rec.Body.String())
 	})

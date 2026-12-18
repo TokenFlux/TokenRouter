@@ -152,6 +152,9 @@ func OpenAIForwardErrorAlreadyCommunicated(c *gin.Context, writerSizeBeforeForwa
 	if HeartbeatAdjustedWrittenSize(c) == writerSizeBeforeForward {
 		return false
 	}
+	if c.Writer.Status() >= 400 && strings.HasPrefix(strings.ToLower(c.Writer.Header().Get("Content-Type")), "application/json") {
+		return true
+	}
 	if GetOpsCyberPolicy(c) != nil {
 		return true
 	}

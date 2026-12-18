@@ -69,7 +69,6 @@ func TestMessagesAttemptBridge_ClientDisconnectSkipsFallback(t *testing.T) {
 
 		bridge.OtherFailure(context.Canceled)
 
-		require.False(t, bridge.wroteFallback)
 		if committedSSE {
 			require.Equal(t, http.StatusOK, rec.Code)
 		} else {

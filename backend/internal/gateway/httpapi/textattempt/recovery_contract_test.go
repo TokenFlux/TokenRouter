@@ -50,7 +50,7 @@ type ruleRepo struct {
 func (ruleRepo) List(context.Context) ([]*errorpolicy.ErrorPassthroughRule, error) {
 	return []*errorpolicy.ErrorPassthroughRule{{Name: "Review", Enabled: true, Platforms: []string{"antigravity"}, MatchMode: "any", ErrorCodes: []int{503}, ResponseCode: new(429), CustomMessage: new("custom-review"), SkipSLA: true}}, nil
 }
-func TestRecoveryAgRule(t *testing.T) {
+func TestRecoveryMessagesHonorsFailedProviderRule(t *testing.T) {
 	svc := errorpolicy.NewErrorPassthroughService(ruleRepo{}, nil)
 	if e := svc.StartContext(t.Context()); e != nil {
 		t.Fatal(e)
@@ -60,21 +60,16 @@ func TestRecoveryAgRule(t *testing.T) {
 	if svc.MatchRule("antigravity", 503, failure.ResponseBody) == nil {
 		t.Fatal("setup")
 	}
-	for _, current := range []bool{false, true} {
+	failure.Platform = "antigravity"
+	for _, path := range []string{"/v1/messages", "/antigravity/v1/messages"} {
 		rec := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(rec)
-		c.Request = httptest.NewRequest(http.MethodPost, "/antigravity/v1/messages", nil)
-		gatewayhttp.BindErrorPassthroughService(c, svc)
-		if current {
-			s := &textSession{bindings: Bindings{Support: &attemptsupport.Support{Rules: svc}}, provider: gatewayprovider.NewExecutionProvider(&provider.Record{ID: 3, Platform: "antigravity", Type: "oauth"}), source: protocol.ProtocolAnthropicMessages, requestPlatform: "antigravity", c: c, reqLog: zap.NewNop(), streamStarted: new(bool)}
-			s.Exhausted(&text.AttemptFailure{Cause: failure, Policy: failure.RetryFailure()})
-		} else {
-			gatewayhttp.MessagesErrorOutput{Rules: svc}.Exhausted(c, failure, "antigravity", false)
-		}
-		t.Logf("current=%v status=%d skipSLA=%t body=%s", current, rec.Code, c.GetBool(gatewayhttp.OpsSkipSLAPassthroughKey), rec.Body.String())
-		if (rec.Code == 429 && c.GetBool(gatewayhttp.OpsSkipSLAPassthroughKey)) == current {
-			t.Error("unexpected rule baseline")
-		}
+		c.Request = httptest.NewRequest(http.MethodPost, path, nil)
+		s := &textSession{bindings: Bindings{Support: &attemptsupport.Support{Rules: svc}}, source: protocol.ProtocolAnthropicMessages, c: c, reqLog: zap.NewNop(), streamStarted: new(bool)}
+		s.Exhausted(&text.AttemptFailure{Cause: failure, Policy: failure.RetryFailure()})
+		require.Equal(t, 429, rec.Code)
+		require.Contains(t, rec.Body.String(), "custom-review")
+		require.True(t, c.GetBool(gatewayhttp.OpsSkipSLAPassthroughKey))
 	}
 }
 
@@ -105,7 +100,7 @@ func (s *reviewLiveSessions) RegisterSession(_ context.Context, id int64, _ stri
 	s.registered = append(s.registered, id)
 	return true, nil
 }
-func TestRecoveryRealSelection(t *testing.T) {
+func TestRecoveryPinnedProviderUnavailable(t *testing.T) {
 	for _, mode := range []routing.GroupSchedulerType{routing.GroupSchedulerTypeBasic, routing.GroupSchedulerTypeAdvanced} {
 		t.Run(string(mode), func(t *testing.T) { testProviderDisappearsDuringRetry(t, mode) })
 	}
@@ -154,12 +149,12 @@ func TestRecoveryMessageCapabilityFailure(t *testing.T) {
 		s := &textSession{bindings: New(Bindings{}).bindings, c: c, source: proto, reqLog: zap.NewNop(), streamStarted: new(bool), apiKey: &apikey.APIKey{ID: 1}, reqModel: "alias", forwardModel: "test"}
 		s.SelectionFailure(apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "the selected model route produces only images"), 0, nil)
 		t.Logf("%s: response=%d %s", proto, rec.Code, rec.Body.String())
-		if (rec.Code == 400) == (proto == protocol.ProtocolAnthropicMessages) {
+		if rec.Code != 400 {
 			t.Error("capability rejection misclassified as capacity")
 		}
 	}
 }
-func TestRecoveryGrokBudget(t *testing.T) {
+func TestRecoveryRateLimitPermitsIndependentProviderPool(t *testing.T) {
 	s := failover.NewFailoverState[*text.AttemptFailure](10)
 	a := failover.Recovery{ProviderID: 1}
 	b := failover.Recovery{ProviderID: 2, RetryLimit: 3}
@@ -170,7 +165,7 @@ func TestRecoveryGrokBudget(t *testing.T) {
 		t.Error("unexpected retry sequence")
 	}
 }
-func TestRecoveryGeminiRealSelection(t *testing.T) {
+func TestRecoveryGeminiRedactsSelectionDiagnostics(t *testing.T) {
 	group := &routing.Group{ID: 91, Hydrated: true, Status: routing.StatusActive, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent}}
 	ctx := requeststate.WithClientProtocol(requeststate.WithGroup(t.Context(), group), protocol.ProtocolGeminiGenerateContent)
 	repo := &reviewRepo{}
@@ -183,7 +178,7 @@ func TestRecoveryGeminiRealSelection(t *testing.T) {
 		c.Request = httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1beta/models/gpt-5:generateContent", nil)
 		s := &textSession{bindings: New(Bindings{}).bindings, c: c, source: protocol.ProtocolGeminiGenerateContent, reqLog: zap.NewNop(), streamStarted: new(bool), apiKey: &apikey.APIKey{ID: 1, GroupID: &group.ID, Group: group}, reqModel: "gpt-5", forwardModel: "gpt-5"}
 		s.SelectionFailure(err, 0, nil)
-		t.Logf("empty pool client response=%s", rec.Body.String())
+		require.NotContains(t, rec.Body.String(), "OpenAI")
 	}
 	if err == nil {
 		t.Fatal("setup: expected an empty pool")
@@ -199,12 +194,12 @@ func TestRecoveryGeminiRealSelection(t *testing.T) {
 	s := &textSession{bindings: New(Bindings{}).bindings, c: c, source: protocol.ProtocolGeminiGenerateContent, reqLog: zap.NewNop(), streamStarted: new(bool), apiKey: &apikey.APIKey{ID: 1, GroupID: &group.ID, Group: group}, reqModel: "gpt-5", forwardModel: "gpt-5"}
 	s.SelectionFailure(err, 0, nil)
 	t.Logf("repository error client response=%s", rec.Body.String())
-	if !strings.Contains(rec.Body.String(), "internal-store-message") {
+	if strings.Contains(rec.Body.String(), "internal-store-message") {
 		t.Error("selection error baseline changed")
 	}
 }
 
-func TestRecoveryMessagesRealSelection(t *testing.T) {
+func TestRecoveryMessagesImageOnlyModelRejected(t *testing.T) {
 	group := &routing.Group{ID: 91, Hydrated: true, Status: routing.StatusActive, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages}}
 	ctx := requeststate.WithClientProtocol(requeststate.WithGroup(t.Context(), group), protocol.ProtocolAnthropicMessages)
 	ctx = routing.WithModelAttributes(ctx, &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}})
@@ -225,7 +220,7 @@ func TestRecoveryMessagesRealSelection(t *testing.T) {
 		s := &textSession{bindings: New(Bindings{}).bindings, c: c, source: protocol.ProtocolAnthropicMessages, reqLog: zap.NewNop(), streamStarted: new(bool), apiKey: &apikey.APIKey{ID: 1, GroupID: &group.ID, Group: group}, reqModel: "gpt-image-1", forwardModel: "gpt-image-1"}
 		s.SelectionFailure(err, 0, nil)
 		t.Logf("messages result=%s", rec.Body.String())
-		if rec.Code != 503 {
+		if rec.Code != 400 {
 			t.Error("typed error baseline changed")
 		}
 	}

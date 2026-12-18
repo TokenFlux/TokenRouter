@@ -362,7 +362,7 @@ func TestOpenAIBodyLimitFailoverExhausted_ReturnsRedactedAnthropicError(t *testi
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(nil))
 
-		newGatewayHTTPEndpoints(gatewayHTTPFixtureInput{}).openAIAttemptSupport().HandleAnthropicFailoverExhausted(c, bodyLimitFailoverTestError(), false)
+		gatewayhttp.WriteTextFailure(c, protocol.ProtocolAnthropicMessages, nil, bodyLimitFailoverTestError(), false)
 
 		require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
 		var envelope map[string]any
@@ -379,7 +379,7 @@ func TestOpenAIBodyLimitFailoverExhausted_ReturnsRedactedAnthropicError(t *testi
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(nil))
 
-		newGatewayHTTPEndpoints(gatewayHTTPFixtureInput{}).openAIAttemptSupport().HandleAnthropicFailoverExhausted(c, bodyLimitFailoverTestError(), true)
+		gatewayhttp.WriteTextFailure(c, protocol.ProtocolAnthropicMessages, nil, bodyLimitFailoverTestError(), true)
 
 		body := rec.Body.String()
 		require.True(t, strings.HasPrefix(body, "event: error\n"))
@@ -822,7 +822,7 @@ func TestGatewayChatCredentialStopDoesNotSelectAnotherProviderAndReturnsSafe503(
 
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
-	(gatewayhttp.MessagesErrorOutput{}).ChatExhausted(c, state.LastFailoverErr, false)
+	gatewayhttp.WriteTextFailure(c, protocol.ProtocolOpenAIChatCompletions, nil, state.LastFailoverErr, false)
 
 	require.Equal(t, http.StatusServiceUnavailable, recorder.Code)
 	require.Contains(t, recorder.Body.String(), forwardcore.GrokCredentialUnavailableClientMessage)
@@ -838,7 +838,7 @@ func TestGatewayChatAntigravityCredentialFailureReturnsActionableMessage(t *test
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 
-	(gatewayhttp.MessagesErrorOutput{}).ChatExhausted(c, &forwardcore.UpstreamFailoverError{
+	gatewayhttp.WriteTextFailure(c, protocol.ProtocolOpenAIChatCompletions, nil, &forwardcore.UpstreamFailoverError{
 		StatusCode:         http.StatusUnauthorized,
 		Stage:              forwardcore.GatewayFailureStageProviderAuth,
 		Scope:              forwardcore.GatewayFailureScopeProvider,
@@ -907,7 +907,7 @@ func TestOpenAICapacityFailoverExhaustionPreservesMessageAsServerError(t *testin
 	t.Run("responses_compat", func(t *testing.T) {
 		recorder := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(recorder)
-		(gatewayhttp.MessagesErrorOutput{}).ResponsesExhausted(c, failoverErr, false)
+		gatewayhttp.WriteTextFailure(c, protocol.ProtocolOpenAIResponses, nil, failoverErr, false)
 		require.Equal(t, http.StatusServiceUnavailable, recorder.Code)
 		require.Equal(t, "server_error", gjson.Get(recorder.Body.String(), "error.code").String())
 		require.Equal(t, message, gjson.Get(recorder.Body.String(), "error.message").String())
@@ -916,7 +916,7 @@ func TestOpenAICapacityFailoverExhaustionPreservesMessageAsServerError(t *testin
 	t.Run("anthropic_compat", func(t *testing.T) {
 		recorder := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(recorder)
-		newGatewayHTTPEndpoints(gatewayHTTPFixtureInput{}).openAIAttemptSupport().HandleAnthropicFailoverExhausted(c, failoverErr, false)
+		gatewayhttp.WriteTextFailure(c, protocol.ProtocolAnthropicMessages, nil, failoverErr, false)
 		require.Equal(t, http.StatusServiceUnavailable, recorder.Code)
 		require.Equal(t, "api_error", gjson.Get(recorder.Body.String(), "error.type").String())
 		require.Equal(t, message, gjson.Get(recorder.Body.String(), "error.message").String())
@@ -935,7 +935,7 @@ func TestResponsesFailoverExhaustedAfterForwardedTerminalMarksOpsWithoutDuplicat
 	require.NoError(t, err)
 	gatewayhttp.MarkOpsStreamError(c, "server_error", "official failure", http.StatusBadGateway)
 
-	(gatewayhttp.MessagesErrorOutput{}).ResponsesExhausted(c, &forwardcore.UpstreamFailoverError{
+	gatewayhttp.WriteTextFailure(c, protocol.ProtocolOpenAIResponses, nil, &forwardcore.UpstreamFailoverError{
 		StatusCode:   http.StatusBadGateway,
 		ResponseBody: []byte(`{"error":{"message":"fallback failure"}}`),
 	}, true)
@@ -947,7 +947,7 @@ func TestResponsesFailoverExhaustedAfterForwardedTerminalMarksOpsWithoutDuplicat
 
 	markerRecorder := httptest.NewRecorder()
 	markerContext, _ := gin.CreateTestContext(markerRecorder)
-	(gatewayhttp.MessagesErrorOutput{}).ResponsesExhausted(markerContext, &forwardcore.UpstreamFailoverError{
+	gatewayhttp.WriteTextFailure(markerContext, protocol.ProtocolOpenAIResponses, nil, &forwardcore.UpstreamFailoverError{
 		StatusCode: http.StatusTooManyRequests,
 	}, true)
 	require.Contains(t, markerRecorder.Body.String(), "event: response.failed")
@@ -963,7 +963,7 @@ func TestResponsesFailoverExhaustedAfterForwardedTerminalMarksOpsWithoutDuplicat
 	written, err := heartbeatRecorder.Write([]byte(heartbeat))
 	require.NoError(t, err)
 	gatewayhttp.RecordStreamHeartbeat(heartbeatContext, written)
-	(gatewayhttp.MessagesErrorOutput{}).ResponsesExhausted(heartbeatContext, &forwardcore.UpstreamFailoverError{
+	gatewayhttp.WriteTextFailure(heartbeatContext, protocol.ProtocolOpenAIResponses, nil, &forwardcore.UpstreamFailoverError{
 		StatusCode: http.StatusBadGateway,
 	}, true)
 	require.True(t, strings.HasPrefix(heartbeatRecorder.Body.String(), heartbeat))
@@ -977,7 +977,7 @@ func TestGatewayChatInferenceExhaustionRestoresRetryAfter(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 
-	(gatewayhttp.MessagesErrorOutput{}).ChatExhausted(c, &forwardcore.UpstreamFailoverError{
+	gatewayhttp.WriteTextFailure(c, protocol.ProtocolOpenAIChatCompletions, nil, &forwardcore.UpstreamFailoverError{
 		StatusCode:      http.StatusTooManyRequests,
 		ResponseHeaders: http.Header{"Retry-After": []string{"45"}},
 	}, false)

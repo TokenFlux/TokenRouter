@@ -31,6 +31,7 @@ import (
 // client presentation. Its original Status and Body feed administrator rules;
 // display fields serve classified errors before ordinary status mapping.
 type OpenAIFailoverError struct {
+	Platform string // upstream identity from the failed exchange
 	// Status, ClientStatus and CredentialStatus keep source status separate from
 	// classified presentation. Status supplies rule and Ops evidence; the other
 	// values are read only in their selected capacity or credential branch.
@@ -142,8 +143,8 @@ func WriteOpenAIFailoverExhausted(c *gin.Context, failure *OpenAIFailoverError, 
 		write(c, status, "invalid_request_error", failure.CyberMessage, started)
 		return
 	}
-	if rules != nil && len(failure.Body) > 0 {
-		if rule := rules.MatchRule("openai", failure.Status, failure.Body); rule != nil {
+	if rules != nil {
+		if rule := rules.MatchRule(failure.Platform, failure.Status, failure.Body); rule != nil {
 			status := failure.Status
 			if !rule.PassthroughCode && rule.ResponseCode != nil {
 				status = *rule.ResponseCode

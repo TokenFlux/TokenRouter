@@ -6,6 +6,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"go.uber.org/zap"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
@@ -41,7 +45,8 @@ func TestHandleGeminiGroupModelUnsupportedError_FiltersAllowlistAndKeepsEffort(t
 		SupportedEfforts: []string{"low", "high"},
 		AvailableModels:  []string{"gemini-4-neon", "gemini-4-neon-high"},
 	})
-	require.True(t, handleGeminiGroupModelUnsupportedError(c, err))
+	s := &textSession{source: protocol.ProtocolGeminiGenerateContent, c: c, reqLog: zap.NewNop(), streamStarted: new(bool)}
+	s.SelectionFailure(err, 0, nil)
 	require.Equal(t, http.StatusForbidden, rec.Code)
 	require.Contains(t, rec.Body.String(), `The current group does not support the requested model \"gemini-4-hydrogen\" without a supported reasoning effort. Supported reasoning efforts: low, high. Available models: gemini-4-neon`)
 	require.NotContains(t, rec.Body.String(), "gemini-4-neon-high")

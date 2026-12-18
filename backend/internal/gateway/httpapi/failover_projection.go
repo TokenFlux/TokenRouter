@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -47,6 +49,7 @@ func ProjectOpenAIFailoverError(err *forwardcore.UpstreamFailoverError) *OpenAIF
 	}
 	credentialStatus, credentialMessage := CredentialFailoverClientResponse(err)
 	return &OpenAIFailoverError{
+		Platform:                err.ProviderPlatform("openai"),
 		Status:                  err.StatusCode,
 		ClientStatus:            err.ClientStatusCode,
 		ClientMessage:           err.ClientMessage,
@@ -63,6 +66,6 @@ func ProjectOpenAIFailoverError(err *forwardcore.UpstreamFailoverError) *OpenAIF
 		SilentMessage:           forwardcore.OpenAISilentRefusalClientMessage(),
 		CyberWarning:            gatewayprovider.IsOpenAICyberWarningPayload(err.ResponseBody, ""),
 		CyberMessage:            gatewayprovider.ExtractOpenAICyberWarningMessage(err.ResponseBody, ""),
-		UpstreamMessage:         upstream.ExtractErrorMessage(err.ResponseBody),
+		UpstreamMessage:         logredact.RedactText(logredact.SanitizeUpstreamQueries(upstream.ExtractErrorMessage(err.ResponseBody))),
 	}
 }

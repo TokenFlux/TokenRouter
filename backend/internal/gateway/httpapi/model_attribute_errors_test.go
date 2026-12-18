@@ -39,7 +39,7 @@ func TestModelAttributeFailureHTTPProtocols(t *testing.T) {
 		{"responses", "/v1/responses", func(c *gin.Context) {
 			DefaultOpenAIErrorOutput().EnsureResponse(c, false, errors.New("wrapped configuration failure"))
 		}},
-		{"messages", "/v1/messages", func(c *gin.Context) { (MessagesErrorOutput{}).EnsureResponse(c, false) }},
+		{"messages", "/v1/messages", func(c *gin.Context) { EnsureAnthropicErrorResponse(c, false) }},
 		{"gemini", "/v1beta/models/test:generateContent", func(c *gin.Context) { WriteGoogleError(c, http.StatusBadGateway, "Upstream request failed") }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
