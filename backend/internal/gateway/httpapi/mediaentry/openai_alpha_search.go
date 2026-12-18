@@ -127,7 +127,7 @@ func (h *Runtime) recordAlphaSearchUsage(
 	// Capture completes before enqueueing. Retained snapshot and logger values
 	// let the worker record this admitted search without reading live HTTP context.
 	h.bindings.Common.Support.Submission.SubmitMandatory(c, func(ctx context.Context) {
-		if err := completionRecorder.Record(ctx, completionInput, true); err != nil {
+		if err := completionRecorder.Record(ctx, completionInput); err != nil {
 			completionLog.Error("openai_alpha_search.record_usage_failed", zap.Error(err))
 		}
 	})

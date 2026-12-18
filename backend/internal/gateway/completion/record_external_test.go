@@ -2009,8 +2009,8 @@ func TestGatewayServiceRecordUsage_FastSpeedHonouredKeepsPremium(t *testing.T) {
 func TestOpenAIGatewayServiceRecordUsage_RejectsNilInput(t *testing.T) {
 	svc := completion.NewRecorder(completion.Dependencies{}, completion.RecorderOptions{DefaultMultiplier: 1})
 
-	require.Error(t, svc.Record(context.Background(), gatewaycapture.CaptureOpenAI(context.Background(), nil), true))
-	require.Error(t, svc.Record(context.Background(), gatewaycapture.CaptureOpenAI(context.Background(), &gatewaycapture.OpenAICapture{}), true))
+	require.Error(t, svc.Record(context.Background(), gatewaycapture.CaptureOpenAI(context.Background(), nil)))
+	require.Error(t, svc.Record(context.Background(), gatewaycapture.CaptureOpenAI(context.Background(), &gatewaycapture.OpenAICapture{})))
 }
 
 // TestOpenAIGatewayServiceRecordUsage_ZeroUsageStillWritesUsageLog supplies a
@@ -4837,10 +4837,10 @@ func TestRecordFundingPricingInstant(t *testing.T) {
 			}
 			recorder := svc.Core(nil)
 			if tc.openAI {
-				require.NoError(t, recorder.RecordOpenAI(t.Context(), input))
+				require.NoError(t, recorder.Record(t.Context(), input))
 			} else {
 				opts := &completion.PricingOptions{PricingAt: turnAt}
-				require.NoError(t, recorder.RecordAnthropic(t.Context(), input, opts))
+				require.NoError(t, recorder.RecordDisjoint(t.Context(), input, opts))
 				require.Equal(t, now, opts.PricingAt)
 			}
 			require.Equal(t, 1, clockCalls)

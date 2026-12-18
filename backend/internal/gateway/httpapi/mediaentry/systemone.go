@@ -198,7 +198,7 @@ func (p *systemOneRun) Complete(ctx context.Context, result upstream.AttemptResu
 	input := gatewayprovider.CaptureOpenAI(ctx, &gatewayprovider.OpenAICapture{RequestPayloadHash: billing.HashUsageRequestPayload(p.input.Body), Result: value, APIKey: p.key, User: p.key.User, Provider: gatewayprovider.ExecutionCompletionRecord(p.selection.Provider), Subscription: p.subscription, InboundEndpoint: gatewayhttp.EndpointSystemOne, UpstreamEndpoint: gatewayhttp.EndpointSystemOne, UserAgent: p.c.GetHeader("User-Agent"), IPAddress: clientip.GetClientIP(p.c), APIKeyService: p.h.bindings.Quota, PricingUsageFields: p.input.Mapping.ToUsageFields(p.input.Model, result.UpstreamModel)})
 	recorder, log := p.h.bindings.Common.Recorder, p.log
 	p.h.submitOpenAIUsageRecordTask(p.c, value, func(completionContext context.Context) {
-		if err := recorder.Record(completionContext, input, true); err != nil {
+		if err := recorder.Record(completionContext, input); err != nil {
 			log.Error("systemone.record_usage_failed", zap.Error(err))
 		}
 	})

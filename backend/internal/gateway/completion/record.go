@@ -46,7 +46,7 @@ type preliminaryFunding struct {
 	balanceMultiplier      float64 // preliminary balance allocation factor
 }
 
-// RecordAnthropic records usage whose ordinary input and cache buckets are already
+// RecordDisjoint records usage whose ordinary input and cache buckets are already
 // separate. Callers provide complete nonnil input, result, key, payer, provider,
 // and pricing dependencies and own result mutation for normalization.
 //
@@ -58,7 +58,7 @@ type preliminaryFunding struct {
 // and outbound models. Funds are applied before analysis writes; settlement errors
 // return after an unsettled zero-ActualCost row is attempted, and log errors are
 // observed without replacing the funds result.
-func (s *Recorder) RecordAnthropic(ctx context.Context, input *Input, opts *PricingOptions) error {
+func (s *Recorder) RecordDisjoint(ctx context.Context, input *Input, opts *PricingOptions) error {
 	if opts == nil {
 		opts = &PricingOptions{}
 	}
@@ -67,7 +67,7 @@ func (s *Recorder) RecordAnthropic(ctx context.Context, input *Input, opts *Pric
 	user := input.User
 	provider := input.Provider
 	subscription := input.Subscription
-	s.normalizeResult(result, provider, false, input.RequestID)
+	s.normalizeResult(result, provider, InputDisjoint, input.RequestID)
 
 	funding := s.resolvePreliminaryFunding(ctx, apiKey, subscription, user.ID)
 	subscription = funding.subscription
@@ -259,7 +259,7 @@ func (s *Recorder) BuildRecordUsageLog(
 		CacheCreation1hTokens:  result.Usage.CacheCreation1hTokens,
 		CacheCreation30mTokens: result.Usage.CacheCreation30mTokens,
 		CacheCreation12hTokens: result.Usage.CacheCreation12hTokens,
-	}, cost, defaultCompletionCacheWriteFamily(provider, false))
+	}, cost, defaultCompletionCacheWriteFamily(provider))
 	if (result.ImageCount > 0 && (cost == nil || cost.BillingMode != string(BillingModeToken))) || result.DeepSeekToolStandalone {
 		usageLog.RateMultiplier = imageMultiplier
 	}
@@ -278,7 +278,7 @@ func (s *Recorder) BuildRecordUsageLog(
 	return usageLog
 }
 
-// RecordOpenAI splits inclusive input observations and records eligible captured
+// recordInclusive splits inclusive input observations and records eligible captured
 // work. Missing input/result or required owner/provider snapshots returns an error;
 // a nonnil eligible provider can have forbidden evidence reset before later validation.
 // Callers own the input result during normalization or use Record to snapshot it.
@@ -292,7 +292,7 @@ func (s *Recorder) BuildRecordUsageLog(
 // Apply allocates the effective service-tier charge before WriteUsage;
 // a settlement error writes measured work with ActualCost zero and is returned,
 // while log errors are observed after the financial result and do not resettle.
-func (s *Recorder) RecordOpenAI(ctx context.Context, input *Input) error {
+func (s *Recorder) recordInclusive(ctx context.Context, input *Input) error {
 	if input == nil {
 		return errors.New("openai usage input is nil")
 	}
@@ -307,7 +307,7 @@ func (s *Recorder) RecordOpenAI(ctx context.Context, input *Input) error {
 	if apiKey == nil || user == nil || provider == nil {
 		return errors.New("openai usage input requires api key, user, and provider")
 	}
-	s.normalizeResult(result, provider, true, input.RequestID)
+	s.normalizeResult(result, provider, InputInclusive, input.RequestID)
 
 	// Cache reads and writes overlap inclusive OpenAI input; subtract both once,
 	// using EffectiveCacheWriteTotal when outer cache_write_tokens was omitted,
@@ -609,8 +609,8 @@ func (s *Recorder) resolvePreliminaryFunding(
 // the call; zero measured usage can still produce a priced or zero-cost row.
 //
 // The usual CaptureCyber result uses ordinary OpenAI buckets, whose row construction
-// writes the Cyber classification. A caller-supplied NativeUsage result instead
-// selects RecordAnthropic, whose current row construction does not copy that flag.
+// writes the Cyber classification. A disjoint input result instead
+// selects RecordDisjoint, whose current row construction does not copy that flag.
 // The source input remains unchanged, and any returned recording error is reported
 // through printf rather than returned from this method.
 func (s *Recorder) RecordCyber(ctx context.Context, in *Input) {
@@ -623,7 +623,7 @@ func (s *Recorder) RecordCyber(ctx context.Context, in *Input) {
 	// Cyber reporting retains its independently captured input and normal funds/log
 	// ordering. A funds error can follow a reconciliation write attempt; provider or
 	// pricing errors can return earlier and are observed here as well.
-	if err := s.Record(ctx, snapshot, true); err != nil {
+	if err := s.Record(ctx, snapshot); err != nil {
 		s.printf("service.openai_gateway", "cyber usage record failed: request_id=%s err=%v", snapshot.RequestID, err)
 	}
 }

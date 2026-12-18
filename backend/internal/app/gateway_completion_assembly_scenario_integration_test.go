@@ -108,12 +108,14 @@ func TestNativeCompletionRuntimeOneFinancialEffect(t *testing.T) {
 				Provider:           &completion.ProviderSnapshot{ID: selected.ID, Platform: "openai", Type: "apikey", OpenAI: true, RateMultiplier: 1},
 				RequestPayloadHash: "fixture-payload",
 			}
+			input.Result.Accounting = completion.InputDisjoint
 			recorder := recorders.Forward
 			if openAI {
+				input.Result.Accounting = completion.InputInclusive
 				recorder = recorders.OpenAI
 			}
-			require.NoError(t, recorder.Record(ctx, input, openAI))
-			require.NoError(t, recorder.Record(ctx, input, openAI))
+			require.NoError(t, recorder.Record(ctx, input))
+			require.NoError(t, recorder.Record(ctx, input))
 			var balance, quota float64
 			require.NoError(t, f.db.QueryRowContext(ctx, "SELECT balance FROM users WHERE id=$1", user.ID).Scan(&balance))
 			require.NoError(t, f.db.QueryRowContext(ctx, "SELECT quota_used FROM api_keys WHERE id=$1", key.ID).Scan(&quota))

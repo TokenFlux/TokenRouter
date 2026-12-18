@@ -311,7 +311,7 @@ func (p *embeddingRequestAdapter) CompleteEmbedding(_ context.Context, _ provide
 	// Capture is complete before submission. The worker closes over recording
 	// values and its logger, keeping HTTP context reads on the request goroutine.
 	h.submitOpenAIUsageRecordTask(c, result, func(ctx context.Context) {
-		if err := completionRecorder.Record(ctx, completionInput, true); err != nil {
+		if err := completionRecorder.Record(ctx, completionInput); err != nil {
 			completionLog.Error("openai_embeddings.record_usage_failed", zap.Error(err))
 		}
 	})

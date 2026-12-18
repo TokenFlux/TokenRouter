@@ -248,7 +248,7 @@ type EntryCompletion interface {
 	// Record settles and records prepared turn input with the supplied background
 	// context. The boolean selects OpenAI mode; the shared recorder can route
 	// captured native usage through its alternate pricing path.
-	Record(context.Context, *completion.Input, bool) error
+	Record(context.Context, *completion.Input) error
 }
 
 // EntryPorts supplies HTTP and application operations required by upgraded

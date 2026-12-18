@@ -418,7 +418,7 @@ func (p *deepSeekToolRun) complete(execProvider *gatewayprovider.ExecutionProvid
 		if recorder == nil {
 			return
 		}
-		if err := recorder.Record(ctx, completionInput, true); err != nil {
+		if err := recorder.Record(ctx, completionInput); err != nil {
 			completionLog.Error("deepseek_tools.record_usage_failed", zap.Error(err))
 		}
 	})

@@ -247,7 +247,7 @@ func (s *Recorder) CalculateTokenCost(
 		opts = &PricingOptions{}
 	}
 
-	defaultFamily := defaultCompletionCacheWriteFamily(provider, false)
+	defaultFamily := defaultCompletionCacheWriteFamily(provider)
 	// Use the selected model's configured card before catalogue-only calculation;
 	// another route identity cannot supply its price after this source was selected.
 	if resolved, resolvedModel := s.resolveConfigPricingForUsage(ctx, billingModel, apiKey); resolved != nil {
@@ -559,10 +559,7 @@ func (s *Recorder) CalculateOpenAIRecordUsageTokenCostAt(
 
 // defaultCompletionCacheWriteFamily selects the protocol fallback cache-write
 // family when neither reported usage nor configured TTL rates choose one.
-func defaultCompletionCacheWriteFamily(provider *ProviderSnapshot, openAI bool) pricing.CacheWriteFamily {
-	if openAI {
-		return pricing.CacheWriteFamilyOpenAI
-	}
+func defaultCompletionCacheWriteFamily(provider *ProviderSnapshot) pricing.CacheWriteFamily {
 	if provider != nil {
 		if provider.OpenAI {
 			return pricing.CacheWriteFamilyOpenAI

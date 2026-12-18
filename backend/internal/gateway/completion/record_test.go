@@ -141,7 +141,10 @@ func TestRecordSettlementFailureRetainsUnsettledFact(t *testing.T) {
 			// from the request context that has already ended in this failure scenario.
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
-			err := core.Record(ctx, in, openAI)
+			if !openAI {
+				in.Result.Accounting = InputDisjoint
+			}
+			err := core.Record(ctx, in)
 			require.ErrorIs(t, err, funds.err)
 			require.Equal(t, 1, funds.calls)
 			require.Equal(t, []string{"funds", "best"}, *events)
@@ -166,7 +169,7 @@ func TestRecordLogFailureDoesNotResettle(t *testing.T) {
 	core, funds, logs, in, events := recordFixture()
 	logs.bestErr = errors.New("queue full")
 	logs.errorSync = errors.New("database unavailable")
-	require.NoError(t, core.Record(context.Background(), in, true))
+	require.NoError(t, core.Record(context.Background(), in))
 	require.Equal(t, 1, funds.calls)
 	require.Equal(t, []string{"funds", "effects", "best", "sync"}, *events)
 	require.Greater(t, logs.rows[1].ActualCost, 0.0)
@@ -277,9 +280,9 @@ func TestRecordProviderStatisticsRetainCacheLifetimes(t *testing.T) {
 	recorder.stats = stats
 	groupID := int64(1)
 	input.APIKey.GroupID = &groupID
-	input.Result.NativeUsage = true
+	input.Result.Accounting = InputDisjoint
 	input.Result.Usage = TokenUsage{InputTokens: 100, OutputTokens: 10, CacheReadInputTokens: 30, CacheCreationInputTokens: 12, CacheCreation5mTokens: 5, CacheCreation1hTokens: 7}
-	require.NoError(t, recorder.Record(t.Context(), input, true))
+	require.NoError(t, recorder.Record(t.Context(), input))
 	require.Equal(t, pricing.UsageTokens{InputTokens: 100, OutputTokens: 10, CacheReadTokens: 30, CacheCreationTokens: 12, CacheCreation5mTokens: 5, CacheCreation1hTokens: 7}, stats.tokens)
 	require.Len(t, logs.rows, 1)
 	row := logs.rows[0]
@@ -452,9 +455,9 @@ func TestRecordPreliminaryFunding(t *testing.T) {
 					}
 					var err error
 					if protocol == "anthropic" {
-						err = recorder.RecordAnthropic(t.Context(), input, nil)
+						err = recorder.RecordDisjoint(t.Context(), input, nil)
 					} else {
-						err = recorder.RecordOpenAI(t.Context(), input)
+						err = recorder.recordInclusive(t.Context(), input)
 					}
 					wantEvents := append([]string{}, tc.wantReads...)
 					wantEvents = append(wantEvents, "clock", "funds")
@@ -521,7 +524,7 @@ func TestRecordCacheWriteSettlementAndAnomalies(t *testing.T) {
 			CacheCreation5mTokens:    211,
 			CacheCreation1hTokens:    0,
 		}
-		require.NoError(t, recorder.RecordAnthropic(t.Context(), input, nil))
+		require.NoError(t, recorder.RecordDisjoint(t.Context(), input, nil))
 		require.Len(t, logs.rows, 1)
 		row := logs.rows[0]
 		require.Equal(t, 311, row.CacheCreationTokens)
@@ -542,7 +545,7 @@ func TestRecordCacheWriteSettlementAndAnomalies(t *testing.T) {
 			OutputTokens:             20,
 			CacheCreationInputTokens: 311,
 		}
-		require.NoError(t, recorder.RecordOpenAI(t.Context(), input))
+		require.NoError(t, recorder.recordInclusive(t.Context(), input))
 		require.Len(t, logs.rows, 1)
 		untagged := logs.rows[0]
 		require.Equal(t, 689, untagged.InputTokens)
@@ -563,7 +566,7 @@ func TestRecordCacheWriteSettlementAndAnomalies(t *testing.T) {
 			CacheCreation30mTokens:   new(200),
 			CacheCreation12hTokens:   new(100),
 		}
-		require.NoError(t, recorder2.RecordOpenAI(t.Context(), input2))
+		require.NoError(t, recorder2.recordInclusive(t.Context(), input2))
 		require.Len(t, logs2.rows, 1)
 		missingTotal := logs2.rows[0]
 		require.Equal(t, 700, missingTotal.InputTokens)
@@ -583,7 +586,7 @@ func TestRecordCacheWriteSettlementAndAnomalies(t *testing.T) {
 // written UsageLog while keeping native passthrough rows nil.
 func TestRecordPersistsProtocolConversionAndLeavesPassthroughNil(t *testing.T) {
 	recorder, _, logs, input, _ := recordFixture()
-	require.NoError(t, recorder.RecordAnthropic(t.Context(), input, nil))
+	require.NoError(t, recorder.RecordDisjoint(t.Context(), input, nil))
 	require.Len(t, logs.rows, 1)
 	require.Nil(t, logs.rows[0].ProtocolConversion)
 
@@ -596,7 +599,7 @@ func TestRecordPersistsProtocolConversionAndLeavesPassthroughNil(t *testing.T) {
 		"openai",
 		map[string]int{"extra_dropped": 1},
 	)
-	require.NoError(t, recorder2.RecordAnthropic(t.Context(), input2, nil))
+	require.NoError(t, recorder2.RecordDisjoint(t.Context(), input2, nil))
 	require.Len(t, logs2.rows, 1)
 	require.Equal(t, input2.Result.ProtocolConversion, logs2.rows[0].ProtocolConversion)
 
@@ -611,7 +614,7 @@ func TestRecordPersistsProtocolConversionAndLeavesPassthroughNil(t *testing.T) {
 		"openai",
 		map[string]int{"tool_lowered": 2},
 	)
-	require.NoError(t, recorder3.RecordOpenAI(t.Context(), input3))
+	require.NoError(t, recorder3.recordInclusive(t.Context(), input3))
 	require.Len(t, logs3.rows, 1)
 	require.Equal(t, input3.Result.ProtocolConversion, logs3.rows[0].ProtocolConversion)
 }

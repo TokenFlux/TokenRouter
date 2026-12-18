@@ -294,7 +294,7 @@ func TestUnifiedNativeUsageSurvivesCaptureAndRecord(t *testing.T) {
 	require.Equal(t, 7, result.NativeUsage.CacheCreation1hTokens)
 	user := &identity.User{ID: 1}
 	input := gatewayadapter.CaptureOpenAI(context.Background(), &gatewayadapter.OpenAICapture{Result: result, APIKey: &apikey.APIKey{ID: 2, User: user}, User: user, Provider: &provider.Record{ID: 3, Platform: "anthropic", Type: "apikey"}})
-	require.True(t, input.Result.NativeUsage)
+	require.Equal(t, completion.InputDisjoint, input.Result.Accounting)
 	require.Equal(t, 5, input.Result.Usage.CacheCreation5mTokens)
 	require.Equal(t, 7, input.Result.Usage.CacheCreation1hTokens)
 	require.Equal(t, "fast", input.Result.Usage.Speed)
@@ -302,7 +302,7 @@ func TestUnifiedNativeUsageSurvivesCaptureAndRecord(t *testing.T) {
 	require.Equal(t, 100, input.Result.Usage.InputTokens)
 	logs := &unifiedRecordWriter{}
 	recorder := completion.NewRecorder(completion.Dependencies{Calculator: billing.NewCalculator(nil, billing.CalculatorOptions{}), Funds: unifiedRecordFunds{}, Logs: logs, Effects: unifiedRecordEffects{}, Models: unifiedRecordModels{}}, completion.RecorderOptions{DefaultMultiplier: 1})
-	require.NoError(t, recorder.Record(context.Background(), input, true))
+	require.NoError(t, recorder.Record(context.Background(), input))
 	require.Len(t, logs.rows, 1)
 	row := logs.rows[0]
 	require.Equal(t, 100, row.InputTokens, "统一OpenAI外壳不能扣减原生缓存桶")
@@ -314,8 +314,8 @@ func TestUnifiedNativeUsageSurvivesCaptureAndRecord(t *testing.T) {
 	require.Equal(t, "priority", *row.ServiceTier)
 
 	// When interpreted as OpenAI total input, the same value includes cache tokens that billing subtracts.
-	input.Result.NativeUsage = false
-	require.NoError(t, recorder.Record(context.Background(), input, true))
+	input.Result.Accounting = completion.InputInclusive
+	require.NoError(t, recorder.Record(context.Background(), input))
 	require.Len(t, logs.rows, 2)
 	require.Equal(t, 58, logs.rows[1].InputTokens)
 }

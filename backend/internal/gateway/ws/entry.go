@@ -814,7 +814,7 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 				completionInput := selection.Target.PrepareCompletion(turnCtx, result, capture, turnModel, turnGroupMapping, turnRequestBody, cyberPolicyHandled)
 				recorder, report := p.CompletionRecorder(), p.CompletionObserver()
 				p.SubmitCompletion(timing.WithPerformance(turnCtx, result.Timings), result, func(taskCtx context.Context) {
-					if err := recorder.Record(taskCtx, completionInput, true); err != nil {
+					if err := recorder.Record(taskCtx, completionInput); err != nil {
 						report(completionInput.Provider.ID, completionInput.Result.RequestID, err)
 					}
 				})

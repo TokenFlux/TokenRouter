@@ -84,13 +84,13 @@ func ServiceTierCostRank(tier string) (rank int, known bool) {
 // uses the executing provider's OAuth eligibility. Only accepted downgrades replace ServiceTier and an
 // existing Anthropic Speed; other resolutions retain the result's pointer and
 // raw speed evidence. Callers own the captured result during these mutations.
-func (s *Recorder) normalizeResult(r *Result, a *ProviderSnapshot, openAI bool, requestID string) ServiceTierBillingResolution {
+func (s *Recorder) normalizeResult(r *Result, a *ProviderSnapshot, accounting InputAccounting, requestID string) ServiceTierBillingResolution {
 	if r == nil {
 		return ServiceTierBillingResolution{}
 	}
 	// Decoded output sizes can override the caller hint; the synthetic 2K default
 	// is excluded as input evidence so it cannot outrank actual output observations.
-	if r.ImageCount > 0 && (!openAI || r.VideoCount <= 0) {
+	if r.ImageCount > 0 && (accounting == InputDisjoint || r.VideoCount <= 0) {
 		input := strings.TrimSpace(r.ImageInputSize)
 		if input == "" && strings.TrimSpace(r.ImageSize) != pricing.ImageBillingSize2K {
 			input = strings.TrimSpace(r.ImageSize)
@@ -107,11 +107,11 @@ func (s *Recorder) normalizeResult(r *Result, a *ProviderSnapshot, openAI bool, 
 		r.ImageSize, r.ImageInputSize, r.ImageOutputSize, r.ImageSizeSource, r.ImageSizeBreakdown = v.BillingSize, v.InputSize, v.OutputSize, v.Source, v.Breakdown
 	}
 	requested := stringValueOrEmpty(r.ServiceTier)
-	if !openAI && requested == "" {
+	if accounting == InputDisjoint && requested == "" {
 		requested = strings.TrimSpace(r.Usage.Speed)
 	}
 	resolution := ResolveBillingServiceTier(requested, r.UpstreamResponseServiceTier)
-	if openAI {
+	if accounting == InputInclusive {
 		resolution = ResolveOpenAIServiceTierBilling(a != nil && a.OAuthLike, requested, r.UpstreamResponseServiceTier)
 	}
 	// Publish a cheaper charge category into the captured result before pricing and
@@ -119,11 +119,11 @@ func (s *Recorder) normalizeResult(r *Result, a *ProviderSnapshot, openAI bool, 
 	if resolution.Downgraded {
 		tier := resolution.Billing
 		r.ServiceTier = &tier
-		if !openAI && r.Usage.Speed != "" {
+		if accounting == InputDisjoint && r.Usage.Speed != "" {
 			r.Usage.Speed = tier
 		}
 		event := BillingEvent{Kind: "tier_downgrade", Component: "service.gateway", RequestID: strings.TrimSpace(requestID), RequestedTier: resolution.Requested, ObservedTier: resolution.Observed, BilledTier: resolution.Billing}
-		if openAI {
+		if accounting == InputInclusive {
 			event.Component = "service.openai_gateway"
 		}
 		if a != nil {

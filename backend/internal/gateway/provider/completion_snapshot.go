@@ -135,6 +135,7 @@ func ProjectMessagesCompletionResult(v *forwardcore.Result, a *provider.Record) 
 		return nil
 	}
 	out := &completion.Result{
+		Accounting:                  completion.InputDisjoint,
 		RequestID:                   v.RequestID,
 		Model:                       v.Model,
 		UpstreamModel:               v.UpstreamModel,
@@ -195,6 +196,7 @@ func ProjectOpenAICompletionResult(v *forwardcore.OpenAIResult, a *provider.Reco
 		return nil
 	}
 	out := &completion.Result{
+		Accounting:                  completion.InputInclusive,
 		RequestID:                   v.RequestID,
 		ResponseID:                  v.ResponseID,
 		Model:                       v.Model,
@@ -256,7 +258,7 @@ func ProjectOpenAICompletionResult(v *forwardcore.OpenAIResult, a *provider.Reco
 	// Replace the token set together when the source was native Messages usage;
 	// its cache-duration and Speed fields must accompany that representation into billing.
 	if v.NativeUsage != nil {
-		out.NativeUsage = true
+		out.Accounting = completion.InputDisjoint
 		out.Usage = completion.TokenUsage{
 			InputTokens:              v.NativeUsage.InputTokens,
 			OutputTokens:             v.NativeUsage.OutputTokens,

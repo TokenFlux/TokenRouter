@@ -91,12 +91,12 @@ func (f *Recording) RecordOpenAI(ctx context.Context, in *gatewayadapter.OpenAIC
 	if in != nil {
 		updater = in.APIKeyService
 	}
-	return f.Core(updater).Record(ctx, gatewayadapter.CaptureOpenAI(ctx, in), true)
+	return f.Core(updater).Record(ctx, gatewayadapter.CaptureOpenAI(ctx, in))
 }
 
 // RecordMessages captures and records a Messages completion using its supplied
 // key service. Callers provide a nonnil capture input; the constructed
 // recorder applies production funding, quota, and usage rules.
 func (f *Recording) RecordMessages(ctx context.Context, in *gatewayadapter.MessagesCapture) error {
-	return f.Core(in.APIKeyService).Record(ctx, gatewayadapter.CaptureMessages(ctx, in), false)
+	return f.Core(in.APIKeyService).Record(ctx, gatewayadapter.CaptureMessages(ctx, in))
 }

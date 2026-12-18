@@ -261,7 +261,7 @@ func recordGrokMediaUsage(
 	videoTasks := h.bindings.VideoTasks()
 	actorID, keyID := subject.UserID, apiKey.ID
 	h.submitOpenAIUsageRecordTask(c, result, func(ctx context.Context) {
-		if err := completionRecorder.Record(ctx, completionInput, true); err != nil {
+		if err := completionRecorder.Record(ctx, completionInput); err != nil {
 			// Failed persistence leaves this completion unrecorded; attempt to release
 			// its claim so a later observation can retry, and report release failures.
 			if videoTaskID != "" {

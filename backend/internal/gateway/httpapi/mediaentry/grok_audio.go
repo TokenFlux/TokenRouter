@@ -161,7 +161,7 @@ func (h *Runtime) recordGrokVoiceUsage(
 		zap.Int64("provider_id", provider.Record.ID),
 	)
 	h.bindings.Common.Support.Submission.SubmitMandatory(c, func(ctx context.Context) {
-		if err := completionRecorder.Record(ctx, completionInput, true); err != nil {
+		if err := completionRecorder.Record(ctx, completionInput); err != nil {
 			completionLog.Error("grok_voice.record_usage_failed", zap.Error(err))
 		}
 	})

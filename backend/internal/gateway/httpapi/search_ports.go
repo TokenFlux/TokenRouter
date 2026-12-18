@@ -325,7 +325,7 @@ func (r *gatewayStandaloneSearchRun) Complete(c *gin.Context, req searchtools.St
 		// Recording failure is observed after search execution succeeds. Log
 		// captured identities in this task, leaving the already selected HTTP
 		// result independent of persistence failure.
-		if err := completionRuntime.Record(ctx, completionInput, false); err != nil {
+		if err := completionRuntime.Record(ctx, completionInput); err != nil {
 			logging.L().With(
 				zap.String("component", "handler.gateway.web_search"),
 				zap.Int64("user_id", completionInput.User.ID),

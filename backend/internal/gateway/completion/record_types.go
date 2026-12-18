@@ -32,6 +32,11 @@ import (
 // These aliases identify the pricing mode, funding category, request classification,
 // and model-source choices shared with billing, usage, and routing consumers.
 const (
+	// InputInclusive includes cache buckets in the reported input total.
+	InputInclusive InputAccounting = 0
+	// InputDisjoint counts uncached input separately from cache reads and writes.
+	InputDisjoint InputAccounting = 1
+
 	BillingModeToken              = pricing.BillingModeToken              // token-count price mode
 	BillingModeImage              = pricing.BillingModeImage              // image-count price mode
 	BillingModeVideo              = pricing.BillingModeVideo              // video-duration price mode
@@ -48,6 +53,10 @@ const (
 // can preserve measured work with a zero-cost diagnostic record.
 var ErrModelPricingUnavailable = pricing.ErrModelPricingUnavailable
 
+// InputAccounting is selected at the upstream observation boundary. The
+// client protocol and the platform name cannot determine the token layout.
+type InputAccounting uint8
+
 // Result contains observed usage and metadata needed for completion processing.
 type Result struct {
 	ImageUsage *billing.ImageUsage // Optional per-image quality and source evidence.
@@ -61,9 +70,8 @@ type Result struct {
 	// UpstreamResponseModel retains the pre-conversion declaration; an empty
 	// value yields unknown mismatch evidence rather than a requested-model substitute.
 	UpstreamResponseModel string
-	// NativeUsage sends input and cache counts through Anthropic-style separate
-	// buckets even when the caller submitted an OpenAI completion result.
-	NativeUsage bool
+	// Accounting travels with these counters through the asynchronous snapshot.
+	Accounting InputAccounting
 	// RequestID: result operation identity. ResponseID: upstream response identity.
 	// Model: internal request model. BillingModel: selected billing model candidate.
 	// UpstreamModel: actual outbound model. SettlementKey applies operation IDs;
@@ -121,7 +129,7 @@ type TokenUsage struct {
 	CacheCreation12hTokens *int // twelve-hour write count
 	// InputTokens, CacheCreationInputTokens, and CacheReadInputTokens overlap for
 	// ordinary OpenAI total-input results; RecordOpenAI subtracts both cache buckets.
-	// NativeUsage and Anthropic results already report separate billable input.
+	// Disjoint results already report separate billable input.
 	// InputTokens: producer input count. OutputTokens: producer output count.
 	// CacheCreationInputTokens: aggregate cache writes. CacheReadInputTokens: cache reads.
 	InputTokens, OutputTokens, CacheCreationInputTokens, CacheReadInputTokens int
@@ -508,15 +516,15 @@ func NewRecorder(d Dependencies, o RecorderOptions) *Recorder {
 }
 
 // Record snapshots caller inputs and selects the protocol's bucket interpretation.
-// OpenAI submissions with NativeUsage use the Anthropic path because their input
-// already excludes cache buckets; ordinary OpenAI results use total-input splitting.
+// The captured accounting convention also applies to converted and partial
+// responses. The caller does not select a second protocol interpretation.
 //
 // Callers submit only outcomes eligible under their entrypoint's completion rules,
 // including any retained partial result. Native recording requires complete input,
-// result, key, payer, and provider data; RecordOpenAI reports missing inputs. The
+// result, key, payer, and provider data; recordInclusive reports missing inputs. The
 // snapshot is normalized and settled before an analysis write is attempted, and
 // a returned settlement error can accompany an unsettled zero-ActualCost usage row.
-func (s *Recorder) Record(ctx context.Context, input *Input, openAI bool) (err error) {
+func (s *Recorder) Record(ctx context.Context, input *Input) (err error) {
 	defer func() {
 		if err == nil {
 			return
@@ -532,10 +540,10 @@ func (s *Recorder) Record(ctx context.Context, input *Input, openAI bool) (err e
 		})
 	}()
 	input = Snapshot(input)
-	if openAI && (input == nil || input.Result == nil || !input.Result.NativeUsage) {
-		return s.RecordOpenAI(ctx, input)
+	if input == nil || input.Result == nil || input.Result.Accounting == InputInclusive {
+		return s.recordInclusive(ctx, input)
 	}
-	return s.RecordAnthropic(ctx, input, &PricingOptions{})
+	return s.RecordDisjoint(ctx, input, &PricingOptions{})
 }
 
 // printf formats recorder diagnostics for the optional observation callback.

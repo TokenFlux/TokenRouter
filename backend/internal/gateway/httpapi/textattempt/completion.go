@@ -46,7 +46,7 @@ func (b *textSession) Complete() {
 	}
 	user, model := b.subject.UserID, b.reqModel
 	task := func(ctx context.Context) {
-		if err := recorder.Record(ctx, input, compatible); err != nil {
+		if err := recorder.Record(ctx, input); err != nil {
 			logging.L().Error("gateway.record_usage_failed", zap.Int64("user_id", user), zap.Int64("api_key_id", input.APIKey.ID), zap.Int64("provider_id", input.Provider.ID), zap.String("model", model), zap.Error(err))
 		}
 	}

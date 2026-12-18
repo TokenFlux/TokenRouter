@@ -320,7 +320,7 @@ func assertNativeUsageRecorded(t *testing.T, result *forward.OpenAIResult, targe
 	payer := &identity.User{ID: 1}
 	groupID := int64(1)
 	input := gatewayprovider.CaptureOpenAI(t.Context(), &gatewayprovider.OpenAICapture{Result: result, APIKey: &apikey.APIKey{ID: 2, User: payer, GroupID: &groupID, Group: &routing.Group{ID: groupID, RateMultiplier: 1}}, User: payer, Provider: &target.Record})
-	require.True(t, input.Result.NativeUsage)
+	require.Equal(t, completion.InputDisjoint, input.Result.Accounting)
 	require.Equal(t, want.CacheCreation1hTokens, input.Result.Usage.CacheCreation1hTokens)
 	require.Equal(t, want.Speed, input.Result.Usage.Speed)
 	result.NativeUsage.InputTokens = 999
@@ -331,7 +331,7 @@ func assertNativeUsageRecorded(t *testing.T, result *forward.OpenAIResult, targe
 	logs := &nativeUsageLogWriter{}
 	funds := &nativeUsageFunds{}
 	recorder := completion.NewRecorder(completion.Dependencies{Calculator: calculator, Prices: resolver, Logs: logs, Funds: funds, Effects: nativeUsageEffects{}}, completion.RecorderOptions{DefaultMultiplier: 1})
-	require.NoError(t, recorder.Record(t.Context(), input, true))
+	require.NoError(t, recorder.Record(t.Context(), input))
 	require.Len(t, logs.rows, 1)
 	row := logs.rows[0]
 	require.Equal(t, want.InputTokens, row.InputTokens)
