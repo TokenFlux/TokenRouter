@@ -23,8 +23,7 @@ import (
 // RetryFailure transfers budget-relevant values to the request's failover
 // state, leaving display overrides and post-write output eligibility with their
 // HTTP callers. Same-provider delays, deadlines, and count caps interact in that
-// state; a deadline without a specific cap can use its time window beyond the
-// ordinary pool count. Scheduling feedback and API-key health classification
+// state. Time windows can only narrow the ordinary pool allowance. Scheduling feedback and API-key health classification
 // have separate gates, so request-transient metadata alone does not change
 // ShouldReportProviderScheduleFailure's stage-and-scope decision.
 
@@ -51,8 +50,9 @@ const (
 
 	// Failure stages distinguish execution outcomes from credential acquisition
 	// when callers choose formatting, switching, and provider-feedback behavior.
-	GatewayFailureStageInference    GatewayFailureStage = "inference"     // upstream inference failure
-	GatewayFailureStageProviderAuth GatewayFailureStage = "provider_auth" // credential acquisition failure
+	ProviderPreparationFailed       GatewayFailureReason = "provider_preparation_failed"
+	GatewayFailureStageInference    GatewayFailureStage  = "inference"     // upstream inference failure
+	GatewayFailureStageProviderAuth GatewayFailureStage  = "provider_auth" // credential acquisition failure
 
 	// Failure scopes identify the affected resource so credential failures can
 	// be reported against a provider or handled as shared/request conditions.
@@ -204,10 +204,11 @@ func (e *UpstreamFailoverError) RetryFailure() *failover.FailureInfo {
 	if reset := upstream.RetryAfterResetTime(e.ResponseHeaders, now); reset != nil {
 		delay = max(delay, reset.Sub(now))
 	}
+	blocked := e.ProviderBlocked || e.IsCredentialFailure()
 	return &failover.FailureInfo{
 		StatusCode:                e.StatusCode,
-		ProviderBlocked:           e.ProviderBlocked || e.IsCredentialFailure(),
-		RetryableOnSameProvider:   e.RetryableOnSameProvider,
+		ProviderBlocked:           blocked,
+		RetryableOnSameProvider:   !blocked && e.ShouldRetryNextProvider() && e.RetryableOnSameProvider,
 		RequestScopedTransient:    e.RequestScopedTransient,
 		SameProviderRetryDelay:    delay,
 		SameProviderRetryDeadline: e.SameProviderRetryDeadline,
@@ -224,4 +225,10 @@ func (e *UpstreamFailoverError) ProviderPlatform(defaultPlatform string) string 
 		return e.Platform
 	}
 	return defaultPlatform
+}
+
+// ProviderPreparationFailure contains no credential material. Even an
+// administrator passthrough rule must not expose token or URL diagnostics.
+func ProviderPreparationFailure(platform string) *UpstreamFailoverError {
+	return &UpstreamFailoverError{Platform: platform, StatusCode: 502, Stage: GatewayFailureStageProviderAuth, Scope: GatewayFailureScopeProvider, Reason: ProviderPreparationFailed, ProviderBlocked: true}
 }

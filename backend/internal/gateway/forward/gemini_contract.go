@@ -144,18 +144,11 @@ type GeminiPorts interface {
 	// translated by the wrapper, while cancellation is checked before generic
 	// retry-exhausted output.
 	Retry(context.Context, GeminiExecution) error
-	// IsSwitchError reports whether the platform requested a replacement provider.
-	IsSwitchError(error) bool
 	// Failover constructs a provider-switch error from the status, captured
 	// body and permission to retry on the same provider. The
 	// surrounding request loop still decides whether its remaining budget and
 	// output permit a replacement provider.
 	Failover(int, []byte, bool) error
-	// ClientCanceled reports whether the request context has ended before an
-	// upstream response. The wrapper checks it after retry failure so client
-	// cancellation or deadline expiry does not become a generic
-	// provider-exhaustion explanation.
-	ClientCanceled() bool
 	// Recover applies provider-local model or signature recovery to the
 	// retained response and execution base. It returns captured error bytes and
 	// content type for Before, updating the adapter response when recovery

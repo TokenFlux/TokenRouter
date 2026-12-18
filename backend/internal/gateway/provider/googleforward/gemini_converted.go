@@ -176,7 +176,7 @@ func (s *Gemini) ForwardConverted(
 		proxyURL = targetProvider.Record.Proxy.URL()
 	}
 
-	exchOpts := s.geminiConvertedExchangeOptions(c, ctx, targetProvider, mappedModel, source, originalModel)
+	exchOpts := s.geminiExchangeOptions(c, targetProvider, mappedModel)
 	exchOpts.Build = func(buildCtx context.Context) (*http.Request, string, error) {
 		plan := s.geminiRequestPlan(buildCtx, targetProvider, mappedModel, "", false, clientStream, useUpstreamStream, false, c.GetHeader)
 		return gemini.BuildRequest(buildCtx, geminiReq, plan)
@@ -330,6 +330,7 @@ func (s *Gemini) ForwardConverted(
 		return compatibilityResult, executeErr
 	}
 	if executeErr != nil {
+		executeErr = c.classifyDispatch(ctx, targetProvider, executeErr)
 		// Pre-semantic failover errors never carry partial completion results so
 		// outer failover settles usage once on the winning provider attempt.
 		if _, isFailover := errors.AsType[*forward.UpstreamFailoverError](executeErr); isFailover {
@@ -363,32 +364,6 @@ func (s *Gemini) ForwardConverted(
 		ImageInputSize:        imageInputSize,
 		ClientDisconnect:      result.ClientDisconnect,
 	}, executeErr
-}
-
-// geminiConvertedExchangeOptions binds retry policy, health observation, and
-// protocol-aware BuildError and FinalError callbacks for one converted Gemini
-// exchange. Compatible relays return UpstreamFailoverError on transport
-// exhaustion, whereas Google accounts render source's client error format.
-func (s *Gemini) geminiConvertedExchangeOptions(
-	c *attempt,
-	_ context.Context,
-	targetProvider *gatewayprovider.ExecutionProvider,
-	model string,
-	source protocol.ProtocolID,
-	originalModel string,
-) gemini.ExchangeOptions {
-	options := s.geminiExchangeOptions(c, targetProvider, model)
-	options.BuildError = func(err error) error {
-		status := http.StatusBadGateway
-		kind := "upstream_error"
-		if source == protocol.ProtocolAnthropicMessages && strings.Contains(err.Error(), "missing project_id") {
-			status = http.StatusBadRequest
-			kind = "invalid_request_error"
-		}
-		s.writeConvertedClientError(c, source, originalModel, status, kind, "", err.Error())
-		return fmt.Errorf("%s", err.Error())
-	}
-	return options
 }
 
 // handleConvertedHTTPFailure evaluates provider error policy once on an HTTP >=

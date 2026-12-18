@@ -204,7 +204,7 @@ func (s *Gemini) ForwardNative(ctx context.Context, output Output, provider *gat
 	switch provider.Record.Type {
 	case capability.ProviderTypeAPIKey, capability.ProviderTypeOAuth, capability.ProviderTypeServiceAccount:
 	default:
-		return nil, c.GoogleError(http.StatusBadGateway, "Unsupported provider type: "+provider.Record.Type)
+		return nil, forwardcore.ProviderPreparationFailure(provider.Record.Platform)
 	}
 	buildReq := func(ctx context.Context) (*http.Request, string, error) {
 		plan := s.geminiRequestPlan(ctx, provider, mappedModel, upstreamAction, true, stream, useUpstreamStream, forceAIStudio, c.GetHeader)
@@ -315,6 +315,7 @@ func (s *Gemini) ForwardNative(ctx context.Context, output Output, provider *gat
 		return compatibilityResult, executeErr
 	}
 	if executeErr != nil {
+		executeErr = c.classifyDispatch(ctx, provider, executeErr)
 		executeErr = s.streamFailure(ctx, c, provider, result, executeErr, func(status int, body []byte) error {
 			return c.GeminiNativeUpstreamError(provider, &http.Response{StatusCode: status, Header: result.UpstreamHeaders}, body, result.RequestID, false)
 		})
@@ -418,14 +419,12 @@ func (s *Gemini) buildGeminiFailureOutcome(
 ) geminiFinalFailure {
 	decision := s.applyGeminiUpstreamErrorPolicy(ctx, provider, resp.StatusCode, resp.Header, body, mappedModel)
 	outcome := geminiFinalFailure{policy: decision.Policy}
-	var retryableOnSameProvider bool
 	if decision.Policy == providercore.ErrorPolicyCustomSkipped || decision.Policy == providercore.ErrorPolicyPoolBypassed {
 		// Skipped health policy retains server/authentication failover while pool
 		// configuration alone determines whether the outer handler can replay it.
 		if !s.shouldFailoverGeminiUpstreamError(resp.StatusCode) {
 			return outcome
 		}
-		retryableOnSameProvider = provider.View().IsPoolMode() && provider.View().IsPoolModeRetryableStatus(resp.StatusCode)
 	} else {
 		message := strings.ToLower(strings.TrimSpace(upstream.ExtractErrorMessage(body)))
 		outcome.googleConfigError = !isGeminiRelay(provider) && resp.StatusCode == http.StatusBadRequest && upstream.IsGoogleProjectConfigError(message)
@@ -433,15 +432,8 @@ func (s *Gemini) buildGeminiFailureOutcome(
 		if !decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode, defaultFailover) {
 			return outcome
 		}
-		retryableOnSameProvider = decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode)
 	}
-	outcome.failover = &forwardcore.UpstreamFailoverError{
-		Platform:                provider.Record.Platform,
-		StatusCode:              resp.StatusCode,
-		ResponseHeaders:         resp.Header.Clone(),
-		ResponseBody:            body,
-		RetryableOnSameProvider: retryableOnSameProvider,
-	}
+	outcome.failover = gatewayprovider.HTTPFailure(provider, resp, body, decision)
 	return outcome
 }
 

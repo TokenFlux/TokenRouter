@@ -180,24 +180,8 @@ func RecoverGemini(ctx context.Context, input GeminiRecoveryInput, resp *http.Re
 					contentType = resp.Header.Get("Content-Type")
 				}
 			} else {
-				if switchErr, ok := IsAntigravityProviderSwitchError(retryErr); ok {
-					options.Observe(RetryObservation{
-						ProviderID:         input.ProviderID,
-						ProviderName:       input.ProviderName,
-						UpstreamStatusCode: http.StatusServiceUnavailable,
-						Kind:               "failover",
-						Message:            logredact.SanitizeUpstreamQueries(retryErr.Error()),
-					})
-					return result, switchErr
-				}
-				options.Observe(RetryObservation{
-					ProviderID:         input.ProviderID,
-					ProviderName:       input.ProviderName,
-					UpstreamStatusCode: 0,
-					Kind:               "signature_retry_request_error",
-					Message:            logredact.SanitizeUpstreamQueries(retryErr.Error()),
-				})
-				logger.LegacyPrintf("service.antigravity_gateway", "Antigravity Gemini provider %d: signature retry request failed: %v", input.ProviderID, retryErr)
+				// The exchange owns observation of the replacement failure.
+				return result, retryErr
 			}
 		} else {
 			logger.LegacyPrintf("service.antigravity_gateway", "Antigravity Gemini provider %d: signature retry wrap failed: %v", input.ProviderID, wrapErr)

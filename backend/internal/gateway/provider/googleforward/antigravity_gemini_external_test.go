@@ -506,7 +506,7 @@ func TestAntigravityGatewayService_ForwardGemini_ClearsStickySessionOnGeminiRate
 	upstream := &httpUpstreamStub{resp: &http.Response{
 		StatusCode: http.StatusTooManyRequests,
 
-		Header: http.Header{},
+		Header: http.Header{"Retry-After": {"15"}},
 
 		Body: io.NopCloser(bytes.NewReader(respBody)),
 	}}
@@ -558,7 +558,10 @@ func TestAntigravityGatewayService_ForwardGemini_ClearsStickySessionOnGeminiRate
 	require.Nil(t, result)
 	var failoverErr *forwardcore.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
-	require.Equal(t, http.StatusServiceUnavailable, failoverErr.StatusCode)
+	require.Equal(t, http.StatusTooManyRequests, failoverErr.StatusCode)
+	require.Equal(t, "15", http.Header(failoverErr.ResponseHeaders).Get("Retry-After"))
+	require.JSONEq(t, string(respBody), string(failoverErr.ResponseBody))
+	require.True(t, failoverErr.ProviderBlocked)
 	require.Len(t, repo.modelRateLimitCalls, 2)
 	require.Equal(t, "gemini-3-flash", repo.modelRateLimitCalls[0].modelKey)
 	require.Equal(t, "antigravity:gemini", repo.modelRateLimitCalls[1].modelKey)
@@ -849,6 +852,7 @@ func TestAntigravityGatewayService_ForwardGemini_SignatureRetryPropagatesFailove
 	var failoverErr *forwardcore.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr, "signature retry should propagate failover instead of falling back to the original 400")
 	require.Equal(t, http.StatusServiceUnavailable, failoverErr.StatusCode)
+	require.True(t, failoverErr.ProviderBlocked)
 	require.Len(t, upstream.requestBodies, 1, "retry should stop at preflight failover and not issue a second upstream request")
 
 	raw, ok := c.Get(gatewayhttp.OpsUpstreamErrorsKey)

@@ -145,18 +145,15 @@ func (s *Antigravity) ForwardConverted(
 	}
 
 	if s.Tokens == nil {
-		const msg = "Antigravity token provider not configured"
-		s.writeAntigravityConvertedClientError(c, source, originalModel, http.StatusBadGateway, "api_error", "", msg)
-		return nil, errors.New("antigravity token provider not configured")
+		return nil, forwardcore.ProviderPreparationFailure(targetProvider.Record.Platform)
 	}
 	accessToken, err := gatewayprovider.ExecutionToken(modelCtx, s.Tokens, targetProvider)
 	if err != nil {
-		return nil, &forwardcore.UpstreamFailoverError{
-			StatusCode:   http.StatusBadGateway,
-			ResponseBody: []byte(`{"error":{"type":"authentication_error","message":"Failed to get upstream access token"},"type":"error"}`),
+		if modelCtx.Err() != nil {
+			return nil, modelCtx.Err()
 		}
+		return nil, forwardcore.ProviderPreparationFailure(targetProvider.Record.Platform)
 	}
-
 	projectID, err := resolveAntigravityProjectID(targetProvider)
 	if err != nil {
 		s.writeAntigravityConvertedClientError(c, source, originalModel, http.StatusBadRequest, "invalid_request_error", "", err.Error())
@@ -317,7 +314,7 @@ func (s *Antigravity) ForwardConverted(
 		Exchange: func(context.Context) (*http.Response, error) {
 			res, loopErr := retry.AntigravityRetryLoop(params)
 			if loopErr != nil {
-				return nil, s.handleAntigravityConvertedTransportError(c, source, originalModel, loopErr)
+				return nil, loopErr
 			}
 			if res.Resp == nil || res.Resp.StatusCode < http.StatusBadRequest {
 				return res.Resp, nil
@@ -335,11 +332,11 @@ func (s *Antigravity) ForwardConverted(
 					retry,
 					params,
 					res.Resp,
-				), nil
+				)
 			}
 			recoveredResp, recoverErr := s.recoverAntigravityConvertedGemini(modelCtx, targetProvider, mappedModel, projectID, exchange, geminiBody, retry, params, res.Resp)
 			if recoverErr != nil {
-				return nil, s.handleAntigravityConvertedTransportError(c, source, originalModel, recoverErr)
+				return nil, recoverErr
 			}
 			return recoveredResp, nil
 		},
@@ -376,6 +373,7 @@ func (s *Antigravity) ForwardConverted(
 		Target:        target,
 	}, c.Sink())
 	if executeErr != nil {
+		executeErr = c.classifyDispatch(modelCtx, targetProvider, executeErr)
 		// Pre-semantic failover errors never return partial completion metadata so
 		// outer failover settles usage once on the winning provider attempt.
 		if _, isFailover := errors.AsType[*forwardcore.UpstreamFailoverError](executeErr); isFailover {
@@ -423,7 +421,7 @@ func (s *Antigravity) recoverAntigravityConvertedClaude(
 	retry *antigravity.RetryAdapter,
 	params antigravity.RetryInput,
 	resp *http.Response,
-) *http.Response {
+) (*http.Response, error) {
 	return antigravity.RecoverClaudeIR(ctx, antigravity.ClaudeIRRecoveryInput{
 		ProviderID:          targetProvider.Record.ID,
 		ProviderName:        targetProvider.Record.Name,
@@ -825,31 +823,6 @@ func prepareAntigravityWireBody(projectID, mappedModel, customIdentityPrompt str
 	return geminiBody, wrappedBody, nil
 }
 
-// handleAntigravityConvertedTransportError translates retry-loop provider-switch
-// signals into a retryable 503 for the gateway selection loop.
-// Non-switch failures inspect c.RequestContext() for inbound cancellation,
-// commit a client-protocol 502 error response, and return the terminal error.
-func (s *Antigravity) handleAntigravityConvertedTransportError(
-	c *attempt,
-	source protocol.ProtocolID,
-	originalModel string,
-	err error,
-) error {
-	// Leave the response uncommitted for provider switching. The outer
-	// loop decides whether another selection fits the remaining budget.
-	if _, ok := antigravity.IsAntigravityProviderSwitchError(err); ok {
-		return &forwardcore.UpstreamFailoverError{StatusCode: http.StatusServiceUnavailable}
-	}
-	if c.RequestContext().Err() != nil {
-		const msg = "Client disconnected before upstream response"
-		s.writeAntigravityConvertedClientError(c, source, originalModel, http.StatusBadGateway, "client_disconnected", "", msg)
-		return errors.New("client disconnected before upstream response")
-	}
-	const msg = "Upstream request failed after retries"
-	s.writeAntigravityConvertedClientError(c, source, originalModel, http.StatusBadGateway, "upstream_error", "", msg)
-	return errors.New("upstream request failed after retries")
-}
-
 // handleAntigravityConvertedHTTPError classifies an HTTP >= 400 Antigravity
 // response across Anthropic Messages, OpenAI Responses, and OpenAI Chat
 // Completions. Messages prompt-length HTTP 400 returns a typed
@@ -896,12 +869,7 @@ func (s *Antigravity) handleAntigravityConvertedHTTPError(
 			Message:            upstreamMsg,
 			Detail:             upstreamDetail,
 		})
-		return &forwardcore.UpstreamFailoverError{
-			StatusCode:              resp.StatusCode,
-			ResponseBody:            respBody,
-			ResponseHeaders:         resp.Header.Clone(),
-			RetryableOnSameProvider: true,
-		}
+		return antigravityFailure(targetProvider, resp.StatusCode, resp.Header, respBody, true)
 	}
 
 	if s.shouldFailoverUpstreamError(resp.StatusCode) {

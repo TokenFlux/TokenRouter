@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -294,10 +293,10 @@ func (s *RetryAdapter) HandleSmartRetry(p RetryInput, resp *http.Response, respB
 
 		return &SmartRetryResult{
 			Action: SmartRetryActionBreakWithResp,
-			SwitchError: &AntigravityProviderSwitchError{
+			SwitchError: (&AntigravityProviderSwitchError{
 				OriginalProviderID: p.ProviderID,
 				RateLimitedModel:   decision.ModelName,
-			},
+			}).WithResponse(resp.StatusCode, resp.Header, respBody),
 		}
 	}
 
@@ -357,7 +356,7 @@ func (s *RetryAdapter) AntigravityRetryLoop(p RetryInput) (*AntigravityRetryLoop
 		}
 	}
 	if len(availableURLs) == 0 {
-		return nil, errors.New("no antigravity forward base url configured")
+		return nil, &upstream.DispatchError{Preparation: true, Cause: errors.New("no antigravity forward base url configured")}
 	}
 
 	var resp *http.Response
@@ -374,7 +373,7 @@ urlFallbackLoop:
 
 		upstreamReq, err := NewAPIRequestWithURL(p.Ctx, baseURL, p.Action, p.AccessToken, p.Body)
 		if err != nil {
-			return nil, err
+			return nil, &upstream.DispatchError{Preparation: true, Cause: err}
 		}
 		s.Options.ApplyHeaders(upstreamReq)
 
@@ -383,6 +382,9 @@ urlFallbackLoop:
 			err = errors.New("upstream returned nil response")
 		}
 		if err != nil {
+			if resp != nil && resp.Body != nil {
+				_ = resp.Body.Close()
+			}
 			// Return client cancellation before recording Ops request_error notices
 			// or entering local retry backoff so disconnected callers never log
 			// synthetic upstream faults.
@@ -405,7 +407,8 @@ urlFallbackLoop:
 			// Connection-shaped errors can advance a supplied endpoint list before
 			// normal retry delay; the current one-entry list leaves this branch
 			// inactive.
-			if ShouldAntigravityFallbackToNextURL(err, 0) && urlIdx < len(availableURLs)-1 && upstream.TakeRepair(p.Ctx, upstream.RepairEndpoint) {
+			failure := &upstream.DispatchError{Cause: err}
+			if failure.BeforeSend() && urlIdx < len(availableURLs)-1 && upstream.TakeRepair(p.Ctx, upstream.RepairEndpoint) {
 				logger.LegacyPrintf("service.antigravity_gateway", "%s URL fallback (connection error): %s -> %s", p.Prefix, baseURL, availableURLs[urlIdx+1])
 				continue urlFallbackLoop
 			}
@@ -413,7 +416,7 @@ urlFallbackLoop:
 			// cancellation, preventing an immediate loop against the same configured
 			// endpoint.
 			s.Options.SetError(0, safeErr, "")
-			return nil, fmt.Errorf("upstream request failed: %w", err)
+			return nil, failure
 		}
 		if resp.StatusCode >= 400 {
 			respBody := s.Options.ReadErrorBody(resp)
@@ -436,6 +439,9 @@ urlFallbackLoop:
 			// smart retry.
 			if handled, outStatus, policyErr := s.Options.ApplyErrorPolicy(resp.StatusCode, resp.Header, respBody); handled {
 				if policyErr != nil {
+					if restricted, ok := IsAntigravityProviderSwitchError(policyErr); ok {
+						return nil, restricted.WithResponse(resp.StatusCode, resp.Header, respBody)
+					}
 					return nil, policyErr
 				}
 				resp = &http.Response{
@@ -503,34 +509,6 @@ func IsURLLevelRateLimit(body []byte) bool {
 	bodyStr := string(body)
 	return strings.Contains(bodyStr, "Resource has been exhausted") &&
 		!strings.Contains(bodyStr, "capacity on this model")
-}
-
-// IsAntigravityConnectionError reports a wrapped net timeout or net operation
-// error. Nil and other error shapes return false; the caller can use this
-// result to choose retry or endpoint handling.
-func IsAntigravityConnectionError(err error) bool {
-	if err == nil {
-		return false
-	}
-
-	var netErr net.Error
-	if errors.As(err, &netErr) && netErr.Timeout() {
-		return true
-	}
-
-	var opErr *net.OpError
-	return errors.As(err, &opErr)
-}
-
-// ShouldAntigravityFallbackToNextURL permits endpoint advancement for
-// recognized connection errors or status 429. A true result still requires
-// another caller-supplied endpoint; current forwarding constructs a one-entry
-// list.
-func ShouldAntigravityFallbackToNextURL(err error, statusCode int) bool {
-	if IsAntigravityConnectionError(err) {
-		return true
-	}
-	return statusCode == http.StatusTooManyRequests
 }
 
 // ParseAntigravitySmartRetryInfo combines matching Google RPC status/reason

@@ -109,9 +109,9 @@ func RecoverClaudeIR(
 	input ClaudeIRRecoveryInput,
 	resp *http.Response,
 	options ClaudeIRRecoveryOptions,
-) *http.Response {
+) (*http.Response, error) {
 	if resp == nil || resp.StatusCode < http.StatusBadRequest || input.Exchange == nil {
-		return resp
+		return resp, nil
 	}
 	var respBody []byte
 	if options.ReadErrorBody != nil {
@@ -199,22 +199,13 @@ func RecoverClaudeIR(
 			}
 			retryResp, retryErr := options.Retry(wrappedRetryBody)
 			if retryErr != nil {
-				if options.Observe != nil {
-					options.Observe(RetryObservation{
-						ProviderID:         input.ProviderID,
-						ProviderName:       input.ProviderName,
-						UpstreamStatusCode: 0,
-						Kind:               "signature_retry_request_error",
-						Message:            logredact.SanitizeUpstreamQueries(retryErr.Error()),
-					})
-				}
-				logger.LegacyPrintf("service.antigravity_gateway", "Antigravity provider %d: signature retry request failed (%s): %v", input.ProviderID, stage.name, retryErr)
-				continue
+				_ = resp.Body.Close()
+				return nil, retryErr
 			}
 
 			if retryResp.StatusCode < http.StatusBadRequest {
 				_ = resp.Body.Close()
-				return retryResp
+				return retryResp, nil
 			}
 
 			// Bound failed signature-retry body reads to eight KiB and close the
@@ -310,7 +301,7 @@ func RecoverClaudeIR(
 					if retryErr == nil {
 						if retryResp.StatusCode < http.StatusBadRequest {
 							_ = resp.Body.Close()
-							return retryResp
+							return retryResp, nil
 						}
 						var retryBody []byte
 						if options.ReadErrorBody != nil {
@@ -327,7 +318,8 @@ func RecoverClaudeIR(
 							Body:       io.NopCloser(bytes.NewReader(retryBody)),
 						}
 					} else {
-						logger.LegacyPrintf("service.antigravity_gateway", "Antigravity provider %d: budget rectifier retry failed: %v", input.ProviderID, retryErr)
+						_ = resp.Body.Close()
+						return nil, retryErr
 					}
 				}
 			}
@@ -337,7 +329,7 @@ func RecoverClaudeIR(
 	if resp.StatusCode >= http.StatusBadRequest {
 		resp.Body = io.NopCloser(bytes.NewReader(respBody))
 	}
-	return resp
+	return resp, nil
 }
 
 // stripIRThinkingForClaudeRecovery disables top-level reasoning, clears any

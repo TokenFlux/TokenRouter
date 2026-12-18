@@ -95,16 +95,14 @@ func Gemini(ctx context.Context, p GeminiPorts, in GeminiInput) (*Result, error)
 	billingModel := mappedModel
 
 	if !in.TokenAvailable {
-		return nil, p.GoogleError(502, "Antigravity token provider not configured")
+		return nil, ProviderPreparationFailure(in.Platform)
 	}
-	err := p.Credential(ctx)
-	if err != nil {
-		// Credential failure stops preparation before request-body rewriting. The
-		// synthetic unavailable payload gives the outer request loop a classified
-		// provider failure to handle under its own switching allowance.
-		return nil, p.Failover(502, []byte(`{"error":{"message":"Failed to get upstream access token","status":"UNAVAILABLE"}}`), false)
+	if err := p.Credential(ctx); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, ProviderPreparationFailure(in.Platform)
 	}
-
 	projectID, err := p.ProjectID()
 	if err != nil {
 		// Project lookup keeps its original error for the caller after requesting
@@ -167,31 +165,12 @@ func Gemini(ctx context.Context, p GeminiPorts, in GeminiInput) (*Result, error)
 	}
 	hooks := GeminiHooks{}
 	hooks.Exchange = func() error {
-		err := p.Retry(ctx, execution)
-		if err != nil {
-			// A provider-local model limit asks the gateway to reselect before
-			// committing client output. The request loop owns the switch budget.
-			if p.IsSwitchError(err) {
-				return p.Failover(503, nil, false)
-			}
-			// Request cancellation has its own client-facing explanation after a
-			// retry failure. It should not be presented as ordinary upstream retry
-			// exhaustion when the request context already ended.
-			if p.ClientCanceled() {
-				return p.GoogleError(502, "Client disconnected before upstream response")
-			}
-			return p.GoogleError(502, "Upstream request failed after retries")
-		}
-		recovered, err = p.Recover(ctx, execution)
-		if err != nil {
-			// Recovery can encounter a model cooldown after the first exchange.
-			// Leave the response open for the outer loop to select another provider.
-			if p.IsSwitchError(err) {
-				return p.Failover(503, nil, false)
-			}
+		if err := p.Retry(ctx, execution); err != nil {
 			return err
 		}
-		return nil
+		var err error
+		recovered, err = p.Recover(ctx, execution)
+		return err
 	}
 	hooks.Before = func(ctx context.Context, resp *ExchangeResponse) (bool, error) {
 		if resp.StatusCode < 400 {

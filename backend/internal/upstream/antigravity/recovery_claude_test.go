@@ -113,7 +113,7 @@ func TestRecoverClaudeIR_ThinkingOnlyStagePreservesToolsExchangeAndCarrierSealin
 
 	recoveryCtx := telemetry.WithRequestProvider(t.Context(), 9, "X-Request-ID")
 	upstream.ObserveExchangeConversion(recoveryCtx, ex)
-	recoveredResp := RecoverClaudeIR(recoveryCtx, ClaudeIRRecoveryInput{
+	recoveredResp, recoverErr := RecoverClaudeIR(recoveryCtx, ClaudeIRRecoveryInput{
 		ProviderID:          9,
 		ProviderName:        "ag-claude-acct",
 		Prefix:              "[test]",
@@ -143,6 +143,7 @@ func TestRecoverClaudeIR_ThinkingOnlyStagePreservesToolsExchangeAndCarrierSealin
 			}, nil
 		},
 	})
+	require.NoError(t, recoverErr)
 
 	require.Equal(t, http.StatusOK, recoveredResp.StatusCode)
 	require.Len(t, retriedBodies, 1, "thinking-only stage must succeed without invoking stage 2")
@@ -226,7 +227,7 @@ func TestRecoverClaudeIR_ThinkingPlusToolsStageAndBudgetRectification(t *testing
 		var retriedBodies [][]byte
 		var obsKinds []string
 		callIdx := 0
-		finalResp := RecoverClaudeIR(t.Context(), ClaudeIRRecoveryInput{
+		finalResp, recoverErr := RecoverClaudeIR(t.Context(), ClaudeIRRecoveryInput{
 			ProviderID:        5,
 			ProviderName:      "ag-p5",
 			Prefix:            "[ag]",
@@ -282,6 +283,7 @@ func TestRecoverClaudeIR_ThinkingPlusToolsStageAndBudgetRectification(t *testing
 				}
 			},
 		})
+		require.NoError(t, recoverErr)
 		require.Equal(t, http.StatusOK, finalResp.StatusCode)
 		require.NoError(t, finalResp.Body.Close())
 		require.Len(t, retriedBodies, 3)
@@ -315,7 +317,7 @@ func TestRecoverClaudeIR_ThinkingPlusToolsStageAndBudgetRectification(t *testing
 		}
 
 		retried := false
-		outResp := RecoverClaudeIR(t.Context(), ClaudeIRRecoveryInput{
+		outResp, recoverErr := RecoverClaudeIR(t.Context(), ClaudeIRRecoveryInput{
 			ProviderID: 7,
 			ProjectID:  "proj-7",
 			Model:      "claude-opus-4-6-thinking",
@@ -334,6 +336,7 @@ func TestRecoverClaudeIR_ThinkingPlusToolsStageAndBudgetRectification(t *testing
 				return nil, nil
 			},
 		})
+		require.NoError(t, recoverErr)
 		require.False(t, retried, "adaptive thinking must skip explicit budget rectification")
 		require.Equal(t, http.StatusBadRequest, outResp.StatusCode)
 		restoredBody, err := io.ReadAll(outResp.Body)
@@ -634,4 +637,39 @@ func TestRecoveryInlinesMessagesToolReference(t *testing.T) {
 		},
 	})
 	require.Equal(t, "(tool_result) tool_use_id=toolu_direct\nline1\nlookup_ticket", directText)
+}
+
+func TestClaudeRepairPropagatesReplacementFailure(t *testing.T) {
+	const model = "claude-sonnet-4-5-thinking"
+	body := []byte(`{"model":"claude-sonnet-4-5-thinking","max_tokens":2048,"thinking":{"type":"enabled","budget_tokens":512},"messages":[{"role":"user","content":"hello"}]}`)
+	for _, tc := range []struct{ name, message string }{
+		{"signature", "Invalid signature in thinking block"},
+		{"budget", "budget_tokens must be at least 1024"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ex := newTestAntigravityExchange(t, protocol.ProtocolAnthropicMessages, body, model, true, nil)
+			wire, err := ex.UpstreamRequest()
+			require.NoError(t, err)
+			original := &http.Response{StatusCode: 400, Body: io.NopCloser(strings.NewReader(`{"error":{"code":400,"message":"` + tc.message + `"}}`))}
+			headers := http.Header{"Retry-After": {"30"}}
+			payload := []byte(`{"error":{"code":429,"message":"busy"}}`)
+			failure := (&AntigravityProviderSwitchError{OriginalProviderID: 5, RateLimitedModel: model}).WithResponse(429, headers, payload)
+			headers.Set("Retry-After", "1")
+			clear(payload)
+			calls := 0
+			response, recoverErr := RecoverClaudeIR(t.Context(), ClaudeIRRecoveryInput{ProviderID: 5, ProjectID: "p", Model: model, Exchange: ex, InitialGeminiBody: wire}, original, ClaudeIRRecoveryOptions{
+				SignatureEnabled:   func(context.Context) bool { return true },
+				BudgetEnabled:      func(context.Context) bool { return true },
+				IsBudgetConstraint: func(s string) bool { return strings.Contains(s, "budget_tokens") },
+				BudgetTokens:       32000, MinMaxTokens: 32001, MaxTokens: 64000,
+				Retry: func([]byte) (*http.Response, error) { calls++; return nil, failure },
+			})
+			require.Equal(t, 1, calls)
+			require.Nil(t, response)
+			require.ErrorIs(t, recoverErr, failure)
+			require.Equal(t, 429, failure.StatusCode)
+			require.Equal(t, "30", failure.Headers.Get("Retry-After"))
+			require.Contains(t, string(failure.Body), "busy")
+		})
+	}
 }

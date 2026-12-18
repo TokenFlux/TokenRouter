@@ -22,6 +22,9 @@ import (
 // supplied text and positive status, defaulting to 503; Antigravity rejection
 // uses 502, and remaining cases use the shared Grok-unavailable response.
 func CredentialFailoverClientResponse(failoverErr *forwardcore.UpstreamFailoverError) (int, string) {
+	if failoverErr != nil && failoverErr.Reason == forwardcore.ProviderPreparationFailed {
+		return http.StatusBadGateway, "Upstream provider is unavailable"
+	}
 	if failoverErr != nil && failoverErr.Reason == forwardcore.OpenAIUpstreamAccessStateReason && strings.TrimSpace(failoverErr.ClientMessage) != "" {
 		status := failoverErr.ClientStatusCode
 		if status <= 0 {

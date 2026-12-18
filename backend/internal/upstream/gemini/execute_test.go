@@ -113,8 +113,6 @@ func localTarget(t *testing.T, server *httptest.Server, clientKind string, strea
 			Sanitize:    func(s string) string { return s },
 			Message:     func(b []byte) string { return string(b) },
 			Detail:      func([]byte) string { return "" },
-			BuildError:  func(err error) error { return err },
-			FinalError:  errors.New,
 		},
 		Response: ResponseOptions{
 			ReadBody: io.ReadAll,

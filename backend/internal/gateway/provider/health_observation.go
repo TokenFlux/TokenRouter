@@ -146,5 +146,23 @@ func HTTPFailure(target *ExecutionProvider, resp *http.Response, body []byte, d 
 	if target.View().IsGrok() {
 		return grokProviderFailure(target, resp.StatusCode, resp.Header, body, d, grok.ClassifyGrokUpstreamFailure(resp.StatusCode, body, ""))
 	}
-	return &forward.UpstreamFailoverError{Platform: target.Record.Platform, StatusCode: resp.StatusCode, ResponseBody: body, ResponseHeaders: resp.Header.Clone(), ProviderBlocked: d.BlocksReuse(), RetryableOnSameProvider: d.RetryableOnSameProvider(ExecutionErrorPolicy(target), resp.StatusCode)}
+	return PoolFailure(target, forward.UpstreamFailoverError{
+		StatusCode: resp.StatusCode, ResponseBody: body, ResponseHeaders: resp.Header,
+		ProviderBlocked: d.BlocksReuse(),
+	})
+}
+
+// PoolFailure resolves eligibility once from the selected provider and the
+// observed failure. Pool status lists constrain protocol-specific retry hints.
+// A hard exclusion always wins, including on a later candidate reopening.
+func PoolFailure(target *ExecutionProvider, f forward.UpstreamFailoverError) *forward.UpstreamFailoverError {
+	f.Platform = target.Record.Platform
+	f.ResponseHeaders = http.Header(f.ResponseHeaders).Clone()
+	switch {
+	case f.ProviderBlocked || f.IsCredentialFailure() || !f.ShouldRetryNextProvider():
+		f.RetryableOnSameProvider = false
+	case target.View().IsPoolMode():
+		f.RetryableOnSameProvider = target.View().IsPoolModeRetryableStatus(f.StatusCode)
+	}
+	return &f
 }

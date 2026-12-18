@@ -1,8 +1,10 @@
 package antigravity
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 )
 
@@ -25,6 +27,10 @@ const (
 
 // AntigravityProviderSwitchError records an active model restriction.
 type AntigravityProviderSwitchError struct {
+	// No HTTP evidence exists for a cached model cooldown.
+	StatusCode         int
+	Headers            http.Header
+	Body               []byte
 	OriginalProviderID int64  // provider that requested a switch
 	RateLimitedModel   string // model selected for limit handling
 }
@@ -43,4 +49,13 @@ func IsAntigravityProviderSwitchError(err error) (*AntigravityProviderSwitchErro
 		return switchErr, true
 	}
 	return nil, false
+}
+
+// WithResponse snapshots the original error before the transport body closes.
+func (e *AntigravityProviderSwitchError) WithResponse(status int, headers http.Header, body []byte) *AntigravityProviderSwitchError {
+	snapshot := *e
+	snapshot.StatusCode = status
+	snapshot.Headers = headers.Clone()
+	snapshot.Body = bytes.Clone(body)
+	return &snapshot
 }

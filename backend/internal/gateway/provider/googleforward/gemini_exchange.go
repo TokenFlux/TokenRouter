@@ -3,9 +3,7 @@ package googleforward
 import (
 	"context"
 	"net/http"
-	"strings"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
@@ -39,16 +37,6 @@ func (s *Gemini) geminiExchangeOptions(c *attempt, provider *gatewayprovider.Exe
 		},
 		SetError: func(code int, message, detail string) { c.SetError(code, message, detail) },
 		Detail:   s.upstreamErrorDetail,
-	}
-	options.BuildError = func(err error) error {
-		status := http.StatusBadGateway
-		if strings.Contains(err.Error(), "missing project_id") {
-			status = http.StatusBadRequest
-		}
-		return c.GoogleError(status, err.Error())
-	}
-	options.FinalError = func(string) error {
-		return &forwardcore.UpstreamFailoverError{Platform: provider.Record.Platform, StatusCode: http.StatusBadGateway, RetryableOnSameProvider: provider.View().IsPoolMode() && provider.View().IsPoolModeRetryableStatus(http.StatusBadGateway)}
 	}
 	return options
 }

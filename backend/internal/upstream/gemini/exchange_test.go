@@ -2,7 +2,6 @@ package gemini
 
 import (
 	"context"
-	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -103,7 +102,6 @@ func TestExchangeConverted_ExternalPolicyStopsBeforeSignatureRepair(t *testing.T
 func TestExchangeNoOrdinaryReplay(t *testing.T) {
 	for _, status := range []int{0, 403, 429, 500, 502, 503, 504, 529} {
 		options := exchangeTestOptions()
-		options.FinalError = errors.New
 		calls := 0
 		options.Do = func(*http.Request) (*http.Response, error) {
 			calls++

@@ -81,25 +81,19 @@ func GrokFailure(target *ExecutionProvider, status int, headers http.Header, bod
 // grokProviderFailure also serves auxiliary paths whose protocol has already
 // determined that switching is possible. Reuse remains subject to all vetoes.
 func grokProviderFailure(target *ExecutionProvider, status int, headers http.Header, body []byte, health providercore.UpstreamErrorDecision, evidence grok.GrokUpstreamFailureDecision) *forwardcore.UpstreamFailoverError {
-	f := &forwardcore.UpstreamFailoverError{Platform: target.Record.Platform, StatusCode: status, ResponseHeaders: headers.Clone(), ResponseBody: body}
-	if evidence.QuotaExhausted() || evidence.Class == grok.GrokFailureCompatibility || health.BlocksReuse() {
-		f.ProviderBlocked = true
-		return f
-	}
-	pool := target.View().IsPoolMode()
-	if pool && !target.View().IsPoolModeRetryableStatus(status) {
-		return f
+	f := forwardcore.UpstreamFailoverError{
+		StatusCode: status, ResponseHeaders: headers, ResponseBody: body,
+		ProviderBlocked: evidence.QuotaExhausted() || evidence.Class == grok.GrokFailureCompatibility || health.BlocksReuse(),
 	}
 	if status == http.StatusTooManyRequests && evidence.Class == grok.GrokFailureModelCapacity {
 		f.RetryableOnSameProvider = true
 		f.SameProviderRetryDelay = 500 * time.Millisecond
 		f.SameProviderRetryDeadline = time.Now().Add(30 * time.Second)
 		f.SameProviderRetryMax = 1
-	} else {
-		f.RetryableOnSameProvider = pool
 	}
-	f.RequestScopedTransient = f.RetryableOnSameProvider && status == http.StatusTooManyRequests
-	return f
+	failure := PoolFailure(target, f)
+	failure.RequestScopedTransient = failure.RetryableOnSameProvider && status == http.StatusTooManyRequests
+	return failure
 }
 
 // GrokStreamIdleFailure constructs an empty-upstream failover error for a

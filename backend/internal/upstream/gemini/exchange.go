@@ -3,6 +3,7 @@ package gemini
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -42,12 +43,8 @@ type ExchangeOptions struct {
 	// called synchronously on their applicable error, policy, throttle, or
 	// recovery path and callers supply those used by their selected exchange.
 	Build func(context.Context) (*http.Request, string, error) // request and ID-header construction
-	// Do returns a nonnil response and body on success. It owns cleanup for any
-	// response returned together with an error because these retry branches do
-	// not close that pair.
+	// Do returns a nonnil response and body on success. Exchange owns cleanup on failure.
 	Do            func(*http.Request) (*http.Response, error) // upstream HTTP exchange callback
-	BuildError    func(error) error                           // request construction error mapping
-	FinalError    func(string) error                          // terminal transport error mapping
 	EstimateCount func() int                                  // native fallback token estimation
 	ReadError     func(*http.Response) []byte                 // error response body consumption
 	// CheckPolicy returns the readable response used for subsequent status
@@ -92,7 +89,7 @@ func exchange(ctx context.Context, options ExchangeOptions) (ExchangeResult, err
 			if ctx.Err() != nil {
 				return ExchangeResult{}, ctx.Err()
 			}
-			return ExchangeResult{}, options.BuildError(err)
+			return ExchangeResult{}, &upstream.DispatchError{Preparation: true, Cause: err}
 		}
 		if idHeader != "" {
 			requestIDHeader = idHeader
@@ -101,10 +98,16 @@ func exchange(ctx context.Context, options ExchangeOptions) (ExchangeResult, err
 
 		resp, err = options.Do(upstreamReq)
 		if err != nil {
+			if resp != nil && resp.Body != nil {
+				_ = resp.Body.Close()
+			}
 			// Caller cancellation terminates the exchange directly, whereas transport
-			// header deadlines leave ctx active for retry or FinalError classification.
+			// header deadlines leave ctx active for outer recovery classification.
 			if ctx.Err() != nil {
 				return ExchangeResult{}, ctx.Err()
+			}
+			if errors.Is(err, context.Canceled) {
+				return ExchangeResult{}, context.Canceled
 			}
 			safeErr := options.Sanitize(err.Error())
 			options.Observe(ExchangeNotice{
@@ -120,7 +123,7 @@ func exchange(ctx context.Context, options ExchangeOptions) (ExchangeResult, err
 				return ExchangeResult{EstimatedTokens: &estimated}, nil
 			}
 			options.SetError(0, safeErr, "")
-			return ExchangeResult{}, options.FinalError("Upstream request failed")
+			return ExchangeResult{}, &upstream.DispatchError{Cause: err}
 		}
 		if options.CheckPolicy != nil {
 			matched, rebuilt := options.CheckPolicy(ctx, resp)
