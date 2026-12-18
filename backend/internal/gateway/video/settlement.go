@@ -8,6 +8,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 )
 
 // settlement.go merges video status observations with creation snapshots
@@ -159,9 +160,6 @@ func (s *VideoTasks) PrepareCompletion(ctx context.Context, userID, keyID int64,
 		if merged.VideoDurationSeconds <= 0 {
 			merged.VideoDurationSeconds = pending.VideoDurationSeconds
 		}
-		if strings.TrimSpace(merged.ResponseID) == "" {
-			merged.ResponseID = taskRequestID
-		}
 	}
 	if strings.TrimSpace(merged.Model) == "" {
 		merged.Model = "grok-imagine-video"
@@ -172,8 +170,8 @@ func (s *VideoTasks) PrepareCompletion(ctx context.Context, userID, keyID int64,
 	// Derive billing identity from nonblank ResponseID before task ID; callers
 	// keep that response identity associated with this task across polls for
 	// persistent deduplication.
-	merged.RequestID = StableGrokVideoBillingRequestID(firstNonEmpty(merged.ResponseID, taskRequestID))
 	merged.ResponseID = firstNonEmpty(merged.ResponseID, taskRequestID)
+	merged.RequestID = completion.StableVideoRequestID(merged.ResponseID)
 	merged.VideoCount = 1
 	// Clear image units after selecting one video completion, keeping its
 	// media-unit classification separate from any image observations carried

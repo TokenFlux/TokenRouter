@@ -460,7 +460,7 @@ func (p *generationRequestAdapter) completeImages(result *gatewayexecution.Obser
 //
 // Status and content lookup record a related task state with task and billing
 // aliases, then try preparing billable completion. The task ID identifies
-// upstream ownership, while StableGrokVideoBillingRequestID supplies the
+// upstream ownership, while the claimed observation carries the
 // financial identity shared across polling. Other eligible media results use
 // immediate recording with retained source bytes and group mapping. Callers
 // provide current selection, request authentication and a usable Runtime task

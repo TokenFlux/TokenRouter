@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
@@ -475,21 +476,6 @@ func (s *VideoTasks) ReleaseGrokVideoBilling(
 	return cache.ReleaseGrokVideoBilled(ctx, key)
 }
 
-// StableGrokVideoBillingRequestID prefixes a trimmed task ID with
-// grok-video for billing correlation. Empty returns empty and an existing
-// grok-video prefix is retained; cross-poll deduplication requires callers
-// to supply the same task identity.
-func StableGrokVideoBillingRequestID(taskRequestID string) string {
-	taskRequestID = strings.TrimSpace(taskRequestID)
-	if taskRequestID == "" {
-		return ""
-	}
-	if strings.HasPrefix(taskRequestID, "grok-video:") {
-		return taskRequestID
-	}
-	return "grok-video:" + taskRequestID
-}
-
 // TrackCreated submits related-request/task/billing aliases to any request
 // recorder attached to ctx, then attempts ownership binding and creation
 // snapshot storage. Nil observer skips cache-failure notices, and the
@@ -503,7 +489,7 @@ func StableGrokVideoBillingRequestID(taskRequestID string) string {
 // failure supplies zero StartedAt in the submitted telemetry input; its
 // recorder owns further normalization and retention.
 func (s *VideoTasks) TrackCreated(ctx context.Context, groupID *int64, taskID string, userID, keyID, providerID int64, pending GrokVideoPendingBilling, observer VideoObserver) {
-	billingKey := StableGrokVideoBillingRequestID(taskID)
+	billingKey := completion.StableVideoRequestID(taskID)
 	createdAt, _ := time.Parse(time.RFC3339Nano, pending.CreatedAt)
 	// Submit creation time and task/billing aliases before cache writes when a
 	// request recorder is attached; later cache failure does not compensate

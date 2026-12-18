@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 )
@@ -39,7 +40,7 @@ func (s *VideoTasks) Submit(ctx context.Context, in Submission, result *executio
 // RecordState records even unbillable polls, before attempting to claim work.
 // The diagnostic identity is scoped by Key. The financial alias is task-stable.
 func (key TaskKey) RecordState(ctx context.Context, state string) {
-	billingKey := StableGrokVideoBillingRequestID(key.ID)
+	billingKey := completion.StableVideoRequestID(key.ID)
 	telemetry.RecordRelatedRequest(ctx, telemetry.RequestRecord{
 		RequestID: telemetry.StableRequestID(fmt.Sprintf("%d/%s", key.KeyID, billingKey)),
 		State:     firstNonEmpty(state, "running"),

@@ -16,6 +16,8 @@ import "strings"
 // are available; gateway/provider's production capture reads the compatibility
 // and local values from one aliased internal request-ID context key.
 
+const videoBillingPrefix = "grok-video:"
+
 // RequestIdentity contains correlation identifiers captured before the HTTP request ends.
 type RequestIdentity struct {
 	// Client and Local can be supplied independently. gateway/provider.RequestIdentity
@@ -32,7 +34,7 @@ type RequestIdentity struct {
 // and Realtime keys used by billing capture.
 func ForcedRequestID(id string) bool {
 	id = strings.TrimSpace(id)
-	return strings.HasPrefix(id, "web_search:") || strings.HasPrefix(id, "grok-video:") || strings.HasPrefix(id, "grok_audio:") || strings.HasPrefix(id, "grok_realtime:")
+	return strings.HasPrefix(id, "web_search:") || strings.HasPrefix(id, videoBillingPrefix) || strings.HasPrefix(id, "grok_audio:") || strings.HasPrefix(id, "grok_realtime:")
 }
 
 // ResolveBillingKey chooses the financial deduplication identity from captured
@@ -82,6 +84,17 @@ func PayloadFingerprint(in RequestIdentity) string {
 		return "local:" + local
 	}
 	return ""
+}
+
+// StableVideoRequestID keeps creation aliases, polling claims and ledger
+// entries on the same task key. A missing task ID cannot identify a job,
+// so callers must supply a fallback before settling a legacy observation.
+func StableVideoRequestID(id string) string {
+	id = strings.TrimSpace(id)
+	if id == "" || strings.HasPrefix(id, videoBillingPrefix) {
+		return id
+	}
+	return videoBillingPrefix + id
 }
 
 // StableAudioRequestID returns a Grok audio settlement key from a trimmed ID.
@@ -140,7 +153,12 @@ func (in *Input) SettlementKey() string {
 	// Repeated video polling reuses the task key, preferring its creation request
 	// identifier and then response identity before the already selected key.
 	if result.VideoCount > 0 {
-		if stable := stableVideoRequestID(firstNonEmpty(strings.TrimPrefix(strings.TrimSpace(result.RequestID), "grok-video:"), strings.TrimSpace(result.ResponseID), strings.TrimPrefix(strings.TrimSpace(key), "grok-video:"))); stable != "" {
+		task := firstNonEmpty(
+			strings.TrimPrefix(strings.TrimSpace(result.RequestID), videoBillingPrefix),
+			strings.TrimSpace(result.ResponseID),
+			strings.TrimPrefix(strings.TrimSpace(key), videoBillingPrefix),
+		)
+		if stable := StableVideoRequestID(task); stable != "" {
 			key = stable
 		}
 	}

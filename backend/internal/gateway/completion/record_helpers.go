@@ -423,20 +423,6 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-// stableVideoRequestID returns a trimmed Grok video operation key when present.
-// Blank input returns empty, and already prefixed values stay prefixed once, allowing
-// repeated task polling to reuse the same financial seed.
-func stableVideoRequestID(id string) string {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return ""
-	}
-	if strings.HasPrefix(id, "grok-video:") {
-		return id
-	}
-	return "grok-video:" + id
-}
-
 // NormalizeImageBillingTierOrDefault delegates image dimensions and tier labels to
 // pricing normalization. Missing or unrecognized evidence selects the pricing
 // package's 2K default for subsequent image price lookup and usage metadata.

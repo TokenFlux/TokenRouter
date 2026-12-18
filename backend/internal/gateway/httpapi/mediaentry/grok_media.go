@@ -121,29 +121,14 @@ func shouldRecordGrokMediaUsage(endpoint grok.GrokMediaEndpoint, requestModel st
 	return result != nil && gatewaygeneration.RecordImmediateImages(gatewaycapture.GrokMediaPlan(endpoint).Operation, requestModel, result.ImageCount)
 }
 
-// firstNonEmptyString returns the first trimmed nonblank value from its
-// arguments. Empty or whitespace-only inputs are skipped, and an entirely
-// empty sequence returns an empty string for the caller's fallback.
-func firstNonEmptyString(values ...string) string {
-	for _, v := range values {
-		if s := strings.TrimSpace(v); s != "" {
-			return s
-		}
-	}
-	return ""
-}
-
 // recordGrokMediaUsage captures media observations and funding before
 // submitting completion recording. A nil result is ignored; other dependencies
 // and a hydrated Key.User are caller requirements. Body-free queries can use
 // task identity as their payload fingerprint input.
 //
-// Positive video units derive a stable financial request ID from
-// result.ResponseID or the supplied task ID, while claim release prefers the
-// supplied task ID. The captured completion input and user/Key IDs reach the
-// queued callback. A recorder error attempts to release the video claim, logs
-// a failed release and leaves client presentation unchanged because execution
-// has already returned its response.
+// The claimed result already carries the stable financial request ID.
+// The queued callback releases a failed claim with the original lookup ID
+// and authenticated owner. A failed release is logged after delivery.
 func recordGrokMediaUsage(
 	c *gin.Context,
 	h *Runtime,
@@ -165,27 +150,22 @@ func recordGrokMediaUsage(
 	userAgent := c.GetHeader("User-Agent")
 	clientIP := clientip.GetClientIP(c)
 	sessionID := gatewayhttp.ExtractClientSessionID(c)
-	payloadForHash := body
-	// Queries can have no body; include their task identity in the captured
-	// payload fingerprint so settlement evidence still identifies the requested operation.
-	if len(payloadForHash) == 0 && strings.TrimSpace(requestID) != "" {
-		payloadForHash = []byte(requestID)
-	}
 	inboundEndpoint := gatewayhttp.GetInboundEndpoint(c)
 	upstreamEndpoint := gatewayhttp.GetUpstreamEndpoint(c, provider.Record.Platform)
 
 	pricingUsageFields := gatewayhttp.ClientRequestedUsageFields(c, groupMapping, requestModel, result.UpstreamModel)
 	videoTaskID := ""
-	// Video settlement uses a task-stable financial key, while the separately
-	// captured task ID remains available to undo this request's failed billing claim.
+	payloadForHash := body
 	if result.VideoCount > 0 {
-		videoTaskID = strings.TrimSpace(firstNonEmptyString(requestID, result.ResponseID))
-		if stable := gatewayvideo.StableGrokVideoBillingRequestID(firstNonEmptyString(result.ResponseID, requestID)); stable != "" {
-			result.RequestID = stable
+		videoTaskID = strings.TrimSpace(requestID)
+		if videoTaskID == "" {
+			videoTaskID = strings.TrimSpace(result.ResponseID)
 		}
 		if len(body) == 0 && videoTaskID != "" {
 			payloadForHash = []byte(videoTaskID)
 		}
+	} else if len(body) == 0 && strings.TrimSpace(requestID) != "" {
+		payloadForHash = []byte(requestID)
 	}
 	requestPayloadHash := billing.HashUsageRequestPayload(payloadForHash)
 	// Capture values before queueing so completion uses this request's selected
