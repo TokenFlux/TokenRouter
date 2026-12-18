@@ -249,7 +249,7 @@ func TestGatewayHandlerPreCancelledCompatibleRequestsDoNotSelectProvider(t *test
 	schedulerSnapshot := scheduler.NewSnapshotService(schedulerCache, nil, nil, nil, nil, scheduler.SnapshotBindings{})
 	gatewayService, gatewayServiceChoices, messages := newGenericExecutionAndSelectionFixture(
 		nil, &fakeGroupRepo{group: group}, nil, nil, nil,
-		schedulerSnapshot, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, responseHeaderFilterForTest(nil),
+		schedulerSnapshot, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, responseHeaderFilterForTest(nil),
 	)
 	gatewayService.Recorder = newHTTPCompletionFixture(nil, nil,
 		nil, nil, nil, nil, nil)

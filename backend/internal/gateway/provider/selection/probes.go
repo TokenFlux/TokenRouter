@@ -30,11 +30,10 @@ import (
 type Probe struct {
 	// Attributes creates the session shared by routed selection and testing. A nil
 	// service creates a session without group configuration for isolated callers.
-	Attributes      *routing.ModelAttributeService // group probe attribute sessions
-	ProviderTest    ProviderTester                 // selected provider testing
-	gatewaySvc      *Generic                       // generic probe selector
-	openAIGateway   *Compatible                    // preferred probe selector
-	geminiCompatSvc *Gemini                        // retained Gemini dependency
+	Attributes    *routing.ModelAttributeService // group probe attribute sessions
+	ProviderTest  ProviderTester                 // selected provider testing
+	gatewaySvc    *Generic                       // generic probe selector
+	openAIGateway *Compatible                    // preferred probe selector
 }
 
 // ProviderTester runs a test against a selected provider.
@@ -48,8 +47,8 @@ type ProviderTester interface {
 // NewProbe binds the provider tester and available selectors for group
 // availability checks. Selection prefers the compatible selector, then the
 // generic selector; callers supply a tester before invoking Test.
-func NewProbe(test ProviderTester, generic *Generic, compatible *Compatible, gemini *Gemini) Probe {
-	return Probe{ProviderTest: test, gatewaySvc: generic, openAIGateway: compatible, geminiCompatSvc: gemini}
+func NewProbe(test ProviderTester, generic *Generic, compatible *Compatible) Probe {
+	return Probe{ProviderTest: test, gatewaySvc: generic, openAIGateway: compatible}
 }
 
 // Select returns the provider and group-mapped model for an availability probe.

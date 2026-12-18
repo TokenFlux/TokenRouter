@@ -21,20 +21,6 @@ func (b *textSession) Complete() {
 	if b.action == "countTokens" || b.result == nil && b.nativeResult == nil {
 		return
 	}
-	if b.useDigestFallback && b.geminiDigestChain != "" && b.geminiPrefixHash != "" && b.bindings.Forward.SaveGeminiSession != nil {
-		if err := b.bindings.Forward.SaveGeminiSession(
-			b.c.Request.Context(),
-			derefGroupID(b.apiKey.GroupID),
-			b.geminiPrefixHash,
-			b.geminiDigestChain,
-			b.geminiSessionUUID,
-			b.provider.Record.ID,
-			b.matchedDigestChain,
-		); err != nil {
-			b.reqLog.Warn("gemini.digest_session_save_failed", zap.Int64("provider_id", b.provider.Record.ID), zap.Error(err))
-		}
-	}
-
 	var input *completion.Input
 	recorder := b.bindings.Recorder
 	compatible := b.result != nil

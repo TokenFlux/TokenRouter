@@ -182,12 +182,11 @@ type mcpSettingsFixture struct {
 // messageExecutionFixture holds routing, session, cooldown, and completion
 // inputs for message-compatible handlers.
 type messageExecutionFixture struct {
-	// Routes, Cache, Digest, Cooldown, and Recorder are retained component
+	// Routes, Cache, Cooldown, and Recorder are retained component
 	// references passed to message handler bindings; callers keep those
 	// supplied components usable throughout request execution.
 	Routes   *gatewayprovider.RoutePlanner // Group model route planner.
 	Cache    session.GatewayCache          // Sticky session cache storage.
-	Digest   *session.DigestSessionStore   // Gemini session digest storage.
 	Cooldown *providercore.RetryCooldown   // Provider retry cooldown state.
 	Recorder *completion.Recorder          // Attempt completion recording component.
 }
@@ -204,7 +203,6 @@ type fixtureRetryStore struct {
 // gatewayHTTPFixtureInput supplies mutable handler dependencies and
 // provider-switch options for HTTP tests.
 type gatewayHTTPFixtureInput struct {
-	Digest         *session.DigestSessionStore
 	Cooldown       *providercore.RetryCooldown
 	Auxiliary      *gatewayhttp.OpenAIAuxiliary
 	NativeRecorder *completion.Recorder
@@ -1202,7 +1200,6 @@ func newGenericExecutionAndSelectionFixture(
 	sessionLimitCache scheduler.SessionLimitCache,
 	windowCostCache billing.WindowCostCache,
 	rpmCache scheduler.RPMCache,
-	digestStore *session.DigestSessionStore,
 	settingService *gatewayprovider.RuntimeReaders,
 	tlsFPProfileService *egressadapter.TLSProfiles,
 	pricingConfigService *routing.PricingConfigService,
@@ -1214,7 +1211,7 @@ func newGenericExecutionAndSelectionFixture(
 		retryStore = fixtureRetryStore{providerRepo}
 	}
 	source := &messageExecutionFixture{
-		Routes: gatewayprovider.NewRoutePlanner(pricingConfigService), Cache: cache, Digest: digestStore,
+		Routes: gatewayprovider.NewRoutePlanner(pricingConfigService), Cache: cache,
 		Cooldown: providercore.NewRetryCooldown(retryStore, providercore.RetryCooldownOptions{}),
 	}
 	feedback := scheduler.NewRuntimeStats(time.Now)
@@ -1428,7 +1425,7 @@ func newGatewayHTTPEndpoints(input gatewayHTTPFixtureInput) *gatewayHTTPEndpoint
 		options.MaxSwitches = input.MaxSwitches
 		bindings := textBindings(responses, input.Funding, input.Keys, resources(), cyber, input.Rules, input.Moderator, planner, cache, nil)
 		attempts := provideTextAttemptBindings(common, GatewayCompletionRecorders{Forward: input.NativeRecorder}, input.Choices, input.Generic, unified, input.Availability)
-		executor := textflow.NewExecutor(provideTextAttemptRuntime(attempts, input.Digest, input.Cooldown, unified, input.Auxiliary), textflow.Options{MaxSwitches: input.MaxSwitches, MaxGeminiSwitches: options.MaxGeminiSwitches, Observe: telemetry.Failover})
+		executor := textflow.NewExecutor(provideTextAttemptRuntime(attempts, input.Cooldown, unified, input.Auxiliary), textflow.Options{MaxSwitches: input.MaxSwitches, MaxGeminiSwitches: options.MaxGeminiSwitches, Observe: telemetry.Failover})
 		return gatewayhttp.NewBoundTextHandler(options, bindings, input.Prompts, executor)
 	}
 	ws := func() *wshttp.ResponsesWSHandler {
@@ -1537,7 +1534,7 @@ func (s *gatewayExecutionPricingConfigRows) GetGroupPlatforms(ctx context.Contex
 // default body limits with zero switch budgets and supplies model-availability
 // diagnostics from the same inputs.
 func newGatewayExecutionHandlerWithPricingConfigForTest(repo gatewayprovider.ExecutionProviderStore, pricingConfigService *routing.PricingConfigService) *messageEndpointsFixture {
-	source, choices, messages := newGenericExecutionAndSelectionFixture(repo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, pricingConfigService, nil, responseHeaderFilterForTest(nil))
+	source, choices, messages := newGenericExecutionAndSelectionFixture(repo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, pricingConfigService, nil, responseHeaderFilterForTest(nil))
 	return newMessageEndpointsFixture(source, messages, nil, nil, gatewayhttp.TextOptions{MaxBodyBytes: textOptions(nil).MaxBodyBytes, MaxSwitches: 0, MaxGeminiSwitches: 0}, newExecutionAvailabilityForTest(repo, pricingConfigService, nil), choices)
 }
 
@@ -1595,7 +1592,7 @@ func newMessageEndpointsFixture(source *messageExecutionFixture, messages *gatew
 		return id
 	}
 	b.Forward.ReplaceModelInBody = openaiwire.ReplaceModelInBody
-	runtime := provideTextAttemptRuntime(b, source.Digest, source.Cooldown, unified, nil)
+	runtime := provideTextAttemptRuntime(b, source.Cooldown, unified, nil)
 	messageHandler := gatewayhttp.NewBoundTextHandler(gatewayhttp.TextOptions{MaxBodyBytes: options.MaxBodyBytes}, bindings, (*promptpolicy.Service)(nil), textflow.NewExecutor(runtime, textflow.Options{MaxSwitches: options.MaxSwitches, Observe: telemetry.Failover}))
 	return &messageEndpointsFixture{
 		Messages: messageHandler.Messages,
@@ -3973,7 +3970,7 @@ func RegisterGatewayRoutes(
 		textHTTP = provideTextHTTP(nil, nil, nil, nil, nil, nil, nil, nil, nil, openAIRuntime, activity, nil, nil, nil, nil, gatewayhttp.GeminiServices{})
 	}
 	if h.TextEnabled {
-		textHTTP.Gemini = provideGeminiServices(nil, nil, nil)
+		textHTTP.Gemini = provideGeminiServices(nil, nil)
 	}
 	responsesWSHTTP := h.ResponsesWSHTTP
 	if responsesWSHTTP == nil && h.OpenAIEnabled {
@@ -5742,9 +5739,8 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	availability := newExecutionAvailabilityForTest(providerStore, pricingConfigs, nil)
 	resources := provideOpenAIHTTPResources(concurrency, cfg)
 	retryCooldown := providercore.NewRetryCooldown(fixtureRetryStore{providerStore}, providercore.RetryCooldownOptions{})
-	digest := session.NewDigestSessionStore()
 	endpoints := newGatewayHTTPEndpoints(gatewayHTTPFixtureInput{
-		Digest: digest, Cooldown: retryCooldown, Auxiliary: source.Auxiliary, NativeRecorder: recorders.Forward,
+		Cooldown: retryCooldown, Auxiliary: source.Auxiliary, NativeRecorder: recorders.Forward,
 
 		Source:       source,
 		Native:       unified,
@@ -5766,7 +5762,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 
 	clientFallback := provideClientGroupFallbackResolver(keys, funding, nil, cache)
 	textHTTP := endpoints.textHandler()
-	textHTTP.Gemini = provideGeminiServices(digest, genericChoices, resources)
+	textHTTP.Gemini = provideGeminiServices(genericChoices, resources)
 	countTokensHTTP := provideCountTokensHTTP(
 		planner, messagesExec, schedulerState, funding, nil, cfg, activity,
 		nil, availability, genericChoices, retryCooldown, source.Auxiliary, geminiExec, clientFallback,

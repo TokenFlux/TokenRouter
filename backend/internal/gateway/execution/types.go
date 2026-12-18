@@ -33,18 +33,9 @@ type Executor interface {
 type TextState struct {
 	SelectionContext context.Context // adapter-provided provider selection context
 
-	Action            string // Gemini native request action name
-	UseDigestFallback bool   // Gemini digest recovery is enabled
-	// DigestChain, PrefixHash, SessionUUID, and MatchedDigestChain describe one
-	// Gemini digest recovery lookup. The adapter captures these together after
-	// sticky lookup misses, and the native attempt uses that prepared evidence.
-	// DigestChain is the ordered current content digest chain.
-	// PrefixHash identifies the caller/model lookup partition.
-	// SessionUUID is the recovered provider-session UUID.
-	// MatchedDigestChain is the matching prior digest chain.
-	DigestChain, PrefixHash, SessionUUID, MatchedDigestChain string
-	SignatureState                                           requeststate.GeminiSignatureState // Gemini thought-signature routing state
-	SessionHashBody                                          []byte                            // payload used for session hashing
+	Action          string                            // Gemini native request action name
+	SignatureState  requeststate.GeminiSignatureState // Gemini thought-signature routing state
+	SessionHashBody []byte                            // payload used for session hashing
 	// ForwardModel, PreviousResponseID, and PromptCacheKey
 	// carry distinct prepared request roles. Attempt adapters retain these values
 	// while resolving the chosen provider, avoiding another interpretation of

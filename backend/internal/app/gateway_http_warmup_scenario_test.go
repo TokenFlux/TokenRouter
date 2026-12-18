@@ -59,7 +59,6 @@ func newTestGatewayHandler(t *testing.T, group *routing.Group, providers []*gate
 		nil, // sessionLimitCache
 		nil, // windowCostCache
 		nil, // rpmCache
-		nil, // digestStore
 		nil, // settingService
 		nil, // tlsFPProfileService
 		nil, // pricingConfigService

@@ -274,7 +274,7 @@ func newGatewaySessionLimitFixture(t *testing.T, providerType string, failover b
 	observed.logs.Inserted = true
 	gateway, gatewayChoices, messages := newGenericExecutionAndSelectionFixture(
 		nil, &fakeGroupRepo{group: group}, nil, &observed.sticky, cfg, snapshots, nil, nil, nil, upstream, nil, nil, sessions, sessions,
-		nil, nil, nil, nil, nil, nil, responseHeaderFilterForTest(cfg),
+		nil, nil, nil, nil, nil, responseHeaderFilterForTest(cfg),
 	)
 	recording := gatewaytestkit.NewRecording(&observed.logs, &observed.funds, nil, false)
 	recording.Options.DefaultMultiplier = 1

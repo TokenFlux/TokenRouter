@@ -5,8 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
@@ -154,17 +152,16 @@ func textBindings(source *gatewayhttp.OpenAIResponsesExecutor, funding *admissio
 	return bindings
 }
 
-// provideGeminiServices binds the digest cache and sticky-session store.
-func provideGeminiServices(digest *session.DigestSessionStore, choices *selection.Generic, resources *gatewayhttp.OpenAIHTTPResources) gatewayhttp.GeminiServices {
+// provideGeminiServices binds the sticky-session store.
+func provideGeminiServices(choices *selection.Generic, resources *gatewayhttp.OpenAIHTTPResources) gatewayhttp.GeminiServices {
 	var concurrency *gatewayhttp.ConcurrencyHelper
 	if resources != nil {
 		concurrency = resources.Concurrency
 	}
 	return gatewayhttp.GeminiServices{
-		Images: resources, Concurrency: concurrency, NewID: uuid.NewString,
+		Images: resources, Concurrency: concurrency,
 		Sessions: gatewayhttp.GeminiHTTPBindings{
 			ValidateModel: gemini.IsSafeGeminiModelPathSegment, Lookup: choices.GetCachedSessionProviderID,
-			Find: messageDigestFind(digest), Bind: choices.BindStickySession,
 		},
 	}
 }

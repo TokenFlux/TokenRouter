@@ -22,7 +22,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -180,14 +179,13 @@ func TestGeminiNativeHTTP_PersistsReasoningEffort(t *testing.T) {
 				Shared: selection.Shared{Concurrency: concurrency},
 			}, selection.DefaultOptions())
 			textResources := provideOpenAIHTTPResources(concurrency, cfg)
-			digest := session.NewDigestSessionStore()
 			gemini := provideGeminiExecutor(provideGeminiForward(providers, nil, nil, nil, transport, nil, cfg, activity, nil, provideGeminiToolCalls()))
 			unified := &gatewayhttp.UnifiedTextExecutor{Gemini: gemini, Pricing: &admission.ModelPricing{Resolver: prices}}
 			compat := selection.NewCompatible(selection.CompatibleDependencies{Generic: choices, Reads: selection.Reads{Providers: providers}, Shared: selection.Shared{Concurrency: concurrency}}, selection.DefaultOptions())
 			services := provideTransportBindings(nil, keys, textResources, nil, nil, nil, recorders, nil, nil, compat, unified)
 			b := provideTextAttemptBindings(services, recorders, compat, choices, unified, nil)
-			runtime := provideTextAttemptRuntime(b, digest, nil, unified, nil)
-			handler := provideTextHTTP(nil, funding, keys, textResources, nil, nil, nil, (*promptpolicy.Service)(nil), cfg, runtime, activity, planner, nil, nil, nil, provideGeminiServices(digest, choices, textResources))
+			runtime := provideTextAttemptRuntime(b, nil, unified, nil)
+			handler := provideTextHTTP(nil, funding, keys, textResources, nil, nil, nil, (*promptpolicy.Service)(nil), cfg, runtime, activity, planner, nil, nil, nil, provideGeminiServices(choices, textResources))
 
 			router := gin.New()
 			router.POST("/v1beta/models/*modelAction",

@@ -20,8 +20,8 @@ import (
 )
 
 // Gemini native admission carries client model, signature and conversation-
-// digest state into the shared executor. These scenarios compare sticky and
-// digest recovery alongside CLI path identity, checking that moderation sees
+// signature state into the shared executor. These scenarios cover hits and
+// misses alongside CLI path identity, checking that moderation sees
 // the request before mapped execution begins.
 
 // TestExtractGeminiCLISessionHash supplies directory patterns with and without
@@ -136,30 +136,6 @@ func TestGeminiCLITmpDirRegex(t *testing.T) {
 	}
 }
 
-// TestSafeShortPrefix checks empty, short, exact and longer values against a
-// byte-prefix length. It protects unchanged output for a nonpositive limit and
-// the requested prefix for longer strings.
-func TestSafeShortPrefix(t *testing.T) {
-	tests := []struct {
-		name  string // scenario subtest label
-		input string // input fixture text
-		n     int    // maximum prefix bytes
-		want  string // expected prefix text
-	}{
-		{name: "空字符串", input: "", n: 8, want: ""},
-		{name: "长度小于截断值", input: "abc", n: 8, want: "abc"},
-		{name: "长度等于截断值", input: "12345678", n: 8, want: "12345678"},
-		{name: "长度大于截断值", input: "1234567890", n: 8, want: "12345678"},
-		{name: "截断值为0", input: "123456", n: 0, want: "123456"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, GeminiShortPrefix(tt.input, tt.n))
-		})
-	}
-}
-
 // TestGeminiNativePrefacePreservesModerationBeforeMapping blocks moderation on
 // an intentionally invalid body. It checks request observation and prompt
 // replacement ordering, then confirms the blocked response ends preparation
@@ -167,7 +143,7 @@ func TestSafeShortPrefix(t *testing.T) {
 func TestGeminiNativePrefacePreservesModerationBeforeMapping(t *testing.T) {
 	base := &prefaceBackend{key: prefaceKey(), block: true}
 	p := &geminiPrefaceBackend{base: base}
-	h := &TextHandler{backend: p, prompt: base, executor: p, Gemini: GeminiServices{Sessions: p, Concurrency: nil, NewID: nil}}
+	h := &TextHandler{backend: p, prompt: base, executor: p, Gemini: GeminiServices{Sessions: p, Concurrency: nil}}
 	c, w := prefaceContext(`not-json`)
 	c.Params = gin.Params{{Key: "modelAction", Value: "/m:generateContent"}}
 	h.GeminiV1BetaModels(c)
@@ -175,18 +151,15 @@ func TestGeminiNativePrefacePreservesModerationBeforeMapping(t *testing.T) {
 	require.Contains(t, w.Body.String(), "blocked")
 }
 
-// TestGeminiNativePrefaceCarriesSignatureAndDigestState exercises native and
-// streaming actions with sticky and digest-recovered providers. It checks
-// original and mapped models, signature hints, funding pointers and native
-// concurrency output passed to execution.
-func TestGeminiNativePrefaceCarriesSignatureAndDigestState(t *testing.T) {
+// Gemini carries the known sticky identity into signature validation.
+func TestGeminiNativePrefaceCarriesSignatureState(t *testing.T) {
 	for _, action := range []string{"generateContent", "streamGenerateContent"} {
 		for _, bound := range []int64{65, 0} {
-			t.Run(action+"/"+map[bool]string{true: "sticky", false: "digest"}[bound > 0], func(t *testing.T) {
+			t.Run(action+"/"+map[bool]string{true: "sticky", false: "unbound"}[bound > 0], func(t *testing.T) {
 				base := &prefaceBackend{key: prefaceKey()}
 				p := &geminiPrefaceBackend{base: base, bound: bound}
 				concurrency := prefaceConcurrency()
-				h := &TextHandler{backend: p, prompt: base, executor: p, Gemini: GeminiServices{Sessions: p, Concurrency: concurrency, NewID: func() string { t.Fatal("matched session must not create id"); return "" }}}
+				h := &TextHandler{backend: p, prompt: base, executor: p, Gemini: GeminiServices{Sessions: p, Concurrency: concurrency}}
 				body := `{"contents":[{"role":"user","parts":[{"text":"/.gemini/tmp/` + strings.Repeat("a", 64) + `"}]}]}`
 				c, w := prefaceContext(body)
 				c.Params = gin.Params{{Key: "modelAction", Value: "/original:" + action}}
@@ -208,15 +181,7 @@ func TestGeminiNativePrefaceCarriesSignatureAndDigestState(t *testing.T) {
 				}
 				var wantHints requeststate.ExecutionHints
 				wantEvents := []string{"request:original", "endpoint", "prompt:gemini", "moderate:gemini", "plan", "errors", "eligibility"}
-				if bound == 0 {
-					wantText.SignatureState.BoundProviderID = 87
-					wantText.UseDigestFallback = true
-					wantText.DigestChain = "digest"
-					wantText.PrefixHash = "prefix"
-					wantText.SessionUUID = "session-id"
-					wantText.MatchedDigestChain = "previous"
-					wantEvents = append(wantEvents, "sticky")
-				} else {
+				if bound != 0 {
 					wantHints.PrefetchedStickyProviderID = requeststate.Hint[int64]{Value: bound, Set: true}
 					wantHints.PrefetchedStickyGroupID = requeststate.Hint[int64]{Value: *base.key.GroupID, Set: true}
 					wantEvents = append(wantEvents, "prefetch")
@@ -263,7 +228,7 @@ func TestGeminiNativeRejectsDuplicateAndCaseVariantJSONBeforeModeration(t *testi
 	} {
 		base := &prefaceBackend{key: prefaceKey()}
 		p := &geminiPrefaceBackend{base: base}
-		h := &TextHandler{backend: p, prompt: base, executor: p, Gemini: GeminiServices{Sessions: p, Concurrency: nil, NewID: nil}}
+		h := &TextHandler{backend: p, prompt: base, executor: p, Gemini: GeminiServices{Sessions: p, Concurrency: nil}}
 		c, w := prefaceContext(body)
 		c.Params = gin.Params{{Key: "modelAction", Value: "/gemini-2.5-pro:generateContent"}}
 		h.GeminiV1BetaModels(c)
@@ -293,7 +258,7 @@ func TestGeminiNativeReusesValidationMemoAcrossSessionParsingAndClearsBeforeExec
 		},
 	}
 	concurrency := prefaceConcurrency()
-	h := &TextHandler{backend: p, prompt: base, executor: p, Gemini: GeminiServices{Sessions: p, Concurrency: concurrency, NewID: func() string { return "session-id" }}}
+	h := &TextHandler{backend: p, prompt: base, executor: p, Gemini: GeminiServices{Sessions: p, Concurrency: concurrency}}
 	body := `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`
 	c, w := prefaceContext(body)
 	c.Params = gin.Params{{Key: "modelAction", Value: "/gemini-2.5-flash:generateContent"}}

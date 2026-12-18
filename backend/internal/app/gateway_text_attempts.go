@@ -10,7 +10,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/textattempt"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	openaiwire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 )
@@ -72,10 +71,7 @@ func provideTextAttemptBindings(
 
 // provideTextAttemptRuntime creates text attempt state from the assembled
 // bindings.
-func provideTextAttemptRuntime(b textattempt.Bindings, digest *session.DigestSessionStore, cooldown *provider.RetryCooldown, unified *gatewayhttp.UnifiedTextExecutor, auxiliary *gatewayhttp.OpenAIAuxiliary) *textattempt.Runtime {
-	if digest != nil {
-		b.Forward.SaveGeminiSession = messageDigestSave(digest)
-	}
+func provideTextAttemptRuntime(b textattempt.Bindings, cooldown *provider.RetryCooldown, unified *gatewayhttp.UnifiedTextExecutor, auxiliary *gatewayhttp.OpenAIAuxiliary) *textattempt.Runtime {
 	if cooldown != nil {
 		b.Selection.TempUnschedule = messageRetryCooldown(cooldown)
 	}

@@ -59,7 +59,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	protocolgemini "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
@@ -3247,33 +3246,6 @@ func (p *geminiPrefaceBackend) CachedSession(context.Context, *int64, string) (i
 func (p *geminiPrefaceBackend) Prefetch(c *gin.Context, providerID, groupID int64) {
 	p.base.events = append(p.base.events, "prefetch")
 	c.Request = c.Request.WithContext(requeststate.WithPrefetchedStickySession(c.Request.Context(), providerID, groupID))
-}
-
-// DigestChain returns the fixed digest spelling for Gemini preface fixture
-// input.
-func (p *geminiPrefaceBackend) DigestChain(*protocolgemini.GeminiRequest) string { return "digest" }
-
-// PrefixHash returns the fixed prefix identity for Gemini preface fixture
-// lookup.
-func (p *geminiPrefaceBackend) PrefixHash(int64, int64, string, string, string, string) string {
-	return "prefix"
-}
-
-// FindSession reports a fixed existing fixture session and its prior
-// provider/response evidence.
-func (p *geminiPrefaceBackend) FindSession(context.Context, int64, string, string) (string, int64, string, bool) {
-	return "session-id", 87, "previous", true
-}
-
-// DigestSessionKey returns the fixed digest-session fixture identity for
-// supplied input.
-func (p *geminiPrefaceBackend) DigestSessionKey(string, string) string { return "digest-session" }
-
-// BindSticky records fixture session publication and returns a successful bind
-// result.
-func (p *geminiPrefaceBackend) BindSticky(context.Context, *int64, string, int64) error {
-	p.base.events = append(p.base.events, "sticky")
-	return nil
 }
 
 // FailoverObservation accepts Gemini diagnostics without retaining fixture

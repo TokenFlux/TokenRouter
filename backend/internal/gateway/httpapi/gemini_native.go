@@ -20,7 +20,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tokenestimate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/generatecontent"
-	protocolgemini "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/server/clientip"
 )
@@ -29,14 +28,12 @@ import (
 // affinity, and invokes selected text execution.
 // Native Gemini requests carry their model in the URL while conversation
 // identity comes from request content and client metadata. Prompt replacement
-// precedes moderation, digest matching and forwarding so those consumers
+// precedes moderation, session hashing and forwarding so those consumers
 // examine the same body. Group mapping resolves the execution model, and the
 // original URL model remains available for response and billing state.
 //
 // An explicit CLI directory digest is checked for session ownership before
-// scheduling. A cached provider association bypasses conversation-chain
-// matching; otherwise a matching digest chain can recover a prior session and
-// seed sticky selection. User concurrency is acquired before the final funding
+// scheduling. A cached binding establishes the signature owner. User concurrency is acquired before the final funding
 // check, and native requests disable Messages heartbeat output so waiting does
 // not inject another protocol's frames.
 
@@ -84,8 +81,7 @@ func (e *GeminiPathParseError) Error() string { return e.message }
 // and funding is checked again after waiting.
 //
 // CLI identity is checked for ownership before provider execution. A cached
-// association supplies the provider hint; when absent, digest matching can
-// recover a conversation and bind its provider. The execution request keeps
+// association supplies the provider hint. The execution request keeps
 // the original model beside its group-mapped Gemini model and signature state
 // so forwarding and completion can interpret each identity at its owning
 // layer.
@@ -133,7 +129,7 @@ func (h *TextHandler) prepareGemini(c *gin.Context, in *textIngress) {
 	}
 
 	// Unwrap optional generateContentRequest countTokens wrappers on a read-only
-	// inspection slice so digest affinity inspects inner fields
+	// inspection slice so affinity inspects inner fields
 	// while forwarding preserves the client's original request envelope.
 	inspectionBody := body
 	if action == "countTokens" {
@@ -226,8 +222,7 @@ func (h *TextHandler) prepareGemini(c *gin.Context, in *textIngress) {
 		}
 	}
 
-	// A sticky lookup is advisory: its error is discarded and the returned identity
-	// controls whether the following digest path searches for a conversation association.
+	// A sticky lookup is advisory: its error is discarded and missing affinity triggers signature cleanup.
 	var sessionBoundProviderID int64
 	if sessionKey != "" {
 		sessionBoundProviderID, _ = h.Gemini.Sessions.CachedSession(c.Request.Context(), apiKey.GroupID, sessionKey)
@@ -240,79 +235,12 @@ func (h *TextHandler) prepareGemini(c *gin.Context, in *textIngress) {
 		}
 	}
 
-	// Digest recovery runs only after the sticky lookup found no provider. It
-	// compares the mapped model and content chain within this caller's prefix.
-	var geminiDigestChain string
-	var geminiPrefixHash string
-	var geminiSessionUUID string
-	var matchedDigestChain string
-	useDigestFallback := sessionBoundProviderID == 0
-
-	if useDigestFallback {
-		// Malformed JSON or an empty conversation skips digest recovery; forwarding
-		// still uses the supplied body, so identity discovery does not replace payload validation.
-		var geminiReq protocolgemini.GeminiRequest
-		if err := json.Unmarshal(inspectionBody, &geminiReq); err == nil && len(geminiReq.Contents) > 0 {
-			geminiDigestChain = h.Gemini.Sessions.DigestChain(&geminiReq)
-			if geminiDigestChain != "" {
-				userAgent := c.GetHeader("User-Agent")
-				clientIP := clientip.GetClientIP(c)
-				geminiPrefixHash = h.Gemini.Sessions.PrefixHash(
-					authSubject.UserID,
-					apiKey.ID,
-					clientIP,
-					userAgent,
-					"",
-					modelName,
-				)
-
-				foundUUID, foundProviderID, foundMatchedChain, found := h.Gemini.Sessions.FindSession(
-					c.Request.Context(),
-					geminiGroupID(apiKey.GroupID),
-					geminiPrefixHash,
-					geminiDigestChain,
-				)
-				if found {
-					matchedDigestChain = foundMatchedChain
-					sessionBoundProviderID = foundProviderID
-					geminiSessionUUID = foundUUID
-					reqLog.Info("gemini.digest_fallback_matched",
-						zap.String("session_uuid_prefix", GeminiShortPrefix(foundUUID, 8)),
-						zap.Int64("provider_id", foundProviderID),
-						zap.String("digest_chain", TruncateGeminiDigestChain(geminiDigestChain)),
-					)
-
-					// Create a key from the prefix hash and matched UUID when no explicit key exists,
-					// so provider selection can reuse the matched provider through the sticky binding.
-					if sessionKey == "" {
-						sessionKey = h.Gemini.Sessions.DigestSessionKey(geminiPrefixHash, foundUUID)
-					}
-					// Recovery can proceed with its matched provider even if persisting the
-					// advisory sticky association fails; the attempt already carries that identity.
-					_ = h.Gemini.Sessions.BindSticky(c.Request.Context(), apiKey.GroupID, sessionKey, foundProviderID)
-				} else {
-					geminiSessionUUID = h.Gemini.NewID()
-					// A newly assigned UUID also seeds sticky selection, allowing later
-					// digest-matched requests to continue with the provider chosen for this session.
-					if sessionKey == "" {
-						sessionKey = h.Gemini.Sessions.DigestSessionKey(geminiPrefixHash, geminiSessionUUID)
-					}
-				}
-			}
-		}
-	}
-
 	request := execution.Request{
 		Route: groupMappingRoutePlan, Body: original, AttemptBody: body, Model: reqModel,
 		Stream: stream, SessionHash: sessionKey, Text: execution.TextState{
-			ForwardModel:       modelName,
-			Action:             action,
-			UseDigestFallback:  useDigestFallback,
-			DigestChain:        geminiDigestChain,
-			PrefixHash:         geminiPrefixHash,
-			SessionUUID:        geminiSessionUUID,
-			MatchedDigestChain: matchedDigestChain,
-			SignatureState:     requeststate.GeminiSignatureState{BoundProviderID: sessionBoundProviderID},
+			ForwardModel:   modelName,
+			Action:         action,
+			SignatureState: requeststate.GeminiSignatureState{BoundProviderID: sessionBoundProviderID},
 		},
 	}
 	output := &TextOutput{Concurrency: geminiConcurrency}
@@ -376,36 +304,4 @@ func ExtractGeminiCLISessionHash(c *gin.Context, body []byte) string {
 	// Directory-only clients retain their existing seed; admission adds the
 	// Gemini namespace and performs ownership isolation when that seed is explicit.
 	return tmpDirHash
-}
-
-// TruncateGeminiDigestChain limits a diagnostic chain to its first fifty bytes
-// plus an ellipsis. Shorter values pass through unchanged; the result is a log
-// label and is not used for session matching.
-func TruncateGeminiDigestChain(chain string) string {
-	if len(chain) <= 50 {
-		return chain
-	}
-	// Retain a bounded diagnostic prefix while lookup continues using the full chain.
-	return chain[:50] + "..."
-}
-
-// GeminiShortPrefix returns at most n leading bytes for a diagnostic label.
-// Nonpositive n or a short value returns the original string; truncation does
-// not validate UTF-8 character boundaries.
-func GeminiShortPrefix(value string, n int) string {
-	if n <= 0 || len(value) <= n {
-		return value
-	}
-	// This diagnostic limit counts bytes, so callers choose ASCII identity labels.
-	return value[:n]
-}
-
-// geminiGroupID dereferences a group identity, using zero when no group is
-// bound. Digest lookup receives that zero value for an ungrouped key rather
-// than dereferencing a missing pointer.
-func geminiGroupID(groupID *int64) int64 {
-	if groupID == nil {
-		return 0
-	}
-	return *groupID
 }

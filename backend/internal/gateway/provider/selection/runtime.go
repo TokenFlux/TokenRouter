@@ -85,7 +85,6 @@ type Gemini struct {
 	providerRepo        Providers                 // Gemini provider reads
 	groupRepo           Groups                    // admitted group reads
 	schedulerSnapshot   Snapshots                 // Gemini candidate snapshots
-	cache               schedulercore.StickyCache // Gemini session bindings
 	schedulerParameters *schedulercore.Parameters // effective Gemini settings
 	// advancedProviderStats uses injected feedback or an unsynchronized lazy
 	// allocation. Callers complete that optional first initialization before concurrent Gemini selection.
@@ -206,7 +205,6 @@ func NewGemini(deps GeminiDependencies, options Options) *Gemini {
 		providerRepo:      deps.Providers,
 		groupRepo:         deps.Groups,
 		schedulerSnapshot: deps.Snapshot,
-		cache:             deps.Cache,
 
 		schedulerParameters:   deps.Parameters,
 		advancedProviderStats: deps.Feedback,

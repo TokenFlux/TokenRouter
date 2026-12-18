@@ -259,7 +259,7 @@ func (s *Compatible) candidateEligibilityReason(ctx context.Context, value *gate
 			return "scheduling_threshold"
 		}
 	}
-	if s.gemini != nil && value.Record.Platform == capability.PlatformGemini && !s.gemini.passesRateLimitPreCheckWithCache(ctx, value, model, nil) {
+	if s.gemini != nil && value.Record.Platform == capability.PlatformGemini && !s.gemini.passesQuotaPrecheck(ctx, value, model) {
 		return "gemini_quota_exhausted"
 	}
 	return ""

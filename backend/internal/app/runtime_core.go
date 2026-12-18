@@ -8,7 +8,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/app/lifecycle"
 	"github.com/TokenFlux/TokenRouter/internal/egress/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/idempotency"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/timingwheel"
@@ -90,7 +89,6 @@ func provideCoreRuntime(
 	tlsFingerprintCollector *provider.TLSFingerprintCollectorService,
 	manager *lifecycle.Manager,
 	timingWheel *timingwheel.Wheel,
-	digestStore *session.DigestSessionStore,
 	usageRepo usage.UsageLogRepository,
 	tasks *lifecycle.Tasks,
 	httpUpstream httpclient.UpstreamTransport,
@@ -191,7 +189,6 @@ func provideCoreRuntime(
 			// A named callback lets its stop hook cancel and await this work later.
 			timingWheel.ScheduleRecurring("runtime:local_caches", time.Minute, func() {
 				rates.Expire()
-				digestStore.ExpireRuntimeCaches()
 				if cache, ok := usageRepo.(interface {
 					// ExpireRuntimeCaches removes elapsed repository-local cache entries
 					// during the periodic cleanup callback scheduled by the application.

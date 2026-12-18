@@ -25,7 +25,6 @@ import (
 	postgres10 "github.com/TokenFlux/TokenRouter/internal/gateway/postgres"
 	provider5 "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	rediscache7 "github.com/TokenFlux/TokenRouter/internal/gateway/rediscache"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	httpapi4 "github.com/TokenFlux/TokenRouter/internal/identity/httpapi"
 	postgres2 "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
@@ -524,9 +523,8 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	unifiedTextExecutor := provideUnifiedTextExecutor(openAIResponsesExecutor, messagesExecutor, geminiExecutor, antigravityExecutor, qoderRuntime, appQoderRequestActivity, qoderRequestRefresh, userMessageQueueService, cfg, priceResolver, chatCostGuard, imageConversion)
 	bindings := provideTransportBindings(openAIResponsesExecutor, apiKeyService, openAIHTTPResources, cyberHandler, errorPassthroughService, contentModerationService, gatewayCompletionRecorders, usageRecordWorkerPool, appGatewayModelAvailability, compatible, unifiedTextExecutor)
 	textattemptBindings := provideTextAttemptBindings(bindings, gatewayCompletionRecorders, compatible, generic, unifiedTextExecutor, appGatewayModelAvailability)
-	digestSessionStore := session.NewDigestSessionStore()
-	textattemptRuntime := provideTextAttemptRuntime(textattemptBindings, digestSessionStore, retryCooldown, unifiedTextExecutor, openAIAuxiliary)
-	geminiServices := provideGeminiServices(digestSessionStore, generic, openAIHTTPResources)
+	textattemptRuntime := provideTextAttemptRuntime(textattemptBindings, retryCooldown, unifiedTextExecutor, openAIAuxiliary)
+	geminiServices := provideGeminiServices(generic, openAIHTTPResources)
 	textHandler := provideTextHTTP(openAIResponsesExecutor, fundingAdmission, apiKeyService, openAIHTTPResources, cyberHandler, errorPassthroughService, contentModerationService, promptpolicyService, cfg, textattemptRuntime, appGatewayRequestActivity, routePlanner, gatewayCache, gatewayRuntimeSettings, subscriptionService, geminiServices)
 	openAITokensHandler := provideOpenAITokensHTTP(openAIAuxiliary, fundingAdmission, apiKeyService, concurrencyService, errorPassthroughService, cfg, appGatewayRequestActivity, promptpolicyService, appGatewayModelAvailability, compatible, routePlanner)
 	openAIWebSocketExecutor := provideOpenAIWebSockets(wsRuntime, cfg, openAIWSConnections, openAITextExecutor, promptpolicyService, compatible, openAIEncryptedLineage, responseImagePolicy, gatewayCache)
@@ -586,7 +584,7 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	subscriptionExpiryService := provideSubscriptionExpiry(subscriptionStore, store, notificationEmailService, leaderLock, db)
 	announcementExpiryService := provideAnnouncementExpiry(announcementRepository)
 	scheduledTestRunnerService := provideScheduledTestRunner(scheduledTestPlanRepository, scheduledTestService, testService, recoveryService, cfg)
-	groupAvailabilityProbeRunnerService := provideGroupProbeRunner(groupAvailabilityProbeRepository, testService, generic, compatible, gemini, cfg, modelAttributeService)
+	groupAvailabilityProbeRunnerService := provideGroupProbeRunner(groupAvailabilityProbeRepository, testService, generic, compatible, cfg, modelAttributeService)
 	appMaintenanceRuntimeReady := provideMaintenanceRuntime(backgroundRefreshService, expiryService, proxyExpiryService, subscriptionExpiryService, announcementExpiryService, scheduledTestRunnerService, groupAvailabilityProbeRunnerService, cfg, manager, concurrencyService, userMessageQueueService)
 	opsMetricsCollector := provideOpsCollector(opsRepository, store, providerStore, concurrencyService, db, redisClient, opsOptions)
 	opsAlertEvaluatorService := provideOpsEvaluator(opsService, opsRepository, mailer, notificationEmailService, redisClient, opsOptions, proxyStore)
@@ -598,7 +596,7 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	usageMonitor := provideUsageMonitor(providerStore, upstreamUsageService, cfg, leaderLock, db)
 	appJobsRuntimeReady := provideJobsRuntime(creativeWorkerRuntime, usageMonitor, manager)
 	orderExpiry := providePaymentExpiry(runtime, leaderLock, db)
-	appCoreRuntimeReady := provideCoreRuntime(authCacheInvalidationWorker, snapshotService, usageCleanupService, usageExportService, idempotencyCleanupService, orderExpiry, tlsFingerprintCollectorService, manager, wheel, digestSessionStore, usageLogRepository, tasks, transportClient, appGatewayBillingRates)
+	appCoreRuntimeReady := provideCoreRuntime(authCacheInvalidationWorker, snapshotService, usageCleanupService, usageExportService, idempotencyCleanupService, orderExpiry, tlsFingerprintCollectorService, manager, wheel, usageLogRepository, tasks, transportClient, appGatewayBillingRates)
 	appPluginRuntimeReady := providePluginRuntime(cfg, pluginManager, kv, catalogService, manager)
 	appIdempotencyHTTPReady := provideIdempotencyHTTP(idempotencyCoordinator, managementHandler, archiveHandler, codexImportHandler, apiKeyHandler, adminRedeemHandler, adminSubscriptionHandler, proxyHandler, adminUserHandler, groupHandler, systemHandler, adminUsageHandler, usageHandler)
 	appRuntimeReady := provideRuntime(appBstatsRuntimeReady, appModelCatalogRuntimeReady, appSettingsRuntimeReady, appAuthRuntimeReady, appMaintenanceRuntimeReady, appOpsRuntimeReady, appQueuesRuntimeReady, appJobsRuntimeReady, appCoreRuntimeReady, appPluginRuntimeReady, appIdempotencyHTTPReady, promptpolicyService)

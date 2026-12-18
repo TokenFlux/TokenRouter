@@ -53,9 +53,14 @@ func TestSelectorsNeverFollowClientFallbackWithoutAdmission(t *testing.T) {
 			case "compatible":
 				choose = NewCompatible(CompatibleDependencies{Reads: reads}, DefaultOptions()).SelectProviderForModel
 			case "gemini":
-				selector := NewGemini(GeminiDependencies{Reads: reads}, DefaultOptions())
+				selector := NewCompatible(CompatibleDependencies{Reads: reads}, DefaultOptions())
 				choose = func(ctx context.Context, groupID *int64, sessionHash, model string) (*gatewayprovider.ExecutionProvider, error) {
-					return selector.SelectProviderForModelWithExclusions(ctx, groupID, sessionHash, model, nil)
+					ctx = requeststate.WithClientProtocol(ctx, capability.ProtocolGeminiGenerateContent)
+					selected, _, err := selector.SelectText(ctx, TextRequest{GroupID: groupID, SessionHash: sessionHash, RequestedModel: model, RoutingModel: model})
+					if err != nil {
+						return nil, err
+					}
+					return selected.Provider, nil
 				}
 			}
 			ctx := requeststate.WithGroup(context.Background(), source)

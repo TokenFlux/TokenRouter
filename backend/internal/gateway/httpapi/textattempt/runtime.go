@@ -38,9 +38,6 @@ type textSession struct {
 	geminiConcurrency *gatewayhttp.ConcurrencyHelper
 	acquireImage      func() bool
 
-	useDigestFallback                                                          bool
-	geminiDigestChain, geminiPrefixHash, geminiSessionUUID, matchedDigestChain string
-
 	signatureState        requeststate.GeminiSignatureState
 	cleanNativeSignatures bool
 
@@ -140,9 +137,6 @@ func (r *Runtime) Open(ctx context.Context, in execution.Request, sink upstream.
 	case protocol.ProtocolGeminiGenerateContent:
 		base.geminiConcurrency = output.Concurrency
 		base.action = in.Text.Action
-		base.useDigestFallback = in.Text.UseDigestFallback
-		base.geminiDigestChain, base.geminiPrefixHash = in.Text.DigestChain, in.Text.PrefixHash
-		base.geminiSessionUUID, base.matchedDigestChain = in.Text.SessionUUID, in.Text.MatchedDigestChain
 		base.signatureState = in.Text.SignatureState
 	}
 	if base.forwardModel == "" {

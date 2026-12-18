@@ -24,7 +24,7 @@ func TestProvideCoreRuntimeBarriersDrainEachPhase(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		tasks := lifecycle.NewTasks()
 		manager := lifecycle.New()
-		provideCoreRuntime(nil, nil, nil, nil, nil, nil, nil, manager, nil, nil, nil, tasks, nil, nil)
+		provideCoreRuntime(nil, nil, nil, nil, nil, nil, nil, manager, nil, nil, tasks, nil, nil)
 
 		// Numeric expectations identify each shutdown wait independently of the
 		// production constants, so changing a stage cannot move this fixture with it.
@@ -73,7 +73,7 @@ func TestProvideCoreRuntimeBarrierTimeoutKeepsDependencies(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		tasks := lifecycle.NewTasks()
 		manager := lifecycle.New()
-		provideCoreRuntime(nil, nil, nil, nil, nil, nil, nil, manager, nil, nil, nil, tasks, nil, nil)
+		provideCoreRuntime(nil, nil, nil, nil, nil, nil, nil, manager, nil, nil, tasks, nil, nil)
 		release := make(chan struct{})
 		defer close(release)
 		manager.Register(lifecycle.Hook{
