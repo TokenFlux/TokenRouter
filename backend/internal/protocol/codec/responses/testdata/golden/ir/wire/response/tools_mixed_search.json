@@ -1,0 +1,28 @@
+{
+  "id": "resp_tools_mixed_search",
+  "model": "gpt-5",
+  "created_at": 1760000000,
+  "parts": [
+    {
+      "kind": "tool_call",
+      "id": "fc_mixed_local",
+      "call": {
+        "call_id": "call_mixed_local",
+        "tool": {
+          "kind": "function",
+          "name": "read_file"
+        },
+        "arguments": "{\"path\":\"README.md\"}"
+      }
+    }
+  ],
+  "finish": {
+    "reason": "tool_calls"
+  },
+  "usage": {
+    "input": 64,
+    "cache_read": 0,
+    "cache_write": 0,
+    "output": 18
+  }
+}

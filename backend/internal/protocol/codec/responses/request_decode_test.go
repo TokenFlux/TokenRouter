@@ -239,3 +239,29 @@ func TestAstraInlineAudio(t *testing.T) {
 	require.Contains(t, string(encoded), `"sample_rate":16000`)
 	require.Contains(t, string(encoded), "prompt_cache_breakpoint")
 }
+
+// TestSearchAccessRoundTrip keeps absent, false and true distinct across
+// decoding, cloning and same-protocol replay, including vendor search options.
+func TestSearchAccessRoundTrip(t *testing.T) {
+	body := []byte(`{
+		"model":"gpt-5",
+		"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}],
+		"tools":[
+			{"type":"web_search_preview"},
+			{"type":"web_search","external_web_access":false,"filters":{"allowed_domains":["example.org"]}},
+			{"type":"web_search","external_web_access":true}
+		]
+	}`)
+	req, err := DecodeRequest(body)
+	require.NoError(t, err)
+	require.Nil(t, req.Tools[0].ExternalWebAccess)
+	require.Equal(t, false, *req.Tools[1].ExternalWebAccess)
+	require.Equal(t, true, *req.Tools[2].ExternalWebAccess)
+	cloned := req.Clone()
+	*cloned.Tools[1].ExternalWebAccess = true
+	require.False(t, *req.Tools[1].ExternalWebAccess)
+	wire, losses, err := EncodeRequest(req, ir.Dialect{})
+	require.NoError(t, err)
+	require.Empty(t, losses)
+	require.JSONEq(t, string(body), string(wire))
+}

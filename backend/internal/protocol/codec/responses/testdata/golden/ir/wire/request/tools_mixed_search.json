@@ -1,0 +1,44 @@
+{
+  "model": "gpt-5",
+  "messages": [
+    {
+      "role": "user",
+      "parts": [
+        {
+          "kind": "text",
+          "text": "Check the local file."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "kind": "hosted",
+      "name": "web_search",
+      "external_web_access": true,
+      "hosted": {
+        "origin": "openai_responses",
+        "type": "web_search",
+        "raw": {
+          "type": "web_search",
+          "external_web_access": true
+        }
+      }
+    },
+    {
+      "kind": "function",
+      "name": "read_file",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  ],
+  "tool_choice": {
+    "mode": "auto"
+  }
+}

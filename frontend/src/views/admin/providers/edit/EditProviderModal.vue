@@ -693,6 +693,17 @@
             "
           />
 
+          <SettingsSection v-if="provider.platform === 'gemini'">
+            <SettingToggleRow
+              id="edit-provider-gemini-mixed-tools"
+              v-model="geminiMixedToolsEnabled"
+              :label="t('admin.providers.gemini.mixedTools.title')"
+              :hint="t('admin.providers.gemini.mixedTools.hint')"
+              setting="gemini_mixed_tools_enabled"
+              testid="edit-provider-gemini-mixed-tools-toggle"
+            />
+          </SettingsSection>
+
           <SettingsSection
             v-if="showCredentialsSection && provider.type === 'apikey' && endpointSlots.length > 0"
             :title="t('admin.providers.cnProviders.apiProtocol.endpoints')"
@@ -1215,6 +1226,7 @@ const {
   upstreamUsageWalletAccessToken,
   upstreamUsageWalletUserId,
   geminiProviderType,
+  geminiMixedToolsEnabled,
   geminiAIStudioTier,
   editApiProtocol,
   editProviderMode,

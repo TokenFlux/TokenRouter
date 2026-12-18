@@ -1,0 +1,9 @@
+{
+  "model": "gpt-5",
+  "input": "Check the local file.",
+  "tools": [
+    {"type": "web_search", "external_web_access": true},
+    {"type": "function", "name": "read_file", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}}}
+  ],
+  "tool_choice": "auto"
+}

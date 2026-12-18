@@ -1739,6 +1739,10 @@ export default {
     },
     // Gemini specific (platform-wide)
     gemini: {
+      mixedTools: {
+        title: '允许 Google Search 与其他工具混用',
+        hint: '部分上游不支持 Google Search 与函数工具同时使用。关闭后，协议转换遇到混合工具时将优先保留函数工具，单独使用 Google Search 不受影响。',
+      },
       helpButton: '使用帮助',
       helpDialog: {
         title: 'Gemini 使用指南',

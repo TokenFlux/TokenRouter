@@ -96,6 +96,9 @@ type Dialect struct {
 	OmitStopSequences   bool                  // omit stop sequences per target rules
 	OmitStoreAndInclude bool                  // omit cross-protocol store and include defaults
 	AllowBillingHeader  bool                  // retain x-anthropic-billing-header in system text
+	// Search constraints only affect cross-protocol GenerateContent declarations.
+	GoogleSearchStandaloneOnly bool // converted Google Search may not accompany function declarations
+	PreserveSearchToolMode     bool // compatible endpoints retain their automatic function mode
 	// StatelessResponses activates Responses-origin statelessness and strict
 	// tool-pairing gates when encoding requests for stateless upstreams such as
 	// Qoder, leaving Chat Completions and Anthropic Messages requests exempt.

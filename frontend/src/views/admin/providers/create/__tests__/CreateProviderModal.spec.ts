@@ -993,6 +993,9 @@ describe('CreateProviderModal Gemini API Key provider source', () => {
     await wrapper.get('[data-testid="create-gemini-apikey-type"]').trigger('click')
 
     expect(wrapper.findAll('[data-testid="create-gemini-tier"]').length).toBe(1)
+    const toggle = wrapper.get('[data-testid="create-provider-gemini-mixed-tools-toggle"]')
+    expect(isSwitchOn(toggle)).toBe(true)
+    await setSwitch(toggle, false)
 
     await wrapper
       .get<HTMLSelectElement>('[data-testid="create-gemini-provider-type"]')
@@ -1019,6 +1022,21 @@ describe('CreateProviderModal Gemini API Key provider source', () => {
       api_key: 'provider-key',
     })
     expect(createProviderMock.mock.calls[0]?.[0]?.credentials).not.toHaveProperty('tier_id')
+    expect(createProviderMock.mock.calls[0]?.[0]?.extra?.gemini_mixed_tools_enabled).toBe(false)
+    wrapper.unmount()
+  })
+
+  // Changing platforms discards the previous relay's opt-out and hides its field.
+  it('resets mixed tool settings when switching away from Gemini', async () => {
+    const wrapper = mountModal()
+    const selector = '[data-testid="create-provider-gemini-mixed-tools-toggle"]'
+    await wrapper.get('[data-testid="create-provider-platform-gemini"]').trigger('click')
+    await setSwitch(wrapper.get(selector), false)
+    await selectButtonByText(wrapper, 'OpenAI')
+    expect(wrapper.find(selector).exists()).toBe(false)
+    await wrapper.get('[data-testid="create-provider-platform-gemini"]').trigger('click')
+    expect(isSwitchOn(wrapper.get(selector))).toBe(true)
+    wrapper.unmount()
   })
 })
 

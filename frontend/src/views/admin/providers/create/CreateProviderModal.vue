@@ -1187,6 +1187,17 @@
             "
           />
 
+          <SettingsSection v-if="form.platform === 'gemini'">
+            <SettingToggleRow
+              id="create-provider-gemini-mixed-tools"
+              v-model="geminiMixedToolsEnabled"
+              :label="t('admin.providers.gemini.mixedTools.title')"
+              :hint="t('admin.providers.gemini.mixedTools.hint')"
+              setting="gemini_mixed_tools_enabled"
+              testid="create-provider-gemini-mixed-tools-toggle"
+            />
+          </SettingsSection>
+
           <SettingsSection
             v-if="isApiKeyCredentials && endpointSlots.length > 0"
             :title="t('admin.providers.cnProviders.apiProtocol.endpoints')"
@@ -2001,6 +2012,7 @@ const {
   upstreamUsageWalletAccessToken,
   upstreamUsageWalletUserId,
   geminiProviderType,
+  geminiMixedToolsEnabled,
   geminiAIStudioTier: geminiTierAIStudio,
   editApiProtocol: apiProtocol,
   editProviderMode: providerMode,
@@ -3180,6 +3192,7 @@ async function createProtocolProvider(payload: CreateProviderRequest) {
     }
   } else if (payload.platform === 'gemini') {
     applyPersistedModelRestriction(payload.credentials)
+    payload.extra = { ...payload.extra, gemini_mixed_tools_enabled: geminiMixedToolsEnabled.value }
   }
   await loadProtocolCatalog()
   const options = nativeProtocolOptions(

@@ -144,7 +144,7 @@ Antigravity 恢复重试把工具历史转为文本时记录 `tool_history_inlin
 
 | 字段组 | 主要字段 | 控制行为 |
 | --- | --- | --- |
-| 工具能力 | `Tools`、`ToolNameMaxBytes` | 声明原生支持的 `function`、`custom`、`namespace`、`client_search`、`hosted_web_search` 掩码及函数名字节上限 |
+| 工具能力 | `Tools`、`ToolNameMaxBytes`、`GoogleSearchStandaloneOnly`、`PreserveSearchToolMode` | 声明原生支持的 `function`、`custom`、`namespace`、`client_search`、`hosted_web_search` 掩码、函数名字节上限及 Google Search 独占和自动模式约束 |
 | 连续性与推理历史 | `ReplayScheme`、`ProviderID`、`ReasoningHistory`、`PlaceholderToken` | 指定端点签发与接受的令牌方案、账号绑定提供商 ID、明文推理回传范围（`none`、`tool_turns`、`all`）及无签名调用占位符 |
 | 推理预算与档位 | `Reasoning`、`StripEffort` | 提供模型支持的思考开关、档位集合、预算上下限与输出余量，并在需要时剥离出站线级 `effort` |
 | Schema 与参数过滤 | `SchemaDialect`、`DropTemperature`、`DropTopP`、`DropTopK`、`OmitStopSequences` | 选择 JSON Schema 清洗方言（标准透传、Gemini 大写类型子集、Antigravity 小写七键白名单加描述约束提示）并按模型属性剔除禁用的采样和停止序列参数 |
@@ -283,6 +283,17 @@ Responses 客户端支持 `custom` 自由语法工具、`namespace` 作用域工
 | Responses WebSocket HTTP 桥 | 每轮（含本地直接返回的 `generate: false` 预热轮）在预热完成或真实输出提交后将含 `LoweredTools` 的 `ToolMap` 存入连接状态（未输出前切号保留上轮状态）；续聊省略 `tools` 或 `model` 时自动继承，显式 `tools: []` 时清空 | 按当轮快照 `ToolMap` 包装上游 SSE 流并过滤非错误心跳帧，还原后再写入重放采集器与下游 WS 帧 |
 
 四个接入点遇到客户端工具名称冲突或非法声明时直接返回本地 HTTP 400（WebSocket 关闭码 `1008`），并标记模型能力类本地拒绝以跳过外层切号与提供商健康扣分。
+
+<a id="google_search_adaptation"></a>
+### 搜索工具转换
+
+Responses、Messages 和 Chat 转 GenerateContent 时，在 `lowerTools` 展平命名空间、提升发现的声明和降级客户端工具后，按[提供商能力](../interfaces/gemini_upstream.md#gemini_mixed_tools)与最终函数集合选择至多一个托管搜索声明。客户端 `tool_search` 和同名普通函数仍按函数处理。
+
+- Responses 和 Chat 保留托管工具原文，同时将 `external_web_access` 解码为可选布尔值。显式 `false` 限制为缓存搜索，不得提升为实时 Google Search。`tool_choice: none`、指定函数或允许列表排除搜索时也不发送托管搜索。
+- 独占模式下遇到函数时移除可选搜索，按原始工具坐标记录 `hosted_tool_dropped`。搜索未发出时不派生混用标记。无函数时省略函数调用配置。
+- [Gemini 混合工具](https://aistudio.google.com/docs/tool-combination?generate-content=true)设置 `includeServerSideToolInvocations: true`。显式自动选择使用 `VALIDATED`，未指定时使用上游默认值。Antigravity 和 OpenCode 保留原有自动模式。纯函数保留原模式，限制函数名时使用支持名单的 `VALIDATED` 或 `ANY`。
+- 允许列表只写入仍可调用的函数名。移除选项或省略选择器时记录 `tool_choice_approximated`。限定列表中的函数全部失效时禁止调用函数，不能放宽到全部函数。
+- Google Search 不能通过 `allowedFunctionNames` 强制调用。指定托管搜索或要求调用且没有可选函数时返回本地 400，不发往上游。协议转换不为工具互斥增加重试。
 
 <a id="gateway_integration"></a>
 ## 网关接线形态

@@ -372,6 +372,24 @@
             />
           </BulkApplyField>
 
+          <BulkApplyField
+            v-if="allGemini"
+            id="bulk-edit-gemini-mixed-tools"
+            v-model="enableGeminiMixedTools"
+            :label="t('admin.providers.gemini.mixedTools.title')"
+            :hint="t('admin.providers.gemini.mixedTools.hint')"
+            apply-testid="bulk-edit-gemini-mixed-tools-apply"
+          >
+            <template #control>
+              <Toggle
+                id="bulk-edit-gemini-mixed-tools-toggle"
+                v-model="geminiMixedToolsEnabled"
+                data-testid="bulk-edit-gemini-mixed-tools-toggle"
+                :aria-label="t('admin.providers.gemini.mixedTools.title')"
+              />
+            </template>
+          </BulkApplyField>
+
           <template
             v-if="
               targetSelectedPlatforms.length === 1 &&
@@ -1041,6 +1059,11 @@ const allAnthropicOAuthOrSetupToken = computed(() => {
   )
 })
 
+// allGemini accepts mixed Gemini credential types, including filter selections.
+const allGemini = computed(
+  () => targetSelectedPlatforms.value.length === 1 && targetSelectedPlatforms.value[0] === 'gemini',
+)
+
 /**
  * allDeepSeekAPIKey gates DeepSeek user_id isolation controls when the active
  * selection or filter summary resolves exclusively to DeepSeek API Key providers.
@@ -1146,6 +1169,7 @@ const codexAllowClaudeCodeLocked = computed(
 const formTabs = computed(() => {
   const hasRequest =
     (targetSelectedPlatforms.value.length === 1 && targetSelectedTypes.value.length === 1) ||
+    allGemini.value ||
     allHeaderOverrideCapable.value ||
     allOpenAIPassthroughCapable.value ||
     allTLSFingerprintCapable.value ||
@@ -1209,6 +1233,9 @@ const upstreamProtocols = ref<ProtocolID[] | undefined>(undefined)
 const enableClaudeCodeRestriction = ref(false)
 const claudeCodeOnlyEnabled = ref(false)
 const claudeCodeAllowedClients = ref<ClaudeCodeClientType[]>([...ALL_CLAUDE_CODE_CLIENT_TYPES])
+// Keep opting into a patch separate from the default-on capability.
+const enableGeminiMixedTools = ref(false)
+const geminiMixedToolsEnabled = ref(true)
 // DeepSeek user_id isolation bulk-apply checkbox and default-on target value.
 const enableDeepSeekUserId = ref(false)
 const deepseekUserIdEnabled = ref(true)
@@ -1239,6 +1266,8 @@ watch(
     enableClaudeCodeRestriction.value = false
     claudeCodeOnlyEnabled.value = false
     claudeCodeAllowedClients.value = [...ALL_CLAUDE_CODE_CLIENT_TYPES]
+    enableGeminiMixedTools.value = false
+    geminiMixedToolsEnabled.value = true
     enableDeepSeekUserId.value = false
     deepseekUserIdEnabled.value = true
     imageModes.value = readImageStreamModes()
@@ -1830,6 +1859,10 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     }
   }
 
+  if (enableGeminiMixedTools.value && allGemini.value) {
+    ensureExtra().gemini_mixed_tools_enabled = geminiMixedToolsEnabled.value
+  }
+
   if (enableDeepSeekUserId.value && allDeepSeekAPIKey.value) {
     const extra = ensureExtra()
     extra.deepseek_user_id_enabled = deepseekUserIdEnabled.value
@@ -2035,6 +2068,7 @@ const handleSubmit = async () => {
     enableOpenAICompactModelMapping.value ||
     enableRpmLimit.value ||
     (enableClaudeCodeRestriction.value && allClaudeCodeRestrictionCapable.value) ||
+    (enableGeminiMixedTools.value && allGemini.value) ||
     (enableDeepSeekUserId.value && allDeepSeekAPIKey.value)
 
   if (!hasAnyFieldEnabled) {
@@ -2164,6 +2198,8 @@ const resetBulkEditFormState = () => {
   enableClaudeCodeRestriction.value = false
   claudeCodeOnlyEnabled.value = false
   claudeCodeAllowedClients.value = [...ALL_CLAUDE_CODE_CLIENT_TYPES]
+  enableGeminiMixedTools.value = false
+  geminiMixedToolsEnabled.value = true
   enableDeepSeekUserId.value = false
   deepseekUserIdEnabled.value = true
   imageModes.value = readImageStreamModes()

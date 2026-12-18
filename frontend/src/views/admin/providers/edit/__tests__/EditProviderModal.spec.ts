@@ -2012,6 +2012,30 @@ describe('EditProviderModal', () => {
     expect(updateProviderMock.mock.calls[0]?.[1]?.credentials).not.toHaveProperty('api_key')
   })
 
+  // Existing accounts default to enabled. Explicit false must survive reopening
+  // and an administrator must be able to re-enable it without losing other settings.
+  it.each([undefined, false])('updates Gemini mixed tools from %s', async (saved) => {
+    const provider = {
+      ...buildProvider(),
+      platform: 'gemini' as const,
+      credentials: { api_key: 'AIza-test', base_url: 'https://generativelanguage.googleapis.com' },
+      extra: { upstream_request_id_header: 'x-trace-id', gemini_mixed_tools_enabled: saved },
+    }
+    updateProviderMock.mockResolvedValue(provider)
+    const wrapper = mountModal(provider)
+    await flushPromises()
+    const toggle = wrapper.get('[data-testid="edit-provider-gemini-mixed-tools-toggle"]')
+    expect(isSwitchOn(toggle)).toBe(saved !== false)
+    await setSwitch(toggle, saved === false)
+    await wrapper.get('form#edit-provider-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateProviderMock.mock.calls[0]?.[1]?.extra).toMatchObject({
+      gemini_mixed_tools_enabled: saved === false,
+      upstream_request_id_header: 'x-trace-id',
+    })
+    wrapper.unmount()
+  })
+
   // A Gemini API-key account switches from the official endpoint to a third-party relay.
   // Submission writes the relay source and removes its inapplicable AI Studio tier.
   it('updates a Gemini API Key to a third-party provider and clears its tier', async () => {

@@ -413,6 +413,7 @@ func verifyDialectVariantsQ3Q4(t *testing.T, spec routeSpec, fix testkit.Fixture
 		yes := true
 		gemBudgetRoute := spec.route
 		gemBudgetRoute.Dialect.Name = "gemini-2.5-pro-budget"
+		gemBudgetRoute.Dialect.GoogleSearchStandaloneOnly = true
 		gemBudgetRoute.Dialect.Reasoning = ReasoningCapabilities{
 			ControlsKnown: true,
 			Supported:     &yes,
@@ -430,7 +431,7 @@ func verifyDialectVariantsQ3Q4(t *testing.T, spec routeSpec, fix testkit.Fixture
 		upGem, err := exGem.UpstreamRequest()
 		require.NoError(t, err)
 		vGem := testkit.ValidateGeminiRequest(upGem, testkit.RequestValidationOptions{
-			DialectRules: []string{"gemini-signature"},
+			DialectRules: []string{"gemini-signature", "gemini-search-only"},
 		})
 		require.Empty(t, vGem, "gemini-2.5-pro-budget Q3 violations on %s: %v", fix.Path, vGem)
 
@@ -2036,4 +2037,113 @@ func hasWireErrorFrame(clientProto protocol.ProtocolID, frames []sse.Frame) bool
 		}
 	}
 	return false
+}
+
+// TestGeminiSearchPolicy exercises the Responses, Messages and Chat decoders,
+// tools_lower.go, request_search.go and request_encode.go with actual selectors.
+// Verify Q4 loss coordinates and Q5 deterministic bytes even when a declaration
+// is removed before the rest of the tools are encoded.
+func TestGeminiSearchPolicy(t *testing.T) {
+	const (
+		fn       = `{"type":"function","name":"read","parameters":{"type":"object","properties":{}}}`
+		search   = `{"type":"web_search"}`
+		preview  = `{"type":"web_search_preview","external_web_access":true}`
+		cached   = `{"type":"web_search","external_web_access":false}`
+		sameName = `{"type":"function","name":"web_search","parameters":{"type":"object","properties":{}}}`
+	)
+	for _, tc := range []struct {
+		name, tools, choice    string
+		standalone, wantSearch bool
+		mode                   string
+		drops                  int
+	}{
+		{"preview", fn + "," + preview, `"auto"`, false, true, "VALIDATED", 0},
+		{"uncached", search + "," + fn, `"auto"`, true, false, "AUTO", 1},
+		{"cached", fn + "," + cached, `"auto"`, false, false, "AUTO", 1},
+		{"cached_only", cached, `"auto"`, false, false, "", 1},
+		{"search_only", search, `"auto"`, true, true, "", 0},
+		{"duplicates", cached + "," + preview + "," + search, `"auto"`, true, true, "", 2},
+		{"implicit", preview + "," + fn, "null", false, true, "", 0},
+		{"none", search + "," + fn, `"none"`, false, false, "NONE", 1},
+		{"same_name", search + "," + sameName, `{"type":"function","name":"web_search"}`, false, false, "ANY", 1},
+		{"allowed_functions", fn + "," + search, `{"type":"allowed_tools","mode":"auto","tools":[{"type":"function","name":"read"}]}`, false, false, "VALIDATED", 1},
+		{"restricted", fn + "," + search, `{"type":"allowed_tools","mode":"auto","tools":[{"type":"web_search"},{"type":"function","name":"read"}]}`, true, false, "VALIDATED", 1},
+		{"empty_subset", fn + "," + cached, `{"type":"allowed_tools","mode":"auto","tools":[{"type":"web_search"}]}`, true, false, "NONE", 1},
+		{"required_subset", fn + "," + search, `{"type":"allowed_tools","mode":"required","tools":[{"type":"function","name":"read"}]}`, false, false, "ANY", 1},
+		{"required", fn + "," + search, `"required"`, true, false, "ANY", 1},
+		{"missing_search", fn, `{"type":"web_search"}`, false, false, "error", 0},
+		{"force_cached", cached, `"required"`, true, false, "error", 0},
+		{"force_preview", preview, `{"type":"web_search_preview"}`, false, false, "error", 0},
+		{"force_subset", fn + "," + search, `{"type":"allowed_tools","mode":"required","tools":[{"type":"web_search"}]}`, true, false, "error", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(fmt.Sprintf(`{"model":"gpt-5","input":"hi","tools":[%s],"tool_choice":%s}`, tc.tools, tc.choice))
+			opts := Options{Route: Route{Client: protocol.ProtocolOpenAIResponses, Upstream: protocol.ProtocolGeminiGenerateContent, Dialect: Dialect{GoogleSearchStandaloneOnly: tc.standalone}}}
+			ex, err := NewExchange(body, opts)
+			require.NoError(t, err)
+			wire, err := ex.UpstreamRequest()
+			if tc.mode == "error" {
+				require.ErrorContains(t, err, "tool_choice")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.wantSearch, bytes.Contains(wire, []byte(`"googleSearch"`)), string(wire))
+			require.Equal(t, tc.drops, ex.LossCounts()["hosted_tool_dropped"])
+			require.Equal(t, tc.wantSearch && bytes.Contains(wire, []byte("functionDeclarations")), bytes.Contains(wire, []byte("includeServerSideToolInvocations")))
+			if tc.mode == "" {
+				require.NotContains(t, string(wire), "functionCallingConfig")
+			} else {
+				require.Contains(t, string(wire), `"mode":"`+tc.mode+`"`)
+			}
+			if tc.name == "restricted" || tc.name == "allowed_functions" {
+				require.Contains(t, string(wire), `"allowedFunctionNames":["read"]`)
+			}
+			src, err := DecodeRequest(opts.Route.Client, body)
+			require.NoError(t, err)
+			dst, err := DecodeRequest(opts.Route.Upstream, wire)
+			require.NoError(t, err)
+			diffs, err := testkit.VerifyEssence(ir.Essence(src), ir.Essence(dst), ex.Losses())
+			require.NoError(t, err)
+			require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
+			again, err := NewExchange(body, opts)
+			require.NoError(t, err)
+			wire2, err := again.UpstreamRequest()
+			require.NoError(t, err)
+			require.Equal(t, wire, wire2)
+			require.Equal(t, ex.Losses(), again.Losses())
+		})
+	}
+}
+
+// TestGeminiStandaloneSearchClients verifies client-side tools survive
+// conversion, including Codex custom and tool_search proxy functions.
+func TestGeminiStandaloneSearchClients(t *testing.T) {
+	codex, err := testkit.DefaultCorpus().ReadFile("corpus/clients/codex/0.171.0/lab_text/1.request.json")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		client    protocol.ProtocolID
+		body      []byte
+		functions int
+	}{
+		{protocol.ProtocolOpenAIResponses, codex, 9},
+		{protocol.ProtocolOpenAIChatCompletions, []byte(`{"model":"gpt-5","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"web_search","external_web_access":false}]}`), 0},
+		{protocol.ProtocolAnthropicMessages, []byte(`{"model":"claude","max_tokens":128,"messages":[{"role":"user","content":"hi"}],"tools":[{"type":"web_search_20250305","name":"web_search"},{"name":"read","input_schema":{"type":"object"}}]}`), 1},
+		{protocol.ProtocolOpenAIChatCompletions, []byte(`{"model":"gpt-5","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"read","parameters":{"type":"object"}}},{"type":"web_search"}]}`), 1},
+	} {
+		ex, err := NewExchange(tc.body, Options{Route: Route{Client: tc.client, Upstream: protocol.ProtocolGeminiGenerateContent, Dialect: Dialect{GoogleSearchStandaloneOnly: true}}})
+		require.NoError(t, err)
+		wire, err := ex.UpstreamRequest()
+		require.NoError(t, err)
+		req, err := DecodeRequest(protocol.ProtocolGeminiGenerateContent, wire)
+		require.NoError(t, err)
+		require.Len(t, req.Tools, tc.functions)
+		for _, tool := range req.Tools {
+			require.Equal(t, ir.ToolFunction, tool.Kind)
+		}
+		require.Equal(t, 1, ex.LossCounts()["hosted_tool_dropped"])
+		if tc.client == protocol.ProtocolOpenAIResponses {
+			require.Contains(t, string(wire), `"name":"apply_patch"`)
+			require.Contains(t, string(wire), `"name":"tool_search"`)
+		}
+	}
 }

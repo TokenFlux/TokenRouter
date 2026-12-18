@@ -1748,6 +1748,10 @@ export default {
       },
     }, // Gemini specific (platform-wide)
     gemini: {
+      mixedTools: {
+        title: 'Allow Google Search alongside other tools',
+        hint: 'Some providers cannot combine Google Search with function tools. When off, protocol conversion keeps the functions and omits Google Search from mixed requests. Search-only requests are unaffected.',
+      },
       helpButton: 'Help',
       helpDialog: {
         title: 'Gemini Usage Guide',

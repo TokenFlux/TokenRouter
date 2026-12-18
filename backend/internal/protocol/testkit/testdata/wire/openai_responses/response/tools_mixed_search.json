@@ -1,0 +1,28 @@
+{
+  "id": "resp_tools_mixed_search",
+  "object": "response",
+  "created_at": 1760000000,
+  "status": "completed",
+  "model": "gpt-5",
+  "output": [
+    {
+      "id": "fc_mixed_local",
+      "type": "function_call",
+      "status": "completed",
+      "call_id": "call_mixed_local",
+      "name": "read_file",
+      "arguments": "{\"path\":\"README.md\"}"
+    }
+  ],
+  "usage": {
+    "input_tokens": 64,
+    "output_tokens": 18,
+    "total_tokens": 82,
+    "input_tokens_details": {
+      "cached_tokens": 0
+    },
+    "output_tokens_details": {
+      "reasoning_tokens": 0
+    }
+  }
+}

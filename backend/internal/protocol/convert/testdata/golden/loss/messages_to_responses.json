@@ -1638,6 +1638,16 @@
       ]
     },
     {
+      "fixture": "wire/openai_responses/stream/tools_mixed_search.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        }
+      ]
+    },
+    {
       "fixture": "wire/openai_responses/stream/tools_namespace.sse",
       "kind": "stream",
       "losses": [

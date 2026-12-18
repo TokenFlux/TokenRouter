@@ -2583,3 +2583,39 @@ func TestHostedImageGroupDefault(t *testing.T) {
 		require.Equal(t, tc.want, gjson.GetBytes(out, "tools.0.model").String())
 	}
 }
+
+// TestConversionDialectGoogleSearch scopes the opt-out to Gemini credentials.
+// Official model limits use the final resource name, while third-party aliases
+// and unknown models follow the saved capability.
+func TestConversionDialectGoogleSearch(t *testing.T) {
+	for _, tc := range []struct {
+		platform, kind, model       string
+		relay, disabled, standalone bool
+	}{
+		{"gemini", "apikey", "models/gemini-2.5-pro", false, false, true},
+		{"gemini", "oauth", "gemini-1.5-flash", false, false, true},
+		{"gemini", "service_account", "projects/p/locations/global/publishers/google/models/gemini-2.0-flash", false, false, true},
+		{"gemini", "apikey", "gemini-3.1-pro-preview", false, false, false},
+		{"gemini", "oauth", "gemini-4-carbon", false, true, true},
+		{"gemini", "service_account", "publishers/google/models/gemini-4-hydrogen", false, true, true},
+		{"gemini", "apikey", "gemini-2.5-pro", true, false, false},
+		{"gemini", "apikey", "gemini-4-carbon", true, true, true},
+		{"gemini", "apikey", "custom-alias", false, false, false},
+		{"gemini", "apikey", "gemini-20-experimental", false, false, false},
+		{"opencode", "apikey", "google/gemini-2.5-pro", false, true, false},
+		{"antigravity", "oauth", "gemini-2.5-pro", false, true, false},
+	} {
+		target := &ExecutionProvider{Record: providercore.Record{Platform: tc.platform, Type: tc.kind}}
+		if tc.relay {
+			target.Record.Credentials = map[string]any{"provider_type": "third_party"}
+		}
+		if tc.disabled {
+			target.Record.Extra = map[string]any{providercore.GeminiMixedToolsEnabledExtraKey: false}
+		}
+		result := modelrules.Resolution{Target: modelrules.Target{Model: tc.model, ClientProtocol: string(protocol.ProtocolOpenAIResponses)}}
+		got := ConversionDialect(t.Context(), target, result, protocol.ProtocolGeminiGenerateContent)
+		require.Equal(t, tc.standalone, got.GoogleSearchStandaloneOnly, "%+v", tc)
+		require.Equal(t, tc.platform == "opencode" || tc.platform == "antigravity", got.PreserveSearchToolMode)
+		require.True(t, got.Tools.Has(convert.ToolSupportHostedWebSearch))
+	}
+}

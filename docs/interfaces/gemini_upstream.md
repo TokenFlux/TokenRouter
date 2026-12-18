@@ -8,6 +8,7 @@
 
 - [提供商与认证](#提供商与认证)：OAuth 变体、官方与第三方 API Key、Vertex 凭据及限流差异。
 - [协议分派](#gemini_protocol_dispatch)：v1beta 原生路由、跨协议转换、thinking 策略与创作台图片限制。
+- [Google Search 与函数混用](#gemini_mixed_tools)：配置各提供商的混合工具支持并排查工具互斥错误。
 - [模型、会话与生图计费](#模型会话与生图计费)：模型链、schema 清理、工具签名缓存与图片计费。
 - [配额、调度与错误处理](#配额调度与错误处理)：Tier、429 冷却、Antigravity 同组调度与错误脱敏。
 - [SSE 生命周期](#gemini_stream_lifecycle)：帧规范化、多候选终态、保活与超时、用量尾帧及流内错误。
@@ -61,6 +62,16 @@ Gemini 正式支持三类提供商（其余通用导入类型无正式转发实�
 - Antigravity 隔离：`/antigravity/v1beta/*` 强制选择 Antigravity 提供商，见[Antigravity 上游](antigravity_upstream.md)。
 - 协议模块归属：通用报文归 `protocol/gemini`，Google 错误归 `protocol/google`，跨协议转换归 `protocol/convert` 与 `protocol/codec/generatecontent`（按方言区分标准透传、Gemini 与 Antigravity 的 schema、工具配对、签名与预算规则）。
 - 平台模块归属：Code Assist 激活诊断归 `upstream/gemini/codeassist`，HTTP 交换与重试归 `upstream/gemini`，状态映射归 `gateway/httpapi`。
+
+<a id="gemini_mixed_tools"></a>
+### Google Search 与函数混用
+
+Gemini 提供商的「允许 Google Search 与其他工具混用」保存在 `extra.gemini_mixed_tools_enabled`。适用于 API Key、OAuth 和 Vertex 服务账号。省略时默认开启，仅接受布尔值，其他平台不能写入。
+
+- 管理端创建、编辑和全选 Gemini 的批量编辑均可设置。编辑省略该键时保留锁内最新值，重新开启需显式写入 `true`。配置随提供商复制、导出导入及调度快照传递，无需迁移。
+- 关闭时，跨协议转换优先保留函数，单独声明的 Google Search 仍可用。第三方端点提示搜索必须独占时，关闭对应提供商的开关。开启时第三方按设置执行，不根据别名推断模型能力。
+- 官方账号在开关开启时仍按映射后的上游型号判断。Gemini 2.5 及更早的已知系列限制为单独搜索，Gemini 3、4 与未知型号遵循开关。模型识别兼容 `models/` 和 Vertex 资源路径。
+- 每次换号独立解析，签名恢复和计数复用同一约束。该开关不修改 Gemini 原生请求、Antigravity 或 OpenCode。选择器、缓存搜索和损失规则见[搜索工具转换](../architecture/protocol_conversion.md#google_search_adaptation)。
 
 ### Thinking 与采样控制
 

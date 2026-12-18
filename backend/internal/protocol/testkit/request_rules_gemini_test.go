@@ -122,3 +122,16 @@ func TestValidateGeminiRequest_AntigravitySchemaRejectsJSONSchemaAliasAndInvalid
 		require.Equal(t, "GEM-SCHEMA", violation.RuleID)
 	}
 }
+
+// TestGeminiSearchRules covers both wire spellings and ensures a mixed relay
+// request cannot pass solely because the official invocation flag was set.
+func TestGeminiSearchRules(t *testing.T) {
+	for _, search := range []string{"google_search", "googleSearch"} {
+		wire := []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"tools":[{"` + search + `":{}},{"functionDeclarations":[{"name":"read"}]}],"toolConfig":{"includeServerSideToolInvocations":true,"functionCallingConfig":{"mode":"AUTO"}}}`)
+		for dialect, rule := range map[string]string{"gemini-search-only": "GEM-SEARCH-ONLY", "gemini-mixed-tools": "GEM-MIXED-TOOLS"} {
+			violations := ValidateGeminiRequest(wire, RequestValidationOptions{DialectRules: []string{dialect}})
+			require.Len(t, violations, 1)
+			require.Equal(t, rule, violations[0].RuleID)
+		}
+	}
+}

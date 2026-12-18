@@ -81,3 +81,26 @@ func TestBuildProviderForCreateNormalizesLegacyOpenAIConfigurationForCreateAndIm
 	require.NotContains(t, provider.Extra, LegacyOpenAIResponsesModeExtraKey)
 	require.NotContains(t, provider.Extra, "openai_responses_supported")
 }
+
+// TestBuildProviderForCreateGeminiMixedTools checks default-on and strict
+// boolean handling for each Gemini credential type and rejects other platforms.
+func TestBuildProviderForCreateGeminiMixedTools(t *testing.T) {
+	options := CreationOptions{Now: time.Now, LoadLocation: time.LoadLocation, NewSeed: uuid.NewString}
+	for _, kind := range []string{capability.ProviderTypeOAuth, capability.ProviderTypeAPIKey, capability.ProviderTypeServiceAccount} {
+		input := &CreateProviderInput{Platform: PlatformGemini, Type: kind, Credentials: map[string]any{}}
+		record, err := BuildProviderForCreate(input, nil, options)
+		require.NoError(t, err)
+		require.True(t, record.IsGeminiMixedToolsEnabled())
+		for _, v := range []any{false, true, "false", nil, 0} {
+			record, err = BuildProviderForCreate(input, map[string]any{GeminiMixedToolsEnabledExtraKey: v}, options)
+			if enabled, ok := v.(bool); ok {
+				require.NoError(t, err)
+				require.Equal(t, enabled, record.IsGeminiMixedToolsEnabled())
+			} else {
+				require.Equal(t, "GEMINI_MIXED_TOOLS_SETTING_INVALID", apperror.Reason(err))
+			}
+		}
+	}
+	_, err := BuildProviderForCreate(&CreateProviderInput{Platform: PlatformOpenAI, Type: ProviderTypeAPIKey}, map[string]any{GeminiMixedToolsEnabledExtraKey: true}, options)
+	require.Equal(t, "GEMINI_MIXED_TOOLS_SETTING_INVALID", apperror.Reason(err))
+}

@@ -73,7 +73,7 @@ func TestRecord_IsDeepSeekUserIDEnabled_DefaultsTrueAndRespectsOverride(t *testi
 }
 
 // TestValidateDeepSeekSettings_RejectsInvalidTypesAndTargets exercises
-// NormalizeProviderProtocols, validateDeepSeekExtraPatch, and field-policy
+// NormalizeProviderProtocols, validateProtocolSwitchValues, and field-policy
 // metadata registration for deepseek_user_id_enabled. Boolean values on
 // DeepSeek API Key providers must pass and enter scheduler metadata, while
 // non-boolean values or other platforms fail with a validation error.
@@ -108,9 +108,9 @@ func TestValidateDeepSeekSettings_RejectsInvalidTypesAndTargets(t *testing.T) {
 	}
 	require.Error(t, NormalizeProviderProtocols(nonDeepSeek))
 
-	require.NoError(t, validateDeepSeekExtraPatch(nil))
-	require.NoError(t, validateDeepSeekExtraPatch(map[string]any{DeepSeekUserIDEnabledExtraKey: true}))
-	require.Error(t, validateDeepSeekExtraPatch(map[string]any{DeepSeekUserIDEnabledExtraKey: 1}))
+	require.NoError(t, validateProtocolSwitchValues(nil))
+	require.NoError(t, validateProtocolSwitchValues(map[string]any{DeepSeekUserIDEnabledExtraKey: true}))
+	require.Error(t, validateProtocolSwitchValues(map[string]any{DeepSeekUserIDEnabledExtraKey: 1}))
 
 	policy, ok := LookupExtraFieldPolicy(DeepSeekUserIDEnabledExtraKey)
 	require.True(t, ok)

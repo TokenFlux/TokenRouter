@@ -148,7 +148,7 @@ var (
 			},
 			clientMdl: "claude-sonnet-4-5",
 			validation: testkit.RequestValidationOptions{
-				DialectRules: []string{"gemini-signature"},
+				DialectRules: []string{"gemini-signature", "gemini-mixed-tools"},
 			},
 		},
 		{
@@ -166,7 +166,7 @@ var (
 			},
 			clientMdl: "gpt-5",
 			validation: testkit.RequestValidationOptions{
-				DialectRules: []string{"gemini-signature"},
+				DialectRules: []string{"gemini-signature", "gemini-mixed-tools"},
 			},
 		},
 		{
@@ -184,7 +184,7 @@ var (
 			},
 			clientMdl: "gpt-4o",
 			validation: testkit.RequestValidationOptions{
-				DialectRules: []string{"gemini-signature"},
+				DialectRules: []string{"gemini-signature", "gemini-mixed-tools"},
 			},
 		},
 	}

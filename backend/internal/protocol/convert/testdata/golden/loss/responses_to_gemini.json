@@ -722,9 +722,29 @@
           "path": "messages[1].parts[1].annotations"
         },
         {
+          "kind": "tool_choice_approximated",
+          "path": "tool_choice"
+        },
+        {
           "kind": "tool_lowered",
           "path": "tools[0]",
           "detail": "google_search"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/request/tools_mixed_search.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "tool_lowered",
+          "path": "tools[0]",
+          "detail": "google_search"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "gemini"
         }
       ]
     },

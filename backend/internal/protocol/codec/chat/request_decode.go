@@ -358,9 +358,16 @@ func decodeChatTools(rawTools []jsontext.Value, legacyFns []wireLegacyFunction) 
 		if typ == "" {
 			return nil, fmt.Errorf("tools[%d]: empty tool type", i)
 		}
+		var externalWebAccess *bool
+		if access := wt.Unknown["external_web_access"]; len(access) != 0 && (strings.HasPrefix(typ, "web_search") || typ == "google_search") {
+			if err := unmarshalJSONValue(access, &externalWebAccess); err != nil {
+				return nil, fmt.Errorf("decode tools[%d].external_web_access: %w", i, err)
+			}
+		}
 		out = append(out, ir.Tool{
-			Kind: ir.ToolHosted,
-			Name: typ,
+			ExternalWebAccess: externalWebAccess,
+			Kind:              ir.ToolHosted,
+			Name:              typ,
 			Hosted: &ir.OpaqueItem{
 				Origin: protocol.ProtocolOpenAIChatCompletions,
 				Type:   typ,

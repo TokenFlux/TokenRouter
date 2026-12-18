@@ -333,6 +333,9 @@ func ConversionDialect(ctx context.Context, target *ExecutionProvider, result mo
 		OmitStoreAndInclude: platform == "grok" && upstream == protocol.ProtocolOpenAIResponses,
 		AllowBillingHeader:  upstream == protocol.ProtocolQoderChat,
 		PlaceholderToken:    placeholderToken,
+
+		GoogleSearchStandaloneOnly: upstream == protocol.ProtocolGeminiGenerateContent && platform == providercore.PlatformGemini && googleSearchStandaloneOnly(target, shortModel),
+		PreserveSearchToolMode:     upstream == protocol.ProtocolGeminiGenerateContent && (platform == providercore.PlatformAntigravity || platform == providercore.PlatformOpenCode),
 	}
 }
 
@@ -433,6 +436,37 @@ func PrepareNativeReplayWithResolution(
 		}
 	}
 	return rewritten, losses, err
+}
+
+// googleSearchStandaloneOnly applies the account override before considering
+// the mapped Google model. Relay aliases do not identify an official generation.
+// @project-doc docs/interfaces/gemini_upstream.md#gemini_mixed_tools
+func googleSearchStandaloneOnly(target *ExecutionProvider, model string) bool {
+	if target != nil {
+		if !target.Record.IsGeminiMixedToolsEnabled() {
+			return true
+		}
+		if target.Record.IsGeminiThirdPartyProvider() {
+			return false
+		}
+	}
+	version, ok := strings.CutPrefix(model, "gemini-")
+	if !ok {
+		return false
+	}
+	version, _, _ = strings.Cut(version, "-")
+	major, minor, hasMinor := strings.Cut(version, ".")
+	switch major {
+	case "1":
+		return true
+	case "2":
+		if !hasMinor {
+			return true
+		}
+		n, err := strconv.ParseUint(minor, 10, 32)
+		return err == nil && n <= 5
+	}
+	return false
 }
 
 // conversionTools selects the native ToolSupport bitmask for upstream from

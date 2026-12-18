@@ -513,6 +513,8 @@ export function hydrateProviderFormDraft(
   autoPause7dDisabled.value = extra?.auto_pause_7d_disabled === true
   upstreamRequestIdHeader.value = readUpstreamRequestIdHeader(extra)
   claudeCodeOnlyEnabled.value = extra?.claude_code_only === true
+  draft.geminiMixedToolsEnabled.value =
+    newProvider.platform === 'gemini' ? extra?.gemini_mixed_tools_enabled !== false : true
   deepseekUserIdEnabled.value = extra?.[DEEPSEEK_USER_ID_ENABLED_EXTRA_KEY] !== false
   if (Array.isArray(extra?.claude_code_allowed_clients)) {
     const parsedClients = normalizeClaudeCodeClientTypes(

@@ -94,8 +94,6 @@ func EncodeRequest(req *ir.Request, dialect ir.Dialect) ([]byte, []ir.Loss, erro
 		"thinkingLevel",
 	)
 	explicitCustomMime := extractNestedStringMember(topUnknown, "generationConfig", "responseMimeType")
-	validatedModeOverride := extractNestedStringMember(topUnknown, "toolConfig", "functionCallingConfig", "mode")
-	delete(fccUnknown, "mode")
 
 	for _, modeledTop := range []string{
 		"systemInstruction",
@@ -120,18 +118,20 @@ func EncodeRequest(req *ir.Request, dialect ir.Dialect) ([]byte, []ir.Loss, erro
 		}
 	}
 
-	toolsOut, hasFunctions, hasBuiltinTools, err := encodeRequestTools(req.Tools, dialect, maxNameBytes, &losses)
+	search, err := planGoogleSearch(req.Tools, req.ToolChoice, dialect, &losses)
+	if err != nil {
+		return nil, nil, err
+	}
+	toolsOut, hasFunctions, hasBuiltinTools, err := encodeRequestTools(req.Tools, search, dialect, maxNameBytes, &losses)
 	if err != nil {
 		return nil, nil, err
 	}
 
 	toolCfg, err := encodeToolConfig(
-		req.ToolChoice,
-		dialect,
+		search.choice,
 		maxNameBytes,
 		hasFunctions && hasBuiltinTools,
 		explicitIncludeServerSide,
-		validatedModeOverride,
 		tcUnknown,
 		tcWasPresent,
 		fccUnknown,
@@ -178,6 +178,7 @@ func EncodeRequest(req *ir.Request, dialect ir.Dialect) ([]byte, []ir.Loss, erro
 // whereas empty tool slices return (nil, false, false, nil) without allocating.
 func encodeRequestTools(
 	tools []ir.Tool,
+	search googleSearchPlan,
 	dialect ir.Dialect,
 	maxNameBytes int,
 	losses *[]ir.Loss,
@@ -278,9 +279,8 @@ func encodeRequestTools(
 			// Foreign hosted web_search* and code_execution tools promote to Gemini
 			// built-in declarations when Dialect.ToolSupport enables hosted search;
 			// otherwise they drop with LossHostedToolDropped.
-			if (strings.HasPrefix(t.Hosted.Type, "web_search") || t.Hosted.Type == "google_search") &&
-				dialect.Tools.Has(ir.ToolSupportHostedWebSearch) {
-				if emittedHostedSearch {
+			if isHostedSearch(&t) {
+				if emittedHostedSearch || idx != search.index {
 					*losses = append(*losses, ir.Loss{Kind: ir.LossHostedToolDropped, Path: tPath})
 					continue
 				}
@@ -516,11 +516,9 @@ func checkStrictGeminiSchemaMap(m map[string]any) bool {
 // outgoing requests omit empty toolConfig wrappers.
 func encodeToolConfig(
 	tc *ir.ToolChoice,
-	dialect ir.Dialect,
 	maxNameBytes int,
 	hasMixedTools bool,
 	explicitIncludeServerSide *bool,
-	validatedModeOverride string,
 	tcUnknown map[string]jsontext.Value,
 	tcWasPresent bool,
 	fccUnknown map[string]jsontext.Value,
@@ -536,7 +534,7 @@ func encodeToolConfig(
 		switch tc.Mode {
 		case ir.ToolChoiceAuto:
 			fcc.Mode = "AUTO"
-			if strings.EqualFold(validatedModeOverride, "VALIDATED") {
+			if tc.Validated {
 				fcc.Mode = "VALIDATED"
 			}
 			fcc.AllowedFunctionNames, approximated = encodeAllowedToolNames(tc.AllowedTools, maxNameBytes)

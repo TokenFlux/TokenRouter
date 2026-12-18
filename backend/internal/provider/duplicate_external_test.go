@@ -367,3 +367,16 @@ func TestDuplicateProviderReturnsExistingCopyForSameOperationKey(t *testing.T) {
 	require.Len(t, repo.providers, 3)
 	require.NotEmpty(t, first.Extra["duplicate_operation_id"])
 }
+
+// TestDuplicateProviderGeminiSearchPolicy keeps a relay's opt-out on the copy.
+func TestDuplicateProviderGeminiSearchPolicy(t *testing.T) {
+	repo := newDuplicateProviderRepoStub()
+	source := &providercore.Record{
+		Name: "relay", Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey,
+		Credentials: map[string]any{"api_key": "test"}, Extra: map[string]any{providercore.GeminiMixedToolsEnabledExtraKey: false},
+	}
+	require.NoError(t, repo.Create(t.Context(), source))
+	copy, err := newProviderEditorForTest(repo).DuplicateProvider(t.Context(), source.ID, "admin:1", "")
+	require.NoError(t, err)
+	require.Equal(t, false, copy.Extra[providercore.GeminiMixedToolsEnabledExtraKey])
+}

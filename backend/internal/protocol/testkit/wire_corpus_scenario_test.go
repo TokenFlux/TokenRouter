@@ -108,7 +108,7 @@ var (
 		"stream_error_event",
 	}
 
-	// wireScenarioNames lists the expected baseline and Responses media fixtures under testdata/wire/.
+	// wireScenarioNames lists the expected baseline and Responses fixtures under testdata/wire/.
 	wireScenarioNames = []string{
 		"astra_audio",
 		"astra_replay",
@@ -134,6 +134,7 @@ var (
 		"tools_namespace",
 		"tools_search",
 		"tools_hosted_search",
+		"tools_mixed_search",
 		"image_input",
 		"document_input",
 		"structured_output",
@@ -786,11 +787,11 @@ func TestWireBatch05eScenarioCoverageAndReplay(t *testing.T) {
 }
 
 // TestWireScenarioCatalogComplete verifies that testdata/wire/ contains
-// exactly the expected baseline and native Responses media scenarios.
+// exactly the expected baseline and additional Responses scenarios.
 // Every scenario must supply both client request and SSE stream fixtures, and
 // all non-fault scenarios must also supply buffered response fixtures.
 func TestWireScenarioCatalogComplete(t *testing.T) {
-	require.Len(t, wireScenarioNames, 35, "33 baseline scenarios and two Responses extensions")
+	require.Len(t, wireScenarioNames, 36, "33 baseline scenarios and three Responses extensions")
 
 	wantSet := make(map[string]bool, len(wireScenarioNames))
 	for _, slug := range wireScenarioNames {

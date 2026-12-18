@@ -98,6 +98,7 @@ func TestDecodeRequestRichShapesAndStrictRejections(t *testing.T) {
 
 	require.NotNil(t, dec1.ToolChoice)
 	require.Equal(t, ir.ToolChoiceAuto, dec1.ToolChoice.Mode)
+	require.True(t, dec1.ToolChoice.Validated)
 	require.Equal(t, []ir.ToolRef{{Kind: ir.ToolFunction, Name: "exec_sql"}}, dec1.ToolChoice.AllowedTools)
 
 	require.NotNil(t, dec1.Reasoning)

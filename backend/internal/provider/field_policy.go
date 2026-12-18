@@ -188,6 +188,7 @@ func buildExtraFieldPolicyEntries() []extraFieldPolicyEntry {
 		{key: ClaudeCodeAllowedClientsExtraKey, policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
 		{key: "allow_overages", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
 		{key: "images_gif_enabled", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
+		{key: GeminiMixedToolsEnabledExtraKey, policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
 		{key: DeepSeekUserIDEnabledExtraKey, policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
 		{key: ResponsesWSConnectionModeKey, policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
 		{key: "openai_oauth_responses_websockets_v2_enabled", policy: ExtraFieldPolicy{}},

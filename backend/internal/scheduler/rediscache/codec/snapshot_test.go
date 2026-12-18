@@ -118,6 +118,7 @@ func TestProviderCodecGeminiQuotaPrecheck(t *testing.T) {
 				Platform:    provider.PlatformGemini,
 				Type:        tc.kind,
 				Credentials: tc.credentials,
+				Extra:       map[string]any{provider.GeminiMixedToolsEnabledExtraKey: false},
 			}
 			codec := ProviderCodec{}
 			full, metadata, err := codec.Encode(WrapRecord(value))
@@ -128,6 +129,7 @@ func TestProviderCodecGeminiQuotaPrecheck(t *testing.T) {
 					require.NoError(t, err)
 					decoded, err := RecordValue(snapshot)
 					require.NoError(t, err)
+					require.False(t, decoded.IsGeminiMixedToolsEnabled())
 					for _, batch := range []bool{false, true} {
 						// Fix the precheck clock and minute cutoff so daily exhaustion, rather
 						// than wall-clock window movement, decides each full and metadata

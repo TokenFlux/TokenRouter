@@ -1032,8 +1032,8 @@ func hasMixedDecodedTools(tools []ir.Tool) bool {
 // Omitted or null raw values return (nil, nil, nil), whereas non-object JSON,
 // blank allowedFunctionNames, or unsupported modes return an error.
 //
-// Mode "VALIDATED" maps to ToolChoiceAuto while recording `"mode":"VALIDATED"`
-// in Extra for same-protocol round trips, and mode "ANY" selects ToolChoiceTool
+// Mode "VALIDATED" is schema-constrained automatic selection. Its flag
+// preserves native round trips. Mode "ANY" selects ToolChoiceTool
 // when allowedFunctionNames names a single function or ToolChoiceRequired
 // otherwise. An explicit includeServerSideToolInvocations=true is omitted from
 // Extra when hasMixedTools already implies it, and empty `{}` objects return
@@ -1093,10 +1093,8 @@ func decodeToolConfigField(raw jsontext.Value, hasMixedTools bool) (*ir.ToolChoi
 				fccUnknown = insertRawMember(fccUnknown, "__empty", jsontext.Value("true"))
 			}
 		case "AUTO", "VALIDATED":
-			if mode == "VALIDATED" {
-				fccUnknown = insertRawMember(fccUnknown, "mode", jsontext.Value(`"VALIDATED"`))
-			}
 			choice = &ir.ToolChoice{
+				Validated:    mode == "VALIDATED",
 				Mode:         ir.ToolChoiceAuto,
 				AllowedTools: allowed,
 			}

@@ -908,6 +908,19 @@ export function applyProviderExtraPatch(
     updatePayload.extra = newExtra
   }
 
+  if (provider.platform === 'gemini') {
+    const enabled = draft.geminiMixedToolsEnabled.value
+    if (enabled !== (persistedExtra?.gemini_mixed_tools_enabled !== false)) {
+      updatePayload.extra = {
+        ...(updatePayload.extra ?? persistedExtra),
+        gemini_mixed_tools_enabled: enabled,
+      }
+    } else if (updatePayload.extra) {
+      // Omission preserves the latest stored choice when another editor changed it.
+      delete updatePayload.extra.gemini_mixed_tools_enabled
+    }
+  }
+
   if (provider.platform === 'deepseek' && provider.type === 'apikey') {
     const storedDeepSeekUserIdEnabled =
       persistedExtra?.[DEEPSEEK_USER_ID_ENABLED_EXTRA_KEY] !== false

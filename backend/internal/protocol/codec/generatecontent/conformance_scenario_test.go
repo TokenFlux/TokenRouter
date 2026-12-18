@@ -49,7 +49,7 @@ func allGeminiRequestFixtures(t *testing.T) []testkit.Fixture {
 func TestNoDirectExtraMembersIndexing(t *testing.T) {
 	sources, err := testkit.ReadGoProductionSources(".")
 	require.NoError(t, err)
-	require.Len(t, sources, 11, "expected all 11 codec/generatecontent production Go files")
+	require.Len(t, sources, 12, "expected all 12 codec/generatecontent production Go files")
 
 	for _, src := range sources {
 		if strings.Contains(string(src.Data), ".Members[") {

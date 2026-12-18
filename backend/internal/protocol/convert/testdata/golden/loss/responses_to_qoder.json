@@ -490,6 +490,17 @@
       ]
     },
     {
+      "fixture": "wire/openai_responses/request/tools_mixed_search.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "hosted_tool_dropped",
+          "path": "tools[0]",
+          "detail": "web_search"
+        }
+      ]
+    },
+    {
       "fixture": "wire/openai_responses/request/tools_namespace.json",
       "kind": "request",
       "losses": [

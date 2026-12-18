@@ -192,7 +192,7 @@ func TestSelectedCountFinalizesObservedExchange(t *testing.T) {
 // TestSelectedGeminiCountIRConversionOmitsSignatures exercises Messages
 // count_tokens to Gemini across API-key and OAuth targets. ReplayScheme and
 // PlaceholderToken must stay empty so historical signatures and placeholders
-// never enter generateContentRequest, while 64-bit schema bounds and OAuth
+// never enter generateContentRequest. Search exclusion, 64-bit schema bounds and OAuth
 // scope fallbacks hold.
 func TestSelectedGeminiCountIRConversionOmitsSignatures(t *testing.T) {
 	t.Run("ir_conversion_omits_signatures_and_preserves_64bit_schema", func(t *testing.T) {
@@ -202,7 +202,10 @@ func TestSelectedGeminiCountIRConversionOmitsSignatures(t *testing.T) {
 		body := []byte(`{
 			"model":"claude-alias",
 			"system":"Count accurately",
-			"tools":[{"name":"lookup","input_schema":{"type":"object","properties":{"seq":{"type":"integer","minimum":9007199254740993}}}}],
+			"tools":[
+				{"type":"web_search_20250305","name":"web_search"},
+				{"name":"lookup","input_schema":{"type":"object","properties":{"seq":{"type":"integer","minimum":9007199254740993}}}}
+			],
 			"messages":[
 				{"role":"user","content":"ping"},
 				{"role":"assistant","content":[
@@ -249,6 +252,9 @@ func TestSelectedGeminiCountIRConversionOmitsSignatures(t *testing.T) {
 		require.Equal(t, "Count accurately", gjson.GetBytes(transport.lastBody, "generateContentRequest.systemInstruction.parts.0.text").String())
 		require.NotContains(t, string(transport.lastBody), "thoughtSignature")
 		require.NotContains(t, string(transport.lastBody), "skip_thought_signature_validator")
+		require.Equal(t, "lookup", gjson.GetBytes(transport.lastBody, "generateContentRequest.tools.0.functionDeclarations.0.name").String())
+		require.Equal(t, int64(1), gjson.GetBytes(transport.lastBody, "generateContentRequest.tools.#").Int())
+		require.NotContains(t, string(transport.lastBody), "includeServerSideToolInvocations")
 		require.Contains(t, string(transport.lastBody), "9007199254740993")
 	})
 

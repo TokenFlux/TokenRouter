@@ -696,3 +696,31 @@ func postImportProviderRaw(t *testing.T, router *gin.Engine, provider map[string
 	router.ServeHTTP(rec, req)
 	return rec
 }
+
+// TestArchiveGeminiMixedTools round-trips an explicit false across both
+// management endpoints so a restored relay retains its search restriction.
+func TestArchiveGeminiMixedTools(t *testing.T) {
+	router, svc := setupProviderDataRouter()
+	const key = providercore.GeminiMixedToolsEnabledExtraKey
+	svc.providers = []providercore.Record{{
+		ID: 73, Name: "Gemini relay", Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey,
+		Credentials: map[string]any{"api_key": "test"}, Extra: map[string]any{key: false}, Concurrency: 2,
+	}}
+	const path = "/api/v1/admin/providers/data"
+	export := httptest.NewRecorder()
+	router.ServeHTTP(export, httptest.NewRequest(http.MethodGet, path+"?include_proxies=false", nil))
+	require.Equal(t, http.StatusOK, export.Code)
+	var archive dataResponse
+	require.NoError(t, json.Unmarshal(export.Body.Bytes(), &archive))
+	require.Len(t, archive.Data.Providers, 1)
+	require.Equal(t, false, archive.Data.Providers[0].Extra[key])
+	payload, err := json.Marshal(map[string]any{"data": archive.Data})
+	require.NoError(t, err)
+	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Len(t, svc.createdProviders, 1, rec.Body.String())
+	require.Equal(t, false, svc.createdProviders[0].Extra[key])
+}

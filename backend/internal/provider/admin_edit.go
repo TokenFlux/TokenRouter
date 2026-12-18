@@ -198,14 +198,15 @@ func (s *Admin) UpdateProvider(ctx context.Context, id int64, input *UpdateProvi
 				}
 			}
 		}
-		if provider.Platform == PlatformDeepseek && provider.Type == ProviderTypeAPIKey {
-			// Retain explicit DeepSeek user_id opt-outs across partial Extra
-			// replacements on both locked ConfigurationWriter and plain Update stores.
-			if _, provided := input.Extra[DeepSeekUserIDEnabledExtraKey]; !provided {
-				if value, ok := provider.Extra[DeepSeekUserIDEnabledExtraKey]; ok {
-					normalizedExtra[DeepSeekUserIDEnabledExtraKey] = value
-				}
+		// Preserve the prospective view as well as the value storage will read under lock.
+		for _, setting := range protocolSwitches {
+			if _, supplied := input.Extra[setting.key]; supplied || !setting.applies(provider) {
+				continue
 			}
+			if value, exists := provider.Extra[setting.key]; exists {
+				normalizedExtra[setting.key] = value
+			}
+			change.PreserveExtraKeys = append(change.PreserveExtraKeys, setting.key)
 		}
 		normalizedExtra = PrepareCodexFingerprintExtraForUpdate(provider, normalizedExtra, s.options.Creation.NewSeed)
 		provider.Extra = normalizedExtra
@@ -384,9 +385,6 @@ func (s *Admin) UpdateProvider(ctx context.Context, id int64, input *UpdateProvi
 		if _, provided := input.Extra[ExtraKeyResponsesContinuationSupported]; !provided && IsOpenAIAPIKeyProvider(provider) {
 			change.PreserveExtraKeys = append(change.PreserveExtraKeys, ExtraKeyResponsesContinuationSupported)
 		}
-		if _, provided := input.Extra[DeepSeekUserIDEnabledExtraKey]; !provided && provider.Platform == PlatformDeepseek && provider.Type == ProviderTypeAPIKey {
-			change.PreserveExtraKeys = append(change.PreserveExtraKeys, DeepSeekUserIDEnabledExtraKey)
-		}
 	}
 	// Submit configuration before replacing memberships.
 	// A configured ConfigurationWriter merges against the latest row; storage's
@@ -412,9 +410,9 @@ func (s *Admin) UpdateProvider(ctx context.Context, id int64, input *UpdateProvi
 
 // UpdateProviderExtra validates and merges a configuration key patch through
 // storage. It filters managed snapshots and caller fingerprint seeds; an empty
-// effective patch succeeds without reading the provider, while OpenAI
-// protocol-related and DeepSeek user-ID patches validate their respective API
-// Key targets. Normalization leaves the caller's top-level map unchanged and
+// effective patch succeeds without reading the provider. Platform-specific
+// patches validate their targets before persisting the update.
+// Normalization leaves the caller's top-level map unchanged and
 // retains shared nested values.
 func (s *Admin) UpdateProviderExtra(ctx context.Context, id int64, updates map[string]any) error {
 	updates, err := normalizeProviderExtraPatch(updates)
@@ -436,16 +434,13 @@ func (s *Admin) UpdateProviderExtra(ctx context.Context, id int64, updates map[s
 			return err
 		}
 	}
-	if _, supplied := updates[DeepSeekUserIDEnabledExtraKey]; supplied {
+	if hasProtocolSwitch(updates) {
 		provider, err := s.providerRepo.GetByID(ctx, id)
 		if err != nil {
 			return err
 		}
-		if provider == nil || provider.Platform != PlatformDeepseek || provider.Type != ProviderTypeAPIKey {
-			return infraerrors.BadRequest(
-				"DEEPSEEK_USER_ID_SETTING_INVALID",
-				"deepseek_user_id_enabled must be a boolean on a DeepSeek API key provider",
-			)
+		if err := validateProtocolSwitchTarget(provider, updates); err != nil {
+			return err
 		}
 	}
 	if len(updates) == 0 {
@@ -524,15 +519,15 @@ func (s *Admin) BulkUpdateProviders(ctx context.Context, input *BulkUpdateProvid
 	var cachedTargets []*Record
 	hasOpenAIConfigPatch := HasOpenAIConfigurationPatch(input.Credentials, input.Extra)
 	_, hasBalanceAlertPatch := input.Extra[UpstreamBalanceAlertExtraKey]
-	_, hasDeepSeekUserIDPatch := input.Extra[DeepSeekUserIDEnabledExtraKey]
-	if len(input.Credentials) > 0 || hasOpenAIConfigPatch || hasBalanceAlertPatch || hasDeepSeekUserIDPatch {
+	hasSwitchPatch := hasProtocolSwitch(input.Extra)
+	if len(input.Credentials) > 0 || hasOpenAIConfigPatch || hasBalanceAlertPatch || hasSwitchPatch {
 		loaded, err := s.providerRepo.GetByIDs(ctx, input.ProviderIDs)
 		if err != nil {
 			return nil, err
 		}
 		cachedTargets = loaded
 	}
-	if hasDeepSeekUserIDPatch {
+	if hasSwitchPatch {
 		targetsByID := make(map[int64]*Record, len(cachedTargets))
 		for _, provider := range cachedTargets {
 			if provider != nil {
@@ -540,12 +535,8 @@ func (s *Admin) BulkUpdateProviders(ctx context.Context, input *BulkUpdateProvid
 			}
 		}
 		for _, providerID := range input.ProviderIDs {
-			provider, ok := targetsByID[providerID]
-			if !ok || provider == nil || provider.Platform != PlatformDeepseek || provider.Type != ProviderTypeAPIKey {
-				return nil, infraerrors.BadRequest(
-					"DEEPSEEK_USER_ID_SETTING_INVALID",
-					"deepseek_user_id_enabled must be a boolean on a DeepSeek API key provider",
-				)
+			if err := validateProtocolSwitchTarget(targetsByID[providerID], input.Extra); err != nil {
+				return nil, err
 			}
 		}
 	}
@@ -738,7 +729,7 @@ func normalizeProviderExtraPatch(updates map[string]any) (map[string]any, error)
 	if err := validateResponsesWSConnectionModePatch(updates); err != nil {
 		return updates, err
 	}
-	if err := validateDeepSeekExtraPatch(updates); err != nil {
+	if err := validateProtocolSwitchValues(updates); err != nil {
 		return updates, err
 	}
 	updates = SanitizedCodexFingerprintExtraUpdates(updates)

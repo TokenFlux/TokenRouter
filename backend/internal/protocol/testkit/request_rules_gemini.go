@@ -147,6 +147,9 @@ func validateGeminiToolsAndSchemas(root map[string]jsonNode, opts RequestValidat
 		add("GEM-JSON", "$.tools", "tools must be an array")
 		return
 	}
+	if opts.HasDialect("gemini-search-only") || opts.HasDialect("gemini-mixed-tools") {
+		validateGeminiSearch(root, toolsArr, opts.HasDialect("gemini-search-only"), add)
+	}
 	maxLen := 64
 	if opts.ToolNameMaxBytes > 0 && opts.ToolNameMaxBytes < maxLen {
 		maxLen = opts.ToolNameMaxBytes
@@ -192,6 +195,32 @@ func validateGeminiToolsAndSchemas(root map[string]jsonNode, opts RequestValidat
 					validateGeminiSchemaNode(dPath+".parameters", paramsVal, antigravitySchema, add)
 				}
 			}
+		}
+	}
+}
+
+// validateGeminiSearch checks both spellings seen before and after REST normalization.
+func validateGeminiSearch(root map[string]jsonNode, tools []jsonNode, standalone bool, add func(string, string, string)) {
+	var search, functions bool
+	for _, tool := range tools {
+		for key := range tool.objVal {
+			switch key {
+			case "googleSearch", "google_search":
+				search = true
+				if standalone && (len(tools) != 1 || len(tool.objVal) != 1) {
+					add("GEM-SEARCH-ONLY", "$.tools", "Google Search must be the only tool")
+					return
+				}
+			case "functionDeclarations", "function_declarations":
+				functions = true
+			}
+		}
+	}
+	if search && functions {
+		config := root["toolConfig"].objVal
+		mode := config["functionCallingConfig"].objVal["mode"].strVal
+		if !config["includeServerSideToolInvocations"].boolVal || mode == "AUTO" {
+			add("GEM-MIXED-TOOLS", "$.toolConfig", "mixed tools require server invocations and cannot use AUTO")
 		}
 	}
 }

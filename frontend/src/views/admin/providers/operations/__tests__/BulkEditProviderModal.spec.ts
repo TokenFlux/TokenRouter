@@ -1599,6 +1599,32 @@ describe('BulkEditProviderModal', () => {
     openAIWrapper.unmount()
   })
 
+  // All Gemini credential types share the control. The apply checkbox keeps
+  // unrelated bulk edits from turning search back on for a restricted relay.
+  it('only applies Gemini mixed tools to explicitly selected Gemini targets', async () => {
+    const apply = '[data-testid="bulk-edit-gemini-mixed-tools-apply"]'
+    const mixed = mountModal({ selectedPlatforms: ['gemini', 'openai'], selectedTypes: ['apikey'] })
+    await flushPromises()
+    expect(mixed.find(apply).exists()).toBe(false)
+    mixed.unmount()
+
+    const wrapper = mountModal({
+      selectedPlatforms: ['gemini'],
+      selectedTypes: ['apikey', 'oauth'],
+    })
+    await flushPromises()
+    await wrapper.get('[data-settings-tab-button="request"]').trigger('click')
+    expect(wrapper.get<HTMLInputElement>(apply).element.checked).toBe(false)
+    await wrapper.get(apply).setValue(true)
+    await wrapper.get('[data-testid="bulk-edit-gemini-mixed-tools-toggle"]').trigger('click')
+    await wrapper.get('#bulk-edit-provider-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.providers.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      extra: { gemini_mixed_tools_enabled: false },
+    })
+    wrapper.unmount()
+  })
+
   // Bulk editing DeepSeek API Key providers exposes the default-on user_id isolation control
   // while mixed or non-DeepSeek selections omit it. Enabling the apply checkbox must submit
   // deepseek_user_id_enabled as true by default or false after toggling the switch off.

@@ -5232,6 +5232,10 @@ func TestProtocolLabIRGeminiUpstreamMatrix(t *testing.T) {
 				if prov.Credentials == nil {
 					prov.Credentials = make(map[string]any)
 				}
+				if provSpec.platform == capability.PlatformGemini {
+					prov.Credentials["provider_type"] = "third_party"
+					prov.Extra = map[string]any{provider.GeminiMixedToolsEnabledExtraKey: false}
+				}
 				prov.Credentials["effort_model_mapping"] = map[string]any{
 					"gpt-5": map[string]any{"high": provSpec.upstreamModel},
 				}
@@ -5243,6 +5247,9 @@ func TestProtocolLabIRGeminiUpstreamMatrix(t *testing.T) {
 				defer gwSrv.Close()
 
 				turn1Req := []byte(`{"model":"gpt-5","stream":true,"reasoning":{"effort":"high"},"input":[{"type":"message","role":"user","content":"verify order 9007199254740993"}],"tools":[{"type":"function","name":"lookup","parameters":{"type":"object","properties":{"order_id":{"type":"integer"}}}}]}`)
+				if provSpec.platform == capability.PlatformGemini {
+					turn1Req = bytes.Replace(turn1Req, []byte(`"tools":[`), []byte(`"tools":[{"type":"web_search"},`), 1)
+				}
 				st1, _, resp1 := sendLabClientRequest(t, gwSrv, protocolLabClients[1], turn1Req)
 				require.Equal(t, http.StatusOK, st1)
 				require.Contains(t, string(resp1), "trc1:gemini:")
@@ -5280,6 +5287,15 @@ func TestProtocolLabIRGeminiUpstreamMatrix(t *testing.T) {
 				captured := slices.Clone(bodies)
 				mu.Unlock()
 				require.Len(t, captured, 4)
+
+				// Rebuilding the payload for a signature repair must not restore
+				// hosted search alongside the retained client function.
+				if provSpec.platform == capability.PlatformGemini {
+					for _, attempt := range captured {
+						require.Equal(t, int64(1), gjson.GetBytes(attempt, "tools.#").Int())
+						require.Equal(t, "lookup", gjson.GetBytes(attempt, "tools.0.functionDeclarations.0.name").String())
+					}
+				}
 
 				// Attempt 1 of Turn 2 sent unpacked CpEB signatures and explicit CallMemory IDs.
 				require.Contains(t, string(captured[1]), `"CpEBCgIIAxgB"`)
@@ -8495,4 +8511,93 @@ func runAstraDelta(t *testing.T, mode string) {
 		labels = append(labels, *row.ReasoningEffort)
 	}
 	require.ElementsMatch(t, []string{"low", "persistent", "persistent"}, labels)
+}
+
+// TestProtocolLabGeminiMixedTools sends the same Responses declaration to
+// different relay accounts. Each attempt must rebuild tool policy before the
+// first HTTP call, including when the primary fails before sending any data.
+func TestProtocolLabGeminiMixedTools(t *testing.T) {
+	body, err := testkit.DefaultCorpus().ReadFile("wire/openai_responses/request/tools_mixed_search.json")
+	require.NoError(t, err)
+	spec := findLabProviderKind("gemini")
+	spec.upstreamModel = "gemini-4-carbon"
+	client := labClientSpec{protocol: protocol.ProtocolOpenAIResponses}
+	for _, tc := range []struct {
+		name                     string
+		stream, failover, forced bool
+	}{
+		{name: "json"},
+		{name: "sse", stream: true},
+		{name: "failover", stream: true, failover: true},
+		{name: "explicit_search", forced: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var primaryCalls, relayCalls atomic.Int32
+			relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				relayCalls.Add(1)
+				wire, readErr := io.ReadAll(r.Body)
+				violations := testkit.ValidateGeminiRequest(wire, testkit.RequestValidationOptions{DialectRules: []string{"gemini-search-only"}})
+				if readErr != nil || len(violations) != 0 || gjson.GetBytes(wire, "tools.0.functionDeclarations.0.name").String() != "read_file" || gjson.GetBytes(wire, "toolConfig.includeServerSideToolInvocations").Exists() {
+					t.Errorf("invalid relay request: %s, %v, %v", wire, violations, readErr)
+					http.Error(w, "Google Search cannot be combined with other tools", http.StatusBadRequest)
+					return
+				}
+				const reply = `{"responseId":"gem_mixed","modelVersion":"gemini-4-carbon","candidates":[{"content":{"role":"model","parts":[{"text":"relay-ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":16,"candidatesTokenCount":5,"totalTokenCount":21}}`
+				if tc.stream {
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = io.WriteString(w, "data: "+reply+"\n\n")
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, reply)
+			}))
+			defer relay.Close()
+			target := makeLabProviderSpec(102, 1, relay.URL, spec)
+			target.Credentials = map[string]any{"provider_type": "third_party"}
+			target.Extra = map[string]any{provider.GeminiMixedToolsEnabledExtraKey: false}
+			providers := []labProvider{target}
+			if tc.failover {
+				primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					primaryCalls.Add(1)
+					wire, _ := io.ReadAll(r.Body)
+					if !gjson.GetBytes(wire, "tools.0.google_search").Exists() || gjson.GetBytes(wire, "toolConfig.functionCallingConfig.mode").String() != "VALIDATED" {
+						t.Errorf("expected mixed search on primary: %s", wire)
+					}
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusUnauthorized)
+					_, _ = io.WriteString(w, `{"error":{"code":401,"message":"expired","status":"UNAUTHENTICATED"}}`)
+				}))
+				defer primary.Close()
+				providers = append([]labProvider{makeLabProviderSpec(101, 0, primary.URL, spec)}, providers...)
+			}
+			lab := newProtocolLabRouter(t, labOptions{Providers: providers})
+			gw := httptest.NewServer(lab)
+			defer gw.Close()
+			request := body
+			if tc.stream {
+				request = bytes.Replace(body, []byte(`"model":`), []byte(`"stream":true,"model":`), 1)
+			}
+			if tc.forced {
+				request = bytes.Replace(body, []byte(`"auto"`), []byte(`{"type":"web_search"}`), 1)
+			}
+			status, _, result := sendLabClientRequest(t, gw, client, request)
+			if tc.forced {
+				require.Equal(t, http.StatusBadRequest, status, string(result))
+				require.Contains(t, string(result), "tool_choice")
+				require.Zero(t, relayCalls.Load())
+				require.Empty(t, lab.UsageLogs())
+				return
+			}
+			require.Equal(t, http.StatusOK, status, string(result))
+			require.Contains(t, string(result), "relay-ok")
+			require.Equal(t, int32(1), relayCalls.Load())
+			if tc.failover {
+				require.Equal(t, int32(1), primaryCalls.Load())
+			}
+			logs := lab.UsageLogs()
+			require.Len(t, logs, 1)
+			require.NotNil(t, logs[0].ProtocolConversion)
+			require.Equal(t, 1, logs[0].ProtocolConversion.LossCounts[string(ir.LossHostedToolDropped)])
+		})
+	}
 }

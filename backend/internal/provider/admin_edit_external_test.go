@@ -1548,3 +1548,33 @@ func TestUpdateProviderPreservesDisabledDeepSeekUserIDAcrossPartialExtraEdit(t *
 	require.Error(t, err)
 	require.Equal(t, http.StatusBadRequest, httpx.ErrorCode(err))
 }
+
+// TestAdminGeminiMixedToolsEdits checks that partial edits retain opt-outs,
+// explicit edits reverse them, and invalid batches stop before the first write.
+func TestAdminGeminiMixedToolsEdits(t *testing.T) {
+	const key = providercore.GeminiMixedToolsEnabledExtraKey
+	repo := &providerServiceTestRepo{providers: map[int64]*providercore.Record{
+		1: {ID: 1, Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey, Extra: map[string]any{key: false}},
+		2: {ID: 2, Platform: capability.PlatformGemini, Type: capability.ProviderTypeOAuth},
+		3: {ID: 3, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey},
+	}}
+	editor := newProviderEditorForTest(repo)
+	for _, extra := range []map[string]any{{"base_rpm": 60}, {key: true}} {
+		updated, err := editor.UpdateProvider(t.Context(), 1, &providercore.UpdateProviderInput{Extra: extra})
+		require.NoError(t, err)
+		require.Equal(t, extra[key] == true, updated.IsGeminiMixedToolsEnabled())
+	}
+	require.Error(t, editor.UpdateProviderExtra(t.Context(), 1, map[string]any{key: "false"}))
+	require.Error(t, editor.UpdateProviderExtra(t.Context(), 3, map[string]any{key: false}))
+	require.NoError(t, editor.UpdateProviderExtra(t.Context(), 1, map[string]any{key: false}))
+	require.False(t, repo.providers[1].IsGeminiMixedToolsEnabled())
+	batch := &providercore.BulkUpdateProvidersInput{ProviderIDs: []int64{1, 3}, Extra: map[string]any{key: false}}
+	_, err := editor.BulkUpdateProviders(t.Context(), batch)
+	require.Error(t, err)
+	require.Empty(t, repo.bulkUpdates)
+	batch.ProviderIDs = []int64{1, 2}
+	_, err = editor.BulkUpdateProviders(t.Context(), batch)
+	require.NoError(t, err)
+	require.Len(t, repo.bulkUpdates, 1)
+	require.Equal(t, false, repo.bulkUpdates[0].Extra[key])
+}

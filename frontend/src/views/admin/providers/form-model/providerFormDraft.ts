@@ -127,6 +127,7 @@ export function createProviderFormDraft(mode: ProviderFormMode = 'edit') {
     // An empty management token leaves the saved credential intact on edit.
     upstreamUsageWalletAccessToken: ref(''), // Management access token input.
     upstreamUsageWalletUserId: ref(''), // Management account user identifier.
+    geminiMixedToolsEnabled: ref(true), // Allow Google Search alongside client functions.
     geminiProviderType: ref<GeminiProviderType>('official'), // Gemini endpoint source selection.
     geminiAIStudioTier: ref<'aistudio_free' | 'aistudio_paid'>('aistudio_free'), // Official AI Studio tier.
     editApiProtocol: ref<CnApiProtocol>('adaptive'), // CN endpoint editing protocol.
@@ -418,6 +419,7 @@ export function resetPlatformScopedDraft(
   draft.upstreamRequestIdHeader.value = ''
   draft.claudeCodeOnlyEnabled.value = false
   draft.claudeCodeAllowedClients.value = [...ALL_CLAUDE_CODE_CLIENT_TYPES]
+  draft.geminiMixedToolsEnabled.value = true
   draft.deepseekUserIdEnabled.value = true
   draft.grokOAuthCustomBaseUrlEnabled.value = false
   draft.grokOAuthBaseUrl.value = ''
@@ -481,6 +483,7 @@ export function resetProviderFormDraft(
   draft.webSearchEmulationMode.value = 'default'
   draft.claudeCodeOnlyEnabled.value = false
   draft.claudeCodeAllowedClients.value = [...ALL_CLAUDE_CODE_CLIENT_TYPES]
+  draft.geminiMixedToolsEnabled.value = true
   draft.deepseekUserIdEnabled.value = true
   resetAnthropicOAuthControlDraft(draft)
   resetPlatformScopedDraft(draft, 'anthropic', resetQuotaNotify)

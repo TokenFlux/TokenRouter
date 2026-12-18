@@ -268,21 +268,23 @@ type OpaqueItem struct {
 // Tool represents a callable function, custom grammar tool, client search tool,
 // or upstream-hosted tool declaration.
 type Tool struct {
-	Kind         ToolKind       `json:"kind"`                   // tool declaration category
-	Namespace    string         `json:"namespace,omitzero"`     // owning namespace name when scoped
-	Name         string         `json:"name"`                   // declared tool identifier
-	Description  string         `json:"description,omitzero"`   // human-readable tool description
-	InputSchema  jsontext.Value `json:"input_schema,omitzero"`  // raw JSON Schema without float64 reparse
-	Strict       *bool          `json:"strict,omitzero"`        // strict schema adherence toggle
-	Format       jsontext.Value `json:"format,omitzero"`        // raw custom-tool grammar specification
-	Hosted       *OpaqueItem    `json:"hosted,omitzero"`        // raw hosted-tool declaration
-	DeferLoading *bool          `json:"defer_loading,omitzero"` // deferred loading hint
-	Cache        *CacheMark     `json:"cache,omitzero"`         // prompt cache breakpoint
-	Extra        Extra          `json:"extra,omitzero"`         // unmodeled tool members
+	Kind              ToolKind       `json:"kind"`                         // tool declaration category
+	Namespace         string         `json:"namespace,omitzero"`           // owning namespace name when scoped
+	Name              string         `json:"name"`                         // declared tool identifier
+	Description       string         `json:"description,omitzero"`         // human-readable tool description
+	InputSchema       jsontext.Value `json:"input_schema,omitzero"`        // raw JSON Schema without float64 reparse
+	Strict            *bool          `json:"strict,omitzero"`              // strict schema adherence toggle
+	Format            jsontext.Value `json:"format,omitzero"`              // raw custom-tool grammar specification
+	ExternalWebAccess *bool          `json:"external_web_access,omitzero"` // false forbids replacing a cached search with a live lookup
+	Hosted            *OpaqueItem    `json:"hosted,omitzero"`              // raw hosted-tool declaration
+	DeferLoading      *bool          `json:"defer_loading,omitzero"`       // deferred loading hint
+	Cache             *CacheMark     `json:"cache,omitzero"`               // prompt cache breakpoint
+	Extra             Extra          `json:"extra,omitzero"`               // unmodeled tool members
 }
 
 // ToolChoice constrains how the model selects among declared tools.
 type ToolChoice struct {
+	Validated    bool           `json:"validated,omitzero"`     // constrain automatic selection to schema-valid calls when supported
 	Mode         ToolChoiceMode `json:"mode"`                   // tool selection mode
 	Tool         ToolRef        `json:"tool,omitzero"`          // target tool when Mode is ToolChoiceTool
 	AllowedTools []ToolRef      `json:"allowed_tools,omitzero"` // explicit subset for restricted auto/required modes
@@ -478,6 +480,7 @@ func (t Tool) Clone() Tool {
 	out := t
 	out.InputSchema = cloneJSONValue(t.InputSchema)
 	out.Strict = cloneBoolPtr(t.Strict)
+	out.ExternalWebAccess = cloneBoolPtr(t.ExternalWebAccess)
 	out.Format = cloneJSONValue(t.Format)
 	out.Hosted = cloneOpaqueItem(t.Hosted)
 	out.DeferLoading = cloneBoolPtr(t.DeferLoading)

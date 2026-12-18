@@ -488,9 +488,18 @@ func decodeResponsesTools(rawTools []jsontext.Value) ([]ir.Tool, []ir.Namespace,
 			return nil, nil, fmt.Errorf("decode tools[%d]: missing tool type", i)
 
 		default:
+			// Keep the original declaration for native replay. Cross-protocol
+			// encoders need the client's network permission before promoting it.
+			var externalWebAccess *bool
+			if access := probe.Unknown["external_web_access"]; len(access) != 0 && isResponsesWebSearchType(probe.Type) {
+				if err := unmarshalJSONValue(access, &externalWebAccess); err != nil {
+					return nil, nil, fmt.Errorf("decode tools[%d].external_web_access: %w", i, err)
+				}
+			}
 			tools = append(tools, ir.Tool{
-				Kind: ir.ToolHosted,
-				Name: probe.Type,
+				ExternalWebAccess: externalWebAccess,
+				Kind:              ir.ToolHosted,
+				Name:              probe.Type,
 				Hosted: &ir.OpaqueItem{
 					Origin: protocol.ProtocolOpenAIResponses,
 					Type:   probe.Type,
