@@ -17,6 +17,7 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
@@ -74,11 +75,11 @@ func (f *fakeConvertedPorts) PrepareMessages(context.Context) (MessagesProfile, 
 	return f.msgProfile, f.msgRoute, nil
 }
 
-// DispatchMessages records the delegated route and cloned body on f and returns a stub Result.
-func (f *fakeConvertedPorts) DispatchMessages(_ context.Context, r Dispatch, body []byte, _, _ string) (*Result, error) {
+// DispatchMessages records the delegated route and cloned body on f and returns a stub gatewayexecution.Observation.
+func (f *fakeConvertedPorts) DispatchMessages(_ context.Context, r Dispatch, body []byte, _, _ string) (*gatewayexecution.Observation, error) {
 	f.dispatchedRoute = r
 	f.dispatchedBody = bytes.Clone(body)
-	return &Result{Model: "delegated"}, nil
+	return &gatewayexecution.Observation{ModelIdentity: gatewayexecution.ModelIdentity{Model: "delegated"}}, nil
 }
 
 // PrepareChat returns the configured Chat attempt profile without error.
@@ -86,11 +87,11 @@ func (f *fakeConvertedPorts) PrepareChat(context.Context) (ChatProfile, error) {
 	return f.chatProfile, nil
 }
 
-// DispatchChat records the delegated Chat route and cloned body on f and returns a stub Result.
-func (f *fakeConvertedPorts) DispatchChat(_ context.Context, r Dispatch, body []byte, _, _ string) (*Result, error) {
+// DispatchChat records the delegated Chat route and cloned body on f and returns a stub gatewayexecution.Observation.
+func (f *fakeConvertedPorts) DispatchChat(_ context.Context, r Dispatch, body []byte, _, _ string) (*gatewayexecution.Observation, error) {
 	f.dispatchedRoute = r
 	f.dispatchedBody = bytes.Clone(body)
-	return &Result{Model: "delegated"}, nil
+	return &gatewayexecution.Observation{ModelIdentity: gatewayexecution.ModelIdentity{Model: "delegated"}}, nil
 }
 
 // DefaultChat returns false so Chat tests select Responses conversion unless RawChat is set.
@@ -301,7 +302,7 @@ func (f *fakeConvertedPorts) FailoverHTTP(context.Context, *http.Response, []byt
 }
 
 // SourceErrorResponse returns io.ErrUnexpectedEOF to represent terminal upstream HTTP errors.
-func (f *fakeConvertedPorts) SourceErrorResponse(_ protocol.ProtocolID, _ *http.Response, _ string) (*Result, error) {
+func (f *fakeConvertedPorts) SourceErrorResponse(_ protocol.ProtocolID, _ *http.Response, _ string) (*gatewayexecution.Observation, error) {
 	return nil, io.ErrUnexpectedEOF
 }
 
@@ -893,7 +894,7 @@ func TestRunConvertedResponses_AgentTaskRecoveryIsolatesMessagesConversionScope(
 // TestRunConvertedResponses_RetrySuccessFinalizesResponseLossesOnRetryAttempt
 // triggers an HTTP 401 Agent Identity task recovery followed by a 200 OK
 // response carrying response-side conversion losses while ConvertedResponseOptions
-// supplies the initial outer context. Both the returned Result and the second
+// supplies the initial outer context. Both the returned gatewayexecution.Observation and the second
 // recorded RequestRecord attempt must receive the response-side LossCounts.
 func TestRunConvertedResponses_RetrySuccessFinalizesResponseLossesOnRetryAttempt(t *testing.T) {
 	signedSSE := "event: response.created\n" +

@@ -15,7 +15,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -61,7 +61,7 @@ func TestSystemOneFailoverRules(t *testing.T) {
 			runtime := New(Bindings{Common: attemptsupport.Bindings{Support: &attemptsupport.Support{Rules: rules}}})
 			(mediaHTTPAdapter{runtime}).BindErrors(c)
 			run := &systemOneRun{h: runtime, c: c}
-			run.End(&forward.UpstreamFailoverError{StatusCode: 503, ResponseBody: []byte(`{"error":{"message":"busy"}}`), ResponseHeaders: http.Header{"Retry-After": []string{"17"}}})
+			run.End(&failover.UpstreamFailoverError{StatusCode: 503, ResponseBody: []byte(`{"error":{"message":"busy"}}`), ResponseHeaders: http.Header{"Retry-After": []string{"17"}}})
 			require.Equal(t, "17", recorder.Header().Get("Retry-After"))
 			if platform == "openai" {
 				require.Equal(t, 502, recorder.Code)

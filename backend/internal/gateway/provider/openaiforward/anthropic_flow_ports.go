@@ -6,6 +6,7 @@ import (
 
 	"go.uber.org/zap"
 
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -26,7 +27,7 @@ type NativeAnthropicPorts interface {
 	// ErrorResponse applies shared Messages failure rules and returns any
 	// accompanying observation. It can produce client output or a recovery error;
 	// the execution caller retains final response-body cleanup.
-	ErrorResponse(r *http.Response, model string) (*Result, error)
+	ErrorResponse(r *http.Response, model string) (*gatewayexecution.Observation, error)
 	// FailoverHTTP applies provider failure policy before final client error
 	// presentation. A nonnil result returns recovery guidance to the outer
 	// provider loop; nil keeps the current response for its protocol presenter.

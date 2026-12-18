@@ -9,7 +9,6 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -81,11 +80,11 @@ func (b *textSession) Select(excluded map[int64]struct{}, pin int64) (failover.S
 		if b.sessionAttempts != nil {
 			b.sessionAttempts.Abandon(b.provider.Record.ID)
 		}
-		skipped := &forwardcore.UpstreamFailoverError{
+		skipped := &failover.UpstreamFailoverError{
 			StatusCode:       http.StatusBadRequest,
-			Stage:            forwardcore.GatewayFailureStageInference,
-			Scope:            forwardcore.GatewayFailureScopeRequest,
-			Reason:           forwardcore.OpenAIHTTPContinuationUnsupportedReason,
+			Stage:            failover.GatewayFailureStageInference,
+			Scope:            failover.GatewayFailureScopeRequest,
+			Reason:           failover.OpenAIHTTPContinuationUnsupportedReason,
 			ClientStatusCode: http.StatusBadRequest,
 			ClientMessage:    "previous_response_id requires a native Responses API-key provider with HTTP continuation enabled",
 		}
@@ -130,7 +129,7 @@ func (b *textSession) TempUnscheduleRetryableError(ctx context.Context, id int64
 	if b.bindings.Selection.TempUnschedule == nil {
 		return
 	}
-	if original, ok := errors.AsType[*forwardcore.UpstreamFailoverError](failure.Cause); ok {
+	if original, ok := errors.AsType[*failover.UpstreamFailoverError](failure.Cause); ok {
 		b.bindings.Selection.TempUnschedule(ctx, id, original)
 	}
 }

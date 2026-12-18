@@ -1,4 +1,4 @@
-package forward
+package failover
 
 import (
 	"encoding/json"
@@ -8,7 +8,6 @@ import (
 
 	"github.com/tidwall/gjson"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -115,6 +114,14 @@ type UpstreamFailoverError struct {
 	ClientMessage    string // optional client error message
 }
 
+// ErrorDecision holds provider policy choices consumed before client error display.
+type ErrorDecision struct {
+	// Generic selects the generic envelope before recovery in conversion/count
+	// handling; Failover permits recovery, and RetrySameProvider accompanies its
+	// signal. Status-qualified Messages HTTP paths use their own failover predicate.
+	Generic, Failover, RetrySameProvider bool // generic error selection; provider failover permission; same-provider retry permission
+}
+
 // Error returns the fixed marker text identifying a recovered agent-identity task.
 func (e *AgentIdentityTaskRecoveredError) Error() string { return "agent identity task recovered" }
 
@@ -195,7 +202,7 @@ func (e *UpstreamFailoverError) ShouldReportProviderScheduleFailure() bool {
 // RetryFailure creates the retry-budget view consumed by request failover state.
 // A nil receiver returns nil. The new value copies scalar retry instructions
 // and leaves captured response data and client-output overrides on the error.
-func (e *UpstreamFailoverError) RetryFailure() *failover.FailureInfo {
+func (e *UpstreamFailoverError) RetryFailure() *FailureInfo {
 	if e == nil {
 		return nil
 	}
@@ -205,7 +212,7 @@ func (e *UpstreamFailoverError) RetryFailure() *failover.FailureInfo {
 		delay = max(delay, reset.Sub(now))
 	}
 	blocked := e.ProviderBlocked || e.IsCredentialFailure()
-	return &failover.FailureInfo{
+	return &FailureInfo{
 		StatusCode:                e.StatusCode,
 		ProviderBlocked:           blocked,
 		RetryableOnSameProvider:   !blocked && e.ShouldRetryNextProvider() && e.RetryableOnSameProvider,
@@ -231,4 +238,28 @@ func (e *UpstreamFailoverError) ProviderPlatform(defaultPlatform string) string 
 // administrator passthrough rule must not expose token or URL diagnostics.
 func ProviderPreparationFailure(platform string) *UpstreamFailoverError {
 	return &UpstreamFailoverError{Platform: platform, StatusCode: 502, Stage: GatewayFailureStageProviderAuth, Scope: GatewayFailureScopeProvider, Reason: ProviderPreparationFailed, ProviderBlocked: true}
+}
+
+// MapStatus returns 502 for source statuses at least 500 and otherwise retains
+// the supplied status. Conversion uses this for final client error output after
+// provider health and recovery have used the original upstream status.
+func MapStatus(status int) int {
+	// Present server failures as gateway errors after health policy has used
+	// the source status, keeping client display separate from that recovery decision.
+	if status >= 500 {
+		return 502
+	}
+	return status
+}
+
+// ShouldFailover reports status eligibility for 401, 403, 429, 529, and all
+// statuses at least 500. The request loop still decides whether its provider
+// policy, output state, and remaining budget allow the indicated switch.
+func ShouldFailover(status int) bool {
+	switch status {
+	case 401, 403, 429, 529:
+		return true
+	default:
+		return status >= 500
+	}
 }

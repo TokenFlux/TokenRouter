@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	openaiexecution "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -192,7 +192,7 @@ func TestConvertedAnthropicOptions_StreamFailureClassifiesAnthropicErrorTypes(t 
 	overloadedPayload := []byte(`{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`)
 	fOverload := newOpts().StreamFailure(context.Background(), overloadedPayload, "Overloaded", false)
 	require.NotNil(t, fOverload.Failover)
-	var foErr *forwardcore.UpstreamFailoverError
+	var foErr *failover.UpstreamFailoverError
 	require.True(t, errors.As(fOverload.Failover, &foErr))
 	assert.Equal(t, 529, foErr.StatusCode)
 	assert.Equal(t, 1, store.overloadedCalls)

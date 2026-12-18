@@ -3,7 +3,7 @@ package httpapi
 import (
 	"github.com/gin-gonic/gin"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 )
 
@@ -12,7 +12,7 @@ import (
 // recover the original choice. Keep their evidence when no choice was bound.
 
 // StampOpenAIRequestedReasoningEffort binds the admitted client choice.
-func StampOpenAIRequestedReasoningEffort(result *forwardcore.OpenAIResult, c *gin.Context) {
+func StampOpenAIRequestedReasoningEffort(result *gatewayexecution.Observation, c *gin.Context) {
 	if result == nil || c == nil || c.Request == nil {
 		return
 	}
@@ -22,7 +22,7 @@ func StampOpenAIRequestedReasoningEffort(result *forwardcore.OpenAIResult, c *gi
 }
 
 // StampForwardRequestedReasoningEffort binds the same choice on native paths.
-func StampForwardRequestedReasoningEffort(result *forwardcore.Result, c *gin.Context) {
+func StampForwardRequestedReasoningEffort(result *gatewayexecution.NativeResult, c *gin.Context) {
 	if result == nil || c == nil || c.Request == nil {
 		return
 	}

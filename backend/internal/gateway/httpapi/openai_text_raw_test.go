@@ -16,7 +16,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	billingcore "github.com/TokenFlux/TokenRouter/internal/billing"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
@@ -109,7 +109,7 @@ func TestForwardAsRawChatCompletions_TransportErrorFailsOver(t *testing.T) {
 
 	_, err := svc.Text.RawChat(context.Background(), c, provider, body, "")
 
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.True(t, errors.As(err, &failoverErr), "transport error must trigger provider failover")
 	require.Equal(t, http.StatusBadGateway, failoverErr.StatusCode)
 	require.Len(t, upstream.requests, 1)
@@ -381,10 +381,10 @@ func TestForwardAsRawChatCompletions_SilentRefusalTriggersFailover(t *testing.T)
 
 	result, err := svc.Text.RawChat(context.Background(), c, rawChatCompletionsTestProvider(), body, "")
 	require.Nil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.True(t, errors.As(err, &failoverErr))
 	require.Equal(t, http.StatusBadGateway, failoverErr.StatusCode)
-	require.True(t, forwardcore.IsOpenAISilentRefusalErrorBody(failoverErr.ResponseBody))
+	require.True(t, failover.IsOpenAISilentRefusalErrorBody(failoverErr.ResponseBody))
 	require.False(t, c.Writer.Written(), "silent refusal must not commit a 200 response before failover")
 	require.Empty(t, rec.Body.String())
 }
@@ -556,7 +556,7 @@ func TestForwardAsRawChatCompletions_TruncatedStreamAfterOutputFailsRequest(t *t
 	result, err := svc.Text.RawChat(context.Background(), c, rawChatCompletionsTestProvider(), body, "")
 	require.Error(t, err)
 	require.NotNil(t, result, "已收字节的用量仍需带回，供 ops 记录首 token 时延")
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.False(t, errors.As(err, &failoverErr), "已写出语义字节后不得再 failover")
 
 	code, message, ok := openai.OpenAIUpstreamStreamReadErrorDetails(err)
@@ -588,7 +588,7 @@ func TestForwardAsRawChatCompletions_EmptyStreamBeforeOutputTriggersFailover(t *
 
 	result, err := svc.Text.RawChat(context.Background(), c, rawChatCompletionsTestProvider(), body, "")
 	require.Nil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.True(t, errors.As(err, &failoverErr))
 	require.Equal(t, http.StatusBadGateway, failoverErr.StatusCode)
 	require.Equal(t, openai.OpenAIUpstreamStreamTruncatedCode,

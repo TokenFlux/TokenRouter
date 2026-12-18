@@ -1,4 +1,4 @@
-package forward
+package execution
 
 import (
 	"encoding/json"
@@ -12,19 +12,19 @@ import (
 // success defaults, completed/done success, and rejection of unsuccessful terminal events.
 func TestOpenAIForwardResultSucceededForScheduling_TerminalEvents(t *testing.T) {
 	tests := []struct {
-		name     string        // test outcome scenario
-		result   *OpenAIResult // supplied forwarding result
-		expected bool          // expected scheduling success
+		name     string       // test outcome scenario
+		result   *Observation // supplied forwarding result
+		expected bool         // expected scheduling success
 	}{
 		{name: "nil legacy result", result: nil, expected: true},
-		{name: "non websocket zero value", result: &OpenAIResult{}, expected: true},
-		{name: "websocket legacy empty terminal", result: &OpenAIResult{OpenAIWSMode: true}, expected: true},
-		{name: "completed", result: &OpenAIResult{OpenAIWSMode: true, UpstreamTerminalEvent: "response.completed"}, expected: true},
-		{name: "local warmup", result: &OpenAIResult{LocalWarmup: true, OpenAIWSMode: true, UpstreamTerminalEvent: "response.completed"}, expected: false},
-		{name: "done", result: &OpenAIResult{OpenAIWSMode: true, UpstreamTerminalEvent: "response.done"}, expected: true},
-		{name: "failed", result: &OpenAIResult{OpenAIWSMode: true, UpstreamTerminalEvent: "response.failed"}, expected: false},
-		{name: "incomplete", result: &OpenAIResult{OpenAIWSMode: true, UpstreamTerminalEvent: "response.incomplete"}, expected: false},
-		{name: "cancelled", result: &OpenAIResult{OpenAIWSMode: true, UpstreamTerminalEvent: "response.cancelled"}, expected: false},
+		{name: "non websocket zero value", result: &Observation{}, expected: true},
+		{name: "websocket legacy empty terminal", result: &Observation{ConversationResult: ConversationResult{OpenAIWSMode: true}}, expected: true},
+		{name: "completed", result: &Observation{ConversationResult: ConversationResult{OpenAIWSMode: true, UpstreamTerminalEvent: "response.completed"}}, expected: true},
+		{name: "local warmup", result: &Observation{ConversationResult: ConversationResult{LocalWarmup: true, OpenAIWSMode: true, UpstreamTerminalEvent: "response.completed"}}, expected: false},
+		{name: "done", result: &Observation{ConversationResult: ConversationResult{OpenAIWSMode: true, UpstreamTerminalEvent: "response.done"}}, expected: true},
+		{name: "failed", result: &Observation{ConversationResult: ConversationResult{OpenAIWSMode: true, UpstreamTerminalEvent: "response.failed"}}, expected: false},
+		{name: "incomplete", result: &Observation{ConversationResult: ConversationResult{OpenAIWSMode: true, UpstreamTerminalEvent: "response.incomplete"}}, expected: false},
+		{name: "cancelled", result: &Observation{ConversationResult: ConversationResult{OpenAIWSMode: true, UpstreamTerminalEvent: "response.cancelled"}}, expected: false},
 	}
 
 	for _, tt := range tests {
@@ -38,7 +38,7 @@ func TestOpenAIForwardResultSucceededForScheduling_TerminalEvents(t *testing.T) 
 // items and retrieves their presence and lengths. JSON serialization contains
 // the public model while excluding replay prompt text and the local-warmup marker.
 func TestOpenAIResultReplayStaysOutsideJSON(t *testing.T) {
-	result := &OpenAIResult{Model: "model-visible", LocalWarmup: true}
+	result := &Observation{ModelIdentity: ModelIdentity{Model: "model-visible"}, ConversationResult: ConversationResult{LocalWarmup: true}}
 	result.SetWSReplayInput([]json.RawMessage{json.RawMessage(`{"prompt":"replay-private"}`)}, true)
 	result.SetWSProviderFailoverReplayInput([]json.RawMessage{json.RawMessage(`{"prompt":"failover-private"}`)})
 	input, present := result.WSReplayInput()
@@ -58,20 +58,18 @@ func TestOpenAIResultReplayStaysOutsideJSON(t *testing.T) {
 // method's scheduling classification for each supplied outcome.
 func TestOpenAIForwardSucceededForScheduling(t *testing.T) {
 	require.True(t, schedulingSucceeded(nil))
-	require.True(t, schedulingSucceeded(&OpenAIResult{}))
-	require.True(t, schedulingSucceeded(&OpenAIResult{
-		OpenAIWSMode:          true,
-		UpstreamTerminalEvent: "response.completed",
+	require.True(t, schedulingSucceeded(&Observation{}))
+	require.True(t, schedulingSucceeded(&Observation{
+		ConversationResult: ConversationResult{OpenAIWSMode: true, UpstreamTerminalEvent: "response.completed"},
 	}))
-	require.False(t, schedulingSucceeded(&OpenAIResult{
-		OpenAIWSMode:          true,
-		UpstreamTerminalEvent: "response.failed",
+	require.False(t, schedulingSucceeded(&Observation{
+		ConversationResult: ConversationResult{OpenAIWSMode: true, UpstreamTerminalEvent: "response.failed"},
 	}))
 }
 
 // schedulingSucceeded delegates a test result to its scheduling classifier.
 // Nil and ordinary zero-value results follow that method's legacy success path,
 // while a declared failed WebSocket terminal returns false.
-func schedulingSucceeded(result *OpenAIResult) bool {
+func schedulingSucceeded(result *Observation) bool {
 	return result.SucceededForScheduling()
 }

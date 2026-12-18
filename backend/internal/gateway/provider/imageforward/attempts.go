@@ -11,7 +11,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -133,7 +133,7 @@ func (d *Dependencies) executeOpenAIAttempt(
 		}
 		diag.RawMessage = logredact.SanitizeUpstreamQueries(err.Error())
 		diag.Retryable = true
-		diag.FailoverErr = &forwardcore.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
+		diag.FailoverErr = &failover.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
 		return diag
 	}
 
@@ -156,7 +156,7 @@ func (d *Dependencies) executeOpenAIAttempt(
 			}
 			diag.RawMessage = logredact.SanitizeUpstreamQueries(err.Error())
 			diag.Retryable = true
-			diag.FailoverErr = &forwardcore.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
+			diag.FailoverErr = &failover.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
 			return diag
 		}
 		upstreamReq.Header.Set("Content-Type", "application/json")
@@ -184,7 +184,7 @@ func (d *Dependencies) executeOpenAIAttempt(
 				}
 				diag.RawMessage = logredact.SanitizeUpstreamQueries(headerErr.Error())
 				diag.Retryable = true
-				diag.FailoverErr = &forwardcore.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
+				diag.FailoverErr = &failover.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
 				return diag
 			}
 			for key, values := range authHeaders {
@@ -258,7 +258,7 @@ func (d *Dependencies) executeOpenAIAttempt(
 			safeErr := logredact.SanitizeUpstreamQueries(transportErr.Error())
 			diag.RawMessage = safeErr
 			diag.Retryable = true
-			diag.FailoverErr = &forwardcore.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
+			diag.FailoverErr = &failover.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
 			return diag.FailoverErr
 		},
 		ReadErrorBody: func(resp *http.Response) []byte {
@@ -322,7 +322,7 @@ func (d *Dependencies) executeOpenAIAttempt(
 					if !oauth && gatewayprovider.IsOpenAIHTTPUpstreamAccessStateError(resp.StatusCode, upstreamMsg, respBody) {
 						return gatewayprovider.NewOpenAIUpstreamFailure(resp.StatusCode, resp.Header, respBody, upstreamMsg, retrySame)
 					}
-					return &forwardcore.UpstreamFailoverError{
+					return &failover.UpstreamFailoverError{
 						StatusCode:              resp.StatusCode,
 						ResponseBody:            respBody,
 						RetryableOnSameProvider: retrySame,
@@ -333,7 +333,7 @@ func (d *Dependencies) executeOpenAIAttempt(
 				},
 			})
 			retryAgent = recovered
-			if failoverErr, ok := errors.AsType[*forwardcore.UpstreamFailoverError](failureErr); ok {
+			if failoverErr, ok := errors.AsType[*failover.UpstreamFailoverError](failureErr); ok {
 				diag.FailoverErr = failoverErr
 				diag.Retryable = true
 			}
@@ -449,7 +449,7 @@ func (d *Dependencies) resolveOpenAIHTTPResponseFailure(
 			return decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(target), resp.StatusCode, gatewayprovider.ShouldFailoverOpenAIResponse(resp.StatusCode, upstreamMsg, body))
 		},
 		NewFailover: func() error {
-			failoverErr := &forwardcore.UpstreamFailoverError{
+			failoverErr := &failover.UpstreamFailoverError{
 				StatusCode:              resp.StatusCode,
 				ResponseBody:            body,
 				RetryableOnSameProvider: decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(target), resp.StatusCode),
@@ -522,7 +522,7 @@ func (d *Dependencies) handleOpenAIOAuthBodyError(
 		diag.RawMessage = message
 		if decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(target), statusCode, true) {
 			diag.Retryable = true
-			failoverErr := &forwardcore.UpstreamFailoverError{
+			failoverErr := &failover.UpstreamFailoverError{
 				StatusCode:              statusCode,
 				ResponseBody:            responseBody,
 				ResponseHeaders:         headers,
@@ -713,7 +713,7 @@ func (d *Dependencies) executeGeminiAttempt(
 			diag.RawMessage = semErr.Message
 			if semErr.Retryable {
 				diag.Retryable = true
-				diag.FailoverErr = &forwardcore.UpstreamFailoverError{
+				diag.FailoverErr = &failover.UpstreamFailoverError{
 					StatusCode:              http.StatusBadGateway,
 					ResponseHeaders:         exchange.Headers,
 					RetryableOnSameProvider: target.View().IsPoolMode(),
@@ -753,7 +753,7 @@ func (d *Dependencies) executeGeminiAttempt(
 		if shouldFailoverGeminiHTTP(status) && !isUserInputErrorCode(classified.Code) {
 			diag.Retryable = true
 			retrySame := target.View().IsPoolMode() && target.View().IsPoolModeRetryableStatus(status)
-			diag.FailoverErr = &forwardcore.UpstreamFailoverError{
+			diag.FailoverErr = &failover.UpstreamFailoverError{
 				StatusCode:              max(status, http.StatusBadGateway),
 				ResponseBody:            exchange.ErrorBody,
 				ResponseHeaders:         exchange.Headers,
@@ -802,7 +802,7 @@ func (d *Dependencies) executeGrokAttempt(
 			diag.RawMessage = logredact.SanitizeUpstreamQueries(probeErr.Error())
 		}
 		diag.Retryable = true
-		diag.FailoverErr = &forwardcore.UpstreamFailoverError{StatusCode: http.StatusServiceUnavailable}
+		diag.FailoverErr = &failover.UpstreamFailoverError{StatusCode: http.StatusServiceUnavailable}
 		return diag
 	}
 
@@ -814,7 +814,7 @@ func (d *Dependencies) executeGrokAttempt(
 	if urlErr != nil {
 		diag.RawMessage = logredact.SanitizeUpstreamQueries(urlErr.Error())
 		diag.Retryable = true
-		diag.FailoverErr = &forwardcore.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
+		diag.FailoverErr = &failover.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
 		return diag
 	}
 	diag.UpstreamURL = logredact.SafeUpstreamURL(targetURL)
@@ -828,7 +828,7 @@ func (d *Dependencies) executeGrokAttempt(
 		}
 		diag.RawMessage = logredact.SanitizeUpstreamQueries(tokenErr.Error())
 		diag.Retryable = true
-		diag.FailoverErr = &forwardcore.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
+		diag.FailoverErr = &failover.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
 		return diag
 	}
 
@@ -869,7 +869,7 @@ func (d *Dependencies) executeGrokAttempt(
 			}
 			diag.RawMessage = logredact.SanitizeUpstreamQueries(exchangeErr.Error())
 			diag.Retryable = true
-			diag.FailoverErr = &forwardcore.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
+			diag.FailoverErr = &failover.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
 			return diag.FailoverErr
 		},
 		BeforeResponse: func(resp *http.Response) (bool, error) {
@@ -910,7 +910,7 @@ func (d *Dependencies) executeGrokAttempt(
 			diag.StatusCode = http.StatusBadGateway
 			diag.RawMessage = missing.Error()
 			diag.Retryable = true
-			diag.FailoverErr = &forwardcore.UpstreamFailoverError{
+			diag.FailoverErr = &failover.UpstreamFailoverError{
 				StatusCode:      http.StatusBadGateway,
 				ResponseBody:    missing.Body,
 				ResponseHeaders: missing.Headers,
@@ -959,7 +959,7 @@ func (d *Dependencies) handleGrokHTTPError(
 			return true, gatewayprovider.GrokContentPolicyClientMessage(body)
 		},
 		Generic: decision.ShouldReturnGenericError,
-		Failover: func() *forwardcore.UpstreamFailoverError {
+		Failover: func() *failover.UpstreamFailoverError {
 			failure := gatewayprovider.GrokFailure(target, resp.StatusCode, resp.Header, body, decision)
 			if failure != nil {
 				diag.Retryable = true

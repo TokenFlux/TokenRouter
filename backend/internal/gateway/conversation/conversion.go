@@ -1,4 +1,4 @@
-package forward
+package conversation
 
 import (
 	"bytes"
@@ -14,6 +14,8 @@ import (
 
 	"github.com/tidwall/gjson"
 
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
@@ -70,7 +72,7 @@ type MessagesTarget interface {
 	Reject(context.Context, int, string, []byte, string) error
 	ClientEffort([]byte, bool, string, string) *string
 	ThinkingFallback(*string, []byte, string) *string
-	ReadConverted(context.Context, *convert.Exchange, bool, string, string, *string, time.Time) (*Result, error)
+	ReadConverted(context.Context, *convert.Exchange, bool, string, string, *string, time.Time) (*gatewayexecution.NativeResult, error)
 }
 
 type platformMessages struct{ ConvertedMessagesPorts }
@@ -95,7 +97,7 @@ func AsConverted(
 	p ConvertedMessagesPorts,
 	in ConversionInput,
 	body []byte,
-) (*Result, error) {
+) (*gatewayexecution.NativeResult, error) {
 	if source != protocolcore.ProtocolOpenAIResponses &&
 		source != protocolcore.ProtocolOpenAIChatCompletions &&
 		source != protocolcore.ProtocolGeminiGenerateContent {
@@ -159,7 +161,7 @@ func AsConverted(
 // RunMessagesConversion converts once, then rebuilds the signed request for
 // at most one recoverable rejection. A failed rebuild never reuses the first
 // response, and a final rejection is read only once even after partial I/O.
-func RunMessagesConversion(ctx context.Context, in MessagesConversion, p MessagesTarget) (*Result, error) {
+func RunMessagesConversion(ctx context.Context, in MessagesConversion, p MessagesTarget) (*gatewayexecution.NativeResult, error) {
 	source, body := in.Source, in.Body
 	originalModel, mappedModel := in.ClientModel, in.UpstreamModel
 	dialect := in.Dialect
@@ -367,7 +369,7 @@ func (p platformMessages) Reject(ctx context.Context, status int, mappedModel st
 		return p.FailoverError(status, respBody, decision.RetrySameProvider)
 	}
 
-	p.WriteClientError(MapStatus(status), "server_error", upstreamMsg)
+	p.WriteClientError(failover.MapStatus(status), "server_error", upstreamMsg)
 	return fmt.Errorf("upstream error: %d %s", status, upstreamMsg)
 }
 

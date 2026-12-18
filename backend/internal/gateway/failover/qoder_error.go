@@ -1,4 +1,4 @@
-package forward
+package failover
 
 // qoder_error.go defines the captured upstream and client-facing fields of a
 // classified Qoder error. Qoder error display can use a normalized client

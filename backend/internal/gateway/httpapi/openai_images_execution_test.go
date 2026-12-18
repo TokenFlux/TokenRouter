@@ -29,7 +29,8 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
@@ -56,9 +57,9 @@ type openAIOAuthImageActualSizeTestRun struct {
 	// result, recorder and upstream describe one completed fixture exchange.
 	// They retain execution output, delivered bytes and captured request respectively,
 	// so dimension assertions compare the same image across those representations.
-	result   *forwardcore.OpenAIResult  // retained image execution observations
-	recorder *httptest.ResponseRecorder // captured client response bytes
-	upstream *auxiliaryHTTPRecorder     // captured upstream request fixture
+	result   *gatewayexecution.Observation // retained image execution observations
+	recorder *httptest.ResponseRecorder    // captured client response bytes
+	upstream *auxiliaryHTTPRecorder        // captured upstream request fixture
 }
 
 // failingOpenAIImageWriter injects client write failure after a configured
@@ -126,7 +127,7 @@ func TestForwardImagesHeartbeatBeforeResponseHeaders(t *testing.T) {
 				provider := newOpenAIImagesAPIKeyProvider()
 				provider.Record.Type = kind
 				provider.Record.Credentials["access_token"] = "fixture-access-token"
-				var result *forwardcore.OpenAIResult
+				var result *gatewayexecution.Observation
 				var forwardErr error
 				finished := make(chan struct{})
 				router := gin.New()
@@ -225,7 +226,7 @@ func TestForwardImagesJSONBodyKeepalive(t *testing.T) {
 						provider := newOpenAIImagesAPIKeyProvider()
 						provider.Record.Type = kind
 						provider.Record.Credentials["access_token"] = "fixture-access-token"
-						var result *forwardcore.OpenAIResult
+						var result *gatewayexecution.Observation
 						var forwardErr error
 						finished := make(chan struct{})
 						// Snapshots share the heartbeat mutex so both earlier and later ticks
@@ -379,7 +380,7 @@ func TestForwardImagesHeaderErrorsPreserveFraming(t *testing.T) {
 						} else {
 							var imageErr *upstreamopenai.OpenAIImagesUpstreamError
 							require.ErrorAs(t, err, &imageErr)
-							var retry *forwardcore.UpstreamFailoverError
+							var retry *failover.UpstreamFailoverError
 							require.False(t, errors.As(err, &retry))
 						}
 						if delayed {
@@ -546,7 +547,7 @@ func TestForwardImagesHeartbeatOnlyRetryKeepsOutputUnstarted(t *testing.T) {
 					provider.Record.Credentials["access_token"] = "fixture-access-token"
 					result, err := svc.ForwardImages(imagePlan(c.Request.Context(), parsed), c, provider, body, parsed)
 					require.Nil(t, result)
-					var retry *forwardcore.UpstreamFailoverError
+					var retry *failover.UpstreamFailoverError
 					require.ErrorAs(t, err, &retry)
 					require.Equal(t, -1, HeartbeatAdjustedWrittenSize(c))
 					require.NotContains(t, rec.Body.String(), "event: error")
@@ -628,7 +629,7 @@ func TestOpenAIImagesJSONKeepalive_HeartbeatBeforeForwardStillFailsOver(t *testi
 	result, err := svc.ForwardImages(imagePlan(context.Background(), parsed), c, provider, body, parsed)
 
 	require.Nil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.Equal(t, http.StatusBadGateway, failoverErr.StatusCode)
 	require.Contains(t, string(failoverErr.ResponseBody), "temporarily unavailable")
@@ -1017,7 +1018,7 @@ func TestOpenAIGatewayServiceForwardImages_ImageRateLimitReturnsFailoverAndCools
 	result, err := svc.ForwardImages(imagePlan(context.Background(), parsed), c, provider, body, parsed)
 
 	require.Nil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.Equal(t, http.StatusTooManyRequests, failoverErr.StatusCode)
 	require.Contains(t, string(failoverErr.ResponseBody), "input-images per min")
@@ -1065,7 +1066,7 @@ func TestOpenAIGatewayServiceForwardImages_TextFallbackDoesNotCoolImageCapabilit
 
 	require.Nil(t, result)
 	require.Error(t, err)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.False(t, failoverErr.RetryableOnSameProvider)
 	// The text-only result permits this request to retry on another provider.
@@ -1247,7 +1248,7 @@ func TestImagesHonorsRoutableCredentials(t *testing.T) {
 	result, err := svc.ForwardImages(imagePlan(context.Background(), parsed), c, provider, nil, parsed)
 
 	require.Nil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.Equal(t, http.StatusTooManyRequests, failoverErr.StatusCode)
 	require.True(t, failoverErr.RetryableOnSameProvider)
@@ -1976,7 +1977,7 @@ func TestOpenAIGatewayServiceForwardImages_OAuthNonStreamServerErrorReturnsFailo
 	result, err := svc.ForwardImages(imagePlan(context.Background(), parsed), c, provider, body, parsed)
 
 	require.Nil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.Equal(t, http.StatusBadGateway, failoverErr.StatusCode)
 	require.Contains(t, string(failoverErr.ResponseBody), "temporarily unavailable")
@@ -2017,7 +2018,7 @@ func TestOpenAIGatewayServiceForwardImages_OAuth429CarriesSameProviderRetryWindo
 	result, err := svc.ForwardImages(imagePlan(context.Background(), parsed), c, provider, body, parsed)
 
 	require.Nil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.True(t, failoverErr.RetryableOnSameProvider)
 	require.Equal(t, time.Second, failoverErr.RetryFailure().SameProviderRetryDelay)
@@ -2139,13 +2140,13 @@ func TestOpenAIGatewayServiceForwardImages_APIKeyAccessStateUsesTypedFailover(t 
 	result, err := svc.ForwardImages(imagePlan(context.Background(), parsed), c, provider, body, parsed)
 
 	require.Nil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.Equal(t, http.StatusForbidden, failoverErr.StatusCode)
-	require.Equal(t, forwardcore.GatewayFailureStageProviderAuth, failoverErr.Stage)
-	require.Equal(t, forwardcore.GatewayFailureScopeProvider, failoverErr.Scope)
-	require.Equal(t, forwardcore.OpenAIUpstreamAccessStateReason, failoverErr.Reason)
-	require.Equal(t, forwardcore.NextProviderRetry, failoverErr.NextProviderAction)
+	require.Equal(t, failover.GatewayFailureStageProviderAuth, failoverErr.Stage)
+	require.Equal(t, failover.GatewayFailureScopeProvider, failoverErr.Scope)
+	require.Equal(t, failover.OpenAIUpstreamAccessStateReason, failoverErr.Reason)
+	require.Equal(t, failover.NextProviderRetry, failoverErr.NextProviderAction)
 	require.Equal(t, http.StatusBadGateway, failoverErr.ClientStatusCode)
 	require.Equal(t, "Upstream access is temporarily unavailable, please retry later", failoverErr.ClientMessage)
 	require.False(t, failoverErr.RetryableOnSameProvider)
@@ -2554,7 +2555,7 @@ func TestOpenAIGatewayServiceForwardImages_OAuthStreamingServerErrorBeforeFlushR
 	result, err := svc.ForwardImages(imagePlan(context.Background(), parsed), c, provider, body, parsed)
 
 	require.Nil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.Equal(t, http.StatusBadGateway, failoverErr.StatusCode)
 	require.Contains(t, string(failoverErr.ResponseBody), "temporarily unavailable")
@@ -2605,7 +2606,7 @@ func TestOpenAIGatewayServiceForwardImages_OAuthStreamingServerErrorAfterFlushDo
 	result, err := svc.ForwardImages(imagePlan(context.Background(), parsed), c, provider, body, parsed)
 
 	require.Nil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.False(t, errors.As(err, &failoverErr))
 	var upstreamErr *upstreamopenai.OpenAIImagesUpstreamError
 	require.ErrorAs(t, err, &upstreamErr)

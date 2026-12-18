@@ -10,6 +10,7 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -47,7 +48,7 @@ type NativeAnthropicKind uint8
 // Output effort observed after model preparation is recorded on
 // RequestedReasoningEffort separately from its thinking-derived display
 // fallback, and partial reader observations can accompany a stream error.
-func ForwardNativeMessages(ctx context.Context, body []byte, defaultMappedModel string, p NativeAnthropicPorts) (*Result, error) {
+func ForwardNativeMessages(ctx context.Context, body []byte, defaultMappedModel string, p NativeAnthropicPorts) (*gatewayexecution.Observation, error) {
 	profile := p.Profile()
 	startTime := time.Now()
 

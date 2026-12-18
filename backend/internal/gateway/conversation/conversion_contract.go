@@ -1,10 +1,12 @@
-package forward
+package conversation
 
 import (
 	"context"
 	"encoding/json"
 	"time"
 
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 )
 
@@ -25,14 +27,6 @@ type ConversionInput struct {
 	ClientModel  string // out-of-band requested client model name
 	MappedModel  string // out-of-band group-mapped model name
 	ClientStream *bool  // out-of-band client streaming mode override
-}
-
-// ErrorDecision holds provider policy choices consumed before client error display.
-type ErrorDecision struct {
-	// Generic selects the generic envelope before recovery in conversion/count
-	// handling; Failover permits recovery, and RetrySameProvider accompanies its
-	// signal. Status-qualified Messages HTTP paths use their own failover predicate.
-	Generic, Failover, RetrySameProvider bool // generic error selection; provider failover permission; same-provider retry permission
 }
 
 // Response holds upstream HTTP response metadata and the transport close callback.
@@ -116,11 +110,11 @@ type ConvertedMessagesPorts interface {
 	// Health evaluates provider error policy from upstream status, captured error
 	// bytes, and mapped model. Returned Generic, Failover, and RetrySameProvider
 	// flags govern final client error or outer provider switching.
-	Health(context.Context, int, []byte, string) ErrorDecision
+	Health(context.Context, int, []byte, string) failover.ErrorDecision
 	// FailoverNotice records provider failover telemetry before returning a
 	// recovery error to the outer provider selection loop.
 	FailoverNotice(int, string)
-	// FailoverError constructs a gateway UpstreamFailoverError carrying source
+	// FailoverError constructs a gateway failover.UpstreamFailoverError carrying source
 	// status, captured error bytes, and same-provider retry eligibility. Outer
 	// attempt loops inspect this signal to select a replacement provider.
 	FailoverError(int, []byte, bool) error
@@ -131,17 +125,5 @@ type ConvertedMessagesPorts interface {
 	// ReadConverted reads the accepted upstream response stream through the shared
 	// merged streaming or buffered converter and returns usage and model
 	// observations. Partial usage observations can accompany returned stream errors.
-	ReadConverted(context.Context, *convert.Exchange, bool, string, string, *string, time.Time) (*Result, error)
-}
-
-// MapStatus returns 502 for source statuses at least 500 and otherwise retains
-// the supplied status. Conversion uses this for final client error output after
-// provider health and recovery have used the original upstream status.
-func MapStatus(status int) int {
-	// Present server failures as gateway errors after health policy has used
-	// the source status, keeping client display separate from that recovery decision.
-	if status >= 500 {
-		return 502
-	}
-	return status
+	ReadConverted(context.Context, *convert.Exchange, bool, string, string, *string, time.Time) (*gatewayexecution.NativeResult, error)
 }

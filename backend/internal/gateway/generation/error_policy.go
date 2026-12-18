@@ -3,7 +3,7 @@ package generation
 import (
 	"fmt"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 )
 
 // error_policy.go orders media failure classification, provider policy
@@ -43,7 +43,7 @@ type GrokFailurePorts struct {
 	// 500 response and returns before any failover or final display rewrite.
 	Generic func() bool // generic response policy predicate
 	// Failover returns the already classified failure or nil for a terminal response.
-	Failover func() *forward.UpstreamFailoverError
+	Failover func() *failover.UpstreamFailoverError
 	// Observe runs on each selected failure path before response writing or
 	// failover construction. The callback owns retaining any captured
 	// request/provider evidence.

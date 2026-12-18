@@ -13,7 +13,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/searchtools"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
@@ -204,7 +205,7 @@ func (r *gatewayStandaloneSearchRun) Select(ctx context.Context, model string, e
 // search recovery. Wrapped failover errors are recognized through the error
 // chain; other errors remain terminal for the standalone loop.
 func (r *gatewayStandaloneSearchRun) CanSwitch(err error) bool {
-	var failure *forwardcore.UpstreamFailoverError
+	var failure *failover.UpstreamFailoverError
 	return errors.As(err, &failure) && failure.ShouldRetryNextProvider()
 }
 
@@ -301,7 +302,7 @@ func (r *gatewayStandaloneSearchRun) Complete(c *gin.Context, req searchtools.St
 	// remain available. The worker closure reads completionInput, so later
 	// request cleanup cannot replace its recording identities.
 	completionInput := gatewaycapture.CaptureMessages(CompletionContext(c), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			Model:       "grok-" + strings.ReplaceAll(searchLabel, "_", "-"),
 			SearchCount: 1,
 			Duration:    0,

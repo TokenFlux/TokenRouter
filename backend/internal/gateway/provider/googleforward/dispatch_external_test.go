@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/googleforward"
@@ -53,7 +53,7 @@ func TestAntigravityClassifiedExchangeFailure(t *testing.T) {
 			p.Record.Credentials["pool_mode"] = true
 			p.Record.Credentials["pool_mode_retry_count"] = 2
 			_, e := svc.ForwardConverted(t.Context(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), p, protocol.ProtocolAnthropicMessages, body)
-			var f *forward.UpstreamFailoverError
+			var f *failover.UpstreamFailoverError
 			require.False(t, c.Writer.Written())
 			require.Empty(t, w.Body.String())
 			require.Equal(t, 1, stub.callCount)
@@ -114,7 +114,7 @@ func TestGeminiCredentialFailureDoesNotExposeCause(t *testing.T) {
 			c, rec = newAntigravityCompatContext(http.MethodPost, "/v1/messages", nil)
 			_, err = svc.ForwardConverted(t.Context(), gatewayhttp.NewGoogleBoundary(c, svc.Options, false), p, protocol.ProtocolAnthropicMessages, []byte(`{"model":"gemini-2.5-flash","max_tokens":64,"messages":[{"role":"user","content":"hello"}]}`))
 		}
-		var failure *forward.UpstreamFailoverError
+		var failure *failover.UpstreamFailoverError
 		require.ErrorAs(t, err, &failure)
 		require.True(t, failure.IsCredentialFailure())
 		require.False(t, c.Writer.Written())

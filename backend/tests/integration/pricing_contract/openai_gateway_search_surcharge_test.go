@@ -9,7 +9,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 )
 
@@ -40,7 +40,7 @@ func TestCalculateOpenAIRecordUsageCost_SearchIsAdditiveToTokens(t *testing.T) {
 	// million tokens. 1,000 input and 500 output tokens cost $0.0105, plus $1
 	// for 100 searches.
 	cost, err := svc.CalculateOpenAIRecordUsageCostAt(
-		context.Background(), gatewaycapture.ProjectOpenAICompletionResult(&forwardcore.OpenAIResult{SearchCount: 100}, nil), apiKey, []string{"claude-sonnet-4"},
+		context.Background(), gatewaycapture.ProjectOpenAICompletionResult(&gatewayexecution.Observation{ToolResult: gatewayexecution.ToolResult{SearchCount: 100}}, nil), apiKey, []string{"claude-sonnet-4"},
 		1.0,
 		1.0,
 		1.0,
@@ -74,7 +74,7 @@ func TestCalculateOpenAIRecordUsageCost_SearchOnlyWhenNoTokenPricing(t *testing.
 	// return the search-only breakdown instead of a
 	// selected-model pricing error.
 	cost, err := svc.CalculateOpenAIRecordUsageCostAt(
-		context.Background(), gatewaycapture.ProjectOpenAICompletionResult(&forwardcore.OpenAIResult{SearchCount: 100}, nil), apiKey, nil,
+		context.Background(), gatewaycapture.ProjectOpenAICompletionResult(&gatewayexecution.Observation{ToolResult: gatewayexecution.ToolResult{SearchCount: 100}}, nil), apiKey, nil,
 		1.0,
 		1.0,
 		1.0,
@@ -106,7 +106,7 @@ func TestCalculateOpenAIRecordUsageCost_TokenPricingErrorNotSwallowedBySearch(t 
 	// Keep a nonempty unknown candidate in this row. Removing that candidate
 	// would exercise the separate search-only branch instead of token failure.
 	cost, err := svc.CalculateOpenAIRecordUsageCostAt(
-		context.Background(), gatewaycapture.ProjectOpenAICompletionResult(&forwardcore.OpenAIResult{SearchCount: 100}, nil), apiKey, []string{"totally-unknown-model-xyz-no-pricing"},
+		context.Background(), gatewaycapture.ProjectOpenAICompletionResult(&gatewayexecution.Observation{ToolResult: gatewayexecution.ToolResult{SearchCount: 100}}, nil), apiKey, []string{"totally-unknown-model-xyz-no-pricing"},
 		1.0,
 		1.0,
 		1.0,

@@ -18,7 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messageforward"
@@ -98,7 +98,7 @@ func TestHandleNonStreamingResponse_NonJSON2xxTriggersFailover(t *testing.T) {
 	usage, err := nonStreamResponseFixture(svc, context.Background(), resp, c, &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 1}}, "claude-sonnet-4-6", "claude-sonnet-4-6")
 
 	require.Nil(t, usage)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.True(t, errors.As(err, &failoverErr))
 	require.Equal(t, http.StatusBadGateway, failoverErr.StatusCode)
 	require.Equal(t, body, failoverErr.ResponseBody)
@@ -153,7 +153,7 @@ func TestHandleNonStreamingResponseAnthropicAPIKeyPassthrough_NonJSON2xxTriggers
 	usage, err := passthroughResponseFixture(svc, context.Background(), resp, c, &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 2}})
 
 	require.Nil(t, usage)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.True(t, errors.As(err, &failoverErr))
 	require.Equal(t, http.StatusBadGateway, failoverErr.StatusCode)
 	require.Equal(t, body, failoverErr.ResponseBody)
@@ -229,7 +229,7 @@ func TestHandleNonStreamingResponse_NonJSON2xxMatchesModelScopedTempUnschedulabl
 
 	_, err := nonStreamResponseFixture(svc, context.Background(), resp, c, provider, "claude-sonnet-4-6", "claude-sonnet-4-6")
 
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.True(t, errors.As(err, &failoverErr))
 	require.Equal(t, http.StatusBadGateway, failoverErr.StatusCode)
 	require.Equal(t, body, failoverErr.ResponseBody)
@@ -256,7 +256,7 @@ func TestAnthropicPriorHeartbeatPreservesReadFailureBoundary(t *testing.T) {
 	result, err := streamResponseFixture(svc, context.Background(), resp, c, &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 1}}, time.Now(), "model", "model", false)
 	require.Error(t, err)
 	require.NotNil(t, result)
-	var failover *forwardcore.UpstreamFailoverError
+	var failover *failover.UpstreamFailoverError
 	require.False(t, errors.As(err, &failover))
 	require.Contains(t, rec.Body.String(), "stream_read_error")
 	require.Equal(t, "prior", c.Writer.Header().Get("X-Fixture"))
@@ -744,7 +744,7 @@ func TestHandleStreamingResponse_StreamReadErrorBeforeOutput_TriggersFailover(t 
 	require.Error(t, err)
 	require.Nil(t, result, "失败移交场景下不应返回 streamingResult")
 
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.True(t, errors.As(err, &failoverErr), "未输出过字节时 stream read error 必须包成 UpstreamFailoverError，期望: %v", err)
 	require.Equal(t, http.StatusBadGateway, failoverErr.StatusCode)
 	require.True(t, failoverErr.RetryableOnSameProvider, "GOAWAY 类错误应允许同提供商重试")
@@ -791,7 +791,7 @@ func TestHandleStreamingResponse_StreamReadErrorAfterOutput_PassesThrough(t *tes
 	require.NotNil(t, result, "透传场景下应返回已收集的 streamingResult")
 
 	// Once output starts, a read error cannot request failover.
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.False(t, errors.As(err, &failoverErr), "已经向客户端写过字节时不能再 failover")
 
 	// The Anthropic SSE error includes a machine-readable stream_read_error
@@ -833,7 +833,7 @@ func TestHandleStreamingResponse_FailoverBodyDoesNotLeakAddresses(t *testing.T) 
 	_, err := streamResponseFixture(svc, context.Background(), resp, c, &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 1}}, time.Now(), "model", "model", false)
 	require.Error(t, err)
 
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.True(t, errors.As(err, &failoverErr))
 
 	body := string(failoverErr.ResponseBody)

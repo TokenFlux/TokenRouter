@@ -16,7 +16,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
@@ -134,7 +134,7 @@ func TestCompleteGrokRecordsVideoTerminalState(t *testing.T) {
 			tasks := gatewayvideo.NewVideoTasks(nil, nil, gatewayvideo.VideoOptions{})
 			runtime := New(Bindings{Dependencies: gatewayhttp.OpenAIDependencies{Gateway: true}, VideoTasks: func() *gatewayvideo.VideoTasks { return tasks }})
 			adapter := &generationRequestAdapter{h: runtime, apiKey: &apikey.APIKey{ID: 1}, selection: &gatewayadapter.SelectionResult{Provider: &gatewayadapter.ExecutionProvider{}}, endpoint: grok.GrokMediaEndpointVideoStatus, requestID: "video-1"}
-			adapter.completeGrok(ctx, &forward.OpenAIResult{VideoState: state})
+			adapter.completeGrok(ctx, &gatewayexecution.Observation{VideoResult: gatewayexecution.VideoResult{VideoState: state}})
 			require.Equal(t, state, child.State)
 			require.Equal(t, "poll", child.ParentRequestID)
 			require.Contains(t, child.Aliases, telemetry.RequestAlias{Kind: "billing", Value: "grok-video:video-1"})
@@ -168,7 +168,7 @@ func TestGenerationCompletionKeepsDispatchThroughForwarding(t *testing.T) {
 			exchange := telemetry.BeginRequestAttempt(root, 0)
 			ref := telemetry.RequestAttemptFromContext(exchange)
 			telemetry.ObserveRequestHeaders(exchange, ref, headers, 200)
-			source := &forward.OpenAIResult{RequestAttempt: ref, Model: "model", ResponseID: "resp_generation", UpstreamHeaders: headers}
+			source := &gatewayexecution.Observation{RequestAttempt: ref, ModelIdentity: gatewayexecution.ModelIdentity{Model: "model"}, ResponseID: "resp_generation", UpstreamHeaders: headers}
 			platform := capability.PlatformOpenAI
 			if video {
 				source.VideoCount = 1
@@ -188,10 +188,10 @@ func TestGenerationCompletionKeepsDispatchThroughForwarding(t *testing.T) {
 					},
 				},
 				Platform: PlatformPorts{
-					Images: func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, []byte, *upstream.ImageRequest, ...egress.TLSFingerprintRouterMatchResult) (*forward.OpenAIResult, error) {
+					Images: func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, []byte, *upstream.ImageRequest, ...egress.TLSFingerprintRouterMatchResult) (*gatewayexecution.Observation, error) {
 						return source, nil
 					},
-					GrokMedia: func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, grok.GrokMediaEndpoint, string, *upstream.ImageRequest, []byte, string) (*forward.OpenAIResult, error) {
+					GrokMedia: func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, grok.GrokMediaEndpoint, string, *upstream.ImageRequest, []byte, string) (*gatewayexecution.Observation, error) {
 						return source, nil
 					},
 				},

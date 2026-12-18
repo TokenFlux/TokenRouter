@@ -14,7 +14,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -83,7 +82,7 @@ func TestCountTokensNativeHTTPAttemptContract(t *testing.T) {
 			t.Fatal("未预期的选择失败")
 			return false
 		},
-		Failure: func(*gin.Context, *forwardcore.UpstreamFailoverError, string, bool) { t.Fatal("未预期的耗尽") },
+		Failure: func(*gin.Context, *failover.UpstreamFailoverError, string, bool) { t.Fatal("未预期的耗尽") },
 	}
 	handler := NewCountTokensHandler(1<<20, 2, ports, fixture)
 	response := httptest.NewRecorder()

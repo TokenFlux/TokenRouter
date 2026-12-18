@@ -12,7 +12,7 @@ import (
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	gatewayaudio "github.com/TokenFlux/TokenRouter/internal/gateway/audio"
 	gatewayembedding "github.com/TokenFlux/TokenRouter/internal/gateway/embedding"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
@@ -412,7 +412,7 @@ func (p mediaHTTPAdapter) EndVoice(c *gin.Context, f *gatewayaudio.VoiceFailure)
 	if f == nil {
 		return
 	}
-	if last, ok := errors.AsType[*forwardcore.UpstreamFailoverError](f.Last); ok {
+	if last, ok := errors.AsType[*failover.UpstreamFailoverError](f.Last); ok {
 		p.h.bindings.Common.Support.HandleFailoverExhausted(c, last, false)
 	} else if f.NoProviders {
 		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, 503, "api_error", "No available Grok providers")

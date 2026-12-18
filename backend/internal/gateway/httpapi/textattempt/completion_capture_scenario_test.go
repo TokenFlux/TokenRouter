@@ -17,7 +17,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
@@ -89,10 +89,13 @@ func TestCompletionCaptureBeforeSubmission(t *testing.T) {
 					sub := &billing.UserSubscription{ID: 50, Plan: &billing.SubscriptionPlan{GroupIDs: []int64{2}, GroupRateMultipliers: map[int64]float64{2: 1.5}}}
 					providerRate := 1.75
 					target := &gatewayprovider.ExecutionProvider{Record: provider.Record{ID: 40, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, RateMultiplier: &providerRate, LoadLocation: time.LoadLocation}}
-					result := &forward.OpenAIResult{
-						RequestID: "upstream-before", Model: "gpt-4o", UpstreamModel: "gpt-4o", UpstreamEndpoint: "/v1/responses",
-						Usage: openai.ForwardUsage{InputTokens: 10, OutputTokens: 6}, Duration: time.Second,
-						ImageCount: 1, ImageOutputSizes: []string{"1K"}, ImageSizeBreakdown: map[string]int{"1K": 1},
+					result := &gatewayexecution.Observation{
+						RequestID:        "upstream-before",
+						ModelIdentity:    gatewayexecution.ModelIdentity{Model: "gpt-4o", UpstreamModel: "gpt-4o"},
+						UpstreamEndpoint: "/v1/responses",
+						Usage:            openai.ForwardUsage{InputTokens: 10, OutputTokens: 6},
+						Duration:         time.Second,
+						ImageResult:      gatewayexecution.ImageResult{ImageCount: 1, ImageOutputSizes: []string{"1K"}, ImageSizeBreakdown: map[string]int{"1K": 1}},
 					}
 					if mode == "partial" {
 						result.ClientDisconnect = true
@@ -276,13 +279,13 @@ func TestAttemptForwardSkipsAndSharesCyberPayloadHash(t *testing.T) {
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 
 			cyberTasks := &syncCyberTasks{}
-			result := &forward.OpenAIResult{Model: "gpt-5", UpstreamModel: "gpt-5"}
+			result := &gatewayexecution.Observation{ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5", UpstreamModel: "gpt-5"}}
 			runtime := New(Bindings{
 				Support: &attemptsupport.Support{
 					Cyber: gatewayhttp.NewBoundCyberHandler(nil, nil, moderationflow.Runtime{Tasks: cyberTasks}),
 				},
 				Forward: ForwardPorts{
-					Exchange: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, gatewayhttp.TextExchange) (*forward.OpenAIResult, error) {
+					Exchange: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, gatewayhttp.TextExchange) (*gatewayexecution.Observation, error) {
 						return result, nil
 					},
 					MatchOpenAITLSFingerprintRouterForRequest: func(*gin.Context, *gatewayprovider.ExecutionProvider) egress.TLSFingerprintRouterMatchResult {
@@ -361,10 +364,9 @@ func TestAttemptForwardSkipsAndSharesCyberPayloadHash(t *testing.T) {
 			cyberRecording.Dependencies.Effects = cyberEffects
 			cyberTasks := &syncCyberTasks{}
 
-			result := &forward.OpenAIResult{
+			result := &gatewayexecution.Observation{
 				RequestID:     "upstream-cyber",
-				Model:         "gpt-4o",
-				UpstreamModel: "gpt-4o",
+				ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-4o", UpstreamModel: "gpt-4o"},
 				Usage:         openai.ForwardUsage{InputTokens: 4, OutputTokens: 2},
 			}
 			forwardErr := errors.New("upstream cyber policy violation")
@@ -377,7 +379,7 @@ func TestAttemptForwardSkipsAndSharesCyberPayloadHash(t *testing.T) {
 					}),
 				},
 				Forward: ForwardPorts{
-					Exchange: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, gatewayhttp.TextExchange) (*forward.OpenAIResult, error) {
+					Exchange: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, gatewayhttp.TextExchange) (*gatewayexecution.Observation, error) {
 						return result, forwardErr
 					},
 					MatchOpenAITLSFingerprintRouterForRequest: func(*gin.Context, *gatewayprovider.ExecutionProvider) egress.TLSFingerprintRouterMatchResult {

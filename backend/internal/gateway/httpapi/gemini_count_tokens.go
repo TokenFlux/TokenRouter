@@ -12,7 +12,7 @@ import (
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messageforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -64,7 +64,7 @@ type geminiOpenAICountSink struct {
 // selected provider whose resolved route protocol is not native Gemini
 // GenerateContent. Handled 404 unsupported outcomes and OAuth local-estimate
 // fallbacks write Google responses and return nil, while upstream failover
-// candidates return *forward.UpstreamFailoverError unwritten so the
+// candidates return *failover.UpstreamFailoverError unwritten so the
 // outer Gemini attempt loop can switch providers.
 func ForwardConvertedGeminiCountTokens(
 	ctx context.Context,
@@ -182,7 +182,7 @@ func forwardGeminiCountViaOpenAI(
 	if err != nil {
 		// Return a switchable failover signal without writing an HTTP response so
 		// multi-provider groups can try another candidate when token lookup fails.
-		return &forward.UpstreamFailoverError{
+		return &failover.UpstreamFailoverError{
 			StatusCode:   http.StatusBadGateway,
 			ResponseBody: []byte(`{"error":{"message":"Failed to get access token"}}`),
 			Platform:     target.Record.Platform,
@@ -223,7 +223,7 @@ func forwardGeminiCountViaOpenAI(
 			})
 			// Defer client presentation to Exhausted so sibling providers in the
 			// group can serve the count request after a transport failure.
-			return &forward.UpstreamFailoverError{
+			return &failover.UpstreamFailoverError{
 				StatusCode: http.StatusBadGateway,
 				Platform:   target.Record.Platform,
 			}
@@ -255,7 +255,7 @@ func forwardGeminiCountViaOpenAI(
 			}
 			defaultFailover := gatewayadapter.ShouldFailoverOpenAIResponse(resp.StatusCode, upstreamMsg, respBody)
 			if decision.ShouldFailover(gatewayadapter.ExecutionErrorPolicy(target), resp.StatusCode, defaultFailover) {
-				return &forward.UpstreamFailoverError{
+				return &failover.UpstreamFailoverError{
 					StatusCode:              resp.StatusCode,
 					Platform:                target.Record.Platform,
 					ResponseBody:            respBody,

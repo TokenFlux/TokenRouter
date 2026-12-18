@@ -21,7 +21,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/googleforward"
@@ -90,7 +90,7 @@ func TestGeminiNativeStreamFailurePreservesUsage(t *testing.T) {
 	require.NotNil(t, result)
 	require.Equal(t, 3, result.Usage.InputTokens)
 	require.Equal(t, 5, result.Usage.OutputTokens)
-	var failover *forwardcore.UpstreamFailoverError
+	var failover *failover.UpstreamFailoverError
 	require.False(t, errors.As(err, &failover))
 	require.Equal(t, http.StatusOK, recorder.Code)
 	require.Contains(t, recorder.Body.String(), "partial")
@@ -135,7 +135,7 @@ func TestGeminiForwardNative_PoolModeSkipped400PassthroughRealStatus(t *testing.
 
 	require.Nil(t, result)
 	require.Error(t, err)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.False(t, errors.As(err, &failoverErr), "池模式 400 不应换号")
 	require.Contains(t, err.Error(), "gemini upstream error: 400")
 	require.Equal(t, http.StatusBadRequest, rec.Code, "状态码应保真为上游 400")
@@ -152,7 +152,7 @@ func TestGeminiForwardNative_PoolModeSkipped503Failover(t *testing.T) {
 	result, err := svc.ForwardNative(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, false), geminiPoolModeAPIKeyProvider(), "gemini-2.5-flash", "generateContent", false, []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))
 
 	require.Nil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.True(t, errors.As(err, &failoverErr), "池模式 503 应换号")
 	require.Equal(t, http.StatusServiceUnavailable, failoverErr.StatusCode)
 	require.Zero(t, rec.Body.Len(), "换号场景不应写客户端响应")
@@ -190,7 +190,7 @@ func TestGeminiForwardNative_CustomCodesMiss500Failover(t *testing.T) {
 	result, err := svc.ForwardNative(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, false), geminiCustomCodesAPIKeyProvider(), "gemini-2.5-flash", "generateContent", false, []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))
 
 	require.Nil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.True(t, errors.As(err, &failoverErr), "自定义错误码未命中的 500 应换号")
 	require.Equal(t, http.StatusInternalServerError, failoverErr.StatusCode)
 	require.False(t, failoverErr.RetryableOnSameProvider, "非池模式不应同提供商重试")

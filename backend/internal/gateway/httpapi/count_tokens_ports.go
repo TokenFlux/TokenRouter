@@ -12,7 +12,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/counting"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -63,7 +62,7 @@ type CountExecutor interface {
 	// TempUnscheduleRetryableError applies provider feedback from a typed count failure.
 	// The count loop supplies the target ID and captured failure after policy
 	// classifies it; the implementation owns the provider's scheduling side effect.
-	TempUnscheduleRetryableError(context.Context, int64, *forwardcore.UpstreamFailoverError)
+	TempUnscheduleRetryableError(context.Context, int64, *failover.UpstreamFailoverError)
 }
 
 // CountHTTPPorts binds shared dependencies and creates request-specific attempt state.
@@ -87,7 +86,7 @@ type CountHTTPPorts struct {
 	BusinessError func(*gin.Context, error, bool, func(int, string, string, bool)) bool
 	// Failure writes the exhausted typed failure. A missing typed cause can pass
 	// nil, and callers invoke this before returning from the terminal count path.
-	Failure func(*gin.Context, *forwardcore.UpstreamFailoverError, string, bool)
+	Failure func(*gin.Context, *failover.UpstreamFailoverError, string, bool)
 }
 
 // countAttempt retains one HTTP count request across selection and prepared attempts.
@@ -320,7 +319,7 @@ func (b *countAttempt) Forward(_ failover.Selection) *failover.AttemptFailure {
 	if err == nil {
 		return nil
 	}
-	if original, ok := errors.AsType[*forwardcore.UpstreamFailoverError](err); ok {
+	if original, ok := errors.AsType[*failover.UpstreamFailoverError](err); ok {
 		return &failover.AttemptFailure{Cause: err, Policy: original.RetryFailure()}
 	}
 	return &failover.AttemptFailure{Cause: err}
@@ -366,7 +365,7 @@ func (b *countAttempt) Exhausted(selected failover.Selection, last *failover.Att
 // An absent last failure or unmatched cause passes nil to that writer.
 // The supplied platform identifies the last selection, or remains empty after selection exhaustion.
 func (b *countAttempt) exhausted(last *failover.AttemptFailure, platform string) {
-	var original *forwardcore.UpstreamFailoverError
+	var original *failover.UpstreamFailoverError
 	if last != nil {
 		errors.As(last.Cause, &original)
 	}
@@ -377,7 +376,7 @@ func (b *countAttempt) exhausted(last *failover.AttemptFailure, platform string)
 // The count loop supplies a nonnil failure. Causes without that type are
 // ignored, leaving provider feedback to the classification that produced the attempt failure.
 func (b *countAttempt) TempUnscheduleRetryableError(ctx context.Context, id int64, failure *failover.AttemptFailure) {
-	if original, ok := errors.AsType[*forwardcore.UpstreamFailoverError](failure.Cause); ok {
+	if original, ok := errors.AsType[*failover.UpstreamFailoverError](failure.Cause); ok {
 		b.ports.Executor.TempUnscheduleRetryableError(ctx, id, original)
 	}
 }

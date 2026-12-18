@@ -5,7 +5,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
@@ -41,19 +41,19 @@ func (a *attempt) classifyDispatch(ctx context.Context, target *gatewayprovider.
 			UpstreamStatusCode: status, UpstreamRequestID: limit.Headers.Get("x-request-id"),
 			Kind: "failover", Message: message,
 		})
-		return &forward.UpstreamFailoverError{Platform: platform, StatusCode: status, ResponseHeaders: limit.Headers, ResponseBody: limit.Body, ProviderBlocked: true}
+		return &failover.UpstreamFailoverError{Platform: platform, StatusCode: status, ResponseHeaders: limit.Headers, ResponseBody: limit.Body, ProviderBlocked: true}
 	}
 	dispatch, ok := errors.AsType[*upstream.DispatchError](err)
 	if !ok {
 		return err
 	}
 	if dispatch.Preparation {
-		return forward.ProviderPreparationFailure(platform)
+		return failover.ProviderPreparationFailure(platform)
 	}
-	failure := forward.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
+	failure := failover.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
 	if platform == capability.PlatformAntigravity && !dispatch.BeforeSend() {
 		// A request may already have reached the remote inference service.
-		failure.NextProviderAction = forward.NextProviderStop
+		failure.NextProviderAction = failover.NextProviderStop
 	}
 	return gatewayprovider.PoolFailure(target, failure)
 }

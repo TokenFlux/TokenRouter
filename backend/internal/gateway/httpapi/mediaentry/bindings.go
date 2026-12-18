@@ -13,7 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -56,15 +56,15 @@ type PlatformPorts struct {
 	// Images capability provider selection
 	SelectImages func(context.Context, *int64, string, string, map[int64]struct{}) (*gatewayadapter.SelectionResult, scheduler.PlatformDecision, error)
 	// selected-provider image request execution
-	Images func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, []byte, *upstream.ImageRequest, ...egress.TLSFingerprintRouterMatchResult) (*forward.OpenAIResult, error)
+	Images func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, []byte, *upstream.ImageRequest, ...egress.TLSFingerprintRouterMatchResult) (*gatewayexecution.Observation, error)
 	// selected-provider Grok media execution
-	GrokMedia func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, grok.GrokMediaEndpoint, string, *upstream.ImageRequest, []byte, string) (*forward.OpenAIResult, error)
+	GrokMedia func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, grok.GrokMediaEndpoint, string, *upstream.ImageRequest, []byte, string) (*gatewayexecution.Observation, error)
 	// selected-provider Embeddings request execution
-	Embeddings func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, []byte, string) (*forward.OpenAIResult, error)
+	Embeddings func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, []byte, string) (*gatewayexecution.Observation, error)
 	// selected-provider AlphaSearch request execution
-	AlphaSearch func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, []byte, ...egress.TLSFingerprintRouterMatchResult) (*forward.OpenAIResult, error)
+	AlphaSearch func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, []byte, ...egress.TLSFingerprintRouterMatchResult) (*gatewayexecution.Observation, error)
 	// selected-provider Grok Voice execution
-	Voice func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, string, []byte, string) (*forward.OpenAIResult, error)
+	Voice func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, string, []byte, string) (*gatewayexecution.Observation, error)
 	// upstream Realtime connection opening OpenRealtime returns an upstream
 	// frame connection after successful dialing. Its caller transfers that
 	// connection into a Realtime lease and closes it before releasing
@@ -141,7 +141,7 @@ func New(b Bindings) *Runtime { return &Runtime{bindings: b} }
 // image count. Nil results contribute zero; positive image counts require
 // mandatory submission, while other outcomes use the configured ordinary
 // worker submission policy.
-func (h *Runtime) submitOpenAIUsageRecordTask(c *gin.Context, result *forward.OpenAIResult, task completion.UsageRecordTask) {
+func (h *Runtime) submitOpenAIUsageRecordTask(c *gin.Context, result *gatewayexecution.Observation, task completion.UsageRecordTask) {
 	images := 0
 	if result != nil {
 		images = result.ImageCount

@@ -12,7 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	upstreamcore "github.com/TokenFlux/TokenRouter/internal/upstream"
 	upstreamopenai "github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -133,7 +133,7 @@ func TestImagesOAuthNonStreaming_CompletedNoImageTriggersSameProviderRetry(t *te
 	if err == nil {
 		t.Fatal("completed-but-no-image should return an error")
 	}
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	if !errors.As(err, &failoverErr) {
 		t.Fatalf("expected *UpstreamFailoverError to trigger retry, got %T: %v", err, err)
 	}
@@ -167,7 +167,7 @@ func TestImagesOAuthNonStreaming_ContentRefusalReturns400NoRetry(t *testing.T) {
 	if err == nil {
 		t.Fatal("content refusal should return an error")
 	}
-	if failoverErr, ok := errors.AsType[*forwardcore.UpstreamFailoverError](err); ok {
+	if failoverErr, ok := errors.AsType[*failover.UpstreamFailoverError](err); ok {
 		t.Fatalf("content refusal must not be a retryable failover error, got %v", failoverErr)
 	}
 	var imgErr *upstreamopenai.OpenAIImagesUpstreamError

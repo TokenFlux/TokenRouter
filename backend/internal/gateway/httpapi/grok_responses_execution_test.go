@@ -19,7 +19,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaysession "github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
@@ -968,7 +968,7 @@ func TestForwardGrokResponsesFailoverKeepsCacheIdentityAcrossProviders(t *testin
 	svc := newResponsesFixture(responsesFixtureInputs{grokTokens: newHTTPGrokTokenFixture(repo, nil), transport: upstream, providers: repo})
 
 	_, err := svc.Grok.ForwardResponses(context.Background(), c, firstProvider, body, "grok-4.5", false, time.Now())
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 
 	result, err := svc.Grok.ForwardResponses(context.Background(), c, secondProvider, body, "grok-4.5", false, time.Now())
@@ -1620,7 +1620,7 @@ func TestForwardGrokResponses_IRClientToolsCompactAndLocalRejection(t *testing.T
 		require.Error(t, fErr)
 		require.Nil(t, res)
 		require.True(t, routing.IsModelAttributeError(fErr))
-		var failoverErr *forwardcore.UpstreamFailoverError
+		var failoverErr *failover.UpstreamFailoverError
 		require.False(t, errors.As(fErr, &failoverErr))
 		require.True(t, IsResponseCommitted(c))
 		require.Equal(t, http.StatusBadRequest, rec.Code)

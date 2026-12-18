@@ -11,7 +11,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
@@ -60,7 +60,7 @@ func TestQoderNativeChainCompletionFailures(t *testing.T) {
 			require.Error(t, err)
 			require.True(t, r.Served && r.HasUsage)
 			completionErr := completion.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-				Result:   forwardcore.MessagesFromAttempt(r),
+				Result:   gatewayexecution.FromAttempt(r),
 				APIKey:   &apikey.APIKey{ID: 505},
 				User:     &identity.User{ID: 605},
 				Provider: gatewaycapture.ExecutionCompletionRecord(gatewaycapture.NewExecutionProvider(provider)),

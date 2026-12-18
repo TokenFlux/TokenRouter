@@ -19,7 +19,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -40,16 +41,16 @@ import (
 // convertedBoundaryFixture extends privateHTTPBoundary with ConvertedHTTPBoundary
 // error and notice capture for unit assertions on Runtime.Converted.
 type convertedBoundaryFixture struct {
-	*privateHTTPBoundary                      // embedded HTTP recording fixture
-	committedSSE         bool                 // simulated downstream HTTP 200 SSE commitment state
-	notices              []forwardcore.Notice // recorded diagnostic and failover notices
-	convertedErrStatus   int                  // last status passed to WriteConvertedError
-	convertedErrType     string               // last error type passed to WriteConvertedError
-	convertedErrMsg      string               // last message passed to WriteConvertedError
-	terminalErrStatus    int                  // last status passed to WriteLocalTerminalError
-	terminalErrType      string               // last error type passed to WriteLocalTerminalError
-	terminalErrMsg       string               // last message passed to WriteLocalTerminalError
-	rawTerminalFrames    [][]byte             // pre-encoded terminal SSE frames written via WriteRawTerminalSSE
+	*privateHTTPBoundary                       // embedded HTTP recording fixture
+	committedSSE         bool                  // simulated downstream HTTP 200 SSE commitment state
+	notices              []conversation.Notice // recorded diagnostic and failover notices
+	convertedErrStatus   int                   // last status passed to WriteConvertedError
+	convertedErrType     string                // last error type passed to WriteConvertedError
+	convertedErrMsg      string                // last message passed to WriteConvertedError
+	terminalErrStatus    int                   // last status passed to WriteLocalTerminalError
+	terminalErrType      string                // last error type passed to WriteLocalTerminalError
+	terminalErrMsg       string                // last message passed to WriteLocalTerminalError
+	rawTerminalFrames    [][]byte              // pre-encoded terminal SSE frames written via WriteRawTerminalSSE
 }
 
 // convertedRoundTripCapture records each outbound HTTP request and dispatches
@@ -71,7 +72,7 @@ func newConvertedBoundaryFixture(t *testing.T, rec *httptest.ResponseRecorder, p
 }
 
 // Observe appends n to f.notices for test inspection.
-func (f *convertedBoundaryFixture) Observe(n forwardcore.Notice) {
+func (f *convertedBoundaryFixture) Observe(n conversation.Notice) {
 	f.notices = append(f.notices, n)
 }
 
@@ -442,7 +443,7 @@ func TestRuntimeConverted_BedrockPreSemanticExceptionFailover(t *testing.T) {
 	require.Error(t, err)
 	assert.Nil(t, res)
 
-	var foErr *forwardcore.UpstreamFailoverError
+	var foErr *failover.UpstreamFailoverError
 	require.True(t, errors.As(err, &foErr))
 	assert.Equal(t, http.StatusTooManyRequests, foErr.StatusCode)
 	assert.False(t, boundary.Written())

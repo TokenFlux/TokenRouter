@@ -1,9 +1,10 @@
-package forward
+package conversation
 
 import (
 	"context"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -51,7 +52,7 @@ type ErrorPorts interface {
 	// Health evaluates upstream status and requested-model evidence against the
 	// selected provider's policy. Direct error handling applies Generic and
 	// Failover before display matching, carrying RetrySameProvider into the retry signal.
-	Health(context.Context, int, []string) ErrorDecision
+	Health(context.Context, int, []string) failover.ErrorDecision
 	// Failover creates a signal retaining upstream status, captured body, and
 	// same-provider retry permission. The request loop still owns whether its
 	// output state and remaining attempt budget permit another exchange.

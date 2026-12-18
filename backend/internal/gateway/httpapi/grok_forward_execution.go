@@ -10,7 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/grokforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -300,7 +300,7 @@ func (a *grokForwardAdapter) Observe(n grokforward.Notice) {
 // HandleError delegates final Responses error presentation to the shared
 // output service. It passes the current provider and model, returning any
 // result and error selected by that presentation path.
-func (a *grokForwardAdapter) HandleError(ctx context.Context, resp *http.Response, body []byte, model string) (*forwardcore.OpenAIResult, error) {
+func (a *grokForwardAdapter) HandleError(ctx context.Context, resp *http.Response, body []byte, model string) (*gatewayexecution.Observation, error) {
 	v, err := a.s.Output.ResponseError(ctx, resp, a.c, a.provider, body, model)
 	return v, err
 }

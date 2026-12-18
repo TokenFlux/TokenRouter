@@ -7,7 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -30,7 +30,7 @@ const (
 // NewGrokMissingUsageFailure records missing Grok Chat usage and creates a 502
 // failover error. A nil provider contributes zero/empty identity; a trimmed
 // upstream request ID is retained in both the Ops event and response headers.
-func NewGrokMissingUsageFailure(c *gin.Context, provider *gatewayprovider.ExecutionProvider, upstreamRequestID string) *forwardcore.UpstreamFailoverError {
+func NewGrokMissingUsageFailure(c *gin.Context, provider *gatewayprovider.ExecutionProvider, upstreamRequestID string) *failover.UpstreamFailoverError {
 	providerID := int64(0)
 	providerName := ""
 	if provider != nil {
@@ -61,7 +61,7 @@ func NewGrokMissingUsageFailure(c *gin.Context, provider *gatewayprovider.Execut
 	if requestID := strings.TrimSpace(upstreamRequestID); requestID != "" {
 		headers.Set("x-request-id", requestID)
 	}
-	return &forwardcore.UpstreamFailoverError{
+	return &failover.UpstreamFailoverError{
 		StatusCode:      http.StatusBadGateway,
 		ResponseBody:    body,
 		ResponseHeaders: headers,

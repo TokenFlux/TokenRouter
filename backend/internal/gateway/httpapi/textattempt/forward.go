@@ -9,8 +9,8 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -64,7 +64,7 @@ func (b *textSession) Forward() conversation.Outcome {
 	outputChanged := gatewayhttp.HeartbeatAdjustedWrittenSize(b.c) != b.writerSizeBeforeForward
 	out.Attempt.HTTPCommitted = b.c.Writer.Written()
 	out.Attempt.RetryCommitted = outputChanged || gatewayhttp.IsResponseCommitted(b.c)
-	if retry, ok := errors.AsType[*forwardcore.UpstreamFailoverError](out.Err); ok {
+	if retry, ok := errors.AsType[*failover.UpstreamFailoverError](out.Err); ok {
 		snapshot := *retry
 		snapshot.Platform = b.provider.Record.Platform
 		snapshot.ResponseHeaders = http.Header(retry.ResponseHeaders).Clone()
@@ -107,7 +107,7 @@ func (b *textSession) forwardConversation(ctx context.Context) conversation.Outc
 }
 
 // observeResult captures usage independently from the HTTP commit point.
-func (b *textSession) observeResult(result *forwardcore.OpenAIResult, err error) conversation.Outcome {
+func (b *textSession) observeResult(result *gatewayexecution.Observation, err error) conversation.Outcome {
 	b.result = result
 	if _, rejected := errors.AsType[*gatewayhttp.TextPreparationError](err); rejected {
 		return conversation.Outcome{Stop: true, Err: err}

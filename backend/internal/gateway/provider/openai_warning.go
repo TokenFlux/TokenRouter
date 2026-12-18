@@ -3,7 +3,7 @@ package provider
 import (
 	"strings"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
@@ -27,14 +27,14 @@ import (
 
 // This interface assertion keeps the warning wrapper available to forwarding
 // consumers that extract structured upstream warning evidence from an error.
-var _ forwardcore.UpstreamWarningCarrier = (*openAIUpstreamWarningError)(nil)
+var _ gatewayexecution.UpstreamWarningCarrier = (*openAIUpstreamWarningError)(nil)
 
 // openAIUpstreamWarningError combines a cyber warning observation with its
 // underlying error.
 type openAIUpstreamWarningError struct {
 	// warning is exposed by reference to forwarding readers. Its body is copied
 	// by the wrapper constructor, and callers keep the returned observation immutable.
-	warning *forwardcore.UpstreamWarning
+	warning *gatewayexecution.UpstreamWarning
 	err     error // underlying forwarding error chain
 }
 
@@ -73,7 +73,7 @@ func (e *openAIUpstreamWarningError) Error() string {
 // OpenAIUpstreamWarning returns the wrapper's borrowed warning pointer or nil
 // for a nil receiver. Consumers keep the warning and its body bytes stable
 // while other error readers can access them.
-func (e *openAIUpstreamWarningError) OpenAIUpstreamWarning() *forwardcore.UpstreamWarning {
+func (e *openAIUpstreamWarningError) OpenAIUpstreamWarning() *gatewayexecution.UpstreamWarning {
 	if e == nil {
 		return nil
 	}
@@ -151,7 +151,7 @@ func IsOpenAICyberWarningPayload(responseBody []byte, warningText string) bool {
 // OpenAIUpstreamWarningIsCyber recognizes a cyber rejection from a warning's
 // body or message. Nil warnings return false, allowing retries and
 // cyber-recording callers to share the same detector.
-func OpenAIUpstreamWarningIsCyber(warning *forwardcore.UpstreamWarning) bool {
+func OpenAIUpstreamWarningIsCyber(warning *gatewayexecution.UpstreamWarning) bool {
 	if warning == nil {
 		return false
 	}
@@ -167,7 +167,7 @@ func WrapOpenAIUpstreamWarningIfCyber(statusCode int, responseBody []byte, messa
 	if err == nil {
 		return nil
 	}
-	warning := &forwardcore.UpstreamWarning{
+	warning := &gatewayexecution.UpstreamWarning{
 		StatusCode:   statusCode,
 		ResponseBody: append([]byte(nil), responseBody...),
 		Message:      strings.TrimSpace(message),

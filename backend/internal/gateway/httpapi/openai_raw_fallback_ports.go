@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	openaiexecution "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
@@ -93,18 +94,18 @@ func (p *openAIRawFallbackAdapter) SendCC(ctx context.Context, url string, b []b
 // Messages-compatible writer. It converts any returned result for the fallback
 // runner; the caller retains body cleanup and honors a returned failover
 // signal before another provider attempt.
-func (p *openAIRawFallbackAdapter) AnthropicError(r *http.Response, m string) (*openaiexecution.Result, error) {
+func (p *openAIRawFallbackAdapter) AnthropicError(r *http.Response, m string) (*gatewayexecution.Observation, error) {
 	v, e := p.s.messagesError(r, p.c, p.provider, m)
-	return openaiexecution.FromForwardResult(v), e
+	return v.DetachUsage(), e
 }
 
 // ResponsesError delegates HTTP failure handling to Responses output using the
 // captured request bytes. It converts the returned observation for the runner;
 // response cleanup and actual provider-loop retry decisions remain with the
 // execution caller.
-func (p *openAIRawFallbackAdapter) ResponsesError(ctx context.Context, r *http.Response, b []byte, m string) (*openaiexecution.Result, error) {
+func (p *openAIRawFallbackAdapter) ResponsesError(ctx context.Context, r *http.Response, b []byte, m string) (*gatewayexecution.Observation, error) {
 	v, e := p.s.Output.ResponseError(ctx, r, p.c, p.provider, b, m)
-	return openaiexecution.FromForwardResult(v), e
+	return v.DetachUsage(), e
 }
 
 // newConvertedRawChatAdapter constructs an attempt-scoped adapter for converted
@@ -223,7 +224,7 @@ func (p *openAIConvertedRawChatAdapter) ApplySourceFast(ctx context.Context, sou
 // source's client error envelope using the replayable body installed on resp.
 // Callers retain ownership of closing resp.Body after error presentation and
 // observation capture complete.
-func (p *openAIConvertedRawChatAdapter) SourceErrorResponse(ctx context.Context, source protocol.ProtocolID, resp *http.Response, requestBody []byte, model string) (*openaiexecution.Result, error) {
+func (p *openAIConvertedRawChatAdapter) SourceErrorResponse(ctx context.Context, source protocol.ProtocolID, resp *http.Response, requestBody []byte, model string) (*gatewayexecution.Observation, error) {
 	switch source {
 	case protocol.ProtocolAnthropicMessages:
 		return p.AnthropicError(resp, model)
@@ -231,10 +232,10 @@ func (p *openAIConvertedRawChatAdapter) SourceErrorResponse(ctx context.Context,
 		return p.ResponsesError(ctx, resp, requestBody, model)
 	case protocol.ProtocolGeminiGenerateContent:
 		v, e := p.s.googleError(resp, p.c, p.provider, model)
-		return openaiexecution.FromForwardResult(v), e
+		return v.DetachUsage(), e
 	default:
 		v, e := p.s.chatError(resp, p.c, p.provider, model)
-		return openaiexecution.FromForwardResult(v), e
+		return v.DetachUsage(), e
 	}
 }
 

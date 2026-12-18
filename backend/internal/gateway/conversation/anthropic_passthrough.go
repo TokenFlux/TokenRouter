@@ -1,4 +1,4 @@
-package forward
+package conversation
 
 import (
 	"context"
@@ -7,6 +7,8 @@ import (
 
 	"github.com/tidwall/gjson"
 
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -34,7 +36,7 @@ import (
 // can retain partial positive usage, headers, and timing alongside the error;
 // that result requires captured response metadata and shares its header and
 // timing pointers with the producer.
-func APIKeyPassthrough(ctx context.Context, p PassthroughPorts, in MessageInput, input APIKeyInput) (*Result, error) {
+func APIKeyPassthrough(ctx context.Context, p PassthroughPorts, in MessageInput, input APIKeyInput) (*gatewayexecution.NativeResult, error) {
 	done, err := p.Begin()
 	if err != nil {
 		return nil, err
@@ -78,14 +80,17 @@ func APIKeyPassthrough(ctx context.Context, p PassthroughPorts, in MessageInput,
 
 	var resp *ExchangeResponse
 	lastWireBody := input.Body
-	var earlyResult *Result
+	var earlyResult *gatewayexecution.NativeResult
 	stopped := false
 	var streamResult *StreamOutcome
 	before := func(ctx context.Context, response *ExchangeResponse, wire []byte) (bool, error) {
 		resp = response
 		lastWireBody = wire
-		early := func(result *Result, err error) (bool, error) { earlyResult = result; return true, err }
-		if resp.StatusCode >= 400 && ShouldFailover(resp.StatusCode) {
+		early := func(result *gatewayexecution.NativeResult, err error) (bool, error) {
+			earlyResult = result
+			return true, err
+		}
+		if resp.StatusCode >= 400 && failover.ShouldFailover(resp.StatusCode) {
 			// Classification can use partial response evidence. Reset the reader
 			// before policy rereads it, retaining the captured slice separately
 			// for the resulting failover observation and signal.
@@ -157,7 +162,7 @@ func APIKeyPassthrough(ctx context.Context, p PassthroughPorts, in MessageInput,
 	usage := &attempt.Usage
 
 	clientDisconnect := attempt.ClientDisconnect
-	return &Result{
+	return &gatewayexecution.NativeResult{
 		RequestID:                   resp.RequestID,
 		UpstreamHeaders:             resp.Headers,
 		Usage:                       *usage,

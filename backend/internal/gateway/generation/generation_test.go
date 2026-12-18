@@ -8,8 +8,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
@@ -84,14 +84,14 @@ func (p *generationStub) ForwardGeneration(context.Context, GenerationSelection,
 
 // ReportGeneration records the success flag and appends scheduling feedback
 // order.
-func (p *generationStub) ReportGeneration(_ context.Context, _ GenerationSelection, _ *forward.OpenAIResult, success bool, _ error) {
+func (p *generationStub) ReportGeneration(_ context.Context, _ GenerationSelection, _ *gatewayexecution.Observation, success bool, _ error) {
 	p.reports = append(p.reports, success)
 	p.events = append(p.events, "report")
 }
 
 // CompleteGeneration increments completion observations and appends the
 // completion-order event.
-func (p *generationStub) CompleteGeneration(context.Context, GenerationSelection, *forward.OpenAIResult) {
+func (p *generationStub) CompleteGeneration(context.Context, GenerationSelection, *gatewayexecution.Observation) {
 	p.completed++
 	p.events = append(p.events, "complete")
 }
@@ -121,7 +121,7 @@ func (p *generationStub) EndGeneration(f GenerationFailure) {
 // and deferred keepalive shutdown in order, with no separate failure-report
 // or terminal callback.
 func TestImagesLoopPartialOutputCompletesAndStopsKeepalive(t *testing.T) {
-	p := &generationStub{outcomes: []GenerationOutcome{{Result: &forward.OpenAIResult{ImageCount: 2}, Err: errors.New("tail failure")}}}
+	p := &generationStub{outcomes: []GenerationOutcome{{Result: &gatewayexecution.Observation{ImageResult: gatewayexecution.ImageResult{ImageCount: 2}}, Err: errors.New("tail failure")}}}
 	Run(context.Background(), GenerationRequest{Operation: routing.GenerateImage, RoutingStarted: time.Now()}, p)
 	require.Equal(t, 1, p.released)
 	require.Equal(t, 1, p.completed)
@@ -153,7 +153,7 @@ func TestImagesLoopPreservesUserErrorAndSameProviderRetry(t *testing.T) {
 	require.Equal(t, []bool{true}, p.reports)
 	require.Zero(t, p.completed)
 	require.Zero(t, p.switched)
-	p = &generationStub{outcomes: []GenerationOutcome{{Err: errors.New("retry"), Failure: &failover.FailureInfo{RetryableOnSameProvider: true, RetryNext: true, SameProviderRetryDelay: time.Millisecond}}, {Result: &forward.OpenAIResult{ImageCount: 1}}}}
+	p = &generationStub{outcomes: []GenerationOutcome{{Err: errors.New("retry"), Failure: &failover.FailureInfo{RetryableOnSameProvider: true, RetryNext: true, SameProviderRetryDelay: time.Millisecond}}, {Result: &gatewayexecution.Observation{ImageResult: gatewayexecution.ImageResult{ImageCount: 1}}}}}
 	Run(context.Background(), GenerationRequest{Operation: routing.GenerateImage, MaxSwitches: 1, RoutingStarted: time.Now()}, p)
 	require.Equal(t, 2, p.released)
 	require.Equal(t, 1, p.completed)
@@ -166,7 +166,7 @@ func TestImagesLoopPreservesUserErrorAndSameProviderRetry(t *testing.T) {
 func TestImagesLoopTerminalProtocolErrorDoesNotRegenerate(t *testing.T) {
 	p := &generationStub{outcomes: []GenerationOutcome{
 		{Err: errors.New("invalid upstream streaming response"), ImageError: true, ImageErrorRetryable: true, Failure: &failover.FailureInfo{RetryableOnSameProvider: true, RetryNext: true}},
-		{Result: &forward.OpenAIResult{ImageCount: 1}},
+		{Result: &gatewayexecution.Observation{ImageResult: gatewayexecution.ImageResult{ImageCount: 1}}},
 	}}
 	Run(t.Context(), GenerationRequest{Operation: routing.GenerateImage, Stream: true, MaxSwitches: 3}, p)
 	require.Equal(t, 1, p.selected)

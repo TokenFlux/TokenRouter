@@ -13,7 +13,6 @@ import (
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/counting"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
@@ -130,7 +129,7 @@ func (p *inputTokensAttemptBridge) Forward(_ failover.Selection) *failover.Attem
 	// Preserve upstream retry classification when returning to the counting
 	// loop; ordinary errors remain policy-free and stop that loop through
 	// its terminal observer.
-	if original, ok := errors.AsType[*forwardcore.UpstreamFailoverError](err); ok {
+	if original, ok := errors.AsType[*failover.UpstreamFailoverError](err); ok {
 		return &failover.AttemptFailure{Cause: err, Policy: original.RetryFailure()}
 	}
 	return &failover.AttemptFailure{Cause: err}
@@ -155,7 +154,7 @@ func (p *inputTokensAttemptBridge) ForwardFailed(selected failover.Selection, er
 // Ops hooks operate on that projection after forwarding has already released
 // selected resources.
 func (p *inputTokensAttemptBridge) Exhausted(failure *failover.AttemptFailure) {
-	var original *forwardcore.UpstreamFailoverError
+	var original *failover.UpstreamFailoverError
 	errors.As(failure.Cause, &original)
 	WriteOpenAIFailoverExhausted(
 		p.c,

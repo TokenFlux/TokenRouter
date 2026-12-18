@@ -3,7 +3,7 @@ package messageforward
 import (
 	"context"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
@@ -89,7 +89,7 @@ func (a *mimicAttempt) MimicMetadata(ctx context.Context, body []byte) string {
 // state supplied by the caller. Pre-mimic cache_control presence is recorded
 // on state before OAuth system or tool blocks are added so subsequent group
 // cache policy checks inspect the original request's marker state. Tool
-// restoration remains in state, and ineligible targets follow forward.Mimic.
+// restoration remains in state, and ineligible targets follow conversation.Mimic.
 func (r *Runtime) mimic(ctx context.Context, output HTTPBoundary, state *AttemptState, target *gatewayadapter.ExecutionProvider, body []byte, system any, model string) []byte {
 	eligible := target != nil && target.View().IsOAuth()
 	if eligible && len(body) > 0 && state != nil {
@@ -100,5 +100,5 @@ func (r *Runtime) mimic(ctx context.Context, output HTTPBoundary, state *Attempt
 	a := newAttempt(r, output, target)
 	a.state = state
 	adapter := &mimicAttempt{attempt: a, systemRaw: system}
-	return forward.Mimic(ctx, adapter, eligible, body, model)
+	return conversation.Mimic(ctx, adapter, eligible, body, model)
 }

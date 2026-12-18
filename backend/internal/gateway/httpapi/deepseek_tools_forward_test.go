@@ -11,7 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -179,7 +179,7 @@ func TestDeepSeekToolsExecutorForwardPolicies(t *testing.T) {
 			res, err := exec.Forward(context.Background(), c, execProvider, deepseek.ToolFetch, prepared)
 			require.Error(t, err)
 			require.False(t, res.Served)
-			var failoverErr *forward.UpstreamFailoverError
+			var failoverErr *failover.UpstreamFailoverError
 			require.False(t, errorAsFailover(err, &failoverErr))
 			require.Equal(t, status, rec.Code)
 		}
@@ -212,7 +212,7 @@ func TestDeepSeekToolsExecutorForwardPolicies(t *testing.T) {
 		res, err := exec.Forward(context.Background(), c, execProvider, deepseek.ToolOCR, ocrPrepared)
 		require.Error(t, err)
 		require.False(t, res.Served)
-		var failoverErr *forward.UpstreamFailoverError
+		var failoverErr *failover.UpstreamFailoverError
 		require.True(t, errorAsFailover(err, &failoverErr))
 		require.Equal(t, http.StatusNotFound, failoverErr.StatusCode)
 		require.False(t, c.Writer.Written())
@@ -239,7 +239,7 @@ func TestDeepSeekToolsExecutorForwardPolicies(t *testing.T) {
 		res, err := exec.Forward(context.Background(), c, execProvider, deepseek.ToolSearch, prepared)
 		require.Error(t, err)
 		require.False(t, res.Served)
-		var failoverErr *forward.UpstreamFailoverError
+		var failoverErr *failover.UpstreamFailoverError
 		require.True(t, errorAsFailover(err, &failoverErr))
 		require.Equal(t, http.StatusTooManyRequests, failoverErr.StatusCode)
 		require.False(t, c.Writer.Written())
@@ -319,7 +319,7 @@ func TestDeepSeekToolsExecutorForwardPolicies(t *testing.T) {
 		res, err := exec.Forward(context.Background(), c, customCodeProvider, deepseek.ToolSearch, prepared)
 		require.Error(t, err)
 		require.False(t, res.Served)
-		var failoverErr *forward.UpstreamFailoverError
+		var failoverErr *failover.UpstreamFailoverError
 		require.True(t, errorAsFailover(err, &failoverErr))
 		require.False(t, failoverErr.RetryableOnSameProvider)
 	})
@@ -355,8 +355,8 @@ func TestGrokNativeSearchCounterIsolation(t *testing.T) {
 
 // errorAsFailover extracts an UpstreamFailoverError pointer from err and
 // reports whether the concrete type matched.
-func errorAsFailover(err error, target **forward.UpstreamFailoverError) bool {
-	if fe, ok := err.(*forward.UpstreamFailoverError); ok {
+func errorAsFailover(err error, target **failover.UpstreamFailoverError) bool {
+	if fe, ok := err.(*failover.UpstreamFailoverError); ok {
 		*target = fe
 		return true
 	}

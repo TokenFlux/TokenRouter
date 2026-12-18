@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
@@ -416,7 +416,7 @@ func (target *keyLimitTarget) Run(ctx context.Context, _ ClientSocket, first []b
 	}
 
 	if p.mode == "local_warmup" {
-		hooks.AfterTurn(TurnCapture{Turn: 1, Result: &forward.OpenAIResult{LocalWarmup: true, RequestID: "resp_warmup"}})
+		hooks.AfterTurn(TurnCapture{Turn: 1, Result: &gatewayexecution.Observation{ConversationResult: gatewayexecution.ConversationResult{LocalWarmup: true}, RequestID: "resp_warmup"}})
 		require.Zero(p.t, p.active)
 		return nil
 	}
@@ -430,7 +430,7 @@ func (target *keyLimitTarget) Run(ctx context.Context, _ ClientSocket, first []b
 	turnOneCapture := TurnCapture{Turn: 1}
 	if p.mode == "persistent_revoked" {
 		turnOneCapture.RequestBody = first
-		turnOneCapture.Result = &forward.OpenAIResult{LocalWarmup: true, RequestID: "resp_1"}
+		turnOneCapture.Result = &gatewayexecution.Observation{ConversationResult: gatewayexecution.ConversationResult{LocalWarmup: true}, RequestID: "resp_1"}
 	}
 	hooks.AfterTurn(turnOneCapture)
 	require.Zero(p.t, p.active, "空闲连接应释放 Key 槽")

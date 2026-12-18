@@ -18,8 +18,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -68,7 +68,7 @@ func TestRecoveryMessagesHonorsFailedProviderRule(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer svc.Stop()
-	failure := &forward.UpstreamFailoverError{StatusCode: 503, ResponseBody: []byte(`{"error":{"message":"capacity"}}`)}
+	failure := &failover.UpstreamFailoverError{StatusCode: 503, ResponseBody: []byte(`{"error":{"message":"capacity"}}`)}
 	if svc.MatchRule("antigravity", 503, failure.ResponseBody) == nil {
 		t.Fatal("setup")
 	}
@@ -129,16 +129,16 @@ func testProviderDisappearsDuringRetry(t *testing.T, mode routing.GroupScheduler
 	rt := New(Bindings{
 		Sessions:  SessionPorts{New: generic.NewSessionAttempts, Track: generic.TrackSessionAttempt},
 		Selection: SelectionPorts{SelectText: choices.SelectText},
-		Forward: ForwardPorts{Exchange: func(_ context.Context, _ *gin.Context, p *gatewayprovider.ExecutionProvider, _ gatewayhttp.TextExchange) (*forward.OpenAIResult, error) {
+		Forward: ForwardPorts{Exchange: func(_ context.Context, _ *gin.Context, p *gatewayprovider.ExecutionProvider, _ gatewayhttp.TextExchange) (*gatewayexecution.Observation, error) {
 			attempts = append(attempts, p.Record.ID)
 			if p.Record.ID == 1 {
-				return nil, &forward.UpstreamFailoverError{StatusCode: 502}
+				return nil, &failover.UpstreamFailoverError{StatusCode: 502}
 			}
 			if p.Record.ID == 2 {
 				repo.providers = repo.providers[2:]
-				return nil, &forward.UpstreamFailoverError{StatusCode: 502, RetryableOnSameProvider: true, SameProviderRetryDelay: time.Millisecond}
+				return nil, &failover.UpstreamFailoverError{StatusCode: 502, RetryableOnSameProvider: true, SameProviderRetryDelay: time.Millisecond}
 			}
-			return &forward.OpenAIResult{Model: "claude-test"}, nil
+			return &gatewayexecution.Observation{ModelIdentity: gatewayexecution.ModelIdentity{Model: "claude-test"}}, nil
 		}},
 	})
 	s := &textSession{bindings: rt.bindings, c: c, source: protocol.ProtocolAnthropicMessages, reqLog: zap.NewNop(), streamStarted: new(bool), apiKey: &apikey.APIKey{ID: 1, Group: group, GroupID: &group.ID}, reqModel: "claude-test", forwardModel: "claude-test", sessionHash: "user-session"}
@@ -258,12 +258,12 @@ func TestRetryAfterSurvivesSelectionExhaustion(t *testing.T) {
 				c.Request = httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", nil)
 				start := time.Now()
 				var calls []time.Duration
-				rt := New(Bindings{Selection: SelectionPorts{SelectText: choices.SelectText}, Forward: ForwardPorts{Exchange: func(_ context.Context, _ *gin.Context, p *gatewayprovider.ExecutionProvider, _ gatewayhttp.TextExchange) (*forward.OpenAIResult, error) {
+				rt := New(Bindings{Selection: SelectionPorts{SelectText: choices.SelectText}, Forward: ForwardPorts{Exchange: func(_ context.Context, _ *gin.Context, p *gatewayprovider.ExecutionProvider, _ gatewayhttp.TextExchange) (*gatewayexecution.Observation, error) {
 					calls = append(calls, time.Since(start))
 					if len(calls) == 1 {
-						return nil, &forward.UpstreamFailoverError{StatusCode: 503, RetryableOnSameProvider: true, ResponseHeaders: map[string][]string{"Retry-After": {"30"}}}
+						return nil, &failover.UpstreamFailoverError{StatusCode: 503, RetryableOnSameProvider: true, ResponseHeaders: map[string][]string{"Retry-After": {"30"}}}
 					}
-					return &forward.OpenAIResult{Model: "claude-test"}, nil
+					return &gatewayexecution.Observation{ModelIdentity: gatewayexecution.ModelIdentity{Model: "claude-test"}}, nil
 				}}})
 				s := &textSession{bindings: rt.bindings, c: c, source: protocol.ProtocolAnthropicMessages, reqLog: zap.NewNop(), streamStarted: new(bool), apiKey: &apikey.APIKey{ID: 1, Group: group, GroupID: &group.ID}, reqModel: "claude-test", forwardModel: "claude-test", sessionHash: "session"}
 				_, err := conversation.Run(conversation.Options{MaxSwitches: 2}, s)

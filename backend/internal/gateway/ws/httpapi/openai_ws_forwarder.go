@@ -11,7 +11,7 @@ import (
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
@@ -299,7 +299,7 @@ func (s *OpenAIWebSocketExecutor) bindOpenAIWSResponseSessionOwner(ctx context.C
 // incomplete events with nonempty bytes. Other events return nil. The body is
 // copied; standalone errors derive their HTTP status while failed and
 // incomplete observations use 502.
-func buildOpenAIWSUpstreamWarning(eventType string, message []byte) *forwardcore.UpstreamWarning {
+func buildOpenAIWSUpstreamWarning(eventType string, message []byte) *gatewayexecution.UpstreamWarning {
 	if !openAIWSEventMayCarryUpstreamWarning(eventType) || len(message) == 0 {
 		return nil
 	}
@@ -307,7 +307,7 @@ func buildOpenAIWSUpstreamWarning(eventType string, message []byte) *forwardcore
 	if strings.TrimSpace(eventType) == "error" {
 		statusCode = openai.WSErrorHTTPStatus(message)
 	}
-	return &forwardcore.UpstreamWarning{
+	return &gatewayexecution.UpstreamWarning{
 		StatusCode:   statusCode,
 		ResponseBody: append([]byte(nil), message...),
 		Message:      extractOpenAIWSUpstreamWarningMessage(message),

@@ -14,7 +14,8 @@ import (
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
@@ -194,19 +195,19 @@ func (*fakeConvertedAnthropicPorts) FailoverHTTP(context.Context, *http.Response
 	return nil
 }
 
-// MapStatus delegates upstream HTTP status mapping to forwardcore.MapStatus.
+// MapStatus delegates upstream HTTP status mapping to failover.MapStatus.
 func (*fakeConvertedAnthropicPorts) MapStatus(status int) int {
-	return forwardcore.MapStatus(status)
+	return failover.MapStatus(status)
 }
 
 // ResponsesEffort extracts normalized OpenAI Responses effort from raw client bytes.
 func (*fakeConvertedAnthropicPorts) ResponsesEffort(body []byte, models ...string) *string {
-	return forwardcore.ExtractEffort(body, false, capability.NormalizeRecordedOpenAIEffortForModel, models...)
+	return conversation.ExtractEffort(body, false, capability.NormalizeRecordedOpenAIEffortForModel, models...)
 }
 
 // ChatEffort extracts normalized OpenAI Chat effort from raw client bytes.
 func (*fakeConvertedAnthropicPorts) ChatEffort(body []byte, models ...string) *string {
-	return forwardcore.ExtractEffort(body, true, capability.NormalizeRecordedOpenAIEffortForModel, models...)
+	return conversation.ExtractEffort(body, true, capability.NormalizeRecordedOpenAIEffortForModel, models...)
 }
 
 // ThinkingFallback returns the supplied effort pointer unchanged during unit tests.

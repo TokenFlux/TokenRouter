@@ -6,7 +6,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 )
 
 // TestOpenAIFirstOutputFailoverStopsAfterOneProviderSwitch passes eligible
@@ -14,7 +13,7 @@ import (
 // consumes one switch, and the second reports exhaustion without increasing
 // it.
 func TestOpenAIFirstOutputFailoverStopsAfterOneProviderSwitch(t *testing.T) {
-	failoverErr := &forwardcore.UpstreamFailoverError{SafeToFailoverAfterWrite: true}
+	failoverErr := &failover.UpstreamFailoverError{SafeToFailoverAfterWrite: true}
 	count := 0
 
 	require.False(t, failover.FirstOutputExhausted(failoverErr.SafeToFailoverAfterWrite, &count))

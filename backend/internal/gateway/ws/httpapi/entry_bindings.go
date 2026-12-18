@@ -17,7 +17,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
@@ -596,7 +597,7 @@ func (p *openAIWSEntryAdapter) RefreshFast(ctx context.Context) (string, bool) {
 // same error and report flags used before releasing or replacing the selected
 // provider.
 func (p *openAIWSEntryAdapter) Failover(err error) (*gatewayws.EntryFailure, bool) {
-	var failure *forwardcore.UpstreamFailoverError
+	var failure *failover.UpstreamFailoverError
 	if !errors.As(err, &failure) || failure == nil {
 		return nil, false
 	}
@@ -608,7 +609,7 @@ func (p *openAIWSEntryAdapter) Failover(err error) (*gatewayws.EntryFailure, boo
 // to the HTTP helper, which owns Ops failure marking and the selected close
 // response.
 func (p *openAIWSEntryAdapter) CloseFailover(failure *gatewayws.EntryFailure) {
-	var old *forwardcore.UpstreamFailoverError
+	var old *failover.UpstreamFailoverError
 	if failure != nil {
 		_ = errors.As(failure.Err, &old)
 	}
@@ -692,7 +693,7 @@ func (p *openAIWSEntryAdapter) CompletionObserver() func(int64, string, error) {
 // image-aware submission service. A nil result supplies zero images; nonnil
 // results supply ImageCount, while the service owns its background or overflow
 // execution policy.
-func (p *openAIWSEntryAdapter) SubmitCompletion(source context.Context, result *forwardcore.OpenAIResult, task func(context.Context)) {
+func (p *openAIWSEntryAdapter) SubmitCompletion(source context.Context, result *gatewayexecution.Observation, task func(context.Context)) {
 	images := 0
 	if result != nil {
 		images = result.ImageCount
@@ -825,7 +826,7 @@ func (t *openAIWSEntryTarget) UpdateUsage(ctx context.Context, headers map[strin
 // completion snapshot with client endpoint, upstream endpoint, client session
 // and network metadata; result must be nonnil because mapping reads its
 // UpstreamModel.
-func (t *openAIWSEntryTarget) PrepareCompletion(ctx context.Context, result *forwardcore.OpenAIResult, capture gatewayws.TurnCapture, model string, mapping routing.GroupMappingResult, body []byte, cyber bool) *completion.Input {
+func (t *openAIWSEntryTarget) PrepareCompletion(ctx context.Context, result *gatewayexecution.Observation, capture gatewayws.TurnCapture, model string, mapping routing.GroupMappingResult, body []byte, cyber bool) *completion.Input {
 	p := t.root
 	// Restore this child request's identity and record before CaptureOpenAI reads
 	// them; the shared Gin context still carries the connection-level request ID.
@@ -940,14 +941,14 @@ func (l wsEntryLogger) Debug(message string, fields ...gatewayws.EntryField) {
 // writer. Nil errors return nil; nonnil values retain reason and status, mark
 // provider-auth stage, and include the shared credential-unavailable client
 // message.
-func FailoverPresentation(err *forwardcore.UpstreamFailoverError) *gatewayhttp.ResponsesWSFailure {
+func FailoverPresentation(err *failover.UpstreamFailoverError) *gatewayhttp.ResponsesWSFailure {
 	if err == nil {
 		return nil
 	}
 	return &gatewayhttp.ResponsesWSFailure{
 		Reason:            string(err.Reason),
 		StatusCode:        err.StatusCode,
-		ProviderAuth:      err.Stage == forwardcore.GatewayFailureStageProviderAuth,
-		CredentialMessage: forwardcore.GrokCredentialUnavailableClientMessage,
+		ProviderAuth:      err.Stage == failover.GatewayFailureStageProviderAuth,
+		CredentialMessage: failover.GrokCredentialUnavailableClientMessage,
 	}
 }

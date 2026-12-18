@@ -11,7 +11,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/googleforward"
@@ -140,7 +141,7 @@ func TestGeminiFinalFailureProtocols(t *testing.T) {
 				output := &geminiFailureOutput{Output: gatewayhttp.NewGoogleBoundary(c, svc.Options, false), trace: trace}
 				result, err := forwardGeminiFailureClient(svc, output, provider, client)
 				require.Nil(t, result)
-				var failure *forwardcore.UpstreamFailoverError
+				var failure *failover.UpstreamFailoverError
 				require.ErrorAs(t, err, &failure)
 				require.Equal(t, 1, transport.calls)
 				require.Equal(t, scenario.status, failure.StatusCode)
@@ -283,7 +284,7 @@ func TestGeminiFinalTerminalProtocols(t *testing.T) {
 				result, err := forwardGeminiFailureClient(svc, output, provider, client)
 				require.Nil(t, result)
 				require.Error(t, err)
-				var failure *forwardcore.UpstreamFailoverError
+				var failure *failover.UpstreamFailoverError
 				require.NotErrorAs(t, err, &failure)
 				require.Equal(t, 1, transport.calls)
 				wantCode, wantMessage := 400, "inner invalid schema"
@@ -322,7 +323,7 @@ func forwardGeminiFailureClient(
 	output googleforward.Output,
 	provider *gatewayprovider.ExecutionProvider,
 	client string,
-) (*forwardcore.Result, error) {
+) (*gatewayexecution.NativeResult, error) {
 	switch client {
 	case "messages":
 		return svc.ForwardConverted(context.Background(), output, provider, protocol.ProtocolAnthropicMessages, []byte(`{"model":"gemini-2.5-flash","max_tokens":32,"messages":[{"role":"user","content":"hi"}]}`))

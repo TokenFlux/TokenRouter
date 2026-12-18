@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
@@ -46,7 +46,7 @@ import (
 // until terminal and marks the lease broken. Performance captures useful upstream
 // content independently of diagnostic event-label counts. Model and tier are
 // observed before client rewriting.
-func RelayTurn(ctx context.Context, p StreamPort, lease StreamLease, input ClientPayload, turn int, o StreamOptions, hooks *StreamHooks) (result *forward.OpenAIResult, retErr error) {
+func RelayTurn(ctx context.Context, p StreamPort, lease StreamLease, input ClientPayload, turn int, o StreamOptions, hooks *StreamHooks) (result *gatewayexecution.Observation, retErr error) {
 	payload, payloadBytes, originalModel, routingModel := input.PayloadRaw, input.PayloadBytes, input.OriginalModel, input.RoutingModel
 	imageBillingModel, imageSizeTier, imageInputSize := input.ImageBillingModel, input.ImageSizeTier, input.ImageInputSize
 	requestedReasoningEffort := input.RequestedReasoningEffort
@@ -128,26 +128,19 @@ func RelayTurn(ctx context.Context, p StreamPort, lease StreamLease, input Clien
 	hadIdleGap := turn > 1 || lease.Reused()
 	// Build both successful and invalid-result observations from the same turn
 	// state so stopping GIF delivery cannot discard already reported token usage.
-	resultWithUsage := func(terminalEvent string) *forward.OpenAIResult {
+	resultWithUsage := func(terminalEvent string) *gatewayexecution.Observation {
 		imageCount := imageCounter.Count()
 		performance.FinishAt(time.Now())
-		result := &forward.OpenAIResult{
-			RequestID:                   responseID,
-			Usage:                       usage,
-			Model:                       originalModel,
-			UpstreamModel:               mappedModel,
-			UpstreamResponseServiceTier: p.ResponseTier(),
-			UpstreamResponseModel:       modelObserver.Model(),
-			ServiceTier:                 p.ResolvedTier(payload),
-			ReasoningEffort:             p.Reasoning(payload, mappedModel, originalModel),
-			RequestedReasoningEffort:    requestedReasoningEffort,
-			Stream:                      reqStream,
-			OpenAIWSMode:                true,
-			UpstreamTerminalEvent:       terminalEvent,
-			ResponseHeaders:             lease.Headers(),
-			Duration:                    time.Since(turnStart),
-			Timings:                     performance.Clone(),
-			ProtocolConversion:          telemetry.ProtocolConversionFromContext(ctx),
+		result := &gatewayexecution.Observation{
+			RequestID:          responseID,
+			Usage:              usage,
+			ModelIdentity:      gatewayexecution.ModelIdentity{Model: originalModel, UpstreamModel: mappedModel, UpstreamResponseModel: modelObserver.Model()},
+			ConversationResult: gatewayexecution.ConversationResult{UpstreamResponseServiceTier: p.ResponseTier(), ServiceTier: p.ResolvedTier(payload), ReasoningEffort: p.Reasoning(payload, mappedModel, originalModel), RequestedReasoningEffort: requestedReasoningEffort, OpenAIWSMode: true, UpstreamTerminalEvent: terminalEvent},
+			Stream:             reqStream,
+			ResponseHeaders:    lease.Headers(),
+			Duration:           time.Since(turnStart),
+			Timings:            performance.Clone(),
+			ProtocolConversion: telemetry.ProtocolConversionFromContext(ctx),
 		}
 		if replayInput := replayCollector.Items(); len(replayInput) > 0 {
 			result.SetWSReplayInput(replayInput, true)

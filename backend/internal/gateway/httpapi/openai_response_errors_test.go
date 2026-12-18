@@ -18,7 +18,8 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -218,7 +219,7 @@ func TestOpenAIHandleErrorResponse_ContextWindow502KeepsMessageWithoutFailover(t
 
 	_, err := svc.ResponseError(context.Background(), resp, c, provider, nil)
 	require.Error(t, err)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.False(t, errors.As(err, &failoverErr))
 	assert.Equal(t, http.StatusBadGateway, rec.Code)
 
@@ -338,7 +339,7 @@ func TestHandleErrorResponse_Deterministic400IsNotRewrappedAs502(t *testing.T) {
 	require.Equal(t, "input[8].tools[1].tools[2].parameters", gjson.Get(recorder.Body.String(), "error.param").String())
 	require.Contains(t, gjson.Get(recorder.Body.String(), "error.message").String(), "automation_update")
 
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.False(t, errors.As(err, &failoverErr))
 }
 
@@ -410,7 +411,7 @@ func TestHandleErrorResponse_PoolRetryable400StillFailsOver(t *testing.T) {
 		c, provider, nil,
 	)
 
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.Equal(t, http.StatusBadRequest, failoverErr.StatusCode)
 	require.True(t, failoverErr.RetryableOnSameProvider)
@@ -471,7 +472,7 @@ func TestHandleErrorResponse_NonDeterministicStatusesKeepGeneric502(t *testing.T
 			)
 			require.Error(t, err)
 			if tc.name == "forbidden" {
-				var failoverErr *forwardcore.UpstreamFailoverError
+				var failoverErr *failover.UpstreamFailoverError
 				require.False(t, errors.As(err, &failoverErr))
 			}
 			require.Equal(t, tc.wantStatus, rec.Code)
@@ -779,7 +780,7 @@ func TestOpenAIHandleErrorResponse_CyberWarningPassesThroughMessage(t *testing.T
 	require.Error(t, err)
 	require.Equal(t, http.StatusForbidden, rec.Code)
 	require.Contains(t, rec.Body.String(), message)
-	warning, ok := forwardcore.WarningFromError(err)
+	warning, ok := gatewayexecution.WarningFromError(err)
 	require.True(t, ok)
 	require.Equal(t, http.StatusForbidden, warning.StatusCode)
 	require.Contains(t, warning.Message, "high-risk cyber")

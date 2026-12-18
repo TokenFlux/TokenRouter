@@ -12,7 +12,8 @@ import (
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/systemone"
@@ -135,7 +136,7 @@ func (p *systemOneRun) Forward(ctx context.Context) systemone.Outcome {
 	}
 	result, err := p.h.bindings.Platform.SystemOne(ctx, p.c, p.selection.Provider, body)
 	outcome := systemone.Outcome{Result: result, Err: err}
-	if failure, retry := errors.AsType[*forward.UpstreamFailoverError](err); retry {
+	if failure, retry := errors.AsType[*failover.UpstreamFailoverError](err); retry {
 		outcome.Failure = failure.RetryFailure()
 		outcome.RetryLimit = p.selection.Provider.View().GetPoolModeRetryCount()
 	}
@@ -177,13 +178,11 @@ func (p *systemOneRun) Report(ctx context.Context, outcome systemone.Outcome) {
 // its provider lease is still held, and the queued recorder uses the captured
 // values after release.
 func (p *systemOneRun) Complete(ctx context.Context, result upstream.AttemptResult) {
-	value := &forward.OpenAIResult{
-		RequestAttempt:        result.RequestAttempt,
-		RequestID:             result.RequestID,
-		Model:                 p.input.Mapping.MappedModel,
-		UpstreamModel:         result.UpstreamModel,
-		UpstreamResponseModel: result.UpstreamResponseModel,
-		UpstreamHeaders:       result.UpstreamHeaders,
+	value := &gatewayexecution.Observation{
+		RequestAttempt:  result.RequestAttempt,
+		RequestID:       result.RequestID,
+		ModelIdentity:   gatewayexecution.ModelIdentity{Model: p.input.Mapping.MappedModel, UpstreamModel: result.UpstreamModel, UpstreamResponseModel: result.UpstreamResponseModel},
+		UpstreamHeaders: result.UpstreamHeaders,
 		Usage: openai.ForwardUsage{
 			InputTokens:  result.Usage.InputTokens,
 			OutputTokens: result.Usage.OutputTokens,
@@ -243,7 +242,7 @@ func (p *systemOneRun) End(err error) {
 		p.log.Info("systemone.client_disconnected", zap.Error(err))
 		return
 	}
-	if failure, ok := errors.AsType[*forward.UpstreamFailoverError](err); ok {
+	if failure, ok := errors.AsType[*failover.UpstreamFailoverError](err); ok {
 		gatewayhttp.WriteSystemOneFailoverExhausted(p.c, failure)
 		return
 	}

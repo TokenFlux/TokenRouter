@@ -10,7 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	egressadapter "github.com/TokenFlux/TokenRouter/internal/egress/provider"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -260,7 +260,7 @@ func (p *OpenAIResponseOutput) ConvertedOptions(
 			}
 		},
 		ReadFailure:    openai.NewUpstreamStreamReadError,
-		CyberForwarded: forwardcore.ErrCyberPolicyForwarded,
+		CyberForwarded: gatewayexecution.ErrCyberPolicyForwarded,
 		MarkCyber: func(value openai.CyberObservation) {
 			MarkOpsCyberPolicy(c, moderationflow.Mark{
 				Code:           value.Code,

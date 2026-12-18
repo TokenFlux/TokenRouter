@@ -12,7 +12,8 @@ import (
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -64,7 +65,7 @@ type Support struct {
 // scheduling feedback. It prefers a nonblank result upstream model, then a
 // string Ops observation, then provider policy applied to forwardModel with the
 // Compact requirement.
-func OpenAIProviderScheduleModel(c *gin.Context, provider *gatewayprovider.ExecutionProvider, forwardModel string, requireCompact bool, result *forwardcore.OpenAIResult) string {
+func OpenAIProviderScheduleModel(c *gin.Context, provider *gatewayprovider.ExecutionProvider, forwardModel string, requireCompact bool, result *gatewayexecution.Observation) string {
 	if result != nil {
 		if actual := strings.TrimSpace(result.UpstreamModel); actual != "" {
 			return actual
@@ -211,7 +212,7 @@ func GetContextInt64(c *gin.Context, key string) (int64, bool) {
 // configured error rules. Rules are optional. The shared writer updates
 // upstream observations and matched-rule monitoring or SLA state through
 // synchronous hooks, using the supplied stream marker and projected failure.
-func (h *Support) HandleFailoverExhausted(c *gin.Context, failoverErr *forwardcore.UpstreamFailoverError, streamStarted bool) {
+func (h *Support) HandleFailoverExhausted(c *gin.Context, failoverErr *failover.UpstreamFailoverError, streamStarted bool) {
 	var rules gatewayhttp.ErrorRuleMatcher
 	if h != nil && h.Rules != nil {
 		rules = h.Rules
@@ -347,7 +348,7 @@ func requestIsStream(c *gin.Context) bool {
 // failure; the helper does not infer that permission from arbitrary content.
 // Request cancellation is checked separately by the attempt's replay guard
 // before entering another provider.
-func OpenAIForwardMayFailover(c *gin.Context, writerSizeBeforeForward int, failoverErr *forwardcore.UpstreamFailoverError) bool {
+func OpenAIForwardMayFailover(c *gin.Context, writerSizeBeforeForward int, failoverErr *failover.UpstreamFailoverError) bool {
 	if c == nil || c.Writer == nil {
 		return false
 	}
@@ -420,7 +421,7 @@ func handleGroupSelectionBusinessError(c *gin.Context, err error, started bool, 
 // execution completion. It prefers a nonblank result endpoint, then recorded
 // actual attempt context, then the selected provider's platform default.
 // Callers supply a provider for that last path.
-func ResolveOpenAIUpstreamEndpoint(c *gin.Context, provider *gatewayprovider.ExecutionProvider, result *forwardcore.OpenAIResult) string {
+func ResolveOpenAIUpstreamEndpoint(c *gin.Context, provider *gatewayprovider.ExecutionProvider, result *gatewayexecution.Observation) string {
 	if result != nil {
 		if endpoint := strings.TrimSpace(result.UpstreamEndpoint); endpoint != "" {
 			return endpoint

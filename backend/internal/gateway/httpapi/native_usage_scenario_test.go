@@ -19,7 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	httptestkit "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/testkit"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -226,7 +226,7 @@ func TestNativeMessagesUsageMalformedSuccessKeepsReaderPolicy(t *testing.T) {
 // closes that reader, while this fixture closes the writer after return. The
 // invalid-usage case expects buffered decoding to fail before a message can be
 // reconstructed; successful native bodies retain their supplied client bytes.
-func forwardNativeUsageScenario(t *testing.T, platform string, client protocol.ProtocolID, stream bool, initial, delta, failure string) (*forward.OpenAIResult, *gatewayprovider.ExecutionProvider, string, string) {
+func forwardNativeUsageScenario(t *testing.T, platform string, client protocol.ProtocolID, stream bool, initial, delta, failure string) (*gatewayexecution.Observation, *gatewayprovider.ExecutionProvider, string, string) {
 	t.Helper()
 	model := "kimi-k2.5"
 	target := gatewayprovider.NewExecutionProvider(&providercore.Record{ID: 17, Platform: platform, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "fixture", providercore.UpstreamProtocolsKey: []string{"anthropic_messages"}, providercore.OpenCodeModelProtocolsKey: map[string]any{"payg": map[string]any{model: "anthropic_messages"}}}})
@@ -283,7 +283,7 @@ func forwardNativeUsageScenario(t *testing.T, platform string, client protocol.P
 		}()
 	}
 	svc := newResponsesFixture(responsesFixtureInputs{options: options, transport: transport})
-	var result *forward.OpenAIResult
+	var result *gatewayexecution.Observation
 	var err error
 	switch client {
 	case protocol.ProtocolAnthropicMessages:
@@ -315,7 +315,7 @@ func forwardNativeUsageScenario(t *testing.T, platform string, client protocol.P
 // reads cost half a dollar. Five-minute writes cost one dollar and hourly
 // writes cost two; fast usage doubles those amounts. The captured settlement
 // command and persisted row must match the independently calculated total.
-func assertNativeUsageRecorded(t *testing.T, result *forward.OpenAIResult, target *gatewayprovider.ExecutionProvider, want protocol.TokenUsage) {
+func assertNativeUsageRecorded(t *testing.T, result *gatewayexecution.Observation, target *gatewayprovider.ExecutionProvider, want protocol.TokenUsage) {
 	t.Helper()
 	payer := &identity.User{ID: 1}
 	groupID := int64(1)

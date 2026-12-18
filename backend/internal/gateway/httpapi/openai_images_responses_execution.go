@@ -11,7 +11,8 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -64,7 +65,7 @@ func (s *OpenAIImagesExecutor) handleOpenAIImagesErrorResponse(
 	provider *gatewayprovider.ExecutionProvider,
 	requestBody []byte,
 	requestedModel ...string,
-) (*forwardcore.OpenAIResult, error) {
+) (*gatewayexecution.Observation, error) {
 	body := s.Output.ReadErrorBody(resp)
 
 	upstreamMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(body)))
@@ -136,7 +137,7 @@ func (s *OpenAIImagesExecutor) handleOpenAIImagesErrorResponse(
 			return decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode, gatewayprovider.ShouldFailoverOpenAIResponse(resp.StatusCode, upstreamMsg, body))
 		},
 		NewFailover: func() error {
-			return &forwardcore.UpstreamFailoverError{StatusCode: resp.StatusCode, ResponseBody: body, RetryableOnSameProvider: decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode)}
+			return &failover.UpstreamFailoverError{StatusCode: resp.StatusCode, ResponseBody: body, RetryableOnSameProvider: decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode)}
 		},
 		Rewrite: func() (gatewaygeneration.ErrorResponse, bool) {
 			status, typ, message, matched := ApplyErrorPassthroughRule(c, provider.Record.Platform, resp.StatusCode, body, http.StatusBadGateway, "upstream_error", "Upstream request failed")
@@ -172,7 +173,7 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesOAuth(
 	parsed *upstream.ImageRequest,
 	route routing.CandidatePlan,
 	tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult,
-) (*forwardcore.OpenAIResult, error) {
+) (*gatewayexecution.Observation, error) {
 	startTime := time.Now()
 	requestModel, upstreamModel := route.Models.GroupMappedModel, route.Models.ProviderMappedModel
 	logging.LegacyPrintf(
@@ -225,7 +226,7 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesOAuth(
 	if openai.ShouldPassOpenAIImagesNForMedia(upstreamModel, parsed.Image.N, resolvedMedia) {
 		options.ExpectedImages = parsed.Image.N
 	}
-	var legacyHTTPResult *forwardcore.OpenAIResult
+	var legacyHTTPResult *gatewayexecution.Observation
 	httpFailure := false
 	retryAgent := false
 	target := &openai.ImagesTarget{
@@ -347,7 +348,7 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesOAuth(
 							retryableOnSameProvider,
 						)
 					}
-					return &forwardcore.UpstreamFailoverError{
+					return &failover.UpstreamFailoverError{
 						StatusCode: resp.StatusCode,
 
 						ResponseBody: respBody,
@@ -461,7 +462,7 @@ func (s *OpenAIImagesExecutor) handleOpenAIImagesOAuthResponseError(
 		if !retryable || responseWritten {
 			return err
 		}
-		return &forwardcore.UpstreamFailoverError{
+		return &failover.UpstreamFailoverError{
 			StatusCode: statusCode,
 
 			ResponseBody: responseBody,

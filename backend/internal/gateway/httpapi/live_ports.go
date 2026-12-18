@@ -12,7 +12,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewaylive "github.com/TokenFlux/TokenRouter/internal/gateway/live"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
@@ -211,7 +211,7 @@ func (a LivePorts) PolicyDenied(c *gin.Context) {
 // in the error chain. Another error or nil returns zero, leaving
 // WriteLiveCreateError to select generic upstream presentation.
 func (a LivePorts) UpstreamStatus(err error) int {
-	if upstream, ok := errors.AsType[*forwardcore.UpstreamFailoverError](err); ok {
+	if upstream, ok := errors.AsType[*failover.UpstreamFailoverError](err); ok {
 		return upstream.StatusCode
 	}
 	return 0

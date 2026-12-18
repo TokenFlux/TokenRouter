@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
@@ -73,12 +73,12 @@ func TestEntryCapabilityErrorsDoNotPenalizeProviders(t *testing.T) {
 // image-tool turns still keep distinct image billing identities.
 func TestEntryBillingModelHonorsConfiguredSources(t *testing.T) {
 	tests := []struct {
-		name      string                     // billing-source scenario label
-		result    *forward.OpenAIResult      // optional completed turn result
-		mapping   routing.GroupMappingResult // group mapping and billing source
-		requested string                     // post-redirect requested model
-		upstream  string                     // provider-mapped upstream model
-		want      string                     // expected selected billing model
+		name      string                        // billing-source scenario label
+		result    *gatewayexecution.Observation // optional completed turn result
+		mapping   routing.GroupMappingResult    // group mapping and billing source
+		requested string                        // post-redirect requested model
+		upstream  string                        // provider-mapped upstream model
+		want      string                        // expected selected billing model
 	}{
 		{
 			name:      "preflight unmapped group_mapped ignores provider mapping",
@@ -117,7 +117,7 @@ func TestEntryBillingModelHonorsConfiguredSources(t *testing.T) {
 		},
 		{
 			name:      "completed text turn with unmapped group_mapped ignores provider mapping",
-			result:    &forward.OpenAIResult{BillingModel: "meta/muse-ember-1.1:free", UpstreamModel: "meta/muse-ember-1.1:free"},
+			result:    &gatewayexecution.Observation{ModelIdentity: gatewayexecution.ModelIdentity{BillingModel: "meta/muse-ember-1.1:free", UpstreamModel: "meta/muse-ember-1.1:free"}},
 			mapping:   routing.GroupMappingResult{MappedModel: "muse-ember-1.1-free", BillingModelSource: routing.BillingModelSourceGroupMapped},
 			requested: "muse-ember-1.1-free",
 			upstream:  "meta/muse-ember-1.1:free",
@@ -125,7 +125,7 @@ func TestEntryBillingModelHonorsConfiguredSources(t *testing.T) {
 		},
 		{
 			name:      "completed image tool turn keeps distinct image model when group unmapped",
-			result:    &forward.OpenAIResult{BillingModel: "gpt-image-2", UpstreamModel: "gpt-5.6-sol", ImageCount: 1},
+			result:    &gatewayexecution.Observation{ModelIdentity: gatewayexecution.ModelIdentity{BillingModel: "gpt-image-2", UpstreamModel: "gpt-5.6-sol"}, ImageResult: gatewayexecution.ImageResult{ImageCount: 1}},
 			mapping:   routing.GroupMappingResult{MappedModel: "gpt-5.6-sol", BillingModelSource: routing.BillingModelSourceGroupMapped},
 			requested: "gpt-5.6-sol",
 			upstream:  "gpt-5.6-sol",

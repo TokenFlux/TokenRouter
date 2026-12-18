@@ -10,6 +10,7 @@ import (
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -47,7 +48,7 @@ const RawChatEndpoint = "/v1/chat/completions"
 // generic output or typed provider-loop retry evidence; otherwise the raw
 // reader determines the result and error, and auxiliary usage is added whenever
 // that result is nonnil.
-func RunRawChat(ctx context.Context, body []byte, defaultMappedModel string, p RawChatPorts) (*Result, error) {
+func RunRawChat(ctx context.Context, body []byte, defaultMappedModel string, p RawChatPorts) (*gatewayexecution.Observation, error) {
 	profile := p.Profile()
 	startTime := time.Now()
 

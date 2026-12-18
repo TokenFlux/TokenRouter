@@ -7,7 +7,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
@@ -49,7 +49,7 @@ type CompatibleSelector interface {
 // GeminiSelector preserves generic scheduler admission and timing feedback.
 type GeminiSelector interface {
 	SelectProviderWithLoadAwareness(context.Context, *int64, string, string, map[int64]struct{}) (*gatewayprovider.SelectionResult, error)
-	ReportAdvancedProviderScheduleResult(*gatewayprovider.SelectionResult, int64, bool, *forward.Result)
+	ReportAdvancedProviderScheduleResult(*gatewayprovider.SelectionResult, int64, bool, *gatewayexecution.NativeResult)
 }
 
 // Dependencies holds shared Gin-free execution, scheduling, health, error-rule,

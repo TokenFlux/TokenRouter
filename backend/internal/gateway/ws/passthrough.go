@@ -14,7 +14,7 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
@@ -686,7 +686,7 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 				if turnOriginalModel == "" {
 					turnOriginalModel = turn.RequestModel
 				}
-				turnResult := &forward.OpenAIResult{
+				turnResult := &gatewayexecution.Observation{
 					RequestID: turn.RequestID,
 					Usage: wire.ForwardUsage{
 						InputTokens:              turn.Usage.InputTokens,
@@ -696,21 +696,14 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 						CacheReadInputTokens:     turn.Usage.CacheReadInputTokens,
 						ImageOutputTokens:        turn.Usage.ImageOutputTokens,
 					},
-					Model:                       turnOriginalModel,
-					UpstreamModel:               turnPayload.UpstreamModel,
-					UpstreamResponseServiceTier: p.NormalizeTier(turn.ResponseServiceTier),
-					UpstreamResponseModel:       turn.UpstreamResponseModel,
-					ServiceTier:                 turnPayload.ServiceTier,
-					ReasoningEffort:             turnPayload.ReasoningEffort,
-					RequestedReasoningEffort:    turnPayload.RequestedReasoningEffort,
-					Stream:                      true,
-					OpenAIWSMode:                true,
-					UpstreamTerminalEvent:       p.NormalizeTerminal(turn.TerminalEventType),
-					ResponseHeaders:             cloneHeaders(handshakeHeaders),
-					Duration:                    turn.Duration,
-					Timings:                     turn.Timings,
-					ProtocolConversion:          telemetry.ProtocolConversionFromContext(turnContext(turnNo)),
-					ClientDisconnect:            turn.Timings != nil && turn.Timings.Values["client_disconnected"] == 1,
+					ModelIdentity:      gatewayexecution.ModelIdentity{Model: turnOriginalModel, UpstreamModel: turnPayload.UpstreamModel, UpstreamResponseModel: turn.UpstreamResponseModel},
+					ConversationResult: gatewayexecution.ConversationResult{UpstreamResponseServiceTier: p.NormalizeTier(turn.ResponseServiceTier), ServiceTier: turnPayload.ServiceTier, ReasoningEffort: turnPayload.ReasoningEffort, RequestedReasoningEffort: turnPayload.RequestedReasoningEffort, OpenAIWSMode: true, UpstreamTerminalEvent: p.NormalizeTerminal(turn.TerminalEventType)},
+					Stream:             true,
+					ResponseHeaders:    cloneHeaders(handshakeHeaders),
+					Duration:           turn.Duration,
+					Timings:            turn.Timings,
+					ProtocolConversion: telemetry.ProtocolConversionFromContext(turnContext(turnNo)),
+					ClientDisconnect:   turn.Timings != nil && turn.Timings.Values["client_disconnected"] == 1,
 				}
 				p.Log(fmt.Sprintf(
 					"relay_turn_completed provider_id=%d turn=%d request_id=%s terminal_event=%s duration_ms=%d input_tokens=%d output_tokens=%d cache_read_tokens=%d",
@@ -821,7 +814,7 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 		return p.CloseError(status, reason, cause)
 	}
 
-	result := &forward.OpenAIResult{
+	result := &gatewayexecution.Observation{
 		RequestID: relayResult.RequestID,
 		Usage: wire.ForwardUsage{
 			InputTokens:              relayResult.Usage.InputTokens,
@@ -831,18 +824,12 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 			CacheReadInputTokens:     relayResult.Usage.CacheReadInputTokens,
 			ImageOutputTokens:        relayResult.Usage.ImageOutputTokens,
 		},
-		Model:                       relayResult.RequestModel,
-		UpstreamResponseServiceTier: p.NormalizeTier(relayResult.ResponseServiceTier),
-		UpstreamResponseModel:       relayResult.UpstreamResponseModel,
-		ServiceTier:                 usageMeta.ServiceTier.Load(),
-		ReasoningEffort:             usageMeta.ReasoningEffort.Load(),
-		RequestedReasoningEffort:    usageMeta.RequestedReasoningEffort.Load(),
-		Stream:                      true,
-		OpenAIWSMode:                true,
-		UpstreamTerminalEvent:       p.NormalizeTerminal(relayResult.TerminalEventType),
-		ResponseHeaders:             cloneHeaders(handshakeHeaders),
-		Duration:                    relayResult.Duration,
-		Timings:                     relayResult.Timings,
+		ModelIdentity:      gatewayexecution.ModelIdentity{Model: relayResult.RequestModel, UpstreamResponseModel: relayResult.UpstreamResponseModel},
+		ConversationResult: gatewayexecution.ConversationResult{UpstreamResponseServiceTier: p.NormalizeTier(relayResult.ResponseServiceTier), ServiceTier: usageMeta.ServiceTier.Load(), ReasoningEffort: usageMeta.ReasoningEffort.Load(), RequestedReasoningEffort: usageMeta.RequestedReasoningEffort.Load(), OpenAIWSMode: true, UpstreamTerminalEvent: p.NormalizeTerminal(relayResult.TerminalEventType)},
+		Stream:             true,
+		ResponseHeaders:    cloneHeaders(handshakeHeaders),
+		Duration:           relayResult.Duration,
+		Timings:            relayResult.Timings,
 	}
 
 	turnCount := int(completedTurns.Load())

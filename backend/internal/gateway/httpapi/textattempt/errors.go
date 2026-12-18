@@ -8,7 +8,6 @@ import (
 
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -68,7 +67,7 @@ func (b *textSession) Exhausted(failure *failover.AttemptFailure) {
 	if gatewayhttp.IsResponseCommitted(b.c) || gatewayhttp.TerminalSSEDelivered(b.c) || gatewayhttp.FailoverClientGone(b.c) {
 		return
 	}
-	var original *forwardcore.UpstreamFailoverError
+	var original *failover.UpstreamFailoverError
 	if failure != nil {
 		errors.As(failure.Cause, &original)
 	}

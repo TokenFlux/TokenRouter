@@ -14,7 +14,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -466,18 +466,18 @@ func (p *wsPassthroughAdapter) NormalizeTerminal(event string) string {
 // completion. It follows ResponseObserver's accepted labels, maps fast to
 // priority, and returns empty for absent or unrecognized tier evidence.
 func (p *wsPassthroughAdapter) NormalizeTier(tier string) string {
-	return forwardcore.NormalizeObservedOpenAIServiceTier(tier)
+	return requeststate.NormalizeObservedOpenAIServiceTier(tier)
 }
 
 // Warning returns copied-body observations for error, failed and incomplete
 // event frames. Other labels or empty bytes return nil; callers retain the
 // warning before any later client model or capacity-code presentation.
-func (p *wsPassthroughAdapter) Warning(event string, body []byte) *forwardcore.UpstreamWarning {
+func (p *wsPassthroughAdapter) Warning(event string, body []byte) *gatewayexecution.UpstreamWarning {
 	warning := buildOpenAIWSUpstreamWarning(event, body)
 	if warning == nil {
 		return nil
 	}
-	return &forwardcore.UpstreamWarning{StatusCode: warning.StatusCode, Message: warning.Message, ResponseBody: warning.ResponseBody}
+	return &gatewayexecution.UpstreamWarning{StatusCode: warning.StatusCode, Message: warning.Message, ResponseBody: warning.ResponseBody}
 }
 
 // BeforeWrite inspects provider failure policy before a relay frame is

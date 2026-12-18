@@ -7,7 +7,8 @@ import (
 	"net/http"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
@@ -65,7 +66,7 @@ func (a *countAttempt) BuildCount(ctx context.Context, body []byte, model string
 // SendCount sends the request built by BuildCount and retains its successful
 // response. Proxy choice is fixed on the first send, TLS is resolved on each
 // send, and request construction supplies cancellation.
-func (a *countAttempt) SendCount(ctx context.Context, passthrough bool) (*forwardcore.ExchangeResponse, error) {
+func (a *countAttempt) SendCount(ctx context.Context, passthrough bool) (*conversation.ExchangeResponse, error) {
 	// Resolve the proxy before the first send. Signature retries reuse it
 	// and reload the TLS profile.
 	if !a.proxyReady {
@@ -79,7 +80,7 @@ func (a *countAttempt) SendCount(ctx context.Context, passthrough bool) (*forwar
 		return nil, err
 	}
 	a.response = resp
-	return &forwardcore.ExchangeResponse{StatusCode: resp.StatusCode, Headers: resp.Header, RequestID: resp.Header.Get("x-request-id")}, nil
+	return &conversation.ExchangeResponse{StatusCode: resp.StatusCode, Headers: resp.Header, RequestID: resp.Header.Get("x-request-id")}, nil
 }
 
 // ReadCount reads the retained response through the counting body limit and
@@ -158,14 +159,14 @@ func (a *countAttempt) UnsupportedCount(status int, body []byte) bool {
 // CountHealth combines the provider error policy with optional persisted health
 // observation. Status defaults remain available when Health is absent, and the
 // result carries generic, failover, and same-provider retry choices.
-func (a *countAttempt) CountHealth(ctx context.Context, status int, headers map[string][]string, body []byte, model string) forwardcore.ErrorDecision {
+func (a *countAttempt) CountHealth(ctx context.Context, status int, headers map[string][]string, body []byte, model string) failover.ErrorDecision {
 	d := providercore.ErrorDecisionWithoutPersistence(gatewayprovider.ExecutionErrorPolicy(a.provider), status)
 	if a.s.dependencies.Health != nil {
 		d = gatewayprovider.ApplyExecutionHealth(ctx, a.s.dependencies.Health, a.provider, gatewayprovider.HealthObservationFromContext(ctx, status, headers, body, []string{model}))
 	}
-	return forwardcore.ErrorDecision{
+	return failover.ErrorDecision{
 		Generic:           d.ShouldReturnGenericError(),
-		Failover:          d.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(a.provider), status, forwardcore.ShouldFailover(status)),
+		Failover:          d.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(a.provider), status, failover.ShouldFailover(status)),
 		RetrySameProvider: d.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(a.provider), status),
 	}
 }
@@ -174,7 +175,7 @@ func (a *countAttempt) CountHealth(ctx context.Context, status int, headers map[
 // Body bytes remain shared with the supplied input, and retry indicates
 // eligibility for the outer same-provider loop.
 func (a *countAttempt) CountFailover(status int, headers map[string][]string, body []byte, retry bool) error {
-	return &forwardcore.UpstreamFailoverError{StatusCode: status, ResponseBody: body, ResponseHeaders: http.Header(headers).Clone(), RetryableOnSameProvider: retry}
+	return &failover.UpstreamFailoverError{StatusCode: status, ResponseBody: body, ResponseHeaders: http.Header(headers).Clone(), RetryableOnSameProvider: retry}
 }
 
 // CountURL returns the retained request URL sanitized for failure diagnostics.

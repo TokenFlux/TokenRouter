@@ -1,4 +1,4 @@
-package forward
+package failover
 
 import (
 	"context"
@@ -6,7 +6,7 @@ import (
 )
 
 // invalid_json.go classifies undecodable successful upstream responses for
-// health policy and failover. A successful upstream HTTP status can still carry
+// health policy and  A successful upstream HTTP status can still carry
 // an undecodable response body. Forwarding classifies that protocol failure as
 // 502 for health policy, retains the original status in diagnostics, and lets
 // the adapter choose a generic parse error or a provider failover signal.

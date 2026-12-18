@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -113,7 +113,7 @@ func (*stubGrokPorts) Health(context.Context, int, http.Header, []byte, string, 
 func (*stubGrokPorts) Observe(Notice) {}
 
 // HandleError returns nil result and nil error placeholders after generic upstream failure classification.
-func (*stubGrokPorts) HandleError(context.Context, *http.Response, []byte, string) (*forwardcore.OpenAIResult, error) {
+func (*stubGrokPorts) HandleError(context.Context, *http.Response, []byte, string) (*gatewayexecution.Observation, error) {
 	return nil, nil
 }
 

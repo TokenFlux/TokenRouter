@@ -18,7 +18,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
@@ -276,16 +277,16 @@ func TestQoderGatewayAllowsExplicitPreviewCompatibilityMapping(t *testing.T) {
 // while upstream identity follows the body.
 func TestQoderGatewayForwardUsesOriginalModelAfterGroupMapping(t *testing.T) {
 	tests := []struct {
-		name string                                                                                                                               // protocol or mapping case label
-		path string                                                                                                                               // fixture HTTP endpoint path
-		body []byte                                                                                                                               // encoded client request fixture
-		call func(context.Context, *gatewaytestkit.QoderFixture, *gin.Context, *providercore.Record, []byte, string) (*forwardcore.Result, error) // selected protocol forwarding callback
+		name string                                                                                                                                          // protocol or mapping case label
+		path string                                                                                                                                          // fixture HTTP endpoint path
+		body []byte                                                                                                                                          // encoded client request fixture
+		call func(context.Context, *gatewaytestkit.QoderFixture, *gin.Context, *providercore.Record, []byte, string) (*gatewayexecution.NativeResult, error) // selected protocol forwarding callback
 	}{
 		{
 			name: "chat completions",
 			path: "/v1/chat/completions",
 			body: []byte(`{"model":"qmodel","messages":[{"role":"user","content":"hi"}],"stream":false}`),
-			call: func(ctx context.Context, svc *gatewaytestkit.QoderFixture, c *gin.Context, provider *providercore.Record, body []byte, responseModel string) (*forwardcore.Result, error) {
+			call: func(ctx context.Context, svc *gatewaytestkit.QoderFixture, c *gin.Context, provider *providercore.Record, body []byte, responseModel string) (*gatewayexecution.NativeResult, error) {
 				return forwardQoderAttempt(ctx, c, svc.Runtime, provider, body, protocolcore.ProtocolOpenAIChatCompletions, false, responseModel)
 			},
 		},
@@ -293,7 +294,7 @@ func TestQoderGatewayForwardUsesOriginalModelAfterGroupMapping(t *testing.T) {
 			name: "responses",
 			path: "/v1/responses",
 			body: []byte(`{"model":"qmodel","input":"hi","stream":false}`),
-			call: func(ctx context.Context, svc *gatewaytestkit.QoderFixture, c *gin.Context, provider *providercore.Record, body []byte, responseModel string) (*forwardcore.Result, error) {
+			call: func(ctx context.Context, svc *gatewaytestkit.QoderFixture, c *gin.Context, provider *providercore.Record, body []byte, responseModel string) (*gatewayexecution.NativeResult, error) {
 				return forwardQoderAttempt(ctx, c, svc.Runtime, provider, body, protocolcore.ProtocolOpenAIResponses, false, responseModel)
 			},
 		},
@@ -301,7 +302,7 @@ func TestQoderGatewayForwardUsesOriginalModelAfterGroupMapping(t *testing.T) {
 			name: "messages",
 			path: "/v1/messages",
 			body: []byte(`{"model":"qmodel","max_tokens":16,"messages":[{"role":"user","content":"hi"}],"stream":false}`),
-			call: func(ctx context.Context, svc *gatewaytestkit.QoderFixture, c *gin.Context, provider *providercore.Record, body []byte, responseModel string) (*forwardcore.Result, error) {
+			call: func(ctx context.Context, svc *gatewaytestkit.QoderFixture, c *gin.Context, provider *providercore.Record, body []byte, responseModel string) (*gatewayexecution.NativeResult, error) {
 				return forwardQoderAttempt(ctx, c, svc.Runtime, provider, body, protocolcore.ProtocolAnthropicMessages, false, responseModel)
 			},
 		},
@@ -1844,7 +1845,7 @@ func qoderForwardChatCompletionsForTest(t *testing.T, svc *gatewaytestkit.QoderF
 // in-memory recorder. Nonempty sessionID sets its header before additional
 // overrides, which can replace it; forwarding errors fail the test and the
 // result/body are returned.
-func qoderForwardChatCompletionsResultAndBodyForTest(t *testing.T, svc *gatewaytestkit.QoderFixture, provider *providercore.Record, sessionID string, body []byte, headers ...qoderForwardTestHeader) (*forwardcore.Result, string) {
+func qoderForwardChatCompletionsResultAndBodyForTest(t *testing.T, svc *gatewaytestkit.QoderFixture, provider *providercore.Record, sessionID string, body []byte, headers ...qoderForwardTestHeader) (*gatewayexecution.NativeResult, string) {
 	t.Helper()
 
 	rec := httptest.NewRecorder()
@@ -1887,7 +1888,7 @@ func qoderForwardMessagesForTest(t *testing.T, svc *gatewaytestkit.QoderFixture,
 // observations while discarding client response bytes. Callers supply the
 // bound fixture and header overrides; any forwarding error fails the test in
 // the delegated helper.
-func qoderForwardMessagesResultForTest(t *testing.T, svc *gatewaytestkit.QoderFixture, provider *providercore.Record, body []byte, headers ...qoderForwardTestHeader) *forwardcore.Result {
+func qoderForwardMessagesResultForTest(t *testing.T, svc *gatewaytestkit.QoderFixture, provider *providercore.Record, body []byte, headers ...qoderForwardTestHeader) *gatewayexecution.NativeResult {
 	t.Helper()
 	result, _ := qoderForwardMessagesResultAndBodyForTest(t, svc, provider, body, headers...)
 	return result
@@ -1897,7 +1898,7 @@ func qoderForwardMessagesResultForTest(t *testing.T, svc *gatewaytestkit.QoderFi
 // nonblank header overrides. X-Test-Claude-Code-Context=true installs the
 // test-only detected-client context before forwarding; errors fail the test,
 // and result plus recorded response bytes are returned.
-func qoderForwardMessagesResultAndBodyForTest(t *testing.T, svc *gatewaytestkit.QoderFixture, provider *providercore.Record, body []byte, headers ...qoderForwardTestHeader) (*forwardcore.Result, string) {
+func qoderForwardMessagesResultAndBodyForTest(t *testing.T, svc *gatewaytestkit.QoderFixture, provider *providercore.Record, body []byte, headers ...qoderForwardTestHeader) (*gatewayexecution.NativeResult, string) {
 	t.Helper()
 
 	rec := httptest.NewRecorder()
@@ -1922,7 +1923,7 @@ func qoderForwardMessagesResultAndBodyForTest(t *testing.T, svc *gatewaytestkit.
 // in-memory recorder using nonblank header overrides. Forwarding errors fail
 // the test, while successful result observations and encoded response bytes
 // are returned for assertions.
-func qoderForwardResponsesResultAndBodyForTest(t *testing.T, svc *gatewaytestkit.QoderFixture, provider *providercore.Record, body []byte, headers ...qoderForwardTestHeader) (*forwardcore.Result, string) {
+func qoderForwardResponsesResultAndBodyForTest(t *testing.T, svc *gatewaytestkit.QoderFixture, provider *providercore.Record, body []byte, headers ...qoderForwardTestHeader) (*gatewayexecution.NativeResult, string) {
 	t.Helper()
 
 	rec := httptest.NewRecorder()
@@ -2695,7 +2696,7 @@ func TestUnifiedTextExecutor_QoderIRConversionRoutingAndFailover(t *testing.T) {
 				}
 				res, err := executor.native(t.Context(), c, gatewayprovider.NewExecutionProvider(row), []byte(`{"model":"ultimate","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"hi"}]}`), protocolcore.ProtocolAnthropicMessages)
 				require.Nil(t, res)
-				var failoverErr *forwardcore.UpstreamFailoverError
+				var failoverErr *failover.UpstreamFailoverError
 				require.ErrorAs(t, err, &failoverErr)
 				require.Equal(t, capability.PlatformQoder, failoverErr.Platform)
 				require.Equal(t, tc.wantClientCode, failoverErr.ClientStatusCode)
@@ -2807,6 +2808,6 @@ func (r *qoderIRHealthRecorder) totalCalls() int {
 }
 
 // resultOrNilForQoderIRTest returns res directly so nil assertions read clearly.
-func resultOrNilForQoderIRTest(res *forwardcore.OpenAIResult) *forwardcore.OpenAIResult {
+func resultOrNilForQoderIRTest(res *gatewayexecution.Observation) *gatewayexecution.Observation {
 	return res
 }

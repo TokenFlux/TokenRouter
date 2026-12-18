@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
@@ -200,7 +200,7 @@ func TestTextFailureGeminiSkipSLA(t *testing.T) {
 	rule := gatewaytestkit.NonFailoverRule(http.StatusBadRequest, "invalid argument", http.StatusBadRequest, "invalid argument")
 	rule.SkipSLA = true
 	rules := gatewaytestkit.ErrorRules([]*errorpolicy.ErrorPassthroughRule{rule})
-	failoverErr := &forwardcore.UpstreamFailoverError{
+	failoverErr := &failover.UpstreamFailoverError{
 		StatusCode:   http.StatusBadRequest,
 		ResponseBody: []byte(`{"error":{"message":"invalid argument"}}`),
 	}

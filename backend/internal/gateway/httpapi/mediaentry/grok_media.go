@@ -11,7 +11,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -98,7 +98,7 @@ func grokMediaRequiredCapability(endpoint grok.GrokMediaEndpoint) providercore.O
 // scheduling feedback. Without that result identity, it applies provider
 // mapping to routingModel, or returns its trimmed value when no provider
 // exists.
-func grokMediaScheduleModel(provider *gatewaycapture.ExecutionProvider, routingModel string, result *forwardcore.OpenAIResult) string {
+func grokMediaScheduleModel(provider *gatewaycapture.ExecutionProvider, routingModel string, result *gatewayexecution.Observation) string {
 	if result != nil && strings.TrimSpace(result.UpstreamModel) != "" {
 		return result.UpstreamModel
 	}
@@ -117,7 +117,7 @@ func isGrokVideoCreateEndpoint(endpoint grok.GrokMediaEndpoint) bool {
 // shouldRecordGrokMediaUsage permits immediate recording for a nonnil image
 // result with a usable request model and positive image count. Video creation,
 // status and content paths use their separate completion logic.
-func shouldRecordGrokMediaUsage(endpoint grok.GrokMediaEndpoint, requestModel string, result *forwardcore.OpenAIResult) bool {
+func shouldRecordGrokMediaUsage(endpoint grok.GrokMediaEndpoint, requestModel string, result *gatewayexecution.Observation) bool {
 	return result != nil && gatewaygeneration.RecordImmediateImages(gatewaycapture.GrokMediaPlan(endpoint).Operation, requestModel, result.ImageCount)
 }
 
@@ -140,8 +140,8 @@ func prepareGrokVideoCompletionBilling(
 	apiKey *apikey.APIKey,
 	subject authctx.AuthSubject,
 	taskRequestID string,
-	statusResult *forwardcore.OpenAIResult,
-) *forwardcore.OpenAIResult {
+	statusResult *gatewayexecution.Observation,
+) *gatewayexecution.Observation {
 	if h == nil || !h.bindings.Dependencies.Gateway || apiKey == nil || statusResult == nil {
 		return nil
 	}
@@ -195,7 +195,7 @@ func recordGrokMediaUsage(
 	subject authctx.AuthSubject,
 	subscription *billing.UserSubscription,
 	provider *gatewaycapture.ExecutionProvider,
-	result *forwardcore.OpenAIResult,
+	result *gatewayexecution.Observation,
 	requestModel string,
 	groupMapping routing.GroupMappingResult,
 	body []byte,

@@ -17,7 +17,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -117,7 +117,7 @@ func TestGrokOAuthHandlerQueryQuotaProbesUpstream(t *testing.T) {
 	}}
 	upstream := &grokQuotaHandlerUpstream{}
 	tokens := &providercore.GrokTokenSource{Repository: repo, Policy: providercore.GrokProviderRefreshPolicy()}
-	quotaService := provideradapter.NewGrokQuota(repo, tokens, &provideradapter.GrokQuotaTransport{Do: upstream.Do, MapStatus: forward.MapStatus}, nil)
+	quotaService := provideradapter.NewGrokQuota(repo, tokens, &provideradapter.GrokQuotaTransport{Do: upstream.Do, MapStatus: failover.MapStatus}, nil)
 	// Quota queries can admit shared probe work. Stop the fixture service after
 	// assertions so its registered work completes before the borrowed store is released.
 	t.Cleanup(func() { require.NoError(t, quotaService.StopContext(context.Background())) })

@@ -13,7 +13,7 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	xai "github.com/TokenFlux/TokenRouter/internal/upstream/grok"
@@ -81,9 +81,9 @@ func (s *GrokSearchExecutor) Execute(ctx context.Context, value *provider.Record
 	if err != nil {
 		// Preserve the failure stage in a stable failover reason so the caller can
 		// attribute this failed exchange before deciding whether another provider is eligible.
-		return nil, &forwardcore.UpstreamFailoverError{
+		return nil, &failover.UpstreamFailoverError{
 			StatusCode: http.StatusUnauthorized,
-			Reason:     forwardcore.GatewayFailureReason("grok_search_token"),
+			Reason:     failover.GatewayFailureReason("grok_search_token"),
 		}
 	}
 	targetURL, err := s.responsesURL(value)
@@ -115,9 +115,9 @@ func (s *GrokSearchExecutor) Execute(ctx context.Context, value *provider.Record
 	if err != nil {
 		// Preserve the failure stage in a stable failover reason so the caller can
 		// attribute this failed exchange before deciding whether another provider is eligible.
-		return nil, &forwardcore.UpstreamFailoverError{
+		return nil, &failover.UpstreamFailoverError{
 			StatusCode: http.StatusBadGateway,
-			Reason:     forwardcore.GatewayFailureReason("grok_search_transport"),
+			Reason:     failover.GatewayFailureReason("grok_search_transport"),
 		}
 	}
 	// This successful transport result is owned by the executor. Close its body
@@ -130,16 +130,16 @@ func (s *GrokSearchExecutor) Execute(ctx context.Context, value *provider.Record
 	if readErr != nil {
 		// A body read failure leaves no parsed search response to return. Report its
 		// stable read-stage reason while the deferred close releases the successful transport result.
-		return nil, &forwardcore.UpstreamFailoverError{
+		return nil, &failover.UpstreamFailoverError{
 			StatusCode: http.StatusBadGateway,
-			Reason:     forwardcore.GatewayFailureReason("grok_search_read"),
+			Reason:     failover.GatewayFailureReason("grok_search_read"),
 		}
 	}
 	if resp.StatusCode >= http.StatusBadRequest {
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusPaymentRequired ||
 			resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests ||
 			resp.StatusCode >= http.StatusInternalServerError {
-			return nil, &forwardcore.UpstreamFailoverError{StatusCode: resp.StatusCode, ResponseBody: respBytes}
+			return nil, &failover.UpstreamFailoverError{StatusCode: resp.StatusCode, ResponseBody: respBytes}
 		}
 		message := string(respBytes)
 		// Cap error diagnostics in bytes before constructing the returned message.

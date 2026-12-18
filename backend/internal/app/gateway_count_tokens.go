@@ -10,7 +10,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -31,12 +31,12 @@ import (
 // countExecution binds route planning and provider selection to token-count
 // forwarding.
 type countExecution struct {
-	planner   *gatewayprovider.RoutePlanner                                    // Key route planner
-	choices   *selection.Generic                                               // generic provider selection
-	messages  *gatewayhttp.MessagesExecutor                                    // Messages count execution
-	auxiliary *gatewayhttp.OpenAIAuxiliary                                     // OpenAI auxiliary execution
-	gemini    *gatewayhttp.GeminiExecutor                                      // Gemini count execution
-	cooldown  func(context.Context, int64, *forwardcore.UpstreamFailoverError) // provider retry cooldown
+	planner   *gatewayprovider.RoutePlanner                                 // Key route planner
+	choices   *selection.Generic                                            // generic provider selection
+	messages  *gatewayhttp.MessagesExecutor                                 // Messages count execution
+	auxiliary *gatewayhttp.OpenAIAuxiliary                                  // OpenAI auxiliary execution
+	gemini    *gatewayhttp.GeminiExecutor                                   // Gemini count execution
+	cooldown  func(context.Context, int64, *failover.UpstreamFailoverError) // provider retry cooldown
 }
 
 // countTarget carries one selected provider and its auxiliary counting
@@ -112,8 +112,8 @@ func provideCountTokensHTTP(planner *gatewayprovider.RoutePlanner, messages *gat
 		BusinessError: func(c *gin.Context, err error, started bool, write func(int, string, string, bool)) bool {
 			return gatewayhttp.WriteGroupSelectionBusinessError(c, err, started, keyhttp.GetAPIKeyFromContext, gatewayprovider.ModelDisplayCatalogue{}, write)
 		},
-		Failure: func(c *gin.Context, failure *forwardcore.UpstreamFailoverError, platform string, started bool) {
-			gatewayhttp.WriteAnthropicFailover(c, failure, platform, started, matcher, forwardcore.IsOpenAISilentRefusalErrorBody, forwardcore.OpenAISilentRefusalClientMessage())
+		Failure: func(c *gin.Context, failure *failover.UpstreamFailoverError, platform string, started bool) {
+			gatewayhttp.WriteAnthropicFailover(c, failure, platform, started, matcher, failover.IsOpenAISilentRefusalErrorBody, failover.OpenAISilentRefusalClientMessage())
 		},
 	}
 	ports.ClientGroupFallback = clientFallback
@@ -129,6 +129,6 @@ func provideCountTokensHTTP(planner *gatewayprovider.RoutePlanner, messages *gat
 
 // TempUnscheduleRetryableError passes the selected failure to the provider
 // cooldown adapter.
-func (p countExecution) TempUnscheduleRetryableError(ctx context.Context, id int64, failure *forwardcore.UpstreamFailoverError) {
+func (p countExecution) TempUnscheduleRetryableError(ctx context.Context, id int64, failure *failover.UpstreamFailoverError) {
 	p.cooldown(ctx, id, failure)
 }

@@ -11,7 +11,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -24,7 +23,7 @@ import (
 // Chat, and OpenAI Messages attempt bridges must render the retained 429
 // failover error instead of initial selection diagnosis.
 func TestOpenAIAttemptBridgesSelectionFailureWithPriorFailoverUsesExhausted(t *testing.T) {
-	failoverErr := &forwardcore.UpstreamFailoverError{
+	failoverErr := &failover.UpstreamFailoverError{
 		StatusCode:   http.StatusTooManyRequests,
 		ResponseBody: []byte(`{"error":{"message":"rate limited"}}`),
 	}

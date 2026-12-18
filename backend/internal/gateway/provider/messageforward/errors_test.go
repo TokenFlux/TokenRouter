@@ -10,7 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -20,7 +20,7 @@ import (
 // ErrorForTest runs the runtime error handler with fresh attempt state for
 // external tests. The supplied response remains caller-owned, including any
 // body rebuilt during health or error inspection.
-func ErrorForTest(runtime *Runtime, ctx context.Context, output HTTPBoundary, target *gatewayadapter.ExecutionProvider, response *http.Response, models ...string) (*forward.Result, error) {
+func ErrorForTest(runtime *Runtime, ctx context.Context, output HTTPBoundary, target *gatewayadapter.ExecutionProvider, response *http.Response, models ...string) (*gatewayexecution.NativeResult, error) {
 	return runtime.handleError(ctx, output, &AttemptState{}, target, response, models...)
 }
 

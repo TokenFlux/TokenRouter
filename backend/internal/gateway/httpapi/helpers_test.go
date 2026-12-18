@@ -40,7 +40,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
@@ -917,7 +917,7 @@ func (f *countHTTPContract) PlanCountRoute(_ context.Context, key *apikey.APIKey
 
 // TempUnscheduleRetryableError accepts fixture failover observations without
 // scheduling a cooldown.
-func (*countHTTPContract) TempUnscheduleRetryableError(context.Context, int64, *forwardcore.UpstreamFailoverError) {
+func (*countHTTPContract) TempUnscheduleRetryableError(context.Context, int64, *failover.UpstreamFailoverError) {
 }
 
 // Snapshot returns this fixture target identity on the Anthropic platform.
@@ -945,7 +945,7 @@ func (t countHTTPContractTarget) ForwardCountTokens(_ context.Context, c *gin.Co
 	// loop must exclude it, release its session and select another
 	// provider.
 	if t.id == 1 {
-		return &forwardcore.UpstreamFailoverError{StatusCode: http.StatusServiceUnavailable}
+		return &failover.UpstreamFailoverError{StatusCode: http.StatusServiceUnavailable}
 	}
 	c.JSON(http.StatusOK, gin.H{"input_tokens": 17})
 	return nil

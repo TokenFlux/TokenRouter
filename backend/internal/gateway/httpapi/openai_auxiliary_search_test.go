@@ -19,7 +19,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egressadapter "github.com/TokenFlux/TokenRouter/internal/egress/provider"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaysearch "github.com/TokenFlux/TokenRouter/internal/gateway/search"
@@ -90,7 +90,7 @@ func TestAlphaSearchFailoverClosesOriginalResponse(t *testing.T) {
 	result, err := service.ForwardAlphaSearch(context.Background(), c, provider, body)
 
 	require.Nil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.Equal(t, http.StatusTooManyRequests, failoverErr.StatusCode)
 	require.Empty(t, failoverErr.Stage)
@@ -452,7 +452,7 @@ func TestForwardAlphaSearchReturnsFailoverBeforeWriting(t *testing.T) {
 	result, err := service.ForwardAlphaSearch(context.Background(), c, provider, body)
 
 	require.Nil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.Equal(t, http.StatusTooManyRequests, failoverErr.StatusCode)
 	require.Empty(t, failoverErr.Stage)
@@ -503,7 +503,7 @@ func TestForwardAlphaSearchSetupToken429CarriesSameProviderRetryWindow(t *testin
 	result, err := service.ForwardAlphaSearch(context.Background(), c, provider, body)
 
 	require.Nil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.True(t, failoverErr.RetryableOnSameProvider)
 	require.Equal(t, time.Second, failoverErr.RetryFailure().SameProviderRetryDelay)
@@ -599,13 +599,13 @@ func TestForwardAlphaSearchPATFallbackAccessStateUsesTypedFailover(t *testing.T)
 // fixtures.
 func assertOpenAIAlphaSearchAccessStateFailover(t *testing.T, err error, requestID string) {
 	t.Helper()
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.Equal(t, http.StatusForbidden, failoverErr.StatusCode)
-	require.Equal(t, forwardcore.GatewayFailureStageProviderAuth, failoverErr.Stage)
-	require.Equal(t, forwardcore.GatewayFailureScopeProvider, failoverErr.Scope)
-	require.Equal(t, forwardcore.OpenAIUpstreamAccessStateReason, failoverErr.Reason)
-	require.Equal(t, forwardcore.NextProviderRetry, failoverErr.NextProviderAction)
+	require.Equal(t, failover.GatewayFailureStageProviderAuth, failoverErr.Stage)
+	require.Equal(t, failover.GatewayFailureScopeProvider, failoverErr.Scope)
+	require.Equal(t, failover.OpenAIUpstreamAccessStateReason, failoverErr.Reason)
+	require.Equal(t, failover.NextProviderRetry, failoverErr.NextProviderAction)
 	require.Equal(t, http.StatusBadGateway, failoverErr.ClientStatusCode)
 	require.Equal(t, "Upstream access is temporarily unavailable, please retry later", failoverErr.ClientMessage)
 	require.False(t, failoverErr.RetryableOnSameProvider)
@@ -654,7 +654,7 @@ func TestForwardAlphaSearchUnauthorizedDoesNotMarkProviderError(t *testing.T) {
 	result, err := service.ForwardAlphaSearch(context.Background(), c, provider, body)
 
 	require.Nil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.Equal(t, http.StatusUnauthorized, failoverErr.StatusCode)
 	require.Zero(t, repo.setErrorCalls)
@@ -701,7 +701,7 @@ func TestForwardAlphaSearchPATResponsesFallbackUnauthorizedDoesNotMarkProviderEr
 	result, err := service.ForwardAlphaSearch(context.Background(), c, provider, body)
 
 	require.Nil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.Equal(t, http.StatusUnauthorized, failoverErr.StatusCode)
 	require.Equal(t, ChatgptCodexURL, upstream.lastReq.URL.String())
@@ -749,7 +749,7 @@ func TestForwardAlphaSearchAPIKeyEndpointNotFoundFailsOver(t *testing.T) {
 	result, err := service.ForwardAlphaSearch(context.Background(), c, provider, body)
 
 	require.Nil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.Equal(t, http.StatusNotFound, failoverErr.StatusCode)
 	require.Zero(t, repo.setErrorCalls)

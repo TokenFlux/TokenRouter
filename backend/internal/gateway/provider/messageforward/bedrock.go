@@ -9,7 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -47,7 +49,7 @@ func (r *Runtime) bedrock(
 	provider *gatewayprovider.ExecutionProvider,
 	parsed *requeststate.ParsedRequest,
 	startTime time.Time,
-) (*forward.Result, error) {
+) (*gatewayexecution.NativeResult, error) {
 	reqModel := parsed.Model
 	reqStream := parsed.Stream
 	body := parsed.Body.Bytes()
@@ -145,7 +147,7 @@ func (r *Runtime) bedrock(
 	}
 	readLimit := r.options.ResponseReadLimit
 	hadHTTPError := false
-	var errorResult *forward.Result
+	var errorResult *gatewayexecution.NativeResult
 	target := &bedrock.Target{ProviderID: provider.Record.ID, Request: options, Stream: streamOptions, StartedAt: startTime, Enter: r.dependencies.Enter, Accepted: parsed.OnUpstreamAccepted, ReadBody: func(r io.Reader) ([]byte, error) {
 		return output.ReadResponseBody(r, readLimit, MessagesBody)
 	}, HTTPError: func(ctx context.Context, resp *http.Response) (upstream.AttemptResult, error) {
@@ -161,7 +163,7 @@ func (r *Runtime) bedrock(
 	if err != nil {
 		return nil, err
 	}
-	return forward.FromAttempt(result), nil
+	return gatewayexecution.FromAttempt(result), nil
 }
 
 // bedrockError preserves the upstream body and model for health and failover.
@@ -171,11 +173,11 @@ func (r *Runtime) bedrockError(
 	output HTTPBoundary, state *AttemptState,
 	provider *gatewayprovider.ExecutionProvider,
 	mappedModel string,
-) (*forward.Result, error) {
+) (*gatewayexecution.NativeResult, error) {
 	// Capture this nonretry status for outer replay and rebuild its reader
 	// for failoverHealth. A generic decision then passes the reader's
 	// remaining bytes to handleError.
-	if forward.ShouldFailover(resp.StatusCode) {
+	if failover.ShouldFailover(resp.StatusCode) {
 		respBody, _ := r.readErrorBody(resp)
 		_ = resp.Body.Close()
 		resp.Body = io.NopCloser(bytes.NewReader(respBody))
@@ -184,7 +186,7 @@ func (r *Runtime) bedrockError(
 		if decision.ShouldReturnGenericError() {
 			return r.handleError(ctx, output, state, provider, resp, mappedModel)
 		}
-		output.Observe(forward.Notice{
+		output.Observe(conversation.Notice{
 			Platform:           provider.Record.Platform,
 			ProviderID:         provider.Record.ID,
 			ProviderName:       provider.Record.Name,
@@ -192,7 +194,7 @@ func (r *Runtime) bedrockError(
 			Kind:               "failover",
 			Message:            upstream.ExtractErrorMessage(respBody),
 		})
-		return nil, &forward.UpstreamFailoverError{
+		return nil, &failover.UpstreamFailoverError{
 			StatusCode:      resp.StatusCode,
 			ResponseHeaders: resp.Header.Clone(), ResponseBody: respBody,
 			RetryableOnSameProvider: decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode),
@@ -208,7 +210,7 @@ func (r *Runtime) bedrockOptions(ctx context.Context, output HTTPBoundary, provi
 		return r.dependencies.Transport.DoWithTLS(req, proxyURL, provider.Record.ID, provider.Record.Concurrency, nil)
 	}}
 	options.TransportError = func(err error, url string) error {
-		return r.transportError(ctx, output, provider, err, forward.Notice{UpstreamURL: logredact.SafeUpstreamURL(url)})
+		return r.transportError(ctx, output, provider, err, conversation.Notice{UpstreamURL: logredact.SafeUpstreamURL(url)})
 	}
 	return options
 }

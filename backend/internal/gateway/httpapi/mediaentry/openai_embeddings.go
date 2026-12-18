@@ -12,7 +12,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayembedding "github.com/TokenFlux/TokenRouter/internal/gateway/embedding"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -106,7 +107,7 @@ func (p *embeddingRequestAdapter) ForwardEmbedding(ctx context.Context, _ provid
 	size := gatewayhttp.HeartbeatAdjustedWrittenSize(p.c)
 	result, err := p.h.bindings.Platform.Embeddings(ctx, p.c, p.selection.Provider, forwardBody, "")
 	outcome := gatewayembedding.EmbeddingOutcome{Result: embeddingResultView(result), Err: err, OutputChanged: gatewayhttp.HeartbeatAdjustedWrittenSize(p.c) != size}
-	if failure, ok := errors.AsType[*forwardcore.UpstreamFailoverError](err); ok {
+	if failure, ok := errors.AsType[*failover.UpstreamFailoverError](err); ok {
 		outcome.Failover = true
 		outcome.StatusCode = failure.StatusCode
 	}
@@ -211,7 +212,7 @@ func (p *embeddingRequestAdapter) renderFailure(f *gatewayembedding.EmbeddingFai
 			gatewayhttp.DefaultOpenAIErrorOutput().WriteError(p.c, cls.Status, cls.ErrType, cls.Message)
 			return
 		}
-		if failure, ok := errors.AsType[*forwardcore.UpstreamFailoverError](f.Outcome.Err); ok {
+		if failure, ok := errors.AsType[*failover.UpstreamFailoverError](f.Outcome.Err); ok {
 			p.h.bindings.Common.Support.HandleFailoverExhausted(p.c, failure, false)
 		} else {
 			gatewayhttp.DefaultOpenAIErrorOutput().WriteError(p.c, http.StatusBadGateway, "api_error", "Upstream request failed")
@@ -223,7 +224,7 @@ func (p *embeddingRequestAdapter) renderFailure(f *gatewayembedding.EmbeddingFai
 		}
 		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(p.c, cls.Status, cls.ErrType, cls.Message)
 	case "exhausted":
-		if failure, ok := errors.AsType[*forwardcore.UpstreamFailoverError](f.Outcome.Err); ok {
+		if failure, ok := errors.AsType[*failover.UpstreamFailoverError](f.Outcome.Err); ok {
 			p.h.bindings.Common.Support.HandleFailoverExhausted(p.c, failure, f.Outcome.OutputChanged)
 		}
 	case "forward":
@@ -246,7 +247,7 @@ func (p *embeddingRequestAdapter) renderFailure(f *gatewayembedding.EmbeddingFai
 // duration into media observations. Nil input returns nil; upstream headers
 // and their value slices are cloned so the result can be retained
 // independently.
-func embeddingResultView(result *forwardcore.OpenAIResult) *gatewayembedding.EmbeddingResult {
+func embeddingResultView(result *gatewayexecution.Observation) *gatewayembedding.EmbeddingResult {
 	if result == nil {
 		return nil
 	}
@@ -266,16 +267,14 @@ func embeddingResultView(result *forwardcore.OpenAIResult) *gatewayembedding.Emb
 // fields used for scheduling and completion. Nil input returns nil; upstream
 // headers are cloned while model, usage and timing values remain scalar
 // copies.
-func legacyEmbeddingResult(result *gatewayembedding.EmbeddingResult) *forwardcore.OpenAIResult {
+func legacyEmbeddingResult(result *gatewayembedding.EmbeddingResult) *gatewayexecution.Observation {
 	if result == nil {
 		return nil
 	}
-	return &forwardcore.OpenAIResult{
+	return &gatewayexecution.Observation{
 		RequestAttempt:  result.RequestAttempt,
 		RequestID:       result.RequestID,
-		Model:           result.Model,
-		BillingModel:    result.BillingModel,
-		UpstreamModel:   result.UpstreamModel,
+		ModelIdentity:   gatewayexecution.ModelIdentity{Model: result.Model, BillingModel: result.BillingModel, UpstreamModel: result.UpstreamModel},
 		UpstreamHeaders: http.Header(result.Headers).Clone(),
 		Usage:           result.Usage,
 		Duration:        result.Duration,

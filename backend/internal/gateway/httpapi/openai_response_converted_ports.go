@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	openaiexecution "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -71,7 +72,7 @@ func (p *openAIConvertedResponsesAdapter) PrepareMessages(ctx context.Context) (
 
 // DispatchMessages delegates non-Responses Messages routes to NativeMessages or
 // MessagesViaRawChat using the active attempt state and TLS routing matches.
-func (p *openAIConvertedResponsesAdapter) DispatchMessages(ctx context.Context, route openaiexecution.Dispatch, body []byte, key, model string) (*openaiexecution.Result, error) {
+func (p *openAIConvertedResponsesAdapter) DispatchMessages(ctx context.Context, route openaiexecution.Dispatch, body []byte, key, model string) (*gatewayexecution.Observation, error) {
 	return p.Dispatch(ctx, route, body, key, model)
 }
 
@@ -166,7 +167,7 @@ func (p *openAIConvertedResponsesAdapter) MessagesEffortValue(clientEffort, mode
 // SourceErrorResponse formats upstream HTTP >= 400 rejections in source's
 // client envelope using the replayable error body installed on r. Callers
 // retain ownership of closing r.Body after handling returns.
-func (p *openAIConvertedResponsesAdapter) SourceErrorResponse(source protocol.ProtocolID, r *http.Response, model string) (*openaiexecution.Result, error) {
+func (p *openAIConvertedResponsesAdapter) SourceErrorResponse(source protocol.ProtocolID, r *http.Response, model string) (*gatewayexecution.Observation, error) {
 	switch source {
 	case protocol.ProtocolAnthropicMessages:
 		return p.ErrorResponse(r, model)

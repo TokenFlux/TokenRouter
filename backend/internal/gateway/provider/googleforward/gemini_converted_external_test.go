@@ -14,7 +14,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/googleforward"
@@ -517,7 +517,7 @@ func TestGeminiForwardConverted_SinglePassHealthEvaluationOnHTTPAndStreamFailure
 			output := &geminiFailureOutput{Output: httpapi.NewGoogleBoundary(c, svc.Options, false), trace: trace}
 			res, err := svc.ForwardConverted(t.Context(), output, provider, proto, validBodyForProto(proto, true))
 			require.Nil(t, res)
-			var fo *forward.UpstreamFailoverError
+			var fo *failover.UpstreamFailoverError
 			require.ErrorAs(t, err, &fo)
 			require.Equal(t, []string{"health:error", "observe:failover"}, trace.steps)
 		}
@@ -572,7 +572,7 @@ func TestGeminiForwardConverted_SinglePassHealthEvaluationOnHTTPAndStreamFailure
 				require.Equal(t, 1, healthWrites, "stream error must evaluate provider health exactly once")
 				if !started {
 					require.Nil(t, res)
-					var fo *forward.UpstreamFailoverError
+					var fo *failover.UpstreamFailoverError
 					require.ErrorAs(t, err, &fo)
 					require.Zero(t, rec.Body.Len())
 				} else {

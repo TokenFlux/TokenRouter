@@ -17,7 +17,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/googleforward"
@@ -467,7 +468,7 @@ func TestAntigravityForwardConverted_ClientValidationAndWhitelistSkipSchedulerPe
 				}
 
 				boundary := gatewayhttp.NewGoogleBoundary(c, svc.Options, true)
-				var res *forwardcore.Result
+				var res *gatewayexecution.NativeResult
 				var err error
 				switch tc.source {
 				case protocol.ProtocolAnthropicMessages:
@@ -547,7 +548,7 @@ func TestAntigravityForwardConverted_UpstreamErrorsStickyFailoverAndStripEffort(
 
 		res, err := svc.ForwardConverted(t.Context(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), newAntigravityCompatProvider(capability.ProviderTypeOAuth), protocol.ProtocolOpenAIResponses, body)
 		require.Nil(t, res)
-		var failoverErr *forwardcore.UpstreamFailoverError
+		var failoverErr *failover.UpstreamFailoverError
 		require.ErrorAs(t, err, &failoverErr)
 		require.True(t, failoverErr.RetryableOnSameProvider)
 	})
@@ -566,11 +567,11 @@ func TestAntigravityForwardConverted_UpstreamErrorsStickyFailoverAndStripEffort(
 
 		res, err := svc.ForwardConverted(t.Context(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), newAntigravityCompatProvider(capability.ProviderTypeOAuth), protocol.ProtocolOpenAIChatCompletions, body)
 		require.Nil(t, res)
-		var failoverErr *forwardcore.UpstreamFailoverError
+		var failoverErr *failover.UpstreamFailoverError
 		require.ErrorAs(t, err, &failoverErr)
-		require.Equal(t, forwardcore.GatewayFailureStageProviderAuth, failoverErr.Stage)
-		require.Equal(t, forwardcore.AntigravityCredentialRejectedReason, failoverErr.Reason)
-		require.Equal(t, forwardcore.NextProviderRetry, failoverErr.NextProviderAction)
+		require.Equal(t, failover.GatewayFailureStageProviderAuth, failoverErr.Stage)
+		require.Equal(t, failover.AntigravityCredentialRejectedReason, failoverErr.Reason)
+		require.Equal(t, failover.NextProviderRetry, failoverErr.NextProviderAction)
 		require.Empty(t, rec.Body.String())
 	})
 
@@ -593,7 +594,7 @@ func TestAntigravityForwardConverted_UpstreamErrorsStickyFailoverAndStripEffort(
 		}
 		res, err := unified.Exchange(ctx, c, prov, gatewayhttp.TextExchange{Source: protocol.ProtocolAnthropicMessages, Body: body, MappedModel: "claude-opus-4-6-thinking"})
 		require.Nil(t, res)
-		var failoverErr *forwardcore.UpstreamFailoverError
+		var failoverErr *failover.UpstreamFailoverError
 		require.ErrorAs(t, err, &failoverErr)
 		require.Equal(t, http.StatusServiceUnavailable, failoverErr.StatusCode)
 	})
@@ -1041,7 +1042,7 @@ func TestAntigravityForwardConverted_StreamControlFailoverCommittedSSEAndDisconn
 			reqBody,
 		)
 		require.Nil(t, res)
-		var failoverErr *forwardcore.UpstreamFailoverError
+		var failoverErr *failover.UpstreamFailoverError
 		require.ErrorAs(t, err, &failoverErr)
 		require.Equal(t, http.StatusServiceUnavailable, failoverErr.StatusCode)
 		require.Empty(t, rec.Body.String(), "staged leading non-semantic frame must never flush before failover")

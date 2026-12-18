@@ -12,7 +12,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
@@ -88,7 +88,7 @@ func TestGrokSearchExecutorPreservesFailureClasses(t *testing.T) {
 			})}
 			_, err := executor.Execute(context.Background(), &provider.Record{Platform: capability.PlatformGrok, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "key"}}, []byte(`{"model":"grok"}`))
 			require.Error(t, err)
-			var retry *forward.UpstreamFailoverError
+			var retry *failover.UpstreamFailoverError
 			require.Equal(t, status != 400, errors.As(err, &retry))
 			if retry != nil {
 				require.Equal(t, status, retry.StatusCode)
@@ -109,8 +109,8 @@ func TestGrokSearchExecutorCredentialFailurePrecedesURLRead(t *testing.T) {
 		return nil, nil
 	})}
 	_, err := executor.Execute(context.Background(), &provider.Record{Platform: capability.PlatformGrok, Type: capability.ProviderTypeAPIKey}, nil)
-	var failure *forward.UpstreamFailoverError
+	var failure *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failure)
 	require.Equal(t, http.StatusUnauthorized, failure.StatusCode)
-	require.Equal(t, forward.GatewayFailureReason("grok_search_token"), failure.Reason)
+	require.Equal(t, failover.GatewayFailureReason("grok_search_token"), failure.Reason)
 }

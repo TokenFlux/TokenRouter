@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
@@ -278,7 +278,7 @@ func (*streamReplayTestPort) Failure(_ int, _ map[string][]string, _ []byte, msg
 }
 
 // Warning returns nil because upstream risk warnings are inactive in these unit tests.
-func (*streamReplayTestPort) Warning(string, []byte) *forwardcore.UpstreamWarning { return nil }
+func (*streamReplayTestPort) Warning(string, []byte) *gatewayexecution.UpstreamWarning { return nil }
 
 // IsToken reports false because scripted responses emit terminal events directly.
 func (*streamReplayTestPort) IsToken(string) bool { return false }

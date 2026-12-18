@@ -16,7 +16,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewaylive "github.com/TokenFlux/TokenRouter/internal/gateway/live"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
@@ -199,7 +199,7 @@ func (s *OpenAILiveExecutor) Create(ctx context.Context, request *session.LiveCa
 // policy, while another credential or transport error permits selecting
 // another provider after lease cleanup.
 func (s *OpenAILiveExecutor) shouldFailoverLiveCreateError(err error) bool {
-	var upstreamErr *forwardcore.UpstreamFailoverError
+	var upstreamErr *failover.UpstreamFailoverError
 	if !errors.As(err, &upstreamErr) {
 		// Non-HTTP creation errors permit a different provider after the runtime
 		// releases its failed Live lease, preserving the normal candidate retry path.
@@ -247,7 +247,7 @@ func (s *OpenAILiveExecutor) createUpstreamLiveCall(ctx context.Context, provide
 		StageFailure: func(stage string, err error) { logLiveCreateStageFailure(ctx, provider.Record.ID, stage, err) },
 		HTTPFailure: func(status int, headers http.Header, body []byte) error {
 			logLiveUpstreamFailure(ctx, provider.Record.ID, status, headers, body)
-			return &forwardcore.UpstreamFailoverError{StatusCode: status, ResponseBody: body, ResponseHeaders: headers.Clone()}
+			return &failover.UpstreamFailoverError{StatusCode: status, ResponseBody: body, ResponseHeaders: headers.Clone()}
 		},
 	})
 	if err != nil {

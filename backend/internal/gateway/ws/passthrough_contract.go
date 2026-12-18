@@ -5,7 +5,7 @@ import (
 	"context"
 	"time"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -219,7 +219,7 @@ type PassthroughPort interface {
 	// Warning extracts optional upstream risk evidence from an event label and
 	// body. Nil suppresses the warning callback; recognized evidence reaches the
 	// turn hook before client model and tool restoration.
-	Warning(string, []byte) *forwardcore.UpstreamWarning
+	Warning(string, []byte) *gatewayexecution.UpstreamWarning
 	// BeforeWrite applies selected provider failure handling before a downstream
 	// text frame is delivered. The routing model and wroteDownstream state select
 	// pre-output failover versus current-session client presentation using

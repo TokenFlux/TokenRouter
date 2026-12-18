@@ -29,7 +29,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/compact"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	httptestkit "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/testkit"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -1215,7 +1215,7 @@ func TestOpenAIGatewayService_Forward_FailoverReparsesCachedBodyForNextProvider(
 
 			_, err := svc.Forward(context.Background(), c, firstProvider, body)
 			require.Error(t, err)
-			var failoverErr *forwardcore.UpstreamFailoverError
+			var failoverErr *failover.UpstreamFailoverError
 			require.True(t, errors.As(err, &failoverErr))
 			require.Len(t, upstream.bodies, 1)
 			require.Equal(t, tt.wantFirst, gjson.GetBytes(upstream.bodies[0], "model").String())
@@ -1312,7 +1312,7 @@ func TestOpenAIForwardFirstOutputTimeoutIncludesResponseHeaderWait(t *testing.T)
 	_, err := svc.Forward(context.Background(), c, provider, body)
 
 	require.Error(t, err)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.Equal(t, http.StatusGatewayTimeout, failoverErr.StatusCode)
 	require.Contains(t, string(failoverErr.ResponseBody), "first_output_timeout")
@@ -2255,10 +2255,10 @@ func TestOpenAIResponsesEmptyCompletedFailsOver(t *testing.T) {
 			result, err := svc.Forward(context.Background(), c, provider, []byte(`{"model":"gpt-5.6-sol","stream":true,"input":"continue"}`))
 
 			require.Nil(t, result)
-			var failoverErr *forwardcore.UpstreamFailoverError
+			var failoverErr *failover.UpstreamFailoverError
 			require.ErrorAs(t, err, &failoverErr)
 			require.Equal(t, http.StatusBadGateway, failoverErr.StatusCode)
-			require.True(t, forwardcore.IsOpenAISilentRefusalErrorBody(failoverErr.ResponseBody))
+			require.True(t, failover.IsOpenAISilentRefusalErrorBody(failoverErr.ResponseBody))
 			require.Equal(t, "rid-empty-completed", http.Header(failoverErr.ResponseHeaders).Get("x-request-id"))
 			require.Empty(t, recorder.Body.String(), "空成功流不能写给客户端")
 		})
@@ -2440,7 +2440,7 @@ func TestOpenAIGatewayService_Forward_TransientProcessingErrorTriggersFailover(t
 	_, err := svc.Forward(context.Background(), c, provider, body)
 	require.Error(t, err)
 
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.Equal(t, http.StatusBadRequest, failoverErr.StatusCode)
 	require.Contains(t, string(failoverErr.ResponseBody), "An error occurred while processing your request")
@@ -5466,7 +5466,7 @@ func TestOpenAIGatewayService_OpenAIPassthrough_429And529TriggerFailover(t *test
 			_, err := svc.Forward(context.Background(), c, provider, originalBody)
 			require.Error(t, err)
 
-			var failoverErr *forwardcore.UpstreamFailoverError
+			var failoverErr *failover.UpstreamFailoverError
 			require.ErrorAs(t, err, &failoverErr)
 			require.Equal(t, tc.statusCode, failoverErr.StatusCode)
 			require.False(t, c.Writer.Written(), "429/529 passthrough 应返回 failover 错误给上层换号，而不是直接向客户端写响应")
@@ -5536,7 +5536,7 @@ func TestOpenAIGatewayService_APIKeyPassthrough_Transient5xxTriggersFailover(t *
 			result, err := svc.Forward(context.Background(), c, provider, requestBody)
 
 			require.Nil(t, result, "failed attempts must not report usage or success metadata")
-			var failoverErr *forwardcore.UpstreamFailoverError
+			var failoverErr *failover.UpstreamFailoverError
 			require.ErrorAs(t, err, &failoverErr)
 			require.Equal(t, statusCode, failoverErr.StatusCode)
 			require.JSONEq(t, upstreamBody, string(failoverErr.ResponseBody))
@@ -5584,7 +5584,7 @@ func TestOpenAIGatewayService_APIKeyPassthrough_ContextWindow502DoesNotFailover(
 
 	require.Nil(t, result)
 	require.Error(t, err)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.False(t, errors.As(err, &failoverErr), "context-window errors are deterministic request failures")
 	require.True(t, c.Writer.Written())
 	require.Equal(t, http.StatusBadGateway, rec.Code)
@@ -5621,7 +5621,7 @@ func TestOpenAIGatewayService_APIKeyPassthrough_PoolModeConfigured5xxRetriesSame
 
 	_, err := svc.Forward(context.Background(), c, provider, []byte(`{"model":"gpt-5.2","input":"hello"}`))
 
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.True(t, failoverErr.RetryableOnSameProvider)
 	require.False(t, c.Writer.Written())
@@ -5685,7 +5685,7 @@ func TestOpenAIGatewayService_OpenAIPassthrough_CompactNetworkErrorsTriggerFailo
 
 			_, err := svc.Forward(context.Background(), c, provider, body)
 			require.Error(t, err)
-			var failoverErr *forwardcore.UpstreamFailoverError
+			var failoverErr *failover.UpstreamFailoverError
 			if tt.expectFailover {
 				require.ErrorAs(t, err, &failoverErr)
 				require.Equal(t, http.StatusBadGateway, failoverErr.StatusCode)
@@ -6421,12 +6421,12 @@ func TestOpenAIRequestBodyLimitFailover_HTTP413SwitchesProvidersBeforeWrite(t *t
 			result, err := svc.Forward(context.Background(), c, provider, requestBody)
 
 			require.Nil(t, result)
-			var failoverErr *forwardcore.UpstreamFailoverError
+			var failoverErr *failover.UpstreamFailoverError
 			require.ErrorAs(t, err, &failoverErr)
 			require.Equal(t, http.StatusRequestEntityTooLarge, failoverErr.StatusCode)
-			require.Equal(t, forwardcore.GatewayFailureScopeProvider, failoverErr.Scope)
-			require.Equal(t, forwardcore.GatewayFailureReason("openai_request_body_too_large"), failoverErr.Reason)
-			require.Equal(t, forwardcore.NextProviderRetry, failoverErr.NextProviderAction)
+			require.Equal(t, failover.GatewayFailureScopeProvider, failoverErr.Scope)
+			require.Equal(t, failover.GatewayFailureReason("openai_request_body_too_large"), failoverErr.Reason)
+			require.Equal(t, failover.NextProviderRetry, failoverErr.NextProviderAction)
 			require.Equal(t, http.StatusRequestEntityTooLarge, failoverErr.ClientStatusCode)
 			require.Equal(t, "Request payload is too large", failoverErr.ClientMessage)
 			require.False(t, failoverErr.RetryableOnSameProvider, "a body limit requires another provider, not another attempt on the same provider")
@@ -6478,7 +6478,7 @@ func TestOpenAIRequestBodyLimitFailover_ContextWindow413DoesNotSwitchProviders(t
 
 			require.Nil(t, result)
 			require.Error(t, err)
-			var failoverErr *forwardcore.UpstreamFailoverError
+			var failoverErr *failover.UpstreamFailoverError
 			require.False(t, errors.As(err, &failoverErr), "context-window failures are deterministic request errors")
 			require.True(t, c.Writer.Written())
 			require.Contains(t, rec.Body.String(), "exceeds the context window")
@@ -7758,7 +7758,7 @@ func TestOpenAIResponsesForward_DeepSeekPreludeIRClientToolsAndLocalRejection(t 
 		require.Error(t, fErr)
 		require.Nil(t, res)
 		require.True(t, routing.IsModelAttributeError(fErr))
-		var failoverErr *forwardcore.UpstreamFailoverError
+		var failoverErr *failover.UpstreamFailoverError
 		require.False(t, errors.As(fErr, &failoverErr))
 		require.True(t, IsResponseCommitted(c))
 		require.Equal(t, http.StatusBadRequest, rec.Code)

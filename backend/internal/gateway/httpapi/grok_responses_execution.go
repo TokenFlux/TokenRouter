@@ -6,7 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/grokforward"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -33,7 +33,7 @@ func (s *GrokExecutor) ForwardResponses(
 	originalModel string,
 	reqStream bool,
 	startTime time.Time,
-) (out *forwardcore.OpenAIResult, failure error) {
+) (out *gatewayexecution.Observation, failure error) {
 	BeginUpstreamResponseModelObservation(c)
 	defer func() { captureResponseModel(c, out) }()
 	adapter := &grokForwardAdapter{s: s, c: c, provider: provider}

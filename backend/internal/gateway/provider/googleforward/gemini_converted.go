@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
@@ -70,7 +72,7 @@ func (s *Gemini) ForwardConverted(
 	targetProvider *gatewayprovider.ExecutionProvider,
 	source protocol.ProtocolID,
 	body []byte,
-) (*forward.Result, error) {
+) (*gatewayexecution.NativeResult, error) {
 	switch source {
 	case protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIResponses, protocol.ProtocolOpenAIChatCompletions:
 	default:
@@ -220,7 +222,7 @@ func (s *Gemini) ForwardConverted(
 		requestID                  string
 		upstreamHeaders            http.Header
 		reasoningEffort            *string
-		compatibilityResult        *forward.Result
+		compatibilityResult        *gatewayexecution.NativeResult
 		stopped                    bool
 		alreadyPresentedInClassify bool
 	)
@@ -301,7 +303,7 @@ func (s *Gemini) ForwardConverted(
 
 	target.BeforeResponse = func(respCtx context.Context, resp *http.Response, requestIDHeader string) (bool, error) {
 		var callbackErr error
-		compatibilityResult, callbackErr = func() (*forward.Result, error) {
+		compatibilityResult, callbackErr = func() (*gatewayexecution.NativeResult, error) {
 			requestID = resp.Header.Get(requestIDHeader)
 			if requestID == "" {
 				requestID = resp.Header.Get("x-goog-request-id")
@@ -333,7 +335,7 @@ func (s *Gemini) ForwardConverted(
 		executeErr = c.classifyDispatch(ctx, targetProvider, executeErr)
 		// Pre-semantic failover errors never carry partial completion results so
 		// outer failover settles usage once on the winning provider attempt.
-		if _, isFailover := errors.AsType[*forward.UpstreamFailoverError](executeErr); isFailover {
+		if _, isFailover := errors.AsType[*failover.UpstreamFailoverError](executeErr); isFailover {
 			return nil, executeErr
 		}
 		if !result.HasUsage && !result.Served {
@@ -347,7 +349,7 @@ func (s *Gemini) ForwardConverted(
 	imageSize := pricing.NormalizeImageBillingTierOrDefault(imageInputSize)
 	imageCount := max(c.imageCount(originalModel, mappedModel), result.ObservedImages)
 
-	return &forward.Result{
+	return &gatewayexecution.NativeResult{
 		RequestID:             requestID,
 		UpstreamHeaders:       result.UpstreamHeaders,
 		UpstreamResponseModel: result.UpstreamResponseModel,
@@ -655,10 +657,10 @@ func extractConvertedGeminiEffort(
 	}
 	switch source {
 	case protocol.ProtocolOpenAIResponses:
-		eff := forward.ExtractEffort(body, false, capability.NormalizeRecordedOpenAIEffortForModel, mappedModel, originalModel)
+		eff := conversation.ExtractEffort(body, false, capability.NormalizeRecordedOpenAIEffortForModel, mappedModel, originalModel)
 		return gatewayprovider.ApplyThinkingEnabledFallbackWithResolution(eff, body, resolved, mappedModel)
 	case protocol.ProtocolOpenAIChatCompletions:
-		eff := forward.ExtractEffort(body, true, capability.NormalizeRecordedOpenAIEffortForModel, mappedModel, originalModel)
+		eff := conversation.ExtractEffort(body, true, capability.NormalizeRecordedOpenAIEffortForModel, mappedModel, originalModel)
 		return gatewayprovider.ApplyThinkingEnabledFallbackWithResolution(eff, body, resolved, mappedModel)
 	default:
 		if stripEffort && preStripEffort != "" {

@@ -11,7 +11,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
@@ -45,7 +45,7 @@ func TestGeminiMessagesForwardSkipsScheduleReportOnModelAttributeError(t *testin
 	reported := 0
 	runtime := New(Bindings{
 		Forward: ForwardPorts{
-			Exchange: func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, gatewayhttp.TextExchange) (*forwardcore.OpenAIResult, error) {
+			Exchange: func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, gatewayhttp.TextExchange) (*gatewayexecution.Observation, error) {
 				return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "ultra effort unsupported")
 			},
 		},

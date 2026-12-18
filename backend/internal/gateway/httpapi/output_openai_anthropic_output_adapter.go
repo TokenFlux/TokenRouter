@@ -13,7 +13,7 @@ import (
 	"go.uber.org/zap"
 
 	egressadapter "github.com/TokenFlux/TokenRouter/internal/egress/provider"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	forward "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -254,7 +254,7 @@ func (p *OpenAIResponseOutput) convertedAnthropicStreamFailure(
 	}
 
 	if !clientOutputStarted && !decision.ShouldReturnGenericError() &&
-		decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), semanticStatus, forwardcore.ShouldFailover(semanticStatus)) {
+		decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), semanticStatus, failover.ShouldFailover(semanticStatus)) {
 		if c != nil {
 			AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
 				Platform:           platform,
@@ -301,7 +301,7 @@ func (p *OpenAIResponseOutput) convertedAnthropicStreamFailure(
 		}
 	}
 
-	outStatus := forwardcore.MapStatus(semanticStatus)
+	outStatus := failover.MapStatus(semanticStatus)
 	outType := rawErrType
 	if outType == "" {
 		outType = defaultErrType

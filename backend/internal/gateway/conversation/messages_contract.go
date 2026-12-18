@@ -1,10 +1,12 @@
-package forward
+package conversation
 
 import (
 	"context"
 	"strings"
 	"time"
 
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -82,7 +84,7 @@ type Notice struct {
 // ExchangeResponse retains HTTP metadata supplied before successful response processing begins.
 type ExchangeResponse struct {
 	StatusCode int // upstream HTTP status
-	// Headers retains the adapter's map and value slices. Result construction
+	// Headers retains the adapter's map and value slices. gatewayexecution.NativeResult construction
 	// carries these references forward, so later mutation is visible to consumers.
 	Headers   map[string][]string
 	RequestID string // upstream request identifier
@@ -147,7 +149,7 @@ type MessagePorts interface {
 	// Emulate handles the shared parsed request through the selected emulation
 	// implementation. Messages returns that result directly, and ordinary beta,
 	// credential, transport, and response-hook preparation does not follow this path.
-	Emulate(context.Context, *requeststate.ParsedRequest) (*Result, error)
+	Emulate(context.Context, *requeststate.ParsedRequest) (*gatewayexecution.NativeResult, error)
 	// MappedModel resolves the provider's mapping for a passthrough model.
 	// Messages rewrites the local body when the returned string differs, then
 	// passes both selected and original models to the passthrough delegate.
@@ -161,11 +163,11 @@ type MessagePorts interface {
 	// body and original request metadata. Messages returns its outcome directly;
 	// that implementation owns subsequent parsed-body publication, response
 	// reading, and error handling.
-	Passthrough(context.Context, PassthroughInput) (*Result, error)
+	Passthrough(context.Context, PassthroughInput) (*gatewayexecution.NativeResult, error)
 	// Bedrock executes the selected provider's parsed Messages request using
 	// the supplied start time. This delegate runs before ordinary Anthropic beta
 	// and mimic preparation and owns the platform-specific exchange outcome.
-	Bedrock(context.Context, *requeststate.ParsedRequest, time.Time) (*Result, error)
+	Bedrock(context.Context, *requeststate.ParsedRequest, time.Time) (*gatewayexecution.NativeResult, error)
 	// Begin enters ordinary forwarding and returns its release callback.
 	// Messages calls the nonnil callback once on every later return after successful
 	// entry; alternate emulation, passthrough, and Bedrock delegates run before it.
@@ -269,11 +271,11 @@ type MessagePorts interface {
 	// volatile, or persisted observations. HTTP status branches use Generic and
 	// RetrySameProvider; stream branches additionally inspect Failover and writer
 	// commitment before selecting recovery.
-	Health(context.Context, string, int, map[string][]string, []byte, string) ErrorDecision
+	Health(context.Context, string, int, map[string][]string, []byte, string) failover.ErrorDecision
 	// HandleError delegates retained HTTP error handling and optional exhausted
 	// retry treatment. Messages uses its result as an early outcome, so the ordinary
 	// accepted/response-reader hooks do not follow that handled branch.
-	HandleError(context.Context, string) (*Result, error)
+	HandleError(context.Context, string) (*gatewayexecution.NativeResult, error)
 	// Observe submits source-error metadata through the current request observation adapter.
 	Observe(Notice)
 	// Failover400 reports whether captured HTTP 400 evidence matches the
@@ -340,18 +342,6 @@ type nativeMessagesReplayPreparer interface {
 	PrepareNativeReplay(ctx context.Context, body []byte, model string) ([]byte, error)
 }
 
-// ShouldFailover reports status eligibility for 401, 403, 429, 529, and all
-// statuses at least 500. The request loop still decides whether its provider
-// policy, output state, and remaining budget allow the indicated switch.
-func ShouldFailover(status int) bool {
-	switch status {
-	case 401, 403, 429, 529:
-		return true
-	default:
-		return status >= 500
-	}
-}
-
 // PartialUsage returns positive observed token usage after an ordinary stream
 // failure, or nil when usage is absent or the error requests failover. A result
 // requires nonnil response metadata because its headers are retained even when
@@ -361,7 +351,7 @@ func ShouldFailover(status int) bool {
 // fast request hint. Logical/mapped model identity and elapsed forwarding time
 // accompany those counts, while headers and performance observations retain shared
 // references. The caller may attach the separately observed response model.
-func PartialUsage(resp *ExchangeResponse, stream *StreamOutcome, model, upstreamModel string, start time.Time, speed string, failover bool) *Result {
+func PartialUsage(resp *ExchangeResponse, stream *StreamOutcome, model, upstreamModel string, start time.Time, speed string, failover bool) *gatewayexecution.NativeResult {
 	if stream == nil || !stream.Usage.HasObservedTokens() || failover {
 		return nil
 	}
@@ -375,7 +365,7 @@ func PartialUsage(resp *ExchangeResponse, stream *StreamOutcome, model, upstream
 	if resp != nil {
 		requestID = resp.RequestID
 	}
-	return &Result{
+	return &gatewayexecution.NativeResult{
 		RequestID:        requestID,
 		UpstreamHeaders:  resp.Headers,
 		Usage:            usage,

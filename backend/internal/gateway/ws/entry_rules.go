@@ -8,7 +8,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
@@ -71,7 +71,7 @@ func EntryNextAttemptMessage(current, retry []byte, currentTurn bool) ([]byte, b
 // execution. When mapping provides a nonblank MappedModel without setting
 // Mapped, that group-stage model still feeds GroupMappedModel so identity
 // group mappings stay authoritative over provider-mapped upstream names.
-func EntryBillingModel(result *forward.OpenAIResult, mapping routing.GroupMappingResult, requested, upstream string) string {
+func EntryBillingModel(result *gatewayexecution.Observation, mapping routing.GroupMappingResult, requested, upstream string) string {
 	requested = strings.TrimSpace(requested)
 	upstream = strings.TrimSpace(upstream)
 	initialBilling := ""
@@ -101,7 +101,7 @@ func EntryBillingModel(result *forward.OpenAIResult, mapping routing.GroupMappin
 // result metadata. Nil, non-WS, and missing-terminal results default to
 // success; a declared WS terminal succeeds only for response.completed or
 // response.done.
-func entrySucceeded(r *forward.OpenAIResult) bool {
+func entrySucceeded(r *gatewayexecution.Observation) bool {
 	if r == nil || !r.OpenAIWSMode || r.UpstreamTerminalEvent == "" {
 		return true
 	}

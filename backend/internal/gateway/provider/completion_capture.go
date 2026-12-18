@@ -10,7 +10,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
@@ -45,7 +45,7 @@ type MessagesCapture struct {
 	// returning from capture permits submitting that snapshot to asynchronous completion.
 	//
 	// forwarding result usage evidence
-	Result *forwardcore.Result
+	Result *gatewayexecution.NativeResult
 	// admitted request API Key
 	APIKey *apikey.APIKey
 	// completion payer user input
@@ -89,7 +89,7 @@ type OpenAICapture struct {
 	// returning from capture permits submitting that snapshot to asynchronous completion.
 	//
 	// forwarding result usage evidence
-	Result *forwardcore.OpenAIResult
+	Result *gatewayexecution.Observation
 	APIKey *apikey.APIKey // admitted request API Key
 	// completion payer user input
 	User *identity.User
@@ -305,9 +305,9 @@ func CaptureCyber(ctx context.Context, in CyberCapture) *completion.Input {
 	if in.APIKey == nil || in.APIKey.User == nil || in.Provider == nil || strings.TrimSpace(in.Model) == "" {
 		return nil
 	}
-	result := &forwardcore.OpenAIResult{
-		RequestID: in.RequestID,
-		Model:     strings.TrimSpace(in.Model),
+	result := &gatewayexecution.Observation{
+		RequestID:     in.RequestID,
+		ModelIdentity: gatewayexecution.ModelIdentity{Model: strings.TrimSpace(in.Model)},
 		Usage: openai.ForwardUsage{
 			InputTokens:  in.InputTokens,
 			OutputTokens: in.OutputTokens,

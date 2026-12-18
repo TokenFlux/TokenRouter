@@ -10,7 +10,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -77,7 +77,7 @@ func TestCalculateOpenAIRecordUsageCostWebSearchPerCall(t *testing.T) {
 	// Search calls exclude the peak factor included in the
 	// 3x token multiplier.
 	apiKey := &completion.KeySnapshot{ID: 1, GroupID: &groupID, Group: &completion.GroupSnapshot{ID: groupID}}
-	result := &forwardcore.OpenAIResult{Model: "gpt-5.6-sol", UpstreamModel: "gpt-5.6-sol", WebSearchCalls: 1}
+	result := &gatewayexecution.Observation{ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.6-sol", UpstreamModel: "gpt-5.6-sol"}, ToolResult: gatewayexecution.ToolResult{WebSearchCalls: 1}}
 	cost, err := svc.CalculateOpenAIRecordUsageCostAt(context.Background(), gatewaycapture.ProjectOpenAICompletionResult(result, nil), apiKey, []string{"gpt-5.6-sol"}, 3.0, 1.0, 1.0, 2.0, pricing.UsageTokens{}, "", time.Time{})
 	require.NoError(t, err)
 	require.Equal(t, string(routing.BillingModePerRequest), cost.BillingMode)

@@ -49,7 +49,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/mediaentry"
@@ -513,7 +513,7 @@ type openAIHandlerTestWarningError struct {
 	// forwarding cause through separate interfaces; callers keep both
 	// retained objects stable while error-output code inspects the fixture.
 	// Attached upstream warning details.
-	warning *forwardcore.UpstreamWarning
+	warning *gatewayexecution.UpstreamWarning
 	// err supplies Error and Unwrap when present; a missing cause makes
 	// Error return the fixed fixture message while warning inspection
 	// remains separate.
@@ -2959,7 +2959,7 @@ func (e *openAIHandlerTestWarningError) Unwrap() error {
 // OpenAIUpstreamWarning returns the retained upstream warning pointer for
 // error-output detection. A nil receiver returns nil; callers keep warning data
 // stable while the forwarding error is inspected.
-func (e *openAIHandlerTestWarningError) OpenAIUpstreamWarning() *forwardcore.UpstreamWarning {
+func (e *openAIHandlerTestWarningError) OpenAIUpstreamWarning() *gatewayexecution.UpstreamWarning {
 	if e == nil {
 		return nil
 	}

@@ -12,7 +12,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -33,7 +32,7 @@ type textSession struct {
 	promptCacheKey string
 	switchCount    int
 
-	nativeResult *forwardcore.Result
+	nativeResult *execution.NativeResult
 
 	action            string
 	geminiConcurrency *gatewayhttp.ConcurrencyHelper
@@ -66,7 +65,7 @@ type textSession struct {
 	provider            *gatewaycapture.ExecutionProvider
 	providerReleaseFunc func()
 
-	result                  *forwardcore.OpenAIResult
+	result                  *execution.Observation
 	writerSizeBeforeForward int
 	cyberPolicyHandled      bool
 

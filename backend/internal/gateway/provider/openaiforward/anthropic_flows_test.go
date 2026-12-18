@@ -13,6 +13,7 @@ import (
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
@@ -67,7 +68,7 @@ func (p *nativeFlowTestPorts) BillingModel(model, fallback string) string {
 func (*nativeFlowTestPorts) Debug(string, ...zap.Field) {}
 
 // ErrorResponse panics when unexpected HTTP error presentation runs in success scenarios.
-func (*nativeFlowTestPorts) ErrorResponse(*http.Response, string) (*Result, error) {
+func (*nativeFlowTestPorts) ErrorResponse(*http.Response, string) (*gatewayexecution.Observation, error) {
 	panic("unexpected ErrorResponse call")
 }
 

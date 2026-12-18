@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -181,7 +181,7 @@ func TestPreferBillingObservationStatus(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, (&providercore.GrokQuotaService{Options: providercore.GrokQuotaOptions{MapStatus: forward.MapStatus, Warn: slog.Warn}}).PreferBillingObservationStatus(tt.weeklyStatus, tt.monthlyStatus))
+			require.Equal(t, tt.want, (&providercore.GrokQuotaService{Options: providercore.GrokQuotaOptions{MapStatus: failover.MapStatus, Warn: slog.Warn}}).PreferBillingObservationStatus(tt.weeklyStatus, tt.monthlyStatus))
 		})
 	}
 }
@@ -195,7 +195,7 @@ func TestGrokQuotaServiceFetchBillingRetries502ThenSucceeds(t *testing.T) {
 		{status: http.StatusBadGateway, body: `The origin web server returned an invalid or incomplete response to Cloudflare.`},
 		{status: http.StatusOK, body: `{"config":{"currentPeriod":{"type":"WEEKLY","start":"2026-07-09T03:25:00Z","end":"2026-07-16T03:25:00Z"},"creditUsagePercent":12}}`},
 	}}
-	svc := &GrokQuotaTransport{Do: upstream.Do, MapStatus: forward.MapStatus}
+	svc := &GrokQuotaTransport{Do: upstream.Do, MapStatus: failover.MapStatus}
 
 	summary, status, err := svc.FetchBilling(context.Background(), provider, "access-token", "", true)
 
@@ -220,7 +220,7 @@ func TestGrokQuotaServiceFetchBillingRetriesTransportErrorThenSucceeds(t *testin
 		{err: errors.New("temporary transport failure")},
 		{status: http.StatusOK, body: `{"config":{"currentPeriod":{"type":"WEEKLY"},"creditUsagePercent":8}}`},
 	}}
-	svc := &GrokQuotaTransport{Do: upstream.Do, MapStatus: forward.MapStatus}
+	svc := &GrokQuotaTransport{Do: upstream.Do, MapStatus: failover.MapStatus}
 
 	summary, status, err := svc.FetchBilling(context.Background(), provider, "access-token", "", true)
 
@@ -240,7 +240,7 @@ func TestGrokQuotaServiceFetchBillingStopsAfterSingleTransientRetry(t *testing.T
 		{status: http.StatusBadGateway, body: `cloudflare failure`},
 		{status: http.StatusOK, body: `{"config":{"currentPeriod":{"type":"WEEKLY"}}}`},
 	}}
-	svc := &GrokQuotaTransport{Do: upstream.Do, MapStatus: forward.MapStatus}
+	svc := &GrokQuotaTransport{Do: upstream.Do, MapStatus: failover.MapStatus}
 
 	summary, status, err := svc.FetchBilling(context.Background(), provider, "access-token", "", true)
 
@@ -273,7 +273,7 @@ func TestGrokQuotaServiceFetchBillingDoesNotRetryNonTransientStatuses(t *testing
 				{status: tt.status, body: `{"error":{"message":"rejected"}}`},
 				{status: http.StatusOK, body: `{"config":{"currentPeriod":{"type":"WEEKLY"}}}`},
 			}}
-			svc := &GrokQuotaTransport{Do: upstream.Do, MapStatus: forward.MapStatus}
+			svc := &GrokQuotaTransport{Do: upstream.Do, MapStatus: failover.MapStatus}
 
 			summary, status, err := svc.FetchBilling(context.Background(), provider, "access-token", "", true)
 

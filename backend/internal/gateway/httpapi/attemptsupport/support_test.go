@@ -14,7 +14,8 @@ import (
 	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
@@ -50,7 +51,7 @@ func TestResolveOpenAIUpstreamEndpointPrefersForwardResult(t *testing.T) {
 	tests := []struct {
 		name            string                             // endpoint precedence scenario label
 		provider        *gatewayprovider.ExecutionProvider // selected provider platform fixture
-		result          *forwardcore.OpenAIResult          // returned execution endpoint evidence
+		result          *gatewayexecution.Observation      // returned execution endpoint evidence
 		inboundEndpoint string                             // incoming client endpoint path
 		runtimeEndpoint string                             // recorded actual attempt endpoint
 		want            string                             // expected resolved upstream endpoint
@@ -58,20 +59,20 @@ func TestResolveOpenAIUpstreamEndpointPrefersForwardResult(t *testing.T) {
 		{
 			name:            "grok raw chat result overrides stale context",
 			provider:        &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformGrok, Type: capability.ProviderTypeOAuth}},
-			result:          &forwardcore.OpenAIResult{UpstreamEndpoint: gatewayhttp.EndpointChatCompletions},
+			result:          &gatewayexecution.Observation{UpstreamEndpoint: gatewayhttp.EndpointChatCompletions},
 			runtimeEndpoint: gatewayhttp.EndpointResponses,
 			want:            gatewayhttp.EndpointChatCompletions,
 		},
 		{
 			name:     "grok chat bridged to responses",
 			provider: &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformGrok, Type: capability.ProviderTypeOAuth}},
-			result:   &forwardcore.OpenAIResult{UpstreamEndpoint: gatewayhttp.EndpointResponses},
+			result:   &gatewayexecution.Observation{UpstreamEndpoint: gatewayhttp.EndpointResponses},
 			want:     gatewayhttp.EndpointResponses,
 		},
 		{
 			name:     "grok empty result keeps responses default",
 			provider: &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformGrok, Type: capability.ProviderTypeOAuth}},
-			result:   &forwardcore.OpenAIResult{},
+			result:   &gatewayexecution.Observation{},
 			want:     gatewayhttp.EndpointResponses,
 		},
 		{
@@ -83,13 +84,13 @@ func TestResolveOpenAIUpstreamEndpointPrefersForwardResult(t *testing.T) {
 		{
 			name:     "openai behavior remains responses",
 			provider: &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth}},
-			result:   &forwardcore.OpenAIResult{},
+			result:   &gatewayexecution.Observation{},
 			want:     gatewayhttp.EndpointResponses,
 		},
 		{
 			name:            "openai api key chat attempt records runtime endpoint",
 			provider:        &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}},
-			result:          &forwardcore.OpenAIResult{},
+			result:          &gatewayexecution.Observation{},
 			runtimeEndpoint: gatewayhttp.EndpointChatCompletions,
 			want:            gatewayhttp.EndpointChatCompletions,
 		},
@@ -102,14 +103,14 @@ func TestResolveOpenAIUpstreamEndpointPrefersForwardResult(t *testing.T) {
 					Extra: map[string]any{"openai_text_route_mode": "force_responses"},
 				},
 			},
-			result:          &forwardcore.OpenAIResult{},
+			result:          &gatewayexecution.Observation{},
 			runtimeEndpoint: gatewayhttp.EndpointResponses,
 			want:            gatewayhttp.EndpointResponses,
 		},
 		{
 			name:            "responses fallback records runtime chat endpoint",
 			provider:        &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}},
-			result:          &forwardcore.OpenAIResult{},
+			result:          &gatewayexecution.Observation{},
 			inboundEndpoint: gatewayhttp.EndpointResponses,
 			runtimeEndpoint: gatewayhttp.EndpointChatCompletions,
 			want:            gatewayhttp.EndpointChatCompletions,
@@ -117,7 +118,7 @@ func TestResolveOpenAIUpstreamEndpointPrefersForwardResult(t *testing.T) {
 		{
 			name:            "messages native path records runtime responses endpoint",
 			provider:        &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}},
-			result:          &forwardcore.OpenAIResult{},
+			result:          &gatewayexecution.Observation{},
 			inboundEndpoint: gatewayhttp.EndpointMessages,
 			runtimeEndpoint: gatewayhttp.EndpointResponses,
 			want:            gatewayhttp.EndpointResponses,
@@ -153,10 +154,10 @@ func TestOpenAIForwardMayFailoverOnlyAfterNonSemanticWrite(t *testing.T) {
 	require.NoError(t, err)
 	c.Writer.Flush()
 
-	require.True(t, OpenAIForwardMayFailover(c, before, &forwardcore.UpstreamFailoverError{
+	require.True(t, OpenAIForwardMayFailover(c, before, &failover.UpstreamFailoverError{
 		SafeToFailoverAfterWrite: true,
 	}))
-	require.False(t, OpenAIForwardMayFailover(c, before, &forwardcore.UpstreamFailoverError{}))
+	require.False(t, OpenAIForwardMayFailover(c, before, &failover.UpstreamFailoverError{}))
 }
 
 // TestOpenAIRequestAllowsFailoverReplayStopsCanceledClient supplies missing and

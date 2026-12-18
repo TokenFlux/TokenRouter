@@ -11,7 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -37,7 +37,7 @@ type grokUpstreamFrames struct {
 // resource. It validates platform and endpoint before credentials, uses the
 // inbound method when supplied or POST otherwise, and delegates body cleanup
 // and audio observation to grok.VoiceExecutor.
-func (s *GrokExecutor) ForwardGrokVoice(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, endpoint string, body []byte, contentType string) (*forwardcore.OpenAIResult, error) {
+func (s *GrokExecutor) ForwardGrokVoice(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, endpoint string, body []byte, contentType string) (*gatewayexecution.Observation, error) {
 	if s == nil || provider == nil {
 		return nil, fmt.Errorf("grok voice service/provider is required")
 	}
@@ -80,7 +80,7 @@ func (s *GrokExecutor) ForwardGrokVoice(ctx context.Context, c *gin.Context, pro
 	if provider.Record.ProxyID != nil && provider.Record.Proxy != nil {
 		proxyURL = provider.Record.Proxy.URL()
 	}
-	var handledResult *forwardcore.OpenAIResult
+	var handledResult *gatewayexecution.Observation
 	handled := false
 	target := &grok.VoiceTarget{
 		ProviderID:   provider.Record.ID,
@@ -134,14 +134,13 @@ func (s *GrokExecutor) ForwardGrokVoice(ctx context.Context, c *gin.Context, pro
 	if err != nil {
 		return nil, err
 	}
-	return &forwardcore.OpenAIResult{
+	return &gatewayexecution.Observation{
 		RequestAttempt:  result.RequestAttempt,
 		RequestID:       gatewayprovider.StableAudioBillingRequestID(result.RequestID),
 		UpstreamHeaders: result.UpstreamHeaders,
-		Model:           result.Model,
-		UpstreamModel:   result.UpstreamModel,
+		ModelIdentity:   gatewayexecution.ModelIdentity{Model: result.Model, UpstreamModel: result.UpstreamModel},
 		Duration:        result.Duration,
-		AudioUsage:      result.AudioUsage,
+		AudioResult:     gatewayexecution.AudioResult{AudioUsage: result.AudioUsage},
 	}, nil
 }
 

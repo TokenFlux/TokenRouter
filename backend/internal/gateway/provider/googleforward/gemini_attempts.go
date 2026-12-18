@@ -13,7 +13,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egressadapter "github.com/TokenFlux/TokenRouter/internal/egress/provider"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	logger "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -67,7 +68,7 @@ type geminiFinalFailure struct {
 	googleConfigError bool
 	// failover is nil for terminal presentation; otherwise its headers are owned
 	// by this outcome and its initial body borrows the inspected response bytes.
-	failover *forwardcore.UpstreamFailoverError
+	failover *failover.UpstreamFailoverError
 }
 
 // readUpstreamErrorBody returns available diagnostic bytes up to the error
@@ -127,7 +128,7 @@ func (s *Gemini) validateUpstreamBaseURL(raw string) (string, error) {
 // returns separate logical model, wire model, token usage, recorded reasoning
 // effort, and image observations.
 // @project-doc docs/interfaces/gemini_upstream.md#gemini_native_execution
-func (s *Gemini) ForwardNative(ctx context.Context, output Output, provider *gatewayprovider.ExecutionProvider, originalModel string, action string, stream bool, body []byte) (*forwardcore.Result, error) {
+func (s *Gemini) ForwardNative(ctx context.Context, output Output, provider *gatewayprovider.ExecutionProvider, originalModel string, action string, stream bool, body []byte) (*gatewayexecution.NativeResult, error) {
 	c := &attempt{Output: output}
 
 	c.Images = 0
@@ -204,7 +205,7 @@ func (s *Gemini) ForwardNative(ctx context.Context, output Output, provider *gat
 	switch provider.Record.Type {
 	case capability.ProviderTypeAPIKey, capability.ProviderTypeOAuth, capability.ProviderTypeServiceAccount:
 	default:
-		return nil, forwardcore.ProviderPreparationFailure(provider.Record.Platform)
+		return nil, failover.ProviderPreparationFailure(provider.Record.Platform)
 	}
 	buildReq := func(ctx context.Context) (*http.Request, string, error) {
 		plan := s.geminiRequestPlan(ctx, provider, mappedModel, upstreamAction, true, stream, useUpstreamStream, forceAIStudio, c.GetHeader)
@@ -220,7 +221,7 @@ func (s *Gemini) ForwardNative(ctx context.Context, output Output, provider *gat
 	options.CountFallback = action == "countTokens" && !isGeminiRelay(provider)
 	options.EstimateCount = func() int { return gemininative.EstimateGeminiCountTokens(body) }
 	var requestID string
-	var compatibilityResult *forwardcore.Result
+	var compatibilityResult *gatewayexecution.NativeResult
 	stopped := false
 	target := &gemininative.Target{
 		ProviderID:     provider.Record.ID,
@@ -235,7 +236,7 @@ func (s *Gemini) ForwardNative(ctx context.Context, output Output, provider *gat
 	}
 	target.BeforeResponse = func(ctx context.Context, resp *http.Response, requestIDHeader string) (bool, error) {
 		var callbackErr error
-		compatibilityResult, callbackErr = func() (*forwardcore.Result, error) {
+		compatibilityResult, callbackErr = func() (*gatewayexecution.NativeResult, error) {
 			requestID = resp.Header.Get(requestIDHeader)
 			if requestID == "" {
 				requestID = resp.Header.Get("x-goog-request-id")
@@ -256,7 +257,7 @@ func (s *Gemini) ForwardNative(ctx context.Context, output Output, provider *gat
 						c.Header("x-request-id", requestID)
 					}
 					c.Count(estimated)
-					return &forwardcore.Result{
+					return &gatewayexecution.NativeResult{
 						RequestID:       requestID,
 						UpstreamHeaders: resp.Header,
 						Usage:           upstream.TokenUsage{},
@@ -324,7 +325,7 @@ func (s *Gemini) ForwardNative(ctx context.Context, output Output, provider *gat
 		}
 	}
 	if result.EstimatedTokenCount != nil {
-		return &forwardcore.Result{
+		return &gatewayexecution.NativeResult{
 			Usage:         upstream.TokenUsage{},
 			Model:         originalModel,
 			UpstreamModel: mappedModel,
@@ -342,7 +343,7 @@ func (s *Gemini) ForwardNative(ctx context.Context, output Output, provider *gat
 	imageSize := pricing.NormalizeImageBillingTierOrDefault(imageInputSize)
 	imageCount := c.imageCount(originalModel, mappedModel)
 
-	return &forwardcore.Result{
+	return &gatewayexecution.NativeResult{
 		RequestID:             requestID,
 		UpstreamHeaders:       result.UpstreamHeaders,
 		UpstreamResponseModel: result.UpstreamResponseModel,

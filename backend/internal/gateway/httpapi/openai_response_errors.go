@@ -12,7 +12,7 @@ import (
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -184,7 +184,7 @@ func (p *OpenAIResponseOutput) ResponseError(
 	provider *gatewayprovider.ExecutionProvider,
 	requestBody []byte,
 	requestedModel ...string,
-) (*forwardcore.OpenAIResult, error) {
+) (*gatewayexecution.Observation, error) {
 	body := p.ReadErrorBody(resp)
 	body = p.redact(ctx, provider, body)
 
@@ -458,7 +458,7 @@ func (p *OpenAIResponseOutput) CompatError(
 	writeError func(*gin.Context, int, string, string),
 	writeErrorBody func(*gin.Context, int, []byte),
 	requestedModel ...string,
-) (*forwardcore.OpenAIResult, error) {
+) (*gatewayexecution.Observation, error) {
 	body := p.ReadErrorBody(resp)
 	body = p.redact(context.Background(), provider, body)
 

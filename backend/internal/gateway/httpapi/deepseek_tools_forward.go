@@ -12,7 +12,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
@@ -172,7 +171,7 @@ func (s *DeepSeekToolsExecutor) Forward(ctx context.Context, c *gin.Context, tar
 			retryable := !healthDecision.StopScheduling &&
 				!decision.BalanceCooldown &&
 				healthDecision.RetryableOnSameProvider(selected.View(), failure.Status)
-			retryFailure := &forward.UpstreamFailoverError{
+			retryFailure := &failover.UpstreamFailoverError{
 				Platform:                selected.Record.Platform,
 				StatusCode:              failure.Status,
 				ResponseBody:            failure.Body,
@@ -195,7 +194,7 @@ func (s *DeepSeekToolsExecutor) Forward(ctx context.Context, c *gin.Context, tar
 	}
 	// Active transport failures did not deliver output and can switch providers.
 	if result.FailureClass == "transport" && ctx.Err() == nil {
-		return result, &forward.UpstreamFailoverError{Platform: selected.Record.Platform, StatusCode: http.StatusBadGateway}
+		return result, &failover.UpstreamFailoverError{Platform: selected.Record.Platform, StatusCode: http.StatusBadGateway}
 	}
 	return result, err
 }
@@ -226,7 +225,7 @@ func (s *DeepSeekToolsExecutor) writeUpstreamError(c *gin.Context, platform stri
 // failover error when no response has been written yet. It preserves
 // Retry-After, applies administrator error passthrough rules, and records Ops
 // upstream error metadata.
-func WriteDeepSeekToolsFailoverExhausted(c *gin.Context, failure *forward.UpstreamFailoverError) {
+func WriteDeepSeekToolsFailoverExhausted(c *gin.Context, failure *failover.UpstreamFailoverError) {
 	if c.Writer.Written() {
 		return
 	}

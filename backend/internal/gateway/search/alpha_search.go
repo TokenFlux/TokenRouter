@@ -5,8 +5,8 @@ import (
 	"errors"
 	"time"
 
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
@@ -39,8 +39,8 @@ type AlphaOutcome struct {
 	// Result may accompany an error or be absent on success. RunAlphaSearch
 	// passes it to reporting, and invokes successful completion only when the
 	// pointer is nonnil.
-	Result *forward.OpenAIResult // optional search response observations
-	Err    error                 // forwarding result error value
+	Result *gatewayexecution.Observation // optional search response observations
+	Err    error                         // forwarding result error value
 	// Failure is required for the loop to consider recovery after Err. A nil
 	// classification returns a forward-stage failure regardless of the
 	// output-change flag.
@@ -84,11 +84,11 @@ type AlphaPorts interface {
 	// ReportAlpha records scheduling feedback after the attempt slot has been
 	// released. It receives optional result evidence, a success flag and the
 	// error, including failures whose output already changed.
-	ReportAlpha(context.Context, AlphaSelection, *forward.OpenAIResult, bool, error)
+	ReportAlpha(context.Context, AlphaSelection, *gatewayexecution.Observation, bool, error)
 	// CompleteAlpha submits successful search observations after slot release
 	// and scheduling feedback. The loop calls it only for a nonnil result; the
 	// implementation owns usage recording and its failures.
-	CompleteAlpha(context.Context, AlphaSelection, *forward.OpenAIResult)
+	CompleteAlpha(context.Context, AlphaSelection, *gatewayexecution.Observation)
 	// SwitchAlpha applies adapter bookkeeping before excluding the current
 	// provider from future selection. It also runs when the switch allowance
 	// is already exhausted, before the loop returns its terminal failure.

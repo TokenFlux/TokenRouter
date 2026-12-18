@@ -15,7 +15,9 @@ import (
 
 	"go.uber.org/zap"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/modeltrace"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
@@ -221,7 +223,7 @@ func (*convertedAttempt) ConversionRuntime() convert.Runtime {
 
 // Effort extracts normalized OpenAI reasoning effort from client bytes.
 func (*convertedAttempt) Effort(body []byte, chat bool, models ...string) *string {
-	return forwardcore.ExtractEffort(body, chat, capability.NormalizeRecordedOpenAIEffortForModel, models...)
+	return conversation.ExtractEffort(body, chat, capability.NormalizeRecordedOpenAIEffortForModel, models...)
 }
 
 // ThinkingFallback derives display effort when thinking is enabled on model.
@@ -394,7 +396,7 @@ func (a *convertedAttempt) Build(ctx context.Context, body []byte, model string,
 // request IDs, and wraps HTTP 2xx Bedrock bodies in newBedrockEventStreamSSEReader.
 // Transport failures close any returned response body before delegating classification,
 // whereas successful callers invoke the returned Close callback when finished.
-func (a *convertedAttempt) Send(ctx context.Context) (forwardcore.Response, error) {
+func (a *convertedAttempt) Send(ctx context.Context) (conversation.Response, error) {
 	if a.state != nil && !a.state.PrepareRecorded && !a.state.PrepareStartedAt.IsZero() && a.request != nil {
 		a.state.PrepareRecorded = true
 		timing.ObserveProviderPrepare(a.request.Context(), time.Since(a.state.PrepareStartedAt))
@@ -418,7 +420,7 @@ func (a *convertedAttempt) Send(ctx context.Context) (forwardcore.Response, erro
 		if resp != nil && resp.Body != nil {
 			_ = resp.Body.Close()
 		}
-		return forwardcore.Response{}, a.s.transportError(ctx, a.c, a.provider, err, forwardcore.Notice{
+		return conversation.Response{}, a.s.transportError(ctx, a.c, a.provider, err, conversation.Notice{
 			UpstreamURL: logredact.SafeUpstreamURL(a.request.URL.String()),
 		})
 	}
@@ -433,7 +435,7 @@ func (a *convertedAttempt) Send(ctx context.Context) (forwardcore.Response, erro
 	}
 
 	a.response = resp
-	return forwardcore.Response{
+	return conversation.Response{
 		StatusCode: resp.StatusCode,
 		Close:      func() { _ = resp.Body.Close() },
 		RequestID:  resp.Header.Get("x-request-id"),
@@ -487,7 +489,7 @@ func (a *convertedAttempt) ObserveSignatureRetry(status int, body []byte, messag
 		}
 		detail = logredact.TruncateUTF8(string(body), maxBytes)
 	}
-	a.c.Observe(forwardcore.Notice{
+	a.c.Observe(conversation.Notice{
 		Platform:           a.provider.Record.Platform,
 		ProviderID:         a.provider.Record.ID,
 		ProviderName:       a.provider.Record.Name,
@@ -503,7 +505,7 @@ func (a *convertedAttempt) ObserveSignatureRetry(status int, body []byte, messag
 // Health evaluates provider error policy and optional persisted health
 // observation for HTTP >= 400 responses. Absent Health dependencies compute
 // Generic, Failover, and RetrySameProvider decisions without persistence writes.
-func (a *convertedAttempt) Health(ctx context.Context, status int, body []byte, model string) forwardcore.ErrorDecision {
+func (a *convertedAttempt) Health(ctx context.Context, status int, body []byte, model string) failover.ErrorDecision {
 	decision := providercore.ErrorDecisionWithoutPersistence(gatewayprovider.ExecutionErrorPolicy(a.provider), status)
 	if a.s.dependencies.Health != nil {
 		var headers http.Header
@@ -517,9 +519,9 @@ func (a *convertedAttempt) Health(ctx context.Context, status int, body []byte, 
 			gatewayprovider.HealthObservationFromContext(ctx, status, headers, body, []string{model}),
 		)
 	}
-	return forwardcore.ErrorDecision{
+	return failover.ErrorDecision{
 		Generic:           decision.ShouldReturnGenericError(),
-		Failover:          decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(a.provider), status, forwardcore.ShouldFailover(status)),
+		Failover:          decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(a.provider), status, failover.ShouldFailover(status)),
 		RetrySameProvider: decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(a.provider), status),
 	}
 }
@@ -535,7 +537,7 @@ func (a *convertedAttempt) FailoverNotice(status int, message string) {
 	if a.response != nil {
 		reqID = a.response.Header.Get("x-request-id")
 	}
-	a.c.Observe(forwardcore.Notice{
+	a.c.Observe(conversation.Notice{
 		Platform:           a.provider.Record.Platform,
 		ProviderID:         a.provider.Record.ID,
 		ProviderName:       a.provider.Record.Name,
@@ -552,7 +554,7 @@ func (a *convertedAttempt) FailoverError(status int, body []byte, retry bool) er
 	if a.response != nil {
 		h = a.response.Header.Clone()
 	}
-	return &forwardcore.UpstreamFailoverError{
+	return &failover.UpstreamFailoverError{
 		ResponseHeaders: h, StatusCode: status,
 		ResponseBody:            body,
 		RetryableOnSameProvider: retry,
@@ -582,7 +584,7 @@ func (a *convertedAttempt) ReadConverted(
 	originalModel, mappedModel string,
 	reasoningEffort *string,
 	startTime time.Time,
-) (*forwardcore.Result, error) {
+) (*gatewayexecution.NativeResult, error) {
 	outCtx := upstream.NewDeferredOutputContext(a.c.Sink())
 	opts := a.convertedOutputOptions(originalModel, mappedModel)
 
@@ -668,7 +670,7 @@ func (a *convertedAttempt) convertedOutputOptions(originalModel, mappedModel str
 		PreOutputReadFailure: func(readErr error) error {
 			// Convert pre-semantic stream truncation or Bedrock EventStream exceptions
 			// into retryable failover signals before any client bytes are flushed.
-			return &forwardcore.UpstreamFailoverError{
+			return &failover.UpstreamFailoverError{
 				StatusCode:              http.StatusBadGateway,
 				ResponseBody:            buildSyntheticStreamFailureBytes(readErr),
 				RetryableOnSameProvider: true,
@@ -720,7 +722,7 @@ func (a *convertedAttempt) classifyStreamFailure(
 	}
 
 	if !clientOutputStarted && !decision.ShouldReturnGenericError() &&
-		decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(a.provider), semanticStatus, forwardcore.ShouldFailover(semanticStatus)) {
+		decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(a.provider), semanticStatus, failover.ShouldFailover(semanticStatus)) {
 		a.FailoverNotice(semanticStatus, cleanMsg)
 		return anthropic.ConvertedFailure{
 			Failover: a.FailoverError(
@@ -737,7 +739,7 @@ func (a *convertedAttempt) classifyStreamFailure(
 			reqID = a.response.Header.Get("x-request-id")
 		}
 		a.c.SetError(semanticStatus, cleanMsg, "")
-		a.c.Observe(forwardcore.Notice{
+		a.c.Observe(conversation.Notice{
 			Platform:           a.provider.Record.Platform,
 			ProviderID:         a.provider.Record.ID,
 			ProviderName:       a.provider.Record.Name,
@@ -757,7 +759,7 @@ func (a *convertedAttempt) classifyStreamFailure(
 		}
 	}
 
-	outStatus := forwardcore.MapStatus(semanticStatus)
+	outStatus := failover.MapStatus(semanticStatus)
 	outType := rawErrType
 	if outType == "" {
 		outType = "server_error"

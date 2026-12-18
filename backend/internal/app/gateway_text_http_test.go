@@ -29,8 +29,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	httptestkit "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/textattempt"
@@ -88,7 +88,7 @@ type tempUnscheduleCall struct {
 	providerID int64 // Selected provider record ID.
 	// failoverErr is the original pointer supplied by failover handling, so
 	// assertions inspect it after the call without concurrent error mutation.
-	failoverErr *forwardcore.UpstreamFailoverError
+	failoverErr *failover.UpstreamFailoverError
 }
 
 // countingGatewaySchedulerCache counts snapshot reads while delegating their
@@ -218,7 +218,7 @@ func TestChatCompletionsChecksGroupMappedImageOutput(t *testing.T) {
 // TempUnscheduleRetryableError appends the provider ID and original error
 // pointer for later assertions. This fixture performs no provider mutation and
 // expects callers to serialize access to its observation slice.
-func (m *mockTempUnscheduler) TempUnscheduleRetryableError(_ context.Context, providerID int64, failoverErr *forwardcore.UpstreamFailoverError) {
+func (m *mockTempUnscheduler) TempUnscheduleRetryableError(_ context.Context, providerID int64, failoverErr *failover.UpstreamFailoverError) {
 	m.calls = append(m.calls, tempUnscheduleCall{providerID: providerID, failoverErr: failoverErr})
 }
 
@@ -392,13 +392,13 @@ func TestOpenAIBodyLimitFailoverExhausted_ReturnsRedactedAnthropicError(t *testi
 // bodyLimitFailoverTestError creates a retryable provider body-limit failure
 // with distinct upstream and client messages. The secret-bearing response body
 // lets tests detect accidental exposure through JSON or stream error output.
-func bodyLimitFailoverTestError() *forwardcore.UpstreamFailoverError {
-	return &forwardcore.UpstreamFailoverError{
+func bodyLimitFailoverTestError() *failover.UpstreamFailoverError {
+	return &failover.UpstreamFailoverError{
 		StatusCode:         http.StatusRequestEntityTooLarge,
 		ResponseBody:       []byte(`{"error":{"message":"proxy limit secret=must-not-leak"}}`),
-		Scope:              forwardcore.GatewayFailureScopeProvider,
-		Reason:             forwardcore.GatewayFailureReason("openai_request_body_too_large"),
-		NextProviderAction: forwardcore.NextProviderRetry,
+		Scope:              failover.GatewayFailureScopeProvider,
+		Reason:             failover.GatewayFailureReason("openai_request_body_too_large"),
+		NextProviderAction: failover.NextProviderRetry,
 		ClientStatusCode:   http.StatusRequestEntityTooLarge,
 		ClientMessage:      "Request payload is too large",
 	}
@@ -460,7 +460,7 @@ func TestResponsesCredentialFailoverLoop(t *testing.T) {
 		router.ServeHTTP(recorder, req)
 
 		require.Equal(t, http.StatusServiceUnavailable, recorder.Code)
-		require.Contains(t, recorder.Body.String(), forwardcore.GrokCredentialUnavailableClientMessage)
+		require.Contains(t, recorder.Body.String(), failover.GrokCredentialUnavailableClientMessage)
 		require.Empty(t, repo.errorIDs())
 		require.Empty(t, upstream.providerHits())
 		require.Equal(t, 1, repo.selectorCalls())
@@ -566,7 +566,7 @@ func TestResponsesCredentialFailoverLoop(t *testing.T) {
 				router.ServeHTTP(recorder, req)
 
 				require.Equal(t, http.StatusServiceUnavailable, recorder.Code, recorder.Body.String())
-				require.Contains(t, recorder.Body.String(), forwardcore.GrokCredentialUnavailableClientMessage)
+				require.Contains(t, recorder.Body.String(), failover.GrokCredentialUnavailableClientMessage)
 				require.Empty(t, upstream.providerHits())
 				require.Equal(t, 1, repo.selectorCalls())
 			})
@@ -583,7 +583,7 @@ func TestResponsesCredentialFailoverLoop(t *testing.T) {
 		router.ServeHTTP(recorder, req)
 
 		require.Equal(t, http.StatusServiceUnavailable, recorder.Code, recorder.Body.String())
-		require.Contains(t, recorder.Body.String(), forwardcore.GrokCredentialUnavailableClientMessage)
+		require.Contains(t, recorder.Body.String(), failover.GrokCredentialUnavailableClientMessage)
 		require.Equal(t, 1, repo.selectorCalls())
 		require.Empty(t, upstream.providerHits())
 		require.Empty(t, repo.errorIDs())
@@ -773,7 +773,7 @@ func TestGrokOAuthCredentialFailoverAcrossHTTPHandlers(t *testing.T) {
 			router.ServeHTTP(recorder, req)
 
 			require.Equal(t, http.StatusServiceUnavailable, recorder.Code, recorder.Body.String())
-			require.Contains(t, recorder.Body.String(), forwardcore.GrokCredentialUnavailableClientMessage)
+			require.Contains(t, recorder.Body.String(), failover.GrokCredentialUnavailableClientMessage)
 			require.NotContains(t, recorder.Body.String(), "revoked-refresh")
 			require.NotContains(t, recorder.Body.String(), "healthy-refresh")
 			require.Equal(t, []int64{801, 802}, repo.errorIDs())
@@ -805,15 +805,15 @@ func TestGrokOAuthMissingSelectedRowRetriesHealthyProviderWithoutMutation(t *tes
 // exhausted state with zero switches and a safe HTTP 503 despite supplied
 // secret-bearing client details.
 func TestGatewayChatCredentialStopDoesNotSelectAnotherProviderAndReturnsSafe503(t *testing.T) {
-	stopErr := &forwardcore.UpstreamFailoverError{
-		Stage:              forwardcore.GatewayFailureStageProviderAuth,
-		Scope:              forwardcore.GatewayFailureScopeShared,
-		Reason:             forwardcore.GrokCredentialReasonProviderConfig,
-		NextProviderAction: forwardcore.NextProviderStop,
+	stopErr := &failover.UpstreamFailoverError{
+		Stage:              failover.GatewayFailureStageProviderAuth,
+		Scope:              failover.GatewayFailureScopeShared,
+		Reason:             failover.GrokCredentialReasonProviderConfig,
+		NextProviderAction: failover.NextProviderStop,
 		ClientStatusCode:   http.StatusTeapot,
 		ClientMessage:      "invalid_client client_secret=must-not-leak",
 	}
-	state := failover.NewFailoverState[*forwardcore.UpstreamFailoverError](3, gatewaytelemetry.Failover)
+	state := failover.NewFailoverState[*failover.UpstreamFailoverError](3, gatewaytelemetry.Failover)
 	action := state.Recover(context.Background(), &mockTempUnscheduler{}, failover.Recovery{ProviderID: 71}, stopErr)
 
 	require.Equal(t, failover.Stop, action.Action)
@@ -825,7 +825,7 @@ func TestGatewayChatCredentialStopDoesNotSelectAnotherProviderAndReturnsSafe503(
 	gatewayhttp.WriteTextFailure(c, protocol.ProtocolOpenAIChatCompletions, nil, state.LastFailoverErr, false)
 
 	require.Equal(t, http.StatusServiceUnavailable, recorder.Code)
-	require.Contains(t, recorder.Body.String(), forwardcore.GrokCredentialUnavailableClientMessage)
+	require.Contains(t, recorder.Body.String(), failover.GrokCredentialUnavailableClientMessage)
 	require.NotContains(t, recorder.Body.String(), "invalid_client")
 	require.NotContains(t, recorder.Body.String(), "client_secret")
 }
@@ -838,19 +838,19 @@ func TestGatewayChatAntigravityCredentialFailureReturnsActionableMessage(t *test
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 
-	gatewayhttp.WriteTextFailure(c, protocol.ProtocolOpenAIChatCompletions, nil, &forwardcore.UpstreamFailoverError{
+	gatewayhttp.WriteTextFailure(c, protocol.ProtocolOpenAIChatCompletions, nil, &failover.UpstreamFailoverError{
 		StatusCode:         http.StatusUnauthorized,
-		Stage:              forwardcore.GatewayFailureStageProviderAuth,
-		Scope:              forwardcore.GatewayFailureScopeProvider,
-		Reason:             forwardcore.AntigravityCredentialRejectedReason,
-		NextProviderAction: forwardcore.NextProviderRetry,
+		Stage:              failover.GatewayFailureStageProviderAuth,
+		Scope:              failover.GatewayFailureScopeProvider,
+		Reason:             failover.AntigravityCredentialRejectedReason,
+		NextProviderAction: failover.NextProviderRetry,
 		ClientStatusCode:   http.StatusBadGateway,
-		ClientMessage:      forwardcore.AntigravityCredentialRejectedClientMessage,
+		ClientMessage:      failover.AntigravityCredentialRejectedClientMessage,
 		ResponseBody:       []byte(`{"error":{"message":"Invalid bearer token","refresh_token":"must-not-leak"}}`),
 	}, false)
 
 	require.Equal(t, http.StatusBadGateway, recorder.Code)
-	require.Contains(t, recorder.Body.String(), forwardcore.AntigravityCredentialRejectedClientMessage)
+	require.Contains(t, recorder.Body.String(), failover.AntigravityCredentialRejectedClientMessage)
 	require.NotContains(t, strings.ToLower(recorder.Body.String()), "bearer")
 	require.NotContains(t, strings.ToLower(recorder.Body.String()), "refresh_token")
 }
@@ -862,12 +862,12 @@ func TestOpenAIAccessStateCredentialFailureUsesTypedSafeResponse(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 
-	newGatewayHTTPEndpoints(gatewayHTTPFixtureInput{}).openAIAttemptSupport().HandleFailoverExhausted(c, &forwardcore.UpstreamFailoverError{
+	newGatewayHTTPEndpoints(gatewayHTTPFixtureInput{}).openAIAttemptSupport().HandleFailoverExhausted(c, &failover.UpstreamFailoverError{
 		StatusCode:         http.StatusForbidden,
-		Stage:              forwardcore.GatewayFailureStageProviderAuth,
-		Scope:              forwardcore.GatewayFailureScopeProvider,
-		Reason:             forwardcore.OpenAIUpstreamAccessStateReason,
-		NextProviderAction: forwardcore.NextProviderRetry,
+		Stage:              failover.GatewayFailureStageProviderAuth,
+		Scope:              failover.GatewayFailureScopeProvider,
+		Reason:             failover.OpenAIUpstreamAccessStateReason,
+		NextProviderAction: failover.NextProviderRetry,
 		ClientStatusCode:   http.StatusBadGateway,
 		ClientMessage:      "Upstream access is temporarily unavailable, please retry later",
 		ResponseBody:       []byte(`{"error":{"message":"Your workspace is deactivated","token":"must-not-leak"}}`),
@@ -885,7 +885,7 @@ func TestOpenAIAccessStateCredentialFailureUsesTypedSafeResponse(t *testing.T) {
 // public overload message.
 func TestOpenAICapacityFailoverExhaustionPreservesMessageAsServerError(t *testing.T) {
 	message := "Our servers are currently overloaded. Please try again later."
-	failoverErr := &forwardcore.UpstreamFailoverError{
+	failoverErr := &failover.UpstreamFailoverError{
 		StatusCode:              http.StatusBadRequest,
 		ResponseBody:            []byte(`{"error":{"code":"server_is_overloaded","message":"` + message + `"}}`),
 		RetryableOnSameProvider: true,
@@ -935,7 +935,7 @@ func TestResponsesFailoverExhaustedAfterForwardedTerminalMarksOpsWithoutDuplicat
 	require.NoError(t, err)
 	gatewayhttp.MarkOpsStreamError(c, "server_error", "official failure", http.StatusBadGateway)
 
-	gatewayhttp.WriteTextFailure(c, protocol.ProtocolOpenAIResponses, nil, &forwardcore.UpstreamFailoverError{
+	gatewayhttp.WriteTextFailure(c, protocol.ProtocolOpenAIResponses, nil, &failover.UpstreamFailoverError{
 		StatusCode:   http.StatusBadGateway,
 		ResponseBody: []byte(`{"error":{"message":"fallback failure"}}`),
 	}, true)
@@ -947,7 +947,7 @@ func TestResponsesFailoverExhaustedAfterForwardedTerminalMarksOpsWithoutDuplicat
 
 	markerRecorder := httptest.NewRecorder()
 	markerContext, _ := gin.CreateTestContext(markerRecorder)
-	gatewayhttp.WriteTextFailure(markerContext, protocol.ProtocolOpenAIResponses, nil, &forwardcore.UpstreamFailoverError{
+	gatewayhttp.WriteTextFailure(markerContext, protocol.ProtocolOpenAIResponses, nil, &failover.UpstreamFailoverError{
 		StatusCode: http.StatusTooManyRequests,
 	}, true)
 	require.Contains(t, markerRecorder.Body.String(), "event: response.failed")
@@ -963,7 +963,7 @@ func TestResponsesFailoverExhaustedAfterForwardedTerminalMarksOpsWithoutDuplicat
 	written, err := heartbeatRecorder.Write([]byte(heartbeat))
 	require.NoError(t, err)
 	gatewayhttp.RecordStreamHeartbeat(heartbeatContext, written)
-	gatewayhttp.WriteTextFailure(heartbeatContext, protocol.ProtocolOpenAIResponses, nil, &forwardcore.UpstreamFailoverError{
+	gatewayhttp.WriteTextFailure(heartbeatContext, protocol.ProtocolOpenAIResponses, nil, &failover.UpstreamFailoverError{
 		StatusCode: http.StatusBadGateway,
 	}, true)
 	require.True(t, strings.HasPrefix(heartbeatRecorder.Body.String(), heartbeat))
@@ -977,7 +977,7 @@ func TestGatewayChatInferenceExhaustionRestoresRetryAfter(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 
-	gatewayhttp.WriteTextFailure(c, protocol.ProtocolOpenAIChatCompletions, nil, &forwardcore.UpstreamFailoverError{
+	gatewayhttp.WriteTextFailure(c, protocol.ProtocolOpenAIChatCompletions, nil, &failover.UpstreamFailoverError{
 		StatusCode:      http.StatusTooManyRequests,
 		ResponseHeaders: http.Header{"Retry-After": []string{"45"}},
 	}, false)
@@ -995,17 +995,17 @@ func TestCredentialFailoverExhaustionReturnsFixedSafe503(t *testing.T) {
 	c, _ := gin.CreateTestContext(recorder)
 	h := newGatewayHTTPEndpoints(gatewayHTTPFixtureInput{})
 
-	h.openAIAttemptSupport().HandleFailoverExhausted(c, &forwardcore.UpstreamFailoverError{
-		Stage:              forwardcore.GatewayFailureStageProviderAuth,
-		Scope:              forwardcore.GatewayFailureScopeProvider,
-		Reason:             forwardcore.GrokCredentialReasonRevoked,
-		NextProviderAction: forwardcore.NextProviderRetry,
+	h.openAIAttemptSupport().HandleFailoverExhausted(c, &failover.UpstreamFailoverError{
+		Stage:              failover.GatewayFailureStageProviderAuth,
+		Scope:              failover.GatewayFailureScopeProvider,
+		Reason:             failover.GrokCredentialReasonRevoked,
+		NextProviderAction: failover.NextProviderRetry,
 		ClientStatusCode:   http.StatusTeapot,
 		ClientMessage:      "invalid_grant refresh_token=must-not-leak",
 	}, false)
 
 	require.Equal(t, http.StatusServiceUnavailable, recorder.Code)
-	require.Contains(t, recorder.Body.String(), forwardcore.GrokCredentialUnavailableClientMessage)
+	require.Contains(t, recorder.Body.String(), failover.GrokCredentialUnavailableClientMessage)
 	require.NotContains(t, strings.ToLower(recorder.Body.String()), "invalid_grant")
 	require.NotContains(t, strings.ToLower(recorder.Body.String()), "refresh_token")
 	require.NotContains(t, recorder.Body.String(), "must-not-leak")
@@ -1019,7 +1019,7 @@ func TestInferenceFailoverExhaustionRestoresRetryAfter(t *testing.T) {
 	c, _ := gin.CreateTestContext(recorder)
 	h := newGatewayHTTPEndpoints(gatewayHTTPFixtureInput{})
 
-	h.openAIAttemptSupport().HandleFailoverExhausted(c, &forwardcore.UpstreamFailoverError{
+	h.openAIAttemptSupport().HandleFailoverExhausted(c, &failover.UpstreamFailoverError{
 		StatusCode:      http.StatusTooManyRequests,
 		ResponseHeaders: http.Header{"Retry-After": []string{"17"}},
 	}, false)
@@ -1036,7 +1036,7 @@ func TestFailoverExhaustionRejectsSecretBearingRetryAfter(t *testing.T) {
 	c, _ := gin.CreateTestContext(recorder)
 	h := newGatewayHTTPEndpoints(gatewayHTTPFixtureInput{})
 
-	h.openAIAttemptSupport().HandleFailoverExhausted(c, &forwardcore.UpstreamFailoverError{
+	h.openAIAttemptSupport().HandleFailoverExhausted(c, &failover.UpstreamFailoverError{
 		StatusCode:      http.StatusTooManyRequests,
 		ResponseHeaders: http.Header{"Retry-After": []string{"refresh_token=must-not-leak"}},
 	}, false)
@@ -1054,7 +1054,7 @@ func TestFailoverExhaustionRejectsFarFutureRetryAfterDate(t *testing.T) {
 	c, _ := gin.CreateTestContext(recorder)
 	h := newGatewayHTTPEndpoints(gatewayHTTPFixtureInput{})
 
-	h.openAIAttemptSupport().HandleFailoverExhausted(c, &forwardcore.UpstreamFailoverError{
+	h.openAIAttemptSupport().HandleFailoverExhausted(c, &failover.UpstreamFailoverError{
 		StatusCode: http.StatusTooManyRequests,
 		ResponseHeaders: http.Header{
 			// Thirty days supplies a far-future value for header rejection.
@@ -1076,7 +1076,7 @@ func TestFailoverExhaustionAllowsBoundedRetryAfterDate(t *testing.T) {
 	// One hour supplies a near-future HTTP date accepted by this case.
 	retryAfter := time.Now().Add(time.Hour).UTC().Format(http.TimeFormat)
 
-	h.openAIAttemptSupport().HandleFailoverExhausted(c, &forwardcore.UpstreamFailoverError{
+	h.openAIAttemptSupport().HandleFailoverExhausted(c, &failover.UpstreamFailoverError{
 		StatusCode:      http.StatusTooManyRequests,
 		ResponseHeaders: http.Header{"Retry-After": []string{retryAfter}},
 	}, false)
@@ -1096,10 +1096,10 @@ func TestOpsRecoveredCredentialFailoverDoesNotCreateRequestError(t *testing.T) {
 	router.Use(gatewayhttp.OpsErrorLoggerMiddleware(ops, queue, gatewayhttp.OpsObservationAccess{}))
 	router.GET("/openai/v1/responses", func(c *gin.Context) {
 		c.Set(gatewayhttp.OpsUpstreamErrorsKey, []*opscore.OpsUpstreamErrorEvent{
-			{Stage: string(forwardcore.GatewayFailureStageInference), UpstreamStatusCode: http.StatusForbidden, Message: "earlier inference failure"},
+			{Stage: string(failover.GatewayFailureStageInference), UpstreamStatusCode: http.StatusForbidden, Message: "earlier inference failure"},
 			{
-				Stage: string(forwardcore.GatewayFailureStageProviderAuth), Scope: string(forwardcore.GatewayFailureScopeProvider),
-				Reason: string(forwardcore.GrokCredentialReasonRevoked), Message: "Grok OAuth credentials require provider action",
+				Stage: string(failover.GatewayFailureStageProviderAuth), Scope: string(failover.GatewayFailureScopeProvider),
+				Reason: string(failover.GrokCredentialReasonRevoked), Message: "Grok OAuth credentials require provider action",
 			},
 		})
 		c.JSON(http.StatusOK, gin.H{"ok": true})
@@ -1112,12 +1112,12 @@ func TestOpsRecoveredCredentialFailoverDoesNotCreateRequestError(t *testing.T) {
 	require.Equal(t, int64(1), queue.health.Length)
 	job := <-queue.jobs
 	require.Equal(t, http.StatusOK, job.entry.StatusCode)
-	require.Equal(t, string(forwardcore.GatewayFailureStageProviderAuth), job.entry.ErrorPhase)
+	require.Equal(t, string(failover.GatewayFailureStageProviderAuth), job.entry.ErrorPhase)
 	require.NotNil(t, job.entry.UpstreamErrorsJSON)
 	events, err := opscore.ParseOpsUpstreamErrors(*job.entry.UpstreamErrorsJSON)
 	require.NoError(t, err)
 	require.Len(t, events, 2)
-	require.Equal(t, string(forwardcore.GatewayFailureStageProviderAuth), events[1].Stage)
+	require.Equal(t, string(failover.GatewayFailureStageProviderAuth), events[1].Stage)
 }
 
 // TestHandleGroupSelectionBusinessError wraps the Claude-Code-only group
@@ -1198,7 +1198,7 @@ func TestOpenAIEnsureForwardErrorResponse_ResponsesRouteCyberWarningEmitsOrigina
 
 	message := "This request has been flagged for potentially high-risk cyber activity."
 	err := &openAIHandlerTestWarningError{
-		warning: &forwardcore.UpstreamWarning{
+		warning: &gatewayexecution.UpstreamWarning{
 			StatusCode:   http.StatusForbidden,
 			ResponseBody: []byte(`{"type":"response.failed","error":{"message":"` + message + `"}}`),
 			Message:      message,
@@ -1273,7 +1273,7 @@ func TestOpenAIHandleFailoverExhausted_CyberWarningPassesThroughMessage(t *testi
 
 	message := "This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request."
 	h := newGatewayHTTPEndpoints(gatewayHTTPFixtureInput{})
-	h.openAIAttemptSupport().HandleFailoverExhausted(c, &forwardcore.UpstreamFailoverError{
+	h.openAIAttemptSupport().HandleFailoverExhausted(c, &failover.UpstreamFailoverError{
 		StatusCode:   http.StatusForbidden,
 		ResponseBody: []byte(`{"error":{"message":"` + message + `"}}`),
 	}, false)

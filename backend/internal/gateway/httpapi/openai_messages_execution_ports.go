@@ -10,7 +10,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	protocolforward "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	openaiexecution "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
@@ -141,15 +141,15 @@ func (p *openAIMessagesExecutionAdapter) Prepare(ctx context.Context) (openaiexe
 // MessagesViaRawChat for other supplied routes. The prompt-key argument is
 // unused by this adapter; the delegated runner derives its own request fields
 // while model and TLS inputs follow the selected attempt.
-func (p *openAIMessagesExecutionAdapter) Dispatch(ctx context.Context, route openaiexecution.Dispatch, body []byte, key, model string) (*openaiexecution.Result, error) {
-	var r *protocolforward.OpenAIResult
+func (p *openAIMessagesExecutionAdapter) Dispatch(ctx context.Context, route openaiexecution.Dispatch, body []byte, key, model string) (*gatewayexecution.Observation, error) {
+	var r *gatewayexecution.Observation
 	var err error
 	if route == openaiexecution.DispatchAnthropic {
 		r, err = p.s.NativeMessages(ctx, p.c, p.provider, body, model)
 	} else {
 		r, err = p.s.MessagesViaRawChat(ctx, p.c, p.provider, body, model, p.tls...)
 	}
-	return openaiexecution.FromForwardResult(r), err
+	return r.DetachUsage(), err
 }
 
 // Error marks semantic commitment and writes the current request's rejection in
@@ -410,7 +410,7 @@ func (p *openAIMessagesExecutionAdapter) FailoverHTTP(ctx context.Context, r *ht
 // ErrorResponse handles the captured upstream rejection through the Messages
 // error formatter. It returns the handler error and no result; the runner has
 // prepared a replayable body and retains its overall response cleanup.
-func (p *openAIMessagesExecutionAdapter) ErrorResponse(r *http.Response, model string) (*openaiexecution.Result, error) {
+func (p *openAIMessagesExecutionAdapter) ErrorResponse(r *http.Response, model string) (*gatewayexecution.Observation, error) {
 	_, err := p.s.messagesError(r, p.c, p.provider, model)
 	return nil, err
 }

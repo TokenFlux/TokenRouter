@@ -17,7 +17,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/compact"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
@@ -198,9 +198,9 @@ func TestOpenAIUpstreamAccessStateClassification(t *testing.T) {
 
 			err := gatewayprovider.NewOpenAIUpstreamFailure(http.StatusForbidden, nil, body, "", true)
 			require.True(t, err.IsCredentialFailure())
-			require.Equal(t, forwardcore.GatewayFailureScopeProvider, err.Scope)
-			require.Equal(t, forwardcore.OpenAIUpstreamAccessStateReason, err.Reason)
-			require.Equal(t, forwardcore.NextProviderRetry, err.NextProviderAction)
+			require.Equal(t, failover.GatewayFailureScopeProvider, err.Scope)
+			require.Equal(t, failover.OpenAIUpstreamAccessStateReason, err.Reason)
+			require.Equal(t, failover.NextProviderRetry, err.NextProviderAction)
 			require.False(t, err.RetryableOnSameProvider)
 			require.False(t, err.RequestScopedTransient)
 			require.Equal(t, http.StatusBadGateway, err.ClientStatusCode)
@@ -398,7 +398,7 @@ func TestOpenAIPassthroughAPIKey_IRClientToolsStreamingBufferedAndLocalRejection
 		require.Error(t, pErr)
 		require.Nil(t, res)
 		require.True(t, routing.IsModelAttributeError(pErr), "tool conflict must be marked as a local model-capability error to skip schedule penalty")
-		var failoverErr *forwardcore.UpstreamFailoverError
+		var failoverErr *failover.UpstreamFailoverError
 		require.False(t, errors.As(pErr, &failoverErr))
 		require.True(t, IsResponseCommitted(c))
 		require.Equal(t, http.StatusBadRequest, rec.Code)

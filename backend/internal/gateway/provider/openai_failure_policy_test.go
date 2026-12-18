@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 )
 
 // TestClassifyOpenAIAPIKeyHealthFailureExclusions compares a
@@ -19,12 +19,12 @@ func TestClassifyOpenAIAPIKeyHealthFailureExclusions(t *testing.T) {
 		err      error  // forwarding failure under evaluation
 		eligible bool   // expected provider health eligibility
 	}{
-		{name: "provider attributed 502", err: &forwardcore.UpstreamFailoverError{StatusCode: http.StatusBadGateway}, eligible: true},
-		{name: "request scoped capacity", err: &forwardcore.UpstreamFailoverError{StatusCode: 529, RequestScopedTransient: true}},
-		{name: "provider scoped overload", err: &forwardcore.UpstreamFailoverError{StatusCode: 529, Scope: forwardcore.GatewayFailureScopeShared}},
-		{name: "dedicated same provider retry", err: &forwardcore.UpstreamFailoverError{StatusCode: http.StatusTooManyRequests, RetryableOnSameProvider: true}},
-		{name: "credential disable path", err: &forwardcore.UpstreamFailoverError{StatusCode: http.StatusUnauthorized, Stage: forwardcore.GatewayFailureStageProviderAuth, Scope: forwardcore.GatewayFailureScopeProvider}},
-		{name: "client request", err: &forwardcore.UpstreamFailoverError{StatusCode: http.StatusBadRequest}},
+		{name: "provider attributed 502", err: &failover.UpstreamFailoverError{StatusCode: http.StatusBadGateway}, eligible: true},
+		{name: "request scoped capacity", err: &failover.UpstreamFailoverError{StatusCode: 529, RequestScopedTransient: true}},
+		{name: "provider scoped overload", err: &failover.UpstreamFailoverError{StatusCode: 529, Scope: failover.GatewayFailureScopeShared}},
+		{name: "dedicated same provider retry", err: &failover.UpstreamFailoverError{StatusCode: http.StatusTooManyRequests, RetryableOnSameProvider: true}},
+		{name: "credential disable path", err: &failover.UpstreamFailoverError{StatusCode: http.StatusUnauthorized, Stage: failover.GatewayFailureStageProviderAuth, Scope: failover.GatewayFailureScopeProvider}},
+		{name: "client request", err: &failover.UpstreamFailoverError{StatusCode: http.StatusBadRequest}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

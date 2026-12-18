@@ -92,7 +92,7 @@
 | 模块 | 职责边界 |
 | --- | --- |
 | `gateway/httpapi`、`gateway/ws`、`gateway/live` | HTTP/WS/Live 协议适配、同步写入与 Flush、连接与 turn 生命周期 |
-| `gateway/conversation`、`gateway/counting`、`gateway/forward` | 对话提供商切换循环、计数预检、请求准备与转换策略 |
+| `gateway/conversation`、`gateway/counting`、`gateway/execution` | 对话提供商切换循环、计数预检、请求准备与转换策略 |
 | `gateway/generation`、`gateway/image`、`gateway/video` | 生成的选择与恢复、图片收据、视频任务归属与完成认领 |
 | `gateway/audio`、`gateway/realtime`、`gateway/embedding`、`gateway/search` | 语音、实时会话、向量和搜索的资源管理和计量 |
 | `gateway/requeststate`、`gateway/modeltrace` | 报文副本、规范化结果、执行提示、路由状态与响应模型恢复链 |
@@ -241,7 +241,7 @@ Gemini 优先使用显式 CLI 会话，再使用包含来源、系统提示和�
 
 每个上游协议族只保留原生路径与一条合并转换路径：Messages、Responses 与 Gemini 原生路径出站前处理 `trc1:` 信封，跨协议路径统一由 `protocol/convert` 驱动，见[协议转换与中间表示](protocol_conversion.md#gateway_integration)。
 
-每次 attempt 用原始或规范化请求结合本次提供商重建供应商请求，注入凭据、代理、TLS 指纹、客户端标识、Thinking/工具配置与上游模型。采样与 Max effort 策略在 `gateway/forward`，HTTP 层负责同步写入与 Flush，upstream 负责首次输出判定、取消、失败排水与提供商内重试，外层网关决定换号。
+每次 attempt 用原始或规范化请求结合本次提供商重建供应商请求，注入凭据、代理、TLS 指纹、客户端标识、Thinking/工具配置与上游模型。采样与 Max effort 策略在 `gateway/conversation`，HTTP 层负责同步写入与 Flush，upstream 负责首次输出判定、取消、失败排水与提供商内重试，外层网关决定换号。
 
 - Anthropic / Claude（普通、API Key 透传、Vertex、Bedrock）：每次 attempt 独立保存 Beta 过滤、工具名映射与错误诊断（含 Bedrock EventStream 转 SSE 桥）；跨 Claude 模型遇签名 `400` 时无损剥离历史签名同号重试一次，调试句柄待后台工作结束后关闭。
 - 转换读取器原始模型采集：各上游族合并转换读取器在改写客户端模型前，直接从原始上游事件或响应体采集 `UpstreamResponseModel`（正常返回与中途读错部分结果均保留，未声明留空）。

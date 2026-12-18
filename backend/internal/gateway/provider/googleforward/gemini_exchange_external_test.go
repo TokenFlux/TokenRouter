@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/googleforward"
@@ -41,7 +41,7 @@ func TestOpenCodeGeminiRetriesUseOuterBudget(t *testing.T) {
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-flash:generateContent", nil)
 			_, err := svc.ForwardNative(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, false), value, "gemini-2.5-flash", "generateContent", false, []byte(`{"contents":[{"parts":[{"text":"hi"}]}]}`))
-			var failure *forward.UpstreamFailoverError
+			var failure *failover.UpstreamFailoverError
 			require.ErrorAs(t, err, &failure)
 			require.Equal(t, attempt, stub.calls)
 			require.Equal(t, providercore.PlatformOpenCode, failure.Platform)
@@ -77,7 +77,7 @@ func TestOpenCodeGeminiErrorRulesUseExplicitProvider(t *testing.T) {
 		c, _ := gin.CreateTestContext(writer)
 		gatewayhttp.BindErrorPassthroughService(c, rules)
 		if exhausted {
-			gatewayhttp.WriteTextFailure(c, protocol.ProtocolGeminiGenerateContent, rules, &forward.UpstreamFailoverError{Platform: providercore.PlatformOpenCode, StatusCode: 422, ResponseBody: body, ResponseHeaders: http.Header{"Retry-After": {"30"}}}, false)
+			gatewayhttp.WriteTextFailure(c, protocol.ProtocolGeminiGenerateContent, rules, &failover.UpstreamFailoverError{Platform: providercore.PlatformOpenCode, StatusCode: 422, ResponseBody: body, ResponseHeaders: http.Header{"Retry-After": {"30"}}}, false)
 		} else {
 			svc := newGeminiFixture(geminiDependencies{})
 			value := &gatewayprovider.ExecutionProvider{Record: providercore.Record{Platform: providercore.PlatformOpenCode}}
@@ -116,7 +116,7 @@ func TestOpenCodeGeminiCompatibleRetriesUseOuterBudget(t *testing.T) {
 			case "chat":
 				_, err = svc.ForwardConverted(context.Background(), output, value, protocol.ProtocolOpenAIChatCompletions, []byte(`{"model":"gemini-2.5-flash","messages":[{"role":"user","content":"hi"}]}`))
 			}
-			var failure *forward.UpstreamFailoverError
+			var failure *failover.UpstreamFailoverError
 			require.ErrorAs(t, err, &failure)
 			require.Equal(t, 1, stub.calls)
 			require.Equal(t, providercore.PlatformOpenCode, failure.Platform)
@@ -142,7 +142,7 @@ func TestOpenCodeGeminiTransportFailureUsesProviderPolicy(t *testing.T) {
 		c, _ := gin.CreateTestContext(writer)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-flash:generateContent", nil)
 		_, err := svc.ForwardNative(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, false), value, "gemini-2.5-flash", "generateContent", false, []byte(`{"contents":[{"parts":[{"text":"hi"}]}]}`))
-		var failure *forward.UpstreamFailoverError
+		var failure *failover.UpstreamFailoverError
 		require.ErrorAs(t, err, &failure)
 		require.Equal(t, 1, stub.calls)
 		require.Equal(t, providercore.PlatformOpenCode, failure.Platform)
@@ -191,7 +191,7 @@ func TestThirdPartyGeminiAPIKeyUsesExternalRetry(t *testing.T) {
 				[]byte(`{"model":"gemini-2.5-flash","messages":[{"role":"user","content":"hi"}]}`),
 			)
 
-			var failure *forward.UpstreamFailoverError
+			var failure *failover.UpstreamFailoverError
 			require.ErrorAs(t, err, &failure)
 			require.Equal(t, 1, stub.calls)
 			require.Equal(t, providercore.PlatformGemini, failure.Platform)
@@ -238,7 +238,7 @@ func TestThirdPartyGeminiAPIKeyUsesExternalRetry(t *testing.T) {
 				[]byte(`{"contents":[{"parts":[{"text":"hi"}]}]}`),
 			)
 
-			var failure *forward.UpstreamFailoverError
+			var failure *failover.UpstreamFailoverError
 			require.ErrorAs(t, err, &failure)
 			require.Equal(t, 1, stub.calls)
 			require.Equal(t, providercore.PlatformGemini, failure.Platform)
@@ -277,7 +277,7 @@ func TestThirdPartyGeminiAPIKeyUsesExternalRetry(t *testing.T) {
 				[]byte(`{"model":"gemini-2.5-flash","messages":[{"role":"user","content":"hi"}]}`),
 			)
 
-			var failure *forward.UpstreamFailoverError
+			var failure *failover.UpstreamFailoverError
 			require.ErrorAs(t, err, &failure)
 			require.Equal(t, 1, stub.calls)
 			require.Equal(t, providercore.PlatformGemini, failure.Platform)

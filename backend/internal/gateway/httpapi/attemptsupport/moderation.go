@@ -5,7 +5,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -51,7 +51,7 @@ func (h *Support) RecordOpenAICyberWarningWithSnapshot(c *gin.Context, reqLog *z
 // attempts recording and returns true regardless of that recording outcome. A
 // positive warning status overrides the caller's supplied status.
 func (h *Support) RecordOpenAIForwardErrorCyberWarning(c *gin.Context, reqLog *zap.Logger, apiKey *apikey.APIKey, provider *gatewayprovider.ExecutionProvider, model string, statusCode int, err error) bool {
-	warning, ok := forwardcore.WarningFromError(err)
+	warning, ok := gatewayexecution.WarningFromError(err)
 	if !ok || warning == nil {
 		return false
 	}

@@ -1,4 +1,4 @@
-package forward
+package conversation
 
 import (
 	"context"
@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -45,7 +47,7 @@ type GeminiSessionOption func(*GeminiSession)
 // retains the selected mapped billing model, input model, and pre-strip Gemini
 // reasoning effort separately, while output observations and resource closure
 // belong to the executor.
-func Gemini(ctx context.Context, p GeminiPorts, in GeminiInput) (*Result, error) {
+func Gemini(ctx context.Context, p GeminiPorts, in GeminiInput) (*gatewayexecution.NativeResult, error) {
 	startTime := in.StartedAt
 	originalModel, action, stream, body := in.Model, in.Action, in.Stream, in.Body
 	prefix := in.Prefix
@@ -71,7 +73,7 @@ func Gemini(ctx context.Context, p GeminiPorts, in GeminiInput) (*Result, error)
 		// before credential acquisition so count requests need no provider exchange
 		// or selected-model eligibility beyond the required URL/body checks.
 		p.ZeroCount()
-		return &Result{
+		return &gatewayexecution.NativeResult{
 			RequestID: "",
 			Usage:     upstream.TokenUsage{},
 			Model:     originalModel,
@@ -95,13 +97,13 @@ func Gemini(ctx context.Context, p GeminiPorts, in GeminiInput) (*Result, error)
 	billingModel := mappedModel
 
 	if !in.TokenAvailable {
-		return nil, ProviderPreparationFailure(in.Platform)
+		return nil, failover.ProviderPreparationFailure(in.Platform)
 	}
 	if err := p.Credential(ctx); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, ProviderPreparationFailure(in.Platform)
+		return nil, failover.ProviderPreparationFailure(in.Platform)
 	}
 	projectID, err := p.ProjectID()
 	if err != nil {
@@ -260,7 +262,7 @@ func Gemini(ctx context.Context, p GeminiPorts, in GeminiInput) (*Result, error)
 	}
 	imageCount := result.ObservedImages
 
-	return &Result{
+	return &gatewayexecution.NativeResult{
 		RequestID:             result.RequestID,
 		UpstreamHeaders:       result.UpstreamHeaders,
 		UpstreamResponseModel: result.UpstreamResponseModel,

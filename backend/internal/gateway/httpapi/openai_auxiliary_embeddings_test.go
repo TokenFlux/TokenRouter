@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -182,13 +182,13 @@ func TestForwardEmbeddings_AccessStateUsesTypedFailover(t *testing.T) {
 	result, err := svc.ForwardEmbeddings(context.Background(), c, provider, reqBody, "")
 
 	require.Nil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.Equal(t, http.StatusForbidden, failoverErr.StatusCode)
-	require.Equal(t, forwardcore.GatewayFailureStageProviderAuth, failoverErr.Stage)
-	require.Equal(t, forwardcore.GatewayFailureScopeProvider, failoverErr.Scope)
-	require.Equal(t, forwardcore.OpenAIUpstreamAccessStateReason, failoverErr.Reason)
-	require.Equal(t, forwardcore.NextProviderRetry, failoverErr.NextProviderAction)
+	require.Equal(t, failover.GatewayFailureStageProviderAuth, failoverErr.Stage)
+	require.Equal(t, failover.GatewayFailureScopeProvider, failoverErr.Scope)
+	require.Equal(t, failover.OpenAIUpstreamAccessStateReason, failoverErr.Reason)
+	require.Equal(t, failover.NextProviderRetry, failoverErr.NextProviderAction)
 	require.Equal(t, http.StatusBadGateway, failoverErr.ClientStatusCode)
 	require.Equal(t, "Upstream access is temporarily unavailable, please retry later", failoverErr.ClientMessage)
 	require.False(t, failoverErr.RetryableOnSameProvider)
@@ -226,7 +226,7 @@ func TestForwardEmbeddings_RateLimitRetainsHeaders(t *testing.T) {
 	result, err := svc.ForwardEmbeddings(context.Background(), c, provider, reqBody, "")
 
 	require.Nil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.Equal(t, http.StatusTooManyRequests, failoverErr.StatusCode)
 	require.Empty(t, failoverErr.Stage)
@@ -286,7 +286,7 @@ func TestForwardEmbeddingsUsesSelectedProviderPolicy(t *testing.T) {
 				require.JSONEq(t, tc.body, rec.Body.String())
 				return
 			}
-			var f *forwardcore.UpstreamFailoverError
+			var f *failover.UpstreamFailoverError
 			require.ErrorAs(t, err, &f)
 			require.False(t, c.Writer.Written())
 			require.True(t, f.RetryFailure().ProviderBlocked)

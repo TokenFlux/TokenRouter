@@ -14,7 +14,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -149,14 +149,14 @@ func TestShouldRecordGrokMediaUsage(t *testing.T) {
 			// A missing result has no billable usage.
 			require.False(t, shouldRecordGrokMediaUsage(tt.endpoint, tt.model, nil))
 			// Images are billed immediately; asynchronous videos are billed on status queries.
-			result := &forwardcore.OpenAIResult{ImageCount: 1, VideoCount: 0}
+			result := &gatewayexecution.Observation{ImageResult: gatewayexecution.ImageResult{ImageCount: 1}, VideoResult: gatewayexecution.VideoResult{VideoCount: 0}}
 			if tt.endpoint.IsGenerationRequest() && !isGrokVideoCreateEndpoint(tt.endpoint) && strings.TrimSpace(tt.model) != "" {
 				require.Equal(t, tt.want, shouldRecordGrokMediaUsage(tt.endpoint, tt.model, result))
 			} else {
 				require.False(t, shouldRecordGrokMediaUsage(tt.endpoint, tt.model, result))
 			}
 			// Zero billable units skip settlement.
-			empty := &forwardcore.OpenAIResult{}
+			empty := &gatewayexecution.Observation{}
 			require.False(t, shouldRecordGrokMediaUsage(tt.endpoint, tt.model, empty))
 		})
 	}
@@ -206,10 +206,10 @@ func TestGrokMediaScheduleModelUsesNormalizedMappedUpstream(t *testing.T) {
 	}
 
 	require.Equal(t, "mapped-video-model", grokMediaScheduleModel(provider, "grok-imagine-video", nil))
-	require.Equal(t, "actual-upstream-model", grokMediaScheduleModel(provider, "grok-imagine-video", &forwardcore.OpenAIResult{
-		UpstreamModel: "actual-upstream-model",
+	require.Equal(t, "actual-upstream-model", grokMediaScheduleModel(provider, "grok-imagine-video", &gatewayexecution.Observation{
+		ModelIdentity: gatewayexecution.ModelIdentity{UpstreamModel: "actual-upstream-model"},
 	}))
-	require.Equal(t, "mapped-video-model", grokMediaScheduleModel(provider, "grok-imagine-video", &forwardcore.OpenAIResult{}))
+	require.Equal(t, "mapped-video-model", grokMediaScheduleModel(provider, "grok-imagine-video", &gatewayexecution.Observation{}))
 	require.Equal(t, "grok-imagine-video", grokMediaScheduleModel(nil, " grok-imagine-video ", nil))
 }
 

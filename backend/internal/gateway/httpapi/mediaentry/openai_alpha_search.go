@@ -11,7 +11,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -89,7 +90,7 @@ func (h *Runtime) recordAlphaSearchUsage(
 	groupMapping routing.GroupMappingResult,
 	requestedModel string,
 	body []byte,
-	result *forwardcore.OpenAIResult,
+	result *gatewayexecution.Observation,
 	userID int64,
 ) {
 	userAgent := c.GetHeader("User-Agent")
@@ -170,13 +171,13 @@ func (p *alphaRequestAdapter) ForwardAlpha(ctx context.Context, _ gatewaysearch.
 	size := gatewayhttp.HeartbeatAdjustedWrittenSize(p.c)
 	provider := p.selection.Provider
 	match := p.h.bindings.Common.Forward.MatchOpenAITLSFingerprintRouterForRequest(p.c, provider)
-	var result *forwardcore.OpenAIResult
+	var result *gatewayexecution.Observation
 	err := p.h.bindings.Common.Forward.EnforceOpenAIClientPolicyForRequest(ctx, p.c, provider, body, match)
 	if err == nil {
 		result, err = p.h.bindings.Platform.AlphaSearch(ctx, p.c, provider, body, match)
 	}
 	outcome := gatewaysearch.AlphaOutcome{Result: result, Err: err, OutputChanged: gatewayhttp.HeartbeatAdjustedWrittenSize(p.c) != size}
-	if failure, ok := errors.AsType[*forwardcore.UpstreamFailoverError](err); ok {
+	if failure, ok := errors.AsType[*failover.UpstreamFailoverError](err); ok {
 		outcome.Failure = failure.RetryFailure()
 	}
 	return outcome
@@ -186,7 +187,7 @@ func (p *alphaRequestAdapter) ForwardAlpha(ctx context.Context, _ gatewaysearch.
 // observations from the supplied search result. Client cancellations skip
 // failed feedback; remaining successes pass no error and failures retain the
 // supplied error after the media loop releases provider capacity.
-func (p *alphaRequestAdapter) ReportAlpha(ctx context.Context, _ gatewaysearch.AlphaSelection, result *forwardcore.OpenAIResult, success bool, err error) {
+func (p *alphaRequestAdapter) ReportAlpha(ctx context.Context, _ gatewaysearch.AlphaSelection, result *gatewayexecution.Observation, success bool, err error) {
 	// Skip negative scheduler feedback when request cancellation ended the attempt
 	// so disconnected clients never degrade healthy Alpha Search providers.
 	if !success && (errors.Is(err, context.Canceled) || (ctx != nil && ctx.Err() != nil)) {
@@ -204,7 +205,7 @@ func (p *alphaRequestAdapter) ReportAlpha(ctx context.Context, _ gatewaysearch.A
 // original body and admitted funding. RunAlphaSearch guards result presence
 // before this callback; recording synchronously captures metadata before
 // mandatory asynchronous submission.
-func (p *alphaRequestAdapter) CompleteAlpha(_ context.Context, _ gatewaysearch.AlphaSelection, result *forwardcore.OpenAIResult) {
+func (p *alphaRequestAdapter) CompleteAlpha(_ context.Context, _ gatewaysearch.AlphaSelection, result *gatewayexecution.Observation) {
 	p.h.recordAlphaSearchUsage(p.c, p.apiKey, p.selection.Provider, p.subscription, p.groupMapping, p.requestedModel, p.originalBody, result, p.userID)
 }
 
@@ -274,7 +275,7 @@ func (p *alphaRequestAdapter) renderFailure(f *gatewaysearch.AlphaFailure) {
 			gatewayhttp.DefaultOpenAIErrorOutput().WriteError(p.c, cls.Status, cls.ErrType, cls.Message)
 			return
 		}
-		if last, ok := errors.AsType[*forwardcore.UpstreamFailoverError](f.Outcome.Err); ok {
+		if last, ok := errors.AsType[*failover.UpstreamFailoverError](f.Outcome.Err); ok {
 			p.h.bindings.Common.Support.HandleFailoverExhausted(p.c, last, false)
 		} else {
 			gatewayhttp.DefaultOpenAIErrorOutput().WriteError(p.c, http.StatusBadGateway, "upstream_error", "Upstream request failed")
@@ -293,7 +294,7 @@ func (p *alphaRequestAdapter) renderFailure(f *gatewaysearch.AlphaFailure) {
 		}
 		p.reqLog.Warn("openai_alpha_search.forward_failed", zap.Int64("provider_id", p.selection.Provider.Record.ID), zap.Error(f.Err))
 	case "exhausted":
-		if last, ok := errors.AsType[*forwardcore.UpstreamFailoverError](f.Outcome.Err); ok {
+		if last, ok := errors.AsType[*failover.UpstreamFailoverError](f.Outcome.Err); ok {
 			p.h.bindings.Common.Support.HandleFailoverExhausted(p.c, last, f.Outcome.OutputChanged)
 		}
 	}

@@ -14,7 +14,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -202,7 +202,7 @@ func TestDeepSeekToolsDegradedFastSwitchSkipsSameProviderPoolRetries(t *testing.
 			DeepSeekTools: func(_ context.Context, _ *gin.Context, selected *gatewayprovider.ExecutionProvider, _ deepseek.ToolKind, _ deepseek.PreparedToolRequest) (deepseek.ToolResult, error) {
 				forwardProviders = append(forwardProviders, selected.Record.ID)
 				if selected.Record.ID == 201 {
-					return deepseek.ToolResult{}, &forward.UpstreamFailoverError{
+					return deepseek.ToolResult{}, &failover.UpstreamFailoverError{
 						Platform:                provider.PlatformDeepseek,
 						StatusCode:              http.StatusServiceUnavailable,
 						RetryableOnSameProvider: true,
@@ -277,7 +277,7 @@ func TestDeepSeekToolsDeduplicatesPoolRetryNegativeFeedback(t *testing.T) {
 		Platform: PlatformPorts{
 			DeepSeekTools: func(_ context.Context, _ *gin.Context, selected *gatewayprovider.ExecutionProvider, _ deepseek.ToolKind, _ deepseek.PreparedToolRequest) (deepseek.ToolResult, error) {
 				if selected.Record.ID == 301 {
-					return deepseek.ToolResult{}, &forward.UpstreamFailoverError{
+					return deepseek.ToolResult{}, &failover.UpstreamFailoverError{
 						Platform:                provider.PlatformDeepseek,
 						StatusCode:              http.StatusTooManyRequests,
 						RetryableOnSameProvider: true,
@@ -355,7 +355,7 @@ func TestDeepSeekToolsSkipsNegativeFeedbackOnCanceledAndNonFailoverErrors(t *tes
 	ctx, cancel := context.WithCancel(context.Background())
 	canceledRun, _ := newDeepSeekTestRun(deepseek.ToolASR, 15, makeBindings(func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, deepseek.ToolKind, deepseek.PreparedToolRequest) (deepseek.ToolResult, error) {
 		cancel()
-		return deepseek.ToolResult{}, &forward.UpstreamFailoverError{
+		return deepseek.ToolResult{}, &failover.UpstreamFailoverError{
 			Platform:   provider.PlatformDeepseek,
 			StatusCode: http.StatusBadGateway,
 		}

@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"strings"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 )
@@ -47,7 +47,7 @@ type CredentialObserver interface {
 	// ObserveCredentialFailure records the provider ID and sanitized classification
 	// for this request. The caller retains private snapshot evidence for conditional
 	// state updates; that evidence is excluded from serialized diagnostic data.
-	ObserveCredentialFailure(int64, forwardcore.GrokCredentialFailure)
+	ObserveCredentialFailure(int64, failover.GrokCredentialFailure)
 }
 
 // Resolve obtains an execution token and returns its credential kind, applying
@@ -77,18 +77,18 @@ func (s *RequestCredentials) Resolve(ctx context.Context, state *requeststate.Cr
 		return "", "", err
 	}
 	if s == nil || !s.HasGrokTokenSource {
-		return "", "", credentialFailover(output, provider, forwardcore.GrokCredentialFailure{
-			Scope:   forwardcore.GatewayFailureScopeShared,
-			Reason:  forwardcore.GrokCredentialReasonProviderConfig,
-			Action:  forwardcore.NextProviderStop,
+		return "", "", credentialFailover(output, provider, failover.GrokCredentialFailure{
+			Scope:   failover.GatewayFailureScopeShared,
+			Reason:  failover.GrokCredentialReasonProviderConfig,
+			Action:  failover.NextProviderStop,
 			Message: "Grok OAuth credential provider is unavailable",
 		})
 	}
 	if s.blocked(provider) {
-		return "", "", credentialFailover(output, provider, forwardcore.GrokCredentialFailure{
-			Scope:   forwardcore.GatewayFailureScopeProvider,
-			Reason:  forwardcore.GrokCredentialReasonProviderChanged,
-			Action:  forwardcore.NextProviderRetry,
+		return "", "", credentialFailover(output, provider, failover.GrokCredentialFailure{
+			Scope:   failover.GatewayFailureScopeProvider,
+			Reason:  failover.GrokCredentialReasonProviderChanged,
+			Action:  failover.NextProviderRetry,
 			Message: "Grok OAuth provider is not currently schedulable",
 		})
 	}
@@ -102,10 +102,10 @@ func (s *RequestCredentials) Resolve(ctx context.Context, state *requeststate.Cr
 		defer cancel()
 	}
 	if budgetExpired {
-		return "", "", credentialFailover(output, provider, forwardcore.GrokCredentialFailure{
-			Scope:   forwardcore.GatewayFailureScopeRequest,
-			Reason:  forwardcore.GrokCredentialReasonFailoverTimeout,
-			Action:  forwardcore.NextProviderStop,
+		return "", "", credentialFailover(output, provider, failover.GrokCredentialFailure{
+			Scope:   failover.GatewayFailureScopeRequest,
+			Reason:  failover.GrokCredentialReasonFailoverTimeout,
+			Action:  failover.NextProviderStop,
 			Message: "Grok OAuth credential failover budget exhausted",
 		})
 	}
@@ -115,10 +115,10 @@ func (s *RequestCredentials) Resolve(ctx context.Context, state *requeststate.Cr
 		// Credential acquisition can finish after a failed identity was blocked.
 		// Recheck shared state before returning a token that may have become ineligible.
 		if s.blocked(provider) {
-			return "", "", credentialFailover(output, provider, forwardcore.GrokCredentialFailure{
-				Scope:   forwardcore.GatewayFailureScopeProvider,
-				Reason:  forwardcore.GrokCredentialReasonProviderChanged,
-				Action:  forwardcore.NextProviderRetry,
+			return "", "", credentialFailover(output, provider, failover.GrokCredentialFailure{
+				Scope:   failover.GatewayFailureScopeProvider,
+				Reason:  failover.GrokCredentialReasonProviderChanged,
+				Action:  failover.NextProviderRetry,
 				Message: "Grok OAuth provider is not currently schedulable",
 			})
 		}
@@ -128,15 +128,15 @@ func (s *RequestCredentials) Resolve(ctx context.Context, state *requeststate.Cr
 		return "", "", parentErr
 	}
 	if credentialCtx.Err() != nil {
-		return "", "", credentialFailover(output, provider, forwardcore.GrokCredentialFailure{
-			Scope:   forwardcore.GatewayFailureScopeRequest,
-			Reason:  forwardcore.GrokCredentialReasonFailoverTimeout,
-			Action:  forwardcore.NextProviderStop,
+		return "", "", credentialFailover(output, provider, failover.GrokCredentialFailure{
+			Scope:   failover.GatewayFailureScopeRequest,
+			Reason:  failover.GrokCredentialReasonFailoverTimeout,
+			Action:  failover.NextProviderStop,
 			Message: "Grok OAuth credential failover budget exhausted",
 		})
 	}
 
-	class := forwardcore.ClassifyGrokCredentialFailure(provider != nil && provider.Record.ProxyID != nil, err)
+	class := failover.ClassifyGrokCredentialFailure(provider != nil && provider.Record.ProxyID != nil, err)
 	if snapshot, ok := providercore.GrokCredentialFailureSnapshot(err); ok {
 		class.SetSnapshot(&snapshot)
 	}
@@ -155,32 +155,32 @@ func (s *RequestCredentials) Resolve(ctx context.Context, state *requeststate.Cr
 				return "", "", ctx.Err()
 			}
 			if credentialCtx.Err() != nil {
-				return "", "", credentialFailover(output, provider, forwardcore.GrokCredentialFailure{
-					Scope:   forwardcore.GatewayFailureScopeRequest,
-					Reason:  forwardcore.GrokCredentialReasonFailoverTimeout,
-					Action:  forwardcore.NextProviderStop,
+				return "", "", credentialFailover(output, provider, failover.GrokCredentialFailure{
+					Scope:   failover.GatewayFailureScopeRequest,
+					Reason:  failover.GrokCredentialReasonFailoverTimeout,
+					Action:  failover.NextProviderStop,
 					Message: "Grok OAuth credential failover budget exhausted",
 				})
 			}
 			if errors.Is(mutationErr, providercore.ErrRefreshProviderStateChanged) {
-				class = forwardcore.GrokCredentialFailure{
-					Scope:   forwardcore.GatewayFailureScopeProvider,
-					Reason:  forwardcore.GrokCredentialReasonProviderChanged,
-					Action:  forwardcore.NextProviderRetry,
+				class = failover.GrokCredentialFailure{
+					Scope:   failover.GatewayFailureScopeProvider,
+					Reason:  failover.GrokCredentialReasonProviderChanged,
+					Action:  failover.NextProviderRetry,
 					Message: "Grok OAuth provider eligibility changed",
 				}
 			} else if errors.Is(mutationErr, providercore.ErrRefreshProviderRereadFailed) {
-				class = forwardcore.GrokCredentialFailure{
-					Scope:   forwardcore.GatewayFailureScopeShared,
-					Reason:  forwardcore.GrokCredentialReasonProviderDown,
-					Action:  forwardcore.NextProviderStop,
+				class = failover.GrokCredentialFailure{
+					Scope:   failover.GatewayFailureScopeShared,
+					Reason:  failover.GrokCredentialReasonProviderDown,
+					Action:  failover.NextProviderStop,
 					Message: "Grok OAuth provider state is temporarily unavailable",
 				}
 			} else {
-				class = forwardcore.GrokCredentialFailure{
-					Scope:   forwardcore.GatewayFailureScopeShared,
-					Reason:  forwardcore.GrokCredentialReasonStateUpdate,
-					Action:  forwardcore.NextProviderStop,
+				class = failover.GrokCredentialFailure{
+					Scope:   failover.GatewayFailureScopeShared,
+					Reason:  failover.GrokCredentialReasonStateUpdate,
+					Action:  failover.NextProviderStop,
 					Message: "Grok OAuth provider state could not be updated safely",
 				}
 			}
@@ -193,29 +193,29 @@ func (s *RequestCredentials) Resolve(ctx context.Context, state *requeststate.Cr
 // observer and creates a sanitized provider-auth failover error. provider must
 // be nonnil when observing; the class supplies scope, reason, and
 // next-provider action, while client text stays generic.
-func credentialFailover(output CredentialObserver, provider *ExecutionProvider, class forwardcore.GrokCredentialFailure) error {
+func credentialFailover(output CredentialObserver, provider *ExecutionProvider, class failover.GrokCredentialFailure) error {
 	if strings.TrimSpace(class.Message) == "" {
 		class.Message = "Grok OAuth credentials are unavailable"
 	}
 	if output != nil {
 		output.ObserveCredentialFailure(provider.Record.ID, class)
 	}
-	return &forwardcore.UpstreamFailoverError{
-		Stage:  forwardcore.GatewayFailureStageProviderAuth,
+	return &failover.UpstreamFailoverError{
+		Stage:  failover.GatewayFailureStageProviderAuth,
 		Scope:  class.Scope,
 		Reason: class.Reason, NextProviderAction: class.Action, ClientStatusCode: http.StatusServiceUnavailable,
-		ClientMessage: forwardcore.GrokCredentialUnavailableClientMessage,
+		ClientMessage: failover.GrokCredentialUnavailableClientMessage,
 	}
 }
 
 // credentialMutation transfers classification and comparison evidence into a
 // provider recovery mutation.
-func credentialMutation(class forwardcore.GrokCredentialFailure) providercore.GrokCredentialMutation {
+func credentialMutation(class failover.GrokCredentialFailure) providercore.GrokCredentialMutation {
 	return providercore.GrokCredentialMutation{
 		Permanent:     class.Permanent,
 		Transient:     class.Transient,
-		VerifyMissing: class.Reason == forwardcore.GrokCredentialReasonMissing,
-		VerifyProxy:   class.Reason == forwardcore.GrokCredentialReasonProxyInvalid,
+		VerifyMissing: class.Reason == failover.GrokCredentialReasonMissing,
+		VerifyProxy:   class.Reason == failover.GrokCredentialReasonProxyInvalid,
 		Reason:        string(class.Reason),
 		Snapshot:      class.Snapshot(),
 	}

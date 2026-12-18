@@ -15,7 +15,7 @@ import (
 
 	"go.uber.org/zap"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
@@ -106,7 +106,7 @@ func RunConvertedResponses(
 	defaultMappedModel string,
 	compatPromptCacheTenantIsolated bool,
 	p ConvertedResponsesPorts,
-) (*Result, error) {
+) (*gatewayexecution.Observation, error) {
 	switch source {
 	case protocol.ProtocolAnthropicMessages:
 		return runConvertedMessagesToResponses(ctx, body, promptCacheKey, defaultMappedModel, protocolanthropic.SignatureRetryLosses{}, p)
@@ -136,7 +136,7 @@ func runConvertedMessagesToResponses(
 	defaultMappedModel string,
 	sourceLosses protocolanthropic.SignatureRetryLosses,
 	p ConvertedResponsesPorts,
-) (*Result, error) {
+) (*gatewayexecution.Observation, error) {
 	profile, route, err := p.PrepareMessages(ctx)
 	if err != nil {
 		return nil, err
@@ -485,7 +485,7 @@ func runConvertedMessagesToResponses(
 	result := FromCompatResult(nativeResult, billingModel)
 	if p.CyberPolicy() {
 		if handleErr == nil {
-			handleErr = forwardcore.ErrCyberPolicyForwarded
+			handleErr = gatewayexecution.ErrCyberPolicyForwarded
 		}
 		return nil, handleErr
 	}
@@ -527,7 +527,7 @@ func runConvertedChatToResponses(
 	defaultMappedModel string,
 	compatPromptCacheTenantIsolated bool,
 	p ConvertedResponsesPorts,
-) (*Result, error) {
+) (*gatewayexecution.Observation, error) {
 	profile, err := p.PrepareChat(ctx)
 	if err != nil {
 		return nil, err
@@ -887,7 +887,7 @@ func runConvertedChatToResponses(
 	result := FromCompatResult(nativeResult, billingModel)
 	if p.CyberPolicy() {
 		if handleErr == nil {
-			handleErr = forwardcore.ErrCyberPolicyForwarded
+			handleErr = gatewayexecution.ErrCyberPolicyForwarded
 		}
 		return nil, handleErr
 	}

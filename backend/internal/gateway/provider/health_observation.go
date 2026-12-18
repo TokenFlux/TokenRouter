@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
@@ -142,11 +142,11 @@ func ApplyOpenAIResponseHealth(ctx context.Context, health *provideradapter.Open
 
 // HTTPFailure snapshots an HTTP failure already admitted for switching.
 // All consumers retain the same evidence and the result of the health veto.
-func HTTPFailure(target *ExecutionProvider, resp *http.Response, body []byte, d provider.UpstreamErrorDecision) *forward.UpstreamFailoverError {
+func HTTPFailure(target *ExecutionProvider, resp *http.Response, body []byte, d provider.UpstreamErrorDecision) *failover.UpstreamFailoverError {
 	if target.View().IsGrok() {
 		return grokProviderFailure(target, resp.StatusCode, resp.Header, body, d, grok.ClassifyGrokUpstreamFailure(resp.StatusCode, body, ""))
 	}
-	return PoolFailure(target, forward.UpstreamFailoverError{
+	return PoolFailure(target, failover.UpstreamFailoverError{
 		StatusCode: resp.StatusCode, ResponseBody: body, ResponseHeaders: resp.Header,
 		ProviderBlocked: d.BlocksReuse(),
 	})
@@ -155,7 +155,7 @@ func HTTPFailure(target *ExecutionProvider, resp *http.Response, body []byte, d 
 // PoolFailure resolves eligibility once from the selected provider and the
 // observed failure. Pool status lists constrain protocol-specific retry hints.
 // A hard exclusion always wins, including on a later candidate reopening.
-func PoolFailure(target *ExecutionProvider, f forward.UpstreamFailoverError) *forward.UpstreamFailoverError {
+func PoolFailure(target *ExecutionProvider, f failover.UpstreamFailoverError) *failover.UpstreamFailoverError {
 	f.Platform = target.Record.Platform
 	f.ResponseHeaders = http.Header(f.ResponseHeaders).Clone()
 	switch {

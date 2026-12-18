@@ -8,7 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 )
 
@@ -23,9 +23,9 @@ import (
 // explanation and provider facts.
 func TestEmptyCompletionKeepsOneObservationAndFailure(t *testing.T) {
 	for _, tc := range []struct {
-		name    string                                                                            // response shape scenario
-		create  func(*gin.Context, *UpstreamErrorProvider, string) *forward.UpstreamFailoverError // matching failure constructor
-		message string                                                                            // expected Ops explanation
+		name    string                                                                             // response shape scenario
+		create  func(*gin.Context, *UpstreamErrorProvider, string) *failover.UpstreamFailoverError // matching failure constructor
+		message string                                                                             // expected Ops explanation
 	}{
 		{"chat", NewOpenAISilentRefusalFailoverError, openAISilentRefusalUpstreamMessage},
 		{"responses", NewOpenAIResponsesEmptyCompletedFailoverError, openAIResponsesEmptyCompletedMessage},
@@ -36,7 +36,7 @@ func TestEmptyCompletionKeepsOneObservationAndFailure(t *testing.T) {
 				failure := tc.create(c, selected, " request-7 ")
 				require.Equal(t, http.StatusBadGateway, failure.StatusCode)
 				require.Equal(t, "request-7", http.Header(failure.ResponseHeaders).Get("X-Request-Id"))
-				require.True(t, forward.IsOpenAISilentRefusalErrorBody(failure.ResponseBody))
+				require.True(t, failover.IsOpenAISilentRefusalErrorBody(failure.ResponseBody))
 				value, present := c.Get(OpsUpstreamErrorsKey)
 				require.True(t, present)
 				events, valid := value.([]*ops.OpsUpstreamErrorEvent)

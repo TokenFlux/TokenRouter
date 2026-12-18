@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -114,8 +114,8 @@ func TestOpenAIRequestBodyLimitFailover_CompatAndWSBridgeKeepProviderFailover(t 
 	)
 
 	require.NotNil(t, failoverErr)
-	require.Equal(t, forwardcore.GatewayFailureScopeProvider, failoverErr.Scope)
-	require.Equal(t, forwardcore.NextProviderRetry, failoverErr.NextProviderAction)
+	require.Equal(t, failover.GatewayFailureScopeProvider, failoverErr.Scope)
+	require.Equal(t, failover.NextProviderRetry, failoverErr.NextProviderAction)
 	require.False(t, failoverErr.RetryableOnSameProvider)
 	require.False(t, gatewayprovider.OpenAIWSHTTPBridgeRequestScopedError(
 		provider, http.StatusRequestEntityTooLarge, upstreamMessage, upstreamBody,

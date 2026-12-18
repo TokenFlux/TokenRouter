@@ -5,7 +5,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	rawwire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 )
 
@@ -27,8 +28,8 @@ const (
 // for an attempt. A nonnil Gin context replaces its previous binding; nil still
 // returns the new observer. Callers serialize access to this mutable
 // observation state.
-func BeginUpstreamResponseModelObservation(c *gin.Context) *forwardcore.ResponseObserver {
-	observer := &forwardcore.ResponseObserver{}
+func BeginUpstreamResponseModelObservation(c *gin.Context) *requeststate.ResponseObserver {
+	observer := &requeststate.ResponseObserver{}
 	if c != nil {
 		c.Set(upstreamResponseModelObserverContextKey, observer)
 	}
@@ -39,7 +40,7 @@ func BeginUpstreamResponseModelObservation(c *gin.Context) *forwardcore.Response
 // for this request. Missing contexts, absent values and values of another type
 // return nil; the returned pointer shares mutable state with stream and
 // completion consumers.
-func UpstreamResponseModelObserverFromContext(c *gin.Context) *forwardcore.ResponseObserver {
+func UpstreamResponseModelObserverFromContext(c *gin.Context) *requeststate.ResponseObserver {
 	if c == nil {
 		return nil
 	}
@@ -47,7 +48,7 @@ func UpstreamResponseModelObserverFromContext(c *gin.Context) *forwardcore.Respo
 	if !ok {
 		return nil
 	}
-	observer, _ := value.(*forwardcore.ResponseObserver)
+	observer, _ := value.(*requeststate.ResponseObserver)
 	return observer
 }
 
@@ -63,7 +64,7 @@ func ObservedUpstreamResponseServiceTier(c *gin.Context) string {
 // tier pointer unchanged. The observer argument does not alter this result;
 // completion applies credential-specific interpretation to its separate
 // observed-tier evidence, including when the outbound pointer is nil.
-func ResolvedOpenAIUpstreamServiceTierFromObserver(_ *forwardcore.ResponseObserver, outboundBodyTier *string) *string {
+func ResolvedOpenAIUpstreamServiceTierFromObserver(_ *requeststate.ResponseObserver, outboundBodyTier *string) *string {
 	return outboundBodyTier
 }
 
@@ -107,7 +108,7 @@ func ObserveOpenAISSEBody(c *gin.Context, body string) {
 // observation. Nil results and models already supplied by execution are
 // retained; a missing observer supplies empty evidence through its nil-safe
 // Model method.
-func captureResponseModel(c *gin.Context, result *forwardcore.OpenAIResult) {
+func captureResponseModel(c *gin.Context, result *gatewayexecution.Observation) {
 	if result != nil && result.UpstreamResponseModel == "" {
 		result.UpstreamResponseModel = UpstreamResponseModelObserverFromContext(c).Model()
 	}

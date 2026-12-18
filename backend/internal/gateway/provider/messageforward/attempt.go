@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -37,7 +39,7 @@ import (
 // through the attempt state before the response reader uses it.
 //
 // Credentials, proxy, TLS selection, and response handles stay with the
-// selected provider while gateway/forward controls preparation order. Health
+// selected provider while gateway/conversation controls preparation order. Health
 // calls distinguish retry, failover, synthetic failover, and persistence modes
 // using the retained response or supplied evidence. The executor invokes
 // synchronous hooks for wire bytes, acceptance, response inspection, and stream
@@ -107,8 +109,8 @@ func newAttemptWithContext(ctx context.Context, s *Runtime, c HTTPBoundary, prov
 // input captures provider presence and startup failure policy for the
 // forwarding flow. A missing provider leaves provider fields unset, while
 // Configured gates diagnostic and status-400 failover options.
-func (a *attempt) input() forwardcore.MessageInput {
-	in := forwardcore.MessageInput{ProviderPresent: a.provider != nil, HTTPPresent: a.c.Present()}
+func (a *attempt) input() conversation.MessageInput {
+	in := conversation.MessageInput{ProviderPresent: a.provider != nil, HTTPPresent: a.c.Present()}
 	if v := a.provider; v != nil {
 		in.ProviderID = v.Record.ID
 		in.ProviderName = v.Record.Name
@@ -134,7 +136,7 @@ func (a *attempt) ShouldEmulate(ctx context.Context, group *int64, body []byte) 
 
 // Emulate delegates parsed Messages search execution and returns its completion
 // observations.
-func (a *attempt) Emulate(ctx context.Context, p *requeststate.ParsedRequest) (*forwardcore.Result, error) {
+func (a *attempt) Emulate(ctx context.Context, p *requeststate.ParsedRequest) (*gatewayexecution.NativeResult, error) {
 	return a.s.emulate(ctx, a.c, a.provider, p)
 }
 
@@ -152,14 +154,14 @@ func (a *attempt) ReplaceModel(body []byte, model string) []byte {
 // Passthrough delegates native API key execution with this flow input. The
 // runtime creates fresh passthrough state and returns partial observations or a
 // typed failover error according to that path.
-func (a *attempt) Passthrough(ctx context.Context, in forwardcore.PassthroughInput) (*forwardcore.Result, error) {
-	return a.s.passthrough(ctx, a.c, a.provider, forwardcore.APIKeyInput{Body: in.Body, Parsed: in.Parsed, RequestModel: in.RequestModel, OriginalModel: in.OriginalModel, RequestStream: in.Stream, StartTime: in.StartedAt})
+func (a *attempt) Passthrough(ctx context.Context, in conversation.PassthroughInput) (*gatewayexecution.NativeResult, error) {
+	return a.s.passthrough(ctx, a.c, a.provider, conversation.APIKeyInput{Body: in.Body, Parsed: in.Parsed, RequestModel: in.RequestModel, OriginalModel: in.OriginalModel, RequestStream: in.Stream, StartTime: in.StartedAt})
 }
 
 // Bedrock delegates AWS execution using the selected provider and parsed
 // request. It shares this attempt beta state and returns the platform result or
 // classified failure to the flow.
-func (a *attempt) Bedrock(ctx context.Context, p *requeststate.ParsedRequest, start time.Time) (*forwardcore.Result, error) {
+func (a *attempt) Bedrock(ctx context.Context, p *requeststate.ParsedRequest, start time.Time) (*gatewayexecution.NativeResult, error) {
 	return a.s.bedrock(ctx, a.c, a.state, a.provider, p, start)
 }
 
@@ -245,7 +247,7 @@ func (a *attempt) Metadata(ctx context.Context, p *requeststate.ParsedRequest) s
 
 // NormalizeOAuth delegates Anthropic OAuth body normalization using the
 // supplied preparation options after recording pre-mimic cache state.
-func (a *attempt) NormalizeOAuth(body []byte, o forwardcore.NormalizeOptions) []byte {
+func (a *attempt) NormalizeOAuth(body []byte, o conversation.NormalizeOptions) []byte {
 	a.recordPreMimicCacheState(body)
 	return claude.NormalizeClaudeOAuthRequestBody(body, claude.ClaudeOAuthNormalizeOptions{StripSystemCacheControl: o.StripSystemCacheControl, InjectMetadata: o.InjectMetadata, MetadataUserID: o.MetadataUserID})
 }
@@ -422,7 +424,7 @@ func (a *attempt) ResetErrorBody(body []byte) {
 // Health selects retry, failover, synthetic failover, or persistence
 // observation for this response mode. Synthetic failover uses supplied headers
 // and body, while ordinary retry and failover inspect the retained response.
-func (a *attempt) Health(ctx context.Context, mode string, status int, headers map[string][]string, body []byte, model string) forwardcore.ErrorDecision {
+func (a *attempt) Health(ctx context.Context, mode string, status int, headers map[string][]string, body []byte, model string) failover.ErrorDecision {
 	var d providercore.UpstreamErrorDecision
 	switch mode {
 	case "failover":
@@ -437,7 +439,7 @@ func (a *attempt) Health(ctx context.Context, mode string, status int, headers m
 			d = gatewayprovider.ApplyExecutionHealth(ctx, a.s.dependencies.Health, a.provider, gatewayprovider.HealthObservationFromContext(ctx, status, headers, body, []string{model}))
 		}
 	}
-	return forwardcore.ErrorDecision{
+	return failover.ErrorDecision{
 		Generic:           d.ShouldReturnGenericError(),
 		Failover:          d.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(a.provider), status, true),
 		RetrySameProvider: d.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(a.provider), status),
@@ -445,13 +447,13 @@ func (a *attempt) Health(ctx context.Context, mode string, status int, headers m
 }
 
 // HandleError presents the final response after provider classification.
-func (a *attempt) HandleError(ctx context.Context, model string) (*forwardcore.Result, error) {
+func (a *attempt) HandleError(ctx context.Context, model string) (*gatewayexecution.NativeResult, error) {
 	return a.s.handleError(ctx, a.c, a.state, a.provider, a.response, model)
 }
 
 // Observe delegates one upstream notice to the current HTTP observation
 // adapter.
-func (a *attempt) Observe(n forwardcore.Notice) {
+func (a *attempt) Observe(n conversation.Notice) {
 	a.c.Observe(n)
 }
 
@@ -463,7 +465,7 @@ func (a *attempt) Failover400(body []byte) bool { return messageFailover400(body
 // orchestration. Response bytes remain shared with its input, and retry carries
 // the caller eligibility for same-provider replay.
 func (a *attempt) FailoverError(status int, body []byte, retry bool) error {
-	failure := &forwardcore.UpstreamFailoverError{StatusCode: status, ResponseBody: body, RetryableOnSameProvider: retry}
+	failure := &failover.UpstreamFailoverError{StatusCode: status, ResponseBody: body, RetryableOnSameProvider: retry}
 	if a.response != nil {
 		failure.ResponseHeaders = a.response.Header.Clone()
 	}
@@ -472,7 +474,7 @@ func (a *attempt) FailoverError(status int, body []byte, retry bool) error {
 
 // IsFailover reports whether the error chain contains an UpstreamFailoverError.
 func (a *attempt) IsFailover(err error) bool {
-	var v *forwardcore.UpstreamFailoverError
+	var v *failover.UpstreamFailoverError
 	return errors.As(err, &v)
 }
 
@@ -503,7 +505,7 @@ func (a *attempt) Log(value string) {
 // Execute delegates one prepared Messages exchange to the Anthropic executor.
 // Hooks synchronously observe wire bytes, acceptance, response inspection, and
 // stream usage; the executor owns successful response closure before returning.
-func (a *attempt) Execute(ctx context.Context, in forwardcore.MessageExecution) (upstream.AttemptResult, error) {
+func (a *attempt) Execute(ctx context.Context, in conversation.MessageExecution) (upstream.AttemptResult, error) {
 	exchange := a.s.exchangeOptions(ctx, a.c, a.state, a.provider, a.token, a.tokenType, in.Model, in.Stream, in.Mimic, a.proxyURL, a.profile, in.ReplaceBody)
 	target := &claude.Target{
 		ProviderID:      a.provider.Record.ID,
@@ -514,12 +516,12 @@ func (a *attempt) Execute(ctx context.Context, in forwardcore.MessageExecution) 
 		MimicClaudeCode: in.Mimic,
 		BeforeResponse: func(ctx context.Context, resp *http.Response, wire []byte) (bool, error) {
 			a.response = resp
-			return in.Hooks.Before(ctx, &forwardcore.ExchangeResponse{StatusCode: resp.StatusCode, Headers: resp.Header, RequestID: resp.Header.Get("x-request-id")}, wire)
+			return in.Hooks.Before(ctx, &conversation.ExchangeResponse{StatusCode: resp.StatusCode, Headers: resp.Header, RequestID: resp.Header.Get("x-request-id")}, wire)
 		},
 		OnWireBody: in.Hooks.Wire, Accepted: in.Hooks.Accepted, BeforeStream: in.Hooks.BeforeStream,
 		OnStream: func(r *claude.StreamResult, _ error) {
 			if r != nil {
-				in.Hooks.Stream(&forwardcore.StreamOutcome{Usage: r.Usage, Timings: timing.PerformanceFromContext(ctx), ClientDisconnect: r.ClientDisconnect})
+				in.Hooks.Stream(&conversation.StreamOutcome{Usage: r.Usage, Timings: timing.PerformanceFromContext(ctx), ClientDisconnect: r.ClientDisconnect})
 			}
 		},
 	}

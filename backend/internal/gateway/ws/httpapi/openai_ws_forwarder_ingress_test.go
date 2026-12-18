@@ -27,7 +27,8 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
@@ -1926,7 +1927,7 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_PassthroughModeR
 	// callback result retains the accepted turn whose client model and
 	// metadata are asserted later.
 	serverErrCh := make(chan error, 1)
-	resultCh := make(chan *forwardcore.OpenAIResult, 2)
+	resultCh := make(chan *gatewayexecution.Observation, 2)
 	routingCalls := make(chan string, 3)
 	beforeTurnCalls := make(chan int, 1)
 	hooks := &ws.OpenAIIngressHooks{
@@ -2140,7 +2141,7 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_HTTPBridgeModeRe
 	// done frames. After server exit, those captures identify the one mapped
 	// HTTP request used by this turn.
 	serverErrCh := make(chan error, 1)
-	resultCh := make(chan *forwardcore.OpenAIResult, 1)
+	resultCh := make(chan *gatewayexecution.Observation, 1)
 	routingCallCh := make(chan string, 1)
 	hooks := &ws.OpenAIIngressHooks{
 		ResolveRoutingModel: func(turn int, requestedModel string, _ []byte) (string, error) {
@@ -5411,7 +5412,7 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_ClientDisconnect
 	// Server return and the separate result capture let the test inspect final
 	// usage retained beyond downstream delivery.
 	serverErrCh := make(chan error, 1)
-	resultCh := make(chan *forwardcore.OpenAIResult, 1)
+	resultCh := make(chan *gatewayexecution.Observation, 1)
 	hooks := &ws.OpenAIIngressHooks{
 		AfterTurn: func(capture ws.TurnCapture) {
 			result := capture.Result
@@ -7337,7 +7338,7 @@ func TestProxyResponsesWebSocketFromClient_MarksCyberPolicyBeforeEarlyReturn(t *
 			_ = clientConn.CloseNow()
 			select {
 			case serverErr := <-serverErrCh:
-				var failoverErr *forwardcore.UpstreamFailoverError
+				var failoverErr *failover.UpstreamFailoverError
 				require.Equal(t, tt.wantFailover, errors.As(serverErr, &failoverErr))
 			case <-time.After(5 * time.Second):
 				t.Fatal("等待 ingress websocket 结束超时")
@@ -7511,7 +7512,7 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_ErrorEventUsageL
 	select {
 	case serverErr := <-serverErrCh:
 		require.Error(t, serverErr)
-		var failoverErr *forwardcore.UpstreamFailoverError
+		var failoverErr *failover.UpstreamFailoverError
 		require.ErrorAs(t, serverErr, &failoverErr)
 		require.Equal(t, http.StatusTooManyRequests, failoverErr.StatusCode)
 		require.Len(t, repo.rateLimitCalls, 1)
@@ -8546,7 +8547,7 @@ func TestPassthroughLifecycle_FirstOutputTimeoutRemainsBounded(t *testing.T) {
 
 	select {
 	case err := <-serverErr:
-		var failoverErr *forwardcore.UpstreamFailoverError
+		var failoverErr *failover.UpstreamFailoverError
 		require.ErrorAs(t, err, &failoverErr)
 		require.Equal(t, http.StatusGatewayTimeout, failoverErr.StatusCode)
 		require.Contains(t, string(failoverErr.ResponseBody), "first_output_timeout")
@@ -8579,7 +8580,7 @@ func TestPassthroughLifecycle_ResponseCreatedTimeoutClosesWithoutFailover(t *tes
 	require.Equal(t, "upstream produced no semantic output; please reconnect", websocketCloseErr.Reason)
 	select {
 	case err := <-serverErr:
-		var failoverErr *forwardcore.UpstreamFailoverError
+		var failoverErr *failover.UpstreamFailoverError
 		require.NotErrorAs(t, err, &failoverErr)
 		var closeErr *gatewayhttp.OpenAIWSClientCloseError
 		require.ErrorAs(t, err, &closeErr)
@@ -8623,7 +8624,7 @@ func TestPassthroughLifecycle_SecondTurnTimeoutIsNotFailoverSafe(t *testing.T) {
 	require.Equal(t, "upstream produced no semantic output; please reconnect", websocketCloseErr.Reason)
 	select {
 	case err := <-serverErr:
-		var failoverErr *forwardcore.UpstreamFailoverError
+		var failoverErr *failover.UpstreamFailoverError
 		require.NotErrorAs(t, err, &failoverErr, "handler must not replay the initial request on another provider for a later-turn timeout")
 		var closeErr *gatewayhttp.OpenAIWSClientCloseError
 		require.ErrorAs(t, err, &closeErr)

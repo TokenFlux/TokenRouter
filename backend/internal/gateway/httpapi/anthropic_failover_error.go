@@ -5,7 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -33,7 +33,7 @@ import (
 // record upstream details for Ops before default Anthropic mapping selects a
 // client-safe classification. Started Responses streams receive response.failed
 // through the shared protocol writer.
-func WriteAnthropicFailover(c *gin.Context, failoverErr *forwardcore.UpstreamFailoverError, platform string, streamStarted bool, rules ErrorRuleMatcher, silent func([]byte) bool, silentMessage string) {
+func WriteAnthropicFailover(c *gin.Context, failoverErr *failover.UpstreamFailoverError, platform string, streamStarted bool, rules ErrorRuleMatcher, silent func([]byte) bool, silentMessage string) {
 	statusCode := failoverErr.StatusCode
 	responseBody := failoverErr.ResponseBody
 	// The supplied silent message also becomes the Ops summary on this path.

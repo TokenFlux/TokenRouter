@@ -8,7 +8,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -112,7 +112,7 @@ func (s *Generic) SelectProviderWithLoadAwareness(ctx context.Context, groupID *
 // latency for an advanced result with a positive provider ID. Captured alpha
 // settings take precedence so feedback follows the policy used during that
 // request's selection.
-func (s *Generic) ReportAdvancedProviderScheduleResult(selection *gatewayprovider.SelectionResult, providerID int64, success bool, result *forwardcore.Result) {
+func (s *Generic) ReportAdvancedProviderScheduleResult(selection *gatewayprovider.SelectionResult, providerID int64, success bool, result *gatewayexecution.NativeResult) {
 	if s == nil || selection == nil || !selection.AdvancedScheduler || providerID <= 0 {
 		return
 	}

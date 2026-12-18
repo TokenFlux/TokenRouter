@@ -10,7 +10,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -199,7 +199,7 @@ func (b *textSession) forwardGemini(requestCtx context.Context) conversation.Out
 }
 
 // sendNativeGemini replays signatures only after the route passes pricing.
-func (b *textSession) sendNativeGemini(ctx context.Context, target *gatewaycapture.ExecutionProvider) (*forwardcore.Result, error) {
+func (b *textSession) sendNativeGemini(ctx context.Context, target *gatewaycapture.ExecutionProvider) (*gatewayexecution.NativeResult, error) {
 	body, err := b.prepareNativeAttemptBody(ctx, target)
 	if err != nil {
 		gatewayhttp.MarkOpsClientBusinessLimited(b.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)
@@ -207,7 +207,7 @@ func (b *textSession) sendNativeGemini(ctx context.Context, target *gatewaycaptu
 		return nil, &gatewayhttp.TextPreparationError{Cause: err}
 	}
 	if target.Record.Platform == capability.PlatformAntigravity {
-		b.nativeResult, err = b.bindings.Forward.ForwardAntigravityGemini(ctx, b.c, target, b.forwardModel, b.action, b.reqStream, body, forwardcore.WithGeminiSession(derefGroupID(b.apiKey.GroupID), b.sessionHash))
+		b.nativeResult, err = b.bindings.Forward.ForwardAntigravityGemini(ctx, b.c, target, b.forwardModel, b.action, b.reqStream, body, conversation.WithGeminiSession(derefGroupID(b.apiKey.GroupID), b.sessionHash))
 	} else {
 		b.nativeResult, err = b.bindings.Forward.ForwardGeminiNative(ctx, b.c, target, b.forwardModel, b.action, b.reqStream, body)
 	}

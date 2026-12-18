@@ -11,7 +11,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
@@ -68,7 +68,7 @@ func TestMediaAllocationRatesPreserveBalanceMultiplier(t *testing.T) {
 						svc := newOpenAIRecordUsageServiceWithBillingRepoForTest(logs, billingRepo, &gatewaytestkit.UserStore{}, &gatewaytestkit.SubscriptionStore{}, nil)
 						svc.Dependencies.Prices = billingtestkit.SharedPriceResolver(svc.Dependencies.Calculator, group.ID, settings, []routing.ModelPricingEntry{card})
 						svc.Options.Now = func() time.Time { return now }
-						result := &forwardcore.OpenAIResult{RequestID: name, Model: model, ImageCount: 1, ImageSize: "1K"}
+						result := &gatewayexecution.Observation{RequestID: name, ModelIdentity: gatewayexecution.ModelIdentity{Model: model}, ImageResult: gatewayexecution.ImageResult{ImageCount: 1, ImageSize: "1K"}}
 						if mode == routing.BillingModeToken {
 							result.ImageCount = 0
 							result.Usage = openai.ForwardUsage{InputTokens: 10}
@@ -84,7 +84,7 @@ func TestMediaAllocationRatesPreserveBalanceMultiplier(t *testing.T) {
 						svc := newGatewayRecordUsageServiceWithBillingRepoForTest(logs, billingRepo, &gatewaytestkit.UserStore{}, &gatewaytestkit.SubscriptionStore{})
 						svc.Dependencies.Prices = billingtestkit.SharedPriceResolver(svc.Dependencies.Calculator, group.ID, settings, []routing.ModelPricingEntry{card})
 						svc.Options.Now = func() time.Time { return now }
-						result := &forwardcore.MessagesResult{RequestID: name, Model: model, ImageCount: 1, ImageSize: "1K"}
+						result := &gatewayexecution.NativeResult{RequestID: name, Model: model, ImageCount: 1, ImageSize: "1K"}
 						if mode == routing.BillingModeToken {
 							result.ImageCount = 0
 							result.Usage.InputTokens = 10

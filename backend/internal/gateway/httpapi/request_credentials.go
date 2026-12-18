@@ -5,7 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
@@ -55,11 +55,11 @@ func RequestCredentialBudget(c *gin.Context) *requeststate.CredentialBudget {
 // the supplied failure classification. The caller provides the sanitized
 // message, scope and reason; this adapter associates them with its request
 // context and provider ID.
-func (o CredentialObserver) ObserveCredentialFailure(id int64, class forward.GrokCredentialFailure) {
+func (o CredentialObserver) ObserveCredentialFailure(id int64, class failover.GrokCredentialFailure) {
 	AppendOpsUpstreamError(o.Context, ops.OpsUpstreamErrorEvent{
 		Platform:   capability.PlatformGrok,
 		ProviderID: id,
-		Stage:      string(forward.GatewayFailureStageProviderAuth),
+		Stage:      string(failover.GatewayFailureStageProviderAuth),
 		Scope:      string(class.Scope),
 		Reason:     string(class.Reason),
 		Kind:       "credential_failover",

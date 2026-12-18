@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -36,8 +36,8 @@ func provideRetryCooldown(store *providerpostgres.ProviderStore) *provider.Retry
 // messageRetryCooldown adapts upstream failure details into provider cooldown
 // input. Nil failure supplies the provider ID with zero failure flags, leaving
 // command.Apply to decide whether that observation warrants containment.
-func messageRetryCooldown(command *provider.RetryCooldown) func(context.Context, int64, *forward.UpstreamFailoverError) {
-	return func(ctx context.Context, id int64, failure *forward.UpstreamFailoverError) {
+func messageRetryCooldown(command *provider.RetryCooldown) func(context.Context, int64, *failover.UpstreamFailoverError) {
+	return func(ctx context.Context, id int64, failure *failover.UpstreamFailoverError) {
 		input := provider.RetryCooldownInput{ProviderID: id}
 		if failure != nil {
 			input.Status = failure.StatusCode

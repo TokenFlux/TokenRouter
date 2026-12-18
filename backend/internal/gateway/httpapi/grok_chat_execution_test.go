@@ -17,7 +17,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
@@ -689,7 +689,7 @@ func TestGrokChatResponsesIR_SingleHealthEvaluationAndMissingUsage(t *testing.T)
 
 		_, handled, err := svc429.Grok.ChatResponses(context.Background(), c429, prov429, body, "", "")
 		require.True(t, handled)
-		var foErr *forward.UpstreamFailoverError
+		var foErr *failover.UpstreamFailoverError
 		require.ErrorAs(t, err, &foErr)
 		require.Equal(t, "45", http.Header(foErr.ResponseHeaders).Get("Retry-After"))
 		require.Equal(t, 1, repo429.rateLimitedCalls)
@@ -737,7 +737,7 @@ func TestGrokChatResponsesIR_SingleHealthEvaluationAndMissingUsage(t *testing.T)
 		res, handled, err := svc.Grok.ChatResponses(context.Background(), c, prov, body, "", "")
 		require.True(t, handled)
 		require.Nil(t, res)
-		var foErr *forward.UpstreamFailoverError
+		var foErr *failover.UpstreamFailoverError
 		require.ErrorAs(t, err, &foErr)
 		require.Equal(t, "grok_missing_usage", gjson.GetBytes(foErr.ResponseBody, "error.code").String())
 		require.Equal(t, "rid-ir-no-usage", http.Header(foErr.ResponseHeaders).Get("x-request-id"))

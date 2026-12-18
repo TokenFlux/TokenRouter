@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
@@ -47,7 +47,7 @@ func TestStreamWrittenGuard_MessagesPath_AbortFailoverOnSSEContentWritten(t *tes
 
 	// A forbidden upstream response arrives after the client has received a
 	// message start, so its terminal error cannot replace that stream with HTTP JSON.
-	failoverErr := &forwardcore.UpstreamFailoverError{
+	failoverErr := &failover.UpstreamFailoverError{
 		StatusCode:   http.StatusForbidden,
 		ResponseBody: []byte(`{"error":{"type":"permission_error","message":"forbidden"}}`),
 	}
@@ -88,7 +88,7 @@ func TestStreamWrittenGuard_GeminiPath_AbortFailoverOnSSEContentWritten(t *testi
 
 	require.NotEqual(t, sizeBeforeForward, c.Writer.Size())
 
-	failoverErr := &forwardcore.UpstreamFailoverError{
+	failoverErr := &failover.UpstreamFailoverError{
 		StatusCode: http.StatusForbidden,
 	}
 
@@ -134,7 +134,7 @@ func TestWriteAnthropicFailover_SkipSLASetsContextKey(t *testing.T) {
 	rule := gatewaytestkit.NonFailoverRule(http.StatusBadRequest, "prompt too long", http.StatusBadRequest, "prompt too long")
 	rule.SkipSLA = true
 	rules := gatewaytestkit.ErrorRules([]*errorpolicy.ErrorPassthroughRule{rule})
-	failoverErr := &forwardcore.UpstreamFailoverError{
+	failoverErr := &failover.UpstreamFailoverError{
 		StatusCode:   http.StatusBadRequest,
 		ResponseBody: []byte(`{"error":{"message":"prompt too long"}}`),
 	}

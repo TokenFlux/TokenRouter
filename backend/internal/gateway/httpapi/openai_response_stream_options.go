@@ -9,7 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	egressadapter "github.com/TokenFlux/TokenRouter/internal/egress/provider"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -86,7 +86,7 @@ func (p *OpenAIResponseOutput) StreamOptions(ctx context.Context, c *gin.Context
 		MarkSafeFailover: func(err error) {
 			// The reader has already established safe recovery after staged writes;
 			// annotate its direct failover error so the outer loop can honor that decision.
-			if failure, ok := err.(*forwardcore.UpstreamFailoverError); ok {
+			if failure, ok := err.(*failover.UpstreamFailoverError); ok {
 				failure.SafeToFailoverAfterWrite = true
 			}
 		},

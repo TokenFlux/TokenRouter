@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -45,7 +45,7 @@ func TestFailedResponseTerminalFailureEffects(t *testing.T) {
 
 	err := svc.Output.failedResponseTerminal(context.Background(), c, provider, resp, "gpt-5.4", payload, "credential rejected")
 
-	var failure *forwardcore.UpstreamFailoverError
+	var failure *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failure)
 	require.Equal(t, http.StatusUnauthorized, failure.StatusCode)
 	require.Equal(t, 1, store.SetErrCalls)
@@ -155,7 +155,7 @@ func TestHandleSSEToJSON_ResponseFailedReturnsFailoverBeforeWrite(t *testing.T) 
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 1, Type: capability.ProviderTypeAPIKey, Platform: capability.PlatformOpenAI}}
 	usage, err := openai.ReadSSEAsJSON(context.Background(), resp, upstreamcore.NewOutputContext(ResponseSink{Writer: c.Writer}), svc.Output.NonStreamOptions(context.Background(), c, provider), body, "gpt-4o", "gpt-4o")
 	require.Nil(t, usage)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.Equal(t, http.StatusBadGateway, failoverErr.StatusCode)
 	require.False(t, c.Writer.Written())
@@ -174,7 +174,7 @@ func TestNonStreamingSSEToJSON_CapacityFailedEventFailsOver(t *testing.T) {
 	result, err := openai.ReadSSEAsJSON(context.Background(), newNonStreamingSSEResponse(), upstreamcore.NewOutputContext(ResponseSink{Writer: c.Writer}), svc.NonStreamOptions(context.Background(), c, newNonStreamingFailoverProvider()), body, "model", "model")
 
 	require.Nil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	// invalid_request_error maps to 400 and uses the streaming failover decision.
 	require.Equal(t, http.StatusBadRequest, failoverErr.StatusCode)
@@ -201,7 +201,7 @@ func TestNonStreamingSSEToJSON_UnclassifiedFailedEventFailsOver(t *testing.T) {
 	result, err := openai.ReadSSEAsJSON(context.Background(), newNonStreamingSSEResponse(), upstreamcore.NewOutputContext(ResponseSink{Writer: c.Writer}), svc.NonStreamOptions(context.Background(), c, newNonStreamingFailoverProvider()), body, "model", "model")
 
 	require.Nil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.False(t, c.Writer.Written())
 	require.Empty(t, rec.Body.String())
@@ -243,7 +243,7 @@ func TestNonStreamingSSEToJSON_NonRetryableFailedEventStillWritesProtocolError(t
 
 			require.Nil(t, result)
 			require.Error(t, err)
-			var failoverErr *forwardcore.UpstreamFailoverError
+			var failoverErr *failover.UpstreamFailoverError
 			require.False(t, errors.As(err, &failoverErr), "不可重试的上游错误不得换号")
 			require.Equal(t, http.StatusBadGateway, rec.Code)
 			require.Contains(t, rec.Body.String(), tc.wantMsg)
@@ -270,7 +270,7 @@ func TestNonStreamingSSEToJSON_BareErrorEventUsesConservativeClassifier(t *testi
 
 		require.Nil(t, result)
 		require.Error(t, err)
-		var failoverErr *forwardcore.UpstreamFailoverError
+		var failoverErr *failover.UpstreamFailoverError
 		require.False(t, errors.As(err, &failoverErr))
 		require.Equal(t, http.StatusBadGateway, rec.Code)
 	})
@@ -283,7 +283,7 @@ func TestNonStreamingSSEToJSON_BareErrorEventUsesConservativeClassifier(t *testi
 		result, err := openai.ReadSSEAsJSON(context.Background(), newNonStreamingSSEResponse(), upstreamcore.NewOutputContext(ResponseSink{Writer: c.Writer}), svc.NonStreamOptions(context.Background(), c, newNonStreamingFailoverProvider()), sseTerminalBody("error", data), "model", "model")
 
 		require.Nil(t, result)
-		var failoverErr *forwardcore.UpstreamFailoverError
+		var failoverErr *failover.UpstreamFailoverError
 		require.ErrorAs(t, err, &failoverErr)
 		require.False(t, c.Writer.Written())
 	})
@@ -312,7 +312,7 @@ func TestNonStreamingSSEToJSON_MatchesStreamingClassifierVerdict(t *testing.T) {
 			svc := newNonStreamingFailoverService()
 			_, err := openai.ReadSSEAsJSON(context.Background(), newNonStreamingSSEResponse(), upstreamcore.NewOutputContext(ResponseSink{Writer: c.Writer}), svc.NonStreamOptions(context.Background(), c, newNonStreamingFailoverProvider()), sseTerminalBody("response.failed", data), "model", "model")
 
-			var failoverErr *forwardcore.UpstreamFailoverError
+			var failoverErr *failover.UpstreamFailoverError
 			require.Equal(t, want, errors.As(err, &failoverErr),
 				"非流式裁决与流式分类器不一致：%s", data)
 		})
@@ -333,7 +333,7 @@ func TestNonStreamingSSEToJSON_CommittedResponseKeepsProtocolError(t *testing.T)
 
 	require.Nil(t, result)
 	require.Error(t, err)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.False(t, errors.As(err, &failoverErr))
 	require.Equal(t, http.StatusBadGateway, rec.Code)
 }

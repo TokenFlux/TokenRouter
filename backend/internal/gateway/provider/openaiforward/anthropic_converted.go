@@ -10,7 +10,8 @@ import (
 
 	"go.uber.org/zap"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
@@ -145,7 +146,7 @@ func ForwardConvertedAnthropic(
 	body []byte,
 	defaultMappedModel string,
 	p ConvertedAnthropicPorts,
-) (*Result, error) {
+) (*gatewayexecution.Observation, error) {
 	if source != protocol.ProtocolOpenAIResponses &&
 		source != protocol.ProtocolOpenAIChatCompletions &&
 		source != protocol.ProtocolGeminiGenerateContent {
@@ -214,20 +215,25 @@ func ForwardConvertedAnthropic(
 		ConvertedAnthropicPorts: p, source: source, billingModel: billingModel, profile: profile,
 		clientInfo: clientInfo, bodyLen: len(body),
 	}
-	result, err := forward.RunMessagesConversion(ctx, forward.MessagesConversion{
+	result, err := conversation.RunMessagesConversion(ctx, conversation.MessagesConversion{
 		Source: source, Body: body, ClientModel: originalModel, UpstreamModel: upstreamModel,
 		ClientStream: clientStreamPtr, Dialect: dialect, Passback: passback, Mimic: profile.OAuth, StartedAt: startTime,
 	}, target)
 	if result == nil {
 		return nil, err
 	}
-	return &Result{
-		RequestID: result.RequestID, Headers: result.UpstreamHeaders,
-		Model: originalModel, BillingModel: billingModel, UpstreamModel: upstreamModel,
-		UpstreamEndpoint: "/v1/messages", UpstreamResponseModel: result.UpstreamResponseModel,
-		Stream: result.Stream, ReasoningEffort: result.ReasoningEffort, Duration: result.Duration,
-		ClientDisconnect: result.ClientDisconnect, ProtocolConversion: result.ProtocolConversion,
-		NativeUsage: &result.Usage, Usage: AnthropicUsageToOpenAI(&result.Usage),
+	return &gatewayexecution.Observation{
+		RequestID:          result.RequestID,
+		UpstreamHeaders:    result.UpstreamHeaders,
+		ModelIdentity:      gatewayexecution.ModelIdentity{Model: originalModel, BillingModel: billingModel, UpstreamModel: upstreamModel, UpstreamResponseModel: result.UpstreamResponseModel},
+		UpstreamEndpoint:   "/v1/messages",
+		Stream:             result.Stream,
+		ConversationResult: gatewayexecution.ConversationResult{ReasoningEffort: result.ReasoningEffort},
+		Duration:           result.Duration,
+		ClientDisconnect:   result.ClientDisconnect,
+		ProtocolConversion: result.ProtocolConversion,
+		NativeUsage:        &result.Usage,
+		Usage:              AnthropicUsageToOpenAI(&result.Usage),
 	}, err
 }
 
@@ -235,7 +241,7 @@ func (p *compatibleMessages) WriteClientError(status int, kind, message string) 
 	p.SourceError(p.source, status, kind, message)
 }
 
-func (p *compatibleMessages) Open(_ context.Context, in forward.MessagesConversion, clientStream bool) error {
+func (p *compatibleMessages) Open(_ context.Context, in conversation.MessagesConversion, clientStream bool) error {
 	p.Debug("forwarding via compatible Messages endpoint",
 		zap.String("source", string(p.source)), zap.Int64("provider_id", p.profile.ID),
 		zap.String("original_model", in.ClientModel), zap.String("billing_model", p.billingModel),
@@ -266,16 +272,16 @@ func (p *compatibleMessages) Prepare(ctx context.Context, body []byte, model str
 	return wire, err
 }
 
-func (p *compatibleMessages) Send(ctx context.Context) (forward.Response, error) {
+func (p *compatibleMessages) Send(ctx context.Context) (conversation.Response, error) {
 	resp, err := p.SendNative(p.request)
 	if err != nil {
 		if resp != nil && resp.Body != nil {
 			_ = resp.Body.Close()
 		}
-		return forward.Response{}, p.TransportErrorNative(ctx, err)
+		return conversation.Response{}, p.TransportErrorNative(ctx, err)
 	}
 	p.response = resp
-	return forward.Response{StatusCode: resp.StatusCode, Close: func() { _ = resp.Body.Close() }}, nil
+	return conversation.Response{StatusCode: resp.StatusCode, Close: func() { _ = resp.Body.Close() }}, nil
 }
 
 func (p *compatibleMessages) ReadRejection() ([]byte, string) {
@@ -305,7 +311,7 @@ func (p *compatibleMessages) ThinkingFallback(effort *string, body []byte, _ str
 	return p.ConvertedAnthropicPorts.ThinkingFallback(effort, body, p.billingModel)
 }
 
-func (p *compatibleMessages) ReadConverted(ctx context.Context, exchange *convert.Exchange, _ bool, original, model string, effort *string, start time.Time) (*forward.Result, error) {
+func (p *compatibleMessages) ReadConverted(ctx context.Context, exchange *convert.Exchange, _ bool, original, model string, effort *string, start time.Time) (*gatewayexecution.NativeResult, error) {
 	output := upstream.NewDeferredOutputContext(p.Sink())
 	opts := p.ConvertedOutputOptions(p.response, p.source, original, p.billingModel, model, p.bodyLen)
 	return gatewayprovider.ReadMessagesOutput(ctx, p.response, output, exchange, opts, original, model, effort, start)

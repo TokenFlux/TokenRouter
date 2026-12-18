@@ -12,7 +12,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	billingpostgres "github.com/TokenFlux/TokenRouter/internal/billing/postgres"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	providerpostgres "github.com/TokenFlux/TokenRouter/internal/provider/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -70,7 +70,7 @@ func TestProviderRepository_GrokCredentialConditionalMutationsAreEligibleAndAtom
 		exec := &recordingSQLExecutor{result: rowsAffectedResult(0)}
 		repo := newProviderStoreContract(nil, exec, nil)
 
-		updated, err := repo.SetGrokCredentialErrorIfMatch(context.Background(), 42, snapshot, "revoked", string(forwardcore.GrokCredentialReasonProxyInvalid))
+		updated, err := repo.SetGrokCredentialErrorIfMatch(context.Background(), 42, snapshot, "revoked", string(failover.GrokCredentialReasonProxyInvalid))
 
 		require.NoError(t, err)
 		require.False(t, updated)
@@ -88,7 +88,7 @@ func TestProviderRepository_GrokCredentialConditionalMutationsAreEligibleAndAtom
 		require.Len(t, exec.execArgs[0], 10)
 		require.Equal(t, snapshot.CredentialsJSON, exec.execArgs[0][6])
 		require.Equal(t, &proxyID, exec.execArgs[0][7])
-		require.Equal(t, string(forwardcore.GrokCredentialReasonProxyInvalid), exec.execArgs[0][8])
+		require.Equal(t, string(failover.GrokCredentialReasonProxyInvalid), exec.execArgs[0][8])
 		require.Equal(t, scheduler.SchedulerOutboxEventProviderChanged, exec.execArgs[0][9])
 	})
 
@@ -133,13 +133,13 @@ func TestProviderRepository_GrokCredentialCommitCarriesOutboxAcrossCallerCancell
 		{
 			name: "permanent",
 			mutate: func(ctx context.Context, repo *providerpostgres.ProviderStore) (bool, error) {
-				return repo.SetGrokCredentialErrorIfMatch(ctx, 42, snapshot, string(forwardcore.GrokCredentialReasonRevoked), string(forwardcore.GrokCredentialReasonProxyInvalid))
+				return repo.SetGrokCredentialErrorIfMatch(ctx, 42, snapshot, string(failover.GrokCredentialReasonRevoked), string(failover.GrokCredentialReasonProxyInvalid))
 			},
 		},
 		{
 			name: "transient",
 			mutate: func(ctx context.Context, repo *providerpostgres.ProviderStore) (bool, error) {
-				return repo.SetGrokCredentialTempUnschedulableIfMatch(ctx, 42, snapshot, time.Now().Add(time.Minute), string(forwardcore.GrokCredentialReasonRefreshTransient))
+				return repo.SetGrokCredentialTempUnschedulableIfMatch(ctx, 42, snapshot, time.Now().Add(time.Minute), string(failover.GrokCredentialReasonRefreshTransient))
 			},
 		},
 	}

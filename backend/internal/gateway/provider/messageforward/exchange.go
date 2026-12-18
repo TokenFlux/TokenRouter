@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
@@ -79,7 +79,7 @@ func (r *Runtime) exchangeOptions(reqCtx context.Context, output HTTPBoundary, s
 		return gatewayadapter.FilterSignatureSensitiveBlocksForRetryWithResolution(body, r.resolveMessagesResolution(reqCtx, target, model), model)
 	}
 	options.Observe = func(notice anthropic.ExchangeNotice) {
-		output.Observe(forward.Notice{
+		output.Observe(conversation.Notice{
 			Platform: notice.Platform, ProviderID: notice.ProviderID, ProviderName: notice.ProviderName,
 			UpstreamStatusCode: notice.UpstreamStatusCode, UpstreamRequestID: notice.UpstreamRequestID,
 			UpstreamURL: notice.UpstreamURL, Kind: notice.Kind, Message: notice.Message, Detail: notice.Detail,
@@ -92,7 +92,7 @@ func (r *Runtime) exchangeOptions(reqCtx context.Context, output HTTPBoundary, s
 		return ""
 	}
 	options.TransportError = func(ctx context.Context, err error, address string) error {
-		return r.transportError(ctx, output, target, err, forward.Notice{UpstreamURL: logredact.SafeUpstreamURL(address)})
+		return r.transportError(ctx, output, target, err, conversation.Notice{UpstreamURL: logredact.SafeUpstreamURL(address)})
 	}
 	options.DebugHeaders = target.Record.Platform == capability.PlatformGemini && r.options.GeminiDebugHeaders
 	return options
@@ -102,7 +102,7 @@ func (r *Runtime) exchangeOptions(reqCtx context.Context, output HTTPBoundary, s
 // building and retains shared exchange settings. Parsed inputs synchronize body
 // replacement into Parsed and input.Body, which stay mutable through the
 // exchange.
-func (r *Runtime) passthroughExchange(reqCtx context.Context, output HTTPBoundary, state *AttemptState, target *gatewayadapter.ExecutionProvider, token, proxy string, input *forward.APIKeyInput) anthropic.ExchangeOptions {
+func (r *Runtime) passthroughExchange(reqCtx context.Context, output HTTPBoundary, state *AttemptState, target *gatewayadapter.ExecutionProvider, token, proxy string, input *conversation.APIKeyInput) anthropic.ExchangeOptions {
 	options := r.exchangeOptions(reqCtx, output, state, target, token, "apikey", input.RequestModel, input.RequestStream, false, proxy, nil, func(body []byte) error {
 		if input.Parsed != nil {
 			if err := input.Parsed.ReplaceBody(body); err != nil {
@@ -124,10 +124,10 @@ func (r *Runtime) passthroughExchange(reqCtx context.Context, output HTTPBoundar
 		return r.dependencies.Transport.DoWithTLS(request, proxy, target.Record.ID, target.Record.Concurrency, r.requestTLS(target))
 	}
 	options.TransportError = func(ctx context.Context, err error, address string) error {
-		return r.transportError(ctx, output, target, err, forward.Notice{UpstreamURL: logredact.SafeUpstreamURL(address), Passthrough: true})
+		return r.transportError(ctx, output, target, err, conversation.Notice{UpstreamURL: logredact.SafeUpstreamURL(address), Passthrough: true})
 	}
 	options.Observe = func(notice anthropic.ExchangeNotice) {
-		output.Observe(forward.Notice{
+		output.Observe(conversation.Notice{
 			Platform: notice.Platform, ProviderID: notice.ProviderID, ProviderName: notice.ProviderName,
 			UpstreamStatusCode: notice.UpstreamStatusCode, UpstreamRequestID: notice.UpstreamRequestID,
 			UpstreamURL: notice.UpstreamURL, Kind: notice.Kind, Message: notice.Message, Detail: notice.Detail, Passthrough: notice.Passthrough,

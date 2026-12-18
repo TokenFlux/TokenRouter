@@ -9,7 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/creative"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/imageforward"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
@@ -34,7 +34,7 @@ type ImageConversion struct {
 }
 
 // FromImages carries parsed multipart bytes straight to GenerateContent.
-func (s *ImageConversion) FromImages(ctx context.Context, c *gin.Context, target *gatewayprovider.ExecutionProvider, parsed *upstream.ImageRequest) (*forward.OpenAIResult, error) {
+func (s *ImageConversion) FromImages(ctx context.Context, c *gin.Context, target *gatewayprovider.ExecutionProvider, parsed *upstream.ImageRequest) (*gatewayexecution.Observation, error) {
 	selected, err := gatewayprovider.ProviderForProtocolAttempt(ctx, target)
 	if err != nil {
 		return nil, err
@@ -44,7 +44,7 @@ func (s *ImageConversion) FromImages(ctx context.Context, c *gin.Context, target
 
 // FromGemini decodes the original body after selection. The inference case
 // only reaches this boundary on a confirmed image-only model.
-func (s *ImageConversion) FromGemini(ctx context.Context, c *gin.Context, target *gatewayprovider.ExecutionProvider, body []byte, clientModel string, stream bool) (*forward.OpenAIResult, error) {
+func (s *ImageConversion) FromGemini(ctx context.Context, c *gin.Context, target *gatewayprovider.ExecutionProvider, body []byte, clientModel string, stream bool) (*gatewayexecution.Observation, error) {
 	req, err := generatecontent.DecodeImageRequest(body)
 	if err != nil {
 		WriteGoogleError(c, http.StatusBadRequest, "Invalid image generation request")
@@ -57,7 +57,7 @@ func (s *ImageConversion) FromGemini(ctx context.Context, c *gin.Context, target
 // execute invokes the resolved endpoint exactly once, then converts only
 // the response presentation. The caller decides whether to try another target.
 // @project-doc docs/architecture/protocol_conversion.md#image_conversion
-func (s *ImageConversion) execute(ctx context.Context, c *gin.Context, target *gatewayprovider.ExecutionProvider, req *ir.Request) (*forward.OpenAIResult, error) {
+func (s *ImageConversion) execute(ctx context.Context, c *gin.Context, target *gatewayprovider.ExecutionProvider, req *ir.Request) (*gatewayexecution.Observation, error) {
 	if s == nil {
 		return nil, errors.New("image conversion is unavailable")
 	}
@@ -97,7 +97,7 @@ func (s *ImageConversion) execute(ctx context.Context, c *gin.Context, target *g
 	if diag.FailoverErr != nil && diag.ObservedImages == 0 && diag.Response == nil {
 		return nil, diag.FailoverErr
 	}
-	var result *forward.OpenAIResult
+	var result *gatewayexecution.Observation
 	if diag.ObservedImages > 0 || diag.Response != nil {
 		result = imageCompletion(req, diag, model, endpoint)
 		result.ProtocolConversion = snapshot
@@ -146,16 +146,14 @@ func (s *ImageConversion) execute(ctx context.Context, c *gin.Context, target *g
 
 // imageCompletion projects disjoint billing counters and inclusive OpenAI
 // presentation counters from the same receipt, even after delivery failure.
-func imageCompletion(req *ir.Request, diag *imageforward.AttemptDiagnostics, model, endpoint string) *forward.OpenAIResult {
-	out := &forward.OpenAIResult{
-		Model: req.Model, UpstreamModel: model, UpstreamResponseModel: diag.ModelVersion,
-		UpstreamEndpoint: endpoint, Stream: req.Stream, RequestID: diag.RequestID,
-		UpstreamResponseServiceTier: diag.ServiceTier, ImageOperation: req.Image.Operation,
-		ImageQuality: diag.SentQuality, ServedImageQuality: diag.ServedImageQuality,
-		ImageInputCount: diag.InputImageCount, ImageCount: diag.ObservedImages, ImageFrameCount: diag.ImageFrameCount,
-		FixedImageTier:   diag.FixedImageTier,
-		ImageInputSize:   req.Image.Size,
-		ImageOutputSizes: diag.ImageOutputSizes,
+func imageCompletion(req *ir.Request, diag *imageforward.AttemptDiagnostics, model, endpoint string) *gatewayexecution.Observation {
+	out := &gatewayexecution.Observation{
+		ModelIdentity:      gatewayexecution.ModelIdentity{Model: req.Model, UpstreamModel: model, UpstreamResponseModel: diag.ModelVersion},
+		UpstreamEndpoint:   endpoint,
+		Stream:             req.Stream,
+		RequestID:          diag.RequestID,
+		ConversationResult: gatewayexecution.ConversationResult{UpstreamResponseServiceTier: diag.ServiceTier},
+		ImageResult:        gatewayexecution.ImageResult{ImageOperation: req.Image.Operation, ImageQuality: diag.SentQuality, ServedImageQuality: diag.ServedImageQuality, ImageInputCount: diag.InputImageCount, ImageCount: diag.ObservedImages, ImageFrameCount: diag.ImageFrameCount, FixedImageTier: diag.FixedImageTier, ImageInputSize: req.Image.Size, ImageOutputSizes: diag.ImageOutputSizes},
 	}
 	if diag.Response != nil {
 		out.ImageCount = max(out.ImageCount, 1)

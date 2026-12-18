@@ -13,14 +13,12 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/compact"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
-	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
-	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -70,66 +68,6 @@ type HTTPInput struct {
 	// OAuth enables usage snapshots. Grok selects platform handling.
 	Stream, OAuth, Grok bool
 	StartedAt           time.Time // forwarding duration origin
-}
-
-// Result contains output observations passed to gateway completion processing.
-// Pointer, header-map, map, and slice fields retain the storage supplied by
-// readers or adapters; conversion callers copy mutable data before changing it.
-type Result struct {
-	// UpstreamResponseModel records the upstream declaration before client model
-	// restoration; it stays empty when the reader observes no vendor model.
-	UpstreamResponseModel    string
-	UpstreamEndpoint         string      // actual request endpoint
-	RequestedReasoningEffort *string     // captured requested effort
-	OpenAIWSMode             bool        // WebSocket execution indicator
-	UpstreamTerminalEvent    string      // observed terminal event
-	ResponseHeaders          http.Header // completion response headers
-	// ImageOutputSize is the observed output tier; ImageSizeSource is its
-	// resolution source.
-	ImageOutputSize, ImageSizeSource string
-	ImageSizeBreakdown               map[string]int               // image counts by size
-	UpstreamWarning                  *forwardcore.UpstreamWarning // observed upstream warning
-	VideoCount                       int                          // observed generated videos
-	VideoResolution                  string                       // generated video resolution
-	// VideoDurationSeconds is generated video duration in seconds; WebSearchCalls
-	// is the billable search-call count.
-	VideoDurationSeconds, WebSearchCalls int
-	AudioUsage                           *protocol.AudioUsage // protocol audio usage
-
-	ClientDisconnect bool // observed client disconnect
-	SearchCount      int  // observed search operations
-	// DeepSeekSearchCalls, DeepSeekFetchCalls, and DeepSeekToolStandalone carry
-	// DeepSeek search/fetch counts and standalone-tool classification into completion.
-	DeepSeekSearchCalls    int  // billable DeepSeek search operations
-	DeepSeekFetchCalls     int  // billable DeepSeek fetch operations
-	DeepSeekToolStandalone bool // true for standalone DeepSeek tool or Alpha Search calls
-	// RequestID is the vendor request identifier; ResponseID is the generated
-	// response identifier.
-	RequestID, ResponseID string
-	Headers               http.Header       // borrowed upstream response headers
-	Usage                 wire.ForwardUsage // inclusive OpenAI token quantities
-	// NativeUsage holds normalized uncached input and cache buckets from Messages.
-	// Completion prefers these complete observations, including cache TTL and speed.
-	NativeUsage *protocol.TokenUsage
-	// Model is the client response model; BillingModel is the charge model;
-	// UpstreamModel is the request model; UpstreamResponseServiceTier is the
-	// vendor-observed tier.
-	Model, BillingModel, UpstreamModel, UpstreamResponseServiceTier string
-	// ServiceTier is the resolved charge tier; ReasoningEffort is the effective
-	// reasoning effort.
-	ServiceTier, ReasoningEffort *string
-	Stream                       bool          // client streaming choice
-	Duration                     time.Duration // elapsed request duration
-	// Timings is captured from the shared observer after response processing.
-	// Callers retain this immutable exchange snapshot until completion copies it for persistence.
-	Timings            *timing.Performance
-	ProtocolConversion *telemetry.ProtocolConversion // bounded protocol transformation diagnostics
-	ImageCount         int                           // observed generated images
-	ImageFrameCount    int                           // encoded output frame billing units
-	// ImageSize is the generated-image tier; ImageInputSize is the input-image
-	// tier.
-	ImageSize, ImageInputSize string
-	ImageOutputSizes          []string // observed image size list
 }
 
 // CompactFailure holds a compaction recovery signal from a response reader.
@@ -195,11 +133,11 @@ type HTTPOptions struct {
 // closure runs per iteration rather than accumulating deferred closes across
 // retries.
 type httpAttemptReadOutcome struct {
-	result           *Result // assembled completion observations when retry is false
-	err              error   // terminal or delivery error when retry is false
-	retryBody        []byte  // adopted replacement payload when retry is true
-	retryModel       string  // adopted replacement model when retry is true
-	retryCompactOnce bool    // requests another exchange iteration with spent Compact budget
+	result           *gatewayexecution.Observation // assembled completion observations when retry is false
+	err              error                         // terminal or delivery error when retry is false
+	retryBody        []byte                        // adopted replacement payload when retry is true
+	retryModel       string                        // adopted replacement model when retry is true
+	retryCompactOnce bool                          // requests another exchange iteration with spent Compact budget
 }
 
 // readHTTPAttemptResponse wraps, reads, and closes one successful HTTP response
@@ -329,11 +267,16 @@ func readHTTPAttemptResponse(ctx context.Context, resp *http.Response, body []by
 	if o.ResolvedServiceTier != nil {
 		resolvedTier = o.ResolvedServiceTier(tier)
 	}
-	result := &Result{
-		RequestID: resp.Header.Get("x-request-id"), ResponseID: responseID, Headers: resp.Header,
-		Usage: *usage, Model: input.OriginalModel, BillingModel: input.BillingModel, UpstreamModel: upstreamModel,
-		UpstreamResponseServiceTier: observedTier, ServiceTier: resolvedTier, ReasoningEffort: input.ReasoningEffort,
-		Stream: input.Stream, Duration: time.Since(input.StartedAt), Timings: performance,
+	result := &gatewayexecution.Observation{
+		RequestID:          resp.Header.Get("x-request-id"),
+		ResponseID:         responseID,
+		UpstreamHeaders:    resp.Header,
+		Usage:              *usage,
+		ModelIdentity:      gatewayexecution.ModelIdentity{Model: input.OriginalModel, BillingModel: input.BillingModel, UpstreamModel: upstreamModel},
+		ConversationResult: gatewayexecution.ConversationResult{UpstreamResponseServiceTier: observedTier, ServiceTier: resolvedTier, ReasoningEffort: input.ReasoningEffort},
+		Stream:             input.Stream,
+		Duration:           time.Since(input.StartedAt),
+		Timings:            performance,
 	}
 	// Observed generated images switch billing to the image identity and carry
 	// size evidence, while text-only results retain the text billing model.
@@ -403,7 +346,7 @@ func logHTTPRecovery(custom func(string, ...any), format string, args ...any) {
 // presentation uses the current response. A reader error returns before
 // ownership binding, usage snapshots, and successful result assembly unless its
 // Compact signal selects a recovery exchange.
-func RunHTTP(ctx context.Context, input HTTPInput, o HTTPOptions) (*Result, error) {
+func RunHTTP(ctx context.Context, input HTTPInput, o HTTPOptions) (*gatewayexecution.Observation, error) {
 	body := input.Body
 	upstreamModel := input.UpstreamModel
 	defaultInstructions := input.DefaultInstructions

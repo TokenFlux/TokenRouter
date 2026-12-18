@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
@@ -166,10 +167,10 @@ func (f *fakeConvertedRawChatPorts) FailoverHTTP(context.Context, *http.Response
 	return f.failoverErr
 }
 
-// SourceErrorResponse records source on f.errSource and returns a stub Result.
-func (f *fakeConvertedRawChatPorts) SourceErrorResponse(_ context.Context, source protocol.ProtocolID, _ *http.Response, _ []byte, model string) (*Result, error) {
+// SourceErrorResponse records source on f.errSource and returns a stub gatewayexecution.Observation.
+func (f *fakeConvertedRawChatPorts) SourceErrorResponse(_ context.Context, source protocol.ProtocolID, _ *http.Response, _ []byte, model string) (*gatewayexecution.Observation, error) {
 	f.errSource = source
-	return &Result{BillingModel: model}, nil
+	return &gatewayexecution.Observation{ModelIdentity: gatewayexecution.ModelIdentity{BillingModel: model}}, nil
 }
 
 // UpdateGrokUsage marks f.grokUsageCalled true when invoked on Grok OAuth 2xx replies.
@@ -251,7 +252,7 @@ func TestRunConvertedRawChat_ResponsesRecoversPlainCarrier(t *testing.T) {
 // TestRunConvertedRawChat_MessagesPreservesPreStrippedEffortAndPreparesModel
 // sends an Anthropic Messages request with StripEffort=true through
 // RunConvertedRawChat. It verifies post-encoding PrepareModel execution,
-// pre-stripped ReasoningEffort retention on Result, and source-protocol HTTP >= 400 error routing.
+// pre-stripped ReasoningEffort retention on gatewayexecution.Observation, and source-protocol HTTP >= 400 error routing.
 func TestRunConvertedRawChat_MessagesPreservesPreStrippedEffortAndPreparesModel(t *testing.T) {
 	reqBody := `{"model":"claude-sonnet-4-5","max_tokens":512,"stream":false,"output_config":{"effort":"high"},"messages":[{"role":"user","content":"summarize"}]}`
 	jsonReply := `{"id":"chatcmpl_m1","object":"chat.completion","created":1760001100,"model":"glm-5","choices":[{"index":0,"message":{"role":"assistant","content":"Summary ready."},"finish_reason":"stop"}],"usage":{"prompt_tokens":18,"completion_tokens":6,"total_tokens":24}}`

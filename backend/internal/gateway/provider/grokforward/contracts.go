@@ -6,7 +6,8 @@ import (
 	"strings"
 	"time"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -66,7 +67,7 @@ type Options struct {
 // Decision separates generic rejection from a classified provider failure.
 type Decision struct {
 	Generic bool
-	Failure *forwardcore.UpstreamFailoverError
+	Failure *failover.UpstreamFailoverError
 }
 
 // Notice describes one upstream HTTP failure for request diagnostics.
@@ -146,7 +147,7 @@ type Ports interface {
 	// HandleError delegates final Responses error output with the effective body
 	// and model. It can return both result and error, and callers return those
 	// values when policy handles the failure.
-	HandleError(context.Context, *http.Response, []byte, string) (*forwardcore.OpenAIResult, error)
+	HandleError(context.Context, *http.Response, []byte, string) (*gatewayexecution.Observation, error)
 	// ShouldMarkTeam reports whether failure evidence requires a team-model quota
 	// cooldown.
 	ShouldMarkTeam(int, []byte) bool

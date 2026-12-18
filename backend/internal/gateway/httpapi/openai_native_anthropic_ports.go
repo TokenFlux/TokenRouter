@@ -7,7 +7,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	protocolforward "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	forward "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
@@ -206,18 +207,18 @@ func (p *openAINativeAnthropicAdapter) DirectOptions() forward.NativeAnthropicOp
 // ResponsesEffort extracts and normalizes recorded effort from a
 // Responses-shaped body.
 func (p *openAINativeAnthropicAdapter) ResponsesEffort(body []byte, models ...string) *string {
-	return protocolforward.ExtractEffort(body, false, capability.NormalizeRecordedOpenAIEffortForModel, models...)
+	return conversation.ExtractEffort(body, false, capability.NormalizeRecordedOpenAIEffortForModel, models...)
 }
 
 // ChatEffort extracts and normalizes recorded effort from a Chat-shaped body.
 func (p *openAINativeAnthropicAdapter) ChatEffort(body []byte, models ...string) *string {
-	return protocolforward.ExtractEffort(body, true, capability.NormalizeRecordedOpenAIEffortForModel, models...)
+	return conversation.ExtractEffort(body, true, capability.NormalizeRecordedOpenAIEffortForModel, models...)
 }
 
 // MapStatus delegates upstream-to-client status mapping for native protocol
 // conversion output.
 func (p *openAINativeAnthropicAdapter) MapStatus(status int) int {
-	return protocolforward.MapStatus(status)
+	return failover.MapStatus(status)
 }
 
 // PrepareNativeMessagesReplay unpacks matching trc1 continuity envelopes or

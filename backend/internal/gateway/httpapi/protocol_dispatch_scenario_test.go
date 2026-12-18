@@ -20,7 +20,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
@@ -169,7 +170,7 @@ func TestGatewayErrorsUseEnglish(t *testing.T) {
 			c, _ := gin.CreateTestContext(recorder)
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil).WithContext(locale.WithLanguage(context.Background(), language))
 			c.Request.Header.Set("Accept-Language", language)
-			WriteAnthropicFailover(c, &forwardcore.UpstreamFailoverError{StatusCode: 529}, "anthropic", stream, nil, func([]byte) bool { return false }, "")
+			WriteAnthropicFailover(c, &failover.UpstreamFailoverError{StatusCode: 529}, "anthropic", stream, nil, func([]byte) bool { return false }, "")
 			require.Contains(t, recorder.Body.String(), `"type":"overloaded_error"`)
 			require.Contains(t, recorder.Body.String(), "Upstream service overloaded")
 		}
@@ -240,13 +241,13 @@ func TestOpenAIAgentIdentityCompatRoutesRecoverInvalidTaskOnce(t *testing.T) {
 		// call invokes the matching Chat or Messages route. Each scenario keeps name,
 		// path and body paired with that callback while registration and the repeated
 		// upstream denial run.
-		call func(*OpenAIResponsesExecutor, context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte) (*forwardcore.OpenAIResult, error)
+		call func(*OpenAIResponsesExecutor, context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte) (*gatewayexecution.Observation, error)
 	}{
 		{
 			name: "chat completions",
 			path: "/v1/chat/completions",
 			body: []byte(`{"model":"gpt-5.4","stream":false,"messages":[{"role":"user","content":"hi"}]}`),
-			call: func(s *OpenAIResponsesExecutor, ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, body []byte) (*forwardcore.OpenAIResult, error) {
+			call: func(s *OpenAIResponsesExecutor, ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, body []byte) (*gatewayexecution.Observation, error) {
 				return s.Text.Chat(ctx, c, provider, body, "", "gpt-5.4")
 			},
 		},
@@ -254,7 +255,7 @@ func TestOpenAIAgentIdentityCompatRoutesRecoverInvalidTaskOnce(t *testing.T) {
 			name: "anthropic messages",
 			path: "/v1/messages",
 			body: []byte(`{"model":"gpt-5.4","stream":false,"max_tokens":32,"messages":[{"role":"user","content":"hi"}]}`),
-			call: func(s *OpenAIResponsesExecutor, ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, body []byte) (*forwardcore.OpenAIResult, error) {
+			call: func(s *OpenAIResponsesExecutor, ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, body []byte) (*gatewayexecution.Observation, error) {
 				return s.Text.Messages(ctx, c, provider, body, "", "gpt-5.4")
 			},
 		},
@@ -567,7 +568,7 @@ func (t tokenContractTarget) ForwardInputTokens(_ context.Context, c *gin.Contex
 	// Fail the first provider before token output so the real adapter must exclude
 	// it and run its release callback before another target succeeds.
 	if t.id == 1 {
-		return &forwardcore.UpstreamFailoverError{StatusCode: http.StatusServiceUnavailable}
+		return &failover.UpstreamFailoverError{StatusCode: http.StatusServiceUnavailable}
 	}
 	c.JSON(http.StatusOK, gin.H{"input_tokens": 17})
 	return nil

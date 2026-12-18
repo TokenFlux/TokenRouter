@@ -12,7 +12,7 @@ import (
 
 	"go.uber.org/zap"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
@@ -99,7 +99,7 @@ type ConvertedRawChatPorts interface {
 	// SourceErrorResponse formats terminal HTTP >= 400 upstream rejections in
 	// source's client error envelope using the replayable body on resp. Callers
 	// retain ownership of closing resp.Body after handling finishes.
-	SourceErrorResponse(ctx context.Context, source protocol.ProtocolID, resp *http.Response, requestBody []byte, model string) (*Result, error)
+	SourceErrorResponse(ctx context.Context, source protocol.ProtocolID, resp *http.Response, requestBody []byte, model string) (*gatewayexecution.Observation, error)
 	// UpdateGrokUsage records parsed Grok OAuth quota-header snapshots on HTTP 2xx
 	// Chat responses and clears recoverable OAuth rate-limit state when quota
 	// headers are absent. Nil executors, providers, or Grok health services return
@@ -151,7 +151,7 @@ func RunConvertedRawChat(
 	body []byte,
 	defaultMappedModel string,
 	p ConvertedRawChatPorts,
-) (*Result, error) {
+) (*gatewayexecution.Observation, error) {
 	if source != protocol.ProtocolAnthropicMessages &&
 		source != protocol.ProtocolOpenAIResponses &&
 		source != protocol.ProtocolGeminiGenerateContent {
@@ -338,7 +338,7 @@ func RunConvertedRawChat(
 	// rejected the response mid-stream or inside an HTTP 200 error envelope.
 	if p.CyberPolicy() {
 		if readErr == nil {
-			readErr = forwardcore.ErrCyberPolicyForwarded
+			readErr = gatewayexecution.ErrCyberPolicyForwarded
 		}
 		return nil, readErr
 	}

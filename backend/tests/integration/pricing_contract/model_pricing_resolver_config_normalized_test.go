@@ -10,7 +10,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
@@ -89,10 +89,9 @@ func recordUsageWithConfigPricing(t *testing.T, requestedModel string, pricings 
 		RateMultiplier: 1,
 	}
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID:    "resp_luna_5256",
-			Model:        requestedModel,
-			BillingModel: requestedModel,
+		Result: &gatewayexecution.Observation{
+			RequestID:     "resp_luna_5256",
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: requestedModel, BillingModel: requestedModel},
 			Usage: openai.ForwardUsage{
 				InputTokens:  1_000_000,
 				OutputTokens: 0,

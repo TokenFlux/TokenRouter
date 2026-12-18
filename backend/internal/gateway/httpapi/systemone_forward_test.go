@@ -19,7 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
@@ -112,7 +112,7 @@ func TestSystemOneTerminalErrorRules(t *testing.T) {
 				target := gatewayprovider.NewExecutionProvider(&provider.Record{ID: 1, Platform: provider.PlatformJev, Type: provider.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "test"}})
 				_, err := executor.Forward(c.Request.Context(), c, target, systemone.ProbeBody("jev-latest", ""))
 				require.Error(t, err)
-				var retry *forward.UpstreamFailoverError
+				var retry *failover.UpstreamFailoverError
 				require.NotErrorAs(t, err, &retry)
 				if platform == "openai" {
 					require.Equal(t, sourceStatus, recorder.Code)
@@ -171,7 +171,7 @@ func TestSystemOnePoolErrorPolicy(t *testing.T) {
 			c.Set("gateway_effective_key", &apikey.APIKey{GroupID: testkit.GroupID()})
 			_, err = executor.Forward(c.Request.Context(), c, target, systemone.ProbeBody("jev-latest", ""))
 			require.Error(t, err)
-			var retry *forward.UpstreamFailoverError
+			var retry *failover.UpstreamFailoverError
 			if tc.wantRetry {
 				require.ErrorAs(t, err, &retry)
 				require.Equal(t, tc.same, retry.RetryableOnSameProvider)
@@ -337,7 +337,7 @@ func TestSystemOneForwardFailurePolicy(t *testing.T) {
 			require.Equal(t, 422, c.Writer.Status())
 			require.True(t, c.Writer.Written())
 		} else {
-			var failure *forward.UpstreamFailoverError
+			var failure *failover.UpstreamFailoverError
 			require.ErrorAs(t, err, &failure)
 			require.Equal(t, "17", http.Header(failure.ResponseHeaders).Get("Retry-After"))
 			require.False(t, c.Writer.Written())

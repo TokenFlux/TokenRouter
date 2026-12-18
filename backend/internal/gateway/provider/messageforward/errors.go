@@ -5,8 +5,10 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
@@ -23,7 +25,7 @@ import (
 // Retry exhaustion first applies explicit provider policy, including custom
 // error code and pool decisions. Default persisted handling is then limited to
 // OAuth status 403 on that path; ordinary failover health uses the first
-// requested model. These decisions are passed to gateway/forward, where error
+// requested model. These decisions are passed to gateway/conversation, where error
 // rules and response commitment determine the final client presentation.
 
 // errorExchange binds upstream failure evidence to provider health and HTTP
@@ -46,14 +48,14 @@ type errorExchange struct {
 // the retained response. It supplies provider identity, response status,
 // request ID, and requested models; caller ownership includes closing any
 // rebuilt body.
-func (r *Runtime) handleError(ctx context.Context, output HTTPBoundary, state *AttemptState, target *gatewayadapter.ExecutionProvider, response *http.Response, models ...string) (*forward.Result, error) {
+func (r *Runtime) handleError(ctx context.Context, output HTTPBoundary, state *AttemptState, target *gatewayadapter.ExecutionProvider, response *http.Response, models ...string) (*gatewayexecution.NativeResult, error) {
 	ports := &errorExchange{runtime: r, output: output, state: state, target: target, response: response}
-	input := forward.ErrorInput{
+	input := conversation.ErrorInput{
 		ProviderID: target.Record.ID, ProviderName: target.Record.Name, ProviderType: target.Record.Type,
 		Platform: target.Record.Platform, RequestID: response.Header.Get("x-request-id"), Status: response.StatusCode,
 		RequestedModels: models, LogBody: r.options.LogErrorBody, LogBodyMaxBytes: r.options.LogErrorBodyMaxBytes,
 	}
-	return forward.AnthropicError(ctx, ports, input)
+	return conversation.AnthropicError(ctx, ports, input)
 }
 
 // ScheduleActivity delegates eligible provider activity scheduling before final
@@ -73,7 +75,7 @@ func (e *errorExchange) ReadBody() ([]byte, error) {
 // observation. Persisted default observation receives the first requested
 // model, while the result supplies the presentation flow generic and retry
 // choices.
-func (e *errorExchange) Health(ctx context.Context, status int, models []string) forward.ErrorDecision {
+func (e *errorExchange) Health(ctx context.Context, status int, models []string) failover.ErrorDecision {
 	decision := provider.ErrorDecisionWithoutPersistence(gatewayadapter.ExecutionErrorPolicy(e.target), status)
 	if e.runtime.dependencies.Health != nil {
 		if len(models) > 0 {
@@ -90,16 +92,16 @@ func (e *errorExchange) Health(ctx context.Context, status int, models []string)
 
 // decision translates a provider health result into generic, failover, and
 // retry choices.
-func (e *errorExchange) decision(decision provider.UpstreamErrorDecision, status int) forward.ErrorDecision {
+func (e *errorExchange) decision(decision provider.UpstreamErrorDecision, status int) failover.ErrorDecision {
 	policy := gatewayadapter.ExecutionErrorPolicy(e.target)
-	return forward.ErrorDecision{Generic: decision.ShouldReturnGenericError(), Failover: decision.ShouldFailover(policy, status, false), RetrySameProvider: decision.RetryableOnSameProvider(policy, status)}
+	return failover.ErrorDecision{Generic: decision.ShouldReturnGenericError(), Failover: decision.ShouldFailover(policy, status, false), RetrySameProvider: decision.RetryableOnSameProvider(policy, status)}
 }
 
 // Failover constructs the failure signal for the outer provider loop. It
 // retains the supplied diagnostic bytes, and retry carries same-provider replay
 // permission selected by the error handling flow.
 func (e *errorExchange) Failover(status int, body []byte, retry bool) error {
-	return &forward.UpstreamFailoverError{StatusCode: status, ResponseHeaders: e.response.Header.Clone(), ResponseBody: body, RetryableOnSameProvider: retry}
+	return &failover.UpstreamFailoverError{StatusCode: status, ResponseHeaders: e.response.Header.Clone(), ResponseBody: body, RetryableOnSameProvider: retry}
 }
 
 // Commit records semantic response commitment through the current HTTP
@@ -144,8 +146,8 @@ func (e *errorExchange) SetError(status int, message, detail string) {
 
 // Observe appends the failure fields used by this error adapter to HTTP
 // diagnostics.
-func (e *errorExchange) Observe(notice forward.Notice) {
-	e.output.Observe(forward.Notice{
+func (e *errorExchange) Observe(notice conversation.Notice) {
+	e.output.Observe(conversation.Notice{
 		Platform: notice.Platform, ProviderID: notice.ProviderID,
 		UpstreamStatusCode: notice.UpstreamStatusCode, UpstreamRequestID: notice.UpstreamRequestID,
 		Kind: notice.Kind, Message: notice.Message, Detail: notice.Detail,

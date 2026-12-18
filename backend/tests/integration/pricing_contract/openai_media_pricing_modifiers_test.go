@@ -11,7 +11,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -69,7 +69,7 @@ func TestOpenAIMediaPricingUsesModifierOnlyCards(t *testing.T) {
 					resolved := svc.ResolveConfigPricing(context.Background(), model, gatewaycapture.ProjectCompletionKey(key))
 					require.NotNil(t, resolved)
 					require.Equal(t, pricing.PricingSourceCatalog, resolved.Source)
-					result := &forwardcore.OpenAIResult{Model: model, ReasoningEffort: &effort, ImageCount: 1}
+					result := &gatewayexecution.Observation{ModelIdentity: gatewayexecution.ModelIdentity{Model: model}, ConversationResult: gatewayexecution.ConversationResult{ReasoningEffort: &effort}, ImageResult: gatewayexecution.ImageResult{ImageCount: 1}}
 					if media == "video" {
 						result.ImageCount, result.VideoCount = 0, 1
 						result.VideoDurationSeconds = 8
@@ -98,11 +98,11 @@ func TestOpenAIMediaModifiersPreserveInheritedRequestBilling(t *testing.T) {
 	for _, mode := range []routing.BillingMode{routing.BillingModeImage, routing.BillingModeVideo} {
 		t.Run(string(mode), func(t *testing.T) {
 			model := "gpt-image-1"
-			result := &forwardcore.OpenAIResult{Model: model, ImageCount: 2}
+			result := &gatewayexecution.Observation{ModelIdentity: gatewayexecution.ModelIdentity{Model: model}, ImageResult: gatewayexecution.ImageResult{ImageCount: 2}}
 			wantTotal, rate := 0.5, 0.7
 			if mode == routing.BillingModeVideo {
 				model = "grok-imagine-video"
-				result = &forwardcore.OpenAIResult{Model: model, VideoCount: 2, VideoDurationSeconds: 8}
+				result = &gatewayexecution.Observation{ModelIdentity: gatewayexecution.ModelIdentity{Model: model}, VideoResult: gatewayexecution.VideoResult{VideoCount: 2, VideoDurationSeconds: 8}}
 				wantTotal, rate = 4, 0.8
 			}
 			billing := newCalculator(nil)

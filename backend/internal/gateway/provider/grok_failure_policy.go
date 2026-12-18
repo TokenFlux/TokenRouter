@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -67,7 +67,7 @@ func grokShouldSwitch(statusCode int, responseBody []byte, decision grok.GrokUps
 // GrokFailure returns the single recovery decision for native, converted and
 // media endpoints. Nil leaves terminal presentation to the current protocol.
 // Health may veto reuse. Pool eligibility can never undo a quota or billing denial.
-func GrokFailure(target *ExecutionProvider, status int, headers http.Header, body []byte, health providercore.UpstreamErrorDecision) *forwardcore.UpstreamFailoverError {
+func GrokFailure(target *ExecutionProvider, status int, headers http.Header, body []byte, health providercore.UpstreamErrorDecision) *failover.UpstreamFailoverError {
 	if target == nil || !target.View().IsGrok() || health.ShouldReturnGenericError() || grok.IsGrokContentPolicyRejection(status, body) {
 		return nil
 	}
@@ -80,8 +80,8 @@ func GrokFailure(target *ExecutionProvider, status int, headers http.Header, bod
 
 // grokProviderFailure also serves auxiliary paths whose protocol has already
 // determined that switching is possible. Reuse remains subject to all vetoes.
-func grokProviderFailure(target *ExecutionProvider, status int, headers http.Header, body []byte, health providercore.UpstreamErrorDecision, evidence grok.GrokUpstreamFailureDecision) *forwardcore.UpstreamFailoverError {
-	f := forwardcore.UpstreamFailoverError{
+func grokProviderFailure(target *ExecutionProvider, status int, headers http.Header, body []byte, health providercore.UpstreamErrorDecision, evidence grok.GrokUpstreamFailureDecision) *failover.UpstreamFailoverError {
+	f := failover.UpstreamFailoverError{
 		StatusCode: status, ResponseHeaders: headers, ResponseBody: body,
 		ProviderBlocked: evidence.QuotaExhausted() || evidence.Class == grok.GrokFailureCompatibility || health.BlocksReuse(),
 	}
@@ -100,9 +100,9 @@ func grokProviderFailure(target *ExecutionProvider, status int, headers http.Hea
 // stream with no data. Grok platform targets allow one same-provider replay
 // before a deadline measured by idle from now; the handler also enforces its
 // request-wide budget.
-func GrokStreamIdleFailure(provider *ExecutionProvider, idle time.Duration) *forwardcore.UpstreamFailoverError {
+func GrokStreamIdleFailure(provider *ExecutionProvider, idle time.Duration) *failover.UpstreamFailoverError {
 	msg := fmt.Sprintf("Grok stream idle timeout after %s with no upstream data", idle.Round(time.Second))
-	return &forwardcore.UpstreamFailoverError{
+	return &failover.UpstreamFailoverError{
 		StatusCode:               502,
 		ResponseBody:             []byte(`{"error":{"code":"empty_upstream","message":"` + strings.ReplaceAll(msg, `"`, `'`) + `"}}`),
 		SafeToFailoverAfterWrite: true,

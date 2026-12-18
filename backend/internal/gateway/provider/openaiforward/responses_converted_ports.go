@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -55,7 +56,7 @@ type ConvertedResponsesPorts interface {
 	// DispatchMessages delegates non-Responses Messages routes using the raw
 	// client body, prompt-cache seed, and fallback model. Returned results and
 	// errors pass directly back to the outer caller.
-	DispatchMessages(context.Context, Dispatch, []byte, string, string) (*Result, error)
+	DispatchMessages(context.Context, Dispatch, []byte, string, string) (*gatewayexecution.Observation, error)
 	// PrepareChat resolves the selected provider attempt, resets request
 	// observations, and returns its Chat capability and protocol profile.
 	// Identity preparation errors abort the attempt before body inspection.
@@ -63,7 +64,7 @@ type ConvertedResponsesPorts interface {
 	// DispatchChat delegates non-Responses Chat routes using the prepared
 	// request bytes, prompt-cache seed, and fallback model. Returned results and
 	// errors pass directly back to the outer caller.
-	DispatchChat(context.Context, Dispatch, []byte, string, string) (*Result, error)
+	DispatchChat(context.Context, Dispatch, []byte, string, string) (*gatewayexecution.Observation, error)
 	// DefaultChat reports whether dynamic Chat attempt policy selects raw Chat execution.
 	DefaultChat() bool
 	// ClientAllowed evaluates Codex official-client restrictions on Chat ingress requests.
@@ -204,7 +205,7 @@ type ConvertedResponsesPorts interface {
 	// SourceErrorResponse presents terminal HTTP >= 400 upstream rejections in
 	// source's client error format using the replayable body on r. Callers keep
 	// ownership of closing r.Body after handling finishes.
-	SourceErrorResponse(source protocol.ProtocolID, r *http.Response, model string) (*Result, error)
+	SourceErrorResponse(source protocol.ProtocolID, r *http.Response, model string) (*gatewayexecution.Observation, error)
 
 	// UpdateGrokUsage records Grok OAuth quota headers on HTTP 2xx responses.
 	UpdateGrokUsage(ctx context.Context, model string, h http.Header, status int)

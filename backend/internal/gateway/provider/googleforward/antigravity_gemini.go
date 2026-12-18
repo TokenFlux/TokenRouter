@@ -4,7 +4,8 @@ import (
 	"context"
 	"time"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -24,8 +25,8 @@ import (
 // completion observations.
 func (s *Antigravity) ForwardGemini(
 	ctx context.Context, output Output, provider *gatewayprovider.ExecutionProvider,
-	originalModel, action string, stream bool, body []byte, options ...forwardcore.GeminiSessionOption,
-) (*forwardcore.Result, error) {
+	originalModel, action string, stream bool, body []byte, options ...conversation.GeminiSessionOption,
+) (*gatewayexecution.NativeResult, error) {
 	ctx = requeststate.WithClientProtocol(ctx, protocol.ProtocolGeminiGenerateContent)
 	if routing.ModelAttributesFromContext(ctx) == nil {
 		ctx = routing.WithModelAttributes(ctx, s.Attributes)
@@ -33,14 +34,14 @@ func (s *Antigravity) ForwardGemini(
 	c := &attempt{Output: output}
 
 	start := time.Now()
-	opts := forwardcore.GeminiSession{}
+	opts := conversation.GeminiSession{}
 	for _, apply := range options {
 		if apply != nil {
 			apply(&opts)
 		}
 	}
 	adapter := &geminiExecutionAdapter{s: s, c: c, provider: provider, ctx: ctx, originalModel: originalModel}
-	input := forwardcore.GeminiInput{
+	input := conversation.GeminiInput{
 		StartedAt:      start,
 		Model:          originalModel,
 		Action:         action,
@@ -55,6 +56,6 @@ func (s *Antigravity) ForwardGemini(
 		Prefix:         logPrefix(c.GetHeader("session_id"), provider.Record.Name),
 	}
 	adapter.prefix = input.Prefix
-	result, err := forwardcore.Gemini(ctx, adapter, input)
+	result, err := conversation.Gemini(ctx, adapter, input)
 	return result, err
 }

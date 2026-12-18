@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
@@ -242,7 +242,9 @@ func (*passthroughReplayTestPort) NormalizeTerminal(event string) string {
 func (*passthroughReplayTestPort) NormalizeTier(tier string) string { return tier }
 
 // Warning returns nil because no upstream error frames are emitted in this suite.
-func (*passthroughReplayTestPort) Warning(string, []byte) *forwardcore.UpstreamWarning { return nil }
+func (*passthroughReplayTestPort) Warning(string, []byte) *gatewayexecution.UpstreamWarning {
+	return nil
+}
 
 // BeforeWrite permits every downstream text frame without triggering provider failover.
 func (*passthroughReplayTestPort) BeforeWrite(context.Context, string, []byte, bool, map[string][]string) error {

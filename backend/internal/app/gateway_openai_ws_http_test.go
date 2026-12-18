@@ -28,7 +28,8 @@ import (
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	httptestkit "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/testkit"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -228,7 +229,7 @@ func TestResponsesWebSocketCredentialFailoverLoop(t *testing.T) {
 		cancel()
 		var closeErr coderws.CloseError
 		require.ErrorAs(t, err, &closeErr)
-		require.Contains(t, closeErr.Reason, forwardcore.GrokCredentialUnavailableClientMessage)
+		require.Contains(t, closeErr.Reason, failover.GrokCredentialUnavailableClientMessage)
 		require.Equal(t, 1, repo.selectorCalls())
 		require.Empty(t, upstream.providerHits())
 	})
@@ -267,8 +268,8 @@ func TestOpsWebSocketCredentialFailoverSuccessDoesNotCreateRequestError(t *testi
 	router.Use(gatewayhttp.OpsErrorLoggerMiddleware(ops, queue, gatewayhttp.OpsObservationAccess{}))
 	router.GET("/openai/v1/responses", func(c *gin.Context) {
 		c.Set(gatewayhttp.OpsUpstreamErrorsKey, []*opscore.OpsUpstreamErrorEvent{{
-			Stage: string(forwardcore.GatewayFailureStageProviderAuth), Scope: string(forwardcore.GatewayFailureScopeProvider),
-			Reason: string(forwardcore.GrokCredentialReasonRevoked), Message: "Grok OAuth credentials require provider action",
+			Stage: string(failover.GatewayFailureStageProviderAuth), Scope: string(failover.GatewayFailureScopeProvider),
+			Reason: string(failover.GrokCredentialReasonRevoked), Message: "Grok OAuth credentials require provider action",
 		}})
 	})
 
@@ -282,12 +283,12 @@ func TestOpsWebSocketCredentialFailoverSuccessDoesNotCreateRequestError(t *testi
 	require.Equal(t, int64(1), queue.health.Length)
 	job := <-queue.jobs
 	require.Equal(t, http.StatusOK, job.entry.StatusCode)
-	require.Equal(t, string(forwardcore.GatewayFailureStageProviderAuth), job.entry.ErrorPhase)
+	require.Equal(t, string(failover.GatewayFailureStageProviderAuth), job.entry.ErrorPhase)
 	require.NotNil(t, job.entry.UpstreamErrorsJSON)
 	events, err := opscore.ParseOpsUpstreamErrors(*job.entry.UpstreamErrorsJSON)
 	require.NoError(t, err)
 	require.Len(t, events, 1)
-	require.Equal(t, string(forwardcore.GatewayFailureStageProviderAuth), events[0].Stage)
+	require.Equal(t, string(failover.GatewayFailureStageProviderAuth), events[0].Stage)
 }
 
 // TestOpsWebSocketCredentialFailoverExhaustedIsRecorded presents exhausted
@@ -301,14 +302,14 @@ func TestOpsWebSocketCredentialFailoverExhaustedIsRecorded(t *testing.T) {
 	router.Use(gatewayhttp.OpsErrorLoggerMiddleware(ops, queue, gatewayhttp.OpsObservationAccess{}))
 	router.GET("/openai/v1/responses", func(c *gin.Context) {
 		c.Set(gatewayhttp.OpsUpstreamErrorsKey, []*opscore.OpsUpstreamErrorEvent{{
-			Stage: string(forwardcore.GatewayFailureStageProviderAuth), Scope: string(forwardcore.GatewayFailureScopeProvider),
-			Reason: string(forwardcore.GrokCredentialReasonRevoked), Message: "Grok OAuth credentials require provider action",
+			Stage: string(failover.GatewayFailureStageProviderAuth), Scope: string(failover.GatewayFailureScopeProvider),
+			Reason: string(failover.GrokCredentialReasonRevoked), Message: "Grok OAuth credentials require provider action",
 		}})
-		closeOpenAIWSFailoverExhausted(c, nil, &forwardcore.UpstreamFailoverError{
-			Stage:              forwardcore.GatewayFailureStageProviderAuth,
-			Scope:              forwardcore.GatewayFailureScopeProvider,
-			Reason:             forwardcore.GrokCredentialReasonRevoked,
-			NextProviderAction: forwardcore.NextProviderStop,
+		closeOpenAIWSFailoverExhausted(c, nil, &failover.UpstreamFailoverError{
+			Stage:              failover.GatewayFailureStageProviderAuth,
+			Scope:              failover.GatewayFailureScopeProvider,
+			Reason:             failover.GrokCredentialReasonRevoked,
+			NextProviderAction: failover.NextProviderStop,
 		})
 	})
 
@@ -323,7 +324,7 @@ func TestOpsWebSocketCredentialFailoverExhaustedIsRecorded(t *testing.T) {
 	job := <-queue.jobs
 	require.Equal(t, "provider_auth", job.entry.ErrorPhase)
 	require.Equal(t, http.StatusServiceUnavailable, job.entry.StatusCode)
-	require.Equal(t, forwardcore.GrokCredentialUnavailableClientMessage, job.entry.ErrorMessage)
+	require.Equal(t, failover.GrokCredentialUnavailableClientMessage, job.entry.ErrorMessage)
 }
 
 // TestOpenAIResponsesWebSocket_SetsClientTransportWSWhenUpgradeValid sends
@@ -742,9 +743,9 @@ func TestOpenAIRecordForwardResultCyberWarning_RecordsWSV2TerminalWarning(t *tes
 			Name: "openai-1",
 		},
 	}
-	result := &forwardcore.OpenAIResult{
-		Model: "gpt-5.4",
-		UpstreamWarning: &forwardcore.UpstreamWarning{
+	result := &gatewayexecution.Observation{
+		ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.4"},
+		UpstreamWarning: &gatewayexecution.UpstreamWarning{
 			ResponseBody: []byte(`{"type":"response.failed","response":{"error":{"message":"This request may pose a cybersecurity risk."}}}`),
 			Message:      "This request may pose a cybersecurity risk.",
 		},
@@ -796,7 +797,7 @@ func TestOpenAIRecordForwardErrorCyberWarning_RecordsWSV2TerminalWarning(t *test
 		},
 	}
 	err = fmt.Errorf("openai ws fallback: missing_final_response: %w", &openAIHandlerTestWarningError{
-		warning: &forwardcore.UpstreamWarning{
+		warning: &gatewayexecution.UpstreamWarning{
 			ResponseBody: []byte(`{"type":"response.failed","error":{"type":"safety_error","message":"This request has been flagged for potentially high-risk cyber activity."}}`),
 			Message:      "This request has been flagged for potentially high-risk cyber activity.",
 		},
@@ -2669,6 +2670,6 @@ func TestOpenAIResponsesWebSocket_LocalWarmupBindsOwnerWithoutProviderAffinity(t
 // closeOpenAIWSFailoverExhausted presents a provider failure through the shared
 // WebSocket close helper. It delegates error classification to
 // FailoverPresentation and records stream failure in Ops even when conn is nil.
-func closeOpenAIWSFailoverExhausted(c *gin.Context, conn *coderws.Conn, err *forwardcore.UpstreamFailoverError) {
+func closeOpenAIWSFailoverExhausted(c *gin.Context, conn *coderws.Conn, err *failover.UpstreamFailoverError) {
 	gatewayhttp.CloseResponsesWSFailure(c, conn, wshttp.FailoverPresentation(err), gatewayhttp.MarkOpsStreamFailure)
 }

@@ -8,7 +8,9 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -22,8 +24,8 @@ import (
 // ForwardPorts binds synchronous selected-provider execution and request
 // preparation callbacks.
 type ForwardPorts struct {
-	ForwardAntigravityGemini func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, string, string, bool, []byte, ...forwardcore.GeminiSessionOption) (*forwardcore.Result, error)
-	ForwardGeminiNative      func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, string, string, bool, []byte) (*forwardcore.Result, error)
+	ForwardAntigravityGemini func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, string, string, bool, []byte, ...conversation.GeminiSessionOption) (*gatewayexecution.NativeResult, error)
+	ForwardGeminiNative      func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, string, string, bool, []byte) (*gatewayexecution.NativeResult, error)
 
 	ForwardGeminiCountTokens func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, []byte, string, string) error
 	GeminiAttributes         *routing.ModelAttributeService
@@ -32,7 +34,7 @@ type ForwardPorts struct {
 	// eligibility before forwarding. A failure can write HTTP output and
 	// ends this attempted exchange.
 	EnforceOpenAIClientPolicyForRequest func(ctx context.Context, c *gin.Context, provider *gatewaycapture.ExecutionProvider, body []byte, tlsRouterMatch egress.TLSFingerprintRouterMatchResult) error
-	Exchange                            func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, gatewayhttp.TextExchange) (*forwardcore.OpenAIResult, error)
+	Exchange                            func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, gatewayhttp.TextExchange) (*gatewayexecution.Observation, error)
 	// MatchOpenAITLSFingerprintRouterForRequest resolves the chosen
 	// provider's TLS route from current HTTP client metadata before request
 	// construction.
@@ -46,7 +48,7 @@ type ForwardPorts struct {
 // SelectionPorts binds compatible selection, scheduling feedback, and quota
 // observations.
 type SelectionPorts struct {
-	TempUnschedule func(context.Context, int64, *forwardcore.UpstreamFailoverError)
+	TempUnschedule func(context.Context, int64, *failover.UpstreamFailoverError)
 
 	// selection-specific schedule feedback callback
 	ReportSelection func(*gatewaycapture.SelectionResult, int64, string, bool, *int)

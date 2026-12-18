@@ -1,4 +1,4 @@
-package forward
+package conversation
 
 import (
 	"bytes"
@@ -9,6 +9,8 @@ import (
 
 	"github.com/tidwall/gjson"
 
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -40,7 +42,7 @@ import (
 // closure. HTTP errors stop before acceptance; classified stream errors use
 // health plus writer commitment, and other stream failures retain positive usage
 // only when the error does not carry a failover signal.
-func Messages(ctx context.Context, p MessagePorts, in MessageInput, parsed *requeststate.ParsedRequest) (*Result, error) {
+func Messages(ctx context.Context, p MessagePorts, in MessageInput, parsed *requeststate.ParsedRequest) (*gatewayexecution.NativeResult, error) {
 	startTime := time.Now()
 	if parsed == nil {
 		return nil, fmt.Errorf("parse request: empty request")
@@ -240,15 +242,18 @@ func Messages(ctx context.Context, p MessagePorts, in MessageInput, parsed *requ
 
 	var resp *ExchangeResponse
 	lastWireBody := body
-	var earlyResult *Result
+	var earlyResult *gatewayexecution.NativeResult
 	stopped := false
 	var streamResult *StreamOutcome
 	writerSizeBeforeStream := 0
 	before := func(ctx context.Context, response *ExchangeResponse, wire []byte) (bool, error) {
 		resp = response
 		lastWireBody = wire
-		early := func(result *Result, err error) (bool, error) { earlyResult = result; return true, err }
-		if resp.StatusCode >= 400 && ShouldFailover(resp.StatusCode) {
+		early := func(result *gatewayexecution.NativeResult, err error) (bool, error) {
+			earlyResult = result
+			return true, err
+		}
+		if resp.StatusCode >= 400 && failover.ShouldFailover(resp.StatusCode) {
 			// Preserve captured partial bytes despite a read error; resetting makes
 			// that evidence available for the policy reader before the selected
 			// failover error retains the local byte slice.
@@ -374,7 +379,7 @@ func Messages(ctx context.Context, p MessagePorts, in MessageInput, parsed *requ
 			if raw, ok := p.StreamError(err); ok {
 				body := []byte(raw)
 				semanticStatus := 403
-				var semanticDecision ErrorDecision
+				var semanticDecision failover.ErrorDecision
 				// An overload event before any new stream bytes uses synthetic 529
 				// health policy. Size excludes heartbeat traffic, while Written below
 				// determines whether a plain JSON error can still be presented.
@@ -453,7 +458,7 @@ func Messages(ctx context.Context, p MessagePorts, in MessageInput, parsed *requ
 	if resp == nil {
 		return nil, err
 	}
-	return &Result{
+	return &gatewayexecution.NativeResult{
 		RequestID:                   resp.RequestID,
 		UpstreamHeaders:             resp.Headers,
 		Usage:                       *usage,

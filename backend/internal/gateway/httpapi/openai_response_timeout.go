@@ -9,7 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
@@ -56,7 +56,7 @@ func (p *OpenAIResponseOutput) FirstOutputFailure(
 	timeout time.Duration,
 	phase string,
 	responseHeaders http.Header,
-) *forwardcore.UpstreamFailoverError {
+) *failover.UpstreamFailoverError {
 	elapsed := time.Since(startTime)
 	logging.LegacyPrintf(
 		"service.openai_gateway",
@@ -74,7 +74,7 @@ func (p *OpenAIResponseOutput) FirstOutputFailure(
 	if p.Observer != nil {
 		p.Observer.Core.HandleStreamTimeout(ctx, gatewayprovider.ExecutionRecord(provider), originalModel)
 	}
-	return &forwardcore.UpstreamFailoverError{
+	return &failover.UpstreamFailoverError{
 		StatusCode:      http.StatusGatewayTimeout,
 		ResponseBody:    []byte(`{"error":{"type":"first_output_timeout","message":"Upstream produced no output before the deadline"}}`),
 		ResponseHeaders: responseHeaders.Clone(), SafeToFailoverAfterWrite: true,

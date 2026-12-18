@@ -23,7 +23,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	billingcore "github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
@@ -424,7 +425,7 @@ func TestForwardAsChatCompletions_OpenAICompatibleRawUsageGuard(t *testing.T) {
 				return
 			}
 			require.Nil(t, result)
-			var failoverErr *forwardcore.UpstreamFailoverError
+			var failoverErr *failover.UpstreamFailoverError
 			require.ErrorAs(t, err, &failoverErr)
 			require.Equal(t, http.StatusBadGateway, failoverErr.StatusCode)
 			require.Equal(t, "grok_missing_usage", gjson.GetBytes(failoverErr.ResponseBody, "error.code").String())
@@ -696,7 +697,7 @@ func TestForwardAsChatCompletions_TransportErrorFailsOver(t *testing.T) {
 	result, err := svc.Text.Chat(context.Background(), c, provider, body, "", "gpt-5.4")
 
 	require.Nil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.True(t, errors.As(err, &failoverErr), "transport error must trigger provider failover")
 	require.Equal(t, http.StatusBadGateway, failoverErr.StatusCode)
 	require.Len(t, upstream.requests, 1)
@@ -1033,7 +1034,7 @@ func TestForwardAsChatCompletions_BufferedContextWindowResponseFailedReturnsErro
 	result, err := svc.Text.Chat(context.Background(), c, provider, body, "", "gpt-5.5")
 	require.Error(t, err)
 	require.Nil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.False(t, errors.As(err, &failoverErr))
 	require.True(t, c.Writer.Written())
 	require.Equal(t, http.StatusBadGateway, rec.Code)
@@ -1084,7 +1085,7 @@ func TestForwardAsChatCompletions_StreamContextWindowResponseFailedReturnsErrorW
 	result, err := svc.Text.Chat(context.Background(), c, provider, body, "", "gpt-5.5")
 	require.Error(t, err)
 	require.NotNil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.False(t, errors.As(err, &failoverErr))
 	require.True(t, c.Writer.Written())
 	require.Equal(t, http.StatusBadGateway, rec.Code)
@@ -1129,7 +1130,7 @@ func TestForwardAsChatCompletions_StreamBareErrorAfterOutputDoesNotFailOver(t *t
 
 	require.Error(t, err)
 	require.NotNil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.False(t, errors.As(err, &failoverErr))
 	require.Contains(t, rec.Body.String(), "partial")
 	require.Contains(t, rec.Body.String(), "temporary upstream failure")
@@ -1178,7 +1179,7 @@ func TestForwardAsChatCompletions_StreamCyberPolicyNoFailover(t *testing.T) {
 	}
 
 	_, err := svc.Text.Chat(context.Background(), c, provider, body, "", "gpt-5.5")
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.False(t, errors.As(err, &failoverErr), "cyber must NOT trigger failover")
 	require.NotNil(t, GetOpsCyberPolicy(c), "cyber mark must be set")
 	respBody := rec.Body.String()
@@ -1392,7 +1393,7 @@ func TestForwardAsChatCompletions_TerminalUsageWithoutUpstreamCloseReturns(t *te
 		// together in one channel value, so assertions inspect the observation
 		// associated with that operation's returned failure.
 		// forwarding result observation
-		result *forwardcore.OpenAIResult
+		result *gatewayexecution.Observation
 		err    error // forwarding operation error
 	}
 	// Publish through a buffered result so the worker can finish even if the
@@ -1472,7 +1473,7 @@ func TestForwardAsChatCompletions_EventNamedTerminalWithoutUpstreamCloseReturns(
 		// together in one channel value, so assertions inspect the observation
 		// associated with that operation's returned failure.
 		// forwarding result observation
-		result *forwardcore.OpenAIResult
+		result *gatewayexecution.Observation
 		err    error // forwarding operation error
 	}
 	// Publish through a buffered result so the worker can finish even if the
@@ -1592,7 +1593,7 @@ func TestForwardAsChatCompletions_BufferedTerminalWithoutUpstreamCloseReturns(t 
 		// together in one channel value, so assertions inspect the observation
 		// associated with that operation's returned failure.
 		// forwarding result observation
-		result *forwardcore.OpenAIResult
+		result *gatewayexecution.Observation
 		err    error // forwarding operation error
 	}
 	// Publish through a buffered result so the worker can finish even if the
@@ -1787,7 +1788,7 @@ func TestForwardGrokChatViaResponsesNonStreamingRejectsCompletedResponseWithoutU
 	result, err := service.Text.Chat(context.Background(), c, provider, body, "", "")
 
 	require.Nil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.Equal(t, http.StatusBadGateway, failoverErr.StatusCode)
 	require.Equal(t, "grok_missing_usage", gjson.GetBytes(failoverErr.ResponseBody, "error.code").String())
@@ -2106,7 +2107,7 @@ func TestForwardGrokChatViaResponses429UsesGrokRateLimitPolicy(t *testing.T) {
 	result, err := svc.Text.Chat(context.Background(), c, provider, body, "", "")
 	require.Error(t, err)
 	require.Nil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.True(t, errors.As(err, &failoverErr))
 	require.Equal(t, http.StatusTooManyRequests, failoverErr.StatusCode)
 	require.Equal(t, "45", http.Header(failoverErr.ResponseHeaders).Get("Retry-After"))
@@ -2147,7 +2148,7 @@ func TestForwardGrokRawChat429PreservesRetryAfter(t *testing.T) {
 
 	require.Error(t, err)
 	require.Nil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.Equal(t, http.StatusTooManyRequests, failoverErr.StatusCode)
 	require.Equal(t, "45", http.Header(failoverErr.ResponseHeaders).Get("Retry-After"))
@@ -2421,7 +2422,7 @@ func TestForwardAsChatCompletionsForGrokAPIKeyRejectsNonStreamingResponseWithout
 	result, err := service.Text.Chat(context.Background(), c, provider, body, "", "")
 
 	require.Nil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.Equal(t, http.StatusBadGateway, failoverErr.StatusCode)
 	require.Equal(t, "grok_missing_usage", gjson.GetBytes(failoverErr.ResponseBody, "error.code").String())
@@ -2694,7 +2695,7 @@ func TestForwardAsChatCompletions_ResponseFailedCustomErrorMissReturnsGeneric500
 	_, err := svc.Text.Chat(context.Background(), c, provider, body, "", "")
 
 	require.Error(t, err)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.False(t, errors.As(err, &failoverErr))
 	require.Equal(t, http.StatusInternalServerError, rec.Code)
 	require.Equal(t, "Upstream gateway error", gjson.GetBytes(rec.Body.Bytes(), "error.message").String())
@@ -2727,7 +2728,7 @@ func TestForwardAsChatCompletions_ResponseFailedCustomNonDefaultStatusFailsOver(
 
 	_, err := svc.Text.Chat(context.Background(), c, provider, body, "", "")
 
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.Equal(t, http.StatusUnprocessableEntity, failoverErr.StatusCode)
 	require.False(t, failoverErr.RetryableOnSameProvider)
@@ -4289,8 +4290,8 @@ func TestForwardAsAnthropic_TerminalUsageWithoutUpstreamCloseReturns(t *testing.
 		// result and err are captured by the same forwarding worker and published
 		// together in one channel value, so assertions inspect the observation
 		// associated with that operation's returned failure.
-		result *forwardcore.OpenAIResult // forwarding result observation
-		err    error                     // forwarding operation error
+		result *gatewayexecution.Observation // forwarding result observation
+		err    error                         // forwarding operation error
 	}
 	// A buffered result lets the worker publish after a wait timeout; deferred
 	// body closure releases the blocking fixture if terminal-driven return did not occur.
@@ -4364,8 +4365,8 @@ func TestForwardAsAnthropic_EventNamedTerminalWithoutUpstreamCloseReturns(t *tes
 		// result and err are captured by the same forwarding worker and published
 		// together in one channel value, so assertions inspect the observation
 		// associated with that operation's returned failure.
-		result *forwardcore.OpenAIResult // forwarding result observation
-		err    error                     // forwarding operation error
+		result *gatewayexecution.Observation // forwarding result observation
+		err    error                         // forwarding operation error
 	}
 	// A buffered result lets the worker publish after a wait timeout; deferred
 	// body closure releases the blocking fixture if terminal-driven return did not occur.
@@ -4442,8 +4443,8 @@ func TestForwardAsAnthropic_EventNamedTerminalWithKeepaliveReturns(t *testing.T)
 		// result and err are captured by the same forwarding worker and published
 		// together in one channel value, so assertions inspect the observation
 		// associated with that operation's returned failure.
-		result *forwardcore.OpenAIResult // forwarding result observation
-		err    error                     // forwarding operation error
+		result *gatewayexecution.Observation // forwarding result observation
+		err    error                         // forwarding operation error
 	}
 	// A buffered result lets the worker publish after a wait timeout; deferred
 	// body closure releases the blocking fixture if terminal-driven return did not occur.
@@ -4511,8 +4512,8 @@ func TestForwardAsAnthropic_BufferedTerminalWithoutUpstreamCloseReturns(t *testi
 		// result and err are captured by the same forwarding worker and published
 		// together in one channel value, so assertions inspect the observation
 		// associated with that operation's returned failure.
-		result *forwardcore.OpenAIResult // forwarding result observation
-		err    error                     // forwarding operation error
+		result *gatewayexecution.Observation // forwarding result observation
+		err    error                         // forwarding operation error
 	}
 	// A buffered result lets the worker publish after a wait timeout; deferred
 	// body closure releases the blocking fixture if terminal-driven return did not occur.
@@ -4587,8 +4588,8 @@ func TestForwardAsAnthropic_BufferedEventNamedTerminalWithoutUpstreamCloseReturn
 		// result and err are captured by the same forwarding worker and published
 		// together in one channel value, so assertions inspect the observation
 		// associated with that operation's returned failure.
-		result *forwardcore.OpenAIResult // forwarding result observation
-		err    error                     // forwarding operation error
+		result *gatewayexecution.Observation // forwarding result observation
+		err    error                         // forwarding operation error
 	}
 	// A buffered result lets the worker publish after a wait timeout; deferred
 	// body closure releases the blocking fixture if terminal-driven return did not occur.
@@ -4648,7 +4649,7 @@ func TestForwardAsAnthropic_MissingTerminalBeforeOutputReturnsFailoverAndOps(t *
 
 	result, err := svc.Text.Messages(context.Background(), c, provider, body, "", "gpt-5.1")
 	require.Error(t, err)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.True(t, errors.As(err, &failoverErr), "missing terminal before output must use failover path")
 	require.Equal(t, http.StatusBadGateway, failoverErr.StatusCode)
 	require.Contains(t, string(failoverErr.ResponseBody), "OpenAI converted stream ended before a terminal event")
@@ -4706,7 +4707,7 @@ func TestForwardAsAnthropic_MissingTerminalAfterOutputRecordsOpsWithoutFailover(
 	result, err := svc.Text.Messages(context.Background(), c, provider, body, "", "gpt-5.1")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "missing terminal event")
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.False(t, errors.As(err, &failoverErr), "partial output must not be replayed through failover")
 	require.NotNil(t, result)
 	require.False(t, result.ClientDisconnect)
@@ -4765,7 +4766,7 @@ func TestForwardAsAnthropic_MissingTerminalAfterClientDisconnectSkipsOpsAndFailo
 	result, err := svc.Text.Messages(context.Background(), c, provider, body, "", "gpt-5.1")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "missing terminal event")
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.False(t, errors.As(err, &failoverErr))
 	require.NotNil(t, result)
 	require.True(t, result.ClientDisconnect)
@@ -6024,7 +6025,7 @@ func TestForwardAsAnthropic_StreamingBareErrorBeforeOutputFailsOver(t *testing.T
 	_, err := svc.Text.Messages(context.Background(), c, provider, body, "", "")
 
 	require.Error(t, err)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.True(t, errors.As(err, &failoverErr), "pre-output retryable error must remain failover-safe: %T: %v", err, err)
 	require.Empty(t, rec.Body.String(), "failover path must not commit downstream output")
 }
@@ -6051,7 +6052,7 @@ func TestForwardAsAnthropic_StreamingGenericBareErrorBeforeOutputIsNotHiddenByFa
 	_, err := svc.Text.Messages(context.Background(), c, rawChatCompletionsTestProvider(), body, "", "")
 
 	require.Error(t, err)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.False(t, errors.As(err, &failoverErr))
 	require.Contains(t, rec.Body.String(), "mixed tools failed")
 }
@@ -6079,7 +6080,7 @@ func TestForwardAsAnthropic_BufferedResponseFailed_Failover(t *testing.T) {
 	_, err := svc.Text.Messages(context.Background(), c, provider, body, "", "")
 
 	require.Error(t, err)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.True(t, errors.As(err, &failoverErr), "rate_limit_error should trigger UpstreamFailoverError for failover, got: %T: %v", err, err)
 }
 
@@ -6105,7 +6106,7 @@ func TestForwardAsAnthropic_StreamingResponseFailed_FailoverBeforeOutput(t *test
 	_, err := svc.Text.Messages(context.Background(), c, provider, body, "", "")
 
 	require.Error(t, err)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.False(t, c.Writer.Written(), "故障转移前不应向客户端写入响应")
 }
@@ -6130,7 +6131,7 @@ func TestForwardAsAnthropic_TransportError_ReturnsFailoverError(t *testing.T) {
 	_, err := svc.Text.Messages(context.Background(), c, provider, body, "", "")
 
 	require.Error(t, err)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.True(t, errors.As(err, &failoverErr), "transport error should return UpstreamFailoverError for handler failover, got: %T", err)
 	require.Equal(t, http.StatusBadGateway, failoverErr.StatusCode)
 }
@@ -6182,7 +6183,7 @@ func TestForwardAsAnthropic_TransportError_ClientCanceled_NoFailover(t *testing.
 	_, err := svc.Text.Messages(context.Background(), c, provider, body, "", "")
 
 	require.Error(t, err)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.False(t, errors.As(err, &failoverErr), "client-canceled transport error should NOT trigger failover")
 }
 
@@ -6335,7 +6336,7 @@ func TestOpenAIGatewayService_ForwardAsAnthropic_CapacityShedReturnsRequestScope
 
 	_, err := svc.Text.Messages(context.Background(), c, provider, body, "", "")
 
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.Equal(t, http.StatusBadRequest, failoverErr.StatusCode)
 	require.True(t, failoverErr.ShouldRetryNextProvider())

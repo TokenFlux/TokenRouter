@@ -17,7 +17,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -136,7 +135,7 @@ func (p *heartbeatRetryPorts) Forward() conversation.Outcome {
 		n, err := p.c.Writer.Write([]byte(": waiting for first provider\n\n"))
 		require.NoError(p.t, err)
 		gatewayhttp.RecordStreamHeartbeat(p.c, n)
-		failure := &forwardcore.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
+		failure := &failover.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
 		return conversation.Outcome{Err: failure, Failure: &failover.AttemptFailure{Cause: failure, Policy: failure.RetryFailure()}}
 	}
 	_, err := p.c.Writer.Write([]byte("data: second provider\n\n"))
@@ -470,7 +469,7 @@ func (p *heartbeatFailurePorts) Forward() conversation.Outcome {
 	gatewayhttp.RecordStreamHeartbeat(p.c, n)
 	p.c.Writer.Flush()
 	if p.failover {
-		failure := &forwardcore.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
+		failure := &failover.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
 		return conversation.Outcome{Err: failure, Failure: &failover.AttemptFailure{Cause: failure, Policy: failure.RetryFailure()}}
 	}
 	nonFailover := errors.New("unexpected upstream stream abort")
@@ -563,7 +562,7 @@ func TestResponsesSession_FeedbackHygieneDedupFastSwitchAndStickyRebind(t *testi
 	require.Zero(t, selectionReports)
 
 	// Repeated same-provider pool retry failures charge only one negative sample.
-	failover502 := &forwardcore.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
+	failover502 := &failover.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
 	bridge.reportAttemptScheduleResult("gpt-5.4", false, nil, http.StatusBadGateway, failover502)
 	bridge.reportAttemptScheduleResult("gpt-5.4", false, nil, http.StatusBadGateway, failover502)
 	require.Equal(t, 1, selectionReports)

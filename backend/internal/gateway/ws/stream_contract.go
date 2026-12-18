@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 )
 
@@ -211,7 +211,7 @@ type StreamPort interface {
 	// suppresses the warning callback; events that reach this observation stage
 	// report evidence before client rewriting, while earlier policy returns can
 	// skip this callback.
-	Warning(string, []byte) *forwardcore.UpstreamWarning
+	Warning(string, []byte) *gatewayexecution.UpstreamWarning
 	// IsToken classifies an event label for pooled-turn TTFT observation. The
 	// OpenAI adapter uses IsWSTokenEvent, including empty delta labels; RelayTurn
 	// performs no further content check before recording elapsed milliseconds.

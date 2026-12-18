@@ -21,7 +21,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messageforward"
@@ -659,7 +660,7 @@ func TestGatewayService_AnthropicAPIKeyPassthrough_CountTokens404PassthroughNotE
 			} else if tt.statusCode >= http.StatusInternalServerError {
 				// Before output starts, upstream server errors
 				// let the handler select another provider.
-				var failoverErr *forwardcore.UpstreamFailoverError
+				var failoverErr *failover.UpstreamFailoverError
 				require.ErrorAs(t, err, &failoverErr)
 				require.Equal(t, tt.statusCode, failoverErr.StatusCode)
 				require.False(t, c.Writer.Written())
@@ -1428,7 +1429,7 @@ func TestGatewayService_Forward_FailoverErrorKeepsNilResult(t *testing.T) {
 
 	result, err := svc.Execute(context.Background(), gatewayhttp.NewMessageForwardBoundary(c, nil), newAnthropicOAuthProviderForPartialUsageTest(), parsed)
 	require.Error(t, err)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.Nil(t, result, "failover 错误必须保持结果为 nil，防止重试成功后双重计费")
 }
@@ -1499,7 +1500,7 @@ func TestGatewayService_Forward_PreOutputSSEOverloadedErrorUsesSemantic529(t *te
 	result, err := svc.Execute(context.Background(), gatewayhttp.NewMessageForwardBoundary(c, nil), provider, parsed)
 	require.Error(t, err)
 	require.Nil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.Equal(t, 529, failoverErr.StatusCode)
 	require.JSONEq(t, errorJSON, string(failoverErr.ResponseBody))
@@ -1599,7 +1600,7 @@ func TestMaxReasoningPricing_AnthropicForwardReportsOutboundEffort(t *testing.T)
 				provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 1, Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "test-key", "base_url": "https://api.anthropic.com"}}}
 				c, _ := gin.CreateTestContext(httptest.NewRecorder())
 				c.Request = httptest.NewRequest(http.MethodPost, "/v1/"+protocol, nil)
-				var result *forwardcore.Result
+				var result *gatewayexecution.NativeResult
 				var err error
 				if protocol == "responses" {
 					result, err = svc.ForwardConverted(c.Request.Context(), c, provider, protocolcore.ProtocolOpenAIResponses, []byte(`{"model":"claude-fable-5-1","input":"hi","reasoning":{"effort":"`+effort+`"}}`))
@@ -1679,7 +1680,7 @@ func TestAnthropicConversionPreservesResponseModel(t *testing.T) {
 					}
 					body, err := json.Marshal(request)
 					require.NoError(t, err)
-					var result *forwardcore.Result
+					var result *gatewayexecution.NativeResult
 					if wire == "responses" {
 						result, err = executor.ForwardConverted(c.Request.Context(), c, target, protocolcore.ProtocolOpenAIResponses, body)
 					} else {

@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messageforward"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -269,7 +269,7 @@ func TestForwardConvertedGeminiCountTokens_OpenAIAndAnthropicUpstreams(t *testin
 			Credentials: map[string]any{"api_key": "sk-official"},
 		})
 		err := ForwardConvertedGeminiCountTokens(context.Background(), cFail, officialOpenAI, geminiCountBody, "gemini-2.5-pro", "gpt-5.4", nil, failAux)
-		var failoverErr *forward.UpstreamFailoverError
+		var failoverErr *failover.UpstreamFailoverError
 		require.ErrorAs(t, err, &failoverErr)
 		require.Equal(t, capability.PlatformOpenAI, failoverErr.Platform)
 		require.False(t, cFail.Writer.Written())
@@ -288,7 +288,7 @@ func TestForwardConvertedGeminiCountTokens_OpenAIAndAnthropicUpstreams(t *testin
 			},
 		})
 		err = ForwardConvertedGeminiCountTokens(context.Background(), cHTTPFail, officialOpenAI, geminiCountBody, "gemini-2.5-pro", "gpt-5.4", nil, httpFailAux)
-		var httpFailoverErr *forward.UpstreamFailoverError
+		var httpFailoverErr *failover.UpstreamFailoverError
 		require.ErrorAs(t, err, &httpFailoverErr)
 		require.Equal(t, capability.PlatformOpenAI, httpFailoverErr.Platform)
 		require.False(t, cHTTPFail.Writer.Written())

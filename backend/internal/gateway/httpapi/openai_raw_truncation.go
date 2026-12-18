@@ -8,7 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -37,14 +37,14 @@ func NewOpenAIRawTruncationFailure(
 	provider *gatewayprovider.ExecutionProvider,
 	upstreamRequestID string,
 	cause error,
-) *forwardcore.UpstreamFailoverError {
+) *failover.UpstreamFailoverError {
 	RecordOpenAIRawTruncation(c, provider, upstreamRequestID, cause, "failover")
 
 	headers := http.Header{}
 	if id := strings.TrimSpace(upstreamRequestID); id != "" {
 		headers.Set("x-request-id", id)
 	}
-	return &forwardcore.UpstreamFailoverError{
+	return &failover.UpstreamFailoverError{
 		StatusCode:      http.StatusBadGateway,
 		ResponseBody:    openAIRawStreamTruncatedErrorBody(cause),
 		ResponseHeaders: headers,

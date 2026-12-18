@@ -5,7 +5,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -58,7 +58,7 @@ func provideRequestCredentialExecutor(runtime *gatewayadapter.RequestCredentials
 // conditions fail and receives the proxy-invalid reason for its additional
 // missing-proxy check.
 func (s grokCredentialStateWriter) SetGrokCredentialErrorIfMatch(ctx context.Context, id int64, snapshot provider.CredentialMutationSnapshot, reason string) (bool, error) {
-	return s.store.SetGrokCredentialErrorIfMatch(ctx, id, snapshot, reason, string(forward.GrokCredentialReasonProxyInvalid))
+	return s.store.SetGrokCredentialErrorIfMatch(ctx, id, snapshot, reason, string(failover.GrokCredentialReasonProxyInvalid))
 }
 
 // SetGrokCredentialTempUnschedulableIfMatch delegates temporary containment for

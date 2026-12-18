@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
@@ -16,7 +16,7 @@ import (
 
 // ReadMessagesOutput binds the deferred sink to the original client's mode.
 // Partial reads retain native evidence alongside any delivery error.
-func ReadMessagesOutput(ctx context.Context, resp *http.Response, sink *upstream.OutputContext, exchange *convert.Exchange, opts anthropic.ConvertedOutputOptions, original, model string, effort *string, start time.Time) (*forward.Result, error) {
+func ReadMessagesOutput(ctx context.Context, resp *http.Response, sink *upstream.OutputContext, exchange *convert.Exchange, opts anthropic.ConvertedOutputOptions, original, model string, effort *string, start time.Time) (*gatewayexecution.NativeResult, error) {
 	read := anthropic.ReadConvertedBuffered
 	if exchange.Info().Stream {
 		read = anthropic.ReadConvertedStreaming
@@ -25,7 +25,7 @@ func ReadMessagesOutput(ctx context.Context, resp *http.Response, sink *upstream
 	if observed == nil {
 		return nil, err
 	}
-	result := forward.FromAttempt(*observed)
+	result := gatewayexecution.FromAttempt(*observed)
 	result.ReasoningEffort = effort
 	return result, err
 }

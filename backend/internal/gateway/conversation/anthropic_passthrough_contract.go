@@ -1,9 +1,11 @@
-package forward
+package conversation
 
 import (
 	"context"
 	"time"
 
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -73,12 +75,12 @@ type PassthroughPorts interface {
 	// Mode can select a reader-consuming policy path; Generic delegates to
 	// error handling, and RetrySameProvider is carried into the
 	// status-qualified failover signal.
-	Health(context.Context, string, int, map[string][]string, []byte, string) ErrorDecision
+	Health(context.Context, string, int, map[string][]string, []byte, string) failover.ErrorDecision
 	// HandleError invokes direct or retry-exhausted Anthropic error handling
 	// for the captured response. The boolean selects retry handling; the
 	// returned result/error is propagated as the early stopped-exchange
 	// outcome.
-	HandleError(context.Context, string) (*Result, error)
+	HandleError(context.Context, string) (*gatewayexecution.NativeResult, error)
 	// Observe submits passthrough failure metadata to the request observation
 	// adapter.
 	Observe(Notice)

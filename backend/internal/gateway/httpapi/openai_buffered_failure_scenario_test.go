@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
@@ -198,7 +198,7 @@ func TestOpenAIBufferedFailureProtocols(t *testing.T) {
 				require.Equal(t, tt.wantHealth, store.SetErrCalls)
 				require.Zero(t, store.TempCalls)
 				require.Empty(t, store.ModelRateLimitCalls)
-				var failover *forward.UpstreamFailoverError
+				var failover *failover.UpstreamFailoverError
 				if tt.wantFailover {
 					require.ErrorAs(t, err, &failover)
 					require.Equal(t, http.StatusUnauthorized, failover.StatusCode)

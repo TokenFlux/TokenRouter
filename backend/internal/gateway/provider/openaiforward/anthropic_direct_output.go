@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
@@ -63,7 +64,7 @@ type NativeAnthropicOptions struct {
 // before usage parsing. The result keeps native usage for settlement and
 // exposes inclusive input totals for OpenAI consumers. Both projections come
 // from the same response, before restoring tool names for the client.
-func NativeAnthropicBuffered(ctx context.Context, resp *http.Response, c *upstream.OutputContext, o NativeAnthropicOptions, originalModel, billingModel, upstreamModel string, reasoningEffort *string, startTime time.Time) (out *Result, failure error) {
+func NativeAnthropicBuffered(ctx context.Context, resp *http.Response, c *upstream.OutputContext, o NativeAnthropicOptions, originalModel, billingModel, upstreamModel string, reasoningEffort *string, startTime time.Time) (out *gatewayexecution.Observation, failure error) {
 	var modelObserver protocol.ResponseModelObserver
 	defer func() {
 		if out != nil {
@@ -93,18 +94,16 @@ func NativeAnthropicBuffered(ctx context.Context, resp *http.Response, c *upstre
 	body = o.ReverseTools(body)
 	c.Data(resp.StatusCode, contentType, body)
 
-	return &Result{
-		RequestID:        resp.Header.Get("x-request-id"),
-		Headers:          resp.Header,
-		Usage:            AnthropicUsageToOpenAI(usage),
-		NativeUsage:      usage,
-		Model:            originalModel,
-		BillingModel:     billingModel,
-		UpstreamModel:    upstreamModel,
-		UpstreamEndpoint: "/v1/messages",
-		Stream:           false,
-		ReasoningEffort:  reasoningEffort,
-		Duration:         time.Since(startTime),
+	return &gatewayexecution.Observation{
+		RequestID:          resp.Header.Get("x-request-id"),
+		UpstreamHeaders:    resp.Header,
+		Usage:              AnthropicUsageToOpenAI(usage),
+		NativeUsage:        usage,
+		ModelIdentity:      gatewayexecution.ModelIdentity{Model: originalModel, BillingModel: billingModel, UpstreamModel: upstreamModel},
+		UpstreamEndpoint:   "/v1/messages",
+		Stream:             false,
+		ConversationResult: gatewayexecution.ConversationResult{ReasoningEffort: reasoningEffort},
+		Duration:           time.Since(startTime),
 	}, nil
 }
 
@@ -119,7 +118,7 @@ func NativeAnthropicBuffered(ctx context.Context, resp *http.Response, c *upstre
 // failure stops output but continues usage collection. EOF or scanner failure
 // succeeds after terminal evidence; incomplete input and idle expiry return the
 // accumulated result beside an error.
-func NativeAnthropicStreaming(ctx context.Context, resp *http.Response, c *upstream.OutputContext, o NativeAnthropicOptions, originalModel, billingModel, upstreamModel string, reasoningEffort *string, startTime time.Time) (out *Result, failure error) {
+func NativeAnthropicStreaming(ctx context.Context, resp *http.Response, c *upstream.OutputContext, o NativeAnthropicOptions, originalModel, billingModel, upstreamModel string, reasoningEffort *string, startTime time.Time) (out *gatewayexecution.Observation, failure error) {
 	var modelObserver protocol.ResponseModelObserver
 	defer func() {
 		if out != nil {
@@ -315,23 +314,21 @@ func NativeAnthropicStreaming(ctx context.Context, resp *http.Response, c *upstr
 // for success or failure. Nil usage selects empty token buckets; headers and
 // pointer fields retain supplied storage, while duration is measured from the
 // supplied start time.
-func NativeAnthropicStreamResult(resp *http.Response, usage *upstream.TokenUsage, clientDisconnect bool, originalModel, billingModel, upstreamModel string, reasoningEffort *string, startTime time.Time) *Result {
+func NativeAnthropicStreamResult(resp *http.Response, usage *upstream.TokenUsage, clientDisconnect bool, originalModel, billingModel, upstreamModel string, reasoningEffort *string, startTime time.Time) *gatewayexecution.Observation {
 	if usage == nil {
 		usage = &upstream.TokenUsage{}
 	}
-	return &Result{
-		RequestID:        resp.Header.Get("x-request-id"),
-		Headers:          resp.Header,
-		Usage:            AnthropicUsageToOpenAI(usage),
-		NativeUsage:      usage,
-		Model:            originalModel,
-		BillingModel:     billingModel,
-		UpstreamModel:    upstreamModel,
-		UpstreamEndpoint: "/v1/messages",
-		Stream:           true,
-		ReasoningEffort:  reasoningEffort,
-		Duration:         time.Since(startTime),
-		Timings:          nil,
-		ClientDisconnect: clientDisconnect,
+	return &gatewayexecution.Observation{
+		RequestID:          resp.Header.Get("x-request-id"),
+		UpstreamHeaders:    resp.Header,
+		Usage:              AnthropicUsageToOpenAI(usage),
+		NativeUsage:        usage,
+		ModelIdentity:      gatewayexecution.ModelIdentity{Model: originalModel, BillingModel: billingModel, UpstreamModel: upstreamModel},
+		UpstreamEndpoint:   "/v1/messages",
+		Stream:             true,
+		ConversationResult: gatewayexecution.ConversationResult{ReasoningEffort: reasoningEffort},
+		Duration:           time.Since(startTime),
+		Timings:            nil,
+		ClientDisconnect:   clientDisconnect,
 	}
 }

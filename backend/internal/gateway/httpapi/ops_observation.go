@@ -8,7 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
@@ -646,7 +646,7 @@ func AppendOpsUpstreamError(c *gin.Context, ev ops.OpsUpstreamErrorEvent, dispat
 	existing := GetOpsUpstreamErrors(c)
 	if c.Request != nil {
 		number := 0
-		beforeDispatch := ev.Stage == string(forward.GatewayFailureStageProviderAuth) && ev.UpstreamStatusCode == 0
+		beforeDispatch := ev.Stage == string(failover.GatewayFailureStageProviderAuth) && ev.UpstreamStatusCode == 0
 		bound := len(dispatch) > 0 && dispatch[0].Number > 0
 		if !beforeDispatch {
 			if bound {

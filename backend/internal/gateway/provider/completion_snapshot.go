@@ -7,7 +7,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -41,11 +41,11 @@ type CompletionModels struct{}
 // forwarding result with the supplied billing model. Nil input returns nil;
 // nested headers and observation pointers are borrowed until later completion
 // capture copies required values.
-func ChatForwardResult(result *openai.CompatResponseResult, billingModel string) *forwardcore.OpenAIResult {
+func ChatForwardResult(result *openai.CompatResponseResult, billingModel string) *gatewayexecution.Observation {
 	if result == nil {
 		return nil
 	}
-	return &forwardcore.OpenAIResult{RequestID: result.RequestID, ReasoningEffort: result.ReasoningEffort, ServiceTier: result.ResolvedTier, ResponseID: result.ResponseID, ClientDisconnect: result.ClientDisconnect, UpstreamHeaders: result.UpstreamHeaders, Usage: result.Usage, Model: result.Model, BillingModel: billingModel, UpstreamModel: result.UpstreamModel, UpstreamResponseServiceTier: result.ServiceTier, Stream: result.Stream, Duration: result.Duration, ProtocolConversion: result.ProtocolConversion, SearchCount: result.SearchCount}
+	return &gatewayexecution.Observation{RequestID: result.RequestID, ConversationResult: gatewayexecution.ConversationResult{ReasoningEffort: result.ReasoningEffort, ServiceTier: result.ResolvedTier, UpstreamResponseServiceTier: result.ServiceTier}, ResponseID: result.ResponseID, ClientDisconnect: result.ClientDisconnect, UpstreamHeaders: result.UpstreamHeaders, Usage: result.Usage, ModelIdentity: gatewayexecution.ModelIdentity{Model: result.Model, BillingModel: billingModel, UpstreamModel: result.UpstreamModel}, Stream: result.Stream, Duration: result.Duration, ProtocolConversion: result.ProtocolConversion, ToolResult: gatewayexecution.ToolResult{SearchCount: result.SearchCount}}
 }
 
 // Candidates delegates model and alternate identities to the shared
@@ -130,7 +130,7 @@ func ProjectCompletionPayer(v *identity.User) *completion.PayerSnapshot {
 // image metadata, and optional audio units for completion. Nil input returns
 // nil; header-derived upstream IDs follow provider configuration, and
 // SnapshotResult copies its supported mutable metadata before return.
-func ProjectMessagesCompletionResult(v *forwardcore.Result, a *provider.Record) *completion.Result {
+func ProjectMessagesCompletionResult(v *gatewayexecution.NativeResult, a *provider.Record) *completion.Result {
 	if v == nil {
 		return nil
 	}
@@ -191,7 +191,7 @@ func ProjectMessagesCompletionResult(v *forwardcore.Result, a *provider.Record) 
 // and Speed from the original Messages usage so billing does not mix
 // incompatible token representations. SnapshotResult then separates the
 // mutable pointers and collections used by worker normalization.
-func ProjectOpenAICompletionResult(v *forwardcore.OpenAIResult, a *provider.Record) *completion.Result {
+func ProjectOpenAICompletionResult(v *gatewayexecution.Observation, a *provider.Record) *completion.Result {
 	if v == nil {
 		return nil
 	}
@@ -327,17 +327,16 @@ func completionUserSummary(u *identity.User) *billing.UserSummary {
 // the supplied image count and parsed request sizes. parsed must be nonnil;
 // response headers are cloned, while upstream headers and image-size
 // collections remain borrowed.
-func ImagesForwardResult(result upstream.AttemptResult, parsed *upstream.ImageRequest, imageCount int) *forwardcore.OpenAIResult {
+func ImagesForwardResult(result upstream.AttemptResult, parsed *upstream.ImageRequest, imageCount int) *gatewayexecution.Observation {
 	// A requested animation requires validated returned frames before image units
 	// are billable. Token evidence remains available after a malformed GIF result.
 	if parsed.Image.OutputFormat == "gif" && result.ImageFrameCount == 0 {
 		imageCount = 0
 	}
-	return &forwardcore.OpenAIResult{
+	return &gatewayexecution.Observation{
 		RequestAttempt:  result.RequestAttempt,
 		RequestID:       result.RequestID,
 		UpstreamHeaders: result.UpstreamHeaders,
-
 		Usage: protocolopenai.ForwardUsage{
 			InputTokens:              result.Usage.InputTokens,
 			OutputTokens:             result.Usage.OutputTokens,
@@ -347,23 +346,17 @@ func ImagesForwardResult(result upstream.AttemptResult, parsed *upstream.ImageRe
 			ImageCacheReadTokens:     result.ImageCacheReadTokens,
 			ImageOutputTokens:        result.Usage.ImageOutputTokens,
 		},
-
-		Model:            result.Model,
-		UpstreamModel:    result.UpstreamModel,
-		Stream:           result.Stream,
-		ResponseHeaders:  result.UpstreamHeaders.Clone(),
-		Duration:         result.Duration,
-		Timings:          result.Timings,
-		ImageCount:       imageCount,
-		ImageFrameCount:  result.ImageFrameCount,
-		ImageSize:        pricing.NormalizeImageBillingTierOrDefault(parsed.Image.Size),
-		ImageInputSize:   parsed.Image.Size,
-		ImageOutputSizes: result.ImageOutputSizes,
+		ModelIdentity:   gatewayexecution.ModelIdentity{Model: result.Model, UpstreamModel: result.UpstreamModel},
+		Stream:          result.Stream,
+		ResponseHeaders: result.UpstreamHeaders.Clone(),
+		Duration:        result.Duration,
+		Timings:         result.Timings,
+		ImageResult:     gatewayexecution.ImageResult{ImageCount: imageCount, ImageFrameCount: result.ImageFrameCount, ImageSize: pricing.NormalizeImageBillingTierOrDefault(parsed.Image.Size), ImageInputSize: parsed.Image.Size, ImageOutputSizes: result.ImageOutputSizes},
 	}
 }
 
 // completionImageUsage captures scalar evidence before the forwarding result is reused.
-func completionImageUsage(v *forwardcore.OpenAIResult) *billing.ImageUsage {
+func completionImageUsage(v *gatewayexecution.Observation) *billing.ImageUsage {
 	if v.ImageOperation == "" || v.ImageCount <= 0 {
 		return nil
 	}

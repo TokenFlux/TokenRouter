@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/requestcontext"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
@@ -31,7 +31,7 @@ func (r *Runtime) streamOptions(output HTTPBoundary, state *AttemptState, target
 			gatewayadapter.ObserveExecutionSessionWindow(ctx, r.dependencies.Health, target, headers)
 		},
 		Failover: func(body []byte) error {
-			return &forward.UpstreamFailoverError{StatusCode: 502, ResponseBody: body, RetryableOnSameProvider: true}
+			return &failover.UpstreamFailoverError{StatusCode: 502, ResponseBody: body, RetryableOnSameProvider: true}
 		},
 	}
 	options.MaxLineSize = r.options.MaxLineSize

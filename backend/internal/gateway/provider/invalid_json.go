@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/http"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
@@ -42,7 +42,7 @@ func (a invalidJSONObservation) Log(message string) {
 // records full health evidence. A configured observer plus provider enables
 // persistence; only the first supplied model is retained, including an
 // explicit empty value.
-func (a invalidJSONObservation) Health(ctx context.Context, status int, body []byte, models []string) forwardcore.ErrorDecision {
+func (a invalidJSONObservation) Health(ctx context.Context, status int, body []byte, models []string) failover.ErrorDecision {
 	// InvalidJSON also works without health storage, so begin with provider rules
 	// and replace that decision only when persisted observation dependencies exist.
 	d := providercore.ErrorDecisionWithoutPersistence(ExecutionErrorPolicy(a.provider), status)
@@ -53,7 +53,7 @@ func (a invalidJSONObservation) Health(ctx context.Context, status int, body []b
 			d = ApplyExecutionHealth(ctx, a.rateLimit, a.provider, HealthObservationFromContext(ctx, status, a.headers, body, nil))
 		}
 	}
-	return forwardcore.ErrorDecision{Generic: d.ShouldReturnGenericError(), RetrySameProvider: d.RetryableOnSameProvider(ExecutionErrorPolicy(a.provider), status)}
+	return failover.ErrorDecision{Generic: d.ShouldReturnGenericError(), RetrySameProvider: d.RetryableOnSameProvider(ExecutionErrorPolicy(a.provider), status)}
 }
 
 // Failover wraps response status, body, headers, and same-provider retry
@@ -61,7 +61,7 @@ func (a invalidJSONObservation) Health(ctx context.Context, status int, body []b
 // header storage, so callers keep those values stable while error consumers
 // read.
 func (a invalidJSONObservation) Failover(status int, headers map[string][]string, body []byte, retry bool) error {
-	return &forwardcore.UpstreamFailoverError{StatusCode: status, ResponseBody: body, ResponseHeaders: headers, RetryableOnSameProvider: retry}
+	return &failover.UpstreamFailoverError{StatusCode: status, ResponseBody: body, ResponseHeaders: headers, RetryableOnSameProvider: retry}
 }
 
 // NonJSONUpstreamFailure combines a nonnil HTTP response, parse error, body,
@@ -77,10 +77,10 @@ func NonJSONUpstreamFailure(
 	parseErr error,
 	requestedModel ...string,
 ) error {
-	input := forwardcore.InvalidJSONInput{UpstreamStatus: resp.StatusCode, RequestID: resp.Header.Get("x-request-id"), Headers: resp.Header, Body: body, ParseError: parseErr, RequestedModels: requestedModel}
+	input := failover.InvalidJSONInput{UpstreamStatus: resp.StatusCode, RequestID: resp.Header.Get("x-request-id"), Headers: resp.Header, Body: body, ParseError: parseErr, RequestedModels: requestedModel}
 	if provider != nil {
 		input.ProviderID = provider.Record.ID
 		input.ProviderName = provider.Record.Name
 	}
-	return forwardcore.InvalidJSON(ctx, invalidJSONObservation{rateLimit: healthObserver, provider: provider, headers: resp.Header}, input)
+	return failover.InvalidJSON(ctx, invalidJSONObservation{rateLimit: healthObserver, provider: provider, headers: resp.Header}, input)
 }

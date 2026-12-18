@@ -14,7 +14,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayaudio "github.com/TokenFlux/TokenRouter/internal/gateway/audio"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/realtime"
@@ -74,12 +75,12 @@ type grokVoiceAdapter struct {
 // time and observed audio. Missing audio or nonpositive duration returns nil;
 // a new connection receives a generated prefixed request ID and minutes-based
 // usage.
-func grokRealtimeBillingResult(model string, elapsed time.Duration, audioObserved bool) *forwardcore.OpenAIResult {
+func grokRealtimeBillingResult(model string, elapsed time.Duration, audioObserved bool) *gatewayexecution.Observation {
 	usage := realtime.RealtimeAudioUsage(elapsed, audioObserved)
 	if usage == nil {
 		return nil
 	}
-	return &forwardcore.OpenAIResult{RequestID: gatewaycapture.StableRealtimeBillingRequestID(""), Model: model, Duration: elapsed, AudioUsage: usage}
+	return &gatewayexecution.Observation{RequestID: gatewaycapture.StableRealtimeBillingRequestID(""), ModelIdentity: gatewayexecution.ModelIdentity{Model: model}, Duration: elapsed, AudioResult: gatewayexecution.AudioResult{AudioUsage: usage}}
 }
 
 // recordGrokVoiceUsage captures measured TTS, STT or Realtime usage for
@@ -100,7 +101,7 @@ func (h *Runtime) recordGrokVoiceUsage(
 	subscription *billing.UserSubscription,
 	endpoint string,
 	body []byte,
-	result *forwardcore.OpenAIResult,
+	result *gatewayexecution.Observation,
 ) {
 	if h == nil || c == nil || apiKey == nil || provider == nil || result == nil {
 		return
@@ -260,7 +261,7 @@ func (p *grokVoiceAdapter) ForwardVoice(ctx context.Context, _ providercore.Prov
 			AudioUsage:     cloneGrokAudioUsage(result.AudioUsage),
 		}
 	}
-	if failure, ok := errors.AsType[*forwardcore.UpstreamFailoverError](err); ok {
+	if failure, ok := errors.AsType[*failover.UpstreamFailoverError](err); ok {
 		outcome.RetryNext = failure.ShouldRetryNextProvider()
 	}
 	return outcome
@@ -274,14 +275,13 @@ func (p *grokVoiceAdapter) CompleteVoice(_ context.Context, _ providercore.Provi
 	if result == nil {
 		return
 	}
-	value := &forwardcore.OpenAIResult{
+	value := &gatewayexecution.Observation{
 		RequestAttempt:  result.RequestAttempt,
 		RequestID:       result.RequestID,
 		UpstreamHeaders: http.Header(result.Headers).Clone(),
-		Model:           result.Model,
-		UpstreamModel:   result.UpstreamModel,
+		ModelIdentity:   gatewayexecution.ModelIdentity{Model: result.Model, UpstreamModel: result.UpstreamModel},
 		Duration:        result.Duration,
-		AudioUsage:      cloneGrokAudioUsage(result.AudioUsage),
+		AudioResult:     gatewayexecution.AudioResult{AudioUsage: cloneGrokAudioUsage(result.AudioUsage)},
 	}
 	p.h.recordGrokVoiceUsage(p.c, p.apiKey, p.selection.Provider, p.subscription, request.Endpoint, request.Body, value)
 }

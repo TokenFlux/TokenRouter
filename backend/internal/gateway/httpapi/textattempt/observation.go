@@ -6,13 +6,13 @@ import (
 	"net/http"
 	"slices"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // observation.go copies independent token, timing and output evidence from each result.
 
-func observedAttempt(result *forwardcore.OpenAIResult, err error) upstream.AttemptResult {
+func observedAttempt(result *gatewayexecution.Observation, err error) upstream.AttemptResult {
 	if result == nil {
 		return upstream.AttemptResult{Cancelled: errors.Is(err, context.Canceled)}
 	}

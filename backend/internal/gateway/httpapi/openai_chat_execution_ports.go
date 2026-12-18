@@ -6,7 +6,7 @@ import (
 	"net/http"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	protocolforward "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	openaiexecution "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
@@ -67,8 +67,8 @@ func (p *openAIChatExecutionAdapter) PrepareChat(ctx context.Context) (openaiexe
 // DispatchChat delegates the selected route and converts its forward result
 // for RunConvertedResponses. An unhandled Grok conversion with no error falls back to
 // RawChat using the same body, model, key and TLS selection.
-func (p *openAIChatExecutionAdapter) DispatchChat(ctx context.Context, route openaiexecution.Dispatch, body []byte, key, model string) (*openaiexecution.Result, error) {
-	var r *protocolforward.OpenAIResult
+func (p *openAIChatExecutionAdapter) DispatchChat(ctx context.Context, route openaiexecution.Dispatch, body []byte, key, model string) (*gatewayexecution.Observation, error) {
+	var r *gatewayexecution.Observation
 	var err error
 	source := p.effectiveSource()
 	switch route {
@@ -100,7 +100,7 @@ func (p *openAIChatExecutionAdapter) DispatchChat(ctx context.Context, route ope
 			}
 		}
 	}
-	return openaiexecution.FromForwardResult(r), err
+	return r.DetachUsage(), err
 }
 
 // ClientAllowed evaluates and logs client admission using the first supplied
@@ -193,7 +193,7 @@ func (p *openAIChatExecutionAdapter) UpstreamSessionKey(id int64, key string) st
 // ChatErrorResponse applies Chat HTTP-error handling to the supplied response
 // and model. It returns the handler error with no result; RunConvertedResponses has already
 // installed the captured error body for this handler to read.
-func (p *openAIChatExecutionAdapter) ChatErrorResponse(r *http.Response, model string) (*openaiexecution.Result, error) {
+func (p *openAIChatExecutionAdapter) ChatErrorResponse(r *http.Response, model string) (*gatewayexecution.Observation, error) {
 	_, err := p.s.chatError(r, p.c, p.provider, model)
 	return nil, err
 }

@@ -14,7 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	completiontestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
@@ -89,7 +89,7 @@ func TestGatewayServiceRecordUsage_BillingUsesDetachedContext(t *testing.T) {
 	cancel()
 
 	err := svc.RecordMessages(reqCtx, &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID: "gateway_detached_ctx",
 			Usage: upstream.TokenUsage{
 				InputTokens:  10,
@@ -128,7 +128,7 @@ func TestGatewayServiceRecordUsage_BillingFingerprintIncludesRequestPayloadHash(
 
 	payloadHash := billing.HashUsageRequestPayload([]byte(`{"messages":[{"role":"user","content":"hello"}]}`))
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID: "gateway_payload_hash",
 			Usage: upstream.TokenUsage{
 				InputTokens:  10,
@@ -158,7 +158,7 @@ func TestGatewayServiceRecordUsage_BillingFingerprintFallsBackToContextRequestID
 
 	ctx := context.WithValue(context.Background(), telemetry.RequestID, "req-local-123")
 	err := svc.RecordMessages(ctx, &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID: "gateway_payload_fallback",
 			Usage: upstream.TokenUsage{
 				InputTokens:  10,
@@ -186,7 +186,7 @@ func TestGatewayServiceRecordUsage_PreservesRequestedAndUpstreamModels(t *testin
 	mappedModel := "claude-sonnet-4-20250514"
 
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID:     "gateway_models_split",
 			Usage:         upstream.TokenUsage{InputTokens: 10, OutputTokens: 6},
 			Model:         "claude-sonnet-4",
@@ -214,7 +214,7 @@ func TestGatewayServiceRecordUsage_PreservesGroupMappedUpstreamModel(t *testing.
 	svc := newGatewayRecordUsageServiceForTest(usageRepo, &completiontestkit.UserStore{}, &completiontestkit.SubscriptionStore{})
 
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID:     "gateway_channel_mapping_models",
 			Usage:         upstream.TokenUsage{InputTokens: 10, OutputTokens: 6},
 			Model:         "gpt-5.6-terra",
@@ -247,7 +247,7 @@ func TestGatewayServiceRecordUsage_PreservesLoopedPricingConfigAndProviderUpstre
 	svc := newGatewayRecordUsageServiceForTest(usageRepo, &completiontestkit.UserStore{}, &completiontestkit.SubscriptionStore{})
 
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID:     "gateway_looped_mapping_models",
 			Usage:         upstream.TokenUsage{InputTokens: 10, OutputTokens: 6},
 			Model:         "gpt-5.6-terra",
@@ -288,7 +288,7 @@ func TestGatewayServiceRecordUsage_QoderUsesStandardRequestedModelPricing(t *tes
 	require.NoError(t, err)
 
 	err = svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID:     "qoder_standard_requested_model_pricing",
 			Usage:         usage,
 			Model:         "gpt-5.4",
@@ -335,7 +335,7 @@ func TestGatewayServiceRecordUsage_QoderGroupMappedBasisDoesNotUseRequestedStand
 	usage := upstream.TokenUsage{InputTokens: 1200, OutputTokens: 300}
 	groupID := int64(42)
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID:     "qoder_group_mapped_standard_requested_model_pricing",
 			Usage:         usage,
 			Model:         "gpt-5.4",
@@ -378,7 +378,7 @@ func TestGatewayServiceRecordUsage_QoderGroupMappedImageBasisDoesNotUseGlobalFal
 
 	groupID := int64(43)
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID:     "qoder_group_mapped_standard_requested_image_pricing",
 			Model:         "gpt-image-1",
 			UpstreamModel: "ultimate",
@@ -427,7 +427,7 @@ func TestGatewayServiceRecordUsage_QoderGroupMappedImageDoesNotUseGlobalFallback
 
 	groupID := int64(44)
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID:     "qoder_group_mapped_custom_alias_image_unpriced",
 			Model:         "qmodel",
 			UpstreamModel: "qmodel",
@@ -492,7 +492,7 @@ func TestGatewayServiceRecordUsage_QoderRequestedBasisDoesNotFallBackToGroupMapp
 
 	usage := upstream.TokenUsage{InputTokens: 100, OutputTokens: 200}
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID:     "qoder_requested_source_group_mapped_manual_pricing",
 			Usage:         usage,
 			Model:         "ultimate",
@@ -535,7 +535,7 @@ func TestGatewayServiceRecordUsage_QoderRequestedImageDoesNotUseGlobalFallback(t
 
 	groupID := int64(46)
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID:     "qoder_requested_source_custom_image_unpriced",
 			Model:         "ultimate",
 			UpstreamModel: "ultimate",
@@ -590,7 +590,7 @@ func TestGatewayServiceRecordUsage_QoderAliasesInheritAvailableBuiltinPrices(t *
 
 			usage := upstream.TokenUsage{InputTokens: 1200, OutputTokens: 300, CacheCreationInputTokens: 50, CacheReadInputTokens: 25}
 			err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-				Result: &forwardcore.Result{
+				Result: &gatewayexecution.NativeResult{
 					RequestID:     "qoder_alias_" + alias,
 					Usage:         usage,
 					Model:         alias,
@@ -639,7 +639,7 @@ func TestGatewayServiceRecordUsage_QoderGroupMappedRouteKeyWithoutManualPricingU
 
 	usage := upstream.TokenUsage{InputTokens: 1200, OutputTokens: 300, CacheCreationInputTokens: 50, CacheReadInputTokens: 25}
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID:     "qoder_group_mapped_route_key",
 			Usage:         usage,
 			Model:         "qmodel",
@@ -698,7 +698,7 @@ func TestGatewayServiceRecordUsage_QoderGroupMappedBasisDoesNotUseOriginalAliasP
 
 	usage := upstream.TokenUsage{InputTokens: 1200, OutputTokens: 300}
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID:     "qoder_group_mapped_route_key_original_alias_pricing",
 			Usage:         usage,
 			Model:         "qmodel",
@@ -765,7 +765,7 @@ func TestGatewayServiceRecordUsage_QoderGroupMappedBasisUsesRouteKeyPricing(t *t
 	usage := upstream.TokenUsage{InputTokens: 1200, OutputTokens: 300}
 	expectedCost := float64(usage.InputTokens)*routeInputPrice + float64(usage.OutputTokens)*routeOutputPrice
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID:     "qoder_alias_price_over_route_price",
 			Usage:         usage,
 			Model:         "qmodel",
@@ -825,7 +825,7 @@ func TestGatewayServiceRecordUsage_QoderImplicitRequestedBasisDoesNotInferRouteK
 
 	usage := upstream.TokenUsage{InputTokens: 1200, OutputTokens: 300}
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID:     "qoder_default_alias_route_key_pricing",
 			Usage:         usage,
 			Model:         "qwen3.7-plus",
@@ -884,7 +884,7 @@ func TestGatewayServiceRecordUsage_QoderGroupMappedBlankRouteKeyDoesNotUseOrigin
 
 	usage := upstream.TokenUsage{InputTokens: 1200, OutputTokens: 300}
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID:     "qoder_blank_route_key_original_alias_pricing",
 			Usage:         usage,
 			Model:         "qmodel",
@@ -942,7 +942,7 @@ func TestGatewayServiceRecordUsage_QoderGroupMappedBasisIgnoresRequestedCustomPa
 	usage := upstream.TokenUsage{InputTokens: 100, OutputTokens: 100000}
 
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID:     "qoder_group_mapped_custom_alias_partial_pricing",
 			Usage:         usage,
 			Model:         "qmodel",
@@ -999,7 +999,7 @@ func TestGatewayServiceRecordUsage_QoderGroupMappedBasisIgnoresRequestedStandard
 
 	usage := upstream.TokenUsage{InputTokens: 100, OutputTokens: 100000}
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID:     "qoder_group_mapped_standard_model_partial_pricing",
 			Usage:         usage,
 			Model:         "qmodel",
@@ -1058,7 +1058,7 @@ func TestGatewayServiceRecordUsage_QoderProviderMappedCustomAliasPartialManualPr
 	expectedCost := float64(usage.InputTokens) * inputPrice
 
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID:     "qoder_provider_mapped_custom_alias_partial_pricing",
 			Usage:         usage,
 			Model:         "custom-qoder",
@@ -1102,7 +1102,7 @@ func TestGatewayServiceRecordUsage_QoderCustomMappedRouteKeyWithoutManualPricing
 
 	usage := upstream.TokenUsage{InputTokens: 1200, OutputTokens: 300, CacheCreationInputTokens: 50, CacheReadInputTokens: 25}
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID:     "qoder_custom_alias_route_key",
 			Usage:         usage,
 			Model:         "custom-qoder-model",
@@ -1139,7 +1139,7 @@ func TestGatewayServiceRecordUsage_QoderProviderMappedImageDoesNotUseGlobalFallb
 	svc := newGatewayRecordUsageServiceWithBillingRepoForTest(usageRepo, billingRepo, &completiontestkit.UserStore{}, &completiontestkit.SubscriptionStore{})
 
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID:     "qoder_custom_image_alias_route_key",
 			Usage:         upstream.TokenUsage{InputTokens: 10, OutputTokens: 5},
 			Model:         "custom-qoder-image",
@@ -1190,7 +1190,7 @@ func TestGatewayServiceRecordUsage_QoderUpstreamBasisDoesNotUseRequestedStandard
 
 	usage := upstream.TokenUsage{InputTokens: 1200, OutputTokens: 300}
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID:     "qoder_upstream_billing_source_route_key",
 			Usage:         usage,
 			Model:         "gpt-5.4-mini",
@@ -1240,7 +1240,7 @@ func TestGatewayServiceRecordUsage_QoderUpstreamBasisUsesStandardUpstreamPricing
 	require.NoError(t, err)
 
 	err = svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID:     "qoder_manual_only_requested_standard_upstream",
 			Usage:         usage,
 			Model:         "qwen3.7-plus",
@@ -1310,7 +1310,7 @@ func TestGatewayServiceRecordUsage_QoderGroupMappedProviderStatsUsesOriginalAlia
 
 	usage := upstream.TokenUsage{InputTokens: 100, OutputTokens: 50}
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID:     "qoder_group_mapped_provider_stats_alias",
 			Usage:         usage,
 			Model:         "qmodel",
@@ -1363,7 +1363,7 @@ func TestGatewayServiceRecordUsage_QoderBlankConfigPricingUsesZeroCost(t *testin
 
 	usage := upstream.TokenUsage{InputTokens: 1200, OutputTokens: 300, CacheCreationInputTokens: 50, CacheReadInputTokens: 25}
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID:     "qoder_alias_blank_channel_pricing",
 			Usage:         usage,
 			Model:         "auto",
@@ -1417,7 +1417,7 @@ func TestGatewayServiceRecordUsage_QoderManualConfigPricingOverridesDefaultAlias
 
 	usage := upstream.TokenUsage{InputTokens: 1200, OutputTokens: 300}
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID:     "qoder_alias_manual_pricing",
 			Usage:         usage,
 			Model:         "auto",
@@ -1456,7 +1456,7 @@ func TestGatewayServiceRecordUsage_EmptyImageSizeDefaultsBeforeBillingAndPersist
 	svc := newGatewayRecordUsageServiceForTest(usageRepo, &completiontestkit.UserStore{}, &completiontestkit.SubscriptionStore{})
 
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID:      "gateway_image_default_size",
 			Model:          "gemini-image",
 			ImageCount:     1,
@@ -1525,7 +1525,7 @@ func TestNativeImageInputPricing(t *testing.T) {
 			svc.Dependencies.Prices = billingtestkit.PriceResolver(routingtestkit.ModelConfigFromData(cache), NewBillingService(nil))
 
 			err := svc.RecordMessages(t.Context(), &gatewaycapture.MessagesCapture{
-				Result: &forwardcore.Result{
+				Result: &gatewayexecution.NativeResult{
 					RequestID: "native-image-input",
 					Model:     model,
 					Usage: upstream.TokenUsage{
@@ -1568,7 +1568,7 @@ func TestGatewayServiceRecordUsage_PeakRateAffectsTokenModeImageOutputTokens(t *
 	svc.Dependencies.Prices = newOpenAITokenImageConfigPricingResolverForTest(t, groupID, "gemini-image")
 
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID:  "gateway_peak_image_tokens",
 			Model:      "gemini-image",
 			ImageCount: 1,
@@ -1631,7 +1631,7 @@ func TestGatewayServiceRecordUsage_UsageLogWriteErrorDoesNotSkipBilling(t *testi
 	svc := newGatewayRecordUsageServiceForTest(usageRepo, userRepo, subRepo)
 
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID: "gateway_not_persisted",
 			Usage: upstream.TokenUsage{
 				InputTokens:  10,
@@ -1675,7 +1675,7 @@ func TestGatewayServiceRecordUsageWithLongContext_BillingUsesDetachedContext(t *
 	cancel()
 
 	err := svc.RecordMessages(reqCtx, &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID: "gateway_long_context_detached_ctx",
 			Usage: upstream.TokenUsage{
 				InputTokens:  12,
@@ -1715,7 +1715,7 @@ func TestGatewayServiceRecordUsage_UsesFallbackRequestIDForUsageLog(t *testing.T
 
 	ctx := context.WithValue(context.Background(), telemetry.RequestID, "gateway-local-fallback")
 	err := svc.RecordMessages(ctx, &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID: "",
 			Usage: upstream.TokenUsage{
 				InputTokens:  10,
@@ -1746,7 +1746,7 @@ func TestGatewayServiceRecordUsage_PrefersClientRequestIDOverUpstreamRequestID(t
 	ctx := context.WithValue(context.Background(), telemetry.ClientRequestID, "client-stable-123")
 	ctx = context.WithValue(ctx, telemetry.RequestID, "req-local-ignored")
 	err := svc.RecordMessages(ctx, &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID: "upstream-volatile-456",
 			Usage: upstream.TokenUsage{
 				InputTokens:  10,
@@ -1777,7 +1777,7 @@ func TestGatewayServiceRecordUsage_GeneratesRequestIDWhenAllSourcesMissing(t *te
 	svc := newGatewayRecordUsageServiceWithBillingRepoForTest(usageRepo, billingRepo, &completiontestkit.UserStore{}, &completiontestkit.SubscriptionStore{})
 
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID: "",
 			Usage: upstream.TokenUsage{
 				InputTokens:  10,
@@ -1813,7 +1813,7 @@ func TestGatewayServiceRecordUsage_DroppedUsageLogFallsBackToSyncCreate(t *testi
 	svc := newGatewayRecordUsageServiceWithBillingRepoForTest(usageRepo, billingRepo, &completiontestkit.UserStore{}, &completiontestkit.SubscriptionStore{})
 
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID: "gateway_drop_usage_log",
 			Usage: upstream.TokenUsage{
 				InputTokens:  10,
@@ -1848,7 +1848,7 @@ func TestGatewayServiceRecordUsage_BillingErrorWritesUnsettledUsageLog(t *testin
 	svc := newGatewayRecordUsageServiceWithBillingRepoForTest(usageRepo, billingRepo, userRepo, subRepo)
 
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID: "gateway_billing_fail",
 			Usage: upstream.TokenUsage{
 				InputTokens:  10,
@@ -1883,7 +1883,7 @@ func TestGatewayServiceRecordUsage_ReasoningEffortPersisted(t *testing.T) {
 
 	effort := "max"
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID: "effort_test",
 			Usage: upstream.TokenUsage{
 				InputTokens:  10,
@@ -1912,7 +1912,7 @@ func TestGatewayServiceRecordUsage_ReasoningEffortNil(t *testing.T) {
 	svc := newGatewayRecordUsageServiceForTest(usageRepo, &completiontestkit.UserStore{}, &completiontestkit.SubscriptionStore{})
 
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID: "no_effort_test",
 			Usage: upstream.TokenUsage{
 				InputTokens:  10,
@@ -1941,7 +1941,7 @@ func TestGatewayServiceRecordUsage_FastSpeedDowngradedByUpstreamResponse(t *test
 
 	tier := "fast"
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID:                   "fast_downgraded_test",
 			Usage:                       upstream.TokenUsage{InputTokens: 100, OutputTokens: 50},
 			Model:                       "claude-opus-5",
@@ -1979,7 +1979,7 @@ func TestGatewayServiceRecordUsage_FastSpeedHonouredKeepsPremium(t *testing.T) {
 
 	tier := "fast"
 	err := svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
-		Result: &forwardcore.Result{
+		Result: &gatewayexecution.NativeResult{
 			RequestID:                   "fast_honoured_test",
 			Usage:                       upstream.TokenUsage{InputTokens: 100, OutputTokens: 50},
 			Model:                       "claude-opus-5",
@@ -2026,11 +2026,11 @@ func TestOpenAIGatewayServiceRecordUsage_ZeroUsageStillWritesUsageLog(t *testing
 	svc := newOpenAIRecordUsageServiceWithBillingRepoForTest(usageRepo, billingRepo, userRepo, subRepo, nil)
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID: "resp_zero_usage",
-			Usage:     openai.ForwardUsage{},
-			Model:     "gpt-5.4",
-			Duration:  time.Second,
+		Result: &gatewayexecution.Observation{
+			RequestID:     "resp_zero_usage",
+			Usage:         openai.ForwardUsage{},
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.4"},
+			Duration:      time.Second,
 		},
 		APIKey:        &apikey.APIKey{ID: 1000, Quota: 100, Group: &routing.Group{RateMultiplier: 1}},
 		User:          &identity.User{ID: 2000},
@@ -2080,14 +2080,14 @@ func TestOpenAIGatewayServiceRecordUsage_MissingPricingRecordsZeroCostUsageLog(t
 	svc := newOpenAIRecordUsageServiceWithBillingRepoForTest(usageRepo, billingRepo, userRepo, subRepo, nil)
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
+		Result: &gatewayexecution.Observation{
 			RequestID: "resp_missing_pricing",
 			Usage: openai.ForwardUsage{
 				InputTokens:  1200,
 				OutputTokens: 300,
 			},
-			Model:    "gpt-unknown-model",
-			Duration: time.Second,
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-unknown-model"},
+			Duration:      time.Second,
 		},
 		APIKey:        &apikey.APIKey{ID: 1002, Quota: 100, Group: &routing.Group{RateMultiplier: 1}},
 		User:          &identity.User{ID: 2002},
@@ -2139,11 +2139,11 @@ func TestOpenAIGatewayServiceRecordUsage_UsesUserSpecificGroupRate(t *testing.T)
 	svc := newOpenAIRecordUsageServiceForTest(usageRepo, userRepo, subRepo, rateRepo)
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID: "resp_user_group_rate",
-			Usage:     usage,
-			Model:     "gpt-5.4",
-			Duration:  time.Second,
+		Result: &gatewayexecution.Observation{
+			RequestID:     "resp_user_group_rate",
+			Usage:         usage,
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.4"},
+			Duration:      time.Second,
 		},
 		APIKey: &apikey.APIKey{
 			ID:      1001,
@@ -2198,12 +2198,12 @@ func TestOpenAIGatewayServiceRecordUsage_PeakRateAffectsTokenModeImageOutputToke
 	svc.Dependencies.Prices = newOpenAITokenImageConfigPricingResolverForTest(t, groupID, "gpt-5.4")
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID:  "resp_peak_image_tokens",
-			Usage:      usage,
-			Model:      "gpt-5.4",
-			Duration:   time.Second,
-			ImageCount: 1,
+		Result: &gatewayexecution.Observation{
+			RequestID:     "resp_peak_image_tokens",
+			Usage:         usage,
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.4"},
+			Duration:      time.Second,
+			ImageResult:   gatewayexecution.ImageResult{ImageCount: 1},
 		},
 		APIKey: &apikey.APIKey{
 			ID:      1004,
@@ -2266,14 +2266,14 @@ func TestOpenAIGatewayServiceRecordUsage_IncludesEndpointMetadata(t *testing.T) 
 	svc := newOpenAIRecordUsageServiceForTest(usageRepo, userRepo, subRepo, rateRepo)
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
+		Result: &gatewayexecution.Observation{
 			RequestID: "resp_endpoint_metadata",
 			Usage: openai.ForwardUsage{
 				InputTokens:  8,
 				OutputTokens: 2,
 			},
-			Model:    "gpt-5.4",
-			Duration: time.Second,
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.4"},
+			Duration:      time.Second,
 		},
 		APIKey: &apikey.APIKey{
 			ID:    1002,
@@ -2309,11 +2309,11 @@ func TestOpenAIGatewayServiceRecordUsage_FallsBackToGroupDefaultRateOnResolverEr
 	svc := newOpenAIRecordUsageServiceForTest(usageRepo, userRepo, subRepo, rateRepo)
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID: "resp_group_default_on_error",
-			Usage:     usage,
-			Model:     "gpt-5.4",
-			Duration:  time.Second,
+		Result: &gatewayexecution.Observation{
+			RequestID:     "resp_group_default_on_error",
+			Usage:         usage,
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.4"},
+			Duration:      time.Second,
 		},
 		APIKey: &apikey.APIKey{
 			ID:      1002,
@@ -2356,11 +2356,11 @@ func TestOpenAIGatewayServiceRecordUsage_FallsBackToGroupDefaultRateWhenResolver
 	svc.Dependencies.Rates = nil
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID: "resp_group_default_nil_resolver",
-			Usage:     usage,
-			Model:     "gpt-5.4",
-			Duration:  time.Second,
+		Result: &gatewayexecution.Observation{
+			RequestID:     "resp_group_default_nil_resolver",
+			Usage:         usage,
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.4"},
+			Duration:      time.Second,
 		},
 		APIKey: &apikey.APIKey{
 			ID:      1003,
@@ -2391,14 +2391,14 @@ func TestOpenAIGatewayServiceRecordUsage_DuplicateUsageLogSkipsBilling(t *testin
 	svc := newOpenAIRecordUsageServiceWithBillingRepoForTest(usageRepo, billingRepo, userRepo, subRepo, nil)
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
+		Result: &gatewayexecution.Observation{
 			RequestID: "resp_duplicate",
 			Usage: openai.ForwardUsage{
 				InputTokens:  8,
 				OutputTokens: 4,
 			},
-			Model:    "gpt-5.4",
-			Duration: time.Second,
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.4"},
+			Duration:      time.Second,
 		},
 		APIKey:   &apikey.APIKey{ID: 1004},
 		User:     &identity.User{ID: 2004},
@@ -2425,14 +2425,14 @@ func TestOpenAIGatewayServiceRecordUsage_DuplicateBillingKeySkipsBillingWithRepo
 	svc := newOpenAIRecordUsageServiceWithBillingRepoForTest(usageRepo, billingRepo, userRepo, subRepo, nil)
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
+		Result: &gatewayexecution.Observation{
 			RequestID: "resp_duplicate_billing_key",
 			Usage: openai.ForwardUsage{
 				InputTokens:  8,
 				OutputTokens: 4,
 			},
-			Model:    "gpt-5.4",
-			Duration: time.Second,
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.4"},
+			Duration:      time.Second,
 		},
 		APIKey: &apikey.APIKey{
 			ID:    10045,
@@ -2463,11 +2463,11 @@ func TestOpenAIGatewayServiceRecordUsage_BillsWhenUsageLogCreateReturnsError(t *
 	svc := newOpenAIRecordUsageServiceForTest(usageRepo, userRepo, subRepo, nil)
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID: "resp_usage_log_error",
-			Usage:     usage,
-			Model:     "gpt-5.4",
-			Duration:  time.Second,
+		Result: &gatewayexecution.Observation{
+			RequestID:     "resp_usage_log_error",
+			Usage:         usage,
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.4"},
+			Duration:      time.Second,
 		},
 		APIKey:   &apikey.APIKey{ID: 10041},
 		User:     &identity.User{ID: 20041},
@@ -2495,14 +2495,14 @@ func TestOpenAIGatewayServiceRecordUsage_UsageLogWriteErrorDoesNotSkipBilling(t 
 	svc := newOpenAIRecordUsageServiceForTest(usageRepo, userRepo, subRepo, nil)
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
+		Result: &gatewayexecution.Observation{
 			RequestID: "resp_not_persisted",
 			Usage: openai.ForwardUsage{
 				InputTokens:  8,
 				OutputTokens: 4,
 			},
-			Model:    "gpt-5.4",
-			Duration: time.Second,
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.4"},
+			Duration:      time.Second,
 		},
 		APIKey: &apikey.APIKey{
 			ID:    10043,
@@ -2540,11 +2540,11 @@ func TestOpenAIGatewayServiceRecordUsage_BillingUsesDetachedContext(t *testing.T
 	cancel()
 
 	err := svc.RecordOpenAI(reqCtx, &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID: "resp_detached_billing_ctx",
-			Usage:     usage,
-			Model:     "gpt-5.4",
-			Duration:  time.Second,
+		Result: &gatewayexecution.Observation{
+			RequestID:     "resp_detached_billing_ctx",
+			Usage:         usage,
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.4"},
+			Duration:      time.Second,
 		},
 		APIKey: &apikey.APIKey{
 			ID:    10042,
@@ -2581,14 +2581,14 @@ func TestOpenAIGatewayServiceRecordUsage_BillingRepoUsesDetachedContext(t *testi
 	cancel()
 
 	err := svc.RecordOpenAI(reqCtx, &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
+		Result: &gatewayexecution.Observation{
 			RequestID: "resp_detached_billing_repo_ctx",
 			Usage: openai.ForwardUsage{
 				InputTokens:  8,
 				OutputTokens: 4,
 			},
-			Model:    "gpt-5.4",
-			Duration: time.Second,
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.4"},
+			Duration:      time.Second,
 		},
 		APIKey:   &apikey.APIKey{ID: 10046},
 		User:     &identity.User{ID: 20046},
@@ -2613,14 +2613,14 @@ func TestOpenAIGatewayServiceRecordUsage_BillingFingerprintIncludesRequestPayloa
 
 	payloadHash := billing.HashUsageRequestPayload([]byte(`{"model":"gpt-5","input":"hello"}`))
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
+		Result: &gatewayexecution.Observation{
 			RequestID: "openai_payload_hash",
 			Usage: openai.ForwardUsage{
 				InputTokens:  10,
 				OutputTokens: 6,
 			},
-			Model:    "gpt-5",
-			Duration: time.Second,
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5"},
+			Duration:      time.Second,
 		},
 		APIKey:             &apikey.APIKey{ID: 501, Quota: 100},
 		User:               &identity.User{ID: 601},
@@ -2645,14 +2645,14 @@ func TestOpenAIGatewayServiceRecordUsage_UsesFallbackRequestIDForBillingAndUsage
 
 	ctx := context.WithValue(context.Background(), telemetry.RequestID, "req-local-fallback")
 	err := svc.RecordOpenAI(ctx, &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
+		Result: &gatewayexecution.Observation{
 			RequestID: "",
 			Usage: openai.ForwardUsage{
 				InputTokens:  8,
 				OutputTokens: 4,
 			},
-			Model:    "gpt-5.4",
-			Duration: time.Second,
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.4"},
+			Duration:      time.Second,
 		},
 		APIKey:   &apikey.APIKey{ID: 10047},
 		User:     &identity.User{ID: 20047},
@@ -2679,14 +2679,14 @@ func TestOpenAIGatewayServiceRecordUsage_PrefersClientRequestIDOverUpstreamReque
 
 	ctx := context.WithValue(context.Background(), telemetry.ClientRequestID, "openai-client-stable-123")
 	err := svc.RecordOpenAI(ctx, &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
+		Result: &gatewayexecution.Observation{
 			RequestID: "upstream-openai-volatile-456",
 			Usage: openai.ForwardUsage{
 				InputTokens:  8,
 				OutputTokens: 4,
 			},
-			Model:    "gpt-5.4",
-			Duration: time.Second,
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.4"},
+			Duration:      time.Second,
 		},
 		APIKey:   &apikey.APIKey{ID: 10049},
 		User:     &identity.User{ID: 20049},
@@ -2713,15 +2713,15 @@ func TestOpenAIGatewayServiceRecordUsage_WSModeSeparatesTurnAndBillingIDs(t *tes
 
 	ctx := context.WithValue(context.Background(), telemetry.ClientRequestID, "openai-ws-turn-123")
 	err := svc.RecordOpenAI(ctx, &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID:    "resp_openai_ws_turn_456",
-			OpenAIWSMode: true,
+		Result: &gatewayexecution.Observation{
+			RequestID:          "resp_openai_ws_turn_456",
+			ConversationResult: gatewayexecution.ConversationResult{OpenAIWSMode: true},
 			Usage: openai.ForwardUsage{
 				InputTokens:  8,
 				OutputTokens: 4,
 			},
-			Model:    "gpt-5.4",
-			Duration: time.Second,
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.4"},
+			Duration:      time.Second,
 		},
 		APIKey:   &apikey.APIKey{ID: 10050},
 		User:     &identity.User{ID: 20050},
@@ -2748,14 +2748,14 @@ func TestOpenAIGatewayServiceRecordUsage_GeneratesRequestIDWhenAllSourcesMissing
 	svc := newOpenAIRecordUsageServiceWithBillingRepoForTest(usageRepo, billingRepo, userRepo, subRepo, nil)
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
+		Result: &gatewayexecution.Observation{
 			RequestID: "",
 			Usage: openai.ForwardUsage{
 				InputTokens:  8,
 				OutputTokens: 4,
 			},
-			Model:    "gpt-5.4",
-			Duration: time.Second,
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.4"},
+			Duration:      time.Second,
 		},
 		APIKey:   &apikey.APIKey{ID: 10050},
 		User:     &identity.User{ID: 20050},
@@ -2783,14 +2783,14 @@ func TestOpenAIGatewayServiceRecordUsage_BillingErrorWritesUnsettledUsageLog(t *
 	svc := newOpenAIRecordUsageServiceWithBillingRepoForTest(usageRepo, billingRepo, userRepo, subRepo, nil)
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
+		Result: &gatewayexecution.Observation{
 			RequestID: "resp_billing_fail",
 			Usage: openai.ForwardUsage{
 				InputTokens:  8,
 				OutputTokens: 4,
 			},
-			Model:    "gpt-5.4",
-			Duration: time.Second,
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.4"},
+			Duration:      time.Second,
 		},
 		APIKey:   &apikey.APIKey{ID: 10048},
 		User:     &identity.User{ID: 20048},
@@ -2822,11 +2822,11 @@ func TestOpenAIGatewayServiceRecordUsage_UpdatesAPIKeyQuotaWhenConfigured(t *tes
 	svc := newOpenAIRecordUsageServiceForTest(usageRepo, userRepo, subRepo, nil)
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID: "resp_quota_update",
-			Usage:     usage,
-			Model:     "gpt-5.4",
-			Duration:  time.Second,
+		Result: &gatewayexecution.Observation{
+			RequestID:     "resp_quota_update",
+			Usage:         usage,
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.4"},
+			Duration:      time.Second,
 		},
 		APIKey: &apikey.APIKey{
 			ID:    1005,
@@ -2858,15 +2858,15 @@ func TestOpenAIGatewayServiceRecordUsage_ClampsActualInputTokensToZero(t *testin
 	svc := newOpenAIRecordUsageServiceForTest(usageRepo, userRepo, subRepo, nil)
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
+		Result: &gatewayexecution.Observation{
 			RequestID: "resp_clamp_actual_input",
 			Usage: openai.ForwardUsage{
 				InputTokens:          2,
 				OutputTokens:         1,
 				CacheReadInputTokens: 5,
 			},
-			Model:    "gpt-5.4",
-			Duration: time.Second,
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.4"},
+			Duration:      time.Second,
 		},
 		APIKey:   &apikey.APIKey{ID: 1006},
 		User:     &identity.User{ID: 2006},
@@ -2897,7 +2897,7 @@ func TestOpenAIGatewayServiceRecordUsage_GPT56SeparatesCacheWriteForBillingAndSt
 	}}), nil)
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
+		Result: &gatewayexecution.Observation{
 			RequestID: "resp_gpt56_cache_write",
 			Usage: openai.ForwardUsage{
 				InputTokens:              1000,
@@ -2905,8 +2905,8 @@ func TestOpenAIGatewayServiceRecordUsage_GPT56SeparatesCacheWriteForBillingAndSt
 				CacheCreationInputTokens: 200,
 				CacheReadInputTokens:     100,
 			},
-			Model:    "gpt-5.6-sol",
-			Duration: time.Second,
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.6-sol"},
+			Duration:      time.Second,
 		},
 		APIKey:   &apikey.APIKey{ID: 1056},
 		User:     &identity.User{ID: 2056},
@@ -2951,11 +2951,11 @@ func TestOpenAIGatewayServiceRecordUsage_LongContextBillingIgnoresLegacyProvider
 			swapInOpenAILadderCatalog(t, svc)
 
 			err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-				Result: &forwardcore.OpenAIResult{
-					RequestID: "resp_gpt54_long_context_" + tt.name,
-					Usage:     openai.ForwardUsage{InputTokens: 300000, OutputTokens: 2000},
-					Model:     "gpt-5.4",
-					Duration:  time.Second,
+				Result: &gatewayexecution.Observation{
+					RequestID:     "resp_gpt54_long_context_" + tt.name,
+					Usage:         openai.ForwardUsage{InputTokens: 300000, OutputTokens: 2000},
+					ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.4"},
+					Duration:      time.Second,
 				},
 				APIKey:   &apikey.APIKey{ID: 1014},
 				User:     &identity.User{ID: 2014},
@@ -3007,11 +3007,11 @@ func TestOpenAIGatewayServiceRecordUsage_GroupControlsLongContextBilling(t *test
 			svc.Dependencies.Prices = billingtestkit.PriceResolver(nil, svc.Dependencies.Calculator)
 			groupID := int64(1)
 			err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-				Result: &forwardcore.OpenAIResult{
-					RequestID: "resp_group_long_context_" + tt.name,
-					Usage:     openai.ForwardUsage{InputTokens: 300000, OutputTokens: 2000},
-					Model:     "gpt-5.4",
-					Duration:  time.Second,
+				Result: &gatewayexecution.Observation{
+					RequestID:     "resp_group_long_context_" + tt.name,
+					Usage:         openai.ForwardUsage{InputTokens: 300000, OutputTokens: 2000},
+					ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.4"},
+					Duration:      time.Second,
 				},
 				APIKey: &apikey.APIKey{
 					ID:      int64(1020 + i),
@@ -3076,11 +3076,11 @@ func TestOpenAIGatewayServiceRecordUsage_GrokLongContextFollowsGroupToggle(t *te
 			groupID := int64(10 + i)
 
 			err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-				Result: &forwardcore.OpenAIResult{
-					RequestID: "resp_grok_long_context_" + tt.name,
-					Usage:     openai.ForwardUsage{InputTokens: 250000, OutputTokens: 1000},
-					Model:     "grok-4.5",
-					Duration:  time.Second,
+				Result: &gatewayexecution.Observation{
+					RequestID:     "resp_grok_long_context_" + tt.name,
+					Usage:         openai.ForwardUsage{InputTokens: 250000, OutputTokens: 1000},
+					ModelIdentity: gatewayexecution.ModelIdentity{Model: "grok-4.5"},
+					Duration:      time.Second,
 				},
 				APIKey: &apikey.APIKey{
 					ID:      int64(1030 + i),
@@ -3124,12 +3124,12 @@ func TestOpenAIGatewayServiceRecordUsage_ServiceTierPriorityUsesFastPricing(t *t
 	usage := openai.ForwardUsage{InputTokens: 100, OutputTokens: 50}
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID:   "resp_service_tier_priority",
-			ServiceTier: &serviceTier,
-			Usage:       usage,
-			Model:       "gpt-5.4",
-			Duration:    time.Second,
+		Result: &gatewayexecution.Observation{
+			RequestID:          "resp_service_tier_priority",
+			ConversationResult: gatewayexecution.ConversationResult{ServiceTier: &serviceTier},
+			Usage:              usage,
+			ModelIdentity:      gatewayexecution.ModelIdentity{Model: "gpt-5.4"},
+			Duration:           time.Second,
 		},
 		APIKey:   &apikey.APIKey{ID: 1015},
 		User:     &identity.User{ID: 2015},
@@ -3161,12 +3161,12 @@ func TestOpenAIGatewayServiceRecordUsage_ServiceTierUltrafastScalesCost(t *testi
 	usage := openai.ForwardUsage{InputTokens: 100, OutputTokens: 50, CacheReadInputTokens: 20}
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID:   "resp_service_tier_ultrafast",
-			ServiceTier: &serviceTier,
-			Usage:       usage,
-			Model:       "gpt-5.4",
-			Duration:    time.Second,
+		Result: &gatewayexecution.Observation{
+			RequestID:          "resp_service_tier_ultrafast",
+			ConversationResult: gatewayexecution.ConversationResult{ServiceTier: &serviceTier},
+			Usage:              usage,
+			ModelIdentity:      gatewayexecution.ModelIdentity{Model: "gpt-5.4"},
+			Duration:           time.Second,
 		},
 		APIKey:   &apikey.APIKey{ID: 1016},
 		User:     &identity.User{ID: 2016},
@@ -3196,15 +3196,10 @@ func TestOpenAIGatewayServiceRecordUsage_UsesRequestedModelAndUpstreamModelMetad
 	reasoning := "high"
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID:                "resp_billing_model_override",
-			UpstreamResponseModel:    "gpt-runtime-version",
-			BillingModel:             "gpt-5.1-codex",
-			Model:                    "gpt-5.4",
-			UpstreamModel:            "gpt-5.1-codex",
-			ServiceTier:              &serviceTier,
-			ReasoningEffort:          &reasoning,
-			RequestedReasoningEffort: &reasoning,
+		Result: &gatewayexecution.Observation{
+			RequestID:          "resp_billing_model_override",
+			ModelIdentity:      gatewayexecution.ModelIdentity{UpstreamResponseModel: "gpt-runtime-version", BillingModel: "gpt-5.1-codex", Model: "gpt-5.4", UpstreamModel: "gpt-5.1-codex"},
+			ConversationResult: gatewayexecution.ConversationResult{ServiceTier: &serviceTier, ReasoningEffort: &reasoning, RequestedReasoningEffort: &reasoning},
 			Usage: openai.ForwardUsage{
 				InputTokens:  20,
 				OutputTokens: 10,
@@ -3259,11 +3254,10 @@ func TestOpenAIGatewayServiceRecordUsage_PersistsRequestedReasoningEffort(t *tes
 	forwarded := "xhigh"
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID:                "resp_requested_effort",
-			Model:                    "gpt-5.4",
-			ReasoningEffort:          &forwarded,
-			RequestedReasoningEffort: &requested,
+		Result: &gatewayexecution.Observation{
+			RequestID:          "resp_requested_effort",
+			ModelIdentity:      gatewayexecution.ModelIdentity{Model: "gpt-5.4"},
+			ConversationResult: gatewayexecution.ConversationResult{ReasoningEffort: &forwarded, RequestedReasoningEffort: &requested},
 			Usage: openai.ForwardUsage{
 				InputTokens:  20,
 				OutputTokens: 10,
@@ -3293,10 +3287,9 @@ func TestOpenAIGatewayServiceRecordUsage_PreservesGroupMappedUpstreamModel(t *te
 	svc := newOpenAIRecordUsageServiceForTest(usageRepo, userRepo, subRepo, nil)
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
+		Result: &gatewayexecution.Observation{
 			RequestID:     "openai_channel_mapping_models",
-			Model:         "gpt-5.6-terra",
-			UpstreamModel: "gpt-5.6-terra",
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.6-terra", UpstreamModel: "gpt-5.6-terra"},
 			Usage: openai.ForwardUsage{
 				InputTokens:  20,
 				OutputTokens: 10,
@@ -3331,10 +3324,9 @@ func TestOpenAIGatewayServiceRecordUsage_PreservesLoopedPricingConfigAndProvider
 	svc := newOpenAIRecordUsageServiceForTest(usageRepo, userRepo, subRepo, nil)
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
+		Result: &gatewayexecution.Observation{
 			RequestID:     "openai_looped_mapping_models",
-			Model:         "gpt-5.6-terra",
-			UpstreamModel: "gpt-5.6-sol",
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.6-terra", UpstreamModel: "gpt-5.6-sol"},
 			Usage:         openai.ForwardUsage{InputTokens: 20, OutputTokens: 10},
 			Duration:      time.Second,
 		},
@@ -3374,10 +3366,9 @@ func TestOpenAIGatewayServiceRecordUsage_BillsMappedRequestsUsingRequestedModel(
 	require.NoError(t, err)
 
 	err = svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
+		Result: &gatewayexecution.Observation{
 			RequestID:     "resp_upstream_model_billing_fallback",
-			Model:         "gpt-5.4",
-			UpstreamModel: "gpt-5.1-codex",
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.4", UpstreamModel: "gpt-5.1-codex"},
 			Usage:         usage,
 			Duration:      time.Second,
 		},
@@ -3411,11 +3402,9 @@ func TestOpenAIGatewayServiceRecordUsage_GroupMappedUsesGroupModelWhenUnmapped(t
 		usage := openai.ForwardUsage{InputTokens: 20, OutputTokens: 10}
 
 		err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-			Result: &forwardcore.OpenAIResult{
+			Result: &gatewayexecution.Observation{
 				RequestID:     "resp_group_unmapped_unpriced",
-				Model:         "glm",
-				BillingModel:  "gpt-5.4",
-				UpstreamModel: "gpt-5.4",
+				ModelIdentity: gatewayexecution.ModelIdentity{Model: "glm", BillingModel: "gpt-5.4", UpstreamModel: "gpt-5.4"},
 				Usage:         usage,
 				Duration:      time.Second,
 			},
@@ -3454,11 +3443,9 @@ func TestOpenAIGatewayServiceRecordUsage_GroupMappedUsesGroupModelWhenUnmapped(t
 		svc.Options.DefaultMultiplier = 1.0
 
 		err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-			Result: &forwardcore.OpenAIResult{
+			Result: &gatewayexecution.Observation{
 				RequestID:     "resp_group_unmapped_reference_priced",
-				Model:         "muse-ember-1.1-free",
-				BillingModel:  "meta/muse-ember-1.1:free",
-				UpstreamModel: "meta/muse-ember-1.1:free",
+				ModelIdentity: gatewayexecution.ModelIdentity{Model: "muse-ember-1.1-free", BillingModel: "meta/muse-ember-1.1:free", UpstreamModel: "meta/muse-ember-1.1:free"},
 				Usage:         openai.ForwardUsage{InputTokens: 1000, OutputTokens: 500},
 				Duration:      time.Second,
 			},
@@ -3500,11 +3487,9 @@ func TestOpenAIGatewayServiceRecordUsage_GroupMappedOverridesBillingModelWhenMap
 	require.NoError(t, err)
 
 	err = svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
+		Result: &gatewayexecution.Observation{
 			RequestID:     "resp_group_mapped_billing",
-			Model:         "glm",
-			BillingModel:  "gpt-5.1-codex",
-			UpstreamModel: "gpt-5.1-codex",
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "glm", BillingModel: "gpt-5.1-codex", UpstreamModel: "gpt-5.1-codex"},
 			Usage:         usage,
 			Duration:      time.Second,
 		},
@@ -3543,11 +3528,9 @@ func TestOpenAIGatewayServiceRecordUsage_UpstreamBillingSourceOverridesRequested
 	require.NoError(t, err)
 
 	err = svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
+		Result: &gatewayexecution.Observation{
 			RequestID:     "resp_upstream_billing",
-			Model:         "gpt-5.4",
-			BillingModel:  "gpt-5.4",
-			UpstreamModel: "gpt-5.4-mini",
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.4", BillingModel: "gpt-5.4", UpstreamModel: "gpt-5.4-mini"},
 			Usage:         usage,
 			Duration:      time.Second,
 		},
@@ -3604,11 +3587,9 @@ func TestOpenAIGatewayServiceRecordUsage_ResponsesMappedBillingModelHonorsBillin
 			require.NoError(t, err)
 
 			err = svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-				Result: &forwardcore.OpenAIResult{
+				Result: &gatewayexecution.Observation{
 					RequestID:     "resp_mapped_billing_model_source",
-					Model:         "gpt-5.4",
-					BillingModel:  "gpt-5.5",
-					UpstreamModel: "gpt-5.5",
+					ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.4", BillingModel: "gpt-5.5", UpstreamModel: "gpt-5.5"},
 					Usage:         usage,
 					Duration:      time.Second,
 				},
@@ -3654,10 +3635,9 @@ func TestOpenAIGatewayServiceRecordUsage_BillsCompactOpenAIModelAlias(t *testing
 	require.NoError(t, err)
 
 	err = svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
+		Result: &gatewayexecution.Observation{
 			RequestID:     "resp_compact_openai_alias",
-			Model:         "gpt5.5",
-			UpstreamModel: "gpt-5.4",
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt5.5", UpstreamModel: "gpt-5.4"},
 			Usage:         usage,
 			Duration:      time.Second,
 		},
@@ -3695,11 +3675,9 @@ func TestOpenAIGatewayServiceRecordUsage_FallsBackToUpstreamModelWhenPrimaryUnpr
 	require.NoError(t, err)
 
 	err = svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
+		Result: &gatewayexecution.Observation{
 			RequestID:     "resp_unpriceable_primary_upstream_fallback",
-			Model:         "not-priceable-alias",
-			BillingModel:  "not-priceable-alias",
-			UpstreamModel: "gpt-5.4",
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "not-priceable-alias", BillingModel: "not-priceable-alias", UpstreamModel: "gpt-5.4"},
 			Usage:         usage,
 			Duration:      time.Second,
 		},
@@ -3727,11 +3705,11 @@ func TestOpenAIGatewayServiceRecordUsage_UnpricedTokenModelFallsBackToZeroCostUs
 	svc := newOpenAIRecordUsageServiceForTest(usageRepo, userRepo, subRepo, nil)
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID: "resp_unpriceable_without_upstream",
-			Model:     "not-priceable-alias",
-			Usage:     openai.ForwardUsage{InputTokens: 20, OutputTokens: 10},
-			Duration:  time.Second,
+		Result: &gatewayexecution.Observation{
+			RequestID:     "resp_unpriceable_without_upstream",
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "not-priceable-alias"},
+			Usage:         openai.ForwardUsage{InputTokens: 20, OutputTokens: 10},
+			Duration:      time.Second,
 		},
 		APIKey:   &apikey.APIKey{ID: 10},
 		User:     &identity.User{ID: 20},
@@ -3775,11 +3753,11 @@ func TestOpenAIGatewayServiceRecordUsage_SubscriptionBillingSetsSubscriptionFiel
 	svc := newOpenAIRecordUsageServiceWithBillingRepoForTest(usageRepo, billingRepo, userRepo, subRepo, nil)
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID: "resp_subscription_billing",
-			Usage:     openai.ForwardUsage{InputTokens: 10, OutputTokens: 5},
-			Model:     "gpt-5.4",
-			Duration:  time.Second,
+		Result: &gatewayexecution.Observation{
+			RequestID:     "resp_subscription_billing",
+			Usage:         openai.ForwardUsage{InputTokens: 10, OutputTokens: 5},
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.4"},
+			Duration:      time.Second,
 		},
 		APIKey:       &apikey.APIKey{ID: 100, GroupID: i64p(88), Group: &routing.Group{ID: 88, RateMultiplier: 1.0}},
 		User:         &identity.User{ID: 200},
@@ -3835,11 +3813,11 @@ func TestOpenAIGatewayServiceRecordUsage_SubscriptionBillingUsesPlanGroupRateOve
 	expectedCost := expectedOpenAICost(t, svc, "gpt-5.4", usage, 0.5)
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID: "resp_subscription_group_rate",
-			Usage:     usage,
-			Model:     "gpt-5.4",
-			Duration:  time.Second,
+		Result: &gatewayexecution.Observation{
+			RequestID:     "resp_subscription_group_rate",
+			Usage:         usage,
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.4"},
+			Duration:      time.Second,
 		},
 		APIKey: &apikey.APIKey{
 			ID:      100,
@@ -3912,11 +3890,11 @@ func TestOpenAIGatewayServiceRecordUsage_InferredSubscriptionUsesPlanGroupRate(t
 	expectedCost := expectedOpenAICost(t, svc, "gpt-5.4", usage, 0.5)
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID: "resp_inferred_subscription_group_rate",
-			Usage:     usage,
-			Model:     "gpt-5.4",
-			Duration:  time.Second,
+		Result: &gatewayexecution.Observation{
+			RequestID:     "resp_inferred_subscription_group_rate",
+			Usage:         usage,
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.4"},
+			Duration:      time.Second,
 		},
 		APIKey: &apikey.APIKey{
 			ID:      100,
@@ -3954,12 +3932,11 @@ func TestOpenAIGatewayServiceRecordUsage_ImageOnlyUsageStillPersists(t *testing.
 	svc := newOpenAIRecordUsageServiceForTest(usageRepo, userRepo, subRepo, nil)
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID:  "resp_image_only_usage",
-			Model:      "gpt-image-2",
-			ImageCount: 2,
-			ImageSize:  "1K",
-			Duration:   time.Second,
+		Result: &gatewayexecution.Observation{
+			RequestID:     "resp_image_only_usage",
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-image-2"},
+			ImageResult:   gatewayexecution.ImageResult{ImageCount: 2, ImageSize: "1K"},
+			Duration:      time.Second,
 		},
 		APIKey:   &apikey.APIKey{ID: 1007},
 		User:     &identity.User{ID: 2007},
@@ -3986,12 +3963,11 @@ func TestOpenAIGatewayServiceRecordUsage_EmptyImageSizeDefaultsBeforeBillingAndP
 	svc := newOpenAIRecordUsageServiceForTest(usageRepo, &completiontestkit.UserStore{}, &completiontestkit.SubscriptionStore{}, nil)
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID:  "resp_image_default_size",
-			Model:      "gpt-image-2",
-			ImageCount: 2,
-			ImageSize:  "",
-			Duration:   time.Second,
+		Result: &gatewayexecution.Observation{
+			RequestID:     "resp_image_default_size",
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-image-2"},
+			ImageResult:   gatewayexecution.ImageResult{ImageCount: 2, ImageSize: ""},
+			Duration:      time.Second,
 		},
 		APIKey: &apikey.APIKey{
 			ID:      11201,
@@ -4036,13 +4012,11 @@ func TestOpenAIGatewayServiceRecordUsage_OutputImageSizeWinsBeforeBillingAndPers
 	svc := newOpenAIRecordUsageServiceForTest(usageRepo, &completiontestkit.UserStore{}, &completiontestkit.SubscriptionStore{}, nil)
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID:        "resp_image_output_size",
-			Model:            "gpt-image-2",
-			ImageCount:       1,
-			ImageInputSize:   "1024x1024",
-			ImageOutputSizes: []string{"3840x2160"},
-			Duration:         time.Second,
+		Result: &gatewayexecution.Observation{
+			RequestID:     "resp_image_output_size",
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-image-2"},
+			ImageResult:   gatewayexecution.ImageResult{ImageCount: 1, ImageInputSize: "1024x1024", ImageOutputSizes: []string{"3840x2160"}},
+			Duration:      time.Second,
 		},
 		APIKey: &apikey.APIKey{
 			ID:      11202,
@@ -4089,17 +4063,16 @@ func TestOpenAIGatewayServiceRecordUsage_ImageUsesPerImageBillingEvenWithUsageTo
 	svc := newOpenAIRecordUsageServiceForTest(usageRepo, userRepo, subRepo, nil)
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID: "resp_image_per_request",
-			Model:     "gpt-image-2",
+		Result: &gatewayexecution.Observation{
+			RequestID:     "resp_image_per_request",
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-image-2"},
 			Usage: openai.ForwardUsage{
 				InputTokens:       1110,
 				OutputTokens:      1756,
 				ImageOutputTokens: 1756,
 			},
-			ImageCount: 2,
-			ImageSize:  "1K",
-			Duration:   time.Second,
+			ImageResult: gatewayexecution.ImageResult{ImageCount: 2, ImageSize: "1K"},
+			Duration:    time.Second,
 		},
 		APIKey: &apikey.APIKey{
 			ID:      1008,
@@ -4141,12 +4114,11 @@ func TestOpenAIGatewayServiceRecordUsage_ImageSharedMultiplierPreservesExistingB
 	svc := newOpenAIRecordUsageServiceForTest(usageRepo, &completiontestkit.UserStore{}, &completiontestkit.SubscriptionStore{}, nil)
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID:  "resp_image_shared_multiplier",
-			Model:      "gpt-image-2",
-			ImageCount: 1,
-			ImageSize:  "1K",
-			Duration:   time.Second,
+		Result: &gatewayexecution.Observation{
+			RequestID:     "resp_image_shared_multiplier",
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-image-2"},
+			ImageResult:   gatewayexecution.ImageResult{ImageCount: 1, ImageSize: "1K"},
+			Duration:      time.Second,
 		},
 		APIKey: &apikey.APIKey{
 			ID:      10121,
@@ -4191,12 +4163,11 @@ func TestOpenAIGatewayServiceRecordUsage_ImageSharedMultiplierUsesUserGroupOverr
 	)
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID:  "resp_image_user_group_override",
-			Model:      "gpt-image-2",
-			ImageCount: 1,
-			ImageSize:  "1K",
-			Duration:   time.Second,
+		Result: &gatewayexecution.Observation{
+			RequestID:     "resp_image_user_group_override",
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-image-2"},
+			ImageResult:   gatewayexecution.ImageResult{ImageCount: 1, ImageSize: "1K"},
+			Duration:      time.Second,
 		},
 		APIKey: &apikey.APIKey{
 			ID:      10125,
@@ -4231,15 +4202,13 @@ func TestOpenAIGatewayServiceRecordUsage_GrokVideoUsesDefaultRateCard(t *testing
 	svc := newOpenAIRecordUsageServiceForTest(usageRepo, &completiontestkit.UserStore{}, &completiontestkit.SubscriptionStore{}, nil)
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID:       "video-default-rate-card",
-			ResponseID:      "video-default-rate-card",
-			Model:           "grok-imagine-video-1.5",
-			BillingModel:    "grok-imagine-video-1.5",
-			ImageCount:      0,
-			VideoCount:      1,
-			VideoResolution: pricing.VideoBillingResolution720P,
-			Duration:        time.Second,
+		Result: &gatewayexecution.Observation{
+			RequestID:     "video-default-rate-card",
+			ResponseID:    "video-default-rate-card",
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "grok-imagine-video-1.5", BillingModel: "grok-imagine-video-1.5"},
+			ImageResult:   gatewayexecution.ImageResult{ImageCount: 0},
+			VideoResult:   gatewayexecution.VideoResult{VideoCount: 1, VideoResolution: pricing.VideoBillingResolution720P},
+			Duration:      time.Second,
 		},
 		APIKey: &apikey.APIKey{
 			ID:      101261,
@@ -4282,13 +4251,11 @@ func TestOpenAIGatewayServiceRecordUsage_GroupImagePriceOverridesPricingConfigIm
 	svc.Dependencies.Prices = newOpenAIImageConfigPricingResolverForTest(t, groupID, "grok-imagine-image-quality", pricingConfigPrice)
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID:    "resp_grok_image_group_price",
-			Model:        "grok-imagine-image-quality",
-			BillingModel: "grok-imagine-image-quality",
-			ImageCount:   1,
-			ImageSize:    pricing.ImageBillingSize2K,
-			Duration:     time.Second,
+		Result: &gatewayexecution.Observation{
+			RequestID:     "resp_grok_image_group_price",
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "grok-imagine-image-quality", BillingModel: "grok-imagine-image-quality"},
+			ImageResult:   gatewayexecution.ImageResult{ImageCount: 1, ImageSize: pricing.ImageBillingSize2K},
+			Duration:      time.Second,
 		},
 		APIKey: &apikey.APIKey{
 			ID:      10127,
@@ -4329,15 +4296,12 @@ func TestOpenAIGatewayServiceRecordUsage_GroupVideoPriceOverridesPricingConfigIm
 	svc.Dependencies.Prices = newOpenAIImageConfigPricingResolverForTest(t, groupID, "grok-imagine-video", pricingConfigPrice)
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID:            "resp_grok_video_group_price",
-			Model:                "grok-imagine-video",
-			BillingModel:         "grok-imagine-video",
-			ImageCount:           0,
-			VideoCount:           1,
-			VideoResolution:      "custom-resolution",
-			VideoDurationSeconds: 60,
-			Duration:             time.Second,
+		Result: &gatewayexecution.Observation{
+			RequestID:     "resp_grok_video_group_price",
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "grok-imagine-video", BillingModel: "grok-imagine-video"},
+			ImageResult:   gatewayexecution.ImageResult{ImageCount: 0},
+			VideoResult:   gatewayexecution.VideoResult{VideoCount: 1, VideoResolution: "custom-resolution", VideoDurationSeconds: 60},
+			Duration:      time.Second,
 		},
 		APIKey: &apikey.APIKey{
 			ID:      10128,
@@ -4378,16 +4342,13 @@ func TestOpenAIGatewayServiceRecordUsage_GrokVideoWithTokenConfigPricingKeepsVid
 	svc.Dependencies.Prices = newOpenAITokenImageConfigPricingResolverForTest(t, groupID, "grok-imagine-video")
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID:            "resp_grok_video_token_channel",
-			Model:                "grok-imagine-video",
-			BillingModel:         "grok-imagine-video",
-			ImageCount:           0,
-			VideoCount:           1,
-			VideoResolution:      pricing.VideoBillingResolution720P,
-			VideoDurationSeconds: 5,
-			Usage:                openai.ForwardUsage{InputTokens: 100, OutputTokens: 200},
-			Duration:             time.Second,
+		Result: &gatewayexecution.Observation{
+			RequestID:     "resp_grok_video_token_channel",
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "grok-imagine-video", BillingModel: "grok-imagine-video"},
+			ImageResult:   gatewayexecution.ImageResult{ImageCount: 0},
+			VideoResult:   gatewayexecution.VideoResult{VideoCount: 1, VideoResolution: pricing.VideoBillingResolution720P, VideoDurationSeconds: 5},
+			Usage:         openai.ForwardUsage{InputTokens: 100, OutputTokens: 200},
+			Duration:      time.Second,
 		},
 		APIKey: &apikey.APIKey{
 			ID:      10132,
@@ -4426,12 +4387,11 @@ func TestOpenAIGatewayServiceRecordUsage_PricingConfigImageBillingUsesImageCount
 	svc.Dependencies.Prices = newOpenAIImageConfigPricingResolverForTest(t, groupID, "gpt-image-2", 0.25)
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID:  "resp_image_channel_shared",
-			Model:      "gpt-image-2",
-			ImageCount: 3,
-			ImageSize:  "1K",
-			Duration:   time.Second,
+		Result: &gatewayexecution.Observation{
+			RequestID:     "resp_image_channel_shared",
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-image-2"},
+			ImageResult:   gatewayexecution.ImageResult{ImageCount: 3, ImageSize: "1K"},
+			Duration:      time.Second,
 		},
 		APIKey: &apikey.APIKey{
 			ID:      10123,
@@ -4469,13 +4429,12 @@ func TestOpenAIGatewayServiceRecordUsage_ServiceTierDowngradedByUpstreamResponse
 	usage := openai.ForwardUsage{InputTokens: 100, OutputTokens: 50}
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID:                   "resp_service_tier_downgraded",
-			ServiceTier:                 &serviceTier,
-			UpstreamResponseServiceTier: "default",
-			Usage:                       usage,
-			Model:                       "gpt-5.4",
-			Duration:                    time.Second,
+		Result: &gatewayexecution.Observation{
+			RequestID:          "resp_service_tier_downgraded",
+			ConversationResult: gatewayexecution.ConversationResult{ServiceTier: &serviceTier, UpstreamResponseServiceTier: "default"},
+			Usage:              usage,
+			ModelIdentity:      gatewayexecution.ModelIdentity{Model: "gpt-5.4"},
+			Duration:           time.Second,
 		},
 		APIKey:   &apikey.APIKey{ID: 1017},
 		User:     &identity.User{ID: 2017},
@@ -4511,13 +4470,12 @@ func TestOpenAIGatewayServiceRecordUsage_CodexDefaultEchoKeepsFastBilling(t *tes
 			tokens := pricing.UsageTokens{InputTokens: 100, OutputTokens: 50}
 
 			err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-				Result: &forwardcore.OpenAIResult{
-					RequestID:                   "resp_codex_default_echo",
-					ServiceTier:                 &serviceTier,
-					UpstreamResponseServiceTier: "default",
-					Usage:                       openai.ForwardUsage{InputTokens: tokens.InputTokens, OutputTokens: tokens.OutputTokens},
-					Model:                       "gpt-5.6-sol",
-					Duration:                    time.Second,
+				Result: &gatewayexecution.Observation{
+					RequestID:          "resp_codex_default_echo",
+					ConversationResult: gatewayexecution.ConversationResult{ServiceTier: &serviceTier, UpstreamResponseServiceTier: "default"},
+					Usage:              openai.ForwardUsage{InputTokens: tokens.InputTokens, OutputTokens: tokens.OutputTokens},
+					ModelIdentity:      gatewayexecution.ModelIdentity{Model: "gpt-5.6-sol"},
+					Duration:           time.Second,
 				},
 				APIKey:   &apikey.APIKey{ID: 1019},
 				User:     &identity.User{ID: 2019},
@@ -4549,12 +4507,12 @@ func TestOpenAIGatewayServiceRecordUsage_ServiceTierNeverRaisedByUpstreamRespons
 	usage := openai.ForwardUsage{InputTokens: 100, OutputTokens: 50}
 
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID:                   "resp_service_tier_not_raised",
-			UpstreamResponseServiceTier: "priority",
-			Usage:                       usage,
-			Model:                       "gpt-5.4",
-			Duration:                    time.Second,
+		Result: &gatewayexecution.Observation{
+			RequestID:          "resp_service_tier_not_raised",
+			ConversationResult: gatewayexecution.ConversationResult{UpstreamResponseServiceTier: "priority"},
+			Usage:              usage,
+			ModelIdentity:      gatewayexecution.ModelIdentity{Model: "gpt-5.4"},
+			Duration:           time.Second,
 		},
 		APIKey:   &apikey.APIKey{ID: 1018},
 		User:     &identity.User{ID: 2018},

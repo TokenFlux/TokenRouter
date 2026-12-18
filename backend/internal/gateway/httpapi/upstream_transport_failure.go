@@ -7,7 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
@@ -70,5 +70,5 @@ func (p *UpstreamTransportFailure) Handle(ctx context.Context, c *gin.Context, t
 	// Replace diagnostic transport text with fixed safe failure evidence for
 	// switching providers; final client presentation should not receive raw
 	// network or proxy details.
-	return &forward.UpstreamFailoverError{StatusCode: http.StatusBadGateway, ResponseBody: transportFailureBody}
+	return &failover.UpstreamFailoverError{StatusCode: http.StatusBadGateway, ResponseBody: transportFailureBody}
 }

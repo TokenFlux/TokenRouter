@@ -10,7 +10,7 @@ import (
 
 	"go.uber.org/zap"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
@@ -49,7 +49,7 @@ import (
 // decisions, and returns typed failures to the outer provider loop; the
 // successful result keeps caller, billing, and vendor model identities
 // separate.
-func Forward(ctx context.Context, p Ports, o Options, in Input) (*forwardcore.OpenAIResult, error) {
+func Forward(ctx context.Context, p Ports, o Options, in Input) (*gatewayexecution.Observation, error) {
 	rawInputBody := in.Body
 	body, originalModel, reqStream, startTime := in.Body, in.OriginalModel, in.Stream, in.StartedAt
 
@@ -164,7 +164,7 @@ func Forward(ctx context.Context, p Ports, o Options, in Input) (*forwardcore.Op
 	p.ResolveProxy()
 	upstreamStart := time.Now()
 	var handled bool
-	var handledResult *forwardcore.OpenAIResult
+	var handledResult *gatewayexecution.Observation
 	var handleErr error
 	target := &grok.ResponsesTarget{
 		ProviderID: in.ProviderID,
@@ -275,21 +275,17 @@ func Forward(ctx context.Context, p Ports, o Options, in Input) (*forwardcore.Op
 	imageCount := nativeResult.ObservedImages
 	imageOutputSizes := nativeResult.ImageOutputSizes
 	reasoningEffort := p.Effort(patchedBody, originalModel)
-	result := &forwardcore.OpenAIResult{
-		RequestID:             nativeResult.RequestID,
-		UpstreamResponseModel: nativeResult.UpstreamResponseModel,
-		UpstreamHeaders:       nativeResult.UpstreamHeaders,
-		ResponseID:            responseID,
-		Usage:                 *usage,
-		Model:                 originalModel,
-		BillingModel:          billingModel,
-		UpstreamModel:         upstreamModel,
-		ReasoningEffort:       reasoningEffort,
-		Stream:                reqStream,
-		OpenAIWSMode:          false,
-		ResponseHeaders:       nativeResult.UpstreamHeaders.Clone(),
-		Duration:              time.Since(startTime),
-		Timings:               nativeResult.Timings,
+	result := &gatewayexecution.Observation{
+		RequestID:          nativeResult.RequestID,
+		ModelIdentity:      gatewayexecution.ModelIdentity{UpstreamResponseModel: nativeResult.UpstreamResponseModel, Model: originalModel, BillingModel: billingModel, UpstreamModel: upstreamModel},
+		UpstreamHeaders:    nativeResult.UpstreamHeaders,
+		ResponseID:         responseID,
+		Usage:              *usage,
+		ConversationResult: gatewayexecution.ConversationResult{ReasoningEffort: reasoningEffort, OpenAIWSMode: false},
+		Stream:             reqStream,
+		ResponseHeaders:    nativeResult.UpstreamHeaders.Clone(),
+		Duration:           time.Since(startTime),
+		Timings:            nativeResult.Timings,
 	}
 	// Carry search and image counts into the result so settlement can apply
 	// per-search and per-image prices.

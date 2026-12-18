@@ -4,7 +4,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 )
 
@@ -89,7 +89,7 @@ type MediaFailurePorts interface {
 	MediaCyber(error)
 	// MediaReportUnexpected records scheduling failure from retained forwarding
 	// result and error.
-	MediaReportUnexpected(*forward.OpenAIResult, error)
+	MediaReportUnexpected(*gatewayexecution.Observation, error)
 	// MediaCommunicated reports whether the adapter considers the upstream error
 	// already presented.
 	MediaCommunicated(error) bool

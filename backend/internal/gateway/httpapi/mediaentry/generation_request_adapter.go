@@ -12,7 +12,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
@@ -187,7 +188,7 @@ func (p *generationRequestAdapter) ForwardGeneration(ctx context.Context, _ gate
 	selected := telemetry.RequestProvider(p.c.Request.Context())
 	ctx = telemetry.WithRequestProvider(ctx, selected.ProviderID, selected.Header)
 	provider := p.selection.Provider
-	var result *forwardcore.OpenAIResult
+	var result *gatewayexecution.Observation
 	var err error
 	// JSON padding or SSE comments can commit HTTP before image content exists.
 	// Exclude both formats so those bytes do not close the provider retry window.
@@ -205,7 +206,7 @@ func (p *generationRequestAdapter) ForwardGeneration(ctx context.Context, _ gate
 	}
 	after := gatewayhttp.HeartbeatAdjustedWrittenSize(p.c)
 	outcome := gatewaygeneration.GenerationOutcome{Result: result, Err: err, OutputChanged: after != p.writerBefore}
-	if failure, ok := errors.AsType[*forwardcore.UpstreamFailoverError](err); ok {
+	if failure, ok := errors.AsType[*failover.UpstreamFailoverError](err); ok {
 		outcome.Failure = failure.RetryFailure()
 		outcome.ReportFailure = failure.ShouldReportProviderScheduleFailure()
 	}
@@ -225,7 +226,7 @@ func (p *generationRequestAdapter) ForwardGeneration(ctx context.Context, _ gate
 // Grok selects its media scheduling model and passes no error detail; other
 // targets derive the OpenAI scheduling model and retain an error on failed
 // feedback.
-func (p *generationRequestAdapter) ReportGeneration(ctx context.Context, _ gatewaygeneration.GenerationSelection, result *forwardcore.OpenAIResult, success bool, err error) {
+func (p *generationRequestAdapter) ReportGeneration(ctx context.Context, _ gatewaygeneration.GenerationSelection, result *gatewayexecution.Observation, success bool, err error) {
 	// Client cancellation does not reflect provider health; skip negative
 	// feedback for both Grok and OpenAI media targets.
 	if !success && (errors.Is(err, context.Canceled) || (ctx != nil && ctx.Err() != nil)) {
@@ -364,7 +365,7 @@ func (p *generationRequestAdapter) EndGeneration(f gatewaygeneration.GenerationF
 // observations for the current target. Grok completion requires a nonnil
 // result; Images completion also requires retained parsed input, and both
 // capture request facts before asynchronous recording begins.
-func (p *generationRequestAdapter) CompleteGeneration(ctx context.Context, _ gatewaygeneration.GenerationSelection, result *forwardcore.OpenAIResult) {
+func (p *generationRequestAdapter) CompleteGeneration(ctx context.Context, _ gatewaygeneration.GenerationSelection, result *gatewayexecution.Observation) {
 	if p.usesGrok() {
 		p.completeGrok(ctx, result)
 	} else {
@@ -385,7 +386,7 @@ func (p *generationRequestAdapter) CompleteGeneration(ctx context.Context, _ gat
 // fields are read before capture. The worker closure retains the completion
 // snapshot, recorder and a separate logger, so recording after HTTP exit does
 // not read Gin state.
-func (p *generationRequestAdapter) completeImages(result *forwardcore.OpenAIResult) {
+func (p *generationRequestAdapter) completeImages(result *gatewayexecution.Observation) {
 	h, c, apiKey, provider, requestModel, parsed, body, subscription, subject, groupMapping := p.h, p.c, p.apiKey, p.selection.Provider, p.requestModel, p.parsed, p.body, p.subscription, p.subject, p.groupMapping
 	if result != nil {
 		if provider.Record.Platform == capability.PlatformOpenAI && provider.Record.Type == capability.ProviderTypeOAuth {
@@ -465,7 +466,7 @@ func (p *generationRequestAdapter) completeImages(result *forwardcore.OpenAIResu
 // immediate recording with retained source bytes and group mapping. Callers
 // provide current selection, request authentication and a usable Runtime task
 // service.
-func (p *generationRequestAdapter) completeGrok(requestCtx context.Context, result *forwardcore.OpenAIResult) {
+func (p *generationRequestAdapter) completeGrok(requestCtx context.Context, result *gatewayexecution.Observation) {
 	if result == nil {
 		return
 	}
@@ -548,7 +549,7 @@ func (p *generationRequestAdapter) MediaError(status int, typ, message string, s
 // here, and the supplied stream flag constrains the shared terminal
 // presentation.
 func (p *generationRequestAdapter) MediaFailover(err error, stream bool) {
-	if value, ok := errors.AsType[*forwardcore.UpstreamFailoverError](err); ok {
+	if value, ok := errors.AsType[*failover.UpstreamFailoverError](err); ok {
 		p.h.bindings.Common.Support.HandleFailoverExhausted(p.c, value, stream)
 	}
 }
@@ -585,7 +586,7 @@ func (p *generationRequestAdapter) MediaCyber(err error) {
 
 // MediaReportUnexpected reports the current target's failed scheduling result
 // using forwarding observations.
-func (p *generationRequestAdapter) MediaReportUnexpected(result *forwardcore.OpenAIResult, err error) {
+func (p *generationRequestAdapter) MediaReportUnexpected(result *gatewayexecution.Observation, err error) {
 	p.ReportGeneration(p.c.Request.Context(), gatewaygeneration.GenerationSelection{}, result, false, err)
 }
 

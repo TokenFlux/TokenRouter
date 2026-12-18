@@ -11,7 +11,8 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -71,7 +72,7 @@ func (s *OpenAIImagesExecutor) ForwardImages(
 	body []byte,
 	parsed *upstream.ImageRequest,
 	tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult,
-) (*forwardcore.OpenAIResult, error) {
+) (*gatewayexecution.Observation, error) {
 	if parsed == nil {
 		return nil, fmt.Errorf("parsed images request is required")
 	}
@@ -114,7 +115,7 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesAPIKey(
 	parsed *upstream.ImageRequest,
 	route routing.CandidatePlan,
 	tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult,
-) (*forwardcore.OpenAIResult, error) {
+) (*gatewayexecution.Observation, error) {
 	startTime := time.Now()
 	requestModel, upstreamModel := route.Models.GroupMappedModel, route.Models.ProviderMappedModel
 	SetOpsUpstreamModel(c, upstreamModel)
@@ -187,7 +188,7 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesAPIKey(
 	options.Backfill = func(doc *images.Document) []byte {
 		return download.Backfill(upstreamCtx, doc)
 	}
-	var legacyHTTPResult *forwardcore.OpenAIResult
+	var legacyHTTPResult *gatewayexecution.Observation
 	httpFailure := false
 	target := &upstreamopenai.ImagesTarget{
 		ProviderID: provider.Record.ID,
@@ -281,7 +282,7 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesAPIKey(
 					if gatewayprovider.IsOpenAIHTTPUpstreamAccessStateError(resp.StatusCode, upstreamMsg, respBody) {
 						return gatewayprovider.NewOpenAIUpstreamFailure(resp.StatusCode, resp.Header, respBody, upstreamMsg, retryableOnSameProvider)
 					}
-					return &forwardcore.UpstreamFailoverError{StatusCode: resp.StatusCode, ResponseBody: respBody, RetryableOnSameProvider: retryableOnSameProvider}
+					return &failover.UpstreamFailoverError{StatusCode: resp.StatusCode, ResponseBody: respBody, RetryableOnSameProvider: retryableOnSameProvider}
 				},
 				Handle: func() error {
 					var failure error

@@ -20,7 +20,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
@@ -151,7 +151,7 @@ func TestTextPricingRejectsBeforeForward(t *testing.T) {
 				body := []byte(fmt.Sprintf(`{"model":"codex-auto-review","stream":%t,"input":"review","tools":[{"type":"image_generation"}]}`, stream))
 				c.Request = httptest.NewRequest(http.MethodPost, path, strings.NewReader(string(body)))
 				c.Set("gateway_effective_key", &apikey.APIKey{GroupID: testkit.GroupID()})
-				var result *forward.OpenAIResult
+				var result *gatewayexecution.Observation
 				var err error
 				switch path {
 				case "/v1/messages":
@@ -233,7 +233,7 @@ func TestChatCostGuardRejectsBeforeForward(t *testing.T) {
 				User:    &identity.User{ID: 7, Balance: 100},
 			})
 
-			var result *forward.OpenAIResult
+			var result *gatewayexecution.Observation
 			var err error
 			switch path {
 			case "/v1/messages":
@@ -593,7 +593,7 @@ func TestCompositeAndOrdinaryKeyPricingPreflightAndBillingConsistency(t *testing
 				},
 			})
 
-			var result *forward.OpenAIResult
+			var result *gatewayexecution.Observation
 			if tc.sourceProtocol == protocol.ProtocolAnthropicMessages {
 				result, err = executor.Exchange(ctx, c, target, TextExchange{Source: protocol.ProtocolAnthropicMessages, Body: body, CacheKey: "", MappedModel: reqModel})
 			} else {

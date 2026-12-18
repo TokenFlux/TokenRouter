@@ -5,7 +5,8 @@ import (
 	"errors"
 	"net/http"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	openaiexecution "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -81,7 +82,7 @@ func (p *openAIRawChatAdapter) RawCredential(ctx context.Context) (string, strin
 // runner for recovery.
 func (p *openAIRawChatAdapter) BridgeImages(ctx context.Context, b []byte, key string) ([]byte, openai.ForwardUsage, bool, error) {
 	updated, usage, changed, err := p.s.Grok.BridgeComposerImages(ctx, p.c, p.provider, b, key)
-	var failover *forwardcore.UpstreamFailoverError
+	var failover *failover.UpstreamFailoverError
 	// A nonrecoverable image-preflight failure needs a client rejection while
 	// the response remains unwritten; typed failover stays available to the provider loop.
 	if err != nil && !errors.As(err, &failover) && p.c != nil && p.c.Writer != nil && !p.c.Writer.Written() {
@@ -133,9 +134,9 @@ func (p *openAIRawChatAdapter) SendRaw(ctx context.Context, url string, b []byte
 // its returned result. The runner retains response cleanup and treats any
 // failover error separately from final protocol output already written by the
 // handler.
-func (p *openAIRawChatAdapter) ChatErrorResponse(r *http.Response, m string) (*openaiexecution.Result, error) {
+func (p *openAIRawChatAdapter) ChatErrorResponse(r *http.Response, m string) (*gatewayexecution.Observation, error) {
 	v, e := p.s.chatError(r, p.c, p.provider, m)
-	return openaiexecution.FromForwardResult(v), e
+	return v.DetachUsage(), e
 }
 
 // RawOptions binds raw Chat response reading to this provider and request. The
@@ -150,7 +151,7 @@ func (p *openAIRawChatAdapter) RawOptions(r *http.Response, billing, model strin
 // same-provider retry decisions for the runner. It combines the health result
 // with provider error settings and Grok payload classification; the runner
 // separately checks its response-output window.
-func (p *openAIRawChatAdapter) GrokDecision(ctx context.Context, resp *http.Response, b []byte, m string) *forwardcore.UpstreamFailoverError {
+func (p *openAIRawChatAdapter) GrokDecision(ctx context.Context, resp *http.Response, b []byte, m string) *failover.UpstreamFailoverError {
 	d := gatewayprovider.ApplyGrokExecutionHealth(ctx, p.s.Grok.Health, p.provider, resp.StatusCode, resp.Header, b, "", m)
 	return gatewayprovider.GrokFailure(p.provider, resp.StatusCode, resp.Header, b, d)
 }

@@ -1,10 +1,11 @@
-package forward
+package conversation
 
 import (
 	"context"
 	"fmt"
 	"strings"
 
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -32,7 +33,7 @@ import (
 // Without one, HTTP 400 writes raw captured bytes and other statuses choose
 // built-in summaries. The returned error describes the source status and usable
 // summary, while response-resource closure stays with the exchange owner.
-func AnthropicError(ctx context.Context, p ErrorPorts, in ErrorInput) (*Result, error) {
+func AnthropicError(ctx context.Context, p ErrorPorts, in ErrorInput) (*gatewayexecution.NativeResult, error) {
 	// A completed unsuccessful HTTP exchange still used this provider. Record
 	// that activity before parsing the response so body-read failure does not
 	// prevent the direct error path's activity observation.

@@ -19,7 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -395,7 +395,7 @@ func TestPrepareCompletionKeepsTurnIdentity(t *testing.T) {
 	}
 	for _, id := range []string{"first-turn", "second-turn"} {
 		ctx := telemetry.WithChildRequest(root, telemetry.RequestRecord{RequestID: id, State: "running", StartedAt: time.Now()})
-		result := &forward.OpenAIResult{RequestID: "response-" + id, Model: "model", OpenAIWSMode: true}
+		result := &gatewayexecution.Observation{RequestID: "response-" + id, ModelIdentity: gatewayexecution.ModelIdentity{Model: "model"}, ConversationResult: gatewayexecution.ConversationResult{OpenAIWSMode: true}}
 		input := target.PrepareCompletion(ctx, result, gatewayws.TurnCapture{Turn: 1, StartedAt: time.Now()}, "model", routing.GroupMappingResult{}, nil, false)
 		require.Equal(t, id, input.RequestID)
 		require.Equal(t, "response-"+id, input.BillingKey)

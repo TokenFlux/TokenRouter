@@ -6,8 +6,8 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/searchtools"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
@@ -161,7 +161,7 @@ type HTTPBoundary interface {
 	SetError(int, string, string)
 	// Observe appends one upstream failure notice to the request diagnostic
 	// history.
-	Observe(forward.Notice)
+	Observe(conversation.Notice)
 	// MatchRule returns the configured presentation rule matching platform,
 	// status, and body. An unavailable rule service or unmatched input
 	// returns nil so the caller continues default error presentation.

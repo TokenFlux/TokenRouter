@@ -7,7 +7,8 @@ import (
 	"net/http"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -182,7 +183,7 @@ func (a *geminiExecutionAdapter) StdLog(message string) {
 // Retry runs the bound retry inputs and saves their response on success.
 // Execute initializes that binding first; ctx and execution input are accepted
 // while the saved params supply the actual retry context.
-func (a *geminiExecutionAdapter) Retry(ctx context.Context, in forwardcore.GeminiExecution) error {
+func (a *geminiExecutionAdapter) Retry(ctx context.Context, in conversation.GeminiExecution) error {
 	result, err := a.retry.AntigravityRetryLoop(a.params)
 	if err == nil {
 		a.response = result.Resp
@@ -204,7 +205,7 @@ func (a *geminiExecutionAdapter) Failover(status int, body []byte, retry bool) e
 // Recover delegates signature recovery with current route and
 // gateway switches. A successful result replaces the saved response; retained
 // error bytes and content type may still describe an earlier failure.
-func (a *geminiExecutionAdapter) Recover(ctx context.Context, in forwardcore.GeminiExecution) (forwardcore.GeminiRecovery, error) {
+func (a *geminiExecutionAdapter) Recover(ctx context.Context, in conversation.GeminiExecution) (conversation.GeminiRecovery, error) {
 	opts := antigravity.GeminiRecoveryOptions{
 		Prepare: func(model string, body []byte) ([]byte, error) { return a.ModelParameters(ctx, model, body) },
 		Retry: func(body []byte) (*http.Response, error) {
@@ -238,7 +239,7 @@ func (a *geminiExecutionAdapter) Recover(ctx context.Context, in forwardcore.Gem
 	if err == nil {
 		a.response = recovered.Response
 	}
-	return forwardcore.GeminiRecovery{ErrorBody: recovered.ErrorBody, ContentType: recovered.ContentType}, err
+	return conversation.GeminiRecovery{ErrorBody: recovered.ErrorBody, ContentType: recovered.ContentType}, err
 }
 
 // RequestID exposes the upstream correlation identifier through the client
@@ -253,7 +254,7 @@ func (a *geminiExecutionAdapter) Unwrap(body []byte) ([]byte, error) {
 
 // Health delegates provider observation using original model, group, and sticky
 // session context.
-func (a *geminiExecutionAdapter) Health(ctx context.Context, status int, headers map[string][]string, body []byte, in forwardcore.GeminiExecution) {
+func (a *geminiExecutionAdapter) Health(ctx context.Context, status int, headers map[string][]string, body []byte, in conversation.GeminiExecution) {
 	a.s.handleUpstreamError(ctx, a.prefix, a.provider, status, headers, body, in.OriginalModel, in.GroupID, in.SessionHash)
 }
 
@@ -286,7 +287,7 @@ func (a *geminiExecutionAdapter) GoogleConfigError(message string) bool {
 
 // Observe translates a core failure notice into HTTP upstream diagnostic event
 // fields.
-func (a *geminiExecutionAdapter) Observe(n forwardcore.Notice) {
+func (a *geminiExecutionAdapter) Observe(n conversation.Notice) {
 	a.c.Observe(ops.OpsUpstreamErrorEvent{
 		Platform:           n.Platform,
 		ProviderID:         n.ProviderID,
@@ -322,7 +323,7 @@ func (a *geminiExecutionAdapter) ErrorBody(status int, contentType string, body 
 // platform retry. Core hooks perform exchange and response inspection
 // synchronously, and the Antigravity executor closes the final successful
 // response body.
-func (a *geminiExecutionAdapter) Execute(ctx context.Context, in forwardcore.GeminiExecution, h forwardcore.GeminiHooks) (upstream.AttemptResult, error) {
+func (a *geminiExecutionAdapter) Execute(ctx context.Context, in conversation.GeminiExecution, h conversation.GeminiHooks) (upstream.AttemptResult, error) {
 	a.retry, a.params = a.s.antigravityRetryAdapter(antigravityRetryLoopParams{
 		ctx:            ctx,
 		prefix:         a.prefix,
@@ -355,7 +356,7 @@ func (a *geminiExecutionAdapter) Execute(ctx context.Context, in forwardcore.Gem
 		},
 
 		BeforeResponse: func(ctx context.Context, resp *http.Response) (bool, error) {
-			return h.Before(ctx, &forwardcore.ExchangeResponse{StatusCode: resp.StatusCode, Headers: resp.Header, RequestID: resp.Header.Get("x-request-id")})
+			return h.Before(ctx, &conversation.ExchangeResponse{StatusCode: resp.StatusCode, Headers: resp.Header, RequestID: resp.Header.Get("x-request-id")})
 		},
 
 		OutputError: h.OutputError,
@@ -381,7 +382,7 @@ func (a *geminiExecutionAdapter) Execute(ctx context.Context, in forwardcore.Gem
 			committed = state.OutputState().ContentCommitted
 		}
 		a.c.SetError(streamError.Status, streamError.Message, a.Detail(body))
-		a.Observe(forwardcore.Notice{
+		a.Observe(conversation.Notice{
 			Platform: a.provider.Record.Platform, ProviderID: a.provider.Record.ID, ProviderName: a.provider.Record.Name,
 			UpstreamStatusCode: streamError.Status, UpstreamRequestID: result.RequestID, Kind: "stream_error", Message: streamError.Message,
 		})
@@ -397,8 +398,8 @@ func (a *geminiExecutionAdapter) Execute(ctx context.Context, in forwardcore.Gem
 
 // Structured Google retry hints only narrow or enable an ordinary retry.
 // A real model restriction or exhausted quota always requires another provider.
-func antigravityFailure(target *gatewayprovider.ExecutionProvider, status int, headers http.Header, body []byte, retry bool) *forwardcore.UpstreamFailoverError {
-	f := forwardcore.UpstreamFailoverError{
+func antigravityFailure(target *gatewayprovider.ExecutionProvider, status int, headers http.Header, body []byte, retry bool) *failover.UpstreamFailoverError {
+	f := failover.UpstreamFailoverError{
 		StatusCode: status, ResponseBody: body, ResponseHeaders: headers, RetryableOnSameProvider: retry,
 	}
 	if status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable {

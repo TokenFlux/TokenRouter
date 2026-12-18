@@ -14,7 +14,7 @@ import (
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -36,11 +36,11 @@ func TestMediaPricingCardsHaveSameGroupAndPricingConfigSemantics(t *testing.T) {
 		for _, perRequest := range []bool{false, true} {
 			for _, zero := range []bool{false, true} {
 				model, mode, tier := "gpt-image-2", routing.BillingModeImage, "4K"
-				result := &forwardcore.OpenAIResult{Model: model, ImageCount: 3, ImageSize: tier}
+				result := &gatewayexecution.Observation{ModelIdentity: gatewayexecution.ModelIdentity{Model: model}, ImageResult: gatewayexecution.ImageResult{ImageCount: 3, ImageSize: tier}}
 				units := 3.0
 				if media == "video" {
 					model, mode, tier = "grok-imagine-video", routing.BillingModeVideo, "720p"
-					result = &forwardcore.OpenAIResult{Model: model, VideoCount: 2, VideoDurationSeconds: 7, VideoResolution: tier}
+					result = &gatewayexecution.Observation{ModelIdentity: gatewayexecution.ModelIdentity{Model: model}, VideoResult: gatewayexecution.VideoResult{VideoCount: 2, VideoDurationSeconds: 7, VideoResolution: tier}}
 					// Video mode prices the total seconds across
 					// both reported outputs.
 					units = 14

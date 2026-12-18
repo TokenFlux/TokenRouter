@@ -9,7 +9,8 @@ import (
 	"testing"
 	"time"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -70,9 +71,9 @@ func TestHandleUpstreamTransportError_TransientFailsOverWithoutEviction(t *testi
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 149, Name: "acc", Platform: capability.PlatformAnthropic}}
 
 	err := s.transportError(context.Background(), c, provider,
-		errors.New(`Post "http://upstream/v1/messages?beta=true": EOF`), forwardcore.Notice{})
+		errors.New(`Post "http://upstream/v1/messages?beta=true": EOF`), conversation.Notice{})
 
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	if !errors.As(err, &failoverErr) {
 		t.Fatalf("expected *UpstreamFailoverError, got %T: %v", err, err)
 	}
@@ -105,9 +106,9 @@ func TestHandleUpstreamTransportError_PersistentEvictsProvider(t *testing.T) {
 
 	before := time.Now()
 	err := s.transportError(context.Background(), c, provider,
-		errors.New(`dial tcp 1.2.3.4:443: connect: connection refused`), forwardcore.Notice{})
+		errors.New(`dial tcp 1.2.3.4:443: connect: connection refused`), conversation.Notice{})
 
-	if _, ok := errors.AsType[*forwardcore.UpstreamFailoverError](err); !ok {
+	if _, ok := errors.AsType[*failover.UpstreamFailoverError](err); !ok {
 		t.Fatalf("expected *UpstreamFailoverError, got %T: %v", err, err)
 	}
 	if repo.calls != 1 {
@@ -136,9 +137,9 @@ func TestHandleUpstreamTransportError_ClientCanceledNoFailover(t *testing.T) {
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 149, Name: "acc", Platform: capability.PlatformAnthropic}}
 
 	inErr := context.Canceled
-	err := s.transportError(context.Background(), c, provider, inErr, forwardcore.Notice{})
+	err := s.transportError(context.Background(), c, provider, inErr, conversation.Notice{})
 
-	if _, ok := errors.AsType[*forwardcore.UpstreamFailoverError](err); ok {
+	if _, ok := errors.AsType[*failover.UpstreamFailoverError](err); ok {
 		t.Fatal("canceled client must not fail over to another provider")
 	}
 	if !errors.Is(err, context.Canceled) {
@@ -162,9 +163,9 @@ func TestHandleUpstreamTransportError_UpstreamDeadlineStillFailsOver(t *testing.
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 149, Name: "acc", Platform: capability.PlatformAnthropic}}
 
 	err := s.transportError(context.Background(), c, provider,
-		context.DeadlineExceeded, forwardcore.Notice{})
+		context.DeadlineExceeded, conversation.Notice{})
 
-	if _, ok := errors.AsType[*forwardcore.UpstreamFailoverError](err); !ok {
+	if _, ok := errors.AsType[*failover.UpstreamFailoverError](err); !ok {
 		t.Fatalf("upstream deadline with live request context must fail over, got %T: %v", err, err)
 	}
 	if repo.calls != 0 {

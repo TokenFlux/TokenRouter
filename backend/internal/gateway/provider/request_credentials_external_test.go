@@ -17,7 +17,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
@@ -348,8 +348,8 @@ func grokCredentialMutationSnapshot(value *gatewayprovider.ExecutionProvider) pr
 
 // credentialMutationForTest transfers failure flags, reason, snapshot, and
 // structural verification choices to recovery input.
-func credentialMutationForTest(value forwardcore.GrokCredentialFailure) providercore.GrokCredentialMutation {
-	return providercore.GrokCredentialMutation{Permanent: value.Permanent, Transient: value.Transient, Reason: string(value.Reason), Snapshot: value.Snapshot(), VerifyMissing: value.Reason == forwardcore.GrokCredentialReasonMissing, VerifyProxy: value.Reason == forwardcore.GrokCredentialReasonProxyInvalid}
+func credentialMutationForTest(value failover.GrokCredentialFailure) providercore.GrokCredentialMutation {
+	return providercore.GrokCredentialMutation{Permanent: value.Permanent, Transient: value.Transient, Reason: string(value.Reason), Snapshot: value.Snapshot(), VerifyMissing: value.Reason == failover.GrokCredentialReasonMissing, VerifyProxy: value.Reason == failover.GrokCredentialReasonProxyInvalid}
 }
 
 // credentialBlocked checks fixture runtime quarantine against the target's
@@ -573,7 +573,7 @@ func (r *tokenRefreshProviderRepo) SetGrokCredentialErrorIfMatch(
 	}
 	provider := r.providersByID[id]
 	if !grokCredentialSnapshotMatchesProvider(provider, snapshot) ||
-		(errorMsg == string(forwardcore.GrokCredentialReasonProxyInvalid) && provider.Record.Proxy != nil) {
+		(errorMsg == string(failover.GrokCredentialReasonProxyInvalid) && provider.Record.Proxy != nil) {
 		return false, nil
 	}
 	r.setErrorCalls++
@@ -1308,11 +1308,11 @@ func TestGetRequestCredentialMapsPermanentGrokOAuthFailureAndRedactsSecrets(t *t
 	require.Empty(t, token)
 	require.Empty(t, kind)
 
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
-	require.Equal(t, forwardcore.GatewayFailureStageProviderAuth, failoverErr.Stage)
-	require.Equal(t, forwardcore.GatewayFailureScopeProvider, failoverErr.Scope)
-	require.Equal(t, forwardcore.GrokCredentialReasonRevoked, failoverErr.Reason)
+	require.Equal(t, failover.GatewayFailureStageProviderAuth, failoverErr.Stage)
+	require.Equal(t, failover.GatewayFailureScopeProvider, failoverErr.Scope)
+	require.Equal(t, failover.GrokCredentialReasonRevoked, failoverErr.Reason)
 	require.True(t, failoverErr.ShouldRetryNextProvider())
 	require.Equal(t, 0, failoverErr.StatusCode)
 	require.Equal(t, http.StatusServiceUnavailable, failoverErr.ClientStatusCode)
@@ -1331,9 +1331,9 @@ func TestGetRequestCredentialMapsPermanentGrokOAuthFailureAndRedactsSecrets(t *t
 	events, ok := rawEvents.([]*ops.OpsUpstreamErrorEvent)
 	require.True(t, ok)
 	require.Len(t, events, 1)
-	require.Equal(t, string(forwardcore.GatewayFailureStageProviderAuth), events[0].Stage)
-	require.Equal(t, string(forwardcore.GatewayFailureScopeProvider), events[0].Scope)
-	require.Equal(t, string(forwardcore.GrokCredentialReasonRevoked), events[0].Reason)
+	require.Equal(t, string(failover.GatewayFailureStageProviderAuth), events[0].Stage)
+	require.Equal(t, string(failover.GatewayFailureScopeProvider), events[0].Scope)
+	require.Equal(t, string(failover.GrokCredentialReasonRevoked), events[0].Reason)
 	require.Zero(t, events[0].UpstreamStatusCode)
 	require.NotContains(t, events[0].Message, "leaked-access")
 	require.NotContains(t, events[0].Message, "leaked-refresh")
@@ -1350,7 +1350,7 @@ func TestGetRequestCredentialPermanentMappingsPersistAndInvalidate(t *testing.T)
 		prepare    func(*gatewayprovider.ExecutionProvider)
 		refreshErr error // configured credential exchange failure
 		// expected credential failure reason
-		wantReason  forwardcore.GatewayFailureReason
+		wantReason  failover.GatewayFailureReason
 		cachedToken string // configured cache lookup value
 	}{
 		{
@@ -1358,7 +1358,7 @@ func TestGetRequestCredentialPermanentMappingsPersistAndInvalidate(t *testing.T)
 			prepare: func(provider *gatewayprovider.ExecutionProvider) {
 				delete(provider.Record.Credentials, "refresh_token")
 			},
-			wantReason: forwardcore.GrokCredentialReasonMissing,
+			wantReason: failover.GrokCredentialReasonMissing,
 		},
 		{
 			name: "missing access credential",
@@ -1366,14 +1366,14 @@ func TestGetRequestCredentialPermanentMappingsPersistAndInvalidate(t *testing.T)
 				delete(provider.Record.Credentials, "access_token")
 				provider.Record.Credentials["expires_at"] = time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339)
 			},
-			wantReason:  forwardcore.GrokCredentialReasonMissing,
+			wantReason:  failover.GrokCredentialReasonMissing,
 			cachedToken: "stale-cached-access",
 		},
 		{
 			name:       "explicit entitlement action required",
 			prepare:    func(*gatewayprovider.ExecutionProvider) {},
 			refreshErr: apperror.New(http.StatusForbidden, "GROK_OAUTH_ENTITLEMENT_DENIED", "access_denied"),
-			wantReason: forwardcore.GrokCredentialReasonEntitlement,
+			wantReason: failover.GrokCredentialReasonEntitlement,
 		},
 	}
 
@@ -1393,10 +1393,10 @@ func TestGetRequestCredentialPermanentMappingsPersistAndInvalidate(t *testing.T)
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 
 			_, _, err := svc.Resolve(context.Background(), c, provider)
-			var failoverErr *forwardcore.UpstreamFailoverError
+			var failoverErr *failover.UpstreamFailoverError
 			require.ErrorAs(t, err, &failoverErr)
 			require.Equal(t, tt.wantReason, failoverErr.Reason)
-			require.Equal(t, forwardcore.GatewayFailureScopeProvider, failoverErr.Scope)
+			require.Equal(t, failover.GatewayFailureScopeProvider, failoverErr.Scope)
 			require.Equal(t, 1, baseRepo.setErrorCalls)
 			require.Equal(t, providercore.StatusError, provider.Record.Status)
 			require.False(t, provider.Record.Schedulable)
@@ -1441,12 +1441,12 @@ func TestGetRequestCredentialMissingAccessNeverRefreshesAndPermanentlyFailsOver(
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 
 			token, kind, err := svc.Resolve(context.Background(), c, provider)
-			var failoverErr *forwardcore.UpstreamFailoverError
+			var failoverErr *failover.UpstreamFailoverError
 			require.ErrorAs(t, err, &failoverErr)
 			require.Empty(t, token)
 			require.Empty(t, kind)
-			require.Equal(t, forwardcore.GrokCredentialReasonMissing, failoverErr.Reason)
-			require.Equal(t, forwardcore.NextProviderRetry, failoverErr.NextProviderAction)
+			require.Equal(t, failover.GrokCredentialReasonMissing, failoverErr.Reason)
+			require.Equal(t, failover.NextProviderRetry, failoverErr.NextProviderAction)
 			require.Zero(t, refresher.refreshCalls, "structurally missing access credentials must not reach the token endpoint")
 			require.Equal(t, 1, baseRepo.setErrorCalls)
 			require.Equal(t, providercore.StatusError, provider.Record.Status)
@@ -1478,10 +1478,10 @@ func TestGetRequestCredentialWarmCachedAccessWithMissingRefreshPermanentlyFailsO
 
 	_, _, err := svc.Resolve(context.Background(), c, provider)
 
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
-	require.Equal(t, forwardcore.GrokCredentialReasonMissing, failoverErr.Reason)
-	require.Equal(t, forwardcore.NextProviderRetry, failoverErr.NextProviderAction)
+	require.Equal(t, failover.GrokCredentialReasonMissing, failoverErr.Reason)
+	require.Equal(t, failover.NextProviderRetry, failoverErr.NextProviderAction)
 	require.Zero(t, refresher.refreshCalls)
 	require.Equal(t, 1, baseRepo.setErrorCalls)
 	require.Equal(t, []string{providercore.GrokTokenCacheKey(gatewayprovider.ExecutionRecord(provider))}, cache.deletedKeys)
@@ -1505,10 +1505,10 @@ func TestGetRequestCredentialMapsTransientAndProviderFailuresSeparately(t *testi
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 
 		_, _, err := svc.Resolve(context.Background(), c, provider)
-		var failoverErr *forwardcore.UpstreamFailoverError
+		var failoverErr *failover.UpstreamFailoverError
 		require.ErrorAs(t, err, &failoverErr)
-		require.Equal(t, forwardcore.GatewayFailureScopeProvider, failoverErr.Scope)
-		require.Equal(t, forwardcore.GrokCredentialReasonRefreshTransient, failoverErr.Reason)
+		require.Equal(t, failover.GatewayFailureScopeProvider, failoverErr.Scope)
+		require.Equal(t, failover.GrokCredentialReasonRefreshTransient, failoverErr.Reason)
 		require.True(t, failoverErr.ShouldRetryNextProvider())
 		require.Zero(t, repo.setErrorCalls)
 		require.Equal(t, 1, repo.setTempUnschedCalls)
@@ -1524,10 +1524,10 @@ func TestGetRequestCredentialMapsTransientAndProviderFailuresSeparately(t *testi
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 
 		_, _, err := svc.Resolve(context.Background(), c, provider)
-		var failoverErr *forwardcore.UpstreamFailoverError
+		var failoverErr *failover.UpstreamFailoverError
 		require.ErrorAs(t, err, &failoverErr)
-		require.Equal(t, forwardcore.GatewayFailureScopeShared, failoverErr.Scope)
-		require.Equal(t, forwardcore.NextProviderStop, failoverErr.NextProviderAction)
+		require.Equal(t, failover.GatewayFailureScopeShared, failoverErr.Scope)
+		require.Equal(t, failover.NextProviderStop, failoverErr.NextProviderAction)
 		require.Zero(t, repo.setErrorCalls)
 		require.Zero(t, repo.setTempUnschedCalls)
 		require.False(t, credentialBlocked(svc, provider))
@@ -1555,16 +1555,16 @@ func TestGetRequestCredentialMapsTransientAndProviderFailuresSeparately(t *testi
 				c, _ := gin.CreateTestContext(httptest.NewRecorder())
 
 				_, _, err := svc.Resolve(context.Background(), c, provider)
-				var failoverErr *forwardcore.UpstreamFailoverError
+				var failoverErr *failover.UpstreamFailoverError
 				require.ErrorAs(t, err, &failoverErr)
 				if tt.err != nil {
-					require.Equal(t, forwardcore.GatewayFailureScopeShared, failoverErr.Scope)
-					require.Equal(t, forwardcore.GrokCredentialReasonProviderDown, failoverErr.Reason)
-					require.Equal(t, forwardcore.NextProviderStop, failoverErr.NextProviderAction)
+					require.Equal(t, failover.GatewayFailureScopeShared, failoverErr.Scope)
+					require.Equal(t, failover.GrokCredentialReasonProviderDown, failoverErr.Reason)
+					require.Equal(t, failover.NextProviderStop, failoverErr.NextProviderAction)
 				} else {
-					require.Equal(t, forwardcore.GatewayFailureScopeProvider, failoverErr.Scope)
-					require.Equal(t, forwardcore.GrokCredentialReasonProviderChanged, failoverErr.Reason)
-					require.Equal(t, forwardcore.NextProviderRetry, failoverErr.NextProviderAction)
+					require.Equal(t, failover.GatewayFailureScopeProvider, failoverErr.Scope)
+					require.Equal(t, failover.GrokCredentialReasonProviderChanged, failoverErr.Reason)
+					require.Equal(t, failover.NextProviderRetry, failoverErr.NextProviderAction)
 				}
 				require.Zero(t, baseRepo.setErrorCalls)
 				require.Zero(t, baseRepo.setTempUnschedCalls)
@@ -1620,11 +1620,11 @@ func TestGetRequestCredentialMapsTransientAndProviderFailuresSeparately(t *testi
 				c, _ := gin.CreateTestContext(httptest.NewRecorder())
 
 				_, _, err := svc.Resolve(context.Background(), c, staleProvider)
-				var failoverErr *forwardcore.UpstreamFailoverError
+				var failoverErr *failover.UpstreamFailoverError
 				require.ErrorAs(t, err, &failoverErr)
-				require.Equal(t, forwardcore.GatewayFailureScopeProvider, failoverErr.Scope)
-				require.Equal(t, forwardcore.GrokCredentialReasonProviderChanged, failoverErr.Reason)
-				require.Equal(t, forwardcore.NextProviderRetry, failoverErr.NextProviderAction)
+				require.Equal(t, failover.GatewayFailureScopeProvider, failoverErr.Scope)
+				require.Equal(t, failover.GrokCredentialReasonProviderChanged, failoverErr.Reason)
+				require.Equal(t, failover.NextProviderRetry, failoverErr.NextProviderAction)
 				require.Zero(t, repo.setErrorCalls)
 				require.Zero(t, repo.setTempUnschedCalls)
 				require.Empty(t, cache.deletedKeys)
@@ -1649,11 +1649,11 @@ func TestGetRequestCredentialMapsTransientAndProviderFailuresSeparately(t *testi
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 
 		_, _, err := svc.Resolve(context.Background(), c, staleProvider)
-		var failoverErr *forwardcore.UpstreamFailoverError
+		var failoverErr *failover.UpstreamFailoverError
 		require.ErrorAs(t, err, &failoverErr)
-		require.Equal(t, forwardcore.GatewayFailureScopeProvider, failoverErr.Scope)
-		require.Equal(t, forwardcore.GrokCredentialReasonMissing, failoverErr.Reason)
-		require.Equal(t, forwardcore.NextProviderRetry, failoverErr.NextProviderAction)
+		require.Equal(t, failover.GatewayFailureScopeProvider, failoverErr.Scope)
+		require.Equal(t, failover.GrokCredentialReasonMissing, failoverErr.Reason)
+		require.Equal(t, failover.NextProviderRetry, failoverErr.NextProviderAction)
 		require.Equal(t, 1, baseRepo.setErrorCalls)
 		require.Zero(t, baseRepo.setTempUnschedCalls)
 		require.Equal(t, providercore.StatusError, freshProvider.Record.Status)
@@ -1734,11 +1734,11 @@ func TestGetRequestCredentialMapsTransientAndProviderFailuresSeparately(t *testi
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 
 		_, _, err := svc.Resolve(context.Background(), c, provider)
-		var failoverErr *forwardcore.UpstreamFailoverError
+		var failoverErr *failover.UpstreamFailoverError
 		require.ErrorAs(t, err, &failoverErr)
-		require.Equal(t, forwardcore.GatewayFailureScopeShared, failoverErr.Scope)
-		require.Equal(t, forwardcore.GrokCredentialReasonProviderDown, failoverErr.Reason)
-		require.Equal(t, forwardcore.NextProviderStop, failoverErr.NextProviderAction)
+		require.Equal(t, failover.GatewayFailureScopeShared, failoverErr.Scope)
+		require.Equal(t, failover.GrokCredentialReasonProviderDown, failoverErr.Reason)
+		require.Equal(t, failover.NextProviderStop, failoverErr.NextProviderAction)
 		require.Zero(t, repo.setErrorCalls)
 		require.Zero(t, repo.setTempUnschedCalls)
 		require.Empty(t, cache.deletedKeys)
@@ -1761,11 +1761,11 @@ func TestGetRequestCredentialMapsTransientAndProviderFailuresSeparately(t *testi
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 
 		_, _, err := svc.Resolve(context.Background(), c, provider)
-		var failoverErr *forwardcore.UpstreamFailoverError
+		var failoverErr *failover.UpstreamFailoverError
 		require.ErrorAs(t, err, &failoverErr)
-		require.Equal(t, forwardcore.GatewayFailureScopeProvider, failoverErr.Scope)
-		require.Equal(t, forwardcore.GrokCredentialReasonRefreshTransient, failoverErr.Reason)
-		require.Equal(t, forwardcore.NextProviderRetry, failoverErr.NextProviderAction)
+		require.Equal(t, failover.GatewayFailureScopeProvider, failoverErr.Scope)
+		require.Equal(t, failover.GrokCredentialReasonRefreshTransient, failoverErr.Reason)
+		require.Equal(t, failover.NextProviderRetry, failoverErr.NextProviderAction)
 		require.Zero(t, repo.setErrorCalls)
 		require.Equal(t, 1, repo.setTempUnschedCalls)
 		require.Empty(t, cache.deletedKeys)
@@ -1789,11 +1789,11 @@ func TestGetRequestCredentialMapsTransientAndProviderFailuresSeparately(t *testi
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 
 		_, _, err := svc.Resolve(context.Background(), c, provider)
-		var failoverErr *forwardcore.UpstreamFailoverError
+		var failoverErr *failover.UpstreamFailoverError
 		require.ErrorAs(t, err, &failoverErr)
-		require.Equal(t, forwardcore.GatewayFailureScopeShared, failoverErr.Scope)
-		require.Equal(t, forwardcore.GrokCredentialReasonProviderDown, failoverErr.Reason)
-		require.Equal(t, forwardcore.NextProviderStop, failoverErr.NextProviderAction)
+		require.Equal(t, failover.GatewayFailureScopeShared, failoverErr.Scope)
+		require.Equal(t, failover.GrokCredentialReasonProviderDown, failoverErr.Reason)
+		require.Equal(t, failover.NextProviderStop, failoverErr.NextProviderAction)
 		require.Zero(t, repo.setErrorCalls)
 		require.Zero(t, repo.setTempUnschedCalls)
 		require.Empty(t, cache.deletedKeys)
@@ -1819,11 +1819,11 @@ func TestGetRequestCredentialMapsTransientAndProviderFailuresSeparately(t *testi
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 
 		_, _, err := svc.Resolve(context.Background(), c, provider)
-		var failoverErr *forwardcore.UpstreamFailoverError
+		var failoverErr *failover.UpstreamFailoverError
 		require.ErrorAs(t, err, &failoverErr)
-		require.Equal(t, forwardcore.GatewayFailureScopeProvider, failoverErr.Scope)
-		require.Equal(t, forwardcore.GrokCredentialReasonProxyInvalid, failoverErr.Reason)
-		require.Equal(t, forwardcore.NextProviderRetry, failoverErr.NextProviderAction)
+		require.Equal(t, failover.GatewayFailureScopeProvider, failoverErr.Scope)
+		require.Equal(t, failover.GrokCredentialReasonProxyInvalid, failoverErr.Reason)
+		require.Equal(t, failover.NextProviderRetry, failoverErr.NextProviderAction)
 		require.Equal(t, 1, baseRepo.setErrorCalls)
 		require.Equal(t, providercore.StatusError, provider.Record.Status)
 		require.False(t, provider.Record.Schedulable)
@@ -1850,10 +1850,10 @@ func TestGetRequestCredentialRuntimeBlockWinsBeforeWarmTokenCache(t *testing.T) 
 
 	_, _, err := svc.Resolve(context.Background(), c, provider)
 
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
-	require.Equal(t, forwardcore.GrokCredentialReasonProviderChanged, failoverErr.Reason)
-	require.Equal(t, forwardcore.NextProviderRetry, failoverErr.NextProviderAction)
+	require.Equal(t, failover.GrokCredentialReasonProviderChanged, failoverErr.Reason)
+	require.Equal(t, failover.NextProviderRetry, failoverErr.NextProviderAction)
 	require.Zero(t, cache.getCalls)
 	require.Zero(t, repo.setErrorCalls)
 	require.Zero(t, repo.setTempUnschedCalls)
@@ -1882,10 +1882,10 @@ func TestGetRequestCredentialWarmCachedAccessWithMissingConfiguredProxyPermanent
 
 	_, _, err := svc.Resolve(context.Background(), c, provider)
 
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
-	require.Equal(t, forwardcore.GrokCredentialReasonProxyInvalid, failoverErr.Reason)
-	require.Equal(t, forwardcore.NextProviderRetry, failoverErr.NextProviderAction)
+	require.Equal(t, failover.GrokCredentialReasonProxyInvalid, failoverErr.Reason)
+	require.Equal(t, failover.NextProviderRetry, failoverErr.NextProviderAction)
 	require.Zero(t, refresher.refreshCalls)
 	require.Equal(t, 1, baseRepo.setErrorCalls)
 	require.Equal(t, []string{providercore.GrokTokenCacheKey(gatewayprovider.ExecutionRecord(provider))}, cache.deletedKeys)
@@ -1910,7 +1910,7 @@ func TestGetRequestCredentialCancellationAndBudgetDoNotMutateProvider(t *testing
 
 		_, _, err := svc.Resolve(ctx, c, provider)
 		require.ErrorIs(t, err, context.Canceled)
-		var failoverErr *forwardcore.UpstreamFailoverError
+		var failoverErr *failover.UpstreamFailoverError
 		require.False(t, errors.As(err, &failoverErr))
 	})
 
@@ -1919,10 +1919,10 @@ func TestGetRequestCredentialCancellationAndBudgetDoNotMutateProvider(t *testing
 		gatewayhttp.RequestCredentialBudget(c).Deadline = time.Now().Add(-time.Second)
 
 		_, _, err := svc.Resolve(context.Background(), c, provider)
-		var failoverErr *forwardcore.UpstreamFailoverError
+		var failoverErr *failover.UpstreamFailoverError
 		require.ErrorAs(t, err, &failoverErr)
-		require.Equal(t, forwardcore.GatewayFailureScopeRequest, failoverErr.Scope)
-		require.Equal(t, forwardcore.GrokCredentialReasonFailoverTimeout, failoverErr.Reason)
+		require.Equal(t, failover.GatewayFailureScopeRequest, failoverErr.Scope)
+		require.Equal(t, failover.GrokCredentialReasonFailoverTimeout, failoverErr.Reason)
 		require.False(t, failoverErr.ShouldRetryNextProvider())
 	})
 
@@ -1986,11 +1986,11 @@ func TestGetRequestCredentialStateMutationFailureStopsAndKeepsRuntimeBlock(t *te
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 
 			_, _, err := svc.Resolve(context.Background(), c, provider)
-			var failoverErr *forwardcore.UpstreamFailoverError
+			var failoverErr *failover.UpstreamFailoverError
 			require.ErrorAs(t, err, &failoverErr)
-			require.Equal(t, forwardcore.GatewayFailureScopeShared, failoverErr.Scope)
-			require.Equal(t, forwardcore.GrokCredentialReasonStateUpdate, failoverErr.Reason)
-			require.Equal(t, forwardcore.NextProviderStop, failoverErr.NextProviderAction)
+			require.Equal(t, failover.GatewayFailureScopeShared, failoverErr.Scope)
+			require.Equal(t, failover.GrokCredentialReasonStateUpdate, failoverErr.Reason)
+			require.Equal(t, failover.NextProviderStop, failoverErr.NextProviderAction)
 			require.Equal(t, tt.wantSetError, repo.setErrorCalls)
 			require.Equal(t, tt.wantSetTemp, repo.setTempUnschedCalls)
 			require.Len(t, cache.deletedKeys, tt.wantCacheDelete)
@@ -2021,8 +2021,8 @@ func TestGrokCredentialMutationBoundariesHonorParentCancellation(t *testing.T) {
 		// admission, cancel the request, and join its error after the controlled
 		// operation returns.
 		go func() {
-			_, err := svc.Runtime.Recovery.Apply(ctx, gatewayprovider.ExecutionRecord(provider), credentialMutationForTest(forwardcore.GrokCredentialFailure{
-				Reason: forwardcore.GrokCredentialReasonRevoked, Permanent: true,
+			_, err := svc.Runtime.Recovery.Apply(ctx, gatewayprovider.ExecutionRecord(provider), credentialMutationForTest(failover.GrokCredentialFailure{
+				Reason: failover.GrokCredentialReasonRevoked, Permanent: true,
 			}))
 			result <- err
 		}()
@@ -2054,8 +2054,8 @@ func TestGrokCredentialMutationBoundariesHonorParentCancellation(t *testing.T) {
 		// admission, cancel the request, and join its error after the controlled
 		// operation returns.
 		go func() {
-			_, err := svc.Runtime.Recovery.Apply(ctx, gatewayprovider.ExecutionRecord(provider), credentialMutationForTest(forwardcore.GrokCredentialFailure{
-				Reason: forwardcore.GrokCredentialReasonRefreshTransient, Transient: true,
+			_, err := svc.Runtime.Recovery.Apply(ctx, gatewayprovider.ExecutionRecord(provider), credentialMutationForTest(failover.GrokCredentialFailure{
+				Reason: failover.GrokCredentialReasonRefreshTransient, Transient: true,
 			}))
 			result <- err
 		}()
@@ -2082,8 +2082,8 @@ func TestGrokCredentialMutationBoundariesHonorParentCancellation(t *testing.T) {
 		// admission, cancel the request, and join its error after the controlled
 		// operation returns.
 		go func() {
-			_, err := svc.Runtime.Recovery.Apply(ctx, gatewayprovider.ExecutionRecord(provider), credentialMutationForTest(forwardcore.GrokCredentialFailure{
-				Reason: forwardcore.GrokCredentialReasonRevoked, Permanent: true,
+			_, err := svc.Runtime.Recovery.Apply(ctx, gatewayprovider.ExecutionRecord(provider), credentialMutationForTest(failover.GrokCredentialFailure{
+				Reason: failover.GrokCredentialReasonRevoked, Permanent: true,
 			}))
 			result <- err
 		}()
@@ -2118,8 +2118,8 @@ func TestGrokCredentialMutationLockWaitHonorsCredentialBudget(t *testing.T) {
 	defer cancel()
 
 	startedAt := time.Now()
-	token, err := svc.Runtime.Recovery.Apply(ctx, gatewayprovider.ExecutionRecord(provider), credentialMutationForTest(forwardcore.GrokCredentialFailure{
-		Reason: forwardcore.GrokCredentialReasonRevoked, Permanent: true,
+	token, err := svc.Runtime.Recovery.Apply(ctx, gatewayprovider.ExecutionRecord(provider), credentialMutationForTest(failover.GrokCredentialFailure{
+		Reason: failover.GrokCredentialReasonRevoked, Permanent: true,
 	}))
 
 	require.ErrorIs(t, err, context.DeadlineExceeded)
@@ -2155,11 +2155,11 @@ func TestGetRequestCredentialBudgetBoundsBlockedConditionalMutation(t *testing.T
 	startedAt := time.Now()
 	token, kind, err := svc.Resolve(context.Background(), c, provider)
 
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
-	require.Equal(t, forwardcore.GatewayFailureScopeRequest, failoverErr.Scope)
-	require.Equal(t, forwardcore.GrokCredentialReasonFailoverTimeout, failoverErr.Reason)
-	require.Equal(t, forwardcore.NextProviderStop, failoverErr.NextProviderAction)
+	require.Equal(t, failover.GatewayFailureScopeRequest, failoverErr.Scope)
+	require.Equal(t, failover.GrokCredentialReasonFailoverTimeout, failoverErr.Reason)
+	require.Equal(t, failover.NextProviderStop, failoverErr.NextProviderAction)
 	require.Empty(t, token)
 	require.Empty(t, kind)
 	require.Less(t, time.Since(startedAt), 500*time.Millisecond)
@@ -2179,11 +2179,11 @@ func TestGetRequestCredentialLockHeldTimeoutDoesNotQuarantineProvider(t *testing
 		// scenario repository constructor callback
 		buildRepo func(*gatewayprovider.ExecutionProvider) gatewayprovider.ExecutionProviderStore
 		// expected credential failure scope
-		wantScope forwardcore.GatewayFailureScope
+		wantScope failover.GatewayFailureScope
 		// expected credential failure reason
-		wantReason forwardcore.GatewayFailureReason
+		wantReason failover.GatewayFailureReason
 		// expected provider-loop next action
-		wantAction forwardcore.NextProviderAction
+		wantAction failover.NextProviderAction
 	}{
 		{
 			name: "authoritative row unchanged",
@@ -2192,9 +2192,9 @@ func TestGetRequestCredentialLockHeldTimeoutDoesNotQuarantineProvider(t *testing
 				repo.providersByID = map[int64]*gatewayprovider.ExecutionProvider{provider.Record.ID: provider}
 				return repo
 			},
-			wantScope:  forwardcore.GatewayFailureScopeProvider,
-			wantReason: forwardcore.GrokCredentialReasonProviderChanged,
-			wantAction: forwardcore.NextProviderRetry,
+			wantScope:  failover.GatewayFailureScopeProvider,
+			wantReason: failover.GrokCredentialReasonProviderChanged,
+			wantAction: failover.NextProviderRetry,
 		},
 		{
 			name: "selected provider was deleted",
@@ -2203,9 +2203,9 @@ func TestGetRequestCredentialLockHeldTimeoutDoesNotQuarantineProvider(t *testing
 				base.providersByID = map[int64]*gatewayprovider.ExecutionProvider{provider.Record.ID: provider}
 				return &grokCredentialRereadFailureRepo{tokenRefreshProviderRepo: base}
 			},
-			wantScope:  forwardcore.GatewayFailureScopeProvider,
-			wantReason: forwardcore.GrokCredentialReasonProviderChanged,
-			wantAction: forwardcore.NextProviderRetry,
+			wantScope:  failover.GatewayFailureScopeProvider,
+			wantReason: failover.GrokCredentialReasonProviderChanged,
+			wantAction: failover.NextProviderRetry,
 		},
 		{
 			name: "shared provider store unavailable",
@@ -2214,9 +2214,9 @@ func TestGetRequestCredentialLockHeldTimeoutDoesNotQuarantineProvider(t *testing
 				base.providersByID = map[int64]*gatewayprovider.ExecutionProvider{provider.Record.ID: provider}
 				return &grokCredentialRereadFailureRepo{tokenRefreshProviderRepo: base, err: errors.New("database unavailable")}
 			},
-			wantScope:  forwardcore.GatewayFailureScopeShared,
-			wantReason: forwardcore.GrokCredentialReasonProviderDown,
-			wantAction: forwardcore.NextProviderStop,
+			wantScope:  failover.GatewayFailureScopeShared,
+			wantReason: failover.GrokCredentialReasonProviderDown,
+			wantAction: failover.NextProviderStop,
 		},
 	}
 
@@ -2233,7 +2233,7 @@ func TestGetRequestCredentialLockHeldTimeoutDoesNotQuarantineProvider(t *testing
 			startedAt := time.Now()
 			_, _, err := svc.Resolve(context.Background(), c, provider)
 
-			var failoverErr *forwardcore.UpstreamFailoverError
+			var failoverErr *failover.UpstreamFailoverError
 			require.ErrorAs(t, err, &failoverErr)
 			require.Equal(t, tt.wantScope, failoverErr.Scope)
 			require.Equal(t, tt.wantReason, failoverErr.Reason)
@@ -2262,22 +2262,22 @@ func TestGrokCredentialMutationCancellationAmbiguityConfirmsDurableCommit(t *tes
 	tests := []struct {
 		name string // credential scenario case label
 		// observed credential failure classification
-		class forwardcore.GrokCredentialFailure
+		class failover.GrokCredentialFailure
 		// fixture commit observation predicate
 		committed func(*gatewayprovider.ExecutionProvider) bool
 	}{
 		{
 			name:  "permanent quarantine",
-			class: forwardcore.GrokCredentialFailure{Reason: forwardcore.GrokCredentialReasonRevoked, Permanent: true},
+			class: failover.GrokCredentialFailure{Reason: failover.GrokCredentialReasonRevoked, Permanent: true},
 			committed: func(provider *gatewayprovider.ExecutionProvider) bool {
-				return provider.Record.Status == providercore.StatusError && !provider.Record.Schedulable && provider.Record.ErrorMessage == string(forwardcore.GrokCredentialReasonRevoked)
+				return provider.Record.Status == providercore.StatusError && !provider.Record.Schedulable && provider.Record.ErrorMessage == string(failover.GrokCredentialReasonRevoked)
 			},
 		},
 		{
 			name:  "temporary quarantine",
-			class: forwardcore.GrokCredentialFailure{Reason: forwardcore.GrokCredentialReasonRefreshTransient, Transient: true},
+			class: failover.GrokCredentialFailure{Reason: failover.GrokCredentialReasonRefreshTransient, Transient: true},
 			committed: func(provider *gatewayprovider.ExecutionProvider) bool {
-				return provider.Record.TempUnschedulableUntil != nil && provider.Record.TempUnschedulableReason == string(forwardcore.GrokCredentialReasonRefreshTransient)
+				return provider.Record.TempUnschedulableUntil != nil && provider.Record.TempUnschedulableReason == string(failover.GrokCredentialReasonRefreshTransient)
 			},
 		},
 	}
@@ -2316,10 +2316,10 @@ func TestGrokCredentialInnerStateDeadlineAmbiguityConfirmsDurableCommit(t *testi
 	tests := []struct {
 		name string // credential scenario case label
 		// observed credential failure classification
-		class forwardcore.GrokCredentialFailure
+		class failover.GrokCredentialFailure
 	}{
-		{name: "permanent quarantine", class: forwardcore.GrokCredentialFailure{Reason: forwardcore.GrokCredentialReasonRevoked, Permanent: true}},
-		{name: "temporary quarantine", class: forwardcore.GrokCredentialFailure{Reason: forwardcore.GrokCredentialReasonRefreshTransient, Transient: true}},
+		{name: "permanent quarantine", class: failover.GrokCredentialFailure{Reason: failover.GrokCredentialReasonRevoked, Permanent: true}},
+		{name: "temporary quarantine", class: failover.GrokCredentialFailure{Reason: failover.GrokCredentialReasonRefreshTransient, Transient: true}},
 	}
 
 	for index, tt := range tests {
@@ -2345,7 +2345,7 @@ func TestGrokCredentialInnerStateDeadlineAmbiguityConfirmsDurableCommit(t *testi
 				require.Equal(t, []string{providercore.GrokTokenCacheKey(gatewayprovider.ExecutionRecord(provider))}, cache.deletedKeys)
 			} else {
 				require.NotNil(t, provider.Record.TempUnschedulableUntil)
-				require.Equal(t, string(forwardcore.GrokCredentialReasonRefreshTransient), provider.Record.TempUnschedulableReason)
+				require.Equal(t, string(failover.GrokCredentialReasonRefreshTransient), provider.Record.TempUnschedulableReason)
 				require.Empty(t, cache.deletedKeys)
 			}
 		})
@@ -2360,10 +2360,10 @@ func TestGrokCredentialUnconfirmedInnerStateDeadlineStopsAndRetainsSafetyBlock(t
 	tests := []struct {
 		name string // credential scenario case label
 		// observed credential failure classification
-		class forwardcore.GrokCredentialFailure
+		class failover.GrokCredentialFailure
 	}{
-		{name: "permanent quarantine", class: forwardcore.GrokCredentialFailure{Reason: forwardcore.GrokCredentialReasonRevoked, Permanent: true}},
-		{name: "temporary quarantine", class: forwardcore.GrokCredentialFailure{Reason: forwardcore.GrokCredentialReasonRefreshTransient, Transient: true}},
+		{name: "permanent quarantine", class: failover.GrokCredentialFailure{Reason: failover.GrokCredentialReasonRevoked, Permanent: true}},
+		{name: "temporary quarantine", class: failover.GrokCredentialFailure{Reason: failover.GrokCredentialReasonRefreshTransient, Transient: true}},
 	}
 
 	for index, tt := range tests {
@@ -2480,10 +2480,10 @@ func TestPermanentCredentialFailureDoesNotDisableConcurrentlyRefreshedProvider(t
 	cache := &grokTokenCacheForProviderTest{}
 	svc := newRequestCredentialsFixture(repo, newGrokTokenSourceForTest(repo, cache))
 
-	_, mutationErr := svc.Runtime.Recovery.Apply(context.Background(), gatewayprovider.ExecutionRecord(provider), credentialMutationForTest(forwardcore.GrokCredentialFailure{
-		Scope:     forwardcore.GatewayFailureScopeProvider,
-		Reason:    forwardcore.GrokCredentialReasonRevoked,
-		Action:    forwardcore.NextProviderRetry,
+	_, mutationErr := svc.Runtime.Recovery.Apply(context.Background(), gatewayprovider.ExecutionRecord(provider), credentialMutationForTest(failover.GrokCredentialFailure{
+		Scope:     failover.GatewayFailureScopeProvider,
+		Reason:    failover.GrokCredentialReasonRevoked,
+		Action:    failover.NextProviderRetry,
 		Permanent: true,
 	}))
 
@@ -2571,10 +2571,10 @@ func TestCredentialFailureConditionalMutationLosesToConcurrentProxyRepair(t *tes
 
 			_, _, err := svc.Resolve(context.Background(), c, provider)
 
-			var failoverErr *forwardcore.UpstreamFailoverError
+			var failoverErr *failover.UpstreamFailoverError
 			require.ErrorAs(t, err, &failoverErr)
-			require.Equal(t, forwardcore.GrokCredentialReasonProviderChanged, failoverErr.Reason)
-			require.Equal(t, forwardcore.NextProviderRetry, failoverErr.NextProviderAction)
+			require.Equal(t, failover.GrokCredentialReasonProviderChanged, failoverErr.Reason)
+			require.Equal(t, failover.NextProviderRetry, failoverErr.NextProviderAction)
 			require.Zero(t, repo.setErrorCalls)
 			require.Zero(t, repo.setTempUnschedCalls)
 			require.Empty(t, cache.deletedKeys)
@@ -2604,10 +2604,10 @@ func TestCredentialFailureConditionalMutationLosesToSameIDProxyRestoration(t *te
 
 	_, _, err := svc.Resolve(context.Background(), c, provider)
 
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
-	require.Equal(t, forwardcore.GrokCredentialReasonProviderChanged, failoverErr.Reason)
-	require.Equal(t, forwardcore.NextProviderRetry, failoverErr.NextProviderAction)
+	require.Equal(t, failover.GrokCredentialReasonProviderChanged, failoverErr.Reason)
+	require.Equal(t, failover.NextProviderRetry, failoverErr.NextProviderAction)
 	require.Zero(t, repo.setErrorCalls)
 	require.Zero(t, repo.setTempUnschedCalls)
 	require.Empty(t, cache.deletedKeys)
@@ -2633,10 +2633,10 @@ func TestCredentialFailureConditionalMutationLosesToConcurrentUnschedulableState
 	classes := []struct {
 		name string // credential scenario case label
 		// observed credential failure classification
-		class forwardcore.GrokCredentialFailure
+		class failover.GrokCredentialFailure
 	}{
-		{name: "permanent", class: forwardcore.GrokCredentialFailure{Reason: forwardcore.GrokCredentialReasonRevoked, Permanent: true}},
-		{name: "transient", class: forwardcore.GrokCredentialFailure{Reason: forwardcore.GrokCredentialReasonRefreshTransient, Transient: true}},
+		{name: "permanent", class: failover.GrokCredentialFailure{Reason: failover.GrokCredentialReasonRevoked, Permanent: true}},
+		{name: "transient", class: failover.GrokCredentialFailure{Reason: failover.GrokCredentialReasonRefreshTransient, Transient: true}},
 	}
 
 	for classIndex, classCase := range classes {
@@ -2698,10 +2698,10 @@ func TestCredentialFailureCASMissDoesNotRecoverIneligibleLatestCredential(t *tes
 	classes := []struct {
 		name string // credential scenario case label
 		// observed credential failure classification
-		class forwardcore.GrokCredentialFailure
+		class failover.GrokCredentialFailure
 	}{
-		{name: "permanent", class: forwardcore.GrokCredentialFailure{Reason: forwardcore.GrokCredentialReasonRevoked, Permanent: true}},
-		{name: "transient", class: forwardcore.GrokCredentialFailure{Reason: forwardcore.GrokCredentialReasonRefreshTransient, Transient: true}},
+		{name: "permanent", class: failover.GrokCredentialFailure{Reason: failover.GrokCredentialReasonRevoked, Permanent: true}},
+		{name: "transient", class: failover.GrokCredentialFailure{Reason: failover.GrokCredentialReasonRefreshTransient, Transient: true}},
 	}
 
 	for classIndex, classCase := range classes {
@@ -2754,11 +2754,11 @@ func TestGetRequestCredentialSharedCredentialPersistenceFailureStopsWithoutProvi
 
 	_, _, err := svc.Resolve(context.Background(), c, provider)
 
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
-	require.Equal(t, forwardcore.GatewayFailureScopeShared, failoverErr.Scope)
-	require.Equal(t, forwardcore.GrokCredentialReasonProviderDown, failoverErr.Reason)
-	require.Equal(t, forwardcore.NextProviderStop, failoverErr.NextProviderAction)
+	require.Equal(t, failover.GatewayFailureScopeShared, failoverErr.Scope)
+	require.Equal(t, failover.GrokCredentialReasonProviderDown, failoverErr.Reason)
+	require.Equal(t, failover.NextProviderStop, failoverErr.NextProviderAction)
 	require.Equal(t, 1, repo.conditionalSuccessCalls)
 	require.Zero(t, repo.updateCredentialsCalls)
 	require.Zero(t, repo.setErrorCalls)

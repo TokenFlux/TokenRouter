@@ -4,7 +4,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/qoder"
 )
@@ -27,13 +27,13 @@ import (
 // produces gateway status, kind, and source evidence. Unrecognized errors
 // return an empty view; entitlement 403 stays forbidden, and agent-limit
 // classification overrides status to HTTP 429.
-func DescribeQoderError(err error) forward.QoderErrorView {
+func DescribeQoderError(err error) failover.QoderErrorView {
 	if local, ok := errors.AsType[*qoder.RequestError](err); ok {
-		return forward.QoderErrorView{Recognized: true, Status: http.StatusBadRequest, Kind: "invalid_request_error", Message: local.Message}
+		return failover.QoderErrorView{Recognized: true, Status: http.StatusBadRequest, Kind: "invalid_request_error", Message: local.Message}
 	}
 	var apiErr *qoder.APIError
 	if !errors.As(err, &apiErr) {
-		return forward.QoderErrorView{}
+		return failover.QoderErrorView{}
 	}
 
 	status := http.StatusBadGateway
@@ -65,7 +65,7 @@ func DescribeQoderError(err error) forward.QoderErrorView {
 		status = http.StatusTooManyRequests
 		errType = "rate_limit_error"
 	}
-	return forward.QoderErrorView{Recognized: true, Status: status, SourceStatus: apiErr.StatusCode, Kind: errType, Message: apiErr.Error(), Body: apiErr.Body}
+	return failover.QoderErrorView{Recognized: true, Status: status, SourceStatus: apiErr.StatusCode, Kind: errType, Message: apiErr.Error(), Body: apiErr.Body}
 }
 
 // IsLocalQoderRejection identifies request or capability validation that failed

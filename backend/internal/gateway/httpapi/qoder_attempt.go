@@ -5,7 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -48,7 +48,7 @@ func forwardQoderAttempt(
 	wire protocol.ProtocolID,
 	deferRetryableCommitted bool,
 	responseModels ...string,
-) (*forward.Result, error) {
+) (*gatewayexecution.NativeResult, error) {
 	responseModel := qoder.FirstNonEmptyQoder(responseModels...)
 	// Preserve an explicit response-model override when supplied; body identity
 	// and out-of-band requeststate ClientModel are the fallbacks so converted
@@ -87,7 +87,7 @@ func forwardQoderAttempt(
 			return nil, err
 		}
 	}
-	return &forward.Result{
+	return &gatewayexecution.NativeResult{
 		RequestID:             result.RequestID,
 		UpstreamHeaders:       result.UpstreamHeaders,
 		Model:                 result.Model,

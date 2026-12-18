@@ -9,7 +9,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
@@ -75,9 +75,9 @@ func TestOpenAIGatewayServiceRecordUsageResets403CounterForZeroUsage(t *testing.
 			svc.Dependencies.Health = forbiddenResetFixture{rateLimitSvc.Core}
 
 			err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-				Result: &forwardcore.OpenAIResult{
-					RequestID: "resp_zero_usage_reset_403_" + platform,
-					Model:     "gpt-5.1",
+				Result: &gatewayexecution.Observation{
+					RequestID:     "resp_zero_usage_reset_403_" + platform,
+					ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.1"},
 				},
 				APIKey:   &apikey.APIKey{ID: 1001, Group: &routing.Group{RateMultiplier: 1}},
 				User:     &identity.User{ID: 2001},

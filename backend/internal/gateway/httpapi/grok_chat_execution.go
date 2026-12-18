@@ -16,7 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
@@ -93,7 +93,7 @@ func (s *GrokExecutor) ChatResponses(
 	promptCacheKey string,
 	defaultMappedModel string,
 	tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult,
-) (*forward.OpenAIResult, bool, error) {
+) (*gatewayexecution.Observation, bool, error) {
 	return s.ConvertedResponses(ctx, c, provider, protocol.ProtocolOpenAIChatCompletions, body, promptCacheKey, defaultMappedModel, tlsRouterMatch...)
 }
 
@@ -115,7 +115,7 @@ func (s *GrokExecutor) ConvertedResponses(
 	promptCacheKey string,
 	defaultMappedModel string,
 	tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult,
-) (*forward.OpenAIResult, bool, error) {
+) (*gatewayexecution.Observation, bool, error) {
 	if source == "" {
 		source = protocol.ProtocolOpenAIChatCompletions
 	}
@@ -309,7 +309,7 @@ func (s *GrokExecutor) ConvertedResponses(
 	}
 
 	effectiveBody := responsesBody
-	var result *forward.OpenAIResult
+	var result *gatewayexecution.Observation
 	health := s.grokHealth()
 	target := &grok.ResponsesTarget{
 		ProviderID:    providerID,
@@ -425,7 +425,7 @@ func (s *GrokExecutor) ConvertedResponses(
 	// rejected the response mid-stream or inside an HTTP 200 failure frame.
 	if GetOpsCyberPolicy(c) != nil {
 		if err == nil {
-			err = forward.ErrCyberPolicyForwarded
+			err = gatewayexecution.ErrCyberPolicyForwarded
 		}
 		return nil, true, err
 	}

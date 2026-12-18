@@ -20,7 +20,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	gatewayvideo "github.com/TokenFlux/TokenRouter/internal/gateway/video"
@@ -465,7 +466,7 @@ func TestRewriteGrokMediaVideoContentURLsRewritesSignedVideoURL(t *testing.T) {
 // the executor's health dependencies. It mutates the supplied provider
 // credentials and response request-ID header, so callers supply fixture-owned
 // objects for this serial call.
-func mediaErrorResponseFixture(executor *GrokExecutor, ctx context.Context, resp *http.Response, c *gin.Context, target *gatewayprovider.ExecutionProvider, requestID, model string) (*forwardcore.OpenAIResult, error) {
+func mediaErrorResponseFixture(executor *GrokExecutor, ctx context.Context, resp *http.Response, c *gin.Context, target *gatewayprovider.ExecutionProvider, requestID, model string) (*gatewayexecution.Observation, error) {
 	local := *executor
 	image := []string{"image"}
 	local.Attributes = &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{Lookup: func(string) modelcatalog.Attributes { return modelcatalog.Attributes{OutputModalities: &image} }}}
@@ -851,7 +852,7 @@ func TestForwardGrokMediaImagesGenerationRejectsEmptySuccessfulResponse(t *testi
 	require.NoError(t, parseErr)
 	result, err := svc.Grok.ForwardGrokMedia(imagePlan(context.Background(), parsed), c, provider, grok.GrokMediaEndpointImagesGenerations, "", parsed, body, "application/json")
 	require.Nil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.Equal(t, http.StatusBadGateway, failoverErr.StatusCode)
 	require.JSONEq(t, `{"data":[]}`, string(failoverErr.ResponseBody))
@@ -1526,7 +1527,7 @@ func TestGrokMedia429FailoverPreservesRetryAfter(t *testing.T) {
 	result, err := mediaErrorResponseFixture(svc.Grok, context.Background(), resp, c, provider, "request-id", "grok-imagine")
 
 	require.Nil(t, result)
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.Equal(t, http.StatusTooManyRequests, failoverErr.StatusCode)
 	require.Equal(t, "45", http.Header(failoverErr.ResponseHeaders).Get("Retry-After"))
@@ -1620,7 +1621,7 @@ func TestGrokMediaPoolModeRetryFlagFollowsExplicitPolicies(t *testing.T) {
 		result, err := mediaErrorResponseFixture(svc.Grok, context.Background(), resp, c, provider, "request-id", "grok-imagine")
 
 		require.Nil(t, result)
-		var failoverErr *forwardcore.UpstreamFailoverError
+		var failoverErr *failover.UpstreamFailoverError
 		require.ErrorAs(t, err, &failoverErr)
 		require.True(t, failoverErr.RetryableOnSameProvider)
 		require.Zero(t, repo.rateLimitedCalls)
@@ -1644,7 +1645,7 @@ func TestGrokMediaPoolModeRetryFlagFollowsExplicitPolicies(t *testing.T) {
 		result, err := mediaErrorResponseFixture(svc.Grok, context.Background(), resp, c, provider, "request-id", "grok-imagine")
 
 		require.Nil(t, result)
-		var failoverErr *forwardcore.UpstreamFailoverError
+		var failoverErr *failover.UpstreamFailoverError
 		require.ErrorAs(t, err, &failoverErr)
 		require.False(t, failoverErr.RetryableOnSameProvider)
 		require.Equal(t, 1, repo.setErrorCalls)
@@ -1687,7 +1688,7 @@ func TestGrokMediaPoolModeRetryFlagFollowsExplicitPolicies(t *testing.T) {
 		result, err := svc.Grok.ForwardGrokMedia(imagePlan(t.Context(), parsed), c, provider, grok.GrokMediaEndpointImagesGenerations, "", parsed, body, "application/json")
 
 		require.Nil(t, result)
-		var failoverErr *forwardcore.UpstreamFailoverError
+		var failoverErr *failover.UpstreamFailoverError
 		require.ErrorAs(t, err, &failoverErr)
 		require.Equal(t, 1, repo.modelRateLimitCalls)
 		require.Equal(t, "vendor-image-model", repo.lastModelRateLimitScope)

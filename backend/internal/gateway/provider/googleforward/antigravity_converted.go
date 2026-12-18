@@ -12,7 +12,8 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
@@ -71,7 +72,7 @@ func (s *Antigravity) ForwardConverted(
 	targetProvider *gatewayprovider.ExecutionProvider,
 	source protocol.ProtocolID,
 	body []byte,
-) (*forwardcore.Result, error) {
+) (*gatewayexecution.NativeResult, error) {
 	switch source {
 	case protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIResponses, protocol.ProtocolOpenAIChatCompletions:
 	default:
@@ -145,14 +146,14 @@ func (s *Antigravity) ForwardConverted(
 	}
 
 	if s.Tokens == nil {
-		return nil, forwardcore.ProviderPreparationFailure(targetProvider.Record.Platform)
+		return nil, failover.ProviderPreparationFailure(targetProvider.Record.Platform)
 	}
 	accessToken, err := gatewayprovider.ExecutionToken(modelCtx, s.Tokens, targetProvider)
 	if err != nil {
 		if modelCtx.Err() != nil {
 			return nil, modelCtx.Err()
 		}
-		return nil, forwardcore.ProviderPreparationFailure(targetProvider.Record.Platform)
+		return nil, failover.ProviderPreparationFailure(targetProvider.Record.Platform)
 	}
 	projectID, err := resolveAntigravityProjectID(targetProvider)
 	if err != nil {
@@ -376,7 +377,7 @@ func (s *Antigravity) ForwardConverted(
 		executeErr = c.classifyDispatch(modelCtx, targetProvider, executeErr)
 		// Pre-semantic failover errors never return partial completion metadata so
 		// outer failover settles usage once on the winning provider attempt.
-		if _, isFailover := errors.AsType[*forwardcore.UpstreamFailoverError](executeErr); isFailover {
+		if _, isFailover := errors.AsType[*failover.UpstreamFailoverError](executeErr); isFailover {
 			return nil, executeErr
 		}
 		if !result.HasUsage && !result.Served {
@@ -389,7 +390,7 @@ func (s *Antigravity) ForwardConverted(
 	imageSize := pricing.NormalizeImageBillingTierOrDefault(imageInputSize)
 	imageCount := max(c.imageCount(originalModel, mappedModel), result.ObservedImages)
 
-	return &forwardcore.Result{
+	return &gatewayexecution.NativeResult{
 		RequestID:             result.RequestID,
 		UpstreamHeaders:       result.UpstreamHeaders,
 		UpstreamResponseModel: result.UpstreamResponseModel,
@@ -564,7 +565,7 @@ func (s *Antigravity) classifyAntigravityConvertedStreamFailure(
 					Detail:             upstreamDetail,
 				})
 				return antigravity.ConvertedStreamFailure{
-					Failover: &forwardcore.UpstreamFailoverError{
+					Failover: &failover.UpstreamFailoverError{
 						StatusCode:              streamErr.Status,
 						ResponseBody:            body,
 						ResponseHeaders:         upstreamHeaders.Clone(),
@@ -585,9 +586,9 @@ func (s *Antigravity) classifyAntigravityConvertedStreamFailure(
 					Detail:             upstreamDetail,
 				}
 				if streamErr.Status == http.StatusUnauthorized && source != protocol.ProtocolAnthropicMessages {
-					event.Stage = string(forwardcore.GatewayFailureStageProviderAuth)
-					event.Scope = string(forwardcore.GatewayFailureScopeProvider)
-					event.Reason = string(forwardcore.AntigravityCredentialRejectedReason)
+					event.Stage = string(failover.GatewayFailureStageProviderAuth)
+					event.Scope = string(failover.GatewayFailureScopeProvider)
+					event.Reason = string(failover.AntigravityCredentialRejectedReason)
 					c.Observe(event)
 					synthResp := &http.Response{
 						StatusCode: streamErr.Status,
@@ -637,7 +638,7 @@ func (s *Antigravity) classifyAntigravityConvertedStreamFailure(
 
 	if !committed && streamErr.Kind == "stream_empty" {
 		return antigravity.ConvertedStreamFailure{
-			Failover: &forwardcore.UpstreamFailoverError{
+			Failover: &failover.UpstreamFailoverError{
 				StatusCode:              http.StatusBadGateway,
 				ResponseBody:            []byte(`{"error":"empty stream response from upstream"}`),
 				RetryableOnSameProvider: true,
@@ -653,7 +654,7 @@ func (s *Antigravity) classifyAntigravityConvertedStreamFailure(
 		streamErr.Kind != "stream_frame_too_large" &&
 		!errors.Is(streamErr, antigravity.ErrAmbiguousUsagePayload) {
 		return antigravity.ConvertedStreamFailure{
-			Failover: &forwardcore.UpstreamFailoverError{
+			Failover: &failover.UpstreamFailoverError{
 				StatusCode:              http.StatusBadGateway,
 				ResponseBody:            []byte(`{"error":"empty stream response from upstream"}`),
 				RetryableOnSameProvider: true,
@@ -884,9 +885,9 @@ func (s *Antigravity) handleAntigravityConvertedHTTPError(
 			Detail:             upstreamDetail,
 		}
 		if resp.StatusCode == http.StatusUnauthorized && source != protocol.ProtocolAnthropicMessages {
-			event.Stage = string(forwardcore.GatewayFailureStageProviderAuth)
-			event.Scope = string(forwardcore.GatewayFailureScopeProvider)
-			event.Reason = string(forwardcore.AntigravityCredentialRejectedReason)
+			event.Stage = string(failover.GatewayFailureStageProviderAuth)
+			event.Scope = string(failover.GatewayFailureScopeProvider)
+			event.Reason = string(failover.AntigravityCredentialRejectedReason)
 			c.Observe(event)
 			return antigravityCredentialRejectedError(resp, respBody)
 		}
@@ -948,17 +949,17 @@ func antigravityCompatProxyURL(provider *gatewayprovider.ExecutionProvider) stri
 // with cloned headers and shared diagnostic bytes. Outer handling receives
 // next-provider replay, safe status 502, and the credential-rejection client
 // message instead of raw authorization text.
-func antigravityCredentialRejectedError(resp *http.Response, body []byte) *forwardcore.UpstreamFailoverError {
-	return &forwardcore.UpstreamFailoverError{
+func antigravityCredentialRejectedError(resp *http.Response, body []byte) *failover.UpstreamFailoverError {
+	return &failover.UpstreamFailoverError{
 		StatusCode:         resp.StatusCode,
 		ResponseBody:       body,
 		ResponseHeaders:    resp.Header.Clone(),
-		Stage:              forwardcore.GatewayFailureStageProviderAuth,
-		Scope:              forwardcore.GatewayFailureScopeProvider,
-		Reason:             forwardcore.AntigravityCredentialRejectedReason,
-		NextProviderAction: forwardcore.NextProviderRetry,
+		Stage:              failover.GatewayFailureStageProviderAuth,
+		Scope:              failover.GatewayFailureScopeProvider,
+		Reason:             failover.AntigravityCredentialRejectedReason,
+		NextProviderAction: failover.NextProviderRetry,
 		ClientStatusCode:   http.StatusBadGateway,
-		ClientMessage:      forwardcore.AntigravityCredentialRejectedClientMessage,
+		ClientMessage:      failover.AntigravityCredentialRejectedClientMessage,
 	}
 }
 

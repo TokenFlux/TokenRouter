@@ -15,8 +15,8 @@ import (
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
@@ -224,7 +224,7 @@ func (p *deepSeekToolRun) Execute(ctx context.Context, maxSwitches int) error {
 		// Skip negative scheduler feedback and health penalties on client
 		// cancellation, disconnect, or non-failover client/target-site errors so
 		// healthy DeepSeek keys stay schedulable.
-		failoverErr, isFailover := errors.AsType[*forward.UpstreamFailoverError](forwardErr)
+		failoverErr, isFailover := errors.AsType[*failover.UpstreamFailoverError](forwardErr)
 		if isFailover && ctx.Err() == nil && !gatewayhttp.FailoverClientGone(p.c) {
 			p.reportToolScheduleResult(ctx, selected, snapshot.ID, model, false, forwardErr, reportedFailures)
 		}
@@ -339,13 +339,13 @@ func (p *deepSeekToolRun) reportToolScheduleResult(
 // feedback. Request-scoped and shared-scoped rejections return false so caller
 // or global configuration errors do not penalize individual DeepSeek providers.
 func shouldReportDeepSeekToolScheduleFailure(observedErr error) bool {
-	failoverErr, ok := errors.AsType[*forward.UpstreamFailoverError](observedErr)
+	failoverErr, ok := errors.AsType[*failover.UpstreamFailoverError](observedErr)
 	if !ok {
 		return false
 	}
 	return failoverErr.ShouldReportProviderScheduleFailure() &&
-		failoverErr.Scope != forward.GatewayFailureScopeRequest &&
-		failoverErr.Scope != forward.GatewayFailureScopeShared
+		failoverErr.Scope != failover.GatewayFailureScopeRequest &&
+		failoverErr.Scope != failover.GatewayFailureScopeShared
 }
 
 // deepSeekEndpointCapability maps a DeepSeek standalone tool kind to the
@@ -369,20 +369,15 @@ func deepSeekEndpointCapability(kind deepseek.ToolKind) provider.OpenAIEndpointC
 // mandatory completion task for billing and usage logging. Request metadata and
 // payload hashes are snapshotted synchronously before asynchronous queueing.
 func (p *deepSeekToolRun) complete(execProvider *gatewayprovider.ExecutionProvider, result deepseek.ToolResult) {
-	openAIResult := &forward.OpenAIResult{
-		RequestAttempt:         result.RequestAttempt,
-		RequestID:              result.RequestID,
-		UpstreamHeaders:        result.UpstreamHeaders,
-		Model:                  p.kind.LogicalModel(),
-		UpstreamModel:          p.kind.LogicalModel(),
-		UpstreamEndpoint:       p.kind.EndpointPath(),
-		Duration:               result.Duration,
-		DeepSeekSearchCalls:    result.SearchCount,
-		DeepSeekFetchCalls:     result.FetchCount,
-		DeepSeekOCRPages:       result.OCRPages,
-		DeepSeekTTSChars:       result.TTSChars,
-		DeepSeekASRHours:       result.ASRHours,
-		DeepSeekToolStandalone: true,
+	openAIResult := &gatewayexecution.Observation{
+		RequestAttempt:   result.RequestAttempt,
+		RequestID:        result.RequestID,
+		UpstreamHeaders:  result.UpstreamHeaders,
+		ModelIdentity:    gatewayexecution.ModelIdentity{Model: p.kind.LogicalModel(), UpstreamModel: p.kind.LogicalModel()},
+		UpstreamEndpoint: p.kind.EndpointPath(),
+		Duration:         result.Duration,
+		ToolResult:       gatewayexecution.ToolResult{DeepSeekSearchCalls: result.SearchCount, DeepSeekFetchCalls: result.FetchCount, DeepSeekOCRPages: result.OCRPages, DeepSeekToolStandalone: true},
+		AudioResult:      gatewayexecution.AudioResult{DeepSeekTTSChars: result.TTSChars, DeepSeekASRHours: result.ASRHours},
 	}
 	userAgent := p.c.GetHeader("User-Agent")
 	clientIP := clientip.GetClientIP(p.c)
@@ -435,7 +430,7 @@ func (p *deepSeekToolRun) End(err error) {
 		p.log.Info("deepseek_tools.client_disconnected", zap.Error(err))
 		return
 	}
-	if failure, ok := errors.AsType[*forward.UpstreamFailoverError](err); ok {
+	if failure, ok := errors.AsType[*failover.UpstreamFailoverError](err); ok {
 		gatewayhttp.WriteDeepSeekToolsFailoverExhausted(p.c, failure)
 		return
 	}

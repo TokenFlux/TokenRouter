@@ -7,7 +7,7 @@ import (
 
 	"go.uber.org/zap"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -111,10 +111,10 @@ func shouldSkipScheduleFailure(err error, statusCode int) bool {
 	if _, ok := errors.AsType[*routing.ReasoningEffortOverLimitError](err); ok {
 		return true
 	}
-	if failoverErr, ok := errors.AsType[*forwardcore.UpstreamFailoverError](err); ok {
+	if failoverErr, ok := errors.AsType[*failover.UpstreamFailoverError](err); ok {
 		return !failoverErr.ShouldReportProviderScheduleFailure() ||
-			failoverErr.Scope == forwardcore.GatewayFailureScopeRequest ||
-			failoverErr.Scope == forwardcore.GatewayFailureScopeShared
+			failoverErr.Scope == failover.GatewayFailureScopeRequest ||
+			failoverErr.Scope == failover.GatewayFailureScopeShared
 	}
 	return statusCode == http.StatusBadRequest ||
 		statusCode == http.StatusRequestEntityTooLarge ||

@@ -5,8 +5,8 @@ import (
 	"errors"
 	"time"
 
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
@@ -30,8 +30,8 @@ type GenerationOutcome struct {
 	// Result retains forwarding observations and can be nil on success or
 	// failure. Run completes a failed attempt when this result has
 	// positive ImageCount; consumers own copying retained mutable fields.
-	Result *forward.OpenAIResult // optional shared media result observations
-	Err    error                 // media forwarding attempt error
+	Result *gatewayexecution.Observation // optional shared media result observations
+	Err    error                         // media forwarding attempt error
 	// Failure supplies retry and status evidence on the ordinary
 	// forwarding-error path. Nil classification takes each loop's
 	// unexpected-error path; positive partial-image completion in Run
@@ -125,12 +125,12 @@ type GenerationPorts interface {
 	// released. Image user errors can report healthy status, while Grok
 	// classified errors use ReportFailure; partial image completion follows a
 	// separate callback path.
-	ReportGeneration(context.Context, GenerationSelection, *forward.OpenAIResult, bool, error)
+	ReportGeneration(context.Context, GenerationSelection, *gatewayexecution.Observation, bool, error)
 	// CompleteGeneration handles successful observations and retained partial
 	// image results after slot release. Result can be nil on nil-error
 	// forwarding; the implementation owns missing observations and the outcome
 	// of usage persistence.
-	CompleteGeneration(context.Context, GenerationSelection, *forward.OpenAIResult)
+	CompleteGeneration(context.Context, GenerationSelection, *gatewayexecution.Observation)
 	// SwitchGeneration records adapter transition state before exclusion and
 	// allowance checking. It runs even on the classified attempt that exhausts
 	// transitions; eligibility rejection uses its separate exclusion path

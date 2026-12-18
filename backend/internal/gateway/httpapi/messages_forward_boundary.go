@@ -9,8 +9,8 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messageforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/searchtools"
@@ -209,7 +209,7 @@ func (b *MessageForwardBoundary) SetError(status int, message, detail string) {
 
 // Observe appends one supplied upstream-error notice to request-local Ops
 // history.
-func (b *MessageForwardBoundary) Observe(notice forward.Notice) {
+func (b *MessageForwardBoundary) Observe(notice conversation.Notice) {
 	AppendOpsUpstreamError(b.context, ops.OpsUpstreamErrorEvent{
 		UpstreamURL: notice.UpstreamURL, Passthrough: notice.Passthrough,
 		Platform: notice.Platform, ProviderID: notice.ProviderID, ProviderName: notice.ProviderName,

@@ -18,7 +18,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/googleforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messageforward"
@@ -226,7 +226,7 @@ func TestUnifiedTextDispatchUsesSelectedProvider(t *testing.T) {
 				c.Request.Header.Set("User-Agent", "fixture-agent/1")
 				c.Request.Header.Set("Session-Id", "fixture-conversation")
 			}
-			var result *forward.OpenAIResult
+			var result *gatewayexecution.Observation
 			var err error
 			if tt.platform == "openai" {
 				result, err = executor.Exchange(context.Background(), c, target, TextExchange{Source: protocol.ProtocolOpenAIResponses, Body: []byte(`{"model":"` + tt.model + `","input":"hello"}`)})
@@ -285,7 +285,7 @@ func (unifiedRecordModels) Candidates(model string, _ ...string) []string { retu
 // interpretation subtracting cache counts.
 func TestUnifiedNativeUsageSurvivesCaptureAndRecord(t *testing.T) {
 	tier := "priority"
-	native := &forward.Result{RequestID: "native-usage", Model: "claude-sonnet-4-5", UpstreamModel: "claude-sonnet-4-5", Usage: protocol.TokenUsage{InputTokens: 100, OutputTokens: 10, CacheReadInputTokens: 30, CacheCreationInputTokens: 12, CacheCreation5mTokens: 5, CacheCreation1hTokens: 7, Speed: "fast"}, Stream: true, ClientDisconnect: true, ServiceTier: &tier, Duration: time.Second}
+	native := &gatewayexecution.NativeResult{RequestID: "native-usage", Model: "claude-sonnet-4-5", UpstreamModel: "claude-sonnet-4-5", Usage: protocol.TokenUsage{InputTokens: 100, OutputTokens: 10, CacheReadInputTokens: 30, CacheCreationInputTokens: 12, CacheCreation5mTokens: 5, CacheCreation1hTokens: 7, Speed: "fast"}, Stream: true, ClientDisconnect: true, ServiceTier: &tier, Duration: time.Second}
 	result := NativeTextResult(native, "/v1/messages")
 	require.NotNil(t, result.NativeUsage)
 	require.Equal(t, native.Usage, *result.NativeUsage)
@@ -613,7 +613,7 @@ func TestUnifiedTextDispatchOpenCodeGeminiIRConversionAndSignatureRetry(t *testi
 				turn2Body = fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"check status"},{"role":"assistant","tool_calls":[{"type":"function","id":%q,"function":{"name":"lookup","arguments":"{\"q\":\"status\"}"}}]},{"role":"tool","tool_call_id":%q,"content":"green"}]}`, model, clientCallID, clientCallID)
 			}
 
-			var res2 *forward.OpenAIResult
+			var res2 *gatewayexecution.Observation
 			switch clientCase.proto {
 			case protocol.ProtocolAnthropicMessages:
 				res2, err = executor.Exchange(ctx2, c2, makeTarget(), TextExchange{Source: protocol.ProtocolAnthropicMessages, Body: []byte(turn2Body), CacheKey: "", MappedModel: model})

@@ -12,7 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -36,7 +36,7 @@ func TestCompletionCaptureKeepsTurnTimeAndIndependentInputs(t *testing.T) {
 	}}
 	user := &identity.User{ID: 3, Balance: 9}
 	target := &providercore.Record{ID: 4, RateMultiplier: &multiplier, Extra: map[string]any{providercore.ProviderExtraUpstreamRequestIDHeader: "X-Request-ID"}}
-	result := &forward.OpenAIResult{RequestID: "upstream", Model: "model", ImageOutputSizes: []string{"1K"}, ImageSizeBreakdown: map[string]int{"1K": 1}}
+	result := &gatewayexecution.Observation{RequestID: "upstream", ModelIdentity: gatewayexecution.ModelIdentity{Model: "model"}, ImageResult: gatewayexecution.ImageResult{ImageOutputSizes: []string{"1K"}, ImageSizeBreakdown: map[string]int{"1K": 1}}}
 	turnAt := time.Date(2026, 9, 9, 12, 0, 0, 0, time.UTC)
 	ctx := context.WithValue(context.Background(), telemetry.RequestID, "local")
 	in := &OpenAICapture{
@@ -198,10 +198,10 @@ func TestCompletionIdentifiersUseSelectedHeader(t *testing.T) {
 			target := &providercore.Record{ID: 7, Extra: map[string]any{providercore.ProviderExtraUpstreamRequestIDHeader: header}}
 			var actual *string
 			if messages {
-				out := CaptureMessages(ctx, &MessagesCapture{Provider: target, Result: &forward.Result{RequestID: "unselected", Model: "model", UpstreamHeaders: headers}})
+				out := CaptureMessages(ctx, &MessagesCapture{Provider: target, Result: &gatewayexecution.NativeResult{RequestID: "unselected", Model: "model", UpstreamHeaders: headers}})
 				actual = out.Result.UpstreamRequestID
 			} else {
-				out := CaptureOpenAI(ctx, &OpenAICapture{Provider: target, Result: &forward.OpenAIResult{RequestID: "unselected", ResponseID: "resp_result", Model: "model", UpstreamHeaders: headers}})
+				out := CaptureOpenAI(ctx, &OpenAICapture{Provider: target, Result: &gatewayexecution.Observation{RequestID: "unselected", ResponseID: "resp_result", ModelIdentity: gatewayexecution.ModelIdentity{Model: "model"}, UpstreamHeaders: headers}})
 				actual = out.Result.UpstreamRequestID
 				require.Contains(t, saved.Aliases, telemetry.RequestAlias{Kind: "response", Value: "resp_result", Source: "response.id", AttemptNumber: 1, ProviderID: 7})
 			}
@@ -244,7 +244,7 @@ func TestCompletionMediaRetriesUseCapturedDispatch(t *testing.T) {
 			telemetry.UpdateRequest(root, func(r *telemetry.RequestRecord) { r.Attempts[0].Outcome = "failed" })
 			second := telemetry.BeginRequestAttempt(root, 0)
 			telemetry.ObserveRequestHeaders(second, telemetry.RequestAttemptFromContext(second), headers, 200)
-			result := &forward.OpenAIResult{RequestAttempt: telemetry.RequestAttemptFromContext(second), ResponseID: "resp_media", Model: "embedding", UpstreamHeaders: headers}
+			result := &gatewayexecution.Observation{RequestAttempt: telemetry.RequestAttemptFromContext(second), ResponseID: "resp_media", ModelIdentity: gatewayexecution.ModelIdentity{Model: "embedding"}, UpstreamHeaders: headers}
 			if video {
 				result.VideoCount = 1
 			}
@@ -297,7 +297,7 @@ func TestVideoUsageKeepsOneDiagnosticID(t *testing.T) {
 	headers := http.Header{"X-Custom": {full}}
 	telemetry.ObserveRequestHeaders(exchange, telemetry.RequestAttemptFromContext(exchange), headers, 200)
 	target := &providercore.Record{ID: 7, Extra: map[string]any{providercore.ProviderExtraUpstreamRequestIDHeader: "X-Custom"}}
-	input := CaptureOpenAI(ctx, &OpenAICapture{Provider: target, Result: &forward.OpenAIResult{RequestAttempt: telemetry.RequestAttemptFromContext(exchange), RequestID: "grok-video:task", ResponseID: "task", Model: "video", VideoCount: 1, UpstreamHeaders: headers}})
+	input := CaptureOpenAI(ctx, &OpenAICapture{Provider: target, Result: &gatewayexecution.Observation{RequestAttempt: telemetry.RequestAttemptFromContext(exchange), RequestID: "grok-video:task", ResponseID: "task", ModelIdentity: gatewayexecution.ModelIdentity{Model: "video"}, VideoResult: gatewayexecution.VideoResult{VideoCount: 1}, UpstreamHeaders: headers}})
 	recorder := completion.NewRecorder(completion.Dependencies{Logs: videoDiagnosticUsageWriter{}, RequestRecords: observe}, completion.RecorderOptions{})
 	row := &completion.UsageLog{RequestID: input.RequestID, BillingKey: input.BillingKey, ProviderID: 7, UpstreamRequestID: input.Result.UpstreamRequestID}
 	completion.WrapTaskContext(ctx, func(worker context.Context) { recorder.WriteUsage(worker, row, "review") })(t.Context())
@@ -344,7 +344,7 @@ func TestCaptureMessages_GeminiThinkingLevel(t *testing.T) {
 				finalEffort = &v
 			}
 			body := []byte(tc.body)
-			res := &forward.Result{
+			res := &gatewayexecution.NativeResult{
 				RequestID:       "req-gemini-1",
 				Model:           "gemini-4-hydrogen",
 				UpstreamModel:   "gemini-4-hydrogen",
@@ -392,9 +392,9 @@ func TestCompletionCapturePropagatesContextProtocolConversion(t *testing.T) {
 
 	out := CaptureOpenAI(ctx, &OpenAICapture{
 		Provider: target,
-		Result: &forward.OpenAIResult{
-			RequestID: "up-77",
-			Model:     "gpt-5.4",
+		Result: &gatewayexecution.Observation{
+			RequestID:     "up-77",
+			ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.4"},
 		},
 	})
 	require.NotNil(t, out)

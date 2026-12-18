@@ -6,7 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
@@ -50,7 +50,7 @@ func (s *OpenAITextExecutor) httpFailover(
 	respBody []byte,
 	upstreamMsg string,
 	upstreamModel string,
-) *forwardcore.UpstreamFailoverError {
+) *failover.UpstreamFailoverError {
 	// These payloads describe input or content rejection for the current request;
 	// provider cooldown or pool recovery would attribute that rejection to another scope.
 	if detectHit, _, _ := openai.DetectOpenAICyberPolicy(respBody); detectHit || gatewayprovider.IsOpenAICyberWarningPayload(respBody, upstreamMsg) ||

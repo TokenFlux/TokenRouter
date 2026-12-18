@@ -1,4 +1,4 @@
-package forward
+package execution
 
 import (
 	"time"
@@ -16,14 +16,14 @@ import (
 // so later protocol conversion can restore client metadata while completion
 // resolves the configured billing model.
 
-// Result holds forwarding observations passed between protocol adapters and completion.
-type Result struct {
+// NativeResult holds forwarding observations passed between protocol adapters and completion.
+type NativeResult struct {
 	// UpstreamResponseModel records the upstream declaration before conversion.
 	// An empty value means no usable declaration was captured for this attempt.
 	UpstreamResponseModel string
 	RequestID             string // upstream exchange request identifier
 	// UpstreamHeaders retains the direct exchange's header map and slices.
-	// Result assignments share those collections, so mutable consumers clone both levels first.
+	// NativeResult assignments share those collections, so mutable consumers clone both levels first.
 	UpstreamHeaders map[string][]string
 	Usage           upstream.TokenUsage // observed protocol token buckets
 	// Model retains logical input, and UpstreamModel retains the producer's
@@ -63,16 +63,16 @@ type Result struct {
 	ImageSizeBreakdown map[string]int // image counts by billing size
 	SearchCount        int            // observed billable search calls
 	// AudioUsage supplies mode-specific pricing quantities when audio was
-	// observed. Result copies retain this pointer, so mutation requires a caller-owned copy.
+	// observed. NativeResult copies retain this pointer, so mutation requires a caller-owned copy.
 	AudioUsage *protocol.AudioUsage
 }
 
-// FromAttempt creates a Result from a platform attempt's model,
-// token usage, timing, and disconnect observations. Callers add headers, media,
+// FromAttempt creates a NativeResult from a platform attempt's model,
+// token usage, timing, and disconnect observations. Callers add media,
 // and policy metadata separately; Timings retains the attempt's pointer
 // rather than allocating an independent measurement.
-func FromAttempt(result upstream.AttemptResult) *Result {
-	return &Result{
+func FromAttempt(result upstream.AttemptResult) *NativeResult {
+	return &NativeResult{
 		RequestID:             result.RequestID,
 		UpstreamHeaders:       result.UpstreamHeaders,
 		Model:                 result.Model,

@@ -6,7 +6,6 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 )
@@ -27,7 +26,7 @@ func (b *textSession) Acquire() bool {
 
 func (b *textSession) RetryReady(failure *failover.AttemptFailure) bool {
 	err := failure.Cause
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	if !errors.As(err, &failoverErr) {
 		return false
 	}

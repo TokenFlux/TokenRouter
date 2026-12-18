@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -72,16 +72,16 @@ func TestProjectCompletionResultPreservesMultimodalImageInputTokens(t *testing.T
 		ImageCacheReadTokens: 128,
 		ImageOutputTokens:    1000,
 	}
-	openAIProjected := ProjectOpenAICompletionResult(&forwardcore.OpenAIResult{
-		Model:       "gemini-3.1-flash-image",
-		NativeUsage: &native,
+	openAIProjected := ProjectOpenAICompletionResult(&gatewayexecution.Observation{
+		ModelIdentity: gatewayexecution.ModelIdentity{Model: "gemini-3.1-flash-image"},
+		NativeUsage:   &native,
 	}, &providercore.Record{Platform: providercore.PlatformGemini})
 	require.NotNil(t, openAIProjected)
 	require.Equal(t, 320, openAIProjected.Usage.ImageInputTokens)
 	require.Equal(t, 128, openAIProjected.Usage.ImageCacheReadTokens)
 	require.Equal(t, 1000, openAIProjected.Usage.ImageOutputTokens)
 
-	messagesProjected := ProjectMessagesCompletionResult(&forwardcore.Result{
+	messagesProjected := ProjectMessagesCompletionResult(&gatewayexecution.NativeResult{
 		Model: "gemini-3.1-flash-image",
 		Usage: native,
 	}, &providercore.Record{Platform: providercore.PlatformGemini})

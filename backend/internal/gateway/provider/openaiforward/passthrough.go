@@ -13,6 +13,7 @@ import (
 	"github.com/tidwall/sjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/compact"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -86,7 +87,7 @@ type ImageBilling struct {
 // remain empty, and observed images supply the image billing fields. Compact
 // recovery reapplies instruction preparation for the replacement model before
 // sending it, including when the first model did not require a default prompt.
-func RunPassthrough(ctx context.Context, in PassthroughInput, p PassthroughPorts) (*Result, error) {
+func RunPassthrough(ctx context.Context, in PassthroughInput, p PassthroughPorts) (*gatewayexecution.Observation, error) {
 	profile := p.Profile()
 	body, canonicalImageIntentBody, reqModel := in.Body, in.CanonicalImageIntentBody, in.Model
 	attemptImageIntentInvalidated, reasoningEffort, reqStream, startTime := in.ImageIntentInvalidated, in.ReasoningEffort, in.Stream, in.StartedAt
@@ -557,20 +558,16 @@ func RunPassthrough(ctx context.Context, in PassthroughInput, p PassthroughPorts
 		usage = &wire.ForwardUsage{}
 	}
 
-	forwardResult := &Result{
-		RequestID:                   resp.Header.Get("x-request-id"),
-		Headers:                     resp.Header,
-		ResponseID:                  responseID,
-		Usage:                       *usage,
-		Model:                       reqModel,
-		UpstreamModel:               upstreamPassthroughModel,
-		UpstreamResponseServiceTier: p.ObservedServiceTier(),
-		ServiceTier:                 p.ResolvedServiceTier(serviceTier),
-		ReasoningEffort:             reasoningEffort,
-		Stream:                      reqStream,
-		OpenAIWSMode:                false,
-		Duration:                    time.Since(startTime),
-		Timings:                     nil,
+	forwardResult := &gatewayexecution.Observation{
+		RequestID:          resp.Header.Get("x-request-id"),
+		UpstreamHeaders:    resp.Header,
+		ResponseID:         responseID,
+		Usage:              *usage,
+		ModelIdentity:      gatewayexecution.ModelIdentity{Model: reqModel, UpstreamModel: upstreamPassthroughModel},
+		ConversationResult: gatewayexecution.ConversationResult{UpstreamResponseServiceTier: p.ObservedServiceTier(), ServiceTier: p.ResolvedServiceTier(serviceTier), ReasoningEffort: reasoningEffort, OpenAIWSMode: false},
+		Stream:             reqStream,
+		Duration:           time.Since(startTime),
+		Timings:            nil,
 	}
 	// Observed image output supplies the image billing identity and size evidence,
 	// allowing completion to use media pricing for the returned generated-image

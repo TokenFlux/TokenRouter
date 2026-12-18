@@ -6,14 +6,14 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
 // WriteTextFailure applies terminal policy using the failed provider's identity.
 // The caller owns replay eligibility. The protocol determines only framing.
 // @project-doc docs/architecture/gateway_request_lifecycle.md#account_selection_and_failover
-func WriteTextFailure(c *gin.Context, source protocol.ProtocolID, rules *errorpolicy.ErrorPassthroughService, failure *forward.UpstreamFailoverError, started bool) {
+func WriteTextFailure(c *gin.Context, source protocol.ProtocolID, rules *errorpolicy.ErrorPassthroughService, failure *failover.UpstreamFailoverError, started bool) {
 	if IsResponseCommitted(c) || TerminalSSEDelivered(c) || FailoverClientGone(c) {
 		return
 	}

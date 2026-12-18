@@ -8,8 +8,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
@@ -62,13 +62,13 @@ func (p *alphaPortsStub) ForwardAlpha(context.Context, AlphaSelection, []byte) A
 }
 
 // ReportAlpha counts scheduling feedback calls made by the search loop.
-func (p *alphaPortsStub) ReportAlpha(context.Context, AlphaSelection, *forward.OpenAIResult, bool, error) {
+func (p *alphaPortsStub) ReportAlpha(context.Context, AlphaSelection, *gatewayexecution.Observation, bool, error) {
 	p.reported++
 }
 
 // CompleteAlpha counts successful nonnil search results submitted for
 // fixture completion.
-func (p *alphaPortsStub) CompleteAlpha(context.Context, AlphaSelection, *forward.OpenAIResult) {
+func (p *alphaPortsStub) CompleteAlpha(context.Context, AlphaSelection, *gatewayexecution.Observation) {
 	p.completed++
 }
 
@@ -101,7 +101,7 @@ func TestAlphaSearchSameProviderBudgetAndCanceledDelay(t *testing.T) {
 	// can exercise cancellation at the same recovery phase as ordinary
 	// same-provider success.
 	retry := AlphaOutcome{Err: errors.New("retry"), Failure: &failover.FailureInfo{RetryNext: true, RetryableOnSameProvider: true, SameProviderRetryDelay: time.Millisecond}}
-	p := &alphaPortsStub{outcomes: []AlphaOutcome{retry, {Result: &forward.OpenAIResult{WebSearchCalls: 1}}}}
+	p := &alphaPortsStub{outcomes: []AlphaOutcome{retry, {Result: &gatewayexecution.Observation{ToolResult: gatewayexecution.ToolResult{WebSearchCalls: 1}}}}}
 	require.Nil(t, RunAlphaSearch(context.Background(), nil, 3, p))
 	require.Equal(t, 2, p.selected)
 	require.Equal(t, 2, p.released)

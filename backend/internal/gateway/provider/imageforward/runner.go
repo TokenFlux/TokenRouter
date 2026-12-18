@@ -12,7 +12,8 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -288,7 +289,7 @@ func (s *runSession) ForwardGeneration(ctx context.Context, _ gatewaygeneration.
 			Err:           diag.FailoverErr,
 			OutputChanged: false,
 		}
-		if failoverErr, ok := errors.AsType[*forwardcore.UpstreamFailoverError](diag.FailoverErr); ok {
+		if failoverErr, ok := errors.AsType[*failover.UpstreamFailoverError](diag.FailoverErr); ok {
 			outcome.Failure = failoverErr.RetryFailure()
 			outcome.ReportFailure = failoverErr.ShouldReportProviderScheduleFailure()
 		}
@@ -308,11 +309,10 @@ func (s *runSession) ForwardGeneration(ctx context.Context, _ gatewaygeneration.
 		}
 	}
 
-	genResult := &forwardcore.OpenAIResult{
+	genResult := &gatewayexecution.Observation{
 		RequestID:     diag.RequestID,
-		Model:         s.run.Model,
-		UpstreamModel: s.currentModel,
-		ImageCount:    diag.ObservedImages,
+		ModelIdentity: gatewayexecution.ModelIdentity{Model: s.run.Model, UpstreamModel: s.currentModel},
+		ImageResult:   gatewayexecution.ImageResult{ImageCount: diag.ObservedImages},
 	}
 	return gatewaygeneration.GenerationOutcome{Result: genResult}
 }
@@ -320,7 +320,7 @@ func (s *runSession) ForwardGeneration(ctx context.Context, _ gatewaygeneration.
 // ReportGeneration updates scheduler EWMA and load-awareness metrics for the
 // completed or failed attempt, skipping negative penalties on cancellations and
 // user-input rejections.
-func (s *runSession) ReportGeneration(ctx context.Context, _ gatewaygeneration.GenerationSelection, _ *forwardcore.OpenAIResult, success bool, err error) {
+func (s *runSession) ReportGeneration(ctx context.Context, _ gatewaygeneration.GenerationSelection, _ *gatewayexecution.Observation, success bool, err error) {
 	if s.currentSel == nil || s.currentSel.Provider == nil {
 		return
 	}
@@ -353,7 +353,7 @@ func (s *runSession) ReportGeneration(ctx context.Context, _ gatewaygeneration.G
 
 // CompleteGeneration records the winning provider's outputs, platform, upstream
 // model, service tier, and token usage for the caller.
-func (s *runSession) CompleteGeneration(ctx context.Context, _ gatewaygeneration.GenerationSelection, result *forwardcore.OpenAIResult) {
+func (s *runSession) CompleteGeneration(ctx context.Context, _ gatewaygeneration.GenerationSelection, result *gatewayexecution.Observation) {
 	s.ReportGeneration(ctx, gatewaygeneration.GenerationSelection{}, result, true, nil)
 	if s.currentSel == nil || s.currentSel.Provider == nil {
 		return

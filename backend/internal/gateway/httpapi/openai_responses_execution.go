@@ -8,7 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	openaiexecution "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -65,7 +65,7 @@ type OpenAIResponsesExecutor struct {
 // response-body cleanup, local recovery and reading; the outer text loop
 // decides provider switching and completion. Deferred model capture uses the
 // returned result even when failure accompanies partial observations.
-func (s *OpenAIResponsesExecutor) Forward(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, body []byte) (out *forwardcore.OpenAIResult, failure error) {
+func (s *OpenAIResponsesExecutor) Forward(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, body []byte) (out *gatewayexecution.Observation, failure error) {
 	defer func() { captureResponseModel(c, out) }()
 	var routeErr error
 	provider, routeErr = gatewayprovider.ProviderForProtocolAttempt(ctx, provider)
@@ -298,7 +298,7 @@ func (s *OpenAIResponsesExecutor) Forward(ctx context.Context, c *gin.Context, p
 	// response and before reading output; byte/view state remains available for later recovery decoding.
 	options.ReleaseDecodedRequest = func() { reqBody = nil }
 	result, err := openaiexecution.RunHTTP(ctx, input, options)
-	return openaiexecution.ToForwardResult(result), err
+	return result.DetachUsage(), err
 }
 
 // shouldForwardOpenAIResponsesViaRawChatCompletions delegates raw-Chat routing

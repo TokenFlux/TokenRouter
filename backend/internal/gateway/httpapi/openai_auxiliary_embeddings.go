@@ -14,7 +14,7 @@ import (
 	"go.uber.org/zap"
 
 	egressadapter "github.com/TokenFlux/TokenRouter/internal/egress/provider"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
@@ -60,7 +60,7 @@ func (s *OpenAIAuxiliary) ForwardEmbeddings(
 	provider *gatewayprovider.ExecutionProvider,
 	body []byte,
 	defaultMappedModel string,
-) (*forwardcore.OpenAIResult, error) {
+) (*gatewayexecution.Observation, error) {
 	startTime := time.Now()
 
 	originalModel := strings.TrimSpace(gjson.GetBytes(body, "model").String())
@@ -223,12 +223,10 @@ func (s *OpenAIAuxiliary) ForwardEmbeddings(
 	if err != nil {
 		return nil, err
 	}
-	return &forwardcore.OpenAIResult{
-		RequestAttempt: result.RequestAttempt,
-		RequestID:      result.RequestID,
-
+	return &gatewayexecution.Observation{
+		RequestAttempt:  result.RequestAttempt,
+		RequestID:       result.RequestID,
 		UpstreamHeaders: result.UpstreamHeaders,
-
 		Usage: openaiprotocol.ForwardUsage{
 			InputTokens:              result.Usage.InputTokens,
 			ImageInputTokens:         result.ImageInputTokens,
@@ -237,16 +235,9 @@ func (s *OpenAIAuxiliary) ForwardEmbeddings(
 			CacheReadInputTokens:     result.Usage.CacheReadInputTokens,
 			CacheCreationInputTokens: result.Usage.CacheCreationInputTokens,
 		},
-
-		Model: originalModel,
-
-		BillingModel: billingModel,
-
-		UpstreamModel: upstreamModel,
-
-		Stream: false,
-
-		Duration: result.Duration,
+		ModelIdentity: gatewayexecution.ModelIdentity{Model: originalModel, BillingModel: billingModel, UpstreamModel: upstreamModel},
+		Stream:        false,
+		Duration:      result.Duration,
 	}, nil
 }
 

@@ -7,8 +7,8 @@ import (
 	"net/http/httptest"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -147,7 +147,7 @@ func (b *privateHTTPBoundary) ServiceTier() string { return "" }
 func (b *privateHTTPBoundary) MarkPassthrough() {}
 
 // Observe counts diagnostic notices delivered to this internal output fixture.
-func (b *privateHTTPBoundary) Observe(forwardcore.Notice) { b.observed++ }
+func (b *privateHTTPBoundary) Observe(conversation.Notice) { b.observed++ }
 
 // SetError counts diagnostic error writes delivered to this internal output fixture.
 func (b *privateHTTPBoundary) SetError(int, string, string) { b.setErrors++ }

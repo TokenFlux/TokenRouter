@@ -5,7 +5,8 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/searchtools"
@@ -32,7 +33,7 @@ func (r *Runtime) shouldEmulate(ctx context.Context, target *gatewayadapter.Exec
 // emulate executes search using the parsed request and selected provider proxy,
 // forwarding acceptance and output callbacks. ProxyFailure becomes a gateway
 // failover signal; other errors pass back to the caller.
-func (r *Runtime) emulate(ctx context.Context, output HTTPBoundary, target *gatewayadapter.ExecutionProvider, parsed *requeststate.ParsedRequest) (*forward.Result, error) {
+func (r *Runtime) emulate(ctx context.Context, output HTTPBoundary, target *gatewayadapter.ExecutionProvider, parsed *requeststate.ParsedRequest) (*gatewayexecution.NativeResult, error) {
 	proxyURL := ""
 	if target.Record.ProxyID != nil && target.Record.Proxy != nil {
 		proxyURL = target.Record.Proxy.URL()
@@ -47,9 +48,9 @@ func (r *Runtime) emulate(ctx context.Context, output HTTPBoundary, target *gate
 		// gateway failover signal for the outer loop to choose another
 		// provider.
 		if _, ok := errors.AsType[*searchtools.ProxyFailure](err); ok {
-			return nil, &forward.UpstreamFailoverError{StatusCode: http.StatusBadGateway, ResponseBody: []byte(err.Error())}
+			return nil, &failover.UpstreamFailoverError{StatusCode: http.StatusBadGateway, ResponseBody: []byte(err.Error())}
 		}
 		return nil, err
 	}
-	return &forward.Result{Model: result.Model, Duration: result.Duration, Usage: result.Usage}, nil
+	return &gatewayexecution.NativeResult{Model: result.Model, Duration: result.Duration, Usage: result.Usage}, nil
 }

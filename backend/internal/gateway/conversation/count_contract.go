@@ -1,7 +1,9 @@
-package forward
+package conversation
 
 import (
 	"context"
+
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 )
 
 // count_contract.go defines adapter operations for count-token preparation,
@@ -104,7 +106,7 @@ type CountPorts interface {
 	// for provider policy. Generic and Failover precede ordinary client
 	// display; same-provider permission is transferred only with the resulting
 	// failover signal.
-	CountHealth(context.Context, int, map[string][]string, []byte, string) ErrorDecision
+	CountHealth(context.Context, int, map[string][]string, []byte, string) failover.ErrorDecision
 	// CountFailover constructs a retry signal with the supplied response
 	// evidence and same-provider permission. Response ownership belongs to the
 	// reader, and the request loop separately enforces provider-switch limits

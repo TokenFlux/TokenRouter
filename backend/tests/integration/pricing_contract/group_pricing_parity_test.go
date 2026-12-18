@@ -13,7 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
@@ -79,9 +79,12 @@ func TestGroupPricingFastWithIntervalsAndTurnTime(t *testing.T) {
 		TimePricing: &routing.TimePricingConfig{Timezone: "UTC", Periods: []routing.TimePricingPeriod{{StartTime: "01:00", EndTime: "02:00", Multiplier: 0.5}}},
 	}})
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID: "resp_group_pricing", Model: "gpt-5.6-sol", ServiceTier: &tier,
-			Usage: openai.ForwardUsage{InputTokens: 100}, Duration: time.Second,
+		Result: &gatewayexecution.Observation{
+			RequestID:          "resp_group_pricing",
+			ModelIdentity:      gatewayexecution.ModelIdentity{Model: "gpt-5.6-sol"},
+			ConversationResult: gatewayexecution.ConversationResult{ServiceTier: &tier},
+			Usage:              openai.ForwardUsage{InputTokens: 100},
+			Duration:           time.Second,
 		},
 		APIKey: &apikey.APIKey{ID: 1020, GroupID: &groupID, Group: group}, User: &identity.User{ID: 2020},
 		Provider:  gatewaycapture.ExecutionCompletionRecord(&gatewaycapture.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 3020, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth}}),
@@ -395,7 +398,7 @@ func TestQoderPricingMatchesOtherPlatforms(t *testing.T) {
 
 					market := newPricingMarketplaceFixture(nil, nil, r, bs, nil, nil, nil)
 					prices = append(prices, market.RequestableModelPricing(context.Background(), group, routing.RequestableModel{ID: model, PricingModel: model}))
-					result := &forwardcore.MessagesResult{Usage: upstream.TokenUsage{InputTokens: 100, OutputTokens: 10}, ServiceTier: testPtrString("priority")}
+					result := &gatewayexecution.NativeResult{Usage: upstream.TokenUsage{InputTokens: 100, OutputTokens: 10}, ServiceTier: testPtrString("priority")}
 					if model == "gemini-2.5-flash-image" {
 						result.ImageCount = 1
 					}

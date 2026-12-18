@@ -22,7 +22,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egressadapter "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/live"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
@@ -1400,14 +1400,14 @@ func TestLiveSidebandNormalCloseEndsCall(t *testing.T) {
 // another provider.
 func TestLiveCreateFailoverUsesExistingOpenAIPolicy(t *testing.T) {
 	service := newLiveFixture(liveFixtureInputs{})
-	require.False(t, service.shouldFailoverLiveCreateError(&forwardcore.UpstreamFailoverError{
+	require.False(t, service.shouldFailoverLiveCreateError(&failover.UpstreamFailoverError{
 		StatusCode:   http.StatusBadRequest,
 		ResponseBody: []byte(`{"error":{"message":"invalid session"}}`),
 	}))
-	require.True(t, service.shouldFailoverLiveCreateError(&forwardcore.UpstreamFailoverError{
+	require.True(t, service.shouldFailoverLiveCreateError(&failover.UpstreamFailoverError{
 		StatusCode: http.StatusForbidden,
 	}))
-	require.True(t, service.shouldFailoverLiveCreateError(&forwardcore.UpstreamFailoverError{
+	require.True(t, service.shouldFailoverLiveCreateError(&failover.UpstreamFailoverError{
 		StatusCode: http.StatusBadGateway,
 	}))
 	require.True(t, service.shouldFailoverLiveCreateError(errors.New("transport failed")))

@@ -1,4 +1,4 @@
-package forward
+package conversation
 
 import (
 	"context"
@@ -11,6 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
@@ -22,17 +24,17 @@ import (
 // built request bodies, signature-retry telemetry, and response cleanup across
 // AsConverted test scenarios.
 type asConvertedTestPorts struct {
-	mappedModel string          // resolved target model returned by ResolveModel
-	resolveErr  error           // optional ResolveModel error simulating Bedrock route rejection
-	dialect     convert.Dialect // target IR dialect returned by ResolveDialect
-	passback    bool            // whether passback signature stripping applies
-	wireSpeed   string          // optional speed field injected during Build
-	statuses    []int           // HTTP statuses returned sequentially by Send
-	errBody     []byte          // error response payload returned by ReadErrorBody
-	readErr     error           // optional error returned alongside errBody by ReadErrorBody
-	sigMatch    bool            // whether IsSignatureError matches errBody
-	decision    ErrorDecision   // provider health decision for HTTP >= 400
-	failoverErr error           // failover sentinel returned by FailoverError
+	mappedModel string                 // resolved target model returned by ResolveModel
+	resolveErr  error                  // optional ResolveModel error simulating Bedrock route rejection
+	dialect     convert.Dialect        // target IR dialect returned by ResolveDialect
+	passback    bool                   // whether passback signature stripping applies
+	wireSpeed   string                 // optional speed field injected during Build
+	statuses    []int                  // HTTP statuses returned sequentially by Send
+	errBody     []byte                 // error response payload returned by ReadErrorBody
+	readErr     error                  // optional error returned alongside errBody by ReadErrorBody
+	sigMatch    bool                   // whether IsSignatureError matches errBody
+	decision    failover.ErrorDecision // provider health decision for HTTP >= 400
+	failoverErr error                  // failover sentinel returned by FailoverError
 
 	// events, builtBodies, closeCount, sigRetryCount, readEffort, clientStatus,
 	// and clientMsg record callback order, request bodies, closed responses, and
@@ -252,7 +254,7 @@ func TestAsConverted_HTTPErrorDecisions(t *testing.T) {
 	cases := []struct {
 		name         string
 		status       int
-		decision     ErrorDecision
+		decision     failover.ErrorDecision
 		readErr      error
 		clientStatus int
 		clientMsg    string
@@ -262,7 +264,7 @@ func TestAsConverted_HTTPErrorDecisions(t *testing.T) {
 		{
 			name:         "generic_precedes_failover_on_partial_read",
 			status:       503,
-			decision:     ErrorDecision{Generic: true, Failover: true, RetrySameProvider: true},
+			decision:     failover.ErrorDecision{Generic: true, Failover: true, RetrySameProvider: true},
 			readErr:      io.ErrUnexpectedEOF,
 			clientStatus: 500,
 			clientMsg:    "Upstream gateway error",
@@ -271,7 +273,7 @@ func TestAsConverted_HTTPErrorDecisions(t *testing.T) {
 		{
 			name:         "failover_switches_provider_on_partial_read",
 			status:       429,
-			decision:     ErrorDecision{Failover: true, RetrySameProvider: true},
+			decision:     failover.ErrorDecision{Failover: true, RetrySameProvider: true},
 			readErr:      io.ErrUnexpectedEOF,
 			wantFailover: true,
 		},
@@ -450,7 +452,7 @@ func (p *asConvertedTestPorts) ObserveSignatureRetry(int, []byte, string) {
 }
 
 // Health returns the configured provider error decision and records health evaluation.
-func (p *asConvertedTestPorts) Health(context.Context, int, []byte, string) ErrorDecision {
+func (p *asConvertedTestPorts) Health(context.Context, int, []byte, string) failover.ErrorDecision {
 	p.events = append(p.events, "health")
 	return p.decision
 }
@@ -473,11 +475,11 @@ func (p *asConvertedTestPorts) WriteClientError(status int, _, message string) {
 	p.clientMsg = message
 }
 
-// ReadConverted captures the resolved reasoning effort and returns a minimal Result.
-func (p *asConvertedTestPorts) ReadConverted(_ context.Context, _ *convert.Exchange, stream bool, original, mapped string, effort *string, _ time.Time) (*Result, error) {
+// ReadConverted captures the resolved reasoning effort and returns a minimal gatewayexecution.NativeResult.
+func (p *asConvertedTestPorts) ReadConverted(_ context.Context, _ *convert.Exchange, stream bool, original, mapped string, effort *string, _ time.Time) (*gatewayexecution.NativeResult, error) {
 	p.events = append(p.events, "read_converted")
 	p.readEffort = effort
-	return &Result{
+	return &gatewayexecution.NativeResult{
 		Model:           original,
 		UpstreamModel:   mapped,
 		ReasoningEffort: effort,

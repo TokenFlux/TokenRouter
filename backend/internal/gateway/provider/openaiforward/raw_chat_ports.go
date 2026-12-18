@@ -6,7 +6,8 @@ import (
 
 	"go.uber.org/zap"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -91,14 +92,14 @@ type RawChatPorts interface {
 	SendRaw(context.Context, string, []byte, bool, string, string, string) (*http.Response, error)
 	// GrokDecision applies provider health and returns generic, failover, and
 	// same-provider retry choices.
-	GrokDecision(context.Context, *http.Response, []byte, string) *forwardcore.UpstreamFailoverError
+	GrokDecision(context.Context, *http.Response, []byte, string) *failover.UpstreamFailoverError
 	// ObserveGrokError records vendor request identity, message, and handling kind
 	// in request diagnostics.
 	ObserveGrokError(*http.Response, string, string)
 	// ChatErrorResponse applies shared Chat failure rules and converts any
 	// returned observation. The execution caller retains response-body cleanup and
 	// honors returned recovery guidance before another provider attempt.
-	ChatErrorResponse(*http.Response, string) (*Result, error)
+	ChatErrorResponse(*http.Response, string) (*gatewayexecution.Observation, error)
 	// UpdateGrokUsage observes successful response headers and status for Grok
 	// provider health.
 	UpdateGrokUsage(context.Context, string, http.Header, int)

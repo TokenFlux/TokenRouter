@@ -6,7 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
@@ -37,7 +37,7 @@ type UpstreamErrorProvider struct {
 // Callers establish the empty response condition before invocation. Nil provider
 // uses zero identity and OpenAI platform; an upstream request ID is trimmed
 // into the observation and returned response headers for later failure handling.
-func NewOpenAISilentRefusalFailoverError(c *gin.Context, provider *UpstreamErrorProvider, upstreamRequestID string) *forwardcore.UpstreamFailoverError {
+func NewOpenAISilentRefusalFailoverError(c *gin.Context, provider *UpstreamErrorProvider, upstreamRequestID string) *failover.UpstreamFailoverError {
 	providerID := int64(0)
 	providerName := ""
 	platform := capability.PlatformOpenAI
@@ -61,9 +61,9 @@ func NewOpenAISilentRefusalFailoverError(c *gin.Context, provider *UpstreamError
 	if strings.TrimSpace(upstreamRequestID) != "" {
 		headers.Set("x-request-id", strings.TrimSpace(upstreamRequestID))
 	}
-	return &forwardcore.UpstreamFailoverError{
+	return &failover.UpstreamFailoverError{
 		StatusCode:      http.StatusBadGateway,
-		ResponseBody:    forwardcore.OpenAISilentRefusalErrorBody(),
+		ResponseBody:    failover.OpenAISilentRefusalErrorBody(),
 		ResponseHeaders: headers,
 	}
 }
@@ -73,7 +73,7 @@ func NewOpenAISilentRefusalFailoverError(c *gin.Context, provider *UpstreamError
 // Nil provider uses zero identity and OpenAI platform. It records the distinct
 // empty-completed explanation while returning the same silent-refusal body and
 // trimmed upstream request header used by the Chat constructor.
-func NewOpenAIResponsesEmptyCompletedFailoverError(c *gin.Context, provider *UpstreamErrorProvider, upstreamRequestID string) *forwardcore.UpstreamFailoverError {
+func NewOpenAIResponsesEmptyCompletedFailoverError(c *gin.Context, provider *UpstreamErrorProvider, upstreamRequestID string) *failover.UpstreamFailoverError {
 	providerID := int64(0)
 	providerName := ""
 	platform := capability.PlatformOpenAI
@@ -97,9 +97,9 @@ func NewOpenAIResponsesEmptyCompletedFailoverError(c *gin.Context, provider *Ups
 	if strings.TrimSpace(upstreamRequestID) != "" {
 		headers.Set("x-request-id", strings.TrimSpace(upstreamRequestID))
 	}
-	return &forwardcore.UpstreamFailoverError{
+	return &failover.UpstreamFailoverError{
 		StatusCode:      http.StatusBadGateway,
-		ResponseBody:    forwardcore.OpenAISilentRefusalErrorBody(),
+		ResponseBody:    failover.OpenAISilentRefusalErrorBody(),
 		ResponseHeaders: headers,
 	}
 }
