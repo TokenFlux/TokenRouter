@@ -97,7 +97,7 @@ func (ResponsesExecutor) Execute(ctx context.Context, input upstream.AttemptInpu
 		defer done()
 	}
 	started := time.Now()
-	resp, body, err := ExchangeResponses(input.Body, t.Exchange)
+	resp, body, err := ExchangeResponses(ctx, input.Body, t.Exchange)
 	if err != nil {
 		return result, err
 	}

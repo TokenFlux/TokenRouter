@@ -98,7 +98,7 @@ func APIKeyPassthrough(ctx context.Context, p PassthroughPorts, in MessageInput,
 
 			decision := p.Health(ctx, "failover", resp.StatusCode, resp.Headers, respBody, input.RequestModel)
 			if decision.Generic {
-				return early(p.HandleError(ctx, input.RequestModel, false))
+				return early(p.HandleError(ctx, input.RequestModel))
 			}
 			p.Observe(Notice{
 				Platform:           in.Platform,
@@ -120,7 +120,7 @@ func APIKeyPassthrough(ctx context.Context, p PassthroughPorts, in MessageInput,
 		}
 
 		if resp.StatusCode >= 400 {
-			return early(p.HandleError(ctx, input.RequestModel, false))
+			return early(p.HandleError(ctx, input.RequestModel))
 		}
 
 		return false, nil

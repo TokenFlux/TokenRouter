@@ -273,7 +273,7 @@ type MessagePorts interface {
 	// HandleError delegates retained HTTP error handling and optional exhausted
 	// retry treatment. Messages uses its result as an early outcome, so the ordinary
 	// accepted/response-reader hooks do not follow that handled branch.
-	HandleError(context.Context, string, bool) (*Result, error)
+	HandleError(context.Context, string) (*Result, error)
 	// Observe submits source-error metadata through the current request observation adapter.
 	Observe(Notice)
 	// Failover400 reports whether captured HTTP 400 evidence matches the

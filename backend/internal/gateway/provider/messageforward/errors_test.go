@@ -20,8 +20,8 @@ import (
 // ErrorForTest runs the runtime error handler with fresh attempt state for
 // external tests. The supplied response remains caller-owned, including any
 // body rebuilt during health or error inspection.
-func ErrorForTest(runtime *Runtime, ctx context.Context, output HTTPBoundary, target *gatewayadapter.ExecutionProvider, response *http.Response, retry bool, models ...string) (*forward.Result, error) {
-	return runtime.handleError(ctx, output, &AttemptState{}, target, response, retry, models...)
+func ErrorForTest(runtime *Runtime, ctx context.Context, output HTTPBoundary, target *gatewayadapter.ExecutionProvider, response *http.Response, models ...string) (*forward.Result, error) {
+	return runtime.handleError(ctx, output, &AttemptState{}, target, response, models...)
 }
 
 // TestGatewayFailoverSideEffects_BedrockUsesMappedModel observes a Bedrock

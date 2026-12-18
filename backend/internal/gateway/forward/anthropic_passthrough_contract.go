@@ -78,7 +78,7 @@ type PassthroughPorts interface {
 	// for the captured response. The boolean selects retry handling; the
 	// returned result/error is propagated as the early stopped-exchange
 	// outcome.
-	HandleError(context.Context, string, bool) (*Result, error)
+	HandleError(context.Context, string) (*Result, error)
 	// Observe submits passthrough failure metadata to the request observation
 	// adapter.
 	Observe(Notice)

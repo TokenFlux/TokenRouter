@@ -344,7 +344,7 @@ func (s *GrokExecutor) ConvertedResponses(
 					return resp, nil
 				}
 				retryBody, changed, dropped := protocolopenai.StripResponsesEncryptedReasoningWithCount(effectiveBody)
-				if !changed {
+				if !changed || !upstream.TakeRepair(ctx, upstream.RepairEncrypted) {
 					resp.Body = io.NopCloser(bytes.NewReader(rawErr))
 					return resp, nil
 				}

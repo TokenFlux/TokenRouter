@@ -25,6 +25,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/server/clientip"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/deepseek"
 )
@@ -126,7 +127,8 @@ func (p *deepSeekToolRun) Execute(ctx context.Context, maxSwitches int) error {
 	}
 
 	excluded := make(map[int64]struct{})
-	retries := make(map[int64]int)
+	retries := make(failover.ProviderRetries)
+	var pin int64
 	reportedFailures := make(map[int64]struct{})
 	switches := 0
 	var lastErr error
@@ -134,7 +136,7 @@ func (p *deepSeekToolRun) Execute(ctx context.Context, maxSwitches int) error {
 
 	for {
 		selected, _, err := p.h.bindings.Common.Selection.SelectProviderWithSchedulerForCapability(
-			ctx,
+			scheduler.WithRetryProvider(ctx, pin),
 			p.key.GroupID,
 			"",
 			"",
@@ -146,6 +148,17 @@ func (p *deepSeekToolRun) Execute(ctx context.Context, maxSwitches int) error {
 			false,
 			capability.PlatformDeepseek,
 		)
+		if pin != 0 && (errors.Is(err, scheduler.ErrNoAvailableProviders) || err == nil && (selected == nil || selected.Provider == nil)) {
+			if switches >= maxSwitches {
+				return lastErr
+			}
+			p.h.bindings.Common.Selection.RecordOpenAIProviderSwitchForSelection(p.selection)
+			switches++
+			excluded[pin] = struct{}{}
+			pin = 0
+			continue
+		}
+		pin = 0
 		p.selection = selected
 		if err != nil || selected == nil || selected.Provider == nil {
 			if len(excluded) > 0 && lastErr != nil {
@@ -211,14 +224,18 @@ func (p *deepSeekToolRun) Execute(ctx context.Context, maxSwitches int) error {
 			// the first upstream failure immediately switches to a healthy peer.
 			retryLimit = 0
 		}
-		if !selected.DegradedFastSwitch && retryInfo != nil && retryInfo.RetryableOnSameProvider && failover.SameProviderRetryAllowed(retryInfo, retries[snapshot.ID], retryLimit) {
-			retries[snapshot.ID]++
-			delay := failover.SameProviderRetryDelayFor(retryInfo, retries[snapshot.ID])
+		if retryInfo == nil || !retryInfo.RetryNext {
+			return forwardErr
+		}
+		if retry, ok := retries.Reserve(ctx, snapshot.ID, retryInfo, retryLimit); ok {
+			pin = snapshot.ID
+			lastErr = forwardErr
+			delay := retry.Delay
 			p.log.Warn("deepseek_tools.same_provider_retry",
 				zap.Int64("provider_id", snapshot.ID),
 				zap.Int("upstream_status", retryInfo.StatusCode),
 				zap.Int("retry_limit", retryLimit),
-				zap.Int("retry_count", retries[snapshot.ID]),
+				zap.Int("retry_count", retry.Count),
 				zap.Duration("retry_delay", delay),
 			)
 			select {

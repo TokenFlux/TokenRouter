@@ -7,9 +7,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/TokenFlux/TokenRouter/internal/upstream"
-
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // exchange.go dispatches one request with optional signature repair.
@@ -95,7 +94,9 @@ func exchange(ctx context.Context, options ExchangeOptions) (ExchangeResult, err
 			}
 			return ExchangeResult{}, options.BuildError(err)
 		}
-		requestIDHeader = idHeader
+		if idHeader != "" {
+			requestIDHeader = idHeader
+		}
 		candidateCount = requestCandidateCount(upstreamReq)
 
 		resp, err = options.Do(upstreamReq)

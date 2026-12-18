@@ -10,6 +10,7 @@ import (
 	coderws "github.com/coder/websocket"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -45,7 +46,7 @@ func TestShouldForceNewConnOnStoreDisabled(t *testing.T) {
 
 // TestOpenAIWSRateLimitFailoverError_OAuthKeepsSameProviderDeadline compares
 // OAuth and API Key 429 failures with a Retry-After header. OAuth retains
-// same-provider retry with a deadline and delay at most eight seconds; API Key
+// a same-provider deadline, but a long Retry-After prevents replay; API Key
 // has neither, and OAuth diagnostics retain the original body and header.
 func TestOpenAIWSRateLimitFailoverError_OAuthKeepsSameProviderDeadline(t *testing.T) {
 	svc := newWSFixture(wsFixtureInputs{})
@@ -61,8 +62,8 @@ func TestOpenAIWSRateLimitFailoverError_OAuthKeepsSameProviderDeadline(t *testin
 	}, http.StatusTooManyRequests, headers, body, strings.TrimSpace("limited"), false, false)
 	require.True(t, oauthErr.RetryableOnSameProvider)
 	require.False(t, oauthErr.SameProviderRetryDeadline.IsZero())
-	require.Positive(t, oauthErr.SameProviderRetryDelay)
-	require.LessOrEqual(t, oauthErr.SameProviderRetryDelay, 8*time.Second)
+	require.Equal(t, 30*time.Second, oauthErr.RetryFailure().SameProviderRetryDelay)
+	require.False(t, failover.SameProviderRetryAllowed(oauthErr.RetryFailure(), 0, 3))
 	require.Equal(t, body, oauthErr.ResponseBody)
 	require.Equal(t, "30", http.Header(oauthErr.ResponseHeaders).Get("Retry-After"))
 

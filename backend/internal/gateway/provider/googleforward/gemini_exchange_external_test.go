@@ -45,7 +45,7 @@ func TestOpenCodeGeminiRetriesUseOuterBudget(t *testing.T) {
 			require.ErrorAs(t, err, &failure)
 			require.Equal(t, attempt, stub.calls)
 			require.Equal(t, providercore.PlatformOpenCode, failure.Platform)
-			require.Equal(t, 8*time.Second, failure.SameProviderRetryDelay)
+			require.Equal(t, 30*time.Second, failure.RetryFailure().SameProviderRetryDelay)
 			require.Equal(t, pool, failure.RetryableOnSameProvider)
 			if pool {
 				require.Zero(t, repo.rateLimitCalls)
@@ -93,7 +93,7 @@ func TestOpenCodeGeminiErrorRulesUseExplicitProvider(t *testing.T) {
 
 // TestOpenCodeGeminiCompatibleRetriesUseOuterBudget exercises each converted
 // client protocol with the same quota response. Messages, Responses and Chat
-// must return one provider attempt with its Retry-After wait capped at eight seconds.
+// must return one provider attempt with its Retry-After wait preserved for retry eligibility.
 func TestOpenCodeGeminiCompatibleRetriesUseOuterBudget(t *testing.T) {
 	for _, client := range []string{"messages", "responses", "chat"} {
 		t.Run(client, func(t *testing.T) {
@@ -120,7 +120,7 @@ func TestOpenCodeGeminiCompatibleRetriesUseOuterBudget(t *testing.T) {
 			require.ErrorAs(t, err, &failure)
 			require.Equal(t, 1, stub.calls)
 			require.Equal(t, providercore.PlatformOpenCode, failure.Platform)
-			require.Equal(t, 8*time.Second, failure.SameProviderRetryDelay)
+			require.Equal(t, 30*time.Second, failure.RetryFailure().SameProviderRetryDelay)
 			require.True(t, failure.RetryableOnSameProvider)
 			require.Zero(t, writer.Body.Len())
 		})
@@ -195,7 +195,7 @@ func TestThirdPartyGeminiAPIKeyUsesExternalRetry(t *testing.T) {
 			require.ErrorAs(t, err, &failure)
 			require.Equal(t, 1, stub.calls)
 			require.Equal(t, providercore.PlatformGemini, failure.Platform)
-			require.Equal(t, 8*time.Second, failure.SameProviderRetryDelay)
+			require.Equal(t, 30*time.Second, failure.RetryFailure().SameProviderRetryDelay)
 			require.Equal(t, pool, failure.RetryableOnSameProvider)
 			require.Zero(t, writer.Body.Len())
 			if pool {
@@ -242,7 +242,7 @@ func TestThirdPartyGeminiAPIKeyUsesExternalRetry(t *testing.T) {
 			require.ErrorAs(t, err, &failure)
 			require.Equal(t, 1, stub.calls)
 			require.Equal(t, providercore.PlatformGemini, failure.Platform)
-			require.Equal(t, 8*time.Second, failure.SameProviderRetryDelay)
+			require.Equal(t, 30*time.Second, failure.RetryFailure().SameProviderRetryDelay)
 			require.Equal(t, pool, failure.RetryableOnSameProvider)
 			require.Zero(t, writer.Body.Len())
 			if pool {

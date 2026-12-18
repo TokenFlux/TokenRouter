@@ -48,11 +48,6 @@ import (
 // between error stages, and identify compatibility request and presentation
 // values.
 const (
-
-	// maxRelayRetryDelay caps a relay's Retry-After wait before the next
-	// same-provider attempt; it matches the OpenAI 429 retry cap.
-	maxRelayRetryDelay = 8 * time.Second
-
 	geminiAppliedTempPolicyHeader = "X-TokenRouter-Internal-Temp-Policy-Applied" // applied temporary-policy marker
 
 	// Missing functionCall thought signatures receive this sentinel through
@@ -222,7 +217,7 @@ func (s *Gemini) ForwardNative(ctx context.Context, output Output, provider *gat
 	options.Do = func(req *http.Request) (*http.Response, error) {
 		return s.Transport.Do(req, proxyURL, provider.Record.ID, provider.Record.Concurrency)
 	}
-	options.CountFallback = action == "countTokens" && !usesExternalGeminiRetry(provider)
+	options.CountFallback = action == "countTokens" && !isGeminiRelay(provider)
 	options.EstimateCount = func() int { return gemininative.EstimateGeminiCountTokens(body) }
 	var requestID string
 	var compatibilityResult *forwardcore.MessagesResult
@@ -433,7 +428,7 @@ func (s *Gemini) buildGeminiFailureOutcome(
 		retryableOnSameProvider = provider.View().IsPoolMode() && provider.View().IsPoolModeRetryableStatus(resp.StatusCode)
 	} else {
 		message := strings.ToLower(strings.TrimSpace(upstream.ExtractErrorMessage(body)))
-		outcome.googleConfigError = !usesExternalGeminiRetry(provider) && resp.StatusCode == http.StatusBadRequest && upstream.IsGoogleProjectConfigError(message)
+		outcome.googleConfigError = !isGeminiRelay(provider) && resp.StatusCode == http.StatusBadRequest && upstream.IsGoogleProjectConfigError(message)
 		defaultFailover := outcome.googleConfigError || s.shouldFailoverGeminiUpstreamError(resp.StatusCode)
 		if !decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode, defaultFailover) {
 			return outcome
@@ -444,7 +439,6 @@ func (s *Gemini) buildGeminiFailureOutcome(
 		Platform:                provider.Record.Platform,
 		StatusCode:              resp.StatusCode,
 		ResponseHeaders:         resp.Header.Clone(),
-		SameProviderRetryDelay:  relayRetryDelay(provider, resp.Header),
 		ResponseBody:            body,
 		RetryableOnSameProvider: retryableOnSameProvider,
 	}
@@ -598,31 +592,10 @@ func isGoogleAccount(value *gatewayprovider.ExecutionProvider) bool {
 	return value.Record.Platform == capability.PlatformGemini
 }
 
-// usesExternalGeminiRetry reports whether ordinary upstream retries and
-// transport failovers belong to the outer gateway loop instead of Gemini's
-// local retry backoff. Non-Gemini relays and third-party Gemini API Keys both
-// delegate retries to the outer gateway so slow relays do not enter local
-// multi-attempt backoff and transport faults can fail over across providers.
-func usesExternalGeminiRetry(value *gatewayprovider.ExecutionProvider) bool {
+// isGeminiRelay identifies endpoints outside Google project and count policy.
+func isGeminiRelay(value *gatewayprovider.ExecutionProvider) bool {
 	if value == nil {
 		return false
 	}
 	return !isGoogleAccount(value) || value.View().IsGeminiThirdPartyProvider()
-}
-
-// relayRetryDelay returns the same-provider wait a relay requests through
-// Retry-After, capped at maxRelayRetryDelay so one response cannot hold a
-// pooled request open for the provider's whole cooldown. Official Google
-// accounts and responses without a future deadline return zero, keeping shared
-// retry timing.
-func relayRetryDelay(value *gatewayprovider.ExecutionProvider, headers http.Header) time.Duration {
-	if value == nil || !usesExternalGeminiRetry(value) {
-		return 0
-	}
-	now := time.Now()
-	reset := upstream.RetryAfterResetTime(headers, now)
-	if reset == nil {
-		return 0
-	}
-	return min(reset.Sub(now), maxRelayRetryDelay)
 }

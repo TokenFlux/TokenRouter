@@ -5,14 +5,12 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"time"
-
-	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 
 	"github.com/tidwall/gjson"
 
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
@@ -38,8 +36,6 @@ import (
 const (
 	openAIRequestBodyTooLargeReason              = forwardcore.GatewayFailureReason("openai_request_body_too_large")
 	openAIUpstreamAccessUnavailableClientMessage = "Upstream access is temporarily unavailable, please retry later"
-	openAIOAuth429RetryDelay                     = 500 * time.Millisecond
-	openAIOAuth429MaxRetryDelay                  = 8 * time.Second
 )
 
 // OpenAIFailoverPolicy combines shared response health with request retry
@@ -93,34 +89,6 @@ func IsOpenAIRequestBodyTooLarge(e *forwardcore.UpstreamFailoverError) bool {
 // flag return false, retaining classification evidence as well as content.
 func IsOpenAICapacityShed(e *forwardcore.UpstreamFailoverError) bool {
 	return e != nil && e.RequestScopedTransient && openai.IsOpenAIRequestScopedCapacityShed("", e.ResponseBody)
-}
-
-// OpenAI429RetryDelay returns a wait bounded by Retry-After policy and the
-// caller's retry deadline. Positive future Retry-After evidence supplies the
-// initial delay; absent or elapsed header evidence uses the default delay.
-//
-// The server delay is capped before the remaining deadline clips it, because
-// both limits can apply to one replay. A zero deadline skips that second cap,
-// while an elapsed deadline returns zero. Callers enforce attempt eligibility
-// and decide whether a zero wait still permits another attempt.
-func OpenAI429RetryDelay(headers http.Header, deadline time.Time) time.Duration {
-	delay := openAIOAuth429RetryDelay
-	now := time.Now()
-	if resetAt := openai.ParseRetryAfterResetTime(headers, now); resetAt != nil && resetAt.After(now) {
-		delay = resetAt.Sub(now)
-	}
-	// Bound the server-supplied delay before clipping it to the remaining request
-	// retry window, so long Retry-After values cannot extend caller recovery time.
-	if delay > openAIOAuth429MaxRetryDelay {
-		delay = openAIOAuth429MaxRetryDelay
-	}
-	if remaining := time.Until(deadline); !deadline.IsZero() && delay > remaining {
-		delay = remaining
-	}
-	if delay < 0 {
-		return 0
-	}
-	return delay
 }
 
 // ShouldFailoverUpstreamStatus recognizes authentication, payment, rate-limit,
@@ -271,7 +239,6 @@ func (p OpenAIFailoverPolicy) NewProviderFailureWithClassificationHeaders(
 	}
 	if oauth429Retry {
 		failoverErr.SameProviderRetryDeadline = p.Health.RetryDeadline(ExecutionRecord(provider))
-		failoverErr.SameProviderRetryDelay = OpenAI429RetryDelay(responseHeaders, failoverErr.SameProviderRetryDeadline)
 	}
 	return failoverErr
 }

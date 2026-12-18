@@ -132,21 +132,6 @@ func TestSameProviderRetryAllowedHonorsErrorMaxBeforeDeadline(t *testing.T) {
 	})
 }
 
-// TestSameProviderRetryDeadlineAllows covers absent, future, and expired retry
-// deadlines inside a synthetic clock. Absent and future deadlines permit
-// continuation, while the supplied past deadline fails the eligibility check.
-func TestSameProviderRetryDeadlineAllows(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		require.True(t, failover.SameProviderRetryDeadlineAllows((&UpstreamFailoverError{}).RetryFailure()))
-		require.True(t, failover.SameProviderRetryDeadlineAllows((&UpstreamFailoverError{
-			SameProviderRetryDeadline: time.Now().Add(time.Second),
-		}).RetryFailure()))
-		require.False(t, failover.SameProviderRetryDeadlineAllows((&UpstreamFailoverError{
-			SameProviderRetryDeadline: time.Now().Add(-time.Second),
-		}).RetryFailure()))
-	})
-}
-
 // TestEffectiveSameProviderRetryLimitHonorsErrorCapAndDisabledProvider uses an
 // API-key pool with a configured count and a smaller error cap. The effective
 // limit shrinks to one, while an explicitly zero pool count stays zero.
@@ -190,7 +175,7 @@ func TestRecoveryIndependentProviderBudgets(t *testing.T) {
 	attempts := 0
 	for id := int64(1); id <= 11; id++ {
 		a := failover.Recovery{ProviderID: id, RetryLimit: 3}
-		for n := 0; n < 4; n++ {
+		for n := range 4 {
 			attempts++
 			f := newTestFailoverErr(429, true)
 			d := s.Recover(ctx, cooldown, a, f)

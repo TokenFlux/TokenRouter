@@ -45,20 +45,12 @@ type errorRulesFixtureRepo struct {
 // and mark commitment.
 func TestAnthropicErrorEntryRuleAndMonitoring(t *testing.T) {
 	for _, tc := range []struct {
-		name string // table scenario name
-		// retry selects exhausted-retry handling while skip and skipSLA select
-		// monitoring suppression and SLA-only exclusion on the matched rule.
-		//
-		// retry: exhausted-error path; skip: monitoring suppression expectation;
-		// skipSLA: SLA exclusion expectation
-		retry, skip, skipSLA bool
+		name          string // table scenario name
+		skip, skipSLA bool
 	}{
 		{name: "normal_skip", skip: true},
 		{name: "normal_skip_sla", skipSLA: true},
 		{name: "normal_keep"},
-		{name: "retry_skip", retry: true, skip: true},
-		{name: "retry_skip_sla", retry: true, skipSLA: true},
-		{name: "retry_keep", retry: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			recorder := httptest.NewRecorder()
@@ -77,11 +69,7 @@ func TestAnthropicErrorEntryRuleAndMonitoring(t *testing.T) {
 			svc := messageforward.NewRuntime(messageforward.Dependencies{}, messageforward.Options{})
 			var result *forwardcore.Result
 			var err error
-			if tc.retry {
-				result, err = messageforward.ErrorForTest(svc, context.Background(), gatewayhttp.NewMessageForwardBoundary(c, nil), provider, resp, true)
-			} else {
-				result, err = messageforward.ErrorForTest(svc, context.Background(), gatewayhttp.NewMessageForwardBoundary(c, nil), provider, resp, false)
-			}
+			result, err = messageforward.ErrorForTest(svc, context.Background(), gatewayhttp.NewMessageForwardBoundary(c, nil), provider, resp)
 			require.Nil(t, result)
 			require.ErrorContains(t, err, "passthrough rule matched")
 			require.Equal(t, http.StatusTeapot, recorder.Code)
@@ -163,7 +151,7 @@ func TestGatewayHandleErrorResponse_NoRuleKeepsDefault(t *testing.T) {
 	}
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 11, Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeAPIKey}}
 
-	_, err := messageforward.ErrorForTest(svc, context.Background(), gatewayhttp.NewMessageForwardBoundary(c, nil), provider, resp, false)
+	_, err := messageforward.ErrorForTest(svc, context.Background(), gatewayhttp.NewMessageForwardBoundary(c, nil), provider, resp)
 	require.Error(t, err)
 	assert.Equal(t, http.StatusBadGateway, rec.Code)
 
@@ -194,7 +182,7 @@ func TestGatewayHandleErrorResponse_AppliesRuleFor422(t *testing.T) {
 	}
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 1, Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeAPIKey}}
 
-	_, err := messageforward.ErrorForTest(svc, context.Background(), gatewayhttp.NewMessageForwardBoundary(c, nil), provider, resp, false)
+	_, err := messageforward.ErrorForTest(svc, context.Background(), gatewayhttp.NewMessageForwardBoundary(c, nil), provider, resp)
 	require.Error(t, err)
 	assert.Equal(t, http.StatusTeapot, rec.Code)
 
@@ -221,7 +209,7 @@ func TestHandleErrorResponse_SetsResponseCommitted(t *testing.T) {
 	}
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 100, Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeAPIKey}}
 
-	_, err := messageforward.ErrorForTest(svc, context.Background(), gatewayhttp.NewMessageForwardBoundary(c, nil), provider, resp, false)
+	_, err := messageforward.ErrorForTest(svc, context.Background(), gatewayhttp.NewMessageForwardBoundary(c, nil), provider, resp)
 	require.Error(t, err)
 	assert.True(t, gatewayhttp.IsResponseCommitted(c), "non-failover error path must mark response committed")
 	var payload map[string]any
@@ -248,7 +236,7 @@ func TestHandleErrorResponse_PassthroughRuleSetsCommitted(t *testing.T) {
 	}
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 200, Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeAPIKey}}
 
-	_, err := messageforward.ErrorForTest(svc, context.Background(), gatewayhttp.NewMessageForwardBoundary(c, nil), provider, resp, false)
+	_, err := messageforward.ErrorForTest(svc, context.Background(), gatewayhttp.NewMessageForwardBoundary(c, nil), provider, resp)
 	require.Error(t, err)
 	assert.True(t, gatewayhttp.IsResponseCommitted(c), "passthrough rule path must mark response committed")
 	assert.Equal(t, http.StatusBadRequest, rec.Code)

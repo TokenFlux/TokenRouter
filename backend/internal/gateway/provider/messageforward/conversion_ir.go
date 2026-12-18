@@ -548,9 +548,13 @@ func (a *convertedAttempt) FailoverNotice(status int, message string) {
 }
 
 // FailoverError returns an UpstreamFailoverError for the outer provider loop.
-func (*convertedAttempt) FailoverError(status int, body []byte, retry bool) error {
+func (a *convertedAttempt) FailoverError(status int, body []byte, retry bool) error {
+	var h http.Header
+	if a.response != nil {
+		h = a.response.Header.Clone()
+	}
 	return &forwardcore.UpstreamFailoverError{
-		StatusCode:              status,
+		ResponseHeaders: h, StatusCode: status,
 		ResponseBody:            body,
 		RetryableOnSameProvider: retry,
 	}

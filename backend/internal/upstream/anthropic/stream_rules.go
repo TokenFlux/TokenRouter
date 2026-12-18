@@ -1,7 +1,6 @@
 package anthropic
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
@@ -80,33 +79,6 @@ func BuildClaudeCodeNoopDeltaKeepalive(index int, deltaType string) (string, boo
 		return "", false
 	}
 	return fmt.Sprintf("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":%d,\"delta\":{\"type\":\"%s\",\"%s\":\"\"}}\n\n", index, deltaType, fieldName), true
-}
-
-// SseEventIndex reads supported numeric index representations from a decoded
-// event. float64 values truncate toward zero, int64 and json.Number values
-// convert to int, and unsupported or noninteger json.Number values return
-// false. Callers supply indexes within the usable int range.
-func SseEventIndex(event map[string]any) (int, bool) {
-	switch v := event["index"].(type) {
-	// Decoded JSON indexes discard fractional parts during int conversion.
-	case float64:
-		return int(v), true
-	case int:
-		return v, true
-	case int64:
-		return int(v), true
-	case json.Number:
-		i, err := v.Int64()
-		// An unparseable integer cannot select the active keepalive block.
-		// Report that index as unavailable so the reader keeps its current
-		// supported block choice.
-		if err != nil {
-			return 0, false
-		}
-		return int(i), true
-	default:
-		return 0, false
-	}
 }
 
 // ReconcileCachedTokens selects a canonical cache-read count in decoded usage

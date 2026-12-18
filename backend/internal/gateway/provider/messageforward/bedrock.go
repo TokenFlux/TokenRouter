@@ -193,7 +193,7 @@ func (r *Runtime) bedrockError(
 
 		decision := r.failoverHealth(ctx, resp, provider, mappedModel)
 		if decision.ShouldReturnGenericError() {
-			return r.handleError(ctx, output, state, provider, resp, false, mappedModel)
+			return r.handleError(ctx, output, state, provider, resp, mappedModel)
 		}
 		output.Observe(forward.Notice{
 			Platform:           provider.Record.Platform,
@@ -210,7 +210,7 @@ func (r *Runtime) bedrockError(
 		}
 	}
 
-	return r.handleError(ctx, output, state, provider, resp, false, mappedModel)
+	return r.handleError(ctx, output, state, provider, resp, mappedModel)
 }
 
 // bedrockOptions binds AWS request credentials and transport to bounded retry

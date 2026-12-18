@@ -505,7 +505,7 @@ func TestForwardAlphaSearchSetupToken429CarriesSameProviderRetryWindow(t *testin
 	var failoverErr *forwardcore.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.True(t, failoverErr.RetryableOnSameProvider)
-	require.Equal(t, time.Second, failoverErr.SameProviderRetryDelay)
+	require.Equal(t, time.Second, failoverErr.RetryFailure().SameProviderRetryDelay)
 	require.WithinDuration(t, startedAt.Add(providercore.RuntimeRetryWindow), failoverErr.SameProviderRetryDeadline, time.Second)
 	require.Equal(t, "req_alpha_oauth_429", http.Header(failoverErr.ResponseHeaders).Get("x-request-id"))
 	require.False(t, c.Writer.Written())

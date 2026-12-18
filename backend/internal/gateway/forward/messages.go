@@ -261,7 +261,7 @@ func Messages(ctx context.Context, p MessagePorts, in MessageInput, parsed *requ
 
 			decision := p.Health(ctx, "failover", resp.StatusCode, resp.Headers, respBody, reqModel)
 			if decision.Generic {
-				return early(p.HandleError(ctx, reqModel, false))
+				return early(p.HandleError(ctx, reqModel))
 			}
 			p.Observe(Notice{
 				Platform:           in.Platform,
@@ -286,7 +286,7 @@ func Messages(ctx context.Context, p MessagePorts, in MessageInput, parsed *requ
 				// read to ordinary error handling; this branch has not installed a
 				// replacement reader, so the adapter determines any remaining bytes.
 				if readErr != nil {
-					return early(p.HandleError(ctx, reqModel, false))
+					return early(p.HandleError(ctx, reqModel))
 				}
 				p.ResetErrorBody(respBody)
 
@@ -327,12 +327,12 @@ func Messages(ctx context.Context, p MessagePorts, in MessageInput, parsed *requ
 					}
 					decision := p.Health(ctx, "failover", resp.StatusCode, resp.Headers, respBody, reqModel)
 					if decision.Generic {
-						return early(p.HandleError(ctx, reqModel, false))
+						return early(p.HandleError(ctx, reqModel))
 					}
 					return true, p.FailoverError(resp.StatusCode, respBody, decision.RetrySameProvider)
 				}
 			}
-			return early(p.HandleError(ctx, reqModel, false))
+			return early(p.HandleError(ctx, reqModel))
 		}
 
 		// Successful exchange may select different retry/signature bytes. Publish

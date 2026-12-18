@@ -404,7 +404,7 @@ func RunPassthrough(ctx context.Context, in PassthroughInput, p PassthroughPorts
 			// Spend the separate agent-task budget before replay so repeated task
 			// rejection can proceed to Compact or final failure handling on a later
 			// response.
-			if !agentTaskRecoveryTried && p.IsAgentIdentity(ctx) && openai.IsAgentTaskInvalidHTTPResponse(resp.StatusCode, probeBody) {
+			if !agentTaskRecoveryTried && p.IsAgentIdentity(ctx) && openai.IsAgentTaskInvalidHTTPResponse(resp.StatusCode, probeBody) && upstream.TakeRepair(ctx, upstream.RepairCredentials) {
 				agentTaskRecoveryTried = true
 				if recoveryErr := p.RecoverAgentTask(ctx); recoveryErr != nil {
 					return nil, fmt.Errorf("agent identity task recovery failed: %w", recoveryErr)
@@ -415,7 +415,7 @@ func RunPassthrough(ctx context.Context, in PassthroughInput, p PassthroughPorts
 			// A captured Compact HTTP failure can replace the body and vendor model
 			// once; record the adopted model before restarting exchange with the spent-
 			// budget flag.
-			if retryBody, fallbackModel, retry := p.CompactRetry(requestedModel, body, resp.StatusCode, upstreamMsg, probeBody, compactModelFallbackRetried); retry {
+			if retryBody, fallbackModel, retry := p.CompactRetry(requestedModel, body, resp.StatusCode, upstreamMsg, probeBody, compactModelFallbackRetried); retry && upstream.TakeRepair(ctx, upstream.RepairCompact) {
 				p.CompactObserved(resp, probeBody, upstreamMsg)
 				fromModel := strings.Clone(strings.TrimSpace(wirejson.ParseView(body).Get("model").String()))
 				body = retryBody
@@ -473,7 +473,7 @@ func RunPassthrough(ctx context.Context, in PassthroughInput, p PassthroughPorts
 				// The installed Compact signal helper closes a rejected response when it
 				// adopts recovery, releasing its body before this loop constructs the
 				// replacement exchange.
-				if retryBody, fallbackModel, retry := p.CompactFromSignal(requestedModel, body, handleErr, compactModelFallbackRetried, resp); retry {
+				if retryBody, fallbackModel, retry := p.CompactFromSignal(requestedModel, body, handleErr, compactModelFallbackRetried, resp); retry && upstream.TakeRepair(ctx, upstream.RepairCompact) {
 					body = retryBody
 					upstreamPassthroughModel = fallbackModel
 					compactModelFallbackRetried = true
@@ -511,7 +511,7 @@ func RunPassthrough(ctx context.Context, in PassthroughInput, p PassthroughPorts
 				// The installed Compact signal helper closes a rejected response when it
 				// adopts recovery, releasing its body before this loop constructs the
 				// replacement exchange.
-				if retryBody, fallbackModel, retry := p.CompactFromSignal(requestedModel, body, handleErr, compactModelFallbackRetried, resp); retry {
+				if retryBody, fallbackModel, retry := p.CompactFromSignal(requestedModel, body, handleErr, compactModelFallbackRetried, resp); retry && upstream.TakeRepair(ctx, upstream.RepairCompact) {
 					body = retryBody
 					upstreamPassthroughModel = fallbackModel
 					compactModelFallbackRetried = true

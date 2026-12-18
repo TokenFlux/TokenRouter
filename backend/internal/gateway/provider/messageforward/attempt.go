@@ -425,8 +425,6 @@ func (a *attempt) ResetErrorBody(body []byte) {
 func (a *attempt) Health(ctx context.Context, mode string, status int, headers map[string][]string, body []byte, model string) forwardcore.ErrorDecision {
 	var d providercore.UpstreamErrorDecision
 	switch mode {
-	case "retry":
-		d = a.s.retryHealth(ctx, a.response, a.provider, model)
 	case "failover":
 		d = a.s.failoverHealth(ctx, a.response, a.provider, model)
 	case "failover_synthetic":
@@ -449,8 +447,8 @@ func (a *attempt) Health(ctx context.Context, mode string, status int, headers m
 // HandleError delegates final Messages error handling with the retained
 // response and state. The retry flag selects exhausted-retry processing, and
 // the supplied model informs health observation before output presentation.
-func (a *attempt) HandleError(ctx context.Context, model string, retry bool) (*forwardcore.Result, error) {
-	return a.s.handleError(ctx, a.c, a.state, a.provider, a.response, retry, model)
+func (a *attempt) HandleError(ctx context.Context, model string) (*forwardcore.Result, error) {
+	return a.s.handleError(ctx, a.c, a.state, a.provider, a.response, model)
 }
 
 // Observe delegates one upstream notice to the current HTTP observation

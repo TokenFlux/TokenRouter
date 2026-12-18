@@ -16,6 +16,6 @@
 //     request identity and its wire representations.
 //   - oauth_client.go and usage_client.go perform authorization and usage calls;
 //     request_fingerprint.go maintains identity stored through package rediscache.
-//   - session_digest.go, dateline.go, signature_errors.go, and thinking_budget.go
-//     interpret conversation history, date text, and recoverable request errors.
+//   - dateline.go, signature_errors.go, and thinking_budget.go
+//     interpret date text, and recoverable request errors.
 package anthropic

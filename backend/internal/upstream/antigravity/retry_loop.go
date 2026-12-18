@@ -12,12 +12,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TokenFlux/TokenRouter/internal/upstream"
-
 	"github.com/tidwall/gjson"
 
 	logger "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // retry_loop.go dispatches Antigravity requests and interprets structured
@@ -338,8 +337,6 @@ func (s *RetryAdapter) AntigravityRetryLoop(p RetryInput) (*AntigravityRetryLoop
 	}
 
 	// Combine local remaining time with the rewritten-credit observation and
-	// single-provider flag before dispatch, because each can change whether the
-	// model window blocks execution.
 	if p.RequestedModel != "" {
 		if remaining := p.ModelRemaining(p.Ctx, p.RequestedModel); remaining > 0 {
 			// A successfully injected credit body can proceed through a local model
@@ -488,10 +485,6 @@ urlFallbackLoop:
 					resp = smartResult.Resp
 					break urlFallbackLoop
 				}
-
-				// Use ordinary backoff for unrecognized 429/503 bodies when attempts
-				// remain, because no structured model wait or capacity policy selected a
-				// terminal result.
 			}
 			if IsAntigravityInternalServerError(resp.StatusCode, respBody) && s.Options.Internal500Exhausted != nil {
 				s.Options.Internal500Exhausted()

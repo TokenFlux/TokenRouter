@@ -2,9 +2,12 @@ package grok
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"net/http"
+
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // responses_exchange.go exchanges Grok Responses requests and retries eligible
@@ -55,7 +58,7 @@ type ResponsesExchange struct {
 // selected. Changed cleanup permits one replay; unchanged or unrecognized errors
 // regain a reader for later policy. AfterExchange translates each transport
 // result, and OnReplay runs before the second Build.
-func ExchangeResponses(body []byte, o ResponsesExchange) (*http.Response, []byte, error) {
+func ExchangeResponses(ctx context.Context, body []byte, o ResponsesExchange) (*http.Response, []byte, error) {
 	for attempt := 0; ; attempt++ {
 		req, err := o.Build(body)
 		if err != nil {
@@ -100,7 +103,11 @@ func ExchangeResponses(body []byte, o ResponsesExchange) (*http.Response, []byte
 		if err != nil {
 			return nil, body, fmt.Errorf("prepare Grok replay decode retry: %w", err)
 		}
-		if !changed {
+		kind := upstream.RepairEncrypted
+		if !invalid {
+			kind = upstream.RepairCompact
+		}
+		if !changed || !upstream.TakeRepair(ctx, kind) {
 			// Replay captured error bytes for later policy because the first reader has
 			// already been consumed and closed.
 			resp.Body = io.NopCloser(bytes.NewReader(data))

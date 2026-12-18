@@ -5,10 +5,6 @@ import (
 	"sync"
 )
 
-// RepairKind represents a change to the request or credential that can make
-// an otherwise terminal exchange succeed. Ordinary retries have no repair kind.
-type RepairKind uint8
-
 const (
 	RepairCredentials RepairKind = iota
 	RepairSignature
@@ -16,13 +12,21 @@ const (
 	RepairThinkingBudget
 	RepairCredits
 	RepairEndpoint
+	RepairEncrypted
+	RepairCompact
 )
 
-type repairKey struct{}
-type repairScope struct {
-	budget *RepairBudget
-	id     int64
-}
+// RepairKind represents a change to the request or credential that can make
+// an otherwise terminal exchange succeed. Ordinary retries have no repair kind.
+type RepairKind uint8
+
+type (
+	repairKey   struct{}
+	repairScope struct {
+		budget *RepairBudget
+		id     int64
+	}
+)
 
 // RepairBudget lives across the selected provider's ordinary retry windows.
 type RepairBudget struct {

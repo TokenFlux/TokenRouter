@@ -23,12 +23,10 @@ func ExchangePassthrough(ctx context.Context, body []byte, options ExchangeOptio
 	lastWireBody = wireBody
 	if options.SynchronizeBody && !bytes.Equal(wireBody, body) {
 		// Beta sanitization can change the sent body. Update parsed caller
-		// state before dispatch, then use those same bytes as the next
-		// retry input.
+		// state before dispatch.
 		if err := options.ReplaceBody(wireBody); err != nil {
 			return nil, lastWireBody, err
 		}
-		body = wireBody
 	}
 
 	resp, err = options.Do(upstreamReq)

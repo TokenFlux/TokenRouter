@@ -17,12 +17,8 @@ import (
 // Passthrough and ordinary requests select their own header policy and
 // supply different model evidence when reporting malformed JSON.
 
-// These limits bound the Anthropic exchange retry count and total elapsed time
-// before final health and client-error handling receives the last response.
-const (
-	maxRetryAttempts = 5
-	maxRetryElapsed  = 10 * time.Second
-)
+// The additional tool-history repair must fit the original repair window.
+const maxRetryElapsed = 10 * time.Second
 
 // streamOptions binds the attempt tool map, provider observations, and current
 // stream settings for Anthropic readers. Header copying is installed when the

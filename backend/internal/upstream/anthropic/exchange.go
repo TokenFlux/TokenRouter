@@ -12,23 +12,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
-// exchange.go executes Anthropic requests with status retries and signature or
-// thinking-budget recovery.
-// A provider can reject Messages history for signature or thinking-budget
-// constraints before generating output. Exchange treats those HTTP 400
-// responses as opportunities for selected request-body repairs, while other
-// retryable statuses use the configured attempt count and elapsed budget.
-//
-// Signature recovery first strips rejected thinking blocks (reporting a commit
-// hook when error-aware rectification is installed) and can then downgrade tool
-// blocks when the later signature error names a tool form. Budget recovery uses
-// a separate body rectifier. First-time HTTP 400 signature and budget repairs
-// proceed whenever the request context remains live so slow large-payload
-// uploads that outlast downstream SSE keepalive intervals still receive one
-// recovery attempt, whereas subsequent tool-downgrade and status retries remain
-// bounded by MaxElapsed. Successful repaired wire bytes are published through
-// ReplaceBody before the live response is returned; failed recovery retains
-// diagnostic response bytes for downstream handling.
+// exchange.go sends a single Anthropic exchange. An explicit signature or
+// thinking-budget rejection can justify a corrected body. Ordinary status
+// recovery is scheduled after releasing this attempt.
 
 // ExchangeNotice contains provider-local recovery or retry details passed to
 // the synchronous observation callback for diagnostics.

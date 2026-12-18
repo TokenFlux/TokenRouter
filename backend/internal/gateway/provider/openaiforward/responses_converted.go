@@ -410,7 +410,7 @@ func runConvertedMessagesToResponses(
 			break
 		}
 		retryBody, changed, dropped := protocolopenai.StripResponsesEncryptedReasoningWithCount(responsesBody)
-		if !changed {
+		if !changed || !upstream.TakeRepair(ctx, upstream.RepairEncrypted) {
 			resp.Body = io.NopCloser(bytes.NewReader(respBody))
 			break
 		}
@@ -429,7 +429,7 @@ func runConvertedMessagesToResponses(
 		// Spend the single per-request Agent Identity task recovery before rebuilding
 		// from client bytes in a fresh conversion scope so repeated task errors
 		// proceed to standard error handling without summing prior attempt losses.
-		if !requeststate.AgentTaskRecoveryTried(ctx) && p.IsAgentIdentity(ctx) && openai.IsAgentTaskInvalidHTTPResponse(resp.StatusCode, respBody) {
+		if !requeststate.AgentTaskRecoveryTried(ctx) && p.IsAgentIdentity(ctx) && openai.IsAgentTaskInvalidHTTPResponse(resp.StatusCode, respBody) && upstream.TakeRepair(ctx, upstream.RepairCredentials) {
 			if err := p.RecoverAgentTask(ctx); err != nil {
 				return nil, fmt.Errorf("agent identity task recovery failed: %w", err)
 			}
@@ -445,7 +445,7 @@ func runConvertedMessagesToResponses(
 			// Strip rejected thinking signatures and empty redacted blocks losslessly via
 			// jsontext in an isolated conversion scope so a subsequent Grok replay
 			// retains readable thinking text without summing prior attempt losses.
-			if strippedBody, strippedOK, losses := protocolanthropic.StripMessagesSignatureBlocksWithLosses(body, true); strippedOK {
+			if strippedBody, strippedOK, losses := protocolanthropic.StripMessagesSignatureBlocksWithLosses(body, true); strippedOK && upstream.TakeRepair(ctx, upstream.RepairSignature) {
 				logging.L().Info("openai messages (ir): stripping thinking signatures for Grok failover retry",
 					zap.Int64("provider_id", profile.ID),
 				)
@@ -854,7 +854,7 @@ func runConvertedChatToResponses(
 		// Spend the single Agent Identity recovery guard before recursively
 		// rebuilding the converted Chat attempt from client bytes in a fresh
 		// conversion scope so retry losses never sum with the rejected attempt.
-		if !requeststate.AgentTaskRecoveryTried(ctx) && p.IsAgentIdentity(ctx) && openai.IsAgentTaskInvalidHTTPResponse(resp.StatusCode, respBody) {
+		if !requeststate.AgentTaskRecoveryTried(ctx) && p.IsAgentIdentity(ctx) && openai.IsAgentTaskInvalidHTTPResponse(resp.StatusCode, respBody) && upstream.TakeRepair(ctx, upstream.RepairCredentials) {
 			if err := p.RecoverAgentTask(ctx); err != nil {
 				return nil, fmt.Errorf("agent identity task recovery failed: %w", err)
 			}

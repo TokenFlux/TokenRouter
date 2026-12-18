@@ -287,7 +287,7 @@ func readHTTPAttemptResponse(ctx context.Context, resp *http.Response, body []by
 				_ = resp.Body.Close()
 			}
 			if o.CompactRetry != nil {
-				if retryBody, model, retry := o.CompactRetry(body, http.StatusBadRequest, signal.Message, signal.Payload, compactRetried); retry {
+				if retryBody, model, retry := o.CompactRetry(body, http.StatusBadRequest, signal.Message, signal.Payload, compactRetried); retry && upstream.TakeRepair(ctx, upstream.RepairCompact) {
 					if o.CompactRetryObserved != nil {
 						o.CompactRetryObserved(resp, signal.Payload, signal.Message)
 					}
@@ -432,7 +432,7 @@ func RunHTTP(ctx context.Context, input HTTPInput, o HTTPOptions) (*Result, erro
 			resp.Body = io.NopCloser(bytes.NewReader(payload))
 			// Agent-task rejection spends its own one-recovery budget before replay, so
 			// repeated task failures reach ordinary error handling on the next response.
-			if !agentRetried && o.IsAgentIdentity != nil && o.IsAgentIdentity(ctx) && isHTTPInvalidAgentTask(resp.StatusCode, payload, o.InvalidAgentTask) {
+			if !agentRetried && o.IsAgentIdentity != nil && o.IsAgentIdentity(ctx) && isHTTPInvalidAgentTask(resp.StatusCode, payload, o.InvalidAgentTask) && upstream.TakeRepair(ctx, upstream.RepairCredentials) {
 				agentRetried = true
 				if err := o.RecoverAgentTask(ctx); err != nil {
 					return nil, fmt.Errorf("agent identity task recovery failed: %w", err)
@@ -451,7 +451,7 @@ func RunHTTP(ctx context.Context, input HTTPInput, o HTTPOptions) (*Result, erro
 				if retryErr != nil {
 					return nil, retryErr
 				}
-				if changed {
+				if changed && upstream.TakeRepair(ctx, upstream.RepairEncrypted) {
 					body = retryBody
 					if o.MarkInvalidLineage != nil {
 						o.MarkInvalidLineage(input.LineageEntryBody)
@@ -477,7 +477,7 @@ func RunHTTP(ctx context.Context, input HTTPInput, o HTTPOptions) (*Result, erro
 			// observe the replacement model before the next exchange and its
 			// diagnostics.
 			if o.CompactRetry != nil {
-				if retryBody, model, retry := o.CompactRetry(body, resp.StatusCode, message, payload, compactRetried); retry {
+				if retryBody, model, retry := o.CompactRetry(body, resp.StatusCode, message, payload, compactRetried); retry && upstream.TakeRepair(ctx, upstream.RepairCompact) {
 					if o.CompactRetryObserved != nil {
 						o.CompactRetryObserved(resp, payload, message)
 					}

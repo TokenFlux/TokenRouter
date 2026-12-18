@@ -5,27 +5,12 @@ import (
 	"time"
 )
 
-// state.go owns retry accounting for one request. Decisions do not sleep or
-// hold resources. Callers release the completed attempt before waiting.
-type Action uint8
-
 const (
 	Stop Action = iota
 	RetrySameProvider
 	SwitchProvider
 	ReopenCandidates
-)
 
-// Decision binds a same-provider retry to its original identity. Only a
-// switch can spend another position in the request's provider budget.
-type Decision struct {
-	Action     Action
-	ProviderID int64
-	Delay      time.Duration
-	Reason     string
-}
-
-const (
 	// MaxSameProviderRetries is the default same-provider retry limit.
 	// Callers may override it with the provider pool retry count.
 	MaxSameProviderRetries = 3
@@ -38,6 +23,19 @@ const (
 	// This outer delay is separate from retries within the upstream executor.
 	SingleProviderBackoffDelay = 2 * time.Second
 )
+
+// state.go owns retry accounting for one request. Decisions do not sleep or
+// hold resources. Callers release the completed attempt before waiting.
+type Action uint8
+
+// Decision binds a same-provider retry to its original identity. Only a
+// switch can spend another position in the request's provider budget.
+type Decision struct {
+	Action     Action
+	ProviderID int64
+	Delay      time.Duration
+	Reason     string
+}
 
 // FailureInfo contains the retry and switch decisions for a failed attempt.
 type FailureInfo struct {
@@ -101,6 +99,16 @@ type Recovery struct {
 	FirstOutput bool
 }
 
+// ProviderRetries belongs to one request. Each provider has an independent
+// allowance and its earliest observed deadline remains binding.
+type ProviderRetries map[int64]RetryWindow
+
+type RetryWindow struct {
+	Count    int
+	Delay    time.Duration
+	deadline time.Time
+}
+
 // SameProviderRetryDelayFor returns the wait before the numbered same-provider
 // retry. A positive error-supplied duration wins directly; otherwise the first
 // retry and ordinary failures use the default half-second interval.
@@ -138,13 +146,6 @@ func SameProviderRetryAllowed(f *FailureInfo, count, limit int) bool {
 	}
 	wait := SameProviderRetryDelayFor(f, count+1)
 	return wait <= MaxRequestScopedRetryDelay && (f.SameProviderRetryDeadline.IsZero() || time.Now().Add(wait).Before(f.SameProviderRetryDeadline))
-}
-
-// SameProviderRetryDeadlineAllows reports whether the retry deadline is absent
-// or later than the current wall clock. Nil failures and zero deadlines pass;
-// equality at the deadline fails.
-func SameProviderRetryDeadlineAllows(failoverErr *FailureInfo) bool {
-	return failoverErr == nil || failoverErr.SameProviderRetryDeadline.IsZero() || time.Now().Before(failoverErr.SameProviderRetryDeadline)
 }
 
 // NewFailoverState creates empty request-local retry and exclusion maps with
@@ -269,16 +270,6 @@ func EffectiveSameProviderRetryLimit(failure *FailureInfo, limit int) int {
 		return failure.SameProviderRetryMax
 	}
 	return limit
-}
-
-// ProviderRetries belongs to one request. Each provider has an independent
-// allowance and its earliest observed deadline remains binding.
-type ProviderRetries map[int64]RetryWindow
-
-type RetryWindow struct {
-	Count    int
-	Delay    time.Duration
-	deadline time.Time
 }
 
 func (r ProviderRetries) Reserve(ctx context.Context, id int64, failure *FailureInfo, limit int) (RetryWindow, bool) {

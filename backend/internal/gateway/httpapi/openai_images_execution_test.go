@@ -2020,7 +2020,7 @@ func TestOpenAIGatewayServiceForwardImages_OAuth429CarriesSameProviderRetryWindo
 	var failoverErr *forwardcore.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.True(t, failoverErr.RetryableOnSameProvider)
-	require.Equal(t, time.Second, failoverErr.SameProviderRetryDelay)
+	require.Equal(t, time.Second, failoverErr.RetryFailure().SameProviderRetryDelay)
 	// Allow request-building overhead when comparing the retry deadline with
 	// fixture start time.
 	require.WithinDuration(t, startedAt.Add(providerimages.RuntimeRetryWindow), failoverErr.SameProviderRetryDeadline, time.Second)

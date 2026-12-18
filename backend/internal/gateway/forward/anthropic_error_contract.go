@@ -48,18 +48,10 @@ type ErrorPorts interface {
 	// bytes with its read error. A failed read can still supply partial evidence;
 	// callers decide whether to retain it for classification and diagnostics.
 	ReadBody() ([]byte, error)
-	// ResetBody replaces the consumed upstream reader with the supplied captured
-	// bytes. Retry handling invokes it before RetryHealth so that policy can read
-	// the same captured response again.
-	ResetBody([]byte)
 	// Health evaluates upstream status and requested-model evidence against the
 	// selected provider's policy. Direct error handling applies Generic and
 	// Failover before display matching, carrying RetrySameProvider into the retry signal.
 	Health(context.Context, int, []string) ErrorDecision
-	// RetryHealth evaluates policy after the upstream retry path is exhausted.
-	// It can consume the reset response reader; Generic delegates back to direct
-	// handling, while Failover returns a provider-switch signal before client display.
-	RetryHealth(context.Context, []string) ErrorDecision
 	// Failover creates a signal retaining upstream status, captured body, and
 	// same-provider retry permission. The request loop still owns whether its
 	// output state and remaining attempt budget permit another exchange.
