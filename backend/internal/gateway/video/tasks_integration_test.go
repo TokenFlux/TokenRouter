@@ -13,6 +13,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/rediscache"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/testutil/rediscontainer"
@@ -139,4 +140,26 @@ func TestVideoTasksRedisOwnershipAndCompletion(t *testing.T) {
 	data, err := json.Marshal(GrokVideoPendingBilling{Model: "old"})
 	require.NoError(t, err)
 	require.JSONEq(t, `{"model":"old"}`, string(data))
+
+	// Read the submitted job through a freshly constructed service, without
+	// retaining the request object. Status and download share one task claim.
+	ref := TaskKey{ID: "job-from-prior-runtime", UserID: 2, KeyID: 3}
+	tasks.Submit(ctx, Submission{GroupID: &group, UserID: ref.UserID, KeyID: ref.KeyID, ProviderID: 15, Model: "request", OriginalModel: "client", StartedAt: created.Format(time.RFC3339Nano)}, &execution.Observation{
+		ResponseID: ref.ID, ModelIdentity: execution.ModelIdentity{BillingModel: "bill", UpstreamModel: "vendor"},
+		VideoResult: execution.VideoResult{VideoResolution: "720p", VideoDurationSeconds: 9},
+	}, nil)
+	restarted := NewVideoTasks(store, billing, VideoOptions{})
+	resolved, err := restarted.ResolveCompositeVideo(ctx, ref.ID, ref.UserID, ref.KeyID, nil)
+	require.NoError(t, err)
+	require.EqualValues(t, 15, resolved.ProviderID)
+	observed := &execution.Observation{ResponseID: ref.ID, VideoResult: execution.VideoResult{VideoCount: 1}}
+	invoice := restarted.ClaimObservation(ctx, ref, observed, nil)
+	require.NotNil(t, invoice)
+	require.Equal(t, "bill", invoice.BillingModel)
+	require.Equal(t, "vendor", invoice.UpstreamModel)
+	require.Equal(t, 9, invoice.VideoDurationSeconds)
+	require.Equal(t, "720p", invoice.VideoResolution)
+	require.Empty(t, observed.VideoResolution)
+	require.Zero(t, observed.VideoDurationSeconds)
+	require.Nil(t, tasks.ClaimObservation(ctx, ref, observed, nil))
 }

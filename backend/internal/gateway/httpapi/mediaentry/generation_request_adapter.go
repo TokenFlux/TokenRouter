@@ -3,7 +3,6 @@ package mediaentry
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -470,33 +469,28 @@ func (p *generationRequestAdapter) completeGrok(requestCtx context.Context, resu
 	if result == nil {
 		return
 	}
-	h, c, apiKey, reqLog, provider, requestModel, body, subscription, subject, groupMapping, endpoint, requestID, videoCreateStartedAt := p.h, p.c, p.apiKey, p.reqLog, p.selection.Provider, p.requestModel, p.body, p.subscription, p.subject, p.groupMapping, p.endpoint, p.requestID, p.videoCreated
-	if isGrokVideoCreateEndpoint(endpoint) && strings.TrimSpace(result.ResponseID) != "" {
-		// Creation stores pending pricing beside saved provider ownership. Later status
-		// or content observation claims completion before submitting the stable billing key.
-		pending := gatewayvideo.GrokVideoPendingBilling{
-			Model:                requestModel,
-			BillingModel:         firstNonEmptyString(result.BillingModel, requestModel),
-			UpstreamModel:        result.UpstreamModel,
-			VideoResolution:      result.VideoResolution,
-			VideoDurationSeconds: result.VideoDurationSeconds,
-			OriginalModel:        gatewayhttp.ClientRequestedModel(c, requestModel),
-			// Retain the preattempt creation start for later end-to-end duration observation.
-			CreatedAt: videoCreateStartedAt,
+	provider := p.selection.Provider
+	switch {
+	case isGrokVideoCreateEndpoint(p.endpoint):
+		if strings.TrimSpace(result.ResponseID) == "" {
+			return
 		}
-		h.bindings.VideoTasks().TrackCreated(requestCtx, apiKey.GroupID, result.ResponseID, subject.UserID, apiKey.ID, provider.Record.ID, pending, grokVideoObserver{log: reqLog})
-	}
-	// Correlate repeated task polling through one stable billing identity while
-	// retaining the upstream task alias and this Key's separate related-request record.
-	if endpoint == upstreamgrok.GrokMediaEndpointVideoStatus || endpoint == upstreamgrok.GrokMediaEndpointVideoContent {
-		taskID := strings.TrimSpace(requestID)
-		billingKey := gatewayvideo.StableGrokVideoBillingRequestID(taskID)
-		telemetry.RecordRelatedRequest(requestCtx, telemetry.RequestRecord{RequestID: telemetry.StableRequestID(fmt.Sprintf("%d/%s", apiKey.ID, billingKey)), State: firstNonEmptyString(result.VideoState, "running"), Aliases: []telemetry.RequestAlias{{Kind: "task", Value: taskID}, {Kind: "billing", Value: billingKey}}})
-		if billResult := prepareGrokVideoCompletionBilling(requestCtx, h, reqLog, apiKey, subject, taskID, result); billResult != nil {
-			recordGrokMediaUsage(c, h, reqLog, apiKey, subject, subscription, provider, billResult, billResult.Model, groupMapping, body, taskID)
+		p.h.bindings.VideoTasks().Submit(requestCtx, gatewayvideo.Submission{
+			GroupID: p.apiKey.GroupID, UserID: p.subject.UserID, KeyID: p.apiKey.ID, ProviderID: provider.Record.ID,
+			Model: p.requestModel, OriginalModel: gatewayhttp.ClientRequestedModel(p.c, p.requestModel), StartedAt: p.videoCreated,
+		}, result, grokVideoObserver{log: p.reqLog})
+	case p.endpoint.IsVideoLookupRequest():
+		key := gatewayvideo.TaskKey{ID: strings.TrimSpace(p.requestID), UserID: p.subject.UserID, KeyID: p.apiKey.ID}
+		key.RecordState(requestCtx, result.VideoState)
+		if !p.h.bindings.Dependencies.Gateway {
+			return
 		}
-	} else if shouldRecordGrokMediaUsage(endpoint, requestModel, result) {
-		recordGrokMediaUsage(c, h, reqLog, apiKey, subject, subscription, provider, result, requestModel, groupMapping, body, requestID)
+		billable := p.h.bindings.VideoTasks().ClaimObservation(requestCtx, key, result, grokVideoObserver{log: p.reqLog})
+		if billable != nil {
+			recordGrokMediaUsage(p.c, p.h, p.reqLog, p.apiKey, p.subject, p.subscription, provider, billable, billable.Model, p.groupMapping, p.body, key.ID)
+		}
+	case shouldRecordGrokMediaUsage(p.endpoint, p.requestModel, result):
+		recordGrokMediaUsage(p.c, p.h, p.reqLog, p.apiKey, p.subject, p.subscription, provider, result, p.requestModel, p.groupMapping, p.body, p.requestID)
 	}
 }
 

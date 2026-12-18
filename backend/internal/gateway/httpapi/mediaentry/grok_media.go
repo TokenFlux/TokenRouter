@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -120,49 +119,6 @@ func isGrokVideoCreateEndpoint(endpoint grok.GrokMediaEndpoint) bool {
 // status and content paths use their separate completion logic.
 func shouldRecordGrokMediaUsage(endpoint grok.GrokMediaEndpoint, requestModel string, result *gatewayexecution.Observation) bool {
 	return result != nil && gatewaygeneration.RecordImmediateImages(gatewaycapture.GrokMediaPlan(endpoint).Operation, requestModel, result.ImageCount)
-}
-
-// prepareGrokVideoCompletionBilling merges completed task observations with
-// saved pricing data after a successful billing claim. Missing
-// runtime/Gateway, Key or status result returns nil. The task service scopes
-// lookup and claiming by subject.UserID and Key ID; callers supply a logger
-// when service notices can be emitted.
-//
-// A nil service result means no recording should proceed, including missing
-// completion evidence, claim failure or an existing claim. A successful result
-// copies the outer status result and replaces its financial identity, model
-// and video dimensions with prepared values. Other nested data remains from
-// statusResult; recording owns the later settlement and failure-release
-// attempt.
-func prepareGrokVideoCompletionBilling(
-	ctx context.Context,
-	h *Runtime,
-	reqLog *zap.Logger,
-	apiKey *apikey.APIKey,
-	subject authctx.AuthSubject,
-	taskRequestID string,
-	statusResult *gatewayexecution.Observation,
-) *gatewayexecution.Observation {
-	if h == nil || !h.bindings.Dependencies.Gateway || apiKey == nil || statusResult == nil {
-		return nil
-	}
-	value := h.bindings.VideoTasks().PrepareCompletion(ctx, subject.UserID, apiKey.ID, taskRequestID,
-		&gatewayvideo.VideoCompletion{RequestID: statusResult.RequestID, ResponseID: statusResult.ResponseID, Model: statusResult.Model, BillingModel: statusResult.BillingModel, UpstreamModel: statusResult.UpstreamModel, ImageCount: statusResult.ImageCount, VideoCount: statusResult.VideoCount, VideoResolution: statusResult.VideoResolution, VideoDurationSeconds: statusResult.VideoDurationSeconds, Duration: statusResult.Duration}, time.Now, grokVideoObserver{log: reqLog})
-	if value == nil {
-		return nil
-	}
-	merged := *statusResult
-	merged.RequestID = value.RequestID
-	merged.ResponseID = value.ResponseID
-	merged.Model = value.Model
-	merged.BillingModel = value.BillingModel
-	merged.UpstreamModel = value.UpstreamModel
-	merged.ImageCount = value.ImageCount
-	merged.VideoCount = value.VideoCount
-	merged.VideoResolution = value.VideoResolution
-	merged.VideoDurationSeconds = value.VideoDurationSeconds
-	merged.Duration = value.Duration
-	return &merged
 }
 
 // firstNonEmptyString returns the first trimmed nonblank value from its
