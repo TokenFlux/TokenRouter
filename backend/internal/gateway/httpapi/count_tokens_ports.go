@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/TokenFlux/TokenRouter/internal/scheduler"
+
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
@@ -256,8 +258,8 @@ func (b *countAttempt) Context() context.Context { return b.c.Request.Context() 
 // Select chooses and stores a count target using the original model and exclusions.
 // Errors leave the previous target stored. Success records provider observations
 // and returns its snapshot and retry limit; later operations use this selected target.
-func (b *countAttempt) Select(excluded map[int64]struct{}) (textflow.Selection, error) {
-	target, err := b.ports.Executor.SelectCountTarget(b.Context(), b.key.GroupID, b.hash, b.parsed.Model, excluded)
+func (b *countAttempt) Select(excluded map[int64]struct{}, pin int64) (textflow.Selection, error) {
+	target, err := b.ports.Executor.SelectCountTarget(scheduler.WithRetryProvider(b.Context(), pin), b.key.GroupID, b.hash, b.parsed.Model, excluded)
 	if err != nil {
 		return textflow.Selection{}, err
 	}

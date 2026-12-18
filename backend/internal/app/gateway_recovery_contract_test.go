@@ -22,7 +22,7 @@ func TestRecoveryGrokPoolAfterRateLimit(t *testing.T) {
 	r.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(w, r)
 	t.Logf("status=%d providers=%v", w.Code, upstream.providerHits())
-	if !slices.Equal(upstream.providerHits(), []int64{801, 802, 802, 802}) {
+	if w.Code != 200 || !slices.Equal(upstream.providerHits(), []int64{801, 802, 802, 802, 803}) {
 		t.Error("unexpected provider sequence")
 	}
 }

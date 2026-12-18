@@ -8,7 +8,6 @@ import (
 
 	"go.uber.org/zap"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
@@ -24,7 +23,7 @@ import (
 
 // selection.go selects against the current group and retires abandoned providers.
 
-func (b *textSession) Select(excluded map[int64]struct{}) (textflow.Selection, error) {
+func (b *textSession) Select(excluded map[int64]struct{}, pin int64) (textflow.Selection, error) {
 	b.reqLog.Debug("openai.provider_selecting", zap.Int("excluded_provider_count", len(excluded)))
 	var scheduleDecision scheduler.PlatformDecision
 	var err error
@@ -33,8 +32,8 @@ func (b *textSession) Select(excluded map[int64]struct{}) (textflow.Selection, e
 	if ctx == nil {
 		ctx = b.Context()
 	}
-	b.selection, scheduleDecision, err = b.bindings.Selection.SelectText(ctx, selection.TextRequest{
-		GroupID: b.apiKey.GroupID, RequestedModel: b.reqModel, RoutingModel: b.forwardModel,
+	selectionResult, scheduleDecision, err := b.bindings.Selection.SelectText(ctx, selection.TextRequest{
+		RetryProviderID: pin, GroupID: b.apiKey.GroupID, RequestedModel: b.reqModel, RoutingModel: b.forwardModel,
 		SessionHash: b.sessionHash, PreviousResponseID: b.previousResponseID, ForcedPlatform: b.requestPlatform,
 		RequiredCapability: b.requiredCapability, RequireCompact: b.requireCompact, Excluded: excluded,
 	})
@@ -44,8 +43,18 @@ func (b *textSession) Select(excluded map[int64]struct{}) (textflow.Selection, e
 	if err != nil {
 		return textflow.Selection{}, err
 	}
-	if b.selection == nil || b.selection.Provider == nil {
+	if selectionResult == nil || selectionResult.Provider == nil {
 		return textflow.Selection{}, scheduler.ErrNoAvailableProviders
+	}
+	if pin != 0 && selectionResult.Provider.Record.ID != pin {
+		if selectionResult.ReleaseFunc != nil {
+			selectionResult.ReleaseFunc()
+		}
+		return textflow.Selection{}, scheduler.ErrNoAvailableProviders
+	}
+	b.selection = selectionResult
+	if b.sessionAttempts != nil && b.bindings.Sessions.Track != nil {
+		b.bindings.Sessions.Track(b.sessionAttempts, b.selection.Provider, b.sessionHash)
 	}
 	if b.previousResponseID != "" {
 		b.reqLog.Debug("openai.provider_selected_with_previous_response_id", zap.Int64("provider_id", b.selection.Provider.Record.ID))
@@ -72,6 +81,9 @@ func (b *textSession) Select(excluded map[int64]struct{}) (textflow.Selection, e
 		if b.selection.ReleaseFunc != nil {
 			b.selection.ReleaseFunc()
 			b.selection.ReleaseFunc = nil
+		}
+		if b.sessionAttempts != nil {
+			b.sessionAttempts.Abandon(b.provider.Record.ID)
 		}
 		skipped := &forwardcore.UpstreamFailoverError{
 			StatusCode:       http.StatusBadRequest,
@@ -107,7 +119,6 @@ func (b *textSession) Select(excluded map[int64]struct{}) (textflow.Selection, e
 func (b *textSession) selectedView() textflow.Selection {
 	selected := gatewaycapture.CaptureTextSelectionForResult(b.selection, b.provider)
 	selected.Available = true
-	selected.OAuth = failover.OAuth429Provider{OpenAI: b.provider.View().IsOpenAIOAuthLike(), Grok: b.provider.Record.Platform == capability.PlatformGrok && b.provider.Record.Type == capability.ProviderTypeOAuth}
 	return selected
 }
 

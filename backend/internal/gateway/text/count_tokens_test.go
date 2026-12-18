@@ -33,7 +33,7 @@ func (p *countFixture) Context() context.Context { return p.ctx }
 // Select returns a numbered candidate and records whether provider one was
 // excluded. The fixture observes the supplied set rather than enforcing it,
 // letting assertions inspect loop-produced exclusions after failed forwarding.
-func (p *countFixture) Select(ids map[int64]struct{}) (Selection, error) {
+func (p *countFixture) Select(ids map[int64]struct{}, pin int64) (Selection, error) {
 	p.selected++
 	_, excluded := ids[1]
 	p.excluded = append(p.excluded, excluded)
@@ -89,16 +89,14 @@ func TestCountTokensAttemptBoundaries(t *testing.T) {
 		require.Equal(t, []bool{false, true}, p.excluded)
 		require.False(t, p.exhausted)
 	})
-	t.Run("取消只释放已尝试会话", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		// Cancel before the scripted failure reaches failover so its terminal
-		// decision must still release the failed session before observing cancellation.
+	t.Run("取消后不再选号", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		p := &countFixture{ctx: ctx, outcomes: []*AttemptFailure{{Cause: context.Canceled, Policy: &failover.FailureInfo{RetryNext: true}}}}
+		p := &countFixture{ctx: ctx}
 		RunCountTokens(p, 2, nil)
 		require.True(t, p.canceled)
-		require.Equal(t, 1, p.selected)
-		require.Equal(t, 1, p.released)
+		require.Zero(t, p.selected)
+		require.Zero(t, p.released)
 	})
 	t.Run("普通错误不再次选号", func(t *testing.T) {
 		p := &countFixture{ctx: context.Background(), outcomes: []*AttemptFailure{{Cause: errors.New("read failed")}}}

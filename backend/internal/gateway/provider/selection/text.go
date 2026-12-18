@@ -15,6 +15,7 @@ import (
 
 // TextRequest carries the route and exclusions for one serial selection.
 type TextRequest struct {
+	RetryProviderID    int64
 	GroupID            *int64
 	RequestedModel     string
 	RoutingModel       string
@@ -29,6 +30,7 @@ type TextRequest struct {
 // SelectText uses the admitted group's basic or advanced scheduler. HTTP
 // continuation is always pinned to the originating credential.
 func (s *Compatible) SelectText(ctx context.Context, in TextRequest) (*gatewayprovider.SelectionResult, scheduler.PlatformDecision, error) {
+	ctx = scheduler.WithRetryProvider(ctx, in.RetryProviderID)
 	capability := in.RequiredCapability
 	if intent := requeststate.ImageIntentFromContext(ctx); capability == "" && !intent.Explicit && !intent.Infer {
 		capability = provider.OpenAIEndpointCapabilityTextGeneration

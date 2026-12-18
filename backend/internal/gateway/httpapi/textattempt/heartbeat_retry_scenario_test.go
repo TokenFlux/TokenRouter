@@ -114,7 +114,7 @@ func (p *heartbeatRetryPorts) CanAttempt() bool { return true }
 // Select returns a distinct provider and checks the failed target was excluded.
 // The fixture accepts exactly two attempts, preventing an accidental retry loop
 // from silently selecting additional providers or hanging the test.
-func (p *heartbeatRetryPorts) Select(excluded map[int64]struct{}) (textflow.Selection, error) {
+func (p *heartbeatRetryPorts) Select(excluded map[int64]struct{}, pin int64) (textflow.Selection, error) {
 	p.attempts++
 	require.LessOrEqual(p.t, p.attempts, 2)
 	if p.attempts == 2 {
@@ -449,7 +449,7 @@ func (p *heartbeatFailurePorts) CanAttempt() bool { return true }
 
 // Select supplies one provider on the first attempt and reports no available
 // providers once that provider is excluded, reproducing single-provider groups.
-func (p *heartbeatFailurePorts) Select(excluded map[int64]struct{}) (textflow.Selection, error) {
+func (p *heartbeatFailurePorts) Select(excluded map[int64]struct{}, pin int64) (textflow.Selection, error) {
 	p.attempts++
 	if _, seen := excluded[1]; seen || p.attempts > 1 {
 		return textflow.Selection{}, errors.New("no available providers")

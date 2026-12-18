@@ -3,33 +3,29 @@ package failover
 import (
 	"context"
 	"time"
-
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
-// state.go tracks request-local retry budgets and decides whether to retry,
-// switch providers, or stop. Same-provider eligibility combines a retry opt-in
-// with an optional time deadline and an error-specific count cap; a deadline
-// alone replaces the ordinary provider count window.
-//
-// Retry counts and exclusions stay local to one request loop. Each failed
-// attempt can spend its provider retry budget without consuming a switch.
-// Cancellation interrupts waits and ends recovery; temporary unscheduling is
-// delegated before a provider enters the failed set. Selection exhaustion can
-// reopen that set after a bounded-delay 503 recovery.
+// state.go owns retry accounting for one request. Decisions do not sleep or
+// hold resources. Callers release the completed attempt before waiting.
+type Action uint8
 
-// Failover actions drive the outer request loop; retry durations and limits
-// govern waits within one provider and recovery after the candidate set is
-// exhausted.
 const (
-	// FailoverContinue asks the caller to repeat the loop on the same or another
-	// provider.
-	FailoverContinue FailoverAction = iota
-	// FailoverExhausted asks the caller to return the final error response.
-	FailoverExhausted
-	// FailoverCanceled asks the caller to stop after cancellation.
-	FailoverCanceled
+	Stop Action = iota
+	RetrySameProvider
+	SwitchProvider
+	ReopenCandidates
+)
 
+// Decision binds a same-provider retry to its original identity. Only a
+// switch can spend another position in the request's provider budget.
+type Decision struct {
+	Action     Action
+	ProviderID int64
+	Delay      time.Duration
+	Reason     string
+}
+
+const (
 	// MaxSameProviderRetries is the default same-provider retry limit.
 	// Callers may override it with the provider pool retry count.
 	MaxSameProviderRetries = 3
@@ -49,11 +45,9 @@ type FailureInfo struct {
 	RetryableOnSameProvider bool // same-provider retry permission flag
 	RequestScopedTransient  bool // request-local transient backoff classification
 	// SameProviderRetryDelay overrides computed backoff when positive. That supplied
-	// duration is used directly, including values above the exponential delay cap.
+	// duration above the wait cap disallows same-provider retry.
 	SameProviderRetryDelay time.Duration // explicit retry wait duration
-	// SameProviderRetryDeadline and SameProviderRetryMax jointly constrain retries
-	// when a positive maximum is supplied. A deadline alone replaces the ordinary
-	// count limit; an elapsed deadline always refuses another same-provider attempt.
+	// Both deadline and count apply when present.
 	SameProviderRetryDeadline time.Time // optional retry admission deadline
 	SameProviderRetryMax      int       // optional error-specific retry count cap
 	RetryNext                 bool      // permission to continue outer recovery
@@ -78,14 +72,10 @@ type Observe func(context.Context, string, map[string]any)
 // The execution adapter supplies the provider-specific policy implementation.
 type TempUnscheduler[E Failure] interface {
 	// TempUnscheduleRetryableError applies provider-specific cooldown after a retryable
-	// failure exhausts its same-provider opportunity. HandleFailoverError calls it
+	// failure exhausts its same-provider opportunity. Recover calls it
 	// before adding that provider to the request's failed selection set.
 	TempUnscheduleRetryableError(ctx context.Context, providerID int64, failoverErr E)
 }
-
-// FailoverAction tells the outer request loop whether to continue, fail, or
-// cancel.
-type FailoverAction int
 
 // FailoverState retains counts, exclusions, and the latest failure for one
 // request. Its caller serializes access across selection and failure handling;
@@ -99,18 +89,16 @@ type FailoverState[E Failure] struct {
 	FailedProviderIDs      map[int64]struct{} // request-local failed provider exclusions
 	SameProviderRetryCount map[int64]int      // retry counts by provider identifier
 	LastFailoverErr        E                  // last classified upstream failure
-	selectionReopened      bool               // consumed once, including across group changes
+	selectionReopened      bool
+	deadlines              map[int64]time.Time
 	permanent              map[int64]struct{} // ineligible for a 503 reopening
 	firstOutputSwitches    int
-	oauth                  OAuth429State
 }
 
 // Recovery describes the actual selected credential and the failed exchange.
 type Recovery struct {
 	ProviderID  int64
-	Platform    string
 	RetryLimit  int
-	OAuth       OAuth429Provider
 	FirstOutput bool
 }
 
@@ -143,39 +131,14 @@ func SameProviderRetryDelayFor(failoverErr *FailureInfo, retryCount int) time.Du
 	return delay
 }
 
-// SameProviderRetryAllowed reports whether the failure permits another
-// same-provider attempt at retryCount. A missing failure, missing retry opt-in, or
-// elapsed deadline rejects the attempt before count limits are considered.
-//
-// A positive error-specific maximum requires a positive caller limit and
-// narrows it when smaller. A deadline without that maximum uses the remaining
-// time window even when the ordinary count limit is zero or exhausted. Without
-// either special rule, the positive caller limit governs admission using a
-// strict retryCount comparison.
-func SameProviderRetryAllowed(failoverErr *FailureInfo, retryCount, retryLimit int) bool {
-	if failoverErr == nil || !failoverErr.RetryableOnSameProvider {
+// SameProviderRetryAllowed enforces both limits. A deadline may shorten
+// the configured count window, but cannot extend it or enable a disabled pool.
+func SameProviderRetryAllowed(f *FailureInfo, count, limit int) bool {
+	if f == nil || !f.RetryableOnSameProvider || count >= EffectiveSameProviderRetryLimit(f, limit) {
 		return false
 	}
-	if !SameProviderRetryDeadlineAllows(failoverErr) {
-		return false
-	}
-	// Keep an explicit error cap alongside a deadline, so a future time window
-	// cannot bypass the caller's zero budget or a smaller permitted retry count.
-	if failoverErr.SameProviderRetryMax > 0 {
-		if retryLimit <= 0 {
-			return false
-		}
-		if failoverErr.SameProviderRetryMax < retryLimit {
-			retryLimit = failoverErr.SameProviderRetryMax
-		}
-		return retryCount < retryLimit
-	}
-	// An uncapped deadline grants retries by time alone, allowing the transient
-	// request window to continue even after the provider's ordinary count is spent.
-	if !failoverErr.SameProviderRetryDeadline.IsZero() {
-		return true
-	}
-	return retryLimit > 0 && retryCount < retryLimit
+	wait := SameProviderRetryDelayFor(f, count+1)
+	return wait <= MaxRequestScopedRetryDelay && (f.SameProviderRetryDeadline.IsZero() || time.Now().Add(wait).Before(f.SameProviderRetryDeadline))
 }
 
 // SameProviderRetryDeadlineAllows reports whether the retry deadline is absent
@@ -198,6 +161,7 @@ func NewFailoverState[E Failure](maxSwitches int, observers ...Observe) *Failove
 		MaxSwitches:            maxSwitches,
 		FailedProviderIDs:      make(map[int64]struct{}),
 		permanent:              make(map[int64]struct{}),
+		deadlines:              make(map[int64]time.Time),
 		SameProviderRetryCount: make(map[int64]int),
 	}
 }
@@ -209,136 +173,80 @@ func (s *FailoverState[E]) Exclude(id int64) {
 	s.permanent[id] = struct{}{}
 }
 
-// Recover applies request-wide limits before allowing a new selection.
-// A same-provider wait does not consume a provider switch.
-func (s *FailoverState[E]) Recover(ctx context.Context, service TempUnscheduler[E], attempt Recovery, err E) FailoverAction {
+// Recover classifies a completed exchange. Resource ownership and the
+// cancellation-aware wait remain with the caller.
+func (s *FailoverState[E]) Recover(ctx context.Context, service TempUnscheduler[E], attempt Recovery, err E) Decision {
 	if ctx.Err() != nil {
-		return FailoverCanceled
+		return Decision{Reason: "canceled"}
 	}
+	s.LastFailoverErr = err
 	policy := err.RetryFailure()
-	if policy == nil || !policy.RetryNext || FirstOutputExhausted(attempt.FirstOutput, &s.firstOutputSwitches) {
-		return FailoverExhausted
+	if policy == nil || !policy.RetryNext {
+		return Decision{Reason: "terminal"}
 	}
-	before := s.SwitchCount
-	limit := EffectiveSameProviderRetryLimit(policy, attempt.RetryLimit)
-	action := s.HandleFailoverError(ctx, service, attempt.ProviderID, attempt.Platform, limit, err)
-	if action == FailoverContinue && s.SwitchCount > before && StopOAuth429(attempt.OAuth, policy.StatusCode, s.SwitchCount, &s.oauth) {
-		return FailoverExhausted
+	if FirstOutputExhausted(attempt.FirstOutput, &s.firstOutputSwitches) {
+		return Decision{Reason: "first_output_exhausted"}
 	}
-	return action
-}
-
-// HandleFailoverError records the failure and returns the next action.
-// Callers serialize access and supply a classified error and a nonnil
-// context for waits. Retry exhaustion requires an adapter that can apply
-// the selected provider's cooldown.
-//
-// Admitted retries increment only their provider counter and wait with
-// cancellation. Otherwise the adapter applies retryable cooldown, the provider
-// enters the failed set, and the outer switch count advances when budget
-// remains. Antigravity adds a switch-count delay before continuing.
-func (s *FailoverState[E]) HandleFailoverError(
-	ctx context.Context,
-	gatewayService TempUnscheduler[E],
-	providerID int64,
-	platform string,
-	retryLimit int,
-	failoverErr E,
-) FailoverAction {
-	// End a canceled request before recording another provider failure or entering
-	// reselection, keeping client cancellation distinct from candidate exhaustion.
-	if ctx != nil && ctx.Err() != nil {
-		return FailoverCanceled
+	id := attempt.ProviderID
+	count := s.SameProviderRetryCount[id]
+	failure := *policy
+	if deadline := s.deadlines[id]; !deadline.IsZero() && (failure.SameProviderRetryDeadline.IsZero() || deadline.Before(failure.SameProviderRetryDeadline)) {
+		failure.SameProviderRetryDeadline = deadline
+	} else if !failure.SameProviderRetryDeadline.IsZero() {
+		s.deadlines[id] = failure.SameProviderRetryDeadline
 	}
-	s.LastFailoverErr = failoverErr
-
-	failure := failoverErr.RetryFailure()
-	if failure == nil || !failure.RetryNext {
-		return FailoverExhausted
-	}
-
-	// Keep an admitted provider available while its retry counter advances; outer
-	// exclusions and switch counts remain unchanged until this retry opportunity ends.
-	retryCount := s.SameProviderRetryCount[providerID]
-	if SameProviderRetryAllowed(failure, retryCount, retryLimit) {
-		s.SameProviderRetryCount[providerID]++
-		retryDelay := SameProviderRetryDelayFor(failure, s.SameProviderRetryCount[providerID])
-		s.emit(ctx, "gateway.failover_same_provider_retry", map[string]any{"provider_id": providerID, "upstream_status": failure.StatusCode, "same_provider_retry_count": s.SameProviderRetryCount[providerID], "same_provider_retry_max": retryLimit, "retry_delay": retryDelay})
-		if !SleepWithContext(ctx, retryDelay) {
-			return FailoverCanceled
-		}
-		return FailoverContinue
-	}
-
-	// Apply the adapter's retryable cooldown before excluding the provider locally,
-	// so later selection sees the health decision when this retry opportunity ends.
-	if failure.RetryableOnSameProvider && gatewayService != nil {
-		gatewayService.TempUnscheduleRetryableError(ctx, providerID, failoverErr)
-	}
-
-	if failure.StatusCode == 503 {
-		s.FailedProviderIDs[providerID] = struct{}{}
-	} else {
-		s.Exclude(providerID)
-	}
-
-	if s.SwitchCount >= s.MaxSwitches {
-		return FailoverExhausted
-	}
-
-	s.SwitchCount++
-	s.emit(ctx, "gateway.failover_switch_provider", map[string]any{"provider_id": providerID, "upstream_status": failure.StatusCode, "switch_count": s.SwitchCount, "max_switches": s.MaxSwitches})
-
-	// Pace Antigravity reselection using the consumed outer switch count; the first
-	// switch has no delay, and cancellation stops a later scheduled wait.
-	if platform == capability.PlatformAntigravity {
-		delay := time.Duration(s.SwitchCount-1) * time.Second
-		if !SleepWithContext(ctx, delay) {
-			return FailoverCanceled
+	if SameProviderRetryAllowed(&failure, count, attempt.RetryLimit) {
+		delay := SameProviderRetryDelayFor(&failure, count+1)
+		if deadline, ok := ctx.Deadline(); !ok || time.Now().Add(delay).Before(deadline) {
+			s.SameProviderRetryCount[id]++
+			s.emit(ctx, "gateway.failover_same_provider_retry", map[string]any{"provider_id": id, "upstream_status": failure.StatusCode, "same_provider_retry_count": count + 1, "same_provider_retry_max": EffectiveSameProviderRetryLimit(&failure, attempt.RetryLimit), "retry_delay": delay})
+			return Decision{Action: RetrySameProvider, ProviderID: id, Delay: delay}
 		}
 	}
-
-	return FailoverContinue
+	if failure.RetryableOnSameProvider && service != nil {
+		service.TempUnscheduleRetryableError(ctx, id, err)
+	}
+	return s.Switch(ctx, id)
 }
 
-// HandleSelectionExhausted returns cancellation, exhaustion, or a reopened
-// selection action after the last failure. Callers use a nonnil context and a
-// Failure implementation whose zero value tolerates RetryFailure, because
-// selection can fail before an upstream error exists.
-//
-// A recorded 503 permits a two-second wait when the consumed switch count has
-// not exceeded its maximum. Successful waiting reopens only transient 503
-// exclusions. Hard rejections and consumed budgets remain in force across
-// subsequent attempts. A group change cannot renew this one-shot allowance.
-func (s *FailoverState[E]) HandleSelectionExhausted(ctx context.Context) FailoverAction {
-	// Preserve the request's cancellation result before interpreting its stored
-	// failure; a canceled selection must not reopen the provider set for recovery.
+// Switch also handles an unavailable pinned target. It consumes the same
+// switch allowance as an ordinary upstream failure without a second penalty.
+func (s *FailoverState[E]) Switch(ctx context.Context, id int64) Decision {
 	if ctx.Err() != nil {
-		return FailoverCanceled
+		return Decision{Reason: "canceled"}
 	}
+	f := s.LastFailoverErr.RetryFailure()
+	if f == nil || !f.RetryNext {
+		return Decision{Reason: "terminal"}
+	}
+	if f.StatusCode == 503 {
+		s.FailedProviderIDs[id] = struct{}{}
+	} else {
+		s.Exclude(id)
+	}
+	if s.SwitchCount >= s.MaxSwitches {
+		return Decision{Reason: "switch_limit"}
+	}
+	s.SwitchCount++
+	s.emit(ctx, "gateway.failover_switch_provider", map[string]any{"provider_id": id, "upstream_status": f.StatusCode, "switch_count": s.SwitchCount, "max_switches": s.MaxSwitches})
+	return Decision{Action: SwitchProvider}
+}
 
-	failure := s.LastFailoverErr.RetryFailure()
-	if !s.selectionReopened &&
-		failure != nil &&
-		failure.RetryNext && failure.StatusCode == 503 &&
-		s.SwitchCount <= s.MaxSwitches {
-		s.emit(ctx, "gateway.failover_single_provider_backoff", map[string]any{"backoff_delay": SingleProviderBackoffDelay, "switch_count": s.SwitchCount, "max_switches": s.MaxSwitches})
-		if !SleepWithContext(ctx, SingleProviderBackoffDelay) {
-			return FailoverCanceled
-		}
-		s.emit(ctx, "gateway.failover_single_provider_retry", map[string]any{"switch_count": s.SwitchCount, "max_switches": s.MaxSwitches})
-		// Reopen the candidate set once after the wait succeeds and mark the
-		// reopen so an immediate follow-up selection failure exhausts instead of
-		// refreshing the request-wide reopening allowance.
-		for id := range s.FailedProviderIDs {
-			if _, hard := s.permanent[id]; !hard {
-				delete(s.FailedProviderIDs, id)
-			}
-		}
-		s.selectionReopened = true
-		return FailoverContinue
+// SelectionExhausted can reopen only temporary exclusions from an admitted
+// 503 switch. It never recharges retry, switch or first-output budgets.
+func (s *FailoverState[E]) SelectionExhausted(ctx context.Context) Decision {
+	f := s.LastFailoverErr.RetryFailure()
+	if ctx.Err() != nil || s.selectionReopened || f == nil || !f.RetryNext || f.StatusCode != 503 || s.SwitchCount == 0 || len(s.FailedProviderIDs) <= len(s.permanent) {
+		return Decision{Reason: "exhausted"}
 	}
-	return FailoverExhausted
+	s.selectionReopened = true
+	for id := range s.FailedProviderIDs {
+		if _, hard := s.permanent[id]; !hard {
+			delete(s.FailedProviderIDs, id)
+		}
+	}
+	s.emit(ctx, "gateway.failover_single_provider_backoff", map[string]any{"backoff_delay": SingleProviderBackoffDelay, "switch_count": s.SwitchCount, "max_switches": s.MaxSwitches})
+	return Decision{Action: ReopenCandidates, Delay: SingleProviderBackoffDelay}
 }
 
 // SleepWithContext waits for a positive duration and reports whether its timer

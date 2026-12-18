@@ -43,7 +43,7 @@ func (*responseFixture) CanAttempt() bool { return true }
 // selected identifiers. skipFirst marks its first captured candidate
 // unsupported, while repeated excluded-provider enforcement beyond these two
 // choices remains outside this fixture.
-func (p *responseFixture) Select(excluded map[int64]struct{}) (Selection, error) {
+func (p *responseFixture) Select(excluded map[int64]struct{}, pin int64) (Selection, error) {
 	p.selected++
 	if p.selectErrAt > 0 && p.selected >= p.selectErrAt {
 		if p.selected > 1 && len(excluded) == 0 {

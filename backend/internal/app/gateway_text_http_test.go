@@ -609,7 +609,7 @@ func TestResponsesGrok429FailoverIsBounded(t *testing.T) {
 		require.Equal(t, []int64{801}, repo.rateLimitedProviderIDs())
 	})
 
-	t.Run("two rate limited providers stop without sweeping the pool", func(t *testing.T) {
+	t.Run("two rate limited providers can switch to a healthy third", func(t *testing.T) {
 		_, repo, upstream, router, cleanup := newGrokCredentialFailoverHandler(t, "all_429")
 		defer cleanup()
 		recorder := httptest.NewRecorder()
@@ -618,8 +618,8 @@ func TestResponsesGrok429FailoverIsBounded(t *testing.T) {
 
 		router.ServeHTTP(recorder, req)
 
-		require.Equal(t, http.StatusTooManyRequests, recorder.Code, recorder.Body.String())
-		require.Equal(t, []int64{801, 802}, upstream.providerHits())
+		require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+		require.Equal(t, []int64{801, 802, 803}, upstream.providerHits())
 		require.Equal(t, []int64{801, 802}, repo.rateLimitedProviderIDs())
 		require.NotContains(t, recorder.Body.String(), "expired")
 		require.NotContains(t, recorder.Body.String(), "healthy-access")
@@ -659,7 +659,7 @@ func TestResponsesGrok402FailoverCooldown(t *testing.T) {
 // server errors and an API-key provider. It checks the observed provider
 // sequence and success or safe failure under each retry order.
 func TestResponsesGrok429FailoverHandlesMixedStatuses(t *testing.T) {
-	t.Run("429 then 500 stops after the bounded followup", func(t *testing.T) {
+	t.Run("429 then 500 permits a healthy third provider", func(t *testing.T) {
 		_, _, upstream, router, cleanup := newGrokCredentialFailoverHandler(t, "mixed_429_500")
 		defer cleanup()
 		recorder := httptest.NewRecorder()
@@ -668,8 +668,8 @@ func TestResponsesGrok429FailoverHandlesMixedStatuses(t *testing.T) {
 
 		router.ServeHTTP(recorder, req)
 
-		require.Equal(t, http.StatusBadGateway, recorder.Code, recorder.Body.String())
-		require.Equal(t, []int64{801, 802}, upstream.providerHits())
+		require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+		require.Equal(t, []int64{801, 802, 803}, upstream.providerHits())
 		require.NotContains(t, recorder.Body.String(), "upstream unavailable")
 	})
 
@@ -686,7 +686,7 @@ func TestResponsesGrok429FailoverHandlesMixedStatuses(t *testing.T) {
 		require.Equal(t, []int64{801, 802, 803}, upstream.providerHits())
 	})
 
-	t.Run("OAuth 429 then API-key failure cannot bypass the bound", func(t *testing.T) {
+	t.Run("OAuth 429 then API-key failure uses the same switch budget", func(t *testing.T) {
 		_, _, upstream, router, cleanup := newGrokCredentialFailoverHandler(t, "oauth_429_apikey_500")
 		defer cleanup()
 		recorder := httptest.NewRecorder()
@@ -695,8 +695,8 @@ func TestResponsesGrok429FailoverHandlesMixedStatuses(t *testing.T) {
 
 		router.ServeHTTP(recorder, req)
 
-		require.Equal(t, http.StatusBadGateway, recorder.Code, recorder.Body.String())
-		require.Equal(t, []int64{801, 802}, upstream.providerHits())
+		require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+		require.Equal(t, []int64{801, 802, 803}, upstream.providerHits())
 	})
 }
 
@@ -815,9 +815,9 @@ func TestGatewayChatCredentialStopDoesNotSelectAnotherProviderAndReturnsSafe503(
 		ClientMessage:      "invalid_client client_secret=must-not-leak",
 	}
 	state := failover.NewFailoverState[*forwardcore.UpstreamFailoverError](3, gatewaytelemetry.Failover)
-	action := state.HandleFailoverError(context.Background(), &mockTempUnscheduler{}, 71, capability.PlatformGrok, 0, stopErr)
+	action := state.Recover(context.Background(), &mockTempUnscheduler{}, failover.Recovery{ProviderID: 71}, stopErr)
 
-	require.Equal(t, failover.FailoverExhausted, action)
+	require.Equal(t, failover.Stop, action.Action)
 	require.Zero(t, state.SwitchCount)
 	require.Empty(t, state.FailedProviderIDs)
 

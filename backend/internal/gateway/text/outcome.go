@@ -21,9 +21,8 @@ type AttemptFailure struct {
 // Selection captures one chosen provider, optional route plan, and
 // same-provider retry limit.
 type Selection struct {
-	Available bool                      // a usable target was selected
-	Skip      *AttemptFailure           // hard rejection before forwarding
-	OAuth     failover.OAuth429Provider // credential-specific recovery limits
+	Available bool            // a usable target was selected
+	Skip      *AttemptFailure // hard rejection before forwarding
 	// Plan and PlanProvided are captured together. PlanProvided tells consumers
 	// whether the adapter supplied an admitted candidate; the loop retains the
 	// value even when that flag is false.

@@ -403,8 +403,16 @@ func TestNativeGeminiConsecutive429SelectionExhaustedReturns429AndUpstreamOpsAtt
 		forwardCalls := 0
 		runtime := New(Bindings{
 			Selection: SelectionPorts{
-				SelectText: func(context.Context, selection.TextRequest) (*gatewayprovider.SelectionResult, scheduler.PlatformDecision, error) {
+				SelectText: func(_ context.Context, in selection.TextRequest) (*gatewayprovider.SelectionResult, scheduler.PlatformDecision, error) {
 					selectCalls++
+					if selectCalls >= 2 && selectCalls <= 4 {
+						require.Equal(t, antigravityProvider.Record.ID, in.RetryProviderID)
+					} else {
+						require.Zero(t, in.RetryProviderID)
+					}
+					if selectCalls == 5 {
+						require.Contains(t, in.Excluded, antigravityProvider.Record.ID)
+					}
 					if selectCalls <= 3 {
 						return &gatewayprovider.SelectionResult{Provider: antigravityProvider, Acquired: true, ReleaseFunc: func() {}}, scheduler.PlatformDecision{}, nil
 					}
@@ -456,7 +464,7 @@ func TestNativeGeminiConsecutive429SelectionExhaustedReturns429AndUpstreamOpsAtt
 		require.ErrorIs(t, runErr, scheduler.ErrNoAvailableProviders)
 
 		require.Equal(t, 3, forwardCalls)
-		require.Equal(t, 4, selectCalls)
+		require.Equal(t, 5, selectCalls)
 		require.Equal(t, http.StatusTooManyRequests, rec.Code)
 		require.Contains(t, rec.Body.String(), `"status":"RESOURCE_EXHAUSTED"`)
 		require.NotContains(t, rec.Body.String(), "does not support the requested model")
@@ -859,10 +867,10 @@ func TestNativeGeminiAttemptBridge_ConvertedGenerateAndCountTokens(t *testing.T)
 		}
 
 		// First selection switches from provider 101 -> 404; second selection retries same provider 404.
-		_, err := bridge.Select(nil)
+		_, err := bridge.Select(nil, 0)
 		require.NoError(t, err)
 		require.True(t, bridge.cleanNativeSignatures)
-		_, err = bridge.Select(nil)
+		_, err = bridge.Select(nil, 0)
 		require.NoError(t, err)
 		require.True(t, bridge.cleanNativeSignatures, "same-provider retry must retain bare-signature cleanup latch")
 

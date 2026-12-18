@@ -2,6 +2,9 @@ package text
 
 import (
 	"context"
+	"errors"
+
+	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 )
@@ -31,7 +34,7 @@ type CountPorts interface {
 	// Select captures a counting target using excluded provider identifiers and
 	// returns its candidate metadata. It acquires no request slot; failed
 	// selection is reported with the last classified attempt evidence.
-	Select(map[int64]struct{}) (Selection, error)
+	Select(map[int64]struct{}, int64) (Selection, error)
 	// SelectionFailed handles a counting selection error and any preceding
 	// classified failure. It owns final output for initial or exhausted selection,
 	// and the loop ends without forwarding another target.
@@ -79,13 +82,29 @@ type CountPorts interface {
 // funds work.
 func RunCountTokens(p CountPorts, maxSwitches int, observe failover.Observe) {
 	state := failover.NewFailoverState[*AttemptFailure](maxSwitches, observe)
+	var pin int64
 	for {
-		selected, err := p.Select(state.FailedProviderIDs)
+		if p.Context().Err() != nil {
+			p.Canceled()
+			return
+		}
+		selected, err := p.Select(state.FailedProviderIDs, pin)
 		if err != nil {
+			if pin != 0 && errors.Is(err, scheduler.ErrNoAvailableProviders) && state.Switch(p.Context(), pin).Action == failover.SwitchProvider {
+				pin = 0
+				continue
+			}
 			p.SelectionFailed(err, state.LastFailoverErr)
 			return
 		}
+		if pin != 0 && selected.Provider.ID != pin {
+			p.ReleaseSession(selected)
+			p.SelectionFailed(scheduler.ErrNoAvailableProviders, state.LastFailoverErr)
+			return
+		}
+		pin = 0
 		if !p.Prepare(selected) {
+			p.ReleaseSession(selected)
 			return
 		}
 		failure := p.Forward(selected)
@@ -97,18 +116,23 @@ func RunCountTokens(p CountPorts, maxSwitches int, observe failover.Observe) {
 			p.ReleaseSession(selected)
 			return
 		}
-		action := state.HandleFailoverError(p.Context(), p, selected.Provider.ID, selected.Provider.Platform, selected.RetryLimit, failure)
-		// Retire the failed count session before terminal handling or reselection,
-		// including canceled requests whose concrete adapter performs detached cleanup.
 		p.ReleaseSession(selected)
-		switch action {
-		case failover.FailoverContinue:
-			continue
-		case failover.FailoverCanceled:
+		decision := state.Recover(p.Context(), p, failover.Recovery{ProviderID: selected.Provider.ID, RetryLimit: selected.RetryLimit}, failure)
+		if p.Context().Err() != nil {
 			p.Canceled()
 			return
+		}
+		switch decision.Action {
+		case failover.RetrySameProvider:
+			pin = decision.ProviderID
+			if !failover.SleepWithContext(p.Context(), decision.Delay) {
+				p.Canceled()
+				return
+			}
+		case failover.SwitchProvider:
+			continue
 		default:
-			p.Exhausted(selected, state.LastFailoverErr)
+			p.Exhausted(selected, failure)
 			return
 		}
 	}

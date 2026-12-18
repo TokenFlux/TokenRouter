@@ -14,9 +14,6 @@ import (
 // admission.go binds attempt capacity and checks replay safety against delivered output.
 
 func (b *textSession) Acquire() bool {
-	if b.sessionAttempts != nil && b.bindings.Sessions.Track != nil {
-		b.bindings.Sessions.Track(b.sessionAttempts, b.provider, b.sessionHash)
-	}
 	resources := *b.support()
 	if b.geminiConcurrency != nil {
 		resources.Concurrency = b.geminiConcurrency

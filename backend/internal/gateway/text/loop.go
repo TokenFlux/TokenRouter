@@ -19,7 +19,7 @@ type Ports interface {
 	Begin()
 	Finish(served bool)
 	CanAttempt() bool
-	Select(map[int64]struct{}) (Selection, error)
+	Select(map[int64]struct{}, int64) (Selection, error)
 	Acquire() bool
 	Forward() Outcome
 	RecoveryPorts
@@ -53,11 +53,12 @@ func Run(options Options, p Ports) (result execution.ExecutionResult, err error)
 	p.Begin()
 	state := failover.NewFailoverState[*AttemptFailure](options.MaxSwitches, options.Observe)
 	var skipped *AttemptFailure
+	var pin int64
 	for {
 		if !p.CanAttempt() {
 			return result, rejected(p.Context().Err())
 		}
-		selected, selectErr := p.Select(state.FailedProviderIDs)
+		selected, selectErr := p.Select(state.FailedProviderIDs, pin)
 		if selectErr != nil {
 			if !p.CanAttempt() {
 				return result, rejected(p.Context().Err())
@@ -66,12 +67,22 @@ func Run(options Options, p Ports) (result execution.ExecutionResult, err error)
 			// provider set. Business/credential and protocol errors are terminal.
 			last := state.LastFailoverErr
 			if last != nil && errors.Is(selectErr, scheduler.ErrNoAvailableProviders) {
-				switch state.HandleSelectionExhausted(p.Context()) {
-				case failover.FailoverContinue:
+				if pin != 0 {
+					decision := state.Switch(p.Context(), pin)
+					if decision.Action != failover.SwitchProvider {
+						p.Exhausted(last)
+						return result, last.Cause
+					}
+					p.Switched(last, state.SwitchCount, state.MaxSwitches)
+					pin = 0
 					continue
-				case failover.FailoverCanceled:
-					p.CanAttempt()
-					return result, rejected(p.Context().Err())
+				}
+				if decision := state.SelectionExhausted(p.Context()); decision.Action == failover.ReopenCandidates {
+					if !failover.SleepWithContext(p.Context(), decision.Delay) {
+						p.CanAttempt()
+						return result, rejected(p.Context().Err())
+					}
+					continue
 				}
 			}
 			if last == nil {
@@ -80,9 +91,10 @@ func Run(options Options, p Ports) (result execution.ExecutionResult, err error)
 			p.SelectionFailure(selectErr, len(state.FailedProviderIDs), last)
 			return result, selectErr
 		}
-		if !selected.Available {
+		if !selected.Available || pin != 0 && selected.Provider.ID != pin {
 			return result, ErrExecutionRejected
 		}
+		pin = 0
 		if selected.Skip != nil {
 			state.Exclude(selected.Provider.ID)
 			skipped = selected.Skip
@@ -108,21 +120,22 @@ func Run(options Options, p Ports) (result execution.ExecutionResult, err error)
 				if !p.RetryReady(failure) {
 					return result, out.Err
 				}
-				previous := state.SwitchCount
-				action := state.Recover(p.Context(), p, failover.Recovery{
-					ProviderID: selected.Provider.ID, Platform: selected.Provider.Platform,
-					RetryLimit: selected.RetryLimit, OAuth: selected.OAuth, FirstOutput: out.FirstOutputRecovery,
-				}, failure)
-				switch action {
-				case failover.FailoverContinue:
-					if state.SwitchCount > previous {
-						p.Switched(failure, state.SwitchCount, state.MaxSwitches)
+				decision := state.Recover(p.Context(), p, failover.Recovery{ProviderID: selected.Provider.ID, RetryLimit: selected.RetryLimit, FirstOutput: out.FirstOutputRecovery}, failure)
+				switch decision.Action {
+				case failover.RetrySameProvider:
+					pin = decision.ProviderID
+					if !failover.SleepWithContext(p.Context(), decision.Delay) {
+						p.CanAttempt()
+						return result, rejected(p.Context().Err())
 					}
 					continue
-				case failover.FailoverCanceled:
-					p.CanAttempt()
-					return result, rejected(p.Context().Err())
+				case failover.SwitchProvider:
+					p.Switched(failure, state.SwitchCount, state.MaxSwitches)
+					continue
 				default:
+					if !p.CanAttempt() {
+						return result, rejected(p.Context().Err())
+					}
 					p.Exhausted(failure)
 					return result, out.Err
 				}

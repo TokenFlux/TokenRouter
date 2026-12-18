@@ -527,6 +527,9 @@ func (s *GenericSelector) Select(ctx context.Context, input SelectionInput) (*Fl
 		providerByID[providers[i].ID] = &providers[i]
 	}
 	isExcluded := func(providerID int64) bool {
+		if pin := RetryProvider(ctx); pin != 0 && pin != providerID {
+			return true
+		}
 		if excludedIDs == nil {
 			return false
 		}

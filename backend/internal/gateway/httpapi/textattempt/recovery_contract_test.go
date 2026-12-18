@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
@@ -104,8 +106,13 @@ func (s *reviewLiveSessions) RegisterSession(_ context.Context, id int64, _ stri
 	return true, nil
 }
 func TestRecoveryRealSelection(t *testing.T) {
+	for _, mode := range []routing.GroupSchedulerType{routing.GroupSchedulerTypeBasic, routing.GroupSchedulerTypeAdvanced} {
+		t.Run(string(mode), func(t *testing.T) { testProviderDisappearsDuringRetry(t, mode) })
+	}
+}
+func testProviderDisappearsDuringRetry(t *testing.T, mode routing.GroupSchedulerType) {
 	sessions := &reviewLiveSessions{}
-	group := &routing.Group{ID: 91, Hydrated: true, Status: routing.StatusActive, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages}}
+	group := &routing.Group{ID: 91, Hydrated: true, SchedulerType: mode, Status: routing.StatusActive, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages}}
 	repo := &reviewRepo{}
 	for i := 1; i <= 3; i++ {
 		p := gatewayprovider.NewExecutionProvider(&provider.Record{ID: int64(i), Priority: i, Platform: "anthropic", Type: "oauth", Status: provider.StatusActive, Schedulable: true, Concurrency: 2, GroupIDs: []int64{91}, Extra: map[string]any{"max_sessions": 1}, Credentials: map[string]any{"model_whitelist": []string{"*"}}})
@@ -134,9 +141,10 @@ func TestRecoveryRealSelection(t *testing.T) {
 	s := &textSession{bindings: rt.bindings, c: c, source: protocol.ProtocolAnthropicMessages, reqLog: zap.NewNop(), streamStarted: new(bool), apiKey: &apikey.APIKey{ID: 1, Group: group, GroupID: &group.ID}, reqModel: "claude-test", forwardModel: "claude-test", sessionHash: "user-session"}
 	out, err := text.Run(text.Options{MaxSwitches: 1}, s)
 	t.Logf("max=1 provider sequence=%v switches=%d servedBy=%d registered=%v sessionsUnregistered=%v err=%v", attempts, s.switchCount, out.Provider.ID, sessions.registered, sessions.dropped, err)
-	if out.Provider.ID != 3 || s.switchCount != 1 || len(sessions.dropped) != 1 {
-		t.Fatal("reselection baseline changed")
-	}
+	require.Error(t, err)
+	require.Equal(t, []int64{1, 2}, attempts)
+	require.Equal(t, 1, s.switchCount)
+	require.ElementsMatch(t, sessions.registered, sessions.dropped)
 }
 func TestRecoveryMessageCapabilityFailure(t *testing.T) {
 	for _, proto := range []protocol.ProtocolID{protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIChatCompletions, protocol.ProtocolGeminiGenerateContent} {
@@ -153,12 +161,12 @@ func TestRecoveryMessageCapabilityFailure(t *testing.T) {
 }
 func TestRecoveryGrokBudget(t *testing.T) {
 	s := failover.NewFailoverState[*text.AttemptFailure](10)
-	a := failover.Recovery{ProviderID: 1, OAuth: failover.OAuth429Provider{Grok: true}}
+	a := failover.Recovery{ProviderID: 1}
 	b := failover.Recovery{ProviderID: 2, RetryLimit: 3}
 	first := s.Recover(t.Context(), nil, a, &text.AttemptFailure{Cause: errors.New("quota"), Policy: &failover.FailureInfo{StatusCode: 429, RetryNext: true}})
 	second := s.Recover(t.Context(), nil, b, &text.AttemptFailure{Cause: errors.New("unavailable"), Policy: &failover.FailureInfo{StatusCode: 503, RetryNext: true, RetryableOnSameProvider: true, SameProviderRetryDelay: time.Millisecond}})
-	t.Logf("next provider allowed=%v retry after followup allowed=%v switches=%d", first == failover.FailoverContinue, second == failover.FailoverContinue, s.SwitchCount)
-	if first != failover.FailoverContinue || second != failover.FailoverContinue {
+	t.Logf("next provider allowed=%v retry after followup allowed=%v switches=%d", first.Action == failover.SwitchProvider, second.Action == failover.RetrySameProvider, s.SwitchCount)
+	if first.Action != failover.SwitchProvider || second.Action != failover.RetrySameProvider || second.ProviderID != 2 {
 		t.Error("unexpected retry sequence")
 	}
 }

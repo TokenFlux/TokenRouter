@@ -25,7 +25,7 @@ type recoveryFixture struct {
 
 func (p *recoveryFixture) Finish(served bool) { p.served = served }
 
-func (p *recoveryFixture) Select(ids map[int64]struct{}) (Selection, error) {
+func (p *recoveryFixture) Select(ids map[int64]struct{}, pin int64) (Selection, error) {
 	p.attempts++
 	if p.attempts > 8 {
 		panic("unexpected selection loop")

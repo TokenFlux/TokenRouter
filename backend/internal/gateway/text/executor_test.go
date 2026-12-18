@@ -57,8 +57,8 @@ type hookedResponseRuntime struct {
 // Select delegates fixture selection and copies the supplied plan into the
 // returned candidate when present. The copy captures scalar plan identity
 // before Forward mutates the shared source pointer for the test.
-func (p *plannedResponseSession) Select(excluded map[int64]struct{}) (Selection, error) {
-	s, e := p.responseFixture.Select(excluded)
+func (p *plannedResponseSession) Select(excluded map[int64]struct{}, pin int64) (Selection, error) {
+	s, e := p.responseFixture.Select(excluded, pin)
 	if p.plan != nil {
 		s.Plan = *p.plan
 		s.PlanProvided = true

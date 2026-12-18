@@ -467,6 +467,9 @@ func (s *Compatible) selectProviderWithSchedulerForRouting(
 	platform string,
 	previousResponseCanMove bool,
 ) (selection *gatewayprovider.SelectionResult, decision schedulercore.PlatformDecision, err error) {
+	if pin := schedulercore.RetryProvider(ctx); pin != 0 {
+		ctx = context.WithValue(ctx, preferredProvidersKey{}, map[int64]struct{}{pin: {}})
+	}
 	ctx, capabilities := withCapabilitySelection(ctx)
 	// Retain typed admission failures until candidate selection has exhausted the
 	// pool; a supported route leaves capacity errors under scheduler control.
@@ -509,6 +512,12 @@ func (s *Compatible) selectProviderWithSchedulerForRouting(
 	excludedIDs = cloneExcludedProviderIDs(excludedIDs)
 	for {
 		selection, decision, err = s.selectProviderWithSchedulerForRoutingOnce(ctx, groupID, previousResponseID, sessionHash, requestedModel, routingModel, excludedIDs, requiredTransport, requiredCapability, requireCompact, platform, previousResponseCanMove)
+		if pin := schedulercore.RetryProvider(ctx); pin != 0 && selection != nil && selection.Provider != nil && selection.Provider.Record.ID != pin {
+			if selection.ReleaseFunc != nil {
+				selection.ReleaseFunc()
+			}
+			return nil, decision, schedulercore.ErrNoAvailableProviders
+		}
 		if err != nil || selection == nil || selection.Provider == nil || s.generic == nil || s.generic.checkAndRegisterSession(ctx, selection.Provider, sessionHash) {
 			break
 		}
@@ -523,7 +532,7 @@ func (s *Compatible) selectProviderWithSchedulerForRouting(
 		excludedIDs[selection.Provider.Record.ID] = struct{}{}
 	}
 
-	if err == nil || openAIProxyStreamQuarantineBypassed(ctx) {
+	if err == nil || schedulercore.RetryProvider(ctx) != 0 || openAIProxyStreamQuarantineBypassed(ctx) {
 		return selection, decision, err
 	}
 	if !errors.Is(err, schedulercore.ErrNoAvailableProviders) && !errors.Is(err, schedulercore.ErrNoAvailableCompactProviders) {
