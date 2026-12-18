@@ -13,7 +13,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/googleforward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
@@ -39,8 +39,8 @@ import (
 
 // AntigravityOutput holds the current HTTP request and fixed output options.
 type AntigravityOutput struct {
-	GoogleOutput                       // synchronous request output
-	Options      googleforward.Options // fixed diagnostic output settings
+	GoogleOutput                         // synchronous request output
+	Options      generatecontent.Options // fixed diagnostic output settings
 }
 
 // ClaudeError marks final presentation committed and writes an Anthropic error

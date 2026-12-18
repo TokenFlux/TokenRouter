@@ -74,12 +74,12 @@ backend/
 │   │   ├── moderationflow/                              网关审核主体、Cyber 标记与完成输入
 │   │   ├── promptpolicy/                                用户提示词替换及运行规则缓存
 │   │   ├── provider/                                    组合提供商、路由、传输与平台执行的具体适配
-│   │   │   ├── googleforward/                           Gemini 与 Antigravity 请求准备和协议执行适配
-│   │   │   ├── grokforward/                             Grok 请求组合及 Responses 转换适配
-│   │   │   ├── imageforward/                            网关与创作台共享的生图 IR 适配、上游执行、健康与诊断
-│   │   │   ├── messageforward/                          Anthropic Messages、计数和兼容协议执行适配
+│   │   │   ├── generatecontent/                         Gemini 与 Antigravity 请求准备和协议执行适配
+│   │   │   ├── chat/                                    Chat 原生与转换请求执行
+│   │   │   ├── images/                                  网关与创作台共享的生图 IR 适配、上游执行、健康与诊断
+│   │   │   ├── messages/                                Anthropic Messages、计数和兼容协议执行适配
 │   │   │   ├── modelidentity/                           平台模型别名、推理身份和定价身份
-│   │   │   ├── openaiforward/                           OpenAI 兼容文本、透传及各协议单次执行适配
+│   │   │   ├── responses/                               Responses 原生、转换、透传与 Grok 专用执行适配
 │   │   │   ├── requestdebug/                            请求调试追踪和文件句柄管理
 │   │   │   ├── selection/                               通用、OpenAI/Grok、Gemini 选号和诊断数据
 │   │   │   └── transport/                               请求级出站策略与平台 HTTP 传输组合

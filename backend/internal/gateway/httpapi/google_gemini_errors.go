@@ -15,7 +15,7 @@ import (
 	"github.com/tidwall/sjson"
 
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/googleforward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
@@ -48,8 +48,8 @@ const googleErrorWrittenKey = "google_final_error_written"
 
 // GeminiOutput holds the current HTTP request and fixed output options.
 type GeminiOutput struct {
-	GoogleOutput                       // synchronous request output
-	Options      googleforward.Options // fixed error presentation settings
+	GoogleOutput                         // synchronous request output
+	Options      generatecontent.Options // fixed error presentation settings
 }
 
 // GeminiCustomCodeSkippedError records the rejected upstream status, request

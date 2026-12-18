@@ -14,7 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	openaiexecution "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
+	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -39,7 +39,7 @@ func (s *OpenAITextExecutor) Passthrough(ctx context.Context, c *gin.Context, pr
 // passthroughWithPreludeState runs one passthrough attempt while forwarding
 // compatibility markers already satisfied during PreparePrelude.
 func (s *OpenAITextExecutor) passthroughWithPreludeState(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, body, canonicalImageIntentBody []byte, reqModel string, attemptImageIntentInvalidated bool, reasoningEffort *string, reqStream bool, startTime time.Time, sanitizedSchemasPlatform string, sanitizedReasoningReplay, sanitizedInputItemIDs bool, tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult) (*gatewayexecution.Observation, error) {
-	input := openaiexecution.PassthroughInput{
+	input := gatewayresponses.PassthroughInput{
 		Body:                         body,
 		CanonicalImageIntentBody:     canonicalImageIntentBody,
 		Model:                        reqModel,
@@ -52,7 +52,7 @@ func (s *OpenAITextExecutor) passthroughWithPreludeState(ctx context.Context, c 
 		SanitizedInputItemIDs:        sanitizedInputItemIDs,
 	}
 	p := &openAIPassthroughExecutionAdapter{openAIMessagesExecutionAdapter: &openAIMessagesExecutionAdapter{s: s, c: c, provider: provider, tls: tlsRouterMatch}}
-	result, err := openaiexecution.RunPassthrough(ctx, input, p)
+	result, err := gatewayresponses.RunPassthrough(ctx, input, p)
 	out := result.DetachUsage()
 	captureResponseModel(c, out)
 	return out, err
@@ -98,7 +98,7 @@ func logOpenAIPassthroughInstructionsRejected(
 // retry statuses participate through the provider callback; callers still
 // enforce commitment and output rules before starting another attempt.
 func shouldFailoverOpenAIPassthroughResponse(provider *gatewayprovider.ExecutionProvider, status int, body []byte) bool {
-	return openaiexecution.ShouldFailoverPassthrough(status, body, openaiexecution.PassthroughFailureOptions{
+	return gatewayresponses.ShouldFailoverPassthrough(status, body, gatewayresponses.PassthroughFailureOptions{
 		APIKey:        provider != nil && provider.Record.Type == capability.ProviderTypeAPIKey,
 		Cyber:         func(b []byte) bool { hit, _, _ := openai.DetectOpenAICyberPolicy(b); return hit },
 		ContextWindow: func(b []byte) bool { return openai.IsOpenAIContextWindowError("", b) },

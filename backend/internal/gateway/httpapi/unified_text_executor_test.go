@@ -20,8 +20,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/googleforward"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messageforward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/searchtools"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
@@ -210,9 +210,9 @@ func TestUnifiedTextDispatchUsesSelectedProvider(t *testing.T) {
 			executor := &UnifiedTextExecutor{}
 			switch tt.platform {
 			case "anthropic":
-				executor.Anthropic = NewMessagesExecutor(messageforward.NewRuntime(messageforward.Dependencies{Search: searchtools.NewEmulator(unifiedSearchSource{}, nil, nil, nil, nil, nil), Credentials: &provider.MessageCredentialSource{}, Transport: transport, Deferred: &provider.DeferredService{}}, messageforward.Options{Configured: true, ResponseReadLimit: 1 << 20}), nil)
+				executor.Anthropic = NewMessagesExecutor(messages.NewRuntime(messages.Dependencies{Search: searchtools.NewEmulator(unifiedSearchSource{}, nil, nil, nil, nil, nil), Credentials: &provider.MessageCredentialSource{}, Transport: transport, Deferred: &provider.DeferredService{}}, messages.Options{Configured: true, ResponseReadLimit: 1 << 20}), nil)
 			case "gemini", "opencode":
-				executor.Gemini = &GeminiExecutor{Runtime: &googleforward.Gemini{Transport: transport, Options: googleforward.Options{Configured: true, ResponseReadLimit: 1 << 20}}}
+				executor.Gemini = &GeminiExecutor{Runtime: &generatecontent.Gemini{Transport: transport, Options: generatecontent.Options{Configured: true, ResponseReadLimit: 1 << 20}}}
 			case "openai":
 				executor.OpenAI = newResponsesFixture(responsesFixtureInputs{transport: transport})
 			}
@@ -517,10 +517,10 @@ func TestUnifiedTextDispatchOpenCodeGeminiIRConversionAndSignatureRetry(t *testi
 				},
 			}
 
-			geminiRuntime := &googleforward.Gemini{
+			geminiRuntime := &generatecontent.Gemini{
 				Attributes: newAuxiliaryFixture(auxiliaryFixtureInputs{}).Requests.Readers.Attributes,
 				Transport:  transport,
-				Options: googleforward.Options{
+				Options: generatecontent.Options{
 					Configured:        true,
 					ResponseReadLimit: 1 << 20,
 				},

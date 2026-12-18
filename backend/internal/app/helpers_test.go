@@ -58,8 +58,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/googleforward"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messageforward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/searchtools"
@@ -5639,7 +5639,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 
 	msgOptions := messageExecutionOptions(cfg)
 	msgOptions.StreamInterval = stall
-	messagesExec := gatewayhttp.NewMessagesExecutor(messageforward.NewRuntime(messageforward.Dependencies{
+	messagesExec := gatewayhttp.NewMessagesExecutor(messages.NewRuntime(messages.Dependencies{
 		Credentials: &providercore.MessageCredentialSource{
 			Claude: func(_ context.Context, p *providercore.Record) (string, error) {
 				if p == nil {
@@ -5672,7 +5672,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	// Truncate stall to whole seconds for Google stream idle polling and clamp sub-second budgets to one second.
 	googleOpts.StreamInterval = max(int(stall/time.Second), 1)
 	googleToolCalls := provideGeminiToolCalls()
-	geminiRuntime := &googleforward.Gemini{
+	geminiRuntime := &generatecontent.Gemini{
 		Attributes: readers.Attributes,
 		Options:    googleOpts,
 		Tokens: &providercore.GeminiTokenSource{
@@ -5984,7 +5984,7 @@ func buildProtocolLabAntigravityExecutor(
 	health *provideradapter.UpstreamHealth,
 	readers *gatewayprovider.RuntimeReaders,
 	cache session.GatewayCache,
-	opts googleforward.Options,
+	opts generatecontent.Options,
 	dailyReset func() *int64,
 	activity *gatewayRequestActivity,
 	toolCalls *session.GeminiToolCalls,
@@ -6092,7 +6092,7 @@ func buildProtocolLabAntigravityExecutor(
 		DefaultDuration: func() time.Duration { return provideradapter.AntigravityFallbackDuration(0) },
 		SetRateLimited:  store.SetRateLimited,
 	}
-	return provideAntigravityExecutor(&googleforward.Antigravity{
+	return provideAntigravityExecutor(&generatecontent.Antigravity{
 		Attributes: readers.Attributes,
 		Options:    opts,
 		Tokens:     tokens,

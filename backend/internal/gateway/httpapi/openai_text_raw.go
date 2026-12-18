@@ -8,7 +8,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	openaiexecution "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
+	gatewaychat "github.com/TokenFlux/TokenRouter/internal/gateway/provider/chat"
+	gatewaymessages "github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
@@ -31,8 +32,8 @@ func (s *OpenAITextExecutor) RawChat(
 	defaultMappedModel string,
 	tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult,
 ) (*gatewayexecution.Observation, error) {
-	adapter := &openAIRawChatAdapter{openAIRawFallbackAdapter: &openAIRawFallbackAdapter{openAIMessagesExecutionAdapter: &openAIMessagesExecutionAdapter{s: s, c: c, provider: provider, tls: tlsRouterMatch}, kind: openaiexecution.NativeChat}}
-	result, err := openaiexecution.RunRawChat(ctx, body, defaultMappedModel, adapter)
+	adapter := &openAIRawChatAdapter{openAIRawFallbackAdapter: &openAIRawFallbackAdapter{openAIMessagesExecutionAdapter: &openAIMessagesExecutionAdapter{s: s, c: c, provider: provider, tls: tlsRouterMatch}, kind: gatewaymessages.NativeChat}}
+	result, err := gatewaychat.RunRawChat(ctx, body, defaultMappedModel, adapter)
 	out := result.DetachUsage()
 	captureResponseModel(c, out)
 	return out, err
@@ -50,8 +51,8 @@ func (s *OpenAITextExecutor) MessagesViaRawChat(
 	defaultMappedModel string,
 	tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult,
 ) (*gatewayexecution.Observation, error) {
-	ports := s.newConvertedRawChatAdapter(c, provider, openaiexecution.NativeMessages, tlsRouterMatch)
-	result, err := openaiexecution.RunConvertedRawChat(ctx, protocol.ProtocolAnthropicMessages, body, defaultMappedModel, ports)
+	ports := s.newConvertedRawChatAdapter(c, provider, gatewaymessages.NativeMessages, tlsRouterMatch)
+	result, err := gatewaychat.RunConvertedRawChat(ctx, protocol.ProtocolAnthropicMessages, body, defaultMappedModel, ports)
 	out := result.DetachUsage()
 	captureResponseModel(c, out)
 	return out, err
@@ -82,15 +83,15 @@ func (s *OpenAITextExecutor) ConvertedRawChat(
 	defaultMappedModel string,
 	tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult,
 ) (*gatewayexecution.Observation, error) {
-	kind := openaiexecution.NativeChat
+	kind := gatewaymessages.NativeChat
 	switch source {
 	case protocol.ProtocolAnthropicMessages:
-		kind = openaiexecution.NativeMessages
+		kind = gatewaymessages.NativeMessages
 	case protocol.ProtocolOpenAIResponses:
-		kind = openaiexecution.NativeResponses
+		kind = gatewaymessages.NativeResponses
 	}
 	ports := s.newConvertedRawChatAdapter(c, provider, kind, tlsRouterMatch)
-	result, err := openaiexecution.RunConvertedRawChat(ctx, source, body, defaultMappedModel, ports)
+	result, err := gatewaychat.RunConvertedRawChat(ctx, source, body, defaultMappedModel, ports)
 	out := result.DetachUsage()
 	captureResponseModel(c, out)
 	return out, err

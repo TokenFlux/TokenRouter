@@ -17,7 +17,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messageforward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -119,7 +119,7 @@ func TestBedrockRegionRouting_ForwardAndProviderTestUseSameRoute(t *testing.T) {
 				parsed, err := requeststate.ParseGatewayRequest(requeststate.NewRequestBodyRef([]byte(`{"model":"`+tc.model+`","max_tokens":16,"messages":[{"role":"user","content":"hello"}]}`)), capability.PlatformAnthropic)
 				require.NoError(t, err)
 				forwardUpstream := newBedrockRoutingTestUpstream()
-				gateway := gatewayhttp.NewMessagesExecutor(messageforward.NewRuntime(messageforward.Dependencies{Transport: forwardUpstream, Search: gatewayprovider.NewSearchTools(nil, nil)}, messageforward.Options{Configured: true, ResponseReadLimit: 128 * 1024 * 1024, PreserveContentType: true}), nil)
+				gateway := gatewayhttp.NewMessagesExecutor(messages.NewRuntime(messages.Dependencies{Transport: forwardUpstream, Search: gatewayprovider.NewSearchTools(nil, nil)}, messages.Options{Configured: true, ResponseReadLimit: 128 * 1024 * 1024, PreserveContentType: true}), nil)
 				result, err := gateway.Forward(context.Background(), newBedrockRoutingTestContext(), &provider, parsed)
 				require.NoError(t, err)
 				require.Equal(t, tc.wantID, result.UpstreamModel)
@@ -167,7 +167,7 @@ func TestBedrockRegionRouting_InvalidRouteStopsBeforeUpstream(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			provider := newBedrockRoutingTestProvider(1, tc.region, tc.global)
 			upstream := &bedrockRoutingTransport{}
-			gateway := gatewayhttp.NewMessagesExecutor(messageforward.NewRuntime(messageforward.Dependencies{Transport: upstream, Search: gatewayprovider.NewSearchTools(nil, nil)}, messageforward.Options{ResponseReadLimit: 128 * 1024 * 1024}), nil)
+			gateway := gatewayhttp.NewMessagesExecutor(messages.NewRuntime(messages.Dependencies{Transport: upstream, Search: gatewayprovider.NewSearchTools(nil, nil)}, messages.Options{ResponseReadLimit: 128 * 1024 * 1024}), nil)
 			parsed, err := requeststate.ParseGatewayRequest(requeststate.NewRequestBodyRef([]byte(`{"model":"`+tc.model+`","messages":[{"role":"user","content":"hello"}]}`)), capability.PlatformAnthropic)
 			require.NoError(t, err)
 			_, err = gateway.Forward(context.Background(), newBedrockRoutingTestContext(), &provider, parsed)

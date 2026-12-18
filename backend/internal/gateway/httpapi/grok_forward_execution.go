@@ -12,7 +12,7 @@ import (
 
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/grokforward"
+	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
@@ -69,12 +69,12 @@ func WriteGrokForwardInvalidRequest(c *gin.Context, message, param string) {
 // options builds Grok preparation settings with the shared attribute resolver
 // and activity entry. A positive output MaxLineSize overrides the default;
 // generated IDs use UUID strings for protocol conversion.
-func (a *grokForwardAdapter) options() grokforward.Options {
+func (a *grokForwardAdapter) options() gatewayresponses.Options {
 	maxLine := OpenAIResponseDefaultMaxLineSize
 	if a.s.Output.Options.MaxLineSize > 0 {
 		maxLine = a.s.Output.Options.MaxLineSize
 	}
-	return grokforward.Options{ResolveAttributes: func(ctx context.Context, model string) (modelcatalog.Attributes, error) {
+	return gatewayresponses.Options{ResolveAttributes: func(ctx context.Context, model string) (modelcatalog.Attributes, error) {
 		result, err := gatewayprovider.ResolveModelAttributes(ctx, a.provider, model, a.s.Attributes, "openai_responses")
 		if err != nil {
 			WriteOpenAIModelAttributeError(a.c, err, a.c != nil && a.c.Writer.Written())
@@ -125,11 +125,11 @@ func (a *grokForwardAdapter) options() grokforward.Options {
 	}}
 }
 
-// input captures provider identity and request flags for grokforward
+// input captures provider identity and request flags for responses
 // preparation. It retains the supplied body storage and start time; compact
 // detection comes from the active HTTP request path.
-func (a *grokForwardAdapter) input(body []byte, model string, stream bool, start time.Time) grokforward.Input {
-	return grokforward.Input{
+func (a *grokForwardAdapter) input(body []byte, model string, stream bool, start time.Time) gatewayresponses.Input {
+	return gatewayresponses.Input{
 		ProviderID:    a.provider.Record.ID,
 		ProviderName:  a.provider.Record.Name,
 		ProviderType:  a.provider.Record.Type,
@@ -251,7 +251,7 @@ func (a *grokForwardAdapter) Latency(value int64) {
 
 // TransportError classifies an exchange failure through the request's
 // transport-error presenter. The supplied context and provider determine
-// cancellation and policy handling before grokforward interprets the returned
+// cancellation and policy handling before responses interprets the returned
 // failure.
 func (a *grokForwardAdapter) TransportError(ctx context.Context, err error) error {
 	return a.s.Failure.Handle(ctx, a.c, a.provider, err, false)
@@ -265,7 +265,7 @@ func (a *grokForwardAdapter) ReplayNotice(identity bool) {
 
 // ErrorMessage extracts an upstream message and sanitizes query credentials
 // for diagnostics. Empty or unrecognized error bytes can produce an empty
-// message, which grokforward replaces with status-specific diagnostic text.
+// message, which responses replaces with status-specific diagnostic text.
 func (a *grokForwardAdapter) ErrorMessage(body []byte) string {
 	return logredact.SanitizeUpstreamQueries(upstream.ExtractErrorMessage(body))
 }
@@ -274,18 +274,18 @@ func (a *grokForwardAdapter) ErrorMessage(body []byte) string {
 // execution flags. teamContext supplies a trimmed model for team-scoped
 // observation; failover and same-provider retry retain selected provider
 // policy.
-func (a *grokForwardAdapter) Health(ctx context.Context, status int, headers http.Header, body []byte, model string, teamContext bool) grokforward.Decision {
+func (a *grokForwardAdapter) Health(ctx context.Context, status int, headers http.Header, body []byte, model string, teamContext bool) gatewayresponses.Decision {
 	teamModel := ""
 	if teamContext {
 		teamModel = strings.TrimSpace(model)
 	}
 	d := gatewayprovider.ApplyGrokExecutionHealth(ctx, a.s.Health, a.provider, status, headers, body, teamModel, model)
-	return grokforward.Decision{Generic: d.ShouldReturnGenericError(), Failure: gatewayprovider.GrokFailure(a.provider, status, headers, body, d)}
+	return gatewayresponses.Decision{Generic: d.ShouldReturnGenericError(), Failure: gatewayprovider.GrokFailure(a.provider, status, headers, body, d)}
 }
 
-// Observe appends grokforward error metadata to the active HTTP request
+// Observe appends responses error metadata to the active HTTP request
 // diagnostics.
-func (a *grokForwardAdapter) Observe(n grokforward.Notice) {
+func (a *grokForwardAdapter) Observe(n gatewayresponses.Notice) {
 	AppendOpsUpstreamError(a.c, ops.OpsUpstreamErrorEvent{
 		Platform:           n.Platform,
 		ProviderID:         n.ProviderID,

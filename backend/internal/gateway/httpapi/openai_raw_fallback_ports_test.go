@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	openaiexecution "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
+	gatewaymessages "github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -36,7 +36,7 @@ func TestOpenAIConvertedRawChatAdapter_DialectAndSourceErrors(t *testing.T) {
 	requests := newAuxiliaryFixture(auxiliaryFixtureInputs{}).Requests
 
 	exec := &OpenAITextExecutor{Requests: requests}
-	adapter := exec.newConvertedRawChatAdapter(c, prov, openaiexecution.NativeResponses, nil)
+	adapter := exec.newConvertedRawChatAdapter(c, prov, gatewaymessages.NativeResponses, nil)
 	require.NotNil(t, adapter)
 
 	dialect, err := adapter.ResolveChatDialect(

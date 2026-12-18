@@ -6,7 +6,7 @@ import (
 	"net/http"
 
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	forward "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
+	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
@@ -196,9 +196,9 @@ func (p openAIForwardTransformAdapter) Fingerprint(ctx context.Context, body map
 // tier and optional rejection values for the shared transform. The blocked
 // error pointer is retained as the returned error value; callers handle it
 // before serializing or sending the body.
-func (p openAIForwardTransformAdapter) FastDecision(ctx context.Context, model, tier string, hasTier bool) forward.FastDecision {
+func (p openAIForwardTransformAdapter) FastDecision(ctx context.Context, model, tier string, hasTier bool) gatewayresponses.FastDecision {
 	decision := tierpolicy.Resolve(p.s.Text.FastPolicy.Input(ctx, p.provider, model), tier, hasTier)
-	value := forward.FastDecision{DeleteField: decision.DeleteField, Tier: decision.Tier}
+	value := gatewayresponses.FastDecision{DeleteField: decision.DeleteField, Tier: decision.Tier}
 	if decision.Blocked != nil {
 		value.Blocked = decision.Blocked
 	}

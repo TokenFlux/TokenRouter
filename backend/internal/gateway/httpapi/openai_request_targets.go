@@ -10,7 +10,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	forward "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -155,7 +154,7 @@ func (s *OpenAIRequests) SendChat(
 // NativeAnthropicTargetURL; configuration errors reach the caller before
 // request construction.
 func (s *OpenAIRequests) AnthropicURL(provider *gatewayprovider.ExecutionProvider) (string, error) {
-	return forward.NativeAnthropicTargetURL(provider.Record.ID, (providercore.ProtocolTarget{Record: provider.View(), Protocol: capability.ProtocolAnthropicMessages}).BaseURL(), s.ValidateBaseURL)
+	return anthropic.NativeAnthropicTargetURL(provider.Record.ID, (providercore.ProtocolTarget{Record: provider.View(), Protocol: capability.ProtocolAnthropicMessages}).BaseURL(), s.ValidateBaseURL)
 }
 
 // BuildAnthropic constructs native Messages input with provider authentication
@@ -177,7 +176,7 @@ func (s *OpenAIRequests) BuildAnthropic(ctx context.Context, c *gin.Context, pro
 	if c != nil && c.Request != nil {
 		headers = c.Request.Header
 	}
-	req, prepared, err := forward.BuildNativeAnthropicRequest(ctx, body, apiKey, targetURL, forward.NativeAnthropicRequestOptions{
+	req, prepared, err := anthropic.BuildNativeAnthropicRequest(ctx, body, apiKey, targetURL, anthropic.NativeAnthropicRequestOptions{
 		Headers: headers, GetHeader: anthropic.GetHeaderRaw, OverrideValue: gatewayprovider.BindExecutionHeaderValueWithModel(ctx, provider, wireModel),
 		Sanitize: anthropic.SanitizeAnthropicBodyForBetaTokens, AllowedHeader: func(key string) bool { return anthropic.AllowedHeaders[key] },
 		WireCasing: anthropic.ResolveWireCasing, AddHeader: anthropic.AddHeaderRaw, SetHeader: anthropic.SetHeaderRaw,

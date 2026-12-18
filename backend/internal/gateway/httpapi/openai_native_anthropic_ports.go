@@ -10,8 +10,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaymessages "github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
-	forward "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/searchtools"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
@@ -37,8 +37,8 @@ import (
 // Interface assertions guarantee openAINativeAnthropicAdapter satisfies both
 // NativeAnthropicPorts and ConvertedAnthropicPorts contracts.
 var (
-	_ forward.NativeAnthropicPorts    = (*openAINativeAnthropicAdapter)(nil)
-	_ forward.ConvertedAnthropicPorts = (*openAINativeAnthropicAdapter)(nil)
+	_ gatewaymessages.NativeAnthropicPorts    = (*openAINativeAnthropicAdapter)(nil)
+	_ gatewaymessages.ConvertedAnthropicPorts = (*openAINativeAnthropicAdapter)(nil)
 )
 
 // openAINativeAnthropicAdapter binds compatible Anthropic exchange to shared
@@ -49,7 +49,7 @@ type openAINativeAnthropicAdapter struct {
 	*openAIMessagesExecutionAdapter
 	// kind selects the client error format. The native entry constructor supplies
 	// Messages, Chat, or Responses for the current call.
-	kind forward.NativeAnthropicKind
+	kind gatewaymessages.NativeAnthropicKind
 }
 
 // errorWriter selects the client rejection writer from the native execution
@@ -58,9 +58,9 @@ type openAINativeAnthropicAdapter struct {
 // live context.
 func (p *openAINativeAnthropicAdapter) errorWriter() func(*gin.Context, int, string, string) {
 	switch p.kind {
-	case forward.NativeResponses:
+	case gatewaymessages.NativeResponses:
 		return writeTextResponsesError
-	case forward.NativeChat:
+	case gatewaymessages.NativeChat:
 		return WriteForwardChatError
 	default:
 		return WriteForwardAnthropicError
@@ -68,8 +68,8 @@ func (p *openAINativeAnthropicAdapter) errorWriter() func(*gin.Context, int, str
 }
 
 // Profile describes the selected provider for the native Anthropic runner.
-func (p *openAINativeAnthropicAdapter) Profile() forward.MessagesProfile {
-	return forward.MessagesProfile{Profile: openAIForwardProfile(p.provider), ID: p.provider.Record.ID}
+func (p *openAINativeAnthropicAdapter) Profile() gatewayprovider.MessagesProfile {
+	return gatewayprovider.MessagesProfile{Profile: openAIForwardProfile(p.provider), ID: p.provider.Record.ID}
 }
 
 // Error writes the rejection through the current native client protocol.
@@ -135,7 +135,7 @@ func (p *openAINativeAnthropicAdapter) FilterSearch(body []byte, model string) [
 func (p *openAINativeAnthropicAdapter) CachePolicy(ctx context.Context, body []byte, model string) []byte {
 	origin := gatewayprovider.AnthropicCacheOriginNative
 	enforceLimit := false
-	if p.kind != forward.NativeMessages {
+	if p.kind != gatewaymessages.NativeMessages {
 		origin = gatewayprovider.AnthropicCacheOriginConverted
 		enforceLimit = true
 	}
@@ -200,7 +200,7 @@ func (p *openAINativeAnthropicAdapter) TransportErrorNative(ctx context.Context,
 
 // DirectOptions binds native Messages output to this request and selected
 // provider.
-func (p *openAINativeAnthropicAdapter) DirectOptions() forward.NativeAnthropicOptions {
+func (p *openAINativeAnthropicAdapter) DirectOptions() anthropic.NativeAnthropicOptions {
 	return p.s.Output.AnthropicDirectOptions(p.c, p.provider)
 }
 

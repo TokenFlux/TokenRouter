@@ -15,7 +15,6 @@ import (
 	egressadapter "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	forward "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
@@ -39,8 +38,8 @@ import (
 // leave cleanup with their caller; interval callbacks interpret configured
 // seconds, and header/tool callbacks use current bound output and request
 // state.
-func (p *OpenAIResponseOutput) AnthropicDirectOptions(c *gin.Context, provider *gatewayprovider.ExecutionProvider) forward.NativeAnthropicOptions {
-	return forward.NativeAnthropicOptions{
+func (p *OpenAIResponseOutput) AnthropicDirectOptions(c *gin.Context, provider *gatewayprovider.ExecutionProvider) anthropic.NativeAnthropicOptions {
+	return anthropic.NativeAnthropicOptions{
 		ProviderID: provider.Record.ID,
 		UpdateWindow: func(ctx context.Context, h http.Header) {
 			if p.Observer != nil {
@@ -330,7 +329,7 @@ func (p *OpenAIResponseOutput) convertedAnthropicStreamFailure(
 
 // mapAnthropicStreamErrorStatusCode maps an Anthropic SSE error.type string to
 // its semantic HTTP status code for health, failover, and client presentation.
-// Unknown or blank types default to HTTP 403 Forbidden, matching messageforward.
+// Unknown or blank types default to HTTP 403 Forbidden, matching messages.
 func mapAnthropicStreamErrorStatusCode(errType string) int {
 	switch strings.ToLower(strings.TrimSpace(errType)) {
 	case "overloaded_error":

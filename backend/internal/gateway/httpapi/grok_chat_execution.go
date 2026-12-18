@@ -19,7 +19,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
+	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
@@ -229,7 +229,7 @@ func (s *GrokExecutor) ConvertedResponses(
 
 	var deleteFields []string
 	if isResponsesShape {
-		deleteFields = openaiforward.CursorResponsesUnsupportedFields
+		deleteFields = gatewayresponses.CursorResponsesUnsupportedFields
 	}
 	injectInstructions := ""
 	if !isResponsesShape {
@@ -390,7 +390,6 @@ func (s *GrokExecutor) ConvertedResponses(
 			if result == nil {
 				return upstream.ResponsesObservation{}, readErr
 			}
-			result.UpstreamResponseModel = compatResult.UpstreamResponseModel
 			httpCommitted := c != nil && c.Writer != nil && c.Writer.Written()
 			return upstream.ResponsesObservation{
 				UpstreamResponseModel: result.UpstreamResponseModel,

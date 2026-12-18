@@ -8,7 +8,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	openaiexecution "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
+	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -48,10 +48,10 @@ func (p *openAIChatExecutionAdapter) effectiveSource() protocol.ProtocolID {
 // tool observations before preparing Codex identity. The resolved provider
 // replaces adapter state even if later identity preparation fails; callers use
 // the returned profile for dispatch.
-func (p *openAIChatExecutionAdapter) PrepareChat(ctx context.Context) (openaiexecution.ChatProfile, error) {
+func (p *openAIChatExecutionAdapter) PrepareChat(ctx context.Context) (gatewayresponses.ChatProfile, error) {
 	provider, err := gatewayprovider.ProviderForProtocolAttempt(ctx, p.provider)
 	if err != nil {
-		return openaiexecution.ChatProfile{}, err
+		return gatewayresponses.ChatProfile{}, err
 	}
 	p.provider = provider
 	BeginUpstreamResponseModelObservation(p.c)
@@ -61,30 +61,30 @@ func (p *openAIChatExecutionAdapter) PrepareChat(ctx context.Context) (openaiexe
 	}
 	SetCodexToolNameReverse(p.c, nil)
 	PrepareCodexIdentity(p.c, provider)
-	return openaiexecution.ChatProfile{MessagesProfile: openaiexecution.MessagesProfile{Profile: openAIForwardProfile(provider), ID: provider.Record.ID, GrokOAuth: provider.View().IsGrokOAuth()}, Protocol: provider.Route.Protocol(), Adaptive: gatewayprovider.ExecutionProtocolTarget(provider).IsAdaptiveAPIProtocol(), NativeResponsesSupported: provider.View().SupportsAPIKeyResponses(), ProtocolSlotDefaults: provider.View().HasProtocolEndpointDefaults(), OpenAIAPIKey: provider.View().IsOpenAIApiKey()}, nil
+	return gatewayresponses.ChatProfile{MessagesProfile: gatewayprovider.MessagesProfile{Profile: openAIForwardProfile(provider), ID: provider.Record.ID, GrokOAuth: provider.View().IsGrokOAuth()}, Protocol: provider.Route.Protocol(), Adaptive: gatewayprovider.ExecutionProtocolTarget(provider).IsAdaptiveAPIProtocol(), NativeResponsesSupported: provider.View().SupportsAPIKeyResponses(), ProtocolSlotDefaults: provider.View().HasProtocolEndpointDefaults(), OpenAIAPIKey: provider.View().IsOpenAIApiKey()}, nil
 }
 
 // DispatchChat delegates the selected route and converts its forward result
 // for RunConvertedResponses. An unhandled Grok conversion with no error falls back to
 // RawChat using the same body, model, key and TLS selection.
-func (p *openAIChatExecutionAdapter) DispatchChat(ctx context.Context, route openaiexecution.Dispatch, body []byte, key, model string) (*gatewayexecution.Observation, error) {
+func (p *openAIChatExecutionAdapter) DispatchChat(ctx context.Context, route protocol.ProtocolID, body []byte, key, model string) (*gatewayexecution.Observation, error) {
 	var r *gatewayexecution.Observation
 	var err error
 	source := p.effectiveSource()
 	switch route {
-	case openaiexecution.DispatchAnthropic:
+	case protocol.ProtocolAnthropicMessages:
 		if source == protocol.ProtocolGeminiGenerateContent {
 			r, err = p.s.ConvertedAnthropic(ctx, p.c, p.provider, source, body, model)
 		} else {
 			r, err = p.s.NativeChat(ctx, p.c, p.provider, body, model)
 		}
-	case openaiexecution.DispatchRawChat:
+	case protocol.ProtocolOpenAIChatCompletions:
 		if source == protocol.ProtocolGeminiGenerateContent {
 			r, err = p.s.ConvertedRawChat(ctx, p.c, p.provider, source, body, model, p.tls...)
 		} else {
 			r, err = p.s.RawChat(ctx, p.c, p.provider, body, model, p.tls...)
 		}
-	case openaiexecution.DispatchGrok:
+	case protocol.ProtocolOpenAIResponses:
 		var handled bool
 		if source == protocol.ProtocolGeminiGenerateContent {
 			r, handled, err = p.s.Grok.ConvertedResponses(ctx, p.c, p.provider, source, body, key, model, p.tls...)

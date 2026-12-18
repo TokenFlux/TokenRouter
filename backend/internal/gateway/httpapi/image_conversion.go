@@ -11,7 +11,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/imageforward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/images"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -29,7 +29,7 @@ import (
 
 // ImageConversion executes a single image-producing provider attempt.
 type ImageConversion struct {
-	Dependencies imageforward.Dependencies
+	Dependencies images.Dependencies
 	Keepalive    time.Duration
 }
 
@@ -120,7 +120,7 @@ func (s *ImageConversion) execute(ctx context.Context, c *gin.Context, target *g
 		remaining -= int64(len(p.Data))
 	}
 	if err != nil || remaining < 0 {
-		return result, writeImageFailure(c, client, &imageforward.AttemptDiagnostics{StatusCode: http.StatusBadGateway})
+		return result, writeImageFailure(c, client, &images.AttemptDiagnostics{StatusCode: http.StatusBadGateway})
 	}
 	if req.Stream {
 		c.Header("Content-Type", "text/event-stream")
@@ -146,7 +146,7 @@ func (s *ImageConversion) execute(ctx context.Context, c *gin.Context, target *g
 
 // imageCompletion projects disjoint billing counters and inclusive OpenAI
 // presentation counters from the same receipt, even after delivery failure.
-func imageCompletion(req *ir.Request, diag *imageforward.AttemptDiagnostics, model, endpoint string) *gatewayexecution.Observation {
+func imageCompletion(req *ir.Request, diag *images.AttemptDiagnostics, model, endpoint string) *gatewayexecution.Observation {
 	out := &gatewayexecution.Observation{
 		ModelIdentity:      gatewayexecution.ModelIdentity{Model: req.Model, UpstreamModel: model, UpstreamResponseModel: diag.ModelVersion},
 		UpstreamEndpoint:   endpoint,
@@ -179,7 +179,7 @@ func imageCompletion(req *ir.Request, diag *imageforward.AttemptDiagnostics, mod
 
 // writeImageFailure presents a bounded public diagnosis without using a
 // provider body, signed URL or prompt as client-facing error text.
-func writeImageFailure(c *gin.Context, client protocol.ProtocolID, diag *imageforward.AttemptDiagnostics) error {
+func writeImageFailure(c *gin.Context, client protocol.ProtocolID, diag *images.AttemptDiagnostics) error {
 	status := http.StatusBadGateway
 	kind, code, message := "upstream_error", "image_generation_failed", "Image generation failed"
 	if diag.UserError {

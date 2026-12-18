@@ -74,14 +74,15 @@ func priceSelectedTextModel(ctx context.Context, prices *admission.ModelPricing,
 		result.BillingModel = ws.EntryBillingModel(nil, mapping, requested, result.UpstreamModel)
 	case protocol.ProtocolOpenAIResponses:
 		profile := openAIForwardProfile(target)
-		if compact != nil && target.View().IsOpenAICompatible() && !profile.Grok && !profile.RawChat && !profile.Anthropic {
+		usesResponses := profile.Upstream != protocol.ProtocolOpenAIChatCompletions && profile.Upstream != protocol.ProtocolAnthropicMessages
+		if compact != nil && target.View().IsOpenAICompatible() && !profile.Grok && usesResponses {
 			// Resolve eligible Compact mappings before completion chooses its billing
 			// source; provider compaction overrides can replace the configured global model.
 			if model := compact.ResolveModel(target, mapped); model != "" {
 				result.UpstreamModel = model
 			}
 		}
-		if profile.Passthrough && !profile.RawChat && !profile.Anthropic {
+		if profile.Passthrough && usesResponses {
 			// HTTP passthrough completion uses the group-routed name in Model. Clear
 			// the preliminary billing override before applying that same source selector.
 			result.BillingModel = ""

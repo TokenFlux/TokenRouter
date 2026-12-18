@@ -10,7 +10,7 @@ import (
 
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	openaiexecution "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
+	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -80,7 +80,7 @@ func (s *OpenAIResponsesExecutor) Forward(ctx context.Context, c *gin.Context, p
 	}
 	profile := openAIForwardProfile(provider)
 	attemptPrepStart := time.Now()
-	prepared, err := openaiexecution.PreparePrelude(ctx, body, profile, openAIForwardPreludeAdapter{s: s, c: c, provider: provider, ctx: ctx})
+	prepared, err := gatewayresponses.PreparePrelude(ctx, body, profile, openAIForwardPreludeAdapter{s: s, c: c, provider: provider, ctx: ctx})
 	if err != nil {
 		timing.ObserveProviderPrepare(ctx, time.Since(attemptPrepStart))
 		return nil, err
@@ -94,16 +94,16 @@ func (s *OpenAIResponsesExecutor) Forward(ctx context.Context, c *gin.Context, p
 	reqModel, reqStream, promptCacheKey := requestView.Model, requestView.Stream, requestView.PromptCacheKey
 	originalModel := reqModel
 	isCodexCLI := prepared.CodexCLI
-	switch prepared.Route {
-	case openaiexecution.DispatchRawChat:
+	switch {
+	case prepared.Upstream == protocol.ProtocolOpenAIChatCompletions:
 		timing.ObserveProviderPrepare(ctx, time.Since(attemptPrepStart))
 		return s.Text.ResponsesViaRawChat(ctx, c, provider, body, tlsRouterMatch)
-	case openaiexecution.DispatchGrok:
+	case profile.Grok:
 		timing.ObserveProviderPrepare(ctx, time.Since(attemptPrepStart))
 		return s.Grok.ForwardResponses(ctx, c, provider, body, originalModel, reqStream, startTime)
-	case openaiexecution.DispatchAnthropic:
+	case prepared.Upstream == protocol.ProtocolAnthropicMessages:
 		return s.Text.NativeResponses(ctx, c, provider, body, reqModel)
-	case openaiexecution.DispatchPassthrough:
+	case prepared.Passthrough:
 		return s.Text.passthroughWithPreludeState(ctx, c, provider, originalBody, canonicalImageIntentBody, reqModel, prepared.ImageIntentInvalidated, prepared.ReasoningEffort, reqStream, startTime, prepared.SanitizedToolSchemasPlatform, prepared.SanitizedReasoningReplay, prepared.SanitizedInputItemIDs, tlsRouterMatch)
 	}
 
@@ -113,7 +113,7 @@ func (s *OpenAIResponsesExecutor) Forward(ctx context.Context, c *gin.Context, p
 			timing.ObserveProviderPrepare(ctx, time.Since(attemptPrepStart))
 		}
 	}()
-	transformed, err := openaiexecution.TransformRequest(ctx, prepared, profile, openAIForwardTransformAdapter{openAIForwardPreludeAdapter{s: s, c: c, provider: provider, ctx: ctx}})
+	transformed, err := gatewayresponses.TransformRequest(ctx, prepared, profile, openAIForwardTransformAdapter{openAIForwardPreludeAdapter{s: s, c: c, provider: provider, ctx: ctx}})
 	if err != nil {
 		return nil, err
 	}
@@ -230,7 +230,7 @@ func (s *OpenAIResponsesExecutor) Forward(ctx context.Context, c *gin.Context, p
 		firstOutputTimeout = s.Output.FirstOutputTimeout(reasoningEffortValue)
 	}
 
-	input := openaiexecution.HTTPInput{
+	input := gatewayresponses.HTTPInput{
 		Body: body, LineageEntryBody: lineageEntryBody, ProviderID: provider.Record.ID, ProviderName: provider.Record.Name, Platform: provider.Record.Platform,
 		RequestedModel: requestedModel, OriginalModel: originalModel, BillingModel: billingModel, UpstreamModel: upstreamModel,
 		ReasoningEffort: reasoningEffort, ReasoningEffortValue: reasoningEffortValue,
@@ -297,7 +297,7 @@ func (s *OpenAIResponsesExecutor) Forward(ctx context.Context, c *gin.Context, p
 	// The HTTP runner clears this explicit map reference after a successful
 	// response and before reading output; byte/view state remains available for later recovery decoding.
 	options.ReleaseDecodedRequest = func() { reqBody = nil }
-	result, err := openaiexecution.RunHTTP(ctx, input, options)
+	result, err := gatewayresponses.RunHTTP(ctx, input, options)
 	return result.DetachUsage(), err
 }
 

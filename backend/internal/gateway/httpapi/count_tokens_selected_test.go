@@ -14,8 +14,8 @@ import (
 	"github.com/tidwall/gjson"
 
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/googleforward"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messageforward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
@@ -70,7 +70,7 @@ func TestSelectedGeminiCountUsesNativeCountProtocol(t *testing.T) {
 	require.NoError(t, err)
 	target := gatewayadapter.NewExecutionProvider(&provider.Record{ID: 1, Platform: "gemini", Type: "apikey", Credentials: map[string]any{"api_key": "test-key", "model_mapping": map[string]any{"draw-alias": "gemini-2.5-flash"}}})
 	transport := &auxiliaryHTTPRecorder{resp: &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"totalTokens":37}`))}}
-	executor := &GeminiExecutor{Runtime: &googleforward.Gemini{Transport: transport, Options: googleforward.Options{Configured: true, ResponseReadLimit: 1 << 20}}}
+	executor := &GeminiExecutor{Runtime: &generatecontent.Gemini{Transport: transport, Options: generatecontent.Options{Configured: true, ResponseReadLimit: 1 << 20}}}
 	require.NoError(t, ForwardSelectedCountTokens(context.Background(), c, target, parsed, nil, nil, executor))
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.JSONEq(t, `{"input_tokens":37}`, rec.Body.String())
@@ -142,15 +142,15 @@ func TestSelectedCountFinalizesObservedExchange(t *testing.T) {
 				}
 				transport := &diagnosticHTTPTransport{pool: httpclient.NewUpstreamPool(), responses: []*http.Response{response}}
 				auxiliary := newAuxiliaryFixture(auxiliaryFixtureInputs{transport: transport})
-				messages := NewMessagesExecutor(messageforward.NewRuntime(messageforward.Dependencies{
+				messages := NewMessagesExecutor(messages.NewRuntime(messages.Dependencies{
 					Credentials: &provider.MessageCredentialSource{},
 					Transport:   transport,
 					Search:      gatewayadapter.NewSearchTools(nil, nil),
-				}, messageforward.Options{Configured: true, ResponseReadLimit: 1 << 20}), nil)
-				gemini := &GeminiExecutor{Runtime: &googleforward.Gemini{
+				}, messages.Options{Configured: true, ResponseReadLimit: 1 << 20}), nil)
+				gemini := &GeminiExecutor{Runtime: &generatecontent.Gemini{
 					Transport: transport,
 					Errors:    &provideradapter.GeminiErrorObserver{},
-					Options:   googleforward.Options{Configured: true, ResponseReadLimit: 1 << 20},
+					Options:   generatecontent.Options{Configured: true, ResponseReadLimit: 1 << 20},
 				}}
 				target := gatewayadapter.NewExecutionProvider(&provider.Record{
 					ID:          7,
@@ -232,9 +232,9 @@ func TestSelectedGeminiCountIRConversionOmitsSignatures(t *testing.T) {
 			},
 		}
 		executor := &GeminiExecutor{
-			Runtime: &googleforward.Gemini{
+			Runtime: &generatecontent.Gemini{
 				Transport: transport,
-				Options: googleforward.Options{
+				Options: generatecontent.Options{
 					Configured:        true,
 					ResponseReadLimit: 1 << 20,
 				},
@@ -278,10 +278,10 @@ func TestSelectedGeminiCountIRConversionOmitsSignatures(t *testing.T) {
 		}
 		tokens := &provider.GeminiTokenSource{}
 		executor := &GeminiExecutor{
-			Runtime: &googleforward.Gemini{
+			Runtime: &generatecontent.Gemini{
 				Transport: transport,
 				Tokens:    tokens,
-				Options: googleforward.Options{
+				Options: generatecontent.Options{
 					Configured:        true,
 					ResponseReadLimit: 1 << 20,
 				},

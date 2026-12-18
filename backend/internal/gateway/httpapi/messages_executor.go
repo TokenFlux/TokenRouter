@@ -8,7 +8,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messageforward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
@@ -21,7 +21,7 @@ import (
 
 // MessagesExecutor creates an HTTP output adapter for each runtime call.
 type MessagesExecutor struct {
-	runtime *messageforward.Runtime // shared Messages forwarding runtime
+	runtime *messages.Runtime // shared Messages forwarding runtime
 	// filter is shared across request-local output adapters. Nil selects shared
 	// header filtering defaults, with passthrough defaults handled by MessageForwardBoundary.
 	filter *egress.CompiledHeaderFilter
@@ -31,7 +31,7 @@ type MessagesExecutor struct {
 // header filter. It allocates no request state; callers supply a runtime
 // before forwarding, and each method creates output for its active Gin
 // request.
-func NewMessagesExecutor(runtime *messageforward.Runtime, filter *egress.CompiledHeaderFilter) *MessagesExecutor {
+func NewMessagesExecutor(runtime *messages.Runtime, filter *egress.CompiledHeaderFilter) *MessagesExecutor {
 	return &MessagesExecutor{runtime: runtime, filter: filter}
 }
 

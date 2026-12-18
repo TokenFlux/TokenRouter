@@ -13,7 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/compact"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	forward "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
+	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
@@ -47,7 +47,7 @@ import (
 const openAIResponsesRejectedFieldRetryBudgetContextKey = "openai_responses_rejected_field_retry_budget"
 
 // Interface assertion confirms openAIPassthroughExecutionAdapter satisfies PassthroughPorts.
-var _ forward.PassthroughPorts = (*openAIPassthroughExecutionAdapter)(nil)
+var _ gatewayresponses.PassthroughPorts = (*openAIPassthroughExecutionAdapter)(nil)
 
 // openAIPassthroughExecutionAdapter binds passthrough Responses execution to
 // shared text attempt services.
@@ -59,8 +59,8 @@ type openAIPassthroughExecutionAdapter struct {
 
 // Profile describes the selected provider for passthrough
 // execution.
-func (p *openAIPassthroughExecutionAdapter) Profile() forward.MessagesProfile {
-	return forward.MessagesProfile{Profile: openAIForwardProfile(p.provider), ID: p.provider.Record.ID}
+func (p *openAIPassthroughExecutionAdapter) Profile() gatewayadapter.MessagesProfile {
+	return gatewayadapter.MessagesProfile{Profile: openAIForwardProfile(p.provider), ID: p.provider.Record.ID}
 }
 
 // CompactPath reports whether this request uses the legacy Responses Compact
@@ -210,12 +210,12 @@ func (p *openAIPassthroughExecutionAdapter) FeatureDenied() {
 // bytes. It translates the provider helper's detailed result into runner
 // fields. Capability failures receive a local protocol error with their
 // structured reason before passthrough stops the upstream exchange.
-func (p *openAIPassthroughExecutionAdapter) ImageBilling(body []byte, model string) (forward.ImageBilling, error) {
+func (p *openAIPassthroughExecutionAdapter) ImageBilling(body []byte, model string) (gatewayresponses.ImageBilling, error) {
 	v, err := gatewayadapter.ResolveResponsesImageBilling(p.c.Request.Context(), p.provider, body, p.s.modelAttributes())
 	if err != nil {
 		WriteOpenAIModelAttributeError(p.c, err, p.c.Writer.Written())
 	}
-	return forward.ImageBilling{Model: v.Model, SizeTier: v.SizeTier, InputSize: v.InputSize}, err
+	return gatewayresponses.ImageBilling{Model: v.Model, SizeTier: v.SizeTier, InputSize: v.InputSize}, err
 }
 
 // WarnTimeoutHeaders logs recognized inbound timeout headers and their
@@ -388,7 +388,7 @@ func (p *openAIPassthroughExecutionAdapter) CompactFromSignal(model string, body
 // CompactErrorResponse constructs the shared synthetic response and body for a
 // Compact signal. The runner passes this evidence to ordinary passthrough
 // health/error handling after it has closed the original response body.
-func (p *openAIPassthroughExecutionAdapter) CompactErrorResponse(r *http.Response, v forward.CompactFailure) (*http.Response, []byte) {
+func (p *openAIPassthroughExecutionAdapter) CompactErrorResponse(r *http.Response, v gatewayresponses.CompactFailure) (*http.Response, []byte) {
 	return CompactFallbackErrorResponse(r, &compact.Failure{Message: v.Message, Payload: v.Payload})
 }
 

@@ -10,7 +10,7 @@ import (
 	billingcore "github.com/TokenFlux/TokenRouter/internal/billing"
 	billingpricing "github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
+	gatewaymessages "github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 )
 
@@ -54,7 +54,7 @@ func TestKimiZhipuDeepSeekAnthropicUsageBillsUncachedInput(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			claudeUsage := protocolanthropic.ParseClaudeUsageFromResponseBody([]byte(tt.body))
-			openAIUsage := openaiforward.AnthropicUsageToOpenAI(claudeUsage)
+			openAIUsage := gatewaymessages.AnthropicUsageToOpenAI(claudeUsage)
 			// The OpenAI adapter includes cache reads and writes in
 			// InputTokens. Subtract those buckets before charging uncached
 			// input, and clamp inconsistent totals at zero.

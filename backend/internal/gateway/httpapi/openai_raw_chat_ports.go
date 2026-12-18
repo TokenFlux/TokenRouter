@@ -8,7 +8,6 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	openaiexecution "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
@@ -42,8 +41,8 @@ type openAIRawChatAdapter struct {
 }
 
 // Profile describes this selected provider and its Grok OAuth mode.
-func (p *openAIRawChatAdapter) Profile() openaiexecution.MessagesProfile {
-	return openaiexecution.MessagesProfile{Profile: openAIForwardProfile(p.provider), ID: p.provider.Record.ID, GrokOAuth: p.provider.View().IsGrokOAuth()}
+func (p *openAIRawChatAdapter) Profile() gatewayprovider.MessagesProfile {
+	return gatewayprovider.MessagesProfile{Profile: openAIForwardProfile(p.provider), ID: p.provider.Record.ID, GrokOAuth: p.provider.View().IsGrokOAuth()}
 }
 
 // Error writes a committed Chat rejection for this provider attempt.

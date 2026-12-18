@@ -12,7 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	forward "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
+	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
@@ -34,7 +34,7 @@ import (
 // active HTTP context before any upstream response is opened.
 
 // Interface assertion confirms openAIForwardPreludeAdapter satisfies PreludePorts.
-var _ forward.PreludePorts = openAIForwardPreludeAdapter{}
+var _ gatewayresponses.PreludePorts = openAIForwardPreludeAdapter{}
 
 // openAIForwardPreludeAdapter binds one Responses preparation to its provider
 // and HTTP request.
@@ -53,12 +53,21 @@ type openAIForwardPreludeAdapter struct {
 // and resolved protocol flags for forwarding. Callers supply a nonnil
 // execution provider whose route is resolved; the result captures the policy
 // values used by prelude dispatch and the provider-specific image text driver.
-func openAIForwardProfile(provider *gatewayprovider.ExecutionProvider) forward.Profile {
+func openAIForwardProfile(provider *gatewayprovider.ExecutionProvider) gatewayprovider.Profile {
 	imageModel := openai.ImagesResponsesMainModel
 	if provider.View().IsOpenAIOAuthLike() {
 		imageModel = gatewayprovider.ExecutionProtocolRecord(provider).CodexImageResponsesModel()
 	}
-	return forward.Profile{
+	target := provider.Route.Protocol()
+	if target == "" && provider.Record.Platform != capability.PlatformGrok {
+		switch {
+		case gatewayprovider.ExecutionProtocolTarget(provider).IsAnthropicProtocol():
+			target = protocol.ProtocolAnthropicMessages
+		case gatewayprovider.ExecutionModelPolicy(provider).RawChat():
+			target = protocol.ProtocolOpenAIChatCompletions
+		}
+	}
+	return gatewayprovider.Profile{
 		ImageResponsesModel:        imageModel,
 		Platform:                   provider.Record.Platform,
 		Name:                       provider.Record.Name,
@@ -72,9 +81,7 @@ func openAIForwardProfile(provider *gatewayprovider.ExecutionProvider) forward.P
 		Grok:                       provider.Record.Platform == capability.PlatformGrok,
 		EncodeResponsesClientTools: gatewayprovider.ExecutionProtocolTarget(provider).RequiresResponsesClientToolEncoding(),
 		StatelessResponses:         gatewayprovider.ExecutionProtocolTarget(provider).UsesStatelessResponses(),
-		Anthropic:                  gatewayprovider.ExecutionProtocolTarget(provider).IsAnthropicProtocol(),
-		RawChat:                    gatewayprovider.ExecutionModelPolicy(provider).RawChat(),
-		ResolvedChat:               provider.Route.Protocol() == protocol.ProtocolOpenAIChatCompletions,
+		Upstream:                   target,
 		Passthrough:                provider.View().IsOpenAIPassthroughEnabled(),
 	}
 }
@@ -143,7 +150,7 @@ func (p openAIForwardPreludeAdapter) ClientAllowed(ctx context.Context, tls egre
 // before writing its JSON rejection. Each flag controls its corresponding
 // request marker, and the supplied parameter is passed to the error writer for
 // client diagnostics.
-func (p openAIForwardPreludeAdapter) Reject(v forward.Rejection) {
+func (p openAIForwardPreludeAdapter) Reject(v gatewayresponses.Rejection) {
 	if v.PolicyDenied {
 		MarkOpsClientBusinessLimited(p.c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
 	}
@@ -176,8 +183,8 @@ func (p openAIForwardPreludeAdapter) LitePayload(body []byte) ([]byte, bool, str
 }
 
 // Transport selects HTTP SSE with the HTTP client-protocol decision reason.
-func (p openAIForwardPreludeAdapter) Transport() forward.TransportDecision {
-	return forward.TransportDecision{Transport: "http_sse", Reason: "client_protocol_http"}
+func (p openAIForwardPreludeAdapter) Transport() gatewayresponses.TransportDecision {
+	return gatewayresponses.TransportDecision{Transport: "http_sse", Reason: "client_protocol_http"}
 }
 
 // CompactPath reports whether the current HTTP request targets legacy
@@ -188,7 +195,7 @@ func (p openAIForwardPreludeAdapter) CompactPath() bool {
 
 // FlattenRequired delegates namespace-declaration flattening policy for this
 // provider, transport and Compact state.
-func (p openAIForwardPreludeAdapter) FlattenRequired(v forward.TransportDecision, passthrough, compact bool) bool {
+func (p openAIForwardPreludeAdapter) FlattenRequired(v gatewayresponses.TransportDecision, passthrough, compact bool) bool {
 	return gatewayprovider.ShouldFlattenOpenAIResponsesNamespaces(p.provider, egress.OpenAIUpstreamTransport(v.Transport), passthrough, compact)
 }
 
@@ -217,7 +224,7 @@ func (p openAIForwardPreludeAdapter) Flatten(ctx context.Context, body []byte) (
 
 // StripNamespacesRequired delegates historical namespace cleanup policy for
 // the selected provider and transport.
-func (p openAIForwardPreludeAdapter) StripNamespacesRequired(v forward.TransportDecision, passthrough bool) bool {
+func (p openAIForwardPreludeAdapter) StripNamespacesRequired(v gatewayresponses.TransportDecision, passthrough bool) bool {
 	return gatewayprovider.ShouldStripOpenAIResponsesInputNamespaces(p.provider, egress.OpenAIUpstreamTransport(v.Transport), passthrough)
 }
 
@@ -225,7 +232,7 @@ func (p openAIForwardPreludeAdapter) StripNamespacesRequired(v forward.Transport
 // under the selected protocol policy. Provider, transport, passthrough and
 // Compact policy are supplied together; the prelude uses this result when
 // applying input namespace cleanup.
-func (p openAIForwardPreludeAdapter) KeepNamespaces(v forward.TransportDecision, passthrough, compact bool) bool {
+func (p openAIForwardPreludeAdapter) KeepNamespaces(v gatewayresponses.TransportDecision, passthrough, compact bool) bool {
 	return gatewayprovider.ShouldKeepOpenAIResponsesToolCallNamespaces(p.provider, egress.OpenAIUpstreamTransport(v.Transport), passthrough, compact)
 }
 
@@ -252,7 +259,7 @@ func (p openAIForwardPreludeAdapter) ImageToolPolicy() string {
 // ObserveTransport records the chosen transport and reason in the live HTTP
 // context. A WSv2 decision also emits normalized debug fields; a missing Gin
 // context skips request publication while the decision can still be logged.
-func (p openAIForwardPreludeAdapter) ObserveTransport(v forward.TransportDecision, model string, stream bool) {
+func (p openAIForwardPreludeAdapter) ObserveTransport(v gatewayresponses.TransportDecision, model string, stream bool) {
 	if p.c != nil {
 		p.c.Set("openai_ws_transport_decision", v.Transport)
 		p.c.Set("openai_ws_transport_reason", v.Reason)
@@ -288,7 +295,7 @@ func (p openAIForwardPreludeAdapter) AdaptClientTools(ctx context.Context, model
 	dialect := p.resolveClientToolDialect(ctx, model, body)
 	updated, toolMap, losses, err := convert.AdaptResponsesTools(body, dialect, nil)
 	if err != nil {
-		p.Reject(forward.Rejection{
+		p.Reject(gatewayresponses.Rejection{
 			Status:          http.StatusBadRequest,
 			Type:            "invalid_request_error",
 			Message:         err.Error(),

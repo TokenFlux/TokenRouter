@@ -10,8 +10,9 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/imageforward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/images"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
@@ -129,13 +130,13 @@ func TestCreativeExecutorForwardsModelAllowedByGroupScheduler(t *testing.T) {
 	choices := selection.NewCompatible(selection.CompatibleDependencies{
 		Reads: selection.Reads{Providers: providers, Groups: groups}, Shared: selection.Shared{GroupPolicies: policies},
 	}, selection.DefaultOptions())
-	executor := provideCreativeExecutor(nil, groups, &imageforward.Dependencies{}, nil, choices, &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}})
+	executor := provideCreativeExecutor(nil, groups, &images.Dependencies{}, nil, choices, &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}})
 	run := creative.CreativeRun{GroupID: group.ID, Model: "gpt-image-1", Operation: creative.CreativeOperationGenerate, ImageSize: "1K"}
 	prepared, err := executor.Prepare(ctx, run, creative.CreativeRunPayload{})
 	require.NoError(t, err)
 	t.Cleanup(prepared.ReleaseFunc)
 	require.Equal(t, "gpt-image-2", prepared.UpstreamModel)
-	req := imageforward.ConstructIR(run, creative.CreativeRunPayload{Prompt: "cat"})
+	req := gatewayimage.ConstructIR(run, creative.CreativeRunPayload{Prompt: "cat"})
 	require.Equal(t, run.Model, req.Model)
 	req.Model = prepared.UpstreamModel
 	body, _, _, err := convert.EncodeImageRequest(req, convert.Route{Upstream: capability.ProtocolImagesGenerations})
@@ -203,7 +204,7 @@ func TestCreativeExecutionThroughAllowedImageEntry(t *testing.T) {
 			generic := selection.NewGeneric(selection.GenericDependencies{Reads: reads}, selection.DefaultOptions())
 			choices := selection.NewCompatible(selection.CompatibleDependencies{Reads: reads}, selection.DefaultOptions())
 			attrs := &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}
-			executor := provideCreativeExecutor(nil, groups, &imageforward.Dependencies{}, generic, choices, attrs)
+			executor := provideCreativeExecutor(nil, groups, &images.Dependencies{}, generic, choices, attrs)
 			run := creative.CreativeRun{GroupID: group.ID, Model: tc.model, Operation: tc.operation}
 			prepared, err := executor.Prepare(t.Context(), run, creative.CreativeRunPayload{})
 			require.NoError(t, err)

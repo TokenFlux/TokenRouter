@@ -8,6 +8,7 @@
 // construction; stream.go owns streaming response and usage handling.
 //
 // File groups:
+//   - compatible_*.go: third-party request headers and direct output.
 //   - response_converted.go: shared streaming and buffered Messages conversion.
 //   - count_tokens_request.go, request_passthrough.go, and exchange_passthrough.go
 //     prepare counting and passthrough exchanges alongside the Messages path.

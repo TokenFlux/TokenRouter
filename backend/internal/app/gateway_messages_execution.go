@@ -14,7 +14,7 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messageforward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/requestdebug"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/searchtools"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/telemetry"
@@ -57,7 +57,7 @@ func provideGatewayRequestDebug(manager *lifecycle.Manager, cfg *config.Config) 
 // executor uses the supplied response-header filter.
 // @project-doc docs/architecture/system_architecture.md#dependency_layers
 func provideMessagesExecution(credentials *provider.MessageCredentialSource, fingerprint *anthropic.RequestFingerprint, transport httpclient.UpstreamTransport, health *provideradapter.UpstreamHealth, tls *egressprovider.TLSProfiles, readers *gatewayadapter.RuntimeReaders, prices *billing.PriceResolver, search *searchtools.Emulator, activity *gatewayRequestActivity, debug *requestdebug.Trace, providers gatewayadapter.ExecutionProviderStore, deferred *provider.DeferredService, cfg *config.Config, filter *egress.CompiledHeaderFilter, modelConfigs *routing.PricingConfigService) *gatewayhttp.MessagesExecutor {
-	deps := messageforward.Dependencies{Credentials: credentials, Fingerprint: fingerprint, Transport: transport, Health: health, TLS: tls, Prices: prices, Search: search, ProviderState: providers, Deferred: deferred}
+	deps := messages.Dependencies{Credentials: credentials, Fingerprint: fingerprint, Transport: transport, Health: health, TLS: tls, Prices: prices, Search: search, ProviderState: providers, Deferred: deferred}
 	if modelConfigs != nil {
 		deps.GroupPolicies = modelConfigs
 	}
@@ -71,15 +71,15 @@ func provideMessagesExecution(credentials *provider.MessageCredentialSource, fin
 	if activity != nil {
 		deps.Enter = activity.Enter
 	}
-	return gatewayhttp.NewMessagesExecutor(messageforward.NewRuntime(deps, messageExecutionOptions(cfg)), filter)
+	return gatewayhttp.NewMessagesExecutor(messages.NewRuntime(deps, messageExecutionOptions(cfg)), filter)
 }
 
 // messageExecutionOptions captures response, compatibility, stream, and
 // destination settings at assembly. Nil cfg returns the default read limit;
 // positive configured bytes replace it, stream values become seconds, and
 // URLValidation retains the configured host slice.
-func messageExecutionOptions(cfg *config.Config) messageforward.Options {
-	options := messageforward.Options{ResponseReadLimit: config.DefaultUpstreamResponseReadMaxBytes}
+func messageExecutionOptions(cfg *config.Config) messages.Options {
+	options := messages.Options{ResponseReadLimit: config.DefaultUpstreamResponseReadMaxBytes}
 	if cfg == nil {
 		return options
 	}

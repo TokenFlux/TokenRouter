@@ -12,8 +12,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/googleforward"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/imageforward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/images"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
@@ -26,12 +26,12 @@ import (
 )
 
 // creative_executor.go wires Creative Studio task execution to the shared
-// Gin-free imageforward failover runner, provider health observers, error
+// Gin-free images failover runner, provider health observers, error
 // passthrough rules, and zero-prompt-retention Ops logging.
 // Creative tasks validate current group policy and admit an initial provider
 // slot during Prepare so temporary capacity shortages stay queued without
 // burning retry attempts. Once running, Execute hands that initial admission to
-// imageforward.Dependencies, which drives gateway/generation.Run across all eligible
+// images.Dependencies, which drives gateway/generation.Run across all eligible
 // providers in the group (including mixed-platform groups) while updating
 // provider health and recording sanitized Ops error timelines.
 
@@ -43,7 +43,7 @@ import (
 func provideCreativeExecutor(
 	cfg *config.Config,
 	groups creativeprovider.ExecutionGroups,
-	targets *imageforward.Dependencies,
+	targets *images.Dependencies,
 	generic *selection.Generic,
 	choices *selection.Compatible,
 	attributes *routing.ModelAttributeService,
@@ -56,7 +56,7 @@ func provideCreativeExecutor(
 		}
 		headerHashKey = apikey.DeriveHeaderIdentityHashKey(cfg.Auth.JWT.Secret)
 	}
-	var runner *imageforward.Dependencies
+	var runner *images.Dependencies
 	if targets != nil {
 		deps := *targets
 		deps.Attributes = attributes
@@ -87,7 +87,7 @@ func provideCreativeExecutor(
 				},
 			}
 			value.ConfigureContext = func(ctx context.Context, route creative.OperationRoute, run creative.CreativeRun, mapped string, intent protocol.ImageIntent) context.Context {
-				return imageforward.CreativeRouteContext(ctx, group, route, run, mapped, intent)
+				return images.CreativeRouteContext(ctx, group, route, run, mapped, intent)
 			}
 			return value, err
 		}
@@ -99,7 +99,7 @@ func provideCreativeExecutor(
 		}
 		value := result.Provider
 		initial := *result
-		initial.ReleaseFunc = imageforward.WrapIdempotentRelease(result.ReleaseFunc)
+		initial.ReleaseFunc = images.WrapIdempotentRelease(result.ReleaseFunc)
 		sel := &creative.Selection{
 			ProviderID: value.Record.ID,
 			Platform:   value.Record.Platform,
@@ -170,22 +170,22 @@ func provideCreativeExecutor(
 func provideImageDependencies(
 	cfg *config.Config,
 	auxiliary *gatewayhttp.OpenAIAuxiliary,
-	images *gatewayhttp.OpenAIImagesExecutor,
+	imageExecutor *gatewayhttp.OpenAIImagesExecutor,
 	grokExec *gatewayhttp.GrokExecutor,
 	grokProber *provider.GrokQuotaService,
-	geminiForward *googleforward.Gemini,
+	geminiForward *generatecontent.Gemini,
 	tokens *provider.GeminiTokenSource,
 	_ *provideradapter.UpstreamHealth,
 	errorRules *errorpolicy.ErrorPassthroughService,
 	opsService *ops.OpsService,
 	opsQueue *ops.ErrorLogQueue,
 	activity *gatewayRequestActivity,
-) *imageforward.Dependencies {
+) *images.Dependencies {
 	maxSwitches := 3
 	if cfg != nil && cfg.Gateway.Failover.MaxProviderSwitches > 0 {
 		maxSwitches = cfg.Gateway.Failover.MaxProviderSwitches
 	}
-	out := &imageforward.Dependencies{
+	out := &images.Dependencies{
 		ImageLimits:  imageLimits(cfg),
 		Routes:       provideGrokRoutes(cfg, nil),
 		GeminiTokens: tokens,
@@ -206,11 +206,11 @@ func provideImageDependencies(
 		out.Identity = requests.Identity
 		out.Transport = requests.Transport
 	}
-	if images != nil {
-		out.ImageCooldown = images.Cooldown
-		if images.Output != nil {
-			out.StreamIdleTimeout = images.Output.ImageStreamInterval()
-			out.OpenAIHealth = images.Output.Health
+	if imageExecutor != nil {
+		out.ImageCooldown = imageExecutor.Cooldown
+		if imageExecutor.Output != nil {
+			out.StreamIdleTimeout = imageExecutor.Output.ImageStreamInterval()
+			out.OpenAIHealth = imageExecutor.Output.Health
 		}
 	}
 	if grokExec != nil {
@@ -224,7 +224,7 @@ func provideImageDependencies(
 }
 
 // provideImageConversion binds the client-facing codec and heartbeat settings.
-func provideImageConversion(cfg *config.Config, targets *imageforward.Dependencies, attributes *routing.ModelAttributeService) *gatewayhttp.ImageConversion {
+func provideImageConversion(cfg *config.Config, targets *images.Dependencies, attributes *routing.ModelAttributeService) *gatewayhttp.ImageConversion {
 	deps := *targets
 	deps.Attributes = attributes
 	out := &gatewayhttp.ImageConversion{Dependencies: deps}

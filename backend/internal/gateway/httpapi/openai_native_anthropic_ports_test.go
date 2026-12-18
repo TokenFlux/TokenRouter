@@ -15,7 +15,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	openaiexecution "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
+	gatewaymessages "github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
@@ -62,7 +62,7 @@ func TestOpenAINativeAnthropicAdapter_DialectAndCommittedSSE(t *testing.T) {
 			c:        c,
 			provider: claudeProv,
 		},
-		kind: openaiexecution.NativeResponses,
+		kind: gatewaymessages.NativeResponses,
 	}
 
 	claudeDialect, claudePassback, err := adapter.ResolveAnthropicDialect(
@@ -82,7 +82,7 @@ func TestOpenAINativeAnthropicAdapter_DialectAndCommittedSSE(t *testing.T) {
 				Record: provider.Record{ID: 92, Platform: "deepseek", Type: "apikey"},
 			},
 		},
-		kind: openaiexecution.NativeResponses,
+		kind: gatewaymessages.NativeResponses,
 	}
 	dsDialect, dsPassback, err := dsAdapter.ResolveAnthropicDialect(
 		context.Background(),
@@ -250,7 +250,7 @@ func TestConvertedAnthropicOptions_StreamFailureClassifiesAnthropicErrorTypes(t 
 			c:        dsCtx,
 			provider: prov,
 		},
-		kind: openaiexecution.NativeMessages,
+		kind: gatewaymessages.NativeMessages,
 	}
 
 	unchangedLit, err := dsNative.PrepareNativeMessagesReplay(context.Background(), "deepseek-reasoner", msgLiteralOnly)

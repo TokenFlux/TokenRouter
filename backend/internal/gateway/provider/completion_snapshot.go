@@ -41,11 +41,23 @@ type CompletionModels struct{}
 // forwarding result with the supplied billing model. Nil input returns nil;
 // nested headers and observation pointers are borrowed until later completion
 // capture copies required values.
-func ChatForwardResult(result *openai.CompatResponseResult, billingModel string) *gatewayexecution.Observation {
-	if result == nil {
+func ChatForwardResult(r *openai.CompatResponseResult, billing string) *gatewayexecution.Observation {
+	if r == nil {
 		return nil
 	}
-	return &gatewayexecution.Observation{RequestID: result.RequestID, ConversationResult: gatewayexecution.ConversationResult{ReasoningEffort: result.ReasoningEffort, ServiceTier: result.ResolvedTier, UpstreamResponseServiceTier: result.ServiceTier}, ResponseID: result.ResponseID, ClientDisconnect: result.ClientDisconnect, UpstreamHeaders: result.UpstreamHeaders, Usage: result.Usage, ModelIdentity: gatewayexecution.ModelIdentity{Model: result.Model, BillingModel: billingModel, UpstreamModel: result.UpstreamModel}, Stream: result.Stream, Duration: result.Duration, ProtocolConversion: result.ProtocolConversion, ToolResult: gatewayexecution.ToolResult{SearchCount: result.SearchCount}}
+	return &gatewayexecution.Observation{
+		RequestID:          r.RequestID,
+		ResponseID:         r.ResponseID,
+		UpstreamHeaders:    r.UpstreamHeaders,
+		Usage:              r.Usage,
+		ModelIdentity:      gatewayexecution.ModelIdentity{Model: r.Model, BillingModel: billing, UpstreamModel: r.UpstreamModel, UpstreamResponseModel: r.UpstreamResponseModel},
+		ConversationResult: gatewayexecution.ConversationResult{UpstreamResponseServiceTier: r.ServiceTier, ServiceTier: r.ResolvedTier, ReasoningEffort: r.ReasoningEffort},
+		Stream:             r.Stream,
+		Duration:           r.Duration,
+		ProtocolConversion: r.ProtocolConversion,
+		ClientDisconnect:   r.ClientDisconnect,
+		ToolResult:         gatewayexecution.ToolResult{SearchCount: r.SearchCount},
+	}
 }
 
 // Candidates delegates model and alternate identities to the shared

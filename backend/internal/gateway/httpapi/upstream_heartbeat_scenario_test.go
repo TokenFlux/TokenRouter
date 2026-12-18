@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -66,12 +65,12 @@ func TestUpstreamHeartbeatReaders(t *testing.T) {
 			case "messages passthrough":
 				_, err = anthropic.StreamResponsePassthrough(c.Request.Context(), resp, out, anthropic.StreamOptions{}, time.Now(), "model")
 			case "compatible messages":
-				options := openaiforward.NativeAnthropicOptions{
+				options := anthropic.NativeAnthropicOptions{
 					UpdateWindow: func(context.Context, http.Header) {}, CopyHeaders: func(http.Header, http.Header) {},
 					MaxLineSize: func() int { return upstream.DefaultSSELineLimit }, StreamInterval: func() time.Duration { return 0 },
 					ReverseTools: func(p []byte) []byte { return p }, ExtractData: anthropic.ExtractSSEDataLine, IsTerminal: anthropic.StreamEventIsTerminal,
 				}
-				_, err = openaiforward.NativeAnthropicStreaming(c.Request.Context(), resp, out, options, "model", "model", "model", nil, time.Now())
+				_, err = anthropic.NativeAnthropicStreaming(c.Request.Context(), resp, out, options, "model", "model", "model", time.Now())
 			case "responses", "grok responses":
 				if name == "grok responses" {
 					target.Record.Platform = capability.PlatformGrok

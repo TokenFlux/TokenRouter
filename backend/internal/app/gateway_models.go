@@ -10,7 +10,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/googleforward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	catalogprovider "github.com/TokenFlux/TokenRouter/internal/modelcatalog/provider"
@@ -28,7 +28,7 @@ import (
 // geminiModelReadTarget binds one selected Gemini provider to model-resource
 // reads.
 type geminiModelReadTarget struct {
-	reader *googleforward.Gemini              // Gemini GET execution
+	reader *generatecontent.Gemini            // Gemini GET execution
 	value  *gatewayprovider.ExecutionProvider // selected resource provider
 }
 
@@ -36,7 +36,7 @@ type geminiModelReadTarget struct {
 // and requestable routing. A nil catalog is passed as a nil interface, allowing
 // modelsHTTP to leave the display source unset rather than retaining a typed
 // nil pointer.
-func provideModelsHTTP(catalog *catalogprovider.Service, catalogue *routing.RequestableCatalogue, reader *googleforward.Gemini, activity *gatewayRequestActivity, choices *selection.Gemini, attributes *routing.ModelAttributeService) *gatewayhttp.ModelsHandler {
+func provideModelsHTTP(catalog *catalogprovider.Service, catalogue *routing.RequestableCatalogue, reader *generatecontent.Gemini, activity *gatewayRequestActivity, choices *selection.Gemini, attributes *routing.ModelAttributeService) *gatewayhttp.ModelsHandler {
 	if catalog == nil {
 		return modelsHTTP(nil, catalogue, reader, activity, choices, attributes)
 	}
@@ -47,7 +47,7 @@ func provideModelsHTTP(catalog *catalogprovider.Service, catalogue *routing.Requ
 // handlers. Catalogue and catalog display are optional; activity is attached
 // when supplied, while Gemini resource callbacks require their selected
 // provider reader and choices service.
-func modelsHTTP(catalog modelcatalog.Reader, catalogue *routing.RequestableCatalogue, reader *googleforward.Gemini, activity *gatewayRequestActivity, choices *selection.Gemini, attributes ...*routing.ModelAttributeService) *gatewayhttp.ModelsHandler {
+func modelsHTTP(catalog modelcatalog.Reader, catalogue *routing.RequestableCatalogue, reader *generatecontent.Gemini, activity *gatewayRequestActivity, choices *selection.Gemini, attributes ...*routing.ModelAttributeService) *gatewayhttp.ModelsHandler {
 	ports := gatewayhttp.ModelsPorts{
 		ReadAccess: keyhttp.GetAPIKeyFromContext, ReadPlatform: keyhttp.GetForcePlatformFromContext,
 		ReadBilling: func(c *gin.Context) (*billing.APIKeyBillingContext, bool) {

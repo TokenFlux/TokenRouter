@@ -11,7 +11,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/compact"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	forward "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
+	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	openaicore "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -49,7 +49,7 @@ import (
 // are delegated after the runner observes their corresponding output; body
 // closure and retry ordering stay with RunHTTP. Streaming sinks record provider
 // header ownership at application, independently of earlier codec preparation.
-func (s *OpenAIResponsesExecutor) nativeForwardHTTPOptions(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, input forward.HTTPInput, exchange openai.HTTPExchangeOptions, retryEncrypted func([]byte) ([]byte, bool, error), markLineage func([]byte)) forward.HTTPOptions {
+func (s *OpenAIResponsesExecutor) nativeForwardHTTPOptions(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, input gatewayresponses.HTTPInput, exchange openai.HTTPExchangeOptions, retryEncrypted func([]byte) ([]byte, bool, error), markLineage func([]byte)) gatewayresponses.HTTPOptions {
 	imageDriverError := func(status int, body []byte) *openai.OpenAIImagesUpstreamError {
 		if !input.OAuth || !input.ImageMainModelAdapted {
 			return nil
@@ -60,7 +60,7 @@ func (s *OpenAIResponsesExecutor) nativeForwardHTTPOptions(ctx context.Context, 
 	if input.Stream {
 		sink = s.Output.streamSink(c, provider)
 	}
-	return forward.HTTPOptions{
+	return gatewayresponses.HTTPOptions{
 		Exchange: exchange, Sink: sink,
 		StreamOptions: func() openai.StreamOptions {
 			return s.Output.StreamOptions(ctx, c, provider, input.ReasoningEffortValue)
@@ -81,7 +81,7 @@ func (s *OpenAIResponsesExecutor) nativeForwardHTTPOptions(ctx context.Context, 
 		CompactRetryObserved: func(resp *http.Response, payload []byte, message string) {
 			s.Text.Compact.Observe(c, provider, resp, payload, message, false)
 		},
-		CompactErrorResponse: func(resp *http.Response, signal forward.CompactFailure) (*http.Response, []byte) {
+		CompactErrorResponse: func(resp *http.Response, signal gatewayresponses.CompactFailure) (*http.Response, []byte) {
 			return CompactFallbackErrorResponse(resp, &compact.Failure{Message: signal.Message, Payload: signal.Payload})
 		},
 		ShouldFailover: func(status int, message string, body []byte) bool {

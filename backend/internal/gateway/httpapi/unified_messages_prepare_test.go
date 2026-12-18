@@ -17,7 +17,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messageforward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -161,7 +161,7 @@ func TestUnifiedMessagePreparationKeepsBedrockCompatibility(t *testing.T) {
 	groupID := int64(7)
 	c.Set(string(keyhttp.ContextKeyAPIKey), &apikey.APIKey{ID: 1, GroupID: &groupID})
 	c.Request.Header.Set("anthropic-beta", "claude-code-20250219")
-	messages := NewMessagesExecutor(messageforward.NewRuntime(messageforward.Dependencies{GroupPolicies: nativeBedrockPolicy{}}, messageforward.Options{}), nil)
+	messages := NewMessagesExecutor(messages.NewRuntime(messages.Dependencies{GroupPolicies: nativeBedrockPolicy{}}, messages.Options{}), nil)
 	executor := &UnifiedTextExecutor{Anthropic: messages}
 	target := gatewayadapter.NewExecutionProvider(&provider.Record{ID: 1, Platform: "anthropic", Type: "bedrock"})
 	parsed, release, _, err := executor.prepareNativeMessages(c, target, []byte(`{"model":"claude-sonnet-4-5","service_tier":"auto","interface_geo":"us","context_management":{},"messages":[{"role":"user","content":"hello"}]}`))

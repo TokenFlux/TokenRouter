@@ -30,7 +30,7 @@ func TestGatewayExecutionMatrix(t *testing.T) {
 	entries := gatewayhttp.ProtocolEndpoints()
 	require.Len(t, entries, len(contracts))
 	var out strings.Builder
-	out.WriteString("# protocol\tendpoint\toperation\tinput/output\trecovery boundary\tcompletion and meter\tscenario\n")
+	fmt.Fprint(&out, "# protocol\tendpoint\toperation\tinput/output\trecovery boundary\tcompletion and meter\tscenario\n")
 	for _, entry := range entries {
 		spec, ok := contracts[entry.ID]
 		require.True(t, ok, "missing contract for %s", entry.ID)
@@ -45,14 +45,14 @@ func TestGatewayExecutionMatrix(t *testing.T) {
 			require.Equal(t, entry.ID, got)
 		}
 	}
-	out.WriteString("\n# auxiliary\towner\tauthorization\n")
+	fmt.Fprint(&out, "\n# auxiliary\towner\tauthorization\n")
 	for _, aux := range routinghttp.AuxiliaryOperations() {
 		if aux.Protocol != "" {
 			require.Contains(t, contracts, aux.Protocol)
 		}
 		fmt.Fprintf(&out, "%s\t%s\t%s\n", aux.Operation, aux.Protocol, aux.Authorization)
 	}
-	out.WriteString("\n# enabled target in isolation. Unlisted combinations must reject.\n# platform\ttype\tmode\tclient\toperation\ttarget\tpath\n")
+	fmt.Fprint(&out, "\n# enabled target in isolation. Unlisted combinations must reject.\n# platform\ttype\tmode\tclient\toperation\ttarget\tpath\n")
 	catalog := capability.ProtocolCatalog()
 	require.Len(t, catalog, len(contracts))
 	for _, platform := range capability.ProviderPlatforms() {

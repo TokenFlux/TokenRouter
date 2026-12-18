@@ -8,7 +8,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/googleforward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
@@ -21,12 +21,12 @@ import (
 
 // GeminiExecutor creates per-request synchronous output for shared Gemini request preparation.
 type GeminiExecutor struct {
-	Runtime *googleforward.Gemini // bound Gemini execution
+	Runtime *generatecontent.Gemini // bound Gemini execution
 }
 
 // AntigravityExecutor connects Antigravity requests to HTTP output and error handling.
 type AntigravityExecutor struct {
-	Runtime *googleforward.Antigravity // bound Antigravity execution
+	Runtime *generatecontent.Antigravity // bound Antigravity execution
 }
 
 // ForwardConverted delegates protocol-agnostic IR conversion for source onto

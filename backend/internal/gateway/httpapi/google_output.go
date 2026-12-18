@@ -10,7 +10,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/googleforward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -127,7 +127,7 @@ func (o GoogleOutput) FeatureDenied() {
 // Gin context and fixed options. The selector controls general Claude and
 // Google errors; platform-specific methods remain available on their
 // respective adapters.
-func NewGoogleBoundary(c *gin.Context, options googleforward.Options, antigravity bool) GoogleBoundary {
+func NewGoogleBoundary(c *gin.Context, options generatecontent.Options, antigravity bool) GoogleBoundary {
 	common := GoogleOutput{Context: c}
 	return GoogleBoundary{
 		GeminiOutput:   &GeminiOutput{GoogleOutput: common, Options: options},

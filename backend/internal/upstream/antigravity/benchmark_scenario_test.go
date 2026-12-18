@@ -532,7 +532,7 @@ func buildAgBenchMessagesRequest2MB(tb testing.TB) []byte {
 		tb.Fatalf("FormatCarrier failed: %v", err)
 	}
 
-	userChunk := strings.Repeat("Antigravity module boundary check: googleforward -> upstream/antigravity -> protocol/convert. ", 70)
+	userChunk := strings.Repeat("Antigravity module boundary check: generatecontent -> upstream/antigravity -> protocol/convert. ", 70)
 	toolOutChunk := strings.Repeat("Verified v1internal envelope wrapping, lowercase schema constraints, and CallMemory preservation. ", 90)
 	assistantChunk := strings.Repeat("Confirmed single-hop GenerateContent encoding and stream unwrapping invariants hold. ", 45)
 

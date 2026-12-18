@@ -10,7 +10,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	openaiexecution "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
+	gatewaymessages "github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
@@ -38,7 +38,7 @@ type openAIRawFallbackAdapter struct {
 	*openAIMessagesExecutionAdapter
 	// kind selects Messages rejection for NativeMessages; other fallback kinds
 	// use Responses or Chat error formatting.
-	kind openaiexecution.NativeAnthropicKind
+	kind gatewaymessages.NativeAnthropicKind
 }
 
 // openAIConvertedRawChatAdapter implements ConvertedRawChatPorts for one Chat
@@ -113,7 +113,7 @@ func (p *openAIRawFallbackAdapter) ResponsesError(ctx context.Context, r *http.R
 func (s *OpenAITextExecutor) newConvertedRawChatAdapter(
 	c *gin.Context,
 	provider *gatewayprovider.ExecutionProvider,
-	kind openaiexecution.NativeAnthropicKind,
+	kind gatewaymessages.NativeAnthropicKind,
 	tls []egress.TLSFingerprintRouterMatchResult,
 ) *openAIConvertedRawChatAdapter {
 	return &openAIConvertedRawChatAdapter{
@@ -131,8 +131,8 @@ func (s *OpenAITextExecutor) newConvertedRawChatAdapter(
 
 // Profile describes the selected provider and Grok OAuth mode for
 // the merged Chat conversion runner.
-func (p *openAIConvertedRawChatAdapter) Profile() openaiexecution.MessagesProfile {
-	return openaiexecution.MessagesProfile{
+func (p *openAIConvertedRawChatAdapter) Profile() gatewayprovider.MessagesProfile {
+	return gatewayprovider.MessagesProfile{
 		Profile:   openAIForwardProfile(p.provider),
 		ID:        p.provider.Record.ID,
 		GrokOAuth: p.provider.View().IsGrokOAuth(),

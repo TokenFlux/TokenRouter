@@ -11,7 +11,7 @@ import (
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messageforward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/searchtools"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
@@ -30,8 +30,8 @@ import (
 // Interface assertions keep the request-local adapter compatible with both
 // native and converted HTTP operations required by Messages runtime forwarding.
 var (
-	_ messageforward.HTTPBoundary          = (*MessageForwardBoundary)(nil)
-	_ messageforward.ConvertedHTTPBoundary = (*MessageForwardBoundary)(nil)
+	_ messages.HTTPBoundary          = (*MessageForwardBoundary)(nil)
+	_ messages.ConvertedHTTPBoundary = (*MessageForwardBoundary)(nil)
 )
 
 // MessageForwardBoundary adapts one Gin request to Messages forwarding output.
@@ -119,9 +119,9 @@ func (b *MessageForwardBoundary) SearchOutput() searchtools.Output {
 // selected by body kind and inbound client protocol. CountBody uses a Count
 // Tokens envelope, converted Gemini GenerateContent uses Google error framing,
 // and other kinds use Anthropic output while the caller closes reader.
-func (b *MessageForwardBoundary) ReadResponseBody(reader io.Reader, limit int64, kind messageforward.BodyKind) ([]byte, error) {
+func (b *MessageForwardBoundary) ReadResponseBody(reader io.Reader, limit int64, kind messages.BodyKind) ([]byte, error) {
 	tooLarge := AnthropicResponseTooLarge
-	if kind == messageforward.CountBody {
+	if kind == messages.CountBody {
 		tooLarge = func(c *gin.Context) {
 			WriteForwardCountError(c, http.StatusBadGateway, "upstream_error", "Upstream response too large")
 		}

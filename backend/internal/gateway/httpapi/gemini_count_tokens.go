@@ -14,7 +14,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messageforward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tokenestimate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -46,7 +46,7 @@ import (
 // custom-relay and OAuth scope local-estimate fallbacks, and non-Bedrock
 // Anthropic converts to Messages and reuses the shared Messages counting runtime.
 
-// geminiMessagesCountBoundary adapts messageforward.Runtime.Count output from
+// geminiMessagesCountBoundary adapts messages.Runtime.Count output from
 // Anthropic {"input_tokens": N} and Anthropic error shapes into Google
 // {"totalTokens": N} and Google error envelopes.
 type geminiMessagesCountBoundary struct {
@@ -423,7 +423,7 @@ func forwardGeminiCountViaAnthropic(
 // ReadResponseBody reads bounded upstream counting bytes from reader up to
 // limit bytes. Oversized upstream payloads emit a Google 502 size-limit
 // response on b.context and return the underlying read limit error.
-func (b *geminiMessagesCountBoundary) ReadResponseBody(reader io.Reader, limit int64, _ messageforward.BodyKind) ([]byte, error) {
+func (b *geminiMessagesCountBoundary) ReadResponseBody(reader io.Reader, limit int64, _ messages.BodyKind) ([]byte, error) {
 	return ReadUpstreamResponseBody(reader, limit, b.context, GoogleResponseTooLarge)
 }
 

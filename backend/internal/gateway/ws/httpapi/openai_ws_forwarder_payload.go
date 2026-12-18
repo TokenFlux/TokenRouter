@@ -14,7 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	forward "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
+	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -82,7 +82,7 @@ func (s *OpenAIWebSocketExecutor) buildOpenAIResponsesWSURL(provider *gatewaypro
 			if err != nil {
 				return "", err
 			}
-			targetURL = forward.ResponsesEndpoint(provider.Record.Platform, validatedURL)
+			targetURL = gatewayresponses.ResponsesEndpoint(provider.Record.Platform, validatedURL)
 		}
 	default:
 		targetURL = gatewayhttp.OpenaiPlatformAPIURL

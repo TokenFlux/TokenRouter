@@ -7,7 +7,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/googleforward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -34,12 +34,12 @@ func provideGeminiToolCalls() *session.GeminiToolCalls {
 // from required cfg. A nonpositive response-read limit selects the
 // configuration default, and AllowedHosts is copied so this option slice can be
 // held separately.
-func googleForwardOptions(cfg *config.Config) googleforward.Options {
+func googleForwardOptions(cfg *config.Config) generatecontent.Options {
 	limit := cfg.Gateway.UpstreamResponseMaxBytes
 	if limit <= 0 {
 		limit = config.DefaultUpstreamResponseReadMaxBytes
 	}
-	return googleforward.Options{
+	return generatecontent.Options{
 		Configured:           true,
 		LogErrorBody:         cfg.Gateway.UpstreamErrorBodyLog.Enabled,
 		LogErrorBodyMaxBytes: cfg.Gateway.UpstreamErrorBodyLog.MaxBytes,
@@ -58,13 +58,13 @@ func googleForwardOptions(cfg *config.Config) googleforward.Options {
 // observation, shared tool-call bindings, and activity tracking. cfg and
 // activity are required; the reset-time parser receives a daily fallback
 // computed at observation time in the Gemini quota location.
-func provideGeminiForward(store gatewayadapter.ExecutionProviderStore, tokens *provider.GeminiTokenSource, health *provideradapter.UpstreamHealth, precheck *provider.GeminiPrecheck, transport httpclient.UpstreamTransport, filter *egress.CompiledHeaderFilter, cfg *config.Config, activity *gatewayRequestActivity, attributes *routing.ModelAttributeService, toolCalls *session.GeminiToolCalls) *googleforward.Gemini {
+func provideGeminiForward(store gatewayadapter.ExecutionProviderStore, tokens *provider.GeminiTokenSource, health *provideradapter.UpstreamHealth, precheck *provider.GeminiPrecheck, transport httpclient.UpstreamTransport, filter *egress.CompiledHeaderFilter, cfg *config.Config, activity *gatewayRequestActivity, attributes *routing.ModelAttributeService, toolCalls *session.GeminiToolCalls) *generatecontent.Gemini {
 	daily := func() *int64 {
 		// The reset parser expects a Unix-second timestamp for the quota deadline.
 		value := provider.GeminiDailyResetTime(time.Now(), geminiQuotaLocation()).Unix()
 		return &value
 	}
-	return &googleforward.Gemini{
+	return &generatecontent.Gemini{
 		Attributes:   attributes,
 		Options:      googleForwardOptions(cfg),
 		Tokens:       tokens,
@@ -85,7 +85,7 @@ func provideGeminiForward(store gatewayadapter.ExecutionProviderStore, tokens *p
 
 // provideGeminiExecutor exposes the assembled Gemini runtime to gateway HTTP
 // execution.
-func provideGeminiExecutor(runtime *googleforward.Gemini) *gatewayhttp.GeminiExecutor {
+func provideGeminiExecutor(runtime *generatecontent.Gemini) *gatewayhttp.GeminiExecutor {
 	return &gatewayhttp.GeminiExecutor{Runtime: runtime}
 }
 
@@ -93,8 +93,8 @@ func provideGeminiExecutor(runtime *googleforward.Gemini) *gatewayhttp.GeminiExe
 // shared tool-call bindings, and runtime setting readers. cfg, readers, and
 // activity are required by construction; credential, tool-call, and
 // sticky-session dependencies are shared with the application graph.
-func provideAntigravityForward(store gatewayadapter.ExecutionProviderStore, tokens *provider.AntigravityTokenSource, retry *provideradapter.AntigravityRetry, observer *provideradapter.AntigravityErrorObserver, transport httpclient.UpstreamTransport, readers *gatewayadapter.RuntimeReaders, sticky session.GatewayCache, cfg *config.Config, activity *gatewayRequestActivity, toolCalls *session.GeminiToolCalls) *googleforward.Antigravity {
-	return &googleforward.Antigravity{
+func provideAntigravityForward(store gatewayadapter.ExecutionProviderStore, tokens *provider.AntigravityTokenSource, retry *provideradapter.AntigravityRetry, observer *provideradapter.AntigravityErrorObserver, transport httpclient.UpstreamTransport, readers *gatewayadapter.RuntimeReaders, sticky session.GatewayCache, cfg *config.Config, activity *gatewayRequestActivity, toolCalls *session.GeminiToolCalls) *generatecontent.Antigravity {
+	return &generatecontent.Antigravity{
 		Attributes: readers.Attributes,
 		Options:    googleForwardOptions(cfg),
 		Tokens:     tokens,
@@ -111,6 +111,6 @@ func provideAntigravityForward(store gatewayadapter.ExecutionProviderStore, toke
 
 // provideAntigravityExecutor exposes Antigravity forwarding through the gateway
 // HTTP executor.
-func provideAntigravityExecutor(runtime *googleforward.Antigravity) *gatewayhttp.AntigravityExecutor {
+func provideAntigravityExecutor(runtime *generatecontent.Antigravity) *gatewayhttp.AntigravityExecutor {
 	return &gatewayhttp.AntigravityExecutor{Runtime: runtime}
 }

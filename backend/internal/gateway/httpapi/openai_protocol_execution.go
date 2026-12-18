@@ -10,7 +10,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	openaiexecution "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
+	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
@@ -78,7 +78,7 @@ func (s *OpenAITextExecutor) Chat(
 // that seed again; returned partial observations can accompany an error.
 func (s *OpenAITextExecutor) ChatWithCacheIsolation(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, body []byte, promptCacheKey, defaultMappedModel string, compatPromptCacheTenantIsolated bool, tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult) (*gatewayexecution.Observation, error) {
 	p := s.newConvertedResponsesAdapter(c, provider, tlsRouterMatch)
-	result, err := openaiexecution.RunConvertedResponses(ctx, protocol.ProtocolOpenAIChatCompletions, body, promptCacheKey, defaultMappedModel, compatPromptCacheTenantIsolated, p)
+	result, err := gatewayresponses.RunConvertedResponses(ctx, protocol.ProtocolOpenAIChatCompletions, body, promptCacheKey, defaultMappedModel, compatPromptCacheTenantIsolated, p)
 	out := result.DetachUsage()
 	captureResponseModel(c, out)
 	return out, err
@@ -103,7 +103,7 @@ func (s *OpenAITextExecutor) chatError(
 // observation and error before deciding completion or another provider.
 func (s *OpenAITextExecutor) Messages(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, body []byte, promptCacheKey, defaultMappedModel string, tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult) (*gatewayexecution.Observation, error) {
 	ports := s.newConvertedResponsesAdapter(c, provider, tlsRouterMatch)
-	result, err := openaiexecution.RunConvertedResponses(ctx, protocol.ProtocolAnthropicMessages, body, promptCacheKey, defaultMappedModel, false, ports)
+	result, err := gatewayresponses.RunConvertedResponses(ctx, protocol.ProtocolAnthropicMessages, body, promptCacheKey, defaultMappedModel, false, ports)
 	out := result.DetachUsage()
 	captureResponseModel(c, out)
 	return out, err
@@ -135,7 +135,7 @@ func (s *OpenAITextExecutor) GenerateContent(
 	tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult,
 ) (*gatewayexecution.Observation, error) {
 	ports := s.newConvertedResponsesAdapterForSource(c, provider, protocol.ProtocolGeminiGenerateContent, tlsRouterMatch)
-	result, err := openaiexecution.RunConvertedResponses(ctx, protocol.ProtocolGeminiGenerateContent, body, promptCacheKey, defaultMappedModel, false, ports)
+	result, err := gatewayresponses.RunConvertedResponses(ctx, protocol.ProtocolGeminiGenerateContent, body, promptCacheKey, defaultMappedModel, false, ports)
 	out := result.DetachUsage()
 	captureResponseModel(c, out)
 	return out, err

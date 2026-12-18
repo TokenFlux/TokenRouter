@@ -2,7 +2,7 @@ package httpapi
 
 import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/imageforward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/images"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -25,7 +25,7 @@ import (
 func (s *OpenAIImagesExecutor) imageBackfillOptions(provider *gatewayprovider.ExecutionProvider, parsed *ir.Request) openai.ImageBackfillOptions {
 	var options openai.ImageBackfillOptions
 	if s != nil && s.Requests != nil {
-		options = imageforward.OutputDownloader(provider, s.Requests, s.Requests.Transport)
+		options = images.OutputDownloader(provider, s.Requests, s.Requests.Transport)
 	}
 	options.Enabled = gatewayprovider.ImagesURLToB64JSONEnabled(provider)
 	if provider != nil {

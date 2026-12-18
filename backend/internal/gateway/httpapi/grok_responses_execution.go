@@ -8,7 +8,7 @@ import (
 
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/grokforward"
+	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 )
@@ -22,7 +22,7 @@ import (
 // services.
 
 // ForwardResponses starts a request-local upstream-model observation and
-// delegates the selected provider to grokforward.Forward. The deferred capture
+// delegates the selected provider to gatewayresponses.Forward. The deferred capture
 // stamps any returned result; the runtime decides which successful or handled
 // error observations reach that result.
 func (s *GrokExecutor) ForwardResponses(
@@ -37,7 +37,7 @@ func (s *GrokExecutor) ForwardResponses(
 	BeginUpstreamResponseModelObservation(c)
 	defer func() { captureResponseModel(c, out) }()
 	adapter := &grokForwardAdapter{s: s, c: c, provider: provider}
-	result, err := grokforward.Forward(ctx, adapter, adapter.options(), adapter.input(body, originalModel, reqStream, startTime))
+	result, err := gatewayresponses.Forward(ctx, adapter, adapter.options(), adapter.input(body, originalModel, reqStream, startTime))
 	return result, err
 }
 
@@ -69,5 +69,5 @@ func (s *GrokExecutor) DescribeComposerImage(
 	index int,
 ) (string, openai.ForwardUsage, error) {
 	adapter := &grokForwardAdapter{s: s, c: c, provider: provider, token: token}
-	return grokforward.DescribeImage(ctx, adapter, adapter.options(), adapter.input(nil, "", false, time.Time{}), imageURL, index)
+	return gatewayresponses.DescribeImage(ctx, adapter, adapter.options(), adapter.input(nil, "", false, time.Time{}), imageURL, index)
 }
