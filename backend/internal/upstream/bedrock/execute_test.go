@@ -135,7 +135,7 @@ func TestExecuteBedrockWireAndRelease(t *testing.T) {
 					res.Body = &executionBody{ReadCloser: res.Body, closed: &closed}
 				}
 				return res, err
-			}}, Retry: RetryPolicy{MaxAttempts: 1, MaxElapsed: time.Second}}
+			}}}
 			sink := &executionSink{}
 			ctx, stages := timing.WithStages(context.Background(), time.Now(), nil)
 			stages.BeginAttempt()

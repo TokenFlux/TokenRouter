@@ -31,9 +31,9 @@ import (
 func (r *Runtime) exchangeOptions(reqCtx context.Context, output HTTPBoundary, state *AttemptState, target *gatewayadapter.ExecutionProvider, token, tokenType, model string, stream, mimic bool, proxy string, profile *tlsfingerprint.Profile, replace func([]byte) error) anthropic.ExchangeOptions {
 	options := anthropic.ExchangeOptions{
 		ProviderID: target.Record.ID, ProviderName: target.Record.Name, Platform: target.Record.Platform,
-		Stream: stream, MaxAttempts: maxRetryAttempts, MaxElapsed: maxRetryElapsed,
+		Stream: stream, MaxElapsed: maxRetryElapsed,
 		BudgetTokens: anthropic.BudgetRectifyBudgetTokens, BudgetMaxTokens: anthropic.BudgetRectifyMaxTokens,
-		Context: detachedStreamContext, ReadErrorBody: r.readErrorBody, Delay: forward.RetryDelay,
+		Context: detachedStreamContext, ReadErrorBody: r.readErrorBody,
 		SafeURL: logredact.SafeUpstreamURL, Sanitize: logredact.SanitizeUpstreamQueries,
 		ErrorMessage: upstream.ExtractErrorMessage, IsBudgetError: anthropic.IsThinkingBudgetConstraintError,
 		RectifyBudget: anthropic.RectifyThinkingBudget, ReplaceBody: replace,
@@ -55,7 +55,6 @@ func (r *Runtime) exchangeOptions(reqCtx context.Context, output HTTPBoundary, s
 		return r.signaturePattern(ctx, target, body)
 	}
 	options.BudgetEnabled = func(ctx context.Context) bool { return r.dependencies.Settings.IsBudgetRectifierEnabled(ctx) }
-	options.ShouldRetry = func(status int) bool { return forward.ShouldRetry(target.View().IsOAuth(), status) }
 	options.FilterThinking = func(body []byte) []byte {
 		return gatewayadapter.FilterThinkingBlocksForRetryWithResolution(body, r.resolveMessagesResolution(reqCtx, target, model), model)
 	}

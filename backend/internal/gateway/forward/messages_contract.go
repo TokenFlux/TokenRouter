@@ -340,11 +340,6 @@ type nativeMessagesReplayPreparer interface {
 	PrepareNativeReplay(ctx context.Context, body []byte, model string) ([]byte, error)
 }
 
-// ShouldRetry reports whether caller-supplied retry eligibility permits HTTP 403
-// treatment. The boolean comes from the selected adapter's provider view; this
-// helper does not infer credential type or decide the remaining retry budget.
-func ShouldRetry(oauth bool, status int) bool { return oauth && status == 403 }
-
 // ShouldFailover reports status eligibility for 401, 403, 429, 529, and all
 // statuses at least 500. The request loop still decides whether its provider
 // policy, output state, and remaining budget allow the indicated switch.
@@ -355,22 +350,6 @@ func ShouldFailover(status int) bool {
 	default:
 		return status >= 500
 	}
-}
-
-// RetryDelay returns exponential retry pacing from a 300 ms starting delay.
-// Nonpositive attempts use that starting delay, and ordinary bounded attempt
-// indices cap at three seconds; callers must bound indices because the shift
-// and duration multiplication are unchecked for integer overflow.
-func RetryDelay(attempt int) time.Duration {
-	if attempt <= 0 {
-		return 300 * time.Millisecond
-	}
-	// Doubling paces successive attempts; the cap bounds ordinary retry waits.
-	delay := 300 * time.Millisecond * time.Duration(1<<(attempt-1))
-	if delay > 3*time.Second {
-		return 3 * time.Second
-	}
-	return delay
 }
 
 // PartialUsage returns positive observed token usage after an ordinary stream

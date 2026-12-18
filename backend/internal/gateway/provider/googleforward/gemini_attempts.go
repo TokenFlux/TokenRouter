@@ -48,7 +48,6 @@ import (
 // between error stages, and identify compatibility request and presentation
 // values.
 const (
-	geminiMaxRetries = 5 // same-provider retry count cap
 
 	// maxRelayRetryDelay caps a relay's Retry-After wait before the next
 	// same-provider attempt; it matches the OpenAI 429 retry cap.
@@ -223,7 +222,7 @@ func (s *Gemini) ForwardNative(ctx context.Context, output Output, provider *gat
 	options.Do = func(req *http.Request) (*http.Response, error) {
 		return s.Transport.Do(req, proxyURL, provider.Record.ID, provider.Record.Concurrency)
 	}
-	options.CountFallback = action == "countTokens" && isGoogleAccount(provider)
+	options.CountFallback = action == "countTokens" && !usesExternalGeminiRetry(provider)
 	options.EstimateCount = func() int { return gemininative.EstimateGeminiCountTokens(body) }
 	var requestID string
 	var compatibilityResult *forwardcore.MessagesResult
@@ -403,33 +402,6 @@ func (s *Gemini) checkErrorPolicyInLoop(
 	// Any selected policy ends this platform retry loop, allowing the outer
 	// handler budget to decide pool replay after the response is returned.
 	return policy != providercore.ErrorPolicyNone, rebuilt
-}
-
-// shouldRetryGeminiUpstreamError selects quota and server retries plus Code
-// Assist status 403. OAuth records with missing oauth_type and a project ID
-// select legacy Code Assist mode for that decision.
-func (s *Gemini) shouldRetryGeminiUpstreamError(provider *gatewayprovider.ExecutionProvider, statusCode int) bool {
-	switch statusCode {
-	case 429, 500, 502, 503, 504, 529:
-		return true
-	case 403:
-		// Restrict status-403 retries to Code Assist credentials,
-		// including the legacy project-bearing form, so other OAuth
-		// modes proceed to final provider policy.
-		if provider == nil || provider.Record.Type != capability.ProviderTypeOAuth {
-			return false
-		}
-		oauthType := strings.ToLower(strings.TrimSpace(provider.View().GetCredential("oauth_type")))
-		if oauthType == "" && strings.TrimSpace(provider.View().GetCredential("project_id")) != "" {
-			// A populated project_id with no oauth_type selects
-			// legacy Code Assist mode, keeping historical records
-			// eligible for the same status-403 retry branch.
-			oauthType = "code_assist"
-		}
-		return oauthType == "code_assist"
-	default:
-		return false
-	}
 }
 
 // buildGeminiFailureOutcome applies final provider policy and constructs retry

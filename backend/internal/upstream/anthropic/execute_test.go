@@ -105,7 +105,7 @@ func (r *countedResponse) Close() error { r.closed.Add(1); return r.ReadCloser.C
 // provide the server and close counter for the attempt's lifetime.
 func executionTarget(server *httptest.Server, stream, passthrough bool, closed *atomic.Int32) *Target {
 	return &Target{ProviderID: 7, Model: "claude-test", Passthrough: passthrough, Exchange: ExchangeOptions{
-		Stream: stream, MaxAttempts: 1, MaxElapsed: time.Second,
+		Stream: stream, MaxElapsed: time.Second,
 		Context: func(ctx context.Context, _ bool) (context.Context, context.CancelFunc) { return ctx, func() {} },
 		Build: func(ctx context.Context, body []byte) (*http.Request, []byte, error) {
 			req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL, bytes.NewReader(body))

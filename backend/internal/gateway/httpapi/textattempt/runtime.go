@@ -28,6 +28,7 @@ import (
 // runtime.go owns immutable request input, group state and the current provider attempt.
 
 type textSession struct {
+	repairs        upstream.RepairBudget
 	source         protocol.ProtocolID
 	promptCacheKey string
 	switchCount    int

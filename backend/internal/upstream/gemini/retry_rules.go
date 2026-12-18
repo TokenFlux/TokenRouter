@@ -1,11 +1,8 @@
 package gemini
 
 import (
-	"context"
-	mathrand "math/rand"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/tidwall/gjson"
 
@@ -20,13 +17,6 @@ import (
 // approximation for countTokens responses when OAuth scopes prevent that
 // action.
 
-const (
-	// geminiRetryBaseDelay and geminiRetryMaxDelay bound the exponential delay
-	// before per-attempt jitter is applied by SleepGeminiBackoff.
-	geminiRetryBaseDelay = time.Second
-	geminiRetryMaxDelay  = 16 * time.Second
-)
-
 // IsGeminiSignatureRelatedError checks extracted platform error text for a
 // signature marker. If extraction yields blank text, it searches the full body
 // instead; matching is case-insensitive and includes the broad signature
@@ -40,30 +30,6 @@ func IsGeminiSignatureRelatedError(respBody []byte) bool {
 		msg = strings.ToLower(string(respBody))
 	}
 	return strings.Contains(msg, "thought_signature") || strings.Contains(msg, "signature")
-}
-
-// SleepGeminiBackoff waits for jittered backoff or caller cancellation.
-// Attempts are positive and one-based. A false result means cancellation won,
-// and the exchange must return the context error before constructing another request.
-func SleepGeminiBackoff(ctx context.Context, attempt int) bool {
-	delay := min(geminiRetryBaseDelay*time.Duration(1<<uint(attempt-1)), geminiRetryMaxDelay)
-
-	// Jitter spreads simultaneous retries around the exponential base. The
-	// sixteen-second cap applies before jitter, so the final wait can exceed that
-	// base cap.
-	r := mathrand.New(mathrand.NewSource(time.Now().UnixNano()))
-	jitter := time.Duration(float64(delay) * 0.2 * (r.Float64()*2 - 1))
-	sleepFor := max(delay+jitter, 0)
-	// Cancellation ends the retry wait so disconnected clients do not retain
-	// sleeping exchanges or dispatch another request after their budget is gone.
-	timer := time.NewTimer(sleepFor)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-timer.C:
-		return ctx.Err() == nil
-	}
 }
 
 // IsGeminiInsufficientScope recognizes OAuth scope rejection in the challenge

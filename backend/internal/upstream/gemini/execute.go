@@ -131,16 +131,10 @@ func (Executor) Execute(ctx context.Context, input upstream.AttemptInput, sink u
 			result.Cancelled = ctx.Err() != nil || errors.Is(failure, context.Canceled) || errors.Is(failure, context.DeadlineExceeded)
 		}
 	}()
-	var exchange ExchangeResult
-	var err error
-	switch target.Mode {
-	case NativeResponse:
-		exchange, err = ExchangeNative(ctx, target.Exchange)
-	case ConvertedResponse:
-		exchange, err = ExchangeConverted(ctx, target.Exchange)
-	default:
+	if target.Mode != NativeResponse && target.Mode != ConvertedResponse {
 		return result, errors.New("unsupported gemini response mode")
 	}
+	exchange, err := exchange(ctx, target.Exchange)
 	if err != nil {
 		return result, err
 	}

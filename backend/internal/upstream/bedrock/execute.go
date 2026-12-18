@@ -33,7 +33,6 @@ import (
 type Target struct {
 	ProviderID int64          // selected provider audit identifier
 	Request    RequestOptions // regional request and authentication settings
-	Retry      RetryPolicy    // provider-local HTTP retry settings
 	Stream     StreamOptions  // EventStream output and idle policy
 	// StartedAt controls duration and semantic-output timing after registration.
 	// A zero value starts that timing locally; early failure duration uses the
@@ -129,7 +128,7 @@ func (Executor) Execute(ctx context.Context, input upstream.AttemptInput, sink u
 	if started.IsZero() {
 		started = time.Now()
 	}
-	resp, err := ExecuteUpstream(ctx, input.Body, target.Request, target.Retry)
+	resp, err := ExecuteUpstream(ctx, input.Body, target.Request)
 	if err != nil {
 		return upstream.AttemptResult{}, err
 	}

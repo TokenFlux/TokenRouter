@@ -133,7 +133,7 @@ func (r *Runtime) bedrock(
 		}
 	}
 
-	options, policy := r.bedrockOptions(ctx, output, state, provider, mappedModel, region, reqStream, signer, bedrockAPIKey, proxyURL)
+	options := r.bedrockOptions(ctx, output, provider, mappedModel, region, reqStream, signer, bedrockAPIKey, proxyURL)
 	streamOptions := bedrock.StreamOptions{ProviderID: provider.Record.ID}
 	if r.options.StreamInterval > 0 {
 		streamOptions.Interval = r.options.StreamInterval
@@ -146,7 +146,7 @@ func (r *Runtime) bedrock(
 	readLimit := r.options.ResponseReadLimit
 	hadHTTPError := false
 	var errorResult *forward.Result
-	target := &bedrock.Target{ProviderID: provider.Record.ID, Request: options, Retry: policy, Stream: streamOptions, StartedAt: startTime, Enter: r.dependencies.Enter, Accepted: parsed.OnUpstreamAccepted, ReadBody: func(r io.Reader) ([]byte, error) {
+	target := &bedrock.Target{ProviderID: provider.Record.ID, Request: options, Stream: streamOptions, StartedAt: startTime, Enter: r.dependencies.Enter, Accepted: parsed.OnUpstreamAccepted, ReadBody: func(r io.Reader) ([]byte, error) {
 		return output.ReadResponseBody(r, readLimit, MessagesBody)
 	}, HTTPError: func(ctx context.Context, resp *http.Response) (upstream.AttemptResult, error) {
 		hadHTTPError = true
@@ -183,39 +183,6 @@ func (r *Runtime) bedrockError(
 	provider *gatewayprovider.ExecutionProvider,
 	mappedModel string,
 ) (*forward.Result, error) {
-	// Retain error bytes for the failover signal and rebuild the reader for
-	// health inspection after retry exhaustion. Health can consume that
-	// reader before generic presentation reads it again.
-	if forward.ShouldRetry(provider.View().IsOAuth(), resp.StatusCode) {
-		if forward.ShouldFailover(resp.StatusCode) {
-			respBody, _ := r.readErrorBody(resp)
-			_ = resp.Body.Close()
-			resp.Body = io.NopCloser(bytes.NewReader(respBody))
-
-			logging.LegacyPrintf("service.gateway", "[Bedrock] Upstream error (retry exhausted, failover): Provider=%d(%s) Status=%d Body=%s",
-				provider.Record.ID, provider.Record.Name, resp.StatusCode, logredact.TruncateUTF8(string(respBody), 1000))
-
-			decision := r.retryHealth(ctx, resp, provider, mappedModel)
-			if decision.ShouldReturnGenericError() {
-				return r.handleError(ctx, output, state, provider, resp, false, mappedModel)
-			}
-			output.Observe(forward.Notice{
-				Platform:           provider.Record.Platform,
-				ProviderID:         provider.Record.ID,
-				ProviderName:       provider.Record.Name,
-				UpstreamStatusCode: resp.StatusCode,
-				Kind:               "retry_exhausted_failover",
-				Message:            upstream.ExtractErrorMessage(respBody),
-			})
-			return nil, &forward.UpstreamFailoverError{
-				StatusCode:              resp.StatusCode,
-				ResponseBody:            respBody,
-				RetryableOnSameProvider: decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode),
-			}
-		}
-		return r.handleError(ctx, output, state, provider, resp, true, mappedModel)
-	}
-
 	// Capture this nonretry status for outer replay and rebuild its reader
 	// for failoverHealth. A generic decision then passes the reader's
 	// remaining bytes to handleError.
@@ -237,8 +204,8 @@ func (r *Runtime) bedrockError(
 			Message:            upstream.ExtractErrorMessage(respBody),
 		})
 		return nil, &forward.UpstreamFailoverError{
-			StatusCode:              resp.StatusCode,
-			ResponseBody:            respBody,
+			StatusCode:      resp.StatusCode,
+			ResponseHeaders: resp.Header.Clone(), ResponseBody: respBody,
 			RetryableOnSameProvider: decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode),
 		}
 	}
@@ -250,21 +217,14 @@ func (r *Runtime) bedrockError(
 // callbacks for this provider. Diagnostics use sanitized URLs and optional body
 // detail, while the upstream executor implements retry timing and response
 // closure.
-func (r *Runtime) bedrockOptions(ctx context.Context, output HTTPBoundary, state *AttemptState, provider *gatewayprovider.ExecutionProvider, modelID, region string, stream bool, signer *bedrock.BedrockSigner, apiKey, proxyURL string) (bedrock.RequestOptions, bedrock.RetryPolicy) {
+func (r *Runtime) bedrockOptions(ctx context.Context, output HTTPBoundary, provider *gatewayprovider.ExecutionProvider, modelID, region string, stream bool, signer *bedrock.BedrockSigner, apiKey, proxyURL string) bedrock.RequestOptions {
 	options := bedrock.RequestOptions{ModelID: modelID, Region: region, Stream: stream, Signer: signer, APIKey: apiKey, APIKeyMode: provider.View().IsBedrockAPIKey(), Do: func(req *http.Request) (*http.Response, error) {
 		return r.dependencies.Transport.DoWithTLS(req, proxyURL, provider.Record.ID, provider.Record.Concurrency, nil)
 	}}
-	policy := bedrock.RetryPolicy{MaxAttempts: maxRetryAttempts, MaxElapsed: maxRetryElapsed, Delay: forward.RetryDelay, ShouldRetry: func(status int) bool { return forward.ShouldRetry(provider.View().IsOAuth(), status) }, ReadErrorBody: r.readErrorBody, TransportError: func(err error, url string) error {
+	options.TransportError = func(err error, url string) error {
 		return r.transportError(ctx, output, provider, err, forward.Notice{UpstreamURL: logredact.SafeUpstreamURL(url)})
-	}, ObserveRetry: func(resp *http.Response, body []byte, url string, attempt int, delay time.Duration) {
-		detail := ""
-		if r.options.LogErrorBody {
-			detail = logredact.TruncateUTF8(string(body), r.options.LogErrorBodyMaxBytes)
-		}
-		output.Observe(forward.Notice{Platform: provider.Record.Platform, ProviderID: provider.Record.ID, ProviderName: provider.Record.Name, UpstreamStatusCode: resp.StatusCode, UpstreamURL: logredact.SafeUpstreamURL(url), Kind: "retry", Message: upstream.ExtractErrorMessage(body), Detail: detail})
-		logging.LegacyPrintf("service.gateway", "[Bedrock] provider %d: upstream error %d, retry %d/%d after %v", provider.Record.ID, resp.StatusCode, attempt, maxRetryAttempts, delay)
-	}}
-	return options, policy
+	}
+	return options
 }
 
 // bedrockBetaTokens returns platform beta tokens admitted by the current header

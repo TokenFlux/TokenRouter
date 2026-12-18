@@ -29,7 +29,7 @@ func (b *textSession) Forward() textflow.Outcome {
 	}
 	started := time.Now()
 	b.writerSizeBeforeForward = gatewayhttp.HeartbeatAdjustedWrittenSize(b.c)
-	ctx := b.Context()
+	ctx := b.repairs.Bind(b.Context(), b.provider.Record.ID)
 	if b.switchCount > 0 {
 		ctx = requeststate.WithProviderSwitchCount(ctx, b.switchCount)
 	}

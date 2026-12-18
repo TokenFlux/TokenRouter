@@ -27,16 +27,11 @@ func (s *Gemini) geminiExchangeOptions(c *attempt, provider *gatewayprovider.Exe
 		ProviderID:   provider.Record.ID,
 		ProviderName: provider.Record.Name,
 		Platform:     provider.Record.Platform,
-		MaxRetries:   geminiMaxRetries,
 		ReadError:    s.readUpstreamErrorBody,
 		Sanitize:     logredact.SanitizeUpstreamQueries,
 		Message:      upstream.ExtractErrorMessage,
 		CheckPolicy: func(ctx context.Context, resp *http.Response) (bool, *http.Response) {
 			return s.checkErrorPolicyInLoop(ctx, provider, resp, model)
-		},
-		ShouldRetry: func(code int) bool { return s.shouldRetryGeminiUpstreamError(provider, code) },
-		OnStatus: func(ctx context.Context, status int, header http.Header, body []byte) {
-			s.observeHealth(ctx, provider, status, header, body)
 		},
 		Observe: func(value gemininative.ExchangeNotice) {
 			c.Observe(ops.OpsUpstreamErrorEvent{
@@ -53,11 +48,6 @@ func (s *Gemini) geminiExchangeOptions(c *attempt, provider *gatewayprovider.Exe
 		SetError: func(code int, message, detail string) { c.SetError(code, message, detail) },
 		Detail:   s.upstreamErrorDetail,
 	}
-	if usesExternalGeminiRetry(provider) {
-		// The outer gateway owns a relay's ordinary attempts and retry budget,
-		// including third-party Gemini API Keys.
-		options.ExternalRetry = true
-	}
 	options.BuildError = func(err error) error {
 		status := http.StatusBadGateway
 		if strings.Contains(err.Error(), "missing project_id") {
@@ -65,17 +55,8 @@ func (s *Gemini) geminiExchangeOptions(c *attempt, provider *gatewayprovider.Exe
 		}
 		return c.GoogleError(status, err.Error())
 	}
-	options.FinalError = func(message string) error {
-		// A relay's final transport failure becomes a failover signal so the
-		// outer gateway can choose another provider under its retry budget.
-		if usesExternalGeminiRetry(provider) {
-			return &forwardcore.UpstreamFailoverError{
-				Platform:                provider.Record.Platform,
-				StatusCode:              http.StatusBadGateway,
-				RetryableOnSameProvider: provider.View().IsPoolMode() && provider.View().IsPoolModeRetryableStatus(http.StatusBadGateway),
-			}
-		}
-		return c.GoogleError(http.StatusBadGateway, message)
+	options.FinalError = func(string) error {
+		return &forwardcore.UpstreamFailoverError{Platform: provider.Record.Platform, StatusCode: http.StatusBadGateway, RetryableOnSameProvider: provider.View().IsPoolMode() && provider.View().IsPoolModeRetryableStatus(http.StatusBadGateway)}
 	}
 	return options
 }

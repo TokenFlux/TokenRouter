@@ -85,43 +85,6 @@ func APIKeyPassthrough(ctx context.Context, p PassthroughPorts, in MessageInput,
 		resp = response
 		lastWireBody = wire
 		early := func(result *Result, err error) (bool, error) { earlyResult = result; return true, err }
-		if resp.StatusCode >= 400 && ShouldRetry(in.OAuth, resp.StatusCode) {
-			if ShouldFailover(resp.StatusCode) {
-				// Retain available error bytes even after a read failure, then reset
-				// the consumed reader for retry health policy. The captured slice
-				// stays available for this branch's observations and retry signal.
-				respBody, _ := p.ReadErrorBody()
-				p.ResetErrorBody(respBody)
-
-				// Keep the routine error excerpt bounded independently of optional detail.
-				p.Log(fmt.Sprintf("[Anthropic Passthrough] Upstream error (retry exhausted, failover): Provider=%d(%s) Status=%d RequestID=%s Body=%s",
-					in.ProviderID, in.ProviderName, resp.StatusCode, resp.RequestID, p.Truncate(string(respBody), 1000)))
-
-				decision := p.Health(ctx, "retry", resp.StatusCode, resp.Headers, respBody, input.RequestModel)
-				if decision.Generic {
-					return early(p.HandleError(ctx, input.RequestModel, false))
-				}
-				p.Observe(Notice{
-					Platform:           in.Platform,
-					ProviderID:         in.ProviderID,
-					ProviderName:       in.ProviderName,
-					UpstreamStatusCode: resp.StatusCode,
-					UpstreamRequestID:  resp.RequestID,
-					Passthrough:        true,
-					Kind:               "retry_exhausted_failover",
-					Message:            upstream.ExtractErrorMessage(respBody),
-					Detail: func() string {
-						if in.LogErrorBody {
-							return p.Truncate(string(respBody), in.LogErrorBodyMaxBytes)
-						}
-						return ""
-					}(),
-				})
-				return true, p.FailoverError(resp.StatusCode, respBody, decision.RetrySameProvider)
-			}
-			return early(p.HandleError(ctx, input.RequestModel, true))
-		}
-
 		if resp.StatusCode >= 400 && ShouldFailover(resp.StatusCode) {
 			// Classification can use partial response evidence. Reset the reader
 			// before policy rereads it, retaining the captured slice separately

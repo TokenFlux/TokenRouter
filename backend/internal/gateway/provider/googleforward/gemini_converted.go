@@ -388,20 +388,6 @@ func (s *Gemini) geminiConvertedExchangeOptions(
 		s.writeConvertedClientError(c, source, originalModel, status, kind, "", err.Error())
 		return fmt.Errorf("%s", err.Error())
 	}
-	options.FinalError = func(message string) error {
-		// External relays, including third-party Gemini API Keys, return an
-		// UpstreamFailoverError on transport exhaustion so the outer gateway loop
-		// can switch providers within its budget.
-		if usesExternalGeminiRetry(targetProvider) {
-			return &forward.UpstreamFailoverError{
-				Platform:                targetProvider.Record.Platform,
-				StatusCode:              http.StatusBadGateway,
-				RetryableOnSameProvider: targetProvider.View().IsPoolMode() && targetProvider.View().IsPoolModeRetryableStatus(http.StatusBadGateway),
-			}
-		}
-		s.writeConvertedClientError(c, source, originalModel, http.StatusBadGateway, "upstream_error", "", message)
-		return fmt.Errorf("%s", message)
-	}
 	return options
 }
 

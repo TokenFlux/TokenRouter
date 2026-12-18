@@ -248,45 +248,6 @@ func Messages(ctx context.Context, p MessagePorts, in MessageInput, parsed *requ
 		resp = response
 		lastWireBody = wire
 		early := func(result *Result, err error) (bool, error) { earlyResult = result; return true, err }
-		if resp.StatusCode >= 400 && ShouldRetry(in.OAuth, resp.StatusCode) {
-			if ShouldFailover(resp.StatusCode) {
-				// Retain even partial read evidence for an eligible exhausted 403.
-				// Reset supplies captured bytes to health, which can consume that
-				// reader again before subsequent generic error handling rereads it.
-				respBody, _ := p.ReadErrorBody()
-				p.ResetErrorBody(respBody)
-
-				// Bound this routine diagnostic independently of detailed-body policy.
-				p.Log(fmt.Sprintf("[Forward] Upstream error (retry exhausted, failover): Provider=%d(%s) Status=%d RequestID=%s Body=%s",
-					in.ProviderID, in.ProviderName, resp.StatusCode, resp.RequestID, p.Truncate(string(respBody), 1000)))
-
-				decision := p.Health(ctx, "retry", resp.StatusCode, resp.Headers, respBody, reqModel)
-				if decision.Generic {
-					return early(p.HandleError(ctx, reqModel, false))
-				}
-				p.Observe(Notice{
-					Platform:           in.Platform,
-					ProviderID:         in.ProviderID,
-					ProviderName:       in.ProviderName,
-					UpstreamStatusCode: resp.StatusCode,
-					UpstreamRequestID:  resp.RequestID,
-					Kind:               "retry_exhausted_failover",
-					Message:            upstream.ExtractErrorMessage(respBody),
-					Detail: func() string {
-						if in.LogErrorBody {
-							return p.Truncate(string(respBody), in.LogErrorBodyMaxBytes)
-						}
-						return ""
-					}(),
-				})
-				return true, p.FailoverError(resp.StatusCode, respBody, decision.RetrySameProvider)
-			}
-			return early(p.HandleError(ctx, reqModel, true))
-		}
-
-		// Status eligibility selects this HTTP recovery path unless health asks
-		// for generic output. Failover itself remains subject to the surrounding
-		// request loop's output state and remaining provider budget.
 		if resp.StatusCode >= 400 && ShouldFailover(resp.StatusCode) {
 			// Preserve captured partial bytes despite a read error; resetting makes
 			// that evidence available for the policy reader before the selected
