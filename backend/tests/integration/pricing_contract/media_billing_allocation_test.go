@@ -34,7 +34,7 @@ import (
 func TestMediaAllocationRatesPreserveBalanceMultiplier(t *testing.T) {
 	for _, gatewayKind := range []string{"openai", "generic"} {
 		for _, mode := range []routing.BillingMode{routing.BillingModeToken, routing.BillingModeImage, routing.BillingModePerRequest, routing.BillingModeVideo} {
-			// Video is supplied through OpenAIResult in this table. Skip the
+			// Video is supplied through execution.Observation in this table. Skip the
 			// Messages row because that fixture is constructed
 			// with image quantities.
 			if gatewayKind == "generic" && mode == routing.BillingModeVideo {

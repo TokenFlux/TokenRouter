@@ -239,6 +239,8 @@ Gemini 优先使用显式 CLI 会话，再使用包含来源、系统提示和�
 
 ### 平台转发
 
+文本候选补全后先复核路线，再在当前尝试的私有目标上查价和准备报文。兼容入口在发送前处理客户端限制、URL 模型与流式标志、Cursor 请求形态。已选路线直接使用目标协议，缺少选路信息的独立调用保留原有平台偏好。换号或开始新轮次须重新复核。
+
 每个上游协议族只保留原生路径与一条合并转换路径：Messages、Responses 与 Gemini 原生路径出站前处理 `trc1:` 信封，跨协议路径统一由 `protocol/convert` 驱动，见[协议转换与中间表示](protocol_conversion.md#gateway_integration)。
 
 每次 attempt 用原始或规范化请求结合本次提供商重建供应商请求，注入凭据、代理、TLS 指纹、客户端标识、Thinking/工具配置与上游模型。采样与 Max effort 策略在 `gateway/conversation`，HTTP 层负责同步写入与 Flush，upstream 负责首次输出判定、取消、失败排水与提供商内重试，外层网关决定换号。

@@ -64,63 +64,25 @@ type convertedResponsesBodyPatch struct {
 	ReconcileEffort      func(converted string) string           // optional callback rewriting reasoning.effort
 }
 
-// RunConvertedResponses dispatches or converts a Messages, Chat, or Gemini
-// GenerateContent request onto an OpenAI-compatible Responses upstream through
-// convert.Exchange and reads streaming or buffered client output via
-// ReadConvertedStreaming or ReadConvertedBuffered.
-//
-// Alternate routes (Anthropic native, raw Chat, or Grok Chat) delegate before
-// Responses conversion, converting Cursor input-shaped Chat bodies into Chat
-// Completions bytes when targeting non-Responses endpoints. Provider-local
-// recoveries rebuild from the original client body with context guards, while
-// turn state, digest prefixes, billing controls, and Codex quota headers commit
-// only after response reading succeeds without cyber-policy rejection.
-func RunConvertedResponses(
-	ctx context.Context,
-	source protocol.ProtocolID,
-	body []byte,
-	promptCacheKey string,
-	defaultMappedModel string,
-	compatPromptCacheTenantIsolated bool,
-	p ConvertedResponsesPorts,
-) (*gatewayexecution.Observation, error) {
-	switch source {
+// RunConvertedResponses runs a prepared Responses exchange. Native Messages,
+// raw Chat and Grok dispatch have already left the shared ingress.
+func RunConvertedResponses(ctx context.Context, in gatewayprovider.ResponsesInput, p ConvertedResponsesPorts) (*gatewayexecution.Observation, error) {
+	switch in.Source {
 	case protocol.ProtocolAnthropicMessages:
-		return runConvertedMessagesToResponses(ctx, body, promptCacheKey, defaultMappedModel, protocolanthropic.SignatureRetryLosses{}, p)
+		return runConvertedMessagesToResponses(ctx, in, p)
 	case protocol.ProtocolOpenAIChatCompletions, protocol.ProtocolGeminiGenerateContent:
-		return runConvertedChatToResponses(ctx, source, body, promptCacheKey, defaultMappedModel, compatPromptCacheTenantIsolated, p)
+		return runConvertedChatToResponses(ctx, in, p)
 	default:
-		return nil, fmt.Errorf("unsupported converted responses source protocol %q", source)
+		return nil, fmt.Errorf("unsupported converted responses source protocol %q", in.Source)
 	}
 }
 
-// runConvertedMessagesToResponses executes the Messages-source branch of
-// RunConvertedResponses over the full client messages history using lossless
-// jsontext cache seeds and leading developer task guards. Non-Responses routes
-// delegate before parsing, while invalid incoming effort strings write a client
-// 400 rejection.
-//
-// Outgoing requests always stream SSE from the Responses upstream while
-// honoring clientStream for downstream Messages SSE or buffered JSON delivery.
-// Provider-local recoveries retry Grok invalid encrypted_content once in place
-// and recursively rebuild from callerPromptCacheKey on Agent Identity task
-// expiration or Grok thinking-signature rejection before binding turn state
-// and digest chains on success.
-func runConvertedMessagesToResponses(
-	ctx context.Context,
-	body []byte,
-	promptCacheKey string,
-	defaultMappedModel string,
-	sourceLosses protocolanthropic.SignatureRetryLosses,
-	p ConvertedResponsesPorts,
-) (*gatewayexecution.Observation, error) {
-	profile, route, err := p.PrepareMessages(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if route != "" && route != protocol.ProtocolOpenAIResponses {
-		return p.DispatchMessages(ctx, route, body, promptCacheKey, defaultMappedModel)
-	}
+// runConvertedMessagesToResponses retains full history and the caller cache
+// seed. Recovery starts from client bytes instead of a partially encoded body.
+func runConvertedMessagesToResponses(ctx context.Context, in gatewayprovider.ResponsesInput, p ConvertedResponsesPorts) (*gatewayexecution.Observation, error) {
+	profile := in.Profile.MessagesProfile
+	body, promptCacheKey, defaultMappedModel := in.Body, in.CacheKey, in.MappedModel
+	sourceLosses := in.Losses
 	startTime := time.Now()
 
 	clientInfo, ok := requeststate.InspectConvertedClientBody(body)
@@ -141,7 +103,6 @@ func runConvertedMessagesToResponses(
 	upstreamModel := p.UpstreamModel(billingModel)
 
 	promptCacheKey = strings.TrimSpace(promptCacheKey)
-	callerPromptCacheKey := promptCacheKey
 	apiKeyID := p.APIKeyID()
 	anthropicDigestChain := ""
 	anthropicMatchedDigestChain := ""
@@ -411,7 +372,7 @@ func runConvertedMessagesToResponses(
 				return nil, fmt.Errorf("agent identity task recovery failed: %w", err)
 			}
 			retryCtx := telemetry.WithProtocolConversionScope(requeststate.WithAgentTaskRecovery(ctx))
-			return runConvertedMessagesToResponses(retryCtx, body, callerPromptCacheKey, defaultMappedModel, sourceLosses, p)
+			return p.Rebuild(retryCtx, in.TextInput)
 		}
 		respBody = p.RedactErrorBody(ctx, respBody)
 		resp.Body = io.NopCloser(bytes.NewReader(respBody))
@@ -427,7 +388,8 @@ func runConvertedMessagesToResponses(
 					zap.Int64("provider_id", profile.ID),
 				)
 				retryCtx := telemetry.WithProtocolConversionScope(gatewayprovider.GrokBodyCodec().MarkGrokEncryptedContentStripRetried(ctx))
-				return runConvertedMessagesToResponses(retryCtx, strippedBody, callerPromptCacheKey, defaultMappedModel, losses, p)
+				in.Body, in.Losses = strippedBody, losses
+				return p.Rebuild(retryCtx, in.TextInput)
 			}
 		}
 		if foErr := p.FailoverHTTP(ctx, resp, respBody, upstreamMsg, upstreamModel); foErr != nil {
@@ -484,158 +446,13 @@ func runConvertedMessagesToResponses(
 	return result, handleErr
 }
 
-// runConvertedChatToResponses executes the Chat-source and Gemini
-// GenerateContent-source branches of RunConvertedResponses across Responses and
-// non-Responses provider profiles. Client admission and reasoning-effort
-// validation run before conversion, URL-routed out-of-band model and streaming
-// hints supply metadata when omitted from client JSON, and API Key
-// compatibility cache seeds isolate by downstream key once.
-//
-// Cursor requests arriving on /v1/chat/completions with top-level input and no
-// messages convert to Chat Completions bytes via ConvertCursorResponsesToChat
-// when targeting raw Chat or Anthropic routes, or patch raw Responses bytes
-// with stream=true when targeting Responses upstreams while converting SSE
-// output back to Chat Completions.
-func runConvertedChatToResponses(
-	ctx context.Context,
-	source protocol.ProtocolID,
-	body []byte,
-	promptCacheKey string,
-	defaultMappedModel string,
-	compatPromptCacheTenantIsolated bool,
-	p ConvertedResponsesPorts,
-) (*gatewayexecution.Observation, error) {
-	profile, err := p.PrepareChat(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if !p.ClientAllowed(ctx, body) {
-		p.PolicyDenied()
-		if source == protocol.ProtocolGeminiGenerateContent {
-			p.SourceError(source, http.StatusForbidden, "forbidden_error", "This provider only allows Codex official clients")
-		} else {
-			p.Reject(http.StatusForbidden, "forbidden_error", "This provider only allows Codex official clients")
-		}
-		return nil, errors.New("codex_cli_only restriction: only codex official clients are allowed")
-	}
-
-	clientInfo, ok := requeststate.InspectConvertedClientBody(body)
-	if !ok {
-		p.SourceError(source, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
-		parseErr := fmt.Errorf("parse %s request: invalid JSON object", source)
-		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "Failed to parse request body").WithCause(parseErr)
-	}
-	originalModel := clientInfo.Model
-	if source == protocol.ProtocolGeminiGenerateContent {
-		if ctxModel := requeststate.ClientModelFromContext(ctx); ctxModel != "" {
-			originalModel = ctxModel
-		}
-	} else if strings.TrimSpace(originalModel) == "" {
-		originalModel = requeststate.ClientModelFromContext(ctx)
-	}
-	clientStream := clientInfo.Stream
-	var clientStreamPtr *bool
-	if source == protocol.ProtocolGeminiGenerateContent {
-		if hinted, hasHint := requeststate.ClientStreamFromContext(ctx); hasHint {
-			clientStream = hinted
-			clientStreamPtr = &clientStream
-		}
-	} else if !clientInfo.HasStream {
-		if hinted, hasHint := requeststate.ClientStreamFromContext(ctx); hasHint {
-			clientStream = hinted
-			clientStreamPtr = &clientStream
-		}
-	}
-	isResponsesShape := source == protocol.ProtocolOpenAIChatCompletions && !clientInfo.HasMessages && clientInfo.HasInput
-
-	// When a fixed non-Responses, non-Anthropic upstream protocol receives a
-	// Cursor input-shaped Chat request, decode as Responses and encode as Chat
-	// Completions via Exchange before delegating to the target route. Anthropic
-	// Messages routes skip this hop so ForwardConvertedAnthropic converts input
-	// directly in one Exchange without losing trc1:anthropic signatures or ToolMap.
-	if profile.Protocol != "" &&
-		profile.Protocol != protocol.ProtocolOpenAIResponses &&
-		profile.Protocol != protocol.ProtocolAnthropicMessages &&
-		profile.Upstream != protocol.ProtocolAnthropicMessages &&
-		isResponsesShape {
-		convertedChatBody, convErr := p.ConvertCursorResponsesToChat(body)
-		if convErr != nil {
-			p.SourceError(source, http.StatusBadRequest, "invalid_request_error", convErr.Error())
-			return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", convErr.Error()).WithCause(convErr)
-		}
-		body = convertedChatBody
-		isResponsesShape = false
-	}
-
-	if profile.Platform == "grok" {
-		if profile.Protocol == protocol.ProtocolOpenAIChatCompletions {
-			return p.DispatchChat(ctx, protocol.ProtocolOpenAIChatCompletions, body, promptCacheKey, defaultMappedModel)
-		}
-		if profile.Protocol == protocol.ProtocolOpenAIResponses || source == protocol.ProtocolGeminiGenerateContent {
-			// Explicit Grok Responses routes and converted Gemini payloads execute
-			// directly through GrokExecutor.ConvertedResponses (IR).
-			return p.DispatchChat(ctx, protocol.ProtocolOpenAIResponses, body, promptCacheKey, defaultMappedModel)
-		}
-		if profile.GrokOAuth {
-			eligible, reason := gatewayprovider.GrokBodyCodec().GrokChatResponsesBridgeEligibility(body)
-			if eligible {
-				return p.DispatchChat(ctx, protocol.ProtocolOpenAIResponses, body, promptCacheKey, defaultMappedModel)
-			}
-			logging.L().Debug("grok chat_completions (ir): using raw fallback",
-				zap.Int64("provider_id", profile.ID),
-				zap.String("reason", reason),
-			)
-		}
-		if isResponsesShape {
-			convertedChatBody, convErr := p.ConvertCursorResponsesToChat(body)
-			if convErr != nil {
-				p.SourceError(source, http.StatusBadRequest, "invalid_request_error", convErr.Error())
-				return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", convErr.Error()).WithCause(convErr)
-			}
-			body = convertedChatBody
-		}
-		return p.DispatchChat(ctx, protocol.ProtocolOpenAIChatCompletions, body, promptCacheKey, defaultMappedModel)
-	}
-
-	if err := requeststate.ValidateOpenAIReasoningEffort(body, originalModel); err != nil {
-		p.SourceError(source, http.StatusBadRequest, "invalid_request_error", err.Error())
-		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", err.Error()).WithCause(err)
-	}
-
-	if profile.Adaptive {
-		if !isResponsesShape {
-			return p.DispatchChat(ctx, protocol.ProtocolOpenAIChatCompletions, body, promptCacheKey, defaultMappedModel)
-		}
-		if !profile.NativeResponsesSupported {
-			chatBody, convErr := p.ConvertCursorResponsesToChat(body)
-			if convErr != nil {
-				p.SourceError(source, http.StatusBadRequest, "invalid_request_error", convErr.Error())
-				return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", convErr.Error()).WithCause(fmt.Errorf("convert responses-shaped chat completions request: %w", convErr))
-			}
-			return p.DispatchChat(ctx, protocol.ProtocolOpenAIChatCompletions, chatBody, promptCacheKey, defaultMappedModel)
-		}
-	}
-
-	if profile.Upstream == protocol.ProtocolAnthropicMessages {
-		return p.DispatchChat(ctx, protocol.ProtocolAnthropicMessages, body, promptCacheKey, defaultMappedModel)
-	}
-	if profile.Upstream == protocol.ProtocolOpenAIChatCompletions || (profile.Upstream == "" && !profile.ProtocolSlotDefaults && p.DefaultChat()) {
-		if isResponsesShape {
-			chatBody, convErr := p.ConvertCursorResponsesToChat(body)
-			if convErr != nil {
-				p.SourceError(source, http.StatusBadRequest, "invalid_request_error", convErr.Error())
-				return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", convErr.Error()).WithCause(fmt.Errorf("convert responses-shaped chat completions request: %w", convErr))
-			}
-			body = chatBody
-		}
-		return p.DispatchChat(ctx, protocol.ProtocolOpenAIChatCompletions, body, promptCacheKey, defaultMappedModel)
-	}
-
-	if strings.TrimSpace(originalModel) == "" {
-		p.SourceError(source, http.StatusBadRequest, "invalid_request_error", "model is required")
-		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "model is required")
-	}
-
+// runConvertedChatToResponses retains the source protocol for tool and event
+// restoration even when Cursor supplied Responses-shaped input over Chat.
+func runConvertedChatToResponses(ctx context.Context, in gatewayprovider.ResponsesInput, p ConvertedResponsesPorts) (*gatewayexecution.Observation, error) {
+	profile, source, body := in.Profile, in.Source, in.Body
+	promptCacheKey, defaultMappedModel := in.CacheKey, in.MappedModel
+	compatPromptCacheTenantIsolated := in.CacheIsolated
+	originalModel, clientStream, clientStreamPtr, isResponsesShape := in.Model, in.Stream, in.StreamHint, in.ResponsesShape
 	startTime := time.Now()
 	billingModel := p.BillingModel(originalModel, defaultMappedModel)
 	upstreamModel := p.UpstreamModel(billingModel)
@@ -836,7 +653,8 @@ func runConvertedChatToResponses(
 				return nil, fmt.Errorf("agent identity task recovery failed: %w", err)
 			}
 			retryCtx := telemetry.WithProtocolConversionScope(requeststate.WithAgentTaskRecovery(ctx))
-			return RunConvertedResponses(retryCtx, source, body, promptCacheKey, defaultMappedModel, compatPromptCacheTenantIsolated, p)
+			in.CacheKey, in.CacheIsolated = promptCacheKey, compatPromptCacheTenantIsolated
+			return p.Rebuild(retryCtx, in.TextInput)
 		}
 		respBody = p.RedactErrorBody(ctx, respBody)
 		resp.Body = io.NopCloser(bytes.NewReader(respBody))

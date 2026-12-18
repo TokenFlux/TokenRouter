@@ -32,9 +32,9 @@ import (
 
 // fakeConvertedPorts provides controllable in-memory stubs for RunConvertedResponses unit tests.
 type fakeConvertedPorts struct {
-	msgProfile         gatewayprovider.MessagesProfile // returned by PrepareMessages
-	msgRoute           protocol.ProtocolID             // returned by PrepareMessages
-	chatProfile        ChatProfile                     // returned by PrepareChat
+	msgProfile gatewayprovider.MessagesProfile // returned by PrepareMessages
+
+	chatProfile        gatewayprovider.ChatProfile     // returned by PrepareChat
 	dispatchedRoute    protocol.ProtocolID             // recorded DispatchChat/DispatchMessages target
 	dispatchedBody     []byte                          // recorded body passed to DispatchChat/DispatchMessages
 	cursorConverted    bool                            // true when ConvertCursorResponsesToChat ran
@@ -71,20 +71,32 @@ func (s *testForwardSink) Emit(ev upstream.OutputEvent) error {
 	return nil
 }
 
+func runTestIngress(ctx context.Context, source protocol.ProtocolID, body []byte, key, model string, isolated bool, p *fakeConvertedPorts) (*gatewayexecution.Observation, error) {
+	return gatewayprovider.RunCompatibleText(ctx, gatewayprovider.TextInput{Source: source, Body: body, CacheKey: key, MappedModel: model, CacheIsolated: isolated}, p)
+}
+
+func (f *fakeConvertedPorts) SendResponses(ctx context.Context, in gatewayprovider.ResponsesInput) (*gatewayexecution.Observation, error) {
+	return RunConvertedResponses(ctx, in, f)
+}
+
+func (f *fakeConvertedPorts) Rebuild(ctx context.Context, in gatewayprovider.TextInput) (*gatewayexecution.Observation, error) {
+	return gatewayprovider.RunCompatibleText(ctx, in, f)
+}
+
 // PrepareMessages returns the configured Messages profile and dispatch route without error.
-func (f *fakeConvertedPorts) PrepareMessages(context.Context) (gatewayprovider.MessagesProfile, protocol.ProtocolID, error) {
-	return f.msgProfile, f.msgRoute, nil
+func (f *fakeConvertedPorts) PrepareMessages(context.Context) (gatewayprovider.MessagesProfile, error) {
+	return f.msgProfile, nil
 }
 
 // DispatchMessages records the delegated route and cloned body on f and returns a stub gatewayexecution.Observation.
-func (f *fakeConvertedPorts) DispatchMessages(_ context.Context, r protocol.ProtocolID, body []byte, _, _ string) (*gatewayexecution.Observation, error) {
+func (f *fakeConvertedPorts) DispatchMessages(_ context.Context, r protocol.ProtocolID, body []byte, _ string) (*gatewayexecution.Observation, error) {
 	f.dispatchedRoute = r
 	f.dispatchedBody = bytes.Clone(body)
 	return &gatewayexecution.Observation{ModelIdentity: gatewayexecution.ModelIdentity{Model: "delegated"}}, nil
 }
 
 // PrepareChat returns the configured Chat attempt profile without error.
-func (f *fakeConvertedPorts) PrepareChat(context.Context) (ChatProfile, error) {
+func (f *fakeConvertedPorts) PrepareChat(context.Context) (gatewayprovider.ChatProfile, error) {
 	return f.chatProfile, nil
 }
 
@@ -95,7 +107,7 @@ func (f *fakeConvertedPorts) DispatchChat(_ context.Context, r protocol.Protocol
 	return &gatewayexecution.Observation{ModelIdentity: gatewayexecution.ModelIdentity{Model: "delegated"}}, nil
 }
 
-// DefaultChat returns false so Chat tests select Responses conversion unless RawChat is set.
+// DefaultChat leaves the resolved protocol in control of Chat tests.
 func (f *fakeConvertedPorts) DefaultChat() bool { return false }
 
 // ClientAllowed admits every incoming Chat test request unconditionally.
@@ -351,7 +363,7 @@ func TestRunConvertedResponses_MessagesPreservesFullLongHistoryAndBindsDigest(t 
 			Profile: gatewayprovider.Profile{Platform: "openai", Type: "apikey"},
 			ID:      11,
 		},
-		msgRoute: protocol.ProtocolOpenAIResponses,
+
 		responses: []*http.Response{{
 			StatusCode: http.StatusOK,
 			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
@@ -375,7 +387,7 @@ func TestRunConvertedResponses_MessagesPreservesFullLongHistoryAndBindsDigest(t 
 		`"messages":[` + strings.Join(msgs, ",") + `]` +
 		`}`)
 
-	res, err := RunConvertedResponses(t.Context(), protocol.ProtocolAnthropicMessages, reqBody, "", "", false, ports)
+	res, err := runTestIngress(t.Context(), protocol.ProtocolAnthropicMessages, reqBody, "", "", false, ports)
 	require.NoError(t, err)
 	require.NotNil(t, res)
 	require.Len(t, ports.sentBodies, 1)
@@ -411,7 +423,7 @@ func TestRunConvertedResponses_CursorInputShapedChatHandlesResponsesAndNonRespon
 		"data: {\"type\":\"response.completed\",\"sequence_number\":2,\"response\":{\"id\":\"resp_cur\",\"status\":\"completed\",\"model\":\"gpt-5.4\",\"output\":[],\"usage\":{\"input_tokens\":10,\"output_tokens\":2}}}\n\n"
 
 	respPorts := &fakeConvertedPorts{
-		chatProfile: ChatProfile{
+		chatProfile: gatewayprovider.ChatProfile{
 			MessagesProfile:      gatewayprovider.MessagesProfile{Profile: gatewayprovider.Profile{Platform: "openai", Type: "apikey"}, ID: 21},
 			Protocol:             protocol.ProtocolOpenAIResponses,
 			ProtocolSlotDefaults: true,
@@ -423,7 +435,7 @@ func TestRunConvertedResponses_CursorInputShapedChatHandlesResponsesAndNonRespon
 			Body:       io.NopCloser(strings.NewReader(okSSE)),
 		}},
 	}
-	res1, err1 := RunConvertedResponses(t.Context(), protocol.ProtocolOpenAIChatCompletions, cursorBody, "", "", false, respPorts)
+	res1, err1 := runTestIngress(t.Context(), protocol.ProtocolOpenAIChatCompletions, cursorBody, "", "", false, respPorts)
 	require.NoError(t, err1)
 	require.NotNil(t, res1)
 	require.False(t, respPorts.cursorConverted)
@@ -437,12 +449,12 @@ func TestRunConvertedResponses_CursorInputShapedChatHandlesResponsesAndNonRespon
 	require.Contains(t, respPorts.sinkBuf.String(), `"cursor reply"`)
 
 	rawChatPorts := &fakeConvertedPorts{
-		chatProfile: ChatProfile{
+		chatProfile: gatewayprovider.ChatProfile{
 			MessagesProfile: gatewayprovider.MessagesProfile{Profile: gatewayprovider.Profile{Platform: "deepseek", Type: "apikey", Upstream: protocol.ProtocolOpenAIChatCompletions}, ID: 22},
 			Protocol:        protocol.ProtocolOpenAIChatCompletions,
 		},
 	}
-	res2, err2 := RunConvertedResponses(t.Context(), protocol.ProtocolOpenAIChatCompletions, cursorBody, "", "", false, rawChatPorts)
+	res2, err2 := runTestIngress(t.Context(), protocol.ProtocolOpenAIChatCompletions, cursorBody, "", "", false, rawChatPorts)
 	require.NoError(t, err2)
 	require.NotNil(t, res2)
 	require.True(t, rawChatPorts.cursorConverted)
@@ -466,7 +478,7 @@ func TestRunConvertedResponses_MessagesDisabledThinkingPreservesDialectFallback(
 
 	ports := &fakeConvertedPorts{
 		msgProfile: gatewayprovider.MessagesProfile{Profile: gatewayprovider.Profile{Platform: "openai", Type: "apikey"}, ID: 31},
-		msgRoute:   protocol.ProtocolOpenAIResponses,
+
 		reasoning: convert.ReasoningCapabilities{
 			ControlsKnown: true,
 			Efforts:       []string{"minimal", "low", "medium", "high"},
@@ -478,7 +490,7 @@ func TestRunConvertedResponses_MessagesDisabledThinkingPreservesDialectFallback(
 		}},
 	}
 	reqBody := []byte(`{"model":"gpt-5","max_tokens":256,"stream":false,"thinking":{"type":"disabled"},"output_config":{"effort":"max"},"messages":[{"role":"user","content":"ping"}]}`)
-	res, err := RunConvertedResponses(t.Context(), protocol.ProtocolAnthropicMessages, reqBody, "", "", false, ports)
+	res, err := runTestIngress(t.Context(), protocol.ProtocolAnthropicMessages, reqBody, "", "", false, ports)
 	require.NoError(t, err)
 	require.NotNil(t, res)
 	require.Len(t, ports.sentBodies, 1)
@@ -495,13 +507,13 @@ func TestRunConvertedResponses_MessagesDisabledThinkingPreservesDialectFallback(
 func TestRunConvertedResponses_GrokChatExplicitRouteAndMessagesLosslessRetry(t *testing.T) {
 	t.Run("explicit_grok_responses_route_dispatches_cursor_and_developer_chat", func(t *testing.T) {
 		ports := &fakeConvertedPorts{
-			chatProfile: ChatProfile{
+			chatProfile: gatewayprovider.ChatProfile{
 				MessagesProfile: gatewayprovider.MessagesProfile{Profile: gatewayprovider.Profile{Platform: "grok", Type: "apikey"}, ID: 41},
 				Protocol:        protocol.ProtocolOpenAIResponses,
 			},
 		}
 		cursorReq := []byte(`{"model":"grok-4.5","stream":false,"input":[{"type":"message","role":"user","content":"cursor grok"}]}`)
-		res, err := RunConvertedResponses(t.Context(), protocol.ProtocolOpenAIChatCompletions, cursorReq, "", "", false, ports)
+		res, err := runTestIngress(t.Context(), protocol.ProtocolOpenAIChatCompletions, cursorReq, "", "", false, ports)
 		require.NoError(t, err)
 		require.NotNil(t, res)
 		require.Equal(t, protocol.ProtocolOpenAIResponses, ports.dispatchedRoute)
@@ -529,7 +541,7 @@ func TestRunConvertedResponses_GrokChatExplicitRouteAndMessagesLosslessRetry(t *
 				ID:        11,
 				GrokOAuth: true,
 			},
-			msgRoute:     protocol.ProtocolOpenAIResponses,
+
 			replayScheme: ir.SchemeXAI,
 			responses: []*http.Response{
 				{
@@ -562,7 +574,7 @@ func TestRunConvertedResponses_GrokChatExplicitRouteAndMessagesLosslessRetry(t *
 			"tools":[{"name":"lookup","input_schema":{"type":"object"}}]
 		}`, xaiCarrier))
 
-		res, err := RunConvertedResponses(t.Context(), protocol.ProtocolAnthropicMessages, msgReq, "seed-1", "", false, ports)
+		res, err := runTestIngress(t.Context(), protocol.ProtocolAnthropicMessages, msgReq, "seed-1", "", false, ports)
 		require.NoError(t, err)
 		require.NotNil(t, res)
 		require.Len(t, ports.sentBodies, 2)
@@ -576,12 +588,12 @@ func TestRunConvertedResponses_GrokChatExplicitRouteAndMessagesLosslessRetry(t *
 
 	t.Run("ultra_effort_returns_400_model_capability_unsupported", func(t *testing.T) {
 		ports := &fakeConvertedPorts{
-			chatProfile: ChatProfile{
+			chatProfile: gatewayprovider.ChatProfile{
 				MessagesProfile: gatewayprovider.MessagesProfile{Profile: gatewayprovider.Profile{Platform: "openai", Type: "apikey"}, ID: 42},
 				Protocol:        protocol.ProtocolOpenAIResponses,
 			},
 		}
-		_, err := RunConvertedResponses(t.Context(), protocol.ProtocolOpenAIChatCompletions, []byte(`{"model":"gpt-5.4","reasoning_effort":"ultra","messages":[{"role":"user","content":"hi"}]}`), "", "", false, ports)
+		_, err := runTestIngress(t.Context(), protocol.ProtocolOpenAIChatCompletions, []byte(`{"model":"gpt-5.4","reasoning_effort":"ultra","messages":[{"role":"user","content":"hi"}]}`), "", "", false, ports)
 		require.Equal(t, http.StatusBadRequest, ports.sinkStatus)
 		require.Equal(t, "MODEL_CAPABILITY_UNSUPPORTED", apperror.Reason(err))
 	})
@@ -773,7 +785,7 @@ func TestRunConvertedResponses_CursorInputShapedChatDiagnosticsMatchActualPayloa
 			`}`)
 
 		ports := &fakeConvertedPorts{
-			chatProfile: ChatProfile{
+			chatProfile: gatewayprovider.ChatProfile{
 				MessagesProfile:      gatewayprovider.MessagesProfile{Profile: gatewayprovider.Profile{Platform: "openai", Type: "apikey"}, ID: 21},
 				Protocol:             protocol.ProtocolOpenAIResponses,
 				ProtocolSlotDefaults: true,
@@ -785,7 +797,7 @@ func TestRunConvertedResponses_CursorInputShapedChatDiagnosticsMatchActualPayloa
 				Body:       io.NopCloser(strings.NewReader(signedSSE)),
 			}},
 		}
-		res, err := RunConvertedResponses(t.Context(), protocol.ProtocolOpenAIChatCompletions, cursorBody, "", "", false, ports)
+		res, err := runTestIngress(t.Context(), protocol.ProtocolOpenAIChatCompletions, cursorBody, "", "", false, ports)
 		require.NoError(t, err)
 		require.NotNil(t, res)
 		require.Len(t, ports.sentBodies, 1)
@@ -806,7 +818,7 @@ func TestRunConvertedResponses_CursorInputShapedChatDiagnosticsMatchActualPayloa
 			`}`)
 
 		ports := &fakeConvertedPorts{
-			chatProfile: ChatProfile{
+			chatProfile: gatewayprovider.ChatProfile{
 				MessagesProfile:      gatewayprovider.MessagesProfile{Profile: gatewayprovider.Profile{Platform: "openai", Type: "apikey"}, ID: 21},
 				Protocol:             protocol.ProtocolOpenAIResponses,
 				ProtocolSlotDefaults: true,
@@ -818,7 +830,7 @@ func TestRunConvertedResponses_CursorInputShapedChatDiagnosticsMatchActualPayloa
 				Body:       io.NopCloser(strings.NewReader(signedSSE)),
 			}},
 		}
-		res, err := RunConvertedResponses(t.Context(), protocol.ProtocolOpenAIChatCompletions, cursorBody, "", "", false, ports)
+		res, err := runTestIngress(t.Context(), protocol.ProtocolOpenAIChatCompletions, cursorBody, "", "", false, ports)
 		require.NoError(t, err)
 		require.NotNil(t, res)
 		require.NotNil(t, res.ProtocolConversion)
@@ -849,7 +861,7 @@ func TestRunConvertedResponses_AgentTaskRecoveryIsolatesMessagesConversionScope(
 			Profile: gatewayprovider.Profile{Platform: "openai", Type: "oauth", UsesCodex: true},
 			ID:      11,
 		},
-		msgRoute:          protocol.ProtocolOpenAIResponses,
+
 		agentIdentity:     true,
 		traceHTTPAttempts: true,
 		responses: []*http.Response{
@@ -877,7 +889,7 @@ func TestRunConvertedResponses_AgentTaskRecoveryIsolatesMessagesConversionScope(
 		`]` +
 		`}`)
 
-	_, err := RunConvertedResponses(ctx, protocol.ProtocolAnthropicMessages, reqBody, "", "", false, ports)
+	_, err := runTestIngress(ctx, protocol.ProtocolAnthropicMessages, reqBody, "", "", false, ports)
 	require.Error(t, err)
 	require.Len(t, ports.sentConversions, 2)
 	require.NotNil(t, ports.sentConversions[0])
@@ -918,7 +930,7 @@ func TestRunConvertedResponses_RetrySuccessFinalizesResponseLossesOnRetryAttempt
 	outerCtx = telemetry.WithRequestProvider(outerCtx, 21, "X-Request-Id")
 
 	ports := &fakeConvertedPorts{
-		chatProfile: ChatProfile{
+		chatProfile: gatewayprovider.ChatProfile{
 			MessagesProfile:      gatewayprovider.MessagesProfile{Profile: gatewayprovider.Profile{Platform: "openai", Type: "apikey"}, ID: 21},
 			Protocol:             protocol.ProtocolOpenAIResponses,
 			ProtocolSlotDefaults: true,
@@ -942,7 +954,7 @@ func TestRunConvertedResponses_RetrySuccessFinalizesResponseLossesOnRetryAttempt
 	}
 
 	reqBody := []byte(`{"model":"gpt-5.4","stream":false,"messages":[{"role":"user","content":"hi"}]}`)
-	res, err := RunConvertedResponses(outerCtx, protocol.ProtocolOpenAIChatCompletions, reqBody, "", "", false, ports)
+	res, err := runTestIngress(outerCtx, protocol.ProtocolOpenAIChatCompletions, reqBody, "", "", false, ports)
 	require.NoError(t, err)
 	require.NotNil(t, res)
 	require.NotNil(t, res.ProtocolConversion)
@@ -969,7 +981,7 @@ func TestRunConvertedResponses_GeminiOutOfBandModelAndStream(t *testing.T) {
 		"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_g1\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"gpt-5.4\",\"output\":[{\"id\":\"msg_g1\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"hello gemini\"}]}],\"usage\":{\"input_tokens\":10,\"output_tokens\":4,\"total_tokens\":14}}}\n\n"
 
 	ports := &fakeConvertedPorts{
-		chatProfile: ChatProfile{
+		chatProfile: gatewayprovider.ChatProfile{
 			MessagesProfile:      gatewayprovider.MessagesProfile{Profile: gatewayprovider.Profile{Platform: "openai", Type: "apikey"}, ID: 35},
 			Protocol:             protocol.ProtocolOpenAIResponses,
 			ProtocolSlotDefaults: true,
@@ -988,7 +1000,7 @@ func TestRunConvertedResponses_GeminiOutOfBandModelAndStream(t *testing.T) {
 	ctx = requeststate.WithClientStream(ctx, false)
 	geminiBody := []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`)
 
-	res, err := RunConvertedResponses(ctx, protocol.ProtocolGeminiGenerateContent, geminiBody, "", "gpt-5.4", false, ports)
+	res, err := runTestIngress(ctx, protocol.ProtocolGeminiGenerateContent, geminiBody, "", "gpt-5.4", false, ports)
 	require.NoError(t, err)
 	require.NotNil(t, res)
 	require.Len(t, ports.sentBodies, 1)

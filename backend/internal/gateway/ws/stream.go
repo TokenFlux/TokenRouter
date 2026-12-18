@@ -194,7 +194,7 @@ func RelayTurn(ctx context.Context, p StreamPort, lease StreamLease, input Clien
 		}
 		// Update usage before saving risk evidence, so marked policy handling sees
 		// current counts even when a pre-output failure returns no terminal
-		// OpenAIResult.
+		// execution observation.
 		// @project-doc docs/domains/content_moderation.md#upstream_cyber_policy
 		if p.ShouldParseUsage(eventType) {
 			p.ParseUsage(upstreamMessage, &usage)

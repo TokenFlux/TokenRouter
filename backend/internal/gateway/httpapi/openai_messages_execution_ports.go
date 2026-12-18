@@ -105,7 +105,7 @@ func IsOpenAICompatMessagesBridgeContext(c *gin.Context) bool {
 	return ok && enabled
 }
 
-// Prepare resolves this attempt's provider and resets model, endpoint and
+// PrepareMessages resolves this attempt's provider and resets model, endpoint and
 // reverse-tool observations before preparing identity. It replaces provider
 // state on successful route resolution even if later identity preparation
 // fails. The returned profile carries platform and credential state.
@@ -113,12 +113,11 @@ func IsOpenAICompatMessagesBridgeContext(c *gin.Context) bool {
 // Native Anthropic and adaptive protocol routes choose NativeMessages
 // dispatch, while raw-Chat model policy or a resolved other-platform Chat preference
 // selects Chat conversion. The remaining route uses Responses conversion.
-// These routing hints describe one selected provider; RunConvertedResponses owns the
-// subsequent exchange and the outer text loop owns provider switching.
-func (p *openAIMessagesExecutionAdapter) Prepare(ctx context.Context) (gatewayprovider.MessagesProfile, protocol.ProtocolID, error) {
+// The outer request retains the same target throughout local recovery.
+func (p *openAIMessagesExecutionAdapter) PrepareMessages(ctx context.Context) (gatewayprovider.MessagesProfile, error) {
 	provider, err := gatewayprovider.TextDispatchTarget(ctx, p.provider)
 	if err != nil {
-		return gatewayprovider.MessagesProfile{}, protocol.ProtocolOpenAIResponses, err
+		return gatewayprovider.MessagesProfile{}, err
 	}
 	p.provider = provider
 	BeginUpstreamResponseModelObservation(p.c)
@@ -141,14 +140,12 @@ func (p *openAIMessagesExecutionAdapter) Prepare(ctx context.Context) (gatewaypr
 		}
 	}
 	profile.Upstream = route
-	return profile, route, nil
+	return profile, nil
 }
 
-// Dispatch executes native Messages for DispatchAnthropic and
-// MessagesViaRawChat for other supplied routes. The prompt-key argument is
-// unused by this adapter; the delegated runner derives its own request fields
-// while model and TLS inputs follow the selected attempt.
-func (p *openAIMessagesExecutionAdapter) Dispatch(ctx context.Context, route protocol.ProtocolID, body []byte, key, model string) (*gatewayexecution.Observation, error) {
+// DispatchMessages handles the selected Messages or Chat endpoint using
+// the same attempt credentials, model snapshot and transport settings.
+func (p *openAIMessagesExecutionAdapter) DispatchMessages(ctx context.Context, route protocol.ProtocolID, body []byte, model string) (*gatewayexecution.Observation, error) {
 	var r *gatewayexecution.Observation
 	var err error
 	if route == protocol.ProtocolAnthropicMessages {

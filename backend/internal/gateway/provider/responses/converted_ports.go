@@ -12,59 +12,24 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
-// converted_ports.go defines provider capability snapshots, template
-// inputs, and client-protocol-parameterized ports consumed by RunConvertedResponses.
-// Merging Messages-to-Responses and Chat-to-Responses execution behind a single
-// conversion runner keeps dialect resolution, lossless prompt-cache seeding,
-// Codex OAuth adaptation, Grok cache routing, and merged response reading on
-// one interface without coupling to legacy subset request structs.
+// converted_ports.go defines request building, observation and response
+// services for one selected Responses upstream. The ingress owns target
+// selection and is re-entered only for explicitly permitted local repairs.
 
-type (
-	// TemplateData supplies current instructions and model identities to forced template rendering.
-	TemplateData struct {
-		// ExistingInstructions is the current instruction text; OriginalModel is the
-		// client model; NormalizedModel is the pre-mapping Messages model;
-		// BillingModel is the charge model; UpstreamModel is the vendor model.
-		ExistingInstructions, OriginalModel, NormalizedModel, BillingModel, UpstreamModel string
-	}
-	// ChatProfile combines selected provider capabilities with resolved Chat dispatch observations.
-	ChatProfile struct {
-		gatewayprovider.MessagesProfile // selected provider capability snapshot
-		// resolved upstream protocol identifier
-		Protocol protocol.ProtocolID
-		// Adaptive selects request-shape dispatch; NativeResponsesSupported permits
-		// Responses-shaped input without Chat conversion. ProtocolSlotDefaults keeps
-		// endpoint selection with configured slots instead of the generic Chat default.
-		// OpenAIAPIKey identifies the OpenAI credential path used for cache isolation.
-		Adaptive, NativeResponsesSupported, ProtocolSlotDefaults, OpenAIAPIKey bool
-	}
-)
+// TemplateData supplies current instructions and model identities to forced template rendering.
+type TemplateData struct {
+	// ExistingInstructions is the current instruction text; OriginalModel is the
+	// client model; NormalizedModel is the pre-mapping Messages model;
+	// BillingModel is the charge model; UpstreamModel is the vendor model.
+	ExistingInstructions, OriginalModel, NormalizedModel, BillingModel, UpstreamModel string
+}
 
 // ConvertedResponsesPorts supplies provider preparation, IR dialect resolution,
 // transport execution, and merged response-reading callbacks for one attempt.
 type ConvertedResponsesPorts interface {
-	// PrepareMessages resolves the selected provider attempt, resets request
-	// observations, and returns its Messages capability profile and dispatch
-	// target. Identity or route errors stop execution before parsing client bytes.
-	PrepareMessages(context.Context) (gatewayprovider.MessagesProfile, protocol.ProtocolID, error)
-	// DispatchMessages delegates non-Responses Messages routes using the raw
-	// client body, prompt-cache seed, and fallback model. Returned results and
-	// errors pass directly back to the outer caller.
-	DispatchMessages(context.Context, protocol.ProtocolID, []byte, string, string) (*gatewayexecution.Observation, error)
-	// PrepareChat resolves the selected provider attempt, resets request
-	// observations, and returns its Chat capability and protocol profile.
-	// Identity preparation errors abort the attempt before body inspection.
-	PrepareChat(context.Context) (ChatProfile, error)
-	// DispatchChat delegates non-Responses Chat routes using the prepared
-	// request bytes, prompt-cache seed, and fallback model. Returned results and
-	// errors pass directly back to the outer caller.
-	DispatchChat(context.Context, protocol.ProtocolID, []byte, string, string) (*gatewayexecution.Observation, error)
-	// DefaultChat reports whether dynamic Chat attempt policy selects raw Chat execution.
-	DefaultChat() bool
-	// ClientAllowed evaluates Codex official-client restrictions on Chat ingress requests.
-	ClientAllowed(ctx context.Context, body []byte) bool
-	// PolicyDenied records local business-policy denial telemetry in request Ops.
-	PolicyDenied()
+	// Rebuild repeats source preparation on this same target after an
+	// admitted repair. It does not select a provider or acquire a new slot.
+	Rebuild(context.Context, gatewayprovider.TextInput) (*gatewayexecution.Observation, error)
 	// Reject writes an uncommitted OpenAI rejection response on Chat ingress.
 	Reject(status int, kind, message string)
 	// SourceError marks response commitment and writes a local error in source's
@@ -91,11 +56,6 @@ type ConvertedResponsesPorts interface {
 	ResolveResponsesDialect(model string, body []byte) (convert.Dialect, error)
 	// ConversionRuntime returns the wall-clock and random ID source for convert.Exchange.
 	ConversionRuntime() convert.Runtime
-	// ConvertCursorResponsesToChat resolves target Chat model rules and converts an
-	// input-shaped Cursor Chat request into Chat Completions JSON bytes via Exchange.
-	// Syntax or capability errors return before delegating to the target route.
-	ConvertCursorResponsesToChat(body []byte) ([]byte, error)
-
 	// BetaFast reports whether inbound Anthropic beta headers requested fast mode.
 	BetaFast() bool
 	// MessagesEffortValue reconciles explicit Messages max effort with catalog support.

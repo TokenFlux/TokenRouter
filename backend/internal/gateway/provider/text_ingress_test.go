@@ -1,0 +1,84 @@
+package provider
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+)
+
+// text_ingress_test.go guards the point where source-specific preparation
+// hands the original request to a single compatible target.
+
+type ingressProbe struct {
+	TextIngress
+	target       protocol.ProtocolID
+	destinations []protocol.ProtocolID
+	body         []byte
+	prepared     ResponsesInput
+}
+
+func (p *ingressProbe) PrepareMessages(context.Context) (MessagesProfile, error) {
+	return MessagesProfile{Profile: Profile{Upstream: p.target}}, nil
+}
+
+func (p *ingressProbe) PrepareChat(context.Context) (ChatProfile, error) {
+	return ChatProfile{MessagesProfile: MessagesProfile{Profile: Profile{Upstream: p.target}}, Protocol: p.target}, nil
+}
+
+func (*ingressProbe) ClientAllowed(context.Context, []byte) bool { return true }
+
+func (p *ingressProbe) DispatchMessages(_ context.Context, route protocol.ProtocolID, body []byte, _ string) (*execution.Observation, error) {
+	p.destinations = append(p.destinations, route)
+	p.body = body
+	return nil, nil
+}
+
+func (p *ingressProbe) DispatchChat(ctx context.Context, route protocol.ProtocolID, body []byte, _, model string) (*execution.Observation, error) {
+	return p.DispatchMessages(ctx, route, body, model)
+}
+
+func (p *ingressProbe) SendResponses(_ context.Context, in ResponsesInput) (*execution.Observation, error) {
+	p.destinations = append(p.destinations, protocol.ProtocolOpenAIResponses)
+	p.prepared = in
+	p.body = in.Body
+	return nil, nil
+}
+
+func TestTextIngressUsesBoundTargetOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		source, target protocol.ProtocolID
+		payload        string
+	}{
+		{"native_messages", protocol.ProtocolAnthropicMessages, protocol.ProtocolAnthropicMessages, `{"model":"m","messages":[]}`},
+		{"messages_to_chat", protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIChatCompletions, `{"model":"m","messages":[]}`},
+		{"messages_to_responses", protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIResponses, `{"model":"m","messages":[]}`},
+		{"cursor_direct_to_messages", protocol.ProtocolOpenAIChatCompletions, protocol.ProtocolAnthropicMessages, `{"model":"m","input":"hello"}`},
+		{"native_chat", protocol.ProtocolOpenAIChatCompletions, protocol.ProtocolOpenAIChatCompletions, `{"model":"m","messages":[]}`},
+		{"gemini_to_responses", protocol.ProtocolGeminiGenerateContent, protocol.ProtocolOpenAIResponses, `{"contents":[]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &ingressProbe{target: tc.target}
+			input := TextInput{Source: tc.source, Body: []byte(tc.payload), CacheKey: "seed", MappedModel: "mapped"}
+			ctx := requeststate.WithClientStream(requeststate.WithClientModel(t.Context(), "url-model"), true)
+			_, err := RunCompatibleText(ctx, input, p)
+			require.NoError(t, err)
+			require.Equal(t, []protocol.ProtocolID{tc.target}, p.destinations)
+			require.Equal(t, input.Body, p.body)
+			if tc.target == protocol.ProtocolOpenAIResponses {
+				require.Equal(t, input, p.prepared.TextInput)
+			}
+			if tc.source == protocol.ProtocolGeminiGenerateContent {
+				require.Equal(t, "url-model", p.prepared.Model)
+				require.True(t, p.prepared.Stream)
+				require.NotNil(t, p.prepared.StreamHint)
+				require.True(t, *p.prepared.StreamHint)
+			}
+		})
+	}
+}
