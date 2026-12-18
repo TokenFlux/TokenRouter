@@ -1,12 +1,12 @@
 # 全协议网关重构验收记录
 
-验收日期为 2026-12-18。基线是 `4b9095848`，执行代码版本为 `7e38beedf`。本记录区分本地行为回放、真实 PostgreSQL 与 Redis 集成、模拟供应商交换和待授权的真实上游请求。设计、旧包去向及裁决见[全协议网关的执行边界](gateway_execution.md)。
+验收日期为 2026-12-18。基线是 `4b9095848`，首轮执行代码版本为 `7e38beedf`。本记录区分本地行为回放、真实 PostgreSQL 与 Redis 集成、模拟供应商交换和待授权的真实上游请求。设计、旧包去向及裁决见[全协议网关的执行边界](gateway_execution.md)。
 
 ## 覆盖口径
 
 [全协议执行矩阵](../../backend/internal/app/testdata/golden/execution_matrix.tsv)记录 26 个客户端协议、1 个上游专用协议、10 类辅助操作。矩阵将每个候选的启用协议收窄为一个目标，分别尝试自动转换和仅原生模式。协议级可达性还会受到分组、模型、账号、会话和媒体约束的限制。
 
-同一协议按平台、认证方式、OAuth 身份、来源、操作及目标分别计数。Gemini 对话、生图和编辑分开统计。Qoder 只有上游专用入口。224 个组合是能力枚举结果，并不代表完成了 224 次真实供应商调用。
+同一协议按平台、认证方式、OAuth 身份、来源、操作及目标分别计数。Gemini 对话、生图和编辑分开统计。Qoder 只有上游专用入口。首轮统计来自能力枚举。复审后，每个可达组合都对应一个独立的本地执行子测试。
 
 | 平台 | 原生 | 单步转换 |
 | --- | ---: | ---: |
@@ -27,6 +27,58 @@
 [原文本路线](../../backend/internal/app/testdata/golden/routes.txt)、[图片路线](../../backend/internal/app/testdata/golden/image_routes.txt)及已有逐行覆盖报告均保持原样。矩阵末段只列可达的单目标组合，未列组合应拒绝。原生与转换按协议对统计，实际报文是否透传还取决于请求形态和认证策略，详见原路线中的 `cursor_chat_responses_input` 等分支。
 
 能力矩阵对应的场景名和辅助操作归属由[架构测试](../../tools/architecture/execution_matrix_test.go)检查。静态检查用于发现缺失入口和测试，实际行为通过下列用例核对。
+
+## 复审后的执行验证
+
+以 `f18e48e61` 为修复前版本，复审代码截止于 `220bce64d`。保留原始 TSV 和其他黄金文件，在 [TestGatewayExecutionMatrix](../../backend/internal/app/execution_matrix_scenario_test.go) 枚举每条合法路线时立即执行该组合。选定单个目标协议，并按平台、提供商类型和认证模式构造合成凭据。
+
+| 本地场景 | 数量 | 验证边界 |
+| --- | ---: | --- |
+| 对话与多模态 | 136 | HTTP 请求到脚本上游，核对单次派发、协议、客户端 SSE 语法、返回标记和用量。Agent Identity 使用临时签名密钥及预绑定任务 |
+| 图片生成及编辑 | 40 | 检查目标路径、提示词、图片返回和成图记录，覆盖原生、跨协议和托管图片工具 |
+| 其他 HTTP 操作 | 35 | 覆盖视频提交、语音及资源、专项工具、搜索、压缩、向量和决策，核对路由、认证、响应和是否记用量 |
+| 会话 | 13 | 10 条 Responses WS 原生与 HTTP 桥接、2 条 Grok Realtime 文字会话及 1 条 Live 创建。Live 使用模拟租约、存储、证明及观察者交接 |
+| 合计 | 224 | 使用本地服务器及内存记录器。每条路线至少一个正向场景，异常与持久化测试另列 |
+
+[反例检查](../../tools/check_gateway_mutations.py)分别验证七种错误会使指定用例失败。各用例先跑原实现，再在独立的临时编译覆盖文件中引入错误。未改动生产工作区文件、路由快照或对外配置。
+
+| 模拟缺陷 | 负责检出的测试 |
+| --- | --- |
+| 视频生成入口为空、Chat 被错派至其他目标 | `TestGatewayExecutionMatrix` 的 Grok 视频生成及 Kimi Chat 转 Messages 子测试 |
+| 跳过提供商分组归属检查 | `TestVideoOwnerCannotMigrate` |
+| 下载前未保存完成收据 | `TestVideoCompletedBeforeDownloadFailure` |
+| 已认领视频仍按普通溢出策略丢弃 | `TestClaimedVideoSurvivesQueueOverflow` |
+| 取消签名修复预算 | `TestSignatureRepairBudgetAcrossAttempts` |
+| 用正数判定是否上报用量 | `TestConvertedReportedZero` |
+
+`TestNativeCompletionRuntimeOneFinancialEffect/video` 在真实 Redis 与 PostgreSQL 中验证认领与资金去重。夹具保存 12 秒的创建快照，实际完成为 9 秒，按 720p 每秒 0.14 美元计费。模拟扣款确认丢失，释放认领后以另一请求再次结算。余额由 10 降至 8.74，Key 额度累计 1.26，保留一条 9 秒用量记录。
+
+矩阵的内存账本仅检查本地用量与完成资格，未逐条对照真实供应商账单。进程在认领后突然崩溃仍受 Redis 认领有效期约束。关闭、队列拒绝、任务执行失败和进程崩溃是不同的恢复边界。
+
+### 复审回归结果
+
+| 检查 | 结果 |
+| --- | --- |
+| `make verify` | 通过。Go Lint 零问题，单元、数据库集成、前端 4,010 项、SDK、嵌入构建与安装脚本通过 |
+| `make fmt-check`、`make fmt-go-check BASE=f18e48e61`、`git diff --check f18e48e61`、`make check-docs` | 通过，变更范围中有 97 个手写 Go 文件 |
+| `go -C backend test ./internal/protocol/...` 和应用协议实验室 | 通过，包含能力枚举、真实入口到本地上游的 224 个子测试及原有转换场景 |
+| `TOKENROUTER_CLIENTLAB_MODE=scripted make test-clientlab` | 通过。CLI 连接本地网关与脚本上游，未配置真实上游模式 |
+| `python3 tools/check_gateway_mutations.py` | 七组对照通过。每个基线用例通过，临时改坏代码后目标测试按预期失败 |
+| 定向 `go test -race` 与 `-race -tags=integration` | 路线矩阵、签名预算、用量状态与快照、WS 轮次及转发、完成提交、视频归属与认领、资金重放通过 |
+| Wire 和发布目标 | Wire 两次生成无差异，`wireinject` 编译通过。Linux、macOS 的 amd64 和 arm64 以及 Windows amd64 嵌入版本均编译通过，运行测试限本机 macOS arm64 |
+
+### 复审性能复测
+
+在同一台机器以 `GOMAXPROCS=4` 交替运行两个版本的 `BenchmarkMessagesFirstContent`。与集成测试同时运行的 10 轮结果中，每项 650 ms，首正文中位耗时为 34.09 → 36.06 µs。此时基线的单轮首正文耗时在 27.85 至 47.95 µs 之间波动。
+
+待其他检查结束后，使用固定工作量 `-test.benchtime=20000x` 独立运行 12 轮。以下为各版本中位数，未复现并行检查期间的耗时增长。本轮只复测受用量采集影响的 Messages 转换读取器。文末的首轮性能对照另有基线与测试范围。
+
+| 指标 | 修复前 | 复审后 |
+| --- | ---: | ---: |
+| SSE 首正文 | 20.83 µs | 19.98 µs |
+| 同一夹具全轮 | 36.86 µs | 35.76 µs |
+| 分配次数 | 447 | 445 |
+| 分配字节 | 71,790.5 B | 71,677 B |
 
 ## 风险与证据
 
@@ -120,7 +172,7 @@ Apple M5 Pro，macOS arm64，Go 1.27.5，`GOMAXPROCS=4`。从基线提交导出�
 
 WS 连接池基准在并行循环中获取并释放租约。定向竞态测试另覆盖并发释放、等待取消、关闭和重复启停。以上结果反映本地代码路径，不能推算公网首字延迟、供应商吞吐或长时间线上负载。
 
-## 验证命令与边界
+## 首轮验证命令与边界
 
 | 验证 | 本地结果 |
 | --- | --- |
