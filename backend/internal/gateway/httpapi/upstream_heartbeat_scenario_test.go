@@ -68,7 +68,7 @@ func TestUpstreamHeartbeatReaders(t *testing.T) {
 				options := anthropic.NativeAnthropicOptions{
 					UpdateWindow: func(context.Context, http.Header) {}, CopyHeaders: func(http.Header, http.Header) {},
 					MaxLineSize: func() int { return upstream.DefaultSSELineLimit }, StreamInterval: func() time.Duration { return 0 },
-					ReverseTools: func(p []byte) []byte { return p }, ExtractData: anthropic.ExtractSSEDataLine, IsTerminal: anthropic.StreamEventIsTerminal,
+					ReverseTools: func(p []byte) []byte { return p },
 				}
 				_, err = anthropic.NativeAnthropicStreaming(c.Request.Context(), resp, out, options, "model", "model", "model", time.Now())
 			case "responses", "grok responses":

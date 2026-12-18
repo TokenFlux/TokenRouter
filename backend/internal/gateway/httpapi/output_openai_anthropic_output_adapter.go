@@ -62,8 +62,7 @@ func (p *OpenAIResponseOutput) AnthropicDirectOptions(c *gin.Context, provider *
 			return OpenAIResponseDefaultMaxLineSize
 		},
 		StreamInterval: p.TextStreamInterval,
-		ExtractData:    anthropic.ExtractSSEDataLine, IsTerminal: anthropic.StreamEventIsTerminal,
-		Log: func(format string, args ...any) { logging.LegacyPrintf("service.gateway", format, args...) },
+		Log:            func(format string, args ...any) { logging.LegacyPrintf("service.gateway", format, args...) },
 		HandleTimeout: func(ctx context.Context, model string) {
 			if p.Observer != nil {
 				p.Observer.Core.HandleStreamTimeout(ctx, gatewayprovider.ExecutionRecord(provider), model)

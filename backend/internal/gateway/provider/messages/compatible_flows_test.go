@@ -202,7 +202,7 @@ func (p *nativeFlowTestPorts) SendNative(*http.Request) (*http.Response, error) 
 // TransportErrorNative returns err unchanged so tests observe raw exchange errors.
 func (*nativeFlowTestPorts) TransportErrorNative(_ context.Context, err error) error { return err }
 
-// DirectOptions builds buffered native Messages reader callbacks for unit
+// DirectOptions builds native Messages reader callbacks for unit
 // tests. The fixture reads the entire scripted body and leaves headers and
 // tool names untouched so tests can inspect the emitted usage.
 func (*nativeFlowTestPorts) DirectOptions() anthropic.NativeAnthropicOptions {
@@ -388,4 +388,27 @@ func TestForwardNativeMessages_PrepareNativeMessagesReplay(t *testing.T) {
 	require.False(t, gjson.GetBytes(kimiPorts.builtBodies[0], "messages.1.content.0.signature").Exists())
 	require.Equal(t, "Kimi passback thought.", gjson.GetBytes(kimiPorts.builtBodies[0], "messages.1.content.1.thinking").String())
 	require.False(t, gjson.GetBytes(kimiPorts.builtBodies[0], "messages.1.content.1.signature").Exists())
+}
+
+// TestNativeMessagesSSEUsesProtocolReader verifies that a direct stream
+// uses the protocol's own terminal detection without transport callbacks.
+func TestNativeMessagesSSEUsesProtocolReader(t *testing.T) {
+	ports := &nativeFlowTestPorts{
+		sink: &cacheOutputSink{},
+		provider: gatewayprovider.NewExecutionProvider(&providercore.Record{
+			ID: 7, Platform: capability.PlatformOpenCode, Type: capability.ProviderTypeAPIKey,
+		}),
+		upstreamModel:  "claude-sonnet-4-6",
+		streamResponse: true,
+	}
+	body := []byte(`{"model":"alias","max_tokens":64,"messages":[{"role":"user","content":"hello"}],"stream":true}`)
+	result, err := ForwardNativeMessages(t.Context(), body, "", ports)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	require.True(t, result.Stream)
+	require.Equal(t, "claude-sonnet-4-6", result.UpstreamResponseModel)
+	require.NotNil(t, result.NativeUsage)
+	require.Equal(t, 10, result.NativeUsage.InputTokens)
+	require.Equal(t, 2, result.NativeUsage.OutputTokens)
+	require.Contains(t, ports.sink.String(), "event: message_stop")
 }

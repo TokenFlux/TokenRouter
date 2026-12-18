@@ -48,10 +48,8 @@ type NativeAnthropicOptions struct {
 	// StreamInterval governs upstream idle checks from the last scanner read.
 	// Nonpositive durations disable that timer; HTTP middleware independently
 	// supplies downstream heartbeats without renewing upstream activity.
-	StreamInterval func() time.Duration        // upstream idle timeout duration
-	ExtractData    func(string) (string, bool) // SSE data value extractor
-	IsTerminal     func(string, string) bool   // SSE terminal evidence classifier
-	Log            func(string, ...any)        // native output diagnostic writer
+	StreamInterval func() time.Duration // upstream idle timeout duration
+	Log            func(string, ...any) // native output diagnostic writer
 	// provider stream-timeout policy observer
 	HandleTimeout func(context.Context, string)
 }
@@ -265,17 +263,17 @@ func NativeAnthropicStreaming(ctx context.Context, resp *http.Response, c *upstr
 			}
 
 			line := ev.line
-			if data, ok := o.ExtractData(line); ok {
+			if data, ok := ExtractSSEDataLine(line); ok {
 				modelObserver.ObserveAnthropic([]byte(data))
 				trimmed := strings.TrimSpace(data)
-				if o.IsTerminal("", trimmed) {
+				if StreamEventIsTerminal("", trimmed) {
 					sawTerminalEvent = true
 				}
 
 				protocolanthropic.ParseSSEUsagePassthrough(data, usage)
 			} else {
 				trimmed := strings.TrimSpace(line)
-				if strings.HasPrefix(trimmed, "event:") && o.IsTerminal(strings.TrimSpace(strings.TrimPrefix(trimmed, "event:")), "") {
+				if strings.HasPrefix(trimmed, "event:") && StreamEventIsTerminal(strings.TrimSpace(strings.TrimPrefix(trimmed, "event:")), "") {
 					sawTerminalEvent = true
 				}
 			}
