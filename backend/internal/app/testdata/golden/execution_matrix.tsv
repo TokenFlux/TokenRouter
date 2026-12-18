@@ -1,0 +1,267 @@
+# protocol	endpoint	operation	input/output	recovery boundary	completion and meter	scenario
+anthropic_messages	POST /v1/messages	conversation	JSON/JSON,SSE	before semantic output	request: disjoint tokens and tools	TestProtocolLabIRMessagesUpstreamMatrix
+openai_responses	POST /v1/responses	conversation	JSON/JSON,SSE	continuation affinity, before output	request: tokens and tools	TestProtocolLabIRResponsesUpstreamMatrix
+openai_chat_completions	POST /v1/chat/completions	conversation	JSON/JSON,SSE	before semantic output	request: tokens and tools	TestProtocolLabIRChatUpstreamMatrix
+gemini_generate_content	POST /v1beta/models/{model}:generateContent / :streamGenerateContent	conversation	JSON/JSON,SSE	before output or image receipt	request: tokens or images	TestProtocolLabIRGeminiUpstreamMatrix
+systemone	POST /v1/systemone	decision	JSON,multipart/JSON	before output	request: valid tokens only	TestSystemOneMissingUsageRetainsSuccessfulRequest
+openai_embeddings	POST /v1/embeddings	embedding	JSON/JSON	before output	request: tokens	TestEmbeddingsOutputClosesRetryWindow
+openai_images_generations	POST /v1/images/generations	generate	JSON/JSON,SSE	stop at first final image	request: images, frames or tokens	TestProtocolLabImageRetryBoundary
+openai_images_edits	POST /v1/images/edits	edit	JSON,multipart/JSON,SSE	stop at first final image	request: inputs and outputs	TestProtocolLabImageEditIngress
+grok_videos_generations	POST /v1/videos/generations	video-generation	JSON/task	bind at creation	task: done with URL, seconds	TestVideoTasksRedisOwnershipAndCompletion
+grok_videos_edits	POST /v1/videos/edits	video-edit	JSON/task	original provider for lookup	task: done with URL, seconds	TestGatewayRoutesVideosFollowProtocolAndResourceRules
+grok_videos_extensions	POST /v1/videos/extensions	video-extension	JSON/task	original provider for lookup	task: done with URL, seconds	TestVideoStatusUsesActualLongDurationAndSavedResolution
+grok_tts	POST /v1/tts	synthesis	JSON/audio	voice retry budget	request: characters	TestVoiceExecuteLocalHTTP
+grok_stt	POST /v1/stt	recognition	multipart/JSON	voice retry budget	request: duration	TestVoiceRetryUsesOriginalFourAttemptBudget
+grok_custom_voices	/v1/custom-voices	voice-resource	resource/JSON,audio	resource permission	no inference units	TestVoiceExecuteLocalHTTP
+grok_voice_realtime	GET /v1/realtime (WebSocket)	realtime	WS/WS	before upgrade	session: elapsed if audio	TestRealtimeAdmissionKeepsUpstreamBeforeAcceptAndReleaseOrder
+openai_responses_websocket	GET /v1/responses (WebSocket)	responses-session	WS/WS	turn, before output	turn: tokens, warmup excluded	TestWSRuntimeAcrossTurns
+openai_live	POST /v1/live	live	HTTP/session	session lease	zero charge	TestLiveAssemblyKeepsPermissionAndStopBeforeRead
+openai_responses_compact	POST /v1/responses/compact	compact	JSON/JSON,SSE	same provider repair	request: reported tokens	TestRunHTTPNonStreamCompactRecoveryAndTerminalClassification
+openai_alpha_search	POST /v1/alpha/search	alpha-search	JSON/JSON	before output	request: search and fetch	TestAlphaSearchOutputFailureAndUnbillableResponse
+deepseek_search	POST /v1/tools/search	search	JSON/JSON	classified failure	request: nonempty results	TestCountToolBillableOperations
+deepseek_fetch	POST /v1/tools/fetch	fetch	JSON/JSON	exclude target refusal	request: nonempty content	TestClassifyToolHTTPError
+deepseek_ocr	POST /v1/tools/ocr	ocr	multipart/JSON	classified failure	request: positive pages	TestCountToolBillableOperations
+deepseek_tts	POST /v1/tools/tts	synthesis	JSON/WAV	classified failure	request: characters if nonempty WAV	TestPrepareToolRequestMultipartAndTTS
+deepseek_asr	POST /v1/tools/asr	recognition	multipart/JSON	classified failure	request: duration_ms	TestCountToolBillableOperations
+grok_web_search	POST /v1/web_search	web-search	JSON/JSON	before output	request: searches	TestGrokSearchExecutorPreservesRequestAndRelease
+grok_x_search	POST /v1/x_search	x-search	JSON/JSON	before output	request: searches	TestStandaloneNativeBodiesRetainToolOptions
+qoder_chat	agent_chat_generation (SSE)	conversation	COSY/SSE	credential repair before output	request: observed usage	TestProtocolLabIRQoderUpstreamMatrix
+
+# auxiliary	owner	authorization
+/messages/count_tokens	anthropic_messages	protocol
+/responses/input_tokens	openai_responses	protocol
+Gemini :countTokens	gemini_generate_content	protocol
+native_compaction_v2	openai_responses	capability
+http_continuation	openai_responses	capability
+responses_image_tools	openai_responses	image_policy
+/models, /usage		local
+video status/content	grok_videos_generations	resource
+Live sideband	openai_live	session
+custom voice read/update/delete/audio	grok_custom_voices	protocol_and_resource
+
+# enabled target in isolation. Unlisted combinations must reject.
+# platform	type	mode	client	operation	target	path
+anthropic	oauth		anthropic_messages	conversation	anthropic_messages	native
+anthropic	oauth		openai_responses	conversation	anthropic_messages	converted
+anthropic	oauth		openai_chat_completions	conversation	anthropic_messages	converted
+anthropic	oauth		gemini_generate_content	conversation	anthropic_messages	converted
+anthropic	setup-token		anthropic_messages	conversation	anthropic_messages	native
+anthropic	setup-token		openai_responses	conversation	anthropic_messages	converted
+anthropic	setup-token		openai_chat_completions	conversation	anthropic_messages	converted
+anthropic	setup-token		gemini_generate_content	conversation	anthropic_messages	converted
+anthropic	apikey		anthropic_messages	conversation	anthropic_messages	native
+anthropic	apikey		openai_responses	conversation	anthropic_messages	converted
+anthropic	apikey		openai_chat_completions	conversation	anthropic_messages	converted
+anthropic	apikey		gemini_generate_content	conversation	anthropic_messages	converted
+anthropic	bedrock		anthropic_messages	conversation	anthropic_messages	native
+anthropic	bedrock		openai_responses	conversation	anthropic_messages	converted
+anthropic	bedrock		openai_chat_completions	conversation	anthropic_messages	converted
+anthropic	bedrock		gemini_generate_content	conversation	anthropic_messages	converted
+anthropic	service_account		anthropic_messages	conversation	anthropic_messages	native
+anthropic	service_account		openai_responses	conversation	anthropic_messages	converted
+anthropic	service_account		openai_chat_completions	conversation	anthropic_messages	converted
+anthropic	service_account		gemini_generate_content	conversation	anthropic_messages	converted
+openai	oauth		anthropic_messages	conversation	openai_responses	converted
+openai	oauth		openai_responses	conversation	openai_responses	native
+openai	oauth		openai_chat_completions	conversation	openai_responses	converted
+openai	oauth		gemini_generate_content	conversation	openai_responses	converted
+openai	oauth		gemini_generate_content	generate	openai_responses	converted
+openai	oauth		gemini_generate_content	edit	openai_responses	converted
+openai	oauth		openai_images_generations	generate	openai_responses	converted
+openai	oauth		openai_images_edits	edit	openai_responses	converted
+openai	oauth		openai_responses_websocket	responses-session	openai_responses	converted
+openai	oauth		openai_responses_websocket	responses-session	openai_responses_websocket	native
+openai	oauth		openai_live	live	openai_live	native
+openai	oauth		openai_responses_compact	compact	openai_responses_compact	native
+openai	oauth		openai_alpha_search	alpha-search	openai_alpha_search	native
+openai	oauth	personalAccessToken	anthropic_messages	conversation	openai_responses	converted
+openai	oauth	personalAccessToken	openai_responses	conversation	openai_responses	native
+openai	oauth	personalAccessToken	openai_chat_completions	conversation	openai_responses	converted
+openai	oauth	personalAccessToken	gemini_generate_content	conversation	openai_responses	converted
+openai	oauth	personalAccessToken	gemini_generate_content	generate	openai_responses	converted
+openai	oauth	personalAccessToken	gemini_generate_content	edit	openai_responses	converted
+openai	oauth	personalAccessToken	openai_images_generations	generate	openai_responses	converted
+openai	oauth	personalAccessToken	openai_images_edits	edit	openai_responses	converted
+openai	oauth	personalAccessToken	openai_responses_websocket	responses-session	openai_responses	converted
+openai	oauth	personalAccessToken	openai_responses_websocket	responses-session	openai_responses_websocket	native
+openai	oauth	personalAccessToken	openai_responses_compact	compact	openai_responses_compact	native
+openai	oauth	personalAccessToken	openai_alpha_search	alpha-search	openai_responses	converted
+openai	oauth	agentIdentity	anthropic_messages	conversation	openai_responses	converted
+openai	oauth	agentIdentity	openai_responses	conversation	openai_responses	native
+openai	oauth	agentIdentity	openai_chat_completions	conversation	openai_responses	converted
+openai	oauth	agentIdentity	gemini_generate_content	conversation	openai_responses	converted
+openai	oauth	agentIdentity	gemini_generate_content	generate	openai_responses	converted
+openai	oauth	agentIdentity	gemini_generate_content	edit	openai_responses	converted
+openai	oauth	agentIdentity	openai_images_generations	generate	openai_responses	converted
+openai	oauth	agentIdentity	openai_images_edits	edit	openai_responses	converted
+openai	oauth	agentIdentity	openai_responses_websocket	responses-session	openai_responses	converted
+openai	oauth	agentIdentity	openai_responses_websocket	responses-session	openai_responses_websocket	native
+openai	oauth	agentIdentity	openai_responses_compact	compact	openai_responses_compact	native
+openai	oauth	agentIdentity	openai_alpha_search	alpha-search	openai_alpha_search	native
+openai	apikey		anthropic_messages	conversation	openai_responses	converted
+openai	apikey		anthropic_messages	conversation	openai_chat_completions	converted
+openai	apikey		openai_responses	conversation	openai_responses	native
+openai	apikey		openai_responses	conversation	openai_chat_completions	converted
+openai	apikey		openai_chat_completions	conversation	openai_responses	converted
+openai	apikey		openai_chat_completions	conversation	openai_chat_completions	native
+openai	apikey		gemini_generate_content	conversation	openai_responses	converted
+openai	apikey		gemini_generate_content	conversation	openai_chat_completions	converted
+openai	apikey		gemini_generate_content	generate	openai_images_generations	converted
+openai	apikey		gemini_generate_content	edit	openai_images_edits	converted
+openai	apikey		openai_embeddings	embedding	openai_embeddings	native
+openai	apikey		openai_images_generations	generate	openai_images_generations	native
+openai	apikey		openai_images_edits	edit	openai_images_edits	native
+openai	apikey		openai_responses_websocket	responses-session	openai_responses	converted
+openai	apikey		openai_responses_websocket	responses-session	openai_responses_websocket	native
+openai	apikey		openai_responses_compact	compact	openai_responses_compact	native
+openai	apikey		openai_alpha_search	alpha-search	openai_alpha_search	native
+gemini	oauth		anthropic_messages	conversation	gemini_generate_content	converted
+gemini	oauth		openai_responses	conversation	gemini_generate_content	converted
+gemini	oauth		openai_chat_completions	conversation	gemini_generate_content	converted
+gemini	oauth		gemini_generate_content	conversation	gemini_generate_content	native
+gemini	oauth		gemini_generate_content	generate	gemini_generate_content	native
+gemini	oauth		gemini_generate_content	edit	gemini_generate_content	native
+gemini	oauth		openai_images_generations	generate	gemini_generate_content	converted
+gemini	oauth		openai_images_edits	edit	gemini_generate_content	converted
+gemini	apikey		anthropic_messages	conversation	gemini_generate_content	converted
+gemini	apikey		openai_responses	conversation	gemini_generate_content	converted
+gemini	apikey		openai_chat_completions	conversation	gemini_generate_content	converted
+gemini	apikey		gemini_generate_content	conversation	gemini_generate_content	native
+gemini	apikey		gemini_generate_content	generate	gemini_generate_content	native
+gemini	apikey		gemini_generate_content	edit	gemini_generate_content	native
+gemini	apikey		openai_images_generations	generate	gemini_generate_content	converted
+gemini	apikey		openai_images_edits	edit	gemini_generate_content	converted
+gemini	service_account		anthropic_messages	conversation	gemini_generate_content	converted
+gemini	service_account		openai_responses	conversation	gemini_generate_content	converted
+gemini	service_account		openai_chat_completions	conversation	gemini_generate_content	converted
+gemini	service_account		gemini_generate_content	conversation	gemini_generate_content	native
+gemini	service_account		gemini_generate_content	generate	gemini_generate_content	native
+gemini	service_account		gemini_generate_content	edit	gemini_generate_content	native
+gemini	service_account		openai_images_generations	generate	gemini_generate_content	converted
+gemini	service_account		openai_images_edits	edit	gemini_generate_content	converted
+antigravity	oauth		anthropic_messages	conversation	gemini_generate_content	converted
+antigravity	oauth		openai_responses	conversation	gemini_generate_content	converted
+antigravity	oauth		openai_chat_completions	conversation	gemini_generate_content	converted
+antigravity	oauth		gemini_generate_content	conversation	gemini_generate_content	native
+antigravity	oauth		gemini_generate_content	generate	gemini_generate_content	native
+antigravity	oauth		gemini_generate_content	edit	gemini_generate_content	native
+grok	oauth		anthropic_messages	conversation	openai_responses	converted
+grok	oauth		anthropic_messages	conversation	openai_chat_completions	converted
+grok	oauth		openai_responses	conversation	openai_responses	native
+grok	oauth		openai_responses	conversation	openai_chat_completions	converted
+grok	oauth		openai_chat_completions	conversation	openai_responses	converted
+grok	oauth		openai_chat_completions	conversation	openai_chat_completions	native
+grok	oauth		gemini_generate_content	conversation	openai_responses	converted
+grok	oauth		gemini_generate_content	conversation	openai_chat_completions	converted
+grok	oauth		gemini_generate_content	generate	openai_images_generations	converted
+grok	oauth		gemini_generate_content	edit	openai_images_edits	converted
+grok	oauth		openai_images_generations	generate	openai_images_generations	native
+grok	oauth		openai_images_edits	edit	openai_images_edits	native
+grok	oauth		grok_videos_generations	video-generation	grok_videos_generations	native
+grok	oauth		grok_videos_edits	video-edit	grok_videos_edits	native
+grok	oauth		grok_videos_extensions	video-extension	grok_videos_extensions	native
+grok	oauth		grok_tts	synthesis	grok_tts	native
+grok	oauth		grok_stt	recognition	grok_stt	native
+grok	oauth		grok_custom_voices	voice-resource	grok_custom_voices	native
+grok	oauth		grok_voice_realtime	realtime	grok_voice_realtime	native
+grok	oauth		openai_responses_websocket	responses-session	openai_responses	converted
+grok	oauth		openai_responses_compact	compact	openai_responses	converted
+grok	oauth		grok_web_search	web-search	openai_responses	converted
+grok	oauth		grok_x_search	x-search	openai_responses	converted
+grok	apikey		anthropic_messages	conversation	openai_responses	converted
+grok	apikey		anthropic_messages	conversation	openai_chat_completions	converted
+grok	apikey		openai_responses	conversation	openai_responses	native
+grok	apikey		openai_responses	conversation	openai_chat_completions	converted
+grok	apikey		openai_chat_completions	conversation	openai_responses	converted
+grok	apikey		openai_chat_completions	conversation	openai_chat_completions	native
+grok	apikey		gemini_generate_content	conversation	openai_responses	converted
+grok	apikey		gemini_generate_content	conversation	openai_chat_completions	converted
+grok	apikey		gemini_generate_content	generate	openai_images_generations	converted
+grok	apikey		gemini_generate_content	edit	openai_images_edits	converted
+grok	apikey		openai_images_generations	generate	openai_images_generations	native
+grok	apikey		openai_images_edits	edit	openai_images_edits	native
+grok	apikey		grok_videos_generations	video-generation	grok_videos_generations	native
+grok	apikey		grok_videos_edits	video-edit	grok_videos_edits	native
+grok	apikey		grok_videos_extensions	video-extension	grok_videos_extensions	native
+grok	apikey		grok_tts	synthesis	grok_tts	native
+grok	apikey		grok_stt	recognition	grok_stt	native
+grok	apikey		grok_custom_voices	voice-resource	grok_custom_voices	native
+grok	apikey		grok_voice_realtime	realtime	grok_voice_realtime	native
+grok	apikey		openai_responses_websocket	responses-session	openai_responses	converted
+grok	apikey		openai_responses_compact	compact	openai_responses	converted
+grok	apikey		grok_web_search	web-search	openai_responses	converted
+grok	apikey		grok_x_search	x-search	openai_responses	converted
+qoder	cosy		anthropic_messages	conversation	qoder_chat	converted
+qoder	cosy		openai_responses	conversation	qoder_chat	converted
+qoder	cosy		openai_chat_completions	conversation	qoder_chat	converted
+qoder	cosy		gemini_generate_content	conversation	qoder_chat	converted
+kimi	apikey		anthropic_messages	conversation	anthropic_messages	native
+kimi	apikey		anthropic_messages	conversation	openai_responses	converted
+kimi	apikey		anthropic_messages	conversation	openai_chat_completions	converted
+kimi	apikey		openai_responses	conversation	anthropic_messages	converted
+kimi	apikey		openai_responses	conversation	openai_responses	native
+kimi	apikey		openai_responses	conversation	openai_chat_completions	converted
+kimi	apikey		openai_chat_completions	conversation	anthropic_messages	converted
+kimi	apikey		openai_chat_completions	conversation	openai_responses	converted
+kimi	apikey		openai_chat_completions	conversation	openai_chat_completions	native
+kimi	apikey		gemini_generate_content	conversation	anthropic_messages	converted
+kimi	apikey		gemini_generate_content	conversation	openai_responses	converted
+kimi	apikey		gemini_generate_content	conversation	openai_chat_completions	converted
+zhipu	apikey		anthropic_messages	conversation	anthropic_messages	native
+zhipu	apikey		anthropic_messages	conversation	openai_chat_completions	converted
+zhipu	apikey		openai_responses	conversation	anthropic_messages	converted
+zhipu	apikey		openai_responses	conversation	openai_chat_completions	converted
+zhipu	apikey		openai_chat_completions	conversation	anthropic_messages	converted
+zhipu	apikey		openai_chat_completions	conversation	openai_chat_completions	native
+zhipu	apikey		gemini_generate_content	conversation	anthropic_messages	converted
+zhipu	apikey		gemini_generate_content	conversation	openai_chat_completions	converted
+deepseek	apikey		anthropic_messages	conversation	anthropic_messages	native
+deepseek	apikey		anthropic_messages	conversation	openai_responses	converted
+deepseek	apikey		anthropic_messages	conversation	openai_chat_completions	converted
+deepseek	apikey		openai_responses	conversation	anthropic_messages	converted
+deepseek	apikey		openai_responses	conversation	openai_responses	native
+deepseek	apikey		openai_responses	conversation	openai_chat_completions	converted
+deepseek	apikey		openai_chat_completions	conversation	anthropic_messages	converted
+deepseek	apikey		openai_chat_completions	conversation	openai_responses	converted
+deepseek	apikey		openai_chat_completions	conversation	openai_chat_completions	native
+deepseek	apikey		gemini_generate_content	conversation	anthropic_messages	converted
+deepseek	apikey		gemini_generate_content	conversation	openai_responses	converted
+deepseek	apikey		gemini_generate_content	conversation	openai_chat_completions	converted
+deepseek	apikey		openai_alpha_search	alpha-search	openai_alpha_search	native
+deepseek	apikey		deepseek_search	search	deepseek_search	native
+deepseek	apikey		deepseek_fetch	fetch	deepseek_fetch	native
+deepseek	apikey		deepseek_ocr	ocr	deepseek_ocr	native
+deepseek	apikey		deepseek_tts	synthesis	deepseek_tts	native
+deepseek	apikey		deepseek_asr	recognition	deepseek_asr	native
+minimax	apikey		anthropic_messages	conversation	anthropic_messages	native
+minimax	apikey		anthropic_messages	conversation	openai_responses	converted
+minimax	apikey		anthropic_messages	conversation	openai_chat_completions	converted
+minimax	apikey		openai_responses	conversation	anthropic_messages	converted
+minimax	apikey		openai_responses	conversation	openai_responses	native
+minimax	apikey		openai_responses	conversation	openai_chat_completions	converted
+minimax	apikey		openai_chat_completions	conversation	anthropic_messages	converted
+minimax	apikey		openai_chat_completions	conversation	openai_responses	converted
+minimax	apikey		openai_chat_completions	conversation	openai_chat_completions	native
+minimax	apikey		gemini_generate_content	conversation	anthropic_messages	converted
+minimax	apikey		gemini_generate_content	conversation	openai_responses	converted
+minimax	apikey		gemini_generate_content	conversation	openai_chat_completions	converted
+jev	apikey		systemone	decision	systemone	native
+opencode	apikey		anthropic_messages	conversation	anthropic_messages	native
+opencode	apikey		anthropic_messages	conversation	openai_responses	converted
+opencode	apikey		anthropic_messages	conversation	openai_chat_completions	converted
+opencode	apikey		anthropic_messages	conversation	gemini_generate_content	converted
+opencode	apikey		openai_responses	conversation	anthropic_messages	converted
+opencode	apikey		openai_responses	conversation	openai_responses	native
+opencode	apikey		openai_responses	conversation	openai_chat_completions	converted
+opencode	apikey		openai_responses	conversation	gemini_generate_content	converted
+opencode	apikey		openai_chat_completions	conversation	anthropic_messages	converted
+opencode	apikey		openai_chat_completions	conversation	openai_responses	converted
+opencode	apikey		openai_chat_completions	conversation	openai_chat_completions	native
+opencode	apikey		openai_chat_completions	conversation	gemini_generate_content	converted
+opencode	apikey		gemini_generate_content	conversation	anthropic_messages	converted
+opencode	apikey		gemini_generate_content	conversation	openai_responses	converted
+opencode	apikey		gemini_generate_content	conversation	openai_chat_completions	converted
+opencode	apikey		gemini_generate_content	conversation	gemini_generate_content	native
+opencode	apikey		gemini_generate_content	generate	gemini_generate_content	native
+opencode	apikey		gemini_generate_content	edit	gemini_generate_content	native
+opencode	apikey		systemone	decision	systemone	native
