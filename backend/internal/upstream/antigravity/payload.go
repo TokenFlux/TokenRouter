@@ -62,19 +62,6 @@ var (
 	DefaultAntigravityModelMapping = map[string]string{}
 )
 
-// PromptTooLongError retains a prompt-length response status, request
-// identity, and captured body.
-type PromptTooLongError struct {
-	StatusCode int    // upstream HTTP status code
-	RequestID  string // upstream response request identifier
-	Body       []byte // captured upstream error bytes
-}
-
-// Error returns the prompt-length failure label and its upstream HTTP status.
-func (e *PromptTooLongError) Error() string {
-	return fmt.Sprintf("prompt too long: status=%d", e.StatusCode)
-}
-
 // GetDefaultIdentityPatch returns the built-in Antigravity identity
 // instruction for request preparation.
 func GetDefaultIdentityPatch() string {

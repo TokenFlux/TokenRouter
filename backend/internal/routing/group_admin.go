@@ -242,15 +242,6 @@ func (s *GroupAdmin) CreateGroup(ctx context.Context, input *CreateGroupInput) (
 			return nil, err
 		}
 	}
-	fallbackOnInvalidRequest := input.FallbackGroupIDOnInvalidRequest
-	if fallbackOnInvalidRequest != nil && *fallbackOnInvalidRequest <= 0 {
-		fallbackOnInvalidRequest = nil
-	}
-	if fallbackOnInvalidRequest != nil {
-		if err := s.ValidateFallbackGroupOnInvalidRequest(ctx, 0, platform, *fallbackOnInvalidRequest); err != nil {
-			return nil, err
-		}
-	}
 
 	mcpXMLInject := true
 	if input.MCPXMLInject != nil {
@@ -279,47 +270,46 @@ func (s *GroupAdmin) CreateGroup(ctx context.Context, input *CreateGroupInput) (
 		Name:        input.Name,
 		Description: input.Description,
 
-		SchedulerType:                   schedulerType,
-		AdvancedSchedulerOverrides:      policy.CloneGroupAdvancedSchedulerOverrides(input.AdvancedSchedulerOverrides),
-		DisplayBrand:                    strings.TrimSpace(input.DisplayBrand),
-		SortOrder:                       sortOrder,
-		RateMultiplier:                  input.RateMultiplier,
-		IsExclusive:                     input.IsExclusive,
-		SessionIsolationEnabled:         input.SessionIsolationEnabled,
-		Status:                          StatusActive,
-		RoutingPolicy:                   input.RoutingPolicy.Clone(),
-		AllowImageGeneration:            allowImageGeneration,
-		ClaudeCodeOnly:                  input.ClaudeCodeOnly,
-		ClaudeCodeAllowedClients:        claudeCodeAllowedClients,
-		FallbackGroupID:                 input.FallbackGroupID,
-		FallbackGroupIDOnInvalidRequest: fallbackOnInvalidRequest,
-		UnavailableFallbackGroupID:      unavailableFallbackGroupID,
-		ModelRouting:                    input.ModelRouting,
-		MCPXMLInject:                    mcpXMLInject,
-		SupportedModelScopes:            input.SupportedModelScopes,
-		AllowedProtocols:                allowedClientProtocols,
-		ProtocolFallbacks:               input.ProtocolFallbacks,
-		ResponsesImagePolicy:            input.ResponsesImagePolicy,
-		DefaultImageModel:               input.DefaultImageModel,
-		AllowLive:                       input.AllowLive,
-		ForceOpenAIFast:                 input.ForceOpenAIFast,
-		OpenAIFastPolicy:                fastPolicy,
-		OpenAIFastAllowedTiers:          fastAllowedTiers,
-		OpenAIFastDisallowedAction:      fastDisallowedAction,
-		AnthropicFastPolicy:             anthropicFastPolicy,
-		AnthropicContext1MPolicy:        anthropicContext1MPolicy,
-		AnthropicCacheBreakpointPolicy:  anthropicCacheBreakpointPolicy,
-		AnthropicCacheBreakpointMode:    anthropicCacheBreakpointMode,
-		AnthropicCacheTTLPolicy:         anthropicCacheTTLPolicy,
-		RequireOAuthOnly:                input.RequireOAuthOnly,
-		RequirePrivacySet:               input.RequirePrivacySet,
-		DefaultMappedModel:              input.DefaultMappedModel,
-		ModelsListConfig:                NormalizeGroupModelsListConfig(input.ModelsListConfig),
-		AvailabilityProbeConfig:         availabilityProbeConfig,
-		RPMLimit:                        input.RPMLimit,
-		MaxReasoningEffort:              maxReasoningEffort,
-		MaxReasoningEffortOverLimit:     maxReasoningEffortOverLimit,
-		ReasoningEffortMappings:         reasoningEffortMappings,
+		SchedulerType:                  schedulerType,
+		AdvancedSchedulerOverrides:     policy.CloneGroupAdvancedSchedulerOverrides(input.AdvancedSchedulerOverrides),
+		DisplayBrand:                   strings.TrimSpace(input.DisplayBrand),
+		SortOrder:                      sortOrder,
+		RateMultiplier:                 input.RateMultiplier,
+		IsExclusive:                    input.IsExclusive,
+		SessionIsolationEnabled:        input.SessionIsolationEnabled,
+		Status:                         StatusActive,
+		RoutingPolicy:                  input.RoutingPolicy.Clone(),
+		AllowImageGeneration:           allowImageGeneration,
+		ClaudeCodeOnly:                 input.ClaudeCodeOnly,
+		ClaudeCodeAllowedClients:       claudeCodeAllowedClients,
+		FallbackGroupID:                input.FallbackGroupID,
+		UnavailableFallbackGroupID:     unavailableFallbackGroupID,
+		ModelRouting:                   input.ModelRouting,
+		MCPXMLInject:                   mcpXMLInject,
+		SupportedModelScopes:           input.SupportedModelScopes,
+		AllowedProtocols:               allowedClientProtocols,
+		ProtocolFallbacks:              input.ProtocolFallbacks,
+		ResponsesImagePolicy:           input.ResponsesImagePolicy,
+		DefaultImageModel:              input.DefaultImageModel,
+		AllowLive:                      input.AllowLive,
+		ForceOpenAIFast:                input.ForceOpenAIFast,
+		OpenAIFastPolicy:               fastPolicy,
+		OpenAIFastAllowedTiers:         fastAllowedTiers,
+		OpenAIFastDisallowedAction:     fastDisallowedAction,
+		AnthropicFastPolicy:            anthropicFastPolicy,
+		AnthropicContext1MPolicy:       anthropicContext1MPolicy,
+		AnthropicCacheBreakpointPolicy: anthropicCacheBreakpointPolicy,
+		AnthropicCacheBreakpointMode:   anthropicCacheBreakpointMode,
+		AnthropicCacheTTLPolicy:        anthropicCacheTTLPolicy,
+		RequireOAuthOnly:               input.RequireOAuthOnly,
+		RequirePrivacySet:              input.RequirePrivacySet,
+		DefaultMappedModel:             input.DefaultMappedModel,
+		ModelsListConfig:               NormalizeGroupModelsListConfig(input.ModelsListConfig),
+		AvailabilityProbeConfig:        availabilityProbeConfig,
+		RPMLimit:                       input.RPMLimit,
+		MaxReasoningEffort:             maxReasoningEffort,
+		MaxReasoningEffortOverLimit:    maxReasoningEffortOverLimit,
+		ReasoningEffortMappings:        reasoningEffortMappings,
 	}
 	if input.OpenAIPersistentEnabled != nil {
 		group.SetOpenAIPersistentEnabled(*input.OpenAIPersistentEnabled)
@@ -471,25 +461,6 @@ func (s *GroupAdmin) ValidateFallbackGroup(ctx context.Context, currentGroupID, 
 	}
 }
 
-// ValidateFallbackGroupOnInvalidRequest checks an existing invalid-request
-// target with no invalid-request fallback of its own. Pass zero for creation;
-// self-reference is rejected for a saved group, and the retained platform
-// parameter does not restrict the target.
-func (s *GroupAdmin) ValidateFallbackGroupOnInvalidRequest(ctx context.Context, currentGroupID int64, platform string, fallbackGroupID int64) error {
-	if currentGroupID > 0 && currentGroupID == fallbackGroupID {
-		return fmt.Errorf("cannot set self as invalid request fallback group")
-	}
-
-	fallbackGroup, err := s.groupRepo.GetByIDLite(ctx, fallbackGroupID)
-	if err != nil {
-		return fmt.Errorf("fallback group not found: %w", err)
-	}
-	if fallbackGroup.FallbackGroupIDOnInvalidRequest != nil {
-		return fmt.Errorf("fallback group cannot have invalid request fallback configured")
-	}
-	return nil
-}
-
 // UpdateGroup applies supplied settings to a loaded working group, validates
 // the result, and saves it through Mutate. Omitted fields retain their
 // configured values according to UpdateGroupInput, while explicit empty or
@@ -604,20 +575,6 @@ func (s *GroupAdmin) UpdateGroup(ctx context.Context, id int64, input *UpdateGro
 			group.FallbackGroupID = nil
 		}
 	}
-	fallbackOnInvalidRequest := group.FallbackGroupIDOnInvalidRequest
-	if input.FallbackGroupIDOnInvalidRequest != nil {
-		if *input.FallbackGroupIDOnInvalidRequest > 0 {
-			fallbackOnInvalidRequest = input.FallbackGroupIDOnInvalidRequest
-		} else {
-			fallbackOnInvalidRequest = nil
-		}
-	}
-	if fallbackOnInvalidRequest != nil {
-		if err := s.ValidateFallbackGroupOnInvalidRequest(ctx, id, "", *fallbackOnInvalidRequest); err != nil {
-			return nil, err
-		}
-	}
-	group.FallbackGroupIDOnInvalidRequest = fallbackOnInvalidRequest
 	unavailableFallbackGroupID := group.UnavailableFallbackGroupID
 	if input.UnavailableFallbackGroupID != nil {
 		if *input.UnavailableFallbackGroupID > 0 {

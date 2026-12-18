@@ -14,14 +14,12 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
-	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/googleforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/text"
@@ -31,7 +29,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/antigravity"
 )
 
 type reviewSessions struct {
@@ -222,38 +219,6 @@ func TestRecoveryMessagesRealSelection(t *testing.T) {
 		t.Logf("messages result=%s", rec.Body.String())
 		if rec.Code != 503 {
 			t.Error("typed error baseline changed")
-		}
-	}
-}
-
-func TestRecoverySecondPromptTooLong(t *testing.T) {
-	for _, allow := range []bool{false, true} {
-		var calls, mapped int
-		bindings := Bindings{
-			Selection: SelectionPorts{SelectText: func(_ context.Context, in selection.TextRequest) (*gatewayprovider.SelectionResult, scheduler.PlatformDecision, error) {
-				target := gatewayprovider.NewExecutionProvider(&provider.Record{ID: *in.GroupID, Platform: "antigravity", Type: "oauth"})
-				return &gatewayprovider.SelectionResult{Provider: target, Acquired: true, ReleaseFunc: func() {}}, scheduler.PlatformDecision{}, nil
-			}},
-			Forward: ForwardPorts{
-				Exchange: func(_ context.Context, _ *gin.Context, p *gatewayprovider.ExecutionProvider, _ gatewayhttp.TextExchange) (*forward.OpenAIResult, error) {
-					calls++
-					return nil, &antigravity.PromptTooLongError{StatusCode: 400, Body: []byte(`{"error":{"message":"prompt is too long"}}`)}
-				},
-				WriteMappedClaudeError: func(c *gin.Context, p *gatewayprovider.ExecutionProvider, status int, id string, body []byte) error {
-					mapped++
-					return gatewayhttp.NewGoogleBoundary(c, googleforward.Options{}, true).MappedClaudeError(p, status, id, body)
-				}},
-		}
-		if allow {
-			bindings.Fallback.Resolve = func(_ context.Context, key *apikey.APIKey, id int64, _ protocol.ProtocolID) (*apikey.APIKey, *billing.UserSubscription, error) {
-				return authorizedMessageFallback(key, id), nil, nil
-			}
-		}
-		b, _, rec := newFallbackMessageBridge(t, bindings)
-		_, err := text.Run(text.Options{MaxSwitches: 1}, b)
-		t.Logf("fallback=%v attempts=%v mapped=%v err=%v response=%v %s", allow, calls, mapped, err, rec.Code, rec.Body.String())
-		if (rec.Code == 400 && mapped == 1) == allow {
-			t.Error("unexpected prompt response")
 		}
 	}
 }

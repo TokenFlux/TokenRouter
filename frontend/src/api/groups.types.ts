@@ -137,7 +137,6 @@ export interface Group {
   claude_code_only: boolean // Claude Code admission restriction.
   claude_code_allowed_clients?: ClaudeCodeClientType[] // Permitted official Claude Code surfaces.
   fallback_group_id: number | null // Client restriction fallback group.
-  fallback_group_id_on_invalid_request: number | null // Invalid-request fallback group identifier.
   unavailable_fallback_group_id: number | null // Unavailable-group fallback identifier.
   // Each protocol_fallbacks entry contains ordered alternatives for its client protocol.
   // Consumers retain the returned order when displaying or editing the group's conversion
@@ -293,7 +292,6 @@ export interface CreateGroupRequest {
   claude_code_only?: boolean // Claude Code admission restriction.
   claude_code_allowed_clients?: ClaudeCodeClientType[] // Permitted official Claude Code surfaces.
   fallback_group_id?: number | null // Client restriction fallback group.
-  fallback_group_id_on_invalid_request?: number | null // Invalid-request fallback group identifier.
   unavailable_fallback_group_id?: number | null // Unavailable-group fallback identifier.
   mcp_xml_inject?: boolean // Antigravity MCP XML injection.
   supported_model_scopes?: string[] // Supported model family identifiers.
@@ -355,7 +353,6 @@ export interface UpdateGroupRequest {
   claude_code_only?: boolean // Claude Code admission restriction.
   claude_code_allowed_clients?: ClaudeCodeClientType[] // Permitted official Claude Code surfaces.
   fallback_group_id?: number | null // Client restriction fallback group.
-  fallback_group_id_on_invalid_request?: number | null // Invalid-request fallback group identifier.
   unavailable_fallback_group_id?: number | null // Unavailable-group fallback identifier.
   mcp_xml_inject?: boolean // Antigravity MCP XML injection.
   supported_model_scopes?: string[] // Supported model family identifiers.

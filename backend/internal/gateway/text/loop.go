@@ -10,8 +10,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
-// loop.go owns the single serial selection loop. Group changes only replace
-// the admitted route. Recovery allowances live until this request finishes.
+// loop.go owns the single serial selection loop. The admitted route
+// and request-wide recovery allowances survive every provider change.
 
 // Ports binds resource ownership and protocol-specific output to the loop.
 type Ports interface {
@@ -28,7 +28,6 @@ type Ports interface {
 
 // RecoveryPorts exposes the HTTP replay guard and provider health effects.
 type RecoveryPorts interface {
-	TryGroupFallback(error) (handled, retry bool)
 	RetryReady(*AttemptFailure) bool
 	Switched(*AttemptFailure, int, int)
 	failover.TempUnscheduler[*AttemptFailure]
@@ -105,13 +104,6 @@ func Run(options Options, p Ports) (result execution.ExecutionResult, err error)
 			return result, out.Err
 		}
 		if !out.NativePartial {
-			if handled, retry := p.TryGroupFallback(out.Err); handled {
-				if !retry || !state.BeginFallback() {
-					return result, out.Err
-				}
-				skipped = nil
-				continue
-			}
 			if failure := out.Failure; failure != nil {
 				if !p.RetryReady(failure) {
 					return result, out.Err

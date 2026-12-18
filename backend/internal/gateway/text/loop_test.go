@@ -212,5 +212,4 @@ func TestResponsesSameProviderRetrySelectionFailureRetainsLastFailure(t *testing
 
 func (*responseFixture) Begin()                                                               {}
 func (*responseFixture) Finish(bool)                                                          {}
-func (*responseFixture) TryGroupFallback(error) (bool, bool)                                  { return false, false }
 func (*responseFixture) TempUnscheduleRetryableError(context.Context, int64, *AttemptFailure) {}

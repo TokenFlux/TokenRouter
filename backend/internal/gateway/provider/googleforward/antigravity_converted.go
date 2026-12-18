@@ -541,42 +541,9 @@ func (s *Antigravity) classifyAntigravityConvertedStreamFailure(
 		}
 		upstreamDetail := s.getUpstreamErrorDetail(body)
 
-		// Preserve typed prompt-too-long fallback ahead of health penalties when an
-		// inline HTTP 200 error arrives before semantic content on Messages routes.
-		if !committed &&
-			source == protocol.ProtocolAnthropicMessages &&
-			streamErr.Status == http.StatusBadRequest &&
-			antigravity.IsPromptTooLongError(body) {
-			logBody, maxBytes := s.getLogConfig()
-			if logBody {
-				logging.LegacyPrintf(
-					"service.antigravity_gateway",
-					"%s status=400 prompt_too_long=true upstream_message=%q request_id=%s body=%s",
-					prefix,
-					upstreamMsg,
-					requestID,
-					logredact.TruncateLine(body, maxBytes),
-				)
-			}
-			c.Observe(ops.OpsUpstreamErrorEvent{
-				Platform:           targetProvider.Record.Platform,
-				ProviderID:         targetProvider.Record.ID,
-				ProviderName:       targetProvider.Record.Name,
-				UpstreamStatusCode: streamErr.Status,
-				UpstreamRequestID:  requestID,
-				Kind:               "prompt_too_long",
-				Message:            upstreamMsg,
-				Detail:             upstreamDetail,
-			})
-			return antigravity.ConvertedStreamFailure{
-				Failover: &antigravity.PromptTooLongError{
-					StatusCode: streamErr.Status,
-					RequestID:  requestID,
-					Body:       body,
-				},
-			}, false
+		if !committed && source == protocol.ProtocolAnthropicMessages && streamErr.Status == http.StatusBadRequest && antigravity.IsPromptTooLongError(body) {
+			return antigravity.ConvertedStreamFailure{Status: streamErr.Status, Type: "invalid_request_error", Message: upstreamMsg, Err: c.MappedClaudeError(targetProvider, streamErr.Status, requestID, body)}, true
 		}
-
 		s.handleUpstreamError(ctx, prefix, targetProvider, streamErr.Status, upstreamHeaders, body, originalModel, 0, "")
 
 		if !committed {
@@ -890,7 +857,7 @@ func (s *Antigravity) handleAntigravityConvertedTransportError(
 // handleAntigravityConvertedHTTPError classifies an HTTP >= 400 Antigravity
 // response across Anthropic Messages, OpenAI Responses, and OpenAI Chat
 // Completions. Messages prompt-length HTTP 400 returns a typed
-// PromptTooLongError before health observation, Google project-configuration
+// prompt length errors before health observation, Google project-configuration
 // HTTP 400 requests retryable failover, OpenAI HTTP 401 attaches credential
 // rejection metadata, and terminal errors render in source's client format.
 func (s *Antigravity) handleAntigravityConvertedHTTPError(
@@ -906,37 +873,9 @@ func (s *Antigravity) handleAntigravityConvertedHTTPError(
 	upstreamMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(google.ExtractPlatformMessage(respBody)))
 	upstreamDetail := s.getUpstreamErrorDetail(respBody)
 
-	// Return typed prompt-length evidence ahead of ordinary health handling on
-	// Messages attempts so textattempt can switch to a configured fallback group.
-	if source == protocol.ProtocolAnthropicMessages &&
-		resp.StatusCode == http.StatusBadRequest &&
-		antigravity.IsPromptTooLongError(respBody) {
-		logBody, maxBytes := s.getLogConfig()
-		if logBody {
-			logging.LegacyPrintf(
-				"service.antigravity_gateway",
-				"%s status=400 prompt_too_long=true upstream_message=%q request_id=%s body=%s",
-				prefix,
-				upstreamMsg,
-				requestID,
-				logredact.TruncateLine(respBody, maxBytes),
-			)
-		}
-		c.Observe(ops.OpsUpstreamErrorEvent{
-			Platform:           targetProvider.Record.Platform,
-			ProviderID:         targetProvider.Record.ID,
-			ProviderName:       targetProvider.Record.Name,
-			UpstreamStatusCode: resp.StatusCode,
-			UpstreamRequestID:  requestID,
-			Kind:               "prompt_too_long",
-			Message:            upstreamMsg,
-			Detail:             upstreamDetail,
-		})
-		return &antigravity.PromptTooLongError{
-			StatusCode: resp.StatusCode,
-			RequestID:  requestID,
-			Body:       respBody,
-		}
+	// Invalid input is terminal and must not penalize the provider.
+	if source == protocol.ProtocolAnthropicMessages && resp.StatusCode == http.StatusBadRequest && antigravity.IsPromptTooLongError(respBody) {
+		return c.MappedClaudeError(targetProvider, resp.StatusCode, requestID, respBody)
 	}
 
 	s.handleUpstreamError(ctx, prefix, targetProvider, resp.StatusCode, resp.Header, respBody, originalModel, 0, "")

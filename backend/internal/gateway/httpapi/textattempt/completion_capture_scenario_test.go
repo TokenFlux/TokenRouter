@@ -32,7 +32,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/antigravity"
 )
 
 // Background completion reads snapshots captured by the request before
@@ -57,7 +56,7 @@ type syncCyberTasks struct {
 }
 
 // TestCompletionCaptureBeforeSubmission captures each text protocol after group
-// fallback and mutates live inputs while the submitted task waits in the worker
+// admission and mutates live inputs while the submitted task waits in the worker
 // queue. It checks saved identity, funding, usage, mappings, reasoning,
 // endpoints, and image observations survive until deferred recording for
 // ordinary, partial, and typed-nil quota fixtures.
@@ -83,7 +82,6 @@ func TestCompletionCaptureBeforeSubmission(t *testing.T) {
 					c.Request.Header.Set("X-Session-Id", "session-before")
 					c.Request.RemoteAddr = "198.51.100.9:4567"
 					targetGroup := int64(2)
-					original := &apikey.APIKey{ID: 20, GroupID: new(int64(1)), Group: &routing.Group{ID: 1, FallbackGroupIDOnInvalidRequest: &targetGroup}}
 					key := &apikey.APIKey{
 						ID: 20, UserID: 30, User: &identity.User{ID: 30, Balance: 15}, GroupID: &targetGroup,
 						Group: &routing.Group{ID: 2, Status: routing.StatusActive, RateMultiplier: 1.25, AllowedProtocols: []protocol.ProtocolID{entry.protocol}},
@@ -141,26 +139,13 @@ func TestCompletionCaptureBeforeSubmission(t *testing.T) {
 						Forward: ForwardPorts{
 							ReplaceModelInBody: openai.ReplaceModelInBody,
 						},
-						Fallback: GroupFallbackPorts{
-							Resolve: func(context.Context, *apikey.APIKey, int64, protocol.ProtocolID) (*apikey.APIKey, *billing.UserSubscription, error) {
-								return key, sub, nil
-							},
-							Plan: func(_ context.Context, key *apikey.APIKey, requested string) routing.RoutePlan {
-								return routing.Plan(routing.PlanInput{Group: key.Group, RequestedModel: requested, ClientProtocol: entry.protocol, GroupMapping: mapping})
-							},
-						},
 					})
 					base := &textSession{
-						bindings: runtime.bindings, c: c, apiKey: original, provider: target, result: result,
+						bindings: runtime.bindings, c: c, apiKey: key, subscription: sub, groupMapping: mapping, provider: target, result: result,
 						subject: authctx.AuthSubject{UserID: 30}, reqModel: "client-model", nativeCompactionV2: true,
 						body: []byte(`{"model":"client-model","reasoning":{"effort":"high"}}`),
 					}
 					active := newCompletionAttempt(entry.name, base)
-					handled, retry := active.TryGroupFallback(&antigravity.PromptTooLongError{})
-					require.True(t, handled)
-					require.True(t, retry)
-					require.Same(t, key, active.apiKey)
-					require.Equal(t, mapping, active.groupMapping)
 					wantHash := billing.HashUsageRequestPayload(active.body)
 					if entry.name == "chat" {
 						wantHash = "client:local-before"

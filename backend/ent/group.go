@@ -58,8 +58,6 @@ type Group struct {
 	ClaudeCodeAllowedClients []protocol.ClaudeCodeClientType `json:"claude_code_allowed_clients,omitempty"`
 	// Fallback group ID for non-Claude Code requests
 	FallbackGroupID *int64 `json:"fallback_group_id,omitempty"`
-	// Fallback group ID for invalid requests
-	FallbackGroupIDOnInvalidRequest *int64 `json:"fallback_group_id_on_invalid_request,omitempty"`
 	// Preferred fallback group ID when this group is unavailable
 	UnavailableFallbackGroupID *int64 `json:"unavailable_fallback_group_id,omitempty"`
 	// Model patterns mapped to preferred provider ID lists
@@ -247,7 +245,7 @@ func (*Group) scanValues(columns []string) ([]any, error) {
 			values[i] = new(sql.NullBool)
 		case group.FieldRateMultiplier:
 			values[i] = new(sql.NullFloat64)
-		case group.FieldID, group.FieldFallbackGroupID, group.FieldFallbackGroupIDOnInvalidRequest, group.FieldUnavailableFallbackGroupID, group.FieldSortOrder, group.FieldRpmLimit:
+		case group.FieldID, group.FieldFallbackGroupID, group.FieldUnavailableFallbackGroupID, group.FieldSortOrder, group.FieldRpmLimit:
 			values[i] = new(sql.NullInt64)
 		case group.FieldName, group.FieldDescription, group.FieldStatus, group.FieldDuplicateOperationID, group.FieldSchedulerType, group.FieldDisplayBrand, group.FieldResponsesImagePolicy, group.FieldDefaultImageModel, group.FieldOpenaiFastPolicy, group.FieldOpenaiFastDisallowedAction, group.FieldAnthropicFastPolicy, group.FieldAnthropicContext1mPolicy, group.FieldAnthropicCacheBreakpointPolicy, group.FieldAnthropicCacheBreakpointMode, group.FieldAnthropicCacheTTLPolicy, group.FieldDefaultMappedModel, group.FieldMaxReasoningEffort, group.FieldMaxReasoningEffortOverLimit:
 			values[i] = new(sql.NullString)
@@ -393,13 +391,6 @@ func (_m *Group) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.FallbackGroupID = new(int64)
 				*_m.FallbackGroupID = value.Int64
-			}
-		case group.FieldFallbackGroupIDOnInvalidRequest:
-			if value, ok := values[i].(*sql.NullInt64); !ok {
-				return fmt.Errorf("unexpected type %T for field fallback_group_id_on_invalid_request", values[i])
-			} else if value.Valid {
-				_m.FallbackGroupIDOnInvalidRequest = new(int64)
-				*_m.FallbackGroupIDOnInvalidRequest = value.Int64
 			}
 		case group.FieldUnavailableFallbackGroupID:
 			if value, ok := values[i].(*sql.NullInt64); !ok {
@@ -750,11 +741,6 @@ func (_m *Group) String() string {
 	builder.WriteString(", ")
 	if v := _m.FallbackGroupID; v != nil {
 		builder.WriteString("fallback_group_id=")
-		builder.WriteString(fmt.Sprintf("%v", *v))
-	}
-	builder.WriteString(", ")
-	if v := _m.FallbackGroupIDOnInvalidRequest; v != nil {
-		builder.WriteString("fallback_group_id_on_invalid_request=")
 		builder.WriteString(fmt.Sprintf("%v", *v))
 	}
 	builder.WriteString(", ")

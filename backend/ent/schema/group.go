@@ -140,14 +140,6 @@ func (Group) Fields() []ent.Field {
 			Optional().
 			Nillable().
 			Comment("Fallback group ID for non-Claude Code requests"),
-		// fallback_group_id_on_invalid_request names a target for qualified
-		// upstream request failures. Text attempt handlers reauthorize the target
-		// and resolve its funding before switching groups, subject to their
-		// failure and response-state eligibility checks.
-		field.Int64("fallback_group_id_on_invalid_request").
-			Optional().
-			Nillable().
-			Comment("Fallback group ID for invalid requests"),
 		// unavailable_fallback_group_id names the administrator-selected target
 		// for a key that enables unavailable-group fallback. Key resolution
 		// revalidates the target group and stops when no usable target is configured.

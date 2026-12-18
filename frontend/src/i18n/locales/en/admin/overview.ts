@@ -1234,11 +1234,6 @@ export default {
       cacheTTL5m: 'Force 5m',
       cacheTTL1h: 'Force 1h',
     },
-    invalidRequestFallback: {
-      title: 'Invalid Request Fallback Group',
-      hint: 'Triggered only when upstream explicitly returns prompt too long. Leave empty to disable fallback.',
-      noFallback: 'No Fallback',
-    },
     copyProviders: {
       title: 'Copy Providers from Groups',
       tooltip:

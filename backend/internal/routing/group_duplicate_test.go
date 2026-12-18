@@ -86,7 +86,6 @@ func cloneGroupForDuplicateTest(group *routing.Group) *routing.Group {
 	}
 	cloned := *group
 	cloned.FallbackGroupID = routing.CloneGroupValuePointer(group.FallbackGroupID)
-	cloned.FallbackGroupIDOnInvalidRequest = routing.CloneGroupValuePointer(group.FallbackGroupIDOnInvalidRequest)
 	cloned.UnavailableFallbackGroupID = routing.CloneGroupValuePointer(group.UnavailableFallbackGroupID)
 	cloned.AdvancedSchedulerOverrides = accessview.CloneGroupAdvancedSchedulerOverrides(group.AdvancedSchedulerOverrides)
 	cloned.ModelRouting = routing.CloneGroupModelRouting(group.ModelRouting)
@@ -196,22 +195,21 @@ func TestDuplicateGroupCopiesConfigurationDeeplyAndResetsRuntimeState(t *testing
 				"hide_marketplace_rate_multiplier": false,
 			},
 		},
-		DisplayBrand:                    "OpenAI",
-		RateMultiplier:                  1.75,
-		IsExclusive:                     true,
-		Status:                          billing.StatusActive,
-		Hydrated:                        true,
-		SessionIsolationEnabled:         true,
-		AllowImageGeneration:            true,
-		ClaudeCodeOnly:                  true,
-		FallbackGroupID:                 groupDuplicateTestPointer(int64(7)),
-		FallbackGroupIDOnInvalidRequest: groupDuplicateTestPointer(int64(8)),
-		UnavailableFallbackGroupID:      groupDuplicateTestPointer(int64(9)),
-		ModelRouting:                    map[string][]int64{"gpt-*": {13, 17}},
-		ModelRoutingEnabled:             true,
-		MCPXMLInject:                    true,
-		SupportedModelScopes:            []string{"claude", "gemini_text"},
-		SortOrder:                       9,
+		DisplayBrand:               "OpenAI",
+		RateMultiplier:             1.75,
+		IsExclusive:                true,
+		Status:                     billing.StatusActive,
+		Hydrated:                   true,
+		SessionIsolationEnabled:    true,
+		AllowImageGeneration:       true,
+		ClaudeCodeOnly:             true,
+		FallbackGroupID:            groupDuplicateTestPointer(int64(7)),
+		UnavailableFallbackGroupID: groupDuplicateTestPointer(int64(9)),
+		ModelRouting:               map[string][]int64{"gpt-*": {13, 17}},
+		ModelRoutingEnabled:        true,
+		MCPXMLInject:               true,
+		SupportedModelScopes:       []string{"claude", "gemini_text"},
+		SortOrder:                  9,
 		AllowedProtocols: []protocol.ProtocolID{
 			protocol.ProtocolAnthropicMessages,
 			protocol.ProtocolOpenAIResponses,

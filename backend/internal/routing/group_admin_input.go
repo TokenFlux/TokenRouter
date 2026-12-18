@@ -14,7 +14,7 @@ import (
 // alongside requested membership changes.
 
 // CreateGroupInput contains new group settings and optional sources for
-// provider copying. Accepted FallbackGroupID, FallbackGroupIDOnInvalidRequest,
+// provider copying. Accepted FallbackGroupID,
 // and UnavailableFallbackGroupID pointers stay attached to the returned creation
 // working Group. Keep their positive ID values stable while input and result
 // are both in use.
@@ -57,10 +57,7 @@ type CreateGroupInput struct {
 	// FallbackGroupID selects the client-restriction target when present. Creation
 	// checks that every reachable target exists and contains no fallback cycles.
 	FallbackGroupID *int64 // client-restriction fallback group ID
-	// FallbackGroupIDOnInvalidRequest selects an existing target with no
-	// invalid-request fallback of its own. Nonpositive supplied IDs clear this
-	// optional target before validation.
-	FallbackGroupIDOnInvalidRequest *int64 // invalid-request fallback group ID
+
 	// UnavailableFallbackGroupID selects an existing active target. Nonpositive
 	// supplied IDs clear the target, and request-time fallback performs the
 	// caller's permission checks.
@@ -175,7 +172,7 @@ type CreateGroupInput struct {
 
 // UpdateGroupInput contains optional saved-setting changes and provider
 // membership replacement sources. Accepted positive FallbackGroupID,
-// FallbackGroupIDOnInvalidRequest, and UnavailableFallbackGroupID pointers stay
+// and UnavailableFallbackGroupID pointers stay
 // attached to the returned working Group. Keep their ID values stable while
 // input and result are both in use.
 type UpdateGroupInput struct {
@@ -238,10 +235,7 @@ type UpdateGroupInput struct {
 	// FallbackGroupID retains the client-restriction target when nil. Positive
 	// supplied IDs are validated, and nonpositive supplied IDs clear the target.
 	FallbackGroupID *int64 // client-restriction fallback group ID
-	// FallbackGroupIDOnInvalidRequest retains the current target when nil and
-	// clears it for nonpositive input. Any remaining target is revalidated during
-	// the update.
-	FallbackGroupIDOnInvalidRequest *int64 // invalid-request fallback group ID
+
 	// UnavailableFallbackGroupID retains the saved target when nil and clears it
 	// for nonpositive input. Any remaining target must still exist and be active.
 	UnavailableFallbackGroupID *int64 // unavailable-request fallback group ID

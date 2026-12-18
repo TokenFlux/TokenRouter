@@ -41,17 +41,12 @@ type plannedResponseSession struct {
 }
 
 // hookedResponseSession extends responseFixture with optional lifecycle
-// and group-fallback callbacks so Execute forwarding can be
+// and lifecycle callbacks so Execute forwarding can be
 // verified end to end.
 type hookedResponseSession struct {
-	*responseFixture  // embedded scripted response session
-	begun, finished   int
-	served            bool
-	fallbackDecisions []struct {
-		handled bool // whether fallback intercepted the error
-		retry   bool // whether fallback requested another attempt
-	}
-	fallbackCalls int
+	*responseFixture // embedded scripted response session
+	begun, finished  int
+	served           bool
 }
 
 // hookedResponseRuntime opens preconfigured hookedResponseSession instances for Execute.
@@ -203,27 +198,16 @@ func (s *hookedResponseSession) Finish(served bool) {
 	s.served = served
 }
 
-// TryGroupFallback consumes the next scripted fallback decision when present.
-func (s *hookedResponseSession) TryGroupFallback(error) (bool, bool) {
-	idx := s.fallbackCalls
-	s.fallbackCalls++
-	if idx >= len(s.fallbackDecisions) {
-		return false, false
-	}
-	return s.fallbackDecisions[idx].handled, s.fallbackDecisions[idx].retry
-}
-
 // Open returns the runtime's configured hooked session.
 func (r *hookedResponseRuntime) Open(context.Context, execution.Request, upstream.OutputSink) (Ports, error) {
 	return r.session, nil
 }
 
-// TestResponsesExecutorForwardsLifecycleAndFallback runs a session
-// through group fallback, same-provider retry, provider switch, and final
+// TestResponsesExecutorForwardsLifecycle runs a session
+// through same-provider retry, provider switch, and final
 // served completion via Execute. The provider sequence must preserve
 // the retry budget and the session must finish once with a served result.
-func TestResponsesExecutorForwardsLifecycleAndFallback(t *testing.T) {
-	fallbackErr := errors.New("prompt too long")
+func TestResponsesExecutorForwardsLifecycle(t *testing.T) {
 	retryErr := errors.New("temporary 503")
 	retryOutcome := Outcome{
 		Err: retryErr,
@@ -241,29 +225,21 @@ func TestResponsesExecutorForwardsLifecycleAndFallback(t *testing.T) {
 	session := &hookedResponseSession{
 		responseFixture: &responseFixture{
 			outcomes: []Outcome{
-				{Err: fallbackErr},
 				retryOutcome,
 				retryOutcome,
 				{HasResult: true, Attempt: upstream.AttemptResult{Served: true, Model: "gpt-5"}},
 			},
 		},
-		fallbackDecisions: []struct {
-			handled bool
-			retry   bool
-		}{
-			{handled: true, retry: true},
-		},
 	}
 	executor := NewExecutor(&hookedResponseRuntime{session: session}, Options{MaxSwitches: 2})
 	result, err := executor.Execute(context.Background(), execution.Request{Text: execution.TextState{Protocol: protocol.ProtocolOpenAIResponses}}, nil)
 	require.NoError(t, err)
-	require.Equal(t, 4, result.Attempts)
+	require.Equal(t, 3, result.Attempts)
 	require.Equal(t, "gpt-5", result.Attempt.Model)
 	require.Equal(t, 1, session.begun)
 	require.Equal(t, 1, session.finished)
 	require.True(t, session.served)
-	require.Equal(t, 3, session.fallbackCalls)
-	require.Equal(t, []int64{1, 1, 1, 2}, session.providers)
+	require.Equal(t, []int64{1, 1, 2}, session.providers)
 }
 
 // Budgets follow client protocol across provider and transport changes.

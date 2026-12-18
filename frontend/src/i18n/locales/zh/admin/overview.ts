@@ -1197,11 +1197,6 @@ export default {
       cacheTTL5m: '强制 5m',
       cacheTTL1h: '强制 1h',
     },
-    invalidRequestFallback: {
-      title: '无效请求兜底分组',
-      hint: '仅当上游明确返回 prompt too long 时才会触发，留空表示不兜底',
-      noFallback: '不兜底',
-    },
     copyProviders: {
       title: '从分组复制提供商',
       tooltip: '选择一个或多个分组，创建后会自动将这些分组的所有提供商绑定到新分组（去重）。',

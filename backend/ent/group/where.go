@@ -125,11 +125,6 @@ func FallbackGroupID(v int64) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldFallbackGroupID, v))
 }
 
-// FallbackGroupIDOnInvalidRequest applies equality check predicate on the "fallback_group_id_on_invalid_request" field. It's identical to FallbackGroupIDOnInvalidRequestEQ.
-func FallbackGroupIDOnInvalidRequest(v int64) predicate.Group {
-	return predicate.Group(sql.FieldEQ(FieldFallbackGroupIDOnInvalidRequest, v))
-}
-
 // UnavailableFallbackGroupID applies equality check predicate on the "unavailable_fallback_group_id" field. It's identical to UnavailableFallbackGroupIDEQ.
 func UnavailableFallbackGroupID(v int64) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldUnavailableFallbackGroupID, v))
@@ -928,56 +923,6 @@ func FallbackGroupIDIsNil() predicate.Group {
 // FallbackGroupIDNotNil applies the NotNil predicate on the "fallback_group_id" field.
 func FallbackGroupIDNotNil() predicate.Group {
 	return predicate.Group(sql.FieldNotNull(FieldFallbackGroupID))
-}
-
-// FallbackGroupIDOnInvalidRequestEQ applies the EQ predicate on the "fallback_group_id_on_invalid_request" field.
-func FallbackGroupIDOnInvalidRequestEQ(v int64) predicate.Group {
-	return predicate.Group(sql.FieldEQ(FieldFallbackGroupIDOnInvalidRequest, v))
-}
-
-// FallbackGroupIDOnInvalidRequestNEQ applies the NEQ predicate on the "fallback_group_id_on_invalid_request" field.
-func FallbackGroupIDOnInvalidRequestNEQ(v int64) predicate.Group {
-	return predicate.Group(sql.FieldNEQ(FieldFallbackGroupIDOnInvalidRequest, v))
-}
-
-// FallbackGroupIDOnInvalidRequestIn applies the In predicate on the "fallback_group_id_on_invalid_request" field.
-func FallbackGroupIDOnInvalidRequestIn(vs ...int64) predicate.Group {
-	return predicate.Group(sql.FieldIn(FieldFallbackGroupIDOnInvalidRequest, vs...))
-}
-
-// FallbackGroupIDOnInvalidRequestNotIn applies the NotIn predicate on the "fallback_group_id_on_invalid_request" field.
-func FallbackGroupIDOnInvalidRequestNotIn(vs ...int64) predicate.Group {
-	return predicate.Group(sql.FieldNotIn(FieldFallbackGroupIDOnInvalidRequest, vs...))
-}
-
-// FallbackGroupIDOnInvalidRequestGT applies the GT predicate on the "fallback_group_id_on_invalid_request" field.
-func FallbackGroupIDOnInvalidRequestGT(v int64) predicate.Group {
-	return predicate.Group(sql.FieldGT(FieldFallbackGroupIDOnInvalidRequest, v))
-}
-
-// FallbackGroupIDOnInvalidRequestGTE applies the GTE predicate on the "fallback_group_id_on_invalid_request" field.
-func FallbackGroupIDOnInvalidRequestGTE(v int64) predicate.Group {
-	return predicate.Group(sql.FieldGTE(FieldFallbackGroupIDOnInvalidRequest, v))
-}
-
-// FallbackGroupIDOnInvalidRequestLT applies the LT predicate on the "fallback_group_id_on_invalid_request" field.
-func FallbackGroupIDOnInvalidRequestLT(v int64) predicate.Group {
-	return predicate.Group(sql.FieldLT(FieldFallbackGroupIDOnInvalidRequest, v))
-}
-
-// FallbackGroupIDOnInvalidRequestLTE applies the LTE predicate on the "fallback_group_id_on_invalid_request" field.
-func FallbackGroupIDOnInvalidRequestLTE(v int64) predicate.Group {
-	return predicate.Group(sql.FieldLTE(FieldFallbackGroupIDOnInvalidRequest, v))
-}
-
-// FallbackGroupIDOnInvalidRequestIsNil applies the IsNil predicate on the "fallback_group_id_on_invalid_request" field.
-func FallbackGroupIDOnInvalidRequestIsNil() predicate.Group {
-	return predicate.Group(sql.FieldIsNull(FieldFallbackGroupIDOnInvalidRequest))
-}
-
-// FallbackGroupIDOnInvalidRequestNotNil applies the NotNil predicate on the "fallback_group_id_on_invalid_request" field.
-func FallbackGroupIDOnInvalidRequestNotNil() predicate.Group {
-	return predicate.Group(sql.FieldNotNull(FieldFallbackGroupIDOnInvalidRequest))
 }
 
 // UnavailableFallbackGroupIDEQ applies the EQ predicate on the "unavailable_fallback_group_id" field.

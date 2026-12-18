@@ -5,9 +5,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/TokenFlux/TokenRouter/internal/apikey"
-	"github.com/TokenFlux/TokenRouter/internal/billing"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/textattempt"
@@ -29,11 +26,6 @@ func provideTextAttemptBindings(
 	generic *selection.Generic,
 	unified *gatewayhttp.UnifiedTextExecutor,
 	availability *gatewayModelAvailability,
-	keys *apikey.APIKeyService,
-	funding *admission.FundingAdmission,
-	subscriptions *billing.SubscriptionService,
-	planner *gatewaycapture.RoutePlanner,
-	cache session.GatewayCache,
 ) textattempt.Bindings {
 	b := textattempt.Bindings{
 		Support: common.Support, Recorder: common.Recorder, NativeRecorder: records.Forward, Diagnoser: common.Diagnoser,
@@ -56,13 +48,6 @@ func provideTextAttemptBindings(
 		b.Sessions.StickyProviderID = choices.StickyProviderID
 		b.Selection.ObserveOpenAIProviderHealthFailure = common.Selection.ObserveOpenAIProviderHealthFailure
 	}
-	if keys != nil && funding != nil && planner != nil {
-		b.Fallback = textattempt.GroupFallbackPorts{
-			Plan:    planner.PlanKey,
-			Resolve: provideRuntimeGroupFallbackResolver(keys, funding, subscriptions, cache),
-		}
-	}
-
 	if generic != nil {
 		b.Selection.SingleProviderGroup = generic.IsSingleAntigravityProviderGroup
 		b.Sessions.New = generic.NewSessionAttempts
@@ -72,7 +57,6 @@ func provideTextAttemptBindings(
 	if unified != nil {
 		if unified.Antigravity != nil {
 			b.Forward.ForwardAntigravityGemini = unified.Antigravity.ForwardGemini
-			b.Forward.WriteMappedClaudeError = unified.Antigravity.WriteMappedClaudeError
 		}
 		if unified.Gemini != nil {
 			b.Forward.ForwardGeminiNative = unified.Gemini.ForwardNative

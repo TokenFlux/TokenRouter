@@ -1427,7 +1427,7 @@ func newGatewayHTTPEndpoints(input gatewayHTTPFixtureInput) *gatewayHTTPEndpoint
 		options := textOptions(input.Config)
 		options.MaxSwitches = input.MaxSwitches
 		bindings := textBindings(responses, input.Funding, input.Keys, resources(), cyber, input.Rules, input.Moderator, planner, cache, nil)
-		attempts := provideTextAttemptBindings(common, GatewayCompletionRecorders{Forward: input.NativeRecorder}, input.Choices, input.Generic, unified, input.Availability, input.Keys, input.Funding, nil, planner, cache)
+		attempts := provideTextAttemptBindings(common, GatewayCompletionRecorders{Forward: input.NativeRecorder}, input.Choices, input.Generic, unified, input.Availability)
 		executor := textflow.NewExecutor(provideTextAttemptRuntime(attempts, input.Digest, input.Cooldown, unified, input.Auxiliary), textflow.Options{MaxSwitches: input.MaxSwitches, MaxGeminiSwitches: options.MaxGeminiSwitches, Observe: telemetry.Failover})
 		return gatewayhttp.NewBoundTextHandler(options, bindings, input.Prompts, executor)
 	}
@@ -1584,7 +1584,7 @@ func newMessageEndpointsFixture(source *messageExecutionFixture, messages *gatew
 	bindings := gatewayhttp.TextBindings{Resources: resources, Dependencies: gatewayhttp.OpenAIDependencies{Handler: true, Gateway: true, Keys: true, Funding: true, Concurrency: true}, PlanRoute: plan, ClientVersions: settings.GetClaudeCodeVersionBounds, Funding: funding, IsolateSession: messageSessionIsolation(source.Cache)}
 	unified := &gatewayhttp.UnifiedTextExecutor{Anthropic: messages}
 	transport := provideTransportBindings(nil, nil, resources, nil, nil, nil, GatewayCompletionRecorders{OpenAI: source.Recorder}, nil, availability, nil, unified)
-	b := provideTextAttemptBindings(transport, GatewayCompletionRecorders{}, nil, choices, unified, availability, nil, funding, nil, nil, source.Cache)
+	b := provideTextAttemptBindings(transport, GatewayCompletionRecorders{}, nil, choices, unified, availability)
 	b.Selection.SelectText = func(ctx context.Context, in selection.TextRequest) (*gatewayprovider.SelectionResult, scheduler.PlatformDecision, error) {
 		target, err := choices.SelectProviderWithLoadAwareness(ctx, in.GroupID, in.SessionHash, in.RequestedModel, in.Excluded)
 		return target, scheduler.PlatformDecision{}, err

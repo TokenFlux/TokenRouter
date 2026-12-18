@@ -523,7 +523,7 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	imageConversion := provideImageConversion(cfg, dependencies, modelAttributeService)
 	unifiedTextExecutor := provideUnifiedTextExecutor(openAIResponsesExecutor, messagesExecutor, geminiExecutor, antigravityExecutor, qoderRuntime, appQoderRequestActivity, qoderRequestRefresh, userMessageQueueService, cfg, priceResolver, chatCostGuard, imageConversion)
 	bindings := provideTransportBindings(openAIResponsesExecutor, apiKeyService, openAIHTTPResources, cyberHandler, errorPassthroughService, contentModerationService, gatewayCompletionRecorders, usageRecordWorkerPool, appGatewayModelAvailability, compatible, unifiedTextExecutor)
-	textattemptBindings := provideTextAttemptBindings(bindings, gatewayCompletionRecorders, compatible, generic, unifiedTextExecutor, appGatewayModelAvailability, apiKeyService, fundingAdmission, subscriptionService, routePlanner, gatewayCache)
+	textattemptBindings := provideTextAttemptBindings(bindings, gatewayCompletionRecorders, compatible, generic, unifiedTextExecutor, appGatewayModelAvailability)
 	digestSessionStore := session.NewDigestSessionStore()
 	textattemptRuntime := provideTextAttemptRuntime(textattemptBindings, digestSessionStore, retryCooldown, unifiedTextExecutor, openAIAuxiliary)
 	geminiServices := provideGeminiServices(digestSessionStore, generic, openAIHTTPResources)

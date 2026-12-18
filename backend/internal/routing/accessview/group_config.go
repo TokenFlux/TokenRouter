@@ -68,10 +68,7 @@ type GroupConfig struct {
 	ClaudeCodeOnly           bool                            // Claude Code client restriction
 	ClaudeCodeAllowedClients []protocol.ClaudeCodeClientType // permitted official Claude Code surfaces
 	FallbackGroupID          *int64                          // client-restriction fallback group
-	// FallbackGroupIDOnInvalidRequest supplies the configured target for invalid
-	// Anthropic requests. Its entry consumer determines whether the specific
-	// failure permits this fallback.
-	FallbackGroupIDOnInvalidRequest *int64
+
 	// UnavailableFallbackGroupID supplies the administrator's preferred target
 	// when this group is unavailable. API-key admission also checks the key's
 	// permission to use that fallback.

@@ -44,9 +44,7 @@ export interface GroupSettingsDraft {
   // unavailable_fallback_group_id selects a replacement when the group is unavailable. Null
   // clears selection and update submission encodes clearing as zero.
   unavailable_fallback_group_id: number | null
-  // fallback_group_id_on_invalid_request selects invalid-request recovery. Null clears
   // selection and the update payload sends zero to remove the saved reference.
-  fallback_group_id_on_invalid_request: number | null
   availability_probe_protocol: ProtocolID | '' // empty selects automatic routing
   availability_probe_enabled: boolean // active probe enablement
   availability_probe_model_id: string // probe model identifier
@@ -108,7 +106,6 @@ export interface GroupSettingsOption extends Record<string, unknown> {
 export interface GroupSettingsOptions {
   copyProviders: GroupSettingsOption[] // provider-copy group choices
   unavailableFallback: GroupSettingsOption[] // unavailable-group replacement choices
-  invalidRequestFallback: GroupSettingsOption[] // invalid-request replacement choices
   clientFallback: GroupSettingsOption[] // client-restriction replacement choices
   probeModels: GroupSettingsOption[] // requestable probe models
 }

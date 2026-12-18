@@ -103,7 +103,6 @@ type FailoverState[E Failure] struct {
 	permanent              map[int64]struct{} // ineligible for a 503 reopening
 	firstOutputSwitches    int
 	oauth                  OAuth429State
-	groupFallbackUsed      bool
 }
 
 // Recovery describes the actual selected credential and the failed exchange.
@@ -208,21 +207,6 @@ func NewFailoverState[E Failure](maxSwitches int, observers ...Observe) *Failove
 func (s *FailoverState[E]) Exclude(id int64) {
 	s.FailedProviderIDs[id] = struct{}{}
 	s.permanent[id] = struct{}{}
-}
-
-// BeginFallback drops only group-local candidate state. The authorized
-// destination gets an initial selection even at the ordinary switch limit.
-func (s *FailoverState[E]) BeginFallback() bool {
-	if s.groupFallbackUsed {
-		return false
-	}
-	s.groupFallbackUsed = true
-	clear(s.FailedProviderIDs)
-	clear(s.permanent)
-	clear(s.SameProviderRetryCount)
-	var zero E
-	s.LastFailoverErr = zero
-	return true
 }
 
 // Recover applies request-wide limits before allowing a new selection.

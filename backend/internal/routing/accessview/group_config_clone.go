@@ -36,7 +36,6 @@ func CloneGroupConfig(g *GroupConfig) *GroupConfig {
 	out.ClaudeCodeAllowedClients = slices.Clone(g.ClaudeCodeAllowedClients)
 
 	out.FallbackGroupID = cloneGroupPointer(g.FallbackGroupID)
-	out.FallbackGroupIDOnInvalidRequest = cloneGroupPointer(g.FallbackGroupIDOnInvalidRequest)
 	out.UnavailableFallbackGroupID = cloneGroupPointer(g.UnavailableFallbackGroupID)
 	out.ModelRouting = maps.Clone(g.ModelRouting)
 	for key, value := range out.ModelRouting {

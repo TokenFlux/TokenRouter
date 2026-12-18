@@ -44,8 +44,7 @@ type textSession struct {
 	signatureState        requeststate.GeminiSignatureState
 	cleanNativeSignatures bool
 
-	sessionAttempts   *scheduler.SessionAttempts
-	groupFallbackUsed bool
+	sessionAttempts *scheduler.SessionAttempts
 
 	bindings     Bindings
 	c            *gin.Context
@@ -170,4 +169,11 @@ func (b *textSession) payloadHash() string {
 		b.hasRequestPayloadHash = true
 	}
 	return b.requestPayloadHash
+}
+
+func (b *textSession) prepareForwardBody(admitted []byte) {
+	b.forwardBody = admitted
+	if b.source != protocol.ProtocolGeminiGenerateContent && b.groupMapping.Mapped && b.bindings.Forward.ReplaceModelInBody != nil {
+		b.forwardBody = b.bindings.Forward.ReplaceModelInBody(admitted, b.groupMapping.MappedModel)
+	}
 }

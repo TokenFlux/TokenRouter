@@ -27,7 +27,6 @@ function buildGroup(overrides: Partial<AdminGroup> = {}): AdminGroup {
     scheduler_type: 'basic',
     claude_code_only: false,
     fallback_group_id: null,
-    fallback_group_id_on_invalid_request: null,
     unavailable_fallback_group_id: null,
     allow_live: false,
     default_mapped_model: 'gpt-5.4-mini',
@@ -87,7 +86,6 @@ describe('groupFormDraft', () => {
     const payload = buildUpdateGroupRequest(draft, [], createModelsListState(), null, (key) => key)
     expect(payload.default_mapped_model).toBe('claude-sonnet-4-6')
     expect(payload.fallback_group_id).toBe(0)
-    expect(payload.fallback_group_id_on_invalid_request).toBe(0)
     expect(payload.unavailable_fallback_group_id).toBe(0)
 
     resetGroupFormDraft(draft, null)
@@ -141,7 +139,6 @@ describe('groupFormDraft', () => {
     const editOptions = buildGroupFormGroupOptions(groups, (key) => key, 10)
     expect(editOptions.copyProviders.map((item) => item.value)).toEqual([11, 12])
     expect(editOptions.unavailableFallback.map((item) => item.value)).toEqual([null, 11])
-    expect(editOptions.invalidRequestFallback.map((item) => item.value)).toEqual([null, 11])
     expect(editOptions.clientFallback.map((item) => item.value)).toEqual([null, 11])
   })
 

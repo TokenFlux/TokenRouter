@@ -40,24 +40,16 @@ func provideFundingAdmission(funds *billing.Eligibility, rpm scheduler.UserRPMCa
 	return admission.NewFundingAdmission(funds, limiter)
 }
 
-// provideRuntimeGroupFallbackResolver binds destination validation with funding
-// and RPM checks. It returns nil when keys or funding is absent; callers invoke
-// the resolver after deciding which configured target group to try.
-func provideRuntimeGroupFallbackResolver(keys *apikey.APIKeyService, funding *admission.FundingAdmission, subscriptions *billing.SubscriptionService, cache session.GatewayCache) runtimeGroupFallbackResolver {
-	return provideGroupFallbackResolver(keys, funding, subscriptions, cache, false)
-}
-
 // provideGroupFallbackResolver creates destination validation and returns nil
 // when keys or funding is absent. Its callback requires the current Key,
 // resolves the requested destination, and rejects unsupported client protocols
 // before resolving enforced funding.
 //
 // After funding admission succeeds, session isolation is checked with the
-// original Key's user identity and current execution hints. fundingOnly selects
-// the funding-only recheck that skips RPM. The selected Key and subscription
+// original Key's user identity and current execution hints. This admission skips RPM until the final group is known. The selected Key and subscription
 // are returned together so callers can publish matching authorization and
 // funding state.
-func provideGroupFallbackResolver(keys *apikey.APIKeyService, funding *admission.FundingAdmission, subscriptions *billing.SubscriptionService, cache session.GatewayCache, fundingOnly bool) runtimeGroupFallbackResolver {
+func provideGroupFallbackResolver(keys *apikey.APIKeyService, funding *admission.FundingAdmission, subscriptions *billing.SubscriptionService, cache session.GatewayCache) runtimeGroupFallbackResolver {
 	if keys == nil || funding == nil {
 		return nil
 	}
@@ -80,7 +72,7 @@ func provideGroupFallbackResolver(keys *apikey.APIKeyService, funding *admission
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := funding.CheckKey(ctx, resolved, funds.Subscription, "", fundingOnly); err != nil {
+		if err := funding.CheckKey(ctx, resolved, funds.Subscription, "", true); err != nil {
 			return nil, nil, err
 		}
 		hints := requeststate.ExecutionHintsFromContext(ctx)
@@ -106,7 +98,7 @@ func provideGroupFallbackResolver(keys *apikey.APIKeyService, funding *admission
 // Cancellation stops before the next iteration. Funding-only checks leave RPM
 // accounting to final admission after the handler receives the selected group.
 func provideClientGroupFallbackResolver(keys *apikey.APIKeyService, funding *admission.FundingAdmission, subscriptions *billing.SubscriptionService, cache session.GatewayCache) func(context.Context, *apikey.APIKey, protocol.ProtocolID) (*apikey.APIKey, *billing.UserSubscription, error) {
-	resolve := provideGroupFallbackResolver(keys, funding, subscriptions, cache, true)
+	resolve := provideGroupFallbackResolver(keys, funding, subscriptions, cache)
 	if resolve == nil {
 		return nil
 	}

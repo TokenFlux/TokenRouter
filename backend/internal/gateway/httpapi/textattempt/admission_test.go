@@ -19,7 +19,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/antigravity"
 )
 
 // admission_test.go verifies admission timing and client-disconnect
@@ -124,7 +123,6 @@ func TestMessagesAttemptBridge_FeedbackHygieneDedupAndStickyRebind(t *testing.T)
 		bridge.reportAttemptScheduleResult("", false, nil, int(status), err)
 	}
 	report(&anthropic.BetaBlockedError{Message: "beta blocked"})
-	report(&antigravity.PromptTooLongError{StatusCode: http.StatusBadRequest})
 	c.Set(gatewayhttp.OpsUpstreamStatusCodeKey, int64(http.StatusBadRequest))
 	report(http.ErrBodyNotAllowed)
 	require.Zero(t, scheduleReports)

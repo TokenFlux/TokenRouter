@@ -308,21 +308,6 @@
               {{ t('admin.groups.unavailableFallback.hint') }}
             </p>
           </div>
-          <div>
-            <label :for="`${idPrefix}-invalid-fallback`" class="input-label">{{
-              t('admin.groups.invalidRequestFallback.title')
-            }}</label>
-            <Select
-              :aria-label="t('admin.groups.invalidRequestFallback.title')"
-              :id="`${idPrefix}-invalid-fallback`"
-              v-model="form.fallback_group_id_on_invalid_request"
-              :options="options.invalidRequestFallback"
-              :placeholder="t('admin.groups.invalidRequestFallback.noFallback')"
-            />
-            <p class="input-hint">
-              {{ t('admin.groups.invalidRequestFallback.hint') }}
-            </p>
-          </div>
         </div>
       </SettingsSection>
       <SettingsSection data-group-field="probe">

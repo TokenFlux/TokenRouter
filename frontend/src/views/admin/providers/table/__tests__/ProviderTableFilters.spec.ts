@@ -35,7 +35,6 @@ function group(overrides: Partial<AdminGroup>): AdminGroup {
     allow_image_generation: false,
     claude_code_only: false,
     fallback_group_id: null,
-    fallback_group_id_on_invalid_request: null,
     unavailable_fallback_group_id: null,
     require_oauth_only: false,
     require_privacy_set: false,

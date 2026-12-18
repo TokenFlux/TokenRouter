@@ -245,12 +245,11 @@ func TestAPIKeyAuthSnapshotGroupCopiesMutableFields(t *testing.T) {
 		AdvancedSchedulerOverrides: routing.GroupAdvancedSchedulerOverrides{
 			LBTopK: &topK,
 		},
-		FallbackGroupID:                 &fallbackID,
-		FallbackGroupIDOnInvalidRequest: &fallbackID,
-		UnavailableFallbackGroupID:      &fallbackID,
-		ModelRouting:                    map[string][]int64{"model": {1}},
-		SupportedModelScopes:            []string{"openai"},
-		AllowedProtocols:                []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
+		FallbackGroupID:            &fallbackID,
+		UnavailableFallbackGroupID: &fallbackID,
+		ModelRouting:               map[string][]int64{"model": {1}},
+		SupportedModelScopes:       []string{"openai"},
+		AllowedProtocols:           []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
 		ProtocolFallbacks: map[protocol.ProtocolID][]protocol.ProtocolID{
 			protocol.ProtocolOpenAIResponses: {protocol.ProtocolOpenAIChatCompletions},
 		},
@@ -282,7 +281,6 @@ func TestAPIKeyAuthSnapshotGroupCopiesMutableFields(t *testing.T) {
 	for _, mutable := range []*routing.Group{group, restored.Group, restored.CompositeGroups[0].Group} {
 		*mutable.AdvancedSchedulerOverrides.LBTopK = 10
 		*mutable.FallbackGroupID = 10
-		*mutable.FallbackGroupIDOnInvalidRequest = 10
 		*mutable.UnavailableFallbackGroupID = 10
 		mutable.ModelRouting["model"][0] = 10
 		mutable.SupportedModelScopes[0] = "changed"

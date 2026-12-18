@@ -15854,94 +15854,92 @@ func (m *ErrorPassthroughRuleMutation) ResetEdge(name string) error {
 // GroupMutation represents an operation that mutates the Group nodes in the graph.
 type GroupMutation struct {
 	config
-	op                                      Op
-	typ                                     string
-	id                                      *int64
-	created_at                              *time.Time
-	updated_at                              *time.Time
-	deleted_at                              *time.Time
-	localization                            *accessview.GroupLocalization
-	name                                    *string
-	description                             *string
-	rate_multiplier                         *float64
-	addrate_multiplier                      *float64
-	is_exclusive                            *bool
-	status                                  *string
-	duplicate_operation_id                  *string
-	scheduler_type                          *string
-	advanced_scheduler_overrides            *policy.GroupAdvancedSchedulerOverrides
-	display_brand                           *string
-	allow_image_generation                  *bool
-	routing_policy                          *jsontext.Value
-	appendrouting_policy                    jsontext.Value
-	claude_code_only                        *bool
-	claude_code_allowed_clients             *[]protocol.ClaudeCodeClientType
-	appendclaude_code_allowed_clients       []protocol.ClaudeCodeClientType
-	fallback_group_id                       *int64
-	addfallback_group_id                    *int64
-	fallback_group_id_on_invalid_request    *int64
-	addfallback_group_id_on_invalid_request *int64
-	unavailable_fallback_group_id           *int64
-	addunavailable_fallback_group_id        *int64
-	model_routing                           *map[string][]int64
-	model_routing_enabled                   *bool
-	mcp_xml_inject                          *bool
-	supported_model_scopes                  *[]string
-	appendsupported_model_scopes            []string
-	sort_order                              *int
-	addsort_order                           *int
-	allow_messages_dispatch                 *bool
-	allowed_protocols                       *[]protocol.ProtocolID
-	appendallowed_protocols                 []protocol.ProtocolID
-	protocol_fallbacks                      *map[protocol.ProtocolID][]protocol.ProtocolID
-	responses_image_policy                  *string
-	default_image_model                     *string
-	allow_live                              *bool
-	openai_fast_policy                      *string
-	openai_fast_allowed_tiers               *[]string
-	appendopenai_fast_allowed_tiers         []string
-	openai_fast_disallowed_action           *string
-	anthropic_fast_policy                   *string
-	anthropic_context_1m_policy             *string
-	anthropic_cache_breakpoint_policy       *string
-	anthropic_cache_breakpoint_mode         *string
-	anthropic_cache_ttl_policy              *string
-	force_openai_fast                       *bool
-	require_oauth_only                      *bool
-	require_privacy_set                     *bool
-	default_mapped_model                    *string
-	models_list_config                      *accessview.GroupModelsListConfig
-	availability_probe_config               *accessview.GroupAvailabilityProbeConfig
-	rpm_limit                               *int
-	addrpm_limit                            *int
-	openai_persistent_enabled               *bool
-	max_reasoning_effort                    *string
-	max_reasoning_effort_over_limit         *string
-	reasoning_effort_mappings               *[]accessview.ReasoningEffortMapping
-	appendreasoning_effort_mappings         []accessview.ReasoningEffortMapping
-	session_isolation_enabled               *bool
-	clearedFields                           map[string]struct{}
-	api_keys                                map[int64]struct{}
-	removedapi_keys                         map[int64]struct{}
-	clearedapi_keys                         bool
-	api_key_composite_groups                map[int64]struct{}
-	removedapi_key_composite_groups         map[int64]struct{}
-	clearedapi_key_composite_groups         bool
-	usage_logs                              map[int64]struct{}
-	removedusage_logs                       map[int64]struct{}
-	clearedusage_logs                       bool
-	providers                               map[int64]struct{}
-	removedproviders                        map[int64]struct{}
-	clearedproviders                        bool
-	allowed_users                           map[int64]struct{}
-	removedallowed_users                    map[int64]struct{}
-	clearedallowed_users                    bool
-	disabled_public_users                   map[int64]struct{}
-	removeddisabled_public_users            map[int64]struct{}
-	cleareddisabled_public_users            bool
-	done                                    bool
-	oldValue                                func(context.Context) (*Group, error)
-	predicates                              []predicate.Group
+	op                                Op
+	typ                               string
+	id                                *int64
+	created_at                        *time.Time
+	updated_at                        *time.Time
+	deleted_at                        *time.Time
+	localization                      *accessview.GroupLocalization
+	name                              *string
+	description                       *string
+	rate_multiplier                   *float64
+	addrate_multiplier                *float64
+	is_exclusive                      *bool
+	status                            *string
+	duplicate_operation_id            *string
+	scheduler_type                    *string
+	advanced_scheduler_overrides      *policy.GroupAdvancedSchedulerOverrides
+	display_brand                     *string
+	allow_image_generation            *bool
+	routing_policy                    *jsontext.Value
+	appendrouting_policy              jsontext.Value
+	claude_code_only                  *bool
+	claude_code_allowed_clients       *[]protocol.ClaudeCodeClientType
+	appendclaude_code_allowed_clients []protocol.ClaudeCodeClientType
+	fallback_group_id                 *int64
+	addfallback_group_id              *int64
+	unavailable_fallback_group_id     *int64
+	addunavailable_fallback_group_id  *int64
+	model_routing                     *map[string][]int64
+	model_routing_enabled             *bool
+	mcp_xml_inject                    *bool
+	supported_model_scopes            *[]string
+	appendsupported_model_scopes      []string
+	sort_order                        *int
+	addsort_order                     *int
+	allow_messages_dispatch           *bool
+	allowed_protocols                 *[]protocol.ProtocolID
+	appendallowed_protocols           []protocol.ProtocolID
+	protocol_fallbacks                *map[protocol.ProtocolID][]protocol.ProtocolID
+	responses_image_policy            *string
+	default_image_model               *string
+	allow_live                        *bool
+	openai_fast_policy                *string
+	openai_fast_allowed_tiers         *[]string
+	appendopenai_fast_allowed_tiers   []string
+	openai_fast_disallowed_action     *string
+	anthropic_fast_policy             *string
+	anthropic_context_1m_policy       *string
+	anthropic_cache_breakpoint_policy *string
+	anthropic_cache_breakpoint_mode   *string
+	anthropic_cache_ttl_policy        *string
+	force_openai_fast                 *bool
+	require_oauth_only                *bool
+	require_privacy_set               *bool
+	default_mapped_model              *string
+	models_list_config                *accessview.GroupModelsListConfig
+	availability_probe_config         *accessview.GroupAvailabilityProbeConfig
+	rpm_limit                         *int
+	addrpm_limit                      *int
+	openai_persistent_enabled         *bool
+	max_reasoning_effort              *string
+	max_reasoning_effort_over_limit   *string
+	reasoning_effort_mappings         *[]accessview.ReasoningEffortMapping
+	appendreasoning_effort_mappings   []accessview.ReasoningEffortMapping
+	session_isolation_enabled         *bool
+	clearedFields                     map[string]struct{}
+	api_keys                          map[int64]struct{}
+	removedapi_keys                   map[int64]struct{}
+	clearedapi_keys                   bool
+	api_key_composite_groups          map[int64]struct{}
+	removedapi_key_composite_groups   map[int64]struct{}
+	clearedapi_key_composite_groups   bool
+	usage_logs                        map[int64]struct{}
+	removedusage_logs                 map[int64]struct{}
+	clearedusage_logs                 bool
+	providers                         map[int64]struct{}
+	removedproviders                  map[int64]struct{}
+	clearedproviders                  bool
+	allowed_users                     map[int64]struct{}
+	removedallowed_users              map[int64]struct{}
+	clearedallowed_users              bool
+	disabled_public_users             map[int64]struct{}
+	removeddisabled_public_users      map[int64]struct{}
+	cleareddisabled_public_users      bool
+	done                              bool
+	oldValue                          func(context.Context) (*Group, error)
+	predicates                        []predicate.Group
 }
 
 var _ ent.Mutation = (*GroupMutation)(nil)
@@ -16838,76 +16836,6 @@ func (m *GroupMutation) ResetFallbackGroupID() {
 	m.fallback_group_id = nil
 	m.addfallback_group_id = nil
 	delete(m.clearedFields, group.FieldFallbackGroupID)
-}
-
-// SetFallbackGroupIDOnInvalidRequest sets the "fallback_group_id_on_invalid_request" field.
-func (m *GroupMutation) SetFallbackGroupIDOnInvalidRequest(i int64) {
-	m.fallback_group_id_on_invalid_request = &i
-	m.addfallback_group_id_on_invalid_request = nil
-}
-
-// FallbackGroupIDOnInvalidRequest returns the value of the "fallback_group_id_on_invalid_request" field in the mutation.
-func (m *GroupMutation) FallbackGroupIDOnInvalidRequest() (r int64, exists bool) {
-	v := m.fallback_group_id_on_invalid_request
-	if v == nil {
-		return
-	}
-	return *v, true
-}
-
-// OldFallbackGroupIDOnInvalidRequest returns the old "fallback_group_id_on_invalid_request" field's value of the Group entity.
-// If the Group object wasn't provided to the builder, the object is fetched from the database.
-// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
-func (m *GroupMutation) OldFallbackGroupIDOnInvalidRequest(ctx context.Context) (v *int64, err error) {
-	if !m.op.Is(OpUpdateOne) {
-		return v, errors.New("OldFallbackGroupIDOnInvalidRequest is only allowed on UpdateOne operations")
-	}
-	if m.id == nil || m.oldValue == nil {
-		return v, errors.New("OldFallbackGroupIDOnInvalidRequest requires an ID field in the mutation")
-	}
-	oldValue, err := m.oldValue(ctx)
-	if err != nil {
-		return v, fmt.Errorf("querying old value for OldFallbackGroupIDOnInvalidRequest: %w", err)
-	}
-	return oldValue.FallbackGroupIDOnInvalidRequest, nil
-}
-
-// AddFallbackGroupIDOnInvalidRequest adds i to the "fallback_group_id_on_invalid_request" field.
-func (m *GroupMutation) AddFallbackGroupIDOnInvalidRequest(i int64) {
-	if m.addfallback_group_id_on_invalid_request != nil {
-		*m.addfallback_group_id_on_invalid_request += i
-	} else {
-		m.addfallback_group_id_on_invalid_request = &i
-	}
-}
-
-// AddedFallbackGroupIDOnInvalidRequest returns the value that was added to the "fallback_group_id_on_invalid_request" field in this mutation.
-func (m *GroupMutation) AddedFallbackGroupIDOnInvalidRequest() (r int64, exists bool) {
-	v := m.addfallback_group_id_on_invalid_request
-	if v == nil {
-		return
-	}
-	return *v, true
-}
-
-// ClearFallbackGroupIDOnInvalidRequest clears the value of the "fallback_group_id_on_invalid_request" field.
-func (m *GroupMutation) ClearFallbackGroupIDOnInvalidRequest() {
-	m.fallback_group_id_on_invalid_request = nil
-	m.addfallback_group_id_on_invalid_request = nil
-	m.clearedFields[group.FieldFallbackGroupIDOnInvalidRequest] = struct{}{}
-}
-
-// FallbackGroupIDOnInvalidRequestCleared returns if the "fallback_group_id_on_invalid_request" field was cleared in this mutation.
-func (m *GroupMutation) FallbackGroupIDOnInvalidRequestCleared() bool {
-	_, ok := m.clearedFields[group.FieldFallbackGroupIDOnInvalidRequest]
-	return ok
-}
-
-// ResetFallbackGroupIDOnInvalidRequest resets all changes to the "fallback_group_id_on_invalid_request" field.
-func (m *GroupMutation) ResetFallbackGroupIDOnInvalidRequest() {
-	m.fallback_group_id_on_invalid_request = nil
-	m.addfallback_group_id_on_invalid_request = nil
-	delete(m.clearedFields, group.FieldFallbackGroupIDOnInvalidRequest)
 }
 
 // SetUnavailableFallbackGroupID sets the "unavailable_fallback_group_id" field.
@@ -18567,7 +18495,7 @@ func (m *GroupMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *GroupMutation) Fields() []string {
-	fields := make([]string, 0, 51)
+	fields := make([]string, 0, 50)
 	if m.created_at != nil {
 		fields = append(fields, group.FieldCreatedAt)
 	}
@@ -18621,9 +18549,6 @@ func (m *GroupMutation) Fields() []string {
 	}
 	if m.fallback_group_id != nil {
 		fields = append(fields, group.FieldFallbackGroupID)
-	}
-	if m.fallback_group_id_on_invalid_request != nil {
-		fields = append(fields, group.FieldFallbackGroupIDOnInvalidRequest)
 	}
 	if m.unavailable_fallback_group_id != nil {
 		fields = append(fields, group.FieldUnavailableFallbackGroupID)
@@ -18765,8 +18690,6 @@ func (m *GroupMutation) Field(name string) (ent.Value, bool) {
 		return m.ClaudeCodeAllowedClients()
 	case group.FieldFallbackGroupID:
 		return m.FallbackGroupID()
-	case group.FieldFallbackGroupIDOnInvalidRequest:
-		return m.FallbackGroupIDOnInvalidRequest()
 	case group.FieldUnavailableFallbackGroupID:
 		return m.UnavailableFallbackGroupID()
 	case group.FieldModelRouting:
@@ -18876,8 +18799,6 @@ func (m *GroupMutation) OldField(ctx context.Context, name string) (ent.Value, e
 		return m.OldClaudeCodeAllowedClients(ctx)
 	case group.FieldFallbackGroupID:
 		return m.OldFallbackGroupID(ctx)
-	case group.FieldFallbackGroupIDOnInvalidRequest:
-		return m.OldFallbackGroupIDOnInvalidRequest(ctx)
 	case group.FieldUnavailableFallbackGroupID:
 		return m.OldUnavailableFallbackGroupID(ctx)
 	case group.FieldModelRouting:
@@ -19076,13 +18997,6 @@ func (m *GroupMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetFallbackGroupID(v)
-		return nil
-	case group.FieldFallbackGroupIDOnInvalidRequest:
-		v, ok := value.(int64)
-		if !ok {
-			return fmt.Errorf("unexpected type %T for field %s", value, name)
-		}
-		m.SetFallbackGroupIDOnInvalidRequest(v)
 		return nil
 	case group.FieldUnavailableFallbackGroupID:
 		v, ok := value.(int64)
@@ -19322,9 +19236,6 @@ func (m *GroupMutation) AddedFields() []string {
 	if m.addfallback_group_id != nil {
 		fields = append(fields, group.FieldFallbackGroupID)
 	}
-	if m.addfallback_group_id_on_invalid_request != nil {
-		fields = append(fields, group.FieldFallbackGroupIDOnInvalidRequest)
-	}
 	if m.addunavailable_fallback_group_id != nil {
 		fields = append(fields, group.FieldUnavailableFallbackGroupID)
 	}
@@ -19346,8 +19257,6 @@ func (m *GroupMutation) AddedField(name string) (ent.Value, bool) {
 		return m.AddedRateMultiplier()
 	case group.FieldFallbackGroupID:
 		return m.AddedFallbackGroupID()
-	case group.FieldFallbackGroupIDOnInvalidRequest:
-		return m.AddedFallbackGroupIDOnInvalidRequest()
 	case group.FieldUnavailableFallbackGroupID:
 		return m.AddedUnavailableFallbackGroupID()
 	case group.FieldSortOrder:
@@ -19376,13 +19285,6 @@ func (m *GroupMutation) AddField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.AddFallbackGroupID(v)
-		return nil
-	case group.FieldFallbackGroupIDOnInvalidRequest:
-		v, ok := value.(int64)
-		if !ok {
-			return fmt.Errorf("unexpected type %T for field %s", value, name)
-		}
-		m.AddFallbackGroupIDOnInvalidRequest(v)
 		return nil
 	case group.FieldUnavailableFallbackGroupID:
 		v, ok := value.(int64)
@@ -19431,9 +19333,6 @@ func (m *GroupMutation) ClearedFields() []string {
 	if m.FieldCleared(group.FieldFallbackGroupID) {
 		fields = append(fields, group.FieldFallbackGroupID)
 	}
-	if m.FieldCleared(group.FieldFallbackGroupIDOnInvalidRequest) {
-		fields = append(fields, group.FieldFallbackGroupIDOnInvalidRequest)
-	}
 	if m.FieldCleared(group.FieldUnavailableFallbackGroupID) {
 		fields = append(fields, group.FieldUnavailableFallbackGroupID)
 	}
@@ -19471,9 +19370,6 @@ func (m *GroupMutation) ClearField(name string) error {
 		return nil
 	case group.FieldFallbackGroupID:
 		m.ClearFallbackGroupID()
-		return nil
-	case group.FieldFallbackGroupIDOnInvalidRequest:
-		m.ClearFallbackGroupIDOnInvalidRequest()
 		return nil
 	case group.FieldUnavailableFallbackGroupID:
 		m.ClearUnavailableFallbackGroupID()
@@ -19542,9 +19438,6 @@ func (m *GroupMutation) ResetField(name string) error {
 		return nil
 	case group.FieldFallbackGroupID:
 		m.ResetFallbackGroupID()
-		return nil
-	case group.FieldFallbackGroupIDOnInvalidRequest:
-		m.ResetFallbackGroupIDOnInvalidRequest()
 		return nil
 	case group.FieldUnavailableFallbackGroupID:
 		m.ResetUnavailableFallbackGroupID()

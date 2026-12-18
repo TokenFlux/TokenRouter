@@ -56,10 +56,7 @@ type Group struct {
 	ClaudeCodeOnly           bool                            `json:"claude_code_only"`            // Claude Code client restriction
 	ClaudeCodeAllowedClients []protocol.ClaudeCodeClientType `json:"claude_code_allowed_clients"` // permitted Claude Code client surfaces
 	FallbackGroupID          *int64                          `json:"fallback_group_id"`           // client restriction fallback group
-	// FallbackGroupIDOnInvalidRequest supplies the alternate group for
-	// qualifying invalid Anthropic requests; nil leaves that recovery selection
-	// unconfigured.
-	FallbackGroupIDOnInvalidRequest *int64 `json:"fallback_group_id_on_invalid_request"` // invalid Anthropic request fallback
+
 	// UnavailableFallbackGroupID supplies the preferred API-key alternate when
 	// this group is unavailable; nil leaves that preference unconfigured.
 	UnavailableFallbackGroupID *int64 `json:"unavailable_fallback_group_id"` // unavailable group fallback preference

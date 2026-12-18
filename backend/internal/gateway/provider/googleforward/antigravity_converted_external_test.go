@@ -35,7 +35,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/antigravity"
 )
 
 // antigravity_converted_external_test.go verifies Antigravity.ForwardConverted
@@ -503,7 +502,7 @@ func TestAntigravityForwardConverted_ClientValidationAndWhitelistSkipSchedulerPe
 }
 
 // TestAntigravityForwardConverted_UpstreamErrorsStickyFailoverAndStripEffort
-// exercises Messages PromptTooLongError, Google project-config retryable 400
+// exercises terminal prompt length errors, Google project-config retryable 400
 // failover, OpenAI 401 credential rejection, sticky rate-limit failover,
 // pre-committed SSE passthrough rules, custom identity_patch_prompt settings,
 // and StripEffort. Upstream error classification,
@@ -523,17 +522,15 @@ func TestAntigravityForwardConverted_UpstreamErrorsStickyFailoverAndStripEffort(
 
 		res, err := svc.ForwardConverted(t.Context(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), newAntigravityCompatProvider(capability.ProviderTypeOAuth), protocol.ProtocolAnthropicMessages, body)
 		require.Nil(t, res)
-		var promptErr *antigravity.PromptTooLongError
-		require.ErrorAs(t, err, &promptErr)
-		require.Equal(t, http.StatusBadRequest, promptErr.StatusCode)
-		require.Equal(t, "req-ptl-42", promptErr.RequestID)
-
+		require.Error(t, err)
+		require.Equal(t, http.StatusBadRequest, c.Writer.Status())
+		require.True(t, gatewayhttp.IsResponseCommitted(c))
 		rawEvents, exists := c.Get(gatewayhttp.OpsUpstreamErrorsKey)
 		require.True(t, exists)
 		events, ok := rawEvents.([]*ops.OpsUpstreamErrorEvent)
 		require.True(t, ok)
 		require.Len(t, events, 1)
-		require.Equal(t, "prompt_too_long", events[0].Kind)
+		require.Equal(t, "req-ptl-42", events[0].UpstreamRequestID)
 	})
 
 	t.Run("google_project_config_400_failover", func(t *testing.T) {

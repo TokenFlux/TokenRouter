@@ -166,4 +166,21 @@ func TestPlatformIndependentGroupsMigration(t *testing.T) {
 	// that array despite the legacy passthrough flag still stored on the provider.
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT credentials->'model_whitelist' FROM accounts WHERE id=7002`).Scan(&whitelist))
 	require.JSONEq(t, `[]`, whitelist)
+
+	t.Run("retire invalid request fallback", func(t *testing.T) {
+		_, err := db.ExecContext(ctx, "UPDATE groups SET fallback_group_id_on_invalid_request = id WHERE id = 7001")
+		require.NoError(t, err)
+		data, err := migrations.FS.ReadFile("349_remove_group_invalid_request_fallback.sql")
+		require.NoError(t, err)
+		for range 2 {
+			_, err = db.ExecContext(ctx, string(data))
+			require.NoError(t, err)
+		}
+		var retired, kept bool
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT
+            EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='groups' AND column_name='fallback_group_id_on_invalid_request'),
+            EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='groups' AND column_name='fallback_group_id')`).Scan(&retired, &kept))
+		require.False(t, retired)
+		require.True(t, kept)
+	})
 }

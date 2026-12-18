@@ -12,7 +12,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/antigravity"
 )
 
 // feedback.go reports scheduling observations for the selected provider.
@@ -106,9 +105,6 @@ func (b *textSession) rebindEscapedStickySession() {
 // returns true so malformed payloads or caller disconnects do not degrade
 // healthy providers.
 func shouldSkipScheduleFailure(err error, statusCode int) bool {
-	if _, ok := errors.AsType[*antigravity.PromptTooLongError](err); ok {
-		return true
-	}
 	if routing.IsModelAttributeError(err) || gatewayhttp.IsAnthropicBetaBlockedError(err) || errors.Is(err, context.Canceled) {
 		return true
 	}

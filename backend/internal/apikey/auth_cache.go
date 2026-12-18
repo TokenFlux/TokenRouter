@@ -187,9 +187,7 @@ type APIKeyAuthGroupSnapshot struct {
 	ClaudeCodeAllowedClients []protocol.ClaudeCodeClientType `json:"claude_code_allowed_clients"` // permitted Claude Code client surfaces
 	// restricted-client fallback group identifier.
 	FallbackGroupID *int64 `json:"fallback_group_id,omitempty"`
-	// FallbackGroupIDOnInvalidRequest identifies invalid-request fallback group
-	// identifier.
-	FallbackGroupIDOnInvalidRequest *int64 `json:"fallback_group_id_on_invalid_request,omitempty"`
+
 	// UnavailableFallbackGroupID identifies unavailable-group fallback target
 	// identifier.
 	UnavailableFallbackGroupID *int64 `json:"unavailable_fallback_group_id,omitempty"`

@@ -26,7 +26,6 @@ type ForwardPorts struct {
 	ForwardGeminiNative      func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, string, string, bool, []byte) (*forwardcore.MessagesResult, error)
 
 	ForwardGeminiCountTokens func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, []byte, string, string) error
-	WriteMappedClaudeError   func(*gin.Context, *gatewaycapture.ExecutionProvider, int, string, []byte) error
 	SaveGeminiSession        func(context.Context, int64, string, string, string, int64, string) error
 	GeminiAttributes         *routing.ModelAttributeService
 
@@ -76,7 +75,6 @@ type Bindings struct {
 	NativeRecorder *completion.Recorder
 
 	// authorized group switch callbacks
-	Fallback GroupFallbackPorts
 	// request session tracking callbacks
 	Sessions SessionPorts
 	// selected platform forwarding callbacks

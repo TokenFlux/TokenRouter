@@ -91,10 +91,3 @@ func (s *AntigravityExecutor) ForwardGemini(
 ) (*forward.MessagesResult, error) {
 	return s.Runtime.ForwardGemini(ctx, NewGoogleBoundary(c, s.Runtime.Options, true), a, model, action, stream, body, options...)
 }
-
-// WriteMappedClaudeError presents the supplied Antigravity upstream failure as
-// a Messages error. It creates request-local output using runtime options,
-// records diagnostics there and returns the presentation error to its caller.
-func (s *AntigravityExecutor) WriteMappedClaudeError(c *gin.Context, a *gatewayadapter.ExecutionProvider, status int, id string, body []byte) error {
-	return NewGoogleBoundary(c, s.Runtime.Options, true).MappedClaudeError(a, status, id, body)
-}

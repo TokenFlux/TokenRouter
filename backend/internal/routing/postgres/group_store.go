@@ -266,7 +266,6 @@ func createGroupRecord(ctx context.Context, client *dbent.Client, groupIn *routi
 		SetClaudeCodeOnly(groupIn.ClaudeCodeOnly).
 		SetClaudeCodeAllowedClients(groupIn.EffectiveClaudeCodeAllowedClients()).
 		SetNillableFallbackGroupID(groupIn.FallbackGroupID).
-		SetNillableFallbackGroupIDOnInvalidRequest(groupIn.FallbackGroupIDOnInvalidRequest).
 		SetNillableUnavailableFallbackGroupID(groupIn.UnavailableFallbackGroupID).
 		SetModelRoutingEnabled(groupIn.ModelRoutingEnabled).
 		SetMcpXMLInject(groupIn.MCPXMLInject).
@@ -511,12 +510,6 @@ func (r *GroupStore) Update(ctx context.Context, groupIn *routing.Group) error {
 		builder = builder.SetFallbackGroupID(*groupIn.FallbackGroupID)
 	} else {
 		builder = builder.ClearFallbackGroupID()
-	}
-
-	if groupIn.FallbackGroupIDOnInvalidRequest != nil {
-		builder = builder.SetFallbackGroupIDOnInvalidRequest(*groupIn.FallbackGroupIDOnInvalidRequest)
-	} else {
-		builder = builder.ClearFallbackGroupIDOnInvalidRequest()
 	}
 
 	if groupIn.UnavailableFallbackGroupID != nil {
