@@ -16,6 +16,7 @@ import (
 
 // classifyDispatch normalizes pre-response failures for native and converted
 // clients. The text loop owns cancellation, replay and terminal framing.
+// @project-doc docs/interfaces/antigravity_upstream.md#antigravity_native_execution
 func (a *attempt) classifyDispatch(ctx context.Context, target *gatewayprovider.ExecutionProvider, err error) error {
 	if err == nil {
 		return nil

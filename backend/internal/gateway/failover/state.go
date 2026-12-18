@@ -166,6 +166,7 @@ func (s *FailoverState[E]) Exclude(id int64) {
 
 // Recover classifies a completed exchange. Resource ownership and the
 // cancellation-aware wait remain with the caller.
+// @project-doc docs/architecture/gateway_request_lifecycle.md#account_selection_and_failover
 func (s *FailoverState[E]) Recover(ctx context.Context, service TempUnscheduler[E], attempt Recovery, err E) Decision {
 	if ctx.Err() != nil {
 		return Decision{Reason: "canceled"}

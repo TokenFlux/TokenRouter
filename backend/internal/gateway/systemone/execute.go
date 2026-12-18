@@ -137,10 +137,8 @@ func Run(ctx context.Context, maxSwitches int, ports Ports) error {
 // MissingUsage.
 //
 // An error can replay only before served work and both commitment flags.
-// SameProviderRetryAllowed then combines this outcome's count or deadline
-// policy with its provider limit. Waiting uses the failure's selected delay
-// and context cancellation; interruption returns the context error alone and
-// prevents another Forward call on that lease.
+// Reserve checks the provider count and the earliest deadline together.
+// After the cancellable wait, CanDispatch rechecks the same window.
 func runSelected(ctx context.Context, ports Ports, id int64) Outcome {
 	retries := make(failover.ProviderRetries)
 	for {
