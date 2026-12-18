@@ -405,8 +405,8 @@ func newAntigravityFixture(d antigravityDependencies) *googleforward.Antigravity
 			}
 			return limit
 		},
-		TruncateString: logredact.TruncateUTF8,
-		SafeURL:        logredact.SafeUpstreamURL,
+
+		SafeURL: logredact.SafeUpstreamURL,
 	}
 	if d.healthObserver != nil {
 		retry.Policy = d.healthObserver.Core

@@ -42,7 +42,7 @@ type errorExchange struct {
 	body     []byte         // captured error response bytes
 }
 
-// handleError selects ordinary or exhausted-retry Messages error handling for
+// handleError applies Messages error handling for
 // the retained response. It supplies provider identity, response status,
 // request ID, and requested models; caller ownership includes closing any
 // rebuilt body.

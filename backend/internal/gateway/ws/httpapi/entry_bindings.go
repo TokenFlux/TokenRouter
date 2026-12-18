@@ -475,9 +475,7 @@ func (p *openAIWSEntryAdapter) SessionHash(body []byte, seed string) string {
 	return gatewayhttp.GenerateOpenAISessionHashWithFallback(p.c, body, seed)
 }
 
-// ExplicitHash derives affinity from client-provided session signals for this
-// body. An absent usable session returns empty; a successful derivation also
-// attaches the corresponding legacy hash to Gin for compatibility lookup.
+// ExplicitHash derives affinity only from declared session signals.
 func (p *openAIWSEntryAdapter) ExplicitHash(body []byte) string {
 	return gatewayhttp.GenerateExplicitOpenAISessionHash(p.c, body)
 }

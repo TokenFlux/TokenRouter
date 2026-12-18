@@ -105,10 +105,7 @@ func provideSelectionShared(cache session.GatewayCache, concurrency *scheduler.C
 	}
 }
 
-// selectionOptions returns default options plus routing-debug environment
-// interpretation for nil cfg. Configured scheduling and legacy sticky flags
-// pass through unchanged; positive session and response TTL seconds replace the
-// default lifetimes.
+// selectionOptions applies scheduler policies and configured binding lifetimes.
 func selectionOptions(cfg *config.Config) selection.Options {
 	options := selection.DefaultOptions()
 	if cfg == nil {
@@ -203,6 +200,6 @@ func provideCompatibleSelection(generic *selection.Generic, gemini *selection.Ge
 
 // provideGeminiSelection binds candidate reads and shared policy with Gemini
 // quota precheck.
-func provideGeminiSelection(reads selection.Reads, shared selection.Shared, cfg *config.Config, quota *provider.GeminiPrecheck) *selection.Gemini {
-	return selection.NewGemini(selection.GeminiDependencies{Reads: reads, Shared: shared, QuotaPrecheck: quota}, selectionOptions(cfg))
+func provideGeminiSelection(reads selection.Reads, shared selection.Shared, quota *provider.GeminiPrecheck) *selection.Gemini {
+	return selection.NewGemini(selection.GeminiDependencies{Reads: reads, Shared: shared, QuotaPrecheck: quota})
 }

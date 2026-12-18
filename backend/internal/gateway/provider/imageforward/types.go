@@ -82,8 +82,7 @@ type Dependencies struct {
 	SelectCompatible CompatibleSelector // OpenAI and Grok load-aware provider selector
 	SelectGeneric    GeminiSelector     // Gemini load-aware provider selector
 
-	// StopOAuth429 optionally stops further provider switches after configured
-	// activity tracking and returns its completion callback when non-nil.
+	// Enter registers the active request and returns its release callback.
 	Enter       func() (func(), error)
 	MaxSwitches int // maximum in-turn provider transitions (defaults to 3 when <= 0)
 }

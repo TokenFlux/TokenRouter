@@ -805,7 +805,7 @@ func newGeminiSelectionForTest(deps GeminiDependencies, cfg *config.Config) *Gem
 	if deps.Parameters == nil {
 		deps.Parameters = schedulercore.NewParameters(schedulercore.NewSettingsRuntime(schedulercore.Diagnostics{}), nil, diagnosticParameterDefaults(cfg))
 	}
-	return NewGemini(deps, selectionOptionsForTest(cfg))
+	return NewGemini(deps)
 }
 
 // newCompatibleSelectionForTest supplies omitted fixture group, response-state,

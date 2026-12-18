@@ -196,9 +196,7 @@ type EntryTarget interface {
 	// Switched records replacement of this selection in scheduler attempt
 	// statistics.
 	Switched()
-	// Stop429 evaluates whether OAuth 429 state ends the replacement-provider
-	// target. RunEntry calls it after provider admission and before client policy
-	// checks; failures can enter the configured provider failover path.
+	// Credential obtains credentials for the admitted provider.
 	Credential(context.Context) error
 	// EnforceClient checks the selected provider's allowed client and fingerprint
 	// policy against the first request. A failure prevents running that provider

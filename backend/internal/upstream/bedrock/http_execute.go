@@ -6,19 +6,7 @@ import (
 	"net/http"
 )
 
-// http_execute.go executes authenticated Bedrock requests with bounded waits
-// between eligible HTTP retries.
-// Bedrock retry policy applies to eligible HTTP statuses after a newly built
-// request is sent. Request construction selects bearer or SigV4
-// authentication, and the final response body transfers to the caller for
-// protocol handling.
-//
-// The elapsed budget is checked before another retry wait and caps that wait;
-// it is not a deadline on an in-flight HTTP request. Error bytes are captured
-// before a discarded body closes so retry observations still have diagnostic
-// content. Transport errors end this loop immediately, while the context-aware
-// wait can cancel before the next request. Caller delay, status, and body
-// callbacks define the platform policy used by this technical sequence.
+// http_execute.go owns one authenticated Bedrock exchange.
 
 // RequestOptions supplies the regional Invoke endpoint identity,
 // authentication mode, and transport.

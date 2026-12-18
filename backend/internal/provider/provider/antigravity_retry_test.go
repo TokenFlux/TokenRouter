@@ -2120,7 +2120,7 @@ func newAntigravityRetryFixture() *AntigravityRetry {
 	// or checking log output.
 	noop := func(string, ...any) {}
 	return &AntigravityRetry{
-		SafeURL: logredact.SafeUpstreamURL, TruncateString: logredact.TruncateUTF8, Health: &acct.AntigravityHealth{ModelKeys: AntigravityModelLimitKeys, Logf: noop, Info: noop, Warn: noop, Error: noop},
+		SafeURL: logredact.SafeUpstreamURL, Health: &acct.AntigravityHealth{ModelKeys: AntigravityModelLimitKeys, Logf: noop, Info: noop, Warn: noop, Error: noop},
 		BaseURL: func(v *acct.Record) string {
 			return antigravity.ResolveAntigravityForwardBaseURL("", AntigravityPaidTier(v))
 		},

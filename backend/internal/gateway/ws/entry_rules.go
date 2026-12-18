@@ -11,7 +11,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
-	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
 // entry_rules.go selects retry payloads and billing models and classifies local
@@ -41,13 +40,6 @@ func EntryFallbackSeed(userID, keyID int64, groupID *int64) string {
 		group = *groupID
 	}
 	return fmt.Sprintf("openai_ws_ingress:%d:%d:%d", group, userID, keyID)
-}
-
-// entrySeedHash derives the scheduler hash used to isolate a previous response
-// identifier.
-func entrySeedHash(seed string) string {
-	value := scheduler.DeriveSessionHash(seed)
-	return value
 }
 
 // EntryNextAttemptMessage selects copied request bytes for a replacement

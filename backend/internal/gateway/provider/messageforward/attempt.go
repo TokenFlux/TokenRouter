@@ -444,9 +444,7 @@ func (a *attempt) Health(ctx context.Context, mode string, status int, headers m
 	}
 }
 
-// HandleError delegates final Messages error handling with the retained
-// response and state. The retry flag selects exhausted-retry processing, and
-// the supplied model informs health observation before output presentation.
+// HandleError presents the final response after provider classification.
 func (a *attempt) HandleError(ctx context.Context, model string) (*forwardcore.Result, error) {
 	return a.s.handleError(ctx, a.c, a.state, a.provider, a.response, model)
 }

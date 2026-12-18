@@ -13,15 +13,7 @@ import (
 	gemininative "github.com/TokenFlux/TokenRouter/internal/upstream/gemini"
 )
 
-// gemini_exchange.go binds retry policy and native Google error presentation
-// for native Gemini exchanges. Provider policy, status retry checks, and
-// default health observation stay bound to the selected attempt while external
-// relays delegate retry budgets to the outer gateway loop.
-
-// geminiExchangeOptions binds retry, policy, health, and diagnostic callbacks
-// for one native Gemini provider attempt. Missing-project build errors present
-// HTTP 400 Google errors, while external relays return failover signals on
-// final transport exhaustion.
+// geminiExchangeOptions binds a single Google exchange. Retry eligibility is decided by the gateway.
 func (s *Gemini) geminiExchangeOptions(c *attempt, provider *gatewayprovider.ExecutionProvider, model string) gemininative.ExchangeOptions {
 	options := gemininative.ExchangeOptions{
 		ProviderID:   provider.Record.ID,

@@ -167,15 +167,7 @@ func (r *Runtime) bedrock(
 	return converted, nil
 }
 
-// bedrockError selects outer replay or client presentation after a Bedrock HTTP
-// failure. Retry-eligible statuses use exhausted-retry health policy, while
-// other failover statuses use ordinary health policy. A generic provider
-// decision takes precedence over the status-based failover choice.
-//
-// The failover branches retain captured bytes for the returned error and
-// rebuild the reader before health inspection. Health consumes that rebuilt
-// reader, so a subsequent handleError call receives its remaining bytes. The
-// executor owns response cleanup after this callback returns.
+// bedrockError preserves the upstream body and model for health and failover.
 func (r *Runtime) bedrockError(
 	ctx context.Context,
 	resp *http.Response,
@@ -213,10 +205,7 @@ func (r *Runtime) bedrockError(
 	return r.handleError(ctx, output, state, provider, resp, mappedModel)
 }
 
-// bedrockOptions binds AWS request credentials and transport to bounded retry
-// callbacks for this provider. Diagnostics use sanitized URLs and optional body
-// detail, while the upstream executor implements retry timing and response
-// closure.
+// bedrockOptions binds regional credentials and transport diagnostics.
 func (r *Runtime) bedrockOptions(ctx context.Context, output HTTPBoundary, provider *gatewayprovider.ExecutionProvider, modelID, region string, stream bool, signer *bedrock.BedrockSigner, apiKey, proxyURL string) bedrock.RequestOptions {
 	options := bedrock.RequestOptions{ModelID: modelID, Region: region, Stream: stream, Signer: signer, APIKey: apiKey, APIKeyMode: provider.View().IsBedrockAPIKey(), Do: func(req *http.Request) (*http.Response, error) {
 		return r.dependencies.Transport.DoWithTLS(req, proxyURL, provider.Record.ID, provider.Record.Concurrency, nil)

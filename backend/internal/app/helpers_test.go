@@ -5539,7 +5539,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		Shared:           selectionShared,
 		SetProviderError: providerStore.SetError,
 	}, selectionOptions(cfg))
-	geminiChoices := provideGeminiSelection(selectionReads, selectionShared, cfg, nil)
+	geminiChoices := provideGeminiSelection(selectionReads, selectionShared, nil)
 	compatChoices := selection.NewCompatible(selection.CompatibleDependencies{
 		Generic:        genericChoices,
 		Gemini:         geminiChoices,
@@ -6068,15 +6068,13 @@ func buildProtocolLabAntigravityExecutor(
 	// Cap upstream error-response reads at 512 KiB so structured Google error JSON
 	// parses intact without unbounded memory allocation.
 	retry := &provideradapter.AntigravityRetry{
-		Health:         agHealth,
-		Policy:         health.Core,
-		Do:             transport.Do,
-		BaseURL:        resolveBase,
-		BaseURLs:       resolveBaseURLs,
-		BodyLimit:      func() int64 { return 512 << 10 },
-		LogConfig:      opts.LogConfig,
-		TruncateString: logredact.TruncateUTF8,
-		SafeURL:        logredact.SafeUpstreamURL,
+		Health:    agHealth,
+		Policy:    health.Core,
+		Do:        transport.Do,
+		BaseURL:   resolveBase,
+		BaseURLs:  resolveBaseURLs,
+		BodyLimit: func() int64 { return 512 << 10 },
+		SafeURL:   logredact.SafeUpstreamURL,
 	}
 	observer := &provideradapter.AntigravityErrorObserver{
 		Health:          agHealth,

@@ -39,11 +39,6 @@ type AntigravityRetryRequest struct {
 	// AntigravityRetry.Do
 	// with ProxyURL and the borrowed record ID/concurrency at callback time.
 	Do func(*http.Request) (*http.Response, error)
-	// LogConfig overrides the retry service logger selection when nonnil. Bind
-	// reads
-	// the selected callback once, capturing body-logging enablement and its
-	// diagnostic byte limit.
-	LogConfig func() (bool, int)
 	// PolicyModelFallback supplies custom policy model matching when final
 	// admission
 	// returns an empty or whitespace-only model. It is used exactly as supplied.
@@ -117,43 +112,25 @@ type AntigravityRetry struct {
 	// The value is passed to LimitReader exactly; callers configure its
 	// intended positive byte limit.
 	BodyLimit func() int64
-	// LogConfig supplies body logging when the attempt did not override it. Bind
-	// reads it once; absent callbacks leave logging fields at their zero values.
-	LogConfig func() (bool, int)
-	// TruncateString truncates platform diagnostic strings when that logging
-	// path is
-	// reached. Configure it together with enabled body logging and its
-	// selected byte limit.
-	TruncateString func(string, int) string
 	// SafeURL supplies a safe upstream URL diagnostic for platform observations.
 	// Configure it before the retry loop reaches its URL logging or
 	// observation path.
 	SafeURL func(string) string
 }
 
-// WithDo returns a shallow copy of s configured with do as its default
-// transport callback while sharing s's initialized CapacityTracker without
-// copying sync.Once state.
+// WithDo gives this attempt its own transport, retaining shared health services.
 func (s *AntigravityRetry) WithDo(do func(*http.Request, string, int64, int) (*http.Response, error)) *AntigravityRetry {
 	if s == nil {
 		return &AntigravityRetry{Do: do}
 	}
-	return &AntigravityRetry{
-		Health:         s.Health,
-		Policy:         s.Policy,
-		Do:             do,
-		BaseURL:        s.BaseURL,
-		BaseURLs:       s.BaseURLs,
-		BodyLimit:      s.BodyLimit,
-		LogConfig:      s.LogConfig,
-		TruncateString: s.TruncateString,
-		SafeURL:        s.SafeURL,
-	}
+	copy := *s
+	copy.Do = do
+	return &copy
 }
 
 // Bind constructs platform input and callbacks for one Antigravity attempt.
 // The provider record and body remain borrowed, and reached service dependencies
-// must be configured. Attempt transport and logging can override service defaults;
+// must be configured. Attempt transport can override the service default.
 // Changed, Observe, SetError and ClearSticky receive nil-safe notification
 // wrappers.
 //
@@ -228,7 +205,7 @@ func (s *AntigravityRetry) Bind(p AntigravityRetryRequest) (*antigravity.RetryAd
 				req.Header.Set("User-Agent", agent)
 			}
 		},
-		TruncateString: s.TruncateString, TruncateForLog: logredact.TruncateLine, SafeURL: s.SafeURL,
+		TruncateForLog: logredact.TruncateLine, SafeURL: s.SafeURL,
 		ReadErrorBody: func(resp *http.Response) []byte {
 			if resp == nil || resp.Body == nil {
 				return nil
@@ -267,11 +244,6 @@ func (s *AntigravityRetry) Bind(p AntigravityRetryRequest) (*antigravity.RetryAd
 		CreditsFailure:       func(model string, resp *http.Response, err error) { s.creditsFailure(p, model, resp, err); changed() },
 		Internal500Exhausted: func() { s.Health.HandleInternal500RetryExhausted(p.Context, p.Prefix, value); changed() },
 		ResetInternal500:     func() { s.Health.ResetInternal500Counter(p.Context, p.Prefix, value.ID) },
-	}
-	if p.LogConfig != nil {
-		options.LogBody, options.LogMaxBytes = p.LogConfig()
-	} else if s.LogConfig != nil {
-		options.LogBody, options.LogMaxBytes = s.LogConfig()
 	}
 	return &antigravity.RetryAdapter{Options: options}, input
 }

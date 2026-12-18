@@ -142,9 +142,7 @@ type Options struct {
 	ResponseTTL time.Duration // response binding lifetime
 }
 
-// DefaultOptions returns startup defaults for callers that omit process
-// configuration. Bindings last one hour, legacy sticky reads and writes are
-// enabled, and load-batch selection uses bounded sticky and fallback waits.
+// DefaultOptions supplies one-hour bindings and bounded waits.
 func DefaultOptions() Options {
 	return Options{
 		Scheduling: schedulercore.FlowOptions{StickySessionMaxWaiting: 3, StickySessionWaitTimeout: 45 * time.Second, FallbackWaitTimeout: 30 * time.Second, FallbackMaxWaiting: 100, LoadBatchEnabled: true},

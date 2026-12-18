@@ -19,7 +19,7 @@ func TestSchedulerRuntimeBindingKeepsSharedState(t *testing.T) {
 	shared := Shared{Feedback: feedback, Parameters: settings}
 	messages := NewGeneric(GenericDependencies{Shared: shared}, DefaultOptions())
 	openai := NewCompatible(CompatibleDependencies{Shared: shared}, DefaultOptions())
-	gemini := NewGemini(GeminiDependencies{Shared: shared}, DefaultOptions())
+	gemini := NewGemini(GeminiDependencies{Shared: shared})
 	diagnostics := NewDiagnostics(nil, shared, messages, openai)
 	require.Same(t, feedback, messages.advancedSchedulerStats())
 	require.Same(t, feedback, openai.openaiProviderStats)

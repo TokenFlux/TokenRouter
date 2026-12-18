@@ -21,7 +21,6 @@ import (
 
 // retry_loop.go dispatches Antigravity requests and interprets structured
 // limits. Only a changed credit request or endpoint can replay locally.
-
 const (
 	SmartRetryActionContinue      SmartRetryAction = iota // continue ordinary retry handling
 	SmartRetryActionBreakWithResp                         // return selected response or failure
@@ -71,7 +70,7 @@ type RetryInput struct {
 	// precheck.
 	ModelLimited func(context.Context, string) bool
 	// ModelRemaining reads remaining local-window time for nonempty
-	// RequestedModel; credit injection or single-provider mode can bypass the
+	// RequestedModel. An authorized credit request can bypass the
 	// observed delay.
 	ModelRemaining func(context.Context, string) time.Duration
 }
@@ -104,16 +103,6 @@ type RetryOptions struct {
 	// ApplyHeaders adjusts every normal, smart, and credit retry request after
 	// construction and before dispatch; required on each selected request path.
 	ApplyHeaders func(*http.Request)
-	// LogBody permits captured upstream detail in retry observations; formatted
-	// body logging elsewhere follows its own supplied truncation callback.
-	LogBody bool
-	// LogMaxBytes overrides the positive observation-detail byte allowance; zero
-	// or negative values use the loop two-KiB default when detail logging
-	// participates.
-	LogMaxBytes int
-	// TruncateString bounds observation detail when LogBody is true, using the
-	// selected byte allowance for captured upstream text.
-	TruncateString func(string, int) string
 	// TruncateForLog formats bounded diagnostic response prefixes on selected
 	// retry paths; callers provide the sanitizer used by their logging policy.
 	TruncateForLog func([]byte, int) string
@@ -125,7 +114,7 @@ type RetryOptions struct {
 	// provider effects are owned by the callback and do not replace response
 	// ownership.
 	Observe func(RetryObservation)
-	// SetError records exhausted normal transport failure after retries; required
+	// SetError records terminal transport failure; required
 	// on that terminal path before the wrapped request error returns.
 	SetError func(int, string, string)
 	// ReadErrorBody captures normal HTTP failure bytes; the main loop closes that
@@ -312,9 +301,7 @@ func (s *RetryAdapter) HandleSmartRetry(p RetryInput, resp *http.Response, respB
 		}
 	}
 
-	// Select same-provider retry for short structured waits or capacity, keeping
-	// capacity on its independent attempt budget instead of consuming the
-	// ordinary retry count.
+	// The outer policy handles short waits and capacity errors.
 	return &SmartRetryResult{Action: SmartRetryActionContinue}
 }
 
@@ -336,7 +323,7 @@ func (s *RetryAdapter) AntigravityRetryLoop(p RetryInput) (*AntigravityRetryLoop
 		}
 	}
 
-	// Combine local remaining time with the rewritten-credit observation and
+	// Respect an existing model window unless the request now uses credits.
 	if p.RequestedModel != "" {
 		if remaining := p.ModelRemaining(p.Ctx, p.RequestedModel); remaining > 0 {
 			// A successfully injected credit body can proceed through a local model

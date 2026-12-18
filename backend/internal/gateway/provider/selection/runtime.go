@@ -78,9 +78,8 @@ type Compatible struct {
 	picker     pickerEngine // shared advanced selector
 }
 
-// Gemini holds dependencies for slot-free Gemini and mixed-pool selection.
+// Gemini supports quota checks and metadata endpoints only.
 type Gemini struct {
-	options             Options                   // startup Gemini options
 	providerRepo        Providers                 // Gemini provider reads
 	groupRepo           Groups                    // admitted group reads
 	schedulerSnapshot   Snapshots                 // Gemini candidate snapshots
@@ -191,12 +190,9 @@ func NewCompatible(deps CompatibleDependencies, options Options) *Compatible {
 	}
 }
 
-// NewGemini binds supplied provider, group, cache, quota, feedback, and
-// parameter instances for Gemini selection. Options remain the caller's startup
-// values, and provider choice uses the shared slot-free Gemini scheduling core.
-func NewGemini(deps GeminiDependencies, options Options) *Gemini {
+// NewGemini binds quota and AI Studio metadata dependencies.
+func NewGemini(deps GeminiDependencies) *Gemini {
 	return &Gemini{
-		options:           options,
 		providerRepo:      deps.Providers,
 		groupRepo:         deps.Groups,
 		schedulerSnapshot: deps.Snapshot,

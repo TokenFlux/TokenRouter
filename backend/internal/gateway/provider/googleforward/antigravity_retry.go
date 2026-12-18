@@ -62,13 +62,6 @@ func (s *Antigravity) antigravityRetryAdapter(p antigravityRetryLoopParams) (*an
 			return resp, err
 		},
 
-		LogConfig: func() (bool, int) {
-			if !s.Options.Configured {
-				return false, 0
-			}
-			return s.Options.LogErrorBody, s.Options.LogErrorBodyMaxBytes
-		},
-
 		Changed: func(record *providercore.Record) { p.provider.Record.Extra = record.Extra },
 
 		Observe: func(o antigravity.RetryObservation) {

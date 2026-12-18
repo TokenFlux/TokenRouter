@@ -32,7 +32,7 @@ import (
 // output begins.
 
 // These values identify proxy body-size failures and generic access-state
-// client text, while default and maximum delays bound eligible OAuth 429 retries.
+// client text.
 const (
 	openAIRequestBodyTooLargeReason              = forwardcore.GatewayFailureReason("openai_request_body_too_large")
 	openAIUpstreamAccessUnavailableClientMessage = "Upstream access is temporarily unavailable, please retry later"

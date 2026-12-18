@@ -422,7 +422,7 @@ func MessagesMetadataSession(claudeSessionID, sessionHash, promptCacheKey, reqMo
 	// affinity and cache input separate.
 	if promptCacheKey == "" {
 		if claudeSessionID != "" {
-			return currentSessionHash(claudeSessionID), promptCacheKey
+			return scheduler.DeriveSessionHash(claudeSessionID), promptCacheKey
 		}
 	}
 	if sessionHash != "" {
@@ -430,15 +430,7 @@ func MessagesMetadataSession(claudeSessionID, sessionHash, promptCacheKey, reqMo
 	}
 	if userID := strings.TrimSpace(gjson.GetBytes(body, "metadata.user_id").String()); userID != "" {
 		seed := reqModel + "-" + userID
-		sessionHash = currentSessionHash(seed)
+		sessionHash = scheduler.DeriveSessionHash(seed)
 	}
 	return sessionHash, promptCacheKey
-}
-
-// currentSessionHash returns the scheduler's current hash for the supplied seed.
-// The scheduler trims input and returns empty for blank text; this helper discards
-// the legacy hash because MessagesMetadataSession consumes the current value.
-func currentSessionHash(seed string) string {
-	current := scheduler.DeriveSessionHash(seed)
-	return current
 }

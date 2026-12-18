@@ -333,7 +333,7 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 		}
 	}
 	if previousResponseID != "" {
-		previousResponseHash := entrySeedHash(previousResponseID)
+		previousResponseHash := scheduler.DeriveSessionHash(previousResponseID)
 		if err := p.Isolate(ctx, "openai_previous_response", previousResponseHash); err != nil {
 			p.IsolationError(ctx, err)
 			p.Close(1008, p.IsolationReason(err))
@@ -627,7 +627,7 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 					if p.ClassifyPrevious(payloadPreviousResponseID) == "message_id" {
 						return payload, p.CloseError(1008, "previous_response_id must be a response.id (resp_*), not a message id", nil)
 					}
-					previousResponseHash := entrySeedHash(payloadPreviousResponseID)
+					previousResponseHash := scheduler.DeriveSessionHash(payloadPreviousResponseID)
 					if err := p.Isolate(ctx, "openai_previous_response", previousResponseHash); err != nil {
 						p.IsolationError(ctx, err)
 						return payload, p.CloseError(1008, p.IsolationReason(err), err)

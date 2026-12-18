@@ -45,9 +45,7 @@ type ExchangeOptions struct {
 	// diagnostics
 	Stream, DebugHeaders          bool
 	BudgetTokens, BudgetMaxTokens int
-	// MaxElapsed bounds follow-up tool-downgrade recovery dispatches and clips
-	// status-retry delays, while initial HTTP 400 signature and budget repairs
-	// proceed whenever the request context remains live.
+	// MaxElapsed bounds follow-up repairs to rejected tool history.
 	MaxElapsed time.Duration
 	// Context supplies each built request's context and a release function.
 	// Release runs immediately after Build and before Do, so it must leave that
@@ -59,9 +57,7 @@ type ExchangeOptions struct {
 	Build func(context.Context, []byte) (*http.Request, []byte, error)
 	// provider HTTP dispatch callback
 	Do func(*http.Request) (*http.Response, error)
-	// ReadErrorBody consumes diagnostic bytes from an error response. Exchange
-	// decides when to close or reconstruct the consumed body; failed
-	// status-retry reads still allow retry observation.
+	// ReadErrorBody captures the rejection evidence before modifying the payload.
 	ReadErrorBody func(*http.Response) ([]byte, error)
 	// ShouldRectify decides whether an initial HTTP 400 enters signature
 	// recovery. IsSignatureError checks the later thinking-filtered response
@@ -110,9 +106,7 @@ type ExchangeOptions struct {
 // the original response remains selected with its reader at the resulting
 // position.
 //
-// Other retryable statuses close their bodies before a context-aware delay
-// selected under the elapsed budget. Context release follows request building
-// and precedes Do, so its callback must leave the built request usable.
+// Ordinary errors return to the outer execution policy.
 func Exchange(ctx context.Context, body []byte, options ExchangeOptions) (*http.Response, []byte, error) {
 	var resp *http.Response
 	lastWireBody := body
@@ -178,7 +172,7 @@ func Exchange(ctx context.Context, body []byte, options ExchangeOptions) (*http.
 
 				// Allow the initial signature recovery whenever the request
 				// context remains active, even if uploading a multi-megabyte
-				// payload already exceeded the 10s keepalive and status-retry
+				// payload already exceeded the 10s initial recovery
 				// budget. Bound any subsequent tool-downgrade retry from
 				// recoveryStart instead.
 				if ctx.Err() != nil {

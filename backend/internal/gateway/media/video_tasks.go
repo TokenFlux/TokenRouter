@@ -130,13 +130,6 @@ func NewVideoTasks(owners session.GatewayCache, billing session.GrokVideoBilling
 	return &VideoTasks{owners: owners, billing: billing, options: options}
 }
 
-// videoSessionHash returns the scheduler's current session digest for the
-// supplied seed.
-func videoSessionHash(seed string) string {
-	current := scheduler.DeriveSessionHash(seed)
-	return current
-}
-
 // videoSessionCacheKey trims a nonblank video session hash and prefixes it
 // for the OpenAI session-provider cache. Blank input returns empty,
 // allowing callers to reject an unavailable owner key before cache access.
@@ -172,7 +165,7 @@ func GrokMediaVideoRequestSessionHash(requestID string, userID, apiKeyID int64) 
 		return ""
 	}
 	ownerSeed := fmt.Sprintf("%d:%d:%s", userID, apiKeyID, requestID)
-	return "grok-video:" + videoSessionHash(ownerSeed)
+	return "grok-video:" + scheduler.DeriveSessionHash(ownerSeed)
 }
 
 // BindGrokMediaVideoRequestProvider requests provider and owner-group
