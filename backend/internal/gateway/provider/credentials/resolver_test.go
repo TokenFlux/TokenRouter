@@ -1,4 +1,4 @@
-package provider_test
+package credentials_test
 
 import (
 	"context"
@@ -20,6 +20,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaycredentials "github.com/TokenFlux/TokenRouter/internal/gateway/provider/credentials"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/querycache"
@@ -380,7 +381,7 @@ func newRequestCredentialsFixture(store gatewayprovider.ExecutionProviderStore, 
 		source.Grok = tokens.GetAccessToken
 		recovery.Invalidate = tokens.InvalidateToken
 	}
-	return &gatewayhttp.RequestCredentialExecutor{Runtime: &gatewayprovider.RequestCredentials{Source: source, HasGrokTokenSource: tokens != nil, Recovery: recovery, Runtime: blocks}}
+	return &gatewayhttp.RequestCredentialExecutor{Runtime: &gatewaycredentials.Resolver{Source: source, HasGrokTokenSource: tokens != nil, Recovery: recovery, Runtime: blocks}}
 }
 
 // newCredentialMutationHold creates one controlled provider mutation-lock

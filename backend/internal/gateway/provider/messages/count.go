@@ -10,6 +10,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewayhealth "github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
@@ -162,7 +163,7 @@ func (a *countAttempt) UnsupportedCount(status int, body []byte) bool {
 func (a *countAttempt) CountHealth(ctx context.Context, status int, headers map[string][]string, body []byte, model string) failover.ErrorDecision {
 	d := providercore.ErrorDecisionWithoutPersistence(gatewayprovider.ExecutionErrorPolicy(a.provider), status)
 	if a.s.dependencies.Health != nil {
-		d = gatewayprovider.ApplyExecutionHealth(ctx, a.s.dependencies.Health, a.provider, gatewayprovider.HealthObservationFromContext(ctx, status, headers, body, []string{model}))
+		d = gatewayprovider.ApplyExecutionHealth(ctx, a.s.dependencies.Health, a.provider, gatewayhealth.FromContext(ctx, status, headers, body, []string{model}))
 	}
 	return failover.ErrorDecision{
 		Generic:           d.ShouldReturnGenericError(),

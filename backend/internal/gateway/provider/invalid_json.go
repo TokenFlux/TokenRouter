@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
+	gatewayhealth "github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
@@ -48,9 +49,9 @@ func (a invalidJSONObservation) Health(ctx context.Context, status int, body []b
 	d := providercore.ErrorDecisionWithoutPersistence(ExecutionErrorPolicy(a.provider), status)
 	if a.rateLimit != nil && a.provider != nil {
 		if len(models) > 0 {
-			d = ApplyExecutionHealth(ctx, a.rateLimit, a.provider, HealthObservationFromContext(ctx, status, a.headers, body, []string{models[0]}))
+			d = ApplyExecutionHealth(ctx, a.rateLimit, a.provider, gatewayhealth.FromContext(ctx, status, a.headers, body, []string{models[0]}))
 		} else {
-			d = ApplyExecutionHealth(ctx, a.rateLimit, a.provider, HealthObservationFromContext(ctx, status, a.headers, body, nil))
+			d = ApplyExecutionHealth(ctx, a.rateLimit, a.provider, gatewayhealth.FromContext(ctx, status, a.headers, body, nil))
 		}
 	}
 	return failover.ErrorDecision{Generic: d.ShouldReturnGenericError(), RetrySameProvider: d.RetryableOnSameProvider(ExecutionErrorPolicy(a.provider), status)}

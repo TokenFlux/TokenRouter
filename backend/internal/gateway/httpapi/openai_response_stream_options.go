@@ -12,6 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewayhealth "github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	responseprotocol "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -70,9 +71,11 @@ func (p *OpenAIResponseOutput) StreamOptions(ctx context.Context, c *gin.Context
 		MarkCommitted:       func() { MarkResponseCommitted(c) },
 		ClientOutputStarted: func(started bool) bool { return OpenAIStreamClientOutputStarted(c, started) },
 
-		ClearDisconnect: func() { gatewayprovider.ClearProxyStreamDisconnect(p.ProxyCircuit, provider) },
+		ClearDisconnect: func() {
+			gatewayhealth.ClearProxyStreamDisconnect(p.ProxyCircuit, provider.View())
+		},
 		RecordDisconnect: func(err error, requestID string) {
-			gatewayprovider.RecordProxyStreamDisconnect(p.ProxyCircuit, provider, err, requestID)
+			gatewayhealth.RecordProxyStreamDisconnect(p.ProxyCircuit, provider.View(), err, requestID)
 		},
 		TerminalSideEffects: func(body []byte, message string, headers http.Header, model string) {
 			p.TerminalProviderEffects(c, provider, body, message, headers, model)

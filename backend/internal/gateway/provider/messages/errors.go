@@ -10,6 +10,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewayhealth "github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -85,7 +86,7 @@ func (e *errorExchange) Health(ctx context.Context, status int, models []string)
 		} else {
 			models = nil
 		}
-		decision = gatewayadapter.ApplyExecutionHealth(ctx, e.runtime.dependencies.Health, e.target, gatewayadapter.HealthObservationFromContext(ctx, status, e.response.Header, e.body, models))
+		decision = gatewayadapter.ApplyExecutionHealth(ctx, e.runtime.dependencies.Health, e.target, gatewayhealth.FromContext(ctx, status, e.response.Header, e.body, models))
 	}
 	return e.decision(decision, status)
 }
@@ -189,7 +190,7 @@ func (r *Runtime) failoverHealth(ctx context.Context, response *http.Response, t
 	} else {
 		models = nil
 	}
-	return gatewayadapter.ApplyExecutionHealth(ctx, r.dependencies.Health, target, gatewayadapter.HealthObservationFromContext(ctx, response.StatusCode, response.Header, body, models))
+	return gatewayadapter.ApplyExecutionHealth(ctx, r.dependencies.Health, target, gatewayhealth.FromContext(ctx, response.StatusCode, response.Header, body, models))
 }
 
 // claudeScopeError recognizes both Claude Code authorization phrases in

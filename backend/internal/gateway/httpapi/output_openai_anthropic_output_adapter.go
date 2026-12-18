@@ -15,6 +15,7 @@ import (
 	egressadapter "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewayhealth "github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
@@ -225,7 +226,7 @@ func (p *OpenAIResponseOutput) convertedAnthropicStreamFailure(
 				ctx,
 				upHealth,
 				provider,
-				gatewayprovider.HealthObservationFromContext(ctx, semanticStatus, respHeaders, payload, []string{upstreamModel}),
+				gatewayhealth.FromContext(ctx, semanticStatus, respHeaders, payload, []string{upstreamModel}),
 			)
 		}
 	}

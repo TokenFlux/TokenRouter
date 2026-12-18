@@ -7,6 +7,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaycredentials "github.com/TokenFlux/TokenRouter/internal/gateway/provider/credentials"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	xai "github.com/TokenFlux/TokenRouter/internal/upstream/grok"
@@ -45,7 +46,7 @@ func HealthyGrokOAuthProvider(id int64, token string) *gatewayadapter.ExecutionP
 // sources are updated in place, so callers finish setup before sharing them.
 // Store reads and token invalidation are installed only when their
 // dependencies exist.
-func RequestCredentials(store gatewayadapter.ExecutionProviderStore, source *provider.OpenAIExecutionCredentials, tokens *provider.GrokTokenSource, blocks *provider.RuntimeBlockState) *gatewayadapter.RequestCredentials {
+func RequestCredentials(store gatewayadapter.ExecutionProviderStore, source *provider.OpenAIExecutionCredentials, tokens *provider.GrokTokenSource, blocks *provider.RuntimeBlockState) *gatewaycredentials.Resolver {
 	if blocks == nil {
 		blocks = provider.NewRuntimeBlockState(time.Now)
 	}
@@ -64,5 +65,5 @@ func RequestCredentials(store gatewayadapter.ExecutionProviderStore, source *pro
 		source.Grok = tokens.GetAccessToken
 		recovery.Invalidate = tokens.InvalidateToken
 	}
-	return &gatewayadapter.RequestCredentials{Source: source, HasGrokTokenSource: tokens != nil, Recovery: recovery, Runtime: blocks}
+	return &gatewaycredentials.Resolver{Source: source, HasGrokTokenSource: tokens != nil, Recovery: recovery, Runtime: blocks}
 }

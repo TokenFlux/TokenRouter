@@ -75,6 +75,8 @@ backend/
 │   │   ├── promptpolicy/                                用户提示词替换及运行规则缓存
 │   │   ├── provider/                                    组合提供商、路由、传输与平台执行的具体适配
 │   │   │   ├── generatecontent/                         Gemini 与 Antigravity 请求准备和协议执行适配
+│   │   │   ├── credentials/                             请求内令牌获取、失败恢复及共享身份封锁
+│   │   │   ├── health/                                  请求健康证据与代理断流反馈
 │   │   │   ├── chat/                                    Chat 原生与转换请求执行
 │   │   │   ├── images/                                  网关与创作台共享的生图 IR 适配、上游执行、健康与诊断
 │   │   │   ├── messages/                                Anthropic Messages、计数和兼容协议执行适配

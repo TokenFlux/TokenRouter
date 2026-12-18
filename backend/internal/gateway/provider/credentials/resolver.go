@@ -1,4 +1,4 @@
-package provider
+package credentials
 
 import (
 	"context"
@@ -7,11 +7,12 @@ import (
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
+	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
-// request_credentials.go acquires provider credentials and chooses Grok
+// resolver.go acquires provider credentials and chooses Grok
 // recovery or stop decisions within the request budget.
 // Grok OAuth credential failures can race with refresh, provider disablement,
 // and request cancellation. Acquisition uses one request-owned budget across
@@ -27,9 +28,9 @@ import (
 // configuration and uncertain shared-state updates stop provider switching;
 // changed provider eligibility can allow another target.
 
-// RequestCredentials combines token resolution, Grok recovery, and shared
+// Resolver combines token resolution, Grok recovery, and shared
 // runtime blocking for requests.
-type RequestCredentials struct {
+type Resolver struct {
 	// shared execution credential resolver
 	Source *providercore.OpenAIExecutionCredentials
 	// HasGrokTokenSource reports app binding availability. A false value stops
@@ -41,9 +42,9 @@ type RequestCredentials struct {
 	Runtime *providercore.RuntimeBlockState
 }
 
-// CredentialObserver associates credential failure classification with the
+// Observer associates credential failure classification with the
 // current request diagnostics.
-type CredentialObserver interface {
+type Observer interface {
 	// ObserveCredentialFailure records the provider ID and sanitized classification
 	// for this request. The caller retains private snapshot evidence for conditional
 	// state updates; that evidence is excluded from serialized diagnostic data.
@@ -63,7 +64,7 @@ type CredentialObserver interface {
 // request, provider, or shared scope and reported through output before a
 // sanitized failover error is returned.
 // @project-doc docs/interfaces/grok_upstream.md#grok_account_contract
-func (s *RequestCredentials) Resolve(ctx context.Context, state *requeststate.CredentialBudget, output CredentialObserver, provider *ExecutionProvider) (string, string, error) {
+func (s *Resolver) Resolve(ctx context.Context, state *requeststate.CredentialBudget, output Observer, provider *gatewayprovider.ExecutionProvider) (string, string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -71,7 +72,7 @@ func (s *RequestCredentials) Resolve(ctx context.Context, state *requeststate.Cr
 		return "", "", errors.New("provider is nil")
 	}
 	if !provider.View().IsGrokOAuth() {
-		return s.Source.Resolve(ctx, ExecutionRecord(provider))
+		return s.Source.Resolve(ctx, gatewayprovider.ExecutionRecord(provider))
 	}
 	if err := ctx.Err(); err != nil {
 		return "", "", err
@@ -110,7 +111,7 @@ func (s *RequestCredentials) Resolve(ctx context.Context, state *requeststate.Cr
 		})
 	}
 
-	token, kind, err := s.Source.Resolve(credentialCtx, ExecutionRecord(provider))
+	token, kind, err := s.Source.Resolve(credentialCtx, gatewayprovider.ExecutionRecord(provider))
 	if err == nil {
 		// Credential acquisition can finish after a failed identity was blocked.
 		// Recheck shared state before returning a token that may have become ineligible.
@@ -146,7 +147,7 @@ func (s *RequestCredentials) Resolve(ctx context.Context, state *requeststate.Cr
 	// Conditional recovery compares the failed credential observation with current
 	// storage. A fresh token can replace this failure while stale side effects are rejected.
 	if class.Permanent || class.Transient {
-		freshToken, mutationErr := s.Recovery.Apply(credentialCtx, ExecutionRecord(provider), credentialMutation(class))
+		freshToken, mutationErr := s.Recovery.Apply(credentialCtx, gatewayprovider.ExecutionRecord(provider), credentialMutation(class))
 		if freshToken != "" {
 			return freshToken, "oauth", nil
 		}
@@ -193,7 +194,7 @@ func (s *RequestCredentials) Resolve(ctx context.Context, state *requeststate.Cr
 // observer and creates a sanitized provider-auth failover error. provider must
 // be nonnil when observing; the class supplies scope, reason, and
 // next-provider action, while client text stays generic.
-func credentialFailover(output CredentialObserver, provider *ExecutionProvider, class failover.GrokCredentialFailure) error {
+func credentialFailover(output Observer, provider *gatewayprovider.ExecutionProvider, class failover.GrokCredentialFailure) error {
 	if strings.TrimSpace(class.Message) == "" {
 		class.Message = "Grok OAuth credentials are unavailable"
 	}
@@ -224,9 +225,9 @@ func credentialMutation(class failover.GrokCredentialFailure) providercore.GrokC
 // blocked checks the runtime block against the provider ID and current
 // credential identity. Nil service or target returns false, and Runtime owns
 // missing-state handling and identity-mismatch recovery.
-func (s *RequestCredentials) blocked(value *ExecutionProvider) bool {
+func (s *Resolver) blocked(value *gatewayprovider.ExecutionProvider) bool {
 	if s == nil || value == nil {
 		return false
 	}
-	return s.Runtime.Blocked(value.Record.ID, func() string { return providercore.RefreshCredentialIdentity(ExecutionRecord(value)) })
+	return s.Runtime.Blocked(value.Record.ID, func() string { return providercore.RefreshCredentialIdentity(gatewayprovider.ExecutionRecord(value)) })
 }

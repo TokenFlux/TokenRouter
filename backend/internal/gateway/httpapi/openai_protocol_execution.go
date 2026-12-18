@@ -10,6 +10,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaycredentials "github.com/TokenFlux/TokenRouter/internal/gateway/provider/credentials"
 	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -34,7 +35,7 @@ type OpenAITextExecutor struct {
 	Output   *OpenAIResponseOutput // shared response output bindings
 	Grok     *GrokExecutor         // shared Grok execution adapter
 	// text execution credential resolver
-	Credentials *gatewayprovider.RequestCredentials
+	Credentials *gatewaycredentials.Resolver
 	// current fast-tier policy reader
 	FastPolicy *gatewayprovider.ExecutionFastPolicy
 	// Continuation and PromptCache retain session state across attempts with

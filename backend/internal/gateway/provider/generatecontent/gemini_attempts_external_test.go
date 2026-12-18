@@ -25,6 +25,7 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
+	gatewayhealth "github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewaytelemetry "github.com/TokenFlux/TokenRouter/internal/gateway/telemetry"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
@@ -462,7 +463,7 @@ func TestCheckErrorPolicy_GeminiProviders(t *testing.T) {
 			repo := &gatewaytestkit.ErrorPolicyStore{}
 			svc := newUpstreamHealthForTest(repo, &generatecontent.Options{}, nil, providercore.HealthOptions{}, nil)
 
-			result := svc.CheckErrorPolicy(context.Background(), gatewayprovider.ExecutionRecord(tt.provider), gatewayprovider.HealthObservationFromContext(context.Background(), tt.statusCode, nil, tt.body, nil))
+			result := svc.CheckErrorPolicy(context.Background(), gatewayprovider.ExecutionRecord(tt.provider), gatewayhealth.FromContext(context.Background(), tt.statusCode, nil, tt.body, nil))
 			require.Equal(t, tt.expected, result)
 		})
 	}
@@ -657,7 +658,7 @@ func TestGeminiErrorPolicyIntegration(t *testing.T) {
 			headers := http.Header{}
 
 			if svc.Health != nil {
-				policy := svc.Health.CheckErrorPolicy(ctx, gatewayprovider.ExecutionRecord(provider), gatewayprovider.HealthObservationFromContext(ctx, statusCode, nil, respBody, []string{"gemini-2.5-pro"}))
+				policy := svc.Health.CheckErrorPolicy(ctx, gatewayprovider.ExecutionRecord(provider), gatewayhealth.FromContext(ctx, statusCode, nil, respBody, []string{"gemini-2.5-pro"}))
 				switch policy {
 				case providercore.ErrorPolicyCustomSkipped:
 					// CustomSkipped ends this local branch
@@ -669,7 +670,7 @@ func TestGeminiErrorPolicyIntegration(t *testing.T) {
 					handleErrorCalled = false
 					goto verify
 				case providercore.ErrorPolicyCustomMatched:
-					svc.Errors.Observe(ctx, gatewayprovider.ExecutionRecord(provider), statusCode, headers, respBody, gatewayprovider.HealthObservationFromContext(ctx, statusCode, headers, respBody, nil))
+					svc.Errors.Observe(ctx, gatewayprovider.ExecutionRecord(provider), statusCode, headers, respBody, gatewayhealth.FromContext(ctx, statusCode, headers, respBody, nil))
 					handleErrorCalled = true
 					gotFailover = true
 					goto verify
@@ -684,7 +685,7 @@ func TestGeminiErrorPolicyIntegration(t *testing.T) {
 			// health before checking status-based replay, allowing
 			// model scope and cooldown assertions to inspect that
 			// separate branch.
-			svc.Errors.Observe(ctx, gatewayprovider.ExecutionRecord(provider), statusCode, headers, respBody, gatewayprovider.HealthObservationFromContext(ctx, statusCode, headers, respBody, nil))
+			svc.Errors.Observe(ctx, gatewayprovider.ExecutionRecord(provider), statusCode, headers, respBody, gatewayhealth.FromContext(ctx, statusCode, headers, respBody, nil))
 			handleErrorCalled = true
 			if generatecontent.GeminiFailoverForTest(svc, statusCode) {
 				gotFailover = true
@@ -748,7 +749,7 @@ func TestGeminiErrorPolicy_NilRateLimitService(t *testing.T) {
 
 	// Health observation tolerates the missing policy observer.
 	require.NotPanics(t, func() {
-		svc.Errors.Observe(ctx, gatewayprovider.ExecutionRecord(provider), 500, http.Header{}, []byte(`error`), gatewayprovider.HealthObservationFromContext(ctx, 500, http.Header{}, []byte(`error`), nil))
+		svc.Errors.Observe(ctx, gatewayprovider.ExecutionRecord(provider), 500, http.Header{}, []byte(`error`), gatewayhealth.FromContext(ctx, 500, http.Header{}, []byte(`error`), nil))
 	})
 }
 
@@ -787,7 +788,7 @@ func TestHandleGeminiUpstreamError_CodeAssistCapacityExhaustedUsesTierCooldown(t
 	body := []byte(`{"error":{"code":429,"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","domain":"cloudcode-pa.googleapis.com","metadata":{"model":"gemini-3.1-pro-preview"},"reason":"MODEL_CAPACITY_EXHAUSTED"}],"message":"No capacity available for model gemini-3.1-pro-preview on the server","status":"RESOURCE_EXHAUSTED"}}`)
 
 	before := time.Now()
-	svc.Errors.Observe(context.Background(), gatewayprovider.ExecutionRecord(provider), http.StatusTooManyRequests, http.Header{}, body, gatewayprovider.HealthObservationFromContext(context.Background(), http.StatusTooManyRequests, http.Header{}, body, nil))
+	svc.Errors.Observe(context.Background(), gatewayprovider.ExecutionRecord(provider), http.StatusTooManyRequests, http.Header{}, body, gatewayhealth.FromContext(context.Background(), http.StatusTooManyRequests, http.Header{}, body, nil))
 	after := time.Now()
 
 	require.Equal(t, 1, repo.rateLimitCalls)
@@ -830,7 +831,7 @@ func TestHandleGeminiUpstreamError_ThirdPartyAPIKeyIgnoresOfficialQuotaMessage(t
 	}
 
 	before := time.Now()
-	svc.Errors.Observe(context.Background(), gatewayprovider.ExecutionRecord(provider), http.StatusTooManyRequests, http.Header{}, []byte(`{"error":{"code":429,"message":"Quota exceeded: 20 requests per day"}}`), gatewayprovider.HealthObservationFromContext(context.Background(), http.StatusTooManyRequests, http.Header{}, []byte(`{"error":{"code":429,"message":"Quota exceeded: 20 requests per day"}}`), nil))
+	svc.Errors.Observe(context.Background(), gatewayprovider.ExecutionRecord(provider), http.StatusTooManyRequests, http.Header{}, []byte(`{"error":{"code":429,"message":"Quota exceeded: 20 requests per day"}}`), gatewayhealth.FromContext(context.Background(), http.StatusTooManyRequests, http.Header{}, []byte(`{"error":{"code":429,"message":"Quota exceeded: 20 requests per day"}}`), nil))
 	after := time.Now()
 
 	require.Equal(t, 1, repo.rateLimitCalls)
@@ -959,7 +960,7 @@ func TestHandleGeminiUpstreamError_PoolMode429SkipsProviderLimit(t *testing.T) {
 			repo := &rateLimit429ProviderRepoStub{}
 			svc := newGeminiFixture(geminiDependencies{providerRepo: repo})
 
-			svc.Errors.Observe(context.Background(), gatewayprovider.ExecutionRecord(tt.provider), http.StatusTooManyRequests, http.Header{}, body, gatewayprovider.HealthObservationFromContext(context.Background(), http.StatusTooManyRequests, http.Header{}, body, nil))
+			svc.Errors.Observe(context.Background(), gatewayprovider.ExecutionRecord(tt.provider), http.StatusTooManyRequests, http.Header{}, body, gatewayhealth.FromContext(context.Background(), http.StatusTooManyRequests, http.Header{}, body, nil))
 
 			require.Equal(t, tt.wantCalls, repo.rateLimitCalls)
 		})

@@ -6,16 +6,16 @@
 // Start with:
 //   - execution_provider.go: execution targets and provider/protocol snapshots.
 //   - route_plan.go: candidate routes from group mappings and client protocols.
-//   - request_credentials.go: request credentials and failed recovery.
+//   - health_observation.go: platform health observations and classified failures.
 //
 // File groups:
-//   - execution_*.go, request_credentials.go,
+//   - execution_*.go,
 //     runtime_readers.go, and selection.go: targets, credentials, and selection results.
 //   - model_*.go, compact_models.go, and compatible_eligibility.go: mapping, catalog display, and request eligibility.
 //   - completion_*.go: completion snapshots and usage capture.
 //   - grok_*.go, qoder_*.go, and ollama_wire_policy.go: platform settings, encoding, and error policy.
 //   - openai_*.go, responses_*.go, and codex_request.go: request normalization and failures.
-//   - health_observation.go, proxy_response_feedback.go, failure_scope.go, and
+//   - health_observation.go, failure_scope.go, and
 //     invalid_json.go: provider health, proxy stream feedback, and failure classification.
 //   - image_intent.go, response_image_policy.go, and creative_*.go: image intent, permissions, and creative targets.
 //   - fast_policy.go, claude_cache_policy.go, thinking_request.go, and input_tokens.go: service tiers, Claude cache TTL policy, thinking fields, and input-token estimation.

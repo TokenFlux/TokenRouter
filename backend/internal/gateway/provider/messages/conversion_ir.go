@@ -20,6 +20,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/modeltrace"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewayhealth "github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
@@ -516,7 +517,7 @@ func (a *convertedAttempt) Health(ctx context.Context, status int, body []byte, 
 			ctx,
 			a.s.dependencies.Health,
 			a.provider,
-			gatewayprovider.HealthObservationFromContext(ctx, status, headers, body, []string{model}),
+			gatewayhealth.FromContext(ctx, status, headers, body, []string{model}),
 		)
 	}
 	return failover.ErrorDecision{
@@ -717,7 +718,7 @@ func (a *convertedAttempt) classifyStreamFailure(
 			ctx,
 			a.s.dependencies.Health,
 			a.provider,
-			gatewayprovider.HealthObservationFromContext(ctx, semanticStatus, headers, payload, []string{mappedModel}),
+			gatewayhealth.FromContext(ctx, semanticStatus, headers, payload, []string{mappedModel}),
 		)
 	}
 

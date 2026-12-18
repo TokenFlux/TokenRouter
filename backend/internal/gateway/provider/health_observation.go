@@ -5,7 +5,7 @@ import (
 	"net/http"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	gatewayhealth "github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -67,39 +67,13 @@ func ApplyGrokExecutionHealth(ctx context.Context, health *provideradapter.GrokH
 		return provider.UpstreamErrorDecision{Policy: provider.ErrorPolicyNone}
 	}
 	return health.ObserveError(ctx, target.View(), provideradapter.GrokHealthInput{
-		Observation:     HealthObservationFromContext(ctx, status, headers, body, models),
+		Observation:     gatewayhealth.FromContext(ctx, status, headers, body, models),
 		Models:          models,
 		QuotaModel:      teamModel,
 		TeamModel:       teamModel,
 		RequestScoped:   IsRequestScopedProviderFailure(target, status, body),
 		ServerTransient: IsTransientProviderFailure(status, body),
 	})
-}
-
-// HealthObservationFromContext captures response evidence and request hints
-// for provider health handling. Headers and body are borrowed, so callers keep
-// them stable while the health consumer reads.
-//
-// Model retains the first supplied argument verbatim and ModelProvided records
-// its presence, including an empty value. EffectiveModel uses the trimmed
-// nonblank first argument or the stored attempt hint; later arguments are
-// ignored. HandleDefault uses argument presence for model observation, while
-// temporary-rule checks use EffectiveModel.
-func HealthObservationFromContext(ctx context.Context, status int, headers http.Header, body []byte, models []string) provideradapter.HealthObservation {
-	input := provideradapter.HealthObservation{
-		Status:         status,
-		Headers:        headers,
-		Body:           body,
-		EffectiveModel: requeststate.HealthModel(ctx, models),
-		ModelProvided:  len(models) > 0,
-		Thinking:       requeststate.HealthThinking(ctx),
-		Effort:         requeststate.RoutingReasoningEffortFromContext(ctx),
-		ImagesEndpoint: requeststate.OpenAIImagesEndpointFromContext(ctx),
-	}
-	if len(models) > 0 {
-		input.Model = models[0]
-	}
-	return input
 }
 
 // ApplyExecutionHealth observes a provider copy and transfers credentials and
@@ -130,7 +104,7 @@ func ExecutionErrorPolicy(value *ExecutionProvider) *provider.Record {
 // suppressDefaultRateLimit controlling the caller's ordinary limit policy.
 func ApplyOpenAIResponseHealth(ctx context.Context, health *provideradapter.OpenAIResponseHealth, target *ExecutionProvider, status int, headers http.Header, body []byte, suppressDefaultRateLimit bool, models ...string) provider.UpstreamErrorDecision {
 	return health.Apply(ctx, target.View(), provideradapter.OpenAIResponseHealthInput{
-		Observation:              HealthObservationFromContext(ctx, status, headers, body, models),
+		Observation:              gatewayhealth.FromContext(ctx, status, headers, body, models),
 		Models:                   models,
 		SuppressDefaultRateLimit: suppressDefaultRateLimit,
 		ContentRejected:          IsContentPolicyRejection(body) || IsOpenAICyberWarningPayload(body, upstream.ExtractErrorMessage(body)),

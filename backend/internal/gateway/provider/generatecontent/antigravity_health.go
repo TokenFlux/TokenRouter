@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewayhealth "github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -109,7 +110,7 @@ func (s *Antigravity) handleUpstreamError(
 		Body:             body,
 		RequestedModel:   model,
 		Thinking:         requeststate.HealthThinking(ctx),
-		OtherObservation: gatewayprovider.HealthObservationFromContext(ctx, status, headers, body, nil),
+		OtherObservation: gatewayhealth.FromContext(ctx, status, headers, body, nil),
 	}
 	// Give this observer the current binding identity. Cache deletion
 	// errors are discarded by this callback, allowing model-health

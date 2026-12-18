@@ -16,6 +16,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewayhealth "github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	logger "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
@@ -389,7 +390,7 @@ func (s *Gemini) checkErrorPolicyInLoop(
 		Header:     resp.Header.Clone(),
 		Body:       io.NopCloser(bytes.NewReader(body)),
 	}
-	policy := s.Health.CheckErrorPolicy(ctx, gatewayprovider.ExecutionRecord(provider), gatewayprovider.HealthObservationFromContext(ctx, resp.StatusCode, nil, body, []string{mappedModel}))
+	policy := s.Health.CheckErrorPolicy(ctx, gatewayprovider.ExecutionRecord(provider), gatewayhealth.FromContext(ctx, resp.StatusCode, nil, body, []string{mappedModel}))
 	if policy == providercore.ErrorPolicyTempUnscheduled {
 		// Carry the applied temporary-policy marker on the rebuilt
 		// response so final error handling recognizes the persisted
@@ -531,10 +532,10 @@ func (s *Gemini) applyGeminiUpstreamErrorPolicy(
 		// Shared provider health owns quota and retry evidence for providers that
 		// only borrow the Gemini encoding. Return its decision directly so Google
 		// quota observation cannot write a second deadline for this attempt.
-		return s.Health.ApplyUpstreamError(ctx, gatewayprovider.ExecutionRecord(provider), gatewayprovider.HealthObservationFromContext(ctx, statusCode, headers, body, nil))
+		return s.Health.ApplyUpstreamError(ctx, gatewayprovider.ExecutionRecord(provider), gatewayhealth.FromContext(ctx, statusCode, headers, body, nil))
 	}
 	if s.Health != nil {
-		decision.Policy = s.Health.ApplyExplicitErrorPolicy(ctx, gatewayprovider.ExecutionRecord(provider), gatewayprovider.HealthObservationFromContext(ctx, statusCode, nil, body, []string{mappedModel}))
+		decision.Policy = s.Health.ApplyExplicitErrorPolicy(ctx, gatewayprovider.ExecutionRecord(provider), gatewayhealth.FromContext(ctx, statusCode, nil, body, []string{mappedModel}))
 		decision.StopScheduling = decision.Policy == providercore.ErrorPolicyCustomMatched || decision.Policy == providercore.ErrorPolicyTempUnscheduled
 	}
 	switch decision.Policy {
@@ -561,7 +562,7 @@ func ensureGeminiFunctionCallThoughtSignatures(body []byte) []byte {
 // decisions.
 func (s *Gemini) observeHealth(ctx context.Context, target *gatewayprovider.ExecutionProvider, status int, headers http.Header, body []byte) {
 	record := gatewayprovider.ExecutionRecord(target)
-	observation := gatewayprovider.HealthObservationFromContext(ctx, status, headers, body, nil)
+	observation := gatewayhealth.FromContext(ctx, status, headers, body, nil)
 	// Google quota classification applies only to Google accounts. A relay that
 	// borrows the Gemini encoding records Retry-After and administrator rules
 	// through shared provider health instead.

@@ -9,6 +9,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaycredentials "github.com/TokenFlux/TokenRouter/internal/gateway/provider/credentials"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -31,7 +32,7 @@ import (
 type GrokExecutor struct {
 	Attributes  *routing.ModelAttributeService      // resolved model capability service
 	FastPolicy  *gatewayadapter.ExecutionFastPolicy // request service-tier policy
-	Credentials *gatewayadapter.RequestCredentials  // shared request credential resolver
+	Credentials *gatewaycredentials.Resolver        // shared request credential resolver
 	Transport   httpclient.UpstreamTransport        // provider-isolated HTTP transport
 	Failure     *UpstreamTransportFailure           // transport failure presentation
 	Output      *OpenAIResponseOutput               // shared Responses output handling

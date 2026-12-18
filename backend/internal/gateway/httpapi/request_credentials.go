@@ -7,6 +7,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaycredentials "github.com/TokenFlux/TokenRouter/internal/gateway/provider/credentials"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -30,7 +31,7 @@ type CredentialObserver struct {
 
 // RequestCredentialExecutor binds shared credential resolution to media, WS, and text HTTP requests.
 type RequestCredentialExecutor struct {
-	Runtime *gatewayadapter.RequestCredentials // application credential lookup runtime
+	Runtime *gatewaycredentials.Resolver // application credential lookup runtime
 }
 
 // RequestCredentialBudget returns the request-shared credential budget,
