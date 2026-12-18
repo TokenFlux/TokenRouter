@@ -571,10 +571,10 @@ func TestGeminiImageInferenceUsesQualifiedTarget(t *testing.T) {
 	target, err := gatewayadapter.ProviderForProtocolAttempt(infer, &value)
 	require.NoError(t, err)
 	require.Equal(t, images, target.Route.Protocol())
-	require.True(t, target.Route.Image())
+	require.True(t, target.Route.Operation().IsImage())
 	require.Empty(t, value.Route.Protocol())
 	text, err := gatewayadapter.ProviderForProtocolAttempt(ctx, &value)
 	require.NoError(t, err)
 	require.Equal(t, protocol.ProtocolOpenAIResponses, text.Route.Protocol())
-	require.False(t, text.Route.Image())
+	require.False(t, text.Route.Operation().IsImage())
 }

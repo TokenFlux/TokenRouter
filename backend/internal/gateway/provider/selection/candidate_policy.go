@@ -365,7 +365,7 @@ func candidateOutputEligibility(ctx context.Context, value *gatewayadapter.Execu
 		}
 		return "protocol_unavailable"
 	}
-	imageRequired = imageRequired || target.Route.Image()
+	imageRequired = imageRequired || target.Route.Operation().IsImage()
 	if imageRequired && target.View().IsGrok() && !gatewayadapter.SupportsRequestCapability(ctx, target, provider.OpenAIEndpointCapabilityGrokMediaGeneration) {
 		return "capability_mismatch"
 	}

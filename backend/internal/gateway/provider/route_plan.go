@@ -144,7 +144,7 @@ func ProviderForProtocolAttempt(ctx context.Context, value *ExecutionProvider) (
 // IsImageAttempt distinguishes hosted image generation from a text request
 // that uses the same Responses protocol. Resolve the candidate before calling.
 func IsImageAttempt(ctx context.Context, target *ExecutionProvider) bool {
-	return target != nil && (target.Route.Image() || requeststate.ImageIntentFromContext(ctx).Explicit)
+	return target != nil && (target.Route.Operation().IsImage() || requeststate.ImageIntentFromContext(ctx).Explicit)
 }
 
 // ResolveImageCapabilities binds the final mapped model and exact protocol
@@ -152,7 +152,7 @@ func IsImageAttempt(ctx context.Context, target *ExecutionProvider) bool {
 // @project-doc docs/interfaces/protocol_capabilities.md#group_protocol_routes
 func ResolveImageCapabilities(ctx context.Context, target *ExecutionProvider, attrs *routing.ModelAttributeService) (routing.CandidatePlan, error) {
 	candidate, ok := target.Route.Candidate()
-	if !ok || !candidate.Image || candidate.Models.ProviderMappedModel == "" {
+	if !ok || !candidate.Operation.IsImage() || candidate.Models.ProviderMappedModel == "" {
 		return candidate, fmt.Errorf("missing image route plan")
 	}
 	resolved, err := ResolveModelAttributes(ctx, target, candidate.Models.ProviderMappedModel, attrs)

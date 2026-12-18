@@ -156,7 +156,7 @@ func (b *textSession) forwardGemini(requestCtx context.Context) textflow.Outcome
 		gatewayhttp.WriteGoogleError(b.c, http.StatusInternalServerError, "Failed to check model pricing")
 		return textflow.Outcome{Err: routeErr, Stop: true}
 	}
-	if b.acquireImage != nil && attemptProvider.Route.Image() && !b.acquireImage() {
+	if b.acquireImage != nil && attemptProvider.Route.Operation().IsImage() && !b.acquireImage() {
 		return textflow.Outcome{Stop: true, Err: errors.New("image generation concurrency limit exceeded")}
 	}
 	if b.action == "countTokens" {

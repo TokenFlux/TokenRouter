@@ -92,7 +92,7 @@ func prepareRequest(target *gatewayprovider.ExecutionProvider, original *ir.Requ
 		return imageAttempt{}, errors.New("multiple outputs or previews require a native image route")
 	}
 	candidate, ok := target.Route.Candidate()
-	if !ok || !candidate.Image || candidate.Models.ProviderMappedModel == "" {
+	if !ok || !candidate.Operation.IsImage() || candidate.Models.ProviderMappedModel == "" {
 		return imageAttempt{}, errors.New("resolved image route is required")
 	}
 	model := candidate.Models.ProviderMappedModel

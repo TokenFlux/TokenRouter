@@ -92,14 +92,12 @@ type RoutePlan struct {
 // CandidatePlan records the provider and protocol selected for one request
 // attempt.
 type CandidatePlan struct {
-	Image                bool                  // selected image operation, including hosted Responses
-	ModelMappingMatched  bool                  // one-hop provider mapping match
-	EffortMappingMatched bool                  // effort-scoped provider mapping match
-	Models               ModelChain            // attempt-specific model identity stages
-	ProviderID           int64                 // selected provider row identifier
-	GroupID              int64                 // authorized final group identifier
-	ClientProtocol       capability.ProtocolID // resolved client entry identity
-	UpstreamProtocol     capability.ProtocolID // selected provider execution protocol
+	ExecutionPlan
+	ModelMappingMatched  bool       // one-hop provider mapping match
+	EffortMappingMatched bool       // effort-scoped provider mapping match
+	Models               ModelChain // attempt-specific model identity stages
+	ProviderID           int64      // selected provider row identifier
+	GroupID              int64      // authorized final group identifier
 }
 
 // Mapping returns the retained group mapping, restriction settings, and billing
@@ -173,14 +171,12 @@ func (p RoutePlan) ResolveCandidate(candidate provider.ProviderSnapshot) (Candid
 	models := p.models
 	models.ProviderMappedModel = resolved.Model
 	return CandidatePlan{
-		Image:                p.imageIntent.Explicit || p.clientProtocol == protocol.ProtocolImagesGenerations || p.clientProtocol == protocol.ProtocolImagesEdits,
+		ExecutionPlan:        PlanExecution(p.clientProtocol, resolved.Protocol, p.imageIntent),
 		Models:               models,
 		ModelMappingMatched:  resolved.MappingMatched,
 		EffortMappingMatched: resolved.EffortMappingMatched,
 		ProviderID:           candidate.ID,
 		GroupID:              p.groupID,
-		ClientProtocol:       p.clientProtocol,
-		UpstreamProtocol:     resolved.Protocol,
 	}, true
 }
 

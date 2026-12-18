@@ -181,7 +181,7 @@ func (s *GrokExecutor) ForwardGrokMedia(
 	billingModel := requestInfo.Model
 	upstreamModel := billingModel
 	if endpoint.RequiresRequestBody() {
-		if route.Image {
+		if route.Operation.IsImage() {
 			billingModel = route.Models.ProviderMappedModel
 			upstreamModel = billingModel
 		} else {
@@ -278,7 +278,7 @@ func (s *GrokExecutor) ForwardGrokMedia(
 		},
 	}
 	var meta grokMediaUsageMetadata
-	if route.Image {
+	if route.Operation.IsImage() {
 		target.ConsumeImage = func(doc *images.Document) error {
 			meta.ImageCount = len(doc.Items)
 			meta.Usage = doc.Usage
