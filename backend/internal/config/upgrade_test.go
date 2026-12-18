@@ -391,7 +391,7 @@ scheduling:
 			if version == 1 {
 				raw = "gateway:\n  max_provider_switches: 6\n  max_account_switches_gemini: 7\n  openai_ws:\n    session_hash_read_old_fallback: true\n    session_hash_dual_write_old: true\n"
 			}
-			require.NoError(t, os.WriteFile(file, []byte(raw), 0600))
+			require.NoError(t, os.WriteFile(file, []byte(raw), 0o600))
 			doc, err := upgradeConfigFile(file, true, upgradeEnvironment{})
 			require.NoError(t, err)
 			require.Equal(t, "6", configPath(doc.Content[0], "gateway.failover.max_provider_switches").Value)

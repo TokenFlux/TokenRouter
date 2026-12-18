@@ -91,6 +91,7 @@ func migrateSnapshotPricingFields(value any) {
 		delete(node, "audio_stt_price_per_hour")
 		delete(node, "model_pricing")
 
+		delete(node, "fallback_group_id_on_invalid_request")
 		delete(node, "messages_dispatch_model_config")
 		delete(node, "opus_mapped_model")
 		delete(node, "sonnet_mapped_model")
