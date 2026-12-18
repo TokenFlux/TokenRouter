@@ -138,6 +138,35 @@ func TestAsConverted_SignatureRetryAndOrderInvariants(t *testing.T) {
 		sigMatch:  true,
 	}
 
+	// A valid signature message must not trigger a retry on a truncated
+	// response, even if the error extractor can already recognize it.
+	for _, tc := range []struct {
+		name    string
+		body    []byte
+		match   bool
+		retries int
+	}{
+		{"complete_after_read_failure", ports.errBody, true, 1},
+		{"truncated", ports.errBody[:len(ports.errBody)-1], true, 0},
+		{"unrelated", []byte(`{"error":{"message":"unknown model"}}`), false, 0},
+		{"second_object", []byte(string(ports.errBody) + `{}`), true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			trial := *ports
+			trial.errBody, trial.readErr, trial.sigMatch = tc.body, io.ErrUnexpectedEOF, tc.match
+			_, failure := AsConverted(context.Background(), protocolcore.ProtocolOpenAIResponses, &trial, ConversionInput{}, reqBody)
+			require.Equal(t, tc.retries, trial.sigRetryCount)
+			require.Len(t, trial.builtBodies, 1+tc.retries)
+			require.Equal(t, 1+tc.retries, trial.closeCount)
+			if tc.retries == 0 {
+				require.Error(t, failure)
+				require.Equal(t, 400, trial.clientStatus)
+			} else {
+				require.NoError(t, failure)
+			}
+		})
+	}
+
 	res, err := AsConverted(context.Background(), protocolcore.ProtocolOpenAIResponses, ports, ConversionInput{OAuth: true}, reqBody)
 	require.NoError(t, err)
 	require.NotNil(t, res)

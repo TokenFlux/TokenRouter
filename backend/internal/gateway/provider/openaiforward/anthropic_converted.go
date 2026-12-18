@@ -324,7 +324,7 @@ func ForwardConvertedAnthropic(
 	if resp.StatusCode == http.StatusBadRequest {
 		preReadBody, preReadMsg = p.ReadUpstreamError(resp)
 		preReadDone = true
-		if p.IsSignatureError(ctx, preReadBody) {
+		if protocolanthropic.CompleteErrorObject(preReadBody) && p.IsSignatureError(ctx, preReadBody) {
 			// Strip rejected historical thinking signatures losslessly via jsontext
 			// and retry once on the same provider before falling back to HTTP 400.
 			if strippedBase, stripped, losses := protocolanthropic.StripMessagesSignatureBlocksWithLosses(baseAnthropicBody, passback); stripped {

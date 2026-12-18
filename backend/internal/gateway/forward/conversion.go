@@ -197,10 +197,10 @@ func AsConverted(
 	var preReadErrBody []byte
 	preReadDone := false
 	if resp.StatusCode == 400 {
-		respBody, readErr := p.ReadErrorBody()
+		respBody, _ := p.ReadErrorBody()
 		preReadErrBody = respBody
 		preReadDone = true
-		if readErr == nil && p.IsSignatureError(ctx, respBody) {
+		if protocolanthropic.CompleteErrorObject(respBody) && p.IsSignatureError(ctx, respBody) {
 			// Cross-model Claude attempts can reject replayed trc1:anthropic
 			// signatures with HTTP 400; strip historical reasoning signatures
 			// losslessly via jsontext and retry once on the same provider.

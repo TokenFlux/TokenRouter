@@ -227,10 +227,11 @@ func TestForwardConvertedAnthropic_OrderCacheTTLSigRetryAndCarrierDispatch(t *te
 
 		reqBody := []byte(`{"model":"gpt-5","stream":false,"reasoning":{"effort":"high"},"input":[{"type":"message","role":"user","content":"check"},{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"` + carrier + `"},{"type":"function_call","call_id":"call_1","name":"lookup","arguments":"{\"id\":9007199254740993}"},{"type":"function_call_output","call_id":"call_1","output":"ok"}],"tools":[{"type":"function","name":"lookup","parameters":{"type":"object","properties":{"id":{"type":"integer"}}}}]}`)
 
+		const signatureFailure = `{"type":"error","error":{"type":"invalid_request_error","message":"messages.1.content.0.thinking.signature: Invalid 'signature' in 'thinking' block"}}`
 		sig400 := &http.Response{
 			StatusCode: http.StatusBadRequest,
 			Header:     http.Header{"Content-Type": []string{"application/json"}},
-			Body:       io.NopCloser(strings.NewReader(`{"type":"error","error":{"type":"invalid_request_error","message":"messages.1.content.0.thinking.signature: Invalid 'signature' in 'thinking' block"}}`)),
+			Body:       io.NopCloser(strings.NewReader(signatureFailure)),
 		}
 
 		ports := &fakeConvertedAnthropicPorts{
@@ -244,6 +245,31 @@ func TestForwardConvertedAnthropic_OrderCacheTTLSigRetryAndCarrierDispatch(t *te
 			},
 			force1h:   true,
 			responses: []*http.Response{sig400},
+		}
+
+		for _, tc := range []struct {
+			name, payload string
+			retries       int
+		}{
+			{"complete_after_read_failure", signatureFailure, 1},
+			{"truncated", signatureFailure[:len(signatureFailure)-1], 0},
+			{"unrelated", `{"error":{"message":"unknown model"}}`, 0},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				trial := *ports
+				response := *sig400
+				response.Body = &trailingErrReader{data: strings.NewReader(tc.payload), trailingErr: io.ErrUnexpectedEOF}
+				trial.responses = []*http.Response{&response}
+				_, failure := ForwardConvertedAnthropic(context.Background(), protocol.ProtocolOpenAIResponses, reqBody, "", &trial)
+				require.Equal(t, tc.retries, trial.sigRetries)
+				require.Len(t, trial.sentBodies, 1+tc.retries)
+				if tc.retries == 0 {
+					require.Error(t, failure)
+					require.Equal(t, 400, trial.errStatus)
+				} else {
+					require.NoError(t, failure)
+				}
+			})
 		}
 
 		res, err := ForwardConvertedAnthropic(context.Background(), protocol.ProtocolOpenAIResponses, reqBody, "", ports)

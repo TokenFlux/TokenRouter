@@ -118,6 +118,15 @@ func StripMessagesSignatureBlocksForRetryBytes(body []byte, passback bool) ([]by
 	return rewritten, changed
 }
 
+// CompleteErrorObject checks the bytes captured before a response read failed.
+// A trailing transport error can follow a complete object. Never classify a
+// truncated prefix, malformed UTF-8, duplicate keys or a second JSON document
+// as evidence for replaying a converted Messages request.
+func CompleteErrorObject(body []byte) bool {
+	value := jsontext.Value(body)
+	return value.Kind() == '{' && value.IsValid()
+}
+
 // StripMessagesSignatureBlocksWithLosses applies full-history Messages
 // signature retry stripping and counts what it removed from the outgoing
 // payload. Partial rewrites return the original body and zero losses.
