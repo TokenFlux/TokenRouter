@@ -121,3 +121,24 @@ func TestOpenCodeAttemptRetainsFinalModel(t *testing.T) {
 	require.Equal(t, "minimax-m3", policy.UpstreamModel(ctx, "a"))
 	require.Equal(t, "minimax-m3", policy.UpstreamModel(ctx, "minimax-m3"))
 }
+
+// TestTextPlanIsPrivate verifies that dispatch cannot remap the priced
+// route. A new selection must still observe refreshed capabilities.
+func TestTextPlanIsPrivate(t *testing.T) {
+	ctx := requeststate.WithClientProtocol(t.Context(), protocolcore.ProtocolAnthropicMessages)
+	ctx = requeststate.WithRoutePlan(ctx, routing.Plan(routing.PlanInput{ClientProtocol: protocolcore.ProtocolAnthropicMessages, RequestedModel: "example"}))
+	original := NewExecutionProvider(&providercore.Record{ID: 12, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{providercore.UpstreamProtocolsKey: []string{"openai_responses"}}})
+	bound, err := BindTextAttempt(ctx, original)
+	require.NoError(t, err)
+	require.NotSame(t, original, bound)
+	require.False(t, original.boundTextPlan)
+	require.Equal(t, protocolcore.ProtocolOpenAIResponses, bound.Route.Protocol())
+	bound.Record.Credentials = map[string]any{providercore.UpstreamProtocolsKey: []string{"openai_chat_completions"}}
+	dispatch, err := TextDispatchTarget(ctx, bound)
+	require.NoError(t, err)
+	require.Same(t, bound, dispatch)
+	require.Equal(t, protocolcore.ProtocolOpenAIResponses, dispatch.Route.Protocol())
+	next, err := BindTextAttempt(ctx, bound)
+	require.NoError(t, err)
+	require.Equal(t, protocolcore.ProtocolOpenAIChatCompletions, next.Route.Protocol())
+}

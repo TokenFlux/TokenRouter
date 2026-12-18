@@ -141,7 +141,7 @@ func (e *UnifiedTextExecutor) Exchange(ctx context.Context, c *gin.Context, targ
 	if in.Source == protocol.ProtocolGeminiGenerateContent && gatewayadapter.IsImageAttempt(ctx, target) && target.Route.Protocol() != protocol.ProtocolGeminiGenerateContent {
 		return e.Images.FromGemini(ctx, c, target, in.Body, in.ClientModel, in.Stream)
 	}
-	if !usesOpenAIExecutor(target) {
+	if !compatibleTextTarget(target) {
 		result, failure = e.native(ctx, c, target, in.Body, in.Source)
 	} else {
 		switch in.Source {
@@ -179,7 +179,7 @@ func (e *UnifiedTextExecutor) prepare(c *gin.Context, target *gatewayadapter.Exe
 	ClearActualOpenAIUpstreamEndpoint(c)
 	SetActualUpstreamEndpoint(c, "")
 	SetOpsSelectedProvider(c, target.Record.RoutingSnapshot())
-	target, err := gatewayadapter.ProviderForProtocolAttempt(c.Request.Context(), target)
+	target, err := gatewayadapter.BindTextAttempt(c.Request.Context(), target)
 	if err != nil {
 		return nil, err
 	}
@@ -190,11 +190,20 @@ func (e *UnifiedTextExecutor) prepare(c *gin.Context, target *gatewayadapter.Exe
 	return target, nil
 }
 
-// usesOpenAIExecutor reports whether the OpenAI-compatible executor serves the
-// target's attempt. Compatible platforms use it for every text protocol except
-// a Gemini route, whose request encoding belongs to the Gemini executor.
-func usesOpenAIExecutor(target *gatewayadapter.ExecutionProvider) bool {
-	return target.View().IsOpenAICompatible() && target.Route.Protocol() != protocol.ProtocolGeminiGenerateContent
+// compatibleTextTarget selects a wire adapter before consulting platform
+// credentials. Third-party Messages implementations retain their endpoint
+// policy. The fallback is for callers without a protocol plan.
+func compatibleTextTarget(target *gatewayadapter.ExecutionProvider) bool {
+	switch target.Route.Protocol() {
+	case protocol.ProtocolOpenAIResponses, protocol.ProtocolOpenAIChatCompletions, protocol.ProtocolResponsesCompact:
+		return true
+	case protocol.ProtocolAnthropicMessages:
+		return target.Record.Platform != provider.PlatformAnthropic
+	case protocol.ProtocolGeminiGenerateContent, protocol.ProtocolQoderChat:
+		return false
+	default:
+		return target.View().IsOpenAICompatible()
+	}
 }
 
 // native dispatches one native-platform exchange and converts its retained

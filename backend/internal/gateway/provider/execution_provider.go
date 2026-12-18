@@ -40,6 +40,9 @@ type ExecutionProvider struct {
 	Record provider.Record `json:"-"`
 	// request attempt route
 	Route requeststate.AttemptRoute `json:"-"`
+	// Set only on a private text dispatch copy after the provider refresh.
+	// Never set this on a scheduler snapshot or a reusable session target.
+	boundTextPlan bool
 }
 
 // FinalizeRequestHeaders installs the provider's final authentication and

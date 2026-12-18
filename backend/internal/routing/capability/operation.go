@@ -136,3 +136,10 @@ func (o Operation) Lifecycle() Lifecycle {
 
 // IsImage includes image requests carried by non-Images endpoints.
 func (o Operation) IsImage() bool { return o == GenerateImage || o == EditImage }
+
+// ResponsesOverHTTP reports the chosen transport for a Responses turn.
+// Consult the upstream protocol because a resumed session can have been
+// admitted with a different client transport.
+func (p ExecutionPlan) ResponsesOverHTTP() bool {
+	return p.UpstreamProtocol == ProtocolOpenAIResponses
+}

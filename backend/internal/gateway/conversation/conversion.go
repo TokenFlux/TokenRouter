@@ -1,14 +1,11 @@
 package conversation
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"fmt"
-	"io"
-	"slices"
 	"strings"
 	"time"
 
@@ -16,6 +13,7 @@ import (
 
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
@@ -37,13 +35,6 @@ import (
 // active, and model-specific thinking fallbacks. Selected wire speed fills
 // missing result speed metadata after response reading without overriding any
 // speed reported by the upstream response stream.
-
-// rawForwardJSONMember holds one JSON object key and its cloned raw value slice
-// in wire encounter order during lossless converted Messages patching.
-type rawForwardJSONMember struct {
-	name  string         // decoded JSON object key
-	value jsontext.Value // verbatim raw JSON value bytes
-}
 
 // MessagesConversion captures the identities resolved by the caller before
 // encoding. A recovery reuses this input and the same exchange.
@@ -116,7 +107,8 @@ func AsConverted(
 		}
 	}
 
-	originalModel, ok := extractConvertedClientModelBytes(body)
+	info, ok := requeststate.InspectConvertedClientBody(body)
+	originalModel := info.Model
 	if !ok {
 		p.WriteClientError(400, "invalid_request_error", "Failed to parse request body")
 		parseErr := fmt.Errorf("parse %s request: invalid JSON object", source)
@@ -373,33 +365,12 @@ func (p platformMessages) Reject(ctx context.Context, status int, mappedModel st
 	return fmt.Errorf("upstream error: %d %s", status, upstreamMsg)
 }
 
-// extractConvertedClientModelBytes scans a top-level client JSON object via
-// jsontext with invalid UTF-8 tolerated and returns its string model field. The
-// boolean reports whether body is a syntactically valid top-level JSON object.
-func extractConvertedClientModelBytes(body []byte) (string, bool) {
-	members, err := parseForwardJSONObject(body)
-	if err != nil {
-		return "", false
-	}
-	for _, m := range slices.Backward(members) {
-		if m.name != "model" {
-			continue
-		}
-		var model string
-		if jsonv2.Unmarshal(m.value, &model, jsontext.AllowInvalidUTF8(true)) == nil {
-			return model, true
-		}
-		return "", true
-	}
-	return "", true
-}
-
 // patchConvertedMessagesBodyBytes sets top-level model to mappedModel and
 // stream to true on an encoded Anthropic Messages JSON object via ordered
 // jsontext members. Unknown Extra fields and 64-bit integer literals survive
 // verbatim, while malformed JSON objects return a decoding error.
 func patchConvertedMessagesBodyBytes(body []byte, mappedModel string) ([]byte, error) {
-	members, err := parseForwardJSONObject(body)
+	members, err := requeststate.ReadConvertedObjectMembers(body)
 	if err != nil {
 		return nil, err
 	}
@@ -408,159 +379,34 @@ func patchConvertedMessagesBodyBytes(body []byte, mappedModel string) ([]byte, e
 		if err != nil {
 			return nil, err
 		}
-		members = upsertForwardJSONMember(members, "model", rawModel)
+		members = requeststate.UpsertConvertedMember(members, "model", rawModel)
 	}
-	members = upsertForwardJSONMember(members, "stream", jsontext.Value("true"))
-	return encodeForwardJSONObject(members)
+	members = requeststate.UpsertConvertedMember(members, "stream", jsontext.Value("true"))
+	return requeststate.EncodeConvertedObjectMembers(members)
 }
 
 // extractConvertedMessagesSystemBytes extracts a cloned raw JSON value of
 // top-level "system" from an Anthropic Messages body via jsontext. Absent
 // system fields or malformed JSON objects return nil.
 func extractConvertedMessagesSystemBytes(body []byte) json.RawMessage {
-	members, err := parseForwardJSONObject(body)
+	members, err := requeststate.ReadConvertedObjectMembers(body)
 	if err != nil {
 		return nil
 	}
-	for _, m := range slices.Backward(members) {
-		if m.name == "system" {
-			return json.RawMessage(bytes.Clone(m.value))
-		}
-	}
-	return nil
+	raw, _ := requeststate.FindConvertedMember(members, "system")
+	return json.RawMessage(raw)
 }
 
-// extractConvertedMessagesEffortBytes extracts and normalizes top-level
-// output_config.effort from an Anthropic Messages body via jsontext. Missing
-// output_config objects, non-string effort fields, or unrecognized effort
-// levels return nil so earlier caller observations remain intact.
+// Converted request bodies have already been validated by the encoder.
+// Read the effort explicitly sent to the provider before falling back to IR.
 func extractConvertedMessagesEffortBytes(body []byte) *string {
-	members, err := parseForwardJSONObject(body)
-	if err != nil {
+	info, ok := requeststate.InspectConvertedClientBody(body)
+	if !ok {
 		return nil
 	}
-	for _, m := range slices.Backward(members) {
-		if m.name != "output_config" || len(m.value) == 0 || m.value[0] != '{' {
-			continue
-		}
-		subMembers, subErr := parseForwardJSONObject(m.value)
-		if subErr != nil {
-			return nil
-		}
-		for _, sub := range slices.Backward(subMembers) {
-			if sub.name != "effort" {
-				continue
-			}
-			var effort string
-			if jsonv2.Unmarshal(sub.value, &effort, jsontext.AllowInvalidUTF8(true)) != nil {
-				return nil
-			}
-			return protocolcore.NormalizeClaudeOutputEffort(effort)
-		}
-	}
-	return nil
+	return protocolcore.NormalizeClaudeOutputEffort(info.ClientEffort)
 }
 
-// extractConvertedMessagesSpeedBytes reads top-level "speed" from wireBody via
-// jsontext and returns its trimmed string value. Missing fields, non-string
-// values, or non-object payloads return an empty string.
-func extractConvertedMessagesSpeedBytes(wireBody []byte) string {
-	members, err := parseForwardJSONObject(wireBody)
-	if err != nil {
-		return ""
-	}
-	for _, m := range slices.Backward(members) {
-		if m.name != "speed" {
-			continue
-		}
-		var speed string
-		if jsonv2.Unmarshal(m.value, &speed, jsontext.AllowInvalidUTF8(true)) == nil {
-			return strings.TrimSpace(speed)
-		}
-	}
-	return ""
-}
-
-// parseForwardJSONObject decodes one top-level JSON object into ordered raw
-// members with invalid UTF-8 permitted. Empty slices, non-object roots, or
-// trailing tokens after the closing brace return an error.
-func parseForwardJSONObject(raw []byte) ([]rawForwardJSONMember, error) {
-	if len(raw) == 0 {
-		return nil, io.ErrUnexpectedEOF
-	}
-	dec := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowInvalidUTF8(true))
-	tok, err := dec.ReadToken()
-	if err != nil {
-		return nil, err
-	}
-	if tok.Kind() != '{' {
-		return nil, io.ErrUnexpectedEOF
-	}
-	var members []rawForwardJSONMember
-	for dec.PeekKind() != '}' {
-		kTok, kErr := dec.ReadToken()
-		if kErr != nil {
-			return nil, kErr
-		}
-		key := kTok.String()
-		val, vErr := dec.ReadValue()
-		if vErr != nil {
-			return nil, vErr
-		}
-		members = append(members, rawForwardJSONMember{
-			name:  key,
-			value: val.Clone(),
-		})
-	}
-	if _, err := dec.ReadToken(); err != nil {
-		return nil, err
-	}
-	if _, err := dec.ReadToken(); err != io.EOF {
-		return nil, io.ErrUnexpectedEOF
-	}
-	return members, nil
-}
-
-// upsertForwardJSONMember replaces the first existing member named name in
-// place while dropping duplicate keys, or appends it at the end of members when
-// absent. Unrelated member slices remain shared with the input slice.
-func upsertForwardJSONMember(members []rawForwardJSONMember, name string, val jsontext.Value) []rawForwardJSONMember {
-	out := make([]rawForwardJSONMember, 0, len(members)+1)
-	replaced := false
-	for _, m := range members {
-		if m.name == name {
-			if !replaced {
-				out = append(out, rawForwardJSONMember{name: name, value: val})
-				replaced = true
-			}
-			continue
-		}
-		out = append(out, m)
-	}
-	if !replaced {
-		out = append(out, rawForwardJSONMember{name: name, value: val})
-	}
-	return out
-}
-
-// encodeForwardJSONObject serializes ordered raw JSON object members into a
-// single compact JSON object slice with invalid UTF-8 preserved.
-func encodeForwardJSONObject(members []rawForwardJSONMember) ([]byte, error) {
-	var buf bytes.Buffer
-	enc := jsontext.NewEncoder(&buf, jsontext.AllowInvalidUTF8(true))
-	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
-		return nil, err
-	}
-	for _, m := range members {
-		if err := enc.WriteToken(jsontext.String(m.name)); err != nil {
-			return nil, err
-		}
-		if err := enc.WriteValue(m.value); err != nil {
-			return nil, err
-		}
-	}
-	if err := enc.WriteToken(jsontext.EndObject); err != nil {
-		return nil, err
-	}
-	return bytes.TrimRight(buf.Bytes(), "\n"), nil
+func extractConvertedMessagesSpeedBytes(body []byte) string {
+	return strings.TrimSpace(requeststate.ExtractSubObjectStringMember(body, "speed"))
 }

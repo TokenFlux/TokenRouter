@@ -14,9 +14,9 @@ import (
 // ConvertedClientBodyInfo summarizes top-level scalar and shape observations
 // scanned from an incoming client JSON body via jsontext.
 type ConvertedClientBodyInfo struct {
-	Model        string // decoded top-level Model string
-	Stream       bool   // decoded top-level Stream boolean
-	HasStream    bool   // whether top-level "Stream" member is present
+	Model        string // decoded top-level model string
+	Stream       bool   // decoded top-level stream boolean
+	HasStream    bool   // whether top-level "stream" member is present
 	HasMessages  bool   // whether top-level "messages" member is present
 	HasInput     bool   // whether top-level "input" member is present
 	ClientEffort string // decoded Anthropic output_config.effort when present

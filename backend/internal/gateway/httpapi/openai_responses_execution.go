@@ -68,7 +68,7 @@ type OpenAIResponsesExecutor struct {
 func (s *OpenAIResponsesExecutor) Forward(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, body []byte) (out *gatewayexecution.Observation, failure error) {
 	defer func() { captureResponseModel(c, out) }()
 	var routeErr error
-	provider, routeErr = gatewayprovider.ProviderForProtocolAttempt(ctx, provider)
+	provider, routeErr = gatewayprovider.TextDispatchTarget(ctx, provider)
 	if routeErr != nil {
 		return nil, routeErr
 	}

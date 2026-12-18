@@ -49,7 +49,7 @@ func (p *openAIChatExecutionAdapter) effectiveSource() protocol.ProtocolID {
 // replaces adapter state even if later identity preparation fails; callers use
 // the returned profile for dispatch.
 func (p *openAIChatExecutionAdapter) PrepareChat(ctx context.Context) (gatewayresponses.ChatProfile, error) {
-	provider, err := gatewayprovider.ProviderForProtocolAttempt(ctx, p.provider)
+	provider, err := gatewayprovider.TextDispatchTarget(ctx, p.provider)
 	if err != nil {
 		return gatewayresponses.ChatProfile{}, err
 	}

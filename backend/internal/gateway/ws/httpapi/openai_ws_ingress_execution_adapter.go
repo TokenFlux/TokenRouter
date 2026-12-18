@@ -19,7 +19,6 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
-	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -115,7 +114,7 @@ func (s *OpenAIWebSocketExecutor) executeWSIngressAdapter(
 		return routeErr
 	}
 	wsDecision := s.Selection.ResolveTransport(provider)
-	forceHTTPBridge := provider.Record.Platform == capability.PlatformGrok || provider.Route.Protocol() == protocol.ProtocolOpenAIResponses
+	forceHTTPBridge := provider.Record.Platform == capability.PlatformGrok || provider.Route.Execution().ResponsesOverHTTP()
 	if !forceHTTPBridge && s.shouldBridgeOpenAIWSPassthroughFirstMessage(provider, firstClientMessage) && !responsesWSHTTPBridgeAllowed(c, provider) {
 		return gatewayhttp.NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "request exceeds the websocket size threshold and HTTP conversion is not allowed", nil)
 	}

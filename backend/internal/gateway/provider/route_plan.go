@@ -79,6 +79,31 @@ func RoutePlanForMapping(ctx context.Context, group *routing.Group, groupID *int
 	return routing.Plan(routing.PlanInput{ImageIntent: requeststate.ImageIntentFromContext(ctx), Group: view, GroupID: groupID, ClientProtocol: protocol, RequestedModel: requested, GroupMapping: mapping, ReasoningEffort: effort})
 }
 
+// BindTextAttempt rechecks the loaded record before price admission. The
+// private target is retained across preparation and same-provider repairs.
+// A new provider or turn enters here again with its own routing state.
+func BindTextAttempt(ctx context.Context, selected *ExecutionProvider) (*ExecutionProvider, error) {
+	target, err := ProviderForProtocolAttempt(ctx, selected)
+	if err != nil {
+		return nil, err
+	}
+	if target == selected {
+		copy := *target
+		target = &copy
+	}
+	target.boundTextPlan = true
+	return target, nil
+}
+
+// TextDispatchTarget preserves the priced candidate. Direct embedded callers
+// without outer text admission still resolve their own attempt from context.
+func TextDispatchTarget(ctx context.Context, target *ExecutionProvider) (*ExecutionProvider, error) {
+	if target != nil && target.boundTextPlan {
+		return target, nil
+	}
+	return ProviderForProtocolAttempt(ctx, target)
+}
+
 // ProviderForProtocolAttempt revalidates the target against request routing
 // state, active reasoning effort, and its existing candidate. Nil targets
 // return an error; unresolved context routing returns the original target,

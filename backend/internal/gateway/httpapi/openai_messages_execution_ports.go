@@ -116,7 +116,7 @@ func IsOpenAICompatMessagesBridgeContext(c *gin.Context) bool {
 // These routing hints describe one selected provider; RunConvertedResponses owns the
 // subsequent exchange and the outer text loop owns provider switching.
 func (p *openAIMessagesExecutionAdapter) Prepare(ctx context.Context) (gatewayprovider.MessagesProfile, protocol.ProtocolID, error) {
-	provider, err := gatewayprovider.ProviderForProtocolAttempt(ctx, p.provider)
+	provider, err := gatewayprovider.TextDispatchTarget(ctx, p.provider)
 	if err != nil {
 		return gatewayprovider.MessagesProfile{}, protocol.ProtocolOpenAIResponses, err
 	}

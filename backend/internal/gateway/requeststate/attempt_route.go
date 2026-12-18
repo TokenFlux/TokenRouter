@@ -37,6 +37,10 @@ type AttemptRoute struct {
 // Protocol returns the upstream protocol selected for this attempt.
 func (a AttemptRoute) Protocol() protocol.ProtocolID { return a.candidate.UpstreamProtocol }
 
+// Execution returns the immutable protocol pair and operation even for
+// compatibility calls that do not own the full candidate model chain.
+func (a AttemptRoute) Execution() capability.ExecutionPlan { return a.candidate.ExecutionPlan }
+
 // Operation identifies the selected work even for protocol-only callers.
 func (a AttemptRoute) Operation() capability.Operation { return a.candidate.Operation }
 
