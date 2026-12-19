@@ -13,11 +13,11 @@ import (
 	response "github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
 
-// user.go executes user write commands with actor-scoped fingerprints and
-// reports replay or retry state.
-// User write fingerprints include the authenticated actor alongside method,
-// route, and payload. Records are keyed by the supplied business scope and key
-// hash, so a different actor using that same pair produces a fingerprint conflict.
+// user.go executes user write commands with actor-scoped idempotency identity
+// and reports replay or retry state.
+// User write commands include the authenticated actor alongside scope, method,
+// route, and caller key in both the command key hash and fingerprint, so
+// different actors reusing the same key under a shared scope do not collide.
 // Responses report stored replays and retry delays, while storage failures return errors.
 
 // ExecuteUserIdempotentJSON runs a user-scoped command through the injected
@@ -49,12 +49,14 @@ func (e *Executor) ExecuteUserIdempotentJSON(
 	if subject, ok := middleware2.GetAuthSubjectFromContext(c); ok {
 		actorScope = "user:" + strconv.FormatInt(subject.UserID, 10)
 	}
+	method := requestMethod(c)
+	route := requestRoute(c)
 
 	result, err := coordinator.Execute(c.Request.Context(), idempotency.IdempotencyExecuteOptions{
 		Scope:          scope,
 		ActorScope:     actorScope,
-		Method:         c.Request.Method,
-		Route:          c.FullPath(),
+		Method:         method,
+		Route:          route,
 		IdempotencyKey: c.GetHeader("Idempotency-Key"),
 		Payload:        payload,
 		RequireKey:     true,
@@ -62,8 +64,8 @@ func (e *Executor) ExecuteUserIdempotentJSON(
 	}, execute)
 	if err != nil {
 		if response.ErrorCode(err) == response.ErrorCode(idempotency.ErrIdempotencyStoreUnavail) {
-			e.coordinator.RecordIdempotencyStoreUnavailable(c.FullPath(), scope, "handler_fail_close")
-			logger.LegacyPrintf("handler.idempotency", "[Idempotency] store unavailable: method=%s route=%s scope=%s strategy=fail_close", c.Request.Method, c.FullPath(), scope)
+			e.coordinator.RecordIdempotencyStoreUnavailable(route, scope, "handler_fail_close")
+			logger.LegacyPrintf("handler.idempotency", "[Idempotency] store unavailable: method=%s route=%s scope=%s strategy=fail_close", method, route, scope)
 		}
 		if retryAfter := idempotency.RetryAfterSecondsFromError(err); retryAfter > 0 {
 			c.Header("Retry-After", strconv.Itoa(retryAfter))

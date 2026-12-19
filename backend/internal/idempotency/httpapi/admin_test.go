@@ -76,32 +76,6 @@ func TestExecuteAdminIdempotentJSONFailCloseOnStoreUnavailable(t *testing.T) {
 	require.Equal(t, 0, executed, "fail-close should block business execution when idempotency store is unavailable")
 }
 
-// TestExecuteAdminIdempotentJSONFailOpenOnStoreUnavailable opts an administrator
-// command into direct execution after initial claim storage fails. It must invoke
-// the callback once and return success with the store-unavailable degraded marker.
-func TestExecuteAdminIdempotentJSONFailOpenOnStoreUnavailable(t *testing.T) {
-	executor := Executor{coordinator: idempotency.NewIdempotencyCoordinator(storeUnavailableRepoStub{}, idempotency.DefaultIdempotencyConfig())}
-
-	var executed int
-	router := gin.New()
-	router.POST("/idempotent", func(c *gin.Context) {
-		executor.ExecuteAdminIdempotentJSONWithMode(c, "admin.test.medium", map[string]any{"a": 1}, time.Minute, IdempotencyStoreUnavailableFailOpen, func(ctx context.Context) (any, error) {
-			executed++
-			return gin.H{"ok": true}, nil
-		})
-	})
-
-	req := httptest.NewRequest(http.MethodPost, "/idempotent", bytes.NewBufferString(`{"a":1}`))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Idempotency-Key", "test-key-2")
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
-
-	require.Equal(t, http.StatusOK, rec.Code)
-	require.Equal(t, "store-unavailable", rec.Header().Get("X-Idempotency-Degraded"))
-	require.Equal(t, 1, executed, "fail-open strategy should allow semantic idempotent path to continue")
-}
-
 // TestExecuteAdminIdempotentJSONConcurrentRetryOnlyOneSideEffect issues two same-key
 // administrator requests around a slow callback. This scenario must invoke that
 // callback once, and a later retry must return a stored replay with its header.

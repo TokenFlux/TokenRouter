@@ -1,7 +1,11 @@
 package httpapi
 
 import (
+	"net/http"
+	"strings"
 	"time"
+
+	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/idempotency"
 )
@@ -40,4 +44,31 @@ func (e *Executor) DefaultWriteIdempotencyTTL() time.Duration {
 // or nonpositive configuration, matching maintenance helpers that use the same instance.
 func (e *Executor) DefaultSystemOperationIdempotencyTTL() time.Duration {
 	return e.coordinator.DefaultSystemOperationIdempotencyTTL()
+}
+
+// requestMethod returns the uppercase HTTP method for c, defaulting to POST
+// when absent.
+func requestMethod(c *gin.Context) string {
+	if c != nil && c.Request != nil {
+		if method := strings.ToUpper(strings.TrimSpace(c.Request.Method)); method != "" {
+			return method
+		}
+	}
+	return http.MethodPost
+}
+
+// requestRoute returns the matched Gin route template for c, falling back to
+// the raw request URL path or "/" so command identity always carries a route.
+func requestRoute(c *gin.Context) string {
+	if c != nil {
+		if route := strings.TrimSpace(c.FullPath()); route != "" {
+			return route
+		}
+		if c.Request != nil && c.Request.URL != nil {
+			if path := strings.TrimSpace(c.Request.URL.Path); path != "" {
+				return path
+			}
+		}
+	}
+	return "/"
 }

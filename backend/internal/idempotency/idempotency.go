@@ -7,10 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
@@ -18,20 +19,22 @@ import (
 
 // idempotency.go coordinates command claims, fingerprint conflicts, response
 // replay, and retryable outcomes.
-// A command key identifies one record within its business scope, while the
-// request fingerprint checks whether a retry still names the same actor, route,
-// method, and JSON payload. A retained record with another fingerprint rejects
-// the request even after its retention deadline passes. Matching retries can
-// replay success, observe processing, wait through failure backoff, or reclaim an
-// eligible expired record using the repository's conditional status and lock check.
+// A command key hash encodes the business scope, actor scope, HTTP method,
+// route, and normalized caller key with length-prefixed framing so different
+// actors or routes using the same key never collide even under a shared scope.
+// The request fingerprint checks whether a retry still carries the same actor,
+// route, method, and JSON payload. A retained record with another fingerprint
+// rejects the request even after its retention deadline passes. Matching
+// retries can replay success, observe an active processing lock, wait through
+// failure backoff, or reclaim an eligible expired record or expired processing
+// lock using the repository's conditional status and lock check.
 //
-// Business execution and outcome storage are separate steps. A callback can
-// finish successfully and then encounter response encoding or persistence failure.
-// That path returns store unavailability rather than a replayable result. Stored
-// responses are redacted and may be truncated at a valid UTF-8 prefix, which can
-// make their JSON unusable for later replay. Callers choose payloads, retention,
-// and callback behavior with these states in mind rather than treating a claim
-// as a funding transaction.
+// Business execution and outcome storage are separate steps. Completion writes
+// (MarkSucceeded and MarkFailedRetryable) run on a detached context with a
+// bounded timeout so client disconnects do not leave finished records stuck in
+// processing state. Stored responses are redacted; responses exceeding
+// MaxStoredResponseLen persist a valid JSON omission marker so subsequent
+// replays remain decodable instead of failing with store unavailability.
 
 // Command states select whether a duplicate can replay, must wait, or may reclaim
 // its existing record after the relevant retention or retry-lock window expires.
@@ -39,6 +42,15 @@ const (
 	IdempotencyStatusProcessing      = "processing"       // execution outcome still pending
 	IdempotencyStatusSucceeded       = "succeeded"        // execution succeeded; response stored
 	IdempotencyStatusFailedRetryable = "failed_retryable" // failed execution awaiting retry eligibility
+
+	// idempotencyMarkTimeout bounds post-callback MarkSucceeded and
+	// MarkFailedRetryable calls executed on a detached context so a client
+	// disconnect cannot abandon a completed record in processing state.
+	idempotencyMarkTimeout = 5 * time.Second
+
+	// omittedStoredResponseBody is stored when a redacted serialized response
+	// exceeds MaxStoredResponseLen so replays still decode valid JSON.
+	omittedStoredResponseBody = `{"_omitted":true,"reason":"response_too_large"}`
 )
 
 // Idempotency errors distinguish invalid command identity, conflicting records,
@@ -65,8 +77,8 @@ type IdempotencyRecord struct {
 	Status             string // stored execution state
 	ResponseStatus     *int   // recorded HTTP response status
 	// ResponseBody holds redacted response text for ordinary command replay. Maintenance
-	// claims use it for ownership JSON while processing; truncated command text may
-	// remain valid UTF-8 while failing the JSON decoder used for replay.
+	// claims use it for ownership JSON while processing; oversized command responses
+	// store a valid JSON omission marker so replays remain decodable.
 	ResponseBody *string
 	ErrorReason  *string // recorded retryable failure reason
 	// LockedUntil and ExpiresAt have different roles: the former restricts reclaim
@@ -124,8 +136,9 @@ type IdempotencyConfig struct {
 	// caller's context controls cancellation of callback work independently.
 	ProcessingTimeout  time.Duration // initial processing lock duration
 	FailedRetryBackoff time.Duration // callback-failure retry delay
-	// MaxStoredResponseLen bounds redacted response bytes before the marker is appended.
-	// Nonpositive values leave response size unrestricted, and truncation may prevent JSON replay.
+	// MaxStoredResponseLen bounds redacted response bytes persisted for replay.
+	// Nonpositive values leave response size unrestricted; oversized responses
+	// persist a valid JSON omission marker instead of truncating JSON text.
 	MaxStoredResponseLen int
 	// ObserveOnly permits a missing key even when RequireKey requests one. Present
 	// keys still use normal persistence, fingerprint conflict, and replay behavior.
@@ -249,27 +262,52 @@ func HashIdempotencyKey(key string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// BuildIdempotencyKeyHash returns the hexadecimal SHA-256 digest of the full
+// command identity (scope, actor scope, HTTP method, route, and caller key)
+// using length-prefixed framing so components cannot collide across boundaries.
+func BuildIdempotencyKeyHash(scope, actorScope, method, route, key string) string {
+	method, route, actorScope = normalizeIdempotencyIdentity(method, route, actorScope)
+	h := sha256.New()
+	for _, part := range []string{scope, actorScope, method, route, key} {
+		_, _ = io.WriteString(h, strconv.Itoa(len(part)))
+		_, _ = io.WriteString(h, ":")
+		_, _ = io.WriteString(h, part)
+		_, _ = io.WriteString(h, "\x00")
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// normalizeIdempotencyIdentity canonicalizes method, route, and actor scope so
+// key hashing and request fingerprinting apply identical defaults.
+func normalizeIdempotencyIdentity(method, route, actorScope string) (string, string, string) {
+	method = strings.ToUpper(strings.TrimSpace(method))
+	if method == "" {
+		method = "POST"
+	}
+	route = strings.TrimSpace(route)
+	if route == "" {
+		route = "/"
+	}
+	actorScope = strings.TrimSpace(actorScope)
+	if actorScope == "" {
+		actorScope = "anonymous"
+	}
+	return method, route, actorScope
+}
+
 // BuildIdempotencyFingerprint hashes method, route, actor label, and JSON payload
 // to detect changed request identity. Empty method, route, and actor choose POST,
 // slash, and anonymous; the method is uppercased before hashing, while unsupported
 // payload values return ErrIdempotencyInvalidPayload with their encoding error.
 func BuildIdempotencyFingerprint(method, route, actorScope string, payload any) (string, error) {
-	if method == "" {
-		method = "POST"
-	}
-	if route == "" {
-		route = "/"
-	}
-	if actorScope == "" {
-		actorScope = "anonymous"
-	}
+	method, route, actorScope = normalizeIdempotencyIdentity(method, route, actorScope)
 
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return "", ErrIdempotencyInvalidPayload.WithCause(err)
 	}
 	sum := sha256.Sum256([]byte(
-		strings.ToUpper(method) + "\n" + route + "\n" + actorScope + "\n" + string(raw),
+		method + "\n" + route + "\n" + actorScope + "\n" + string(raw),
 	))
 	return hex.EncodeToString(sum[:]), nil
 }
@@ -308,10 +346,10 @@ func RetryAfterSecondsFromError(err error) int {
 // the latest record before deciding whether to replay or report conflict.
 //
 // Callback execution is separate from recording its outcome. Callback failures
-// return their original error while retry-state persistence is attempted; successful
-// callbacks can return store unavailability if response encoding or success
-// persistence fails. Stored replay decodes the redacted response and can fail
-// after truncation. Callers account for these outcomes in their own business side effects.
+// return their original error while retry-state persistence runs on a detached
+// timeout context; successful callbacks persist the response (or a valid JSON
+// omission marker when oversized) on a detached timeout context and return
+// store unavailability if encoding or persistence still fails.
 //
 // @project-doc docs/interfaces/http_api.md#write_idempotency
 func (c *IdempotencyCoordinator) Execute(
@@ -360,7 +398,7 @@ func (c *IdempotencyCoordinator) Execute(
 	now := time.Now()
 	expiresAt := now.Add(ttl)
 	lockedUntil := now.Add(c.cfg.ProcessingTimeout)
-	keyHash := HashIdempotencyKey(key)
+	keyHash := BuildIdempotencyKeyHash(opts.Scope, opts.ActorScope, opts.Method, opts.Route, key)
 
 	record := &IdempotencyRecord{
 		Scope:              opts.Scope,
@@ -457,21 +495,55 @@ func (c *IdempotencyCoordinator) Execute(
 		if !reclaimedByExpired {
 			switch existing.Status {
 			case IdempotencyStatusSucceeded:
-				data, parseErr := c.decodeStoredResponse(existing.ResponseBody)
-				if parseErr != nil {
-					c.RecordIdempotencyStoreUnavailable(opts.Route, opts.Scope, "decode_stored_response_error")
-					c.logIdempotencyAudit(opts.Route, opts.Scope, keyHash, "succeeded->store_unavailable", false, map[string]string{
-						"operation": "decode_stored_response",
-					})
-					return nil, ErrIdempotencyStoreUnavail.WithCause(parseErr)
-				}
-				c.recordIdempotencyReplay(opts.Route, opts.Scope, nil)
-				c.logIdempotencyAudit(opts.Route, opts.Scope, keyHash, "succeeded->replayed", true, nil)
-				return &IdempotencyExecuteResult{Data: data, Replayed: true}, nil
+				return c.replaySucceeded(opts, keyHash, existing)
 			case IdempotencyStatusProcessing:
-				c.recordIdempotencyConflict(opts.Route, opts.Scope, map[string]string{"reason": "in_progress"})
-				c.logIdempotencyAudit(opts.Route, opts.Scope, keyHash, "processing->conflict", false, nil)
-				return nil, c.conflictWithRetryAfter(ErrIdempotencyInProgress, existing.LockedUntil, now)
+				if existing.LockedUntil != nil && existing.LockedUntil.After(now) {
+					c.recordIdempotencyConflict(opts.Route, opts.Scope, map[string]string{"reason": "in_progress"})
+					c.logIdempotencyAudit(opts.Route, opts.Scope, keyHash, "processing->conflict", false, nil)
+					return nil, c.conflictWithRetryAfter(ErrIdempotencyInProgress, existing.LockedUntil, now)
+				}
+				// Reclaim a stale processing record whose lease has expired instead of
+				// keeping the key blocked until its full retention TTL lapses.
+				taken, reclaimErr := c.repo.TryReclaim(ctx, existing.ID, IdempotencyStatusProcessing, now, lockedUntil, expiresAt)
+				if reclaimErr != nil {
+					c.RecordIdempotencyStoreUnavailable(opts.Route, opts.Scope, "try_reclaim_processing_error")
+					c.logIdempotencyAudit(opts.Route, opts.Scope, keyHash, "processing->store_unavailable", false, map[string]string{
+						"operation": "try_reclaim_processing",
+					})
+					return nil, ErrIdempotencyStoreUnavail.WithCause(reclaimErr)
+				}
+				if !taken {
+					// Another caller may have completed, failed, or reclaimed the stale
+					// row between our read and TryReclaim; reload to replay or report
+					// the winning caller's actual retry deadline.
+					latest, latestErr := c.repo.GetByScopeAndKeyHash(ctx, opts.Scope, keyHash)
+					if latestErr == nil && latest != nil && latest.RequestFingerprint == fingerprint {
+						switch latest.Status {
+						case IdempotencyStatusSucceeded:
+							return c.replaySucceeded(opts, keyHash, latest)
+						case IdempotencyStatusFailedRetryable:
+							if latest.LockedUntil != nil && latest.LockedUntil.After(now) {
+								c.recordIdempotencyConflict(opts.Route, opts.Scope, map[string]string{"reason": "retry_backoff"})
+								c.recordIdempotencyRetryBackoff(opts.Route, opts.Scope, nil)
+								c.logIdempotencyAudit(opts.Route, opts.Scope, keyHash, "failed_retryable->retry_backoff_conflict", false, nil)
+								return nil, c.conflictWithRetryAfter(ErrIdempotencyRetryBackoff, latest.LockedUntil, now)
+							}
+						}
+						if latest.LockedUntil != nil && latest.LockedUntil.After(now) {
+							existing = latest
+						}
+					}
+					c.recordIdempotencyConflict(opts.Route, opts.Scope, map[string]string{"reason": "reclaim_race"})
+					c.logIdempotencyAudit(opts.Route, opts.Scope, keyHash, "processing->conflict", false, map[string]string{
+						"conflict": "reclaim_race",
+					})
+					return nil, c.conflictWithRetryAfter(ErrIdempotencyInProgress, existing.LockedUntil, now)
+				}
+				c.recordIdempotencyClaim(opts.Route, opts.Scope, map[string]string{"mode": "processing_reclaim"})
+				c.logIdempotencyAudit(opts.Route, opts.Scope, keyHash, "processing->processing", false, map[string]string{
+					"claim_mode": "processing_reclaim",
+				})
+				record.ID = existing.ID
 			case IdempotencyStatusFailedRetryable:
 				if existing.LockedUntil != nil && existing.LockedUntil.After(now) {
 					// Keep failed callbacks inside their recorded backoff window so repeated
@@ -543,7 +615,10 @@ func (c *IdempotencyCoordinator) Execute(
 		c.logIdempotencyAudit(opts.Route, opts.Scope, keyHash, "processing->failed_retryable", false, map[string]string{
 			"reason": reason,
 		})
-		if markErr := c.repo.MarkFailedRetryable(ctx, record.ID, reason, backoffUntil, expiresAt); markErr != nil {
+		markCtx, markCancel := newIdempotencyMarkContext(ctx)
+		markErr := c.repo.MarkFailedRetryable(markCtx, record.ID, reason, backoffUntil, expiresAt)
+		markCancel()
+		if markErr != nil {
 			c.RecordIdempotencyStoreUnavailable(opts.Route, opts.Scope, "mark_failed_retryable_error")
 			c.logIdempotencyAudit(opts.Route, opts.Scope, keyHash, "processing->store_unavailable", false, map[string]string{
 				"operation": "mark_failed_retryable",
@@ -562,7 +637,10 @@ func (c *IdempotencyCoordinator) Execute(
 		})
 		return nil, ErrIdempotencyStoreUnavail.WithCause(marshalErr)
 	}
-	if markErr := c.repo.MarkSucceeded(ctx, record.ID, 200, storedBody, expiresAt); markErr != nil {
+	markCtx, markCancel := newIdempotencyMarkContext(ctx)
+	markErr := c.repo.MarkSucceeded(markCtx, record.ID, 200, storedBody, expiresAt)
+	markCancel()
+	if markErr != nil {
 		c.RecordIdempotencyStoreUnavailable(opts.Route, opts.Scope, "mark_succeeded_error")
 		c.logIdempotencyAudit(opts.Route, opts.Scope, keyHash, "processing->store_unavailable", false, map[string]string{
 			"operation": "mark_succeeded",
@@ -574,26 +652,41 @@ func (c *IdempotencyCoordinator) Execute(
 	return &IdempotencyExecuteResult{Data: data}, nil
 }
 
+// replaySucceeded decodes and records a replay hit for a succeeded record.
+func (c *IdempotencyCoordinator) replaySucceeded(opts IdempotencyExecuteOptions, keyHash string, rec *IdempotencyRecord) (*IdempotencyExecuteResult, error) {
+	data, parseErr := c.decodeStoredResponse(rec.ResponseBody)
+	if parseErr != nil {
+		c.RecordIdempotencyStoreUnavailable(opts.Route, opts.Scope, "decode_stored_response_error")
+		c.logIdempotencyAudit(opts.Route, opts.Scope, keyHash, "succeeded->store_unavailable", false, map[string]string{
+			"operation": "decode_stored_response",
+		})
+		return nil, ErrIdempotencyStoreUnavail.WithCause(parseErr)
+	}
+	c.recordIdempotencyReplay(opts.Route, opts.Scope, nil)
+	c.logIdempotencyAudit(opts.Route, opts.Scope, keyHash, "succeeded->replayed", true, nil)
+	return &IdempotencyExecuteResult{Data: data, Replayed: true}, nil
+}
+
+// newIdempotencyMarkContext detaches persistence of a completed callback from
+// caller cancellation while enforcing a bounded write deadline.
+func newIdempotencyMarkContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), idempotencyMarkTimeout)
+}
+
 // conflictWithRetryAfter adds retry_after metadata to a conflict with a lock
-// deadline. A nil deadline returns the base error unchanged; computed delays use
-// whole seconds with a one-second minimum even when the deadline has passed.
+// deadline. A nil deadline returns the base error unchanged; computed delays
+// round up with math.Ceil and clamp to at least one second.
 func (c *IdempotencyCoordinator) conflictWithRetryAfter(base *infraerrors.ApplicationError, lockedUntil *time.Time, now time.Time) error {
 	if lockedUntil == nil {
 		return base
 	}
-	// Export a whole-second HTTP delay while keeping expired or fractional windows
-	// positive, so a supplied lock deadline still yields usable Retry-After metadata.
-	sec := int(lockedUntil.Sub(now).Seconds())
-	if sec <= 0 {
-		sec = 1
-	}
+	sec := max(int(math.Ceil(lockedUntil.Sub(now).Seconds())), 1)
 	return base.WithMetadata(map[string]string{"retry_after": strconv.Itoa(sec)})
 }
 
 // marshalStoredResponse JSON-encodes and redacts callback data before recording
-// it. A positive byte limit truncates at a valid UTF-8 prefix and appends a marker;
-// the resulting text may fail JSON decoding on replay, while nonpositive limits
-// leave the redacted response length unrestricted.
+// it. When a positive byte limit is exceeded, it stores omittedStoredResponseBody
+// (valid JSON) instead of truncating so subsequent replays remain decodable.
 func (c *IdempotencyCoordinator) marshalStoredResponse(data any) (string, error) {
 	raw, err := json.Marshal(data)
 	if err != nil {
@@ -601,26 +694,9 @@ func (c *IdempotencyCoordinator) marshalStoredResponse(data any) (string, error)
 	}
 	redacted := logredact.RedactText(string(raw))
 	if c.cfg.MaxStoredResponseLen > 0 && len(redacted) > c.cfg.MaxStoredResponseLen {
-		// Database text requires valid UTF-8 even when a byte cutoff lands inside a
-		// multibyte rune. The marker identifies that the stored response is only a bounded prefix.
-		redacted = truncateUTF8(redacted, c.cfg.MaxStoredResponseLen) + "...(truncated)"
+		return omittedStoredResponseBody, nil
 	}
 	return redacted, nil
-}
-
-// truncateUTF8 returns a valid UTF-8 prefix of an oversized string within the
-// supplied byte limit. Nonpositive limits and already short input return s unchanged,
-// so callers provide valid UTF-8 if they need that property on those pass-through paths.
-func truncateUTF8(s string, maxBytes int) string {
-	if maxBytes <= 0 || len(s) <= maxBytes {
-		return s
-	}
-	// Back up from an incomplete rune rather than storing invalid UTF-8 bytes,
-	// retaining complete preceding characters that the database text column can accept.
-	for maxBytes > 0 && !utf8.ValidString(s[:maxBytes]) {
-		maxBytes--
-	}
-	return s[:maxBytes]
 }
 
 // decodeStoredResponse parses recorded JSON into encoding/json's generic value

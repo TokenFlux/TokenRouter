@@ -163,3 +163,57 @@ func TestExecuteUserIdempotentJSONConcurrentRetrySingleSideEffectAndReplay(t *te
 	require.Equal(t, "true", headers3.Get("X-Idempotency-Replayed"))
 	require.Equal(t, int32(1), executed.Load())
 }
+
+// TestExecuteUserIdempotentJSONIsolatesActorsAndFallbackRoutes verifies that
+// two authenticated users sending the same Idempotency-Key under a shared
+// global scope execute independently without conflicting, and that unmatched
+// Gin routes (empty FullPath) fall back to Request.URL.Path so distinct paths
+// do not share the same command record.
+func TestExecuteUserIdempotentJSONIsolatesActorsAndFallbackRoutes(t *testing.T) {
+	repo := testkit.NewMemoryStore()
+	executor := Executor{coordinator: idempotency.NewIdempotencyCoordinator(repo, idempotency.DefaultIdempotencyConfig())}
+
+	var executed atomic.Int32
+	newRouterForUser := func(userID int64) *gin.Engine {
+		router := gin.New()
+		router.Use(withUserSubject(userID))
+		router.POST("/api/v1/keys", func(c *gin.Context) {
+			executor.ExecuteUserIdempotentJSON(c, "user.api_keys.create", map[string]any{"user": userID}, time.Minute, func(ctx context.Context) (any, error) {
+				n := executed.Add(1)
+				return gin.H{"user": userID, "seq": n}, nil
+			})
+		})
+		return router
+	}
+
+	req1 := httptest.NewRequest(http.MethodPost, "/api/v1/keys", bytes.NewBufferString(`{"name":"a"}`))
+	req1.Header.Set("Idempotency-Key", "shared-req-1")
+	rec1 := httptest.NewRecorder()
+	newRouterForUser(101).ServeHTTP(rec1, req1)
+	require.Equal(t, http.StatusOK, rec1.Code)
+	require.Empty(t, rec1.Header().Get("X-Idempotency-Replayed"))
+
+	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/keys", bytes.NewBufferString(`{"name":"b"}`))
+	req2.Header.Set("Idempotency-Key", "shared-req-1")
+	rec2 := httptest.NewRecorder()
+	newRouterForUser(202).ServeHTTP(rec2, req2)
+	require.Equal(t, http.StatusOK, rec2.Code)
+	require.Empty(t, rec2.Header().Get("X-Idempotency-Replayed"))
+	require.Equal(t, int32(2), executed.Load())
+
+	// Standalone Gin contexts have an empty FullPath; distinct URL paths must
+	// still receive distinct route identities.
+	for _, path := range []string{"/raw/path-a", "/raw/path-b"} {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, path, nil)
+		c.Request.Header.Set("Idempotency-Key", "same-raw-key")
+		c.Set(string(authctx.ContextKeyUser), authctx.AuthSubject{UserID: 303})
+		executor.ExecuteUserIdempotentJSON(c, "user.raw.scope", map[string]any{"path": path}, time.Minute, func(ctx context.Context) (any, error) {
+			executed.Add(1)
+			return gin.H{"path": path}, nil
+		})
+		require.Equal(t, http.StatusOK, rec.Code)
+	}
+	require.Equal(t, int32(4), executed.Load())
+}

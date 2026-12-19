@@ -61,6 +61,14 @@ type markBehaviorRepo struct {
 	failMarkFailed    bool // inject retry-state write failure
 }
 
+// ctxCheckingMarkRepo rejects MarkSucceeded and MarkFailedRetryable when their
+// context is canceled or lacks a deadline, verifying detached timeout handling.
+type ctxCheckingMarkRepo struct {
+	inMemoryIdempotencyRepo
+	succeededHadDeadline bool
+	failedHadDeadline    bool
+}
+
 // newInMemoryIdempotencyRepo creates an empty fixture with its identifier sequence initialized.
 func newInMemoryIdempotencyRepo() *inMemoryIdempotencyRepo {
 	return &inMemoryIdempotencyRepo{
@@ -331,7 +339,7 @@ func TestIdempotencyCoordinator_ReclaimExpiredSucceededRecord(t *testing.T) {
 	require.False(t, first.Replayed)
 	require.Equal(t, 1, execCount)
 
-	keyHash := HashIdempotencyKey(opts.IdempotencyKey)
+	keyHash := BuildIdempotencyKeyHash(opts.Scope, opts.ActorScope, opts.Method, opts.Route, opts.IdempotencyKey)
 	// Change only retention under the fixture lock, keeping the successful response
 	// and matching fingerprint available so this retry specifically exercises expired-record reclaim.
 	repo.mu.Lock()
@@ -560,14 +568,14 @@ func (r *utf8RejectingIdempotencyRepo) MarkSucceeded(ctx context.Context, id int
 	return r.inMemoryIdempotencyRepo.MarkSucceeded(ctx, id, responseStatus, responseBody, expiresAt)
 }
 
-// TestIdempotencyCoordinator_TruncatedStoredResponseRemainsUTF8 places the response
-// cutoff inside a multibyte character. Execution must persist a valid UTF-8 prefix
-// with the truncation marker, rather than trigger the fixture's encoding rejection.
-func TestIdempotencyCoordinator_TruncatedStoredResponseRemainsUTF8(t *testing.T) {
+// TestIdempotencyCoordinator_OversizedStoredResponseStoresOmissionMarkerAndReplays
+// places the response byte budget inside a multibyte character. Execution must
+// persist valid UTF-8 JSON (omittedStoredResponseBody), return the full live
+// payload on the first call, and replay cleanly without returning 503.
+func TestIdempotencyCoordinator_OversizedStoredResponseStoresOmissionMarkerAndReplays(t *testing.T) {
 	repo := newUTF8RejectingIdempotencyRepo()
 	cfg := DefaultIdempotencyConfig()
-	// Place the byte budget two bytes into a three-byte rune after the JSON prefix,
-	// forcing truncation to retreat to a complete preceding character before storing text.
+	// Place the byte budget below the serialized multibyte response length.
 	cfg.MaxStoredResponseLen = len(`{"message":"`) + 2
 	coordinator := NewIdempotencyCoordinator(repo, cfg)
 
@@ -581,18 +589,34 @@ func TestIdempotencyCoordinator_TruncatedStoredResponseRemainsUTF8(t *testing.T)
 		Payload:        map[string]any{"content": "codex-session"},
 	}
 
+	calls := 0
+	fullMessage := strings.Repeat("\u8d26", 8)
 	result, err := coordinator.Execute(context.Background(), opts, func(ctx context.Context) (any, error) {
-		return map[string]any{"message": strings.Repeat("\u8d26", 8)}, nil
+		calls++
+		return map[string]any{"message": fullMessage}, nil
 	})
 	require.NoError(t, err)
 	require.NotNil(t, result)
+	require.False(t, result.Replayed)
+	require.Equal(t, map[string]any{"message": fullMessage}, result.Data)
 
-	stored, err := repo.GetByScopeAndKeyHash(context.Background(), opts.Scope, HashIdempotencyKey(opts.IdempotencyKey))
+	keyHash := BuildIdempotencyKeyHash(opts.Scope, opts.ActorScope, opts.Method, opts.Route, opts.IdempotencyKey)
+	stored, err := repo.GetByScopeAndKeyHash(context.Background(), opts.Scope, keyHash)
 	require.NoError(t, err)
 	require.NotNil(t, stored)
 	require.NotNil(t, stored.ResponseBody)
 	require.True(t, utf8.ValidString(*stored.ResponseBody))
-	require.Contains(t, *stored.ResponseBody, "...(truncated)")
+	require.Equal(t, omittedStoredResponseBody, *stored.ResponseBody)
+
+	replayed, err := coordinator.Execute(context.Background(), opts, func(ctx context.Context) (any, error) {
+		calls++
+		return map[string]any{"message": "unexpected"}, nil
+	})
+	require.NoError(t, err)
+	require.NotNil(t, replayed)
+	require.True(t, replayed.Replayed)
+	require.Equal(t, 1, calls)
+	require.Equal(t, map[string]any{"_omitted": true, "reason": "response_too_large"}, replayed.Data)
 }
 
 // TestIdempotencyCoordinatorTTLs compares unbound defaults with a coordinator's
@@ -799,7 +823,7 @@ func TestIdempotencyCoordinator_ConflictBranchesAndDecodeError(t *testing.T) {
 		existing: &IdempotencyRecord{
 			ID:                 1,
 			Scope:              "scope",
-			IdempotencyKeyHash: HashIdempotencyKey("k"),
+			IdempotencyKeyHash: BuildIdempotencyKeyHash("scope", "u:1", "POST", "/x", "k"),
 			RequestFingerprint: fp,
 			Status:             IdempotencyStatusSucceeded,
 			ResponseBody:       &badBody,
@@ -970,10 +994,10 @@ func TestIdempotencyCoordinator_HelperBranches(t *testing.T) {
 	err := c.conflictWithRetryAfter(base, nil, time.Now())
 	require.Equal(t, infraerrors.CategoryOf(base), infraerrors.CategoryOf(err))
 
-	// Responses exceeding the byte limit carry a truncation marker.
+	// Responses exceeding the byte limit store a valid JSON omission marker.
 	body, err := c.marshalStoredResponse(map[string]any{"long": "abcdefghijklmnopqrstuvwxyz"})
 	require.NoError(t, err)
-	require.Contains(t, body, "...(truncated)")
+	require.Equal(t, omittedStoredResponseBody, body)
 
 	// Missing stored data decodes to an object; malformed JSON returns an error.
 	out, err := c.decodeStoredResponse(nil)
@@ -984,6 +1008,166 @@ func TestIdempotencyCoordinator_HelperBranches(t *testing.T) {
 	invalid := "{invalid"
 	_, err = c.decodeStoredResponse(&invalid)
 	require.Error(t, err)
+
+	// Active lock remaining time rounds up via ceil with a minimum of one second.
+	now := time.Now()
+	err = c.conflictWithRetryAfter(base, ptrTime(now.Add(1100*time.Millisecond)), now)
+	require.Equal(t, 2, RetryAfterSecondsFromError(err))
+	err = c.conflictWithRetryAfter(base, ptrTime(now.Add(100*time.Millisecond)), now)
+	require.Equal(t, 1, RetryAfterSecondsFromError(err))
+}
+
+// MarkSucceeded checks that ctx is alive with a bounded deadline before storing.
+func (r *ctxCheckingMarkRepo) MarkSucceeded(ctx context.Context, id int64, responseStatus int, responseBody string, expiresAt time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	_, r.succeededHadDeadline = ctx.Deadline()
+	return r.inMemoryIdempotencyRepo.MarkSucceeded(ctx, id, responseStatus, responseBody, expiresAt)
+}
+
+// MarkFailedRetryable checks that ctx is alive with a bounded deadline before storing.
+func (r *ctxCheckingMarkRepo) MarkFailedRetryable(ctx context.Context, id int64, errorReason string, lockedUntil, expiresAt time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	_, r.failedHadDeadline = ctx.Deadline()
+	return r.inMemoryIdempotencyRepo.MarkFailedRetryable(ctx, id, errorReason, lockedUntil, expiresAt)
+}
+
+// TestIdempotencyCoordinator_CrossUserSameKeyAndFraming verifies that distinct
+// actors, methods, routes, or length-delimited boundary splits sharing the same
+// scope and Idempotency-Key do not collide or conflict.
+func TestIdempotencyCoordinator_CrossUserSameKeyAndFraming(t *testing.T) {
+	repo := newInMemoryIdempotencyRepo()
+	coordinator := NewIdempotencyCoordinator(repo, DefaultIdempotencyConfig())
+
+	calls := 0
+	for _, opts := range []IdempotencyExecuteOptions{
+		{Scope: "user.api_keys.create", ActorScope: "user:1", Method: "POST", Route: "/api/v1/keys", IdempotencyKey: "req-1", Payload: map[string]any{"n": 1}},
+		{Scope: "user.api_keys.create", ActorScope: "user:2", Method: "POST", Route: "/api/v1/keys", IdempotencyKey: "req-1", Payload: map[string]any{"n": 2}},
+		{Scope: "user.api_keys.create", ActorScope: "user:1", Method: "PUT", Route: "/api/v1/keys", IdempotencyKey: "req-1", Payload: map[string]any{"n": 3}},
+		{Scope: "user.api_keys.create", ActorScope: "user:1", Method: "POST", Route: "/api/v1/other", IdempotencyKey: "req-1", Payload: map[string]any{"n": 4}},
+	} {
+		res, err := coordinator.Execute(context.Background(), opts, func(ctx context.Context) (any, error) {
+			calls++
+			return map[string]any{"call": calls}, nil
+		})
+		require.NoError(t, err)
+		require.False(t, res.Replayed)
+	}
+	require.Equal(t, 4, calls)
+
+	// Length-prefixed framing prevents delimiter-shifting collisions.
+	h1 := BuildIdempotencyKeyHash("a\x00b", "c", "POST", "/x", "k")
+	h2 := BuildIdempotencyKeyHash("a", "b\x00c", "POST", "/x", "k")
+	require.NotEqual(t, h1, h2)
+}
+
+// TestIdempotencyCoordinator_ProcessingLockExpiryReclaims verifies that an
+// unexpired processing lock returns ErrIdempotencyInProgress with a ceiled
+// Retry-After, whereas an expired processing lock (still inside ExpiresAt) is
+// reclaimed rather than blocked for the full retention TTL.
+func TestIdempotencyCoordinator_ProcessingLockExpiryReclaims(t *testing.T) {
+	repo := newInMemoryIdempotencyRepo()
+	coordinator := NewIdempotencyCoordinator(repo, DefaultIdempotencyConfig())
+
+	opts := IdempotencyExecuteOptions{
+		Scope:          "test.scope.processing",
+		ActorScope:     "admin:1",
+		Method:         "POST",
+		Route:          "/admin/op",
+		IdempotencyKey: "stuck-key",
+		Payload:        map[string]any{"x": 1},
+	}
+	fp, err := BuildIdempotencyFingerprint(opts.Method, opts.Route, opts.ActorScope, opts.Payload)
+	require.NoError(t, err)
+	keyHash := BuildIdempotencyKeyHash(opts.Scope, opts.ActorScope, opts.Method, opts.Route, opts.IdempotencyKey)
+
+	now := time.Now()
+	_, err = repo.CreateProcessing(context.Background(), &IdempotencyRecord{
+		Scope:              opts.Scope,
+		IdempotencyKeyHash: keyHash,
+		RequestFingerprint: fp,
+		Status:             IdempotencyStatusProcessing,
+		LockedUntil:        ptrTime(now.Add(2500 * time.Millisecond)),
+		ExpiresAt:          now.Add(24 * time.Hour),
+	})
+	require.NoError(t, err)
+
+	calls := 0
+	_, err = coordinator.Execute(context.Background(), opts, func(ctx context.Context) (any, error) {
+		calls++
+		return map[string]any{"ok": true}, nil
+	})
+	require.ErrorIs(t, err, ErrIdempotencyInProgress)
+	require.Equal(t, 3, RetryAfterSecondsFromError(err))
+	require.Zero(t, calls)
+
+	// Expire LockedUntil while keeping ExpiresAt 24h in the future.
+	repo.mu.Lock()
+	repo.data[repo.key(opts.Scope, keyHash)].LockedUntil = ptrTime(now.Add(-time.Second))
+	repo.mu.Unlock()
+
+	res, err := coordinator.Execute(context.Background(), opts, func(ctx context.Context) (any, error) {
+		calls++
+		return map[string]any{"recovered": true}, nil
+	})
+	require.NoError(t, err)
+	require.False(t, res.Replayed)
+	require.Equal(t, 1, calls)
+	require.Equal(t, map[string]any{"recovered": true}, res.Data)
+}
+
+// TestIdempotencyCoordinator_MarkPersistsWhenCallerContextCanceled verifies
+// that MarkSucceeded and MarkFailedRetryable succeed with a detached bounded
+// context even if the caller disconnects during callback execution.
+func TestIdempotencyCoordinator_MarkPersistsWhenCallerContextCanceled(t *testing.T) {
+	repo := &ctxCheckingMarkRepo{inMemoryIdempotencyRepo: *newInMemoryIdempotencyRepo()}
+	coordinator := NewIdempotencyCoordinator(repo, DefaultIdempotencyConfig())
+
+	ctxOK, cancelOK := context.WithCancel(context.Background())
+	optsOK := IdempotencyExecuteOptions{
+		Scope:          "test.scope.cancel",
+		ActorScope:     "admin:1",
+		Method:         "POST",
+		Route:          "/admin/balance",
+		IdempotencyKey: "cancel-ok",
+		Payload:        map[string]any{"amount": 5},
+	}
+	res, err := coordinator.Execute(ctxOK, optsOK, func(ctx context.Context) (any, error) {
+		cancelOK()
+		return map[string]any{"balance": 105}, nil
+	})
+	require.NoError(t, err)
+	require.False(t, res.Replayed)
+	require.True(t, repo.succeededHadDeadline)
+
+	storedOK, err := repo.GetByScopeAndKeyHash(context.Background(), optsOK.Scope, BuildIdempotencyKeyHash(optsOK.Scope, optsOK.ActorScope, optsOK.Method, optsOK.Route, optsOK.IdempotencyKey))
+	require.NoError(t, err)
+	require.NotNil(t, storedOK)
+	require.Equal(t, IdempotencyStatusSucceeded, storedOK.Status)
+
+	ctxFail, cancelFail := context.WithCancel(context.Background())
+	optsFail := IdempotencyExecuteOptions{
+		Scope:          "test.scope.cancel",
+		ActorScope:     "admin:1",
+		Method:         "POST",
+		Route:          "/admin/balance",
+		IdempotencyKey: "cancel-fail",
+		Payload:        map[string]any{"amount": 6},
+	}
+	_, err = coordinator.Execute(ctxFail, optsFail, func(ctx context.Context) (any, error) {
+		cancelFail()
+		return nil, errors.New("boom")
+	})
+	require.EqualError(t, err, "boom")
+	require.True(t, repo.failedHadDeadline)
+
+	storedFail, err := repo.GetByScopeAndKeyHash(context.Background(), optsFail.Scope, BuildIdempotencyKeyHash(optsFail.Scope, optsFail.ActorScope, optsFail.Method, optsFail.Route, optsFail.IdempotencyKey))
+	require.NoError(t, err)
+	require.NotNil(t, storedFail)
+	require.Equal(t, IdempotencyStatusFailedRetryable, storedFail.Status)
 }
 
 // ptrTime returns a pointer holding the supplied time-based fixture value.
