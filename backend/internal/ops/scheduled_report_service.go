@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/robfig/cron/v3"
 
+	"github.com/TokenFlux/TokenRouter/internal/infra/lease"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/notification/contract"
 )
@@ -260,7 +261,18 @@ func (s *OpsScheduledReportService) runOnce() {
 		return
 	}
 
-	release, ok := s.tryAcquireLeaderLock(ctx)
+	release, ok := acquireOpsLeaderLock(ctx, s.redisClient, nil, opsScheduledReportLeaderLockKeyDefault, s.instanceID, opsScheduledReportLeaderLockTTLDefault, lease.Options{
+		MissingPolicy: lease.FailOpen,
+		ErrorPolicy:   lease.FailClosed,
+		OnLeaderMissing: func() {
+			s.warnNoRedisOnce.Do(func() {
+				logging.LegacyPrintf("service.ops_scheduled_report", "[OpsScheduledReport] redis not configured; running without distributed lock")
+			})
+		},
+		OnLeaderError: func(err error) {
+			logging.LegacyPrintf("service.ops_scheduled_report", "[OpsScheduledReport] leader lock SetNX failed; skipping this cycle: %v", err)
+		},
+	})
 	if !ok {
 		return
 	}
@@ -1046,57 +1058,6 @@ func buildOpsProviderHealthEmailHTML(title string, start, end time.Time, avail *
 		rateLimited,
 		hasError,
 	)
-}
-
-// tryAcquireLeaderLock claims the report lease and returns its owner-checked
-// release callback. A nil service or absent Redis permits execution; configured
-// Redis errors and contention refuse it. Nil context selects Background, and
-// the unrenewed lease's release uses that same context, ignoring release
-// errors.
-func (s *OpsScheduledReportService) tryAcquireLeaderLock(ctx context.Context) (func(), bool) {
-	if s == nil {
-		return nil, true
-	}
-	// Without Redis, permit this instance and warn once; the per-kind
-	// marker functions also become no-ops, leaving scheduling coordination
-	// local to each loop.
-	if s.redisClient == nil {
-		s.warnNoRedisOnce.Do(func() {
-			logging.LegacyPrintf("service.ops_scheduled_report", "[OpsScheduledReport] redis not configured; running without distributed lock")
-		})
-		return nil, true
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
-	key := opsScheduledReportLeaderLockKeyDefault
-	ttl := opsScheduledReportLeaderLockTTLDefault
-	if strings.TrimSpace(key) == "" {
-		key = "ops:scheduled_reports:leader"
-	}
-	if ttl <= 0 {
-		ttl = 5 * time.Minute
-	}
-
-	ok, err := s.redisClient.Claim(ctx, key, s.instanceID, ttl)
-	if err != nil {
-		// A configured Redis claim error rejects this cycle because
-		// ownership was not established; contention likewise skips all
-		// report work.
-		logging.LegacyPrintf("service.ops_scheduled_report", "[OpsScheduledReport] leader lock SetNX failed; skipping this cycle: %v", err)
-		return nil, false
-	}
-	if !ok {
-		return nil, false
-	}
-	// Use a short detached context for owner-checked release so shutdown
-	// cancellation or cycle expiry does not leave the Redis lease stranded.
-	return func() {
-		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-		defer cancel()
-		_ = s.redisClient.Release(releaseCtx, key, s.instanceID)
-	}, true
 }
 
 // getLastRunAt reads the per-kind attempt marker as positive decimal Unix

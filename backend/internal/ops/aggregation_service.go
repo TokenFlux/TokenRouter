@@ -2,14 +2,13 @@ package ops
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/TokenFlux/TokenRouter/internal/infra/lease"
 	"github.com/TokenFlux/TokenRouter/internal/settings/preaggregation"
 )
 
@@ -68,6 +67,7 @@ const (
 type OpsAggregationService struct {
 	lifecycle   opsLifecycle          // startup, cancellation, and bounded shutdown join
 	opsRepo     AggregationRepository // aggregation and heartbeat persistence
+	opsService  *OpsService           // optional shared Ops service for cached monitoring status
 	settingRepo SettingValueReader    // persisted monitoring and classification settings
 	// cfg retains deployment options for hard switches and logging. Callers keep
 	// those options immutable while aggregation loops read the same object.
@@ -96,6 +96,11 @@ type OpsAggregationService struct {
 	// irrespective of its prefix.
 	skipLogMu sync.Mutex // shared skip-diagnostic timing mutex
 	skipLogAt time.Time  // last skip diagnostic instant
+}
+
+// opsLeaderLocker adapts LeaderLeaseCache to lease.LeaderLocker.
+type opsLeaderLocker struct {
+	cache LeaderLeaseCache
 }
 
 // NewOpsAggregationService constructs inactive loops with single-slot wake
@@ -132,6 +137,16 @@ func NewOpsAggregationService(
 		})
 	}
 	return svc
+}
+
+// SetOpsService attaches the shared OpsService so monitoring-enabled checks use
+// its cached runtime snapshot instead of issuing uncached settings queries.
+// Call before Start.
+func (s *OpsAggregationService) SetOpsService(opsService *OpsService) {
+	if s == nil {
+		return
+	}
+	s.opsService = opsService
 }
 
 // TriggerNow queues at most one pending wake for each loop and returns
@@ -285,15 +300,18 @@ func (s *OpsAggregationService) aggregateHourly() {
 	ctx, cancel := context.WithTimeout(s.lifecycle.context(), opsAggHourlyTimeout)
 	defer cancel()
 
-	if !s.isMonitoringEnabled(ctx) {
+	if !isOpsMonitoringEnabled(ctx, s.cfg, s.opsService, s.settingRepo) {
 		return
 	}
 	if s.preAggregationSettings != nil && !s.preAggregationSettings.OpsEnabled(ctx) {
 		return
 	}
 
-	release, ok := s.tryAcquireLeaderLock(ctx, opsAggHourlyLeaderLockKey, opsAggHourlyLeaderLockTTL, "[OpsAggregation][hourly]")
+	release, ok := acquireOpsLeaderLock(ctx, s.redisClient, s.db, opsAggHourlyLeaderLockKey, s.instanceID, opsAggHourlyLeaderLockTTL, lease.Options{
+		Policy: lease.FallbackAdvisory,
+	})
 	if !ok {
+		s.maybeLogSkip("[OpsAggregation][hourly]")
 		return
 	}
 	// Retain distributed ownership through the attempt and later heartbeat.
@@ -390,90 +408,53 @@ func (s *OpsAggregationService) aggregateHourly() {
 	})
 }
 
-// isMonitoringEnabled resolves the persisted monitoring flag after the hard Ops
-// switch. Nil settings, missing keys, and read errors all permit monitoring;
-// only trimmed case-insensitive false, zero, off, or disabled turn it off.
-func (s *OpsAggregationService) isMonitoringEnabled(ctx context.Context) bool {
-	if s == nil {
-		return false
-	}
-	if s.cfg != nil && !s.cfg.Ops.Enabled {
-		return false
-	}
-	if s.settingRepo == nil {
-		return true
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
-	value, err := s.settingRepo.GetValue(ctx, SettingKeyOpsMonitoringEnabled)
-	// Missing or failed monitoring reads select enabled, so this attempt can
-	// continue to runtime settings and leader admission despite unavailable
-	// settings.
-	if err != nil {
-		if errors.Is(err, ErrSettingNotFound) {
-			return true
-		}
-		return true
-	}
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "false", "0", "off", "disabled":
-		return false
-	default:
-		return true
-	}
+// TryAcquireLeaderLock delegates lease acquisition to the underlying Ops cache.
+func (l opsLeaderLocker) TryAcquireLeaderLock(ctx context.Context, key, owner string, ttl time.Duration) (bool, error) {
+	return l.cache.Claim(ctx, key, owner, ttl)
 }
 
-// tryAcquireLeaderLock selects Redis ownership first and returns release after
-// successful admission. Redis contention skips work without trying the
-// database. Redis absence or claim error tries the named database advisory
-// lock; unavailable database locking or refusal also skips.
-//
-// The two systems use independent ownership and cannot exclude a holder using
-// the other system. Redis leases are not renewed; callers release once after
-// work, with owner-checked deletion under a separate two-second background
-// budget and suppressed cleanup errors. Database release follows its adapter's
-// reserved-session cleanup, while the boolean admission API hides acquisition
-// diagnostics.
-func (s *OpsAggregationService) tryAcquireLeaderLock(ctx context.Context, key string, ttl time.Duration, logPrefix string) (func(), bool) {
-	if s == nil {
-		return nil, false
+// ReleaseLeaderLock delegates owner-checked lease release to the underlying Ops cache.
+func (l opsLeaderLocker) ReleaseLeaderLock(ctx context.Context, key, owner string) error {
+	return l.cache.Release(ctx, key, owner)
+}
+
+// acquireOpsLeaderLock delegates Ops background-worker leadership to
+// lease.AcquireSingletonLease with explicit fallback policies and a detached
+// release context.
+func acquireOpsLeaderLock(ctx context.Context, cache LeaderLeaseCache, advisory AdvisoryLocker, key, owner string, ttl time.Duration, opts lease.Options) (func(), bool) {
+	if cache != nil {
+		opts.Leader = opsLeaderLocker{cache: cache}
+	}
+	if advisory != nil {
+		opts.Advisory = func(advisoryCtx context.Context, lockKey string) (func(), bool) {
+			return acquireAdvisory(advisoryCtx, advisory, lockKey)
+		}
+	}
+	return lease.AcquireSingletonLease(ctx, key, owner, ttl, opts)
+}
+
+// isOpsMonitoringEnabled enforces the hard Ops switch and delegates to
+// OpsService.IsMonitoringEnabled when bound. Standalone callers without an
+// attached OpsService fall back to reading SettingKeyOpsMonitoringEnabled with
+// parseOpsMonitoringEnabled, treating absent or unreadable settings as enabled.
+func isOpsMonitoringEnabled(ctx context.Context, cfg *Options, opsService *OpsService, settingRepo SettingValueReader) bool {
+	if cfg != nil && !cfg.Ops.Enabled {
+		return false
+	}
+	if opsService != nil {
+		return opsService.IsMonitoringEnabled(ctx)
+	}
+	if settingRepo == nil {
+		return true
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-
-	// Redis contention retains the selected Redis admission decision. Only Redis
-	// absence or error reaches the independent database alternative, whose refusal
-	// has no separate diagnostic result.
-	if s.redisClient != nil {
-		ok, err := s.redisClient.Claim(ctx, key, s.instanceID, ttl)
-		if err == nil {
-			if !ok {
-				s.maybeLogSkip(logPrefix)
-				return nil, false
-			}
-			release := func() {
-				ctx2, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-				defer cancel()
-				// Attempt owner-checked release after the job even if its work deadline
-				// expired. Cleanup errors are ignored and the unrenewed lease can expire
-				// independently.
-				_ = s.redisClient.Release(ctx2, key, s.instanceID)
-			}
-			return release, true
-		}
-		// A failed Redis claim selects database advisory admission; a successful
-		// Redis holder elsewhere is independent of that database lock.
+	value, err := settingRepo.GetValue(ctx, SettingKeyOpsMonitoringEnabled)
+	if err != nil {
+		return true
 	}
-
-	release, ok := acquireAdvisory(ctx, s.db, key)
-	if !ok {
-		s.maybeLogSkip(logPrefix)
-		return nil, false
-	}
-	return release, true
+	return parseOpsMonitoringEnabled(value)
 }
 
 // maybeLogSkip emits at most one skip diagnostic per minute across both

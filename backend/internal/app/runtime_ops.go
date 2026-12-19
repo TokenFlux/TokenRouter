@@ -53,6 +53,14 @@ func provideOpsRuntime(
 	manager *lifecycle.Manager,
 	dashboardAggregation *usage.DashboardAggregationService,
 ) *opsRuntimeReady {
+	if opsService != nil {
+		if opsMetricsCollector != nil {
+			opsMetricsCollector.SetOpsService(opsService)
+		}
+		if opsAggregation != nil {
+			opsAggregation.SetOpsService(opsService)
+		}
+	}
 	manager.Register(lifecycle.Hook{Name: "OpsMetricsCollector", StartOrder: 980, StopOrder: shutdownStageProducers, Start: func(ctx context.Context) error {
 		if opsMetricsCollector != nil {
 			opsMetricsCollector.Start(ctx)

@@ -3,6 +3,8 @@ package provider
 import (
 	"context"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/infra/lease"
 )
 
 // lease.go selects a maintenance lease backend and returns its release action.
@@ -44,33 +46,13 @@ type LeaderLocker interface {
 // or a leader acquisition error permits work with a no-op release. The lease is
 // acquired once, so its owner supplies a TTL appropriate for the work.
 func AcquireSingletonLease(ctx context.Context, leader LeaderLocker, advisory func(context.Context, string) (func(), bool), key, owner string, ttl time.Duration) (func(), bool) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if leader != nil {
-		ok, err := leader.TryAcquireLeaderLock(ctx, key, owner, ttl)
-		if err == nil {
-			if !ok {
-				return nil, false
-			}
-			// Maintenance cancellation can precede release. Give the owner-matched leader
-			// cleanup its own budget so the cancelled round can still relinquish its
-			// lease; cleanup failure is ignored.
-			return func() {
-				cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-				defer cancel()
-				_ = leader.ReleaseLeaderLock(cleanup, key, owner)
-			}, true
-		}
-	}
-	// A leader error reaches this alternative, while ordinary contention returned
-	// above. Forward the advisory result so that backend decides whether this round
-	// owns a lock.
+	policy := lease.FailOpen
 	if advisory != nil {
-		return advisory(ctx, key)
+		policy = lease.FallbackAdvisory
 	}
-	// With no usable coordination backend, maintenance still runs. This also
-	// follows a leader acquisition error when advisory is absent; supply callable
-	// cleanup so admitted callers can retain their deferred release pattern.
-	return func() {}, true
+	return lease.AcquireSingletonLease(ctx, key, owner, ttl, lease.Options{
+		Leader:   leader,
+		Advisory: advisory,
+		Policy:   policy,
+	})
 }

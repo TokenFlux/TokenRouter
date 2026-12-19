@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/TokenFlux/TokenRouter/internal/infra/lease"
 )
 
 // alert_evaluator_service.go evaluates alert thresholds, maintains firing
@@ -289,11 +291,34 @@ func (s *OpsAlertEvaluatorService) evaluateOnce(interval time.Duration) {
 		}
 	}
 
-	release, ok := s.tryAcquireLeaderLock(ctx, runtimeCfg.DistributedLock)
-	if !ok {
-		return
-	}
-	if release != nil {
+	if lock := runtimeCfg.DistributedLock; lock.Enabled {
+		key := strings.TrimSpace(lock.Key)
+		if key == "" {
+			key = opsAlertEvaluatorLeaderLockKey
+		}
+		ttl := time.Duration(lock.TTLSeconds) * time.Second
+		if ttl <= 0 {
+			ttl = opsAlertEvaluatorLeaderLockTTL
+		}
+		release, ok := acquireOpsLeaderLock(ctx, s.redisClient, nil, key, s.instanceID, ttl, lease.Options{
+			MissingPolicy:  lease.FailOpen,
+			ErrorPolicy:    lease.FailClosed,
+			ReleaseTimeout: 5 * time.Second,
+			OnLeaderMissing: func() {
+				s.warnNoRedisOnce.Do(func() {
+					reportOptions(s.cfg, "[OpsAlertEvaluator] redis not configured; running without distributed lock")
+				})
+			},
+			OnLeaderError: func(err error) {
+				s.warnNoRedisOnce.Do(func() {
+					reportOptions(s.cfg, "[OpsAlertEvaluator] leader lock SetNX failed; skipping this cycle: %v", err)
+				})
+			},
+			OnContended: func() { s.maybeLogSkip(key) },
+		})
+		if !ok {
+			return
+		}
 		defer release()
 	}
 
@@ -1212,58 +1237,6 @@ func isOpsAlertSilenced(now time.Time, rule *OpsAlertRule, event *OpsAlertEvent,
 	}
 
 	return false
-}
-
-// tryAcquireLeaderLock claims the configured evaluator lease and returns an
-// owner-checked release callback. Use a nonnil service when locking is enabled.
-// Disabled locking or missing Redis permits execution; configured Redis errors
-// and contention refuse it. Blank key and nonpositive TTL use evaluator
-// fallback constants. Claims are unrenewed, while release uses a detached
-// five-second budget and ignores errors.
-func (s *OpsAlertEvaluatorService) tryAcquireLeaderLock(ctx context.Context, lock OpsDistributedLockSettings) (func(), bool) {
-	if !lock.Enabled {
-		return nil, true
-	}
-	// Missing Redis permits local evaluation and selects a warning once;
-	// this shares its diagnostic guard with configured-client claim
-	// failures.
-	if s.redisClient == nil {
-		s.warnNoRedisOnce.Do(func() {
-			reportOptions(s.cfg, "[OpsAlertEvaluator] redis not configured; running without distributed lock")
-		})
-		return nil, true
-	}
-	key := strings.TrimSpace(lock.Key)
-	if key == "" {
-		key = opsAlertEvaluatorLeaderLockKey
-	}
-	ttl := time.Duration(lock.TTLSeconds) * time.Second
-	if ttl <= 0 {
-		ttl = opsAlertEvaluatorLeaderLockTTL
-	}
-
-	ok, err := s.redisClient.Claim(ctx, key, s.instanceID, ttl)
-	if err != nil {
-		// Reject the cycle when Redis cannot establish ownership; the
-		// shared warning guard can already have been consumed by the
-		// missing-client path.
-		s.warnNoRedisOnce.Do(func() {
-			reportOptions(s.cfg, "[OpsAlertEvaluator] leader lock SetNX failed; skipping this cycle: %v", err)
-		})
-		return nil, false
-	}
-	if !ok {
-		s.maybeLogSkip(key)
-		return nil, false
-	}
-	// Release through a detached five-second context so cycle cancellation
-	// need not block owner cleanup; ignored release failure still leaves
-	// expiration as the remaining lease exit.
-	return func() {
-		releaseCtx, releaseCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer releaseCancel()
-		_ = s.redisClient.Release(releaseCtx, key, s.instanceID)
-	}, true
 }
 
 // maybeLogSkip selects a contention diagnostic at most once per shared skip

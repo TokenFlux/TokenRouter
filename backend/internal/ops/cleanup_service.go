@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/robfig/cron/v3"
 
+	"github.com/TokenFlux/TokenRouter/internal/infra/lease"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
 
@@ -532,7 +533,20 @@ func (s *OpsCleanupService) runScheduled() {
 
 	s.refreshEffectiveBeforeRun(ctx)
 
-	release, ok := s.tryAcquireLeaderLock(ctx)
+	release, ok := acquireOpsLeaderLock(ctx, s.redisClient, s.db, opsCleanupLeaderLockKeyDefault, s.instanceID, opsCleanupLeaderLockTTLDefault, lease.Options{
+		Policy:         lease.FallbackAdvisory,
+		ReleaseTimeout: opsCleanupHeartbeatTimeout,
+		OnLeaderMissing: func() {
+			s.warnNoRedisOnce.Do(func() {
+				reportOptions(s.cfg, "[OpsCleanup] redis not configured; using DB advisory lock")
+			})
+		},
+		OnLeaderError: func(err error) {
+			s.warnNoRedisOnce.Do(func() {
+				reportOptions(s.cfg, "[OpsCleanup] leader lock SetNX failed; falling back to DB advisory lock: %v", err)
+			})
+		},
+	})
 	if !ok {
 		return
 	}
@@ -643,61 +657,6 @@ func (s *OpsCleanupService) runCleanupOnce(ctx context.Context) (opsCleanupDelet
 	}
 
 	return out, nil
-}
-
-// tryAcquireLeaderLock attempts fixed cleanup Redis ownership, skipping
-// contention and trying database advisory admission after Redis absence/error.
-// It requires a usable context for configured Redis calls. The two leader
-// mechanisms are independent; runScheduled subsequently attempts common
-// maintenance ownership before target writes.
-//
-// The Redis lease is not renewed. Successful callers release once afterward
-// using this same run context; its deadline expiry or cancellation can make
-// release fail, and that error is ignored. Advisory release follows the backend
-// adapter. Redis-alternative diagnostics are emitted once per service, and
-// unavailable/refused advisory admission skips without a run heartbeat.
-func (s *OpsCleanupService) tryAcquireLeaderLock(ctx context.Context) (func(), bool) {
-	if s == nil {
-		return nil, false
-	}
-
-	key := opsCleanupLeaderLockKeyDefault
-	ttl := opsCleanupLeaderLockTTLDefault
-
-	// Redis contention preserves the no-run result, while absence or claim failure
-	// selects the separate advisory leader identity. Target work still needs
-	// common maintenance ownership afterward.
-	if s.redisClient != nil {
-		ok, err := s.redisClient.Claim(ctx, key, s.instanceID, ttl)
-		if err == nil {
-			if !ok {
-				return nil, false
-			}
-			return func() {
-				// Use a short detached context for owner-checked release so shutdown
-				// cancellation or run expiry does not leave the Redis lease stranded.
-				releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), opsCleanupHeartbeatTimeout)
-				defer cancel()
-				_ = s.redisClient.Release(releaseCtx, key, s.instanceID)
-			}, true
-		}
-		// A failed Redis claim attempts advisory leadership; report this alternative
-		// once, while leaving common maintenance admission to the owning scheduled
-		// run.
-		s.warnNoRedisOnce.Do(func() {
-			reportOptions(s.cfg, "[OpsCleanup] leader lock SetNX failed; falling back to DB advisory lock: %v", err)
-		})
-	} else {
-		s.warnNoRedisOnce.Do(func() {
-			reportOptions(s.cfg, "[OpsCleanup] redis not configured; using DB advisory lock")
-		})
-	}
-
-	release, ok := acquireAdvisory(ctx, s.db, key)
-	if !ok {
-		return nil, false
-	}
-	return release, true
 }
 
 // recordHeartbeatSuccess writes the supplied successful counts and

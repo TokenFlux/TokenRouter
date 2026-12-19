@@ -2,7 +2,6 @@ package ops
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/TokenFlux/TokenRouter/internal/infra/lease"
 	logger "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 )
 
@@ -25,9 +25,9 @@ import (
 //
 // A collector has one permanent start/stop lifecycle and waits for its loop
 // during shutdown. Each attempt checks the monitoring setting, then selects
-// Redis leadership or a database advisory lock after a Redis error. These lock
-// mechanisms have separate ownership, and an absent Redis client permits an
-// unlocked run. Metric insertion precedes a separate best-effort heartbeat
+// Redis leadership with database advisory fallback when Redis is absent or
+// returns an error. These lock mechanisms have separate ownership. Metric
+// insertion precedes a separate best-effort heartbeat
 // write; neither leadership nor heartbeat persistence makes a minute an
 // exactly-once transaction.
 
@@ -61,7 +61,8 @@ type OpsMetricsCollector struct {
 	lifecycle opsLifecycle // start, cancellation, and bounded shutdown join
 	// opsRepo receives metric rows and job heartbeats. collectOnce skips attempts
 	// when this dependency is absent.
-	opsRepo MetricsCollectorRepository // metric and heartbeat writer
+	opsRepo    MetricsCollectorRepository // metric and heartbeat writer
+	opsService *OpsService                // optional shared Ops service for cached monitoring status
 	// settingRepo supplies interval and monitoring settings. An absent reader
 	// selects the minimum interval and permits monitoring.
 	settingRepo SettingValueReader // runtime collector settings reader
@@ -78,8 +79,8 @@ type OpsMetricsCollector struct {
 	// db supplies request aggregates and advisory locking. An absent source
 	// suppresses collection even when host sampling is available.
 	db MetricsSource // historical metric query source
-	// redisClient owns lease acquisition and release. When it is absent, the
-	// collector runs without selecting an advisory lock.
+	// redisClient owns primary lease acquisition and release. When it is absent
+	// or errors, leadership falls back to the database advisory lock on db.
 	redisClient LeaderLeaseCache // Redis leadership lease adapter
 	instanceID  string           // per-collector lease owner identity
 
@@ -121,6 +122,16 @@ func NewOpsMetricsCollector(
 		instanceID:         uuid.NewString(),
 		observer:           observer,
 	}
+}
+
+// SetOpsService attaches the shared OpsService so monitoring-enabled checks use
+// its cached runtime snapshot instead of issuing uncached settings queries.
+// Call before Start.
+func (c *OpsMetricsCollector) SetOpsService(opsService *OpsService) {
+	if c == nil {
+		return
+	}
+	c.opsService = opsService
 }
 
 // Start admits one collection loop once unless Stop has already closed
@@ -255,12 +266,15 @@ func (c *OpsMetricsCollector) collectOnce() {
 	ctx, cancel := context.WithTimeout(c.lifecycle.context(), opsMetricsCollectorTimeout)
 	defer cancel()
 
-	if !c.isMonitoringEnabled(ctx) {
+	if !isOpsMonitoringEnabled(ctx, c.cfg, c.opsService, c.settingRepo) {
 		return
 	}
 
-	release, ok := c.tryAcquireLeaderLock(ctx)
+	release, ok := acquireOpsLeaderLock(ctx, c.redisClient, c.db, opsMetricsCollectorLeaderLockKey, c.instanceID, opsMetricsCollectorLeaderLockTTL, lease.Options{
+		Policy: lease.FallbackAdvisory,
+	})
 	if !ok {
+		c.maybeLogSkip()
 		return
 	}
 	// Keep the acquired release callback until metric insertion and heartbeat
@@ -311,45 +325,6 @@ func (c *OpsMetricsCollector) collectOnce() {
 		LastSuccessAt:  &successAt,
 		LastDurationMs: &dur,
 	})
-}
-
-// isMonitoringEnabled combines the hard Ops switch with the current monitoring
-// setting. A nil receiver or disabled hard switch rejects collection; an absent
-// reader or any read error permits it. Trimmed, case-folded false, 0, off, and
-// disabled disable monitoring, and all other values permit collection. A nil
-// context uses Background.
-func (c *OpsMetricsCollector) isMonitoringEnabled(ctx context.Context) bool {
-	if c == nil {
-		return false
-	}
-	if c.cfg != nil && !c.cfg.Ops.Enabled {
-		return false
-	}
-	if c.settingRepo == nil {
-		return true
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
-	value, err := c.settingRepo.GetValue(ctx, SettingKeyOpsMonitoringEnabled)
-	if err != nil {
-		// A missing setting selects enabled monitoring, allowing collection before
-		// administrators persist a runtime monitoring preference in the settings
-		// repository.
-		if errors.Is(err, ErrSettingNotFound) {
-			return true
-		}
-		// Treat setting storage failures like missing configuration, so a transient
-		// read problem does not suppress the entire monitoring attempt.
-		return true
-	}
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "false", "0", "off", "disabled":
-		return false
-	default:
-		return true
-	}
 }
 
 // collectAndPersist queries the previous complete UTC minute and inserts its
@@ -591,51 +566,6 @@ func (c *OpsMetricsCollector) listSchedulableProviderLoads(ctx context.Context) 
 		})
 	}
 	return loads, nil
-}
-
-// tryAcquireLeaderLock selects the collector's leadership mechanism and returns
-// cleanup when ownership is acquired. A nil receiver or absent Redis adapter
-// permits an unlocked run, and a nil context uses Background.
-//
-// A Redis error attempts an independent database advisory lock. Redis
-// contention skips the attempt directly, and advisory refusal also skips it.
-// The two mechanisms do not share a common lock state, and the Redis lease is
-// not renewed. Redis cleanup uses a separate short context and ignores release
-// errors; its owner comparison prevents deleting a successor's lease.
-func (c *OpsMetricsCollector) tryAcquireLeaderLock(ctx context.Context) (func(), bool) {
-	if c == nil || c.redisClient == nil {
-		return nil, true
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
-	ok, err := c.redisClient.Claim(ctx, opsMetricsCollectorLeaderLockKey, c.instanceID, opsMetricsCollectorLeaderLockTTL)
-	if err != nil {
-		// Attempt the database lock after a Redis error; its session ownership is
-		// independent of Redis, so mixed mechanisms can still overlap.
-		release, ok := acquireAdvisory(ctx, c.db, opsMetricsCollectorLeaderLockKey)
-		if !ok {
-			c.maybeLogSkip()
-			return nil, false
-		}
-		return release, true
-	}
-	if !ok {
-		c.maybeLogSkip()
-		return nil, false
-	}
-
-	// Release the lease after outcome handling with a new context so expired
-	// collection cancellation cannot immediately cancel this cleanup attempt.
-	release := func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		// Suppress cleanup failure; the lease can remain until expiry, and owner
-		// checking keeps a successor's lease intact.
-		_ = c.redisClient.Release(ctx, opsMetricsCollectorLeaderLockKey, c.instanceID)
-	}
-	return release, true
 }
 
 // maybeLogSkip emits at most one leadership-skip diagnostic per minute for this

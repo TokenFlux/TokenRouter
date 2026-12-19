@@ -123,7 +123,7 @@ internal/promotion internal/protocol internal/routing internal/routing/accessvie
 internal/routing/capability internal/scheduler/policy internal/site`, Tests: ""},
 		"internal/provider": {Production: `internal/server/adminapi internal/modelcatalog ent/... internal/provider/... internal/billing internal/egress internal/egress/httpapi/dto
 internal/egress/provider internal/idempotency internal/idempotency/httpapi internal/identity/contact internal/identity/httpapi/authctx
-internal/infra/httpclient/... internal/infra/postgres/...
+internal/infra/httpclient/... internal/infra/lease internal/infra/postgres/...
 internal/infra/telemetry/... internal/pkg/ internal/protocol internal/protocol/anthropic
 internal/protocol/convert internal/protocol/gemini internal/protocol/google internal/protocol/grok
 internal/protocol/ir internal/protocol/openai internal/protocol/qoder internal/protocol/sse
@@ -208,7 +208,7 @@ internal/upstream/openai`},
 		"internal/notification": {Production: `internal/server/adminapi internal/infra/telemetry/... internal/notification/... internal/pkg/ internal/server/httpx
 internal/settings`, Tests: "internal/testutil/assertion"},
 		"internal/ops": {Production: `internal/server/adminapi internal/provider internal/apikey internal/idempotency internal/idempotency/httpapi
-internal/identity/httpapi/authctx internal/infra/httpclient/... internal/infra/postgres/...
+internal/identity/httpapi/authctx internal/infra/httpclient/... internal/infra/lease internal/infra/postgres/...
 internal/infra/telemetry/... internal/notification/contract internal/ops/... internal/pkg/
 internal/scheduler internal/server/httpx internal/server/middleware internal/settings
 internal/settings/preaggregation`, Tests: `internal/testutil/rediscontainer ent/... internal/notification internal/notification/smtp internal/notification/testkit
