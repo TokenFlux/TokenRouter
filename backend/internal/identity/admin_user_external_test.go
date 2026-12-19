@@ -1033,6 +1033,10 @@ func (s *userGroupRateRepoStubForListUsers) ClearGroupRPMOverrides(_ context.Con
 	panic("unexpected ClearGroupRPMOverrides call")
 }
 
+func (s *userGroupRateRepoStubForListUsers) ClearGroupRateMultipliers(_ context.Context, _ int64) error {
+	panic("unexpected ClearGroupRateMultipliers call")
+}
+
 // DeleteByGroupID panics because account enrichment does not delete group
 // multiplier data.
 func (s *userGroupRateRepoStubForListUsers) DeleteByGroupID(_ context.Context, _ int64) error {

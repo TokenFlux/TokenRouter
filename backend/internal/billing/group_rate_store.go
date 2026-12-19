@@ -81,6 +81,11 @@ type UserGroupRateRepository interface {
 	// removed.
 	SyncGroupRateMultipliers(ctx context.Context, groupID int64, entries []GroupRateMultiplierInput) error
 
+	// ClearGroupRateMultipliers clears every group billing rate multiplier while
+	// retaining RPM overrides. Rows that then have neither rate nor RPM can be
+	// deleted.
+	ClearGroupRateMultipliers(ctx context.Context, groupID int64) error
+
 	// SyncGroupRPMOverrides replaces the group's user RPM overrides while
 	// retaining billing rates. Omitted users and supplied nil values clear RPM,
 	// while supplied zero remains an explicit override; rows with neither value

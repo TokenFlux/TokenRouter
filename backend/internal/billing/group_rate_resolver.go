@@ -3,6 +3,7 @@ package billing
 import (
 	"context"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -11,19 +12,18 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/querycache"
 )
 
-// group_rate_resolver.go resolves user-group billing multipliers with caching
-// and shared concurrent loads.
-// A user override or the supplied group default determines the multiplier for
-// a completed request. Successful reads cache that selected number under the
-// user/group pair, including the default when no override exists. The key
-// contains no default or repository identity, so cached results can outlive a
-// change to either input until the entry expires.
+// group_rate_resolver.go resolves user-group billing multipliers with override
+// caching, active invalidation, and shared concurrent loads.
+// Successful repository reads cache only the user-specific override pointer
+// (*float64), storing nil when no override exists. On a nil cache hit or load,
+// every caller evaluates its own supplied group default multiplier instead of
+// reusing another caller's default, so group-default updates take effect
+// immediately without flushing the override cache.
 //
-// Concurrent misses share the winning loader's context and selected number.
-// When the repository returns an error, each caller uses its own default and
-// that error stays uncached. Shared caches and singleflight groups require
-// compatible sources and default rules for each key; callers waiting on a load
-// receive its outcome before returning.
+// Invalidation advances generation counters keyed by user, group, or pair so
+// in-flight singleflight loads cannot publish stale overrides under the active
+// key. When the repository supports OnRateInvalidated, the resolver subscribes
+// during construction so persisted rate writes invalidate it automatically.
 
 // Group rate TTL values determine how long the resolver retains successful
 // override reads and caller defaults selected for missing overrides.
@@ -43,17 +43,21 @@ type GroupRateResolver struct {
 	// repo may be nil. Cached float values remain readable, while a miss
 	// immediately selects the supplied group default without a repository lookup.
 	repo UserGroupRateRepository // user group rate reader
-	// cache stores both overrides and selected defaults by user/group key.
-	// Supplied caches can be shared, so their entries need matching source and
-	// default rules.
-	cache    *querycache.TTLMap[float64] // effective user group multipliers
-	cacheTTL time.Duration               // cached multiplier entry lifetime
-	// sf shares misses by user/group key and uses the load winner's context.
-	// Waiting callers receive that outcome before applying their own error
-	// fallback.
+	// cache stores only the user-specific override pointer (*float64) by
+	// versioned user/group key. A cached nil pointer means no override is stored
+	// and each caller uses its own group default multiplier.
+	cache    *querycache.TTLMap[*float64] // cached user group override pointers
+	cacheTTL time.Duration                // cached multiplier entry lifetime
+	// sf shares misses by versioned user/group key and uses the load winner's
+	// context. Waiting callers receive that outcome before applying their own
+	// group default or error fallback.
 	sf           *singleflight.Group          // coalesced user group loads
 	logComponent string                       // failed read log component
 	observe      func(string, string, ...any) // failed read observation callback
+	genMu        sync.RWMutex                 // guards invalidation generations
+	userGen      map[int64]uint64             // per-user invalidation generations
+	groupGen     map[int64]uint64             // per-group invalidation generations
+	pairGen      map[[2]int64]uint64          // per-pair invalidation generations
 }
 
 // GroupRateMetrics holds concurrent counters for all resolvers. Hit counts
@@ -72,10 +76,10 @@ type GroupRateMetrics struct {
 
 // NewGroupRateResolver constructs a resolver with a thirty-second TTL when
 // cacheTTL is nonpositive. Nil cache and singleflight inputs allocate local
-// instances; supplied instances are shared and must use matching
-// repository/default rules for their user/group keys. Nil observation disables
-// logging.
-func NewGroupRateResolver(repo UserGroupRateRepository, cache *querycache.TTLMap[float64], cacheTTL time.Duration, sf *singleflight.Group, logComponent string, observe func(string, string, ...any)) *GroupRateResolver {
+// instances. When repo exposes OnRateInvalidated, the resolver subscribes so
+// subsequent rate writes invalidate matching cached entries. Nil observation
+// disables logging.
+func NewGroupRateResolver(repo UserGroupRateRepository, cache *querycache.TTLMap[*float64], cacheTTL time.Duration, sf *singleflight.Group, logComponent string, observe func(string, string, ...any)) *GroupRateResolver {
 	if observe == nil {
 		observe = func(string, string, ...any) {}
 	}
@@ -83,7 +87,7 @@ func NewGroupRateResolver(repo UserGroupRateRepository, cache *querycache.TTLMap
 		cacheTTL = defaultUserGroupRateCacheTTL
 	}
 	if cache == nil {
-		cache = querycache.NewTTLMap[float64](cacheTTL)
+		cache = querycache.NewTTLMap[*float64](cacheTTL)
 	}
 	if logComponent == "" {
 		logComponent = "service.gateway"
@@ -92,7 +96,7 @@ func NewGroupRateResolver(repo UserGroupRateRepository, cache *querycache.TTLMap
 		sf = &singleflight.Group{}
 	}
 
-	return &GroupRateResolver{
+	resolver := &GroupRateResolver{
 		repo:         repo,
 		cache:        cache,
 		cacheTTL:     cacheTTL,
@@ -100,28 +104,45 @@ func NewGroupRateResolver(repo UserGroupRateRepository, cache *querycache.TTLMap
 		logComponent: logComponent,
 		observe:      observe,
 	}
+	if notifier, ok := repo.(interface {
+		OnRateInvalidated(func(userID, groupID int64))
+	}); ok {
+		notifier.OnRateInvalidated(func(userID, groupID int64) {
+			switch {
+			case userID > 0 && groupID > 0:
+				resolver.Invalidate(userID, groupID)
+			case userID > 0:
+				resolver.InvalidateUser(userID)
+			case groupID > 0:
+				resolver.InvalidateGroup(groupID)
+			}
+		})
+	}
+	return resolver
 }
 
-// Resolve returns the cached or stored user-group multiplier. Invalid IDs, a
-// nil resolver or an uncached pair without a repository return the supplied
-// groupDefaultMultiplier. A successful read without an override caches its
-// selected default until expiry, so callers using the same key need compatible
-// default rules.
+// Resolve returns the cached or stored user-group multiplier, falling back to
+// the caller's supplied groupDefaultMultiplier when no override is stored, the
+// resolver or repository is unavailable, or IDs are nonpositive. Only the
+// override pointer (*float64) is cached so changes to groupDefaultMultiplier
+// apply immediately to callers without an override.
 //
-// Concurrent misses share one read with the winning caller's context and
-// default. Waiting callers cannot cancel their own wait through ctx; they
-// receive that shared outcome. A returned read error is observed and remains
-// uncached, and each caller then returns its own supplied default.
+// Concurrent misses share one read with the winning caller's context. A
+// returned read error is observed and remains uncached, and each caller then
+// returns its own supplied default.
 func (r *GroupRateResolver) Resolve(ctx context.Context, userID, groupID int64, groupDefaultMultiplier float64) float64 {
 	if r == nil || userID <= 0 || groupID <= 0 {
 		return groupDefaultMultiplier
 	}
 
-	key := fmt.Sprintf("%d:%d", userID, groupID)
+	key := r.cacheKey(userID, groupID)
 	if r.cache != nil {
-		if multiplier, ok := r.cache.Get(key); ok {
+		if override, ok := r.cache.Get(key); ok {
 			groupRateMetrics.Hit.Add(1)
-			return multiplier
+			if override != nil {
+				return *override
+			}
+			return groupDefaultMultiplier
 		}
 	}
 	if r.repo == nil {
@@ -133,9 +154,9 @@ func (r *GroupRateResolver) Resolve(ctx context.Context, userID, groupID int64, 
 	// populate this pair after the initial miss but before this loader runs.
 	value, err, shared := r.sf.Do(key, func() (any, error) {
 		if r.cache != nil {
-			if multiplier, ok := r.cache.Get(key); ok {
+			if override, ok := r.cache.Get(key); ok {
 				groupRateMetrics.Hit.Add(1)
-				return multiplier, nil
+				return override, nil
 			}
 		}
 
@@ -145,21 +166,22 @@ func (r *GroupRateResolver) Resolve(ctx context.Context, userID, groupID int64, 
 			return nil, repoErr
 		}
 
-		multiplier := groupDefaultMultiplier
+		var override *float64
 		if userRate != nil {
-			multiplier = *userRate
+			v := *userRate
+			override = &v
 		}
-		// Cache the selected default as well as a stored override, so repeated
-		// requests avoid another repository read until this entry expires.
-		if r.cache != nil {
-			r.cache.Set(key, multiplier, r.cacheTTL)
+		// Cache only the override pointer (nil when absent) and only while this
+		// load's generation key is still current.
+		if r.cache != nil && r.cacheKey(userID, groupID) == key {
+			r.cache.Set(key, override, r.cacheTTL)
 		}
-		return multiplier, nil
+		return override, nil
 	})
 	if shared {
 		groupRateMetrics.Shared.Add(1)
 	}
-	// A failed shared load cannot establish a reusable multiplier; retain each
+	// A failed shared load cannot establish a reusable override; retain each
 	// caller's own supplied group default and report the repository failure.
 	if err != nil {
 		groupRateMetrics.Fallback.Add(1)
@@ -167,24 +189,78 @@ func (r *GroupRateResolver) Resolve(ctx context.Context, userID, groupID int64, 
 		return groupDefaultMultiplier
 	}
 
-	multiplier, ok := value.(float64)
-	// An unusable singleflight result has no valid multiplier to return; choose
-	// this caller's default without publishing the unexpected value into its
-	// cache.
+	override, ok := value.(*float64)
 	if !ok {
 		groupRateMetrics.Fallback.Add(1)
 		return groupDefaultMultiplier
 	}
-	return multiplier
+	if override != nil {
+		return *override
+	}
+	return groupDefaultMultiplier
 }
 
 // SharedGroupRateMetrics returns the counters accumulated across all
 // group-rate resolvers.
 func SharedGroupRateMetrics() *GroupRateMetrics { return &groupRateMetrics }
 
+// Invalidate evicts and supersedes the cached override for one user/group pair.
+func (r *GroupRateResolver) Invalidate(userID, groupID int64) {
+	if r == nil || userID <= 0 || groupID <= 0 {
+		return
+	}
+	oldKey := r.cacheKey(userID, groupID)
+	r.genMu.Lock()
+	if r.pairGen == nil {
+		r.pairGen = make(map[[2]int64]uint64)
+	}
+	r.pairGen[[2]int64{userID, groupID}]++
+	r.genMu.Unlock()
+	if r.cache != nil {
+		r.cache.Delete(oldKey)
+	}
+}
+
+// InvalidateGroup supersedes every cached override for the specified group.
+func (r *GroupRateResolver) InvalidateGroup(groupID int64) {
+	if r == nil || groupID <= 0 {
+		return
+	}
+	r.genMu.Lock()
+	if r.groupGen == nil {
+		r.groupGen = make(map[int64]uint64)
+	}
+	r.groupGen[groupID]++
+	r.genMu.Unlock()
+}
+
+// InvalidateUser supersedes every cached override for the specified user.
+func (r *GroupRateResolver) InvalidateUser(userID int64) {
+	if r == nil || userID <= 0 {
+		return
+	}
+	r.genMu.Lock()
+	if r.userGen == nil {
+		r.userGen = make(map[int64]uint64)
+	}
+	r.userGen[userID]++
+	r.genMu.Unlock()
+}
+
+func (r *GroupRateResolver) cacheKey(userID, groupID int64) string {
+	r.genMu.RLock()
+	ug := r.userGen[userID]
+	gg := r.groupGen[groupID]
+	pg := r.pairGen[[2]int64{userID, groupID}]
+	r.genMu.RUnlock()
+	if ug == 0 && gg == 0 && pg == 0 {
+		return fmt.Sprintf("%d:%d", userID, groupID)
+	}
+	return fmt.Sprintf("%d:%d:%d:%d:%d", userID, groupID, ug, gg, pg)
+}
+
 // DeleteExpired removes expired entries from this resolver's cache when
-// available. Nil receivers and absent caches produce no operation; expiry
-// affects cached defaults and overrides by the same TTL rule.
+// available. Nil receivers and absent caches produce no operation.
 func (r *GroupRateResolver) DeleteExpired() {
 	if r != nil && r.cache != nil {
 		r.cache.DeleteExpired()

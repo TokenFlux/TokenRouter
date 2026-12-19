@@ -8,31 +8,32 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 )
 
-// gateway_billing_rates.go constructs and expires the rate caches used by
+// gateway_billing_rates.go constructs and expires the shared rate cache used by
 // gateway completion recorders.
-// Gateway completion recording uses separate user-group rate resolvers for
-// forward and OpenAI execution. They read the same rate repository with the
-// selected TTL, while timing-wheel cleanup sweeps both independent caches
-// on periodic cleanup ticks.
+// Forward and OpenAI completion recording share one user-group rate resolver
+// backed by the same repository and TTL, so invalidation and cached overrides
+// stay consistent across both execution families. Timing-wheel cleanup sweeps
+// the shared cache once per periodic tick.
 
-// gatewayBillingRates holds the two rate resolvers selected by completion recording.
+// gatewayBillingRates holds the rate resolvers selected by completion recording.
 type gatewayBillingRates struct {
-	// Forward and OpenAI use the same repository and TTL but own separate caches
-	// and singleflight groups. Completion recording chooses its execution family's
-	// resolver, and application cleanup sweeps both caches.
+	// Forward and OpenAI point to the same resolver instance so overrides,
+	// singleflight coalescing, and active invalidations remain unified across
+	// completion families.
 	Forward *billing.GroupRateResolver // general completion rates
 	OpenAI  *billing.GroupRateResolver // OpenAI completion rates
 }
 
-// provideGatewayBillingRates constructs the completion families' separate
-// resolvers with one repository and TTL setting. Missing or nonpositive TTL
-// configuration selects the billing default; a nil repository leaves each
-// resolver using group-default multipliers.
+// provideGatewayBillingRates constructs a shared user-group rate resolver for
+// both completion families with one repository and TTL setting. Missing or
+// nonpositive TTL configuration selects the billing default; a nil repository
+// leaves the resolver using each caller's supplied group-default multiplier.
 func provideGatewayBillingRates(repo billing.UserGroupRateRepository, cfg *config.Config) *gatewayBillingRates {
 	ttl := gatewayGroupRateCacheTTL(cfg)
+	shared := billing.NewGroupRateResolver(repo, nil, ttl, nil, "service.gateway", logging.LegacyPrintf)
 	return &gatewayBillingRates{
-		Forward: billing.NewGroupRateResolver(repo, nil, ttl, nil, "service.gateway", logging.LegacyPrintf),
-		OpenAI:  billing.NewGroupRateResolver(repo, nil, ttl, nil, "service.openai_gateway", logging.LegacyPrintf),
+		Forward: shared,
+		OpenAI:  shared,
 	}
 }
 
@@ -47,14 +48,14 @@ func gatewayGroupRateCacheTTL(cfg *config.Config) time.Duration {
 	return time.Duration(cfg.Billing.GroupRateCacheTTLSeconds) * time.Second
 }
 
-// Expire sweeps elapsed entries from both completion resolvers for the
-// application timing wheel. A nil receiver has no effect; the underlying
-// resolver also tolerates a missing cache when cleanup runs.
+// Expire sweeps elapsed entries from the completion rate resolver for the
+// application timing wheel. A nil receiver has no effect; when Forward and
+// OpenAI share one resolver instance it is swept only once.
 func (r *gatewayBillingRates) Expire() {
 	if r != nil {
-		// Both protocol families use distinct cache instances. Sweep them in the
-		// same timer callback so each completion resolver releases its expired entries.
 		r.Forward.DeleteExpired()
-		r.OpenAI.DeleteExpired()
+		if r.OpenAI != r.Forward {
+			r.OpenAI.DeleteExpired()
+		}
 	}
 }

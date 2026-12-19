@@ -66,7 +66,7 @@ func TestGetUserGroupRateMultiplier_UsesCacheAndSingleflight(t *testing.T) {
 		rate: &rate,
 		wait: unblock,
 	}
-	svc := NewGroupRateResolver(repo, querycache.NewTTLMap[float64](time.Minute), 30*time.Second, nil, "service.gateway", nil)
+	svc := NewGroupRateResolver(repo, querycache.NewTTLMap[*float64](time.Minute), 30*time.Second, nil, "service.gateway", nil)
 
 	const concurrent = 12
 	results := make([]float64, concurrent)
@@ -125,7 +125,7 @@ func TestGetUserGroupRateMultiplier_FallbackOnRepoError(t *testing.T) {
 	repo := &userGroupRateRepoHotpathStub{
 		err: errors.New("db down"),
 	}
-	svc := NewGroupRateResolver(repo, querycache.NewTTLMap[float64](time.Minute), 30*time.Second, nil, "service.gateway", nil)
+	svc := NewGroupRateResolver(repo, querycache.NewTTLMap[*float64](time.Minute), 30*time.Second, nil, "service.gateway", nil)
 
 	got := svc.Resolve(context.Background(), 101, 202, 1.25)
 	require.Equal(t, 1.25, got)
@@ -145,9 +145,10 @@ func TestGetUserGroupRateMultiplier_CacheHitAndNilRepo(t *testing.T) {
 	repo := &userGroupRateRepoHotpathStub{
 		err: errors.New("should not be called"),
 	}
-	svc := NewGroupRateResolver(repo, querycache.NewTTLMap[float64](time.Minute), DefaultGroupRateCacheTTL, nil, "service.gateway", nil)
+	svc := NewGroupRateResolver(repo, querycache.NewTTLMap[*float64](time.Minute), DefaultGroupRateCacheTTL, nil, "service.gateway", nil)
 	key := "101:202"
-	svc.cache.Set(key, 2.3, time.Minute)
+	cachedRate := 2.3
+	svc.cache.Set(key, &cachedRate, time.Minute)
 
 	got := svc.Resolve(context.Background(), 101, 202, 1.1)
 	require.Equal(t, 2.3, got)
@@ -160,8 +161,9 @@ func TestGetUserGroupRateMultiplier_CacheHitAndNilRepo(t *testing.T) {
 	require.Equal(t, int64(0), repo.calls.Load())
 
 	// A cached value remains usable without a repository; invalid IDs return the group default.
-	svc2 := NewGroupRateResolver(nil, querycache.NewTTLMap[float64](time.Minute), DefaultGroupRateCacheTTL, nil, "service.gateway", nil)
-	svc2.cache.Set(key, 1.9, time.Minute)
+	svc2 := NewGroupRateResolver(nil, querycache.NewTTLMap[*float64](time.Minute), DefaultGroupRateCacheTTL, nil, "service.gateway", nil)
+	cachedRate2 := 1.9
+	svc2.cache.Set(key, &cachedRate2, time.Minute)
 	require.Equal(t, 1.9, svc2.Resolve(context.Background(), 101, 202, 1.4))
 	require.Equal(t, 1.4, svc2.Resolve(context.Background(), 0, 202, 1.4))
 	svc2.cache.Delete(key)
@@ -207,8 +209,9 @@ func TestUserGroupRateResolverResolve_ExpiredCacheEntryLoadsRepoAndCaches(t *tes
 
 	rate := 1.7
 	repo := &userGroupRateResolverRepoStub{rate: &rate}
-	cache := querycache.NewTTLMap[float64](time.Minute)
-	cache.Set("101:202", 0.5, 10*time.Millisecond)
+	cache := querycache.NewTTLMap[*float64](time.Minute)
+	stale := 0.5
+	cache.Set("101:202", &stale, 10*time.Millisecond)
 	time.Sleep(25 * time.Millisecond)
 	resolver := NewGroupRateResolver(repo, cache, time.Minute, nil, "service.test", nil)
 
@@ -218,7 +221,8 @@ func TestUserGroupRateResolverResolve_ExpiredCacheEntryLoadsRepoAndCaches(t *tes
 
 	cached, ok := cache.Get("101:202")
 	require.True(t, ok)
-	require.Equal(t, rate, cached)
+	require.NotNil(t, cached)
+	require.Equal(t, rate, *cached)
 
 	hit, miss, load, _, fallback := GroupRateCacheStats()
 	require.Equal(t, int64(0), hit)
@@ -263,6 +267,38 @@ func resetGatewayRateStatsForTest() {
 // other counters between the individual loads in this tuple.
 func GroupRateCacheStats() (int64, int64, int64, int64, int64) {
 	return groupRateMetrics.Hit.Load(), groupRateMetrics.Miss.Load(), groupRateMetrics.Load.Load(), groupRateMetrics.Shared.Load(), groupRateMetrics.Fallback.Load()
+}
+
+// TestGroupRateResolver_CachesOnlyOverrideAndInvalidates checks that a missing
+// override caches nil so subsequent callers with updated group defaults see
+// their own default immediately, and that invalidation forces a fresh reload.
+func TestGroupRateResolver_CachesOnlyOverrideAndInvalidates(t *testing.T) {
+	resetGatewayRateStatsForTest()
+
+	repo := &userGroupRateResolverRepoStub{rate: nil}
+	resolver := NewGroupRateResolver(repo, nil, time.Minute, nil, "service.test", nil)
+
+	require.Equal(t, 1.5, resolver.Resolve(context.Background(), 10, 20, 1.5))
+	require.Equal(t, 2.5, resolver.Resolve(context.Background(), 10, 20, 2.5))
+	require.Equal(t, 1, repo.calls, "nil override must remain cached across differing defaults")
+
+	updated := 3.2
+	repo.rate = &updated
+	resolver.Invalidate(10, 20)
+	require.Equal(t, 3.2, resolver.Resolve(context.Background(), 10, 20, 1.0))
+	require.Equal(t, 2, repo.calls)
+
+	updated2 := 4.0
+	repo.rate = &updated2
+	resolver.InvalidateUser(10)
+	require.Equal(t, 4.0, resolver.Resolve(context.Background(), 10, 20, 1.0))
+	require.Equal(t, 3, repo.calls)
+
+	updated3 := 5.0
+	repo.rate = &updated3
+	resolver.InvalidateGroup(20)
+	require.Equal(t, 5.0, resolver.Resolve(context.Background(), 10, 20, 1.0))
+	require.Equal(t, 4, repo.calls)
 }
 
 // GetByUserAndGroup counts a synchronous lookup and returns the configured

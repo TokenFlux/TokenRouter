@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"sync"
 	"time"
 
 	"github.com/lib/pq"
@@ -27,7 +28,9 @@ import (
 // GroupRateStore reads and mutates user/group multiplier and RPM override
 // rows.
 type GroupRateStore struct {
-	sql sqlExecutor // bound database SQL operations
+	sql          sqlExecutor                   // bound database SQL operations
+	mu           sync.RWMutex                  // guards invalidators
+	invalidators []func(userID, groupID int64) // post-mutation rate cache hooks
 }
 
 // NewUserGroupRateRepository binds the supplied SQL database for group
@@ -35,6 +38,31 @@ type GroupRateStore struct {
 // statements through this database and do not create a transaction themselves.
 func NewUserGroupRateRepository(sqlDB *sql.DB) *GroupRateStore {
 	return &GroupRateStore{sql: sqlDB}
+}
+
+// OnRateInvalidated registers a callback invoked after billing rate multipliers
+// are mutated. A zero userID scopes the invalidation to the whole group; a zero
+// groupID scopes it to the whole user.
+func (r *GroupRateStore) OnRateInvalidated(fn func(userID, groupID int64)) {
+	if r == nil || fn == nil {
+		return
+	}
+	r.mu.Lock()
+	r.invalidators = append(r.invalidators, fn)
+	r.mu.Unlock()
+}
+
+func (r *GroupRateStore) notifyInvalidated(userID, groupID int64) {
+	if r == nil {
+		return
+	}
+	r.mu.RLock()
+	hooks := make([]func(int64, int64), len(r.invalidators))
+	copy(hooks, r.invalidators)
+	r.mu.RUnlock()
+	for _, fn := range hooks {
+		fn(userID, groupID)
+	}
 }
 
 // GetByUserID returns this user's non-NULL billing rates indexed by group ID.
@@ -210,6 +238,12 @@ func (r *GroupRateStore) GetRPMOverrideByUserAndGroup(ctx context.Context, userI
 // remain persisted. Group IDs and rate arrays are assembled together for SQL
 // unnest to keep each amount paired with its group.
 func (r *GroupRateStore) SyncUserGroupRates(ctx context.Context, userID int64, rates map[int64]*float64) error {
+	mutated := false
+	defer func() {
+		if mutated {
+			r.notifyInvalidated(userID, 0)
+		}
+	}()
 	// Clearing every rate precedes empty-row cleanup; retaining RPM values keeps
 	// admission overrides readable after the user's billing defaults are
 	// restored.
@@ -221,6 +255,7 @@ func (r *GroupRateStore) SyncUserGroupRates(ctx context.Context, userID int64, r
 		`, userID); err != nil {
 			return err
 		}
+		mutated = true
 		_, err := r.sql.ExecContext(ctx,
 			`DELETE FROM user_group_rate_multipliers WHERE user_id = $1 AND rate_multiplier IS NULL AND rpm_override IS NULL`,
 			userID)
@@ -249,6 +284,7 @@ func (r *GroupRateStore) SyncUserGroupRates(ctx context.Context, userID int64, r
 		`, userID, pq.Array(clearGroupIDs)); err != nil {
 			return err
 		}
+		mutated = true
 		if _, err := r.sql.ExecContext(ctx,
 			`DELETE FROM user_group_rate_multipliers WHERE user_id = $1 AND group_id = ANY($2) AND rate_multiplier IS NULL AND rpm_override IS NULL`,
 			userID, pq.Array(clearGroupIDs)); err != nil {
@@ -277,6 +313,7 @@ func (r *GroupRateStore) SyncUserGroupRates(ctx context.Context, userID int64, r
 		if err != nil {
 			return err
 		}
+		mutated = true
 	}
 
 	return nil
@@ -299,6 +336,12 @@ func (r *GroupRateStore) SyncGroupRateMultipliers(ctx context.Context, groupID i
 
 	// Clear omitted user rates before cleanup and upsert; rows with configured
 	// RPM values remain available to scheduler admission.
+	mutated := false
+	defer func() {
+		if mutated {
+			r.notifyInvalidated(0, groupID)
+		}
+	}()
 	if len(keepUserIDs) == 0 {
 		if _, err := r.sql.ExecContext(ctx, `
 			UPDATE user_group_rate_multipliers
@@ -307,6 +350,7 @@ func (r *GroupRateStore) SyncGroupRateMultipliers(ctx context.Context, groupID i
 		`, groupID); err != nil {
 			return err
 		}
+		mutated = true
 	} else {
 		if _, err := r.sql.ExecContext(ctx, `
 			UPDATE user_group_rate_multipliers
@@ -315,6 +359,7 @@ func (r *GroupRateStore) SyncGroupRateMultipliers(ctx context.Context, groupID i
 		`, groupID, pq.Array(keepUserIDs)); err != nil {
 			return err
 		}
+		mutated = true
 	}
 
 	// After clearing, remove rows with neither override set; a row carrying the
@@ -344,6 +389,25 @@ func (r *GroupRateStore) SyncGroupRateMultipliers(ctx context.Context, groupID i
 		ON CONFLICT (user_id, group_id)
 		DO UPDATE SET rate_multiplier = EXCLUDED.rate_multiplier, updated_at = EXCLUDED.updated_at
 	`, groupID, now, pq.Array(userIDs), pq.Array(rates))
+	return err
+}
+
+// ClearGroupRateMultipliers clears the group billing rate column and removes
+// rows whose RPM override is also NULL. Existing non-NULL RPM overrides remain
+// intact for scheduler admission.
+func (r *GroupRateStore) ClearGroupRateMultipliers(ctx context.Context, groupID int64) error {
+	if _, err := r.sql.ExecContext(ctx, `
+		UPDATE user_group_rate_multipliers
+		SET rate_multiplier = NULL, updated_at = NOW()
+		WHERE group_id = $1
+	`, groupID); err != nil {
+		return err
+	}
+	r.notifyInvalidated(0, groupID)
+	_, err := r.sql.ExecContext(ctx, `
+		DELETE FROM user_group_rate_multipliers
+		WHERE group_id = $1 AND rate_multiplier IS NULL AND rpm_override IS NULL
+	`, groupID)
 	return err
 }
 
@@ -461,11 +525,17 @@ func (r *GroupRateStore) ClearGroupRPMOverrides(ctx context.Context, groupID int
 // DeleteByGroupID deletes every billing and RPM override row for the group.
 func (r *GroupRateStore) DeleteByGroupID(ctx context.Context, groupID int64) error {
 	_, err := r.sql.ExecContext(ctx, `DELETE FROM user_group_rate_multipliers WHERE group_id = $1`, groupID)
+	if err == nil {
+		r.notifyInvalidated(0, groupID)
+	}
 	return err
 }
 
 // DeleteByUserID deletes every billing and RPM override row for the user.
 func (r *GroupRateStore) DeleteByUserID(ctx context.Context, userID int64) error {
 	_, err := r.sql.ExecContext(ctx, `DELETE FROM user_group_rate_multipliers WHERE user_id = $1`, userID)
+	if err == nil {
+		r.notifyInvalidated(userID, 0)
+	}
 	return err
 }

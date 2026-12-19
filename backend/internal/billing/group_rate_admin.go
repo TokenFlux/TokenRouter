@@ -3,6 +3,7 @@ package billing
 import (
 	"context"
 	"fmt"
+	"math"
 
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
@@ -26,10 +27,15 @@ type GroupRateAdmin struct {
 	// callback.
 	authCacheInvalidator interface {
 		// InvalidateAuthCacheByGroupID removes authentication snapshots containing
-		// this group's user overrides. GroupRateAdmin calls it after successful RPM
-		// persistence so later authentication reloads can read the changed limits.
+		// this group's user overrides so later reloads observe updated limits and
+		// rates.
 		InvalidateAuthCacheByGroupID(context.Context, int64)
 	} // group authentication snapshot invalidator
+	rateCacheInvalidator interface {
+		// InvalidateGroup supersedes cached user-group billing overrides for the
+		// specified group.
+		InvalidateGroup(int64)
+	} // optional gateway rate-resolver invalidator
 }
 
 // NewGroupRateAdmin binds an override repository and optional group
@@ -56,32 +62,56 @@ func (s *GroupRateAdmin) GetGroupRateMultipliers(ctx context.Context, groupID in
 	return s.userGroupRateRepo.GetByGroupID(ctx, groupID)
 }
 
-// ClearGroupRateMultipliers deletes the group override rows through
-// DeleteByGroupID. Those rows contain both rates and RPM overrides, so both
-// values are removed; a nil repository makes the operation a successful no-op.
+// SetRateCacheInvalidator attaches an optional rate-cache invalidator notified
+// after successful rate-multiplier writes.
+func (s *GroupRateAdmin) SetRateCacheInvalidator(invalidator interface{ InvalidateGroup(int64) }) {
+	if s != nil {
+		s.rateCacheInvalidator = invalidator
+	}
+}
+
+// ClearGroupRateMultipliers clears every billing rate multiplier for the group
+// while retaining RPM overrides, then notifies the optional authentication and
+// rate-cache invalidators. A nil repository makes the operation a no-op.
 func (s *GroupRateAdmin) ClearGroupRateMultipliers(ctx context.Context, groupID int64) error {
 	if s.userGroupRateRepo == nil {
 		return nil
 	}
-	return s.userGroupRateRepo.DeleteByGroupID(ctx, groupID)
+	if err := s.userGroupRateRepo.ClearGroupRateMultipliers(ctx, groupID); err != nil {
+		return err
+	}
+	if s.authCacheInvalidator != nil {
+		s.authCacheInvalidator.InvalidateAuthCacheByGroupID(ctx, groupID)
+	}
+	if s.rateCacheInvalidator != nil {
+		s.rateCacheInvalidator.InvalidateGroup(groupID)
+	}
+	return nil
 }
 
 // BatchSetGroupRateMultipliers replaces the group rates using the supplied
-// user entries. Values at or below zero are rejected before writing;
-// repository synchronization retains RPM overrides and clears rates for
-// omitted users. A nil repository skips validation and writing. Repository
-// errors can follow partial writes, so callers reread stored state when a
-// failed replacement's outcome matters.
+// user entries. Nonfinite or nonpositive values are rejected with a 400 error
+// before writing; repository synchronization retains RPM overrides and clears
+// rates for omitted users. A nil repository skips validation and writing.
 func (s *GroupRateAdmin) BatchSetGroupRateMultipliers(ctx context.Context, groupID int64, entries []GroupRateMultiplierInput) error {
 	if s.userGroupRateRepo == nil {
 		return nil
 	}
 	for _, e := range entries {
-		if e.RateMultiplier <= 0 {
-			return fmt.Errorf("rate_multiplier must be > 0 (user_id=%d)", e.UserID)
+		if math.IsNaN(e.RateMultiplier) || math.IsInf(e.RateMultiplier, 0) || e.RateMultiplier <= 0 {
+			return infraerrors.BadRequest("INVALID_RATE_MULTIPLIER", fmt.Sprintf("rate_multiplier must be a finite number > 0 (user_id=%d)", e.UserID))
 		}
 	}
-	return s.userGroupRateRepo.SyncGroupRateMultipliers(ctx, groupID, entries)
+	if err := s.userGroupRateRepo.SyncGroupRateMultipliers(ctx, groupID, entries); err != nil {
+		return err
+	}
+	if s.authCacheInvalidator != nil {
+		s.authCacheInvalidator.InvalidateAuthCacheByGroupID(ctx, groupID)
+	}
+	if s.rateCacheInvalidator != nil {
+		s.rateCacheInvalidator.InvalidateGroup(groupID)
+	}
+	return nil
 }
 
 // ClearGroupRPMOverrides removes group RPM overrides and invokes the optional

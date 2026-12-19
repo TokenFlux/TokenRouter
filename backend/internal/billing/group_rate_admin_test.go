@@ -3,6 +3,7 @@ package billing_test
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
 	"testing"
 
@@ -24,8 +25,8 @@ type userGroupRateRepoStubForGroupRate struct {
 	// deletedGroupIDs records each attempted group deletion before
 	// deleteByGroupErr is returned. Failed operations therefore still identify
 	// which group the administrator requested.
-	deletedGroupIDs  []int64 // captured group deletion sequence
-	deleteByGroupErr error   // injected group deletion error
+	clearedRateGroupIDs []int64 // captured rate-only clear sequence
+	clearRateByGroupErr error   // injected rate-only clear error
 
 	// syncedGroupID, syncedEntries and syncGroupErr describe a rate replacement
 	// attempt. The stub records the supplied group and entries before returning
@@ -45,6 +46,10 @@ type userGroupRateRepoStubForGroupRate struct {
 	// stub does not copy entry pointers before returning its configured result.
 	rpmSyncedEntries []billing.GroupRPMOverrideInput // captured RPM replacement entries
 	rpmSyncErr       error                           // injected RPM synchronization error
+}
+
+type groupInvalidatorStub struct {
+	groups []int64
 }
 
 // TestAdminService_GetGroupRateMultipliers supplies populated, absent and
@@ -107,18 +112,21 @@ func TestAdminService_GetGroupRateMultipliers(t *testing.T) {
 	})
 }
 
-// TestAdminService_ClearGroupRateMultipliers records a group deletion and
-// exercises an unavailable or failing repository. It checks the requested
-// group ID, successful nil-repository behavior and the reported deletion
-// error.
+// TestAdminService_ClearGroupRateMultipliers records a rate-only group clear,
+// verifies auth and rate cache invalidation, and checks nil/error behavior.
 func TestAdminService_ClearGroupRateMultipliers(t *testing.T) {
-	t.Run("deletes by group ID", func(t *testing.T) {
+	t.Run("clears rate multipliers only and invalidates caches", func(t *testing.T) {
 		repo := &userGroupRateRepoStubForGroupRate{}
-		svc := billing.NewGroupRateAdmin(repo, nil)
+		authInv := &groupInvalidatorStub{}
+		rateInv := &groupInvalidatorStub{}
+		svc := billing.NewGroupRateAdmin(repo, authInv)
+		svc.SetRateCacheInvalidator(rateInv)
 
 		err := svc.ClearGroupRateMultipliers(context.Background(), 42)
 		require.NoError(t, err)
-		require.Equal(t, []int64{42}, repo.deletedGroupIDs)
+		require.Equal(t, []int64{42}, repo.clearedRateGroupIDs)
+		require.Equal(t, []int64{42}, authInv.groups)
+		require.Equal(t, []int64{42}, rateInv.groups)
 	})
 
 	t.Run("returns nil when repo is nil", func(t *testing.T) {
@@ -130,13 +138,15 @@ func TestAdminService_ClearGroupRateMultipliers(t *testing.T) {
 
 	t.Run("propagates repo error", func(t *testing.T) {
 		repo := &userGroupRateRepoStubForGroupRate{
-			deleteByGroupErr: errors.New("delete failed"),
+			clearRateByGroupErr: errors.New("clear failed"),
 		}
-		svc := billing.NewGroupRateAdmin(repo, nil)
+		authInv := &groupInvalidatorStub{}
+		svc := billing.NewGroupRateAdmin(repo, authInv)
 
 		err := svc.ClearGroupRateMultipliers(context.Background(), 42)
 		require.Error(t, err)
-		require.Contains(t, err.Error(), "delete failed")
+		require.Contains(t, err.Error(), "clear failed")
+		require.Empty(t, authInv.groups)
 	})
 }
 
@@ -177,6 +187,19 @@ func TestAdminService_BatchSetGroupRateMultipliers(t *testing.T) {
 		})
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "sync failed")
+	})
+
+	t.Run("rejects nonpositive and nonfinite multipliers as bad request", func(t *testing.T) {
+		for _, bad := range []float64{0, -1, math.NaN(), math.Inf(1), math.Inf(-1)} {
+			repo := &userGroupRateRepoStubForGroupRate{}
+			svc := billing.NewGroupRateAdmin(repo, nil)
+			err := svc.BatchSetGroupRateMultipliers(context.Background(), 10, []billing.GroupRateMultiplierInput{
+				{UserID: 1, RateMultiplier: bad},
+			})
+			require.Error(t, err)
+			require.Equal(t, http.StatusBadRequest, httpx.ErrorCode(err))
+			require.Zero(t, repo.syncedGroupID)
+		}
 	})
 }
 
@@ -273,12 +296,23 @@ func (s *userGroupRateRepoStubForGroupRate) ClearGroupRPMOverrides(_ context.Con
 	panic("unexpected ClearGroupRPMOverrides call")
 }
 
-// DeleteByGroupID appends the requested group ID before returning its
-// configured error. Repeated calls therefore remain visible in the captured
-// sequence, including calls for which the stub reports failure.
-func (s *userGroupRateRepoStubForGroupRate) DeleteByGroupID(_ context.Context, groupID int64) error {
-	s.deletedGroupIDs = append(s.deletedGroupIDs, groupID)
-	return s.deleteByGroupErr
+func (s *groupInvalidatorStub) InvalidateAuthCacheByGroupID(_ context.Context, groupID int64) {
+	s.groups = append(s.groups, groupID)
+}
+
+func (s *groupInvalidatorStub) InvalidateGroup(groupID int64) {
+	s.groups = append(s.groups, groupID)
+}
+
+func (s *userGroupRateRepoStubForGroupRate) ClearGroupRateMultipliers(_ context.Context, groupID int64) error {
+	s.clearedRateGroupIDs = append(s.clearedRateGroupIDs, groupID)
+	return s.clearRateByGroupErr
+}
+
+// DeleteByGroupID panics when called by ClearGroupRateMultipliers because
+// clearing billing rates must preserve RPM overrides.
+func (s *userGroupRateRepoStubForGroupRate) DeleteByGroupID(_ context.Context, _ int64) error {
+	panic("unexpected DeleteByGroupID call")
 }
 
 // DeleteByUserID panics when a group administration case attempts user-wide

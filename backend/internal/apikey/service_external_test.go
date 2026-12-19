@@ -1967,6 +1967,12 @@ func (s *authUserGroupRateRepoStub) SyncGroupRPMOverrides(ctx context.Context, g
 	panic("unexpected SyncGroupRPMOverrides call")
 }
 
+// ClearGroupRateMultipliers panics when the service repository fixture receives
+// an unsupported ClearGroupRateMultipliers call.
+func (s *authUserGroupRateRepoStub) ClearGroupRateMultipliers(ctx context.Context, groupID int64) error {
+	panic("unexpected ClearGroupRateMultipliers call")
+}
+
 // ClearGroupRPMOverrides panics when the service repository fixture receives an
 // unsupported ClearGroupRPMOverrides call.
 func (s *authUserGroupRateRepoStub) ClearGroupRPMOverrides(ctx context.Context, groupID int64) error {
