@@ -253,11 +253,15 @@ describe('OAuthCallbackView', () => {
     await invitationInput.setValue('INVITE456')
     await wrapper.findAll('button').at(0)?.trigger('click')
 
-    expect(apiPostMock).toHaveBeenCalledWith('/auth/oauth/google/complete-registration', {
-      password: 'secret-123',
-      invitation_code: 'INVITE456',
-      aff_code: 'REF456',
-    })
+    expect(apiPostMock).toHaveBeenCalledWith(
+      '/auth/oauth/google/complete-registration',
+      {
+        password: 'secret-123',
+        invitation_code: 'INVITE456',
+        aff_code: 'REF456',
+      },
+      { skipAuthRefresh: true },
+    )
     expect(setTokenMock).toHaveBeenCalledWith('token-1')
   })
 })

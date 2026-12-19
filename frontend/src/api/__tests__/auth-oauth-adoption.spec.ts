@@ -40,10 +40,14 @@ describe('oauth adoption auth api', () => {
       adoptAvatar: true,
     })
 
-    expect(post).toHaveBeenCalledWith('/auth/oauth/pending/exchange', {
-      adopt_display_name: false,
-      adopt_avatar: true,
-    })
+    expect(post).toHaveBeenCalledWith(
+      '/auth/oauth/pending/exchange',
+      {
+        adopt_display_name: false,
+        adopt_avatar: true,
+      },
+      { skipAuthRefresh: true },
+    )
   })
 
   /**
@@ -59,10 +63,14 @@ describe('oauth adoption auth api', () => {
       adoptAvatar: false,
     })
 
-    expect(post).toHaveBeenCalledWith('/auth/oauth/pending/exchange', {
-      adopt_display_name: true,
-      adopt_avatar: false,
-    })
+    expect(post).toHaveBeenCalledWith(
+      '/auth/oauth/pending/exchange',
+      {
+        adopt_display_name: true,
+        adopt_avatar: false,
+      },
+      { skipAuthRefresh: true },
+    )
   })
 
   /**
@@ -78,11 +86,15 @@ describe('oauth adoption auth api', () => {
       adoptAvatar: false,
     })
 
-    expect(post).toHaveBeenCalledWith('/auth/oauth/linuxdo/complete-registration', {
-      invitation_code: 'invite-code',
-      adopt_display_name: true,
-      adopt_avatar: false,
-    })
+    expect(post).toHaveBeenCalledWith(
+      '/auth/oauth/linuxdo/complete-registration',
+      {
+        invitation_code: 'invite-code',
+        adopt_display_name: true,
+        adopt_avatar: false,
+      },
+      { skipAuthRefresh: true },
+    )
   })
 
   /**
@@ -98,11 +110,15 @@ describe('oauth adoption auth api', () => {
       adoptAvatar: true,
     })
 
-    expect(post).toHaveBeenCalledWith('/auth/oauth/linuxdo/complete-registration', {
-      invitation_code: 'invite-code',
-      adopt_display_name: false,
-      adopt_avatar: true,
-    })
+    expect(post).toHaveBeenCalledWith(
+      '/auth/oauth/linuxdo/complete-registration',
+      {
+        invitation_code: 'invite-code',
+        adopt_display_name: false,
+        adopt_avatar: true,
+      },
+      { skipAuthRefresh: true },
+    )
   })
 
   /**
@@ -118,11 +134,15 @@ describe('oauth adoption auth api', () => {
       adoptAvatar: true,
     })
 
-    expect(post).toHaveBeenCalledWith('/auth/oauth/oidc/complete-registration', {
-      invitation_code: 'invite-code',
-      adopt_display_name: false,
-      adopt_avatar: true,
-    })
+    expect(post).toHaveBeenCalledWith(
+      '/auth/oauth/oidc/complete-registration',
+      {
+        invitation_code: 'invite-code',
+        adopt_display_name: false,
+        adopt_avatar: true,
+      },
+      { skipAuthRefresh: true },
+    )
   })
 
   /**
@@ -138,11 +158,15 @@ describe('oauth adoption auth api', () => {
       adoptAvatar: false,
     })
 
-    expect(post).toHaveBeenCalledWith('/auth/oauth/oidc/complete-registration', {
-      invitation_code: 'invite-code',
-      adopt_display_name: true,
-      adopt_avatar: false,
-    })
+    expect(post).toHaveBeenCalledWith(
+      '/auth/oauth/oidc/complete-registration',
+      {
+        invitation_code: 'invite-code',
+        adopt_display_name: true,
+        adopt_avatar: false,
+      },
+      { skipAuthRefresh: true },
+    )
   })
 
   /**
@@ -158,11 +182,15 @@ describe('oauth adoption auth api', () => {
       adoptAvatar: true,
     })
 
-    expect(post).toHaveBeenCalledWith('/auth/oauth/wechat/complete-registration', {
-      invitation_code: 'invite-code',
-      adopt_display_name: true,
-      adopt_avatar: true,
-    })
+    expect(post).toHaveBeenCalledWith(
+      '/auth/oauth/wechat/complete-registration',
+      {
+        invitation_code: 'invite-code',
+        adopt_display_name: true,
+        adopt_avatar: true,
+      },
+      { skipAuthRefresh: true },
+    )
   })
 
   /**
@@ -178,11 +206,15 @@ describe('oauth adoption auth api', () => {
       adoptAvatar: false,
     })
 
-    expect(post).toHaveBeenCalledWith('/auth/oauth/wechat/complete-registration', {
-      invitation_code: 'invite-code',
-      adopt_display_name: false,
-      adopt_avatar: false,
-    })
+    expect(post).toHaveBeenCalledWith(
+      '/auth/oauth/wechat/complete-registration',
+      {
+        invitation_code: 'invite-code',
+        adopt_display_name: false,
+        adopt_avatar: false,
+      },
+      { skipAuthRefresh: true },
+    )
   })
 
   /**

@@ -50,6 +50,7 @@ describe('OAuth captcha start API', () => {
     })
     expect(post).toHaveBeenCalledWith('/auth/oauth/github/start', proof, {
       params: request.params,
+      skipAuthRefresh: true,
     })
   })
 
@@ -87,11 +88,15 @@ describe('OAuth captcha start API', () => {
         promo_code: 'PROMO123',
       }),
     ).resolves.toEqual(response)
-    expect(post).toHaveBeenCalledWith('/auth/oauth/google/one-tap', {
-      credential: 'google-id-token',
-      redirect: '/dashboard',
-      aff_code: 'AFF123',
-      promo_code: 'PROMO123',
-    })
+    expect(post).toHaveBeenCalledWith(
+      '/auth/oauth/google/one-tap',
+      {
+        credential: 'google-id-token',
+        redirect: '/dashboard',
+        aff_code: 'AFF123',
+        promo_code: 'PROMO123',
+      },
+      { skipAuthRefresh: true },
+    )
   })
 })

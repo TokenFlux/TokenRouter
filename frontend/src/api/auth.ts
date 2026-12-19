@@ -105,7 +105,7 @@ export async function startOAuthLogin(
   const { data } = await apiClient.post<OAuthLoginStartResponse>(
     `/auth/oauth/${request.provider}/start`,
     proof,
-    { params: request.params },
+    { params: request.params, skipAuthRefresh: true },
   )
   return data
 }
@@ -117,7 +117,11 @@ export async function startOAuthLogin(
 export async function exchangeGoogleOneTap(
   request: GoogleOneTapRequest,
 ): Promise<GoogleOneTapResponse> {
-  const { data } = await apiClient.post<GoogleOneTapResponse>('/auth/oauth/google/one-tap', request)
+  const { data } = await apiClient.post<GoogleOneTapResponse>(
+    '/auth/oauth/google/one-tap',
+    request,
+    { skipAuthRefresh: true },
+  )
   return data
 }
 
@@ -201,7 +205,9 @@ export function clearAuthToken(): void {
  * operation.
  */
 export async function login(credentials: LoginRequest): Promise<LoginResponse> {
-  const { data } = await apiClient.post<LoginResponse>('/auth/login', credentials)
+  const { data } = await apiClient.post<LoginResponse>('/auth/login', credentials, {
+    skipAuthRefresh: true,
+  })
 
   // A challenge response is not a completed login; publish credentials and user data only after the response passes the TOTP discriminator.
   if (!isTotp2FARequired(data)) {
@@ -228,7 +234,9 @@ export async function login(credentials: LoginRequest): Promise<LoginResponse> {
  * written session.
  */
 export async function login2FA(request: TotpLogin2FARequest): Promise<AuthResponse> {
-  const { data } = await apiClient.post<AuthResponse>('/auth/login/2fa', request)
+  const { data } = await apiClient.post<AuthResponse>('/auth/login/2fa', request, {
+    skipAuthRefresh: true,
+  })
 
   // Publish the access token and available companion values before the user snapshot so subsequent browser reads can observe the completed authentication data.
   setAuthToken(data.access_token)
@@ -253,7 +261,9 @@ export async function login2FA(request: TotpLogin2FARequest): Promise<AuthRespon
  * finish successfully.
  */
 export async function register(userData: RegisterRequest): Promise<AuthResponse> {
-  const { data } = await apiClient.post<AuthResponse>('/auth/register', userData)
+  const { data } = await apiClient.post<AuthResponse>('/auth/register', userData, {
+    skipAuthRefresh: true,
+  })
 
   // Publish the access token and available companion values before the user snapshot so subsequent browser reads can observe the completed authentication data.
   setAuthToken(data.access_token)
@@ -739,6 +749,7 @@ export async function sendPendingOAuthVerifyCode(
   const { data } = await apiClient.post<PendingOAuthSendVerifyCodeResponse>(
     '/auth/oauth/pending/send-verify-code',
     request,
+    { skipAuthRefresh: true },
   )
   return data
 }
@@ -896,6 +907,7 @@ async function createPendingOAuthAccount(
       ...(affiliateCode?.trim() ? { aff_code: affiliateCode.trim() } : {}),
       ...serializeOAuthAdoptionDecision(decision),
     },
+    { skipAuthRefresh: true },
   )
   return data
 }
@@ -946,6 +958,7 @@ export async function completePendingOAuthBindLogin(
   const { data } = await apiClient.post<PendingOAuthBindLoginResponse>(
     '/auth/oauth/pending/exchange',
     serializeOAuthAdoptionDecision(decision),
+    { skipAuthRefresh: true },
   )
   return data
 }

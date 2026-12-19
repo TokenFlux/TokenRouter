@@ -116,19 +116,23 @@ async function handleCreateAccount(payload: PendingOAuthCreateAccountPayload) {
 
         existing_account_bindable?: boolean // existing-account binding availability
       }
-    >('/auth/oauth/pending/create-account', {
-      email: payload.email,
-      password: payload.password,
-      verify_code: payload.verifyCode || undefined,
-      ...(payload.turnstileToken ? { turnstile_token: payload.turnstileToken } : {}),
-      ...(payload.tencentCaptchaTicket
-        ? {
-            tencent_captcha_ticket: payload.tencentCaptchaTicket,
-            tencent_captcha_randstr: payload.tencentCaptchaRandstr,
-          }
-        : {}),
-      invitation_code: payload.invitationCode || undefined,
-    })
+    >(
+      '/auth/oauth/pending/create-account',
+      {
+        email: payload.email,
+        password: payload.password,
+        verify_code: payload.verifyCode || undefined,
+        ...(payload.turnstileToken ? { turnstile_token: payload.turnstileToken } : {}),
+        ...(payload.tencentCaptchaTicket
+          ? {
+              tencent_captcha_ticket: payload.tencentCaptchaTicket,
+              tencent_captcha_randstr: payload.tencentCaptchaRandstr,
+            }
+          : {}),
+        invitation_code: payload.invitationCode || undefined,
+      },
+      { skipAuthRefresh: true },
+    )
 
     const redirect = sanitizeRedirectPath(
       data.redirect || (route.query.redirect as string | undefined),

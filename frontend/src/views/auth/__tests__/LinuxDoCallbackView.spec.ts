@@ -196,12 +196,16 @@ describe('LinuxDoCallbackView', () => {
     await wrapper.find('button').trigger('click')
     await flushPromises()
 
-    expect(apiClientPost).toHaveBeenCalledWith('/auth/oauth/linuxdo/complete-registration', {
-      adopt_display_name: true,
-      adopt_avatar: true,
-      pending_oauth_token: 'legacy-pending-token',
-      invitation_code: 'invite-code',
-    })
+    expect(apiClientPost).toHaveBeenCalledWith(
+      '/auth/oauth/linuxdo/complete-registration',
+      {
+        adopt_display_name: true,
+        adopt_avatar: true,
+        pending_oauth_token: 'legacy-pending-token',
+        invitation_code: 'invite-code',
+      },
+      { skipAuthRefresh: true },
+    )
     expect(setToken).toHaveBeenCalledWith('legacy-access-token')
     expect(replace).toHaveBeenCalledWith('/legacy-invite')
   })
@@ -613,14 +617,18 @@ describe('LinuxDoCallbackView', () => {
     await wrapper.get('[data-testid="linuxdo-create-account-submit"]').trigger('click')
     await flushPromises()
 
-    expect(apiClientPost).toHaveBeenCalledWith('/auth/oauth/pending/create-account', {
-      email: 'new@example.com',
-      password: 'secret-123',
-      verify_code: '246810',
-      invitation_code: 'INVITE123',
-      adopt_display_name: true,
-      adopt_avatar: false,
-    })
+    expect(apiClientPost).toHaveBeenCalledWith(
+      '/auth/oauth/pending/create-account',
+      {
+        email: 'new@example.com',
+        password: 'secret-123',
+        verify_code: '246810',
+        invitation_code: 'INVITE123',
+        adopt_display_name: true,
+        adopt_avatar: false,
+      },
+      { skipAuthRefresh: true },
+    )
     expect(setToken).toHaveBeenCalledWith('new-access-token')
     expect(replace).toHaveBeenCalledWith('/welcome')
   })
@@ -777,12 +785,16 @@ describe('LinuxDoCallbackView', () => {
     await wrapper.get('[data-testid="linuxdo-bind-login-submit"]').trigger('click')
     await flushPromises()
 
-    expect(apiClientPost).toHaveBeenCalledWith('/auth/oauth/pending/bind-login', {
-      email: 'existing@example.com',
-      password: 'secret-password',
-      adopt_display_name: false,
-      adopt_avatar: true,
-    })
+    expect(apiClientPost).toHaveBeenCalledWith(
+      '/auth/oauth/pending/bind-login',
+      {
+        email: 'existing@example.com',
+        password: 'secret-password',
+        adopt_display_name: false,
+        adopt_avatar: true,
+      },
+      { skipAuthRefresh: true },
+    )
     expect(setToken).toHaveBeenCalledWith('bind-access-token')
     expect(replace).toHaveBeenCalledWith('/profile/security')
   })

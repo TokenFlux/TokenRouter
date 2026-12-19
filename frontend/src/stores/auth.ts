@@ -2,6 +2,7 @@ import { getLocale, setLocale } from '@/i18n'
 import { defineStore } from 'pinia'
 import { ref, computed, readonly } from 'vue'
 import { authAPI, isTotp2FARequired, passkeyAPI, type LoginResponse } from '@/api'
+import { setAuthSessionClearedHandler } from '@/api/client'
 import type { User } from '@/api/identity.types'
 import type {
   LoginRequest,
@@ -535,6 +536,12 @@ export const useAuthStore = defineStore('auth', () => {
     clearPendingAuthSessionStorage()
   }
 
+  // Register this store's cleanup with the HTTP client so session-invalid 401
+  // responses clear reactive state and timers without importing Pinia from api/.
+  setAuthSessionClearedHandler(() => {
+    clearAuth({ preservePendingAuthSession: true })
+  })
+
   return {
     user,
     token,
@@ -548,6 +555,7 @@ export const useAuthStore = defineStore('auth', () => {
     register,
     setToken,
     logout,
+    clearAuth,
     checkAuth,
     refreshUser,
     setPendingAuthSession,

@@ -108,27 +108,34 @@ describe('passkey api', () => {
 
     await passkeyAPI.login()
 
-    expect(post).toHaveBeenNthCalledWith(1, '/auth/passkey/login/begin')
+    expect(post).toHaveBeenNthCalledWith(1, '/auth/passkey/login/begin', undefined, {
+      skipAuthRefresh: true,
+    })
     const request = credentialGet.mock.calls[0][0] as CredentialRequestOptions
     expect(Array.from(new Uint8Array(request.publicKey!.challenge))).toEqual([1, 2, 3])
     expect(request.publicKey!.userVerification).toBe('required')
 
-    expect(post).toHaveBeenNthCalledWith(2, '/auth/passkey/login/finish', {
-      session_token: 'one-time-session',
-      credential: {
-        id: 'credential-id',
-        rawId: 'AQID',
-        type: 'public-key',
-        authenticatorAttachment: 'platform',
-        clientExtensionResults: {},
-        response: {
-          authenticatorData: 'BAU',
-          clientDataJSON: 'Bgc',
-          signature: 'CAk',
-          userHandle: 'Cgs',
+    expect(post).toHaveBeenNthCalledWith(
+      2,
+      '/auth/passkey/login/finish',
+      {
+        session_token: 'one-time-session',
+        credential: {
+          id: 'credential-id',
+          rawId: 'AQID',
+          type: 'public-key',
+          authenticatorAttachment: 'platform',
+          clientExtensionResults: {},
+          response: {
+            authenticatorData: 'BAU',
+            clientDataJSON: 'Bgc',
+            signature: 'CAk',
+            userHandle: 'Cgs',
+          },
         },
       },
-    })
+      { skipAuthRefresh: true },
+    )
   })
   /**
    * Passkey login receives Tencent captcha proof and a browser credential. The
@@ -159,10 +166,15 @@ describe('passkey api', () => {
       tencent_captcha_randstr: '@rand-value',
     })
 
-    expect(post).toHaveBeenNthCalledWith(1, '/auth/passkey/login/begin', {
-      tencent_captcha_ticket: 'ticket-value',
-      tencent_captcha_randstr: '@rand-value',
-    })
+    expect(post).toHaveBeenNthCalledWith(
+      1,
+      '/auth/passkey/login/begin',
+      {
+        tencent_captcha_ticket: 'ticket-value',
+        tencent_captcha_randstr: '@rand-value',
+      },
+      { skipAuthRefresh: true },
+    )
     expect(post.mock.calls[1][1]).not.toEqual(
       expect.objectContaining({
         tencent_captcha_ticket: expect.anything(),

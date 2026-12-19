@@ -841,12 +841,16 @@ async function handleSubmitInvitation() {
     const affCode = loadOAuthAffiliateCode()
     const completion: PendingOidcCompletion = legacyPendingOAuthToken.value
       ? (
-          await apiClient.post<PendingOidcCompletion>('/auth/oauth/oidc/complete-registration', {
-            pending_oauth_token: legacyPendingOAuthToken.value,
-            invitation_code: invitationCode.value.trim(),
-            ...oauthAffiliatePayload(affCode),
-            ...serializeAdoptionDecision(currentAdoptionDecision()),
-          })
+          await apiClient.post<PendingOidcCompletion>(
+            '/auth/oauth/oidc/complete-registration',
+            {
+              pending_oauth_token: legacyPendingOAuthToken.value,
+              invitation_code: invitationCode.value.trim(),
+              ...oauthAffiliatePayload(affCode),
+              ...serializeAdoptionDecision(currentAdoptionDecision()),
+            },
+            { skipAuthRefresh: true },
+          )
         ).data
       : await completeOIDCOAuthRegistration(
           invitationCode.value.trim(),
@@ -915,6 +919,7 @@ async function handleCreateAccount(payload: PendingOAuthCreateAccountPayload) {
         ...oauthAffiliatePayload(loadOAuthAffiliateCode()),
         ...serializeAdoptionDecision(currentAdoptionDecision()),
       },
+      { skipAuthRefresh: true },
     )
     await finalizePendingAccountResponse(data)
   } catch (e: unknown) {
@@ -942,11 +947,15 @@ async function handleBindLogin() {
 
   isSubmitting.value = true
   try {
-    const { data } = await apiClient.post<PendingOidcCompletion>('/auth/oauth/pending/bind-login', {
-      email,
-      password,
-      ...serializeAdoptionDecision(currentAdoptionDecision()),
-    })
+    const { data } = await apiClient.post<PendingOidcCompletion>(
+      '/auth/oauth/pending/bind-login',
+      {
+        email,
+        password,
+        ...serializeAdoptionDecision(currentAdoptionDecision()),
+      },
+      { skipAuthRefresh: true },
+    )
     await finalizePendingAccountResponse(data)
   } catch (e: unknown) {
     accountActionError.value = getRequestErrorMessage(e, t('auth.loginFailed'))

@@ -416,12 +416,16 @@ describe('WechatCallbackView', () => {
     await wrapper.find('button').trigger('click')
     await flushPromises()
 
-    expect(apiClientPostMock).toHaveBeenCalledWith('/auth/oauth/wechat/complete-registration', {
-      pending_oauth_token: 'legacy-pending-token',
-      invitation_code: 'invite-code',
-      adopt_display_name: true,
-      adopt_avatar: true,
-    })
+    expect(apiClientPostMock).toHaveBeenCalledWith(
+      '/auth/oauth/wechat/complete-registration',
+      {
+        pending_oauth_token: 'legacy-pending-token',
+        invitation_code: 'invite-code',
+        adopt_display_name: true,
+        adopt_avatar: true,
+      },
+      { skipAuthRefresh: true },
+    )
     expect(setTokenMock).toHaveBeenCalledWith('legacy-access-token')
     expect(replaceMock).toHaveBeenCalledWith('/legacy-invite')
   })
@@ -807,14 +811,18 @@ describe('WechatCallbackView', () => {
     await wrapper.get('[data-testid="wechat-create-account-submit"]').trigger('click')
     await flushPromises()
 
-    expect(apiClientPostMock).toHaveBeenCalledWith('/auth/oauth/pending/create-account', {
-      email: 'new@example.com',
-      password: 'secret-123',
-      verify_code: '246810',
-      invitation_code: 'INVITE123',
-      adopt_display_name: true,
-      adopt_avatar: false,
-    })
+    expect(apiClientPostMock).toHaveBeenCalledWith(
+      '/auth/oauth/pending/create-account',
+      {
+        email: 'new@example.com',
+        password: 'secret-123',
+        verify_code: '246810',
+        invitation_code: 'INVITE123',
+        adopt_display_name: true,
+        adopt_avatar: false,
+      },
+      { skipAuthRefresh: true },
+    )
     expect(setTokenMock).toHaveBeenCalledWith('new-access-token')
     expect(replaceMock).toHaveBeenCalledWith('/welcome')
   })
@@ -999,12 +1007,16 @@ describe('WechatCallbackView', () => {
     await wrapper.get('[data-testid="wechat-bind-login-submit"]').trigger('click')
     await flushPromises()
 
-    expect(apiClientPostMock).toHaveBeenCalledWith('/auth/oauth/pending/bind-login', {
-      email: 'existing@example.com',
-      password: 'secret-password',
-      adopt_display_name: false,
-      adopt_avatar: true,
-    })
+    expect(apiClientPostMock).toHaveBeenCalledWith(
+      '/auth/oauth/pending/bind-login',
+      {
+        email: 'existing@example.com',
+        password: 'secret-password',
+        adopt_display_name: false,
+        adopt_avatar: true,
+      },
+      { skipAuthRefresh: true },
+    )
     expect(setTokenMock).toHaveBeenCalledWith('bind-access-token')
     expect(replaceMock).toHaveBeenCalledWith('/profile/security')
   })

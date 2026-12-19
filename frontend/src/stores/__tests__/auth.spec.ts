@@ -406,4 +406,52 @@ describe('useAuthStore', () => {
       await expect(store.refreshUser()).rejects.toThrow('Not authenticated')
     })
   })
+
+  describe('401 session invalidation wiring', () => {
+    // Instantiating useAuthStore registers clearAuth with the shared API client so an
+    // unrecoverable session-invalid 401 clears reactive state and stored tokens while
+    // retaining an active pending external authentication session.
+    it('clears reactive auth state via registered handler while preserving pending session', async () => {
+      const { apiClient, setAuthSessionClearedHandler } = await import('@/api/client')
+      mockLogin.mockResolvedValue({ ...fakeAuthResponse, refresh_token: undefined })
+      const store = useAuthStore()
+      await store.login({ email: 'test@example.com', password: '123456' })
+      store.setPendingAuthSession({
+        token: '',
+        token_field: 'pending_oauth_token',
+        provider: 'oidc',
+      })
+
+      const originalAdapter = apiClient.defaults.adapter
+      const originalLocation = window.location
+      Object.defineProperty(window, 'location', {
+        value: { ...originalLocation, pathname: '/dashboard', href: '/dashboard' },
+        writable: true,
+      })
+      apiClient.defaults.adapter = vi.fn(async (config) => {
+        throw {
+          config,
+          code: 'ERR_BAD_REQUEST',
+          response: { status: 401, data: { code: 'TOKEN_REVOKED' }, headers: {} },
+        }
+      })
+
+      try {
+        await expect(apiClient.get('/protected')).rejects.toMatchObject({ status: 401 })
+        expect(store.isAuthenticated).toBe(false)
+        expect(store.token).toBeNull()
+        expect(store.user).toBeNull()
+        expect(localStorage.getItem('auth_token')).toBeNull()
+        expect(localStorage.getItem('auth_user')).toBeNull()
+        expect(store.pendingAuthSession?.provider).toBe('oidc')
+      } finally {
+        apiClient.defaults.adapter = originalAdapter
+        setAuthSessionClearedHandler(null)
+        Object.defineProperty(window, 'location', {
+          value: originalLocation,
+          writable: true,
+        })
+      }
+    })
+  })
 })

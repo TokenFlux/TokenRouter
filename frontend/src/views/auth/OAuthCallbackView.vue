@@ -437,6 +437,7 @@ async function handleSubmitRegistration() {
     const { data } = await apiClient.post<OAuthTokenResponse>(
       `/auth/oauth/${pendingProvider.value}/complete-registration`,
       payload,
+      { skipAuthRefresh: true },
     )
     await finalizeTokenResponse(data, redirectTo.value)
   } catch (e: unknown) {

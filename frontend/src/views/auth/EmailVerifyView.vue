@@ -887,6 +887,7 @@ async function handleVerify(): Promise<void> {
       const { data } = await apiClient.post<PendingOAuthCreateAccountResponse>(
         '/auth/oauth/pending/create-account',
         payload,
+        { skipAuthRefresh: true },
       )
       // Account creation can still require binding. Retain the returned
       // continuation before navigation and leave token installation for a later

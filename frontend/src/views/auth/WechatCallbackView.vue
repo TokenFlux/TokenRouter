@@ -1097,6 +1097,7 @@ async function handleSubmitInvitation() {
               ...oauthAffiliatePayload(affCode),
               ...serializeAdoptionDecision(currentAdoptionDecision()),
             },
+            { skipAuthRefresh: true },
           )
         ).data
       : await completeWeChatOAuthRegistration(
@@ -1166,6 +1167,7 @@ async function handleCreateAccount(payload: PendingOAuthCreateAccountPayload) {
         ...oauthAffiliatePayload(loadOAuthAffiliateCode()),
         ...serializeAdoptionDecision(currentAdoptionDecision()),
       },
+      { skipAuthRefresh: true },
     )
     await finalizePendingAccountResponse(data)
   } catch (e: unknown) {
@@ -1200,6 +1202,7 @@ async function handleBindLogin() {
         password,
         ...serializeAdoptionDecision(currentAdoptionDecision()),
       },
+      { skipAuthRefresh: true },
     )
     await finalizePendingAccountResponse(data)
   } catch (e: unknown) {

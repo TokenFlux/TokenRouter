@@ -305,7 +305,11 @@ async function requestTokenPair(
     const response = await axios.post<ApiResponse<RefreshTokenResponse>>(
       buildApiUrl('/auth/refresh'),
       { refresh_token: snapshot.refreshToken },
-      { headers: { 'Content-Type': 'application/json' }, timeout: TOKEN_REFRESH_TIMEOUT_MS },
+      {
+        headers: { 'Content-Type': 'application/json' },
+        timeout: TOKEN_REFRESH_TIMEOUT_MS,
+        skipAuthRefresh: true,
+      },
     )
     const payload = response.data
     if (payload.code !== 0 || !payload.data) {

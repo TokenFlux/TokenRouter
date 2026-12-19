@@ -12,6 +12,16 @@ import { refreshAuthTokens } from './tokenRefresh'
 import { getAPIBaseURL } from './url'
 import { isPluginApiPath } from './pluginPaths'
 
+declare module 'axios' {
+  /**
+   * AxiosRequestConfig extends Axios request options with TokenRouter session
+   * recovery metadata.
+   */
+  export interface AxiosRequestConfig {
+    skipAuthRefresh?: boolean // Disables 401 refresh and global session cleanup.
+  }
+}
+
 /**
  * client.ts configures the browser HTTP client and the interceptors that attach
  * session, locale, timezone and timing metadata. Successful envelope responses
@@ -21,12 +31,63 @@ import { isPluginApiPath } from './pluginPaths'
  *
  * A GET that completes after a locale switch is replayed through the request
  * interceptor before its result is delivered. A first host authentication failure
- * can refresh and retry with rotated credentials; failed refresh cleanup checks the
- * captured refresh token and serialized user so an earlier request cannot erase
- * a later session. Authentication-entry failures remain available to their
- * forms. Marked plugin replies keep their own error semantics and do not change
- * native session or feature state.
+ * with a session-invalid reason refreshes and retries with rotated credentials
+ * unless the request sets skipAuthRefresh; failed refresh cleanup checks the
+ * captured refresh token and serialized user before delegating to the registered
+ * session-clear handler so an earlier request cannot erase a later session.
+ * Authentication-entry failures remain available to their forms. Marked plugin
+ * replies keep their own error semantics and do not change native session or
+ * feature state.
  */
+
+const SESSION_INVALID_REASONS = new Set([
+  'TOKEN_EXPIRED',
+  'INVALID_TOKEN',
+  'TOKEN_REVOKED',
+  'SESSION_BINDING_MISMATCH',
+])
+
+let authSessionClearedHandler: (() => void) | null = null
+
+/**
+ * setAuthSessionClearedHandler registers the callback invoked when a 401 response
+ * invalidates the active host session. Passing null restores direct localStorage
+ * removal when no store instance is active.
+ */
+export function setAuthSessionClearedHandler(handler: (() => void) | null): void {
+  authSessionClearedHandler = handler
+}
+
+/**
+ * clearStoredAuthSession delegates session invalidation to the registered auth
+ * store handler when present, and falls back to removing persisted token keys
+ * before store initialization or in isolated API client usage.
+ */
+function clearStoredAuthSession(): void {
+  if (authSessionClearedHandler) {
+    authSessionClearedHandler()
+    return
+  }
+  localStorage.removeItem('auth_token')
+  localStorage.removeItem('refresh_token')
+  localStorage.removeItem('auth_user')
+  localStorage.removeItem('token_expires_at')
+}
+
+/**
+ * isSessionInvalidResponse reports whether a 401 error payload carries a host
+ * session invalidation code. Structured reason takes precedence over string code
+ * because application errors place the reason in `reason` while JWT middleware
+ * aborts emit the identifier in `code`.
+ */
+function isSessionInvalidResponse(apiData: Record<string, unknown>): boolean {
+  const reason = typeof apiData.reason === 'string' ? apiData.reason.trim() : ''
+  if (reason !== '') {
+    return SESSION_INVALID_REASONS.has(reason)
+  }
+  const code = typeof apiData.code === 'string' ? apiData.code.trim() : ''
+  return code !== '' && SESSION_INVALID_REASONS.has(code)
+}
 
 export { buildApiUrl, buildGatewayUrl } from './url'
 
@@ -151,9 +212,11 @@ apiClient.interceptors.response.use(
       return Promise.reject(error)
     }
 
-    const originalRequest = error.config as InternalAxiosRequestConfig & {
-      _retry?: boolean // Refresh retry marker.
-    }
+    const originalRequest = error.config as
+      | (InternalAxiosRequestConfig & {
+          _retry?: boolean // Refresh retry marker.
+        })
+      | undefined
 
     // Handle common errors
     if (error.response) {
@@ -197,18 +260,20 @@ apiClient.interceptors.response.use(
         })
       }
 
-      // Native 401 responses may refresh the current host session once.
-      // This handles TOKEN_EXPIRED, INVALID_TOKEN, TOKEN_REVOKED, etc.
-      if (!pluginResponse && status === 401 && !originalRequest._retry) {
+      // Native 401 responses trigger refresh and session cleanup only when the
+      // request allows session recovery and the server reports a session-invalid code.
+      if (
+        !pluginResponse &&
+        status === 401 &&
+        originalRequest &&
+        !originalRequest._retry &&
+        !originalRequest.skipAuthRefresh &&
+        isSessionInvalidResponse(apiData)
+      ) {
         const refreshToken = localStorage.getItem('refresh_token')
-        const isAuthEndpoint =
-          url.includes('/auth/login') ||
-          url.includes('/auth/register') ||
-          url.includes('/auth/refresh') ||
-          url.includes('/auth/oauth/google/one-tap')
 
-        // If we have a refresh token and this is not an auth endpoint, try to refresh
-        if (refreshToken && !isAuthEndpoint) {
+        // If we have a refresh token, attempt a single rotation and replay.
+        if (refreshToken) {
           const refreshSessionUser = localStorage.getItem('auth_user')
           /**
            * Mark this request before awaiting refresh so a second unauthorized
@@ -250,10 +315,7 @@ apiClient.interceptors.response.use(
             }
 
             // After confirming the captured session still owns storage, remove its credentials before marking expiry and navigating to login.
-            localStorage.removeItem('auth_token')
-            localStorage.removeItem('refresh_token')
-            localStorage.removeItem('auth_user')
-            localStorage.removeItem('token_expires_at')
+            clearStoredAuthSession()
             sessionStorage.setItem('auth_expired', '1')
 
             if (!window.location.pathname.includes('/login')) {
@@ -268,7 +330,7 @@ apiClient.interceptors.response.use(
           }
         }
 
-        // Without a refresh attempt, record whether credentials were present before cleanup so anonymous authentication errors do not show a session-expired notice.
+        // Without a refresh attempt, record whether credentials were present before cleanup so anonymous requests do not show a session-expired notice.
         const hasToken = !!localStorage.getItem('auth_token')
         const headers = error.config?.headers as Record<string, unknown> | undefined
         const authHeader = headers?.Authorization ?? headers?.authorization
@@ -279,18 +341,11 @@ apiClient.interceptors.response.use(
               ? authHeader.length > 0
               : !!authHeader
 
-        localStorage.removeItem('auth_token')
-        localStorage.removeItem('refresh_token')
-        localStorage.removeItem('auth_user')
-        localStorage.removeItem('token_expires_at')
-        if ((hasToken || sentAuth) && !isAuthEndpoint) {
+        clearStoredAuthSession()
+        if (hasToken || sentAuth) {
           sessionStorage.setItem('auth_expired', '1')
         }
-        /**
-         * Authentication-entry 401 responses belong to the login form; redirecting them
-         * as session expiry would hide its credential error.
-         */
-        if (!isAuthEndpoint && !window.location.pathname.includes('/login')) {
+        if (!window.location.pathname.includes('/login')) {
           window.location.href = '/login'
         }
       }
