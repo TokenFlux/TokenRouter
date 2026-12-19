@@ -29,6 +29,11 @@ import (
 // inherited environment. Restore error reporting does not inspect the database
 // to determine whether cancellation preceded its commit decision.
 
+const (
+	// pgDumpStderrMaxBytes bounds stderr retained from pg_dump for exit-error diagnostics.
+	pgDumpStderrMaxBytes = 16 * 1024
+)
+
 // DatabaseOptions is the database connection configuration supplied at construction.
 type DatabaseOptions struct {
 	Host string // PostgreSQL host or socket directory
@@ -53,10 +58,19 @@ type PgDumper struct {
 type cmdReadCloser struct {
 	// ReadCloser supplies cmd's stdout. once closes that stream and waits for cmd
 	// once, retaining closeErr so repeated Close calls report the same process exit result.
-	io.ReadCloser           // command stdout stream reader
-	cmd           *exec.Cmd // running database export process
-	once          sync.Once // one close and wait guard
-	closeErr      error     // cached command exit failure
+	io.ReadCloser                // command stdout stream reader
+	cmd           *exec.Cmd      // running database export process
+	stderr        *limitedBuffer // bounded stderr captured until cmd.Wait returns
+	once          sync.Once      // one close and wait guard
+	closeErr      error          // cached command exit failure
+}
+
+// limitedBuffer retains up to limit bytes while discarding excess writes without error
+// so a verbose subprocess never blocks on a full stderr pipe.
+type limitedBuffer struct {
+	buf       bytes.Buffer // retained prefix bytes
+	limit     int          // maximum bytes kept in buf
+	truncated bool         // true when at least one written byte was dropped
 }
 
 // NewPgDumper constructs a database exporter with copied PostgreSQL connection
@@ -99,12 +113,14 @@ func (d *PgDumper) Dump(ctx context.Context, opts backup.BackupDumpOptions) (io.
 	if err != nil {
 		return nil, fmt.Errorf("create stdout pipe: %w", err)
 	}
+	stderr := &limitedBuffer{limit: pgDumpStderrMaxBytes}
+	cmd.Stderr = stderr
 
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start pg_dump: %w", err)
 	}
 
-	return &cmdReadCloser{ReadCloser: stdout, cmd: cmd}, nil
+	return &cmdReadCloser{ReadCloser: stdout, cmd: cmd, stderr: stderr}, nil
 }
 
 // Restore prefixes archive SQL with removal of usage_user_activity and supplies
@@ -188,8 +204,44 @@ func (c *cmdReadCloser) Close() error {
 		// the exporter; retain the process result as the error shared by later Close callers.
 		_ = c.ReadCloser.Close()
 		if err := c.cmd.Wait(); err != nil {
-			c.closeErr = fmt.Errorf("pg_dump exited with error: %w", err)
+			if detail := c.stderr.String(); detail != "" {
+				c.closeErr = fmt.Errorf("pg_dump exited with error: %w: %s", err, detail)
+			} else {
+				c.closeErr = fmt.Errorf("pg_dump exited with error: %w", err)
+			}
 		}
 	})
 	return c.closeErr
+}
+
+// Write retains bytes until limit is reached and reports len(p) consumed so
+// os/exec continues draining the subprocess stderr pipe.
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if remaining := b.limit - b.buf.Len(); remaining > 0 {
+		if len(p) <= remaining {
+			_, _ = b.buf.Write(p)
+		} else {
+			_, _ = b.buf.Write(p[:remaining])
+			b.truncated = true
+		}
+	} else if len(p) > 0 {
+		b.truncated = true
+	}
+	return len(p), nil
+}
+
+// String returns the trimmed captured output, marking truncation when excess
+// bytes were discarded. Callers invoke it only after cmd.Wait completes.
+func (b *limitedBuffer) String() string {
+	if b == nil {
+		return ""
+	}
+	text := strings.TrimSpace(b.buf.String())
+	if b.truncated {
+		if text == "" {
+			return "(truncated)"
+		}
+		return text + " (truncated)"
+	}
+	return text
 }

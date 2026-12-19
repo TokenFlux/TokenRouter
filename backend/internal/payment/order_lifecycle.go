@@ -235,14 +235,18 @@ func (s *OrderLifecycle) FinalizePendingOrder(ctx context.Context, o *Order, fs,
 // Supply a nonnil order; absent provider uses system attribution and optional
 // response adds reported status/trade data.
 //
-// Audit presence has no separate read-error channel, and the errorless runtime
-// auditor cannot return persistence failure. TouchPending is conditional on
-// current pending status and its error is logged rather than returned, so
-// cooldown evidence depends on those successful observations/writes. A prior
-// audit suppresses another event but not the timestamp refresh; this routine
-// does not universally guarantee one record or a stored retry time.
+// Audit-read errors are logged and skip emitting another audit so uncertain
+// state does not duplicate history; the errorless runtime auditor cannot return
+// persistence failure. TouchPending is conditional on current pending status
+// and its error is logged rather than returned, so cooldown evidence depends on
+// those successful observations/writes. A prior audit suppresses another event
+// but not the timestamp refresh; this routine does not universally guarantee
+// one record or a stored retry time.
 func (s *OrderLifecycle) RecordPaymentCancelFailure(ctx context.Context, o *Order, prov Provider, queryRef string, cancelErr error, resp *QueryOrderResponse) {
-	if !s.HasAuditLog(ctx, o.ID, "PAYMENT_CANCEL_FAILED") {
+	hasAudit, err := s.HasAuditLog(ctx, o.ID, "PAYMENT_CANCEL_FAILED")
+	if err != nil {
+		s.runtime.Log("warn", "check payment cancellation failure audit failed", "orderID", o.ID, "error", err)
+	} else if !hasAudit {
 		providerKey := "system"
 		if prov != nil {
 			providerKey = prov.ProviderKey()
@@ -706,10 +710,18 @@ func (s *OrderLifecycle) ExpireTimedOutOrdersAt(ctx context.Context, now time.Ti
 
 // ShouldRetryTimedOutOrder permits nil orders or no observed cancel-failure
 // audit immediately. With that history, updated_at at or before now minus the
-// fifteen-minute cooldown qualifies; the store presence boolean supplies no
-// separate audit-read error.
+// fifteen-minute cooldown qualifies; an audit-read error is logged and defers
+// retrying until a later scan so storage outages do not bypass cooldown.
 func (s *OrderLifecycle) ShouldRetryTimedOutOrder(ctx context.Context, order *Order, now time.Time) bool {
-	if order == nil || !s.HasAuditLog(ctx, order.ID, "PAYMENT_CANCEL_FAILED") {
+	if order == nil {
+		return true
+	}
+	hasAudit, err := s.HasAuditLog(ctx, order.ID, "PAYMENT_CANCEL_FAILED")
+	if err != nil {
+		s.runtime.Log("warn", "check timed-out order retry audit failed", "orderID", order.ID, "error", err)
+		return false
+	}
+	if !hasAudit {
 		return true
 	}
 	return !order.UpdatedAt.After(now.Add(-LifecyclePaymentExpiryRetryDelay))
@@ -898,10 +910,18 @@ func ReconcilePageIDs(ids []int64, cursor uint64, limit int) []int64 {
 
 // MaybeAuditStaleProcessingOrder attempts a diagnostic action for a nonnil
 // order whose updated_at is at least twenty-four hours old and has no observed
-// stale audit. Nil/recent/already-observed inputs return; boolean read errors
-// and runtime audit persistence failures are not separately returned.
+// stale audit. Nil, recent, or already-observed inputs return; audit-read
+// errors are logged and skip emitting another audit.
 func (s *OrderLifecycle) MaybeAuditStaleProcessingOrder(ctx context.Context, order *Order, now time.Time, providerStatus string) {
-	if order == nil || order.UpdatedAt.After(now.Add(-LifecycleProcessingStaleAfter)) || s.HasAuditLog(ctx, order.ID, "PAYMENT_PROCESSING_STALE") {
+	if order == nil || order.UpdatedAt.After(now.Add(-LifecycleProcessingStaleAfter)) {
+		return
+	}
+	hasAudit, err := s.HasAuditLog(ctx, order.ID, "PAYMENT_PROCESSING_STALE")
+	if err != nil {
+		s.runtime.Log("warn", "check stale processing order audit failed", "orderID", order.ID, "error", err)
+		return
+	}
+	if hasAudit {
 		return
 	}
 	s.runtime.Audit(ctx, order.ID, "PAYMENT_PROCESSING_STALE", "system", map[string]any{

@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/backup"
 )
 
 // failedRestoreReader reports an injected input error after earlier archive bytes are consumed.
@@ -48,4 +50,62 @@ func TestRestoreActivityPrefixChecksWholeInput(t *testing.T) {
 // Read returns the fixture's tail-input failure without consuming any bytes.
 func (failedRestoreReader) Read([]byte) (int, error) {
 	return 0, errors.New("archive read failed")
+}
+
+// TestDumpCapturesBoundedStderr exercises pg_dump shims that emit concise and
+// oversized stderr output on failure, as well as warnings on success. Failure
+// errors must include retained stderr up to the cap without hanging, and success
+// or repeated Close calls must preserve their expected results.
+func TestDumpCapturesBoundedStderr(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	script := `#!/bin/sh
+printf 'SELECT 1;\n'
+case "$TR_TEST_DUMP_MODE" in
+  fail)
+    printf 'pg_dump: error: connection refused\n' >&2
+    exit 1
+    ;;
+  overflow)
+    i=0
+    while [ "$i" -lt 400 ]; do
+      printf '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef' >&2
+      i=$((i + 1))
+    done
+    exit 2
+    ;;
+  warn)
+    printf 'pg_dump: warning: harmless notice\n' >&2
+    exit 0
+    ;;
+esac
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "pg_dump"), []byte(script), 0o755))
+	dumper := NewPgDumper(DatabaseOptions{DBName: "test", Port: 5432})
+
+	t.Setenv("TR_TEST_DUMP_MODE", "fail")
+	reader, err := dumper.Dump(context.Background(), backup.BackupDumpOptions{})
+	require.NoError(t, err)
+	out, err := io.ReadAll(reader)
+	require.NoError(t, err)
+	require.Equal(t, "SELECT 1;\n", string(out))
+	closeErr := reader.Close()
+	require.ErrorContains(t, closeErr, "pg_dump: error: connection refused")
+	require.Equal(t, closeErr, reader.Close())
+
+	t.Setenv("TR_TEST_DUMP_MODE", "overflow")
+	reader, err = dumper.Dump(context.Background(), backup.BackupDumpOptions{})
+	require.NoError(t, err)
+	_, err = io.Copy(io.Discard, reader)
+	require.NoError(t, err)
+	closeErr = reader.Close()
+	require.ErrorContains(t, closeErr, "(truncated)")
+	require.LessOrEqual(t, len(closeErr.Error()), pgDumpStderrMaxBytes+128)
+
+	t.Setenv("TR_TEST_DUMP_MODE", "warn")
+	reader, err = dumper.Dump(context.Background(), backup.BackupDumpOptions{})
+	require.NoError(t, err)
+	_, err = io.Copy(io.Discard, reader)
+	require.NoError(t, err)
+	require.NoError(t, reader.Close())
 }

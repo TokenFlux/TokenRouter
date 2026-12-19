@@ -953,9 +953,9 @@ func TestBackupService_GetStorageConfig_MergesLegacyS3WhenUnifiedConfigEmpty(t *
 }
 
 // TestBackupService_ContentConfigDefaultsExcludeLargeHistory starts with no
-// content policy. It checks all optional flags disabled, thirty-five returned
-// exclusion patterns, and representative usage, Ops, and runtime exclusions
-// delivered to the dumper.
+// content policy. It checks all optional flags disabled, the expected returned
+// exclusion count, inclusion of payment_audit_logs, omission of dropped tables,
+// and representative usage, Ops, audit, and runtime exclusions delivered to the dumper.
 func TestBackupService_ContentConfigDefaultsExcludeLargeHistory(t *testing.T) {
 	repo := newMockSettingRepo()
 	dumper := &mockDumper{dumpData: []byte("data")}
@@ -977,7 +977,14 @@ func TestBackupService_ContentConfigDefaultsExcludeLargeHistory(t *testing.T) {
 	require.Contains(t, cfg.ExcludedTableData, "public.pending_auth_sessions")
 	require.Contains(t, cfg.ExcludedTableData, "public.identity_adoption_decisions")
 	require.Contains(t, cfg.ExcludedTableData, "public.usage_export_tasks")
-	require.Len(t, cfg.ExcludedTableData, 39)
+	require.Len(t, cfg.ExcludedTableData, 51)
+	require.NotContains(t, cfg.ExcludedTableData, "public.payment_audit_logs")
+	require.NotContains(t, cfg.ExcludedTableData, "public.ops_retry_attempts")
+	require.Contains(t, cfg.ExcludedTableData, "public.audit_logs")
+	require.Contains(t, cfg.ExcludedTableData, "public.content_moderation_media")
+	require.Contains(t, cfg.ExcludedTableData, "public.content_moderation_cyber_warnings")
+	require.Contains(t, cfg.ExcludedTableData, "public.ops_ingress_reject_aggregates")
+	require.Contains(t, cfg.ExcludedTableData, "public.auth_cache_invalidation_outbox")
 	require.Contains(t, cfg.ExcludedTableData, "public.billing_system_usage_entries")
 	require.Contains(t, cfg.ExcludedTableData, "public.provider_balance_alert_states")
 	require.Contains(t, cfg.ExcludedTableData, "public.request_records")
@@ -1012,6 +1019,8 @@ func TestBackupService_ContentConfigCanIncludeSelectedData(t *testing.T) {
 	require.NotContains(t, cfg.ExcludedTableData, "public.usage_group_model_metrics_hourly")
 	require.NotContains(t, cfg.ExcludedTableData, "public.usage_analytics_aggregation_state")
 	require.NotContains(t, cfg.ExcludedTableData, "public.payment_audit_logs")
+	require.NotContains(t, cfg.ExcludedTableData, "public.audit_logs")
+	require.NotContains(t, cfg.ExcludedTableData, "public.content_moderation_media")
 	require.Contains(t, cfg.ExcludedTableData, "public.ops_error_logs")
 	require.Contains(t, cfg.ExcludedTableData, "public.scheduler_outbox")
 

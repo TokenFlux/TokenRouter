@@ -115,7 +115,7 @@
 
 `backup` 将 PostgreSQL dump 流式写至本地或 S3 兼容存储，配置、记录、定时和恢复均受维护锁保护。新建备份统一命名为 `tr_YYYYMMDD_HHMMSS.sql.gz`（固定 `tr` 前缀）；下载与恢复读取记录中保存的名称与对象键，历史 `sub2api` 前缀备份继续可访问。
 
-- 默认排除组：默认策略排除四类可选表组（须手动勾选）：`usage_records`、Ops 日志、专项审计历史与 `runtime_data`。`completed` 仅代表所选内容写入完成。
+- 默认排除组：默认策略排除四类可选表组（须手动勾选）：`usage_records`、Ops 日志（含入口拒绝聚合与分组可用性探针）、审计与风控历史（含 `audit_logs`、内容审核日志/媒体/告警、历史已删 Key 审计及一次性迁移归档）与 `runtime_data`（含 `auth_cache_invalidation_outbox`）。`payment_audit_logs` 承载返利去重、退款恢复凭据与删除保护，始终包含；`completed` 仅代表所选内容写入完成。
 - 运行态排除项：提供商余额提醒状态与 `usage_export_tasks` 属 `runtime_data`（配置留在提供商 Extra）。本地 `exports/usage` CSV 不在 dump 中，恢复后缺文件的完成任务下载返回已过期。
 - `usage_records` 组：同时包含 `usage_logs`、聚合表、`billing_usage_entries`、`usage_billing_dedup` 及归档。恢复后如需保留历史结算明细或请求去重证据须勾选并评估体积。
 - 始终包含的插件数据：`plugin_indexes`、`plugin_installations`、`plugin_kv` 和 `plugin_ledger` 始终包含（台账承载幂等证据）。恢复数据库须同步恢复固定 TOTP 加密密钥；本地插件包不在 dump 中（上传来源留原归档，索引来源按已接受摘要重下）。

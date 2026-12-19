@@ -662,10 +662,10 @@ func (s *Fulfillment) DoBalance(ctx context.Context, o *Order, lease *Fulfillmen
 // A zero update rereads and returns nil if already completed, otherwise
 // conflict even when that read failed. Successful update checks audit
 // presence; an absent signal records the supplied success action and schedules
-// notification. The boolean has no separate read-error result, and
-// notification failure occurs after completion remains stored. This method
-// does not combine earlier grant/rebate operations with its final state update
-// or guarantee one delivery attempt across every audit failure.
+// notification. An audit-read failure is logged after completion remains stored
+// and skips duplicate notification rather than rolling back completion. This
+// method does not combine earlier grant/rebate operations with its final state
+// update or guarantee one delivery attempt across every audit failure.
 func (s *Fulfillment) MarkCompleted(ctx context.Context, o *Order, lease *FulfillmentLease, auditAction string) error {
 	if lease == nil {
 		return errors.New("missing payment fulfillment lease")
@@ -691,7 +691,12 @@ func (s *Fulfillment) MarkCompleted(ctx context.Context, o *Order, lease *Fulfil
 		}
 		return infraerrors.Conflict("CONFLICT", "fulfillment lease was lost before completion")
 	}
-	if !s.HasAuditLog(ctx, o.ID, auditAction) {
+	hasAudit, err := s.HasAuditLog(ctx, o.ID, auditAction)
+	if err != nil {
+		s.runtime.Log("warn", "check payment completion audit failed", "orderID", o.ID, "action", auditAction, "error", err)
+		return nil
+	}
+	if !hasAudit {
 		s.runtime.Audit(ctx, o.ID, auditAction, "system", map[string]any{
 			"rechargeCode":   o.RechargeCode,
 			"creditedAmount": o.Amount,
@@ -898,10 +903,18 @@ func (s *Fulfillment) DoSub(ctx context.Context, o *Order, lease *FulfillmentLea
 	if s.subscriptionSvc == nil {
 		return errors.New("subscription service is unavailable")
 	}
-	// Audit presence can recognize an earlier assignment, but its read errors are
-	// not exposed. Billing also receives SourceOrderID when assignment runs so
-	// replay does not depend solely on this observation.
-	assigned := s.HasAuditLog(ctx, o.ID, "SUBSCRIPTION_ASSIGNED") || s.HasAuditLog(ctx, o.ID, "SUBSCRIPTION_SUCCESS")
+	// Stop before assigning if audit presence cannot be verified; a transient read
+	// failure must not be misread as an unassigned order.
+	assigned, err := s.HasAuditLog(ctx, o.ID, "SUBSCRIPTION_ASSIGNED")
+	if err != nil {
+		return fmt.Errorf("check subscription assignment audit: %w", err)
+	}
+	if !assigned {
+		assigned, err = s.HasAuditLog(ctx, o.ID, "SUBSCRIPTION_SUCCESS")
+		if err != nil {
+			return fmt.Errorf("check subscription completion audit: %w", err)
+		}
+	}
 	if !assigned {
 		orderNote := fmt.Sprintf("payment order %d", o.ID)
 		input := &billing.AssignSubscriptionInput{
@@ -937,11 +950,9 @@ func (s *Fulfillment) DoSub(ctx context.Context, o *Order, lease *FulfillmentLea
 	return s.MarkCompleted(ctx, o, lease, "SUBSCRIPTION_SUCCESS")
 }
 
-// HasAuditLog delegates order-action presence to the store's boolean
-// observation. PostgreSQL discards count errors and tests the returned count;
-// callers get no separate error to distinguish absence from an unsuccessful
-// history read.
-func (s *Fulfillment) HasAuditLog(ctx context.Context, id int64, action string) bool {
+// HasAuditLog delegates order-action presence to the store and propagates any
+// history-read error so callers can distinguish absence from storage failure.
+func (s *Fulfillment) HasAuditLog(ctx context.Context, id int64, action string) (bool, error) {
 	return s.store.HasAudit(ctx, id, action)
 }
 

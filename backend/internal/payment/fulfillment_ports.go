@@ -105,11 +105,9 @@ type FulfillmentStore interface {
 	// AcquirePaymentFulfillmentLease rereads the stored timestamp after success
 	// to obtain database precision for subsequent conditional finalization.
 	ClaimFulfillment(context.Context, int64, time.Time, time.Time) (int, error)
-	// HasAudit reports an order audit action for skip and observation decisions.
-	// The PostgreSQL adapter discards the count error and tests the returned
-	// count, so callers receive no separate indication that the history read
-	// failed.
-	HasAudit(context.Context, int64, string) bool
+	// HasAudit reports whether an order audit action exists for skip and observation
+	// decisions, returning storage query errors instead of collapsing them to false.
+	HasAudit(context.Context, int64, string) (bool, error)
 	// ApplyOrderRebate owns the transaction combining an order audit claim with
 	// the injected rebate operation. The order ID correlates the grant, and
 	// applied/skipped audit actions stop completed replay. The PostgreSQL adapter

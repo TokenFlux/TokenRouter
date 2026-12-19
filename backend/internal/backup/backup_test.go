@@ -1,9 +1,16 @@
 package backup
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"os"
 	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,6 +30,39 @@ const (
 	TestSettingKeyBackupStorageConfig = settingKeyBackupStorageConfig
 	TestSettingKeyBackupRecords       = settingKeyBackupRecords
 )
+
+var (
+	// SQL DDL patterns match table lifecycle statements after comments and single-quoted
+	// literals are blanked out by stripSQLCommentsAndStrings.
+	migrationCreateTableRe = regexp.MustCompile(`(?i)\bCREATE\s+(?:(TEMP|TEMPORARY)\s+)?(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z_][a-zA-Z0-9_."$]*)`)
+	migrationDropTableRe   = regexp.MustCompile(`(?i)\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?([^;]+)`)
+	migrationRenameTableRe = regexp.MustCompile(`(?i)\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?([a-zA-Z_][a-zA-Z0-9_."$]*)\s+RENAME\s+TO\s+([a-zA-Z_][a-zA-Z0-9_."$]*)`)
+	migrationAlterTableRe  = regexp.MustCompile(`(?i)\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?([a-zA-Z_][a-zA-Z0-9_."$]*)([^;]*);`)
+	migrationReferencesRe  = regexp.MustCompile(`(?i)\bREFERENCES\s+([a-zA-Z_][a-zA-Z0-9_."$]*)`)
+	migrationIdentRe       = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_."$]*`)
+	// migrationDynamic282Tables lists the exact five tables renamed by the EXECUTE format loop
+	// in 282_rename_accounts_to_providers.sql.
+	migrationDynamic282Tables = []string{
+		"accounts",
+		"account_groups",
+		"pricing_config_account_stats_pricing_rules",
+		"pricing_config_account_stats_model_pricing",
+		"pricing_config_account_stats_pricing_intervals",
+	}
+)
+
+// migrationForeignKey represents a directed foreign key from child to parent table.
+type migrationForeignKey struct {
+	child  string // referencing table name without schema prefix
+	parent string // referenced table name without schema prefix
+}
+
+// migrationTableSchema holds the live public tables and foreign keys reconstructed
+// by replaying ordered SQL migrations.
+type migrationTableSchema struct {
+	tables      map[string]struct{}              // live lowercase table names
+	foreignKeys map[migrationForeignKey]struct{} // deduplicated foreign-key edges
+}
 
 // backupRecordSettings records settings access and attempted record saves for
 // ordering assertions.
@@ -260,4 +300,437 @@ func TestPluginBusinessTablesRemainInEveryBackup(t *testing.T) {
 			require.False(t, matches, "%s excludes %s", pattern, table)
 		}
 	}
+}
+
+// TestBackupContentTableDataGroupsMatchMigrations replays backend/migrations/*.sql
+// to verify that every optional backup exclusion pattern refers to a live table,
+// every independent exclusion group is foreign-key closed, and payment_audit_logs
+// is never excluded.
+func TestBackupContentTableDataGroupsMatchMigrations(t *testing.T) {
+	migrationsDir := filepath.Join("..", "..", "migrations")
+	entries, err := os.ReadDir(migrationsDir)
+	require.NoError(t, err)
+
+	files := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".sql") {
+			files = append(files, entry.Name())
+		}
+	}
+	sort.Strings(files)
+	require.NotEmpty(t, files)
+
+	schema := newMigrationTableSchema()
+	for _, name := range files {
+		raw, readErr := os.ReadFile(filepath.Join(migrationsDir, name))
+		require.NoError(t, readErr, "read migration %s", name)
+		schema.applySQL(string(raw))
+	}
+
+	// Ensure every reconstructed foreign key still connects two live tables so an
+	// unhandled rename or drop in a future migration surfaces immediately.
+	for fk := range schema.foreignKeys {
+		_, childOK := schema.tables[fk.child]
+		_, parentOK := schema.tables[fk.parent]
+		require.True(t, childOK, "reconstructed FK %s -> %s references missing child table", fk.child, fk.parent)
+		require.True(t, parentOK, "reconstructed FK %s -> %s references missing parent table", fk.child, fk.parent)
+	}
+	require.NotContains(t, schema.tables, "ops_retry_attempts")
+	require.Contains(t, schema.tables, "payment_audit_logs")
+
+	seenPatterns := make(map[string]string)
+	for group, patterns := range backupContentTableDataGroups {
+		for _, pattern := range patterns {
+			require.True(t, strings.HasPrefix(pattern, "public."), "group %s pattern %q must be schema-qualified with public.", group, pattern)
+			prevGroup, dup := seenPatterns[pattern]
+			require.False(t, dup, "pattern %q appears in both %s and %s", pattern, prevGroup, group)
+			seenPatterns[pattern] = group
+
+			tableName := strings.TrimPrefix(pattern, "public.")
+			if strings.Contains(tableName, "*") {
+				// Partition wildcards such as public.usage_logs_* are valid when either a
+				// live table matches or their partitioned base table exists.
+				base := strings.TrimSuffix(tableName, "_*")
+				_, baseOK := schema.tables[base]
+				matched := baseOK
+				if !matched {
+					for live := range schema.tables {
+						ok, matchErr := path.Match(tableName, live)
+						require.NoError(t, matchErr)
+						if ok {
+							matched = true
+							break
+						}
+					}
+				}
+				require.True(t, matched, "group %s wildcard pattern %q matches no live table or base table", group, pattern)
+				continue
+			}
+			_, exists := schema.tables[tableName]
+			require.True(t, exists, "group %s references nonexistent table %q", group, pattern)
+		}
+
+		// Each group toggle is independent, so any child referencing an excluded parent
+		// must also be excluded by the same group to keep single-transaction restores valid.
+		for fk := range schema.foreignKeys {
+			if fk.child == fk.parent {
+				continue
+			}
+			parentExcluded, matchErr := matchesAnyBackupPattern(patterns, "public."+fk.parent)
+			require.NoError(t, matchErr)
+			if !parentExcluded {
+				continue
+			}
+			childExcluded, matchErr := matchesAnyBackupPattern(patterns, "public."+fk.child)
+			require.NoError(t, matchErr)
+			require.True(t, childExcluded, "group %s excludes parent public.%s without referencing child public.%s", group, fk.parent, fk.child)
+		}
+
+		excluded, matchErr := matchesAnyBackupPattern(patterns, "public.payment_audit_logs")
+		require.NoError(t, matchErr)
+		require.False(t, excluded, "group %s must never exclude public.payment_audit_logs", group)
+	}
+}
+
+// TestParseMigrationTableSchema verifies that the lightweight SQL migration parser
+// handles idempotent and repeated CREATE TABLE statements, drops, renames, altered
+// foreign keys, temporary tables, comments, and quoted dynamic SQL literals.
+func TestParseMigrationTableSchema(t *testing.T) {
+	schema := newMigrationTableSchema()
+	schema.applySQL(`
+		-- CREATE TABLE ignored_comment (id BIGINT);
+		/* DROP TABLE ignored_block; */
+		CREATE TEMP TABLE tmp_scratch (id BIGINT);
+		CREATE TABLE IF NOT EXISTS pg_temp.tmp_qualified (id BIGINT);
+		CREATE TABLE IF NOT EXISTS parents (id BIGINT PRIMARY KEY);
+		CREATE TABLE IF NOT EXISTS parents (id BIGINT PRIMARY KEY);
+		CREATE TABLE IF NOT EXISTS children (
+			id BIGINT PRIMARY KEY,
+			parent_id BIGINT REFERENCES parents(id) ON DELETE CASCADE
+		);
+		CREATE TABLE IF NOT EXISTS ops_alert_silences (id BIGINT PRIMARY KEY);
+		DROP TABLE IF EXISTS ops_alert_silences;
+		CREATE TABLE IF NOT EXISTS ops_alert_silences (id BIGINT PRIMARY KEY);
+		CREATE TABLE IF NOT EXISTS legacy_items (id BIGINT PRIMARY KEY);
+		ALTER TABLE legacy_items RENAME TO items;
+		ALTER TABLE children ADD CONSTRAINT fk_item FOREIGN KEY (id) REFERENCES items(id);
+		CREATE TABLE IF NOT EXISTS creative_runs (id BIGINT PRIMARY KEY);
+		ALTER TABLE creative_runs ADD COLUMN IF NOT EXISTS input_count INT NOT NULL DEFAULT 0;
+		DO $$
+		BEGIN
+			PERFORM 'CREATE TABLE IF NOT EXISTS quoted_only (id BIGINT)';
+			PERFORM 'DROP TABLE parents';
+		END $$;
+	`)
+
+	require.Contains(t, schema.tables, "parents")
+	require.Contains(t, schema.tables, "children")
+	require.Contains(t, schema.tables, "ops_alert_silences")
+	require.Contains(t, schema.tables, "items")
+	require.Contains(t, schema.tables, "creative_runs")
+	require.NotContains(t, schema.tables, "tmp_scratch")
+	require.NotContains(t, schema.tables, "tmp_qualified")
+	require.NotContains(t, schema.tables, "legacy_items")
+	require.NotContains(t, schema.tables, "quoted_only")
+	require.Contains(t, schema.foreignKeys, migrationForeignKey{child: "children", parent: "parents"})
+	require.Contains(t, schema.foreignKeys, migrationForeignKey{child: "children", parent: "items"})
+
+	// Dropping a parent removes its table and incident foreign keys.
+	schema.applySQL(`DROP TABLE IF EXISTS items CASCADE;`)
+	require.NotContains(t, schema.tables, "items")
+	require.NotContains(t, schema.foreignKeys, migrationForeignKey{child: "children", parent: "items"})
+}
+
+// newMigrationTableSchema initializes an empty reconstructed migration schema.
+func newMigrationTableSchema() *migrationTableSchema {
+	return &migrationTableSchema{
+		tables:      make(map[string]struct{}),
+		foreignKeys: make(map[migrationForeignKey]struct{}),
+	}
+}
+
+// applySQL replays table creation, drop, rename, and foreign-key events from one
+// migration file in source order.
+func (s *migrationTableSchema) applySQL(raw string) {
+	type ddlEvent struct {
+		pos   int
+		apply func()
+	}
+	clean := stripSQLCommentsAndStrings(raw)
+	var events []ddlEvent
+
+	for _, match := range migrationCreateTableRe.FindAllStringSubmatchIndex(clean, -1) {
+		if match[2] != -1 {
+			continue // skip TEMP / TEMPORARY tables
+		}
+		table, ok := normalizeSQLTableName(clean[match[4]:match[5]])
+		if !ok {
+			continue
+		}
+		stmtEnd := match[1]
+		events = append(events, ddlEvent{
+			pos: match[0],
+			apply: func() {
+				s.tables[table] = struct{}{}
+				rest := strings.TrimLeft(clean[stmtEnd:], " \t\r\n")
+				if !strings.HasPrefix(rest, "(") {
+					return
+				}
+				body, found := extractParenBody(rest)
+				if !found {
+					return
+				}
+				for _, ref := range migrationReferencesRe.FindAllStringSubmatch(body, -1) {
+					if parent, refOK := normalizeSQLTableName(ref[1]); refOK {
+						s.foreignKeys[migrationForeignKey{child: table, parent: parent}] = struct{}{}
+					}
+				}
+			},
+		})
+	}
+
+	for _, match := range migrationDropTableRe.FindAllStringSubmatchIndex(clean, -1) {
+		list := clean[match[2]:match[3]]
+		events = append(events, ddlEvent{
+			pos: match[0],
+			apply: func() {
+				for part := range strings.SplitSeq(list, ",") {
+					ident := migrationIdentRe.FindString(strings.TrimSpace(part))
+					table, ok := normalizeSQLTableName(ident)
+					if !ok {
+						continue
+					}
+					delete(s.tables, table)
+					for fk := range s.foreignKeys {
+						if fk.child == table || fk.parent == table {
+							delete(s.foreignKeys, fk)
+						}
+					}
+				}
+			},
+		})
+	}
+
+	for _, match := range migrationRenameTableRe.FindAllStringSubmatchIndex(clean, -1) {
+		oldName, oldOK := normalizeSQLTableName(clean[match[2]:match[3]])
+		newName, newOK := normalizeSQLTableName(clean[match[4]:match[5]])
+		if !oldOK || !newOK {
+			continue
+		}
+		events = append(events, ddlEvent{
+			pos: match[0],
+			apply: func() {
+				s.renameTable(oldName, newName)
+			},
+		})
+	}
+
+	for _, match := range migrationAlterTableRe.FindAllStringSubmatchIndex(clean, -1) {
+		table, ok := normalizeSQLTableName(clean[match[2]:match[3]])
+		if !ok {
+			continue
+		}
+		body := clean[match[4]:match[5]]
+		if !migrationReferencesRe.MatchString(body) {
+			continue
+		}
+		events = append(events, ddlEvent{
+			pos: match[0],
+			apply: func() {
+				for _, ref := range migrationReferencesRe.FindAllStringSubmatch(body, -1) {
+					if parent, refOK := normalizeSQLTableName(ref[1]); refOK {
+						s.foreignKeys[migrationForeignKey{child: table, parent: parent}] = struct{}{}
+					}
+				}
+			},
+		})
+	}
+
+	// Mirror the two dynamic EXECUTE format bulk-rename loops in migrations 274 and 282.
+	if pos := strings.Index(raw, "replace(item.tablename, 'channel_', 'pricing_config_')"); pos >= 0 {
+		events = append(events, ddlEvent{
+			pos: pos,
+			apply: func() {
+				var toRename []string
+				for table := range s.tables {
+					if strings.HasPrefix(table, "channel_") {
+						toRename = append(toRename, table)
+					}
+				}
+				sort.Strings(toRename)
+				for _, oldName := range toRename {
+					s.renameTable(oldName, "pricing_config_"+strings.TrimPrefix(oldName, "channel_"))
+				}
+			},
+		})
+	}
+	if pos := strings.Index(raw, "ALTER TABLE public.%I RENAME TO %I', item.relname, replace(item.relname, 'account', 'provider')"); pos >= 0 {
+		events = append(events, ddlEvent{
+			pos: pos,
+			apply: func() {
+				for _, oldName := range migrationDynamic282Tables {
+					s.renameTable(oldName, strings.ReplaceAll(oldName, "account", "provider"))
+				}
+			},
+		})
+	}
+
+	slices.SortStableFunc(events, func(a, b ddlEvent) int {
+		return cmp.Compare(a.pos, b.pos)
+	})
+	for _, ev := range events {
+		ev.apply()
+	}
+}
+
+// renameTable moves a table and rewrites any reconstructed foreign-key endpoints.
+func (s *migrationTableSchema) renameTable(oldName, newName string) {
+	if _, exists := s.tables[oldName]; !exists || oldName == newName {
+		return
+	}
+	delete(s.tables, oldName)
+	s.tables[newName] = struct{}{}
+	updated := make(map[migrationForeignKey]struct{}, len(s.foreignKeys))
+	for fk := range s.foreignKeys {
+		if fk.child == oldName {
+			fk.child = newName
+		}
+		if fk.parent == oldName {
+			fk.parent = newName
+		}
+		updated[fk] = struct{}{}
+	}
+	s.foreignKeys = updated
+}
+
+// stripSQLCommentsAndStrings blanks SQL line/block comments and single-quoted string
+// contents while keeping byte offsets intact so raw-text positions stay comparable.
+func stripSQLCommentsAndStrings(sql string) string {
+	out := make([]byte, len(sql))
+	for i := 0; i < len(sql); {
+		if sql[i] == '-' && i+1 < len(sql) && sql[i+1] == '-' {
+			for i < len(sql) && sql[i] != '\n' {
+				out[i] = ' '
+				i++
+			}
+			continue
+		}
+		if sql[i] == '/' && i+1 < len(sql) && sql[i+1] == '*' {
+			depth := 1
+			out[i], out[i+1] = ' ', ' '
+			i += 2
+			for i < len(sql) && depth > 0 {
+				if sql[i] == '/' && i+1 < len(sql) && sql[i+1] == '*' {
+					depth++
+					out[i], out[i+1] = ' ', ' '
+					i += 2
+				} else if sql[i] == '*' && i+1 < len(sql) && sql[i+1] == '/' {
+					depth--
+					out[i], out[i+1] = ' ', ' '
+					i += 2
+				} else if sql[i] == '\n' {
+					out[i] = '\n'
+					i++
+				} else {
+					out[i] = ' '
+					i++
+				}
+			}
+			continue
+		}
+		if sql[i] == '\'' {
+			escaped := i > 0 && (sql[i-1] == 'E' || sql[i-1] == 'e') && (i == 1 || !isSQLIdentByte(sql[i-2]))
+			out[i] = '\''
+			i++
+			for i < len(sql) {
+				if escaped && sql[i] == '\\' && i+1 < len(sql) {
+					out[i] = ' '
+					if sql[i+1] == '\n' {
+						out[i+1] = '\n'
+					} else {
+						out[i+1] = ' '
+					}
+					i += 2
+					continue
+				}
+				if sql[i] == '\'' {
+					if i+1 < len(sql) && sql[i+1] == '\'' {
+						out[i], out[i+1] = ' ', ' '
+						i += 2
+						continue
+					}
+					out[i] = '\''
+					i++
+					break
+				}
+				if sql[i] == '\n' {
+					out[i] = '\n'
+				} else {
+					out[i] = ' '
+				}
+				i++
+			}
+			continue
+		}
+		out[i] = sql[i]
+		i++
+	}
+	return string(out)
+}
+
+// isSQLIdentByte reports whether b can be part of an unquoted SQL identifier.
+func isSQLIdentByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+// normalizeSQLTableName strips optional schema qualification and identifier quotes,
+// rejecting empty or pg_temp-qualified names.
+func normalizeSQLTableName(raw string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", false
+	}
+	parts := strings.Split(raw, ".")
+	for i := range parts {
+		parts[i] = strings.ToLower(strings.Trim(strings.TrimSpace(parts[i]), `"`))
+	}
+	if len(parts) == 2 && parts[0] == "pg_temp" {
+		return "", false
+	}
+	name := parts[len(parts)-1]
+	if name == "" {
+		return "", false
+	}
+	return name, true
+}
+
+// extractParenBody returns the slice inside the leading balanced parentheses of s.
+func extractParenBody(s string) (string, bool) {
+	depth := 0
+	for i := range len(s) {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return s[1:i], true
+			}
+		}
+	}
+	return "", false
+}
+
+// matchesAnyBackupPattern reports whether table matches any pg_dump glob pattern in patterns.
+func matchesAnyBackupPattern(patterns []string, table string) (bool, error) {
+	for _, pattern := range patterns {
+		matched, err := path.Match(pattern, table)
+		if err != nil {
+			return false, err
+		}
+		if matched {
+			return true, nil
+		}
+	}
+	return false, nil
 }

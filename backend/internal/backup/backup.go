@@ -87,8 +87,11 @@ var (
 
 	// backupContentTableDataGroups maps optional categories to pg_dump table-data
 	// patterns; disabling a category omits these rows while retaining table schemas.
-	// Plugin installations, indexes, KV, and ledger are business data and stay
-	// outside these optional exclusions so recovery retains intent and replay evidence.
+	// Each group is toggled independently and must remain foreign-key closed (any
+	// child referencing an excluded parent belongs to the same group).
+	// Plugin installations, indexes, KV, ledger, and payment_audit_logs (affiliate
+	// rebate dedup lock, refund recovery receipts, and delete guard) are business
+	// data and stay outside these optional exclusions.
 	backupContentTableDataGroups = map[string][]string{
 		"usage_records": {
 			"public.usage_logs",
@@ -112,24 +115,36 @@ var (
 			"public.request_records",
 			"public.ops_system_logs",
 			"public.ops_error_logs",
-			"public.ops_retry_attempts",
+			"public.ops_ingress_reject_aggregates",
 			"public.ops_system_metrics",
 			"public.ops_metrics_hourly",
 			"public.ops_metrics_daily",
 			"public.ops_alert_events",
 			"public.ops_job_heartbeats",
 			"public.ops_system_log_cleanup_audits",
+			"public.group_availability_probe_results",
+			"public.group_availability_probe_states",
 		},
 		"audit_logs": {
-			"public.payment_audit_logs",
+			"public.audit_logs",
 			"public.content_moderation_logs",
+			"public.content_moderation_cyber_warnings",
+			"public.content_moderation_media",
 			"public.announcement_reads",
+			"public.deleted_api_key_audits",
 			"public.orphan_allowed_groups_audit",
 			"public.auth_identity_migration_reports",
+			"public.groups_video_price_backup_245",
+			"public.pricing_policy_migration_archive",
+			"public.platform_independent_pricing_archive",
+			"public.platform_independent_group_archive",
+			"public.removed_platform_quota_archive",
+			"public.platform_independent_setting_archive",
 		},
 		"runtime_data": {
 			"public.idempotency_records",
 			"public.scheduler_outbox",
+			"public.auth_cache_invalidation_outbox",
 			"public.pending_auth_sessions",
 			"public.identity_adoption_decisions",
 			"public.usage_cleanup_tasks",
@@ -228,7 +243,7 @@ type BackupContentConfig struct {
 	// settings leave all four false, and schemas remain in the PostgreSQL dump.
 	IncludeUsageRecords bool `json:"include_usage_records"` // usage and billing history rows
 	IncludeOpsLogs      bool `json:"include_ops_logs"`      // request and Ops history rows
-	IncludeAuditLogs    bool `json:"include_audit_logs"`    // mapped specialized audit history
+	IncludeAuditLogs    bool `json:"include_audit_logs"`    // audit, moderation, and migration-archive history
 	IncludeRuntimeData  bool `json:"include_runtime_data"`  // mapped transient execution rows
 	// ExcludedTableData is computed from the four flags for returned settings and
 	// dump options. Submitted exclusions are discarded when configuration is normalized for storage.
