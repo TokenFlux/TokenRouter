@@ -8,12 +8,14 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/app/lifecycle"
 	"github.com/TokenFlux/TokenRouter/internal/egress/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/idempotency"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/timingwheel"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
+	usagepostgres "github.com/TokenFlux/TokenRouter/internal/usage/postgres"
 )
 
 // runtime_core.go registers shared maintenance workers, cache expiry,
@@ -33,8 +35,8 @@ import (
 
 const (
 	// Shutdown stages group concurrent stops and order their consumers before
-	// shared resources close. Startup levels remain independent because rollback
-	// follows reverse startup and registration order, including acquired resources.
+	// shared resources close. Rollback follows the same ascending StopOrder
+	// serially so hooks that omit StartOrder still drain before dependencies.
 	shutdownStageLocalObservers              = 5   // local observation cleanup
 	shutdownStageRequests                    = 15  // HTTP and gateway request completion
 	shutdownStageProducers                   = 20  // periodic and task-producing workers
@@ -62,6 +64,35 @@ const (
 	// task barrier. It precedes Ollama usage shutdown and has no producer hook.
 	shutdownStageBillingCacheFollowupBarrier = 56
 )
+
+// Compile-time checks ensure the production repository and upstream transport
+// retain the cleanup capabilities asserted inside provideCoreRuntime.
+var (
+	_ runtimeCacheExpirer  = (*usagepostgres.Store)(nil)
+	_ usageBatchStopper    = (*usagepostgres.Store)(nil)
+	_ idleConnectionCloser = (*transport.Client)(nil)
+)
+
+// runtimeCacheExpirer removes elapsed repository-local cache entries during
+// the periodic cleanup callback scheduled by the application.
+type runtimeCacheExpirer interface {
+	// ExpireRuntimeCaches evicts expired entries held by the repository.
+	ExpireRuntimeCaches()
+}
+
+// usageBatchStopper closes repository write queues and waits for their workers
+// before shared storage cleanup begins.
+type usageBatchStopper interface {
+	// StopUsageBatchers stops queue admission and drains in-flight batches.
+	StopUsageBatchers()
+}
+
+// idleConnectionCloser releases currently unused transport connections after
+// request barriers finish during the shared HTTP cleanup phase.
+type idleConnectionCloser interface {
+	// CloseIdleConnections closes idle connections while preserving active ones.
+	CloseIdleConnections()
+}
 
 // coreRuntimeReady marks registration of shared cleanup, cache, connection,
 // and task barriers.
@@ -189,11 +220,7 @@ func provideCoreRuntime(
 			// A named callback lets its stop hook cancel and await this work later.
 			timingWheel.ScheduleRecurring("runtime:local_caches", time.Minute, func() {
 				rates.Expire()
-				if cache, ok := usageRepo.(interface {
-					// ExpireRuntimeCaches removes elapsed repository-local cache entries
-					// during the periodic cleanup callback scheduled by the application.
-					ExpireRuntimeCaches()
-				}); ok {
+				if cache, ok := usageRepo.(runtimeCacheExpirer); ok {
 					cache.ExpireRuntimeCaches()
 				}
 			})
@@ -201,12 +228,7 @@ func provideCoreRuntime(
 		}, Stop: func(context.Context) error { timingWheel.CancelAndWait("runtime:local_caches"); return nil },
 	})
 	manager.Register(lifecycle.Hook{Name: "UsageLogBatchers", StartOrder: 952, StopOrder: shutdownStageUsageBatchers, Stop: func(context.Context) error {
-		if closer, ok := usageRepo.(interface {
-			// StopUsageBatchers closes repository write queues and waits for their
-			// workers before shared storage cleanup. It has no context argument;
-			// the manager can stop waiting while that callback remains unfinished.
-			StopUsageBatchers()
-		}); ok {
+		if closer, ok := usageRepo.(usageBatchStopper); ok {
 			closer.StopUsageBatchers()
 		}
 		return nil
@@ -231,12 +253,7 @@ func provideCoreRuntime(
 	}
 
 	manager.Register(lifecycle.Hook{Name: "HTTPIdleConnections", StartOrder: 160, StopOrder: shutdownStageHTTPConnections, Stop: func(context.Context) error {
-		if closer, ok := httpUpstream.(interface {
-			// CloseIdleConnections releases currently unused transport connections.
-			// Active requests retain their connections; the application invokes this
-			// capability after request barriers during the shared HTTP cleanup phase.
-			CloseIdleConnections()
-		}); ok {
+		if closer, ok := httpUpstream.(idleConnectionCloser); ok {
 			closer.CloseIdleConnections()
 		}
 		httpclient.CloseSharedIdleConnections()

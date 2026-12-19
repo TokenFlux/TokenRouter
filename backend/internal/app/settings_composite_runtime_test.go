@@ -2281,3 +2281,11 @@ func TestUpdateSettingsMarketplaceThresholds(t *testing.T) {
 		require.Equal(t, repo.values[key], string(result.Data[key]))
 	}
 }
+
+// TestProvideCompositeReadOptionsHasNoPublishModelSideEffect ensures settings
+// read options omit PublishModel so reading settings does not mutate process-
+// global Grok default-model state.
+func TestProvideCompositeReadOptionsHasNoPublishModelSideEffect(t *testing.T) {
+	opts := provideCompositeReadOptions(&config.Config{}, nil, &gateway.AdminSettingsRules{}, &scheduler.AdminDefaults{}, nil)
+	require.Nil(t, opts.PublishModel)
+}

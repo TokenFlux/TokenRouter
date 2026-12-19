@@ -72,6 +72,34 @@ func TestManagerRollsBackPartialStartAndConstruction(t *testing.T) {
 	}
 }
 
+// TestManagerRollbackFollowsStopOrderWhenStartOrderOmitted registers stop-only
+// hooks with omitted StartOrder alongside started infrastructure hooks.
+// Rollback must stop hooks in ascending StopOrder so upstream admissions seal
+// and drain before lower-level infrastructure closes, while equal StopOrder
+// entries still unwind in reverse registration order.
+func TestManagerRollbackFollowsStopOrderWhenStartOrderOmitted(t *testing.T) {
+	m := New()
+	var stopped []string
+	record := func(name string) func(context.Context) error {
+		return func(context.Context) error {
+			stopped = append(stopped, name)
+			return nil
+		}
+	}
+	m.Register(Hook{Name: "logs", StartOrder: -2000, StopOrder: 1000, Stop: record("logs")})
+	m.Register(Hook{Name: "timing-wheel", StartOrder: 180, StopOrder: 820, Start: func(context.Context) error { return nil }, Stop: record("timing-wheel")})
+	m.Register(Hook{Name: "admission", StopOrder: 14, Stop: record("admission")})
+	m.Register(Hook{Name: "updates", StopOrder: 17, Stop: record("updates")})
+	m.Register(Hook{Name: "tie-first", StopOrder: 20, Stop: record("tie-first")})
+	m.Register(Hook{Name: "tie-second", StopOrder: 20, Stop: record("tie-second")})
+	failure := errors.New("boom")
+	m.Register(Hook{Name: "failing-producer", StartOrder: 980, StopOrder: 15, Start: func(context.Context) error { return failure }, Stop: record("failing-producer")})
+
+	require.ErrorIs(t, m.Start(context.Background()), failure)
+	require.NoError(t, m.Rollback(context.Background()))
+	require.Equal(t, []string{"admission", "failing-producer", "updates", "tie-second", "tie-first", "timing-wheel", "logs"}, stopped)
+}
+
 // TestManagerTimeoutKeepsDependenciesAndSharesResult blocks the first cleanup
 // level beyond its deadline. The error must name both pending levels, later
 // storage must stay uncalled, and concurrent repeat stops must share one

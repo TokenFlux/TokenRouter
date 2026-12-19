@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,6 +20,12 @@ import (
 
 // pageMenuFixture exposes a normal guide and an administrator-only page to handlers.
 type pageMenuFixture struct{}
+
+// failingPageStore returns a configured error on every ListPages call.
+type failingPageStore struct {
+	site.PageFiles       // unused page storage methods
+	err            error // injected list error
+}
 
 // GetCustomMenuItemsRaw returns menu visibility for the HTTP filesystem fixtures.
 func (pageMenuFixture) GetCustomMenuItemsRaw(context.Context) string {
@@ -53,7 +61,7 @@ func TestPageHTTPBoundaryAndVisibility(t *testing.T) {
 		}
 		c.Next()
 	}
-	h.Register(router.Group("/api/v1"), auth, admin)
+	h.Register(router.Group("/api/v1"), PageRouteMiddleware{JWT: auth, Admin: admin})
 	for _, test := range []struct {
 		path, role string // requested URL path and caller role header
 		status     int    // expected response status
@@ -95,7 +103,7 @@ func TestPageImagesCannotReadMarkdown(t *testing.T) {
 			c.AbortWithStatus(http.StatusUnauthorized)
 		}
 	}
-	handler.Register(router.Group("/api/v1"), auth, auth)
+	handler.Register(router.Group("/api/v1"), PageRouteMiddleware{JWT: auth, Admin: auth})
 	for _, name := range []string{"en.md", "en%2emd", "zh-Hans.md", "notes.txt", "example.html", "alias.png", "alias.png?locale=en"} {
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/pages/guide/images/"+name, nil))
@@ -119,4 +127,61 @@ func TestPageImagesCannotReadMarkdown(t *testing.T) {
 		require.Equal(t, test.status, response.Code, test.path)
 		require.Equal(t, test.body, response.Body.String(), test.path)
 	}
+}
+
+// ListPages returns the configured error.
+func (f failingPageStore) ListPages(context.Context) ([]string, error) { return nil, f.err }
+
+// TestPageErrorsUseHttpxEnvelopeAndGuards verifies httpx error envelopes on
+// missing pages, propagation of ListPages errors, and invocation of Panel/Audit
+// and public-image rate-limit middleware.
+func TestPageErrorsUseHttpxEnvelopeAndGuards(t *testing.T) {
+	var publicHits, panelHits, auditHits, backendUserHits int
+	count := func(target *int) gin.HandlerFunc {
+		return func(c *gin.Context) {
+			*target++
+			c.Next()
+		}
+	}
+	allow := func(c *gin.Context) {
+		c.Set(authctx.ContextKeyUserRole, "admin")
+		c.Next()
+	}
+
+	data := t.TempDir()
+	h := NewPageHandler(site.NewPages(filesystem.New(data), pageMenuFixture{}))
+	r := gin.New()
+	h.Register(r.Group("/api/v1"), PageRouteMiddleware{
+		JWT:           allow,
+		BackendUser:   count(&backendUserHits),
+		Admin:         allow,
+		PanelGlobal:   count(&panelHits),
+		PanelPublicIP: count(&publicHits),
+		Audit:         count(&auditHits),
+	})
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/pages/missing", nil))
+	require.Equal(t, http.StatusNotFound, rec.Code)
+	var envelope map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &envelope))
+	require.Equal(t, float64(http.StatusNotFound), envelope["code"])
+	require.Equal(t, "Page not found", envelope["message"])
+	require.Equal(t, 1, backendUserHits)
+	require.Equal(t, 1, panelHits)
+	require.Equal(t, 1, auditHits)
+
+	imgRec := httptest.NewRecorder()
+	r.ServeHTTP(imgRec, httptest.NewRequest(http.MethodGet, "/api/v1/pages/guide/images/missing.png", nil))
+	require.Equal(t, http.StatusNotFound, imgRec.Code)
+	require.Equal(t, 1, publicHits)
+
+	errHandler := NewPageHandler(site.NewPages(failingPageStore{err: errors.New("disk offline")}, pageMenuFixture{}))
+	errRouter := gin.New()
+	errHandler.Register(errRouter.Group("/api/v1"), PageRouteMiddleware{Admin: allow, PanelGlobal: count(&panelHits), Audit: count(&auditHits)})
+	listRec := httptest.NewRecorder()
+	errRouter.ServeHTTP(listRec, httptest.NewRequest(http.MethodGet, "/api/v1/pages", nil))
+	require.Equal(t, http.StatusInternalServerError, listRec.Code)
+	require.Equal(t, 2, panelHits)
+	require.Equal(t, 2, auditHits)
 }

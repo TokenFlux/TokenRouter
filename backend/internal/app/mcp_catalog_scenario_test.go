@@ -283,7 +283,14 @@ func mountedFullMCPCatalog(t *testing.T) *adminapi.Catalog {
 	routeInventoryMount[gatewayRouteMount](t, provideGatewayRouteMount)(r)
 	routeInventoryMount[paymentRouteMount](t, providePaymentRouteMount)(v1, security)
 	routeInventoryMount[pluginRouteMount](t, providePluginRouteMount)(v1, security)
-	sitehttp.NewPageHandler(nil).Register(v1, security.JWT, security.Admin)
+	sitehttp.NewPageHandler(nil).Register(v1, sitehttp.PageRouteMiddleware{
+		JWT:           security.JWT,
+		BackendUser:   security.BackendUser,
+		Admin:         security.Admin,
+		PanelGlobal:   security.Panel.Global(),
+		PanelPublicIP: security.Panel.PublicIP(),
+		Audit:         security.Audit,
+	})
 	requests := v1.Group("/admin/requests", security.Admin, security.Audit)
 	adminapi.Register(requests, ManagementOperations["requests.list"], noop)
 	adminapi.Register(requests, ManagementOperations["requests.health"], noop)

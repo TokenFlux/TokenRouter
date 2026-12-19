@@ -25,6 +25,17 @@ type PageHandler struct {
 	pages *site.Pages // page authorization service
 }
 
+// PageRouteMiddleware supplies the guards and rate limiters applied to page
+// routes. Nil handlers are omitted when mounting in isolated unit tests.
+type PageRouteMiddleware struct {
+	JWT           gin.HandlerFunc // panel JWT authentication for Markdown reads
+	BackendUser   gin.HandlerFunc // backend-mode policy for authenticated user reads
+	Admin         gin.HandlerFunc // administrator authentication for page listing
+	PanelGlobal   gin.HandlerFunc // authenticated panel rate limiter
+	PanelPublicIP gin.HandlerFunc // public per-IP rate limiter for page images
+	Audit         gin.HandlerFunc // audit trail recorder for authenticated page access
+}
+
 // NewPageHandler binds the page service used by the registered HTTP routes.
 func NewPageHandler(pages *site.Pages) *PageHandler { return &PageHandler{pages: pages} }
 
@@ -38,11 +49,11 @@ func (h *PageHandler) GetPageContent(c *gin.Context) {
 	case errors.Is(err, site.ErrPageSlug):
 		response.BadRequest(c, "Invalid page slug")
 	case errors.Is(err, site.ErrPageNotFound):
-		c.JSON(http.StatusNotFound, gin.H{"error": "page not found"})
+		response.NotFound(c, "Page not found")
 	case errors.Is(err, site.ErrPageTooLarge):
-		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "page too large"})
+		response.Error(c, http.StatusRequestEntityTooLarge, "Page too large")
 	case err != nil:
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to read page"})
+		response.InternalError(c, "Failed to read page")
 	default:
 		c.Header("Content-Language", language)
 		c.Header("Vary", "Accept-Language")
@@ -51,13 +62,14 @@ func (h *PageHandler) GetPageContent(c *gin.Context) {
 }
 
 // ListPages writes source page slugs for the administrator's page picker.
-// Register protects this endpoint with administrator middleware. Storage errors
-// are discarded here, so the success envelope contains whatever slice the
-// page service returned.
+// Register protects this endpoint with administrator, panel, and audit
+// middleware. Storage errors are reported via the shared error envelope.
 func (h *PageHandler) ListPages(c *gin.Context) {
-	// Page listing is a picker response. Retain the returned slice even when
-	// an adapter also reports an error, matching the endpoint's success-envelope behavior.
-	slugs, _ := h.pages.ListPages(c.Request.Context())
+	slugs, err := h.pages.ListPages(c.Request.Context())
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
 	response.Success(c, slugs)
 }
 
@@ -81,16 +93,27 @@ func (h *PageHandler) ServePageImage(c *gin.Context) {
 	c.File(path)
 }
 
-// Register installs authenticated body reads, public images, and administrator page listing.
-// The separate groups let image requests avoid JWT middleware while retaining
-// role checks on Markdown and administrator checks on the source-file picker.
-func (h *PageHandler) Register(v1 *gin.RouterGroup, jwtAuth, adminAuth gin.HandlerFunc) {
+// useNonNilMiddleware attaches only non-nil handlers to group in order.
+func useNonNilMiddleware(group *gin.RouterGroup, handlers ...gin.HandlerFunc) {
+	for _, mw := range handlers {
+		if mw != nil {
+			group.Use(mw)
+		}
+	}
+}
+
+// Register installs authenticated body reads, rate-limited public images, and
+// administrator page listing with panel admission and audit guards.
+func (h *PageHandler) Register(v1 *gin.RouterGroup, guards PageRouteMiddleware) {
 	pages := v1.Group("/pages")
-	pages.Use(jwtAuth)
+	useNonNilMiddleware(pages, guards.JWT, guards.BackendUser, guards.PanelGlobal, guards.Audit)
 	pages.GET("/:slug", h.GetPageContent)
+
 	images := v1.Group("/pages")
+	useNonNilMiddleware(images, guards.PanelPublicIP)
 	images.GET("/:slug/images/*filename", h.ServePageImage)
+
 	admin := v1.Group("/pages")
-	admin.Use(adminAuth)
+	useNonNilMiddleware(admin, guards.Admin, guards.PanelGlobal, guards.Audit)
 	adminapi.Register(admin, ManagementOperations["pages.list"], h.ListPages)
 }

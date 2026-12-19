@@ -19,7 +19,7 @@ import (
 //
 // The first Stop or Rollback owns one shared cleanup attempt and its context.
 // It waits for startup to finish before selecting eligible hooks; rollback
-// reverses startup and registration order and stops serially. Shutdown errors
+// stops serially in increasing StopOrder, reversing registration order for ties. Shutdown errors
 // accumulate, while context expiry stops later levels and reports unfinished
 // work. Callback and reporting goroutines can continue after the manager has
 // returned that timeout.
@@ -31,7 +31,7 @@ type Hook struct {
 	Name string
 	// StartOrder and StopOrder are independent levels. Startup is serial and
 	// stable within a level; normal stops at one StopOrder run concurrently.
-	// Rollback uses reverse StartOrder and reverses registration order for ties.
+	// Rollback runs serially in increasing StopOrder and reverses registration order for ties.
 	StartOrder int // startup dependency level
 	StopOrder  int // shutdown dependency level
 	// Start being nil marks an already acquired resource. A nonnil callback
@@ -203,7 +203,7 @@ func (m *Manager) Stop(ctx context.Context) error {
 	return m.stop(ctx, false)
 }
 
-// Rollback requests serial cleanup in reverse StartOrder and reverse
+// Rollback requests serial cleanup in increasing StopOrder and reverse
 // registration order for ties. It includes acquired and attempted hooks. The
 // first Stop or Rollback owns the common cleanup mode and context, so
 // subsequent calls reuse that attempt.
@@ -257,10 +257,9 @@ func (m *Manager) stop(ctx context.Context, rollback bool) error {
 	return m.stopErr
 }
 
-// stopEntries invokes cleanup callbacks in normal drain order or reverse
-// startup order for rollback. Normal cleanup runs one StopOrder level
-// concurrently; rollback handles each entry serially after reversing stable
-// startup order. Callback errors accumulate while the context remains usable.
+// stopEntries invokes cleanup callbacks in increasing StopOrder. Normal cleanup
+// runs one StopOrder level concurrently; rollback handles each entry serially,
+// reversing registration order for ties so same-level acquisitions unwind LIFO. Callback errors accumulate while the context remains usable.
 //
 // Each level has a buffered result channel sized for all launched callbacks,
 // allowing late returns after timeout. Reporting is also waited on within the
@@ -270,19 +269,17 @@ func (m *Manager) stop(ctx context.Context, rollback bool) error {
 // caller supplies hooks whose stop behavior honors their resource obligations.
 func stopEntries(ctx context.Context, entries []*entry, rollback bool, report Reporter) error {
 	if rollback {
-		// Rollback unwinds attempted acquisition one hook at a time. Reverse
-		// both startup levels and same-level registration so dependencies close last.
-		sort.SliceStable(entries, func(i, j int) bool {
-			return entries[i].hook.StartOrder < entries[j].hook.StartOrder
-		})
+		// Reverse before the stable StopOrder sort so equal-level entries unwind in
+		// reverse registration order while distinct levels still drain ascending.
+		// Hooks that omit StartOrder (default 0) stay ordered ahead of dependencies
+		// such as timing wheels, HTTP pools, databases, and loggers during rollback.
 		for i, j := 0, len(entries)-1; i < j; i, j = i+1, j-1 {
 			entries[i], entries[j] = entries[j], entries[i]
 		}
-	} else {
-		sort.SliceStable(entries, func(i, j int) bool {
-			return entries[i].hook.StopOrder < entries[j].hook.StopOrder
-		})
 	}
+	sort.SliceStable(entries, func(i, j int) bool {
+		return entries[i].hook.StopOrder < entries[j].hook.StopOrder
+	})
 	var failures []error
 	for len(entries) > 0 {
 		n := 1

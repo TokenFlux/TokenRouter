@@ -12,6 +12,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
+var _ settings.ExpiringRepository = (*settingRepository)(nil)
+
 // repository.go persists raw settings and conditionally replaces batches after
 // checking prior values.
 // Settings keys store raw strings and distinguish a saved empty value from an
@@ -175,6 +177,24 @@ func (r *settingRepository) GetConfigurationValues(ctx context.Context) (map[str
 func (r *settingRepository) Delete(ctx context.Context, key string) error {
 	_, err := r.client.Setting.Delete().Where(setting.KeyEQ(key)).Exec(ctx)
 	return err
+}
+
+// DeleteExpiredByPrefix removes up to limit setting rows whose key starts with
+// prefix and whose updated_at timestamp is strictly before cutoff.
+func (r *settingRepository) DeleteExpiredByPrefix(ctx context.Context, prefix string, cutoff time.Time, limit int) (int64, error) {
+	if prefix == "" || limit <= 0 {
+		return 0, nil
+	}
+	ids, err := r.client.Setting.Query().
+		Where(setting.KeyHasPrefix(prefix), setting.UpdatedAtLT(cutoff)).
+		Order(setting.ByUpdatedAt(), setting.ByID()).
+		Limit(limit).
+		IDs(ctx)
+	if err != nil || len(ids) == 0 {
+		return 0, err
+	}
+	deleted, err := r.client.Setting.Delete().Where(setting.IDIn(ids...)).Exec(ctx)
+	return int64(deleted), err
 }
 
 // CompareAndSetMultiple compares expected raw values and commits the supplied
