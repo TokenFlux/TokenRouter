@@ -29,16 +29,21 @@ var nonPublicUnicastCIDRs = mustParseCIDRs(
 	"100.64.0.0/10",
 	"192.0.0.0/24",
 	"192.0.2.0/24",
+	"192.88.99.0/24", // deprecated 6to4 relay anycast (RFC 7526)
 	"198.18.0.0/15",
 	"198.51.100.0/24",
 	"203.0.113.0/24",
 	"240.0.0.0/4",
 	"255.255.255.255/32",
+	"::/96", // unspecified, loopback, deprecated IPv4-compatible
 	"100::/64",
+	"2001::/32",   // Teredo tunneling (RFC 4380)
+	"2001:2::/48", // benchmarking (RFC 5180)
 	"2001:db8::/32",
 	"2002::/16",
 	"64:ff9b::/96",
 	"64:ff9b:1::/48",
+	"fec0::/10", // deprecated site-local (RFC 3879)
 )
 
 // CompiledIPRules stores parsed IP and CIDR rules. PatternCount distinguishes

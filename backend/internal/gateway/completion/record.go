@@ -129,7 +129,7 @@ func (s *Recorder) RecordDisjoint(ctx context.Context, input *Input, opts *Prici
 			CacheCreation1hTokens:  result.Usage.CacheCreation1hTokens,
 			CacheReadTokens:        result.Usage.CacheReadInputTokens,
 			ImageOutputTokens:      result.Usage.ImageOutputTokens,
-		}, opts.PricingAt,
+		}, defaultCompletionCacheWriteFamily(provider), opts.PricingAt,
 	)
 
 	subscriptionMultiplier, balanceMultiplier, subscriptionMultiplierScale := RatesForMode(
@@ -526,7 +526,7 @@ func (s *Recorder) recordInclusive(ctx context.Context, input *Input) error {
 	// preference; user pricing already selected its separate configured billing identity.
 	s.applyProviderStatsForRecord(ctx, usageLog, result,
 		provider.ID, apiKey.GroupID, result.UpstreamModel, requestedModel, input.GroupMappedModel,
-		tokens, rateNow,
+		tokens, pricing.CacheWriteFamilyOpenAI, rateNow,
 	)
 
 	subscriptionMultiplier, balanceMultiplier, subscriptionMultiplierScale := RatesForMode(
@@ -670,6 +670,7 @@ func (s *Recorder) applyProviderStatsForRecord(
 	groupID *int64,
 	upstreamModel, requestedModel, mappedModel string,
 	tokens UsageTokens,
+	defaultFamily pricing.CacheWriteFamily,
 	at time.Time,
 ) {
 	if result != nil && result.DeepSeekToolStandalone {
@@ -679,7 +680,7 @@ func (s *Recorder) applyProviderStatsForRecord(
 			return
 		}
 		if groupID != nil && isDeepSeekStandaloneToolModel(upstreamModel, requestedModel) {
-			s.applyProviderStatsCost(ctx, usageLog, providerID, *groupID, upstreamModel, requestedModel, mappedModel, tokens, at)
+			s.applyProviderStatsCost(ctx, usageLog, result, providerID, *groupID, upstreamModel, requestedModel, mappedModel, tokens, defaultFamily, at)
 		}
 		if usageLog.ProviderStatsCost == nil && s.billingService != nil {
 			usageLog.ProviderStatsCost = s.billingService.DefaultDeepSeekToolBaseCost(billing.DeepSeekToolUsage{
@@ -693,7 +694,7 @@ func (s *Recorder) applyProviderStatsForRecord(
 		return
 	}
 	if groupID != nil {
-		s.applyProviderStatsCost(ctx, usageLog, providerID, *groupID, upstreamModel, requestedModel, mappedModel, tokens, at)
+		s.applyProviderStatsCost(ctx, usageLog, result, providerID, *groupID, upstreamModel, requestedModel, mappedModel, tokens, defaultFamily, at)
 	}
 }
 

@@ -46,7 +46,10 @@ func TestPluginValidationRejectsUnsafeSchemes(t *testing.T) {
 			t.Fatalf("unsafe validation result: %v", err)
 		}
 	}
-	if err := (PluginsConfig{Enabled: true, MaxRunning: 20, DownloadProxy: "socks5://localhost:1080", PluginHTTPProxy: "http://localhost:8080"}).validate(); err != nil {
+	if err := (PluginsConfig{Enabled: true, MaxRunning: 20, DownloadProxy: "socks5://localhost:1080", PluginHTTPProxy: "socks5h://localhost:1080"}).validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := (PluginsConfig{Enabled: true, MaxRunning: 20, DownloadProxy: "socks5h://localhost:1080", PluginHTTPProxy: "http://localhost:8080"}).validate(); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -280,6 +280,7 @@ var (
 		"gateway.models_list_cache_ttl_seconds":                  "no longer controls caching",
 		"gateway.live":                                           "retired; OpenAI Live support was removed",
 		"ops.websocket":                                          "retired; Ops QPS WebSocket endpoint was removed",
+		"dashboard_aggregation.recompute_days":                   "retired; startup recomputation was removed",
 		"batch_image":                                            "retired; batch image support was removed",
 		"creative.default_response_mime_type":                    "no consumer",
 		"security.proxy_probe.insecure_skip_verify":              "true prevents proxy probes",

@@ -118,7 +118,7 @@ func provideOpsIngress(repo ops.OpsRepository, s *ops.OpsService) *ops.OpsIngres
 // direct-on-proxy-error flag is passed to the release adapter for its request
 // behavior.
 func provideReleaseClient(cfg *config.Config) opsadapter.ReleaseClient {
-	return opsadapter.NewReleaseClient(opsadapter.ReleaseOptions{ProxyURL: cfg.OutboundProxy.URL, AllowDirectOnProxyError: cfg.OutboundProxy.AllowDirectOnError, GitHubToken: cfg.Update.GitHubToken})
+	return opsadapter.NewReleaseClient(opsadapter.ReleaseOptions{ProxyURL: cfg.OutboundProxy.URL, GitHubToken: cfg.Update.GitHubToken})
 }
 
 // provideReleaseQuery binds cached release lookup with the running build

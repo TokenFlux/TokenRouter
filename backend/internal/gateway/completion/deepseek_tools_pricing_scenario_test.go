@@ -214,6 +214,7 @@ func TestDeepSeekStandaloneProviderStatsBaseCost(t *testing.T) {
 		"deepseek-chat",
 		"",
 		UsageTokens{},
+		"",
 		time.Now(),
 	)
 	require.NotNil(t, alphaRow.ProviderStatsCost)
@@ -230,6 +231,7 @@ func TestDeepSeekStandaloneProviderStatsBaseCost(t *testing.T) {
 		"deepseek-search",
 		"",
 		UsageTokens{},
+		"",
 		time.Now(),
 	)
 	require.NotNil(t, emptyToolRow.ProviderStatsCost)

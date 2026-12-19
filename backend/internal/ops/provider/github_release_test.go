@@ -176,13 +176,12 @@ func TestGitHubReleaseClientRedirectAuthorization(t *testing.T) {
 }
 
 // TestNewReleaseClientFailsClosedAndValidatesDownloadRedirects verifies invalid
-// proxies fail closed even when AllowDirectOnProxyError is true, download
-// redirects reject untrusted hosts and strip Authorization, and checksum reads
-// reject payloads exceeding maxChecksumFileBytes.
+// proxies fail closed, download redirects reject untrusted hosts and strip
+// Authorization, and checksum reads reject payloads exceeding
+// maxChecksumFileBytes.
 func TestNewReleaseClientFailsClosedAndValidatesDownloadRedirects(t *testing.T) {
 	rc := NewReleaseClient(ReleaseOptions{
-		ProxyURL:                "://bad-proxy",
-		AllowDirectOnProxyError: true,
+		ProxyURL: "://bad-proxy",
 	})
 	_, err := rc.FetchLatestRelease(context.Background(), "test/repo")
 	require.Error(t, err)
@@ -733,8 +732,8 @@ func (s *GitHubReleaseServiceSuite) TearDownTest() {
 // proxy/recovery values into ReleaseOptions. It delegates client construction
 // to NewReleaseClient, allowing environment-token fixtures to exercise the
 // production request policy.
-func NewGitHubReleaseClient(proxy string, allow bool) ReleaseClient {
-	return NewReleaseClient(ReleaseOptions{ProxyURL: proxy, AllowDirectOnProxyError: allow, GitHubToken: os.Getenv("UPDATE_GITHUB_TOKEN")})
+func NewGitHubReleaseClient(proxy string, _ bool) ReleaseClient {
+	return NewReleaseClient(ReleaseOptions{ProxyURL: proxy, GitHubToken: os.Getenv("UPDATE_GITHUB_TOKEN")})
 }
 
 // localListenerAvailable returns the process-cached outcome of its first

@@ -19,8 +19,7 @@ import (
 // path. It requires the container default filename, protecting the final
 // path-selection result when configuration provides neither earlier choice.
 func TestResolveLogFilePath_Default(t *testing.T) {
-	t.Setenv("DATA_DIR", "")
-	got := resolveLogFilePath("")
+	got := resolveLogFilePath("", "")
 	if got != DefaultContainerLogPath {
 		t.Fatalf("resolveLogFilePath() = %q, want %q", got, DefaultContainerLogPath)
 	}
@@ -30,8 +29,7 @@ func TestResolveLogFilePath_Default(t *testing.T) {
 // path. It requires the logs directory and fixed filename beneath that
 // directory, protecting environment-based path selection.
 func TestResolveLogFilePath_WithDataDir(t *testing.T) {
-	t.Setenv("DATA_DIR", "/tmp/tokenrouter-data")
-	got := resolveLogFilePath("")
+	got := resolveLogFilePath("", "/tmp/tokenrouter-data")
 	want := filepath.Join("/tmp/tokenrouter-data", "logs", "tokenrouter.log")
 	if got != want {
 		t.Fatalf("resolveLogFilePath() = %q, want %q", got, want)
@@ -42,8 +40,7 @@ func TestResolveLogFilePath_WithDataDir(t *testing.T) {
 // log filename. It requires the explicit path unchanged, protecting its
 // precedence over the environment-selected log directory.
 func TestResolveLogFilePath_ExplicitPath(t *testing.T) {
-	t.Setenv("DATA_DIR", "/tmp/ignore")
-	got := resolveLogFilePath("/var/log/custom.log")
+	got := resolveLogFilePath("/var/log/custom.log", "/tmp/ignore")
 	if got != "/var/log/custom.log" {
 		t.Fatalf("resolveLogFilePath() = %q, want explicit path", got)
 	}

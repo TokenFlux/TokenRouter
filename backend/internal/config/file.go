@@ -20,7 +20,7 @@ func ResolveConfigFile() (path string, exists bool, err error) {
 		return inspectConfigFile(explicit)
 	}
 	dirs := []string{}
-	if dir := strings.TrimSpace(os.Getenv("DATA_DIR")); dir != "" {
+	if dir := ConfiguredDataDir(); dir != "" {
 		dirs = append(dirs, dir)
 	}
 	dirs = append(dirs, "/app/data", ".", "./config", "/etc/tokenrouter")
@@ -57,11 +57,17 @@ func inspectConfigFile(path string) (string, bool, error) {
 	return path, true, nil
 }
 
+// ConfiguredDataDir returns the trimmed DATA_DIR environment override without
+// touching the filesystem. Empty text indicates no explicit override was set.
+func ConfiguredDataDir() string {
+	return strings.TrimSpace(os.Getenv("DATA_DIR"))
+}
+
 // DataDir returns the explicit data directory, writable container directory, or
 // current directory. The container probe is removed before returning; an unusable
 // container directory leaves local installations rooted in their working directory.
 func DataDir() string {
-	if dir := strings.TrimSpace(os.Getenv("DATA_DIR")); dir != "" {
+	if dir := ConfiguredDataDir(); dir != "" {
 		return dir
 	}
 	if info, err := os.Stat("/app/data"); err == nil && info.IsDir() {
@@ -84,7 +90,7 @@ func DataDir() string {
 // normalization without touching the filesystem. Trimmed DATA_DIR takes
 // precedence over configuredDir, falling back to "./data" when both are empty.
 func ResolveDataDir(configuredDir string) string {
-	if dir := strings.TrimSpace(os.Getenv("DATA_DIR")); dir != "" {
+	if dir := ConfiguredDataDir(); dir != "" {
 		return dir
 	}
 	if dir := strings.TrimSpace(configuredDir); dir != "" {

@@ -201,8 +201,10 @@ func (r *SystemRecorder) price(ctx context.Context, row *UsageLog) {
 			UpstreamModel:          model, RequestedModel: row.RequestedModel, MappedModel: row.SystemUsage.MappedModel,
 			PreferRequestedModel: row.Platform == "qoder",
 			Tokens:               providerTokens, RequestCount: count,
-			ServiceTier:     systemString(row.ServiceTier),
-			ReasoningEffort: systemString(row.ReasoningEffort),
+			SizeTier:                systemString(row.ImageSize),
+			DefaultCacheWriteFamily: defaultFamily,
+			ServiceTier:             systemString(row.ServiceTier),
+			ReasoningEffort:         systemString(row.ReasoningEffort),
 		})
 		if providerCost != nil && providerMode != "token" && (row.SystemUsage.Outcome != "success" || (providerMode == "image" && row.ImageCount == 0)) {
 			// Partial tokens do not prove that an operation-priced model completed.
@@ -328,6 +330,7 @@ func (r *SystemRecorder) priceDeepSeekTool(ctx context.Context, row *UsageLog) {
 			RequestedModel: row.RequestedModel,
 			MappedModel:    row.SystemUsage.MappedModel,
 			RequestCount:   1,
+			UsageUnits:     units,
 		})
 		if providerCost != nil {
 			if row.BillingMode == nil {

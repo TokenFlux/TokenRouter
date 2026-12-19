@@ -23,6 +23,7 @@ func OptionsFromConfig(cfg config.LogConfig, environment string) logging.InitOpt
 			ToStdout: cfg.Output.ToStdout,
 			ToFile:   cfg.Output.ToFile,
 			FilePath: cfg.Output.FilePath,
+			DataDir:  config.ConfiguredDataDir(),
 		},
 		Rotation: logging.RotationOptions{
 			MaxSizeMB:  cfg.Rotation.MaxSizeMB,

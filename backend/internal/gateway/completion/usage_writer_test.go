@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
@@ -17,6 +19,11 @@ import (
 
 // usageWriterSpy accepts usage while request observers expose the updated summary.
 type usageWriterSpy struct{}
+
+// captureProviderStats records the last ProviderStatsCostInput supplied by applyProviderStatsCost.
+type captureProviderStats struct {
+	last billing.ProviderStatsCostInput
+}
 
 // performanceWriteFixture reports controlled write results without performing billing.
 type performanceWriteFixture struct {
@@ -262,4 +269,38 @@ func TestWriteUsageSuppressesOnlyLinkedDiagnosticAliases(t *testing.T) {
 			}
 		}
 	}
+}
+
+func (c *captureProviderStats) ResolveProviderStats(_ context.Context, input billing.ProviderStatsCostInput) *float64 {
+	c.last = input
+	return nil
+}
+
+// TestApplyProviderStatsCostForwardsFamilyTierAndUnits confirms that
+// DefaultCacheWriteFamily, SizeTier, and UsageUnits flow into provider stats
+// resolution for image, audio, and video completions.
+func TestApplyProviderStatsCostForwardsFamilyTierAndUnits(t *testing.T) {
+	stats := &captureProviderStats{}
+	rec := NewRecorder(Dependencies{}, RecorderOptions{})
+	rec.stats = stats
+	now := time.Unix(1_700_000_000, 0).UTC()
+
+	imgRow := &UsageLog{ImageCount: 2}
+	rec.applyProviderStatsCost(t.Context(), imgRow, &Result{ImageSize: "2K"}, 1, 2, "gpt-image-2", "gpt-image-2", "", UsageTokens{}, pricing.CacheWriteFamilyOpenAI, now)
+	require.Equal(t, pricing.CacheWriteFamilyOpenAI, stats.last.DefaultCacheWriteFamily)
+	require.Equal(t, "2K", stats.last.SizeTier)
+	require.Equal(t, 2, stats.last.RequestCount)
+
+	audioRow := &UsageLog{}
+	rec.applyProviderStatsCost(t.Context(), audioRow, &Result{AudioUsage: &AudioUsage{Mode: "hd", DurationOrUnits: 12.5}}, 1, 2, "tts-1", "tts-1", "", UsageTokens{}, pricing.CacheWriteFamilyClaude, now)
+	require.Equal(t, pricing.CacheWriteFamilyClaude, stats.last.DefaultCacheWriteFamily)
+	require.Equal(t, "hd", stats.last.SizeTier)
+	require.InDelta(t, 12.5, stats.last.UsageUnits, 1e-12)
+
+	mode := string(BillingModeVideo)
+	videoRow := &UsageLog{BillingMode: &mode}
+	rec.applyProviderStatsCost(t.Context(), videoRow, &Result{VideoCount: 2, VideoDurationSeconds: 5, VideoResolution: "720p"}, 1, 2, "grok-imagine-video", "grok-imagine-video", "", UsageTokens{}, pricing.CacheWriteFamilyOpenAI, now)
+	require.Equal(t, "720p", stats.last.SizeTier)
+	require.Equal(t, 2, stats.last.RequestCount)
+	require.InDelta(t, 10, stats.last.UsageUnits, 1e-12)
 }

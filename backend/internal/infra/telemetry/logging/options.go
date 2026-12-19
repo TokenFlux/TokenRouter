@@ -1,7 +1,6 @@
 package logging
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -49,6 +48,9 @@ type OutputOptions struct {
 	ToStdout bool   // enable split standard stream output
 	ToFile   bool   // enable rotating file output
 	FilePath string // configured rotating log path
+	// DataDir supplies the optional deployment data root (from config.ConfiguredDataDir)
+	// used when FilePath is empty; when also empty, DefaultContainerLogPath is used.
+	DataDir string
 }
 
 // RotationOptions passes file-size and backup retention choices to lumberjack.
@@ -105,7 +107,7 @@ func (o InitOptions) normalized() InitOptions {
 	if !out.Output.ToStdout && !out.Output.ToFile {
 		out.Output.ToStdout = true
 	}
-	out.Output.FilePath = resolveLogFilePath(out.Output.FilePath)
+	out.Output.FilePath = resolveLogFilePath(out.Output.FilePath, out.Output.DataDir)
 	if out.Rotation.MaxSizeMB <= 0 {
 		out.Rotation.MaxSizeMB = 100
 	}
@@ -127,15 +129,15 @@ func (o InitOptions) normalized() InitOptions {
 }
 
 // resolveLogFilePath returns a trimmed explicit path, otherwise
-// DATA_DIR/logs/tokenrouter.log or the container default. It performs no
-// filesystem validation, so logger construction handles directory creation
-// and later file writes.
-func resolveLogFilePath(explicit string) string {
+// <dataDir>/logs/tokenrouter.log when dataDir is nonblank, or the container
+// default. It performs no filesystem validation, so logger construction handles
+// directory creation and later file writes.
+func resolveLogFilePath(explicit, dataDir string) string {
 	explicit = strings.TrimSpace(explicit)
 	if explicit != "" {
 		return explicit
 	}
-	dataDir := strings.TrimSpace(os.Getenv("DATA_DIR"))
+	dataDir = strings.TrimSpace(dataDir)
 	if dataDir != "" {
 		return filepath.Join(dataDir, "logs", defaultLogFilename)
 	}

@@ -136,6 +136,25 @@ func TestLoadOpenAILiveRetiredSettings(t *testing.T) {
 	}
 }
 
+// TestLoadUsageAggregationRecomputeDaysRetired verifies retired
+// usage.aggregation.recompute_days is stripped on v3 upgrade and ignored on v4
+// load without failing unknown-key checks or rewriting the v4 file.
+func TestLoadUsageAggregationRecomputeDaysRetired(t *testing.T) {
+	secret := strings.Repeat("a", 32)
+	content := "config_version: 4\nauth:\n  jwt:\n    secret: \"" + secret + "\"\nusage:\n  aggregation:\n    recompute_days: 2\n"
+	fixture := newConfigFixture(t)
+	configFile := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(configFile, []byte(content), 0o600))
+	fixture.Setenv("CONFIG_FILE", configFile)
+	fixture.Setenv("DASHBOARD_AGGREGATION_RECOMPUTE_DAYS", "5")
+	cfg, err := fixture.Load()
+	require.NoError(t, err)
+	require.NotNil(t, cfg)
+	disk, err := os.ReadFile(configFile)
+	require.NoError(t, err)
+	require.Equal(t, content, string(disk))
+}
+
 // TestLoadOpsWebSocketRetiredSettings verifies retired ops.websocket blocks and
 // OPS_WS_* environment variables are pruned or ignored without failing load.
 func TestLoadOpsWebSocketRetiredSettings(t *testing.T) {
@@ -305,9 +324,6 @@ func TestLoadDefaultDashboardAggregationConfig(t *testing.T) {
 	}
 	if cfg.Usage.Aggregation.DailyRetentionDays != 730 {
 		t.Fatalf("DashboardAgg.Retention.DailyDays = %d, want 730", cfg.Usage.Aggregation.DailyRetentionDays)
-	}
-	if cfg.Usage.Aggregation.RecomputeDays != 2 {
-		t.Fatalf("DashboardAgg.RecomputeDays = %d, want 2", cfg.Usage.Aggregation.RecomputeDays)
 	}
 }
 
@@ -484,16 +500,6 @@ func TestConfigAddressHelpers(t *testing.T) {
 		DBName:   "tokenrouter",
 		SSLMode:  "disable",
 	}
-	if !strings.Contains(dbCfg.DSN(), "password=") {
-	} else {
-		t.Fatalf("DatabaseConfig.DSN() should not include password when empty")
-	}
-
-	dbCfg.Password = "secret"
-	if !strings.Contains(dbCfg.DSN(), "password=secret") {
-		t.Fatalf("DatabaseConfig.DSN() missing password")
-	}
-
 	dbCfg.Password = ""
 	if strings.Contains(dbCfg.DSNWithTimezone("UTC"), "password=") {
 		t.Fatalf("DatabaseConfig.DSNWithTimezone() should omit password when empty")

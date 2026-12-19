@@ -50,15 +50,15 @@ const (
 // conflicting replays, unavailable task pricing and reservation failures for
 // the store and its callers.
 var (
-	ErrTaskInsufficientBalance       = apperror.New(apperror.Category(402), "BATCH_IMAGE_INSUFFICIENT_BALANCE", "insufficient balance for batch image hold")
-	ErrTaskNotFound                  = apperror.New(apperror.CategoryNotFound, "BATCH_IMAGE_JOB_NOT_FOUND", "batch image job not found")
+	ErrTaskInsufficientBalance       = apperror.New(apperror.Category(402), "CREATIVE_INSUFFICIENT_BALANCE", "insufficient balance for creative task hold")
+	ErrTaskNotFound                  = apperror.New(apperror.CategoryNotFound, "CREATIVE_JOB_NOT_FOUND", "creative task not found")
 	ErrUsageBillingRequestIDRequired = errors.New("usage billing request_id is required")
 	ErrUsageBillingRequestConflict   = errors.New("usage billing request fingerprint conflict")
 
 	// ErrTaskSettlementCostExceedsHold reports a capture that exceeds reserved funds.
-	ErrTaskSettlementCostExceedsHold = apperror.Conflict("BATCH_IMAGE_SETTLEMENT_COST_EXCEEDS_HOLD", "batch image settlement cost exceeds held balance")
+	ErrTaskSettlementCostExceedsHold = apperror.Conflict("CREATIVE_SETTLEMENT_COST_EXCEEDS_HOLD", "creative task settlement cost exceeds held balance")
 
-	ErrImageTaskPricingMissing = apperror.New(apperror.CategoryBadRequest, "BATCH_IMAGE_SETTLEMENT_PRICING_MISSING", "batch image settlement pricing is missing")
+	ErrImageTaskPricingMissing = apperror.New(apperror.CategoryBadRequest, "CREATIVE_SETTLEMENT_PRICING_MISSING", "creative task settlement pricing is missing")
 )
 
 // UsageBillingCommand records one request financial identity, payer and

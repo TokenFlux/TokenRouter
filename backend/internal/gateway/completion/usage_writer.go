@@ -2,9 +2,11 @@ package completion
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
@@ -218,13 +220,41 @@ func observeUsageWrite(ctx context.Context, state, message string, p *timing.Per
 // when positive, otherwise one is used. The returned optional value distinguishes
 // no statistics price from an explicitly zero provider expense; settlement later
 // multiplies that selected base by the executing provider's rate.
-func (s *Recorder) applyProviderStatsCost(ctx context.Context, row *UsageLog, providerID, groupID int64, upstream, requested, mapped string, tokens UsageTokens, at time.Time) {
+func (s *Recorder) applyProviderStatsCost(ctx context.Context, row *UsageLog, result *Result, providerID, groupID int64, upstream, requested, mapped string, tokens UsageTokens, defaultFamily pricing.CacheWriteFamily, at time.Time) {
 	if upstream == "" {
 		upstream = requested
 	}
 	count := 1
 	if row.ImageCount > 0 {
 		count = row.ImageCount
+	}
+	var sizeTier string
+	var usageUnits float64
+	if result != nil {
+		switch {
+		case result.AudioUsage != nil:
+			sizeTier = strings.TrimSpace(result.AudioUsage.Mode)
+			if result.AudioUsage.DurationOrUnits > 0 {
+				usageUnits = result.AudioUsage.DurationOrUnits
+			}
+		case result.VideoCount > 0 || result.VideoDurationSeconds > 0 || strings.TrimSpace(result.VideoResolution) != "":
+			sizeTier = NormalizeVideoBillingResolutionOrDefault(result.VideoResolution)
+			videoCount := max(1, result.VideoCount)
+			count = videoCount
+			usageUnits = float64(videoCount)
+			if row.BillingMode != nil && *row.BillingMode == string(BillingModeVideo) {
+				usageUnits *= float64(NormalizeVideoBillingDurationSecondsOrDefault(result.VideoDurationSeconds))
+			}
+		default:
+			if imgSize := strings.TrimSpace(result.ImageSize); imgSize != "" {
+				sizeTier = NormalizeImageBillingTierOrDefault(imgSize)
+			}
+		}
+	}
+	if sizeTier == "" && row.ImageSize != nil {
+		if imgSize := strings.TrimSpace(*row.ImageSize); imgSize != "" {
+			sizeTier = NormalizeImageBillingTierOrDefault(imgSize)
+		}
 	}
 	source := s.stats
 	// The shared resolver combines current provider rules and catalogue pricing;
@@ -236,6 +266,6 @@ func (s *Recorder) applyProviderStatsCost(ctx context.Context, row *UsageLog, pr
 		return
 	}
 	row.ProviderStatsCost = source.ResolveProviderStats(ctx, billing.ProviderStatsCostInput{
-		ImageUsage: row.ImageUsage, PricingAt: at, PreferRequestedModel: row.Platform == "qoder", ProviderID: providerID, GroupID: groupID, UpstreamModel: upstream, RequestedModel: requested, MappedModel: mapped, Tokens: tokens, RequestCount: count, ServiceTier: stringValueOrEmpty(row.ServiceTier), ReasoningEffort: stringValueOrEmpty(row.ReasoningEffort),
+		ImageUsage: row.ImageUsage, PricingAt: at, PreferRequestedModel: row.Platform == "qoder", ProviderID: providerID, GroupID: groupID, UpstreamModel: upstream, RequestedModel: requested, MappedModel: mapped, Tokens: tokens, RequestCount: count, UsageUnits: usageUnits, SizeTier: sizeTier, DefaultCacheWriteFamily: defaultFamily, ServiceTier: stringValueOrEmpty(row.ServiceTier), ReasoningEffort: stringValueOrEmpty(row.ReasoningEffort),
 	})
 }

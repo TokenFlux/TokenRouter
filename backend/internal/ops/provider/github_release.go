@@ -65,10 +65,8 @@ type githubReleaseClientError struct {
 // release requests.
 type ReleaseOptions struct {
 	// ProxyURL configures the outbound proxy passed to the shared httpclient pool.
-	// AllowDirectOnProxyError is retained for caller compatibility and ignored;
-	// release client initialization always fails closed on proxy setup errors.
-	ProxyURL                string // release request proxy URL
-	AllowDirectOnProxyError bool   // deprecated and ignored; proxy setup fails closed
+	// Release client initialization always fails closed on proxy setup errors.
+	ProxyURL string // release request proxy URL
 	// GitHubToken supplies the update API token copied into the client. Requests
 	// attach it only for an HTTPS api.github.com authority without user
 	// information or an explicit port.

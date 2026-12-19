@@ -323,7 +323,6 @@ func defaultConfig() Config {
 	cfg.Usage.Retention.BillingDedupDays = 365
 	cfg.Usage.Aggregation.HourlyRetentionDays = 180
 	cfg.Usage.Aggregation.DailyRetentionDays = 730
-	cfg.Usage.Aggregation.RecomputeDays = 2
 
 	// Usage cleanup task
 	cfg.Usage.CleanupTasks.Enabled = true

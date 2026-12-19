@@ -248,7 +248,7 @@ func pruneRetiredConfigSections(doc *yaml.Node, path string) (*yaml.Node, error)
 	pruned := false
 	// Prune retired sections before unknown-key and interpolation passes so
 	// legacy files with unset retired-section references still start.
-	for _, section := range []string{"batch_image", "gateway.openai.live", "ops.websocket"} {
+	for _, section := range []string{"batch_image", "gateway.openai.live", "ops.websocket", "usage.aggregation.recompute_days"} {
 		if key, _ := removeConfigPath(root, section); key != nil {
 			slog.Warn("configuration section is retired and was ignored", "section", section, "path", path)
 			pruned = true

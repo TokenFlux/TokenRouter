@@ -217,8 +217,6 @@ type UsageAggregationConfig struct {
 	// aggregate refresh interval seconds
 	IntervalSeconds int `yaml:"interval_seconds"`
 	LookbackSeconds int `yaml:"lookback_seconds"` // recent data lookback seconds
-	// RecomputeDays is the number of recent days recomputed at startup.
-	RecomputeDays int `yaml:"recompute_days"`
 }
 
 // UsageCleanupConfig supplies background cleanup range, batching, polling, and
@@ -345,26 +343,6 @@ type UserDefaultsConfig struct {
 // RequestLogConfig sets retention in days for request summaries.
 type RequestLogConfig struct {
 	RetentionDays int `yaml:"retention_days"` // request summary retention days
-}
-
-// DSN formats nonnil PostgreSQL settings as an interpolated libpq keyword
-// string. Empty password omits that parameter, and remaining fields are
-// inserted without quoting, so callers supply values valid in this DSN
-// representation.
-func (d *DatabaseConfig) DSN() string {
-	// Empty keyword password text would run into the next interpolated DSN field.
-	// Omit the parameter so libpq can parse the remaining unquoted connection
-	// values as intended.
-	if d.Password == "" {
-		return fmt.Sprintf(
-			"host=%s port=%d user=%s dbname=%s sslmode=%s",
-			d.Host, d.Port, d.User, d.DBName, d.SSLMode,
-		)
-	}
-	return fmt.Sprintf(
-		"host=%s port=%d user=%s password=%s dbname=%s sslmode=%s",
-		d.Host, d.Port, d.User, d.Password, d.DBName, d.SSLMode,
-	)
 }
 
 // EscapeLibpqValue formats value for a libpq keyword/value connection string.
@@ -662,9 +640,6 @@ func (c *Config) validateRuntimeDomains() error {
 		if c.Usage.Aggregation.DailyRetentionDays <= 0 {
 			return fmt.Errorf("usage.aggregation.daily_retention_days must be positive")
 		}
-		if c.Usage.Aggregation.RecomputeDays < 0 {
-			return fmt.Errorf("usage.aggregation.recompute_days must be non-negative")
-		}
 	} else {
 		if c.Usage.Aggregation.IntervalSeconds < 0 {
 			return fmt.Errorf("usage.aggregation.interval_seconds must be non-negative")
@@ -691,9 +666,6 @@ func (c *Config) validateRuntimeDomains() error {
 		}
 		if c.Usage.Aggregation.DailyRetentionDays < 0 {
 			return fmt.Errorf("usage.aggregation.daily_retention_days must be non-negative")
-		}
-		if c.Usage.Aggregation.RecomputeDays < 0 {
-			return fmt.Errorf("usage.aggregation.recompute_days must be non-negative")
 		}
 	}
 	if c.Usage.CleanupTasks.Enabled {

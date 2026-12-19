@@ -75,7 +75,6 @@ var v1Keys = []v1Key{
 	{Path: "dashboard_aggregation.enabled", Kind: kindBool, Env: []string{"DASHBOARD_AGGREGATION_ENABLED"}},
 	{Path: "dashboard_aggregation.interval_seconds", Kind: kindInt, Env: []string{"DASHBOARD_AGGREGATION_INTERVAL_SECONDS"}},
 	{Path: "dashboard_aggregation.lookback_seconds", Kind: kindInt, Env: []string{"DASHBOARD_AGGREGATION_LOOKBACK_SECONDS"}},
-	{Path: "dashboard_aggregation.recompute_days", Kind: kindInt, Env: []string{"DASHBOARD_AGGREGATION_RECOMPUTE_DAYS"}},
 	{Path: "dashboard_aggregation.retention.daily_days", Kind: kindInt, Env: []string{"DASHBOARD_AGGREGATION_RETENTION_DAILY_DAYS"}},
 	{Path: "dashboard_aggregation.retention.hourly_days", Kind: kindInt, Env: []string{"DASHBOARD_AGGREGATION_RETENTION_HOURLY_DAYS"}},
 	{Path: "dashboard_aggregation.retention.usage_billing_dedup_days", Kind: kindInt, Env: []string{"DASHBOARD_AGGREGATION_RETENTION_USAGE_BILLING_DEDUP_DAYS"}},

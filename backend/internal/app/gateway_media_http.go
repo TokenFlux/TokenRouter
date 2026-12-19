@@ -16,6 +16,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
+	upstreamgrok "github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 )
 
 // gateway_media_http.go constructs media and auxiliary HTTP runtimes from
@@ -137,7 +138,7 @@ func mediaBindings(
 // absent cfg leaves the options for the media constructor to normalize.
 func provideGrokVideoTasks(cache session.GatewayCache, cfg *config.Config) *gatewayvideo.VideoTasks {
 	billing, _ := cache.(session.GrokVideoBillingCache)
-	var options gatewayvideo.VideoOptions
+	options := gatewayvideo.VideoOptions{DefaultModel: upstreamgrok.DefaultImagineVideoModel}
 	if cfg != nil {
 		// Video affinity receives the WebSocket sticky lifetime in configured seconds.
 		options.StickyTTL = time.Duration(cfg.Scheduling.SessionAffinity.TTLSeconds) * time.Second

@@ -393,7 +393,7 @@ func buildLogger(options InitOptions) (*zap.Logger, zap.AtomicLevel, error) {
 func buildFileCore(enc zapcore.Encoder, atomic zap.AtomicLevel, options InitOptions) (zapcore.Core, string, error) {
 	filePath := options.Output.FilePath
 	if strings.TrimSpace(filePath) == "" {
-		filePath = resolveLogFilePath("")
+		filePath = resolveLogFilePath("", options.Output.DataDir)
 	}
 
 	dir := filepath.Dir(filePath)
