@@ -2,6 +2,8 @@ package audit
 
 import (
 	"context"
+	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,6 +19,15 @@ type blockingAudit struct {
 	// the test has checked that duplicate Start calls did not launch concurrent writers.
 	entered chan struct{} // batch arrival notification
 	release chan struct{} // blocked writer release signal
+}
+
+// fallbackAuditRepo fails BatchInsert and delegates each record to Insert,
+// rejecting entries whose RequestID matches poisonID.
+type fallbackAuditRepo struct {
+	AuditLogRepository
+	poisonID string
+	mu       sync.Mutex
+	inserted []string
 }
 
 // BatchInsert signals that the audit writer reached persistence and waits for the
@@ -59,4 +70,57 @@ func TestRegressionAuditDuplicateStart(t *testing.T) {
 	// leaving release unclosed would make shutdown depend on an unfinished test gate.
 	close(r.release)
 	s.Stop()
+}
+
+func (r *fallbackAuditRepo) BatchInsert(context.Context, []*AuditLog) (int64, error) {
+	return 0, errors.New("pq: invalid byte sequence for encoding UTF8")
+}
+
+func (r *fallbackAuditRepo) Insert(_ context.Context, entry *AuditLog) error {
+	if entry.RequestID == r.poisonID {
+		return errors.New("pq: invalid byte sequence for encoding UTF8")
+	}
+	r.mu.Lock()
+	r.inserted = append(r.inserted, entry.RequestID)
+	r.mu.Unlock()
+	return nil
+}
+
+// TestAuditBatchFallbackToSingleInsert verifies that a batch write failure falls
+// back to per-record insertion so valid records succeed while only the poison
+// record increments WriteFailed.
+func TestAuditBatchFallbackToSingleInsert(t *testing.T) {
+	var nilSvc *AuditLogService
+	if got := nilSvc.Stats(); got != (AuditLogStats{}) {
+		t.Fatalf("nil Stats() = %+v, want zero", got)
+	}
+
+	repo := &fallbackAuditRepo{poisonID: "req-bad"}
+	svc := NewAuditLogService(repo, nil)
+	svc.Start()
+	svc.Record(&AuditLog{RequestID: "req-1", Action: "a"})
+	svc.Record(&AuditLog{RequestID: "req-bad", Action: "b"})
+	svc.Record(&AuditLog{RequestID: "req-2", Action: "c"})
+	svc.Stop()
+
+	stats := svc.Stats()
+	if stats.WrittenCount != 2 || stats.WriteFailed != 1 || stats.DroppedCount != 0 {
+		t.Fatalf("Stats() = %+v, want written=2 failed=1 dropped=0", stats)
+	}
+	if len(repo.inserted) != 2 || repo.inserted[0] != "req-1" || repo.inserted[1] != "req-2" {
+		t.Fatalf("inserted = %v, want [req-1 req-2]", repo.inserted)
+	}
+}
+
+// TestAuditStatsCountsDroppedWhenQueueFull confirms excess records submitted to
+// an unstarted full queue increment DroppedCount without blocking.
+func TestAuditStatsCountsDroppedWhenQueueFull(t *testing.T) {
+	svc := NewAuditLogService(nil, nil)
+	for range auditLogQueueCapacity + 3 {
+		svc.Record(&AuditLog{})
+	}
+	if got := svc.Stats().DroppedCount; got != 3 {
+		t.Fatalf("DroppedCount = %d, want 3", got)
+	}
+	svc.Stop()
 }

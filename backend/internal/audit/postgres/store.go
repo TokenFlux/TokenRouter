@@ -394,17 +394,6 @@ func (r *Store) Count(ctx context.Context) (int64, error) {
 	return total, nil
 }
 
-// TruncateAll removes audit records through a single PostgreSQL TRUNCATE statement.
-// It retains sequence behavior and creates no trace; production administrative
-// clearing uses ClearWithTrace to keep evidence of the clear operation.
-func (r *Store) TruncateAll(ctx context.Context) error {
-	if r == nil || r.db == nil {
-		return fmt.Errorf("nil audit log repository")
-	}
-	_, err := r.db.ExecContext(ctx, "TRUNCATE TABLE audit_logs")
-	return err
-}
-
 // DeleteBefore removes a bounded set of records strictly older than the UTC
 // cutoff and returns the affected row count. Nonpositive batch sizes choose five
 // thousand; callers repeat until zero while concurrent deletions remain harmless.

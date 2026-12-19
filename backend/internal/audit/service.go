@@ -13,7 +13,8 @@ import (
 // cleanup through coordinated worker lifetimes.
 // Management requests enqueue audit records while a separate writer persists
 // batches. Queue saturation drops observations rather than delaying the request,
-// and failed batches are counted and discarded. Accepted records share their
+// and failed batches fall back to per-record insertion so one bad entry cannot
+// discard an entire batch. Accepted records share their
 // pointers with the writer, so producers finish populating each record before
 // handing it to Record. Startup remains separate from construction so app can
 // finish wiring dependencies before either background worker runs.
@@ -67,7 +68,7 @@ type AuditLogService struct {
 	// droppedCount, writeFailed, and writtenCount are updated atomically by enqueue
 	// and flush paths. Queue drops and failed writes count different lost-record paths.
 	droppedCount uint64 // observations rejected at capacity
-	writeFailed  uint64 // records in failed batches
+	writeFailed  uint64 // records that failed batch and single-row insertion
 	writtenCount uint64 // successfully inserted audit records
 }
 
@@ -184,6 +185,20 @@ func (s *AuditLogService) Record(entry *AuditLog) {
 	}
 }
 
+// Stats returns the current cumulative atomic admission and persistence counts.
+// A nil receiver returns zero counts; counters are loaded independently and do
+// not represent an instantaneous snapshot across concurrent writes.
+func (s *AuditLogService) Stats() AuditLogStats {
+	if s == nil {
+		return AuditLogStats{}
+	}
+	return AuditLogStats{
+		WrittenCount: atomic.LoadUint64(&s.writtenCount),
+		DroppedCount: atomic.LoadUint64(&s.droppedCount),
+		WriteFailed:  atomic.LoadUint64(&s.writeFailed),
+	}
+}
+
 // List returns the repository's filtered page of management audit records.
 // A nil filter uses repository pagination defaults, and bodies are omitted from
 // list results so callers fetch a record's details separately.
@@ -218,8 +233,9 @@ func (s *AuditLogService) ClearAll(ctx context.Context, trace *AuditLog) (int64,
 }
 
 // runWriter persists accepted records in size- or time-triggered batches until
-// its worker context is cancelled. It accounts for each completed batch and
-// discards failed batches after reporting them to stderr.
+// its worker context is cancelled. When batch insertion fails, it falls back to
+// single-record insertion under a shared timeout so one poison entry does not
+// discard the remaining records in the batch, reporting failures to stderr.
 //
 // Cancellation switches the writer to draining the queue after enqueue admission
 // has stopped. Each flush uses a fresh five-second context so worker cancellation
@@ -242,14 +258,16 @@ func (s *AuditLogService) runWriter() {
 		inserted, err := s.repo.BatchInsert(ctx, batch)
 		cancel()
 		if err != nil {
-			// Failed batches are discarded after accounting for their records. Reporting
-			// directly to stderr avoids feeding the failed persistence path back into itself.
-			atomic.AddUint64(&s.writeFailed, uint64(len(batch)))
-			_, _ = fmt.Fprintf(os.Stderr, "time=%s level=WARN msg=\"audit log flush failed\" err=%v batch=%d\n",
+			// Batch COPY rolls back atomically on a single invalid record. Retry each
+			// record individually under one bounded context, writing warnings to stderr
+			// so persistence failures cannot feed back into logging paths.
+			_, _ = fmt.Fprintf(os.Stderr, "time=%s level=WARN msg=\"audit log batch flush failed, falling back to single inserts\" err=%v batch=%d\n",
 				time.Now().Format(time.RFC3339Nano), err, len(batch))
+			s.flushFallback(batch)
 		} else {
 			atomic.AddUint64(&s.writtenCount, uint64(inserted))
 		}
+		clear(batch)
 		batch = batch[:0]
 	}
 
@@ -284,6 +302,41 @@ func (s *AuditLogService) runWriter() {
 		case <-ticker.C:
 			flush()
 		}
+	}
+}
+
+// flushFallback attempts per-record insertion for a failed batch under a single
+// five-second deadline. If the deadline expires mid-batch, remaining records are
+// counted as failed without queuing further database calls.
+func (s *AuditLogService) flushFallback(batch []*AuditLog) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	var written, failed uint64
+	for i, entry := range batch {
+		if entry == nil {
+			continue
+		}
+		if ctx.Err() != nil {
+			remaining := uint64(len(batch) - i)
+			failed += remaining
+			_, _ = fmt.Fprintf(os.Stderr, "time=%s level=WARN msg=\"audit log fallback aborted\" err=%v remaining=%d\n",
+				time.Now().Format(time.RFC3339Nano), ctx.Err(), remaining)
+			break
+		}
+		if err := s.repo.Insert(ctx, entry); err != nil {
+			failed++
+			_, _ = fmt.Fprintf(os.Stderr, "time=%s level=WARN msg=\"audit log insert failed\" err=%v action=%q request_id=%q\n",
+				time.Now().Format(time.RFC3339Nano), err, entry.Action, entry.RequestID)
+			continue
+		}
+		written++
+	}
+	if written > 0 {
+		atomic.AddUint64(&s.writtenCount, written)
+	}
+	if failed > 0 {
+		atomic.AddUint64(&s.writeFailed, failed)
 	}
 }
 

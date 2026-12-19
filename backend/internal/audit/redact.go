@@ -88,8 +88,9 @@ func (r *Redactor) IsSensitiveKey(key string) bool {
 
 // RedactBody returns bounded request text suitable for audit storage after masking
 // sensitive JSON fields. Empty bodies return an empty string; malformed, non-JSON,
-// and oversized input returns an omission placeholder. Encoded output may be cut
-// at the storage byte limit and is then marked as truncated.
+// and oversized input returns an omission placeholder. Output is sanitized to valid
+// NUL-free UTF-8 and may be cut at a rune boundary within the storage byte limit,
+// then marked as truncated.
 func (r *Redactor) RedactBody(raw []byte, contentType string) string {
 	if len(raw) == 0 {
 		return ""
@@ -101,7 +102,8 @@ func (r *Redactor) RedactBody(raw []byte, contentType string) string {
 	ct := strings.ToLower(contentType)
 	if !strings.Contains(ct, "json") || !json.Valid(raw) {
 		// Text redaction can miss secrets in forms and other non-JSON bodies, so omit them entirely.
-		return "<non-json body omitted: " + strconv.Itoa(len(raw)) + " bytes, content-type=" + strings.TrimSpace(contentType) + ">"
+		safeContentType := sanitizeAuditText(strings.TrimSpace(contentType))
+		return "<non-json body omitted: " + strconv.Itoa(len(raw)) + " bytes, content-type=" + safeContentType + ">"
 	}
 
 	var value any
@@ -121,12 +123,18 @@ func (r *Redactor) RedactBody(raw []byte, contentType string) string {
 		// retained without substituting an unredacted copy of the original request.
 		return "<redacted>"
 	}
-	out := string(encoded)
+	out := sanitizeAuditText(string(encoded))
 	if len(out) > auditRequestBodyMaxBytes {
-		// The truncation marker distinguishes a stored prefix from a complete body.
-		out = out[:auditRequestBodyMaxBytes] + "...<truncated>"
+		// Back off to a valid UTF-8 boundary so multibyte runes cannot fail PostgreSQL
+		// COPY encoding for the entire batch; the marker distinguishes a truncated prefix.
+		out = logredact.TruncateUTF8(out, auditRequestBodyMaxBytes) + "...<truncated>"
 	}
 	return out
+}
+
+// sanitizeAuditText strips invalid UTF-8 sequences and NUL bytes rejected by PostgreSQL text columns.
+func sanitizeAuditText(value string) string {
+	return strings.ReplaceAll(strings.ToValidUTF8(value, ""), "\x00", "")
 }
 
 // redactValue copies decoded objects and arrays while masking sensitive-key

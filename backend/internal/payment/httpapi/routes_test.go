@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -32,7 +33,7 @@ func TestPaymentRoutesDoNotExposeAIChannels(t *testing.T) {
 		&PaymentWebhookHandler{},
 		&AdminHandler{},
 		&routePlansStub{},
-		RouteMiddleware{JWT: passThrough, BackendMode: passThrough, Panel: passThrough, Admin: passThrough, Audit: passThrough},
+		RouteMiddleware{JWT: passThrough, BackendMode: passThrough, Panel: passThrough, PublicIP: passThrough, Admin: passThrough, Audit: passThrough},
 	)
 
 	registered := make(map[string]bool)
@@ -48,6 +49,58 @@ func TestPaymentRoutesDoNotExposeAIChannels(t *testing.T) {
 	require.True(t, registered[http.MethodGet+" /api/v1/payment/checkout-info"])
 	require.True(t, registered[http.MethodPost+" /api/v1/admin/payment/orders/:id/force-expire"])
 	require.True(t, registered[http.MethodPost+" /api/v1/admin/payment/providers/test"])
+}
+
+// TestPaymentRoutesApplyBuyerAuditAndPublicIPLimiter verifies that buyer routes
+// run JWT, BackendMode, Panel, and Audit in order, while public order recovery
+// routes run only the PublicIP limiter.
+func TestPaymentRoutesApplyBuyerAuditAndPublicIPLimiter(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		name      string
+		path      string
+		stopAfter string
+		want      []string
+	}{
+		{name: "buyer create order", path: "/api/v1/payment/orders", stopAfter: "audit", want: []string{"jwt", "backend", "panel", "audit"}},
+		{name: "buyer cancel order", path: "/api/v1/payment/orders/1/cancel", stopAfter: "audit", want: []string{"jwt", "backend", "panel", "audit"}},
+		{name: "public verify", path: "/api/v1/payment/public/orders/verify", stopAfter: "public_ip", want: []string{"public_ip"}},
+		{name: "public resolve", path: "/api/v1/payment/public/orders/resolve", stopAfter: "public_ip", want: []string{"public_ip"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var seen []string
+			record := func(label string) gin.HandlerFunc {
+				return func(c *gin.Context) {
+					seen = append(seen, label)
+					if label == tc.stopAfter {
+						c.AbortWithStatus(http.StatusNoContent)
+						return
+					}
+					c.Next()
+				}
+			}
+			router := gin.New()
+			RegisterRoutes(
+				router.Group("/api/v1"),
+				&PaymentHandler{},
+				&PaymentWebhookHandler{},
+				&AdminHandler{},
+				&routePlansStub{},
+				RouteMiddleware{
+					JWT:         record("jwt"),
+					BackendMode: record("backend"),
+					Panel:       record("panel"),
+					PublicIP:    record("public_ip"),
+					Admin:       record("admin"),
+					Audit:       record("audit"),
+				},
+			)
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, tc.path, nil))
+			require.Equal(t, http.StatusNoContent, rec.Code)
+			require.Equal(t, tc.want, seen)
+		})
+	}
 }
 
 // GetPlans supplies the no-op buyer sale listing handler for route

@@ -118,9 +118,6 @@ func (r *auditCaptureRepository) GetByID(context.Context, int64) (*audit.AuditLo
 // Count returns zero because event assertions inspect the captured slice directly.
 func (r *auditCaptureRepository) Count(context.Context) (int64, error) { return 0, nil }
 
-// TruncateAll succeeds without clearing the collection in these capture-only scenarios.
-func (r *auditCaptureRepository) TruncateAll(context.Context) error { return nil }
-
 // DeleteBefore returns zero so retention cannot modify middleware test event history.
 func (r *auditCaptureRepository) DeleteBefore(context.Context, time.Time, int) (int64, error) {
 	return 0, nil

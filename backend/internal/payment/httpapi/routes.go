@@ -33,17 +33,17 @@ type PlanEndpoints interface {
 	DeletePlan(*gin.Context)
 }
 
-// RouteMiddleware contains the supplied guards applied to buyer and
-// administrator payment route groups.
+// RouteMiddleware contains the supplied guards applied to buyer, public
+// recovery, and administrator payment route groups.
 type RouteMiddleware struct {
-	// JWT, BackendMode and Panel run in that order for buyer payment routes.
-	// Admin, Panel and Audit run in that order for administrator payment routes.
-	// Public/callback groups add none of these guards here.
+	// JWT, BackendMode, Panel and Audit run in that order for buyer payment routes.
+	// PublicIP runs for public recovery routes. Admin, Panel and Audit run in that
+	// order for administrator payment routes. Webhook callbacks add none here.
 	//
 	// JWT: buyer authentication handler. BackendMode: buyer backend access
-	// policy. Panel: panel request limiter. Admin: administrator access guard.
-	// Audit: administrator request audit handler.
-	JWT, BackendMode, Panel, Admin, Audit gin.HandlerFunc
+	// policy. Panel: panel request limiter. PublicIP: public IP rate limiter.
+	// Admin: administrator access guard. Audit: request audit handler.
+	JWT, BackendMode, Panel, PublicIP, Admin, Audit gin.HandlerFunc
 }
 
 // WeChatAuthEndpoints supplies payment-specific OAuth redirects mounted on the
@@ -63,8 +63,9 @@ type WeChatAuthEndpoints interface {
 // RegisterRoutes mounts buyer payment, public recovery, provider callback and
 // administrator handlers beneath v1. Supply nonnil handlers, plan endpoints
 // and usable guards; any middleware already on v1 also applies. Buyer routes
-// receive JWT/BackendMode/Panel, administrator routes receive
-// Admin/Panel/Audit, and public/callback groups rely on their endpoint rules.
+// receive JWT/BackendMode/Panel/Audit, public recovery routes receive PublicIP,
+// administrator routes receive Admin/Panel/Audit, and webhook groups rely on
+// provider signature verification.
 func RegisterRoutes(
 	v1 *gin.RouterGroup,
 	paymentHandler *PaymentHandler,
@@ -77,6 +78,7 @@ func RegisterRoutes(
 	authenticated.Use(guards.JWT)
 	authenticated.Use(guards.BackendMode)
 	authenticated.Use(guards.Panel)
+	authenticated.Use(guards.Audit)
 	{
 		authenticated.GET("/config", paymentHandler.GetPaymentConfig)
 		authenticated.GET("/checkout-info", paymentHandler.GetCheckoutInfo)
@@ -100,6 +102,7 @@ func RegisterRoutes(
 	// buyer guards in this registration. Their handlers return selected saved
 	// fields according to each recovery input's validation.
 	public := v1.Group("/payment/public")
+	public.Use(guards.PublicIP)
 	{
 		public.POST("/orders/verify", paymentHandler.VerifyOrderPublic)
 		public.POST("/orders/resolve", paymentHandler.ResolveOrderPublicByResumeToken)
