@@ -67,7 +67,7 @@
 | 事务迁移 | `<编号>_<描述>.sql` | 单事务执行，SQL 与 `schema_migrations` 记录一起提交或回滚 |
 | 非事务迁移 | `<编号>_<描述>_notx.sql` | 事务外逐条执行，仅允许带 `IF NOT EXISTS`/`IF EXISTS` 的 `CREATE/DROP INDEX CONCURRENTLY`，禁止 `BEGIN`/`COMMIT`/`ROLLBACK`；每条语句须可安全重跑 |
 
-- Atlas 兼容基线：首次检测到旧 `schema_migrations` 且缺少 Atlas 记录时，以当前最新迁移建立 `atlas_schema_revisions` 基线；SQL 文件仍是唯一 schema 来源。
+- 唯一基线：仅维护 `schema_migrations`，SQL 文件是唯一 schema 来源；历史校验和兼容白名单已冻结为 14 条，不得新增。
 - 前向约束：已发布迁移禁修改、删除或改名，修正一律新增迁移；不写 Down 段（不解析 Goose 标记）。普通迁移尽量幂等并以英文注释说明兼容窗口；schema、回填与 Ent 须同次升级，停机与回退限制写入[版本升级说明](upgrade_notes.md)。
 
 ## 新增与同步迁移

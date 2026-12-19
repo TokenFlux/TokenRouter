@@ -44,25 +44,6 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 );
 `
 
-	// atlasSchemaRevisionsTableDDL creates Atlas-compatible baseline storage before
-	// startup aligns an empty revision table to the latest release SQL file.
-	atlasSchemaRevisionsTableDDL = `
-CREATE TABLE IF NOT EXISTS atlas_schema_revisions (
-	version TEXT PRIMARY KEY,
-	description TEXT NOT NULL,
-	type INTEGER NOT NULL,
-	applied INTEGER NOT NULL DEFAULT 0,
-	total INTEGER NOT NULL DEFAULT 0,
-	executed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-	execution_time BIGINT NOT NULL DEFAULT 0,
-	error TEXT NULL,
-	error_stmt TEXT NULL,
-	hash TEXT NOT NULL DEFAULT '',
-	partial_hashes TEXT[] NULL,
-	operator_version TEXT NULL
-);
-`
-
 	// migrationsAdvisoryLockID serializes migrations across application instances.
 	// Keep this value stable and distinct from other advisory locks in the database.
 	migrationsAdvisoryLockID                     int64 = 694208311321144027
@@ -83,6 +64,9 @@ CREATE TABLE IF NOT EXISTS atlas_schema_revisions (
 	usageLogsUpstreamRequestIDIndex                    = "idx_usage_logs_upstream_request_id"
 	auditLogsRequestIDIndexMigration                   = "296_audit_request_id_index_notx.sql"
 	auditLogsRequestIDIndex                            = "idx_audit_logs_request_id_created_at"
+	// frozenMigrationChecksumCompatibilityCount locks the legacy allowlist to its
+	// 14 historical entries so released migrations cannot silently gain exceptions.
+	frozenMigrationChecksumCompatibilityCount = 14
 )
 
 var (
@@ -98,6 +82,10 @@ var (
 	// migrationChecksumCompatibilityRules accepts known historical file versions.
 	// Both the database and current file checksum must belong to the named migration's
 	// allowlist, including when a historical file version is restored.
+	//
+	// FROZEN: This map is locked to the 14 legacy entries recorded before the
+	// immutability freeze. Do not edit already-released migration files or append
+	// new entries here; author a new forward-only migration file instead.
 	migrationChecksumCompatibilityRules = map[string]migrationChecksumCompatibilityRule{
 		"054_drop_legacy_cache_columns.sql":                       newMigrationChecksumCompatibilityRule("82de761156e03876653e7a6a4eee883cd927847036f779b0b9f34c42a8af7a7d", "182c193f3359946cf094090cd9e57d5c3fd9abaffbc1e8fc378646b8a6fa12b4"),
 		"061_add_usage_log_request_type.sql":                      newMigrationChecksumCompatibilityRule("66207e7aa5dd0429c2e2c0fabdaf79783ff157fa0af2e81adff2ee03790ec65c", "08a248652cbab7cfde147fc6ef8cda464f2477674e20b718312faa252e0481c0", "222b4a09c797c22e5922b6b172327c824f5463aaa8760e4f621bc5c22e2be0f3"),
@@ -197,12 +185,6 @@ func ApplyMigrations(ctx context.Context, db *sql.DB, fsys fs.FS) error {
 
 	if _, err := lockConn.ExecContext(ctx, schemaMigrationsTableDDL); err != nil {
 		return fmt.Errorf("create schema_migrations: %w", err)
-	}
-
-	// Prepare Atlas metadata before ordinary migration transactions. Its latest-FS
-	// baseline is compatibility metadata and may remain if later SQL application fails.
-	if err := ensureAtlasBaselineAligned(ctx, lockConn, fsys); err != nil {
-		return err
 	}
 
 	// Zero-padded prefixes such as 001_init.sql determine execution order.
@@ -450,95 +432,6 @@ func indexIsInvalid(ctx context.Context, db migrationConnection, indexName strin
 		)
 	`, indexName).Scan(&invalid)
 	return invalid, err
-}
-
-// ensureAtlasBaselineAligned leaves absent legacy migration tracking or a
-// nonempty Atlas revision table unchanged. Otherwise it creates missing Atlas
-// storage and inserts the latest available SQL filename/hash as one baseline
-// row, using the caller's selected session.
-//
-// The baseline describes the release migration FS and does not prove each SQL
-// file has already executed. Table creation and insertion occur as separate
-// statements before ordinary file transactions; errors retain earlier
-// successful metadata changes, which a later startup checks again.
-func ensureAtlasBaselineAligned(ctx context.Context, db migrationConnection, fsys fs.FS) error {
-	hasLegacy, err := tableExists(ctx, db, "schema_migrations")
-	if err != nil {
-		return fmt.Errorf("check schema_migrations: %w", err)
-	}
-	if !hasLegacy {
-		return nil
-	}
-
-	hasAtlas, err := tableExists(ctx, db, "atlas_schema_revisions")
-	if err != nil {
-		return fmt.Errorf("check atlas_schema_revisions: %w", err)
-	}
-	if !hasAtlas {
-		if _, err := db.ExecContext(ctx, atlasSchemaRevisionsTableDDL); err != nil {
-			return fmt.Errorf("create atlas_schema_revisions: %w", err)
-		}
-	}
-
-	var count int
-	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM atlas_schema_revisions").Scan(&count); err != nil {
-		return fmt.Errorf("count atlas_schema_revisions: %w", err)
-	}
-	if count > 0 {
-		return nil
-	}
-
-	version, description, hash, err := latestMigrationBaseline(fsys)
-	if err != nil {
-		return fmt.Errorf("atlas baseline version: %w", err)
-	}
-
-	if _, err := db.ExecContext(ctx, `
-		INSERT INTO atlas_schema_revisions (version, description, type, applied, total, executed_at, execution_time, hash)
-		VALUES ($1, $2, $3, 0, 0, NOW(), 0, $4)
-	`, version, description, 1, hash); err != nil {
-		return fmt.Errorf("insert atlas baseline: %w", err)
-	}
-	return nil
-}
-
-// tableExists reports whether the named table is present in PostgreSQL's
-// public schema.
-func tableExists(ctx context.Context, db migrationConnection, tableName string) (bool, error) {
-	var exists bool
-	err := db.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1
-			FROM information_schema.tables
-			WHERE table_schema = 'public' AND table_name = $1
-		)
-	`, tableName).Scan(&exists)
-	return exists, err
-}
-
-// latestMigrationBaseline returns the last sorted SQL filename without its
-// suffix as version and description, plus trimmed-content SHA-256. Empty
-// filesystems use baseline and empty hash; listing or reading failures return
-// errors.
-func latestMigrationBaseline(fsys fs.FS) (string, string, string, error) {
-	files, err := fs.Glob(fsys, "*.sql")
-	if err != nil {
-		return "", "", "", err
-	}
-	if len(files) == 0 {
-		return "baseline", "baseline", "", nil
-	}
-	sort.Strings(files)
-	name := files[len(files)-1]
-	contentBytes, err := fs.ReadFile(fsys, name)
-	if err != nil {
-		return "", "", "", err
-	}
-	content := strings.TrimSpace(string(contentBytes))
-	sum := sha256.Sum256([]byte(content))
-	hash := hex.EncodeToString(sum[:])
-	version := strings.TrimSuffix(name, ".sql")
-	return version, version, hash, nil
 }
 
 // checksumSet returns a new membership map containing each supplied checksum
