@@ -369,3 +369,12 @@ func TestUsageLogRepositoryGetUserUsageTrendGroupsByBillingUser(t *testing.T) {
 	}, got)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
+
+// TestShouldUsePreaggregatedTrendRejectsRequestID ensures request-ID filters
+// never fall back to legacy global usage_dashboard_* buckets.
+func TestShouldUsePreaggregatedTrendRejectsRequestID(t *testing.T) {
+	require.True(t, shouldUsePreaggregatedTrend("day", usage.UsageLogFilters{}))
+	require.True(t, shouldUsePreaggregatedTrend("hour", usage.UsageLogFilters{RequestID: "   "}))
+	require.False(t, shouldUsePreaggregatedTrend("day", usage.UsageLogFilters{RequestID: "req_123"}))
+	require.False(t, shouldUsePreaggregatedTrend("hour", usage.UsageLogFilters{RequestID: " req_123 "}))
+}

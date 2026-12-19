@@ -39,7 +39,8 @@ type CleanupStore struct {
 	client *dbent.Client // default cleanup Ent client
 	// sql executes claims and raw deletion, plus task CRUD when client is nil.
 	// Its owner controls the connection, transaction completion, and shutdown.
-	sql sqlExecutor // caller-selected cleanup SQL executor
+	sql               sqlExecutor             // caller-selected cleanup SQL executor
+	maintenanceLocker usage.MaintenanceLocker // optional shared database-heavy maintenance lock
 }
 
 // NewUsageCleanupRepository binds the default Ent client and SQL database for
@@ -54,6 +55,23 @@ func NewUsageCleanupRepository(client *dbent.Client, sqlDB *sql.DB) usage.UsageC
 // supplied SQL executor retains its own connection and transaction lifecycle.
 func NewCleanupStoreWithSQL(client *dbent.Client, sqlq sqlExecutor) *CleanupStore {
 	return &CleanupStore{client: client, sql: sqlq}
+}
+
+// SetMaintenanceLocker stores the shared database-heavy maintenance lock used
+// by UsageCleanupService during task execution.
+func (r *CleanupStore) SetMaintenanceLocker(locker usage.MaintenanceLocker) {
+	if r == nil {
+		return
+	}
+	r.maintenanceLocker = locker
+}
+
+// MaintenanceLocker returns the configured shared maintenance lock callback.
+func (r *CleanupStore) MaintenanceLocker() usage.MaintenanceLocker {
+	if r == nil {
+		return nil
+	}
+	return r.maintenanceLocker
 }
 
 // CreateTask inserts task filters, initial status, creator, and deletion count,

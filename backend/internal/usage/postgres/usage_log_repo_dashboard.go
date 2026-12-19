@@ -284,9 +284,10 @@ func (r *Store) fillDashboardEntityStats(ctx context.Context, stats *DashboardSt
 // Total and today metrics come from distinct sums of the same daily source.
 // TotalTokens and TodayTokens combine input/output plus cache creation/read, and
 // AverageDurationMs divides stored duration sum by all requests, including rows
-// whose duration was absent. The hourly key is an elapsed-hour truncation of
-// Calendar's now instant, and the public caller supplies the completed
-// entity/rate fields.
+// whose duration was absent. The hourly key is constructed as the local wall
+// clock hour start in Calendar's location to match SQL date_trunc('hour', ...)
+// even for non-whole-hour UTC offsets such as UTC+5:30, and the public caller
+// supplies the completed entity/rate fields.
 func (r *Store) fillDashboardUsageStatsAggregated(ctx context.Context, stats *DashboardStats, todayUTC, now time.Time) error {
 	combinedStatsQuery := `
 		SELECT
@@ -336,7 +337,7 @@ func (r *Store) fillDashboardUsageStatsAggregated(ctx context.Context, stats *Da
 		FROM usage_dashboard_hourly
 		WHERE bucket_start = $1
 	`
-	hourStart := now.In(r.calendar.Location()).Truncate(time.Hour)
+	hourStart := startOfLocalHour(now, r.calendar.Location())
 	hourlyActive := func(queryCtx context.Context) error {
 		if err := scanSingleRow(queryCtx, r.sql, hourlyActiveQuery, []any{hourStart}, &stats.HourlyActiveUsers); err != nil {
 			// An absent current-hour bucket represents no stored activity for that key;
@@ -659,4 +660,12 @@ func (r *Store) GetAPIKeyDashboardStats(ctx context.Context, apiKeyID int64) (*U
 	stats.Rpm = rpm
 	stats.Tpm = tpm
 	return stats, nil
+}
+
+// startOfLocalHour returns the wall-clock start of t's hour in loc, matching
+// PostgreSQL date_trunc('hour', created_at AT TIME ZONE tz) AT TIME ZONE tz
+// even for non-whole-hour UTC offsets such as UTC+5:30.
+func startOfLocalHour(t time.Time, loc *time.Location) time.Time {
+	local := t.In(loc)
+	return time.Date(local.Year(), local.Month(), local.Day(), local.Hour(), 0, 0, 0, local.Location())
 }

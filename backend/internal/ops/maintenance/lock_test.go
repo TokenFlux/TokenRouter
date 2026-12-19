@@ -106,10 +106,10 @@ func TestSystemOperationLockService_RenewLease(t *testing.T) {
 		_ = svc.Release(context.Background(), lock, true, "")
 	}()
 
-	keyHash := HashIdempotencyKey(systemOperationLockKey)
+	keyHash := HashIdempotencyKey(SystemOperationLockKey)
 	// Fixture lookups produce no storage error; inspect their returned record and
 	// deadline directly so these renewal assertions remain focused on held-lock state changes.
-	initial, _ := repo.GetByScopeAndKeyHash(context.Background(), systemOperationLockScope, keyHash)
+	initial, _ := repo.GetByScopeAndKeyHash(context.Background(), SystemOperationLockScope, keyHash)
 	require.NotNil(t, initial)
 	require.NotNil(t, initial.LockedUntil)
 	initialLockedUntil := *initial.LockedUntil
@@ -120,7 +120,7 @@ func TestSystemOperationLockService_RenewLease(t *testing.T) {
 
 	// This synchronized fixture lookup has no storage error; its record and deadline
 	// are the observations used to establish whether scheduled renewal changed held state.
-	updated, _ := repo.GetByScopeAndKeyHash(context.Background(), systemOperationLockScope, keyHash)
+	updated, _ := repo.GetByScopeAndKeyHash(context.Background(), SystemOperationLockScope, keyHash)
 	require.NotNil(t, updated)
 	require.NotNil(t, updated.LockedUntil)
 	require.True(t, updated.LockedUntil.After(initialLockedUntil), "locked_until should be renewed while lock is held")
@@ -145,10 +145,10 @@ func TestSystemOperationLockService_RenewLeaseContinuesAfterTransientFailure(t *
 		_ = svc.Release(context.Background(), lock, true, "")
 	}()
 
-	keyHash := HashIdempotencyKey(systemOperationLockKey)
+	keyHash := HashIdempotencyKey(SystemOperationLockKey)
 	// Fixture lookups produce no storage error; inspect their returned record and
 	// deadline directly so these renewal assertions remain focused on held-lock state changes.
-	initial, _ := repo.GetByScopeAndKeyHash(context.Background(), systemOperationLockScope, keyHash)
+	initial, _ := repo.GetByScopeAndKeyHash(context.Background(), SystemOperationLockScope, keyHash)
 	require.NotNil(t, initial)
 	require.NotNil(t, initial.LockedUntil)
 	initialLockedUntil := *initial.LockedUntil
@@ -158,7 +158,7 @@ func TestSystemOperationLockService_RenewLeaseContinuesAfterTransientFailure(t *
 	require.Eventually(t, func() bool {
 		// This synchronized fixture lookup has no storage error; its record and deadline
 		// are the observations used to establish whether scheduled renewal changed held state.
-		updated, _ := repo.GetByScopeAndKeyHash(context.Background(), systemOperationLockScope, keyHash)
+		updated, _ := repo.GetByScopeAndKeyHash(context.Background(), SystemOperationLockScope, keyHash)
 		if updated == nil || updated.LockedUntil == nil {
 			return false
 		}
@@ -275,8 +275,8 @@ func TestSystemOperationLockService_ExistingNilAndReclaimBranches(t *testing.T) 
 
 	repo.existing = &IdempotencyRecord{
 		ID:                 1,
-		Scope:              systemOperationLockScope,
-		IdempotencyKeyHash: HashIdempotencyKey(systemOperationLockKey),
+		Scope:              SystemOperationLockScope,
+		IdempotencyKeyHash: HashIdempotencyKey(SystemOperationLockKey),
 		RequestFingerprint: "other-op",
 		Status:             IdempotencyStatusFailedRetryable,
 		LockedUntil:        ptrTime(now.Add(-time.Second)),
@@ -548,4 +548,60 @@ func (r *inMemoryIdempotencyRepo) GetByScopeAndKeyHash(_ context.Context, scope,
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return cloneRecord(r.data[r.key(scope, keyHash)]), nil
+}
+
+// TestSystemOperationLockService_MaintenanceLockMutualExclusion verifies
+// Acquire obtains and releases the paired database-heavy lock around the
+// persistent claim, rejecting when busy or unavailable and releasing on abort.
+func TestSystemOperationLockService_MaintenanceLockMutualExclusion(t *testing.T) {
+	t.Run("busy maintenance lock blocks claim", func(t *testing.T) {
+		repo := newInMemoryIdempotencyRepo()
+		svc := NewSystemOperationLockService(repo, Options{
+			AcquireMaintenanceLock: func(context.Context) (func(), bool, error) {
+				return nil, false, nil
+			},
+		})
+		lock, err := svc.Acquire(context.Background(), "update-1")
+		require.Nil(t, lock)
+		require.ErrorIs(t, err, ErrSystemOperationBusy)
+		require.Equal(t, DatabaseHeavyLockName, apperror.FromError(err).Metadata["operation_id"])
+		require.Empty(t, repo.data)
+	})
+
+	t.Run("maintenance lock error maps to unavailable", func(t *testing.T) {
+		svc := NewSystemOperationLockService(newInMemoryIdempotencyRepo(), Options{
+			AcquireMaintenanceLock: func(context.Context) (func(), bool, error) {
+				return nil, false, errors.New("db down")
+			},
+		})
+		_, err := svc.Acquire(context.Background(), "update-1")
+		require.ErrorIs(t, err, ErrIdempotencyStoreUnavail)
+	})
+
+	t.Run("failed claim releases maintenance lock", func(t *testing.T) {
+		var released atomic.Int32
+		svc := NewSystemOperationLockService(&systemLockRepoStub{createErr: errors.New("claim failed")}, Options{
+			AcquireMaintenanceLock: func(context.Context) (func(), bool, error) {
+				return func() { released.Add(1) }, true, nil
+			},
+		})
+		_, err := svc.Acquire(context.Background(), "update-1")
+		require.ErrorIs(t, err, ErrIdempotencyStoreUnavail)
+		require.Equal(t, int32(1), released.Load())
+	})
+
+	t.Run("release drops maintenance lock once", func(t *testing.T) {
+		var released atomic.Int32
+		svc := NewSystemOperationLockService(newInMemoryIdempotencyRepo(), Options{
+			AcquireMaintenanceLock: func(context.Context) (func(), bool, error) {
+				return func() { released.Add(1) }, true, nil
+			},
+		})
+		lock, err := svc.Acquire(context.Background(), "update-1")
+		require.NoError(t, err)
+		require.Equal(t, int32(0), released.Load())
+		require.NoError(t, svc.Release(context.Background(), lock, true, ""))
+		require.NoError(t, svc.Release(context.Background(), lock, true, ""))
+		require.Equal(t, int32(1), released.Load())
+	})
 }

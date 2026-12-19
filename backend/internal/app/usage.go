@@ -96,7 +96,6 @@ func provideUsageOptions(c *config.Config, calendar timezone.Calendar) *usage.Op
 			LookbackSeconds: c.Usage.Aggregation.LookbackSeconds,
 			BackfillEnabled: c.Usage.Aggregation.BackfillEnabled,
 			BackfillMaxDays: c.Usage.Aggregation.BackfillMaxDays,
-			RecomputeDays:   c.Usage.Aggregation.RecomputeDays,
 			Retention: usage.DashboardAggregationRetentionConfig{
 				UsageLogsDays:         c.Usage.Retention.LogsDays,
 				UsageBillingDedupDays: c.Usage.Retention.BillingDedupDays,
@@ -163,7 +162,9 @@ func provideUsageAggregationRepository(db *sql.DB, calendar timezone.Calendar) u
 // provideUsageCleanupRepository constructs usage retention persistence with
 // shared Ent and SQL.
 func provideUsageCleanupRepository(client *dbent.Client, db *sql.DB) usage.UsageCleanupRepository {
-	return usagepg.NewUsageCleanupRepository(client, db)
+	store := usagepg.NewCleanupStoreWithSQL(client, db)
+	store.SetMaintenanceLocker(databaseHeavyMaintenanceLock(db))
+	return store
 }
 
 // provideUsageExportRepository constructs usage-export task persistence over
@@ -230,6 +231,7 @@ func provideUsageAggregation(repo usage.DashboardAggregationRepository, wheel *t
 	s.SetSingletonLocker(func(ctx context.Context, key, owner string, ttl time.Duration) (func(), bool) {
 		return provider.AcquireSingletonLease(ctx, cache, databaseAdvisoryLease(db), key, owner, ttl)
 	})
+	s.SetMaintenanceLocker(databaseHeavyMaintenanceLock(db))
 	s.SetPreAggregationSettings(settings)
 	return s
 }
@@ -237,7 +239,11 @@ func provideUsageAggregation(repo usage.DashboardAggregationRepository, wheel *t
 // provideUsageCleanup constructs usage retention work with time-wheel and
 // aggregation coordination.
 func provideUsageCleanup(repo usage.UsageCleanupRepository, wheel *timingwheel.Wheel, agg *usage.DashboardAggregationService, options *usage.Options) *usage.UsageCleanupService {
-	return usage.NewUsageCleanupService(repo, wheel, agg, options)
+	s := usage.NewUsageCleanupService(repo, wheel, agg, options)
+	if lockerProvider, ok := repo.(usage.MaintenanceLockProvider); ok {
+		s.SetMaintenanceLocker(lockerProvider.MaintenanceLocker())
+	}
+	return s
 }
 
 // provideUsageExport constructs background usage CSV export workers with shared

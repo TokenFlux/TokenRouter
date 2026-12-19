@@ -33,6 +33,9 @@ var (
 	// ErrExportActiveLimitExceeded marks an admission rejection when creating a
 	// pending export task would exceed the caller's active-task quota.
 	ErrExportActiveLimitExceeded = errors.New("usage export active task limit exceeded")
+	// ErrDatabaseMaintenanceBusy marks contention with another holder of the
+	// shared database-heavy maintenance lock.
+	ErrDatabaseMaintenanceBusy = errors.New("database maintenance task is running")
 )
 
 // Options carries application-owned dependencies and deployment settings for
@@ -66,10 +69,6 @@ type DashboardAggregationConfig struct {
 	// when positive. Nonpositive values leave TriggerBackfill's duration cap unset.
 	BackfillMaxDays int                                 // maximum manual backfill duration days
 	Retention       DashboardAggregationRetentionConfig // raw and rollup retention settings
-	// RecomputeDays schedules startup range work when positive and no
-	// multidimensional analytics repository is bound. The scheduler uses this
-	// deployment value only for that legacy startup path.
-	RecomputeDays int // legacy startup reverse-range days
 }
 type (
 	// DashboardAggregationRetentionConfig supplies retention ages for raw records
@@ -167,6 +166,14 @@ type (
 	// which the aggregation service defers until protected work returns; false
 	// skips that work.
 	SingletonLocker func(context.Context, string, string, time.Duration) (func(), bool)
+	// MaintenanceLocker attempts the shared database-heavy maintenance lock and
+	// returns its release callback, acquisition flag, and any storage error.
+	MaintenanceLocker func(context.Context) (func(), bool, error)
+	// MaintenanceLockProvider exposes an application-bound MaintenanceLocker from
+	// a usage repository adapter without altering Wire constructor signatures.
+	MaintenanceLockProvider interface {
+		MaintenanceLocker() MaintenanceLocker
+	}
 )
 
 // logUsage forwards component-tagged usage service diagnostics to logging.LegacyPrintf when no custom reporter is configured.

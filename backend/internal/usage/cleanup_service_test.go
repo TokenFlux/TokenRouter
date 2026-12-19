@@ -1205,3 +1205,34 @@ func TestUsageCleanupStopWaitsForManualDispatch(t *testing.T) {
 	svc.runOnce()
 	svc.Stop()
 }
+
+// TestUsageCleanupService_RunOnceRespectsMaintenanceLock verifies runOnce skips
+// claiming tasks when the database-heavy maintenance lock is busy and releases
+// the lock after executing a round.
+func TestUsageCleanupService_RunOnceRespectsMaintenanceLock(t *testing.T) {
+	now := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	task := &UsageCleanupTask{
+		ID:      7,
+		Status:  UsageCleanupStatusPending,
+		Filters: UsageCleanupFilters{StartTime: now.Add(-time.Hour), EndTime: now},
+	}
+	repo := &cleanupRepoStub{
+		claimQueue:  []*UsageCleanupTask{task},
+		deleteQueue: []cleanupDeleteResponse{{deleted: 0}},
+		statusByID:  map[int64]string{7: UsageCleanupStatusRunning},
+	}
+	svc := NewUsageCleanupService(repo, nil, nil, nil)
+	svc.SetMaintenanceLocker(func(context.Context) (func(), bool, error) {
+		return nil, false, nil
+	})
+	svc.runOnce()
+	require.Empty(t, repo.deleteCalls)
+
+	released := 0
+	svc.SetMaintenanceLocker(func(context.Context) (func(), bool, error) {
+		return func() { released++ }, true, nil
+	})
+	svc.runOnce()
+	require.Len(t, repo.deleteCalls, 1)
+	require.Equal(t, 1, released)
+}

@@ -130,6 +130,12 @@ type modelMetricsAggregationRepoTestStub struct {
 	modelMetricsCallback func(ctx context.Context, start, end time.Time) error // optional hourly metrics backfill hook
 }
 
+type maintenanceCleanupRepoStub struct {
+	DashboardAggregationRepository
+	recomputeCalls int
+	cleanupCalls   int
+}
+
 // RecomputeRange announces one repair query and blocks until its selected
 // release or context-cancellation case. The fixture is configured before its
 // single invocation, and cancellation is recorded atomically.
@@ -1263,4 +1269,80 @@ func TestPerformanceBackfillResumesAfterFailure(t *testing.T) {
 		require.Equal(t, now, repo.state.LiveWatermark)
 	}
 	require.False(t, svc.runPerformanceHistoricalBackfill(t.Context(), &state, now, oldest))
+}
+
+func (r *maintenanceCleanupRepoStub) RecomputeRange(context.Context, time.Time, time.Time) error {
+	r.recomputeCalls++
+	return nil
+}
+
+func (r *maintenanceCleanupRepoStub) CleanupAggregates(context.Context, time.Time, time.Time) error {
+	return nil
+}
+
+func (r *maintenanceCleanupRepoStub) CleanupUsageLogs(context.Context, time.Time) error {
+	r.cleanupCalls++
+	return nil
+}
+
+func (r *maintenanceCleanupRepoStub) CleanupUsageBillingDedup(context.Context, time.Time) error {
+	return nil
+}
+
+// TestDashboardAggregationService_RecomputeRangeUsesSingletonLease verifies
+// recomputeRange acquires and releases the distributed singleton lease and
+// returns errDashboardAggregationRunning when contended.
+func TestDashboardAggregationService_RecomputeRangeUsesSingletonLease(t *testing.T) {
+	repo := &maintenanceCleanupRepoStub{}
+	svc := NewDashboardAggregationService(repo, nil, nil)
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := start.Add(time.Hour)
+
+	svc.SetSingletonLocker(func(context.Context, string, string, time.Duration) (func(), bool) {
+		return nil, false
+	})
+	require.ErrorIs(t, svc.recomputeRange(context.Background(), start, end), errDashboardAggregationRunning)
+	require.Equal(t, 0, repo.recomputeCalls)
+
+	released := 0
+	svc.SetSingletonLocker(func(context.Context, string, string, time.Duration) (func(), bool) {
+		return func() { released++ }, true
+	})
+	require.NoError(t, svc.recomputeRange(context.Background(), start, end))
+	require.Equal(t, 1, repo.recomputeCalls)
+	require.Equal(t, 1, released)
+}
+
+// TestDashboardAggregationService_RetentionCleanupUsesMaintenanceLock verifies
+// usage_logs retention cleanup skips and preserves the retention schedule when
+// the shared maintenance lock is busy, and runs when acquired.
+func TestDashboardAggregationService_RetentionCleanupUsesMaintenanceLock(t *testing.T) {
+	repo := &maintenanceCleanupRepoStub{}
+	svc := NewDashboardAggregationService(repo, nil, &Options{
+		DashboardAgg: DashboardAggregationConfig{
+			Retention: DashboardAggregationRetentionConfig{
+				UsageLogsDays:         30,
+				UsageBillingDedupDays: 30,
+				HourlyDays:            30,
+				DailyDays:             30,
+			},
+		},
+	})
+	now := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+
+	svc.SetMaintenanceLocker(func(context.Context) (func(), bool, error) {
+		return nil, false, nil
+	})
+	svc.maybeCleanupRetention(context.Background(), now)
+	require.Equal(t, 0, repo.cleanupCalls)
+	require.True(t, svc.retentionCleanupDue(now))
+
+	released := 0
+	svc.SetMaintenanceLocker(func(context.Context) (func(), bool, error) {
+		return func() { released++ }, true, nil
+	})
+	svc.maybeCleanupRetention(context.Background(), now)
+	require.Equal(t, 1, repo.cleanupCalls)
+	require.Equal(t, 1, released)
+	require.False(t, svc.retentionCleanupDue(now))
 }

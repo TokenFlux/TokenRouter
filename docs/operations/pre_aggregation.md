@@ -41,11 +41,13 @@
 | `usage_group_model_metrics_hourly` | 按 `(bucket_start, group_id, model)` 汇总的模型广场运行指标小时表（仅统计已完成用户请求的 Token、TTFT、TPS 与总耗时加权中间量） |
 | `usage_analytics_aggregation_state` | 单行状态：实时水位、连续覆盖起点、原始数据起点、性能趋势覆盖起点、模型运行指标覆盖与回填游标、自动/手工回填游标及最近结果 |
 
+旧版双写边界：实时聚合、删除重算与周期清理仍在独立事务中同步维护 `usage_dashboard_{hourly,daily}{,_users}` 与 `usage_dashboard_aggregation_watermark`。单侧失败可能造成新旧套件短暂不一致，重算任务与定时任务共用同一分布式单例锁。
+
 维度与口径约定：
 
 - 聚合维度包含用户、计费用户、团队、API Key、分组、内部请求模型（已去复合前缀并经 Key 重定向，列名沿用 `requested_model`）、请求类型、流式标记、计费类型、计费模式、平台快照、入站端点与请求来源（用户/系统）。系统归属在多维桶用零标记；原始客户端模型、上游提供商、request ID、上游模型等未入表维度须走原始表。
 - 平台归属读取写入时的 `usage_logs.platform` 快照（未选定提供商为 `unknown`），后续提供商或分组调整不改历史归属。管理员仪表盘业务请求数、Token 和时延仅统计用户请求，提供商成本包含系统开销。
-- 实时推进与加锁：实时任务按周期运行并用 `lookback_seconds` 重算水位附近小时以吸收迟到记录；触及已闭合 UTC 日时同步重建日表。并发控制优先用 Redis 任务锁，不可用时回退 PostgreSQL advisory lock，叠加进程内原子标记防重入。
+- 实时推进与加锁：实时任务按周期运行并用 `lookback_seconds` 重算水位附近小时以吸收迟到记录；触及已闭合 UTC 日时同步重建日表。并发控制优先用 Redis 任务锁，不可用时回退 PostgreSQL advisory lock，叠加进程内原子标记防重入；删除重算同样持有该锁。
 
 <a id="usage_state_ownership"></a>
 ### 历史回填与状态所有权
@@ -91,6 +93,7 @@
 - [管理员性能趋势](../interfaces/http_api.md#usage_export_tasks_api)按查询时区合并 UTC 小时与原始首尾。按实际保留的小时范围修正覆盖起点。总耗时使用普通覆盖，首包／首字和 TPS 仅使用同时满足普通与性能覆盖的完整小时。性能尚未覆盖的旧小时从明细补算这两项，避免重复累计总耗时。先累加各自的和与样本数，再求均值。非整点时区直接读取明细。
 - 模型广场运行指标：按 `model_metrics_coverage_start` 与 `live_watermark` 读 `usage_group_model_metrics_hourly`，并以独立 2 秒预算补查未覆盖首尾原始表（首段缺口超 24 小时跳过扫描待后台回填；本地 2 秒超时且调用方未取消时记录限频告警并降级返回已加载聚合结果）。
 - 直接走 raw（非故障）：聚合关闭、覆盖不足 1 完整小时、按提供商/request ID/非请求模型筛选、目标统计无聚合实现。聚合 SQL 报错时透明重试完整 raw 查询（同操作告警限每分钟 1 次），不混加部分聚合与 raw 结果。
+- 旧表读取边界：`GetDashboardStats` 与 `GetDashboardPublicStats` 在 Usage 聚合开启时直接读取 `usage_dashboard_daily`/`usage_dashboard_hourly`（按本地整点对齐小时桶），不校验 `usage_analytics_*` 水位或拼接原始尾部；全局无筛选趋势仅在多维聚合不可用时回退旧表，带 `request_id` 的查询强制走原始表。
 
 ### Ops 查询路由
 

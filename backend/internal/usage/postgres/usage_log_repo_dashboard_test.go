@@ -128,3 +128,43 @@ func TestGetUserDashboardStatsUsesIndexableOwnedTeamScope(t *testing.T) {
 	require.Equal(t, int64(20), stats.Tpm)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
+
+// TestStartOfLocalHourNonWholeHourOffsets verifies local wall-clock hour starts
+// match PostgreSQL date_trunc('hour', ...) for half-hour and 45-minute zones.
+func TestStartOfLocalHourNonWholeHourOffsets(t *testing.T) {
+	ist := time.FixedZone("IST", 5*3600+30*60)
+	npt := time.FixedZone("NPT", 5*3600+45*60)
+
+	cases := []struct {
+		name string
+		loc  *time.Location
+		in   time.Time
+		want time.Time
+	}{
+		{
+			name: "UTC+5:30 before half-hour UTC boundary",
+			loc:  ist,
+			in:   time.Date(2026, 1, 1, 0, 15, 0, 0, time.UTC), // 05:45+05:30
+			want: time.Date(2026, 1, 1, 5, 0, 0, 0, ist),       // 2025-12-31T23:30:00Z
+		},
+		{
+			name: "UTC+5:45",
+			loc:  npt,
+			in:   time.Date(2026, 1, 1, 0, 30, 0, 0, time.UTC), // 06:15+05:45
+			want: time.Date(2026, 1, 1, 6, 0, 0, 0, npt),       // 2026-01-01T00:15:00Z
+		},
+		{
+			name: "UTC",
+			loc:  time.UTC,
+			in:   time.Date(2026, 1, 1, 12, 59, 59, 0, time.UTC),
+			want: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := startOfLocalHour(tc.in, tc.loc)
+			require.True(t, tc.want.Equal(got), "got %s, want %s", got, tc.want)
+			require.Equal(t, tc.want.Location(), got.Location())
+		})
+	}
+}

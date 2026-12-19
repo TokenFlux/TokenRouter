@@ -345,11 +345,10 @@ func (r *Store) GetUsageTrendWithUsageFilters(ctx context.Context, startTime, en
 // query paths.
 //
 // A global legacy hour/day check considers the selectors in
-// shouldUsePreaggregatedTrend and a separate zero-team condition. Request ID is
-// applied when raw SQL executes, but is absent from that legacy eligibility
-// check. Raw actor/team branches stay disjoint, RequestType precedes Stream,
-// and dates use the SQL session zone. A request-ID-only query can consequently
-// return global legacy buckets when they are nonempty.
+// shouldUsePreaggregatedTrend and a separate zero-team condition, excluding
+// request-ID-filtered queries so they always reach raw SQL. Raw actor/team
+// branches stay disjoint, RequestType precedes Stream, and dates use the SQL
+// session zone.
 func (r *Store) getUsageTrendWithFilters(ctx context.Context, startTime, endTime time.Time, granularity string, filters UsageLogFilters) (results []TrendDataPoint, err error) {
 	requestID := strings.TrimSpace(filters.RequestID)
 
@@ -362,9 +361,8 @@ func (r *Store) getUsageTrendWithFilters(ctx context.Context, startTime, endTime
 	} else if aggregateErr != nil {
 		r.logUsageAnalyticsFallback("usage_trend", aggregateErr)
 	}
-	// Legacy buckets use this represented-selector check plus filters.TeamID. Request
-	// identity is absent from that check and reaches the raw predicate only if raw
-	// SQL executes.
+	// Legacy buckets only match global queries with no unrepresented selectors
+	// (including request ID) and a zero team filter.
 	if filters.TeamID == 0 && shouldUsePreaggregatedTrend(granularity, filters) {
 		// Legacy bucket errors or empty results move to raw SQL; only a nonempty
 		// successful bucket result ends this path before raw filtering.
@@ -459,14 +457,14 @@ func (r *Store) getUsageTrendWithFilters(ctx context.Context, startTime, endTime
 }
 
 // shouldUsePreaggregatedTrend checks the represented selectors for legacy global
-// hour/day eligibility. It returns true only when those selectors are absent;
-// team and request identity are excluded from this check. The caller checks
-// team separately and applies request identity only on its raw path.
+// hour/day eligibility. It returns true only when those selectors (including
+// trimmed RequestID) are absent; the caller checks team separately.
 func shouldUsePreaggregatedTrend(granularity string, filters UsageLogFilters) bool {
 	if granularity != "day" && granularity != "hour" {
 		return false
 	}
-	return !filters.PersonalOnly &&
+	return strings.TrimSpace(filters.RequestID) == "" &&
+		!filters.PersonalOnly &&
 		!filters.IncludeOwnedTeam &&
 		filters.UserID == 0 &&
 		filters.APIKeyID == 0 &&

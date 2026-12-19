@@ -42,8 +42,9 @@ type UsageCleanupService struct {
 	timingWheel TimingWheel            // recurring cleanup callback scheduler
 	// dashboard requests repair after a completed scan or observed deletion.
 	// Nil skips that request while repository task-state handling still runs.
-	dashboard *DashboardAggregationService // optional deleted range repair service
-	cfg       *Options                     // cleanup configuration and reporting options
+	dashboard         *DashboardAggregationService // optional deleted range repair service
+	cfg               *Options                     // cleanup configuration and reporting options
+	maintenanceLocker MaintenanceLocker            // optional database-heavy maintenance lock callback
 
 	// running admits one local claim and execution round through
 	// compare-and-swap. Competing immediate dispatch and recurring callbacks
@@ -117,6 +118,16 @@ func describeUsageCleanupFilters(filters UsageCleanupFilters) string {
 		parts = append(parts, fmt.Sprintf("billing_type=%d", *filters.BillingType))
 	}
 	return strings.Join(parts, " ")
+}
+
+// SetMaintenanceLocker binds the shared database-heavy maintenance lock before
+// Start so cleanup task rounds skip claiming work while backup, restore, or
+// system operations are active.
+func (s *UsageCleanupService) SetMaintenanceLocker(locker MaintenanceLocker) {
+	if s == nil {
+		return
+	}
+	s.maintenanceLocker = locker
 }
 
 // Start registers one recurring cleanup callback when dependencies and
@@ -268,6 +279,21 @@ func (s *UsageCleanupService) runOnce() {
 	}
 	ctx, cancel := context.WithTimeout(parent, svc.taskTimeout())
 	defer cancel()
+
+	if svc.maintenanceLocker != nil {
+		releaseMaintenance, acquired, lockErr := svc.maintenanceLocker(ctx)
+		if lockErr != nil {
+			s.logMessage("service.usage_cleanup", "[UsageCleanup] run_once skipped: acquire maintenance lock failed: %v", lockErr)
+			return
+		}
+		if !acquired {
+			s.logMessage("service.usage_cleanup", "[UsageCleanup] run_once skipped: database maintenance task is running")
+			return
+		}
+		if releaseMaintenance != nil {
+			defer releaseMaintenance()
+		}
+	}
 
 	// Use the worker-round timeout for stale-running reclamation as well, so a
 	// replacement claimant can recover tasks whose earlier round exhausted that

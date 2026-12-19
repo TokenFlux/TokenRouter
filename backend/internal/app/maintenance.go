@@ -16,6 +16,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	oh "github.com/TokenFlux/TokenRouter/internal/ops/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/ops/maintenance"
+	opspostgres "github.com/TokenFlux/TokenRouter/internal/ops/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
@@ -39,7 +40,7 @@ func provideBackup(settings *settings.Store, cfg *config.Config, cipher identity
 		if db == nil {
 			return func() {}, true, nil
 		}
-		return pg.TryAcquireDBAdvisoryLockWithError(ctx, db, pg.HashAdvisoryLockID("maintenance:database-heavy"))
+		return opspostgres.TryAcquireDatabaseHeavyLock(ctx, db)
 	}
 	options := backup.Options{
 		Log:                     logging.LegacyPrintf,
@@ -77,6 +78,12 @@ func provideSystemLock(db *sql.DB, cfg *config.Config) *maintenance.SystemOperat
 		// Lock processing and expiry budgets convert configuration seconds to durations.
 		ProcessingTimeout:  time.Duration(cfg.Idempotency.ProcessingTimeoutSeconds) * time.Second,
 		SystemOperationTTL: time.Duration(cfg.Idempotency.SystemOperationTTLSeconds) * time.Second,
+		AcquireMaintenanceLock: func(ctx context.Context) (func(), bool, error) {
+			if db == nil {
+				return func() {}, true, nil
+			}
+			return pg.TryAcquireDBAdvisoryLockWithError(ctx, db, pg.HashAdvisoryLockID(maintenance.DatabaseHeavyLockName))
+		},
 	})
 }
 
@@ -91,6 +98,18 @@ func provideSystemOperations(update *maintenance.UpdateService, lock *maintenanc
 	manager.Register(lifecycle.Hook{Name: "SystemMaintenanceAdmission", StartOrder: 980, StopOrder: 14, Stop: func(ctx context.Context) error { core.BeginStop(); return nil }})
 	manager.Register(lifecycle.Hook{Name: "SystemMaintenanceOperations", StartOrder: 980, StopOrder: 17, Stop: core.StopContext})
 	return core
+}
+
+// databaseHeavyMaintenanceLock returns nil when no SQL pool is supplied, or a
+// callback that acquires the shared database-heavy advisory lock after
+// confirming no active global system operation lock is held.
+func databaseHeavyMaintenanceLock(db *sql.DB) func(context.Context) (func(), bool, error) {
+	if db == nil {
+		return nil
+	}
+	return func(ctx context.Context) (func(), bool, error) {
+		return opspostgres.TryAcquireDatabaseHeavyLock(ctx, db)
+	}
 }
 
 // provideSystemHTTP combines release updates and maintenance operations for

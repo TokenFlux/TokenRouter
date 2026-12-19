@@ -35,7 +35,7 @@ import (
 // retention frequency and singleton lease lifetime.
 const (
 	defaultDashboardAggregationTimeout         = 2 * time.Minute  // scheduled and state operation timeout
-	defaultDashboardAggregationBackfillTimeout = 30 * time.Minute // legacy backfill and repair timeout
+	defaultDashboardAggregationBackfillTimeout = 30 * time.Minute // deletion repair timeout
 	dashboardAggregationRetentionInterval      = 6 * time.Hour    // successful retention cleanup retry interval
 	dashboardAggregationPartitionInterval      = 6 * time.Hour    // successful partition check interval while paused
 	dashboardAggregationSchedulerTick          = 30 * time.Second // runtime schedule eligibility check interval
@@ -167,8 +167,9 @@ type DashboardAggregationService struct {
 	// locker is bound before concurrent scheduled work. Nil uses local admission
 	// alone; successful configured acquisition returns a release callback held
 	// through that scheduled round.
-	locker     SingletonLocker // optional distributed singleton lease function
-	instanceID string          // singleton lease owner identifier
+	locker            SingletonLocker   // optional distributed singleton lease function
+	maintenanceLocker MaintenanceLocker // optional database-heavy maintenance lock callback
+	instanceID        string            // singleton lease owner identifier
 	// backfillBudget replaces the normal historical work budget when positive
 	// for tests. Zero and negative overrides keep the ten-second production
 	// round allowance.
@@ -226,6 +227,15 @@ func (s *DashboardAggregationService) SetPreAggregationSettings(settings Aggrega
 // scheduled round.
 func (s *DashboardAggregationService) SetSingletonLocker(locker SingletonLocker) { s.locker = locker }
 
+// SetMaintenanceLocker binds the shared database-heavy maintenance lock held
+// while dropping obsolete usage_logs partitions or batch-deleting expired rows.
+func (s *DashboardAggregationService) SetMaintenanceLocker(locker MaintenanceLocker) {
+	if s == nil {
+		return
+	}
+	s.maintenanceLocker = locker
+}
+
 // Start opens runtime task admission once and registers scheduled work when
 // deployment and dependencies permit it. Bind dependencies on a nonnil
 // receiver and complete Start before beginning StopContext; recurring callback
@@ -253,10 +263,6 @@ func (s *DashboardAggregationService) Start() {
 	if !s.cfg.Enabled {
 		s.logMessage("service.dashboard_aggregation", "[DashboardAggregation] Aggregation job is disabled")
 		return
-	}
-
-	if s.cfg.RecomputeDays > 0 && s.analyticsRepo == nil {
-		s.runBackground(s.recomputeRecentDays)
 	}
 
 	s.timingWheel.ScheduleRecurring("dashboard:aggregation", dashboardAggregationSchedulerTick, func() {
@@ -371,32 +377,10 @@ func (s *DashboardAggregationService) TriggerRecomputeRange(start, end time.Time
 	return nil
 }
 
-// recomputeRecentDays requests legacy startup aggregation for the configured
-// positive recent-day count. It uses a runtime-derived thirty-minute context
-// and logs failures; disabled or nonpositive startup ranges return
-// immediately.
-func (s *DashboardAggregationService) recomputeRecentDays() {
-	days := s.cfg.RecomputeDays
-	if days <= 0 {
-		return
-	}
-	now := time.Now().UTC()
-	start := now.AddDate(0, 0, -days)
-
-	ctx, cancel := context.WithTimeout(s.operationContext(), defaultDashboardAggregationBackfillTimeout)
-	defer cancel()
-	// Startup backfill reports range or admission failure and leaves later
-	// scheduled rounds available to maintain live data under their own range.
-	if err := s.backfillRange(ctx, start, now); err != nil {
-		s.logMessage("service.dashboard_aggregation", "[INFO] [DashboardAggregation] Failed to start recalculation: %v", err)
-		return
-	}
-}
-
-// recomputeRange repairs dashboard and optional multidimensional rollups
-// under one local admission slot. A competing job returns
-// errDashboardAggregationRunning, and every admitted path releases the flag
-// when it ends.
+// recomputeRange repairs dashboard and optional multidimensional rollups under
+// both the local admission slot and the configured singleton lease. A competing
+// local or distributed job returns errDashboardAggregationRunning, and every
+// admitted path releases both guards when it ends.
 //
 // Dashboard repair executes before multidimensional repair. The second error
 // can therefore follow completed dashboard work; the service returns that
@@ -410,6 +394,16 @@ func (s *DashboardAggregationService) recomputeRange(ctx context.Context, start,
 		return errDashboardAggregationRunning
 	}
 	defer atomic.StoreInt32(&s.running, 0)
+
+	// Acquire the distributed singleton lease so cleanup repair cannot race with
+	// scheduled aggregation or backfill running on another instance.
+	release, ok := s.acquireSingleton(ctx)
+	if !ok {
+		return errDashboardAggregationRunning
+	}
+	if release != nil {
+		defer release()
+	}
 
 	jobStart := time.Now().UTC()
 	// Dashboard repair finishes before analytics repair begins. A later
@@ -555,61 +549,6 @@ func (s *DashboardAggregationService) runScheduledMaintenance() {
 	now = time.Now().UTC()
 	s.maybeEnsureUsageLogsPartitions(ctx, now)
 	s.maybeCleanupRetention(ctx, now)
-}
-
-// backfillRange aggregates a legacy range through UTC-day-sized windows under
-// local admission. It rejects nonincreasing bounds and expands the requested
-// start back to its UTC midnight before selecting the first window.
-//
-// Each window finishes before the cursor advances to the next, leaving
-// earlier work completed if a later query fails. The end watermark is
-// attempted after all windows succeed; its failure is logged rather than
-// returned. Retention runs afterward using the requested end, and
-// context-aware repository operations determine cancellation of this
-// sequence.
-func (s *DashboardAggregationService) backfillRange(ctx context.Context, start, end time.Time) error {
-	// Admit one local range-writing sequence and release its flag on every exit.
-	// Competing scheduled or repair tasks leave this active sequence in control of progress.
-	if !atomic.CompareAndSwapInt32(&s.running, 0, 1) {
-		return errDashboardAggregationRunning
-	}
-	defer atomic.StoreInt32(&s.running, 0)
-
-	jobStart := time.Now().UTC()
-	startUTC := start.UTC()
-	endUTC := end.UTC()
-	if !endUTC.After(startUTC) {
-		return errors.New("invalid backfill time range")
-	}
-
-	// UTC-day windows begin at midnight, expanding an intraday requested start.
-	cursor := truncateToDayUTC(startUTC)
-	for cursor.Before(endUTC) {
-		windowEnd := cursor.Add(24 * time.Hour)
-		if windowEnd.After(endUTC) {
-			windowEnd = endUTC
-		}
-		if err := s.aggregateRange(ctx, cursor, windowEnd); err != nil {
-			return err
-		}
-		cursor = windowEnd
-	}
-
-	// Advance the legacy end watermark after every selected window has succeeded.
-	// Failed publication is logged while a later round can repeat those completed windows.
-	updateErr := s.repo.UpdateAggregationWatermark(ctx, endUTC)
-	if updateErr != nil {
-		s.logMessage("service.dashboard_aggregation", "[INFO] [DashboardAggregation] Failed to update watermark: %v", updateErr)
-	}
-	s.logMessage("service.dashboard_aggregation", "[DashboardAggregation] Backfill aggregation completed (start=%s end=%s duration=%s watermark_updated=%t)",
-		startUTC.Format(time.RFC3339),
-		endUTC.Format(time.RFC3339),
-		time.Since(jobStart).String(),
-		updateErr == nil,
-	)
-
-	s.maybeCleanupRetention(ctx, endUTC)
-	return nil
 }
 
 // aggregateRange writes dashboard and multidimensional rollups for an
@@ -792,7 +731,7 @@ func (s *DashboardAggregationService) maybeCleanupRetention(ctx context.Context,
 			aggErr = analyticsErr
 		}
 	}
-	usageErr := s.repo.CleanupUsageLogs(ctx, usageCutoff)
+	usageErr := s.cleanupUsageLogsWithMaintenanceLock(ctx, usageCutoff)
 	if usageErr != nil {
 		s.logMessage("service.dashboard_aggregation", "[INFO] [DashboardAggregation] usage_logs retention cleanup failed: %v", usageErr)
 	}
@@ -1502,6 +1441,24 @@ func (s *DashboardAggregationService) operationContext() context.Context {
 		return s.runCtx
 	}
 	return context.Background()
+}
+
+// cleanupUsageLogsWithMaintenanceLock acquires the shared database-heavy
+// maintenance lock around raw usage_logs partition drops and batch deletion.
+func (s *DashboardAggregationService) cleanupUsageLogsWithMaintenanceLock(ctx context.Context, cutoff time.Time) error {
+	if s.maintenanceLocker != nil {
+		release, acquired, err := s.maintenanceLocker(ctx)
+		if err != nil {
+			return fmt.Errorf("acquire maintenance lock: %w", err)
+		}
+		if !acquired {
+			return ErrDatabaseMaintenanceBusy
+		}
+		if release != nil {
+			defer release()
+		}
+	}
+	return s.repo.CleanupUsageLogs(ctx, cutoff)
 }
 
 // acquireSingleton requests the configured distributed lease for this runtime
