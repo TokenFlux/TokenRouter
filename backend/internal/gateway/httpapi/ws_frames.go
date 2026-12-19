@@ -6,6 +6,7 @@ import (
 	coderws "github.com/coder/websocket"
 
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // ws_frames.go adapts coder/websocket connections to the gateway frame
@@ -15,13 +16,22 @@ import (
 // preserving synchronous read, write and close results, so the controller can
 // decide cancellation and cleanup using the returned errors.
 
-// The interface assertion checks that the transport adapter covers ingress
-// frame writes and close operations in addition to controlled client reads.
-var _ gatewayws.ClientSocket = WSClientFrames{}
+// The interface assertions check that the transport adapters cover ingress
+// client-socket and upstream frame-connection operations.
+var (
+	_ gatewayws.ClientSocket = WSClientFrames{}
+	_ upstream.FrameConn     = wsUpstreamFrames{}
+)
 
 // WSClientFrames adapts coder/websocket frame and close enums to gateway integers.
 type WSClientFrames struct {
 	Conn *coderws.Conn // required bound WebSocket connection
+}
+
+// wsUpstreamFrames adapts WSClientFrames to upstream.FrameConn for bidirectional
+// WebSocket relays such as Grok Realtime.
+type wsUpstreamFrames struct {
+	WSClientFrames
 }
 
 // Read waits synchronously for a frame from the bound WebSocket. The connection
@@ -50,3 +60,22 @@ func (c WSClientFrames) Close(status int, reason string) error {
 // finish. It requires a connection and returns the library result, allowing the
 // gateway read controller to join an outstanding frame read.
 func (c WSClientFrames) CloseNow() error { return c.Conn.CloseNow() }
+
+// FrameConn returns an upstream.FrameConn view backed by c whose Close invokes
+// CloseNow.
+func (c WSClientFrames) FrameConn() upstream.FrameConn { return wsUpstreamFrames{WSClientFrames: c} }
+
+// ReadFrame waits synchronously for the next client WebSocket frame and converts
+// its integer type into upstream.FrameKind.
+func (c wsUpstreamFrames) ReadFrame(ctx context.Context) (upstream.FrameKind, []byte, error) {
+	kind, data, err := c.Read(ctx)
+	return upstream.FrameKind(kind), data, err
+}
+
+// WriteFrame sends an upstream frame kind through the underlying WSClientFrames.
+func (c wsUpstreamFrames) WriteFrame(ctx context.Context, kind upstream.FrameKind, data []byte) error {
+	return c.Write(ctx, int(kind), data)
+}
+
+// Close immediately tears down the bound client WebSocket transport.
+func (c wsUpstreamFrames) Close() error { return c.CloseNow() }

@@ -123,12 +123,6 @@ type AuxiliaryHandler struct {
 	ports AuxiliaryHTTPPorts // required auxiliary HTTP operations
 }
 
-// mediaClientFrames adapts the accepted client WebSocket to the upstream
-// frame interface.
-type mediaClientFrames struct {
-	conn *websocket.Conn // accepted client WebSocket transport
-}
-
 // EmbeddingHTTPExecution adds terminal HTTP presentation to the media
 // Embeddings attempt operations.
 type EmbeddingHTTPExecution interface {
@@ -370,10 +364,13 @@ func (h *AuxiliaryHandler) GrokVoice(c *gin.Context, endpoint string) {
 }
 
 // GrokRealtime admits a WebSocket request and opens a Grok upstream before
-// accepting the client connection. It requires group, dependencies and
-// funding; a blank model selects grok-voice-latest. Upstream admission
-// distinguishes wait rejection, absent candidates and failed dialing,
-// returning a lease that owns connection and provider cleanup.
+// accepting the client connection. It requires group, user subject,
+// dependencies, a user concurrency slot, and funding; a blank model selects
+// grok-voice-latest. Model observation and group route planning run before user
+// admission so group mapping and whitelist enforcement apply during selection.
+// Upstream admission distinguishes wait rejection, absent candidates and failed
+// dialing within the configured switch budget, returning a lease that owns
+// connection and provider cleanup.
 //
 // The HTTP path keeps that lease until relay returns and closes the client
 // transport separately. Elapsed time begins after the client upgrade.
@@ -388,17 +385,44 @@ func (h *AuxiliaryHandler) GrokRealtime(c *gin.Context) {
 	}
 	defer done()
 
-	if c == nil || c.Request == nil || !mediaWebsocketUpgrade(c.Request) {
+	if c == nil || c.Request == nil || !IsResponsesWSUpgrade(c.Request) {
 		h.ports.Error(c, 426, "invalid_request_error", "WebSocket upgrade required (Upgrade: websocket)")
 		return
 	}
+	admitStarted := time.Now()
 	access, ok := h.ports.Access(c)
 	if !ok || !access.HasGroup {
 		h.ports.Error(c, 404, "not_found_error", "Realtime API is not supported for this platform")
 		return
 	}
-	if !h.ports.Dependencies(c, nil) {
+	subject, ok := h.ports.Subject(c)
+	if !ok {
+		h.ports.Error(c, 500, "api_error", "User context not found")
 		return
+	}
+	log := h.ports.Logger(c, "handler.openai_gateway.grok_realtime", zap.Int64("user_id", subject.UserID), zap.Int64("api_key_id", access.ID), zap.Any("group_id", access.GroupID))
+	if !h.ports.Dependencies(c, log) {
+		return
+	}
+	model := strings.TrimSpace(c.Query("model"))
+	if model == "" {
+		model = "grok-voice-latest"
+	}
+	log = log.With(zap.String("model", model))
+	h.ports.ObserveRequest(c, model, false, true)
+	_, mapping := h.ports.Plan(c, model, true)
+	h.ports.AuthLatency(c, time.Since(admitStarted))
+	routingModel := strings.TrimSpace(mapping.MappedModel)
+	if routingModel == "" {
+		routingModel = model
+	}
+	streamStarted := false
+	releaseUser, ok := h.ports.AcquireUser(c, subject, false, &streamStarted, log)
+	if !ok {
+		return
+	}
+	if releaseUser != nil {
+		defer releaseUser()
 	}
 	if f := h.ports.Billing(c); f != nil {
 		if f.RetryAfter > 0 {
@@ -407,13 +431,8 @@ func (h *AuxiliaryHandler) GrokRealtime(c *gin.Context) {
 		h.ports.Error(c, f.Status, f.Code, f.Message)
 		return
 	}
-	log := h.ports.Logger(c, "handler.openai_gateway.grok_realtime")
-	model := c.Query("model")
-	if strings.TrimSpace(model) == "" {
-		model = "grok-voice-latest"
-	}
 	p := h.ports.NewRealtime(c, log)
-	admitted := realtime.OpenRealtime(c.Request.Context(), model, h.ports.RealtimeDialTimeout(), p)
+	admitted := realtime.OpenRealtime(c.Request.Context(), routingModel, h.ports.RealtimeDialTimeout(), h.ports.MaxSwitches(), p)
 	if admitted.WaitRejected {
 		return
 	}
@@ -435,7 +454,7 @@ func (h *AuxiliaryHandler) GrokRealtime(c *gin.Context) {
 	}
 	defer func() { _ = conn.CloseNow() }()
 	started := time.Now()
-	observed, err := p.Relay(c.Request.Context(), mediaClientFrames{conn}, lease.Conn)
+	observed, err := p.Relay(c.Request.Context(), WSClientFrames{Conn: conn}.FrameConn(), lease.Conn)
 	elapsed := time.Since(started)
 	if err != nil {
 		log.Info("grok_realtime.proxy_failed", zap.Error(err))
@@ -449,34 +468,4 @@ func (h *AuxiliaryHandler) GrokRealtime(c *gin.Context) {
 	if realtime.RealtimeAudioUsage(elapsed, observed) != nil {
 		p.CompleteRealtime(c.Request.Context(), lease.Provider, model, elapsed)
 	}
-}
-
-// ReadFrame returns the next client WebSocket payload with its upstream frame
-// kind.
-func (c mediaClientFrames) ReadFrame(ctx context.Context) (upstream.FrameKind, []byte, error) {
-	kind, data, err := c.conn.Read(ctx)
-	return upstream.FrameKind(kind), data, err
-}
-
-// WriteFrame sends an upstream frame kind as the corresponding WebSocket
-// message.
-func (c mediaClientFrames) WriteFrame(ctx context.Context, kind upstream.FrameKind, data []byte) error {
-	return c.conn.Write(ctx, websocket.MessageType(kind), data)
-}
-
-// Close immediately tears down the accepted client WebSocket transport.
-func (c mediaClientFrames) Close() error { return c.conn.CloseNow() }
-
-// mediaWebsocketUpgrade checks Upgrade and Connection headers for the
-// Realtime entry. Nil requests reject; Upgrade is trimmed and compared
-// case-insensitively, while Connection uses a lowercase substring check for
-// upgrade.
-func mediaWebsocketUpgrade(r *http.Request) bool {
-	if r == nil {
-		return false
-	}
-	if !strings.EqualFold(strings.TrimSpace(r.Header.Get("Upgrade")), "websocket") {
-		return false
-	}
-	return strings.Contains(strings.ToLower(strings.TrimSpace(r.Header.Get("Connection"))), "upgrade")
 }

@@ -80,3 +80,28 @@ func TestApplyAPIKeyModelRedirectReusesValidationMemoOnUnmatchedPrimaryModel(t *
 	require.NoError(t, requeststate.ValidateRequestObject(c.Request.Context(), body))
 	require.Equal(t, 1, requeststate.BodyValidationRuns(c.Request.Context()))
 }
+
+// TestApplyAPIKeyModelRedirectRealtimeQueryParam redirects GET /v1/realtime
+// and /realtime query models, attaches the redirect trace and telemetry client
+// model, and leaves c.Writer unwrapped so WebSocket hijacking remains intact.
+func TestApplyAPIKeyModelRedirectRealtimeQueryParam(t *testing.T) {
+	apiKey := &apikey.APIKey{ModelMapping: map[string]string{
+		"voice-alias": "grok-voice-latest",
+	}}
+	for _, path := range []string{"/v1/realtime?model=voice-alias", "/realtime?model=voice-alias"} {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodGet, path, nil)
+		origWriter := c.Writer
+
+		gotModel, isGemini, ok := ApiKeyRequestModel(c)
+		require.True(t, ok)
+		require.False(t, isGemini)
+		require.Equal(t, "voice-alias", gotModel)
+
+		ApplyAPIKeyModelRedirect(c, apiKey)
+		require.Equal(t, "grok-voice-latest", c.Request.URL.Query().Get("model"))
+		require.Equal(t, "voice-alias", c.Request.Context().Value(telemetry.ClientModel))
+		require.Same(t, origWriter, c.Writer)
+	}
+}

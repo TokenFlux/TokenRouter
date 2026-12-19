@@ -54,6 +54,20 @@ func ApplyAPIKeyModelRedirect(c *gin.Context, apiKey *apikey.APIKey) {
 	if c == nil || c.Request == nil || apiKey == nil || len(apiKey.ModelMapping) == 0 {
 		return
 	}
+	if c.Request.URL != nil && c.Request.Method == http.MethodGet && IsRealtimeEndpoint(c.Request.URL.Path) {
+		sourceModel := strings.TrimSpace(c.Request.URL.Query().Get("model"))
+		if sourceModel == "" {
+			return
+		}
+		ctx, targetModel := APIKeyModelRedirectContext(c.Request.Context(), apiKey, sourceModel)
+		if targetModel != sourceModel {
+			query := c.Request.URL.Query()
+			query.Set("model", targetModel)
+			c.Request.URL.RawQuery = query.Encode()
+			c.Request = c.Request.WithContext(ctx)
+		}
+		return
+	}
 	ensureRequestValidationMemo(c)
 
 	sourceModel, geminiModel, ok := ApiKeyRequestModel(c)
@@ -93,6 +107,10 @@ func ApiKeyRequestModel(c *gin.Context) (string, bool, bool) {
 	if IsGeminiNativeModelEndpoint(c.Request.URL.Path) {
 		model, err := CompositeGeminiModelFromParams(c)
 		return model, true, err == nil && strings.TrimSpace(model) != ""
+	}
+	if c.Request.Method == http.MethodGet && IsRealtimeEndpoint(c.Request.URL.Path) {
+		model := strings.TrimSpace(c.Request.URL.Query().Get("model"))
+		return model, false, model != ""
 	}
 	model, err := CompositeModelFromRequest(c.Request)
 	return model, false, err == nil && strings.TrimSpace(model) != ""

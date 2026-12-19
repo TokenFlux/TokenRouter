@@ -11,6 +11,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/modeltrace"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -350,43 +351,33 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 		}
 	}
 	ctx = p.Guardian(ctx, firstMessage, reqModel)
-	maxProviderSwitches := in.MaxProviderSwitches
-	switchCount := 0
-	failedProviderIDs := make(map[int64]struct{})
-	var lastFailoverErr *EntryFailure
+	failoverState := failover.NewFailoverState[*EntryFailure](max(in.MaxProviderSwitches, 0))
 	wsAttemptMessage := append([]byte(nil), firstMessage...)
 	selectionModel := reqModel
 	// Provider replacement releases its slot before another selection but
-	// preserves the logical request's Key reservation; cancellation and the switch
-	// budget decide whether selection continues.
+	// preserves the logical request's Key reservation; shared FailoverState
+	// enforces cancellation, Retry-After windows, and the switch budget.
 	handleWSFailover := func(selection *EntrySelection, provider *EntryProvider, failoverErr *EntryFailure) bool {
 		if ctx.Err() != nil {
 			return false
 		}
 		if failoverErr.ReportScheduleFailure {
-			selection.Target.Report(selection.Target.MappedModel(groupMappingWS.MappedModel), false, nil)
+			selection.Target.Report(selection.Target.MappedModel(initialSchedulingCtx, groupMappingWS.MappedModel), false, nil)
 		}
 		releaseProviderSlot()
-		if !failoverErr.RetryNext {
-			p.CloseFailover(failoverErr)
-			return false
-		}
-		if ctx.Err() != nil {
+		decision := failoverState.Recover(ctx, nil, failover.Recovery{ProviderID: provider.ID}, failoverErr)
+		if decision.Action != failover.SwitchProvider {
+			if ctx.Err() == nil {
+				p.CloseFailover(failoverErr)
+			}
 			return false
 		}
 		selection.Target.Switched()
-		failedProviderIDs[provider.ID] = struct{}{}
-		lastFailoverErr = failoverErr
-		if switchCount >= maxProviderSwitches {
-			p.CloseFailover(failoverErr)
-			return false
-		}
-		switchCount++
 		reqLog.Warn("openai.websocket_upstream_failover_switching",
 			EntryInt64("provider_id", provider.ID),
 			EntryInt("upstream_status", failoverErr.StatusCode),
-			EntryInt("switch_count", switchCount),
-			EntryInt("max_switches", maxProviderSwitches),
+			EntryInt("switch_count", failoverState.SwitchCount),
+			EntryInt("max_switches", failoverState.MaxSwitches),
 		)
 		if ctx.Err() != nil {
 			return false
@@ -403,33 +394,33 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 		if ctx.Err() != nil {
 			return
 		}
-		reqLog.Debug("openai.websocket_provider_selecting", EntryInt("excluded_provider_count", len(failedProviderIDs)))
+		reqLog.Debug("openai.websocket_provider_selecting", EntryInt("excluded_provider_count", len(failoverState.FailedProviderIDs)))
 		// Selection and forwarding belong to the same logical turn. Reuse its
 		// attribute session before inspecting candidates, including after provider failover.
 		attemptRecords := requestRecords.attempt()
 		selectionCtx := attemptRecords.context(initialSchedulingCtx, 1)
 		selectionCtx = gatewayimage.WithResponsesImageSelection(selectionCtx, wsAttemptMessage, in.Codex)
-		selection, scheduleDecision, err := p.Select(selectionCtx, previousResponseID, sessionHash, selectionModel, failedProviderIDs, requiredCapability, previousResponseCanMove, requestPlatform)
+		selection, scheduleDecision, err := p.Select(selectionCtx, previousResponseID, sessionHash, selectionModel, failoverState.FailedProviderIDs, requiredCapability, previousResponseCanMove, requestPlatform)
 		if err != nil {
 			reqLog.Warn("openai.websocket_provider_select_failed",
 				EntryError(p.SelectionLogError(err, requestPlatform)),
-				EntryInt("excluded_provider_count", len(failedProviderIDs)),
+				EntryInt("excluded_provider_count", len(failoverState.FailedProviderIDs)),
 			)
 			if local := EntryModelAttributeClose(err); local.Present {
 				p.PolicyDenied()
 				p.Close(local.Status, local.Reason)
 				return
 			}
-			if lastFailoverErr != nil {
-				p.CloseFailover(lastFailoverErr)
+			if failoverState.LastFailoverErr != nil {
+				p.CloseFailover(failoverState.LastFailoverErr)
 			} else {
 				p.Close(1013, "no available provider")
 			}
 			return
 		}
 		if selection == nil || selection.Provider == nil {
-			if lastFailoverErr != nil {
-				p.CloseFailover(lastFailoverErr)
+			if failoverState.LastFailoverErr != nil {
+				p.CloseFailover(failoverState.LastFailoverErr)
 			} else {
 				p.Close(1013, "no available provider")
 			}
@@ -731,7 +722,8 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 				// Record retry classification before releasing the Key reservation: a
 				// failed attempt that can select another provider retains the same logical
 				// turn identity and allowance.
-				_, requestRetry := p.Failover(turnErr)
+				turnFailover, requestRetry := p.Failover(turnErr)
+				requestRetry = requestRetry && turnFailover != nil && turnFailover.RetryNext
 				requestCtx := attemptRecords.finish(contextForAttempt(), capture, provider.ID, provider.Platform, turnErr != nil && requestRetry)
 				if turnErr == nil || !requestRetry {
 					releaseKey()
@@ -798,7 +790,7 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 				// Use provider mapping when the result omits its upstream model, keeping
 				// health feedback attached to the selected turn's scheduling identity.
 				if scheduleModel == "" {
-					scheduleModel = selection.Target.MappedModel(turnGroupMapping.MappedModel)
+					scheduleModel = selection.Target.MappedModel(turnCtx, turnGroupMapping.MappedModel)
 				}
 				selection.Target.Report(scheduleModel, entrySucceeded(result), result.Timings.TTFTMs())
 
@@ -873,7 +865,7 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 					}
 					retryCtx := requeststate.WithResponsesFeatures(initialSchedulingCtx, retryFeatures)
 					retryCtx, selectionModel = p.Redirect(retryCtx, payloadString(wsAttemptMessage, "model"))
-					initialSchedulingCtx, _, policyErr = planWebSocketTurn(retryCtx, p, selectionModel, wsAttemptMessage, effortPolicy)
+					initialSchedulingCtx, groupMappingWS, policyErr = planWebSocketTurn(retryCtx, p, selectionModel, wsAttemptMessage, effortPolicy)
 					if policyErr != nil {
 						p.PolicyDenied()
 						p.Close(1008, policyErr.Error())
@@ -932,7 +924,7 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 			}
 
 			if p.ReportFailure(err) {
-				selection.Target.Report(selection.Target.MappedModel(groupMappingWS.MappedModel), false, nil)
+				selection.Target.Report(selection.Target.MappedModel(initialSchedulingCtx, groupMappingWS.MappedModel), false, nil)
 			}
 			selection.Target.LogFailure(err)
 			if hasClientCloseErr {

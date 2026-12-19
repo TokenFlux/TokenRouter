@@ -19,6 +19,7 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/realtime"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -168,12 +169,18 @@ func (h *Runtime) recordGrokVoiceUsage(
 	})
 }
 
-// SelectRealtime selects a Grok provider under the current Key group and
-// exclusion set. It saves the selected execution target; absent
-// selection/provider returns false with its error, and later setup requires
-// true.
+// SelectRealtime selects a Grok provider under the current Key group, planned
+// routing model, and exclusion set. It saves the selected execution target;
+// absent selection/provider returns false with its error, and later setup
+// requires true.
 func (p *grokRealtimeAdapter) SelectRealtime(ctx context.Context, excluded map[int64]struct{}) (providercore.ProviderSnapshot, bool, error) {
-	selected, _, err := p.h.bindings.Common.Selection.SelectProviderWithSchedulerForCapability(ctx, p.apiKey.GroupID, "", "", "", excluded, egress.OpenAIUpstreamTransportHTTPSSE, providercore.OpenAIEndpointCapabilityTextGeneration, false, false, capability.PlatformGrok)
+	model := "grok-voice-latest"
+	if plan, ok := requeststate.RoutePlanFromContext(ctx); ok {
+		if planned := requeststate.FirstNonEmpty(plan.Models().GroupMappedModel, plan.Models().RequestedModel); planned != "" {
+			model = planned
+		}
+	}
+	selected, _, err := p.h.bindings.Common.Selection.SelectProviderWithSchedulerForCapability(ctx, p.apiKey.GroupID, "", "", model, excluded, egress.OpenAIUpstreamTransportHTTPSSE, providercore.OpenAIEndpointCapabilityTextGeneration, false, false, capability.PlatformGrok)
 	p.selection = selected
 	if selected == nil || selected.Provider == nil {
 		return providercore.ProviderSnapshot{}, false, err
@@ -203,7 +210,8 @@ func (p *grokRealtimeAdapter) RealtimeCredential(ctx context.Context, _ provider
 // platform opening error returns no connection; the successful result is
 // passed to Realtime orchestration, which owns closing its acquired session.
 func (p *grokRealtimeAdapter) OpenRealtime(ctx context.Context, _ providercore.ProviderSnapshot, token, model string) (upstream.FrameConn, error) {
-	conn, err := p.h.bindings.Platform.OpenRealtime(ctx, p.selection.Provider, token, model)
+	upstreamModel := gatewaycapture.ExecutionModelPolicy(p.selection.Provider).WithContext(ctx).Mapped(model)
+	conn, err := p.h.bindings.Platform.OpenRealtime(ctx, p.selection.Provider, token, upstreamModel)
 	if err != nil {
 		return nil, err
 	}

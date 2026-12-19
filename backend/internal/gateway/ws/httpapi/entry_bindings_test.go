@@ -19,7 +19,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
+	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -420,4 +423,66 @@ func TestAuthorizeTurnPersistentRevocation(t *testing.T) {
 	ctx := requeststate.WithResponsesFeatures(t.Context(), openai.ResponsesFeatures{Persistent: true})
 	require.ErrorIs(t, adapter.AuthorizeTurn(ctx), gatewayws.ErrPersistentReasoningDisabled)
 	require.NoError(t, adapter.AuthorizeTurn(t.Context()))
+}
+
+// TestFailoverPresentationAndEntryErrorPassthrough verifies GC-10 and GC-13
+// WS bindings: FailoverPresentation preserves Platform/ResponseBody, Entry
+// binds ErrorPassthroughService, Failover propagates Policy and IsProviderFault,
+// and MappedModel reads the supplied turn context.
+func TestFailoverPresentationAndEntryErrorPassthrough(t *testing.T) {
+	upstreamErr := &failover.UpstreamFailoverError{
+		Platform:     "openai",
+		StatusCode:   502,
+		ResponseBody: []byte(`{"error":"bad"}`),
+		Stage:        failover.GatewayFailureStageInference,
+		Scope:        failover.GatewayFailureScopeProvider,
+	}
+	pres := FailoverPresentation(upstreamErr)
+	require.NotNil(t, pres)
+	require.Equal(t, "openai", pres.Platform)
+	require.Equal(t, []byte(`{"error":"bad"}`), pres.ResponseBody)
+
+	adapter := &openAIWSEntryAdapter{}
+	ef, ok := adapter.Failover(upstreamErr)
+	require.True(t, ok)
+	require.NotNil(t, ef.Policy)
+	require.True(t, ef.ReportScheduleFailure)
+
+	reqScoped, ok := adapter.Failover(&failover.UpstreamFailoverError{
+		StatusCode: 502,
+		Scope:      failover.GatewayFailureScopeRequest,
+	})
+	require.True(t, ok)
+	require.False(t, reqScoped.ReportScheduleFailure)
+
+	rules := &errorpolicy.ErrorPassthroughService{}
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
+	backend := openAIWSHTTPBackend{bindings: Bindings{
+		Common: attemptsupport.Bindings{Support: &attemptsupport.Support{Rules: rules}},
+	}}
+	_ = backend.Entry(c, ResponsesWSCall{})
+	require.Same(t, rules, gatewayhttp.BoundErrorPassthroughService(c))
+
+	target := &openAIWSEntryTarget{
+		root: &openAIWSEntryAdapter{c: c},
+		provider: &gatewayprovider.ExecutionProvider{
+			Record: provider.Record{
+				ID:           1,
+				Platform:     "openai",
+				LoadLocation: time.LoadLocation,
+				Credentials: map[string]any{
+					"model_mapping": map[string]any{
+						"gpt-5": "gpt-5-default",
+					},
+					provider.EffortModelMappingCredentialKey: map[string]any{
+						"gpt-5": map[string]any{"high": "gpt-5-high-mapped"},
+					},
+				},
+			},
+		},
+	}
+	highCtx := requeststate.WithRoutingReasoningEffort(context.Background(), "high")
+	require.Equal(t, "gpt-5-high-mapped", target.MappedModel(highCtx, "gpt-5"))
+	require.Equal(t, "gpt-5-default", target.MappedModel(context.Background(), "gpt-5"))
 }

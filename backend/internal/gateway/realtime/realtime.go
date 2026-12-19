@@ -2,9 +2,11 @@ package realtime
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -42,7 +44,7 @@ type RealtimePorts interface {
 	AcquireRealtime(context.Context, provider.ProviderSnapshot) (func(), bool)
 	// RealtimeCredential supplies authorization after a provider slot has been
 	// acquired. Failure releases that slot and excludes the provider, allowing
-	// another candidate within the fixed four-selection allowance.
+	// another candidate within the caller's switch budget.
 	RealtimeCredential(context.Context, provider.ProviderSnapshot) (string, error)
 	// OpenRealtime performs the upstream handshake using a temporary timeout
 	// context, selected provider, credential and model. Nil error requires a
@@ -85,6 +87,12 @@ type RealtimeAdmission struct {
 	WaitRejected  bool           // selected provider admission was rejected
 }
 
+// realtimeFailure adapts credential and dial errors to failover.Failure so
+// OpenRealtime shares exclusion and switch-budget accounting with other loops.
+type realtimeFailure struct {
+	info *failover.FailureInfo
+}
+
 // Close releases a nonnil realtime lease after its upstream connection
 // closes. sync.Once coordinates repeated or concurrent cleanup, retaining
 // the first transport close error for every caller.
@@ -109,23 +117,35 @@ func (l *RealtimeLease) Close() error {
 	return l.err
 }
 
-// OpenRealtime attempts at most four realtime candidates before downstream
-// upgrade, returning an owned lease when upstream dialing succeeds. The
-// caller supplies a nonnil ctx, a handshake timeout and valid port
-// callbacks; dialTimeout is used directly, with no local default.
+// RetryFailure returns the switch-only recovery policy for this realtime
+// attempt failure, or nil for a nil receiver.
+func (f *realtimeFailure) RetryFailure() *failover.FailureInfo {
+	if f == nil {
+		return nil
+	}
+	return f.info
+}
+
+// OpenRealtime attempts realtime candidates within maxSwitches transitions
+// before downstream upgrade, returning an owned lease when upstream dialing
+// succeeds. Negative maxSwitches values are clamped to zero (one attempt). The
+// caller supplies a nonnil ctx, a handshake timeout and valid port callbacks;
+// dialTimeout is used directly, with no local default.
 //
-// Each acquired slot requires a usable release callback for credential or
-// dial errors. Those errors release and exclude the provider, while wait
-// rejection returns immediately. Nil-error dialing requires nonnil
-// connection and release results; malformed success returns a nil lease
-// without cleaning those results. A successful lease keeps upstream
-// transport and slot ownership until Close.
-func OpenRealtime(ctx context.Context, model string, dialTimeout time.Duration, ports RealtimePorts) RealtimeAdmission {
-	excluded := make(map[int64]struct{})
+// Each acquired slot requires a usable release callback for credential or dial
+// errors. Those errors release and exclude the provider through
+// failover.FailoverState, while wait rejection returns immediately. Nil-error
+// dialing requires nonnil connection and release results; malformed success
+// returns a nil lease without cleaning those results. A successful lease keeps
+// upstream transport and slot ownership until Close.
+func OpenRealtime(ctx context.Context, model string, dialTimeout time.Duration, maxSwitches int, ports RealtimePorts) RealtimeAdmission {
+	if maxSwitches < 0 {
+		maxSwitches = 0
+	}
+	state := failover.NewFailoverState[*realtimeFailure](maxSwitches)
 	result := RealtimeAdmission{}
-	// Four candidate selections bound upstream realtime admission retries.
-	for range 4 {
-		candidate, present, err := ports.SelectRealtime(ctx, excluded)
+	for ctx.Err() == nil {
+		candidate, present, err := ports.SelectRealtime(ctx, state.FailedProviderIDs)
 		if err != nil || !present {
 			break
 		}
@@ -137,11 +157,12 @@ func OpenRealtime(ctx context.Context, model string, dialTimeout time.Duration, 
 		}
 		token, err := ports.RealtimeCredential(ctx, candidate)
 		// Credential failure leaves no usable upstream session, so release its
-		// admitted provider slot and exclude that provider before selecting
-		// another candidate.
+		// admitted provider slot and let failover state decide whether to switch.
 		if err != nil {
 			release()
-			excluded[candidate.ID] = struct{}{}
+			if state.Recover(ctx, nil, failover.Recovery{ProviderID: candidate.ID}, classifyRealtimeFailure(err, true)).Action != failover.SwitchProvider {
+				break
+			}
 			continue
 		}
 		// Bound only upstream dialing with the supplied timeout, then cancel its
@@ -151,12 +172,13 @@ func OpenRealtime(ctx context.Context, model string, dialTimeout time.Duration, 
 		conn, err := ports.OpenRealtime(probeCtx, candidate, token, model)
 		cancel()
 		// Report the handshake failure before returning its provider slot, then
-		// exclude that provider so another selection can attempt independent
-		// credentials and transport.
+		// let failover state exclude that provider and check the switch budget.
 		if err != nil {
 			ports.RealtimeOpenFailed(ctx, candidate, err)
 			release()
-			excluded[candidate.ID] = struct{}{}
+			if state.Recover(ctx, nil, failover.Recovery{ProviderID: candidate.ID}, classifyRealtimeFailure(err, false)).Action != failover.SwitchProvider {
+				break
+			}
 			continue
 		}
 		if release == nil || conn == nil {
@@ -166,4 +188,28 @@ func OpenRealtime(ctx context.Context, model string, dialTimeout time.Duration, 
 		return result
 	}
 	return result
+}
+
+// classifyRealtimeFailure maps credential and dial errors into switch-only
+// failover policies so pre-accept realtime attempts obey typed stop flags while
+// keeping same-provider retries disabled.
+func classifyRealtimeFailure(err error, credential bool) *realtimeFailure {
+	if upstreamErr, ok := errors.AsType[*failover.UpstreamFailoverError](err); ok && upstreamErr != nil {
+		info := upstreamErr.RetryFailure()
+		if info != nil {
+			copied := *info
+			copied.RetryableOnSameProvider = false
+			if credential {
+				copied.ProviderBlocked = true
+			}
+			return &realtimeFailure{info: &copied}
+		}
+	}
+	return &realtimeFailure{
+		info: &failover.FailureInfo{
+			StatusCode:      502,
+			ProviderBlocked: credential,
+			RetryNext:       true,
+		},
+	}
 }

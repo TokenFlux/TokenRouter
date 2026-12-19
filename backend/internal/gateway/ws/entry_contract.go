@@ -6,6 +6,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -113,8 +114,9 @@ type EntryFailure struct {
 	// ReportScheduleFailure selects negative feedback before release. RetryNext
 	// separately permits replacement; RunEntry still checks cancellation, the
 	// switch budget, and OAuth 429 stopping policy.
-	ReportScheduleFailure bool // provider health failure feedback
-	RetryNext             bool // replacement provider attempt permitted
+	ReportScheduleFailure bool                  // provider health failure feedback
+	RetryNext             bool                  // replacement provider attempt permitted
+	Policy                *failover.FailureInfo // optional classified failover recovery policy
 }
 
 // EntryClose records a recognized client close instruction for entry error
@@ -187,8 +189,8 @@ type EntryHooks struct {
 // provider.
 type EntryTarget interface {
 	// MappedModel resolves the provider model used by scheduling and usage
-	// feedback.
-	MappedModel(string) string
+	// feedback under the supplied turn or scheduling context.
+	MappedModel(context.Context, string) string
 	// Report records the outcome for the supplied scheduling model and optional
 	// TTFT milliseconds. Nil denotes unobserved TTFT; RunEntry forwards
 	// the selected turn's result pointer after excluding local warmup completion.
@@ -482,6 +484,19 @@ type EntryLogger interface {
 // Responses persistent reasoning. Nil groups return true.
 func (g *EntryGroup) AllowsOpenAIPersistent() bool {
 	return g == nil || !g.OpenAIPersistentDisabled
+}
+
+// RetryFailure returns the recovery policy consumed by failover.FailoverState.
+// Nil receivers return nil. When Policy is omitted, StatusCode and RetryNext
+// synthesize a switch-only policy so lightweight fixtures stay concise.
+func (e *EntryFailure) RetryFailure() *failover.FailureInfo {
+	if e == nil {
+		return nil
+	}
+	if e.Policy != nil {
+		return e.Policy
+	}
+	return &failover.FailureInfo{StatusCode: e.StatusCode, RetryNext: e.RetryNext}
 }
 
 // EntryString builds a string field for the structured entry logger adapter.

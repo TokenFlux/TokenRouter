@@ -3,7 +3,9 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
+	"reflect"
 	"strings"
 	"time"
 
@@ -211,6 +213,9 @@ func (p openAIWSHTTPBackend) SummarizeRead(err error) (string, string) {
 // adapter retains their references and uses the call's logger for entry
 // diagnostics.
 func (p openAIWSHTTPBackend) Entry(c *gin.Context, call ResponsesWSCall) gatewayws.EntryPorts {
+	if p.bindings.Common.Support != nil && p.bindings.Common.Support.Rules != nil {
+		gatewayhttp.BindErrorPassthroughService(c, p.bindings.Common.Support.Rules)
+	}
 	key, _ := keyhttp.GetAPIKeyFromContext(c)
 	subject, _ := authctx.GetAuthSubjectFromContext(c)
 	return &openAIWSEntryAdapter{bindings: p.bindings, c: c, call: call, key: key, subject: subject, log: call.Logger}
@@ -601,7 +606,13 @@ func (p *openAIWSEntryAdapter) Failover(err error) (*gatewayws.EntryFailure, boo
 	if !errors.As(err, &failure) || failure == nil {
 		return nil, false
 	}
-	return &gatewayws.EntryFailure{Err: failure, StatusCode: failure.StatusCode, ReportScheduleFailure: failure.ShouldReportProviderScheduleFailure(), RetryNext: failure.ShouldRetryNextProvider()}, true
+	return &gatewayws.EntryFailure{
+		Err:                   failure,
+		StatusCode:            failure.StatusCode,
+		ReportScheduleFailure: failover.IsProviderFault(failure, failure.StatusCode),
+		RetryNext:             failure.ShouldRetryNextProvider(),
+		Policy:                failure.RetryFailure(),
+	}, true
 }
 
 // CloseFailover translates a typed upstream failure into Responses WS client
@@ -702,10 +713,13 @@ func (p *openAIWSEntryAdapter) SubmitCompletion(source context.Context, result *
 }
 
 // MappedModel resolves the selected provider's effort-aware mapped model for
-// entry feedback.
-func (t *openAIWSEntryTarget) MappedModel(model string) string {
+// entry feedback using ctx when supplied and otherwise the connection request
+// context.
+func (t *openAIWSEntryTarget) MappedModel(ctx context.Context, model string) string {
 	policy := gatewayprovider.ExecutionModelPolicy(t.provider)
-	if t.root != nil && t.root.c != nil && t.root.c.Request != nil {
+	if ctx != nil {
+		policy = policy.WithContext(ctx)
+	} else if t.root != nil && t.root.c != nil && t.root.c.Request != nil {
 		policy = policy.WithContext(t.root.c.Request.Context())
 	}
 	return policy.Mapped(model)
@@ -799,13 +813,24 @@ func (t *openAIWSEntryTarget) Warning(_ context.Context, model string, status in
 }
 
 // RecordMarked handles marked Cyber policy for this target and turn body using
-// the retained subscription, Key, pricing mapping and payload hash. True
-// reports handling or prior deduplication; the Cyber service sets its handling
-// flag before warning persistence and completion dispatch, so it does not
-// establish successful storage or task acceptance.
-func (t *openAIWSEntryTarget) RecordMarked(_ context.Context, model string, failed bool, body []byte, mapping routing.PricingUsageFields, hash string) bool {
+// the turn context when supplied, together with the retained subscription, Key,
+// pricing mapping and payload hash. True reports handling or prior deduplication;
+// newly recorded or updated Gin keys are copied back onto the connection context.
+func (t *openAIWSEntryTarget) RecordMarked(ctx context.Context, model string, failed bool, body []byte, mapping routing.PricingUsageFields, hash string) bool {
 	p := t.root
-	return p.bindings.Common.Support.RecordCyberPolicyIfMarked(p.c, p.key, t.provider, p.subscription, model, failed, body, mapping, hash)
+	if ctx == nil || p.c == nil || p.c.Request == nil {
+		return p.bindings.Common.Support.RecordCyberPolicyIfMarked(p.c, p.key, t.provider, p.subscription, model, failed, body, mapping, hash)
+	}
+	turnGin := p.c.Copy()
+	turnGin.Request = turnGin.Request.WithContext(ctx)
+	prior := maps.Clone(turnGin.Keys)
+	handled := p.bindings.Common.Support.RecordCyberPolicyIfMarked(turnGin, p.key, t.provider, p.subscription, model, failed, body, mapping, hash)
+	for k, v := range turnGin.Keys {
+		if prev, existed := prior[k]; !existed || !reflect.DeepEqual(prev, v) {
+			p.c.Set(k, v)
+		}
+	}
+	return handled
 }
 
 // UpdateUsage records Codex quota observations for this selected provider from
@@ -950,5 +975,7 @@ func FailoverPresentation(err *failover.UpstreamFailoverError) *gatewayhttp.Resp
 		StatusCode:        err.StatusCode,
 		ProviderAuth:      err.Stage == failover.GatewayFailureStageProviderAuth,
 		CredentialMessage: failover.GrokCredentialUnavailableClientMessage,
+		Platform:          err.Platform,
+		ResponseBody:      err.ResponseBody,
 	}
 }

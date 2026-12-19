@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -29,10 +30,11 @@ type realtimePortsStub struct {
 	// records handshake calls and failed records reporting. Serial tests
 	// compare these separate counts across failed and successful admission
 	// phases.
-	selected, released, opened, failed int  // candidate sequence number, release callback invocations, upstream handshake calls and reported handshake failures
-	denyWait                           bool // injected provider slot rejection
-	credentialFailure                  bool // inject credential lookup error
-	firstDialFailure                   bool // fail only the first handshake
+	selected, released, opened, failed int   // candidate sequence number, release callback invocations, upstream handshake calls and reported handshake failures
+	denyWait                           bool  // injected provider slot rejection
+	credentialFailure                  bool  // inject credential lookup error
+	firstDialFailure                   bool  // fail only the first handshake
+	dialErr                            error // optional error returned on every dial attempt
 	// conn is installed by successful OpenRealtime and returned through the
 	// lease. The test retains the same pointer to inspect its close count
 	// after lease cleanup.
@@ -97,6 +99,9 @@ func (p *realtimePortsStub) OpenRealtime(ctx context.Context, _ provider.Provide
 	p.opened++
 	deadline, _ := ctx.Deadline()
 	p.deadline = time.Until(deadline)
+	if p.dialErr != nil {
+		return nil, p.dialErr
+	}
 	if p.firstDialFailure && p.opened == 1 {
 		return nil, errors.New("dial")
 	}
@@ -116,7 +121,7 @@ func (p *realtimePortsStub) RealtimeOpenFailed(context.Context, provider.Provide
 // before successful slot release.
 func TestRealtimeAdmissionKeepsUpstreamBeforeAcceptAndReleaseOrder(t *testing.T) {
 	ports := &realtimePortsStub{firstDialFailure: true}
-	result := OpenRealtime(context.Background(), "voice", 12*time.Second, ports)
+	result := OpenRealtime(context.Background(), "voice", 12*time.Second, failover.DefaultMaxSwitches, ports)
 	require.NotNil(t, result.Lease)
 	require.Equal(t, 2, ports.selected)
 	require.Equal(t, 1, ports.released)
@@ -140,15 +145,50 @@ func TestRealtimeAdmissionKeepsUpstreamBeforeAcceptAndReleaseOrder(t *testing.T)
 // handshake on both paths.
 func TestRealtimeAdmissionCredentialFailureAndWaiting(t *testing.T) {
 	ports := &realtimePortsStub{credentialFailure: true}
-	result := OpenRealtime(context.Background(), "voice", time.Second, ports)
+	result := OpenRealtime(context.Background(), "voice", time.Second, failover.DefaultMaxSwitches, ports)
 	require.Nil(t, result.Lease)
 	require.True(t, result.CandidateSeen)
 	require.Equal(t, 4, ports.selected)
 	require.Equal(t, 4, ports.released)
 	require.Zero(t, ports.opened)
 	waiting := &realtimePortsStub{denyWait: true}
-	result = OpenRealtime(context.Background(), "voice", time.Second, waiting)
+	result = OpenRealtime(context.Background(), "voice", time.Second, failover.DefaultMaxSwitches, waiting)
 	require.True(t, result.WaitRejected)
 	require.Zero(t, waiting.opened)
 	require.Zero(t, waiting.released)
+}
+
+// TestRealtimeAdmissionRespectsSwitchBudgetStopAndCancel checks custom
+// maxSwitches budgets, negative clamping, NextProviderStop termination, and
+// pre-canceled contexts.
+func TestRealtimeAdmissionRespectsSwitchBudgetStopAndCancel(t *testing.T) {
+	zero := &realtimePortsStub{credentialFailure: true}
+	result := OpenRealtime(context.Background(), "voice", time.Second, 0, zero)
+	require.Nil(t, result.Lease)
+	require.Equal(t, 1, zero.selected)
+
+	neg := &realtimePortsStub{credentialFailure: true}
+	result = OpenRealtime(context.Background(), "voice", time.Second, -2, neg)
+	require.Nil(t, result.Lease)
+	require.Equal(t, 1, neg.selected)
+
+	five := &realtimePortsStub{credentialFailure: true}
+	result = OpenRealtime(context.Background(), "voice", time.Second, 5, five)
+	require.Nil(t, result.Lease)
+	require.Equal(t, 6, five.selected)
+
+	stop := &realtimePortsStub{dialErr: &failover.UpstreamFailoverError{
+		StatusCode:         429,
+		NextProviderAction: failover.NextProviderStop,
+	}}
+	result = OpenRealtime(context.Background(), "voice", time.Second, failover.DefaultMaxSwitches, stop)
+	require.Nil(t, result.Lease)
+	require.Equal(t, 1, stop.selected)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	canceled := &realtimePortsStub{}
+	result = OpenRealtime(ctx, "voice", time.Second, failover.DefaultMaxSwitches, canceled)
+	require.Nil(t, result.Lease)
+	require.Zero(t, canceled.selected)
 }

@@ -101,6 +101,19 @@ type fixtureCloseError struct {
 	cause  error  // wrapped underlying admission error
 }
 
+type currentTurnRetryEntry struct {
+	*keyLimitEntry
+	reportedModels []string
+	switchCount    int
+	closedFailover *EntryFailure
+	nextID         int64
+}
+
+type currentTurnRetryTarget struct {
+	*keyLimitTarget
+	entry *currentTurnRetryEntry
+}
+
 // With discards supplied diagnostic fields and returns the fixture's quiet
 // logger.
 func (quietEntryLog) With(...EntryField) EntryLogger { return quietEntryLog{} }
@@ -652,4 +665,63 @@ func TestEntryGroupEffortDenial(t *testing.T) {
 	require.Contains(t, p.closeReason, "high")
 	require.Zero(t, p.acquired)
 	require.Zero(t, p.attempts)
+}
+
+func (e *currentTurnRetryEntry) Plan(ctx context.Context, model string) (context.Context, routing.GroupMappingResult) {
+	return ctx, routing.GroupMappingResult{MappedModel: "mapped-" + model, Mapped: true}
+}
+
+func (e *currentTurnRetryEntry) Select(context.Context, string, string, string, map[int64]struct{}, bool, bool, string) (*EntrySelection, EntryDecision, error) {
+	e.nextID++
+	return &EntrySelection{
+		Provider:    &EntryProvider{ProviderSnapshot: provider.ProviderSnapshot{ID: e.nextID, Concurrency: 1, Type: "apikey"}},
+		Acquired:    true,
+		ReleaseFunc: func() {},
+		Target:      &currentTurnRetryTarget{keyLimitTarget: &keyLimitTarget{root: e.keyLimitEntry}, entry: e},
+	}, EntryDecision{}, nil
+}
+
+func (e *currentTurnRetryEntry) Failover(err error) (*EntryFailure, bool) {
+	if errors.Is(err, errKeyLimitRetry) {
+		return &EntryFailure{Err: err, StatusCode: 502, ReportScheduleFailure: true, RetryNext: true}, true
+	}
+	return nil, false
+}
+
+func (e *currentTurnRetryEntry) CloseFailover(f *EntryFailure) { e.closedFailover = f }
+
+func (t *currentTurnRetryTarget) MappedModel(_ context.Context, model string) string { return model }
+
+func (t *currentTurnRetryTarget) Report(model string, _ bool, _ *int) {
+	t.entry.reportedModels = append(t.entry.reportedModels, model)
+}
+
+func (t *currentTurnRetryTarget) Switched() { t.entry.switchCount++ }
+
+func (t *currentTurnRetryTarget) Run(_ context.Context, _ ClientSocket, _ []byte, _ *EntryHooks) error {
+	t.entry.attempts++
+	if t.entry.attempts == 1 {
+		return &CurrentTurnFailoverError{
+			cause:        errKeyLimitRetry,
+			retryPayload: []byte(`{"type":"response.create","model":"turn-two"}`),
+		}
+	}
+	return errKeyLimitRetry
+}
+
+// TestEntryFailoverPreservesGroupMappingOnCurrentTurnRetry verifies that a
+// later-turn failover retains the updated groupMappingWS and respects
+// MaxProviderSwitches through FailoverState.
+func TestEntryFailoverPreservesGroupMappingOnCurrentTurnRetry(t *testing.T) {
+	base := &keyLimitEntry{t: t}
+	entry := &currentTurnRetryEntry{keyLimitEntry: base}
+	in := EntryInput{
+		Key:                 &EntryKey{ID: 1, Group: &EntryGroup{}},
+		MaxProviderSwitches: 1,
+	}
+	RunEntry(t.Context(), entry, in, nil, []byte(`{"type":"response.create","model":"turn-one"}`))
+	require.Equal(t, 2, entry.attempts)
+	require.Equal(t, 1, entry.switchCount)
+	require.Equal(t, []string{"mapped-turn-two", "mapped-turn-two"}, entry.reportedModels)
+	require.NotNil(t, entry.closedFailover)
 }
