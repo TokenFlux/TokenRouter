@@ -439,6 +439,7 @@ func (s *Public) CreateRun(ctx context.Context, scope CreativeRunScope, params C
 		BillingModel:         pricing.BillingModel,
 		Operation:            validated.Operation,
 		Platform:             validated.Platform,
+		InputCount:           len(validated.Sources),
 		RequestedOutputCount: validated.OutputCount,
 		ImageSize:            validated.ImageSize,
 		AspectRatio:          validated.AspectRatio,
@@ -504,8 +505,21 @@ func (s *Public) CreateRun(ctx context.Context, scope CreativeRunScope, params C
 		return nil, err
 	}
 	if err := s.Repo.SetCreativeRunProvisioningPhase(ctx, run.RunID, CreativeProvisioningPhaseEnqueued); err != nil {
-		s.FailRunAfterCreateError(ctx, run, "PROVISIONING_PHASE_FAILED", err)
+		// Queue admission already succeeded, so do not force release_pending; leave
+		// the pending provision outbox to advance the phase idempotently once claimed.
+		s.warn("creative.provisioning_phase_enqueued_failed",
+			"run_id", run.RunID,
+			"error", err,
+		)
 		return nil, err
+	}
+	if err := s.Results.CompleteCreativeOutbox(ctx, run.RunID, CreativeRunOutboxProvision); err != nil {
+		// Best-effort completion: the task is already enqueued and a remaining
+		// pending provision row converges safely when claimed after the grace window.
+		s.warn("creative.provision_outbox_complete_failed",
+			"run_id", run.RunID,
+			"error", err,
+		)
 	}
 	out, err := s.Results.GetRunPublic(ctx, run.RunID)
 	if err != nil {
@@ -757,11 +771,13 @@ func (s *Public) ResolveCreativePricing(ctx context.Context, userID int64, valid
 			image = &selection
 		}
 		baseUnitPrice = resolvedUnitPrice
-		estimatedCost = resolvedUnitPrice * float64(validated.OutputCount) * float64(max(1, validated.FrameCount)) * effective
-	}
-
-	if image != nil {
-		estimatedCost += float64(image.Inputs) * image.InputUnit * effective
+		estimatedCost = ComputeImageBaseAmountUSD(ImageBaseCostInput{
+			ImageUsage:          image,
+			BaseUnitPrice:       resolvedUnitPrice,
+			OutputCount:         validated.OutputCount,
+			RequestedFrameCount: validated.FrameCount,
+			UseRequestedFrames:  true,
+		}).BaseAmountUSD * effective
 	}
 	return &CreativePricingSnapshot{
 		ImageUsage:                 image,

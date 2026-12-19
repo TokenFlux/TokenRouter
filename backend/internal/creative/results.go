@@ -41,6 +41,10 @@ const (
 	creativeOutboxLease      = 2 * time.Minute  // outbox claim ownership duration
 	creativeOutboxPoll       = 5 * time.Second  // outbox reconciler polling interval
 	creativeOutboxRetry      = 15 * time.Second // failed outbox retry delay
+	// CreativeProvisionOutboxGracePeriod delays initial provision recovery claims
+	// so an in-flight synchronous CreateRun can finish funding, transient uploads,
+	// and enqueueing without racing the outbox reconciler.
+	CreativeProvisionOutboxGracePeriod = 60 * time.Second
 
 	creativeTransientCleanupInterval = 5 * time.Minute  // terminal byte cleanup interval
 	creativeTransientCleanupAge      = 10 * time.Minute // minimum terminal cleanup age
@@ -142,9 +146,11 @@ func firstAllocatedSubscriptionID(allocations []billing.BillingAllocation) *int6
 }
 
 // ReconcileCreativeTransientOnce deletes byte keys for the repository-selected
-// terminal runs at least ten minutes old. Missing dependencies return zero
-// successfully; per-run deletion failures are logged and skipped, leaving
-// metadata unchanged for later cleanup.
+// uncleaned terminal runs at least ten minutes old and records
+// transient_cleaned_at when the repository implements
+// CreativeRunTransientCleanupMarker. Missing dependencies return zero
+// successfully; per-run deletion or marker failures are logged and skipped so
+// the row stays eligible for a later cleanup batch.
 func (s *Results) ReconcileCreativeTransientOnce(ctx context.Context) (int, error) {
 	if s == nil || s.Repo == nil || s.TransientStore == nil {
 		return 0, nil
@@ -153,18 +159,25 @@ func (s *Results) ReconcileCreativeTransientOnce(ctx context.Context) (int, erro
 	if err != nil {
 		return 0, err
 	}
+	marker, hasMarker := s.Repo.(CreativeRunTransientCleanupMarker)
 	cleaned := 0
 	for _, run := range runs {
 		if run == nil {
 			continue
 		}
-		if err := s.TransientStore.DeleteRunTransient(ctx, run.RunID, 0, run.RequestedOutputCount); err != nil {
+		if err := s.TransientStore.DeleteRunTransient(ctx, run.RunID, run.InputCount, run.RequestedOutputCount); err != nil {
 			s.warn("creative.transient_cleanup_failed", "run_id", run.RunID, "error", err)
 			// Metadata stays eligible for the next cleanup batch
 			// after deletion fails,
 			// and Redis TTL remains the eventual byte-retention
 			// limit for these keys.
 			continue
+		}
+		if hasMarker {
+			if err := marker.MarkCreativeRunTransientCleaned(ctx, run.RunID, s.now()); err != nil {
+				s.warn("creative.transient_cleanup_mark_failed", "run_id", run.RunID, "error", err)
+				continue
+			}
 		}
 		cleaned++
 	}
@@ -277,19 +290,24 @@ func (s *Results) ReconcileCreativeOutboxEvent(ctx context.Context, event Creati
 }
 
 // ReconcileCreativeProvision restores queue entry according to the saved
-// provisioning phase. Enqueued and complete phases enqueue idempotently and
-// then mark complete.
+// provisioning phase. Nil or terminal runs return immediately so the caller can
+// complete the obsolete outbox row without re-enqueueing. Runs already running
+// or awaiting settlement advance their phase to complete without re-enqueueing.
 //
-// A transient_saved phase can resume only with a configured store and readable
-// payload, after which enqueue precedes marking enqueued. Any payload read
-// error selects pre-execution result-loss recovery here, including storage
-// availability errors. Earlier incomplete phases fail toward release because
-// this recovery path cannot rebuild plaintext input from persistent hashes.
-// Queue and phase-write errors propagate so a later outbox claim can resume
-// the action.
+// Enqueued and complete phases enqueue idempotently and mark complete. A
+// transient_saved phase resumes only with a configured store and readable
+// payload; transient storage availability errors propagate for outbox backoff
+// retry instead of marking the run result_lost. Earlier incomplete phases fail
+// toward release because recovery cannot rebuild plaintext input from hashes.
 func (s *Results) ReconcileCreativeProvision(ctx context.Context, run *CreativeRun) error {
-	if run == nil {
+	if run == nil || IsTerminalCreativeRunStatus(run.Status) {
 		return nil
+	}
+	if run.Status == CreativeRunStatusRunning || IsCreativeRunSettlementPending(run.Status) {
+		if run.ProvisioningPhase == CreativeProvisioningPhaseComplete {
+			return nil
+		}
+		return s.Repo.SetCreativeRunProvisioningPhase(ctx, run.RunID, CreativeProvisioningPhaseComplete)
 	}
 	if run.ProvisioningPhase == CreativeProvisioningPhaseEnqueued || run.ProvisioningPhase == CreativeProvisioningPhaseComplete {
 		// This task already completed input provisioning, so duplicate
@@ -307,10 +325,12 @@ func (s *Results) ReconcileCreativeProvision(ctx context.Context, run *CreativeR
 	if run.ProvisioningPhase != CreativeProvisioningPhaseTransientSaved || s.TransientStore == nil {
 		return s.FailRun(ctx, run.RunID, "PROVISIONING_INCOMPLETE", "creative provisioning could not be recovered without transient input")
 	}
-	// This provisioning recovery treats any failed payload read as pre-execution
-	// loss, including outages that Process handles by requeueing. Enter release
-	// recovery here because this branch does not resume with an unreadable payload.
 	if _, err := s.TransientStore.LoadPayload(ctx, run.RunID); err != nil {
+		// Transient store outages must retry with backoff rather than permanently
+		// classifying the run as result_lost.
+		if errors.Is(err, ErrCreativeTransientUnavailable) {
+			return err
+		}
 		return s.MarkResultLost(ctx, run.RunID, false)
 	}
 	// Readable saved inputs can resume an existing inflight attempt as well as
@@ -349,13 +369,28 @@ func (s *Results) RunCreativeOutboxReconciler(ctx context.Context) {
 }
 
 // EnsureCreativeOutbox delegates recovery-row creation with the current result
-// clock time. A nil Results or outbox repository returns success; the
-// configured repository decides which existing action states can be refreshed.
+// clock time, applying CreativeProvisionOutboxGracePeriod for provision actions
+// so synchronous creation does not race immediate outbox claims. A nil Results
+// or outbox repository returns success.
 func (s *Results) EnsureCreativeOutbox(ctx context.Context, runID string, operation CreativeRunOutboxOperation) error {
 	if s == nil || s.Outbox == nil {
 		return nil
 	}
-	return s.Outbox.Ensure(ctx, runID, operation, s.now())
+	availableAt := s.now()
+	if operation == CreativeRunOutboxProvision {
+		availableAt = availableAt.Add(CreativeProvisionOutboxGracePeriod)
+	}
+	return s.Outbox.Ensure(ctx, runID, operation, availableAt)
+}
+
+// CompleteCreativeOutbox marks a pending recovery action done without a claim
+// lease after its synchronous creator succeeds. Missing Results or outbox
+// repositories return success.
+func (s *Results) CompleteCreativeOutbox(ctx context.Context, runID string, operation CreativeRunOutboxOperation) error {
+	if s == nil || s.Outbox == nil {
+		return nil
+	}
+	return s.Outbox.CompleteByRunOperation(ctx, runID, operation)
 }
 
 // GetRunPublic reads a task and its output metadata by internal run
@@ -590,8 +625,13 @@ func (s *Results) ReleaseRun(ctx context.Context, runID string) error {
 	}
 	s.InvalidateCreativeAuthCache(ctx, run.UserID)
 	if s.TransientStore != nil {
-		if err := s.TransientStore.DeleteRunTransient(ctx, runID, 0, run.RequestedOutputCount); err != nil {
+		if err := s.TransientStore.DeleteRunTransient(ctx, runID, run.InputCount, run.RequestedOutputCount); err != nil {
 			return err
+		}
+		if marker, ok := s.Repo.(CreativeRunTransientCleanupMarker); ok {
+			if err := marker.MarkCreativeRunTransientCleaned(ctx, runID, s.now()); err != nil {
+				s.warn("creative.transient_cleanup_mark_failed", "run_id", runID, "error", err)
+			}
 		}
 	}
 	return nil
@@ -819,12 +859,14 @@ func (s *Results) RecordCreativeUsageLog(ctx context.Context, run *CreativeRun, 
 	default:
 		if run.ActualBaseAmountUSD != nil && *run.ActualBaseAmountUSD >= 0 {
 			totalCost = *run.ActualBaseAmountUSD
-		} else if run.BaseUnitPrice > 0 {
-			units := successCount
-			if run.FrameCount > 0 || run.ActualFrameCount > 0 {
-				units = run.ActualFrameCount
-			}
-			totalCost = run.BaseUnitPrice * float64(max(units, 0))
+		} else if computed := ComputeImageBaseAmountUSD(ImageBaseCostInput{
+			ImageUsage:          run.ImageUsage,
+			BaseUnitPrice:       run.BaseUnitPrice,
+			OutputCount:         successCount,
+			RequestedFrameCount: run.FrameCount,
+			ActualFrameCount:    run.ActualFrameCount,
+		}); computed.BaseAmountUSD > 0 {
+			totalCost = computed.BaseAmountUSD
 		} else {
 			totalCost = fallbackBaseFromActual()
 		}

@@ -3,7 +3,6 @@ package creative
 import (
 	"context"
 	"errors"
-	"math"
 	"sync/atomic"
 	"time"
 
@@ -692,18 +691,8 @@ func (w *CreativeRunWorker) Process(ctx context.Context, runID string) (Creative
 		); ok {
 			outcomeMeta.ActualBaseAmountUSD = &baseCost
 		}
-	} else if current.ImageUsage != nil && len(results) > 0 {
-		image := *current.ImageUsage
-		unit := current.BaseUnitPrice
-		if actual, known := image.OutputRates[result.ServedImageQuality]; known {
-			image.Quality = result.ServedImageQuality
-			image.Source = "response"
-			unit = actual
-		}
-		outcomeMeta.ImageUsage = &image
-		outcomeMeta.ActualBaseAmountUSD = new(unit*float64(len(results)) + float64(image.Inputs)*image.InputUnit)
-	} else if baseCost, ok := resolveCreativeImageAutoBaseCost(ctx, w.service, current, results); ok {
-		outcomeMeta.ActualBaseAmountUSD = &baseCost
+	} else if NormalizeCreativePricingMode(current.PricingMode) == CreativePricingModeImage && len(results) > 0 {
+		applyCreativeImageOutcomePricing(ctx, w.service, current, results, result.ServedImageQuality, &outcomeMeta)
 	}
 	// Keep confirmed result bytes in memory while retrying outcome recording.
 	// After a record error, reread the durable provider fact: if it exists,
@@ -1135,75 +1124,77 @@ func (w *CreativeRunWorker) RunOnce(ctx context.Context) error {
 	return w.runOnce(ctx, nil)
 }
 
-// resolveCreativeImageAutoBaseCost re-rates an image-priced run when its
-// requested ImageSize was auto or empty and the decoded output dimensions
-// resolve to a tier whose unit price differs from the creation-time hold.
-// Unpriced lookups, undecodable output dimensions, or unchanged unit rates
-// return zero and false so settlement retains the reserved snapshot.
+// applyCreativeImageOutcomePricing inspects delivered image geometry, resolves
+// an auto-size unit price when the run is not pinned to a frozen OutputRates
+// table, and delegates final base-cost calculation to ComputeImageBaseAmountUSD.
 //
-// The highest detected output tier determines the fixed rate. Static outputs
-// count once each. For an animation the decoded frame count replaces the
-// requested count, including when a static request produced an animation.
-func resolveCreativeImageAutoBaseCost(
+// ActualBaseAmountUSD is populated whenever the run carries frozen ImageUsage
+// metadata or when auto-size re-rating changed the unit price, leaving
+// unchanged standard-image snapshots nil to preserve historical capture behavior.
+func applyCreativeImageOutcomePricing(
 	ctx context.Context,
 	resultsSvc *Results,
 	run *CreativeRun,
 	outputs []ProviderOutput,
-) (float64, bool) {
-	if resultsSvc == nil || resultsSvc.ResolveActualImageUnitPrice == nil || run == nil || len(outputs) == 0 {
-		return 0, false
-	}
-	if NormalizeCreativePricingMode(run.PricingMode) != CreativePricingModeImage {
-		return 0, false
-	}
-	if _, hasExplicitInputTier := pricing.ClassifyImageBillingTier(run.ImageSize); hasExplicitInputTier {
-		return 0, false
+	servedQuality string,
+	outcome *CreativeOutcomeMetadata,
+) {
+	if run == nil || outcome == nil || len(outputs) == 0 {
+		return
 	}
 	outputSizes := make([]string, 0, len(outputs))
-	successUnits := 0
-	totalFrames := 0
-	hasGIF := run.FrameCount > 0
+	successCount := 0
+	actualFrames := 0
 	for _, out := range outputs {
 		if !out.Success || len(out.Bytes) == 0 {
 			continue
 		}
-		successUnits++
+		successCount++
 		// A malformed animation has no trusted size or frame count. The
-		// delivery validator handles rejection before any outcome is persisted.
+		// delivery validator rejects it before any outcome is persisted.
 		width, height, frames, err := out.geometry()
 		if err != nil {
 			continue
 		}
 		if out.Mime == "image/gif" {
-			hasGIF = true
-			totalFrames += frames
+			actualFrames += frames
 		}
 		if width > 0 && height > 0 {
 			outputSizes = append(outputSizes, FormatPixelDimensions(width, height))
 		}
 	}
-	if successUnits == 0 {
-		return 0, false
+	if successCount == 0 {
+		return
 	}
-	sizeRes := pricing.ResolveImageBillingSize(run.ImageSize, outputSizes)
-	// Retain the creation-time snapshot when output dimensions could not be
-	// decoded or when the resolved tier unit price equals the reserved rate.
-	if sizeRes.Source != pricing.ImageSizeSourceOutput {
-		return 0, false
+	var autoUnit *float64
+	hasQualityRates := run.ImageUsage != nil && len(run.ImageUsage.OutputRates) > 0
+	if !hasQualityRates && resultsSvc != nil && resultsSvc.ResolveActualImageUnitPrice != nil {
+		if _, hasExplicitInputTier := pricing.ClassifyImageBillingTier(run.ImageSize); !hasExplicitInputTier {
+			sizeRes := pricing.ResolveImageBillingSize(run.ImageSize, outputSizes)
+			if sizeRes.Source == pricing.ImageSizeSourceOutput {
+				if unitPrice, ok := resultsSvc.ResolveActualImageUnitPrice(ctx, run, sizeRes.BillingSize); ok {
+					autoUnit = &unitPrice
+				}
+			}
+		}
 	}
-	unitPrice, ok := resultsSvc.ResolveActualImageUnitPrice(ctx, run, sizeRes.BillingSize)
-	if !ok {
-		return 0, false
+	computed := ComputeImageBaseAmountUSD(ImageBaseCostInput{
+		ImageUsage:          run.ImageUsage,
+		BaseUnitPrice:       run.BaseUnitPrice,
+		OutputCount:         successCount,
+		RequestedFrameCount: run.FrameCount,
+		ActualFrameCount:    actualFrames,
+		ServedImageQuality:  servedQuality,
+		ResolvedAutoUnit:    autoUnit,
+	})
+	if computed.ImageUsage != nil {
+		outcome.ImageUsage = computed.ImageUsage
+		actualBase := computed.BaseAmountUSD
+		outcome.ActualBaseAmountUSD = &actualBase
+		return
 	}
-	units := successUnits
-	if hasGIF {
-		units = totalFrames
+	if computed.RateChanged {
+		actualBase := computed.BaseAmountUSD
+		outcome.ActualBaseAmountUSD = &actualBase
 	}
-	actualBase := math.Max(unitPrice, 0) * float64(max(units, 0))
-	reservedBase := math.Max(run.BaseUnitPrice, 0) * float64(max(units, 0))
-	// Ignore floating point noise below persisted settlement precision.
-	if math.Abs(actualBase-reservedBase) <= 1e-12 {
-		return 0, false
-	}
-	return actualBase, true
 }

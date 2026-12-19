@@ -166,6 +166,25 @@ func (r *creativeRunOutboxRepository) Complete(ctx context.Context, id int64, le
 	`)
 }
 
+// CompleteByRunOperation marks a pending run/operation action done without a
+// claim lease after synchronous creation finishes its corresponding step. Rows
+// that are already leased, done, or cancelled remain unchanged and succeed
+// without error.
+func (r *creativeRunOutboxRepository) CompleteByRunOperation(ctx context.Context, runID string, operation creative.CreativeRunOutboxOperation) error {
+	if r == nil || r.db == nil {
+		return errors.New("creative run outbox database is not configured")
+	}
+	if strings.TrimSpace(runID) == "" || operation == "" {
+		return errors.New("creative run outbox run and operation are required")
+	}
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE creative_run_outbox
+		SET status = 'done', lease_token = NULL, lease_until = NULL, last_error = NULL, updated_at = NOW()
+		WHERE run_id = $1 AND operation = $2 AND status = 'pending'
+	`, runID, string(operation))
+	return err
+}
+
 // Retry returns the matching leased action to pending with supplied
 // availability and trimmed error text. Zero availability uses one minute from
 // now, and a missing or replaced claim returns an ownership error.

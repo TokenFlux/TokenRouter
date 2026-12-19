@@ -31,6 +31,13 @@ import (
 // only when their input values are present. Funding participant writes use the
 // billing transaction separately from these ordinary Ent operations.
 
+// The compile-time assertions verify that the Ent store satisfies the creative
+// run repository and optional transient cleanup marker interfaces.
+var (
+	_ creative.CreativeRunRepository             = (*creativeRunRepository)(nil)
+	_ creative.CreativeRunTransientCleanupMarker = (*creativeRunRepository)(nil)
+)
+
 // creativeRunRepository stores creative run metadata through Ent.
 // State transitions using version checks reject updates when another writer
 // advances the run.
@@ -103,6 +110,7 @@ func (r *creativeRunRepository) CreateCreativeRun(ctx context.Context, params cr
 		SetPricingMode(creative.NormalizeCreativePricingMode(params.PricingMode)).
 		SetBillingModel(params.BillingModel).
 		SetOperation(params.Operation).
+		SetInputCount(max(params.InputCount, 0)).
 		SetRequestedOutputCount(params.RequestedOutputCount).
 		SetImageSize(params.ImageSize).
 		SetFrameCount(params.FrameCount).
@@ -147,13 +155,14 @@ func (r *creativeRunRepository) CreateCreativeRun(ctx context.Context, params cr
 			return nil, translatePersistenceError(err, nil, creative.ErrCreativeOutputExists)
 		}
 	}
-	// Persist provisioning recovery in the creation transaction. Later funding,
-	// transient storage, or enqueue failures can leave this queued metadata present,
-	// so recovery needs its action to appear with the task itself.
+	// Persist provisioning recovery in the creation transaction with a grace
+	// period so the background reconciler does not race an in-flight synchronous
+	// CreateRun while it reserves funds, uploads transient inputs, and enqueues.
 	if _, err := tx.CreativeRunOutbox.Create().
 		SetRunID(params.RunID).
 		SetOperation(string(creative.CreativeRunOutboxProvision)).
 		SetStatus(string(creative.CreativeRunOutboxPending)).
+		SetAvailableAt(time.Now().Add(creative.CreativeProvisionOutboxGracePeriod)).
 		Save(ctx); err != nil {
 		return nil, translatePersistenceError(err, nil, creative.ErrCreativeRunExists)
 	}
@@ -661,9 +670,10 @@ func (r *creativeRunRepository) MarkCreativeRunOutputAcked(ctx context.Context, 
 	return nil
 }
 
-// ListCreativeRunsDueForTransientCleanup lists terminal tasks completed at or
-// before cutoff in ascending row-ID order. Limits outside one to one thousand
-// select one hundred; this read does not mark rows cleaned.
+// ListCreativeRunsDueForTransientCleanup lists uncleaned terminal tasks
+// completed at or before cutoff in ascending row-ID order. Limits outside one
+// to one thousand select one hundred; callers stamp transient_cleaned_at via
+// MarkCreativeRunTransientCleaned after Redis deletion succeeds.
 func (r *creativeRunRepository) ListCreativeRunsDueForTransientCleanup(ctx context.Context, cutoff time.Time, limit int) ([]*creative.CreativeRun, error) {
 	if limit <= 0 || limit > 1000 {
 		limit = 100
@@ -677,6 +687,7 @@ func (r *creativeRunRepository) ListCreativeRunsDueForTransientCleanup(ctx conte
 				creative.CreativeRunStatusResultLost,
 			),
 			creativerun.CompletedAtLTE(cutoff),
+			creativerun.TransientCleanedAtIsNil(),
 		).
 		Order(dbent.Asc(creativerun.FieldID)).
 		Limit(limit).
@@ -689,6 +700,24 @@ func (r *creativeRunRepository) ListCreativeRunsDueForTransientCleanup(ctx conte
 		out = append(out, creativeRunEntityToService(entity))
 	}
 	return out, nil
+}
+
+// MarkCreativeRunTransientCleaned sets transient_cleaned_at once for runID when
+// it is still NULL. Zero timestamps use time.Now(); already-cleaned or missing
+// rows succeed without modifying an earlier completion timestamp.
+func (r *creativeRunRepository) MarkCreativeRunTransientCleaned(ctx context.Context, runID string, cleanedAt time.Time) error {
+	if cleanedAt.IsZero() {
+		cleanedAt = time.Now()
+	}
+	_, err := r.client.CreativeRun.Update().
+		Where(
+			creativerun.RunIDEQ(runID),
+			creativerun.TransientCleanedAtIsNil(),
+		).
+		SetTransientCleanedAt(cleanedAt).
+		SetUpdatedAt(cleanedAt).
+		Save(ctx)
+	return err
 }
 
 // IncrementCreativeRunAttempt atomically adds one execution attempt, then
@@ -854,6 +883,7 @@ func creativeRunEntityToService(entity *dbent.CreativeRun) *creative.CreativeRun
 		UpstreamModel:               entity.UpstreamModel,
 		ServiceTier:                 entity.ServiceTier,
 		Operation:                   entity.Operation,
+		InputCount:                  entity.InputCount,
 		RequestedOutputCount:        entity.RequestedOutputCount,
 		ImageUsage:                  entity.ImagePricing,
 		ImageSize:                   entity.ImageSize,
@@ -899,6 +929,7 @@ func creativeRunEntityToService(entity *dbent.CreativeRun) *creative.CreativeRun
 		StartedAt:                   entity.StartedAt,
 		CompletedAt:                 entity.CompletedAt,
 		CancelledAt:                 entity.CancelledAt,
+		TransientCleanedAt:          entity.TransientCleanedAt,
 	}
 }
 

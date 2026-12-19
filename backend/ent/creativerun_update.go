@@ -301,6 +301,27 @@ func (_u *CreativeRunUpdate) SetNillableOperation(v *string) *CreativeRunUpdate 
 	return _u
 }
 
+// SetInputCount sets the "input_count" field.
+func (_u *CreativeRunUpdate) SetInputCount(v int) *CreativeRunUpdate {
+	_u.mutation.ResetInputCount()
+	_u.mutation.SetInputCount(v)
+	return _u
+}
+
+// SetNillableInputCount sets the "input_count" field if the given value is not nil.
+func (_u *CreativeRunUpdate) SetNillableInputCount(v *int) *CreativeRunUpdate {
+	if v != nil {
+		_u.SetInputCount(*v)
+	}
+	return _u
+}
+
+// AddInputCount adds value to the "input_count" field.
+func (_u *CreativeRunUpdate) AddInputCount(v int) *CreativeRunUpdate {
+	_u.mutation.AddInputCount(v)
+	return _u
+}
+
 // SetRequestedOutputCount sets the "requested_output_count" field.
 func (_u *CreativeRunUpdate) SetRequestedOutputCount(v int) *CreativeRunUpdate {
 	_u.mutation.ResetRequestedOutputCount()
@@ -1082,6 +1103,26 @@ func (_u *CreativeRunUpdate) ClearCancelledAt() *CreativeRunUpdate {
 	return _u
 }
 
+// SetTransientCleanedAt sets the "transient_cleaned_at" field.
+func (_u *CreativeRunUpdate) SetTransientCleanedAt(v time.Time) *CreativeRunUpdate {
+	_u.mutation.SetTransientCleanedAt(v)
+	return _u
+}
+
+// SetNillableTransientCleanedAt sets the "transient_cleaned_at" field if the given value is not nil.
+func (_u *CreativeRunUpdate) SetNillableTransientCleanedAt(v *time.Time) *CreativeRunUpdate {
+	if v != nil {
+		_u.SetTransientCleanedAt(*v)
+	}
+	return _u
+}
+
+// ClearTransientCleanedAt clears the value of the "transient_cleaned_at" field.
+func (_u *CreativeRunUpdate) ClearTransientCleanedAt() *CreativeRunUpdate {
+	_u.mutation.ClearTransientCleanedAt()
+	return _u
+}
+
 // Mutation returns the CreativeRunMutation object of the builder.
 func (_u *CreativeRunUpdate) Mutation() *CreativeRunMutation {
 	return _u.mutation
@@ -1312,6 +1353,12 @@ func (_u *CreativeRunUpdate) sqlSave(ctx context.Context) (_node int, err error)
 	if value, ok := _u.mutation.Operation(); ok {
 		_spec.SetField(creativerun.FieldOperation, field.TypeString, value)
 	}
+	if value, ok := _u.mutation.InputCount(); ok {
+		_spec.SetField(creativerun.FieldInputCount, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedInputCount(); ok {
+		_spec.AddField(creativerun.FieldInputCount, field.TypeInt, value)
+	}
 	if value, ok := _u.mutation.RequestedOutputCount(); ok {
 		_spec.SetField(creativerun.FieldRequestedOutputCount, field.TypeInt, value)
 	}
@@ -1538,6 +1585,12 @@ func (_u *CreativeRunUpdate) sqlSave(ctx context.Context) (_node int, err error)
 	}
 	if _u.mutation.CancelledAtCleared() {
 		_spec.ClearField(creativerun.FieldCancelledAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.TransientCleanedAt(); ok {
+		_spec.SetField(creativerun.FieldTransientCleanedAt, field.TypeTime, value)
+	}
+	if _u.mutation.TransientCleanedAtCleared() {
+		_spec.ClearField(creativerun.FieldTransientCleanedAt, field.TypeTime)
 	}
 	if _node, err = sqlgraph.UpdateNodes(ctx, _u.driver, _spec); err != nil {
 		if _, ok := err.(*sqlgraph.NotFoundError); ok {
@@ -1826,6 +1879,27 @@ func (_u *CreativeRunUpdateOne) SetNillableOperation(v *string) *CreativeRunUpda
 	if v != nil {
 		_u.SetOperation(*v)
 	}
+	return _u
+}
+
+// SetInputCount sets the "input_count" field.
+func (_u *CreativeRunUpdateOne) SetInputCount(v int) *CreativeRunUpdateOne {
+	_u.mutation.ResetInputCount()
+	_u.mutation.SetInputCount(v)
+	return _u
+}
+
+// SetNillableInputCount sets the "input_count" field if the given value is not nil.
+func (_u *CreativeRunUpdateOne) SetNillableInputCount(v *int) *CreativeRunUpdateOne {
+	if v != nil {
+		_u.SetInputCount(*v)
+	}
+	return _u
+}
+
+// AddInputCount adds value to the "input_count" field.
+func (_u *CreativeRunUpdateOne) AddInputCount(v int) *CreativeRunUpdateOne {
+	_u.mutation.AddInputCount(v)
 	return _u
 }
 
@@ -2610,6 +2684,26 @@ func (_u *CreativeRunUpdateOne) ClearCancelledAt() *CreativeRunUpdateOne {
 	return _u
 }
 
+// SetTransientCleanedAt sets the "transient_cleaned_at" field.
+func (_u *CreativeRunUpdateOne) SetTransientCleanedAt(v time.Time) *CreativeRunUpdateOne {
+	_u.mutation.SetTransientCleanedAt(v)
+	return _u
+}
+
+// SetNillableTransientCleanedAt sets the "transient_cleaned_at" field if the given value is not nil.
+func (_u *CreativeRunUpdateOne) SetNillableTransientCleanedAt(v *time.Time) *CreativeRunUpdateOne {
+	if v != nil {
+		_u.SetTransientCleanedAt(*v)
+	}
+	return _u
+}
+
+// ClearTransientCleanedAt clears the value of the "transient_cleaned_at" field.
+func (_u *CreativeRunUpdateOne) ClearTransientCleanedAt() *CreativeRunUpdateOne {
+	_u.mutation.ClearTransientCleanedAt()
+	return _u
+}
+
 // Mutation returns the CreativeRunMutation object of the builder.
 func (_u *CreativeRunUpdateOne) Mutation() *CreativeRunMutation {
 	return _u.mutation
@@ -2870,6 +2964,12 @@ func (_u *CreativeRunUpdateOne) sqlSave(ctx context.Context) (_node *CreativeRun
 	if value, ok := _u.mutation.Operation(); ok {
 		_spec.SetField(creativerun.FieldOperation, field.TypeString, value)
 	}
+	if value, ok := _u.mutation.InputCount(); ok {
+		_spec.SetField(creativerun.FieldInputCount, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedInputCount(); ok {
+		_spec.AddField(creativerun.FieldInputCount, field.TypeInt, value)
+	}
 	if value, ok := _u.mutation.RequestedOutputCount(); ok {
 		_spec.SetField(creativerun.FieldRequestedOutputCount, field.TypeInt, value)
 	}
@@ -3096,6 +3196,12 @@ func (_u *CreativeRunUpdateOne) sqlSave(ctx context.Context) (_node *CreativeRun
 	}
 	if _u.mutation.CancelledAtCleared() {
 		_spec.ClearField(creativerun.FieldCancelledAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.TransientCleanedAt(); ok {
+		_spec.SetField(creativerun.FieldTransientCleanedAt, field.TypeTime, value)
+	}
+	if _u.mutation.TransientCleanedAtCleared() {
+		_spec.ClearField(creativerun.FieldTransientCleanedAt, field.TypeTime)
 	}
 	_node = &CreativeRun{config: _u.config}
 	_spec.Assign = _node.assignValues

@@ -228,6 +228,20 @@ func (_c *CreativeRunCreate) SetOperation(v string) *CreativeRunCreate {
 	return _c
 }
 
+// SetInputCount sets the "input_count" field.
+func (_c *CreativeRunCreate) SetInputCount(v int) *CreativeRunCreate {
+	_c.mutation.SetInputCount(v)
+	return _c
+}
+
+// SetNillableInputCount sets the "input_count" field if the given value is not nil.
+func (_c *CreativeRunCreate) SetNillableInputCount(v *int) *CreativeRunCreate {
+	if v != nil {
+		_c.SetInputCount(*v)
+	}
+	return _c
+}
+
 // SetRequestedOutputCount sets the "requested_output_count" field.
 func (_c *CreativeRunCreate) SetRequestedOutputCount(v int) *CreativeRunCreate {
 	_c.mutation.SetRequestedOutputCount(v)
@@ -770,6 +784,20 @@ func (_c *CreativeRunCreate) SetNillableCancelledAt(v *time.Time) *CreativeRunCr
 	return _c
 }
 
+// SetTransientCleanedAt sets the "transient_cleaned_at" field.
+func (_c *CreativeRunCreate) SetTransientCleanedAt(v time.Time) *CreativeRunCreate {
+	_c.mutation.SetTransientCleanedAt(v)
+	return _c
+}
+
+// SetNillableTransientCleanedAt sets the "transient_cleaned_at" field if the given value is not nil.
+func (_c *CreativeRunCreate) SetNillableTransientCleanedAt(v *time.Time) *CreativeRunCreate {
+	if v != nil {
+		_c.SetTransientCleanedAt(*v)
+	}
+	return _c
+}
+
 // Mutation returns the CreativeRunMutation object of the builder.
 func (_c *CreativeRunCreate) Mutation() *CreativeRunMutation {
 	return _c.mutation
@@ -844,6 +872,10 @@ func (_c *CreativeRunCreate) defaults() {
 	if _, ok := _c.mutation.ServiceTier(); !ok {
 		v := creativerun.DefaultServiceTier
 		_c.mutation.SetServiceTier(v)
+	}
+	if _, ok := _c.mutation.InputCount(); !ok {
+		v := creativerun.DefaultInputCount
+		_c.mutation.SetInputCount(v)
 	}
 	if _, ok := _c.mutation.RequestedOutputCount(); !ok {
 		v := creativerun.DefaultRequestedOutputCount
@@ -1046,6 +1078,9 @@ func (_c *CreativeRunCreate) check() error {
 		if err := creativerun.OperationValidator(v); err != nil {
 			return &ValidationError{Name: "operation", err: fmt.Errorf(`ent: validator failed for field "CreativeRun.operation": %w`, err)}
 		}
+	}
+	if _, ok := _c.mutation.InputCount(); !ok {
+		return &ValidationError{Name: "input_count", err: errors.New(`ent: missing required field "CreativeRun.input_count"`)}
 	}
 	if _, ok := _c.mutation.RequestedOutputCount(); !ok {
 		return &ValidationError{Name: "requested_output_count", err: errors.New(`ent: missing required field "CreativeRun.requested_output_count"`)}
@@ -1282,6 +1317,10 @@ func (_c *CreativeRunCreate) createSpec() (*CreativeRun, *sqlgraph.CreateSpec) {
 		_spec.SetField(creativerun.FieldOperation, field.TypeString, value)
 		_node.Operation = value
 	}
+	if value, ok := _c.mutation.InputCount(); ok {
+		_spec.SetField(creativerun.FieldInputCount, field.TypeInt, value)
+		_node.InputCount = value
+	}
 	if value, ok := _c.mutation.RequestedOutputCount(); ok {
 		_spec.SetField(creativerun.FieldRequestedOutputCount, field.TypeInt, value)
 		_node.RequestedOutputCount = value
@@ -1445,6 +1484,10 @@ func (_c *CreativeRunCreate) createSpec() (*CreativeRun, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.CancelledAt(); ok {
 		_spec.SetField(creativerun.FieldCancelledAt, field.TypeTime, value)
 		_node.CancelledAt = &value
+	}
+	if value, ok := _c.mutation.TransientCleanedAt(); ok {
+		_spec.SetField(creativerun.FieldTransientCleanedAt, field.TypeTime, value)
+		_node.TransientCleanedAt = &value
 	}
 	return _node, _spec
 }
@@ -1735,6 +1778,24 @@ func (u *CreativeRunUpsert) SetOperation(v string) *CreativeRunUpsert {
 // UpdateOperation sets the "operation" field to the value that was provided on create.
 func (u *CreativeRunUpsert) UpdateOperation() *CreativeRunUpsert {
 	u.SetExcluded(creativerun.FieldOperation)
+	return u
+}
+
+// SetInputCount sets the "input_count" field.
+func (u *CreativeRunUpsert) SetInputCount(v int) *CreativeRunUpsert {
+	u.Set(creativerun.FieldInputCount, v)
+	return u
+}
+
+// UpdateInputCount sets the "input_count" field to the value that was provided on create.
+func (u *CreativeRunUpsert) UpdateInputCount() *CreativeRunUpsert {
+	u.SetExcluded(creativerun.FieldInputCount)
+	return u
+}
+
+// AddInputCount adds v to the "input_count" field.
+func (u *CreativeRunUpsert) AddInputCount(v int) *CreativeRunUpsert {
+	u.Add(creativerun.FieldInputCount, v)
 	return u
 }
 
@@ -2428,6 +2489,24 @@ func (u *CreativeRunUpsert) ClearCancelledAt() *CreativeRunUpsert {
 	return u
 }
 
+// SetTransientCleanedAt sets the "transient_cleaned_at" field.
+func (u *CreativeRunUpsert) SetTransientCleanedAt(v time.Time) *CreativeRunUpsert {
+	u.Set(creativerun.FieldTransientCleanedAt, v)
+	return u
+}
+
+// UpdateTransientCleanedAt sets the "transient_cleaned_at" field to the value that was provided on create.
+func (u *CreativeRunUpsert) UpdateTransientCleanedAt() *CreativeRunUpsert {
+	u.SetExcluded(creativerun.FieldTransientCleanedAt)
+	return u
+}
+
+// ClearTransientCleanedAt clears the value of the "transient_cleaned_at" field.
+func (u *CreativeRunUpsert) ClearTransientCleanedAt() *CreativeRunUpsert {
+	u.SetNull(creativerun.FieldTransientCleanedAt)
+	return u
+}
+
 // UpdateNewValues updates the mutable fields using the new values that were set on create.
 // Using this option is equivalent to using:
 //
@@ -2753,6 +2832,27 @@ func (u *CreativeRunUpsertOne) SetOperation(v string) *CreativeRunUpsertOne {
 func (u *CreativeRunUpsertOne) UpdateOperation() *CreativeRunUpsertOne {
 	return u.Update(func(s *CreativeRunUpsert) {
 		s.UpdateOperation()
+	})
+}
+
+// SetInputCount sets the "input_count" field.
+func (u *CreativeRunUpsertOne) SetInputCount(v int) *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.SetInputCount(v)
+	})
+}
+
+// AddInputCount adds v to the "input_count" field.
+func (u *CreativeRunUpsertOne) AddInputCount(v int) *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.AddInputCount(v)
+	})
+}
+
+// UpdateInputCount sets the "input_count" field to the value that was provided on create.
+func (u *CreativeRunUpsertOne) UpdateInputCount() *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.UpdateInputCount()
 	})
 }
 
@@ -3561,6 +3661,27 @@ func (u *CreativeRunUpsertOne) ClearCancelledAt() *CreativeRunUpsertOne {
 	})
 }
 
+// SetTransientCleanedAt sets the "transient_cleaned_at" field.
+func (u *CreativeRunUpsertOne) SetTransientCleanedAt(v time.Time) *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.SetTransientCleanedAt(v)
+	})
+}
+
+// UpdateTransientCleanedAt sets the "transient_cleaned_at" field to the value that was provided on create.
+func (u *CreativeRunUpsertOne) UpdateTransientCleanedAt() *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.UpdateTransientCleanedAt()
+	})
+}
+
+// ClearTransientCleanedAt clears the value of the "transient_cleaned_at" field.
+func (u *CreativeRunUpsertOne) ClearTransientCleanedAt() *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.ClearTransientCleanedAt()
+	})
+}
+
 // Exec executes the query.
 func (u *CreativeRunUpsertOne) Exec(ctx context.Context) error {
 	if len(u.create.conflict) == 0 {
@@ -4052,6 +4173,27 @@ func (u *CreativeRunUpsertBulk) SetOperation(v string) *CreativeRunUpsertBulk {
 func (u *CreativeRunUpsertBulk) UpdateOperation() *CreativeRunUpsertBulk {
 	return u.Update(func(s *CreativeRunUpsert) {
 		s.UpdateOperation()
+	})
+}
+
+// SetInputCount sets the "input_count" field.
+func (u *CreativeRunUpsertBulk) SetInputCount(v int) *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.SetInputCount(v)
+	})
+}
+
+// AddInputCount adds v to the "input_count" field.
+func (u *CreativeRunUpsertBulk) AddInputCount(v int) *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.AddInputCount(v)
+	})
+}
+
+// UpdateInputCount sets the "input_count" field to the value that was provided on create.
+func (u *CreativeRunUpsertBulk) UpdateInputCount() *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.UpdateInputCount()
 	})
 }
 
@@ -4857,6 +4999,27 @@ func (u *CreativeRunUpsertBulk) UpdateCancelledAt() *CreativeRunUpsertBulk {
 func (u *CreativeRunUpsertBulk) ClearCancelledAt() *CreativeRunUpsertBulk {
 	return u.Update(func(s *CreativeRunUpsert) {
 		s.ClearCancelledAt()
+	})
+}
+
+// SetTransientCleanedAt sets the "transient_cleaned_at" field.
+func (u *CreativeRunUpsertBulk) SetTransientCleanedAt(v time.Time) *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.SetTransientCleanedAt(v)
+	})
+}
+
+// UpdateTransientCleanedAt sets the "transient_cleaned_at" field to the value that was provided on create.
+func (u *CreativeRunUpsertBulk) UpdateTransientCleanedAt() *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.UpdateTransientCleanedAt()
+	})
+}
+
+// ClearTransientCleanedAt clears the value of the "transient_cleaned_at" field.
+func (u *CreativeRunUpsertBulk) ClearTransientCleanedAt() *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.ClearTransientCleanedAt()
 	})
 }
 

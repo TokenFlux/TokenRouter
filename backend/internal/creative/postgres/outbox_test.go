@@ -59,3 +59,22 @@ func TestCreativeRunOutboxRejectsLostLease(t *testing.T) {
 	require.Error(t, repo.Complete(context.Background(), 3, "old-token"))
 	require.NoError(t, mock.ExpectationsWereMet())
 }
+
+// TestCreativeRunOutboxCompleteByRunOperation updates only pending rows for the
+// run and operation, leaving active leases untouched and treating zero affected
+// rows as idempotent success.
+func TestCreativeRunOutboxCompleteByRunOperation(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	mock.ExpectExec("(?s)UPDATE creative_run_outbox.*SET status = 'done'.*WHERE run_id = \\$1 AND operation = \\$2 AND status = 'pending'").
+		WithArgs("crun_outbox012345", "provision").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("(?s)UPDATE creative_run_outbox.*SET status = 'done'.*WHERE run_id = \\$1 AND operation = \\$2 AND status = 'pending'").
+		WithArgs("crun_outbox012345", "provision").
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	repo := NewCreativeRunOutboxRepository(db)
+	require.NoError(t, repo.CompleteByRunOperation(context.Background(), "crun_outbox012345", creative.CreativeRunOutboxProvision))
+	require.NoError(t, repo.CompleteByRunOperation(context.Background(), "crun_outbox012345", creative.CreativeRunOutboxProvision))
+	require.NoError(t, mock.ExpectationsWereMet())
+}

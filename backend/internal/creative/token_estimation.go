@@ -283,8 +283,9 @@ func estimatePromptTextTokens(prompt string) int {
 // their individual contributions without repeating prompt or reasoning tokens.
 //
 // A tier model can only use measured sizes represented by its own table.
-// A grid model accepts measured pixels directly. Animation estimates use the
-// requested number of frames just as the initial quote does.
+// A grid model accepts measured pixels directly. Animation estimates use
+// decoded positive frame counts when available, falling back to the requested
+// frame count.
 func (rule *CreativeTokenEstimation) estimateDelivered(payload *CreativeRunPayload, outputs []ProviderOutput) CreativeTokenUsage {
 	input := CreativeTokenEstimateInput{
 		Prompt:        payload.Prompt,
@@ -301,18 +302,24 @@ func (rule *CreativeTokenEstimation) estimateDelivered(payload *CreativeRunPaylo
 			continue
 		}
 		frame := input
+		frames := max(1, input.FrameCount)
 		// Header failures leave the request estimate in effect. Delivery
 		// independently validates GIFs before any outcome can be committed.
-		if w, h, _, err := output.geometry(); err == nil && w > 0 && h > 0 {
-			frame.Width, frame.Height = w, h
-			if rule.Algorithm == "tier" {
-				tier := geminiOutputTier(w, h)
-				if rule.Tiers[tier] > 0 {
-					frame.ImageSize = tier
+		if w, h, actualFrames, err := output.geometry(); err == nil {
+			if w > 0 && h > 0 {
+				frame.Width, frame.Height = w, h
+				if rule.Algorithm == "tier" {
+					tier := geminiOutputTier(w, h)
+					if rule.Tiers[tier] > 0 {
+						frame.ImageSize = tier
+					}
 				}
 			}
+			if actualFrames > 0 {
+				frames = actualFrames
+			}
 		}
-		imageOut += rule.imageTokens(frame) * max(1, input.FrameCount)
+		imageOut += rule.imageTokens(frame) * frames
 	}
 	return rule.withRequestTokens(input, imageOut)
 }

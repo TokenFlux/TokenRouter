@@ -207,6 +207,7 @@ type CreativeRun struct {
 	UpstreamModel        string // observed upstream execution model
 	ServiceTier          string // observed billing service tier
 	Operation            string // creative image operation name
+	InputCount           int    // submitted source image count for transient cleanup
 	RequestedOutputCount int    // saved requested output count
 	ImageSize            string // selected image size tier
 	AspectRatio          string // selected image aspect ratio
@@ -270,11 +271,12 @@ type CreativeRun struct {
 	// a previously read value. Specialized identity writes use their own predicates.
 	Version int64 // optimistic transition version counter
 
-	CreatedAt   time.Time  // task metadata creation time
-	UpdatedAt   time.Time  // latest metadata update time
-	StartedAt   *time.Time // first execution admission time
-	CompletedAt *time.Time // terminal task completion time
-	CancelledAt *time.Time // task cancellation transition time
+	CreatedAt          time.Time  // task metadata creation time
+	UpdatedAt          time.Time  // latest metadata update time
+	StartedAt          *time.Time // first execution admission time
+	CompletedAt        *time.Time // terminal task completion time
+	CancelledAt        *time.Time // task cancellation transition time
+	TransientCleanedAt *time.Time // terminal transient cleanup completion time
 }
 
 // CreativeRunOutput retains delivery metadata and client receipt for an
@@ -320,6 +322,7 @@ type CreateCreativeRunParams struct {
 	PricingMode                string   // selected creative billing mode
 	BillingModel               string   // resolved pricing model identity
 	Operation                  string   // creative image operation name
+	InputCount                 int      // submitted source image count for transient cleanup
 	RequestedOutputCount       int      // saved requested output count
 	ImageSize                  string   // selected image size tier
 	AspectRatio                string   // selected image aspect ratio
@@ -399,6 +402,10 @@ type CreativeRunOutboxRepository interface {
 	// Missing or replaced ownership is reported as an error so an old worker
 	// cannot report another owner action complete.
 	Complete(ctx context.Context, id int64, leaseToken string) error
+	// CompleteByRunOperation marks a pending action done without a claim lease
+	// after synchronous creation finishes its corresponding step. Active leases
+	// and terminal rows remain untouched so a concurrent claimant keeps ownership.
+	CompleteByRunOperation(ctx context.Context, runID string, operation CreativeRunOutboxOperation) error
 	// Retry restores a matching leased action to pending at the supplied
 	// availability with its latest error. Stale ownership remains an error,
 	// allowing a later claimant to keep its processing state.
@@ -439,6 +446,15 @@ type CreativeRunAllowanceMarker interface {
 	// reserved for this task. Capture and release callers clear the marker after
 	// their funds action so later recovery uses current reservation metadata.
 	SetCreativeRunAllowanceReserved(ctx context.Context, runID string, reserved bool) error
+}
+
+// CreativeRunTransientCleanupMarker records completion of terminal transient
+// key deletion so repeated cleanup scans skip already-processed runs.
+type CreativeRunTransientCleanupMarker interface {
+	// MarkCreativeRunTransientCleaned stamps transient_cleaned_at when it is
+	// still unset for runID. Already-cleaned and missing rows succeed without
+	// overwriting an earlier timestamp.
+	MarkCreativeRunTransientCleaned(ctx context.Context, runID string, cleanedAt time.Time) error
 }
 
 // CreativeRunRepository persists task metadata, indexed outputs, and worker

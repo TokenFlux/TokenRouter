@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"testing"
+	"time"
 
 	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
@@ -12,6 +13,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
+	"github.com/TokenFlux/TokenRouter/ent/creativerunoutbox"
 	"github.com/TokenFlux/TokenRouter/ent/enttest"
 	_ "github.com/TokenFlux/TokenRouter/ent/runtime"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
@@ -109,4 +111,68 @@ func TestCreativeRunRepositoryWorkspaceScope(t *testing.T) {
 	firstList, err = repo.ListCreativeRunsForOwner(ctx, creative.CreativeRunScope{UserID: 7, WorkspaceID: creativeRepoWorkspaceA}, creative.CreativeRunFilter{Limit: 20})
 	require.NoError(t, err)
 	require.Len(t, firstList, 1)
+}
+
+// TestCreativeRunRepositoryTransientCleanupAndProvisionGrace verifies that
+// CreateCreativeRun schedules the provision outbox with the grace period,
+// persists InputCount, and excludes runs from ListCreativeRunsDueForTransientCleanup
+// once MarkCreativeRunTransientCleaned stamps transient_cleaned_at.
+func TestCreativeRunRepositoryTransientCleanupAndProvisionGrace(t *testing.T) {
+	db, err := sql.Open("sqlite", fmt.Sprintf("file:creative_run_cleanup_%s?mode=memory&cache=shared&_fk=1", t.Name()))
+	require.NoError(t, err)
+	_, err = db.Exec("PRAGMA foreign_keys = ON")
+	require.NoError(t, err)
+	client := enttest.NewClient(t, enttest.WithOptions(dbent.Driver(entsql.OpenDB(dialect.SQLite, db))))
+	t.Cleanup(func() {
+		require.NoError(t, client.Close())
+		_ = db.Close()
+	})
+	repo := NewCreativeRunRepository(client)
+	marker, ok := repo.(creative.CreativeRunTransientCleanupMarker)
+	require.True(t, ok)
+	ctx := context.Background()
+
+	beforeCreate := time.Now()
+	completedAt := beforeCreate.Add(-20 * time.Minute)
+	for i := range 3 {
+		params := creativeRepoWorkspaceRunParams(fmt.Sprintf("crun_cleanup_%d", i), creativeRepoWorkspaceA, nil)
+		params.InputCount = i + 1
+		created, err := repo.CreateCreativeRun(ctx, params)
+		require.NoError(t, err)
+		require.Equal(t, i+1, created.InputCount)
+		require.Nil(t, created.TransientCleanedAt)
+		require.NoError(t, repo.TransitionCreativeRunStatus(ctx, created.RunID, creative.CreativeRunStatusReleasePending, creative.CreativeRunTransitionOptions{ReleaseTargetStatus: creative.CreativeRunStatusFailed, Now: &completedAt}))
+		require.NoError(t, repo.TransitionCreativeRunStatus(ctx, created.RunID, creative.CreativeRunStatusFailed, creative.CreativeRunTransitionOptions{Now: &completedAt}))
+	}
+
+	outboxRow, err := client.CreativeRunOutbox.Query().
+		Where(creativerunoutbox.RunIDEQ("crun_cleanup_0"), creativerunoutbox.OperationEQ("provision")).
+		Only(ctx)
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, outboxRow.AvailableAt.Sub(beforeCreate), creative.CreativeProvisionOutboxGracePeriod-time.Second)
+
+	cutoff := beforeCreate.Add(-10 * time.Minute)
+	firstBatch, err := repo.ListCreativeRunsDueForTransientCleanup(ctx, cutoff, 2)
+	require.NoError(t, err)
+	require.Len(t, firstBatch, 2)
+	require.Equal(t, "crun_cleanup_0", firstBatch[0].RunID)
+	require.Equal(t, 1, firstBatch[0].InputCount)
+	require.Equal(t, "crun_cleanup_1", firstBatch[1].RunID)
+
+	cleanedAt := beforeCreate.Add(-time.Minute).UTC().Truncate(time.Second)
+	require.NoError(t, marker.MarkCreativeRunTransientCleaned(ctx, "crun_cleanup_0", cleanedAt))
+	// Repeating MarkCreativeRunTransientCleaned preserves the first timestamp.
+	require.NoError(t, marker.MarkCreativeRunTransientCleaned(ctx, "crun_cleanup_0", cleanedAt.Add(time.Minute)))
+	require.NoError(t, marker.MarkCreativeRunTransientCleaned(ctx, "crun_cleanup_1", cleanedAt))
+
+	reloaded, err := repo.GetCreativeRunByRunID(ctx, "crun_cleanup_0")
+	require.NoError(t, err)
+	require.NotNil(t, reloaded.TransientCleanedAt)
+	require.True(t, reloaded.TransientCleanedAt.Equal(cleanedAt))
+
+	secondBatch, err := repo.ListCreativeRunsDueForTransientCleanup(ctx, cutoff, 2)
+	require.NoError(t, err)
+	require.Len(t, secondBatch, 1)
+	require.Equal(t, "crun_cleanup_2", secondBatch[0].RunID)
+	require.Equal(t, 3, secondBatch[0].InputCount)
 }

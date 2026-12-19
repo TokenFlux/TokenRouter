@@ -164,6 +164,12 @@ func TestDeliveredTokenFallback(t *testing.T) {
 	require.Equal(t, 2*3*1132, usage.ImageOutputTokens)
 	payload.ImageSize = "auto"
 	require.Equal(t, 2*3*1449, rule.estimateDelivered(payload, outputs).ImageOutputTokens)
+
+	// Decoded positive GIF frame counts override the requested frame count.
+	gifBytes := encodeTestGIF(t, 1024, 1024, 5)
+	gifPayload := &CreativeRunPayload{ImageSize: "1024x1024", Quality: "auto", FrameCount: 9}
+	gifUsage := rule.estimateDelivered(gifPayload, []ProviderOutput{{Success: true, Mime: "image/gif", Bytes: gifBytes}})
+	require.Equal(t, 5*1449, gifUsage.ImageOutputTokens)
 }
 
 // TestTokenEstimationForPrefersResolvedReferenceModel checks that custom public

@@ -94,6 +94,8 @@ func (CreativeRun) Fields() []ent.Field {
 		// images, or inpaint for a source-and-mask request. The selected operation
 		// determines the execution adapter's request shape.
 		field.String("operation").MaxLen(16),
+		// Submitted source image count used for exact transient input-key deletion.
+		field.Int("input_count").Default(0),
 		// Requested image count.
 		field.Int("requested_output_count").Default(1),
 		// Selected resolution tier or pixel dimension input.
@@ -217,6 +219,8 @@ func (CreativeRun) Fields() []ent.Field {
 		field.Time("completed_at").Optional().Nillable().SchemaType(map[string]string{dialect.Postgres: "timestamptz"}),
 		// Recorded cancellation timestamp.
 		field.Time("cancelled_at").Optional().Nillable().SchemaType(map[string]string{dialect.Postgres: "timestamptz"}),
+		// Timestamp recorded once terminal transient Redis keys are deleted.
+		field.Time("transient_cleaned_at").Optional().Nillable().SchemaType(map[string]string{dialect.Postgres: "timestamptz"}),
 	}
 }
 
@@ -232,5 +236,8 @@ func (CreativeRun) Indexes() []ent.Index {
 		index.Fields("user_id", "workspace_id", "idempotency_key").
 			Unique().
 			Annotations(entsql.IndexWhere("workspace_id IS NOT NULL AND idempotency_key IS NOT NULL AND idempotency_key <> ''")),
+		index.Fields("completed_at", "id").
+			StorageKey("creative_runs_transient_cleanup_idx").
+			Annotations(entsql.IndexWhere("transient_cleaned_at IS NULL AND status IN ('succeeded', 'failed', 'cancelled', 'result_lost') AND completed_at IS NOT NULL")),
 	}
 }

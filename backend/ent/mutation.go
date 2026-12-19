@@ -7672,6 +7672,8 @@ type CreativeRunMutation struct {
 	upstream_model                      *string
 	service_tier                        *string
 	operation                           *string
+	input_count                         *int
+	addinput_count                      *int
 	requested_output_count              *int
 	addrequested_output_count           *int
 	image_pricing                       **pricing.ImageUsage
@@ -7733,6 +7735,7 @@ type CreativeRunMutation struct {
 	started_at                          *time.Time
 	completed_at                        *time.Time
 	cancelled_at                        *time.Time
+	transient_cleaned_at                *time.Time
 	clearedFields                       map[string]struct{}
 	done                                bool
 	oldValue                            func(context.Context) (*CreativeRun, error)
@@ -8630,6 +8633,62 @@ func (m *CreativeRunMutation) OldOperation(ctx context.Context) (v string, err e
 // ResetOperation resets all changes to the "operation" field.
 func (m *CreativeRunMutation) ResetOperation() {
 	m.operation = nil
+}
+
+// SetInputCount sets the "input_count" field.
+func (m *CreativeRunMutation) SetInputCount(i int) {
+	m.input_count = &i
+	m.addinput_count = nil
+}
+
+// InputCount returns the value of the "input_count" field in the mutation.
+func (m *CreativeRunMutation) InputCount() (r int, exists bool) {
+	v := m.input_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldInputCount returns the old "input_count" field's value of the CreativeRun entity.
+// If the CreativeRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreativeRunMutation) OldInputCount(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldInputCount is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldInputCount requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldInputCount: %w", err)
+	}
+	return oldValue.InputCount, nil
+}
+
+// AddInputCount adds i to the "input_count" field.
+func (m *CreativeRunMutation) AddInputCount(i int) {
+	if m.addinput_count != nil {
+		*m.addinput_count += i
+	} else {
+		m.addinput_count = &i
+	}
+}
+
+// AddedInputCount returns the value that was added to the "input_count" field in this mutation.
+func (m *CreativeRunMutation) AddedInputCount() (r int, exists bool) {
+	v := m.addinput_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetInputCount resets all changes to the "input_count" field.
+func (m *CreativeRunMutation) ResetInputCount() {
+	m.input_count = nil
+	m.addinput_count = nil
 }
 
 // SetRequestedOutputCount sets the "requested_output_count" field.
@@ -10688,6 +10747,55 @@ func (m *CreativeRunMutation) ResetCancelledAt() {
 	delete(m.clearedFields, creativerun.FieldCancelledAt)
 }
 
+// SetTransientCleanedAt sets the "transient_cleaned_at" field.
+func (m *CreativeRunMutation) SetTransientCleanedAt(t time.Time) {
+	m.transient_cleaned_at = &t
+}
+
+// TransientCleanedAt returns the value of the "transient_cleaned_at" field in the mutation.
+func (m *CreativeRunMutation) TransientCleanedAt() (r time.Time, exists bool) {
+	v := m.transient_cleaned_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTransientCleanedAt returns the old "transient_cleaned_at" field's value of the CreativeRun entity.
+// If the CreativeRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreativeRunMutation) OldTransientCleanedAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTransientCleanedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTransientCleanedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTransientCleanedAt: %w", err)
+	}
+	return oldValue.TransientCleanedAt, nil
+}
+
+// ClearTransientCleanedAt clears the value of the "transient_cleaned_at" field.
+func (m *CreativeRunMutation) ClearTransientCleanedAt() {
+	m.transient_cleaned_at = nil
+	m.clearedFields[creativerun.FieldTransientCleanedAt] = struct{}{}
+}
+
+// TransientCleanedAtCleared returns if the "transient_cleaned_at" field was cleared in this mutation.
+func (m *CreativeRunMutation) TransientCleanedAtCleared() bool {
+	_, ok := m.clearedFields[creativerun.FieldTransientCleanedAt]
+	return ok
+}
+
+// ResetTransientCleanedAt resets all changes to the "transient_cleaned_at" field.
+func (m *CreativeRunMutation) ResetTransientCleanedAt() {
+	m.transient_cleaned_at = nil
+	delete(m.clearedFields, creativerun.FieldTransientCleanedAt)
+}
+
 // Where appends a list predicates to the CreativeRunMutation builder.
 func (m *CreativeRunMutation) Where(ps ...predicate.CreativeRun) {
 	m.predicates = append(m.predicates, ps...)
@@ -10722,7 +10830,7 @@ func (m *CreativeRunMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *CreativeRunMutation) Fields() []string {
-	fields := make([]string, 0, 59)
+	fields := make([]string, 0, 61)
 	if m.created_at != nil {
 		fields = append(fields, creativerun.FieldCreatedAt)
 	}
@@ -10776,6 +10884,9 @@ func (m *CreativeRunMutation) Fields() []string {
 	}
 	if m.operation != nil {
 		fields = append(fields, creativerun.FieldOperation)
+	}
+	if m.input_count != nil {
+		fields = append(fields, creativerun.FieldInputCount)
 	}
 	if m.requested_output_count != nil {
 		fields = append(fields, creativerun.FieldRequestedOutputCount)
@@ -10900,6 +11011,9 @@ func (m *CreativeRunMutation) Fields() []string {
 	if m.cancelled_at != nil {
 		fields = append(fields, creativerun.FieldCancelledAt)
 	}
+	if m.transient_cleaned_at != nil {
+		fields = append(fields, creativerun.FieldTransientCleanedAt)
+	}
 	return fields
 }
 
@@ -10944,6 +11058,8 @@ func (m *CreativeRunMutation) Field(name string) (ent.Value, bool) {
 		return m.ServiceTier()
 	case creativerun.FieldOperation:
 		return m.Operation()
+	case creativerun.FieldInputCount:
+		return m.InputCount()
 	case creativerun.FieldRequestedOutputCount:
 		return m.RequestedOutputCount()
 	case creativerun.FieldImagePricing:
@@ -11026,6 +11142,8 @@ func (m *CreativeRunMutation) Field(name string) (ent.Value, bool) {
 		return m.CompletedAt()
 	case creativerun.FieldCancelledAt:
 		return m.CancelledAt()
+	case creativerun.FieldTransientCleanedAt:
+		return m.TransientCleanedAt()
 	}
 	return nil, false
 }
@@ -11071,6 +11189,8 @@ func (m *CreativeRunMutation) OldField(ctx context.Context, name string) (ent.Va
 		return m.OldServiceTier(ctx)
 	case creativerun.FieldOperation:
 		return m.OldOperation(ctx)
+	case creativerun.FieldInputCount:
+		return m.OldInputCount(ctx)
 	case creativerun.FieldRequestedOutputCount:
 		return m.OldRequestedOutputCount(ctx)
 	case creativerun.FieldImagePricing:
@@ -11153,6 +11273,8 @@ func (m *CreativeRunMutation) OldField(ctx context.Context, name string) (ent.Va
 		return m.OldCompletedAt(ctx)
 	case creativerun.FieldCancelledAt:
 		return m.OldCancelledAt(ctx)
+	case creativerun.FieldTransientCleanedAt:
+		return m.OldTransientCleanedAt(ctx)
 	}
 	return nil, fmt.Errorf("unknown CreativeRun field %s", name)
 }
@@ -11287,6 +11409,13 @@ func (m *CreativeRunMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetOperation(v)
+		return nil
+	case creativerun.FieldInputCount:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetInputCount(v)
 		return nil
 	case creativerun.FieldRequestedOutputCount:
 		v, ok := value.(int)
@@ -11575,6 +11704,13 @@ func (m *CreativeRunMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetCancelledAt(v)
 		return nil
+	case creativerun.FieldTransientCleanedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTransientCleanedAt(v)
+		return nil
 	}
 	return fmt.Errorf("unknown CreativeRun field %s", name)
 }
@@ -11600,6 +11736,9 @@ func (m *CreativeRunMutation) AddedFields() []string {
 	}
 	if m.addprovider_id != nil {
 		fields = append(fields, creativerun.FieldProviderID)
+	}
+	if m.addinput_count != nil {
+		fields = append(fields, creativerun.FieldInputCount)
 	}
 	if m.addrequested_output_count != nil {
 		fields = append(fields, creativerun.FieldRequestedOutputCount)
@@ -11678,6 +11817,8 @@ func (m *CreativeRunMutation) AddedField(name string) (ent.Value, bool) {
 		return m.AddedAPIKeyID()
 	case creativerun.FieldProviderID:
 		return m.AddedProviderID()
+	case creativerun.FieldInputCount:
+		return m.AddedInputCount()
 	case creativerun.FieldRequestedOutputCount:
 		return m.AddedRequestedOutputCount()
 	case creativerun.FieldEstimatedCost:
@@ -11766,6 +11907,13 @@ func (m *CreativeRunMutation) AddField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.AddProviderID(v)
+		return nil
+	case creativerun.FieldInputCount:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddInputCount(v)
 		return nil
 	case creativerun.FieldRequestedOutputCount:
 		v, ok := value.(int)
@@ -11956,6 +12104,9 @@ func (m *CreativeRunMutation) ClearedFields() []string {
 	if m.FieldCleared(creativerun.FieldCancelledAt) {
 		fields = append(fields, creativerun.FieldCancelledAt)
 	}
+	if m.FieldCleared(creativerun.FieldTransientCleanedAt) {
+		fields = append(fields, creativerun.FieldTransientCleanedAt)
+	}
 	return fields
 }
 
@@ -12018,6 +12169,9 @@ func (m *CreativeRunMutation) ClearField(name string) error {
 	case creativerun.FieldCancelledAt:
 		m.ClearCancelledAt()
 		return nil
+	case creativerun.FieldTransientCleanedAt:
+		m.ClearTransientCleanedAt()
+		return nil
 	}
 	return fmt.Errorf("unknown CreativeRun nullable field %s", name)
 }
@@ -12079,6 +12233,9 @@ func (m *CreativeRunMutation) ResetField(name string) error {
 		return nil
 	case creativerun.FieldOperation:
 		m.ResetOperation()
+		return nil
+	case creativerun.FieldInputCount:
+		m.ResetInputCount()
 		return nil
 	case creativerun.FieldRequestedOutputCount:
 		m.ResetRequestedOutputCount()
@@ -12202,6 +12359,9 @@ func (m *CreativeRunMutation) ResetField(name string) error {
 		return nil
 	case creativerun.FieldCancelledAt:
 		m.ResetCancelledAt()
+		return nil
+	case creativerun.FieldTransientCleanedAt:
+		m.ResetTransientCleanedAt()
 		return nil
 	}
 	return fmt.Errorf("unknown CreativeRun field %s", name)

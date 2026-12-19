@@ -144,6 +144,11 @@ func Operation(v string) predicate.CreativeRun {
 	return predicate.CreativeRun(sql.FieldEQ(FieldOperation, v))
 }
 
+// InputCount applies equality check predicate on the "input_count" field. It's identical to InputCountEQ.
+func InputCount(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldInputCount, v))
+}
+
 // RequestedOutputCount applies equality check predicate on the "requested_output_count" field. It's identical to RequestedOutputCountEQ.
 func RequestedOutputCount(v int) predicate.CreativeRun {
 	return predicate.CreativeRun(sql.FieldEQ(FieldRequestedOutputCount, v))
@@ -337,6 +342,11 @@ func CompletedAt(v time.Time) predicate.CreativeRun {
 // CancelledAt applies equality check predicate on the "cancelled_at" field. It's identical to CancelledAtEQ.
 func CancelledAt(v time.Time) predicate.CreativeRun {
 	return predicate.CreativeRun(sql.FieldEQ(FieldCancelledAt, v))
+}
+
+// TransientCleanedAt applies equality check predicate on the "transient_cleaned_at" field. It's identical to TransientCleanedAtEQ.
+func TransientCleanedAt(v time.Time) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldTransientCleanedAt, v))
 }
 
 // CreatedAtEQ applies the EQ predicate on the "created_at" field.
@@ -1327,6 +1337,46 @@ func OperationEqualFold(v string) predicate.CreativeRun {
 // OperationContainsFold applies the ContainsFold predicate on the "operation" field.
 func OperationContainsFold(v string) predicate.CreativeRun {
 	return predicate.CreativeRun(sql.FieldContainsFold(FieldOperation, v))
+}
+
+// InputCountEQ applies the EQ predicate on the "input_count" field.
+func InputCountEQ(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldInputCount, v))
+}
+
+// InputCountNEQ applies the NEQ predicate on the "input_count" field.
+func InputCountNEQ(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNEQ(FieldInputCount, v))
+}
+
+// InputCountIn applies the In predicate on the "input_count" field.
+func InputCountIn(vs ...int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldIn(FieldInputCount, vs...))
+}
+
+// InputCountNotIn applies the NotIn predicate on the "input_count" field.
+func InputCountNotIn(vs ...int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNotIn(FieldInputCount, vs...))
+}
+
+// InputCountGT applies the GT predicate on the "input_count" field.
+func InputCountGT(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGT(FieldInputCount, v))
+}
+
+// InputCountGTE applies the GTE predicate on the "input_count" field.
+func InputCountGTE(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGTE(FieldInputCount, v))
+}
+
+// InputCountLT applies the LT predicate on the "input_count" field.
+func InputCountLT(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLT(FieldInputCount, v))
+}
+
+// InputCountLTE applies the LTE predicate on the "input_count" field.
+func InputCountLTE(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLTE(FieldInputCount, v))
 }
 
 // RequestedOutputCountEQ applies the EQ predicate on the "requested_output_count" field.
@@ -3292,6 +3342,56 @@ func CancelledAtIsNil() predicate.CreativeRun {
 // CancelledAtNotNil applies the NotNil predicate on the "cancelled_at" field.
 func CancelledAtNotNil() predicate.CreativeRun {
 	return predicate.CreativeRun(sql.FieldNotNull(FieldCancelledAt))
+}
+
+// TransientCleanedAtEQ applies the EQ predicate on the "transient_cleaned_at" field.
+func TransientCleanedAtEQ(v time.Time) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldTransientCleanedAt, v))
+}
+
+// TransientCleanedAtNEQ applies the NEQ predicate on the "transient_cleaned_at" field.
+func TransientCleanedAtNEQ(v time.Time) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNEQ(FieldTransientCleanedAt, v))
+}
+
+// TransientCleanedAtIn applies the In predicate on the "transient_cleaned_at" field.
+func TransientCleanedAtIn(vs ...time.Time) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldIn(FieldTransientCleanedAt, vs...))
+}
+
+// TransientCleanedAtNotIn applies the NotIn predicate on the "transient_cleaned_at" field.
+func TransientCleanedAtNotIn(vs ...time.Time) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNotIn(FieldTransientCleanedAt, vs...))
+}
+
+// TransientCleanedAtGT applies the GT predicate on the "transient_cleaned_at" field.
+func TransientCleanedAtGT(v time.Time) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGT(FieldTransientCleanedAt, v))
+}
+
+// TransientCleanedAtGTE applies the GTE predicate on the "transient_cleaned_at" field.
+func TransientCleanedAtGTE(v time.Time) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGTE(FieldTransientCleanedAt, v))
+}
+
+// TransientCleanedAtLT applies the LT predicate on the "transient_cleaned_at" field.
+func TransientCleanedAtLT(v time.Time) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLT(FieldTransientCleanedAt, v))
+}
+
+// TransientCleanedAtLTE applies the LTE predicate on the "transient_cleaned_at" field.
+func TransientCleanedAtLTE(v time.Time) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLTE(FieldTransientCleanedAt, v))
+}
+
+// TransientCleanedAtIsNil applies the IsNil predicate on the "transient_cleaned_at" field.
+func TransientCleanedAtIsNil() predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldIsNull(FieldTransientCleanedAt))
+}
+
+// TransientCleanedAtNotNil applies the NotNil predicate on the "transient_cleaned_at" field.
+func TransientCleanedAtNotNil() predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNotNull(FieldTransientCleanedAt))
 }
 
 // And groups predicates with the AND operator between them.

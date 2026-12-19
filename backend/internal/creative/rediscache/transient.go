@@ -24,10 +24,9 @@ import (
 //
 // Each write replaces one temporary value with its configured lifetime, and
 // output writes can choose a positive per-call TTL. Payload replacement uses a
-// Redis transaction for its delete and set. Run cleanup deletes explicitly
-// indexed keys when counts are supplied and discovers keys when counts are
-// unknown; discovery errors are skipped, leaving unreached keys to their
-// existing TTL rather than blocking deletion of known payload and mask keys.
+// Redis transaction for its delete and set. Run cleanup deletes the payload,
+// mask, and explicitly indexed input and output keys without issuing wildcard
+// KEYS scans; any pre-upgrade keys with unknown counts expire via Redis TTL.
 
 // Redis prefixes for expiring Creative Studio payloads and media.
 // Prompts, source images, masks, and output bytes become unavailable when their
@@ -363,43 +362,25 @@ func (s *creativeTransientStore) DeleteOutput(ctx context.Context, runID string,
 	return nil
 }
 
-// DeleteRunTransient removes known task payload, mask, input, and output keys.
-// Positive counts enumerate exact indexes; nonpositive counts use wildcard
-// KEYS discovery for their respective media families.
-//
-// Discovery errors are ignored while known keys still reach the deletion call.
-// Consequently a successful result can leave undiscovered input or output keys
-// to expire naturally. The subsequent DEL itself returns an unavailable error
-// on failure, allowing terminal cleanup to retry rather than claiming those
-// known keys were removed.
+// DeleteRunTransient removes the task payload, mask, and explicitly indexed
+// input and output keys in one DEL command. Nonpositive counts omit that media
+// family instead of running blocking wildcard KEYS scans, so any legacy keys
+// whose counts were not persisted expire naturally via Redis TTL. A failed DEL
+// returns ErrCreativeTransientUnavailable so cleanup can retry.
 func (s *creativeTransientStore) DeleteRunTransient(ctx context.Context, runID string, inputCount, outputCount int) error {
 	if s.rdb == nil {
 		return fmt.Errorf("%w: redis client is nil", creative.ErrCreativeTransientUnavailable)
 	}
-	keys := []string{
-		s.payloadPrefix + runID,
-		s.maskPrefix + runID,
-	}
+	keys := make([]string, 0, 2+max(inputCount, 0)+max(outputCount, 0))
+	keys = append(keys,
+		s.payloadPrefix+runID,
+		s.maskPrefix+runID,
+	)
 	for idx := range inputCount {
 		keys = append(keys, s.inputKey(runID, idx))
 	}
 	for index := range outputCount {
 		keys = append(keys, s.outputKey(runID, index))
-	}
-	// Discover keys when counts are unknown; failed lookups are skipped and
-	// TTL expiry remains the backstop.
-	if inputCount <= 0 {
-		if scanned, err := s.rdb.Keys(ctx, s.inputPrefix+runID+":*").Result(); err == nil {
-			keys = append(keys, scanned...)
-		}
-	}
-	if outputCount <= 0 {
-		if scanned, err := s.rdb.Keys(ctx, s.outputPrefix+runID+":*").Result(); err == nil {
-			keys = append(keys, scanned...)
-		}
-	}
-	if len(keys) == 0 {
-		return nil
 	}
 	if err := s.rdb.Del(ctx, keys...).Err(); err != nil {
 		return fmt.Errorf("%w: %v", creative.ErrCreativeTransientUnavailable, err)

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,6 +25,12 @@ import (
 // successful staging write, before publication.
 type cancelOutputWrite struct {
 	cancel context.CancelFunc // test-owned lease cancellation
+}
+
+// commandRecorderHook records executed Redis command names for assertions.
+type commandRecorderHook struct {
+	mu       sync.Mutex
+	commands []string
 }
 
 // DialHook preserves the test client connection settings.
@@ -307,4 +315,56 @@ func TestOutputCancellationCleansStaging(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	require.Equal(t, []string{"creative:output:test:0"}, server.Keys())
 	require.Equal(t, "first", client.Get(t.Context(), "creative:output:test:0").Val())
+}
+
+func (*commandRecorderHook) DialHook(next redis.DialHook) redis.DialHook { return next }
+
+func (*commandRecorderHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return next
+}
+
+func (h *commandRecorderHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		h.mu.Lock()
+		h.commands = append(h.commands, strings.ToUpper(cmd.Name()))
+		h.mu.Unlock()
+		return next(ctx, cmd)
+	}
+}
+
+// TestCreativeTransientDeleteNeverUsesKeys verifies DeleteRunTransient issues
+// exact DEL commands for the supplied counts and never falls back to KEYS.
+func TestCreativeTransientDeleteNeverUsesKeys(t *testing.T) {
+	server, client := newCreativeTestRedis(t)
+	recorder := &commandRecorderHook{}
+	client.AddHook(recorder)
+	store := newCreativeTestTransientStore(client)
+	ctx := t.Context()
+
+	runZero := "crun_nokeys_zero"
+	require.NoError(t, store.SavePayload(ctx, runZero, &creative.CreativeRunPayload{RunID: runZero, Prompt: "p"}))
+	require.NoError(t, store.SaveMask(ctx, runZero, []byte("m")))
+	require.NoError(t, store.SaveInput(ctx, runZero, 0, []byte("i0")))
+	require.NoError(t, store.DeleteRunTransient(ctx, runZero, 0, 0))
+	require.False(t, server.Exists("creative:payload:"+runZero))
+	require.False(t, server.Exists("creative:mask:"+runZero))
+	// Unknown-count legacy input stays until TTL rather than triggering KEYS.
+	require.True(t, server.Exists("creative:input:"+runZero+":0"))
+
+	runExact := "crun_nokeys_exact"
+	require.NoError(t, store.SavePayload(ctx, runExact, &creative.CreativeRunPayload{RunID: runExact, Prompt: "p"}))
+	require.NoError(t, store.SaveInput(ctx, runExact, 0, []byte("i0")))
+	require.NoError(t, store.SaveInput(ctx, runExact, 1, []byte("i1")))
+	require.NoError(t, store.SaveInput(ctx, runExact, 2, []byte("i2")))
+	require.NoError(t, store.SaveOutput(ctx, runExact, 0, []byte("o0"), time.Minute))
+	require.NoError(t, store.DeleteRunTransient(ctx, runExact, 2, 1))
+	require.False(t, server.Exists("creative:payload:"+runExact))
+	require.False(t, server.Exists("creative:input:"+runExact+":0"))
+	require.False(t, server.Exists("creative:input:"+runExact+":1"))
+	require.False(t, server.Exists("creative:output:"+runExact+":0"))
+	require.True(t, server.Exists("creative:input:"+runExact+":2"))
+
+	recorder.mu.Lock()
+	defer recorder.mu.Unlock()
+	require.NotContains(t, recorder.commands, "KEYS")
 }

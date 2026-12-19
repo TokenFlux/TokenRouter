@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	testassert "github.com/TokenFlux/TokenRouter/internal/testutil/assertion"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
@@ -29,6 +31,23 @@ type creativeFakeUsageLogRepo struct {
 	// after synchronous completion and keep their fields stable during assertions.
 	// retained submitted usage row pointers
 	logs []*usage.UsageLog
+}
+
+// creativeFakeOutbox records outbox ensure, claim, retry, and completion calls
+// for provisioning and reconciler tests.
+type creativeFakeOutbox struct {
+	ensured            []creativeOutboxEnsureCall
+	claimed            []creative.CreativeRunOutbox
+	completedIDs       []int64
+	retriedIDs         []int64
+	completedRunOps    []string
+	completeByRunOpErr error
+}
+
+type creativeOutboxEnsureCall struct {
+	runID       string
+	operation   creative.CreativeRunOutboxOperation
+	availableAt time.Time
 }
 
 // TestCreativeSucceedRunIdempotentSettlement calls completion twice
@@ -186,4 +205,201 @@ func stringValue(v *string) string {
 		return ""
 	}
 	return *v
+}
+
+func (o *creativeFakeOutbox) Ensure(_ context.Context, runID string, operation creative.CreativeRunOutboxOperation, availableAt time.Time) error {
+	o.ensured = append(o.ensured, creativeOutboxEnsureCall{runID: runID, operation: operation, availableAt: availableAt})
+	return nil
+}
+
+func (o *creativeFakeOutbox) Claim(_ context.Context, _ string, _ int, _ time.Duration) ([]creative.CreativeRunOutbox, error) {
+	out := o.claimed
+	o.claimed = nil
+	return out, nil
+}
+
+func (o *creativeFakeOutbox) Complete(_ context.Context, id int64, _ string) error {
+	o.completedIDs = append(o.completedIDs, id)
+	return nil
+}
+
+func (o *creativeFakeOutbox) CompleteByRunOperation(_ context.Context, runID string, operation creative.CreativeRunOutboxOperation) error {
+	if o.completeByRunOpErr != nil {
+		return o.completeByRunOpErr
+	}
+	o.completedRunOps = append(o.completedRunOps, runID+":"+string(operation))
+	return nil
+}
+
+func (o *creativeFakeOutbox) Retry(_ context.Context, id int64, _ string, _ time.Time, _ string) error {
+	o.retriedIDs = append(o.retriedIDs, id)
+	return nil
+}
+
+func (o *creativeFakeOutbox) Cancel(_ context.Context, _ int64, _ string) error {
+	return nil
+}
+
+// TestCreativeProvisionOutboxLifecycle verifies the 60-second grace period,
+// completion after Enqueued, and keeping the run queued when Enqueued phase
+// persistence fails after Queue.Enqueue succeeds.
+func TestCreativeProvisionOutboxLifecycle(t *testing.T) {
+	fixedNow := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+
+	t.Run("grace period and completion on success", func(t *testing.T) {
+		svc := newCreativeTestService()
+		outbox := &creativeFakeOutbox{}
+		svc.Results.Outbox = outbox
+		svc.Results.Now = func() time.Time { return fixedNow }
+		repo := testassert.MustType[*creativeFakeRunRepo](svc.Repo)
+
+		params := validCreateParams()
+		params.Operation = creative.CreativeOperationEdit
+		params.SourceImages = []creative.CreativeInputImage{
+			{Bytes: makeTestPNG(t, 16, 16), Mime: "image/png"},
+			{Bytes: makeTestPNG(t, 16, 16), Mime: "image/png"},
+		}
+		created, err := svc.CreateRun(context.Background(), testCreativeScope(7), params, "prov-ok")
+		require.NoError(t, err)
+		require.Len(t, outbox.ensured, 1)
+		require.Equal(t, creative.CreativeRunOutboxProvision, outbox.ensured[0].operation)
+		require.Equal(t, fixedNow.Add(creative.CreativeProvisionOutboxGracePeriod), outbox.ensured[0].availableAt)
+		require.Equal(t, []string{created.ID + ":provision"}, outbox.completedRunOps)
+		require.Equal(t, 2, repo.runs[created.ID].InputCount)
+	})
+
+	t.Run("enqueued phase write failure leaves run queued for outbox", func(t *testing.T) {
+		svc := newCreativeTestService()
+		outbox := &creativeFakeOutbox{}
+		svc.Results.Outbox = outbox
+		svc.Results.Now = func() time.Time { return fixedNow }
+		repo := testassert.MustType[*creativeFakeRunRepo](svc.Repo)
+		repo.setPhaseTarget = creative.CreativeProvisioningPhaseEnqueued
+		repo.setPhaseErr = errors.New("db write timeout")
+
+		_, err := svc.CreateRun(context.Background(), testCreativeScope(7), validCreateParams(), "prov-phase-err")
+		require.Error(t, err)
+		require.Len(t, repo.createParams, 1)
+		run := repo.runs[repo.createParams[0].RunID]
+		require.Equal(t, creative.CreativeRunStatusQueued, run.Status)
+		require.Equal(t, creative.CreativeProvisioningPhaseTransientSaved, run.ProvisioningPhase)
+		require.Empty(t, outbox.completedRunOps)
+		require.Len(t, outbox.ensured, 1) // no release outbox ensured
+	})
+}
+
+// TestCreativeReconcileProvisionGuards verifies terminal runs skip enqueue,
+// running runs advance to complete, and transient unavailability retries with
+// backoff instead of marking the run result_lost.
+func TestCreativeReconcileProvisionGuards(t *testing.T) {
+	ctx := context.Background()
+	svc := newCreativeTestService()
+	outbox := &creativeFakeOutbox{}
+	svc.Results.Outbox = outbox
+	repo := testassert.MustType[*creativeFakeRunRepo](svc.Repo)
+	queue := testassert.MustType[*creativeFakeQueue](svc.Queue)
+	store := testassert.MustType[*creativeFakeTransient](svc.TransientStore)
+
+	repo.runs["crun_done"] = &creative.CreativeRun{RunID: "crun_done", Status: creative.CreativeRunStatusSucceeded, ProvisioningPhase: creative.CreativeProvisioningPhaseEnqueued}
+	repo.runs["crun_running"] = &creative.CreativeRun{RunID: "crun_running", Status: creative.CreativeRunStatusRunning, ProvisioningPhase: creative.CreativeProvisioningPhaseTransientSaved}
+	repo.runs["crun_unavail"] = &creative.CreativeRun{RunID: "crun_unavail", Status: creative.CreativeRunStatusQueued, ProvisioningPhase: creative.CreativeProvisioningPhaseTransientSaved}
+	store.loadPayloadErr = creative.ErrCreativeTransientUnavailable
+
+	outbox.claimed = []creative.CreativeRunOutbox{
+		{ID: 1, RunID: "crun_done", Operation: creative.CreativeRunOutboxProvision, LeaseToken: "tok"},
+		{ID: 2, RunID: "crun_running", Operation: creative.CreativeRunOutboxProvision, LeaseToken: "tok"},
+		{ID: 3, RunID: "crun_unavail", Operation: creative.CreativeRunOutboxProvision, LeaseToken: "tok"},
+	}
+	processed, err := svc.Results.ReconcileCreativeOutboxOnce(ctx)
+	require.ErrorIs(t, err, creative.ErrCreativeTransientUnavailable)
+	require.Equal(t, 2, processed)
+	require.Equal(t, []int64{1, 2}, outbox.completedIDs)
+	require.Equal(t, []int64{3}, outbox.retriedIDs)
+	require.Empty(t, queue.enqueued)
+	require.Equal(t, creative.CreativeProvisioningPhaseComplete, repo.runs["crun_running"].ProvisioningPhase)
+	require.Equal(t, creative.CreativeRunStatusQueued, repo.runs["crun_unavail"].Status)
+
+	// Confirmed missing payload marks the run result_lost and completes the outbox.
+	repo.runs["crun_missing"] = &creative.CreativeRun{RunID: "crun_missing", Status: creative.CreativeRunStatusQueued, ProvisioningPhase: creative.CreativeProvisioningPhaseTransientSaved, InputCount: 2, RequestedOutputCount: 1}
+	store.loadPayloadErr = creative.ErrCreativeTransientNotFound
+	outbox.claimed = []creative.CreativeRunOutbox{{ID: 4, RunID: "crun_missing", Operation: creative.CreativeRunOutboxProvision, LeaseToken: "tok"}}
+	processed, err = svc.Results.ReconcileCreativeOutboxOnce(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, processed)
+	require.Equal(t, creative.CreativeRunStatusResultLost, repo.runs["crun_missing"].Status)
+	require.Contains(t, outbox.completedIDs, int64(4))
+}
+
+// TestCreativeTransientReconcileAndReleasePassInputCount verifies exact input
+// counts flow into DeleteRunTransient and runs are marked cleaned only after
+// deletion succeeds.
+func TestCreativeTransientReconcileAndReleasePassInputCount(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	old := now.Add(-30 * time.Minute)
+	svc := newCreativeTestService()
+	svc.Results.Now = func() time.Time { return now }
+	repo := testassert.MustType[*creativeFakeRunRepo](svc.Repo)
+	store := testassert.MustType[*creativeFakeTransient](svc.TransientStore)
+
+	runA := &creative.CreativeRun{RunID: "crun_clean_a", Status: creative.CreativeRunStatusSucceeded, InputCount: 3, RequestedOutputCount: 2, CompletedAt: &old}
+	repo.runs[runA.RunID] = runA
+	repo.dueCleanup = []*creative.CreativeRun{runA}
+
+	// Failed delete leaves the run unmarked for retry.
+	store.deleteRunErr = errors.New("redis down")
+	cleaned, err := svc.Results.ReconcileCreativeTransientOnce(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 0, cleaned)
+	require.Nil(t, runA.TransientCleanedAt)
+	require.Equal(t, []creativeTransientDeleteCall{{runID: "crun_clean_a", inputCount: 3, outputCount: 2}}, store.deleteRunCalls)
+
+	// Subsequent success marks the run cleaned and excludes it from the next scan.
+	store.deleteRunErr = nil
+	cleaned, err = svc.Results.ReconcileCreativeTransientOnce(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, cleaned)
+	require.NotNil(t, runA.TransientCleanedAt)
+	cleaned, err = svc.Results.ReconcileCreativeTransientOnce(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 0, cleaned)
+
+	// ReleaseRun also passes InputCount and marks cleaned.
+	runRel := &creative.CreativeRun{RunID: "crun_rel", Status: creative.CreativeRunStatusReleasePending, ReleaseTargetStatus: creative.CreativeRunStatusFailed, InputCount: 4, RequestedOutputCount: 1, APIKeyID: 900}
+	repo.runs[runRel.RunID] = runRel
+	require.NoError(t, svc.Results.ReleaseRun(ctx, runRel.RunID))
+	require.Equal(t, creativeTransientDeleteCall{runID: "crun_rel", inputCount: 4, outputCount: 1}, store.deleteRunCalls[len(store.deleteRunCalls)-1])
+	require.NotNil(t, runRel.TransientCleanedAt)
+}
+
+// TestRecordCreativeUsageLogFallbackIncludesInputImages verifies the fallback
+// total cost formula matches ComputeImageBaseAmountUSD when ActualBaseAmountUSD
+// is absent.
+func TestRecordCreativeUsageLogFallbackIncludesInputImages(t *testing.T) {
+	svc := newCreativeTestService()
+	usageRepo := &creativeFakeUsageLogRepo{}
+	bindCreativeUsageFixture(svc.Results, usageRepo)
+	providerID := int64(55)
+	run := &creative.CreativeRun{
+		RunID:                 "crun_log_fallback",
+		UserID:                7,
+		GroupID:               12,
+		APIKeyID:              900,
+		ProviderID:            &providerID,
+		Model:                 "grok-imagine-image-2.0",
+		Operation:             creative.CreativeOperationEdit,
+		PricingMode:           creative.CreativePricingModeImage,
+		BaseUnitPrice:         0.07,
+		FrameCount:            9,
+		ActualFrameCount:      4,
+		BalanceRateMultiplier: 2,
+		ImageUsage:            &billing.ImageUsage{Inputs: 2, InputUnit: 0.01, Resolution: "1.5K"},
+	}
+	wantBase := 0.07*4 + 2*0.01
+	svc.Results.RecordCreativeUsageLog(context.Background(), run, wantBase*2, 1, nil, time.Now())
+	require.Len(t, usageRepo.logs, 1)
+	require.InDelta(t, wantBase, usageRepo.logs[0].TotalCost, 1e-12)
+	require.InDelta(t, 0.02, usageRepo.logs[0].ImageInputCost, 1e-12)
+	require.InDelta(t, 0.28, usageRepo.logs[0].ImageOutputCost, 1e-12)
+	require.InDelta(t, 2.0, usageRepo.logs[0].RateMultiplier, 1e-12)
 }

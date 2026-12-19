@@ -50,6 +50,8 @@ const (
 	FieldServiceTier = "service_tier"
 	// FieldOperation holds the string denoting the operation field in the database.
 	FieldOperation = "operation"
+	// FieldInputCount holds the string denoting the input_count field in the database.
+	FieldInputCount = "input_count"
 	// FieldRequestedOutputCount holds the string denoting the requested_output_count field in the database.
 	FieldRequestedOutputCount = "requested_output_count"
 	// FieldImagePricing holds the string denoting the image_pricing field in the database.
@@ -132,6 +134,8 @@ const (
 	FieldCompletedAt = "completed_at"
 	// FieldCancelledAt holds the string denoting the cancelled_at field in the database.
 	FieldCancelledAt = "cancelled_at"
+	// FieldTransientCleanedAt holds the string denoting the transient_cleaned_at field in the database.
+	FieldTransientCleanedAt = "transient_cleaned_at"
 	// Table holds the table name of the creativerun in the database.
 	Table = "creative_runs"
 )
@@ -157,6 +161,7 @@ var Columns = []string{
 	FieldUpstreamModel,
 	FieldServiceTier,
 	FieldOperation,
+	FieldInputCount,
 	FieldRequestedOutputCount,
 	FieldImagePricing,
 	FieldImageSize,
@@ -198,6 +203,7 @@ var Columns = []string{
 	FieldStartedAt,
 	FieldCompletedAt,
 	FieldCancelledAt,
+	FieldTransientCleanedAt,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -253,6 +259,8 @@ var (
 	ServiceTierValidator func(string) error
 	// OperationValidator is a validator for the "operation" field. It is called by the builders before save.
 	OperationValidator func(string) error
+	// DefaultInputCount holds the default value on creation for the "input_count" field.
+	DefaultInputCount int
 	// DefaultRequestedOutputCount holds the default value on creation for the "requested_output_count" field.
 	DefaultRequestedOutputCount int
 	// DefaultImageSize holds the default value on creation for the "image_size" field.
@@ -423,6 +431,11 @@ func ByServiceTier(opts ...sql.OrderTermOption) OrderOption {
 // ByOperation orders the results by the operation field.
 func ByOperation(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldOperation, opts...).ToFunc()
+}
+
+// ByInputCount orders the results by the input_count field.
+func ByInputCount(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldInputCount, opts...).ToFunc()
 }
 
 // ByRequestedOutputCount orders the results by the requested_output_count field.
@@ -618,4 +631,9 @@ func ByCompletedAt(opts ...sql.OrderTermOption) OrderOption {
 // ByCancelledAt orders the results by the cancelled_at field.
 func ByCancelledAt(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldCancelledAt, opts...).ToFunc()
+}
+
+// ByTransientCleanedAt orders the results by the transient_cleaned_at field.
+func ByTransientCleanedAt(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldTransientCleanedAt, opts...).ToFunc()
 }

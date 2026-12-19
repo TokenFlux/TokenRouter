@@ -56,6 +56,8 @@ type CreativeRun struct {
 	ServiceTier string `json:"service_tier,omitempty"`
 	// Operation holds the value of the "operation" field.
 	Operation string `json:"operation,omitempty"`
+	// InputCount holds the value of the "input_count" field.
+	InputCount int `json:"input_count,omitempty"`
 	// RequestedOutputCount holds the value of the "requested_output_count" field.
 	RequestedOutputCount int `json:"requested_output_count,omitempty"`
 	// ImagePricing holds the value of the "image_pricing" field.
@@ -137,8 +139,10 @@ type CreativeRun struct {
 	// CompletedAt holds the value of the "completed_at" field.
 	CompletedAt *time.Time `json:"completed_at,omitempty"`
 	// CancelledAt holds the value of the "cancelled_at" field.
-	CancelledAt  *time.Time `json:"cancelled_at,omitempty"`
-	selectValues sql.SelectValues
+	CancelledAt *time.Time `json:"cancelled_at,omitempty"`
+	// TransientCleanedAt holds the value of the "transient_cleaned_at" field.
+	TransientCleanedAt *time.Time `json:"transient_cleaned_at,omitempty"`
+	selectValues       sql.SelectValues
 }
 
 // scanValues returns the types for scanning values from sql.Rows.
@@ -152,11 +156,11 @@ func (*CreativeRun) scanValues(columns []string) ([]any, error) {
 			values[i] = new(sql.NullBool)
 		case creativerun.FieldEstimatedCost, creativerun.FieldHoldAmount, creativerun.FieldActualCost, creativerun.FieldBalanceHoldAmount, creativerun.FieldBaseUnitPrice, creativerun.FieldSubscriptionRateMultiplier, creativerun.FieldBalanceRateMultiplier, creativerun.FieldActualBaseAmountUsd:
 			values[i] = new(sql.NullFloat64)
-		case creativerun.FieldID, creativerun.FieldFrameCount, creativerun.FieldFrameDurationMs, creativerun.FieldUserID, creativerun.FieldGroupID, creativerun.FieldAPIKeyID, creativerun.FieldProviderID, creativerun.FieldRequestedOutputCount, creativerun.FieldInputTokens, creativerun.FieldOutputTokens, creativerun.FieldCacheReadTokens, creativerun.FieldImageInputTokens, creativerun.FieldImageOutputTokens, creativerun.FieldImageCacheReadTokens, creativerun.FieldAttemptCount, creativerun.FieldSettlementAttemptCount, creativerun.FieldReleaseAttemptCount, creativerun.FieldVersion:
+		case creativerun.FieldID, creativerun.FieldFrameCount, creativerun.FieldFrameDurationMs, creativerun.FieldUserID, creativerun.FieldGroupID, creativerun.FieldAPIKeyID, creativerun.FieldProviderID, creativerun.FieldInputCount, creativerun.FieldRequestedOutputCount, creativerun.FieldInputTokens, creativerun.FieldOutputTokens, creativerun.FieldCacheReadTokens, creativerun.FieldImageInputTokens, creativerun.FieldImageOutputTokens, creativerun.FieldImageCacheReadTokens, creativerun.FieldAttemptCount, creativerun.FieldSettlementAttemptCount, creativerun.FieldReleaseAttemptCount, creativerun.FieldVersion:
 			values[i] = new(sql.NullInt64)
 		case creativerun.FieldRunID, creativerun.FieldWorkspaceID, creativerun.FieldPlatform, creativerun.FieldModel, creativerun.FieldRequestedModel, creativerun.FieldPricingMode, creativerun.FieldBillingModel, creativerun.FieldUpstreamModel, creativerun.FieldServiceTier, creativerun.FieldOperation, creativerun.FieldImageSize, creativerun.FieldAspectRatio, creativerun.FieldResponseMimeType, creativerun.FieldPromptHash, creativerun.FieldRequestFingerprint, creativerun.FieldIdempotencyKey, creativerun.FieldStatus, creativerun.FieldUsageSource, creativerun.FieldErrorCode, creativerun.FieldErrorMessage, creativerun.FieldReleaseTargetStatus, creativerun.FieldProvisioningPhase, creativerun.FieldLastReconcileError:
 			values[i] = new(sql.NullString)
-		case creativerun.FieldCreatedAt, creativerun.FieldUpdatedAt, creativerun.FieldProviderResultRecordedAt, creativerun.FieldNextReconcileAt, creativerun.FieldStartedAt, creativerun.FieldCompletedAt, creativerun.FieldCancelledAt:
+		case creativerun.FieldCreatedAt, creativerun.FieldUpdatedAt, creativerun.FieldProviderResultRecordedAt, creativerun.FieldNextReconcileAt, creativerun.FieldStartedAt, creativerun.FieldCompletedAt, creativerun.FieldCancelledAt, creativerun.FieldTransientCleanedAt:
 			values[i] = new(sql.NullTime)
 		default:
 			values[i] = new(sql.UnknownType)
@@ -288,6 +292,12 @@ func (_m *CreativeRun) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field operation", values[i])
 			} else if value.Valid {
 				_m.Operation = value.String
+			}
+		case creativerun.FieldInputCount:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field input_count", values[i])
+			} else if value.Valid {
+				_m.InputCount = int(value.Int64)
 			}
 		case creativerun.FieldRequestedOutputCount:
 			if value, ok := values[i].(*sql.NullInt64); !ok {
@@ -552,6 +562,13 @@ func (_m *CreativeRun) assignValues(columns []string, values []any) error {
 				_m.CancelledAt = new(time.Time)
 				*_m.CancelledAt = value.Time
 			}
+		case creativerun.FieldTransientCleanedAt:
+			if value, ok := values[i].(*sql.NullTime); !ok {
+				return fmt.Errorf("unexpected type %T for field transient_cleaned_at", values[i])
+			} else if value.Valid {
+				_m.TransientCleanedAt = new(time.Time)
+				*_m.TransientCleanedAt = value.Time
+			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -645,6 +662,9 @@ func (_m *CreativeRun) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("operation=")
 	builder.WriteString(_m.Operation)
+	builder.WriteString(", ")
+	builder.WriteString("input_count=")
+	builder.WriteString(fmt.Sprintf("%v", _m.InputCount))
 	builder.WriteString(", ")
 	builder.WriteString("requested_output_count=")
 	builder.WriteString(fmt.Sprintf("%v", _m.RequestedOutputCount))
@@ -792,6 +812,11 @@ func (_m *CreativeRun) String() string {
 	builder.WriteString(", ")
 	if v := _m.CancelledAt; v != nil {
 		builder.WriteString("cancelled_at=")
+		builder.WriteString(v.Format(time.ANSIC))
+	}
+	builder.WriteString(", ")
+	if v := _m.TransientCleanedAt; v != nil {
+		builder.WriteString("transient_cleaned_at=")
 		builder.WriteString(v.Format(time.ANSIC))
 	}
 	builder.WriteByte(')')
