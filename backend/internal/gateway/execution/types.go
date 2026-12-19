@@ -69,32 +69,17 @@ type TextState struct {
 type Request struct {
 	Hints       requeststate.ExecutionHints // prepared request execution policy hints
 	Routing     requeststate.RoutingState   // current request routing state
-	Access      *apikey.AccessSnapshot      // authenticated request access snapshot pointer
 	Route       routing.RoutePlan           // resolved client request route plan
 	UserID      int64                       // authenticated funding subject user identifier
 	Concurrency int                         // request user concurrency slot allowance
 	Stream      bool                        // client requested streamed response output
 	Body        []byte                      // prepared client request payload bytes
 	Model       string                      // request model used by execution
-	Metadata    RequestMetadata             // captured request adapter observations
 	Funding     FundingState                // resolved request funding input references
 	SessionHash string                      // request sticky selection hash value
 	AttemptBody []byte                      // prepared protocol attempt payload bytes
 
 	Text TextState // protocol-specific text execution input state
-}
-
-// RequestMetadata retains adapter-observed headers, client identity hints,
-// endpoints, and arrival time.
-type RequestMetadata struct {
-	Headers          map[string][]string // captured inbound HTTP header values
-	UserAgent        string              // inbound client User-Agent value
-	ClientIP         string              // resolved inbound client address
-	InboundEndpoint  string              // client protocol endpoint label
-	UpstreamEndpoint string              // observed upstream endpoint label
-
-	ClaudeCode bool      // adapter recognized Claude Code client
-	StartedAt  time.Time // request arrival wall-clock time
 }
 
 // FundingState retains the resolved API Key and subscription used for

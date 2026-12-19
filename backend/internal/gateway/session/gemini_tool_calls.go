@@ -139,49 +139,6 @@ func (m *geminiCallMemory) Recall(clientCallID string) (convert.CallBinding, boo
 	}, true
 }
 
-// Remember stores the original Gemini call ID and thought signature under
-// (scope, clientID) for direct string-keyed callers. Nil receivers, invalid
-// scopes, empty clientID values, and entries exceeding the 32 MiB string
-// budget leave the store unchanged.
-//
-// Recording evicts expired or oldest FIFO entries while holding s.mu so
-// concurrent lookups never observe an entry after it leaves the index. Empty
-// upstreamID and signature strings still record an observed unsigned call so
-// Recall and Lookup distinguish known unsigned calls from cache misses.
-func (s *GeminiToolCalls) Remember(scope GeminiToolScope, clientID, upstreamID, signature string) {
-	if s == nil {
-		return
-	}
-	size := len(scope.Model) + len(clientID) + len(upstreamID) + len(signature)
-	if !scope.valid() || clientID == "" || size > geminiToolCallMaxBytes {
-		return
-	}
-	key := geminiToolKey{scope: scope, clientID: clientID}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	now := s.currentTime()
-	s.insertLocked(now, geminiToolEntry{
-		key:       key,
-		id:        upstreamID,
-		signature: signature,
-		hasToken:  signature != "",
-		expires:   now.Add(geminiToolCallTTL),
-		size:      size,
-	})
-}
-
-// Lookup returns the original Gemini call ID and signature for (scope, clientID)
-// while the entry remains unexpired. Nil receivers, invalid scopes, misses, and
-// expired entries return empty strings and false after retiring any expired record.
-func (s *GeminiToolCalls) Lookup(scope GeminiToolScope, clientID string) (string, string, bool) {
-	entry, ok := s.lookupEntry(scope, clientID)
-	if !ok {
-		return "", "", false
-	}
-	return entry.id, entry.signature, true
-}
-
 // rememberBinding stores a convert.CallBinding under (scope, clientID) inside s's
 // shared FIFO cache. Nil receivers, invalid scopes, empty clientID values, and
 // entries larger than geminiToolCallMaxBytes leave existing cache state intact,

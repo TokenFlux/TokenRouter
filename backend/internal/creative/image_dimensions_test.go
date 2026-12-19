@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 )
 
@@ -50,10 +51,10 @@ func TestValidateCustomDimensionsEnforcesStepAreaAndAspectBounds(t *testing.T) {
 		ImageSizes:    []string{"auto", "1024x1024"},
 		CustomSize:    spec,
 	}
-	require.True(t, ExecutionRouteSupportsImageSize(media, "auto"))
-	require.True(t, ExecutionRouteSupportsImageSize(media, "1920x1088"))
-	require.True(t, ExecutionRouteSupportsImageSize(media, "2K"))
-	require.False(t, ExecutionRouteSupportsImageSize(media, "1920x1080"))
+	require.True(t, gatewayimage.ExecutionRouteSupportsImageSize(media, "auto"))
+	require.True(t, gatewayimage.ExecutionRouteSupportsImageSize(media, "1920x1088"))
+	require.True(t, gatewayimage.ExecutionRouteSupportsImageSize(media, "2K"))
+	require.False(t, gatewayimage.ExecutionRouteSupportsImageSize(media, "1920x1080"))
 }
 
 // TestPartialCustomSizeOverridePreservesInheritedBoundsAndExplicitAutoDisable
@@ -104,7 +105,7 @@ func TestPartialCustomSizeOverridePreservesInheritedBoundsAndExplicitAutoDisable
 
 	caps := CreativeCapabilitiesForModel("openai", "gpt-image-2.5", merged)
 	require.Equal(t, []string{"1024x1024", "2048x1152"}, caps.PixelSizes)
-	require.False(t, ExecutionRouteSupportsImageSize(merged.Media, "auto"))
-	require.False(t, ExecutionRouteSupportsImageSize(merged.Media, "3840x2160"))
-	require.True(t, ExecutionRouteSupportsImageSize(merged.Media, "2048x1152"))
+	require.False(t, gatewayimage.ExecutionRouteSupportsImageSize(merged.Media, "auto"))
+	require.False(t, gatewayimage.ExecutionRouteSupportsImageSize(merged.Media, "3840x2160"))
+	require.True(t, gatewayimage.ExecutionRouteSupportsImageSize(merged.Media, "2048x1152"))
 }

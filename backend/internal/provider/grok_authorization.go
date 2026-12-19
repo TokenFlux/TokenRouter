@@ -217,10 +217,6 @@ type GrokTokenInfo struct {
 	EntitlementStatus string `json:"entitlement_status,omitempty"` // stored account entitlement label
 }
 
-// GrokPasswordLoginResult aliases the temporary upstream password-to-SSO
-// exchange response.
-type GrokPasswordLoginResult = wiregrok.PasswordLoginResult
-
 // NewGrokAuthorization retains client and platform options and constructs a
 // local PKCE session store. Callers bind reached callbacks and start cleanup
 // separately; this constructor supplies no default platform parsers.

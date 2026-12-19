@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strings"
 
-	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
@@ -345,28 +344,6 @@ func (s *Public) CreativeModelSettings(ctx context.Context) []CreativeModelSetti
 		return []CreativeModelSetting{}
 	}
 	return s.Settings.GetCreativeModelSettings(ctx)
-}
-
-// CreativePrice returns the quoted image unit amount multiplied by the group
-// display rate. Missing quotes return zero, while successful zero quotes
-// remain valid through the separate availability result used during creation.
-func (s *Public) CreativePrice(ctx context.Context, group *GroupView, model, imageSize string) float64 {
-	unit, ok := s.ImageUnitPrice(ctx, group, model, imageSize)
-	if !ok {
-		// Display uses zero for a missing quote; creation separately
-		// retains quote
-		// availability so an unavailable amount cannot be admitted as a
-		// free task.
-		return 0
-	}
-	return unit * group.RateMultiplier
-}
-
-// CreativeOperationsForPlatform returns a new operation slice for a trimmed
-// supported platform. OpenAI includes inpaint, Gemini and Grok allow
-// generation/edit, and an unknown platform returns nil.
-func CreativeOperationsForPlatform(platform string) []string {
-	return gatewayimage.OperationsForPlatform(platform)
 }
 
 // CreativeCapabilitiesForModel returns media choices with one-output and

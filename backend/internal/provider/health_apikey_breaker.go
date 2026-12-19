@@ -131,8 +131,3 @@ func (s *HealthService) ApplyAPIKeyHealthFailure(ctx context.Context, provider *
 	)
 	return true
 }
-
-// ObserveAPIKeyHealthSuccess leaves rolling pool failure history intact after a
-// successful request.
-func (s *HealthService) ObserveAPIKeyHealthSuccess(context.Context, *Record) {
-}

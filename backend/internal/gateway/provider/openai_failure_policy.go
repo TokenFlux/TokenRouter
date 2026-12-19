@@ -262,14 +262,6 @@ func (p OpenAIFailoverPolicy) NewProviderFailureWithClassificationHeaders(
 	return failoverErr
 }
 
-// IsOpenAIUpstreamAccessStateError delegates structured access-state detection
-// using body alone. The compatibility string argument is ignored, so caller
-// message text cannot independently establish this provider-auth
-// classification.
-func IsOpenAIUpstreamAccessStateError(_ string, body []byte) bool {
-	return openai.IsOpenAIUpstreamAccessStateError("", body)
-}
-
 // IsOpenAIHTTPUpstreamAccessStateError delegates structured HTTP access-state
 // detection using body alone. Status and message arguments are currently
 // ignored, retaining the body evidence as the classifier input.

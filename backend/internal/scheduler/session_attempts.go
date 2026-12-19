@@ -15,7 +15,7 @@ import (
 // SessionAttempts indexes the current logical attempts by provider and removes
 // or snapshots those entries under its mutex. Outcome callbacks run after
 // unlocking, allowing cache cleanup to proceed without holding the map lock.
-// Abandon and Reset complete detached entries as unserved; final Finish
+// Abandon completes detached entries as unserved; final Finish
 // closes registration and applies the selected outcome to the remaining
 // entries. Selecting the same provider again replaces its logical binding
 // while carrying forward the previous physical cleanup owner.
@@ -41,7 +41,7 @@ func NewSessionAttempts(cache SessionLimitCache, diagnostics Diagnostics) *Sessi
 }
 
 // Track installs the logical binding for a selected provider, ignoring an
-// empty session ID. Call it before Own attaches that provider resource.
+// empty session ID.
 //
 // A closed collection immediately completes the new attempt as unserved.
 // Repeated selection of the same provider replaces its outcome callback and
@@ -77,33 +77,6 @@ func (s *SessionAttempts) Track(binding SessionBinding) {
 	s.mu.Unlock()
 }
 
-// Own attaches release to the provider attempt that was already tracked.
-// Callers Track first, because an open collection with no entry leaves this
-// callback unattached.
-//
-// The current attempt and closure state are sampled under the mutex, then
-// physical ownership is registered through that attempt lease after unlocking.
-// A concurrent Finish can close the physical owner before registration;
-// Lease.Own then releases immediately. A closed collection with no entry also
-// releases immediately, so late resources do not wait for another finalization
-// pass.
-func (s *SessionAttempts) Own(id int64, release func()) {
-	if release == nil {
-		return
-	}
-	s.mu.Lock()
-	attempt, closed := s.entries[id], s.closed
-	s.mu.Unlock()
-	if attempt != nil {
-		attempt.resources.Own(release)
-	} else if closed {
-		// Final completion has already removed the entry map. Return
-		// this late resource immediately so it cannot outlive the
-		// request without a registered cleanup owner.
-		release()
-	}
-}
-
 // Abandon removes one current provider attempt and completes it as unserved.
 // Missing or already removed entries have no effect.
 //
@@ -122,28 +95,6 @@ func (s *SessionAttempts) Abandon(id int64) {
 	delete(s.entries, id)
 	s.mu.Unlock()
 	if attempt != nil {
-		attempt.Finish(AttemptOutcome{})
-	}
-}
-
-// Reset detaches all current attempts and completes those entries as unserved
-// before group fallback. An open collection then accepts new registrations; a
-// collection already closed by Finish stays closed.
-//
-// Replacing the map under the mutex separates the cleanup snapshot from later
-// Track calls. Cache callbacks execute after unlocking, so fallback cleanup
-// does not hold the registration lock while accessing storage. Callers
-// coordinate group transition and any new registrations so the detached
-// attempt outcomes finish at the intended point in request execution.
-func (s *SessionAttempts) Reset() {
-	s.mu.Lock()
-	entries := s.entries
-	// Detach the old entries before invoking cleanup. New registrations on
-	// an open collection use a fresh map and are not included in this
-	// fallback reset.
-	s.entries = map[int64]*AttemptLease{}
-	s.mu.Unlock()
-	for _, attempt := range entries {
 		attempt.Finish(AttemptOutcome{})
 	}
 }

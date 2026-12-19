@@ -320,10 +320,5 @@ type UsageInfo struct {
 	Error string `json:"error,omitempty"` // usage query display diagnostic
 }
 
-type (
-	// ClaudeUsageWindow aliases the upstream scalar utilization and reset
-	// representation.
-	ClaudeUsageWindow = wire.ClaudeUsageWindow
-	// ClaudeUsageResponse aliases the upstream collection of Claude quota windows.
-	ClaudeUsageResponse = wire.ClaudeUsageResponse
-)
+// ClaudeUsageResponse aliases the upstream collection of Claude quota windows.
+type ClaudeUsageResponse = wire.ClaudeUsageResponse

@@ -54,14 +54,14 @@ func TestParameters_DBOverridesConfig(t *testing.T) {
 	svc := NewParameters(NewSettingsRuntime(Diagnostics{}), repo, defaults)
 
 	ctx := context.Background()
-	require.Equal(t, 3, svc.TopK(ctx))
-	weights := svc.Weights(ctx)
+	effective := svc.Effective(ctx, policy.GroupAdvancedSchedulerOverrides{})
+	require.Equal(t, 3, effective.TopK)
+	weights := effective.Weights
 	require.Equal(t, 2.5, weights.Priority)
 	require.Equal(t, 2.0, weights.Load)
 	require.Equal(t, 0.25, weights.Reset)
 	require.Equal(t, 12.0, weights.Previous)
 	require.Equal(t, 10.0, weights.SessionSticky)
-	effective := svc.Effective(ctx, policy.GroupAdvancedSchedulerOverrides{})
 	require.InDelta(t, 0.4, effective.Feedback.ErrorRateAlpha, 0.000001)
 	require.InDelta(t, 0.6, effective.Feedback.TtftAlpha, 0.000001)
 	require.False(t, effective.StickyEscape.Enabled)
@@ -112,7 +112,7 @@ func TestParameters_InvalidWeightSumsFallBackToConfig(t *testing.T) {
 			repo := &parameterSourceStub{values: tt.values}
 			svc := NewParameters(NewSettingsRuntime(Diagnostics{}), repo, defaults)
 
-			require.Equal(t, defaults.Weights, svc.Weights(context.Background()))
+			require.Equal(t, defaults.Weights, svc.Effective(context.Background(), policy.GroupAdvancedSchedulerOverrides{}).Weights)
 		})
 	}
 }

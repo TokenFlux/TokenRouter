@@ -1,12 +1,13 @@
 package provider
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
-	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 )
 
@@ -178,10 +179,17 @@ func TestDerivePromptCacheKeyBytes_MatchesTypedHelpersAndPreservesStability(t *t
 		`{"role":"user","content":[{"type":"text","text":"ignored second user","cache_control":{"type":"ephemeral"}}]}` +
 		`]` +
 		`}`)
-	var typedAnthropic protocolanthropic.AnthropicRequest
-	require.NoError(t, json.Unmarshal(anthropicAnchored, &typedAnthropic))
-	expectedAnchorKey := DeriveAnthropicCacheControlPromptCacheKey(&typedAnthropic)
-	require.NotEmpty(t, expectedAnchorKey)
+	anthropicAnchoredTurn1 := []byte(`{` +
+		`"model":"claude-sonnet-4-5",` +
+		`"system":[{"type":"text","text":"project instructions","cache_control":{"type":"ephemeral"},"extra":9007199254740993}],` +
+		`"messages":[` +
+		`{"role":"user","content":[{"type":"text","text":"repo anchor","cache_control":{"type":"ephemeral"}}]},` +
+		`{"role":"assistant","content":[{"type":"text","text":"cached reply","cache_control":{"type":"ephemeral"}}]}` +
+		`]` +
+		`}`)
+	sum := sha256.Sum256([]byte("anthropic-cache:system:project instructions\nassistant:cached reply\nuser_anchor:repo anchor"))
+	expectedAnchorKey := fmt.Sprintf("anthropic-cache-%x", sum[:16])
+	require.Equal(t, expectedAnchorKey, DeriveAnthropicCacheControlPromptCacheKeyBytes(anthropicAnchoredTurn1))
 	require.Equal(t, expectedAnchorKey, DeriveAnthropicCacheControlPromptCacheKeyBytes(anthropicAnchored))
 }
 

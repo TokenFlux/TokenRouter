@@ -24,17 +24,16 @@ func TestPlatformPolicyModes(t *testing.T) {
 		chat     string // expected Chat endpoint root
 		messages string // expected Messages endpoint root
 		adapter  string // expected fixed usage adapter
-		coding   string // expected coding quota identity
 		rejected bool   // mode cannot be saved
 	}{
-		{PlatformKimi, ProviderModePayG, DefaultKimiPayGBaseURL, DefaultKimiPayGAnthropicBaseURL, UpstreamUsageAdapterKimiBalance, "", false},
-		{PlatformKimi, ProviderModeCoding, DefaultKimiCodingBaseURL, DefaultKimiCodingAnthropicBaseURL, UpstreamUsageAdapterKimiCoding, PlatformKimi, false},
-		{PlatformZhipu, ProviderModePayG, DefaultZhipuPayGBaseURL, DefaultZhipuAnthropicBaseURL, "", "", false},
-		{PlatformZhipu, ProviderModeCoding, DefaultZhipuCodingBaseURL, DefaultZhipuAnthropicBaseURL, UpstreamUsageAdapterZhipuCoding, PlatformZhipu, false},
-		{PlatformDeepseek, ProviderModePayG, DefaultDeepseekBaseURL, DefaultDeepseekAnthropicBaseURL, UpstreamUsageAdapterDeepseekBalance, "", false},
-		{PlatformDeepseek, ProviderModeCoding, DefaultDeepseekBaseURL, DefaultDeepseekAnthropicBaseURL, "", "", true},
-		{PlatformMinimax, ProviderModePayG, DefaultMinimaxBaseURL, DefaultMinimaxAnthropicBaseURL, "", "", false},
-		{PlatformMinimax, ProviderModeCoding, DefaultMinimaxBaseURL, DefaultMinimaxAnthropicBaseURL, UpstreamUsageAdapterMinimaxCoding, PlatformMinimax, false},
+		{PlatformKimi, ProviderModePayG, DefaultKimiPayGBaseURL, DefaultKimiPayGAnthropicBaseURL, UpstreamUsageAdapterKimiBalance, false},
+		{PlatformKimi, ProviderModeCoding, DefaultKimiCodingBaseURL, DefaultKimiCodingAnthropicBaseURL, UpstreamUsageAdapterKimiCoding, false},
+		{PlatformZhipu, ProviderModePayG, DefaultZhipuPayGBaseURL, DefaultZhipuAnthropicBaseURL, "", false},
+		{PlatformZhipu, ProviderModeCoding, DefaultZhipuCodingBaseURL, DefaultZhipuAnthropicBaseURL, UpstreamUsageAdapterZhipuCoding, false},
+		{PlatformDeepseek, ProviderModePayG, DefaultDeepseekBaseURL, DefaultDeepseekAnthropicBaseURL, UpstreamUsageAdapterDeepseekBalance, false},
+		{PlatformDeepseek, ProviderModeCoding, DefaultDeepseekBaseURL, DefaultDeepseekAnthropicBaseURL, "", true},
+		{PlatformMinimax, ProviderModePayG, DefaultMinimaxBaseURL, DefaultMinimaxAnthropicBaseURL, "", false},
+		{PlatformMinimax, ProviderModeCoding, DefaultMinimaxBaseURL, DefaultMinimaxAnthropicBaseURL, UpstreamUsageAdapterMinimaxCoding, false},
 	}
 	for _, test := range cases {
 		t.Run(test.platform+"/"+test.mode, func(t *testing.T) {
@@ -47,7 +46,6 @@ func TestPlatformPolicyModes(t *testing.T) {
 			adapter, fixed := PlatformUsageAdapter(record)
 			require.True(t, fixed)
 			require.Equal(t, test.adapter, adapter)
-			require.Equal(t, test.coding, record.GetCodingPlanProvider())
 			err := NormalizeTextEndpointCredentials(record, false)
 			if test.rejected {
 				require.ErrorContains(t, err, "DeepSeek does not support coding plan mode")

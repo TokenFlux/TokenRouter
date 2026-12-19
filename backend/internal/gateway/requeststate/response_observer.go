@@ -73,18 +73,6 @@ func (o *ResponseObserver) ObserveOpenAI(payload []byte, eventType string) {
 	o.ObserveServiceTier(tier, terminal)
 }
 
-// ObserveAnthropic records the first usable Messages model and normalized fast
-// or standard speed evidence. Speed can arrive in later usage events without
-// a model; both values are observed as nonterminal, and a nil receiver is ignored.
-func (o *ResponseObserver) ObserveAnthropic(payload []byte) {
-	model := firstValidTrimmedGJSONModel(payload, "message.model", "model")
-	if model != "" {
-		o.Observe(model, false)
-	}
-	tier := normalizeObservedAnthropicSpeed(firstValidTrimmedGJSONModel(payload, "message.usage.speed", "usage.speed"))
-	o.ObserveServiceTier(tier, false)
-}
-
 // ObserveServiceTier retains the supplied tier using the caller's terminal
 // classification. Callers provide an already interpreted nonempty tier and
 // serialize updates; a nil observer or empty tier makes no state change.
@@ -149,18 +137,6 @@ func NormalizeObservedOpenAIServiceTier(raw string) string {
 		// the accepted fast spelling here so observed aliases share that tier representation.
 		return tierpolicy.OpenAIFastTierPriority
 	case "default", "scale", tierpolicy.OpenAIFastTierUltrafast:
-		return value
-	default:
-		return ""
-	}
-}
-
-// normalizeObservedAnthropicSpeed returns fast or standard after trimming and
-// case folding. Empty and unknown values supply no tier evidence; the observer
-// retains only these recognized Anthropic processing modes.
-func normalizeObservedAnthropicSpeed(raw string) string {
-	switch value := strings.ToLower(strings.TrimSpace(raw)); value {
-	case "fast", "standard":
 		return value
 	default:
 		return ""

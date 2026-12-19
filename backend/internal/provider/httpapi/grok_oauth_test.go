@@ -20,6 +20,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	protocolgrok "github.com/TokenFlux/TokenRouter/internal/protocol/grok"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -499,8 +500,8 @@ func (c *grokOAuthHandlerClient) RefreshToken(context.Context, string, string, s
 // LoginWithPassword echoes the supplied email and returns fixed SSO material.
 // Password and transport inputs are ignored here, so HTTP tests establish
 // returned-field redaction rather than login authentication.
-func (c *grokOAuthHandlerClient) LoginWithPassword(_ context.Context, email, _ string, _ string) (*providercore.GrokPasswordLoginResult, error) {
-	return &providercore.GrokPasswordLoginResult{
+func (c *grokOAuthHandlerClient) LoginWithPassword(_ context.Context, email, _ string, _ string) (*protocolgrok.PasswordLoginResult, error) {
+	return &protocolgrok.PasswordLoginResult{
 		Email:    email,
 		SSOToken: "sso-from-password",
 	}, nil
@@ -544,7 +545,7 @@ func (grokImportOAuthClientStub) RefreshToken(context.Context, string, string, s
 
 // LoginWithPassword rejects unexpected password login in the SSO-only import
 // fixture.
-func (grokImportOAuthClientStub) LoginWithPassword(context.Context, string, string, string) (*providercore.GrokPasswordLoginResult, error) {
+func (grokImportOAuthClientStub) LoginWithPassword(context.Context, string, string, string) (*protocolgrok.PasswordLoginResult, error) {
 	return nil, errors.New("unexpected password login")
 }
 

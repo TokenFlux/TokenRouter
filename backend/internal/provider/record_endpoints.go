@@ -182,13 +182,6 @@ func (r *Record) IsOpenAIWSAllowStoreRecoveryEnabled() bool {
 	return ok && enabled
 }
 
-// IsOpenAIOAuthPassthroughEnabled restricts the shared passthrough setting to
-// OpenAI OAuth records. Nil records and other provider kinds return false;
-// eligible records use the current setting before its legacy alias.
-func (r *Record) IsOpenAIOAuthPassthroughEnabled() bool {
-	return r != nil && r.IsOpenAIOAuth() && r.IsOpenAIPassthroughEnabled()
-}
-
 // IsAnthropicAPIKeyPassthroughEnabled reads passthrough for Anthropic API Key
 // forwarding. Nil records, other platform/type combinations, missing
 // configuration, and nonboolean values return false, so the option needs both
@@ -234,12 +227,6 @@ func (r *Record) GetOpenAIOAuthClientPolicy() string {
 		return OpenAIOAuthClientPolicyCodexOnly
 	}
 	return OpenAIOAuthClientPolicyAny
-}
-
-// IsOpenAIOAuthTLSRouterMatchedOnly reports whether the resolved policy
-// requires a TLS-router match.
-func (r *Record) IsOpenAIOAuthTLSRouterMatchedOnly() bool {
-	return r.GetOpenAIOAuthClientPolicy() == OpenAIOAuthClientPolicyTLSRouterMatchedOnly
 }
 
 // GetCodexCLIOnlyAllowedClients returns a new slice of preset client IDs for

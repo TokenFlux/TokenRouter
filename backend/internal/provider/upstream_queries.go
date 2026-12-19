@@ -4,15 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
-	"strings"
 	"sync"
 	"time"
 
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/singleflight"
-
-	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
 
 // upstream_queries.go coalesces upstream usage queries while enforcing
@@ -27,8 +23,7 @@ import (
 // wait, upstream call, and final reread. Caller waits and shared operations
 // register separately for shutdown; abandoning a wait leaves the shared context
 // available until its budget or service cancellation. A four-slot pool bounds
-// shared execution across single and batch requests, while metrics count
-// completed queryProvider attempts once rather than every waiter. The first stop
+// shared execution across single and batch requests. The first stop
 // result remains fixed when work outlives its shutdown budget.
 
 // Upstream usage limits govern the full query budget, raw batch length before
@@ -99,11 +94,6 @@ type UpstreamUsageService struct {
 	// successful queries may call it, while their timeout calculations use
 	// time.Now.
 	now func() time.Time
-	// metricsMu protects metrics increments and snapshots. Each queryProvider call
-	// records one adapter/outcome count; SnapshotMetrics copies those scalar counts
-	// while this lock is held.
-	metricsMu sync.Mutex       // metric accumulation state lock
-	metrics   map[string]int64 // adapter and outcome counts
 	// activity registers caller waits and independently running flight callbacks.
 	// The first stop rejects future registration, cancels both kinds, and retains
 	// its wait result.
@@ -111,11 +101,11 @@ type UpstreamUsageService struct {
 }
 
 // NewUpstreamUsageService retains the reader and execution implementation with a
-// four-slot query pool and empty metrics. Construction starts no queries. Now is
+// four-slot query pool. Construction starts no queries. Now is
 // optional for ObservedAt; operation deadlines use system time, and supplied
 // dependencies support concurrent query calls.
 func NewUpstreamUsageService(reader UpstreamUsageReader, execution UpstreamUsageExecution, options UpstreamUsageOptions) *UpstreamUsageService {
-	return &UpstreamUsageService{providerRepo: reader, execution: execution, now: options.Now, querySlots: make(chan struct{}, upstreamUsageConcurrency), metrics: make(map[string]int64)}
+	return &UpstreamUsageService{providerRepo: reader, execution: execution, now: options.Now, querySlots: make(chan struct{}, upstreamUsageConcurrency)}
 }
 
 // StopContext closes registration, cancels caller waits and shared operations,
@@ -128,43 +118,6 @@ func (s *UpstreamUsageService) StopContext(ctx context.Context) error {
 		return nil
 	}
 	return s.activity.stop(ctx, "upstream usage")
-}
-
-// recordMetric increments the process-local adapter/outcome counter under its
-// mutex. It trims both labels and uses unknown for either empty label; a nil
-// service skips recording, and a nil map is initialized on first use.
-func (s *UpstreamUsageService) recordMetric(adapter, outcome string) {
-	if s == nil {
-		return
-	}
-	adapter = strings.TrimSpace(adapter)
-	if adapter == "" {
-		adapter = "unknown"
-	}
-	outcome = strings.TrimSpace(outcome)
-	if outcome == "" {
-		outcome = "unknown"
-	}
-	s.metricsMu.Lock()
-	defer s.metricsMu.Unlock()
-	if s.metrics == nil {
-		s.metrics = make(map[string]int64)
-	}
-	s.metrics[adapter+":"+outcome]++
-}
-
-// SnapshotMetrics returns a separately allocated map of adapter/outcome counts.
-// A nil service returns an empty map; counts are copied under the metrics lock,
-// so caller edits remain independent of later shared-query observations.
-func (s *UpstreamUsageService) SnapshotMetrics() UpstreamUsageMetrics {
-	result := UpstreamUsageMetrics{Counts: make(map[string]int64)}
-	if s == nil {
-		return result
-	}
-	s.metricsMu.Lock()
-	defer s.metricsMu.Unlock()
-	maps.Copy(result.Counts, s.metrics)
-	return result
 }
 
 // QueryProvider returns copied usage for an eligible API Key provider with
@@ -338,22 +291,7 @@ func (s *UpstreamUsageService) QueryBatch(ctx context.Context, providerIDs []int
 // discards that reply. The returned outer display fields initially share
 // normalized Usage storage, leaving waiter copying to QueryProvider. ObservedAt
 // is sampled only after the final identity check.
-func (s *UpstreamUsageService) queryProvider(ctx context.Context, providerID int64, expected *Record, expectedConfig UpstreamUsageQueryConfig) (result *UpstreamUsageQueryResult, err error) {
-	// Record one outcome for the shared execution attempt after its final result is
-	// known. Preflight rejection and additional waiters do not create counts here.
-	defer func() {
-		outcome := "success"
-		if err != nil {
-			outcome = apperror.Reason(err)
-			// Unstructured execution errors have no application reason key. Count them
-			// under error so the shared attempt still has an outcome in the metric
-			// snapshot.
-			if outcome == "" {
-				outcome = "error"
-			}
-		}
-		s.recordMetric(expectedConfig.Adapter, outcome)
-	}()
+func (s *UpstreamUsageService) queryProvider(ctx context.Context, providerID int64, expected *Record, expectedConfig UpstreamUsageQueryConfig) (*UpstreamUsageQueryResult, error) {
 	release, err := s.acquireQuerySlot(ctx)
 	if err != nil {
 		return nil, err

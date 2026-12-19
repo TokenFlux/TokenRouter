@@ -33,9 +33,9 @@ const passbackThinkingBody = `{
 func TestThinkingFilters_SkipForPassbackRequired(t *testing.T) {
 	in := []byte(passbackThinkingBody)
 
-	require.True(t, bytes.Equal(in, FilterThinkingBlocks(in, "deepseek-v4-pro")))
-	require.True(t, bytes.Equal(in, FilterThinkingBlocksForRetry(in, "kimi-k2.6")))
-	require.True(t, bytes.Equal(in, FilterSignatureSensitiveBlocksForRetry(in, "glm-5.1")))
+	require.True(t, bytes.Equal(in, FilterThinkingBlocksWithResolution(in, nil, "deepseek-v4-pro")))
+	require.True(t, bytes.Equal(in, FilterThinkingBlocksForRetryWithResolution(in, nil, "kimi-k2.6")))
+	require.True(t, bytes.Equal(in, FilterSignatureSensitiveBlocksForRetryWithResolution(in, nil, "glm-5.1")))
 }
 
 // TestThinkingFilters_SkipForUnknownModel uses thinking history with unknown
@@ -44,9 +44,9 @@ func TestThinkingFilters_SkipForPassbackRequired(t *testing.T) {
 func TestThinkingFilters_SkipForUnknownModel(t *testing.T) {
 	in := []byte(passbackThinkingBody)
 
-	require.True(t, bytes.Equal(in, FilterThinkingBlocks(in, "yi-large")))
-	require.True(t, bytes.Equal(in, FilterThinkingBlocksForRetry(in, "gpt-5.5")))
-	require.True(t, bytes.Equal(in, FilterSignatureSensitiveBlocksForRetry(in, "")))
+	require.True(t, bytes.Equal(in, FilterThinkingBlocksWithResolution(in, nil, "yi-large")))
+	require.True(t, bytes.Equal(in, FilterThinkingBlocksForRetryWithResolution(in, nil, "gpt-5.5")))
+	require.True(t, bytes.Equal(in, FilterSignatureSensitiveBlocksForRetryWithResolution(in, nil, "")))
 }
 
 // TestThinkingFilters_StillStripForAnthropicStrict uses the passback fixture
@@ -54,7 +54,7 @@ func TestThinkingFilters_SkipForUnknownModel(t *testing.T) {
 // removes the thinking type marker.
 func TestThinkingFilters_StillStripForAnthropicStrict(t *testing.T) {
 	in := []byte(passbackThinkingBody)
-	out := FilterThinkingBlocks(in, "claude-sonnet-4-5")
+	out := FilterThinkingBlocksWithResolution(in, nil, "claude-sonnet-4-5")
 
 	require.False(t, bytes.Equal(in, out))
 	require.NotContains(t, string(out), `"type":"thinking"`)
@@ -171,7 +171,7 @@ func TestFilterThinkingBlocks(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := FilterThinkingBlocks([]byte(tt.input))
+			result := FilterThinkingBlocksWithResolution([]byte(tt.input), nil)
 
 			if tt.expectError {
 				// Invalid JSON passes through unchanged.
@@ -211,7 +211,7 @@ func TestFilterThinkingBlocksForRetry_DropsThinkingBlocksAndRetainsVisibleText(t
 		]
 	}`)
 
-	out := FilterThinkingBlocksForRetry(input)
+	out := FilterThinkingBlocksForRetryWithResolution(input, nil)
 
 	var req map[string]any
 	require.NoError(t, json.Unmarshal(out, &req))
@@ -248,7 +248,7 @@ func TestFilterThinkingBlocksForRetry_DisablesThinkingEvenWithoutThinkingBlocks(
 		]
 	}`)
 
-	out := FilterThinkingBlocksForRetry(input)
+	out := FilterThinkingBlocksForRetryWithResolution(input, nil)
 
 	var req map[string]any
 	require.NoError(t, json.Unmarshal(out, &req))
@@ -270,7 +270,7 @@ func TestFilterThinkingBlocksForRetry_RemovesRedactedThinkingAndKeepsValidConten
 		]
 	}`)
 
-	out := FilterThinkingBlocksForRetry(input)
+	out := FilterThinkingBlocksForRetryWithResolution(input, nil)
 
 	var req map[string]any
 	require.NoError(t, json.Unmarshal(out, &req))
@@ -308,7 +308,7 @@ func TestFilterThinkingBlocksForRetry_DropsThinkingBlockWithEmptyContent(t *test
 		]
 	}`)
 
-	out := FilterThinkingBlocksForRetry(input)
+	out := FilterThinkingBlocksForRetryWithResolution(input, nil)
 
 	var req map[string]any
 	require.NoError(t, json.Unmarshal(out, &req))
@@ -334,7 +334,7 @@ func TestFilterThinkingBlocksForRetry_EmptyContentGetsPlaceholder(t *testing.T) 
 		]
 	}`)
 
-	out := FilterThinkingBlocksForRetry(input)
+	out := FilterThinkingBlocksForRetryWithResolution(input, nil)
 
 	var req map[string]any
 	require.NoError(t, json.Unmarshal(out, &req))
@@ -365,7 +365,7 @@ func TestFilterThinkingBlocksForRetry_StripsEmptyTextBlocks(t *testing.T) {
 		]
 	}`)
 
-	out := FilterThinkingBlocksForRetry(input)
+	out := FilterThinkingBlocksForRetryWithResolution(input, nil)
 
 	var req map[string]any
 	require.NoError(t, json.Unmarshal(out, &req))
@@ -403,7 +403,7 @@ func TestFilterThinkingBlocksForRetry_StripsNestedEmptyTextInToolResult(t *testi
 		]
 	}`)
 
-	out := FilterThinkingBlocksForRetry(input)
+	out := FilterThinkingBlocksForRetryWithResolution(input, nil)
 
 	var req map[string]any
 	require.NoError(t, json.Unmarshal(out, &req))
@@ -434,7 +434,7 @@ func TestFilterThinkingBlocksForRetry_NestedAllEmptyGetsEmptySlice(t *testing.T)
 		]
 	}`)
 
-	out := FilterThinkingBlocksForRetry(input)
+	out := FilterThinkingBlocksForRetryWithResolution(input, nil)
 
 	var req map[string]any
 	require.NoError(t, json.Unmarshal(out, &req))
@@ -458,7 +458,7 @@ func TestFilterThinkingBlocksForRetry_PreservesNonEmptyTextBlocks(t *testing.T) 
 		]
 	}`)
 
-	out := FilterThinkingBlocksForRetry(input)
+	out := FilterThinkingBlocksForRetryWithResolution(input, nil)
 
 	// With no thinking or empty text blocks, the input remains unchanged.
 	require.Equal(t, input, out)
@@ -479,7 +479,7 @@ func TestFilterSignatureSensitiveBlocksForRetry_DowngradesTools(t *testing.T) {
 		]
 	}`)
 
-	out := FilterSignatureSensitiveBlocksForRetry(input)
+	out := FilterSignatureSensitiveBlocksForRetryWithResolution(input, nil)
 
 	var req map[string]any
 	require.NoError(t, json.Unmarshal(out, &req))
@@ -518,7 +518,7 @@ func TestFilterThinkingBlocksForRetry_RemovesClearThinkingStrategy_FastPath(t *t
 		]
 	}`)
 
-	out := FilterThinkingBlocksForRetry(input)
+	out := FilterThinkingBlocksForRetryWithResolution(input, nil)
 
 	var req map[string]any
 	require.NoError(t, json.Unmarshal(out, &req))
@@ -546,7 +546,7 @@ func TestFilterThinkingBlocksForRetry_RemovesClearThinkingStrategy_WithThinkingB
 		]
 	}`)
 
-	out := FilterThinkingBlocksForRetry(input)
+	out := FilterThinkingBlocksForRetryWithResolution(input, nil)
 
 	var req map[string]any
 	require.NoError(t, json.Unmarshal(out, &req))
@@ -574,7 +574,7 @@ func TestFilterThinkingBlocksForRetry_NoContextManagement_Unaffected(t *testing.
 		"messages":[{"role":"user","content":[{"type":"text","text":"Hi"}]}]
 	}`)
 
-	out := FilterThinkingBlocksForRetry(input)
+	out := FilterThinkingBlocksForRetryWithResolution(input, nil)
 
 	var req map[string]any
 	require.NoError(t, json.Unmarshal(out, &req))
@@ -599,7 +599,7 @@ func TestFilterSignatureSensitiveBlocksForRetry_RemovesClearThinkingStrategy(t *
 		]
 	}`)
 
-	out := FilterSignatureSensitiveBlocksForRetry(input)
+	out := FilterSignatureSensitiveBlocksForRetryWithResolution(input, nil)
 
 	var req map[string]any
 	require.NoError(t, json.Unmarshal(out, &req))
@@ -633,7 +633,7 @@ func TestFilterSignatureSensitiveBlocksForRetry_PreservesNonThinkingStrategies(t
 		]
 	}`)
 
-	out := FilterSignatureSensitiveBlocksForRetry(input)
+	out := FilterSignatureSensitiveBlocksForRetryWithResolution(input, nil)
 
 	var req map[string]any
 	require.NoError(t, json.Unmarshal(out, &req))
@@ -663,7 +663,7 @@ func TestFilterSignatureSensitiveBlocksForRetry_NoThinkingField_ContextManagemen
 		]
 	}`)
 
-	out := FilterSignatureSensitiveBlocksForRetry(input)
+	out := FilterSignatureSensitiveBlocksForRetryWithResolution(input, nil)
 
 	var req map[string]any
 	require.NoError(t, json.Unmarshal(out, &req))
@@ -696,7 +696,7 @@ func TestDefaultEffortForThinkingEnabled(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := DefaultEffortForThinkingEnabled(tt.model)
+			got := requeststate.DefaultEffortForThinkingEnabled(thinkingRequestOptions(tt.model))
 			if tt.want == nil {
 				require.Nil(t, got)
 				return
@@ -745,7 +745,7 @@ func TestNormalizeChineseLLMThinking(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, changed := NormalizeChineseLLMThinking([]byte(tt.input), tt.model)
+			got, changed := NormalizeChineseLLMThinkingWithResolution([]byte(tt.input), nil, tt.model)
 			require.Equal(t, tt.wantChanged, changed)
 			if !tt.wantChanged {
 				require.Equal(t, tt.input, string(got))
@@ -894,7 +894,7 @@ func TestNormalizeGLMOpenAIReasoningEffort(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, applied := NormalizeGLMOpenAIReasoningEffort([]byte(tt.input), tt.model)
+			got, applied := requeststate.NormalizeGLMOpenAIReasoningEffort([]byte(tt.input), thinkingRequestOptions(tt.model))
 			require.Equal(t, tt.wantApplied, applied)
 			if tt.wantUnchanged {
 				require.Equal(t, tt.input, string(got))

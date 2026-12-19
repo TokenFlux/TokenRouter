@@ -126,7 +126,6 @@ type ExecuteResult struct {
 	ReferenceModel     string     // resolved profile reference model identity
 	ServiceTier        string     // observed or forwarded billing service tier
 	Usage              TokenUsage // observed upstream multimodal token usage
-	ProviderCost       float64    // reported provider cost metadata
 }
 
 // CatalogProvider supplies a provider's scheduling state, platform, model

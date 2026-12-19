@@ -84,13 +84,6 @@ func ResolveCompactForwardModel(value *Record, model string) string {
 	return model
 }
 
-// ResolveForwardMappedModel returns one mapped target, trimmed for forwarding.
-// A nil record returns an empty string. Missing or whitespace-only targets retain
-// requested exactly as supplied, including its surrounding whitespace.
-func ResolveForwardMappedModel(value *Record, requested string, defaults ModelMappingDefaults) string {
-	return ResolveForwardMappedModelForEffort(value, requested, "", defaults)
-}
-
 // ResolveForwardMappedModelForEffort resolves one effort-aware provider target,
 // trimmed for forwarding. A nil record returns an empty string; a nonblank
 // effort checks effort_model_mapping before falling back to model_mapping, and

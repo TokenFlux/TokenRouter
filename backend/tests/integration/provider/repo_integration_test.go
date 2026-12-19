@@ -677,19 +677,6 @@ func (s *ProviderRepoSuite) TestListByGroup() {
 	s.Require().Equal(acc2.ID, providers[0].ID, "expected acc2 first (provider priority=1)")
 }
 
-// TestListActive inserts active and disabled providers before querying active
-// records. The result contains exactly the named active fixture from the
-// transaction.
-func (s *ProviderRepoSuite) TestListActive() {
-	mustCreateProvider(s.T(), s.client, &providercore.Record{Name: "active1", Status: billing.StatusActive})
-	mustCreateProvider(s.T(), s.client, &providercore.Record{Name: "inactive1", Status: billing.StatusDisabled})
-
-	providers, err := s.repo.ListActive(s.ctx)
-	s.Require().NoError(err, "ListActive")
-	s.Require().Len(providers, 1)
-	s.Require().Equal("active1", providers[0].Name)
-}
-
 // TestListByPlatform creates providers on Anthropic and OpenAI before
 // requesting the Anthropic platform. Exactly one provider is returned and its
 // stored platform matches the request.
@@ -735,33 +722,22 @@ func (s *ProviderRepoSuite) TestPreload_And_VirtualFields() {
 	s.Require().Equal(group.ID, providers[0].GroupIDs[0])
 }
 
-// TestGroupBinding_And_BindGroups adds one membership, removes it, and replaces
-// the set with two groups. Reads after each operation report the expected
-// membership count and initial group ID.
+// TestGroupBinding_And_BindGroups replaces a provider's group set with two
+// groups and verifies the preloaded membership via GetByID.
 func (s *ProviderRepoSuite) TestGroupBinding_And_BindGroups() {
 	g1 := mustCreateGroup(s.T(), s.client, &routing.Group{Name: "g1"})
 	g2 := mustCreateGroup(s.T(), s.client, &routing.Group{Name: "g2"})
 	provider := mustCreateProvider(s.T(), s.client, &providercore.Record{Name: "acc"})
 
-	s.Require().NoError(s.repo.AddToGroup(s.ctx, provider.ID, g1.ID), "AddToGroup")
-	groups, err := s.repo.GetGroups(s.ctx, provider.ID)
-	s.Require().NoError(err, "GetGroups")
-	s.Require().Len(groups, 1, "expected 1 group")
-	s.Require().Equal(g1.ID, groups[0].ID)
-
-	s.Require().NoError(s.repo.RemoveFromGroup(s.ctx, provider.ID, g1.ID), "RemoveFromGroup")
-	groups, err = s.repo.GetGroups(s.ctx, provider.ID)
-	s.Require().NoError(err, "GetGroups after remove")
-	s.Require().Empty(groups, "expected 0 groups after remove")
-
 	s.Require().NoError(s.repo.BindGroups(s.ctx, provider.ID, []int64{g1.ID, g2.ID}), "BindGroups")
-	groups, err = s.repo.GetGroups(s.ctx, provider.ID)
-	s.Require().NoError(err, "GetGroups after bind")
-	s.Require().Len(groups, 2, "expected 2 groups after bind")
+	got, err := s.repo.GetByID(s.ctx, provider.ID)
+	s.Require().NoError(err, "GetByID after bind")
+	s.Require().Len(got.Groups, 2, "expected 2 groups after bind")
+	s.Require().ElementsMatch([]int64{g1.ID, g2.ID}, got.GroupIDs)
 }
 
 // TestBindGroups_EmptyList creates an existing group membership before passing
-// an empty replacement set. The repository succeeds and the following group
+// an empty replacement set. The repository succeeds and the following record
 // read returns no memberships.
 func (s *ProviderRepoSuite) TestBindGroups_EmptyList() {
 	provider := mustCreateProvider(s.T(), s.client, &providercore.Record{Name: "acc-empty"})
@@ -770,9 +746,10 @@ func (s *ProviderRepoSuite) TestBindGroups_EmptyList() {
 
 	s.Require().NoError(s.repo.BindGroups(s.ctx, provider.ID, []int64{}), "BindGroups empty")
 
-	groups, err := s.repo.GetGroups(s.ctx, provider.ID)
+	got, err := s.repo.GetByID(s.ctx, provider.ID)
 	s.Require().NoError(err)
-	s.Require().Empty(groups, "expected 0 groups after binding empty list")
+	s.Require().Empty(got.Groups, "expected 0 groups after binding empty list")
+	s.Require().Empty(got.GroupIDs, "expected 0 group IDs after binding empty list")
 }
 
 // TestListSchedulable creates an ordinary provider and another with a future

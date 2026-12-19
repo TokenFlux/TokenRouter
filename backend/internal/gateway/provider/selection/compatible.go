@@ -232,23 +232,6 @@ func (s *Compatible) selectProviderForModelWithExclusionsForRouting(ctx context.
 	return scope.oldProvider(selected), err
 }
 
-// SelectProviderWithLoadAwareness delegates compatible load-aware selection
-// after capturing quota auto-pause settings. A successful result carries
-// acquired resources or a wait plan; callers finish resource acquisition and
-// release according to that result.
-func (s *Compatible) SelectProviderWithLoadAwareness(ctx context.Context, groupID *int64, sessionHash string, requestedModel string, excludedIDs map[int64]struct{}) (*gatewayprovider.SelectionResult, error) {
-	return s.selectProviderWithLoadAwareness(s.withOpenAIQuotaAutoPauseContext(ctx), groupID, "", sessionHash, requestedModel, excludedIDs, false, "")
-}
-
-// selectProviderWithLoadAwareness resolves the client's group model before
-// invoking the routing-aware basic scheduler. It passes exclusions, Compact
-// requirements, and endpoint capability through so provider eligibility uses
-// the same dispatch identity.
-func (s *Compatible) selectProviderWithLoadAwareness(ctx context.Context, groupID *int64, platform string, sessionHash string, requestedModel string, excludedIDs map[int64]struct{}, requireCompact bool, requiredCapability providercore.OpenAIEndpointCapability) (*gatewayprovider.SelectionResult, error) {
-	routingModel := s.resolveGroupRoutingModel(ctx, groupID, requestedModel)
-	return s.selectProviderWithLoadAwarenessForRouting(ctx, groupID, platform, sessionHash, requestedModel, routingModel, excludedIDs, requireCompact, requiredCapability)
-}
-
 // selectProviderWithLoadAwarenessForRouting invokes basic load-aware selection
 // for an already mapped routing model. Group validation and forced-platform
 // filtering precede candidate policy capture, and the returned scope restores

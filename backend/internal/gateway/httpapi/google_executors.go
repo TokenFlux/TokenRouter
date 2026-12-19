@@ -43,14 +43,6 @@ func (s *GeminiExecutor) ForwardConverted(
 	return s.Runtime.ForwardConverted(ctx, NewGoogleBoundary(c, s.Runtime.Options, false), a, source, body)
 }
 
-// Forward delegates Anthropic Messages execution to the bound Gemini runtime's
-// ForwardConverted entry with request-local HTTP output. The caller retains
-// provider selection and completion ownership, including any partial result
-// returned with an error.
-func (s *GeminiExecutor) Forward(ctx context.Context, c *gin.Context, a *gatewayadapter.ExecutionProvider, body []byte) (*gatewayexecution.NativeResult, error) {
-	return s.Runtime.ForwardConverted(ctx, NewGoogleBoundary(c, s.Runtime.Options, false), a, protocol.ProtocolAnthropicMessages, body)
-}
-
 // ForwardNative delegates one Gemini model action with its explicit stream
 // flag and body. The runtime uses Google-format output, and the caller
 // interprets observed usage and any failure for completion.

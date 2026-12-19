@@ -592,26 +592,26 @@ func TestIsImageGenerationIntentMap_NamespaceImageGen(t *testing.T) {
 // mapped body model and image tool without its own model. Billing config uses
 // the confirmed image identity and derives the 1K size tier.
 func TestResolveOpenAIResponsesImageBillingConfigUsesConfirmedModel(t *testing.T) {
-	imageModel, imageSize, err := ImageIntent().ResolveOpenAIResponsesImageBillingConfigFromBody(
+	cfg, err := ImageIntent().ResolveOpenAIResponsesImageBillingConfigDetailedFromBody(
 		[]byte(`{"model":"mapped-image-model","tools":[{"type":"image_generation","size":"1024x1024"}]}`),
 		"requested-model",
 	)
 	require.NoError(t, err)
-	require.Equal(t, "requested-model", imageModel)
-	require.Equal(t, "1K", imageSize)
+	require.Equal(t, "requested-model", cfg.Model)
+	require.Equal(t, "1K", cfg.SizeTier)
 }
 
 // TestResolveOpenAIResponsesImageBillingConfigToolModelWins supplies different
 // driver, requested, and image-tool model names. Billing config selects the
 // tool model and its tested 2K size.
 func TestResolveOpenAIResponsesImageBillingConfigToolModelWins(t *testing.T) {
-	imageModel, imageSize, err := ImageIntent().ResolveOpenAIResponsesImageBillingConfigFromBody(
+	cfg, err := ImageIntent().ResolveOpenAIResponsesImageBillingConfigDetailedFromBody(
 		[]byte(`{"model":"mapped-text-model","tools":[{"type":"image_generation","model":"gpt-image-2","size":"1536x1024"}]}`),
 		"requested-model",
 	)
 	require.NoError(t, err)
-	require.Equal(t, "gpt-image-2", imageModel)
-	require.Equal(t, "2K", imageSize)
+	require.Equal(t, "gpt-image-2", cfg.Model)
+	require.Equal(t, "2K", cfg.SizeTier)
 }
 
 // TestResolveOpenAIResponsesImageBillingConfigFromBodyIgnoresUnrelatedLargeInput
@@ -667,10 +667,10 @@ func TestResolveOpenAIResponsesImageBillingConfigSupportsOfficialAndCustomSizes(
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			imageModel, imageSize, err := ImageIntent().ResolveOpenAIResponsesImageBillingConfigFromBody(tt.body, "requested-model")
+			cfg, err := ImageIntent().ResolveOpenAIResponsesImageBillingConfigDetailedFromBody(tt.body, "requested-model")
 			require.NoError(t, err)
-			require.NotEmpty(t, imageModel)
-			require.Equal(t, tt.wantTier, imageSize)
+			require.NotEmpty(t, cfg.Model)
+			require.Equal(t, tt.wantTier, cfg.SizeTier)
 		})
 	}
 }
@@ -679,13 +679,13 @@ func TestResolveOpenAIResponsesImageBillingConfigSupportsOfficialAndCustomSizes(
 // supplies a wide size for the tested image model. Billing extraction retains
 // the model and classifies 2K without returning an error.
 func TestResolveOpenAIResponsesImageBillingConfigDoesNotRejectUnknownSizes(t *testing.T) {
-	imageModel, imageSize, err := ImageIntent().ResolveOpenAIResponsesImageBillingConfigFromBody(
+	cfg, err := ImageIntent().ResolveOpenAIResponsesImageBillingConfigDetailedFromBody(
 		[]byte(`{"model":"gpt-5.4","tools":[{"type":"image_generation","model":"gpt-image-1.5","size":"2048x1152"}]}`),
 		"requested-model",
 	)
 	require.NoError(t, err)
-	require.Equal(t, "gpt-image-1.5", imageModel)
-	require.Equal(t, "2K", imageSize)
+	require.Equal(t, "gpt-image-1.5", cfg.Model)
+	require.Equal(t, "2K", cfg.SizeTier)
 }
 
 // BenchmarkOpenAIResponses_LargeInputImageBillingRaw measures billing field

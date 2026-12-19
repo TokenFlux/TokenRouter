@@ -466,7 +466,7 @@ func replaceCompositeResponseModel(data []byte, actualModel, clientModel string)
 // batch-management, and video reads may qualify, while model-list selection
 // alone does not establish this bypass.
 func isCompositeKeyBillingBypassEndpoint(method, path string) bool {
-	return gatewayhttp.IsCompositeKeyBillingBypassEndpoint(method, path)
+	return gatewayhttp.IsAPIKeyUsageRequest(method, path) || gatewayhttp.IsGrokVideoTaskRead(method, path)
 }
 
 // isCompositeKeyUnsupportedEndpoint delegates composite realtime and model-less

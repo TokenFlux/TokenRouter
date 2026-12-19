@@ -20,13 +20,3 @@ func StampOpenAIRequestedReasoningEffort(result *gatewayexecution.Observation, c
 		result.RequestedReasoningEffort = effort
 	}
 }
-
-// StampForwardRequestedReasoningEffort binds the same choice on native paths.
-func StampForwardRequestedReasoningEffort(result *gatewayexecution.NativeResult, c *gin.Context) {
-	if result == nil || c == nil || c.Request == nil {
-		return
-	}
-	if effort := requeststate.RequestedReasoningEffortFromContext(c.Request.Context()); effort != nil {
-		result.RequestedReasoningEffort = effort
-	}
-}

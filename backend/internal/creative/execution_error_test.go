@@ -6,6 +6,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
+
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 )
 
 // execution_error_test.go verifies zero-prompt-retention diagnostic message
@@ -22,7 +24,7 @@ import (
 func TestSanitizeCreativeDiagnosticMessageStripsPromptSecretsAndMarkup(t *testing.T) {
 	prompt := "A photorealistic golden retriever wearing a red spacesuit, standing on Mars at sunset"
 	raw := `Your request "wearing a red spacesuit" violated safety policy at https://relay.example.com/v1/images?key=secret123 for projects/my-gcp-prod-01 with Bearer sk-secret-token-1234567890 on 10.20.30.40:8443`
-	got := SanitizeCreativeDiagnosticMessage(raw, prompt)
+	got := gatewayimage.SanitizeDiagnosticMessage(raw, prompt)
 	require.NotContains(t, got, "spacesuit")
 	require.NotContains(t, got, "golden retriever")
 	require.NotContains(t, got, "relay.example.com")
@@ -34,19 +36,19 @@ func TestSanitizeCreativeDiagnosticMessageStripsPromptSecretsAndMarkup(t *testin
 
 	cjkPrompt := "一只穿着宇航服的橘猫在月球表面喝咖啡高清写实摄影风格"
 	cjkRaw := "安全策略拒绝了提示词片段：宇航服的橘猫在月球表面喝咖啡，请修改后重试"
-	cjkGot := SanitizeCreativeDiagnosticMessage(cjkRaw, cjkPrompt)
+	cjkGot := gatewayimage.SanitizeDiagnosticMessage(cjkRaw, cjkPrompt)
 	require.NotContains(t, cjkGot, "宇航服的橘猫")
 	require.NotContains(t, cjkGot, "月球表面喝咖啡")
 	require.Contains(t, cjkGot, "[prompt]")
 
-	require.Empty(t, SanitizeCreativeDiagnosticMessage("<!DOCTYPE html><html><body>502 Bad Gateway</body></html>", prompt))
-	require.Empty(t, SanitizeCreativeDiagnosticMessage(`{"error":{"message":"raw json"}}`, prompt))
+	require.Empty(t, gatewayimage.SanitizeDiagnosticMessage("<!DOCTYPE html><html><body>502 Bad Gateway</body></html>", prompt))
+	require.Empty(t, gatewayimage.SanitizeDiagnosticMessage(`{"error":{"message":"raw json"}}`, prompt))
 
 	longMsg := "Invalid parameter value: " + string(make([]rune, 400))
 	for i := range 350 {
 		longMsg += string(rune('a' + (i % 26)))
 	}
-	truncated := SanitizeCreativeDiagnosticMessage(longMsg, "")
+	truncated := gatewayimage.SanitizeDiagnosticMessage(longMsg, "")
 	require.LessOrEqual(t, utf8.RuneCountInString(truncated), 280)
 }
 
@@ -56,16 +58,16 @@ func TestSanitizeCreativeDiagnosticMessageStripsPromptSecretsAndMarkup(t *testin
 // verifies stable public error codes and confirms that user or policy rejections
 // disable queue retries while 429 and 5xx remain retryable.
 func TestClassifyCreativeUpstreamFailureAssignsTaxonomyAndRetryability(t *testing.T) {
-	safety := ClassifyCreativeUpstreamFailure(400, "moderation_blocked", "image_generation_user_error", "Your request was rejected as a result of our safety system.", "secret prompt", true)
-	require.Equal(t, CreativeErrorCodeContentPolicyBlocked, safety.Code)
+	safety := gatewayimage.ClassifyUpstreamFailure(400, "moderation_blocked", "image_generation_user_error", "Your request was rejected as a result of our safety system.", "secret prompt", true)
+	require.Equal(t, gatewayimage.ErrorCodeContentPolicyBlocked, safety.Code)
 	require.False(t, safety.Retryable)
 
-	legal451 := ClassifyCreativeUpstreamFailure(451, "", "", "Blocked by Adobe Firefly content safety policy", "", true)
-	require.Equal(t, CreativeErrorCodeContentPolicyBlocked, legal451.Code)
+	legal451 := gatewayimage.ClassifyUpstreamFailure(451, "", "", "Blocked by Adobe Firefly content safety policy", "", true)
+	require.Equal(t, gatewayimage.ErrorCodeContentPolicyBlocked, legal451.Code)
 	require.False(t, legal451.Retryable)
 	require.NotContains(t, strings.ToLower(legal451.Message), "adobe")
 
-	adobeRelaySafety := ClassifyCreativeUpstreamFailure(
+	adobeRelaySafety := gatewayimage.ClassifyUpstreamFailure(
 		400,
 		"",
 		"",
@@ -73,29 +75,29 @@ func TestClassifyCreativeUpstreamFailureAssignsTaxonomyAndRetryability(t *testin
 		"生成一张r18图",
 		true,
 	)
-	require.Equal(t, CreativeErrorCodeContentPolicyBlocked, adobeRelaySafety.Code)
+	require.Equal(t, gatewayimage.ErrorCodeContentPolicyBlocked, adobeRelaySafety.Code)
 	require.False(t, adobeRelaySafety.Retryable)
 	require.NotContains(t, strings.ToLower(adobeRelaySafety.Message), "adobe")
 
-	copyright := ClassifyCreativeUpstreamFailure(200, "IMAGE_RECITATION", "", "Protected trademark likeness", "", true)
-	require.Equal(t, CreativeErrorCodeCopyrightBlocked, copyright.Code)
+	copyright := gatewayimage.ClassifyUpstreamFailure(200, "IMAGE_RECITATION", "", "Protected trademark likeness", "", true)
+	require.Equal(t, gatewayimage.ErrorCodeCopyrightBlocked, copyright.Code)
 	require.False(t, copyright.Retryable)
 
-	noImage := ClassifyCreativeUpstreamFailure(200, "NO_IMAGE", "", "I need a clearer visual scene description to draw an image.", "", true)
-	require.Equal(t, CreativeErrorCodeModelNoImage, noImage.Code)
+	noImage := gatewayimage.ClassifyUpstreamFailure(200, "NO_IMAGE", "", "I need a clearer visual scene description to draw an image.", "", true)
+	require.Equal(t, gatewayimage.ErrorCodeModelNoImage, noImage.Code)
 	require.False(t, noImage.Retryable)
 	require.Contains(t, noImage.Message, "clearer visual scene")
 
-	badImage := ClassifyCreativeUpstreamFailure(415, "", "", "上传图片类型不受支持，仅支持 PNG/JPEG", "", false)
-	require.Equal(t, CreativeErrorCodeUnsupportedImage, badImage.Code)
+	badImage := gatewayimage.ClassifyUpstreamFailure(415, "", "", "上传图片类型不受支持，仅支持 PNG/JPEG", "", false)
+	require.Equal(t, gatewayimage.ErrorCodeUnsupportedImage, badImage.Code)
 	require.False(t, badImage.Retryable)
 	require.Contains(t, badImage.Message, "上传图片类型不受支持")
 
-	rateLimited := ClassifyCreativeUpstreamFailure(429, "rate_limit_exceeded", "", "Too many requests", "", true)
+	rateLimited := gatewayimage.ClassifyUpstreamFailure(429, "rate_limit_exceeded", "", "Too many requests", "", true)
 	require.Equal(t, CreativeErrorCodeRateLimited, rateLimited.Code)
 	require.True(t, rateLimited.Retryable)
 
-	unavailable := ClassifyCreativeUpstreamFailure(502, "", "", "<!DOCTYPE html><html>502 Bad Gateway</html>", "", true)
+	unavailable := gatewayimage.ClassifyUpstreamFailure(502, "", "", "<!DOCTYPE html><html>502 Bad Gateway</html>", "", true)
 	require.Equal(t, CreativeErrorCodeUpstreamUnavailable, unavailable.Code)
 	require.True(t, unavailable.Retryable)
 	require.NotContains(t, unavailable.Message, "<html")
@@ -103,12 +105,12 @@ func TestClassifyCreativeUpstreamFailureAssignsTaxonomyAndRetryability(t *testin
 
 // TestSanitizeCreativeDiagnosticMessageScrubsMultilineShortPromptsAndSocksKeys
 // feeds multi-line short-clause CJK prompts, two-rune sensitive keywords, and
-// socks5, xai, and IPv6 endpoint literals into SanitizeCreativeDiagnosticMessage.
+// socks5, xai, and IPv6 endpoint literals into gatewayimage.SanitizeDiagnosticMessage.
 // It verifies that every echoed prompt fragment and transport secret is replaced
 // with neutral placeholders before storage.
 func TestSanitizeCreativeDiagnosticMessageScrubsMultilineShortPromptsAndSocksKeys(t *testing.T) {
 	multilinePrompt := "张三李四王五,\n赵六孙七周八,\n秘密家庭住址"
-	echoed := SanitizeCreativeDiagnosticMessage(
+	echoed := gatewayimage.SanitizeDiagnosticMessage(
 		"Custom filter rejected: 张三李四王五, 赵六孙七周八, 秘密家庭住址",
 		multilinePrompt,
 	)
@@ -117,11 +119,11 @@ func TestSanitizeCreativeDiagnosticMessageScrubsMultilineShortPromptsAndSocksKey
 	require.NotContains(t, echoed, "秘密家庭住址")
 
 	shortPrompt := "裸体"
-	shortEchoed := SanitizeCreativeDiagnosticMessage("Blocked keyword: 裸体 in request", shortPrompt)
+	shortEchoed := gatewayimage.SanitizeDiagnosticMessage("Blocked keyword: 裸体 in request", shortPrompt)
 	require.NotContains(t, shortEchoed, "裸体")
 	require.Contains(t, shortEchoed, "[prompt]")
 
-	creds := SanitizeCreativeDiagnosticMessage(
+	creds := gatewayimage.SanitizeDiagnosticMessage(
 		"Upstream dial failed via socks5://proxyuser:proxysecret@10.0.0.5:1080 and [fd00::1]:8080 using xai-1234567890abcdef token",
 		"",
 	)

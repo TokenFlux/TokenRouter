@@ -100,7 +100,7 @@ func TestModelAttributesRequestLanguage(t *testing.T) {
 		ctx := locale.WithLanguage(context.Background(), code)
 		single, err := service.ResolveModels(ctx, 1, models)
 		require.NoError(t, err)
-		batch, err := service.ResolveGroups(ctx, map[int64][]RequestableModel{1: models})
+		batch, err := resolveAttributeGroupsForTest(&service, ctx, map[int64][]RequestableModel{1: models})
 		require.NoError(t, err)
 		require.Equal(t, want, *single["model"].DisplayName)
 		require.Equal(t, single["model"], batch[1]["model"])
@@ -166,7 +166,7 @@ func TestModelAttributesBatchReads(t *testing.T) {
 		3: {{ID: "upstream"}},
 		4: {},
 	}
-	result, err := service.ResolveGroups(context.Background(), groups)
+	result, err := resolveAttributeGroupsForTest(&service, context.Background(), groups)
 	require.NoError(t, err)
 	require.Equal(t, 1, repo.batchCalls)
 	require.Zero(t, repo.singleCalls)
@@ -177,7 +177,7 @@ func TestModelAttributesBatchReads(t *testing.T) {
 	require.Nil(t, result[3]["upstream"].ToolCall)
 	require.Equal(t, 100, *result[3]["upstream"].OutputLimit)
 	config.Status = StatusDisabled
-	result, err = service.ResolveGroups(context.Background(), groups)
+	result, err = resolveAttributeGroupsForTest(&service, context.Background(), groups)
 	require.NoError(t, err)
 	require.Equal(t, 2, repo.batchCalls)
 	require.Nil(t, result[1]["alias-a"].ToolCall)
@@ -189,11 +189,11 @@ func TestModelAttributesBatchReads(t *testing.T) {
 func TestModelAttributesBatchEmptyAndFailure(t *testing.T) {
 	repo := &attributeRepoFixture{err: errors.New("database unavailable")}
 	service := ModelAttributeService{Repo: repo}
-	result, err := service.ResolveGroups(context.Background(), map[int64][]RequestableModel{1: {}})
+	result, err := resolveAttributeGroupsForTest(&service, context.Background(), map[int64][]RequestableModel{1: {}})
 	require.NoError(t, err)
 	require.Empty(t, result)
 	require.Zero(t, repo.batchCalls)
-	result, err = service.ResolveGroups(context.Background(), map[int64][]RequestableModel{1: {{ID: "model"}}})
+	result, err = resolveAttributeGroupsForTest(&service, context.Background(), map[int64][]RequestableModel{1: {{ID: "model"}}})
 	require.ErrorIs(t, err, repo.err)
 	require.Nil(t, result)
 	require.Equal(t, 1, repo.batchCalls)
@@ -256,7 +256,7 @@ func BenchmarkModelAttributeRoutes(b *testing.B) {
 			}
 			b.ResetTimer()
 			for range b.N {
-				_, err := svc.ResolveGroups(context.Background(), map[int64][]RequestableModel{1: models})
+				_, err := resolveAttributeGroupsForTest(svc, context.Background(), map[int64][]RequestableModel{1: models})
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -321,11 +321,26 @@ func BenchmarkModelAttributeDistinctRoutes(b *testing.B) {
 			}
 			b.ResetTimer()
 			for range b.N {
-				_, err := svc.ResolveGroups(context.Background(), map[int64][]RequestableModel{1: models})
+				_, err := resolveAttributeGroupsForTest(svc, context.Background(), map[int64][]RequestableModel{1: models})
 				if err != nil {
 					b.Fatal(err)
 				}
 			}
 		})
 	}
+}
+
+func resolveAttributeGroupsForTest(s *ModelAttributeService, ctx context.Context, groups map[int64][]RequestableModel) (map[int64]map[string]EffectiveModelAttributes, error) {
+	session, ids, err := s.displayGroups(ctx, groups)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int64]map[string]EffectiveModelAttributes, len(ids))
+	for _, id := range ids {
+		out[id], err = session.DisplayModels(ctx, id, groups[id])
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }

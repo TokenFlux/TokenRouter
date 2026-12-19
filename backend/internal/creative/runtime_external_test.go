@@ -96,33 +96,38 @@ type overlappingCreativeExecutor struct {
 }
 
 // TestCreativeWorkerRuntimeWorkerCount inspects the constructor default and
-// positive count updates before startup. Setting zero leaves the previously
-// selected count of three unchanged in this fixture.
+// positive count updates on a started runtime. Setting zero leaves the
+// previously selected count of three unchanged in this fixture.
 func TestCreativeWorkerRuntimeWorkerCount(t *testing.T) {
-	runtime := newCreativeRuntimeFixture(nil, nil, &config.Config{})
-	require.Equal(t, creative.DefaultCreativeWorkerCount, runtime.WorkerCount())
+	fixture := newCreativeWorkerFixture()
+	runtime := newCreativeRuntimeFixture(fixture.worker, fixture.service, &config.Config{Creative: config.CreativeConfig{QueueWorkerEnabled: true}})
+	runtime.Start()
+	t.Cleanup(runtime.Stop)
+	require.Eventually(t, func() bool { return runtime.Status().Running }, time.Second, 10*time.Millisecond)
+	require.Equal(t, creative.DefaultCreativeWorkerCount, runtime.Status().WorkerCount)
 
 	runtime.SetWorkerCount(3)
-	require.Equal(t, 3, runtime.WorkerCount())
+	require.Equal(t, 3, runtime.Status().WorkerCount)
 	runtime.SetWorkerCount(0)
-	require.Equal(t, 3, runtime.WorkerCount())
+	require.Equal(t, 3, runtime.Status().WorkerCount)
 }
 
 // TestCreativeWorkerRuntimeStartStopAndScale starts a two-worker fixture,
 // requests a one-worker target, and stops it. Assertions check Running and
-// desired counts rather than a provider task-drain interleaving.
+// active worker counts through Status rather than a provider task-drain
+// interleaving.
 func TestCreativeWorkerRuntimeStartStopAndScale(t *testing.T) {
 	fixture := newCreativeWorkerFixture()
 	runtime := newCreativeRuntimeFixture(fixture.worker, fixture.service, &config.Config{Creative: config.CreativeConfig{QueueWorkerEnabled: true}})
 	runtime.SetWorkerCount(2)
 	runtime.Start()
-	require.Eventually(t, runtime.Running, time.Second, 10*time.Millisecond)
-	require.Equal(t, 2, runtime.WorkerCount())
+	require.Eventually(t, func() bool { return runtime.Status().Running }, time.Second, 10*time.Millisecond)
+	require.Equal(t, 2, runtime.Status().WorkerCount)
 
 	runtime.SetWorkerCount(1)
-	require.Equal(t, 1, runtime.WorkerCount())
+	require.Equal(t, 1, runtime.Status().WorkerCount)
 	runtime.Stop()
-	require.False(t, runtime.Running())
+	require.False(t, runtime.Status().Running)
 }
 
 // TestCreativeWorkerRuntimeStatus holds two fake executions at their shared
@@ -148,7 +153,7 @@ func TestCreativeWorkerRuntimeStatus(t *testing.T) {
 		overlapped: make(chan struct{}),
 		release:    make(chan struct{}),
 	}
-	worker := newCreativeWorkerFixtureForSources(queue, repo, transient, executor, fixture.service, fixture.worker.Options(), scheduler.NewConcurrencyService(&parallelCreativeUserCache{}, scheduler.Diagnostics{
+	worker := newCreativeWorkerFixtureForSources(queue, repo, transient, executor, fixture.service, fixture.opts, scheduler.NewConcurrencyService(&parallelCreativeUserCache{}, scheduler.Diagnostics{
 		Logf:  logging.LegacyPrintf,
 		Event: logging.Event,
 	},
@@ -208,7 +213,7 @@ func TestCreativeWorkerRuntimeParallelProviderExecution(t *testing.T) {
 		Event: logging.Event,
 	},
 	)
-	worker := newCreativeWorkerFixtureForSources(queue, repo, transient, executor, fixture.service, fixture.worker.Options(), concurrency)
+	worker := newCreativeWorkerFixtureForSources(queue, repo, transient, executor, fixture.service, fixture.opts, concurrency)
 	runtime := newCreativeRuntimeFixture(worker, fixture.service, &config.Config{Creative: config.CreativeConfig{QueueWorkerEnabled: true}})
 	runtime.SetWorkerCount(2)
 	runtime.Start()
@@ -260,7 +265,7 @@ func TestStoppedRuntimesRejectStart(t *testing.T) {
 		r.Stop()
 		r.Start()
 		defer r.Stop()
-		require.False(t, r.Running(), "停止后的创作台 runtime 不应重开")
+		require.False(t, r.Status().Running, "停止后的创作台 runtime 不应重开")
 	})
 }
 

@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
@@ -18,7 +19,7 @@ func TestCreativeImageOperationLimits(t *testing.T) {
 	service.Attributes = &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{Lookup: func(string) modelcatalog.Attributes {
 		return modelcatalog.Attributes{OutputModalities: new([]string{"image"}), Media: limits}
 	}}}
-	group := &GroupView{ID: 1, Operations: map[string][]string{PlatformOpenAI: CreativeOperationsForPlatform(PlatformOpenAI)}}
+	group := &GroupView{ID: 1, Operations: map[string][]string{PlatformOpenAI: gatewayimage.OperationsForPlatform(PlatformOpenAI)}}
 	for _, display := range []bool{true, false} {
 		query, err := service.prepareCreativeModels(t.Context(), group)
 		require.NoError(t, err)

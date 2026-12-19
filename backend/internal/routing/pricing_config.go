@@ -1,7 +1,6 @@
 package routing
 
 import (
-	"strings"
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
@@ -97,25 +96,6 @@ type PricingUsageFields struct {
 // IsActive reports whether this pricing configuration has the active status.
 func (c *PricingConfig) IsActive() bool {
 	return c.Status == StatusActive
-}
-
-// GetModelPricing returns a cloned card for the first exact case-insensitive
-// model name. Whitespace is retained in matching, wildcard entries are not
-// expanded, and an unmatched name returns nil for the caller's next pricing
-// source.
-func (c *PricingConfig) GetModelPricing(model string) *ModelPricingEntry {
-	modelLower := strings.ToLower(model)
-
-	for i := range c.ModelPricing {
-		for _, m := range c.ModelPricing[i].Models {
-			if strings.EqualFold(m, modelLower) {
-				cp := c.ModelPricing[i].Clone()
-				return &cp
-			}
-		}
-	}
-
-	return nil
 }
 
 // Clone returns separate storage for billing amounts, group IDs, model cards,

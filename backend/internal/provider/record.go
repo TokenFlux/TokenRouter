@@ -785,13 +785,6 @@ func (r *Record) IsCodingPlan() bool {
 	return r.GetProviderMode() == ProviderModeCoding
 }
 
-// GetCodingPlanProvider returns the supplier identity declared for coding quota
-// windows. Nil records and modes without coding usage return empty, including
-// historical modes that remain readable but cannot be saved.
-func (r *Record) GetCodingPlanProvider() string {
-	return r.textMode().codingProvider
-}
-
 // GetOpenAIAccessToken reads access_token for the OpenAI platform and returns
 // empty otherwise. It does not restrict the provider type; callers select the
 // authentication path before consuming this credential.

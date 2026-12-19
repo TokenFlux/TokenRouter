@@ -30,7 +30,7 @@ func TestResolveMarketplaceGroupsGrokModalities(t *testing.T) {
 	require.Contains(t, *got.Presentation.OutputModalities, "text")
 	require.Equal(t, []string{"text"}, *got.Protocols[capability.ProtocolID("openai_responses")].OutputModalities)
 	require.Empty(t, *got.Protocols[capability.ProtocolID("openai_images_generations")].OutputModalities)
-	conservative, err := service.ResolveGroups(context.Background(), models)
+	conservative, err := resolveAttributeGroupsForTest(&service, context.Background(), models)
 	require.NoError(t, err)
 	require.Empty(t, *conservative[1]["alias"].OutputModalities)
 	encoded, err := json.Marshal(got)

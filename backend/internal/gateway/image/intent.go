@@ -145,12 +145,6 @@ func NewImageIntentPolicy(rules ImageToolRules) ImageIntentPolicy {
 	return ImageIntentPolicy{rules: rules}
 }
 
-// GroupImagePermission permits requests when no group is present, otherwise
-// returning the supplied permission flag. Callers resolve group presence
-// and authorization beforehand; this helper reads no group configuration
-// itself.
-func GroupImagePermission(groupPresent, allowed bool) bool { return !groupPresent || allowed }
-
 // IsOpenAIResponsesLiteHeader recognizes the trimmed, case-insensitive
 // string true as the opt-in value. Other values, including empty, return
 // false; callers locate the header before passing its contents.
@@ -583,60 +577,6 @@ func (p ImageIntentPolicy) OpenAIAnyToolChoiceSelectsExplicitImageGeneration(cho
 		)
 	}
 	return false
-}
-
-// ResolveOpenAIResponsesImageBillingConfigDetailed chooses image model and
-// raw size from a decoded request map, returning a normalized size tier.
-// The first exact image_generation tool supplies model/size; missing tool
-// size falls back to the body size.
-//
-// A missing tool model uses confirmedImageModel supplied by route conversion.
-// With neither
-// evidence source the result stays empty. Callers validate the selected model's
-// capabilities separately; unknown sizes retain their raw spelling while tier
-// normalization uses the existing billing default.
-func (p ImageIntentPolicy) ResolveOpenAIResponsesImageBillingConfigDetailed(reqBody map[string]any, confirmedImageModel string) (OpenAIResponsesImageBillingConfig, error) {
-	imageModel := ""
-	imageSize := ""
-	if reqBody != nil {
-		rawTools, _ := reqBody["tools"].([]any)
-		for _, rawTool := range rawTools {
-			toolMap, ok := rawTool.(map[string]any)
-			if !ok || strings.TrimSpace(p.rules.FirstString(toolMap["type"])) != "image_generation" {
-				continue
-			}
-			imageModel = strings.TrimSpace(p.rules.FirstString(toolMap["model"]))
-			imageSize = strings.TrimSpace(p.rules.FirstString(toolMap["size"]))
-			break
-		}
-		if imageSize == "" {
-			imageSize = strings.TrimSpace(p.rules.FirstString(reqBody["size"]))
-		}
-	}
-
-	// Conversion can retain a confirmed image identity alongside its text driver.
-	// Admission supplies any missing native tool identity.
-	if imageModel == "" {
-		imageModel = strings.TrimSpace(confirmedImageModel)
-	}
-	sizeTier := pricing.NormalizeImageBillingTierOrDefault(imageSize)
-	return OpenAIResponsesImageBillingConfig{
-		Model:     imageModel,
-		SizeTier:  sizeTier,
-		InputSize: imageSize,
-	}, nil
-}
-
-// ResolveOpenAIResponsesImageBillingConfigFromBody returns the selected
-// model and normalized size tier from the detailed byte resolver. Raw
-// selected size evidence is omitted from this pair; confirmedImageModel
-// participates when body evidence supplies no model.
-func (p ImageIntentPolicy) ResolveOpenAIResponsesImageBillingConfigFromBody(body []byte, confirmedImageModel string) (string, string, error) {
-	cfg, err := p.ResolveOpenAIResponsesImageBillingConfigDetailedFromBody(body, confirmedImageModel)
-	if err != nil {
-		return "", "", err
-	}
-	return cfg.Model, cfg.SizeTier, nil
 }
 
 // ResolveOpenAIResponsesImageBillingConfigDetailedFromBody selects image

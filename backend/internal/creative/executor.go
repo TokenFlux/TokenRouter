@@ -161,15 +161,6 @@ func ExecutionRoutes(ctx context.Context, run CreativeRun, groupModel, thinkingL
 	return gatewayimage.ExecutionRoutes(ctx, run.Task(), groupModel, thinkingLevel, allows)
 }
 
-// PreferredPlatformsForModel orders candidate execution platforms so mixed
-// groups try a model family's native protocol first (such as Gemini
-// GenerateContent for Gemini and Nano Banana models) before cross-protocol
-// OpenAI relays. Optional resolved reference_model or canonical author hints
-// are evaluated ahead of raw model aliases.
-func PreferredPlatformsForModel(model, thinkingLevel string, hints ...string) []string {
-	return gatewayimage.PreferredPlatformsForModel(model, thinkingLevel, hints...)
-}
-
 // Execute applies the worker timeout and validates the final image once.
 // The runner owns provider selection, slot release, and scheduler feedback.
 func (t *preparedExecution) Execute(ctx context.Context, run CreativeRun, payload CreativeRunPayload) (*CreativeExecuteResult, error) {

@@ -18,10 +18,6 @@ import (
 // controls credential generations, shared builds, cancellation and cached
 // session expiry.
 
-// errQoderSessionBuildInvalidated aliases the core error returned when a
-// shared build loses its credential generation.
-var errQoderSessionBuildInvalidated = providercore.ErrQoderSessionBuildInvalidated
-
 type (
 	// qoderPATExchanger exchanges Global PAT input for its site identity.
 	qoderPATExchanger func(ctx context.Context, pat string, machine *qoder.MachineIdentity) (*qoder.AuthIdentity, error)

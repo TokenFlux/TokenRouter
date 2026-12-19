@@ -134,20 +134,3 @@ func TestOpenAIAPIKeyHealthBreakerTripsPersistedAndRuntimeState(t *testing.T) {
 	require.NotNil(t, provider.TempUnschedulableUntil)
 	require.Contains(t, repo.reason, OpenAIAPIKeyHealthBreakerReason)
 }
-
-// TestOpenAIAPIKeyHealthSuccessDoesNotTouchSettingsOrCache observes success for
-// pool and ordinary OpenAI API Keys. It checks no settings reads or
-// failure-accounting calls occur for either success.
-func TestOpenAIAPIKeyHealthSuccessDoesNotTouchSettingsOrCache(t *testing.T) {
-	encoded, err := json.Marshal(OpenAIAPIKeyHealthBreakerSettings{Enabled: true, WindowMinutes: 1, FailureThreshold: 3, CooldownMinutes: 5})
-	require.NoError(t, err)
-	settingRepo := &openAIAPIKeyHealthSettingRepo{value: string(encoded)}
-	settings := NewRuntimeSettings(settingRepo, nil)
-	cache := &openAIAPIKeyHealthCacheStub{}
-	svc := NewHealthService(&openAIAPIKeyHealthProviderRepo{}, HealthOptions{APIKeyHealthCounter: cache, APIKeyHealthSettings: settings.GetOpenAIAPIKeyHealthBreakerSettings})
-
-	svc.ObserveAPIKeyHealthSuccess(context.Background(), openAIHealthPoolProvider())
-	svc.ObserveAPIKeyHealthSuccess(context.Background(), &Record{ID: 43, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey})
-	require.Zero(t, settingRepo.getCalls)
-	require.Zero(t, cache.recordCalls)
-}

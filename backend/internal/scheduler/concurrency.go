@@ -1062,17 +1062,6 @@ func (s *ConcurrencyService) GetUsersLoadBatch(ctx context.Context, users []User
 	return s.cache.GetUsersLoadBatch(ctx, users)
 }
 
-// CleanupExpiredProviderSlots delegates one provider's expiry maintenance
-// under the supplied context. An absent cache skips the operation and adapter
-// errors are returned, while request release remains the prompt path for
-// confirmed owned capacity.
-func (s *ConcurrencyService) CleanupExpiredProviderSlots(ctx context.Context, providerID int64) error {
-	if s.cache == nil {
-		return nil
-	}
-	return s.cache.CleanupExpiredProviderSlots(ctx, providerID)
-}
-
 // StartSlotCleanupWorker starts immediate and periodic indexed provider expiry
 // maintenance through the runtime. Missing receiver, cache, or positive
 // interval skips startup; each cleanup receives a five-second context and

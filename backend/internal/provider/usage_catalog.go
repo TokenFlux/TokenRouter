@@ -92,17 +92,3 @@ func lookupUsageAdapter(name string) (UsageAdapterSpec, bool) {
 func UpstreamUsageAdapterCatalog() []UsageAdapterSpec {
 	return append([]UsageAdapterSpec(nil), usageAdapterCatalog...)
 }
-
-// UpstreamUsageAdapterOptions returns administrator choices in catalog order,
-// excluding adapters selected automatically by platform and mode. Each call
-// builds a new slice of name and label values.
-func UpstreamUsageAdapterOptions() []UpstreamUsageAdapterOption {
-	options := make([]UpstreamUsageAdapterOption, 0, len(usageAdapterCatalog))
-	for _, registration := range usageAdapterCatalog {
-		if registration.Automatic {
-			continue
-		}
-		options = append(options, UpstreamUsageAdapterOption{Name: registration.Name, Label: registration.Label})
-	}
-	return options
-}

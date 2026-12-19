@@ -106,7 +106,6 @@ type RuntimeStats struct {
 	// each record's atomic measurements independently.
 	providers     sync.Map     // provider-indexed atomic feedback records
 	providerCount atomic.Int64 // published provider statistic count
-	switchCount   atomic.Int64 // reported provider switch count
 	// modelTTFTMu serializes reads, updates, and oldest-entry eviction on
 	// modelTTFT so model-specific latency tracking stays bounded in memory.
 	modelTTFTMu sync.RWMutex                      // guards modelTTFT map access
@@ -376,16 +375,6 @@ func NormalizeFeedbackConfig(value FeedbackConfig) FeedbackConfig {
 // observations.
 func NewRuntimeStats(now func() time.Time) *RuntimeStats {
 	return &RuntimeStats{now: now}
-}
-
-// ReportSwitch increments this runtime's provider-switch observation when the
-// receiver exists. A nil receiver skips the counter, allowing the owning
-// selector to invoke optional runtime feedback consistently alongside its
-// separate selection metrics.
-func (s *RuntimeStats) ReportSwitch() {
-	if s != nil {
-		s.switchCount.Add(1)
-	}
 }
 
 // loadOrCreate returns a shared provider statistic or publishes its

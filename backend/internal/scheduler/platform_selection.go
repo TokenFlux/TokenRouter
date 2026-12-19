@@ -499,16 +499,6 @@ func NewProbeBudget() *ProbeBudget {
 	return &ProbeBudget{attempted: make(map[int64]struct{})}
 }
 
-// enableLimit enables separate acquisition and database-recheck caps on a
-// nonnil budget. Prior unlimited probes remain uncounted; the caller
-// serializes subsequent budget mutation, and passing nil leaves limiting
-// unavailable.
-func (b *ProbeBudget) enableLimit() {
-	if b != nil {
-		b.limited = true
-	}
-}
-
 // recordAcquire admits a physical probe and records its provider ID when
 // limiting is active. Nil budgets reject probes, unlimited budgets accept
 // without recording, and a charged limited call increments the counter even

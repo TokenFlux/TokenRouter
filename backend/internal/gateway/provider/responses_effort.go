@@ -1,9 +1,6 @@
 package provider
 
 import (
-	"bytes"
-	"encoding/json/jsontext"
-	jsonv2 "encoding/json/v2"
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
@@ -45,52 +42,4 @@ func OpenAICompatAnthropicReasoningEffortValue(clientEffort, upstreamModel, conv
 		return "xhigh"
 	}
 	return convertedEffort
-}
-
-// ExtractAnthropicOutputEffortBytes reads output_config.effort from raw
-// Anthropic Messages JSON bytes using jsontext without decoding unrelated
-// request fields or rounding large integers. Empty, non-object, malformed, or
-// non-string effort fields return an empty string.
-func ExtractAnthropicOutputEffortBytes(body []byte) string {
-	if len(body) == 0 {
-		return ""
-	}
-	dec := jsontext.NewDecoder(bytes.NewReader(body), jsontext.AllowInvalidUTF8(true))
-	tok, err := dec.ReadToken()
-	if err != nil || tok.Kind() != '{' {
-		return ""
-	}
-	for dec.PeekKind() != '}' {
-		keyTok, err := dec.ReadToken()
-		if err != nil {
-			return ""
-		}
-		if keyTok.String() != "output_config" {
-			if err := dec.SkipValue(); err != nil {
-				return ""
-			}
-			continue
-		}
-		subTok, err := dec.ReadToken()
-		if err != nil || subTok.Kind() != '{' {
-			return ""
-		}
-		var effort string
-		for dec.PeekKind() != '}' {
-			subKeyTok, err := dec.ReadToken()
-			if err != nil {
-				return ""
-			}
-			subKey := subKeyTok.String()
-			val, err := dec.ReadValue()
-			if err != nil {
-				return ""
-			}
-			if subKey == "effort" {
-				_ = jsonv2.Unmarshal(val, &effort, jsontext.AllowInvalidUTF8(true))
-			}
-		}
-		return effort
-	}
-	return ""
 }

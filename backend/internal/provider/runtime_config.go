@@ -26,15 +26,6 @@ import (
 // positive base, while reserve calculation can honor a positive override even
 // with a disabled base.
 
-// These billing allowance aliases give provider RPM callers the same
-// ordinary, sticky-session, and blocked categories used for spending-window
-// decisions.
-const (
-	WindowCostSchedulable    = billing.WindowCostSchedulable    // ordinary requests admitted
-	WindowCostStickyOnly     = billing.WindowCostStickyOnly     // existing sessions admitted
-	WindowCostNotSchedulable = billing.WindowCostNotSchedulable // all requests blocked
-)
-
 // RuntimeConfig borrows provider scheduling settings and recorded spending
 // bounds for local policy readers. Keep Extra and pointed-to bounds stable
 // while a reader evaluates them.
@@ -47,10 +38,6 @@ type RuntimeConfig struct {
 	SessionWindowStart *time.Time // recorded spending-window start instant
 	SessionWindowEnd   *time.Time // recorded spending-window end instant
 }
-
-// WindowCostSchedulability aliases billing's ordinary, sticky-session, and
-// blocked admission categories.
-type WindowCostSchedulability = billing.WindowCostSchedulability
 
 // SanitizeManagedBaseRPM replaces an existing base_rpm value with its parsed
 // integer bounded to zero through ten thousand. Nil maps and absent keys stay
@@ -153,15 +140,6 @@ func (a *RuntimeConfig) GetRPMStickyBuffer() int {
 		override = ParseExtraInt(v)
 	}
 	return policy.RPMStickyBuffer(a.GetBaseRPM(), a.Concurrency, a.GetMaxSessions(), override)
-}
-
-// CheckRPMSchedulability classifies an observed request count using the
-// provider's base, reserve, and strategy. Callers decide whether the request
-// qualifies for sticky admission and record selected requests separately from
-// this observation. Supply configuration whose base-plus-reserve sum fits int,
-// as the delegated policy computes that ceiling directly.
-func (a *RuntimeConfig) CheckRPMSchedulability(current int) WindowCostSchedulability {
-	return WindowCostSchedulability(policy.CheckRPM(current, a.GetBaseRPM(), a.GetRPMStickyBuffer(), a.GetRPMStrategy()))
 }
 
 // GetWindowCostLimit returns the parsed local spending limit in USD or zero

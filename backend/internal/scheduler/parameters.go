@@ -24,9 +24,8 @@ import (
 // ParameterDefaults holds process settings used before dynamic and group
 // overrides are applied.
 type ParameterDefaults struct {
-	// TopK supplies the process candidate limit. Parameters.TopK and
-	// policy.ResolveEffective use their default candidate count when this
-	// value is nonpositive.
+	// TopK supplies the process candidate limit. policy.ResolveEffective uses
+	// its default candidate count when this value is nonpositive.
 	TopK    int                    // sampled candidate count
 	Weights policy.ScoreWeights    // process score coefficients
 	Runtime policy.RuntimeSettings // process feedback and escape defaults
@@ -91,39 +90,4 @@ func (p *Parameters) Effective(ctx context.Context, overrides policy.GroupAdvanc
 	}
 	defaults := p.Defaults()
 	return policy.ResolveEffective(defaults.TopK, defaults.Weights, p.Runtime(ctx), overrides)
-}
-
-// TopK returns the effective global candidate count for diagnostics and
-// selection. A nonpositive process count uses seven, and a positive runtime
-// override takes precedence; this method applies no group override.
-func (p *Parameters) TopK(ctx context.Context) int {
-	base := p.Defaults().TopK
-	if base <= 0 {
-		base = 7
-	}
-	if settings := p.Runtime(ctx); settings.LbTopKOverride > 0 {
-		return settings.LbTopKOverride
-	}
-	return base
-}
-
-// Weights returns global score coefficients after applying current dynamic
-// overrides to process values. Each supplied field replaces its process
-// coefficient, and the merged set needs finite nonnegative coefficients, finite
-// combined sums, and a positive base sum.
-//
-// Rejection returns the complete process weight set because that is the
-// configured baseline available to this global reader. Those process defaults
-// pass through as supplied, so callers remain responsible for their validity on
-// that path. Effective resolves group overrides separately.
-func (p *Parameters) Weights(ctx context.Context) policy.ScoreWeights {
-	base := p.Defaults().Weights
-	overridden := policy.ApplyGlobalWeightOverrides(base, p.Runtime(ctx).WeightOverrides)
-	if !overridden.ValidGlobal() {
-		// Dynamic coefficients failed global validation. Retain the
-		// process set so callers receive their configured baseline
-		// instead of the unusable merged values.
-		return base
-	}
-	return overridden
 }

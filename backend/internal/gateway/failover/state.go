@@ -11,9 +11,6 @@ const (
 	SwitchProvider
 	ReopenCandidates
 
-	// MaxSameProviderRetries is the default same-provider retry limit.
-	// Callers may override it with the provider pool retry count.
-	MaxSameProviderRetries = 3
 	// SameProviderRetryDelay is the default interval between attempts on one provider.
 	SameProviderRetryDelay = 500 * time.Millisecond
 	// MaxRequestScopedRetryDelay caps exponential backoff for request-scoped

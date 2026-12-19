@@ -120,14 +120,6 @@ func (c *Configuration) Clone() *Configuration {
 // configurations before invoking helpers that require a value.
 func (c *Configuration) IsActive() bool { return c != nil && c.Status == routing.StatusActive }
 
-// GetModelPricing returns a cloned case-insensitive exact price match, or nil
-// when absent. It requires a nonnil fixture and delegates matching to
-// production pricing; wildcard patterns are evaluated by the service instead.
-func (c *Configuration) GetModelPricing(model string) *routing.ModelPricingEntry {
-	price := c.Price()
-	return price.GetModelPricing(model)
-}
-
 // IsWebSearchEmulationEnabled reads the fixture's platform-specific web-search
 // flag through production group policy. Nil fixtures and absent or incorrectly
 // typed flag objects return false, matching the policy reader's rules.

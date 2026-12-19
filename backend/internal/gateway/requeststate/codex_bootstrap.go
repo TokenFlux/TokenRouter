@@ -125,40 +125,6 @@ func NormalizeCodexBootstrapsForClient(body []byte, isCodexClient bool) ([]byte,
 	return normalized, result
 }
 
-// NormalizeCodexCallOutputBootstrap returns rewritten bytes when supported
-// missing-ID bootstrap items are converted to user messages. Callers supply a
-// stable, nonnil candidate predicate; it is evaluated during both validation
-// and conversion and must leave decoded items unchanged.
-//
-// Unique-member validation precedes decoding so a conflicting field cannot
-// disappear when the object is rebuilt. Candidate call_id values may be absent,
-// null, or blank strings; ordinary identified history is admitted only when
-// allowHistoricalContext is true. Rewritten items retain their output text and
-// input order while losing their tool-output wrapper. The whole object is
-// reencoded with json.Number values, and any rejection or lack of conversion
-// returns the original slice with false.
-func NormalizeCodexCallOutputBootstrap(body []byte, isCandidate func(map[string]any) bool, allowHistoricalContext bool) ([]byte, bool) {
-	// A map rewrite would collapse duplicate members and choose one identity or
-	// discriminator. Decline before decoding so the supplied ambiguity remains visible.
-	if !HasUniqueJSONMembers(body) {
-		return body, false
-	}
-	request, ok := decodeCodexBootstrapRequest(body)
-	if !ok {
-		return body, false
-	}
-	if applyCodexCallOutputBootstrap(request, isCandidate, allowHistoricalContext) == 0 {
-		return body, false
-	}
-	normalized, err := wirejson.Marshal(request)
-	if err != nil {
-		// Reencoding failed after temporary object changes. Retain the original
-		// request so callers cannot adopt a partial bootstrap conversion.
-		return body, false
-	}
-	return normalized, true
-}
-
 // mayContainCodexBootstrapCandidate conservatively screens body for any
 // automation, delegation, or Codex standalone missing-call-ID item before full
 // uniqueness and map decoding. False guarantees that no selected normalizer can

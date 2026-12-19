@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // Shared pricing lookup uses group associations and complete model
@@ -277,7 +278,7 @@ func TestGetConfigModelPricing_ExactMatch(t *testing.T) {
 	repo := makeStandardRepo(ch, map[int64]string{10: "anthropic"})
 	svc := newTestPricingConfigService(repo)
 
-	result := svc.GetConfigModelPricing(context.Background(), 10, "claude-opus-4")
+	result := svc.GetEffectiveConfigModelPricing(context.Background(), 10, "claude-opus-4")
 	require.NotNil(t, result)
 	require.Equal(t, int64(100), result.ID)
 	// The tiny absolute tolerance compares stored dollar-denominated price
@@ -300,7 +301,7 @@ func TestGetConfigModelPricing_CaseInsensitive(t *testing.T) {
 	repo := makeStandardRepo(ch, map[int64]string{10: "anthropic"})
 	svc := newTestPricingConfigService(repo)
 
-	result := svc.GetConfigModelPricing(context.Background(), 10, "Claude-Opus-4")
+	result := svc.GetEffectiveConfigModelPricing(context.Background(), 10, "Claude-Opus-4")
 	require.NotNil(t, result)
 	require.Equal(t, int64(100), result.ID)
 }
@@ -320,15 +321,6 @@ func TestGetConfigModelPricing_NormalizesDotsAndHyphens(t *testing.T) {
 	}
 	repo := makeStandardRepo(ch, map[int64]string{10: "anthropic"})
 	svc := newTestPricingConfigService(repo)
-
-	require.Nil(t, svc.GetConfigModelPricing(context.Background(), 10, "claude-opus-4-8"))
-	result := svc.GetConfigModelPricing(context.Background(), 10, "claude-opus-4.8")
-	require.NotNil(t, result)
-	require.Equal(t, int64(100), result.ID)
-	require.Equal(t, BillingModePerRequest, result.BillingMode)
-	// The tiny absolute tolerance compares stored dollar-denominated price
-	// amounts.
-	require.InDelta(t, 0.007, *result.PerRequestPrice, 1e-12)
 
 	require.Nil(t, svc.GetEffectiveConfigModelPricing(context.Background(), 10, "claude-opus-4-8"))
 	effective := svc.GetEffectiveConfigModelPricing(context.Background(), 10, "claude-opus-4.8")
@@ -355,7 +347,7 @@ func TestGetConfigModelPricing_WildcardMatch(t *testing.T) {
 	repo := makeStandardRepo(ch, map[int64]string{10: "anthropic"})
 	svc := newTestPricingConfigService(repo)
 
-	result := svc.GetConfigModelPricing(context.Background(), 10, "claude-sonnet-4")
+	result := svc.GetEffectiveConfigModelPricing(context.Background(), 10, "claude-sonnet-4")
 	require.NotNil(t, result)
 	require.Equal(t, int64(200), result.ID)
 }
@@ -376,7 +368,7 @@ func TestGetConfigModelPricing_WildcardFirstMatch(t *testing.T) {
 	repo := makeStandardRepo(ch, map[int64]string{10: "anthropic"})
 	svc := newTestPricingConfigService(repo)
 
-	result := svc.GetConfigModelPricing(context.Background(), 10, "claude-sonnet-4-20250514")
+	result := svc.GetEffectiveConfigModelPricing(context.Background(), 10, "claude-sonnet-4-20250514")
 	require.NotNil(t, result)
 	require.Equal(t, int64(200), result.ID)
 	// The tiny absolute tolerance compares stored dollar-denominated price
@@ -399,7 +391,7 @@ func TestGetConfigModelPricing_NoMatch(t *testing.T) {
 	repo := makeStandardRepo(ch, map[int64]string{10: "anthropic"})
 	svc := newTestPricingConfigService(repo)
 
-	result := svc.GetConfigModelPricing(context.Background(), 10, "gpt-5.1")
+	result := svc.GetEffectiveConfigModelPricing(context.Background(), 10, "gpt-5.1")
 	require.Nil(t, result)
 }
 
@@ -412,13 +404,13 @@ func TestGetConfigModelPricing_InactivePricingConfig(t *testing.T) {
 		Status:   StatusDisabled,
 		GroupIDs: []int64{10},
 		ModelPricing: []ModelPricingEntry{
-			{ID: 100, Models: []string{"claude-opus-4"}},
+			{ID: 100, Models: []string{"claude-opus-4"}, InputPrice: testPtrFloat64(15e-6)},
 		},
 	}
 	repo := makeStandardRepo(ch, map[int64]string{10: "anthropic"})
 	svc := newTestPricingConfigService(repo)
 
-	result := svc.GetConfigModelPricing(context.Background(), 10, "claude-opus-4")
+	result := svc.GetEffectiveConfigModelPricing(context.Background(), 10, "claude-opus-4")
 	require.Nil(t, result)
 }
 
@@ -438,18 +430,18 @@ func TestGetConfigModelPricing_UnifiedModelSpace(t *testing.T) {
 	repo := makeStandardRepo(ch, map[int64]string{10: "anthropic", 20: "openai"})
 	svc := newTestPricingConfigService(repo)
 
-	result := svc.GetConfigModelPricing(context.Background(), 10, "gpt-5.1")
+	result := svc.GetEffectiveConfigModelPricing(context.Background(), 10, "gpt-5.1")
 	require.NotNil(t, result)
 
-	result = svc.GetConfigModelPricing(context.Background(), 10, "claude-opus-4")
+	result = svc.GetEffectiveConfigModelPricing(context.Background(), 10, "claude-opus-4")
 	require.NotNil(t, result)
 	require.Equal(t, int64(200), result.ID)
 
-	result = svc.GetConfigModelPricing(context.Background(), 20, "gpt-5.1")
+	result = svc.GetEffectiveConfigModelPricing(context.Background(), 20, "gpt-5.1")
 	require.NotNil(t, result)
 	require.Equal(t, int64(100), result.ID)
 
-	result = svc.GetConfigModelPricing(context.Background(), 20, "claude-opus-4")
+	result = svc.GetEffectiveConfigModelPricing(context.Background(), 20, "claude-opus-4")
 	require.NotNil(t, result)
 }
 
@@ -468,13 +460,13 @@ func TestGetConfigModelPricing_ReturnsCopy(t *testing.T) {
 	repo := makeStandardRepo(ch, map[int64]string{10: "anthropic"})
 	svc := newTestPricingConfigService(repo)
 
-	result := svc.GetConfigModelPricing(context.Background(), 10, "claude-opus-4")
+	result := svc.GetEffectiveConfigModelPricing(context.Background(), 10, "claude-opus-4")
 	require.NotNil(t, result)
 
 	result.Models = append(result.Models, "hacked")
 	result.ID = 999
 
-	result2 := svc.GetConfigModelPricing(context.Background(), 10, "claude-opus-4")
+	result2 := svc.GetEffectiveConfigModelPricing(context.Background(), 10, "claude-opus-4")
 	require.NotNil(t, result2)
 	require.Equal(t, 1, len(result2.Models))
 	require.Equal(t, int64(100), result2.ID)
@@ -504,7 +496,6 @@ func TestGetConfigModelPricing_EntryPointLoadBehavior(t *testing.T) {
 		// selected public card lookup
 		lookup func(*PricingConfigService, context.Context, int64, string) *ModelPricingEntry
 	}{
-		{name: "configured", lookup: (*PricingConfigService).GetConfigModelPricing},
 		{name: "effective", lookup: (*PricingConfigService).GetEffectiveConfigModelPricing},
 	} {
 		t.Run(method.name, func(t *testing.T) {
@@ -591,11 +582,10 @@ func TestGetConfigModelPricing_EntryPointLoadBehavior(t *testing.T) {
 // public methods.
 func TestGetConfigModelPricing_EntryPointSelection(t *testing.T) {
 	for _, scenario := range []struct {
-		name             string              // price card selection scenario
-		cards            []ModelPricingEntry // configured card match order
-		model            string              // supplied complete model identity
-		wantConfiguredID int64               // expected configured card ID
-		wantEffectiveID  int64               // expected effective card ID
+		name            string              // price card selection scenario
+		cards           []ModelPricingEntry // configured card match order
+		model           string              // supplied complete model identity
+		wantEffectiveID int64               // expected effective card ID
 	}{
 		{
 			name: "zero_exact_before_wildcard",
@@ -603,7 +593,7 @@ func TestGetConfigModelPricing_EntryPointSelection(t *testing.T) {
 				{ID: 200, Models: []string{"model*"}, InputPrice: testPtrFloat64(5)},
 				{ID: 100, Models: []string{"model.2"}, InputPrice: testPtrFloat64(0)},
 			},
-			model: " MODEL.2 ", wantConfiguredID: 100, wantEffectiveID: 100,
+			model: " MODEL.2 ", wantEffectiveID: 100,
 		},
 		{
 			name: "zero_request_exact_before_wildcard",
@@ -611,7 +601,7 @@ func TestGetConfigModelPricing_EntryPointSelection(t *testing.T) {
 				{ID: 200, Models: []string{"model*"}, InputPrice: testPtrFloat64(5)},
 				{ID: 100, Models: []string{"model.2"}, BillingMode: BillingModePerRequest, PerRequestPrice: testPtrFloat64(0)},
 			},
-			model: "model.2", wantConfiguredID: 100, wantEffectiveID: 100,
+			model: "model.2", wantEffectiveID: 100,
 		},
 		{
 			name: "blank_exact_before_effective_wildcard",
@@ -619,7 +609,7 @@ func TestGetConfigModelPricing_EntryPointSelection(t *testing.T) {
 				{ID: 200, Models: []string{"model*"}, InputPrice: testPtrFloat64(5)},
 				{ID: 100, Models: []string{"model.2"}},
 			},
-			model: "model.2", wantConfiguredID: 100, wantEffectiveID: 200,
+			model: "model.2", wantEffectiveID: 200,
 		},
 		{
 			name: "blank_wildcard_before_effective_wildcards",
@@ -628,7 +618,7 @@ func TestGetConfigModelPricing_EntryPointSelection(t *testing.T) {
 				{ID: 200, Models: []string{"model*"}, InputPrice: testPtrFloat64(5)},
 				{ID: 300, Models: []string{"model.2*"}, InputPrice: testPtrFloat64(6)},
 			},
-			model: "model.2", wantConfiguredID: 100, wantEffectiveID: 200,
+			model: "model.2", wantEffectiveID: 200,
 		},
 		{
 			name: "effective_wildcards_in_configuration_order",
@@ -636,21 +626,21 @@ func TestGetConfigModelPricing_EntryPointSelection(t *testing.T) {
 				{ID: 200, Models: []string{"model*"}, InputPrice: testPtrFloat64(5)},
 				{ID: 300, Models: []string{"model.2*"}, InputPrice: testPtrFloat64(6)},
 			},
-			model: "model.2", wantConfiguredID: 200, wantEffectiveID: 200,
+			model: "model.2", wantEffectiveID: 200,
 		},
 		{
 			name: "supported_modifier_exact",
 			cards: []ModelPricingEntry{
 				{ID: 100, Models: []string{"model.2"}, FastMultiplier: testPtrFloat64(2)},
 			},
-			model: "model.2", wantConfiguredID: 100, wantEffectiveID: 100,
+			model: "model.2", wantEffectiveID: 100,
 		},
 		{
 			name: "blank_exact_only",
 			cards: []ModelPricingEntry{
 				{ID: 100, Models: []string{"model.2"}},
 			},
-			model: "model.2", wantConfiguredID: 100,
+			model: "model.2",
 		},
 		{
 			name: "different_complete_identity",
@@ -668,26 +658,12 @@ func TestGetConfigModelPricing_EntryPointSelection(t *testing.T) {
 				ID: 1, Status: StatusActive, GroupIDs: []int64{10}, ModelPricing: scenario.cards,
 			}, nil)
 			svc := newTestPricingConfigService(repo)
-			for _, method := range []struct {
-				// public lookup entry name
-				name string
-				// selected public card lookup
-				lookup func(*PricingConfigService, context.Context, int64, string) *ModelPricingEntry
-				// expected returned card ID
-				wantID int64
-			}{
-				{name: "configured", lookup: (*PricingConfigService).GetConfigModelPricing, wantID: scenario.wantConfiguredID},
-				{name: "effective", lookup: (*PricingConfigService).GetEffectiveConfigModelPricing, wantID: scenario.wantEffectiveID},
-			} {
-				t.Run(method.name, func(t *testing.T) {
-					result := method.lookup(svc, context.Background(), 10, scenario.model)
-					if method.wantID == 0 {
-						require.Nil(t, result)
-					} else {
-						require.NotNil(t, result)
-						require.Equal(t, method.wantID, result.ID)
-					}
-				})
+			result := svc.GetEffectiveConfigModelPricing(context.Background(), 10, scenario.model)
+			if scenario.wantEffectiveID == 0 {
+				require.Nil(t, result)
+			} else {
+				require.NotNil(t, result)
+				require.Equal(t, scenario.wantEffectiveID, result.ID)
 			}
 		})
 	}
@@ -740,7 +716,6 @@ func TestGetConfigModelPricing_EntryPointNestedCopies(t *testing.T) {
 		// selected public card lookup
 		lookup func(*PricingConfigService, context.Context, int64, string) *ModelPricingEntry
 	}{
-		{name: "configured", lookup: (*PricingConfigService).GetConfigModelPricing},
 		{name: "effective", lookup: (*PricingConfigService).GetEffectiveConfigModelPricing},
 	} {
 		t.Run(method.name, func(t *testing.T) {
@@ -1037,7 +1012,7 @@ func TestIsModelRestricted_QoderBlankPricingIsAllowlist(t *testing.T) {
 			{Models: []string{"free-model"}, BillingMode: BillingModeToken, InputPrice: &zero},
 		},
 	}
-	repo := makePolicyRepo(routingPolicy, ch, map[int64]string{10: PlatformQoder})
+	repo := makePolicyRepo(routingPolicy, ch, map[int64]string{10: capability.PlatformQoder})
 	svc := newTestPricingConfigService(repo)
 
 	require.False(t, svc.IsModelRestricted(context.Background(), 10, "qmodel"))
@@ -1061,7 +1036,7 @@ func TestIsModelRestricted_QoderBlankWildcardDoesNotMaskEffectiveWildcard(t *tes
 			{Models: []string{"qwen3.7-*"}, BillingMode: BillingModeToken, InputPrice: &price},
 		},
 	}
-	repo := makePolicyRepo(routingPolicy, ch, map[int64]string{10: PlatformQoder})
+	repo := makePolicyRepo(routingPolicy, ch, map[int64]string{10: capability.PlatformQoder})
 	svc := newTestPricingConfigService(repo)
 
 	require.False(t, svc.IsModelRestricted(context.Background(), 10, "qwen3.7-plus"))
@@ -1264,7 +1239,7 @@ func TestBuildCache_MultipleGroupsSamePricingConfig(t *testing.T) {
 	svc := newTestPricingConfigService(repo)
 
 	for _, gid := range []int64{10, 20, 30} {
-		result := svc.GetConfigModelPricing(context.Background(), gid, "claude-opus-4")
+		result := svc.GetEffectiveConfigModelPricing(context.Background(), gid, "claude-opus-4")
 		require.NotNil(t, result, "group %d should have pricing", gid)
 		require.Equal(t, int64(100), result.ID)
 	}
@@ -1279,8 +1254,8 @@ func TestBuildCache_UnifiedModelSpace(t *testing.T) {
 		Status:   StatusActive,
 		GroupIDs: []int64{10, 20},
 		ModelPricing: []ModelPricingEntry{
-			{ID: 100, Models: []string{"claude-opus-4"}},
-			{ID: 200, Models: []string{"gpt-5.1"}},
+			{ID: 100, Models: []string{"claude-opus-4"}, InputPrice: testPtrFloat64(15e-6)},
+			{ID: 200, Models: []string{"gpt-5.1"}, InputPrice: testPtrFloat64(5e-6)},
 		},
 	}
 	repo := makeStandardRepo(ch, map[int64]string{
@@ -1289,11 +1264,11 @@ func TestBuildCache_UnifiedModelSpace(t *testing.T) {
 	})
 	svc := newTestPricingConfigService(repo)
 
-	require.NotNil(t, svc.GetConfigModelPricing(context.Background(), 10, "claude-opus-4"))
-	require.NotNil(t, svc.GetConfigModelPricing(context.Background(), 10, "gpt-5.1"))
+	require.NotNil(t, svc.GetEffectiveConfigModelPricing(context.Background(), 10, "claude-opus-4"))
+	require.NotNil(t, svc.GetEffectiveConfigModelPricing(context.Background(), 10, "gpt-5.1"))
 
-	require.NotNil(t, svc.GetConfigModelPricing(context.Background(), 20, "gpt-5.1"))
-	require.NotNil(t, svc.GetConfigModelPricing(context.Background(), 20, "claude-opus-4"))
+	require.NotNil(t, svc.GetEffectiveConfigModelPricing(context.Background(), 20, "gpt-5.1"))
+	require.NotNil(t, svc.GetEffectiveConfigModelPricing(context.Background(), 20, "claude-opus-4"))
 }
 
 // TestBuildCache_WildcardPreservesConfigOrder seeds three overlapping
@@ -1318,17 +1293,17 @@ func TestBuildCache_WildcardPreservesConfigOrder(t *testing.T) {
 	svc := newTestPricingConfigService(repo)
 
 	// "c-son-4-xxx" matches all three wildcards, but "c-*" (ID=100) is first in config
-	result := svc.GetConfigModelPricing(context.Background(), 10, "c-son-4-xxx")
+	result := svc.GetEffectiveConfigModelPricing(context.Background(), 10, "c-son-4-xxx")
 	require.NotNil(t, result)
 	require.Equal(t, int64(100), result.ID)
 
 	// "c-son-yyy" matches "c-*" and "c-son-*", but "c-*" (ID=100) is first
-	result = svc.GetConfigModelPricing(context.Background(), 10, "c-son-yyy")
+	result = svc.GetEffectiveConfigModelPricing(context.Background(), 10, "c-son-yyy")
 	require.NotNil(t, result)
 	require.Equal(t, int64(100), result.ID)
 
 	// "c-other" only matches "c-*" (ID=100)
-	result = svc.GetConfigModelPricing(context.Background(), 10, "c-other")
+	result = svc.GetEffectiveConfigModelPricing(context.Background(), 10, "c-other")
 	require.NotNil(t, result)
 	require.Equal(t, int64(100), result.ID)
 }
@@ -1343,7 +1318,7 @@ func TestInvalidateCache(t *testing.T) {
 		Status:   StatusActive,
 		GroupIDs: []int64{10},
 		ModelPricing: []ModelPricingEntry{
-			{ID: 100, Models: []string{"claude-opus-4"}},
+			{ID: 100, Models: []string{"claude-opus-4"}, InputPrice: testPtrFloat64(15e-6)},
 		},
 	}
 	repo := &mockPricingConfigRepository{
@@ -1357,11 +1332,11 @@ func TestInvalidateCache(t *testing.T) {
 	}
 	svc := newTestPricingConfigService(repo)
 
-	result := svc.GetConfigModelPricing(context.Background(), 10, "claude-opus-4")
+	result := svc.GetEffectiveConfigModelPricing(context.Background(), 10, "claude-opus-4")
 	require.NotNil(t, result)
 	require.Equal(t, 1, callCount)
 
-	result = svc.GetConfigModelPricing(context.Background(), 10, "claude-opus-4")
+	result = svc.GetEffectiveConfigModelPricing(context.Background(), 10, "claude-opus-4")
 	require.NotNil(t, result)
 	require.Equal(t, 1, callCount) // no new DB call
 
@@ -1370,7 +1345,7 @@ func TestInvalidateCache(t *testing.T) {
 	// for normal expiry.
 	svc.invalidateCache()
 
-	result = svc.GetConfigModelPricing(context.Background(), 10, "claude-opus-4")
+	result = svc.GetEffectiveConfigModelPricing(context.Background(), 10, "claude-opus-4")
 	require.NotNil(t, result)
 	require.Equal(t, 2, callCount) // rebuilt
 }
@@ -1565,13 +1540,13 @@ func TestCreate_InvalidatesCache(t *testing.T) {
 	}
 	svc := newTestPricingConfigService(repo)
 
-	_ = svc.GetConfigModelPricing(context.Background(), 10, "claude-opus-4")
+	_ = svc.GetEffectiveConfigModelPricing(context.Background(), 10, "claude-opus-4")
 	require.Equal(t, 1, loadCount)
 
 	_, err := svc.Create(context.Background(), &CreatePricingConfigInput{Name: "new"})
 	require.NoError(t, err)
 
-	_ = svc.GetConfigModelPricing(context.Background(), 10, "claude-opus-4")
+	_ = svc.GetEffectiveConfigModelPricing(context.Background(), 10, "claude-opus-4")
 	require.Equal(t, 2, loadCount)
 }
 
@@ -2007,7 +1982,7 @@ func TestResolveGroupMappingUsesUnifiedModelNames(t *testing.T) {
 		Status:   StatusActive,
 		GroupIDs: []int64{10},
 	}
-	repo := makePolicyRepo(routingPolicy, ch, map[int64]string{10: PlatformAntigravity})
+	repo := makePolicyRepo(routingPolicy, ch, map[int64]string{10: capability.PlatformAntigravity})
 	svc := newTestPricingConfigService(repo)
 
 	result := svc.ResolveGroupMapping(context.Background(), 10, "claude-opus-4-5")
@@ -2026,7 +2001,7 @@ func TestResolveGroupMappingUsesExplicitAlias(t *testing.T) {
 		Status:   StatusActive,
 		GroupIDs: []int64{10},
 	}
-	repo := makePolicyRepo(routingPolicy, ch, map[int64]string{10: PlatformAntigravity})
+	repo := makePolicyRepo(routingPolicy, ch, map[int64]string{10: capability.PlatformAntigravity})
 	svc := newTestPricingConfigService(repo)
 
 	result := svc.ResolveGroupMapping(context.Background(), 10, "alias")
@@ -2049,7 +2024,7 @@ func TestCheckRestrictedUsesUnifiedAllowlist(t *testing.T) {
 			{ID: 500, Models: []string{"shared-model"}, InputPrice: testPtrFloat64(10e-6)},
 		},
 	}
-	repo := makePolicyRepo(routingPolicy, ch, map[int64]string{10: PlatformAntigravity})
+	repo := makePolicyRepo(routingPolicy, ch, map[int64]string{10: capability.PlatformAntigravity})
 	svc := newTestPricingConfigService(repo)
 
 	restricted := svc.IsModelRestricted(context.Background(), 10, "shared-model")
@@ -2072,17 +2047,17 @@ func TestGetConfigModelPricing_AntigravityOwnPricingWorks(t *testing.T) {
 			{ID: 601, Models: []string{"gemini-*"}, InputPrice: testPtrFloat64(2e-6)},
 		},
 	}
-	repo := makeStandardRepo(ch, map[int64]string{10: PlatformAntigravity})
+	repo := makeStandardRepo(ch, map[int64]string{10: capability.PlatformAntigravity})
 	svc := newTestPricingConfigService(repo)
 
-	result := svc.GetConfigModelPricing(context.Background(), 10, "claude-sonnet-4")
+	result := svc.GetEffectiveConfigModelPricing(context.Background(), 10, "claude-sonnet-4")
 	require.NotNil(t, result)
 	require.Equal(t, int64(600), result.ID)
 	// The tiny absolute tolerance compares stored dollar-denominated price
 	// amounts.
 	require.InDelta(t, 15e-6, *result.InputPrice, 1e-12)
 
-	result = svc.GetConfigModelPricing(context.Background(), 10, "gemini-2.5-flash")
+	result = svc.GetEffectiveConfigModelPricing(context.Background(), 10, "gemini-2.5-flash")
 	require.NotNil(t, result)
 	require.Equal(t, int64(601), result.ID)
 	// The tiny absolute tolerance compares stored dollar-denominated price
@@ -2152,7 +2127,7 @@ func TestResolveGroupMappingUnifiedWildcardsAcrossGroups(t *testing.T) {
 		Status:   StatusActive,
 		GroupIDs: []int64{10, 20},
 	}
-	repo := makePolicyRepo(routingPolicy, ch, map[int64]string{10: PlatformAntigravity, 20: PlatformAnthropic})
+	repo := makePolicyRepo(routingPolicy, ch, map[int64]string{10: capability.PlatformAntigravity, 20: capability.PlatformAnthropic})
 	svc := newTestPricingConfigService(repo)
 
 	result := svc.ResolveGroupMapping(context.Background(), 10, "claude-opus-4")
@@ -2198,8 +2173,8 @@ func TestPricingConfigModelLookupIndependentOfGroupPlatform(t *testing.T) {
 	}}
 	service := newTestPricingConfigService(repo)
 	for _, id := range []int64{10, 20} {
-		require.Equal(t, 3.0, *service.GetConfigModelPricing(context.Background(), id, "claude-x").InputPrice)
-		require.Equal(t, 5.0, *service.GetConfigModelPricing(context.Background(), id, "gpt-x").InputPrice)
+		require.Equal(t, 3.0, *service.GetEffectiveConfigModelPricing(context.Background(), id, "claude-x").InputPrice)
+		require.Equal(t, 5.0, *service.GetEffectiveConfigModelPricing(context.Background(), id, "gpt-x").InputPrice)
 	}
 }
 

@@ -43,7 +43,6 @@ type EntryKey struct {
 // hooks.
 type EntryGroup struct {
 	OpenAIPersistentDisabled bool                          // deny persistent reasoning
-	Platform                 string                        // group compatible request platform
 	EffortPolicy             routing.ReasoningEffortPolicy // fixed effort controls for all platforms
 	ImagesAllowed            bool                          // group Responses image permission
 }

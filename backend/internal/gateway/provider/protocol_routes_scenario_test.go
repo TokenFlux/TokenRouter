@@ -28,7 +28,7 @@ func TestProtocolImagePolicyNormalization(t *testing.T) {
 	group := &routing.Group{AllowedProtocols: []protocolcore.ProtocolID{}, ResponsesImagePolicy: "enabled"}
 	require.NoError(t, routing.NormalizeGroupProtocolPolicy(group, nil))
 	*group = *routing.CloneGroup(group)
-	require.False(t, gatewayimage.GroupImagePermission(group != nil, group.AllowImageGeneration))
+	require.False(t, group.AllowImageGeneration)
 	require.True(t, routing.GroupAllowsResponsesImages(group))
 	require.Equal(t, providercore.CodexImagePolicyAllow, GroupResponsesExplicitToolPolicy(group, providercore.CodexImagePolicyStrip))
 	group.ResponsesImagePolicy = "block"

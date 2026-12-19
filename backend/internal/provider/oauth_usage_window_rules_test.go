@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 )
 
 // TestBuildCodexUsageProgressFromExtra_ZerosExpiredWindow supplies explicit
@@ -131,7 +133,7 @@ func TestBuildUsageInfo_SevenDayFable(t *testing.T) {
 	resetAt := now.Add(72 * time.Hour).UTC().Truncate(time.Second)
 	var resp ClaudeUsageResponse
 	resp.FiveHour.Utilization = 10
-	resp.SevenDayOverageIncluded = ClaudeUsageWindow{
+	resp.SevenDayOverageIncluded = protocolanthropic.ClaudeUsageWindow{
 		Utilization: 88,
 		ResetsAt:    resetAt.Format(time.RFC3339),
 	}

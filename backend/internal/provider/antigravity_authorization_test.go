@@ -161,7 +161,10 @@ func TestAntigravityAuthorizationStopWaitsAndReportsBudget(t *testing.T) {
 	core.Start()
 	core.Start()
 	done := make(chan error, 1)
-	go func() { _, err := core.RefreshToken(context.Background(), "refresh", ""); done <- err }()
+	go func() {
+		_, err := core.ValidateRefreshTokenWithProject(context.Background(), "refresh", "", nil)
+		done <- err
+	}()
 	select {
 	case <-entered:
 	case <-time.After(time.Second):

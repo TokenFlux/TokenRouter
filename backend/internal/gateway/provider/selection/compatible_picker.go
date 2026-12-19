@@ -13,7 +13,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -818,38 +817,6 @@ func (s *Compatible) isOpenAIProviderTransportCompatible(provider *gatewayprovid
 			(provider.View().IsOpenAI() && slices.Contains(provider.View().UpstreamProtocols(), capability.ProtocolOpenAIResponses))
 	}
 	return s.ResolveTransport(provider).Transport == requiredTransport
-}
-
-// ReportOpenAIProviderScheduleResult records API-key health failure observation
-// and clears retry/transient cooldown state on success for a typed execution
-// target. Non-provider faults (per failover.IsProviderFault) return false
-// without mutating health or cooldown state.
-//
-// Because this helper does not receive a SelectionResult, it cannot verify that
-// the request ran under the advanced scheduler and therefore never writes
-// default-alpha EWMA samples into RuntimeStats.
-//
-// Deprecated: callers with a SelectionResult should invoke
-// ObserveOpenAIProviderHealthFailure (on failures) and
-// ReportOpenAIProviderScheduleResultForSelection so only advanced-scheduler
-// selections update EWMA statistics with the group's captured feedback alphas.
-func (s *Compatible) ReportOpenAIProviderScheduleResult(provider *gatewayprovider.ExecutionProvider, model string, success bool, ttftMs *int, observedErr ...error) bool {
-	if !success && len(observedErr) > 0 && !failover.IsProviderFault(observedErr[0], 0) {
-		return false
-	}
-	if provider == nil || provider.Record.ID == 0 {
-		return false
-	}
-	providerID := provider.Record.ID
-
-	healthTripped := false
-	if s != nil && s.healthObserver != nil && !success && len(observedErr) > 0 && observedErr[0] != nil {
-		healthTripped = s.ObserveOpenAIProviderHealthFailure(context.Background(), provider, observedErr[0])
-	}
-	// Clear retry and model transient state on success without publishing
-	// advanced EWMA samples when SelectionResult.AdvancedScheduler is unknown.
-	s.reportOpenAIProviderScheduleResult(false, providerID, model, success, ttftMs)
-	return healthTripped
 }
 
 // ObserveOpenAIProviderHealthFailure classifies a supplied failure and

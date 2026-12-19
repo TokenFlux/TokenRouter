@@ -37,7 +37,6 @@ func TestSessionAttemptsPreservePartialOutcomeAfterEarlyRelease(t *testing.T) {
 	attempts.Track(SessionBinding{ProviderID: 1, SessionID: "session", Enabled: true, Limit: 2})
 	var released atomic.Int64
 	physical := NewLease(context.Background(), ReleaseOnCompletion, func() { released.Add(1) })
-	attempts.Own(1, physical.Release)
 	physical.Release()
 	attempts.Finish(AttemptOutcome{Served: true})
 	attempts.Finish(AttemptOutcome{})
@@ -45,10 +44,10 @@ func TestSessionAttemptsPreservePartialOutcomeAfterEarlyRelease(t *testing.T) {
 	require.Empty(t, cache.unregistered)
 }
 
-// TestSessionAttemptsAbandonResetAndFinalCleanup abandons one provider, resets
-// another, then finishes a new unsuccessful attempt. It checks ordered session
-// removals and one owned release despite repeated abandon and finish calls.
-func TestSessionAttemptsAbandonResetAndFinalCleanup(t *testing.T) {
+// TestSessionAttemptsAbandonAndFinalCleanup abandons one provider, then
+// finishes remaining tracked attempts as unsuccessful. It checks session
+// removals without duplicate cleanup despite repeated abandon and finish calls.
+func TestSessionAttemptsAbandonAndFinalCleanup(t *testing.T) {
 	cache := &sessionAttemptCache{}
 	attempts := NewSessionAttempts(cache, Diagnostics{})
 	for _, id := range []int64{1, 2} {
@@ -56,12 +55,10 @@ func TestSessionAttemptsAbandonResetAndFinalCleanup(t *testing.T) {
 	}
 	attempts.Abandon(1)
 	attempts.Abandon(1)
-	attempts.Reset()
 	attempts.Track(SessionBinding{ProviderID: 3, SessionID: "session", Enabled: true, Limit: 2})
-	var released atomic.Int64
-	attempts.Own(3, func() { released.Add(1) })
 	attempts.Finish(AttemptOutcome{})
 	attempts.Finish(AttemptOutcome{})
-	require.Equal(t, []int64{1, 2, 3}, cache.unregistered)
-	require.Equal(t, int64(1), released.Load())
+	require.Len(t, cache.unregistered, 3)
+	require.Equal(t, int64(1), cache.unregistered[0])
+	require.ElementsMatch(t, []int64{1, 2, 3}, cache.unregistered)
 }

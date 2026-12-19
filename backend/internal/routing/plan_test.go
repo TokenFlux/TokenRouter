@@ -34,7 +34,6 @@ func TestRoutePlanCandidateRecalculationAndIsolation(t *testing.T) {
 	_, ok = plan.ResolveCandidate(chat)
 	require.False(t, ok)
 	group.ProtocolFallbacks[capability.ProtocolAnthropicMessages][0] = capability.ProtocolOpenAIChatCompletions
-	plan.AllowedProtocols()[0] = capability.ProtocolResponsesCompact
 	again, ok := plan.ResolveCandidate(responses)
 	require.True(t, ok)
 	require.Equal(t, first, again)
@@ -43,9 +42,7 @@ func TestRoutePlanCandidateRecalculationAndIsolation(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, int64(2), second.ProviderID)
 	require.Equal(t, capability.ProtocolOpenAIChatCompletions, second.UpstreamProtocol)
-	require.Equal(t, GroupSchedulerTypeAdvanced, plan.SchedulerType())
 	require.Equal(t, int64(7), plan.GroupID())
-	require.Equal(t, []capability.ProtocolID{capability.ProtocolAnthropicMessages}, plan.AllowedProtocols())
 }
 
 // TestRoutePlanModelChainAndAttemptSnapshots changes input group IDs and model
@@ -62,7 +59,7 @@ func TestRoutePlanModelChainAndAttemptSnapshots(t *testing.T) {
 	require.Equal(t, "prefix/client-model", plan.Models().ClientModel)
 	require.Equal(t, "key-model", plan.Models().RequestedModel)
 	rules := map[string]string{"group-model": "upstream-one", "upstream-one": "must-not-recurse"}
-	snapshot := provider.ProviderSnapshot{ID: 1, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, EnabledProtocols: []capability.ProtocolID{capability.ProtocolOpenAIResponses}, ModelPolicy: provider.NewModelRoutingSnapshot(rules)}
+	snapshot := provider.ProviderSnapshot{ID: 1, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, EnabledProtocols: []capability.ProtocolID{capability.ProtocolOpenAIResponses}, ModelPolicy: provider.NewModelRoutingSnapshotWithEffort(rules, nil)}
 	rules["group-model"] = "upstream-two"
 	first, ok := plan.ResolveCandidate(snapshot)
 	require.True(t, ok)
@@ -71,7 +68,7 @@ func TestRoutePlanModelChainAndAttemptSnapshots(t *testing.T) {
 	require.True(t, first.Models.RestrictModels)
 	require.Equal(t, BillingModelSourceUpstream, first.Models.RestrictionModelSource)
 	require.Empty(t, plan.Models().ProviderMappedModel)
-	snapshot.ModelPolicy = provider.NewModelRoutingSnapshot(rules)
+	snapshot.ModelPolicy = provider.NewModelRoutingSnapshotWithEffort(rules, nil)
 	second, ok := plan.ResolveCandidate(snapshot)
 	require.True(t, ok)
 	require.True(t, second.ModelMappingMatched)

@@ -18,25 +18,10 @@ import (
 // cleanup, display-effort inference, or native effort conversion; omitted model
 // and resolution arguments select the default Anthropic filters.
 
-// FilterThinkingBlocks delegates pre-forward cleanup using the first mapped
-// model's replay rules, or default Anthropic rules when omitted. Declined or
-// failed filtering returns the supplied body, and passback-required model
-// families retain their history.
-func FilterThinkingBlocks(body []byte, mappedModel ...string) []byte {
-	return requeststate.FilterThinkingBlocks(body, thinkingRequestOptions(mappedModel...))
-}
-
 // FilterThinkingBlocksWithResolution delegates pre-forward cleanup using res
 // when present so profile reference_model overrides govern relay aliases.
 func FilterThinkingBlocksWithResolution(body []byte, res *modelrules.Resolution, mappedModel ...string) []byte {
 	return requeststate.FilterThinkingBlocks(body, thinkingRequestOptionsForResolution(res, mappedModel...))
-}
-
-// FilterThinkingBlocksForRetry delegates retry cleanup when the mapped model's
-// retry-filter gate permits it. Omitted model arguments use the default gate;
-// disabled families and failed protocol rewrites retain the supplied bytes.
-func FilterThinkingBlocksForRetry(body []byte, mappedModel ...string) []byte {
-	return requeststate.FilterThinkingBlocksForRetry(body, thinkingRequestOptions(mappedModel...))
 }
 
 // FilterThinkingBlocksForRetryWithResolution delegates retry cleanup using res
@@ -59,25 +44,10 @@ func FilterThinkingBlocksForRetryFromErrorWithResolution(body, errBody []byte, r
 	return requeststate.FilterThinkingBlocksForRetryFromError(body, errBody, thinkingRequestOptionsForResolution(res, mappedModel...))
 }
 
-// FilterSignatureSensitiveBlocksForRetry delegates signature-sensitive history
-// cleanup under the mapped model's retry gate. Omitted models enable the
-// default filter, while passback families retain their historical
-// representation according to requeststate's options.
-func FilterSignatureSensitiveBlocksForRetry(body []byte, mappedModel ...string) []byte {
-	return requeststate.FilterSignatureSensitiveBlocksForRetry(body, thinkingRequestOptions(mappedModel...))
-}
-
 // FilterSignatureSensitiveBlocksForRetryWithResolution delegates
 // signature-sensitive retry cleanup using res when available.
 func FilterSignatureSensitiveBlocksForRetryWithResolution(body []byte, res *modelrules.Resolution, mappedModel ...string) []byte {
 	return requeststate.FilterSignatureSensitiveBlocksForRetry(body, thinkingRequestOptionsForResolution(res, mappedModel...))
-}
-
-// DefaultEffortForThinkingEnabled returns a high display-effort pointer for
-// passback-required models that lack native effort. Other families return nil;
-// this usage-reporting default does not itself change outgoing request fields.
-func DefaultEffortForThinkingEnabled(mappedModel string) *string {
-	return requeststate.DefaultEffortForThinkingEnabled(thinkingRequestOptions(mappedModel))
 }
 
 // ApplyThinkingEnabledFallback retains a supplied effort pointer, including
@@ -91,21 +61,6 @@ func ApplyThinkingEnabledFallback(effort *string, body []byte, mappedModel strin
 // pointer or derives the enabled-thinking display default from res and mappedModel.
 func ApplyThinkingEnabledFallbackWithResolution(effort *string, body []byte, res *modelrules.Resolution, mappedModel string) *string {
 	return requeststate.ApplyThinkingEnabledFallback(effort, body, thinkingRequestOptionsForResolution(res, mappedModel))
-}
-
-// NormalizeGLMOpenAIReasoningEffort applies built-in GLM effort mapping using
-// the mapped model flags. GLM 5.3 retains its low-level exception, while
-// declined conversions or failed byte updates return the supplied body with
-// false.
-func NormalizeGLMOpenAIReasoningEffort(body []byte, mappedModel string) ([]byte, bool) {
-	return requeststate.NormalizeGLMOpenAIReasoningEffort(body, thinkingRequestOptions(mappedModel))
-}
-
-// NormalizeChineseLLMThinking converts exact enabled thinking.type to adaptive
-// for mapped minimax-m models. Other spellings or families, and failed byte
-// updates, return the supplied body with false.
-func NormalizeChineseLLMThinking(body []byte, mappedModel string) ([]byte, bool) {
-	return NormalizeChineseLLMThinkingWithResolution(body, nil, mappedModel)
 }
 
 // NormalizeChineseLLMThinkingWithResolution converts exact enabled

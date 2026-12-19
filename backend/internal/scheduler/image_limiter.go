@@ -35,14 +35,6 @@ type ImageConcurrencyLimiter struct {
 	enabled bool          // last enabled admission setting
 }
 
-// TryAcquire attempts immediate local admission using enabled and limit.
-// Disabled or nonpositive limits return allowed with nil release; a counted
-// acquisition returns an idempotent callback the caller invokes after image
-// work finishes.
-func (l *ImageConcurrencyLimiter) TryAcquire(enabled bool, limit int) (func(), bool) {
-	return l.acquire(context.Background(), enabled, limit, false, 0, 0)
-}
-
 // Acquire attempts local admission and optionally waits within timeout.
 // Disabled or nonpositive limits allow with nil release; a positive maxWaiting
 // bounds waiters, and other values impose no waiting-count ceiling.

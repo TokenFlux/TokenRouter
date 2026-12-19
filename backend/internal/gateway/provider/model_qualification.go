@@ -138,13 +138,6 @@ func (p ModelPolicy) Schedulable(ctx context.Context, model string) bool {
 	return p.AllowsModel(ctx, model)
 }
 
-// Limited reports whether any model or shared-scope limit selected by
-// LimitKeys is active. An empty key set yields false, keeping a missing model
-// window distinct from an active one.
-func (p ModelPolicy) Limited(ctx context.Context, model string) bool {
-	return slices.ContainsFunc(p.LimitKeys(ctx, model), p.Record.ModelRateLimitActive)
-}
-
 // LimitRemaining returns the longest observed remaining duration across the
 // model and shared-scope windows selected by LimitKeys. Empty, invalid, or
 // elapsed windows leave zero, using the provider record's clock for each read.

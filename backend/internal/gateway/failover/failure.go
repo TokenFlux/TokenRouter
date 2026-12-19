@@ -32,9 +32,9 @@ import (
 // Provider actions govern whether callers may continue selection after the
 // current failed attempt, independently of their output and retry-budget limits.
 const (
-	NextProviderLegacyRetry NextProviderAction = iota // legacy provider-switch permission
-	NextProviderRetry                                 // explicit provider-switch permission
-	NextProviderStop                                  // stop further provider switching
+	_                 NextProviderAction = iota // legacy zero value permits provider switch
+	NextProviderRetry                           // explicit provider-switch permission
+	NextProviderStop                            // stop further provider switching
 
 	// Client messages and stable reasons identify gateway and credential failures
 	// for protocol output, request diagnostics, and provider-recovery decisions.
@@ -62,9 +62,6 @@ const (
 	GatewayFailureScopeShared   GatewayFailureScope = "shared"   // shared configuration/state failure
 	GatewayFailureScopeRequest  GatewayFailureScope = "request"  // request-specific failure condition
 )
-
-// AgentIdentityTaskRecoveredError signals that an identity task recovered and the caller may retry.
-type AgentIdentityTaskRecoveredError struct{}
 
 // NonProviderFaultError marks a local client or policy rejection that must not
 // penalize a selected provider's scheduling health statistics.
@@ -133,9 +130,6 @@ type ErrorDecision struct {
 	// signal. Status-qualified Messages HTTP paths use their own failover predicate.
 	Generic, Failover, RetrySameProvider bool // generic error selection; provider failover permission; same-provider retry permission
 }
-
-// Error returns the fixed marker text identifying a recovered agent-identity task.
-func (e *AgentIdentityTaskRecoveredError) Error() string { return "agent identity task recovered" }
 
 // OpenAISilentRefusalErrorBody builds the gateway JSON error payload for an
 // empty completion without usage. Encoding failure returns a literal envelope

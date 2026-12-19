@@ -9,18 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// geminiBatchUsageFixture records serial aggregate calls and supplies fixed
-// daily/minute totals.
-type geminiBatchUsageFixture struct {
-	// minute selects the fixture result for a minute query. Other start
-	// values use the fixed daily observation, independent of requested ID
-	// contents.
-	minute time.Time
-	// calls owns copied ID slices and is appended without locking. The
-	// scenario makes serial batch calls before inspecting this observed order.
-	calls [][]int64
-}
-
 // geminiUsageReaderFunc adapts a configured callback to local model usage
 // reads.
 type geminiUsageReaderFunc func(context.Context, int64, time.Time, time.Time) ([]GeminiModelUsage, error)
@@ -138,44 +126,4 @@ func TestGeminiPrecheckSingleQuota(t *testing.T) {
 // failures remain defined by the callback used in each test.
 func (f geminiUsageReaderFunc) GetModelUsage(ctx context.Context, providerID int64, start, end time.Time) ([]GeminiModelUsage, error) {
 	return f(ctx, providerID, start, end)
-}
-
-// GetModelUsage panics if this aggregate-capable fixture is queried per
-// provider. That panic makes an unexpected fallback visible, while the
-// configured batch method supplies the totals needed by this scenario.
-func (q *geminiBatchUsageFixture) GetModelUsage(context.Context, int64, time.Time, time.Time) ([]GeminiModelUsage, error) {
-	panic("批量能力存在时不能退回逐提供商查询")
-}
-
-// GetGeminiUsageTotalsBatch copies requested IDs into the unlocked call log
-// and returns fixed totals. Minute start selects row two; other starts select
-// row one, so tests serialize access and the real helper projects requested
-// IDs.
-func (q *geminiBatchUsageFixture) GetGeminiUsageTotalsBatch(_ context.Context, ids []int64, start, _ time.Time) (map[int64]GeminiUsageTotals, error) {
-	q.calls = append(q.calls, append([]int64(nil), ids...))
-	out := map[int64]GeminiUsageTotals{}
-	if start.Equal(q.minute) {
-		out[2] = GeminiUsageTotals{ProRequests: 1}
-	} else {
-		out[1] = GeminiUsageTotals{ProRequests: 50}
-	}
-	return out, nil
-}
-
-// TestGeminiPrecheckBatchKeepsQueriesAndDailyCache supplies a daily-exhausted
-// provider, an eligible provider, and nil. It checks admission results,
-// exclusion from minute reads, and repeated-call reuse of daily cache with
-// only another minute query.
-func TestGeminiPrecheckBatchKeepsQueriesAndDailyCache(t *testing.T) {
-	now := time.Date(2026, 9, 13, 12, 0, 30, 0, time.UTC)
-	queries := &geminiBatchUsageFixture{minute: now.Truncate(time.Minute)}
-	core := NewGeminiPrecheck(NewGeminiQuotaService(GeminiQuotaOptions{}), queries, GeminiPrecheckOptions{Now: func() time.Time { return now }, Location: time.UTC})
-	values := []*Record{{ID: 1, Platform: PlatformGemini, Type: ProviderTypeAPIKey}, {ID: 2, Platform: PlatformGemini, Type: ProviderTypeAPIKey}, nil}
-	allowed, err := core.PreCheckUsageBatch(context.Background(), values, "gemini-2.5-pro")
-	require.NoError(t, err)
-	require.Equal(t, map[int64]bool{1: false, 2: true}, allowed)
-	require.Equal(t, [][]int64{{1, 2}, {2}}, queries.calls)
-	_, err = core.PreCheckUsageBatch(context.Background(), values, "gemini-2.5-pro")
-	require.NoError(t, err)
-	require.Equal(t, [][]int64{{1, 2}, {2}, {2}}, queries.calls)
 }

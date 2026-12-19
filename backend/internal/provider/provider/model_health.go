@@ -31,12 +31,6 @@ type ModelHealth struct {
 	Health      *provider.HealthService // provider health rule service
 }
 
-// LimitKey resolves the model identity used by provider cooldown state without
-// an explicit effort override, delegating to LimitKeyForEffort.
-func (s *ModelHealth) LimitKey(value *provider.Record, requested string, thinking *bool) string {
-	return s.LimitKeyForEffort(value, requested, "", thinking)
-}
-
 // LimitKeyForEffort resolves the model identity used by provider cooldown state
 // with an optional reasoning effort. A nil record or empty trimmed input returns
 // that trimmed input immediately. OpenAI and Grok callers supply already mapped

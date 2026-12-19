@@ -54,8 +54,6 @@ const (
 	CreativeProvisioningPhaseTransientSaved = "transient_saved"
 	// task queue admission completed.
 	CreativeProvisioningPhaseEnqueued = "enqueued"
-	// provisioning failure phase marker.
-	CreativeProvisioningPhaseFailed = "failed"
 	// provisioning recovery completion marker.
 	CreativeProvisioningPhaseComplete = "complete"
 
@@ -117,12 +115,6 @@ const (
 	// lifetime.
 	// available recovery action state.
 	CreativeRunOutboxPending CreativeRunOutboxStatus = "pending"
-	// claimed recovery action state.
-	CreativeRunOutboxLeased CreativeRunOutboxStatus = "leased"
-	// completed recovery action state.
-	CreativeRunOutboxDone CreativeRunOutboxStatus = "done"
-	// cancelled recovery action state.
-	CreativeRunOutboxCancelled CreativeRunOutboxStatus = "cancelled"
 )
 
 // Creative errors classify feature and access gates, invalid inputs, delivery
@@ -312,38 +304,31 @@ type CreateCreativeRunParams struct {
 	FrameCount      int                 `json:"frame_count,omitempty"`       // requested animation frame count
 	FrameDurationMS int                 `json:"frame_duration_ms,omitempty"` // milliseconds per animation frame
 
-	Platform                   string   // saved execution route platform
-	RunID                      string   // public creative task identifier
-	UserID                     int64    // authenticated task owner identifier
-	WorkspaceID                string   // browser workspace UUID
-	GroupID                    int64    // saved target group identifier
-	APIKeyID                   int64    // managed execution Key identifier
-	Model                      string   // normalized public request model
-	RequestedModel             string   // supplied request model spelling
-	PricingMode                string   // selected creative billing mode
-	BillingModel               string   // resolved pricing model identity
-	Operation                  string   // creative image operation name
-	InputCount                 int      // submitted source image count for transient cleanup
-	RequestedOutputCount       int      // saved requested output count
-	ImageSize                  string   // selected image size tier
-	AspectRatio                string   // selected image aspect ratio
-	ResponseMIMEType           string   // saved default response MIME
-	PromptHash                 string   // SHA-256 prompt digest
-	RequestFingerprint         string   // SHA-256 normalized request digest
-	IdempotencyKey             *string  // optional client replay key
-	EstimatedCost              float64  // USD
-	HoldAmount                 float64  // USD
-	BaseUnitPrice              float64  // USD per unit or estimated base hold
-	SubscriptionRateMultiplier float64  // saved subscription price multiplier
-	BalanceRateMultiplier      float64  // saved balance price multiplier
-	PlanGroupRateEnabled       bool     // plan group multiplier enabled flag
-	InputTokens                int      // observed uncached aggregate prompt tokens
-	OutputTokens               int      // observed aggregate output tokens
-	CacheReadTokens            int      // observed aggregate cache-read tokens
-	ImageInputTokens           int      // observed image-modality input subset
-	ImageOutputTokens          int      // observed image-modality output subset
-	ImageCacheReadTokens       int      // observed image-modality cached subset
-	ActualBaseAmountUSD        *float64 // persisted completed unmultiplied base USD
+	Platform                   string  // saved execution route platform
+	RunID                      string  // public creative task identifier
+	UserID                     int64   // authenticated task owner identifier
+	WorkspaceID                string  // browser workspace UUID
+	GroupID                    int64   // saved target group identifier
+	APIKeyID                   int64   // managed execution Key identifier
+	Model                      string  // normalized public request model
+	RequestedModel             string  // supplied request model spelling
+	PricingMode                string  // selected creative billing mode
+	BillingModel               string  // resolved pricing model identity
+	Operation                  string  // creative image operation name
+	InputCount                 int     // submitted source image count for transient cleanup
+	RequestedOutputCount       int     // saved requested output count
+	ImageSize                  string  // selected image size tier
+	AspectRatio                string  // selected image aspect ratio
+	ResponseMIMEType           string  // saved default response MIME
+	PromptHash                 string  // SHA-256 prompt digest
+	RequestFingerprint         string  // SHA-256 normalized request digest
+	IdempotencyKey             *string // optional client replay key
+	EstimatedCost              float64 // USD
+	HoldAmount                 float64 // USD
+	BaseUnitPrice              float64 // USD per unit or estimated base hold
+	SubscriptionRateMultiplier float64 // saved subscription price multiplier
+	BalanceRateMultiplier      float64 // saved balance price multiplier
+	PlanGroupRateEnabled       bool    // plan group multiplier enabled flag
 }
 
 // CreativeRunTransitionOptions supplies error details, a release target, and

@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
@@ -156,21 +157,21 @@ func TestPreferredPlatformsForModelHonorsReferenceHintsAndPublisherPaths(t *test
 	require.Equal(
 		t,
 		[]string{PlatformGemini, PlatformOpenAI, PlatformGrok},
-		PreferredPlatformsForModel("projects/p/locations/global/publishers/google/models/gemini-3.1-flash-image", ""),
+		gatewayimage.PreferredPlatformsForModel("projects/p/locations/global/publishers/google/models/gemini-3.1-flash-image", ""),
 	)
 	require.Equal(
 		t,
 		[]string{PlatformGemini, PlatformOpenAI, PlatformGrok},
-		PreferredPlatformsForModel("custom-banana-alias", "", "gemini-nano-banana-3", "google"),
+		gatewayimage.PreferredPlatformsForModel("custom-banana-alias", "", "gemini-nano-banana-3", "google"),
 	)
 	require.Equal(
 		t,
 		[]string{PlatformGrok, PlatformOpenAI, PlatformGemini},
-		PreferredPlatformsForModel("custom-grok-draw", "", "grok-imagine-image-2.0", "xai"),
+		gatewayimage.PreferredPlatformsForModel("custom-grok-draw", "", "grok-imagine-image-2.0", "xai"),
 	)
 	require.Equal(
 		t,
 		[]string{PlatformOpenAI, PlatformGemini, PlatformGrok},
-		PreferredPlatformsForModel("custom-gpt-draw", "", "gpt-image-2.6", "openai"),
+		gatewayimage.PreferredPlatformsForModel("custom-gpt-draw", "", "gpt-image-2.6", "openai"),
 	)
 }

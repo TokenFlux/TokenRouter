@@ -52,15 +52,6 @@ func (s *OpenAIRequests) Target(c *gin.Context, a *gatewayprovider.ExecutionProv
 	}
 }
 
-// ResponseOptions binds synchronous header-building callbacks to this HTTP
-// attempt. Callers keep c, provider, and request services available until the
-// builder finishes. Identity and fingerprint callbacks read the staged attempt
-// state; provider overrides, OpenCode sessions, beta capabilities, and routing
-// diagnostics use their final inputs.
-func (s *OpenAIRequests) ResponseOptions(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, token, targetURL string, isCodexCLI bool, routerMatch ...egress.TLSFingerprintRouterMatchResult) openai.ResponsesRequestOptions {
-	return s.responseOptions(ctx, c, provider, token, targetURL, "", isCodexCLI, "http", routerMatch...)
-}
-
 // responseOptions binds synchronous header-building callbacks for transport on
 // this HTTP attempt while sharing one final-body model/service_tier lookup across
 // RoutingHint and Diagnostics.

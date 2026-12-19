@@ -1053,17 +1053,6 @@ func (s *GeminiAuthorization) printf(format string, args ...any) {
 	}
 }
 
-// RefreshToken registers renewal separately with authorization activity and
-// releases it after refreshToken returns.
-func (s *GeminiAuthorization) RefreshToken(ctx context.Context, kind, token, proxy string) (*GeminiTokenInfo, error) {
-	operation, done, err := s.activity.begin(ctx, errors.New("gemini authorization is stopped"))
-	if err != nil {
-		return nil, err
-	}
-	defer done()
-	return s.refreshToken(operation, kind, token, proxy)
-}
-
 // FetchProject registers project discovery for shutdown waiting using the
 // supplied token and proxy.
 func (s *GeminiAuthorization) FetchProject(ctx context.Context, token, proxy string) (string, string, error) {

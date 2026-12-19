@@ -79,9 +79,15 @@ func TestCreativePricingUsesResolvedPricingConfigPrice(t *testing.T) {
 	group.ID = 100
 
 	// Permit floating-point rounding across the flat image-card tier quotes.
-	require.InDelta(t, 1, svc.CreativePrice(context.Background(), creativeGroupProjection(group), "gpt-image-2", "1K"), 1e-9)
-	require.InDelta(t, 1, svc.CreativePrice(context.Background(), creativeGroupProjection(group), "gpt-image-2", "2K"), 1e-9)
-	require.InDelta(t, 1, svc.CreativePrice(context.Background(), creativeGroupProjection(group), "gpt-image-2", "4K"), 1e-9)
+	unit, ok := svc.ImageUnitPrice(context.Background(), creativeGroupProjection(group), "gpt-image-2", "1K")
+	require.True(t, ok)
+	require.InDelta(t, 1, unit, 1e-9)
+	unit, ok = svc.ImageUnitPrice(context.Background(), creativeGroupProjection(group), "gpt-image-2", "2K")
+	require.True(t, ok)
+	require.InDelta(t, 1, unit, 1e-9)
+	unit, ok = svc.ImageUnitPrice(context.Background(), creativeGroupProjection(group), "gpt-image-2", "4K")
+	require.True(t, ok)
+	require.InDelta(t, 1, unit, 1e-9)
 
 	// Gemini 512 prefers a matching price tier, then the price card's default.
 	price512 := 0.5
@@ -100,7 +106,9 @@ func TestCreativePricingUsesResolvedPricingConfigPrice(t *testing.T) {
 	geminiGroup.ID = 100
 
 	// Permit floating-point rounding when comparing the selected 512 dollar quote.
-	require.InDelta(t, price512, svc.CreativePrice(context.Background(), creativeGroupProjection(geminiGroup), "gemini-3.1-flash-image", "512"), 1e-9)
+	unit, ok = svc.ImageUnitPrice(context.Background(), creativeGroupProjection(geminiGroup), "gemini-3.1-flash-image", "512")
+	require.True(t, ok)
+	require.InDelta(t, price512, unit, 1e-9)
 	resolver = newResolverWithPricingConfig(t, []routing.ModelPricingEntry{{
 		Models:          []string{"gemini-3.1-flash-image"},
 		BillingMode:     routing.BillingModeImage,
@@ -108,7 +116,9 @@ func TestCreativePricingUsesResolvedPricingConfigPrice(t *testing.T) {
 	}})
 	svc.ImageUnitPrice = creativePriceFixture(nil, resolver)
 	// Permit floating-point rounding when the card default supplies this quote.
-	require.InDelta(t, defaultPrice, svc.CreativePrice(context.Background(), creativeGroupProjection(geminiGroup), "gemini-3.1-flash-image", "512"), 1e-9)
+	unit, ok = svc.ImageUnitPrice(context.Background(), creativeGroupProjection(geminiGroup), "gemini-3.1-flash-image", "512")
+	require.True(t, ok)
+	require.InDelta(t, defaultPrice, unit, 1e-9)
 }
 
 // TestCreateRunIdempotency submits same-key replays, a changed prompt and

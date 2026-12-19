@@ -112,7 +112,7 @@ func TestGeminiForwardConverted_CallMemoryReplayAndSignatureRetryWithStripEffort
 
 				switch proto {
 				case "messages":
-					_, err := executor.Forward(t.Context(), c1, provider, []byte(turn1Body))
+					_, err := executor.ForwardConverted(t.Context(), c1, provider, protocol.ProtocolAnthropicMessages, []byte(turn1Body))
 					require.NoError(t, err)
 				case "responses":
 					_, err := executor.ForwardConverted(t.Context(), c1, provider, protocol.ProtocolOpenAIResponses, []byte(turn1Body))

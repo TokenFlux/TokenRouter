@@ -79,10 +79,6 @@ type ProviderRuntimePresenter interface {
 	Present(context.Context, *providercore.Record) ProviderWithConcurrency
 }
 
-// ProviderRuntimePresenterFunc adapts a presentation callback to the management
-// handler dependency.
-type ProviderRuntimePresenterFunc func(context.Context, *providercore.Record) ProviderWithConcurrency
-
 // ManagementHandler binds HTTP provider requests to administrative use cases
 // and response presentation. Its service and callback references are borrowed;
 // configure the dependencies reached by each mounted endpoint and keep them
@@ -148,13 +144,6 @@ type ManagementOptions struct {
 	// response operation. Idempotent replay supplies nil, so callbacks handle that
 	// value before reading fields.
 	AfterCreate func(*providercore.Record) // optional successful response follow-up
-}
-
-// Present invokes the stored function to build a provider response. The
-// function and record follow the implementation supplied by the constructor; a
-// nil function panics when invoked.
-func (f ProviderRuntimePresenterFunc) Present(ctx context.Context, v *providercore.Record) ProviderWithConcurrency {
-	return f(ctx, v)
 }
 
 // NewManagementHandler borrows the administrator and supplied use cases for

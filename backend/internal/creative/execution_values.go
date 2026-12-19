@@ -22,19 +22,6 @@ import "github.com/TokenFlux/TokenRouter/internal/protocol"
 // successful delivery metadata.
 const CreativeMaxOutputBytes = protocol.DefaultImageOutputBytes
 
-// NormalizeCreativeOutputs returns the first nonempty distinct image with
-// index zero, or a nonretryable error when no image survives. The returned
-// struct retains the input byte slice, so callers keep those bytes stable
-// until delivery finishes.
-//
-// Every nonempty candidate is size-checked and hashed before the result is
-// narrowed to one image. This ordering rejects an oversized later candidate
-// even when an earlier candidate is usable. Hash equality removes repeated
-// byte content regardless of its supplied MIME label or original index.
-func NormalizeCreativeOutputs(outputs []CreativeOutput) ([]CreativeOutput, error) {
-	return normalizeCreativeOutputs(outputs, CreativeMaxOutputBytes)
-}
-
 // normalizeCreativeOutputs enforces the same limit for adapter and callback outputs.
 func normalizeCreativeOutputs(outputs []CreativeOutput, limit int64) ([]CreativeOutput, error) {
 	if limit <= 0 {

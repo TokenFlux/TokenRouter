@@ -227,20 +227,6 @@ func (s *Emulator) ResolveSearcher(ctx context.Context, in PolicyInput) (Searche
 	}
 }
 
-// ShouldEmulate reports whether ResolveSearcher permits emulation for in.
-func (s *Emulator) ShouldEmulate(ctx context.Context, in PolicyInput) bool {
-	_, ok := s.ResolveSearcher(ctx, in)
-	return ok
-}
-
-// Search calls the current manager with query, default result limit and proxy
-// spelling. An unavailable manager returns an initialization error; manager
-// errors are observed and wrapped, while success retains its response and
-// vendor label.
-func (s *Emulator) Search(ctx context.Context, proxyURL, query string) (*contract.SearchResponse, string, error) {
-	return s.searchWith(ctx, s.source.Current(), proxyURL, query)
-}
-
 func (s *Emulator) searchWith(ctx context.Context, manager Searcher, proxyURL, query string) (*contract.SearchResponse, string, error) {
 	if manager == nil {
 		return nil, "", fmt.Errorf("web search emulation: manager not initialized")

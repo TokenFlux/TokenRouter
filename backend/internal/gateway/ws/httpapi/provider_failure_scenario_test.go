@@ -25,12 +25,12 @@ import (
 // connection, off never does, and adaptive selects known policy or size
 // failures including a prewarm prefix.
 func TestShouldForceNewConnOnStoreDisabled(t *testing.T) {
-	require.True(t, openai.ShouldForceNewConnOnStoreDisabled(openAIWSStoreDisabledConnModeStrict, ""))
-	require.False(t, openai.ShouldForceNewConnOnStoreDisabled(openAIWSStoreDisabledConnModeOff, "policy_violation"))
+	require.True(t, openai.ShouldForceNewConnOnStoreDisabled("strict", ""))
+	require.False(t, openai.ShouldForceNewConnOnStoreDisabled("off", "policy_violation"))
 
-	require.True(t, openai.ShouldForceNewConnOnStoreDisabled(openAIWSStoreDisabledConnModeAdaptive, "policy_violation"))
-	require.True(t, openai.ShouldForceNewConnOnStoreDisabled(openAIWSStoreDisabledConnModeAdaptive, "prewarm_message_too_big"))
-	require.False(t, openai.ShouldForceNewConnOnStoreDisabled(openAIWSStoreDisabledConnModeAdaptive, "read_event"))
+	require.True(t, openai.ShouldForceNewConnOnStoreDisabled("adaptive", "policy_violation"))
+	require.True(t, openai.ShouldForceNewConnOnStoreDisabled("adaptive", "prewarm_message_too_big"))
+	require.False(t, openai.ShouldForceNewConnOnStoreDisabled("adaptive", "read_event"))
 }
 
 // TestOpenAIWSRateLimitFailoverError_OAuthKeepsSameProviderDeadline compares

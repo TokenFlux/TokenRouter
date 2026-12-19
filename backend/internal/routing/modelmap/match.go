@@ -51,18 +51,6 @@ func (c Compiled) Mapping() map[string]string {
 	return maps.Clone(c.exact)
 }
 
-// Resolve applies one case-sensitive mapping lookup, preferring an exact key
-// before the longest matching trailing-star wildcard.
-func (c Compiled) Resolve(requestedModel string) (string, bool) {
-	if requestedModel == "" || len(c.exact) == 0 {
-		return requestedModel, false
-	}
-	if mapped, ok := c.exact[requestedModel]; ok {
-		return mapped, true
-	}
-	return c.matchWildcard(requestedModel)
-}
-
 // ResolveTrimmedFallback applies one case-sensitive lookup that checks exact
 // keys (raw, then trimmed) before matching trailing-star wildcards (trimmed,
 // then raw). That prevents an untrimmed wildcard such as " *" from shadowing a
@@ -196,20 +184,6 @@ func ResolveFold(mapping map[string]string, requestedModel string) (string, bool
 	}
 	if hasWild {
 		return wildVal, true
-	}
-	return requestedModel, false
-}
-
-// MatchWildcard chooses the longest matching pattern and returns its configured
-// target with true. Exact strings are also eligible because Matches handles
-// them alongside trailing-star prefixes.
-//
-// Matching is performed in a single pass choosing longest byte length and then
-// lexical order, removing map-iteration dependence without sorting. When no
-// pattern matches, the request name is returned unchanged with false.
-func MatchWildcard(mapping map[string]string, requestedModel string) (string, bool) {
-	if mapped, ok := matchWildcardValue(mapping, requestedModel, nil); ok {
-		return mapped, true
 	}
 	return requestedModel, false
 }

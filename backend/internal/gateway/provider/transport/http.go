@@ -59,11 +59,6 @@ const (
 	defaultOpenAIHTTP2FallbackWindow         = 60 * time.Second
 	defaultOpenAIHTTP2FallbackTTL            = 10 * time.Minute
 
-	// Grok endpoint hosts identify the CLI request and official API replay target
-	// asserted by the transport compatibility tests.
-	grokCLIProxyHost    = "cli-chat-proxy.grok.com"
-	grokOfficialAPIHost = "api.x.ai"
-
 	// Protocol mode labels separate pool cache variants so later HTTP/1 recovery
 	// does not reuse the transport selected for an HTTP/2 request.
 	upstreamProtocolModeDefault          = "default"

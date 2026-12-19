@@ -149,5 +149,5 @@ func (r adminModelRules) ConfiguredModels() []string { return r.models.Configure
 // for this fixture. Configure models before catalogue callbacks run; the
 // context argument is ignored, and each check uses the already captured rules.
 func (r adminModelRules) Supports(_ context.Context, model string) bool {
-	return r.models.Supports(model)
+	return r.models.SupportsForEffort(model, "")
 }

@@ -128,16 +128,6 @@ func (s *PlatformSelector) partitionSubscription(providers []*FlowProvider) ([]*
 	return partitionBySubscription(providers, s.ports.IsSubscription)
 }
 
-// TryOrderBounded enables separate sixty-four-call acquisition and database
-// recheck budgets before delegating to TryOrder. Counts track actual limited
-// probes rather than unique providers; ordinary shared-pool selection receives
-// its caller's budget.
-func (s *PlatformSelector) TryOrderBounded(ctx context.Context, req PlatformSelectionInput, order []PlatformCandidateScore) (*FlowSelection, bool, error) {
-	budget := NewProbeBudget()
-	budget.enableLimit()
-	return s.TryOrder(ctx, req, order, budget)
-}
-
 // TryOrder acquires and rechecks the supplied candidate order under a nested
 // completion-based request owner. Callers provide a usable probe budget and
 // per-record ProjectionIDs from the same adapter invocation, with nonnil load

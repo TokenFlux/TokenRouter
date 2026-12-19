@@ -37,29 +37,6 @@ func TestGetAPIProtocol(t *testing.T) {
 	require.Equal(t, APIProtocolChatCompletions, (ProtocolTarget{Record: &Record{Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}).GetAPIProtocol(), "OpenAI providers use the default Chat protocol")
 }
 
-// TestGetCodingPlanProviderUsesPlatformInsteadOfURL supplies coding-plan records
-// with custom or another platform's endpoint spelling. It checks that Kimi and
-// Zhipu identity comes from Platform rather than their configured URL.
-func TestGetCodingPlanProviderUsesPlatformInsteadOfURL(t *testing.T) {
-	t.Parallel()
-	kimi := ProtocolTarget{Record: &Record{
-		Platform: capability.PlatformKimi, Type: capability.ProviderTypeAPIKey,
-		Credentials: map[string]any{
-			"provider_mode": ProviderModeCoding,
-			"base_url":      "https://relay.example/custom",
-		},
-	}}
-	require.Equal(t, capability.PlatformKimi, kimi.GetCodingPlanProvider())
-	zhipu := ProtocolTarget{Record: &Record{
-		Platform: capability.PlatformZhipu, Type: capability.ProviderTypeAPIKey,
-		Credentials: map[string]any{
-			"provider_mode": ProviderModeCoding,
-			"base_url":      "https://api.kimi.com/coding/v1",
-		},
-	}}
-	require.Equal(t, capability.PlatformZhipu, zhipu.GetCodingPlanProvider(), "中继路径不得改变平台身份")
-}
-
 // TestAdaptiveProtocolBaseURLs combines adaptive selection with each supported
 // Kimi, Zhipu, and DeepSeek platform and provider mode. It checks their default
 // Chat, Messages, and Responses addresses plus the Messages endpoint

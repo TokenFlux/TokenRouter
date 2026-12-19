@@ -281,7 +281,7 @@ func TestCatalogResolutionSharedAcrossPresentations(t *testing.T) {
 	require.NoError(t, err)
 	_, err = session.DisplayModels(ctx, 7, rows)
 	require.NoError(t, err)
-	_, err = s.ResolveGroups(ctx, map[int64][]RequestableModel{7: rows})
+	_, err = resolveAttributeGroupsForTest(s, ctx, map[int64][]RequestableModel{7: rows})
 	require.NoError(t, err)
 	_, err = s.ResolveMarketplaceGroups(ctx, map[int64][]RequestableModel{7: rows})
 	require.NoError(t, err)

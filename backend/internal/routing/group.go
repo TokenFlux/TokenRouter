@@ -38,21 +38,9 @@ const (
 	// GroupSchedulerTypeAdvanced selects the shared advanced scoring rules.
 	GroupSchedulerTypeAdvanced GroupSchedulerType = "advanced"
 
-	// Group statuses distinguish enabled routing from administrative disablement,
-	// while platform aliases identify provider capabilities shared with other
-	// routing code.
-	StatusActive        = "active"
-	StatusDisabled      = "disabled"
-	PlatformOpenAI      = capability.PlatformOpenAI
-	PlatformAnthropic   = capability.PlatformAnthropic
-	PlatformGemini      = capability.PlatformGemini
-	PlatformAntigravity = capability.PlatformAntigravity
-	PlatformQoder       = capability.PlatformQoder
-	PlatformGrok        = capability.PlatformGrok
-	PlatformKimi        = capability.PlatformKimi
-	PlatformZhipu       = capability.PlatformZhipu
-	PlatformDeepseek    = capability.PlatformDeepseek
-	PlatformMinimax     = capability.PlatformMinimax
+	// Group statuses distinguish enabled routing from administrative disablement.
+	StatusActive   = "active"
+	StatusDisabled = "disabled"
 	// Feature keys identify optional compatibility settings in a group's
 	// FeaturesConfig object for their respective policy readers.
 	featureKeyBedrockCCCompat    = "bedrock_cc_compat"

@@ -38,6 +38,14 @@ type persistentGenericRepoFixture struct {
 	persistentErr                error                               // optional persistent read failure
 }
 
+// providerWithLoad pairs a provider with its load snapshot for selection tests.
+type providerWithLoad struct {
+	// provider and loadInfo are observations for the same candidate during one
+	// selection pass; a missing loadInfo lets scheduler rules supply their missing-load behavior.
+	provider *gatewayprovider.ExecutionProvider // candidate execution target
+	loadInfo *schedulercore.ProviderLoadInfo    // observed candidate load
+}
+
 // TestAdvancedSchedulerCoreSelectsNonOpenAIGroupAndMarksResult supplies an
 // advanced Gemini group and one eligible target to the generic core. The result
 // is marked advanced, while separately prepared basic results retain basic

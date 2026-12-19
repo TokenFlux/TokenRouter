@@ -324,7 +324,7 @@ func TestGeminiNativeCountTokensSkipsUserSlotAndPreservesPingInterval(t *testing
 	require.Zero(t, userAcquireCalls, "countTokens must not acquire a user concurrency slot")
 	require.True(t, gotSelectOnly, "countTokens must execute with scheduler.WithSelectOnly")
 	require.NotNil(t, p.output)
-	require.Equal(t, 7*time.Second, p.output.Concurrency.PingInterval())
+	require.Equal(t, 7*time.Second, p.output.Concurrency.pingInterval)
 	require.Equal(t, SSEPingFormatGemini, p.output.Concurrency.pingFormat)
 }
 

@@ -93,7 +93,7 @@ func TestCreativeWorkerUserConcurrencyPending(t *testing.T) {
 	userRepo := testassert.MustType[*creativeFakeUserRepo](testassert.MustType[creativeUserReader](f.service.UserRepo).source)
 	userRepo.user.Concurrency = 1
 	cache := &creativeUserCacheFixture{acquireResult: false}
-	f.worker = newCreativeWorkerFixtureForSources(f.queue, f.repo, f.store, f.exec, f.service, f.worker.Options(), scheduler.NewConcurrencyService(cache, scheduler.Diagnostics{
+	f.worker = newCreativeWorkerFixtureForSources(f.queue, f.repo, f.store, f.exec, f.service, f.opts, scheduler.NewConcurrencyService(cache, scheduler.Diagnostics{
 		Logf:  logging.LegacyPrintf,
 		Event: logging.Event,
 	},
@@ -153,7 +153,7 @@ func TestCreativeWorkerRetryableError(t *testing.T) {
 	f := newCreativeWorkerFixture()
 	runID := "crun_workerretry0001"
 	seedCreativeRun(f, runID, true)
-	f.exec.err = creative.CreativeHTTPStatusError(503, "upstream busy")
+	f.exec.err = gatewayimage.ClassifyUpstreamFailure(503, "", "", "upstream busy", "", true)
 
 	// The first two retryable failures increment the attempt count and
 	// request requeueing.
@@ -338,7 +338,7 @@ func TestCreativeOutputFailureMustNotInferAgain(t *testing.T) {
 // failures terminate after SucceedRunMaxAttempts instead of looping forever.
 func TestCreativeWorkerSucceedRunBoundedRetryBudget(t *testing.T) {
 	f := newCreativeWorkerFixture()
-	opts := f.worker.Options()
+	opts := f.opts
 	opts.SucceedRunMaxAttempts = 3
 	opts.ErrorRetryDelay = time.Millisecond
 	f.worker = newCreativeWorkerFixtureForSources(f.queue, f.repo, f.store, f.exec, f.service, opts, nil)

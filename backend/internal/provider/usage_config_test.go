@@ -55,14 +55,6 @@ func TestEffectiveUpstreamUsageConfigDefaultsAndNormalization(t *testing.T) {
 	require.ErrorIs(t, NormalizeUpstreamUsageExtra(unsafeURL), ErrUpstreamUsageConfigInvalid)
 	_, ok := NormalizedUpstreamUsageConfigValue(map[string]any{"api_key": "secret"})
 	require.False(t, ok)
-
-	require.Equal(t, []UpstreamUsageAdapterOption{
-		{Name: UpstreamUsageAdapterSub2API, Label: "Sub2API / TokenRouter"},
-		{Name: UpstreamUsageAdapterNewAPI, Label: "New API"},
-		{Name: UpstreamUsageAdapterZivv, Label: "Zivv"},
-		{Name: UpstreamUsageAdapterDerouter, Label: "derouter.ai (Account Key)"},
-		{Name: UpstreamUsageAdapterGeToken, Label: "GeToken"},
-	}, UpstreamUsageAdapterOptions())
 }
 
 // TestEffectiveUpstreamUsageConfigDerouter resolves an omitted management root

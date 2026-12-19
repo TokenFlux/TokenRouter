@@ -12,6 +12,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
+	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
@@ -135,7 +136,7 @@ func TestOpenAISelectProviderWithLoadAwareness_FiltersUnschedulable(t *testing.T
 		Shared: Shared{Concurrency: schedulercore.NewConcurrencyService(selectionConcurrencyFixture{}, schedulercore.Diagnostics{Logf: logging.LegacyPrintf, Event: logging.Event})},
 	}, nil)
 
-	selection, err := svc.SelectProviderWithLoadAwareness(context.Background(), &groupID, "", "gpt-5.2", nil)
+	selection, err := selectCompatibleWithLoadAwarenessForTest(svc, context.Background(), &groupID, "", "gpt-5.2", nil)
 	if err != nil {
 		t.Fatalf("SelectProviderWithLoadAwareness error: %v", err)
 	}
@@ -197,7 +198,7 @@ func TestOpenAISelectProviderWithLoadAwareness_ImageRateLimitSkipsOnlyImageReque
 		Shared: Shared{Concurrency: schedulercore.NewConcurrencyService(selectionConcurrencyFixture{}, schedulercore.Diagnostics{Logf: logging.LegacyPrintf, Event: logging.Event})},
 	}, nil)
 
-	imageSelection, err := svc.SelectProviderWithLoadAwareness(requeststate.WithOpenAIImageGenerationIntent(context.Background()), &groupID, "", "gpt-5.4", nil)
+	imageSelection, err := selectCompatibleWithLoadAwarenessForTest(svc, requeststate.WithOpenAIImageGenerationIntent(context.Background()), &groupID, "", "gpt-5.4", nil)
 	require.NoError(t, err)
 	require.NotNil(t, imageSelection)
 	require.Equal(t, available.Record.ID, imageSelection.Provider.Record.ID)
@@ -205,7 +206,7 @@ func TestOpenAISelectProviderWithLoadAwareness_ImageRateLimitSkipsOnlyImageReque
 		imageSelection.ReleaseFunc()
 	}
 
-	textSelection, err := svc.SelectProviderWithLoadAwareness(context.Background(), &groupID, "", "gpt-5.4", nil)
+	textSelection, err := selectCompatibleWithLoadAwarenessForTest(svc, context.Background(), &groupID, "", "gpt-5.4", nil)
 	require.NoError(t, err)
 	require.NotNil(t, textSelection)
 	require.Equal(t, imageLimited.Record.ID, textSelection.Provider.Record.ID)
@@ -257,7 +258,7 @@ func TestOpenAISelectProviderWithLoadAwareness_FiltersUnschedulableWhenNoConcurr
 		Shared: Shared{},
 	}, nil)
 
-	selection, err := svc.SelectProviderWithLoadAwareness(context.Background(), &groupID, "", "gpt-5.2", nil)
+	selection, err := selectCompatibleWithLoadAwarenessForTest(svc, context.Background(), &groupID, "", "gpt-5.2", nil)
 	if err != nil {
 		t.Fatalf("SelectProviderWithLoadAwareness error: %v", err)
 	}
@@ -379,7 +380,7 @@ func TestOpenAISelectProviderWithLoadAwareness_StickyUnschedulableClearsSession(
 	}, nil,
 	)
 
-	selection, err := svc.SelectProviderWithLoadAwareness(context.Background(), &groupID, sessionHash, "gpt-4", nil)
+	selection, err := selectCompatibleWithLoadAwarenessForTest(svc, context.Background(), &groupID, sessionHash, "gpt-4", nil)
 	if err != nil {
 		t.Fatalf("SelectProviderWithLoadAwareness error: %v", err)
 	}
@@ -427,7 +428,7 @@ func TestOpenAISelectProviderWithLoadAwareness_StickyOutsideGroupClearsSession(t
 	}, nil,
 	)
 
-	selection, err := svc.SelectProviderWithLoadAwareness(context.Background(), &groupID, sessionHash, "gpt-4", nil)
+	selection, err := selectCompatibleWithLoadAwarenessForTest(svc, context.Background(), &groupID, sessionHash, "gpt-4", nil)
 	if err != nil {
 		t.Fatalf("SelectProviderWithLoadAwareness error: %v", err)
 	}
@@ -513,7 +514,7 @@ func TestOpenAISelectProviderWithLoadAwareness_LoadBatchErrorFallback(t *testing
 		},
 	}, nil)
 
-	selection, err := svc.SelectProviderWithLoadAwareness(context.Background(), &groupID, "fallback", "gpt-4", nil)
+	selection, err := selectCompatibleWithLoadAwarenessForTest(svc, context.Background(), &groupID, "fallback", "gpt-4", nil)
 	if err != nil {
 		t.Fatalf("SelectProviderWithLoadAwareness error: %v", err)
 	}
@@ -560,7 +561,7 @@ func TestOpenAISelectProviderWithLoadAwareness_NoSlotFallbackWait(t *testing.T) 
 		},
 	}, nil)
 
-	selection, err := svc.SelectProviderWithLoadAwareness(context.Background(), &groupID, "", "gpt-4", nil)
+	selection, err := selectCompatibleWithLoadAwarenessForTest(svc, context.Background(), &groupID, "", "gpt-4", nil)
 	if err != nil {
 		t.Fatalf("SelectProviderWithLoadAwareness error: %v", err)
 	}
@@ -632,7 +633,7 @@ func TestOpenAISelectProviderWithLoadAwareness_StickyWaitPlan(t *testing.T) {
 		},
 	}, nil)
 
-	selection, err := svc.SelectProviderWithLoadAwareness(context.Background(), &groupID, sessionHash, "gpt-4", nil)
+	selection, err := selectCompatibleWithLoadAwarenessForTest(svc, context.Background(), &groupID, sessionHash, "gpt-4", nil)
 	if err != nil {
 		t.Fatalf("SelectProviderWithLoadAwareness error: %v", err)
 	}
@@ -682,7 +683,7 @@ func TestOpenAISelectProviderWithLoadAwareness_StickyCapacitySpilloverKeepsBindi
 		},
 	}, cfg)
 
-	selection, err := svc.SelectProviderWithLoadAwareness(context.Background(), &groupID, sessionHash, "gpt-4", nil)
+	selection, err := selectCompatibleWithLoadAwarenessForTest(svc, context.Background(), &groupID, sessionHash, "gpt-4", nil)
 	require.NoError(t, err)
 	require.NotNil(t, selection)
 	require.NotNil(t, selection.Provider)
@@ -724,7 +725,7 @@ func TestOpenAISelectProviderWithLoadAwareness_PrefersLowerLoad(t *testing.T) {
 		},
 	}, nil)
 
-	selection, err := svc.SelectProviderWithLoadAwareness(context.Background(), &groupID, "load", "gpt-4", nil)
+	selection, err := selectCompatibleWithLoadAwarenessForTest(svc, context.Background(), &groupID, "load", "gpt-4", nil)
 	if err != nil {
 		t.Fatalf("SelectProviderWithLoadAwareness error: %v", err)
 	}
@@ -846,7 +847,7 @@ func TestOpenAISelectProviderWithLoadAwareness_NoCandidates(t *testing.T) {
 		},
 	}, nil)
 
-	selection, err := svc.SelectProviderWithLoadAwareness(context.Background(), &groupID, "", "gpt-4", nil)
+	selection, err := selectCompatibleWithLoadAwarenessForTest(svc, context.Background(), &groupID, "", "gpt-4", nil)
 	if err == nil {
 		t.Fatalf("expected error for no candidates")
 	}
@@ -887,7 +888,7 @@ func TestOpenAISelectProviderWithLoadAwareness_AllFullWaitPlan(t *testing.T) {
 		},
 	}, nil)
 
-	selection, err := svc.SelectProviderWithLoadAwareness(context.Background(), &groupID, "", "gpt-4", nil)
+	selection, err := selectCompatibleWithLoadAwarenessForTest(svc, context.Background(), &groupID, "", "gpt-4", nil)
 	if err != nil {
 		t.Fatalf("SelectProviderWithLoadAwareness error: %v", err)
 	}
@@ -923,7 +924,7 @@ func TestOpenAISelectProviderWithLoadAwareness_LoadBatchErrorNoAcquire(t *testin
 		},
 	}, nil)
 
-	selection, err := svc.SelectProviderWithLoadAwareness(context.Background(), &groupID, "", "gpt-4", nil)
+	selection, err := selectCompatibleWithLoadAwarenessForTest(svc, context.Background(), &groupID, "", "gpt-4", nil)
 	if err != nil {
 		t.Fatalf("SelectProviderWithLoadAwareness error: %v", err)
 	}
@@ -962,7 +963,7 @@ func TestOpenAISelectProviderWithLoadAwareness_MissingLoadInfo(t *testing.T) {
 		},
 	}, nil)
 
-	selection, err := svc.SelectProviderWithLoadAwareness(context.Background(), &groupID, "", "gpt-4", nil)
+	selection, err := selectCompatibleWithLoadAwarenessForTest(svc, context.Background(), &groupID, "", "gpt-4", nil)
 	if err != nil {
 		t.Fatalf("SelectProviderWithLoadAwareness error: %v", err)
 	}
@@ -1031,7 +1032,7 @@ func TestOpenAISelectProviderWithLoadAwareness_PreferNeverUsed(t *testing.T) {
 		},
 	}, nil)
 
-	selection, err := svc.SelectProviderWithLoadAwareness(context.Background(), &groupID, "", "gpt-4", nil)
+	selection, err := selectCompatibleWithLoadAwarenessForTest(svc, context.Background(), &groupID, "", "gpt-4", nil)
 	if err != nil {
 		t.Fatalf("SelectProviderWithLoadAwareness error: %v", err)
 	}
@@ -1783,7 +1784,7 @@ func TestOpenAIGatewayService_SelectProviderWithLoadAwareness_DBFreshGroupRechec
 		Shared: Shared{Concurrency: schedulercore.NewConcurrencyService(schedulerTestConcurrencyCache{acquireResults: map[int64]bool{staleBackup.Record.ID: false}}, schedulercore.Diagnostics{Logf: logging.LegacyPrintf, Event: logging.Event})},
 	}, cfg)
 
-	selection, err := svc.SelectProviderWithLoadAwareness(ctx, &groupID, "", "gpt-5.1", nil)
+	selection, err := selectCompatibleWithLoadAwarenessForTest(svc, ctx, &groupID, "", "gpt-5.1", nil)
 	require.NoError(t, err)
 	require.NotNil(t, selection.WaitPlan)
 	require.Equal(t, staleBackup.Record.ID, selection.Provider.Record.ID)
@@ -2040,7 +2041,7 @@ func TestOpenAISelectProviderWithLoadAwareness_HydratesSelectedProviderFromSched
 		Shared: Shared{Cache: &responseCacheFixture{}},
 	}, nil)
 
-	selection, err := svc.SelectProviderWithLoadAwareness(context.Background(), &groupID, "", "gpt-4", nil)
+	selection, err := selectCompatibleWithLoadAwarenessForTest(svc, context.Background(), &groupID, "", "gpt-4", nil)
 	if err != nil {
 		t.Fatalf("SelectProviderWithLoadAwareness error: %v", err)
 	}
@@ -2083,4 +2084,18 @@ func TestOpenAINewAcquiredSelectionResult_ReleasesSlotWhenHydrationFails(t *test
 	if releaseCalls != 1 {
 		t.Fatalf("expected release to be called once, got %d", releaseCalls)
 	}
+}
+
+// selectCompatibleWithLoadAwarenessForTest selects a compatible provider through
+// the canonical scheduler entry point with default transport and no compact requirement.
+func selectCompatibleWithLoadAwarenessForTest(
+	svc *Compatible,
+	ctx context.Context,
+	groupID *int64,
+	sessionHash string,
+	requestedModel string,
+	excludedIDs map[int64]struct{},
+) (*gatewayprovider.SelectionResult, error) {
+	selection, _, err := svc.SelectProviderWithScheduler(ctx, groupID, "", sessionHash, requestedModel, excludedIDs, egress.OpenAIUpstreamTransportAny, false)
+	return selection, err
 }

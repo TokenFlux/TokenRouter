@@ -31,16 +31,13 @@ import (
 )
 
 // grokOAuthClientStub returns configured authorization results and records
-// selected exchange/login inputs.
+// selected exchange inputs.
 type grokOAuthClientStub struct {
+	providercore.GrokAuthorizationClient // unused password-login operation panics
 	// configured refresh exchange response
 	refreshResponse *xai.TokenResponse
 	// configured SSO exchange response
-	ssoResponse *xai.TokenResponse
-	// configured password login response
-	loginResult         *providercore.GrokPasswordLoginResult
-	loginEmail          string // observed password login email
-	loginPassword       string // observed password login secret
+	ssoResponse         *xai.TokenResponse
 	exchangeCalls       int    // authorization code exchange count
 	exchangeRedirectURI string // observed exchange redirect URI
 }
@@ -298,15 +295,6 @@ func (s *grokOAuthClientStub) ExchangeCode(_ context.Context, _, _, redirectURI,
 // the token result through its saved response.
 func (s *grokOAuthClientStub) RefreshToken(context.Context, string, string, string) (*xai.TokenResponse, error) {
 	return s.refreshResponse, nil
-}
-
-// LoginWithPassword records email/password and returns the configured borrowed
-// login result. The fixture ignores proxy input, so tests supply their
-// expected credential values before invoking authorization.
-func (s *grokOAuthClientStub) LoginWithPassword(_ context.Context, email, password, _ string) (*providercore.GrokPasswordLoginResult, error) {
-	s.loginEmail = email
-	s.loginPassword = password
-	return s.loginResult, nil
 }
 
 // ConvertSSOToBuild returns the configured borrowed SSO-response pointer and a

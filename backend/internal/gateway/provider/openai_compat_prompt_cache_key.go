@@ -3,13 +3,11 @@ package provider
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"fmt"
 	"strings"
 
-	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -112,73 +110,6 @@ func (s *chatCacheKeySeed) addMessage(role string, content []byte) bool {
 // key retains the compatibility namespace and digest format for both paths.
 func (s *chatCacheKeySeed) key() string {
 	return compatPromptCacheKeyPrefix + upstream.HashSensitiveValueForLog(strings.Join(s.parts, "|"))
-}
-
-// DeriveAnthropicCacheControlPromptCacheKey hashes selected nonblank ephemeral
-// text anchors and returns empty when none are found. Malformed system/content
-// JSON contributes no blocks, leaving other decodable messages eligible.
-//
-// All qualifying system and assistant text anchors are retained in encounter
-// order, while the first user anchor is appended after them. Role and text
-// values are trimmed; block type and cache-control spelling require their
-// supported exact values. The key uses the first sixteen SHA-256 bytes over
-// this text seed and intentionally omits model identity and nontext anchor
-// data.
-func DeriveAnthropicCacheControlPromptCacheKey(req *protocolanthropic.AnthropicRequest) string {
-	if req == nil {
-		return ""
-	}
-
-	var parts []string
-	var systemBlocks []protocolanthropic.AnthropicContentBlock
-	// Malformed system blocks cannot supply typed text anchors. Ignore that
-	// component while decodable message anchors still contribute to the cache key.
-	if len(req.System) > 0 && json.Unmarshal(req.System, &systemBlocks) == nil {
-		for _, block := range systemBlocks {
-			if block.Type == "text" &&
-				block.CacheControl != nil &&
-				strings.TrimSpace(block.CacheControl.Type) == "ephemeral" &&
-				strings.TrimSpace(block.Text) != "" {
-				parts = append(parts, "system:"+strings.TrimSpace(block.Text))
-			}
-		}
-	}
-
-	firstUserAnchor := ""
-	for _, msg := range req.Messages {
-		var blocks []protocolanthropic.AnthropicContentBlock
-		// Unreadable message content supplies no reliable anchor blocks; continue with
-		// other decodable history so one malformed message does not abort key derivation.
-		if len(msg.Content) == 0 || json.Unmarshal(msg.Content, &blocks) != nil {
-			continue
-		}
-		role := strings.TrimSpace(msg.Role)
-		for _, block := range blocks {
-			if block.Type != "text" ||
-				block.CacheControl == nil ||
-				strings.TrimSpace(block.CacheControl.Type) != "ephemeral" ||
-				strings.TrimSpace(block.Text) == "" {
-				continue
-			}
-			switch role {
-			case "user":
-				if firstUserAnchor == "" {
-					firstUserAnchor = strings.TrimSpace(block.Text)
-				}
-			case "assistant":
-				parts = append(parts, "assistant:"+strings.TrimSpace(block.Text))
-			}
-		}
-	}
-	if firstUserAnchor != "" {
-		parts = append(parts, "user_anchor:"+firstUserAnchor)
-	}
-	if len(parts) == 0 {
-		return ""
-	}
-	sum := sha256.Sum256([]byte("anthropic-cache:" + strings.Join(parts, "\n")))
-	// Hex encoding this prefix keeps the digest suffix at 32 characters.
-	return fmt.Sprintf("anthropic-cache-%x", sum[:16])
 }
 
 // DeriveCompatPromptCacheKeyBytes reads Chat seed fields directly from the

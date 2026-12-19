@@ -37,15 +37,6 @@ func TestUpstreamResponseModelObserverServiceTier(t *testing.T) {
 		require.Equal(t, "default", observer.ServiceTier())
 	})
 
-	t.Run("Anthropic usage.speed 可作为实际档位", func(t *testing.T) {
-		observer := &ResponseObserver{}
-		observer.ObserveAnthropic([]byte(`{"type":"message_start","message":{"model":"claude-opus-5","usage":{"speed":"fast"}}}`))
-		require.Equal(t, "fast", observer.ServiceTier())
-
-		observer.ObserveAnthropic([]byte(`{"type":"message_delta","usage":{"speed":"standard"}}`))
-		require.Empty(t, observer.ServiceTier())
-	})
-
 	t.Run("未知档位和空对象安全降级", func(t *testing.T) {
 		observer := &ResponseObserver{}
 		observer.ObserveOpenAI([]byte(`{"service_tier":"turbo"}`), "")

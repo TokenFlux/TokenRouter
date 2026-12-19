@@ -189,23 +189,6 @@ func AppendOpenAICompatClaudeCodeTodoGuardToRequestBody(reqBody map[string]any) 
 	return true
 }
 
-// ResponsesInputItemsContainText finds trimmed nonblank needle text in each
-// typed item's raw content bytes. Empty needles return false; substring
-// matching reads serialized content rather than decoding individual text
-// parts.
-func ResponsesInputItemsContainText(items []protocolopenai.ResponsesInputItem, needle string) bool {
-	needle = strings.TrimSpace(needle)
-	if needle == "" {
-		return false
-	}
-	for _, item := range items {
-		if strings.Contains(string(item.Content), needle) {
-			return true
-		}
-	}
-	return false
-}
-
 // InputContainsText finds a nonblank trimmed substring in JSON-encoded decoded
 // input items. Unencodable items are skipped, so false does not establish
 // absence inside values that cannot be serialized.

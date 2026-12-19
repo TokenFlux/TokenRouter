@@ -12,6 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/querycache"
+	protocolgrok "github.com/TokenFlux/TokenRouter/internal/protocol/grok"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	xai "github.com/TokenFlux/TokenRouter/internal/upstream/grok"
@@ -46,7 +47,7 @@ type grokOAuthClientStub struct {
 	// loginResult is returned by password login after email/password capture.
 	// The configured pointer can be nil; authorization determines whether it
 	// permits SSO conversion.
-	loginResult         *providercore.GrokPasswordLoginResult
+	loginResult         *protocolgrok.PasswordLoginResult
 	loginEmail          string // last password-login email input
 	loginPassword       string // last untrimmed password input
 	exchangeCalls       int    // serial authorization exchange count
@@ -421,7 +422,7 @@ func TestGrokOAuthServiceValidateSSOTokenReturnsOAuthTokensWithoutPersistingSSO(
 // stay out of credentials.
 func TestGrokOAuthServiceAuthorizePasswordUsesLoginThenSSOAuthorize(t *testing.T) {
 	client := &grokOAuthClientStub{
-		loginResult: &providercore.GrokPasswordLoginResult{
+		loginResult: &protocolgrok.PasswordLoginResult{
 			Email:    "user@example.com",
 			SSOToken: "password-derived-sso",
 		},
@@ -931,7 +932,7 @@ func (s *grokOAuthClientStub) RefreshToken(context.Context, string, string, stri
 // loginResult. It supplies no error or additional normalization. The borrowed
 // result lets the authorization test distinguish caller email trimming from
 // password preservation.
-func (s *grokOAuthClientStub) LoginWithPassword(_ context.Context, email, password, _ string) (*providercore.GrokPasswordLoginResult, error) {
+func (s *grokOAuthClientStub) LoginWithPassword(_ context.Context, email, password, _ string) (*protocolgrok.PasswordLoginResult, error) {
 	s.loginEmail = email
 	s.loginPassword = password
 	return s.loginResult, nil

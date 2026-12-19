@@ -101,8 +101,8 @@ func openAIWSSessionPreemptCacheHash(apiKeyID int64, sessionHash string) string 
 // replacement context live.
 func TestOpenAIWSSessionPreemptRegistryCancelsSameScopedSessionOnly(t *testing.T) {
 	var registry openAIWSSessionPreemptRegistry
-	key := openAIWSSessionPreemptKey{groupID: 7, apiKeyID: 11, sessionHash: "sess"}
-	other := openAIWSSessionPreemptKey{groupID: 7, apiKeyID: 12, sessionHash: "sess"}
+	key := ws.PreemptKey{GroupID: 7, APIKeyID: 11, SessionHash: "sess"}
+	other := ws.PreemptKey{GroupID: 7, APIKeyID: 12, SessionHash: "sess"}
 	firstCtx, firstCancel := context.WithCancel(context.Background())
 	firstCleanup, replaced := registry.Begin(key, firstCancel)
 	require.False(t, replaced)

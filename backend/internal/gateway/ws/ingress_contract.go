@@ -346,7 +346,6 @@ type IngressOptions struct {
 	ProviderID      int64  // selected upstream provider identifier
 	Platform        string // selected upstream platform label
 	GroupID         int64  // authenticated request group identifier
-	UseBridge       bool   // adapter selected bridge mode
 	Debug           bool   // detailed ingress diagnostics enabled
 	// PreviousRecovery, ResponseStickyTTL, and SessionStickyTTL are refreshed
 	// before each loop iteration when Refresh is configured. Other option values

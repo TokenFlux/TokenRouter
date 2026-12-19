@@ -481,22 +481,6 @@ func (s *Generic) checkAndRegisterSession(ctx context.Context, provider *gateway
 	return schedulercore.RegisterSession(ctx, s.sessionLimitCache, schedulerSessionBinding(provider, session))
 }
 
-// ReleaseProviderSession delegates unregistering a failed attempt's applicable
-// Anthropic session before its idle expiry. A nil selector is ignored, and the
-// cache removal tolerates repeated calls while failures are logged by
-// scheduler.FinishSession.
-func (s *Generic) ReleaseProviderSession(ctx context.Context, provider *gatewayprovider.ExecutionProvider, session string) {
-	if s == nil {
-		return
-	}
-	schedulercore.FinishSession(ctx, s.sessionLimitCache, schedulerSessionBinding(provider, session), schedulercore.AttemptOutcome{}, schedulercore.Diagnostics{
-		Logf: logging.LegacyPrintf,
-
-		Event: logging.Event,
-	},
-	)
-}
-
 // schedulerSessionBinding translates a provider's Anthropic session
 // configuration for scheduler registration and cleanup. Nil targets return
 // empty bindings; idle timeout minutes become a duration and the supplied

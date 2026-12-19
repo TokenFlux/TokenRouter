@@ -340,22 +340,6 @@ func (s *ModelAttributeService) displayGroups(ctx context.Context, groups map[in
 	return session, ids, session.loadGroups(ctx, ids)
 }
 
-// ResolveGroups summarizes a batch of visible groups with conservative limits.
-func (s *ModelAttributeService) ResolveGroups(ctx context.Context, groups map[int64][]RequestableModel) (map[int64]map[string]EffectiveModelAttributes, error) {
-	session, ids, err := s.displayGroups(ctx, groups)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[int64]map[string]EffectiveModelAttributes, len(ids))
-	for _, id := range ids {
-		out[id], err = session.DisplayModels(ctx, id, groups[id])
-		if err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
-}
-
 // DisplayModels projects each model once from the same route cache used for admission.
 func (s *ModelAttributeSession) DisplayModels(ctx context.Context, groupID int64, models []RequestableModel) (map[string]EffectiveModelAttributes, error) {
 	out := make(map[string]EffectiveModelAttributes, len(models))

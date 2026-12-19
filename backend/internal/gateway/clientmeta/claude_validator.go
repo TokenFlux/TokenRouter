@@ -49,10 +49,6 @@ const (
 	// ClaudeCodeSystemPromptThreshold is the minimum Dice similarity accepted
 	// for identity templates.
 	ClaudeCodeSystemPromptThreshold = 0.5
-
-	// ClaudeCodeSecurityMonitorPrefix exposes the detection prefix for
-	// compatibility checks.
-	ClaudeCodeSecurityMonitorPrefix = claudeCodeSecurityMonitorPromptPrefix
 )
 
 // Client recognition patterns and prompt templates supply the fixed format
@@ -170,7 +166,7 @@ type ClaudeCodeValidationInput struct {
 	AnthropicBeta    string // requested Anthropic beta markers
 	AnthropicVersion string // requested Anthropic protocol version
 	// MaxTokensOneHaiku marks a probe identified by the caller's model and token
-	// checks. Validate still requires a matching CLI User-Agent before accepting it.
+	// checks. ClassifyRequest still requires a matching CLI User-Agent before accepting it.
 	MaxTokensOneHaiku bool
 }
 
@@ -185,14 +181,6 @@ func IsClaudeCodeClient(userAgent, metadataUserID string) bool {
 // NewClaudeCodeValidator constructs a stateless validator for ingress client-format checks.
 func NewClaudeCodeValidator() *ClaudeCodeValidator {
 	return &ClaudeCodeValidator{}
-}
-
-// Validate checks the CLI User-Agent before applying path-specific payload checks.
-// It delegates to ClassifyRequest and discards the specific launch surface for
-// callers that only require binary Claude Code format acceptance.
-func (v *ClaudeCodeValidator) Validate(input ClaudeCodeValidationInput, body map[string]any) bool {
-	_, ok := v.ClassifyRequest(input, body)
-	return ok
 }
 
 // ClassifyRequest validates Claude Code request features and returns the
@@ -271,13 +259,6 @@ func (v *ClaudeCodeValidator) ClassifyRequest(input ClaudeCodeValidationInput, b
 // isMessagesCountTokensPath reports whether the path has the Messages counting suffix.
 func isMessagesCountTokensPath(path string) bool {
 	return strings.HasSuffix(path, "/messages/count_tokens")
-}
-
-// hasClaudeCodeSystemPrompt reports whether body contains a recognized Claude
-// Code system prompt, discarding any extracted billing entrypoint.
-func (v *ClaudeCodeValidator) hasClaudeCodeSystemPrompt(body map[string]any) bool {
-	matched, _ := v.matchClaudeCodeSystemPrompt(body)
-	return matched
 }
 
 // matchClaudeCodeSystemPrompt recognizes security-monitor markers, billing

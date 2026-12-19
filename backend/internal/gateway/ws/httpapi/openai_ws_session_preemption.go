@@ -115,17 +115,6 @@ func newOpenAIWSSessionPreemptKey(groupID, apiKeyID int64, sessionHash string) (
 	return openAIWSSessionPreemptKey{groupID: groupID, apiKeyID: apiKeyID, sessionHash: sessionHash}, true
 }
 
-// Begin registers the scoped cancellation callback through the gateway's
-// generation registry. A nil wrapper returns no-op cleanup and false;
-// otherwise cleanup and prior-owner replacement results retain the core's
-// generation-aware behavior.
-func (r *openAIWSSessionPreemptRegistry) Begin(key openAIWSSessionPreemptKey, cancel func()) (func(), bool) {
-	if r == nil {
-		return func() {}, false
-	}
-	return r.PreemptRegistry.Begin(gatewayws.PreemptKey{GroupID: key.groupID, APIKeyID: key.apiKeyID, SessionHash: key.sessionHash}, cancel)
-}
-
 // beginOpenAIWSSessionPreemptContext validates eligibility and delegates
 // ownership registration to the gateway core. Nil context uses Background;
 // missing executor or provider, a non-OpenAI-OAuth target, an HTTP one-shot,

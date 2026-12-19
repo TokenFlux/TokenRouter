@@ -32,13 +32,6 @@ import (
 // test handlers can construct uncached compatibility instances from their
 // supplied dependencies.
 
-// OpenAI quota warnings identify post-consumption recovery or cache failures
-// while the HTTP response still carries the successful upstream reset result.
-const (
-	OpenAIQuotaResetWarningCacheRefreshFailed     = providercore.OpenAIQuotaResetWarningCacheRefreshFailed
-	OpenAIQuotaResetWarningProviderRecoveryFailed = providercore.OpenAIQuotaResetWarningProviderRecoveryFailed
-)
-
 // OpenAIOAuthHandler binds OpenAI authorization, provider imports and quota
 // actions to administrator requests.
 type OpenAIOAuthHandler struct {

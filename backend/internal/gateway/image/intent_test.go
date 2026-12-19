@@ -63,7 +63,7 @@ func TestImagePolicyUsesExistingModelAndSizeRules(t *testing.T) {
 	require.Empty(t, cfg.Model)
 	require.Equal(t, pricing.NormalizeImageBillingTierOrDefault("1536x1024"), cfg.SizeTier)
 	require.Equal(t, "1536x1024", cfg.InputSize)
-	cfg, err = p.ResolveOpenAIResponsesImageBillingConfigDetailed(map[string]any{"model": "custom-image", "size": "future-size"}, "fallback")
+	cfg, err = p.ResolveOpenAIResponsesImageBillingConfigDetailedFromBody([]byte(`{"model":"custom-image","size":"future-size"}`), "fallback")
 	require.NoError(t, err)
 	require.Equal(t, "fallback", cfg.Model)
 	require.Equal(t, "future-size", cfg.InputSize)
@@ -71,13 +71,9 @@ func TestImagePolicyUsesExistingModelAndSizeRules(t *testing.T) {
 
 // TestImagePolicyDelegatesMapToolQualification uses a fixture whose
 // ordinary map tool predicate always succeeds. It checks ordinary versus
-// explicit empty-map results and the no-group/present-group permission
-// decisions.
+// explicit empty-map results.
 func TestImagePolicyDelegatesMapToolQualification(t *testing.T) {
 	p := imagePolicyFixture()
 	require.True(t, p.IsImageGenerationIntentMap("/v1/responses", "text", map[string]any{}))
 	require.False(t, p.IsExplicitImageGenerationIntentMap("/v1/responses", "text", map[string]any{}))
-	require.True(t, GroupImagePermission(false, false))
-	require.False(t, GroupImagePermission(true, false))
-	require.True(t, GroupImagePermission(true, true))
 }

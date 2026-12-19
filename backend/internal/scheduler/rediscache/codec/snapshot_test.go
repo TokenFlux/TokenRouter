@@ -130,29 +130,20 @@ func TestProviderCodecGeminiQuotaPrecheck(t *testing.T) {
 					decoded, err := RecordValue(snapshot)
 					require.NoError(t, err)
 					require.False(t, decoded.IsGeminiMixedToolsEnabled())
-					for _, batch := range []bool{false, true} {
-						// Fix the precheck clock and minute cutoff so daily exhaustion, rather
-						// than wall-clock window movement, decides each full and metadata
-						// admission assertion.
-						now := time.Date(2026, 10, 8, 6, 0, 30, 0, time.UTC)
-						usage := &geminiQuotaUsageFixture{minute: now.Truncate(time.Minute)}
-						precheck := provider.NewGeminiPrecheck(
-							provider.NewGeminiQuotaService(provider.GeminiQuotaOptions{}),
-							usage,
-							provider.GeminiPrecheckOptions{Now: func() time.Time { return now }, Location: time.UTC},
-						)
-						ctx := context.Background()
-						if batch {
-							allowed, err := precheck.PreCheckUsageBatch(ctx, []*provider.Record{decoded}, "gemini-3.8-flash")
-							require.NoError(t, err)
-							require.Equal(t, tc.allowed, allowed[value.ID], "批量预检")
-						} else {
-							allowed, err := precheck.PreCheckUsage(ctx, decoded, "gemini-3.8-flash")
-							require.NoError(t, err)
-							require.Equal(t, tc.allowed, allowed, "单条预检")
-						}
-						require.Equal(t, tc.usageReads, usage.calls > 0, "第三方提供商跳过本地官方配额统计")
-					}
+					// Fix the precheck clock and minute cutoff so daily exhaustion, rather
+					// than wall-clock window movement, decides each full and metadata
+					// admission assertion.
+					now := time.Date(2026, 10, 8, 6, 0, 30, 0, time.UTC)
+					usage := &geminiQuotaUsageFixture{minute: now.Truncate(time.Minute)}
+					precheck := provider.NewGeminiPrecheck(
+						provider.NewGeminiQuotaService(provider.GeminiQuotaOptions{}),
+						usage,
+						provider.GeminiPrecheckOptions{Now: func() time.Time { return now }, Location: time.UTC},
+					)
+					allowed, err := precheck.PreCheckUsage(context.Background(), decoded, "gemini-3.8-flash")
+					require.NoError(t, err)
+					require.Equal(t, tc.allowed, allowed, "单条预检")
+					require.Equal(t, tc.usageReads, usage.calls > 0, "第三方提供商跳过本地官方配额统计")
 				})
 			}
 		})

@@ -206,21 +206,26 @@ func TestEmulatorPolicyShortCircuit(t *testing.T) {
 	id := int64(1)
 	core := NewEmulator(sourceStub{}, settings, pricingConfig, nil, nil, nil)
 	input := PolicyInput{Body: []byte(`{"tools":[{"type":"web_search"}]}`), GroupID: &id}
-	require.False(t, core.ShouldEmulate(context.Background(), input))
+	_, ok := core.ResolveSearcher(context.Background(), input)
+	require.False(t, ok)
 	require.Zero(t, settings.calls)
 	core.source = sourceStub{&searchStub{}}
 	input.Body = []byte(`{"tools":[]}`)
-	require.False(t, core.ShouldEmulate(context.Background(), input))
+	_, ok = core.ResolveSearcher(context.Background(), input)
+	require.False(t, ok)
 	require.Zero(t, settings.calls)
 	input.Body = []byte(`{"tools":[{"type":"web_search"}]}`)
 	input.Mode = "enabled"
-	require.True(t, core.ShouldEmulate(context.Background(), input))
+	_, ok = core.ResolveSearcher(context.Background(), input)
+	require.True(t, ok)
 	require.Zero(t, pricingConfig.calls)
 	input.Mode = "disabled"
-	require.False(t, core.ShouldEmulate(context.Background(), input))
+	_, ok = core.ResolveSearcher(context.Background(), input)
+	require.False(t, ok)
 	require.Zero(t, pricingConfig.calls)
 	input.Mode = "default"
-	require.True(t, core.ShouldEmulate(context.Background(), input))
+	_, ok = core.ResolveSearcher(context.Background(), input)
+	require.True(t, ok)
 	require.Equal(t, 1, pricingConfig.calls)
 }
 

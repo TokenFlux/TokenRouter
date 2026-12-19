@@ -330,7 +330,7 @@ func TestOpenAIStreamEchoedAccessStateMessageDoesNotDisableOrFailover(t *testing
 	payload := []byte(`{"type":"response.failed","response":{"error":{"type":"invalid_request_error","code":"unknown_parameter","message":"Unknown parameter: account disabled"}}}`)
 	message := openai.ExtractOpenAISSEErrorMessage(payload)
 
-	require.False(t, gatewayprovider.IsOpenAIUpstreamAccessStateError(message, payload))
+	require.False(t, openai.IsOpenAIUpstreamAccessStateError(message, payload))
 	require.False(t, openai.OpenAIStreamFailedEventShouldFailover(payload, message))
 	status, disabled := svc.Output.TerminalProviderEffects(nil, provider, payload, message, nil)
 	require.Equal(t, http.StatusBadGateway, status)

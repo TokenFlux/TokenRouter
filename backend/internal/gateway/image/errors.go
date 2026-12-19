@@ -93,13 +93,6 @@ func NonRetryableError(format string, args ...any) *UpstreamError {
 	}
 }
 
-// HTTPStatusError classifies HTTP and transport failures into stable diagnostic
-// codes while sanitizing any upstream message without prompt context.
-func HTTPStatusError(statusCode int, message string) *UpstreamError {
-	defaultRetryable := statusCode == 0 || statusCode == 429 || statusCode >= 500
-	return ClassifyUpstreamFailure(statusCode, "", "", message, "", defaultRetryable)
-}
-
 // ClassifyUpstreamFailure maps upstream HTTP status, protocol error code/type,
 // and raw message text to a sanitized UpstreamError with neutral default copy.
 func ClassifyUpstreamFailure(

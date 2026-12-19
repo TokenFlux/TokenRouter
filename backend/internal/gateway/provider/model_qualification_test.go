@@ -325,7 +325,7 @@ func TestIsModelRateLimited(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := (ModelPolicy{Record: tt.provider}).Limited(routing.WithModelAttributes(context.Background(), &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}), tt.requestedModel)
+			result := (ModelPolicy{Record: tt.provider}).LimitRemaining(routing.WithModelAttributes(context.Background(), &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}), tt.requestedModel) > 0
 			if result != tt.expected {
 				t.Errorf("isModelRateLimited(%q) = %v, want %v", tt.requestedModel, result, tt.expected)
 			}
@@ -350,8 +350,8 @@ func TestIsModelRateLimited_OpenAIImageGenerationIntentBlocksTextModelImageTool(
 		},
 	}
 
-	require.False(t, (ModelPolicy{Record: provider}).Limited(context.Background(), "gpt-5.4"))
-	require.True(t, (ModelPolicy{Record: provider}).Limited(requeststate.WithOpenAIImageGenerationIntent(context.Background()), "gpt-5.4"))
+	require.False(t, (ModelPolicy{Record: provider}).LimitRemaining(context.Background(), "gpt-5.4") > 0)
+	require.True(t, (ModelPolicy{Record: provider}).LimitRemaining(requeststate.WithOpenAIImageGenerationIntent(context.Background()), "gpt-5.4") > 0)
 }
 
 // TestIsModelRateLimited_Antigravity_ThinkingAffectsModelKey limits the
@@ -373,7 +373,7 @@ func TestIsModelRateLimited_Antigravity_ThinkingAffectsModelKey(t *testing.T) {
 	}
 
 	ctx := requeststate.WithThinkingEnabled(context.Background(), true)
-	if !(ModelPolicy{Record: provider}).Limited(ctx, "claude-sonnet-4-5") {
+	if (ModelPolicy{Record: provider}).LimitRemaining(ctx, "claude-sonnet-4-5") <= 0 {
 		t.Errorf("expected model to be rate limited")
 	}
 }
@@ -646,8 +646,6 @@ func TestIsModelRateLimited_AnthropicFableFamilyKey(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.requestedModel, func(t *testing.T) {
-			got := (ModelPolicy{Record: provider}).Limited(context.Background(), tc.requestedModel)
-			require.Equal(t, tc.expected, got)
 			remaining := (ModelPolicy{Record: provider}).LimitRemaining(context.Background(), tc.requestedModel)
 			require.Equal(t, tc.expected, remaining > 0)
 		})
@@ -703,10 +701,10 @@ func TestMixedOutputKeepsTextRequestsOutsideImageCooldown(t *testing.T) {
 	ctx := routing.WithModelAttributes(context.Background(), service)
 	value := &providercore.Record{Platform: "openai", Extra: map[string]any{"model_rate_limits": map[string]any{providercore.OpenAIImageGenerationRateLimitKey: map[string]any{"rate_limit_reset_at": time.Now().Add(time.Hour).Format(time.RFC3339)}}}}
 	policy := ModelPolicy{Record: value}
-	if policy.Limited(ctx, "mixed-output") {
+	if policy.LimitRemaining(ctx, "mixed-output") > 0 {
 		t.Fatal("image capability alone restricted an ordinary text request")
 	}
-	if !policy.Limited(requeststate.WithOpenAIImageGenerationIntent(ctx), "mixed-output") {
+	if policy.LimitRemaining(requeststate.WithOpenAIImageGenerationIntent(ctx), "mixed-output") <= 0 {
 		t.Fatal("explicit image intent bypassed the shared image cooldown")
 	}
 }

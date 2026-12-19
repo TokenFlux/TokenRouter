@@ -128,7 +128,7 @@ func TestOpenAIResetQuotaRecoveryFailureStopsPostProcessing(t *testing.T) {
 	status, envelope := performOpenAIQuotaResetRequest(t, handler, nil)
 
 	require.Equal(t, http.StatusOK, status)
-	require.Equal(t, OpenAIQuotaResetWarningProviderRecoveryFailed, envelope.Data.WarningCode)
+	require.Equal(t, providercore.OpenAIQuotaResetWarningProviderRecoveryFailed, envelope.Data.WarningCode)
 	require.False(t, envelope.Data.ProviderStateRecovered)
 	require.Zero(t, quota.queryCalls)
 	require.Zero(t, quota.cacheCalls)
@@ -153,7 +153,7 @@ func TestOpenAIResetQuotaCacheFailureStillReturnsRecoveredProvider(t *testing.T)
 	status, envelope := performOpenAIQuotaResetRequest(t, handler, nil)
 
 	require.Equal(t, http.StatusOK, status)
-	require.Equal(t, OpenAIQuotaResetWarningCacheRefreshFailed, envelope.Data.WarningCode)
+	require.Equal(t, providercore.OpenAIQuotaResetWarningCacheRefreshFailed, envelope.Data.WarningCode)
 	require.True(t, envelope.Data.ProviderStateRecovered)
 	require.False(t, envelope.Data.CacheRefreshed)
 	require.Nil(t, envelope.Data.Quota)

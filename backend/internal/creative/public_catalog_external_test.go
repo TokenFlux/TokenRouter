@@ -12,7 +12,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
-	creativeprovider "github.com/TokenFlux/TokenRouter/internal/creative/provider"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -29,7 +29,7 @@ func TestCreativeCatalogueIncludesGroupMappingTargets(t *testing.T) {
 	for _, source := range []string{"draw-alias", "draw-*"} {
 		t.Run(source, func(t *testing.T) {
 			value := &providercore.Record{Platform: creative.PlatformOpenAI, Type: "apikey", Status: "active", Schedulable: true, Credentials: map[string]any{}}
-			service := &creative.Public{Attributes: &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}, ProviderRepo: creativeCatalogTestProviders{[]creative.CatalogProvider{creativeprovider.CatalogProvider(value)}}}
+			service := &creative.Public{Attributes: &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}, ProviderRepo: creativeCatalogTestProviders{[]creative.CatalogProvider{creativeCatalogProviderForTest(value)}}}
 			group := &creative.GroupView{ID: 1, Operations: map[string][]string{creative.PlatformOpenAI: {creative.CreativeOperationGenerate}}, RoutingPolicy: routing.GroupRoutingPolicy{Enabled: true, ModelMapping: map[string]string{source: "gpt-image-2"}}}
 			models, err := service.CreativeModelsForGroup(context.Background(), group)
 			require.NoError(t, err)
@@ -48,7 +48,7 @@ func TestCreativeCatalogueIncludesGroupMappingTargets(t *testing.T) {
 
 			group.RoutingPolicy.RestrictModels = false
 			value.Credentials["model_whitelist"] = []string{"other-model"}
-			service.ProviderRepo = creativeCatalogTestProviders{[]creative.CatalogProvider{creativeprovider.CatalogProvider(value)}}
+			service.ProviderRepo = creativeCatalogTestProviders{[]creative.CatalogProvider{creativeCatalogProviderForTest(value)}}
 			models, err = service.CreativeModelsForGroup(context.Background(), group)
 			require.NoError(t, err)
 			require.NotContains(t, models, "gpt-image-2")
@@ -60,10 +60,10 @@ func TestCreativeCatalogueIncludesGroupMappingTargets(t *testing.T) {
 // OpenAI, Grok and an unsupported platform. The assertions retain OpenAI
 // inpainting, two operations for Gemini/Grok and nil for Anthropic.
 func TestCreativeOperationsForPlatform(t *testing.T) {
-	require.Equal(t, []string{"generate", "edit"}, creative.CreativeOperationsForPlatform(capability.PlatformGemini))
-	require.Equal(t, []string{"generate", "edit", "inpaint"}, creative.CreativeOperationsForPlatform(capability.PlatformOpenAI))
-	require.Equal(t, []string{"generate", "edit"}, creative.CreativeOperationsForPlatform(capability.PlatformGrok))
-	require.Nil(t, creative.CreativeOperationsForPlatform(capability.PlatformAnthropic))
+	require.Equal(t, []string{"generate", "edit"}, gatewayimage.OperationsForPlatform(capability.PlatformGemini))
+	require.Equal(t, []string{"generate", "edit", "inpaint"}, gatewayimage.OperationsForPlatform(capability.PlatformOpenAI))
+	require.Equal(t, []string{"generate", "edit"}, gatewayimage.OperationsForPlatform(capability.PlatformGrok))
+	require.Nil(t, gatewayimage.OperationsForPlatform(capability.PlatformAnthropic))
 }
 
 // TestCreativeGrokDefaultImageCandidates queries a Grok provider with empty
@@ -505,7 +505,7 @@ func TestCreativeMixedGroupCatalog(t *testing.T) {
 // than present a successfully resolved empty model list to the user.
 func TestCreativeCatalogueReturnsAttributeFailure(t *testing.T) {
 	value := &providercore.Record{Platform: creative.PlatformOpenAI, Type: "apikey", Status: "active", Schedulable: true, Credentials: map[string]any{"model_whitelist": []string{"gpt-image-2"}}}
-	service := &creative.Public{Attributes: &routing.ModelAttributeService{Repo: creativeAttributeFailureRepo{}, Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}, ProviderRepo: creativeCatalogTestProviders{[]creative.CatalogProvider{creativeprovider.CatalogProvider(value)}}}
+	service := &creative.Public{Attributes: &routing.ModelAttributeService{Repo: creativeAttributeFailureRepo{}, Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}, ProviderRepo: creativeCatalogTestProviders{[]creative.CatalogProvider{creativeCatalogProviderForTest(value)}}}
 	group := &creative.GroupView{ID: 1, Operations: map[string][]string{creative.PlatformOpenAI: {creative.CreativeOperationGenerate}}}
 	models, err := service.CreativeModelsForGroup(context.Background(), group)
 	require.ErrorContains(t, err, "MODEL_ATTRIBUTES_UNAVAILABLE")

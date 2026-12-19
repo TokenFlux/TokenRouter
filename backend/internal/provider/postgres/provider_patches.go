@@ -494,20 +494,6 @@ func stripCodexFingerprintSeedFromExtraUpdate(extra map[string]any) map[string]a
 	return stripped
 }
 
-// ShouldEnqueueSchedulerOutboxForExtraUpdates reports whether any supplied key
-// requires durable scheduler propagation (SchedulerSyncMetaOnly or
-// SchedulerSyncBucket) according to provider's three-state field policy.
-func ShouldEnqueueSchedulerOutboxForExtraUpdates(updates map[string]any) bool {
-	return acctcore.SchedulerSyncModeForExtraUpdates(updates) != acctcore.SchedulerSyncNone
-}
-
-// IsSchedulerNeutralExtraKey reports whether key has SchedulerSyncNone in
-// provider's three-state field policy (absent from slim scheduler metadata and
-// requiring no outbox event).
-func IsSchedulerNeutralExtraKey(key string) bool {
-	return acctcore.LookupExtraSchedulerSyncMode(key) == acctcore.SchedulerSyncNone
-}
-
 // usageMonitorIdentityExtraPatch reports whether the patch mentions
 // usage-query or TLS identity settings. Presence triggers invalidation even
 // when the supplied value is nil or unchanged, because the snapshot belongs

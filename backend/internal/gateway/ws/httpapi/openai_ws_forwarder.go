@@ -38,16 +38,11 @@ import (
 // the response ID's first group so follow-up HTTP or WebSocket requests can
 // verify same-user ownership and group isolation.
 
-// Handshake state and diagnostic limits identify retained turn metadata and bound
-// payload summaries; idle and store mode values name session transport policies.
+// Handshake state identifies retained turn metadata; idle timeout configures
+// relay lifecycle fallback.
 const (
 	openAIWSTurnStateHeader               = "x-codex-turn-state" // opaque continuation state header
-	openAIWSPayloadKeySizeTopN            = 6                    // largest payload fields reported
 	openAIWSPassthroughIdleTimeoutDefault = time.Hour            // fallback relay idle duration
-
-	openAIWSStoreDisabledConnModeStrict   = "strict"   // require saved connection affinity
-	openAIWSStoreDisabledConnModeAdaptive = "adaptive" // adapt after selected transport failures
-	openAIWSStoreDisabledConnModeOff      = "off"      // disable forced connection replacement
 )
 
 // openAIWSIngressPreflightPingIdle delays pooled health probes after a clean turn

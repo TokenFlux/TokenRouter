@@ -28,8 +28,3 @@ func FormatPixelDimensions(width, height int) string {
 func ValidateCustomDimensions(width, height int, spec *modelcatalog.CustomImageSizeCapabilities) error {
 	return gatewayimage.ValidateCustomDimensions(width, height, spec)
 }
-
-// ExecutionRouteSupportsImageSize reports whether media accepts imageSize.
-func ExecutionRouteSupportsImageSize(media *modelcatalog.MediaCapabilities, imageSize string) bool {
-	return gatewayimage.ExecutionRouteSupportsImageSize(media, imageSize)
-}

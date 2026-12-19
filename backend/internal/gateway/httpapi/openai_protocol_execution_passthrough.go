@@ -28,14 +28,6 @@ import (
 // identify rejected instructions and timeout headers without choosing the
 // outer provider-retry loop.
 
-// Passthrough runs one provider attempt with its canonical image-intent bytes,
-// model and client stream preference. Keep c and the bound services available
-// until synchronous reading finishes; the shared runner owns response
-// recovery, and returned observations can accompany an error.
-func (s *OpenAITextExecutor) Passthrough(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, body, canonicalImageIntentBody []byte, reqModel string, attemptImageIntentInvalidated bool, reasoningEffort *string, reqStream bool, startTime time.Time, tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult) (*gatewayexecution.Observation, error) {
-	return s.passthroughWithPreludeState(ctx, c, provider, body, canonicalImageIntentBody, reqModel, attemptImageIntentInvalidated, reasoningEffort, reqStream, startTime, "", false, false, tlsRouterMatch...)
-}
-
 // passthroughWithPreludeState runs one passthrough attempt while forwarding
 // compatibility markers already satisfied during PreparePrelude.
 func (s *OpenAITextExecutor) passthroughWithPreludeState(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, body, canonicalImageIntentBody []byte, reqModel string, attemptImageIntentInvalidated bool, reasoningEffort *string, reqStream bool, startTime time.Time, sanitizedSchemasPlatform string, sanitizedReasoningReplay, sanitizedInputItemIDs bool, tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult) (*gatewayexecution.Observation, error) {

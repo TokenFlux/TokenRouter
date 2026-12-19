@@ -7,23 +7,11 @@ import (
 )
 
 // group.go defines and validates the client protocols and Claude Code client
-// surfaces available for group admission and candidate filtering.
+// restrictions available for group admission and candidate filtering.
 // Group client admission is independent of provider platform selection. Public
 // entries come from the protocol catalogue, excluding upstream-only operations,
 // so mixed groups can expose the same ordered choices while provider route
-// resolution decides which candidates can execute each request. Claude Code
-// surface aliases expose the protocol package's canonical categories to
-// scheduling and routing callers that depend only on capability rules.
-
-// Claude Code client-surface aliases forward the persisted protocol identifiers
-// to routing and scheduler consumers.
-const (
-	ClaudeCodeClientCLI     = protocol.ClaudeCodeClientCLI     // interactive and remote terminal CLI
-	ClaudeCodeClientDesktop = protocol.ClaudeCodeClientDesktop // Claude Desktop Code and local-agent workspaces
-	ClaudeCodeClientVSCode  = protocol.ClaudeCodeClientVSCode  // VS Code and IDE extension harnesses
-	ClaudeCodeClientSDK     = protocol.ClaudeCodeClientSDK     // TypeScript, Python, and CLI Agent SDK runners
-	ClaudeCodeClientOther   = protocol.ClaudeCodeClientOther   // GitHub Action, MCP, remote, and other official surfaces
-)
+// resolution decides which candidates can execute each request.
 
 // canonicalGroupClientProtocols retains public protocol catalogue order for
 // group selection and validation; upstream-only identifiers stay outside this
@@ -92,24 +80,6 @@ func buildCanonicalGroupClientProtocols() []ProtocolID {
 		}
 	}
 	return out
-}
-
-// AllClaudeCodeClientTypes returns all canonical Claude Code client surfaces in
-// deterministic persistence order.
-func AllClaudeCodeClientTypes() []ClaudeCodeClientType {
-	return protocol.AllClaudeCodeClientTypes()
-}
-
-// NormalizeClaudeCodeClientTypes validates, deduplicates, and orders client
-// surfaces using the protocol package's canonical rules.
-func NormalizeClaudeCodeClientTypes(values []ClaudeCodeClientType) ([]ClaudeCodeClientType, error) {
-	return protocol.NormalizeClaudeCodeClientTypes(values)
-}
-
-// AllowsClaudeCodeClient delegates client-restriction allowlist evaluation to
-// the shared protocol predicate.
-func AllowsClaudeCodeClient(restricted bool, allowed []ClaudeCodeClientType, detected ClaudeCodeClientType) bool {
-	return protocol.AllowsClaudeCodeClient(restricted, allowed, detected)
 }
 
 // SupportedGroupClientProtocols returns a new slice of public protocol

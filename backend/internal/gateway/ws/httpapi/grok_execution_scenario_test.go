@@ -126,10 +126,10 @@ func TestGrokRuntimeModelKeysUseFinalUpstreamID(t *testing.T) {
 	require.Equal(t, "grok", gatewayprovider.ExecutionModelPolicy(provider).CanonicalSchedulingModel("grok"))
 	require.Equal(t, "grok-latest", gatewayprovider.ExecutionModelPolicy(provider).CanonicalSchedulingModel("client-alias"))
 	require.Equal(t, []string{"grok"}, gatewayprovider.ExecutionModelPolicy(provider).LimitKeys(context.Background(), "grok"))
-	require.Equal(t, "grok", (&provideradapter.ModelHealth{}).LimitKey(gatewayprovider.ExecutionRecord(provider), "grok", nil))
+	require.Equal(t, "grok", (&provideradapter.ModelHealth{}).LimitKeyForEffort(gatewayprovider.ExecutionRecord(provider), "grok", "", nil))
 	// Health receives an already resolved upstream ID; this mapping would select
 	// another model if applied again, so the default-model key stays unchanged.
-	require.Equal(t, grok.DefaultResponsesModel, (&provideradapter.ModelHealth{}).LimitKey(gatewayprovider.ExecutionRecord(provider), grok.DefaultResponsesModel, nil))
+	require.Equal(t, grok.DefaultResponsesModel, (&provideradapter.ModelHealth{}).LimitKeyForEffort(gatewayprovider.ExecutionRecord(provider), grok.DefaultResponsesModel, "", nil))
 }
 
 // TestGrokModelNotFoundWritesFinalUpstreamID supplies model_not_found for an

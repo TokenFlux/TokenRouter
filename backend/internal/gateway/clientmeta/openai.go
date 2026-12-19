@@ -43,13 +43,6 @@ const (
 // Codex recognition tables distinguish embedded compatibility markers from
 // exact originator names, and the version pattern extracts reported engine releases.
 var (
-	// CodexCLIUserAgentPrefixes lists historical CLI User-Agent prefixes.
-	// Examples include "codex_vscode/1.0.0" and "codex_cli_rs/0.1.2".
-	CodexCLIUserAgentPrefixes = []string{
-		"codex_vscode/",
-		"codex_cli_rs/",
-	}
-
 	// CodexOfficialClientUserAgentPrefixes lists recognized client User-Agent
 	// prefixes. The space in the Codex family prefix is handled separately by
 	// codexOfficialClientFamilyPrefix.

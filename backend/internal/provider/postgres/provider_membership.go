@@ -5,12 +5,9 @@ import (
 	"errors"
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
-	dbgroup "github.com/TokenFlux/TokenRouter/ent/group"
 	dbprovider "github.com/TokenFlux/TokenRouter/ent/provider"
 	dbprovidergroup "github.com/TokenFlux/TokenRouter/ent/providergroup"
-	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	acctcore "github.com/TokenFlux/TokenRouter/internal/provider"
-	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
 
 // provider_membership.go deletes providers and replaces their group
@@ -87,57 +84,6 @@ func (r *ProviderStore) Delete(ctx context.Context, id int64) error {
 	}
 	r.dropSnapshot(ctx, id)
 	return nil
-}
-
-// AddToGroup saves one provider/group membership and its affected-group event
-// inside one transaction.
-func (r *ProviderStore) AddToGroup(ctx context.Context, providerID, groupID int64) error {
-	_, err := r.runInProviderTx(ctx, func(txCtx context.Context, client *dbent.Client, exec postgresinfra.Executor) error {
-		if _, err := client.ProviderGroup.Create().
-			SetProviderID(providerID).
-			SetGroupID(groupID).
-			Save(txCtx); err != nil {
-			return err
-		}
-		return r.enqueue(txCtx, exec, ProviderGroupsChanged, &providerID, nil, r.groupPayload([]int64{groupID}))
-	})
-	return err
-}
-
-// RemoveFromGroup deletes the matching membership pair and writes its
-// affected-group event inside one transaction.
-func (r *ProviderStore) RemoveFromGroup(ctx context.Context, providerID, groupID int64) error {
-	_, err := r.runInProviderTx(ctx, func(txCtx context.Context, client *dbent.Client, exec postgresinfra.Executor) error {
-		if _, err := client.ProviderGroup.Delete().
-			Where(
-				dbprovidergroup.ProviderIDEQ(providerID),
-				dbprovidergroup.GroupIDEQ(groupID),
-			).
-			Exec(txCtx); err != nil {
-			return err
-		}
-		return r.enqueue(txCtx, exec, ProviderGroupsChanged, &providerID, nil, r.groupPayload([]int64{groupID}))
-	})
-	return err
-}
-
-// GetGroups returns converted groups currently linked to the requested
-// provider ID.
-func (r *ProviderStore) GetGroups(ctx context.Context, providerID int64) ([]accessview.GroupConfig, error) {
-	groups, err := r.client.Group.Query().
-		Where(
-			dbgroup.HasProvidersWith(dbprovider.IDEQ(providerID)),
-		).
-		All(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	outGroups := make([]accessview.GroupConfig, 0, len(groups))
-	for i := range groups {
-		outGroups = append(outGroups, *r.options.Group(groups[i]))
-	}
-	return outGroups, nil
 }
 
 // UpdateConfigurationWithGroups merges declared configuration fields and

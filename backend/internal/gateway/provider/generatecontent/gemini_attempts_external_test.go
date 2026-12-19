@@ -1312,7 +1312,7 @@ func TestGeminiToolCallReplayAcrossProtocols(t *testing.T) {
 				var err error
 				switch protocol {
 				case "messages":
-					_, err = executor.Forward(t.Context(), c, provider, []byte(initialBody))
+					_, err = executor.ForwardConverted(t.Context(), c, provider, protocolcore.ProtocolAnthropicMessages, []byte(initialBody))
 				case "responses":
 					_, err = executor.ForwardConverted(t.Context(), c, provider, protocolcore.ProtocolOpenAIResponses, []byte(initialBody))
 				case "chat":
@@ -1414,7 +1414,7 @@ func TestGeminiToolCallReplayAcrossProtocols(t *testing.T) {
 						var err error
 						switch protocol {
 						case "messages":
-							_, err = executor.Forward(t.Context(), c, provider, []byte(body))
+							_, err = executor.ForwardConverted(t.Context(), c, provider, protocolcore.ProtocolAnthropicMessages, []byte(body))
 						case "responses":
 							_, err = executor.ForwardConverted(t.Context(), c, provider, protocolcore.ProtocolOpenAIResponses, []byte(body))
 						case "chat":

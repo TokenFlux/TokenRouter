@@ -279,7 +279,7 @@ func TestOpenAIGatewayService_SelectProviderWithScheduler_DBFreshGroupRecheckRel
 		{Provider: scope.provider(stalePrimary), LoadInfo: &schedulercore.ProviderLoadInfo{ProviderID: stalePrimary.Record.ID}},
 		{Provider: scope.provider(staleBackup), LoadInfo: &schedulercore.ProviderLoadInfo{ProviderID: staleBackup.Record.ID}},
 	}
-	result, _, err := core.TryOrderBounded(ctx, schedulercore.PlatformSelectionInput{GroupID: &groupID, Platform: capability.PlatformOpenAI, RequestedModel: "gpt-5.1"}, candidates)
+	result, _, err := core.TryOrder(ctx, schedulercore.PlatformSelectionInput{GroupID: &groupID, Platform: capability.PlatformOpenAI, RequestedModel: "gpt-5.1"}, candidates, schedulercore.NewProbeBudget())
 	selection := scope.restore(result)
 
 	require.NoError(t, err)

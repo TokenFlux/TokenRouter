@@ -79,22 +79,6 @@ func CodexToolNameReverseFromContext(c *gin.Context) map[string]string {
 	return responseTools(c, false).CodexNames(false)
 }
 
-// OpenAIWSFrameHasExplicitToolDeclarations reports present root tools or input
-// additional_tools declarations. Presence includes empty or null tools fields,
-// and additional_tools labels are trimmed and compared case-insensitively;
-// callers normalize any nested response envelope before this check.
-func OpenAIWSFrameHasExplicitToolDeclarations(frame []byte) bool {
-	if gjson.GetBytes(frame, "tools").Exists() {
-		return true
-	}
-	for _, item := range gjson.GetBytes(frame, "input").Array() {
-		if strings.EqualFold(strings.TrimSpace(item.Get("type").String()), "additional_tools") && item.Get("tools").Exists() {
-			return true
-		}
-	}
-	return false
-}
-
 // RestoreCodexToolNamesFromContext restores supported response tool nodes using
 // current request state. Session-created or session-updated payload types
 // select future-session names; other payloads select active-turn names. The

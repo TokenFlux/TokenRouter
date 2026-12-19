@@ -25,13 +25,12 @@ func TestPreparedModelRulesParity(t *testing.T) {
 			}}
 			snapshot := PrepareModelRules(record, defaults, rules)
 			for _, model := range []string{"", "known", "KNOWN", " known ", "alias", " alias ", "gpt-new", "gpt-special-new", "empty-target", "unknown", "foreign-model", "blocked-site", "known-alias", "S", "s", "ſ", "σ", "ς", "Σ", "K", "k", "K", "İ", "i", "I", "ı"} {
-				require.Equal(t, record.IsModelSupported(model, defaults, rules), snapshot.Supports(model), "platform=%s whitelist=%v model=%s", platform, whitelist, model)
+				require.Equal(t, record.IsModelSupported(model, defaults, rules), snapshot.SupportsForEffort(model, ""), "platform=%s whitelist=%v model=%s", platform, whitelist, model)
 				require.Equal(t, record.FinalModelWhitelisted(model, defaults, rules), snapshot.FinalModelWhitelisted(model), "platform=%s whitelist=%v model=%s", platform, whitelist, model)
 				mapped, matched := ResolveMappedModel(ResolveModelMapping(record, defaults), model)
-				got, gotMatch := snapshot.ResolveMappedModel(model)
+				got, gotMatch, _ := snapshot.ResolveMappedModelForEffort(model, "")
 				require.Equal(t, mapped, got)
 				require.Equal(t, matched, gotMatch)
-				require.Equal(t, ResolveForwardMappedModel(record, model, defaults), snapshot.ForwardMappedModel(model))
 			}
 			require.Equal(t, record.GetConfiguredRequestModels(defaults), snapshot.ConfiguredModels())
 		}
@@ -52,9 +51,11 @@ func TestPreparedModelRulesOwnConfiguration(t *testing.T) {
 	copy["alias"] = "copy-change"
 	models := snapshot.ConfiguredModels()
 	models[0] = "copy-change"
-	require.True(t, snapshot.Supports("alias"))
-	require.False(t, snapshot.Supports("changed"))
-	require.Equal(t, "known", snapshot.ForwardMappedModel("alias"))
+	require.True(t, snapshot.SupportsForEffort("alias", ""))
+	require.False(t, snapshot.SupportsForEffort("changed", ""))
+	mapped, matched, _ := snapshot.ResolveMappedModelForEffort("alias", "")
+	require.True(t, matched)
+	require.Equal(t, "known", ForwardMappedTarget("alias", mapped, matched))
 	require.ElementsMatch(t, []string{"known", "alias"}, snapshot.ConfiguredModels())
 }
 
@@ -70,7 +71,7 @@ func TestPreparedModelRulesReadDefaultsOnce(t *testing.T) {
 	record := &Record{Platform: PlatformAntigravity}
 	snapshot := PrepareModelRules(record, defaults, ModelPlatformRules{})
 	for range 100 {
-		require.True(t, snapshot.Supports("alias"))
+		require.True(t, snapshot.SupportsForEffort("alias", ""))
 		require.True(t, snapshot.FinalModelWhitelisted("known"))
 		_ = snapshot.ConfiguredModels()
 	}
@@ -106,7 +107,6 @@ func TestPreparedModelRulesEffortMapping(t *testing.T) {
 	require.False(t, snapshot.SupportsForEffort("claude-opus-5-5", "medium"))
 	require.False(t, snapshot.SupportsForEffort("claude-opus-5-5", ""))
 	require.False(t, record.IsModelSupported("claude-opus-5-5", ModelMappingDefaults{}, ModelPlatformRules{}))
-	require.True(t, snapshot.SupportsAnyEffort("claude-opus-5-5"))
 
 	target, matched, effortMatched := snapshot.ResolveMappedModelForEffort("claude-opus-5-5", "HIGH")
 	require.True(t, matched)
@@ -132,7 +132,7 @@ func TestPreparedModelRules_ExactBeatsUntrimmedWildcard(t *testing.T) {
 	got, ok := ResolveMappedModel(mapping, " gpt-4")
 	require.True(t, ok)
 	require.Equal(t, "exact", got)
-	sgot, sok := snapshot.ResolveMappedModel(" gpt-4")
+	sgot, sok, _ := snapshot.ResolveMappedModelForEffort(" gpt-4", "")
 	require.Equal(t, ok, sok)
 	require.Equal(t, got, sgot)
 }

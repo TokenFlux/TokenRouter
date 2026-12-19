@@ -205,16 +205,6 @@ func IsCompositeKeyModelListEndpoint(method, path string) bool {
 	}
 }
 
-// IsCompositeKeyBillingBypassEndpoint identifies reads of existing data that bypass consumption checks.
-// Usage and video task reads can operate after consumption eligibility ends.
-// Model lists still require key quota, balance, and subscription checks.
-func IsCompositeKeyBillingBypassEndpoint(method, path string) bool {
-	if IsAPIKeyUsageRequest(method, path) {
-		return true
-	}
-	return IsGrokVideoTaskRead(method, path)
-}
-
 // IsGrokVideoTaskRead identifies video queries authorized by task ownership rather than a request model.
 // It recognizes GET paths beneath the versioned or unversioned video prefix,
 // including content reads; handlers separately validate the referenced task and its owner.

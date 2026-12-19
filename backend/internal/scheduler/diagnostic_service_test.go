@@ -53,13 +53,15 @@ func TestDiagnosticPolicySignalsOnlyReturnsContextualOrEnabledStrategies(t *test
 // the absence of a forced provider.
 func TestDiagnosticWeightedPreviousResponseIsIgnoredOutsideOpenAI(t *testing.T) {
 	group := &DiagnosticGroup{ID: 602, Advanced: true}
-	outcome := diagnosticHardStickyPolicyOutcome(
+	outcome := diagnosticHardStickyPolicyOutcomeAt(
 		[]*DiagnosticProvider{{ID: 99, Platform: capability.PlatformGemini}},
 		group,
 		AdvancedSchedulerScoreDiagnosticRequest{PreviousResponseProviderID: 99, StickyProviderID: 99},
 		policy.EffectiveSettings{StickyWeightedEnabled: true},
 		nil,
 		policy.StickyEscapeConfig{},
+		time.Time{},
+		"",
 	)
 
 	require.Zero(t, outcome.forcedProviderID)

@@ -102,7 +102,8 @@ func TestShouldEmulateWebSearch_NilManager(t *testing.T) {
 
 	svc := NewSearchTools(settingSvc, nil)
 	provider := newSearchProviderPolicy(searchtools.ModeEnabled)
-	require.False(t, svc.ShouldEmulate(context.Background(), searchtools.PolicyInput{Body: webSearchToolBody, Mode: SearchProviderMode(provider), Platform: provider.Platform, GroupID: nil}))
+	_, ok := svc.ResolveSearcher(context.Background(), searchtools.PolicyInput{Body: webSearchToolBody, Mode: SearchProviderMode(provider), Platform: provider.Platform, GroupID: nil})
+	require.False(t, ok)
 }
 
 // TestShouldEmulateWebSearch_NotOnlyWebSearchTool publishes an active search
@@ -118,7 +119,8 @@ func TestShouldEmulateWebSearch_NotOnlyWebSearchTool(t *testing.T) {
 
 	svc := NewSearchTools(settingSvc, nil)
 	provider := newSearchProviderPolicy(searchtools.ModeEnabled)
-	require.False(t, svc.ShouldEmulate(context.Background(), searchtools.PolicyInput{Body: nonWebSearchToolBody, Mode: SearchProviderMode(provider), Platform: provider.Platform, GroupID: nil}))
+	_, ok := svc.ResolveSearcher(context.Background(), searchtools.PolicyInput{Body: nonWebSearchToolBody, Mode: SearchProviderMode(provider), Platform: provider.Platform, GroupID: nil})
+	require.False(t, ok)
 }
 
 // TestShouldEmulateWebSearch_GlobalDisabled publishes a search manager and
@@ -135,7 +137,8 @@ func TestShouldEmulateWebSearch_GlobalDisabled(t *testing.T) {
 	settingSvc := newSearchSettingsFixture(false, registry)
 	svc := NewSearchTools(settingSvc, nil)
 	provider := newSearchProviderPolicy(searchtools.ModeEnabled)
-	require.False(t, svc.ShouldEmulate(context.Background(), searchtools.PolicyInput{Body: webSearchToolBody, Mode: SearchProviderMode(provider), Platform: provider.Platform, GroupID: nil}))
+	_, ok := svc.ResolveSearcher(context.Background(), searchtools.PolicyInput{Body: webSearchToolBody, Mode: SearchProviderMode(provider), Platform: provider.Platform, GroupID: nil})
+	require.False(t, ok)
 }
 
 // TestShouldEmulateWebSearch_AccountDisabled publishes a search manager with
@@ -150,7 +153,8 @@ func TestShouldEmulateWebSearch_AccountDisabled(t *testing.T) {
 	settingSvc := newSearchSettingsFixture(true, registry)
 	svc := NewSearchTools(settingSvc, nil)
 	provider := newSearchProviderPolicy(searchtools.ModeDisabled)
-	require.False(t, svc.ShouldEmulate(context.Background(), searchtools.PolicyInput{Body: webSearchToolBody, Mode: SearchProviderMode(provider), Platform: provider.Platform, GroupID: nil}))
+	_, ok := svc.ResolveSearcher(context.Background(), searchtools.PolicyInput{Body: webSearchToolBody, Mode: SearchProviderMode(provider), Platform: provider.Platform, GroupID: nil})
+	require.False(t, ok)
 }
 
 // TestShouldEmulateWebSearch_ProviderEnabled publishes a manager with enabled
@@ -165,7 +169,8 @@ func TestShouldEmulateWebSearch_ProviderEnabled(t *testing.T) {
 	settingSvc := newSearchSettingsFixture(true, registry)
 	svc := NewSearchTools(settingSvc, nil)
 	provider := newSearchProviderPolicy(searchtools.ModeEnabled)
-	require.True(t, svc.ShouldEmulate(context.Background(), searchtools.PolicyInput{Body: webSearchToolBody, Mode: SearchProviderMode(provider), Platform: provider.Platform, GroupID: nil}))
+	_, ok := svc.ResolveSearcher(context.Background(), searchtools.PolicyInput{Body: webSearchToolBody, Mode: SearchProviderMode(provider), Platform: provider.Platform, GroupID: nil})
+	require.True(t, ok)
 }
 
 // TestShouldEmulateWebSearch_DefaultMode_GroupPolicyEnabled publishes search
@@ -190,7 +195,8 @@ func TestShouldEmulateWebSearch_DefaultMode_GroupPolicyEnabled(t *testing.T) {
 
 	provider := newSearchProviderPolicy(searchtools.ModeDefault)
 	groupID := int64(42)
-	require.True(t, svc.ShouldEmulate(context.Background(), searchtools.PolicyInput{Body: webSearchToolBody, Mode: SearchProviderMode(provider), Platform: provider.Platform, GroupID: &groupID}))
+	_, ok := svc.ResolveSearcher(context.Background(), searchtools.PolicyInput{Body: webSearchToolBody, Mode: SearchProviderMode(provider), Platform: provider.Platform, GroupID: &groupID})
+	require.True(t, ok)
 }
 
 // TestShouldEmulateWebSearch_DefaultMode_GroupPolicyDisabled supplies provider
@@ -215,7 +221,8 @@ func TestShouldEmulateWebSearch_DefaultMode_GroupPolicyDisabled(t *testing.T) {
 
 	provider := newSearchProviderPolicy(searchtools.ModeDefault)
 	groupID := int64(42)
-	require.False(t, svc.ShouldEmulate(context.Background(), searchtools.PolicyInput{Body: webSearchToolBody, Mode: SearchProviderMode(provider), Platform: provider.Platform, GroupID: &groupID}))
+	_, ok := svc.ResolveSearcher(context.Background(), searchtools.PolicyInput{Body: webSearchToolBody, Mode: SearchProviderMode(provider), Platform: provider.Platform, GroupID: &groupID})
+	require.False(t, ok)
 }
 
 // TestShouldEmulateWebSearch_DefaultMode_NilGroupID supplies enabled global
@@ -231,7 +238,8 @@ func TestShouldEmulateWebSearch_DefaultMode_NilGroupID(t *testing.T) {
 	svc := NewSearchTools(settingSvc, nil)
 	provider := newSearchProviderPolicy(searchtools.ModeDefault)
 	// Default mode disables emulation when no group is supplied.
-	require.False(t, svc.ShouldEmulate(context.Background(), searchtools.PolicyInput{Body: webSearchToolBody, Mode: SearchProviderMode(provider), Platform: provider.Platform, GroupID: nil}))
+	_, ok := svc.ResolveSearcher(context.Background(), searchtools.PolicyInput{Body: webSearchToolBody, Mode: SearchProviderMode(provider), Platform: provider.Platform, GroupID: nil})
+	require.False(t, ok)
 }
 
 // TestShouldEmulateWebSearch_DefaultMode_NilPricingConfigService supplies a
@@ -248,5 +256,6 @@ func TestShouldEmulateWebSearch_DefaultMode_NilPricingConfigService(t *testing.T
 	provider := newSearchProviderPolicy(searchtools.ModeDefault)
 	groupID := int64(42)
 	// Default mode disables emulation when pricing configuration is unavailable.
-	require.False(t, svc.ShouldEmulate(context.Background(), searchtools.PolicyInput{Body: webSearchToolBody, Mode: SearchProviderMode(provider), Platform: provider.Platform, GroupID: &groupID}))
+	_, ok := svc.ResolveSearcher(context.Background(), searchtools.PolicyInput{Body: webSearchToolBody, Mode: SearchProviderMode(provider), Platform: provider.Platform, GroupID: &groupID})
+	require.False(t, ok)
 }

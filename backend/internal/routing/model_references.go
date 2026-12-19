@@ -161,7 +161,7 @@ func (s *PricingConfigService) ResolveGroupModelPricingSnapshot(
 func resolveModelPricingFromCache(cache *pricingConfigCache, groupID int64, model string) (string, *ModelPricingEntry) {
 	lookup := func(name string) *ModelPricingEntry {
 		for _, candidate := range pricing.BuildModelIdentityCandidates(name) {
-			if entry := lookupPricing(cache, groupID, candidate, true); entry != nil {
+			if entry := lookupPricing(cache, groupID, candidate); entry != nil {
 				return entry
 			}
 		}

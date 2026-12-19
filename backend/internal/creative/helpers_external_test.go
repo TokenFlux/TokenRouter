@@ -21,7 +21,6 @@ import (
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
-	creativeprovider "github.com/TokenFlux/TokenRouter/internal/creative/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
@@ -32,6 +31,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/querycache"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
+	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
@@ -57,6 +58,13 @@ import (
 // same-workspace service fixtures, paired separately with their authenticated
 // user identity.
 const testCreativeWorkspaceID = "11111111-1111-4111-8111-111111111111"
+
+// creativeCatalogTestAdapter adapts a prepared provider record to creative.CatalogProvider in tests.
+type creativeCatalogTestAdapter struct {
+	*providercore.Record
+	models    *providercore.ModelRulesSnapshot
+	protocols capability.ProviderProtocols
+}
 
 // creativeManagedKeys adapts fixture managed-Key storage with copied input and
 // returned Key values.
@@ -324,13 +332,14 @@ type creativeFakeExecutor struct {
 // creativeWorkerFixture groups shared worker dependencies and the retained
 // state inspected by scenarios.
 type creativeWorkerFixture struct {
-	worker  *creative.CreativeRunWorker // bound fixture task worker
-	service *creative.Public            // bound public and result services
-	repo    *creativeFakeRunRepo        // shared task metadata fixture
-	store   *creativeFakeTransient      // shared transient byte fixture
-	billing *creativeFakeBillingRepo    // shared funds observation fixture
-	queue   *creativeFakeQueue          // shared queue action fixture
-	exec    *creativeFakeExecutor       // shared provider execution fixture
+	worker  *creative.CreativeRunWorker    // bound fixture task worker
+	opts    creative.CreativeWorkerOptions // worker options used to construct worker
+	service *creative.Public               // bound public and result services
+	repo    *creativeFakeRunRepo           // shared task metadata fixture
+	store   *creativeFakeTransient         // shared transient byte fixture
+	billing *creativeFakeBillingRepo       // shared funds observation fixture
+	queue   *creativeFakeQueue             // shared queue action fixture
+	exec    *creativeFakeExecutor          // shared provider execution fixture
 }
 
 // creativeUserCacheFixture supplies fixed user-slot admission and no-op
@@ -475,7 +484,7 @@ func (r creativeProviderReader) ListSchedulableByGroupIDAndPlatform(ctx context.
 		if value.Type == "" {
 			value.Type = "apikey"
 		}
-		out[i] = creativeprovider.CatalogProvider(value)
+		out[i] = creativeCatalogProviderForTest(value)
 	}
 	return out, nil
 }
@@ -1902,6 +1911,7 @@ func newCreativeWorkerFixture() *creativeWorkerFixture {
 	}
 	return &creativeWorkerFixture{
 		worker:  newCreativeWorkerFixtureForSources(queue, repo, store, exec, svc, opts),
+		opts:    opts,
 		service: svc,
 		repo:    repo,
 		store:   store,
@@ -1980,7 +1990,7 @@ func creativeProviderModelsForTest(t *testing.T, value *providercore.Record) []s
 		value.Type = "apikey"
 	}
 	value.Schedulable = true
-	svc := &creative.Public{Attributes: &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}, ProviderRepo: creativeCatalogTestProviders{[]creative.CatalogProvider{creativeprovider.CatalogProvider(value)}}}
+	svc := &creative.Public{Attributes: &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}, ProviderRepo: creativeCatalogTestProviders{[]creative.CatalogProvider{creativeCatalogProviderForTest(value)}}}
 
 	models, err := svc.CreativeModelsForGroup(context.Background(), &creative.GroupView{ID: 12, Operations: creative.OperationsForGroup(false, nil)})
 	require.NoError(t, err)
@@ -2002,6 +2012,47 @@ func byModel(models []creative.CreativeModelPublic, model string) creative.Creat
 		}
 	}
 	return creative.CreativeModelPublic{}
+}
+
+func creativeCatalogProviderForTest(value *providercore.Record) creative.CatalogProvider {
+	if value == nil {
+		return nil
+	}
+	rules := providercore.PrepareModelRules(value, provideradapter.ModelDefaults(), provideradapter.ModelRules(value))
+	return creativeCatalogTestAdapter{
+		Record:    value,
+		models:    rules,
+		protocols: value.RoutingSnapshot().Protocols(),
+	}
+}
+
+func (a creativeCatalogTestAdapter) GetModelMapping() map[string]string {
+	return a.models.Mapping()
+}
+
+func (a creativeCatalogTestAdapter) GetConfiguredRequestModels() []string {
+	return a.models.ConfiguredModels()
+}
+
+func (a creativeCatalogTestAdapter) IsModelSupported(model string) bool {
+	return a.models.SupportsForEffort(model, "")
+}
+
+func (a creativeCatalogTestAdapter) ResolveMappedModel(model string) (string, bool) {
+	mapped, matched, _ := a.models.ResolveMappedModelForEffort(model, "")
+	return mapped, matched
+}
+
+func (a creativeCatalogTestAdapter) PlatformID() string {
+	return a.Platform
+}
+
+func (a creativeCatalogTestAdapter) ResolveProtocol(source protocol.ProtocolID, fallbacks map[protocol.ProtocolID][]protocol.ProtocolID, intent protocol.ImageIntent) (protocol.ProtocolID, bool) {
+	return capability.ResolveRouteForIntent(a.protocols, source, fallbacks, intent)
+}
+
+func (a creativeCatalogTestAdapter) AttributeTarget(model string) modelrules.Target {
+	return a.ModelAttributeTarget(model, "")
 }
 
 // makeTestPNG encodes an RGBA image at the supplied dimensions and returns PNG

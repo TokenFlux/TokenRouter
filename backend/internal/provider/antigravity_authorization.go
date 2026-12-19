@@ -820,22 +820,6 @@ func (s *AntigravityAuthorization) ExchangeCode(ctx context.Context, input *Anti
 	return s.exchangeCode(operation, input)
 }
 
-// RefreshToken registers credential renewal and releases its activity on return.
-func (s *AntigravityAuthorization) RefreshToken(ctx context.Context, refreshToken, proxyURL string) (*AntigravityTokenInfo, error) {
-	operation, done, err := s.activity.begin(ctx, fmt.Errorf("antigravity authorization is stopped"))
-	if err != nil {
-		return nil, err
-	}
-	defer done()
-	return s.refreshToken(operation, refreshToken, proxyURL)
-}
-
-// ValidateRefreshToken registers renewal plus account validation without an
-// explicit project hint, delegating to ValidateRefreshTokenWithProject.
-func (s *AntigravityAuthorization) ValidateRefreshToken(ctx context.Context, refreshToken string, proxyID *int64) (*AntigravityTokenInfo, error) {
-	return s.ValidateRefreshTokenWithProject(ctx, refreshToken, "", proxyID)
-}
-
 // ValidateRefreshTokenWithProject registers renewal plus account validation
 // with an optional operator-supplied GCP Project ID hint.
 func (s *AntigravityAuthorization) ValidateRefreshTokenWithProject(ctx context.Context, refreshToken, projectID string, proxyID *int64) (*AntigravityTokenInfo, error) {

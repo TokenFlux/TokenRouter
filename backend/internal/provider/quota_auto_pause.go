@@ -222,20 +222,6 @@ func OpenAIQuotaWindowReset(extra map[string]any, window string, now time.Time) 
 	return resetAt != nil && !now.Before(*resetAt)
 }
 
-// ReadOpenAIQuotaUsedPercent reads the selected Codex window in percentage
-// points, returning zero when unavailable. A value of one means one percent;
-// the helper passes supported parsed numbers through without finite-value
-// validation.
-func ReadOpenAIQuotaUsedPercent(extra map[string]any, window string) float64 {
-	if len(extra) == 0 {
-		return 0
-	}
-	if value, ok := ResolveProviderExtraNumber(extra, "codex_"+window+"_used_percent"); ok {
-		return value
-	}
-	return 0
-}
-
 // ResolveQuotaAutoPauseThresholds returns the effective five-hour and
 // seven-day ratio limits in that order. Each parsed provider value is bounded
 // with quotaClamp; a nonpositive result independently inherits the

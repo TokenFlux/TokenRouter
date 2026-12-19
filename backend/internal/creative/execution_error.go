@@ -2,23 +2,16 @@ package creative
 
 import gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 
-// execution_error.go aliases the shared gateway/image failure classification
-// and zero-prompt-retention diagnostic helpers while keeping Creative Studio's
-// held-quota copy on DefaultCreativeErrorMessage.
+// execution_error.go aliases the shared gateway/image error codes and retry
+// helpers while keeping Creative Studio's held-quota copy on
+// DefaultCreativeErrorMessage.
 
 const (
-	CreativeErrorCodeContentPolicyBlocked  = gatewayimage.ErrorCodeContentPolicyBlocked
-	CreativeErrorCodeCopyrightBlocked      = gatewayimage.ErrorCodeCopyrightBlocked
-	CreativeErrorCodeModelNoImage          = gatewayimage.ErrorCodeModelNoImage
-	CreativeErrorCodeUnsupportedImage      = gatewayimage.ErrorCodeUnsupportedImage
-	CreativeErrorCodeInvalidParams         = gatewayimage.ErrorCodeInvalidParams
-	CreativeErrorCodeRateLimited           = gatewayimage.ErrorCodeRateLimited
-	CreativeErrorCodeUpstreamUnavailable   = gatewayimage.ErrorCodeUpstreamUnavailable
-	CreativeErrorCodeImageDownloadFailed   = gatewayimage.ErrorCodeImageDownloadFailed
-	CreativeErrorCodeImageResponseTooLarge = gatewayimage.ErrorCodeImageResponseTooLarge
-	CreativeErrorCodeImageOutputTooLarge   = gatewayimage.ErrorCodeImageOutputTooLarge
-	CreativeErrorCodeInvalidImageResponse  = gatewayimage.ErrorCodeInvalidImageResponse
-	CreativeErrorCodeInvalidImageOutput    = gatewayimage.ErrorCodeInvalidImageOutput
+	CreativeErrorCodeRateLimited         = gatewayimage.ErrorCodeRateLimited
+	CreativeErrorCodeUpstreamUnavailable = gatewayimage.ErrorCodeUpstreamUnavailable
+	CreativeErrorCodeImageDownloadFailed = gatewayimage.ErrorCodeImageDownloadFailed
+	CreativeErrorCodeImageOutputTooLarge = gatewayimage.ErrorCodeImageOutputTooLarge
+	CreativeErrorCodeInvalidImageOutput  = gatewayimage.ErrorCodeInvalidImageOutput
 )
 
 // CreativeUpstreamError aliases the shared gateway/image classified upstream error.
@@ -34,26 +27,6 @@ func CreativeImageResultError(code, message string) *CreativeUpstreamError {
 // credential and URL redaction applied to the formatted message.
 func CreativeNonRetryableError(format string, args ...any) *CreativeUpstreamError {
 	return gatewayimage.NonRetryableError(format, args...)
-}
-
-// CreativeHTTPStatusError classifies HTTP and transport failures into stable
-// diagnostic codes while sanitizing any upstream message without prompt context.
-func CreativeHTTPStatusError(statusCode int, message string) *CreativeUpstreamError {
-	return ClassifyCreativeUpstreamFailure(statusCode, "", "", message, "", statusCode == 0 || statusCode == 429 || statusCode >= 500)
-}
-
-// ClassifyCreativeUpstreamFailure maps upstream HTTP status, protocol error
-// code/type, and raw message text to a sanitized CreativeUpstreamError.
-func ClassifyCreativeUpstreamFailure(
-	statusCode int,
-	upstreamCode string,
-	upstreamType string,
-	rawMessage string,
-	prompt string,
-	retryableHint bool,
-) *CreativeUpstreamError {
-	classified := gatewayimage.ClassifyUpstreamFailure(statusCode, upstreamCode, upstreamType, rawMessage, prompt, retryableHint)
-	return withCreativeDefaultMessage(classified, classified.Message == gatewayimage.DefaultErrorMessage(classified.Code, classified.StatusCode))
 }
 
 func withCreativeDefaultMessage(err *CreativeUpstreamError, useDefault bool) *CreativeUpstreamError {
@@ -87,12 +60,6 @@ func DefaultCreativeErrorMessage(code string, statusCode int) string {
 		}
 		return "The upstream image service is temporarily unavailable. Held quota has been released."
 	}
-}
-
-// SanitizeCreativeDiagnosticMessage strips HTML or JSON dumps, credentials,
-// URLs, host literals, cloud project paths, and echoed user prompt substrings.
-func SanitizeCreativeDiagnosticMessage(rawMessage, prompt string) string {
-	return gatewayimage.SanitizeDiagnosticMessage(rawMessage, prompt)
 }
 
 // IsRetryableCreativeError reports whether err permits worker retry.

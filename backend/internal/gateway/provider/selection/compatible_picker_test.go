@@ -12,7 +12,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
@@ -2224,7 +2223,7 @@ func TestOpenAIGatewayService_OpenAIProviderSchedulerMetrics_DisabledNoOp(t *tes
 	svc := newCompatibleSelectionForTest(CompatibleDependencies{Reads: Reads{}, Shared: Shared{}}, nil)
 
 	ttft := 120
-	svc.ReportOpenAIProviderScheduleResult(&gatewayprovider.ExecutionProvider{Record: providercore.Record{Credentials: map[string]any{"model_whitelist": []string{"*"}}, LoadLocation: time.LoadLocation, ID: 10}}, "", true, &ttft)
+	svc.ReportOpenAIProviderScheduleResultForSelection(nil, 10, "", true, &ttft)
 	svc.RecordOpenAIProviderSwitch()
 
 	snapshot := svc.SnapshotOpenAIProviderSchedulerMetrics()
@@ -3139,27 +3138,6 @@ func TestOpenAIProviderScheduler_SkipsProviderBlockedForRequestedModel(t *testin
 	require.True(t, scheduler.isProviderRequestCompatible(context.Background(), provider, schedulercore.PlatformSelectionInput{RequestedModel: "gpt-5.6-sol"}))
 }
 
-// TestReportOpenAIProviderScheduleResult_SuccessClearsModelTransientState
-// records an active provider-model cooldown before successful dispatch
-// feedback. The same model becomes unblocked afterward, protecting recovery
-// independently of optional picker metrics.
-func TestReportOpenAIProviderScheduleResult_SuccessClearsModelTransientState(t *testing.T) {
-	svc := newCompatibleSelectionForTest(CompatibleDependencies{
-		Reads:          Reads{},
-		Shared:         Shared{},
-		ModelTransient: providercore.NewModelTransientState(128),
-	}, nil)
-
-	now := time.Now()
-	svc.modelTransient.RecordFailure(21636, "gpt-5.5", now)
-	svc.modelTransient.RecordFailure(21636, "gpt-5.5", now.Add(time.Millisecond))
-	require.True(t, svc.modelTransient.IsBlocked(21636, "gpt-5.5", now.Add(2*time.Millisecond)))
-
-	svc.ReportOpenAIProviderScheduleResult(&gatewayprovider.ExecutionProvider{Record: providercore.Record{Credentials: map[string]any{"model_whitelist": []string{"*"}}, LoadLocation: time.LoadLocation, ID: 21636}}, "gpt-5.5", true, nil)
-
-	require.False(t, svc.modelTransient.IsBlocked(21636, "gpt-5.5", now.Add(2*time.Millisecond)))
-}
-
 // TestReportOpenAIProviderScheduleResultForSelection_BasicClearsTransientState
 // reports failed and successful basic requests against an active model cooldown.
 // Success clears the cooldown while feedback stays unchanged and the picker
@@ -3300,29 +3278,6 @@ func TestReportOpenAIProviderScheduleResultForSelection_UsesCapturedFeedback(t *
 	require.Equal(t, int64(3), afterSuccess.ErrorSamples)
 	require.Equal(t, int64(2), afterSuccess.TTFTSamples)
 	require.False(t, svc.modelTransient.IsBlocked(providerID, "gpt-5.5", now.Add(2*time.Millisecond)))
-}
-
-// TestReportOpenAIProviderScheduleResult_SkipsContextCanceled reports raw and
-// wrapped context.Canceled failures for a tracked provider. Both calls must
-// return false and leave shared scheduler error samples untouched.
-func TestReportOpenAIProviderScheduleResult_SkipsContextCanceled(t *testing.T) {
-	providerID := int64(21641)
-	stats := schedulercore.NewRuntimeStats(time.Now)
-	stats.Report(providerID, true, intPtrForTest(100))
-	target := &gatewayprovider.ExecutionProvider{Record: providercore.Record{
-		ID: providerID, Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey,
-		Credentials: map[string]any{"model_whitelist": []string{"*"}}, LoadLocation: time.LoadLocation,
-	}}
-	svc := newCompatibleSelectionForTest(CompatibleDependencies{
-		Shared: Shared{Feedback: stats},
-	}, nil)
-
-	require.False(t, svc.ReportOpenAIProviderScheduleResult(target, "gemini-4-argon", false, nil, context.Canceled))
-	require.False(t, svc.ReportOpenAIProviderScheduleResult(target, "gemini-4-argon", false, nil, fmt.Errorf("wrapped: %w", context.Canceled)))
-
-	snap := stats.FeedbackSnapshot(providerID)
-	require.Equal(t, int64(1), snap.ErrorSamples)
-	require.InDelta(t, 0.0, snap.ErrorRate, 1e-12)
 }
 
 // TestOpenAIGatewayService_SelectProviderWithScheduler_SessionSticky_ForceHTTP
@@ -3960,7 +3915,7 @@ func TestOpenAIGatewayService_SchedulerWrappersAndDefaults(t *testing.T) {
 	svc := newCompatibleSelectionForTest(CompatibleDependencies{Reads: Reads{}, Shared: Shared{}}, nil)
 
 	ttft := 120
-	svc.ReportOpenAIProviderScheduleResult(&gatewayprovider.ExecutionProvider{Record: providercore.Record{Credentials: map[string]any{"model_whitelist": []string{"*"}}, LoadLocation: time.LoadLocation, ID: 10}}, "", true, &ttft)
+	svc.ReportOpenAIProviderScheduleResultForSelection(nil, 10, "", true, &ttft)
 	svc.RecordOpenAIProviderSwitch()
 	snapshot := svc.SnapshotOpenAIProviderSchedulerMetrics()
 	require.Equal(t, schedulercore.PlatformMetricsSnapshot{}, snapshot)
@@ -4525,36 +4480,4 @@ func TestDeletedProviderAffinityFallsBack(t *testing.T) {
 			require.Equal(t, int64(102), selected.Provider.Record.ID)
 		})
 	}
-}
-
-// TestReportOpenAIProviderScheduleResultDoesNotPolluteEWMA ensures the
-// deprecated selection-less reporter never writes default-alpha EWMA samples
-// into RuntimeStats and skips non-provider faults.
-func TestReportOpenAIProviderScheduleResultDoesNotPolluteEWMA(t *testing.T) {
-	provider := &gatewayprovider.ExecutionProvider{
-		Record: providercore.Record{
-			LoadLocation: time.LoadLocation,
-			ID:           9901,
-			Platform:     capability.PlatformOpenAI,
-			Type:         providercore.ProviderTypeAPIKey,
-			Schedulable:  true,
-		},
-	}
-	svc := newCompatibleSelectionForTest(CompatibleDependencies{
-		Shared: Shared{
-			Health:     gatewaytestkit.NewHealthObserver(gatewaytestkit.HealthInput{}),
-			Parameters: newAdvancedSchedulerParametersForTest(&config.Config{}, "true"),
-		},
-	}, &config.Config{})
-
-	require.False(t, svc.ReportOpenAIProviderScheduleResult(provider, "gpt-5", true, intPtrForTest(80)))
-	require.False(t, svc.ReportOpenAIProviderScheduleResult(provider, "gpt-5", false, nil, context.Canceled))
-	require.False(t, svc.ReportOpenAIProviderScheduleResult(provider, "gpt-5", false, nil, &failover.UpstreamFailoverError{
-		StatusCode: 500,
-		Scope:      failover.GatewayFailureScopeRequest,
-	}))
-	require.False(t, svc.ReportOpenAIProviderScheduleResult(provider, "gpt-5", false, nil, &failover.UpstreamFailoverError{
-		StatusCode: 502,
-	}))
-	require.Zero(t, svc.SnapshotOpenAIProviderSchedulerMetrics().RuntimeStatsProviderCount)
 }

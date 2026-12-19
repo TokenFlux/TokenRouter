@@ -18,19 +18,11 @@ import (
 // overrides for subsequent request matching.
 type ModelRoutingSnapshot struct {
 	// mapping and effortMapping hold constructor-copied one-hop alias tables
-	// read by Resolve and ResolveForEffort. effortMapping is indexed by
+	// read by ResolveForEffort. effortMapping is indexed by
 	// canonical reasoning effort label to source-model pattern to target model.
 	// A zero snapshot has nil tables and resolves requests as unmatched.
 	mapping       map[string]string            // retained model alias mapping
 	effortMapping map[string]map[string]string // canonical effort -> source -> target
-}
-
-// NewModelRoutingSnapshot copies an ordinary model mapping for subsequent
-// request matching. Nil and empty inputs retain their collection shape, and
-// later source-map edits cannot change the captured string entries used by
-// Resolve. Keep the input map stable until copying finishes.
-func NewModelRoutingSnapshot(mapping map[string]string) ModelRoutingSnapshot {
-	return ModelRoutingSnapshot{mapping: maps.Clone(mapping)}
 }
 
 // NewModelRoutingSnapshotWithEffort copies ordinary model mappings alongside
@@ -42,16 +34,6 @@ func NewModelRoutingSnapshotWithEffort(mapping map[string]string, effortMapping 
 		mapping:       maps.Clone(mapping),
 		effortMapping: groupEffortMappingByEffort(effortMapping),
 	}
-}
-
-// Resolve applies the captured one-hop ordinary model mapping and reports a
-// match. Exact and wildcard precedence follows ResolveMappedModel. A miss
-// returns requested unchanged with false. A match returns its stored target
-// with true, including empty and identity targets, so callers use the flag to
-// distinguish a match from an unchanged request.
-func (s ModelRoutingSnapshot) Resolve(requested string) (string, bool) {
-	mapped, matched, _ := s.ResolveForEffort(requested, "")
-	return mapped, matched
 }
 
 // ResolveForEffort applies captured effort-scoped overrides before falling back
@@ -70,61 +52,4 @@ func (s ModelRoutingSnapshot) ResolveForEffort(requested, effort string) (mapped
 	}
 	target, ok := ResolveMappedModel(s.mapping, requested)
 	return target, ok, false
-}
-
-// HasEffortMapping reports whether this snapshot captured any effort-scoped
-// model override rules.
-func (s ModelRoutingSnapshot) HasEffortMapping() bool {
-	return len(s.effortMapping) > 0
-}
-
-// MatchedEfforts returns every canonical effort label in deterministic order
-// that matches requested in the captured effort overrides. Unmatched requests
-// or empty effort tables return nil.
-func (s ModelRoutingSnapshot) MatchedEfforts(requested string) []string {
-	if len(s.effortMapping) == 0 || requested == "" {
-		return nil
-	}
-	var matched []string
-	for _, effort := range protocol.AllReasoningEfforts() {
-		subset := s.effortMapping[effort]
-		if len(subset) == 0 {
-			continue
-		}
-		if _, ok := ResolveMappedModel(subset, requested); ok {
-			matched = append(matched, effort)
-		}
-	}
-	return matched
-}
-
-// PossibleTargets returns distinct upstream targets reachable for requested
-// across ordinary mapping and every matching effort override, ordered with the
-// ordinary target first followed by canonical effort order. Duplicate spellings
-// are omitted; an empty requested name returns nil.
-func (s ModelRoutingSnapshot) PossibleTargets(requested string) []string {
-	if requested == "" {
-		return nil
-	}
-	plain, _ := ResolveMappedModel(s.mapping, requested)
-	targets := make([]string, 0, 1+len(s.effortMapping))
-	seen := make(map[string]struct{}, 1+len(s.effortMapping))
-	add := func(model string) {
-		if _, exists := seen[model]; exists {
-			return
-		}
-		seen[model] = struct{}{}
-		targets = append(targets, model)
-	}
-	add(plain)
-	for _, effort := range protocol.AllReasoningEfforts() {
-		subset := s.effortMapping[effort]
-		if len(subset) == 0 {
-			continue
-		}
-		if target, ok := ResolveMappedModel(subset, requested); ok {
-			add(target)
-		}
-	}
-	return targets
 }

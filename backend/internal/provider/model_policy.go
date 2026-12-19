@@ -168,13 +168,3 @@ func ModelInFinalWhitelist(platform, model string, whitelist map[string]struct{}
 	}
 	return false
 }
-
-// HasUnrestrictedModelScope reports whether the resolved scope contains the
-// global wildcard entry. Nil records return false.
-func (r *Record) HasUnrestrictedModelScope(defaults ModelMappingDefaults) bool {
-	if r == nil {
-		return false
-	}
-	_, all := r.effectiveModelScope(ResolveModelMapping(r, defaults))["*"]
-	return all
-}

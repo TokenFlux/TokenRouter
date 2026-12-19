@@ -23,17 +23,9 @@ import (
 // older text and partial JSON while preserving the deadline needed by runtime
 // scheduling.
 
-// Reason source and default messages distinguish threshold pauses from other
-// temporary blocks when stored diagnostics are incomplete or cannot be
-// decoded.
-const (
-	// ProviderSchedulingThresholdReasonSource: recognized threshold reason
-	// source.
-	ProviderSchedulingThresholdReasonSource = "provider_scheduling_threshold"
-
-	defaultTempUnschedReasonErrorMessage           = "temporary scheduling block reason unavailable"
-	defaultProviderSchedulingThresholdErrorMessage = "provider scheduling threshold reached"
-)
+// ProviderSchedulingThresholdReasonSource is the recognized threshold reason
+// source marker in structured temporary-unschedulable JSON payloads.
+const ProviderSchedulingThresholdReasonSource = "provider_scheduling_threshold"
 
 // tempUnschedReasonPayload encodes the source, window observation, and
 // readable explanation of a temporary scheduling pause.
@@ -71,36 +63,6 @@ type ProviderSchedulingThresholdReasonInput struct {
 	// Now supplies the trigger time for detailed reasons. A zero value samples
 	// the builder's wall clock when the payload is created.
 	Now time.Time // pause observation instant
-}
-
-// BuildTempUnschedReasonPayload encodes a trimmed source and normalized
-// readable message as JSON. Blank text uses the temporary-block default;
-// encoding failure returns the message directly so a stored reason remains
-// readable.
-func BuildTempUnschedReasonPayload(source string, errorMessage string) string {
-	payload := tempUnschedReasonPayload{
-		Source:       strings.TrimSpace(source),
-		ErrorMessage: normalizeTempUnschedReasonErrorMessage(errorMessage, defaultTempUnschedReasonErrorMessage),
-	}
-
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		// Keep the readable explanation when structured encoding fails so
-		// administrative state can still show why the provider is held.
-		return payload.ErrorMessage
-	}
-	return string(raw)
-}
-
-// BuildProviderSchedulingThresholdReason builds a recognized threshold reason
-// with normalized text and its source marker. Blank input uses the
-// threshold-specific message before delegating JSON encoding and
-// readable-error fallback.
-func BuildProviderSchedulingThresholdReason(errorMessage string) string {
-	return BuildTempUnschedReasonPayload(
-		ProviderSchedulingThresholdReasonSource,
-		normalizeTempUnschedReasonErrorMessage(errorMessage, defaultProviderSchedulingThresholdErrorMessage),
-	)
 }
 
 // BuildDetailedProviderSchedulingThresholdReason encodes selected usage and
@@ -143,18 +105,6 @@ func BuildDetailedProviderSchedulingThresholdReason(input ProviderSchedulingThre
 	return string(raw)
 }
 
-// IsProviderSchedulingThresholdReason reports whether decoded JSON carries
-// the trimmed threshold source marker. Plain text, blank reasons, and
-// unparseable payloads return false; the message's wording does not determine
-// recognition.
-func IsProviderSchedulingThresholdReason(rawReason string) bool {
-	payload, ok := parseTempUnschedReasonPayload(rawReason)
-	if !ok {
-		return false
-	}
-	return payload.Source == ProviderSchedulingThresholdReasonSource
-}
-
 // parseTempUnschedReasonPayload decodes a trimmed reason and trims its source
 // and message fields. Blank or invalid JSON returns false; successfully
 // decoded zero-valued payloads remain valid for the caller's source
@@ -175,22 +125,6 @@ func parseTempUnschedReasonPayload(rawReason string) (tempUnschedReasonPayload, 
 	payload.Source = strings.TrimSpace(payload.Source)
 	payload.ErrorMessage = strings.TrimSpace(payload.ErrorMessage)
 	return payload, true
-}
-
-// normalizeTempUnschedReasonErrorMessage selects trimmed nonempty input, then
-// trimmed fallback, then the built-in temporary-block message. Callers can
-// pass blank values at either level and still receive usable readable text.
-func normalizeTempUnschedReasonErrorMessage(errorMessage string, fallback string) string {
-	errorMessage = strings.TrimSpace(errorMessage)
-	if errorMessage != "" {
-		return errorMessage
-	}
-
-	fallback = strings.TrimSpace(fallback)
-	if fallback != "" {
-		return fallback
-	}
-	return defaultTempUnschedReasonErrorMessage
 }
 
 // buildProviderSchedulingThresholdErrorMessage formats platform, window or

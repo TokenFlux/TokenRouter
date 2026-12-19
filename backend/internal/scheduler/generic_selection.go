@@ -196,11 +196,6 @@ type GenericSelectionPorts struct {
 	// final candidate failure summary
 	LogDetailedSelectionFailure func(context.Context, *int64, string, string, string, []FlowProvider, map[int64]struct{}, bool) string
 
-	// SelectProviderForModelWithExclusions is retained for adapters; the
-	// selection implementation in this file performs its own routed and
-	// load-aware ordering.
-	// adapter model selection callback
-	SelectProviderForModelWithExclusions func(ctx context.Context, groupID *int64, sessionHash string, requestedModel string, excludedIDs map[int64]struct{}) (*FlowProvider, error)
 	// request effective advanced settings
 	AdvancedSchedulerEffectiveSettingsForRequest func(ctx context.Context, groupID *int64) policy.EffectiveSettings
 	// shared runtime feedback reader
@@ -1138,18 +1133,6 @@ func (s *GenericSelector) Select(ctx context.Context, input SelectionInput) (*Fl
 		})
 	}
 	return nil, ErrNoAvailableProviders
-}
-
-// TryAdvancedWithoutLoad scores nonnil providers with unknown load samples and
-// delegates acquisition to TryAdvanced. Empty or entirely nil input produces
-// an unhandled result, so callers decide whether to report exhaustion.
-func (s *GenericSelector) TryAdvancedWithoutLoad(
-	ctx context.Context,
-	groupID *int64,
-	sessionHash string,
-	providers []*FlowProvider,
-) (*FlowSelection, bool, error) {
-	return s.tryAdvancedWithoutLoadForModel(ctx, groupID, sessionHash, "", "", providers)
 }
 
 // tryAdvancedWithoutLoadForModel scores nonnil providers with unknown load

@@ -301,7 +301,7 @@ func TestHTTPUpstreamDoFallsBackToOfficialGrokAPIOnCLIAccessDenied(t *testing.T)
 		body, err := io.ReadAll(req.Body)
 		require.NoError(t, err)
 		if calls == 1 {
-			require.Equal(t, grokCLIProxyHost, req.URL.Hostname())
+			require.Equal(t, xai.CLIProxyHost, req.URL.Hostname())
 			require.Equal(t, "xai-grok-cli", req.Header.Get("X-XAI-Token-Auth"))
 			return &http.Response{
 				StatusCode: http.StatusForbidden,
@@ -313,7 +313,7 @@ func TestHTTPUpstreamDoFallsBackToOfficialGrokAPIOnCLIAccessDenied(t *testing.T)
 
 		fallbackBody = body
 		fallbackHeaders = req.Header.Clone()
-		require.Equal(t, grokOfficialAPIHost, req.URL.Hostname())
+		require.Equal(t, "api.x.ai", req.URL.Hostname())
 		require.Equal(t, "/v1/responses", req.URL.Path)
 		return &http.Response{
 			StatusCode: http.StatusOK,
@@ -350,7 +350,7 @@ func TestGrokAccessDeniedFallbackRecognizesChatEndpointPermissionDenied(t *testi
 	transport := &xai.AccessDeniedFallbackTransport{
 		Base: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			hosts = append(hosts, req.URL.Hostname())
-			if req.URL.Hostname() == grokCLIProxyHost {
+			if req.URL.Hostname() == xai.CLIProxyHost {
 				return &http.Response{
 					StatusCode: http.StatusForbidden,
 					Header:     make(http.Header),
@@ -378,7 +378,7 @@ func TestGrokAccessDeniedFallbackRecognizesChatEndpointPermissionDenied(t *testi
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.NoError(t, resp.Body.Close())
-	require.Equal(t, []string{grokCLIProxyHost, grokOfficialAPIHost}, hosts)
+	require.Equal(t, []string{xai.CLIProxyHost, "api.x.ai"}, hosts)
 }
 
 // TestIsGrokCLICompatibilityAccessDenied compares recognized denial wording

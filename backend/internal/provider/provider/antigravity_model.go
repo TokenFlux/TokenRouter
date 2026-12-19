@@ -72,12 +72,6 @@ func FinalAntigravityModelForEffort(value *provider.Record, requested, effort st
 	})
 }
 
-// FinalAntigravityModelWithRules admits a target using an already captured
-// rule set without an explicit reasoning effort override.
-func FinalAntigravityModelWithRules(rules *provider.ModelRulesSnapshot, requested string, thinking *bool) string {
-	return FinalAntigravityModelWithRulesForEffort(rules, requested, "", thinking)
-}
-
 // FinalAntigravityModelWithRulesForEffort admits a target using an already
 // captured rule set and an optional reasoning effort.
 // It removes a leading models/ prefix, trims the request, resolves one

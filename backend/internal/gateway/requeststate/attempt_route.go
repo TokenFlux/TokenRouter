@@ -119,13 +119,6 @@ func (s RoutingState) resolveAttempt(snapshot provider.ProviderSnapshot, previou
 	return AttemptRoute{candidate: candidate, planned: planned}, true, nil
 }
 
-// ResolveModel returns the captured final identity for an admitted model
-// attempt or resolves ordinary mapping without an effort override.
-func (a AttemptRoute) ResolveModel(id int64, mapping map[string]string, requested string) (string, bool) {
-	mapped, matched, _ := a.ResolveModelForEffort(id, provider.NewModelRoutingSnapshot(mapping), requested, "")
-	return mapped, matched
-}
-
 // ResolveModelForEffort returns the captured final identity for an admitted
 // model attempt, reporting ordinary and effort-scoped match flags. Requested,
 // group-mapped, and final spellings all select that same captured result,

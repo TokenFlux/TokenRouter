@@ -639,16 +639,15 @@ func (s *PricingConfigService) invalidateCache() {
 // identity. The returned pointer belongs to the snapshot and stays read-only;
 // exposing it for editing requires ModelPricingEntry.Clone.
 //
-// An eligible exact match precedes the ordered wildcard list. With
-// effective=false, even a configured blank card can match; with effective=true,
-// references remain selectable for target lookup. Other cards use
-// HasEffectivePricing to decide eligibility, including supported token
-// modifiers and interval fields. Skipped exact or wildcard entries let a later
-// eligible wildcard provide the result.
-func lookupPricing(cache *pricingConfigCache, groupID int64, model string, effective bool) *ModelPricingEntry {
+// An eligible exact match precedes the ordered wildcard list. References remain
+// selectable for target lookup, while other cards use HasEffectivePricing to
+// decide eligibility, including supported token modifiers and interval fields.
+// Skipped exact or wildcard entries let a later eligible wildcard provide the
+// result.
+func lookupPricing(cache *pricingConfigCache, groupID int64, model string) *ModelPricingEntry {
 	model = normalizePriceModelName(model)
 	matches := func(entry *ModelPricingEntry) bool {
-		return entry != nil && (!effective || entry.ReferenceModel != "" || entry.HasEffectivePricing())
+		return entry != nil && (entry.ReferenceModel != "" || entry.HasEffectivePricing())
 	}
 	// Apply eligibility before returning exact or ordered prefix entries, so an
 	// ineffective configured card cannot mask a later usable wildcard during
@@ -716,28 +715,11 @@ func (s *PricingConfigService) lookupGroupPricingConfig(ctx context.Context, gro
 	}, nil
 }
 
-// GetConfigModelPricing returns a cloned configured card after exact and
-// ordered-wildcard lookup. Missing or inactive configuration, a lookup miss, or
-// a load failure yields nil; load failures are observed through the optional
-// warning callback.
-func (s *PricingConfigService) GetConfigModelPricing(ctx context.Context, groupID int64, model string) *ModelPricingEntry {
-	return s.getConfigModelPricing(ctx, groupID, model, false)
-}
-
 // GetEffectiveConfigModelPricing returns a cloned reference or effective price
 // card for the group and model. Blank custom cards are skipped so a later
 // wildcard may apply. References retain their target for ResolveModelPricing;
 // absent configuration and observed load failures yield nil.
 func (s *PricingConfigService) GetEffectiveConfigModelPricing(ctx context.Context, groupID int64, model string) *ModelPricingEntry {
-	return s.getConfigModelPricing(ctx, groupID, model, true)
-}
-
-// getConfigModelPricing reads the group's active configuration once and returns
-// a cloned card selected by lookupPricing. A true effective value filters cards
-// through HasEffectivePricing while keeping references eligible for target lookup.
-// Missing configurations and cards yield nil; load errors are reported through
-// the warning callback before yielding nil.
-func (s *PricingConfigService) getConfigModelPricing(ctx context.Context, groupID int64, model string, effective bool) *ModelPricingEntry {
 	lk, err := s.lookupGroupPricingConfig(ctx, groupID)
 	if err != nil {
 		// Treat a failed configuration read as an absent price override so billing
@@ -750,7 +732,7 @@ func (s *PricingConfigService) getConfigModelPricing(ctx context.Context, groupI
 	}
 
 	modelLower := strings.ToLower(model)
-	pricing := lookupPricing(lk.cache, groupID, modelLower, effective)
+	pricing := lookupPricing(lk.cache, groupID, modelLower)
 	if pricing == nil {
 		return nil
 	}

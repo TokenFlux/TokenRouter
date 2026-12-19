@@ -40,16 +40,21 @@ type geminiWireContentsDoc struct {
 func TestGeminiToolCallsScopeAndExpiry(t *testing.T) {
 	var calls GeminiToolCalls
 	scope := GeminiToolScope{APIKeyID: 1, ProviderID: 2, Model: "gemini"}
-	calls.Remember(scope, "client-call", "original-id", "signature")
+	mem := calls.CallMemory(scope)
+	mem.Remember("client-call", convert.CallBinding{
+		UpstreamID: "original-id",
+		Token:      &ir.ReplayToken{Scheme: ir.SchemeGemini, Data: "signature"},
+	})
 	for range 2 {
-		id, signature, ok := calls.Lookup(scope, "client-call")
+		got, ok := mem.Recall("client-call")
 		require.True(t, ok)
-		require.Equal(t, "original-id", id)
-		require.Equal(t, "signature", signature)
+		require.Equal(t, "original-id", got.UpstreamID)
+		require.NotNil(t, got.Token)
+		require.Equal(t, "signature", got.Token.Data)
 	}
 	other := scope
 	other.APIKeyID++
-	_, _, ok := calls.Lookup(other, "client-call")
+	_, ok := calls.CallMemory(other).Recall("client-call")
 	require.False(t, ok)
 
 	entry := calls.order.Front()
@@ -57,7 +62,7 @@ func TestGeminiToolCallsScopeAndExpiry(t *testing.T) {
 	require.True(t, ok)
 	expired.expires = time.Now().Add(-time.Second)
 	entry.Value = expired
-	_, _, ok = calls.Lookup(scope, "client-call")
+	_, ok = mem.Recall("client-call")
 	require.False(t, ok)
 	require.Zero(t, calls.bytes)
 	require.Empty(t, calls.entries)
@@ -69,22 +74,29 @@ func TestGeminiToolCallsScopeAndExpiry(t *testing.T) {
 func TestGeminiToolCallsEvictsOldestWithinBudget(t *testing.T) {
 	var calls GeminiToolCalls
 	scope := GeminiToolScope{APIKeyID: 1, ProviderID: 2, Model: "gemini"}
+	mem := calls.CallMemory(scope)
 	// A shared fixture string still counts for each entry because two
 	// distinct upstream responses would hold separate copies.
 	signature := strings.Repeat("x", geminiToolCallMaxBytes/2)
-	calls.Remember(scope, "first", "first", signature)
-	calls.Remember(scope, "second", "second", signature)
-	_, _, ok := calls.Lookup(scope, "first")
+	mem.Remember("first", convert.CallBinding{
+		UpstreamID: "first",
+		Token:      &ir.ReplayToken{Scheme: ir.SchemeGemini, Data: signature},
+	})
+	mem.Remember("second", convert.CallBinding{
+		UpstreamID: "second",
+		Token:      &ir.ReplayToken{Scheme: ir.SchemeGemini, Data: signature},
+	})
+	_, ok := mem.Recall("first")
 	require.False(t, ok)
-	id, _, ok := calls.Lookup(scope, "second")
+	got, ok := mem.Recall("second")
 	require.True(t, ok)
-	require.Equal(t, "second", id)
+	require.Equal(t, "second", got.UpstreamID)
 
-	calls.Remember(scope, "unsigned", "", "")
-	id, opaque, ok := calls.Lookup(scope, "unsigned")
+	mem.Remember("unsigned", convert.CallBinding{})
+	got, ok = mem.Recall("unsigned")
 	require.True(t, ok)
-	require.Empty(t, id)
-	require.Empty(t, opaque)
+	require.Empty(t, got.UpstreamID)
+	require.Nil(t, got.Token)
 }
 
 // TestGeminiCallMemoryNilAndInvalidScopeSafety verifies nil-receiver safety on
@@ -95,11 +107,6 @@ func TestGeminiCallMemoryNilAndInvalidScopeSafety(t *testing.T) {
 
 	var nilStore *GeminiToolCalls
 	require.Nil(t, nilStore.CallMemory(validScope))
-	nilStore.Remember(validScope, "call-1", "up-1", "sig-1")
-	id, sig, ok := nilStore.Lookup(validScope, "call-1")
-	require.False(t, ok)
-	require.Empty(t, id)
-	require.Empty(t, sig)
 
 	var nilMem *geminiCallMemory
 	nilMem.Remember("call-1", convert.CallBinding{
@@ -520,7 +527,7 @@ func TestGeminiCallMemoryConcurrentReadWrite(t *testing.T) {
 			mem := calls.CallMemory(scope)
 			for i := range iterations {
 				callID := fmt.Sprintf("shared-call-%d", i%25)
-				switch i % 4 {
+				switch i % 3 {
 				case 0:
 					mem.Remember(callID, convert.CallBinding{
 						UpstreamID: fmt.Sprintf("up-%d-%d", w, i),
@@ -546,9 +553,6 @@ func TestGeminiCallMemoryConcurrentReadWrite(t *testing.T) {
 						UpstreamID: fmt.Sprintf("unsigned-%d", i),
 						Token:      nil,
 					})
-				case 3:
-					calls.Remember(scope, callID, fmt.Sprintf("legacy-%d", i), "legacy-sig")
-					_, _, _ = calls.Lookup(scope, callID)
 				}
 
 				if got, ok := mem.Recall(callID); ok && got.Token != nil {

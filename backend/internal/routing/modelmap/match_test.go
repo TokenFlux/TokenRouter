@@ -5,9 +5,7 @@ import (
 )
 
 // Trailing-star model patterns accept both populated and empty suffixes while
-// ordinary text requires exact equality. Mapping fixtures check overlapping
-// source selection and unmatched-name retention by calling MatchWildcard
-// directly, including exact strings that the matcher accepts.
+// ordinary text requires exact equality.
 
 // TestMatchWildcard compares exact text, trailing-star prefixes, empty inputs,
 // and a universal star. Each supplied pattern must produce the expected
@@ -44,96 +42,6 @@ func TestMatchWildcard(t *testing.T) {
 			result := Matches(tt.pattern, tt.str)
 			if result != tt.expected {
 				t.Errorf("Matches(%q, %q) = %v, want %v", tt.pattern, tt.str, result, tt.expected)
-			}
-		})
-	}
-}
-
-// TestMatchWildcardMappingResult calls MatchWildcard with exact and overlapping
-// prefix entries. It must choose the longest matching source, retain unmatched
-// names, and return the expected match flag for each supplied map.
-func TestMatchWildcardMappingResult(t *testing.T) {
-	tests := []struct {
-		name           string            // mapping subtest display name
-		mapping        map[string]string // configured source target pairs
-		requestedModel string            // input model for mapping
-		expected       string            // expected selected model name
-		matched        bool              // expected mapping match flag
-	}{
-		// This exact key wins over the shorter matching prefix in this map.
-		{
-			name: "exact match takes precedence",
-			mapping: map[string]string{
-				"claude-sonnet-4-5": "claude-sonnet-4-5-exact",
-				"claude-*":          "claude-default",
-			},
-			requestedModel: "claude-sonnet-4-5",
-			expected:       "claude-sonnet-4-5-exact",
-			matched:        true,
-		},
-
-		// The longest matching wildcard wins.
-		{
-			name: "longer wildcard takes precedence",
-			mapping: map[string]string{
-				"claude-*":         "claude-default",
-				"claude-sonnet-*":  "claude-sonnet-default",
-				"claude-sonnet-4*": "claude-sonnet-4-series",
-			},
-			requestedModel: "claude-sonnet-4-5",
-			expected:       "claude-sonnet-4-series",
-			matched:        true,
-		},
-
-		// A single wildcard.
-		{
-			name: "single wildcard",
-			mapping: map[string]string{
-				"claude-*": "claude-mapped",
-			},
-			requestedModel: "claude-opus-4-5",
-			expected:       "claude-mapped",
-			matched:        true,
-		},
-
-		// An unmatched model retains its name.
-		{
-			name: "no match returns original",
-			mapping: map[string]string{
-				"claude-*": "claude-mapped",
-			},
-			requestedModel: "gemini-3-flash",
-			expected:       "gemini-3-flash",
-			matched:        false,
-		},
-
-		// An empty map leaves the model unchanged.
-		{
-			name:           "empty mapping returns original",
-			mapping:        map[string]string{},
-			requestedModel: "claude-sonnet-4-5",
-			expected:       "claude-sonnet-4-5",
-			matched:        false,
-		},
-
-		// Gemini model mappings.
-		{
-			name: "gemini wildcard mapping",
-			mapping: map[string]string{
-				"gemini-3*":   "gemini-3-pro-high",
-				"gemini-2.5*": "gemini-2.5-flash",
-			},
-			requestedModel: "gemini-3-flash-preview",
-			expected:       "gemini-3-pro-high",
-			matched:        true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result, matched := MatchWildcard(tt.mapping, tt.requestedModel)
-			if result != tt.expected || matched != tt.matched {
-				t.Errorf("MatchWildcard(%v, %q) = (%q, %v), want (%q, %v)", tt.mapping, tt.requestedModel, result, matched, tt.expected, tt.matched)
 			}
 		})
 	}

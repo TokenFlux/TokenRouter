@@ -112,7 +112,7 @@ func TestValidateDeepSeekSettings_RejectsInvalidTypesAndTargets(t *testing.T) {
 	require.NoError(t, validateProtocolSwitchValues(map[string]any{DeepSeekUserIDEnabledExtraKey: true}))
 	require.Error(t, validateProtocolSwitchValues(map[string]any{DeepSeekUserIDEnabledExtraKey: 1}))
 
-	policy, ok := LookupExtraFieldPolicy(DeepSeekUserIDEnabledExtraKey)
+	policy, ok := extraFieldPolicies[DeepSeekUserIDEnabledExtraKey]
 	require.True(t, ok)
 	require.True(t, policy.IncludeInSchedulerMeta)
 	require.False(t, policy.DiscardOnDuplicate)

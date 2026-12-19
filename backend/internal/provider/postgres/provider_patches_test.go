@@ -29,8 +29,8 @@ func TestMetaOnlySnapshotsEnqueueSchedulerOutbox(t *testing.T) {
 		acctcore.UsageMonitorSnapshotExtraKey,
 	} {
 		require.Equalf(t, acctcore.SchedulerSyncMetaOnly, acctcore.LookupExtraSchedulerSyncMode(key), "key=%s", key)
-		require.Falsef(t, IsSchedulerNeutralExtraKey(key), "key=%s", key)
-		require.Truef(t, ShouldEnqueueSchedulerOutboxForExtraUpdates(map[string]any{key: "v"}), "key=%s", key)
+		require.NotEqualf(t, acctcore.SchedulerSyncNone, acctcore.LookupExtraSchedulerSyncMode(key), "key=%s", key)
+		require.NotEqualf(t, acctcore.SchedulerSyncNone, acctcore.SchedulerSyncModeForExtraUpdates(map[string]any{key: "v"}), "key=%s", key)
 	}
 }
 
@@ -45,8 +45,7 @@ func TestDisplayOnlyKeysRemainSchedulerNeutral(t *testing.T) {
 		acctcore.OllamaCloudUsageSnapshotExtraKey,
 	} {
 		require.Equalf(t, acctcore.SchedulerSyncNone, acctcore.LookupExtraSchedulerSyncMode(key), "key=%s", key)
-		require.Truef(t, IsSchedulerNeutralExtraKey(key), "key=%s", key)
-		require.Falsef(t, ShouldEnqueueSchedulerOutboxForExtraUpdates(map[string]any{key: map[string]any{}}), "key=%s", key)
+		require.Equalf(t, acctcore.SchedulerSyncNone, acctcore.SchedulerSyncModeForExtraUpdates(map[string]any{key: map[string]any{}}), "key=%s", key)
 	}
 }
 
@@ -62,7 +61,7 @@ func TestShouldEnqueueSchedulerOutboxForExtraUpdates_BucketKeysAreRelevant(t *te
 		"unknown_custom_key",
 	} {
 		require.Equalf(t, acctcore.SchedulerSyncBucket, acctcore.LookupExtraSchedulerSyncMode(key), "key=%s", key)
-		require.Truef(t, ShouldEnqueueSchedulerOutboxForExtraUpdates(map[string]any{key: "v"}), "key=%s", key)
+		require.NotEqualf(t, acctcore.SchedulerSyncNone, acctcore.SchedulerSyncModeForExtraUpdates(map[string]any{key: "v"}), "key=%s", key)
 	}
 }
 

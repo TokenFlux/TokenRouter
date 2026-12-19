@@ -1298,10 +1298,10 @@ func TestRateLimitService_ApplyProviderSchedulingThreshold_SetsTempUnschedulable
 	require.Equal(t, 1, providerRepo.TempCalls)
 	require.NotNil(t, provider.Record.TempUnschedulableUntil)
 	require.WithinDuration(t, until, *provider.Record.TempUnschedulableUntil, time.Second)
-	require.True(t, providercore.IsProviderSchedulingThresholdReason(providerRepo.LastTempReason))
 
 	var payload map[string]any
 	require.NoError(t, json.Unmarshal([]byte(providerRepo.LastTempReason), &payload))
+	require.Equal(t, providercore.ProviderSchedulingThresholdReasonSource, payload["source"])
 	require.Equal(t, capability.PlatformOpenAI, payload["platform"])
 	require.Equal(t, "7d", payload["window"])
 	require.Equal(t, float64(80), payload["threshold_percent"])
@@ -1403,7 +1403,9 @@ func TestRateLimitService_ApplyProviderSchedulingThreshold_FableOnlyLimitsFableM
 	require.Equal(t, 1, providerRepo.modelCalls)
 	require.Equal(t, providercore.AnthropicFableRateLimitKey, providerRepo.lastModelScope)
 	require.WithinDuration(t, until, providerRepo.lastModelReset, time.Second)
-	require.True(t, providercore.IsProviderSchedulingThresholdReason(providerRepo.lastModelReason))
+	var modelPayload map[string]any
+	require.NoError(t, json.Unmarshal([]byte(providerRepo.lastModelReason), &modelPayload))
+	require.Equal(t, providercore.ProviderSchedulingThresholdReasonSource, modelPayload["source"])
 	require.False(t, gatewayprovider.ExecutionModelPolicy(provider).Schedulable(context.Background(), "claude-fable-5"))
 	require.False(t, gatewayprovider.ExecutionModelPolicy(provider).Schedulable(context.Background(), "claude-fable-5[1m]"))
 	require.True(t, gatewayprovider.ExecutionModelPolicy(provider).Schedulable(context.Background(), "claude-opus-4-8"))

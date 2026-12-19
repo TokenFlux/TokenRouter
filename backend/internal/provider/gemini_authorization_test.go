@@ -151,9 +151,18 @@ func TestGeminiAuthorizationStopBoundsInFlightRefresh(t *testing.T) {
 		require.False(t, authorization.Store.runtimeStarted, "constructor must not start background cleanup")
 		authorization.Start()
 		authorization.Start()
+		record := &Record{
+			Platform: PlatformGemini,
+			Type:     ProviderTypeOAuth,
+			Credentials: map[string]any{
+				"oauth_type":    "code_assist",
+				"refresh_token": "fixture-token",
+				"project_id":    "fixture-project",
+			},
+		}
 		done := make(chan error, 1)
 		go func() {
-			_, err := authorization.RefreshToken(context.Background(), "code_assist", "fixture-token", "")
+			_, err := authorization.RefreshProviderToken(context.Background(), record)
 			done <- err
 		}()
 		select {
@@ -167,7 +176,7 @@ func TestGeminiAuthorizationStopBoundsInFlightRefresh(t *testing.T) {
 		err := authorization.StopContext(budget)
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		require.Less(t, time.Since(start), time.Second)
-		_, err = authorization.RefreshToken(context.Background(), "code_assist", "fixture-token", "")
+		_, err = authorization.RefreshProviderToken(context.Background(), record)
 		require.ErrorContains(t, err, "stopped")
 		select {
 		case <-done:

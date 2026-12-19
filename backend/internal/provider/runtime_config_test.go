@@ -67,43 +67,6 @@ func TestGetRPMStrategy(t *testing.T) {
 	}
 }
 
-// TestCheckRPMSchedulability evaluates counts below, at, and above
-// base-plus-reserve boundaries under both strategies. It verifies disabled
-// bases, sticky-only capacity, explicit reserves, small-base floors, and
-// negative observations.
-func TestCheckRPMSchedulability(t *testing.T) {
-	tests := []struct {
-		name       string                   // table case description
-		extra      map[string]any           // provider rate settings
-		currentRPM int                      // observed request count
-		expected   WindowCostSchedulability // expected admission allowance
-	}{
-		{"disabled", map[string]any{}, 100, WindowCostSchedulable},
-		{"green zone", map[string]any{"base_rpm": 15}, 10, WindowCostSchedulable},
-		{"yellow zone tiered", map[string]any{"base_rpm": 15}, 15, WindowCostStickyOnly},
-		{"red zone tiered", map[string]any{"base_rpm": 15}, 18, WindowCostNotSchedulable},
-		{"sticky_exempt at limit", map[string]any{"base_rpm": 15, "rpm_strategy": "sticky_exempt"}, 15, WindowCostStickyOnly},
-		{"sticky_exempt over limit", map[string]any{"base_rpm": 15, "rpm_strategy": "sticky_exempt"}, 100, WindowCostStickyOnly},
-		{"custom buffer", map[string]any{"base_rpm": 10, "rpm_sticky_buffer": 5}, 14, WindowCostStickyOnly},
-		{"custom buffer red", map[string]any{"base_rpm": 10, "rpm_sticky_buffer": 5}, 15, WindowCostNotSchedulable},
-		{"base_rpm=1 green", map[string]any{"base_rpm": 1}, 0, WindowCostSchedulable},
-		{"base_rpm=1 yellow (at limit)", map[string]any{"base_rpm": 1}, 1, WindowCostStickyOnly},
-		{"base_rpm=1 red (at limit+buffer)", map[string]any{"base_rpm": 1}, 2, WindowCostNotSchedulable},
-		{"negative currentRPM", map[string]any{"base_rpm": 15}, -1, WindowCostSchedulable},
-		{"base_rpm negative disabled", map[string]any{"base_rpm": -5}, 10, WindowCostSchedulable},
-		{"very high currentRPM", map[string]any{"base_rpm": 10}, 9999, WindowCostNotSchedulable},
-		{"sticky_exempt very high currentRPM", map[string]any{"base_rpm": 10, "rpm_strategy": "sticky_exempt"}, 9999, WindowCostStickyOnly},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			a := &RuntimeConfig{Extra: tt.extra}
-			if got := a.CheckRPMSchedulability(tt.currentRPM); got != tt.expected {
-				t.Errorf("CheckRPMSchedulability(%d) = %d, want %d", tt.currentRPM, got, tt.expected)
-			}
-		})
-	}
-}
-
 // TestGetRPMStickyBuffer combines configured concurrency and sessions with
 // explicit reserve inputs. It verifies positive override precedence,
 // base-derived minimums, negative capacity handling, and supported numeric

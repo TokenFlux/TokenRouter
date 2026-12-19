@@ -270,11 +270,3 @@ func ResolveImageHTTPFailure(status int, message string, p ImageResponseFailureP
 	}
 	return false, p.DefaultResponse()
 }
-
-// ResolveImageResponseFailure chooses warning, recovery or final image
-// output using callbacks bound to one response by delegating to
-// ResolveImageHTTPFailure without handling a retry signal.
-func ResolveImageResponseFailure(status int, message string, p ImageResponseFailurePorts) error {
-	_, err := ResolveImageHTTPFailure(status, message, p)
-	return err
-}

@@ -623,15 +623,17 @@ func normalizeCodexBootstrapsForTest(body []byte) ([]byte, bool, bool) {
 }
 
 func normalizeCodexDelegationBootstrapForTest(body []byte) ([]byte, bool) {
-	if !mayContainCodexBootstrapCandidate(body, false, true, false) {
+	normalized, result := NormalizeCodexBootstrapsForClient(body, false)
+	if !result.DelegationChanged {
 		return body, false
 	}
-	return NormalizeCodexCallOutputBootstrap(body, IsCodexDelegationCandidate, true)
+	return normalized, true
 }
 
 func normalizeCodexAutomationBootstrapForTest(body []byte) ([]byte, bool) {
-	if !mayContainCodexBootstrapCandidate(body, true, false, false) {
+	normalized, result := NormalizeCodexBootstrapsForClient(body, false)
+	if !result.AutomationChanged {
 		return body, false
 	}
-	return NormalizeCodexCallOutputBootstrap(body, IsCodexAutomationCandidate, false)
+	return normalized, true
 }

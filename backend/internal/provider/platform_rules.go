@@ -85,11 +85,10 @@ type textEndpointRules struct {
 
 // textModeRules keeps one mode's endpoints, usage format, and write restrictions.
 type textModeRules struct {
-	chatBase       string // Chat protocol default root
-	messagesBase   string // Messages protocol default root
-	responsesBase  string // Responses protocol default root
-	usageAdapter   string // fixed normalized usage adapter
-	codingProvider string // coding quota supplier identity
+	chatBase      string // Chat protocol default root
+	messagesBase  string // Messages protocol default root
+	responsesBase string // Responses protocol default root
+	usageAdapter  string // fixed normalized usage adapter
 	// rejectionCode and rejectionMessage reject writes after legacy protocol
 	// validation. Empty values allow the mode while preserving historical read defaults.
 	rejectionCode    string // persisted API error reason

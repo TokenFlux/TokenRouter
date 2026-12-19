@@ -47,12 +47,6 @@ const (
 // SSEPingFormat defines the wire format of a keepalive event.
 type SSEPingFormat string
 
-// ConcurrencyError aliases the scheduler error for HTTP callers, including errors.As matching.
-type ConcurrencyError = scheduler.ConcurrencyError
-
-// WaitQueueFullError exposes scheduler queue denial to HTTP error matching.
-type WaitQueueFullError = scheduler.WaitQueueFullError
-
 // ConcurrencyHelper adapts concurrency slot management to gateway HTTP handlers.
 type ConcurrencyHelper struct {
 	concurrencyService *scheduler.ConcurrencyService // shared scheduler capacity service
@@ -97,14 +91,6 @@ func NewConcurrencyHelper(concurrencyService *scheduler.ConcurrencyService, ping
 		pingFormat:         pingFormat,
 		pingInterval:       pingInterval,
 	}
-}
-
-// EnterUserWait delegates user queue registration to the shared concurrency
-// service. Call Release when waiting ends; WaitResult owns only confirmed
-// counts, while uncertain store increments allow admission with no matching
-// decrement.
-func (h *ConcurrencyHelper) EnterUserWait(ctx context.Context, id int64, limit int) (scheduler.WaitResult, error) {
-	return h.concurrencyService.EnterUserWait(ctx, id, limit)
 }
 
 // EnterProviderWait delegates provider queue registration and returns its owned
@@ -290,15 +276,6 @@ func SSEPingFormatForProtocol(source protocol.ProtocolID) SSEPingFormat {
 	default:
 		return SSEPingFormatComment
 	}
-}
-
-// PingInterval returns the configured wait heartbeat interval, or
-// DefaultPingInterval when h is nil or has a nonpositive interval.
-func (h *ConcurrencyHelper) PingInterval() time.Duration {
-	if h == nil || h.pingInterval <= 0 {
-		return DefaultPingInterval
-	}
-	return h.pingInterval
 }
 
 // WithPingFormat returns a shallow copy of h configured with format while

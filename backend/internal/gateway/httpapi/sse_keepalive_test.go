@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	"github.com/TokenFlux/TokenRouter/internal/gateway"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
@@ -187,7 +186,7 @@ func TestDownstreamSSEKeepaliveInitialOutputPreservesWait(t *testing.T) {
 			require.True(t, ok)
 			w.openHeaderWait(c.Request.Context())
 			var out *upstream.OutputContext
-			sink := &gateway.OutputTracker{Sink: NewResponseSink(c)}
+			sink := NewResponseSink(c)
 			if deferred {
 				out = upstream.NewDeferredOutputContext(sink)
 			} else {

@@ -32,8 +32,6 @@ var (
 	)
 	ErrUpstreamUsageUnsupported = usageview.ErrUpstreamUsageUnsupported
 
-	ErrUpstreamUsageWalletUnavailable = usageview.ErrUpstreamUsageWalletUnavailable
-
 	ErrUpstreamUsageTimeout         = usageview.ErrUpstreamUsageTimeout
 	ErrUpstreamUsageInvalidResponse = usageview.ErrUpstreamUsageInvalidResponse
 	ErrUpstreamUsageRequestFailed   = usageview.ErrUpstreamUsageRequestFailed
@@ -98,20 +96,4 @@ type UpstreamUsageQueryResult struct {
 	// Usage retains the normalized object for internal callers. Administrator JSON
 	// excludes it and serializes the outer fields populated from that object.
 	Usage *UpstreamUsageInfo `json:"-"` // internal normalized usage object
-}
-
-// UpstreamUsageMetrics snapshots process-local counts by adapter and outcome
-// name.
-type UpstreamUsageMetrics struct {
-	// Counts is copied by SnapshotMetrics while the service metrics mutex is held;
-	// callers can update this returned map independently of subsequent query
-	// counts.
-	Counts map[string]int64 `json:"counts"` // adapter and outcome counts
-}
-
-// UpstreamUsageAdapterOption names a usage format selectable by an
-// administrator.
-type UpstreamUsageAdapterOption struct {
-	Name  string `json:"name"`  // registered adapter format name
-	Label string `json:"label"` // administrator adapter display label
 }

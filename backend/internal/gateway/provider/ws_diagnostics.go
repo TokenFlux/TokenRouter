@@ -31,19 +31,12 @@ import (
 // selected prefix. Error summaries prefer structured context/network/close
 // evidence before message matching.
 
-// These limits bound diagnostic field bytes, initial/periodic event samples,
-// and recursive payload estimates so WS logging retains selected evidence during large turns.
+// These limits bound diagnostic field bytes so WS logging retains selected
+// evidence during large turns.
 const (
-	OpenAIWSLogValueMaxLen              = 160       // diagnostic string bytes
-	OpenAIWSHeaderValueMaxLen           = 120       // diagnostic header bytes
-	OpenAIWSIDValueMaxLen               = 64        // diagnostic identifier bytes
-	openAIWSEventLogHeadLimit           = 20        // initial stream event allowance
-	openAIWSEventLogEveryN              = 50        // later event sampling interval
-	openAIWSBufferLogHeadLimit          = 8         // initial buffered event allowance
-	openAIWSBufferLogEveryN             = 20        // later buffer sampling interval
-	openAIWSPayloadSizeEstimateDepth    = 3         // available recursive estimate depth
-	openAIWSPayloadSizeEstimateMaxBytes = 64 * 1024 // container estimate byte allowance
-	openAIWSPayloadSizeEstimateMaxItems = 16        // inspected container item allowance
+	OpenAIWSLogValueMaxLen    = 160 // diagnostic string bytes
+	OpenAIWSHeaderValueMaxLen = 120 // diagnostic header bytes
+	OpenAIWSIDValueMaxLen     = 64  // diagnostic identifier bytes
 )
 
 // openAIWSLogValueReplacer abbreviates recurring diagnostic words during WS

@@ -11,19 +11,19 @@ import (
 // with scheduler metadata inclusion, keeping OAuth, session, password, and
 // cloud signing tokens out of slim cache payloads.
 func TestFieldPolicyExcludesSecretsOtherThanAPIKeyFromSchedulerMetadata(t *testing.T) {
-	policies := CredentialFieldPolicies()
-	require.Len(t, credentialFieldPolicyEntries, len(policies), "credential policy entries must not contain duplicate keys")
-
-	for key, policy := range policies {
-		if policy.Secret && key != "api_key" {
-			require.Falsef(t, policy.IncludeInSchedulerMeta, "secret credential %q must never enter scheduler metadata", key)
+	seen := make(map[string]CredentialFieldPolicy, len(credentialFieldPolicyEntries))
+	for _, entry := range credentialFieldPolicyEntries {
+		seen[entry.key] = entry.policy
+		if entry.policy.Secret && entry.key != "api_key" {
+			require.Falsef(t, entry.policy.IncludeInSchedulerMeta, "secret credential %q must never enter scheduler metadata", entry.key)
 		}
-		if policy.EphemeralLoginInput {
-			require.Truef(t, policy.Secret, "ephemeral login credential %q must also be marked secret", key)
+		if entry.policy.EphemeralLoginInput {
+			require.Truef(t, entry.policy.Secret, "ephemeral login credential %q must also be marked secret", entry.key)
 		}
 	}
+	require.Len(t, credentialFieldPolicyEntries, len(seen), "credential policy entries must not contain duplicate keys")
 
-	apiKeyPolicy, ok := LookupCredentialFieldPolicy("api_key")
+	apiKeyPolicy, ok := seen["api_key"]
 	require.True(t, ok)
 	require.True(t, apiKeyPolicy.Secret)
 	require.True(t, apiKeyPolicy.IncludeInSchedulerMeta)
@@ -33,10 +33,9 @@ func TestFieldPolicyExcludesSecretsOtherThanAPIKeyFromSchedulerMetadata(t *testi
 // registrations and checks that RestoreManagedConfigurationExtra clones nested
 // maps instead of aliasing the current provider record.
 func TestFieldPolicyExtraUniquenessAndManagedIsolation(t *testing.T) {
-	policies := ExtraFieldPolicies()
-	require.Len(t, extraFieldPolicyEntries, len(policies), "extra policy entries must not contain duplicate keys")
+	require.Len(t, extraFieldPolicyEntries, len(extraFieldPolicies), "extra policy entries must not contain duplicate keys")
 
-	privacyPolicy, ok := LookupExtraFieldPolicy("privacy_mode")
+	privacyPolicy, ok := extraFieldPolicies["privacy_mode"]
 	require.True(t, ok)
 	require.False(t, privacyPolicy.ManagedConfiguration)
 	require.True(t, privacyPolicy.IncludeInSchedulerMeta)
@@ -87,8 +86,7 @@ func TestFieldPolicyIncludesEffortModelMappingInSchedulerMeta(t *testing.T) {
 func TestFieldPolicySchedulerSyncAndManagedDiscardInvariants(t *testing.T) {
 	t.Parallel()
 
-	policies := ExtraFieldPolicies()
-	for key, policy := range policies {
+	for key, policy := range extraFieldPolicies {
 		if policy.IncludeInSchedulerMeta {
 			require.NotEqualf(t, SchedulerSyncNone, policy.SchedulerSync,
 				"scheduler metadata key %q must be MetaOnly or Bucket, never None", key)
@@ -124,7 +122,7 @@ func TestFieldPolicySchedulerSyncAndManagedDiscardInvariants(t *testing.T) {
 	sample := make(map[string]any, len(DeprecatedExtraKeys))
 	for _, key := range DeprecatedExtraKeys {
 		sample[key] = true
-		p, ok := LookupExtraFieldPolicy(key)
+		p, ok := extraFieldPolicies[key]
 		require.Truef(t, ok, "deprecated key %q should be registered in extraFieldPolicies", key)
 		require.Truef(t, p.DiscardOnDuplicate, "deprecated key %q should have DiscardOnDuplicate", key)
 	}

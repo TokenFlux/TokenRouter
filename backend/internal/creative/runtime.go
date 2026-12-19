@@ -234,21 +234,6 @@ func (r *CreativeWorkerRuntime) SetWorkerCount(count int) {
 	r.mu.Unlock()
 }
 
-// WorkerCount returns the desired pool size under the lifecycle mutex,
-// including before startup. Nil runtimes return zero, and a nonpositive stored
-// target falls back to the default worker count.
-func (r *CreativeWorkerRuntime) WorkerCount() int {
-	if r == nil {
-		return 0
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.desiredWorkerCount <= 0 {
-		return DefaultCreativeWorkerCount
-	}
-	return r.desiredWorkerCount
-}
-
 // Status reports live runtime state, non-draining handle count, and the shared
 // worker busy count. Stopped or unconfigured runtimes return zero status; busy
 // draining workers can remain counted until their Process call exits.
@@ -403,16 +388,4 @@ func (r *CreativeWorkerRuntime) StopContext(ctx context.Context) error {
 	close(r.stopDone)
 	r.mu.Unlock()
 	return err
-}
-
-// Running reports whether startup installed cancellation and the runtime has
-// not been stopped. Nil runtimes report false, and the lifecycle mutex
-// protects the read against concurrent start or stop.
-func (r *CreativeWorkerRuntime) Running() bool {
-	if r == nil {
-		return false
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.cancel != nil && !r.stopped
 }

@@ -19,8 +19,8 @@ import (
 // independent result.
 func TestHeaderOverrideResultIsolation(t *testing.T) {
 	provider := headerOverrideProvider()
-	provider.HeaderOverrides()["x-test-marker"] = "changed-by-caller"
-	require.Equal(t, "configured", provider.HeaderOverrides()["x-test-marker"])
+	provider.HeaderOverridesWithVars(nil)["x-test-marker"] = "changed-by-caller"
+	require.Equal(t, "configured", provider.HeaderOverridesWithVars(nil)["x-test-marker"])
 }
 
 // TestHeaderOverrideConcurrentReads starts concurrent readers of one stable
@@ -37,7 +37,7 @@ func TestHeaderOverrideConcurrentReads(t *testing.T) {
 		wg.Go(func() {
 			<-start
 			for range 20 {
-				if provider.HeaderOverrides()["x-test-marker"] != "configured" {
+				if provider.HeaderOverridesWithVars(nil)["x-test-marker"] != "configured" {
 					t.Error("请求头覆写读取结果发生变化")
 				}
 			}
@@ -86,7 +86,7 @@ func TestIsHeaderOverrideEligible(t *testing.T) {
 	var nilProvider *provider.Record
 	require.False(t, nilProvider.IsHeaderOverrideEligible())
 	require.False(t, nilProvider.IsHeaderOverrideEnabled())
-	require.Nil(t, nilProvider.HeaderOverrides())
+	require.Nil(t, nilProvider.HeaderOverridesWithVars(nil))
 }
 
 // TestIsHeaderOverrideEnabled supplies true, absent, malformed, and false
@@ -135,7 +135,7 @@ func TestGetHeaderOverrides(t *testing.T) {
 			"x-padded":      "  padded  ",    // Trim values.
 		},
 	})
-	overrides := acc.HeaderOverrides()
+	overrides := acc.HeaderOverridesWithVars(nil)
 	require.Equal(t, map[string]string{
 		"user-agent": "my-agent/1.0",
 		"x-app":      "cli",
@@ -146,14 +146,14 @@ func TestGetHeaderOverrides(t *testing.T) {
 	disabled := headerOverrideTestProvider(capability.PlatformOpenAI, capability.ProviderTypeAPIKey, map[string]any{
 		"header_overrides": map[string]any{"user-agent": "x"},
 	})
-	require.Nil(t, disabled.HeaderOverrides())
+	require.Nil(t, disabled.HeaderOverridesWithVars(nil))
 
 	// An enabled configuration with only empty values returns nil.
 	empty := headerOverrideTestProvider(capability.PlatformOpenAI, capability.ProviderTypeAPIKey, map[string]any{
 		"header_override_enabled": true,
 		"header_overrides":        map[string]any{"user-agent": ""},
 	})
-	require.Nil(t, empty.HeaderOverrides())
+	require.Nil(t, empty.HeaderOverridesWithVars(nil))
 
 	// Reject oversized values and WebSocket handshake headers even when storage bypassed normalization.
 	oversizedValue := strings.Repeat("a", 8192+1)
@@ -167,7 +167,7 @@ func TestGetHeaderOverrides(t *testing.T) {
 			"x-ok":                     "ok",
 		},
 	})
-	require.Equal(t, map[string]string{"x-ok": "ok"}, defensive.HeaderOverrides())
+	require.Equal(t, map[string]string{"x-ok": "ok"}, defensive.HeaderOverridesWithVars(nil))
 }
 
 // TestApplyHeaderOverrides starts with mixed canonical and wire-cased header

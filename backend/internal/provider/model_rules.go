@@ -111,12 +111,6 @@ func PrepareModelRules(record *Record, defaults ModelMappingDefaults, rules Mode
 // returned map do not change subsequent snapshot matches.
 func (s *ModelRulesSnapshot) Mapping() map[string]string { return s.base.Mapping() }
 
-// EffortMapping returns a caller-owned deep copy of the captured effort-scoped
-// model overrides. Nil or empty effort configuration returns nil.
-func (s *ModelRulesSnapshot) EffortMapping() EffortModelMapping {
-	return CloneEffortModelMapping(s.effortMapping)
-}
-
 // RoutingSnapshot constructs a detached ModelRoutingSnapshot combining this
 // snapshot's captured ordinary and effort-scoped mappings.
 func (s *ModelRulesSnapshot) RoutingSnapshot() ModelRoutingSnapshot {
@@ -127,15 +121,6 @@ func (s *ModelRulesSnapshot) RoutingSnapshot() ModelRoutingSnapshot {
 // A nonnil snapshot is required. Nil and empty slice shapes are retained, and
 // callers can edit the returned elements independently of the snapshot.
 func (s *ModelRulesSnapshot) ConfiguredModels() []string { return slices.Clone(s.configured) }
-
-// ResolveMappedModel returns one captured ordinary mapping target and whether a
-// rule matched. A nonnil snapshot is required, and an empty model cannot match.
-// Stored empty or identity targets still report a match and are returned as
-// stored.
-func (s *ModelRulesSnapshot) ResolveMappedModel(model string) (string, bool) {
-	mapped, matched, _ := s.ResolveMappedModelForEffort(model, "")
-	return mapped, matched
-}
 
 // ResolveMappedModelForEffort returns one captured target using effort-scoped
 // overrides before ordinary mappings. A recognized nonblank effort checks its
@@ -152,21 +137,6 @@ func (s *ModelRulesSnapshot) ResolveMappedModelForEffort(model, effort string) (
 	}
 	mapped, found := s.base.ResolveTrimmedFallback(model)
 	return mapped, found, false
-}
-
-// ForwardMappedModel returns a trimmed captured ordinary mapping target for
-// forwarding. When the mapping misses or its target is blank, the model is
-// returned exactly as supplied for downstream platform handling.
-func (s *ModelRulesSnapshot) ForwardMappedModel(model string) string {
-	return s.ForwardMappedModelForEffort(model, "")
-}
-
-// ForwardMappedModelForEffort returns a trimmed captured target for forwarding
-// under the supplied effort. When no rule matches or the target is blank, model
-// is returned unchanged for downstream platform handling.
-func (s *ModelRulesSnapshot) ForwardMappedModelForEffort(model, effort string) string {
-	mapped, matched, _ := s.ResolveMappedModelForEffort(model, effort)
-	return ForwardMappedTarget(model, mapped, matched)
 }
 
 // MatchedEfforts returns every canonical reasoning effort in deterministic
@@ -189,13 +159,6 @@ func (s *ModelRulesSnapshot) MatchedEfforts(model string) []string {
 	return matched
 }
 
-// Supports reports whether one ordinary mapped model passes the captured
-// whitelist and current platform eligibility. Nil snapshots and nil records
-// reject the model.
-func (s *ModelRulesSnapshot) Supports(model string) bool {
-	return s.SupportsForEffort(model, "")
-}
-
 // SupportsForEffort reports whether model under effort maps to an upstream
 // target passing the captured whitelist and current platform eligibility. Nil
 // snapshots and nil records reject the model; an empty effort checks ordinary
@@ -209,27 +172,10 @@ func (s *ModelRulesSnapshot) SupportsForEffort(model, effort string) bool {
 	return s.whitelisted(mapped) && s.record.modelPlatformAllows(mapped, s.rules)
 }
 
-// SupportsAnyEffort reports whether model passes captured admission either
-// directly (empty effort) or through at least one matching effort-scoped rule.
-// Catalogue enumeration uses this helper so models exposed only via
-// effort_model_mapping remain discoverable without admitting effort-free
-// runtime requests.
-func (s *ModelRulesSnapshot) SupportsAnyEffort(model string) bool {
-	if s.SupportsForEffort(model, "") {
-		return true
-	}
-	for _, effort := range s.MatchedEfforts(model) {
-		if s.SupportsForEffort(model, effort) {
-			return true
-		}
-	}
-	return false
-}
-
 // FinalModelWhitelisted checks captured scope membership and Qoder site
 // eligibility for a model already selected by the caller. Nil snapshots or records
 // reject it. This method uses model directly; full OpenAI OAuth eligibility is
-// evaluated by Supports when required.
+// evaluated by SupportsForEffort when required.
 func (s *ModelRulesSnapshot) FinalModelWhitelisted(model string) bool {
 	if s == nil || s.record == nil {
 		return false

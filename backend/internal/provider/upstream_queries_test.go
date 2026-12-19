@@ -194,12 +194,10 @@ func TestUpstreamUsageResultCopiesAllValues(t *testing.T) {
 	require.Nil(t, CloneUpstreamUsageResult(&UpstreamUsageQueryResult{}).Balances)
 }
 
-// TestUpstreamQueriesNilCompatibility queries a nil service and reads its
-// metrics. It verifies the unavailable error identity and an empty count map for
-// these compatibility entry points.
+// TestUpstreamQueriesNilCompatibility queries a nil service and verifies the
+// unavailable error identity for this compatibility entry point.
 func TestUpstreamQueriesNilCompatibility(t *testing.T) {
 	var s *UpstreamUsageService
 	_, err := s.QueryProvider(context.Background(), 1)
 	require.True(t, errors.Is(err, ErrUpstreamUsageUnavailable))
-	require.Empty(t, s.SnapshotMetrics().Counts)
 }

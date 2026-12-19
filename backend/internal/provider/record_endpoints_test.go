@@ -326,27 +326,6 @@ func TestProvider_IsOpenAIPassthroughEnabled(t *testing.T) {
 	})
 }
 
-// TestProvider_IsOpenAIOAuthPassthroughEnabled supplies the same true
-// passthrough setting to OAuth and API Key records. The legacy OAuth-specific
-// accessor permits the OAuth record and rejects the API Key.
-func TestProvider_IsOpenAIOAuthPassthroughEnabled(t *testing.T) {
-	t.Run("仅OAuth类型允许返回开启", func(t *testing.T) {
-		oauthProvider := &Record{
-			Platform: capability.PlatformOpenAI,
-			Type:     capability.ProviderTypeOAuth,
-			Extra:    map[string]any{"openai_passthrough": true},
-		}
-		require.True(t, oauthProvider.IsOpenAIOAuthPassthroughEnabled())
-
-		apiKeyProvider := &Record{
-			Platform: capability.PlatformOpenAI,
-			Type:     capability.ProviderTypeAPIKey,
-			Extra:    map[string]any{"openai_passthrough": true},
-		}
-		require.False(t, apiKeyProvider.IsOpenAIOAuthPassthroughEnabled())
-	})
-}
-
 // TestProvider_IsCodexCLIOnlyEnabled varies legacy booleans, provider
 // eligibility, and recognized current policy values. Current any policy
 // overrides a true legacy flag, and TLS-router policy remains distinct from
@@ -427,7 +406,7 @@ func TestProvider_IsCodexCLIOnlyEnabled(t *testing.T) {
 			},
 		}
 		require.False(t, provider.IsCodexCLIOnlyEnabled())
-		require.True(t, provider.IsOpenAIOAuthTLSRouterMatchedOnly())
+		require.Equal(t, OpenAIOAuthClientPolicyTLSRouterMatchedOnly, provider.GetOpenAIOAuthClientPolicy())
 		require.Equal(t, int64(12), provider.GetTLSFingerprintRouterID())
 	})
 }
@@ -535,11 +514,11 @@ func TestProvider_ClaudeCodeClientRestrictionAndSchedulerSnapshot(t *testing.T) 
 	require.Equal(t, true, filteredMeta[ClaudeCodeOnlyExtraKey])
 	require.Equal(t, []any{"cli", "desktop"}, filteredMeta[ClaudeCodeAllowedClientsExtraKey])
 
-	onlyPolicy, ok := LookupExtraFieldPolicy(ClaudeCodeOnlyExtraKey)
+	onlyPolicy, ok := extraFieldPolicies[ClaudeCodeOnlyExtraKey]
 	require.True(t, ok)
 	require.True(t, onlyPolicy.IncludeInSchedulerMeta)
 	require.False(t, onlyPolicy.DiscardOnDuplicate)
-	clientsPolicy, ok := LookupExtraFieldPolicy(ClaudeCodeAllowedClientsExtraKey)
+	clientsPolicy, ok := extraFieldPolicies[ClaudeCodeAllowedClientsExtraKey]
 	require.True(t, ok)
 	require.True(t, clientsPolicy.IncludeInSchedulerMeta)
 	require.False(t, clientsPolicy.DiscardOnDuplicate)

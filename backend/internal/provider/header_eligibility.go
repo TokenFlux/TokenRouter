@@ -38,13 +38,6 @@ func (r *Record) IsHeaderOverrideEnabled() bool {
 	return ok && enabled
 }
 
-// HeaderOverrides returns a new map of enabled static overrides accepted by
-// egress validation. Dynamic {{...}} entries are omitted because no request
-// variables are supplied; callers with request context use HeaderOverridesWithVars.
-func (r *Record) HeaderOverrides() map[string]string {
-	return r.HeaderOverridesWithVars(nil)
-}
-
 // HeaderOverridesWithVars renders enabled overrides against vars and returns a
 // new map of permitted wire headers. Unsupported, disabled, or entirely
 // filtered configuration returns nil; callers keep credentials stable during

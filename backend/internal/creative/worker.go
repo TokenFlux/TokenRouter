@@ -1099,11 +1099,6 @@ func (w *CreativeRunWorker) RunStaleActiveRecovery(ctx context.Context) {
 	}
 }
 
-// Options returns this nonnil worker normalized operating limits as a value
-// copy. Callers can adjust that copy for constructing another worker without
-// changing this worker stored durations or counts.
-func (w *CreativeRunWorker) Options() CreativeWorkerOptions { return w.opts }
-
 // warn passes event and attributes to the optional worker observer
 // synchronously. Configure Observe before starting shared worker loops, and
 // support concurrent callback invocations from independently processing tasks.

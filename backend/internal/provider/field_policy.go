@@ -1,7 +1,6 @@
 package provider
 
 import (
-	"maps"
 	"strings"
 )
 
@@ -60,7 +59,6 @@ var (
 		{prefix: "codex_reset_credit_", mode: SchedulerSyncNone},
 	}
 	credentialFieldPolicyEntries = buildCredentialFieldPolicyEntries()
-	credentialFieldPolicies      = indexCredentialFieldPolicies(credentialFieldPolicyEntries)
 	// SensitiveCredentialKeys lists secrets omitted by UI DTOs and inherited
 	// when redacted input leaves them absent. DTO membership is captured at
 	// package initialization, while merge helpers iterate this slice; keep it
@@ -324,16 +322,6 @@ func buildExtraFieldPolicyEntries() []extraFieldPolicyEntry {
 	}
 }
 
-// indexCredentialFieldPolicies builds a lookup map from ordered credential
-// policy entries.
-func indexCredentialFieldPolicies(entries []credentialFieldPolicyEntry) map[string]CredentialFieldPolicy {
-	indexed := make(map[string]CredentialFieldPolicy, len(entries))
-	for _, entry := range entries {
-		indexed[entry.key] = entry.policy
-	}
-	return indexed
-}
-
 // indexExtraFieldPolicies builds a lookup map from ordered Extra policy
 // entries.
 func indexExtraFieldPolicies(entries []extraFieldPolicyEntry) map[string]ExtraFieldPolicy {
@@ -375,32 +363,6 @@ func buildKeyLookupSet(keys []string) map[string]struct{} {
 		set[key] = struct{}{}
 	}
 	return set
-}
-
-// LookupCredentialFieldPolicy returns the declared policy for key and whether
-// an explicit entry exists.
-func LookupCredentialFieldPolicy(key string) (CredentialFieldPolicy, bool) {
-	policy, ok := credentialFieldPolicies[key]
-	return policy, ok
-}
-
-// LookupExtraFieldPolicy returns the declared policy for key and whether an
-// explicit entry exists.
-func LookupExtraFieldPolicy(key string) (ExtraFieldPolicy, bool) {
-	policy, ok := extraFieldPolicies[key]
-	return policy, ok
-}
-
-// CredentialFieldPolicies returns a shallow copy of the declared credential
-// field policy map for callers and tests.
-func CredentialFieldPolicies() map[string]CredentialFieldPolicy {
-	return maps.Clone(credentialFieldPolicies)
-}
-
-// ExtraFieldPolicies returns a shallow copy of the declared Extra field policy
-// map for callers and tests.
-func ExtraFieldPolicies() map[string]ExtraFieldPolicy {
-	return maps.Clone(extraFieldPolicies)
 }
 
 // LookupExtraSchedulerSyncMode returns the scheduler propagation level for

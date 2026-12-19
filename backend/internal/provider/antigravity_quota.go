@@ -34,8 +34,6 @@ const (
 	ForbiddenTypeValidation = "validation"
 	// ForbiddenTypeViolation identifies account violation recovery category.
 	ForbiddenTypeViolation = "violation"
-	// ForbiddenTypeForbidden identifies unclassified forbidden account state.
-	ForbiddenTypeForbidden = "forbidden"
 
 	// Machine-readable error codes.
 	// ErrorCodeForbidden identifies forbidden usage query failure.
@@ -248,21 +246,6 @@ func NormalizeAntigravityTier(raw string) string {
 	default:
 		return "UNKNOWN"
 	}
-}
-
-// BuildUsageInfo creates quota/display maps from stable nonnil model data and
-// optional successful subscription. Caller-supplied tier strings are retained
-// independently of the response.
-//
-// Models without quota are omitted from both quota and capability maps. Model
-// percentage truncates without clamping. Capability
-// pointers and MIME maps remain borrowed; redirects and credit structs are
-// newly allocated scalar data. Reset parsing failure retains utilization with
-// unknown timing, and parsed countdowns can be negative. Credit numeric
-// getters can accept partial text, so display conversion does not establish
-// whole-field validity.
-func (f *AntigravityQuota) BuildUsageInfo(modelsResp *google.AntigravityFetchAvailableModelsResponse, tierRaw, tierNormalized string, loadResp *google.AntigravityLoadCodeAssistResponse) *UsageInfo {
-	return f.BuildUsageInfoWithSummary(modelsResp, nil, tierRaw, tierNormalized, loadResp)
 }
 
 // BuildUsageInfoWithSummary creates per-model quota maps, family-grouped weekly

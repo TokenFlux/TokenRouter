@@ -1483,13 +1483,11 @@ func TestUnrestrictedModels(t *testing.T) {
 					value.Credentials["model_whitelist"] = []any{}
 				}
 				require.Equal(t, platform != "qoder", value.IsModelSupported("unknown-new-model", ModelDefaults(), ModelRules(value)))
-				require.True(t, value.HasUnrestrictedModelScope(ModelDefaults()))
 			}
 			value.Credentials["model_mapping"] = map[string]any{"alias": "unknown-new-model"}
 			value.Credentials["model_whitelist"] = []any{"unknown-*"}
 			require.True(t, value.IsModelSupported("alias", ModelDefaults(), ModelRules(value)))
 			require.False(t, value.IsModelSupported("another-model", ModelDefaults(), ModelRules(value)))
-			require.False(t, value.HasUnrestrictedModelScope(ModelDefaults()))
 		})
 	}
 }
@@ -1497,7 +1495,6 @@ func TestUnrestrictedModels(t *testing.T) {
 // TestSparkModelScope checks that explicit provider whitelists apply to Spark.
 func TestSparkModelScope(t *testing.T) {
 	value := &acct.Record{Platform: "openai", Type: "oauth", Credentials: map[string]any{"model_whitelist": []string{"gpt-5.3-codex-spark"}}}
-	require.False(t, value.HasUnrestrictedModelScope(ModelDefaults()))
 	require.False(t, value.IsModelSupported("unknown-new-model", ModelDefaults(), ModelRules(value)))
 	require.True(t, value.IsModelSupported("gpt-5.3-codex-spark", ModelDefaults(), ModelRules(value)))
 }

@@ -10,6 +10,7 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -271,7 +272,7 @@ func TestProbeSelectAllowsClaudeCodeOnlyGroup(t *testing.T) {
 					Hydrated:                 true,
 					Status:                   routing.StatusActive,
 					ClaudeCodeOnly:           true,
-					ClaudeCodeAllowedClients: []capability.ClaudeCodeClientType{capability.ClaudeCodeClientDesktop},
+					ClaudeCodeAllowedClients: []capability.ClaudeCodeClientType{protocol.ClaudeCodeClientDesktop},
 					AllowedProtocols:         []capability.ProtocolID{capability.ProtocolAnthropicMessages},
 				}
 				policies := routing.NewPricingConfigService(probePricingStore{}, nil, routing.PricingConfigOptions{

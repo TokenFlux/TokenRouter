@@ -29,8 +29,8 @@ func TestPricingConfigCRUDPreservesIndependentGroupPolicies(t *testing.T) {
 	groups := newGroupStoreFixture(client, db)
 	source := &routing.Group{
 		Name: "price-policy-source", Status: routing.StatusActive, RateMultiplier: 1,
-		AllowedProtocols:     capability.DefaultGroupClientProtocols(routing.PlatformOpenAI),
-		ProtocolFallbacks:    capability.DefaultProtocolFallbacks(routing.PlatformOpenAI),
+		AllowedProtocols:     capability.DefaultGroupClientProtocols(capability.PlatformOpenAI),
+		ProtocolFallbacks:    capability.DefaultProtocolFallbacks(capability.PlatformOpenAI),
 		ResponsesImagePolicy: "inherit",
 		RoutingPolicy: routing.GroupRoutingPolicy{
 			Enabled: true, RestrictModels: true, RestrictionModelSource: routing.BillingModelSourceGroupMapped,

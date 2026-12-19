@@ -403,16 +403,6 @@ func (r *Record) HasAnyQuotaLimit() bool {
 		r.GetQuotaMonthlyLimit() > 0
 }
 
-// IsPeriodExpired compares real elapsed time since periodStart with dur. A zero
-// start is expired so the next usage increment can initialize it; this helper
-// uses time.Since independently of Record.Now.
-func IsPeriodExpired(periodStart time.Time, dur time.Duration) bool {
-	if periodStart.IsZero() {
-		return true // The next usage increment initializes an unused period.
-	}
-	return time.Since(periodStart) >= dur
-}
-
 // isRollingPeriodExpired compares elapsed time against dur using the record's
 // injected clock so simulated and cached evaluations remain deterministic.
 func (r *Record) isRollingPeriodExpired(periodStart time.Time, dur time.Duration) bool {

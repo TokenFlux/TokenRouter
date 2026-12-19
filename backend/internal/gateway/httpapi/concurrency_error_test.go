@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
 // A canceled client, configured concurrency timeout, and failed slot store need
@@ -31,7 +33,7 @@ func TestConcurrencyErrorResponse(t *testing.T) {
 	}{
 		{
 			name:        "true concurrency timeout remains rate limit",
-			err:         &ConcurrencyError{SlotType: "provider", IsTimeout: true},
+			err:         &scheduler.ConcurrencyError{SlotType: "provider", IsTimeout: true},
 			slotType:    "user",
 			wantStatus:  http.StatusTooManyRequests,
 			wantType:    "rate_limit_error",
@@ -40,7 +42,7 @@ func TestConcurrencyErrorResponse(t *testing.T) {
 		},
 		{
 			name:        "wait queue full is rate limit",
-			err:         &WaitQueueFullError{SlotType: "user"},
+			err:         &scheduler.WaitQueueFullError{SlotType: "user"},
 			slotType:    "user",
 			wantStatus:  http.StatusTooManyRequests,
 			wantType:    "rate_limit_error",

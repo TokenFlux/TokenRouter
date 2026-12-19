@@ -22,6 +22,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	upstreamcore "github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // usageDecisionRepo rotates the selected identity immediately before monitor
@@ -758,7 +759,7 @@ func TestNewAPIUsageRequiresWalletInsteadOfTokenQuota(t *testing.T) {
 	}}
 	service := newUsageContractService(&upstreamUsageProviderRepoStub{provider: provider}, upstream, testUpstreamUsageConfig())
 	_, err := service.QueryProvider(context.Background(), provider.ID)
-	require.ErrorIs(t, err, acctcore.ErrUpstreamUsageWalletUnavailable)
+	require.ErrorIs(t, err, usageview.ErrUpstreamUsageWalletUnavailable)
 }
 
 // TestUpstreamUsageServiceQueriesAPIKeyWithoutMutatingProvider queries a
@@ -795,7 +796,6 @@ func TestUpstreamUsageServiceQueriesAPIKeyWithoutMutatingProvider(t *testing.T) 
 	require.Equal(t, 12.5, *result.Usage.Balance.Remaining)
 	require.Equal(t, original.Credentials, provider.Credentials)
 	require.Equal(t, original.Extra, provider.Extra)
-	require.Equal(t, int64(1), service.SnapshotMetrics().Counts[acctcore.UpstreamUsageAdapterSub2API+":success"])
 
 	upstream.mu.Lock()
 	require.Len(t, upstream.requests, 1)

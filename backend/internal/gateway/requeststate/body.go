@@ -328,16 +328,6 @@ func (b *RequestBodyRef) Bytes() []byte {
 	return b.data
 }
 
-// Len returns the byte length of the retained forwarding body. A nil reference
-// reports zero, allowing callers to handle missing and empty bodies through the
-// same length check.
-func (b *RequestBodyRef) Len() int {
-	if b == nil {
-		return 0
-	}
-	return len(b.data)
-}
-
 // Replace installs data as the retained body slice and ignores a nil reference.
 // It retains caller storage and refreshes no ParsedRequest fields; consumers
 // needing derived data use ParsedRequest.ReplaceBody instead.

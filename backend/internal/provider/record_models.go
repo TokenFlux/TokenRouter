@@ -161,10 +161,6 @@ func ResolveFinalModelWhitelist(platform string, credentials map[string]any, map
 	return ExtractFinalModelWhitelist(mapping), false
 }
 
-// MatchWildcard delegates exact-name or trailing-asterisk matching to the model
-// mapping helper.
-func MatchWildcard(pattern, str string) bool { return modelmap.Matches(pattern, str) }
-
 // GetOpenAICompactMode returns the legacy compaction switch for an OpenAI
 // record. Trimmed case-insensitive force_off disables it; every other saved
 // value enables it, while nil or other platforms return force_off.

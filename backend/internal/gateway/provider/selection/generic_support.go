@@ -6,7 +6,6 @@ import (
 
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
-	schedulercore "github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
 // generic_support.go reads and updates generic session bindings and checks
@@ -19,14 +18,6 @@ import (
 // stickySessionTTL controls the generic session binding lifetime supplied to
 // the shared sticky cache.
 const stickySessionTTL = time.Hour
-
-// providerWithLoad pairs a provider with its load snapshot for selection.
-type providerWithLoad struct {
-	// provider and loadInfo are observations for the same candidate during one
-	// selection pass; a missing loadInfo lets scheduler rules supply their missing-load behavior.
-	provider *gatewayprovider.ExecutionProvider // candidate execution target
-	loadInfo *schedulercore.ProviderLoadInfo    // observed candidate load
-}
 
 // shortSessionHash returns at most eight bytes for bounded session diagnostics.
 // Empty input remains empty and short inputs pass through; callers supply the
