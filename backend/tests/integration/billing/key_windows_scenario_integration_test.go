@@ -12,6 +12,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/postgres"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 )
 
 // Key usage writers reset missing or expired spending windows and retain the
@@ -49,7 +50,8 @@ func TestKeyRateLimitWindowWrites(t *testing.T) {
 					(user_id,key,name,usage_5h,usage_1d,usage_7d,window_5h_start,window_1d_start,window_7d_start)
 					VALUES($1,$2,'fixture',$3,$3,$3,$4,$4,$4) RETURNING id`, userID, t.Name(), used, start).Scan(&keyID))
 				if writer == "key_store" {
-					require.NoError(t, postgres.NewKeyUsageStore(nil, db).IncrementRateLimitUsage(ctx, keyID, 1.25))
+					anchors := billing.APIKeyRateLimitAnchors(time.Now(), timezone.NewCalendar(time.Local))
+					require.NoError(t, postgres.NewKeyUsageStore(nil, db).IncrementRateLimitUsageAt(ctx, keyID, 1.25, anchors))
 				} else {
 					result, err := newSettlementFixture(db).Apply(ctx, &billing.UsageBillingCommand{
 						RequestID: t.Name(), APIKeyID: keyID, UserID: userID,

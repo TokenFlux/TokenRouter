@@ -8,6 +8,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/ent/schema/mixins"
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 )
 
 // Credential rotation and configuration edits can consume a snapshot older than
@@ -32,7 +33,8 @@ func (s *APIKeyRepoSuite) TestRotateCredentialPreservesConcurrentChanges() {
 	stale, err := s.repo.GetByID(s.ctx, key.ID)
 	s.Require().NoError(err)
 	createdAt := stale.CreatedAt
-	s.Require().NoError(s.usage.IncrementRateLimitUsage(s.ctx, key.ID, 17))
+	anchors := billing.APIKeyRateLimitAnchors(time.Now(), timezone.NewCalendar(time.Local))
+	s.Require().NoError(s.usage.IncrementRateLimitUsageAt(s.ctx, key.ID, 17, anchors))
 	_, err = s.usage.IncrementQuotaUsed(s.ctx, key.ID, 30)
 	s.Require().NoError(err)
 	key.Name = "concurrent edit"
@@ -157,7 +159,8 @@ func (s *APIKeyRepoSuite) TestUpdate_DoesNotRevertConcurrentRateLimitUsage() {
 	s.Require().NoError(err, "GetByID")
 	s.Require().Zero(stale.Usage5h)
 
-	s.Require().NoError(s.usage.IncrementRateLimitUsage(s.ctx, key.ID, 42), "IncrementRateLimitUsage")
+	anchors := billing.APIKeyRateLimitAnchors(time.Now(), timezone.NewCalendar(time.Local))
+	s.Require().NoError(s.usage.IncrementRateLimitUsageAt(s.ctx, key.ID, 42, anchors), "IncrementRateLimitUsageAt")
 
 	stale.Name = "after"
 	s.Require().NoError(
@@ -189,7 +192,8 @@ func (s *APIKeyRepoSuite) TestUpdate_StillResetsUsageWhenDeclared() {
 
 	_, err := s.usage.IncrementQuotaUsed(s.ctx, key.ID, 30)
 	s.Require().NoError(err, "IncrementQuotaUsed")
-	s.Require().NoError(s.usage.IncrementRateLimitUsage(s.ctx, key.ID, 42), "IncrementRateLimitUsage")
+	anchors := billing.APIKeyRateLimitAnchors(time.Now(), timezone.NewCalendar(time.Local))
+	s.Require().NoError(s.usage.IncrementRateLimitUsageAt(s.ctx, key.ID, 42, anchors), "IncrementRateLimitUsageAt")
 
 	current, err := s.repo.GetByID(s.ctx, key.ID)
 	s.Require().NoError(err, "GetByID")

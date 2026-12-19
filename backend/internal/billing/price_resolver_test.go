@@ -86,7 +86,7 @@ func TestResolveCatalogAliasesPreserveConfigPricing(t *testing.T) {
 				// for this group.
 				pricingConfigs.InvalidateCache()
 				resolved = resolver.Resolve(context.Background(), input)
-				require.True(t, resolved.HasEffectivePricing())
+				require.True(t, resolved.HasEffectiveOverridePricing())
 				require.Zero(t, resolved.BasePricing.InputPricePerToken)
 				base := resolver.Resolve(context.Background(), billing.PricingInput{Model: tc.base, GroupID: &groupID})
 				// Allow binary representation residue in these per-token rate comparisons.
@@ -495,7 +495,7 @@ func TestResolve_WithPricingConfigOverride_PriceMultiplierOnlyIsIgnored(t *testi
 
 	require.NotNil(t, resolved)
 	require.Equal(t, billingpricing.PricingSourceCatalog, resolved.Source)
-	require.False(t, resolved.HasEffectivePricing())
+	require.False(t, resolved.HasEffectiveOverridePricing())
 	require.NotNil(t, resolved.BasePricing)
 	// Allow binary representation residue in these per-token rate comparisons.
 	require.InDelta(t, 3e-6, resolved.BasePricing.InputPricePerToken, 1e-12)
@@ -519,7 +519,7 @@ func TestResolve_BlankConfigPricingIsIgnoredForNonQoder(t *testing.T) {
 
 	require.NotNil(t, resolved)
 	require.Equal(t, billingpricing.PricingSourceCatalog, resolved.Source)
-	require.False(t, resolved.HasEffectivePricing())
+	require.False(t, resolved.HasEffectiveOverridePricing())
 	require.NotNil(t, resolved.BasePricing)
 	// Allow binary representation residue in these per-token rate comparisons.
 	require.InDelta(t, 3e-6, resolved.BasePricing.InputPricePerToken, 1e-12)
@@ -748,7 +748,7 @@ func TestResolve_QoderBlankRouteKeyPricingIsUnpricedButAliasManualPricingWorks(t
 	require.NotNil(t, routeResolved)
 	require.Equal(t, billingpricing.PricingSourceUnpriced, routeResolved.Source)
 	require.Nil(t, routeResolved.BasePricing)
-	require.False(t, routeResolved.HasEffectivePricing())
+	require.False(t, routeResolved.HasEffectiveOverridePricing())
 
 	aliasResolved := r.Resolve(context.Background(), billing.PricingInput{
 		Model:   "qwen3.7-plus",
@@ -756,7 +756,7 @@ func TestResolve_QoderBlankRouteKeyPricingIsUnpricedButAliasManualPricingWorks(t
 	})
 	require.NotNil(t, aliasResolved)
 	require.Equal(t, billingpricing.PricingSourceConfig, aliasResolved.Source)
-	require.True(t, aliasResolved.HasEffectivePricing())
+	require.True(t, aliasResolved.HasEffectiveOverridePricing())
 	// Allow binary representation residue in these per-token rate comparisons.
 	require.InDelta(t, inputPrice, aliasResolved.BasePricing.InputPricePerToken, 1e-12)
 	require.Zero(t, aliasResolved.BasePricing.OutputPricePerToken)
@@ -802,7 +802,7 @@ func TestResolve_BlankWildcardPricingDoesNotMaskLaterEffectiveWildcard(t *testin
 
 	require.NotNil(t, resolved)
 	require.Equal(t, billingpricing.PricingSourceConfig, resolved.Source)
-	require.True(t, resolved.HasEffectivePricing())
+	require.True(t, resolved.HasEffectiveOverridePricing())
 	// Allow binary representation residue in these per-token rate comparisons.
 	require.InDelta(t, inputPrice, resolved.BasePricing.InputPricePerToken, 1e-12)
 	require.Zero(t, resolved.BasePricing.OutputPricePerToken)
@@ -844,7 +844,7 @@ func TestResolve_QoderPerRequestRouteKeyTokenOnlyIntervalIsUnpriced(t *testing.T
 	require.NotNil(t, routeResolved)
 	require.Equal(t, billingpricing.PricingSourceUnpriced, routeResolved.Source)
 	require.Nil(t, routeResolved.BasePricing)
-	require.False(t, routeResolved.HasEffectivePricing())
+	require.False(t, routeResolved.HasEffectiveOverridePricing())
 
 	aliasResolved := r.Resolve(context.Background(), billing.PricingInput{
 		Model:   "qwen3.7-plus",
@@ -852,7 +852,7 @@ func TestResolve_QoderPerRequestRouteKeyTokenOnlyIntervalIsUnpriced(t *testing.T
 	})
 	require.NotNil(t, aliasResolved)
 	require.Equal(t, billingpricing.PricingSourceConfig, aliasResolved.Source)
-	require.True(t, aliasResolved.HasEffectivePricing())
+	require.True(t, aliasResolved.HasEffectiveOverridePricing())
 	// Allow binary representation residue in these USD unit-price comparisons.
 	require.InDelta(t, inputPrice, aliasResolved.BasePricing.InputPricePerToken, 1e-12)
 }

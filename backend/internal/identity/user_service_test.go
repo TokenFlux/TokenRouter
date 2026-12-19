@@ -11,7 +11,6 @@ import (
 	"image/png"
 	"maps"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,13 +37,8 @@ import (
 // mockUserRepo stages selected profile fields and records service inputs for
 // sequential user tests.
 type mockUserRepo struct {
-	// updateBalanceErr is returned when updateBalanceFn is absent. Tests
-	// configure it independently of account state to select the repository
-	// failure path.
-	updateBalanceErr error
 	// updateBalanceFn overrides the balance update result when present. It
-	// receives the original request context, identity and amount, and supersedes
-	// updateBalanceErr.
+	// receives the original request context, identity and amount.
 	updateBalanceFn func(ctx context.Context, id int64, amount float64) error
 	// deductBalanceFn supplies an error-only deduction callback when no result
 	// callback is configured. Its returned amount is zero regardless of
@@ -144,19 +138,6 @@ type mockAuthCacheInvalidator struct {
 	// inspecting the retained history after service calls.
 	invalidatedUserIDs []int64    // recorded authentication invalidation identities
 	mu                 sync.Mutex // authentication observation history lock
-}
-
-// mockBillingCache counts cleanup attempts and records account IDs for
-// asynchronous profile funding tests.
-type mockBillingCache struct {
-	// invalidateErr, invalidateCallCount, invalidatedUserIDs and mu describe
-	// cleanup attempts. Setup fixes the error before concurrent work; the atomic
-	// counter increments before the locked ID append and error return, so its
-	// observation alone is not completion.
-	invalidateErr       error        // configured cache cleanup failure
-	invalidateCallCount atomic.Int64 // observed atomic cleanup attempt count
-	invalidatedUserIDs  []int64      // recorded billing invalidation identities
-	mu                  sync.Mutex   // billing observation history lock
 }
 
 // TestUserService_UpdateProfile_RejectsEmailWhenNormalizationEnabled submits
@@ -445,14 +426,12 @@ func (m *mockUserRepo) ListWithFilters(context.Context, pagination.PaginationPar
 }
 
 // UpdateBalance delegates to updateBalanceFn when configured, otherwise
-// returns updateBalanceErr. No balance value is mutated by its default path;
-// callers select repository success/failure independently from cache
-// invalidation observations.
+// returns nil without mutating fixture state.
 func (m *mockUserRepo) UpdateBalance(ctx context.Context, id int64, amount float64) error {
 	if m.updateBalanceFn != nil {
 		return m.updateBalanceFn(ctx, id, amount)
 	}
-	return m.updateBalanceErr
+	return nil
 }
 
 // AddBalance accepts balance additions without mutating the profile fixture
@@ -738,55 +717,6 @@ func (m *mockAuthCacheInvalidator) InvalidateAuthCacheByUserID(_ context.Context
 	m.invalidatedUserIDs = append(m.invalidatedUserIDs, userID)
 }
 
-// GetUserBalance returns zero cached funds with success for every fixture
-// account.
-func (m *mockBillingCache) GetUserBalance(context.Context, int64) (float64, error) { return 0, nil }
-
-// SetUserBalance accepts cached balance writes without retaining
-// profile-fixture funds.
-func (m *mockBillingCache) SetUserBalance(context.Context, int64, float64) error { return nil }
-
-// DeductUserBalance accepts cached balance deductions without retaining
-// profile-fixture funds.
-func (m *mockBillingCache) DeductUserBalance(context.Context, int64, float64) error { return nil }
-
-// InvalidateUserBalance increments its atomic attempt count before recording
-// the account ID under a mutex. The configured error is returned after
-// recording, so failure tests can still observe that cleanup was attempted.
-func (m *mockBillingCache) InvalidateUserBalance(_ context.Context, userID int64) error {
-	// Count the attempted cleanup before locking and appending its account
-	// identity, allowing tests to observe admission separately from completion
-	// of recorded history and error return.
-	m.invalidateCallCount.Add(1)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.invalidatedUserIDs = append(m.invalidatedUserIDs, userID)
-	return m.invalidateErr
-}
-
-// TestUpdateBalance_Success accepts a repository balance update and uses the
-// asynchronous cache runner. It waits for one invalidation attempt and reads
-// the recorded account ID under the cache fixture mutex.
-func TestUpdateBalance_Success(t *testing.T) {
-	repo := &mockUserRepo{}
-	cache := &mockBillingCache{}
-	svc := identity.NewUserService(repo, nil, nil, cache, runProfileBackground)
-
-	err := svc.UpdateBalance(context.Background(), 42, 100.0)
-	require.NoError(t, err)
-
-	// The attempt counter advances before history append. Locking makes the
-	// read race-free but can precede the writer's lock; this wait does not prove
-	// that the ID required by the following assertion has already been recorded.
-	require.Eventually(t, func() bool {
-		return cache.invalidateCallCount.Load() == 1
-	}, 2*time.Second, 10*time.Millisecond, "应异步调用 InvalidateUserBalance")
-
-	cache.mu.Lock()
-	defer cache.mu.Unlock()
-	require.Equal(t, []int64{42}, cache.invalidatedUserIDs, "应对 userID=42 失效缓存")
-}
-
 // TestGetProfileIdentitySummaries_AllowsUnbindWhenAnotherLoginMethodRemains
 // represents an email identity beside LinuxDo. The profile summary permits
 // LinuxDo unbinding, shows its recorded display name and returns a nonempty
@@ -1033,37 +963,6 @@ func TestGetProfileIdentitySummaries_UsesBindStartRoute(t *testing.T) {
 	)
 }
 
-// TestUpdateBalance_NilBillingCache_NoPanic accepts a balance update with no
-// billing-cache capability. The service returns success, protecting optional
-// cache cleanup after the represented repository operation.
-func TestUpdateBalance_NilBillingCache_NoPanic(t *testing.T) {
-	repo := &mockUserRepo{}
-	svc := identity.NewUserService(repo, nil, nil, nil, runProfileBackground)
-
-	err := svc.UpdateBalance(context.Background(), 1, 50.0)
-	require.NoError(t, err, "billingCache 为 nil 时不应 panic")
-}
-
-// TestUpdateBalance_CacheFailure_DoesNotAffectReturn makes background
-// balance-cache invalidation fail after an accepted repository update. The
-// service still returns success and the test observes one attempted cleanup
-// call.
-func TestUpdateBalance_CacheFailure_DoesNotAffectReturn(t *testing.T) {
-	repo := &mockUserRepo{}
-	cache := &mockBillingCache{invalidateErr: errors.New("redis connection refused")}
-	svc := identity.NewUserService(repo, nil, nil, cache, runProfileBackground)
-
-	err := svc.UpdateBalance(context.Background(), 99, 200.0)
-	require.NoError(t, err, "缓存失效失败不应影响主流程返回值")
-
-	// Observe the background attempt despite its configured cleanup failure,
-	// because repository success determines the returned result while this cache
-	// outcome is diagnosed separately.
-	require.Eventually(t, func() bool {
-		return cache.invalidateCallCount.Load() == 1
-	}, 2*time.Second, 10*time.Millisecond, "即使失败也应调用 InvalidateUserBalance")
-}
-
 // TestTouchLastActive_UpdatesWhenStale supplies an account activity timestamp
 // eleven minutes old. Touch records one update for that account with a
 // timestamp near the current test clock.
@@ -1102,54 +1001,6 @@ func TestTouchLastActive_SkipsWhenRecent(t *testing.T) {
 
 	require.Empty(t, repo.updateLastActiveUserIDs)
 	require.Empty(t, repo.updateLastActiveAt)
-}
-
-// TestUpdateBalance_RepoError_ReturnsError fails the repository balance
-// update with a configured error. The service returns update context and the
-// cache counter remains zero during the represented observation interval.
-func TestUpdateBalance_RepoError_ReturnsError(t *testing.T) {
-	repo := &mockUserRepo{updateBalanceErr: errors.New("database error")}
-	cache := &mockBillingCache{}
-	svc := identity.NewUserService(repo, nil, nil, cache, runProfileBackground)
-
-	err := svc.UpdateBalance(context.Background(), 1, 100.0)
-	require.Error(t, err, "repo 失败时应返回错误")
-	require.Contains(t, err.Error(), "update balance")
-
-	// Allow the represented background observation interval to pass before
-	// checking zero attempts; this assertion detects accidental cleanup
-	// scheduling after the injected repository failure.
-	time.Sleep(100 * time.Millisecond)
-	require.Equal(t, int64(0), cache.invalidateCallCount.Load(),
-		"repo 失败时不应调用 InvalidateUserBalance")
-}
-
-// TestUpdateBalance_WithAuthCacheInvalidator accepts a balance update with
-// both cache capabilities configured. Authentication invalidation is recorded
-// before return, while the test waits separately for the background
-// balance-cache attempt.
-func TestUpdateBalance_WithAuthCacheInvalidator(t *testing.T) {
-	repo := &mockUserRepo{}
-	auth := &mockAuthCacheInvalidator{}
-	cache := &mockBillingCache{}
-	svc := identity.NewUserService(repo, nil, auth, cache, runProfileBackground)
-
-	err := svc.UpdateBalance(context.Background(), 77, 300.0)
-	require.NoError(t, err)
-
-	// Read authentication history under its writer mutex after service return,
-	// distinguishing that synchronous invalidation from the separately submitted
-	// billing-cache task below.
-	auth.mu.Lock()
-	require.Equal(t, []int64{77}, auth.invalidatedUserIDs)
-	auth.mu.Unlock()
-
-	// Wait for the separate background billing-cache attempt after inspecting
-	// synchronous authentication history, so this test does not infer task
-	// completion from UpdateBalance returning.
-	require.Eventually(t, func() bool {
-		return cache.invalidateCallCount.Load() == 1
-	}, 2*time.Second, 10*time.Millisecond)
 }
 
 // TestNewUserServiceSharesActivityTracker touches two account values with the

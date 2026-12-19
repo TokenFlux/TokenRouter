@@ -8,7 +8,6 @@ import (
 	dbent "github.com/TokenFlux/TokenRouter/ent"
 	"github.com/TokenFlux/TokenRouter/ent/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 )
 
@@ -88,46 +87,6 @@ func (r *KeyUsageStore) IncrementQuotaUsed(ctx context.Context, id int64, amount
 		return 0, err
 	}
 	return updated.QuotaUsed, nil
-}
-
-// IncrementQuotaUsedAndGetState adds amount and returns usage, limit,
-// credential and status for a non-deleted key. Missing rows return
-// ErrAPIKeyNotFound; the caller supplies a finite amount and owns the SQL
-// connection.
-//
-// The same update marks quota_exhausted when a positive ceiling is reached or
-// exceeded, retaining other status values below that condition. Returning the
-// state from the update lets callers use the observation that applied this
-// increment, including under concurrent usage writes.
-func (r *KeyUsageStore) IncrementQuotaUsedAndGetState(ctx context.Context, id int64, amount float64) (*billing.APIKeyQuotaUsageState, error) {
-	query := `
-		UPDATE api_keys
-		SET
-			quota_used = quota_used + $1,
-			status = CASE
-				WHEN quota > 0 AND quota_used + $1 >= quota THEN $2
-				ELSE status
-			END,
-			updated_at = NOW()
-		WHERE id = $3 AND deleted_at IS NULL
-		RETURNING quota_used, quota, key, status
-	`
-
-	state := &billing.APIKeyQuotaUsageState{}
-	if err := postgresinfra.ScanSingleRow(ctx, r.sql, query, []any{amount, "quota_exhausted", id}, &state.QuotaUsed, &state.Quota, &state.Key, &state.Status); err != nil {
-		if err == sql.ErrNoRows {
-			return nil, billing.ErrAPIKeyNotFound
-		}
-		return nil, err
-	}
-	return state, nil
-}
-
-// IncrementRateLimitUsage adds cost to each non-deleted key spending window
-// using the current time and process-local calendar anchors. A missing row can
-// return success because affected counts are not inspected.
-func (r *KeyUsageStore) IncrementRateLimitUsage(ctx context.Context, id int64, cost float64) error {
-	return r.IncrementRateLimitUsageAt(ctx, id, cost, billing.APIKeyRateLimitAnchors(time.Now(), timezone.NewCalendar(time.Local)))
 }
 
 // IncrementRateLimitUsageAt adds cost to each non-deleted key spending window

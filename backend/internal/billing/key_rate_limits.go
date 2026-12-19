@@ -23,17 +23,6 @@ const (
 	RateLimitWindow7d = 7 * 24 * time.Hour // seven-day spending period
 )
 
-// APIKeyQuotaUsageState retains lifetime quota and activation facts returned after an atomic update.
-type APIKeyQuotaUsageState struct {
-	QuotaUsed float64 // USD charged or reserved usage
-	// Quota is the lifetime USD ceiling compared with QuotaUsed. A zero
-	// ceiling disables lifetime quota enforcement while the key's other
-	// admission checks remain applicable.
-	Quota  float64
-	Key    string // stored API key credential
-	Status string // stored key activation state
-}
-
 // APIKeyRateLimitWindowAnchors holds the observation instant and aligned
 // replacement start timestamps for an API Key's three spending windows.
 // Five-hour windows anchor at Now; one-day and seven-day windows both align to

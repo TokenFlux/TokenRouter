@@ -62,19 +62,11 @@ func ValidateTimePricingConfig(config *TimePricingConfig) error {
 // here. Repeated local hours can each match the same wall-clock period, while
 // time outside every configured period receives the unit multiplier.
 func (config *TimePricingConfig) MultiplierAt(at time.Time, location *time.Location) float64 {
-	if config == nil || len(config.Periods) == 0 || at.IsZero() {
+	if config == nil || len(config.Periods) == 0 || at.IsZero() || location == nil {
 		return 1.0
 	}
-	// Invalid period data is treated as an inactive schedule, so a corrupt cached
-	// rule cannot select a surcharge.
-	if err := ValidateTimePricingConfig(config); err != nil {
-		return 1.0
-	}
-	if location == nil {
-		return 1.0
-	}
-	// Parsing errors retain the unit multiplier; lookup proceeds only with a
-	// complete validated set of local-clock periods.
+	// ParsePricingTimePeriods validates and sorts the periods once; invalid data
+	// is treated as an inactive schedule so a corrupt rule cannot select a surcharge.
 	periods, err := ParsePricingTimePeriods(config.Periods)
 	if err != nil {
 		return 1.0

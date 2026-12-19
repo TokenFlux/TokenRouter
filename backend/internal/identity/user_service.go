@@ -128,18 +128,12 @@ type ProfileUserProfileIdentityTxRunner interface {
 // become durable; invalidation follows this service's successful calls unless
 // the deletion path deliberately publishes before its write.
 type UserService struct {
-	operationClock // selected per-operation time source
-	// runBackground schedules post-write balance-cache cleanup. The constructor
-	// substitutes synchronous execution when nil; callback acceptance remains runner-owned.
-	runBackground func(string, func()) bool
-	userRepo      UserRepository  // account and profile persistence
-	settingRepo   ProfileSettings // runtime profile policy reader
+	operationClock                 // selected per-operation time source
+	userRepo       UserRepository  // account and profile persistence
+	settingRepo    ProfileSettings // runtime profile policy reader
 	// authCacheInvalidator receives account changes affecting authentication.
 	// Nil skips publication, and callers retain the shared implementation while updates run.
 	authCacheInvalidator UserAuthInvalidator
-	// billingCache is invalidated after successful balance persistence under the
-	// background runner. Nil disables that cleanup; its errors remain diagnostic outcomes.
-	billingCache UserBalanceCache
 	// lastActiveTouchL1 stores next-allowed timestamps by user ID, and
 	// lastActiveTouchSF shares one in-progress callback for that user's string key.
 	// The callback rechecks L1 before its write, then publishes normal or failure delay.
@@ -215,16 +209,12 @@ func IsValidUserAPIKeyLimit(limit int) bool {
 	return limit >= 0 && limit <= MaxUserAPIKeyLimit
 }
 
-// NewUserService retains profile stores, invalidators and the selected
-// operation clock. A nil background runner executes callbacks synchronously;
-// otherwise its scheduling and completion behavior belong to the supplied
-// runner, which account updates may use after persistence. The first clock
-// entry is used; an absent or nil first entry selects time.Now.
-func NewUserService(users UserRepository, settings ProfileSettings, auth UserAuthInvalidator, balance UserBalanceCache, background func(string, func()) bool, clocks ...func() time.Time) *UserService {
-	if background == nil {
-		background = func(_ string, fn func()) bool { fn(); return true }
-	}
-	return &UserService{operationClock: clockFromOptional(clocks), userRepo: users, settingRepo: settings, authCacheInvalidator: auth, billingCache: balance, runBackground: background}
+// NewUserService retains profile stores, the authentication invalidator, and the
+// selected operation clock. The balance cache and background runner parameters
+// are retained for constructor signature compatibility without modifying callers.
+// The first clock entry is used; an absent or nil first entry selects time.Now.
+func NewUserService(users UserRepository, settings ProfileSettings, auth UserAuthInvalidator, _ UserBalanceCache, _ func(string, func()) bool, clocks ...func() time.Time) *UserService {
+	return &UserService{operationClock: clockFromOptional(clocks), userRepo: users, settingRepo: settings, authCacheInvalidator: auth}
 }
 
 // GetProfile loads account data, resolves its credential version and hydrates
@@ -1348,48 +1338,6 @@ func (s *UserService) List(ctx context.Context, params pagination.PaginationPara
 		return nil, nil, fmt.Errorf("list users: %w", err)
 	}
 	return users, pagination, nil
-}
-
-// UpdateBalance applies a balance increment before publishing authentication and
-// optional balance-cache invalidation. The PostgreSQL writer also adds positive
-// increments to cumulative recharges. Persistence failure stops later effects;
-// the background runner owns acceptance and completion of its cleanup callback.
-//
-// That callback uses a fresh background context with a five-second timeout, so
-// request cancellation does not cancel cleanup. A nil configured runner executes
-// it synchronously through constructor fallback. Rejected scheduling, cache
-// failure or a recovered callback panic does not undo the stored balance increment
-// or change this method's successful result.
-func (s *UserService) UpdateBalance(ctx context.Context, userID int64, amount float64) error {
-	if err := s.userRepo.UpdateBalance(ctx, userID, amount); err != nil {
-		return fmt.Errorf("update balance: %w", err)
-	}
-	// Publish authentication invalidation after the stored increment succeeds, so
-	// later snapshots can reload funding even if separate balance-cache cleanup fails.
-	if s.authCacheInvalidator != nil {
-		s.authCacheInvalidator.InvalidateAuthCacheByUserID(ctx, userID)
-	}
-	if s.billingCache != nil {
-		// Dispatch balance cleanup after the account write. Runner rejection leaves
-		// persistence successful and provides no cleanup result to this calling operation.
-		s.runBackground("service/user_service.go:UpdateBalance", func() {
-			// Recover callback failure after persistence so a cache-cleanup panic can
-			// be diagnosed within the submitted work rather than undo the account update.
-			defer func() {
-				if r := recover(); r != nil {
-					slog.Error("panic in balance cache invalidation", "user_id", userID, "recover", r)
-				}
-			}()
-			// Give cleanup its own five-second context and release it when the
-			// callback returns; cancellation of the account request does not cancel this work.
-			cacheCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			if err := s.billingCache.InvalidateUserBalance(cacheCtx, userID); err != nil {
-				slog.Error("invalidate user balance cache failed", "user_id", userID, "error", err)
-			}
-		})
-	}
-	return nil
 }
 
 // UpdateConcurrency applies the supplied concurrency increment and then

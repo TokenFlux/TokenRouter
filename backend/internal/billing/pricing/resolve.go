@@ -243,14 +243,6 @@ func (r *ResolvedPricing) tokenPricingForInterval(interval *PricingInterval) *Mo
 	return pricing
 }
 
-// HasEffectivePricing reports usable configuration-source resolution with an
-// effective card. It excludes unpriced results and catalog-source modifier
-// cards, even when those cards are present. Nil resolution returns false for
-// this narrower configuration check.
-func (r *ResolvedPricing) HasEffectivePricing() bool {
-	return r != nil && !r.IsUnpriced() && r.Source == PricingSourceConfig && r.ConfigPricing != nil && r.ConfigPricing.HasEffectivePricing()
-}
-
 // HasConfiguredPricing reports whether resolution retained a configuration
 // card. Modifier-only cards can keep catalog as Source, so media callers use
 // this separate presence check. Nil resolution returns false.
