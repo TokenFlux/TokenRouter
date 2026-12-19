@@ -1848,7 +1848,7 @@ func (s *authGroupRepoStub) Delete(ctx context.Context, id int64) error {
 
 // DeleteCascade panics when the service repository fixture receives an
 // unsupported DeleteCascade call.
-func (s *authGroupRepoStub) DeleteCascade(ctx context.Context, id int64) ([]int64, error) {
+func (s *authGroupRepoStub) DeleteCascade(ctx context.Context, id int64) error {
 	panic("unexpected DeleteCascade call")
 }
 

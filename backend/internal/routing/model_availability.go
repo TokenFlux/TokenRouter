@@ -81,21 +81,33 @@ type ModelAvailability struct {
 // diagnosis interface.
 type ModelAvailabilityDiagnoserFunc func(context.Context, *int64, string, string) ModelAvailabilityDiagnosis
 
-// DiagnoseGeneral reads persistent group candidates and checks the requested
-// model after one optional group mapping. Nil service, blank model, missing
-// reader, or query failure returns both flags true to keep error classification
-// on the unavailable path.
-//
-// A nil or nonpositive group returns both flags false before reading providers.
-// Read occurs before mapping, and the optional platform filters each returned
-// candidate as well as the reader query. The reader defines persistent
-// eligibility and each Supports callback defines model rules; production wiring
-// excludes transient state from those inputs.
-//
-// Callers use the empty string for an unrestricted platform. A nonempty
-// whitespace-only value compares against an empty platform after trimming, so
-// real platform records are excluded.
+// DiagnoseGeneral applies the optional group mapping once and diagnoses
+// persistent candidate support for the requested model.
 func (s *ModelAvailability) DiagnoseGeneral(
+	ctx context.Context,
+	groupID *int64,
+	requestedModel string,
+	platform string,
+) ModelAvailabilityDiagnosis {
+	return s.diagnoseWithMapping(ctx, groupID, requestedModel, platform)
+}
+
+// DiagnoseCompatible applies the optional group mapping once and delegates
+// diagnosis of that routing model. Nil service, blank model (before or after
+// mapping), missing reader, or query failure keeps both flags true; an invalid
+// group returns both false before mapping.
+func (s *ModelAvailability) DiagnoseCompatible(
+	ctx context.Context,
+	groupID *int64,
+	requestedModel string,
+	platform string,
+) ModelAvailabilityDiagnosis {
+	return s.diagnoseWithMapping(ctx, groupID, requestedModel, platform)
+}
+
+// diagnoseWithMapping validates inputs, resolves one optional group mapping,
+// and delegates candidate inspection to DiagnoseCompatibleRouting.
+func (s *ModelAvailability) diagnoseWithMapping(
 	ctx context.Context,
 	groupID *int64,
 	requestedModel string,
@@ -106,9 +118,6 @@ func (s *ModelAvailability) DiagnoseGeneral(
 	}
 	requestedModel = strings.TrimSpace(requestedModel)
 	if requestedModel == "" {
-		// Blank input supplies no model-absence evidence, so return conservative
-		// support flags and let the handler retain its service-unavailable
-		// classification.
 		return ModelAvailabilityDiagnosis{HasProvidersInPool: true, HasModelSupport: true}
 	}
 	if groupID == nil || *groupID <= 0 {
@@ -116,50 +125,6 @@ func (s *ModelAvailability) DiagnoseGeneral(
 	}
 	if s.Read == nil {
 		return ModelAvailabilityDiagnosis{HasProvidersInPool: true, HasModelSupport: true}
-	}
-	providers, err := s.Read(ctx, groupID, availabilityPlatforms(platform), false)
-	if err != nil {
-		// Candidate reads can fail independently of model support. Treat that missing
-		// evidence as unknown so a storage outage is not reported as model absence.
-		return ModelAvailabilityDiagnosis{HasProvidersInPool: true, HasModelSupport: true}
-	}
-
-	diag := ModelAvailabilityDiagnosis{}
-	routingModel := requestedModel
-	if s.MapModel != nil {
-		routingModel = s.MapModel(ctx, groupID, requestedModel)
-	}
-	for i := range providers {
-		if platform != "" && providers[i].Platform != strings.TrimSpace(platform) {
-			continue
-		}
-		diag.HasProvidersInPool = true
-		if providers[i].Supports(ctx, routingModel) {
-			diag.HasModelSupport = true
-			return diag
-		}
-	}
-	return diag
-}
-
-// DiagnoseCompatible applies the optional group mapping once and delegates
-// diagnosis of that routing model. Nil service or blank requested model keeps
-// both flags true; an invalid group returns both false before mapping.
-func (s *ModelAvailability) DiagnoseCompatible(
-	ctx context.Context,
-	groupID *int64,
-	requestedModel string,
-	platform string,
-) ModelAvailabilityDiagnosis {
-	if s == nil {
-		return ModelAvailabilityDiagnosis{HasProvidersInPool: true, HasModelSupport: true}
-	}
-	requestedModel = strings.TrimSpace(requestedModel)
-	if requestedModel == "" {
-		return ModelAvailabilityDiagnosis{HasProvidersInPool: true, HasModelSupport: true}
-	}
-	if groupID == nil || *groupID <= 0 {
-		return ModelAvailabilityDiagnosis{}
 	}
 	routingModel := requestedModel
 	if s.MapModel != nil {
@@ -210,9 +175,10 @@ func (s *ModelAvailability) DiagnoseCompatibleRouting(
 		return ModelAvailabilityDiagnosis{HasProvidersInPool: true, HasModelSupport: true}
 	}
 
+	trimmedPlatform := strings.TrimSpace(platform)
 	diag := ModelAvailabilityDiagnosis{}
 	for i := range providers {
-		if platform != "" && providers[i].Platform != strings.TrimSpace(platform) {
+		if platform != "" && providers[i].Platform != trimmedPlatform {
 			continue
 		}
 		diag.HasProvidersInPool = true

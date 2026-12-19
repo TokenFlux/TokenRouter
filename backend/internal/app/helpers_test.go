@@ -1727,7 +1727,7 @@ func (f *fakeGroupRepo) Update(context.Context, *routing.Group) error { return n
 func (f *fakeGroupRepo) Delete(context.Context, int64) error { return nil }
 
 // DeleteCascade returns no affected IDs and leaves the stored group available.
-func (f *fakeGroupRepo) DeleteCascade(context.Context, int64) ([]int64, error) { return nil, nil }
+func (f *fakeGroupRepo) DeleteCascade(context.Context, int64) error { return nil }
 
 // List returns no group records, pagination metadata, or repository error.
 func (f *fakeGroupRepo) List(context.Context, pagination.PaginationParams) ([]routing.Group, *pagination.PaginationResult, error) {

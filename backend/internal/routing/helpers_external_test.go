@@ -314,7 +314,7 @@ func (s *groupRepoStubForAdmin) Delete(_ context.Context, _ int64) error {
 // DeleteCascade panics when create or update fixtures receive a cascade
 // deletion. The fixture has no implementation for this repository path, so
 // invoking it exposes an unexpected dependency call immediately.
-func (s *groupRepoStubForAdmin) DeleteCascade(_ context.Context, _ int64) ([]int64, error) {
+func (s *groupRepoStubForAdmin) DeleteCascade(_ context.Context, _ int64) error {
 	panic("unexpected DeleteCascade call")
 }
 

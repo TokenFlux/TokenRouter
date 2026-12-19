@@ -3,8 +3,6 @@ package routing
 import (
 	"context"
 	"fmt"
-
-	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
 // group_admin_rules.go validates group fallbacks and normalizes stored
@@ -57,19 +55,4 @@ func SanitizeGroupReasoningEffortPolicy(group *Group) {
 	group.MaxReasoningEffort = maxEffort
 	group.MaxReasoningEffortOverLimit = overLimit
 	group.ReasoningEffortMappings = mappings
-}
-
-// SanitizeGroupMessagesDispatchFields updates the legacy Messages flag from
-// authoritative protocol admission. Nil groups are ignored, and
-// DefaultMappedModel remains stored separately so this compatibility mirror
-// cannot change a configured model mapping.
-func SanitizeGroupMessagesDispatchFields(g *Group) {
-	if g == nil {
-		return
-	}
-
-	// Synchronize the compatibility mirror before GroupAdmin returns a group;
-	// request admission consults AllowedProtocols, so this field follows that
-	// authoritative selection.
-	g.AllowMessagesDispatch = g.AllowsClientProtocol(protocol.ProtocolAnthropicMessages)
 }

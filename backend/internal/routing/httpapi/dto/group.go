@@ -69,10 +69,6 @@ type Group struct {
 	// restricted conversion choices.
 	ProtocolFallbacks    map[protocol.ProtocolID][]protocol.ProtocolID `json:"protocol_fallbacks"`     // ordered per-entry conversion restrictions
 	ResponsesImagePolicy string                                        `json:"responses_image_policy"` // Responses image tool policy
-	// AllowMessagesDispatch reflects membership of Messages in AllowedProtocols
-	// for internal compatibility consumers and is excluded from serialized Group
-	// responses.
-	AllowMessagesDispatch bool `json:"-"` // derived Messages permission mirror
 
 	// RequireOAuthOnly admits runtime candidates with OAuth or Setup Token
 	// credentials; other credential types fail the group qualification check.

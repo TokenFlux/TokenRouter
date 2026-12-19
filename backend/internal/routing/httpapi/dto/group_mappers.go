@@ -1,7 +1,6 @@
 package dto
 
 import (
-	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
 )
@@ -42,7 +41,6 @@ func GroupFromRoutingBase(g *routing.Group) Group {
 		AllowedProtocols:            g.EffectiveAllowedProtocols(),
 		ProtocolFallbacks:           g.ProtocolFallbacks,
 		ResponsesImagePolicy:        g.ResponsesImagePolicy,
-		AllowMessagesDispatch:       g.AllowsClientProtocol(protocol.ProtocolAnthropicMessages),
 		RequireOAuthOnly:            g.RequireOAuthOnly,
 		RequirePrivacySet:           g.RequirePrivacySet,
 		RPMLimit:                    g.RPMLimit,

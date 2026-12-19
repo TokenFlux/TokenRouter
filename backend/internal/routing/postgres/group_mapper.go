@@ -55,7 +55,6 @@ func GroupFromEnt(g *dbent.Group) *routing.Group {
 		ProtocolFallbacks:              g.ProtocolFallbacks,
 		ResponsesImagePolicy:           g.ResponsesImagePolicy,
 		DefaultImageModel:              g.DefaultImageModel,
-		AllowMessagesDispatch:          g.AllowMessagesDispatch,
 		ForceOpenAIFast:                g.ForceOpenaiFast,
 		OpenAIFastPolicy:               g.OpenaiFastPolicy,
 		OpenAIFastAllowedTiers:         g.OpenaiFastAllowedTiers,

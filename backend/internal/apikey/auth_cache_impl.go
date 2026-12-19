@@ -37,7 +37,7 @@ import (
 // KeyApiKeyAuthSnapshotVersion identifies the serialized fields accepted by
 // positive-cache reconstruction, requiring older snapshots to reload
 // authentication data.
-const KeyApiKeyAuthSnapshotVersion = 57
+const KeyApiKeyAuthSnapshotVersion = 58
 
 // KeyApiKeyAuthCacheConfig stores captured local, shared and negative cache
 // lifetime choices.
@@ -790,11 +790,9 @@ func KeyAuthGroupSnapshotFromGroup(group *routing.Group) *APIKeyAuthGroupSnapsho
 		UnavailableFallbackGroupID:     clonePointer(group.UnavailableFallbackGroupID),
 		ModelRouting:                   cloneModelRouting(group.ModelRouting),
 		ModelRoutingEnabled:            group.ModelRoutingEnabled,
-		MCPXMLInject:                   group.MCPXMLInject,
 		ProtocolFallbacks:              protocol.CloneFallbacks(group.ProtocolFallbacks),
 		ResponsesImagePolicy:           group.ResponsesImagePolicy,
 		DefaultImageModel:              group.DefaultImageModel,
-		SupportedModelScopes:           slices.Clone(group.SupportedModelScopes),
 		AllowedProtocols:               cloneGroupClientProtocols(group.AllowedProtocols),
 		ForceOpenAIFast:                group.ForceOpenAIFast,
 		OpenAIFastPolicy:               group.OpenAIFastPolicy,
@@ -805,7 +803,6 @@ func KeyAuthGroupSnapshotFromGroup(group *routing.Group) *APIKeyAuthGroupSnapsho
 		AnthropicCacheBreakpointPolicy: group.AnthropicCacheBreakpointPolicy,
 		AnthropicCacheBreakpointMode:   group.AnthropicCacheBreakpointMode,
 		AnthropicCacheTTLPolicy:        group.AnthropicCacheTTLPolicy,
-		DefaultMappedModel:             group.DefaultMappedModel,
 		ModelsListConfig:               cloneModelsList(group.ModelsListConfig),
 		RPMLimit:                       group.RPMLimit,
 		OpenAIPersistentDisabled:       group.OpenAIPersistentDisabled,
@@ -841,11 +838,9 @@ func KeyGroupFromAuthSnapshot(snapshot *APIKeyAuthGroupSnapshot) *routing.Group 
 		UnavailableFallbackGroupID:     clonePointer(snapshot.UnavailableFallbackGroupID),
 		ModelRouting:                   cloneModelRouting(snapshot.ModelRouting),
 		ModelRoutingEnabled:            snapshot.ModelRoutingEnabled,
-		MCPXMLInject:                   snapshot.MCPXMLInject,
 		ProtocolFallbacks:              protocol.CloneFallbacks(snapshot.ProtocolFallbacks),
 		ResponsesImagePolicy:           snapshot.ResponsesImagePolicy,
 		DefaultImageModel:              snapshot.DefaultImageModel,
-		SupportedModelScopes:           slices.Clone(snapshot.SupportedModelScopes),
 		AllowedProtocols:               cloneGroupClientProtocols(snapshot.AllowedProtocols),
 		ForceOpenAIFast:                snapshot.ForceOpenAIFast,
 		OpenAIFastPolicy:               snapshot.OpenAIFastPolicy,
@@ -856,7 +851,6 @@ func KeyGroupFromAuthSnapshot(snapshot *APIKeyAuthGroupSnapshot) *routing.Group 
 		AnthropicCacheBreakpointPolicy: snapshot.AnthropicCacheBreakpointPolicy,
 		AnthropicCacheBreakpointMode:   snapshot.AnthropicCacheBreakpointMode,
 		AnthropicCacheTTLPolicy:        snapshot.AnthropicCacheTTLPolicy,
-		DefaultMappedModel:             snapshot.DefaultMappedModel,
 		ModelsListConfig:               cloneModelsList(snapshot.ModelsListConfig),
 		RPMLimit:                       snapshot.RPMLimit,
 		OpenAIPersistentDisabled:       snapshot.OpenAIPersistentDisabled,

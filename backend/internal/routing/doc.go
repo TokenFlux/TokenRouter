@@ -5,8 +5,8 @@
 // injected storage.
 //
 // Start with plan.go for request routing, group_admin.go for group mutations,
-// and requestable.go for finite configured model catalogs. group*.go and
-// client_group.go cover policy, capacity, and probe lifetimes; model*.go and
+// and requestable.go for finite configured model catalogs. group*.go covers
+// policy, capacity, and probe lifetimes; model*.go and
 // requestable*.go cover attributes and eligibility. pricing*.go cover shared
 // settings, card lookup, and cache publication. marketplace.go,
 // marketplace_metrics.go, and availability_window.go assemble public quotes,

@@ -52,12 +52,11 @@ type GroupRepository interface {
 	// associations. The repository coordinates cleanup in a transaction so failure
 	// cannot leave the group removed while its memberships remain.
 	//
-	// The returned user-ID slice is reserved for affected-user reporting by
-	// repository implementations. GroupAdmin obtains bound Key strings before
-	// invoking this operation because successful deletion removes the associations
-	// needed to locate authentication snapshots afterward. A missing group returns
+	// GroupAdmin obtains bound Key strings before invoking this operation because
+	// successful deletion removes the associations needed to locate
+	// authentication snapshots afterward. A missing group returns
 	// ErrGroupNotFound.
-	DeleteCascade(ctx context.Context, id int64) ([]int64, error)
+	DeleteCascade(ctx context.Context, id int64) error
 
 	// List returns a group page and its pagination metadata.
 	List(ctx context.Context, params pagination.PaginationParams) ([]Group, *pagination.PaginationResult, error)

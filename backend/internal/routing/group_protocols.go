@@ -88,10 +88,8 @@ func NormalizeGroupProtocolPolicy(group *Group, legacy *LegacyGroupProtocolPatch
 		return infraerrors.BadRequest("GROUP_RESPONSES_IMAGE_POLICY_INVALID", err.Error())
 	}
 	group.ResponsesImagePolicy = policy
-	// Rebuild execution-facing compatibility fields from the accepted selection so
-	// authentication snapshots and existing media consumers see the same client
-	// admission decisions.
-	group.AllowMessagesDispatch = slices.Contains(group.AllowedProtocols, protocol.ProtocolAnthropicMessages)
+	// Rebuild the remaining execution-facing media compatibility mirror from the
+	// accepted selection until Wave 2 migrates media callers to AllowedProtocols.
 	group.AllowImageGeneration = slices.Contains(group.AllowedProtocols, protocol.ProtocolImagesGenerations) || slices.Contains(group.AllowedProtocols, protocol.ProtocolImagesEdits) || slices.Contains(group.AllowedProtocols, protocol.ProtocolGeminiGenerateContent)
 	return nil
 }

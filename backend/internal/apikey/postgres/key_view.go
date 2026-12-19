@@ -39,8 +39,6 @@ var keyAuthGroupSelectFields = []string{
 	group.FieldUnavailableFallbackGroupID,
 	group.FieldModelRoutingEnabled,
 	group.FieldModelRouting,
-	group.FieldMcpXMLInject,
-	group.FieldSupportedModelScopes,
 	group.FieldAllowedProtocols,
 	group.FieldProtocolFallbacks,
 	group.FieldResponsesImagePolicy,
@@ -54,7 +52,6 @@ var keyAuthGroupSelectFields = []string{
 	group.FieldAnthropicCacheBreakpointPolicy,
 	group.FieldAnthropicCacheBreakpointMode,
 	group.FieldAnthropicCacheTTLPolicy,
-	group.FieldDefaultMappedModel,
 	group.FieldModelsListConfig,
 	group.FieldRpmLimit,
 	group.FieldOpenaiPersistentEnabled,
@@ -147,8 +144,6 @@ func authGroupEntityToKeyView(g *dbent.Group) *routing.Group {
 		UnavailableFallbackGroupID:     g.UnavailableFallbackGroupID,
 		ModelRouting:                   g.ModelRouting,
 		ModelRoutingEnabled:            g.ModelRoutingEnabled,
-		MCPXMLInject:                   g.McpXMLInject,
-		SupportedModelScopes:           g.SupportedModelScopes,
 		AllowedProtocols:               g.AllowedProtocols,
 		ProtocolFallbacks:              g.ProtocolFallbacks,
 		ResponsesImagePolicy:           g.ResponsesImagePolicy,
@@ -162,7 +157,6 @@ func authGroupEntityToKeyView(g *dbent.Group) *routing.Group {
 		AnthropicCacheBreakpointPolicy: g.AnthropicCacheBreakpointPolicy,
 		AnthropicCacheBreakpointMode:   g.AnthropicCacheBreakpointMode,
 		AnthropicCacheTTLPolicy:        g.AnthropicCacheTTLPolicy,
-		DefaultMappedModel:             g.DefaultMappedModel,
 		ModelsListConfig:               g.ModelsListConfig,
 		RPMLimit:                       g.RpmLimit,
 		MaxReasoningEffort:             g.MaxReasoningEffort,
@@ -187,7 +181,9 @@ func groupEntityToKeyView(g *dbent.Group) *routing.Group {
 	out.DisplayBrand = g.DisplayBrand
 	out.DuplicateOperationID = KeyDerefString(g.DuplicateOperationID)
 	out.SortOrder = g.SortOrder
-	out.AllowMessagesDispatch = g.AllowMessagesDispatch
+	out.MCPXMLInject = g.McpXMLInject
+	out.SupportedModelScopes = g.SupportedModelScopes
+	out.DefaultMappedModel = g.DefaultMappedModel
 	out.RequireOAuthOnly = g.RequireOauthOnly
 	out.RequirePrivacySet = g.RequirePrivacySet
 	out.AvailabilityProbeConfig = g.AvailabilityProbeConfig

@@ -14,13 +14,10 @@ import (
 // while direct membership reads inspect the saved selection; these cases check
 // nil-group handling and the one-entry allocation probe separately.
 
-// TestGroupClientProtocolsDoNotRecoverLegacyPolicy supplies a legacy Messages
-// flag with no selected protocols. It checks a non-nil empty response slice and
-// denial of Messages admission.
-func TestGroupClientProtocolsDoNotRecoverLegacyPolicy(t *testing.T) {
-	group := &routing.Group{
-		AllowMessagesDispatch: true,
-	}
+// TestGroupClientProtocolsDenyWhenEmpty checks that a group with no selected
+// protocols returns a non-nil empty response slice and denies Messages admission.
+func TestGroupClientProtocolsDenyWhenEmpty(t *testing.T) {
+	group := &routing.Group{}
 
 	require.NotNil(t, group.EffectiveAllowedProtocols())
 	require.Empty(t, group.EffectiveAllowedProtocols())

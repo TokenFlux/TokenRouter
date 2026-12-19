@@ -3854,8 +3854,8 @@ func (r *stubGroupRepoForAuth) Delete(ctx context.Context, id int64) error {
 
 // DeleteCascade rejects cascading group deletion with the fixture's
 // unimplemented-operation error.
-func (r *stubGroupRepoForAuth) DeleteCascade(ctx context.Context, id int64) ([]int64, error) {
-	return nil, errors.New("not implemented")
+func (r *stubGroupRepoForAuth) DeleteCascade(ctx context.Context, id int64) error {
+	return errors.New("not implemented")
 }
 
 // List rejects group pagination with the fallback fixture's

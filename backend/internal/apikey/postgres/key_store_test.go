@@ -117,7 +117,6 @@ func TestGetByKeyForAuthLoadsUnavailableFallbackGroupID(t *testing.T) {
 			group.FieldAllowImageGeneration,
 			group.FieldClaudeCodeOnly,
 			group.FieldModelRoutingEnabled,
-			group.FieldMcpXMLInject,
 			group.FieldForceOpenaiFast,
 			group.FieldSessionIsolationEnabled:
 			groupVals[i] = false
@@ -132,7 +131,6 @@ func TestGetByKeyForAuthLoadsUnavailableFallbackGroupID(t *testing.T) {
 			group.FieldAnthropicCacheBreakpointPolicy,
 			group.FieldAnthropicCacheBreakpointMode,
 			group.FieldAnthropicCacheTTLPolicy,
-			group.FieldDefaultMappedModel,
 			group.FieldMaxReasoningEffort,
 			group.FieldMaxReasoningEffortOverLimit:
 			groupVals[i] = ""

@@ -2496,8 +2496,8 @@ func (stubGroupRepo) Delete(ctx context.Context, id int64) error {
 
 // DeleteCascade rejects cascading group removal with the fixture's
 // unimplemented-operation error.
-func (stubGroupRepo) DeleteCascade(ctx context.Context, id int64) ([]int64, error) {
-	return nil, errors.New("not implemented")
+func (stubGroupRepo) DeleteCascade(ctx context.Context, id int64) error {
+	return errors.New("not implemented")
 }
 
 // List rejects group pagination with the fixture's unimplemented-operation

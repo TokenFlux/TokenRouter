@@ -276,7 +276,7 @@ func (s *APIKeyRepoSuite) TestGetByKeyForAuth_PreservesSelectedGroupFields() {
 		protocol.ProtocolOpenAIResponses,
 		protocol.ProtocolOpenAIChatCompletions,
 	}, got.Group.AllowedProtocols)
-	s.Require().Equal("gpt-5.4", got.Group.DefaultMappedModel)
+	s.Require().Empty(got.Group.DefaultMappedModel)
 	s.Require().Equal(routing.GroupSchedulerTypeAdvanced, got.Group.SchedulerType)
 	s.Require().NotNil(got.Group.AdvancedSchedulerOverrides.LBTopK)
 	s.Require().Equal(4, *got.Group.AdvancedSchedulerOverrides.LBTopK)

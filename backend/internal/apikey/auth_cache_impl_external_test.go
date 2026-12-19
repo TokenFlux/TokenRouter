@@ -248,7 +248,6 @@ func TestAPIKeyAuthSnapshotGroupCopiesMutableFields(t *testing.T) {
 		FallbackGroupID:            &fallbackID,
 		UnavailableFallbackGroupID: &fallbackID,
 		ModelRouting:               map[string][]int64{"model": {1}},
-		SupportedModelScopes:       []string{"openai"},
 		AllowedProtocols:           []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
 		ProtocolFallbacks: map[protocol.ProtocolID][]protocol.ProtocolID{
 			protocol.ProtocolOpenAIResponses: {protocol.ProtocolOpenAIChatCompletions},
@@ -283,7 +282,6 @@ func TestAPIKeyAuthSnapshotGroupCopiesMutableFields(t *testing.T) {
 		*mutable.FallbackGroupID = 10
 		*mutable.UnavailableFallbackGroupID = 10
 		mutable.ModelRouting["model"][0] = 10
-		mutable.SupportedModelScopes[0] = "changed"
 		mutable.AllowedProtocols[0] = protocol.ProtocolAnthropicMessages
 		mutable.ProtocolFallbacks[protocol.ProtocolOpenAIResponses][0] = protocol.ProtocolAnthropicMessages
 		mutable.ModelsListConfig.Models[0] = "changed"

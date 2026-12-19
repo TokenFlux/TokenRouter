@@ -39,16 +39,9 @@ import (
 // platform input to these requests, and repository spies expose successful
 // call flow rather than database transaction behavior.
 
-// groupRepoStub records cascade deletion attempts and returns supplied
-// affected-user results.
+// groupRepoStub records cascade deletion attempts.
 type groupRepoStub struct {
-	// affectedUserIDs is returned directly by DeleteCascade, including with an
-	// error. DeleteGroup ignores that result and the deletion tests inspect its
-	// recorded group call.
-	affectedUserIDs []int64 // supplied cascade-affected user IDs
-	// deleteErr is returned after DeleteCascade records its group request. The
-	// affectedUserIDs slice remains supplied alongside that error so the fixture
-	// can represent both results.
+	// deleteErr is returned after DeleteCascade records its group request.
 	deleteErr   error   // injected cascade deletion error
 	deleteCalls []int64 // recorded cascade group requests
 }
@@ -135,7 +128,7 @@ type pricingConfigCacheInvalidatorSpy struct {
 // with affected user IDs. The call returns no error and records the requested
 // group ID once.
 func TestAdminService_DeleteGroup_Success(t *testing.T) {
-	repo := &groupRepoStub{affectedUserIDs: []int64{11, 12}}
+	repo := &groupRepoStub{}
 	svc := newGroupAdminForTest(repo, nil, nil)
 
 	err := svc.DeleteGroup(context.Background(), 5)
@@ -857,7 +850,7 @@ func TestAdminServiceCreateGroupClientProtocolCompatibilityPrecedence(t *testing
 			protocol.ProtocolOpenAIResponses,
 			protocol.ProtocolOpenAIChatCompletions,
 		}, group.AllowedProtocols)
-		require.True(t, group.AllowMessagesDispatch)
+		require.True(t, group.AllowsClientProtocol(protocol.ProtocolAnthropicMessages))
 	})
 
 	t.Run("new field wins over legacy OpenAI switch", func(t *testing.T) {
@@ -880,7 +873,7 @@ func TestAdminServiceCreateGroupClientProtocolCompatibilityPrecedence(t *testing
 			protocol.ProtocolOpenAIResponses,
 			protocol.ProtocolOpenAIChatCompletions,
 		}, group.AllowedProtocols)
-		require.False(t, group.AllowMessagesDispatch)
+		require.False(t, group.AllowsClientProtocol(protocol.ProtocolAnthropicMessages))
 	})
 }
 
@@ -989,7 +982,6 @@ func TestAdminServiceUpdateGroupNewClientProtocolsOverrideLegacySwitch(t *testin
 	})
 
 	require.NoError(t, err)
-	require.True(t, group.AllowMessagesDispatch)
 	require.True(t, group.AllowsClientProtocol(protocol.ProtocolAnthropicMessages))
 }
 
@@ -1324,7 +1316,7 @@ func TestAdminServiceUpdateGroupPreservesMessagesDispatchPolicy(t *testing.T) {
 	repo := &groupRepoStubForAdmin{getByID: existing}
 	group, err := newGroupAdminForTest(repo, nil, nil).UpdateGroup(context.Background(), 1, &routing.UpdateGroupInput{Name: "renamed"})
 	require.NoError(t, err)
-	require.True(t, group.AllowMessagesDispatch)
+	require.True(t, group.AllowsClientProtocol(protocol.ProtocolAnthropicMessages))
 	require.Equal(t, "gpt-test", group.DefaultMappedModel)
 }
 
@@ -1680,12 +1672,11 @@ func (s *groupRepoStub) Delete(ctx context.Context, id int64) error {
 	panic("unexpected Delete call")
 }
 
-// DeleteCascade records the requested group ID before returning its
-// configured user-ID slice and error. The result slice remains shared with
-// the fixture, including on an injected failure.
-func (s *groupRepoStub) DeleteCascade(ctx context.Context, id int64) ([]int64, error) {
+// DeleteCascade records the requested group ID before returning its configured
+// error.
+func (s *groupRepoStub) DeleteCascade(ctx context.Context, id int64) error {
 	s.deleteCalls = append(s.deleteCalls, id)
-	return s.affectedUserIDs, s.deleteErr
+	return s.deleteErr
 }
 
 // List panics when deletion tests request an unfiltered group page. The
@@ -1859,7 +1850,7 @@ func (s *groupRepoStubForFallbackCycle) Delete(_ context.Context, _ int64) error
 // DeleteCascade panics when fallback-cycle tests request cascade group
 // deletion. The fixture has no implementation for this repository path, so
 // invoking it exposes an unexpected dependency call immediately.
-func (s *groupRepoStubForFallbackCycle) DeleteCascade(_ context.Context, _ int64) ([]int64, error) {
+func (s *groupRepoStubForFallbackCycle) DeleteCascade(_ context.Context, _ int64) error {
 	panic("unexpected DeleteCascade call")
 }
 
@@ -1986,7 +1977,7 @@ func (s *groupAdminRepoStub) Delete(_ context.Context, _ int64) error {
 // DeleteCascade panics when group policy tests request cascade
 // group deletion. The fixture has no implementation for this repository path,
 // so invoking it exposes an unexpected dependency call immediately.
-func (s *groupAdminRepoStub) DeleteCascade(_ context.Context, _ int64) ([]int64, error) {
+func (s *groupAdminRepoStub) DeleteCascade(_ context.Context, _ int64) error {
 	panic("unexpected DeleteCascade call")
 }
 

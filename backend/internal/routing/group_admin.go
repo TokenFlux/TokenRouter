@@ -313,7 +313,6 @@ func (s *GroupAdmin) CreateGroup(ctx context.Context, input *CreateGroupInput) (
 	if input.OpenAIPersistentEnabled != nil {
 		group.SetOpenAIPersistentEnabled(*input.OpenAIPersistentEnabled)
 	}
-	SanitizeGroupMessagesDispatchFields(group)
 	SanitizeGroupOpenAIFast(group)
 	SanitizeGroupReasoningEffortPolicy(group)
 	if group.ProtocolFallbacks == nil {
@@ -711,7 +710,6 @@ func (s *GroupAdmin) UpdateGroup(ctx context.Context, id int64, input *UpdateGro
 		}
 		group.ReasoningEffortMappings = reasoningEffortMappings
 	}
-	SanitizeGroupMessagesDispatchFields(group)
 	SanitizeGroupOpenAIFast(group)
 	SanitizeGroupReasoningEffortPolicy(group)
 	// A legacy text-only selection cannot express media entries, so carry forward
@@ -886,7 +884,7 @@ func (s *GroupAdmin) DeleteGroup(ctx context.Context, id int64) error {
 	// Credential eviction follows a successful cascade result. Returning a
 	// cascade error skips that phase, leaving the caller to resolve the storage
 	// outcome before another deletion attempt.
-	_, err := s.groupRepo.DeleteCascade(ctx, id)
+	err := s.groupRepo.DeleteCascade(ctx, id)
 	if err != nil {
 		return err
 	}

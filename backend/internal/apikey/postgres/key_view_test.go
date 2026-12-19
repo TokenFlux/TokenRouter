@@ -30,6 +30,9 @@ var nonAuthGroupColumns = []string{
 	group.FieldDisplayBrand,
 	group.FieldSortOrder,
 	group.FieldAllowMessagesDispatch,
+	group.FieldMcpXMLInject,
+	group.FieldSupportedModelScopes,
+	group.FieldDefaultMappedModel,
 	group.FieldRequireOauthOnly,
 	group.FieldRequirePrivacySet,
 	group.FieldAvailabilityProbeConfig,
@@ -73,7 +76,7 @@ func TestKeyAuthGroupSelectFieldsMatchesAuthViewAndSnapshot(t *testing.T) {
 	require.ElementsMatch(t, authReadCols, keyAuthGroupSelectFields)
 
 	extraReadCols := collectGroupParamColumns(t, file, "groupEntityToKeyView", entityFieldToColumn)
-	expectedNonAuth := slices.Concat(extraReadCols, []string{group.FieldDeletedAt})
+	expectedNonAuth := slices.Concat(extraReadCols, []string{group.FieldDeletedAt, group.FieldAllowMessagesDispatch})
 	require.ElementsMatch(t, expectedNonAuth, nonAuthGroupColumns)
 
 	snapshotCols := snapshotGroupColumns(t)

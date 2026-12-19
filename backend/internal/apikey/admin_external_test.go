@@ -756,7 +756,7 @@ func (s *groupRepoStubForGroupUpdate) Delete(context.Context, int64) error { pan
 
 // DeleteCascade panics when the administrator group fixture receives an
 // unsupported DeleteCascade call.
-func (s *groupRepoStubForGroupUpdate) DeleteCascade(context.Context, int64) ([]int64, error) {
+func (s *groupRepoStubForGroupUpdate) DeleteCascade(context.Context, int64) error {
 	panic("unexpected")
 }
 

@@ -1,6 +1,7 @@
 package routing
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -56,6 +57,11 @@ const (
 	featureKeyBedrockCCCompat    = "bedrock_cc_compat"
 	featureKeyWebSearchEmulation = "web_search_emulation"
 )
+
+// ErrClaudeCodeOnly identifies a client-restricted group whose configured
+// fallback cannot be followed under the selected resolution policy.
+// @project-doc docs/domains/gateway_policy_controls.md#gateway_policy_layers
+var ErrClaudeCodeOnly = errors.New("this group only allows Claude Code clients")
 
 // GroupModelsListConfig selects an ordered custom catalog of request model IDs.
 type GroupModelsListConfig = accessview.GroupModelsListConfig

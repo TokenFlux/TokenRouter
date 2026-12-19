@@ -198,9 +198,6 @@ type APIKeyAuthGroupSnapshot struct {
 	ModelRouting map[string][]int64 `json:"model_routing,omitempty"`
 	// model candidate selection flag.
 	ModelRoutingEnabled bool `json:"model_routing_enabled"`
-	MCPXMLInject        bool `json:"mcp_xml_inject"` // saved MCP XML setting
-	// copied saved model scope labels.
-	SupportedModelScopes []string `json:"supported_model_scopes,omitempty"`
 	// AllowedProtocols is serialized even when empty because an empty configured
 	// list rejects client protocols. Snapshot cloning retains nil versus empty
 	// input through protocol admission reconstruction.
@@ -230,8 +227,6 @@ type APIKeyAuthGroupSnapshot struct {
 	AnthropicCacheBreakpointPolicy string `json:"anthropic_cache_breakpoint_policy,omitempty"` // configured Anthropic cache breakpoint policy
 	AnthropicCacheBreakpointMode   string `json:"anthropic_cache_breakpoint_mode,omitempty"`   // configured Anthropic cache breakpoint mode
 	AnthropicCacheTTLPolicy        string `json:"anthropic_cache_ttl_policy,omitempty"`        // configured Anthropic cache TTL policy
-	// configured default mapped model.
-	DefaultMappedModel string `json:"default_mapped_model,omitempty"`
 	// copied model-list display configuration.
 	ModelsListConfig         GroupModelsListConfig `json:"models_list_config,omitempty"`
 	RPMLimit                 int                   `json:"rpm_limit"`                            // group requests per minute

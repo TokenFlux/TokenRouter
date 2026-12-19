@@ -32,7 +32,7 @@ func isolationKey() *apikey.APIKey {
 		User: &identity.User{ID: 2, AllowedGroups: []int64{3}, BalanceNotifyThreshold: &threshold, BalanceNotifyExtraEmails: []billing.NotifyEmailSummary{{Email: "test@example.invalid"}}},
 		Team: &team.Team{ID: 4}, TeamMembership: &team.TeamMembership{ID: 6, DailyWindowStart: &now},
 		Group: &routing.Group{
-			ID: 3, ModelRouting: map[string][]int64{"model": {7, 8}}, SupportedModelScopes: []string{"claude"},
+			ID: 3, ModelRouting: map[string][]int64{"model": {7, 8}},
 			ModelsListConfig: routing.GroupModelsListConfig{Enabled: true, Models: []string{"model"}},
 		},
 	}
@@ -59,7 +59,6 @@ func TestAuthSnapshotIsolation(t *testing.T) {
 		},
 		"routing_map":   func(k *apikey.APIKey) { k.Group.ModelRouting["extra"] = []int64{99} },
 		"routing_slice": func(k *apikey.APIKey) { k.Group.ModelRouting["model"][0] = 99 },
-		"scopes":        func(k *apikey.APIKey) { k.Group.SupportedModelScopes[0] = "changed" },
 		"models":        func(k *apikey.APIKey) { k.Group.ModelsListConfig.Models[0] = "changed" },
 	}
 	for name, change := range changes {
