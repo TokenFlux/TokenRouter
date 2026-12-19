@@ -317,7 +317,7 @@ func TestBufferedResponseAccumulator_IgnoresNonFunctionCallItems(t *testing.T) {
 
 // TestBufferedResponseAccumulator_CodexEvents supplies a custom addition/input
 // fragment and raw reasoning text. HasContent must report true and BuildOutput
-// must retain both the reasoning item and raw custom patch arguments.
+// must retain both the reasoning item and custom_tool_call type with raw input.
 func TestBufferedResponseAccumulator_CodexEvents(t *testing.T) {
 	acc := NewBufferedResponseAccumulator()
 	acc.ProcessEvent(&ResponsesStreamEvent{
@@ -338,7 +338,93 @@ func TestBufferedResponseAccumulator_CodexEvents(t *testing.T) {
 	out := acc.BuildOutput()
 	require.Len(t, out, 2)
 	require.Equal(t, "raw-reasoning", out[0].Summary[0].Text)
-	require.Equal(t, "patch-body", out[1].Arguments)
+	require.Equal(t, "custom_tool_call", out[1].Type)
+	require.Equal(t, "c1", out[1].CallID)
+	require.Equal(t, "apply_patch", out[1].Name)
+	require.Equal(t, "patch-body", out[1].Input)
+	require.Empty(t, out[1].Arguments)
+
+	// Reconstructed JSON must serialize custom_tool_call input rather than function_call arguments.
+	outJSON, ok := BuildResponsesOutputJSON(acc, nil)
+	require.True(t, ok)
+	require.Equal(t, "custom_tool_call", gjson.GetBytes(outJSON, "1.type").String())
+	require.Equal(t, "patch-body", gjson.GetBytes(outJSON, "1.input").String())
+	require.False(t, gjson.GetBytes(outJSON, "1.arguments").Exists())
+}
+
+// TestBufferedResponseAccumulator_InterleavedParallelToolCalls interleaves
+// deltas across multiple function and custom tool calls as funcCalls grows past
+// its initial slice capacity. Appending additional calls must never panic on
+// strings.Builder copy detection, and each reconstructed item must keep its
+// original type, metadata, and concatenated payload.
+func TestBufferedResponseAccumulator_InterleavedParallelToolCalls(t *testing.T) {
+	acc := NewBufferedResponseAccumulator()
+
+	acc.ProcessEvent(&ResponsesStreamEvent{
+		Type:        "response.output_item.added",
+		OutputIndex: 0,
+		Item:        &ResponsesOutput{Type: "function_call", CallID: "call_0", Name: "read_file"},
+	})
+	acc.ProcessEvent(&ResponsesStreamEvent{
+		Type:        "response.function_call_arguments.delta",
+		OutputIndex: 0,
+		Delta:       `{"path":`,
+	})
+	acc.ProcessEvent(&ResponsesStreamEvent{
+		Type:        "response.output_item.added",
+		OutputIndex: 1,
+		Item:        &ResponsesOutput{Type: "custom_tool_call", CallID: "call_1", Name: "apply_patch"},
+	})
+	acc.ProcessEvent(&ResponsesStreamEvent{
+		Type:        "response.custom_tool_call_input.delta",
+		OutputIndex: 1,
+		Delta:       "*** Begin Patch\n",
+	})
+	// Writing back to call 0 after growing funcCalls from 1 to 2 catches value-copied builders.
+	require.NotPanics(t, func() {
+		acc.ProcessEvent(&ResponsesStreamEvent{
+			Type:        "response.function_call_arguments.delta",
+			OutputIndex: 0,
+			Delta:       `"a.go"}`,
+		})
+	})
+	acc.ProcessEvent(&ResponsesStreamEvent{
+		Type:        "response.output_item.added",
+		OutputIndex: 2,
+		Item:        &ResponsesOutput{Type: "function_call", CallID: "call_2", Name: "list_dir"},
+	})
+	acc.ProcessEvent(&ResponsesStreamEvent{
+		Type:        "response.function_call_arguments.delta",
+		OutputIndex: 2,
+		Delta:       `{"dir":"."}`,
+	})
+	require.NotPanics(t, func() {
+		acc.ProcessEvent(&ResponsesStreamEvent{
+			Type:        "response.custom_tool_call_input.delta",
+			OutputIndex: 1,
+			Delta:       "*** End Patch",
+		})
+	})
+
+	out := acc.BuildOutput()
+	require.Len(t, out, 3)
+
+	assert.Equal(t, "function_call", out[0].Type)
+	assert.Equal(t, "call_0", out[0].CallID)
+	assert.Equal(t, "read_file", out[0].Name)
+	assert.Equal(t, `{"path":"a.go"}`, out[0].Arguments)
+	assert.Empty(t, out[0].Input)
+
+	assert.Equal(t, "custom_tool_call", out[1].Type)
+	assert.Equal(t, "call_1", out[1].CallID)
+	assert.Equal(t, "apply_patch", out[1].Name)
+	assert.Equal(t, "*** Begin Patch\n*** End Patch", out[1].Input)
+	assert.Empty(t, out[1].Arguments)
+
+	assert.Equal(t, "function_call", out[2].Type)
+	assert.Equal(t, "call_2", out[2].CallID)
+	assert.Equal(t, "list_dir", out[2].Name)
+	assert.Equal(t, `{"dir":"."}`, out[2].Arguments)
 }
 
 // TestReconstructResponseOutputFromSSE_RawDoneCompactionAndDeltaFallback feeds

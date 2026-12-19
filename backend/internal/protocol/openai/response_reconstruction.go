@@ -20,25 +20,25 @@ import (
 // arrival order and deduplicates by item identity.
 //
 // When completed items are absent, delta accumulation supplies modeled
-// reasoning, message text, and function calls followed by separately observed
-// image-generation items. Selecting completed items before delta accumulation
-// prevents combining two representations of the same turn, while added
-// compaction items supplement buffered reconstruction only when no completed
-// compaction item was recorded.
+// reasoning, message text, and function or custom tool calls followed by
+// separately observed image-generation items. Selecting completed items before
+// delta accumulation prevents combining two representations of the same turn,
+// while added compaction items supplement buffered reconstruction only when no
+// completed compaction item was recorded.
 
 // bufferedFuncCall stores added-item call identity and accumulated raw argument
-// fragments for one delta-reconstructed tool invocation.
+// or custom-input fragments for one delta-reconstructed tool invocation.
 type bufferedFuncCall struct {
-	// CallID and Name record initial tool metadata announced on
-	// response.output_item.added. Subsequent argument delta events append raw
-	// fragments to Args through outputIndexToFuncIdx without overwriting either
-	// identity string.
+	// Type, CallID, and Name record initial tool metadata announced on
+	// response.output_item.added. Subsequent delta events append raw fragments to
+	// Args through outputIndexToFuncIdx without overwriting any identity string.
+	Type   string // added item kind ("function_call" or "custom_tool_call")
 	CallID string // added call correlation identifier
 	Name   string // added tool name
-	// Args accumulates raw argument fragments in arrival order. Growing funcCalls
-	// after writing Args can relocate a nonzero strings.Builder and trigger copy
-	// detection on a later write to that earlier call index.
-	Args strings.Builder // accumulated raw argument text
+	// Args accumulates raw function argument or custom tool input fragments in
+	// arrival order. Elements are held by pointer in funcCalls so slice growth
+	// never relocates a nonzero strings.Builder.
+	Args strings.Builder // accumulated raw argument or input text
 }
 
 // BufferedResponseAccumulator collects modeled text, reasoning, and tool-call
@@ -52,10 +52,11 @@ type BufferedResponseAccumulator struct {
 	text      strings.Builder // accumulated visible output text
 	reasoning strings.Builder // accumulated reasoning summary text
 	// funcCalls and outputIndexToFuncIdx pair call addition order with stream
-	// output_index positions. Reused output indexes bind subsequent deltas to
-	// the newly appended call record.
-	funcCalls            []bufferedFuncCall // tool calls in addition order
-	outputIndexToFuncIdx map[int]int        // stream output_index to funcCalls index
+	// output_index positions. Pointer elements keep each call's strings.Builder
+	// address stable across slice growth when parallel tool deltas interleave;
+	// reused output indexes bind subsequent deltas to the newly appended record.
+	funcCalls            []*bufferedFuncCall // tool calls in addition order
+	outputIndexToFuncIdx map[int]int         // stream output_index to funcCalls index
 }
 
 // ResponsesStreamOutputItems retains copied completed-item JSON keyed by stream
@@ -83,10 +84,10 @@ func NewBufferedResponseAccumulator() *BufferedResponseAccumulator {
 // non-nil event to an accumulator created by NewBufferedResponseAccumulator;
 // unrelated event types and completed item snapshots are ignored.
 //
-// Call correlation and name come from response.output_item.added, while custom
-// tool input deltas append raw text into Args. Appending a new call after
-// writing arguments to an earlier call can grow funcCalls and relocate a used
-// strings.Builder, which panics if that earlier call receives another delta.
+// Call kind, correlation, and name come from response.output_item.added, while
+// function argument and custom tool input deltas append raw text into Args.
+// Storing pointer entries in funcCalls allows interleaved deltas across parallel
+// tool calls even after the slice reallocates.
 func (a *BufferedResponseAccumulator) ProcessEvent(event *ResponsesStreamEvent) {
 	switch event.Type {
 	case "response.output_text.delta":
@@ -97,11 +98,12 @@ func (a *BufferedResponseAccumulator) ProcessEvent(event *ResponsesStreamEvent) 
 		}
 	case "response.output_item.added":
 		if event.Item != nil && (event.Item.Type == "function_call" || event.Item.Type == "custom_tool_call") {
-			// Bind output_index at addition time so subsequent argument deltas
-			// append to this call's builder without repeating call metadata.
+			// Bind output_index at addition time so subsequent deltas append to
+			// this heap-pinned call builder without repeating call metadata.
 			idx := len(a.funcCalls)
 			a.outputIndexToFuncIdx[event.OutputIndex] = idx
-			a.funcCalls = append(a.funcCalls, bufferedFuncCall{
+			a.funcCalls = append(a.funcCalls, &bufferedFuncCall{
+				Type:   event.Item.Type,
 				CallID: event.Item.CallID,
 				Name:   event.Item.Name,
 			})
@@ -130,10 +132,11 @@ func (a *BufferedResponseAccumulator) HasContent() bool {
 	return a.text.Len() > 0 || len(a.funcCalls) > 0 || a.reasoning.Len() > 0
 }
 
-// BuildOutput returns reconstructed reasoning, assistant message text, and
-// function_call items in that fixed group order. Empty reasoning or text groups
-// are omitted, and an accumulator without content returns nil; custom tool
-// additions are emitted as function_call items carrying raw input in Arguments.
+// BuildOutput returns reconstructed reasoning, assistant message text, and tool
+// call items in that fixed group order. Empty reasoning or text groups are
+// omitted, and an accumulator without content returns nil; function_call items
+// populate Arguments whereas custom_tool_call items keep their type and populate
+// Input with the accumulated freeform payload.
 //
 // Because delta accumulation does not track cross-kind arrival order, item IDs,
 // encrypted tokens, or vendor extension fields, callers prefer raw completed
@@ -165,13 +168,18 @@ func (a *BufferedResponseAccumulator) BuildOutput() []ResponsesOutput {
 		})
 	}
 
-	for i := range a.funcCalls {
-		out = append(out, ResponsesOutput{
-			Type:      "function_call",
-			CallID:    a.funcCalls[i].CallID,
-			Name:      a.funcCalls[i].Name,
-			Arguments: a.funcCalls[i].Args.String(),
-		})
+	for _, call := range a.funcCalls {
+		item := ResponsesOutput{
+			Type:   call.Type,
+			CallID: call.CallID,
+			Name:   call.Name,
+		}
+		if call.Type == "custom_tool_call" {
+			item.Input = call.Args.String()
+		} else {
+			item.Arguments = call.Args.String()
+		}
+		out = append(out, item)
 	}
 
 	return out
