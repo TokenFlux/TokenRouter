@@ -1,6 +1,7 @@
+import type { UsageErrorCategory } from '@/api/usage.types'
 import type { IconName } from '@/components/icons/registry'
 import type { FilterOption } from './filterPanel'
-import type { SelectOption } from './Select.vue'
+import type { SelectOption } from '@/types/ui'
 
 // filterOptionIcons.ts maps the shared usage filter values to the line icons drawn in
 // filter rows. User usage, the usage dashboard, administrator usage, and the pricing
@@ -78,7 +79,7 @@ export const ERROR_PHASE_ICONS: Record<string, IconName> = {
 
 // ERROR_CATEGORY_ICONS marks the searchable error categories shown to users and
 // administrators.
-export const ERROR_CATEGORY_ICONS: Record<string, IconName> = {
+export const ERROR_CATEGORY_ICONS: Record<UsageErrorCategory, IconName> = {
   auth: 'lock',
   rate_limit: 'clock',
   quota: 'ban',

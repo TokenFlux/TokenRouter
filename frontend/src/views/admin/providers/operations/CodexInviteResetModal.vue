@@ -296,10 +296,14 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
-import type { Provider } from '@/api/admin/providers.types'
-import type { CodexInviteResetCredit, CodexInviteResetStatus } from '@/api/admin/providers'
+import type {
+  CodexInviteResetCredit,
+  CodexInviteResetStatus,
+  Provider,
+} from '@/api/admin/providers.types'
 import BaseDialog from '@/components/common/BaseDialog.vue'
-import Select, { type SelectOption } from '@/components/common/Select.vue'
+import Select from '@/components/common/Select.vue'
+import type { SelectOption } from '@/types/ui'
 import Icon from '@/components/icons/Icon.vue'
 
 /**

@@ -146,14 +146,16 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { useClipboard } from '@/composables/useClipboard'
-import { useAppStore, useAuthStore } from '@/stores'
-import { buildApiUrl } from '@/api/client'
+import { useAppStore } from '@/stores/app'
+import { useAuthStore } from '@/stores/auth'
+import { buildApiUrl } from '@/api/url'
 import {
   completeProviderOAuthRegistration,
   exchangePendingOAuthCompletion,
   persistOAuthTokenContext,
   type OAuthTokenResponse,
 } from '@/api/auth'
+import type { EmailOAuthProvider } from '@/api/auth.types'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import {
   clearAllAffiliateCodes,
@@ -253,7 +255,7 @@ const canSubmitRegistration = computed(() => {
 // readPendingEmailOAuthProvider restores the session marker for GitHub or Google
 // login. Other stored values and environments without window return null, so
 // generic callback visits cannot invent a provider.
-function readPendingEmailOAuthProvider(): 'github' | 'google' | null {
+function readPendingEmailOAuthProvider(): EmailOAuthProvider | null {
   if (typeof window === 'undefined') return null
   const provider = window.sessionStorage.getItem(EMAIL_OAUTH_PENDING_PROVIDER_KEY)
   if (provider === 'github' || provider === 'google') return provider
@@ -264,7 +266,7 @@ function readPendingEmailOAuthProvider(): 'github' | 'google' | null {
 // selected provider endpoint. Repeated query values are appended separately and
 // null values are omitted, retaining code and state parameters across the
 // redirect.
-function redirectProviderCallbackToBackend(provider: 'github' | 'google'): void {
+function redirectProviderCallbackToBackend(provider: EmailOAuthProvider): void {
   if (typeof window === 'undefined') return
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries(route.query)) {

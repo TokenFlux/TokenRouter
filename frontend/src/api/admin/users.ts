@@ -5,6 +5,7 @@ import {
   IDEMPOTENCY_KEY_HEADER,
 } from '../idempotency'
 import type { AdminUser, UpdateUserRequest } from '@/api/admin/users.types'
+import type { UserRole } from '@/api/identity.types'
 import type { PaginatedResponse } from '@/api/common.types'
 import type { ApiKey } from '@/api/keys.types'
 
@@ -58,7 +59,7 @@ export async function list(
   pageSize: number = 20,
   filters?: {
     status?: 'active' | 'disabled' // Current server-reported status.
-    role?: 'admin' | 'user' // Selected account role.
+    role?: UserRole // Selected account role.
     search?: string // Free-text search query.
     group_name?: string // fuzzy filter by allowed group name
     api_key_group_id?: number /**
@@ -121,7 +122,7 @@ export async function create(userData: {
   password: string // Submitted password text.
   username?: string // Account display username.
   notes?: string // Administrator supplied notes.
-  role?: 'admin' | 'user' // Selected account role.
+  role?: UserRole // Selected account role.
   balance?: number // Account credit balance.
   concurrency?: number // Concurrent request limit.
   rpm_limit?: number // Configured requests-per-minute limit.

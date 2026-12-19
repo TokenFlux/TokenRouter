@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
   showError: vi.fn(),
 }))
 
-vi.mock('@/api', () => ({
+vi.mock('@/api/passkey', () => ({
   passkeyAPI: {
     isSupported: mocks.isSupported,
     list: mocks.list,

@@ -27,7 +27,7 @@
             v-for="(m, i) in entry.models.slice(0, 3)"
             :key="i"
             class="inline-flex shrink-0 rounded-compact px-1.5 py-0.5 text-xs"
-            :class="getPlatformTagClass(props.platform || '')"
+            :class="platformBadgeLightClass(props.platform || '')"
           >
             {{ m }}
           </span>
@@ -605,7 +605,8 @@ import IntervalRow from './IntervalRow.vue'
 import ModelTagInput from './ModelTagInput.vue'
 import TimePricingSection from './TimePricingSection.vue'
 import type { PricingFormEntry, IntervalFormEntry, CacheWritePricingMode } from './types'
-import { perTokenToMTok, getPlatformTagClass, resolveCacheWritePricingMode } from './types'
+import { perTokenToMTok, resolveCacheWritePricingMode } from './types'
+import { platformBadgeLightClass } from '@/utils/platformColors'
 import type { BillingMode, ModelDefaultPricing } from '@/api/admin/pricing'
 import pricingAPI from '@/api/admin/pricing'
 

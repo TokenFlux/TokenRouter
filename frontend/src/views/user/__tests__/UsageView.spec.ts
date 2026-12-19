@@ -108,18 +108,13 @@ const messages: Record<string, string> = {
   'common.reset': 'Reset',
 }
 
-vi.mock('@/api', () => ({
-  usageAPI: {
-    query,
-    getStats,
-    getDashboardModels,
-    getDashboardSnapshotV2,
-    listMyErrorRequests,
-    listExportTasks,
-  },
+vi.mock('@/api/keys', () => ({
   keysAPI: {
     list,
   },
+}))
+
+vi.mock('@/api/groups', () => ({
   userGroupsAPI: {
     getAvailable,
   },

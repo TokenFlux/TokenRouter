@@ -160,10 +160,11 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
-import { formatCompactTokenRange } from '@/utils/formatters'
+import { formatCompactTokenRange } from '@/utils/format'
 import {
   defaultNumberLocale,
   formatPriceNumber,
+  imagePricingEntries,
   pricingKind,
   requestPricingEntries,
   requestUnitRowLabel,
@@ -477,27 +478,12 @@ function imagePricingRows(pricing: MarketplaceModelPricing): PricingRow[] {
     }
     return rows
   }
-  const values = [
-    { key: '1k', label: '1K', price: pricing.image_price_1k },
-    { key: '2k', label: '2K', price: pricing.image_price_2k },
-    { key: '4k', label: '4K', price: pricing.image_price_4k },
-    { key: '8k', label: '8K', price: pricing.image_price_8k },
-  ]
-
   return rows.concat(
-    values.flatMap((item) => {
-      if (typeof item.price !== 'number' || !Number.isFinite(item.price) || item.price < 0) {
-        return []
-      }
-
-      return [
-        {
-          key: item.key,
-          label: item.label,
-          value: formatPerImage(item.price),
-        },
-      ]
-    }),
+    imagePricingEntries(pricing).map((item) => ({
+      key: item.key,
+      label: item.label,
+      value: formatPerImage(item.price),
+    })),
   )
 }
 

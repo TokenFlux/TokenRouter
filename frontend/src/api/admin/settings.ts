@@ -30,8 +30,6 @@ import type {
  * response guards.
  */
 
-export type * from './settings.types'
-
 /**
  * getSettings retrieves all system settings and returns the server result.
  */

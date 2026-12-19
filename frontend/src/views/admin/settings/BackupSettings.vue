@@ -526,8 +526,8 @@
 import MotionTransition from '@/components/common/MotionTransition.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { adminAPI } from '@/api'
-import { useAppStore } from '@/stores'
+import { adminAPI } from '@/api/admin'
+import { useAppStore } from '@/stores/app'
 import type {
   BackupContentConfig,
   BackupDownloadPart,

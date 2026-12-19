@@ -1,4 +1,5 @@
 import type { ReasoningEffortMapping, ReasoningEffortMatchType } from '@/api/groups.types'
+import { defaultReasoningEfforts } from '@/api/modelAttributes.types'
 
 // groupsReasoningEffort.ts converts group reasoning controls between API mappings and editable
 // groups of effort pairs. Draft rows and pairs receive local identifiers so validation messages
@@ -13,12 +14,15 @@ import type { ReasoningEffortMapping, ReasoningEffortMatchType } from '@/api/gro
 // row or pair.
 
 // groupReasoningEffortValues defines ceiling choices, while mapping choices additionally
-// include none for explicit source and destination mappings.
-const groupReasoningEffortValues = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+// include none from the canonical reasoning effort list.
+const groupReasoningEffortValues = defaultReasoningEfforts.filter(
+  (effort): effort is Exclude<(typeof defaultReasoningEfforts)[number], 'none'> =>
+    effort !== 'none',
+)
 
-// Mapping choices include the shared effort vocabulary; individual provider executors still
-// validate whether they support the selected effort.
-const groupReasoningEffortMappingValues = ['none', ...groupReasoningEffortValues] as const
+// Mapping choices reuse the canonical reasoning effort list; individual provider
+// executors still validate whether they support the selected effort.
+const groupReasoningEffortMappingValues = defaultReasoningEfforts
 
 // reasoningEffortOverLimitDowngrade and reasoningEffortOverLimitDeny identify the normalized
 // actions offered when a request exceeds the group ceiling.

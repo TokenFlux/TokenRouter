@@ -1,8 +1,8 @@
 import { useI18n } from 'vue-i18n'
-import { useAppStore } from '@/stores'
+import { useAppStore } from '@/stores/app'
 import { sanitizeProviderSchedulingThresholdsMap } from './settingsFormHelpers'
 import type { SettingsForm } from './settingsState'
-import type { UpdateSettingsRequest } from '@/api/admin/settings'
+import type { UpdateSettingsRequest } from '@/api/admin/settings.types'
 import type { useGatewaySettings } from './useGatewaySettings'
 
 /**

@@ -11,12 +11,12 @@ import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
-import Select, { type SelectOption } from '@/components/common/Select.vue'
-import { adminAPI } from '@/api'
+import Select from '@/components/common/Select.vue'
+import type { SelectOption } from '@/types/ui'
+import { adminAPI } from '@/api/admin'
 import { opsAPI } from '@/api/admin/ops'
-import type { AlertRule, MetricType, Operator } from '../types'
-import type { OpsSeverity } from '@/api/admin/ops'
-import { formatDateTime } from '../utils/opsFormatters'
+import type { AlertRule, MetricType, Operator, OpsSeverity } from '@/api/admin/ops.types'
+import { formatDateTime } from '@/components/ops/opsErrorFormatting'
 
 // OpsAlertRulesCard.vue edits persisted Ops alert rules through a local draft
 // and validation messages. Metric definitions supply translated descriptions and

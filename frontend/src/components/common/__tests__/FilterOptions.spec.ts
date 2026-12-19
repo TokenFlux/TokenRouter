@@ -4,7 +4,7 @@ import { defineComponent, ref } from 'vue'
 
 import FilterField from '../FilterField.vue'
 import FilterOptions from '../FilterOptions.vue'
-import type { SelectOption } from '../Select.vue'
+import type { SelectOption } from '@/types/ui'
 
 // FilterOptions.spec.ts tests the checkable option rows of a filter field. Mounted lists
 // cover hiding the unfiltered entry, choosing and clearing a single value, shortening

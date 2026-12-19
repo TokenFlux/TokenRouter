@@ -13,6 +13,43 @@ import type { UserSubscription } from '@/api/subscriptions.types'
 // UsageRequestType identifies the transport or execution mode recorded for a request.
 export type UsageRequestType = 'unknown' | 'sync' | 'stream' | 'ws_v2' | 'cyber' | 'live'
 
+// UsageRankingSortBy selects total tokens, request count, or deducted cost as the
+// usage-ranking order.
+export type UsageRankingSortBy = 'total_tokens' | 'requests' | 'actual_cost'
+
+// USAGE_ERROR_CATEGORIES lists the searchable server error category codes shared across
+// user and administrator error filters and icon maps.
+export const USAGE_ERROR_CATEGORIES = [
+  'auth',
+  'rate_limit',
+  'quota',
+  'invalid_request',
+  'service_unavailable',
+  'upstream',
+  'internal',
+  'cyber',
+] as const
+
+// UsageErrorCategory identifies one searchable server error category code.
+export type UsageErrorCategory = (typeof USAGE_ERROR_CATEGORIES)[number]
+
+// DistributionMetric selects token count or actual charge for distribution charts.
+export type DistributionMetric = 'tokens' | 'actual_cost'
+
+// EndpointSource selects normalized inbound, upstream, or raw-path endpoint statistics.
+export type EndpointSource = 'inbound' | 'upstream' | 'path'
+
+// ModelSource selects requested, upstream, or mapping-grouped model statistics.
+export type ModelSource = 'requested' | 'upstream' | 'mapping'
+
+// ModelStatsResponse pairs model usage aggregates with the date range returned
+// by the statistics endpoint.
+export interface ModelStatsResponse {
+  models: ModelStat[] // Model usage aggregates.
+  start_date: string // Requested start date.
+  end_date: string // Requested end date.
+}
+
 // ImageSizeSource identifies how the billed image resolution was determined for usage.
 export type ImageSizeSource = 'output' | 'input' | 'default' | 'legacy'
 
@@ -492,5 +529,5 @@ export interface CreateAdminUsageExportTaskRequest extends CreateUserUsageExport
   request_source?: string // Optional customer or system request source.
   user_id?: number // Optional acting user selector.
   provider_id?: number // Optional upstream provider selector.
-  model_filter_source?: 'requested' | 'upstream' | 'mapping' // Optional model matching dimension.
+  model_filter_source?: ModelSource // Optional model matching dimension.
 }

@@ -1,4 +1,4 @@
-import type { OpsErrorDetail } from '@/api/admin/ops'
+import type { OpsErrorDetail } from '@/api/admin/ops.types'
 
 // errorDetailPresentation.ts prepares short error descriptions and retained
 // response sections for the administrator error dialog. Summaries prefer

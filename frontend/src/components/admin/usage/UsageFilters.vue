@@ -294,7 +294,7 @@ import RequestIdFilterField from '@/components/common/RequestIdFilterField.vue'
 import { ref, onMounted, onUnmounted, toRef, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
-import type { SelectOption } from '@/components/common/Select.vue'
+import type { SelectOption, UsageExportFilterLabel } from '@/types/ui'
 import FilterDropdown from '@/components/common/FilterDropdown.vue'
 import FilterField from '@/components/common/FilterField.vue'
 import FilterOptions from '@/components/common/FilterOptions.vue'
@@ -312,10 +312,10 @@ import {
 import ModelIcon from '@/components/common/ModelIcon.vue'
 import ProviderIcon from '@/components/common/ProviderIcon.vue'
 import Icon from '@/components/icons/Icon.vue'
+import { USAGE_ERROR_CATEGORIES } from '@/api/usage.types'
 import { COMMON_ERROR_STATUS_CODES } from '@/utils/errorBadges'
 import { SEARCH_DEBOUNCE_MS } from '@/constants/ui'
 import type { SimpleApiKey, SimpleUser, UsageCleanupFilters } from '@/api/admin/usage'
-import type { UsageExportFilterLabel } from '@/types/ui'
 
 // UsageFilters.vue edits shared administrator usage filters and provides user, API-key, and
 // provider searches. The modelValue object remains parent-owned and is mutated through its
@@ -516,26 +516,16 @@ const errorPhaseOptions = computed<SelectOption[]>(() =>
   ),
 )
 
-// errorCategoryCodes lists searchable backend categories; the display-only Other bucket
-// cannot be translated into a query predicate.
-const errorCategoryCodes = [
-  'auth',
-  'rate_limit',
-  'quota',
-  'invalid_request',
-  'service_unavailable',
-  'upstream',
-  'internal',
-  'cyber',
-]
-
 // errorCategoryOptions translates searchable category codes and adds the null choice that
 // clears error category filtering.
 const errorCategoryOptions = computed<SelectOption[]>(() =>
   withOptionIcons(
     [
       { value: null, label: t('usage.errors.allCategories') },
-      ...errorCategoryCodes.map((c) => ({ value: c, label: t('usage.errors.categories.' + c) })),
+      ...USAGE_ERROR_CATEGORIES.map((c) => ({
+        value: c,
+        label: t('usage.errors.categories.' + c),
+      })),
     ],
     ERROR_CATEGORY_ICONS,
   ),

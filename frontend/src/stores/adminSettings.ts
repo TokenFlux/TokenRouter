@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { onScopeDispose, ref } from 'vue'
-import { adminAPI } from '@/api'
+import { adminAPI } from '@/api/admin'
 import type { CustomMenuItem } from '@/api/settings.types'
 
 // adminSettings.ts caches administrator navigation switches and custom menu entries.

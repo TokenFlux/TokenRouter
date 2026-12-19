@@ -267,7 +267,7 @@ import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
 import UserBreakdownSubTable from './UserBreakdownSubTable.vue'
 import { externalTooltipHandler, hideExternalTooltip } from '@/utils/chartExternalTooltip'
 import { CHART_PALETTE, CHART_OTHER_COLOR } from '@/composables/useChartTheme'
-import type { ModelStat } from '@/api/usage.types'
+import type { DistributionMetric, ModelSource, ModelStat } from '@/api/usage.types'
 import type { UserSpendingRankingItem, UserBreakdownItem } from '@/api/admin/dashboard.types'
 import { getUserBreakdown } from '@/api/admin/dashboard'
 import { formatTokens } from '@/utils/format'
@@ -293,13 +293,6 @@ onBeforeUnmount(hideExternalTooltip)
 const { t } = useI18n()
 const { prefixBalanceSymbol, usdUnitSymbol } = useBalanceDisplay()
 
-// DistributionMetric selects the usage quantity used for chart ordering.
-// tokens uses total_tokens, while actual_cost uses the recorded actual charge.
-type DistributionMetric = 'tokens' | 'actual_cost'
-// ModelSource identifies requested, upstream, or mapped model usage aggregates.
-// requested selects modelStats, upstream selects upstreamModelStats, and mapping
-// selects mappingModelStats.
-type ModelSource = 'requested' | 'upstream' | 'mapping'
 // RankingDisplayItem adds a synthetic-row marker to supplied user ranking records.
 type RankingDisplayItem = UserSpendingRankingItem & {
   // isOther marks the synthetic remainder row so the table labels it as Others and

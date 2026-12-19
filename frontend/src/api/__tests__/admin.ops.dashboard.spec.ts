@@ -11,7 +11,6 @@ const { get, put } = vi.hoisted(() => ({
 
 vi.mock('@/api/client', () => ({
   apiClient: { get, put },
-  buildGatewayUrl: vi.fn(),
 }))
 
 import {

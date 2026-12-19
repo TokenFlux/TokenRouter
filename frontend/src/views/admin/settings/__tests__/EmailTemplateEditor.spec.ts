@@ -27,8 +27,12 @@ const { settings, showError } = vi.hoisted(() => ({
   showError: vi.fn(),
 }))
 
-vi.mock('@/api', () => ({ adminAPI: { settings } }))
-vi.mock('@/stores', () => ({ useAppStore: () => ({ showError, showSuccess: vi.fn() }) }))
+vi.mock('@/api/admin', () => ({
+  adminAPI: { settings },
+}))
+vi.mock('@/stores/app', () => ({
+  useAppStore: () => ({ showError, showSuccess: vi.fn() }),
+}))
 
 beforeEach(() => {
   vi.clearAllMocks()

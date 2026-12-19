@@ -16,7 +16,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import type { IconName } from '@/components/icons/registry'
-import type { ModelModality } from '@/utils/modelCapabilities'
+import type { ModelModality } from '@/api/models.types'
 
 /**
  * ModalityIcon.vue renders a named model input or output modality with an accessible

@@ -127,8 +127,8 @@ import Collapse from '@/components/common/Collapse.vue'
 
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { passkeyAPI, type PasskeyCredentialSummary } from '@/api'
-import { Icon } from '@/components/icons'
+import { passkeyAPI, type PasskeyCredentialSummary } from '@/api/passkey'
+import Icon from '@/components/icons/Icon.vue'
 import { useAppStore } from '@/stores/app'
 
 // ProfilePasskeyCard.vue manages the current account's stored passkeys and their display

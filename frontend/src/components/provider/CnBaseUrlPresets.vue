@@ -22,6 +22,7 @@
 import { computed } from 'vue'
 import {
   CN_BASE_URL_PRESETS,
+  type CnApiProtocol,
   type CnBaseUrlPreset,
   type CnProviderMode,
   type CnProviderPlatform,
@@ -43,7 +44,7 @@ const props = defineProps<{
 
   // When supplied, restricts visible presets to this protocol while retaining both
   // billing modes.
-  protocol?: 'adaptive' | 'chat_completions' | 'anthropic' | 'responses'
+  protocol?: CnApiProtocol
 
   // Current address used for exact URL highlighting alongside the selected provider
   // billing mode.

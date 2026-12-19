@@ -1,6 +1,10 @@
 import type { Provider } from '@/api/admin/providers.types'
 import { nativeProtocolOptions, protocolCatalog } from '@/api/admin/protocolCapabilities'
-import type { ProtocolID } from '@/api/protocols.types'
+import {
+  DEEPSEEK_TOOL_PROTOCOLS,
+  type DeepSeekToolProtocol,
+  type ProtocolID,
+} from '@/api/protocols.types'
 
 /**
  * providerTestProtocols.ts builds endpoint choices and initial protocol selection for provider
@@ -18,16 +22,10 @@ import type { ProtocolID } from '@/api/protocols.types'
  */
 
 /**
- * DeepSeekToolTestProtocol enumerates the five standalone DeepSeek tool endpoint selectors.
- */
-export type DeepSeekToolTestProtocol =
-  'deepseek_search' | 'deepseek_fetch' | 'deepseek_ocr' | 'deepseek_tts' | 'deepseek_asr'
-
-/**
  * ProviderTestProtocol names explicit endpoint selectors accepted by the provider-test request.
  */
 export type ProviderTestProtocol =
-  'responses' | 'chat_completions' | 'anthropic' | 'systemone' | 'gemini' | DeepSeekToolTestProtocol
+  'responses' | 'chat_completions' | 'anthropic' | 'systemone' | 'gemini' | DeepSeekToolProtocol
 
 /**
  * ProviderTestProtocolOption pairs a request selector with its human-readable endpoint display.
@@ -192,14 +190,8 @@ function protocolOption(value: ProviderTestProtocol, platform: string) {
  */
 export function isDeepSeekToolTestProtocol(
   value: string | undefined,
-): value is DeepSeekToolTestProtocol {
-  return (
-    value === 'deepseek_search' ||
-    value === 'deepseek_fetch' ||
-    value === 'deepseek_ocr' ||
-    value === 'deepseek_tts' ||
-    value === 'deepseek_asr'
-  )
+): value is DeepSeekToolProtocol {
+  return typeof value === 'string' && (DEEPSEEK_TOOL_PROTOCOLS as readonly string[]).includes(value)
 }
 
 /**

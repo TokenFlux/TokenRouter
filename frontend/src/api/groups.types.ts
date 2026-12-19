@@ -142,7 +142,7 @@ export interface Group {
   // Consumers retain the returned order when displaying or editing the group's conversion
   // preferences.
   protocol_fallbacks?: Partial<Record<ProtocolID, ProtocolID[]>> // Ordered protocol fallback choices.
-  responses_image_policy?: 'inherit' | 'enabled' | 'disabled' | 'block' // Responses image admission policy.
+  responses_image_policy?: ResponsesImagePolicy // Responses image admission policy.
   allowed_protocols: ProtocolID[] // Admitted client protocol identifiers.
   // Deprecated OpenAI Messages compatibility switch; consumers use allowed_protocols when
   // deciding which protocols are enabled.
@@ -154,6 +154,14 @@ export interface Group {
   created_at: string // Record creation timestamp.
   updated_at: string // Record update timestamp.
 }
+
+// RESPONSES_IMAGE_POLICIES lists the supported Responses image-tool admission modes
+// shared by groups and provider overrides.
+export const RESPONSES_IMAGE_POLICIES = ['inherit', 'enabled', 'disabled', 'block'] as const
+
+// ResponsesImagePolicy represents inherited, enabled, disabled, or stripped
+// Responses image-tool handling.
+export type ResponsesImagePolicy = (typeof RESPONSES_IMAGE_POLICIES)[number]
 
 // GroupOpenAIFastPolicy selects group acceleration behavior and takes precedence over the
 // compatibility boolean switch.
@@ -297,7 +305,7 @@ export interface CreateGroupRequest {
   availability_probe_config?: GroupAvailabilityProbeConfig // Group availability probe settings.
   protocol_fallbacks?: Partial<Record<ProtocolID, ProtocolID[]>> // Ordered protocol fallback choices.
   default_image_model?: string // Blank inherits the gateway image model.
-  responses_image_policy?: 'inherit' | 'enabled' | 'disabled' | 'block' // Responses image admission policy.
+  responses_image_policy?: ResponsesImagePolicy // Responses image admission policy.
   allowed_protocols?: ProtocolID[] // Admitted client protocol identifiers.
   allow_messages_dispatch?: boolean // Messages dispatch compatibility switch.
   default_mapped_model?: string // Default mapped model identifier.
@@ -357,7 +365,7 @@ export interface UpdateGroupRequest {
   availability_probe_config?: GroupAvailabilityProbeConfig // Group availability probe settings.
   protocol_fallbacks?: Partial<Record<ProtocolID, ProtocolID[]>> // Ordered protocol fallback choices.
   default_image_model?: string // Blank inherits the gateway image model.
-  responses_image_policy?: 'inherit' | 'enabled' | 'disabled' | 'block' // Responses image admission policy.
+  responses_image_policy?: ResponsesImagePolicy // Responses image admission policy.
   allowed_protocols?: ProtocolID[] // Admitted client protocol identifiers.
   allow_messages_dispatch?: boolean // Messages dispatch compatibility switch.
   default_mapped_model?: string // Default mapped model identifier.

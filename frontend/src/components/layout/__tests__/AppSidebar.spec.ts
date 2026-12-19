@@ -37,7 +37,7 @@ const state = vi.hoisted(() => ({
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ path: '/dashboard', fullPath: '/dashboard' }) }))
 vi.mock('@/stores/plugins', () => ({ usePluginsStore: () => ({ plugins: state.plugins }) }))
-vi.mock('@/stores', () => ({
+vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
     sidebarCollapsed: state.collapsed,
     mobileOpen: true,
@@ -56,8 +56,17 @@ vi.mock('@/stores', () => ({
     },
     setMobileOpen: state.closeMobile,
   }),
+}))
+
+vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({ isAdmin: state.isAdmin }),
+}))
+
+vi.mock('@/stores/onboarding', () => ({
   useOnboardingStore: () => ({ isCurrentStep: () => false }),
+}))
+
+vi.mock('@/stores/adminSettings', () => ({
   useAdminSettingsStore: () => ({
     customMenuItems: [],
     paymentEnabled: false,

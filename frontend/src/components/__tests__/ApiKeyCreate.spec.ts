@@ -8,17 +8,11 @@ import { defineComponent, ref, reactive } from 'vue'
 const mockCreate = vi.fn()
 const mockList = vi.fn()
 
-vi.mock('@/api', () => ({
+vi.mock('@/api/keys', () => ({
   keysAPI: {
     create: (...args: any[]) => mockCreate(...args),
     list: (...args: any[]) => mockList(...args),
   },
-  authAPI: {
-    getCurrentUser: vi.fn().mockResolvedValue({ data: {} }),
-    logout: vi.fn(),
-    refreshToken: vi.fn(),
-  },
-  isTotp2FARequired: () => false,
 }))
 
 vi.mock('@/api/admin/system', () => ({
@@ -26,6 +20,11 @@ vi.mock('@/api/admin/system', () => ({
 }))
 
 vi.mock('@/api/auth', () => ({
+  authAPI: {
+    getCurrentUser: vi.fn().mockResolvedValue({ data: {} }),
+    logout: vi.fn(),
+  },
+  isTotp2FARequired: () => false,
   getPublicSettings: vi.fn().mockResolvedValue({}),
 }))
 

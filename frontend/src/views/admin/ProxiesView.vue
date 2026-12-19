@@ -880,6 +880,7 @@ import type {
   ProxyProviderSummary,
   ProxyProtocol,
   ProxyQualityCheckResult,
+  ProxyStatus,
 } from '@/api/admin/proxies.types'
 import type { Column } from '@/components/common/table/types'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -1165,7 +1166,7 @@ const editForm = reactive({
   // Only a dirty password is submitted; blank edited text sends null and the
   // current backend retains the saved secret.
   password: '', // authentication password draft
-  status: 'active' as 'active' | 'inactive' | 'expired', // configured activation status
+  status: 'active' as ProxyStatus, // configured activation status
   // A populated date is converted from browser milliseconds to Unix seconds; blank
   // input sends null to clear expiry.
   expires_at: '' as string, // date input text
@@ -1214,7 +1215,7 @@ const toggleSelectAllVisible = (event: Event) => {
 // buildProxyQueryFilters constructs current proxy filters and ordering for API requests.
 const buildProxyQueryFilters = () => ({
   protocol: filters.protocol || undefined, // optional transport filter
-  status: (filters.status || undefined) as 'active' | 'inactive' | 'expired' | undefined, // optional activation filter
+  status: (filters.status || undefined) as ProxyStatus | undefined, // optional activation filter
   search: searchQuery.value || undefined, // optional text query
   sort_by: sortState.sort_by, // server sorting field
   sort_order: sortState.sort_order, // server sorting direction

@@ -1,3 +1,4 @@
+import type { ProviderPlatform } from '@/api/admin/providers.types'
 import { CONCRETE_PLATFORM_OPTIONS } from '@/constants/platforms'
 
 /**
@@ -9,23 +10,6 @@ import { CONCRETE_PLATFORM_OPTIONS } from '@/constants/platforms'
  */
 
 /**
- * Platform enumerates the identifiers with dedicated frontend platform palettes.
- */
-export type Platform =
-  | 'anthropic'
-  | 'openai'
-  | 'antigravity'
-  | 'gemini'
-  | 'qoder'
-  | 'grok'
-  | 'kimi'
-  | 'zhipu'
-  | 'deepseek'
-  | 'minimax'
-  | 'jev'
-  | 'opencode'
-
-/**
  * BADGE_DEFAULT and BADGE_LIGHT provide neutral and platform-specific soft badge
  * classes, including dark theme colors for platform indicators.
  */
@@ -33,7 +17,7 @@ export type Platform =
 const BADGE_DEFAULT = 'bg-slate-500/10 text-slate-600 border-slate-500/30 dark:text-slate-400'
 
 // check-ui-allow: third-party monochrome platform badge swatches use zinc tones
-const BADGE_LIGHT: Record<Platform, string> = {
+const BADGE_LIGHT: Record<ProviderPlatform, string> = {
   anthropic: 'bg-orange-500/10 text-orange-600 dark:bg-orange-500/10 dark:text-orange-300',
   openai: 'bg-green-500/10 text-green-600 dark:bg-green-500/10 dark:text-green-300',
   antigravity: 'bg-purple-500/10 text-purple-600 dark:bg-purple-500/10 dark:text-purple-300',
@@ -53,7 +37,7 @@ const BADGE_LIGHT: Record<Platform, string> = {
  * colors when the platform identifier is unrecognized.
  */
 // check-ui-allow: third-party monochrome platform text swatches use zinc tones
-const TEXT: Record<Platform, string> = {
+const TEXT: Record<ProviderPlatform, string> = {
   anthropic: 'text-orange-600 dark:text-orange-400',
   openai: 'text-emerald-600 dark:text-emerald-400',
   antigravity: 'text-purple-600 dark:text-purple-400',
@@ -74,7 +58,7 @@ const TEXT_DEFAULT = 'text-primary-600 dark:text-primary-400'
  * primary colors used when the identifier is unrecognized.
  */
 // check-ui-allow: third-party monochrome platform icon swatches use zinc tones
-const ICON: Record<Platform, string> = {
+const ICON: Record<ProviderPlatform, string> = {
   anthropic: 'text-orange-500 dark:text-orange-400',
   openai: 'text-emerald-500 dark:text-emerald-400',
   antigravity: 'text-purple-500 dark:text-purple-400',
@@ -95,7 +79,7 @@ const ICON_DEFAULT = 'text-primary-500 dark:text-primary-400'
  * for selected platform choices in both application color themes.
  */
 // check-ui-allow: third-party monochrome platform selection swatches use zinc tones
-const CHOICE_SELECTED: Record<Platform, string> = {
+const CHOICE_SELECTED: Record<ProviderPlatform, string> = {
   anthropic:
     'border-orange-500 bg-orange-50 ring-1 ring-orange-500 dark:border-orange-500/60 dark:bg-orange-500/10 dark:ring-orange-500/60',
   openai:
@@ -126,7 +110,7 @@ const CHOICE_SELECTED_DEFAULT =
  * colors for the currently selected platform choice.
  */
 // check-ui-allow: third-party monochrome platform icon tiles use zinc tones
-const SOLID: Record<Platform, string> = {
+const SOLID: Record<ProviderPlatform, string> = {
   anthropic: 'bg-orange-500 text-white',
   openai: 'bg-emerald-600 text-white',
   antigravity: 'bg-purple-500 text-white',
@@ -145,7 +129,7 @@ const SOLID_DEFAULT = 'bg-primary-600 text-white'
 /**
  * isPlatform recognizes exact identifiers with dedicated platform palettes.
  */
-function isPlatform(p: string): p is Platform {
+function isPlatform(p: string): p is ProviderPlatform {
   return Object.prototype.hasOwnProperty.call(TEXT, p)
 }
 

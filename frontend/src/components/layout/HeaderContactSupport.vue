@@ -61,7 +61,7 @@ import MotionTransition from '@/components/common/MotionTransition.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useAnchoredPanel } from '@/composables/useAnchoredPanel'
 import { useClipboard } from '@/composables/useClipboard'
-import { useAppStore } from '@/stores'
+import { useAppStore } from '@/stores/app'
 import { formatContactUrl, parseContactInfo } from '@/utils/contactInfo'
 
 // HeaderContactSupport.vue shows configured contact entries in a header menu of links and

@@ -639,7 +639,7 @@ import { vSegmented } from '@/directives/segmented'
 import { useRoute as useMotionRoute } from 'vue-router'
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useAppStore } from '@/stores'
+import { useAppStore } from '@/stores/app'
 import BalanceIcon from '@/components/common/BalanceIcon.vue'
 import LocaleSwitcher from '@/components/common/LocaleSwitcher.vue'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
@@ -916,6 +916,8 @@ const statusInfo = computed(() => {
     const isValid = data.isValid !== false
     const statusMap: Record<string, string> = {
       active: 'Active',
+      inactive: 'Inactive',
+      disabled: 'Disabled',
       quota_exhausted: 'Quota Exhausted',
       expired: 'Expired',
     }

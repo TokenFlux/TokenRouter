@@ -48,7 +48,7 @@ export async function markRead(id: number): Promise<{
  * announcementsAPI groups announcement records and read status for callers using
  * the module's named or default API object.
  */
-const announcementsAPI = {
+export const announcementsAPI = {
   list,
   markRead,
 }

@@ -1,7 +1,6 @@
 import type {
   AuthSourceDefaultsState,
   AuthSourceDefaultsValue,
-  AuthSourceType,
   DefaultSubscriptionSetting,
   ProviderSchedulingThresholdsMap,
   SchedulingThresholdPlatformType,
@@ -9,6 +8,7 @@ import type {
   UpdateSettingsRequest,
   WeChatConnectMode,
 } from '@/api/admin/settings.types'
+import type { UserAuthProvider } from '@/api/identity.types'
 
 /**
  * settingsFormHelpers.ts converts between flat administrator settings DTOs and
@@ -50,7 +50,7 @@ export const SCHEDULING_THRESHOLD_PLATFORMS: SchedulingThresholdPlatformType[] =
  * AUTH_SOURCE_TYPES fixes the authentication-source keys traversed when building
  * editable defaults and appending them to settings updates.
  */
-const AUTH_SOURCE_TYPES: AuthSourceType[] = [
+const AUTH_SOURCE_TYPES: UserAuthProvider[] = [
   'email',
   'linuxdo',
   'oidc',

@@ -6,7 +6,8 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import Select from '@/components/common/Select.vue'
 import IpGeoBatchToolbar from '@/components/common/IpGeoBatchToolbar.vue'
 import OpsErrorLogTable from '@/components/ops/OpsErrorLogTable.vue'
-import { opsAPI, type OpsErrorLog } from '@/api/admin/ops'
+import { opsAPI } from '@/api/admin/ops'
+import type { OpsErrorLog } from '@/api/admin/ops.types'
 import { buildOpsErrorTimeParams } from '../utils/opsErrorParams'
 
 // OpsErrorDetailsModal.vue queries paginated request or upstream errors with

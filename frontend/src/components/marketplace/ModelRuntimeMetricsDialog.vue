@@ -283,7 +283,7 @@ import UsageSparkline from '@/components/user/dashboard/UsageSparkline.vue'
 import { groupBrandSource } from '@/utils/marketplaceCatalog'
 import { vSegmented } from '@/directives/segmented'
 import { getAvailableMarketplaceModelMetrics, getMarketplaceModelMetrics } from '@/api/marketplace'
-import { useAuthStore } from '@/stores'
+import { useAuthStore } from '@/stores/auth'
 import type {
   MarketplaceGroup,
   MarketplaceModel,
@@ -291,17 +291,17 @@ import type {
   MarketplaceModelRuntimeMetricsPoint,
   MarketplaceRuntimeMetricKey,
 } from '@/api/marketplace.types'
+import { enumerateMetricBucketKeys } from '@/utils/dateRange'
+import { getBrowserTimezone } from '@/utils/timezone'
 import ModelRuntimeMetricsChart from './ModelRuntimeMetricsChart.vue'
 import {
   alignMetricBuckets,
   clearRuntimeMetricsCache,
-  enumerateMetricBucketKeys,
   formatLocalQueryTime,
   formatRuntimeMetricValue,
   getCachedRuntimeMetrics,
   isLowSample,
   metricValue,
-  resolveBrowserTimezone,
   resolveCustomMetricsRange,
   resolvePresetMetricsRange,
   setCachedRuntimeMetrics,
@@ -447,7 +447,7 @@ async function loadMetrics(forceRefresh = false): Promise<void> {
 
   abortActiveRequest()
   const token = ++requestToken
-  const tz = resolveBrowserTimezone()
+  const tz = getBrowserTimezone()
   const range = activeRange.value
   const params = {
     model: props.model.id,

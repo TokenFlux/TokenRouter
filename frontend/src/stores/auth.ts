@@ -1,7 +1,8 @@
 import { getLocale, setLocale } from '@/i18n'
 import { defineStore } from 'pinia'
 import { ref, computed, readonly, onScopeDispose } from 'vue'
-import { authAPI, isTotp2FARequired, passkeyAPI, type LoginResponse } from '@/api'
+import { authAPI, isTotp2FARequired, type LoginResponse } from '@/api/auth'
+import { passkeyAPI } from '@/api/passkey'
 import { setAuthSessionClearedHandler } from '@/api/client'
 import {
   AUTH_TOKEN_KEY,
@@ -19,13 +20,18 @@ import {
   writeAuthToken,
   writeAuthUser,
 } from '@/api/authSessionStorage'
-import { setAuthTokensRefreshedHandler, type RefreshTokenResponse } from '@/api/tokenRefresh'
+import {
+  refreshAuthTokens,
+  setAuthTokensRefreshedHandler,
+  type RefreshTokenResponse,
+} from '@/api/tokenRefresh'
 import type { User } from '@/api/identity.types'
 import type {
   LoginRequest,
   RegisterRequest,
   AuthResponse,
   ActionCaptchaRequestProof,
+  PendingAuthTokenField,
 } from '@/api/auth.types'
 
 // auth.ts restores browser authentication, publishes signed-in users, and manages user
@@ -45,10 +51,6 @@ import type {
 const PENDING_AUTH_SESSION_KEY = 'pending_auth_session'
 const AUTO_REFRESH_INTERVAL = 60 * 1000 // 60 seconds for user data refresh
 const TOKEN_REFRESH_BUFFER = 120 * 1000 // 120 seconds before expiry to refresh token
-
-// PendingAuthTokenField identifies the request property accepted by pending
-// authentication endpoints.
-type PendingAuthTokenField = 'pending_auth_token' | 'pending_oauth_token'
 
 // PendingAuthSessionSummary stores external sign-in context while registration or
 // account adoption remains incomplete.
@@ -305,7 +307,7 @@ export const useAuthStore = defineStore('auth', () => {
 
     const startGeneration = sessionGeneration
     try {
-      const response = await authAPI.refreshToken()
+      const response = await refreshAuthTokens()
       if (startGeneration !== sessionGeneration) {
         return
       }

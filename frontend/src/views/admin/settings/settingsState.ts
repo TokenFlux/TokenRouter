@@ -6,9 +6,9 @@ import { normalizeProviderSchedulingThresholdsMap } from './settingsFormHelpers'
 import type {
   SystemSettings,
   OpenAIQuotaAutoPauseSettings,
-  UsageRankingSortBy,
   CreativeModelSetting,
 } from '@/api/admin/settings.types'
+import type { UsageRankingSortBy } from '@/api/usage.types'
 import type { NotifyEmailEntry } from '@/api/notifications.types'
 import {
   tablePageSizeDefault,

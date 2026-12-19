@@ -20,6 +20,15 @@ import type { MarketplaceModelPricing } from '@/api/marketplace.types'
  */
 
 /**
+ * ImagePriceEntry represents one available per-image public resolution quote row.
+ */
+export interface ImagePriceEntry {
+  key: '1k' | '2k' | '4k' | '8k' // stable resolution tier identifier
+  label: '1K' | '2K' | '4K' | '8K' // visible resolution label
+  price: number // quoted amount per image
+}
+
+/**
  * VideoPriceEntry represents one available per-second public video quote row.
  */
 export interface VideoPriceEntry {
@@ -39,15 +48,31 @@ export interface RequestPriceEntry {
 }
 
 /**
+ * imagePricingEntries lists valid per-image resolution quotes in canonical 1K–8K order.
+ * Explicit zero prices remain visible as free tiers, while missing, negative, or
+ * nonfinite amounts are omitted from the returned list.
+ */
+export function imagePricingEntries(pricing: MarketplaceModelPricing): ImagePriceEntry[] {
+  const candidates: Array<{
+    key: ImagePriceEntry['key'] // resolution tier key
+    label: ImagePriceEntry['label'] // resolution display label
+    price: number | undefined // optional price per image
+  }> = [
+    { key: '1k', label: '1K', price: pricing.image_price_1k },
+    { key: '2k', label: '2K', price: pricing.image_price_2k },
+    { key: '4k', label: '4K', price: pricing.image_price_4k },
+    { key: '8k', label: '8K', price: pricing.image_price_8k },
+  ]
+  return candidates.flatMap((item) =>
+    isUnitPrice(item.price) ? [{ key: item.key, label: item.label, price: item.price }] : [],
+  )
+}
+
+/**
  * hasImagePricing reports an available finite nonnegative image unit price.
  */
 function hasImagePricing(pricing: MarketplaceModelPricing): boolean {
-  return [
-    pricing.image_price_1k,
-    pricing.image_price_2k,
-    pricing.image_price_4k,
-    pricing.image_price_8k,
-  ].some(isUnitPrice)
+  return imagePricingEntries(pricing).length > 0
 }
 
 /**

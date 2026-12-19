@@ -8,6 +8,9 @@ import type { ProviderPlatform, ProviderType } from '@/api/admin/providers.types
 // ProxyProtocol selects the transport scheme used for an upstream proxy connection.
 export type ProxyProtocol = 'http' | 'https' | 'socks5' | 'socks5h'
 
+// ProxyStatus identifies the lifecycle state of a managed upstream proxy.
+export type ProxyStatus = 'active' | 'inactive' | 'expired'
+
 // Proxy describes proxy connectivity, expiration handling, and the latest health
 // observations.
 export interface Proxy {
@@ -18,7 +21,7 @@ export interface Proxy {
   port: number // Proxy listening port.
   username: string | null // Proxy authentication username.
   password?: string | null // Proxy authentication password.
-  status: 'active' | 'inactive' | 'expired' // Current lifecycle state.
+  status: ProxyStatus // Current lifecycle state.
   provider_count?: number // Number of providers using this proxy
   latency_ms?: number // Measured latency milliseconds.
   latency_status?: 'success' | 'failed' // Latency probe outcome.

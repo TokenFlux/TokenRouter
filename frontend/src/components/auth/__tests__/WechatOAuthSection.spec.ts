@@ -2,7 +2,7 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import WechatOAuthSection from '@/components/auth/WechatOAuthSection.vue'
-import { useAppStore } from '@/stores'
+import { useAppStore } from '@/stores/app'
 import type { PublicSettings } from '@/api/settings.types'
 
 // WechatOAuthSection.spec.ts checks WeChat start requests against configured modes

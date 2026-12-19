@@ -1,4 +1,4 @@
-import type { User } from '@/api/identity.types'
+import type { User, UserRole } from '@/api/identity.types'
 
 // users.types.ts defines administrative account details and profile update fields.
 // Administrator responses add notes, personal recharge terms, and per-group multipliers
@@ -30,7 +30,7 @@ export interface UpdateUserRequest {
   password?: string // Account authentication password.
   username?: string // Account display username.
   notes?: string // Administrator record notes.
-  role?: 'admin' | 'user' // Account access role.
+  role?: UserRole // Account access role.
   balance?: number // Available wallet balance.
   concurrency?: number // Concurrent request ceiling.
   rpm_limit?: number // Requests per minute ceiling.

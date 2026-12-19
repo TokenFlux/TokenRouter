@@ -91,7 +91,8 @@ import SettingToggleRow from '@/components/common/settings/SettingToggleRow.vue'
 
 import { computed, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
-import Select, { type SelectOption } from '@/components/common/Select.vue'
+import Select from '@/components/common/Select.vue'
+import type { SelectOption } from '@/types/ui'
 import type { UpstreamUsageAdapter } from '@/api/admin/providers.types'
 import {
   isManualUpstreamUsageAdapter,

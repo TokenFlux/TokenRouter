@@ -2,7 +2,7 @@ import type {
   UserPromptReplacementConfig,
   UserPromptReplacementRule,
   UserPromptReplacementType,
-} from '@/api/admin/settings'
+} from '@/api/admin/settings.types'
 import type { LoginAgreementDocument } from '@/api/settings.types'
 
 /**

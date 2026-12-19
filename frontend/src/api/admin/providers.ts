@@ -1,5 +1,6 @@
 import { ADMIN_UI_REQUEST_HEADER } from '../adminUIRequest'
-import { apiClient, buildApiUrl } from '../client'
+import { apiClient } from '../client'
+import { buildApiUrl } from '@/api/url'
 import { getLocale } from '@/i18n'
 import {
   executeIdempotent,
@@ -57,8 +58,6 @@ import type { ClaudeModel } from '@/api/models.types'
  * retry, whereas success and deterministic client rejections (other 4xx
  * responses) clear both caches so subsequent attempts generate a fresh key.
  */
-
-export type * from '@/api/admin/providers.types'
 
 /**
  * list lists all providers with pagination. Page defaults to 1, pageSize

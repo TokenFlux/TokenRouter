@@ -26,7 +26,7 @@ vi.mock('vue-i18n', async (importOriginal) => {
   }
 })
 
-vi.mock('@/stores', () => ({
+vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
     showError: showErrorMock,
   }),

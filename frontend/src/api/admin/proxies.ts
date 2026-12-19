@@ -6,6 +6,7 @@ import {
 } from '../idempotency'
 import type {
   Proxy,
+  ProxyStatus,
   ProxyProviderSummary,
   ProxyQualityCheckResult,
   CreateProxyRequest,
@@ -31,7 +32,7 @@ export async function list(
   pageSize: number = 20,
   filters?: {
     protocol?: string // Selected protocol identifier.
-    status?: 'active' | 'inactive' | 'expired' // Current server-reported status.
+    status?: ProxyStatus // Current server-reported status.
     search?: string // Free-text search query.
     sort_by?: string // Requested sort column.
     sort_order?: 'asc' | 'desc' // Requested ordering direction.
@@ -207,7 +208,7 @@ export async function exportData(options?: {
   ids?: number[] // Selected record identifiers.
   filters?: {
     protocol?: string // Selected protocol identifier.
-    status?: 'active' | 'inactive' | 'expired' // Current server-reported status.
+    status?: ProxyStatus // Current server-reported status.
     search?: string // Free-text search query.
     sort_by?: string // Requested sort column.
     sort_order?: 'asc' | 'desc' // Requested ordering direction.

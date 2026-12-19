@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import type { ModelsListConfig } from '@/api/groups.types'
 import {
   buildModelsListConfig,
   createModelsListState,
@@ -8,7 +9,6 @@ import {
   moveModelsListItem,
   selectAllModelsListItems,
   setModelsListCandidates,
-  type ModelsListConfig,
   type ModelsListState,
 } from '../groupsModelsList'
 

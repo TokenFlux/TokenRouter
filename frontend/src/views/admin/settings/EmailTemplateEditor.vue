@@ -243,17 +243,17 @@ import EmailTemplateSkeleton from './EmailTemplateSkeleton.vue'
 import Skeleton from '@/components/common/Skeleton.vue'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { adminAPI } from '@/api'
+import { adminAPI } from '@/api/admin'
 import type {
   EmailTemplateDetail,
   EmailTemplateEventOption,
   EmailTemplateOption,
-} from '@/api/admin/settings'
+} from '@/api/admin/settings.types'
 import Select from '@/components/common/Select.vue'
 import SettingsCard from '@/components/common/settings/SettingsCard.vue'
 import { useDirtyTracker } from '@/composables/useDirtyTracker'
 import { useSettingsSaveTarget } from '@/composables/useSettingsSaveRegistry'
-import { useAppStore } from '@/stores'
+import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
 
 /**

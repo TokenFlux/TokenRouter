@@ -145,11 +145,10 @@ import Icon from '@/components/icons/Icon.vue'
 import ModalityIcon from '@/components/common/ModalityIcon.vue'
 import { MODEL_CAPABILITY_ICONS } from '@/components/common/modelCapabilityIcons'
 import type { IconName } from '@/components/icons/registry'
-import type { ModelModality } from '@/utils/modelCapabilities'
+import { MODEL_MODALITIES, type ModelModality } from '@/api/models.types'
 import {
   attributeCapabilities,
   attributeLimits,
-  attributeModalities,
   conditionalCapabilities,
   mediaLimitFields,
   mediaListFields,
@@ -322,7 +321,7 @@ function knownModalities(values: string[] | undefined): ModelModality[] {
    * recognized entries keep their supplied display order.
    */
   return (values ?? []).filter((value): value is ModelModality =>
-    (attributeModalities as readonly string[]).includes(value),
+    (MODEL_MODALITIES as readonly string[]).includes(value),
   )
 }
 

@@ -5,7 +5,15 @@ import type {
   UserSpendingRankingResponse,
   UserBreakdownItem,
 } from '@/api/admin/dashboard.types'
-import type { TrendDataPoint, ModelStat, GroupStat, UsageRequestType } from '@/api/usage.types'
+import type {
+  EndpointSource,
+  GroupStat,
+  ModelSource,
+  ModelStat,
+  ModelStatsResponse,
+  TrendDataPoint,
+  UsageRequestType,
+} from '@/api/usage.types'
 
 /**
  * dashboard.ts retrieves administrator usage aggregates for dashboard displays.
@@ -45,7 +53,7 @@ export interface ModelStatsParams {
   user_id?: number // Owning user identifier.
   api_key_id?: number // API-key record identifier.
   model?: string // Model identifier value.
-  model_source?: 'requested' | 'upstream' | 'mapping' // Model identifier selection.
+  model_source?: ModelSource // Model identifier selection.
   provider_id?: number // Provider record identifier.
   group_id?: number // Group record identifier.
   team_id?: number // Team record identifier.
@@ -54,16 +62,6 @@ export interface ModelStatsParams {
   stream?: boolean // Streaming request flag.
   billing_type?: number | null // Recorded billing classification.
   native_compaction_v2?: boolean | null // Native compaction v2.
-}
-
-/**
- * ModelStatsResponse pairs model usage aggregates with the date range returned
- * by the statistics endpoint.
- */
-export interface ModelStatsResponse {
-  models: ModelStat[] // Model usage aggregates.
-  start_date: string // Requested start date.
-  end_date: string // Requested end date.
 }
 
 /**
@@ -120,9 +118,9 @@ export interface UserBreakdownParams {
   end_date?: string // Requested end date.
   group_id?: number // Group record identifier.
   model?: string // Model identifier value.
-  model_source?: 'requested' | 'upstream' | 'mapping' // Model identifier selection.
+  model_source?: ModelSource // Model identifier selection.
   endpoint?: string // Protocol endpoint path.
-  endpoint_type?: 'inbound' | 'upstream' | 'path' // Requested endpoint type.
+  endpoint_type?: EndpointSource // Requested endpoint type.
   limit?: number // Maximum returned entries.
   /**
    * The server validates this ranking column against its allowlist and uses

@@ -11,9 +11,9 @@ import { useAppStore } from '@/stores/app'
 import Select from '@/components/common/Select.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
-import { opsAPI, type AlertEventsQuery } from '@/api/admin/ops'
-import type { AlertEvent } from '../types'
-import { formatDateTime } from '../utils/opsFormatters'
+import { opsAPI } from '@/api/admin/ops'
+import type { AlertEvent, AlertEventsQuery } from '@/api/admin/ops.types'
+import { formatDateTime } from '@/components/ops/opsErrorFormatting'
 
 // OpsAlertEventsCard.vue lists alert events and opens their detail, history,
 // silence, and resolution actions. The first page follows the selected filters;

@@ -63,7 +63,7 @@ import Icon from '@/components/icons/Icon.vue'
 import ModelProtocolChips from './ModelProtocolChips.vue'
 import { marketplaceProtocols } from '@/utils/marketplaceProtocols'
 import type { MarketplaceModel } from '@/api/marketplace.types'
-import type { ProtocolID } from '@/api/protocols.types'
+import { DEEPSEEK_TOOL_PROTOCOLS, type ProtocolID } from '@/api/protocols.types'
 
 // ModelAttributeDetails.vue owns one marketplace model's protocol selection and
 // attribute panel. Cards retain their overall modality summary while this panel
@@ -73,13 +73,7 @@ import type { ProtocolID } from '@/api/protocols.types'
 
 // STANDALONE_TOOL_PROTOCOLS identifies model-less DeepSeek tool protocols whose
 // synthesized cards have no LLM token limits or reasoning capabilities.
-const STANDALONE_TOOL_PROTOCOLS = new Set<ProtocolID>([
-  'deepseek_search',
-  'deepseek_fetch',
-  'deepseek_ocr',
-  'deepseek_tts',
-  'deepseek_asr',
-])
+const STANDALONE_TOOL_PROTOCOLS = new Set<ProtocolID>(DEEPSEEK_TOOL_PROTOCOLS)
 
 // The supplied model and localization service provide content for this panel;
 // selection stays local and does not alter the parent's marketplace record.

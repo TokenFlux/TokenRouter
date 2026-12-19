@@ -39,7 +39,8 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import ModalityIcon from '@/components/common/ModalityIcon.vue'
-import { resolveModelCapabilities, type ModelModality } from '@/utils/modelCapabilities'
+import type { ModelModality } from '@/api/models.types'
+import { resolveModelCapabilities } from '@/utils/modelCapabilities'
 import type { MarketplaceModel } from '@/api/marketplace.types'
 
 // ModelCapabilityTags.vue presents the input and output modalities for one

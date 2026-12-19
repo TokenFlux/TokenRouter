@@ -52,7 +52,7 @@
 import { computed, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Collapse from '@/components/common/Collapse.vue'
-import { Icon } from '@/components/icons'
+import Icon from '@/components/icons/Icon.vue'
 import type {
   AdvancedSchedulerScoreDiagnosticCandidatePool,
   AdvancedSchedulerScoreDiagnosticExcludedProvider,

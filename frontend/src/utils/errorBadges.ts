@@ -1,24 +1,12 @@
 import type { UsageRequestType, UserErrorRequest } from '@/api/usage.types'
-import { resolveNumericRequestType } from './usageRequestType'
 
 /**
  * errorBadges.ts maps request failures to badge classes, translation keys, and
- * table sort keys. Category helpers use the shared usage request kinds, while
- * numeric request types support older rows carrying a stream flag. Unknown
- * category values receive the generic display styling or label.
- *
- * Numeric classification distinguishes an absent type from an unsupported
- * explicit type. The stream flag fills in only the absent case, preventing it
- * from masking a stored value that this mapper cannot identify. Status colors
- * separately prioritize server errors and rate limiting, and fixed filter
- * choices remain available regardless of which statuses occur on the visible
- * page.
+ * table sort keys. Category helpers use the shared usage request types, while
+ * status colors separately prioritize server errors and rate limiting and fixed
+ * filter choices remain available regardless of which statuses occur on the
+ * visible page.
  */
-
-/**
- * UsageRequestKind names the request categories shared with usage API rows.
- */
-export type UsageRequestKind = UsageRequestType
 
 /**
  * showsLegacyStreamStatus identifies streamed errors displaying a historical fallback.
@@ -48,7 +36,7 @@ export function statusCodeBadgeClass(code: number): string {
  * WebSocket, stream, and sync each have dedicated classes; remaining category values
  * use the amber unknown badge.
  */
-export function requestTypeBadgeClass(kind: UsageRequestKind): string {
+export function requestTypeBadgeClass(kind: UsageRequestType): string {
   if (kind === 'cyber') return 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200'
   if (kind === 'live')
     return 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200'
@@ -64,31 +52,13 @@ export function requestTypeBadgeClass(kind: UsageRequestKind): string {
  * translates that key in its locale, and unrecognized values receive usage.unknown for
  * display.
  */
-export function requestTypeLabelKey(kind: UsageRequestKind): string {
+export function requestTypeLabelKey(kind: UsageRequestType): string {
   if (kind === 'cyber') return 'usage.cyber'
   if (kind === 'live') return 'usage.live'
   if (kind === 'ws_v2') return 'usage.ws'
   if (kind === 'stream') return 'usage.stream'
   if (kind === 'sync') return 'usage.sync'
   return 'usage.unknown'
-}
-
-/**
- * numericRequestTypeKind converts stored numeric request types into display
- * categories using the optional legacy stream flag when needed. A nullish
- * numeric value permits the flag to supply sync or stream, while explicit
- * recognized numbers select their own category.
- *
- * An unsupported explicit number returns null even when the stream flag is
- * present. This preserves the distinction between missing type information and a
- * stored type this mapper does not recognize. When both inputs are absent, the
- * result also remains null for placeholder display.
- */
-export function numericRequestTypeKind(
-  requestType?: number | null,
-  stream?: boolean | null,
-): UsageRequestKind | null {
-  return resolveNumericRequestType(requestType, stream)
 }
 
 /**

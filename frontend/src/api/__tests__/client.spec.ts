@@ -168,10 +168,10 @@ describe('API Client', () => {
       vi.resetModules()
       vi.stubEnv('VITE_API_BASE_URL', 'api/v1')
 
-      const mod = await import('@/api/client')
+      const [mod, urlMod] = await Promise.all([import('@/api/client'), import('@/api/url')])
 
       expect(mod.apiClient.defaults.baseURL).toBe('/api/v1')
-      expect(mod.buildApiUrl('/auth/oauth/github/callback?code=abc')).toBe(
+      expect(urlMod.buildApiUrl('/auth/oauth/github/callback?code=abc')).toBe(
         '/api/v1/auth/oauth/github/callback?code=abc',
       )
     })

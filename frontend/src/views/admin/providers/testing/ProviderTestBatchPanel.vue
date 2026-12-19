@@ -233,7 +233,7 @@ import type { UnwrapNestedRefs } from 'vue'
 import { useI18n } from 'vue-i18n'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ModelIcon from '@/components/common/ModelIcon.vue'
-import { Icon } from '@/components/icons'
+import Icon from '@/components/icons/Icon.vue'
 import ProviderTestResultView from './ProviderTestResultView.vue'
 import {
   MAX_BATCH_MODELS,

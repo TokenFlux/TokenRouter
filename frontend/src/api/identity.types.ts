@@ -10,6 +10,9 @@ import type { UserSubscription } from '@/api/subscriptions.types'
 export type UserAuthProvider =
   'email' | 'linuxdo' | 'oidc' | 'wechat' | 'github' | 'google' | 'dingtalk'
 
+// UserRole identifies an account's access privilege level.
+export type UserRole = 'admin' | 'user'
+
 // UserAuthBindingStatus describes the provider identity bound to an account.
 export interface UserAuthBindingStatus {
   bound?: boolean // Identity binding present.
@@ -62,7 +65,7 @@ export interface User {
   linuxdo_bound?: boolean // Linux.do identity bound.
   oidc_bound?: boolean // OIDC identity bound.
   wechat_bound?: boolean // WeChat identity bound.
-  role: 'admin' | 'user' // Assigned account access role.
+  role: UserRole // Assigned account access role.
   balance: number // Available account wallet balance.
   frozen_balance?: number // Balance currently reserved for asynchronous batch tasks.
   concurrency: number // Maximum concurrent account requests.

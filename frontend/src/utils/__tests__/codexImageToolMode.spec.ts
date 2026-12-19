@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
+import type { ResponsesImagePolicy } from '@/api/groups.types'
 import {
   applyCodexImageToolMode,
   applyCodexImageResponsesModel,
   readCodexImageResponsesModel,
   readCodexImageToolMode,
-  type CodexImageToolMode,
 } from '@/utils/codexImageToolMode'
 
 /**
@@ -21,7 +21,7 @@ describe('Codex 图片工具策略', () => {
    * The reader must follow strip precedence and current boolean precedence while
    * treating unsupported values as inherited.
    */
-  it.each<[string, Record<string, unknown> | undefined, CodexImageToolMode]>([
+  it.each<[string, Record<string, unknown> | undefined, ResponsesImagePolicy]>([
     ['空配置跟随渠道', undefined, 'inherit'],
     ['读取新桥接开关 true', { codex_image_generation_bridge: true }, 'enabled'],
     ['读取新桥接开关 false', { codex_image_generation_bridge: false }, 'disabled'],
@@ -54,7 +54,7 @@ describe('Codex 图片工具策略', () => {
    * Applying each mode must remove stale keys and preserve the unrelated field
    * in the result.
    */
-  it.each<[CodexImageToolMode, Record<string, unknown>]>([
+  it.each<[ResponsesImagePolicy, Record<string, unknown>]>([
     ['inherit', {}],
     ['enabled', { codex_image_generation_bridge: true }],
     ['disabled', { codex_image_generation_bridge: false }],
@@ -75,7 +75,7 @@ describe('Codex 图片工具策略', () => {
    * fields. Each selected mode must retain those clear markers except for its
    * active replacement value.
    */
-  it.each<[CodexImageToolMode, Record<string, unknown>]>([
+  it.each<[ResponsesImagePolicy, Record<string, unknown>]>([
     [
       'inherit',
       {

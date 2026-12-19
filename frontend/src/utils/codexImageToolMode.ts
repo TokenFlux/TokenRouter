@@ -1,3 +1,5 @@
+import type { ResponsesImagePolicy } from '@/api/groups.types'
+
 /**
  * codexImageToolMode.ts maps provider image-tool overrides to one form mode
  * and writes that mode back into extra settings. Explicit stripping outranks
@@ -13,12 +15,6 @@
  * stored independently from this injection policy. Its empty string is a
  * persisted reset value so merge updates can restore the backend default.
  */
-
-/**
- * CodexImageToolMode represents inherited, enabled, disabled, or stripped
- * image-tool handling.
- */
-export type CodexImageToolMode = 'inherit' | 'enabled' | 'disabled' | 'block'
 
 /**
  * These current bridge, legacy bridge, and explicit-tool policy keys
@@ -47,7 +43,7 @@ type CodexImageToolCleanupMode = 'delete' | 'null'
  */
 export function readCodexImageToolMode(
   extra: Record<string, unknown> | null | undefined,
-): CodexImageToolMode {
+): ResponsesImagePolicy {
   if (extra?.[CODEX_IMAGE_GENERATION_POLICY_KEY] === 'strip') {
     return 'block'
   }
@@ -74,7 +70,7 @@ export function readCodexImageToolMode(
  */
 export function applyCodexImageToolMode(
   extra: Record<string, unknown>,
-  mode: CodexImageToolMode,
+  mode: ResponsesImagePolicy,
   cleanupMode: CodexImageToolCleanupMode = 'delete',
 ): Record<string, unknown> {
   /**

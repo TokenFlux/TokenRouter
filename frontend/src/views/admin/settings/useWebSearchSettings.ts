@@ -1,14 +1,14 @@
 import { ref, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { adminAPI } from '@/api'
+import { adminAPI } from '@/api/admin'
 import type {
   WebSearchEmulationConfig,
   WebSearchProviderConfig,
   WebSearchTestResult,
-} from '@/api/admin/settings'
+} from '@/api/admin/settings.types'
 import type { Proxy } from '@/api/admin/proxies.types'
 import { extractApiErrorMessage } from '@/utils/apiError'
-import { useAppStore } from '@/stores'
+import { useAppStore } from '@/stores/app'
 
 /**
  * useWebSearchSettings.ts owns search emulation provider drafts and the settings page

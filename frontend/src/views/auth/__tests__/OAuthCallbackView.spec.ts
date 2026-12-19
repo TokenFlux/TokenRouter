@@ -64,7 +64,7 @@ vi.mock('vue-i18n', () => ({
   }),
 }))
 
-vi.mock('@/stores', () => ({
+vi.mock('@/stores/auth', () => ({
   // useAuthStore exposes the mocked session state and authentication actions
   // consumed by the component.
   useAuthStore: () => ({
@@ -72,6 +72,9 @@ vi.mock('@/stores', () => ({
     // the store.
     setToken: (...args: any[]) => setTokenMock(...args),
   }),
+}))
+
+vi.mock('@/stores/app', () => ({
   // useAppStore exposes the toast and settings fixtures consumed by the component.
   useAppStore: () => ({
     // showError records failure feedback delivered through the app toast service.
@@ -88,6 +91,9 @@ vi.mock('@/api/client', () => ({
     // mock.
     post: (...args: any[]) => apiPostMock(...args),
   },
+}))
+
+vi.mock('@/api/url', () => ({
   // buildApiUrl prefixes the fixture API root to callback endpoint paths. It
   // accepts paths with or without a leading slash so navigation assertions can
   // inspect the constructed browser address.

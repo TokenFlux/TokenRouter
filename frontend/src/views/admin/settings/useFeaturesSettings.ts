@@ -1,12 +1,13 @@
 import { ref, computed, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { adminAPI } from '@/api'
+import { adminAPI } from '@/api/admin'
 import type {
   CreativeModelCandidate,
   CreativeModelSetting,
   CreativeWorkerStatus,
-} from '@/api/admin/settings'
+} from '@/api/admin/settings.types'
 import type { CreativeOperation } from '@/api/creative'
+import { imageOperations } from '@/api/modelAttributes.types'
 import type { SettingsForm } from './settingsState'
 import type { Ref } from 'vue'
 import type { SettingsTab } from './useNavigationSettings'
@@ -71,7 +72,7 @@ export function useFeaturesSettings(form: FeaturesSettingsForm, activeTab: Ref<S
 
   // This order governs displayed capability buttons and normalized operation
   // arrays, including recognized operations retained for unavailable historical rows.
-  const creativeOperationChoices: CreativeOperation[] = ['generate', 'edit', 'inpaint']
+  const creativeOperationChoices: CreativeOperation[] = [...imageOperations]
 
   // Candidate data and request indicators belong to this controller; a failed
   // refresh exposes an error while leaving the previous candidates available.

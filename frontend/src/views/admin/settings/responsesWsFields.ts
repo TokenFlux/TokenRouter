@@ -1,4 +1,4 @@
-import type { ResponsesWSParameters } from '@/api/admin/settings'
+import type { ResponsesWSParameters } from '@/api/admin/settings.types'
 
 /**
  * responsesWsFields.ts describes the editable Responses WebSocket parameters and their

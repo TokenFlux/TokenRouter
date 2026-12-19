@@ -61,7 +61,8 @@ import MotionTransition from '@/components/common/MotionTransition.vue'
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
-import { setLocale, availableLocales } from '@/i18n'
+import { setLocale } from '@/i18n'
+import { availableLocales } from '@/i18n/catalog'
 
 /**
  * LocaleSwitcher.vue switches the application locale from a dropdown opened by a flag

@@ -132,7 +132,7 @@ import CreativeCanvas from '@/components/creative/CreativeCanvas.vue'
 import CreativeRunHistory from '@/components/creative/CreativeRunHistory.vue'
 import { CREATIVE_RUN_TERMINAL_STATUSES } from '@/api/creative'
 import { useCreativeStudio } from '@/composables/useCreativeStudio'
-import { useAppStore } from '@/stores'
+import { useAppStore } from '@/stores/app'
 
 /**
  * CreativeStudioView.vue connects the canvas, generation form, and history

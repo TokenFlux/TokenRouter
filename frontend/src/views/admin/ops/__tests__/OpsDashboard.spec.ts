@@ -45,15 +45,18 @@ vi.mock('vue-i18n', async (importOriginal) => {
   }
 })
 
-vi.mock('@/stores', () => ({
+vi.mock('@/stores/adminSettings', () => ({
   useAdminSettingsStore: () => ({
     opsMonitoringEnabled: true,
     fetch: mocks.settingsFetch,
   }),
+}))
+
+vi.mock('@/stores/app', () => ({
   useAppStore: () => ({ showError: vi.fn() }),
 }))
 
-vi.mock('@/api', () => ({
+vi.mock('@/api/admin', () => ({
   adminAPI: {
     groups: { getAll: mocks.getGroups },
   },

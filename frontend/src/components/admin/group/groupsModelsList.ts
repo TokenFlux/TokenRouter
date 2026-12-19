@@ -1,3 +1,5 @@
+import type { ModelsListConfig } from '@/api/groups.types'
+
 // groupsModelsList.ts reconciles a group's saved model list with current requestable candidates
 // and editable selections. Saved identifiers remain in the editor even when the backend
 // candidate list changes, so a catalog refresh does not silently remove administrator choices.
@@ -8,13 +10,6 @@
 // refreshes retain current selection and ordering. Availability-probe choices intersect
 // selected models with current backend candidates, preventing a historical custom entry from
 // becoming a probe target after it stops being requestable.
-
-// ModelsListConfig represents the persisted enablement flag and ordered custom model
-// identifiers.
-export interface ModelsListConfig {
-  enabled: boolean // configured enablement flag
-  models: string[] // ordered custom model identifiers
-}
 
 // ModelsListItem represents one selectable model row in the editor.
 export interface ModelsListItem {

@@ -86,7 +86,7 @@ import Icon from '@/components/icons/Icon.vue'
 import AuthCardDialog from '@/components/common/AuthCardDialog.vue'
 import { ref, watch, nextTick, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useAppStore } from '@/stores'
+import { useAppStore } from '@/stores/app'
 
 // TotpLoginModal.vue collects a six-digit one-time code through visible cells and
 // a hidden browser-autofill input. Browsers and password managers can deliver the

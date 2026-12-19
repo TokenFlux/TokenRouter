@@ -1,5 +1,5 @@
+import { defaultReasoningEfforts } from '@/api/modelAttributes.types'
 import {
-  REASONING_EFFORT_VALUES,
   WILDCARD_ONLY_RULES,
   isValidWildcardPattern,
   normalizeReasoningEffortValue,
@@ -27,9 +27,6 @@ export const EFFORT_MODEL_MAPPING_CREDENTIAL_KEY = 'effort_model_mapping'
 // EFFORT_MODEL_MAPPING_STRIP_EFFORT_CREDENTIAL_KEY identifies the optional boolean
 // credential switch that strips wire effort fields on effort-mapping matches.
 export const EFFORT_MODEL_MAPPING_STRIP_EFFORT_CREDENTIAL_KEY = 'effort_model_mapping_strip_effort'
-
-// QoderSite identifies the global or China Qoder service region.
-export type QoderSite = 'global' | 'cn'
 
 // _antigravityDefaultMappingsCache retains fetched mapping rows for later editors,
 // including an empty result after failure.
@@ -218,7 +215,7 @@ export function splitEffortModelMappingObject(rawEffortMapping?: unknown): Model
       }
       normalizedTargets.set(effort, to)
     }
-    for (const effort of REASONING_EFFORT_VALUES) {
+    for (const effort of defaultReasoningEfforts) {
       const to = normalizedTargets.get(effort)
       if (to) {
         rows.push({ from, to, effort })

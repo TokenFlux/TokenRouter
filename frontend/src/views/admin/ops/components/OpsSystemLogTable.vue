@@ -8,15 +8,15 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { TABLE_DESKTOP_MEDIA_QUERY } from '@/constants/layout'
 import { useI18n } from 'vue-i18n'
-import {
-  opsAPI,
-  type OpsRuntimeLogConfig,
-  type OpsSystemLog,
-  type OpsSystemLogSinkHealth,
-} from '@/api/admin/ops'
+import { opsAPI } from '@/api/admin/ops'
+import type {
+  OpsRuntimeLogConfig,
+  OpsSystemLog,
+  OpsSystemLogSinkHealth,
+} from '@/api/admin/ops.types'
 import Pagination from '@/components/common/Pagination.vue'
 import Select from '@/components/common/Select.vue'
-import { useAppStore } from '@/stores'
+import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
 
 // OpsSystemLogTable.vue queries retained system logs, reports sink health, and

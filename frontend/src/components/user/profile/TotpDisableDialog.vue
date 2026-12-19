@@ -83,7 +83,7 @@ import AuthCardDialog from '@/components/common/AuthCardDialog.vue'
 import { ref, onMounted, onUnmounted, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
-import { totpAPI } from '@/api'
+import { totpAPI } from '@/api/totp'
 
 // TotpDisableDialog.vue disables account TOTP after the server-selected identity
 // verification step. It submits either an email code or a password, reports completion to

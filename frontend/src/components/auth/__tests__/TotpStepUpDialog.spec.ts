@@ -24,7 +24,7 @@ vi.mock('vue-i18n', () => ({
   }),
 }))
 
-vi.mock('@/stores', () => ({
+vi.mock('@/stores/app', () => ({
   // useAppStore exposes the toast and settings fixtures consumed by the component.
   useAppStore: () => ({
     // showError records failure feedback delivered through the app toast service.
@@ -32,7 +32,7 @@ vi.mock('@/stores', () => ({
   }),
 }))
 
-vi.mock('@/api', () => ({
+vi.mock('@/api/totp', () => ({
   totpAPI: {
     // stepUp forwards the completed OTP to the deferred verification mock.
     stepUp: (...args: unknown[]) => mocks.stepUp(...args),

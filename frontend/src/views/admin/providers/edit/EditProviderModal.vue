@@ -1062,11 +1062,7 @@
 </template>
 
 <script setup lang="ts">
-import {
-  hydrateProviderEditDraft,
-  supportsTLSFingerprint,
-  supportsProviderSchedulingThresholdOverridePlatform,
-} from '../form-model/providerFormHydration'
+import { hydrateProviderEditDraft } from '../form-model/providerFormHydration'
 import {
   buildProviderBasePatch,
   applyProviderProtocolPatch,
@@ -1079,7 +1075,6 @@ import {
   applyTempUnschedCredentials,
   applyUpstreamUsageCredentials,
   applyProviderSchedulingThresholdCredentials,
-  type ProviderEditPatch,
 } from '../form-model/providerFormCredentials'
 import {
   applyClaudeCodeClientRestrictionExtra,
@@ -1091,6 +1086,8 @@ import {
   GROK_CLIENT_TOOL_CACHE_EXTRA_KEY,
   createProviderEditDraft,
   supportsClaudeCodeClientRestriction,
+  supportsProviderSchedulingThresholdOverridePlatform,
+  supportsTLSFingerprint,
 } from '../form-model/providerFormDraft'
 import Collapse from '@/components/common/Collapse.vue'
 
@@ -1108,7 +1105,12 @@ import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
 import { useQuotaNotifyState } from '@/composables/useQuotaNotifyState'
-import type { Provider, OllamaCloudUsageState } from '@/api/admin/providers.types'
+import type {
+  Provider,
+  OllamaCloudUsageState,
+  SyncUpstreamModelsResult,
+  UpdateProviderRequest,
+} from '@/api/admin/providers.types'
 import type { Proxy } from '@/api/admin/proxies.types'
 import type { AdminGroup } from '@/api/groups.types'
 import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -1178,8 +1180,8 @@ import { formatDateTimeLocalInput, parseDateTimeLocalInput } from '@/utils/forma
 import { VERTEX_LOCATION_OPTIONS, groupedProviderSelectOptions } from '@/constants/provider'
 import { supportsUpstreamBalanceAlert } from '@/utils/upstreamBalanceAlert'
 import { resolveUpstreamUsageConfig } from '@/utils/upstreamUsage'
-import type { SyncUpstreamModelsResult } from '@/api/admin/providers'
-import { firstModelMappingRowError, type QoderSite } from '@/composables/useModelWhitelist'
+import type { QoderSite } from '@/api/admin/qoder'
+import { firstModelMappingRowError } from '@/composables/useModelWhitelist'
 
 // EditProviderModal.vue presents provider settings, validates draft fields, and submits
 // administration updates. Authentication type and platform determine the visible controls
@@ -2052,7 +2054,7 @@ const handleClose = () => {
 // the updated provider before requesting closure. API failures show an error and leave the
 // dialog open. The submitting flag covers catalog loading and persistence and is reset in
 // finally for either outcome.
-const submitUpdateProvider = async (providerID: number, updatePayload: ProviderEditPatch) => {
+const submitUpdateProvider = async (providerID: number, updatePayload: UpdateProviderRequest) => {
   submitting.value = true
   try {
     if (props.provider) {

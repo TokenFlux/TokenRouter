@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { ref } from 'vue'
 import OpsAlertEventsCard from '../OpsAlertEventsCard.vue'
-import type { AlertEvent } from '@/api/admin/ops'
+import type { AlertEvent } from '@/api/admin/ops.types'
 
 // OpsAlertEventsCard.spec.ts checks initial and appended alert loading in both
 // responsive layouts. Deferred API responses keep the skeleton visible long

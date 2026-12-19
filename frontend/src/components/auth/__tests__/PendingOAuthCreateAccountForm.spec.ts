@@ -48,7 +48,7 @@ vi.mock('@/api/auth', async () => {
   }
 })
 
-vi.mock('@/stores', () => ({
+vi.mock('@/stores/app', () => ({
   // useAppStore exposes the toast and settings fixtures consumed by the component.
   useAppStore: () => ({
     showError,

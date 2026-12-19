@@ -149,7 +149,7 @@ function setMockAuthToken(token: string | null) {
   authStoreState.isAuthenticated = Boolean(token)
 }
 
-vi.mock('@/stores', () => ({
+vi.mock('@/stores/auth', () => ({
   // useAuthStore exposes the mocked reactive session state and authentication
   // actions consumed by the component.
   useAuthStore: () =>
@@ -158,6 +158,9 @@ vi.mock('@/stores', () => ({
       setPendingAuthSession: setPendingAuthSessionMock,
       clearPendingAuthSession: clearPendingAuthSessionMock,
     }),
+}))
+
+vi.mock('@/stores/app', () => ({
   // useAppStore exposes the toast and settings fixtures consumed by the component.
   useAppStore: () => ({
     ...appStoreState,
@@ -173,6 +176,9 @@ vi.mock('@/api/client', () => ({
     // mock.
     post: (...args: any[]) => apiClientPostMock(...args),
   },
+}))
+
+vi.mock('@/api/url', () => ({
   // buildApiUrl prefixes the fixture API root to callback endpoint paths. It
   // accepts paths with or without a leading slash so navigation assertions can
   // inspect the constructed browser address.

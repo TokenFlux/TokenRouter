@@ -17,7 +17,7 @@ const { updateProfileMock, showSuccessMock, showErrorMock } = vi.hoisted(() => (
   showErrorMock: vi.fn(),
 }))
 
-vi.mock('@/api', () => ({
+vi.mock('@/api/user', () => ({
   userAPI: {
     updateProfile: updateProfileMock,
     toggleNotifyEmail: vi.fn(),

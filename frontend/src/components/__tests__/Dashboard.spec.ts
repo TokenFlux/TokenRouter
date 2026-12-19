@@ -12,7 +12,17 @@ import { defineComponent, ref, onMounted, nextTick } from 'vue'
 // loads independently of the production dashboard component tree.
 const mockGetDashboardStats = vi.fn()
 
-vi.mock('@/api', () => ({
+vi.mock('@/api/usage', () => ({
+  usageAPI: {
+    getDashboardStats: (...args: any[]) => mockGetDashboardStats(...args),
+  },
+}))
+
+vi.mock('@/api/admin/system', () => ({
+  checkUpdates: vi.fn(),
+}))
+
+vi.mock('@/api/auth', () => ({
   authAPI: {
     getCurrentUser: vi.fn().mockResolvedValue({
       data: {
@@ -29,22 +39,8 @@ vi.mock('@/api', () => ({
       },
     }),
     logout: vi.fn(),
-    refreshToken: vi.fn(),
   },
   isTotp2FARequired: () => false,
-}))
-
-vi.mock('@/api/usage', () => ({
-  usageAPI: {
-    getDashboardStats: (...args: any[]) => mockGetDashboardStats(...args),
-  },
-}))
-
-vi.mock('@/api/admin/system', () => ({
-  checkUpdates: vi.fn(),
-}))
-
-vi.mock('@/api/auth', () => ({
   getPublicSettings: vi.fn().mockResolvedValue({}),
 }))
 

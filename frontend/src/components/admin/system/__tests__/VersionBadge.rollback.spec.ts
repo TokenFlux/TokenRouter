@@ -18,8 +18,11 @@ const actions = vi.hoisted(() => ({
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('@/i18n', () => ({ getLocale: () => 'en-US' }))
 vi.mock('@/directives/segmented', () => ({ vSegmented: {} }))
-vi.mock('@/stores', () => ({
+vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({ isAdmin: true }),
+}))
+
+vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
     currentVersion: '1.2.3',
     hasUpdate: false,

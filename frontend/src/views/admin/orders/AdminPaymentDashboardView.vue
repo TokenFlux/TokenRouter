@@ -229,6 +229,9 @@ function methodColor(type: string): string {
     alipay_direct: 'bg-blue-400',
     wxpay_direct: 'bg-green-400',
     stripe: 'bg-purple-500',
+    airwallex: 'bg-indigo-500',
+    infini: 'bg-cyan-500',
+    epusdt: 'bg-amber-500',
   }
   // Unknown or newly configured payment methods lack dedicated palette entries; use the
   // neutral color so their dashboard rows remain visually identifiable.

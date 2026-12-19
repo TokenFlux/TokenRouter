@@ -759,7 +759,7 @@ import AdvancedSchedulerScoreModal from '@/views/admin/providers/operations/Adva
 import CodexInviteResetModal from '@/views/admin/providers/operations/CodexInviteResetModal.vue'
 import { hasNonToolTestProtocol, providerTestProtocolPlan } from './testing/providerTestProtocols'
 import ScheduledTestsPanel from '@/views/admin/providers/testing/ScheduledTestsPanel.vue'
-import type { SelectOption } from '@/components/common/Select.vue'
+import type { SelectOption } from '@/types/ui'
 import ProviderStatusIndicator from '@/views/admin/providers/table/ProviderStatusIndicator.vue'
 import ProviderUsageCell from '@/views/admin/providers/table/ProviderUsageCell.vue'
 import { resolveAntigravityPlanType } from '@/views/admin/providers/table/providerUsagePresentation'

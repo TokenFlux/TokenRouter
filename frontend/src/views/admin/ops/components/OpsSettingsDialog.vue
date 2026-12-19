@@ -16,7 +16,7 @@ import type {
   AlertSeverity,
   OpsAdvancedSettings,
   OpsMetricThresholds,
-} from '../types'
+} from '@/api/admin/ops.types'
 
 // OpsSettingsDialog.vue edits alert evaluation, email delivery, retention,
 // dashboard display, and metric threshold settings. Each settings family has its

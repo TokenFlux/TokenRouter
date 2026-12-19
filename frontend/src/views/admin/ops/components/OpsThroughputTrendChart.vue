@@ -18,7 +18,7 @@ import type {
   OpsThroughputGroupBreakdownItem,
   OpsThroughputPlatformBreakdownItem,
   OpsThroughputTrendPoint,
-} from '@/api/admin/ops'
+} from '@/api/admin/ops.types'
 import type { ChartState } from '../types'
 import { formatHistoryLabel, sumNumbers } from '../utils/opsFormatters'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'

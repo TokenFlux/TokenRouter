@@ -180,6 +180,7 @@ const tOpts = computed<FilterOption[]>(() => [
   { value: 'oauth', label: t('admin.providers.oauthType'), icon: 'login' },
   { value: 'setup-token', label: t('admin.providers.setupToken'), icon: 'shield' },
   { value: 'apikey', label: t('admin.providers.apiKey'), icon: 'key' },
+  { value: 'upstream', label: t('admin.providers.types.upstream'), icon: 'link' },
   { value: 'service_account', label: t('admin.providers.serviceAccount'), icon: 'cloud' },
   { value: 'bedrock', label: 'AWS Bedrock', icon: 'server' },
   { value: 'cosy', label: t('admin.providers.types.qoderCosy'), icon: 'terminal' },

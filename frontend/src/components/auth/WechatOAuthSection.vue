@@ -37,7 +37,7 @@ import { computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { resolveWeChatOAuthStart, type OAuthLoginStart } from '@/api/auth'
-import { useAppStore } from '@/stores'
+import { useAppStore } from '@/stores/app'
 import { resolveAffiliateCode, storeOAuthAffiliateCode } from '@/utils/oauthAffiliate'
 
 // WechatOAuthSection.vue presents the WeChat sign-in entry and emits its start

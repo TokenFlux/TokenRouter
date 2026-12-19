@@ -6,6 +6,7 @@ import {
 } from '../idempotency'
 import type {
   RedeemCode,
+  RedeemCodeStatus,
   GenerateRedeemCodesRequest,
   UpdateRedeemCodeRequest,
   BatchUpdateRedeemCodeFields,
@@ -30,7 +31,7 @@ export async function list(
   pageSize: number = 20,
   filters?: {
     type?: RedeemCodeType // Represented record category.
-    status?: 'active' | 'used' | 'expired' | 'unused' | 'disabled' // Current server-reported status.
+    status?: RedeemCodeStatus // Current server-reported status.
     search?: string // Free-text search query.
     sort_by?: string // Requested sort column.
     sort_order?: 'asc' | 'desc' // Requested ordering direction.
@@ -174,7 +175,7 @@ export async function batchUpdate(
  */
 export async function exportCodes(filters?: {
   type?: RedeemCodeType // Represented record category.
-  status?: 'active' | 'used' | 'expired' | 'unused' | 'disabled' // Current server-reported status.
+  status?: RedeemCodeStatus // Current server-reported status.
   search?: string // Free-text search query.
   sort_by?: string // Requested sort column.
   sort_order?: 'asc' | 'desc' // Requested ordering direction.

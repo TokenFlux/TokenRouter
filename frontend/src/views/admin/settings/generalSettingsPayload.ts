@@ -1,5 +1,5 @@
 import { useI18n } from 'vue-i18n'
-import { useAppStore } from '@/stores'
+import { useAppStore } from '@/stores/app'
 import {
   tablePageSizeMin,
   tablePageSizeMax,
@@ -13,7 +13,7 @@ import {
   marketplaceAvailabilityBucketMinutesDefault,
 } from './settingsDefaults'
 import type { SettingsForm } from './settingsState'
-import type { UpdateSettingsRequest } from '@/api/admin/settings'
+import type { UpdateSettingsRequest } from '@/api/admin/settings.types'
 import type { useGeneralSettings } from './useGeneralSettings'
 
 /**

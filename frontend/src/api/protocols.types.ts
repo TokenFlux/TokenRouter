@@ -32,3 +32,16 @@ export type ProtocolID =
   | 'grok_web_search'
   | 'grok_x_search'
   | 'qoder_chat'
+
+// DEEPSEEK_TOOL_PROTOCOLS lists the five standalone DeepSeek tool protocol identifiers
+// shared by marketplace standalone tool cards and provider connection tests.
+export const DEEPSEEK_TOOL_PROTOCOLS = [
+  'deepseek_search',
+  'deepseek_fetch',
+  'deepseek_ocr',
+  'deepseek_tts',
+  'deepseek_asr',
+] as const satisfies readonly ProtocolID[]
+
+// DeepSeekToolProtocol identifies one standalone DeepSeek tool protocol.
+export type DeepSeekToolProtocol = (typeof DEEPSEEK_TOOL_PROTOCOLS)[number]

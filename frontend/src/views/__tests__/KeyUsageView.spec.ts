@@ -4,7 +4,7 @@ import { nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
 import KeyUsageView from '../KeyUsageView.vue'
-import { useAppStore } from '@/stores'
+import { useAppStore } from '@/stores/app'
 
 // KeyUsageView.spec.ts tests public key lookup rendering and calendar query bounds.
 // Controlled fetch responses and an isolated application store exercise subscription

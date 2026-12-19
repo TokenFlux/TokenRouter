@@ -4,12 +4,12 @@ import Skeleton from '@/components/common/Skeleton.vue'
 
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import {
-  opsAPI,
-  type OpsProviderAvailabilityStatsResponse,
-  type OpsConcurrencyStatsResponse,
-  type OpsUserConcurrencyStatsResponse,
-} from '@/api/admin/ops'
+import { opsAPI } from '@/api/admin/ops'
+import type {
+  OpsProviderAvailabilityStatsResponse,
+  OpsConcurrencyStatsResponse,
+  OpsUserConcurrencyStatsResponse,
+} from '@/api/admin/ops.types'
 import Icon from '@/components/icons/Icon.vue'
 import { vSegmented } from '@/directives/segmented'
 

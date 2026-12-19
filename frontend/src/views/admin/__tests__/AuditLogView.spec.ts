@@ -11,7 +11,9 @@ import AuditLogView from '../AuditLogView.vue'
 const api = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), clear: vi.fn(), showError: vi.fn() }))
 let route: { query: Record<string, string> }
 vi.mock('@/api/admin', () => ({ adminAPI: { audit: api } }))
-vi.mock('@/stores', () => ({ useAppStore: () => ({ showError: api.showError }) }))
+vi.mock('@/stores/app', () => ({
+  useAppStore: () => ({ showError: api.showError }),
+}))
 vi.mock('vue-router', async (original) => ({
   ...(await original<typeof import('vue-router')>()),
   useRoute: () => route,

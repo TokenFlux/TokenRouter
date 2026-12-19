@@ -21,12 +21,6 @@ vi.mock('@/api/admin', () => ({
   }, // Administrator API substitute.
 }))
 
-vi.mock('@/stores', () => ({
-  useAppStore: () => ({
-    cachedPublicSettings: null, // No configured balance-unit overrides.
-  }), // Store substitute without cached settings.
-}))
-
 vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
     cachedPublicSettings: null, // No configured balance-unit overrides.

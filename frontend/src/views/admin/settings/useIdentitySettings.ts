@@ -10,6 +10,7 @@ import type { WeChatConnectMode } from '@/api/admin/settings.types'
 import { useClipboard } from '@/composables/useClipboard'
 import type { SettingsForm } from './settingsState'
 import { currentOrigin } from './settingsDefaults'
+import type { EmailOAuthProvider } from '@/api/auth.types'
 import { buildApiUrl } from '@/api/url'
 
 /**
@@ -108,11 +109,6 @@ export type IdentitySettingsForm = Pick<
   | 'wechat_connect_scopes'
 >
 
-/**
- * EmailOAuthProvider identifies the callback field selected by email-based OAuth
- * actions.
- */
-export type EmailOAuthProvider = 'github' | 'google'
 /**
  * useIdentitySettings binds provider controls to the shared settings draft during
  * component setup. Keep the returned values with that draft for the page lifetime so

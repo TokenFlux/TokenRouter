@@ -174,8 +174,9 @@
 import { computed, reactive, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Collapse from '@/components/common/Collapse.vue'
-import Select, { type SelectOption } from '@/components/common/Select.vue'
-import { Icon } from '@/components/icons'
+import Select from '@/components/common/Select.vue'
+import type { SelectOption } from '@/types/ui'
+import Icon from '@/components/icons/Icon.vue'
 import { useClipboard } from '@/composables/useClipboard'
 import type {
   AdvancedSchedulerScoreDiagnosticDetail,

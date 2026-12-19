@@ -6,7 +6,9 @@
 export interface SelectOption {
   value: string | number | boolean | null // Submitted selection value.
   label: string // Human-readable display label.
-  [key: string]: any // Support extra properties for custom templates
+  disabled?: boolean // Disables user control interaction.
+  // Additional caller-provided option metadata for custom templates.
+  [key: string]: unknown
 }
 
 // UsageExportFilterLabel pairs a filter key with its human-readable dimension and value.

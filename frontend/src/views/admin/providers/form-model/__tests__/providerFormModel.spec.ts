@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { useProtocolCatalogFixture } from '@/__tests__/helpers/protocolCatalog'
-import type { Provider } from '@/api/admin/providers.types'
+import type { Provider, UpdateProviderRequest } from '@/api/admin/providers.types'
 import {
   createProviderEditDraft,
   createProviderFormDraft,
@@ -15,7 +15,6 @@ import {
   applyProviderSchedulingThresholdCredentials,
   applyQoderModelRestriction,
   buildProviderBasePatch,
-  type ProviderEditPatch,
 } from '../providerFormCredentials'
 import {
   applyProviderExtraPatch,
@@ -155,13 +154,15 @@ describe('provider form model representations', () => {
     const source = provider({ credentials: { upstream_protocols: [], api_protocol: 'adaptive' } })
     const draft = createProviderEditDraft()
     hydrateProviderEditDraft(draft, source, { loadFromExtra: vi.fn(), reset: vi.fn() })
-    const patch: ProviderEditPatch = { extra: { retained: true, openai_text_route_mode: 'old' } }
+    const patch: UpdateProviderRequest = {
+      extra: { retained: true, openai_text_route_mode: 'old' },
+    }
     applyProviderProtocolPatch(source, patch, draft.upstreamProtocols.value, ['openai_responses'])
     expect(patch.credentials?.upstream_protocols).toEqual([])
     expect(patch.credentials).not.toHaveProperty('api_protocol')
     expect(patch.extra).toEqual({ retained: true })
     expect(draft.upstreamProtocols.value).not.toBe(source.credentials.upstream_protocols)
-    const unknown: ProviderEditPatch = {}
+    const unknown: UpdateProviderRequest = {}
     applyProviderProtocolPatch(source, unknown, undefined, ['openai_responses'])
     expect(unknown.credentials?.upstream_protocols).toEqual(['openai_responses'])
     expect(source.credentials.api_protocol).toBe('adaptive')
@@ -419,7 +420,7 @@ describe('provider form model representations', () => {
     expect(draft.claudeCodeAllowedClients.value).toEqual(['desktop'])
 
     draft.claudeCodeAllowedClients.value = ['vscode', 'cli']
-    const patch: ProviderEditPatch = buildProviderBasePatch(draft)
+    const patch: UpdateProviderRequest = buildProviderBasePatch(draft)
     applyProviderExtraPatch(draft, stored, patch, vi.fn())
     expect(patch.extra).toMatchObject({
       claude_code_only: true,
@@ -428,7 +429,7 @@ describe('provider form model representations', () => {
 
     // Removing anthropic_messages from upstreamProtocols clears the restriction on save.
     draft.upstreamProtocols.value = ['openai_responses']
-    const clearedPatch: ProviderEditPatch = buildProviderBasePatch(draft)
+    const clearedPatch: UpdateProviderRequest = buildProviderBasePatch(draft)
     applyProviderExtraPatch(draft, stored, clearedPatch, vi.fn())
     expect((clearedPatch.extra as Record<string, unknown>)?.claude_code_only).toBeUndefined()
     expect(
@@ -448,7 +449,7 @@ describe('provider form model representations', () => {
     })
     defaultDraft.claudeCodeOnlyEnabled.value = true
     defaultDraft.claudeCodeAllowedClients.value = ['cli']
-    const defaultPatch: ProviderEditPatch = buildProviderBasePatch(defaultDraft)
+    const defaultPatch: UpdateProviderRequest = buildProviderBasePatch(defaultDraft)
     applyProviderExtraPatch(defaultDraft, defaultProtocolProvider, defaultPatch, vi.fn())
     expect(defaultPatch.extra).toMatchObject({
       claude_code_only: true,
@@ -481,7 +482,7 @@ describe('provider form model representations', () => {
     expect(draft.deepseekUserIdEnabled.value).toBe(true)
 
     draft.deepseekUserIdEnabled.value = false
-    const disablePatch: ProviderEditPatch = buildProviderBasePatch(draft)
+    const disablePatch: UpdateProviderRequest = buildProviderBasePatch(draft)
     applyProviderExtraPatch(draft, unconfigured, disablePatch, vi.fn())
     expect(disablePatch.extra).toMatchObject({ deepseek_user_id_enabled: false })
 
@@ -495,7 +496,7 @@ describe('provider form model representations', () => {
     expect(draft.deepseekUserIdEnabled.value).toBe(false)
 
     draft.deepseekUserIdEnabled.value = true
-    const reenablePatch: ProviderEditPatch = buildProviderBasePatch(draft)
+    const reenablePatch: UpdateProviderRequest = buildProviderBasePatch(draft)
     applyProviderExtraPatch(draft, storedDisabled, reenablePatch, vi.fn())
     expect(reenablePatch.extra).toMatchObject({
       deepseek_user_id_enabled: true,

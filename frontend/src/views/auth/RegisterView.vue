@@ -375,7 +375,8 @@ import LoginAgreementPrompt from '@/components/auth/LoginAgreementPrompt.vue'
 import Icon from '@/components/icons/Icon.vue'
 import TurnstileWidget from '@/components/auth/CaptchaChallenge.vue'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
-import { useAuthStore, useAppStore } from '@/stores'
+import { useAuthStore } from '@/stores/auth'
+import { useAppStore } from '@/stores/app'
 import {
   buildOAuthLoginStartURL,
   getPublicSettings,

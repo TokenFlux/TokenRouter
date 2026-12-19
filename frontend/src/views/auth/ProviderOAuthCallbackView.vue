@@ -357,8 +357,9 @@ import { AuthLayout } from '@/components/layout'
 import PendingOAuthCreateAccountForm, {
   type PendingOAuthCreateAccountPayload,
 } from '@/components/auth/PendingOAuthCreateAccountForm.vue'
-import { buildApiUrl } from '@/api/client'
-import { useAuthStore, useAppStore } from '@/stores'
+import { buildApiUrl } from '@/api/url'
+import { useAuthStore } from '@/stores/auth'
+import { useAppStore } from '@/stores/app'
 import {
   completeDingTalkOAuthRegistration,
   completeLinuxDoOAuthRegistration,

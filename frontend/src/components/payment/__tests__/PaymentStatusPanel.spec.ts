@@ -25,7 +25,7 @@ vi.mock('@/stores/payment', () => ({
   }),
 }))
 
-vi.mock('@/stores', () => ({
+vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
     showError,
   }),

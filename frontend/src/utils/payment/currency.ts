@@ -28,6 +28,7 @@ export const PAYMENT_CURRENCY_OPTIONS = [
   'KRW',
   'CAD',
   'AUD',
+  'NZD',
   'TWD',
   'MYR',
   'THB',

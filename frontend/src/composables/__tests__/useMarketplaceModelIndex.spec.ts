@@ -15,7 +15,9 @@ vi.mock('@/api/marketplace', () => ({
   getMarketplaceModels: api.getPublic,
   getAvailableMarketplaceModels: api.getAvailable,
 }))
-vi.mock('@/stores', () => ({ useAuthStore: () => auth }))
+vi.mock('@/stores/auth', () => ({
+  useAuthStore: () => auth,
+}))
 
 // catalog returns one group offering the given model IDs.
 function catalog(...ids: string[]): MarketplaceGroup[] {

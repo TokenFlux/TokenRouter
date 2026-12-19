@@ -10,9 +10,11 @@ import { TABLE_DESKTOP_MEDIA_QUERY } from '@/constants/layout'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Pagination from '@/components/common/Pagination.vue'
-import { useAppStore } from '@/stores'
-import { opsAPI, type OpsRequestDetailsParams, type OpsRequestDetail } from '@/api/admin/ops'
-import { parseTimeRangeMinutes, formatDateTime } from '../utils/opsFormatters'
+import { useAppStore } from '@/stores/app'
+import { opsAPI } from '@/api/admin/ops'
+import type { OpsRequestDetailsParams, OpsRequestDetail } from '@/api/admin/ops.types'
+import { formatDateTime } from '@/components/ops/opsErrorFormatting'
+import { parseTimeRangeMinutes } from '../utils/opsFormatters'
 
 // OpsRequestDetailsModal.vue lists request outcomes for dashboard presets and
 // opens individual error details. Request-ID searches omit time parameters,

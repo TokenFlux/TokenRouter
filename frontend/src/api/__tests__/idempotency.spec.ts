@@ -13,8 +13,6 @@ const { post } = vi.hoisted(() => ({
 
 vi.mock('@/api/client', () => ({
   apiClient: { post },
-  buildApiUrl: (path: string) => `/api/v1${path}`,
-  buildGatewayUrl: (path: string) => path,
 }))
 
 vi.mock('@/api/url', () => ({

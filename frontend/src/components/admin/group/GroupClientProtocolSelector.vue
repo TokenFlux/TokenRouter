@@ -120,7 +120,7 @@
         :id="`${idPrefix}-image-policy`"
         :model-value="imagePolicy ?? 'inherit'"
         :options="imageOptions"
-        @update:model-value="emit('update:imagePolicy', String($event) as CodexImageToolMode)"
+        @update:model-value="emit('update:imagePolicy', String($event) as ResponsesImagePolicy)"
       />
       <p :id="`${idPrefix}-image-policy-description`" class="input-hint">
         {{ t(`admin.protocols.imagePolicyOptions.${imagePolicy ?? 'inherit'}.description`) }}
@@ -155,7 +155,7 @@ import {
   protocolCatalogLoading,
 } from '@/api/admin/protocolCapabilities'
 import type { ProtocolID } from '@/api/protocols.types'
-import type { CodexImageToolMode } from '@/utils/codexImageToolMode'
+import { RESPONSES_IMAGE_POLICIES, type ResponsesImagePolicy } from '@/api/groups.types'
 import { setGroupClientProtocol } from '@/utils/groupClientProtocols'
 
 // GroupClientProtocolSelector.vue edits a group's enabled client protocols, conversion targets,
@@ -181,7 +181,7 @@ const props = withDefaults(
     fallbacks?: Partial<Record<ProtocolID, ProtocolID[]>>
     // imagePolicy selects the group Responses image handling rule. An omitted value displays
     // the inherited policy in this selector.
-    imagePolicy?: CodexImageToolMode
+    imagePolicy?: ResponsesImagePolicy
     defaultImageModel?: string // Explicit group selection, blank for inheritance.
   }>(),
   { idPrefix: 'group-protocol' },
@@ -196,17 +196,16 @@ const emit = defineEmits<{
   ] // replacement parent-owned field value
   'update:defaultImageModel': [value: string] // New group model or empty for inheritance.
   'update:imagePolicy': [
-    value: CodexImageToolMode, // replacement field value
+    value: ResponsesImagePolicy, // replacement field value
   ] // replacement parent-owned field value
 }>()
 // t resolves the current locale messages used by labels, validation, and action notifications.
 const { t } = useI18n()
 
-// imageModes and imageOptions expose inheritance, enabled, disabled, and block choices with
+// imageOptions exposes inheritance, enabled, disabled, and block choices with
 // their translated image-policy labels.
-const imageModes = ['inherit', 'enabled', 'disabled', 'block'] as const
 const imageOptions = computed(() =>
-  imageModes.map((value) => ({
+  RESPONSES_IMAGE_POLICIES.map((value) => ({
     value,
     label: t(`admin.protocols.imagePolicyOptions.${value}.label`),
   })),

@@ -236,7 +236,7 @@ import PlatformBadge from '@/components/common/PlatformBadge.vue'
 import BillingModeBadge from '@/components/common/BillingModeBadge.vue'
 import ModelCatalogInfo from '@/components/admin/model-attributes/ModelCatalogInfo.vue'
 import Icon from '@/components/icons/Icon.vue'
-import { formatCompactTokenRange } from '@/utils/formatters'
+import { formatCompactTokenRange } from '@/utils/format'
 import { SEARCH_DEBOUNCE_MS } from '@/constants/ui'
 
 // DefaultPricingPanel.vue lists catalog prices and displays their context and service-tier

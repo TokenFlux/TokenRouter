@@ -1,4 +1,5 @@
-import { apiClient, buildApiUrl } from './client'
+import { apiClient } from './client'
+import { buildApiUrl } from '@/api/url'
 import {
   prepareOAuthBindAccessTokenCookie,
   resolveWeChatOAuthStartStrict,

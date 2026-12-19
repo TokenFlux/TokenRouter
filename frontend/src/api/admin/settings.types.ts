@@ -6,7 +6,9 @@ import type {
   FooterLinkGroup,
   LoginAgreementDocument,
 } from '@/api/settings.types'
+import type { UserAuthProvider } from '@/api/identity.types'
 import type { NotifyEmailEntry } from '@/api/notifications.types'
+import type { UsageRankingSortBy } from '@/api/usage.types'
 
 /**
  * settings.types.ts defines request and response records for administrator
@@ -67,12 +69,6 @@ export interface DefaultSubscriptionSetting {
 }
 
 /**
- * UsageRankingSortBy selects total tokens, request count or deducted cost as the
- * usage-ranking order.
- */
-export type UsageRankingSortBy = 'total_tokens' | 'requests' | 'actual_cost'
-
-/**
  * SchedulingThresholdPlatformType enumerates platforms governed by the
  * percentage-based scheduling threshold settings.
  */
@@ -84,13 +80,6 @@ export type SchedulingThresholdPlatformType =
  * percentage threshold, with one hundred disabling automatic pausing.
  */
 export type ProviderSchedulingThresholdsMap = Record<SchedulingThresholdPlatformType, number>
-
-/**
- * AuthSourceType enumerates authentication sources that receive independent
- * account-default settings.
- */
-export type AuthSourceType =
-  'email' | 'linuxdo' | 'oidc' | 'wechat' | 'github' | 'google' | 'dingtalk'
 
 /**
  * AuthSourceDefaultsValue groups starting balance, concurrency and subscriptions
@@ -121,7 +110,7 @@ export interface AuthSourceDefaultsValue {
  * AuthSourceDefaultsState maps each supported authentication source to its
  * independently editable default grants.
  */
-export type AuthSourceDefaultsState = Record<AuthSourceType, AuthSourceDefaultsValue>
+export type AuthSourceDefaultsState = Record<UserAuthProvider, AuthSourceDefaultsValue>
 
 /**
  * AuthSourceDefaultSuffix enumerates the per-source settings key suffixes
@@ -131,12 +120,12 @@ type AuthSourceDefaultSuffix =
   'balance' | 'concurrency' | 'subscriptions' | 'grant_on_signup' | 'grant_on_first_bind'
 
 /**
- * AuthSourceDefaultFields maps every supported AuthSourceType to its five flat
+ * AuthSourceDefaultFields maps every supported UserAuthProvider to its five flat
  * server settings fields so SystemSettings and UpdateSettingsRequest share one
  * typed definition without duplicating thirty-five declarations.
  */
 export type AuthSourceDefaultFields = {
-  [K in `auth_source_default_${AuthSourceType}_${AuthSourceDefaultSuffix}`]?: K extends
+  [K in `auth_source_default_${UserAuthProvider}_${AuthSourceDefaultSuffix}`]?: K extends
     `${string}_balance` | `${string}_concurrency`
     ? number
     : K extends `${string}_subscriptions`

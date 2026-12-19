@@ -402,11 +402,12 @@ import {
   providerBrandFilterKey,
   resolveProviderBrand,
 } from '@/utils/providerBrand'
-import { formatCompactTokenRange } from '@/utils/formatters'
+import { formatCompactTokenRange } from '@/utils/format'
 import {
   defaultNumberLocale,
   formatPriceNumber,
   getCachedNumberFormat,
+  imagePricingEntries,
   pricingKind,
   requestPricingEntries,
   requestUnitRowLabel,
@@ -422,7 +423,8 @@ import type {
   MarketplacePricingInterval,
 } from '@/api/marketplace.types'
 
-import { useAppStore, useAuthStore } from '@/stores'
+import { useAppStore } from '@/stores/app'
+import { useAuthStore } from '@/stores/auth'
 
 // ModelMarketplaceView.vue displays authorized model groups with searchable pricing
 // and capability details. Authenticated visitors use the application layout,
@@ -1267,26 +1269,11 @@ function videoPricingRows(pricing: MarketplaceModelPricing): PricingRow[] {
 // Explicit zero values remain visible as free tiers. Missing, negative, and
 // nonfinite values are omitted while the standard resolution order remains unchanged.
 function imagePricingRows(pricing: MarketplaceModelPricing): PricingRow[] {
-  const values = [
-    { key: '1k', label: '1K', price: pricing.image_price_1k },
-    { key: '2k', label: '2K', price: pricing.image_price_2k },
-    { key: '4k', label: '4K', price: pricing.image_price_4k },
-    { key: '8k', label: '8K', price: pricing.image_price_8k },
-  ]
-
-  return values.flatMap((item) => {
-    if (typeof item.price !== 'number' || !Number.isFinite(item.price) || item.price < 0) {
-      return []
-    }
-
-    return [
-      {
-        key: item.key,
-        label: item.label,
-        value: formatPerImage(item.price),
-      },
-    ]
-  })
+  return imagePricingEntries(pricing).map((item) => ({
+    key: item.key,
+    label: item.label,
+    value: formatPerImage(item.price),
+  }))
 }
 
 // fetchMarketplace loads the catalog for the current authenticated identity.

@@ -601,7 +601,7 @@ import { useStepUp, isStepUpCancelled, StepUpCancelledError } from '@/composable
 import { useClipboard } from '@/composables/useClipboard'
 import { useAppStore } from '@/stores/app'
 import * as api from '@/api/admin/mcp'
-import { buildGatewayUrl } from '@/api/client'
+import { buildGatewayUrl } from '@/api/url'
 import { COPY_FEEDBACK_MS } from '@/constants/ui'
 import { getFloatingPanelPosition } from '@/utils/floatingPanel'
 import { formatDateTime } from '@/utils/format'

@@ -24,15 +24,10 @@ vi.mock('@/api/admin', () => ({
 
 vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
+    cachedPublicSettings: null, // No configured balance-unit overrides.
     showError: vi.fn(), // Error notification spy.
     showSuccess: vi.fn(), // Success notification spy.
   }), // Application notification-store substitute.
-}))
-
-vi.mock('@/stores', () => ({
-  useAppStore: () => ({
-    cachedPublicSettings: null, // No configured balance-unit overrides.
-  }), // Store substitute without cached settings.
 }))
 
 vi.mock('vue-i18n', async () => {

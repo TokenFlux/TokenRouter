@@ -70,5 +70,9 @@ export interface AuthResponse {
   user: User // Expanded account details.
 }
 
-// CurrentUserResponse is the account profile returned for the current session.
-export type CurrentUserResponse = User
+// EmailOAuthProvider identifies the email-backed OAuth sign-in providers.
+export type EmailOAuthProvider = 'github' | 'google'
+
+// PendingAuthTokenField identifies the request property carrying a pending
+// authentication or OAuth verification token.
+export type PendingAuthTokenField = 'pending_auth_token' | 'pending_oauth_token'

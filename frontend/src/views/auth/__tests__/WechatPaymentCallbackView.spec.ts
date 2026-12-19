@@ -56,7 +56,7 @@ vi.mock('vue-i18n', () => ({
   }),
 }))
 
-vi.mock('@/stores', () => ({
+vi.mock('@/stores/app', () => ({
   // useAppStore exposes the toast recorder consumed by the callback watcher.
   useAppStore: () => ({
     // showError forwards callback toast arguments to the assertion spy.

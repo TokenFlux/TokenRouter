@@ -1,12 +1,12 @@
 import { ref, reactive, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { adminAPI } from '@/api'
+import { adminAPI } from '@/api/admin'
 import { buildAuthSourceDefaultsState } from './settingsFormHelpers'
 import type {
   AuthSourceDefaultsState,
-  AuthSourceType,
   DefaultSubscriptionSetting,
 } from '@/api/admin/settings.types'
+import type { UserAuthProvider } from '@/api/identity.types'
 import type { SubscriptionPlan } from '@/api/payment.types'
 import type { SettingsForm } from './settingsState'
 
@@ -73,37 +73,37 @@ export function useUsersSettings(form: UsersSettingsForm) {
    */
   const authSourceDefaultsMeta = computed(() => [
     {
-      source: 'email' as AuthSourceType,
+      source: 'email' as UserAuthProvider,
       title: t('admin.settings.authSourceDefaults.sources.email.title'),
       description: t('admin.settings.authSourceDefaults.sources.email.description'),
     },
     {
-      source: 'linuxdo' as AuthSourceType,
+      source: 'linuxdo' as UserAuthProvider,
       title: t('admin.settings.authSourceDefaults.sources.linuxdo.title'),
       description: t('admin.settings.authSourceDefaults.sources.linuxdo.description'),
     },
     {
-      source: 'oidc' as AuthSourceType,
+      source: 'oidc' as UserAuthProvider,
       title: t('admin.settings.authSourceDefaults.sources.oidc.title'),
       description: t('admin.settings.authSourceDefaults.sources.oidc.description'),
     },
     {
-      source: 'wechat' as AuthSourceType,
+      source: 'wechat' as UserAuthProvider,
       title: t('admin.settings.authSourceDefaults.sources.wechat.title'),
       description: t('admin.settings.authSourceDefaults.sources.wechat.description'),
     },
     {
-      source: 'github' as AuthSourceType,
+      source: 'github' as UserAuthProvider,
       title: t('admin.settings.authSourceDefaults.sources.github.title'),
       description: t('admin.settings.authSourceDefaults.sources.github.description'),
     },
     {
-      source: 'google' as AuthSourceType,
+      source: 'google' as UserAuthProvider,
       title: t('admin.settings.authSourceDefaults.sources.google.title'),
       description: t('admin.settings.authSourceDefaults.sources.google.description'),
     },
     {
-      source: 'dingtalk' as AuthSourceType,
+      source: 'dingtalk' as UserAuthProvider,
       title: t('admin.settings.authSourceDefaults.sources.dingtalk.title'),
       description: t('admin.settings.authSourceDefaults.sources.dingtalk.description'),
     },
@@ -181,7 +181,7 @@ export function useUsersSettings(form: UsersSettingsForm) {
    * authentication source. Selection is independent for each source; an empty
    * catalog or exhausted source list leaves its subscriptions unchanged.
    */
-  function addAuthSourceDefaultSubscription(source: AuthSourceType) {
+  function addAuthSourceDefaultSubscription(source: UserAuthProvider) {
     if (subscriptionPlans.value.length === 0) return
     const candidate = findNextAvailableSubscriptionPlan(
       authSourceDefaults[source].subscriptions.map((item) => item.plan_id),
@@ -197,7 +197,7 @@ export function useUsersSettings(form: UsersSettingsForm) {
    * selected authentication source. The panel supplies an existing row index from
    * that source editor, and the shared source draft is mutated directly.
    */
-  function removeAuthSourceDefaultSubscription(source: AuthSourceType, index: number) {
+  function removeAuthSourceDefaultSubscription(source: UserAuthProvider, index: number) {
     authSourceDefaults[source].subscriptions.splice(index, 1)
   }
 

@@ -73,8 +73,8 @@ import Icon from '@/components/icons/Icon.vue'
 import AuthCardDialog from '@/components/common/AuthCardDialog.vue'
 import { ref, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useAppStore } from '@/stores'
-import { totpAPI } from '@/api'
+import { useAppStore } from '@/stores/app'
+import { totpAPI } from '@/api/totp'
 import type { StepUpController } from '@/composables/useStepUp'
 
 // TotpStepUpDialog.vue collects a six-digit one-time code through visible cells

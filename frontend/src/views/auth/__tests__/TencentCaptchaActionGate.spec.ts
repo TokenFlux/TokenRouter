@@ -47,7 +47,7 @@ vi.mock('vue-i18n', async () => {
   }
 })
 
-vi.mock('@/stores', () => ({
+vi.mock('@/stores/auth', () => ({
   // useAuthStore exposes the mocked session state and authentication actions
   // consumed by the component.
   useAuthStore: () => ({
@@ -58,6 +58,9 @@ vi.mock('@/stores', () => ({
     // authentication.
     loginWithPasskey: (...args: unknown[]) => loginWithPasskeyMock(...args),
   }),
+}))
+
+vi.mock('@/stores/app', () => ({
   // useAppStore exposes the toast and settings fixtures consumed by the component.
   useAppStore: () => ({
     showError: vi.fn(),

@@ -1,9 +1,9 @@
 import { ref, reactive, computed, nextTick } from 'vue'
 import { type SettingsSegmentedOption } from '@/components/common/settings/SettingsSegmented.vue'
 import { useI18n } from 'vue-i18n'
-import { adminAPI } from '@/api'
+import { adminAPI } from '@/api/admin'
 import { extractApiErrorMessage } from '@/utils/apiError'
-import { useAppStore } from '@/stores'
+import { useAppStore } from '@/stores/app'
 import {
   isRegistrationEmailSuffixDomainValid,
   normalizeRegistrationEmailSuffixDomain,

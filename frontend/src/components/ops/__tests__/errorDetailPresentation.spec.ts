@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { OpsErrorDetail } from '@/api/admin/ops'
+import type { OpsErrorDetail } from '@/api/admin/ops.types'
 import {
   formatErrorPayload,
   getAttemptPayload,

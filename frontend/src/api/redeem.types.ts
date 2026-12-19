@@ -17,6 +17,9 @@ export type RedeemCodeType =
   | 'invitation'
   | 'affiliate_balance'
 
+// RedeemCodeStatus identifies the lifecycle state of a redemption code.
+export type RedeemCodeStatus = 'active' | 'used' | 'expired' | 'unused' | 'disabled'
+
 // RedeemCode describes a redeemable allowance and its usage and expiration state.
 export interface RedeemCode {
   // When enabled, redemption requires the recipient to have a previous successful payment
@@ -26,7 +29,7 @@ export interface RedeemCode {
   code: string // Redeemable grant code.
   type: RedeemCodeType // Record kind discriminator.
   value: number // Granted resource amount.
-  status: 'active' | 'used' | 'expired' | 'unused' | 'disabled' // Current lifecycle state.
+  status: RedeemCodeStatus // Current lifecycle state.
   max_uses: number // Maximum redemption count.
   used_count: number // Completed redemption count.
   expires_at: string | null // Record expiration timestamp.

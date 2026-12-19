@@ -314,7 +314,7 @@ import UserBalanceHistoryModal from '@/components/admin/user/UserBalanceHistoryM
 import OpsErrorLogTable from '@/components/ops/OpsErrorLogTable.vue'
 import OpsErrorDetailModal from '@/components/ops/OpsErrorDetailModal.vue'
 import { listErrorLogs } from '@/api/admin/ops'
-import type { OpsErrorLog } from '@/api/admin/ops'
+import type { OpsErrorLog } from '@/api/admin/ops.types'
 import ModelDistributionChart from '@/components/charts/ModelDistributionChart.vue'
 import GroupDistributionChart from '@/components/charts/GroupDistributionChart.vue'
 import TokenUsageTrend from '@/components/charts/TokenUsageTrend.vue'
@@ -322,6 +322,9 @@ import EndpointDistributionChart from '@/components/charts/EndpointDistributionC
 import Icon from '@/components/icons/Icon.vue'
 import type {
   AdminUsageLog,
+  DistributionMetric,
+  EndpointSource,
+  ModelSource,
   TrendDataPoint,
   ModelStat,
   GroupStat,
@@ -358,13 +361,6 @@ import {
 // records, filters, and export actions.
 const { t } = useI18n()
 const appStore = useAppStore()
-// DistributionMetric selects token count or actual charge for distribution charts.
-type DistributionMetric = 'tokens' | 'actual_cost'
-// EndpointSource selects normalized inbound, upstream, or raw-path endpoint statistics.
-type EndpointSource = 'inbound' | 'upstream' | 'path'
-// ModelDistributionSource selects requested, forwarded, or mapping-grouped model
-// statistics.
-type ModelDistributionSource = 'requested' | 'upstream' | 'mapping'
 // route provides optional initial user and date filters consumed once during the page mount
 // sequence.
 const route = useRoute()
@@ -399,10 +395,10 @@ const modelStatsLoading = ref(false)
 // the displayed metric and endpoint source.
 const granularity = ref<'day' | 'hour'>('hour')
 const modelDistributionMetric = ref<DistributionMetric>('tokens')
-const modelDistributionSource = ref<ModelDistributionSource>('requested')
+const modelDistributionSource = ref<ModelSource>('requested')
 // loadedModelSources records which model-source results remain reusable until filters
 // invalidate their individual cache flags.
-const loadedModelSources = reactive<Record<ModelDistributionSource, boolean>>({
+const loadedModelSources = reactive<Record<ModelSource, boolean>>({
   requested: false,
   upstream: false,
   mapping: false,
@@ -810,7 +806,7 @@ const invalidateModelStatsCache = () => {
 // current failure empties its array and clears its flag. Earlier responses are ignored,
 // while invalidation itself retains previously displayed arrays until a current result
 // arrives.
-const loadModelStats = async (source: ModelDistributionSource, force = false) => {
+const loadModelStats = async (source: ModelSource, force = false) => {
   if (!force && loadedModelSources[source]) {
     return
   }

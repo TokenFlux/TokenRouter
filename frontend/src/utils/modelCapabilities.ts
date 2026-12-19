@@ -1,5 +1,5 @@
 import type { MarketplaceModelPricing } from '@/api/marketplace.types'
-import type { ModelModality } from '@/api/models.types'
+import { MODEL_MODALITIES, type ModelModality } from '@/api/models.types'
 
 /**
  * modelCapabilities.ts resolves input and output modality badges for model displays.
@@ -15,14 +15,12 @@ import type { ModelModality } from '@/api/models.types'
  * modalities are deduplicated and ordered for consistent badge layout.
  */
 
-export type { ModelModality } from '@/api/models.types'
-
 /**
  * ModelCapabilities holds the resolved modality lists used by model badges.
  */
 export interface ModelCapabilities {
   /**
-   * input and output contain recognized modalities in MODEL_MODALITY_ORDER.
+   * input and output contain recognized modalities in MODEL_MODALITIES order.
    * resolveModelCapabilities allocates both lists from accepted metadata or from
    * its combined local inference rules.
    */
@@ -43,12 +41,6 @@ export interface ApiModelCapabilities {
   input?: ModelModality[] // input modality badges
   output?: ModelModality[] // output modality badges
 }
-
-/**
- * MODEL_MODALITY_ORDER fixes recognized modality membership and display order so model
- * cards show comparable input and output badges.
- */
-export const MODEL_MODALITY_ORDER: ModelModality[] = ['text', 'image', 'audio', 'video', 'pdf']
 
 /**
  * IMAGE_OUTPUT_PATTERNS identifies model names that replace the default text output
@@ -125,7 +117,7 @@ function hasPositivePrice(value?: number): boolean {
  * sortedModalities returns selected recognized modalities in the shared display order.
  */
 function sortedModalities(modalities: Set<ModelModality>): ModelModality[] {
-  return MODEL_MODALITY_ORDER.filter((modality) => modalities.has(modality))
+  return MODEL_MODALITIES.filter((modality) => modalities.has(modality))
 }
 
 /**
@@ -137,7 +129,7 @@ function sanitizeApiModalities(modalities?: ModelModality[]): ModelModality[] {
   if (!Array.isArray(modalities)) {
     return []
   }
-  return MODEL_MODALITY_ORDER.filter((modality) => modalities.includes(modality))
+  return MODEL_MODALITIES.filter((modality) => modalities.includes(modality))
 }
 
 /**

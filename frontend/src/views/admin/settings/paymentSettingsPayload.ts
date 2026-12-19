@@ -5,9 +5,9 @@ import {
   normalizePaymentCurrency,
 } from '@/utils/payment/currency'
 import { useI18n } from 'vue-i18n'
-import { useAppStore } from '@/stores'
+import { useAppStore } from '@/stores/app'
 import type { SettingsForm } from './settingsState'
-import type { UpdateSettingsRequest } from '@/api/admin/settings'
+import type { UpdateSettingsRequest } from '@/api/admin/settings.types'
 
 /**
  * paymentSettingsPayload.ts validates currency exchange-rate drafts and builds

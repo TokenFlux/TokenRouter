@@ -1,11 +1,15 @@
 import {
   normalizeClaudeCodeClientTypes,
   type ClaudeCodeClientType,
-  type Provider,
-  type ProviderPlatform,
-  type ProviderType,
-  type OpenAICompactMode,
-  type OpenAIOAuthClientPolicy,
+  type ResponsesImagePolicy,
+} from '@/api/groups.types'
+import type {
+  Provider,
+  ProviderPlatform,
+  ProviderType,
+  OpenAICompactMode,
+  OpenAIOAuthClientPolicy,
+  UpdateProviderRequest,
 } from '@/api/admin/providers.types'
 import type { ProtocolID } from '@/api/protocols.types'
 import { nativeProtocolOptions } from '@/api/admin/protocolCapabilities'
@@ -19,11 +23,7 @@ import {
   type ResponsesWSConnectionMode,
 } from '@/utils/responsesWsConnection'
 import { normalizeLegacyOpenAIExtra } from '@/utils/openaiLegacyConfiguration'
-import {
-  applyCodexImageToolMode,
-  applyCodexImageResponsesModel,
-  type CodexImageToolMode,
-} from '@/utils/codexImageToolMode'
+import { applyCodexImageToolMode, applyCodexImageResponsesModel } from '@/utils/codexImageToolMode'
 import { applyPlanType } from '@/components/provider/form/planType'
 import {
   buildUpstreamBalanceAlert,
@@ -36,13 +36,11 @@ import {
   DEEPSEEK_USER_ID_ENABLED_EXTRA_KEY,
   GROK_CLIENT_TOOL_CACHE_EXTRA_KEY,
   supportsClaudeCodeClientRestriction,
+  type ProviderCreateCategory,
   type ProviderFormDraft,
 } from './providerFormDraft'
 import { readUpstreamRequestIdHeader } from './providerFormHydration'
-import {
-  applyAntigravityPolicyCredentials,
-  type ProviderEditPatch,
-} from './providerFormCredentials'
+import { applyAntigravityPolicyCredentials } from './providerFormCredentials'
 
 // providerFormExtra.ts translates provider policy drafts into Extra metadata for
 // creation and editing. Builders share omission rules, percentage-to-fraction
@@ -60,7 +58,7 @@ import {
 export interface OpenAICreateExtraDraft {
   platform: ProviderPlatform // selected upstream platform
   type: ProviderType // resolved credential type
-  providerCategory: 'oauth-based' | 'apikey' | 'bedrock' | 'service_account' // selected form category
+  providerCategory: ProviderCreateCategory // selected form category
   responsesWSConnectionMode: ResponsesWSConnectionMode // persisted connection policy
   openaiPassthroughEnabled: boolean // direct forwarding toggle
   openaiFlattenNamespacesEnabled: boolean // OAuth namespace flattening
@@ -74,7 +72,7 @@ export interface OpenAICreateExtraDraft {
   tlsFingerprintProfileId: number | null // optional fingerprint profile
   tlsFingerprintRouterId: number | null // optional token router
   codexFingerprintMode: CodexFingerprintMode // Codex client fingerprint mode
-  codexImageToolMode?: CodexImageToolMode // Codex image tool mode
+  codexImageToolMode?: ResponsesImagePolicy // Codex image tool mode
   codexImageResponsesModel?: string // OAuth image responses model override
   openAICompactMode: OpenAICompactMode // first-generation compaction mode
   openAINativeCompactionV2Mode: OpenAICompactMode // second-generation compaction mode
@@ -234,7 +232,7 @@ export const buildQoderCreateExtra = (
 // AnthropicCreateExtraDraft contains the API-key policy inputs consumed by buildAnthropicCreateExtra.
 export interface AnthropicCreateExtraDraft {
   platform: ProviderPlatform // selected provider platform
-  providerCategory: 'oauth-based' | 'apikey' | 'bedrock' | 'service_account' // selected form category
+  providerCategory: ProviderCreateCategory // selected form category
   anthropicPassthroughEnabled: boolean // direct forwarding toggle
   anthropicAPIKeyAuthScheme: AnthropicAPIKeyAuthScheme // API Key authentication scheme
   webSearchEmulationMode: string // web-search emulation policy
@@ -496,7 +494,7 @@ export function withDeepSeekUserIdExtra(
 export function applyProviderExtraPatch(
   draft: ProviderFormDraft,
   provider: Provider,
-  updatePayload: ProviderEditPatch,
+  updatePayload: UpdateProviderRequest,
   writeQuotaNotifyToExtra: (extra: Record<string, unknown>, mode: 'update') => void,
 ) {
   const {

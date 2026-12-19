@@ -99,12 +99,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import {
-  getSettings,
-  updateSettings,
-  type ResponsesWSParameters,
-  type ResponsesWSOverrides,
-} from '@/api/admin/settings'
+import { getSettings, updateSettings } from '@/api/admin/settings'
+import type { ResponsesWSParameters, ResponsesWSOverrides } from '@/api/admin/settings.types'
 import { useSettingsSaveTarget } from '@/composables/useSettingsSaveRegistry'
 import { useDirtyTracker } from '@/composables/useDirtyTracker'
 import { extractApiErrorMessage } from '@/utils/apiError'

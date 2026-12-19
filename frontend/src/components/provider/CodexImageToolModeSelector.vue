@@ -17,7 +17,7 @@
         :data-testid="`${testIdPrefix}-select`"
         :model-value="modelValue"
         :options="options"
-        @update:model-value="emit('update:modelValue', String($event) as CodexImageToolMode)"
+        @update:model-value="emit('update:modelValue', String($event) as ResponsesImagePolicy)"
       />
       <p :id="`${uid}-description`" class="input-hint">{{ descriptions[modelValue] }}</p>
     </div>
@@ -30,7 +30,7 @@ import { useI18n } from 'vue-i18n'
 
 import Select from '@/components/common/Select.vue'
 import SettingsSection from '@/components/common/settings/SettingsSection.vue'
-import type { CodexImageToolMode } from '@/utils/codexImageToolMode'
+import { RESPONSES_IMAGE_POLICIES, type ResponsesImagePolicy } from '@/api/groups.types'
 
 // CodexImageToolModeSelector.vue presents the provider policy for the Responses image
 // tool. It shares labels for enabled, disabled, and blocked policies with group controls,
@@ -38,7 +38,7 @@ import type { CodexImageToolMode } from '@/utils/codexImageToolMode'
 // setting.
 withDefaults(
   defineProps<{
-    modelValue: CodexImageToolMode // Parent-owned selected value.
+    modelValue: ResponsesImagePolicy // Parent-owned selected value.
     testIdPrefix?: string // Test selector ID prefix.
 
     // Hides the section title when an enclosing bulk application row already provides it.
@@ -54,7 +54,7 @@ const emit = defineEmits<{
   // update:modelValue supplies the selected image-tool policy to the parent provider
   // form. The owner combines this draft with other provider fields when persisting the
   // administrator configuration.
-  (event: 'update:modelValue', value: CodexImageToolMode): void
+  (event: 'update:modelValue', value: ResponsesImagePolicy): void
 }>()
 
 // t resolves interface labels from the active component locale while reactive consumers
@@ -66,7 +66,9 @@ const uid = useId()
 
 // sharedModes reuses group labels for the three explicit image policies while the
 // inherited choice uses provider-specific wording.
-const sharedModes = ['enabled', 'disabled', 'block'] as const
+const sharedModes = RESPONSES_IMAGE_POLICIES.filter(
+  (mode): mode is Exclude<ResponsesImagePolicy, 'inherit'> => mode !== 'inherit',
+)
 // options supplies selectable values and their display labels to the shared selector
 // rendered in the template.
 const options = computed(() => [
@@ -78,7 +80,7 @@ const options = computed(() => [
 ])
 // descriptions explains the selected policy beneath the control using the same wire keys
 // as the model.
-const descriptions = computed<Record<CodexImageToolMode, string>>(() => ({
+const descriptions = computed<Record<ResponsesImagePolicy, string>>(() => ({
   inherit: t('admin.providers.openai.codexImageToolInheritDesc'),
   enabled: t('admin.protocols.imagePolicyOptions.enabled.description'),
   disabled: t('admin.protocols.imagePolicyOptions.disabled.description'),

@@ -6,14 +6,12 @@ import NavigationProgress from '@/components/common/NavigationProgress.vue'
 import { applyDocumentTitle } from '@/router/title'
 import AnnouncementPopup from '@/components/announcements/AnnouncementPopup.vue'
 import GlobalSearchPalette from '@/components/layout/search/GlobalSearchPalette.vue'
-import {
-  useAppStore,
-  useAuthStore,
-  useSubscriptionStore,
-  useAnnouncementStore,
-  useAdminSettingsStore,
-  usePaymentStore,
-} from '@/stores'
+import { useAppStore } from '@/stores/app'
+import { useAuthStore } from '@/stores/auth'
+import { useSubscriptionStore } from '@/stores/subscriptions'
+import { useAnnouncementStore } from '@/stores/announcements'
+import { useAdminSettingsStore } from '@/stores/adminSettings'
+import { usePaymentStore } from '@/stores/payment'
 import { getSetupStatus } from '@/api/setup'
 import { resetProtocolCapabilitiesCache } from '@/api/admin/protocolCapabilities'
 import { clearRuntimeMetricsCache } from '@/components/marketplace/modelRuntimeMetrics'

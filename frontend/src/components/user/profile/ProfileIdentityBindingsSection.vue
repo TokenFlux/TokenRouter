@@ -177,6 +177,7 @@ import { useRoute } from 'vue-router'
 import {
   hasExplicitWeChatOAuthCapabilities,
   resolveWeChatOAuthStartStrict,
+  type PendingOAuthProvider,
   type WeChatOAuthPublicSettings,
 } from '@/api/auth'
 import {
@@ -186,7 +187,8 @@ import {
   unbindAuthIdentity,
 } from '@/api/user'
 import Icon from '@/components/icons/Icon.vue'
-import { useAppStore, useAuthStore } from '@/stores'
+import { useAppStore } from '@/stores/app'
+import { useAuthStore } from '@/stores/auth'
 import type { User, UserAuthBindingStatus, UserAuthProvider } from '@/api/identity.types'
 
 // ProfileIdentityBindingsSection.vue manages email and external sign-in identities for the
@@ -207,9 +209,6 @@ import type { User, UserAuthBindingStatus, UserAuthProvider } from '@/api/identi
 // BindableProvider identifies external sign-in methods eligible for OAuth binding
 // operations.
 type BindableProvider = Exclude<UserAuthProvider, 'email'>
-// ConfigurableBindingProvider identifies providers whose binding availability comes from
-// public settings.
-type ConfigurableBindingProvider = 'linuxdo' | 'dingtalk' | 'oidc' | 'wechat'
 
 // Profile and provider-availability props determine the displayed account details and
 // binding actions; explicit WeChat capabilities retain their distinction from legacy
@@ -461,7 +460,7 @@ function getDisplayableEmail(user: User | null | undefined): string {
 // isProviderEnabledForBinding reads provider-specific availability from props or the strict
 // WeChat mode. Existing binding status and server can_bind permissions are applied
 // separately by the row construction.
-function isProviderEnabledForBinding(provider: ConfigurableBindingProvider): boolean {
+function isProviderEnabledForBinding(provider: PendingOAuthProvider): boolean {
   if (provider === 'linuxdo') {
     return props.linuxdoEnabled
   }
@@ -534,7 +533,7 @@ const providerItems = computed(() => [
 // isProviderConfigured reports whether the administrator enabled a provider at all. WeChat
 // counts as configured when either authorization flow is on, even when the current browser
 // cannot start that flow and its bind action stays hidden.
-function isProviderConfigured(provider: ConfigurableBindingProvider): boolean {
+function isProviderConfigured(provider: PendingOAuthProvider): boolean {
   if (provider !== 'wechat') {
     return isProviderEnabledForBinding(provider)
   }

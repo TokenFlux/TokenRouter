@@ -33,7 +33,7 @@ vi.mock('@/stores/app', () => ({
   }),
 }))
 
-vi.mock('@/api', () => ({
+vi.mock('@/api/totp', () => ({
   totpAPI: {
     getVerificationMethod: mocks.getVerificationMethod,
     sendVerifyCode: mocks.sendVerifyCode,

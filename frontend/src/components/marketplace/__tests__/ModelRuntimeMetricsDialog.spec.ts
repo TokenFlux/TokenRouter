@@ -16,7 +16,7 @@ const authState = {
   user: { id: 1 } as { id: number } | null,
 }
 
-vi.mock('@/stores', () => ({
+vi.mock('@/stores/auth', () => ({
   useAuthStore: () => authState,
 }))
 

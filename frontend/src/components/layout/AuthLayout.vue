@@ -72,7 +72,7 @@ import { vContentReveal } from '@/directives/contentReveal'
 import { useRoute as useMotionRoute } from 'vue-router'
 import { computed, onMounted, ref, watch } from 'vue'
 import AuthBackground from '@/components/auth/AuthBackground.vue'
-import { useAppStore } from '@/stores'
+import { useAppStore } from '@/stores/app'
 import { sanitizeUrl } from '@/utils/url'
 
 // AuthLayout.vue frames authentication forms with site branding, a background, and

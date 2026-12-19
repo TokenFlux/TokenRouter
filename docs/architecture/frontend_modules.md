@@ -50,7 +50,7 @@
 
 类型归属与循环约定：
 
-- API 记录按领域维护在 `api/*.types.ts` 或 `api/admin/*.types.ts`（含 `settings.types.ts`、`ops.types.ts`、`providers.types.ts`），对应客户端文件导出或透传；已定义在实现文件中的局部类型跟随实现，调用方直接导入实际所有者。
+- API 记录按领域维护在 `api/*.types.ts` 或 `api/admin/*.types.ts`（含 `settings.types.ts`、`ops.types.ts`、`providers.types.ts`），调用方直接从实际所有者的 `.types.ts`（或实现文件中的局部类型）导入，不在客户端文件再做 `export type *` 透传；store 同样直接按 `stores/<name>.ts` 导入，不经聚合 barrel 转发。
 - 公共响应和分页类型位于 `api/common.types.ts`，纯 UI 记录位于 `types/ui.ts`。模型属性常量与类型共置，运行时消费者使用普通 import，仅类型消费者使用 `import type`。
 - 允许的类型循环（须用 `import type`，保留 HTTP 字段与可空性）：`api/identity.types.ts` <-> `api/subscriptions.types.ts`，以及 `api/admin/providers.types.ts` <-> `api/admin/proxies.types.ts`。
 

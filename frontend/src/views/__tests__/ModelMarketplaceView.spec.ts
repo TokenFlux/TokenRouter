@@ -52,9 +52,12 @@ const authState = reactive({
 
 enableAutoUnmount(afterEach)
 
-vi.mock('@/stores', () => ({
+vi.mock('@/stores/auth', () => ({
   // useAuthStore shares the mutable fixture identity with mounted marketplace views.
   useAuthStore: () => authState,
+}))
+
+vi.mock('@/stores/app', () => ({
   // useAppStore supplies loaded public branding without requiring a real settings store.
   useAppStore: () => ({
     siteName: 'TokenRouter',

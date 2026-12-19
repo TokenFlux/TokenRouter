@@ -10,12 +10,6 @@ import type { RedeemCode, RedeemCodeRequest } from '@/api/redeem.types'
  */
 
 /**
- * RedeemHistoryItem uses the shared redemption record shape for the current
- * user's history entries.
- */
-export type RedeemHistoryItem = RedeemCode
-
-/**
  * redeem submits redeem and returns the server response data.
  */
 export async function redeem(code: string): Promise<RedeemCode> {
@@ -34,8 +28,8 @@ export async function redeem(code: string): Promise<RedeemCode> {
 export async function getHistory(
   page: number,
   pageSize: number,
-): Promise<PaginatedResponse<RedeemHistoryItem>> {
-  const { data } = await apiClient.get<PaginatedResponse<RedeemHistoryItem>>('/redeem/history', {
+): Promise<PaginatedResponse<RedeemCode>> {
+  const { data } = await apiClient.get<PaginatedResponse<RedeemCode>>('/redeem/history', {
     params: { page, page_size: pageSize },
   })
   return data

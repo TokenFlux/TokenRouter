@@ -156,7 +156,7 @@
 import MotionTransition from '@/components/common/MotionTransition.vue'
 import { computed, watch, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Icon } from '@/components/icons'
+import Icon from '@/components/icons/Icon.vue'
 import type { Provider } from '@/api/admin/providers.types'
 
 /**

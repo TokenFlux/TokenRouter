@@ -2,7 +2,6 @@ import { readStorageWithLegacyKey } from '@/utils/storage'
 import { createI18n } from 'vue-i18n'
 
 import { availableLocales, defaultLocale, normalizeLocale, type LocaleCode } from './catalog'
-export { availableLocales } from './catalog'
 
 // index.ts initializes interface translations and coordinates language changes
 // across the document, browser storage, route title, and authenticated account.

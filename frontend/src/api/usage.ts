@@ -11,7 +11,9 @@ import type {
   UsageStatsResponse,
   TrendDataPoint,
   ModelStat,
+  ModelStatsResponse,
   GroupStat,
+  UsageRankingSortBy,
   UsageRequestType,
   UserErrorRequest,
   UserErrorRequestDetail,
@@ -117,16 +119,6 @@ export interface TrendResponse {
 }
 
 /**
- * ModelStatsResponse pairs model usage aggregates with the date range returned
- * by the statistics endpoint.
- */
-export interface ModelStatsResponse {
-  models: ModelStat[] // Model usage aggregates.
-  start_date: string // Requested start date.
-  end_date: string // Requested end date.
-}
-
-/**
  * UsageRankingItem pairs a ranked user's display identity with whichever usage
  * totals the endpoint exposes.
  */
@@ -143,12 +135,6 @@ export interface UsageRankingItem {
   total_tokens?: number // Combined token count.
   actual_cost?: number // Actual deducted cost.
 }
-
-/**
- * UsageRankingSortBy selects total tokens, request count or deducted cost as the
- * usage-ranking order.
- */
-export type UsageRankingSortBy = 'total_tokens' | 'requests' | 'actual_cost'
 
 /**
  * UsageRankingResponse contains ranked users, display switches and interval

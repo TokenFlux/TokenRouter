@@ -7,16 +7,15 @@ import {
   readRefreshToken,
   removeAuthUser,
 } from './authSessionStorage'
-import { refreshAuthTokens, type RefreshTokenResponse } from './tokenRefresh'
 import type {
   LoginRequest,
   RegisterRequest,
   AuthResponse,
-  CurrentUserResponse,
   SendVerifyCodeRequest,
   SendVerifyCodeResponse,
   ActionCaptchaRequestProof,
 } from '@/api/auth.types'
+import type { User } from '@/api/identity.types'
 import type { PublicSettings } from '@/api/settings.types'
 import type { TotpLoginResponse, TotpLogin2FARequest } from '@/api/totp.types'
 
@@ -140,28 +139,6 @@ export function isTotp2FARequired(response: LoginResponse): response is TotpLogi
 }
 
 /**
- * getAuthToken reads the access token used by the shared request interceptor.
- */
-export function getAuthToken(): string | null {
-  return readAuthToken()
-}
-
-/**
- * getRefreshToken reads the rotation credential from browser storage.
- */
-export function getRefreshToken(): string | null {
-  return readRefreshToken()
-}
-
-/**
- * clearAuthToken removes access token, refresh token, serialized user and expiry
- * from localStorage through the shared session storage helper.
- */
-export function clearAuthToken(): void {
-  clearAuthSessionStorage()
-}
-
-/**
  * login submits credentials and returns either session data or a TOTP challenge.
  * Session persistence is owned by the caller (typically useAuthStore) so storage
  * keys are written once in strict refresh_token-last order.
@@ -201,7 +178,7 @@ export async function register(userData: RegisterRequest): Promise<AuthResponse>
  * property after the shared interceptor unwraps the API envelope.
  */
 export async function getCurrentUser() {
-  return apiClient.get<CurrentUserResponse>('/auth/me')
+  return apiClient.get<User>('/auth/me')
 }
 
 /**
@@ -210,7 +187,7 @@ export async function getCurrentUser() {
  * complete; localStorage access errors continue to propagate.
  */
 export async function logout(): Promise<void> {
-  const refreshToken = getRefreshToken()
+  const refreshToken = readRefreshToken()
 
   // Try to revoke the refresh token on the server
   if (refreshToken) {
@@ -221,7 +198,7 @@ export async function logout(): Promise<void> {
     }
   }
 
-  clearAuthToken()
+  clearAuthSessionStorage()
 }
 
 /**
@@ -406,18 +383,10 @@ export function persistOAuthTokenContext(tokens: Partial<OAuthTokenResponse>): v
  * immediately; callers await completion before navigating to a binding URL.
  */
 export async function prepareOAuthBindAccessTokenCookie(): Promise<void> {
-  if (!getAuthToken()) {
+  if (!readAuthToken()) {
     return
   }
   await apiClient.post('/auth/oauth/bind-token')
-}
-
-/**
- * refreshToken delegates browser session rotation to the shared refresh
- * coordinator and returns the resulting access and refresh tokens.
- */
-export async function refreshToken(): Promise<RefreshTokenResponse> {
-  return refreshAuthTokens()
 }
 
 /**
@@ -917,5 +886,4 @@ export const authAPI = {
   getCurrentUser,
   logout,
   getPublicSettings,
-  refreshToken,
 }

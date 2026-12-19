@@ -45,7 +45,7 @@ vi.mock('vue-i18n', async (importOriginal) => {
   }
 })
 
-vi.mock('@/stores', () => ({
+vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({
     token: null,
     isAuthenticated: false,
@@ -53,6 +53,9 @@ vi.mock('@/stores', () => ({
     setPendingAuthSession,
     clearPendingAuthSession,
   }),
+}))
+
+vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
     showSuccess,
     showError,
@@ -64,6 +67,9 @@ vi.mock('@/stores', () => ({
 
 vi.mock('@/api/client', () => ({
   apiClient: { post: (...args: unknown[]) => apiClientPost(...args) },
+}))
+
+vi.mock('@/api/url', () => ({
   buildApiUrl: (path: string) => `/api/v1${path}`,
 }))
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { numericRequestTypeKind, requestTypeLabelKey } from '@/utils/errorBadges'
+import { requestTypeLabelKey } from '@/utils/errorBadges'
 import {
   fromNumericRequestType,
   isUsageRequestType,
@@ -23,7 +23,7 @@ describe('usage request type utils', () => {
   it('识别并展示 Live 请求类型', () => {
     expect(isUsageRequestType('live')).toBe(true)
     expect(resolveUsageRequestType({ request_type: 'live', stream: false })).toBe('live')
-    expect(numericRequestTypeKind(5, false)).toBe('live')
+    expect(resolveNumericRequestType(5, false)).toBe('live')
     expect(requestTypeLabelKey('live')).toBe('usage.live')
   })
 
@@ -52,12 +52,12 @@ describe('usage request type utils', () => {
     expect(fromNumericRequestType(null)).toBeNull()
     expect(fromNumericRequestType(undefined)).toBeNull()
 
-    expect(numericRequestTypeKind(0, true)).toBeNull()
-    expect(numericRequestTypeKind(4, false)).toBe('cyber')
-    expect(numericRequestTypeKind(5, false)).toBe('live')
-    expect(numericRequestTypeKind(null, true)).toBe('stream')
-    expect(numericRequestTypeKind(undefined, false)).toBe('sync')
-    expect(numericRequestTypeKind(null, null)).toBeNull()
+    expect(resolveNumericRequestType(0, true)).toBeNull()
+    expect(resolveNumericRequestType(4, false)).toBe('cyber')
+    expect(resolveNumericRequestType(5, false)).toBe('live')
+    expect(resolveNumericRequestType(null, true)).toBe('stream')
+    expect(resolveNumericRequestType(undefined, false)).toBe('sync')
+    expect(resolveNumericRequestType(null, null)).toBeNull()
     expect(resolveNumericRequestType(42, true)).toBeNull()
   })
 })

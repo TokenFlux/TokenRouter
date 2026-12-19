@@ -1,10 +1,10 @@
 import { useI18n } from 'vue-i18n'
-import { useAppStore } from '@/stores'
+import { useAppStore } from '@/stores/app'
 import { MAX_USER_API_KEY_LIMIT } from '@/constants/user'
 import { normalizeDefaultSubscriptionSettings } from './settingsFormHelpers'
 import type { useUsersSettings } from './useUsersSettings'
 import type { SettingsForm } from './settingsState'
-import type { UpdateSettingsRequest, DefaultSubscriptionSetting } from '@/api/admin/settings'
+import type { UpdateSettingsRequest, DefaultSubscriptionSetting } from '@/api/admin/settings.types'
 
 /**
  * usersSettingsPayload.ts validates the default API key limit, normalizes

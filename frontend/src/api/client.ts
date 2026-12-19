@@ -93,8 +93,6 @@ function isSessionInvalidResponse(apiData: Record<string, unknown>): boolean {
   return code !== '' && SESSION_INVALID_REASONS.has(code)
 }
 
-export { buildApiUrl, buildGatewayUrl } from './url'
-
 /**
  * apiClient shares authentication and response handling across browser API
  * modules, with cookies enabled and a thirty-second default request timeout.

@@ -186,7 +186,7 @@ import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { AuthLayout } from '@/components/layout'
 import Icon from '@/components/icons/Icon.vue'
-import { useAppStore } from '@/stores'
+import { useAppStore } from '@/stores/app'
 import { resetPassword } from '@/api/auth'
 
 // ResetPasswordView.vue changes a password using the email and reset token from

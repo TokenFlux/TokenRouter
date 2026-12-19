@@ -94,7 +94,7 @@ vi.mock('vue-i18n', () => ({
   }),
 }))
 
-vi.mock('@/stores', () => ({
+vi.mock('@/stores/auth', () => ({
   // useAuthStore exposes the mocked session state and authentication actions
   // consumed by the component.
   useAuthStore: () => ({
@@ -112,6 +112,9 @@ vi.mock('@/stores', () => ({
     // continuation.
     clearPendingAuthSession: (...args: any[]) => clearPendingAuthSessionMock(...args),
   }),
+}))
+
+vi.mock('@/stores/app', () => ({
   // useAppStore exposes the toast and settings fixtures consumed by the component.
   useAppStore: () => ({
     // showSuccess records completion feedback delivered through the app toast

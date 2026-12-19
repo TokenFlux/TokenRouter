@@ -121,7 +121,7 @@ import { useI18n } from 'vue-i18n'
 import { AuthLayout } from '@/components/layout'
 import Icon from '@/components/icons/Icon.vue'
 import TurnstileWidget from '@/components/auth/CaptchaChallenge.vue'
-import { useAppStore } from '@/stores'
+import { useAppStore } from '@/stores/app'
 import { getPublicSettings, forgotPassword } from '@/api/auth'
 
 // ForgotPasswordView.vue requests a password-reset email using the configured

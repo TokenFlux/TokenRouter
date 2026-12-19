@@ -168,8 +168,9 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import Select, { type SelectOption } from '@/components/common/Select.vue'
-import { Icon } from '@/components/icons'
+import Select from '@/components/common/Select.vue'
+import type { SelectOption } from '@/types/ui'
+import Icon from '@/components/icons/Icon.vue'
 import { adminAPI } from '@/api/admin'
 import { formatDateTime } from '@/utils/format'
 import type {
@@ -177,8 +178,8 @@ import type {
   AdvancedSchedulerScoreDiagnosticGroupSummary,
   AdvancedSchedulerScoreDiagnosticResponse,
   AdvancedSchedulerScorePreviewRequest,
-} from '@/api/admin/providers'
-import type { Provider } from '@/api/admin/providers.types'
+  Provider,
+} from '@/api/admin/providers.types'
 import ScoreAdvancedPanel from './advancedSchedulerScore/ScoreAdvancedPanel.vue'
 import ScoreComparisonMatrix from './advancedSchedulerScore/ScoreComparisonMatrix.vue'
 import ScoreExcludedList from './advancedSchedulerScore/ScoreExcludedList.vue'

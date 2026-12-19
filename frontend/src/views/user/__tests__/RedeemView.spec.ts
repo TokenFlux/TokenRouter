@@ -27,12 +27,11 @@ const mocks = vi.hoisted(() => ({
   },
 }))
 
-vi.mock('@/api', () => ({ redeemAPI: mocks }))
+vi.mock('@/api/redeem', () => ({ redeemAPI: mocks }))
 vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({ user: { balance: 10, concurrency: 2 }, refreshUser: mocks.refreshUser }),
 }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => mocks.app }))
-vi.mock('@/stores', () => ({ useAppStore: () => mocks.app }))
 vi.mock('@/stores/subscriptions', () => ({
   useSubscriptionStore: () => ({
     activeSubscriptions: [],

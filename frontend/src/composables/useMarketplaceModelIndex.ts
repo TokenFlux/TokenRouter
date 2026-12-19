@@ -1,7 +1,7 @@
 import { computed, readonly, ref, watch, type Ref } from 'vue'
 import { getAvailableMarketplaceModels, getMarketplaceModels } from '@/api/marketplace'
 import { useLocaleRefresh } from '@/composables/useLocaleRefresh'
-import { useAuthStore } from '@/stores'
+import { useAuthStore } from '@/stores/auth'
 import { buildModelIndex, type ModelSearchEntry } from '@/utils/marketplaceCatalog'
 
 // useMarketplaceModelIndex.ts loads the marketplace catalog on demand and exposes it as

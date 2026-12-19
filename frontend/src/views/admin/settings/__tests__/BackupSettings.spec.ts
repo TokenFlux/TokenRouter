@@ -41,7 +41,7 @@ const {
   updateContentConfig: vi.fn(),
 }))
 
-vi.mock('@/api', () => ({
+vi.mock('@/api/admin', () => ({
   adminAPI: {
     backup: {
       getStorageConfig,
@@ -62,7 +62,7 @@ vi.mock('@/api', () => ({
   },
 }))
 
-vi.mock('@/stores', () => ({
+vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
     showError,
     showSuccess: vi.fn(),
@@ -76,12 +76,16 @@ vi.mock('@/composables/useStepUp', () => ({
   isStepUpCancelled: () => false,
 }))
 
-vi.mock('vue-i18n', () => ({
-  useI18n: () => ({
-    t: (key: string, params?: Record<string, unknown>) =>
-      params?.index === undefined ? key : `${key}:${params.index}`,
-  }),
-}))
+vi.mock('vue-i18n', async () => {
+  const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
+  return {
+    ...actual,
+    useI18n: () => ({
+      t: (key: string, params?: Record<string, unknown>) =>
+        params?.index === undefined ? key : `${key}:${params.index}`,
+    }),
+  }
+})
 
 /**
  * baseRecord creates a completed remote backup fixture with an optional parts

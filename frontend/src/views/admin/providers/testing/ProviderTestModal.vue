@@ -339,7 +339,8 @@ import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import Select from '@/components/common/Select.vue'
 import TextArea from '@/components/common/TextArea.vue'
 import SettingsSegmented from '@/components/common/settings/SettingsSegmented.vue'
-import { Icon } from '@/components/icons'
+import Icon from '@/components/icons/Icon.vue'
+import { isCnProviderPlatform } from '@/components/provider/form/providerEndpoints'
 import { adminAPI } from '@/api/admin'
 import { platformIconClass } from '@/utils/platformColors'
 import { resolveProviderBrand } from '@/utils/providerBrand'
@@ -507,9 +508,7 @@ function updateDecisionForm(payload: SystemOneTestPayload | null, preview: Syste
  * saved provider credential configuration.
  */
 const isOpenAIProvider = computed(() => props.provider?.platform === 'openai')
-const isCNProvider = computed(() =>
-  ['kimi', 'zhipu', 'deepseek', 'minimax'].includes(props.provider?.platform ?? ''),
-)
+const isCNProvider = computed(() => isCnProviderPlatform(props.provider?.platform))
 
 /**
  * UploadedToolFile retains an optional administrator file decoded as base64 for standalone

@@ -659,7 +659,12 @@ import { useTableSelection } from '@/composables/useTableSelection'
 import { normalizeTablePageSize } from '@/utils/tablePreferences'
 import { adminAPI } from '@/api/admin'
 import { formatDateTime, formatDateTimeLocalInput, parseDateTimeLocalInput } from '@/utils/format'
-import type { BatchUpdateRedeemCodeFields, RedeemCode, RedeemCodeType } from '@/api/redeem.types'
+import type {
+  BatchUpdateRedeemCodeFields,
+  RedeemCode,
+  RedeemCodeStatus,
+  RedeemCodeType,
+} from '@/api/redeem.types'
 import type { SubscriptionPlan } from '@/api/payment.types'
 import type { Column } from '@/components/common/table/types'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -1001,8 +1006,7 @@ watch(
 // same treatment of unselected conditions and search text.
 const buildRedeemQueryFilters = () => ({
   type: (filters.type || undefined) as RedeemCodeType | undefined,
-  status: (filters.status || undefined) as
-    'active' | 'used' | 'expired' | 'unused' | 'disabled' | undefined,
+  status: (filters.status || undefined) as RedeemCodeStatus | undefined,
   search: searchQuery.value || undefined,
   sort_by: sortState.sort_by,
   sort_order: sortState.sort_order,

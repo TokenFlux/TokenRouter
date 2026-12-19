@@ -4,12 +4,15 @@ import type { ProtocolID } from '@/api/protocols.types'
 import {
   ALL_CLAUDE_CODE_CLIENT_TYPES,
   type ClaudeCodeClientType,
-  type Provider,
-  type ProviderPlatform,
-  type ProviderType,
-  type OpenAICompactMode,
-  type OpenAIOAuthClientPolicy,
-  type UpstreamUsageAdapter,
+  type ResponsesImagePolicy,
+} from '@/api/groups.types'
+import type {
+  Provider,
+  ProviderPlatform,
+  ProviderType,
+  OpenAICompactMode,
+  OpenAIOAuthClientPolicy,
+  UpstreamUsageAdapter,
 } from '@/api/admin/providers.types'
 import type { TempUnschedRuleForm } from '@/components/provider/TempUnschedRulesEditor.vue'
 import type { ModelMappingRow } from '@/utils/modelMappingRules'
@@ -29,8 +32,7 @@ import {
 import { DEFAULT_POOL_MODE_RETRY_COUNT } from '@/components/provider/form/poolMode'
 import { defaultUpstreamBalanceAlert } from '@/utils/upstreamBalanceAlert'
 import { RESPONSES_WS_POOLED, type ResponsesWSConnectionMode } from '@/utils/responsesWsConnection'
-import type { CodexImageToolMode } from '@/utils/codexImageToolMode'
-import type { QoderSite } from '@/composables/useModelWhitelist'
+import type { QoderSite } from '@/api/admin/qoder'
 
 // providerFormDraft.ts defines the shared reactive draft state, capability
 // predicates, and reset routines used by provider creation and editing dialogs.
@@ -73,6 +75,9 @@ export type GeminiProviderType = 'official' | 'third_party'
 
 // ProviderFormMode selects create-dialog versus edit-dialog baseline defaults.
 export type ProviderFormMode = 'create' | 'edit'
+
+// ProviderCreateCategory selects the top-level credential family in the creation dialog.
+export type ProviderCreateCategory = 'oauth-based' | 'apikey' | 'bedrock' | 'service_account'
 
 // supportsTLSFingerprintCapability reports whether a platform and credential type
 // pair supports simulated TLS client fingerprints.
@@ -224,7 +229,7 @@ export function createProviderFormDraft(mode: ProviderFormMode = 'edit') {
     codexCLIOnlyAllowClaudeCodeEnabled: ref(false), // Claude Code client exemption.
     openAIOAuthClientPolicy: ref<OpenAIOAuthClientPolicy>('any'), // Allowed OAuth client policy.
     codexFingerprintMode: ref<CodexFingerprintMode>('off'), // Codex client fingerprint mode.
-    codexImageToolMode: ref<CodexImageToolMode>('inherit'), // Codex image tool policy.
+    codexImageToolMode: ref<ResponsesImagePolicy>('inherit'), // Codex image tool policy.
     codexImageResponsesModel: ref(''), // Blank selects the backend image driver default.
     anthropicPassthroughEnabled: ref(false), // Anthropic direct forwarding switch.
     anthropicAPIKeyAuthScheme: ref<AnthropicAPIKeyAuthScheme>('x_api_key'), // Anthropic API authentication scheme.

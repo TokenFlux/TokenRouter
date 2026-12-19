@@ -63,12 +63,27 @@ vi.mock('vue-router', () => ({
 
 let reactiveAuthStore: typeof mocks.authStore
 
-vi.mock('@/stores', () => ({
+vi.mock('@/stores/app', () => ({
   useAppStore: () => mocks.appStore,
+}))
+
+vi.mock('@/stores/auth', () => ({
   useAuthStore: () => reactiveAuthStore,
+}))
+
+vi.mock('@/stores/subscriptions', () => ({
   useSubscriptionStore: () => mocks.subscriptionStore,
+}))
+
+vi.mock('@/stores/announcements', () => ({
   useAnnouncementStore: () => mocks.announcementStore,
+}))
+
+vi.mock('@/stores/adminSettings', () => ({
   useAdminSettingsStore: () => mocks.adminSettingsStore,
+}))
+
+vi.mock('@/stores/payment', () => ({
   usePaymentStore: () => mocks.paymentStore,
 }))
 

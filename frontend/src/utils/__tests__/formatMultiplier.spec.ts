@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatMultiplier } from '../formatters'
+import { formatMultiplier } from '../format'
 
 /**
  * formatMultiplier.spec.ts tests the precision used for displayed billing

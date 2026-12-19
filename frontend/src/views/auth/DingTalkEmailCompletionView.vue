@@ -30,7 +30,8 @@ import { AuthLayout } from '@/components/layout'
 import PendingOAuthCreateAccountForm, {
   type PendingOAuthCreateAccountPayload,
 } from '@/components/auth/PendingOAuthCreateAccountForm.vue'
-import { useAuthStore, useAppStore } from '@/stores'
+import { useAuthStore } from '@/stores/auth'
+import { useAppStore } from '@/stores/app'
 import { persistOAuthTokenContext, submitPendingOAuthCreateAccount } from '@/api/auth'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import { clearAllAffiliateCodes } from '@/utils/oauthAffiliate'

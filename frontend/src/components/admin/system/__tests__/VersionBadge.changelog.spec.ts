@@ -49,12 +49,15 @@ vi.mock('@/directives/segmented', () => ({
   vSegmented: {},
 }))
 
-vi.mock('@/stores', () => ({
+vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({
     get isAdmin() {
       return storeState.isAdmin
     },
   }),
+}))
+
+vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
     get versionLoading() {
       return storeState.versionLoading

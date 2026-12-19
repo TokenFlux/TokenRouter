@@ -73,7 +73,7 @@ import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import SubscriptionUsageList from '@/components/common/SubscriptionUsageList.vue'
 import { useSubscriptionUsage } from '@/composables/useSubscriptionUsage'
-import { useSubscriptionStore } from '@/stores'
+import { useSubscriptionStore } from '@/stores/subscriptions'
 
 /**
  * SubscriptionProgressMini.vue shows active subscription usage in a compact header

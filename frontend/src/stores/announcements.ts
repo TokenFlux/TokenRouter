@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { announcementsAPI } from '@/api'
+import { announcementsAPI } from '@/api/announcements'
 import type { UserAnnouncement } from '@/api/announcements.types'
 
 // announcements.ts keeps the visible announcement list and sequences unread popup

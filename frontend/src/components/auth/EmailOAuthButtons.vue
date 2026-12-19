@@ -32,6 +32,7 @@ import { useI18n } from 'vue-i18n'
 import GitHubMark from './GitHubMark.vue'
 import GoogleMark from '@/components/common/GoogleMark.vue'
 import type { OAuthLoginStart } from '@/api/auth'
+import type { EmailOAuthProvider } from '@/api/auth.types'
 import { resolveAffiliateCode, storeOAuthAffiliateCode } from '@/utils/oauthAffiliate'
 
 // EmailOAuthButtons.vue presents configured GitHub and Google sign-in buttons and
@@ -45,9 +46,6 @@ import { resolveAffiliateCode, storeOAuthAffiliateCode } from '@/utils/oauthAffi
 // parameters. A single provider receives a descriptive full-width label, while two
 // providers use short names and a responsive two-column layout.
 
-// EmailOAuthProvider identifies the email-backed providers supported by these
-// sign-in buttons.
-type EmailOAuthProvider = 'github' | 'google'
 // The session-storage key connects an emitted email-provider start request to
 // backend forwarding when code and state return through the shared frontend
 // callback.

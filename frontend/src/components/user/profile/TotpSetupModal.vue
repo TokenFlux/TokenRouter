@@ -171,7 +171,7 @@ import AuthCardDialog from '@/components/common/AuthCardDialog.vue'
 import { ref, onMounted, onUnmounted, nextTick, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
-import { totpAPI } from '@/api'
+import { totpAPI } from '@/api/totp'
 import type { TotpSetupResponse } from '@/api/totp.types'
 import QRCode from 'qrcode'
 

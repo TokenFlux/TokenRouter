@@ -36,7 +36,7 @@ vi.mock('@/api/admin/ops', () => ({
   },
 }))
 
-vi.mock('@/stores', () => ({
+vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
     showError: mockShowError,
     showSuccess: mockShowSuccess,

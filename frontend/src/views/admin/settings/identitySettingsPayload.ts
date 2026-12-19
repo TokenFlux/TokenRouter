@@ -1,5 +1,5 @@
 import { useI18n } from 'vue-i18n'
-import { useAppStore } from '@/stores'
+import { useAppStore } from '@/stores/app'
 import {
   defaultWeChatConnectScopesForMode,
   deriveWeChatConnectStoredMode,

@@ -112,10 +112,6 @@ export const attributeCapabilities = [
 // forms.
 export const attributeLimits = ['context', 'input_limit', 'output_limit'] as const
 
-// attributeModalities lists accepted media labels for model input and output capability
-// selectors.
-export const attributeModalities = ['text', 'image', 'audio', 'video', 'pdf'] as const
-
 // reasoningEfforts lists effort labels accepted by backend validation and offered by the
 // reasoning editor.
 export const reasoningEfforts = [
@@ -138,7 +134,7 @@ export const conditionalCapabilities = ['temperature', 'top_p', 'tool_call'] as 
 export type ConditionalCapability = (typeof conditionalCapabilities)[number]
 
 // defaultReasoningEfforts lists effort labels accepted as a model's declared default reasoning
-// effort by backend capability validation.
+// effort by backend capability validation and reasoning-effort mappings.
 export const defaultReasoningEfforts = [
   'none',
   'minimal',
@@ -148,6 +144,9 @@ export const defaultReasoningEfforts = [
   'xhigh',
   'max',
 ] as const
+
+// ReasoningEffortValue names one canonical reasoning effort wire label.
+export type ReasoningEffortValue = (typeof defaultReasoningEfforts)[number]
 
 // imageOperations lists the canonical image generation operations accepted by backend validation.
 export const imageOperations = ['generate', 'edit', 'inpaint'] as const

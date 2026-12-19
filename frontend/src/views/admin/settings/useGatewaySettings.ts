@@ -1,10 +1,10 @@
 import { ref, reactive, computed, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { adminAPI } from '@/api'
+import { adminAPI } from '@/api/admin'
 import { SCHEDULING_THRESHOLD_PLATFORMS } from './settingsFormHelpers'
 import type { UserPromptReplacementConfig } from '@/api/admin/settings.types'
 import { extractApiErrorMessage } from '@/utils/apiError'
-import { useAppStore } from '@/stores'
+import { useAppStore } from '@/stores/app'
 import type { SettingsForm } from './settingsState'
 import type { SettingsSnapshotKey } from './settingsPersistence'
 import {

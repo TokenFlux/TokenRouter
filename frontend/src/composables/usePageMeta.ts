@@ -1,7 +1,9 @@
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { useAdminSettingsStore, useAppStore, useAuthStore } from '@/stores'
+import { useAdminSettingsStore } from '@/stores/adminSettings'
+import { useAppStore } from '@/stores/app'
+import { useAuthStore } from '@/stores/auth'
 
 // usePageMeta.ts resolves content headings and descriptions from route metadata and menu
 // settings. Custom-page headings prefer a configured menu label, translated metadata keys

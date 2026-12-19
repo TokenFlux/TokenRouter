@@ -12,7 +12,7 @@ vi.mock('vue-router', () => ({
   useRoute: () => ({ meta: { hideSidebar: true } }),
 }))
 
-vi.mock('@/stores', () => ({
+vi.mock('@/stores/app', () => ({
   useAppStore: () => ({ sidebarCollapsed: false }),
 }))
 

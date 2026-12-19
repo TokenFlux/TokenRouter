@@ -14,7 +14,7 @@
         v-for="(model, idx) in models"
         :key="model"
         class="inline-flex max-w-full items-center gap-1 rounded-compact px-2 py-0.5 text-xs font-medium leading-5"
-        :class="getPlatformTagClass(props.platform || '')"
+        :class="platformBadgeLightClass(props.platform || '')"
       >
         <span class="min-w-0 break-all">{{ model }}</span>
         <button
@@ -57,7 +57,7 @@ import { prepareListLeave, restoreEnteringElement } from '@/utils/leavingElement
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
-import { getPlatformTagClass } from './types'
+import { platformBadgeLightClass } from '@/utils/platformColors'
 
 // ModelTagInput.vue edits ordered model patterns as removable tags for pricing, attribute, and
 // routing forms. Direct additions trim one value, while pasted lists split commas, semicolons,

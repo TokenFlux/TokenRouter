@@ -1,3 +1,5 @@
+import { defaultReasoningEfforts, type ReasoningEffortValue } from '@/api/modelAttributes.types'
+
 /**
  * modelMappingRules.ts validates editable model mappings and converts between row and
  * record representations. Validation trims names for comparison while leaving draft
@@ -10,25 +12,6 @@
  * errors before target errors. Record conversion is separate from validation and lets
  * later duplicate keys replace earlier values.
  */
-
-/**
- * REASONING_EFFORT_VALUES lists the canonical reasoning effort wire labels in
- * ascending administrator order, starting with none followed by minimal through max.
- */
-export const REASONING_EFFORT_VALUES = [
-  'none',
-  'minimal',
-  'low',
-  'medium',
-  'high',
-  'xhigh',
-  'max',
-] as const
-
-/**
- * ReasoningEffortValue names one canonical reasoning effort wire label.
- */
-export type ReasoningEffortValue = (typeof REASONING_EFFORT_VALUES)[number]
 
 /**
  * ModelMappingRow retains the original source, optional reasoning effort, and target
@@ -53,7 +36,7 @@ export function normalizeReasoningEffortValue(raw?: string | null): ReasoningEff
     .toLowerCase()
     .replace(/[-_\s]+/g, '')
   if (folded === 'extrahigh') return 'xhigh'
-  return (REASONING_EFFORT_VALUES as readonly string[]).includes(folded)
+  return (defaultReasoningEfforts as readonly string[]).includes(folded)
     ? (folded as ReasoningEffortValue)
     : ''
 }

@@ -58,7 +58,7 @@ vi.mock('vue-i18n', async () => {
   }
 })
 
-vi.mock('@/stores', () => ({
+vi.mock('@/stores/auth', () => ({
   // useAuthStore exposes the mocked session state and authentication actions
   // consumed by the component.
   useAuthStore: () => ({
@@ -66,6 +66,9 @@ vi.mock('@/stores', () => ({
     setPendingAuthSession,
     clearPendingAuthSession,
   }),
+}))
+
+vi.mock('@/stores/app', () => ({
   // useAppStore exposes the toast and settings fixtures consumed by the component.
   useAppStore: () => ({
     showSuccess,
@@ -79,6 +82,9 @@ vi.mock('@/api/client', () => ({
     // mock.
     post: (...args: any[]) => apiClientPost(...args),
   },
+}))
+
+vi.mock('@/api/url', () => ({
   buildApiUrl: (path: string) => `/api/v1${path.startsWith('/') ? path : `/${path}`}`,
 }))
 

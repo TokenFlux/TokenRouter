@@ -1,7 +1,7 @@
 import { computed, unref, type ComputedRef, type Ref } from 'vue'
 import { getActivePinia } from 'pinia'
 import { getLocale } from '@/i18n'
-import { useAppStore } from '@/stores'
+import { useAppStore } from '@/stores/app'
 
 // useBalanceDisplay.ts resolves balance labels and formats amounts using the active
 // locale. Overrides take precedence over public settings and injected startup

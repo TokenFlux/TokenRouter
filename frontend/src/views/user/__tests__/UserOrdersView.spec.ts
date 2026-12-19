@@ -21,7 +21,7 @@ const { getMyOrders, getRefundEligibleProviders, requestRefund } = vi.hoisted(()
 vi.mock('@/api/payment', () => ({
   paymentAPI: { getMyOrders, getRefundEligibleProviders, requestRefund },
 }))
-vi.mock('@/stores', () => ({
+vi.mock('@/stores/app', () => ({
   useAppStore: () => ({ showError: vi.fn(), showSuccess: vi.fn() }),
 }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))

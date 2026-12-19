@@ -18,7 +18,7 @@ const { updateProfileMock, showSuccessMock, showErrorMock, authStoreState } = vi
   },
 }))
 
-vi.mock('@/api', () => ({
+vi.mock('@/api/user', () => ({
   userAPI: {
     updateProfile: updateProfileMock,
   },

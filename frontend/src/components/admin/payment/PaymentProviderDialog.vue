@@ -493,7 +493,7 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import RuleListEditor from '@/components/common/RuleListEditor.vue'
 import Select from '@/components/common/Select.vue'
-import type { SelectOption } from '@/components/common/Select.vue'
+import type { SelectOption } from '@/types/ui'
 import SettingToggleRow from '@/components/common/settings/SettingToggleRow.vue'
 import ToggleSwitch from '@/components/payment/ToggleSwitch.vue'
 import type { ProviderInstance } from '@/api/payment.types'
@@ -1187,7 +1187,7 @@ function validateEasyPayCustomMethods(): string | null {
 // emitValidationError asynchronously loads the application store and displays the supplied
 // validation message.
 function emitValidationError(msg: string) {
-  import('@/stores').then((m) => m.useAppStore().showError(msg))
+  import('@/stores/app').then((m) => m.useAppStore().showError(msg))
 }
 
 // reset initializes a new-provider draft using the parent's selected provider key. It

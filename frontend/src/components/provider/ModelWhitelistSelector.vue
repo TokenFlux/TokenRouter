@@ -211,11 +211,15 @@ import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { providersAPI } from '@/api/admin/providers'
-import type { SyncUpstreamModelsResult, SyncUpstreamPreviewParams } from '@/api/admin/providers'
+import type {
+  SyncUpstreamModelsResult,
+  SyncUpstreamPreviewParams,
+} from '@/api/admin/providers.types'
 import { useClipboard } from '@/composables/useClipboard'
 import ModelIcon from '@/components/common/ModelIcon.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { modelAttributesAPI } from '@/api/admin/modelAttributes'
+import { CONCRETE_PLATFORM_OPTIONS } from '@/constants/platforms'
 import { SEARCH_DEBOUNCE_MS } from '@/constants/ui'
 
 // ModelWhitelistSelector.vue edits selected model IDs alongside catalog or
@@ -327,20 +331,9 @@ const normalizedPlatforms = computed(() => {
 
 // upstreamSyncPlatforms lists the platforms accepted by this UI for upstream
 // synchronization; the endpoint still validates the request.
-const upstreamSyncPlatforms = new Set([
-  'anthropic',
-  'openai',
-  'gemini',
-  'antigravity',
-  'grok',
-  'kimi',
-  'zhipu',
-  'deepseek',
-  'minimax',
-  'jev',
-  'opencode',
-  'qoder',
-])
+const upstreamSyncPlatforms = new Set<string>(
+  CONCRETE_PLATFORM_OPTIONS.map((option) => option.value),
+)
 // canSyncUpstream selects saved-provider or preview-credential eligibility from the
 // normalized platforms before the template shows its synchronization action.
 const canSyncUpstream = computed(() => {

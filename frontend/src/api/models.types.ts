@@ -3,8 +3,11 @@
 // accepted and produced media, while provider model selectors use model identifiers and
 // display names from listing responses.
 
+// MODEL_MODALITIES lists recognized media modalities in canonical display order.
+export const MODEL_MODALITIES = ['text', 'image', 'audio', 'video', 'pdf'] as const
+
 // ModelModality identifies media accepted or produced by a catalog model.
-export type ModelModality = 'text' | 'image' | 'audio' | 'video' | 'pdf'
+export type ModelModality = (typeof MODEL_MODALITIES)[number]
 
 // ClaudeModel describes a model returned by Claude-compatible model listing endpoints.
 export interface ClaudeModel {

@@ -1,6 +1,6 @@
 # Shared application state
 
-These Pinia stores retain state across routed components. Install Pinia before requesting a store; the barrel exports store factories, while domain types come from their owning API or UI modules.
+These Pinia stores retain state across routed components. Install Pinia before requesting a store; callers import each store factory directly from `stores/<name>.ts`, while domain types come from their owning API or UI modules.
 
 | Store | Responsibility |
 | --- | --- |
@@ -11,6 +11,7 @@ These Pinia stores retain state across routed components. Install Pinia before r
 | `announcements.ts` | Visible announcements, fetch throttling, and popup playback |
 | `payment.ts` | Payment configuration, normalized plan choices, and caller-selected order state |
 | `onboarding.ts` | Shared tour driver and component-owned control callbacks |
+| `plugins.ts` | Cached plugin UI descriptions, sanitized audience menus, and route/title matching |
 
 The router restores authentication once during its first access check. `main.ts` applies injected public configuration before initial navigation, then checks its locale after language initialization. The application shell starts subscription polling and announcement refreshes for authenticated users and clears their local state when authentication ends.
 

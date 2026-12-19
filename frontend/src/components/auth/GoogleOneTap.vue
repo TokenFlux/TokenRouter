@@ -7,7 +7,8 @@ import { computed, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { exchangeGoogleOneTap, persistOAuthTokenContext } from '@/api/auth'
-import { useAppStore, useAuthStore } from '@/stores'
+import { useAppStore } from '@/stores/app'
+import { useAuthStore } from '@/stores/auth'
 import { sanitizeRedirectPath } from '@/utils/redirect'
 import {
   cancelGoogleOneTap,

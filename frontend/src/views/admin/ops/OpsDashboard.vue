@@ -175,17 +175,18 @@ import { useRoute, useRouter } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import { isAbortError } from '@/utils/abortError'
 import BaseDialog from '@/components/common/BaseDialog.vue'
-import { adminAPI } from '@/api'
-import {
-  opsAPI,
-  type OpsDashboardOverview,
-  type OpsErrorDistributionResponse,
-  type OpsErrorTrendResponse,
-  type OpsLatencyHistogramResponse,
-  type OpsThroughputTrendResponse,
-  type OpsMetricThresholds,
-} from '@/api/admin/ops'
-import { useAdminSettingsStore, useAppStore } from '@/stores'
+import { adminAPI } from '@/api/admin'
+import { opsAPI } from '@/api/admin/ops'
+import type {
+  OpsDashboardOverview,
+  OpsErrorDistributionResponse,
+  OpsErrorTrendResponse,
+  OpsLatencyHistogramResponse,
+  OpsThroughputTrendResponse,
+  OpsMetricThresholds,
+} from '@/api/admin/ops.types'
+import { useAdminSettingsStore } from '@/stores/adminSettings'
+import { useAppStore } from '@/stores/app'
 import OpsDashboardHeader from './components/OpsDashboardHeader.vue'
 import OpsDashboardSkeleton from './components/OpsDashboardSkeleton.vue'
 import OpsConcurrencyCard from './components/OpsConcurrencyCard.vue'

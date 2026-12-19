@@ -27,9 +27,10 @@ import auditAPI from './audit'
 import teamsAPI from './teams'
 
 /**
- * index.ts collects administrator API objects into the shared adminAPI export
- * and re-exports selected response types for consumers that use this
- * administrator entry point.
+ * index.ts collects administrator API objects into the shared adminAPI export.
+ * Standalone and function-first admin modules (affiliates, mcp, modelAttributes,
+ * ops, plugins, protocolCapabilities, system) and domain types are imported
+ * directly from their owning modules.
  */
 
 /**
@@ -64,7 +65,3 @@ export const adminAPI = {
   audit: auditAPI,
   teams: teamsAPI,
 }
-
-// Re-export types used by components
-export type { AuditLog } from './audit'
-export type { BalanceHistoryItem } from './users'

@@ -69,7 +69,7 @@
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
-import { userAPI } from '@/api'
+import { userAPI } from '@/api/user'
 
 // ProfilePasswordForm.vue submits authenticated password changes from the profile security
 // section. Local checks require matching replacement fields and the minimum password length

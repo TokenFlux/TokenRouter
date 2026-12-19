@@ -9,7 +9,7 @@ import { useAdminSettingsStore } from '@/stores/adminSettings'
 const mockGetSettings = vi.fn()
 const mockGetPaymentConfig = vi.fn()
 
-vi.mock('@/api', () => ({
+vi.mock('@/api/admin', () => ({
   adminAPI: {
     settings: {
       getSettings: (...args: unknown[]) => mockGetSettings(...args),

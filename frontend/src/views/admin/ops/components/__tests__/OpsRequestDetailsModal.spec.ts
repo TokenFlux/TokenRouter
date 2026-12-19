@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import OpsRequestDetailsModal from '../OpsRequestDetailsModal.vue'
 import Pagination from '@/components/common/Pagination.vue'
-import { formatDateTime } from '../../utils/opsFormatters'
+import { formatDateTime } from '@/components/ops/opsErrorFormatting'
 
 // OpsRequestDetailsModal.spec.ts checks request-detail query intervals against
 // their displayed labels using a fixed clock. Mounted pagination and prop
@@ -13,7 +13,9 @@ import { formatDateTime } from '../../utils/opsFormatters'
 // controlled result counts to the mounted request dialog.
 const listRequestDetails = vi.hoisted(() => vi.fn())
 vi.mock('@/api/admin/ops', () => ({ opsAPI: { listRequestDetails } }))
-vi.mock('@/stores', () => ({ useAppStore: () => ({ showError: vi.fn() }) }))
+vi.mock('@/stores/app', () => ({
+  useAppStore: () => ({ showError: vi.fn() }),
+}))
 vi.mock('@/composables/useClipboard', () => ({
   useClipboard: () => ({ copyToClipboard: vi.fn() }),
 }))

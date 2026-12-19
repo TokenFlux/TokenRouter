@@ -50,7 +50,10 @@ import SettingsSection from '@/components/common/settings/SettingsSection.vue'
 import SettingsSegmented from '@/components/common/settings/SettingsSegmented.vue'
 import { vContentReveal } from '@/directives/contentReveal'
 import type { ModelMappingRow } from '@/utils/modelMappingRules'
-import type { SyncUpstreamModelsResult, SyncUpstreamPreviewParams } from '@/api/admin/providers'
+import type {
+  SyncUpstreamModelsResult,
+  SyncUpstreamPreviewParams,
+} from '@/api/admin/providers.types'
 import ModelWhitelistSelector from '../ModelWhitelistSelector.vue'
 import ProviderModelMappingEditor from '../ProviderModelMappingEditor.vue'
 

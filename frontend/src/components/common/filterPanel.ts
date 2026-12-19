@@ -1,6 +1,6 @@
 import type { ComputedRef, InjectionKey, Ref } from 'vue'
 import type { IconName } from '@/components/icons/registry'
-import type { SelectOption } from './Select.vue'
+import type { SelectOption } from '@/types/ui'
 
 // filterPanel.ts defines the injected connections between a filter panel, its
 // collapsible fields, and the option lists inside those fields, plus the value and

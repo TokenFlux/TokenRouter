@@ -74,7 +74,7 @@ import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import type { IconName } from '@/components/icons/registry'
 import FilterTextInput from './FilterTextInput.vue'
-import type { SelectOption } from './Select.vue'
+import type { SelectOption } from '@/types/ui'
 import {
   FILTER_FIELD_KEY,
   type FilterDotColor,

@@ -47,7 +47,7 @@ const response = {
   ops_status: { phase: 'idle', lag_seconds: 0, last_duration_ms: 120 },
 }
 
-vi.mock('@/api', () => ({
+vi.mock('@/api/admin', () => ({
   adminAPI: {
     settings: {
       getPreAggregationSettings: getSettings,
@@ -57,7 +57,7 @@ vi.mock('@/api', () => ({
   },
 }))
 
-vi.mock('@/stores', () => ({
+vi.mock('@/stores/app', () => ({
   useAppStore: () => ({ showError, showSuccess }),
 }))
 

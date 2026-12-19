@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { usePaymentStore } from '@/stores/payment'
 import { useSubscriptionStore } from '@/stores/subscriptions'
-import { useAppStore } from '@/stores'
+import { useAppStore } from '@/stores/app'
 import type {
   BillingInfo,
   CheckoutInfoResponse,

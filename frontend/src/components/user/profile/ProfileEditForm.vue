@@ -34,7 +34,7 @@ import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
-import { userAPI } from '@/api'
+import { userAPI } from '@/api/user'
 
 // ProfileEditForm.vue edits the profile username and publishes the returned account record
 // to the auth store. Parent profile changes resynchronize the local draft, while submission

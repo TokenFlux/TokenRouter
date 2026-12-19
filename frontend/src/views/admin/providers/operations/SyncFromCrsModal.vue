@@ -272,7 +272,7 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
-import type { PreviewFromCRSResult } from '@/api/admin/providers'
+import type { PreviewFromCRSResult } from '@/api/admin/providers.types'
 
 /**
  * SyncFromCrsModal.vue previews and imports providers from a CRS installation using

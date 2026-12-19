@@ -96,7 +96,7 @@
                     {{
                       t('admin.providers.batchAddEffortSelectedCount', {
                         count: batchSelectedEfforts.length,
-                        total: REASONING_EFFORT_VALUES.length,
+                        total: defaultReasoningEfforts.length,
                       })
                     }}
                   </span>
@@ -126,7 +126,7 @@
               </div>
               <div class="flex flex-wrap gap-1.5">
                 <button
-                  v-for="level in REASONING_EFFORT_VALUES"
+                  v-for="level in defaultReasoningEfforts"
                   :key="level"
                   type="button"
                   :aria-pressed="batchSelectedEfforts.includes(level)"
@@ -291,13 +291,12 @@ import Select from '@/components/common/Select.vue'
 import SettingToggleRow from '@/components/common/settings/SettingToggleRow.vue'
 import SettingsSubpanel from '@/components/common/settings/SettingsSubpanel.vue'
 import Icon from '@/components/icons/Icon.vue'
+import { defaultReasoningEfforts, type ReasoningEffortValue } from '@/api/modelAttributes.types'
 import {
-  REASONING_EFFORT_VALUES,
   WILDCARD_ONLY_RULES,
   normalizeReasoningEffortValue,
   validateModelMappingRows,
   type ModelMappingRow,
-  type ReasoningEffortValue,
 } from '@/utils/modelMappingRules'
 
 // ProviderModelMappingEditor.vue connects provider model mapping labels, wildcard
@@ -357,7 +356,7 @@ const batchSelectedEfforts = ref<ReasoningEffortValue[]>([...DEFAULT_BATCH_EFFOR
 // the empty default first followed by all canonical reasoning effort wire labels.
 const effortOptions = computed(() => [
   { value: '', label: t('admin.providers.effortScopeAny') },
-  ...REASONING_EFFORT_VALUES.map((level) => ({ value: level, label: level })),
+  ...defaultReasoningEfforts.map((level) => ({ value: level, label: level })),
 ])
 
 // hasEffortMappings reports whether any row currently scopes a recognized reasoning
@@ -484,14 +483,14 @@ const removeEffortRow = (index: number) => {
 }
 
 // toggleBatchEffort adds or removes one reasoning effort level in the batch generator
-// draft. Newly enabled levels are reordered to match REASONING_EFFORT_VALUES so generated
+// draft. Newly enabled levels are reordered to match defaultReasoningEfforts so generated
 // rows always follow canonical effort order.
 const toggleBatchEffort = (level: ReasoningEffortValue) => {
   if (batchSelectedEfforts.value.includes(level)) {
     batchSelectedEfforts.value = batchSelectedEfforts.value.filter((item) => item !== level)
     return
   }
-  batchSelectedEfforts.value = REASONING_EFFORT_VALUES.filter(
+  batchSelectedEfforts.value = defaultReasoningEfforts.filter(
     (item) => item === level || batchSelectedEfforts.value.includes(item),
   )
 }
@@ -503,7 +502,7 @@ const selectCommonBatchEfforts = () => {
 
 // selectAllBatchEfforts selects every canonical reasoning effort level.
 const selectAllBatchEfforts = () => {
-  batchSelectedEfforts.value = [...REASONING_EFFORT_VALUES]
+  batchSelectedEfforts.value = [...defaultReasoningEfforts]
 }
 
 // applyBatchEffortRules appends cloned batchPendingRows to modelValue and emits add for

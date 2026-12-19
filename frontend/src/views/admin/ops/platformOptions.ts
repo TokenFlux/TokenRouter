@@ -1,4 +1,4 @@
-import type { SelectOption } from '@/components/common/Select.vue'
+import type { SelectOption } from '@/types/ui'
 import { CONCRETE_PLATFORM_OPTIONS } from '@/constants/platforms'
 
 // platformOptions.ts builds the platform selector used by the Ops dashboard

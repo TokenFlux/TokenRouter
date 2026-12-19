@@ -41,8 +41,6 @@ import type {
  * and realtime traffic endpoints.
  */
 
-export type * from './ops.types'
-
 /**
  * getConcurrencyStats retrieves observed concurrency for an optional platform
  * and group. A platform is forwarded when truthy; the group filter is sent only

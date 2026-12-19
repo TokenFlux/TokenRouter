@@ -225,7 +225,9 @@ import { useClipboard } from '@/composables/useClipboard'
 import { useDialogLifecycle } from '@/composables/useDialogLifecycle'
 import { useMarketplaceModelIndex } from '@/composables/useMarketplaceModelIndex'
 import { vSegmented } from '@/directives/segmented'
-import { useAdminSettingsStore, useAppStore, useAuthStore } from '@/stores'
+import { useAdminSettingsStore } from '@/stores/adminSettings'
+import { useAppStore } from '@/stores/app'
+import { useAuthStore } from '@/stores/auth'
 
 // GlobalSearchPalette.vue is the command palette opened from the header search entry or
 // with Command+K, Control+K, or "/". One input searches marketplace models, the pages

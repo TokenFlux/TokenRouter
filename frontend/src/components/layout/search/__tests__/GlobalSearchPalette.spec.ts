@@ -46,7 +46,7 @@ vi.mock('vue-router', () => ({
   useRoute: () => route,
   useRouter: () => ({ push: state.push }),
 }))
-vi.mock('@/stores', () => ({
+vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
     get cachedPublicSettings() {
       return settings
@@ -54,7 +54,13 @@ vi.mock('@/stores', () => ({
     backendModeEnabled: false,
     docUrl: '',
   }),
+}))
+
+vi.mock('@/stores/auth', () => ({
   useAuthStore: () => auth,
+}))
+
+vi.mock('@/stores/adminSettings', () => ({
   useAdminSettingsStore: () => ({
     customMenuItems: [],
     paymentEnabled: false,
@@ -67,11 +73,13 @@ vi.mock('@/api/marketplace', () => ({
   getMarketplaceModels: state.getPublic,
   getAvailableMarketplaceModels: state.getAvailable,
 }))
-vi.mock('@/i18n', () => ({
+vi.mock('@/i18n/catalog', () => ({
   availableLocales: [
     { code: 'en', name: 'English' },
     { code: 'zh-Hans', name: '简体中文' },
   ],
+}))
+vi.mock('@/i18n', () => ({
   setLocale: vi.fn(),
 }))
 vi.mock('@/composables/useClipboard', () => ({

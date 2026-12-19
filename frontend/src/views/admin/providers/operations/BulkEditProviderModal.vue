@@ -807,7 +807,8 @@ import {
   ALL_CLAUDE_CODE_CLIENT_TYPES,
   normalizeClaudeCodeClientTypes,
   type ClaudeCodeClientType,
-} from '@/api/admin/providers.types'
+  type ResponsesImagePolicy,
+} from '@/api/groups.types'
 import {
   IMAGE_MODE_FIELDS,
   imageStreamModeOptions,
@@ -878,11 +879,7 @@ import {
 import GrokBaseUrlPresets from '@/components/provider/GrokBaseUrlPresets.vue'
 import { RESPONSES_WS_POOLED, responsesWSConnectionHint } from '@/utils/responsesWsConnection'
 import type { ResponsesWSConnectionMode } from '@/utils/responsesWsConnection'
-import {
-  applyCodexImageToolMode,
-  applyCodexImageResponsesModel,
-  type CodexImageToolMode,
-} from '@/utils/codexImageToolMode'
+import { applyCodexImageToolMode, applyCodexImageResponsesModel } from '@/utils/codexImageToolMode'
 
 /**
  * BulkEditProviderModal.vue constructs opt-in patches for explicitly selected providers or a
@@ -1313,7 +1310,7 @@ const openaiPassthroughEnabled = ref(false)
  * explicitly applied to eligible OpenAI OAuth targets.
  */
 const openaiFlattenNamespacesEnabled = ref(false)
-const codexImageToolMode = ref<CodexImageToolMode>('inherit')
+const codexImageToolMode = ref<ResponsesImagePolicy>('inherit')
 
 /**
  * Continuation support, WebSocket modes, client policy, and auto-pause drafts remain distinct

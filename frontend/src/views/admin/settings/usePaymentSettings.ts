@@ -1,11 +1,11 @@
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { adminAPI } from '@/api'
-import type { PaymentMethodFeeConfig } from '@/api/admin/settings'
+import { adminAPI } from '@/api/admin'
+import type { PaymentMethodFeeConfig } from '@/api/admin/settings.types'
 import type { ProviderInstance } from '@/api/payment.types'
 import PaymentProviderDialog from '@/components/admin/payment/PaymentProviderDialog.vue'
 import { extractI18nErrorMessage } from '@/utils/apiError'
-import { useAppStore } from '@/stores'
+import { useAppStore } from '@/stores/app'
 import {
   DEFAULT_PAYMENT_CURRENCY,
   PAYMENT_CURRENCY_OPTIONS,
@@ -90,12 +90,12 @@ export function usePaymentSettings(
   const paymentGuideHref =
     'https://github.com/TokenFlux/TokenRouter/blob/main/docs/guides/payments/configuration.md'
 
-  // paymentMethodFeeOptions lists the visible payment methods with reactive localized
-  // labels for per-method fee override rows.
+  // paymentMethodFeeOptions lists the visible payment methods permitted by backend
+  // per-method fee validation with reactive localized labels.
   const paymentMethodFeeOptions = computed(() => [
-    { value: 'stripe', label: 'Stripe' },
-    { value: 'alipay', label: '支付宝' },
-    { value: 'wxpay', label: '微信支付' },
+    { value: 'stripe', label: t('payment.methods.stripe') },
+    { value: 'alipay', label: t('payment.methods.alipay') },
+    { value: 'wxpay', label: t('payment.methods.wxpay') },
     { value: 'epusdt', label: t('admin.settings.payment.providerEPUSDT') },
     { value: 'infini', label: t('admin.settings.payment.providerInfini') },
   ])

@@ -144,6 +144,8 @@ const typeLabel = computed(() => {
       return 'Token'
     case 'apikey':
       return 'Key'
+    case 'upstream':
+      return 'Upstream'
     case 'bedrock':
       return 'AWS'
     case 'service_account':

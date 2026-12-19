@@ -124,7 +124,7 @@ const localeRef = await vi.hoisted(async () => {
   return ref('zh-CN')
 })
 
-vi.mock('@/api', () => ({
+vi.mock('@/api/admin', () => ({
   adminAPI: {
     settings: {
       getSettings,
@@ -171,7 +171,7 @@ vi.mock('@/api/marketplace', () => ({
   getMarketplaceStats,
 }))
 
-vi.mock('@/stores', () => ({
+vi.mock('@/stores/app', () => ({
   // useAppStore exposes notification and public settings spies to the mounted page.
   useAppStore: () => ({
     showError,
@@ -298,6 +298,9 @@ vi.mock('vue-i18n', async () => {
     'admin.settings.paymentVisibleMethods.sourceRequiredError':
       '{title} 已启用，请先选择支付来源。',
     'admin.settings.payment.configGuide': '查看支付配置说明',
+    'payment.methods.stripe': 'Stripe',
+    'payment.methods.alipay': '支付宝',
+    'payment.methods.wxpay': '微信支付',
     'admin.settings.gatewaySections.label': '网关设置分类',
     'admin.settings.gatewaySections.general': '通用',
     'admin.settings.gatewaySections.anthropic': 'Anthropic',

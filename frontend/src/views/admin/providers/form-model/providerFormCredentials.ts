@@ -41,13 +41,10 @@ import { normalizeProviderSchedulingThresholdOverride } from './providerFormHydr
 // per-provider scheduling threshold writes null so backend credential merging
 // removes the stored override.
 
-// ProviderEditPatch is the API request populated by the edit dialog's serializers.
-export type ProviderEditPatch = UpdateProviderRequest
-
 // buildProviderBasePatch maps the shared draft to the fields accepted by the
 // provider update endpoint. Platform belongs to the creation request. The edit
 // dialog can add credentials and settings to the returned request before submission.
-export function buildProviderBasePatch(draft: ProviderFormDraft): ProviderEditPatch {
+export function buildProviderBasePatch(draft: ProviderFormDraft): UpdateProviderRequest {
   const { form } = draft
   const factor = form.load_factor
 
@@ -115,7 +112,7 @@ export function stripRetiredProtocolFields(
 // array stays empty.
 export function applyProviderProtocolPatch(
   provider: Provider,
-  patch: ProviderEditPatch,
+  patch: UpdateProviderRequest,
   selected: ProtocolID[] | undefined,
   fallback: ProtocolID[],
 ) {

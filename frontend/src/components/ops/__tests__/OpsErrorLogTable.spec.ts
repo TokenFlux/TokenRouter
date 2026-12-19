@@ -4,7 +4,7 @@ import { mount } from '@vue/test-utils'
 import OpsErrorLogTable from '../OpsErrorLogTable.vue'
 import zhLocale from '@/i18n/locales/zh'
 import enLocale from '@/i18n/locales/en'
-import type { OpsErrorLog } from '@/api/admin/ops'
+import type { OpsErrorLog } from '@/api/admin/ops.types'
 
 // OpsErrorLogTable.spec.ts checks recorded user, API-key, and provider
 // identities in error rows and verifies required locale keys. Mounted table

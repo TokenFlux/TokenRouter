@@ -1,4 +1,4 @@
-import type { OpsSeverity } from '@/api/admin/ops'
+import type { OpsSeverity } from '@/api/admin/ops.types'
 
 /**
  * opsErrorFormatting.ts formats severity badge classes and compact local

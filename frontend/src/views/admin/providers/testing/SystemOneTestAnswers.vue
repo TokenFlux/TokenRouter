@@ -194,7 +194,7 @@
 import { computed, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import SettingsNotice from '@/components/common/settings/SettingsNotice.vue'
-import { Icon } from '@/components/icons'
+import Icon from '@/components/icons/Icon.vue'
 import type {
   SystemOneTestPayload,
   SystemOneTestPreview,

@@ -61,7 +61,7 @@
         </label>
         <div v-if="modelValue[field] !== undefined" class="flex flex-wrap gap-3">
           <label
-            v-for="modality in attributeModalities"
+            v-for="modality in MODEL_MODALITIES"
             :key="modality"
             class="flex items-center gap-2 text-sm"
           >
@@ -95,9 +95,9 @@ import ModelCapabilityFields from './ModelCapabilityFields.vue'
 import {
   attributeCapabilities,
   attributeLimits,
-  attributeModalities,
   type ModelAttributes,
 } from '@/api/modelAttributes.types'
+import { MODEL_MODALITIES } from '@/api/models.types'
 
 // ModelAttributesFields.vue edits model attribute overrides with inherited values shown beside
 // controls. Omitted keys inherit catalog or platform attributes, while false and empty

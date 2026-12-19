@@ -87,8 +87,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { Provider } from '@/api/admin/providers.types'
-import { refreshOpenAIQuota, type OpenAIQuotaUsage } from '@/api/admin/providers'
+import type { OpenAIQuotaUsage, Provider } from '@/api/admin/providers.types'
+import { refreshOpenAIQuota } from '@/api/admin/providers'
 import Icon from '@/components/icons/Icon.vue'
 
 /**

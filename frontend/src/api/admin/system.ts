@@ -1,4 +1,5 @@
-import { apiClient, buildGatewayUrl } from '../client'
+import { apiClient } from '../client'
+import { buildGatewayUrl } from '@/api/url'
 import {
   executeIdempotent,
   fingerprintIdempotencyPayload,

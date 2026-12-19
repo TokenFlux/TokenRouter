@@ -148,7 +148,7 @@ import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
 import UserBreakdownSubTable from './UserBreakdownSubTable.vue'
 import { externalTooltipHandler, hideExternalTooltip } from '@/utils/chartExternalTooltip'
 import { CHART_PALETTE } from '@/composables/useChartTheme'
-import type { GroupStat } from '@/api/usage.types'
+import type { DistributionMetric, GroupStat } from '@/api/usage.types'
 import type { UserBreakdownItem } from '@/api/admin/dashboard.types'
 import { getUserBreakdown } from '@/api/admin/dashboard'
 import { formatTokens } from '@/utils/format'
@@ -166,10 +166,6 @@ onBeforeUnmount(hideExternalTooltip)
 // labels for the active application settings.
 const { t } = useI18n()
 const { prefixBalanceSymbol, usdUnitSymbol } = useBalanceDisplay()
-
-// DistributionMetric selects the usage quantity used for chart ordering.
-// tokens uses total_tokens, while actual_cost uses the recorded actual charge.
-type DistributionMetric = 'tokens' | 'actual_cost'
 
 // props supplies parent-owned aggregate arrays and controlled display choices; defaults
 // keep the standard dashboard distribution presentation available.

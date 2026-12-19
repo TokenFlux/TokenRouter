@@ -1841,6 +1841,7 @@ import {
   supportsClaudeCodeClientRestriction,
   supportsProviderSchedulingThresholdOverridePlatform,
   supportsTLSFingerprintCapability,
+  type ProviderCreateCategory,
 } from '../form-model/providerFormDraft'
 import {
   applyAntigravityPolicyCredentials,
@@ -1891,6 +1892,7 @@ import type {
   ProviderPlatform,
   ProviderType,
   CreateProviderRequest,
+  SyncUpstreamModelsResult,
 } from '@/api/admin/providers.types'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Select from '@/components/common/Select.vue'
@@ -1934,7 +1936,6 @@ import {
 import { vSegmented } from '@/directives/segmented'
 import { platformIconClass, platformLabel, platformTextClass } from '@/utils/platformColors'
 import { resolveUpstreamUsageConfig } from '@/utils/upstreamUsage'
-import type { SyncUpstreamModelsResult } from '@/api/admin/providers'
 import { applyInterceptWarmup } from '@/components/provider/credentialsBuilder'
 import {
   applyHeaderOverride,
@@ -2274,9 +2275,7 @@ const oauthFlowRef = ref<OAuthFlowExposed | null>(null)
 // resetForm restores their defaults when the parent hides the creation dialog.
 const step = ref(1)
 const submitting = ref(false)
-const providerCategory = ref<'oauth-based' | 'apikey' | 'bedrock' | 'service_account'>(
-  'oauth-based',
-) // UI selection for provider category
+const providerCategory = ref<ProviderCreateCategory>('oauth-based') // UI selection for provider category
 const addMethod = ref<AddMethod>('oauth') // For oauth-based: 'oauth' or 'setup-token'
 
 // OpenCode model protocol tables belong to this dialog and are saved with its credential payload.

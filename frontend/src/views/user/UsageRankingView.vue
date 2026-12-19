@@ -173,12 +173,8 @@ import {
   type PropType,
 } from 'vue'
 import { useI18n } from 'vue-i18n'
-import {
-  usageAPI,
-  type UsageRankingItem,
-  type UsageRankingResponse,
-  type UsageRankingSortBy,
-} from '@/api/usage'
+import { usageAPI, type UsageRankingItem, type UsageRankingResponse } from '@/api/usage'
+import type { UsageRankingSortBy } from '@/api/usage.types'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 import DateRangePicker from '@/components/common/DateRangePicker.vue'

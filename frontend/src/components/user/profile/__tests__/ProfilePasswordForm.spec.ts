@@ -14,7 +14,7 @@ const { changePasswordMock, showSuccessMock, showErrorMock } = vi.hoisted(() => 
   showErrorMock: vi.fn(),
 }))
 
-vi.mock('@/api', () => ({
+vi.mock('@/api/user', () => ({
   userAPI: {
     changePassword: changePasswordMock,
   },

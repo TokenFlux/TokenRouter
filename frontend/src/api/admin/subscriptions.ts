@@ -6,6 +6,7 @@ import {
 } from '../idempotency'
 import type {
   UserSubscription,
+  SubscriptionStatus,
   AssignSubscriptionRequest,
   ExtendSubscriptionRequest,
 } from '@/api/subscriptions.types'
@@ -27,7 +28,7 @@ export async function list(
   page: number = 1,
   pageSize: number = 20,
   filters?: {
-    status?: 'active' | 'pending' | 'expired' | 'suspended' | 'revoked' // Current server-reported status.
+    status?: SubscriptionStatus // Current server-reported status.
     user_id?: number // Owning user identifier.
     plan_id?: number // Subscription plan identifier.
     platform?: string // Provider platform identifier.
