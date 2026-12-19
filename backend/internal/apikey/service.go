@@ -59,6 +59,9 @@ const (
 	KeyApiKeyLimitUpperBound = 1_000_000_000_000
 	// KeyApiKeyLastUsedFailBackoff delays retries after database errors to bound synchronous writes.
 	KeyApiKeyLastUsedFailBackoff = 5 * time.Second
+	// maxUnavailableFallbackHops caps multi-hop unavailable_fallback_group_id traversal
+	// so degenerate chains cannot perform unbounded repository lookups.
+	maxUnavailableFallbackHops = 16
 )
 
 // Configuration and credential errors carry stable response identities for
@@ -1450,34 +1453,73 @@ func (s *APIKeyService) SelectCompositeGroupForRequest(ctx context.Context, apiK
 	return prepared, nil
 }
 
-// KeyApplyExplicitGroupFallback returns an eligible configured
-// unavailable-group view or the supplied Key unchanged. Missing binding or
-// dependency, disabled selection, active or deleted groups and unusable targets
-// skip resolution. A nonnil Key requires a usable service receiver before its
-// group dependency is inspected. Target permission or read failure retains the
-// prior view so later gateway admission can reject or handle its current state.
-// Successful resolution returns a copied Key with the target binding;
-// subsequent subscription and protocol admission evaluate that target.
+// KeyApplyExplicitGroupFallback follows the configured
+// unavailable_fallback_group_id chain until it reaches an eligible active group,
+// or returns the supplied Key unchanged. Missing binding or dependency, disabled
+// fallback, active or deleted groups, cycles, hop-limit exhaustion, unbound
+// composite targets, and unauthorized or unreadable hops stop traversal and
+// retain the prior view so later gateway admission handles its current state.
+//
+// Traversal only advances across non-deleted, unavailable groups via
+// UnavailableFallbackGroupID (never FallbackGroupID) and stops immediately at
+// the first active group even if the payer is forbidden to bind it. Successful
+// resolution returns a copied Key bound to that active target with its
+// refreshed payer RPM override; subsequent subscription and protocol admission
+// evaluate that target.
 func (s *APIKeyService) KeyApplyExplicitGroupFallback(ctx context.Context, apiKey *APIKey) *APIKey {
-	if apiKey == nil || s.groupRepo == nil || apiKey.GroupID == nil || apiKey.Group == nil || !apiKey.FallbackWhenGroupUnavailable {
+	if s == nil || apiKey == nil || s.groupRepo == nil || apiKey.GroupID == nil || apiKey.Group == nil || !apiKey.FallbackWhenGroupUnavailable {
 		return apiKey
 	}
 	current := apiKey.Group
 	if current.IsActive() || strings.EqualFold(current.Status, "deleted") {
 		return apiKey
 	}
-	targetID := current.UnavailableFallbackGroupID
-	if targetID == nil || *targetID <= 0 || *targetID == current.ID {
-		return apiKey
+	visited := map[int64]struct{}{current.ID: {}}
+	if *apiKey.GroupID > 0 {
+		visited[*apiKey.GroupID] = struct{}{}
 	}
-	// Attempt the configured target under runtime binding and payer rules;
-	// resolution failure keeps the current view available for subsequent admission
-	// decisions.
-	resolved, err := s.ResolveRuntimeGroup(ctx, apiKey, *targetID)
-	if err != nil {
-		return apiKey
+	var payer *User
+	for range maxUnavailableFallbackHops {
+		if ctx != nil && ctx.Err() != nil {
+			return apiKey
+		}
+		targetID := current.UnavailableFallbackGroupID
+		if targetID == nil || *targetID <= 0 {
+			return apiKey
+		}
+		nextID := *targetID
+		if _, seen := visited[nextID]; seen {
+			return apiKey
+		}
+		visited[nextID] = struct{}{}
+		if !apiKey.AllowsRuntimeGroup(nextID) {
+			return apiKey
+		}
+		nextGroup, err := s.groupRepo.GetByIDLite(ctx, nextID)
+		if err != nil || nextGroup == nil || strings.EqualFold(nextGroup.Status, "deleted") {
+			return apiKey
+		}
+		if payer == nil {
+			payer, err = s.KeyBillingUserForAPIKey(ctx, apiKey)
+			if err != nil || payer == nil {
+				return apiKey
+			}
+		}
+		if !s.KeyCanUserBindGroupInternal(payer, nextGroup) {
+			return apiKey
+		}
+		if nextGroup.IsActive() {
+			resolved := CopyAPIKey(apiKey)
+			resolved.GroupID = &nextID
+			resolved.Group = nextGroup
+			payerCopy := *payer
+			resolved.User = &payerCopy
+			s.KeyRefreshFallbackUserGroupRPMOverride(ctx, resolved, nextID)
+			return resolved
+		}
+		current = nextGroup
 	}
-	return resolved
+	return apiKey
 }
 
 // KeyRefreshFallbackUserGroupRPMOverride clears the previous group's payer RPM

@@ -423,10 +423,10 @@ func (r *KeyStore) GetByKey(ctx context.Context, key string) (*keycore.APIKey, e
 
 // GetByKeyForAuth loads the selected Key, creator-user and ordinary-group columns
 // used for authentication, plus ordered composite groups. Missing records
-// return ErrAPIKeyNotFound. Ordinary-group fields outside its select list
-// retain zero values during view conversion, while composite group
-// relationships use their full load path. In particular, ordinary queries leave
-// UnavailableFallbackGroupID unset because it is outside this select list.
+// return ErrAPIKeyNotFound. Ordinary groups are projected through
+// keyAuthGroupSelectFields (including UnavailableFallbackGroupID) and mapped by
+// authGroupEntityToKeyView, while composite group relationships use their full
+// load path.
 func (r *KeyStore) GetByKeyForAuth(ctx context.Context, key string) (*keycore.APIKey, error) {
 	m, err := r.KeyActiveQuery().
 		Where(apikey.KeyEQ(key)).
@@ -495,7 +495,7 @@ func (r *KeyStore) GetByKeyForAuth(ctx context.Context, key string) (*keycore.AP
 		}
 		return nil, err
 	}
-	return KeyApiKeyEntityToService(m), nil
+	return keyEntityToService(m, true), nil
 }
 
 // Update writes the configuration and reset columns selected by fields on a
@@ -1265,6 +1265,10 @@ func (r *KeyStore) UpdateLastUsed(ctx context.Context, id int64, usedAt time.Tim
 // data. Missing or unloaded composite edges leave the default slice, while
 // loaded empty edges produce an allocated empty binding list.
 func KeyApiKeyEntityToService(m *dbent.APIKey) *keycore.APIKey {
+	return keyEntityToService(m, false)
+}
+
+func keyEntityToService(m *dbent.APIKey, authGroupOnly bool) *keycore.APIKey {
 	if m == nil {
 		return nil
 	}
@@ -1329,7 +1333,11 @@ func KeyApiKeyEntityToService(m *dbent.APIKey) *keycore.APIKey {
 		}
 	}
 	if m.Edges.Group != nil {
-		out.Group = groupEntityToKeyView(m.Edges.Group)
+		if authGroupOnly {
+			out.Group = authGroupEntityToKeyView(m.Edges.Group)
+		} else {
+			out.Group = groupEntityToKeyView(m.Edges.Group)
+		}
 	}
 	if rows, err := m.Edges.CompositeGroupsOrErr(); err == nil {
 		out.CompositeGroups = make([]keycore.APIKeyCompositeGroup, 0, len(rows))

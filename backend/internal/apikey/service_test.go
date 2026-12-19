@@ -122,6 +122,12 @@ type authPreparationCache struct {
 	published []*APIKeyAuthCacheEntry // captured shared cache entries
 }
 
+type fallbackChainGroupRepo struct {
+	routing.GroupRepository
+	groups map[int64]*routing.Group
+	reads  []int64
+}
+
 // TestAPIKeyService_GetByKey_PreparationAcrossLoadPaths exercises ordinary and
 // composite credentials through cached, loaded and rejected-snapshot paths.
 // It protects fallback precedence, permission errors, IP preparation, snapshot
@@ -1101,4 +1107,252 @@ func (c *dailyUsageCalendarCache) SetDailyUsageExpiry(_ context.Context, key str
 	}
 	c.ttl = ttl
 	return nil
+}
+
+func (r *fallbackChainGroupRepo) GetByIDLite(_ context.Context, id int64) (*routing.Group, error) {
+	r.reads = append(r.reads, id)
+	g, ok := r.groups[id]
+	if !ok {
+		return nil, routing.ErrGroupNotFound
+	}
+	return g, nil
+}
+
+// TestKeyApplyExplicitGroupFallback_ChainAndCycleDetection verifies ordinary
+// single-hop fallback, multi-hop unavailable chains, cycle termination, hop
+// bounds, and guards that stop chaining through deleted, unauthorized, active,
+// or unbound composite groups.
+func TestKeyApplyExplicitGroupFallback_ChainAndCycleDetection(t *testing.T) {
+	t.Run("ordinary single hop reads target once", func(t *testing.T) {
+		repo := &fallbackChainGroupRepo{
+			groups: map[int64]*routing.Group{
+				2: {ID: 2, Name: "active-backup", Status: routing.StatusActive},
+			},
+		}
+		oldRPM := 15
+		key := &APIKey{
+			ID:                           1,
+			UserID:                       7,
+			GroupID:                      new(int64(1)),
+			FallbackWhenGroupUnavailable: true,
+			Group:                        &routing.Group{ID: 1, Status: routing.StatusDisabled, UnavailableFallbackGroupID: new(int64(2))},
+			User:                         &User{ID: 7, Status: StatusActive, UserGroupRPMOverride: &oldRPM},
+		}
+		svc := &APIKeyService{groupRepo: repo}
+		resolved := svc.KeyApplyExplicitGroupFallback(context.Background(), key)
+		require.NotSame(t, key, resolved)
+		require.Equal(t, int64(2), *resolved.GroupID)
+		require.Equal(t, "active-backup", resolved.Group.Name)
+		require.Nil(t, resolved.User.UserGroupRPMOverride)
+		require.Equal(t, []int64{2}, repo.reads)
+		require.Equal(t, int64(1), *key.GroupID)
+		require.Equal(t, oldRPM, *key.User.UserGroupRPMOverride)
+	})
+
+	t.Run("multi hop across disabled groups reaches active terminal", func(t *testing.T) {
+		repo := &fallbackChainGroupRepo{
+			groups: map[int64]*routing.Group{
+				2: {ID: 2, Status: routing.StatusDisabled, UnavailableFallbackGroupID: new(int64(3))},
+				3: {ID: 3, Status: routing.StatusDisabled, UnavailableFallbackGroupID: new(int64(4))},
+				4: {ID: 4, Name: "final", Status: routing.StatusActive},
+			},
+		}
+		key := &APIKey{
+			ID:                           1,
+			UserID:                       7,
+			GroupID:                      new(int64(1)),
+			FallbackWhenGroupUnavailable: true,
+			Group:                        &routing.Group{ID: 1, Status: routing.StatusDisabled, UnavailableFallbackGroupID: new(int64(2))},
+			User:                         &User{ID: 7, Status: StatusActive},
+		}
+		svc := &APIKeyService{groupRepo: repo}
+		resolved := svc.KeyApplyExplicitGroupFallback(context.Background(), key)
+		require.Equal(t, int64(4), *resolved.GroupID)
+		require.Equal(t, "final", resolved.Group.Name)
+		require.Equal(t, []int64{2, 3, 4}, repo.reads)
+	})
+
+	t.Run("stops on two-node and three-node cycles", func(t *testing.T) {
+		for _, tc := range []struct {
+			name      string
+			groups    map[int64]*routing.Group
+			wantReads []int64
+		}{
+			{
+				name:      "self loop",
+				groups:    map[int64]*routing.Group{},
+				wantReads: nil,
+			},
+			{
+				name: "two node cycle",
+				groups: map[int64]*routing.Group{
+					2: {ID: 2, Status: routing.StatusDisabled, UnavailableFallbackGroupID: new(int64(1))},
+				},
+				wantReads: []int64{2},
+			},
+			{
+				name: "three node cycle returning to intermediate",
+				groups: map[int64]*routing.Group{
+					2: {ID: 2, Status: routing.StatusDisabled, UnavailableFallbackGroupID: new(int64(3))},
+					3: {ID: 3, Status: routing.StatusDisabled, UnavailableFallbackGroupID: new(int64(2))},
+				},
+				wantReads: []int64{2, 3},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				nextID := int64(2)
+				if tc.name == "self loop" {
+					nextID = 1
+				}
+				repo := &fallbackChainGroupRepo{groups: tc.groups}
+				key := &APIKey{
+					ID:                           1,
+					UserID:                       7,
+					GroupID:                      new(int64(1)),
+					FallbackWhenGroupUnavailable: true,
+					Group:                        &routing.Group{ID: 1, Status: routing.StatusDisabled, UnavailableFallbackGroupID: &nextID},
+					User:                         &User{ID: 7, Status: StatusActive},
+				}
+				svc := &APIKeyService{groupRepo: repo}
+				resolved := svc.KeyApplyExplicitGroupFallback(context.Background(), key)
+				require.Same(t, key, resolved)
+				require.Equal(t, tc.wantReads, repo.reads)
+			})
+		}
+	})
+
+	t.Run("stops after maxUnavailableFallbackHops", func(t *testing.T) {
+		groups := make(map[int64]*routing.Group)
+		for i := int64(2); i <= int64(maxUnavailableFallbackHops+1); i++ {
+			next := i + 1
+			groups[i] = &routing.Group{ID: i, Status: routing.StatusDisabled, UnavailableFallbackGroupID: &next}
+		}
+		groups[int64(maxUnavailableFallbackHops+2)] = &routing.Group{ID: int64(maxUnavailableFallbackHops + 2), Status: routing.StatusActive}
+
+		repo := &fallbackChainGroupRepo{groups: groups}
+		key := &APIKey{
+			ID:                           1,
+			UserID:                       7,
+			GroupID:                      new(int64(1)),
+			FallbackWhenGroupUnavailable: true,
+			Group:                        &routing.Group{ID: 1, Status: routing.StatusDisabled, UnavailableFallbackGroupID: new(int64(2))},
+			User:                         &User{ID: 7, Status: StatusActive},
+		}
+		svc := &APIKeyService{groupRepo: repo}
+		resolved := svc.KeyApplyExplicitGroupFallback(context.Background(), key)
+		require.Same(t, key, resolved)
+		require.Len(t, repo.reads, maxUnavailableFallbackHops)
+	})
+
+	t.Run("does not traverse past deleted forbidden active client-only or unbound composite groups", func(t *testing.T) {
+		for _, tc := range []struct {
+			name      string
+			composite bool
+			groups    map[int64]*routing.Group
+			wantReads []int64
+		}{
+			{
+				name: "deleted intermediate",
+				groups: map[int64]*routing.Group{
+					2: {ID: 2, Status: "deleted", UnavailableFallbackGroupID: new(int64(3))},
+					3: {ID: 3, Status: routing.StatusActive},
+				},
+				wantReads: []int64{2},
+			},
+			{
+				name: "forbidden exclusive intermediate",
+				groups: map[int64]*routing.Group{
+					2: {ID: 2, Status: routing.StatusDisabled, IsExclusive: true, UnavailableFallbackGroupID: new(int64(3))},
+					3: {ID: 3, Status: routing.StatusActive},
+				},
+				wantReads: []int64{2},
+			},
+			{
+				name: "forbidden active intermediate",
+				groups: map[int64]*routing.Group{
+					2: {ID: 2, Status: routing.StatusActive, IsExclusive: true, UnavailableFallbackGroupID: new(int64(3))},
+					3: {ID: 3, Status: routing.StatusActive},
+				},
+				wantReads: []int64{2},
+			},
+			{
+				name: "does not follow client restriction FallbackGroupID",
+				groups: map[int64]*routing.Group{
+					2: {ID: 2, Status: routing.StatusDisabled, FallbackGroupID: new(int64(3))},
+					3: {ID: 3, Status: routing.StatusActive},
+				},
+				wantReads: []int64{2},
+			},
+			{
+				name:      "composite key skips unbound intermediate",
+				composite: true,
+				groups: map[int64]*routing.Group{
+					2: {ID: 2, Status: routing.StatusDisabled, UnavailableFallbackGroupID: new(int64(3))},
+					3: {ID: 3, Status: routing.StatusActive},
+				},
+				wantReads: nil,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				repo := &fallbackChainGroupRepo{groups: tc.groups}
+				key := &APIKey{
+					ID:                           1,
+					UserID:                       7,
+					GroupID:                      new(int64(1)),
+					IsComposite:                  tc.composite,
+					FallbackWhenGroupUnavailable: true,
+					Group:                        &routing.Group{ID: 1, Status: routing.StatusDisabled, UnavailableFallbackGroupID: new(int64(2))},
+					User:                         &User{ID: 7, Status: StatusActive},
+				}
+				if tc.composite {
+					key.CompositeGroups = []APIKeyCompositeGroup{{GroupID: 1}, {GroupID: 3}}
+				}
+				svc := &APIKeyService{groupRepo: repo}
+				resolved := svc.KeyApplyExplicitGroupFallback(context.Background(), key)
+				require.Same(t, key, resolved)
+				require.Equal(t, tc.wantReads, repo.reads)
+			})
+		}
+	})
+
+	t.Run("composite key multi hop within bindings succeeds", func(t *testing.T) {
+		repo := &fallbackChainGroupRepo{
+			groups: map[int64]*routing.Group{
+				2: {ID: 2, Status: routing.StatusDisabled, UnavailableFallbackGroupID: new(int64(3))},
+				3: {ID: 3, Status: routing.StatusActive},
+			},
+		}
+		key := &APIKey{
+			ID:                           1,
+			UserID:                       7,
+			GroupID:                      new(int64(1)),
+			IsComposite:                  true,
+			FallbackWhenGroupUnavailable: true,
+			Group:                        &routing.Group{ID: 1, Status: routing.StatusDisabled, UnavailableFallbackGroupID: new(int64(2))},
+			CompositeGroups:              []APIKeyCompositeGroup{{GroupID: 1}, {GroupID: 2}, {GroupID: 3}},
+			User:                         &User{ID: 7, Status: StatusActive},
+		}
+		svc := &APIKeyService{groupRepo: repo}
+		resolved := svc.KeyApplyExplicitGroupFallback(context.Background(), key)
+		require.Equal(t, int64(3), *resolved.GroupID)
+		require.Equal(t, []int64{2, 3}, repo.reads)
+	})
+
+	t.Run("stops immediately on canceled context", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		repo := &fallbackChainGroupRepo{}
+		key := &APIKey{
+			ID:                           1,
+			UserID:                       7,
+			GroupID:                      new(int64(1)),
+			FallbackWhenGroupUnavailable: true,
+			Group:                        &routing.Group{ID: 1, Status: routing.StatusDisabled, UnavailableFallbackGroupID: new(int64(2))},
+			User:                         &User{ID: 7, Status: StatusActive},
+		}
+		svc := &APIKeyService{groupRepo: repo}
+		resolved := svc.KeyApplyExplicitGroupFallback(ctx, key)
+		require.Same(t, key, resolved)
+		require.Empty(t, repo.reads)
+	})
 }
