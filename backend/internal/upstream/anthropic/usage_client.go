@@ -2,9 +2,7 @@ package anthropic
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"time"
 
@@ -12,6 +10,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/internal/responsebody"
 )
 
 // usage_client.go fetches Claude OAuth usage through the configured HTTP or
@@ -134,15 +133,14 @@ func (s *UsageClient) FetchUsageWithOptions(ctx context.Context, opts *UsageFetc
 
 	if resp.StatusCode != http.StatusOK {
 		// Status classification remains available even if reading the error body
-		// fails; use whatever bytes were obtained for the upstream-error message
-		// before closing the response.
-		body, _ := io.ReadAll(resp.Body)
-		msg := fmt.Sprintf("API returned status %d: %s", resp.StatusCode, string(body))
+		// fails; capture a bounded, redacted, and truncated prefix before closing.
+		body := responsebody.ReadErrorBody(resp.Body, responsebody.DefaultErrorBodyMaxBytes)
+		msg := fmt.Sprintf("API returned status %d: %s", resp.StatusCode, body)
 		return nil, infraerrors.InternalServer("UPSTREAM_ERROR", msg)
 	}
 
 	var usageResp wire.ClaudeUsageResponse
-	if err := json.NewDecoder(resp.Body).Decode(&usageResp); err != nil {
+	if err := responsebody.DecodeJSONLimited(resp.Body, responsebody.DefaultMaxBytes, &usageResp); err != nil {
 		return nil, fmt.Errorf("decode response failed: %w", err)
 	}
 

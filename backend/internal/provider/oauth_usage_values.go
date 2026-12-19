@@ -4,7 +4,7 @@ import (
 	"time"
 
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
-	"github.com/TokenFlux/TokenRouter/internal/provider/usageview"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // oauth_usage_values.go defines provider usage display values for upstream

@@ -6,7 +6,7 @@ import (
 	"maps"
 	"strings"
 
-	"github.com/TokenFlux/TokenRouter/internal/provider/usageview"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // grok_usage_snapshot.go decodes Grok billing snapshots, merges usage

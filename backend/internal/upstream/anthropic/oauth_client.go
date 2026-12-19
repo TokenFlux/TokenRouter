@@ -15,6 +15,7 @@ import (
 	logger "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic/oauth"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/internal/responsebody"
 )
 
 // oauth_client.go discovers Claude organizations, obtains authorization codes,
@@ -100,7 +101,7 @@ func (s *OAuthClient) GetOrganizationUUID(ctx context.Context, sessionKey, proxy
 	logger.LegacyPrintf("repository.claude_oauth", "[OAuth] Step 1 Response - Status: %d", resp.StatusCode)
 
 	if !resp.IsSuccessState() {
-		return "", fmt.Errorf("failed to get organizations: status %d, body: %s", resp.StatusCode, resp.String())
+		return "", fmt.Errorf("failed to get organizations: status %d, body: %s", resp.StatusCode, responsebody.FormatErrorBody(resp.Bytes(), responsebody.DefaultErrorBodyMaxBytes))
 	}
 
 	if len(orgs) == 0 {
@@ -191,7 +192,7 @@ func (s *OAuthClient) GetAuthorizationCode(ctx context.Context, sessionKey, orgU
 	logger.LegacyPrintf("repository.claude_oauth", "[OAuth] Step 2 Response - Status: %d, Body: %s", resp.StatusCode, logredact.RedactJSON(resp.Bytes()))
 
 	if !resp.IsSuccessState() {
-		return "", fmt.Errorf("failed to get authorization code: status %d, body: %s", resp.StatusCode, resp.String())
+		return "", fmt.Errorf("failed to get authorization code: status %d, body: %s", resp.StatusCode, responsebody.FormatErrorBody(resp.Bytes(), responsebody.DefaultErrorBodyMaxBytes))
 	}
 
 	if result.RedirectURI == "" {
@@ -284,7 +285,7 @@ func (s *OAuthClient) ExchangeCodeForToken(ctx context.Context, code, codeVerifi
 	logger.LegacyPrintf("repository.claude_oauth", "[OAuth] Step 3 Response - Status: %d, Body: %s", resp.StatusCode, logredact.RedactJSON(resp.Bytes()))
 
 	if !resp.IsSuccessState() {
-		return nil, fmt.Errorf("token exchange failed: status %d, body: %s", resp.StatusCode, resp.String())
+		return nil, fmt.Errorf("token exchange failed: status %d, body: %s", resp.StatusCode, responsebody.FormatErrorBody(resp.Bytes(), responsebody.DefaultErrorBodyMaxBytes))
 	}
 
 	logger.LegacyPrintf("repository.claude_oauth", "[OAuth] Step 3 SUCCESS - Got access token")
@@ -322,7 +323,7 @@ func (s *OAuthClient) RefreshToken(ctx context.Context, refreshToken, proxyURL s
 	}
 
 	if !resp.IsSuccessState() {
-		return nil, fmt.Errorf("token refresh failed: status %d, body: %s", resp.StatusCode, resp.String())
+		return nil, fmt.Errorf("token refresh failed: status %d, body: %s", resp.StatusCode, responsebody.FormatErrorBody(resp.Bytes(), responsebody.DefaultErrorBodyMaxBytes))
 	}
 
 	return &tokenResp, nil

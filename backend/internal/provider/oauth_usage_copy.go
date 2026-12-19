@@ -4,7 +4,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/TokenFlux/TokenRouter/internal/provider/usageview"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // oauth_usage_copy.go copies mutable usage display fields for cache storage

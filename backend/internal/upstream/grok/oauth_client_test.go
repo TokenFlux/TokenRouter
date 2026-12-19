@@ -3,6 +3,7 @@ package grok
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 )
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
 
 // TestGrokOAuthClientExchangeAndRefreshUseFormFields serves a loopback token
 // endpoint for code and refresh grants. It asserts the posted form fields and
@@ -160,4 +163,65 @@ func TestNewGrokOAuthClient_UnvalidatedTokenURLFallsBackToDefault(t *testing.T) 
 
 	client := NewOAuthClient()
 	require.Equal(t, DefaultTokenURL, client.tokenURL)
+}
+
+// TestGrokOAuthClient_RejectsOversizedTokenResponse verifies 200 OK token
+// payloads exceeding the 4 MiB limit are rejected before JSON decoding, and
+// 403 error payloads carrying a JSON code field still classify entitlement denial.
+func TestGrokOAuthClient_RejectsOversizedTokenResponse(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/denied" {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"code":"entitlement_denied","access_token":"grok-secret"}`))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(strings.Repeat("x", (4<<20)+1)))
+	}))
+	defer server.Close()
+	setGrokTestOverride(t, "AllowUnsafeURLOverrides", "true")
+
+	setGrokTestOverride(t, "TokenURL", server.URL+"/ok")
+	_, err := NewOAuthClient().RefreshToken(context.Background(), "rt", "", "client-id")
+	require.ErrorContains(t, err, "upstream response body too large")
+
+	setGrokTestOverride(t, "TokenURL", server.URL+"/denied")
+	_, err = NewOAuthClient().RefreshToken(context.Background(), "rt", "", "client-id")
+	require.Error(t, err)
+	require.Contains(t, strings.ToUpper(err.Error()), "GROK_OAUTH_ENTITLEMENT_DENIED")
+	require.NotContains(t, err.Error(), "grok-secret")
+}
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+// TestCreateGrokPasswordSession_BoundsAndRedactsResponse ensures password-login
+// responses enforce the bounded 200 OK body cap and redact/truncate error bodies.
+func TestCreateGrokPasswordSession_BoundsAndRedactsResponse(t *testing.T) {
+	t.Parallel()
+
+	oversizedClient := &http.Client{
+		Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(strings.Repeat("x", (4<<20)+1))),
+			}, nil
+		}),
+	}
+	_, err := createGrokPasswordSession(context.Background(), oversizedClient, "a@b.c", "pw", "turnstile")
+	require.ErrorContains(t, err, "upstream response body too large")
+
+	errClient := &http.Client{
+		Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusUnauthorized,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader("password=secret-pw " + strings.Repeat("e", 4096))),
+			}, nil
+		}),
+	}
+	_, err = createGrokPasswordSession(context.Background(), errClient, "a@b.c", "pw", "turnstile")
+	require.ErrorContains(t, err, "status 401")
+	require.NotContains(t, err.Error(), "secret-pw")
+	require.ErrorContains(t, err, "...(truncated)")
 }

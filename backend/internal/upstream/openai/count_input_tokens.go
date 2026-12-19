@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/internal/responsebody"
 )
 
 // count_input_tokens.go builds input-token requests and returns counts through
@@ -81,7 +81,7 @@ func CountInputTokens(request *http.Request, options InputTokensOptions, sink up
 	// Release the acquired response on status, field-validation, and read exits
 	// so token-query failures do not keep an HTTP transport connection occupied.
 	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(resp.Body)
+	body, err := responsebody.ReadLimited(resp.Body, responsebody.DefaultMaxBytes)
 	if err != nil {
 		options.WriteError(http.StatusBadGateway, "upstream_error", "Failed to read response")
 		return fmt.Errorf("read input_tokens response: %w", err)

@@ -612,3 +612,31 @@ func TestCreateOpenAIHTTPClient_Timeout120Seconds(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 120*time.Second, client.Timeout)
 }
+
+// TestPostTokenFormWithTLS_RejectsOversizedAndRedactsErrors verifies that the
+// TLS OAuth path enforces the bounded response limit and redacts secrets while
+// preserving nested error.code values used for refresh classification.
+func (s *OpenAIOAuthServiceSuite) TestPostTokenFormWithTLS_RejectsOversizedAndRedactsErrors() {
+	profile := &tlsfingerprint.Profile{Name: "token-profile"}
+
+	// Oversized 200 OK response is rejected.
+	oversizedUpstream := &openAIOAuthHTTPUpstreamRecorder{
+		statusCode:   http.StatusOK,
+		responseBody: strings.Repeat("x", (4<<20)+1),
+	}
+	s.svc = &OAuthClient{tokenURL: "https://auth.com/oauth/token", httpUpstream: oversizedUpstream}
+	_, err := s.svc.RefreshToken(s.ctx, "rt", "", OAuthTokenRequestOptions{TLSProfile: profile})
+	require.ErrorContains(s.T(), err, "upstream response body too large")
+
+	// Error response redacts secrets while preserving nested error.code and truncating.
+	errUpstream := &openAIOAuthHTTPUpstreamRecorder{
+		statusCode:   http.StatusUnauthorized,
+		responseBody: `{"error":{"code":"refresh_token_reused","message":"bad"},"refresh_token":"super-secret-rt","access_token":"super-secret-at"}`,
+	}
+	s.svc = &OAuthClient{tokenURL: "https://auth.com/oauth/token", httpUpstream: errUpstream}
+	_, err = s.svc.RefreshToken(s.ctx, "rt", "", OAuthTokenRequestOptions{TLSProfile: profile})
+	require.Error(s.T(), err)
+	require.Contains(s.T(), err.Error(), "refresh_token_reused")
+	require.NotContains(s.T(), err.Error(), "super-secret-rt")
+	require.NotContains(s.T(), err.Error(), "super-secret-at")
+}

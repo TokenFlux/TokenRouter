@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -14,8 +13,8 @@ import (
 
 	sharedhttp "github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
-	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	wiregrok "github.com/TokenFlux/TokenRouter/internal/protocol/grok"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/internal/responsebody"
 )
 
 // oauth_client.go exchanges Grok OAuth grants, obtains password-login SSO
@@ -129,13 +128,14 @@ func (c *OAuthClient) postTokenGrant(ctx context.Context, formData url.Values, p
 		return nil, infraerrors.Newf(infraerrors.Category(http.StatusBadGateway), "GROK_OAUTH_REQUEST_FAILED", "request failed: %v", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	// Cap Grok OAuth token replies at 4 MiB to bound buffered error or JSON reads.
-	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		bodyBytes, _, _ := responsebody.ReadPrefix(resp.Body, responsebody.DefaultMaxBytes)
+		return nil, grokOAuthStatusError(errorCode, errorMessage, resp.StatusCode, string(bodyBytes))
+	}
+	// Cap Grok OAuth token replies at 4 MiB with overflow detection.
+	bodyBytes, err := responsebody.ReadLimited(resp.Body, responsebody.DefaultMaxBytes)
 	if err != nil {
 		return nil, infraerrors.Newf(infraerrors.Category(http.StatusBadGateway), "GROK_OAUTH_REQUEST_FAILED", "request failed: %v", err)
-	}
-	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return nil, grokOAuthStatusError(errorCode, errorMessage, resp.StatusCode, string(bodyBytes))
 	}
 	var tokenResp TokenResponse
 	if err := json.Unmarshal(bodyBytes, &tokenResp); err != nil {
@@ -251,11 +251,11 @@ func grokSSOConversionError(err error) error {
 func grokOAuthStatusError(code, message string, upstreamStatus int, rawBody string) error {
 	statusCode := http.StatusBadGateway
 	errorCode := code
-	body := logredact.RedactText(rawBody)
-	if upstreamStatus == http.StatusForbidden && grokOAuthHasExplicitEntitlementDenial(body) {
+	if upstreamStatus == http.StatusForbidden && grokOAuthHasExplicitEntitlementDenial(rawBody) {
 		statusCode = http.StatusForbidden
 		errorCode = "GROK_OAUTH_ENTITLEMENT_DENIED"
 	}
+	body := responsebody.FormatErrorBody([]byte(rawBody), responsebody.DefaultErrorBodyMaxBytes)
 	return infraerrors.Newf(infraerrors.Category(statusCode), errorCode, "%s: status %d, body: %s", message, upstreamStatus, body)
 }
 
@@ -365,7 +365,7 @@ func solveTurnstile(ctx context.Context) (string, error) {
 		TaskID           string `json:"taskId"`           // created CAPTCHA task identifier
 		ErrorDescription string `json:"errorDescription"` // CAPTCHA service error text
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&createResp); err != nil {
+	if err := responsebody.DecodeJSONLimited(resp.Body, responsebody.DefaultMaxBytes, &createResp); err != nil {
 		return "", infraerrors.Newf(infraerrors.Category(http.StatusBadGateway), "GROK_OAUTH_CAPTCHA_FAILED", "decode captcha create response failed: %v", err)
 	}
 	if createResp.ErrorID != 0 || strings.TrimSpace(createResp.TaskID) == "" {
@@ -408,7 +408,7 @@ func solveTurnstile(ctx context.Context) (string, error) {
 				Token string `json:"token"` // solved Turnstile token text
 			} `json:"solution"`
 		}
-		err = json.NewDecoder(resp.Body).Decode(&pollResp)
+		err = responsebody.DecodeJSONLimited(resp.Body, responsebody.DefaultMaxBytes, &pollResp)
 		_ = resp.Body.Close()
 		if err != nil {
 			// An undecodable poll body supplies no usable status; the task can still
@@ -462,11 +462,12 @@ func createGrokPasswordSession(ctx context.Context, client *http.Client, email, 
 		return "", infraerrors.Newf(infraerrors.Category(http.StatusBadGateway), "GROK_OAUTH_PASSWORD_LOGIN_FAILED", "password login request failed: %v", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	// Discard read errors and retain available bytes for status diagnostics or
-	// JSON decoding. A successful status still needs decodable login fields below.
-	body, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
-		return "", infraerrors.Newf(infraerrors.Category(http.StatusBadGateway), "GROK_OAUTH_PASSWORD_LOGIN_FAILED", "password login returned status %d: %s", resp.StatusCode, logredact.RedactText(string(body)))
+		return "", infraerrors.Newf(infraerrors.Category(http.StatusBadGateway), "GROK_OAUTH_PASSWORD_LOGIN_FAILED", "password login returned status %d: %s", resp.StatusCode, responsebody.ReadErrorBody(resp.Body, responsebody.DefaultErrorBodyMaxBytes))
+	}
+	body, err := responsebody.ReadLimited(resp.Body, responsebody.DefaultMaxBytes)
+	if err != nil {
+		return "", infraerrors.Newf(infraerrors.Category(http.StatusBadGateway), "GROK_OAUTH_PASSWORD_LOGIN_FAILED", "read password login response failed: %v", err)
 	}
 	var loginResp struct {
 		CookieSetterURL string `json:"cookieSetterUrl"` // accounts cookie setter URL
@@ -476,7 +477,7 @@ func createGrokPasswordSession(ctx context.Context, client *http.Client, email, 
 		return "", infraerrors.Newf(infraerrors.Category(http.StatusBadGateway), "GROK_OAUTH_PASSWORD_LOGIN_FAILED", "decode password login response failed: %v", err)
 	}
 	if strings.TrimSpace(loginResp.Error) != "" {
-		return "", infraerrors.Newf(infraerrors.Category(http.StatusBadGateway), "GROK_OAUTH_PASSWORD_LOGIN_FAILED", "password login error: %s", logredact.RedactText(loginResp.Error))
+		return "", infraerrors.Newf(infraerrors.Category(http.StatusBadGateway), "GROK_OAUTH_PASSWORD_LOGIN_FAILED", "password login error: %s", responsebody.FormatErrorBody([]byte(loginResp.Error), responsebody.DefaultErrorBodyMaxBytes))
 	}
 	if strings.TrimSpace(loginResp.CookieSetterURL) == "" {
 		return "", infraerrors.New(infraerrors.Category(http.StatusBadGateway), "GROK_OAUTH_PASSWORD_LOGIN_FAILED", "password login did not return cookieSetterUrl")

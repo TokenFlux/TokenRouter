@@ -3,13 +3,13 @@ package ollama
 import (
 	"context"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/upstream/internal/responsebody"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
@@ -140,14 +140,13 @@ func FetchUsage(ctx context.Context, input FetchInput, options FetchOptions) (*u
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return &usageview.OllamaUsageObservation{HTTPStatus: resp.StatusCode, Failure: "http_error", RetryAfter: RetryAfter(resp.Header, now), Unauthorized: false}, nil
 	}
-	// Reserve one extra byte to distinguish a page at the size limit from a
-	// larger page before parsing can publish data from a truncated prefix.
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, MaxBodyBytes+1))
+	// Reject pages beyond MaxBodyBytes before parsing can publish data from a truncated prefix.
+	body, readErr := responsebody.ReadLimited(resp.Body, MaxBodyBytes)
 	if readErr != nil {
+		if errors.Is(readErr, responsebody.ErrTooLarge) {
+			return &usageview.OllamaUsageObservation{HTTPStatus: resp.StatusCode, Failure: "response_too_large", RetryAfter: 0, Unauthorized: false}, nil
+		}
 		return &usageview.OllamaUsageObservation{HTTPStatus: resp.StatusCode, Failure: "response_read_failed", RetryAfter: 0, Unauthorized: false}, nil
-	}
-	if len(body) > MaxBodyBytes {
-		return &usageview.OllamaUsageObservation{HTTPStatus: resp.StatusCode, Failure: "response_too_large", RetryAfter: 0, Unauthorized: false}, nil
 	}
 	data, parseErr := ParseOllamaCloudUsageHTML(body)
 	// A login page can arrive with a successful HTTP status. Retain the

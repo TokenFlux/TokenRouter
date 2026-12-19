@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -41,4 +42,30 @@ func TestResourceManagerProjectSelectionLocal(t *testing.T) {
 			require.Equal(t, tc.want, project)
 		})
 	}
+}
+
+// TestResourceManagerBoundsSuccessAndRedactsErrors verifies oversized 200
+// responses fail with a size error and non-200 error bodies are redacted and
+// truncated.
+func TestResourceManagerBoundsSuccessAndRedactsErrors(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/err" {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, "access_token=rm-secret "+strings.Repeat("z", 4096))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, strings.Repeat("a", (4<<20)+1))
+	}))
+	defer server.Close()
+
+	clientFn := func(httpclient.Options) (*http.Client, error) { return server.Client(), nil }
+
+	_, err := FetchProjectWithOptions(context.Background(), "tok", "", ResourceManagerOptions{Endpoint: server.URL + "/ok", Client: clientFn})
+	require.ErrorContains(t, err, "upstream response body too large")
+
+	_, err = FetchProjectWithOptions(context.Background(), "tok", "", ResourceManagerOptions{Endpoint: server.URL + "/err", Client: clientFn})
+	require.ErrorContains(t, err, "HTTP 403")
+	require.NotContains(t, err.Error(), "rm-secret")
+	require.ErrorContains(t, err, "...(truncated)")
 }

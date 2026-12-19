@@ -8,7 +8,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	providerusageview "github.com/TokenFlux/TokenRouter/internal/provider/usageview"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
@@ -162,7 +161,7 @@ func TestGrokLocalUsageForBillingOnlyReturnsAvailableWindows(t *testing.T) {
 // then checks retained source values and independent later results for those
 // fields.
 func TestGrokUsageOwnsProviderAndProbeResults(t *testing.T) {
-	billing := &providerusageview.BillingSummary{Plan: "SuperGrok"}
+	billing := &usageview.BillingSummary{Plan: "SuperGrok"}
 	shared := &UsageInfo{SevenDay: &UsageProgress{}, GrokBilling: billing}
 	probe := &GrokUsageProbe{Billing: billing, LocalUsage7d: &WindowStats{Requests: 12}}
 	core := NewOAuthUsageService(nil, nil, nil, OAuthUsageOptions{Grok: GrokUsageOptions{

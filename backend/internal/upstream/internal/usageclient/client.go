@@ -3,12 +3,12 @@ package usageclient
 import (
 	"context"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/internal/responsebody"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/usagecontract"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
@@ -305,16 +305,15 @@ func (c *Client) readResponse(ctx context.Context, req *http.Request) ([]byte, i
 	if resp == nil || resp.Body == nil {
 		return nil, 0, usageview.ErrUpstreamUsageInvalidResponse
 	}
-	// Read one extra byte to distinguish an exactly bounded response from an
-	// oversized one, then release the body even when reading failed. Close errors
-	// do not replace the payload read result or its operation classification.
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, MaxBodyBytes+1))
+	// Read with overflow detection, then release the body even when reading failed.
+	// Close errors do not replace the payload read result or its operation classification.
+	body, readErr := responsebody.ReadLimited(resp.Body, MaxBodyBytes)
 	_ = resp.Body.Close()
 	if readErr != nil {
+		if errors.Is(readErr, responsebody.ErrTooLarge) {
+			return nil, 0, usageview.ErrUpstreamUsageInvalidResponse
+		}
 		return nil, 0, UpstreamUsageOperationError(ctx, readErr)
-	}
-	if int64(len(body)) > MaxBodyBytes {
-		return nil, 0, usageview.ErrUpstreamUsageInvalidResponse
 	}
 	return body, resp.StatusCode, nil
 }

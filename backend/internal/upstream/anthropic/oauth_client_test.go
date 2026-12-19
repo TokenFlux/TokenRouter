@@ -444,3 +444,23 @@ func newInProcessTransport(handler http.HandlerFunc, capture func(r *http.Reques
 		return rec.Result(), nil
 	})
 }
+
+// TestOAuthClient_RefreshTokenRedactsErrorBody ensures failed OAuth token
+// responses redact credentials before returning an error.
+func (s *ClaudeOAuthServiceSuite) TestOAuthClient_RefreshTokenRedactsErrorBody() {
+	rt := newInProcessTransport(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":"invalid_grant","refresh_token":"anthropic-secret-rt","access_token":"anthropic-secret-at"}`))
+	}, nil)
+
+	client := NewOAuthClient()
+	client.TokenURL = "http://in-process/token"
+	client.ClientFactory = func(string) (*req.Client, error) { return newTestReqClient(rt), nil }
+
+	_, err := client.RefreshToken(context.Background(), "rt", "")
+	require.Error(s.T(), err)
+	require.ErrorContains(s.T(), err, "status 401")
+	require.ErrorContains(s.T(), err, "invalid_grant")
+	require.NotContains(s.T(), err.Error(), "anthropic-secret-rt")
+	require.NotContains(s.T(), err.Error(), "anthropic-secret-at")
+}

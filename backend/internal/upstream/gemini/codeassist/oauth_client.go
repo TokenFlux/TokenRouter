@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/google"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/internal/responsebody"
 )
 
 // oauth_client.go exchanges authorization codes and refresh tokens for Gemini
@@ -116,13 +116,13 @@ func (c *OAuthClient) postTokenForm(ctx context.Context, proxyURL string, formDa
 		return nil, fmt.Errorf("request failed: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	// Cap Google OAuth token responses at 4 MiB to bound buffered error or JSON reads.
-	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return nil, fmt.Errorf("%s: status %d, body: %s", errPrefix, resp.StatusCode, responsebody.ReadErrorBody(resp.Body, responsebody.DefaultErrorBodyMaxBytes))
+	}
+	// Cap Google OAuth token responses at 4 MiB with overflow detection.
+	bodyBytes, err := responsebody.ReadLimited(resp.Body, responsebody.DefaultMaxBytes)
 	if err != nil {
 		return nil, fmt.Errorf("request failed: %w", err)
-	}
-	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return nil, fmt.Errorf("%s: status %d, body: %s", errPrefix, resp.StatusCode, SanitizeBodyForLogs(string(bodyBytes)))
 	}
 	var tokenResp TokenResponse
 	if err := json.Unmarshal(bodyBytes, &tokenResp); err != nil {

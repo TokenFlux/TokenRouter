@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/internal/responsebody"
 )
 
 // resource_manager.go discovers an active Google Cloud project and ranks
@@ -102,13 +102,13 @@ func FetchProjectWithOptions(ctx context.Context, accessToken, proxyURL string, 
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	bodyBytes, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", fmt.Errorf("failed to read resource manager response: %w", err)
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("resource manager HTTP %d: %s", resp.StatusCode, responsebody.ReadErrorBody(resp.Body, responsebody.DefaultErrorBodyMaxBytes))
 	}
 
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("resource manager HTTP %d: %s", resp.StatusCode, string(bodyBytes))
+	bodyBytes, err := responsebody.ReadLimited(resp.Body, responsebody.DefaultMaxBytes)
+	if err != nil {
+		return "", fmt.Errorf("failed to read resource manager response: %w", err)
 	}
 
 	var projectsResp googleCloudProjectsResponse

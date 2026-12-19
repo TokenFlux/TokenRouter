@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TokenFlux/TokenRouter/internal/provider/usageview"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // oauth_usage_grok.go combines Grok billing probes, stored quota observations,

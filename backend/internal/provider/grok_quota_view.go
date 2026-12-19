@@ -7,8 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TokenFlux/TokenRouter/internal/provider/usageview"
-	upstreamusageview "github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // grok_quota_view.go builds Grok usage displays from billing, quota snapshots,
@@ -46,7 +45,7 @@ type GrokQuotaView struct {
 	// rolling snapshot. A resolved name can replace display tier while an existing
 	// raw label remains retained.
 	// billing and snapshot tier resolver
-	CanonicalPlan func(*float64, string, *upstreamusageview.QuotaSnapshot) string
+	CanonicalPlan func(*float64, string, *usageview.QuotaSnapshot) string
 	ParseTime     func(string) (time.Time, error) // billing period end parser
 }
 
@@ -261,7 +260,7 @@ func (f GrokQuotaView) BuildUsageInfo(provider *Record) *UsageInfo {
 // same encoded second can clear the older forbidden display. This rule
 // interprets timestamp evidence and does not independently prove within-second
 // event order.
-func NewerSuccessfulGrokActiveProbeClearsBillingForbidden(billing *upstreamusageview.BillingSummary, snapshot *upstreamusageview.QuotaSnapshot) bool {
+func NewerSuccessfulGrokActiveProbeClearsBillingForbidden(billing *usageview.BillingSummary, snapshot *usageview.QuotaSnapshot) bool {
 	if billing == nil || billing.StatusCode != 403 || snapshot == nil ||
 		snapshot.StatusCode != 200 || strings.TrimSpace(snapshot.ObservationSource) != "active_probe" {
 		return false
@@ -294,7 +293,7 @@ func FirstGrokObservationTime(values ...string) (time.Time, bool) {
 // credentials and then applies tier resolution. Nil display or provider skips;
 // existing entitlement text retains precedence, while tier has its separate
 // source-selection rules.
-func (f GrokQuotaView) ApplyGrokCredentialUsageFallback(usage *UsageInfo, provider *Record, billing *upstreamusageview.BillingSummary, snapshot *upstreamusageview.QuotaSnapshot) {
+func (f GrokQuotaView) ApplyGrokCredentialUsageFallback(usage *UsageInfo, provider *Record, billing *usageview.BillingSummary, snapshot *usageview.QuotaSnapshot) {
 	if usage == nil || provider == nil {
 		return
 	}
@@ -314,7 +313,7 @@ func (f GrokQuotaView) ApplyGrokCredentialUsageFallback(usage *UsageInfo, provid
 // resolved name. If resolution yields nothing, a nonblank hint fills only an
 // empty display tier. This keeps accepted normalized display text and the
 // retained raw source label distinct when observations disagree.
-func (f GrokQuotaView) ApplyGrokResolvedSubscriptionTier(usage *UsageInfo, provider *Record, billing *upstreamusageview.BillingSummary, snapshot *upstreamusageview.QuotaSnapshot) {
+func (f GrokQuotaView) ApplyGrokResolvedSubscriptionTier(usage *UsageInfo, provider *Record, billing *usageview.BillingSummary, snapshot *usageview.QuotaSnapshot) {
 	if usage == nil || provider == nil {
 		return
 	}
@@ -364,7 +363,7 @@ func (f GrokQuotaView) ApplyGrokResolvedSubscriptionTier(usage *UsageInfo, provi
 // unlike absence; callers interpret observed fields and copy borrowed typed
 // results before mutation. This decoder adds no timestamp or quota-value
 // validation.
-func GrokQuotaSnapshotFromExtra(extra map[string]any) (*upstreamusageview.QuotaSnapshot, error) {
+func GrokQuotaSnapshotFromExtra(extra map[string]any) (*usageview.QuotaSnapshot, error) {
 	if extra == nil {
 		return nil, nil
 	}
@@ -376,16 +375,16 @@ func GrokQuotaSnapshotFromExtra(extra map[string]any) (*upstreamusageview.QuotaS
 	// decoding into the current schema. Select the representation before
 	// conversion so typed callers retain the documented borrowing rules.
 	switch snapshot := raw.(type) {
-	case *upstreamusageview.QuotaSnapshot:
+	case *usageview.QuotaSnapshot:
 		return snapshot, nil
-	case upstreamusageview.QuotaSnapshot:
+	case usageview.QuotaSnapshot:
 		return &snapshot, nil
 	case map[string]any:
 		data, err := json.Marshal(snapshot)
 		if err != nil {
 			return nil, err
 		}
-		var out upstreamusageview.QuotaSnapshot
+		var out usageview.QuotaSnapshot
 		if err := json.Unmarshal(data, &out); err != nil {
 			return nil, err
 		}
@@ -395,7 +394,7 @@ func GrokQuotaSnapshotFromExtra(extra map[string]any) (*upstreamusageview.QuotaS
 		if err != nil {
 			return nil, fmt.Errorf("marshal grok quota snapshot: %w", err)
 		}
-		var out upstreamusageview.QuotaSnapshot
+		var out usageview.QuotaSnapshot
 		if err := json.Unmarshal(data, &out); err != nil {
 			return nil, err
 		}
@@ -413,7 +412,7 @@ func GrokQuotaSnapshotFromExtra(extra map[string]any) (*upstreamusageview.QuotaS
 // prefers BillingPeriodEnd and uses PeriodEnd only for monthly summaries when
 // that field is empty. Percentages are retained or calculated without display
 // clamping, so callers can show over-limit usage as supplied.
-func (f GrokQuotaView) ApplyGrokBillingProgressWindows(usage *UsageInfo, billing *upstreamusageview.BillingSummary, now time.Time) {
+func (f GrokQuotaView) ApplyGrokBillingProgressWindows(usage *UsageInfo, billing *usageview.BillingSummary, now time.Time) {
 	if usage == nil || billing == nil {
 		return
 	}
@@ -471,7 +470,7 @@ func (f GrokQuotaView) ApplyGrokBillingProgressWindows(usage *UsageInfo, billing
 // model and passes current/previous snapshots to applySignal. Nil snapshots
 // skip; previous decode errors supply nil so new observation stamping can
 // continue.
-func StampGrokQuotaPlan(record *Record, snapshot *upstreamusageview.QuotaSnapshot, model string, resolveModel func(string, ...string) string, applySignal func(*upstreamusageview.QuotaSnapshot, *upstreamusageview.QuotaSnapshot)) {
+func StampGrokQuotaPlan(record *Record, snapshot *usageview.QuotaSnapshot, model string, resolveModel func(string, ...string) string, applySignal func(*usageview.QuotaSnapshot, *usageview.QuotaSnapshot)) {
 	if snapshot == nil {
 		return
 	}
@@ -480,7 +479,7 @@ func StampGrokQuotaPlan(record *Record, snapshot *upstreamusageview.QuotaSnapsho
 			snapshot.Model = resolveModel(model)
 		}
 	}
-	var previous *upstreamusageview.QuotaSnapshot
+	var previous *usageview.QuotaSnapshot
 	if record != nil {
 		// A malformed earlier snapshot contributes no plan signal. Keep stamping
 		// the current observation so bad retained metadata cannot prevent its
