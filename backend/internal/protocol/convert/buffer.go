@@ -3,7 +3,6 @@ package convert
 import (
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
@@ -113,12 +112,6 @@ func (b *Buffer) Close(cause error) ([]byte, error) {
 // Nested Usage and StreamError pointers are deep-cloned so callers can inspect them safely.
 func (b *Buffer) Summary() Summary {
 	return b.tracker.snapshot()
-}
-
-// Losses returns a detached slice of all response-side ir.Loss records emitted
-// so far on b. Mutating the returned slice never alters b's internal loss log.
-func (b *Buffer) Losses() []ir.Loss {
-	return slices.Clone(b.losses)
 }
 
 // foldEvents runs token tagging, optional upstream tool-name reverse mapping,

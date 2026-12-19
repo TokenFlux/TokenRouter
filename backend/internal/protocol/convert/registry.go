@@ -240,12 +240,6 @@ func HasClientCodec(proto protocol.ProtocolID) bool {
 	return ok
 }
 
-// HasUpstreamCodec reports whether proto has a registered upstream-side codec in convert.
-func HasUpstreamCodec(proto protocol.ProtocolID) bool {
-	_, ok := upstreamCodecs[proto]
-	return ok
-}
-
 // DecodeRequest parses a raw JSON request body into a validated ir.Request
 // using the registered client codec for proto. Unregistered protocol
 // identifiers or malformed wire payloads return a descriptive error.
@@ -266,17 +260,6 @@ func DecodeUpstreamRequest(proto protocol.ProtocolID, body []byte) (*ir.Request,
 		return qoderchat.DecodePayloadRequest(body)
 	}
 	return DecodeRequest(proto, body)
-}
-
-// EncodeRequest serializes req into deterministic target wire JSON bytes using
-// the registered upstream codec for proto under dialect. Unregistered protocol
-// identifiers or invalid IR trees return an error without partial output.
-func EncodeRequest(proto protocol.ProtocolID, req *ir.Request, dialect Dialect) ([]byte, []ir.Loss, error) {
-	u, err := lookupUpstreamCodec(proto)
-	if err != nil {
-		return nil, nil, err
-	}
-	return u.EncodeRequest(req, dialect)
 }
 
 // DecodeResponse parses a buffered upstream JSON response body into a validated

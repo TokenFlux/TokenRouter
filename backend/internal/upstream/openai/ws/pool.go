@@ -275,39 +275,6 @@ func (l *WSConnLease) HandshakeHeaders() http.Header {
 	return cloneHeader(l.Conn.handshakeHeaders)
 }
 
-// IsPrewarmed reports the retained connection's atomic protocol-prewarm marker.
-// Nil or missing connections return false. This inspection does not check lease
-// release or transport health, and pool prewarm dialing alone does not set the
-// marker.
-func (l *WSConnLease) IsPrewarmed() bool {
-	if l == nil || l.Conn == nil {
-		return false
-	}
-	return l.Conn.isPrewarmed()
-}
-
-// MarkPrewarmed sets the retained connection's protocol-prewarm marker when a
-// connection exists. Nil or missing connections are ignored. It does not check
-// release; callers invoke it under their session's connection-lifetime policy.
-func (l *WSConnLease) MarkPrewarmed() {
-	if l == nil || l.Conn == nil {
-		return
-	}
-	l.Conn.markPrewarmed()
-}
-
-// WriteJSON delegates JSON output for an active lease using background context
-// and an optional positive timeout. Nil/missing/released leases return the
-// closed-lease error. Finish writes before Release; waiting for the direction
-// mutex is not interruptible by context.
-func (l *WSConnLease) WriteJSON(value any, timeout time.Duration) error {
-	conn, err := l.activeConn()
-	if err != nil {
-		return err
-	}
-	return conn.writeJSONWithTimeout(context.Background(), value, timeout)
-}
-
 // WriteJSONWithContextTimeout delegates active-lease output with parent context
 // and a positive timeout, treating nil parent as background. Nonpositive
 // timeout keeps the parent budget. Context cancellation reaches transport I/O
@@ -319,42 +286,6 @@ func (l *WSConnLease) WriteJSONWithContextTimeout(ctx context.Context, value any
 		return err
 	}
 	return conn.writeJSONWithTimeout(ctx, value, timeout)
-}
-
-// WriteJSONContext serializes active-lease JSON output using the supplied
-// context, with nil selecting background. Nil/missing/released leases fail at
-// entry. Transport closure determines errors after that check; callers complete
-// I/O before releasing the lease.
-func (l *WSConnLease) WriteJSONContext(ctx context.Context, value any) error {
-	conn, err := l.activeConn()
-	if err != nil {
-		return err
-	}
-	return conn.writeJSON(value, ctx)
-}
-
-// ReadMessage reads an active lease using background context and an optional
-// positive timeout. Nil/missing/released leases return the closed-lease error.
-// Read-mutex waiting is ordinary blocking; the transport sees the derived
-// context after that wait.
-func (l *WSConnLease) ReadMessage(timeout time.Duration) ([]byte, error) {
-	conn, err := l.activeConn()
-	if err != nil {
-		return nil, err
-	}
-	return conn.readMessageWithTimeout(timeout)
-}
-
-// ReadMessageContext serializes an active lease's transport read, using
-// background for nil context. Nil/missing/released leases fail at entry.
-// Transport errors remain supplied, and callers mark broken connections under
-// their recovery policy before returning the lease.
-func (l *WSConnLease) ReadMessageContext(ctx context.Context) ([]byte, error) {
-	conn, err := l.activeConn()
-	if err != nil {
-		return nil, err
-	}
-	return conn.readMessage(ctx)
 }
 
 // ReadMessageWithContextTimeout applies parent context and a positive per-read
@@ -567,14 +498,6 @@ func (c *WSConn) writeJSON(value any, writeCtx context.Context) error {
 	return nil
 }
 
-// readMessageWithTimeout delegates a read using background and the supplied
-// per-read timeout. Nonpositive timeout retains an unbounded background budget.
-// Connection checks and read-direction serialization are performed by the
-// contextual read helper.
-func (c *WSConn) readMessageWithTimeout(timeout time.Duration) ([]byte, error) {
-	return c.readMessageWithContextTimeout(context.Background(), timeout)
-}
-
 // readMessageWithContextTimeout rejects nil/marked closed connections and
 // derives a positive timeout from a supplied or background parent. Nonpositive
 // timeout keeps that parent. The derived deadline applies to transport reading
@@ -756,26 +679,6 @@ func (c *WSConn) matchesRoutingAffinity(routingAffinity string) bool {
 	return c != nil && c.routingAffinity == routingAffinity
 }
 
-// isPrewarmed reads the connection's protocol-warmup flag atomically, with nil
-// returning false. The marker is set by session handling after protocol warmup;
-// merely creating an idle socket does not establish warmup completion.
-func (c *WSConn) isPrewarmed() bool {
-	if c == nil {
-		return false
-	}
-	return c.prewarmed.Load()
-}
-
-// markPrewarmed atomically marks a nonnil connection as having completed
-// protocol warmup. Nil receivers are ignored. Session callers determine when
-// the upstream warmup exchange supplies that evidence.
-func (c *WSConn) markPrewarmed() {
-	if c == nil {
-		return
-	}
-	c.prewarmed.Store(true)
-}
-
 // isClosed reports whether local disposal has already closed closedCh or the
 // connection pointer is nil.
 func (c *WSConn) isClosed() bool {
@@ -925,20 +828,6 @@ func (p *WSConnPool) SnapshotMetrics() WSPoolMetricsSnapshot {
 
 		ScaleDownTotal: p.metrics.scaleDownTotal.Load(),
 	}
-}
-
-// SnapshotTransportMetrics delegates to a dialer exposing transport metrics,
-// otherwise returning a zero snapshot. Nil pools also return zero. The dialer
-// owns its sampling and reuse-ratio rules independently of pool acquisition
-// counters.
-func (p *WSConnPool) SnapshotTransportMetrics() openai.WSTransportMetricsSnapshot {
-	if p == nil {
-		return openai.WSTransportMetricsSnapshot{}
-	}
-	if dialer, ok := p.clientDialer.(openai.WSTransportMetricsDialer); ok {
-		return dialer.SnapshotTransportMetrics()
-	}
-	return openai.WSTransportMetricsSnapshot{}
 }
 
 // SetClientDialerForTest installs a nonnil test dialer on a nonnil pool. It has
@@ -1970,12 +1859,6 @@ func (p *WSConnPool) SnapshotProviderState(id int64) (WSPoolProviderState, bool)
 	}
 	return state, true
 }
-
-// EvictConnection delegates removal and transport closing for a selected
-// provider/socket identity. Missing selections are ignored. Callers choose
-// retry/reconnection policy and expect active holders to observe transport
-// closure when eviction applies.
-func (p *WSConnPool) EvictConnection(id int64, connectionID string) { p.evictConn(id, connectionID) }
 
 // UpdateOptions publishes a copied scalar option snapshot while the pool is
 // open, then reconciles provider idle capacity and prewarm demand. A closed

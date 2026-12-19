@@ -220,14 +220,6 @@ func (e GrokMediaEndpoint) HTTPMethod() string {
 	return http.MethodPost
 }
 
-// ExtractGrokMediaModel returns the model from ParseGrokMediaRequest's
-// normalized view. It uses the same configured callbacks as full parsing,
-// including billing defaults; malformed multipart input can still yield values
-// collected before parsing stops.
-func (m MediaCodec) ExtractGrokMediaModel(contentType string, body []byte) string {
-	return m.ParseGrokMediaRequest(contentType, body).Model
-}
-
 // ValidateGrokMediaRequest checks JSON or multipart Grok media payloads for
 // malformed framing, duplicate object or scalar control fields, and case-variant
 // protocol field names. Multipart requests require a nonblank boundary and

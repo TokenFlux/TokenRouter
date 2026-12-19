@@ -128,17 +128,6 @@ type BillingProductSummary = usageview.BillingProductSummary
 // consumers.
 type BillingSummary = usageview.BillingSummary
 
-// BuildBillingURL appends the weekly credits or monthly billing path to
-// DefaultCLIBaseURL. The boolean selects the endpoint representation; this
-// default-only helper does not consult runtime or saved provider base URLs.
-func BuildBillingURL(formatCredits bool) string {
-	base := strings.TrimRight(DefaultCLIBaseURL, "/")
-	if formatCredits {
-		return base + BillingWeeklyPath
-	}
-	return base + BillingMonthlyPath
-}
-
 // BuildBillingURLWithValidator appends the selected billing path after
 // validating and normalizing baseURL. A nil validator uses platform base
 // policy; callers pass their provider policy for custom endpoints and receive

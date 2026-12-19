@@ -102,19 +102,6 @@ func ReplaceWSMessageModel(message []byte, fromModel, toModel string) []byte {
 	return updated
 }
 
-// PopulateUsageFromResponseJSON replaces usage with the shared extractor's
-// parsed snapshot, including zero counters from an empty usage object.
-// Nil destinations, empty or invalid bodies, and absent usage objects retain
-// previous counts; callers serialize access to the destination.
-func PopulateUsageFromResponseJSON(body []byte, usage *ForwardUsage) {
-	if usage == nil || len(body) == 0 {
-		return
-	}
-	if parsedUsage, ok := ExtractOpenAIUsageFromJSONBytes(body); ok {
-		*usage = parsedUsage
-	}
-}
-
 // RequestPayloadView returns the nested response object of a response.create
 // payload when that object is present, otherwise the parsed root value.
 // Nonobject roots pass through; callers validate complete JSON and required

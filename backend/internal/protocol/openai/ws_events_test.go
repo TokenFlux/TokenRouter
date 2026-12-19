@@ -125,24 +125,6 @@ func BenchmarkWSIngressPayloadParseLegacy(b *testing.B) {
 	}
 }
 
-// BenchmarkWSIngressPayloadParseOptimized measures request-map decoding followed
-// by typed field extraction on the same response.create fixture. Successful
-// results are retained in package-level sinks; the benchmark measures that path
-// without asserting equivalence for other input shapes.
-func BenchmarkWSIngressPayloadParseOptimized(b *testing.B) {
-	raw := benchmarkWSIngressPayloadBytes()
-
-	b.ReportAllocs()
-	b.ResetTimer()
-	for range b.N {
-		eventType, model, promptCacheKey, previousResponseID, payload, err := optimizedParseWSIngressPayload(raw)
-		if err == nil {
-			benchmarkWSParseStringSink = eventType + model + promptCacheKey + previousResponseID
-			benchmarkWSParseMapSink = payload
-		}
-	}
-}
-
 // benchmarkWSIngressPayloadBytes returns a fresh response.create fixture for
 // the ingress parsing benchmarks, including model, cache key, previous response
 // ID, and one message. The benchmark callers can reuse its bytes for their
@@ -172,29 +154,6 @@ func legacyParseWSIngressPayload(raw []byte) (eventType, model, promptCacheKey, 
 	if _, exists := payload["type"]; !exists {
 		payload["type"] = "response.create"
 	}
-	return eventType, model, promptCacheKey, previousResponseID, payload, nil
-}
-
-// optimizedParseWSIngressPayload decodes the benchmark request map before
-// reading its string fields. An unresolved type sets both returned metadata and
-// map type to response.create. Decode errors return no results; callers supply
-// object JSON because null leaves a nil map that panics during default insertion.
-func optimizedParseWSIngressPayload(raw []byte) (eventType, model, promptCacheKey, previousResponseID string, payload map[string]any, err error) {
-	payload = make(map[string]any)
-	if err = json.Unmarshal(raw, &payload); err != nil {
-		return "", "", "", "", nil, err
-	}
-	eventType = WSPayloadString(payload, "type")
-	// The map-first path applies one default to both metadata and payload.
-	// This includes existing nonstring or blank type fields that the typed
-	// reader cannot resolve.
-	if eventType == "" {
-		eventType = "response.create"
-		payload["type"] = eventType
-	}
-	model = WSPayloadString(payload, "model")
-	promptCacheKey = WSPayloadString(payload, "prompt_cache_key")
-	previousResponseID = WSPayloadString(payload, "previous_response_id")
 	return eventType, model, promptCacheKey, previousResponseID, payload, nil
 }
 

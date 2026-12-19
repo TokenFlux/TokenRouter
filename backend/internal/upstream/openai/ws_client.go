@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	coderws "github.com/coder/websocket"
@@ -58,19 +57,6 @@ var (
 	// ErrWSConnClosed is the closed-connection sentinel shared with the pool.
 	ErrWSConnClosed = errors.New("openai ws connection closed")
 )
-
-// WSTransportMetricsSnapshot reports cached-client reuse observations from a
-// WebSocket dialer.
-type WSTransportMetricsSnapshot struct {
-	// ProxyClientCacheHits and ProxyClientCacheMisses count cached reuse and client
-	// creation. TransportReuseRatio uses those observed counts, which the coder
-	// snapshot reads independently while other callers can still update them.
-	ProxyClientCacheHits   int64 `json:"proxy_client_cache_hits"`   // successful cached-client reuse count
-	ProxyClientCacheMisses int64 `json:"proxy_client_cache_misses"` // successful handshake-client creation count
-	// TransportReuseRatio uses observed hits divided by hits plus creations; the
-	// coder snapshot returns zero when neither count has observed an event.
-	TransportReuseRatio float64 `json:"transport_reuse_ratio"`
-}
 
 // WSClientConn provides contextual message operations and cleanup used by
 // connection pooling.
@@ -125,22 +111,9 @@ type WSClientDialer interface {
 	Dial(ctx context.Context, wsURL string, headers http.Header, proxyURL string, profile *tlsfingerprint.Profile) (WSClientConn, int, http.Header, error)
 }
 
-// WSTransportMetricsDialer exposes optional cached-transport observations for
-// pool diagnostics.
-type WSTransportMetricsDialer interface {
-	// SnapshotTransportMetrics returns cached-client hits, creations, and reuse
-	// ratio for diagnostics. Concurrent traffic can progress during observation;
-	// the concrete dialer determines whether all returned counters belong to one
-	// synchronized snapshot.
-	SnapshotTransportMetrics() WSTransportMetricsSnapshot
-}
-
 // CoderWSClientDialer delegates HTTP/1.1 WebSocket handshake clients to the
-// shared httpclient pool and tracks cache-hit metrics for diagnostics.
-type CoderWSClientDialer struct {
-	proxyHits   atomic.Int64 // shared-pool reuse atomic counter
-	proxyMisses atomic.Int64 // shared-pool miss atomic counter
-}
+// shared httpclient pool.
+type CoderWSClientDialer struct{}
 
 // WSHandshakeError retains bounded handshake bytes and a cause while Error
 // omits the body.
@@ -297,16 +270,7 @@ func (d *CoderWSClientDialer) ProxyHTTPClient(proxy string, profile *tlsfingerpr
 	if normalizedProxy == "" && profile == nil {
 		return nil, errors.New("proxy url is empty")
 	}
-	client, hit, err := httpclient.GetClientWithHit(openAIWSClientOptions(normalizedProxy, profile))
-	if err != nil {
-		return nil, err
-	}
-	if hit {
-		d.proxyHits.Add(1)
-	} else {
-		d.proxyMisses.Add(1)
-	}
-	return client, nil
+	return httpclient.GetClient(openAIWSClientOptions(normalizedProxy, profile))
 }
 
 // openAIWSClientOptions builds the shared httpclient.Options used for HTTP/1.1
@@ -319,28 +283,6 @@ func openAIWSClientOptions(normalizedProxy string, profile *tlsfingerprint.Profi
 		TLSProfile:          profile,
 		MaxIdleConns:        openAIWSProxyTransportMaxIdleConns,
 		MaxIdleConnsPerHost: openAIWSProxyTransportMaxIdleConnsPerHost,
-	}
-}
-
-// SnapshotTransportMetrics reads hit and created-client counters independently
-// and derives their observed reuse ratio. Nil dialers return zeros, no
-// observations give ratio zero, and concurrent traffic can progress between the
-// two atomic reads.
-func (d *CoderWSClientDialer) SnapshotTransportMetrics() WSTransportMetricsSnapshot {
-	if d == nil {
-		return WSTransportMetricsSnapshot{}
-	}
-	hits := d.proxyHits.Load()
-	misses := d.proxyMisses.Load()
-	total := hits + misses
-	reuseRatio := 0.0
-	if total > 0 {
-		reuseRatio = float64(hits) / float64(total)
-	}
-	return WSTransportMetricsSnapshot{
-		ProxyClientCacheHits:   hits,
-		ProxyClientCacheMisses: misses,
-		TransportReuseRatio:    reuseRatio,
 	}
 }
 

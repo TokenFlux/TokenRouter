@@ -90,35 +90,3 @@ func ApplyCLIProxyHeaders(req *http.Request) {
 func DefaultGrokUpstreamUserAgent() string {
 	return CLIUserAgent(ResolveCLIVersion())
 }
-
-// ApplyDefaultGrokUpstreamHeaders sets the workspace User-Agent, resolved
-// version, and client identifier on a request. Nil requests are ignored;
-// nonnull requests need an allocated Header map and existing identity values
-// are replaced.
-func ApplyDefaultGrokUpstreamHeaders(req *http.Request) {
-	if req == nil {
-		return
-	}
-	// Runtime forwarding selects this client identity independent of the request
-	// host; callers invoke the proxy-specific helper separately when token-auth is needed.
-	req.Header.Set("User-Agent", DefaultGrokUpstreamUserAgent())
-	req.Header.Set("x-grok-client-version", ResolveCLIVersion())
-	req.Header.Set("x-grok-client-identifier", CLIClientIdentifier)
-}
-
-// ApplyGrokRuntimeHeaders applies default Grok client identity and a trimmed
-// runtime Originator when provided. Nil requests are ignored and other
-// requests need allocated headers. A blank runtime value leaves any existing
-// Originator in place.
-func ApplyGrokRuntimeHeaders(req *http.Request, runtimeOriginator string) {
-	ApplyDefaultGrokUpstreamHeaders(req)
-	if req == nil {
-		return
-	}
-	// A blank runtime setting retains an existing Originator rather than clearing
-	// it, allowing the caller's earlier header selection to remain effective.
-	if originator := strings.TrimSpace(runtimeOriginator); originator != "" {
-		req.Header.Set("Originator", originator)
-	}
-	req.Header.Set("User-Agent", DefaultGrokUpstreamUserAgent())
-}

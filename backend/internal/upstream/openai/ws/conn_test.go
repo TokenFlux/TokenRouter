@@ -30,7 +30,7 @@ func TestNormalizeOpenAIWSRoutingAffinityPrefersCanonicalAndSortsVariants(t *tes
 func TestOpenAIWSConnLease_WriteJSONAndGuards(t *testing.T) {
 	conn := NewWSConn("lease_write", 1, &openAIWSFakeConn{}, nil, nil, "")
 	lease := &WSConnLease{Conn: conn}
-	require.NoError(t, lease.WriteJSON(map[string]any{"type": "response.create"}, 0))
+	require.NoError(t, lease.WriteJSONWithContextTimeout(context.Background(), map[string]any{"type": "response.create"}, 0))
 
 	var nilLease *WSConnLease
 	err := nilLease.WriteJSONWithContextTimeout(context.Background(), map[string]any{"type": "response.create"}, time.Second)
@@ -148,16 +148,16 @@ func TestOpenAIWSConnLease_ReadWriteHelpersAndConnStats(t *testing.T) {
 	}, nil, "")
 	lease := &WSConnLease{Conn: conn}
 
-	require.NoError(t, lease.WriteJSONContext(context.Background(), map[string]any{"type": "response.create"}))
-	payload, err := lease.ReadMessage(100 * time.Millisecond)
+	require.NoError(t, lease.WriteJSONWithContextTimeout(context.Background(), map[string]any{"type": "response.create"}, 0))
+	payload, err := lease.ReadMessageWithContextTimeout(context.Background(), 100*time.Millisecond)
 	require.NoError(t, err)
 	require.Contains(t, string(payload), "response.completed")
 
-	payload, err = lease.ReadMessageContext(context.Background())
+	payload, err = lease.ReadMessageWithContextTimeout(context.Background(), 0)
 	require.NoError(t, err)
 	require.Contains(t, string(payload), "response.completed")
 
-	payload, err = conn.readMessageWithTimeout(100 * time.Millisecond)
+	payload, err = conn.readMessageWithContextTimeout(context.Background(), 100*time.Millisecond)
 	require.NoError(t, err)
 	require.Contains(t, string(payload), "response.completed")
 
@@ -173,16 +173,13 @@ func TestOpenAIWSConnLease_ReadWriteHelpersAndConnStats(t *testing.T) {
 
 	var nilConn *WSConn
 	require.ErrorIs(t, nilConn.writeJSONWithTimeout(context.Background(), map[string]any{}, time.Second), errOpenAIWSConnClosed)
-	_, err = nilConn.readMessageWithTimeout(10 * time.Millisecond)
-	require.ErrorIs(t, err, errOpenAIWSConnClosed)
 	_, err = nilConn.readMessageWithContextTimeout(context.Background(), 10*time.Millisecond)
 	require.ErrorIs(t, err, errOpenAIWSConnClosed)
 }
 
 // TestOpenAIWSConnLease_BasicGetterBranches inspects nil and populated leases
 // with stored timings and handshake data. Zero defaults, exact observations,
-// protocol-prewarm marking, and tolerated release are checked independently of
-// acquisition.
+// and tolerated release are checked independently of acquisition.
 func TestOpenAIWSConnLease_BasicGetterBranches(t *testing.T) {
 	var nilLease *WSConnLease
 	require.Equal(t, "", nilLease.ConnID())
@@ -190,8 +187,6 @@ func TestOpenAIWSConnLease_BasicGetterBranches(t *testing.T) {
 	require.Equal(t, time.Duration(0), nilLease.ConnPickDuration())
 	require.False(t, nilLease.Reused())
 	require.Equal(t, "", nilLease.HandshakeHeader("x-test"))
-	require.False(t, nilLease.IsPrewarmed())
-	nilLease.MarkPrewarmed()
 	nilLease.Release()
 
 	conn := NewWSConn("getter_conn", 1, &openAIWSFakeConn{}, http.Header{"X-Test": []string{"ok"}}, nil, "")
@@ -206,9 +201,6 @@ func TestOpenAIWSConnLease_BasicGetterBranches(t *testing.T) {
 	require.Equal(t, 4*time.Millisecond, lease.ConnPickDuration())
 	require.True(t, lease.Reused())
 	require.Equal(t, "ok", lease.HandshakeHeader("x-test"))
-	require.False(t, lease.IsPrewarmed())
-	lease.MarkPrewarmed()
-	require.True(t, lease.IsPrewarmed())
 	lease.Release()
 }
 
@@ -223,8 +215,6 @@ func TestOpenAIWSConn_LeaseAndTimeHelpers_NilAndClosedBranches(t *testing.T) {
 	require.Equal(t, time.Duration(0), nilConn.idleDuration(time.Now()))
 	require.Equal(t, time.Duration(0), nilConn.age(time.Now()))
 	require.False(t, nilConn.isLeased())
-	require.False(t, nilConn.isPrewarmed())
-	nilConn.markPrewarmed()
 
 	conn := NewWSConn("lease_state", 1, &openAIWSFakeConn{}, nil, nil, "")
 	require.True(t, conn.tryAcquire())
@@ -240,13 +230,11 @@ func TestOpenAIWSConn_LeaseAndTimeHelpers_NilAndClosedBranches(t *testing.T) {
 // returns the shared closed-resource sentinel before transport work.
 func TestOpenAIWSConnLease_ReadWriteNilConnBranches(t *testing.T) {
 	lease := &WSConnLease{}
-	require.ErrorIs(t, lease.WriteJSON(map[string]any{"k": "v"}, time.Second), errOpenAIWSConnClosed)
-	require.ErrorIs(t, lease.WriteJSONContext(context.Background(), map[string]any{"k": "v"}), errOpenAIWSConnClosed)
-	_, err := lease.ReadMessage(10 * time.Millisecond)
+	require.ErrorIs(t, lease.WriteJSONWithContextTimeout(context.Background(), map[string]any{"k": "v"}, time.Second), errOpenAIWSConnClosed)
+	require.ErrorIs(t, lease.WriteJSONWithContextTimeout(context.Background(), map[string]any{"k": "v"}, 0), errOpenAIWSConnClosed)
+	_, err := lease.ReadMessageWithContextTimeout(context.Background(), 10*time.Millisecond)
 	require.ErrorIs(t, err, errOpenAIWSConnClosed)
-	_, err = lease.ReadMessageContext(context.Background())
-	require.ErrorIs(t, err, errOpenAIWSConnClosed)
-	_, err = lease.ReadMessageWithContextTimeout(context.Background(), 10*time.Millisecond)
+	_, err = lease.ReadMessageWithContextTimeout(context.Background(), 0)
 	require.ErrorIs(t, err, errOpenAIWSConnClosed)
 }
 
@@ -262,15 +250,12 @@ func TestOpenAIWSConnLease_ReleasedLeaseGuards(t *testing.T) {
 	lease.Release()
 	lease.Release() // idempotent
 
-	require.ErrorIs(t, lease.WriteJSON(map[string]any{"k": "v"}, time.Second), errOpenAIWSConnClosed)
-	require.ErrorIs(t, lease.WriteJSONContext(context.Background(), map[string]any{"k": "v"}), errOpenAIWSConnClosed)
 	require.ErrorIs(t, lease.WriteJSONWithContextTimeout(context.Background(), map[string]any{"k": "v"}, time.Second), errOpenAIWSConnClosed)
+	require.ErrorIs(t, lease.WriteJSONWithContextTimeout(context.Background(), map[string]any{"k": "v"}, 0), errOpenAIWSConnClosed)
 
-	_, err := lease.ReadMessage(10 * time.Millisecond)
+	_, err := lease.ReadMessageWithContextTimeout(context.Background(), 10*time.Millisecond)
 	require.ErrorIs(t, err, errOpenAIWSConnClosed)
-	_, err = lease.ReadMessageContext(context.Background())
-	require.ErrorIs(t, err, errOpenAIWSConnClosed)
-	_, err = lease.ReadMessageWithContextTimeout(context.Background(), 10*time.Millisecond)
+	_, err = lease.ReadMessageWithContextTimeout(context.Background(), 0)
 	require.ErrorIs(t, err, errOpenAIWSConnClosed)
 
 	require.ErrorIs(t, lease.PingWithTimeout(50*time.Millisecond), errOpenAIWSConnClosed)

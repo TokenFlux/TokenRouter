@@ -195,14 +195,6 @@ func IsGrokFreeCacheFunctionToolIntent(tools, toolChoice gjson.Result) bool {
 	}
 }
 
-// AppendGrokFreeCacheNativeTools delegates native-search preparation with
-// search-function conversion enabled. allowPureClientTools determines whether
-// client-only groups can receive search companions; unsupported, empty, or
-// otherwise ineligible bodies are returned unchanged by the policy helper.
-func AppendGrokFreeCacheNativeTools(body []byte, allowPureClientTools bool) ([]byte, error) {
-	return AppendGrokFreeCacheNativeToolsWithPolicy(body, allowPureClientTools, true)
-}
-
 // AppendGrokFreeCacheNativeToolsWithPolicy rebuilds an eligible tool array
 // with missing native search companions. Missing, empty, malformed,
 // unsupported, or ineligible groups return the supplied body. Within a

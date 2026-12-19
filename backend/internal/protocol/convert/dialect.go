@@ -27,7 +27,6 @@ import (
 const (
 	// ToolSupport constants re-export bitmask flags describing which tool
 	// declaration and invocation categories an upstream endpoint accepts natively.
-	ToolSupportNone            = ir.ToolSupportNone            // no native tool support configured
 	ToolSupportFunction        = ir.ToolSupportFunction        // standard JSON-schema function tools
 	ToolSupportCustom          = ir.ToolSupportCustom          // free-form custom grammar tools
 	ToolSupportNamespace       = ir.ToolSupportNamespace       // scoped Responses tool namespaces
@@ -39,7 +38,6 @@ const (
 	// reasoning segments return on historical assistant turns.
 	HistoryNone      = ir.HistoryNone      // omit unsigned plaintext reasoning on all turns
 	HistoryToolTurns = ir.HistoryToolTurns // retain plaintext reasoning on tool-calling turns
-	HistoryAll       = ir.HistoryAll       // retain plaintext reasoning on every assistant turn
 
 	// SchemaDialect constants re-export JSON Schema cleaning dialects enforced
 	// by target upstream tool and structured-output encoders.
@@ -64,12 +62,6 @@ type Dialect = ir.Dialect
 
 // ToolSupport aliases ir.ToolSupport for upstream tool capability bitmasks.
 type ToolSupport = ir.ToolSupport
-
-// HistoryMode aliases ir.HistoryMode for plaintext reasoning history retention policies.
-type HistoryMode = ir.HistoryMode
-
-// SchemaDialect aliases ir.SchemaDialect for target JSON Schema normalization modes.
-type SchemaDialect = ir.SchemaDialect
 
 // ReasoningCapabilities aliases ir.ReasoningCapabilities for model thinking effort and budget controls.
 type ReasoningCapabilities = ir.ReasoningCapabilities

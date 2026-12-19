@@ -46,27 +46,6 @@ func TestCoderOpenAIWSClientDialer_ProxyHTTPClientInvalidURL(t *testing.T) {
 	require.Error(t, err)
 }
 
-// TestCoderOpenAIWSClientDialer_TransportMetricsSnapshot performs one repeated
-// lookup and one different proxy lookup. It checks one hit, two created-client
-// misses, and the derived one-third reuse ratio.
-func TestCoderOpenAIWSClientDialer_TransportMetricsSnapshot(t *testing.T) {
-	dialer := NewDefaultWSClientDialer()
-	impl, ok := dialer.(*CoderWSClientDialer)
-	require.True(t, ok)
-
-	_, err := impl.ProxyHTTPClient("http://127.0.0.1:18080", nil)
-	require.NoError(t, err)
-	_, err = impl.ProxyHTTPClient("http://127.0.0.1:18080", nil)
-	require.NoError(t, err)
-	_, err = impl.ProxyHTTPClient("http://127.0.0.1:18081", nil)
-	require.NoError(t, err)
-
-	snapshot := impl.SnapshotTransportMetrics()
-	require.Equal(t, int64(1), snapshot.ProxyClientCacheHits)
-	require.Equal(t, int64(2), snapshot.ProxyClientCacheMisses)
-	require.InDelta(t, 1.0/3.0, snapshot.TransportReuseRatio, 0.0001)
-}
-
 // TestCoderOpenAIWSClientDialer_DelegatesToSharedHTTP1Pool verifies that
 // ProxyHTTPClient uses the shared httpclient pool with HTTP1Only enabled,
 // stays distinct from non-HTTP1Only entries, and shares one entry for a TLS

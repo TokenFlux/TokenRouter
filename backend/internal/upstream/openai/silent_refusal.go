@@ -56,11 +56,6 @@ func NewChatSilentRefusalDetector(requestBodyLen int) *ChatSilentRefusalDetector
 	}
 }
 
-// Enabled reports whether a nonnil detector is active for this attempt.
-func (d *ChatSilentRefusalDetector) Enabled() bool {
-	return d != nil && d.enabled
-}
-
 // ObserveSSELine records a recognized SSE event or data line when detection is
 // enabled. Nil or disabled detectors ignore input; event headers contribute
 // error/reasoning evidence and data lines follow payload observation.
@@ -110,34 +105,6 @@ func (d *ChatSilentRefusalDetector) ObservePayload(payload []byte) {
 	// conversion can guard large requests without discarding signals from compatible upstream shapes.
 	d.observeChatChoicesPayload(payload)
 	d.observeResponsesPayload(payload, eventType)
-}
-
-// ObserveChatChunk records typed Chat content, tools, reasoning, usage, and
-// finish evidence. Nil or disabled detectors ignore input; a present reasoning
-// value or usage pointer contributes evidence even when it carries no text or
-// tokens.
-func (d *ChatSilentRefusalDetector) ObserveChatChunk(chunk wire.ChatCompletionsChunk) {
-	if d == nil || !d.enabled {
-		return
-	}
-	if chunk.Usage != nil {
-		d.sawUsage = true
-	}
-	for _, choice := range chunk.Choices {
-		if choice.FinishReason != nil {
-			d.observeFinishReason(*choice.FinishReason)
-		}
-		delta := choice.Delta
-		if delta.Content != nil && *delta.Content != "" {
-			d.sawContent = true
-		}
-		if delta.ReasoningText() != nil {
-			d.sawReasoning = true
-		}
-		if len(delta.ToolCalls) > 0 {
-			d.sawToolCall = true
-		}
-	}
 }
 
 // MarkSemanticOutput records converted semantic output evidence on an enabled

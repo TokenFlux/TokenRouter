@@ -56,21 +56,6 @@ func SupplementCompactionItemFromSSE(compact bool, finalResponse []byte, bodyTex
 	return patched
 }
 
-// OpenAIStreamEventIsTerminal recognizes the trimmed DONE sentinel or a
-// terminal type extracted from the data payload. Blank input returns false;
-// complete JSON validity is left to the caller, so trailing data can still
-// expose a terminal type.
-func OpenAIStreamEventIsTerminal(data string) bool {
-	trimmed := strings.TrimSpace(data)
-	if trimmed == "" {
-		return false
-	}
-	if trimmed == "[DONE]" {
-		return true
-	}
-	return OpenAIStreamEventTypeIsTerminal(gjson.Get(trimmed, "type").String())
-}
-
 // OpenAIStreamEventIsTerminalWithType recognizes the DONE sentinel or a terminal
 // eventType supplied by the caller. Blank data returns false even with a
 // terminal type; other nonblank payloads are classified without parsing or
@@ -84,12 +69,4 @@ func OpenAIStreamEventIsTerminalWithType(data, eventType string) bool {
 		return true
 	}
 	return OpenAIStreamEventTypeIsTerminal(eventType)
-}
-
-// GenericFailedEventPayload returns a fixed response.failed payload containing
-// the generic upstream gateway error message. Its optional byte arguments are
-// ignored, letting compatible callers use the helper without exposing those
-// supplied details in the event.
-func GenericFailedEventPayload(_ ...[]byte) []byte {
-	return []byte(`{"type":"response.failed","response":{"error":{"message":"Upstream gateway error"}}}`)
 }

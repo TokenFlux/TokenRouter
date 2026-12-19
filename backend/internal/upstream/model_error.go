@@ -7,9 +7,6 @@ import (
 
 // model_error.go classifies upstream model-not-found responses using HTTP
 // status and normalized diagnostic wording.
-// Model-error detection uses both the HTTP status and normalized response
-// wording. The strict detector requires a model mention, while the Antigravity
-// hook accepts a bare 404 as the same failure signal for its attempt policy.
 
 // upstreamModelNotFoundKeywords supplies normalized missing-model phrases
 // checked after a 404 response mentions a model.
@@ -27,15 +24,6 @@ func IsModelNotFoundError(statusCode int, body []byte) bool {
 		return false
 	}
 	return containsModelNotFoundKeyword(normalized)
-}
-
-// IsModelNotFoundOrBare404 supplies the permissive missing-model signal used
-// by Antigravity attempts. Every HTTP 404 matches, including empty bodies and
-// endpoint errors that the stricter wording classifier rejects.
-func IsModelNotFoundOrBare404(statusCode int, body []byte) bool {
-	// The Antigravity attempt hook treats endpoint-level 404 responses as this
-	// signal even when strict detection finds no model-specific wording in the body.
-	return IsModelNotFoundError(statusCode, body) || statusCode == http.StatusNotFound
 }
 
 // containsModelNotFoundKeyword reports whether normalized text includes any

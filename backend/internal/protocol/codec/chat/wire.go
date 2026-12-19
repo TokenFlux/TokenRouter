@@ -264,9 +264,8 @@ type wireToolCall struct {
 
 // wireFunctionCall represents the nested function object on a tool_call or legacy function_call.
 type wireFunctionCall struct {
-	Name      string         `json:"name,omitzero"`      // invoked target function name
-	Arguments string         `json:"-"`                  // decoded string or raw JSON argument text
-	RawArgs   jsontext.Value `json:"arguments,omitzero"` // raw JSON wire representation of arguments
+	Name    string         `json:"name,omitzero"`      // invoked target function name
+	RawArgs jsontext.Value `json:"arguments,omitzero"` // raw JSON wire representation of arguments
 }
 
 // wireToolCallWrite serializes one complete or incremental tool_call with explicit string arguments.

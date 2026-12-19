@@ -51,17 +51,3 @@ func TestIsolateOpenAISessionID(t *testing.T) {
 		assert.NotEqual(t, result, other)
 	})
 }
-
-// TestGenerateAnthropicMsgID_FormatAndUniqueness samples one hundred message
-// identifiers. It checks the required prefix and base-62 suffix shape and
-// detects duplicate values within that finite sample.
-func TestGenerateAnthropicMsgID_FormatAndUniqueness(t *testing.T) {
-	seen := make(map[string]struct{}, 100)
-	for i := range 100 {
-		id := GenerateAnthropicMsgID()
-		require.Regexp(t, `^msg_01[0-9A-Za-z]{22}$`, id)
-		_, duplicate := seen[id]
-		require.False(t, duplicate, "第 %d 次调用生成了重复 ID: %s", i, id)
-		seen[id] = struct{}{}
-	}
-}

@@ -163,43 +163,6 @@ func TestBuildGrokResponsesRequestIgnoresBlockedHeaderOverrides(t *testing.T) {
 	require.Equal(t, "conv-2", req.Header.Get(GrokConversationIDHeader))
 }
 
-// TestApplyDefaultGrokUpstreamHeadersUsesCLIUserAgent begins with unrelated
-// client headers and an empty version override. It checks the default CLI
-// version, user agent and client identifier after Grok header application.
-func TestApplyDefaultGrokUpstreamHeadersUsesCLIUserAgent(t *testing.T) {
-	xai.ConfigureOverrides(xai.Overrides{CLIVersion: ""})
-	t.Cleanup(func() { xai.ConfigureOverrides(xai.Overrides{}) })
-
-	req, err := http.NewRequest(http.MethodGet, "https://api.x.ai/v1/responses", nil)
-	require.NoError(t, err)
-	req.Header.Set("User-Agent", "claude-code/1.2.3")
-	req.Header.Set("x-grok-client-version", "none")
-
-	xai.ApplyDefaultGrokUpstreamHeaders(req)
-
-	require.Equal(t, xai.CLIUserAgent(xai.CLIClientVersion), req.Header.Get("User-Agent"))
-	require.Equal(t, xai.CLIClientVersion, req.Header.Get("x-grok-client-version"))
-	require.Equal(t, xai.CLIClientIdentifier, req.Header.Get("x-grok-client-identifier"))
-}
-
-// TestApplyDefaultGrokUpstreamHeadersHonorsCLIVersionOverride supplies a
-// process version override to the header helper. It checks that the explicit
-// version and corresponding CLI user agent replace prior client identity.
-func TestApplyDefaultGrokUpstreamHeadersHonorsCLIVersionOverride(t *testing.T) {
-	xai.ConfigureOverrides(xai.Overrides{CLIVersion: "0.2.95"})
-	t.Cleanup(func() { xai.ConfigureOverrides(xai.Overrides{}) })
-
-	req, err := http.NewRequest(http.MethodGet, "https://api.x.ai/v1/responses", nil)
-	require.NoError(t, err)
-	req.Header.Set("User-Agent", "codex_cli_rs/0.144.0")
-
-	xai.ApplyDefaultGrokUpstreamHeaders(req)
-
-	require.Equal(t, "0.2.95", req.Header.Get("x-grok-client-version"))
-	require.Equal(t, xai.CLIUserAgent("0.2.95"), req.Header.Get("User-Agent"))
-	require.Equal(t, "grok-shell", req.Header.Get("x-grok-client-identifier"))
-}
-
 // TestResolveGrokUpstreamUserAgentNeverPassthrough compares a supplied Claude
 // HTTP context with an absent context. It checks both OAuth requests use the
 // Grok CLI user agent under the empty override fixture.
@@ -220,40 +183,4 @@ func TestResolveGrokUpstreamUserAgentNeverPassthrough(t *testing.T) {
 	request, err = executor.BuildResponsesRequest(context.Background(), nil, target, []byte(`{}`), "token", "", false)
 	require.NoError(t, err)
 	require.Equal(t, xai.CLIUserAgent(xai.CLIClientVersion), request.Header.Get("User-Agent"))
-}
-
-// TestApplyGrokRuntimeHeadersKeepsCLIUserAgent supplies a runtime originator
-// beside an unrelated user agent. It checks the originator is retained while
-// Grok CLI version and user agent describe the upstream client.
-func TestApplyGrokRuntimeHeadersKeepsCLIUserAgent(t *testing.T) {
-	xai.ConfigureOverrides(xai.Overrides{CLIVersion: ""})
-	t.Cleanup(func() { xai.ConfigureOverrides(xai.Overrides{}) })
-
-	req, err := http.NewRequest(http.MethodPost, "https://cli-chat-proxy.grok.com/v1/responses", nil)
-	require.NoError(t, err)
-	req.Header.Set("User-Agent", "claude-code/9.9.9")
-
-	xai.ApplyGrokRuntimeHeaders(req, "codex_cli_rs")
-
-	require.Equal(t, xai.CLIUserAgent(xai.CLIClientVersion), req.Header.Get("User-Agent"))
-	require.Equal(t, "codex_cli_rs", req.Header.Get("Originator"))
-	require.Equal(t, xai.CLIClientVersion, req.Header.Get("x-grok-client-version"))
-}
-
-// TestApplyGrokTLSProfileHeadersAlwaysUsesCLIUserAgent applies the Grok HTTP
-// header helper to an ordinary API request. It checks default CLI identity
-// headers; the test does not create a TLS connection.
-func TestApplyGrokTLSProfileHeadersAlwaysUsesCLIUserAgent(t *testing.T) {
-	xai.ConfigureOverrides(xai.Overrides{CLIVersion: ""})
-	t.Cleanup(func() { xai.ConfigureOverrides(xai.Overrides{}) })
-
-	req, err := http.NewRequest(http.MethodPost, "https://api.x.ai/v1/responses", nil)
-	require.NoError(t, err)
-	req.Header.Set("User-Agent", "grok-native/1.0")
-
-	// The profile supplies TLS settings; HTTP headers supply Originator and User-Agent.
-	xai.ApplyDefaultGrokUpstreamHeaders(req)
-
-	require.Equal(t, xai.CLIUserAgent(xai.CLIClientVersion), req.Header.Get("User-Agent"))
-	require.Equal(t, xai.CLIClientVersion, req.Header.Get("x-grok-client-version"))
 }

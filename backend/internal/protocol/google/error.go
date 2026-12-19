@@ -2,7 +2,6 @@ package google
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 )
 
@@ -47,17 +46,6 @@ type ErrorHelp struct {
 type HelpLink struct {
 	Description string `json:"description"` // human-readable link description
 	URL         string `json:"url"`         // diagnostic link URL
-}
-
-// ParseError decodes a Google error envelope and wraps JSON decoding failures.
-// Successful decoding can leave missing error fields at zero, including null
-// input; callers inspect the returned code and status for their expected error.
-func ParseError(body string) (*ErrorResponse, error) {
-	var errResp ErrorResponse
-	if err := json.Unmarshal([]byte(body), &errResp); err != nil {
-		return nil, fmt.Errorf("failed to parse error response: %w", err)
-	}
-	return &errResp, nil
 }
 
 // ExtractPlatformMessage returns a nonblank nested error.message string,

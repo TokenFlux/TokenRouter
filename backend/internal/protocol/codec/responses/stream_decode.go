@@ -132,13 +132,6 @@ func NewStreamDecoder() *StreamDecoder {
 	}
 }
 
-// NewStreamDecoder returns a fresh StreamDecoder configured for OpenAI Responses
-// SSE frames so Codec satisfies the streaming decoder factory contract. Callers
-// must allocate a separate decoder per upstream stream attempt.
-func (Codec) NewStreamDecoder() *StreamDecoder {
-	return NewStreamDecoder()
-}
-
 // Decode processes one SSE frame and returns zero or more canonical sequential
 // ir.Event values. Blank frames, [DONE] sentinels after a completed terminal
 // event, and duplicate completed lifecycle frames return (nil, nil), whereas

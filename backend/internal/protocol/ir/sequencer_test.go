@@ -15,7 +15,7 @@ import (
 // interleaved tool calls drain in sequential canonical order with complete
 // argument snapshots that pass ValidateStream and Accumulate.
 func TestSequencerSerializesInterleavedParallelToolCalls(t *testing.T) {
-	seq := NewSequencer()
+	seq := &Sequencer{}
 	var canonical []Event
 
 	// Leading text streams out immediately chunk by chunk.
@@ -27,7 +27,7 @@ func TestSequencerSerializesInterleavedParallelToolCalls(t *testing.T) {
 	require.Len(t, step1, 3)
 	require.True(t, seq.Started())
 	require.True(t, seq.HasOpenParts())
-	require.False(t, seq.Terminated())
+	require.False(t, seq.terminated)
 	canonical = append(canonical, step1...)
 
 	step2 := seq.Push(
@@ -75,19 +75,15 @@ func TestSequencerSerializesInterleavedParallelToolCalls(t *testing.T) {
 	require.Equal(t, 1, step3[0].Index)
 	canonical = append(canonical, step3...)
 
-	// FlushOpenParts closes slot 10 and drains buffered slots 11 and 12 in ascending key order (canonical 2 and 3).
-	flushed := seq.FlushOpenParts()
-	require.False(t, seq.HasOpenParts())
-	canonical = append(canonical, flushed...)
-
-	// Trailing usage and terminal response_end follow after all parts closed.
+	// Trailing usage and terminal response_end close slot 10 and drain buffered slots 11 and 12 in ascending key order.
 	tail := seq.Push(
 		Event{Kind: EventUsage, Usage: &Usage{Input: 52, Output: 28}},
 		Event{Kind: EventResponseEnd, Finish: &Finish{Reason: FinishToolCalls}},
 		// Post-terminal events must be ignored.
 		Event{Kind: EventUsage, Usage: &Usage{Input: 999}},
 	)
-	require.True(t, seq.Terminated())
+	require.False(t, seq.HasOpenParts())
+	require.True(t, seq.terminated)
 	canonical = append(canonical, tail...)
 
 	require.NoError(t, ValidateStream(canonical))

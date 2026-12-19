@@ -11,35 +11,16 @@ import (
 // payloads after each timed call completes.
 var benchmarkOpenAIWSBytesSink []byte
 
-// TestOpenAIWSPayloadString_OnlyAcceptsStringValues supplies nil, numeric, string,
-// and byte-slice values. Extraction must reject the first two and trim the
-// asserted cache key and previous-response text from the accepted string forms.
-func TestOpenAIWSPayloadString_OnlyAcceptsStringValues(t *testing.T) {
-	payload := map[string]any{
-		"type":                 nil,
-		"model":                123,
-		"prompt_cache_key":     " cache-key ",
-		"previous_response_id": []byte(" resp_1 "),
-	}
-
-	require.Equal(t, "", WSPayloadString(payload, "type"))
-	require.Equal(t, "", WSPayloadString(payload, "model"))
-	require.Equal(t, "cache-key", WSPayloadString(payload, "prompt_cache_key"))
-	require.Equal(t, "resp_1", WSPayloadString(payload, "previous_response_id"))
-}
-
-// TestPopulateOpenAIUsageFromResponseJSONAcceptsChatUsageShape supplies Chat
-// prompt/completion counters and nested cached-token detail. Population must
+// TestExtractOpenAIUsageFromJSONBytesAcceptsChatUsageShape supplies Chat
+// prompt/completion counters and nested cached-token detail. Extraction must
 // produce the asserted input, output, and cache-read counts in the forwarded
 // usage destination.
-func TestPopulateOpenAIUsageFromResponseJSONAcceptsChatUsageShape(t *testing.T) {
-	usage := &ForwardUsage{}
-
+func TestExtractOpenAIUsageFromJSONBytesAcceptsChatUsageShape(t *testing.T) {
 	// Non-streaming WebSocket results may use Chat Completions usage fields for billing.
-	PopulateUsageFromResponseJSON(
+	usage, ok := ExtractOpenAIUsageFromJSONBytes(
 		[]byte(`{"id":"resp_1","usage":{"prompt_tokens":23,"completion_tokens":6,"prompt_tokens_details":{"cached_tokens":5}}}`),
-		usage,
 	)
+	require.True(t, ok)
 	require.Equal(t, 23, usage.InputTokens)
 	require.Equal(t, 6, usage.OutputTokens)
 	require.Equal(t, 5, usage.CacheReadInputTokens)

@@ -61,12 +61,3 @@ func TestIsUpstreamModelNotFoundError(t *testing.T) {
 		})
 	}
 }
-
-// TestAntigravityModelNotFoundKeepsBare404Fallback supplies a 404 body
-// describing an endpoint error. It checks that the permissive Antigravity
-// detector still accepts that status as its failure signal.
-func TestAntigravityModelNotFoundKeepsBare404Fallback(t *testing.T) {
-	if !IsModelNotFoundOrBare404(http.StatusNotFound, []byte(`endpoint not found`)) {
-		t.Fatal("antigravity model-not-found helper should keep bare 404 fallback")
-	}
-}

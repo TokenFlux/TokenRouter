@@ -1,7 +1,7 @@
 package ir
 
-// response.go defines the buffered response intermediate representation,
-// normalized completion finish reasons, and independent response cloning.
+// response.go defines the buffered response intermediate representation and
+// normalized completion finish reasons.
 // Buffered upstream decoders and stream accumulators both produce Response
 // values so non-streaming client encoders share one output representation
 // regardless of whether the upstream answered in JSON or SSE.
@@ -50,23 +50,4 @@ func (r FinishReason) IsValid() bool {
 	default:
 		return false
 	}
-}
-
-// Clone returns an independent deep copy of r with cloned Parts, Usage, and
-// Extra maps. Nil receivers return nil, while non-nil empty Parts slices retain
-// their non-nil shape for JSON array serialization.
-func (r *Response) Clone() *Response {
-	if r == nil {
-		return nil
-	}
-	out := *r
-	if r.Parts != nil {
-		out.Parts = make([]Part, len(r.Parts))
-		for i, p := range r.Parts {
-			out.Parts[i] = p.Clone()
-		}
-	}
-	out.Usage = r.Usage.Clone()
-	out.Extra = r.Extra.Clone()
-	return &out
 }

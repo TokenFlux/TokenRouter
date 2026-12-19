@@ -2,7 +2,6 @@ package grok
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/url"
 	"sync"
@@ -152,20 +151,4 @@ func DialRealtime(ctx context.Context, options RealtimeDialOptions) (*RealtimeSe
 		return nil, &RealtimeDialError{StatusCode: status, Err: err}
 	}
 	return &RealtimeSession{FrameConn: conn, done: done}, nil
-}
-
-// ProbeRealtime checks dialing and closes a successfully initialized session
-// before returning. Dial failures return the underlying error held by
-// RealtimeDialError, while successful probes return the session's close error.
-func ProbeRealtime(ctx context.Context, options RealtimeDialOptions) error {
-	conn, err := DialRealtime(ctx, options)
-	if err != nil {
-		// Provider probes classify the original network failure, so unwrap the
-		// handshake wrapper before handing that error to probe policy.
-		if failure, ok := errors.AsType[*RealtimeDialError](err); ok {
-			return failure.Err
-		}
-		return err
-	}
-	return conn.Close()
 }

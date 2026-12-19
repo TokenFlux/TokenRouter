@@ -92,7 +92,7 @@ func TestAccumulatorFoldsCanonicalAndErrorStreams(t *testing.T) {
 	require.Equal(t, int64(22), resp.Usage.Output)
 
 	// Verify incremental folding, post-terminal ignore, and detached snapshots.
-	acc := NewAccumulator()
+	acc := &Accumulator{}
 	acc.Add(events...)
 	require.True(t, acc.Finished())
 	require.Nil(t, acc.StreamError())

@@ -66,26 +66,6 @@ type SseUsagePatch struct {
 	HasServerToolUse bool                   // server_tool_use presence flag
 }
 
-// ParseSSEUsage decodes a Messages event and merges its recognized usage fields
-// into usage. A nil destination, malformed JSON, or an event without a usable
-// usage patch leaves the destination unchanged.
-func ParseSSEUsage(data string, usage *protocol.TokenUsage) {
-	if usage == nil {
-		return
-	}
-
-	var event map[string]any
-	if err := json.Unmarshal([]byte(data), &event); err != nil {
-		// Content and terminal sentinels can reach the usage parser alongside
-		// JSON events; failed decoding leaves the previously accumulated counters available.
-		return
-	}
-
-	if patch := ExtractSSEUsagePatch(event); patch != nil {
-		MergeSSEUsagePatch(usage, patch)
-	}
-}
-
 // ExtractSSEUsagePatch returns replacement instructions from a message_start
 // or message_delta map. Empty, unrelated, and missing-usage events return nil.
 // Start events establish input and aggregate cache counters with zero defaults;

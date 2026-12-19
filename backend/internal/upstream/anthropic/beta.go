@@ -273,16 +273,6 @@ func ComputeFinalCountTokensAnthropicBeta(
 	return "", false
 }
 
-// StripBetaTokens removes exact tokens from a comma-separated header through a
-// constructed lookup set. An empty header or token list returns the supplied
-// header string unchanged.
-func StripBetaTokens(header string, tokens []string) string {
-	if header == "" || len(tokens) == 0 {
-		return header
-	}
-	return StripBetaTokensWithSet(header, BuildBetaTokenSet(tokens))
-}
-
 // StripBetaTokensWithSet filters exact tokens after trimming each
 // comma-separated part. Empty inputs leave the header unchanged; when every
 // part survives, its supplied spelling and spacing are retained.
@@ -323,20 +313,6 @@ func MergeDropSets(policySet map[string]struct{}, extra ...string) map[string]st
 		m[t] = struct{}{}
 	}
 	for t := range policySet {
-		m[t] = struct{}{}
-	}
-	for _, t := range extra {
-		m[t] = struct{}{}
-	}
-	return m
-}
-
-// DroppedBetaSet returns a new mutable copy of the static drop set plus extra
-// tokens. Mutating this result does not change DefaultDroppedBetasSet, and
-// extra strings are inserted as supplied.
-func DroppedBetaSet(extra ...string) map[string]struct{} {
-	m := make(map[string]struct{}, len(DefaultDroppedBetasSet)+len(extra))
-	for t := range DefaultDroppedBetasSet {
 		m[t] = struct{}{}
 	}
 	for _, t := range extra {

@@ -21,7 +21,7 @@ import (
 // before emitting the terminal error event.
 
 // Sequencer reorders interleaved upstream slot events into canonical IR stream order.
-// Its zero value is ready for use without calling NewSequencer.
+// Its zero value is ready for use.
 type Sequencer struct {
 	started    bool             // whether EventResponseStart has been emitted
 	terminated bool             // whether EventResponseEnd or EventError was emitted
@@ -46,13 +46,6 @@ type seqSlot struct {
 	finalPart      Part            // complete Part snapshot materialized on finalize
 	ended          bool            // true once finalized via part_end, flush, or abort
 	incomplete     bool            // true when finalized abnormally during error abort
-}
-
-// NewSequencer constructs an empty stateful Sequencer ready to serialize
-// interleaved upstream stream events into single-open-part order. Callers must
-// allocate a separate Sequencer per upstream stream attempt.
-func NewSequencer() *Sequencer {
-	return &Sequencer{}
 }
 
 // Push ingests one or more upstream Events whose Index fields identify upstream
@@ -158,19 +151,6 @@ func (s *Sequencer) Push(events ...Event) []Event {
 	return out
 }
 
-// FlushOpenParts closes the active part and drains all buffered pending parts
-// as normal completions while leaving the stream open for later parts, trailing
-// usage snapshots, or terminal events. Terminated sequencers return nil.
-func (s *Sequencer) FlushOpenParts() []Event {
-	if s.terminated || !s.HasOpenParts() {
-		return nil
-	}
-	var out []Event
-	s.ensureStarted(&out)
-	s.closeAllOpen(false, &out)
-	return out
-}
-
 // HasOpenParts reports whether an active part is open or any buffered slot is pending.
 func (s *Sequencer) HasOpenParts() bool {
 	return s.active != nil || len(s.pending) > 0
@@ -179,11 +159,6 @@ func (s *Sequencer) HasOpenParts() bool {
 // Started reports whether s has already emitted its initial EventResponseStart event.
 func (s *Sequencer) Started() bool {
 	return s.started
-}
-
-// Terminated reports whether a terminal EventResponseEnd or EventError has been emitted.
-func (s *Sequencer) Terminated() bool {
-	return s.terminated
 }
 
 // ensureStarted synthesizes an empty leading EventResponseStart into out when a

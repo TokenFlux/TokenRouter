@@ -21,6 +21,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/modeldisplay"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
@@ -31,7 +32,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/routing/testkit"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/gemini"
 )
 
 // gateway_models_test.go checks configured provider candidates, group policy,
@@ -155,18 +155,18 @@ func TestGeminiV1BetaListUsesMixedGroupCapabilitiesAndAliases(t *testing.T) {
 	c.Set(string(keyhttp.ContextKeyAPIKey), key)
 	handler.GeminiV1BetaListModels(c)
 	require.Equal(t, 200, rec.Code)
-	var got gemini.ModelsListResponse
+	var got modeldisplay.GeminiModelsList
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	require.Len(t, got.Models, 5)
-	pro := gemini.Model{Name: "models/gemini-2.5-pro", DisplayName: "gemini-2.5-pro", SupportedGenerationMethods: []string{"generateContent", "streamGenerateContent"}}
-	custom := gemini.Model{Name: "models/gemini-custom", DisplayName: "gemini-custom", SupportedGenerationMethods: []string{"generateContent", "streamGenerateContent"}}
-	claude := gemini.Model{Name: "models/claude-sonnet-4-6", DisplayName: "claude-sonnet-4-6", SupportedGenerationMethods: []string{"generateContent", "streamGenerateContent"}}
-	require.Equal(t, []gemini.Model{pro, custom, claude}, got.Models[:3])
+	pro := modeldisplay.GeminiModel{Name: "models/gemini-2.5-pro", DisplayName: "gemini-2.5-pro", SupportedGenerationMethods: []string{"generateContent", "streamGenerateContent"}}
+	custom := modeldisplay.GeminiModel{Name: "models/gemini-custom", DisplayName: "gemini-custom", SupportedGenerationMethods: []string{"generateContent", "streamGenerateContent"}}
+	claude := modeldisplay.GeminiModel{Name: "models/claude-sonnet-4-6", DisplayName: "claude-sonnet-4-6", SupportedGenerationMethods: []string{"generateContent", "streamGenerateContent"}}
+	require.Equal(t, []modeldisplay.GeminiModel{pro, custom, claude}, got.Models[:3])
 	aliasPro := pro
 	aliasPro.Name, aliasPro.DisplayName = "models/my-gemini", "my-gemini"
 	aliasCustom := custom
 	aliasCustom.Name, aliasCustom.DisplayName = "models/custom-alias", "custom-alias"
-	require.ElementsMatch(t, []gemini.Model{aliasPro, aliasCustom}, got.Models[3:])
+	require.ElementsMatch(t, []modeldisplay.GeminiModel{aliasPro, aliasCustom}, got.Models[3:])
 	for _, test := range []struct {
 		name   string // requested model identity
 		status int    // expected resource status
@@ -191,11 +191,11 @@ func TestGeminiV1BetaListUsesMixedGroupCapabilitiesAndAliases(t *testing.T) {
 	cNative.Set(string(keyhttp.ContextKeyAPIKey), key)
 	handler.GeminiV1BetaListModels(cNative)
 	require.Equal(t, 200, recNative.Code)
-	var gotNative gemini.ModelsListResponse
+	var gotNative modeldisplay.GeminiModelsList
 	require.NoError(t, json.Unmarshal(recNative.Body.Bytes(), &gotNative))
 	require.Len(t, gotNative.Models, 4)
-	require.Equal(t, []gemini.Model{pro, custom}, gotNative.Models[:2])
-	require.ElementsMatch(t, []gemini.Model{aliasPro, aliasCustom}, gotNative.Models[2:])
+	require.Equal(t, []modeldisplay.GeminiModel{pro, custom}, gotNative.Models[:2])
+	require.ElementsMatch(t, []modeldisplay.GeminiModel{aliasPro, aliasCustom}, gotNative.Models[2:])
 
 	recClaudeNative := httptest.NewRecorder()
 	cClaudeNative, _ := gin.CreateTestContext(recClaudeNative)
@@ -245,7 +245,7 @@ func TestGeminiV1BetaForcedAntigravityKeepsGroupRestrictions(t *testing.T) {
 			continue
 		}
 		require.Equal(t, 200, rec.Code)
-		var got gemini.ModelsListResponse
+		var got modeldisplay.GeminiModelsList
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 		require.Len(t, got.Models, 1)
 		require.Equal(t, "models/gemini-3-flash", got.Models[0].Name)

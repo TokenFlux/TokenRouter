@@ -525,9 +525,6 @@ func TestQualifiedGrokReasoningPreservesModel(t *testing.T) {
 	}}
 	for _, model := range []string{"grok-4.6", "xai/grok-4.6", "x-ai/grok-4.6", "grok/grok-4.6", "X-AI/GROK-4.6"} {
 		t.Run(model, func(t *testing.T) {
-			known := model == "grok-4.6" || model == "xai/grok-4.6"
-			require.Equal(t, known, codec.GrokSupportsReasoningEffort(model))
-			require.Equal(t, known, codec.GrokSupportsXHighReasoningEffort(model))
 			responses, err := codec.PatchGrokResponsesBody([]byte(`{"model":"client-alias","input":"hello","reasoning":{"effort":"xhigh"}}`), model)
 			require.NoError(t, err)
 			require.Equal(t, model, gjson.GetBytes(responses, "model").String())

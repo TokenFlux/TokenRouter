@@ -189,13 +189,6 @@ func NewStreamEncoder(view ir.ClientView) *StreamEncoder {
 	}
 }
 
-// NewStreamEncoder returns a fresh StreamEncoder bound to view so Codec
-// satisfies the streaming encoder factory contract. Callers must construct one
-// encoder per downstream client SSE response stream.
-func (Codec) NewStreamEncoder(view ir.ClientView) *StreamEncoder {
-	return NewStreamEncoder(view)
-}
-
 // Encode converts one canonical ir.Event into zero or more OpenAI Responses
 // sse.Frame values alongside any incurred ir.Loss entries. Events supplied
 // after a terminal EventResponseEnd or EventError return nil slices so callers

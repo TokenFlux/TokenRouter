@@ -18,7 +18,7 @@ func TestCodexVersionConstants_Consistency(t *testing.T) {
 	require.GreaterOrEqual(t, clientmeta.CompareVersions(openai.CodexCLIVersion, openai.CodexUpstreamMinVersion), 0,
 		"codexCLIVersion must not be below the upstream minimum")
 
-	require.True(t, strings.Contains(openai.CodexCLIUserAgent, openai.CodexDefaultOriginator+"/"+openai.CodexCLIVersion),
+	require.True(t, strings.Contains(openai.CodexCLIUserAgent, clientmeta.CodexDefaultOriginator+"/"+openai.CodexCLIVersion),
 		"codexCLIUserAgent must embed codexCLIVersion")
 
 	require.True(t, strings.Contains(gateway.DefaultOpenAICodexUserAgent, openai.CodexCLIVersion),

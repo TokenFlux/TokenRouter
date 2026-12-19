@@ -194,29 +194,6 @@ func ParseWSErrorEventFields(message []byte) (code string, errType string, errMe
 	return strings.TrimSpace(values[0].String()), strings.TrimSpace(values[1].String()), strings.TrimSpace(values[2].String())
 }
 
-// WSPayloadString returns trimmed text from a Go string or []byte at key.
-// Missing, nil, and other typed values return empty; keys are looked up as
-// supplied, and the helper performs no generic stringification of numeric fields.
-func WSPayloadString(payload map[string]any, key string) string {
-	if len(payload) == 0 {
-		return ""
-	}
-	raw, ok := payload[key]
-	if !ok {
-		return ""
-	}
-	switch v := raw.(type) {
-	case nil:
-		return ""
-	case string:
-		return strings.TrimSpace(v)
-	case []byte:
-		return strings.TrimSpace(string(v))
-	default:
-		return ""
-	}
-}
-
 // WSPayloadBoolFromRaw reads a boolean at the supplied gjson path, using
 // defaultValue for empty input, blank paths, missing fields, or nonboolean
 // values. The path is used as supplied after the blank check; callers establish

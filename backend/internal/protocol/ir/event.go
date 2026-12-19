@@ -66,11 +66,6 @@ func (k EventKind) IsValid() bool {
 	}
 }
 
-// IsTerminal reports whether k ends a stream via normal completion or an error.
-func (k EventKind) IsTerminal() bool {
-	return k == EventResponseEnd || k == EventError
-}
-
 // Clone returns a detached copy of d, or nil when d is nil. Callers can modify
 // the returned Delta struct without mutating buffered or previously emitted events.
 func (d *Delta) Clone() *Delta {

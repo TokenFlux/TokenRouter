@@ -63,32 +63,32 @@ func buildMultipartToolFixture(t *testing.T, fields map[string]string, fileField
 	return writer.FormDataContentType(), buf.Bytes()
 }
 
-// TestValidateToolRequest supplies valid and malformed JSON payloads for
+// TestPrepareToolRequestJSON supplies valid and malformed JSON payloads for
 // standalone Search, Fetch, and TTS endpoints. It verifies required query, url,
 // and text extraction alongside rejection of blank fields and invalid JSON.
-func TestValidateToolRequest(t *testing.T) {
-	query, err := ValidateToolRequest(ToolSearch, []byte(`{"query":"deepseek search api","count":5}`))
+func TestPrepareToolRequestJSON(t *testing.T) {
+	prepared, err := PrepareToolRequest(ToolSearch, "application/json", []byte(`{"query":"deepseek search api","count":5}`))
 	require.NoError(t, err)
-	require.Equal(t, "deepseek search api", query)
+	require.Equal(t, "deepseek search api", prepared.ModerationText)
 
-	targetURL, err := ValidateToolRequest(ToolFetch, []byte(`{"url":"https://api-docs.deepseek.com/"}`))
+	prepared, err = PrepareToolRequest(ToolFetch, "application/json", []byte(`{"url":"https://api-docs.deepseek.com/"}`))
 	require.NoError(t, err)
-	require.Equal(t, "https://api-docs.deepseek.com/", targetURL)
+	require.Equal(t, "https://api-docs.deepseek.com/", prepared.ModerationText)
 
-	ttsText, err := ValidateToolRequest(ToolTTS, []byte(`{"text":"你好世界","voice_id":"stella"}`))
+	prepared, err = PrepareToolRequest(ToolTTS, "application/json", []byte(`{"text":"你好世界","voice_id":"stella"}`))
 	require.NoError(t, err)
-	require.Equal(t, "你好世界", ttsText)
+	require.Equal(t, "你好世界", prepared.ModerationText)
 
-	_, err = ValidateToolRequest(ToolSearch, []byte(`{"query":"   "}`))
+	_, err = PrepareToolRequest(ToolSearch, "application/json", []byte(`{"query":"   "}`))
 	require.ErrorContains(t, err, "query is required")
 
-	_, err = ValidateToolRequest(ToolFetch, []byte(`{"query":"wrong field"}`))
+	_, err = PrepareToolRequest(ToolFetch, "application/json", []byte(`{"query":"wrong field"}`))
 	require.ErrorContains(t, err, "url is required")
 
-	_, err = ValidateToolRequest(ToolTTS, []byte(`{"text":"   "}`))
+	_, err = PrepareToolRequest(ToolTTS, "application/json", []byte(`{"text":"   "}`))
 	require.ErrorContains(t, err, "text is required")
 
-	_, err = ValidateToolRequest(ToolSearch, []byte(`not-json`))
+	_, err = PrepareToolRequest(ToolSearch, "application/json", []byte(`not-json`))
 	require.Error(t, err)
 }
 

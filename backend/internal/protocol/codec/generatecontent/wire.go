@@ -303,20 +303,6 @@ func (Codec) EncodeResponse(resp *ir.Response, view ir.ClientView) ([]byte, []ir
 	return EncodeResponse(resp, view)
 }
 
-// NewStreamDecoder allocates a fresh stateful StreamDecoder for upstream Gemini
-// SSE frames so per-stream Sequencer and sparse usage counters stay isolated.
-// Callers must allocate a separate decoder instance per upstream stream attempt.
-func (Codec) NewStreamDecoder() *StreamDecoder {
-	return NewStreamDecoder()
-}
-
-// NewStreamEncoder allocates a fresh stateful StreamEncoder configured with
-// view for client-facing Gemini GenerateContent SSE response frames. Callers
-// must allocate a separate encoder instance per downstream client stream.
-func (Codec) NewStreamEncoder(view ir.ClientView) *StreamEncoder {
-	return NewStreamEncoder(view)
-}
-
 // MarshalJSONTo writes p directly into enc so EncodeRequest avoids allocating
 // and reparsing intermediate jsontext.Value buffers for every conversation part.
 // Opaque raw parts write verbatim via WriteValue while typed parts encode with

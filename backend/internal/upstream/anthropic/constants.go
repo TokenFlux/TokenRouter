@@ -28,7 +28,6 @@ const (
 	BetaFastMode                 = anthropic.BetaFastMode
 	BetaPromptCachingScope       = anthropic.BetaPromptCachingScope
 	BetaEffort                   = anthropic.BetaEffort
-	BetaRedactThinking           = anthropic.BetaRedactThinking
 	BetaContextManagement        = anthropic.BetaContextManagement
 	BetaExtendedCacheTTL         = anthropic.BetaExtendedCacheTTL
 	BetaServerSideFallback       = anthropic.BetaServerSideFallback

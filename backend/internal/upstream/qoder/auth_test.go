@@ -25,11 +25,11 @@ func TestExchangePATPostsSignedCenterRequest(t *testing.T) {
 	var capturedBody map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		capturedHeader = r.Header.Clone()
-		decoded, err := DecodeString(readAllString(t, r))
+		decoded, err := Decode(readAllString(t, r))
 		if err != nil {
 			t.Fatalf("decode body: %v", err)
 		}
-		if err := json.Unmarshal([]byte(decoded), &capturedBody); err != nil {
+		if err := json.Unmarshal(decoded, &capturedBody); err != nil {
 			t.Fatalf("parse body: %v", err)
 		}
 		// Send the fixture response after request assertions. A response-writer
@@ -125,11 +125,11 @@ func TestExchangePATContextUsesProvidedDoerAndContext(t *testing.T) {
 func TestRefreshSessionPostsRefreshPayload(t *testing.T) {
 	var capturedBody map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		decoded, err := DecodeString(readAllString(t, r))
+		decoded, err := Decode(readAllString(t, r))
 		if err != nil {
 			t.Fatalf("decode body: %v", err)
 		}
-		if err := json.Unmarshal([]byte(decoded), &capturedBody); err != nil {
+		if err := json.Unmarshal(decoded, &capturedBody); err != nil {
 			t.Fatalf("parse body: %v", err)
 		}
 		// Send the fixture response after request assertions. A response-writer

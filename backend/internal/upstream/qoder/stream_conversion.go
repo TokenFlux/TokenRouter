@@ -1,10 +1,7 @@
 package qoder
 
 import (
-	"bufio"
-	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"html"
 	"net/http"
@@ -14,13 +11,12 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // stream_conversion.go merges observed Qoder prompt and completion usage,
-// reads wrapped SSE responses for remaining test callers, and extracts latest
-// prompt text and history metadata shared across Qoder request planning.
+// and extracts latest prompt text and history metadata shared across Qoder
+// request planning.
 
 // Execution defaults govern stream lifetime, saved conversations, and SSE line
 // limits before Qoder events reach client protocol output.
@@ -31,8 +27,8 @@ const (
 	QoderStreamTimeout    = 15 * time.Minute
 	QoderConversationTTL  = 2 * time.Hour
 
-	// defaultMaxLineSize supplies ReadQoderSSEEventsContext and qoderFrameScanner
-	// with the upstream package's shared SSE line cap in bytes.
+	// defaultMaxLineSize supplies qoderFrameScanner with the upstream package's
+	// shared SSE line cap in bytes.
 	defaultMaxLineSize = upstream.DefaultSSELineLimit
 )
 
@@ -148,48 +144,6 @@ func QoderToolArgumentsString(raw any) string {
 		}
 		return string(body)
 	}
-}
-
-// ReadQoderSSEEventsContext collects parsed SSE events from resp using
-// ParseSSELine and closes resp.Body on return. Absent response bodies return an
-// error; production traffic reads Qoder streams through convert.Exchange and
-// response_converted.go.
-func ReadQoderSSEEventsContext(ctx context.Context, resp *http.Response) ([]SSEEvent, error) {
-	if resp == nil || resp.Body == nil {
-		return nil, errors.New("qoder response body is nil")
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	reader := sse.NewReaderLimit(resp.Body, defaultMaxLineSize)
-	events := make([]SSEEvent, 0)
-	for reader.Scan() {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		parsed, err := ParseSSELine("data: " + string(reader.Frame().Data))
-		if err != nil {
-			return nil, err
-		}
-		for _, event := range parsed {
-			events = append(events, event)
-			if event.IsDone {
-				return events, nil
-			}
-		}
-	}
-	if err := reader.Err(); err != nil {
-		if errors.Is(err, sse.ErrFrameTooLarge) {
-			return nil, fmt.Errorf("SSE event exceeds max line size (%d bytes): %w", defaultMaxLineSize, bufio.ErrTooLong)
-		}
-		return nil, err
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return events, nil
 }
 
 // QoderResponsesID returns a fresh resp_ identifier derived from a random UUID.

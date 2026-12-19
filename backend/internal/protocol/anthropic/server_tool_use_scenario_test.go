@@ -17,7 +17,7 @@ import (
 // tool_image_search counts.
 func TestAnthropicServerToolUseParsing(t *testing.T) {
 	usage := &protocol.TokenUsage{}
-	ParseSSEUsage(
+	parseSSEUsage(
 		`{"type":"message_delta","usage":{"output_tokens":60,"server_tool_use":{"tool_search":2,"tool_fetch":1,"tool_image_search":1}}}`,
 		usage,
 	)

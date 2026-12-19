@@ -176,11 +176,6 @@ func (e *ReencodeEditor) SetMessageParts(msgIndex int, parts []ir.Part, sources 
 	msg.Parts = parts
 }
 
-// NeedsConversion reports whether route requires cross-protocol IR conversion.
-func NeedsConversion(route Route) bool {
-	return route.Client != route.Upstream
-}
-
 // NewExchange decodes and validates clientBody for one upstream conversion
 // attempt configured by opts. Cursor requests arriving on Chat Completions
 // without "messages" but with top-level "input" decode through OpenAI Responses
@@ -306,31 +301,17 @@ func (x *Exchange) UpstreamRequest() ([]byte, error) {
 	return bytes.Clone(x.upstreamBytes), nil
 }
 
-// ReencodeUpstream prepares a fresh clone of x's decoded client request through
-// carrier unpacking, marker stripping, tool lowering, token selection, and
-// dialect adjustments, then invokes mutate before encoding deterministic
-// upstream wire JSON bytes. Returning changed == false from mutate short-circuits
-// without running target request encoding and returns (nil, false, nil).
+// ReencodeUpstreamLosses prepares a fresh clone of x's decoded client request
+// through carrier unpacking, marker stripping, tool lowering, token selection,
+// and dialect adjustments, invokes mutate before encoding deterministic
+// upstream wire JSON bytes, and returns the remapped original-coordinate
+// request ir.Loss slice combining pre-mutation pipeline losses, recovery losses
+// recorded on edit, and post-mutation encoder losses. Returning changed == false
+// from mutate short-circuits without running target request encoding.
 //
 // x's cached UpstreamRequest bytes, lowered ToolMap, and recorded Losses remain
 // untouched so response, stream, and buffer converters on x continue restoring
 // client tool identities and sealing continuity carriers after a retry succeeds.
-// Nil receivers, nil mutate callbacks, or pipeline and encoder failures return
-// an error alongside changed == false.
-func (x *Exchange) ReencodeUpstream(mutate func(req *ir.Request, dialect *Dialect) (bool, error)) ([]byte, bool, error) {
-	if mutate == nil {
-		return nil, false, errors.New("convert: nil ReencodeUpstream mutate callback")
-	}
-	encoded, _, changed, err := x.ReencodeUpstreamLosses(func(req *ir.Request, dialect *Dialect, _ *ReencodeEditor) (bool, error) {
-		return mutate(req, dialect)
-	})
-	return encoded, changed, err
-}
-
-// ReencodeUpstreamLosses runs the detached request transformation and mutation
-// pipeline identically to ReencodeUpstream and also returns the remapped
-// original-coordinate request ir.Loss slice combining pre-mutation pipeline
-// losses, recovery losses recorded on edit, and post-mutation encoder losses.
 // Callers mutating message part slices should update them through
 // edit.SetMessageParts after calling edit.RecordPartLoss so post-mutation
 // encoder losses remap to their original client part indices.
@@ -514,15 +495,6 @@ func (x *Exchange) LossCounts() map[string]int {
 		return nil
 	}
 	return counts
-}
-
-// ToolMap returns an independent deep copy of the lowered ToolMap constructed
-// during request preparation on x, or nil when no client tool lowering occurred.
-// Invoking ToolMap triggers lazy request preparation before cloning state so
-// WebSocket sessions can persist the returned value safely across turns.
-func (x *Exchange) ToolMap() *ToolMap {
-	x.ensureUpstreamPrepared()
-	return x.toolMap.Clone()
 }
 
 // Info returns pre-stripping Model, Stream, IncludeUsage, and Effort metadata

@@ -142,16 +142,6 @@ func (f Failure) Normalize(defaultStatus int, defaultType, defaultMessage string
 	return f
 }
 
-// StreamError converts a non-failover Failure into an *ir.StreamError.
-func (f Failure) StreamError() *ir.StreamError {
-	return &ir.StreamError{
-		Type:    f.Type,
-		Code:    f.Code,
-		Message: f.Message,
-		Status:  f.Status,
-	}
-}
-
 // WrapRawTerminalSSE adapts a payload-only raw terminal writer onto the
 // canonical RawTerminalSSEWriter signature. A nil fn returns nil.
 func WrapRawTerminalSSE(fn func(data []byte) bool) RawTerminalSSEWriter {

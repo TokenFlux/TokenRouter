@@ -319,7 +319,8 @@ func TestResolveBedrockModelID_OfficialVersionlessModels(t *testing.T) {
 					require.Equal(t, wantID, modelID)
 					require.Equal(t, "https://bedrock-runtime."+scope.region+".amazonaws.com/model/"+wantID+"/invoke", bedrock.BuildBedrockURL(scope.region, modelID, false))
 
-					body, err := bedrock.PrepareBedrockRequestBody([]byte(`{"system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral","ttl":"1h"}}],"messages":[{"role":"user","content":"hello"}],"max_tokens":16}`), modelID, "")
+					raw := []byte(`{"system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral","ttl":"1h"}}],"messages":[{"role":"user","content":"hello"}],"max_tokens":16}`)
+					body, err := bedrock.PrepareBedrockRequestBodyWithTokens(raw, modelID, bedrock.ResolveBedrockBetaTokens("", raw, modelID), false)
 					require.NoError(t, err)
 					require.Equal(t, "1h", gjson.GetBytes(body, "system.0.cache_control.ttl").String())
 				})

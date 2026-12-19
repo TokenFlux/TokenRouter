@@ -56,16 +56,6 @@ type fakeQoderOAuthClient struct {
 	gotOrgID    string                  // last looked-up organization ID
 	gotNonce    string                  // last polled authorization nonce
 	gotVerifier string                  // last polled PKCE verifier
-	// completedIdentity, completedExpiry and completionErr supply the CN20 status
-	// completion result. The identity pointer remains shared; expiry and error
-	// are returned by value after the method records its machine input.
-	completedIdentity *qoder.AuthIdentity // configured CN status identity
-	completedExpiry   time.Time           // configured CN token expiry
-	completionErr     error               // configured CN completion failure
-	completionCalls   int                 // serial CN completion count
-	// completedMachine captures a new scalar-field copy of the latest nonnil
-	// CN machine argument. A nil argument leaves any previous capture unchanged.
-	completedMachine *qoder.MachineIdentity
 }
 
 // blockingQoderOAuthClient holds device completion until a test release or
@@ -103,7 +93,7 @@ func TestQoderOAuthServiceGenerateAuthURLCreatesSession(t *testing.T) {
 	require.NotNil(t, session.Flow.Machine)
 	require.Contains(t, result.AuthURL, "nonce="+session.Flow.Nonce)
 	require.Contains(t, result.AuthURL, "challenge=")
-	require.Contains(t, result.AuthURL, "client_id="+qoder.OAuthClientID)
+	require.Contains(t, result.AuthURL, "client_id="+qoder.GlobalOAuthClientID)
 	authURL, err := url.Parse(result.AuthURL)
 	require.NoError(t, err)
 	require.Equal(t, session.Flow.Machine.MachineID, authURL.Query().Get("machine_id"))
@@ -127,20 +117,10 @@ func TestQoderOAuthServiceCNFreezesSiteAndIgnoresPollProxyOverride(t *testing.T)
 			ExpiresAt:    qoder.FlexibleInt64(expiresAt.Unix()),
 		},
 		userInfo: &qoder.UserInfo{UserID: "user-1", UserName: "CN User", OrganizationID: "userinfo-org", OrganizationName: "Userinfo Org"},
-		completedIdentity: &qoder.AuthIdentity{
-			UID:                "cosy-uid",
-			AID:                "cosy-aid",
-			OrganizationID:     "status-org",
-			OrganizationName:   "Status Org",
-			SecurityOauthToken: "cosy-token",
-			RefreshToken:       "openapi-refresh",
-			UserType:           "personal_standard",
-		},
 		orgTags: &qoder.OrganizationTags{
 			OrganizationID:   "tags-org",
 			OrganizationName: "Tags Org",
 		},
-		completedExpiry: expiresAt,
 	}
 	var capturedProfile qoder.Profile
 	var capturedProxy string
@@ -170,7 +150,6 @@ func TestQoderOAuthServiceCNFreezesSiteAndIgnoresPollProxyOverride(t *testing.T)
 	require.Equal(t, "completed", completed.Status)
 	require.Equal(t, qoder.SiteCN, capturedProfile.Site)
 	require.Empty(t, capturedProxy)
-	require.Zero(t, client.completionCalls)
 	require.Equal(t, "openapi-access", completed.TokenInfo.SecurityOauthToken)
 	require.Equal(t, "cn", completed.TokenInfo.Site)
 	require.Equal(t, qoder.RefreshModeDeviceToken, completed.TokenInfo.RefreshMode)
@@ -178,7 +157,6 @@ func TestQoderOAuthServiceCNFreezesSiteAndIgnoresPollProxyOverride(t *testing.T)
 	require.Equal(t, "userinfo-org", completed.TokenInfo.OrganizationID)
 	require.Equal(t, "Userinfo Org", completed.TokenInfo.OrganizationName)
 	require.Zero(t, client.orgCalls)
-	require.Nil(t, client.completedMachine)
 	require.Equal(t, parsed.Query().Get("machine_id"), completed.TokenInfo.MachineID)
 	require.Empty(t, completed.TokenInfo.MachineToken)
 	require.Empty(t, completed.TokenInfo.MachineType)
@@ -207,13 +185,6 @@ func TestQoderOAuthServiceCNUsesOpenAPIOrganizationTags(t *testing.T) {
 			ExpiresIn:    3600,
 		},
 		userInfo: &qoder.UserInfo{UserID: "user-1", UserName: "CN User", OrganizationID: "tags-org"},
-		completedIdentity: &qoder.AuthIdentity{
-			UID:                "cosy-uid",
-			AID:                "cosy-aid",
-			SecurityOauthToken: "cosy-token",
-			RefreshToken:       "openapi-refresh",
-		},
-		completedExpiry: time.Now().Add(time.Hour),
 		orgTags: &qoder.OrganizationTags{
 			OrganizationID:   "tags-org",
 			OrganizationName: "Tags Org",
@@ -609,27 +580,6 @@ func (f *fakeQoderOAuthClient) GetOrganizationTags(ctx context.Context, token, u
 		return nil, f.orgErr
 	}
 	return f.orgTags, nil
-}
-
-// CompleteQoderCN20Identity records CN completion and copies a nonnil machine
-// argument. It returns the configured identity pointer, expiry and error after
-// that capture. Nil machine leaves the prior capture intact; configured
-// identity remains borrowed rather than cloned for the caller.
-func (f *fakeQoderOAuthClient) CompleteQoderCN20Identity(
-	_ context.Context,
-	_ *qoder.DeviceTokenResponse,
-	_ *qoder.UserInfo,
-	machine *qoder.MachineIdentity,
-) (*qoder.AuthIdentity, time.Time, error) {
-	f.completionCalls++
-	if machine != nil {
-		f.completedMachine = &qoder.MachineIdentity{
-			MachineID:    machine.MachineID,
-			MachineToken: machine.MachineToken,
-			MachineType:  machine.MachineType,
-		}
-	}
-	return f.completedIdentity, f.completedExpiry, f.completionErr
 }
 
 // PollDeviceToken counts entry and waits for the test gate or caller

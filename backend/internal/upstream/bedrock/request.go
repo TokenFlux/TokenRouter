@@ -39,10 +39,6 @@ const (
 	// region.
 	DefaultBedrockRegion = "us-east-1"
 
-	// FeatureKeyBedrockCCCompat selects the group setting that enables the extra
-	// Claude Code request adaptations before a prepared Invoke body is built.
-	FeatureKeyBedrockCCCompat = "bedrock_cc_compat"
-
 	// BedrockContextManagementBetaToken gates context edits;
 	// DefaultThinkingBudgetTokens and DefaultCCMaxTokens supply missing budget
 	// and output values for their separate compatibility paths.
@@ -172,15 +168,6 @@ func BuildBedrockURL(region, modelID string, stream bool) string {
 		return fmt.Sprintf("https://bedrock-runtime.%s.amazonaws.com/model/%s/invoke-with-response-stream", region, encodedModelID)
 	}
 	return fmt.Sprintf("https://bedrock-runtime.%s.amazonaws.com/model/%s/invoke", region, encodedModelID)
-}
-
-// PrepareBedrockRequestBody resolves header/body beta requirements and
-// delegates ordinary Invoke adaptation. It leaves the additional thinking and
-// tool-ID compatibility steps disabled; callers requesting them use
-// PrepareBedrockRequestBodyWithTokens.
-func PrepareBedrockRequestBody(body []byte, modelID string, betaHeader string) ([]byte, error) {
-	betaTokens := ResolveBedrockBetaTokens(betaHeader, body, modelID)
-	return PrepareBedrockRequestBodyWithTokens(body, modelID, betaTokens, false)
 }
 
 // PrepareBedrockRequestBodyWithTokens adapts an Anthropic body to Invoke using
@@ -375,12 +362,6 @@ func RemoveCustomFieldFromTools(body []byte) []byte {
 		}
 	}
 	return body
-}
-
-// IsBedrockClaude45OrNewer reports whether the supplied or fallback catalogue
-// rules contain explicit cache TTL entries.
-func IsBedrockClaude45OrNewer(modelID string, rules ...modelrules.ExecutionRules) bool {
-	return len(bedrockExecutionRules(modelID, rules).CacheTTL) > 0
 }
 
 // SanitizeBedrockCacheControl removes scope and disallowed TTL fields from
@@ -590,13 +571,6 @@ func ContainsStringInJSONArray(result gjson.Result, target string) bool {
 	return false
 }
 
-// BedrockModelSupportsToolSearch reports a present true tool-search capability
-// from the supplied rule override or fallback catalogue lookup for modelID.
-func BedrockModelSupportsToolSearch(modelID string, rules ...modelrules.ExecutionRules) bool {
-	resolved := bedrockExecutionRules(modelID, rules)
-	return resolved.ToolSearch != nil && *resolved.ToolSearch
-}
-
 // FilterBedrockBetaTokens translates, allowlists, and deduplicates tokens in
 // encounter order. A selected tool-search token appends tool-examples if
 // absent; an empty accepted set returns nil, and caller input is read without
@@ -669,12 +643,6 @@ func ContainsAnyBedrockBetaToken(tokens []string, targets ...string) bool {
 		}
 	}
 	return false
-}
-
-// IsBedrockOpus47OrNewer combines resolved or fallback adaptive-thinking mode
-// with an Opus substring in modelID.
-func IsBedrockOpus47OrNewer(modelID string, rules ...modelrules.ExecutionRules) bool {
-	return bedrockExecutionRules(modelID, rules).ThinkingMode == "adaptive" && strings.Contains(strings.ToLower(modelID), "opus")
 }
 
 // IsBedrockFable5 combines resolved or fallback adaptive-thinking mode with a

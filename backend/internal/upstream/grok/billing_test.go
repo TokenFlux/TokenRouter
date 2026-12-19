@@ -13,8 +13,13 @@ import (
 // monthly URL use the expected pinned base path.
 func TestBuildBillingURL(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, "https://cli-chat-proxy.grok.com/v1/billing?format=credits", BuildBillingURL(true))
-	require.Equal(t, "https://cli-chat-proxy.grok.com/v1/billing", BuildBillingURL(false))
+	weeklyURL, err := BuildBillingURLWithValidator(DefaultCLIBaseURL, true, nil)
+	require.NoError(t, err)
+	require.Equal(t, "https://cli-chat-proxy.grok.com/v1/billing?format=credits", weeklyURL)
+
+	monthlyURL, err := BuildBillingURLWithValidator(DefaultCLIBaseURL, false, nil)
+	require.NoError(t, err)
+	require.Equal(t, "https://cli-chat-proxy.grok.com/v1/billing", monthlyURL)
 }
 
 // TestBuildBillingURLWithValidator supplies trusted and public-base policies
@@ -39,7 +44,9 @@ func TestBuildBillingURLWithValidator(t *testing.T) {
 // pinned token identity, version header, and pager/shell User-Agent.
 func TestApplyCLIBillingHeaders(t *testing.T) {
 	t.Parallel()
-	req, err := http.NewRequest(http.MethodGet, BuildBillingURL(true), nil)
+	billingURL, err := BuildBillingURLWithValidator(DefaultCLIBaseURL, true, nil)
+	require.NoError(t, err)
+	req, err := http.NewRequest(http.MethodGet, billingURL, nil)
 	require.NoError(t, err)
 
 	ApplyCLIBillingHeaders(req, " token ")

@@ -67,64 +67,6 @@ type UsageAccumulator struct {
 	serverToolUse        protocol.ServerToolUse // observed server-side web tool calls
 }
 
-// UnmarshalJSON decodes Chat usage through the shared Responses compatibility
-// rules. Canonical input/output observations and nested cache presence retain
-// the same priority as raw accounting; the resulting Chat details use their
-// normal prompt/completion field names.
-func (u *ChatUsage) UnmarshalJSON(data []byte) error {
-	var source ResponsesUsage
-	if err := json.Unmarshal(data, &source); err != nil {
-		return err
-	}
-	*u = *ChatUsageFromResponses(&source)
-	return nil
-}
-
-// ChatUsageFromResponses projects inclusive usage into a detached Chat value.
-// Canonical cache creation determines the projected write count, including zero;
-// nested aliases cannot reintroduce a count rejected during normalization.
-//
-// Input and output totals retain their inclusive meaning rather than subtracting
-// cache buckets as Messages does. A missing total is derived from those counts.
-// Detail objects are copied separately, preserving audio, reasoning, and prediction
-// observations without sharing mutable storage with a later stream snapshot.
-func ChatUsageFromResponses(source *ResponsesUsage) *ChatUsage {
-	if source == nil {
-		return nil
-	}
-	out := &ChatUsage{
-		PromptTokens:     source.InputTokens,
-		CompletionTokens: source.OutputTokens,
-		TotalTokens:      source.TotalTokens,
-	}
-	if out.TotalTokens == 0 {
-		out.TotalTokens = source.InputTokens + source.OutputTokens
-	}
-	if source.InputTokensDetails != nil {
-		details := source.InputTokensDetails
-		out.PromptTokensDetails = &ChatTokenDetails{
-			CachedTokens:        details.CachedTokens,
-			AudioTokens:         details.AudioTokens,
-			CacheCreationTokens: source.CacheCreationInputTokens,
-		}
-		if details.CacheWriteTokens != 0 {
-			out.PromptTokensDetails.CacheWriteTokens = source.CacheCreationInputTokens
-		}
-	} else if source.CacheCreationInputTokens > 0 {
-		out.PromptTokensDetails = &ChatTokenDetails{CacheCreationTokens: source.CacheCreationInputTokens}
-	}
-	if source.OutputTokensDetails != nil {
-		details := source.OutputTokensDetails
-		out.CompletionTokensDetails = &ChatTokenDetails{
-			ReasoningTokens:          details.ReasoningTokens,
-			AudioTokens:              details.AudioTokens,
-			AcceptedPredictionTokens: details.AcceptedPredictionTokens,
-			RejectedPredictionTokens: details.RejectedPredictionTokens,
-		}
-	}
-	return out
-}
-
 // Observe merges an object-shaped usage payload and returns a detached snapshot.
 // Invalid JSON, null, or nonobjects leave the accumulator unchanged and return
 // its previous snapshot, which is nil until a usage object has been observed.

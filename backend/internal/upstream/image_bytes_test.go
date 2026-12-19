@@ -21,7 +21,7 @@ import (
 // returned to image consumers.
 func TestImageByteDefaultsRemainCompatible(t *testing.T) {
 	data := []byte("\x89PNG\r\n\x1a\nfixture")
-	decoded, err := DecodeBase64Image(base64.RawStdEncoding.EncodeToString(data))
+	decoded, err := NewImageResponse(protocol.ImageLimits{}).Decode([]byte(base64.RawStdEncoding.EncodeToString(data)))
 	require.NoError(t, err)
 	require.Equal(t, data, decoded.Bytes)
 	require.Equal(t, "image/png", decoded.Mime)

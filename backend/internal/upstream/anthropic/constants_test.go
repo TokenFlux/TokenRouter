@@ -12,7 +12,7 @@ import (
 func TestFullClaudeCodeMimicryBetas_DoesNotDefaultRedactThinking(t *testing.T) {
 	required := FullClaudeCodeMimicryBetas()
 
-	require.NotContains(t, required, BetaRedactThinking)
+	require.NotContains(t, required, "redact-thinking-2026-02-12")
 	require.Contains(t, required, BetaClaudeCode)
 	require.Contains(t, required, BetaOAuth)
 	require.Contains(t, required, BetaInterleavedThinking)

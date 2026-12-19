@@ -28,19 +28,19 @@ func TestQoderDeviceAuthRequestAuthorizationURL(t *testing.T) {
 		Nonce:         "nonce-1",
 		CodeChallenge: "challenge-1",
 		MachineID:     "machine-1",
-		ClientID:      OAuthClientID,
+		ClientID:      GlobalOAuthClientID,
 	}
 
 	rawURL := req.AuthorizationURL()
 	parsed, err := url.Parse(rawURL)
 	require.NoError(t, err)
-	require.Equal(t, DeviceAuthorizationURL, parsed.Scheme+"://"+parsed.Host+parsed.Path)
+	require.Equal(t, GlobalDeviceAuthorizationURL, parsed.Scheme+"://"+parsed.Host+parsed.Path)
 
 	values := parsed.Query()
 	require.Equal(t, "nonce-1", values.Get("nonce"))
 	require.Equal(t, "challenge-1", values.Get("challenge"))
 	require.Equal(t, "S256", values.Get("challenge_method"))
-	require.Equal(t, OAuthClientID, values.Get("client_id"))
+	require.Equal(t, GlobalOAuthClientID, values.Get("client_id"))
 	require.Equal(t, "machine-1", values.Get("machine_id"))
 }
 
@@ -49,7 +49,7 @@ func TestQoderDeviceAuthRequestAuthorizationURL(t *testing.T) {
 // and client ID,
 // UUID-v4 machine identity, and absent redirect URI.
 func TestQoderCNDeviceAuthRequestUsesCNProfileAndNonce(t *testing.T) {
-	req, err := NewDeviceAuthRequestForSite(SiteCN)
+	req, err := NewDeviceAuthRequestForProfile(MustProfileForSite(SiteCN))
 	require.NoError(t, err)
 	require.Len(t, req.Nonce, 32)
 	require.NotContains(t, req.Nonce, "-")
@@ -190,10 +190,8 @@ func TestQoderCN20PATErrorRedactsResponse(t *testing.T) {
 	var apiErr *OpenAPIError
 	require.ErrorAs(t, err, &apiErr)
 	require.True(t, apiErr.InvalidCredentials())
-	require.False(t, apiErr.UpstreamFailure())
 	upstreamErr := &OpenAPIError{Operation: "PAT exchange", StatusCode: http.StatusServiceUnavailable}
 	require.False(t, upstreamErr.InvalidCredentials())
-	require.True(t, upstreamErr.UpstreamFailure())
 	require.NotContains(t, err.Error(), "pat-secret")
 	require.NotContains(t, err.Error(), "refresh-secret")
 	require.True(t, strings.Contains(err.Error(), "status 401"))
@@ -355,7 +353,9 @@ func TestQoderOAuthClientPollDeviceTokenPending(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := NewOAuthClient(server.URL, server.Client())
+	profile := MustProfileForSite(SiteGlobal)
+	profile.OpenAPIBaseURL = server.URL
+	client := NewOAuthClientForProfile(profile, server.Client())
 	token, ready, err := client.PollDeviceToken(context.Background(), "nonce-1", "verifier-1")
 	require.NoError(t, err)
 	require.False(t, ready)
@@ -405,7 +405,9 @@ func TestQoderOAuthClientPollDeviceTokenCompletedAndUserInfo(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := NewOAuthClient(server.URL, server.Client())
+	profile := MustProfileForSite(SiteGlobal)
+	profile.OpenAPIBaseURL = server.URL
+	client := NewOAuthClientForProfile(profile, server.Client())
 	token, ready, err := client.PollDeviceToken(context.Background(), "nonce-2", "verifier-2")
 	require.NoError(t, err)
 	require.True(t, ready)
@@ -448,7 +450,9 @@ func TestQoderOAuthClientRedactsSensitiveErrorBodies(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := NewOAuthClient(server.URL, server.Client())
+	profile := MustProfileForSite(SiteGlobal)
+	profile.OpenAPIBaseURL = server.URL
+	client := NewOAuthClientForProfile(profile, server.Client())
 
 	_, _, err := client.PollDeviceToken(context.Background(), "nonce", "verifier")
 	require.Error(t, err)

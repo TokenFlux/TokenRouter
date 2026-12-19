@@ -84,13 +84,6 @@ func NewStreamDecoder() *StreamDecoder {
 	return &StreamDecoder{}
 }
 
-// NewStreamDecoder constructs a fresh StreamDecoder for one upstream Anthropic
-// Messages SSE attempt by delegating to the package-level NewStreamDecoder.
-// Each stream attempt requires its own independent decoder instance.
-func (Codec) NewStreamDecoder() *StreamDecoder {
-	return NewStreamDecoder()
-}
-
 // Decode processes one SSE frame and returns zero or more canonical sequential
 // ir.Event values. Blank frames, ping frames, and frames arriving after a
 // terminal event return (nil, nil), whereas malformed JSON, ambiguous usage

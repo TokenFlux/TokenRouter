@@ -92,22 +92,6 @@ func (e *ImageSemanticError) Error() string {
 	return fmt.Sprintf("gemini image %s", strings.ToLower(e.Category))
 }
 
-// ParseImageOutputs returns the last decodable non-thought inline image part
-// from the first response candidate as one zero-indexed image. Empty or
-// malformed JSON payloads and embedded HTTP 200 top-level error envelopes
-// invoke httpError, while structured safety, recitation, no-image signals, or
-// text-only replies return an *ImageSemanticError.
-//
-// Existing inlineData takes precedence over inline_data. Validated file bytes
-// determine MIME and dimensions even when a provider reports conflicting metadata.
-func ParseImageOutputs(body []byte, httpError func(int, string) error) ([]upstream.ImageOutput, error) {
-	outputs, err := parseImageOutputs(body, httpError, upstream.NewImageResponse(protocol.ImageLimits{}))
-	if failure, ok := errors.AsType[*upstream.ImageFailure](err); ok {
-		return nil, httpError(http.StatusBadGateway, failure.Message)
-	}
-	return outputs, err
-}
-
 // parseImageOutputs visits non-thought images from the end. A later malformed
 // part must not displace an earlier usable result or retain every decoded file.
 func parseImageOutputs(body []byte, httpError func(int, string) error, response *upstream.ImageResponse) ([]upstream.ImageOutput, error) {

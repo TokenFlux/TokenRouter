@@ -101,7 +101,7 @@ func TestStreamDecodeWrappedAPIErrorsAndUsageValidation(t *testing.T) {
 		Data: []byte(`{"statusCode":"TOO_MANY_REQUESTS","body":"{\"code\":115,\"message\":\"Authorization: Bearer tok_secret\",\"agentLimitResetTime\":1764045000000}"}`),
 	})
 	require.Error(t, err)
-	apiErr, ok := qoder.AsAPIError(err)
+	apiErr, ok := errors.AsType[*qoder.APIError](err)
 	require.True(t, ok)
 	require.Equal(t, 429, apiErr.StatusCode)
 	require.True(t, apiErr.IsAgentLimit())
@@ -142,7 +142,7 @@ func TestStreamDecodeWrappedAPIErrorsAndUsageValidation(t *testing.T) {
 	} {
 		_, bErr := qoderchat.DecodeResponse(rawErrBody)
 		require.Error(t, bErr)
-		gotAPI, isAPI := qoder.AsAPIError(bErr)
+		gotAPI, isAPI := errors.AsType[*qoder.APIError](bErr)
 		require.True(t, isAPI, "expected *qoder.APIError for %s, got %v", rawErrBody, bErr)
 		require.GreaterOrEqual(t, gotAPI.StatusCode, 400)
 	}

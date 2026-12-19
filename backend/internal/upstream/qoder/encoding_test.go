@@ -24,12 +24,12 @@ func TestEncodeDecodeRoundTrip(t *testing.T) {
 		if encoded == tc {
 			t.Errorf("encode(%q) = %q, expected different", tc, encoded)
 		}
-		decoded, err := DecodeString(encoded)
+		decoded, err := Decode(encoded)
 		if err != nil {
 			t.Errorf("decode(encode(%q)) error: %v", tc, err)
 		}
-		if decoded != tc {
-			t.Errorf("decode(encode(%q)) = %q, want %q", tc, decoded, tc)
+		if string(decoded) != tc {
+			t.Errorf("decode(encode(%q)) = %q, want %q", tc, string(decoded), tc)
 		}
 	}
 }

@@ -171,14 +171,6 @@ func (s *ResponsesToolStream) Close(_ error) ([]sse.Frame, error) {
 	return nil, nil
 }
 
-// RestorePayload restores one raw JSON Responses stream event payload into zero
-// or more client event payloads and reports whether any wire bytes changed.
-// Empty payloads return nil, and streams with no active restorations return an
-// independent clone of payload without re-encoding untouched members.
-func (s *ResponsesToolStream) RestorePayload(payload []byte) ([][]byte, bool, error) {
-	return s.restorePayloadWithEvent(payload, "")
-}
-
 // restorePayloadWithEvent restores one raw JSON Responses stream event payload,
 // falling back to fallbackEvent when the JSON object omits a top-level type
 // discriminator. Empty payloads return nil, and streams with no active

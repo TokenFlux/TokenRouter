@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -871,4 +872,40 @@ func qoderUpstreamFixtures() ([]testkit.Fixture, map[string]testkit.Fixture) {
 		}
 	}
 	return streams, respByScenario
+}
+
+func exchangeToolMap(ex *Exchange) *ToolMap {
+	ex.ensureUpstreamPrepared()
+	return ex.toolMap.Clone()
+}
+
+func prepareNativeReplay(route Route, body []byte) ([]byte, []ir.Loss, error) {
+	rewritten, losses, _, err := PrepareNativeReplayWithStatus(route, body)
+	return rewritten, losses, err
+}
+
+func responseHasSemanticContent(resp *ir.Response) bool {
+	if resp == nil {
+		return false
+	}
+	var obs outputObserver
+	for _, p := range resp.Parts {
+		obs.observePart(p)
+		if obs.hasContent {
+			return true
+		}
+	}
+	return false
+}
+
+func encodeRequest(proto protocol.ProtocolID, req *ir.Request, dialect Dialect) ([]byte, []ir.Loss, error) {
+	u, err := lookupUpstreamCodec(proto)
+	if err != nil {
+		return nil, nil, err
+	}
+	return u.EncodeRequest(req, dialect)
+}
+
+func streamLosses(s *Stream) []ir.Loss {
+	return slices.Clone(s.losses)
 }

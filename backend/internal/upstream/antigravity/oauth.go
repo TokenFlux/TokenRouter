@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -74,10 +73,6 @@ const (
 		"https://www.googleapis.com/auth/experimentsandconfigs " +
 		"https://www.googleapis.com/auth/aicode"
 
-	// SessionTTL bounds the authorization-session lifetime used by the owning
-	// OAuth session workflow outside this package.
-	SessionTTL = 30 * time.Minute
-
 	// URLAvailabilityTTL supplies the failure-expiry interval for the shared
 	// default endpoint tracker available to account and forwarding callers.
 	URLAvailabilityTTL = 5 * time.Minute
@@ -134,10 +129,6 @@ var (
 		antigravityProdBaseURL,  // preferred
 		antigravityDailyBaseURL, // alternate
 	}
-
-	// BaseURL is initialized from the first endpoint for NewAPIRequest and does
-	// not follow later BaseURLs replacement automatically.
-	BaseURL = BaseURLs[0]
 
 	// DefaultURLAvailability shares failure deadlines and last-success
 	// observations across request adapters using the configured default TTL.
@@ -371,80 +362,13 @@ func NewURLAvailability(ttl time.Duration) *URLAvailability {
 	}
 }
 
-// MarkUnavailable records a new recovery deadline for url under the tracker
-// lock. Repeated marking restarts its lifetime from the current time; the
-// endpoint need not belong to any selection list.
-func (u *URLAvailability) MarkUnavailable(url string) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	u.unavailable[url] = time.Now().Add(u.ttl)
-}
-
 // MarkSuccess records url as the preferred endpoint and removes its failure
-// deadline under one lock. Selection uses that preference only when url occurs
-// in its supplied endpoint list.
+// deadline under one lock.
 func (u *URLAvailability) MarkSuccess(url string) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.lastSuccess = url
 	delete(u.unavailable, url)
-}
-
-// IsAvailable reports eligibility for an endpoint under the read lock. An
-// absent deadline is available; a recorded endpoint becomes available only
-// after its deadline, and expired entries remain stored.
-func (u *URLAvailability) IsAvailable(url string) bool {
-	u.mu.RLock()
-	defer u.mu.RUnlock()
-	expiry, exists := u.unavailable[url]
-	if !exists {
-		return true
-	}
-	return time.Now().After(expiry)
-}
-
-// GetAvailableURLsWithBase returns eligible supplied endpoints with an
-// eligible last success first. An empty supplied list returns an empty result,
-// and endpoints outside that list are not introduced.
-//
-// One read lock and timestamp cover preference and all deadline checks. Other
-// entries retain source order; every occurrence matching lastSuccess is
-// skipped after its single preferred entry, while duplicates of other
-// endpoints remain. Expired failure records are read as eligible without
-// removal, keeping selection separate from mutation. Empty supplied entries
-// are also skipped when lastSuccess is empty by the same identity check.
-func (u *URLAvailability) GetAvailableURLsWithBase(baseURLs []string) []string {
-	u.mu.RLock()
-	defer u.mu.RUnlock()
-
-	// Use one timestamp while holding the shared state lock so expiry and
-	// preferred-endpoint decisions belong to the same selection snapshot.
-	now := time.Now()
-	result := make([]string, 0, len(baseURLs))
-
-	// Emit the eligible preferred endpoint once before scanning the remainder, so
-	// repeated occurrences of its identity do not produce repeated preferred
-	// entries.
-	if u.lastSuccess != "" {
-		found := slices.Contains(baseURLs, u.lastSuccess)
-		if found {
-			expiry, exists := u.unavailable[u.lastSuccess]
-			if !exists || now.After(expiry) {
-				result = append(result, u.lastSuccess)
-			}
-		}
-	}
-
-	for _, url := range baseURLs {
-		if url == u.lastSuccess {
-			continue
-		}
-		expiry, exists := u.unavailable[url]
-		if !exists || now.After(expiry) {
-			result = append(result, url)
-		}
-	}
-	return result
 }
 
 // GenerateState returns thirty-two random bytes encoded as unpadded base64url

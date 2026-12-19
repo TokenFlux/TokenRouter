@@ -13,7 +13,7 @@ package ir
 // protocol-specific delta reconstruction.
 
 // Accumulator incrementally folds canonical IR stream Events into a detached Response.
-// Its zero value is ready for use without calling NewAccumulator.
+// Its zero value is ready for use.
 type Accumulator struct {
 	id          string       // latest non-empty response identifier from response_start
 	model       string       // latest non-empty model identifier from response_start
@@ -24,13 +24,6 @@ type Accumulator struct {
 	finish      Finish       // terminal completion reason
 	err         *StreamError // terminal StreamError when ended by EventError
 	finished    bool         // true once EventResponseEnd or EventError was observed
-}
-
-// NewAccumulator constructs an empty stateful Accumulator ready to fold
-// sequential stream Events into a buffered Response. Callers must allocate a
-// separate Accumulator instance for each upstream stream attempt.
-func NewAccumulator() *Accumulator {
-	return &Accumulator{}
 }
 
 // Accumulate validates events with ValidateStream and folds them into a complete

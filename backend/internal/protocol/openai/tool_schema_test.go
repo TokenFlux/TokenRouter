@@ -10,6 +10,10 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+func sanitizeToolSchemaPatterns(body []byte) ([]byte, bool, error) {
+	return SanitizeToolSchemas(body, ToolSchemaSanitizeOptions{RemoveLookaroundPatterns: true})
+}
+
 // TestSanitizeOpenAIResponsesToolParameterTypes_TopLevelFunctionTool supplies
 // a function with null parameter type. Repair selects object while retaining
 // the asserted tool name/description, properties object, model, and request
@@ -269,8 +273,8 @@ func TestSanitizeOpenAIResponsesToolSchemas_InvalidAndTrailingJSON(t *testing.T)
 		call func([]byte) ([]byte, bool, error) // selected schema sanitizer function
 	}{
 		{"null_type_trailing", []byte(`{"tools":[{"parameters":{"type":null}}]} trailing`), SanitizeToolParameterTypes},
-		{"pattern_trailing", []byte(`{"tools":[{"parameters":{"pattern":"(?=x)"}}]} trailing`), SanitizeToolSchemaPatterns},
-		{"invalid_utf8", append([]byte(`{"tools":[{"parameters":{"pattern":"(?=x)"}}],"bad":"`), 0xff, '"', '}'), SanitizeToolSchemaPatterns},
+		{"pattern_trailing", []byte(`{"tools":[{"parameters":{"pattern":"(?=x)"}}]} trailing`), sanitizeToolSchemaPatterns},
+		{"invalid_utf8", append([]byte(`{"tools":[{"parameters":{"pattern":"(?=x)"}}],"bad":"`), 0xff, '"', '}'), sanitizeToolSchemaPatterns},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, changed, err := tc.call(tc.body)
@@ -387,7 +391,7 @@ func TestSanitizeOpenAIResponsesToolParameterTypes_DoesNotMutateInputBody(t *tes
 func TestSanitizeOpenAIResponsesToolSchemaPatterns_RemovesLookaroundOnly(t *testing.T) {
 	body := []byte(`{"tools":[{"type":"function","name":"search","parameters":{"type":"object","properties":{"q":{"type":"string","pattern":"^(?=.*foo)[a-z]+$"},"id":{"type":"string","pattern":"^[a-z]+$"},"z":{"type":"string","pattern":"(?<!bad)ok"}}}}]}`)
 
-	sanitized, changed, err := SanitizeToolSchemaPatterns(body)
+	sanitized, changed, err := sanitizeToolSchemaPatterns(body)
 	require.NoError(t, err)
 	require.True(t, changed)
 	require.False(t, gjson.GetBytes(sanitized, "tools.0.parameters.properties.q.pattern").Exists())
@@ -403,7 +407,7 @@ func TestSanitizeOpenAIResponsesToolSchemaPatterns_PreservesRawDocumentRepresent
 	body := []byte("{\n \"number\":1e+999,\n \"tools\":[{\"parameters\":{\"pattern\":\"(?=drop)\", \"description\":\"\\u003ctag\\u003e\", \"type\":\"string\"}}],\n \"tail\":-0.00\n}")
 	want := []byte("{\n \"number\":1e+999,\n \"tools\":[{\"parameters\":{ \"description\":\"\\u003ctag\\u003e\", \"type\":\"string\"}}],\n \"tail\":-0.00\n}")
 
-	sanitized, changed, err := SanitizeToolSchemaPatterns(body)
+	sanitized, changed, err := sanitizeToolSchemaPatterns(body)
 
 	require.NoError(t, err)
 	require.True(t, changed)
@@ -416,7 +420,7 @@ func TestSanitizeOpenAIResponsesToolSchemaPatterns_PreservesRawDocumentRepresent
 func TestSanitizeOpenAIResponsesToolSchemaPatterns_AllMemberPositions(t *testing.T) {
 	body := []byte(`{"tools":[{"parameters":{"properties":{"first":{"pattern":"(?=a)","type":"string"},"middle":{"title":"x","pattern":"(?!b)","type":"string"},"last":{"type":"string","pattern":"(?<=c)"},"only":{"pattern":"(?<!d)"}}}}]}`)
 
-	sanitized, changed, err := SanitizeToolSchemaPatterns(body)
+	sanitized, changed, err := sanitizeToolSchemaPatterns(body)
 
 	require.NoError(t, err)
 	require.True(t, changed)
@@ -433,7 +437,7 @@ func TestSanitizeOpenAIResponsesToolSchemaPatterns_AllMemberPositions(t *testing
 func TestSanitizeOpenAIResponsesToolSchemaPatterns_TraversesConservativeSchemaKeywords(t *testing.T) {
 	body := []byte(`{"input":[{"type":"function","name":"direct","parameters":{"type":"object","properties":{"p":{"anyOf":[{"pattern":"(?=any)"}],"items":{"pattern":"(?!item)"}}},"$defs":{"d":{"pattern":"(?<=def)"}},"additionalProperties":{"pattern":"(?<!additional)"}}},{"type":"function","function":{"name":"wrapped","parameters":{"oneOf":[{"pattern":"(?=wrapped)"}]}}}]}`)
 
-	sanitized, changed, err := SanitizeToolSchemaPatterns(body)
+	sanitized, changed, err := sanitizeToolSchemaPatterns(body)
 
 	require.NoError(t, err)
 	require.True(t, changed)
@@ -454,7 +458,7 @@ func TestSanitizeOpenAIResponsesToolSchemaPatterns_TraversesConservativeSchemaKe
 func TestSanitizeOpenAIResponsesToolSchemaPatterns_DoesNotTraverseMessageMetadata(t *testing.T) {
 	body := []byte(`{"input":[{"parameters":{"pattern":"(?=missing-type)"}},{"type":"message","parameters":{"pattern":"(?=parameters)"},"function":{"parameters":{"pattern":"(?=function)"}},"metadata":{"tools":[{"type":"function","parameters":{"pattern":"(?=metadata)"}}]}}]}`)
 
-	sanitized, changed, err := SanitizeToolSchemaPatterns(body)
+	sanitized, changed, err := sanitizeToolSchemaPatterns(body)
 
 	require.NoError(t, err)
 	require.False(t, changed)
@@ -467,7 +471,7 @@ func TestSanitizeOpenAIResponsesToolSchemaPatterns_DoesNotTraverseMessageMetadat
 func TestSanitizeOpenAIResponsesToolSchemaPatterns_DecodesEscapedLookaround(t *testing.T) {
 	for _, pattern := range []string{`\u0028?\u003dfoo`, `(\u003f\u003dfoo)`} {
 		body := []byte(`{"tools":[{"parameters":{"type":"string","pattern":"` + pattern + `"}}]}`)
-		sanitized, changed, err := SanitizeToolSchemaPatterns(body)
+		sanitized, changed, err := sanitizeToolSchemaPatterns(body)
 		require.NoError(t, err)
 		require.True(t, changed)
 		require.False(t, gjson.GetBytes(sanitized, "tools.0.parameters.pattern").Exists())
@@ -480,7 +484,7 @@ func TestSanitizeOpenAIResponsesToolSchemaPatterns_DecodesEscapedLookaround(t *t
 func TestSanitizeOpenAIResponsesToolSchemaPatterns_EscapedKey(t *testing.T) {
 	body := []byte(`{"to\u006fls":[{"par\u0061meters":{"type":"string","pat\u0074ern":"(?=drop)"}}]}`)
 
-	sanitized, changed, err := SanitizeToolSchemaPatterns(body)
+	sanitized, changed, err := sanitizeToolSchemaPatterns(body)
 
 	require.NoError(t, err)
 	require.True(t, changed)
@@ -507,7 +511,7 @@ func TestSanitizeOpenAIResponsesToolSchemaPatterns_DuplicateKeysStayValid(t *tes
 			`{"tools":[{"parameters":{"type":"string"}}]}`,
 		},
 	} {
-		sanitized, changed, err := SanitizeToolSchemaPatterns([]byte(tc.body))
+		sanitized, changed, err := sanitizeToolSchemaPatterns([]byte(tc.body))
 		require.NoError(t, err)
 		require.True(t, changed)
 		require.True(t, json.Valid(sanitized))
@@ -530,7 +534,7 @@ func TestSanitizeOpenAIResponsesToolSchemas_DepthLimitReturnsOriginal(t *testing
 	body = append(body, []byte(`}]}`)...)
 	require.True(t, json.Valid(body))
 
-	sanitized, changed, err := SanitizeToolSchemaPatterns(body)
+	sanitized, changed, err := sanitizeToolSchemaPatterns(body)
 
 	require.NoError(t, err)
 	require.False(t, changed)
@@ -543,7 +547,7 @@ func TestSanitizeOpenAIResponsesToolSchemas_DepthLimitReturnsOriginal(t *testing
 // bytes.
 func TestSanitizeOpenAIResponsesToolSchemaPatterns_DoesNotTouchUserInputPattern(t *testing.T) {
 	body := []byte(`{"input":{"pattern":"(?=keep)"},"metadata":{"pattern":"(?!keep)"}}`)
-	sanitized, changed, err := SanitizeToolSchemaPatterns(body)
+	sanitized, changed, err := sanitizeToolSchemaPatterns(body)
 	require.NoError(t, err)
 	require.False(t, changed)
 	require.Equal(t, string(body), string(sanitized))
@@ -556,7 +560,7 @@ func TestSanitizeOpenAIResponsesToolSchemaPatterns_DoesNotTouchUserInputPattern(
 func TestSanitizeOpenAIResponsesToolSchemaPatterns_DoesNotTraverseInstanceData(t *testing.T) {
 	body := []byte(`{"tools":[{"type":"function","parameters":{"type":"object","properties":{"config":{"type":"object","pattern":"(?=remove)","default":{"pattern":"(?=keep-default)"},"examples":[{"pattern":"(?=keep-example)"}],"const":{"pattern":"(?=keep-const)"},"enum":[{"pattern":"(?=keep-enum)"}]}}}}]}`)
 
-	sanitized, changed, err := SanitizeToolSchemaPatterns(body)
+	sanitized, changed, err := sanitizeToolSchemaPatterns(body)
 	require.NoError(t, err)
 	require.True(t, changed)
 	require.False(t, gjson.GetBytes(sanitized, "tools.0.parameters.properties.config.pattern").Exists())
@@ -644,7 +648,7 @@ func BenchmarkSanitizeOpenAIResponsesToolSchemaPatterns_ByteSpanPatch(b *testing
 	// The fixed declaration fixture is valid and within parser safety limits.
 	// Discard results here so timing measures the parsing and patch-building call.
 	for range b.N {
-		_, _, _ = SanitizeToolSchemaPatterns(body)
+		_, _, _ = sanitizeToolSchemaPatterns(body)
 	}
 }
 
@@ -697,7 +701,7 @@ func TestSanitizeToolSchemasCombinedSinglePassAndLazyMessageProbing(t *testing.T
 
 	codeWithParensNoPattern := []byte(`{"model":"gpt-5.4","tools":[{"type":"function","name":"run","parameters":{"type":"object","properties":{"cmd":{"type":"string"}}}}],"input":[{"type":"message","role":"user","content":"if (x > 0) { return fn(x); }"}]}`)
 	allocs := testing.AllocsPerRun(20, func() {
-		out, didChange, runErr := SanitizeToolSchemaPatterns(codeWithParensNoPattern)
+		out, didChange, runErr := sanitizeToolSchemaPatterns(codeWithParensNoPattern)
 		if runErr != nil || didChange || len(out) != len(codeWithParensNoPattern) {
 			t.Fatal("unexpected pattern sanitizer work on code payload without pattern key")
 		}

@@ -104,7 +104,7 @@ func TestStreamDrainAndBufferSummary(t *testing.T) {
 	require.Equal(t, protocol.UsageValid, sum.UsageState)
 	require.Equal(t, int64(12), sum.Usage.Input)
 	require.Equal(t, int64(5), sum.Usage.Output)
-	require.Empty(t, s.Losses(), "Drain skips client encoding")
+	require.Empty(t, streamLosses(s), "Drain skips client encoding")
 
 	bufEx := newStreamTestExchange(t, protocol.ProtocolOpenAIChatCompletions, protocol.ProtocolOpenAIChatCompletions)
 	buf := bufEx.Buffer()

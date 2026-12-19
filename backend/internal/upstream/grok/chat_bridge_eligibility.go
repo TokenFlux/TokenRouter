@@ -3,8 +3,6 @@ package grok
 import (
 	"encoding/json"
 	"strings"
-
-	"github.com/tidwall/gjson"
 )
 
 // chat_bridge_eligibility.go checks whether Grok Chat requests can use
@@ -23,11 +21,9 @@ import (
 // and cache-intent preparation clears ineffective choices only after the
 // converter has omitted tools.
 
-// These endpoint paths let Chat execution record whether the selected attempt
-// uses the Responses bridge or native Chat exchange.
+// GrokChatResponsesEndpoint records when a Chat attempt uses the Responses bridge.
 const (
-	GrokChatResponsesEndpoint = "/v1/responses"        // Responses bridge endpoint path
-	GrokChatRawEndpoint       = "/v1/chat/completions" // native Chat endpoint path
+	GrokChatResponsesEndpoint = "/v1/responses" // Responses bridge endpoint path
 )
 
 // grokChatResponsesBridgeTopLevelFields limits bridge input to fields
@@ -545,29 +541,6 @@ func (m BodyCodec) GrokChatNullOrEmptyArray(raw json.RawMessage) bool {
 	}
 	var values []json.RawMessage
 	return json.Unmarshal(raw, &values) == nil && len(values) == 0
-}
-
-// GrokChatResponsesCacheIntentBody copies body or removes an ineffective
-// auto/none choice when tools is absent. A present tools field, including empty
-// or null, keeps that choice. The rewritten case decodes and re-encodes JSON;
-// unchanged cases return independent byte storage.
-func (m BodyCodec) GrokChatResponsesCacheIntentBody(body []byte) ([]byte, error) {
-	// Conversion can omit tools entirely. Remove ineffective auto/none choices in
-	// that case so the cache-intent payload describes the available request
-	// controls.
-	if gjson.GetBytes(body, "tools").Exists() {
-		return append([]byte(nil), body...), nil
-	}
-	choice := gjson.GetBytes(body, "tool_choice")
-	if !choice.Exists() || choice.Type != gjson.String || (choice.String() != "auto" && choice.String() != "none") {
-		return append([]byte(nil), body...), nil
-	}
-	var root map[string]json.RawMessage
-	if err := json.Unmarshal(body, &root); err != nil {
-		return nil, err
-	}
-	delete(root, "tool_choice")
-	return json.Marshal(root)
 }
 
 // GrokChatResponsesBridgeModel recognizes the fixed 4.5 and 4.6 Chat bridge

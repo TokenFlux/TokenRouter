@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -470,12 +469,6 @@ func (m BodyCodec) PatchGrokResponsesBodyBase(body []byte, upstreamModel string)
 	return out, nil
 }
 
-// GrokModelRejectsLogprobs reports whether model's shared GrokDropFields entry
-// bans logprob request controls.
-func (m BodyCodec) GrokModelRejectsLogprobs(model string) bool {
-	return slices.Contains(modelrules.GrokDropFields(model), "logprobs")
-}
-
 // SanitizeGrokResponsesModelCapabilities removes reasoning controls when the
 // final attributes explicitly disable them. Unknown declarations retain client
 // controls; configured effort choices therefore survive Composer platform defaults.
@@ -631,23 +624,6 @@ func (m BodyCodec) NormalizeGrokReasoningEffortValue(raw, model string) (string,
 	}
 	supported := attributes.EffortSupport(value)
 	return value, supported == nil || *supported
-}
-
-// GrokSupportsXHighReasoningEffort reports confirmed xhigh support from the
-// injected model attributes. Missing knowledge returns false here, even though
-// NormalizeGrokReasoningEffortValue retains an explicitly supplied effort when
-// model capability knowledge is absent.
-func (m BodyCodec) GrokSupportsXHighReasoningEffort(model string) bool {
-	supported := m.modelAttributes(model).EffortSupport("xhigh")
-	return supported != nil && *supported
-}
-
-// GrokSupportsReasoningEffort reports whether model attributes list an effort
-// control. A missing option list returns false. This is option-presence
-// reporting; individual effort support and disabled reasoning are evaluated
-// through the attributes' EffortSupport method.
-func (m BodyCodec) GrokSupportsReasoningEffort(model string) bool {
-	return m.modelAttributes(model).HasReasoningOption("effort")
 }
 
 // SanitizeGrokResponsesUnsupportedFields recursively deletes the selected

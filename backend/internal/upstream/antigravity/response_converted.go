@@ -703,22 +703,6 @@ func (a *antigravityRawUsageAccumulator) observe(unwrappedBody []byte) (*upstrea
 	return gemini.NativeUsageProjection(gemini.NativeExtractGeminiUsage(envelopeBytes)), true
 }
 
-// parseOrderedJSONObject scans a top-level JSON object from raw into detached
-// rawJSONObjectMember entries while tolerating invalid UTF-8 in string values
-// and enforcing jsontext duplicate-key rejection across nested values.
-// Non-object roots, malformed syntax, duplicate keys, or trailing tokens return
-// an error without partial results.
-func parseOrderedJSONObject(raw []byte) ([]rawJSONObjectMember, error) {
-	members, err := appendOrderedJSONObjectSpans(nil, raw)
-	if err != nil {
-		return nil, err
-	}
-	for i := range members {
-		members[i].value = members[i].value.Clone()
-	}
-	return members, nil
-}
-
 // appendOrderedJSONObjectSpans scans a top-level JSON object from raw into dst
 // while tolerating invalid UTF-8 in string values and enforcing jsontext
 // duplicate-key rejection across nested values. Member value slices borrow raw

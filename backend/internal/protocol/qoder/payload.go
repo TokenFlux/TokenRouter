@@ -33,11 +33,10 @@ const (
 
 	// RequestError code constants classify client parameter or state rejections
 	// returned before any upstream Qoder network attempt begins.
-	CodeInvalidRequest            = "invalid_request"             // missing model or malformed client payload
-	CodeUnsupportedResponseState  = "unsupported_response_state"  // stateful store, previous_response_id, conversation, or item_reference
-	CodeMissingToolCall           = "missing_tool_call"           // tool output lacking a matching call in request history
-	CodeInvalidReasoningParameter = "invalid_reasoning_parameter" // explicit thinking disable on mandatory-reasoning model
-	CodeUnsupportedToolChoice     = "unsupported_tool_choice"     // undeclared allowed_tools entry or disallowed required tool call
+	CodeInvalidRequest           = "invalid_request"            // missing model or malformed client payload
+	CodeUnsupportedResponseState = "unsupported_response_state" // stateful store, previous_response_id, conversation, or item_reference
+	CodeMissingToolCall          = "missing_tool_call"          // tool output lacking a matching call in request history
+	CodeUnsupportedToolChoice    = "unsupported_tool_choice"    // undeclared allowed_tools entry or disallowed required tool call
 
 	// ToolChoice mode constants identify normalized Qoder tool selection policies
 	// before route-level capability filtering runs.
@@ -46,10 +45,9 @@ const (
 	ToolChoiceRequired = "required" // model must invoke at least one declared function
 	ToolChoiceFunction = "function" // model must invoke ToolChoice.FunctionName
 
-	// Vendor API error codes identify Qoder quota and model entitlement failures
-	// inside wrapped SSE status envelopes.
-	VendorCodeEntitlementDenied = "112" // account or plan lacks entitlement for target model
-	VendorCodeAgentLimit        = "115" // agent usage quota reached until reset timestamp
+	// VendorCodeAgentLimit identifies Qoder agent usage quota failures inside
+	// wrapped SSE status envelopes.
+	VendorCodeAgentLimit = "115" // agent usage quota reached until reset timestamp
 
 	// shanghaiOffsetSeconds specifies the fixed UTC+8 offset in seconds used when
 	// formatting Qoder agent-limit quota reset timestamps in Asia/Shanghai.
@@ -553,21 +551,6 @@ func (e *RequestError) Error() string {
 	return "qoder request error"
 }
 
-// IsRequestError reports whether err or any error inside its unwrap chain is a
-// *RequestError indicating local client validation rejection. Nil errors return
-// false without allocating.
-func IsRequestError(err error) bool {
-	_, ok := errors.AsType[*RequestError](err)
-	return ok
-}
-
-// AsRequestError extracts the first *RequestError in err's unwrap chain when
-// present and reports true. Nil errors or error chains without a *RequestError
-// return (nil, false) without allocating.
-func AsRequestError(err error) (*RequestError, bool) {
-	return errors.AsType[*RequestError](err)
-}
-
 // Error formats e for diagnostics and retry logging, prioritizing agent-limit
 // quota resets formatted in Asia/Shanghai ahead of vendor code/message pairs
 // and HTTP status fallbacks. Nil receivers return an empty string.
@@ -601,13 +584,6 @@ func (e *APIError) IsAgentLimit() bool {
 	return e != nil && (e.Code == VendorCodeAgentLimit || e.AgentLimitResetTime > 0)
 }
 
-// IsEntitlementDenied reports whether e carries vendor code 112 indicating
-// model or plan entitlement denial. Nil receivers return false so retry logic
-// excludes entitlement rejections from token refresh attempts.
-func (e *APIError) IsEntitlementDenied() bool {
-	return e != nil && e.Code == VendorCodeEntitlementDenied
-}
-
 // AgentLimitResetAt converts a positive AgentLimitResetTime Unix-millisecond
 // value into a time.Time and reports true so callers can schedule quota cooldowns.
 // Nil receivers or nonpositive timestamps return (time.Time{}, false).
@@ -616,13 +592,6 @@ func (e *APIError) AgentLimitResetAt() (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return time.UnixMilli(e.AgentLimitResetTime), true
-}
-
-// AsAPIError extracts the first *APIError in err's unwrap chain when present
-// and reports true. Nil errors or error chains lacking an *APIError return
-// (nil, false) without allocating.
-func AsAPIError(err error) (*APIError, bool) {
-	return errors.AsType[*APIError](err)
 }
 
 // RedactErrorText trims diagnostic input and masks recognized OAuth, password,

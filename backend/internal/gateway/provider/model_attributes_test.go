@@ -617,21 +617,21 @@ func TestConversionDialect_PlatformsAuthAndReplaySchemes(t *testing.T) {
 	hostedAndFunction := convert.ToolSupportFunction | convert.ToolSupportHostedWebSearch
 
 	cases := []struct {
-		name              string                // route scenario label
-		provider          *ExecutionProvider    // optional execution target
-		target            modelrules.Target     // attribute resolution target
-		upstream          protocol.ProtocolID   // selected upstream protocol
-		wantName          string                // expected diagnostic dialect name
-		wantProviderID    int64                 // expected account-bound provider ID
-		wantTools         convert.ToolSupport   // expected native tool capability mask
-		wantMaxBytes      int                   // expected tool name byte limit
-		wantReplayScheme  string                // expected continuity replay scheme
-		wantHistory       convert.HistoryMode   // expected plaintext reasoning history mode
-		wantSchema        convert.SchemaDialect // expected JSON Schema cleaning dialect
-		wantOmitStore     bool                  // expected OmitStoreAndInclude flag
-		wantBillingHeader bool                  // expected AllowBillingHeader flag
-		wantPlaceholder   string                // expected Gemini thoughtSignature placeholder
-		wantForceBudget   bool                  // expected Antigravity Claude ForceBudget flag
+		name              string              // route scenario label
+		provider          *ExecutionProvider  // optional execution target
+		target            modelrules.Target   // attribute resolution target
+		upstream          protocol.ProtocolID // selected upstream protocol
+		wantName          string              // expected diagnostic dialect name
+		wantProviderID    int64               // expected account-bound provider ID
+		wantTools         convert.ToolSupport // expected native tool capability mask
+		wantMaxBytes      int                 // expected tool name byte limit
+		wantReplayScheme  string              // expected continuity replay scheme
+		wantHistory       ir.HistoryMode      // expected plaintext reasoning history mode
+		wantSchema        ir.SchemaDialect    // expected JSON Schema cleaning dialect
+		wantOmitStore     bool                // expected OmitStoreAndInclude flag
+		wantBillingHeader bool                // expected AllowBillingHeader flag
+		wantPlaceholder   string              // expected Gemini thoughtSignature placeholder
+		wantForceBudget   bool                // expected Antigravity Claude ForceBudget flag
 	}{
 		{
 			name:             "openai_oauth_responses",

@@ -28,7 +28,6 @@ const (
 	// by the Claude Code request defaults alongside the attribution tokens above.
 	BetaPromptCachingScope = "prompt-caching-scope-2026-01-05" // prompt cache scope
 	BetaEffort             = "effort-2025-11-24"               // reasoning effort control
-	BetaRedactThinking     = "redact-thinking-2026-02-12"      // reasoning redaction feature
 	BetaContextManagement  = "context-management-2025-06-27"   // conversation context editing
 	BetaExtendedCacheTTL   = "extended-cache-ttl-2025-04-11"   // extended cache lifetime
 

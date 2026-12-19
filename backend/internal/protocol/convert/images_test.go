@@ -26,7 +26,7 @@ func TestImageExchangeHistory(t *testing.T) {
 	require.Equal(t, "edit", req.Image.Operation)
 	require.Equal(t, "1K", req.Image.Size)
 	require.Equal(t, "1:1", req.Image.AspectRatio)
-	raw, _, err := EncodeRequest(protocol.ProtocolGeminiGenerateContent, req, Dialect{})
+	raw, _, err := encodeRequest(protocol.ProtocolGeminiGenerateContent, req, Dialect{})
 	require.NoError(t, err)
 	require.Contains(t, string(raw), `"future":9007199254740993`)
 	body, typ, losses, err := EncodeImageRequest(req, Route{Client: protocol.ProtocolGeminiGenerateContent, Upstream: protocol.ProtocolImagesEdits})

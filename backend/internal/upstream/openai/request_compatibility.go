@@ -838,23 +838,6 @@ func RefreshCodexDefaultInstructions(body []byte, previous, model string) ([]byt
 	return sjson.SetBytes(body, "instructions", before+next+after)
 }
 
-// OpenAIRequestBodyMayContainImageInput probes Responses input and the
-// messages.#-1 path for image content. Under gjson v1.18.0, ordinary Chat
-// message arrays produce no value for that path, so their image parts are
-// outside this probe. Empty bodies return false; request-mode callers need
-// separate Chat media validation when that input affects admission.
-func OpenAIRequestBodyMayContainImageInput(body []byte) bool {
-	if len(body) == 0 {
-		return false
-	}
-	root := wirejson.ParseView(body)
-	input := root.Get("input")
-	// This path yields no element for ordinary Chat arrays in the pinned gjson
-	// parser, leaving their image content outside this request-mode probe.
-	messages := root.Get("messages.#-1")
-	return wire.JSONValueMayContainImageInput(input) || wire.JSONValueMayContainImageInput(messages)
-}
-
 // OpenAIRequestBodyMayContainEmptyBase64InputImage probes input for an
 // input_image with an empty Base64 data URI. A literal-token or Unicode-escape
 // precheck gates decoded traversal. Missing input and unmatched shapes return

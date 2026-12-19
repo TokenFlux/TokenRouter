@@ -8,6 +8,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
+	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic/oauth"
@@ -224,8 +225,8 @@ func TestOAuthService_ExchangeCode_Success(t *testing.T) {
 				ExpiresIn:    3600,
 				RefreshToken: "refresh-token-xyz",
 				Scope:        oauth.ScopeOAuth,
-				Organization: &oauth.OrgInfo{UUID: "org-uuid-111"},
-				Provider:     &oauth.ProviderInfo{UUID: "acc-uuid-222", EmailAddress: "test@example.com"},
+				Organization: &protocolanthropic.OAuthOrgInfo{UUID: "org-uuid-111"},
+				Provider:     &protocolanthropic.OAuthProviderInfo{UUID: "acc-uuid-222", EmailAddress: "test@example.com"},
 			}, nil
 		},
 	}

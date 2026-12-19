@@ -57,22 +57,6 @@ type HTTPResult struct {
 	Body       []byte      // collected response body prefix
 }
 
-// Model represents a Gemini model resource and its supported generation
-// actions.
-type Model struct {
-	Name        string `json:"name"`                  // model resource name
-	DisplayName string `json:"displayName,omitempty"` // model display name
-	Description string `json:"description,omitempty"` // model descriptive text
-	// supported model action names
-	SupportedGenerationMethods []string `json:"supportedGenerationMethods,omitempty"`
-}
-
-// ModelsListResponse wraps the ordered model resources returned by a Gemini
-// catalogue.
-type ModelsListResponse struct {
-	Models []Model `json:"models"` // ordered model resource collection
-}
-
 // ReadAIStudioModel reads a validated model resource with the selected API-key
 // or OAuth credential. Callers supply the callbacks required by
 // ModelGetOptions; successful entry registration is released after response

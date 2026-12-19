@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 )
 
 // TestEnsureCodexIdentityHeaders fills an empty header map and processes an
@@ -18,7 +20,7 @@ func TestEnsureCodexIdentityHeaders(t *testing.T) {
 		EnsureCodexIdentityHeaders(h)
 		EnforceCodexIdentityHeaders(h)
 
-		require.Equal(t, CodexDefaultOriginator, h.Get("originator"))
+		require.Equal(t, clientmeta.CodexDefaultOriginator, h.Get("originator"))
 		require.Equal(t, CodexCLIUserAgent, h.Get("user-agent"))
 		require.Equal(t, CodexCLIVersion, h.Get("version"))
 		require.Equal(t, "responses=experimental", h.Get("OpenAI-Beta"))
@@ -75,13 +77,13 @@ func TestEnforceCodexIdentityHeaders(t *testing.T) {
 			name:           "第三方 UA 整体回退默认身份",
 			originator:     "opencode",
 			userAgent:      "luna/1.0.0",
-			wantOriginator: CodexDefaultOriginator,
+			wantOriginator: clientmeta.CodexDefaultOriginator,
 			wantUA:         CodexCLIUserAgent,
 		},
 		{
 			name:           "UA 缺失回退默认身份",
 			originator:     "codex_vscode",
-			wantOriginator: CodexDefaultOriginator,
+			wantOriginator: clientmeta.CodexDefaultOriginator,
 			wantUA:         CodexCLIUserAgent,
 		},
 		{

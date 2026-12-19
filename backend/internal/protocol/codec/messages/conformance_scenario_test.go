@@ -588,7 +588,7 @@ func TestLawS7_StreamTruncationAbortsValidly(t *testing.T) {
 			// 2. Truncate at every non-terminal IR event boundary 0..len(fullEvents)-1.
 			fullEvents := decodeFullSSEStream(t, fix.Data)
 			for cut := range fullEvents {
-				if fullEvents[cut].Kind.IsTerminal() {
+				if fullEvents[cut].Kind == ir.EventResponseEnd || fullEvents[cut].Kind == ir.EventError {
 					break
 				}
 				enc := NewStreamEncoder(ir.ClientView{

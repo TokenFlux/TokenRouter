@@ -4,13 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"fmt"
 	"image"
 	"image/png"
-	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -363,73 +360,6 @@ func TestBackfillOpenAIImagesB64JSON_PreservesBillingMetadata(t *testing.T) {
 	require.Equal(t, 1, count)
 	require.Empty(t, sizes)
 	require.Equal(t, base64.StdEncoding.EncodeToString(img.Bytes()), gjson.Get(rec.Body.String(), "data.0.b64_json").String())
-}
-
-// TestCollectOpenAIImagePointers_RecognizesDirectAssets mixes inline data, a
-// signed download URL and a file-service pointer under one prompt. Collection
-// retains all three identities and associates the expected prompt with the
-// inline item.
-func TestCollectOpenAIImagePointers_RecognizesDirectAssets(t *testing.T) {
-	items := upstreamopenai.CollectOpenAIImagePointers([]byte(`{
-		"revised_prompt": "cat astronaut",
-		"parts": [
-			{"b64_json":"QUJD"},
-			{"download_url":"https://files.example.com/image.png?sig=1"},
-			{"asset_pointer":"file-service://file_123"}
-		]
-	}`))
-
-	require.Len(t, items, 3)
-	var sawBase64, sawURL, sawPointer bool
-	for _, item := range items {
-		if item.B64JSON == "QUJD" {
-			sawBase64 = true
-			require.Equal(t, "cat astronaut", item.Prompt)
-		}
-		if item.DownloadURL == "https://files.example.com/image.png?sig=1" {
-			sawURL = true
-		}
-		if item.Pointer == "file-service://file_123" {
-			sawPointer = true
-		}
-	}
-	require.True(t, sawBase64)
-	require.True(t, sawURL)
-	require.True(t, sawPointer)
-}
-
-// TestResolveOpenAIImageBytes_PrefersInlineBase64 resolves inline encoded
-// bytes with no download client. The helper returns the decoded ABC payload
-// from its data-URI input, exercising byte resolution independently of
-// content sniffing.
-func TestResolveOpenAIImageBytes_PrefersInlineBase64(t *testing.T) {
-	data, err := upstreamopenai.ResolveOpenAIImageBytes(context.Background(), nil, nil, "", upstreamopenai.ImagePointerInfo{
-		B64JSON: "data:image/png;base64,QUJD",
-	}, int64(512<<10))
-	require.NoError(t, err)
-	require.Equal(t, []byte("ABC"), data)
-}
-
-// TestNewOpenAIImageStatusError_UsesProvidedReadLimit places an error message
-// beyond the ordinary short read budget. The supplied larger limit retains
-// the complete response body and exposes its diagnostic message.
-func TestNewOpenAIImageStatusError_UsesProvidedReadLimit(t *testing.T) {
-	// Put the diagnostic beyond the shorter budget to expose ignored caller limits.
-	padding := strings.Repeat("x", int(int64(512<<10))+1024)
-	body := fmt.Sprintf(`{"error":{"padding":"%s","message":"diagnostic-marker"}}`, padding)
-	resp := &http.Response{
-		StatusCode: http.StatusBadGateway,
-		Header:     http.Header{},
-		Body:       io.NopCloser(strings.NewReader(body)),
-	}
-
-	err := upstreamopenai.NewOpenAIImageStatusError(resp, "download image bytes failed", int64(len(body)))
-	require.Error(t, err)
-	require.Equal(t, "diagnostic-marker", err.Error())
-
-	var statusErr *upstreamopenai.ImageStatusError
-	require.ErrorAs(t, err, &statusErr)
-	require.Len(t, statusErr.ResponseBody, len(body))
 }
 
 func (s *OpenAIImagesExecutor) backfillOpenAIImagesB64JSON(ctx context.Context, provider *gatewayprovider.ExecutionProvider, parsed *ir.Request, body []byte) []byte {

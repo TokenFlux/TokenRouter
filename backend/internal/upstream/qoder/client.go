@@ -329,26 +329,12 @@ func MayRefreshAttempt(err error) bool {
 // the Chat path. The attempt owner controls retry count and whether downstream
 // output has already closed the retry window.
 func MaySwitchAttempt(err error) bool {
-	return maySwitchAttempt(err, true)
-}
-
-// MaySwitchCompatibleAttempt reports API failures eligible for Messages or
-// Responses provider failover. Errors that do not wrap APIError return false;
-// the attempt owner still controls output commitment and retries.
-func MaySwitchCompatibleAttempt(err error) bool {
-	return maySwitchAttempt(err, false)
-}
-
-// maySwitchAttempt classifies agent-limit, entitlement, HTTP 429, and server
-// failures for failover. The unknown argument controls errors lacking APIError,
-// keeping Chat and compatible protocol retry decisions separate.
-func maySwitchAttempt(err error, unknown bool) bool {
 	if IsRequestError(err) {
 		return false
 	}
 	var failure *APIError
 	if !errors.As(err, &failure) {
-		return unknown
+		return true
 	}
 	return failure.IsAgentLimit() || failure.IsEntitlementDenied() || failure.StatusCode == http.StatusTooManyRequests || failure.StatusCode >= 500
 }

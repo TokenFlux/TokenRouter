@@ -318,12 +318,12 @@ func TestLawsS3S4S5S6S7S8_CrossProtocolResponsesAndStreams(t *testing.T) {
 						// Law S4: Normal stream output reconciles ResponseEssence against reported losses.
 						_, srcResp := decodeRawStreamToResponse(t, spec.route.Upstream, sFix.Data)
 						tagUpstreamResponseTokens(srcResp, ex.route.Dialect)
-						raiseResponseTools(srcResp, ex.ToolMap())
+						raiseResponseTools(srcResp, exchangeToolMap(ex))
 
 						_, dstResp := decodeRawStreamToResponse(t, spec.route.Client, formatSSEFrames(outFrames))
-						essDiffs, vErr := testkit.VerifyEssence(ir.ResponseEssence(srcResp), ir.ResponseEssence(dstResp), stream.Losses())
-						require.NoError(t, vErr, "Law S4 VerifyEssence error on %s (%s), losses=%v", sFix.Path, spec.slug, stream.Losses())
-						require.Empty(t, essDiffs, "Law S4 Essence diff on %s (%s):\n%s\nlosses=%v", sFix.Path, spec.slug, testkit.FormatJSONDiff(essDiffs), stream.Losses())
+						essDiffs, vErr := testkit.VerifyEssence(ir.ResponseEssence(srcResp), ir.ResponseEssence(dstResp), streamLosses(stream))
+						require.NoError(t, vErr, "Law S4 VerifyEssence error on %s (%s), losses=%v", sFix.Path, spec.slug, streamLosses(stream))
+						require.Empty(t, essDiffs, "Law S4 Essence diff on %s (%s):\n%s\nlosses=%v", sFix.Path, spec.slug, testkit.FormatJSONDiff(essDiffs), streamLosses(stream))
 
 						// Law S5: Re-chunking SSE bytes at 1-byte and 7-byte boundaries and merging/splitting text deltas preserves Essence.
 						verifyLawS5ChunkAndDeltaInvariance(t, spec, clientReqBytes, sFix.Data, dstResp)
@@ -641,7 +641,7 @@ func collectRouteStreamLosses(t *testing.T, spec routeSpec) []lossReportEntry {
 		entries = append(entries, lossReportEntry{
 			Fixture: sFix.Path,
 			Kind:    "stream",
-			Losses:  st.Losses(),
+			Losses:  streamLosses(st),
 		})
 	}
 	return entries
@@ -1716,8 +1716,8 @@ func verifyNewStreamFlagInvariants(t *testing.T, ctx streamEvalContext) {
 		return
 	}
 	if ctx.newResp != nil {
-		require.Equal(t, ResponseHasSemanticContent(ctx.newResp), hasAnySemanticFrame(ctx.newFrames),
-			"Semantic=true frame presence must match ResponseHasSemanticContent on %s (%s)", ctx.fixturePath, ctx.spec.slug)
+		require.Equal(t, responseHasSemanticContent(ctx.newResp), hasAnySemanticFrame(ctx.newFrames),
+			"Semantic=true frame presence must match responseHasSemanticContent on %s (%s)", ctx.fixturePath, ctx.spec.slug)
 	}
 }
 

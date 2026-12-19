@@ -64,14 +64,6 @@ type Client struct {
 	onboardPollInterval time.Duration // wait between pending onboarding checks
 }
 
-// AvailableCredit represents shared supplier credit balance metadata carried
-// in Antigravity account responses.
-type AvailableCredit = googlewire.AntigravityAvailableCredit
-
-// DeprecatedModelInfo represents shared supplier metadata describing a
-// deprecated Antigravity model route.
-type DeprecatedModelInfo = googlewire.AntigravityDeprecatedModelInfo
-
 // FetchAvailableModelsRequest represents the shared project-scoped Antigravity
 // model-query request envelope.
 type FetchAvailableModelsRequest = googlewire.AntigravityFetchAvailableModelsRequest
@@ -104,14 +96,6 @@ type LoadCodeAssistRequest = googlewire.AntigravityLoadCodeAssistRequest
 // observations returned by account discovery.
 type LoadCodeAssistResponse = googlewire.AntigravityLoadCodeAssistResponse
 
-// ModelInfo represents shared supplier model metadata and its optional quota
-// observations.
-type ModelInfo = googlewire.AntigravityModelInfo
-
-// ModelQuotaInfo represents shared supplier remaining/reset observations for
-// an Antigravity model quota.
-type ModelQuotaInfo = googlewire.AntigravityModelQuotaInfo
-
 // OnboardUserRequest represents shared tier and client metadata sent to
 // Antigravity account onboarding.
 type OnboardUserRequest = googlewire.AntigravityOnboardUserRequest
@@ -120,10 +104,6 @@ type OnboardUserRequest = googlewire.AntigravityOnboardUserRequest
 // its project-response data.
 type OnboardUserResponse = googlewire.AntigravityOnboardUserResponse
 
-// PaidTierInfo represents shared paid-account tier details selected by
-// supplier response decoding.
-type PaidTierInfo = googlewire.AntigravityPaidTierInfo
-
 // SetUserSettingsRequest represents the shared user-settings object sent to
 // the daily endpoint.
 type SetUserSettingsRequest = googlewire.AntigravitySetUserSettingsRequest
@@ -131,10 +111,6 @@ type SetUserSettingsRequest = googlewire.AntigravitySetUserSettingsRequest
 // SetUserSettingsResponse represents shared supplier observations returned
 // after a user-settings request.
 type SetUserSettingsResponse = googlewire.AntigravitySetUserSettingsResponse
-
-// TierInfo represents shared tier identity accepting supplier string and
-// object JSON forms.
-type TierInfo = googlewire.AntigravityTierInfo
 
 // TokenResponse represents shared OAuth access, refresh, expiry, scope, and
 // token-type observations.
@@ -198,13 +174,6 @@ func NewAPIRequestWithURL(ctx context.Context, baseURL, action, accessToken stri
 	req.Header.Set("User-Agent", GetUserAgentForContext(ctx))
 
 	return req, nil
-}
-
-// NewAPIRequest delegates v1internal request construction using the package
-// BaseURL. Body storage is borrowed by the request reader, and endpoint
-// replacement requires caller synchronization with request construction.
-func NewAPIRequest(ctx context.Context, action, accessToken string, body []byte) (*http.Request, error) {
-	return NewAPIRequestWithURL(ctx, BaseURL, action, accessToken, body)
 }
 
 // NewClient constructs a ten-second account client backed by the shared

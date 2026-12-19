@@ -392,17 +392,6 @@ func inspectMultipartToolPart(kind ToolKind, part *multipart.Part, hasFile *bool
 	return err
 }
 
-// ValidateToolRequest validates a standalone JSON tool payload (Search, Fetch,
-// or TTS) and returns its extracted moderation text. Callers handling multipart
-// OCR or ASR uploads use PrepareToolRequest with the inbound Content-Type header.
-func ValidateToolRequest(kind ToolKind, body []byte) (string, error) {
-	prepared, err := PrepareToolRequest(kind, "application/json", body)
-	if err != nil {
-		return "", err
-	}
-	return prepared.ModerationText, nil
-}
-
 // CountToolBillableOperations evaluates whether an HTTP 200 Search or Fetch
 // response body is billable under DeepSeek's published rules. Search bills one
 // call only when results is a non-empty JSON array; Fetch bills one call only

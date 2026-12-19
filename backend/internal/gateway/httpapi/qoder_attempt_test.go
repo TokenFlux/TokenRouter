@@ -2210,13 +2210,9 @@ func TestQoderConversationKeyPrefersMetadataOverClaudeCodeStableSeed(t *testing.
 func TestQoderGatewayNonStreamingReadDoesNotCommitResponseBeforeError(t *testing.T) {
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
-	resp := &http.Response{
-		Body: io.NopCloser(bytes.NewBufferString(
-			"data: {\"headers\":{\"Content-Type\":[\"application/json\"]},\"body\":\"{\\\"code\\\":\\\"101\\\",\\\"message\\\":\\\"Signature invalid\\\"}\",\"statusCodeValue\":403,\"statusCode\":\"FORBIDDEN\"}\n\n",
-		)),
-	}
-
-	events, err := qoder.ReadQoderSSEEventsContext(context.Background(), resp)
+	events, err := qoder.ParseSSELine(
+		`data: {"headers":{"Content-Type":["application/json"]},"body":"{\"code\":\"101\",\"message\":\"Signature invalid\"}","statusCodeValue":403,"statusCode":"FORBIDDEN"}`,
+	)
 
 	require.Error(t, err)
 	require.Empty(t, events)

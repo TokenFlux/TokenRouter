@@ -35,12 +35,9 @@ import (
 // required token fields form a complete valid record, preventing partial tool
 // metadata from replacing observed accounting.
 
-// These values control gateway-built image prompts and the unavailable-tool
-// cooldown key and default lifetime used by provider policy.
+// These values control the unavailable-tool cooldown key and default lifetime
+// used by provider policy.
 const (
-	// ImagesVerbatimPromptInstructions is shared with the hosted tool encoder.
-	ImagesVerbatimPromptInstructions = wire.ImagesVerbatimPromptInstructions
-
 	OpenAIImagesOAuthUnavailableDefaultCooldown = 30 * time.Minute
 	OpenAIImagesOAuthUnavailableReason          = "openai_images_oauth_tool_unavailable"
 )
@@ -890,18 +887,6 @@ func IsOpenAIImagesContentPolicyRefusal(text string) bool {
 		}
 	}
 	return false
-}
-
-// ExtractOpenAIImagesModelRefusal returns collected model text when its
-// retained prefix contains a policy-refusal marker. Otherwise it returns an
-// empty string. The no-image reader uses ordinary text through its separate
-// retryable missing-image classification.
-func ExtractOpenAIImagesModelRefusal(body []byte) string {
-	text := ExtractOpenAIImagesModelText(body)
-	if !IsOpenAIImagesContentPolicyRefusal(text) {
-		return ""
-	}
-	return text
 }
 
 // OpenAIImagesTextFallbackError classifies collected model text through

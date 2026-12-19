@@ -74,11 +74,6 @@ func ReadLimitedBody(body io.Reader, limit int64) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(body, limit))
 }
 
-// DecodeBase64Image accepts both padded and raw standard Base64.
-func DecodeBase64Image(raw string) (ImageOutput, error) {
-	return NewImageResponse(protocol.ImageLimits{}).Decode([]byte(raw))
-}
-
 // NewImageResponse resolves omitted budgets for isolated protocol consumers.
 func NewImageResponse(limits protocol.ImageLimits) *ImageResponse {
 	limits = limits.Resolved()

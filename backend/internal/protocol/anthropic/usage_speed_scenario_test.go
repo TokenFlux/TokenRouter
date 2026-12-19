@@ -15,7 +15,7 @@ import (
 // speed label for subsequent usage processing.
 func TestClaudeUsageSpeedParsing(t *testing.T) {
 	usage := &protocol.TokenUsage{}
-	ParseSSEUsage(`{"type":"message_start","message":{"usage":{"input_tokens":10,"speed":"fast"}}}`, usage)
+	parseSSEUsage(`{"type":"message_start","message":{"usage":{"input_tokens":10,"speed":"fast"}}}`, usage)
 	require.Equal(t, "fast", usage.Speed)
 
 	parsed := ParseClaudeUsageFromResponseBody([]byte(`{"usage":{"input_tokens":10,"output_tokens":2,"speed":"standard"}}`))

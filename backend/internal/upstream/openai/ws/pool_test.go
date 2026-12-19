@@ -210,7 +210,7 @@ func TestWSPoolExpiredConnectionIsRetiredBeforeHandoff(t *testing.T) {
 				// active, then release it to test the queued handoff decision.
 				time.Sleep(2 * time.Millisecond)
 				// An active lease can finish its work even after the connection reaches its age limit.
-				require.NoError(t, first.WriteJSONContext(ctx, map[string]string{"type": "response.create"}))
+				require.NoError(t, first.WriteJSONWithContextTimeout(ctx, map[string]string{"type": "response.create"}, 0))
 				first.Release()
 				synctest.Wait()
 				got := <-result
@@ -461,7 +461,7 @@ func TestWSPoolHandoffPrecedesIdleClose(t *testing.T) {
 				default:
 					t.Fatal("后台任务没有回收多余空闲连接")
 				}
-				require.NoError(t, lease.WriteJSONContext(ctx, map[string]string{"type": "response.create"}))
+				require.NoError(t, lease.WriteJSONWithContextTimeout(ctx, map[string]string{"type": "response.create"}, 0))
 				state, _ := pool.SnapshotProviderState(req.Provider.ID)
 				require.Equal(t, 1, state.Connections)
 				require.Equal(t, 1, state.LeasedConnections)
@@ -546,7 +546,7 @@ func TestWSPoolDestinationChangeKeepsActiveLease(t *testing.T) {
 	require.NoError(t, err)
 	defer second.Release()
 	require.NotEqual(t, first.ConnID(), second.ConnID())
-	require.NoError(t, first.WriteJSONContext(context.Background(), map[string]string{"type": "response.create"}))
+	require.NoError(t, first.WriteJSONWithContextTimeout(context.Background(), map[string]string{"type": "response.create"}, 0))
 }
 
 // TestWSPoolWaiterUsesAnyCompatibleConnection queues behind two busy compatible
@@ -641,7 +641,7 @@ func TestWSPoolShrinkRespectsBusyAndIdleLimits(t *testing.T) {
 			state, _ := pool.SnapshotProviderState(req.Provider.ID)
 			require.Equal(t, tc.want, state.Connections)
 			require.Equal(t, 1, state.LeasedConnections)
-			require.NoError(t, leases[0].WriteJSONContext(context.Background(), map[string]string{"type": "response.create"}))
+			require.NoError(t, leases[0].WriteJSONWithContextTimeout(context.Background(), map[string]string{"type": "response.create"}, 0))
 			// Reclaim the least recently used idle connection first.
 			select {
 			case <-leases[1].Conn.closedCh:
@@ -1993,7 +1993,6 @@ func TestOpenAIWSConnPool_RunBackgroundPingSweep_ConcurrencyLimit(t *testing.T) 
 func TestOpenAIWSConnPool_UtilityBranches(t *testing.T) {
 	var nilPool *WSConnPool
 	require.Equal(t, WSPoolMetricsSnapshot{}, nilPool.SnapshotMetrics())
-	require.Equal(t, openai.WSTransportMetricsSnapshot{}, nilPool.SnapshotTransportMetrics())
 
 	pool := NewWSConnPool(&WSPoolOptions{})
 	pool.metrics.acquireTotal.Store(7)
@@ -2002,9 +2001,7 @@ func TestOpenAIWSConnPool_UtilityBranches(t *testing.T) {
 	require.Equal(t, int64(7), metrics.AcquireTotal)
 	require.Equal(t, int64(3), metrics.AcquireReuseTotal)
 
-	// A dialer without transport metrics returns an empty snapshot.
 	pool.clientDialer = &openAIWSFakeDialer{}
-	require.Equal(t, openai.WSTransportMetricsSnapshot{}, pool.SnapshotTransportMetrics())
 	pool.SetClientDialerForTest(nil)
 	require.NotNil(t, pool.clientDialer)
 
@@ -2132,31 +2129,6 @@ func TestOpenAIWSConnPool_DialConnNilConnection(t *testing.T) {
 	require.Contains(t, err.Error(), "nil connection")
 }
 
-// TestOpenAIWSConnPool_SnapshotTransportMetrics requests proxy clients for
-// repeated and distinct URLs. The pool exposes one hit, two misses, and a
-// one-third reuse ratio within the specified float tolerance.
-func TestOpenAIWSConnPool_SnapshotTransportMetrics(t *testing.T) {
-	cfg := &WSPoolOptions{}
-	pool := newStartedWSConnPoolForTest(cfg)
-
-	dialer, ok := pool.clientDialer.(*openai.CoderWSClientDialer)
-	require.True(t, ok)
-
-	_, err := dialer.ProxyHTTPClient("http://127.0.0.1:28080", nil)
-	require.NoError(t, err)
-	_, err = dialer.ProxyHTTPClient("http://127.0.0.1:28080", nil)
-	require.NoError(t, err)
-	_, err = dialer.ProxyHTTPClient("http://127.0.0.1:28081", nil)
-	require.NoError(t, err)
-
-	snapshot := pool.SnapshotTransportMetrics()
-	require.Equal(t, int64(1), snapshot.ProxyClientCacheHits)
-	require.Equal(t, int64(2), snapshot.ProxyClientCacheMisses)
-	// Float tolerance applies to the derived reuse ratio; integer hit/miss
-	// counters above establish the three-request fixture independently of rounding in that ratio.
-	require.InDelta(t, 1.0/3.0, snapshot.TransportReuseRatio, 0.0001)
-}
-
 // TestOpenAIWSConnPool_EvictsPeerClosedAndAgedUnusedPrewarmSockets verifies
 // that WSConnPool skips and retires both unused background-prewarmed sockets
 // past openAIWSPrewarmUnusedMaxIdle and idle sockets whose peer closed with 1008.
@@ -2237,8 +2209,8 @@ func TestOpenAIWSConnPool_EvictsPeerClosedAndAgedUnusedPrewarmSockets(t *testing
 	require.NoError(t, err)
 	require.NotEqual(t, healthyConn.id, freshAfterPrewarmExpiry.ConnID())
 	require.False(t, freshAfterPrewarmExpiry.Reused())
-	require.NoError(t, freshAfterPrewarmExpiry.WriteJSON(map[string]any{"type": "response.create"}, time.Second))
-	_, err = freshAfterPrewarmExpiry.ReadMessage(time.Second)
+	require.NoError(t, freshAfterPrewarmExpiry.WriteJSONWithContextTimeout(context.Background(), map[string]any{"type": "response.create"}, time.Second))
+	_, err = freshAfterPrewarmExpiry.ReadMessageWithContextTimeout(context.Background(), time.Second)
 	require.NoError(t, err)
 	usedConn := freshAfterPrewarmExpiry.Conn
 	freshAfterPrewarmExpiry.Release()

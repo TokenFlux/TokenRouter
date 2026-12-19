@@ -35,9 +35,8 @@ const (
 
 	CodexClientVersionMaxLen = 64
 
-	CodexCLIVersion        = clientmeta.CodexCLIVersion
-	CodexCLIUserAgent      = clientmeta.CodexCLIUserAgent
-	CodexDefaultOriginator = clientmeta.CodexDefaultOriginator
+	CodexCLIVersion   = clientmeta.CodexCLIVersion
+	CodexCLIUserAgent = clientmeta.CodexCLIUserAgent
 )
 
 // The version pattern validates header syntax; codexCanonicalUAMu protects

@@ -147,15 +147,6 @@ func SanitizeToolSchemas(body []byte, options ToolSchemaSanitizeOptions) ([]byte
 	})
 }
 
-// SanitizeToolSchemaPatterns removes recognized lookaround pattern members
-// from tool parameter schemas and supported nested schema keywords.
-// Instance-valued keywords remain outside schema traversal. Empty input or a
-// failed literal precheck returns source bytes without JSON validation;
-// decoder failures can leave a pattern unmatched.
-func SanitizeToolSchemaPatterns(body []byte) ([]byte, bool, error) {
-	return SanitizeToolSchemas(body, ToolSchemaSanitizeOptions{RemoveLookaroundPatterns: true})
-}
-
 // SanitizeToolParameterTypes replaces a single explicit null type at a
 // parameter root and inserts a missing object type for a qualifying decoded
 // root union. Ordinary missing types and nested property types stay unchanged.

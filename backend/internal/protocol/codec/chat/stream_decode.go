@@ -68,13 +68,6 @@ func NewStreamDecoder() *StreamDecoder {
 	return &StreamDecoder{}
 }
 
-// NewStreamDecoder constructs a fresh StreamDecoder for one upstream Chat
-// Completions SSE attempt so Codec satisfies the streaming decoder contract.
-// Callers must allocate an independent decoder per upstream stream attempt.
-func (Codec) NewStreamDecoder() *StreamDecoder {
-	return NewStreamDecoder()
-}
-
 // Decode processes one SSE frame and returns zero or more canonical sequential
 // ir.Event values. Blank frames and frames arriving after [DONE] or an error
 // frame return (nil, nil), whereas malformed JSON or ambiguous usage envelopes

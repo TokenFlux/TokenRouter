@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"sort"
 	"strings"
 	"unsafe"
 
@@ -73,27 +72,6 @@ func SetOpenAIWSTurnMetadata(payload map[string]any, turnMetadata string) {
 		payload["client_metadata"] = map[string]any{
 			WSTurnMetadataHeader: metadata,
 		}
-	}
-}
-
-// ShouldForceNewConnOnStoreDisabled applies the selected connection mode to the
-// last failure reason. Off returns false; adaptive recognizes selected failure
-// labels after removing prewarm_, and all other modes return true. Mode
-// spelling is compared as supplied.
-func ShouldForceNewConnOnStoreDisabled(mode, lastFailureReason string) bool {
-	switch mode {
-	case "off":
-		return false
-	case "adaptive":
-		reason := strings.TrimPrefix(strings.TrimSpace(lastFailureReason), "prewarm_")
-		switch reason {
-		case "policy_violation", "message_too_big", "auth_failed", "write_request", "write":
-			return true
-		default:
-			return false
-		}
-	default:
-		return true
 	}
 }
 
@@ -212,47 +190,6 @@ func ShouldInferIngressFunctionCallOutputPreviousResponseID(
 		return false
 	}
 	return strings.TrimSpace(expectedPreviousResponseID) != ""
-}
-
-// AlignStoreDisabledPreviousResponseID replaces a present mismatched anchor
-// with the expected trimmed response ID. Empty payloads, blank expected IDs,
-// missing anchors, and matching anchors return unchanged.
-//
-// Removal must eliminate every duplicate before the new value is inserted,
-// preventing an earlier duplicate from winning subsequent raw lookups. A failed
-// deletion, incomplete removal, or failed insertion returns the supplied
-// payload with changed=false. The caller publishes the replacement only after
-// both operations succeed; it does not retain a partially detached body.
-func AlignStoreDisabledPreviousResponseID(
-	payload []byte,
-	expectedPreviousResponseID string,
-) ([]byte, bool, error) {
-	if len(payload) == 0 {
-		return payload, false, nil
-	}
-	expected := strings.TrimSpace(expectedPreviousResponseID)
-	if expected == "" {
-		return payload, false, nil
-	}
-	current := WSPayloadStringFromRaw(payload, "previous_response_id")
-	if current == "" || current == expected {
-		return payload, false, nil
-	}
-
-	// Remove all duplicate anchor spellings before insertion; otherwise gjson
-	// could continue reading a stale earlier field after alignment.
-	withoutPrev, removed, dropErr := DropPreviousResponseIDFromRawPayload(payload)
-	if dropErr != nil {
-		return payload, false, dropErr
-	}
-	if !removed {
-		return payload, false, nil
-	}
-	updated, setErr := SetPreviousResponseIDToRawPayload(withoutPrev, expected)
-	if setErr != nil {
-		return payload, false, setErr
-	}
-	return updated, true, nil
 }
 
 // CombineOpenAIWSReplayItems combines slice headers while sharing immutable
@@ -402,48 +339,6 @@ func OpenAIWSExtractNormalizedInputSequence(payload []byte) ([]json.RawMessage, 
 		return []json.RawMessage{encoded}, true, nil
 	}
 	return []json.RawMessage{OpenAIWSRawMessageFromResult(payload, inputValue)}, true, nil
-}
-
-// OpenAIWSInputIsPrefixExtended compares the prior and current input sequences
-// after extraction and JSON normalization. Extraction errors propagate. Both
-// absent inputs match, and one absent input matches only an empty sequence on
-// the other side.
-//
-// Current input must be at least as long and retain every prior item in order.
-// Comparison ignores object key encoding and ordering differences through ordinary
-// float64 decoding, falling back to trimmed bytes when normalization fails.
-// This helper checks input growth; the separate ingress continuation check
-// examines anchor and non-input context.
-func OpenAIWSInputIsPrefixExtended(previousPayload, currentPayload []byte) (bool, error) {
-	previousItems, previousExists, prevErr := OpenAIWSExtractNormalizedInputSequence(previousPayload)
-	if prevErr != nil {
-		return false, prevErr
-	}
-	currentItems, currentExists, currentErr := OpenAIWSExtractNormalizedInputSequence(currentPayload)
-	if currentErr != nil {
-		return false, currentErr
-	}
-	if !previousExists && !currentExists {
-		return true, nil
-	}
-	if !previousExists {
-		return len(currentItems) == 0, nil
-	}
-	if !currentExists {
-		return len(previousItems) == 0, nil
-	}
-	if len(currentItems) < len(previousItems) {
-		return false, nil
-	}
-
-	for idx := range previousItems {
-		previousNormalized := NormalizeOpenAIWSJSONForCompareOrRaw(previousItems[idx])
-		currentNormalized := NormalizeOpenAIWSJSONForCompareOrRaw(currentItems[idx])
-		if !bytes.Equal(previousNormalized, currentNormalized) {
-			return false, nil
-		}
-	}
-	return true, nil
 }
 
 // OpenAIWSRawItemsHasPrefix reports whether items begins with every supplied
@@ -847,50 +742,4 @@ func WSPayloadStringFromRaw(payload []byte, key string) string {
 		return ""
 	}
 	return strings.TrimSpace(gjson.GetBytes(payload, key).String())
-}
-
-// dropWSRetryPayloadKey deletes a present key and appends its name to supplied
-// removal storage. Blank requests or keys are ignored. Pass a nonnil removal
-// pointer when a key can be present, and serialize access to the request map.
-func dropWSRetryPayloadKey(payload map[string]any, key string, removed *[]string) {
-	if len(payload) == 0 || strings.TrimSpace(key) == "" {
-		return
-	}
-	if _, exists := payload[key]; !exists {
-		return
-	}
-	delete(payload, key)
-	*removed = append(*removed, key)
-}
-
-// ApplyWSRetryPayloadStrategy removes include after the first WebSocket attempt
-// and reports the strategy plus sorted removed names. Empty requests use empty;
-// first attempts and requests with nothing removed use full.
-//
-// Trimming leaves instructions, tools, reasoning, text, and prompt_cache_key
-// available because they retain request and session identity across retries.
-// The supplied map is mutated in place, and removed names describe actual
-// deletions rather than the attempt number alone. Callers keep this
-// optional-field strategy separate from encrypted-history recovery and
-// cross-provider replay eligibility.
-func ApplyWSRetryPayloadStrategy(payload map[string]any, attempt int) (strategy string, removedKeys []string) {
-	if len(payload) == 0 {
-		return "empty", nil
-	}
-	if attempt <= 1 {
-		return "full", nil
-	}
-
-	removed := make([]string, 0, 2)
-	// Reduce optional replay content after the initial attempt while retaining
-	// cache/session identity and the request fields determining generated output.
-	if attempt >= 2 {
-		dropWSRetryPayloadKey(payload, "include", &removed)
-	}
-
-	if len(removed) == 0 {
-		return "full", nil
-	}
-	sort.Strings(removed)
-	return "trim_optional_fields", removed
 }

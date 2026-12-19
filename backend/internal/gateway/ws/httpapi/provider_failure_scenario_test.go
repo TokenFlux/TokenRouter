@@ -12,26 +12,12 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
 // WS provider failures use close status, disabled-store mode and HTTP retry
 // policy to select different recovery actions. These scenarios retain
 // diagnostic body and headers while checking that OAuth rate-limit retries
 // receive a deadline and bounded delay, unlike ordinary API Key 429 behavior.
-
-// TestShouldForceNewConnOnStoreDisabled compares strict, off and adaptive
-// policies after several read outcomes. Strict always selects a new
-// connection, off never does, and adaptive selects known policy or size
-// failures including a prewarm prefix.
-func TestShouldForceNewConnOnStoreDisabled(t *testing.T) {
-	require.True(t, openai.ShouldForceNewConnOnStoreDisabled("strict", ""))
-	require.False(t, openai.ShouldForceNewConnOnStoreDisabled("off", "policy_violation"))
-
-	require.True(t, openai.ShouldForceNewConnOnStoreDisabled("adaptive", "policy_violation"))
-	require.True(t, openai.ShouldForceNewConnOnStoreDisabled("adaptive", "prewarm_message_too_big"))
-	require.False(t, openai.ShouldForceNewConnOnStoreDisabled("adaptive", "read_event"))
-}
 
 // TestOpenAIWSRateLimitFailoverError_OAuthKeepsSameProviderDeadline compares
 // OAuth and API Key 429 failures with a Retry-After header. OAuth retains

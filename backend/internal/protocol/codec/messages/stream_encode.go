@@ -59,13 +59,6 @@ func NewStreamEncoder(view ir.ClientView) *StreamEncoder {
 	}
 }
 
-// NewStreamEncoder constructs a client-facing Anthropic Messages StreamEncoder
-// configured from view by delegating to the package-level NewStreamEncoder.
-// Each client response stream requires its own independent encoder instance.
-func (Codec) NewStreamEncoder(view ir.ClientView) *StreamEncoder {
-	return NewStreamEncoder(view)
-}
-
 // Encode converts one canonical ir.Event into zero or more Anthropic Messages
 // sse.Frame values alongside any incurred ir.Loss records. Events supplied
 // after a terminal EventResponseEnd or EventError return nil without emitting.

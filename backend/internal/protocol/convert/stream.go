@@ -5,7 +5,6 @@ import (
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -164,12 +163,6 @@ func (s *Stream) Close(cause error) ([]sse.Frame, error) {
 // Nested Usage and StreamError pointers are deep-cloned so callers can inspect them safely.
 func (s *Stream) Summary() Summary {
 	return s.tracker.snapshot()
-}
-
-// Losses returns a detached slice of all response-side ir.Loss records emitted
-// so far on s. Mutating the returned slice never alters s's internal loss log.
-func (s *Stream) Losses() []ir.Loss {
-	return slices.Clone(s.losses)
 }
 
 // processEvents runs token tagging, optional upstream tool-name reverse mapping,

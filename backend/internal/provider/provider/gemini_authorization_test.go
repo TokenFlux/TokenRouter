@@ -11,6 +11,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
+	protocolgemini "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	geminicli "github.com/TokenFlux/TokenRouter/internal/upstream/gemini/codeassist"
@@ -781,7 +782,7 @@ func TestGeminiOAuthService_RefreshProviderToken_CodeAssist_NoProjectID_AutoDete
 		loadCodeAssistFunc: func(ctx context.Context, accessToken, proxyURL string, req *geminicli.LoadCodeAssistRequest) (*geminicli.LoadCodeAssistResponse, error) {
 			return &geminicli.LoadCodeAssistResponse{
 				CloudAICompanionProject: "auto-project-123",
-				CurrentTier:             &geminicli.TierInfo{ID: "STANDARD"},
+				CurrentTier:             &protocolgemini.TierInfo{ID: "STANDARD"},
 			}, nil
 		},
 	}
@@ -841,7 +842,7 @@ func TestGeminiOAuthService_RefreshProviderToken_CodeAssist_NoProjectID_FailsEmp
 	codeAssist := &mockGeminiCodeAssistClient{
 		loadCodeAssistFunc: func(ctx context.Context, accessToken, proxyURL string, req *geminicli.LoadCodeAssistRequest) (*geminicli.LoadCodeAssistResponse, error) {
 			return &geminicli.LoadCodeAssistResponse{
-				CurrentTier: &geminicli.TierInfo{ID: "STANDARD"},
+				CurrentTier: &protocolgemini.TierInfo{ID: "STANDARD"},
 			}, nil
 		},
 	}

@@ -48,27 +48,15 @@ func TestOpenAIStreamEventIsTerminalWithTypeMatchesExistingSemantics(t *testing.
 			got := OpenAIStreamEventIsTerminalWithType(tt.data, eventType)
 
 			require.Equal(t, tt.want, got)
-			require.Equal(t, OpenAIStreamEventIsTerminal(tt.data), got)
 		})
 	}
 }
 
-// BenchmarkOpenAIResponseSSETypeExtraction compares repeated type extraction
-// with reuse of an extracted event label. Both benchmark paths retain their label
-// and terminal decision in package-level sinks while reporting allocations and bytes.
+// BenchmarkOpenAIResponseSSETypeExtraction measures reusing an extracted event
+// label for terminal classification.
 func BenchmarkOpenAIResponseSSETypeExtraction(b *testing.B) {
 	data := `{"type":"response.output_text.delta","sequence_number":42,"delta":"streaming response benchmark payload"}`
 	dataBytes := []byte(data)
-
-	b.Run("legacy double parse", func(b *testing.B) {
-		b.ReportAllocs()
-		b.SetBytes(int64(len(dataBytes)))
-		b.ResetTimer()
-		for range b.N {
-			benchmarkOpenAIResponseSSETerminalSink = OpenAIStreamEventIsTerminal(data)
-			benchmarkOpenAIResponseSSEEventTypeSink = strings.TrimSpace(gjson.GetBytes(dataBytes, "type").String())
-		}
-	})
 
 	b.Run("reused single parse", func(b *testing.B) {
 		b.ReportAllocs()

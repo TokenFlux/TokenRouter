@@ -1,20 +1,18 @@
 package upstream
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/cespare/xxhash/v2"
 	"github.com/google/uuid"
 )
 
 // session_identity.go derives scoped session identifiers and generates
-// protocol-specific message and session IDs.
+// deterministic or random session UUIDs.
 // Client session identifiers can be reused by different API keys, so an
 // isolation digest includes both the key ID and trimmed client value. Empty
 // client identifiers stay absent; a digest is a compact correlation value
@@ -24,9 +22,6 @@ import (
 //
 // Seeded UUID-shaped values use SHA-256 bytes with UUID version and variant
 // bits set for the expected wire format. Empty seeds request a random UUID.
-// Anthropic message IDs instead use a fixed prefix and width, with random
-// bytes mapped to a base-62 alphabet. These formats serve different consumers,
-// so their lengths and input units belong to their individual constructors.
 
 // IsolateSessionID returns a sixteen-character lowercase hex digest scoped by
 // API key and trimmed client identifier. Empty or whitespace-only input
@@ -93,39 +88,4 @@ func GenerateSessionUUID(seed string) string {
 func ShortHash(data []byte) string {
 	h := xxhash.Sum64(data)
 	return strconv.FormatUint(h, 36)
-}
-
-// RandomHex returns lowercase hex for nBytes cryptographically random bytes.
-// Zero produces empty text and a negative count panics during allocation;
-// successful results have twice the requested byte count in characters.
-func RandomHex(nBytes int) string {
-	b := make([]byte, nBytes)
-	// crypto/rand.Read fills the requested bytes or terminates on entropy
-	// failure, so this call supplies no recoverable read error to the hex consumer.
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
-}
-
-// GenerateAnthropicMsgID returns msg_01 followed by twenty-two characters from
-// the base-62 alphabet. Random bytes select characters by remainder, so this
-// mapping is not a uniform base-62 sampler and callers handle IDs as opaque
-// values.
-func GenerateAnthropicMsgID() string {
-	const charset = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-	// The Anthropic message suffix uses twenty-two characters.
-	const idLen = 22
-	randomBytes := make([]byte, idLen)
-	if _, err := rand.Read(randomBytes); err != nil {
-		// This defensive branch formats a timestamp with the required suffix
-		// width if Read returns an error. The current crypto/rand implementation
-		// terminates on read failure before returning such an error.
-		return fmt.Sprintf("msg_01%022x", uint64(time.Now().UnixNano()))
-	}
-	b := make([]byte, idLen)
-	// Mapping byte remainders retains the required alphabet and width, while
-	// the byte range makes the first eight alphabet characters slightly more likely.
-	for i := range b {
-		b[i] = charset[int(randomBytes[i])%len(charset)]
-	}
-	return "msg_01" + string(b)
 }

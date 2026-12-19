@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"slices"
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
@@ -38,11 +37,9 @@ const (
 	// adaptation. OAuth callers resolve their driver from provider configuration.
 	ImagesResponsesMainModel = "gpt-5.4-mini"
 
-	// CodexCallIDMaxLength bounds normalized identifiers, and CodexCallIDPrefix
-	// names the function namespace; normalizers obtain actual prefixes from shared
-	// protocol rules.
+	// CodexCallIDMaxLength bounds normalized identifiers; normalizers obtain
+	// actual prefixes from shared protocol rules.
 	CodexCallIDMaxLength = 64
-	CodexCallIDPrefix    = "fc_"
 
 	// CodexImageGenerationFunctionToolName identifies the client function that
 	// prevents hosted-image injection from duplicating a declared image
@@ -905,37 +902,6 @@ func StripOpenAIImageGenerationToolsFromRawPayload(payload []byte, hasDeclaratio
 		return payload, false, err
 	}
 	return rebuilt, true, nil
-}
-
-// HasOpenAIInputImage probes decoded Responses input and Chat messages for
-// recognized image shapes.
-func HasOpenAIInputImage(reqBody map[string]any) bool {
-	if reqBody == nil {
-		return false
-	}
-	return HasOpenAIInputImageValue(reqBody["input"]) || HasOpenAIInputImageValue(reqBody["messages"])
-}
-
-// HasOpenAIInputImageValue searches []any sequences and map content for
-// input_image type or an image_url key. Key presence qualifies regardless of
-// its value. Other nested fields and unsupported Go container shapes are
-// outside this probe.
-func HasOpenAIInputImageValue(value any) bool {
-	switch v := value.(type) {
-	case []any:
-		if slices.ContainsFunc(v, HasOpenAIInputImageValue) {
-			return true
-		}
-	case map[string]any:
-		if strings.TrimSpace(FirstNonEmptyString(v["type"])) == "input_image" {
-			return true
-		}
-		if _, ok := v["image_url"]; ok {
-			return true
-		}
-		return HasOpenAIInputImageValue(v["content"])
-	}
-	return false
 }
 
 // NormalizeOpenAIResponsesImageGenerationTools migrates format/compression

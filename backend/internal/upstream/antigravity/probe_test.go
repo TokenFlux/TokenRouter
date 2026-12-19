@@ -132,7 +132,7 @@ func TestBuildClaudeTestRequest_EnvelopeAndValidation(t *testing.T) {
 			require.Equal(t, GetDefaultIdentityPatch(), claudeEnv.Request.SystemInstruction.Parts[0].Text)
 
 			// Extract the raw inner "request" object and verify strict Gemini request rules.
-			outerMembers, parseErr := parseOrderedJSONObject(claudeBytes)
+			outerMembers, parseErr := appendOrderedJSONObjectSpans(nil, claudeBytes)
 			require.NoError(t, parseErr)
 			var innerRaw []byte
 			for _, m := range outerMembers {

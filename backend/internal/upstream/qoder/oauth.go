@@ -33,19 +33,9 @@ import (
 // expiry before Gateway status completion. User and organization JSON aliases
 // are resolved before constructing the identity returned to the provider owner.
 
-// OpenAPI aliases retain global defaults for legacy callers, while endpoint
-// paths select polling, identity lookup, organization metadata, and CN token
-// operations.
+// Endpoint paths select polling, identity lookup, organization metadata, and CN
+// token operations.
 const (
-	// OpenAPIBaseURL is the global OpenAPI URL.
-	OpenAPIBaseURL = GlobalOpenAPIBaseURL
-
-	// OAuthClientID is the global public OAuth client ID.
-	OAuthClientID = GlobalOAuthClientID
-
-	// DeviceAuthorizationURL is the global browser authorization URL.
-	DeviceAuthorizationURL = GlobalDeviceAuthorizationURL
-
 	// DevicePollPath polls for a token after browser authorization.
 	DevicePollPath = "/api/v1/deviceToken/poll"
 
@@ -377,17 +367,6 @@ func (o *OrganizationTags) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// NewOAuthClient constructs a global OpenAPI client with an optional base-URL
-// override. The override is trimmed and loses trailing slashes, and nil HTTP
-// client selects the twenty-second default in NewOAuthClientForProfile.
-func NewOAuthClient(baseURL string, httpClient *http.Client) *OAuthClient {
-	profile := MustProfileForSite(SiteGlobal)
-	if strings.TrimSpace(baseURL) != "" {
-		profile.OpenAPIBaseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	}
-	return NewOAuthClientForProfile(profile, httpClient)
-}
-
 // NewOAuthClientForProfile constructs an OpenAPI client from normalized site
 // defaults and overrides. Invalid site selects global defaults; nil HTTP client
 // creates a twenty-second client, while a supplied client remains shared.
@@ -404,18 +383,6 @@ func NewOAuthClientForProfile(profile Profile, httpClient *http.Client) *OAuthCl
 		HTTPClient: httpClient,
 		Profile:    normalized,
 	}
-}
-
-// NewDeviceAuthRequestForSite creates the site's nonce, PKCE proof, and machine
-// identifier. Unsupported sites return an error before proof generation; the
-// returned request retains the selected profile for authorization URL
-// construction.
-func NewDeviceAuthRequestForSite(site Site) (*DeviceAuthRequest, error) {
-	profile, err := ProfileForSite(site)
-	if err != nil {
-		return nil, err
-	}
-	return NewDeviceAuthRequestForProfile(profile)
 }
 
 // NewDeviceAuthRequestForProfile generates one browser proof with a normalized
@@ -681,19 +648,6 @@ func (c *OAuthClient) RefreshQoderCN20Token(ctx context.Context, refreshToken st
 	return c.postCN20TokenRequest(ctx, DeviceTokenRefreshPath, body, "token refresh")
 }
 
-// CompleteQoderCN20Identity delegates Gateway completion using this client's
-// normalized profile and doer. The token and user metadata come from OpenAPI
-// exchange. The caller retains the machine used for status and later supplies
-// it when constructing an encrypted session.
-func (c *OAuthClient) CompleteQoderCN20Identity(
-	ctx context.Context,
-	token *DeviceTokenResponse,
-	user *UserInfo,
-	machine *MachineIdentity,
-) (*AuthIdentity, time.Time, error) {
-	return CompleteQoderCN20IdentityContext(ctx, c.profile(), token, user, machine, c.do)
-}
-
 // postCN20TokenRequest validates the complete token pair and expiration required
 // by the legacy CN exchange. Desktop device rotation has a separate response
 // contract and can retain the saved refresh token when its replacement is absent.
@@ -784,13 +738,6 @@ func (e *OpenAPIError) InvalidCredentials() bool {
 	default:
 		return false
 	}
-}
-
-// UpstreamFailure reports whether the recorded HTTP status is at least 500.
-// A nil error reports false; provider retry classification uses this result
-// separately from credential rejection.
-func (e *OpenAPIError) UpstreamFailure() bool {
-	return e != nil && e.StatusCode >= http.StatusInternalServerError
 }
 
 // profile returns normalized profile metadata with the client's base-URL

@@ -93,15 +93,6 @@ func Decode(encoded string) ([]byte, error) {
 	return base64.RawStdEncoding.DecodeString(noPad)
 }
 
-// DecodeString returns plaintext text recovered from an encoded COSY body.
-func DecodeString(encoded string) (string, error) {
-	b, err := Decode(encoded)
-	if err != nil {
-		return "", err
-	}
-	return string(b), nil
-}
-
 // EncodeJSON applies COSY body encoding to JSON bytes prepared by the caller.
 // The caller supplies compact JSON when required by the endpoint; this wrapper
 // performs byte encoding and returns the encoded string.

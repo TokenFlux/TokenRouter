@@ -274,7 +274,7 @@ func TestExchangeCursorChatInputStripEffortAndCallMemory(t *testing.T) {
 			Runtime: newDeterministicRuntime(),
 		})
 		require.NoError(t, err)
-		require.True(t, NeedsConversion(ex.route))
+		require.NotEqual(t, ex.route.Client, ex.route.Upstream)
 
 		buf := ex.Buffer()
 		require.NoError(t, buf.Write(sse.Frame{Data: []byte(`{"id":"chatcmpl-1","object":"chat.completion.chunk","created":1760000000,"model":"gpt-4o","choices":[{"index":0,"delta":{"role":"assistant","content":"Buffered ok"}}],"usage":null}`)}))
@@ -286,7 +286,7 @@ func TestExchangeCursorChatInputStripEffortAndCallMemory(t *testing.T) {
 
 		decodedResp, err := DecodeResponse(protocol.ProtocolOpenAIResponses, rawResp)
 		require.NoError(t, err)
-		require.True(t, ResponseHasSemanticContent(decodedResp))
+		require.True(t, responseHasSemanticContent(decodedResp))
 
 		// Truncated stream without finish_reason fails Buffer.Close instead of returning partial 200 JSON (bd39eb589).
 		truncBuf := ex.Buffer()
@@ -394,9 +394,9 @@ func TestExchangeCrossProtocolToolSanitizationAndOrphanDeferLoading(t *testing.T
 		require.NoError(t, err)
 		require.Contains(t, string(upBytes), `"name":"`+expectedUp+`"`)
 		require.NotContains(t, string(upBytes), longName)
-		require.NotNil(t, ex.ToolMap(), "oversized function lowering on ToolSupportAllResponses must populate Exchange.ToolMap")
+		require.NotNil(t, exchangeToolMap(ex), "oversized function lowering on ToolSupportAllResponses must populate Exchange.toolMap")
 
-		origIdent, ok := ex.ToolMap().LookupNamespaceTool(expectedUp)
+		origIdent, ok := exchangeToolMap(ex).LookupNamespaceTool(expectedUp)
 		require.True(t, ok)
 		require.Equal(t, NamespacedName{Name: longName}, origIdent)
 
@@ -483,7 +483,7 @@ func TestExchangeCrossProtocolToolSanitizationAndOrphanDeferLoading(t *testing.T
 		upBytes, err := ex.UpstreamRequest()
 		require.NoError(t, err)
 		require.NotContains(t, string(upBytes), `"defer_loading"`)
-		require.Nil(t, ex.ToolMap())
+		require.Nil(t, exchangeToolMap(ex))
 		require.Contains(t, ex.Losses(), ir.Loss{Kind: ir.LossToolLowered, Path: "tools[1]"})
 	})
 
@@ -815,13 +815,13 @@ func TestExchange_ReencodeUpstreamPreservesOriginalExchangeState(t *testing.T) {
 	origBytes, err := ex.UpstreamRequest()
 	require.NoError(t, err)
 	origLosses := ex.Losses()
-	origToolMap := ex.ToolMap()
+	origToolMap := exchangeToolMap(ex)
 	require.NotNil(t, origToolMap)
 	require.Contains(t, string(origBytes), `"thought":true`)
 	require.Contains(t, string(origBytes), `"thoughtSignature":"sig_claude_orig"`)
 
 	// Unchanged callback short-circuits without encoding.
-	noopBytes, changed, err := ex.ReencodeUpstream(func(_ *ir.Request, _ *Dialect) (bool, error) {
+	noopBytes, _, changed, err := ex.ReencodeUpstreamLosses(func(_ *ir.Request, _ *Dialect, _ *ReencodeEditor) (bool, error) {
 		return false, nil
 	})
 	require.NoError(t, err)
@@ -830,7 +830,7 @@ func TestExchange_ReencodeUpstreamPreservesOriginalExchangeState(t *testing.T) {
 
 	// Stripping reasoning on the detached copy unpacks trc1 text into PartText and
 	// omits thinkingConfig without altering ex's cached UpstreamRequest or ToolMap.
-	reencoded, changed, err := ex.ReencodeUpstream(func(req *ir.Request, _ *Dialect) (bool, error) {
+	reencoded, _, changed, err := ex.ReencodeUpstreamLosses(func(req *ir.Request, _ *Dialect, _ *ReencodeEditor) (bool, error) {
 		req.Reasoning = nil
 		for m := range req.Messages {
 			for p := range req.Messages[m].Parts {
@@ -998,7 +998,7 @@ func TestExchangeInlineBase64ImageAndSignedNonThoughtTextParity(t *testing.T) {
 				_, srcResp := decodeRawStreamToResponse(t, protocol.ProtocolGeminiGenerateContent, rawSSE)
 				tagUpstreamResponseTokens(srcResp, exStream.route.Dialect)
 				_, dstResp := decodeRawStreamToResponse(t, cl.proto, formatSSEFrames(outFrames))
-				essDiffs, err := testkit.VerifyEssence(ir.ResponseEssence(srcResp), ir.ResponseEssence(dstResp), st.Losses())
+				essDiffs, err := testkit.VerifyEssence(ir.ResponseEssence(srcResp), ir.ResponseEssence(dstResp), streamLosses(st))
 				require.NoError(t, err)
 				require.Empty(t, essDiffs, testkit.FormatJSONDiff(essDiffs))
 
@@ -1184,7 +1184,7 @@ func TestExchangeEmptySignedNonThoughtTextSuppressionAndReplay(t *testing.T) {
 					_, srcResp := decodeRawStreamToResponse(t, protocol.ProtocolGeminiGenerateContent, sh.rawSSE)
 					tagUpstreamResponseTokens(srcResp, exStream.route.Dialect)
 					_, dstResp := decodeRawStreamToResponse(t, cl.proto, formatSSEFrames(outFrames))
-					essDiffs, err := testkit.VerifyEssence(ir.ResponseEssence(srcResp), ir.ResponseEssence(dstResp), st.Losses())
+					essDiffs, err := testkit.VerifyEssence(ir.ResponseEssence(srcResp), ir.ResponseEssence(dstResp), streamLosses(st))
 					require.NoError(t, err)
 					require.Empty(t, essDiffs, testkit.FormatJSONDiff(essDiffs))
 
@@ -1335,7 +1335,7 @@ func TestDirectForeignCodecsReportPartTextReplayTokenLoss(t *testing.T) {
 					}
 					require.NoError(t, ir.Validate(req))
 
-					wireBytes, losses, err := EncodeRequest(proto, req.Clone(), Dialect{Tools: ToolSupportFunction})
+					wireBytes, losses, err := encodeRequest(proto, req.Clone(), Dialect{Tools: ToolSupportFunction})
 					require.NoError(t, err)
 					require.Contains(t, losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: "messages[1].parts[0]"})
 
@@ -1355,20 +1355,23 @@ func TestDirectForeignCodecsReportPartTextReplayTokenLoss(t *testing.T) {
 					name = "empty"
 				}
 				t.Run(name, func(t *testing.T) {
-					srcResp := &ir.Response{
-						ID:    "resp_direct_tok",
-						Model: "test-model",
-						Parts: []ir.Part{{
-							Kind:  ir.PartText,
-							Text:  textVal,
-							Token: &ir.ReplayToken{Scheme: tok.Scheme, Data: tok.Data},
-						}},
-						Finish: ir.Finish{Reason: ir.FinishStop},
+					newSrcResp := func() *ir.Response {
+						return &ir.Response{
+							ID:    "resp_direct_tok",
+							Model: "test-model",
+							Parts: []ir.Part{{
+								Kind:  ir.PartText,
+								Text:  textVal,
+								Token: &ir.ReplayToken{Scheme: tok.Scheme, Data: tok.Data},
+							}},
+							Finish: ir.Finish{Reason: ir.FinishStop},
+						}
 					}
+					srcResp := newSrcResp()
 					require.NoError(t, ir.ValidateResponse(srcResp))
 
 					view := ClientView{Model: "test-model", Runtime: newDeterministicRuntime()}
-					respBytes, respLosses, err := EncodeResponse(proto, srcResp.Clone(), view)
+					respBytes, respLosses, err := EncodeResponse(proto, newSrcResp(), view)
 					require.NoError(t, err)
 					require.Contains(t, respLosses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: "parts[0]"})
 
@@ -1424,7 +1427,8 @@ func TestDirectForeignCodecsReportPartTextReplayTokenLoss(t *testing.T) {
 // gates while Chat and Messages requests preserve standalone tool results and
 // stream/buffer conversions pass grammar validation.
 func TestExchangeQoderChatUpstreamRegistrationErrorsStreamAndBuffer(t *testing.T) {
-	require.True(t, HasUpstreamCodec(protocol.ProtocolQoderChat))
+	_, hasQoderUpstream := upstreamCodecs[protocol.ProtocolQoderChat]
+	require.True(t, hasQoderUpstream)
 	require.False(t, HasClientCodec(protocol.ProtocolQoderChat))
 
 	_, err := NewExchange([]byte(`{"model":"qwen3.8-max"}`), Options{
@@ -1548,7 +1552,8 @@ func TestExchangeQoderChatUpstreamRegistrationErrorsStreamAndBuffer(t *testing.T
 			})
 			require.NoError(t, err)
 			_, upErr := exCursor.UpstreamRequest()
-			require.True(t, qoder.IsRequestError(upErr))
+			_, isReqErr := errors.AsType[*qoder.RequestError](upErr)
+			require.True(t, isReqErr)
 		}
 	})
 

@@ -241,7 +241,7 @@ flowchart LR
 
 跨协议转标准 Gemini 时，缺少可恢复的上游 ID 就省略客户端调用 ID。Antigravity 的两个模型族在这种情况下保留客户端 ID，以维持调用配对。计数和兼容重试清空 `ReplayScheme` 时忽略调用记忆。
 
-客户端携带跨协议历史在后续轮次落入原生透传路径时，由 `convert.PrepareNativeReplay` 在出站前原地处理请求字节：
+客户端携带跨协议历史在后续轮次落入原生透传路径时，由 `convert.PrepareNativeReplayWithStatus` 在出站前原地处理请求字节：
 
 1. 先用 `bytes.Contains` 短路，再用流式 `jsontext.Decoder` 仅扫描协议推理令牌路径：
    - Messages assistant 思考块，以及 Responses（HTTP 或 WS `response.create`）的 `reasoning.encrypted_content`。
@@ -277,7 +277,7 @@ Responses 客户端支持 `custom` 自由语法工具、`namespace` 作用域工
 
 | 同协议接入点 | 请求侧降级顺序与状态 | 响应侧还原与协同规则 |
 | --- | --- | --- |
-| OpenAI API Key HTTP 透传 | 在兼容归一化之后、`PrepareNativeReplay` 解封之前按映射后模型方言降级工具并保存请求级 `ToolMap` | 流式与缓冲响应按 `ToolMap` 还原工具种类和命名空间，随后衔接 Codex 工具名逆映射 |
+| OpenAI API Key HTTP 透传 | 在兼容归一化之后、`PrepareNativeReplayWithStatus` 解封之前按映射后模型方言降级工具并保存请求级 `ToolMap` | 流式与缓冲响应按 `ToolMap` 还原工具种类和命名空间，随后衔接 Codex 工具名逆映射 |
 | 兼容 Responses API Key 转发（如 DeepSeek） | 按映射后模型方言降级客户端工具并保存 `ToolMap`，随后剥离非 OpenAI 平台的顶层 `prompt_cache_options` | 按当次 `ToolMap` 还原后，依次衔接原生命名空间还原与 Codex 工具名逆映射 |
 | Grok Responses 转发 | 先提升 `additional_tools` 条目再执行工具降级，保留 Grok 模型映射、不支持字段剥离与 `Compact` 摘要回合构造 | 流式包装工具还原流，缓冲与流事件兜底回调共用幂等还原 |
 | Responses WebSocket HTTP 桥 | 每轮（含本地直接返回的 `generate: false` 预热轮）在预热完成或真实输出提交后将含 `LoweredTools` 的 `ToolMap` 存入连接状态（未输出前切号保留上轮状态）；续聊省略 `tools` 或 `model` 时自动继承，显式 `tools: []` 时清空 | 按当轮快照 `ToolMap` 包装上游 SSE 流并过滤非错误心跳帧，还原后再写入重放采集器与下游 WS 帧 |
@@ -322,7 +322,7 @@ Chat 嵌套音频可转为 Responses 内联 data URL（保留同源 PCM 格式�
 4. 跨 Claude 模型切号遭遇 HTTP 400 签名拒绝，或 Grok 同号遭遇失效 `xai` 密文 400 时，分别按字节流无损剥离历史推理签名或密文并在同提供商上重试一次。
 5. Gemini 上游返回签名相关 HTTP 400 时，重建清空 `ReplayScheme`、不传 `Calls` 且保留 `StripEffort` 与 `PlaceholderToken` 的兼容请求同号重试一次，原 `Exchange` 继续用于封装新响应令牌与 `CallMemory`。
 6. Antigravity 可恢复失败按模型族重试：`claude-*` 依次剥离思考、降级工具文本或修正非 `adaptive` 预算后重编，`gemini-*` 替换占位签名或切往 404 备用模型的 `Exchange`。
-7. Messages（含 Vertex、Bedrock 与兼容端点）、Responses（含三类 WS）和 Gemini GenerateContent 的原生生成与 token 计数入口，出站前统一调用 `PrepareNativeReplay` 解封同方案信封或清理异源信封。
+7. Messages（含 Vertex、Bedrock 与兼容端点）、Responses（含三类 WS）和 Gemini GenerateContent 的原生生成与 token 计数入口，出站前统一调用 `PrepareNativeReplayWithStatus` 解封同方案信封或清理异源信封。
 
 后台提供商连通性探针、跨协议计数预检、本地 token 估算与旧式 Responses 入口归一化同样直接复用上述编解码与转换管线。
 

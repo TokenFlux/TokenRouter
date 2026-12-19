@@ -739,7 +739,7 @@ func TestGrokMediaUsageFromResponseVideoStatusBillsOnOfficialDone(t *testing.T) 
 // JSON and multipart form data. It checks both input representations yield
 // their explicit model value through the shared media codec.
 func TestExtractGrokMediaModelSupportsJSONAndMultipart(t *testing.T) {
-	require.Equal(t, "grok-imagine", gatewayprovider.GrokMediaCodec().ExtractGrokMediaModel("application/json", []byte(`{"model":"grok-imagine"}`)))
+	require.Equal(t, "grok-imagine", gatewayprovider.GrokMediaCodec().ParseGrokMediaRequest("application/json", []byte(`{"model":"grok-imagine"}`)).Model)
 
 	var buf bytes.Buffer
 	writer := multipart.NewWriter(&buf)
@@ -747,7 +747,7 @@ func TestExtractGrokMediaModelSupportsJSONAndMultipart(t *testing.T) {
 	require.NoError(t, writer.WriteField("model", "grok-imagine-edit"))
 	require.NoError(t, writer.Close())
 
-	require.Equal(t, "grok-imagine-edit", gatewayprovider.GrokMediaCodec().ExtractGrokMediaModel(writer.FormDataContentType(), buf.Bytes()))
+	require.Equal(t, "grok-imagine-edit", gatewayprovider.GrokMediaCodec().ParseGrokMediaRequest(writer.FormDataContentType(), buf.Bytes()).Model)
 }
 
 // TestForwardGrokMediaImagesGenerationNormalizesImagineAlias executes an image

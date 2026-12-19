@@ -896,7 +896,7 @@ func TestRestoreResponsesToolsAndStream_HostedEventsEnvelopesAndQuirks(t *testin
 			"response.failed", "response.cancelled", "response.canceled",
 		} {
 			s := NewResponsesToolStream(tm)
-			res, changed, err := s.RestorePayload([]byte(`{"type":"` + termType + `","sequence_number":3,"response":{"output":[{"type":"function_call","id":"fc_1","call_id":"c1","name":"apply_patch","arguments":"{\"input\":\"ok\"}"}]}}`))
+			res, changed, err := s.restorePayloadWithEvent([]byte(`{"type":"`+termType+`","sequence_number":3,"response":{"output":[{"type":"function_call","id":"fc_1","call_id":"c1","name":"apply_patch","arguments":"{\"input\":\"ok\"}"}]}}`), "")
 			require.NoError(t, err)
 			require.True(t, changed)
 			require.Len(t, res, 1)

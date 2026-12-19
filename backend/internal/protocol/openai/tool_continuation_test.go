@@ -33,20 +33,6 @@ func BenchmarkToolContinuationValidationLegacy(b *testing.B) {
 	}
 }
 
-// BenchmarkToolContinuationValidationOptimized measures the production-flag
-// benchmark policy on the same mixed history shape. Fixture construction
-// precedes timing, and allocation reporting includes each validation whose
-// result reaches the shared sink.
-func BenchmarkToolContinuationValidationOptimized(b *testing.B) {
-	reqBody := benchmarkToolContinuationRequestBody()
-
-	b.ReportAllocs()
-	b.ResetTimer()
-	for range b.N {
-		benchmarkToolContinuationBoolSink = optimizedValidateFunctionCallOutputContext(reqBody)
-	}
-}
-
 // TestNeedsToolContinuationSignals supplies independent previous-ID, tool,
 // choice, and input-item signals alongside empty/unsupported forms. Each
 // fixture must match its expected continuation-presence result.
@@ -163,45 +149,34 @@ func TestHasFunctionCallOutputMissingCallID(t *testing.T) {
 	}).HasFunctionCallOutputMissingCallID)
 }
 
-// TestHasItemReferenceForCallIDs compares supplied call-ID lists with two
-// available references. Single/full subsets pass, while absent input and a
-// list containing an unmatched ID fail.
-func TestHasItemReferenceForCallIDs(t *testing.T) {
-	require.False(t, HasItemReferenceForCallIDs(nil, []string{"call_1"}))
-	require.False(t, HasItemReferenceForCallIDs(map[string]any{}, []string{"call_1"}))
-	req := map[string]any{
-		"input": []any{
-			map[string]any{"type": "item_reference", "id": "call_1"},
-			map[string]any{"type": "item_reference", "id": "call_2"},
-		},
-	}
-	require.True(t, HasItemReferenceForCallIDs(req, []string{"call_1"}))
-	require.True(t, HasItemReferenceForCallIDs(req, []string{"call_1", "call_2"}))
-	require.False(t, HasItemReferenceForCallIDs(req, []string{"call_1", "call_3"}))
-}
-
-// TestValidateFunctionCallOutputContextBytesMatchesMapValidation serializes
-// seven decoded fixtures covering missing input/IDs, reference coverage,
-// context, and all output kinds. Raw and map preliminary result structs must
-// agree for these supplied cases.
-func TestValidateFunctionCallOutputContextBytesMatchesMapValidation(t *testing.T) {
-	// Encode these decoded fixtures before comparing their result structs.
-	// This table covers handler-style cases with string IDs and no early-scan missing-ID divergence.
+// TestValidateFunctionCallOutputContextBytes verifies raw preliminary flags
+// across missing input/IDs, reference coverage, context, and all Codex output
+// kinds.
+func TestValidateFunctionCallOutputContextBytes(t *testing.T) {
 	cases := []struct {
-		name string         // continuation fixture or size label
-		body map[string]any // decoded request input fixture
+		name string                       // continuation fixture label
+		body map[string]any               // decoded request input fixture
+		want FunctionCallOutputValidation // expected preliminary validation flags
 	}{
 		{
 			name: "no_input",
 			body: map[string]any{"model": "gpt-5.4"},
+			want: FunctionCallOutputValidation{},
 		},
 		{
 			name: "missing_call_id",
 			body: map[string]any{"input": []any{map[string]any{"type": "function_call_output"}}},
+			want: FunctionCallOutputValidation{
+				HasFunctionCallOutput:              true,
+				HasFunctionCallOutputMissingCallID: true,
+			},
 		},
 		{
 			name: "call_id_without_reference",
 			body: map[string]any{"input": []any{map[string]any{"type": "function_call_output", "call_id": "call_1"}}},
+			want: FunctionCallOutputValidation{
+				HasFunctionCallOutput: true,
+			},
 		},
 		{
 			name: "matching_reference",
@@ -209,6 +184,10 @@ func TestValidateFunctionCallOutputContextBytesMatchesMapValidation(t *testing.T
 				map[string]any{"type": "function_call_output", "call_id": "call_1"},
 				map[string]any{"type": "item_reference", "id": "call_1"},
 			}},
+			want: FunctionCallOutputValidation{
+				HasFunctionCallOutput:         true,
+				HasItemReferenceForAllCallIDs: true,
+			},
 		},
 		{
 			name: "partial_reference",
@@ -217,6 +196,9 @@ func TestValidateFunctionCallOutputContextBytesMatchesMapValidation(t *testing.T
 				map[string]any{"type": "tool_search_output", "call_id": "call_2"},
 				map[string]any{"type": "item_reference", "id": "call_1"},
 			}},
+			want: FunctionCallOutputValidation{
+				HasFunctionCallOutput: true,
+			},
 		},
 		{
 			name: "tool_context",
@@ -224,6 +206,10 @@ func TestValidateFunctionCallOutputContextBytesMatchesMapValidation(t *testing.T
 				map[string]any{"type": "function_call_output", "call_id": "call_1"},
 				map[string]any{"type": "function_call", "call_id": "call_1"},
 			}},
+			want: FunctionCallOutputValidation{
+				HasFunctionCallOutput: true,
+				HasToolCallContext:    true,
+			},
 		},
 		{
 			name: "all_codex_tool_outputs",
@@ -237,6 +223,10 @@ func TestValidateFunctionCallOutputContextBytesMatchesMapValidation(t *testing.T
 				map[string]any{"type": "item_reference", "id": "call_custom"},
 				map[string]any{"type": "item_reference", "id": "call_mcp"},
 			}},
+			want: FunctionCallOutputValidation{
+				HasFunctionCallOutput:         true,
+				HasItemReferenceForAllCallIDs: true,
+			},
 		},
 	}
 
@@ -245,7 +235,7 @@ func TestValidateFunctionCallOutputContextBytesMatchesMapValidation(t *testing.T
 			bodyBytes, err := json.Marshal(tt.body)
 			require.NoError(t, err)
 
-			require.Equal(t, ValidateFunctionCallOutputContext(tt.body), ValidateFunctionCallOutputContextBytes(bodyBytes))
+			require.Equal(t, tt.want, ValidateFunctionCallOutputContextBytes(bodyBytes))
 		})
 	}
 }
@@ -441,35 +431,6 @@ func legacyValidateFunctionCallOutputContext(reqBody map[string]any) bool {
 	}
 	callIDs := legacyFunctionCallOutputCallIDs(reqBody)
 	return legacyHasItemReferenceForCallIDs(reqBody, callIDs)
-}
-
-// optimizedValidateFunctionCallOutputContext applies the fixture policy using
-// production preliminary flags and a string previous ID. No output, a nonblank
-// previous ID, or any observed call context accepts the request before
-// missing-ID checks. Otherwise, a missing ID rejects it and the
-// reference-coverage flag supplies the result.
-//
-// The preliminary context shortcut can qualify unrelated context because this
-// helper measures the coarse handler-style decision. It receives neither a
-// full-coverage scan nor an upstream existence check. Benchmarks retain its
-// boolean result after each call and compare performance using a fixture that
-// both policy helpers accept.
-func optimizedValidateFunctionCallOutputContext(reqBody map[string]any) bool {
-	validation := ValidateFunctionCallOutputContext(reqBody)
-	if !validation.HasFunctionCallOutput {
-		return true
-	}
-	previousResponseID, _ := reqBody["previous_response_id"].(string)
-	if strings.TrimSpace(previousResponseID) != "" {
-		return true
-	}
-	if validation.HasToolCallContext {
-		return true
-	}
-	if validation.HasFunctionCallOutputMissingCallID {
-		return false
-	}
-	return validation.HasItemReferenceForAllCallIDs
 }
 
 // legacyHasFunctionCallOutput recognizes exact function_call_output labels in

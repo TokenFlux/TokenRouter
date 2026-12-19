@@ -283,8 +283,8 @@ func TestImagesOAuthStreaming_SplitSafetyRefusalReturns400(t *testing.T) {
 // missing-image case distinct from observed refusal text.
 func TestExtractModelRefusal_EmptyWhenNoText(t *testing.T) {
 	body := "data: {\"type\":\"response.completed\",\"response\":{\"output\":[],\"tool_usage\":{\"image_gen\":{\"output_tokens\":0}}}}\n\n"
-	if refusal := upstreamopenai.ExtractOpenAIImagesModelRefusal([]byte(body)); refusal != "" {
-		t.Fatalf("empty response should yield no refusal, got %q", refusal)
+	if err := upstreamopenai.OpenAIImagesTextFallbackError([]byte(body)); err != nil {
+		t.Fatalf("empty response should yield no refusal, got %v", err)
 	}
 }
 

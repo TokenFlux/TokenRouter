@@ -460,7 +460,7 @@ func TestLawS7_StreamTruncationAbortsValidly(t *testing.T) {
 
 			fullEvents := decodeFullSSEStream(t, fix.Data)
 			for cut := range fullEvents {
-				if fullEvents[cut].Kind.IsTerminal() {
+				if fullEvents[cut].Kind == ir.EventResponseEnd || fullEvents[cut].Kind == ir.EventError {
 					break
 				}
 				enc := NewStreamEncoder(ir.ClientView{

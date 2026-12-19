@@ -420,7 +420,7 @@ func verifyTurn2NativePath(
 	turn2ClientReq []byte,
 ) {
 	t.Helper()
-	nativeBody, losses, err := PrepareNativeReplay(Route{
+	nativeBody, losses, err := prepareNativeReplay(Route{
 		Client:   clientProto,
 		Upstream: target.upstream,
 		Dialect:  target.dialect,
@@ -746,7 +746,7 @@ func TestLawM1_GeminiContinuityCallMemoryLateSignatureAndUnsignedStep(t *testing
 						continue
 					}
 					if foreign.upstream == spec.route.Client {
-						nativeOut, nLosses, nErr := PrepareNativeReplay(Route{
+						nativeOut, nLosses, nErr := prepareNativeReplay(Route{
 							Client:   spec.route.Client,
 							Upstream: foreign.upstream,
 							Dialect:  foreign.dialect,
@@ -1211,7 +1211,7 @@ func TestLawM1_AntigravityClaudeAndGeminiContinuityAndCrossFamilyIsolation(t *te
 						if target.upstream != cl.proto {
 							continue
 						}
-						nativeOut, nLosses, nErr := PrepareNativeReplay(Route{
+						nativeOut, nLosses, nErr := prepareNativeReplay(Route{
 							Client:   cl.proto,
 							Upstream: target.upstream,
 							Dialect:  target.dialect,
@@ -1412,7 +1412,7 @@ func TestLawM1_AntigravityClaudeAndGeminiContinuityAndCrossFamilyIsolation(t *te
 					require.Contains(t, string(up2Same), "![image](data:image/png;base64,"+pngB64+")")
 
 					// PrepareNativeReplay on same-protocol native target strips foreign carrier cleanly.
-					nativePrepared, nativeLosses, err := PrepareNativeReplay(Route{
+					nativePrepared, nativeLosses, err := prepareNativeReplay(Route{
 						Client:   cl.proto,
 						Upstream: cl.proto,
 						Dialect:  Dialect{ReplayScheme: ir.SchemeAnthropic},
@@ -1587,7 +1587,7 @@ func TestLawM1_QoderPlainCarrierLoweredToolsAndUpstreamAliasReplay(t *testing.T)
 						continue
 					}
 					if target.upstream == spec.route.Client {
-						nativeOut, _, nErr := PrepareNativeReplay(Route{
+						nativeOut, _, nErr := prepareNativeReplay(Route{
 							Client:   spec.route.Client,
 							Upstream: target.upstream,
 							Dialect:  target.dialect,

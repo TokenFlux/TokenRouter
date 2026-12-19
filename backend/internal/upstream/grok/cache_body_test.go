@@ -20,7 +20,7 @@ func TestAppendMissingGrokFreeCacheNativeTools_PureClientFunctionNoInject(t *tes
 		"tool_choice": "auto"
 	}`)
 
-	result, err := AppendGrokFreeCacheNativeTools(body, false)
+	result, err := AppendGrokFreeCacheNativeToolsWithPolicy(body, false, true)
 	require.NoError(t, err)
 
 	tools := gjson.GetBytes(result, "tools").Array()
@@ -44,7 +44,7 @@ func TestAppendMissingGrokFreeCacheNativeTools_FunctionPlusWebSearchInjects(t *t
 		]
 	}`)
 
-	result, err := AppendGrokFreeCacheNativeTools(body, false)
+	result, err := AppendGrokFreeCacheNativeToolsWithPolicy(body, false, true)
 	require.NoError(t, err)
 
 	tools := gjson.GetBytes(result, "tools").Array()
@@ -68,7 +68,7 @@ func TestAppendMissingGrokFreeCacheNativeTools_NativeSearchAlreadyPresent(t *tes
 		]
 	}`)
 
-	result, err := AppendGrokFreeCacheNativeTools(body, false)
+	result, err := AppendGrokFreeCacheNativeToolsWithPolicy(body, false, true)
 	require.NoError(t, err)
 
 	tools := gjson.GetBytes(result, "tools").Array()
@@ -93,7 +93,7 @@ func TestAppendMissingGrokFreeCacheNativeTools_MultipleFunctionsNoSearch(t *test
 		]
 	}`)
 
-	result, err := AppendGrokFreeCacheNativeTools(body, false)
+	result, err := AppendGrokFreeCacheNativeToolsWithPolicy(body, false, true)
 	require.NoError(t, err)
 
 	tools := gjson.GetBytes(result, "tools").Array()

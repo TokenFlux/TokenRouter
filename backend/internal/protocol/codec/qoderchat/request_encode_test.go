@@ -2,6 +2,7 @@ package qoderchat_test
 
 import (
 	"encoding/json/jsontext"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -153,7 +154,7 @@ func TestEncodeRequestAllStatelessAndToolRejections(t *testing.T) {
 				StatelessResponses: tc.statelessResponses,
 			})
 			require.Error(t, err)
-			reqErr, ok := qoder.AsRequestError(err)
+			reqErr, ok := errors.AsType[*qoder.RequestError](err)
 			require.True(t, ok, "expected *qoder.RequestError, got %T: %v", err, err)
 			require.Equal(t, tc.wantCode, reqErr.Code)
 		})

@@ -488,7 +488,7 @@ func TestOpenAIOAuthService_ValidateCodexPersonalAccessToken(t *testing.T) {
 	info, err := svc.Options.ValidatePAT(context.Background(), " at-test-token ", "")
 	require.NoError(t, err)
 	require.Equal(t, "Bearer at-test-token", gotAuthorization)
-	require.Equal(t, upstreamopenai.CodexDefaultOriginator, gotOriginator)
+	require.Equal(t, "codex-tui", gotOriginator)
 	require.Equal(t, upstreamopenai.CodexCLIUserAgent, gotUserAgent)
 	require.Equal(t, providerauth.OpenAIAuthModePersonalAccessToken, info.AuthMode)
 	require.Equal(t, "user@example.com", info.Email)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -165,7 +166,8 @@ func TestLawsQ4AndQ5_SavedIRRequestGoldens(t *testing.T) {
 				enc1, losses1, err := qoderchat.EncodeRequest(fx.req, fx.dialect)
 				if fx.wantRequestErr {
 					require.Error(t, err)
-					require.True(t, qoder.IsRequestError(err))
+					_, ok := errors.AsType[*qoder.RequestError](err)
+					require.True(t, ok)
 					return
 				}
 				require.NoError(t, err)

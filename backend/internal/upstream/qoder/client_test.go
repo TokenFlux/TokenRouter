@@ -3,7 +3,6 @@ package qoder
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -390,20 +389,6 @@ func TestHeadersNoHardcodedIP(t *testing.T) {
 	if h.Get("cosy-clientip") == "169.254.198.161" {
 		t.Error("cosy-clientip should not be hardcoded 169.254.198.161")
 	}
-}
-
-// TestQoderGatewayShouldFailoverRetryableUpstreamErrors passes quota,
-// entitlement, server, authentication, and ordinary failures to compatible retry
-// policy. It accepts retryable vendor/HTTP cases and rejects 401 plus unwrapped
-// errors.
-func TestQoderGatewayShouldFailoverRetryableUpstreamErrors(t *testing.T) {
-	require.True(t, MaySwitchCompatibleAttempt(&APIError{StatusCode: http.StatusTooManyRequests}))
-	require.True(t, MaySwitchCompatibleAttempt(&APIError{StatusCode: http.StatusBadGateway, Code: "115"}))
-	require.True(t, MaySwitchCompatibleAttempt(&APIError{StatusCode: http.StatusForbidden, Code: "115"}))
-	require.True(t, MaySwitchCompatibleAttempt(&APIError{StatusCode: http.StatusForbidden, Code: "112"}))
-	require.True(t, MaySwitchCompatibleAttempt(&APIError{StatusCode: http.StatusInternalServerError}))
-	require.False(t, MaySwitchCompatibleAttempt(&APIError{StatusCode: http.StatusUnauthorized}))
-	require.False(t, MaySwitchCompatibleAttempt(fmt.Errorf("plain error")))
 }
 
 // TestParseSSELineTextDelta parses a wrapped choice containing one visible

@@ -39,19 +39,6 @@ type OAuthClientPort interface {
 	GetOrganizationTags(ctx context.Context, token, organizationID string) (*OrganizationTags, error)
 }
 
-// CN20OAuthCompleter turns validated CN OpenAPI tokens into an inference
-// identity and expiry.
-type CN20OAuthCompleter interface {
-	// CompleteQoderCN20Identity completes CN status using the token, user metadata,
-	// and stored machine. Callers supply a validated CN token and retain the
-	// returned OpenAPI expiry alongside the COSY identity for persistence.
-	CompleteQoderCN20Identity(
-		ctx context.Context,
-		token *DeviceTokenResponse,
-		user *UserInfo,
-		machine *MachineIdentity,
-	) (*AuthIdentity, time.Time, error)
-}
 type (
 	// OAuthClientFactory constructs an authorization client using the stored
 	// profile and proxy.

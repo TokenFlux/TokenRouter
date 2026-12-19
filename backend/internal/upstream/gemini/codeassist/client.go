@@ -43,12 +43,6 @@ type (
 	// LoadCodeAssistMetadata describes the IDE, platform, plugin, and project
 	// hint used for account discovery.
 	LoadCodeAssistMetadata = wire.LoadCodeAssistMetadata
-	// TierInfo represents a tier identifier and metadata returned by Code Assist.
-	TierInfo = wire.TierInfo
-	// AllowedTier represents an onboarding tier advertised by Code Assist.
-	AllowedTier = wire.AllowedTier
-	// IneligibleTier represents an unavailable tier and its rejection details.
-	IneligibleTier = wire.IneligibleTier
 	// LoadCodeAssistResponse describes account tiers, ineligible tiers, and the
 	// discovered companion project.
 	LoadCodeAssistResponse = wire.LoadCodeAssistResponse

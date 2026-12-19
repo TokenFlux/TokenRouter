@@ -52,13 +52,6 @@ func NewStreamEncoder(view ir.ClientView) *StreamEncoder {
 	}
 }
 
-// NewStreamEncoder constructs a client-facing Chat Completions StreamEncoder
-// configured from view by delegating to the package-level NewStreamEncoder.
-// Callers must allocate a separate encoder instance for each client stream.
-func (Codec) NewStreamEncoder(view ir.ClientView) *StreamEncoder {
-	return NewStreamEncoder(view)
-}
-
 // Encode converts one canonical ir.Event into zero or more Chat Completions
 // sse.Frame values alongside any incurred ir.Loss entries. Events supplied
 // after a terminal EventResponseEnd or EventError return nil without emitting.

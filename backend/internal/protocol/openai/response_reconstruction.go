@@ -185,22 +185,6 @@ func (a *BufferedResponseAccumulator) BuildOutput() []ResponsesOutput {
 	return out
 }
 
-// SupplementResponseOutput populates resp.Output from accumulated deltas when
-// resp is non-nil, resp.Output is empty, and HasContent is true. Existing
-// terminal output items always take precedence, and usage or status fields on
-// resp remain untouched.
-func (a *BufferedResponseAccumulator) SupplementResponseOutput(resp *ResponsesResponse) {
-	if resp == nil || len(resp.Output) > 0 {
-		return
-	}
-	if !a.HasContent() {
-		return
-	}
-	// Populate empty terminal output arrays once from accumulated deltas while
-	// leaving non-empty upstream terminal output items authoritative.
-	resp.Output = a.BuildOutput()
-}
-
 // NewResponsesStreamOutputItems allocates an empty completed-item recorder for
 // one Responses stream. Its initialized map accepts Observe calls; a zero-value
 // receiver supports read queries but cannot store items.

@@ -227,22 +227,22 @@ func TestValidateResponseValidAndInvalidCases(t *testing.T) {
 	require.NoError(t, ValidateResponse(errResp))
 
 	// Normal FinishToolCalls rejects Incomplete=true.
-	badIncomplete := errResp.Clone()
+	badIncomplete := *errResp
 	badIncomplete.Finish.Reason = FinishToolCalls
-	require.Error(t, ValidateResponse(badIncomplete))
+	require.Error(t, ValidateResponse(&badIncomplete))
 
-	badFinish := valid.Clone()
+	badFinish := *valid
 	badFinish.Finish.Reason = "bad"
-	require.Error(t, ValidateResponse(badFinish))
+	require.Error(t, ValidateResponse(&badFinish))
 
-	badPart := valid.Clone()
+	badPart := *valid
 	badPart.Parts = []Part{{Kind: PartToolResult, Result: &ToolResult{CallID: "c1"}}}
-	require.Error(t, ValidateResponse(badPart))
+	require.Error(t, ValidateResponse(&badPart))
 
 	negTTL := int64(-1)
-	badUsage := valid.Clone()
+	badUsage := *valid
 	badUsage.Usage = &Usage{Input: 5, CacheWrite5m: &negTTL}
-	require.Error(t, ValidateResponse(badUsage))
+	require.Error(t, ValidateResponse(&badUsage))
 }
 
 // TestValidateStreamInvariants checks all seven canonical stream invariants in

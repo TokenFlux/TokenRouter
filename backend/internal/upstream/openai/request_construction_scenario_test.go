@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -87,7 +88,7 @@ func TestAuthenticatedRequestBuilders_HeadersAndContext(t *testing.T) {
 						headers.Del("X-Codex-Turn-State")
 					},
 					MessagesBridge: func([]byte) bool { return false },
-					Originator:     func() string { return CodexDefaultOriginator },
+					Originator:     func() string { return clientmeta.CodexDefaultOriginator },
 					APIKeyID:       func() int64 { return 17 },
 					IsolateSession: func(keyID int64, session string) string {
 						return fmt.Sprintf("isolated:%d:%s", keyID, session)
@@ -282,7 +283,7 @@ func TestAuthenticatedRequestBuilders_EmptyAuthenticationHeaders(t *testing.T) {
 						IsCompact:               func() bool { return false },
 						ForceCodexCLI:           func() bool { return false },
 						GuardTurnState:          func(http.Header) {},
-						Originator:              func() string { return CodexDefaultOriginator },
+						Originator:              func() string { return clientmeta.CodexDefaultOriginator },
 						APIKeyID:                func() int64 { return 17 },
 						IsolateSession:          func(_ int64, session string) string { return session },
 						ApplyUserAgent:          func(*http.Request) {},

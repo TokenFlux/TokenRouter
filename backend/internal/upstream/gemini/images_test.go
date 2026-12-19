@@ -137,7 +137,7 @@ func TestParseImageOutputsClassifiesSemanticHTTP200Failures(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			httpCalled = false
-			outputs, err := ParseImageOutputs([]byte(tc.payload), httpErr)
+			outputs, err := parseImageOutputs([]byte(tc.payload), httpErr, upstream.NewImageResponse(protocol.ImageLimits{}))
 			require.Nil(t, outputs)
 			require.False(t, httpCalled)
 			var semErr *ImageSemanticError
@@ -161,9 +161,9 @@ func TestParseImageOutputsSkipsThoughtImagesAndRejectsErrorEnvelope(t *testing.T
 		`{"candidates":[{"finishReason":"IMAGE_SAFETY","finishMessage":"Safety filter blocked final output","content":{"parts":[{"thought":true,"inlineData":{"mimeType":"image/png","data":%q}}]}}]}`,
 		tinyPNG,
 	)
-	outputs, err := ParseImageOutputs([]byte(thoughtBlocked), func(status int, msg string) error {
+	outputs, err := parseImageOutputs([]byte(thoughtBlocked), func(status int, msg string) error {
 		return fmt.Errorf("http %d: %s", status, msg)
-	})
+	}, upstream.NewImageResponse(protocol.ImageLimits{}))
 	require.Nil(t, outputs)
 	var semErr *ImageSemanticError
 	require.ErrorAs(t, err, &semErr)
@@ -171,24 +171,23 @@ func TestParseImageOutputsSkipsThoughtImagesAndRejectsErrorEnvelope(t *testing.T
 
 	var gotStatus int
 	var gotMsg string
-	outputs, err = ParseImageOutputs([]byte(`{"error":{"code":429,"message":"Resource exhausted"}}`), func(status int, msg string) error {
+	outputs, err = parseImageOutputs([]byte(`{"error":{"code":429,"message":"Resource exhausted"}}`), func(status int, msg string) error {
 		gotStatus = status
 		gotMsg = msg
 		return fmt.Errorf("http %d: %s", status, msg)
-	})
+	}, upstream.NewImageResponse(protocol.ImageLimits{}))
 	require.Nil(t, outputs)
 	require.Error(t, err)
 	require.Equal(t, 429, gotStatus)
 	require.Equal(t, "Resource exhausted", gotMsg)
 
-	var truncatedStatus int
-	outputs, err = ParseImageOutputs([]byte(`{"candidates":[{"content":`), func(status int, msg string) error {
-		truncatedStatus = status
+	outputs, err = parseImageOutputs([]byte(`{"candidates":[{"content":`), func(status int, msg string) error {
 		return fmt.Errorf("http %d: %s", status, msg)
-	})
+	}, upstream.NewImageResponse(protocol.ImageLimits{}))
 	require.Nil(t, outputs)
-	require.Error(t, err)
-	require.Equal(t, 502, truncatedStatus)
+	var failure *upstream.ImageFailure
+	require.ErrorAs(t, err, &failure)
+	require.Equal(t, upstream.InvalidImageResponseCode, failure.Code)
 }
 
 // TestGeminiImageResultFailure keeps size and syntax failures outside HTTP recovery.

@@ -50,7 +50,7 @@ type TierInfo struct {
 type IneligibleTier struct {
 	// Tier, TierID, and TierName carry alternative upstream tier identifiers:
 	// newer responses populate top-level tierId and tierName, while older
-	// responses nest a tier object. ResolvedTierID reads TierID before Tier.ID.
+	// responses nest a tier object.
 	Tier       *TierInfo `json:"tier,omitempty"`       // optional nested unavailable tier
 	TierID     string    `json:"tierId,omitempty"`     // top-level unavailable tier ID
 	TierName   string    `json:"tierName,omitempty"`   // top-level unavailable tier name
@@ -157,18 +157,6 @@ func (t *TierInfo) UnmarshalJSON(data []byte) error {
 	}
 	*t = TierInfo(decoded)
 	return nil
-}
-
-// ResolvedTierID returns the trimmed unavailable tier ID from TierID or the
-// nested Tier object when TierID is blank.
-func (t IneligibleTier) ResolvedTierID() string {
-	if id := strings.TrimSpace(t.TierID); id != "" {
-		return id
-	}
-	if t.Tier != nil {
-		return strings.TrimSpace(t.Tier.ID)
-	}
-	return ""
 }
 
 // UnmarshalJSON decodes a Code Assist discovery response while accepting

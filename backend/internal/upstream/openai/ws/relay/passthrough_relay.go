@@ -1870,20 +1870,6 @@ func shouldParseUsage(eventType string) bool {
 	return strings.HasPrefix(eventType, "response.") && !strings.HasSuffix(eventType, ".delta")
 }
 
-// isTokenEvent recognizes any trimmed event name ending in .delta plus
-// response.output_text.done and response.function_call_arguments.done. The
-// predicate examines the event name alone; payload content and token counts are
-// not validated for timing here.
-func isTokenEvent(eventType string) bool {
-	// Event-name timing admits audio, reasoning, and argument deltas through their
-	// suffix; selected done names also record output timing when no earlier delta
-	// was observed.
-	eventType = strings.TrimSpace(eventType)
-	return strings.HasSuffix(eventType, ".delta") ||
-		eventType == "response.output_text.done" ||
-		eventType == "response.function_call_arguments.done"
-}
-
 // minDuration returns the smaller positive candidate when both durations are
 // positive. A nonpositive first duration selects the second, and a nonpositive
 // second selects the first, including the supplied value when both are

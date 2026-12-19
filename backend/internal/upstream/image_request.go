@@ -114,13 +114,6 @@ func rewriteImageFields(body []byte, contentType string, fields map[string]*stri
 	return body, contentType, nil
 }
 
-// RewriteImageMultipartModel replaces model text parts while retaining uploads.
-// It accepts the supplied model spelling exactly and appends a missing model
-// field before closing the newly generated multipart boundary.
-func RewriteImageMultipartModel(body []byte, contentType string, model string) ([]byte, string, error) {
-	return rewriteImageMultipartFields(body, contentType, map[string]*string{"model": &model})
-}
-
 // rewriteImageMultipartFields patches text fields and copies uploaded content.
 // Nil replacement values remove all matching text parts. Missing nonnil fields
 // are appended in a fixed order, and the returned content type owns the new

@@ -73,13 +73,6 @@ func NewStreamDecoder() *StreamDecoder {
 	return &StreamDecoder{}
 }
 
-// NewStreamDecoder allocates a fresh stateful StreamDecoder on Codec to satisfy
-// convert's upstreamCodec contract. Each upstream Qoder SSE attempt must use its
-// own decoder instance rather than sharing state across concurrent streams.
-func (Codec) NewStreamDecoder() *StreamDecoder {
-	return NewStreamDecoder()
-}
-
 // DecodeResponse parses either a multi-frame Qoder SSE byte buffer or a single
 // wrapped/unwrapped Qoder JSON response body into a validated *ir.Response.
 // Wrapped upstream error statuses, malformed JSON, or truncated tool arguments

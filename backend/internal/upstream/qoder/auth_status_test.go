@@ -20,14 +20,14 @@ import (
 // valid inner parameters before returning both decoded objects to the fixture.
 func decodeAuthStatusRequest(t *testing.T, r *http.Request) (gatewayHTTPPayload, AuthStatusParams) {
 	t.Helper()
-	decoded, err := DecodeString(readAllString(t, r))
+	decoded, err := Decode(readAllString(t, r))
 	require.NoError(t, err)
 	var fields map[string]json.RawMessage
-	require.NoError(t, json.Unmarshal([]byte(decoded), &fields))
+	require.NoError(t, json.Unmarshal(decoded, &fields))
 	require.ElementsMatch(t, []string{"payload", "encodeVersion"}, mapKeys(fields))
 
 	var envelope gatewayHTTPPayload
-	require.NoError(t, json.Unmarshal([]byte(decoded), &envelope))
+	require.NoError(t, json.Unmarshal(decoded, &envelope))
 	require.Equal(t, "1", envelope.EncodeVersion)
 	require.Empty(t, envelope.RequestID)
 

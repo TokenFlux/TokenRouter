@@ -76,16 +76,6 @@ func StripEmptyTextBlocks(body []byte) []byte {
 	return out
 }
 
-// FilterThinkingBlocksForRetry strips historical reasoning blocks and fills
-// emptied turns for a signature-recovery attempt without converting internal
-// reasoning into visible assistant text. It delegates to
-// FilterThinkingBlocksForRetryFromError across the full message array under
-// standard Claude rules.
-func FilterThinkingBlocksForRetry(body []byte) []byte {
-	out, _ := FilterThinkingBlocksForRetryFromError(body, nil, false)
-	return out
-}
-
 // FilterThinkingBlocksForRetryFromError repairs empty text blocks and strips
 // assistant thinking signatures or blocks starting from the message offset
 // named in errBody. Non-empty validated messages before that offset retain

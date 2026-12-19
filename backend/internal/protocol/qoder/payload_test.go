@@ -13,9 +13,9 @@ import (
 )
 
 // TestRequestErrorUnwrapAndClassification wraps a *qoder.RequestError across
-// multiple fmt.Errorf layers. It verifies that errors.As, IsRequestError, and
-// AsRequestError preserve both the rejection Code and diagnostic Message while
-// nil or unrelated errors stay distinct.
+// multiple fmt.Errorf layers. It verifies that errors.AsType preserves both
+// the rejection Code and diagnostic Message while nil or unrelated errors stay
+// distinct.
 func TestRequestErrorUnwrapAndClassification(t *testing.T) {
 	base := &qoder.RequestError{
 		Code:    qoder.CodeUnsupportedResponseState,
@@ -23,8 +23,7 @@ func TestRequestErrorUnwrapAndClassification(t *testing.T) {
 	}
 	wrapped := fmt.Errorf("convert exchange: %w", fmt.Errorf("encode qoder: %w", base))
 
-	require.True(t, qoder.IsRequestError(wrapped))
-	extracted, ok := qoder.AsRequestError(wrapped)
+	extracted, ok := errors.AsType[*qoder.RequestError](wrapped)
 	require.True(t, ok)
 	require.Equal(t, qoder.CodeUnsupportedResponseState, extracted.Code)
 	require.Equal(t, "Qoder Responses requires stateless input.", extracted.Error())
@@ -33,17 +32,18 @@ func TestRequestErrorUnwrapAndClassification(t *testing.T) {
 	require.ErrorAs(t, wrapped, &viaStd)
 	require.Equal(t, base.Code, viaStd.Code)
 
-	require.False(t, qoder.IsRequestError(errors.New("network timeout")))
+	_, ok = errors.AsType[*qoder.RequestError](errors.New("network timeout"))
+	require.False(t, ok)
 	var nilReqErr *qoder.RequestError
 	require.Empty(t, nilReqErr.Error())
 	require.Equal(t, "qoder request error: missing_tool_call", (&qoder.RequestError{Code: qoder.CodeMissingToolCall}).Error())
 	require.Equal(t, "qoder request error", (&qoder.RequestError{}).Error())
 }
 
-// TestAPIErrorClassificationFormattingAndRedaction constructs agent-limit and
-// entitlement-denied *qoder.APIError instances with reset timestamps and wrapped
-// causes. It verifies Asia/Shanghai quota reset formatting, code 112/115
-// predicates, unwrap helpers, and credential masking that retains numeric codes.
+// TestAPIErrorClassificationFormattingAndRedaction constructs *qoder.APIError
+// instances with reset timestamps and wrapped causes. It verifies Asia/Shanghai
+// quota reset formatting, agent-limit predicates, unwrap behavior, and
+// credential masking that retains numeric codes.
 func TestAPIErrorClassificationFormattingAndRedaction(t *testing.T) {
 	resetMillis := time.Date(2026, time.November, 25, 4, 30, 0, 0, time.UTC).UnixMilli()
 	agentErr := &qoder.APIError{
@@ -53,20 +53,18 @@ func TestAPIErrorClassificationFormattingAndRedaction(t *testing.T) {
 		AgentLimitResetTime: resetMillis,
 	}
 	require.True(t, agentErr.IsAgentLimit())
-	require.False(t, agentErr.IsEntitlementDenied())
 	require.Equal(t, "Qoder agent limit reached; resets at 2026-11-25 12:30:00 Asia/Shanghai", agentErr.Error())
 
-	entErr := &qoder.APIError{
+	otherErr := &qoder.APIError{
 		StatusCode: 403,
-		Code:       qoder.VendorCodeEntitlementDenied,
+		Code:       "112",
 		Message:    "plan denied",
 	}
-	require.True(t, entErr.IsEntitlementDenied())
-	require.False(t, entErr.IsAgentLimit())
-	require.Equal(t, "Qoder upstream error 112: plan denied", entErr.Error())
+	require.False(t, otherErr.IsAgentLimit())
+	require.Equal(t, "Qoder upstream error 112: plan denied", otherErr.Error())
 
-	wrapped := fmt.Errorf("stream decode: %w", entErr)
-	got, ok := qoder.AsAPIError(wrapped)
+	wrapped := fmt.Errorf("stream decode: %w", otherErr)
+	got, ok := errors.AsType[*qoder.APIError](wrapped)
 	require.True(t, ok)
 	require.Equal(t, 403, got.StatusCode)
 
@@ -235,13 +233,15 @@ func TestRestrictToolsAndWireValue(t *testing.T) {
 		Mode:         qoder.ToolChoiceAuto,
 		AllowedTools: []string{"missing_fn"},
 	})
-	require.True(t, qoder.IsRequestError(err))
+	_, ok := errors.AsType[*qoder.RequestError](err)
+	require.True(t, ok)
 
 	_, _, err = qoder.RestrictTools(tools, &qoder.ToolChoice{
 		Mode:         qoder.ToolChoiceNone,
 		AllowedTools: []string{"first"},
 	})
-	require.True(t, qoder.IsRequestError(err))
+	_, ok = errors.AsType[*qoder.RequestError](err)
+	require.True(t, ok)
 }
 
 // TestPayloadRequestDeterministicMarshalDecodeAndClone serializes, decodes, and

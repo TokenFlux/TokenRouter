@@ -65,11 +65,11 @@ func TestClassifyOpenAIWSAcquireError(t *testing.T) {
 // previous-response error codes in JSON frames. It checks their reason labels
 // and true eligibility flags for the outer recovery policy.
 func TestClassifyOpenAIWSErrorEvent(t *testing.T) {
-	reason, recoverable := ClassifyWSErrorEvent([]byte(`{"type":"error","error":{"code":"upgrade_required","message":"Upgrade required"}}`))
+	reason, recoverable := ClassifyWSErrorEventFromRaw(protocolopenai.ParseWSErrorEventFields([]byte(`{"type":"error","error":{"code":"upgrade_required","message":"Upgrade required"}}`)))
 	require.Equal(t, "upgrade_required", reason)
 	require.True(t, recoverable)
 
-	reason, recoverable = ClassifyWSErrorEvent([]byte(`{"type":"error","error":{"code":"previous_response_not_found","message":"not found"}}`))
+	reason, recoverable = ClassifyWSErrorEventFromRaw(protocolopenai.ParseWSErrorEventFields([]byte(`{"type":"error","error":{"code":"previous_response_not_found","message":"not found"}}`)))
 	require.Equal(t, "previous_response_not_found", reason)
 	require.True(t, recoverable)
 }
@@ -92,10 +92,9 @@ func TestOpenAIWSErrorEventHelpers_ConsistentWithWrapper(t *testing.T) {
 	message := []byte(`{"type":"error","error":{"type":"invalid_request_error","code":"invalid_request","message":"invalid input"}}`)
 	codeRaw, errTypeRaw, errMsgRaw := protocolopenai.ParseWSErrorEventFields(message)
 
-	wrappedReason, wrappedRecoverable := ClassifyWSErrorEvent(message)
 	rawReason, rawRecoverable := ClassifyWSErrorEventFromRaw(codeRaw, errTypeRaw, errMsgRaw)
-	require.Equal(t, wrappedReason, rawReason)
-	require.Equal(t, wrappedRecoverable, rawRecoverable)
+	require.Equal(t, "event_error", rawReason)
+	require.False(t, rawRecoverable)
 
 	wrappedStatus := WSErrorHTTPStatus(message)
 	rawStatus := WSErrorHTTPStatusFromRaw(codeRaw, errTypeRaw)

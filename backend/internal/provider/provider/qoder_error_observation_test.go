@@ -1,9 +1,7 @@
 package provider
 
 import (
-	"bytes"
 	"context"
-	"io"
 	"net/http"
 	"testing"
 	"time"
@@ -84,14 +82,9 @@ func TestQoderGatewayUpstreamErrorPolicyIgnoresCanceledRequestContext(t *testing
 func TestQoderGatewayNonStreamingSSEAgentLimitSetsRateLimited(t *testing.T) {
 	providerID := int64(78)
 	repo := &qoderRateLimitRepoStub{}
-	resp := &http.Response{
-		StatusCode: http.StatusOK,
-		Body: io.NopCloser(bytes.NewBufferString(
-			"data: {\"body\":\"{\\\"code\\\":\\\"115\\\",\\\"message\\\":\\\"{\\\\\\\"agentLimitResetTime\\\\\\\":1783841289162}\\\"}\",\"statusCodeValue\":429,\"statusCode\":\"TOO_MANY_REQUESTS\"}\n\n",
-		)),
-	}
-
-	events, err := qoder.ReadQoderSSEEventsContext(context.Background(), resp)
+	events, err := qoder.ParseSSELine(
+		`data: {"body":"{\"code\":\"115\",\"message\":\"{\\\"agentLimitResetTime\\\":1783841289162}\"}","statusCodeValue":429,"statusCode":"TOO_MANY_REQUESTS"}`,
+	)
 	if err != nil {
 		ObserveQoderUpstreamError(context.Background(), providerID, repo, err)
 	}

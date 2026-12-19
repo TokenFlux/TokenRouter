@@ -144,23 +144,6 @@ func clearPrematureTerminal(frames []sse.Frame) {
 	}
 }
 
-// ResponseHasSemanticContent reports whether resp carries any non-empty visible
-// text, refusal message, reasoning text or continuity token, or non-hosted tool
-// invocation. Nil responses and empty completions return false.
-func ResponseHasSemanticContent(resp *ir.Response) bool {
-	if resp == nil {
-		return false
-	}
-	var obs outputObserver
-	for _, p := range resp.Parts {
-		obs.observePart(p)
-		if obs.hasContent {
-			return true
-		}
-	}
-	return false
-}
-
 // classifyResponsesWireFrameWithEvent inspects a single native Responses SSE
 // payload and optional SSE event header, falling back to fallbackEvent when the
 // JSON payload omits a top-level type discriminator. Empty payloads or non-JSON

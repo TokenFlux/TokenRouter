@@ -2,7 +2,6 @@ package qoder
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -73,9 +73,33 @@ func TestQoderGatewayUsageKeepsOldBehaviorWhenDetailsMissing(t *testing.T) {
 	require.Equal(t, 34, usage.OutputTokens)
 }
 
+// readQoderSSEEventsForTest collects parsed SSE events from resp using
+// sse.NewReaderLimit and ParseSSELine for stream-parsing tests.
+func readQoderSSEEventsForTest(resp *http.Response) ([]SSEEvent, error) {
+	defer func() { _ = resp.Body.Close() }()
+	reader := sse.NewReaderLimit(resp.Body, defaultMaxLineSize)
+	events := make([]SSEEvent, 0)
+	for reader.Scan() {
+		parsed, err := ParseSSELine("data: " + string(reader.Frame().Data))
+		if err != nil {
+			return nil, err
+		}
+		for _, event := range parsed {
+			events = append(events, event)
+			if event.IsDone {
+				return events, nil
+			}
+		}
+	}
+	if err := reader.Err(); err != nil {
+		return nil, err
+	}
+	return events, nil
+}
+
 // TestQoderGatewayReadsWrappedSSE reads wrapped reasoning, visible text, usage,
-// and terminal sentinel frames through ReadQoderSSEEventsContext. It checks
-// event types, extracted text, usage counts, and terminal observation.
+// and terminal sentinel frames through ParseSSELine. It checks event types,
+// extracted text, usage counts, and terminal observation.
 func TestQoderGatewayReadsWrappedSSE(t *testing.T) {
 	resp := &http.Response{
 		Body: io.NopCloser(bytes.NewBufferString(
@@ -86,7 +110,7 @@ func TestQoderGatewayReadsWrappedSSE(t *testing.T) {
 		)),
 	}
 
-	events, err := ReadQoderSSEEventsContext(context.Background(), resp)
+	events, err := readQoderSSEEventsForTest(resp)
 	require.NoError(t, err)
 	require.Len(t, events, 4)
 	require.Equal(t, "reasoning_delta", events[0].Type)
@@ -109,7 +133,7 @@ func TestQoderGatewayReadsWrappedSSEUpstreamError(t *testing.T) {
 		)),
 	}
 
-	events, err := ReadQoderSSEEventsContext(context.Background(), resp)
+	events, err := readQoderSSEEventsForTest(resp)
 	require.Error(t, err)
 	require.Empty(t, events)
 	var apiErr *APIError

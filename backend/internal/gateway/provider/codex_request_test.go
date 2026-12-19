@@ -208,7 +208,7 @@ func TestApplyCodexOAuthTransform_BoundsLongCallIDsAndPreservesPairing(t *testin
 			fixedCallID, ok := call["call_id"].(string)
 			require.True(t, ok)
 			require.LessOrEqual(t, len(fixedCallID), openai.CodexCallIDMaxLength)
-			require.True(t, strings.HasPrefix(fixedCallID, openai.CodexCallIDPrefix))
+			require.True(t, strings.HasPrefix(fixedCallID, "fc_"))
 			require.Equal(t, fixedCallID, output["call_id"])
 			require.Equal(t, fixedCallID, openai.NormalizeCodexCallID(tc.callID))
 			require.Equal(t, fixedCallID, openai.NormalizeCodexCallID(tc.outputCallID))
@@ -286,7 +286,7 @@ func TestApplyCodexOAuthTransform_CompactsOverlongCallIDsWhenPreserveRequested(t
 	compacted, ok := call["call_id"].(string)
 	require.True(t, ok)
 	require.Len(t, compacted, openai.CodexCallIDMaxLength)
-	require.True(t, strings.HasPrefix(compacted, openai.CodexCallIDPrefix))
+	require.True(t, strings.HasPrefix(compacted, "fc_"))
 	require.Equal(t, compacted, output["call_id"], "两侧压缩结果必须一致以保持配对")
 	require.Equal(t, openai.NormalizeCodexCallID(callID), compacted, "压缩必须是确定性的")
 }

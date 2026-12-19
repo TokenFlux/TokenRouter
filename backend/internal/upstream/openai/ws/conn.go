@@ -140,7 +140,6 @@ type WSConn struct {
 	// distinct endpoints and retain no monotonic clock metadata.
 	createdAtNano     atomic.Int64 // Unix nanoseconds
 	lastUsedNano      atomic.Int64 // Unix nanoseconds
-	prewarmed         atomic.Bool  // protocol warmup completion marker
 	awaitingFirstTurn atomic.Bool  // background prewarm awaiting first turn write
 }
 

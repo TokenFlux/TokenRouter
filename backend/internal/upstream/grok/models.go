@@ -21,12 +21,8 @@ const (
 	// DefaultTextModel applies to text endpoints that allow an omitted model.
 	DefaultTextModel = "grok-4.6"
 
-	// Imagine model IDs used by media requests.
-	DefaultImagineImageQualityModel = "grok-imagine-image-quality" // quality image model ID
-	DefaultImagineImageFastModel    = "grok-imagine-image"         // fast image model ID
-	DefaultImagineImage20Model      = "grok-imagine-image-2.0"     // image 2.0 model ID
-	DefaultImagineVideoModel        = "grok-imagine-video"         // default video model ID
-	DefaultImagineVideo15Model      = "grok-imagine-video-1.5"     // video 1.5 model ID
+	// Imagine model ID used by video media requests.
+	DefaultImagineVideoModel = "grok-imagine-video" // default video model ID
 )
 
 // runtimeDefaultTextModel publishes complete configured strings to concurrent
@@ -81,16 +77,4 @@ func ResolveDefaultTextModel(model string, defaultText ...string) string {
 		return strings.TrimSpace(defaultText[0])
 	}
 	return DefaultTextModel
-}
-
-// CanonicalImagineVideoModel trims and lowercases the complete video pricing
-// ID. Blank input selects DefaultImagineVideoModel; nonblank suffixed or
-// vendor-qualified IDs retain their full identity after that case
-// normalization.
-func CanonicalImagineVideoModel(model string) string {
-	model = strings.ToLower(strings.TrimSpace(model))
-	if model == "" {
-		return DefaultImagineVideoModel
-	}
-	return model
 }

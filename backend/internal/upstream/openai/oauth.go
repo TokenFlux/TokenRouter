@@ -44,9 +44,6 @@ const (
 	DefaultScopes = "openid profile email offline_access"
 	// RefreshScopes contains the scopes sent on token refresh; offline_access is omitted.
 	RefreshScopes = "openid profile email"
-
-	// OAuthPlatformOpenAI uses OpenAI Codex-compatible OAuth client.
-	OAuthPlatformOpenAI = "openai"
 )
 
 // TokenResponse names the protocol value returned by an OAuth token exchange.

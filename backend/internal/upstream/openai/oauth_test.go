@@ -9,7 +9,7 @@ import (
 // authorization URL for the OpenAI platform. It checks the Codex client ID,
 // simplified-flow flag, and organization-claim request parameters.
 func TestBuildAuthorizationURLForPlatform_OpenAI(t *testing.T) {
-	authURL := BuildAuthorizationURLForPlatform("state-1", "challenge-1", DefaultRedirectURI, OAuthPlatformOpenAI)
+	authURL := BuildAuthorizationURLForPlatform("state-1", "challenge-1", DefaultRedirectURI, "openai")
 	parsed, err := url.Parse(authURL)
 	if err != nil {
 		t.Fatalf("Parse URL failed: %v", err)

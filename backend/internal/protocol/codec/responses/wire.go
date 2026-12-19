@@ -280,7 +280,6 @@ type wireFunctionCallItem struct {
 	CallID    string                    `json:"call_id"`            // call correlation identifier
 	Namespace string                    `json:"namespace,omitzero"` // optional tool namespace name
 	Name      string                    `json:"name"`               // invoked function name
-	Arguments string                    `json:"-"`                  // normalized JSON argument string
 	RawArgs   jsontext.Value            `json:"arguments"`          // raw wire JSON string or object arguments
 	Unknown   map[string]jsontext.Value `json:",embed"`             // unmodeled function_call item members
 }

@@ -3,7 +3,6 @@ package openai
 import (
 	"encoding/json"
 	"fmt"
-	"maps"
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
@@ -245,16 +244,6 @@ func ContainsASCIIFold(haystack, needle []byte) bool {
 		}
 	}
 	return false
-}
-
-// MergeCodexToolNameReverseMaps copies base and overlay into a new reverse-name
-// map. Overlay values take precedence for duplicate aliases, and callers can
-// mutate the returned map independently of both inputs.
-func MergeCodexToolNameReverseMaps(base, overlay map[string]string) map[string]string {
-	merged := make(map[string]string, len(base)+len(overlay))
-	maps.Copy(merged, base)
-	maps.Copy(merged, overlay)
-	return merged
 }
 
 // RestoreCodexToolNamesInJSON restores supported response tool fields using

@@ -7,9 +7,17 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-
-	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 )
+
+type chatCompletionsRequestFixture struct {
+	Model    string               `json:"model"`
+	Messages []chatMessageFixture `json:"messages"`
+}
+
+type chatMessageFixture struct {
+	Role    string          `json:"role"`
+	Content json.RawMessage `json:"content,omitempty"`
+}
 
 // openai_compat_prompt_cache_key_test.go checks compatibility cache identity across turns and request representations.
 
@@ -75,22 +83,22 @@ func TestShouldAutoInjectPromptCacheKeyForCompat_GPT6AstraForms(t *testing.T) {
 // TestDeriveCompatPromptCacheKey_ChatPrefix checks byte derivation against
 // the same opening messages, including histories that start before the first user.
 func TestDeriveCompatPromptCacheKey_ChatPrefix(t *testing.T) {
-	key := func(messages ...protocolopenai.ChatMessage) string {
+	key := func(messages ...chatMessageFixture) string {
 		t.Helper()
-		req := &protocolopenai.ChatCompletionsRequest{Model: "gpt-5.4", Messages: messages}
+		req := &chatCompletionsRequestFixture{Model: "gpt-5.4", Messages: messages}
 		body, err := json.Marshal(req)
 		require.NoError(t, err)
 		got := DeriveCompatPromptCacheKeyBytes(body, "")
 		require.NotEmpty(t, got)
 		return got
 	}
-	system := protocolopenai.ChatMessage{Role: "system", Content: mustRawJSON(t, `"You are helpful."`)}
-	developer := protocolopenai.ChatMessage{Role: "developer", Content: mustRawJSON(t, `[{"type":"text","text":"Keep it short."}]`)}
-	user := protocolopenai.ChatMessage{Role: "user", Content: mustRawJSON(t, `"Hello"`)}
-	reply := protocolopenai.ChatMessage{Role: "assistant", Content: mustRawJSON(t, `"Hi"`)}
-	next := protocolopenai.ChatMessage{Role: "user", Content: mustRawJSON(t, `"Continue"`)}
-	reminder := protocolopenai.ChatMessage{Role: "system", Content: mustRawJSON(t, `"This turn only."`)}
-	revision := protocolopenai.ChatMessage{Role: "developer", Content: mustRawJSON(t, `"Use JSON."`)}
+	system := chatMessageFixture{Role: "system", Content: mustRawJSON(t, `"You are helpful."`)}
+	developer := chatMessageFixture{Role: "developer", Content: mustRawJSON(t, `[{"type":"text","text":"Keep it short."}]`)}
+	user := chatMessageFixture{Role: "user", Content: mustRawJSON(t, `"Hello"`)}
+	reply := chatMessageFixture{Role: "assistant", Content: mustRawJSON(t, `"Hi"`)}
+	next := chatMessageFixture{Role: "user", Content: mustRawJSON(t, `"Continue"`)}
+	reminder := chatMessageFixture{Role: "system", Content: mustRawJSON(t, `"This turn only."`)}
+	revision := chatMessageFixture{Role: "developer", Content: mustRawJSON(t, `"Use JSON."`)}
 
 	// Preserve the existing wire identity for a plain system/user opening.
 	require.Equal(t, "compat_cc_59bfe5151a3ff8c3", key(system, user))
@@ -103,7 +111,7 @@ func TestDeriveCompatPromptCacheKey_ChatPrefix(t *testing.T) {
 
 	// Any non-instruction role ends the prefix, even before the first user.
 	for _, role := range []string{"assistant", "tool"} {
-		other := protocolopenai.ChatMessage{Role: role}
+		other := chatMessageFixture{Role: role}
 		require.Equal(t, key(system, user), key(system, other, reminder, revision, user))
 		require.NotEqual(t, key(system, other, user), key(system, other, next))
 		require.Equal(t, key(other, user), key(other, reminder, revision, user))
@@ -114,14 +122,14 @@ func TestDeriveCompatPromptCacheKey_ChatPrefix(t *testing.T) {
 // differing in first user content under the same model. The derived
 // compatibility keys differ for those opening messages.
 func TestDeriveCompatPromptCacheKey_DiffersAcrossSessions(t *testing.T) {
-	b1, err := json.Marshal(&protocolopenai.ChatCompletionsRequest{
+	b1, err := json.Marshal(&chatCompletionsRequestFixture{
 		Model:    "gpt-5.4",
-		Messages: []protocolopenai.ChatMessage{{Role: "user", Content: mustRawJSON(t, `"Question A"`)}},
+		Messages: []chatMessageFixture{{Role: "user", Content: mustRawJSON(t, `"Question A"`)}},
 	})
 	require.NoError(t, err)
-	b2, err := json.Marshal(&protocolopenai.ChatCompletionsRequest{
+	b2, err := json.Marshal(&chatCompletionsRequestFixture{
 		Model:    "gpt-5.4",
-		Messages: []protocolopenai.ChatMessage{{Role: "user", Content: mustRawJSON(t, `"Question B"`)}},
+		Messages: []chatMessageFixture{{Role: "user", Content: mustRawJSON(t, `"Question B"`)}},
 	})
 	require.NoError(t, err)
 
@@ -135,9 +143,9 @@ func TestDeriveCompatPromptCacheKey_DiffersAcrossSessions(t *testing.T) {
 // usable keys, and the different full mapped names produce different
 // identities.
 func TestDeriveCompatPromptCacheKey_UsesResolvedSparkFamily(t *testing.T) {
-	b, err := json.Marshal(&protocolopenai.ChatCompletionsRequest{
+	b, err := json.Marshal(&chatCompletionsRequestFixture{
 		Model:    "gpt-5.3-codex-spark",
-		Messages: []protocolopenai.ChatMessage{{Role: "user", Content: mustRawJSON(t, `"Question A"`)}},
+		Messages: []chatMessageFixture{{Role: "user", Content: mustRawJSON(t, `"Question A"`)}},
 	})
 	require.NoError(t, err)
 

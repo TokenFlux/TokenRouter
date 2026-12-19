@@ -57,7 +57,7 @@ func TestLoadCodeAssistResponse_UnmarshalProjectAndTiers(t *testing.T) {
 		require.NotNil(t, resp.AllowedTiers[0].UserDefinedCloudaicompanionProject)
 		require.True(t, *resp.AllowedTiers[0].UserDefinedCloudaicompanionProject)
 		require.Len(t, resp.IneligibleTiers, 1)
-		require.Equal(t, "free-tier", resp.IneligibleTiers[0].ResolvedTierID())
+		require.Equal(t, "free-tier", resp.IneligibleTiers[0].TierID)
 		require.Equal(t, "https://accounts.google.com/verify", resp.IneligibleTiers[0].ValidationURL)
 	})
 }

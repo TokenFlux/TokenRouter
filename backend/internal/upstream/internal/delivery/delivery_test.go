@@ -114,7 +114,7 @@ func newTestExchange(t *testing.T, client, upstreamProto protocol.ProtocolID) *c
 	return ex
 }
 
-func TestFailureNormalizeAndStreamError(t *testing.T) {
+func TestFailureNormalize(t *testing.T) {
 	failover := errors.New("retry")
 	fo := Failure{Failover: failover}.Normalize(http.StatusBadGateway, "api_error", "fallback")
 	require.Equal(t, failover, fo.Failover)
@@ -125,12 +125,6 @@ func TestFailureNormalizeAndStreamError(t *testing.T) {
 	require.Equal(t, "api_error", norm.Type)
 	require.Equal(t, "default msg", norm.Message)
 	require.Equal(t, "upstream_500", norm.Code)
-
-	se := norm.StreamError()
-	require.Equal(t, norm.Status, se.Status)
-	require.Equal(t, norm.Type, se.Type)
-	require.Equal(t, norm.Code, se.Code)
-	require.Equal(t, norm.Message, se.Message)
 }
 
 func TestWriteStandardSSEHeadersAndWrapRawTerminal(t *testing.T) {

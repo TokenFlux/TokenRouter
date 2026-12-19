@@ -37,7 +37,6 @@ const (
 	GrokFailureEmptyUpstream GrokUpstreamFailureClass = "empty_upstream"                    // missing usable upstream output
 	GrokFailureModelCapacity GrokUpstreamFailureClass = "model_capacity"                    // temporary model request pressure
 	GrokFailureRateLimit     GrokUpstreamFailureClass = "rate_limit"                        // ordinary provider rate limit
-	GrokFailureAuth          GrokUpstreamFailureClass = "auth_error"                        // authentication failure class label
 	GrokFailureServer        GrokUpstreamFailureClass = "server_error"                      // generic upstream server failure
 	// GrokFailureCompatibility identifies replay or body formats the selected
 	// upstream cannot process. The caller can try another provider without cooling

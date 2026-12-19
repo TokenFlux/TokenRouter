@@ -22,7 +22,7 @@ import (
 // if turn N+1 routes to a native passthrough provider, forwarding raw trc1
 // strings upstream would fail cryptographic signature or encrypted_content validation.
 //
-// PrepareNativeReplay short-circuits via bytes.Contains and a token-path-only
+// PrepareNativeReplayWithStatus short-circuits via bytes.Contains and a token-path-only
 // jsontext.Decoder scan so any payload without an envelope on protocol token
 // paths returns its exact input byte slice untouched, even when user text,
 // tool results, or WS session.update frames contain literal "trc1:" substrings
@@ -38,26 +38,19 @@ const (
 	removedAssistantPlaceholderText = "(assistant content removed)" // non-empty fallback text preventing 400 errors
 )
 
-// PrepareNativeReplay opens matching trc1 continuity envelopes or removes
-// incompatible envelopes inside a native Messages, Responses HTTP/WebSocket, or
-// Gemini GenerateContent request body. Payloads without a valid trc1 envelope
-// at protocol token paths return body unchanged with nil losses and nil error.
+// PrepareNativeReplayWithStatus opens matching trc1 continuity envelopes or
+// removes incompatible envelopes inside a native Messages, Responses
+// HTTP/WebSocket, or Gemini GenerateContent request body, reporting via applied
+// whether at least one valid trc1 envelope was found and rewritten at a
+// protocol token path. Payloads without a valid trc1 envelope at protocol token
+// paths (including literal "trc1:" substrings in user text or non-create
+// WebSocket frames) return body unchanged with nil losses, applied == false,
+// and nil error.
 //
 // When token-path envelopes are modified, untouched JSON members, key order,
 // and arbitrary-precision numbers remain verbatim while emptied Messages or
 // Gemini assistant turns receive fallback text placeholders and active tool
 // loops lacking a leading thinking block downgrade remaining thinking blocks cleanly.
-func PrepareNativeReplay(route Route, body []byte) ([]byte, []ir.Loss, error) {
-	rewritten, losses, _, err := PrepareNativeReplayWithStatus(route, body)
-	return rewritten, losses, err
-}
-
-// PrepareNativeReplayWithStatus unpacks matching trc1 continuity envelopes or
-// strips foreign envelopes identically to PrepareNativeReplay and reports via
-// applied whether at least one valid trc1 envelope was found and rewritten at a
-// protocol token path. Matching envelopes unpacked without loss still report
-// applied == true, whereas literal "trc1:" substrings in user text or non-create
-// WebSocket frames return applied == false with body untouched.
 func PrepareNativeReplayWithStatus(route Route, body []byte) ([]byte, []ir.Loss, bool, error) {
 	target := route.Upstream
 	if target == "" {

@@ -89,7 +89,7 @@ func TestPrewarmUpdatesDuringDial(t *testing.T) {
 			connections[0].mu.Unlock()
 			require.Equal(t, tc.wantIdle == 0, closed)
 			for _, lease := range busy {
-				require.NoError(t, lease.WriteJSON(map[string]any{"type": "response.create"}, time.Second))
+				require.NoError(t, lease.WriteJSONWithContextTimeout(context.Background(), map[string]any{"type": "response.create"}, time.Second))
 				lease.Release()
 			}
 			// A zero idle limit still permits on-demand dialing; release then reclaims the connection.

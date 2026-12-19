@@ -95,7 +95,6 @@ func TestLocalQoderValidationPreservesClientStatus(t *testing.T) {
 		require.Equal(t, "invalid_request_error", view.Kind)
 		require.Zero(t, view.SourceStatus)
 		require.False(t, qoder.MaySwitchAttempt(err))
-		require.False(t, qoder.MaySwitchCompatibleAttempt(err))
 		require.False(t, qoder.MayRefreshAttempt(err))
 	}
 }

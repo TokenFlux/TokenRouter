@@ -65,9 +65,9 @@ func TestEventJSONVariants(t *testing.T) {
 	require.Equal(t, events, decoded)
 }
 
-// TestEventKindPredicatesAndClone checks EventKind.IsValid and IsTerminal on
-// valid and unknown event tags, then mutates every pointer branch on a cloned
-// Event. Original Part, Usage, Delta, Finish, and StreamError fields must stay unchanged.
+// TestEventKindPredicatesAndClone checks EventKind.IsValid on valid and unknown
+// event tags, then mutates every pointer branch on a cloned Event. Original
+// Part, Usage, Delta, Finish, and StreamError fields must stay unchanged.
 func TestEventKindPredicatesAndClone(t *testing.T) {
 	for _, k := range []EventKind{
 		EventResponseStart, EventPartStart, EventPartDelta, EventPartEnd,
@@ -76,9 +76,6 @@ func TestEventKindPredicatesAndClone(t *testing.T) {
 		require.True(t, k.IsValid())
 	}
 	require.False(t, EventKind("bogus").IsValid())
-	require.True(t, EventResponseEnd.IsTerminal())
-	require.True(t, EventError.IsTerminal())
-	require.False(t, EventPartEnd.IsTerminal())
 
 	var nilDelta *Delta
 	require.Nil(t, nilDelta.Clone())
