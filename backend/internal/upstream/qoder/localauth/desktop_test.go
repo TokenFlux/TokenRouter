@@ -11,6 +11,7 @@ import (
 	"crypto/sha1"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -143,7 +144,7 @@ func desktopAccount(t *testing.T, site qoder.Site, inputs map[string]desktopTest
 	}
 	require.NoError(t, err)
 	profile := qoder.MustProfileForSite(site)
-	oauth := qoder.NewOAuthClientForProfile(profile, nil)
+	oauth := qoder.NewOAuthClientForProfile(profile, &http.Client{Timeout: 20 * time.Second})
 	user, err := oauth.GetUserInfo(t.Context(), info.SecurityOauthToken)
 	require.NoError(t, err)
 	identity := qoder.BuildIdentityFromDeviceToken(user, &qoder.DeviceTokenResponse{Token: info.SecurityOauthToken, RefreshToken: info.RefreshToken})
@@ -155,7 +156,7 @@ func desktopAccount(t *testing.T, site qoder.Site, inputs map[string]desktopTest
 	session, err := qoder.NewSessionForProfileWithKey(identity, &qoder.MachineIdentity{MachineID: info.MachineID}, profile, nil)
 	require.NoError(t, err)
 	client := qoder.NewClientForProfile(profile)
-	client.HTTPClient.Timeout = 75 * time.Second
+	client.HTTPClient = &http.Client{Timeout: 75 * time.Second}
 	models, err := client.ListModels(t.Context(), session, nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, models)
