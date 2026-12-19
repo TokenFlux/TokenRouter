@@ -121,15 +121,19 @@ func (p *embeddingRequestAdapter) ForwardEmbedding(ctx context.Context, _ provid
 func (p *embeddingRequestAdapter) ReportEmbedding(ctx context.Context, _ providercore.ProviderSnapshot, result *gatewayembedding.EmbeddingResult, success bool, err error) {
 	// Skip negative scheduler feedback when request cancellation ended the attempt
 	// so disconnected clients never degrade healthy Embeddings providers.
-	if !success && (errors.Is(err, context.Canceled) || (ctx != nil && ctx.Err() != nil)) {
+	if !success && ctx != nil && ctx.Err() != nil {
+		return
+	}
+	if p.selection == nil {
 		return
 	}
 	provider := p.selection.Provider
+	model := attemptsupport.OpenAIProviderScheduleModel(p.c, provider, p.reqModel, false, legacyEmbeddingResult(result))
 	if success {
-		p.h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult(provider, attemptsupport.OpenAIProviderScheduleModel(p.c, provider, p.reqModel, false, legacyEmbeddingResult(result)), true, nil)
+		reportMediaScheduleResult(ctx, p.h.bindings.Common.Selection, p.selection, provider, model, true, nil)
 		return
 	}
-	p.h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult(provider, attemptsupport.OpenAIProviderScheduleModel(p.c, provider, p.reqModel, false, legacyEmbeddingResult(result)), false, nil, err)
+	reportMediaScheduleResult(ctx, p.h.bindings.Common.Selection, p.selection, provider, model, false, nil, err)
 }
 
 // SwitchEmbedding records provider-transition feedback for the retained

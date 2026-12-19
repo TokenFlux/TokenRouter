@@ -9,6 +9,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
@@ -140,15 +141,13 @@ func EntryLocalRoutingCause(err error) error {
 }
 
 // EntryShouldReportFailure excludes nil, local routing, session preemption, and
-// reasoning-cap or model-attribute failures from provider feedback. Other errors return true;
-// RunEntry combines this classification with its separate clean-client-close
-// handling.
+// non-provider faults from provider feedback. RunEntry combines this
+// classification with its separate clean-client-close handling.
 func EntryShouldReportFailure(err error) bool {
-	if err == nil || routing.IsModelAttributeError(err) || errors.Is(err, ErrEntryLocalRoutingRejected) || IsSessionPreemptedError(err) {
+	if err == nil || errors.Is(err, ErrEntryLocalRoutingRejected) || IsSessionPreemptedError(err) {
 		return false
 	}
-	var policy *routing.ReasoningEffortOverLimitError
-	return !errors.As(err, &policy)
+	return failover.IsProviderFault(err, 0)
 }
 
 // EntryModelAttributeClose translates local attribute errors into a client close.

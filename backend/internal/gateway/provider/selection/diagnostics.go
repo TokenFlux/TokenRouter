@@ -153,11 +153,8 @@ func (s *Diagnostics) diagnosticPlatformFilterReason(
 		if routingModel != "" && !diagnosticSupportsGroupProtocols(ctx, provider, group, routingModel) {
 			return "protocol_unavailable"
 		}
-		if routingModel != "" && provider.View().IsGrokOAuth() {
-			upstreamModel := gatewayprovider.ExecutionModelPolicy(provider).WithContext(ctx).CanonicalSchedulingModel(routingModel)
-			if isGrokTeamModelRateLimited(provider, upstreamModel, now) {
-				return "model_runtime_blocked"
-			}
+		if reason := grokModelCooldownRejection(ctx, provider, routingModel, now); reason != "" {
+			return reason
 		}
 		if s.isBlockedByDiagnosticGrokFreeQuota(provider) {
 			return "grok_free_quota_exceeded"
@@ -177,13 +174,9 @@ func (s *Diagnostics) diagnosticPlatformFilterReason(
 				}
 			}
 		}
-		if s != nil && s.gatewayService != nil {
-			isSticky := provider.Record.ID == request.StickyProviderID
-			if !s.gatewayService.isProviderSchedulableForWindowCost(ctx, provider, isSticky) {
-				return "window_cost_exceeded"
-			}
-			if !s.gatewayService.isProviderSchedulableForRPM(ctx, provider, isSticky) {
-				return "rpm_exceeded"
+		if s != nil {
+			if reason := windowCostAndRPMRejection(ctx, s.gatewayService, provider, provider.Record.ID == request.StickyProviderID); reason != "" {
+				return reason
 			}
 		}
 		return ""
@@ -199,12 +192,8 @@ func (s *Diagnostics) diagnosticPlatformFilterReason(
 		if !gatewayprovider.ExecutionModelPolicy(provider).Schedulable(ctx, routingModel) {
 			return "model_runtime_blocked"
 		}
-		isSticky := provider.Record.ID == request.StickyProviderID
-		if !s.gatewayService.isProviderSchedulableForWindowCost(ctx, provider, isSticky) {
-			return "window_cost_exceeded"
-		}
-		if !s.gatewayService.isProviderSchedulableForRPM(ctx, provider, isSticky) {
-			return "rpm_exceeded"
+		if reason := windowCostAndRPMRejection(ctx, s.gatewayService, provider, provider.Record.ID == request.StickyProviderID); reason != "" {
+			return reason
 		}
 		if s.isBlockedByDiagnosticGrokFreeQuota(provider) {
 			return "grok_free_quota_exceeded"

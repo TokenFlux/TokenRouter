@@ -249,11 +249,8 @@ func (s *Compatible) candidateEligibilityReason(ctx context.Context, value *gate
 		if !s.generic.isProviderSchedulableForQuota(value) {
 			return "quota_exceeded"
 		}
-		if !s.generic.isProviderSchedulableForWindowCost(ctx, value, value.Record.ID == state.stickyID) {
-			return "window_cost_exceeded"
-		}
-		if !s.generic.isProviderSchedulableForRPM(ctx, value, value.Record.ID == state.stickyID) {
-			return "rpm_exceeded"
+		if reason := windowCostAndRPMRejection(ctx, s.generic, value, value.Record.ID == state.stickyID); reason != "" {
+			return reason
 		}
 		if s.generic.isProviderBlockedBySchedulingThreshold(ctx, value) {
 			return "scheduling_threshold"

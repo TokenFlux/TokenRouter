@@ -162,6 +162,9 @@ func (p *systemOneRun) Report(ctx context.Context, outcome systemone.Outcome) {
 	if p.c.Writer.Written() && !outcome.Result.Served && outcome.Failure == nil {
 		return
 	}
+	if p.selection == nil {
+		return
+	}
 	model := outcome.Result.UpstreamModel
 	if model == "" {
 		model = p.input.Mapping.MappedModel
@@ -170,7 +173,7 @@ func (p *systemOneRun) Report(ctx context.Context, outcome systemone.Outcome) {
 		}
 		model = gatewayprovider.ExecutionModelPolicy(p.selection.Provider).Mapped(model)
 	}
-	p.h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult(p.selection.Provider, model, outcome.Result.Served, nil, outcome.Err)
+	reportMediaScheduleResult(ctx, p.h.bindings.Common.Selection, p.selection, p.selection.Provider, model, outcome.Result.Served, nil, outcome.Err)
 }
 
 // Complete captures served decision usage, caller funding and model identities

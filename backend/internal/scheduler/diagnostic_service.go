@@ -340,15 +340,9 @@ func (s *DiagnosticService) diagnosticHardFilterReason(ctx context.Context, a *D
 // and the underlying provider observations remain borrowed from the diagnostic
 // input.
 func partitionDiagnosticSubscriptionProviders(providers []*DiagnosticProvider) ([]*DiagnosticProvider, []*DiagnosticProvider) {
-	var subscribed, regular []*DiagnosticProvider
-	for _, a := range providers {
-		if a != nil && a.SubscriptionPriority {
-			subscribed = append(subscribed, a)
-		} else {
-			regular = append(regular, a)
-		}
-	}
-	return subscribed, regular
+	return partitionBySubscription(providers, func(a *DiagnosticProvider) bool {
+		return a.SubscriptionPriority
+	})
 }
 
 // quotaHeadroom reads platform headroom using the provider's invocation
@@ -910,13 +904,7 @@ func (s *DiagnosticService) LoadMap(ctx context.Context, providers []*Diagnostic
 			loads = append(loads, ProviderWithConcurrency{ID: provider.ID, MaxConcurrency: provider.LoadFactor})
 		}
 	}
-	loadMap, err := s.concurrencyService.GetProvidersLoadBatch(ctx, loads)
-	// Observation failure leaves hard-eligible candidates available. Returning an
-	// empty map makes the shared scorer use unknown load and queue factors.
-	if err != nil || loadMap == nil {
-		return map[int64]*ProviderLoadInfo{}
-	}
-	return loadMap
+	return fetchProviderLoadMap(ctx, s.concurrencyService, loads)
 }
 
 // diagnosticContext trims the requested model and records simulated affinity

@@ -35,7 +35,8 @@ type retryProviderKey struct{}
 // SelectPlatform, which may write a binding before hydration. The caller
 // therefore receives hydration errors after candidate selection and must
 // retain the invocation's provider lookup until these callbacks finish.
-func (s *GenericSelector) selectRoutes(ctx context.Context, groupID *int64, sessionHash string, requestedModel string, excludedIDs map[int64]struct{}) (*FlowProvider, error) {
+func (s *GenericSelector) selectRoutes(ctx context.Context, input SelectionInput) (*FlowProvider, error) {
+	groupID, sessionHash, requestedModel, excludedIDs := input.GroupID, input.SessionHash, input.RequestedModel, input.ExcludedIDs
 	var platform string
 	var resolvedGroup *FlowGroup
 	forcePlatform, hasForcePlatform := s.ports.ForcePlatform(ctx)
@@ -66,7 +67,13 @@ func (s *GenericSelector) selectRoutes(ctx context.Context, groupID *int64, sess
 	// probes. Select-only context lets the adapter skip physical slot and session
 	// admission.
 	if resolvedGroup != nil && resolvedGroup.UsesAdvancedScheduler() {
-		selection, err := s.Select(WithSelectOnly(ctx), SelectionInput{GroupID: groupID, SessionHash: sessionHash, RequestedModel: requestedModel, ExcludedIDs: excludedIDs})
+		selection, err := s.Select(WithSelectOnly(ctx), SelectionInput{
+			RoutePlan:      input.RoutePlan,
+			GroupID:        groupID,
+			SessionHash:    sessionHash,
+			RequestedModel: requestedModel,
+			ExcludedIDs:    excludedIDs,
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -141,7 +148,7 @@ func (s *GenericSelector) SelectPlatform(ctx context.Context, groupID *int64, se
 			// positive cached IDs still need provider and request eligibility checks.
 			providerID, err := s.cache.GetSessionProviderID(ctx, derefGroupID(groupID), sessionHash)
 			if err == nil && providerID > 0 && slices.Contains(routingProviderIDs, providerID) {
-				if _, excluded := excludedIDs[providerID]; !excluded && (RetryProvider(ctx) == 0 || RetryProvider(ctx) == providerID) {
+				if !isCandidateExcluded(providerID, RetryProvider(ctx), excludedIDs) {
 					// A stale binding can point to an unavailable record. Ignore that read
 					// error here so the preferred or ordinary pool can supply another
 					// candidate.

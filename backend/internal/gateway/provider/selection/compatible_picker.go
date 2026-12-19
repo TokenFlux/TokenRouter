@@ -13,6 +13,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -274,19 +275,10 @@ func (s *compatiblePicker) SnapshotMetrics() schedulercore.PlatformMetricsSnapsh
 // context or a snapshot-bound full read. Missing selector, invalid group ID,
 // unavailable snapshot binding, or failed group lookup returns false.
 func (s *Compatible) groupUsesAdvancedScheduler(ctx context.Context, groupID *int64) bool {
-	if s == nil || groupID == nil || *groupID <= 0 {
+	if s == nil {
 		return false
 	}
-	if group, ok := requeststate.GroupFromContext(ctx); ok && routing.IsGroupContextValid(group) && group.ID == *groupID {
-		return group.UsesAdvancedScheduler()
-	}
-	if s.schedulerSnapshot == nil {
-		return false
-	}
-	// An unreadable full group cannot establish advanced scheduling eligibility.
-	// Return false so this request uses the constructed selector's basic path.
-	group, err := s.readSchedulingGroup(ctx, *groupID)
-	return err == nil && group != nil && group.UsesAdvancedScheduler()
+	return groupUsesAdvancedMode(ctx, groupID, s.schedulerSnapshot != nil, s.readSchedulingGroup, nil)
 }
 
 // getOpenAIProviderScheduler returns the shared picker when the resolved group
@@ -828,85 +820,36 @@ func (s *Compatible) isOpenAIProviderTransportCompatible(provider *gatewayprovid
 	return s.ResolveTransport(provider).Transport == requiredTransport
 }
 
-// ReportOpenAIProviderScheduleResult accepts a target or integer ID and returns
-// whether an observed health failure was handled. Unsupported values and absent
-// IDs return false; callers supply a constructed selector for feedback and
-// recovery state.
+// ReportOpenAIProviderScheduleResult records API-key health failure observation
+// and clears retry/transient cooldown state on success for a typed execution
+// target. Non-provider faults (per failover.IsProviderFault) return false
+// without mutating health or cooldown state.
 //
-// Local model-attribute errors and client cancellations return before health or
-// performance feedback so non-provider failures never degrade scheduler scores.
-// A successful observation resets credential retry tracking and clears this
-// model's transient state. A target can also update the bound API Key health
-// observer from the first supplied error, then report picker feedback when a
-// health observer exists. Integer-only reporting uses the basic feedback path,
-// which clears successful model state but does not publish advanced statistics.
-func (s *Compatible) ReportOpenAIProviderScheduleResult(providerOrID any, model string, success bool, ttftMs *int, observedErr ...error) bool {
-	if !success && len(observedErr) > 0 && shouldSkipOpenAIScheduleFailure(observedErr[0]) {
+// Because this helper does not receive a SelectionResult, it cannot verify that
+// the request ran under the advanced scheduler and therefore never writes
+// default-alpha EWMA samples into RuntimeStats.
+//
+// Deprecated: callers with a SelectionResult should invoke
+// ObserveOpenAIProviderHealthFailure (on failures) and
+// ReportOpenAIProviderScheduleResultForSelection so only advanced-scheduler
+// selections update EWMA statistics with the group's captured feedback alphas.
+func (s *Compatible) ReportOpenAIProviderScheduleResult(provider *gatewayprovider.ExecutionProvider, model string, success bool, ttftMs *int, observedErr ...error) bool {
+	if !success && len(observedErr) > 0 && !failover.IsProviderFault(observedErr[0], 0) {
 		return false
 	}
-	var provider *gatewayprovider.ExecutionProvider
-	var providerID int64
-	switch value := providerOrID.(type) {
-	case *gatewayprovider.ExecutionProvider:
-		provider = value
-		if provider != nil {
-			providerID = provider.Record.ID
-		}
-	case int64:
-		providerID = value
-	case int:
-		providerID = int64(value)
-	}
-	if provider == nil && providerID == 0 {
+	if provider == nil || provider.Record.ID == 0 {
 		return false
 	}
+	providerID := provider.Record.ID
 
 	healthTripped := false
-	if provider != nil && s != nil && s.healthObserver != nil {
-		if !success && len(observedErr) > 0 && observedErr[0] != nil {
-			healthTripped = s.ObserveOpenAIProviderHealthFailure(context.Background(), provider, observedErr[0])
-		}
+	if s != nil && s.healthObserver != nil && !success && len(observedErr) > 0 && observedErr[0] != nil {
+		healthTripped = s.ObserveOpenAIProviderHealthFailure(context.Background(), provider, observedErr[0])
 	}
-	// Successful dispatch provides current evidence that clears earlier retry and
-	// model-failure observations before future eligibility checks reuse this provider.
-	if success {
-		if s != nil {
-			if blockState := s.runtimeBlockState(); blockState != nil {
-				blockState.ResetRetry(providerID)
-			}
-		}
-		s.clearOpenAIProviderModelTransientState(providerID, providercore.NormalizeTransientModel(model))
-	}
-	if provider == nil {
-		s.reportOpenAIProviderScheduleResult(false, providerID, model, success, ttftMs)
-		return healthTripped
-	}
-	if s == nil || s.healthObserver == nil {
-		return healthTripped
-	}
-	scheduler := s.ensureOpenAIProviderScheduler()
-	if scheduler == nil {
-		return healthTripped
-	}
-	scheduler.ReportResultForModel(providerID, model, success, ttftMs)
+	// Clear retry and model transient state on success without publishing
+	// advanced EWMA samples when SelectionResult.AdvancedScheduler is unknown.
+	s.reportOpenAIProviderScheduleResult(false, providerID, model, success, ttftMs)
 	return healthTripped
-}
-
-// shouldSkipOpenAIScheduleFailure reports whether err represents a client,
-// cancellation, or shared-configuration rejection that must not penalize
-// provider health EWMA scores. Nil errors return false so callers without an
-// inspected error continue applying the explicit success flag they supplied.
-func shouldSkipOpenAIScheduleFailure(err error) bool {
-	if err == nil {
-		return false
-	}
-	if routing.IsModelAttributeError(err) || errors.Is(err, context.Canceled) {
-		return true
-	}
-	if _, ok := errors.AsType[*routing.ReasoningEffortOverLimitError](err); ok {
-		return true
-	}
-	return false
 }
 
 // ObserveOpenAIProviderHealthFailure classifies a supplied failure and

@@ -2,6 +2,7 @@ package selection
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"testing"
 	"time"
@@ -410,4 +411,25 @@ func TestIsUpstreamModelRestrictedByGroup_UnsupportedModel(t *testing.T) {
 
 	require.True(t, svc.isUpstreamModelRestrictedByGroup(context.Background(), 10, provider, "totally-unknown-model"),
 		"未命中提供商映射的模型继续接受分组模型限制")
+}
+
+// TestNeedsUpstreamGroupRestrictionFailCloseOnPolicyError verifies that both
+// Generic and Compatible selectors return true (fail-close) when group policy
+// loading returns an error, so upstream allowlist checks are never skipped.
+func TestNeedsUpstreamGroupRestrictionFailCloseOnPolicyError(t *testing.T) {
+	t.Parallel()
+	repo := &routingtestkit.PricingConfigRepositoryStub{
+		ListAllFn: func(_ context.Context) ([]routingtestkit.Configuration, error) {
+			return nil, errors.New("policy store unavailable")
+		},
+	}
+	policies := routingtestkit.NewConfigServiceFixture(repo)
+	genericSvc := newGenericSelectionForTest(GenericDependencies{Shared: Shared{GroupPolicies: policies}}, nil)
+	compatSvc := newCompatibleSelectionForTest(CompatibleDependencies{Shared: Shared{GroupPolicies: policies}}, nil)
+
+	gid := int64(42)
+	require.True(t, genericSvc.needsUpstreamGroupRestrictionCheck(context.Background(), &gid))
+	require.True(t, compatSvc.NeedsUpstreamGroupRestriction(context.Background(), &gid))
+	require.False(t, genericSvc.needsUpstreamGroupRestrictionCheck(context.Background(), nil))
+	require.False(t, compatSvc.NeedsUpstreamGroupRestriction(context.Background(), nil))
 }

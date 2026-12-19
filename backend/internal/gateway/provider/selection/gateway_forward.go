@@ -19,15 +19,7 @@ import (
 // The selection precheck handles requested and group_mapped models.
 // Upstream models require per-provider checks, so this precheck returns false for that stage.
 func (s *Generic) checkGroupModelRestriction(ctx context.Context, groupID *int64, requestedModel string) bool {
-	if groupID == nil || s.groupPolicies == nil || requestedModel == "" {
-		return false
-	}
-	mapping := s.groupPolicies.ResolveGroupMapping(ctx, *groupID, requestedModel)
-	billingModel := routing.ModelForRestriction(mapping.RestrictionModelSource, requestedModel, mapping.MappedModel)
-	if billingModel == "" {
-		return false
-	}
-	return s.groupPolicies.IsModelRestricted(ctx, *groupID, billingModel)
+	return isGroupModelRestricted(ctx, s.groupPolicies, groupID, requestedModel)
 }
 
 // isUpstreamModelRestrictedByGroup checks the final upstream model against the
@@ -62,17 +54,40 @@ func (s *Generic) groupMappedModelForGroup(ctx context.Context, groupID *int64, 
 
 // needsUpstreamGroupRestrictionCheck reports whether an enabled group policy
 // uses upstream model restriction. Missing group or policy service returns
-// false, and read errors are logged before returning false for that call.
+// false; policy read failures are logged and return true (fail-close) so an
+// unreadable allowlist cannot bypass upstream model restrictions.
 func (s *Generic) needsUpstreamGroupRestrictionCheck(ctx context.Context, groupID *int64) bool {
-	if groupID == nil || s.groupPolicies == nil {
+	return needsUpstreamGroupRestriction(ctx, s.groupPolicies, groupID, "failed to check group upstream model restriction")
+}
+
+// isGroupModelRestricted checks the group's model allowlist at the requested
+// or group-mapped stage. Missing group, policy service, or model returns false;
+// upstream restrictions wait for per-provider evaluation.
+func isGroupModelRestricted(ctx context.Context, policies *routing.PricingConfigService, groupID *int64, requestedModel string) bool {
+	if groupID == nil || policies == nil || requestedModel == "" {
 		return false
 	}
-	ch, err := s.groupPolicies.GetGroupPolicy(ctx, *groupID)
-	if err != nil {
-		// A failed policy read cannot identify the upstream restriction stage. Leave
-		// this per-provider gate disabled for the call and retain the diagnostic warning.
-		slog.Warn("failed to check group upstream model restriction", "group_id", *groupID, "error", err)
+	mapping := policies.ResolveGroupMapping(ctx, *groupID, requestedModel)
+	billingModel := routing.ModelForRestriction(mapping.RestrictionModelSource, requestedModel, mapping.MappedModel)
+	if billingModel == "" {
 		return false
+	}
+	return policies.IsModelRestricted(ctx, *groupID, billingModel)
+}
+
+// needsUpstreamGroupRestriction reports whether an enabled group policy uses
+// upstream model restriction. Policy read errors fail closed by logging the
+// warning and returning true so callers proceed to IsModelRestricted.
+func needsUpstreamGroupRestriction(ctx context.Context, policies *routing.PricingConfigService, groupID *int64, logMsg string) bool {
+	if groupID == nil || policies == nil {
+		return false
+	}
+	ch, err := policies.GetGroupPolicy(ctx, *groupID)
+	if err != nil {
+		// Fail closed on policy read errors so a transient outage cannot skip
+		// configured upstream model allowlist checks.
+		slog.Warn(logMsg, "group_id", *groupID, "error", err)
+		return true
 	}
 	if ch == nil || !ch.RestrictModels {
 		return false

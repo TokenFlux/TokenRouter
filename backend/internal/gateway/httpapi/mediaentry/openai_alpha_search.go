@@ -190,15 +190,19 @@ func (p *alphaRequestAdapter) ForwardAlpha(ctx context.Context, _ gatewaysearch.
 func (p *alphaRequestAdapter) ReportAlpha(ctx context.Context, _ gatewaysearch.AlphaSelection, result *gatewayexecution.Observation, success bool, err error) {
 	// Skip negative scheduler feedback when request cancellation ended the attempt
 	// so disconnected clients never degrade healthy Alpha Search providers.
-	if !success && (errors.Is(err, context.Canceled) || (ctx != nil && ctx.Err() != nil)) {
+	if !success && ctx != nil && ctx.Err() != nil {
+		return
+	}
+	if p.selection == nil {
 		return
 	}
 	provider := p.selection.Provider
+	model := attemptsupport.OpenAIProviderScheduleModel(p.c, provider, p.requestedModel, false, result)
 	if success {
-		p.h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult(provider, attemptsupport.OpenAIProviderScheduleModel(p.c, provider, p.requestedModel, false, result), true, nil)
+		reportMediaScheduleResult(ctx, p.h.bindings.Common.Selection, p.selection, provider, model, true, nil)
 		return
 	}
-	p.h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult(provider, attemptsupport.OpenAIProviderScheduleModel(p.c, provider, p.requestedModel, false, result), false, nil, err)
+	reportMediaScheduleResult(ctx, p.h.bindings.Common.Selection, p.selection, provider, model, false, nil, err)
 }
 
 // CompleteAlpha submits a nonnil successful search result with retained

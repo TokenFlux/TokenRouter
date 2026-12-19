@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
@@ -204,6 +205,40 @@ func flowShuffleWithinPriority(values []*FlowProvider, now func() time.Time) {
 // IDs retain their occurrence's association through the scoring result. Nil
 // records are omitted by the shared scorer, and later ordering uses these same
 // score-provider pointers to restore the corresponding flow values.
+// projectFlowScoreProviders allocates one ScoreProvider per non-nil flow
+// occurrence while preserving ProjectionID and resolving its optional feedback
+// model key.
+func projectFlowScoreProviders(values []*FlowProvider, feedbackModel func(*FlowProvider) string) ([]*ScoreProvider, map[*ScoreProvider]*FlowProvider) {
+	projected := make([]*ScoreProvider, len(values))
+	source := make(map[*ScoreProvider]*FlowProvider, len(values))
+	for i, a := range values {
+		if a == nil {
+			continue
+		}
+		resolvedModel := ""
+		if feedbackModel != nil {
+			resolvedModel = feedbackModel(a)
+		}
+		// Each scored occurrence needs its own pointer association because the
+		// shared scorer returns metadata references. Recovering by persisted ID
+		// alone would merge repeated input records.
+		projected[i] = &ScoreProvider{
+			ProjectionID:     a.ProjectionID,
+			ID:               a.ID,
+			Name:             a.Name,
+			Platform:         a.Platform,
+			Priority:         a.Priority,
+			MaxConcurrency:   a.Concurrency,
+			FeedbackModel:    resolvedModel,
+			SessionWindowEnd: a.SessionWindowEnd,
+		}
+		source[projected[i]] = a
+	}
+	return projected, source
+}
+
+// flowScoreCandidates scores eligible metadata via projectFlowScoreProviders
+// and restores each originating flow provider after ScoreCandidates returns.
 func flowScoreCandidates(
 	values []*FlowProvider,
 	loads map[int64]*ProviderLoadInfo,
@@ -213,35 +248,55 @@ func flowScoreCandidates(
 	now time.Time,
 	feedbackModel func(*FlowProvider) string,
 ) ([]flowScore, float64) {
-	projected := make([]*ScoreProvider, len(values))
-	source := map[*ScoreProvider]*FlowProvider{}
-	for i, a := range values {
-		if a != nil {
-			resolvedModel := ""
-			if feedbackModel != nil {
-				resolvedModel = feedbackModel(a)
-			}
-			// Each scored occurrence needs its own pointer association because the
-			// shared scorer returns metadata references. Recovering by persisted ID
-			// alone would merge repeated input records.
-			projected[i] = &ScoreProvider{
-				ID:               a.ID,
-				Name:             a.Name,
-				Platform:         a.Platform,
-				Priority:         a.Priority,
-				MaxConcurrency:   a.Concurrency,
-				FeedbackModel:    resolvedModel,
-				SessionWindowEnd: a.SessionWindowEnd,
-			}
-			source[projected[i]] = a
-		}
-	}
+	projected, source := projectFlowScoreProviders(values, feedbackModel)
 	scores, skew := ScoreCandidates(projected, loads, stats, weights, input, now)
 	out := make([]flowScore, len(scores))
 	for i, c := range scores {
 		out[i] = flowScore{Provider: source[c.Provider], score: c}
 	}
 	return out, skew
+}
+
+// partitionBySubscription splits non-nil subscription candidates ahead of
+// regular candidates while preserving each slice's input order.
+func partitionBySubscription[T any](providers []*T, isSubscription func(*T) bool) ([]*T, []*T) {
+	subscriptions := make([]*T, 0, len(providers))
+	regular := make([]*T, 0, len(providers))
+	for _, a := range providers {
+		if a != nil && isSubscription(a) {
+			subscriptions = append(subscriptions, a)
+		} else {
+			regular = append(regular, a)
+		}
+	}
+	return subscriptions, regular
+}
+
+// fetchProviderLoadMap reads batch load observations and always returns a
+// non-nil map so scoring treats missing service, empty input, or read errors
+// as unknown-load factors consistently across live selection and diagnostics.
+func fetchProviderLoadMap(ctx context.Context, concurrency *ConcurrencyService, loads []ProviderWithConcurrency) map[int64]*ProviderLoadInfo {
+	if concurrency == nil || len(loads) == 0 {
+		return map[int64]*ProviderLoadInfo{}
+	}
+	loadMap, err := concurrency.GetProvidersLoadBatch(ctx, loads)
+	if err != nil || loadMap == nil {
+		return map[int64]*ProviderLoadInfo{}
+	}
+	return loadMap
+}
+
+// isCandidateExcluded reports whether providerID is blocked by an active
+// same-provider retry pin or the request's excluded provider set.
+func isCandidateExcluded(providerID, pin int64, excludedIDs map[int64]struct{}) bool {
+	if pin != 0 && pin != providerID {
+		return true
+	}
+	if excludedIDs == nil {
+		return false
+	}
+	_, excluded := excludedIDs[providerID]
+	return excluded
 }
 
 // flowBuildSelectionOrder ranks and samples flow scores through the shared

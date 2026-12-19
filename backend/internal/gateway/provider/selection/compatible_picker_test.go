@@ -12,6 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
@@ -3800,7 +3801,7 @@ func TestOpenAIGatewayService_OpenAIProviderSchedulerMetrics(t *testing.T) {
 	selection, _, err := svc.SelectProviderWithScheduler(ctx, &groupID, "", "session_hash_metrics", "gpt-5.1", nil, egress.OpenAIUpstreamTransportAny, false)
 	require.NoError(t, err)
 	require.NotNil(t, selection)
-	svc.ReportOpenAIProviderScheduleResult(&provider, "", true, intPtrForTest(120))
+	svc.ReportOpenAIProviderScheduleResultForSelection(selection, provider.Record.ID, "", true, intPtrForTest(120))
 	svc.RecordOpenAIProviderSwitch()
 
 	snapshot := svc.SnapshotOpenAIProviderSchedulerMetrics()
@@ -4524,4 +4525,36 @@ func TestDeletedProviderAffinityFallsBack(t *testing.T) {
 			require.Equal(t, int64(102), selected.Provider.Record.ID)
 		})
 	}
+}
+
+// TestReportOpenAIProviderScheduleResultDoesNotPolluteEWMA ensures the
+// deprecated selection-less reporter never writes default-alpha EWMA samples
+// into RuntimeStats and skips non-provider faults.
+func TestReportOpenAIProviderScheduleResultDoesNotPolluteEWMA(t *testing.T) {
+	provider := &gatewayprovider.ExecutionProvider{
+		Record: providercore.Record{
+			LoadLocation: time.LoadLocation,
+			ID:           9901,
+			Platform:     capability.PlatformOpenAI,
+			Type:         providercore.ProviderTypeAPIKey,
+			Schedulable:  true,
+		},
+	}
+	svc := newCompatibleSelectionForTest(CompatibleDependencies{
+		Shared: Shared{
+			Health:     gatewaytestkit.NewHealthObserver(gatewaytestkit.HealthInput{}),
+			Parameters: newAdvancedSchedulerParametersForTest(&config.Config{}, "true"),
+		},
+	}, &config.Config{})
+
+	require.False(t, svc.ReportOpenAIProviderScheduleResult(provider, "gpt-5", true, intPtrForTest(80)))
+	require.False(t, svc.ReportOpenAIProviderScheduleResult(provider, "gpt-5", false, nil, context.Canceled))
+	require.False(t, svc.ReportOpenAIProviderScheduleResult(provider, "gpt-5", false, nil, &failover.UpstreamFailoverError{
+		StatusCode: 500,
+		Scope:      failover.GatewayFailureScopeRequest,
+	}))
+	require.False(t, svc.ReportOpenAIProviderScheduleResult(provider, "gpt-5", false, nil, &failover.UpstreamFailoverError{
+		StatusCode: 502,
+	}))
+	require.Zero(t, svc.SnapshotOpenAIProviderSchedulerMetrics().RuntimeStatsProviderCount)
 }

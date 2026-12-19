@@ -12,7 +12,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	schedulercore "github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
@@ -274,19 +273,8 @@ func (s *Compatible) selectProviderWithLoadAwarenessForRouting(ctx context.Conte
 // wrapped, and threshold plus Grok soft-quota filtering apply before returning
 // the pool.
 func (s *Compatible) listSchedulableProviders(ctx context.Context, groupID *int64, platform string) ([]gatewayprovider.ExecutionProvider, error) {
-	if groupID == nil || *groupID <= 0 {
-		return nil, nil
-	}
 	platform = strings.TrimSpace(platform)
-	var providers []gatewayprovider.ExecutionProvider
-	var err error
-	if s.schedulerSnapshot != nil {
-		providers, _, err = readSnapshotProviders(ctx, s.schedulerSnapshot, groupID, platform, platform != "")
-	} else if platform == "" {
-		providers, err = s.providerRepo.ListSchedulableByGroupIDAndPlatforms(ctx, *groupID, capability.ProviderPlatforms())
-	} else {
-		providers, err = s.providerRepo.ListSchedulableByGroupIDAndPlatform(ctx, *groupID, platform)
-	}
+	providers, err := readSchedulableProviderPool(ctx, s.schedulerSnapshot, s.providerRepo, groupID, platform, platform != "")
 	if err != nil {
 		return nil, fmt.Errorf("query providers failed: %w", err)
 	}

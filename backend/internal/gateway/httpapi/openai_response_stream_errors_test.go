@@ -1303,7 +1303,7 @@ func TestHandleOpenAITransientError_CanonicalModelIsNotMappedTwice(t *testing.T)
 	}
 
 	require.True(t, wsFixtureModelBlocked(svc, provider, "public-alias"))
-	svc.choices.ReportOpenAIProviderScheduleResult(provider, canonicalModel, true, nil)
+	svc.choices.ReportOpenAIProviderScheduleResultForSelection(nil, provider.Record.ID, canonicalModel, true, nil)
 	require.False(t, wsFixtureModelBlocked(svc, provider, "public-alias"))
 }
 

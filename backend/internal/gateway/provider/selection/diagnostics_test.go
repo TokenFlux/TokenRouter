@@ -880,3 +880,32 @@ func TestAdvancedSchedulerScoreDiagnosticService_ClaudeCodeOnlyProviderRemainsEl
 	require.True(t, result.Detail.Eligible)
 	require.Empty(t, result.Detail.HardFilterReasons)
 }
+
+// TestDiagnosticPlatformFilterReasonReportsGrokModelQuotaBlock ensures
+// diagnostics report grok_model_quota_block via the shared cooldown helper
+// when a Grok provider's model quota block is active.
+func TestDiagnosticPlatformFilterReasonReportsGrokModelQuotaBlock(t *testing.T) {
+	now := time.Now()
+	const providerID int64 = 88421
+	target := &gatewayprovider.ExecutionProvider{
+		Record: providercore.Record{
+			LoadLocation: time.LoadLocation,
+			ID:           providerID,
+			Platform:     capability.PlatformGrok,
+			Type:         providercore.ProviderTypeOAuth,
+			Status:       billing.StatusActive,
+			Schedulable:  true,
+			Concurrency:  1,
+		},
+	}
+	group := &routing.Group{ID: 77, Status: billing.StatusActive, Hydrated: true}
+	prepareSelectionFixtureProvider(t.Context(), target, &group.ID)
+	canonical := gatewayprovider.ExecutionModelPolicy(target).CanonicalSchedulingModel("grok-4.1")
+	providercore.StoreGrokModelQuotaBlock(providerID, canonical, now.Add(time.Minute), now)
+	defer providercore.IsGrokModelQuotaBlocked(providerID, canonical, now.Add(2*time.Minute))
+
+	diagnostics := &Diagnostics{}
+	req := policy.AdvancedSchedulerScoreDiagnosticRequest{GroupID: group.ID, RequestedModel: "grok-4.1"}
+	require.Equal(t, "grok_model_quota_block", diagnostics.diagnosticPlatformFilterReason(t.Context(), target, group, req, now))
+	require.Empty(t, diagnostics.diagnosticPlatformFilterReason(t.Context(), target, group, req, now.Add(2*time.Minute)))
+}

@@ -12,7 +12,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	schedulercore "github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
 )
@@ -166,10 +165,7 @@ func (s *Generic) advancedSchedulerStats() *schedulercore.RuntimeStats {
 	if s == nil {
 		return nil
 	}
-	if s.advancedProviderStats == nil {
-		s.advancedProviderStats = schedulercore.NewRuntimeStats(time.Now)
-	}
-	return s.advancedProviderStats
+	return ensureRuntimeStats(&s.advancedProviderStats)
 }
 
 // advancedSchedulerEffectiveSettingsForRequest resolves final-group overrides
@@ -271,18 +267,7 @@ func (s *Generic) resolveGatewayGroup(ctx context.Context, groupID *int64) (*rou
 // platform set, then threshold and Grok quota gates filter results; the mixed
 // flag returned here is false.
 func (s *Generic) listSchedulableProviders(ctx context.Context, groupID *int64, platform string, hasForcePlatform bool) ([]gatewayprovider.ExecutionProvider, bool, error) {
-	if groupID == nil || *groupID <= 0 {
-		return nil, false, nil
-	}
-	var providers []gatewayprovider.ExecutionProvider
-	var err error
-	if s.schedulerSnapshot != nil {
-		providers, _, err = readSnapshotProviders(ctx, s.schedulerSnapshot, groupID, platform, hasForcePlatform)
-	} else if platform == "" {
-		providers, err = s.providerRepo.ListSchedulableByGroupIDAndPlatforms(ctx, *groupID, capability.ProviderPlatforms())
-	} else {
-		providers, err = s.providerRepo.ListSchedulableByGroupIDAndPlatform(ctx, *groupID, platform)
-	}
+	providers, err := readSchedulableProviderPool(ctx, s.schedulerSnapshot, s.providerRepo, groupID, platform, hasForcePlatform)
 	if err != nil {
 		return nil, false, err
 	}
@@ -594,34 +579,9 @@ func (s *Generic) isProviderBlockedBySchedulingThreshold(ctx context.Context, pr
 // reconfigured since candidate ranking cannot become an execution target merely
 // because the lightweight record passed.
 func (s *Generic) hydrateSelectedProvider(ctx context.Context, provider *gatewayprovider.ExecutionProvider) (*gatewayprovider.ExecutionProvider, error) {
-	if provider == nil || s.schedulerSnapshot == nil {
-		return provider, nil
-	}
-	var hydrated *gatewayprovider.ExecutionProvider
-	var err error
-	if s.providerRepo != nil {
-		hydrated, err = s.providerRepo.GetByID(ctx, provider.Record.ID)
-	} else {
-		hydrated, err = readSnapshotProvider(ctx, s.schedulerSnapshot, provider.Record.ID)
-	}
-	if err != nil {
-		return nil, err
-	}
-	if hydrated == nil {
-		return nil, schedulercore.ErrNoAvailableProviders
-	}
-	if input, ok := ctx.Value(selectionRequestKey{}).(selectionRequest); ok {
-		groupID := input.groupID
-		if group, ok := requeststate.GroupFromContext(ctx); ok && group != nil {
-			groupID = &group.ID
-		}
-		model := s.groupMappedModelForGroup(ctx, groupID, input.model)
-		policy := gatewayprovider.ExecutionModelPolicy(hydrated)
-		if !openAIStickyProviderMatchesGroup(hydrated, groupID) || !policy.Schedulable(ctx, model) || !policy.Supports(ctx, model) {
-			return nil, schedulercore.ErrNoAvailableProviders
-		}
-	}
-	return hydrated, nil
+	return hydrateValidatedProvider(ctx, s.schedulerSnapshot, s.providerRepo, provider, func(groupID *int64, model string) string {
+		return s.groupMappedModelForGroup(ctx, groupID, model)
+	})
 }
 
 // newSelectionResult prepares a hydrated gateway result and registers the
@@ -931,8 +891,5 @@ func costWindowInput(a *gatewayprovider.ExecutionProvider) billing.CostWindowInp
 // repository for advanced scheduling. An unavailable reader returns nil without
 // error so callers resolving optional overrides can use their global settings.
 func (s *Generic) readSchedulingGroup(ctx context.Context, id int64) (*routing.Group, error) {
-	if s.groupRepo == nil {
-		return nil, nil
-	}
-	return s.groupRepo.GetByID(ctx, id)
+	return readSchedulingGroupByID(ctx, s.groupRepo, id)
 }

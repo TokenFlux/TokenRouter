@@ -18,6 +18,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
@@ -278,18 +279,56 @@ func (p *deepSeekToolRun) reportToolScheduleResult(
 	}
 }
 
+// reportMediaScheduleResult reports a media attempt outcome using the
+// typed selection-aware reporter when available so only advanced-scheduler
+// selections update EWMA statistics. Non-provider faults skip negative
+// feedback. Callers without ReportSelection or without a SelectionResult fall
+// back to the legacy ReportOpenAIProviderScheduleResult callback.
+func reportMediaScheduleResult(
+	ctx context.Context,
+	ports attemptsupport.SelectionPorts,
+	selected *gatewayprovider.SelectionResult,
+	provider *gatewayprovider.ExecutionProvider,
+	model string,
+	success bool,
+	ttftMs *int,
+	observedErr ...error,
+) {
+	if provider == nil || provider.Record.ID == 0 {
+		return
+	}
+	var err error
+	if len(observedErr) > 0 {
+		err = observedErr[0]
+	}
+	if !success && (gatewayhttp.IsAnthropicBetaBlockedError(err) || !failover.IsProviderFault(err, 0)) {
+		return
+	}
+	if ports.ReportSelection != nil && selected != nil {
+		if !success && err != nil && ports.ObserveOpenAIProviderHealthFailure != nil {
+			ports.ObserveOpenAIProviderHealthFailure(ctx, provider, err)
+		}
+		ports.ReportSelection(selected, provider.Record.ID, model, success, ttftMs)
+		return
+	}
+	if ports.ReportOpenAIProviderScheduleResult != nil {
+		if err != nil {
+			ports.ReportOpenAIProviderScheduleResult(provider, model, success, ttftMs, err)
+			return
+		}
+		ports.ReportOpenAIProviderScheduleResult(provider, model, success, ttftMs)
+	}
+}
+
 // shouldReportDeepSeekToolScheduleFailure reports whether observedErr represents
 // a provider-attributable failover error eligible for negative scheduler EWMA
 // feedback. Request-scoped and shared-scoped rejections return false so caller
 // or global configuration errors do not penalize individual DeepSeek providers.
 func shouldReportDeepSeekToolScheduleFailure(observedErr error) bool {
-	failoverErr, ok := errors.AsType[*failover.UpstreamFailoverError](observedErr)
-	if !ok {
+	if _, ok := errors.AsType[*failover.UpstreamFailoverError](observedErr); !ok {
 		return false
 	}
-	return failoverErr.ShouldReportProviderScheduleFailure() &&
-		failoverErr.Scope != failover.GatewayFailureScopeRequest &&
-		failoverErr.Scope != failover.GatewayFailureScopeShared
+	return failover.IsProviderFault(observedErr, 0)
 }
 
 // deepSeekEndpointCapability maps a DeepSeek standalone tool kind to the

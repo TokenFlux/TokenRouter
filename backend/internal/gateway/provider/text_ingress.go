@@ -2,7 +2,6 @@ package provider
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -20,6 +19,14 @@ import (
 // text_ingress.go applies source restrictions before handing an admitted
 // request to one target. Legacy callers without a route can supply endpoint
 // preferences. A resolved attempt keeps its protocol through local repairs.
+
+// ErrCodexCLIOnly identifies a local codex_cli_only client restriction refusal.
+// It is marked as a non-provider fault so rejecting unofficial clients never
+// penalizes the selected provider's EWMA health score.
+var ErrCodexCLIOnly = &CodexCLIOnlyError{}
+
+// CodexCLIOnlyError reports that a provider only allows Codex official clients.
+type CodexCLIOnlyError struct{}
 
 // ChatProfile combines selected provider capabilities with resolved Chat dispatch observations.
 type ChatProfile struct {
@@ -90,6 +97,15 @@ type TextIngress interface {
 	SendResponses(context.Context, ResponsesInput) (*execution.Observation, error)
 }
 
+// Error returns the stable local-policy rejection message.
+func (*CodexCLIOnlyError) Error() string {
+	return "codex_cli_only restriction: only codex official clients are allowed"
+}
+
+// IsNonProviderFault reports true because client restriction is a local policy
+// decision rather than an upstream provider fault.
+func (*CodexCLIOnlyError) IsNonProviderFault() bool { return true }
+
 // RunCompatibleText resolves source-specific shape and permissions once.
 // Only a Responses destination receives the Responses-specific exchange.
 // @project-doc docs/architecture/gateway_request_lifecycle.md#protocol_conversion_boundary
@@ -125,7 +141,7 @@ func prepareChatIngress(ctx context.Context, in TextInput, p TextIngress) (*exec
 		} else {
 			p.Reject(http.StatusForbidden, "forbidden_error", "This provider only allows Codex official clients")
 		}
-		return nil, errors.New("codex_cli_only restriction: only codex official clients are allowed")
+		return nil, ErrCodexCLIOnly
 	}
 
 	clientInfo, ok := requeststate.InspectConvertedClientBody(body)

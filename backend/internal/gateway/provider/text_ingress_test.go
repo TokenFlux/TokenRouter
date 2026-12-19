@@ -2,11 +2,13 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
@@ -20,6 +22,10 @@ type ingressProbe struct {
 	destinations []protocol.ProtocolID
 	body         []byte
 	prepared     ResponsesInput
+	denyClient   bool
+	policyDenied int
+	rejected     int
+	sourceErrors int
 }
 
 func (p *ingressProbe) PrepareMessages(context.Context) (MessagesProfile, error) {
@@ -30,7 +36,12 @@ func (p *ingressProbe) PrepareChat(context.Context) (ChatProfile, error) {
 	return ChatProfile{MessagesProfile: MessagesProfile{Profile: Profile{Upstream: p.target}}, Protocol: p.target}, nil
 }
 
-func (*ingressProbe) ClientAllowed(context.Context, []byte) bool { return true }
+func (p *ingressProbe) ClientAllowed(context.Context, []byte) bool { return !p.denyClient }
+func (p *ingressProbe) PolicyDenied()                              { p.policyDenied++ }
+func (p *ingressProbe) Reject(int, string, string)                 { p.rejected++ }
+func (p *ingressProbe) SourceError(protocol.ProtocolID, int, string, string) {
+	p.sourceErrors++
+}
 
 func (p *ingressProbe) DispatchMessages(_ context.Context, route protocol.ProtocolID, body []byte, _ string) (*execution.Observation, error) {
 	p.destinations = append(p.destinations, route)
@@ -78,6 +89,28 @@ func TestTextIngressUsesBoundTargetOnce(t *testing.T) {
 				require.True(t, p.prepared.Stream)
 				require.NotNil(t, p.prepared.StreamHint)
 				require.True(t, *p.prepared.StreamHint)
+			}
+		})
+	}
+}
+
+// TestRunCompatibleTextCodexCLIOnlyIsNonProviderFault ensures codex_cli_only
+// rejections return ErrCodexCLIOnly and are excluded from provider-fault
+// scheduling feedback.
+func TestRunCompatibleTextCodexCLIOnlyIsNonProviderFault(t *testing.T) {
+	for _, source := range []protocol.ProtocolID{protocol.ProtocolOpenAIChatCompletions, protocol.ProtocolGeminiGenerateContent} {
+		t.Run(string(source), func(t *testing.T) {
+			p := &ingressProbe{target: protocol.ProtocolOpenAIResponses, denyClient: true}
+			_, err := RunCompatibleText(t.Context(), TextInput{Source: source, Body: []byte(`{"model":"gpt-5"}`)}, p)
+			require.ErrorIs(t, err, ErrCodexCLIOnly)
+			_, ok := errors.AsType[*CodexCLIOnlyError](err)
+			require.True(t, ok)
+			require.False(t, failover.IsProviderFault(err, 403))
+			require.Equal(t, 1, p.policyDenied)
+			if source == protocol.ProtocolGeminiGenerateContent {
+				require.Equal(t, 1, p.sourceErrors)
+			} else {
+				require.Equal(t, 1, p.rejected)
 			}
 		})
 	}

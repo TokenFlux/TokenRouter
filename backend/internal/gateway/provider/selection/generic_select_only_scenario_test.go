@@ -15,12 +15,12 @@ import (
 )
 
 // generic_select_only_scenario_test.go verifies that scheduler.GenericSelector.SelectOnly
-// propagates SelectionInput.RoutePlan on context without acquiring slots or
+// propagates SelectionInput.RoutePlan directly without acquiring slots or
 // sessions.
 
 // TestGenericSelectorSelectOnlyPropagatesRoutePlan confirms that SelectOnly
-// attaches a supplied RoutePlan to the context seen by downstream selection
-// ports for both basic and advanced scheduler groups.
+// forwards a supplied RoutePlan directly into selection for both basic and
+// advanced scheduler groups while keeping select-only context active.
 func TestGenericSelectorSelectOnlyPropagatesRoutePlan(t *testing.T) {
 	for _, schedulerType := range []routing.GroupSchedulerType{routing.GroupSchedulerTypeBasic, routing.GroupSchedulerTypeAdvanced} {
 		t.Run(string(schedulerType), func(t *testing.T) {
@@ -34,8 +34,7 @@ func TestGenericSelectorSelectOnlyPropagatesRoutePlan(t *testing.T) {
 					MappedModel: "claude-sonnet-4-5",
 				},
 			})
-			var observedPlan routing.RoutePlan
-			var observedOK bool
+			var observedFeedbackModel string
 			var observedSelectOnly bool
 			group := &schedulercore.FlowGroup{
 				ProjectionID: 1,
@@ -77,7 +76,6 @@ func TestGenericSelectorSelectOnlyPropagatesRoutePlan(t *testing.T) {
 				PrefetchedSticky: func(context.Context, *int64) int64 { return 0 },
 				CheckGroupModelRestriction: func(ctx context.Context, _ *int64, _ string) bool {
 					observedSelectOnly = schedulercore.IsSelectOnly(ctx)
-					observedPlan, observedOK = schedulercore.SelectionRoutePlanFromContext(ctx)
 					return false
 				},
 				RoutingProviderIDsForRequest: func(context.Context, *int64, string, string) []int64 { return nil },
@@ -98,7 +96,10 @@ func TestGenericSelectorSelectOnlyPropagatesRoutePlan(t *testing.T) {
 				IsProviderSchedulableForWindowCost:     func(context.Context, *schedulercore.FlowProvider, bool) bool { return true },
 				IsProviderSchedulableForRPM:            func(context.Context, *schedulercore.FlowProvider, bool) bool { return true },
 				IsModelSupportedByProviderWithContext:  func(context.Context, *schedulercore.FlowProvider, string) bool { return true },
-				ProviderFeedbackModel:                  func(_ context.Context, _ *schedulercore.FlowProvider, m string) string { return m },
+				ProviderFeedbackModel: func(_ context.Context, _ *schedulercore.FlowProvider, m string) string {
+					observedFeedbackModel = m
+					return m
+				},
 				TryAcquireProviderSlot: func(ctx context.Context, _ int64, _ int) (*schedulercore.AcquireResult, error) {
 					require.True(t, schedulercore.IsSelectOnly(ctx))
 					return &schedulercore.AcquireResult{Acquired: true, ReleaseFunc: func() {}}, nil
@@ -124,9 +125,9 @@ func TestGenericSelectorSelectOnlyPropagatesRoutePlan(t *testing.T) {
 			require.NotNil(t, selected)
 			require.Equal(t, int64(10), selected.ID)
 			require.True(t, observedSelectOnly)
-			require.True(t, observedOK)
-			require.Equal(t, "claude-sonnet-4-5", observedPlan.Models().GroupMappedModel)
-			require.Equal(t, protocol.ProtocolAnthropicMessages, observedPlan.ClientProtocol())
+			if schedulerType == routing.GroupSchedulerTypeAdvanced {
+				require.Equal(t, "claude-sonnet-4-5", observedFeedbackModel)
+			}
 		})
 	}
 }

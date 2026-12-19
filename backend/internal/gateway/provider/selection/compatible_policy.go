@@ -2,11 +2,9 @@ package selection
 
 import (
 	"context"
-	"log/slog"
 	"time"
 
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
 // compatible_policy.go applies group model restrictions during compatible selection.
@@ -23,15 +21,7 @@ const openaiStickySessionTTL = time.Hour
 // or group-mapped stage. Missing group, policy service, or model inputs return
 // false; upstream restrictions wait until a provider supplies its final model.
 func (s *Compatible) CheckGroupModelRestriction(ctx context.Context, groupID *int64, requestedModel string) bool {
-	if groupID == nil || s.groupPolicies == nil || requestedModel == "" {
-		return false
-	}
-	mapping := s.groupPolicies.ResolveGroupMapping(ctx, *groupID, requestedModel)
-	billingModel := routing.ModelForRestriction(mapping.RestrictionModelSource, requestedModel, mapping.MappedModel)
-	if billingModel == "" {
-		return false
-	}
-	return s.groupPolicies.IsModelRestricted(ctx, *groupID, billingModel)
+	return isGroupModelRestricted(ctx, s.groupPolicies, groupID, requestedModel)
 }
 
 // resolveGroupRoutingModel returns the group's single-hop routing model for
@@ -66,21 +56,8 @@ func (s *Compatible) UpstreamRoutingModelRestricted(ctx context.Context, groupID
 }
 
 // NeedsUpstreamGroupRestriction reports whether an enabled group policy uses
-// the upstream model stage. Missing inputs or policy read failures return
-// false, and failures are logged for callers diagnosing the unavailable rule.
+// the upstream model stage. Missing inputs return false; policy read failures
+// are logged and fail closed by returning true.
 func (s *Compatible) NeedsUpstreamGroupRestriction(ctx context.Context, groupID *int64) bool {
-	if groupID == nil || s.groupPolicies == nil {
-		return false
-	}
-	ch, err := s.groupPolicies.GetGroupPolicy(ctx, *groupID)
-	if err != nil {
-		// A failed policy read cannot identify an upstream restriction stage. Leave
-		// that gate disabled for this call and retain the error in the warning.
-		slog.Warn("failed to check openai group upstream model restriction", "group_id", *groupID, "error", err)
-		return false
-	}
-	if ch == nil || !ch.RestrictModels {
-		return false
-	}
-	return ch.RestrictionSource() == routing.BillingModelSourceUpstream
+	return needsUpstreamGroupRestriction(ctx, s.groupPolicies, groupID, "failed to check openai group upstream model restriction")
 }

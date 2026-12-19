@@ -80,22 +80,22 @@ func (p mediaHTTPAdapter) AccessVideo(c *gin.Context, endpoint grok.GrokMediaEnd
 	case grok.GrokMediaEndpointVideoContent:
 		result, err = p.h.bindings.Platform.VideoContent(ctx, c, target, id, observe)
 	}
-	feedback := p.h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult
+	selectionPorts := p.h.bindings.Common.Selection
 	if err == nil {
-		feedback(target, grokMediaScheduleModel(target, "", result), true, nil)
+		reportMediaScheduleResult(ctx, selectionPorts, nil, target, grokMediaScheduleModel(target, "", result), true, nil)
 		return
 	}
 	if gatewayhttp.FailoverClientGone(c) {
 		return
 	}
 	if failure, ok := errors.AsType[*failover.UpstreamFailoverError](err); ok {
-		if failure.ShouldReportProviderScheduleFailure() {
-			feedback(target, "", false, nil)
+		if failover.IsProviderFault(failure, failure.StatusCode) {
+			reportMediaScheduleResult(ctx, selectionPorts, nil, target, "", false, nil, failure)
 		}
 		p.h.bindings.Common.Support.HandleFailoverExhausted(c, failure, gatewayhttp.HeartbeatAdjustedWrittenSize(c) != before)
 		return
 	}
-	feedback(target, "", false, nil)
+	reportMediaScheduleResult(ctx, selectionPorts, nil, target, "", false, nil, err)
 	if !gatewayhttp.IsResponseCommitted(c) && gatewayhttp.HeartbeatAdjustedWrittenSize(c) == before {
 		p.Error(c, 502, "upstream_error", "Upstream request failed")
 	}

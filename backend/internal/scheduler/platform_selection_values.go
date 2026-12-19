@@ -78,24 +78,17 @@ func platformScoresFrom(values []CandidateScore, source map[*ScoreProvider]*Flow
 // key. The shared scorer omits nil metadata and supplies known-load deviation;
 // returned platform entries borrow their original flow records and observations.
 func (s *PlatformSelector) scoreCandidates(values []*FlowProvider, loads map[int64]*ProviderLoadInfo, stats *RuntimeStats, weights policy.ScoreWeights, input ScoreInput, now time.Time) ([]PlatformCandidateScore, float64) {
-	seed := make([]PlatformCandidateScore, len(values))
-	for i, a := range values {
-		seed[i] = PlatformCandidateScore{Provider: a}
-	}
-	projected, source := platformScores(seed)
 	lookupModel := input.RoutingModel
 	if lookupModel == "" {
 		lookupModel = input.RequestedModel
 	}
-	providers := make([]*ScoreProvider, len(projected))
-	for i, v := range projected {
-		if v.Provider != nil && s.ports.CanonicalModel != nil && lookupModel != "" {
-			if flow := source[v.Provider]; flow != nil {
-				v.Provider.FeedbackModel = s.ports.CanonicalModel(flow, lookupModel)
-			}
+	var feedbackModel func(*FlowProvider) string
+	if s.ports.CanonicalModel != nil && lookupModel != "" {
+		feedbackModel = func(flow *FlowProvider) string {
+			return s.ports.CanonicalModel(flow, lookupModel)
 		}
-		providers[i] = v.Provider
 	}
+	providers, source := projectFlowScoreProviders(values, feedbackModel)
 	scores, skew := ScoreCandidates(providers, loads, stats, weights, input, now)
 	return platformScoresFrom(scores, source), skew
 }
@@ -132,16 +125,7 @@ func (s *PlatformSelector) weightedOrder(values []PlatformCandidateScore, req Pl
 // configured subscription predicate for nonnil providers, includes nil records
 // in the regular pool, and returns newly allocated pointer slices.
 func (s *PlatformSelector) partitionSubscription(providers []*FlowProvider) ([]*FlowProvider, []*FlowProvider) {
-	subscriptions := make([]*FlowProvider, 0, len(providers))
-	regular := make([]*FlowProvider, 0, len(providers))
-	for _, a := range providers {
-		if a != nil && s.ports.IsSubscription(a) {
-			subscriptions = append(subscriptions, a)
-		} else {
-			regular = append(regular, a)
-		}
-	}
-	return subscriptions, regular
+	return partitionBySubscription(providers, s.ports.IsSubscription)
 }
 
 // TryOrderBounded enables separate sixty-four-call acquisition and database

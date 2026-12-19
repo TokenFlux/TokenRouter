@@ -35,26 +35,8 @@ func (s *Gemini) passesQuotaPrecheck(ctx context.Context, provider *gatewayprovi
 // selectors, invalid IDs, or unavailable reads return false; forcing a platform
 // does not change the group's mode.
 func (s *Gemini) groupUsesAdvancedScheduler(ctx context.Context, groupID *int64) bool {
-	if s == nil || groupID == nil || *groupID <= 0 {
-		return false
-	}
-	if group, ok := requeststate.GroupFromContext(ctx); ok && routing.IsGroupContextValid(group) && group.ID == *groupID {
-		return group.UsesAdvancedScheduler()
-	}
-	if s.schedulerSnapshot != nil {
-		// A snapshot-bound full group read can fail independently of admission.
-		// Continue to the lightweight reader before deciding that advanced mode is unavailable.
-		if group, err := s.readSchedulingGroup(ctx, *groupID); err == nil && group != nil {
-			return group.UsesAdvancedScheduler()
-		}
-	}
-	if s.groupRepo == nil {
-		return false
-	}
-	// A failed lightweight read cannot establish the group's advanced mode. The
-	// false result leaves this request on the auxiliary entry's basic ordering.
-	group, err := s.groupRepo.GetByIDLite(ctx, *groupID)
-	return err == nil && group != nil && group.UsesAdvancedScheduler()
+	group, ok := s.resolveAdvancedSchedulerGroup(ctx, groupID)
+	return ok && group.UsesAdvancedScheduler()
 }
 
 // advancedSchedulerStats returns the bound feedback store or creates one when
@@ -65,10 +47,7 @@ func (s *Gemini) advancedSchedulerStats() *schedulercore.RuntimeStats {
 	if s == nil {
 		return nil
 	}
-	if s.advancedProviderStats == nil {
-		s.advancedProviderStats = schedulercore.NewRuntimeStats(time.Now)
-	}
-	return s.advancedProviderStats
+	return ensureRuntimeStats(&s.advancedProviderStats)
 }
 
 // advancedSchedulerEffectiveSettingsForRequest delegates global settings and
@@ -154,34 +133,7 @@ func (s *Gemini) selectAdvancedGeminiProvider(
 // The supplied model is retained for provider policy, preventing changed
 // full-record eligibility from being hidden by the lightweight candidate.
 func (s *Gemini) hydrateSelectedProvider(ctx context.Context, provider *gatewayprovider.ExecutionProvider) (*gatewayprovider.ExecutionProvider, error) {
-	if provider == nil || s.schedulerSnapshot == nil {
-		return provider, nil
-	}
-	var hydrated *gatewayprovider.ExecutionProvider
-	var err error
-	if s.providerRepo != nil {
-		hydrated, err = s.providerRepo.GetByID(ctx, provider.Record.ID)
-	} else {
-		hydrated, err = readSnapshotProvider(ctx, s.schedulerSnapshot, provider.Record.ID)
-	}
-	if err != nil {
-		return nil, err
-	}
-	if hydrated == nil {
-		return nil, schedulercore.ErrNoAvailableProviders
-	}
-	if input, ok := ctx.Value(selectionRequestKey{}).(selectionRequest); ok {
-		groupID := input.groupID
-		if group, ok := requeststate.GroupFromContext(ctx); ok && group != nil {
-			groupID = &group.ID
-		}
-		model := input.model
-		policy := gatewayprovider.ExecutionModelPolicy(hydrated)
-		if !openAIStickyProviderMatchesGroup(hydrated, groupID) || !policy.Schedulable(ctx, model) || !policy.Supports(ctx, model) {
-			return nil, schedulercore.ErrNoAvailableProviders
-		}
-	}
-	return hydrated, nil
+	return hydrateValidatedProvider(ctx, s.schedulerSnapshot, s.providerRepo, provider, nil)
 }
 
 // listSchedulableProvidersOnce reads the positive group's candidates through
@@ -189,17 +141,7 @@ func (s *Gemini) hydrateSelectedProvider(ctx context.Context, provider *gatewayp
 // platform set, while absent or nonpositive group IDs return nil without
 // querying providers.
 func (s *Gemini) listSchedulableProvidersOnce(ctx context.Context, groupID *int64, platform string, hasForcePlatform bool) ([]gatewayprovider.ExecutionProvider, error) {
-	if groupID == nil || *groupID <= 0 {
-		return nil, nil
-	}
-	if s.schedulerSnapshot != nil {
-		providers, _, err := readSnapshotProviders(ctx, s.schedulerSnapshot, groupID, platform, hasForcePlatform)
-		return providers, err
-	}
-	if platform == "" {
-		return s.providerRepo.ListSchedulableByGroupIDAndPlatforms(ctx, *groupID, capability.ProviderPlatforms())
-	}
-	return s.providerRepo.ListSchedulableByGroupIDAndPlatform(ctx, *groupID, platform)
+	return readSchedulableProviderPool(ctx, s.schedulerSnapshot, s.providerRepo, groupID, platform, hasForcePlatform)
 }
 
 // HasAntigravityProviders reports whether the group has any schedulable
@@ -349,34 +291,19 @@ func (s *Gemini) SelectProviderForAIStudioEndpoints(ctx context.Context, groupID
 // lightweight repository reads are tried; unavailable or failed lookups return
 // false.
 func (s *Gemini) resolveAdvancedSchedulerGroup(ctx context.Context, groupID *int64) (*routing.Group, bool) {
-	if s == nil || groupID == nil || *groupID <= 0 {
+	if s == nil {
 		return nil, false
 	}
-	if group, ok := requeststate.GroupFromContext(ctx); ok && routing.IsGroupContextValid(group) && group.ID == *groupID {
-		return group, true
+	var readLite func(context.Context, int64) (*routing.Group, error)
+	if s.groupRepo != nil {
+		readLite = s.groupRepo.GetByIDLite
 	}
-	if s.schedulerSnapshot != nil {
-		// A snapshot-bound full group read can fail independently of admission.
-		// Continue to the lightweight reader before deciding that advanced mode is unavailable.
-		if group, err := s.readSchedulingGroup(ctx, *groupID); err == nil && group != nil {
-			return group, true
-		}
-	}
-	if s.groupRepo == nil {
-		return nil, false
-	}
-	// Auxiliary preparation accepts group data only after a successful read. A
-	// false result keeps the caller from installing this returned record as its request group.
-	group, err := s.groupRepo.GetByIDLite(ctx, *groupID)
-	return group, err == nil && group != nil
+	return resolveSchedulingGroupForMode(ctx, groupID, s.schedulerSnapshot != nil, s.readSchedulingGroup, readLite)
 }
 
 // readSchedulingGroup reads the full group settings used by Gemini advanced
 // mode. An absent group repository returns nil without error so optional
 // group-setting resolution can use its missing-group behavior.
 func (s *Gemini) readSchedulingGroup(ctx context.Context, id int64) (*routing.Group, error) {
-	if s.groupRepo == nil {
-		return nil, nil
-	}
-	return s.groupRepo.GetByID(ctx, id)
+	return readSchedulingGroupByID(ctx, s.groupRepo, id)
 }

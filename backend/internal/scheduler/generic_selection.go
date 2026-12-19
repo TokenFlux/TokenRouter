@@ -310,8 +310,6 @@ type GenericSelector struct {
 // eligibility check, with genericCandidateAccepted representing no rejection.
 type genericCandidateRejection uint8
 
-type selectionRoutePlanKey struct{}
-
 // IsPrivacySet reports the provider metadata's resolved privacy qualification
 // flag.
 func (a *FlowProvider) IsPrivacySet() bool { return a.PrivacySet }
@@ -392,7 +390,9 @@ func (s *GenericSelector) Select(ctx context.Context, input SelectionInput) (*Fl
 		return nil, fmt.Errorf("%w supporting model: %s (group model restriction)", ErrNoAvailableProviders, requestedModel)
 	}
 	routingModel := requestedModel
-	if group != nil && requestedModel != "" && s.ports.GroupMappedModelForProviderLayer != nil {
+	if mapped := strings.TrimSpace(input.RoutePlan.Models().GroupMappedModel); mapped != "" {
+		routingModel = mapped
+	} else if group != nil && requestedModel != "" && s.ports.GroupMappedModelForProviderLayer != nil {
 		if mapped := strings.TrimSpace(s.ports.GroupMappedModelForProviderLayer(ctx, requestedModel)); mapped != "" {
 			routingModel = mapped
 		}
@@ -462,7 +462,13 @@ func (s *GenericSelector) Select(ctx context.Context, input SelectionInput) (*Fl
 		maps.Copy(localExcluded, excludedIDs)
 
 		for {
-			provider, err := s.selectRoutes(ctx, groupID, sessionHash, requestedModel, localExcluded)
+			provider, err := s.selectRoutes(ctx, SelectionInput{
+				RoutePlan:      input.RoutePlan,
+				GroupID:        groupID,
+				SessionHash:    sessionHash,
+				RequestedModel: requestedModel,
+				ExcludedIDs:    localExcluded,
+			})
 			if err != nil {
 				return nil, err
 			}
@@ -529,14 +535,7 @@ func (s *GenericSelector) Select(ctx context.Context, input SelectionInput) (*Fl
 		providerByID[providers[i].ID] = &providers[i]
 	}
 	isExcluded := func(providerID int64) bool {
-		if pin := RetryProvider(ctx); pin != 0 && pin != providerID {
-			return true
-		}
-		if excludedIDs == nil {
-			return false
-		}
-		_, excluded := excludedIDs[providerID]
-		return excluded
+		return isCandidateExcluded(providerID, RetryProvider(ctx), excludedIDs)
 	}
 	// The adapter enables this stage only with an available group ID. All
 	// load-aware pools then evaluate each provider's final upstream model under
@@ -759,17 +758,11 @@ func (s *GenericSelector) Select(ctx context.Context, input SelectionInput) (*Fl
 				return nil, ErrNoAvailableProviders
 			}
 
-			routingLoads := make([]ProviderWithConcurrency, 0, len(routingCandidates))
-			for _, acc := range routingCandidates {
-				routingLoads = append(routingLoads, ProviderWithConcurrency{
-					ID:             acc.ID,
-					MaxConcurrency: acc.EffectiveLoadFactor(),
-				})
-			}
+			routingLoads := buildOpenAIProviderLoadRequest(routingCandidates)
 			// A routed batch read failure leaves load samples unknown. Basic selection
 			// synthesizes zero load; advanced scoring uses its neutral missing-load
 			// factor.
-			routingLoadMap, _ := s.concurrencyService.GetProvidersLoadBatch(ctx, routingLoads)
+			routingLoadMap := fetchProviderLoadMap(ctx, s.concurrencyService, routingLoads)
 
 			var routingAvailable []FlowLoad
 			for _, acc := range routingCandidates {
@@ -1032,13 +1025,7 @@ func (s *GenericSelector) Select(ctx context.Context, input SelectionInput) (*Fl
 		return nil, ErrNoAvailableProviders
 	}
 
-	providerLoads := make([]ProviderWithConcurrency, 0, len(candidates))
-	for _, acc := range candidates {
-		providerLoads = append(providerLoads, ProviderWithConcurrency{
-			ID:             acc.ID,
-			MaxConcurrency: acc.EffectiveLoadFactor(),
-		})
-	}
+	providerLoads := buildOpenAIProviderLoadRequest(candidates)
 
 	// If ordinary load observations fail, advanced scoring keeps unknown samples
 	// and basic acquisition uses priority/LRU order. Neither path treats that
@@ -1467,29 +1454,11 @@ func shortFlowSessionHash(sessionHash string) string {
 	return sessionHash[:8]
 }
 
-// SelectionRoutePlanFromContext returns the route plan carried through ctx by
-// SelectOnly when SelectionInput supplied a non-empty plan.
-func SelectionRoutePlanFromContext(ctx context.Context) (routing.RoutePlan, bool) {
-	if ctx == nil {
-		return routing.RoutePlan{}, false
-	}
-	plan, ok := ctx.Value(selectionRoutePlanKey{}).(routing.RoutePlan)
-	return plan, ok
-}
-
 // SelectOnly returns a provider after routing, eligibility, and execution
-// hydration with select-only context. It preserves any non-empty RoutePlan from
-// input on the context passed to route selection. The production adapter skips
-// capacity and session registration under select-only context; selection can
-// still read or write session bindings.
+// hydration with select-only context. It forwards input.RoutePlan directly to
+// route selection and any delegated advanced Select call. The production
+// adapter skips capacity and session registration under select-only context;
+// selection can still read or write session bindings.
 func (s *GenericSelector) SelectOnly(ctx context.Context, input SelectionInput) (*FlowProvider, error) {
-	ctx = WithSelectOnly(ctx)
-	if input.RoutePlan.GroupID() != 0 ||
-		input.RoutePlan.ClientProtocol() != "" ||
-		input.RoutePlan.ReasoningEffort() != "" ||
-		input.RoutePlan.Models() != (routing.ModelChain{}) ||
-		len(input.RoutePlan.AllowedProtocols()) > 0 {
-		ctx = context.WithValue(ctx, selectionRoutePlanKey{}, input.RoutePlan)
-	}
-	return s.selectRoutes(ctx, input.GroupID, input.SessionHash, input.RequestedModel, input.ExcludedIDs)
+	return s.selectRoutes(WithSelectOnly(ctx), input)
 }

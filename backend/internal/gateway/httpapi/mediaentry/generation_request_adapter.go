@@ -213,7 +213,7 @@ func (p *generationRequestAdapter) ForwardGeneration(ctx context.Context, _ gate
 	outcome := gatewaygeneration.GenerationOutcome{Result: result, Err: err, OutputChanged: after != p.writerBefore}
 	if failure, ok := errors.AsType[*failover.UpstreamFailoverError](err); ok {
 		outcome.Failure = failure.RetryFailure()
-		outcome.ReportFailure = failure.ShouldReportProviderScheduleFailure()
+		outcome.ReportFailure = failover.IsProviderFault(failure, failure.StatusCode)
 	}
 	if imageErr, ok := errors.AsType[*openai.OpenAIImagesUpstreamError](err); ok {
 		outcome.ImageError = true
@@ -234,19 +234,22 @@ func (p *generationRequestAdapter) ForwardGeneration(ctx context.Context, _ gate
 func (p *generationRequestAdapter) ReportGeneration(ctx context.Context, _ gatewaygeneration.GenerationSelection, result *gatewayexecution.Observation, success bool, err error) {
 	// Client cancellation does not reflect provider health; skip negative
 	// feedback for both Grok and OpenAI media targets.
-	if !success && (errors.Is(err, context.Canceled) || (ctx != nil && ctx.Err() != nil)) {
+	if !success && ctx != nil && ctx.Err() != nil {
+		return
+	}
+	if p.selection == nil {
 		return
 	}
 	provider := p.selection.Provider
+	model := attemptsupport.OpenAIProviderScheduleModel(p.c, provider, p.requestModel, false, result)
 	if p.usesGrok() {
-		p.h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult(provider, grokMediaScheduleModel(provider, p.routingModel, result), success, nil)
-		return
+		model = grokMediaScheduleModel(provider, p.routingModel, result)
 	}
 	if success {
-		p.h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult(provider, attemptsupport.OpenAIProviderScheduleModel(p.c, provider, p.requestModel, false, result), true, nil)
+		reportMediaScheduleResult(ctx, p.h.bindings.Common.Selection, p.selection, provider, model, true, nil)
 		return
 	}
-	p.h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult(provider, attemptsupport.OpenAIProviderScheduleModel(p.c, provider, p.requestModel, false, result), false, nil, err)
+	reportMediaScheduleResult(ctx, p.h.bindings.Common.Selection, p.selection, provider, model, false, nil, err)
 }
 
 // SwitchGeneration records provider-transition feedback for the retained
@@ -393,14 +396,14 @@ func (p *generationRequestAdapter) CompleteGeneration(ctx context.Context, _ gat
 // not read Gin state.
 func (p *generationRequestAdapter) completeImages(result *gatewayexecution.Observation) {
 	h, c, apiKey, provider, requestModel, parsed, body, subscription, subject, groupMapping := p.h, p.c, p.apiKey, p.selection.Provider, p.requestModel, p.parsed, p.body, p.subscription, p.subject, p.groupMapping
+	var ttftMs *int
 	if result != nil {
 		if provider.Record.Platform == capability.PlatformOpenAI && provider.Record.Type == capability.ProviderTypeOAuth {
 			h.bindings.Common.Selection.UpdateCodexUsageSnapshotFromHeaders(c.Request.Context(), provider.Record.ID, result.ResponseHeaders)
 		}
-		h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult(provider, attemptsupport.OpenAIProviderScheduleModel(c, provider, requestModel, false, result), true, result.Timings.TTFTMs())
-	} else {
-		h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult(provider, attemptsupport.OpenAIProviderScheduleModel(c, provider, requestModel, false, result), true, nil)
+		ttftMs = result.Timings.TTFTMs()
 	}
+	reportMediaScheduleResult(c.Request.Context(), h.bindings.Common.Selection, p.selection, provider, attemptsupport.OpenAIProviderScheduleModel(c, provider, requestModel, false, result), true, ttftMs)
 
 	userAgent := c.GetHeader("User-Agent")
 	clientIP := clientip.GetClientIP(c)

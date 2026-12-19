@@ -1241,11 +1241,9 @@ func (s *PlatformSelector) SelectByLoadBalance(
 	loadReq := make([]ProviderWithConcurrency, 0, len(providers))
 	for i := range providers {
 		provider := &providers[i]
-		if req.ExcludedIDs != nil {
-			if _, excluded := req.ExcludedIDs[provider.ID]; excluded {
-				filterStats.Exclude("excluded")
-				continue
-			}
+		if isCandidateExcluded(provider.ID, 0, req.ExcludedIDs) {
+			filterStats.Exclude("excluded")
+			continue
 		}
 		if !s.ports.MatchesGroup(provider, req.GroupID) {
 			filterStats.Exclude("group_mismatch")
@@ -1285,15 +1283,7 @@ func (s *PlatformSelector) SelectByLoadBalance(
 		return nil, 0, 0, 0, s.ports.Unavailable(ctx, req.RequestedModel, req.routingModel(), false, filterStats.Summary(""), allProviders)
 	}
 
-	loadMap := map[int64]*ProviderLoadInfo{}
-	if s.concurrency != nil {
-		// Load observation failure leaves the empty map in place. Shared scoring
-		// treats unknown load neutrally and later physical acquisition decides
-		// capacity.
-		if batchLoad, loadErr := s.concurrency.GetProvidersLoadBatch(ctx, loadReq); loadErr == nil {
-			loadMap = batchLoad
-		}
-	}
+	loadMap := fetchProviderLoadMap(ctx, s.concurrency, loadReq)
 
 	if req.SubscriptionPriority {
 		subscriptionProviders, regularProviders := s.partitionSubscription(filtered)
