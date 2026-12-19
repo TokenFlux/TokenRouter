@@ -1,4 +1,5 @@
 import { i18n, getLocale } from '@/i18n'
+import { getBrowserTimezone } from './timezone'
 
 /**
  * format.ts formats dates, elapsed time, numeric counts, and reasoning effort for
@@ -274,24 +275,11 @@ export function parseDateTimeLocalInput(value: string): number | null {
 }
 
 /**
- * getBrowserTimeZone reads the browser's resolved IANA timezone identifier. An empty
- * resolved timezone or an exception from Intl returns UTC, providing callers a nonempty
- * label for local-time context.
+ * getBrowserTimeZone delegates to getBrowserTimezone so timezone resolution and
+ * UTC fallback remain defined in one place.
  */
 export function getBrowserTimeZone(): string {
-  try {
-    /**
-     * Some Intl environments return an empty timezone identifier; UTC provides a usable
-     * label when browser timezone information is unavailable.
-     */
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
-  } catch {
-    /**
-     * Intl access can fail in the current environment; return UTC so timezone labeling
-     * remains available to the date controls.
-     */
-    return 'UTC'
-  }
+  return getBrowserTimezone()
 }
 
 /**
@@ -411,6 +399,57 @@ export function formatTokensK(tokens: number): string {
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`
   if (tokens >= 1000) return `${(tokens / 1000).toFixed(1)}K`
   return Math.round(tokens).toString()
+}
+
+/**
+ * formatCacheTokens renders cache token counts with uppercase K or M and one
+ * fractional digit (reusing formatTokensK), formatting values below one thousand
+ * in the active application locale.
+ */
+export function formatCacheTokens(tokens: number): string {
+  if (tokens >= 1000) return formatTokensK(tokens)
+  return formatNumberLocaleString(tokens)
+}
+
+/**
+ * formatMultiplier renders a multiplier with up to four fractional digits and at
+ * least two for values at or above 0.0001. Smaller values use two significant
+ * digits through toPrecision, including negative inputs.
+ */
+export function formatMultiplier(val: number): string {
+  if (val < 0.0001) return val.toPrecision(2)
+  return val.toFixed(4).replace(/(\.\d{2}\d*?)0+$/, '$1')
+}
+
+/**
+ * formatCompactTokenCount formats token counts using lowercase k and m suffixes
+ * in the browser locale. Scaled values below one hundred keep at most one
+ * decimal; larger scaled values and unscaled counts round to integers.
+ */
+export function formatCompactTokenCount(value: number): string {
+  const compact = (divided: number): string =>
+    new Intl.NumberFormat(undefined, {
+      maximumFractionDigits: divided >= 100 ? 0 : 1,
+    }).format(divided)
+  if (value >= 1_000_000) {
+    return `${compact(value / 1_000_000)}m`
+  }
+  if (value >= 1_000) {
+    return `${compact(value / 1_000)}k`
+  }
+  return new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 }).format(value)
+}
+
+/**
+ * formatCompactTokenRange renders token bounds with lowercase compact units.
+ * Nullish upper bounds produce a plus suffix; numeric bounds, including zero,
+ * produce a hyphen-separated lower-to-upper interval using the supplied order.
+ */
+export function formatCompactTokenRange(minTokens: number, maxTokens?: number | null): string {
+  if (typeof maxTokens !== 'number') {
+    return `${formatCompactTokenCount(minTokens)}+`
+  }
+  return `${formatCompactTokenCount(minTokens)}-${formatCompactTokenCount(maxTokens)}`
 }
 
 /**

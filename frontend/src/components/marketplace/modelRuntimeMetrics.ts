@@ -4,6 +4,7 @@ import type {
   MarketplaceModelRuntimeMetricsSummary,
   MarketplaceRuntimeMetricKey,
 } from '@/api/marketplace.types'
+import { getBrowserTimezone } from '@/utils/timezone'
 
 // modelRuntimeMetrics.ts provides range resolvers, bucket alignment, metric
 // formatters, and a bounded client-side TTL cache for marketplace model runtime
@@ -70,15 +71,8 @@ const addLocalDays = (date: Date, days: number): Date => {
 }
 
 // resolveBrowserTimezone returns the browser's IANA timezone identifier or UTC
-// when Intl does not report one.
-export const resolveBrowserTimezone = (): string => {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
-  } catch {
-    // Fallback to UTC in restricted environments without Intl timezone metadata.
-    return 'UTC'
-  }
-}
+// via the shared timezone helper.
+export const resolveBrowserTimezone = (): string => getBrowserTimezone()
 
 // resolvePresetMetricsRange converts a shortcut preset into aligned local bounds
 // and DateRangePicker strings.

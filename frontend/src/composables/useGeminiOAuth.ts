@@ -2,7 +2,7 @@ import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
-import type { GeminiOAuthCapabilities } from '@/api/admin/gemini'
+import type { GeminiOAuthCapabilities, GeminiTokenInfo } from '@/api/admin/gemini'
 
 // useGeminiOAuth.ts prepares Gemini authorization requests and provider
 // credential records. Project, OAuth type, and tier selections accompany the
@@ -10,24 +10,7 @@ import type { GeminiOAuthCapabilities } from '@/api/admin/gemini'
 // storage and optional capability lookup failures leave capability data
 // unavailable.
 
-// GeminiTokenInfo represents token and account fields returned by Gemini
-// authorization.
-export interface GeminiTokenInfo {
-  access_token?: string // API access credential.
-  refresh_token?: string // Token refresh credential.
-  token_type?: string // Access token scheme.
-  scope?: string // Granted permission scopes.
-  // expires_at uses Unix seconds when numeric. buildCredentials also accepts nonblank
-  // strings, trimming and storing them without checking that they encode a timestamp.
-  expires_at?: number | string // Credential expiration timestamp.
-  project_id?: string // Selected cloud project.
-  oauth_type?: string // Selected OAuth mode.
-  tier_id?: string // Selected subscription tier.
-  // extra carries response metadata whose object reference is returned
-  // directly by buildExtraInfo for the caller to use.
-  extra?: Record<string, unknown> // Additional response metadata.
-  [key: string]: unknown // Additional response fields.
-}
+export type { GeminiTokenInfo }
 
 // useGeminiOAuth exposes reactive authorization fields and request helpers
 // for the provider form. Call it during component setup with an active
@@ -137,8 +120,7 @@ export function useGeminiOAuth() {
       const trimmedTierID = params.tierId?.trim()
       if (trimmedTierID) payload.tier_id = trimmedTierID
 
-      const tokenInfo = await adminAPI.gemini.exchangeCode(payload as any)
-      return tokenInfo as GeminiTokenInfo
+      return await adminAPI.gemini.exchangeCode(payload as any)
     } catch (err: any) {
       // Preserve specific server diagnostic messages (activation links,
       // verification URLs, and same-session Project ID guidance) when present.

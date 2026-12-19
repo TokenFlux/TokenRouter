@@ -64,7 +64,7 @@ import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import { extractI18nErrorMessage } from '@/utils/apiError'
 import { isMobileDevice } from '@/utils/device'
-import { paymentAPI } from '@/api/payment'
+import { usePaymentStore } from '@/stores/payment'
 
 /**
  * StripePopupView.vue initializes a wallet checkout after a same-origin opener supplies
@@ -111,6 +111,7 @@ const DEFAULT_METHOD_COLOR = '#635bff'
 
 const { t } = useI18n()
 const route = useRoute()
+const paymentStore = usePaymentStore()
 
 // The popup reads order identity and its selected wallet from route data before waiting for
 // the opener to supply SDK credentials.
@@ -264,22 +265,23 @@ function stopPolling() {
 }
 
 /**
- * pollOrderStatus fetches the order through paymentAPI using the shared client's
- * authentication, token refresh, and locale interceptors. It rejects overlapping ticks,
- * switches PROCESSING to the slower cadence, and stops polling for payment-success or
- * terminal failure statuses. HTTP failures and exceptions leave the next interval
- * available to retry. PAID and RECHARGING display payment success, while the backend
- * remains responsible for fulfillment; the popup schedules closing after accepting
- * that success state.
+ * pollOrderStatus refreshes the routed order through paymentStore.pollOrderStatus,
+ * reusing the shared store polling contract while rejecting overlapping ticks.
+ * PROCESSING switches to the slower cadence, and terminal payment-success or
+ * failure statuses stop polling. PAID and RECHARGING display payment success,
+ * while the backend remains responsible for fulfillment; the popup schedules
+ * closing after accepting that success state.
  */
 async function pollOrderStatus() {
+  const numericOrderId = Number(orderId)
   // Polling can outlast its interval, so the in-flight guard keeps subsequent ticks from
   // issuing overlapping requests for this order.
-  if (pollInFlight) return
+  if (!numericOrderId || pollInFlight) return
   pollInFlight = true
   try {
-    const res = await paymentAPI.getOrder(orderId)
-    const status = res.data?.status
+    const order = await paymentStore.pollOrderStatus(numericOrderId)
+    if (!order) return
+    const status = order.status
     if (status === 'PROCESSING') {
       hint.value = t('payment.result.processing')
       startPolling(PROCESSING_POLL_INTERVAL_MS)
@@ -291,8 +293,6 @@ async function pollOrderStatus() {
       stopPolling()
       error.value = status === 'CANCELLED' ? t('payment.qr.cancelled') : t('payment.qr.expired')
     }
-  } catch {
-    /* A failed lookup leaves the interval running so the next scheduled tick can observe this order again. */
   } finally {
     pollInFlight = false
   }

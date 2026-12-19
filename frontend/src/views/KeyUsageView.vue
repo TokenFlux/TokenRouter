@@ -648,6 +648,7 @@ import Icon from '@/components/icons/Icon.vue'
 import { useTheme } from '@/composables/useTheme'
 import { fetchGatewayKeyUsage } from '@/api/usage'
 import { formatDateLocalInput } from '@/utils/format'
+import { getBrowserTimezone } from '@/utils/timezone'
 import { sanitizeUrl } from '@/utils/url'
 
 // KeyUsageView.vue queries API-key usage and displays quota, billing availability, reset
@@ -1391,19 +1392,6 @@ function formatDate(iso: string | null | undefined): string {
   const d = new Date(iso)
   const loc = locale.value
   return d.toLocaleDateString(loc, { year: 'numeric', month: 'long', day: 'numeric' })
-}
-
-// getBrowserTimezone reads the browser's IANA timezone with UTC as its default. Empty
-// timezone results and Intl failures both use UTC so every key query carries a timezone
-// value.
-function getBrowserTimezone(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
-  } catch {
-    // Use UTC if timezone discovery fails so the date query still supplies an
-    // interpretation for calendar-based usage buckets.
-    return 'UTC'
-  }
 }
 
 // fetchUsage requests key usage with bearer authorization, selected date parameters, and

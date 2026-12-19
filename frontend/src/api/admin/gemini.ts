@@ -61,7 +61,7 @@ export type GeminiTokenInfo = {
   token_type?: string // Authorization scheme name.
   scope?: string // Requested access scope.
   expires_in?: number // Lifetime in seconds.
-  expires_at?: number // Recorded expiration timestamp.
+  expires_at?: number | string // Recorded expiration timestamp (Unix seconds or trimmed string).
   project_id?: string // Recorded project id.
   oauth_type?: string // Recorded oauth type.
   tier_id?: string // Recorded tier id.

@@ -207,6 +207,7 @@ import DateRangePicker from '@/components/common/DateRangePicker.vue'
 import OrderStatusBadge from '@/components/payment/OrderStatusBadge.vue'
 import type { Column } from '@/components/common/table/types'
 import { useAppStore } from '@/stores/app'
+import { getBrowserTimezone } from '@/utils/timezone'
 import {
   affiliatesAPI,
   type AffiliateInviteRecord,
@@ -378,19 +379,6 @@ function loadInitialSortState(): {
 // event before record reloads.
 const sortState = reactive(loadInitialSortState())
 
-// userTimezone returns the browser's resolved timezone for date-range interpretation by
-// the endpoint. If Intl resolution throws, UTC is supplied so record queries still
-// contain a usable timezone identifier for the request.
-function userTimezone(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone
-  } catch {
-    // Use UTC when the browser cannot resolve its timezone so the endpoint still
-    // receives a concrete zone for date-range interpretation.
-    return 'UTC'
-  }
-}
-
 // buildParams combines pagination, trimmed search, date filters, sort, and browser
 // timezone. Empty search and date values become undefined so the selected endpoint
 // receives optional conditions for the current record list.
@@ -403,7 +391,7 @@ function buildParams(): ListAffiliateRecordsParams {
     end_at: filters.end_at || undefined,
     sort_by: sortState.sort_by,
     sort_order: sortState.sort_order,
-    timezone: userTimezone(),
+    timezone: getBrowserTimezone(),
   }
 }
 
