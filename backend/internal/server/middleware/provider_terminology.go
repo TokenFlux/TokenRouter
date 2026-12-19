@@ -2,11 +2,11 @@ package middleware
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/gin-gonic/gin/binding"
 
 	response "github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
@@ -15,15 +15,15 @@ import (
 // downstream request binding.
 // Selected administrator resources use provider field names for local
 // identifiers while nested upstream credentials can still contain account
-// fields. Query keys and top-level JSON keys are checked before handlers bind
-// input, and accepted JSON bytes are replayed from Gin's cache for the next
-// binder.
+// fields. Query keys and top-level JSON object keys are checked before handlers
+// bind input, and accepted JSON bytes are restored for the next binder.
 //
 // The check recognizes exact account or accounts components separated by
 // underscores. It chooses resource sections from the path after removing the
 // administrator prefix, so route assembly determines where this middleware is
-// installed. Invalid JSON and detected legacy keys abort with 400; ordinary
-// binding after validation reads the same cached body bytes.
+// installed. Empty or whitespace-only bodies (including chunked requests with
+// ContentLength == -1) and top-level JSON arrays pass through untouched. Invalid
+// JSON and detected legacy keys abort with 400.
 
 // ProviderTerminology rejects legacy query keys and top-level JSON fields for
 // selected administrator resource sections. Mount it on the intended
@@ -31,10 +31,10 @@ import (
 // not independently authenticate or require that prefix. Matching uses exact
 // account or accounts underscore components.
 //
-// Nested JSON keys remain available to upstream credential payloads. Nonempty
-// JSON bodies are bound into a map first, with malformed input or legacy keys
-// aborting at 400; accepted body bytes are restored from Gin's cache before
-// downstream ordinary binding.
+// Nested JSON keys remain available to upstream credential payloads and are not
+// recursively decoded. Nonempty JSON object bodies are inspected with
+// json.RawMessage values so only top-level keys are parsed; accepted body bytes
+// are restored before downstream ordinary binding.
 func ProviderTerminology() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		path := strings.TrimPrefix(c.Request.URL.Path, "/api/v1/admin/")
@@ -63,12 +63,38 @@ func ProviderTerminology() gin.HandlerFunc {
 				return
 			}
 		}
-		// Inspect top-level JSON fields before the handler binds its request type.
-		// Nested credential objects remain outside this local identifier terminology
-		// check.
+		// Inspect top-level JSON object keys before the handler binds its request
+		// type. Nested credential objects remain outside this local identifier check.
 		if c.ContentType() == "application/json" && c.Request.Body != nil && c.Request.ContentLength != 0 {
-			var fields map[string]any
-			if err := c.ShouldBindBodyWith(&fields, binding.JSON); err != nil {
+			var body []byte
+			if cached, ok := c.Get(gin.BodyBytesKey); ok {
+				if raw, ok := cached.([]byte); ok {
+					body = raw
+				}
+			}
+			if body == nil {
+				var err error
+				body, err = io.ReadAll(c.Request.Body)
+				if err != nil {
+					response.BadRequest(c, "Invalid request: "+err.Error())
+					c.Abort()
+					return
+				}
+				c.Set(gin.BodyBytesKey, body)
+			}
+			restoreBody := func() {
+				c.Request.Body = io.NopCloser(bytes.NewReader(body))
+			}
+			trimmed := bytes.TrimSpace(body)
+			if len(trimmed) == 0 || trimmed[0] == '[' {
+				// Chunked empty bodies (ContentLength == -1) and top-level JSON arrays
+				// have no top-level object keys; restore bytes and let the handler bind.
+				restoreBody()
+				c.Next()
+				return
+			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(trimmed, &fields); err != nil {
 				response.BadRequest(c, "Invalid request: "+err.Error())
 				c.Abort()
 				return
@@ -79,14 +105,7 @@ func ProviderTerminology() gin.HandlerFunc {
 					return
 				}
 			}
-			// ShouldBindBodyWith has consumed the original reader while retaining its
-			// bytes in Gin's cache. Replay those bytes so a later ordinary JSON binder
-			// receives the same payload.
-			if raw, ok := c.Get(gin.BodyBytesKey); ok {
-				if body, ok := raw.([]byte); ok {
-					c.Request.Body = io.NopCloser(bytes.NewReader(body))
-				}
-			}
+			restoreBody()
 		}
 		c.Next()
 	}

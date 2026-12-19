@@ -50,6 +50,7 @@ func TestJWTValidationMiddlewareMatrix(t *testing.T) {
 			for _, tc := range []struct {
 				name           string                    // validation scenario name
 				configure      func(*jwtValidationProbe) // fixture outcome changes
+				status         int                       // expected rejection status (defaults to 401)
 				code           string                    // expected rejection code
 				message        string                    // expected rejection message
 				events         []string                  // expected dependency sequence
@@ -97,7 +98,8 @@ func TestJWTValidationMiddlewareMatrix(t *testing.T) {
 						p.userErr = errors.New("account unavailable")
 						p.user.Status = "disabled"
 					},
-					code: "USER_NOT_FOUND", message: "User not found",
+					status: http.StatusServiceUnavailable,
+					code:   "SERVICE_UNAVAILABLE", message: "Authentication service temporarily unavailable",
 					events: []string{"validate", "user"},
 				},
 				{
@@ -274,7 +276,10 @@ func TestJWTValidationMiddlewareMatrix(t *testing.T) {
 					}
 
 					code, message := tc.code, tc.message
-					status := http.StatusUnauthorized
+					status := tc.status
+					if status == 0 {
+						status = http.StatusUnauthorized
+					}
 					if tc.adminForbidden && entry != "panel" {
 						code, message = "FORBIDDEN", "Admin access required"
 						status = http.StatusForbidden

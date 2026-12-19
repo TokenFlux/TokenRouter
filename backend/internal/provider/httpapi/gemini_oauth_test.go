@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	response "github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
 
 // gemini_oauth_test.go exercises Gemini OAuth HTTP request validation,
@@ -117,4 +118,67 @@ func TestGeminiOAuthHandlerExchangeCodeForwardsProjectID(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 	require.Equal(t, "my-gcp-proj", body.Data.ProjectID)
+}
+
+// TestDeriveGeminiRedirectURI checks Origin precedence, trusted captured origin,
+// and rejection of unverified forwarded headers when no middleware snapshot is set.
+func TestDeriveGeminiRedirectURI(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	for _, tc := range []struct {
+		name           string // scenario display name
+		requestURL     string // incoming request URL
+		originHeader   string // explicit Origin header
+		capturedOrigin string // origin injected by RequestOrigin middleware
+		capturedHTTPS  bool   // HTTPS flag injected by RequestOrigin middleware
+		forwardedHost  string // raw X-Forwarded-Host header
+		forwardedProto string // raw X-Forwarded-Proto header
+		want           string // expected derived redirect URI
+	}{
+		{
+			name:         "origin header wins",
+			requestURL:   "http://internal.test/start",
+			originHeader: "https://console.example.com/",
+			want:         "https://console.example.com/auth/callback",
+		},
+		{
+			name:           "untrusted forwarded headers ignored",
+			requestURL:     "http://internal.test/start",
+			forwardedHost:  "evil.example.com",
+			forwardedProto: "https",
+			want:           "http://internal.test/auth/callback",
+		},
+		{
+			name:           "trusted captured origin honored",
+			requestURL:     "http://internal.test/start",
+			capturedOrigin: "https://public.example.com",
+			capturedHTTPS:  true,
+			forwardedHost:  "evil.example.com",
+			forwardedProto: "http",
+			want:           "https://public.example.com/auth/callback",
+		},
+		{
+			name:       "direct https without forwarded headers",
+			requestURL: "https://direct.example.com/start",
+			want:       "https://direct.example.com/auth/callback",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, tc.requestURL, nil)
+			if tc.originHeader != "" {
+				c.Request.Header.Set("Origin", tc.originHeader)
+			}
+			if tc.forwardedHost != "" {
+				c.Request.Header.Set("X-Forwarded-Host", tc.forwardedHost)
+			}
+			if tc.forwardedProto != "" {
+				c.Request.Header.Set("X-Forwarded-Proto", tc.forwardedProto)
+			}
+			if tc.capturedOrigin != "" {
+				response.SetRequestOrigin(c, tc.capturedOrigin, tc.capturedHTTPS)
+			}
+			require.Equal(t, tc.want, deriveGeminiRedirectURI(c))
+		})
+	}
 }

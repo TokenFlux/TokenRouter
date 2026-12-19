@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -48,4 +49,60 @@ func TestProviderTerminologyBoundary(t *testing.T) {
 			require.Equal(t, tc.status, recorder.Code)
 		})
 	}
+}
+
+// TestProviderTerminologyChunkedEmptyAndTopLevelArray verifies that chunked
+// empty JSON bodies (ContentLength == -1) and top-level JSON arrays pass
+// through with their bytes preserved for downstream handlers, while invalid
+// JSON still returns 400.
+func TestProviderTerminologyChunkedEmptyAndTopLevelArray(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	t.Run("chunked empty body", func(t *testing.T) {
+		engine := gin.New()
+		engine.Use(ProviderTerminology())
+		var downstreamBody string
+		engine.POST("/api/v1/admin/providers", func(c *gin.Context) {
+			raw, err := io.ReadAll(c.Request.Body)
+			require.NoError(t, err)
+			downstreamBody = string(raw)
+			c.Status(http.StatusNoContent)
+		})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/providers", io.NopCloser(strings.NewReader("   ")))
+		req.ContentLength = -1
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusNoContent, rec.Code)
+		require.Equal(t, "   ", downstreamBody)
+	})
+
+	t.Run("top-level JSON array", func(t *testing.T) {
+		engine := gin.New()
+		engine.Use(ProviderTerminology())
+		var got []int
+		engine.POST("/api/v1/admin/providers", func(c *gin.Context) {
+			require.NoError(t, c.ShouldBindJSON(&got))
+			c.Status(http.StatusOK)
+		})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/providers", strings.NewReader(`[1,2,3]`))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Equal(t, []int{1, 2, 3}, got)
+	})
+
+	t.Run("invalid JSON still rejected", func(t *testing.T) {
+		engine := gin.New()
+		engine.Use(ProviderTerminology())
+		engine.POST("/api/v1/admin/providers", func(c *gin.Context) {
+			c.Status(http.StatusOK)
+		})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/providers", strings.NewReader(`{bad`))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusBadRequest, rec.Code)
+	})
 }

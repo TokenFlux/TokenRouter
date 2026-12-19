@@ -117,10 +117,11 @@ func TestSessionBindingContextSnapshotsForwardedModeAndHeaders(t *testing.T) {
 
 // TestSessionBindingContextBoundsPersistedUserAgent sends an oversized ASCII
 // User-Agent through binding middleware. It checks that stored binding text
-// reaches the byte cap and matches the rewritten request header.
+// reaches the byte cap while leaving the original request header unmodified.
 func TestSessionBindingContextBoundsPersistedUserAgent(t *testing.T) {
 	cfg := &config.Config{}
 	r := gin.New()
+	rawUA := strings.Repeat("u", 2048)
 	r.Use(identityhttp.SessionBindingContext(func() identityhttp.ForwardedIPSettings {
 		v := cfg.ForwardedClientIPSettings()
 		return identityhttp.ForwardedIPSettings{TrustForwardedIP: v.TrustForwardedIP, Headers: v.Headers}
@@ -128,12 +129,12 @@ func TestSessionBindingContextBoundsPersistedUserAgent(t *testing.T) {
 	r.GET("/t", func(c *gin.Context) {
 		binding := identity.SessionBindingFromContext(c.Request.Context())
 		require.Len(t, binding.UserAgent, authctx.MaxPersistentUserAgentBytes)
-		require.Equal(t, binding.UserAgent, c.Request.UserAgent())
+		require.Equal(t, rawUA, c.Request.UserAgent())
 		c.Status(200)
 	})
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/t", nil)
-	req.Header.Set("User-Agent", strings.Repeat("u", 2048))
+	req.Header.Set("User-Agent", rawUA)
 	r.ServeHTTP(w, req)
 	require.Equal(t, 200, w.Code)
 }
@@ -219,4 +220,44 @@ func TestEnforceSessionBindingSkipsSettingsLookupWithoutStoredDigest(t *testing.
 	require.False(t, identityhttp.EnforceSessionBinding(c, nil, settings, nil, &identity.JWTClaims{UserID: 7, BindingHash: mismatched}))
 	require.Equal(t, 2, settings.calls)
 	require.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+// TestSessionBindingContextPreservesMCPDispatchClient verifies that internal
+// in-process MCP dispatches retain the outer client's captured IP (and
+// dispatch ClientIP fallback) instead of overwriting them with loopback.
+func TestSessionBindingContextPreservesMCPDispatchClient(t *testing.T) {
+	cfg := &config.Config{}
+	r := gin.New()
+	require.NoError(t, r.SetTrustedProxies(nil))
+	r.Use(identityhttp.SessionBindingContext(func() identityhttp.ForwardedIPSettings {
+		return identityhttp.ForwardedIPSettings{TrustForwardedIP: cfg.ForwardedClientIPSettings().TrustForwardedIP}
+	}))
+	r.GET("/t", func(c *gin.Context) {
+		binding := identity.SessionBindingFromContext(c.Request.Context())
+		require.NotNil(t, binding)
+		c.JSON(http.StatusOK, gin.H{"ip": binding.IP, "ua": binding.UserAgent})
+	})
+
+	// Case 1: existing SessionBinding on MCP dispatch context.
+	ctx := identity.WithSessionBinding(t.Context(), &identity.SessionBinding{IP: "198.51.100.20", UserAgent: strings.Repeat("a", 600)})
+	ctx = authctx.WithMCPDispatch(ctx, authctx.MCPDispatch{ClientIP: "198.51.100.20"})
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/t", nil)
+	req.RemoteAddr = "127.0.0.1:40000"
+	req.Header.Set("User-Agent", "inner-agent")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Contains(t, w.Body.String(), `"ip":"198.51.100.20"`)
+	require.Contains(t, w.Body.String(), `"ua":"`+strings.Repeat("a", authctx.MaxPersistentUserAgentBytes)+`"`)
+
+	// Case 2: only dispatch.ClientIP is present (no SessionBinding yet).
+	ctx2 := authctx.WithMCPDispatch(t.Context(), authctx.MCPDispatch{ClientIP: "203.0.113.9"})
+	req2 := httptest.NewRequestWithContext(ctx2, http.MethodGet, "/t", nil)
+	req2.RemoteAddr = "127.0.0.1:40001"
+	req2.Header.Set("User-Agent", "outer-agent")
+	w2 := httptest.NewRecorder()
+	r.ServeHTTP(w2, req2)
+	require.Equal(t, http.StatusOK, w2.Code)
+	require.Contains(t, w2.Body.String(), `"ip":"203.0.113.9"`)
+	require.Contains(t, w2.Body.String(), `"ua":"outer-agent"`)
 }

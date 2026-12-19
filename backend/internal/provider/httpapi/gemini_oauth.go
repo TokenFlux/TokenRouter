@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -198,34 +197,19 @@ func (h *GeminiOAuthHandler) ExchangeCode(c *gin.Context) {
 }
 
 // deriveGeminiRedirectURI derives the hosted callback hint from the incoming
-// request. Nonempty Origin wins and loses trailing slashes; otherwise forwarded
-// headers supply their first comma-separated values before TLS and request-host
-// defaults. The helper trusts these header values as supplied.
+// request. Nonempty Origin wins and loses trailing slashes; otherwise the
+// trusted-proxy-validated request origin captured by middleware.RequestOrigin
+// supplies the base URL.
 //
 // The hint is passed into session generation, where GeminiAuthorization
-// replaces it with the client's configured callback. Header parsing therefore
-// describes the frontend hint, while the stored session determines the actual
-// callback used for token exchange.
+// replaces it with the client's configured callback.
 func deriveGeminiRedirectURI(c *gin.Context) string {
 	origin := strings.TrimSpace(c.GetHeader("Origin"))
 	if origin != "" {
 		return strings.TrimRight(origin, "/") + "/auth/callback"
 	}
-
-	scheme := "http"
-	if c.Request.TLS != nil {
-		scheme = "https"
+	if origin = response.GetRequestOrigin(c); origin != "" {
+		return origin + "/auth/callback"
 	}
-	// Forwarded proto and host can contain comma-separated observations. Their
-	// first tokens supply the hosted callback hint consumed by authorization session generation.
-	if xfProto := strings.TrimSpace(c.GetHeader("X-Forwarded-Proto")); xfProto != "" {
-		scheme = strings.TrimSpace(strings.Split(xfProto, ",")[0])
-	}
-
-	host := strings.TrimSpace(c.Request.Host)
-	if xfHost := strings.TrimSpace(c.GetHeader("X-Forwarded-Host")); xfHost != "" {
-		host = strings.TrimSpace(strings.Split(xfHost, ",")[0])
-	}
-
-	return fmt.Sprintf("%s://%s/auth/callback", scheme, host)
+	return "/auth/callback"
 }

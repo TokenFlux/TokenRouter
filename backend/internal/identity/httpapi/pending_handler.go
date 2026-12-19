@@ -144,6 +144,25 @@ type SendPendingOAuthVerifyCodeRequest struct {
 	PendingOAuthToken string `json:"pending_oauth_token,omitempty"` // compatibility body OAuth token
 }
 
+// LegacyOAuthRegistrationRequest carries the shared JSON body accepted by legacy
+// invitation-based OAuth completion endpoints.
+type LegacyOAuthRegistrationRequest struct {
+	InvitationCode   string `json:"invitation_code" binding:"required"` // required registration invitation code
+	AffCode          string `json:"aff_code,omitempty"`                 // optional signup affiliate code
+	AdoptDisplayName *bool  `json:"adopt_display_name,omitempty"`       // optional provider-name adoption choice
+	AdoptAvatar      *bool  `json:"adopt_avatar,omitempty"`             // optional provider-avatar adoption choice
+}
+
+// LegacyOAuthRegistrationOptions parameterizes provider-specific behavior for
+// CompleteLegacyOAuthRegistration.
+type LegacyOAuthRegistrationOptions struct {
+	Provider                  string // signup source label passed to authentication
+	FallbackUsernameFromEmail bool   // derive username from email local part when claim is absent
+	// AfterComplete runs optional post-commit work (such as directory sync)
+	// before recording login and writing the token response.
+	AfterComplete func(context.Context, *identity.PendingAuthSession, *identity.User)
+}
+
 // NewPendingHandler retains shared session handlers, pending use cases, and
 // optional HTTP completion callbacks.
 func NewPendingHandler(session *SessionHandler, flow *identity.PendingFlow, options PendingHTTPOptions) *PendingHandler {
@@ -1183,16 +1202,114 @@ func SanitizeFrontendRedirectPath(path string) string {
 	return path
 }
 
-// IsRequestHTTPS reports whether TLS is present or the trimmed
-// X-Forwarded-Proto header says https. This helper reads the raw header
-// directly; callers configure forwarding-header handling outside this local
-// check.
-func IsRequestHTTPS(c *gin.Context) bool {
-	if c.Request.TLS != nil {
-		return true
+// CompleteLegacyOAuthRegistration implements the shared browser-bound legacy
+// invitation completion flow across LinuxDo, WeChat, OIDC, and DingTalk. It
+// validates the pending session, reevaluates legacy email and backend-mode
+// policies, verifies provider-identity availability, resolves or creates the
+// account, and commits profile adoption together with browser-session
+// consumption in a single database transaction.
+//
+// If that final transaction fails, any newly issued refresh token is revoked
+// and a newly created account (along with its invitation usage) is rolled back
+// as compensation before returning the mapped error.
+func (h *PendingHandler) CompleteLegacyOAuthRegistration(c *gin.Context, opts LegacyOAuthRegistrationOptions) {
+	var req LegacyOAuthRegistrationRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
 	}
-	proto := strings.ToLower(strings.TrimSpace(c.GetHeader("X-Forwarded-Proto")))
-	return proto == "https"
+
+	_, session, clearCookies, err := ReadPendingOAuthBrowserSession(c, h)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	if err := EnsurePendingOAuthCompleteRegistrationSession(session); err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	ctx := c.Request.Context()
+	updatedSession, handled, err := h.flow.LegacyRegistrationStatus(ctx, session, h.authService != nil && h.authService.IsEmailVerifyEnabled(ctx), h.isForceEmailOnThirdPartySignup(ctx))
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	} else if handled {
+		c.JSON(http.StatusOK, BuildPendingOAuthSessionStatusPayload(updatedSession))
+		return
+	}
+	session = updatedSession
+	if err := h.ensureBackendModeAllowsNewUserLogin(ctx); err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+
+	email := strings.TrimSpace(session.ResolvedEmail)
+	username := PendingSessionStringValue(session.UpstreamIdentityClaims, "username")
+	if username == "" && opts.FallbackUsernameFromEmail {
+		// Missing stored provider username falls back to the email local part;
+		// if no separator exists, retain the full email as the account name.
+		if at := strings.Index(email, "@"); at > 0 {
+			username = email[:at]
+		} else {
+			username = email
+		}
+	}
+	if email == "" || username == "" {
+		response.ErrorFrom(c, infraerrors.BadRequest("PENDING_AUTH_SESSION_INVALID", "pending auth registration context is invalid"))
+		return
+	}
+	if !h.flow.Available() {
+		response.ErrorFrom(c, infraerrors.ServiceUnavailable("PENDING_AUTH_NOT_READY", "pending auth service is not ready"))
+		return
+	}
+	if err := h.flow.Database.EnsureRegistrationIdentityAvailable(ctx, session); err != nil {
+		RespondPendingOAuthBindingApplyError(c, err)
+		return
+	}
+	decision, err := h.ensurePendingOAuthAdoptionDecision(c, session.ID, OauthAdoptionDecisionRequest{
+		AdoptDisplayName: req.AdoptDisplayName,
+		AdoptAvatar:      req.AdoptAvatar,
+	})
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+
+	existingUser, lookupErr := h.flow.Database.FindUserByNormalizedEmail(ctx, email)
+	if lookupErr != nil && !errors.Is(lookupErr, identity.ErrUserNotFound) {
+		response.ErrorFrom(c, lookupErr)
+		return
+	}
+	wasExisting := lookupErr == nil && existingUser != nil
+
+	tokenPair, user, err := h.authService.LoginOrRegisterOAuthWithTokenPairAndPromoCode(ctx, email, username, req.InvitationCode, req.AffCode, PendingOAuthPromoCode(session), opts.Provider)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	if err := h.flow.Database.ApplyAdoptionAndConsume(ctx, session, decision, user.ID); err != nil {
+		if tokenPair != nil && strings.TrimSpace(tokenPair.RefreshToken) != "" {
+			_ = h.authService.RevokeRefreshToken(ctx, tokenPair.RefreshToken)
+		}
+		if !wasExisting && user != nil && user.ID > 0 {
+			_ = h.authService.RollbackOAuthEmailAccountCreation(ctx, user.ID, strings.TrimSpace(req.InvitationCode))
+		}
+		RespondPendingOAuthBindingApplyError(c, err)
+		return
+	}
+	if opts.AfterComplete != nil {
+		opts.AfterComplete(ctx, session, user)
+	}
+	h.authService.RecordSuccessfulLogin(ctx, user.ID)
+	clearCookies()
+	WriteOAuthTokenPairResponse(c, tokenPair)
+}
+
+// IsRequestHTTPS reports whether the request arrived over TLS directly or
+// through a trusted proxy that set X-Forwarded-Proto to https, delegating to
+// the shared snapshot captured by RequestOrigin middleware.
+func IsRequestHTTPS(c *gin.Context) bool {
+	return response.IsRequestHTTPS(c)
 }
 
 // EncodeCookieValue returns unpadded URL-safe base64 text for shared OAuth

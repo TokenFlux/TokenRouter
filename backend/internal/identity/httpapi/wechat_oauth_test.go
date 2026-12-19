@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	response "github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
 
 // wechat_oauth_test.go checks public callback address reconstruction and explicit
@@ -17,27 +18,33 @@ import (
 // WeChat, while request contexts exercise direct and proxy-reconstructed public
 // origins independently of frontend site or model-client endpoint configuration.
 
-// TestResolveWeChatOAuthAbsoluteURL checks direct and forwarded public request
-// origins for login and payment callbacks. Missing requests, hosts, or callback
-// paths cannot produce a usable absolute callback address.
+// TestResolveWeChatOAuthAbsoluteURL checks direct, untrusted-forwarded, and
+// trusted captured public request origins for login and payment callbacks.
+// Missing requests, hosts, or callback paths cannot produce a usable address.
 func TestResolveWeChatOAuthAbsoluteURL(t *testing.T) {
 	for _, callback := range []string{"/api/v1/auth/oauth/wechat/callback", "/api/v1/auth/oauth/wechat/payment/callback"} {
 		for _, tc := range []struct {
 			name           string // named request scenario
 			request        string // incoming request URL
-			forwardedHost  string // public proxy host
-			forwardedProto string // public proxy scheme
+			capturedOrigin string // origin stored by RequestOrigin middleware
+			capturedHTTPS  bool   // HTTPS flag stored by RequestOrigin middleware
+			forwardedHost  string // raw X-Forwarded-Host header
+			forwardedProto string // raw X-Forwarded-Proto header
 			wantBase       string // expected callback origin
 		}{
 			{name: "HTTPS", request: "https://api.example.com/start", wantBase: "https://api.example.com"},
 			{name: "HTTP development", request: "http://localhost:8080/start", wantBase: "http://localhost:8080"},
-			{name: "reverse proxy", request: "http://backend.internal/start", forwardedHost: "api.example.com", forwardedProto: "https", wantBase: "https://api.example.com"},
+			{name: "untrusted forwarded headers ignored", request: "http://backend.internal/start", forwardedHost: "evil.example.com/x#y", forwardedProto: "https", wantBase: "http://backend.internal"},
+			{name: "trusted captured origin", request: "http://backend.internal/start", capturedOrigin: "https://api.example.com", capturedHTTPS: true, forwardedHost: "evil.example.com", forwardedProto: "http", wantBase: "https://api.example.com"},
 		} {
 			t.Run(tc.name+callback, func(t *testing.T) {
 				c, _ := gin.CreateTestContext(httptest.NewRecorder())
 				c.Request = httptest.NewRequest(http.MethodGet, tc.request, nil)
 				c.Request.Header.Set("X-Forwarded-Host", tc.forwardedHost)
 				c.Request.Header.Set("X-Forwarded-Proto", tc.forwardedProto)
+				if tc.capturedOrigin != "" {
+					response.SetRequestOrigin(c, tc.capturedOrigin, tc.capturedHTTPS)
+				}
 				require.Equal(t, tc.wantBase+callback, ResolveWeChatOAuthAbsoluteURL(c, callback))
 			})
 		}

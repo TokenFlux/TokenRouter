@@ -19,6 +19,7 @@ type MCPDispatch struct {
 	Method      string // expected HTTP method
 	Route       string // expected Gin route pattern
 	SessionID   string // approved browser session identifier
+	ClientIP    string // resolved security client address of the outer MCP request
 	// TokenVersion pins approved and direct sensitive calls to their admitted
 	// configuration. Ordinary dispatches leave it empty and still recheck current grants.
 	TokenVersion string

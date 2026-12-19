@@ -84,9 +84,15 @@ func validateCurrentJWT(
 	}
 
 	// Read current state so disabling a user takes effect before token expiry.
+	// Return 401 only when the user is confirmed missing; transient lookup
+	// failures return 503 so clients do not wipe valid local sessions.
 	user, err := userService.GetByID(c.Request.Context(), claims.UserID)
 	if err != nil {
-		AbortWithError(c, 401, "USER_NOT_FOUND", "User not found")
+		if errors.Is(err, identity.ErrUserNotFound) {
+			AbortWithError(c, 401, "USER_NOT_FOUND", "User not found")
+			return nil, nil, false
+		}
+		AbortWithError(c, 503, "SERVICE_UNAVAILABLE", "Authentication service temporarily unavailable")
 		return nil, nil, false
 	}
 

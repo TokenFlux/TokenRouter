@@ -1,6 +1,8 @@
 package authctx
 
 import (
+	"context"
+
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/identity"
@@ -149,4 +151,10 @@ func SetAuthenticatedPrincipal(c *gin.Context, p identity.Principal) {
 		record.Role, record.HasRole = v.(string)
 	}
 	c.Set(principalKey, record)
+}
+
+// RequestIDFromContext returns the trimmed internal request identifier attached
+// to ctx, or an empty string when absent.
+func RequestIDFromContext(ctx context.Context) string {
+	return telemetry.RequestIDValue(ctx)
 }

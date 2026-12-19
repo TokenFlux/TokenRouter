@@ -28,20 +28,39 @@ import (
 // normalized binding data before downstream handlers run. Supply a nonnil
 // settings callback; it is evaluated for each request.
 //
-// The normalized User-Agent replaces the request header as well as entering
-// the binding value, so issuance and audit consumers see the same bounded
-// text. Security IP resolution uses configured forwarding headers when enabled
-// and the trusted-proxy path otherwise. The request context carries these
-// values through authentication and token generation.
+// The normalized User-Agent is stored only in the request context SessionBinding
+// rather than mutating the incoming request header. Security IP resolution uses
+// configured forwarding headers when enabled and the trusted-proxy path
+// otherwise. Internal in-process MCP dispatches preserve the outer client's
+// captured SessionBinding instead of overwriting it with the loopback peer.
 func SessionBindingContext(settings func() ForwardedIPSettings) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		forwardedIPSettings := settings()
 		ip.SetForwardedIPSettings(c, forwardedIPSettings.TrustForwardedIP, forwardedIPSettings.Headers)
 		userAgent := normalizePersistentText(c.Request.UserAgent(), authctx.MaxPersistentUserAgentBytes)
-		c.Request.Header.Set("User-Agent", userAgent)
-		binding := &identity.SessionBinding{
-			IP:        ip.GetSecurityClientIP(c, forwardedIPSettings.TrustForwardedIP),
-			UserAgent: userAgent,
+		var binding *identity.SessionBinding
+		if dispatch, ok := authctx.GetMCPDispatch(c.Request.Context()); ok {
+			if existing := identity.SessionBindingFromContext(c.Request.Context()); existing != nil && strings.TrimSpace(existing.IP) != "" {
+				ua := normalizePersistentText(existing.UserAgent, authctx.MaxPersistentUserAgentBytes)
+				if ua == "" {
+					ua = userAgent
+				}
+				binding = &identity.SessionBinding{
+					IP:        existing.IP,
+					UserAgent: ua,
+				}
+			} else if clientIP := strings.TrimSpace(dispatch.ClientIP); clientIP != "" {
+				binding = &identity.SessionBinding{
+					IP:        clientIP,
+					UserAgent: userAgent,
+				}
+			}
+		}
+		if binding == nil {
+			binding = &identity.SessionBinding{
+				IP:        ip.GetSecurityClientIP(c, forwardedIPSettings.TrustForwardedIP),
+				UserAgent: userAgent,
+			}
 		}
 		c.Request = c.Request.WithContext(identity.WithSessionBinding(c.Request.Context(), binding))
 		c.Next()
@@ -73,8 +92,9 @@ func SecurityClientIP(c *gin.Context) string {
 		return binding.IP
 	}
 	// An absent or blank captured address cannot identify the request for security
-	// records, so Gin's configured proxy resolution supplies the usable address.
-	return ip.GetTrustedClientIP(c)
+	// records, so clientip's security resolver supplies the usable address using
+	// any captured request forwarding policy (defaulting to Gin's trusted proxies).
+	return ip.GetSecurityClientIP(c, false)
 }
 
 // EnforceSessionBinding reports whether an access token passes the enabled

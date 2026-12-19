@@ -167,9 +167,12 @@ func TestLinuxDoOAuthCallbackAllowsMissingVerifierWhenPKCEDisabled(t *testing.T)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	location := recorder.Header().Get("Location")
-	require.Contains(t, location, "/auth/linuxdo/callback#")
-	require.Contains(t, location, "access_token=")
-	requireCookieCleared(t, recorder, identityhttp.OauthPendingSessionCookieName)
+	require.Equal(t, "/auth/linuxdo/callback", location)
+	require.NotContains(t, location, "access_token=")
+	require.NotContains(t, location, "refresh_token=")
+	sessionCookie := findCookie(recorder.Result().Cookies(), identityhttp.OauthPendingSessionCookieName)
+	require.NotNil(t, sessionCookie)
+	require.NotEmpty(t, sessionCookie.Value)
 
 	identity, err := client.AuthIdentity.Query().
 		Where(
@@ -774,13 +777,13 @@ func TestLinuxDoOAuthCallbackDirectlyLogsInNewUserWhenEmailVerificationDisabled(
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	location := recorder.Header().Get("Location")
-	require.Contains(t, location, "/auth/linuxdo/callback#")
-	require.Contains(t, location, "access_token=")
-	require.Contains(t, location, "refresh_token=")
-	fragmentValues := parseOAuthRedirectFragment(t, location)
-	require.Equal(t, "/dashboard", fragmentValues.Get("redirect"))
-	requireCookieCleared(t, recorder, identityhttp.OauthPendingSessionCookieName)
-	requireCookieCleared(t, recorder, identityhttp.OauthPendingBrowserCookieName)
+	require.Equal(t, "/auth/linuxdo/callback", location)
+	require.NotContains(t, location, "#")
+	require.NotContains(t, location, "access_token=")
+	require.NotContains(t, location, "refresh_token=")
+	sessionCookie := findCookie(recorder.Result().Cookies(), identityhttp.OauthPendingSessionCookieName)
+	require.NotNil(t, sessionCookie)
+	require.NotEmpty(t, sessionCookie.Value)
 
 	ctx := context.Background()
 	userEntity, err := client.User.Query().
@@ -801,9 +804,12 @@ func TestLinuxDoOAuthCallbackDirectlyLogsInNewUserWhenEmailVerificationDisabled(
 	require.Equal(t, userEntity.ID, identity.UserID)
 	require.Equal(t, "https://cdn.example/direct.png", identity.Metadata["suggested_avatar_url"])
 
-	sessionCount, err := client.PendingAuthSession.Query().Count(ctx)
+	pendingSession, err := client.PendingAuthSession.Query().Only(ctx)
 	require.NoError(t, err)
-	require.Zero(t, sessionCount)
+	require.Equal(t, identityhttp.OauthIntentLogin, pendingSession.Intent)
+	require.NotNil(t, pendingSession.TargetUserID)
+	require.Equal(t, userEntity.ID, *pendingSession.TargetUserID)
+	require.Equal(t, "/dashboard", pendingSession.RedirectTo)
 }
 
 // TestLinuxDoOAuthCallbackCreatesBindPendingSessionForCurrentUser sends a

@@ -3,7 +3,6 @@ package httpapi_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -51,7 +50,7 @@ type recordingActivityToucher struct {
 func (r *stubJWTUserRepo) GetByID(_ context.Context, id int64) (*identity.User, error) {
 	u, ok := r.users[id]
 	if !ok {
-		return nil, errors.New("user not found")
+		return nil, identity.ErrUserNotFound
 	}
 	return u, nil
 }

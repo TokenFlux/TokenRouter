@@ -529,130 +529,22 @@ func BuildDingTalkAuthorizeURL(cfg identity.DingTalkOAuthOptions, state string) 
 	return u.String(), nil
 }
 
-// CompleteDingTalkOAuthRegistration completes legacy browser signup or returns
-// updated account-choice progression. Missing stored username falls back to
-// the email local part before account and provider-identity checks.
-//
-// Invitation-based authentication produces credentials before adoption and
-// browser consumption are committed together. Successful persistence starts
-// profile synchronization when configuration can be read, then records login
-// and expires pending proof before writing top-level token JSON.
-// Synchronization setup configuration errors are ignored, so that optional
-// work does not change the completed registration response.
+// CompleteDingTalkOAuthRegistration completes legacy browser DingTalk signup by
+// delegating to the shared transactional PendingHandler use case and starting
+// optional profile synchronization after commit.
 func (h *DingTalkHandler) CompleteDingTalkOAuthRegistration(c *gin.Context) {
-	var req CompleteDingTalkOAuthRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "INVALID_REQUEST", "message": err.Error()})
-		return
-	}
-
-	secureCookie := IsRequestHTTPS(c)
-	sessionToken, err := ReadOAuthPendingSessionCookie(c)
-	if err != nil {
-		ClearOAuthPendingSessionCookie(c, secureCookie)
-		ClearOAuthPendingBrowserCookie(c, secureCookie)
-		response.ErrorFrom(c, identity.ErrPendingAuthSessionNotFound)
-		return
-	}
-	browserSessionKey, err := ReadOAuthPendingBrowserCookie(c)
-	if err != nil {
-		ClearOAuthPendingSessionCookie(c, secureCookie)
-		ClearOAuthPendingBrowserCookie(c, secureCookie)
-		response.ErrorFrom(c, identity.ErrPendingAuthBrowserMismatch)
-		return
-	}
-	pendingSvc, err := h.pendingIdentityService()
-	if err != nil {
-		response.ErrorFrom(c, err)
-		return
-	}
-	session, err := pendingSvc.GetBrowserSession(c.Request.Context(), sessionToken, browserSessionKey)
-	if err != nil {
-		ClearOAuthPendingSessionCookie(c, secureCookie)
-		ClearOAuthPendingBrowserCookie(c, secureCookie)
-		response.ErrorFrom(c, err)
-		return
-	}
-	if err := EnsurePendingOAuthCompleteRegistrationSession(session); err != nil {
-		response.ErrorFrom(c, err)
-		return
-	}
-	updatedSession, handled, err := h.flow.LegacyRegistrationStatus(c.Request.Context(), session, h.authService != nil && h.authService.IsEmailVerifyEnabled(c.Request.Context()), h.isForceEmailOnThirdPartySignup(c.Request.Context()))
-	if err != nil {
-		response.ErrorFrom(c, err)
-		return
-	} else if handled {
-		c.JSON(http.StatusOK, BuildPendingOAuthSessionStatusPayload(updatedSession))
-		return
-	}
-	session = updatedSession
-	if err := h.ensureBackendModeAllowsNewUserLogin(c.Request.Context()); err != nil {
-		response.ErrorFrom(c, err)
-		return
-	}
-
-	email := strings.TrimSpace(session.ResolvedEmail)
-	username := PendingSessionStringValue(session.UpstreamIdentityClaims, "username")
-	// Missing stored provider username falls back to the email local part for
-	// legacy invitation completion. If no usable separator exists, retain the
-	// whole stored email as that account-name input.
-	if username == "" {
-		if at := strings.Index(email, "@"); at > 0 {
-			username = email[:at]
-		} else {
-			username = email
-		}
-	}
-	if email == "" || username == "" {
-		response.ErrorFrom(c, infraerrors.BadRequest("PENDING_AUTH_SESSION_INVALID", "pending auth registration context is invalid"))
-		return
-	}
-
-	if !h.flow.Available() {
-		response.ErrorFrom(c, infraerrors.ServiceUnavailable("PENDING_AUTH_NOT_READY", "pending auth service is not ready"))
-		return
-	}
-	if err := h.flow.Database.EnsureRegistrationIdentityAvailable(c.Request.Context(), session); err != nil {
-		RespondPendingOAuthBindingApplyError(c, err)
-		return
-	}
-	decision, err := h.ensurePendingOAuthAdoptionDecision(c, session.ID, OauthAdoptionDecisionRequest{
-		AdoptDisplayName: req.AdoptDisplayName,
-		AdoptAvatar:      req.AdoptAvatar,
-	})
-	if err != nil {
-		response.ErrorFrom(c, err)
-		return
-	}
-	tokenPair, user, err := h.authService.LoginOrRegisterOAuthWithTokenPairAndPromoCode(c.Request.Context(), email, username, req.InvitationCode, req.AffCode, PendingOAuthPromoCode(session), "dingtalk")
-	if err != nil {
-		response.ErrorFrom(c, err)
-		return
-	}
-	// Credentials have already been issued before this combined pending write.
-	// Commit adoption and browser consumption before optional synchronization and
-	// delivery; failure cannot undo the preceding authentication operation.
-	if err := h.flow.Database.ApplyAdoptionAndConsume(c.Request.Context(), session, decision, user.ID); err != nil {
-		RespondPendingOAuthBindingApplyError(c, err)
-		return
-	}
-	// A committed account can start asynchronous profile synchronization when
-	// configuration is available. Skip a failed settings read as optional work;
-	// pending completion already succeeded and the token response still follows.
-	if completionCfg, cfgErr := h.dingTalkOptions.LoadConfig(c.Request.Context()); cfgErr == nil {
-		dtClient := h.syncer.Client(completionCfg)
-		claims := session.UpstreamIdentityClaims
-		h.syncer.FromClaims(c.Request.Context(), completionCfg, dtClient, user.ID, claims, true)
-	}
-	h.authService.RecordSuccessfulLogin(c.Request.Context(), user.ID)
-	ClearOAuthPendingSessionCookie(c, secureCookie)
-	ClearOAuthPendingBrowserCookie(c, secureCookie)
-
-	c.JSON(http.StatusOK, gin.H{
-		"access_token":  tokenPair.AccessToken,
-		"refresh_token": tokenPair.RefreshToken,
-		"expires_in":    tokenPair.ExpiresIn,
-		"token_type":    "Bearer",
+	h.CompleteLegacyOAuthRegistration(c, LegacyOAuthRegistrationOptions{
+		Provider:                  "dingtalk",
+		FallbackUsernameFromEmail: true,
+		AfterComplete: func(ctx context.Context, session *identity.PendingAuthSession, user *identity.User) {
+			// A committed account can start asynchronous profile synchronization when
+			// configuration is available. Skip a failed settings read as optional work;
+			// pending completion already succeeded and the token response still follows.
+			if completionCfg, cfgErr := h.dingTalkOptions.LoadConfig(ctx); cfgErr == nil {
+				dtClient := h.syncer.Client(completionCfg)
+				h.syncer.FromClaims(ctx, completionCfg, dtClient, user.ID, session.UpstreamIdentityClaims, true)
+			}
+		},
 	})
 }
 

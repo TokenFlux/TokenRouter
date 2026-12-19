@@ -67,35 +67,36 @@ func RegisterAuthenticationRoutes(v1 *gin.RouterGroup, endpoints *Authentication
 		auth.POST("/refresh", guards.Limit("refresh-token", 30, time.Minute), endpoints.Session.RefreshToken)
 		// Logout is public so clients can revoke a refresh token without an access
 		// token.
-		auth.POST("/logout", endpoints.Session.Logout)
+		auth.POST("/logout", guards.Limit("auth-logout", 30, time.Minute), endpoints.Session.Logout)
 		auth.POST("/validate-promo-code", guards.Limit("validate-promo", 10, time.Minute), endpoints.Session.ValidatePromoCode)
 		auth.POST("/validate-invitation-code", guards.Limit("validate-invitation", 10, time.Minute), endpoints.Session.ValidateInvitationCode)
 		auth.POST("/forgot-password", guards.Limit("forgot-password", 5, time.Minute), endpoints.Session.ForgotPassword)
 		auth.POST("/reset-password", guards.Limit("reset-password", 10, time.Minute), endpoints.Session.ResetPassword)
-		auth.GET("/oauth/linuxdo/start", endpoints.LinuxDo.LinuxDoOAuthStart)
+
+		bindStart := func(start gin.HandlerFunc) gin.HandlerFunc {
+			return func(c *gin.Context) {
+				// Bind-start routes select current-user intent before provider
+				// dispatch, so the start handler authenticates the binding target and
+				// skips anonymous-login CAPTCHA.
+				query := c.Request.URL.Query()
+				query.Set("intent", "bind_current_user")
+				c.Request.URL.RawQuery = query.Encode()
+				start(c)
+			}
+		}
+		// Canonical and legacy pending-continuation routes share the same buckets
+		// and thresholds so callers cannot multiply budgets across alias paths.
+		limitPendingCreate := func() gin.HandlerFunc { return guards.Limit("oauth-pending-create-account", 10, time.Minute) }
+		limitPendingBind := func() gin.HandlerFunc { return guards.Limit("oauth-pending-bind-login", 10, time.Minute) }
+
+		auth.GET("/oauth/linuxdo/start", guards.Limit("oauth-linuxdo-start", 20, time.Minute), endpoints.LinuxDo.LinuxDoOAuthStart)
 		auth.POST("/oauth/linuxdo/start", guards.Limit("oauth-linuxdo-start", 20, time.Minute), endpoints.LinuxDo.LinuxDoOAuthStart)
-		auth.GET("/oauth/linuxdo/bind/start", func(c *gin.Context) {
-			// The LinuxDo bind-start route selects current-user intent before provider
-			// dispatch, so its start handler authenticates the binding target and skips
-			// anonymous-login CAPTCHA.
-			query := c.Request.URL.Query()
-			query.Set("intent", "bind_current_user")
-			c.Request.URL.RawQuery = query.Encode()
-			endpoints.LinuxDo.LinuxDoOAuthStart(c)
-		})
-		auth.GET("/oauth/linuxdo/callback", endpoints.LinuxDo.LinuxDoOAuthCallback)
-		auth.GET("/oauth/wechat/start", endpoints.WeChat.WeChatOAuthStart)
+		auth.GET("/oauth/linuxdo/bind/start", guards.Limit("oauth-linuxdo-start", 20, time.Minute), bindStart(endpoints.LinuxDo.LinuxDoOAuthStart))
+		auth.GET("/oauth/linuxdo/callback", guards.Limit("oauth-linuxdo-callback", 30, time.Minute), endpoints.LinuxDo.LinuxDoOAuthCallback)
+		auth.GET("/oauth/wechat/start", guards.Limit("oauth-wechat-start", 20, time.Minute), endpoints.WeChat.WeChatOAuthStart)
 		auth.POST("/oauth/wechat/start", guards.Limit("oauth-wechat-start", 20, time.Minute), endpoints.WeChat.WeChatOAuthStart)
-		auth.GET("/oauth/wechat/bind/start", func(c *gin.Context) {
-			// The WeChat bind-start route selects current-user intent before provider
-			// dispatch, so its start handler authenticates the binding target and skips
-			// anonymous-login CAPTCHA.
-			query := c.Request.URL.Query()
-			query.Set("intent", "bind_current_user")
-			c.Request.URL.RawQuery = query.Encode()
-			endpoints.WeChat.WeChatOAuthStart(c)
-		})
-		auth.GET("/oauth/wechat/callback", endpoints.WeChat.WeChatOAuthCallback)
+		auth.GET("/oauth/wechat/bind/start", guards.Limit("oauth-wechat-start", 20, time.Minute), bindStart(endpoints.WeChat.WeChatOAuthStart))
+		auth.GET("/oauth/wechat/callback", guards.Limit("oauth-wechat-callback", 30, time.Minute), endpoints.WeChat.WeChatOAuthCallback)
 		registerPaymentAuth(auth)
 		auth.POST("/oauth/pending/exchange",
 			guards.Limit("oauth-pending-exchange", 20, time.Minute),
@@ -106,98 +107,82 @@ func RegisterAuthenticationRoutes(v1 *gin.RouterGroup, endpoints *Authentication
 			endpoints.Pending.SendPendingOAuthVerifyCode,
 		)
 		auth.POST("/oauth/pending/create-account",
-			guards.Limit("oauth-pending-create-account", 10, time.Minute),
+			limitPendingCreate(),
 			endpoints.Pending.CreatePendingOAuthAccount,
 		)
 		auth.POST("/oauth/pending/bind-login",
-			guards.Limit("oauth-pending-bind-login", 10, time.Minute),
+			limitPendingBind(),
 			endpoints.Pending.BindPendingOAuthLogin,
 		)
 		auth.POST("/oauth/linuxdo/complete-registration",
-			guards.Limit("oauth-linuxdo-complete", 10, time.Minute),
+			limitPendingCreate(),
 			endpoints.LinuxDo.CompleteLinuxDoOAuthRegistration,
 		)
 		auth.POST("/oauth/linuxdo/bind-login",
-			guards.Limit("oauth-linuxdo-bind-login", 20, time.Minute),
+			limitPendingBind(),
 			endpoints.Pending.BindLinuxDoOAuthLogin,
 		)
 		auth.POST("/oauth/linuxdo/create-account",
-			guards.Limit("oauth-linuxdo-create-account", 10, time.Minute),
+			limitPendingCreate(),
 			endpoints.Pending.CreateLinuxDoOAuthAccount,
 		)
 		auth.POST("/oauth/wechat/complete-registration",
-			guards.Limit("oauth-wechat-complete", 10, time.Minute),
+			limitPendingCreate(),
 			endpoints.WeChat.CompleteWeChatOAuthRegistration,
 		)
 		auth.POST("/oauth/wechat/bind-login",
-			guards.Limit("oauth-wechat-bind-login", 20, time.Minute),
+			limitPendingBind(),
 			endpoints.Pending.BindWeChatOAuthLogin,
 		)
 		auth.POST("/oauth/wechat/create-account",
-			guards.Limit("oauth-wechat-create-account", 10, time.Minute),
+			limitPendingCreate(),
 			endpoints.Pending.CreateWeChatOAuthAccount,
 		)
-		auth.GET("/oauth/oidc/start", endpoints.OIDC.OIDCOAuthStart)
+		auth.GET("/oauth/oidc/start", guards.Limit("oauth-oidc-start", 20, time.Minute), endpoints.OIDC.OIDCOAuthStart)
 		auth.POST("/oauth/oidc/start", guards.Limit("oauth-oidc-start", 20, time.Minute), endpoints.OIDC.OIDCOAuthStart)
-		auth.GET("/oauth/oidc/bind/start", func(c *gin.Context) {
-			// The OIDC bind-start route selects current-user intent before provider
-			// dispatch, so its start handler authenticates the binding target and skips
-			// anonymous-login CAPTCHA.
-			query := c.Request.URL.Query()
-			query.Set("intent", "bind_current_user")
-			c.Request.URL.RawQuery = query.Encode()
-			endpoints.OIDC.OIDCOAuthStart(c)
-		})
-		auth.GET("/oauth/oidc/callback", endpoints.OIDC.OIDCOAuthCallback)
+		auth.GET("/oauth/oidc/bind/start", guards.Limit("oauth-oidc-start", 20, time.Minute), bindStart(endpoints.OIDC.OIDCOAuthStart))
+		auth.GET("/oauth/oidc/callback", guards.Limit("oauth-oidc-callback", 30, time.Minute), endpoints.OIDC.OIDCOAuthCallback)
 		auth.POST("/oauth/oidc/complete-registration",
-			guards.Limit("oauth-oidc-complete", 10, time.Minute),
+			limitPendingCreate(),
 			endpoints.OIDC.CompleteOIDCOAuthRegistration,
 		)
-		auth.GET("/oauth/github/start", endpoints.Email.GitHubOAuthStart)
+		auth.GET("/oauth/github/start", guards.Limit("oauth-github-start", 20, time.Minute), endpoints.Email.GitHubOAuthStart)
 		auth.POST("/oauth/github/start", guards.Limit("oauth-github-start", 20, time.Minute), endpoints.Email.GitHubOAuthStart)
-		auth.GET("/oauth/github/callback", endpoints.Email.GitHubOAuthCallback)
+		auth.GET("/oauth/github/callback", guards.Limit("oauth-github-callback", 30, time.Minute), endpoints.Email.GitHubOAuthCallback)
 		auth.POST("/oauth/github/complete-registration",
-			guards.Limit("oauth-github-complete", 10, time.Minute),
+			limitPendingCreate(),
 			endpoints.Email.CompleteGitHubOAuthRegistration,
 		)
-		auth.GET("/oauth/google/start", endpoints.Email.GoogleOAuthStart)
+		auth.GET("/oauth/google/start", guards.Limit("oauth-google-start", 20, time.Minute), endpoints.Email.GoogleOAuthStart)
 		auth.POST("/oauth/google/start", guards.Limit("oauth-google-start", 20, time.Minute), endpoints.Email.GoogleOAuthStart)
-		auth.GET("/oauth/google/callback", endpoints.Email.GoogleOAuthCallback)
+		auth.GET("/oauth/google/callback", guards.Limit("oauth-google-callback", 30, time.Minute), endpoints.Email.GoogleOAuthCallback)
 		auth.POST("/oauth/google/one-tap", guards.Limit("oauth-google-one-tap", 20, time.Minute), endpoints.Google.GoogleOneTap)
 		auth.POST("/oauth/google/complete-registration",
-			guards.Limit("oauth-google-complete", 10, time.Minute),
+			limitPendingCreate(),
 			endpoints.Email.CompleteGoogleOAuthRegistration,
 		)
 		auth.POST("/oauth/oidc/bind-login",
-			guards.Limit("oauth-oidc-bind-login", 20, time.Minute),
+			limitPendingBind(),
 			endpoints.Pending.BindOIDCOAuthLogin,
 		)
 		auth.POST("/oauth/oidc/create-account",
-			guards.Limit("oauth-oidc-create-account", 10, time.Minute),
+			limitPendingCreate(),
 			endpoints.Pending.CreateOIDCOAuthAccount,
 		)
-		auth.GET("/oauth/dingtalk/start", endpoints.DingTalk.DingTalkOAuthStart)
+		auth.GET("/oauth/dingtalk/start", guards.Limit("oauth-dingtalk-start", 20, time.Minute), endpoints.DingTalk.DingTalkOAuthStart)
 		auth.POST("/oauth/dingtalk/start", guards.Limit("oauth-dingtalk-start", 20, time.Minute), endpoints.DingTalk.DingTalkOAuthStart)
-		auth.GET("/oauth/dingtalk/bind/start", func(c *gin.Context) {
-			// The DingTalk bind-start route selects current-user intent before provider
-			// dispatch, so its start handler authenticates the binding target and skips
-			// anonymous-login CAPTCHA.
-			query := c.Request.URL.Query()
-			query.Set("intent", "bind_current_user")
-			c.Request.URL.RawQuery = query.Encode()
-			endpoints.DingTalk.DingTalkOAuthStart(c)
-		})
-		auth.GET("/oauth/dingtalk/callback", endpoints.DingTalk.DingTalkOAuthCallback)
+		auth.GET("/oauth/dingtalk/bind/start", guards.Limit("oauth-dingtalk-start", 20, time.Minute), bindStart(endpoints.DingTalk.DingTalkOAuthStart))
+		auth.GET("/oauth/dingtalk/callback", guards.Limit("oauth-dingtalk-callback", 30, time.Minute), endpoints.DingTalk.DingTalkOAuthCallback)
 		auth.POST("/oauth/dingtalk/complete-registration",
-			guards.Limit("oauth-dingtalk-complete", 10, time.Minute),
+			limitPendingCreate(),
 			endpoints.DingTalk.CompleteDingTalkOAuthRegistration,
 		)
 		auth.POST("/oauth/dingtalk/bind-login",
-			guards.Limit("oauth-dingtalk-bind-login", 20, time.Minute),
+			limitPendingBind(),
 			endpoints.DingTalk.BindDingTalkOAuthLogin,
 		)
 		auth.POST("/oauth/dingtalk/create-account",
-			guards.Limit("oauth-dingtalk-create-account", 10, time.Minute),
+			limitPendingCreate(),
 			endpoints.DingTalk.CreateDingTalkOAuthAccount,
 		)
 	}
@@ -211,6 +196,7 @@ func RegisterSessionRoutes(v1 *gin.RouterGroup, endpoints *AuthenticationHandler
 	authenticated.Use(guards.JWT)
 	authenticated.Use(guards.BackendUser)
 	authenticated.Use(guards.Panel)
+	authenticated.Use(guards.Audit)
 	authenticated.GET("/auth/me", endpoints.Session.GetCurrentUser)
 	authenticated.POST("/auth/revoke-all-sessions", endpoints.Session.RevokeAllSessions)
 	authenticated.POST("/auth/oauth/bind-token", endpoints.Bind.PrepareOAuthBindAccessTokenCookie)
