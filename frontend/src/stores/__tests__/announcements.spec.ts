@@ -57,4 +57,34 @@ describe('useAnnouncementStore', () => {
 
     expect(store.announcements).toHaveLength(25)
   })
+
+  // Calling reset while announcementsAPI.list is in flight increments generation so
+  // the late response cannot populate announcements or enqueue popups for the next user.
+  it('ignores in-flight list response after reset', async () => {
+    let resolveList!: (value: unknown[]) => void
+    mockList.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveList = resolve
+        }),
+    )
+    const store = useAnnouncementStore()
+    const pending = store.fetchAnnouncements(true)
+
+    store.reset()
+    resolveList([
+      {
+        id: 99,
+        title: 'Stale popup',
+        content: 'Old user',
+        notify_mode: 'popup',
+        read_at: null,
+      },
+    ])
+    await pending
+
+    expect(store.announcements).toEqual([])
+    expect(store.currentPopup).toBeNull()
+    expect(store.loading).toBe(false)
+  })
 })

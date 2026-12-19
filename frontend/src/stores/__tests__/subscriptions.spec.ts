@@ -226,6 +226,29 @@ describe('useSubscriptionStore', () => {
       expect(store.activeSubscriptions).toHaveLength(0)
       expect(store.hasActiveSubscriptions).toBe(false)
     })
+
+    // Clearing while a fetch is in flight synchronously resets loading to false and
+    // prevents the detached stale response from restoring records or flipping loading.
+    it('clears loading synchronously when called mid-flight', async () => {
+      let resolvePending!: (value: typeof fakeSubscriptions) => void
+      mockGetActiveSubscriptions.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolvePending = resolve
+          }),
+      )
+      const store = useSubscriptionStore()
+      const pending = store.fetchActiveSubscriptions()
+      expect(store.loading).toBe(true)
+
+      store.clear()
+      expect(store.loading).toBe(false)
+
+      resolvePending(fakeSubscriptions)
+      await pending
+      expect(store.loading).toBe(false)
+      expect(store.activeSubscriptions).toEqual([])
+    })
   })
 
   describe('startPolling / stopPolling', () => {

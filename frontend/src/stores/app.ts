@@ -46,6 +46,7 @@ export const useAppStore = defineStore('app', () => {
   const docUrl = ref<string>('')
   const cachedPublicSettings = ref<PublicSettings | null>(null)
   let publicSettingsRequest: Promise<PublicSettings | null> | null = null
+  let publicSettingsGeneration = 0
 
   // Version refs retain the last successful release response and track whether callers
   // can reuse it or a request is currently active.
@@ -56,6 +57,7 @@ export const useAppStore = defineStore('app', () => {
   const hasUpdate = ref<boolean>(false)
   const buildType = ref<string>('source')
   const releaseInfo = ref<ReleaseInfo | null>(null)
+  let versionGeneration = 0
 
   // toastIdCounter increases across resets so a delayed toast dismissal cannot
   // accidentally address a later notification.
@@ -247,9 +249,13 @@ export const useAppStore = defineStore('app', () => {
       return null
     }
 
+    const currentGeneration = ++versionGeneration
     versionLoading.value = true
     try {
       const data = await checkUpdatesAPI(force)
+      if (currentGeneration !== versionGeneration) {
+        return null
+      }
       currentVersion.value = data.current_version
       latestVersion.value = data.latest_version
       hasUpdate.value = data.has_update
@@ -260,10 +266,14 @@ export const useAppStore = defineStore('app', () => {
     } catch (error) {
       // Retain the last displayed release details on request failure and return null,
       // allowing callers to distinguish failure from cached success.
-      console.error('Failed to fetch version:', error)
+      if (currentGeneration === versionGeneration) {
+        console.error('Failed to fetch version:', error)
+      }
       return null
     } finally {
-      versionLoading.value = false
+      if (currentGeneration === versionGeneration) {
+        versionLoading.value = false
+      }
     }
   }
 
@@ -275,6 +285,19 @@ export const useAppStore = defineStore('app', () => {
     // so the next idle read fetches a replacement without clearing current labels.
     versionLoaded.value = false
     hasUpdate.value = false
+  }
+
+  // resetVersionState clears cached release details and invalidates any in-flight
+  // update check when the authenticated session ends or changes account.
+  function resetVersionState(): void {
+    versionGeneration++
+    versionLoaded.value = false
+    versionLoading.value = false
+    currentVersion.value = ''
+    latestVersion.value = ''
+    hasUpdate.value = false
+    buildType.value = 'source'
+    releaseInfo.value = null
   }
 
   // applySettings publishes public configuration to the injected browser object and
@@ -295,16 +318,12 @@ export const useAppStore = defineStore('app', () => {
     publicSettingsLoaded.value = true
   }
 
-  // fetchPublicSettings returns public configuration for the current locale and shares
-  // any active request. An active promise wins even over force, leaving locale retry
-  // handling to the API layer. When idle, ordinary reads reuse matching injected or
-  // stored settings, while force starts a request. Success publishes configuration
-  // before returning it. Synchronous and asynchronous request failures resolve to null;
-  // promise identity prevents completion from clearing another request's busy state.
+  // fetchPublicSettings returns public configuration for the current locale. Ordinary
+  // concurrent callers share the active request, while force starts a new generation
+  // that supersedes any in-flight request so stale pre-mutation data cannot overwrite
+  // newer settings.
   function fetchPublicSettings(force = false): Promise<PublicSettings | null> {
-    // Joining the active request precedes force and locale-cache checks, so all
-    // concurrent callers wait for the same API-layer locale handling.
-    if (publicSettingsRequest) {
+    if (publicSettingsRequest && !force) {
       return publicSettingsRequest
     }
 
@@ -320,6 +339,7 @@ export const useAppStore = defineStore('app', () => {
       return Promise.resolve({ ...cachedPublicSettings.value })
     }
 
+    const currentGeneration = ++publicSettingsGeneration
     // Mark the public-settings request active before invoking the API, and clear that
     // flag even when the API throws synchronously.
     publicSettingsLoading.value = true
@@ -328,15 +348,20 @@ export const useAppStore = defineStore('app', () => {
       apiRequest = fetchPublicSettingsAPI()
     } catch (error) {
       console.error('Failed to fetch public settings:', error)
-      publicSettingsLoading.value = false
+      if (currentGeneration === publicSettingsGeneration) {
+        publicSettingsRequest = null
+        publicSettingsLoading.value = false
+      }
       return Promise.resolve(null)
     }
 
     const request = apiRequest
-      // Successful public settings publish to both reactive state and browser
-      // configuration before the shared promise resolves to its consumers.
+      // Only the latest generation publishes to reactive state and injected config so
+      // an earlier superseded response cannot overwrite a forced refresh.
       .then((data) => {
-        applySettings(data)
+        if (currentGeneration === publicSettingsGeneration) {
+          applySettings(data)
+        }
         return data
       })
       .catch((error) => {
@@ -356,16 +381,6 @@ export const useAppStore = defineStore('app', () => {
 
     publicSettingsRequest = request
     return request
-  }
-
-  // clearPublicSettingsCache clears the reactive settings record and its loaded marker.
-  // It retains injected configuration and active work, so a later read or pending
-  // response can populate the store again.
-  function clearPublicSettingsCache(): void {
-    // Clear cached public configuration for future reads; injected settings and an
-    // already active request retain their separate ability to repopulate it.
-    publicSettingsLoaded.value = false
-    cachedPublicSettings.value = null
   }
 
   // initFromInjectedConfig applies browser-injected public settings synchronously and
@@ -420,8 +435,8 @@ export const useAppStore = defineStore('app', () => {
     reset,
     fetchVersion,
     clearVersionCache,
+    resetVersionState,
     fetchPublicSettings,
-    clearPublicSettingsCache,
     initFromInjectedConfig,
   }
 })

@@ -376,34 +376,34 @@ describe('useAppStore', () => {
   })
 
   describe('公开设置加载', () => {
-    // Ordinary and forced settings calls overlap one unresolved API request. All callers
-    // wait for one response, which publishes feature availability and marks settings
-    // loaded.
-    it('并发调用复用并等待同一个请求，包括 force 调用', async () => {
-      const deferred = createDeferred<PublicSettings>()
-      vi.mocked(getPublicSettings).mockReturnValue(deferred.promise)
-      const settings = createPublicSettings({ payment_enabled: true })
+    // Ordinary concurrent settings calls share one API request, while a forced call
+    // starts a new request whose generation supersedes the earlier stale response.
+    it('普通并发调用复用同一请求，force 启动新请求并覆盖旧响应', async () => {
+      const firstDeferred = createDeferred<PublicSettings>()
+      const forcedDeferred = createDeferred<PublicSettings>()
+      vi.mocked(getPublicSettings)
+        .mockReturnValueOnce(firstDeferred.promise)
+        .mockReturnValueOnce(forcedDeferred.promise)
+      const stale = createPublicSettings({ site_name: 'Stale Site', payment_enabled: false })
+      const fresh = createPublicSettings({ site_name: 'Fresh Site', payment_enabled: true })
       const store = useAppStore()
 
       const first = store.fetchPublicSettings()
       const second = store.fetchPublicSettings()
-      const forced = store.fetchPublicSettings(true)
-
       expect(getPublicSettings).toHaveBeenCalledTimes(1)
 
-      const settled = vi.fn()
-      void first.then(settled)
-      void second.then(settled)
-      void forced.then(settled)
-      await Promise.resolve()
-      expect(settled).not.toHaveBeenCalled()
+      const forced = store.fetchPublicSettings(true)
+      expect(getPublicSettings).toHaveBeenCalledTimes(2)
 
-      deferred.resolve(settings)
-      await expect(Promise.all([first, second, forced])).resolves.toEqual([
-        settings,
-        settings,
-        settings,
-      ])
+      forcedDeferred.resolve(fresh)
+      await expect(forced).resolves.toEqual(fresh)
+      expect(store.siteName).toBe('Fresh Site')
+      expect(store.cachedPublicSettings?.payment_enabled).toBe(true)
+
+      // Resolving the superseded earlier request later must not overwrite fresh settings.
+      firstDeferred.resolve(stale)
+      await Promise.all([first, second])
+      expect(store.siteName).toBe('Fresh Site')
       expect(store.publicSettingsLoaded).toBe(true)
       expect(store.cachedPublicSettings?.payment_enabled).toBe(true)
     })
@@ -532,21 +532,23 @@ describe('useAppStore', () => {
       expect(store.publicSettingsLoaded).toBe(false)
     })
 
-    // Public settings have been initialized from browser injection. Clearing the cache
-    // removes the reactive record and loaded marker, exposing an unloaded state to
-    // consumers.
-    it('clearPublicSettingsCache 清除缓存', () => {
-      const windowAny = window as any
-      windowAny.__APP_CONFIG__ = { site_name: 'Test' }
+    // resetVersionState clears cached release details and drops any in-flight check.
+    it('resetVersionState clears cached release fields and invalidates versionLoaded', async () => {
       const store = useAppStore()
-      store.initFromInjectedConfig()
+      store.versionLoaded = true
+      store.hasUpdate = true
+      store.currentVersion = '1.0.0'
+      store.latestVersion = '1.1.0'
+      store.releaseInfo = { version: '1.1.0' } as any
 
-      expect(store.publicSettingsLoaded).toBe(true)
+      store.resetVersionState()
 
-      store.clearPublicSettingsCache()
-
-      expect(store.publicSettingsLoaded).toBe(false)
-      expect(store.cachedPublicSettings).toBeNull()
+      expect(store.versionLoaded).toBe(false)
+      expect(store.hasUpdate).toBe(false)
+      expect(store.currentVersion).toBe('')
+      expect(store.latestVersion).toBe('')
+      expect(store.releaseInfo).toBeNull()
+      expect('clearPublicSettingsCache' in store).toBe(false)
     })
 
     // A forced settings read returns updated table defaults and choices. The browser

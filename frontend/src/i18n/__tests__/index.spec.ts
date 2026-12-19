@@ -48,4 +48,49 @@ describe('i18n catalog loading deduplication', () => {
     const zhInstalls = setLocaleMessageSpy.mock.calls.filter(([code]) => code === 'zh-Hans')
     expect(zhInstalls).toHaveLength(1)
   })
+
+  // setLocale fetches unloaded admin settings for administrators and writes the
+  // updated preferred_locale back into auth_user after the PUT succeeds.
+  it('fetches unloaded admin settings for admins and persists preferred_locale to auth_user', async () => {
+    const adminFetch = vi.fn().mockResolvedValue(undefined)
+    const putMock = vi.fn().mockResolvedValue({ data: {} })
+    const user = { id: 7, preferred_locale: 'en' }
+
+    vi.doMock('@/router', () => ({
+      default: { currentRoute: { value: { name: 'Dashboard', params: {}, meta: {} } } },
+    }))
+    vi.doMock('@/router/title', () => ({
+      resolveRouteDocumentTitle: () => 'Dashboard - TokenRouter',
+      applyDocumentTitle: () => 'Dashboard - TokenRouter',
+    }))
+    vi.doMock('@/stores/app', () => ({
+      useAppStore: () => ({ siteName: 'TokenRouter', cachedPublicSettings: null }),
+    }))
+    vi.doMock('@/stores/auth', () => ({
+      useAuthStore: () => ({ isAuthenticated: true, isAdmin: true, user }),
+    }))
+    vi.doMock('@/stores/adminSettings', () => ({
+      useAdminSettingsStore: () => ({ loaded: false, customMenuItems: [], fetch: adminFetch }),
+    }))
+    vi.doMock('@/stores/plugins', () => ({
+      usePluginsStore: () => ({ plugins: [] }),
+    }))
+    vi.doMock('@/api/client', () => ({
+      apiClient: { put: putMock },
+    }))
+
+    localStorage.setItem('tokenrouter_locale', 'en')
+    localStorage.setItem('auth_user', JSON.stringify(user))
+    const mod = await import('../index')
+
+    await mod.setLocale('zh-Hans', true)
+
+    expect(adminFetch).toHaveBeenCalledTimes(1)
+    expect(putMock).toHaveBeenCalledWith('/user', { preferred_locale: 'zh-Hans' })
+    expect(user.preferred_locale).toBe('zh-Hans')
+    expect(JSON.parse(localStorage.getItem('auth_user')!)).toEqual({
+      id: 7,
+      preferred_locale: 'zh-Hans',
+    })
+  })
 })

@@ -126,17 +126,15 @@ export const useSubscriptionStore = defineStore('subscriptions', () => {
     }
   }
 
-  // clear invalidates pending publication, removes cached subscriptions, and stops the
-  // polling interval. Advancing the module-level generation first prevents older
-  // responses from restoring the cleared records. The active promise is detached, but
-  // its transport continues and its caller can still receive the response. Loading
-  // retains its current value because detached completion no longer owns cleanup; a
-  // subsequent request can acquire and release that state through its own promise.
+  // clear invalidates pending publication, removes cached subscriptions, resets
+  // loading state, and stops the polling interval. Advancing the module-level
+  // generation first prevents older responses from restoring the cleared records.
   function clear() {
     // Advance the publication generation before clearing visible data so responses
     // already in flight cannot repopulate the cleared subscription list.
     requestGeneration++
     activePromise = null
+    loading.value = false
     activeSubscriptions.value = []
     loaded.value = false
     lastFetchedAt.value = null

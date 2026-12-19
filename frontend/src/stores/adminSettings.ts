@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { onScopeDispose, ref } from 'vue'
 import { adminAPI } from '@/api'
 import type { CustomMenuItem } from '@/api/settings.types'
 
@@ -7,20 +7,25 @@ import type { CustomMenuItem } from '@/api/settings.types'
 // Browser storage supplies initial switch values before the settings and payment
 // requests complete, reducing changes to visible navigation during startup.
 //
-// The two requests publish their results together after Promise.all succeeds. A failed
-// request retains cached values and marks the store loaded, so another ordinary read
-// does not repeatedly retry. Local setters publish their reactive value before
-// attempting persistence, and storage failures leave that value available. An
-// application-lifetime window listener applies the operations-disabled signal emitted by
-// the HTTP interceptor.
+// Requests use Promise.allSettled with a generation counter so partial failures keep
+// successful data without marking the store loaded, forced refreshes supersede active
+// reads, and reset() drops in-flight responses and clears cached browser flags on
+// logout or account switch. Local setters update individual switches without marking
+// custom menus loaded.
 
 // useAdminSettingsStore exposes administrator navigation switches and custom menus
 // through Pinia. Browser-cached switches initialize synchronously, and an application-lifetime listener applies operations-disabled signals when window is available.
 export const useAdminSettingsStore = defineStore('adminSettings', () => {
-  // loaded prevents repeated ordinary reads after success or failure, while loading
-  // prevents overlapping settings and payment configuration requests.
+  const OPS_MONITORING_CACHE_KEY = 'ops_monitoring_enabled_cached'
+  const OPS_REALTIME_CACHE_KEY = 'ops_realtime_monitoring_enabled_cached'
+  const PAYMENT_ENABLED_CACHE_KEY = 'payment_enabled_cached'
+
+  // loaded tracks whether both settings and payment config have completed cleanly;
+  // generation and activePromise coordinate deduplication, force refresh, and reset.
   const loaded = ref(false)
   const loading = ref(false)
+  let generation = 0
+  let activePromise: Promise<void> | null = null
 
   // readCachedBool reads literal true or false from a browser storage key. Missing,
   // invalid, or inaccessible values return the supplied default so navigation
@@ -49,85 +54,105 @@ export const useAdminSettingsStore = defineStore('adminSettings', () => {
     }
   }
 
-  // Navigation switches initialize from browser storage before network loading;
-  // customMenuItems is populated from administrator settings after the combined request
-  // succeeds.
-  const opsMonitoringEnabled = ref(readCachedBool('ops_monitoring_enabled_cached', true))
-  const opsRealtimeMonitoringEnabled = ref(
-    readCachedBool('ops_realtime_monitoring_enabled_cached', true),
-  )
-  const paymentEnabled = ref(readCachedBool('payment_enabled_cached', false))
-  const customMenuItems = ref<CustomMenuItem[]>([])
-
-  // fetch loads administrator settings and payment availability together unless already
-  // loaded or busy. Force bypasses freshness but still respects the busy flag. Both
-  // responses must succeed before values publish, and each switch is persisted after its
-  // reactive assignment. Failure retains current values and marks the store loaded,
-  // requiring force for another attempt. Concurrent callers return immediately rather
-  // than waiting for the active request.
-  async function fetch(force = false): Promise<void> {
-    if (loaded.value && !force) return
-    if (loading.value) return
-
-    loading.value = true
+  // removeCachedBool deletes a cached switch key when resetting the store on logout.
+  const removeCachedBool = (key: string) => {
     try {
-      const [settings, paymentConfigResp] = await Promise.all([
-        adminAPI.settings.getSettings(),
-        adminAPI.payment.getConfig(),
-      ])
-      // Publish switches only after both responses succeed, then persist each
-      // corresponding value so later startup can reuse the last learned navigation
-      // state.
-      opsMonitoringEnabled.value = settings.ops_monitoring_enabled ?? true
-      writeCachedBool('ops_monitoring_enabled_cached', opsMonitoringEnabled.value)
-
-      opsRealtimeMonitoringEnabled.value = settings.ops_realtime_monitoring_enabled ?? true
-      writeCachedBool('ops_realtime_monitoring_enabled_cached', opsRealtimeMonitoringEnabled.value)
-
-      customMenuItems.value = Array.isArray(settings.custom_menu_items)
-        ? settings.custom_menu_items
-        : []
-
-      paymentEnabled.value = paymentConfigResp.data?.enabled ?? false
-      writeCachedBool('payment_enabled_cached', paymentEnabled.value)
-
-      loaded.value = true
-    } catch (err) {
-      // Treat this failed load as attempted while keeping cached switches; only a forced
-      // refresh retries, preventing repeated navigation reads from hammering unavailable
-      // settings.
-      loaded.value = true
-      console.error('[adminSettings] Failed to fetch settings:', err)
-    } finally {
-      loading.value = false
+      localStorage.removeItem(key)
+    } catch {
+      // Ignore unavailable storage during session cleanup.
     }
   }
 
+  // Navigation switches initialize from browser storage before network loading;
+  // customMenuItems is populated from administrator settings after the combined request
+  // succeeds.
+  const opsMonitoringEnabled = ref(readCachedBool(OPS_MONITORING_CACHE_KEY, true))
+  const opsRealtimeMonitoringEnabled = ref(readCachedBool(OPS_REALTIME_CACHE_KEY, true))
+  const paymentEnabled = ref(readCachedBool(PAYMENT_ENABLED_CACHE_KEY, false))
+  const customMenuItems = ref<CustomMenuItem[]>([])
+
+  // fetch loads administrator settings and payment availability via Promise.allSettled.
+  // Ordinary concurrent calls share the active promise; force starts a new generation
+  // that supersedes any in-flight request. Each fulfilled response publishes on its own,
+  // while loaded becomes true only when both requests succeed.
+  async function fetch(force = false): Promise<void> {
+    if (loaded.value && !force) return
+    if (activePromise && !force) return activePromise
+
+    const currentGeneration = ++generation
+    loading.value = true
+    const requestPromise = Promise.allSettled([
+      adminAPI.settings.getSettings(),
+      adminAPI.payment.getConfig(),
+    ])
+      .then(([settingsResult, paymentResult]) => {
+        if (currentGeneration !== generation) return
+
+        if (settingsResult.status === 'fulfilled') {
+          const settings = settingsResult.value
+          opsMonitoringEnabled.value = settings.ops_monitoring_enabled ?? true
+          writeCachedBool(OPS_MONITORING_CACHE_KEY, opsMonitoringEnabled.value)
+
+          opsRealtimeMonitoringEnabled.value = settings.ops_realtime_monitoring_enabled ?? true
+          writeCachedBool(OPS_REALTIME_CACHE_KEY, opsRealtimeMonitoringEnabled.value)
+
+          customMenuItems.value = Array.isArray(settings.custom_menu_items)
+            ? settings.custom_menu_items
+            : []
+        } else {
+          console.error('[adminSettings] Failed to fetch settings:', settingsResult.reason)
+        }
+
+        if (paymentResult.status === 'fulfilled') {
+          paymentEnabled.value = paymentResult.value.data?.enabled ?? false
+          writeCachedBool(PAYMENT_ENABLED_CACHE_KEY, paymentEnabled.value)
+        } else {
+          console.error('[adminSettings] Failed to fetch payment config:', paymentResult.reason)
+        }
+
+        if (settingsResult.status === 'fulfilled' && paymentResult.status === 'fulfilled') {
+          loaded.value = true
+        }
+      })
+      .finally(() => {
+        if (currentGeneration === generation) {
+          loading.value = false
+          activePromise = null
+        }
+      })
+
+    activePromise = requestPromise
+    return requestPromise
+  }
+
   // setOpsMonitoringEnabledLocal publishes operations monitoring and attempts to persist
-  // the switch. It also marks settings loaded so ordinary fetch calls keep this locally
-  // learned value until a forced refresh.
+  // the switch without marking customMenuItems loaded.
   function setOpsMonitoringEnabledLocal(value: boolean) {
     opsMonitoringEnabled.value = value
-    writeCachedBool('ops_monitoring_enabled_cached', value)
-    loaded.value = true
+    writeCachedBool(OPS_MONITORING_CACHE_KEY, value)
   }
 
   // setOpsRealtimeMonitoringEnabledLocal publishes realtime monitoring and attempts to
-  // persist the switch. It also marks settings loaded so ordinary fetch calls keep this
-  // locally learned value until a forced refresh.
+  // persist the switch without marking customMenuItems loaded.
   function setOpsRealtimeMonitoringEnabledLocal(value: boolean) {
     opsRealtimeMonitoringEnabled.value = value
-    writeCachedBool('ops_realtime_monitoring_enabled_cached', value)
-    loaded.value = true
+    writeCachedBool(OPS_REALTIME_CACHE_KEY, value)
   }
 
-  // setPaymentEnabledLocal publishes payment availability and attempts to persist the
-  // switch. It also marks settings loaded so ordinary fetch calls keep this locally
-  // learned value until a forced refresh.
-  function setPaymentEnabledLocal(value: boolean) {
-    paymentEnabled.value = value
-    writeCachedBool('payment_enabled_cached', value)
-    loaded.value = true
+  // reset invalidates in-flight fetches, clears administrator menus and flags, and
+  // removes the three cached switch keys so a subsequent user starts cleanly.
+  function reset() {
+    generation++
+    activePromise = null
+    loaded.value = false
+    loading.value = false
+    opsMonitoringEnabled.value = true
+    opsRealtimeMonitoringEnabled.value = true
+    paymentEnabled.value = false
+    customMenuItems.value = []
+    removeCachedBool(OPS_MONITORING_CACHE_KEY)
+    removeCachedBool(OPS_REALTIME_CACHE_KEY)
+    removeCachedBool(PAYMENT_ENABLED_CACHE_KEY)
   }
 
   // eventHandlerCleanup retains the installed handler closure for this store lifetime
@@ -159,6 +184,11 @@ export const useAdminSettingsStore = defineStore('adminSettings', () => {
     initializeEventListeners()
   }
 
+  onScopeDispose(() => {
+    eventHandlerCleanup?.()
+    eventHandlerCleanup = null
+  })
+
   return {
     loaded,
     loading,
@@ -167,8 +197,8 @@ export const useAdminSettingsStore = defineStore('adminSettings', () => {
     paymentEnabled,
     customMenuItems,
     fetch,
+    reset,
     setOpsMonitoringEnabledLocal,
     setOpsRealtimeMonitoringEnabledLocal,
-    setPaymentEnabledLocal,
   }
 })

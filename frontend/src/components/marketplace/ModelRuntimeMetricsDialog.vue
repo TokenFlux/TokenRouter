@@ -283,6 +283,7 @@ import UsageSparkline from '@/components/user/dashboard/UsageSparkline.vue'
 import { groupBrandSource } from '@/utils/marketplaceCatalog'
 import { vSegmented } from '@/directives/segmented'
 import { getAvailableMarketplaceModelMetrics, getMarketplaceModelMetrics } from '@/api/marketplace'
+import { useAuthStore } from '@/stores'
 import type {
   MarketplaceGroup,
   MarketplaceModel,
@@ -335,6 +336,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const authStore = useAuthStore()
 
 // Preset, range, selection, and request state remain local to this mounted
 // dialog; activeController aborts superseded requests across switches and close.
@@ -454,10 +456,13 @@ async function loadMetrics(forceRefresh = false): Promise<void> {
     granularity: range.granularity,
     timezone: tz,
   }
-  const cacheKey = `${props.isAuthenticated ? 'auth' : 'pub'}:${props.group.id}:${params.model}:${params.start_time}:${params.end_time}:${params.granularity}:${tz}`
+  const userId = authStore.user?.id
+  const canUseCache = !props.isAuthenticated || userId != null
+  const cacheScope = props.isAuthenticated ? `auth:${userId}` : 'pub'
+  const cacheKey = `${cacheScope}:${props.group.id}:${params.model}:${params.start_time}:${params.end_time}:${params.granularity}:${tz}`
 
   errorMessage.value = ''
-  if (!forceRefresh) {
+  if (!forceRefresh && canUseCache) {
     const cached = getCachedRuntimeMetrics(cacheKey)
     if (cached) {
       metricsData.value = cached
@@ -475,7 +480,9 @@ async function loadMetrics(forceRefresh = false): Promise<void> {
       ? await getAvailableMarketplaceModelMetrics(props.group.id, params, controller.signal)
       : await getMarketplaceModelMetrics(props.group.id, params, controller.signal)
     if (token !== requestToken) return
-    setCachedRuntimeMetrics(cacheKey, data)
+    if (canUseCache) {
+      setCachedRuntimeMetrics(cacheKey, data)
+    }
     metricsData.value = data
     reconcileSelectedMetric(data)
   } catch (err: unknown) {

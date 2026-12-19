@@ -12,6 +12,13 @@ import type { MarketplaceGroup, MarketplaceModel } from '@/api/marketplace.types
 const getPublicMock = vi.fn()
 const getAvailableMock = vi.fn()
 const copyToClipboardMock = vi.fn()
+const authState = {
+  user: { id: 1 } as { id: number } | null,
+}
+
+vi.mock('@/stores', () => ({
+  useAuthStore: () => authState,
+}))
 
 vi.mock('@/api/marketplace', () => ({
   getMarketplaceModelMetrics: (...args: unknown[]) => getPublicMock(...args),
@@ -145,6 +152,7 @@ describe('ModelRuntimeMetricsDialog', () => {
     getPublicMock.mockReset()
     getAvailableMock.mockReset()
     copyToClipboardMock.mockReset()
+    authState.user = { id: 1 }
   })
 
   // Verifies closed dialogs trigger zero HTTP requests so opening the
@@ -291,5 +299,39 @@ describe('ModelRuntimeMetricsDialog', () => {
 
     expect(wrapper.find('[data-testid="runtime-metrics-range-warning"]').exists()).toBe(true)
     expect(getAvailableMock).toHaveBeenCalledTimes(1)
+  })
+
+  // Isolates authenticated runtime metrics cache entries by userId so switching
+  // accounts after unmounting never serves user A's cached metrics to user B.
+  it('isolates authenticated metrics cache entries per userId', async () => {
+    getAvailableMock
+      .mockResolvedValueOnce({
+        group_id: 10,
+        model: 'claude-sonnet-4',
+        enabled_metrics: ['ttft'],
+        low_sample: false,
+        summary: { avg_ttft_ms: 111 },
+        points: [],
+      })
+      .mockResolvedValueOnce({
+        group_id: 10,
+        model: 'claude-sonnet-4',
+        enabled_metrics: ['ttft'],
+        low_sample: false,
+        summary: { avg_ttft_ms: 222 },
+        points: [],
+      })
+
+    authState.user = { id: 10 }
+    const first = mountDialog({ isAuthenticated: true })
+    await flushPromises()
+    expect(getAvailableMock).toHaveBeenCalledTimes(1)
+    first.unmount()
+
+    authState.user = { id: 20 }
+    const second = mountDialog({ isAuthenticated: true })
+    await flushPromises()
+    expect(getAvailableMock).toHaveBeenCalledTimes(2)
+    second.unmount()
   })
 })

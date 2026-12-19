@@ -3,7 +3,7 @@ import { RouterView, useRouter, useRoute } from 'vue-router'
 import { computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import Toast from '@/components/common/Toast.vue'
 import NavigationProgress from '@/components/common/NavigationProgress.vue'
-import { resolveRouteDocumentTitle } from '@/router/title'
+import { applyDocumentTitle } from '@/router/title'
 import AnnouncementPopup from '@/components/announcements/AnnouncementPopup.vue'
 import GlobalSearchPalette from '@/components/layout/search/GlobalSearchPalette.vue'
 import {
@@ -12,8 +12,15 @@ import {
   useSubscriptionStore,
   useAnnouncementStore,
   useAdminSettingsStore,
+  usePaymentStore,
 } from '@/stores'
 import { getSetupStatus } from '@/api/setup'
+import {
+  protocolCatalog,
+  protocolCatalogError,
+  protocolCatalogLoading,
+} from '@/api/admin/protocolCapabilities'
+import { clearRuntimeMetricsCache } from '@/components/marketplace/modelRuntimeMetrics'
 import { sanitizeUrl } from '@/utils/url'
 import { updateFavicon } from '@/utils/branding'
 import { usePluginsStore } from '@/stores/plugins'
@@ -26,11 +33,11 @@ import { usePluginsStore } from '@/stores/plugins'
 // root destination and Home page.
 //
 // Authentication changes start subscription polling and announcement reads, while logout
-// clears their local state and removes the visibility listener. A restored session reads
-// announcements immediately; a fresh login schedules a delayed forced read. The delay is
-// not cancelled by this component. Mounting checks installation status before loading
-// public settings, and unmounting removes the window and document listeners installed by
-// this shell.
+// or account switches clear user-scoped stores and module caches and cancel the delayed
+// fresh-login announcement timer. A restored session reads announcements immediately; a
+// fresh login schedules a delayed forced read guarded by isAuthenticated. Mounting
+// checks installation status before loading public settings, and unmounting removes the
+// window/document listeners and pending announcement timer owned by this shell.
 
 // The root shell shares router and store instances across page changes so global
 // branding, notifications, and session-driven refreshes follow application state.
@@ -41,7 +48,10 @@ const authStore = useAuthStore()
 const subscriptionStore = useSubscriptionStore()
 const announcementStore = useAnnouncementStore()
 const adminSettingsStore = useAdminSettingsStore()
+const paymentStore = usePaymentStore()
 const pluginsStore = usePluginsStore()
+
+let announcementTimerId: ReturnType<typeof setTimeout> | null = null
 
 // shouldShowAnnouncementPopup gates the global popup surface to console destinations
 // while leaving the root and named Home page without popup rendering.
@@ -54,10 +64,14 @@ const shouldShowAnnouncementPopup = computed(() => route.path !== '/' && route.n
 async function onLocaleChanged() {
   await appStore.fetchPublicSettings(true)
   if (authStore.isAuthenticated) {
-    await Promise.allSettled([
+    const tasks: Promise<unknown>[] = [
       announcementStore.fetchAnnouncements(true),
       subscriptionStore.fetchActiveSubscriptions(true),
-    ])
+    ]
+    if (authStore.isAdmin) {
+      tasks.push(adminSettingsStore.fetch(true))
+    }
+    await Promise.allSettled(tasks)
   }
   updateDocumentTitle()
 }
@@ -66,16 +80,7 @@ async function onLocaleChanged() {
 // to the browser tab. Discovery updates preserve the selected audience when descriptions
 // arrive after navigation or another branding refresh completes.
 function updateDocumentTitle() {
-  const customMenuItems = [
-    ...(appStore.cachedPublicSettings?.custom_menu_items ?? []),
-    ...(authStore.isAdmin ? adminSettingsStore.customMenuItems : []),
-  ]
-  document.title = resolveRouteDocumentTitle(
-    route,
-    appStore.siteName,
-    customMenuItems,
-    pluginsStore.plugins,
-  )
+  applyDocumentTitle(route)
 }
 
 watch(
@@ -112,32 +117,63 @@ function onVisibilityChange() {
   }
 }
 
+// clearAnnouncementTimer cancels any pending fresh-login announcement fetch.
+function clearAnnouncementTimer() {
+  if (announcementTimerId !== null) {
+    clearTimeout(announcementTimerId)
+    announcementTimerId = null
+  }
+}
+
+// resetAuthenticatedCaches clears user- and admin-scoped stores and module-level caches
+// on logout or account switch so a subsequent user never observes stale data.
+function resetAuthenticatedCaches() {
+  subscriptionStore.clear()
+  announcementStore.reset()
+  adminSettingsStore.reset()
+  paymentStore.reset()
+  appStore.resetVersionState()
+  protocolCatalog.value = null
+  protocolCatalogError.value = false
+  protocolCatalogLoading.value = false
+  clearRuntimeMetricsCache()
+}
+
 watch(
-  () => authStore.isAuthenticated,
-  (isAuthenticated, oldValue) => {
-    if (isAuthenticated) {
-      // Authentication starts subscription loading and polling; a failed initial read is
-      // logged while the periodic poller can perform later refreshes.
-      subscriptionStore.fetchActiveSubscriptions().catch((error) => {
-        console.error('Failed to preload subscriptions:', error)
-      })
-      subscriptionStore.startPolling()
-      if (oldValue === false) {
-        // A fresh sign-in delays forced announcement loading by three seconds; restored
-        // sessions use the ordinary fetch path immediately during shell setup.
-        setTimeout(() => announcementStore.fetchAnnouncements(true), 3000)
-      } else {
-        announcementStore.fetchAnnouncements()
-      }
-      document.addEventListener('visibilitychange', onVisibilityChange)
-    } else {
-      // Logout invalidates subscription publication and clears announcements before
-      // removing the visibility listener, ending the shell's authenticated refresh
-      // triggers.
-      subscriptionStore.clear()
-      announcementStore.reset()
+  () => (authStore.isAuthenticated ? (authStore.user?.id ?? 'authenticated') : null),
+  (sessionKey, oldSessionKey) => {
+    clearAnnouncementTimer()
+    if (sessionKey === null) {
+      // Logout clears authenticated caches and ends the shell's visibility-driven reads.
+      resetAuthenticatedCaches()
       document.removeEventListener('visibilitychange', onVisibilityChange)
+      return
     }
+    if (oldSessionKey !== undefined && oldSessionKey !== null) {
+      // Switching directly between two accounts clears the prior account's cached data.
+      resetAuthenticatedCaches()
+    }
+    // Authentication starts subscription loading and polling; a failed initial read is
+    // logged while the periodic poller can perform later refreshes.
+    subscriptionStore.fetchActiveSubscriptions().catch((error) => {
+      console.error('Failed to preload subscriptions:', error)
+    })
+    subscriptionStore.startPolling()
+    if (oldSessionKey === null) {
+      // A fresh sign-in delays forced announcement loading by three seconds; logging out
+      // or unmounting cancels the timer, and the callback rechecks authentication.
+      announcementTimerId = setTimeout(() => {
+        announcementTimerId = null
+        if (authStore.isAuthenticated) {
+          announcementStore.fetchAnnouncements(true)
+        }
+      }, 3000)
+    } else if (oldSessionKey !== undefined) {
+      announcementStore.fetchAnnouncements(true)
+    } else {
+      announcementStore.fetchAnnouncements()
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
   },
   { immediate: true },
 )
@@ -149,8 +185,9 @@ router.afterEach(() => {
 })
 
 onBeforeUnmount(() => {
-  // Unmount releases the shell-owned locale and visibility listeners so later browser
-  // events cannot invoke callbacks attached by this component instance.
+  // Unmount releases the shell-owned timer and locale/visibility listeners so later
+  // callbacks cannot invoke handlers attached by this component instance.
+  clearAnnouncementTimer()
   window.removeEventListener('locale-changed', onLocaleChanged)
   document.removeEventListener('visibilitychange', onVisibilityChange)
 })

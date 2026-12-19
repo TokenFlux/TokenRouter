@@ -34,8 +34,9 @@ export const useAnnouncementStore = defineStore('announcements', () => {
   const currentPopup = ref<UserAnnouncement | null>(null)
 
   // shownPopupIds belongs to this store session and records identifiers when displayed;
-  // reset replaces the set when authentication ends.
+  // generation invalidates in-flight fetches and read updates when reset or superseded.
   let shownPopupIds = new Set<number>()
+  let generation = 0
 
   // unreadCount derives the unread badge from every visible announcement, independently
   // from the smaller set considered for popup display.
@@ -51,6 +52,7 @@ export const useAnnouncementStore = defineStore('announcements', () => {
     if (!force && lastFetchTime.value > 0 && now - lastFetchTime.value < THROTTLE_MS) {
       return
     }
+    const currentGeneration = ++generation
     // Record admission before awaiting the API so another ordinary call during the
     // request observes the throttle window and returns early.
     lastFetchTime.value = now
@@ -58,6 +60,7 @@ export const useAnnouncementStore = defineStore('announcements', () => {
     try {
       loading.value = true
       const all = await announcementsAPI.list(false, force)
+      if (currentGeneration !== generation) return
       announcements.value = all
       if (currentPopup.value)
         currentPopup.value = all.find((item) => item.id === currentPopup.value?.id) || null
@@ -67,12 +70,15 @@ export const useAnnouncementStore = defineStore('announcements', () => {
       })
       enqueueNewPopups()
     } catch (err: any) {
+      if (currentGeneration !== generation) return
       // Reset failed admission so a subsequent ordinary call can retry immediately
       // instead of waiting for the twenty-minute throttle window.
       lastFetchTime.value = 0
       console.error('Failed to fetch announcements:', err)
     } finally {
-      loading.value = false
+      if (currentGeneration === generation) {
+        loading.value = false
+      }
     }
   }
 
@@ -141,8 +147,10 @@ export const useAnnouncementStore = defineStore('announcements', () => {
   // record after success. Failures are logged and suppressed, leaving the existing read
   // timestamp available to consumers.
   async function markAsRead(id: number) {
+    const currentGeneration = generation
     try {
       await announcementsAPI.markRead(id)
+      if (currentGeneration !== generation) return
       const ann = announcements.value.find((a) => a.id === id)
       if (ann) {
         ann.read_at = new Date().toISOString()
@@ -164,11 +172,13 @@ export const useAnnouncementStore = defineStore('announcements', () => {
     const unread = announcements.value.filter((a) => !a.read_at)
     if (unread.length === 0) return
 
+    const currentGeneration = generation
     try {
       loading.value = true
       // Wait for every server update before applying local timestamps; partial server
       // success can therefore remain unreflected when another request rejects.
       await Promise.all(unread.map((a) => announcementsAPI.markRead(a.id)))
+      if (currentGeneration !== generation) return
       announcements.value.forEach((a) => {
         if (!a.read_at) {
           a.read_at = new Date().toISOString()
@@ -178,14 +188,16 @@ export const useAnnouncementStore = defineStore('announcements', () => {
       console.error('Failed to mark all as read:', err)
       throw err
     } finally {
-      loading.value = false
+      if (currentGeneration === generation) {
+        loading.value = false
+      }
     }
   }
 
   // reset clears visible announcements, popup playback, throttling, and session
-  // deduplication state. It does not cancel in-flight fetches or mark-read requests,
-  // whose completions can still update the store.
+  // deduplication state while advancing generation so in-flight responses are dropped.
   function reset() {
+    generation++
     announcements.value = []
     lastFetchTime.value = 0
     shownPopupIds = new Set()

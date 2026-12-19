@@ -29,39 +29,47 @@ export const usePaymentStore = defineStore('payment', () => {
   const currentOrder = ref<PaymentOrder | null>(null)
   const plans = ref<SubscriptionPlan[]>([])
 
-  // configLoading prevents duplicate requests while configLoaded permits ordinary calls
-  // to reuse successfully loaded configuration until a forced refresh.
+  // configLoading and configPromise coordinate concurrent configuration reads;
+  // generation counters discard responses from before a reset or forced refresh.
   const configLoading = ref(false)
   const configLoaded = ref(false)
+  let configGeneration = 0
+  let configPromise: Promise<PaymentConfig | null> | null = null
+  let plansGeneration = 0
+  let orderGeneration = 0
 
-  // fetchConfig returns loaded payment configuration for an ordinary read before
-  // checking whether a request is active. Force bypasses this loaded check, but the
-  // busy check still returns the current value immediately, which can be null before
-  // the first success. Concurrent forced callers therefore receive the current value
-  // instead of waiting for the active response.
-  //
-  // An admitted request publishes the response configuration and marks it loaded on
-  // success. Failure logs the error and returns null while retaining prior configuration
-  // and loaded state. Settlement clears the busy flag so later callers can request
-  // configuration again.
+  // fetchConfig returns loaded payment configuration for an ordinary read, shares
+  // any active request across concurrent callers (never returning null while loading),
+  // and starts a superseding request when force is true.
   async function fetchConfig(force = false): Promise<PaymentConfig | null> {
     if (configLoaded.value && !force) return config.value
-    if (configLoading.value) return config.value
+    if (configPromise && !force) return configPromise
 
+    const currentGeneration = ++configGeneration
     configLoading.value = true
-    try {
-      const response = await paymentAPI.getConfig()
-      config.value = response.data
-      configLoaded.value = true
-      return config.value
-    } catch (error: unknown) {
-      // Configuration failure returns null while retaining the previous cached value;
-      // checkout callers can decide whether that existing configuration remains usable.
-      console.error('[payment] Failed to fetch config:', error)
-      return null
-    } finally {
-      configLoading.value = false
-    }
+    const requestPromise = paymentAPI
+      .getConfig()
+      .then((response) => {
+        if (currentGeneration !== configGeneration) return null
+        config.value = response.data
+        configLoaded.value = true
+        return config.value
+      })
+      .catch((error: unknown) => {
+        if (currentGeneration === configGeneration) {
+          console.error('[payment] Failed to fetch config:', error)
+        }
+        return null
+      })
+      .finally(() => {
+        if (currentGeneration === configGeneration) {
+          configLoading.value = false
+          configPromise = null
+        }
+      })
+
+    configPromise = requestPromise
+    return requestPromise
   }
 
   // fetchPlans loads available subscription plans and normalizes newline-separated
@@ -69,8 +77,10 @@ export const usePaymentStore = defineStore('payment', () => {
   // become empty arrays, and request failure returns an empty result while retaining
   // stored plans.
   async function fetchPlans(): Promise<SubscriptionPlan[]> {
+    const currentGeneration = ++plansGeneration
     try {
       const response = await paymentAPI.getPlans()
+      if (currentGeneration !== plansGeneration) return []
       // The API may supply newline-delimited plan features; trim and discard blank lines
       // so checkout receives display-ready entries alongside existing array responses.
       plans.value = (response.data || []).map(
@@ -89,7 +99,9 @@ export const usePaymentStore = defineStore('payment', () => {
     } catch (error: unknown) {
       // Return an empty result to the requesting caller after failure while retaining
       // the previously displayed plans in shared state.
-      console.error('[payment] Failed to fetch plans:', error)
+      if (currentGeneration === plansGeneration) {
+        console.error('[payment] Failed to fetch plans:', error)
+      }
       return []
     }
   }
@@ -108,26 +120,44 @@ export const usePaymentStore = defineStore('payment', () => {
   // selection. A failed read logs its error and returns null while retaining the
   // currently selected order.
   async function pollOrderStatus(orderId: number): Promise<PaymentOrder | null> {
+    const currentGeneration = orderGeneration
     try {
       const response = await paymentAPI.getOrder(orderId)
       const order = response.data
-      // The selection can change while awaiting the request, so compare identifiers at
-      // completion before replacing shared checkout state with this response.
-      if (currentOrder.value?.id === orderId) {
+      // The selection or session can change while awaiting the request, so compare both
+      // generation and identifier before replacing shared checkout state.
+      if (currentGeneration === orderGeneration && currentOrder.value?.id === orderId) {
         currentOrder.value = order
       }
-      return order
+      return currentGeneration === orderGeneration ? order : null
     } catch (error: unknown) {
       // A failed status read leaves the selected order unchanged and returns null so
       // checkout can continue its own polling or recovery flow.
-      console.error('[payment] Failed to poll order status:', error)
+      if (currentGeneration === orderGeneration) {
+        console.error('[payment] Failed to poll order status:', error)
+      }
       return null
     }
   }
 
   // clearCurrentOrder removes the selected order from shared checkout state.
   function clearCurrentOrder() {
+    orderGeneration++
     currentOrder.value = null
+  }
+
+  // reset clears cached configuration, plans, and selected order and invalidates
+  // in-flight requests so another authenticated user cannot observe stale state.
+  function reset() {
+    configGeneration++
+    plansGeneration++
+    orderGeneration++
+    configPromise = null
+    config.value = null
+    currentOrder.value = null
+    plans.value = []
+    configLoading.value = false
+    configLoaded.value = false
   }
 
   return {
@@ -141,5 +171,6 @@ export const usePaymentStore = defineStore('payment', () => {
     createOrder,
     pollOrderStatus,
     clearCurrentOrder,
+    reset,
   }
 })
