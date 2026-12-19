@@ -54,7 +54,7 @@ func (d *Dependencies) ExecuteIR(ctx context.Context, target *gatewayprovider.Ex
 	if err != nil {
 		return &AttemptDiagnostics{
 			Losses: a.losses, StatusCode: http.StatusBadRequest, UserError: true,
-			ErrorCode:   gatewayimage.ErrorCodeInvalidParams,
+			ErrorCode:   upstream.ImageInvalidRequestParams,
 			TerminalErr: gatewayimage.NonRetryableError("encode image request: %v", err),
 		}
 	}
@@ -97,7 +97,7 @@ func preExchangeContextErr(ctx context.Context, err error, prompt string) error 
 	}
 	return gatewayimage.ClassifyUpstreamFailure(
 		http.StatusGatewayTimeout,
-		gatewayimage.ErrorCodeUpstreamUnavailable,
+		upstream.ImageUpstreamUnavailable,
 		"",
 		"",
 		prompt,
@@ -341,11 +341,11 @@ func (d *Dependencies) executeOpenAIAttempt(
 			diag.ErrorType = imageErr.ErrorType
 			diag.RawMessage = imageErr.ClientMessage()
 			if imageErr.SynthesizedFromModelText {
-				diag.ErrorCode = gatewayimage.ErrorCodeModelNoImage
+				diag.ErrorCode = upstream.ImageModelNoImageReturned
 			} else if imageErr.Code == "invalid_upstream_response" {
 				diag.ObservedStatus = response.HTTPStatus
 				diag.Detail = response.Detail("parse")
-				diag.ErrorCode = gatewayimage.ErrorCodeInvalidImageResponse
+				diag.ErrorCode = upstream.InvalidImageResponseCode
 			}
 			// Upstream already returned HTTP 200 before body decoding or GIF URL
 			// validation failed; match API gateway media semantics by stopping
@@ -355,7 +355,7 @@ func (d *Dependencies) executeOpenAIAttempt(
 			diag.TerminalErr = classified
 			return diag
 		}
-		diag.TerminalErr = gatewayimage.ImageResultError(gatewayimage.ErrorCodeInvalidImageOutput, "")
+		diag.TerminalErr = gatewayimage.ImageResultError(upstream.InvalidImageOutputCode, "")
 		return diag
 	}
 
@@ -406,7 +406,7 @@ func (d *Dependencies) resolveOpenAIHTTPResponseFailure(
 			return classified
 		},
 		WrapCyber: func(_ error) error {
-			classified := gatewayimage.ClassifyUpstreamFailure(resp.StatusCode, gatewayimage.ErrorCodeContentPolicyBlocked, "invalid_request_error", diag.RawMessage, prompt, false)
+			classified := gatewayimage.ClassifyUpstreamFailure(resp.StatusCode, upstream.ImageContentPolicyBlocked, "invalid_request_error", diag.RawMessage, prompt, false)
 			diag.UserError = true
 			diag.TerminalErr = classified
 			return classified
@@ -538,13 +538,13 @@ func (d *Dependencies) handleOpenAIOAuthBodyError(
 	if upstreamErr.SynthesizedFromModelText {
 		classified := gatewayimage.ClassifyUpstreamFailure(
 			http.StatusOK,
-			gatewayimage.ErrorCodeModelNoImage,
+			upstream.ImageModelNoImageReturned,
 			upstreamErr.ErrorType,
 			upstreamErr.ClientMessage(),
 			prompt,
 			false,
 		)
-		diag.ErrorCode = gatewayimage.ErrorCodeModelNoImage
+		diag.ErrorCode = upstream.ImageModelNoImageReturned
 		diag.UserError = true
 		diag.TerminalErr = classified
 		return classified
@@ -960,7 +960,7 @@ func (d *Dependencies) handleGrokHTTPError(
 		Write: func(response gatewaygeneration.ErrorResponse) {
 			code := ""
 			if response.Status == http.StatusForbidden && grok.IsGrokContentPolicyRejection(resp.StatusCode, body) {
-				code = gatewayimage.ErrorCodeContentPolicyBlocked
+				code = upstream.ImageContentPolicyBlocked
 			}
 			classified := gatewayimage.ClassifyUpstreamFailure(response.Status, code, response.Type, response.Message, prompt, false)
 			diag.UserError = isUserInputErrorCode(classified.Code)
@@ -1005,11 +1005,11 @@ func (d *Dependencies) applyPassthroughRule(platform string, upstreamStatus int,
 // should not penalize provider scheduling health.
 func isUserInputErrorCode(code string) bool {
 	switch code {
-	case gatewayimage.ErrorCodeContentPolicyBlocked,
-		gatewayimage.ErrorCodeCopyrightBlocked,
-		gatewayimage.ErrorCodeModelNoImage,
-		gatewayimage.ErrorCodeUnsupportedImage,
-		gatewayimage.ErrorCodeInvalidParams:
+	case upstream.ImageContentPolicyBlocked,
+		upstream.ImageCopyrightBlocked,
+		upstream.ImageModelNoImageReturned,
+		upstream.ImageUnsupportedInput,
+		upstream.ImageInvalidRequestParams:
 		return true
 	default:
 		return false

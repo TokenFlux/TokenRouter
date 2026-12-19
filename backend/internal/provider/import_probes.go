@@ -7,6 +7,7 @@ import (
 	"time"
 
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // import_probes.go queues and runs bounded Grok quota probes after imported
@@ -143,7 +144,7 @@ func (s *GrokImportProbeScheduler) Schedule(prober GrokImportProber, provider *P
 	if s == nil || prober == nil || provider == nil || provider.ID <= 0 {
 		return
 	}
-	if provider.Platform != PlatformGrok || provider.Type != ProviderTypeOAuth {
+	if provider.Platform != capability.PlatformGrok || provider.Type != capability.ProviderTypeOAuth {
 		return
 	}
 

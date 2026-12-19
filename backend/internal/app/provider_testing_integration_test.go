@@ -29,6 +29,7 @@ import (
 	providerpostgres "github.com/TokenFlux/TokenRouter/internal/provider/postgres"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/qoder"
 	"github.com/TokenFlux/TokenRouter/migrations"
 )
@@ -53,13 +54,13 @@ func TestNativeProviderTestAssembly(t *testing.T) {
 	for _, test := range []struct {
 		platform, model, path, body string // platform: tested provider platform; model: requested test model; path: expected upstream path; body: supplied protocol stream
 	}{
-		{provider.PlatformOpenAI, "gpt-5.4", "/v1/responses", "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\ndata: {\"type\":\"response.completed\"}\n\n"},
-		{provider.PlatformGemini, "gemini-2.5-flash", "/v1beta/models/gemini-2.5-flash:streamGenerateContent", "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]}}]}\n\ndata: [DONE]\n\n"},
-		{provider.PlatformAnthropic, "claude-sonnet-4-5", "/v1/messages", "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n"},
-		{provider.PlatformKimi, "kimi-k2", "/v1/chat/completions", "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"},
+		{capability.PlatformOpenAI, "gpt-5.4", "/v1/responses", "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\ndata: {\"type\":\"response.completed\"}\n\n"},
+		{capability.PlatformGemini, "gemini-2.5-flash", "/v1beta/models/gemini-2.5-flash:streamGenerateContent", "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]}}]}\n\ndata: [DONE]\n\n"},
+		{capability.PlatformAnthropic, "claude-sonnet-4-5", "/v1/messages", "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n"},
+		{capability.PlatformKimi, "kimi-k2", "/v1/chat/completions", "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"},
 	} {
 		t.Run(test.platform, func(t *testing.T) {
-			row, err := f.client.Provider.Create().SetName("test-native-test-" + test.platform).SetPlatform(test.platform).SetType(provider.ProviderTypeAPIKey).SetCredentials(map[string]any{"api_key": "fixture-key", "base_url": "https://upstream.example", "api_protocol": "chat_completions"}).Save(t.Context())
+			row, err := f.client.Provider.Create().SetName("test-native-test-" + test.platform).SetPlatform(test.platform).SetType(capability.ProviderTypeAPIKey).SetCredentials(map[string]any{"api_key": "fixture-key", "base_url": "https://upstream.example", "api_protocol": "chat_completions"}).Save(t.Context())
 			require.NoError(t, err)
 			transport.body = test.body
 			before := len(transport.requests)
@@ -98,14 +99,14 @@ func TestProviderTestAssemblyUsesGroupAttributes(t *testing.T) {
 		platform string // selected platform executor
 		kind     string // provider credential kind
 	}{
-		{provider.PlatformOpenAI, provider.ProviderTypeAPIKey},
-		{provider.PlatformGemini, provider.ProviderTypeAPIKey},
-		{provider.PlatformGrok, provider.ProviderTypeAPIKey},
-		{provider.PlatformGrok, provider.ProviderTypeOAuth},
+		{capability.PlatformOpenAI, capability.ProviderTypeAPIKey},
+		{capability.PlatformGemini, capability.ProviderTypeAPIKey},
+		{capability.PlatformGrok, capability.ProviderTypeAPIKey},
+		{capability.PlatformGrok, capability.ProviderTypeOAuth},
 	} {
 		platform := credential.platform
 		probeProtocol := "gemini_generate_content"
-		if platform == provider.PlatformOpenAI || platform == provider.PlatformGrok {
+		if platform == capability.PlatformOpenAI || platform == capability.PlatformGrok {
 			probeProtocol = "openai_images_generations"
 		}
 		repo.config.Rules[0].Match = &routing.ModelAttributeMatch{ClientProtocol: probeProtocol, UpstreamProtocol: probeProtocol}
@@ -120,7 +121,7 @@ func TestProviderTestAssemblyUsesGroupAttributes(t *testing.T) {
 			for _, groupID := range []int64{0, 59, 60, 61, 62} {
 				before := len(transport.requests)
 				repo.groups = nil
-				if platform == provider.PlatformOpenAI || platform == provider.PlatformGrok {
+				if platform == capability.PlatformOpenAI || platform == capability.PlatformGrok {
 					transport.body = `{"data":[{"b64_json":"QUJD"}]}`
 				} else {
 					transport.body = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":\"QUJD\"}}]}}]}\n\n"
@@ -148,7 +149,7 @@ func TestProviderTestAssemblyUsesGroupAttributes(t *testing.T) {
 					body, err := io.ReadAll(transport.requests[before].Body)
 					require.NoError(t, err)
 					require.Contains(t, string(body)+transport.requests[before].URL.Path, "custom-image-final")
-					if platform != provider.PlatformGemini {
+					if platform != capability.PlatformGemini {
 						require.Equal(t, "/v1/images/generations", transport.requests[before].URL.Path)
 						require.Equal(t, "custom-image-final", gjson.GetBytes(body, "model").String())
 					}
@@ -372,7 +373,7 @@ func TestProbeSelectionMigration(t *testing.T) {
 		{"mixed", "", []string{"deepseek_ocr", "anthropic_messages"}, false},
 		{"tool", "", []string{"deepseek_ocr"}, true},
 	} {
-		record, err := f.client.Provider.Create().SetName(tc.name).SetPlatform(provider.PlatformDeepseek).SetType(provider.ProviderTypeAPIKey).SetCredentials(map[string]any{"upstream_protocols": tc.wires}).Save(ctx)
+		record, err := f.client.Provider.Create().SetName(tc.name).SetPlatform(capability.PlatformDeepseek).SetType(capability.ProviderTypeAPIKey).SetCredentials(map[string]any{"upstream_protocols": tc.wires}).Save(ctx)
 		require.NoError(t, err)
 		var planID int64
 		require.NoError(t, f.db.QueryRowContext(ctx, "INSERT INTO scheduled_test_plans(provider_id,model_id,next_run_at) VALUES ($1,$2,NOW()) RETURNING id", record.ID, tc.model).Scan(&planID))

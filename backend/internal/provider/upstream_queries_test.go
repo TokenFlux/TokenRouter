@@ -8,6 +8,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // Upstream usage callers can cancel while a shared query remains active. A
@@ -75,7 +78,7 @@ func (*usageQueryExecution) BaseURL(*Record) string { return "https://usage.exam
 // test closes it, leaving work registered beyond cancellation and the stop
 // deadline. Each fixture uses its notification channels for one invocation; the
 // shared query result remains pending until this callback returns.
-func (e *usageQueryExecution) Query(ctx context.Context, _ *Record, _ UpstreamUsageQueryConfig) (*UpstreamUsageInfo, error) {
+func (e *usageQueryExecution) Query(ctx context.Context, _ *Record, _ UpstreamUsageQueryConfig) (*usageview.UpstreamUsageInfo, error) {
 	e.calls.Add(1)
 	// Signal actual callback entry before waiting for cancellation, then hold its
 	// return separately when requested. Tests can distinguish cancelled context
@@ -95,7 +98,7 @@ func (e *usageQueryExecution) Query(ctx context.Context, _ *Record, _ UpstreamUs
 // for completion.
 func newUsageQueryTest(t *testing.T, ignore bool) (*UpstreamUsageService, *usageQueryReader, *usageQueryExecution) {
 	t.Helper()
-	r := &usageQueryReader{value: &Record{ID: 1, Type: ProviderTypeAPIKey, Platform: PlatformOpenAI, Status: StatusActive}}
+	r := &usageQueryReader{value: &Record{ID: 1, Type: capability.ProviderTypeAPIKey, Platform: capability.PlatformOpenAI, Status: StatusActive}}
 	e := &usageQueryExecution{started: make(chan struct{}), cancelled: make(chan struct{}), release: make(chan struct{}), ignore: ignore}
 	return NewUpstreamUsageService(r, e, UpstreamUsageOptions{}), r, e
 }
@@ -171,7 +174,7 @@ func TestUpstreamUsageResultCopiesAllValues(t *testing.T) {
 	now := time.Now()
 	amount := 3.0
 	flag := true
-	usage := &UpstreamUsageInfo{Balance: &UpstreamUsageAmount{Remaining: &amount}, Balances: []UpstreamUsageBalanceEntry{}, Available: &flag, Limits: []UpstreamUsageLimit{{Name: "day", Used: &amount, ResetAt: &now}}, Subscription: &UpstreamUsageSubscription{PlanName: "test", Remaining: &amount, ExpiresAt: &now}, ExpiresAt: &now}
+	usage := &usageview.UpstreamUsageInfo{Balance: &usageview.UpstreamUsageAmount{Remaining: &amount}, Balances: []usageview.UpstreamUsageBalanceEntry{}, Available: &flag, Limits: []usageview.UpstreamUsageLimit{{Name: "day", Used: &amount, ResetAt: &now}}, Subscription: &usageview.UpstreamUsageSubscription{PlanName: "test", Remaining: &amount, ExpiresAt: &now}, ExpiresAt: &now}
 	source := &UpstreamUsageQueryResult{Usage: usage, Balance: usage.Balance, Balances: usage.Balances, Available: usage.Available, Limits: usage.Limits, Subscription: usage.Subscription, ExpiresAt: &now}
 	// Reuse amount and time pointers across source fields, then edit separate
 	// copied fields to check scalar isolation and the one outer/internal balance

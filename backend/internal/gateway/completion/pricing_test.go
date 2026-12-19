@@ -41,20 +41,20 @@ func TestImageTokenUsageUsesExactTokenPricing(t *testing.T) {
 	calculator := billing.NewCalculator(imageTokenCatalog{}, billing.CalculatorOptions{})
 	recorder := NewRecorder(Dependencies{Calculator: calculator}, RecorderOptions{})
 	result := &Result{Model: "gpt-image-2", ImageCount: 1, Usage: TokenUsage{InputTokens: 100, OutputTokens: 20, ImageOutputTokens: 20}}
-	tokens := UsageTokens{InputTokens: 100, OutputTokens: 20, ImageOutputTokens: 20}
+	tokens := pricing.UsageTokens{InputTokens: 100, OutputTokens: 20, ImageOutputTokens: 20}
 	// Image output occupies the reported output bucket, so use its image-token
 	// price once rather than also adding the ordinary output-token rate.
 	want := 100*1e-6 + 20*3e-6
 	openAI, err := recorder.CalculateOpenAIRecordUsageCostAt(context.Background(), result, &KeySnapshot{}, []string{result.Model}, 1, 1, 1, 1, tokens, "", time.Now())
 	require.NoError(t, err)
-	require.Equal(t, string(BillingModeToken), openAI.BillingMode)
+	require.Equal(t, string(pricing.BillingModeToken), openAI.BillingMode)
 	// Permit arithmetic rounding when comparing the two token-priced dollar totals.
 	require.InDelta(t, want, openAI.ActualCost, 1e-12)
 	messages := recorder.CalculateRecordUsageCost(context.Background(), result, &KeySnapshot{}, &ProviderSnapshot{}, result.Model, result.Model, "", "", 1, 1, nil)
-	require.Equal(t, string(BillingModeToken), messages.BillingMode)
+	require.Equal(t, string(pricing.BillingModeToken), messages.BillingMode)
 	require.InDelta(t, want, messages.ActualCost, 1e-12)
 	result.Usage = TokenUsage{}
-	_, err = recorder.CalculateOpenAIRecordUsageCostAt(context.Background(), result, &KeySnapshot{}, []string{result.Model}, 1, 1, 1, 1, UsageTokens{}, "", time.Now())
+	_, err = recorder.CalculateOpenAIRecordUsageCostAt(context.Background(), result, &KeySnapshot{}, []string{result.Model}, 1, 1, 1, 1, pricing.UsageTokens{}, "", time.Now())
 	require.ErrorIs(t, err, pricing.ErrModelPricingUnavailable)
 }
 
@@ -64,9 +64,9 @@ func TestImageTokenUsageUsesExactTokenPricing(t *testing.T) {
 func TestImageBillingUnits(t *testing.T) {
 	result := &Result{ImageCount: 2, ImageFrameCount: 18}
 	require.Equal(t, 18, imageBillingUnits(result, nil))
-	require.Equal(t, 18, imageBillingUnits(result, &ResolvedPricing{Mode: BillingModeImage}))
-	require.Equal(t, 2, imageBillingUnits(result, &ResolvedPricing{Mode: BillingModePerRequest}))
-	require.Equal(t, 2, imageBillingUnits(result, &ResolvedPricing{Mode: BillingModeToken}))
+	require.Equal(t, 18, imageBillingUnits(result, &pricing.ResolvedPricing{Mode: pricing.BillingModeImage}))
+	require.Equal(t, 2, imageBillingUnits(result, &pricing.ResolvedPricing{Mode: pricing.BillingModePerRequest}))
+	require.Equal(t, 2, imageBillingUnits(result, &pricing.ResolvedPricing{Mode: pricing.BillingModeToken}))
 	result.ImageFrameCount = 0
 	require.Equal(t, 2, imageBillingUnits(result, nil))
 }

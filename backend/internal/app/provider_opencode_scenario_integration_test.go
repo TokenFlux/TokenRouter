@@ -21,6 +21,7 @@ import (
 	providerhttp "github.com/TokenFlux/TokenRouter/internal/provider/httpapi"
 	providerpostgres "github.com/TokenFlux/TokenRouter/internal/provider/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // provider_opencode_scenario_integration_test.go verifies provider persistence,
@@ -124,8 +125,8 @@ func TestOpenCodePersistedProbeAssembly(t *testing.T) {
 			// credential map can substitute for the persisted provider configuration under test.
 			row, err := f.client.Provider.Create().
 				SetName(tc.name).
-				SetPlatform(provider.PlatformOpenCode).
-				SetType(provider.ProviderTypeAPIKey).
+				SetPlatform(capability.PlatformOpenCode).
+				SetType(capability.ProviderTypeAPIKey).
 				SetCredentials(credentials).
 				Save(t.Context())
 			require.NoError(t, err)

@@ -17,6 +17,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/requestcontext"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
 
 // errKeyLimitRetry drives the fixture's first-attempt failure so tests can
@@ -657,7 +658,7 @@ func TestEntryPersistentDenial(t *testing.T) {
 // model before reserving capacity, including when the root is below the cap.
 func TestEntryGroupEffortDenial(t *testing.T) {
 	p := &keyLimitEntry{t: t, mappedModel: "coding"}
-	group := &EntryGroup{EffortPolicy: routing.ReasoningEffortPolicy{Max: "medium", OverLimit: "deny", Mappings: []routing.ReasoningEffortMapping{{Model: "coding", From: "medium", To: "high"}}}}
+	group := &EntryGroup{EffortPolicy: routing.ReasoningEffortPolicy{Max: "medium", OverLimit: "deny", Mappings: []accessview.ReasoningEffortMapping{{Model: "coding", From: "medium", To: "high"}}}}
 	in := EntryInput{Key: &EntryKey{ID: 1, Group: group}, Codex: true}
 	RunEntry(t.Context(), p, in, nil, []byte(`{"type":"response.create","model":"client","reasoning":{"effort":"low"},"input":[{"type":"configuration_update","reasoning":{"effort":"medium"}}]}`))
 	require.True(t, p.denied)

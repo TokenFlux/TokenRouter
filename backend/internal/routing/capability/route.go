@@ -29,7 +29,7 @@ type ProviderProtocols struct {
 	// Platform: configured provider platform. Type: provider authentication type.
 	// AuthMode: OpenAI authentication mode.
 	Platform, Type, AuthMode string
-	Enabled                  []ProtocolID // configured enabled upstream protocols
+	Enabled                  []protocol.ProtocolID // configured enabled upstream protocols
 }
 
 // ResolveRoute returns the preferred upstream protocol for one provider and
@@ -41,18 +41,18 @@ type ProviderProtocols struct {
 // list permits none, and a populated list is tested in order. Callers narrow
 // enabled protocols for their final model before invoking this decision. Client
 // admission and model whitelist checks surround this selection.
-func ResolveRoute(provider ProviderProtocols, source ProtocolID, fallbacks map[ProtocolID][]ProtocolID) (ProtocolID, bool) {
+func ResolveRoute(provider ProviderProtocols, source protocol.ProtocolID, fallbacks map[protocol.ProtocolID][]protocol.ProtocolID) (protocol.ProtocolID, bool) {
 	return ResolveRouteForIntent(provider, source, fallbacks, protocol.ImageIntent{})
 }
 
 // ResolveRouteForIntent intersects a single-step protocol route with the request
 // operation. GenerateContent shares an entry between text and image operations.
 // Only an explicit (or model-confirmed) image intent can admit Images targets.
-func ResolveRouteForIntent(provider ProviderProtocols, source ProtocolID, fallbacks map[ProtocolID][]ProtocolID, intent protocol.ImageIntent) (ProtocolID, bool) {
+func ResolveRouteForIntent(provider ProviderProtocols, source protocol.ProtocolID, fallbacks map[protocol.ProtocolID][]protocol.ProtocolID, intent protocol.ImageIntent) (protocol.ProtocolID, bool) {
 	enabled := provider.Enabled
-	if source == ProtocolImagesEdits || source == ProtocolImagesGenerations {
+	if source == protocol.ProtocolImagesEdits || source == protocol.ProtocolImagesGenerations {
 		intent.Explicit = true
-		intent.Edit = source == ProtocolImagesEdits
+		intent.Edit = source == protocol.ProtocolImagesEdits
 	}
 	if slices.Contains(enabled, source) && slices.Contains(NativeProtocolOptions(provider.Platform, provider.Type, provider.AuthMode), source) {
 		if intent.Explicit && provider.Platform == PlatformGrok && (intent.Mask || intent.GIF || intent.Preview) {
@@ -80,24 +80,24 @@ func ResolveRouteForIntent(provider ProviderProtocols, source ProtocolID, fallba
 // intentAllowsTarget excludes text-only routes and prevents dropping hard
 // image constraints. OAuth's Images adapter can preserve masks and animation,
 // while a Gemini image request uses that adapter directly in one step.
-func intentAllowsTarget(provider ProviderProtocols, source, target ProtocolID, intent protocol.ImageIntent) bool {
+func intentAllowsTarget(provider ProviderProtocols, source, target protocol.ProtocolID, intent protocol.ImageIntent) bool {
 	if !intent.Explicit {
-		return target != ProtocolImagesGenerations && target != ProtocolImagesEdits
+		return target != protocol.ProtocolImagesGenerations && target != protocol.ProtocolImagesEdits
 	}
 	switch source {
-	case ProtocolImagesGenerations, ProtocolImagesEdits:
-		if target == ProtocolOpenAIResponses {
+	case protocol.ProtocolImagesGenerations, protocol.ProtocolImagesEdits:
+		if target == protocol.ProtocolOpenAIResponses {
 			return true
 		}
-		return target == ProtocolGeminiGenerateContent && !intent.Mask && !intent.GIF && !intent.Preview && !intent.Remote && intent.Count <= 1
-	case ProtocolGeminiGenerateContent:
+		return target == protocol.ProtocolGeminiGenerateContent && !intent.Mask && !intent.GIF && !intent.Preview && !intent.Remote && intent.Count <= 1
+	case protocol.ProtocolGeminiGenerateContent:
 		if intent.Mask || intent.GIF || intent.Preview || intent.Remote || intent.Count > 1 {
 			return false
 		}
-		if target == ProtocolOpenAIResponses {
+		if target == protocol.ProtocolOpenAIResponses {
 			return provider.Platform == PlatformOpenAI && provider.Type == ProviderTypeOAuth
 		}
-		return (intent.Edit && target == ProtocolImagesEdits) || (!intent.Edit && target == ProtocolImagesGenerations)
+		return (intent.Edit && target == protocol.ProtocolImagesEdits) || (!intent.Edit && target == protocol.ProtocolImagesGenerations)
 	default:
 		return false
 	}

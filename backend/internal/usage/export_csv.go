@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 )
 
@@ -29,14 +30,8 @@ import (
 
 // UTF-8 byte order mark and billing-mode constants standardize CSV output across
 // user and administrator export scopes.
-const (
-	utf8BOM = "\xEF\xBB\xBF" // leading UTF-8 byte order mark for spreadsheet compatibility
-
-	exportBillingModeToken      = "token"       // token-based pricing mode
-	exportBillingModePerRequest = "per_request" // per-request pricing mode
-	exportBillingModeImage      = "image"       // per-image pricing mode
-	exportBillingModeVideo      = "video"       // video pricing mode
-)
+// utf8BOM is the leading UTF-8 byte order mark for spreadsheet compatibility.
+const utf8BOM = "\xEF\xBB\xBF"
 
 // usageExportCSVWriter streams localized CSV headers and usage-log batches in
 // the task's snapshotted IANA timezone and currency unit.
@@ -494,8 +489,8 @@ func displayBillingMode(log *UsageLog) string {
 	if log.BillingMode != nil {
 		mode = *log.BillingMode
 	}
-	if log.ImageCount > 0 && mode != exportBillingModeToken && mode != exportBillingModeVideo {
-		return exportBillingModeImage
+	if log.ImageCount > 0 && mode != string(pricing.BillingModeToken) && mode != string(pricing.BillingModeVideo) {
+		return string(pricing.BillingModeImage)
 	}
 	return mode
 }
@@ -505,17 +500,17 @@ func displayBillingMode(log *UsageLog) string {
 func formatBillingModeLabel(mode, locale string) string {
 	isEN := locale == UsageExportLocaleEN
 	switch mode {
-	case exportBillingModePerRequest:
+	case string(pricing.BillingModePerRequest):
 		if isEN {
 			return "Per Request"
 		}
 		return "按次"
-	case exportBillingModeImage:
+	case string(pricing.BillingModeImage):
 		if isEN {
 			return "Image"
 		}
 		return "按次(图片)"
-	case exportBillingModeVideo:
+	case string(pricing.BillingModeVideo):
 		if isEN {
 			return "Video"
 		}

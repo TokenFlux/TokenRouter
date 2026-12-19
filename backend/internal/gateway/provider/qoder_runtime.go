@@ -9,7 +9,7 @@ import (
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	openaiwire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
@@ -196,10 +196,10 @@ func (r *QoderRuntime) PrepareQoderTargetWithContext(
 	}
 
 	target.Attributes = resolveCachedAttributes
-	target.Dialect = func(ctx context.Context, model string, clientWire protocol.ProtocolID) (convert.Dialect, error) {
+	target.Dialect = func(ctx context.Context, model string, clientWire protocol.ProtocolID) (ir.Dialect, error) {
 		baseRes, err := resolveCachedAttributes(ctx, model, clientWire)
 		if err != nil {
-			return convert.Dialect{}, err
+			return ir.Dialect{}, err
 		}
 		adjusted := baseRes.ForRequest(ModelRequestState(mappedBody))
 		execTarget := NewExecutionProvider(value)

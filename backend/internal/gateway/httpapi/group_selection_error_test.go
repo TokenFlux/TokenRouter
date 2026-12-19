@@ -12,6 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
 
 // TestFormatGroupModelUnsupportedErrorAndBusinessWriter tests allowlist and
@@ -34,13 +35,13 @@ func TestFormatGroupModelUnsupportedErrorAndBusinessWriter(t *testing.T) {
 			ID: 1,
 			Group: &routing.Group{
 				ID: 59,
-				RoutingPolicy: routing.GroupRoutingPolicy{
+				RoutingPolicy: accessview.GroupRoutingPolicy{
 					Enabled:                true,
 					RestrictModels:         true,
 					RestrictionModelSource: routing.BillingModelSourceRequested,
 					AllowedModels:          []string{"gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon"},
 				},
-				ModelsListConfig: routing.GroupModelsListConfig{Enabled: false},
+				ModelsListConfig: accessview.GroupModelsListConfig{Enabled: false},
 			},
 		})
 
@@ -78,7 +79,7 @@ func TestFormatGroupModelUnsupportedErrorAndBusinessWriter(t *testing.T) {
 			ID: 2,
 			Group: &routing.Group{
 				ID: 59,
-				ModelsListConfig: routing.GroupModelsListConfig{
+				ModelsListConfig: accessview.GroupModelsListConfig{
 					Enabled: true,
 					Models:  []string{"gemini-4-neon"},
 				},
@@ -113,13 +114,13 @@ func TestFormatGroupModelUnsupportedErrorAndBusinessWriter(t *testing.T) {
 			ID: 3,
 			Group: &routing.Group{
 				ID: 59,
-				RoutingPolicy: routing.GroupRoutingPolicy{
+				RoutingPolicy: accessview.GroupRoutingPolicy{
 					Enabled:                true,
 					RestrictModels:         true,
 					RestrictionModelSource: routing.BillingModelSourceRequested,
 					AllowedModels:          []string{"gemini-4-carbon", "gemini-4-hydrogen"},
 				},
-				ModelsListConfig: routing.GroupModelsListConfig{
+				ModelsListConfig: accessview.GroupModelsListConfig{
 					Enabled: true,
 					Models:  []string{"gemini-4-hydrogen"},
 				},

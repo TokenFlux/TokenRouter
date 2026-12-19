@@ -9,6 +9,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -94,7 +95,7 @@ type ExchangeResponse struct {
 type StreamOutcome struct {
 	// Usage points to reader observations, including partial usage on error.
 	// A nil pointer or no positive token observation cannot form PartialUsage.
-	Usage *upstream.TokenUsage
+	Usage *protocol.TokenUsage
 	// Timings retains the captured performance snapshot for this exchange. A missing
 	// observation stays nil, and PartialUsage carries the snapshot without cloning it.
 	Timings          *timing.Performance

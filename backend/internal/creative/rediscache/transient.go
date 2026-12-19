@@ -12,6 +12,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/TokenFlux/TokenRouter/internal/creative"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/image"
 )
 
 // transient.go stores and retrieves temporary creative payloads and image
@@ -120,7 +121,7 @@ func NewCreativeTransientStore(rdb *redis.Client, cfg *TransientOptions) creativ
 // TTL rather than an intermediate missing key between those commands. Media
 // writes belong to the caller provisioning sequence and can fail independently
 // of this payload replacement.
-func (s *creativeTransientStore) SavePayload(ctx context.Context, runID string, payload *creative.CreativeRunPayload) error {
+func (s *creativeTransientStore) SavePayload(ctx context.Context, runID string, payload *image.TaskPayload) error {
 	if s.rdb == nil {
 		return fmt.Errorf("%w: redis client is nil", creative.ErrCreativeTransientUnavailable)
 	}
@@ -146,7 +147,7 @@ func (s *creativeTransientStore) SavePayload(ctx context.Context, runID string, 
 // payload. Missing keys return not-found and legacy transient-failed
 // sentinels, Redis failures return unavailable, and JSON decoding errors
 // return corrupt.
-func (s *creativeTransientStore) LoadPayload(ctx context.Context, runID string) (*creative.CreativeRunPayload, error) {
+func (s *creativeTransientStore) LoadPayload(ctx context.Context, runID string) (*image.TaskPayload, error) {
 	if s.rdb == nil {
 		return nil, fmt.Errorf("%w: redis client is nil", creative.ErrCreativeTransientUnavailable)
 	}
@@ -157,7 +158,7 @@ func (s *creativeTransientStore) LoadPayload(ctx context.Context, runID string) 
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", creative.ErrCreativeTransientUnavailable, err)
 	}
-	payload := &creative.CreativeRunPayload{}
+	payload := &image.TaskPayload{}
 	if err := json.Unmarshal(body, payload); err != nil {
 		return nil, fmt.Errorf("%w: %v", creative.ErrCreativeTransientCorrupt, err)
 	}

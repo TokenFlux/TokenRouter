@@ -310,10 +310,10 @@ func TestResolveProviderStatsCost_HitsCustomRule(t *testing.T) {
 	pricingConfig := &routingtestkit.Configuration{
 		ID:     1,
 		Status: billing.StatusActive,
-		ProviderStatsPricingRules: []routing.ProviderStatsPricingRule{
+		ProviderStatsPricingRules: []pricing.ProviderStatsPricingRule{
 			{
 				GroupIDs: []int64{10},
-				Pricing: []routing.ModelPricingEntry{
+				Pricing: []pricing.ModelPricingEntry{
 					{
 						ID:          100,
 						Models:      []string{"claude-sonnet-4"},
@@ -483,10 +483,10 @@ func TestResolveProviderStatsCost_QoderCustomRuleCanMatchRequestedAliasAfterRout
 	pricingConfig := &routingtestkit.Configuration{
 		ID:     1,
 		Status: billing.StatusActive,
-		ProviderStatsPricingRules: []routing.ProviderStatsPricingRule{
+		ProviderStatsPricingRules: []pricing.ProviderStatsPricingRule{
 			{
 				GroupIDs: []int64{10},
-				Pricing: []routing.ModelPricingEntry{
+				Pricing: []pricing.ModelPricingEntry{
 					{
 						ID:          100,
 						Models:      []string{"qwen3.7-plus"},
@@ -519,10 +519,10 @@ func TestResolveProviderStatsCost_QoderGroupMappedRuleMatchesBeforeDifferentUpst
 	pricingConfig := &routingtestkit.Configuration{
 		ID:     1,
 		Status: billing.StatusActive,
-		ProviderStatsPricingRules: []routing.ProviderStatsPricingRule{
+		ProviderStatsPricingRules: []pricing.ProviderStatsPricingRule{
 			{
 				GroupIDs: []int64{10},
-				Pricing: []routing.ModelPricingEntry{
+				Pricing: []pricing.ModelPricingEntry{
 					{
 						ID:          100,
 						Models:      []string{"qmodel"},
@@ -554,10 +554,10 @@ func TestResolveProviderStatsCost_QoderGroupMappedRuleMatchesWhenUpstreamFallsBa
 	pricingConfig := &routingtestkit.Configuration{
 		ID:     1,
 		Status: billing.StatusActive,
-		ProviderStatsPricingRules: []routing.ProviderStatsPricingRule{
+		ProviderStatsPricingRules: []pricing.ProviderStatsPricingRule{
 			{
 				GroupIDs: []int64{10},
-				Pricing: []routing.ModelPricingEntry{
+				Pricing: []pricing.ModelPricingEntry{
 					{
 						ID:          100,
 						Models:      []string{"qmodel"},
@@ -589,10 +589,10 @@ func TestResolveProviderStatsCost_QoderRequestedAliasRuleOverridesRouteKeyRule(t
 	pricingConfig := &routingtestkit.Configuration{
 		ID:     1,
 		Status: billing.StatusActive,
-		ProviderStatsPricingRules: []routing.ProviderStatsPricingRule{
+		ProviderStatsPricingRules: []pricing.ProviderStatsPricingRule{
 			{
 				GroupIDs: []int64{10},
-				Pricing: []routing.ModelPricingEntry{
+				Pricing: []pricing.ModelPricingEntry{
 					{
 						ID:          100,
 						Models:      []string{"qmodel"},
@@ -630,10 +630,10 @@ func TestResolveProviderStatsCost_QoderBlankRuleDoesNotMaskLaterAliasRule(t *tes
 	pricingConfig := &routingtestkit.Configuration{
 		ID:     1,
 		Status: billing.StatusActive,
-		ProviderStatsPricingRules: []routing.ProviderStatsPricingRule{
+		ProviderStatsPricingRules: []pricing.ProviderStatsPricingRule{
 			{
 				GroupIDs: []int64{10},
-				Pricing: []routing.ModelPricingEntry{
+				Pricing: []pricing.ModelPricingEntry{
 					{
 						ID:     100,
 						Models: []string{"qwen3.7-plus"},
@@ -642,7 +642,7 @@ func TestResolveProviderStatsCost_QoderBlankRuleDoesNotMaskLaterAliasRule(t *tes
 			},
 			{
 				GroupIDs: []int64{10},
-				Pricing: []routing.ModelPricingEntry{
+				Pricing: []pricing.ModelPricingEntry{
 					{
 						ID:          101,
 						Models:      []string{"qwen3.7-plus"},
@@ -674,10 +674,10 @@ func TestResolveProviderStatsCost_CustomRuleExplicitZeroOverridesTotalCost(t *te
 	pricingConfig := &routingtestkit.Configuration{
 		ID:     1,
 		Status: billing.StatusActive,
-		ProviderStatsPricingRules: []routing.ProviderStatsPricingRule{
+		ProviderStatsPricingRules: []pricing.ProviderStatsPricingRule{
 			{
 				GroupIDs: []int64{10},
-				Pricing: []routing.ModelPricingEntry{
+				Pricing: []pricing.ModelPricingEntry{
 					{
 						ID:         100,
 						Models:     []string{"qwen3.7-plus"},
@@ -795,10 +795,10 @@ func TestResolveProviderStatsCost_CustomRuleDoesNotUseUserPrice(t *testing.T) {
 	pricingConfig := &routingtestkit.Configuration{
 		ID:     1,
 		Status: billing.StatusActive,
-		ProviderStatsPricingRules: []routing.ProviderStatsPricingRule{
+		ProviderStatsPricingRules: []pricing.ProviderStatsPricingRule{
 			{
 				GroupIDs: []int64{10},
-				Pricing: []routing.ModelPricingEntry{
+				Pricing: []pricing.ModelPricingEntry{
 					{
 						ID:         100,
 						Models:     []string{"claude-sonnet-4"},
@@ -925,15 +925,15 @@ func TestResolveProviderStatsCost_TimePricingExplicitCard(t *testing.T) {
 	pricingConfig := &routingtestkit.Configuration{
 		ID:     1,
 		Status: billing.StatusActive,
-		ProviderStatsPricingRules: []routing.ProviderStatsPricingRule{{
+		ProviderStatsPricingRules: []pricing.ProviderStatsPricingRule{{
 			GroupIDs: []int64{10},
-			Pricing: []routing.ModelPricingEntry{{
+			Pricing: []pricing.ModelPricingEntry{{
 				Models:      []string{"claude-sonnet-4"},
-				BillingMode: routing.BillingModeToken,
+				BillingMode: pricing.BillingModeToken,
 				InputPrice:  testPtrFloat64(0.02),
-				TimePricing: &routing.TimePricingConfig{
+				TimePricing: &pricing.TimePricingConfig{
 					Timezone: "Asia/Shanghai",
-					Periods:  []routing.TimePricingPeriod{{StartTime: "00:00", EndTime: "08:00", Multiplier: 0.5}},
+					Periods:  []pricing.TimePricingPeriod{{StartTime: "00:00", EndTime: "08:00", Multiplier: 0.5}},
 				},
 			}},
 		}},
@@ -978,14 +978,14 @@ func TestResolveProviderStatsCost_TimePricingOnlyInheritsCatalog(t *testing.T) {
 	pricingConfig := &routingtestkit.Configuration{
 		ID:     1,
 		Status: billing.StatusActive,
-		ProviderStatsPricingRules: []routing.ProviderStatsPricingRule{{
+		ProviderStatsPricingRules: []pricing.ProviderStatsPricingRule{{
 			GroupIDs: []int64{10},
-			Pricing: []routing.ModelPricingEntry{{
+			Pricing: []pricing.ModelPricingEntry{{
 				Models:      []string{"claude-*"},
-				BillingMode: routing.BillingModeToken,
-				TimePricing: &routing.TimePricingConfig{
+				BillingMode: pricing.BillingModeToken,
+				TimePricing: &pricing.TimePricingConfig{
 					Timezone: "Asia/Shanghai",
-					Periods:  []routing.TimePricingPeriod{{StartTime: "00:00", EndTime: "08:00", Multiplier: 0.8}},
+					Periods:  []pricing.TimePricingPeriod{{StartTime: "00:00", EndTime: "08:00", Multiplier: 0.8}},
 				},
 			}},
 		}},

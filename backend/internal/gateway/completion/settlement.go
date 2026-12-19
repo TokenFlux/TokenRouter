@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
+	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
 // settlement.go builds usage billing commands and applies committed allocations
@@ -27,7 +29,7 @@ import (
 // SettlementInput contains calculated charges and identities for settlement
 // and its committed effects.
 type SettlementInput struct {
-	Cost               *CostBreakdown            // calculated model and user costs
+	Cost               *pricing.CostBreakdown    // calculated model and user costs
 	User               *PayerSnapshot            // captured funding payer
 	APIKey             *KeySnapshot              // captured actor and funding policy
 	Provider           *ProviderSnapshot         // executing provider identity
@@ -80,7 +82,7 @@ func (p *SettlementInput) shouldUpdateProviderQuota(cost float64) bool {
 // retains PreferredSubscriptionID for locked subscription funding and clears it for
 // other modes. User quota/window costs use positive ActualCost and captured
 // capability, while provider quota uses its separate statistics basis and rate.
-func BuildCommand(requestID string, usageLog *UsageLog, p *usageBillingParams) *billing.UsageBillingCommand {
+func BuildCommand(requestID string, usageLog *usage.UsageLog, p *usageBillingParams) *billing.UsageBillingCommand {
 	if p == nil || p.Cost == nil || p.APIKey == nil || p.User == nil || p.Provider == nil {
 		return nil
 	}
@@ -161,7 +163,7 @@ func BuildCommand(requestID string, usageLog *UsageLog, p *usageBillingParams) *
 // ActualCost and subscription/balance factors. This matches the provider-cost
 // basis used by usage statistics and lets free user pricing retain a positive
 // provider expense or a configured zero provider expense.
-func ProviderQuotaCost(usageLog *UsageLog, p *usageBillingParams) float64 {
+func ProviderQuotaCost(usageLog *usage.UsageLog, p *usageBillingParams) float64 {
 	if p == nil || p.Cost == nil {
 		return 0
 	}
@@ -209,7 +211,7 @@ func ApplyRateMultipliers(cmd *billing.UsageBillingCommand, p *usageBillingParam
 // result replaces allocation metadata, optionally invalidates exhausted-key auth,
 // and then runs Settled effects. Callers write analysis data afterward and retry
 // its persistence independently of this transaction.
-func (s *Recorder) Apply(ctx context.Context, requestID string, usageLog *UsageLog, p *usageBillingParams) (bool, error) {
+func (s *Recorder) Apply(ctx context.Context, requestID string, usageLog *usage.UsageLog, p *usageBillingParams) (bool, error) {
 	if p == nil || s.effects == nil {
 		return false, nil
 	}
@@ -276,7 +278,7 @@ func detachedBillingContext(ctx context.Context) (context.Context, context.Cance
 // otherwise their calculated values remain. Committed subscription and balance
 // amounts explain mixed funding while the row's primary category names the
 // subscription share.
-func ApplyResultToLog(usageLog *UsageLog, result *billing.UsageBillingApplyResult) {
+func ApplyResultToLog(usageLog *usage.UsageLog, result *billing.UsageBillingApplyResult) {
 	if usageLog == nil || result == nil {
 		return
 	}
@@ -291,9 +293,9 @@ func ApplyResultToLog(usageLog *UsageLog, result *billing.UsageBillingApplyResul
 	}
 	switch {
 	case result.SubscriptionAmountUSD > 0:
-		usageLog.BillingType = BillingTypeSubscription
+		usageLog.BillingType = usage.BillingTypeSubscription
 	default:
-		usageLog.BillingType = BillingTypeBalance
+		usageLog.BillingType = usage.BillingTypeBalance
 	}
 }
 

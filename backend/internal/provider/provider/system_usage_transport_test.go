@@ -13,6 +13,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
@@ -100,7 +101,7 @@ func TestSystemUsageTransportProtocols(t *testing.T) {
 			t.Cleanup(server.Close)
 			var rows []*usage.UsageLog
 			transport := &SystemUsageTransport{Base: systemUsageHTTP{server.Client()}, Read: func(context.Context, int64) (*provider.Record, error) {
-				return &provider.Record{ID: 7, Platform: test.platform, Type: provider.ProviderTypeAPIKey}, nil
+				return &provider.Record{ID: 7, Platform: test.platform, Type: capability.ProviderTypeAPIKey}, nil
 			}, Recorder: &usage.SystemRecorder{Save: func(_ context.Context, row *usage.UsageLog, _ string) error { rows = append(rows, row); return nil }}}
 			ctx := usage.WithSystemRequest(t.Context(), usage.SystemRequest{Source: usage.SourceProviderTest, ParentRequestID: "run", RequestedModel: "requested-alias", MappedModel: "group-alias"})
 			for range 2 {
@@ -164,7 +165,7 @@ func TestSystemUsageTransportSpendingAdmission(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { calls++; _, _ = io.WriteString(w, `{}`) }))
 	t.Cleanup(server.Close)
 	transport := &SystemUsageTransport{Base: systemUsageHTTP{server.Client()}, Read: func(context.Context, int64) (*provider.Record, error) {
-		return &provider.Record{ID: 7, Platform: provider.PlatformOpenAI, Type: provider.ProviderTypeAPIKey, Extra: map[string]any{"quota_limit": 1.0, "quota_used": 1.0}}, nil
+		return &provider.Record{ID: 7, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Extra: map[string]any{"quota_limit": 1.0, "quota_used": 1.0}}, nil
 	}, Recorder: &usage.SystemRecorder{Save: func(context.Context, *usage.UsageLog, string) error { records++; return nil }}}
 	for _, automatic := range []bool{true, false} {
 		ctx := usage.WithSystemRequest(t.Context(), usage.SystemRequest{Source: usage.SourceProviderTest, ParentRequestID: "run", Automatic: automatic})
@@ -201,7 +202,7 @@ func TestSystemUsageRecordingUsesLifecycle(t *testing.T) {
 	writes := 0
 	operator := int64(41)
 	transport := &SystemUsageTransport{Base: systemUsageHTTP{server.Client()}, Read: func(context.Context, int64) (*provider.Record, error) {
-		return &provider.Record{ID: 7, Platform: provider.PlatformOpenAI, Type: provider.ProviderTypeAPIKey}, nil
+		return &provider.Record{ID: 7, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}, nil
 	}, Background: func(fn func()) bool { pending = fn; return true }, Recorder: &usage.SystemRecorder{Save: func(ctx context.Context, row *usage.UsageLog, _ string) error {
 		require.NoError(t, ctx.Err())
 		require.Equal(t, 8, row.InputTokens)
@@ -270,7 +271,7 @@ func TestSystemUsageTransportDeepSeekTools(t *testing.T) {
 			transport := &SystemUsageTransport{
 				Base: systemUsageHTTP{server.Client()},
 				Read: func(context.Context, int64) (*provider.Record, error) {
-					return &provider.Record{ID: 11, Platform: provider.PlatformDeepseek, Type: provider.ProviderTypeAPIKey}, nil
+					return &provider.Record{ID: 11, Platform: capability.PlatformDeepseek, Type: capability.ProviderTypeAPIKey}, nil
 				},
 				Recorder: &usage.SystemRecorder{
 					Save: func(_ context.Context, row *usage.UsageLog, _ string) error {

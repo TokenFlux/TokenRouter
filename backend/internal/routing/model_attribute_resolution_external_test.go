@@ -10,9 +10,9 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // Gemini resource IDs can carry a models/ prefix while an administrator's
@@ -65,7 +65,7 @@ func TestModelAttributePreviewMatchesRuntimeForResourceID(t *testing.T) {
 // capability filtering; saving the same declaration admits the next query.
 func TestPreviewDeclaresUnknownImageBeforeCatalogueAdmission(t *testing.T) {
 	groupID := int64(1)
-	group := &routing.Group{ID: groupID, AllowedProtocols: []capability.ProtocolID{capability.ProtocolImagesGenerations}}
+	group := &routing.Group{ID: groupID, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolImagesGenerations}}
 	policies := &countedCataloguePolicies{PricingConfigService: routing.NewPricingConfigService(nil, nil, routing.PricingConfigOptions{ReadGroup: func(context.Context, int64) (*routing.Group, error) { return group, nil }})}
 	record := provider.Record{Platform: "openai", Type: "apikey", Credentials: map[string]any{"model_whitelist": []string{"canvas"}}}
 	providers := gatewayprovider.CatalogueProviders([]provider.Record{record})
@@ -77,7 +77,7 @@ func TestPreviewDeclaresUnknownImageBeforeCatalogueAdmission(t *testing.T) {
 	require.Empty(t, before.Models)
 	image := []string{"image"}
 	draft := &routing.ModelAttributeConfig{Status: "active", Rules: []routing.ModelAttributeRule{{Models: []string{"canvas"}, Attributes: modelcatalog.Attributes{OutputModalities: &image}}}}
-	targets, err := catalogue.AttributeTargets(context.Background(), groupID, "canvas", string(capability.ProtocolImagesGenerations))
+	targets, err := catalogue.AttributeTargets(context.Background(), groupID, "canvas", string(protocol.ProtocolImagesGenerations))
 	require.NoError(t, err)
 	require.Len(t, targets, 1)
 	preview, err := service.Preview(context.Background(), groupID, targets, draft)

@@ -28,6 +28,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // runner_test.go exercises multi-provider same-turn failover, mixed-platform
@@ -176,7 +177,7 @@ func TestRunnerFailsOverAcrossProvidersAndCapturesTokenUsage(t *testing.T) {
 	group := &routing.Group{
 		ID:               69,
 		Status:           "active",
-		AllowedProtocols: []capability.ProtocolID{capability.ProtocolImagesGenerations},
+		AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolImagesGenerations},
 	}
 	p1 := gatewayprovider.NewExecutionProvider(&providercore.Record{
 		LoadLocation: time.LoadLocation,
@@ -312,9 +313,9 @@ func TestRunnerMixedPlatformFailoverAndContentPolicyScrubbing(t *testing.T) {
 	group := &routing.Group{
 		ID:     67,
 		Status: "active",
-		AllowedProtocols: []capability.ProtocolID{
-			capability.ProtocolImagesGenerations,
-			capability.ProtocolGeminiGenerateContent,
+		AllowedProtocols: []protocol.ProtocolID{
+			protocol.ProtocolImagesGenerations,
+			protocol.ProtocolGeminiGenerateContent,
 		},
 	}
 	openaiRelay := gatewayprovider.NewExecutionProvider(&providercore.Record{
@@ -455,7 +456,7 @@ func TestRunnerMixedPlatformFailoverAndContentPolicyScrubbing(t *testing.T) {
 	require.Equal(t, []int64{202}, transport.calls)
 	var upErr *gatewayimage.UpstreamError
 	require.ErrorAs(t, safetyErr, &upErr)
-	require.Equal(t, gatewayimage.ErrorCodeContentPolicyBlocked, upErr.Code)
+	require.Equal(t, upstream.ImageContentPolicyBlocked, upErr.Code)
 	require.False(t, upErr.Retryable)
 	require.NotContains(t, upErr.Message, "sapphire phoenix")
 	require.NotContains(t, upErr.Message, "crystal towers")
@@ -472,7 +473,7 @@ func TestRunnerCapsUnrequestedServiceTierAndStopsAfterPost200GIFDownloadFailure(
 	group := &routing.Group{
 		ID:               77,
 		Status:           "active",
-		AllowedProtocols: []capability.ProtocolID{capability.ProtocolImagesGenerations, capability.ProtocolImagesEdits},
+		AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolImagesGenerations, protocol.ProtocolImagesEdits},
 	}
 	p1 := gatewayprovider.NewExecutionProvider(&providercore.Record{
 		LoadLocation: time.LoadLocation,
@@ -613,7 +614,7 @@ func TestRunnerCapsUnrequestedServiceTierAndStopsAfterPost200GIFDownloadFailure(
 	require.Equal(t, []int64{301}, transport.calls)
 	var upErr *gatewayimage.UpstreamError
 	require.ErrorAs(t, gifErr, &upErr)
-	require.Equal(t, gatewayimage.ErrorCodeInvalidImageOutput, upErr.Code)
+	require.Equal(t, upstream.InvalidImageOutputCode, upErr.Code)
 	require.False(t, upErr.Retryable)
 
 	// Verify input_fidelity="high" on edit skips OAuth candidate 302 during

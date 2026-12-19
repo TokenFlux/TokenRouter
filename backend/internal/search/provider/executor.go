@@ -27,24 +27,8 @@ import (
 
 // These defaults bound supplier exchanges via the shared httpclient pool.
 const (
-	defaultMaxResults    = contract.DefaultMaxResults // default requested result count
-	searchDataTimeout    = 60 * time.Second           // response-header wait after request writing
-	searchRequestTimeout = 63 * time.Second           // whole HTTP request timeout
-)
-
-type (
-	// SearchRequest is the shared query, result-count, and proxy-override input.
-	SearchRequest = contract.SearchRequest
-	// SearchResponse is the shared supplier result and submitted query output.
-	SearchResponse = contract.SearchResponse
-	// SearchResult is the shared link, title, snippet, and optional age value.
-	SearchResult = contract.SearchResult
-	// Provider is the shared supplier interface implemented by HTTP search
-	// adapters.
-	Provider = contract.Provider
-	// ProviderConfig is the shared supplier credential and resolved proxy
-	// configuration.
-	ProviderConfig = contract.ProviderConfig
+	searchDataTimeout    = 60 * time.Second // response-header wait after request writing
+	searchRequestTimeout = 63 * time.Second // whole HTTP request timeout
 )
 
 // Executor dispatches supplier searches through the shared httpclient pool and
@@ -63,7 +47,7 @@ func (m *Executor) CloseIdle() {
 // Search executes one supplier with the request's selected proxy and normalizes
 // its response. Nonempty req.ProxyURL overrides cfg.ProxyURL, invalid proxy
 // setup returns an error, and unknown cfg.Type values are rejected.
-func (m *Executor) Search(ctx context.Context, cfg ProviderConfig, req SearchRequest) (*SearchResponse, error) {
+func (m *Executor) Search(ctx context.Context, cfg contract.ProviderConfig, req contract.SearchRequest) (*contract.SearchResponse, error) {
 	proxyURL := strings.TrimSpace(cfg.ProxyURL)
 	// Honor the request-level provider proxy across every supplier attempt;
 	// Manager uses this shared choice to decide whether supplier failover is
@@ -102,11 +86,11 @@ func getSearchHTTPClient(proxyURL string) (*http.Client, error) {
 
 // buildProvider constructs the adapter selected by cfg.Type using the supplied
 // client, rejecting unknown types instead of silently falling back to Brave.
-func (m *Executor) buildProvider(cfg ProviderConfig, client *http.Client) (Provider, error) {
+func (m *Executor) buildProvider(cfg contract.ProviderConfig, client *http.Client) (contract.Provider, error) {
 	switch cfg.Type {
-	case braveProviderName:
+	case contract.ProviderTypeBrave:
 		return NewBraveProvider(cfg.APIKey, client), nil
-	case tavilyProviderName:
+	case contract.ProviderTypeTavily:
 		return NewTavilyProvider(cfg.APIKey, client), nil
 	default:
 		return nil, fmt.Errorf("unknown provider type %q", cfg.Type)

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // admin_edit.go validates and applies single-provider and bulk configuration
@@ -222,7 +223,7 @@ func (s *Admin) UpdateProvider(ctx context.Context, id int64, input *UpdateProvi
 		}
 		normalizedExtra = PrepareCodexFingerprintExtraForUpdate(provider, normalizedExtra, s.options.Creation.NewSeed)
 		provider.Extra = normalizedExtra
-		if provider.Platform == PlatformAntigravity && wasOveragesEnabled && !provider.IsOveragesEnabled() {
+		if provider.Platform == capability.PlatformAntigravity && wasOveragesEnabled && !provider.IsOveragesEnabled() {
 			delete(provider.Extra, "antigravity_credits_overages")
 			// Disabling overages drops the credit-specific cooldown while
 			// retaining ordinary model limits, whose constraints still apply to
@@ -234,7 +235,7 @@ func (s *Admin) UpdateProvider(ctx context.Context, id int64, input *UpdateProvi
 		// Enabling credit overages changes how existing model cooldowns apply.
 		// Clear the old model-limit view before validating and saving that
 		// configuration change.
-		if provider.Platform == PlatformAntigravity && !wasOveragesEnabled && provider.IsOveragesEnabled() {
+		if provider.Platform == capability.PlatformAntigravity && !wasOveragesEnabled && provider.IsOveragesEnabled() {
 			delete(provider.Extra, "model_rate_limits")
 			delete(provider.Extra, "antigravity_credits_overages")
 		}

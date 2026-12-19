@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
@@ -256,7 +257,7 @@ func TestAnthropicActiveUsageDoesNotWriteNewCredentialIdentity(t *testing.T) {
 	cache := NewOAuthUsageCache()
 	stats := NewLocalUsageStatistics(usageBatchStatisticsFixture{}, cache, LocalUsageStatisticsOptions{Now: time.Now, Log: log.Printf})
 	svc := NewOAuthUsageService(repo, cache, stats, OAuthUsageOptions{})
-	response := &ClaudeUsageResponse{}
+	response := &anthropic.ClaudeUsageResponse{}
 	response.FiveHour.Utilization = 31
 	response.FiveHour.ResetsAt = time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
 	cache.StoreAPI(a.ID, &OAuthAPIUsageCache{Identity: UsageCacheIdentity(&a), Response: response, Timestamp: time.Now()})
@@ -303,8 +304,8 @@ func TestAnthropicUsageNegativeCacheIdentityAndTTL(t *testing.T) {
 	cache := NewOAuthUsageCache()
 	var calls int
 	marker := errors.New("provider failure")
-	core := NewOAuthUsageService(nil, cache, nil, OAuthUsageOptions{Now: func() time.Time { return now }, Anthropic: func(context.Context, *Record) (*ClaudeUsageResponse, error) { calls++; return nil, marker }})
-	old := &Record{ID: 8, Platform: PlatformAnthropic, Type: ProviderTypeOAuth, Status: StatusActive, Credentials: map[string]any{"access_token": "old"}}
+	core := NewOAuthUsageService(nil, cache, nil, OAuthUsageOptions{Now: func() time.Time { return now }, Anthropic: func(context.Context, *Record) (*anthropic.ClaudeUsageResponse, error) { calls++; return nil, marker }})
+	old := &Record{ID: 8, Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeOAuth, Status: StatusActive, Credentials: map[string]any{"access_token": "old"}}
 	_, err := core.GetUsageForProvider(context.Background(), old, false)
 	require.ErrorIs(t, err, marker)
 	_, err = core.GetUsageForProvider(context.Background(), old, false)
@@ -326,7 +327,7 @@ func TestAnthropicUsageNegativeCacheIdentityAndTTL(t *testing.T) {
 // letting lifecycle tests isolate callback ownership and shutdown admission.
 func (r *oauthUsageLifecycleReader) GetByID(context.Context, int64) (*Record, error) {
 	r.reads.Add(1)
-	return &Record{ID: 1, Platform: PlatformQoder, Type: ProviderTypeOAuth, Status: StatusActive}, nil
+	return &Record{ID: 1, Platform: capability.PlatformQoder, Type: capability.ProviderTypeOAuth, Status: StatusActive}, nil
 }
 
 // TestOAuthUsageLifecycleOwnsDetachedSharedQueries starts two callers on one

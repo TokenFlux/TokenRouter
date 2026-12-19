@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
+	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
@@ -99,7 +100,7 @@ func (r *dashboardUsageRepoCacheProbe) GetUserUsageTrend(
 // individual dashboard services construct their own chart caches for each
 // fixture.
 func resetDashboardReadCachesForTest() {
-	dashboardSnapshotV2Cache = newSnapshotCache(30 * time.Second)
+	dashboardSnapshotV2Cache = httpx.NewSnapshotCache(30 * time.Second)
 }
 
 // TestDashboardHandler_GetUsageTrend_UsesCache repeats identical trend

@@ -2,6 +2,7 @@ package provider
 
 import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // header_eligibility.go checks header-override eligibility and resolves
@@ -23,8 +24,8 @@ func (r *Record) IsHeaderOverrideEligible() bool {
 		return false
 	}
 	rules := r.rules()
-	return (r.Type == ProviderTypeAPIKey && rules.apiKeyHeaderOverrides) ||
-		(r.Type == ProviderTypeOAuth && rules.oauthHeaderOverrides)
+	return (r.Type == capability.ProviderTypeAPIKey && rules.apiKeyHeaderOverrides) ||
+		(r.Type == capability.ProviderTypeOAuth && rules.oauthHeaderOverrides)
 }
 
 // IsHeaderOverrideEnabled reports whether an eligible provider has a true

@@ -13,6 +13,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/httpapi/dto"
 )
 
@@ -62,9 +63,9 @@ func (marketplaceHTTPGroups) ListActive(context.Context) ([]routing.Group, error
 // GetGroupCapacityByIDs counts a capacity read and returns the fixture
 // group's zero summary. The requested IDs are ignored so the test isolates
 // whether the HTTP capacity option initiates a read.
-func (s *marketplaceHTTPCapacity) GetGroupCapacityByIDs(context.Context, []int64) (map[int64]routing.GroupCapacitySummary, error) {
+func (s *marketplaceHTTPCapacity) GetGroupCapacityByIDs(context.Context, []int64) (map[int64]accessview.GroupCapacitySummary, error) {
 	s.calls++
-	return map[int64]routing.GroupCapacitySummary{1: {}}, nil
+	return map[int64]accessview.GroupCapacitySummary{1: {}}, nil
 }
 
 // TestMarketplaceCapacityQuery serves default, enabled, disabled, and
@@ -213,7 +214,7 @@ func (marketplaceMetricsHTTPGroups) ListActive(context.Context) ([]routing.Group
 		{
 			ID:                  1,
 			ActiveProviderCount: 1,
-			RoutingPolicy: routing.GroupRoutingPolicy{
+			RoutingPolicy: accessview.GroupRoutingPolicy{
 				FeaturesConfig: map[string]any{
 					routing.FeatureKeyMarketplaceRuntimeMetrics: map[string]any{
 						"ttft": true,
@@ -226,7 +227,7 @@ func (marketplaceMetricsHTTPGroups) ListActive(context.Context) ([]routing.Group
 			ID:                  2,
 			ActiveProviderCount: 1,
 			IsExclusive:         true,
-			RoutingPolicy: routing.GroupRoutingPolicy{
+			RoutingPolicy: accessview.GroupRoutingPolicy{
 				FeaturesConfig: map[string]any{
 					routing.FeatureKeyMarketplaceRuntimeMetrics: map[string]any{
 						"cache_hit_rate": true,

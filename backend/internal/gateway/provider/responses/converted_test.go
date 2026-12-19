@@ -48,7 +48,7 @@ type fakeConvertedPorts struct {
 	sinkStatus         int                             // committed HTTP status on Sink
 	boundDigestChain   string                          // last Anthropic digest chain bound after success
 	replayScheme       string                          // optional replay scheme override for ResolveResponsesDialect
-	reasoning          convert.ReasoningCapabilities   // optional model reasoning capabilities for ResolveResponsesDialect
+	reasoning          ir.ReasoningCapabilities        // optional model reasoning capabilities for ResolveResponsesDialect
 }
 
 // testForwardSink implements upstream.OutputSink over fakeConvertedPorts to
@@ -153,13 +153,13 @@ func (f *fakeConvertedPorts) ClaudeSession([]byte) string { return "" }
 func (f *fakeConvertedPorts) FindDigestKey(int64, string) (string, string) { return "", "" }
 
 // ResolveResponsesDialect returns an OpenAI API Key dialect supporting functions, hosted web_search, and f.reasoning.
-func (f *fakeConvertedPorts) ResolveResponsesDialect(string, []byte) (convert.Dialect, error) {
+func (f *fakeConvertedPorts) ResolveResponsesDialect(string, []byte) (ir.Dialect, error) {
 	scheme := f.replayScheme
 	if scheme == "" {
 		scheme = "openai"
 	}
-	return convert.Dialect{
-		Tools:               convert.ToolSupportFunction | convert.ToolSupportHostedWebSearch,
+	return ir.Dialect{
+		Tools:               ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch,
 		ReplayScheme:        scheme,
 		ProviderID:          11,
 		OmitStoreAndInclude: scheme == ir.SchemeXAI,
@@ -168,7 +168,7 @@ func (f *fakeConvertedPorts) ResolveResponsesDialect(string, []byte) (convert.Di
 }
 
 // ConversionRuntime returns the default wall-clock and random ID runtime for test exchanges.
-func (f *fakeConvertedPorts) ConversionRuntime() convert.Runtime { return convert.DefaultRuntime() }
+func (f *fakeConvertedPorts) ConversionRuntime() ir.Runtime { return ir.DefaultRuntime() }
 
 // ConvertCursorResponsesToChat marks cursorConverted and converts body into Chat Completions JSON via Exchange.
 func (f *fakeConvertedPorts) ConvertCursorResponsesToChat(body []byte) ([]byte, error) {
@@ -479,7 +479,7 @@ func TestRunConvertedResponses_MessagesDisabledThinkingPreservesDialectFallback(
 	ports := &fakeConvertedPorts{
 		msgProfile: gatewayprovider.MessagesProfile{Profile: gatewayprovider.Profile{Platform: "openai", Type: "apikey"}, ID: 31},
 
-		reasoning: convert.ReasoningCapabilities{
+		reasoning: ir.ReasoningCapabilities{
 			ControlsKnown: true,
 			Efforts:       []string{"minimal", "low", "medium", "high"},
 		},

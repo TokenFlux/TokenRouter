@@ -13,7 +13,9 @@ import (
 	billingcore "github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/images"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	testassert "github.com/TokenFlux/TokenRouter/internal/testutil/assertion"
 )
@@ -472,10 +474,10 @@ func (c *parallelCreativeUserCache) ReleaseUserSlot(context.Context, int64, stri
 // Prepare returns a provider-fifty-five target that delegates to this
 // overlapping executor. Platform stays unset and the upstream model comes from
 // the supplied run; its release callback performs no provider-capacity cleanup.
-func (e *overlappingCreativeExecutor) Prepare(_ context.Context, run creative.CreativeRun, _ creative.CreativeRunPayload) (*creative.CreativeExecution, error) {
+func (e *overlappingCreativeExecutor) Prepare(_ context.Context, run creative.CreativeRun, _ image.TaskPayload) (*creative.CreativeExecution, error) {
 	return &creative.CreativeExecution{
 		ProviderID: 55,
-		Target: creativeFixtureTarget(func(ctx context.Context, run creative.CreativeRun, payload creative.CreativeRunPayload) (*creative.CreativeExecuteResult, error) {
+		Target: creativeFixtureTarget(func(ctx context.Context, run creative.CreativeRun, payload image.TaskPayload) (*image.ExecuteResult, error) {
 			return e.Execute(ctx, run, payload, nil)
 		}),
 		UpstreamModel: run.Model,
@@ -493,7 +495,7 @@ func (e *overlappingCreativeExecutor) Prepare(_ context.Context, run creative.Cr
 // test owns release and its channels, while allow uses a
 // separate once guard so assertion cleanup and normal release can both unblock
 // any waiting executions.
-func (e *overlappingCreativeExecutor) Execute(ctx context.Context, _ creative.CreativeRun, _ creative.CreativeRunPayload, _ *creative.CreativeExecution) (*creative.CreativeExecuteResult, error) {
+func (e *overlappingCreativeExecutor) Execute(ctx context.Context, _ creative.CreativeRun, _ image.TaskPayload, _ *creative.CreativeExecution) (*image.ExecuteResult, error) {
 	// Publish overlap after active admission, then hold both calls at the same
 	// release gate. The once guard prevents another simultaneous entrant from
 	// closing the signal that the test is already observing.
@@ -510,8 +512,8 @@ func (e *overlappingCreativeExecutor) Execute(ctx context.Context, _ creative.Cr
 		return nil, ctx.Err()
 	}
 	e.active.Add(-1)
-	return &creative.CreativeExecuteResult{
-		Outputs:    []creative.CreativeOutput{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}},
+	return &image.ExecuteResult{
+		Outputs:    []images.Output{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}},
 		ProviderID: 55,
 	}, nil
 }
@@ -519,7 +521,7 @@ func (e *overlappingCreativeExecutor) Execute(ctx context.Context, _ creative.Cr
 // IsRetryable delegates creative error classification for failures returned by
 // the overlap fixture.
 func (e *overlappingCreativeExecutor) IsRetryable(err error) bool {
-	return creative.IsRetryableCreativeError(err)
+	return image.IsRetryableError(err)
 }
 
 // allow closes the shared execution-release channel once for normal test

@@ -3,8 +3,8 @@ package requeststate
 import (
 	"strings"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 )
 
 // response_observer.go collects upstream model declarations and reconciles
@@ -54,8 +54,8 @@ func (o *ResponseObserver) Observe(model string, terminal bool) {
 // Chat or unary payloads can provide normalized tier evidence, allowing billing
 // reconciliation to use a declared execution tier rather than a progress echo.
 func (o *ResponseObserver) ObserveOpenAI(payload []byte, eventType string) {
-	model := firstValidTrimmedGJSONModel(payload, "response.model", "model")
-	terminal := isUpstreamResponseModelTerminalEvent(eventType)
+	model := protocol.ResponseModelString(payload, "response.model", "model")
+	terminal := protocol.IsResponseModelTerminalEvent(eventType)
 	// Model-free frames cannot establish the executed tier for this observer's
 	// billing evidence. Require a usable model in the same payload before retaining
 	// either OpenAI observation here.
@@ -69,7 +69,7 @@ func (o *ResponseObserver) ObserveOpenAI(payload []byte, eventType string) {
 	if !terminal && strings.TrimSpace(eventType) != "" {
 		return
 	}
-	tier := NormalizeObservedOpenAIServiceTier(firstValidTrimmedGJSONModel(payload, "response.service_tier", "service_tier"))
+	tier := NormalizeObservedOpenAIServiceTier(protocol.ResponseModelString(payload, "response.service_tier", "service_tier"))
 	o.ObserveServiceTier(tier, terminal)
 }
 
@@ -135,8 +135,8 @@ func NormalizeObservedOpenAIServiceTier(raw string) string {
 	case "priority", "fast":
 		// Completion uses priority as its internal Fast billing name. Normalize
 		// the accepted fast spelling here so observed aliases share that tier representation.
-		return tierpolicy.OpenAIFastTierPriority
-	case "default", "scale", tierpolicy.OpenAIFastTierUltrafast:
+		return openai.ServiceTierPriority
+	case "default", "scale", openai.ServiceTierUltrafast:
 		return value
 	default:
 		return ""
@@ -151,20 +151,6 @@ func (o *ResponseObserver) Model() string {
 		return ""
 	}
 	return o.model.Model()
-}
-
-// firstValidTrimmedGJSONModel returns the first usable string from the supplied
-// paths through protocol.ResponseModelString. Invalid JSON, missing fields, and
-// nonstring or blank values return empty; model and tier readers share this check.
-func firstValidTrimmedGJSONModel(payload []byte, paths ...string) string {
-	return protocol.ResponseModelString(payload, paths...)
-}
-
-// isUpstreamResponseModelTerminalEvent delegates Responses terminal-name recognition
-// to the protocol helper. Trimmed completion, failure, incomplete, and both
-// cancellation spellings qualify; other event names remain nonterminal for observation.
-func isUpstreamResponseModelTerminalEvent(event string) bool {
-	return protocol.IsResponseModelTerminalEvent(event)
 }
 
 // ResetModel clears this observer's model evidence and leaves its tier history

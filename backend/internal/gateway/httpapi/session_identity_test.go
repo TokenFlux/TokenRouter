@@ -17,6 +17,7 @@ import (
 	gatewaysession "github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	sessiontestkit "github.com/TokenFlux/TokenRouter/internal/gateway/session/testkit"
 	gatewayvideo "github.com/TokenFlux/TokenRouter/internal/gateway/video"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/grok"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -99,13 +100,13 @@ func TestGrokConversationHeaderIsScopedToGrokRequestScheduling(t *testing.T) {
 	body := []byte(`{"model":"grok","prompt_cache_key":"body-session","input":"hi"}`)
 
 	grokContext := newGrokCacheTestContext(601)
-	grokContext.Request.Header.Set(GrokConversationIDHeader, "native-grok-session")
+	grokContext.Request.Header.Set(grok.ConversationIDHeader, "native-grok-session")
 	require.Equal(t, "native-grok-session", ExplicitOpenAIRequestSessionID(grokContext, body))
 
 	openAIContext := newGrokCacheTestContext(601)
 	SetOpsSelectedProvider(openAIContext, provider.ProviderSnapshot{ID: 1, Platform: capability.PlatformOpenAI})
 	openAIContext.Set("api_key", &apikey.APIKey{ID: 601, Group: &routing.Group{}})
-	openAIContext.Request.Header.Set(GrokConversationIDHeader, "must-be-ignored")
+	openAIContext.Request.Header.Set(grok.ConversationIDHeader, "must-be-ignored")
 	require.Equal(t, "body-session", ExplicitOpenAIRequestSessionID(openAIContext, body))
 
 	withoutGrokHeader := newGrokCacheTestContext(601)
@@ -298,7 +299,7 @@ func TestOpenAIGatewayService_ClientSessionHeaderPriority(t *testing.T) {
 		{name: OpenCodeSessionIDHeader, value: "opencode-session-id"},
 		{name: OpenCodeNativeSessionHeader, value: "opencode-native-session"},
 		{name: CodeBuddyConversationHeader, value: "codebuddy-conversation"},
-		{name: GrokConversationIDHeader, value: "grok-conversation"},
+		{name: grok.ConversationIDHeader, value: "grok-conversation"},
 	}
 	for _, header := range headers {
 		c.Request.Header.Set(header.name, header.value)
@@ -307,7 +308,7 @@ func TestOpenAIGatewayService_ClientSessionHeaderPriority(t *testing.T) {
 	for _, header := range headers {
 		require.Equal(t, header.value, ExplicitOpenAIRequestSessionID(c, body), header.name)
 		require.Equal(t, fmt.Sprintf("%016x", xxhash.Sum64String(header.value)), GenerateExplicitOpenAISessionHash(c, body), header.name)
-		if header.name != GrokConversationIDHeader {
+		if header.name != grok.ConversationIDHeader {
 			require.Equal(t, header.value, ExplicitOpenAISessionID(c, body), header.name)
 		}
 		c.Request.Header.Del(header.name)
@@ -580,7 +581,7 @@ func TestExtractClientSessionID_IgnoresNonSessionHeaders(t *testing.T) {
 // conversation header and ordinary Key data. With no stronger platform
 // evidence, the persistence reader must accept that native conversation signal.
 func TestExtractClientSessionID_GrokConversationHeader(t *testing.T) {
-	c := newSessionHeaderContext(t, map[string]string{GrokConversationIDHeader: "grok-native-session"})
+	c := newSessionHeaderContext(t, map[string]string{grok.ConversationIDHeader: "grok-native-session"})
 	c.Set("api_key", &apikey.APIKey{
 		ID:    42,
 		Group: &routing.Group{},
@@ -593,7 +594,7 @@ func TestExtractClientSessionID_GrokConversationHeader(t *testing.T) {
 // empty forced platform and Grok header evidence. The blank constraint must
 // leave native header fallback available for persisted correlation.
 func TestExtractClientSessionID_EmptyForcedRouteUsesExplicitGrokHeader(t *testing.T) {
-	c := newSessionHeaderContext(t, map[string]string{GrokConversationIDHeader: "grok-group-session"})
+	c := newSessionHeaderContext(t, map[string]string{grok.ConversationIDHeader: "grok-group-session"})
 	c.Set("api_key", &apikey.APIKey{
 		ID:    44,
 		Group: &routing.Group{},
@@ -607,7 +608,7 @@ func TestExtractClientSessionID_EmptyForcedRouteUsesExplicitGrokHeader(t *testin
 // explicit Grok platform and its native header. The persistence reader must
 // accept that Grok signal for the forced request.
 func TestExtractClientSessionID_GrokConversationHeaderForForcedRoute(t *testing.T) {
-	c := newSessionHeaderContext(t, map[string]string{GrokConversationIDHeader: "grok-composite-session"})
+	c := newSessionHeaderContext(t, map[string]string{grok.ConversationIDHeader: "grok-composite-session"})
 	c.Set("api_key", &apikey.APIKey{
 		ID:    43,
 		Group: &routing.Group{},

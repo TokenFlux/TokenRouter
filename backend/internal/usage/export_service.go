@@ -1014,7 +1014,7 @@ func (s *UsageExportService) ensureAvailable() error {
 		return fmt.Errorf("usage export service not ready")
 	}
 	if !s.isEnabled() {
-		return infraerrors.ServiceUnavailable("USAGE_EXPORT_DISABLED", "usage export is disabled")
+		return ErrUsageExportDisabled
 	}
 	return s.requireReady()
 }

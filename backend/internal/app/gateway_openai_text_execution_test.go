@@ -12,7 +12,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
-	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
 
 // gateway_openai_text_execution_test.go verifies policy before platform
@@ -47,10 +47,10 @@ func TestProtocolLabGroupEffortPolicy(t *testing.T) {
 				Models: []string{model}, Credentials: map[string]any{provider.EffortModelMappingCredentialKey: map[string]any{"gpt-5": map[string]any{"medium": model}}},
 			}}})
 			lab.groupMu.Lock()
-			lab.group.RoutingPolicy = routing.GroupRoutingPolicy{Enabled: true, ModelMapping: map[string]string{"gpt-4o": "gpt-5"}}
+			lab.group.RoutingPolicy = accessview.GroupRoutingPolicy{Enabled: true, ModelMapping: map[string]string{"gpt-4o": "gpt-5"}}
 			lab.group.MaxReasoningEffort = "medium"
 			lab.group.MaxReasoningEffortOverLimit = "deny"
-			lab.group.ReasoningEffortMappings = []routing.ReasoningEffortMapping{{From: "high", To: "medium", Model: "gpt-5"}, {From: "medium", To: "low", Model: "gpt-5"}}
+			lab.group.ReasoningEffortMappings = []accessview.ReasoningEffortMapping{{From: "high", To: "medium", Model: "gpt-5"}, {From: "medium", To: "low", Model: "gpt-5"}}
 			lab.groupMu.Unlock()
 			// Both aliases are priced in the lab. The final target is reachable
 			// only when policy runs once and before candidate selection.

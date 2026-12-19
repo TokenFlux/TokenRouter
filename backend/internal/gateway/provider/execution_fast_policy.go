@@ -6,6 +6,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
@@ -101,9 +102,9 @@ func (s *ExecutionFastPolicy) canForceTier(ctx context.Context, provider *Execut
 		return false
 	}
 	switch tier {
-	case tierpolicy.OpenAIFastTierPriority:
+	case openai.ServiceTierPriority:
 		return SupportsFastMode(ctx, s.Prices, model)
-	case tierpolicy.OpenAIFastTierUltrafast:
+	case openai.ServiceTierUltrafast:
 		resolved := resolveFastModePricing(ctx, s.Prices, model)
 		return resolved.SupportsUltrafast()
 	default:

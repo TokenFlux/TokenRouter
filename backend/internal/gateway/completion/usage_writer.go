@@ -41,7 +41,7 @@ import (
 // Known diagnostic header observations suppress usage-derived aliases for the
 // captured request and its explicitly linked children; unrelated tasks retain
 // their existing sparse-record supplementation.
-func (s *Recorder) WriteUsage(ctx context.Context, usageLog *UsageLog, logKey string) {
+func (s *Recorder) WriteUsage(ctx context.Context, usageLog *usage.UsageLog, logKey string) {
 	writeStarted := time.Now()
 	if s.logs == nil || usageLog == nil {
 		observeUsageWrite(ctx, "skipped", "usage writer or row unavailable", nil)
@@ -220,7 +220,7 @@ func observeUsageWrite(ctx context.Context, state, message string, p *timing.Per
 // when positive, otherwise one is used. The returned optional value distinguishes
 // no statistics price from an explicitly zero provider expense; settlement later
 // multiplies that selected base by the executing provider's rate.
-func (s *Recorder) applyProviderStatsCost(ctx context.Context, row *UsageLog, result *Result, providerID, groupID int64, upstream, requested, mapped string, tokens UsageTokens, defaultFamily pricing.CacheWriteFamily, at time.Time) {
+func (s *Recorder) applyProviderStatsCost(ctx context.Context, row *usage.UsageLog, result *Result, providerID, groupID int64, upstream, requested, mapped string, tokens pricing.UsageTokens, defaultFamily pricing.CacheWriteFamily, at time.Time) {
 	if upstream == "" {
 		upstream = requested
 	}
@@ -238,22 +238,22 @@ func (s *Recorder) applyProviderStatsCost(ctx context.Context, row *UsageLog, re
 				usageUnits = result.AudioUsage.DurationOrUnits
 			}
 		case result.VideoCount > 0 || result.VideoDurationSeconds > 0 || strings.TrimSpace(result.VideoResolution) != "":
-			sizeTier = NormalizeVideoBillingResolutionOrDefault(result.VideoResolution)
+			sizeTier = pricing.NormalizeVideoBillingResolutionOrDefault(result.VideoResolution)
 			videoCount := max(1, result.VideoCount)
 			count = videoCount
 			usageUnits = float64(videoCount)
-			if row.BillingMode != nil && *row.BillingMode == string(BillingModeVideo) {
-				usageUnits *= float64(NormalizeVideoBillingDurationSecondsOrDefault(result.VideoDurationSeconds))
+			if row.BillingMode != nil && *row.BillingMode == string(pricing.BillingModeVideo) {
+				usageUnits *= float64(pricing.NormalizeVideoBillingDurationSecondsOrDefault(result.VideoDurationSeconds))
 			}
 		default:
 			if imgSize := strings.TrimSpace(result.ImageSize); imgSize != "" {
-				sizeTier = NormalizeImageBillingTierOrDefault(imgSize)
+				sizeTier = pricing.NormalizeImageBillingTierOrDefault(imgSize)
 			}
 		}
 	}
 	if sizeTier == "" && row.ImageSize != nil {
 		if imgSize := strings.TrimSpace(*row.ImageSize); imgSize != "" {
-			sizeTier = NormalizeImageBillingTierOrDefault(imgSize)
+			sizeTier = pricing.NormalizeImageBillingTierOrDefault(imgSize)
 		}
 	}
 	source := s.stats

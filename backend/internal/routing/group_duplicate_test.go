@@ -15,6 +15,7 @@ import (
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
+	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
 )
 
 // group_duplicate_test.go verifies copied group configuration, retry identity,
@@ -87,7 +88,7 @@ func cloneGroupForDuplicateTest(group *routing.Group) *routing.Group {
 	cloned := *group
 	cloned.FallbackGroupID = routing.CloneGroupValuePointer(group.FallbackGroupID)
 	cloned.UnavailableFallbackGroupID = routing.CloneGroupValuePointer(group.UnavailableFallbackGroupID)
-	cloned.AdvancedSchedulerOverrides = accessview.CloneGroupAdvancedSchedulerOverrides(group.AdvancedSchedulerOverrides)
+	cloned.AdvancedSchedulerOverrides = policy.CloneGroupAdvancedSchedulerOverrides(group.AdvancedSchedulerOverrides)
 	cloned.ModelRouting = routing.CloneGroupModelRouting(group.ModelRouting)
 	cloned.SupportedModelScopes = append([]string(nil), group.SupportedModelScopes...)
 	cloned.AllowedProtocols = routing.CloneGroupClientProtocols(group.AllowedProtocols)
@@ -181,13 +182,13 @@ func TestDuplicateGroupCopiesConfigurationDeeplyAndResetsRuntimeState(t *testing
 		ID:            41,
 		Name:          "高级订阅",
 		Description:   "configuration",
-		SchedulerType: routing.GroupSchedulerTypeAdvanced,
-		AdvancedSchedulerOverrides: routing.GroupAdvancedSchedulerOverrides{
+		SchedulerType: accessview.GroupSchedulerTypeAdvanced,
+		AdvancedSchedulerOverrides: policy.GroupAdvancedSchedulerOverrides{
 			StickyWeightedEnabled: groupDuplicateTestPointer(true),
 			LBTopK:                groupDuplicateTestPointer(3),
 			WeightPriority:        groupDuplicateTestPointer(4.5),
 		},
-		RoutingPolicy: routing.GroupRoutingPolicy{
+		RoutingPolicy: accessview.GroupRoutingPolicy{
 			Enabled: true,
 			FeaturesConfig: map[string]any{
 				"codex_model_catalog":              false,
@@ -221,14 +222,14 @@ func TestDuplicateGroupCopiesConfigurationDeeplyAndResetsRuntimeState(t *testing
 		RequireOAuthOnly:            true,
 		RequirePrivacySet:           true,
 		DefaultMappedModel:          "gpt-5.4",
-		ModelsListConfig:            routing.GroupModelsListConfig{Enabled: true, Models: []string{"gpt-5.4", "gpt-5-mini"}},
-		AvailabilityProbeConfig:     routing.GroupAvailabilityProbeConfig{Enabled: true, ModelID: "gpt-5.4", Prompt: "ping", TimeoutSeconds: 15, Protocol: protocol.ProtocolOpenAIResponses},
+		ModelsListConfig:            accessview.GroupModelsListConfig{Enabled: true, Models: []string{"gpt-5.4", "gpt-5-mini"}},
+		AvailabilityProbeConfig:     accessview.GroupAvailabilityProbeConfig{Enabled: true, ModelID: "gpt-5.4", Prompt: "ping", TimeoutSeconds: 15, Protocol: protocol.ProtocolOpenAIResponses},
 		RPMLimit:                    99,
 		DefaultImageModel:           "configured-image",
 		OpenAIPersistentDisabled:    true,
 		MaxReasoningEffort:          "medium",
 		MaxReasoningEffortOverLimit: routing.ReasoningEffortOverLimitDeny,
-		ReasoningEffortMappings:     []routing.ReasoningEffortMapping{{From: "max", To: "xhigh"}},
+		ReasoningEffortMappings:     []accessview.ReasoningEffortMapping{{From: "max", To: "xhigh"}},
 		CreatedAt:                   createdAt,
 		UpdatedAt:                   createdAt,
 		ProviderCount:               12,
@@ -251,7 +252,7 @@ func TestDuplicateGroupCopiesConfigurationDeeplyAndResetsRuntimeState(t *testing
 	require.Equal(t, routing.DuplicateGroupInactiveStatus, duplicate.Status)
 	require.True(t, duplicate.Hydrated, "the duplicate response is reloaded with derived counts")
 	require.Equal(t, source.Description, duplicate.Description)
-	require.Equal(t, routing.GroupSchedulerTypeAdvanced, duplicate.SchedulerType)
+	require.Equal(t, accessview.GroupSchedulerTypeAdvanced, duplicate.SchedulerType)
 	require.Equal(t, 3, *duplicate.AdvancedSchedulerOverrides.LBTopK)
 	require.NotSame(t, source.AdvancedSchedulerOverrides.LBTopK, duplicate.AdvancedSchedulerOverrides.LBTopK)
 	require.Equal(t, source.DisplayBrand, duplicate.DisplayBrand)

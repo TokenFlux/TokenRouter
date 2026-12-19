@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // Refresh failures apply health changes to the credential identity used by the
@@ -27,7 +28,7 @@ func TestRefreshFailureVersionCAS(t *testing.T) {
 			t.Run(string(rune('0'+kind))+"/"+change, func(t *testing.T) {
 				ctx := context.Background()
 				client := testEntClient(t)
-				row, err := client.Provider.Create().SetName("refresh-failure-fixture").SetPlatform(provider.PlatformOpenAI).SetType(provider.ProviderTypeOAuth).SetStatus(provider.StatusActive).SetSchedulable(true).SetCredentials(map[string]any{"access_token": "old-fixture", "refresh_token": "old-refresh"}).Save(ctx)
+				row, err := client.Provider.Create().SetName("refresh-failure-fixture").SetPlatform(capability.PlatformOpenAI).SetType(capability.ProviderTypeOAuth).SetStatus(provider.StatusActive).SetSchedulable(true).SetCredentials(map[string]any{"access_token": "old-fixture", "refresh_token": "old-refresh"}).Save(ctx)
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, client.Provider.DeleteOneID(row.ID).Exec(context.Background())) })
 				repo := newProviderStoreContract(client, integrationDB, nil)
@@ -41,9 +42,9 @@ func TestRefreshFailureVersionCAS(t *testing.T) {
 				case "credentials":
 					_, err = client.Provider.UpdateOneID(row.ID).SetCredentials(map[string]any{"access_token": "admin-new-fixture"}).Save(ctx)
 				case "platform":
-					_, err = client.Provider.UpdateOneID(row.ID).SetPlatform(provider.PlatformGemini).Save(ctx)
+					_, err = client.Provider.UpdateOneID(row.ID).SetPlatform(capability.PlatformGemini).Save(ctx)
 				case "type":
-					_, err = client.Provider.UpdateOneID(row.ID).SetType(provider.ProviderTypeAPIKey).Save(ctx)
+					_, err = client.Provider.UpdateOneID(row.ID).SetType(capability.ProviderTypeAPIKey).Save(ctx)
 				case "status":
 					_, err = client.Provider.UpdateOneID(row.ID).SetStatus("inactive").Save(ctx)
 				case "schedulable":
@@ -111,7 +112,7 @@ func TestRefreshFailureLongerCooldownAndOutboxFailure(t *testing.T) {
 	until := time.Now().Add(time.Hour).Truncate(time.Microsecond)
 	// Include nanoseconds in the input, then compare against the value persisted at microsecond precision.
 	updatedAt := until.Add(-time.Hour).Add(123 * time.Nanosecond)
-	row, err := client.Provider.Create().SetName("refresh-failure-semantics").SetPlatform(provider.PlatformOpenAI).SetType(provider.ProviderTypeOAuth).SetStatus(provider.StatusActive).SetSchedulable(true).SetCredentials(map[string]any{}).SetTempUnschedulableUntil(until).SetTempUnschedulableReason("existing-longer").SetUpdatedAt(updatedAt).Save(ctx)
+	row, err := client.Provider.Create().SetName("refresh-failure-semantics").SetPlatform(capability.PlatformOpenAI).SetType(capability.ProviderTypeOAuth).SetStatus(provider.StatusActive).SetSchedulable(true).SetCredentials(map[string]any{}).SetTempUnschedulableUntil(until).SetTempUnschedulableReason("existing-longer").SetUpdatedAt(updatedAt).Save(ctx)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, client.Provider.DeleteOneID(row.ID).Exec(context.Background())) })
 	before, err := client.Provider.Get(ctx, row.ID)
@@ -148,7 +149,7 @@ func TestAntigravityRefreshRequestClearCAS(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()
 			client := testEntClient(t)
-			row, err := client.Provider.Create().SetName("refresh-request-fixture").SetPlatform(provider.PlatformAntigravity).SetType(provider.ProviderTypeOAuth).SetStatus(provider.StatusActive).SetSchedulable(true).SetCredentials(map[string]any{"access_token": "fixture"}).SetExtra(map[string]any{provider.AntigravityForceTokenRefreshExtraKey: true, provider.AntigravityForceTokenRefreshReasonExtraKey: "fixture 401", provider.AntigravityForceTokenRefreshAtExtraKey: "fixture time", "quota_used": 17.0}).Save(ctx)
+			row, err := client.Provider.Create().SetName("refresh-request-fixture").SetPlatform(capability.PlatformAntigravity).SetType(capability.ProviderTypeOAuth).SetStatus(provider.StatusActive).SetSchedulable(true).SetCredentials(map[string]any{"access_token": "fixture"}).SetExtra(map[string]any{provider.AntigravityForceTokenRefreshExtraKey: true, provider.AntigravityForceTokenRefreshReasonExtraKey: "fixture 401", provider.AntigravityForceTokenRefreshAtExtraKey: "fixture time", "quota_used": 17.0}).Save(ctx)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, client.Provider.DeleteOneID(row.ID).Exec(context.Background())) })
 			store := newProviderStoreContract(client, integrationDB, nil)

@@ -193,14 +193,14 @@ func TestChatCompletionsChecksFinalOutput(t *testing.T) {
 		t.Run(model, func(t *testing.T) {
 			ctx := routing.WithModelAttributes(context.Background(), &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: catalogtestkit.OfflineView}})
 			target := &gatewayprovider.ExecutionProvider{Record: providercore.Record{Platform: "openai", Type: "apikey"}}
-			_, _, err := gatewayhttp.ResolveTextModelPricing(ctx, nil, nil, target, model, model, nil, capability.ProtocolOpenAIChatCompletions)
+			_, _, err := gatewayhttp.ResolveTextModelPricing(ctx, nil, nil, target, model, model, nil, protocol.ProtocolOpenAIChatCompletions)
 			if model == "gpt-image-1.5" {
 				require.NoError(t, err)
 			} else {
 				require.ErrorContains(t, err, "MODEL_CAPABILITY_UNSUPPORTED")
 			}
 			target.Record.Credentials = map[string]any{"model_mapping": map[string]any{model: "gpt-4o"}}
-			_, _, err = gatewayhttp.ResolveTextModelPricing(ctx, nil, nil, target, model, model, nil, capability.ProtocolOpenAIChatCompletions)
+			_, _, err = gatewayhttp.ResolveTextModelPricing(ctx, nil, nil, target, model, model, nil, protocol.ProtocolOpenAIChatCompletions)
 			require.NoError(t, err)
 		})
 	}
@@ -212,7 +212,7 @@ func TestChatCompletionsChecksFinalOutput(t *testing.T) {
 func TestChatCompletionsChecksGroupMappedImageOutput(t *testing.T) {
 	ctx := routing.WithModelAttributes(context.Background(), &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: catalogtestkit.OfflineView}})
 	target := &gatewayprovider.ExecutionProvider{Record: providercore.Record{Platform: "openai", Type: "apikey", Credentials: map[string]any{"model_mapping": map[string]any{"group-alias": "gpt-image-2"}}}}
-	_, _, err := gatewayhttp.ResolveTextModelPricing(ctx, nil, nil, target, "draw", "group-alias", nil, capability.ProtocolOpenAIChatCompletions)
+	_, _, err := gatewayhttp.ResolveTextModelPricing(ctx, nil, nil, target, "draw", "group-alias", nil, protocol.ProtocolOpenAIChatCompletions)
 	require.ErrorContains(t, err, "MODEL_CAPABILITY_UNSUPPORTED")
 }
 

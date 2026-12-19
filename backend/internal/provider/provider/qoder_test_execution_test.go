@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/provider/qodermodel"
@@ -167,7 +168,7 @@ func TestBuildQoderTestPayload(t *testing.T) {
 		t.Run(string(site), func(t *testing.T) {
 			resolution := modelrules.View{}.Resolve(modelrules.Target{
 				Model:          "ultimate",
-				ClientProtocol: string(capability.ProtocolOpenAIChatCompletions),
+				ClientProtocol: string(protocol.ProtocolOpenAIChatCompletions),
 				ProviderModels: catalog,
 			}, modelcatalog.Attributes{})
 

@@ -33,6 +33,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
 
 // entry_bindings_test.go checks upgraded turn authorization, pricing and completion.
@@ -248,7 +249,7 @@ func (r *entryKeyReader) AcquireRequest(ctx context.Context, _ *apikey.APIKey) (
 // the Key map unchanged and effort storage is distinct.
 func TestEntryAccessKeepsProjectionIndependentAndLazy(t *testing.T) {
 	reader := &entryKeyReader{}
-	key := &apikey.APIKey{ID: 9, UserID: 7, Key: "fixture-key", ModelMapping: map[string]string{"alias": "original"}, Group: &routing.Group{ReasoningEffortMappings: []routing.ReasoningEffortMapping{{}}}} // returned current authenticated Key
+	key := &apikey.APIKey{ID: 9, UserID: 7, Key: "fixture-key", ModelMapping: map[string]string{"alias": "original"}, Group: &routing.Group{ReasoningEffortMappings: []accessview.ReasoningEffortMapping{{}}}} // returned current authenticated Key
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Set(string(keyhttp.ContextKeyAPIKey), key)
 	view, ok := (openAIWSHTTPBackend{bindings: Bindings{Keys: reader}}).Access(c)
@@ -266,7 +267,7 @@ func TestEntryAccessKeepsProjectionIndependentAndLazy(t *testing.T) {
 // that does not report provider health.
 func TestWSTurnPricing(t *testing.T) {
 	zero := 0.0
-	prices := &admission.ModelPricing{Resolver: testkit.ResolverWithCards(t, billing.NewCalculator(nil, billing.CalculatorOptions{}), []routing.ModelPricingEntry{{
+	prices := &admission.ModelPricing{Resolver: testkit.ResolverWithCards(t, billing.NewCalculator(nil, billing.CalculatorOptions{}), []pricing.ModelPricingEntry{{
 		Models: []string{"priced-review"}, BillingMode: pricing.BillingModePerRequest, PerRequestPrice: &zero,
 	}})}
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
@@ -318,7 +319,7 @@ func TestWSTurnCostGuardUsesCurrentAutoGrant(t *testing.T) {
 	cfg.BalanceUnitName = "积分"
 	settings.Publish(cfg)
 	model := "auto-turn"
-	prices := testkit.ResolverWithCards(t, billing.NewCalculator(nil, billing.CalculatorOptions{}), []routing.ModelPricingEntry{{
+	prices := testkit.ResolverWithCards(t, billing.NewCalculator(nil, billing.CalculatorOptions{}), []pricing.ModelPricingEntry{{
 		Models:          []string{model},
 		BillingMode:     pricing.BillingModePerRequest,
 		PerRequestPrice: new(1.0),

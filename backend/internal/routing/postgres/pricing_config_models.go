@@ -10,7 +10,7 @@ import (
 
 	"github.com/lib/pq"
 
-	"github.com/TokenFlux/TokenRouter/internal/routing"
+	billingpricing "github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 )
 
 // pricing_config_models.go reads and writes model-price rows, their intervals,
@@ -48,7 +48,7 @@ type dbExec interface {
 // ListModelPricing reads a configuration's price rows in ID order and attaches
 // their intervals in stored sort order. Missing configurations or entries yield
 // no rows, while interval-loading failures discard the assembled prices.
-func (r *PricingConfigStore) ListModelPricing(ctx context.Context, pricingConfigID int64) ([]routing.ModelPricingEntry, error) {
+func (r *PricingConfigStore) ListModelPricing(ctx context.Context, pricingConfigID int64) ([]billingpricing.ModelPricingEntry, error) {
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT id, pricing_config_id, models, billing_mode, price_multiplier, fast_mode_multiplier, fast_multiplier, ultrafast_multiplier, max_reasoning_effort_multiplier, input_price, output_price, cache_write_price, cache_write_5m_price, cache_write_1h_price, cache_write_30m_price, cache_write_12h_price, cache_read_price, image_input_price, image_output_price, per_request_price, time_pricing, reference_model, created_at, updated_at
 		 FROM pricing_config_model_pricing WHERE pricing_config_id = $1 ORDER BY id`, pricingConfigID,
@@ -79,7 +79,7 @@ func (r *PricingConfigStore) ListModelPricing(ctx context.Context, pricingConfig
 // CreateModelPricing inserts a nonnil price and then its intervals through the
 // connection pool. It assigns generated IDs and timestamps to the input; a
 // child failure can leave the parent and earlier intervals committed.
-func (r *PricingConfigStore) CreateModelPricing(ctx context.Context, pricing *routing.ModelPricingEntry) error {
+func (r *PricingConfigStore) CreateModelPricing(ctx context.Context, pricing *billingpricing.ModelPricingEntry) error {
 	return createModelPricingExec(ctx, r.db, pricing)
 }
 
@@ -87,14 +87,14 @@ func (r *PricingConfigStore) CreateModelPricing(ctx context.Context, pricing *ro
 // defaulting an empty billing mode to token. Existing intervals remain
 // unchanged; no affected row returns a missing-entry error, and input
 // timestamps are not refreshed.
-func (r *PricingConfigStore) UpdateModelPricing(ctx context.Context, pricing *routing.ModelPricingEntry) error {
+func (r *PricingConfigStore) UpdateModelPricing(ctx context.Context, pricing *billingpricing.ModelPricingEntry) error {
 	modelsJSON, err := json.Marshal(pricing.Models)
 	if err != nil {
 		return fmt.Errorf("marshal models: %w", err)
 	}
 	billingMode := pricing.BillingMode
 	if billingMode == "" {
-		billingMode = routing.BillingModeToken
+		billingMode = billingpricing.BillingModeToken
 	}
 	timePricingJSON, err := marshalTimePricingConfig(pricing.TimePricing)
 	if err != nil {
@@ -136,7 +136,7 @@ func (r *PricingConfigStore) DeleteModelPricing(ctx context.Context, id int64) e
 // transaction. Empty input clears the list; helpers assign new parent and
 // interval IDs into the input slice before commit, and failures before commit
 // return through rollback.
-func (r *PricingConfigStore) ReplaceModelPricing(ctx context.Context, pricingConfigID int64, pricingList []routing.ModelPricingEntry) error {
+func (r *PricingConfigStore) ReplaceModelPricing(ctx context.Context, pricingConfigID int64, pricingList []billingpricing.ModelPricingEntry) error {
 	return r.runInTx(ctx, func(tx *sql.Tx) error {
 		return replaceModelPricingTx(ctx, tx, pricingConfigID, pricingList)
 	})
@@ -146,7 +146,7 @@ func (r *PricingConfigStore) ReplaceModelPricing(ctx context.Context, pricingCon
 // and attaches their intervals. Entries retain configuration and ID order,
 // configurations without prices have no map entry, and any read failure
 // discards the map.
-func (r *PricingConfigStore) batchLoadModelPricing(ctx context.Context, exec dbExec, pricingConfigIDs []int64) (map[int64][]routing.ModelPricingEntry, error) {
+func (r *PricingConfigStore) batchLoadModelPricing(ctx context.Context, exec dbExec, pricingConfigIDs []int64) (map[int64][]billingpricing.ModelPricingEntry, error) {
 	rows, err := exec.QueryContext(ctx,
 		`SELECT id, pricing_config_id, models, billing_mode, price_multiplier, fast_mode_multiplier, fast_multiplier, ultrafast_multiplier, max_reasoning_effort_multiplier, input_price, output_price, cache_write_price, cache_write_5m_price, cache_write_1h_price, cache_write_30m_price, cache_write_12h_price, cache_read_price, image_input_price, image_output_price, per_request_price, time_pricing, reference_model, created_at, updated_at
 		 FROM pricing_config_model_pricing WHERE pricing_config_id = ANY($1) ORDER BY pricing_config_id, id`,
@@ -167,7 +167,7 @@ func (r *PricingConfigStore) batchLoadModelPricing(ctx context.Context, exec dbE
 		return nil, fmt.Errorf("close model pricing rows: %w", closeErr)
 	}
 
-	pricingMap := make(map[int64][]routing.ModelPricingEntry, len(pricingConfigIDs))
+	pricingMap := make(map[int64][]billingpricing.ModelPricingEntry, len(pricingConfigIDs))
 	for _, p := range allPricing {
 		pricingMap[p.PricingConfigID] = append(pricingMap[p.PricingConfigID], p)
 	}
@@ -190,7 +190,7 @@ func (r *PricingConfigStore) batchLoadModelPricing(ctx context.Context, exec dbE
 // batchLoadIntervals groups context intervals on exec by price ID in sort-order
 // and ID order. Prices without intervals have no map entry, and query, scan, or
 // iteration errors return no usable interval map.
-func (r *PricingConfigStore) batchLoadIntervals(ctx context.Context, exec dbExec, pricingIDs []int64) (map[int64][]routing.PricingInterval, error) {
+func (r *PricingConfigStore) batchLoadIntervals(ctx context.Context, exec dbExec, pricingIDs []int64) (map[int64][]billingpricing.PricingInterval, error) {
 	rows, err := exec.QueryContext(ctx,
 		`SELECT id, pricing_id, min_tokens, max_tokens, tier_label,
 		        input_price, output_price, cache_write_price, cache_write_5m_price, cache_write_1h_price, cache_write_30m_price, cache_write_12h_price, cache_read_price,
@@ -205,9 +205,9 @@ func (r *PricingConfigStore) batchLoadIntervals(ctx context.Context, exec dbExec
 	}
 	defer func() { _ = rows.Close() }()
 
-	intervalMap := make(map[int64][]routing.PricingInterval, len(pricingIDs))
+	intervalMap := make(map[int64][]billingpricing.PricingInterval, len(pricingIDs))
 	for rows.Next() {
-		var iv routing.PricingInterval
+		var iv billingpricing.PricingInterval
 		if err := rows.Scan(
 			&iv.ID, &iv.PricingID, &iv.MinTokens, &iv.MaxTokens, &iv.TierLabel,
 			&iv.InputPrice, &iv.OutputPrice, &iv.CacheWritePrice, &iv.CacheWrite5mPrice, &iv.CacheWrite1hPrice, &iv.CacheWrite30mPrice, &iv.CacheWrite12hPrice, &iv.CacheReadPrice,
@@ -233,11 +233,11 @@ func (r *PricingConfigStore) batchLoadIntervals(ctx context.Context, exec dbExec
 // because its daily multiplier would otherwise be lost. An absent
 // FastMultiplier takes the legacy FastModeMultiplier pointer, preserving
 // optional price presence while sharing that pointer inside the returned entry.
-func scanModelPricingRows(rows *sql.Rows) ([]routing.ModelPricingEntry, []int64, error) {
-	var result []routing.ModelPricingEntry
+func scanModelPricingRows(rows *sql.Rows) ([]billingpricing.ModelPricingEntry, []int64, error) {
+	var result []billingpricing.ModelPricingEntry
 	var pricingIDs []int64
 	for rows.Next() {
-		var p routing.ModelPricingEntry
+		var p billingpricing.ModelPricingEntry
 		var modelsJSON []byte
 		var timePricingJSON []byte
 		if err := rows.Scan(
@@ -312,14 +312,14 @@ func setGroupIDsTx(ctx context.Context, exec dbExec, pricingConfigID int64, grou
 // leaves successful statements committed. In-memory assignments also remain
 // after an error, so callers reload persistent state before retrying those
 // values.
-func createModelPricingExec(ctx context.Context, exec dbExec, pricing *routing.ModelPricingEntry) error {
+func createModelPricingExec(ctx context.Context, exec dbExec, pricing *billingpricing.ModelPricingEntry) error {
 	modelsJSON, err := json.Marshal(pricing.Models)
 	if err != nil {
 		return fmt.Errorf("marshal models: %w", err)
 	}
 	billingMode := pricing.BillingMode
 	if billingMode == "" {
-		billingMode = routing.BillingModeToken
+		billingMode = billingpricing.BillingModeToken
 	}
 	timePricingJSON, err := marshalTimePricingConfig(pricing.TimePricing)
 	if err != nil {
@@ -352,7 +352,7 @@ func createModelPricingExec(ctx context.Context, exec dbExec, pricing *routing.M
 // marshalTimePricingConfig encodes a daily multiplier schedule as JSON text for
 // PostgreSQL. Nil schedules and schedules with no periods become SQL null,
 // regardless of any supplied timezone.
-func marshalTimePricingConfig(config *routing.TimePricingConfig) (any, error) {
+func marshalTimePricingConfig(config *billingpricing.TimePricingConfig) (any, error) {
 	if config == nil || len(config.Periods) == 0 {
 		return nil, nil
 	}
@@ -366,11 +366,11 @@ func marshalTimePricingConfig(config *routing.TimePricingConfig) (any, error) {
 // unmarshalTimePricingConfig decodes a stored daily multiplier schedule,
 // returning nil for absent bytes. Malformed JSON returns a wrapped error;
 // present JSON null or an empty object produces a nonnil empty schedule.
-func unmarshalTimePricingConfig(data []byte) (*routing.TimePricingConfig, error) {
+func unmarshalTimePricingConfig(data []byte) (*billingpricing.TimePricingConfig, error) {
 	if len(data) == 0 {
 		return nil, nil
 	}
-	var config routing.TimePricingConfig
+	var config billingpricing.TimePricingConfig
 	if err := json.Unmarshal(data, &config); err != nil {
 		return nil, fmt.Errorf("unmarshal time pricing: %w", err)
 	}
@@ -380,7 +380,7 @@ func unmarshalTimePricingConfig(data []byte) (*routing.TimePricingConfig, error)
 // createIntervalExec inserts a nonnil interval using its existing PricingID and
 // fills generated identity and timestamps. The caller creates its parent first
 // and owns transaction completion or cleanup after insertion failure.
-func createIntervalExec(ctx context.Context, exec dbExec, iv *routing.PricingInterval) error {
+func createIntervalExec(ctx context.Context, exec dbExec, iv *billingpricing.PricingInterval) error {
 	return exec.QueryRowContext(ctx,
 		`INSERT INTO pricing_config_pricing_intervals
 		 (pricing_id, min_tokens, max_tokens, tier_label, input_price, output_price, cache_write_price, cache_write_5m_price, cache_write_1h_price, cache_write_30m_price, cache_write_12h_price, cache_read_price, input_multiplier, output_multiplier, cache_write_multiplier, cache_read_multiplier, per_request_price, sort_order)
@@ -402,7 +402,7 @@ func createIntervalExec(ctx context.Context, exec dbExec, iv *routing.PricingInt
 // replace the entire price tree or roll it back after a later failure. The
 // helper leaves commit to its caller; using a pool instead permits partial
 // replacement, and rollback does not reverse in-memory ID assignments.
-func replaceModelPricingTx(ctx context.Context, exec dbExec, pricingConfigID int64, pricingList []routing.ModelPricingEntry) error {
+func replaceModelPricingTx(ctx context.Context, exec dbExec, pricingConfigID int64, pricingList []billingpricing.ModelPricingEntry) error {
 	// Deleting parents also removes their intervals through the foreign key, so
 	// the replacement transaction rebuilds one complete price tree.
 	if _, err := exec.ExecContext(ctx, `DELETE FROM pricing_config_model_pricing WHERE pricing_config_id = $1`, pricingConfigID); err != nil {

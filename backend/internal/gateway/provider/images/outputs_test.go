@@ -89,7 +89,7 @@ func TestImageReceiptProjection(t *testing.T) {
 func TestImageReceiptUsagePresence(t *testing.T) {
 	for _, reported := range []bool{false, true} {
 		var diag AttemptDiagnostics
-		diag.acceptImage(upstream.ImageOutput{Bytes: []byte("img"), Mime: "image/png"}, images.Item{}, 0)
+		diag.acceptImage(images.Output{Bytes: []byte("img"), Mime: "image/png"}, images.Item{}, 0)
 		diag.observeImagesResult(upstream.AttemptResult{ObservedImages: 1, HasUsage: reported})
 		require.Equal(t, reported, diag.creativeUsage().HasUsage)
 		require.Equal(t, reported, diag.Response.Usage != nil)

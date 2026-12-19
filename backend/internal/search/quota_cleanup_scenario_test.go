@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/search/contract"
 )
 
 // A failed supplier attempt can leave quota cleanup running after its request
@@ -51,12 +53,12 @@ func TestQuotaCleanupBudgetAndShutdownWait(t *testing.T) {
 	defer cancel()
 	quota := &blockedQuotaCleanup{entered: make(chan context.Context, 1)}
 	work := NewWorkGroup()
-	manager := NewManager([]ProviderConfig{{Type: ProviderTypeBrave, APIKey: "fixture", QuotaLimit: 10}}, quota, canceledSearchExecutor{cancel: cancel}, work)
+	manager := NewManager([]contract.ProviderConfig{{Type: contract.ProviderTypeBrave, APIKey: "fixture", QuotaLimit: 10}}, quota, canceledSearchExecutor{cancel: cancel}, work)
 	result := make(chan error, 1)
 	// Run the failed attempt independently so the test can inspect its blocked
 	// cleanup context and request a stop before release finishes.
 	go func() {
-		_, _, err := manager.SearchWithBestProvider(ctx, SearchRequest{Query: "fixture"})
+		_, _, err := manager.SearchWithBestProvider(ctx, contract.SearchRequest{Query: "fixture"})
 		result <- err
 	}()
 	cleanup := <-quota.entered
@@ -102,7 +104,7 @@ func (q *blockedQuotaCleanup) Decrement(ctx context.Context, _ string) error {
 // Search cancels the request using the configured callback and returns ctx's
 // error. The fixture drives Manager's failed-attempt release path without
 // creating an HTTP exchange or classifying a proxy failure.
-func (e canceledSearchExecutor) Search(ctx context.Context, _ ProviderConfig, _ SearchRequest) (*SearchResponse, error) {
+func (e canceledSearchExecutor) Search(ctx context.Context, _ contract.ProviderConfig, _ contract.SearchRequest) (*contract.SearchResponse, error) {
 	e.cancel()
 	return nil, ctx.Err()
 }

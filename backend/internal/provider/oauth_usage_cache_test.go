@@ -16,7 +16,7 @@ func TestOAuthUsageCacheLoadCopies(t *testing.T) {
 	now := time.Now()
 	t.Run("api", func(t *testing.T) {
 		cache := NewOAuthUsageCache()
-		original := &OAuthAPIUsageCache{Identity: "identity", Timestamp: now, Response: &ClaudeUsageResponse{FiveHour: protocolanthropic.ClaudeUsageWindow{Utilization: 12}}}
+		original := &OAuthAPIUsageCache{Identity: "identity", Timestamp: now, Response: &protocolanthropic.ClaudeUsageResponse{FiveHour: protocolanthropic.ClaudeUsageWindow{Utilization: 12}}}
 		cache.StoreAPI(1, original)
 		original.Response.FiveHour.Utilization = 99
 		first, ok := cache.LoadAPI(1)

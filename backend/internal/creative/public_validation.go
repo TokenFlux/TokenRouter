@@ -12,10 +12,12 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -61,22 +63,22 @@ type ValidatedCreativeParams struct {
 	FinalModel string // resolved upstream image model
 	// ReferenceModel retains any profile reference or canonical author model
 	// resolved during validation so token quotes match custom relay aliases.
-	ReferenceModel string               // resolved profile reference model identity
-	Operation      string               // normalized creative operation name
-	Prompt         string               // trimmed plaintext submitted prompt
-	PromptHash     string               // SHA-256 prompt digest
-	ImageSize      string               // normalized image size tier
-	AspectRatio    string               // normalized image shape option
-	Quality        string               // normalized image quality option
-	Background     string               // normalized image background option
-	ThinkingLevel  string               // normalized image reasoning option
-	OutputCount    int                  // validated requested image count
-	Sources        []CreativeInputImage // normalized source image values
+	ReferenceModel string                    // resolved profile reference model identity
+	Operation      string                    // normalized creative operation name
+	Prompt         string                    // trimmed plaintext submitted prompt
+	PromptHash     string                    // SHA-256 prompt digest
+	ImageSize      string                    // normalized image size tier
+	AspectRatio    string                    // normalized image shape option
+	Quality        string                    // normalized image quality option
+	Background     string                    // normalized image background option
+	ThinkingLevel  string                    // normalized image reasoning option
+	OutputCount    int                       // validated requested image count
+	Sources        []gatewayimage.InputImage // normalized source image values
 	// Mask is present for validated inpaint input and carries PNG bytes whose
 	// dimensions match the first source. Other creation operations reject a
 	// supplied mask.
-	Mask        *CreativeInputImage // optional normalized mask image
-	Fingerprint string              // SHA-256 normalized request digest
+	Mask        *gatewayimage.InputImage // optional normalized mask image
+	Fingerprint string                   // SHA-256 normalized request digest
 }
 
 // CreativeFingerprintPayload fixes normalized request JSON field order and
@@ -199,7 +201,7 @@ func (s *Public) ValidateCreateParams(ctx context.Context, userID int64, params 
 	}
 	var allowedFormats []string
 	if route.Attributes.Media != nil {
-		allowedFormats = normalizeRouteOutputFormats(route.Attributes.Media.OutputFormats, operation != CreativeOperationInpaint)
+		allowedFormats = normalizeRouteOutputFormats(route.Attributes.Media.OutputFormats, operation != gatewayimage.OperationInpaint)
 	} else {
 		allowedFormats = []string{"png"}
 	}
@@ -214,7 +216,7 @@ func (s *Public) ValidateCreateParams(ctx context.Context, userID int64, params 
 			format = allowedFormats[0]
 		}
 	}
-	if format == "gif" && (operation == CreativeOperationInpaint || !slices.Contains(allowedFormats, "gif")) {
+	if format == "gif" && (operation == gatewayimage.OperationInpaint || !slices.Contains(allowedFormats, "gif")) {
 		return nil, ErrCreativeOperationUnsupported
 	}
 	if format != "" && !slices.Contains(allowedFormats, format) {
@@ -316,7 +318,7 @@ func (s *Public) ValidateCreateParams(ctx context.Context, userID int64, params 
 	}
 	inputFidelity := strings.ToLower(strings.TrimSpace(params.InputFidelity))
 	if inputFidelity != "" {
-		if (operation != CreativeOperationEdit && operation != CreativeOperationInpaint) || len(capabilities.InputFidelities) == 0 {
+		if (operation != gatewayimage.OperationEdit && operation != gatewayimage.OperationInpaint) || len(capabilities.InputFidelities) == 0 {
 			return nil, ErrCreativeInvalidParams
 		}
 		canonicalFidelity, ok := CreativeCanonicalOption(inputFidelity, capabilities.InputFidelities)
@@ -342,7 +344,7 @@ func (s *Public) ValidateCreateParams(ctx context.Context, userID int64, params 
 		return nil, ErrCreativeInvalidParams
 	}
 
-	sources := make([]CreativeInputImage, 0, len(params.SourceImages))
+	sources := make([]gatewayimage.InputImage, 0, len(params.SourceImages))
 	totalBytes := 0
 	for i := range params.SourceImages {
 		source, err := NormalizeCreativeImageInput(params.SourceImages[i], s.MaxAssetBytes())
@@ -352,7 +354,7 @@ func (s *Public) ValidateCreateParams(ctx context.Context, userID int64, params 
 		sources = append(sources, source)
 		totalBytes += len(source.Bytes)
 	}
-	var mask *CreativeInputImage
+	var mask *gatewayimage.InputImage
 	if params.Mask != nil && len(params.Mask.Bytes) > 0 {
 		if len(params.Mask.Bytes) > MaxCreativeMaskBytes {
 			return nil, ErrCreativeAssetTooLarge
@@ -370,8 +372,8 @@ func (s *Public) ValidateCreateParams(ctx context.Context, userID int64, params 
 	if totalBytes > 0 && int64(totalBytes) > s.MaxTotalInputBytes() {
 		return nil, ErrCreativeInputTooLarge
 	}
-	mayUseGemini := route.Platform == PlatformGemini ||
-		(route.Platform == "" && operation != CreativeOperationInpaint && format != "gif" && slices.Contains(route.OperationPlatforms[operation], PlatformGemini))
+	mayUseGemini := route.Platform == capability.PlatformGemini ||
+		(route.Platform == "" && operation != gatewayimage.OperationInpaint && format != "gif" && slices.Contains(route.OperationPlatforms[operation], capability.PlatformGemini))
 	if mayUseGemini {
 		encodedBytes := base64.StdEncoding.EncodedLen(len([]byte(prompt)))
 		for _, source := range sources {
@@ -390,11 +392,11 @@ func (s *Public) ValidateCreateParams(ctx context.Context, userID int64, params 
 	}
 
 	switch operation {
-	case CreativeOperationEdit:
+	case gatewayimage.OperationEdit:
 		if len(sources) == 0 {
 			return nil, ErrCreativeInvalidParams
 		}
-	case CreativeOperationInpaint:
+	case gatewayimage.OperationInpaint:
 		if len(sources) == 0 || mask == nil {
 			return nil, ErrCreativeMaskRequired
 		}
@@ -410,7 +412,7 @@ func (s *Public) ValidateCreateParams(ctx context.Context, userID int64, params 
 			return nil, ErrCreativeMaskSizeMismatch
 		}
 	}
-	if mask != nil && operation != CreativeOperationInpaint {
+	if mask != nil && operation != gatewayimage.OperationInpaint {
 		return nil, ErrCreativeInvalidParams
 	}
 
@@ -519,7 +521,7 @@ func (s *Public) validateCreativeGeometry(
 			if rawSize != "" && !strings.EqualFold(rawSize, strconv.Itoa(w)+"x"+strconv.Itoa(h)) {
 				return "", "", 0, 0, ErrCreativeInvalidParams
 			}
-			if err := ValidateCustomDimensions(w, h, capabilities.CustomSize); err != nil {
+			if err := gatewayimage.ValidateCustomDimensions(w, h, capabilities.CustomSize); err != nil {
 				return "", "", 0, 0, infraerrors.BadRequest("CREATIVE_INVALID_PARAMS", err.Error()).WithCause(err)
 			}
 			return strconv.Itoa(w) + "x" + strconv.Itoa(h), "", w, h, nil
@@ -532,7 +534,7 @@ func (s *Public) validateCreativeGeometry(
 				if strings.EqualFold(candidate, "auto") {
 					continue
 				}
-				if w, h, ok := ParsePixelDimensions(candidate); ok && ValidateCustomDimensions(w, h, capabilities.CustomSize) == nil {
+				if w, h, ok := gatewayimage.ParsePixelDimensions(candidate); ok && gatewayimage.ValidateCustomDimensions(w, h, capabilities.CustomSize) == nil {
 					return strconv.Itoa(w) + "x" + strconv.Itoa(h), "", w, h, nil
 				}
 			}
@@ -547,11 +549,11 @@ func (s *Public) validateCreativeGeometry(
 			}
 			return "auto", "", 0, 0, nil
 		}
-		w, h, ok := ParsePixelDimensions(rawSize)
+		w, h, ok := gatewayimage.ParsePixelDimensions(rawSize)
 		if !ok {
 			return "", "", 0, 0, ErrCreativeInvalidParams
 		}
-		if err := ValidateCustomDimensions(w, h, capabilities.CustomSize); err != nil {
+		if err := gatewayimage.ValidateCustomDimensions(w, h, capabilities.CustomSize); err != nil {
 			return "", "", 0, 0, infraerrors.BadRequest("CREATIVE_INVALID_PARAMS", err.Error()).WithCause(err)
 		}
 		return strconv.Itoa(w) + "x" + strconv.Itoa(h), "", w, h, nil
@@ -581,7 +583,7 @@ func (s *Public) validateCreativeGeometry(
 		if !supported {
 			return "", "", 0, 0, ErrCreativeInvalidParams
 		}
-		w, h, _ := ParsePixelDimensions(canonical)
+		w, h, _ := gatewayimage.ParsePixelDimensions(canonical)
 		return canonical, "", w, h, nil
 
 	default:
@@ -613,7 +615,7 @@ func (s *Public) validateCreativeGeometry(
 // short-signature agreement with MIME. Missing or unsupported headers are
 // sniffed and JPG becomes JPEG. Returned bytes remain shared, and this
 // signature check does not decode a complete image.
-func NormalizeCreativeImageInput(input CreativeInputImage, maxBytes int64) (CreativeInputImage, error) {
+func NormalizeCreativeImageInput(input gatewayimage.InputImage, maxBytes int64) (gatewayimage.InputImage, error) {
 	if len(input.Bytes) == 0 {
 		return input, ErrCreativeInvalidMime
 	}
@@ -628,7 +630,7 @@ func NormalizeCreativeImageInput(input CreativeInputImage, maxBytes int64) (Crea
 		// Missing or unsupported header spelling cannot identify a usable image
 		// label. Recognize known signatures first, then compare the chosen label
 		// with the observed bytes before provider request construction.
-		mime = SniffCreativeImageMime(input.Bytes)
+		mime = upstream.SniffImageMIME(input.Bytes)
 		if mime == "" {
 			return input, ErrCreativeInvalidMime
 		}
@@ -642,16 +644,12 @@ func NormalizeCreativeImageInput(input CreativeInputImage, maxBytes int64) (Crea
 	// A recognized MIME header still needs a matching short signature. This
 	// prevents MIME-directed request encoding from choosing a label inconsistent
 	// with the supplied leading image bytes.
-	detectedMIME := SniffCreativeImageMime(input.Bytes)
+	detectedMIME := upstream.SniffImageMIME(input.Bytes)
 	if detectedMIME == "" || detectedMIME != mime {
 		return input, ErrCreativeInvalidMime
 	}
-	return CreativeInputImage{Bytes: input.Bytes, Mime: mime}, nil
+	return gatewayimage.InputImage{Bytes: input.Bytes, Mime: mime}, nil
 }
-
-// SniffCreativeImageMime delegates short PNG, JPEG, and WebP signature
-// recognition for supplied bytes.
-func SniffCreativeImageMime(data []byte) string { return upstream.SniffImageMIME(data) }
 
 // BuildCreativeRequestFingerprint returns SHA-256 of the payload JSON or
 // empty on encoding failure. Callers use normalized request values before
@@ -678,7 +676,7 @@ func BuildCreativeRequestFingerprint(payload CreativeFingerprintPayload) string 
 // order. Empty input produces an allocated empty slice, giving validated
 // fingerprint payloads a consistent JSON array when generation has no source
 // images.
-func CreativeImageHashes(sources []CreativeInputImage) []string {
+func CreativeImageHashes(sources []gatewayimage.InputImage) []string {
 	hashes := make([]string, 0, len(sources))
 	for i := range sources {
 		hashes = append(hashes, Sha256Hex(sources[i].Bytes))
@@ -689,7 +687,7 @@ func CreativeImageHashes(sources []CreativeInputImage) []string {
 // CreativeImageHash returns SHA-256 of image bytes or empty for a nil image
 // pointer. A present image is hashed even when its bytes are empty, keeping
 // absent mask input distinct in request fingerprint construction.
-func CreativeImageHash(image *CreativeInputImage) string {
+func CreativeImageHash(image *gatewayimage.InputImage) string {
 	if image == nil {
 		return ""
 	}

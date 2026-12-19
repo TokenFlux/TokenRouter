@@ -93,10 +93,6 @@ type ModerationPort interface {
 	CyberSessionBlockGroupInScope(context.Context, *int64) (bool, error)
 }
 
-// ContentModerationIdentity carries separately resolved risk actor, billing
-// owner and team attribution.
-type ContentModerationIdentity = moderationflow.Identity
-
 // GatewayModerationEndpoints reads the request route and forced platform.
 type GatewayModerationEndpoints struct{}
 
@@ -430,7 +426,7 @@ func BuildContentModerationInput(endpoints ModerationEndpoints, c *gin.Context, 
 // billing-owner resolution from Key and subject evidence. Missing keys retain
 // subject identity; the shared resolver owns precedence and copied team ID
 // storage for the returned value.
-func ResolveContentModerationIdentity(key *apikey.APIKey, subject authctx.AuthSubject) ContentModerationIdentity {
+func ResolveContentModerationIdentity(key *apikey.APIKey, subject authctx.AuthSubject) moderationflow.Identity {
 	return moderationflow.ResolveIdentity(key, subject.UserID)
 }
 

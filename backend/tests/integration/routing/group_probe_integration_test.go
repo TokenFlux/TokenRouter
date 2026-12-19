@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	routingpostgres "github.com/TokenFlux/TokenRouter/internal/routing/postgres"
 )
@@ -37,7 +38,7 @@ func TestGroupProbeLeaseAndAtomicResult(t *testing.T) {
 	group, err := client.Group.Create().SetName(fmt.Sprintf("test-probe-%d", suffix)).
 		SetAllowedProtocols(capability.DefaultGroupClientProtocols(capability.PlatformOpenAI)).
 		SetProtocolFallbacks(capability.DefaultProtocolFallbacks(capability.PlatformOpenAI)).
-		SetAvailabilityProbeConfig(routing.GroupAvailabilityProbeConfig{Enabled: true, IntervalMinutes: 5, ModelID: "gpt-test", TimeoutSeconds: 10}).Save(ctx)
+		SetAvailabilityProbeConfig(accessview.GroupAvailabilityProbeConfig{Enabled: true, IntervalMinutes: 5, ModelID: "gpt-test", TimeoutSeconds: 10}).Save(ctx)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, client.Group.DeleteOneID(group.ID).Exec(context.Background())) })
 	repo := routingpostgres.NewGroupAvailabilityProbeRepository(integrationDB)

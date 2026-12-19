@@ -35,16 +35,6 @@ import (
 // are formed outside these metadata structures.
 
 const (
-	// Creative operations identify generation, reference-image editing, and
-	// masked inpainting for model admission and selected platform request
-	// construction.
-	// prompt image generation operation.
-	CreativeOperationGenerate = "generate"
-	// reference image editing operation.
-	CreativeOperationEdit = "edit"
-	// masked image editing operation.
-	CreativeOperationInpaint = "inpaint"
-
 	// Provisioning phases are persisted after each step so recovery can resume or
 	// release a partial task.
 	// initial task metadata recorded.
@@ -155,7 +145,6 @@ var (
 	ErrCreativeTransientFailed        = infraerrors.New(infraerrors.CategoryBadGateway, "CREATIVE_TRANSIENT_FAILED", "creative transient store operation failed")
 
 	ErrCreativeBillingHoldFailed     = infraerrors.New(infraerrors.CategoryBadGateway, "CREATIVE_BILLING_HOLD_FAILED", "creative balance hold failed")
-	ErrCreativeInsufficientBalance   = infraerrors.New(infraerrors.Category(402), "CREATIVE_INSUFFICIENT_BALANCE", "insufficient balance for creative run")
 	ErrCreativeSettlementBillingFail = infraerrors.New(infraerrors.CategoryBadGateway, "CREATIVE_SETTLEMENT_BILLING_FAILED", "creative settlement billing failed")
 )
 
@@ -540,12 +529,6 @@ type CreativeRunRepository interface {
 	SetCreativeRunReconcileError(ctx context.Context, runID, message string, next time.Time) error
 }
 
-// CreativeRunPayload aliases the shared gateway/image transient payload contract.
-type CreativeRunPayload = gatewayimage.TaskPayload
-
-// CreativeInputImage aliases the shared gateway/image input image contract.
-type CreativeInputImage = gatewayimage.InputImage
-
 // CreateCreativeRunParamsPublic supplies user-submitted fields and uploaded
 // media for creative task validation.
 type CreateCreativeRunParamsPublic struct {
@@ -563,16 +546,16 @@ type CreateCreativeRunParamsPublic struct {
 	// SourceImages and Mask retain caller-owned byte slices. Validation returns
 	// those bytes with normalized MIME labels, so callers keep the uploads stable
 	// until creation finishes its separate transient storage writes.
-	SourceImages  []CreativeInputImage // submitted image reference values
-	Mask          *CreativeInputImage  // submitted optional mask image
-	ImageSize     string               // submitted image size tier or WxH token
-	AspectRatio   string               // submitted image shape option
-	Quality       string               // submitted image quality option
-	Complexity    string               // submitted image complexity option
-	Background    string               // submitted image background option
-	Style         string               // submitted image style option
-	InputFidelity string               // submitted reference image fidelity option
-	ThinkingLevel string               // submitted image reasoning option
+	SourceImages  []gatewayimage.InputImage // submitted image reference values
+	Mask          *gatewayimage.InputImage  // submitted optional mask image
+	ImageSize     string                    // submitted image size tier or WxH token
+	AspectRatio   string                    // submitted image shape option
+	Quality       string                    // submitted image quality option
+	Complexity    string                    // submitted image complexity option
+	Background    string                    // submitted image background option
+	Style         string                    // submitted image style option
+	InputFidelity string                    // submitted reference image fidelity option
+	ThinkingLevel string                    // submitted image reasoning option
 	// OutputCount requests the image count; zero selects one before validation
 	// checks the chosen operation route maximum and rejects unsupported counts.
 	OutputCount int // submitted requested output count
@@ -888,7 +871,7 @@ func CreativeRunToPublic(run *CreativeRun, outputs []*CreativeRunOutput) *Creati
 		RequestedOutputCount: run.RequestedOutputCount,
 		ImageSize:            run.ImageSize,
 		AspectRatio:          run.AspectRatio,
-		OutputFormat:         OutputFormatFromMIME(run.ResponseMIMEType),
+		OutputFormat:         gatewayimage.OutputFormatFromMIME(run.ResponseMIMEType),
 		GroupID:              run.GroupID,
 		PricingMode:          NormalizeCreativePricingMode(run.PricingMode),
 		EstimatedCost:        run.EstimatedCost,
@@ -987,11 +970,4 @@ func CreativeStringPtr(v string) *string {
 		return nil
 	}
 	return &v
-}
-
-// OutputFormatFromMIME returns a client format label from trimmed lowercase
-// MIME. JPEG and JPG map to jpeg, WebP and GIF keep their format, and every other spelling
-// uses png.
-func OutputFormatFromMIME(mime string) string {
-	return gatewayimage.OutputFormatFromMIME(mime)
 }

@@ -4,20 +4,11 @@ import (
 	"context"
 	"time"
 
-	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
-// dashboard_query_cache.go adapts dashboard query caches and shared HTTP
-// snapshot helpers for administrator handlers.
-// Administrator chart handlers translate query results into cache status
-// headers. Their adapters call the dashboard-owned query caches, while the
-// shared HTTP snapshot helper supplies composite snapshot storage, ETag
-// matching, boolean defaults and normalized positive ID lists.
-
-// snapshotCache names the HTTP snapshot cache that stores response payloads
-// with generated ETags.
-type snapshotCache = httpx.SnapshotCache
+// dashboard_query_cache.go adapts dashboard query caches for administrator
+// handlers.
 
 // getUsageTrendCached returns dashboard trend data and cache-hit status from
 // the service cache. Callers supply a nonnil context and immutable optional
@@ -94,26 +85,3 @@ func cacheStatusValue(hit bool) string {
 	}
 	return "miss"
 }
-
-// newSnapshotCache creates an HTTP payload cache with ETags and the requested
-// entry lifetime. Nonpositive lifetimes select the shared helper's
-// thirty-second default, with supported payload copying handled by
-// querycache.
-func newSnapshotCache(ttl time.Duration) *snapshotCache { return httpx.NewSnapshotCache(ttl) }
-
-// parseBoolQueryWithDefault delegates trimmed case-insensitive boolean text
-// to the HTTP helper. Known numeric, yes/no and on/off spellings are
-// accepted; empty or unrecognized values return the supplied default.
-func parseBoolQueryWithDefault(raw string, def bool) bool {
-	return httpx.ParseBoolQueryWithDefault(raw, def)
-}
-
-// normalizeInt64IDList returns sorted unique positive IDs in independent
-// slice storage. Empty input returns nil, while supplied values that are all
-// unusable return an empty slice for batch query handling.
-func normalizeInt64IDList(v []int64) []int64 { return httpx.NormalizeInt64IDList(v) }
-
-// ifNoneMatchMatched compares a comma-separated condition list with the
-// supplied nonempty ETag. Trimmed exact, wildcard and uppercase W/ weak-tag
-// forms match; empty inputs return false under the shared HTTP helper.
-func ifNoneMatchMatched(raw, tag string) bool { return httpx.IfNoneMatchMatched(raw, tag) }

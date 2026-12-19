@@ -61,7 +61,7 @@ func TestRegisterAgentIdentityTaskAcceptsPlaintextAndEncryptedResponses(t *testi
 	defer server.Close()
 
 	provider := &providercore.Record{LoadLocation: time.LoadLocation, ID: 1, Type: capability.ProviderTypeOAuth, Platform: capability.PlatformOpenAI, Credentials: map[string]any{
-		"auth_mode":         providercore.OpenAIAuthModeAgentIdentity,
+		"auth_mode":         capability.OpenAIAuthModeAgentIdentity,
 		"agent_runtime_id":  key.RuntimeID,
 		"agent_private_key": privateKey,
 	}}

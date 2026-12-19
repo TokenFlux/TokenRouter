@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
 )
 
@@ -203,7 +204,7 @@ func TestGenericSelectorRoutedPoolRechecksOrdinaryFallback(t *testing.T) {
 func newGenericPoolFixture(routed bool) *genericPoolFixture {
 	return &genericPoolFixture{
 		group: &FlowGroup{Group: routing.Group{
-			ID: 7, Name: "pool", RequirePrivacySet: true, SchedulerType: routing.GroupSchedulerTypeAdvanced,
+			ID: 7, Name: "pool", RequirePrivacySet: true, SchedulerType: accessview.GroupSchedulerTypeAdvanced,
 			ModelRoutingEnabled: routed, ModelRouting: map[string][]int64{"model": {1, 2}},
 		}},
 		providers: []FlowProvider{{ID: 1, PrivacySet: true}, {ID: 2, PrivacySet: true}},

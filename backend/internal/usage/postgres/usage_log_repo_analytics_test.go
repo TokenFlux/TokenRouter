@@ -65,7 +65,7 @@ func TestBuildUsageAnalyticsQueryUsesHalfOpenRanges(t *testing.T) {
 	mock.ExpectQuery("(?s)SELECT live_watermark, coverage_start.*usage_analytics_aggregation_state").
 		WillReturnRows(sqlmock.NewRows([]string{"live_watermark", "coverage_start"}).AddRow(watermark, coverage))
 
-	query, ok, err := repo.buildUsageAnalyticsQuery(context.Background(), UsageLogFilters{}, start, end, true)
+	query, ok, err := repo.buildUsageAnalyticsQuery(context.Background(), usage.UsageLogFilters{}, start, end, true)
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Contains(t, query.cte, "ul.created_at >= $1 AND ul.created_at < $3")
@@ -100,7 +100,7 @@ func TestBuildUsageAnalyticsQueryBeforeUTCMidnightKeepsTodayBoundary(t *testing.
 	mock.ExpectQuery("(?s)SELECT live_watermark, coverage_start.*usage_analytics_aggregation_state").
 		WillReturnRows(sqlmock.NewRows([]string{"live_watermark", "coverage_start"}).AddRow(watermark, coverage))
 
-	query, ok, err := repo.buildUsageAnalyticsQuery(context.Background(), UsageLogFilters{}, start, end, true)
+	query, ok, err := repo.buildUsageAnalyticsQuery(context.Background(), usage.UsageLogFilters{}, start, end, true)
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Len(t, query.args, 9)
@@ -225,7 +225,7 @@ func TestBuildUsageAnalyticsQueryWithoutDailyUsesContiguousArgs(t *testing.T) {
 	mock.ExpectQuery("(?s)SELECT live_watermark, coverage_start.*usage_analytics_aggregation_state").
 		WillReturnRows(sqlmock.NewRows([]string{"live_watermark", "coverage_start"}).AddRow(end, start))
 
-	query, ok, err := repo.buildUsageAnalyticsQuery(context.Background(), UsageLogFilters{}, start, end, false)
+	query, ok, err := repo.buildUsageAnalyticsQuery(context.Background(), usage.UsageLogFilters{}, start, end, false)
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Len(t, query.args, 5)
@@ -253,7 +253,7 @@ func TestBuildUsageAnalyticsQueryNumbersOwnedTeamFiltersContinuously(t *testing.
 		WithArgs(int64(7)).
 		WillReturnRows(sqlmock.NewRows([]string{"team_id"}).AddRow(int64(9)))
 
-	query, ok, err := repo.buildUsageAnalyticsQuery(context.Background(), UsageLogFilters{
+	query, ok, err := repo.buildUsageAnalyticsQuery(context.Background(), usage.UsageLogFilters{
 		UserID: 7, IncludeOwnedTeam: true, APIKeyID: 11, GroupID: 12, TeamID: 13,
 		Model: "requested-model", ModelFilterSource: usage.ModelSourceRequested,
 		RequestType: &requestType, Stream: &stream, BillingType: &billingType, BillingMode: "token",
@@ -293,7 +293,7 @@ func TestBuildUsageAnalyticsQueryUsesIndexableOwnedTeamRawSource(t *testing.T) {
 		WithArgs(int64(7)).
 		WillReturnRows(sqlmock.NewRows([]string{"team_id"}).AddRow(int64(9)))
 
-	query, ok, err := repo.buildUsageAnalyticsQuery(context.Background(), UsageLogFilters{
+	query, ok, err := repo.buildUsageAnalyticsQuery(context.Background(), usage.UsageLogFilters{
 		UserID: 7, IncludeOwnedTeam: true,
 	}, start, end, true)
 	require.NoError(t, err)
@@ -316,13 +316,13 @@ func TestBuildUsageAnalyticsQueryRejectsUnsupportedFilters(t *testing.T) {
 	end := start.Add(time.Hour)
 
 	tests := []struct {
-		name    string          // unsupported dimension case description
-		filters UsageLogFilters // supplied aggregation eligibility selectors
+		name    string                // unsupported dimension case description
+		filters usage.UsageLogFilters // supplied aggregation eligibility selectors
 	}{
-		{name: "提供商维度", filters: UsageLogFilters{ProviderID: 1}},
-		{name: "请求编号", filters: UsageLogFilters{RequestID: "request-1"}},
-		{name: "默认模型语义", filters: UsageLogFilters{Model: "mapped-model"}},
-		{name: "上游模型", filters: UsageLogFilters{Model: "upstream-model", ModelFilterSource: usage.ModelSourceUpstream}},
+		{name: "提供商维度", filters: usage.UsageLogFilters{ProviderID: 1}},
+		{name: "请求编号", filters: usage.UsageLogFilters{RequestID: "request-1"}},
+		{name: "默认模型语义", filters: usage.UsageLogFilters{Model: "mapped-model"}},
+		{name: "上游模型", filters: usage.UsageLogFilters{Model: "upstream-model", ModelFilterSource: usage.ModelSourceUpstream}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -342,7 +342,7 @@ func TestGetModelStatsFromAnalyticsRejectsUnsupportedGrouping(t *testing.T) {
 	end := start.Add(time.Hour)
 
 	for _, source := range []string{usage.ModelSourceUpstream, usage.ModelSourceMapping} {
-		_, ok, err := repo.getModelStatsFromAnalytics(context.Background(), start, end, UsageLogFilters{
+		_, ok, err := repo.getModelStatsFromAnalytics(context.Background(), start, end, usage.UsageLogFilters{
 			ModelFilterSource: source,
 		})
 		require.NoError(t, err)
@@ -463,7 +463,7 @@ func TestGetUsageTrendFromAnalyticsUsesNamedTimezoneForDST(t *testing.T) {
 			"cache_read_tokens", "total_tokens", "cost", "actual_cost",
 		}))
 
-	_, ok, err := repo.getUsageTrendFromAnalytics(context.Background(), start, end, "hour", UsageLogFilters{})
+	_, ok, err := repo.getUsageTrendFromAnalytics(context.Background(), start, end, "hour", usage.UsageLogFilters{})
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.NoError(t, mock.ExpectationsWereMet())

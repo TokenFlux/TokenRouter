@@ -88,38 +88,18 @@ type ModelHTTPResponse struct {
 	Headers    http.Header // buffered upstream response headers
 	Body       []byte      // buffered upstream response bytes
 }
-type (
-	// ModelsCatalog names the metadata lookup interface used by HTTP model
-	// writers.
-	ModelsCatalog = modeldisplay.Catalog
-	// ModelsHandler combines configured model eligibility with protocol-specific
-	// list and resource presentation.
-	ModelsHandler struct {
-		RequestLifetime // application active-request barrier binding
 
-		backend ModelsBackend // identity and eligibility operations
-		catalog ModelsCatalog // protocol display metadata lookup
-		// attributes resolves group display overrides when supplied. A nil service
-		// leaves standard lists to use the optional catalogue attributes capability.
-		attributes *routing.ModelAttributeService
-	}
-)
+// ModelsHandler combines configured model eligibility with protocol-specific
+// list and resource presentation.
+type ModelsHandler struct {
+	RequestLifetime // application active-request barrier binding
 
-type (
-	// ClaudeModel names the Claude-compatible metadata value written by model
-	// responses.
-	ClaudeModel = modeldisplay.ClaudeModel
-	// OpenAIModel names the OpenAI metadata value supplied by catalogue lookup.
-	OpenAIModel = modeldisplay.OpenAIModel
-	// GrokModel names the xAI metadata value extended with reasoning choices.
-	GrokModel = modeldisplay.GrokModel
-	// GeminiModel names the Gemini model resource value returned by HTTP
-	// queries.
-	GeminiModel = modeldisplay.GeminiModel
-	// GeminiModelsList names the Gemini list envelope containing visible model
-	// resources.
-	GeminiModelsList = modeldisplay.GeminiModelsList
-)
+	backend ModelsBackend        // identity and eligibility operations
+	catalog modeldisplay.Catalog // protocol display metadata lookup
+	// attributes resolves group display overrides when supplied. A nil service
+	// leaves standard lists to use the optional catalogue attributes capability.
+	attributes *routing.ModelAttributeService
+}
 
 // grokReasoningEffortOption represents one client-selectable effort and its
 // displayed default flag.
@@ -132,7 +112,7 @@ type grokReasoningEffortOption struct {
 // grokModelListItem combines xAI model metadata with optional effort
 // selection fields.
 type grokModelListItem struct {
-	GrokModel // base xAI model metadata
+	modeldisplay.GrokModel // base xAI model metadata
 	// SupportsReasoningEffort, ReasoningEffort and ReasoningEfforts are populated
 	// together when display attributes expose effort values. The selected default
 	// is high when present, otherwise the first supplied option.
@@ -151,7 +131,7 @@ type grokModelListItem struct {
 // catalogue requests. The first optional attribute service supplies group
 // display overrides; additional values are ignored and missing or nil values
 // leave that service disabled.
-func NewModelsHandler(backend ModelsBackend, catalog ModelsCatalog, attributes ...*routing.ModelAttributeService) *ModelsHandler {
+func NewModelsHandler(backend ModelsBackend, catalog modeldisplay.Catalog, attributes ...*routing.ModelAttributeService) *ModelsHandler {
 	result := &ModelsHandler{backend: backend, catalog: catalog}
 	if len(attributes) > 0 {
 		result.attributes = attributes[0]

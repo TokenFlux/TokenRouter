@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/creative"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	testassert "github.com/TokenFlux/TokenRouter/internal/testutil/assertion"
 )
 
@@ -61,7 +62,7 @@ func TestCreativeGetOutputContentExpiresToResultLost(t *testing.T) {
 		GroupID:              12,
 		APIKeyID:             900,
 		Model:                "gemini-3.1-flash-image",
-		Operation:            creative.CreativeOperationGenerate,
+		Operation:            image.OperationGenerate,
 		RequestedOutputCount: 1,
 		Status:               creative.CreativeRunStatusSucceeded,
 		EstimatedCost:        0.02,
@@ -92,7 +93,7 @@ func TestCreativeGetOutputContentMissingTransientToResultLost(t *testing.T) {
 		GroupID:              12,
 		APIKeyID:             900,
 		Model:                "gemini-3.1-flash-image",
-		Operation:            creative.CreativeOperationGenerate,
+		Operation:            image.OperationGenerate,
 		RequestedOutputCount: 1,
 		Status:               creative.CreativeRunStatusSucceeded,
 		EstimatedCost:        0.02,
@@ -160,7 +161,7 @@ func seedOwnedRun(t *testing.T, svc *creative.Public, runID string, userID int64
 		GroupID:              12,
 		APIKeyID:             900,
 		Model:                "gemini-3.1-flash-image",
-		Operation:            creative.CreativeOperationGenerate,
+		Operation:            image.OperationGenerate,
 		RequestedOutputCount: 1,
 		Status:               status,
 		EstimatedCost:        0.02,

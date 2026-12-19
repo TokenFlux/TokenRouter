@@ -35,11 +35,6 @@ const (
 	// inline binary media payload when its sample bytes match base64 encoding.
 	base64BlobMinBytes = 2048
 
-	// estimatedTokensPerMediaBlob assigns a flat token budget for each skipped
-	// inline image, video, or PDF payload. Audio with an unknown duration
-	// uses the same allowance in the protocol estimator.
-	estimatedTokensPerMediaBlob = openai.InlineMediaTokens
-
 	// base64SampleBytes bounds the prefix and suffix slices checked when
 	// classifying a long string as base64 in constant time.
 	base64SampleBytes = 64
@@ -103,7 +98,7 @@ func EstimateBodyTokens(body []byte) (inputTokens int, declaredMaxOutput int) {
 		if tokens, ok := audio[i]; ok {
 			mediaTokens += tokens
 		} else if isInlineMediaPayload(s) {
-			mediaTokens += estimatedTokensPerMediaBlob
+			mediaTokens += openai.InlineMediaTokens
 		} else {
 			for j := range s {
 				if s[j] < 0x80 {

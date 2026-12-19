@@ -131,7 +131,7 @@ func TestBuildUsageInfo_SevenDayFable(t *testing.T) {
 
 	// Match the timestamp representation's whole seconds for exact reset equality.
 	resetAt := now.Add(72 * time.Hour).UTC().Truncate(time.Second)
-	var resp ClaudeUsageResponse
+	var resp protocolanthropic.ClaudeUsageResponse
 	resp.FiveHour.Utilization = 10
 	resp.SevenDayOverageIncluded = protocolanthropic.ClaudeUsageWindow{
 		Utilization: 88,
@@ -146,7 +146,7 @@ func TestBuildUsageInfo_SevenDayFable(t *testing.T) {
 	require.Greater(t, info.SevenDayFable.RemainingSeconds, 0)
 
 	// Missing Fable data leaves the window absent.
-	var empty ClaudeUsageResponse
+	var empty protocolanthropic.ClaudeUsageResponse
 	empty.FiveHour.Utilization = 10
 	info = BuildUsageInfo(&empty, &now, time.Now, log.Printf)
 	require.Nil(t, info.SevenDayFable)

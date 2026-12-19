@@ -11,7 +11,7 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaymessages "github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
@@ -44,8 +44,8 @@ func TestOpenAIConvertedRawChatAdapter_DialectAndSourceErrors(t *testing.T) {
 		[]byte(`{"model":"gpt-5.4","reasoning":{"effort":"high"},"input":"hello"}`),
 	)
 	require.NoError(t, err)
-	require.Equal(t, convert.HistoryToolTurns, dialect.ReasoningHistory)
-	require.Equal(t, convert.ToolSupportFunction, dialect.Tools)
+	require.Equal(t, ir.HistoryToolTurns, dialect.ReasoningHistory)
+	require.Equal(t, ir.ToolSupportFunction, dialect.Tools)
 	require.True(t, dialect.DropTemperature, "high-effort gpt-5.4 Chat dialect must drop temperature")
 
 	// Commit HTTP 200 text/event-stream headers beforehand to simulate an early

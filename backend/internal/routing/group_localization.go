@@ -15,18 +15,10 @@ import (
 // fields as revision-one source content, so translation editing and display
 // resolution have a usable starting point.
 
-type (
-	// GroupCopy represents the user-facing group display name and description.
-	GroupCopy = accessview.GroupCopy
-	// GroupLocalization stores versioned source copy and its language
-	// translations.
-	GroupLocalization = accessview.GroupLocalization
-)
-
 // ValidateGroupCopy checks the display name and description used by
 // localization edits. The display name requires nonblank text and at most 100
 // runes; the description limit counts 65,536 bytes rather than characters.
-func ValidateGroupCopy(copy GroupCopy) error {
+func ValidateGroupCopy(copy accessview.GroupCopy) error {
 	if strings.TrimSpace(copy.DisplayName) == "" || len([]rune(copy.DisplayName)) > 100 {
 		return apperror.BadRequest("GROUP_DISPLAY_NAME_REQUIRED", "Group display name is required and must not exceed 100 characters.")
 	}
@@ -42,11 +34,11 @@ func ValidateGroupCopy(copy GroupCopy) error {
 // derived from its legacy fields. Supply a non-nil group; a positive revision
 // retains the source-language pointer and translation map in the returned
 // value. Callers copy those references before mutating their contents.
-func GroupContent(group *Group) locale.Content[GroupCopy] {
+func GroupContent(group *Group) locale.Content[accessview.GroupCopy] {
 	if group.Localization.Revision > 0 {
-		return locale.Content[GroupCopy](group.Localization)
+		return locale.Content[accessview.GroupCopy](group.Localization)
 	}
-	content := locale.Original(GroupCopy{DisplayName: group.Name, Description: group.Description})
+	content := locale.Original(accessview.GroupCopy{DisplayName: group.Name, Description: group.Description})
 	content.Revision, content.SourceRevision = 1, 1
 	return content
 }
@@ -55,7 +47,7 @@ func GroupContent(group *Group) locale.Content[GroupCopy] {
 // through locale.Content.Resolve. Supply a non-nil group; an unsaved record
 // uses its administrative name and description as the source content. Resolution
 // can retain the group's source-language pointer, which callers keep read-only.
-func GroupDisplay(group *Group, language string) (GroupCopy, locale.Resolution) {
+func GroupDisplay(group *Group, language string) (accessview.GroupCopy, locale.Resolution) {
 	return GroupContent(group).Resolve(language)
 }
 
@@ -68,5 +60,5 @@ func GroupSearchTexts(group *Group) []string {
 	if group.Localization.Revision == 0 {
 		return nil
 	}
-	return locale.SearchTexts(locale.Content[GroupCopy](group.Localization), func(copy GroupCopy) []string { return []string{copy.DisplayName, copy.Description} })
+	return locale.SearchTexts(locale.Content[accessview.GroupCopy](group.Localization), func(copy accessview.GroupCopy) []string { return []string{copy.DisplayName, copy.Description} })
 }

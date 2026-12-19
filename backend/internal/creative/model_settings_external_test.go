@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/creative"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	testassert "github.com/TokenFlux/TokenRouter/internal/testutil/assertion"
 )
 
@@ -25,11 +26,11 @@ func TestCreativeOperationsForModelIntersectsPlatformSupport(t *testing.T) {
 		Model:      "grok-imagine",
 		Operations: []string{"generate", "edit"},
 	}})
-	operations, configured := creative.CreativeOperationsForModel(index, 9, "grok-imagine", []string{creative.CreativeOperationGenerate})
+	operations, configured := creative.CreativeOperationsForModel(index, 9, "grok-imagine", []string{image.OperationGenerate})
 	require.True(t, configured)
-	require.Equal(t, []string{creative.CreativeOperationGenerate}, operations)
+	require.Equal(t, []string{image.OperationGenerate}, operations)
 
-	operations, configured = creative.CreativeOperationsForModel(index, 10, "grok-imagine", []string{creative.CreativeOperationGenerate})
+	operations, configured = creative.CreativeOperationsForModel(index, 10, "grok-imagine", []string{image.OperationGenerate})
 	require.False(t, configured)
 	require.Empty(t, operations)
 }
@@ -47,16 +48,16 @@ func TestNormalizeCreativeModelSettingsForSaveByPlatform(t *testing.T) {
 	groupRepo.byID[13] = openai
 
 	got, err := svc.NormalizeCreativeModelSettingsForSave(context.Background(), []creative.CreativeModelSetting{
-		{GroupID: 12, Model: "gemini-3.1-flash-image", Operations: []string{creative.CreativeOperationGenerate, creative.CreativeOperationInpaint}},
-		{GroupID: 13, Model: "gpt-image-2", Operations: []string{creative.CreativeOperationGenerate, creative.CreativeOperationInpaint}},
-		{GroupID: 999, Model: "legacy", Operations: []string{creative.CreativeOperationInpaint}},
+		{GroupID: 12, Model: "gemini-3.1-flash-image", Operations: []string{image.OperationGenerate, image.OperationInpaint}},
+		{GroupID: 13, Model: "gpt-image-2", Operations: []string{image.OperationGenerate, image.OperationInpaint}},
+		{GroupID: 999, Model: "legacy", Operations: []string{image.OperationInpaint}},
 	})
 	require.NoError(t, err)
 	require.Equal(t, []creative.CreativeModelSetting{
-		{GroupID: 12, Model: "gemini-3.1-flash-image", Operations: []string{creative.CreativeOperationGenerate}},
-		{GroupID: 13, Model: "gpt-image-2", Operations: []string{creative.CreativeOperationGenerate, creative.CreativeOperationInpaint}},
-		{GroupID: 999, Model: "legacy", Operations: []string{creative.CreativeOperationInpaint}},
+		{GroupID: 12, Model: "gemini-3.1-flash-image", Operations: []string{image.OperationGenerate}},
+		{GroupID: 13, Model: "gpt-image-2", Operations: []string{image.OperationGenerate, image.OperationInpaint}},
+		{GroupID: 999, Model: "legacy", Operations: []string{image.OperationInpaint}},
 	}, got)
-	_, err = svc.NormalizeCreativeModelSettingsForSave(context.Background(), []creative.CreativeModelSetting{{GroupID: 12, Model: "gemini-only-inpaint", Operations: []string{creative.CreativeOperationGenerate}}})
+	_, err = svc.NormalizeCreativeModelSettingsForSave(context.Background(), []creative.CreativeModelSetting{{GroupID: 12, Model: "gemini-only-inpaint", Operations: []string{image.OperationGenerate}}})
 	require.ErrorContains(t, err, "MODEL_CAPABILITY_UNKNOWN")
 }

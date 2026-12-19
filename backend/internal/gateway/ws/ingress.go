@@ -35,10 +35,6 @@ import (
 // and lease cleanup marks unfinished relay work broken while retaining
 // independently marked transport failures.
 
-// wsTurnStateHeader names the canonical response header carrying the opaque
-// continuation state read by HTTP bridge turns for subsequent session affinity.
-const wsTurnStateHeader = "X-Codex-Turn-State"
-
 // payloadString returns the trimmed gjson string form at key for ingress
 // decisions. Missing values produce empty; this helper does not validate the
 // complete document, and nonstring values can have nonempty string forms.
@@ -292,7 +288,7 @@ func (s *IngressSession) Run(ctx context.Context, firstMessage []byte) error {
 			// callback, then write session, response-provider, and owner records
 			// independently; local generate=false warmups omit upstream provider
 			// affinity because no server-stored response exists.
-			if bridgeTurnState := strings.TrimSpace(responseHeaderValue(result.ResponseHeaders, wsTurnStateHeader)); bridgeTurnState != "" {
+			if bridgeTurnState := strings.TrimSpace(responseHeaderValue(result.ResponseHeaders, wire.CodexTurnStateHeader)); bridgeTurnState != "" {
 				state.TurnState = bridgeTurnState
 				if stateStore != nil && state.SessionHash != "" {
 					stateStore.BindSessionTurnState(groupID, state.SessionHash, bridgeTurnState, o.SessionStickyTTL)
@@ -1099,14 +1095,37 @@ func detachedIngressBindContext(ctx context.Context) context.Context {
 	return context.WithoutCancel(ctx)
 }
 
+// canonicalHeaderKey formats an ASCII HTTP header name into canonical MIME
+// header casing without importing net/http into the core package.
+func canonicalHeaderKey(name string) string {
+	buf := make([]byte, len(name))
+	upper := true
+	for i := range len(name) {
+		c := name[i]
+		if upper && c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		} else if !upper && c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		buf[i] = c
+		upper = c == '-'
+	}
+	return string(buf)
+}
+
 // responseHeaderValue returns the first header value matching name
 // case-insensitively without importing net/http into the core package.
-// It prefers an exact key lookup for canonical HTTP headers before scanning
+// It prefers canonical HTTP header casing and exact key lookup before scanning
 // remaining keys, and returns empty when headers is nil or no non-empty value
 // slice matches.
 func responseHeaderValue(headers map[string][]string, name string) string {
 	if len(headers) == 0 {
 		return ""
+	}
+	if canonical := canonicalHeaderKey(name); canonical != "" {
+		if values := headers[canonical]; len(values) > 0 {
+			return values[0]
+		}
 	}
 	if values := headers[name]; len(values) > 0 {
 		return values[0]

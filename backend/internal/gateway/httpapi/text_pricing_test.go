@@ -29,6 +29,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
 
 // text_pricing_test.go checks preflight selection and protocol-specific cost failures.
@@ -59,20 +60,20 @@ func TestTextModelPricingSources(t *testing.T) {
 	for _, tc := range []struct {
 		// name labels the price source scenario; model identifies its lookup target.
 		name, model string
-		card        *routing.ModelPricingEntry // optional explicit price card
+		card        *pricing.ModelPricingEntry // optional explicit price card
 		missing     bool                       // expected missing-price result
 	}{
 		{name: "catalog", model: "gpt-5.6-luna"},
 		{name: "missing", model: "codex-auto-review", missing: true},
-		{name: "manual", model: "codex-auto-review", card: &routing.ModelPricingEntry{InputPrice: &input}},
-		{name: "free", model: "codex-auto-review", card: &routing.ModelPricingEntry{InputPrice: &zero, OutputPrice: &zero}},
-		{name: "request_free", model: "codex-auto-review", card: &routing.ModelPricingEntry{BillingMode: pricing.BillingModePerRequest, PerRequestPrice: &zero}},
-		{name: "interval", model: "codex-auto-review", card: &routing.ModelPricingEntry{Intervals: []pricing.PricingInterval{{InputPrice: &input}}}},
-		{name: "multiplier_missing", model: "codex-auto-review", card: &routing.ModelPricingEntry{FastMultiplier: &multiplier}, missing: true},
-		{name: "interval_multiplier_missing", model: "codex-auto-review", card: &routing.ModelPricingEntry{Intervals: []pricing.PricingInterval{{InputMultiplier: &multiplier}}}, missing: true},
+		{name: "manual", model: "codex-auto-review", card: &pricing.ModelPricingEntry{InputPrice: &input}},
+		{name: "free", model: "codex-auto-review", card: &pricing.ModelPricingEntry{InputPrice: &zero, OutputPrice: &zero}},
+		{name: "request_free", model: "codex-auto-review", card: &pricing.ModelPricingEntry{BillingMode: pricing.BillingModePerRequest, PerRequestPrice: &zero}},
+		{name: "interval", model: "codex-auto-review", card: &pricing.ModelPricingEntry{Intervals: []pricing.PricingInterval{{InputPrice: &input}}}},
+		{name: "multiplier_missing", model: "codex-auto-review", card: &pricing.ModelPricingEntry{FastMultiplier: &multiplier}, missing: true},
+		{name: "interval_multiplier_missing", model: "codex-auto-review", card: &pricing.ModelPricingEntry{Intervals: []pricing.PricingInterval{{InputMultiplier: &multiplier}}}, missing: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var cards []routing.ModelPricingEntry
+			var cards []pricing.ModelPricingEntry
 			if tc.card != nil {
 				tc.card.Models = []string{tc.model}
 				cards = append(cards, *tc.card)
@@ -180,7 +181,7 @@ func TestTextPricingRejectsBeforeForward(t *testing.T) {
 // exactly once.
 func TestAutoReviewConfiguredPriceForwardsAndBills(t *testing.T) {
 	input, output, cache := 2e-7, 1.2e-6, 2e-8
-	prices := textPricingFixture(t, routing.ModelPricingEntry{Models: []string{"codex-auto-review"}, InputPrice: &input, OutputPrice: &output, CacheReadPrice: &cache})
+	prices := textPricingFixture(t, pricing.ModelPricingEntry{Models: []string{"codex-auto-review"}, InputPrice: &input, OutputPrice: &output, CacheReadPrice: &cache})
 	transport := &auxiliaryHTTPRecorder{resp: &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"id":"resp-review","object":"response","status":"completed","model":"codex-auto-review","output":[],"usage":{"input_tokens":95262,"output_tokens":50,"input_tokens_details":{"cached_tokens":92928}}}`))}}
 	executor := &UnifiedTextExecutor{Pricing: prices, OpenAI: newResponsesFixture(responsesFixtureInputs{transport: transport})}
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
@@ -203,7 +204,7 @@ func TestAutoReviewConfiguredPriceForwardsAndBills(t *testing.T) {
 // request_cost_limit_exceeded without invoking any platform executor.
 func TestChatCostGuardRejectsBeforeForward(t *testing.T) {
 	input, output := 1e-3, 1e-3
-	prices := textPricingFixture(t, routing.ModelPricingEntry{
+	prices := textPricingFixture(t, pricing.ModelPricingEntry{
 		Models:      []string{"expensive-model"},
 		InputPrice:  &input,
 		OutputPrice: &output,
@@ -264,20 +265,20 @@ func TestTextPricingGroupMappedHonorsUnmappedGroupAndReferencePricing(t *testing
 	calculator := testkit.Calculator(nil, map[string]*pricing.ModelPricing{
 		"meta/muse-ember-1.1": {InputPricePerToken: 1e-6, OutputPricePerToken: 2e-6},
 	})
-	cards := []routing.ModelPricingEntry{
+	cards := []pricing.ModelPricingEntry{
 		{
 			Models:         []string{"muse-ember-1.1*"},
-			BillingMode:    routing.BillingModeToken,
+			BillingMode:    pricing.BillingModeToken,
 			ReferenceModel: "meta/muse-ember-1.1",
 		},
 		{
 			Models:         []string{"meta/muse-ember-1.1-free"},
-			BillingMode:    routing.BillingModeToken,
+			BillingMode:    pricing.BillingModeToken,
 			ReferenceModel: "meta/muse-ember-1.1",
 		},
 		{
 			Models:      []string{"muse-ember-1.1-exact"},
-			BillingMode: routing.BillingModeToken,
+			BillingMode: pricing.BillingModeToken,
 			InputPrice:  &exactInput,
 			OutputPrice: &exactOutput,
 		},
@@ -382,7 +383,7 @@ func TestTextPricingGroupMappedHonorsUnmappedGroupAndReferencePricing(t *testing
 			t.Run(fmt.Sprintf("%s/%s", tc.name, sourceProto), func(t *testing.T) {
 				record := &provider.Record{
 					ID:       3782,
-					Platform: provider.PlatformOpenAI,
+					Platform: capability.PlatformOpenAI,
 					Type:     "apikey",
 					Credentials: map[string]any{
 						"model_mapping": map[string]any{tc.mapped: tc.upstream},
@@ -430,15 +431,15 @@ func TestCompositeAndOrdinaryKeyPricingPreflightAndBillingConsistency(t *testing
 		"meta/muse-ember-1.1": {InputPricePerToken: 1e-6, OutputPricePerToken: 2e-6},
 	})
 	prices := &admission.ModelPricing{
-		Resolver: testkit.ResolverWithCards(t, calculator, []routing.ModelPricingEntry{
+		Resolver: testkit.ResolverWithCards(t, calculator, []pricing.ModelPricingEntry{
 			{
 				Models:         []string{"muse-ember-1.1*"},
-				BillingMode:    routing.BillingModeToken,
+				BillingMode:    pricing.BillingModeToken,
 				ReferenceModel: "meta/muse-ember-1.1",
 			},
 			{
 				Models:         []string{"meta/muse-ember-1.1-*"},
-				BillingMode:    routing.BillingModeToken,
+				BillingMode:    pricing.BillingModeToken,
 				ReferenceModel: "meta/muse-ember-1.1",
 			},
 		}),
@@ -584,7 +585,7 @@ func TestCompositeAndOrdinaryKeyPricingPreflightAndBillingConsistency(t *testing
 			}
 			target := gatewayprovider.NewExecutionProvider(&provider.Record{
 				ID:       3782,
-				Platform: provider.PlatformOpenAI,
+				Platform: capability.PlatformOpenAI,
 				Type:     "apikey",
 				Credentials: map[string]any{
 					"api_key":                     "test-key",
@@ -700,7 +701,7 @@ func TestUnifiedTextExecutorGenerateContent_IgnoresBodyModelAndAlignsProviderMap
 	}
 	target := gatewayprovider.NewExecutionProvider(&provider.Record{
 		ID:       3991,
-		Platform: provider.PlatformOpenAI,
+		Platform: capability.PlatformOpenAI,
 		Type:     "apikey",
 		Credentials: map[string]any{
 			"api_key":                     "test-key",
@@ -802,7 +803,7 @@ func TestChatCostRejectionProtocols(t *testing.T) {
 					require.Equal(t, denial.Message, gjson.Get(body, field+".message").String())
 					if route.source == protocol.ProtocolGeminiGenerateContent {
 						require.Equal(t, int64(tc.status), gjson.Get(body, "error.code").Int())
-						require.Equal(t, HTTPStatusToGoogleStatus(tc.status), gjson.Get(body, "error.status").String())
+						require.Equal(t, httpx.HTTPStatusToGoogleStatus(tc.status), gjson.Get(body, "error.status").String())
 						require.Equal(t, strings.ToUpper(tc.code), gjson.Get(body, "error.details.0.reason").String())
 						require.Equal(t, tc.code, gjson.Get(body, "error.details.0.metadata.code").String())
 					} else {

@@ -5,6 +5,7 @@ import (
 	"maps"
 
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
@@ -34,10 +35,10 @@ const UpstreamProtocolsKey = "upstream_protocols"
 // make both predicates match.
 func ProtocolAuthMode(provider *Record) string {
 	if provider.IsOpenAIPersonalAccessToken() {
-		return OpenAIAuthModePersonalAccessToken
+		return capability.OpenAIAuthModePersonalAccessToken
 	}
 	if provider.IsOpenAIAgentIdentity() {
-		return OpenAIAuthModeAgentIdentity
+		return capability.OpenAIAuthModeAgentIdentity
 	}
 	return ""
 }
@@ -45,9 +46,9 @@ func ProtocolAuthMode(provider *Record) string {
 // NativeProtocolOptions returns a new slice of native capability options for
 // the record's platform, type, and authentication mode. Nil records return a
 // nonnil empty slice; unsupported combinations also have no options.
-func (r *Record) NativeProtocolOptions() []capability.ProtocolID {
+func (r *Record) NativeProtocolOptions() []protocol.ProtocolID {
 	if r == nil {
-		return []capability.ProtocolID{}
+		return []protocol.ProtocolID{}
 	}
 	return capability.NativeProtocolOptions(r.Platform, r.Type, ProtocolAuthMode(r))
 }
@@ -57,14 +58,14 @@ func (r *Record) NativeProtocolOptions() []capability.ProtocolID {
 // a nonnil empty slice; nil interfaces and other containers return errors.
 // Identifiers retain spelling and order, with membership and duplication checked
 // separately during save normalization.
-func ParseProtocolSet(raw any) ([]capability.ProtocolID, error) {
-	out := []capability.ProtocolID{}
+func ParseProtocolSet(raw any) ([]protocol.ProtocolID, error) {
+	out := []protocol.ProtocolID{}
 	switch value := raw.(type) {
-	case []capability.ProtocolID:
+	case []protocol.ProtocolID:
 		out = append(out, value...)
 	case []string:
 		for _, item := range value {
-			out = append(out, capability.ProtocolID(item))
+			out = append(out, protocol.ProtocolID(item))
 		}
 	case []any:
 		for _, item := range value {
@@ -72,7 +73,7 @@ func ParseProtocolSet(raw any) ([]capability.ProtocolID, error) {
 			if !ok {
 				return nil, fmt.Errorf("upstream_protocols must contain strings")
 			}
-			out = append(out, capability.ProtocolID(text))
+			out = append(out, protocol.ProtocolID(text))
 		}
 	default:
 		return nil, fmt.Errorf("upstream_protocols must be an array")
@@ -84,7 +85,7 @@ func ParseProtocolSet(raw any) ([]capability.ProtocolID, error) {
 // from the record's legacy variant. Nil records return a nonnil empty slice.
 // Explicit empty and malformed present fields suppress default derivation, and
 // callers validate identifiers separately before saving or route admission.
-func (r *Record) UpstreamProtocols() []capability.ProtocolID {
+func (r *Record) UpstreamProtocols() []protocol.ProtocolID {
 	return r.UpstreamProtocolsForLegacy(r.ConfiguredAPIProtocol())
 }
 
@@ -92,16 +93,16 @@ func (r *Record) UpstreamProtocols() []capability.ProtocolID {
 // defaults for legacyMode when the field is absent. Nil records return nonnil
 // empty slices. Parsing retains identifier order and spelling; malformed fields
 // return empty rather than substituting defaults, and typed-nil arrays remain empty.
-func (r *Record) UpstreamProtocolsForLegacy(legacyMode string) []capability.ProtocolID {
+func (r *Record) UpstreamProtocolsForLegacy(legacyMode string) []protocol.ProtocolID {
 	if r == nil {
-		return []capability.ProtocolID{}
+		return []protocol.ProtocolID{}
 	}
 	if raw, exists := r.Credentials[UpstreamProtocolsKey]; exists {
 		protocols, err := ParseProtocolSet(raw)
 		if err != nil {
 			// A malformed present selection supplies no admitted native protocols.
 			// Keep it distinct from absence so invalid saved data cannot activate defaults.
-			return []capability.ProtocolID{}
+			return []protocol.ProtocolID{}
 		}
 		return protocols
 	}

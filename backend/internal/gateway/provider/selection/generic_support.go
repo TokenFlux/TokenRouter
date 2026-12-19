@@ -2,10 +2,10 @@ package selection
 
 import (
 	"context"
-	"time"
 
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	schedulercore "github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
 // generic_support.go reads and updates generic session bindings and checks
@@ -14,10 +14,6 @@ import (
 // when it belongs to the current request. Provider unschedulability and an
 // active model cooldown decide whether a binding should be cleared, while cache
 // operations use the shared generic session lifetime.
-
-// stickySessionTTL controls the generic session binding lifetime supplied to
-// the shared sticky cache.
-const stickySessionTTL = time.Hour
 
 // shortSessionHash returns at most eight bytes for bounded session diagnostics.
 // Empty input remains empty and short inputs pass through; callers supply the
@@ -86,7 +82,7 @@ func (s *Generic) BindStickySession(ctx context.Context, groupID *int64, session
 	if sessionHash == "" || providerID <= 0 || s.cache == nil {
 		return nil
 	}
-	return s.cache.SetSessionProviderID(ctx, derefGroupID(groupID), sessionHash, providerID, stickySessionTTL)
+	return s.cache.SetSessionProviderID(ctx, derefGroupID(groupID), sessionHash, providerID, schedulercore.StickySessionTTL)
 }
 
 // GetCachedSessionProviderID reads the generic group's provider binding for

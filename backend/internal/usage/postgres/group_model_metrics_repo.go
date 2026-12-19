@@ -11,6 +11,7 @@ import (
 
 	"github.com/lib/pq"
 
+	infrapostgres "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
@@ -317,7 +318,7 @@ func (r *Store) resolveGroupModelMetricsWindow(ctx context.Context, start, end t
 	}
 	var watermark time.Time
 	var coverage sql.NullTime
-	if err := scanSingleRow(ctx, r.sql, `
+	if err := infrapostgres.ScanSingleRow(ctx, r.sql, `
 		SELECT live_watermark, model_metrics_coverage_start
 		FROM usage_analytics_aggregation_state
 		WHERE id = 1

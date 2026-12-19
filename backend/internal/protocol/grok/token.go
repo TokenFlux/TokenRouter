@@ -8,6 +8,9 @@ package grok
 // for provider storage, and manual callback parsing records its source form.
 
 const (
+	// ConversationIDHeader names the Grok Chat conversation-session routing header.
+	ConversationIDHeader = "X-Grok-Conv-Id"
+
 	// ErrCodeOAuthPasswordLoginFailed is the application error reason emitted
 	// when xAI password-login SSO exchange fails.
 	ErrCodeOAuthPasswordLoginFailed = "GROK_OAUTH_PASSWORD_LOGIN_FAILED"

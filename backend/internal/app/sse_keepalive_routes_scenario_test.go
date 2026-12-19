@@ -15,10 +15,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	opscore "github.com/TokenFlux/TokenRouter/internal/ops"
 	opsprovider "github.com/TokenFlux/TokenRouter/internal/ops/provider"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 )
 
 // sse_keepalive_routes_scenario_test.go exercises gateway_middleware.go,
@@ -81,7 +81,7 @@ func testGatewayRouteKeepalive(t *testing.T, path, kind string, delayHeaders boo
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("X-Request-ID", "route-upstream-request")
 		w.Header().Set("Request-ID", "route-anthropic-request")
-		w.Header().Set(gatewayhttp.CodexTurnStateHeader, "route-state")
+		w.Header().Set(openai.CodexTurnStateHeader, "route-state")
 		w.WriteHeader(http.StatusOK)
 		flusher, ok := w.(http.Flusher)
 		if !ok {
@@ -150,7 +150,7 @@ func testGatewayRouteKeepalive(t *testing.T, path, kind string, delayHeaders boo
 	require.Contains(t, received.String(), "ok-mixed")
 	if strings.HasSuffix(path, "/responses") {
 		owner, known := origins.Owner("8\x00route-header-state")
-		if resp.Header.Get(gatewayhttp.CodexTurnStateHeader) == "" {
+		if resp.Header.Get(openai.CodexTurnStateHeader) == "" {
 			require.False(t, known, "undelivered upstream state claimed provider ownership")
 		} else {
 			require.True(t, known)

@@ -131,7 +131,7 @@ func TestApplyCreativeImageOutcomePricing(t *testing.T) {
 
 	// Quality table + 5-frame GIF (requested 9) + 2 inputs.
 	gifRun := &CreativeRun{
-		PricingMode:   CreativePricingModeImage,
+		PricingMode:   string(pricing.BillingModeImage),
 		ImageSize:     "1.5K",
 		FrameCount:    9,
 		BaseUnitPrice: 0.07,
@@ -157,7 +157,7 @@ func TestApplyCreativeImageOutcomePricing(t *testing.T) {
 
 	// Input-only ImageUsage + auto size resolving to 4K + 2 inputs.
 	autoRun := &CreativeRun{
-		PricingMode:   CreativePricingModeImage,
+		PricingMode:   string(pricing.BillingModeImage),
 		ImageSize:     "auto",
 		BaseUnitPrice: 0.08,
 		ImageUsage: &pricing.ImageUsage{
@@ -177,7 +177,7 @@ func TestApplyCreativeImageOutcomePricing(t *testing.T) {
 
 	// Standard image run (no ImageUsage) + auto size with unchanged unit stays nil.
 	unchangedRun := &CreativeRun{
-		PricingMode:   CreativePricingModeImage,
+		PricingMode:   string(pricing.BillingModeImage),
 		ImageSize:     "auto",
 		BaseUnitPrice: 0.08,
 	}

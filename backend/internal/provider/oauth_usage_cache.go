@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"golang.org/x/sync/singleflight"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 )
 
 // oauth_usage_cache.go stores OAuth usage observations and exposes
@@ -18,8 +20,8 @@ import (
 // OAuthAPIUsageCache retains a Claude response or error with credential
 // identity and age.
 type OAuthAPIUsageCache struct {
-	Identity string               `json:"-"` // queried credential identity digest
-	Response *ClaudeUsageResponse // optional Claude quota response
+	Identity string                         `json:"-"` // queried credential identity digest
+	Response *anthropic.ClaudeUsageResponse // optional Claude quota response
 	// Err retains the same error object when entries are copied. Consumers
 	// treat that diagnostic as immutable while cached or shared across query
 	// results.

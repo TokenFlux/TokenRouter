@@ -127,7 +127,7 @@ func ForbiddenObservation(value *providercore.Record, message string, body []byt
 // message for a matching record. Nil records and other platforms return false,
 // and the platform helper determines which trimmed message spelling qualifies.
 func KimiConcurrencyLimit403(value *providercore.Record, message string) bool {
-	return value != nil && value.Platform == providercore.PlatformKimi && kimi.IsConcurrencyLimitMessage(message)
+	return value != nil && value.Platform == capability.PlatformKimi && kimi.IsConcurrencyLimitMessage(message)
 }
 
 // LogAPIKeyHealthWarning logs complete string-key/value pairs as Zap

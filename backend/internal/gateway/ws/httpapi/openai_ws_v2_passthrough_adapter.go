@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -183,7 +184,7 @@ func (s *OpenAIWebSocketExecutor) proxyResponsesWebSocketV2Passthrough(
 			nextAfterTurn(capture)
 		}
 	}
-	isCodexCLI := upstreamopenai.IsCodexOfficialClientByHeaders(c.GetHeader("User-Agent"), c.GetHeader("originator")) || (s.Options != nil && s.Requests.Options.ForceCLI)
+	isCodexCLI := clientmeta.IsCodexOfficialClientByHeaders(c.GetHeader("User-Agent"), c.GetHeader("originator")) || (s.Options != nil && s.Requests.Options.ForceCLI)
 	port.RequestUsageDecoder = hooks.UsageDecoder(isCodexCLI)
 	runtime := gatewayws.PassthroughSession{Parameters: func() gatewayws.Parameters {
 		if s.Runtime != nil {

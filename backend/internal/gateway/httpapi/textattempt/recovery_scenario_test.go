@@ -30,6 +30,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
@@ -104,14 +106,14 @@ func (s *recoverySessions) RegisterSession(_ context.Context, id int64, _ string
 }
 
 func TestRecoveryPinnedProviderUnavailable(t *testing.T) {
-	for _, mode := range []routing.GroupSchedulerType{routing.GroupSchedulerTypeBasic, routing.GroupSchedulerTypeAdvanced} {
+	for _, mode := range []accessview.GroupSchedulerType{accessview.GroupSchedulerTypeBasic, accessview.GroupSchedulerTypeAdvanced} {
 		for _, budget := range []int{1, 2} {
 			t.Run(fmt.Sprintf("%s/budget-%d", mode, budget), func(t *testing.T) { testProviderDisappearsDuringRetry(t, mode, budget) })
 		}
 	}
 }
 
-func testProviderDisappearsDuringRetry(t *testing.T, mode routing.GroupSchedulerType, budget int) {
+func testProviderDisappearsDuringRetry(t *testing.T, mode accessview.GroupSchedulerType, budget int) {
 	sessions := &recoverySessions{}
 	group := &routing.Group{ID: 91, Hydrated: true, SchedulerType: mode, Status: routing.StatusActive, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages}}
 	repo := &recoveryProviders{}
@@ -245,11 +247,11 @@ func TestRecoveryMessagesImageOnlyModelRejected(t *testing.T) {
 }
 
 func TestRetryAfterSurvivesSelectionExhaustion(t *testing.T) {
-	for _, mode := range []routing.GroupSchedulerType{routing.GroupSchedulerTypeBasic, routing.GroupSchedulerTypeAdvanced} {
+	for _, mode := range []accessview.GroupSchedulerType{accessview.GroupSchedulerTypeBasic, accessview.GroupSchedulerTypeAdvanced} {
 		t.Run(string(mode), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				group := &routing.Group{ID: 91, Hydrated: true, SchedulerType: mode, Status: routing.StatusActive, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages}}
-				p := gatewayprovider.NewExecutionProvider(&provider.Record{ID: 1, Priority: 1, Platform: "anthropic", Type: provider.ProviderTypeAPIKey, Status: provider.StatusActive, Schedulable: true, Concurrency: 2, GroupIDs: []int64{91}, Credentials: map[string]any{"model_whitelist": []string{"*"}, "pool_mode": true, "pool_mode_retry_count": 3}})
+				p := gatewayprovider.NewExecutionProvider(&provider.Record{ID: 1, Priority: 1, Platform: "anthropic", Type: capability.ProviderTypeAPIKey, Status: provider.StatusActive, Schedulable: true, Concurrency: 2, GroupIDs: []int64{91}, Credentials: map[string]any{"model_whitelist": []string{"*"}, "pool_mode": true, "pool_mode_retry_count": 3}})
 				repo := &recoveryProviders{providers: []gatewayprovider.ExecutionProvider{*p}}
 				choices := selection.NewCompatible(selection.CompatibleDependencies{Reads: selection.Reads{Providers: repo}}, selection.DefaultOptions())
 				ctx := requeststate.WithClientProtocol(requeststate.WithGroup(t.Context(), group), protocol.ProtocolAnthropicMessages)

@@ -10,6 +10,7 @@ import (
 
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
+	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
@@ -26,10 +27,6 @@ import (
 // delivery point. Guard removes a client's echoed value when known ownership
 // disagrees with the next provider, while unknown or expired ownership permits
 // the value to pass through for upstream handling.
-
-// CodexTurnStateHeader names the opaque state value relayed from upstream output
-// and checked against remembered session ownership on later requests.
-const CodexTurnStateHeader = "x-codex-turn-state"
 
 // CodexTurnStateHeaders stages response state and records session ownership at caller-selected delivery points.
 // @project-doc docs/interfaces/openai_upstream.md#openai_protocol_dispatch
@@ -68,7 +65,7 @@ func ExtractCodexTurnState(headers http.Header) string {
 	if headers == nil {
 		return ""
 	}
-	return strings.TrimSpace(headers.Get(CodexTurnStateHeader))
+	return strings.TrimSpace(headers.Get(protocolopenai.CodexTurnStateHeader))
 }
 
 // StageCodexTurnState copies state headers without recording ownership, allowing
@@ -80,7 +77,7 @@ func StageCodexTurnState(dst *http.Header, headers http.Header) {
 	if dst == nil {
 		return
 	}
-	canonical := http.CanonicalHeaderKey(CodexTurnStateHeader)
+	canonical := http.CanonicalHeaderKey(protocolopenai.CodexTurnStateHeader)
 	value := ExtractCodexTurnState(headers)
 	if value == "" {
 		// A later attempt may omit state after an earlier one supplied it.
@@ -126,7 +123,7 @@ func (s *CodexTurnStateHeaders) Relay(c *gin.Context, target *gatewayadapter.Exe
 	if c == nil || c.Writer == nil {
 		return
 	}
-	canonical := http.CanonicalHeaderKey(CodexTurnStateHeader)
+	canonical := http.CanonicalHeaderKey(protocolopenai.CodexTurnStateHeader)
 	value := ExtractCodexTurnState(headers)
 	if value == "" {
 		c.Writer.Header().Del(canonical)
@@ -142,7 +139,7 @@ func (s *CodexTurnStateHeaders) Relay(c *gin.Context, target *gatewayadapter.Exe
 // Nil maps or blank state are ignored. It performs no header or body write,
 // so callers invoke it after their own staging decision makes the state eligible for delivery.
 func (s *CodexTurnStateHeaders) Commit(c *gin.Context, target *gatewayadapter.ExecutionProvider, headers http.Header) {
-	if headers == nil || strings.TrimSpace(headers.Get(CodexTurnStateHeader)) == "" {
+	if headers == nil || strings.TrimSpace(headers.Get(protocolopenai.CodexTurnStateHeader)) == "" {
 		return
 	}
 	s.note(c, target)
@@ -159,7 +156,7 @@ func (s *CodexTurnStateHeaders) Commit(c *gin.Context, target *gatewayadapter.Ex
 // outgoing map before forwarding; callers supply the original inbound context
 // so lookup uses the same session seed as response ownership recording.
 func (s *CodexTurnStateHeaders) Guard(c *gin.Context, target *gatewayadapter.ExecutionProvider, headers http.Header) {
-	if s == nil || headers == nil || target == nil || strings.TrimSpace(headers.Get(CodexTurnStateHeader)) == "" {
+	if s == nil || headers == nil || target == nil || strings.TrimSpace(headers.Get(protocolopenai.CodexTurnStateHeader)) == "" {
 		return
 	}
 	seed := codexTurnStateSeed(c)
@@ -169,6 +166,6 @@ func (s *CodexTurnStateHeaders) Guard(c *gin.Context, target *gatewayadapter.Exe
 	if id, ok := s.Origins.Owner(seed); ok && id != target.Record.ID {
 		// A remembered owner belongs to another provider for this key-session pair.
 		// Remove the echoed blob before forwarding so the selected provider receives no foreign state.
-		headers.Del(CodexTurnStateHeader)
+		headers.Del(protocolopenai.CodexTurnStateHeader)
 	}
 }

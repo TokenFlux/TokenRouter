@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // antigravity_token.go selects request access tokens and backfills missing
@@ -137,11 +139,11 @@ func (p *AntigravityTokenState) GetAccessToken(ctx context.Context, provider *Re
 	if provider == nil {
 		return "", errors.New("provider is nil")
 	}
-	if provider.Platform != PlatformAntigravity {
+	if provider.Platform != capability.PlatformAntigravity {
 		return "", errors.New("not an antigravity provider")
 	}
 
-	if provider.Type != ProviderTypeOAuth {
+	if provider.Type != capability.ProviderTypeOAuth {
 		return "", errors.New("not an antigravity oauth provider")
 	}
 

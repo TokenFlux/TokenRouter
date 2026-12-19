@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // record_pool_retry.go evaluates pool-mode retry budgets, retryable status
@@ -39,7 +41,7 @@ var DefaultPoolModeRetryableStatusCodes = []int{401, 403, 429, 502, 503}
 // Other types, absent credentials, missing keys, and nonboolean values return
 // false, leaving ShouldHandleErrorCode on its unrestricted handling path.
 func (r *Record) IsCustomErrorCodesEnabled() bool {
-	if r.Type != ProviderTypeAPIKey || r.Credentials == nil {
+	if r.Type != capability.ProviderTypeAPIKey || r.Credentials == nil {
 		return false
 	}
 	if v, ok := r.Credentials["custom_error_codes_enabled"]; ok {

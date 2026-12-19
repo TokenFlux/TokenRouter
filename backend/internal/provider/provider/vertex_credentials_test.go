@@ -10,9 +10,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/google"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/vertex"
 )
 
 // Vertex lock contention can coincide with cancellation before a token exchange.
@@ -66,7 +66,7 @@ func TestParseVertexServiceAccountKey(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "vertex-proj", key.ProjectID)
 	require.Equal(t, "svc@vertex-proj.iam.gserviceaccount.com", key.ClientEmail)
-	require.Equal(t, vertex.DefaultTokenURL, key.TokenURI)
+	require.Equal(t, google.OAuthTokenURL, key.TokenURI)
 	require.True(t, strings.Contains(key.PrivateKey, "BEGIN PRIVATE KEY"))
 }
 

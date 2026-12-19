@@ -6,7 +6,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/creative"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 )
 
@@ -21,14 +20,14 @@ func TestCreativeErrorRetryableMatrix(t *testing.T) {
 	retryable := []int{0, 429, 500, 502, 503}
 	for _, status := range retryable {
 		err := gatewayimage.ClassifyUpstreamFailure(status, "", "", "boom", "", status == 0 || status == 429 || status >= 500)
-		require.True(t, creative.IsRetryableCreativeError(err), "status %d 应当可重试", status)
+		require.True(t, gatewayimage.IsRetryableError(err), "status %d 应当可重试", status)
 	}
 	nonRetryable := []int{400, 401, 403, 404, 422}
 	for _, status := range nonRetryable {
 		err := gatewayimage.ClassifyUpstreamFailure(status, "", "", "bad request", "", status == 0 || status == 429 || status >= 500)
-		require.False(t, creative.IsRetryableCreativeError(err), "status %d 应当不可重试", status)
+		require.False(t, gatewayimage.IsRetryableError(err), "status %d 应当不可重试", status)
 	}
-	require.False(t, creative.IsRetryableCreativeError(nil))
-	require.True(t, creative.IsRetryableCreativeError(errors.New("network down")))
-	require.True(t, creative.IsRetryableCreativeError(creative.CreativeNonRetryableError("x")) == false)
+	require.False(t, gatewayimage.IsRetryableError(nil))
+	require.True(t, gatewayimage.IsRetryableError(errors.New("network down")))
+	require.True(t, gatewayimage.IsRetryableError(gatewayimage.NonRetryableError("x")) == false)
 }

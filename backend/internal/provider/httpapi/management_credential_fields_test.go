@@ -328,12 +328,12 @@ func (f *getProviderFailingService) GetProvider(ctx context.Context, id int64) (
 // identifier. Every ID is available in this fixture, whose fresh record allows
 // selected-field validation without actual provider storage.
 func (s *managementCredentialFixture) GetProvider(_ context.Context, id int64) (*provider.Record, error) {
-	return &provider.Record{ID: id, Name: "provider", Platform: provider.PlatformAnthropic, Type: provider.ProviderTypeOAuth, Status: provider.StatusActive}, nil
+	return &provider.Record{ID: id, Name: "provider", Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeOAuth, Status: provider.StatusActive}, nil
 }
 
 // UpdateProvider returns a fixture record containing the supplied credential
 // map and requested type. The map remains borrowed from input, and this
 // substitute performs no durable configuration write.
 func (s *managementCredentialFixture) UpdateProvider(_ context.Context, id int64, input *provider.UpdateProviderInput) (*provider.Record, error) {
-	return &provider.Record{ID: id, Name: input.Name, Platform: provider.PlatformAnthropic, Type: input.Type, Status: provider.StatusActive, Credentials: input.Credentials}, nil
+	return &provider.Record{ID: id, Name: input.Name, Platform: capability.PlatformAnthropic, Type: input.Type, Status: provider.StatusActive, Credentials: input.Credentials}, nil
 }

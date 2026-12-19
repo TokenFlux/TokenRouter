@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // privacyLifecycleStore counts conditional write attempts after upstream privacy
@@ -114,7 +116,7 @@ func TestPrivacyLifecycleCancelsAndPreventsLateWrites(t *testing.T) {
 				}
 				return "disabled"
 			}})
-			value := &Record{ID: 1, Platform: PlatformOpenAI, Type: ProviderTypeOAuth, Credentials: map[string]any{"access_token": "fixture"}}
+			value := &Record{ID: 1, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Credentials: map[string]any{"access_token": "fixture"}}
 			require.Zero(t, calls.Load())
 			// Wait for the callback's entry before shutdown so cancellation and deadline
 			// assertions concern registered work rather than a request rejected before starting.

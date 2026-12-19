@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	infrapostgres "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
@@ -115,7 +116,7 @@ func (r *Store) performanceAnalyticsQuery(ctx context.Context, q usage.Performan
 	// Retention can delete hourly rows without moving the historical cursor.
 	// Read the earliest surviving key alongside the watermarks so older
 	// requests can still contribute from raw logs with a longer lifetime.
-	if err := scanSingleRow(ctx, r.sql, `SELECT live_watermark, coverage_start, performance_coverage_start,
+	if err := infrapostgres.ScanSingleRow(ctx, r.sql, `SELECT live_watermark, coverage_start, performance_coverage_start,
 			(SELECT MIN(bucket_start) FROM usage_analytics_hourly WHERE bucket_start >= $1 AND bucket_start < $2)
 		FROM usage_analytics_aggregation_state WHERE id = 1`, []any{ceilHourUTC(start), end.UTC()},
 		&watermark, &coverage, &performance, &retained); err != nil {

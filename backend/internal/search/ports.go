@@ -14,26 +14,6 @@ import (
 // attempted supplier calls and proxy failure markers, while execution returns
 // the shared result shape consumed by gateway search emulation.
 
-// These aliases keep supplier names and the default result count consistent
-// with the shared search request definitions.
-const (
-	ProviderTypeBrave  = contract.ProviderTypeBrave  // Brave supplier identifier
-	ProviderTypeTavily = contract.ProviderTypeTavily // Tavily supplier identifier
-	defaultMaxResults  = contract.DefaultMaxResults  // default requested result count
-)
-
-type (
-	// SearchRequest is the shared query, count, and proxy override value.
-	SearchRequest = contract.SearchRequest
-	// SearchResponse is the shared supplier result and submitted query value.
-	SearchResponse = contract.SearchResponse
-	// SearchResult is the shared link, title, snippet, and age value.
-	SearchResult = contract.SearchResult
-	// ProviderConfig is the shared supplier credential, quota, and proxy
-	// configuration.
-	ProviderConfig = contract.ProviderConfig
-)
-
 // QuotaState stores supplier call counters and temporary configured-proxy
 // failure markers.
 type QuotaState interface {
@@ -71,7 +51,7 @@ type Executor interface {
 	// Search executes cfg with req and returns the normalized response. A nonempty
 	// request proxy overrides the supplier proxy; the supplied context controls
 	// the HTTP call and its cancellation.
-	Search(context.Context, ProviderConfig, SearchRequest) (*SearchResponse, error)
+	Search(context.Context, contract.ProviderConfig, contract.SearchRequest) (*contract.SearchResponse, error)
 	// IsProxyError reports whether Manager should treat a failure as
 	// connectivity-related. The HTTP adapter uses typed network errors and message
 	// matching, which can also identify direct-connection failures.
@@ -85,11 +65,11 @@ type Executor interface {
 // CloneProviderConfigs copies the candidate slice and both optional timestamp
 // pointers. Nil input returns nil, and callers can mutate the copied elements
 // and pointed-to timestamps independently of the input.
-func CloneProviderConfigs(in []ProviderConfig) []ProviderConfig {
+func CloneProviderConfigs(in []contract.ProviderConfig) []contract.ProviderConfig {
 	if in == nil {
 		return nil
 	}
-	out := make([]ProviderConfig, len(in))
+	out := make([]contract.ProviderConfig, len(in))
 	copy(out, in)
 	for i := range out {
 		out[i].SubscribedAt = CloneInt64(out[i].SubscribedAt)

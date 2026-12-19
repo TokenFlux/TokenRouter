@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
@@ -39,7 +40,7 @@ func (r *Record) OpenAIBaseURL(adaptive bool) string {
 		return ""
 	}
 	if _, unified := r.Credentials[UpstreamProtocolsKey]; r.HasProtocolEndpointDefaults() && (unified || adaptive) {
-		if r.Platform == PlatformMinimax && unified {
+		if r.Platform == capability.PlatformMinimax && unified {
 			if baseURL := r.minimaxDisabledChatBaseURL(); baseURL != "" {
 				return baseURL
 			}
@@ -48,7 +49,7 @@ func (r *Record) OpenAIBaseURL(adaptive bool) string {
 			return baseURL
 		}
 	}
-	if r.Type == ProviderTypeAPIKey || r.Type == ProviderTypeUpstream {
+	if r.Type == capability.ProviderTypeAPIKey || r.Type == capability.ProviderTypeUpstream {
 		if baseURL := strings.TrimSpace(r.GetCredential("base_url")); baseURL != "" {
 			return baseURL
 		}
@@ -68,15 +69,15 @@ func (r *Record) OpenAIBaseURL(adaptive bool) string {
 // ordinary Chat-slot precedence applies.
 func (r *Record) minimaxDisabledChatBaseURL() string {
 	enabled := r.UpstreamProtocols()
-	if len(enabled) == 0 || slices.Contains(enabled, capability.ProtocolOpenAIChatCompletions) {
+	if len(enabled) == 0 || slices.Contains(enabled, protocol.ProtocolOpenAIChatCompletions) {
 		return ""
 	}
 	candidates := []struct {
 		slot  string
-		proto capability.ProtocolID
+		proto protocol.ProtocolID
 	}{
-		{APIProtocolResponses, capability.ProtocolOpenAIResponses},
-		{APIProtocolAnthropic, capability.ProtocolAnthropicMessages},
+		{APIProtocolResponses, protocol.ProtocolOpenAIResponses},
+		{APIProtocolAnthropic, protocol.ProtocolAnthropicMessages},
 	}
 	hasEnabledSlot := false
 	hasExplicitSlotURL := false

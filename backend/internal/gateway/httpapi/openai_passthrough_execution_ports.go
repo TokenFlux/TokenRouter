@@ -19,6 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -547,7 +548,7 @@ func (p *openAIPassthroughExecutionAdapter) AdaptClientTools(ctx context.Context
 // resolveClientToolDialect constructs the target convert.Dialect for passthrough
 // client-tool lowering. Catalog lookup failures fall back to zero resolution so
 // subsequent ModelAttributes admission retains ownership of model-lookup errors.
-func (p *openAIPassthroughExecutionAdapter) resolveClientToolDialect(ctx context.Context, model string, body []byte) convert.Dialect {
+func (p *openAIPassthroughExecutionAdapter) resolveClientToolDialect(ctx context.Context, model string, body []byte) ir.Dialect {
 	reqCtx := p.resolveContext(ctx)
 	// Fall back to a zero resolution when catalog lookup fails here so downstream
 	// ModelAttributes admission keeps ownership of reporting invalid model errors.

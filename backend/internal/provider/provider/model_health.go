@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -45,7 +46,7 @@ func (s *ModelHealth) LimitKeyForEffort(value *provider.Record, requested, effor
 	if value == nil || key == "" {
 		return key
 	}
-	if value.Platform == provider.PlatformAntigravity {
+	if value.Platform == capability.PlatformAntigravity {
 		mapped := FinalAntigravityModelForEffort(value, key, effort, thinking)
 		if mapped = strings.TrimSpace(mapped); mapped != "" {
 			return mapped
@@ -57,7 +58,7 @@ func (s *ModelHealth) LimitKeyForEffort(value *provider.Record, requested, effor
 	// These callers have already applied provider mapping to the upstream model.
 	// Reapplying an alias chain would associate the observed failure with another
 	// model's cooldown.
-	if value.Platform == provider.PlatformOpenAI || value.Platform == provider.PlatformGrok {
+	if value.Platform == capability.PlatformOpenAI || value.Platform == capability.PlatformGrok {
 		normalized := key
 		if value.IsGrok() {
 			normalized = grok.NormalizeModelID(key)

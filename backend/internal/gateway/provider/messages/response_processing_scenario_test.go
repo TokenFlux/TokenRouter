@@ -23,6 +23,7 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -546,7 +547,7 @@ func newResponseRuntimeFixture(options *messages.Options, deps messages.Dependen
 // nonStreamResponseFixture invokes ordinary Anthropic reading with runtime
 // response options and HTTP output. The supplied response remains caller-owned,
 // and original/mapped models are passed separately to presentation.
-func nonStreamResponseFixture(runtime *messages.Runtime, ctx context.Context, response *http.Response, c *gin.Context, target *gatewayprovider.ExecutionProvider, original, mapped string) (*upstream.TokenUsage, error) {
+func nonStreamResponseFixture(runtime *messages.Runtime, ctx context.Context, response *http.Response, c *gin.Context, target *gatewayprovider.ExecutionProvider, original, mapped string) (*protocol.TokenUsage, error) {
 	boundary := gatewayhttp.NewMessageForwardBoundary(c, nil)
 	options := messages.ResponseOptionsForTest(runtime, boundary, target, mapped, false)
 	return claude.NonStreamResponse(ctx, response, upstream.NewOutputContext(boundary.Sink()), options, original, mapped)
@@ -555,7 +556,7 @@ func nonStreamResponseFixture(runtime *messages.Runtime, ctx context.Context, re
 // passthroughResponseFixture invokes native Anthropic reading with runtime
 // passthrough response options. The supplied response remains caller-owned.
 // The fixture returns parsed usage and leaves the emitted body on the Gin writer.
-func passthroughResponseFixture(runtime *messages.Runtime, ctx context.Context, response *http.Response, c *gin.Context, target *gatewayprovider.ExecutionProvider) (*upstream.TokenUsage, error) {
+func passthroughResponseFixture(runtime *messages.Runtime, ctx context.Context, response *http.Response, c *gin.Context, target *gatewayprovider.ExecutionProvider) (*protocol.TokenUsage, error) {
 	boundary := gatewayhttp.NewMessageForwardBoundary(c, nil)
 	options := messages.ResponseOptionsForTest(runtime, boundary, target, "", true)
 	return claude.NonStreamResponsePassthrough(ctx, response, upstream.NewOutputContext(boundary.Sink()), options)

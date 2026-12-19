@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
@@ -13,9 +14,9 @@ import (
 // rejected protocol and credential combinations, and opt-in upstream usage
 // querying.
 func TestJevCredentialsAndProtocols(t *testing.T) {
-	value := &Record{Platform: PlatformJev, Type: ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "test"}}
+	value := &Record{Platform: capability.PlatformJev, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "test"}}
 	require.NoError(t, NormalizeProviderProtocols(value))
-	require.Equal(t, []capability.ProtocolID{capability.ProtocolSystemOne}, value.UpstreamProtocols())
+	require.Equal(t, []protocol.ProtocolID{protocol.ProtocolSystemOne}, value.UpstreamProtocols())
 	require.Equal(t, DefaultJevBaseURL, value.GetJevBaseURL())
 	require.True(t, value.IsHeaderOverrideEligible())
 	config, err := EffectiveUpstreamUsageConfig(value)
@@ -30,10 +31,10 @@ func TestJevCredentialsAndProtocols(t *testing.T) {
 	require.Empty(t, value.UpstreamProtocols())
 	value.Credentials[UpstreamProtocolsKey] = []string{"openai_responses"}
 	require.Error(t, NormalizeProviderProtocols(value))
-	value.Type = ProviderTypeOAuth
+	value.Type = capability.ProviderTypeOAuth
 	value.Credentials[UpstreamProtocolsKey] = []string{}
 	require.Error(t, NormalizeProviderProtocols(value))
-	value.Type = ProviderTypeAPIKey
+	value.Type = capability.ProviderTypeAPIKey
 	value.Credentials["api_key"] = ""
 	require.Error(t, NormalizeProviderProtocols(value))
 }

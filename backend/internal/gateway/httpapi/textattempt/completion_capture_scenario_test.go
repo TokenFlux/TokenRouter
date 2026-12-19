@@ -32,6 +32,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
 // Background completion reads snapshots captured by the request before
@@ -440,7 +441,7 @@ func TestAttemptForwardSkipsAndSharesCyberPayloadHash(t *testing.T) {
 			require.NotNil(t, funds.LastCmd)
 			require.Equal(t, wantHash, funds.LastCmd.RequestPayloadHash)
 			require.NotNil(t, logs.LastLog)
-			require.Equal(t, completion.RequestTypeCyberBlocked, logs.LastLog.RequestType)
+			require.Equal(t, usage.RequestTypeCyberBlocked, logs.LastLog.RequestType)
 		})
 	}
 }

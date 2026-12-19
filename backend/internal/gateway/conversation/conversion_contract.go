@@ -8,6 +8,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 )
 
 // conversion_contract.go defines adapter operations and upstream response
@@ -57,10 +58,10 @@ type ConvertedMessagesPorts interface {
 	// ResolveDialect resolves model capabilities and execution rules for the
 	// mapped model and client bytes, returning the target convert.Dialect and
 	// passback mode. Attribute lookup errors abort conversion before encoding.
-	ResolveDialect(context.Context, string, []byte) (convert.Dialect, bool, error)
+	ResolveDialect(context.Context, string, []byte) (ir.Dialect, bool, error)
 	// ConversionRuntime returns the wall-clock and cryptographic ID runtime passed
 	// to convert.NewExchange for this conversion attempt.
-	ConversionRuntime() convert.Runtime
+	ConversionRuntime() ir.Runtime
 	// Effort extracts recorded OpenAI reasoning effort from client bytes for the
 	// first nonblank model candidate. The boolean distinguishes Chat top-level
 	// aliases from nested Responses reasoning configuration.

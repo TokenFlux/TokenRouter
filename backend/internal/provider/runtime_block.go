@@ -4,6 +4,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // runtime_block.go coordinates provider cooldowns, credential failure blocks,
@@ -88,7 +90,7 @@ func (s *RuntimeBlockState) Block(id int64, until time.Time, reason string) {
 // Block operation. Nil records and other platforms are skipped; Block supplies
 // fallback deadlines and retains any longer current window.
 func (s *RuntimeBlockState) BlockProviderScheduling(value *Record, until time.Time, reason string) {
-	if value == nil || (value.Platform != PlatformOpenAI && value.Platform != PlatformGrok) {
+	if value == nil || (value.Platform != capability.PlatformOpenAI && value.Platform != capability.PlatformGrok) {
 		return
 	}
 	s.Block(value.ID, until, reason)
@@ -434,7 +436,7 @@ func (s *RuntimeBlockState) PrepareRefreshFailure(id int64) func(RefreshFailureN
 	generation, _ := s.refreshFailureClearGeneration.Load(id)
 	mu.Unlock()
 	return func(notice RefreshFailureNotice) {
-		if notice.ProviderID != id || notice.Identity == "" || (notice.Platform != PlatformOpenAI && notice.Platform != PlatformGrok) {
+		if notice.ProviderID != id || notice.Identity == "" || (notice.Platform != capability.PlatformOpenAI && notice.Platform != capability.PlatformGrok) {
 			return
 		}
 		mu.Lock()

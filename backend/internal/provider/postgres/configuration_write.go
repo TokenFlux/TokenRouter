@@ -4,6 +4,7 @@ import (
 	"context"
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	acctcore "github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
@@ -48,7 +49,7 @@ func (r *ProviderStore) lockConfigurationRecord(ctx context.Context, client *dbe
 		return nil, closeErr
 	}
 	if !found {
-		return nil, acctcore.ErrProviderNotFound
+		return nil, billing.ErrProviderNotFound
 	}
 	entity, err := client.Provider.Get(ctx, id)
 	if err != nil {

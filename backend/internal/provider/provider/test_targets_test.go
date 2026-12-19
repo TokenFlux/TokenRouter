@@ -10,6 +10,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // test_targets_test.go checks capability admission for automatic and explicit
@@ -86,7 +87,7 @@ func TestResolveProbeTypeStopsOnProfileFailure(t *testing.T) {
 }
 
 func TestImageProbeRequiresGeneration(t *testing.T) {
-	target := &provider.Record{Platform: provider.PlatformOpenAI, Type: provider.ProviderTypeAPIKey}
+	target := &provider.Record{Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}
 	lookup := func(context.Context, *provider.Record, int64, string, string) (modelrules.Resolution, error) {
 		var res modelrules.Resolution
 		res.Attributes.OutputModalities = new([]string{"image"})

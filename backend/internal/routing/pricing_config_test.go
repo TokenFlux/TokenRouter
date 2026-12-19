@@ -4,6 +4,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
 
 // Copying separates editable group and model collections while stored activity
@@ -18,7 +21,7 @@ func TestPricingConfigClone(t *testing.T) {
 		ID:       1,
 		Name:     "test",
 		GroupIDs: []int64{10, 20},
-		ModelPricing: []ModelPricingEntry{
+		ModelPricing: []pricing.ModelPricingEntry{
 			{
 				ID:         100,
 				Models:     []string{"model-a"},
@@ -74,7 +77,7 @@ func TestPricingConfigIsActive(t *testing.T) {
 // mapping mutation leaves its source target unchanged.
 func TestPricingConfigClone_EdgeCases(t *testing.T) {
 	t.Run("nil model mapping", func(t *testing.T) {
-		original := &GroupRoutingPolicy{ModelMapping: nil}
+		original := &accessview.GroupRoutingPolicy{ModelMapping: nil}
 		cloned := original.Clone()
 		require.Nil(t, cloned.ModelMapping)
 	})
@@ -86,7 +89,7 @@ func TestPricingConfigClone_EdgeCases(t *testing.T) {
 	})
 
 	t.Run("deep copy model mapping", func(t *testing.T) {
-		original := &GroupRoutingPolicy{
+		original := &accessview.GroupRoutingPolicy{
 			ModelMapping: map[string]string{"gpt-4": "gpt-4-turbo"},
 		}
 		cloned := original.Clone()

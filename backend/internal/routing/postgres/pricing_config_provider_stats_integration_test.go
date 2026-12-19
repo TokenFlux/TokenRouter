@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/testutil/postgrescontainer"
 	"github.com/TokenFlux/TokenRouter/migrations"
@@ -40,31 +41,31 @@ func TestProviderStatsTimePricingMigrationAndRoundTrip(t *testing.T) {
 	config := &routing.PricingConfig{
 		Name:   "provider-stats-time-pricing",
 		Status: "active",
-		ProviderStatsPricingRules: []routing.ProviderStatsPricingRule{
+		ProviderStatsPricingRules: []pricing.ProviderStatsPricingRule{
 			{
 				Name:        "Night Discount",
 				GroupIDs:    []int64{},
 				ProviderIDs: []int64{42},
 				SortOrder:   0,
-				Pricing: []routing.ModelPricingEntry{
+				Pricing: []pricing.ModelPricingEntry{
 					{
 						Models:      []string{"claude-sonnet-4"},
-						BillingMode: routing.BillingModeToken,
+						BillingMode: pricing.BillingModeToken,
 						InputPrice:  &inputPrice,
-						TimePricing: &routing.TimePricingConfig{
+						TimePricing: &pricing.TimePricingConfig{
 							Timezone:     "Asia/Shanghai",
 							WeekdaysOnly: true,
-							Periods: []routing.TimePricingPeriod{
+							Periods: []pricing.TimePricingPeriod{
 								{StartTime: "00:00", EndTime: "08:00", Multiplier: 0.5},
 							},
 						},
 					},
 					{
 						Models:      []string{"claude-*"},
-						BillingMode: routing.BillingModeToken,
-						TimePricing: &routing.TimePricingConfig{
+						BillingMode: pricing.BillingModeToken,
+						TimePricing: &pricing.TimePricingConfig{
 							Timezone: "UTC",
-							Periods: []routing.TimePricingPeriod{
+							Periods: []pricing.TimePricingPeriod{
 								{StartTime: "22:00", EndTime: "00:00", Multiplier: 0.8},
 							},
 						},
@@ -115,13 +116,13 @@ func TestProviderStatsImageInputPriceMigrationAndRoundTrip(t *testing.T) {
 	config := &routing.PricingConfig{
 		Name:   "image-input",
 		Status: "active",
-		ProviderStatsPricingRules: []routing.ProviderStatsPricingRule{{
+		ProviderStatsPricingRules: []pricing.ProviderStatsPricingRule{{
 			Name:        "Vision",
 			ProviderIDs: []int64{42},
 			GroupIDs:    []int64{},
-			Pricing: []routing.ModelPricingEntry{{
+			Pricing: []pricing.ModelPricingEntry{{
 				Models:      []string{"vision"},
-				BillingMode: routing.BillingModeToken,
+				BillingMode: pricing.BillingModeToken,
 				InputPrice:  new(0.000003),
 			}},
 		}},

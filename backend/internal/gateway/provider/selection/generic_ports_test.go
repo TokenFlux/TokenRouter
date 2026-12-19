@@ -9,11 +9,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	routingtestkit "github.com/TokenFlux/TokenRouter/internal/routing/testkit"
 	schedulercore "github.com/TokenFlux/TokenRouter/internal/scheduler"
@@ -52,7 +54,7 @@ type providerWithLoad struct {
 // feedback classification.
 func TestAdvancedSchedulerCoreSelectsNonOpenAIGroupAndMarksResult(t *testing.T) {
 	groupID := int64(42)
-	group := &routing.Group{ID: groupID, SchedulerType: routing.GroupSchedulerTypeAdvanced}
+	group := &routing.Group{ID: groupID, SchedulerType: accessview.GroupSchedulerTypeAdvanced}
 	ctx := requeststate.WithGroup(context.Background(), group)
 	service := newGenericSelectionForTest(GenericDependencies{Reads: Reads{}, Shared: Shared{}}, nil)
 
@@ -71,7 +73,7 @@ func TestAdvancedSchedulerCoreSelectsNonOpenAIGroupAndMarksResult(t *testing.T) 
 	require.Equal(t, int64(101), selection.Provider.Record.ID)
 	require.True(t, selection.AdvancedScheduler)
 
-	basicCtx := requeststate.WithGroup(context.Background(), &routing.Group{ID: 43, SchedulerType: routing.GroupSchedulerTypeBasic})
+	basicCtx := requeststate.WithGroup(context.Background(), &routing.Group{ID: 43, SchedulerType: accessview.GroupSchedulerTypeBasic})
 	basicSelection, err := service.newSelectionResult(basicCtx, &gatewayprovider.ExecutionProvider{Record: providercore.Record{Credentials: map[string]any{"model_whitelist": []string{"*"}}, LoadLocation: time.LoadLocation, ID: 102}}, true, func() {}, nil)
 	require.NoError(t, err)
 	require.False(t, basicSelection.AdvancedScheduler)
@@ -913,7 +915,7 @@ func TestGatewayService_SelectProviderForModelWithPlatform_EffortAndAllowlistReg
 		ID:       groupID,
 		Hydrated: true,
 		Status:   routing.StatusActive,
-		RoutingPolicy: routing.GroupRoutingPolicy{
+		RoutingPolicy: accessview.GroupRoutingPolicy{
 			Enabled:                true,
 			RestrictModels:         true,
 			RestrictionModelSource: routing.BillingModelSourceRequested,
@@ -1277,7 +1279,7 @@ func TestLegacySchedulers_FilterUpstreamRestrictedProvidersInEveryShortcut(t *te
 				RestrictModels:     true,
 				BillingModelSource: routing.BillingModelSourceUpstream,
 				ModelMapping:       map[string]string{"client-alias": "group-model"},
-				ModelPricing: []routing.ModelPricingEntry{{
+				ModelPricing: []pricing.ModelPricingEntry{{
 					Models: []string{"allowed-upstream"},
 				}},
 			}
@@ -1479,7 +1481,7 @@ func TestGatewayService_SelectProviderForModelWithPlatform_RuntimeUnavailability
 			ID:       groupID,
 			Hydrated: true,
 			Status:   routing.StatusActive,
-			RoutingPolicy: routing.GroupRoutingPolicy{
+			RoutingPolicy: accessview.GroupRoutingPolicy{
 				Enabled:                true,
 				RestrictModels:         true,
 				RestrictionModelSource: routing.BillingModelSourceRequested,

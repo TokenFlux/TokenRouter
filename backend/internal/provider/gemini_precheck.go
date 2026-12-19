@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // gemini_precheck.go checks Gemini daily and minute request usage before
@@ -117,7 +119,7 @@ func NewGeminiPrecheck(policy *GeminiQuotaService, usage GeminiQuotaUsageReader,
 // clock minute. False with nil error means modeled quota exhaustion and leaves
 // persistent rate-limit state unchanged.
 func (s *GeminiPrecheck) PreCheckUsage(ctx context.Context, provider *Record, requestedModel string) (bool, error) {
-	if provider == nil || provider.Platform != PlatformGemini {
+	if provider == nil || provider.Platform != capability.PlatformGemini {
 		return true, nil
 	}
 	if s.usageRepo == nil || s.geminiQuotaService == nil {

@@ -156,7 +156,7 @@ func (s *OpenAIRequests) SendChat(
 // NativeAnthropicTargetURL; configuration errors reach the caller before
 // request construction.
 func (s *OpenAIRequests) AnthropicURL(provider *gatewayprovider.ExecutionProvider) (string, error) {
-	return anthropic.NativeAnthropicTargetURL(provider.Record.ID, (providercore.ProtocolTarget{Record: provider.View(), Protocol: capability.ProtocolAnthropicMessages}).BaseURL(), s.ValidateBaseURL)
+	return anthropic.NativeAnthropicTargetURL(provider.Record.ID, (providercore.ProtocolTarget{Record: provider.View(), Protocol: protocol.ProtocolAnthropicMessages}).BaseURL(), s.ValidateBaseURL)
 }
 
 // BuildAnthropic constructs native Messages input with provider authentication

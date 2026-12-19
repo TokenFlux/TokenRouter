@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
@@ -289,7 +290,7 @@ func TestGroupAdminCopyProvidersValidationOrder(t *testing.T) {
 		t.Run(operation, func(t *testing.T) {
 			repo, svc, _ := newGroupCopyCharacterization(t)
 			repo.sourceProviderIDs = []int64{71}
-			probe := GroupAvailabilityProbeConfig{Enabled: true}
+			probe := accessview.GroupAvailabilityProbeConfig{Enabled: true}
 			oauthOnly := true
 			var err error
 			var wantEvents []string

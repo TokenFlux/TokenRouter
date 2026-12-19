@@ -15,6 +15,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -102,7 +103,7 @@ func TestGeminiSSEFinalError(t *testing.T) {
 				require.Equal(t, http.StatusBadGateway, rec.Code)
 			}
 			require.Equal(t, int64(502), gjson.Get(body, "error.code").Int())
-			require.Equal(t, HTTPStatusToGoogleStatus(http.StatusBadGateway), gjson.Get(body, "error.status").String())
+			require.Equal(t, httpx.HTTPStatusToGoogleStatus(http.StatusBadGateway), gjson.Get(body, "error.status").String())
 		})
 	}
 }

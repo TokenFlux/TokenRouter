@@ -18,6 +18,7 @@ import (
 	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -43,7 +44,7 @@ type MessagesConversion struct {
 	Body                       []byte
 	ClientModel, UpstreamModel string
 	ClientStream               *bool
-	Dialect                    convert.Dialect
+	Dialect                    ir.Dialect
 	Passback, Mimic            bool
 	StartedAt                  time.Time
 }
@@ -51,7 +52,7 @@ type MessagesConversion struct {
 // MessagesTarget owns credentials, request construction and the current
 // response. The exchange owns response closure, including the first rejection.
 type MessagesTarget interface {
-	ConversionRuntime() convert.Runtime
+	ConversionRuntime() ir.Runtime
 	WriteClientError(int, string, string)
 	Open(context.Context, MessagesConversion, bool) error
 	Mimic(context.Context, []byte, json.RawMessage, string) []byte

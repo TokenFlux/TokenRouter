@@ -15,6 +15,7 @@ import (
 
 	geminiwire "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/google"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // gemini_authorization.go exchanges and refreshes Gemini OAuth credentials
@@ -702,7 +703,7 @@ func (s *GeminiAuthorization) RefreshProviderToken(ctx context.Context, provider
 	defer done()
 	ctx = operation
 
-	if provider.Platform != PlatformGemini || provider.Type != ProviderTypeOAuth {
+	if provider.Platform != capability.PlatformGemini || provider.Type != capability.ProviderTypeOAuth {
 		return nil, fmt.Errorf("provider is not a Gemini OAuth provider")
 	}
 

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	infrapostgres "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
@@ -31,16 +33,16 @@ const (
 // exportBatchReader streams keyset-paginated usage rows for one export task and
 // caches resolved team scope and display associations across batches.
 type exportBatchReader struct {
-	store                *Store                        // owning PostgreSQL usage store
-	scope                string                        // user or admin export scope
-	maxAssocCacheEntries int                           // per-entity association cache bound
-	teamResolved         bool                          // whether ownedTeamID was already resolved
-	ownedTeamUserID      int64                         // userID for which ownedTeamID was resolved
-	ownedTeamID          int64                         // cached owned team ID or zero
-	userCache            map[int64]*usage.UserView     // per-task acting user display cache
-	apiKeyCache          map[int64]*usage.KeyView      // per-task API key display cache
-	providerCache        map[int64]*usage.ProviderView // per-task provider display cache
-	groupCache           map[int64]*usage.GroupView    // per-task group display cache
+	store                *Store                            // owning PostgreSQL usage store
+	scope                string                            // user or admin export scope
+	maxAssocCacheEntries int                               // per-entity association cache bound
+	teamResolved         bool                              // whether ownedTeamID was already resolved
+	ownedTeamUserID      int64                             // userID for which ownedTeamID was resolved
+	ownedTeamID          int64                             // cached owned team ID or zero
+	userCache            map[int64]*usage.UserView         // per-task acting user display cache
+	apiKeyCache          map[int64]*usage.KeyView          // per-task API key display cache
+	providerCache        map[int64]*usage.ProviderView     // per-task provider display cache
+	groupCache           map[int64]*accessview.GroupConfig // per-task group display cache
 }
 
 // CountExportLogs returns the exact row count matching filters at export start
@@ -53,7 +55,7 @@ func (r *Store) CountExportLogs(ctx context.Context, filters usage.UsageExportFi
 	}
 	countQuery := "SELECT COUNT(*) FROM " + source + " " + whereClause
 	var total int64
-	if err := scanSingleRow(ctx, r.sql, countQuery, args, &total); err != nil {
+	if err := infrapostgres.ScanSingleRow(ctx, r.sql, countQuery, args, &total); err != nil {
 		return 0, err
 	}
 	return total, nil
@@ -69,7 +71,7 @@ func (r *Store) NewExportBatchReader(scope string) usage.UsageExportBatchReader 
 		userCache:            make(map[int64]*usage.UserView),
 		apiKeyCache:          make(map[int64]*usage.KeyView),
 		providerCache:        make(map[int64]*usage.ProviderView),
-		groupCache:           make(map[int64]*usage.GroupView),
+		groupCache:           make(map[int64]*accessview.GroupConfig),
 	}
 }
 
@@ -136,7 +138,7 @@ func (b *exportBatchReader) resolveOwnedTeamIDOnce(ctx context.Context, userID i
 // when cursor is nonnil.
 func (r *Store) buildExportQueryParts(
 	ctx context.Context,
-	filters UsageLogFilters,
+	filters usage.UsageLogFilters,
 	cursor *usage.UsageExportCursor,
 	teamResolver func(context.Context, int64) (int64, error),
 ) (string, string, []any, error) {

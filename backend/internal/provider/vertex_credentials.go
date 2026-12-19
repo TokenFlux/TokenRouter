@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol/google"
 )
 
 // vertex_credentials.go selects Vertex locations, project IDs, and stored
@@ -21,17 +23,13 @@ import (
 // the selected identity and endpoint, and nil records receive the default
 // location or a credential error according to the entry point.
 
-// VertexDefaultLocation supplies the regional endpoint fallback when neither
-// model nor record location fields provide a usable value.
-const VertexDefaultLocation = "us-central1"
-
 // VertexLocation selects a trimmed model override, location, vertex_location,
 // then the default region. Nil records select the default; model overrides
 // require map[string]any with a nonblank string, and endpoint callers validate
 // the returned location.
 func (r *Record) VertexLocation(model string) string {
 	if r == nil {
-		return VertexDefaultLocation
+		return google.VertexDefaultLocation
 	}
 	// Exact model locations are checked before common record fields so a regional
 	// exception applies only to that selected model while other requests retain
@@ -49,7 +47,7 @@ func (r *Record) VertexLocation(model string) string {
 	if v := strings.TrimSpace(r.GetCredential("vertex_location")); v != "" {
 		return v
 	}
-	return VertexDefaultLocation
+	return google.VertexDefaultLocation
 }
 
 // VertexServiceAccountJSON returns selected service-account credential bytes

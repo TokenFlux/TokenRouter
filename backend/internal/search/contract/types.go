@@ -7,13 +7,17 @@ package contract
 // optional subscription and expiration timestamps; resolved proxy addresses
 // accompany execution configurations after configuration publication.
 
-// These values identify supported suppliers and set the result count requested
-// when a search supplies no positive count.
+// These values identify supported suppliers, the web-search emulation feature
+// key, and the result count requested when a search supplies no positive count.
 const (
 	DefaultMaxResults = 5 // default requested result count
 
 	ProviderTypeBrave  = "brave"  // Brave supplier identifier
 	ProviderTypeTavily = "tavily" // Tavily supplier identifier
+
+	// FeatureKeyWebSearchEmulation identifies group and provider feature settings
+	// controlling web-search emulation behavior.
+	FeatureKeyWebSearchEmulation = "web_search_emulation"
 )
 
 // SearchResult contains one supplier's link, title, excerpt, and optional age.

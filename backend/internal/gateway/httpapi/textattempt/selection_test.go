@@ -23,6 +23,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
@@ -38,7 +39,7 @@ func TestHandleGeminiGroupModelUnsupportedError_FiltersAllowlistAndKeepsEffort(t
 		ID: 1,
 		Group: &routing.Group{
 			ID: 59,
-			RoutingPolicy: routing.GroupRoutingPolicy{
+			RoutingPolicy: accessview.GroupRoutingPolicy{
 				Enabled:                true,
 				RestrictModels:         true,
 				RestrictionModelSource: routing.BillingModelSourceRequested,

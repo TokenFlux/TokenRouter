@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	billingpricing "github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -19,6 +20,7 @@ import (
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	routingtestkit "github.com/TokenFlux/TokenRouter/internal/routing/testkit"
 	schedulercore "github.com/TokenFlux/TokenRouter/internal/scheduler"
@@ -34,16 +36,16 @@ import (
 // and alternative selection in both scheduler modes. A relay or a configured
 // bridge can still be selected, while official native Chat handles text.
 func TestNativeChatFunctionToolsWithReasoning(t *testing.T) {
-	const chat = capability.ProtocolOpenAIChatCompletions
-	const responses = capability.ProtocolOpenAIResponses
+	const chat = protocol.ProtocolOpenAIChatCompletions
+	const responses = protocol.ProtocolOpenAIResponses
 	const alias = "client-model"
-	for _, mode := range []routing.GroupSchedulerType{routing.GroupSchedulerTypeBasic, routing.GroupSchedulerTypeAdvanced} {
+	for _, mode := range []accessview.GroupSchedulerType{accessview.GroupSchedulerTypeBasic, accessview.GroupSchedulerTypeAdvanced} {
 		for _, model := range []string{"gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.1-terra", "gpt-5.6-sol", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4"} {
 			t.Run(string(mode)+"/"+model, func(t *testing.T) {
 				group := &routing.Group{
 					ID: 91, Hydrated: true, Status: routing.StatusActive, SchedulerType: mode,
-					AllowedProtocols:  []capability.ProtocolID{chat},
-					ProtocolFallbacks: map[capability.ProtocolID][]capability.ProtocolID{chat: {responses}},
+					AllowedProtocols:  []protocol.ProtocolID{chat},
+					ProtocolFallbacks: map[protocol.ProtocolID][]protocol.ProtocolID{chat: {responses}},
 				}
 				official := mixedGroupProvider(1, capability.PlatformOpenAI, model, group.ID)
 				official.Record.Credentials["model_mapping"] = map[string]any{alias: model}
@@ -105,12 +107,12 @@ func TestNativeChatFunctionToolsWithReasoning(t *testing.T) {
 // to exercise both directions of the group gate. A forbidden original route
 // contributes no tool error, and a forbidden relay cannot mask a valid one.
 func TestChatToolExhaustionRespectsUpstreamWhitelist(t *testing.T) {
-	const chat = capability.ProtocolOpenAIChatCompletions
+	const chat = protocol.ProtocolOpenAIChatCompletions
 	const model = "gpt-6.2-sol"
 	const alias = "request-alias"
-	for _, mode := range []routing.GroupSchedulerType{routing.GroupSchedulerTypeBasic, routing.GroupSchedulerTypeAdvanced} {
+	for _, mode := range []accessview.GroupSchedulerType{accessview.GroupSchedulerTypeBasic, accessview.GroupSchedulerTypeAdvanced} {
 		t.Run(string(mode), func(t *testing.T) {
-			group := &routing.Group{ID: 91, Hydrated: true, Status: routing.StatusActive, SchedulerType: mode, AllowedProtocols: []capability.ProtocolID{chat}}
+			group := &routing.Group{ID: 91, Hydrated: true, Status: routing.StatusActive, SchedulerType: mode, AllowedProtocols: []protocol.ProtocolID{chat}}
 			official := mixedGroupProvider(1, capability.PlatformOpenAI, model, group.ID)
 			official.Record.Credentials["model_mapping"] = map[string]any{alias: model}
 			official.Record.Credentials[providercore.UpstreamProtocolsKey] = []string{string(chat)}
@@ -122,7 +124,7 @@ func TestChatToolExhaustionRespectsUpstreamWhitelist(t *testing.T) {
 				pricing := routingtestkit.NewConfigServiceFixture(routingtestkit.StandardPricingConfigRepository(routingtestkit.Configuration{
 					ID: 1, Status: routing.StatusActive, GroupIDs: []int64{group.ID},
 					RestrictModels: true, BillingModelSource: routing.BillingModelSourceUpstream,
-					ModelPricing: []routing.ModelPricingEntry{{Models: []string{allowed}}},
+					ModelPricing: []billingpricing.ModelPricingEntry{{Models: []string{allowed}}},
 				}, map[int64]string{group.ID: capability.PlatformOpenAI}))
 				svc := NewCompatible(CompatibleDependencies{Reads: Reads{Providers: &mixedGroupProviders{values: records}}, Shared: Shared{GroupPolicies: pricing}}, DefaultOptions())
 				base := requeststate.WithClientProtocol(requeststate.WithGroup(t.Context(), group), chat)
@@ -156,11 +158,11 @@ func TestChatToolExhaustionRespectsUpstreamWhitelist(t *testing.T) {
 // and reloads the same provider as first-party Chat. Its latest rejection must
 // replace the cached tool support in the exhaustion diagnosis.
 func TestChatToolExhaustionUsesAuthoritativeCandidate(t *testing.T) {
-	const chat = capability.ProtocolOpenAIChatCompletions
+	const chat = protocol.ProtocolOpenAIChatCompletions
 	const model = "gpt-6.2-sol"
-	for _, mode := range []routing.GroupSchedulerType{routing.GroupSchedulerTypeBasic, routing.GroupSchedulerTypeAdvanced} {
+	for _, mode := range []accessview.GroupSchedulerType{accessview.GroupSchedulerTypeBasic, accessview.GroupSchedulerTypeAdvanced} {
 		t.Run(string(mode), func(t *testing.T) {
-			group := &routing.Group{ID: 91, Hydrated: true, Status: routing.StatusActive, SchedulerType: mode, AllowedProtocols: []capability.ProtocolID{chat}}
+			group := &routing.Group{ID: 91, Hydrated: true, Status: routing.StatusActive, SchedulerType: mode, AllowedProtocols: []protocol.ProtocolID{chat}}
 			stale := mixedGroupProvider(1, capability.PlatformOpenAI, model, group.ID)
 			stale.Record.Credentials[providercore.UpstreamProtocolsKey] = []string{string(chat)}
 			stale.Record.Credentials["base_url"] = "https://relay.example/v1"
@@ -203,7 +205,7 @@ func TestImageCandidateProtocolOverride(t *testing.T) {
 	value.Record.Credentials["upstream_protocols"] = []string{"openai_images_generations"}
 	image := []string{"image"}
 	svc := &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}, Repo: candidateAttributeRepo{config: &routing.ModelAttributeConfig{Status: "active", Rules: []routing.ModelAttributeRule{{Models: []string{"canvas"}, Match: &routing.ModelAttributeMatch{UpstreamProtocol: "openai_images_generations"}, Attributes: modelcatalog.Attributes{OutputModalities: &image}}}}}}
-	ctx := requeststate.WithClientProtocol(requeststate.WithGroup(context.Background(), &routing.Group{ID: 91, AllowedProtocols: []capability.ProtocolID{capability.ProtocolImagesGenerations}}), capability.ProtocolImagesGenerations)
+	ctx := requeststate.WithClientProtocol(requeststate.WithGroup(context.Background(), &routing.Group{ID: 91, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolImagesGenerations}}), protocol.ProtocolImagesGenerations)
 	ctx = routing.WithModelAttributes(ctx, svc)
 	ctx = requeststate.WithImageIntent(ctx, protocol.ImageIntent{Explicit: true})
 	routed, err := gatewayadapter.ProviderForProtocolAttempt(ctx, &value)
@@ -220,10 +222,10 @@ func TestImageCandidateProtocolOverride(t *testing.T) {
 // scheduler modes choose the valid provider and return typed errors when none qualify.
 func TestImageToolSelectionChecksEveryProvider(t *testing.T) {
 	for _, kind := range []string{"compatible", "generic"} {
-		for _, mode := range []routing.GroupSchedulerType{routing.GroupSchedulerTypeBasic, routing.GroupSchedulerTypeAdvanced} {
-			for _, source := range []capability.ProtocolID{capability.ProtocolOpenAIResponses, capability.ProtocolResponsesWebSocket} {
+		for _, mode := range []accessview.GroupSchedulerType{accessview.GroupSchedulerTypeBasic, accessview.GroupSchedulerTypeAdvanced} {
+			for _, source := range []protocol.ProtocolID{protocol.ProtocolOpenAIResponses, protocol.ProtocolResponsesWebSocket} {
 				t.Run(kind+"/"+string(mode)+"/"+string(source), func(t *testing.T) {
-					group := &routing.Group{ID: 91, Hydrated: true, Status: routing.StatusActive, SchedulerType: mode, AllowedProtocols: []capability.ProtocolID{source}}
+					group := &routing.Group{ID: 91, Hydrated: true, Status: routing.StatusActive, SchedulerType: mode, AllowedProtocols: []protocol.ProtocolID{source}}
 					first := mixedGroupProvider(1, capability.PlatformOpenAI, "driver", 91)
 					second := mixedGroupProvider(2, capability.PlatformOpenAI, "driver", 91)
 					second.Record.Type = capability.ProviderTypeOAuth
@@ -290,10 +292,10 @@ func TestImageToolCandidateStripping(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			value := mixedGroupProvider(1, capability.PlatformOpenAI, "gpt-5.4", 91)
-			value.Record.Credentials[providercore.UpstreamProtocolsKey] = []string{string(capability.ProtocolOpenAIResponses)}
+			value.Record.Credentials[providercore.UpstreamProtocolsKey] = []string{string(protocol.ProtocolOpenAIResponses)}
 			value.Record.Extra = map[string]any{providercore.CodexImageGenerationExplicitToolPolicyKey: providercore.CodexImagePolicyStrip}
 			group := &routing.Group{ID: 91, ResponsesImagePolicy: tc.groupPolicy}
-			ctx := requeststate.WithClientProtocol(requeststate.WithGroup(context.Background(), group), capability.ProtocolOpenAIResponses)
+			ctx := requeststate.WithClientProtocol(requeststate.WithGroup(context.Background(), group), protocol.ProtocolOpenAIResponses)
 			ctx = routing.WithModelAttributes(ctx, &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}})
 			ctx = gatewayimage.WithResponsesImageSelection(ctx, []byte(`{"tools":[{"type":"image_generation","model":"unknown-canvas"}]}`), tc.codex)
 			require.Equal(t, tc.want, candidateOutputEligibility(ctx, &value, "gpt-5.4"))
@@ -312,8 +314,8 @@ func TestImageToolSelectionUsesConvertedDefault(t *testing.T) {
 	}}}
 	service := &routing.ModelAttributeService{Repo: attrs, Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}
 	value := mixedGroupProvider(1, capability.PlatformOpenAI, "canvas", 91)
-	value.Record.Credentials[providercore.UpstreamProtocolsKey] = []string{string(capability.ProtocolOpenAIResponses)}
-	ctx := requeststate.WithClientProtocol(requeststate.WithGroup(context.Background(), &routing.Group{ID: 91}), capability.ProtocolOpenAIResponses)
+	value.Record.Credentials[providercore.UpstreamProtocolsKey] = []string{string(protocol.ProtocolOpenAIResponses)}
+	ctx := requeststate.WithClientProtocol(requeststate.WithGroup(context.Background(), &routing.Group{ID: 91}), protocol.ProtocolOpenAIResponses)
 	ctx = routing.WithModelAttributes(ctx, service)
 	ctx = gatewayimage.WithResponsesImageSelection(ctx, []byte(`{"tools":[{"type":"image_generation"}]}`), false)
 	require.Empty(t, candidateOutputEligibility(ctx, &value, "canvas"))
@@ -325,17 +327,17 @@ func TestImageToolSelectionUsesConvertedDefault(t *testing.T) {
 // sees an enabled switch while a streaming-only native endpoint remains ineligible.
 func TestGIFCandidateUsesProviderSwitch(t *testing.T) {
 	value := mixedGroupProvider(1, capability.PlatformOpenAI, "*", 91)
-	value.Record.Type = providercore.ProviderTypeAPIKey
+	value.Record.Type = capability.ProviderTypeAPIKey
 	value.Record.Extra = map[string]any{"images_gif_enabled": false}
-	group := &routing.Group{ID: 91, AllowedProtocols: []capability.ProtocolID{capability.ProtocolImagesGenerations, capability.ProtocolOpenAIResponses}}
-	base := requeststate.WithClientProtocol(requeststate.WithGroup(context.Background(), group), capability.ProtocolImagesGenerations)
+	group := &routing.Group{ID: 91, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolImagesGenerations, protocol.ProtocolOpenAIResponses}}
+	base := requeststate.WithClientProtocol(requeststate.WithGroup(context.Background(), group), protocol.ProtocolImagesGenerations)
 	ctx := requeststate.WithImageIntent(routing.WithModelAttributes(base, &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}), protocol.ImageIntent{Explicit: true, GIF: true})
 	require.Equal(t, "IMAGE_GIF_UNSUPPORTED", candidateOutputEligibility(ctx, &value, "gpt-image-2.6-flare"))
 	value.Record.Extra["images_gif_enabled"] = true
 	require.Empty(t, candidateOutputEligibility(ctx, &value, "gpt-image-2.6-flare"))
 	value.Record.Credentials["images_generations_mode"] = "streaming"
 	require.Equal(t, "IMAGE_GIF_UNSUPPORTED", candidateOutputEligibility(ctx, &value, "gpt-image-2.6-flare"))
-	value.Record.Type = providercore.ProviderTypeOAuth
+	value.Record.Type = capability.ProviderTypeOAuth
 	require.Empty(t, candidateOutputEligibility(ctx, &value, "gpt-image-2.6-flare"))
 }
 
@@ -344,13 +346,13 @@ func TestGIFCandidateUsesProviderSwitch(t *testing.T) {
 // Exhaustion must report a local capability error even when the group permits Chat.
 func TestNativeResponsesSelection(t *testing.T) {
 	const model = "gpt-6.3-astra"
-	const responses = capability.ProtocolOpenAIResponses
-	const chat = capability.ProtocolOpenAIChatCompletions
-	for _, mode := range []routing.GroupSchedulerType{routing.GroupSchedulerTypeBasic, routing.GroupSchedulerTypeAdvanced} {
+	const responses = protocol.ProtocolOpenAIResponses
+	const chat = protocol.ProtocolOpenAIChatCompletions
+	for _, mode := range []accessview.GroupSchedulerType{accessview.GroupSchedulerTypeBasic, accessview.GroupSchedulerTypeAdvanced} {
 		group := &routing.Group{
 			ID: 91, Hydrated: true, Status: routing.StatusActive, SchedulerType: mode,
-			AllowedProtocols:  []capability.ProtocolID{responses},
-			ProtocolFallbacks: map[capability.ProtocolID][]capability.ProtocolID{responses: {chat}},
+			AllowedProtocols:  []protocol.ProtocolID{responses},
+			ProtocolFallbacks: map[protocol.ProtocolID][]protocol.ProtocolID{responses: {chat}},
 		}
 		base := requeststate.WithClientProtocol(requeststate.WithGroup(t.Context(), group), responses)
 		base = requeststate.WithRoutePlan(base, gatewayadapter.NewRoutePlanner(nil).PlanRoute(base, group, &group.ID, model))
@@ -421,8 +423,8 @@ func TestNativeResponsesRelayAttributes(t *testing.T) {
 // gating tool_call on Chat Completions routes, as well as explicit positive
 // overrides on first-party GPT-6.2 routes.
 func TestChatFunctionToolSelectionHonorsResolvedToolCallAttributes(t *testing.T) {
-	const chat = capability.ProtocolOpenAIChatCompletions
-	group := &routing.Group{ID: 91, Hydrated: true, Status: routing.StatusActive, AllowedProtocols: []capability.ProtocolID{chat}}
+	const chat = protocol.ProtocolOpenAIChatCompletions
+	group := &routing.Group{ID: 91, Hydrated: true, Status: routing.StatusActive, AllowedProtocols: []protocol.ProtocolID{chat}}
 	yes, no := true, false
 	attrs := &candidateAttributeRepo{config: &routing.ModelAttributeConfig{
 		Status: "active",
@@ -472,7 +474,7 @@ func TestChatFunctionToolSelectionHonorsResolvedToolCallAttributes(t *testing.T)
 // TestImageOperationSelection exercises the real basic and advanced pools and
 // verifies that selection and forwarding resolve the same operation.
 func TestImageOperationSelection(t *testing.T) {
-	for _, mode := range []routing.GroupSchedulerType{routing.GroupSchedulerTypeBasic, routing.GroupSchedulerTypeAdvanced} {
+	for _, mode := range []accessview.GroupSchedulerType{accessview.GroupSchedulerTypeBasic, accessview.GroupSchedulerTypeAdvanced} {
 		for _, tc := range []struct {
 			name     string               // case label
 			source   protocol.ProtocolID  // client entry
@@ -521,7 +523,7 @@ func TestImageOperationSelection(t *testing.T) {
 // TestImageOperationExhaustion preserves local failure diagnostics for hard
 // constraints when a mixed pool has only one cross-protocol route.
 func TestImageOperationExhaustion(t *testing.T) {
-	for _, mode := range []routing.GroupSchedulerType{routing.GroupSchedulerTypeBasic, routing.GroupSchedulerTypeAdvanced} {
+	for _, mode := range []accessview.GroupSchedulerType{accessview.GroupSchedulerTypeBasic, accessview.GroupSchedulerTypeAdvanced} {
 		for _, source := range []protocol.ProtocolID{protocol.ProtocolImagesEdits, protocol.ProtocolGeminiGenerateContent} {
 			t.Run(string(mode)+"/"+string(source), func(t *testing.T) {
 				group := &routing.Group{ID: 91, Hydrated: true, Status: routing.StatusActive, SchedulerType: mode, AllowedProtocols: []protocol.ProtocolID{source}}

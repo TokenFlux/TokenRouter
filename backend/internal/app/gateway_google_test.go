@@ -27,6 +27,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
@@ -138,8 +139,8 @@ func TestGeminiNativeHTTP_PersistsReasoningEffort(t *testing.T) {
 				creds[provider.EffortModelMappingStripEffortCredentialKey] = true
 			}
 			record := &provider.Record{
-				ID: 81, Name: "Gemini native effort", Platform: provider.PlatformGemini,
-				Type: provider.ProviderTypeAPIKey, Status: "active", Schedulable: true,
+				ID: 81, Name: "Gemini native effort", Platform: capability.PlatformGemini,
+				Type: capability.ProviderTypeAPIKey, Status: "active", Schedulable: true,
 				Concurrency: 1, GroupIDs: []int64{groupID}, Credentials: creds,
 			}
 			providers := &mixedHTTPProviders{values: []gatewayprovider.ExecutionProvider{*gatewayprovider.NewExecutionProvider(record)}}

@@ -120,7 +120,7 @@ func FilterThinkingBlocksForRetryFromError(body, errBody []byte, passback bool) 
 	// Fallback recovery disables top-level thinking when upstream rejected a
 	// thinking configuration on a payload carrying no removable thinking blocks.
 	if !passback {
-		if disabled, ok := DisableMessagesTopThinkingBytes(cleaned); ok {
+		if disabled, ok := protocol.DisableMessagesThinkingBytes(cleaned); ok {
 			return disabled, nil
 		}
 	}

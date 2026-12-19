@@ -30,10 +30,6 @@ import (
 // response affinity, while a busy provider yields a bounded wait plan so the
 // caller can retain the chain's selected provider.
 
-// HTTPResponsesContinuationUnsupportedMessage describes the client error when an
-// HTTP request carries previous_response_id for a provider without HTTP continuation.
-const HTTPResponsesContinuationUnsupportedMessage = providercore.HTTPResponsesContinuationUnsupportedMessage
-
 // selectHTTPResponseContinuation selects the provider recorded for an immutable
 // HTTP response chain. Active bound providers without HTTP continuation return a
 // 400 CONTINUATION_UNSUPPORTED error; missing or unavailable bindings return
@@ -64,7 +60,7 @@ func (s *Compatible) selectHTTPResponseContinuation(ctx context.Context, req sch
 		if selected.ReleaseFunc != nil {
 			selected.ReleaseFunc()
 		}
-		return nil, apperror.BadRequest("CONTINUATION_UNSUPPORTED", HTTPResponsesContinuationUnsupportedMessage)
+		return nil, apperror.BadRequest("CONTINUATION_UNSUPPORTED", providercore.HTTPResponsesContinuationUnsupportedMessage)
 	}
 	picker := &compatiblePicker{service: s}
 	compatible, _ := picker.isProviderRequestCompatibleReason(ctx, target, req)
@@ -114,7 +110,7 @@ func (s *Compatible) validateHTTPContinuationBoundProvider(ctx context.Context, 
 	}
 	target, routeErr := gatewayprovider.ProviderForProtocolAttempt(ctx, provider)
 	if routeErr != nil || !gatewayprovider.ExecutionProtocolTarget(target).SupportsHTTPResponsesContinuation() {
-		return apperror.BadRequest("CONTINUATION_UNSUPPORTED", HTTPResponsesContinuationUnsupportedMessage)
+		return apperror.BadRequest("CONTINUATION_UNSUPPORTED", providercore.HTTPResponsesContinuationUnsupportedMessage)
 	}
 	return nil
 }

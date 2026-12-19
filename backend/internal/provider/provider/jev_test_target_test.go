@@ -12,6 +12,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // jevProbeTransport captures native decision requests and supplies scripted or
@@ -58,7 +59,7 @@ func (t *jevProbeTransport) Do(req *http.Request, _ string, _ int64, _ int) (*ht
 func TestJevDecisionTestForwardsQuestions(t *testing.T) {
 	transport := &jevProbeTransport{response: `{"model":"jev-1.13.0","answers":{"ready":{"type":"noul","noul":0.9},"route":{"type":"choice","choice":"fast","confidence":0.8,"probabilities":{"fast":0.8,"slow":0.2}},"quality":{"type":"score","score":1,"confidence":0.9,"probabilities":{"0":0.1,"1":0.9},"legend":"low to high"}},"usage":{"input_tokens":23,"output_tokens":0}}`}
 	component := &JevProviderTest{Transport: transport, ValidateURL: func(url string) (string, error) { return url, nil }}
-	target := component.Target(&provider.Record{ID: 7, Platform: provider.PlatformJev, Type: provider.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "probe-key", "model_mapping": map[string]any{"alias": "jev-preview"}}})
+	target := component.Target(&provider.Record{ID: 7, Platform: capability.PlatformJev, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "probe-key", "model_mapping": map[string]any{"alias": "jev-preview"}}})
 	body := json.RawMessage(`{"model":"ignored","state":{"available":true},"questions":{"ready":{"type":"noul","instructions":"Available?"},"route":{"type":"choice","instructions":"Choose a route","criteria":{"fast":"Fast","slow":"Slow"}},"quality":{"type":"score","instructions":"Rate quality","criteria":["Low","High"]}},"seed":42}`)
 	sink := &jevProbeEvents{}
 	require.NoError(t, target.Execute(context.Background(), provider.PreparedTestRequest{TestRequest: provider.TestRequest{Model: "alias", SystemOne: body}}, sink))
@@ -85,7 +86,7 @@ func TestJevDecisionTestForwardsQuestions(t *testing.T) {
 func TestJevDecisionImageProbe(t *testing.T) {
 	transport := &jevProbeTransport{response: `{"model":"jev-1.14.0","answers":{"target":{"type":"box","box":{"top":0,"bottom":1,"left":0,"right":1},"confidence":null}},"usage":{"input_tokens":2,"output_tokens":0}}`}
 	component := &JevProviderTest{Transport: transport, ValidateURL: func(url string) (string, error) { return url, nil }}
-	target := component.Target(&provider.Record{ID: 7, Platform: provider.PlatformJev, Type: provider.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "test"}})
+	target := component.Target(&provider.Record{ID: 7, Platform: capability.PlatformJev, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "test"}})
 	body := json.RawMessage(`{"state":"photo","questions":{"target":{"type":"box"}},"assets":{"photo":{"format":"png","data_base64":"aW1hZ2U="}}}`)
 	sink := &jevProbeEvents{}
 	require.NoError(t, target.Execute(t.Context(), provider.PreparedTestRequest{TestRequest: provider.TestRequest{Model: "jev-latest", SystemOne: body, SystemOneImages: "true"}}, sink))
@@ -102,7 +103,7 @@ func TestJevDecisionTestRejectsInvalidPayload(t *testing.T) {
 		t.Run(body, func(t *testing.T) {
 			transport := &jevProbeTransport{}
 			component := &JevProviderTest{Transport: transport, ValidateURL: func(url string) (string, error) { return url, nil }}
-			target := component.Target(&provider.Record{Platform: provider.PlatformJev, Type: provider.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "test"}})
+			target := component.Target(&provider.Record{Platform: capability.PlatformJev, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "test"}})
 			require.Error(t, target.Execute(context.Background(), provider.PreparedTestRequest{TestRequest: provider.TestRequest{Model: "jev-latest", SystemOne: json.RawMessage(body)}}, &jevProbeEvents{}))
 			require.Nil(t, transport.request)
 		})
@@ -128,7 +129,7 @@ func TestJevProviderProbeUsesSystemOne(t *testing.T) {
 	for _, automatic := range []bool{false, true} {
 		transport := &jevProbeTransport{}
 		component := &JevProviderTest{Transport: transport, ValidateURL: func(url string) (string, error) { return url, nil }}
-		target := component.Target(&provider.Record{ID: 7, Platform: provider.PlatformJev, Type: provider.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "probe-key"}})
+		target := component.Target(&provider.Record{ID: 7, Platform: capability.PlatformJev, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "probe-key"}})
 		sink := &jevProbeEvents{}
 		require.NoError(t, target.Execute(context.Background(), provider.PreparedTestRequest{TestRequest: provider.TestRequest{Model: "jev-latest", Automatic: automatic}}, sink))
 		require.Equal(t, "https://api.typesafe.ai/v1/systemone", transport.request.URL.String())

@@ -178,31 +178,31 @@ func TestProtocolConversionRoutesMatchUpstreamFamilies(t *testing.T) {
 	// families alongside standard Anthropic transports.
 	require.True(t, containsConversionRoute(
 		routeTable,
-		capability.ProtocolOpenAIResponses,
+		protocol.ProtocolOpenAIResponses,
 		capability.PlatformAnthropic,
 		capability.ProviderTypeBedrock,
-		capability.ProtocolAnthropicMessages,
+		protocol.ProtocolAnthropicMessages,
 	))
 	require.True(t, containsConversionRoute(
 		routeTable,
-		capability.ProtocolOpenAIChatCompletions,
+		protocol.ProtocolOpenAIChatCompletions,
 		capability.PlatformAnthropic,
 		capability.ProviderTypeBedrock,
-		capability.ProtocolAnthropicMessages,
+		protocol.ProtocolAnthropicMessages,
 	))
 	require.True(t, containsConversionRoute(
 		routeTable,
-		capability.ProtocolGeminiGenerateContent,
+		protocol.ProtocolGeminiGenerateContent,
 		capability.PlatformAnthropic,
 		capability.ProviderTypeBedrock,
-		capability.ProtocolAnthropicMessages,
+		protocol.ProtocolAnthropicMessages,
 	))
 	require.True(t, containsConversionRouteWithFamilies(
 		routeTable,
-		capability.ProtocolGeminiGenerateContent,
+		protocol.ProtocolGeminiGenerateContent,
 		capability.PlatformQoder,
 		capability.ProviderTypeCosy,
-		capability.ProtocolQoderChat,
+		protocol.ProtocolQoderChat,
 		requestFamilyQoder,
 		responseFamilyQoder,
 	))
@@ -211,19 +211,19 @@ func TestProtocolConversionRoutesMatchUpstreamFamilies(t *testing.T) {
 	// while Antigravity OAuth routes stay in the dedicated Antigravity family.
 	require.True(t, containsConversionRouteWithFamilies(
 		routeTable,
-		capability.ProtocolAnthropicMessages,
+		protocol.ProtocolAnthropicMessages,
 		capability.PlatformOpenCode,
 		capability.ProviderTypeAPIKey,
-		capability.ProtocolGeminiGenerateContent,
+		protocol.ProtocolGeminiGenerateContent,
 		requestFamilyGemini,
 		responseFamilyGemini,
 	))
 	require.True(t, containsConversionRouteWithFamilies(
 		routeTable,
-		capability.ProtocolAnthropicMessages,
+		protocol.ProtocolAnthropicMessages,
 		capability.PlatformAntigravity,
 		capability.ProviderTypeOAuth,
-		capability.ProtocolGeminiGenerateContent,
+		protocol.ProtocolGeminiGenerateContent,
 		requestFamilyAntigravity,
 		responseFamilyAntigravity,
 	))
@@ -321,19 +321,19 @@ func formatImageRoutesGolden() string {
 // platform and provider-type scope from capability declarations and returns an
 // error if a required scope resolves to empty.
 func collectOffTableConversionRoutes() ([]offTableConversionEntry, error) {
-	openAIAPIKeyScope, err := resolveNativeProtocolScope([]string{capability.PlatformOpenAI}, capability.ProtocolOpenAIResponses, capability.ProviderTypeAPIKey)
+	openAIAPIKeyScope, err := resolveNativeProtocolScope([]string{capability.PlatformOpenAI}, protocol.ProtocolOpenAIResponses, capability.ProviderTypeAPIKey)
 	if err != nil {
 		return nil, err
 	}
-	deepseekAPIKeyScope, err := resolveNativeProtocolScope([]string{capability.PlatformDeepseek}, capability.ProtocolOpenAIResponses, capability.ProviderTypeAPIKey)
+	deepseekAPIKeyScope, err := resolveNativeProtocolScope([]string{capability.PlatformDeepseek}, protocol.ProtocolOpenAIResponses, capability.ProviderTypeAPIKey)
 	if err != nil {
 		return nil, err
 	}
-	minimaxAPIKeyScope, err := resolveNativeProtocolScope([]string{capability.PlatformMinimax}, capability.ProtocolOpenAIResponses, capability.ProviderTypeAPIKey)
+	minimaxAPIKeyScope, err := resolveNativeProtocolScope([]string{capability.PlatformMinimax}, protocol.ProtocolOpenAIResponses, capability.ProviderTypeAPIKey)
 	if err != nil {
 		return nil, err
 	}
-	grokResponsesScope, err := resolveNativeProtocolScope([]string{capability.PlatformGrok}, capability.ProtocolOpenAIResponses)
+	grokResponsesScope, err := resolveNativeProtocolScope([]string{capability.PlatformGrok}, protocol.ProtocolOpenAIResponses)
 	if err != nil {
 		return nil, err
 	}
@@ -357,7 +357,7 @@ func collectOffTableConversionRoutes() ([]offTableConversionEntry, error) {
 		capability.PlatformMinimax,
 		capability.PlatformOpenCode,
 	}
-	cursorResponsesScope, err := resolveNativeProtocolScope(cursorResponsesPlatforms, capability.ProtocolOpenAIResponses)
+	cursorResponsesScope, err := resolveNativeProtocolScope(cursorResponsesPlatforms, protocol.ProtocolOpenAIResponses)
 	if err != nil {
 		return nil, err
 	}
@@ -370,25 +370,25 @@ func collectOffTableConversionRoutes() ([]offTableConversionEntry, error) {
 		capability.PlatformMinimax,
 		capability.PlatformOpenCode,
 	}
-	cursorRawChatScope, err := resolveNativeProtocolScope(openAICompatPlatforms, capability.ProtocolOpenAIChatCompletions)
+	cursorRawChatScope, err := resolveNativeProtocolScope(openAICompatPlatforms, protocol.ProtocolOpenAIChatCompletions)
 	if err != nil {
 		return nil, err
 	}
-	cursorCompatMessagesScope, err := resolveNativeProtocolScope(openAICompatPlatforms, capability.ProtocolAnthropicMessages)
-	if err != nil {
-		return nil, err
-	}
-
-	geminiCountScope, err := resolveNativeProtocolScope([]string{capability.PlatformGemini}, capability.ProtocolGeminiGenerateContent)
-	if err != nil {
-		return nil, err
-	}
-	openAICountScope, err := resolveNativeProtocolScope([]string{capability.PlatformOpenAI}, capability.ProtocolOpenAIResponses)
+	cursorCompatMessagesScope, err := resolveNativeProtocolScope(openAICompatPlatforms, protocol.ProtocolAnthropicMessages)
 	if err != nil {
 		return nil, err
 	}
 
-	openAIOAuthScope, err := resolveNativeProtocolScope([]string{capability.PlatformOpenAI}, capability.ProtocolOpenAIResponses, capability.ProviderTypeOAuth)
+	geminiCountScope, err := resolveNativeProtocolScope([]string{capability.PlatformGemini}, protocol.ProtocolGeminiGenerateContent)
+	if err != nil {
+		return nil, err
+	}
+	openAICountScope, err := resolveNativeProtocolScope([]string{capability.PlatformOpenAI}, protocol.ProtocolOpenAIResponses)
+	if err != nil {
+		return nil, err
+	}
+
+	openAIOAuthScope, err := resolveNativeProtocolScope([]string{capability.PlatformOpenAI}, protocol.ProtocolOpenAIResponses, capability.ProviderTypeOAuth)
 	if err != nil {
 		return nil, err
 	}
@@ -405,14 +405,14 @@ func collectOffTableConversionRoutes() ([]offTableConversionEntry, error) {
 	}
 	localEstimateScope := joinScopes(openAIOAuthScope, localEstimateCompatScope)
 
-	openAIOAuthWSScope, err := resolveNativeProtocolScope([]string{capability.PlatformOpenAI}, capability.ProtocolResponsesWebSocket, capability.ProviderTypeOAuth)
+	openAIOAuthWSScope, err := resolveNativeProtocolScope([]string{capability.PlatformOpenAI}, protocol.ProtocolResponsesWebSocket, capability.ProviderTypeOAuth)
 	if err != nil {
 		return nil, err
 	}
 	anthropicConvertedResponsesScope, err := resolveConversionTargetScope(
 		capability.PlatformAnthropic,
-		capability.ProtocolOpenAIResponses,
-		capability.ProtocolAnthropicMessages,
+		protocol.ProtocolOpenAIResponses,
+		protocol.ProtocolAnthropicMessages,
 	)
 	if err != nil {
 		return nil, err
@@ -422,113 +422,113 @@ func collectOffTableConversionRoutes() ([]offTableConversionEntry, error) {
 	return []offTableConversionEntry{
 		{
 			Category:           offTableResponsesClientTools,
-			ClientProtocol:     capability.ProtocolOpenAIResponses,
+			ClientProtocol:     protocol.ProtocolOpenAIResponses,
 			Scope:              openAIAPIKeyScope,
-			TargetProtocol:     capability.ProtocolOpenAIResponses,
+			TargetProtocol:     protocol.ProtocolOpenAIResponses,
 			RequestConversion:  "adapt_responses_tools",
 			ResponseConversion: "restore_responses_tools",
 		},
 		{
 			Category:           offTableResponsesClientTools,
-			ClientProtocol:     capability.ProtocolOpenAIResponses,
+			ClientProtocol:     protocol.ProtocolOpenAIResponses,
 			Scope:              deepseekAPIKeyScope,
-			TargetProtocol:     capability.ProtocolOpenAIResponses,
+			TargetProtocol:     protocol.ProtocolOpenAIResponses,
 			RequestConversion:  "adapt_responses_tools",
 			ResponseConversion: "restore_responses_tools",
 		},
 		{
 			Category:           offTableResponsesClientTools,
-			ClientProtocol:     capability.ProtocolOpenAIResponses,
+			ClientProtocol:     protocol.ProtocolOpenAIResponses,
 			Scope:              minimaxAPIKeyScope,
-			TargetProtocol:     capability.ProtocolOpenAIResponses,
+			TargetProtocol:     protocol.ProtocolOpenAIResponses,
 			RequestConversion:  "adapt_responses_tools",
 			ResponseConversion: "restore_responses_tools",
 		},
 		{
 			Category:           offTableResponsesClientTools,
-			ClientProtocol:     capability.ProtocolOpenAIResponses,
+			ClientProtocol:     protocol.ProtocolOpenAIResponses,
 			Scope:              grokResponsesScope,
-			TargetProtocol:     capability.ProtocolOpenAIResponses,
+			TargetProtocol:     protocol.ProtocolOpenAIResponses,
 			RequestConversion:  "adapt_responses_tools",
 			ResponseConversion: "restore_responses_tools",
 		},
 		{
 			Category:           offTableResponsesClientTools,
-			ClientProtocol:     capability.ProtocolResponsesWebSocket,
+			ClientProtocol:     protocol.ProtocolResponsesWebSocket,
 			Scope:              wsOpenAIAPIKeyScope,
-			TargetProtocol:     capability.ProtocolOpenAIResponses,
+			TargetProtocol:     protocol.ProtocolOpenAIResponses,
 			RequestConversion:  "adapt_responses_tools_ws",
 			ResponseConversion: "restore_responses_tools",
 		},
 		{
 			Category:           offTableResponsesClientTools,
-			ClientProtocol:     capability.ProtocolResponsesWebSocket,
+			ClientProtocol:     protocol.ProtocolResponsesWebSocket,
 			Scope:              wsGrokScope,
-			TargetProtocol:     capability.ProtocolOpenAIResponses,
+			TargetProtocol:     protocol.ProtocolOpenAIResponses,
 			RequestConversion:  "adapt_responses_tools_ws",
 			ResponseConversion: "restore_responses_tools",
 		},
 		{
 			Category:           offTableCursorChatInput,
-			ClientProtocol:     capability.ProtocolOpenAIChatCompletions,
+			ClientProtocol:     protocol.ProtocolOpenAIChatCompletions,
 			Scope:              cursorResponsesScope,
-			TargetProtocol:     capability.ProtocolOpenAIResponses,
+			TargetProtocol:     protocol.ProtocolOpenAIResponses,
 			RequestConversion:  "responses_input_passthrough",
 			ResponseConversion: responseFamilyResponses,
 		},
 		{
 			Category:           offTableCursorChatInput,
-			ClientProtocol:     capability.ProtocolOpenAIChatCompletions,
+			ClientProtocol:     protocol.ProtocolOpenAIChatCompletions,
 			Scope:              cursorRawChatScope,
-			TargetProtocol:     capability.ProtocolOpenAIChatCompletions,
+			TargetProtocol:     protocol.ProtocolOpenAIChatCompletions,
 			RequestConversion:  requestFamilyChat,
 			ResponseConversion: "chat_passthrough",
 		},
 		{
 			Category:           offTableCursorChatInput,
-			ClientProtocol:     capability.ProtocolOpenAIChatCompletions,
+			ClientProtocol:     protocol.ProtocolOpenAIChatCompletions,
 			Scope:              cursorCompatMessagesScope,
-			TargetProtocol:     capability.ProtocolAnthropicMessages,
+			TargetProtocol:     protocol.ProtocolAnthropicMessages,
 			RequestConversion:  requestFamilyMessagesCompat,
 			ResponseConversion: responseFamilyMessages,
 		},
 		{
 			Category:           offTableMessagesCountTokens,
-			ClientProtocol:     capability.ProtocolAnthropicMessages,
+			ClientProtocol:     protocol.ProtocolAnthropicMessages,
 			Scope:              geminiCountScope,
-			TargetProtocol:     capability.ProtocolGeminiGenerateContent,
+			TargetProtocol:     protocol.ProtocolGeminiGenerateContent,
 			RequestConversion:  "gemini_count_tokens_request",
 			ResponseConversion: "anthropic_count_tokens_response",
 		},
 		{
 			Category:           offTableMessagesCountTokens,
-			ClientProtocol:     capability.ProtocolAnthropicMessages,
+			ClientProtocol:     protocol.ProtocolAnthropicMessages,
 			Scope:              openAICountScope,
-			TargetProtocol:     capability.ProtocolOpenAIResponses,
+			TargetProtocol:     protocol.ProtocolOpenAIResponses,
 			RequestConversion:  "openai_input_tokens_projection",
 			ResponseConversion: "anthropic_count_tokens_response",
 		},
 		{
 			Category:           offTableLocalTokenEstimation,
-			ClientProtocol:     capability.ProtocolAnthropicMessages,
+			ClientProtocol:     protocol.ProtocolAnthropicMessages,
 			Scope:              localEstimateScope,
-			TargetProtocol:     capability.ProtocolOpenAIResponses,
+			TargetProtocol:     protocol.ProtocolOpenAIResponses,
 			RequestConversion:  "tokenestimate_responses_projection",
 			ResponseConversion: "local_tiktoken_count",
 		},
 		{
 			Category:           offTableResponsesLegacyMessages,
-			ClientProtocol:     capability.ProtocolOpenAIResponses,
+			ClientProtocol:     protocol.ProtocolOpenAIResponses,
 			Scope:              legacyMessagesIngressScope,
-			TargetProtocol:     capability.ProtocolOpenAIResponses,
+			TargetProtocol:     protocol.ProtocolOpenAIResponses,
 			RequestConversion:  "legacy_chat_messages_to_responses_input",
 			ResponseConversion: "none",
 		},
 		{
 			Category:           offTableResponsesLegacyMessages,
-			ClientProtocol:     capability.ProtocolResponsesWebSocket,
+			ClientProtocol:     protocol.ProtocolResponsesWebSocket,
 			Scope:              openAIOAuthWSScope,
-			TargetProtocol:     capability.ProtocolOpenAIResponses,
+			TargetProtocol:     protocol.ProtocolOpenAIResponses,
 			RequestConversion:  "legacy_chat_messages_to_responses_input",
 			ResponseConversion: "none",
 		},
@@ -737,25 +737,25 @@ func assertOutOfScopeNonTextConversions(t *testing.T) {
 	}
 
 	expected := []nonTextConversionEntry{
-		{capability.ProtocolImagesGenerations, capability.PlatformOpenAI, capability.ProviderTypeOAuth, "", capability.ProtocolOpenAIResponses},
-		{capability.ProtocolImagesEdits, capability.PlatformOpenAI, capability.ProviderTypeOAuth, "", capability.ProtocolOpenAIResponses},
-		{capability.ProtocolResponsesWebSocket, capability.PlatformOpenAI, capability.ProviderTypeOAuth, "", capability.ProtocolOpenAIResponses},
-		{capability.ProtocolAlphaSearch, capability.PlatformOpenAI, capability.ProviderTypeOAuth, capability.OpenAIAuthModePersonalAccessToken, capability.ProtocolOpenAIResponses},
-		{capability.ProtocolResponsesWebSocket, capability.PlatformOpenAI, capability.ProviderTypeAPIKey, "", capability.ProtocolOpenAIResponses},
-		{capability.ProtocolImagesGenerations, capability.PlatformGemini, capability.ProviderTypeOAuth, "", capability.ProtocolGeminiGenerateContent},
-		{capability.ProtocolImagesEdits, capability.PlatformGemini, capability.ProviderTypeOAuth, "", capability.ProtocolGeminiGenerateContent},
-		{capability.ProtocolImagesGenerations, capability.PlatformGemini, capability.ProviderTypeAPIKey, "", capability.ProtocolGeminiGenerateContent},
-		{capability.ProtocolImagesEdits, capability.PlatformGemini, capability.ProviderTypeAPIKey, "", capability.ProtocolGeminiGenerateContent},
-		{capability.ProtocolImagesGenerations, capability.PlatformGemini, capability.ProviderTypeServiceAccount, "", capability.ProtocolGeminiGenerateContent},
-		{capability.ProtocolImagesEdits, capability.PlatformGemini, capability.ProviderTypeServiceAccount, "", capability.ProtocolGeminiGenerateContent},
-		{capability.ProtocolResponsesWebSocket, capability.PlatformGrok, capability.ProviderTypeOAuth, "", capability.ProtocolOpenAIResponses},
-		{capability.ProtocolResponsesCompact, capability.PlatformGrok, capability.ProviderTypeOAuth, "", capability.ProtocolOpenAIResponses},
-		{capability.ProtocolWebSearch, capability.PlatformGrok, capability.ProviderTypeOAuth, "", capability.ProtocolOpenAIResponses},
-		{capability.ProtocolXSearch, capability.PlatformGrok, capability.ProviderTypeOAuth, "", capability.ProtocolOpenAIResponses},
-		{capability.ProtocolResponsesWebSocket, capability.PlatformGrok, capability.ProviderTypeAPIKey, "", capability.ProtocolOpenAIResponses},
-		{capability.ProtocolResponsesCompact, capability.PlatformGrok, capability.ProviderTypeAPIKey, "", capability.ProtocolOpenAIResponses},
-		{capability.ProtocolWebSearch, capability.PlatformGrok, capability.ProviderTypeAPIKey, "", capability.ProtocolOpenAIResponses},
-		{capability.ProtocolXSearch, capability.PlatformGrok, capability.ProviderTypeAPIKey, "", capability.ProtocolOpenAIResponses},
+		{protocol.ProtocolImagesGenerations, capability.PlatformOpenAI, capability.ProviderTypeOAuth, "", protocol.ProtocolOpenAIResponses},
+		{protocol.ProtocolImagesEdits, capability.PlatformOpenAI, capability.ProviderTypeOAuth, "", protocol.ProtocolOpenAIResponses},
+		{protocol.ProtocolResponsesWebSocket, capability.PlatformOpenAI, capability.ProviderTypeOAuth, "", protocol.ProtocolOpenAIResponses},
+		{protocol.ProtocolAlphaSearch, capability.PlatformOpenAI, capability.ProviderTypeOAuth, capability.OpenAIAuthModePersonalAccessToken, protocol.ProtocolOpenAIResponses},
+		{protocol.ProtocolResponsesWebSocket, capability.PlatformOpenAI, capability.ProviderTypeAPIKey, "", protocol.ProtocolOpenAIResponses},
+		{protocol.ProtocolImagesGenerations, capability.PlatformGemini, capability.ProviderTypeOAuth, "", protocol.ProtocolGeminiGenerateContent},
+		{protocol.ProtocolImagesEdits, capability.PlatformGemini, capability.ProviderTypeOAuth, "", protocol.ProtocolGeminiGenerateContent},
+		{protocol.ProtocolImagesGenerations, capability.PlatformGemini, capability.ProviderTypeAPIKey, "", protocol.ProtocolGeminiGenerateContent},
+		{protocol.ProtocolImagesEdits, capability.PlatformGemini, capability.ProviderTypeAPIKey, "", protocol.ProtocolGeminiGenerateContent},
+		{protocol.ProtocolImagesGenerations, capability.PlatformGemini, capability.ProviderTypeServiceAccount, "", protocol.ProtocolGeminiGenerateContent},
+		{protocol.ProtocolImagesEdits, capability.PlatformGemini, capability.ProviderTypeServiceAccount, "", protocol.ProtocolGeminiGenerateContent},
+		{protocol.ProtocolResponsesWebSocket, capability.PlatformGrok, capability.ProviderTypeOAuth, "", protocol.ProtocolOpenAIResponses},
+		{protocol.ProtocolResponsesCompact, capability.PlatformGrok, capability.ProviderTypeOAuth, "", protocol.ProtocolOpenAIResponses},
+		{protocol.ProtocolWebSearch, capability.PlatformGrok, capability.ProviderTypeOAuth, "", protocol.ProtocolOpenAIResponses},
+		{protocol.ProtocolXSearch, capability.PlatformGrok, capability.ProviderTypeOAuth, "", protocol.ProtocolOpenAIResponses},
+		{protocol.ProtocolResponsesWebSocket, capability.PlatformGrok, capability.ProviderTypeAPIKey, "", protocol.ProtocolOpenAIResponses},
+		{protocol.ProtocolResponsesCompact, capability.PlatformGrok, capability.ProviderTypeAPIKey, "", protocol.ProtocolOpenAIResponses},
+		{protocol.ProtocolWebSearch, capability.PlatformGrok, capability.ProviderTypeAPIKey, "", protocol.ProtocolOpenAIResponses},
+		{protocol.ProtocolXSearch, capability.PlatformGrok, capability.ProviderTypeAPIKey, "", protocol.ProtocolOpenAIResponses},
 	}
 	require.Equal(t, expected, actual)
 }
@@ -767,29 +767,29 @@ func assertOutOfScopeNonTextConversions(t *testing.T) {
 func classifyUpstreamFamilies(platform string, target protocol.ProtocolID) (string, string, error) {
 	openAICompat := isOpenAICompatibleTextPlatform(platform)
 	switch target {
-	case capability.ProtocolOpenAIResponses:
+	case protocol.ProtocolOpenAIResponses:
 		if openAICompat {
 			return requestFamilyResponses, responseFamilyResponses, nil
 		}
-	case capability.ProtocolOpenAIChatCompletions:
+	case protocol.ProtocolOpenAIChatCompletions:
 		if openAICompat {
 			return requestFamilyChat, responseFamilyChat, nil
 		}
-	case capability.ProtocolAnthropicMessages:
+	case protocol.ProtocolAnthropicMessages:
 		if platform == capability.PlatformAnthropic {
 			return requestFamilyMessagesAnthropic, responseFamilyMessages, nil
 		}
 		if openAICompat {
 			return requestFamilyMessagesCompat, responseFamilyMessages, nil
 		}
-	case capability.ProtocolGeminiGenerateContent:
+	case protocol.ProtocolGeminiGenerateContent:
 		if platform == capability.PlatformAntigravity {
 			return requestFamilyAntigravity, responseFamilyAntigravity, nil
 		}
 		if platform == capability.PlatformGemini || platform == capability.PlatformOpenCode {
 			return requestFamilyGemini, responseFamilyGemini, nil
 		}
-	case capability.ProtocolQoderChat:
+	case protocol.ProtocolQoderChat:
 		if platform == capability.PlatformQoder {
 			return requestFamilyQoder, responseFamilyQoder, nil
 		}
@@ -819,10 +819,10 @@ func isOpenAICompatibleTextPlatform(platform string) bool {
 // capability catalogue order.
 func inScopeTextClientProtocols() []protocol.ProtocolID {
 	want := []protocol.ProtocolID{
-		capability.ProtocolAnthropicMessages,
-		capability.ProtocolOpenAIResponses,
-		capability.ProtocolOpenAIChatCompletions,
-		capability.ProtocolGeminiGenerateContent,
+		protocol.ProtocolAnthropicMessages,
+		protocol.ProtocolOpenAIResponses,
+		protocol.ProtocolOpenAIChatCompletions,
+		protocol.ProtocolGeminiGenerateContent,
 	}
 	var ordered []protocol.ProtocolID
 	for _, id := range capability.SupportedGroupClientProtocols("") {
@@ -837,27 +837,27 @@ func inScopeTextClientProtocols() []protocol.ProtocolID {
 // excludes from IR text protocol conversion.
 func outOfScopeClientProtocols() []protocol.ProtocolID {
 	return []protocol.ProtocolID{
-		capability.ProtocolSystemOne,
-		capability.ProtocolEmbeddings,
-		capability.ProtocolImagesGenerations,
-		capability.ProtocolImagesEdits,
-		capability.ProtocolVideosGenerations,
-		capability.ProtocolVideosEdits,
-		capability.ProtocolVideosExtensions,
-		capability.ProtocolTTS,
-		capability.ProtocolSTT,
-		capability.ProtocolCustomVoices,
-		capability.ProtocolVoiceRealtime,
-		capability.ProtocolResponsesWebSocket,
-		capability.ProtocolResponsesCompact,
-		capability.ProtocolAlphaSearch,
-		capability.ProtocolDeepSeekSearch,
-		capability.ProtocolDeepSeekFetch,
-		capability.ProtocolDeepSeekOCR,
-		capability.ProtocolDeepSeekTTS,
-		capability.ProtocolDeepSeekASR,
-		capability.ProtocolWebSearch,
-		capability.ProtocolXSearch,
+		protocol.ProtocolSystemOne,
+		protocol.ProtocolEmbeddings,
+		protocol.ProtocolImagesGenerations,
+		protocol.ProtocolImagesEdits,
+		protocol.ProtocolVideosGenerations,
+		protocol.ProtocolVideosEdits,
+		protocol.ProtocolVideosExtensions,
+		protocol.ProtocolTTS,
+		protocol.ProtocolSTT,
+		protocol.ProtocolCustomVoices,
+		protocol.ProtocolVoiceRealtime,
+		protocol.ProtocolResponsesWebSocket,
+		protocol.ProtocolResponsesCompact,
+		protocol.ProtocolAlphaSearch,
+		protocol.ProtocolDeepSeekSearch,
+		protocol.ProtocolDeepSeekFetch,
+		protocol.ProtocolDeepSeekOCR,
+		protocol.ProtocolDeepSeekTTS,
+		protocol.ProtocolDeepSeekASR,
+		protocol.ProtocolWebSearch,
+		protocol.ProtocolXSearch,
 	}
 }
 
@@ -915,8 +915,8 @@ func resolveWSFunctionToolBridgeScope(platform string) (string, error) {
 			platform,
 			providerType,
 			"",
-			capability.ProtocolResponsesWebSocket,
-			capability.ProtocolOpenAIResponses,
+			protocol.ProtocolResponsesWebSocket,
+			protocol.ProtocolOpenAIResponses,
 		) {
 			matchedTypes = append(matchedTypes, providerType)
 		}

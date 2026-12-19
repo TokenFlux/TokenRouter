@@ -84,7 +84,7 @@ func (s *UsageLogRepoSuite) TestAnalyticsDimensionsAcrossRawAndHourly() {
 	s.repo.preAggregation = preaggregation.NewPreAggregationSettingsService(nil, &preaggregation.Options{
 		Usage: preaggregation.UsageOptions{Enabled: true},
 	})
-	query, ok, err := s.repo.buildUsageAnalyticsQuery(s.ctx, UsageLogFilters{}, start, end, false)
+	query, ok, err := s.repo.buildUsageAnalyticsQuery(s.ctx, usage.UsageLogFilters{}, start, end, false)
 	s.Require().NoError(err)
 	s.Require().True(ok)
 	rows, err := s.tx.QueryContext(s.ctx, query.cte+` SELECT

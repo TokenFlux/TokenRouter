@@ -27,6 +27,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
@@ -203,10 +204,10 @@ func (a *convertedAttempt) ResolveModel(ctx context.Context, model string) (stri
 // ResolveDialect resolves model attributes and execution rules for mappedModel
 // and clientBody, publishing base capabilities onto a.provider. It returns the
 // target convert.Dialect and passback mode, or stops conversion on lookup error.
-func (a *convertedAttempt) ResolveDialect(ctx context.Context, mappedModel string, clientBody []byte) (convert.Dialect, bool, error) {
+func (a *convertedAttempt) ResolveDialect(ctx context.Context, mappedModel string, clientBody []byte) (ir.Dialect, bool, error) {
 	res, err := gatewayprovider.ResolveModelAttributes(ctx, a.provider, mappedModel, a.s.dependencies.Attributes, "anthropic_messages")
 	if err != nil {
-		return convert.Dialect{}, false, err
+		return ir.Dialect{}, false, err
 	}
 	if a.provider != nil {
 		base := res
@@ -218,8 +219,8 @@ func (a *convertedAttempt) ResolveDialect(ctx context.Context, mappedModel strin
 }
 
 // ConversionRuntime returns the default wall-clock and crypto/rand ID runtime.
-func (*convertedAttempt) ConversionRuntime() convert.Runtime {
-	return convert.DefaultRuntime()
+func (*convertedAttempt) ConversionRuntime() ir.Runtime {
+	return ir.DefaultRuntime()
 }
 
 // Effort extracts normalized OpenAI reasoning effort from client bytes.

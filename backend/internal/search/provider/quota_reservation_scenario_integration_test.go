@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/search"
+	"github.com/TokenFlux/TokenRouter/internal/search/contract"
 	"github.com/TokenFlux/TokenRouter/internal/search/rediscache"
 	"github.com/TokenFlux/TokenRouter/internal/testutil/rediscontainer"
 )
@@ -44,7 +45,7 @@ type countingExecutor struct {
 // Search atomically counts an attempted supplier exchange before delegating to
 // the embedded executor. The wrapper uses the same context, settings, and
 // request, returning its HTTP outcome unchanged.
-func (e *countingExecutor) Search(ctx context.Context, cfg ProviderConfig, req SearchRequest) (*SearchResponse, error) {
+func (e *countingExecutor) Search(ctx context.Context, cfg contract.ProviderConfig, req contract.SearchRequest) (*contract.SearchResponse, error) {
 	e.calls.Add(1)
 	return e.Executor.Search(ctx, cfg, req)
 }
@@ -121,9 +122,9 @@ func TestSearchRedisReservations(t *testing.T) {
 			*braveSearchURL = *request.URL
 			defer func() { *braveSearchURL = old }()
 			executor := &countingExecutor{Executor: NewExecutor()}
-			configs := []ProviderConfig{{Type: "brave", APIKey: "fixture", QuotaLimit: 10}}
+			configs := []contract.ProviderConfig{{Type: "brave", APIKey: "fixture", QuotaLimit: 10}}
 			if kind == "cancel" {
-				configs = append(configs, ProviderConfig{Type: "tavily", APIKey: "fixture"})
+				configs = append(configs, contract.ProviderConfig{Type: "tavily", APIKey: "fixture"})
 			}
 			work := search.NewWorkGroup()
 			manager := search.NewManager(configs, rediscache.New(rdb), executor, work)
@@ -132,7 +133,10 @@ func TestSearchRedisReservations(t *testing.T) {
 			done := make(chan error, 1)
 			// Execute asynchronously so the canceled case can observe its active
 			// reservation and cancel before the server response gate opens.
-			go func() { _, _, err := manager.SearchWithBestProvider(ctx, SearchRequest{Query: "fixture"}); done <- err }()
+			go func() {
+				_, _, err := manager.SearchWithBestProvider(ctx, contract.SearchRequest{Query: "fixture"})
+				done <- err
+			}()
 			if kind == "cancel" {
 				<-entered
 				used, err := manager.GetUsage(context.Background(), "brave")

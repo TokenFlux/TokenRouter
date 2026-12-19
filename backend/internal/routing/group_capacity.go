@@ -23,10 +23,6 @@ import (
 // entries at zero; provider-query failures propagate on the batch path, while
 // the sequential listing retains successful group rows and omits failed reads.
 
-// GroupCapacitySummary contains provider limits and observed usage aggregated
-// for one group.
-type GroupCapacitySummary = accessview.GroupCapacitySummary
-
 // groupCapacityProviderRef identifies one provider membership when attributing
 // shared runtime usage.
 type groupCapacityProviderRef struct {
@@ -119,7 +115,7 @@ func NewCapacityService(providers CapacityProviders, groups CapacityGroups, conc
 // configured reader. A supported batch query is used directly and its errors
 // propagate; otherwise groups are read individually and unreadable groups are
 // omitted.
-func (s *CapacityService) GetAllGroupCapacity(ctx context.Context) ([]GroupCapacitySummary, error) {
+func (s *CapacityService) GetAllGroupCapacity(ctx context.Context) ([]accessview.GroupCapacitySummary, error) {
 	groupIDs, err := s.groupRepo.ListActiveIDs(ctx)
 	if err != nil {
 		return nil, err
@@ -138,8 +134,8 @@ func (s *CapacityService) GetAllGroupCapacity(ctx context.Context) ([]GroupCapac
 // getGroupCapacitiesSequential reads group capacity in the supplied ID order
 // and keeps successful rows. A failed individual read is skipped, so callers
 // receive a partial list with each retained summary assigned its group ID.
-func (s *CapacityService) getGroupCapacitiesSequential(ctx context.Context, groupIDs []int64) []GroupCapacitySummary {
-	results := make([]GroupCapacitySummary, 0, len(groupIDs))
+func (s *CapacityService) getGroupCapacitiesSequential(ctx context.Context, groupIDs []int64) []accessview.GroupCapacitySummary {
+	results := make([]accessview.GroupCapacitySummary, 0, len(groupIDs))
 	for _, groupID := range groupIDs {
 		cap, err := s.GetGroupCapacity(ctx, groupID)
 		if err != nil {
@@ -165,8 +161,8 @@ func (s *CapacityService) getGroupCapacitiesSequential(ctx context.Context, grou
 // that provider capacity. Session and RPM counters are queried for all members
 // of groups with a positive aggregate limit; returned counter entries remain
 // usable even when their reader also reports an ignored error.
-func (s *CapacityService) getGroupCapacitiesBatch(ctx context.Context, groupIDs []int64, lister CapacityBatchProviders) ([]GroupCapacitySummary, error) {
-	results := make([]GroupCapacitySummary, len(groupIDs))
+func (s *CapacityService) getGroupCapacitiesBatch(ctx context.Context, groupIDs []int64, lister CapacityBatchProviders) ([]accessview.GroupCapacitySummary, error) {
+	results := make([]accessview.GroupCapacitySummary, len(groupIDs))
 	groupIndex := make(map[int64]int, len(groupIDs))
 	for i, groupID := range groupIDs {
 		results[i].GroupID = groupID
@@ -230,7 +226,7 @@ func (s *CapacityService) getGroupCapacitiesBatch(ctx context.Context, groupIDs 
 		concurrencyMap, _ = s.concurrencyService.GetProviderConcurrencyBatch(ctx, providerIDs)
 	}
 
-	sessionProviderIDs := providerIDsForGroupsWithLimit(refs, groupIndex, results, func(summary GroupCapacitySummary) bool {
+	sessionProviderIDs := providerIDsForGroupsWithLimit(refs, groupIndex, results, func(summary accessview.GroupCapacitySummary) bool {
 		return summary.SessionsMax > 0
 	})
 	var sessionsMap map[int64]int
@@ -238,7 +234,7 @@ func (s *CapacityService) getGroupCapacitiesBatch(ctx context.Context, groupIDs 
 		sessionsMap, _ = s.sessionLimitCache.GetActiveSessionCountBatch(ctx, sessionProviderIDs, sessionTimeouts)
 	}
 
-	rpmProviderIDs := providerIDsForGroupsWithLimit(refs, groupIndex, results, func(summary GroupCapacitySummary) bool {
+	rpmProviderIDs := providerIDsForGroupsWithLimit(refs, groupIndex, results, func(summary accessview.GroupCapacitySummary) bool {
 		return summary.RPMMax > 0
 	})
 	var rpmMap map[int64]int
@@ -267,8 +263,8 @@ func (s *CapacityService) getGroupCapacitiesBatch(ctx context.Context, groupIDs 
 // sequential path omits unreadable groups and retains successful summaries, so
 // a missing map entry can indicate a failed group read rather than zero
 // capacity. Every retained result receives its requested group identity.
-func (s *CapacityService) GetGroupCapacityByIDs(ctx context.Context, groupIDs []int64) (map[int64]GroupCapacitySummary, error) {
-	results := make(map[int64]GroupCapacitySummary, len(groupIDs))
+func (s *CapacityService) GetGroupCapacityByIDs(ctx context.Context, groupIDs []int64) (map[int64]accessview.GroupCapacitySummary, error) {
+	results := make(map[int64]accessview.GroupCapacitySummary, len(groupIDs))
 	if s == nil || len(groupIDs) == 0 {
 		return results, nil
 	}
@@ -324,7 +320,7 @@ func (s *CapacityService) GetGroupCapacityByIDs(ctx context.Context, groupIDs []
 // in its runtime-count query, while a provider shared by several accepted
 // groups is requested once. IDs retain first-membership order so counter
 // requests can be inspected deterministically.
-func providerIDsForGroupsWithLimit(refs []groupCapacityProviderRef, groupIndex map[int64]int, summaries []GroupCapacitySummary, include func(GroupCapacitySummary) bool) []int64 {
+func providerIDsForGroupsWithLimit(refs []groupCapacityProviderRef, groupIndex map[int64]int, summaries []accessview.GroupCapacitySummary, include func(accessview.GroupCapacitySummary) bool) []int64 {
 	seen := make(map[int64]struct{})
 	providerIDs := make([]int64, 0)
 	for _, ref := range refs {
@@ -351,25 +347,25 @@ func providerIDsForGroupsWithLimit(refs []groupCapacityProviderRef, groupIndex m
 // is positive. Count errors are discarded while returned entries still
 // contribute; missing IDs contribute zero. Session idle timeouts default to
 // five minutes for bounded providers whose configured duration is nonpositive.
-func (s *CapacityService) GetGroupCapacity(ctx context.Context, groupID int64) (GroupCapacitySummary, error) {
+func (s *CapacityService) GetGroupCapacity(ctx context.Context, groupID int64) (accessview.GroupCapacitySummary, error) {
 	providers, err := s.providerRepo.ListSchedulableByGroupID(ctx, groupID)
 	if err != nil {
-		return GroupCapacitySummary{}, err
+		return accessview.GroupCapacitySummary{}, err
 	}
 	if len(providers) == 0 {
-		return GroupCapacitySummary{}, nil
+		return accessview.GroupCapacitySummary{}, nil
 	}
 	// Remove quota-paused snapshots before adding limits because those providers
 	// are unavailable to new scheduling. Filtering changes the reader's returned
 	// slice storage, which this service treats as disposable.
 	providers = slices.DeleteFunc(providers, func(a provider.CapacitySnapshot) bool { return a.QuotaAutoPaused })
 	if len(providers) == 0 {
-		return GroupCapacitySummary{}, nil
+		return accessview.GroupCapacitySummary{}, nil
 	}
 
 	providerIDs := make([]int64, 0, len(providers))
 	sessionTimeouts := make(map[int64]time.Duration)
-	var limits GroupCapacitySummary
+	var limits accessview.GroupCapacitySummary
 
 	for i := range providers {
 		acc := &providers[i]
@@ -406,7 +402,7 @@ func (s *CapacityService) GetGroupCapacity(ctx context.Context, groupID int64) (
 		}
 	}
 
-	return GroupCapacitySummary{
+	return accessview.GroupCapacitySummary{
 		ConcurrencyUsed: concurrencyUsed,
 		ConcurrencyMax:  limits.ConcurrencyMax,
 		SessionsUsed:    sessionsUsed,
@@ -424,7 +420,7 @@ func (s *CapacityService) GetGroupCapacity(ctx context.Context, groupID int64) (
 // not cancel bounded limits. The shared timeout map retains the latest bounded
 // session duration for each provider, using five minutes when the converted
 // duration is nonpositive.
-func accumulateProviderCapacity(summary *GroupCapacitySummary, sessionTimeouts map[int64]time.Duration, capacity provider.CapacitySnapshot) {
+func accumulateProviderCapacity(summary *accessview.GroupCapacitySummary, sessionTimeouts map[int64]time.Duration, capacity provider.CapacitySnapshot) {
 	summary.ConcurrencyMax += capacity.Concurrency
 	if capacity.MaxSessions > 0 {
 		summary.SessionsMax += capacity.MaxSessions

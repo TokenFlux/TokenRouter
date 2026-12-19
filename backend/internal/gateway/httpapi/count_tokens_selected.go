@@ -17,6 +17,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tokenestimate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	gemininative "github.com/TokenFlux/TokenRouter/internal/upstream/gemini"
 )
@@ -142,7 +143,7 @@ func forwardGeminiMessagesCount(
 			Dialect:  dialect,
 		},
 		ClientModel: parsed.Model,
-		Runtime:     convert.DefaultRuntime(),
+		Runtime:     ir.DefaultRuntime(),
 	})
 	if err != nil {
 		WriteAnthropicError(c, http.StatusBadRequest, "invalid_request_error", "", "Failed to parse request body")

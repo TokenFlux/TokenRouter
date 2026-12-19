@@ -200,8 +200,8 @@ func TestForward_ClientToolLoweringAndStreamRestorer(t *testing.T) {
 	var replayCalled bool
 	_, err := Forward(context.Background(), ports, Options{
 		Codec: grok.BodyCodec{NewID: uuid.NewString},
-		ResolveDialect: func(context.Context, string, []byte) convert.Dialect {
-			return convert.Dialect{Tools: ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch}
+		ResolveDialect: func(context.Context, string, []byte) ir.Dialect {
+			return ir.Dialect{Tools: ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch}
 		},
 		PrepareNativeReplay: func(_ context.Context, _ string, b []byte) ([]byte, error) {
 			replayCalled = true

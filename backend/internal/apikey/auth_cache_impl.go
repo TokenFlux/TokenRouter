@@ -17,7 +17,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
-	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
+	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
 	"github.com/TokenFlux/TokenRouter/internal/team"
 )
 
@@ -780,7 +780,7 @@ func KeyAuthGroupSnapshotFromGroup(group *routing.Group) *APIKeyAuthGroupSnapsho
 		ID:                             group.ID,
 		Name:                           group.Name,
 		SchedulerType:                  group.SchedulerType,
-		AdvancedSchedulerOverrides:     accessview.CloneGroupAdvancedSchedulerOverrides(group.AdvancedSchedulerOverrides),
+		AdvancedSchedulerOverrides:     policy.CloneGroupAdvancedSchedulerOverrides(group.AdvancedSchedulerOverrides),
 		IsExclusive:                    group.IsExclusive,
 		Status:                         group.Status,
 		RateMultiplier:                 group.RateMultiplier,
@@ -827,7 +827,7 @@ func KeyGroupFromAuthSnapshot(snapshot *APIKeyAuthGroupSnapshot) *routing.Group 
 		ID:                             snapshot.ID,
 		Name:                           snapshot.Name,
 		SchedulerType:                  snapshot.SchedulerType,
-		AdvancedSchedulerOverrides:     accessview.CloneGroupAdvancedSchedulerOverrides(snapshot.AdvancedSchedulerOverrides),
+		AdvancedSchedulerOverrides:     policy.CloneGroupAdvancedSchedulerOverrides(snapshot.AdvancedSchedulerOverrides),
 		IsExclusive:                    snapshot.IsExclusive,
 		Status:                         snapshot.Status,
 		Hydrated:                       true,

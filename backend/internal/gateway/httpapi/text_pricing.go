@@ -21,9 +21,11 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 	claude "github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
@@ -67,7 +69,7 @@ func priceSelectedTextModel(ctx context.Context, prices *admission.ModelPricing,
 	result := &completion.Result{Model: mapped}
 	if target.View().IsOpenAICompatible() {
 		result.BillingModel, result.UpstreamModel = policy.ForwardMappedModels(mapped, compact != nil)
-	} else if target.Record.Platform == provider.PlatformGemini {
+	} else if target.Record.Platform == capability.PlatformGemini {
 		result.UpstreamModel = policy.Mapped(mapped)
 	} else {
 		result.UpstreamModel = policy.UpstreamModel(ctx, mapped)
@@ -229,7 +231,7 @@ func WriteChatCostRejectedError(c *gin.Context, source protocol.ProtocolID, err 
 		// Google reserves error.code for the HTTP number. Keep the canonical
 		// ErrorInfo reason and the exact gateway code in its string metadata.
 		body, _ := json.Marshal(gin.H{"error": gin.H{
-			"code": status, "message": msg, "status": HTTPStatusToGoogleStatus(status),
+			"code": status, "message": msg, "status": httpx.HTTPStatusToGoogleStatus(status),
 			"details": []gin.H{{
 				"@type":  "type.googleapis.com/google.rpc.ErrorInfo",
 				"reason": strings.ToUpper(code), "domain": "tokenrouter",
@@ -317,7 +319,7 @@ func resolveEstimatedServiceTier(
 		if resolved == nil || !resolved.SupportsServiceTier {
 			return ""
 		}
-		if claude.HasFastSpeed(body) || claude.ContainsBetaToken(betaHeader, claude.BetaFastMode) {
+		if claude.HasFastSpeed(body) || claude.ContainsBetaToken(betaHeader, anthropic.BetaFastMode) {
 			return "fast"
 		}
 		canForceAnthropic := target == nil || (target.View().IsAnthropic() && target.Record.Type == capability.ProviderTypeAPIKey)
@@ -351,9 +353,9 @@ func resolveEstimatedServiceTier(
 				return false
 			}
 			switch tier {
-			case tierpolicy.OpenAIFastTierPriority:
+			case openai.ServiceTierPriority:
 				return resolved.SupportsServiceTier
-			case tierpolicy.OpenAIFastTierUltrafast:
+			case openai.ServiceTierUltrafast:
 				return resolved.SupportsUltrafast()
 			default:
 				return false

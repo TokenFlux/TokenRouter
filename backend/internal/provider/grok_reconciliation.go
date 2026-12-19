@@ -8,6 +8,7 @@ import (
 	"time"
 
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // grok_reconciliation.go plans and applies paginated Grok credential
@@ -280,7 +281,7 @@ func (s *GrokReconciliationService) ReconcileGrokOAuth(ctx context.Context, inpu
 		return nil, errors.New("OAuth refresh candidate pager is not configured")
 	}
 	page, err := pager.ListOAuthRefreshCandidatePage(ctx, OAuthRefreshPageOptions{
-		Platforms: []string{PlatformGrok},
+		Platforms: []string{capability.PlatformGrok},
 
 		AfterID: input.AfterID,
 

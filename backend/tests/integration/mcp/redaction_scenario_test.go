@@ -32,6 +32,7 @@ import (
 	providerdto "github.com/TokenFlux/TokenRouter/internal/provider/httpapi/dto"
 	"github.com/TokenFlux/TokenRouter/internal/provider/qodermodel"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	routinghttp "github.com/TokenFlux/TokenRouter/internal/routing/httpapi"
 	routingdto "github.com/TokenFlux/TokenRouter/internal/routing/httpapi/dto"
 	schedulerhttp "github.com/TokenFlux/TokenRouter/internal/scheduler/httpapi"
@@ -139,7 +140,7 @@ func TestMCPMetadataAcrossHandlers(t *testing.T) {
 	limit, zero := 256000, 0.0
 	row := &routing.PricingConfig{
 		ID: 1, Name: "fixture", Status: "active",
-		ModelPricing: []routing.ModelPricingEntry{{Models: []string{"fixture-model"}, Intervals: []routing.PricingInterval{
+		ModelPricing: []pricing.ModelPricingEntry{{Models: []string{"fixture-model"}, Intervals: []pricing.PricingInterval{
 			{MinTokens: 0, MaxTokens: &limit}, {MinTokens: limit, MaxTokens: nil},
 		}}},
 	}
@@ -160,7 +161,7 @@ func TestMCPMetadataAcrossHandlers(t *testing.T) {
 	auditHandler := audithttp.NewAuditLogHandler(auditService, nil)
 	providerRecord := &provider.Record{
 		Now: time.Now, LoadLocation: time.LoadLocation,
-		ID: 1, Platform: provider.PlatformAntigravity, Type: provider.ProviderTypeOAuth,
+		ID: 1, Platform: capability.PlatformAntigravity, Type: capability.ProviderTypeOAuth,
 		Credentials: map[string]any{"refresh_token": "private"},
 		Extra: map[string]any{
 			"session_token_present":                       true,

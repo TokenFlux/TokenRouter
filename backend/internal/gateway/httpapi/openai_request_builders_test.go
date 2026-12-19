@@ -48,7 +48,7 @@ func TestOpenAIAgentIdentityPassthroughKeepsSessionAndPromptCacheHeaders(t *test
 			Platform: capability.PlatformOpenAI,
 			Type:     capability.ProviderTypeOAuth,
 			Credentials: map[string]any{
-				"auth_mode":          providercore.OpenAIAuthModeAgentIdentity,
+				"auth_mode":          capability.OpenAIAuthModeAgentIdentity,
 				"agent_runtime_id":   key.RuntimeID,
 				"agent_private_key":  privateKey,
 				"task_id":            key.TaskID,
@@ -112,7 +112,7 @@ func TestOpenAIAgentIdentityErrorRedactionDoesNotLeakCredentialValues(t *testing
 			Platform: capability.PlatformOpenAI,
 			Type:     capability.ProviderTypeOAuth,
 			Credentials: map[string]any{
-				"auth_mode":         providercore.OpenAIAuthModeAgentIdentity,
+				"auth_mode":         capability.OpenAIAuthModeAgentIdentity,
 				"agent_runtime_id":  key.RuntimeID,
 				"agent_private_key": privateKey,
 				"task_id":           key.TaskID,
@@ -141,7 +141,7 @@ func TestOpenAIAuthenticationHeadersPreserveOAuthPATAndAPIKeyBearerModes(t *test
 		token    string                             // supplied runtime bearer token
 	}{
 		{name: "oauth", provider: &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth}}, token: "oauth-runtime-token"},
-		{name: "personal access token", provider: &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Credentials: map[string]any{"auth_mode": providercore.OpenAIAuthModePersonalAccessToken}}}, token: "pat-runtime-token"},
+		{name: "personal access token", provider: &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Credentials: map[string]any{"auth_mode": capability.OpenAIAuthModePersonalAccessToken}}}, token: "pat-runtime-token"},
 		{name: "api key", provider: &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}, token: "api-key-runtime-token"},
 	}
 	for _, tt := range tests {
@@ -424,7 +424,7 @@ func TestOpenAIBuildUpstreamRequestOpenAIPassthroughPreservesCompactPath(t *test
 	require.NoError(t, err)
 	require.Equal(t, ChatgptCodexURL+"/compact", req.URL.String())
 	require.Equal(t, "application/json", req.Header.Get("Accept"))
-	require.Equal(t, openai.CodexCLIVersion, req.Header.Get("Version"))
+	require.Equal(t, clientmeta.CodexCLIVersion, req.Header.Get("Version"))
 	require.Empty(t, req.Header.Get("OpenAI-Beta"), "Codex OAuth HTTP must not synthesize the legacy responses beta header")
 	require.NotEmpty(t, req.Header.Get("Session_Id"))
 	require.Equal(t, upstreamcore.HTTPUpstreamProfileOpenAI, upstreamcore.HTTPUpstreamProfileFromContext(req.Context()))
@@ -486,7 +486,7 @@ func TestOpenAIBuildUpstreamRequestCompactForcesJSONAcceptForOAuth(t *testing.T)
 	require.NoError(t, err)
 	require.Equal(t, ChatgptCodexURL+"/compact", req.URL.String())
 	require.Equal(t, "application/json", req.Header.Get("Accept"))
-	require.Equal(t, openai.CodexCLIVersion, req.Header.Get("Version"))
+	require.Equal(t, clientmeta.CodexCLIVersion, req.Header.Get("Version"))
 	require.Empty(t, req.Header.Get("OpenAI-Beta"), "Codex OAuth HTTP must not synthesize the legacy responses beta header")
 	require.NotEmpty(t, req.Header.Get("Session_Id"))
 	require.Equal(t, upstreamcore.HTTPUpstreamProfileOpenAI, upstreamcore.HTTPUpstreamProfileFromContext(req.Context()))
@@ -565,8 +565,8 @@ func TestOpenAIBuildUpstreamRequestOAuthOfficialClientOriginatorCompatibility(t 
 			wantOriginator: "codex-tui",
 			wantUA:         "codex-tui/0.140.2 (Mac OS X 14.0; arm64) iTerm (codex-tui; 0.140.2)",
 		},
-		{name: "official originator without ua falls back to default identity", originator: "codex_vscode", wantOriginator: clientmeta.CodexDefaultOriginator, wantUA: openai.CodexCLIUserAgent},
-		{name: "third-party ua masked to default identity", userAgent: "luna/1.2.0", wantOriginator: clientmeta.CodexDefaultOriginator, wantUA: openai.CodexCLIUserAgent},
+		{name: "official originator without ua falls back to default identity", originator: "codex_vscode", wantOriginator: clientmeta.CodexDefaultOriginator, wantUA: clientmeta.CodexCLIUserAgent},
+		{name: "third-party ua masked to default identity", userAgent: "luna/1.2.0", wantOriginator: clientmeta.CodexDefaultOriginator, wantUA: clientmeta.CodexCLIUserAgent},
 	}
 
 	for _, tt := range tests {
@@ -589,7 +589,7 @@ func TestOpenAIBuildUpstreamRequestOAuthOfficialClientOriginatorCompatibility(t 
 				},
 			}
 
-			isCodexCLI := openai.IsCodexOfficialClientByHeaders(c.GetHeader("User-Agent"), c.GetHeader("originator"))
+			isCodexCLI := clientmeta.IsCodexOfficialClientByHeaders(c.GetHeader("User-Agent"), c.GetHeader("originator"))
 			req, err := svc.Requests.Build(c.Request.Context(), c, provider, []byte(`{"model":"gpt-5"}`), "token", false, "", isCodexCLI)
 			require.NoError(t, err)
 			require.Equal(t, tt.wantOriginator, req.Header.Get("originator"))
@@ -774,7 +774,7 @@ func TestOpenCodeSessionIsNotForwardedToOtherUpstreams(t *testing.T) {
 func TestOpenCodeResponsesRetainsPersistenceFields(t *testing.T) {
 	svc := openCodeSessionTestService()
 	value := &gatewayprovider.ExecutionProvider{Record: providercore.Record{
-		ID: 7, Platform: providercore.PlatformOpenCode, Type: providercore.ProviderTypeAPIKey,
+		ID: 7, Platform: capability.PlatformOpenCode, Type: capability.ProviderTypeAPIKey,
 		Credentials: map[string]any{"api_key": "  fixture-key\n"},
 	}}
 	body := []byte(`{"model":"gpt-5","input":"hello","store":true,"previous_response_id":"resp_previous"}`)

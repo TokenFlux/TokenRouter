@@ -27,10 +27,9 @@ import (
 // the legacy Generative Language scope to its retriever spelling.
 
 const (
-	// AIStudioBaseURL and GeminiCliBaseURL select the REST and internal account
-	// endpoints used by request builders and Code Assist clients.
-	AIStudioBaseURL  = "https://generativelanguage.googleapis.com"
-	GeminiCliBaseURL = google.CodeAssistBaseURL
+	// AIStudioBaseURL selects the REST endpoint used by AI Studio request
+	// builders.
+	AIStudioBaseURL = "https://generativelanguage.googleapis.com"
 
 	// AIStudioOAuthRedirectURI supplies the default loopback callback for the AI
 	// Studio authorization form. The selected OAuth client determines which
@@ -62,10 +61,6 @@ const (
 	GeminiCLIVersion   = "0.73.0"
 	GeminiCLIUserAgent = "GeminiCLI/" + GeminiCLIVersion + " (linux; x64)"
 )
-
-// OAuthConfig carries the client credential pair and requested authorization
-// scope text.
-type OAuthConfig = google.OAuthConfig
 
 // GenerateState returns unpadded base64url state derived from thirty-two
 // random bytes.

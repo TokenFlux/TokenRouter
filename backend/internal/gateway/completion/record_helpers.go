@@ -105,7 +105,7 @@ func ForwardServiceTier(result *Result) string {
 // ResolveBillingMode returns the calculator's declared mode before inferring image
 // or token mode from a nonnil result. A missing or blank cost mode uses ImageCount
 // alone for that inference; native callers do not use it to classify videos.
-func ResolveBillingMode(result *Result, cost *CostBreakdown) *string {
+func ResolveBillingMode(result *Result, cost *pricing.CostBreakdown) *string {
 	var mode string
 	switch {
 	case cost != nil && cost.BillingMode != "":
@@ -113,9 +113,9 @@ func ResolveBillingMode(result *Result, cost *CostBreakdown) *string {
 	// A calculator mode can classify token-priced images; infer from count only
 	// when that mode is absent so the row can represent unpriced media work.
 	case result.ImageCount > 0:
-		mode = string(BillingModeImage)
+		mode = string(pricing.BillingModeImage)
 	default:
-		mode = string(BillingModeToken)
+		mode = string(pricing.BillingModeToken)
 	}
 	return &mode
 }
@@ -139,9 +139,9 @@ func optionalSubscriptionID(subscription *billing.UserSubscription) *int64 {
 // can use the final calculator mode even when the result contains image or video
 // counts. Both factors carry the same peak scale, which billing can also apply
 // to a plan-specific rate reloaded inside the transaction.
-func RatesForMode(apiKey *KeySnapshot, cost *CostBreakdown, subscriptionBase, balanceBase float64, pricingAt time.Time) (subscriptionRate, balanceRate, scale float64) {
+func RatesForMode(apiKey *KeySnapshot, cost *pricing.CostBreakdown, subscriptionBase, balanceBase float64, pricingAt time.Time) (subscriptionRate, balanceRate, scale float64) {
 	scale = 1
-	if cost == nil || cost.BillingMode == "" || cost.BillingMode == string(BillingModeToken) {
+	if cost == nil || cost.BillingMode == "" || cost.BillingMode == string(pricing.BillingModeToken) {
 		if apiKey != nil && apiKey.Group != nil {
 			scale = apiKey.Group.PeakMultiplierAt(pricingAt)
 		}
@@ -376,12 +376,12 @@ func (s *Recorder) resolveUserGroupRateMultiplier(ctx context.Context, userID, g
 // resolveConfigPricingForUsage returns a configured card and its catalog identity.
 // It retains reference targets even when no card is configured for that target,
 // allowing media callers to read the matching catalog prices after this lookup.
-func (s *Recorder) resolveConfigPricingForUsage(ctx context.Context, model string, key *KeySnapshot) (*ResolvedPricing, string) {
+func (s *Recorder) resolveConfigPricingForUsage(ctx context.Context, model string, key *KeySnapshot) (*pricing.ResolvedPricing, string) {
 	if s.resolver == nil || key == nil || key.Group == nil {
 		return nil, model
 	}
 	gid := key.Group.ID
-	resolved := s.resolver.Resolve(ctx, PricingInput{Model: model, GroupID: &gid})
+	resolved := s.resolver.Resolve(ctx, billing.PricingInput{Model: model, GroupID: &gid})
 	if resolved.LookupModel != nil {
 		model = *resolved.LookupModel
 	}
@@ -422,31 +422,6 @@ func firstNonEmpty(values ...string) string {
 	}
 	return ""
 }
-
-// NormalizeImageBillingTierOrDefault delegates image dimensions and tier labels to
-// pricing normalization. Missing or unrecognized evidence selects the pricing
-// package's 2K default for subsequent image price lookup and usage metadata.
-func NormalizeImageBillingTierOrDefault(v string) string {
-	return pricing.NormalizeImageBillingTierOrDefault(v)
-}
-
-// NormalizeVideoBillingResolutionOrDefault delegates recognized video resolution
-// aliases to pricing normalization. Missing values select 480p; custom labels remain,
-// so the stored usage resolution and media price lookup use the same category.
-func NormalizeVideoBillingResolutionOrDefault(v string) string {
-	return pricing.NormalizeVideoBillingResolutionOrDefault(v)
-}
-
-// NormalizeVideoBillingDurationSecondsOrDefault delegates video duration selection
-// to pricing. Nonpositive seconds select eight seconds; positive input remains
-// unchanged for both price units and recorded metadata, including long videos.
-func NormalizeVideoBillingDurationSecondsOrDefault(v int) int {
-	return pricing.NormalizeVideoBillingDurationSecondsOrDefault(v)
-}
-
-// normalizeBillingServiceTier trims and lowercases service-tier evidence through
-// pricing before charge selection compares category names.
-func normalizeBillingServiceTier(v string) string { return pricing.NormalizeBillingServiceTier(v) }
 
 // observeEvent emits a structured billing observation through the optional
 // callback. A nil binding skips the diagnostic. Configured callbacks run synchronously

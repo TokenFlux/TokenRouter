@@ -5,6 +5,8 @@ import (
 	"maps"
 	"strings"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // refresh_post_actions.go cleans up health state and synchronizes caches after
@@ -81,7 +83,7 @@ func (s *RefreshPostActions) Run(ctx context.Context, provider *Record) {
 	// Compare the observed missing-project error before local recovery so an
 	// administrator's newer error or authorization remains authoritative if storage
 	// reports a conflict; a matched clear permits runtime unblocking.
-	if provider.Platform == PlatformAntigravity &&
+	if provider.Platform == capability.PlatformAntigravity &&
 		provider.Status == StatusError &&
 		strings.Contains(provider.ErrorMessage, "missing_project_id:") {
 		if applied, clearErr := s.ClearError(ctx, provider); clearErr != nil {
@@ -137,7 +139,7 @@ func (s *RefreshPostActions) Run(ctx context.Context, provider *Record) {
 	s.Privacy.RefreshAntigravityPrivacy(ctx, provider)
 	// A successful eligible Grok refresh can clear the administrator-facing
 	// reauthentication hint after token and health cleanup have been attempted.
-	if provider != nil && provider.Platform == PlatformGrok && s.NeedsReauth(provider) {
+	if provider != nil && provider.Platform == capability.PlatformGrok && s.NeedsReauth(provider) {
 		s.ClearReauth(ctx, provider)
 	}
 }
@@ -174,7 +176,7 @@ func (s *RefreshPostActions) Sync(ctx context.Context, provider *Record) {
 	// Request invalidation for credential kinds with cached rotating tokens.
 	// An error is logged so scheduler publication can still be attempted
 	// afterward.
-	if s.Invalidate != nil && (provider.Type == ProviderTypeOAuth || provider.IsQoderCosy()) {
+	if s.Invalidate != nil && (provider.Type == capability.ProviderTypeOAuth || provider.IsQoderCosy()) {
 		if err := s.Invalidate(ctx, provider); err != nil {
 			s.Warn("token_refresh.invalidate_token_cache_failed",
 				"provider_id", provider.ID,

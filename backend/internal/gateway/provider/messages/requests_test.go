@@ -18,11 +18,13 @@ import (
 	billingpricing "github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	catalogprovider "github.com/TokenFlux/TokenRouter/internal/modelcatalog/provider"
+	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -173,7 +175,7 @@ func TestVertexBetaFilter_BlocksViaGroupBetaPolicy(t *testing.T) {
 	})
 
 	c := newVertexBetaTestContext(t,
-		"interleaved-thinking-2025-05-14,"+anthropic.BetaContext1M)
+		"interleaved-thinking-2025-05-14,"+protocolanthropic.BetaContext1M)
 	body := []byte(`{"model":"claude-opus-4-7","max_tokens":32,"messages":[{"role":"user","content":"hi"}]}`)
 
 	_, _, err := svc.buildRequest(
@@ -183,7 +185,7 @@ func TestVertexBetaFilter_BlocksViaGroupBetaPolicy(t *testing.T) {
 	require.Error(t, err)
 	var blocked *anthropic.BetaBlockedError
 	require.True(t, errors.As(err, &blocked), "expected *BetaBlockedError, got %T", err)
-	require.Contains(t, blocked.Message, anthropic.BetaContext1M)
+	require.Contains(t, blocked.Message, protocolanthropic.BetaContext1M)
 }
 
 // TestFilterVertexBetaTokens compares Vertex allowlist filtering, an additional
@@ -447,7 +449,7 @@ func TestGatewayService_AnthropicOAuth_NotAffectedByAPIKeyPassthroughToggle(t *t
 	req, _, err := svc.buildRequest(context.Background(), c, &AttemptState{}, provider, []byte(`{"model":"claude-3-7-sonnet-20250219"}`), "oauth-token", "oauth", "claude-3-7-sonnet-20250219", true, false)
 	require.NoError(t, err)
 	require.Equal(t, "Bearer oauth-token", anthropic.GetHeaderRaw(req.Header, "authorization"))
-	require.Contains(t, anthropic.GetHeaderRaw(req.Header, "anthropic-beta"), anthropic.BetaOAuth, "OAuth 链路仍应按原逻辑补齐 oauth beta")
+	require.Contains(t, anthropic.GetHeaderRaw(req.Header, "anthropic-beta"), protocolanthropic.BetaOAuth, "OAuth 链路仍应按原逻辑补齐 oauth beta")
 }
 
 // TestBuildOAuthRequest_BillingMatchesWireUserAgent compares mimic and cached
@@ -509,7 +511,7 @@ func TestBuildOAuthRequest_BillingMatchesWireUserAgent(t *testing.T) {
 					wantUA = anthropic.DefaultHeaders["User-Agent"]
 				}
 				require.Equal(t, wantUA, anthropic.GetHeaderRaw(req.Header, "User-Agent"))
-				version := anthropic.ExtractCLIVersion(wantUA)
+				version := clientmeta.ExtractClaudeCLIVersion(wantUA)
 				require.Contains(t, gjson.GetBytes(wireBody, "system.0.text").String(),
 					"cc_version="+version+"."+anthropic.ComputeClaudeCodeFingerprint(wireBody, version)+";")
 				actualBody, err := io.ReadAll(req.Body)
@@ -702,9 +704,9 @@ func TestBuildUpstreamRequest_OAuthMimicHaiku_PreservesContextManagementEndToEnd
 
 	require.True(t, gjson.GetBytes(outBody, "context_management").Exists(),
 		"OAuth mimic + Haiku 端到端：outgoing body 必须保留 context_management")
-	require.True(t, anthropic.AnthropicBetaTokensContains(outBeta, anthropic.BetaContextManagement),
+	require.True(t, anthropic.AnthropicBetaTokensContains(outBeta, protocolanthropic.BetaContextManagement),
 		"对称约束：outgoing anthropic-beta header 必须包含 context-management beta")
-	require.True(t, anthropic.AnthropicBetaTokensContains(outBeta, anthropic.BetaClaudeCode),
+	require.True(t, anthropic.AnthropicBetaTokensContains(outBeta, protocolanthropic.BetaClaudeCode),
 		"Haiku mimic 必须携带 claude-code beta")
 }
 
@@ -736,7 +738,7 @@ func TestBuildUpstreamRequest_APIKeyHaiku_RemainsUnmimicked(t *testing.T) {
 	outBody := readUpstreamBodyForTest(t, req)
 	require.Equal(t, "API-key client system", gjson.GetBytes(outBody, "system").String())
 	require.Equal(t, anthropic.APIKeyHaikuBetaHeader, anthropic.GetHeaderRaw(req.Header, "anthropic-beta"))
-	require.False(t, anthropic.AnthropicBetaTokensContains(anthropic.GetHeaderRaw(req.Header, "anthropic-beta"), anthropic.BetaOAuth))
+	require.False(t, anthropic.AnthropicBetaTokensContains(anthropic.GetHeaderRaw(req.Header, "anthropic-beta"), protocolanthropic.BetaOAuth))
 	require.NotContains(t, string(outBody), "x-anthropic-billing-header:")
 }
 
@@ -773,7 +775,7 @@ func TestBuildUpstreamRequest_OAuthMimicNonHaiku_PreservesContextManagementEndTo
 
 	require.True(t, gjson.GetBytes(outBody, "context_management").Exists(),
 		"OAuth mimic + non-haiku：outgoing body 必须保留 context_management。")
-	require.True(t, anthropic.AnthropicBetaTokensContains(outBeta, anthropic.BetaContextManagement),
+	require.True(t, anthropic.AnthropicBetaTokensContains(outBeta, protocolanthropic.BetaContextManagement),
 		"对称约束：outgoing anthropic-beta header 同时含 context-management beta")
 }
 
@@ -810,7 +812,7 @@ func TestBuildUpstreamRequest_OAuthTransparentHaikuWithRealCCBeta_PreservesField
 	outBody := readUpstreamBodyForTest(t, req)
 	outBeta := anthropic.GetHeaderRaw(req.Header, "anthropic-beta")
 
-	require.True(t, anthropic.AnthropicBetaTokensContains(outBeta, anthropic.BetaContextManagement),
+	require.True(t, anthropic.AnthropicBetaTokensContains(outBeta, protocolanthropic.BetaContextManagement),
 		"真 CC 透传路径：客户端 header 中的 context-management beta 必须保留")
 	require.True(t, gjson.GetBytes(outBody, "context_management").Exists(),
 		"回归保护：真 CC + haiku + 客户端带 beta token 时，clear_thinking_20251015 功能不能静默失效")
@@ -848,11 +850,11 @@ func TestBuildCountTokensRequest_OAuthMimicHaiku_PreservesContextManagementEndTo
 	outBody := readUpstreamBodyForTest(t, req)
 	outBeta := anthropic.GetHeaderRaw(req.Header, "anthropic-beta")
 
-	require.True(t, anthropic.AnthropicBetaTokensContains(outBeta, anthropic.BetaContextManagement),
+	require.True(t, anthropic.AnthropicBetaTokensContains(outBeta, protocolanthropic.BetaContextManagement),
 		"count_tokens mimic 始终注入 context-management beta")
 	require.True(t, gjson.GetBytes(outBody, "context_management").Exists(),
 		"对称约束：final beta 含 token 时 body 字段保留")
-	require.True(t, anthropic.AnthropicBetaTokensContains(outBeta, anthropic.BetaTokenCounting),
+	require.True(t, anthropic.AnthropicBetaTokensContains(outBeta, protocolanthropic.BetaTokenCounting),
 		"count_tokens 路径必须含 token-counting beta")
 }
 
@@ -1014,9 +1016,9 @@ func TestBuildUpstreamRequest_OAuthMimicHaiku_StripsFallbacksEndToEnd(t *testing
 	require.False(t, gjson.GetBytes(outBody, "fallbacks").Exists(),
 		"OAuth mimic 端到端：mimic beta 集合不含 fallback beta → outgoing body 必须没有 fallbacks，"+
 			"否则上游报 fallbacks: Extra inputs are not permitted")
-	require.False(t, anthropic.AnthropicBetaTokensContains(outBeta, anthropic.BetaServerSideFallback),
+	require.False(t, anthropic.AnthropicBetaTokensContains(outBeta, protocolanthropic.BetaServerSideFallback),
 		"修复策略是剥字段而非注入 beta：outgoing anthropic-beta 不得含 server-side-fallback beta")
-	require.True(t, anthropic.AnthropicBetaTokensContains(outBeta, anthropic.BetaContextManagement),
+	require.True(t, anthropic.AnthropicBetaTokensContains(outBeta, protocolanthropic.BetaContextManagement),
 		"mimic beta 集合本身不受影响")
 }
 
@@ -1079,12 +1081,12 @@ func TestClaudeAPIKeyFastModeCannotBypassSystemFilter(t *testing.T) {
 	c := &requestBoundaryFixture{}
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil).WithContext(ctx)
 	// Simulate a system beta policy that filters Claude Fast.
-	state := &AttemptState{BetaEvaluated: true, BetaFilters: map[string]struct{}{anthropic.BetaFastMode: {}}}
+	state := &AttemptState{BetaEvaluated: true, BetaFilters: map[string]struct{}{protocolanthropic.BetaFastMode: {}}}
 
 	req, wireBody, err := svc.buildRequest(ctx, c, state, provider, []byte(`{"model":"claude-opus-4-8","messages":[]}`), "test-key", "apikey", "claude-opus-4-8", false, false)
 	require.NoError(t, err)
 	require.False(t, gjson.GetBytes(wireBody, "speed").Exists())
-	require.False(t, anthropic.ContainsBetaToken(anthropic.GetHeaderRaw(req.Header, "anthropic-beta"), anthropic.BetaFastMode))
+	require.False(t, anthropic.ContainsBetaToken(anthropic.GetHeaderRaw(req.Header, "anthropic-beta"), protocolanthropic.BetaFastMode))
 }
 
 // fastModeTestContext installs Fast policy, group identity, and model values in
@@ -1251,7 +1253,7 @@ func TestBuildCountTokensRequest_EnforcesGroupBetaPolicies(t *testing.T) {
 
 	cBlock := &requestBoundaryFixture{}
 	cBlock.Request = httptest.NewRequest(http.MethodPost, "/v1/messages/count_tokens", nil)
-	cBlock.Request.Header.Set("Anthropic-Beta", anthropic.BetaContext1M)
+	cBlock.Request.Header.Set("Anthropic-Beta", protocolanthropic.BetaContext1M)
 	blockCtx := requeststate.WithGroup(context.Background(), &routing.Group{
 		ID:                       901,
 		Status:                   billing.StatusActive,
@@ -1265,7 +1267,7 @@ func TestBuildCountTokensRequest_EnforcesGroupBetaPolicies(t *testing.T) {
 	require.ErrorAs(t, err, &blocked)
 	msg, isBlocked := (&countAttempt{}).CountPolicyBlocked(err)
 	require.True(t, isBlocked)
-	require.Contains(t, msg, anthropic.BetaContext1M)
+	require.Contains(t, msg, protocolanthropic.BetaContext1M)
 
 	_, _, err = svc.buildCountRequest(blockCtx, cBlock, &AttemptState{}, apiKeyTarget, body, "sk-ant", "apikey", "", false, true)
 	require.Error(t, err)
@@ -1279,10 +1281,10 @@ func TestBuildCountTokensRequest_EnforcesGroupBetaPolicies(t *testing.T) {
 	})
 	cFilter := &requestBoundaryFixture{}
 	cFilter.Request = httptest.NewRequest(http.MethodPost, "/v1/messages/count_tokens", nil)
-	cFilter.Request.Header.Set("Anthropic-Beta", anthropic.BetaContext1M+",interleaved-thinking-2025-05-14")
+	cFilter.Request.Header.Set("Anthropic-Beta", protocolanthropic.BetaContext1M+",interleaved-thinking-2025-05-14")
 	req, _, err := svc.buildCountRequest(filterCtx, cFilter, &AttemptState{}, apiKeyTarget, body, "sk-ant", "apikey", "", false, true)
 	require.NoError(t, err)
-	require.False(t, anthropic.ContainsBetaToken(anthropic.GetHeaderRaw(req.Header, "anthropic-beta"), anthropic.BetaContext1M))
+	require.False(t, anthropic.ContainsBetaToken(anthropic.GetHeaderRaw(req.Header, "anthropic-beta"), protocolanthropic.BetaContext1M))
 	require.True(t, anthropic.ContainsBetaToken(anthropic.GetHeaderRaw(req.Header, "anthropic-beta"), "interleaved-thinking-2025-05-14"))
 }
 
@@ -1343,12 +1345,12 @@ func TestBuildRequest_ProviderBetaOverrideCannotBypassGroupPolicies(t *testing.T
 		Hydrated:                 true,
 		AnthropicContext1MPolicy: routing.GroupAnthropicContext1MPolicyBlock,
 	})
-	_, _, err := svc.buildRequest(blockCtx, c, &AttemptState{}, overrideProvider(anthropic.BetaContext1M, false), body, "sk-ant", "apikey", "claude-opus-4-6", false, false)
+	_, _, err := svc.buildRequest(blockCtx, c, &AttemptState{}, overrideProvider(protocolanthropic.BetaContext1M, false), body, "sk-ant", "apikey", "claude-opus-4-6", false, false)
 	var blocked *anthropic.BetaBlockedError
 	require.ErrorAs(t, err, &blocked)
-	require.Contains(t, blocked.Message, anthropic.BetaContext1M)
+	require.Contains(t, blocked.Message, protocolanthropic.BetaContext1M)
 
-	_, _, err = svc.buildPassthroughRequest(blockCtx, c, &AttemptState{}, overrideProvider(anthropic.BetaContext1M, true), body, "sk-ant")
+	_, _, err = svc.buildPassthroughRequest(blockCtx, c, &AttemptState{}, overrideProvider(protocolanthropic.BetaContext1M, true), body, "sk-ant")
 	require.ErrorAs(t, err, &blocked)
 
 	filterCtx := requeststate.WithGroup(context.Background(), &routing.Group{
@@ -1358,18 +1360,18 @@ func TestBuildRequest_ProviderBetaOverrideCannotBypassGroupPolicies(t *testing.T
 		AnthropicFastPolicy:      routing.GroupAnthropicFastPolicyFilter,
 		AnthropicContext1MPolicy: routing.GroupAnthropicContext1MPolicyFilter,
 	})
-	req, _, err := svc.buildRequest(filterCtx, c, &AttemptState{}, overrideProvider(anthropic.BetaFastMode+","+anthropic.BetaContext1M+",interleaved-thinking-2025-05-14", false), body, "sk-ant", "apikey", "claude-opus-4-6", false, false)
+	req, _, err := svc.buildRequest(filterCtx, c, &AttemptState{}, overrideProvider(protocolanthropic.BetaFastMode+","+protocolanthropic.BetaContext1M+",interleaved-thinking-2025-05-14", false), body, "sk-ant", "apikey", "claude-opus-4-6", false, false)
 	require.NoError(t, err)
 	finalBeta := anthropic.GetHeaderRaw(req.Header, "anthropic-beta")
-	require.False(t, anthropic.ContainsBetaToken(finalBeta, anthropic.BetaFastMode))
-	require.False(t, anthropic.ContainsBetaToken(finalBeta, anthropic.BetaContext1M))
+	require.False(t, anthropic.ContainsBetaToken(finalBeta, protocolanthropic.BetaFastMode))
+	require.False(t, anthropic.ContainsBetaToken(finalBeta, protocolanthropic.BetaContext1M))
 	require.True(t, anthropic.ContainsBetaToken(finalBeta, "interleaved-thinking-2025-05-14"))
 
-	reqPass, _, err := svc.buildPassthroughRequest(filterCtx, c, &AttemptState{}, overrideProvider(anthropic.BetaFastMode+","+anthropic.BetaContext1M+",interleaved-thinking-2025-05-14", true), body, "sk-ant")
+	reqPass, _, err := svc.buildPassthroughRequest(filterCtx, c, &AttemptState{}, overrideProvider(protocolanthropic.BetaFastMode+","+protocolanthropic.BetaContext1M+",interleaved-thinking-2025-05-14", true), body, "sk-ant")
 	require.NoError(t, err)
 	finalPassBeta := anthropic.GetHeaderRaw(reqPass.Header, "anthropic-beta")
-	require.False(t, anthropic.ContainsBetaToken(finalPassBeta, anthropic.BetaFastMode))
-	require.False(t, anthropic.ContainsBetaToken(finalPassBeta, anthropic.BetaContext1M))
+	require.False(t, anthropic.ContainsBetaToken(finalPassBeta, protocolanthropic.BetaFastMode))
+	require.False(t, anthropic.ContainsBetaToken(finalPassBeta, protocolanthropic.BetaContext1M))
 	require.True(t, anthropic.ContainsBetaToken(finalPassBeta, "interleaved-thinking-2025-05-14"))
 }
 
@@ -1398,7 +1400,7 @@ func TestConvertedAttemptBuild_EnforcesGroupBetaPoliciesOnBedrockVertexAndDirect
 	_, err := bedrockAttempt.Build(blockFastCtx, fastBody, "us.anthropic.claude-opus-4-6-v1", true, false)
 	var blocked *anthropic.BetaBlockedError
 	require.ErrorAs(t, err, &blocked)
-	require.Contains(t, blocked.Message, anthropic.BetaFastMode)
+	require.Contains(t, blocked.Message, protocolanthropic.BetaFastMode)
 
 	vertexAttempt := &convertedAttempt{
 		s:             svc,
@@ -1411,7 +1413,7 @@ func TestConvertedAttemptBuild_EnforcesGroupBetaPoliciesOnBedrockVertexAndDirect
 	}
 	_, err = vertexAttempt.Build(blockFastCtx, fastBody, "claude-opus-4-6@20260218", true, false)
 	require.ErrorAs(t, err, &blocked)
-	require.Contains(t, blocked.Message, anthropic.BetaFastMode)
+	require.Contains(t, blocked.Message, protocolanthropic.BetaFastMode)
 
 	block1MCtx := requeststate.WithGroup(context.Background(), &routing.Group{
 		ID:                       907,
@@ -1420,7 +1422,7 @@ func TestConvertedAttemptBuild_EnforcesGroupBetaPoliciesOnBedrockVertexAndDirect
 		AnthropicContext1MPolicy: routing.GroupAnthropicContext1MPolicyBlock,
 	})
 	directReq := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
-	directReq.Header.Set("Anthropic-Beta", anthropic.BetaContext1M)
+	directReq.Header.Set("Anthropic-Beta", protocolanthropic.BetaContext1M)
 	directAttempt := &convertedAttempt{
 		s:             svc,
 		c:             &requestBoundaryFixture{Request: directReq},
@@ -1432,7 +1434,7 @@ func TestConvertedAttemptBuild_EnforcesGroupBetaPoliciesOnBedrockVertexAndDirect
 	}
 	_, err = directAttempt.Build(block1MCtx, []byte(`{"model":"claude-opus-4-6","max_tokens":32,"messages":[{"role":"user","content":"hi"}]}`), "claude-opus-4-6", true, false)
 	require.ErrorAs(t, err, &blocked)
-	require.Contains(t, blocked.Message, anthropic.BetaContext1M)
+	require.Contains(t, blocked.Message, protocolanthropic.BetaContext1M)
 }
 
 // TestAttemptPrepareNativeReplaySetsFlagAndBuildRequestSkipsSecondPass verifies

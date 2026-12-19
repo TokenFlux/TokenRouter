@@ -14,6 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
@@ -1144,13 +1145,13 @@ func TestSettingService_GetOpenAICodexUserAgent_Precedence(t *testing.T) {
 			gateway.SettingKeyOpenAICodexUserAgent: "",
 		}}, &config.Config{})
 
-		require.Equal(t, gateway.DefaultOpenAICodexUserAgent, svc.Gateway.GetOpenAICodexUserAgent(context.Background()))
+		require.Equal(t, clientmeta.CodexBrowserUserAgent, svc.Gateway.GetOpenAICodexUserAgent(context.Background()))
 	})
 
 	t.Run("缺失回退内置默认值", func(t *testing.T) {
 		svc := settingskit.NewComposite(&settingAntigravityUARepoStub{values: map[string]string{}}, &config.Config{})
 
-		require.Equal(t, gateway.DefaultOpenAICodexUserAgent, svc.Gateway.GetOpenAICodexUserAgent(context.Background()))
+		require.Equal(t, clientmeta.CodexBrowserUserAgent, svc.Gateway.GetOpenAICodexUserAgent(context.Background()))
 	})
 }
 

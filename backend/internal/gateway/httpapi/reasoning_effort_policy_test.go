@@ -9,6 +9,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
 
 // reasoning_effort_policy_test.go verifies that group-level policy, request
@@ -17,7 +18,7 @@ import (
 // TestPrepareTextRoute checks omitted controls, mapped names and a fallback
 // group with a different ceiling against the original client payload.
 func TestPrepareTextRoute(t *testing.T) {
-	group := &routing.Group{MaxReasoningEffort: "medium", MaxReasoningEffortOverLimit: "deny", ReasoningEffortMappings: []routing.ReasoningEffortMapping{
+	group := &routing.Group{MaxReasoningEffort: "medium", MaxReasoningEffortOverLimit: "deny", ReasoningEffortMappings: []accessview.ReasoningEffortMapping{
 		{Model: "coding", From: "high", To: "medium"}, {Model: "coding", From: "medium", To: "high"}, {Model: "coding", From: "none", To: "low"},
 	}}
 	plan := routing.Plan(routing.PlanInput{RequestedModel: "customer", GroupMapping: routing.GroupMappingResult{Mapped: true, MappedModel: "coding"}})

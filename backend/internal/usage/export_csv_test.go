@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
 
 // TestUsageExportCSVWriterUserColumnsAndFormulaNeutralization streams user-scope
@@ -97,9 +98,9 @@ func TestUsageExportCSVWriterUserColumnsAndFormulaNeutralization(t *testing.T) {
 // Hidden and unresolved groups leave a blank rate for users while visible
 // zero rates, charges and administrator rates survive serialization.
 func TestExportRateVisibility(t *testing.T) {
-	hidden := &GroupView{ID: 42}
+	hidden := &accessview.GroupConfig{ID: 42}
 	hidden.RoutingPolicy.FeaturesConfig = map[string]any{"hide_marketplace_rate_multiplier": true}
-	visible := &GroupView{ID: 43}
+	visible := &accessview.GroupConfig{ID: 43}
 	rows := []UsageLog{
 		{GroupID: &visible.ID, Group: visible, RateMultiplier: 1.25},
 		{GroupID: &hidden.ID, Group: hidden, RateMultiplier: 2.5, ActualCost: 5},
@@ -173,7 +174,7 @@ func TestUsageExportCSVWriterAdminColumnsAndDetailedTiming(t *testing.T) {
 			User:                     &UserView{Email: "+admin@example.com"},
 			APIKey:                   &KeyView{Name: "Prod Key"},
 			Provider:                 &ProviderView{Name: "Anthropic Primary"},
-			Group:                    &GroupView{Name: "Enterprise"},
+			Group:                    &accessview.GroupConfig{Name: "Enterprise"},
 			Model:                    "claude-opus",
 			RequestedModel:           "claude-opus-alias",
 			UpstreamModel:            &upstreamModel,

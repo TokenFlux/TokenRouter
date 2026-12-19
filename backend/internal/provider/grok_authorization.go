@@ -9,6 +9,7 @@ import (
 
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	wiregrok "github.com/TokenFlux/TokenRouter/internal/protocol/grok"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // grok_authorization.go exchanges Grok browser, password, SSO, and refresh
@@ -510,7 +511,7 @@ func (s *GrokAuthorization) authorizePassword(ctx context.Context, email, passwo
 		return nil, err
 	}
 	if loginResult == nil || strings.TrimSpace(loginResult.SSOToken) == "" {
-		return nil, infraerrors.New(infraerrors.CategoryBadGateway, "GROK_OAUTH_PASSWORD_LOGIN_FAILED", "grok password login did not return sso_token")
+		return nil, infraerrors.New(infraerrors.CategoryBadGateway, wiregrok.ErrCodeOAuthPasswordLoginFailed, "grok password login did not return sso_token")
 	}
 	// Exchange the temporary SSO proof through its own proxy lookup; the
 	// login
@@ -551,10 +552,10 @@ func validateGrokTokenResponse(tokenResp *wiregrok.TokenResponse) error {
 // blank. This merge supplies metadata for later credential construction and
 // leaves identity validation and persistence to their respective callers.
 func (s *GrokAuthorization) refreshProviderToken(ctx context.Context, provider *Record) (*GrokTokenInfo, error) {
-	if provider == nil || provider.Platform != PlatformGrok {
+	if provider == nil || provider.Platform != capability.PlatformGrok {
 		return nil, infraerrors.New(infraerrors.CategoryBadRequest, "GROK_OAUTH_INVALID_PROVIDER", "provider is not a Grok provider")
 	}
-	if provider.Type != ProviderTypeOAuth {
+	if provider.Type != capability.ProviderTypeOAuth {
 		return nil, infraerrors.New(infraerrors.CategoryBadRequest, "GROK_OAUTH_INVALID_PROVIDER_TYPE", "provider is not an OAuth provider")
 	}
 

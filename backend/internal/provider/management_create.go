@@ -2,6 +2,8 @@ package provider
 
 import (
 	"context"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // management_create.go creates provider batches and schedules privacy
@@ -112,11 +114,11 @@ func (s *ManagementBatch) Create(ctx context.Context, inputs []CreateProviderInp
 		// The postcreation hook receives the live returned record. Capture
 		// supported mutable values first so later privacy work owns a separate
 		// record snapshot.
-		if value.Type == ProviderTypeOAuth {
+		if value.Type == capability.ProviderTypeOAuth {
 			switch value.Platform {
-			case PlatformAntigravity:
+			case capability.PlatformAntigravity:
 				antigravity = append(antigravity, CloneRecord(value))
-			case PlatformOpenAI:
+			case capability.PlatformOpenAI:
 				openai = append(openai, CloneRecord(value))
 			}
 		}
@@ -129,8 +131,8 @@ func (s *ManagementBatch) Create(ctx context.Context, inputs []CreateProviderInp
 	// Register the privacy batches after all creation outcomes are known. Their
 	// asynchronous service requests do not participate in these completed
 	// provider writes.
-	s.scheduleCreationPrivacy(antigravity, PlatformAntigravity)
-	s.scheduleCreationPrivacy(openai, PlatformOpenAI)
+	s.scheduleCreationPrivacy(antigravity, capability.PlatformAntigravity)
+	s.scheduleCreationPrivacy(openai, capability.PlatformOpenAI)
 	return result, nil
 }
 
@@ -152,7 +154,7 @@ func (s *ManagementBatch) scheduleCreationPrivacy(values []*Record, platform str
 			// and their already reported outcomes.
 			if r := recover(); r != nil {
 				event := "batch_create_openai_privacy_panic"
-				if platform == PlatformAntigravity {
+				if platform == capability.PlatformAntigravity {
 					event = "batch_create_antigravity_privacy_panic"
 				}
 				if s.creation.Error != nil {
@@ -161,7 +163,7 @@ func (s *ManagementBatch) scheduleCreationPrivacy(values []*Record, platform str
 			}
 		}()
 		for _, value := range values {
-			if platform == PlatformAntigravity {
+			if platform == capability.PlatformAntigravity {
 				s.creation.Privacy.ForceAntigravityPrivacy(context.Background(), value)
 			} else {
 				s.creation.Privacy.ForceOpenAIPrivacy(context.Background(), value)

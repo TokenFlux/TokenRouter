@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/creative"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/settings/composite"
 	settingskit "github.com/TokenFlux/TokenRouter/internal/settings/testkit"
 )
@@ -26,7 +27,7 @@ func TestBuildSystemSettingsUpdatesCreativeModelSettings(t *testing.T) {
 		CreativeModelSettings: []creative.CreativeModelSetting{{
 			GroupID:    3,
 			Model:      "gpt-image-2",
-			Operations: []string{creative.CreativeOperationInpaint, creative.CreativeOperationGenerate},
+			Operations: []string{image.OperationInpaint, image.OperationGenerate},
 		}},
 	}, svc.Prepare)
 	require.NoError(t, err)
@@ -35,7 +36,7 @@ func TestBuildSystemSettingsUpdatesCreativeModelSettings(t *testing.T) {
 	require.Equal(t, []creative.CreativeModelSetting{{
 		GroupID:    3,
 		Model:      "gpt-image-2",
-		Operations: []string{creative.CreativeOperationGenerate, creative.CreativeOperationInpaint},
+		Operations: []string{image.OperationGenerate, image.OperationInpaint},
 	}}, persisted)
 
 	_, err = composite.Prepare(context.Background(), &composite.Snapshot{

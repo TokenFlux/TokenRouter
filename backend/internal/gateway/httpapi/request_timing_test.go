@@ -114,16 +114,16 @@ func TestTimingFramesBoundaries(t *testing.T) {
 	f := timingFrames{observe: func(data, _ string) { events = append(events, data) }}
 	f.feed([]byte("event: message\r\ndata:{\r\ndata: \"type\": \"message_start\"}\r\n\r\n"))
 	require.Len(t, events, 1)
-	require.False(t, timingVisible(events[0], ""))
+	require.False(t, timing.UsefulOutput(events[0], ""))
 	f.feed([]byte("data: {\"type\":\"response.output_text.delta\",\"delta\":\"text\"}"))
 	f.finish()
 	require.Len(t, events, 2)
-	require.True(t, timingVisible(events[1], ""))
+	require.True(t, timing.UsefulOutput(events[1], ""))
 	f.feed([]byte("data: {\"type\":\"truncated\""))
 	f.finish()
 	require.Len(t, events, 2)
 	for _, payload := range []string{`{"type":"content_block_delta","delta":{"signature":"secret"}}`, `{"type":"response.created","response":{"id":"r","model":"gpt"}}`, `{"type":"content_block_delta","delta":{"text":""}}`} {
-		require.False(t, timingVisible(payload, ""), payload)
+		require.False(t, timing.UsefulOutput(payload, ""), payload)
 	}
 }
 
@@ -397,10 +397,10 @@ func TestTextRequestTimingCompositeCompressedRead(t *testing.T) {
 // inconsistent Grok ping headers. Real payload types win over header hints,
 // while generated empty deltas cannot establish a response-data timestamp.
 func TestTimingDataEventDistinguishesKeepaliveFrames(t *testing.T) {
-	require.False(t, timingDataEvent(`{"type":"content_block_delta","delta":{"type":"text_delta","text":""}}`, "content_block_delta"))
-	require.False(t, timingDataEvent(`{"type":"ping"}`, "ping"))
-	require.True(t, timingDataEvent(`{"type":"response.output_text.delta","delta":"hello"}`, "ping"))
-	require.True(t, timingDataEvent(`{"type":"message_start"}`, "message_start"))
+	require.False(t, timing.DataEvent(`{"type":"content_block_delta","delta":{"type":"text_delta","text":""}}`, "content_block_delta"))
+	require.False(t, timing.DataEvent(`{"type":"ping"}`, "ping"))
+	require.True(t, timing.DataEvent(`{"type":"response.output_text.delta","delta":"hello"}`, "ping"))
+	require.True(t, timing.DataEvent(`{"type":"message_start"}`, "message_start"))
 }
 
 // TestTimingLocalFailureDoesNotFlushUpstream records a queue-only Responses failure.

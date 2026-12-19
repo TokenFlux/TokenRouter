@@ -1,6 +1,10 @@
 package provider
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
+)
 
 // usage_copy.go copies upstream usage results while retaining selected
 // relationships between their display and internal fields.
@@ -59,7 +63,7 @@ func CloneUpstreamUsageResult(value *UpstreamUsageQueryResult) *UpstreamUsageQue
 // cloneUsageAmount copies an optional amount and its used, total and remaining
 // pointers. Nil input returns nil; the source remains stable while the copy is
 // constructed for a query waiter.
-func cloneUsageAmount(value *UpstreamUsageAmount) *UpstreamUsageAmount {
+func cloneUsageAmount(value *usageview.UpstreamUsageAmount) *usageview.UpstreamUsageAmount {
 	if value == nil {
 		return nil
 	}
@@ -73,7 +77,7 @@ func cloneUsageAmount(value *UpstreamUsageAmount) *UpstreamUsageAmount {
 // cloneUsageLimits copies a window slice and each amount and reset pointer. Nil
 // and empty slices retain their distinction, and callers keep the source slice
 // stable throughout copying.
-func cloneUsageLimits(value []UpstreamUsageLimit) []UpstreamUsageLimit {
+func cloneUsageLimits(value []usageview.UpstreamUsageLimit) []usageview.UpstreamUsageLimit {
 	out := slices.Clone(value)
 	for i := range out {
 		out[i].Used = clonePointer(out[i].Used)
@@ -87,7 +91,7 @@ func cloneUsageLimits(value []UpstreamUsageLimit) []UpstreamUsageLimit {
 // cloneUsageSubscription copies an optional subscription, its remaining and
 // expiry pointers, and its nested windows. Nil input returns nil; the caller
 // keeps these source values stable during copying.
-func cloneUsageSubscription(value *UpstreamUsageSubscription) *UpstreamUsageSubscription {
+func cloneUsageSubscription(value *usageview.UpstreamUsageSubscription) *usageview.UpstreamUsageSubscription {
 	if value == nil {
 		return nil
 	}

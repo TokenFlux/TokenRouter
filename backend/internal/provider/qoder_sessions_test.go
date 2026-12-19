@@ -8,12 +8,14 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // qoderSessionTestProvider returns a fresh PAT-backed Qoder COSY record for
 // lifecycle fixtures.
 func qoderSessionTestProvider() *Record {
-	return &Record{ID: 17, Platform: PlatformQoder, Type: ProviderTypeCosy, Credentials: map[string]any{"pat": "fixture"}}
+	return &Record{ID: 17, Platform: capability.PlatformQoder, Type: capability.ProviderTypeCosy, Credentials: map[string]any{"pat": "fixture"}}
 }
 
 // TestQoderSessionsCallerCancelKeepsSharedBuild cancels the first waiter while

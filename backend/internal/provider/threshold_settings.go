@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // threshold_settings.go validates platform scheduling thresholds and caches
@@ -50,12 +51,12 @@ const (
 // usage-window settings and evaluation. Keep its shared slice stable while
 // validators, parsers, and evaluators read it.
 var AllowedSchedulingThresholdPlatforms = []string{
-	PlatformOpenAI,
-	PlatformAnthropic,
-	PlatformGrok,
-	PlatformKimi,
-	PlatformZhipu,
-	PlatformMinimax,
+	capability.PlatformOpenAI,
+	capability.PlatformAnthropic,
+	capability.PlatformGrok,
+	capability.PlatformKimi,
+	capability.PlatformZhipu,
+	capability.PlatformMinimax,
 }
 
 // cachedProviderSchedulingThresholds holds an immutable platform map and its
@@ -74,9 +75,9 @@ type cachedProviderSchedulingThresholds struct {
 // or credential override supplies it.
 func DefaultProviderSchedulingThresholds() map[string]int {
 	return map[string]int{
-		PlatformOpenAI:    100,
-		PlatformAnthropic: 100,
-		PlatformGrok:      100,
+		capability.PlatformOpenAI:    100,
+		capability.PlatformAnthropic: 100,
+		capability.PlatformGrok:      100,
 	}
 }
 

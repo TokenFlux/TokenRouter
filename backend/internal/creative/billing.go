@@ -225,7 +225,7 @@ func BuildHoldCommand(run *CreativeRun, requestID string, actualBaseAmount float
 	}
 	var baseAmount float64
 	switch NormalizeCreativePricingMode(run.PricingMode) {
-	case CreativePricingModeToken, CreativePricingModePerRequest:
+	case string(pricing.BillingModeToken), string(pricing.BillingModePerRequest):
 		// Token and per-request snapshots store the run's full unmultiplied base
 		// hold in BaseUnitPrice, independent of output or GIF frame counts.
 		baseAmount = math.Max(run.BaseUnitPrice, 0)
@@ -297,7 +297,7 @@ func (funding Funding) Reserve(ctx context.Context, run *CreativeRun) error {
 	result, err := funding.Store.Reserve(ctx, cmd)
 	if err != nil {
 		if errors.Is(err, billing.ErrTaskInsufficientBalance) {
-			return ErrCreativeInsufficientBalance
+			return billing.ErrTaskInsufficientBalance
 		}
 		if errors.Is(err, billing.ErrAPIKeyQuotaExhausted) || errors.Is(err, billing.ErrAPIKeyRateLimit5hExceeded) || errors.Is(err, billing.ErrAPIKeyRateLimit1dExceeded) ||
 			errors.Is(err, billing.ErrAPIKeyRateLimit7dExceeded) || errors.Is(err, billing.ErrTeamMemberDailyExceeded) || errors.Is(err, billing.ErrTeamMemberWeeklyExceeded) ||
@@ -339,7 +339,7 @@ func (funding Funding) Capture(ctx context.Context, run *CreativeRun, successCou
 	var actualBase float64
 	allowOverage := false
 	switch NormalizeCreativePricingMode(run.PricingMode) {
-	case CreativePricingModeToken:
+	case string(pricing.BillingModeToken):
 		if successCount > 0 {
 			if run.ActualBaseAmountUSD != nil {
 				actualBase = math.Max(*run.ActualBaseAmountUSD, 0)
@@ -348,7 +348,7 @@ func (funding Funding) Capture(ctx context.Context, run *CreativeRun, successCou
 			}
 			allowOverage = actualBase > 0
 		}
-	case CreativePricingModePerRequest:
+	case string(pricing.BillingModePerRequest):
 		if successCount > 0 {
 			actualBase = math.Max(run.BaseUnitPrice, 0)
 		}

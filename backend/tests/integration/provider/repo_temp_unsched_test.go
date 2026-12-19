@@ -49,7 +49,7 @@ func TestProviderRepository_ResetQuotaUsedAndClearRateLimitCooldown_NoRowsAffect
 
 	err := repo.ResetQuotaUsedAndClearRateLimitCooldown(context.Background(), 42)
 
-	require.ErrorIs(t, err, provider.ErrProviderNotFound)
+	require.ErrorIs(t, err, billing.ErrProviderNotFound)
 	require.Len(t, exec.execQueries, 1)
 	require.Contains(t, exec.execQueries[0], "UPDATE providers")
 	require.NotContains(t, strings.Join(exec.execQueries, "\n"), "scheduler_outbox")

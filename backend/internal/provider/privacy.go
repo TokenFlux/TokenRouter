@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // privacy.go performs upstream privacy maintenance and conditionally saves the
@@ -127,7 +129,7 @@ func ShouldSkipOpenAIPrivacyEnsure(extra map[string]any) bool {
 	// Such values become an empty mode, which suppresses another ensure request.
 	mode, _ := raw.(string)
 	mode = strings.TrimSpace(mode)
-	return mode != PrivacyModeFailed && mode != PrivacyModeCFBlocked
+	return mode != openai.PrivacyModeFailed && mode != openai.PrivacyModeCFBlocked
 }
 
 // ApplyAntigravityPrivacyMode replaces a record's Extra map with a shallow copy
@@ -181,10 +183,10 @@ func (s *PrivacyService) proxyURL(ctx context.Context, value *Record) (string, b
 // local Extra changes follow successful writes, with OpenAI ensure and refresh
 // leaving local application to their surrounding maintenance paths.
 func (s *PrivacyService) apply(ctx context.Context, value *Record, platform string, operation privacyOperation) string {
-	if s == nil || value == nil || value.Platform != platform || value.Type != ProviderTypeOAuth {
+	if s == nil || value == nil || value.Platform != platform || value.Type != capability.ProviderTypeOAuth {
 		return ""
 	}
-	if platform == PlatformOpenAI {
+	if platform == capability.PlatformOpenAI {
 		if s.options.OpenAI == nil {
 			return ""
 		}
@@ -220,7 +222,7 @@ func (s *PrivacyService) apply(ctx context.Context, value *Record, platform stri
 		return ""
 	}
 	var mode string
-	if platform == PlatformOpenAI {
+	if platform == capability.PlatformOpenAI {
 		mode = s.options.OpenAI(ctx, token, proxyURL)
 	} else {
 		project, _ := value.Credentials["project_id"].(string)
@@ -247,14 +249,14 @@ func (s *PrivacyService) apply(ctx context.Context, value *Record, platform stri
 	// observed string on write errors while applying Antigravity Extra only after success.
 	if operation == privacyRefresh {
 		failure, success := "token_refresh.update_privacy_mode_failed", "token_refresh.privacy_mode_set"
-		if platform == PlatformAntigravity {
+		if platform == capability.PlatformAntigravity {
 			failure = "token_refresh.update_antigravity_privacy_mode_failed"
 			success = "token_refresh.antigravity_privacy_mode_set"
 		}
 		if err != nil {
 			s.options.Warn(failure, "provider_id", value.ID, "error", err)
 		} else {
-			if platform == PlatformAntigravity {
+			if platform == capability.PlatformAntigravity {
 				ApplyAntigravityPrivacyMode(value, mode)
 			}
 			s.options.Info(success, "provider_id", value.ID, "privacy_mode", mode)
@@ -263,14 +265,14 @@ func (s *PrivacyService) apply(ctx context.Context, value *Record, platform stri
 	}
 	// OpenAI ensure returns its observation after attempting persistence. Keep the
 	// borrowed Extra unchanged even when storage accepts the mode or reports an error.
-	if platform == PlatformOpenAI && operation == privacyEnsure {
+	if platform == capability.PlatformOpenAI && operation == privacyEnsure {
 		return mode
 	}
 	// Administrative write failures retain the upstream observation as the result,
 	// while the diagnostic records why that mode was not confirmed in storage.
 	if err != nil {
 		message := "update_antigravity_privacy_mode_failed: provider_id=%d err=%v"
-		if platform == PlatformOpenAI {
+		if platform == capability.PlatformOpenAI {
 			message = "force_update_openai_privacy_mode_failed: provider_id=%d err=%v"
 		} else if operation == privacyForce {
 			message = "force_update_antigravity_privacy_mode_failed: provider_id=%d err=%v"
@@ -280,7 +282,7 @@ func (s *PrivacyService) apply(ctx context.Context, value *Record, platform stri
 	}
 	// Local administrative state follows an accepted write. Antigravity replaces
 	// Extra's top-level map; OpenAI force edits its existing map under caller synchronization.
-	if platform == PlatformAntigravity {
+	if platform == capability.PlatformAntigravity {
 		ApplyAntigravityPrivacyMode(value, mode)
 	} else {
 		if value.Extra == nil {
@@ -297,7 +299,7 @@ func (s *PrivacyService) apply(ctx context.Context, value *Record, platform stri
 // Requests that reach registration require a nonnil ctx; keep v stable through
 // observation and conditional persistence.
 func (s *PrivacyService) EnsureOpenAIPrivacy(ctx context.Context, v *Record) string {
-	return s.apply(ctx, v, PlatformOpenAI, privacyEnsure)
+	return s.apply(ctx, v, capability.PlatformOpenAI, privacyEnsure)
 }
 
 // ForceOpenAIPrivacy requests a fresh OpenAI OAuth mode even when one is stored.
@@ -306,7 +308,7 @@ func (s *PrivacyService) EnsureOpenAIPrivacy(ctx context.Context, v *Record) str
 // Supply a nonnil ctx for registered work and keep v stable during the request.
 // Synchronize access to v.Extra when the successful write is applied locally.
 func (s *PrivacyService) ForceOpenAIPrivacy(ctx context.Context, v *Record) string {
-	return s.apply(ctx, v, PlatformOpenAI, privacyForce)
+	return s.apply(ctx, v, capability.PlatformOpenAI, privacyForce)
 }
 
 // EnsureAntigravityPrivacy reuses the exact recorded privacy_set mode or requests
@@ -315,7 +317,7 @@ func (s *PrivacyService) ForceOpenAIPrivacy(ctx context.Context, v *Record) stri
 // a shallow replacement of local Extra. Request registration requires a nonnil
 // ctx, and v stays stable during observation; synchronize the local map replacement.
 func (s *PrivacyService) EnsureAntigravityPrivacy(ctx context.Context, v *Record) string {
-	return s.apply(ctx, v, PlatformAntigravity, privacyEnsure)
+	return s.apply(ctx, v, capability.PlatformAntigravity, privacyEnsure)
 }
 
 // ForceAntigravityPrivacy requests a fresh Antigravity OAuth mode regardless of
@@ -324,7 +326,7 @@ func (s *PrivacyService) EnsureAntigravityPrivacy(ctx context.Context, v *Record
 // unchanged. Stopped or canceled observations return empty. Registered work
 // requires a nonnil ctx and stable v; synchronize the successful Extra replacement.
 func (s *PrivacyService) ForceAntigravityPrivacy(ctx context.Context, v *Record) string {
-	return s.apply(ctx, v, PlatformAntigravity, privacyForce)
+	return s.apply(ctx, v, capability.PlatformAntigravity, privacyForce)
 }
 
 // RefreshOpenAIPrivacy retries eligible OpenAI OAuth privacy observations after
@@ -332,7 +334,7 @@ func (s *PrivacyService) ForceAntigravityPrivacy(ctx context.Context, v *Record)
 // returned mode and leaves local Extra unchanged. Supply a nonnil ctx when a
 // request needs registration and keep v stable until observation and writing finish.
 func (s *PrivacyService) RefreshOpenAIPrivacy(ctx context.Context, v *Record) {
-	s.apply(ctx, v, PlatformOpenAI, privacyRefresh)
+	s.apply(ctx, v, capability.PlatformOpenAI, privacyRefresh)
 }
 
 // RefreshAntigravityPrivacy retries Antigravity OAuth privacy maintenance when
@@ -341,7 +343,7 @@ func (s *PrivacyService) RefreshOpenAIPrivacy(ctx context.Context, v *Record) {
 // canceled and identity-conflicting results. Registration requires a nonnil ctx;
 // keep v stable during the request and synchronize a successful local Extra replacement.
 func (s *PrivacyService) RefreshAntigravityPrivacy(ctx context.Context, v *Record) {
-	s.apply(ctx, v, PlatformAntigravity, privacyRefresh)
+	s.apply(ctx, v, capability.PlatformAntigravity, privacyRefresh)
 }
 
 // StopContext rejects new request registration, cancels active observations, and

@@ -8,6 +8,10 @@ import (
 	"time"
 
 	"golang.org/x/sync/errgroup"
+
+	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // oauth_usage_service.go dispatches OAuth usage queries and combines their
@@ -89,7 +93,7 @@ type OAuthUsageOptions struct {
 	// Anthropic is required on active cache misses and receives the leader
 	// context. Return nonnil typed data on success and keep its nested observation
 	// stable through copying.
-	Anthropic func(context.Context, *Record) (*ClaudeUsageResponse, error)
+	Anthropic func(context.Context, *Record) (*anthropic.ClaudeUsageResponse, error)
 	// OpenAIQuotaPause is required after nil-error OpenAI OAuth display. It
 	// observes or mutates quota pause display before conditional credential-error
 	// recovery, including when probes were suppressed.
@@ -130,7 +134,7 @@ type oauthAPIFlightResult struct {
 	// Response retains the shared successful typed observation for display
 	// copying. A nil successful upstream callback is unusable on the active
 	// display path.
-	Response *ClaudeUsageResponse // successful upstream quota observation
+	Response *anthropic.ClaudeUsageResponse // successful upstream quota observation
 	// Err remains the same diagnostic object in the flight and negative cache.
 	// Callers treat it as immutable while queries share or retain that failure.
 	Err      error  // shared active-query failure result
@@ -262,7 +266,7 @@ func (s *OAuthUsageService) GetUsageForProvider(ctx context.Context, provider *R
 	providerID := provider.ID
 	identity := UsageCacheIdentity(provider)
 
-	if provider.Platform == PlatformOpenAI && provider.Type == ProviderTypeOAuth {
+	if provider.Platform == capability.PlatformOpenAI && provider.Type == capability.ProviderTypeOAuth {
 		usage, err := s.GetOpenAIUsage(ctx, provider, forceProbe)
 		if err == nil {
 			s.options.OpenAIQuotaPause(ctx, provider, usage)
@@ -271,7 +275,7 @@ func (s *OAuthUsageService) GetUsageForProvider(ctx context.Context, provider *R
 		return usage, err
 	}
 
-	if provider.Platform == PlatformGemini {
+	if provider.Platform == capability.PlatformGemini {
 		usage, err := s.GetGeminiUsage(ctx, provider)
 		if err == nil {
 			s.recoverProviderError(ctx, provider)
@@ -279,7 +283,7 @@ func (s *OAuthUsageService) GetUsageForProvider(ctx context.Context, provider *R
 		return usage, err
 	}
 
-	if provider.Platform == PlatformAntigravity {
+	if provider.Platform == capability.PlatformAntigravity {
 		usage, err := s.GetAntigravityUsage(ctx, provider, forceProbe)
 		if err == nil {
 			s.recoverProviderError(ctx, provider)
@@ -287,7 +291,7 @@ func (s *OAuthUsageService) GetUsageForProvider(ctx context.Context, provider *R
 		return usage, err
 	}
 
-	if provider.Platform == PlatformGrok {
+	if provider.Platform == capability.PlatformGrok {
 		usage, err := s.GetGrokUsage(ctx, provider, forceProbe)
 		if err == nil && usage != nil && usage.Error == "" {
 			s.recoverProviderError(ctx, provider)
@@ -295,7 +299,7 @@ func (s *OAuthUsageService) GetUsageForProvider(ctx context.Context, provider *R
 		return usage, err
 	}
 
-	if provider.Platform == PlatformQoder {
+	if provider.Platform == capability.PlatformQoder {
 		usage, err := s.GetQoderUsage(ctx, provider, forceProbe)
 		if err == nil && (usage == nil || (usage.Error == "" && usage.ErrorCode == "")) {
 			s.recoverProviderError(ctx, provider)
@@ -307,7 +311,7 @@ func (s *OAuthUsageService) GetUsageForProvider(ctx context.Context, provider *R
 	// Remaining OAuth rows reach the configured Anthropic callback without a
 	// platform or profile-scope check here; callers supply applicable credentials.
 	if provider.CanGetUsage() {
-		var apiResp *ClaudeUsageResponse
+		var apiResp *anthropic.ClaudeUsageResponse
 
 		// Match cached identity before applying separate success/error lifetimes so a
 		// stored failure from replaced credentials cannot become the new caller's
@@ -422,7 +426,7 @@ func (s *OAuthUsageService) GetUsageForProvider(ctx context.Context, provider *R
 	// Estimate setup-token display from stored session data because this remaining
 	// path cannot issue the active profile usage query. Local totals still use
 	// the separate statistics dependency and cache.
-	if provider.Type == ProviderTypeSetupToken {
+	if provider.Type == capability.ProviderTypeSetupToken {
 		usage := EstimateSetupTokenUsage(provider, s.options.Now)
 		s.stats.AddWindowStats(ctx, provider, usage)
 		return usage, nil
@@ -528,7 +532,7 @@ func (s *OAuthUsageService) GetUsageBatch(ctx context.Context, providerIDs []int
 		provider := providersByID[id]
 		if provider == nil {
 			mu.Lock()
-			errorsByProvider[id] = ErrProviderNotFound.Error()
+			errorsByProvider[id] = billing.ErrProviderNotFound.Error()
 			mu.Unlock()
 			continue
 		}

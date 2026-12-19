@@ -9,6 +9,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // TestExtractGrokResponsesReasoningEffortSupportsOpenAICompatibleField supplies
@@ -437,8 +438,8 @@ func TestResolveAttemptForEffortClearsPriorEffort(t *testing.T) {
 	})
 	snapshot := provider.ProviderSnapshot{
 		ID:               42,
-		Platform:         provider.PlatformAnthropic,
-		Type:             provider.ProviderTypeAPIKey,
+		Platform:         capability.PlatformAnthropic,
+		Type:             capability.ProviderTypeAPIKey,
 		EnabledProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages},
 		ModelPolicy: provider.NewModelRoutingSnapshotWithEffort(
 			map[string]string{"claude-opus-5-5": "claude-opus-5-5-default"},

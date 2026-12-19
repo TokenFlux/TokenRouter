@@ -162,8 +162,8 @@ func buildSchedulerMetadataProvider(provider providercore.Record) providercore.R
 		SessionWindowStatus:      provider.SessionWindowStatus,
 		ProviderGroups:           filterSchedulerProviderGroups(provider.ProviderGroups),
 		GroupIDs:                 filterSchedulerGroupIDs(provider.GroupIDs, provider.ProviderGroups),
-		Credentials:              filterSchedulerCredentials(provider.Credentials),
-		Extra:                    filterSchedulerExtra(provider.Extra),
+		Credentials:              providercore.FilterSchedulerCredentials(provider.Credentials),
+		Extra:                    providercore.FilterSchedulerExtra(provider.Extra),
 		Now:                      provider.Now,
 		LoadLocation:             provider.LoadLocation,
 	}
@@ -238,18 +238,4 @@ func filterSchedulerGroupIDs(groupIDs []int64, providerGroups []providercore.Gro
 		return nil
 	}
 	return filtered
-}
-
-// filterSchedulerCredentials delegates pre-hydration credential selection to
-// providercore.FilterSchedulerCredentials so snapshot filtering and provider
-// field policy stay synchronized.
-func filterSchedulerCredentials(credentials map[string]any) map[string]any {
-	return providercore.FilterSchedulerCredentials(credentials)
-}
-
-// filterSchedulerExtra delegates pre-hydration Extra selection to
-// providercore.FilterSchedulerExtra so snapshot filtering and provider field
-// policy stay synchronized.
-func filterSchedulerExtra(extra map[string]any) map[string]any {
-	return providercore.FilterSchedulerExtra(extra)
 }

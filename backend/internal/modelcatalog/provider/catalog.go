@@ -117,7 +117,7 @@ func (s *Service) ModelAttributes(model string) modelcatalog.Attributes {
 // opposite layering order so custom fields can override embedded defaults.
 // Both paths are validated before return, and price diagnostics record orphan
 // cache tiers or one-sided context surcharges for administrative inspection.
-func (s *Service) buildModelsCatalog(body []byte) (*modelcatalog.Catalog, map[string]*CatalogModelPricing, pricing.OperationPrices, error) {
+func (s *Service) buildModelsCatalog(body []byte) (*modelcatalog.Catalog, map[string]*pricing.CatalogModelPricing, pricing.OperationPrices, error) {
 	catalog, err := modelcatalog.ParseV2(body)
 	if err != nil {
 		return nil, nil, pricing.OperationPrices{}, err
@@ -154,7 +154,7 @@ func (s *Service) buildModelsCatalog(body []byte) (*modelcatalog.Catalog, map[st
 		return nil, nil, pricing.OperationPrices{}, err
 	}
 	if len(raw) == 0 {
-		return catalog, map[string]*CatalogModelPricing{}, defaults, nil
+		return catalog, map[string]*pricing.CatalogModelPricing{}, defaults, nil
 	}
 	prices, diagnostics, err := pricing.ParsePricingEntries(raw)
 	if validationErr := diagnostics.ValidationError(); validationErr != nil {
@@ -167,7 +167,7 @@ func (s *Service) buildModelsCatalog(body []byte) (*modelcatalog.Catalog, map[st
 		return nil, nil, pricing.OperationPrices{}, err
 	}
 	if prices == nil {
-		prices = map[string]*CatalogModelPricing{}
+		prices = map[string]*pricing.CatalogModelPricing{}
 	}
 	warnOrphanCacheTierFields(diagnostics.OrphanCacheTiers)
 	warnLopsidedLongContextLadders(diagnostics.LopsidedLadders)
@@ -332,7 +332,7 @@ func mergePricingSupplement(raw map[string]json.RawMessage, model string, entry 
 // together.
 func (s *Service) publishModelsCatalog(body []byte, updated time.Time, persist bool) error {
 	var catalog *modelcatalog.Catalog
-	var prices map[string]*CatalogModelPricing
+	var prices map[string]*pricing.CatalogModelPricing
 	var fingerprint string
 	var defaults pricing.OperationPrices
 	// Compare content samples around each build to detect observed supplement

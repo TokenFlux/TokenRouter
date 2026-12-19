@@ -8,6 +8,7 @@ import (
 	dbent "github.com/TokenFlux/TokenRouter/ent"
 	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // refresh_failure.go applies background refresh failures to the matching
@@ -101,7 +102,7 @@ func (r *ProviderStore) ApplyOAuthRefreshFailure(ctx context.Context, version pr
 // Borrowed transactions leave their final commit and publication to the outer
 // owner.
 func (r *ProviderStore) ClearAntigravityRefreshRequest(ctx context.Context, version provider.CredentialVersion) (bool, error) {
-	if version.Platform != provider.PlatformAntigravity || version.Type != provider.ProviderTypeOAuth {
+	if version.Platform != capability.PlatformAntigravity || version.Type != capability.ProviderTypeOAuth {
 		return false, nil
 	}
 	applied, committed, err := (CredentialRefreshStore{Client: r.client, Persist: func(ctx context.Context, id int64, _ map[string]any) error {

@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // TestCodexProviderIndexDoesNotMatchDifferentUsersInSameChatGPTAccount
@@ -336,7 +338,7 @@ func TestCodexAgentIdentityIndexSeparatesTeamsForSameUser(t *testing.T) {
 	existing := Record{
 		ID: 1,
 		Credentials: map[string]any{
-			"auth_mode":          OpenAIAuthModeAgentIdentity,
+			"auth_mode":          capability.OpenAIAuthModeAgentIdentity,
 			"chatgpt_account_id": "team-a",
 			"chatgpt_user_id":    "same-user",
 			"agent_runtime_id":   "runtime-a",

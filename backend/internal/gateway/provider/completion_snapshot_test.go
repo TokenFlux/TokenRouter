@@ -11,6 +11,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // TestCompletionKeySnapshotPreservesSourceGroup captures a Key twice while
@@ -41,16 +42,16 @@ func TestCompletionProviderCapturesIndependentPolicies(t *testing.T) {
 		explicitPrice  bool   // alias needs configured pricing
 		resetForbidden bool   // successful usage resets counter
 	}{
-		{providercore.PlatformOpenAI, false, true},
-		{providercore.PlatformKimi, true, true},
-		{providercore.PlatformZhipu, true, true},
-		{providercore.PlatformDeepseek, true, true},
-		{providercore.PlatformOpenCode, false, false},
-		{providercore.PlatformAnthropic, false, false},
+		{capability.PlatformOpenAI, false, true},
+		{capability.PlatformKimi, true, true},
+		{capability.PlatformZhipu, true, true},
+		{capability.PlatformDeepseek, true, true},
+		{capability.PlatformOpenCode, false, false},
+		{capability.PlatformAnthropic, false, false},
 	}
 	for _, test := range cases {
 		t.Run(test.platform, func(t *testing.T) {
-			snapshot := ProjectCompletionProvider(&providercore.Record{Platform: test.platform, Type: providercore.ProviderTypeAPIKey})
+			snapshot := ProjectCompletionProvider(&providercore.Record{Platform: test.platform, Type: capability.ProviderTypeAPIKey})
 			require.Equal(t, test.explicitPrice, snapshot.RequiresExplicitClaudePricing)
 			require.Equal(t, test.resetForbidden, snapshot.ResetForbiddenCounterOnSuccess)
 		})
@@ -76,7 +77,7 @@ func TestProjectCompletionResultPreservesMultimodalImageInputTokens(t *testing.T
 	openAIProjected := ProjectOpenAICompletionResult(&gatewayexecution.Observation{
 		ModelIdentity: gatewayexecution.ModelIdentity{Model: "gemini-3.1-flash-image"},
 		Accounting:    protocol.InputDisjoint, UsageState: protocol.UsageValid, NativeUsage: &native,
-	}, &providercore.Record{Platform: providercore.PlatformGemini})
+	}, &providercore.Record{Platform: capability.PlatformGemini})
 	require.NotNil(t, openAIProjected)
 	require.Equal(t, 320, openAIProjected.Usage.ImageInputTokens)
 	require.Equal(t, 128, openAIProjected.Usage.ImageCacheReadTokens)
@@ -85,7 +86,7 @@ func TestProjectCompletionResultPreservesMultimodalImageInputTokens(t *testing.T
 	messagesProjected := ProjectMessagesCompletionResult(&gatewayexecution.NativeResult{
 		Model: "gemini-3.1-flash-image",
 		Usage: native,
-	}, &providercore.Record{Platform: providercore.PlatformGemini})
+	}, &providercore.Record{Platform: capability.PlatformGemini})
 	require.NotNil(t, messagesProjected)
 	require.Equal(t, 320, messagesProjected.Usage.ImageInputTokens)
 	require.Equal(t, 128, messagesProjected.Usage.ImageCacheReadTokens)

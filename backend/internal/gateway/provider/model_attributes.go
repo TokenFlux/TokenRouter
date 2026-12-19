@@ -18,12 +18,12 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/antigravity"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/ollama"
@@ -131,7 +131,7 @@ func ExecutionModelResolution(ctx context.Context, value *ExecutionProvider, mod
 // Claude signatures from Gemini models and omitting tokens on passback and
 // count_tokens routes. StripEffort consults the pre-mapped route model so
 // convert preserves Info().Effort for billing before clearing outgoing wire effort.
-func ConversionDialect(ctx context.Context, target *ExecutionProvider, result modelrules.Resolution, upstream protocol.ProtocolID) convert.Dialect {
+func ConversionDialect(ctx context.Context, target *ExecutionProvider, result modelrules.Resolution, upstream protocol.ProtocolID) ir.Dialect {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -198,18 +198,18 @@ func ConversionDialect(ctx context.Context, target *ExecutionProvider, result mo
 		toolNameMaxBytes = messagesToolNameMaxBytes
 	}
 
-	reasoningHistory := convert.HistoryNone
+	reasoningHistory := ir.HistoryNone
 	if upstream == protocol.ProtocolOpenAIChatCompletions ||
 		(upstream == protocol.ProtocolAnthropicMessages && result.Rules.SignatureMode == "passback") {
-		reasoningHistory = convert.HistoryToolTurns
+		reasoningHistory = ir.HistoryToolTurns
 	}
 
-	schemaDialect := convert.SchemaJSONSchema
+	schemaDialect := ir.SchemaJSONSchema
 	switch {
 	case platform == "antigravity":
-		schemaDialect = convert.SchemaAntigravity
+		schemaDialect = ir.SchemaAntigravity
 	case upstream == protocol.ProtocolGeminiGenerateContent || platform == "gemini":
-		schemaDialect = convert.SchemaGemini
+		schemaDialect = ir.SchemaGemini
 	}
 
 	attrs := result.Attributes
@@ -247,7 +247,7 @@ func ConversionDialect(ctx context.Context, target *ExecutionProvider, result mo
 		}
 	}
 
-	reasoning := (convert.ReasoningCapabilities{
+	reasoning := (ir.ReasoningCapabilities{
 		ControlsKnown:  attrs.ReasoningOptions != nil,
 		Supported:      attrs.Reasoning,
 		Toggle:         attrs.HasReasoningOption("toggle"),
@@ -312,11 +312,11 @@ func ConversionDialect(ctx context.Context, target *ExecutionProvider, result mo
 		// thoughtSignature placeholders, whereas Gemini and Antigravity gemini-*
 		// routes need them on unsigned step-leading calls.
 		if platform != "antigravity" || strings.HasPrefix(antigravityModel, "gemini-") {
-			placeholderToken = gemini.DummyThoughtSignature
+			placeholderToken = protocol.DummyThoughtSignature
 		}
 	}
 
-	return convert.Dialect{
+	return ir.Dialect{
 		Name:                name,
 		ProviderID:          providerID,
 		Tools:               conversionTools(target, routeTarget.ServiceID(), platform, providerType, upstream),
@@ -334,8 +334,8 @@ func ConversionDialect(ctx context.Context, target *ExecutionProvider, result mo
 		AllowBillingHeader:  upstream == protocol.ProtocolQoderChat,
 		PlaceholderToken:    placeholderToken,
 
-		GoogleSearchStandaloneOnly: upstream == protocol.ProtocolGeminiGenerateContent && platform == providercore.PlatformGemini && googleSearchStandaloneOnly(target, shortModel),
-		PreserveSearchToolMode:     upstream == protocol.ProtocolGeminiGenerateContent && (platform == providercore.PlatformAntigravity || platform == providercore.PlatformOpenCode),
+		GoogleSearchStandaloneOnly: upstream == protocol.ProtocolGeminiGenerateContent && platform == capability.PlatformGemini && googleSearchStandaloneOnly(target, shortModel),
+		PreserveSearchToolMode:     upstream == protocol.ProtocolGeminiGenerateContent && (platform == capability.PlatformAntigravity || platform == capability.PlatformOpenCode),
 	}
 }
 
@@ -481,23 +481,23 @@ func conversionTools(
 	platform string,
 	providerType string,
 	upstream protocol.ProtocolID,
-) convert.ToolSupport {
+) ir.ToolSupport {
 	switch upstream {
 	case protocol.ProtocolOpenAIResponses, protocol.ProtocolResponsesWebSocket:
 		if platform == "openai" && (providerType == "oauth" || providerType == "setup-token") {
-			return convert.ToolSupportAllResponses
+			return ir.ToolSupportAllResponses
 		}
 		if platform == "grok" {
-			return convert.ToolSupportFunction | convert.ToolSupportHostedWebSearch
+			return ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch
 		}
 		// Official OpenAI API Key, xAI, and generic OpenAI relays accept hosted
 		// {"type":"web_search"} while lowering custom, namespace, and tool_search items;
 		// DeepSeek and MiniMax hosts accept standard function declarations only.
 		if platform == "openai" {
 			if serviceID == "deepseek" || strings.HasPrefix(serviceID, "minimax") {
-				return convert.ToolSupportFunction
+				return ir.ToolSupportFunction
 			}
-			return convert.ToolSupportFunction | convert.ToolSupportHostedWebSearch
+			return ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch
 		}
 		protoRecord := ExecutionProtocolRecord(target)
 		if protoRecord == nil && (platform != "" || providerType != "") {
@@ -507,15 +507,15 @@ func conversionTools(
 			Record:   protoRecord,
 			Protocol: protocol.ProtocolOpenAIResponses,
 		}).RequiresResponsesClientToolEncoding() {
-			return convert.ToolSupportFunction
+			return ir.ToolSupportFunction
 		}
-		return convert.ToolSupportAllResponses
+		return ir.ToolSupportAllResponses
 
 	case protocol.ProtocolAnthropicMessages, protocol.ProtocolGeminiGenerateContent:
-		return convert.ToolSupportFunction | convert.ToolSupportHostedWebSearch
+		return ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch
 
 	default:
-		return convert.ToolSupportFunction
+		return ir.ToolSupportFunction
 	}
 }
 

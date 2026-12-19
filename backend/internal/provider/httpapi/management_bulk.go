@@ -95,7 +95,7 @@ func (h *ManagementHandler) BulkUpdate(c *gin.Context) {
 	}
 	// Normalize managed request-rate input before the core validates target
 	// configuration, keeping its persisted base_rpm within the supported integer range.
-	SanitizeExtraBaseRPM(req.Extra)
+	providercore.SanitizeManagedBaseRPM(req.Extra)
 	if err := providercore.ValidateUpstreamRequestIDHeaderExtra(req.Extra); err != nil {
 		response.ErrorFrom(c, err)
 		return

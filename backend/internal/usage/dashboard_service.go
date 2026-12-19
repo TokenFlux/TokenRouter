@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
+	"github.com/TokenFlux/TokenRouter/internal/settings/preaggregation"
 )
 
 // dashboard_service.go serves dashboard statistics and coordinates cached
@@ -187,7 +188,7 @@ func (s *DashboardService) SetPreAggregationSettings(settings AggregationSetting
 	}
 	s.preAggregation = settings
 	if settings != nil {
-		settings.RegisterListener(func(previous, next PreAggregationSettings) {
+		settings.RegisterListener(func(previous, next preaggregation.PreAggregationSettings) {
 			if previous.Usage != next.Usage {
 				s.runBackground("service/dashboard_service.go:SetPreAggregationSettings", func() { s.evictDashboardStatsCache(nil) })
 			}

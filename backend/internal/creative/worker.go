@@ -51,22 +51,6 @@ const (
 	DefaultCreativeSucceedRunMaxAttempts = 5 // bounded SucceedRun persistence retries per lease
 )
 
-// ErrCreativeExecutionPending requests a short requeue when concurrency
-// admission is temporarily unavailable.
-var ErrCreativeExecutionPending = gatewayimage.ErrExecutionPending
-
-// CreativeOutput aliases the shared indexed image bytes and MIME returned by
-// platform execution.
-type CreativeOutput = gatewayimage.Output
-
-// CreativeTokenUsage captures observed or estimated multimodal token counts
-// for a single generation request and all its outputs.
-type CreativeTokenUsage = gatewayimage.TokenUsage
-
-// CreativeExecuteResult contains the selected provider's image outputs, final
-// route attribution, and observed token usage.
-type CreativeExecuteResult = gatewayimage.ExecuteResult
-
 // CreativeWorkerOptions controls reservation, locking, recovery intervals, and
 // execution retries.
 type CreativeWorkerOptions struct {
@@ -137,7 +121,7 @@ type ExecutionTarget interface {
 	// Execute calls one prepared platform attempt using supplied run and
 	// transient payload. The caller holds provider capacity and releases it after
 	// the call; errors remain available for worker retry classification.
-	Execute(context.Context, CreativeRun, CreativeRunPayload) (*CreativeExecuteResult, error)
+	Execute(context.Context, CreativeRun, gatewayimage.TaskPayload) (*gatewayimage.ExecuteResult, error)
 }
 
 // CreativeExecution binds an admitted provider, expected model, execution target,
@@ -160,7 +144,7 @@ type CreativeRunExecutor interface {
 	// Prepare validates current group rules and admits a compatible provider for
 	// the run. Successful preparation transfers optional provider cleanup to the
 	// caller, while ErrCreativeExecutionPending requests a short capacity retry.
-	Prepare(context.Context, CreativeRun, CreativeRunPayload) (*CreativeExecution, error)
+	Prepare(context.Context, CreativeRun, gatewayimage.TaskPayload) (*CreativeExecution, error)
 	// IsRetryable reports whether an execution failure can consume another
 	// bounded worker attempt. Nonretryable errors enter release recovery, while
 	// retryable failures increment the saved run execution counter before
@@ -451,7 +435,7 @@ func (w *CreativeRunWorker) Process(ctx context.Context, runID string) (Creative
 			if _, incErr := w.repo.IncrementCreativeRunReleaseAttempt(ctx, runID); incErr != nil {
 				return CreativeProcessResult{}, incErr
 			}
-			_ = w.repo.SetCreativeRunReconcileError(ctx, runID, SanitizeCreativeMessage(err.Error()), time.Now().Add(w.opts.ErrorRetryDelay))
+			_ = w.repo.SetCreativeRunReconcileError(ctx, runID, gatewayimage.SanitizeMessage(err.Error()), time.Now().Add(w.opts.ErrorRetryDelay))
 			return CreativeProcessResult{}, err
 		}
 		_ = w.repo.SetCreativeRunReconcileError(ctx, runID, "", time.Time{})
@@ -466,7 +450,7 @@ func (w *CreativeRunWorker) Process(ctx context.Context, runID string) (Creative
 			if incErr != nil {
 				return CreativeProcessResult{}, incErr
 			}
-			_ = w.repo.SetCreativeRunReconcileError(ctx, runID, SanitizeCreativeMessage(err.Error()), time.Now().Add(w.opts.ErrorRetryDelay))
+			_ = w.repo.SetCreativeRunReconcileError(ctx, runID, gatewayimage.SanitizeMessage(err.Error()), time.Now().Add(w.opts.ErrorRetryDelay))
 			// This threshold logs repeated settlement failure; it
 			// does not end recovery
 			// or remove already recorded provider work from the pending task.
@@ -538,7 +522,7 @@ func (w *CreativeRunWorker) Process(ctx context.Context, runID string) (Creative
 	}
 
 	execution, err := w.executor.Prepare(ctx, *run, *payload)
-	if errors.Is(err, ErrCreativeExecutionPending) {
+	if errors.Is(err, gatewayimage.ErrExecutionPending) {
 		return CreativeProcessResult{RequeueAfter: DefaultCreativeConcurrencyRequeueDelay}, nil
 	}
 	if err != nil {
@@ -610,7 +594,7 @@ func (w *CreativeRunWorker) Process(ctx context.Context, runID string) (Creative
 	if leaseState, _ := ctx.Value(creativeLeaseStateKey{}).(*creativeLeaseState); leaseState != nil && leaseState.lost.Load() {
 		return CreativeProcessResult{}, ErrCreativeLeaseLost
 	}
-	if errors.Is(err, ErrCreativeExecutionPending) {
+	if errors.Is(err, gatewayimage.ErrExecutionPending) {
 		return CreativeProcessResult{RequeueAfter: DefaultCreativeConcurrencyRequeueDelay}, nil
 	}
 	if err != nil {
@@ -641,7 +625,7 @@ func (w *CreativeRunWorker) Process(ctx context.Context, runID string) (Creative
 	}
 	settledUsage := result.Usage
 	usageSource := ""
-	tokenPriced := NormalizeCreativePricingMode(current.PricingMode) == CreativePricingModeToken
+	tokenPriced := NormalizeCreativePricingMode(current.PricingMode) == string(pricing.BillingModeToken)
 	if tokenPriced && settledUsage.HasPositiveTokens() {
 		usageSource = CreativeUsageSourceUpstream
 	} else if tokenPriced && len(results) > 0 {
@@ -694,7 +678,7 @@ func (w *CreativeRunWorker) Process(ctx context.Context, runID string) (Creative
 		); ok {
 			outcomeMeta.ActualBaseAmountUSD = &baseCost
 		}
-	} else if NormalizeCreativePricingMode(current.PricingMode) == CreativePricingModeImage && len(results) > 0 {
+	} else if NormalizeCreativePricingMode(current.PricingMode) == string(pricing.BillingModeImage) && len(results) > 0 {
 		applyCreativeImageOutcomePricing(ctx, w.service, current, results, result.ServedImageQuality, &outcomeMeta)
 	}
 	// Retry outcome recording up to a bounded budget so persistent storage
@@ -757,7 +741,7 @@ func (w *CreativeRunWorker) Process(ctx context.Context, runID string) (Creative
 // fields remain as supplied by the store. Media keys contain bytes without MIME
 // metadata, so short signatures supply labels for provider construction. Keep
 // the returned payload and retained media stable while execution consumes them.
-func (w *CreativeRunWorker) loadPayload(ctx context.Context, runID string) (*CreativeRunPayload, error) {
+func (w *CreativeRunWorker) loadPayload(ctx context.Context, runID string) (*gatewayimage.TaskPayload, error) {
 	if w.store == nil {
 		return nil, errors.New("creative transient store is not configured")
 	}
@@ -770,14 +754,14 @@ func (w *CreativeRunWorker) loadPayload(ctx context.Context, runID string) (*Cre
 		if err != nil {
 			return nil, err
 		}
-		payload.Sources = make([]CreativeInputImage, 0, len(inputs))
+		payload.Sources = make([]gatewayimage.InputImage, 0, len(inputs))
 		// Input keys retain image bytes but no MIME field. Infer their
 		// labels from
 		// short signatures when rebuilding Sources so the provider
 		// request has the
 		// MIME needed for its inline or multipart representation.
 		for _, data := range inputs {
-			payload.Sources = append(payload.Sources, CreativeInputImage{Bytes: data, Mime: upstream.SniffImageMIME(data)})
+			payload.Sources = append(payload.Sources, gatewayimage.InputImage{Bytes: data, Mime: upstream.SniffImageMIME(data)})
 		}
 	}
 	if payload.HasMask {
@@ -785,7 +769,7 @@ func (w *CreativeRunWorker) loadPayload(ctx context.Context, runID string) (*Cre
 		if err != nil {
 			return nil, err
 		}
-		payload.Mask = &CreativeInputImage{Bytes: mask, Mime: upstream.SniffImageMIME(mask)}
+		payload.Mask = &gatewayimage.InputImage{Bytes: mask, Mime: upstream.SniffImageMIME(mask)}
 	}
 	return payload, nil
 }
@@ -909,7 +893,7 @@ func (w *CreativeRunWorker) handleExecuteError(ctx context.Context, run *Creativ
 // error text. A matched CreativeUpstreamError pointer must be nonnil; a typed
 // nil pointer cannot supply the code or message fields read by this helper.
 func creativeExecuteErrorParts(err error) (string, string) {
-	if upstreamErr, ok := errors.AsType[*CreativeUpstreamError](err); ok {
+	if upstreamErr, ok := errors.AsType[*gatewayimage.UpstreamError](err); ok {
 		if upstreamErr.Code != "" {
 			return upstreamErr.Code, upstreamErr.Message
 		}
@@ -919,7 +903,7 @@ func creativeExecuteErrorParts(err error) (string, string) {
 		}
 		return code, upstreamErr.Message
 	}
-	return "PROVIDER_FAILED", SanitizeCreativeMessage(err.Error())
+	return "PROVIDER_FAILED", gatewayimage.SanitizeMessage(err.Error())
 }
 
 // itoaPositive returns decimal digits for a positive integer using an owned
@@ -1163,7 +1147,7 @@ func applyCreativeImageOutcomePricing(
 			actualFrames += frames
 		}
 		if width > 0 && height > 0 {
-			outputSizes = append(outputSizes, FormatPixelDimensions(width, height))
+			outputSizes = append(outputSizes, gatewayimage.FormatPixelDimensions(width, height))
 		}
 	}
 	if successCount == 0 {

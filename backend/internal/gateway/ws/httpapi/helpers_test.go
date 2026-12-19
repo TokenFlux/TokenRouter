@@ -21,7 +21,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -33,6 +33,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
@@ -104,7 +105,7 @@ type auxiliaryFixtureInputs struct {
 // wsFixtureOptions supplies separate WS, pool, request and output settings to
 // fixtures.
 type wsFixtureOptions struct {
-	WS      OpenAIWSOptions                   // WebSocket turn execution settings
+	WS      gatewayws.Parameters              // WebSocket turn execution settings
 	Pool    openaiws.WSPoolOptions            // connection pool sizing settings
 	Request gatewayhttp.OpenAIRequestOptions  // HTTP request preparation settings
 	Output  gatewayhttp.OpenAIResponseOptions // HTTP response handling settings
@@ -335,7 +336,7 @@ func newAuxiliaryFixture(v auxiliaryFixtureInputs) *gatewayhttp.OpenAIAuxiliary 
 	}
 	identity := gatewayadapter.NewExecutionAgentIdentity(&provider.OpenAITaskCoordinator{}, v.store, nil, nil)
 	turns := &gatewayhttp.CodexTurnStateHeaders{Origins: session.NewCodexTurnOrigins(time.Now), TTL: func() time.Duration { return time.Hour }}
-	requests := &gatewayhttp.OpenAIRequests{Options: gatewayhttp.OpenAIRequestOptions{URLPolicy: egress.OperatorURLPolicy{AllowInsecureHTTP: v.allowHTTP}}, Providers: v.store, Identity: identity, Credentials: credentials, Transport: v.transport, Profiles: v.profiles, Turns: turns, ClientPolicy: &provideradapter.OpenAIProbePolicy{Available: true, DefaultBrowserUserAgent: gateway.DefaultOpenAICodexUserAgent, Profiles: v.profiles}, Failure: &gatewayhttp.UpstreamTransportFailure{Health: &provideradapter.TransportHealth{Runtime: blocks}}}
+	requests := &gatewayhttp.OpenAIRequests{Options: gatewayhttp.OpenAIRequestOptions{URLPolicy: egress.OperatorURLPolicy{AllowInsecureHTTP: v.allowHTTP}}, Providers: v.store, Identity: identity, Credentials: credentials, Transport: v.transport, Profiles: v.profiles, Turns: turns, ClientPolicy: &provideradapter.OpenAIProbePolicy{Available: true, DefaultBrowserUserAgent: clientmeta.CodexBrowserUserAgent, Profiles: v.profiles}, Failure: &gatewayhttp.UpstreamTransportFailure{Health: &provideradapter.TransportHealth{Runtime: blocks}}}
 	grok := &provideradapter.GrokHealth{Store: v.store, Health: v.observer, Runtime: blocks, ModelTransient: models, NormalizeModel: func(value *provider.Record, model string) string {
 		return (gatewayadapter.ModelPolicy{Record: value}).NormalizeOpenAI(model)
 	}}
@@ -424,7 +425,7 @@ func newWSFixture(v wsFixtureInputs) *wsExecutionFixture {
 	text := &gatewayhttp.OpenAITextExecutor{Requests: requests, Output: output, Grok: grokExecutor, Credentials: credentials, FastPolicy: fast, Continuation: &session.CompatResponses{TTL: choices.OpenAIHTTPResponseStickyTTL}, PromptCache: session.NewAnthropicPromptCache(time.Now), CodexUsage: aux.CodexUsage, ResponseTTL: choices.OpenAIHTTPResponseStickyTTL, Compact: &gatewayhttp.CompactExecutor{}}
 	lineage := &gatewayhttp.OpenAIEncryptedLineage{Store: state, TTL: choices.SessionStickyTTL}
 	imagePolicy := &gatewayadapter.ResponseImagePolicy{}
-	var wsOptions *OpenAIWSOptions
+	var wsOptions *gatewayws.Parameters
 	if v.options != nil {
 		wsOptions = &v.options.WS
 	}
@@ -503,7 +504,7 @@ func (s *wsExecutionFixture) ProxyResponsesWebSocketFromClient(ctx context.Conte
 		c.Set("api_key", key)
 	}
 	if key.Group == nil {
-		key.Group = &routing.Group{AllowedProtocols: []capability.ProtocolID{capability.ProtocolResponsesWebSocket}}
+		key.Group = &routing.Group{AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolResponsesWebSocket}}
 	}
 	copy := *value
 	record := copy.Record
@@ -511,7 +512,7 @@ func (s *wsExecutionFixture) ProxyResponsesWebSocketFromClient(ctx context.Conte
 		return err
 	}
 	copy.Record = record
-	ctx = requeststate.WithClientProtocol(ctx, capability.ProtocolResponsesWebSocket)
+	ctx = requeststate.WithClientProtocol(ctx, protocol.ProtocolResponsesWebSocket)
 	if key := gatewayhttp.GetExecutionAPIKey(c); key != nil && key.Group != nil {
 		ctx = requeststate.WithGroup(ctx, key.Group)
 	}

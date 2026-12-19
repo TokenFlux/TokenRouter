@@ -10,8 +10,11 @@ import (
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/images"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // executor_test.go verifies group policy admission and provider slot release.
@@ -19,10 +22,10 @@ import (
 // TestCreativeExecutorGroupPolicyUsesFinalModel verifies that preparation
 // checks the final model once and leaves execution to the selected callback.
 func TestCreativeExecutorGroupPolicyUsesFinalModel(t *testing.T) {
-	for _, platform := range []string{PlatformOpenAI, PlatformGemini, PlatformGrok} {
+	for _, platform := range []string{capability.PlatformOpenAI, capability.PlatformGemini, capability.PlatformGrok} {
 		t.Run(platform, func(t *testing.T) {
-			final := map[string]string{PlatformOpenAI: "gpt-image-2", PlatformGemini: "gemini-3-pro-image", PlatformGrok: "grok-imagine-image-2.0"}[platform]
-			group := &ExecutionGroup{RoutingPolicy: routing.GroupRoutingPolicy{
+			final := map[string]string{capability.PlatformOpenAI: "gpt-image-2", capability.PlatformGemini: "gemini-3-pro-image", capability.PlatformGrok: "grok-imagine-image-2.0"}[platform]
+			group := &ExecutionGroup{RoutingPolicy: accessview.GroupRoutingPolicy{
 				Enabled: true, RestrictModels: true, RestrictionModelSource: routing.BillingModelSourceUpstream,
 				ModelMapping:  map[string]string{"draw": "provider-alias", "provider-alias": "forbidden-group-hop"},
 				AllowedModels: []string{final},
@@ -41,9 +44,9 @@ func TestCreativeExecutorGroupPolicyUsesFinalModel(t *testing.T) {
 						admitted = mapping[model]
 						return testkit.OfflineView().Resolve(modelrules.Target{Model: admitted}, modelcatalog.Attributes{}), nil
 					},
-					ExecuteAttempt: func(context.Context, CreativeRun, CreativeRunPayload) (*CreativeExecuteResult, error) {
+					ExecuteAttempt: func(context.Context, CreativeRun, gatewayimage.TaskPayload) (*gatewayimage.ExecuteResult, error) {
 						require.Equal(t, final, admitted, "发送的必须是通过上游白名单检查的模型")
-						return &CreativeExecuteResult{UpstreamModel: admitted, Outputs: []CreativeOutput{{Mime: "image/png", Bytes: []byte("image")}}}, nil
+						return &gatewayimage.ExecuteResult{UpstreamModel: admitted, Outputs: []images.Output{{Mime: "image/png", Bytes: []byte("image")}}}, nil
 					},
 				}, nil
 			}
@@ -51,15 +54,15 @@ func TestCreativeExecutorGroupPolicyUsesFinalModel(t *testing.T) {
 				Group:  func(context.Context, int64) (*ExecutionGroup, error) { return group, nil },
 				Select: selectProvider,
 			}
-			run := CreativeRun{Platform: platform, GroupID: 12, Model: "draw", Operation: CreativeOperationGenerate}
-			prepared, err := executor.Prepare(context.Background(), run, CreativeRunPayload{})
+			run := CreativeRun{Platform: platform, GroupID: 12, Model: "draw", Operation: gatewayimage.OperationGenerate}
+			prepared, err := executor.Prepare(context.Background(), run, gatewayimage.TaskPayload{})
 			require.NoError(t, err)
 			require.Equal(t, final, prepared.UpstreamModel)
 			require.Equal(t, platform, prepared.Platform)
 			// The callback owns execution-time revalidation. The preparation
 			// layer must not apply its old mapping again.
 			mapping["provider-alias"] = "changed-after-prepare"
-			result, err := prepared.Target.Execute(t.Context(), run, CreativeRunPayload{})
+			result, err := prepared.Target.Execute(t.Context(), run, gatewayimage.TaskPayload{})
 			require.NoError(t, err)
 			require.Equal(t, final, result.UpstreamModel)
 			require.Equal(t, 1, calls)
@@ -89,7 +92,7 @@ func TestCreativeExecutorGroupPolicyRestrictionStages(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			selected, released := 0, 0
-			group := &ExecutionGroup{RoutingPolicy: routing.GroupRoutingPolicy{
+			group := &ExecutionGroup{RoutingPolicy: accessview.GroupRoutingPolicy{
 				Enabled: !tc.disabled, RestrictModels: true, RestrictionModelSource: tc.source,
 				ModelMapping:  map[string]string{"gpt-image-1": "group-model"},
 				AllowedModels: tc.allowed,
@@ -97,12 +100,12 @@ func TestCreativeExecutorGroupPolicyRestrictionStages(t *testing.T) {
 			executor := &Executor{
 				Group: func(context.Context, int64) (*ExecutionGroup, error) { return group, nil },
 				Select: func(_ context.Context, platform string, _ CreativeRun) (*Selection, error) {
-					if platform != PlatformOpenAI {
+					if platform != capability.PlatformOpenAI {
 						return nil, nil
 					}
 					selected++
 					return &Selection{
-						Acquired: true, Platform: PlatformOpenAI,
+						Acquired: true, Platform: capability.PlatformOpenAI,
 						Release: func() { released++ },
 						Resolve: func(_ context.Context, model string) (modelrules.Resolution, error) {
 							if tc.disabled {
@@ -115,10 +118,10 @@ func TestCreativeExecutorGroupPolicyRestrictionStages(t *testing.T) {
 					}, nil
 				},
 			}
-			prepared, err := executor.Prepare(context.Background(), CreativeRun{GroupID: 12, Model: "gpt-image-1"}, CreativeRunPayload{})
+			prepared, err := executor.Prepare(context.Background(), CreativeRun{GroupID: 12, Model: "gpt-image-1"}, gatewayimage.TaskPayload{})
 			if tc.blocked {
 				require.Error(t, err)
-				require.False(t, IsRetryableCreativeError(err))
+				require.False(t, gatewayimage.IsRetryableError(err))
 				require.Nil(t, prepared)
 				if tc.source == routing.BillingModelSourceUpstream {
 					require.Equal(t, 1, selected)
@@ -146,7 +149,7 @@ func TestCreativeExecutorPolicyReadFailureStopsSelection(t *testing.T) {
 		t.Fatal("无法取得分组策略时不能继续选提供商")
 		return nil, nil
 	}}
-	_, err := executor.Prepare(context.Background(), CreativeRun{GroupID: 12, Model: "gpt-image-1"}, CreativeRunPayload{})
+	_, err := executor.Prepare(context.Background(), CreativeRun{GroupID: 12, Model: "gpt-image-1"}, gatewayimage.TaskPayload{})
 	require.ErrorContains(t, err, "policy is unavailable")
 }
 
@@ -156,22 +159,22 @@ func TestCreativeExecutorPolicyReadFailureStopsSelection(t *testing.T) {
 func TestPreferredPlatformsForModelHonorsReferenceHintsAndPublisherPaths(t *testing.T) {
 	require.Equal(
 		t,
-		[]string{PlatformGemini, PlatformOpenAI, PlatformGrok},
+		[]string{capability.PlatformGemini, capability.PlatformOpenAI, capability.PlatformGrok},
 		gatewayimage.PreferredPlatformsForModel("projects/p/locations/global/publishers/google/models/gemini-3.1-flash-image", ""),
 	)
 	require.Equal(
 		t,
-		[]string{PlatformGemini, PlatformOpenAI, PlatformGrok},
+		[]string{capability.PlatformGemini, capability.PlatformOpenAI, capability.PlatformGrok},
 		gatewayimage.PreferredPlatformsForModel("custom-banana-alias", "", "gemini-nano-banana-3", "google"),
 	)
 	require.Equal(
 		t,
-		[]string{PlatformGrok, PlatformOpenAI, PlatformGemini},
+		[]string{capability.PlatformGrok, capability.PlatformOpenAI, capability.PlatformGemini},
 		gatewayimage.PreferredPlatformsForModel("custom-grok-draw", "", "grok-imagine-image-2.0", "xai"),
 	)
 	require.Equal(
 		t,
-		[]string{PlatformOpenAI, PlatformGemini, PlatformGrok},
+		[]string{capability.PlatformOpenAI, capability.PlatformGemini, capability.PlatformGrok},
 		gatewayimage.PreferredPlatformsForModel("custom-gpt-draw", "", "gpt-image-2.6", "openai"),
 	)
 }

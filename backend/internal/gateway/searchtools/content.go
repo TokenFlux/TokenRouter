@@ -31,10 +31,6 @@ const (
 	webSearchMsgIDPrefix       = "msg_ws_"           // synthetic message identifier prefix
 	ToolUseIDPrefix            = "srvtoolu_ws_"      // synthetic tool identifier prefix
 	tokenEstimateDivisor       = 4                   // summary byte-to-token estimate divisor
-
-	// FeatureKey identifies provider mode and pricing feature configuration used
-	// by emulation policy; its callers interpret those two configuration sources.
-	FeatureKey = "web_search_emulation"
 )
 
 // IsOnlyWebSearchToolInBody reports whether tools is an array with exactly one

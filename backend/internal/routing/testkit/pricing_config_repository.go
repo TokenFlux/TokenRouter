@@ -56,15 +56,15 @@ type PricingConfigRepositoryStub struct {
 	// group association conflict callback
 	GetGroupsInOtherPricingConfigsFn func(ctx context.Context, pricingConfigID int64, groupIDs []int64) ([]int64, error)
 	// configuration model-price read callback
-	ListModelPricingFn func(ctx context.Context, pricingConfigID int64) ([]routing.ModelPricingEntry, error)
+	ListModelPricingFn func(ctx context.Context, pricingConfigID int64) ([]pricing.ModelPricingEntry, error)
 	// model-price insertion result callback
-	CreateModelPricingFn func(ctx context.Context, pricing *routing.ModelPricingEntry) error
+	CreateModelPricingFn func(ctx context.Context, pricing *pricing.ModelPricingEntry) error
 	// model-price replacement result callback
-	UpdateModelPricingFn func(ctx context.Context, pricing *routing.ModelPricingEntry) error
+	UpdateModelPricingFn func(ctx context.Context, pricing *pricing.ModelPricingEntry) error
 	// model-price deletion result callback
 	DeleteModelPricingFn func(ctx context.Context, id int64) error
 	// complete model-price replacement callback
-	ReplaceModelPricingFn func(ctx context.Context, pricingConfigID int64, pricingList []routing.ModelPricingEntry) error
+	ReplaceModelPricingFn func(ctx context.Context, pricingConfigID int64, pricingList []pricing.ModelPricingEntry) error
 }
 
 // Create invokes CreateFn with the supplied fixture when configured and returns
@@ -200,7 +200,7 @@ func (m *PricingConfigRepositoryStub) GetGroupPlatforms(ctx context.Context, gro
 // ListModelPricing invokes ListModelPricingFn for the configuration ID when
 // configured and returns its slice directly. Otherwise it returns nil without
 // an error, modeling an empty model-price list.
-func (m *PricingConfigRepositoryStub) ListModelPricing(ctx context.Context, pricingConfigID int64) ([]routing.ModelPricingEntry, error) {
+func (m *PricingConfigRepositoryStub) ListModelPricing(ctx context.Context, pricingConfigID int64) ([]pricing.ModelPricingEntry, error) {
 	if m.ListModelPricingFn != nil {
 		return m.ListModelPricingFn(ctx, pricingConfigID)
 	}
@@ -210,7 +210,7 @@ func (m *PricingConfigRepositoryStub) ListModelPricing(ctx context.Context, pric
 // CreateModelPricing invokes CreateModelPricingFn with the supplied entry when
 // configured and returns its error. Otherwise it reports success without
 // assigning identity or storing a price for later fixture reads.
-func (m *PricingConfigRepositoryStub) CreateModelPricing(ctx context.Context, pricing *routing.ModelPricingEntry) error {
+func (m *PricingConfigRepositoryStub) CreateModelPricing(ctx context.Context, pricing *pricing.ModelPricingEntry) error {
 	if m.CreateModelPricingFn != nil {
 		return m.CreateModelPricingFn(ctx, pricing)
 	}
@@ -220,7 +220,7 @@ func (m *PricingConfigRepositoryStub) CreateModelPricing(ctx context.Context, pr
 // UpdateModelPricing invokes UpdateModelPricingFn with the supplied entry when
 // configured and returns its error. Otherwise it reports success without
 // changing fixture storage, so read results remain callback-defined.
-func (m *PricingConfigRepositoryStub) UpdateModelPricing(ctx context.Context, pricing *routing.ModelPricingEntry) error {
+func (m *PricingConfigRepositoryStub) UpdateModelPricing(ctx context.Context, pricing *pricing.ModelPricingEntry) error {
 	if m.UpdateModelPricingFn != nil {
 		return m.UpdateModelPricingFn(ctx, pricing)
 	}
@@ -241,7 +241,7 @@ func (m *PricingConfigRepositoryStub) DeleteModelPricing(ctx context.Context, id
 // replacement list when configured. Otherwise it reports success without
 // retaining that list, so tests define later pricing reads through their
 // callbacks.
-func (m *PricingConfigRepositoryStub) ReplaceModelPricing(ctx context.Context, pricingConfigID int64, pricingList []routing.ModelPricingEntry) error {
+func (m *PricingConfigRepositoryStub) ReplaceModelPricing(ctx context.Context, pricingConfigID int64, pricingList []pricing.ModelPricingEntry) error {
 	if m.ReplaceModelPricingFn != nil {
 		return m.ReplaceModelPricingFn(ctx, pricingConfigID, pricingList)
 	}

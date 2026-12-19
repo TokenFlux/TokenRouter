@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // codex_import_flow.go imports normalized Codex sessions by matching existing
@@ -42,7 +44,7 @@ func (h *CodexImporter) Import(ctx context.Context, req CodexSessionImportReques
 		Items: make([]CodexSessionImportItem, 0, len(entries)),
 	}
 
-	existingProviders, err := h.archive.ListProvidersForImport(ctx, PlatformOpenAI, ProviderTypeOAuth, "", "", 0, "", "created_at", "desc")
+	existingProviders, err := h.archive.ListProvidersForImport(ctx, capability.PlatformOpenAI, capability.ProviderTypeOAuth, "", "", 0, "", "created_at", "desc")
 	if err != nil {
 		return result, err
 	}
@@ -215,8 +217,8 @@ func (h *CodexImporter) Import(ctx context.Context, req CodexSessionImportReques
 		provider, createErr := h.providers.CreateProvider(ctx, &CreateProviderInput{
 			Name:               providerName,
 			Notes:              req.Notes,
-			Platform:           PlatformOpenAI,
-			Type:               ProviderTypeOAuth,
+			Platform:           capability.PlatformOpenAI,
+			Type:               capability.ProviderTypeOAuth,
 			Credentials:        credentials,
 			Extra:              extra,
 			ProxyID:            req.ProxyID,

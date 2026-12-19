@@ -122,9 +122,6 @@ type Executor interface {
 	Execute(context.Context, AttemptInput, OutputSink) (AttemptResult, error)
 }
 
-// TokenUsage aliases the protocol token counts consumed by attempt completion.
-type TokenUsage = protocol.TokenUsage
-
 // Finish finalizes the exchange's diagnostic outcome and freezes its performance.
 // A conversion error makes final usage ineligible for throughput. A client
 // disconnect can still retain complete upstream usage collected by bounded drain. Missing

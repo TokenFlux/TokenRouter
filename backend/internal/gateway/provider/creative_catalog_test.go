@@ -11,6 +11,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // creative_catalog_test.go checks the execution-policy adapter used by
@@ -25,12 +26,12 @@ func TestCreativeCatalogUsesExecutionModelPolicy(t *testing.T) {
 	require.Nil(t, CreativeCatalogProvider(nil))
 	for _, passthrough := range []bool{false, true} {
 		value := &provider.Record{
-			Platform: gatewayimage.PlatformOpenAI, Type: "apikey", Status: "active", Schedulable: true,
+			Platform: capability.PlatformOpenAI, Type: "apikey", Status: "active", Schedulable: true,
 			Credentials: map[string]any{"model_mapping": map[string]any{"gpt-image-1": "gpt-image-2"}},
 			Extra:       map[string]any{"openai_passthrough": passthrough},
 		}
 		adapter := CreativeCatalogProvider(value)
-		require.Equal(t, gatewayimage.PlatformOpenAI, adapter.PlatformID())
+		require.Equal(t, capability.PlatformOpenAI, adapter.PlatformID())
 		require.True(t, adapter.IsSchedulable())
 		mapped, changed := adapter.ResolveMappedModel("gpt-image-1")
 		require.True(t, changed)
@@ -44,7 +45,7 @@ func TestCreativeCatalogUsesExecutionModelPolicy(t *testing.T) {
 // execution-policy wrapper. A disabled API-key endpoint cannot regain GIF support
 // merely because catalogue adaptation erased its concrete provider type.
 func TestCreativeCatalogGIFSwitch(t *testing.T) {
-	value := &provider.Record{Platform: gatewayimage.PlatformOpenAI, Type: "apikey", Extra: map[string]any{"images_gif_enabled": false}}
+	value := &provider.Record{Platform: capability.PlatformOpenAI, Type: "apikey", Extra: map[string]any{"images_gif_enabled": false}}
 	adapter := CreativeCatalogProvider(value)
 	require.False(t, adapter.SupportsImageGIF("openai_images_generations"))
 	value.Extra["images_gif_enabled"] = true
@@ -60,9 +61,9 @@ func TestCreativeCatalogImageRoute(t *testing.T) {
 		model     string              // known provider model
 		operation string              // image operation intent
 	}{
-		{protocol.ProtocolGeminiGenerateContent, gatewayimage.PlatformOpenAI, "gpt-image-2", gatewayimage.OperationGenerate},
-		{protocol.ProtocolImagesGenerations, gatewayimage.PlatformGemini, "gemini-3-pro-image-preview", gatewayimage.OperationGenerate},
-		{protocol.ProtocolImagesEdits, gatewayimage.PlatformGemini, "gemini-3-pro-image-preview", gatewayimage.OperationEdit},
+		{protocol.ProtocolGeminiGenerateContent, capability.PlatformOpenAI, "gpt-image-2", gatewayimage.OperationGenerate},
+		{protocol.ProtocolImagesGenerations, capability.PlatformGemini, "gemini-3-pro-image-preview", gatewayimage.OperationGenerate},
+		{protocol.ProtocolImagesEdits, capability.PlatformGemini, "gemini-3-pro-image-preview", gatewayimage.OperationEdit},
 	} {
 		t.Run(string(tc.source), func(t *testing.T) {
 			value := &provider.Record{Platform: tc.platform, Type: "apikey", Status: "active", Schedulable: true, Credentials: map[string]any{"model_whitelist": []string{tc.model}}}
@@ -83,7 +84,7 @@ func TestCreativeCatalogImageRoute(t *testing.T) {
 func TestCreativeCatalogAttributeTarget(t *testing.T) {
 	gemini, images := protocol.ProtocolGeminiGenerateContent, protocol.ProtocolImagesGenerations
 	record := &provider.Record{
-		Platform: gatewayimage.PlatformOpenAI, Type: "apikey", Status: "active", Schedulable: true,
+		Platform: capability.PlatformOpenAI, Type: "apikey", Status: "active", Schedulable: true,
 		Credentials: map[string]any{"model_whitelist": []string{"canvas"}},
 	}
 	adapter := CreativeCatalogProvider(record)

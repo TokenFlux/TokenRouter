@@ -5,7 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 )
 
 // protocol_legacy.go translates legacy protocol settings and preserves endpoint
@@ -34,7 +35,7 @@ import (
 // endpoint. Media generation and editing remain available through those
 // workload filters. Other platforms return their native options, with save
 // validation responsible for rejecting any unsupported selected identifier.
-func (r *Record) LegacyUpstreamProtocols(legacyMode string) []capability.ProtocolID {
+func (r *Record) LegacyUpstreamProtocols(legacyMode string) []protocol.ProtocolID {
 	options := r.NativeProtocolOptions()
 	// Fixed Kimi, Zhipu, DeepSeek, and MiniMax legacy variants declare one text
 	// protocol, while adaptive variants enumerate platform options. Save
@@ -44,11 +45,11 @@ func (r *Record) LegacyUpstreamProtocols(legacyMode string) []capability.Protoco
 		case APIProtocolAdaptive:
 			return options
 		case APIProtocolAnthropic:
-			return []capability.ProtocolID{capability.ProtocolAnthropicMessages}
+			return []protocol.ProtocolID{protocol.ProtocolAnthropicMessages}
 		case APIProtocolResponses:
-			return []capability.ProtocolID{capability.ProtocolOpenAIResponses}
+			return []protocol.ProtocolID{protocol.ProtocolOpenAIResponses}
 		default:
-			return []capability.ProtocolID{capability.ProtocolOpenAIChatCompletions}
+			return []protocol.ProtocolID{protocol.ProtocolOpenAIChatCompletions}
 		}
 	}
 	if r.IsOpenAIApiKey() {
@@ -56,21 +57,21 @@ func (r *Record) LegacyUpstreamProtocols(legacyMode string) []capability.Protoco
 		// Legacy text workload removal also removes WebSocket, Compact, and search
 		// options, while image protocols and independently controlled embeddings remain available.
 		if found && !workloads["text_generation"] {
-			options = slices.DeleteFunc(options, func(p capability.ProtocolID) bool {
-				return p != capability.ProtocolEmbeddings && p != capability.ProtocolImagesGenerations && p != capability.ProtocolImagesEdits
+			options = slices.DeleteFunc(options, func(p protocol.ProtocolID) bool {
+				return p != protocol.ProtocolEmbeddings && p != protocol.ProtocolImagesGenerations && p != protocol.ProtocolImagesEdits
 			})
 		}
 		if found && !workloads["embeddings"] {
-			options = slices.DeleteFunc(options, func(p capability.ProtocolID) bool { return p == capability.ProtocolEmbeddings })
+			options = slices.DeleteFunc(options, func(p protocol.ProtocolID) bool { return p == protocol.ProtocolEmbeddings })
 		}
 		// Resolve both endpoint preferences so a forced mode excludes its opposite
 		// endpoint, while preference-preserving mode retains both supported text options.
-		mode := ResolveUpstreamTextProtocol(r.Extra, TextProtocolResponses)
-		if mode == TextProtocolChatCompletions {
-			options = slices.DeleteFunc(options, func(p capability.ProtocolID) bool { return p == capability.ProtocolOpenAIResponses })
+		mode := ResolveUpstreamTextProtocol(r.Extra, openai.TextProtocolResponses)
+		if mode == openai.TextProtocolChatCompletions {
+			options = slices.DeleteFunc(options, func(p protocol.ProtocolID) bool { return p == protocol.ProtocolOpenAIResponses })
 		}
-		if ResolveUpstreamTextProtocol(r.Extra, TextProtocolChatCompletions) == TextProtocolResponses {
-			options = slices.DeleteFunc(options, func(p capability.ProtocolID) bool { return p == capability.ProtocolOpenAIChatCompletions })
+		if ResolveUpstreamTextProtocol(r.Extra, openai.TextProtocolChatCompletions) == openai.TextProtocolResponses {
+			options = slices.DeleteFunc(options, func(p protocol.ProtocolID) bool { return p == protocol.ProtocolOpenAIChatCompletions })
 		}
 	}
 	return options
@@ -120,8 +121,8 @@ func ApplyLegacyProtocolPatch(provider *Record, credentials, extra map[string]an
 	legacy.Credentials = maps.Clone(provider.Credentials)
 	delete(legacy.Credentials, UpstreamProtocolsKey)
 	legacyProtocols := legacy.LegacyUpstreamProtocols(legacy.ConfiguredAPIProtocol())
-	isText := func(p capability.ProtocolID) bool {
-		return p == capability.ProtocolAnthropicMessages || p == capability.ProtocolOpenAIResponses || p == capability.ProtocolOpenAIChatCompletions
+	isText := func(p protocol.ProtocolID) bool {
+		return p == protocol.ProtocolAnthropicMessages || p == protocol.ProtocolOpenAIResponses || p == protocol.ProtocolOpenAIChatCompletions
 	}
 	hasWorkload := false
 	for _, key := range []string{OpenAIWorkloadCapabilitiesCredentialKey, LegacyOpenAICapabilitiesCredentialKey} {
@@ -131,11 +132,11 @@ func ApplyLegacyProtocolPatch(provider *Record, credentials, extra map[string]an
 	}
 	// Replace text and optionally embeddings as one patch-controlled subset.
 	// Retain independently selected media protocols so older clients cannot erase them indirectly.
-	selected = slices.DeleteFunc(selected, func(p capability.ProtocolID) bool {
-		return isText(p) || (hasWorkload && p == capability.ProtocolEmbeddings)
+	selected = slices.DeleteFunc(selected, func(p protocol.ProtocolID) bool {
+		return isText(p) || (hasWorkload && p == protocol.ProtocolEmbeddings)
 	})
 	for _, p := range legacyProtocols {
-		if isText(p) || (hasWorkload && p == capability.ProtocolEmbeddings) {
+		if isText(p) || (hasWorkload && p == protocol.ProtocolEmbeddings) {
 			selected = append(selected, p)
 		}
 	}

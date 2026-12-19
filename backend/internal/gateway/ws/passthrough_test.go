@@ -13,7 +13,6 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 )
 
@@ -34,7 +33,7 @@ type passthroughReplayUpstreamConn struct {
 // so unit tests isolate dedicated WebSocket continuity-carrier preparation.
 type passthroughReplayTestPort struct {
 	RequestUsageDecoder                                // shared request effort and service-tier extractors
-	dialect             convert.Dialect                // target dialect returned by ResolveNativeReplayDialect
+	dialect             ir.Dialect                     // target dialect returned by ResolveNativeReplayDialect
 	prepareDialBodies   [][]byte                       // pre-replay bodies observed by PrepareDial
 	upstream            *passthroughReplayUpstreamConn // dedicated upstream frame recorder
 	relayReadPayloads   [][]byte                       // post-filter later-turn payloads read by RunRelay
@@ -89,7 +88,7 @@ func (u *passthroughReplayUpstreamConn) WriteFrame(_ context.Context, _ int, dat
 func (*passthroughReplayUpstreamConn) Close() error { return nil }
 
 // ResolveNativeReplayDialect returns the configured convert.Dialect for native replay tests.
-func (p *passthroughReplayTestPort) ResolveNativeReplayDialect(context.Context, string, []byte) (convert.Dialect, error) {
+func (p *passthroughReplayTestPort) ResolveNativeReplayDialect(context.Context, string, []byte) (ir.Dialect, error) {
 	return p.dialect, nil
 }
 
@@ -313,7 +312,7 @@ func TestPassthroughSession_PrepareNativeReplay(t *testing.T) {
 	runSession := func(providerID int64, first []byte, rest ...[]byte) (*passthroughReplayTestPort, error) {
 		up := &passthroughReplayUpstreamConn{}
 		port := &passthroughReplayTestPort{
-			dialect:  convert.Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: providerID},
+			dialect:  ir.Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: providerID},
 			upstream: up,
 		}
 		sess := PassthroughSession{
@@ -364,7 +363,7 @@ func TestPassthroughSession_PrepareNativeReplay(t *testing.T) {
 	var capturedTurns []TurnCapture
 	upHooked := &passthroughReplayUpstreamConn{}
 	portHooked := &passthroughReplayTestPort{
-		dialect:  convert.Dialect{Name: "openai", ReplayScheme: ir.SchemeOpenAI, ProviderID: 42},
+		dialect:  ir.Dialect{Name: "openai", ReplayScheme: ir.SchemeOpenAI, ProviderID: 42},
 		upstream: upHooked,
 	}
 	sessHooked := PassthroughSession{

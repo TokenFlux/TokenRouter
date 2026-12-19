@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/qoder"
 )
 
@@ -27,7 +28,7 @@ func TestNewQoderGatewayServiceUsesInjectedRefreshAPI(t *testing.T) {
 	runtime := provideQoderRuntime(tokens, nil, nil, nil, nil)
 	require.Same(t, coordinator, refresh.Coordinator)
 	require.Same(t, tokens, refresh.Tokens)
-	value := &provider.Record{ID: 1, Platform: provider.PlatformQoder, Type: provider.ProviderTypeCosy, Credentials: map[string]any{}}
+	value := &provider.Record{ID: 1, Platform: capability.PlatformQoder, Type: capability.ProviderTypeCosy, Credentials: map[string]any{}}
 	session := &qoder.SessionContext{Identity: &qoder.AuthIdentity{SecurityOauthToken: "fixture"}}
 	tokens.Core.Sessions[value.ID] = provider.QoderSessionCacheEntry[*qoder.SessionContext]{CredentialsHash: provider.QoderCredentialsHash(value.Credentials), Session: session}
 	got, err := runtime.Target(qoder.RequestMetadata{}, value).Session(context.Background())

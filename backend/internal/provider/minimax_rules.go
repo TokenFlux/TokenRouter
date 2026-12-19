@@ -1,5 +1,9 @@
 package provider
 
+import (
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
+)
+
 // minimax_rules.go declares MiniMax access modes, protocol roots, M Plan quota
 // queries, and provider policies. Both pay-as-you-go and M Plan modes share the
 // regional forwarding roots while differing in credential billing pools and
@@ -32,7 +36,7 @@ func minimaxRules() platformRules {
 					chatBase:      DefaultMinimaxBaseURL,
 					messagesBase:  DefaultMinimaxAnthropicBaseURL,
 					responsesBase: DefaultMinimaxBaseURL,
-					usageAdapter:  UpstreamUsageAdapterMinimaxCoding,
+					usageAdapter:  usageview.UpstreamUsageAdapterMinimaxCoding,
 				},
 			},
 		},

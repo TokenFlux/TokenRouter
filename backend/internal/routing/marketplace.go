@@ -13,7 +13,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 )
@@ -50,7 +52,7 @@ var deepSeekMarketplaceTools = []deepSeekMarketplaceToolSpec{
 		ID:               "deepseek-search",
 		DisplayName:      "DeepSeek Search",
 		Tool:             "search",
-		Protocol:         capability.ProtocolDeepSeekSearch,
+		Protocol:         protocol.ProtocolDeepSeekSearch,
 		Endpoint:         "POST /v1/tools/search",
 		InputModalities:  []string{"text"},
 		OutputModalities: []string{"text"},
@@ -59,7 +61,7 @@ var deepSeekMarketplaceTools = []deepSeekMarketplaceToolSpec{
 		ID:               "deepseek-fetch",
 		DisplayName:      "DeepSeek Fetch",
 		Tool:             "fetch",
-		Protocol:         capability.ProtocolDeepSeekFetch,
+		Protocol:         protocol.ProtocolDeepSeekFetch,
 		Endpoint:         "POST /v1/tools/fetch",
 		InputModalities:  []string{"text"},
 		OutputModalities: []string{"text"},
@@ -68,7 +70,7 @@ var deepSeekMarketplaceTools = []deepSeekMarketplaceToolSpec{
 		ID:               "deepseek-ocr",
 		DisplayName:      "DeepSeek OCR",
 		Tool:             "ocr",
-		Protocol:         capability.ProtocolDeepSeekOCR,
+		Protocol:         protocol.ProtocolDeepSeekOCR,
 		Endpoint:         "POST /v1/tools/ocr",
 		InputModalities:  []string{"image", "pdf"},
 		OutputModalities: []string{"text"},
@@ -78,7 +80,7 @@ var deepSeekMarketplaceTools = []deepSeekMarketplaceToolSpec{
 		ID:               "deepseek-tts",
 		DisplayName:      "DeepSeek TTS",
 		Tool:             "tts",
-		Protocol:         capability.ProtocolDeepSeekTTS,
+		Protocol:         protocol.ProtocolDeepSeekTTS,
 		Endpoint:         "POST /v1/tools/tts",
 		InputModalities:  []string{"text"},
 		OutputModalities: []string{"audio"},
@@ -87,7 +89,7 @@ var deepSeekMarketplaceTools = []deepSeekMarketplaceToolSpec{
 		ID:               "deepseek-asr",
 		DisplayName:      "DeepSeek ASR",
 		Tool:             "asr",
-		Protocol:         capability.ProtocolDeepSeekASR,
+		Protocol:         protocol.ProtocolDeepSeekASR,
 		Endpoint:         "POST /v1/tools/asr",
 		InputModalities:  []string{"audio"},
 		OutputModalities: []string{"text"},
@@ -127,7 +129,7 @@ type ModelMarketplaceGroup struct {
 	OfficialPriceRMBEquivalent *float64 // configured group RMB equivalent
 	// Capacity is omitted when IncludeCapacity is false, a capacity reader is
 	// absent or fails, or the returned map contains no entry for this group.
-	Capacity *GroupCapacitySummary // optional group capacity summary
+	Capacity *accessview.GroupCapacitySummary // optional group capacity summary
 	// Availability is queried for visible groups with enabled probe configuration.
 	// Nil represents absent readers, failed queries, or an unavailable history
 	// entry. The supplied summary and its nested buckets remain borrowed from the
@@ -143,13 +145,13 @@ type ModelMarketplaceModel struct {
 	// Attributes points to a value copy of the callback's attribute result. Its
 	// nested pointers and slices follow that supplied storage, so public consumers
 	// treat the presentation as read-only.
-	Attributes         *EffectiveModelAttributes // optional resolved route attribute value
-	VideoReadProtocols []capability.ProtocolID   // entries supporting client video reads
+	Attributes         *modelcatalog.Presentation // optional resolved route attribute value
+	VideoReadProtocols []protocol.ProtocolID      // entries supporting client video reads
 	// ProtocolAttributes contains available ranges by client protocol. The values
 	// borrow callback storage and remain read-only while the response is encoded.
-	ProtocolAttributes map[capability.ProtocolID]modelcatalog.Presentation // per-protocol display attribute ranges
-	ID                 string                                              // public request model ID
-	Author             string                                              // unanimous verified canonical author ID
+	ProtocolAttributes map[protocol.ProtocolID]modelcatalog.Presentation // per-protocol display attribute ranges
+	ID                 string                                            // public request model ID
+	Author             string                                            // unanimous verified canonical author ID
 	// DisplayName uses the resolved attribute's non-nil display-name value,
 	// including an explicitly empty string. Otherwise public assembly retains the
 	// label supplied in the model definition.
@@ -163,11 +165,11 @@ type ModelMarketplaceModel struct {
 	// Protocols and NativeProtocols retain slices from the model definition in
 	// resolver order. Callers leave them unchanged while their source and the
 	// public presentation reference the same storage.
-	Protocols []capability.ProtocolID // ordered requestable client protocols
+	Protocols []protocol.ProtocolID // ordered requestable client protocols
 	// NativeProtocols identifies admitted client protocols whose resolved routes
 	// all execute natively. This distinguishes the native subset from the overall
 	// requestable entries carried in Protocols.
-	NativeProtocols []capability.ProtocolID // protocols native across resolved routes
+	NativeProtocols []protocol.ProtocolID // protocols native across resolved routes
 }
 
 // MarketplaceAccess carries per-account group visibility restrictions for
@@ -232,7 +234,7 @@ type MarketplaceModels interface {
 type MarketplaceCapacity interface {
 	// GetGroupCapacityByIDs returns capacity summaries indexed by the selected
 	// group IDs.
-	GetGroupCapacityByIDs(context.Context, []int64) (map[int64]GroupCapacitySummary, error)
+	GetGroupCapacityByIDs(context.Context, []int64) (map[int64]accessview.GroupCapacitySummary, error)
 }
 
 // MarketplaceAvailability reads saved probe summaries for selected authorized
@@ -316,14 +318,14 @@ type Marketplace struct {
 // deepSeekMarketplaceToolSpec defines the public Marketplace card identity,
 // protocol, modalities, and quoting key for one standalone DeepSeek tool endpoint.
 type deepSeekMarketplaceToolSpec struct {
-	ID               string                // synthetic Marketplace card identifier
-	DisplayName      string                // human-readable card title
-	Tool             string                // billing calculator tool selector
-	Protocol         capability.ProtocolID // required group and provider protocol
-	Endpoint         string                // searchable HTTP endpoint hint
-	InputModalities  []string              // accepted input modalities
-	OutputModalities []string              // produced output modalities
-	Attachment       bool                  // true when multipart file uploads are accepted
+	ID               string              // synthetic Marketplace card identifier
+	DisplayName      string              // human-readable card title
+	Tool             string              // billing calculator tool selector
+	Protocol         protocol.ProtocolID // required group and provider protocol
+	Endpoint         string              // searchable HTTP endpoint hint
+	InputModalities  []string            // accepted input modalities
+	OutputModalities []string            // produced output modalities
+	Attachment       bool                // true when multipart file uploads are accepted
 }
 
 // NewMarketplace retains readers for active groups, models, prices, and
@@ -449,7 +451,7 @@ func (s *Marketplace) ListVisible(ctx context.Context, access MarketplaceAccess,
 
 	attributes := s.readAttributes(ctx, definitions)
 	discountConfig, showDiscount := s.getOfficialPriceRatioConfig(ctx)
-	var capacityMap map[int64]GroupCapacitySummary
+	var capacityMap map[int64]accessview.GroupCapacitySummary
 	if options.IncludeCapacity {
 		capacityMap = s.getVisibleCapacityMap(ctx, visibleGroups)
 	}
@@ -562,7 +564,7 @@ func (s *Marketplace) PrefetchProviders(ctx context.Context) (map[int64][]Catalo
 // getVisibleCapacityMap reads optional capacity for authorized groups with active
 // provider counts. Missing readers or usable IDs yield nil; a reader error also
 // yields nil so model and price output can continue.
-func (s *Marketplace) getVisibleCapacityMap(ctx context.Context, groups []Group) map[int64]GroupCapacitySummary {
+func (s *Marketplace) getVisibleCapacityMap(ctx context.Context, groups []Group) map[int64]accessview.GroupCapacitySummary {
 	if s.capacity == nil || len(groups) == 0 {
 		return nil
 	}
@@ -593,7 +595,7 @@ func (s *Marketplace) getVisibleCapacityMap(ctx context.Context, groups []Group)
 // capacity entry. Missing maps or entries return nil, allowing consumers to
 // distinguish unavailable observations from a present summary whose counters
 // are all zero.
-func marketplaceGroupCapacity(capacityMap map[int64]GroupCapacitySummary, groupID int64) *GroupCapacitySummary {
+func marketplaceGroupCapacity(capacityMap map[int64]accessview.GroupCapacitySummary, groupID int64) *accessview.GroupCapacitySummary {
 	if len(capacityMap) == 0 {
 		return nil
 	}
@@ -894,9 +896,9 @@ func (s *Marketplace) buildPublicModelsWithQuoter(
 			pricing = s.requestableModelPricingWithGroupState(ctx, group, openAISettings, anthropicSettings, modelDef, attributes[modelDef.ID].serviceTiers, tierPolicy, quoteFn)
 		}
 		var inputModalities, outputModalities []string
-		var presentation *EffectiveModelAttributes
-		var protocolAttributes map[capability.ProtocolID]modelcatalog.Presentation
-		var videoProtocols []capability.ProtocolID
+		var presentation *modelcatalog.Presentation
+		var protocolAttributes map[protocol.ProtocolID]modelcatalog.Presentation
+		var videoProtocols []protocol.ProtocolID
 		var author string
 		if s.options.Attributes != nil {
 			if value, ok := attributes[modelDef.ID]; ok {
@@ -1244,7 +1246,7 @@ func (s *Marketplace) appendDeepSeekToolModels(
 		inputMods := slices.Clone(spec.InputModalities)
 		outputMods := slices.Clone(spec.OutputModalities)
 		attachment := spec.Attachment
-		attrs := &EffectiveModelAttributes{
+		attrs := &modelcatalog.Presentation{
 			SearchTerms: []string{spec.Endpoint},
 			Attributes: modelcatalog.Attributes{
 				DisplayName:      &displayName,
@@ -1260,8 +1262,8 @@ func (s *Marketplace) appendDeepSeekToolModels(
 			InputModalities:  slices.Clone(spec.InputModalities),
 			OutputModalities: slices.Clone(spec.OutputModalities),
 			Attributes:       attrs,
-			Protocols:        []capability.ProtocolID{spec.Protocol},
-			NativeProtocols:  []capability.ProtocolID{spec.Protocol},
+			Protocols:        []protocol.ProtocolID{spec.Protocol},
+			NativeProtocols:  []protocol.ProtocolID{spec.Protocol},
 		})
 	}
 	return out
@@ -1270,15 +1272,15 @@ func (s *Marketplace) appendDeepSeekToolModels(
 // videoReadProtocols lists entries whose upstream route resolves client
 // video_read support under default model rules when no attribute service is
 // installed.
-func videoReadProtocols(routes []RequestableRoute) []capability.ProtocolID {
+func videoReadProtocols(routes []RequestableRoute) []protocol.ProtocolID {
 	var view modelrules.View
-	var entries []capability.ProtocolID
+	var entries []protocol.ProtocolID
 	for _, route := range routes {
 		target := route.Target
 		if !view.Resolve(target, modelcatalog.Attributes{}).AdvertisesResponsesVideoRead() {
 			continue
 		}
-		client := capability.ProtocolID(target.ClientProtocol)
+		client := protocol.ProtocolID(target.ClientProtocol)
 		if !slices.Contains(entries, client) {
 			entries = append(entries, client)
 		}

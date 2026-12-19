@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // Usage recovery changes a provider's error state when the observed credential
@@ -25,7 +26,7 @@ func TestUsageRecoveryDatabaseIdentity(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			ctx := context.Background()
 			client := testEntClient(t)
-			row, err := client.Provider.Create().SetName("test-usage-recovery").SetPlatform(provider.PlatformOpenAI).SetType(provider.ProviderTypeOAuth).SetStatus(provider.StatusError).SetErrorMessage("token refresh failed").SetSchedulable(false).SetCredentials(map[string]any{"refresh_token": "observed"}).Save(ctx)
+			row, err := client.Provider.Create().SetName("test-usage-recovery").SetPlatform(capability.PlatformOpenAI).SetType(capability.ProviderTypeOAuth).SetStatus(provider.StatusError).SetErrorMessage("token refresh failed").SetSchedulable(false).SetCredentials(map[string]any{"refresh_token": "observed"}).Save(ctx)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, client.Provider.DeleteOneID(row.ID).Exec(context.Background())) })
 			store := newProviderStoreContract(client, integrationDB, nil)

@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // openai_refresher.go adapts OpenAI authorization to background credential
@@ -49,7 +51,7 @@ func (r *OpenAITokenRefresher) CacheKey(provider *Record) string {
 // refresh-token presence or expiry, which NeedsRefresh evaluates separately
 // before a background exchange.
 func (r *OpenAITokenRefresher) CanRefresh(provider *Record) bool {
-	return provider.Platform == PlatformOpenAI && provider.Type == ProviderTypeOAuth
+	return provider.Platform == capability.PlatformOpenAI && provider.Type == capability.ProviderTypeOAuth
 }
 
 // NeedsRefresh selects whether credentials should be exchanged within

@@ -15,13 +15,13 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // providerRepoStubForBulkUpdate records batch targeting, validation reads, and
@@ -547,7 +547,7 @@ func TestAdminServiceBulkUpdateProviders_ResolvesIDsFromFilters(t *testing.T) {
 	filtersValue.Elem().FieldByName("Type").SetString(capability.ProviderTypeOAuth)
 	filtersValue.Elem().FieldByName("Status").SetString(billingcore.StatusActive)
 	filtersValue.Elem().FieldByName("Group").SetString("12")
-	filtersValue.Elem().FieldByName("PrivacyMode").SetString(openai.PrivacyModeCFBlocked)
+	filtersValue.Elem().FieldByName("PrivacyMode").SetString(protocolopenai.PrivacyModeCFBlocked)
 	filtersValue.Elem().FieldByName("Search").SetString("bulk-target")
 	filtersField.Set(filtersValue)
 
@@ -559,7 +559,7 @@ func TestAdminServiceBulkUpdateProviders_ResolvesIDsFromFilters(t *testing.T) {
 	require.Equal(t, billingcore.StatusActive, repo.lastListFilters.status)
 	require.Equal(t, "bulk-target", repo.lastListFilters.search)
 	require.Equal(t, int64(12), repo.lastListFilters.groupID)
-	require.Equal(t, openai.PrivacyModeCFBlocked, repo.lastListFilters.privacyMode)
+	require.Equal(t, protocolopenai.PrivacyModeCFBlocked, repo.lastListFilters.privacyMode)
 	require.Equal(t, []int64{7, 11}, repo.bulkUpdateIDs)
 	require.Equal(t, 2, result.Success)
 	require.Equal(t, 0, result.Failed)
@@ -1141,7 +1141,7 @@ func TestBulkUpdateProvidersDiscardsDeprecatedBillingProbeExtra(t *testing.T) {
 // observed billing prohibition.
 func TestUpdateProviderPreservesGrokBillingSnapshotForUnrelatedEdit(t *testing.T) {
 	providerID := int64(112)
-	billing := &grok.BillingSummary{
+	billing := &usageview.BillingSummary{
 		StatusCode:       http.StatusForbidden,
 		WeeklyStatusCode: http.StatusForbidden,
 	}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 )
 
@@ -36,11 +37,11 @@ func (r *reviewCapture) Check(_ context.Context, in ModerationInput) (*Moderatio
 func TestModerateCreativeRequestUsesValidatedInputs(t *testing.T) {
 	review := &reviewCapture{}
 	svc := &Public{Moderation: review}
-	source := CreativeInputImage{Bytes: []byte("src"), Mime: "image/jpeg"}
+	source := image.InputImage{Bytes: []byte("src"), Mime: "image/jpeg"}
 	params := &ValidatedCreativeParams{
 		Group: &GroupView{ID: 1}, Prompt: "a cat",
-		Sources: []CreativeInputImage{source, source},
-		Mask:    &CreativeInputImage{Bytes: []byte("mask"), Mime: "image/png"},
+		Sources: []image.InputImage{source, source},
+		Mask:    &image.InputImage{Bytes: []byte("mask"), Mime: "image/png"},
 	}
 	require.ErrorIs(t, svc.ModerateCreativeRequest(t.Context(), 7, params), ErrCreativeContentBlocked)
 	require.True(t, review.input.NoMediaRetention)
@@ -59,7 +60,7 @@ func TestModerateCreativeRequestUsesValidatedInputs(t *testing.T) {
 // fixture model. The returned entry targets group one and permits generation
 // so wildcard rejection can be exercised by the caller.
 func (s patternCreativeSettings) GetCreativeModelSettings(context.Context) []CreativeModelSetting {
-	return []CreativeModelSetting{{GroupID: 1, Model: s.model, Operations: []string{CreativeOperationGenerate}}}
+	return []CreativeModelSetting{{GroupID: 1, Model: s.model, Operations: []string{image.OperationGenerate}}}
 }
 
 // TestCreativeRejectsPatternModels configures names containing star or
@@ -75,7 +76,7 @@ func TestCreativeRejectsPatternModels(t *testing.T) {
 			models, err := service.ListModels(context.Background(), 1)
 			require.NoError(t, err)
 			require.Empty(t, models.Data)
-			_, err = service.ValidateCreateParams(context.Background(), 1, &CreateCreativeRunParamsPublic{GroupID: 1, Model: model, Operation: CreativeOperationGenerate, Prompt: "test"})
+			_, err = service.ValidateCreateParams(context.Background(), 1, &CreateCreativeRunParamsPublic{GroupID: 1, Model: model, Operation: image.OperationGenerate, Prompt: "test"})
 			require.ErrorIs(t, err, ErrCreativeInvalidModel)
 			require.Empty(t, fixture.checked)
 			require.Zero(t, fixture.inventoryReads)
@@ -89,7 +90,7 @@ func TestCreativeRejectsPatternModels(t *testing.T) {
 func TestCreativeTargetValidationDoesNotEnumerate(t *testing.T) {
 	fixture := &targetQueryFixture{}
 	service := newTargetQueryPublic(fixture)
-	result, err := service.ValidateCreateParams(context.Background(), 1, &CreateCreativeRunParamsPublic{GroupID: 1, Model: "gpt-image-2", Operation: CreativeOperationGenerate, Prompt: "test"})
+	result, err := service.ValidateCreateParams(context.Background(), 1, &CreateCreativeRunParamsPublic{GroupID: 1, Model: "gpt-image-2", Operation: image.OperationGenerate, Prompt: "test"})
 	require.NoError(t, err)
 	require.Equal(t, "gpt-image-2", result.FinalModel)
 	require.Equal(t, []string{"gpt-image-2"}, fixture.checked)

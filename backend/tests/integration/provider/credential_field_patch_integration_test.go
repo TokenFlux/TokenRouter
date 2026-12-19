@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // Credential patches select individual keys while the configuration writer
@@ -33,7 +34,7 @@ func TestCredentialFieldPatchPreservesLockTimeState(t *testing.T) {
 			ctx := context.Background()
 			client := testEntClient(t)
 			initial := map[string]any{"access_token": "old", "refresh_token": "old-refresh", "base_url": "https://old.invalid", "org_uuid": "old-org", "account_uuid": "old-provider", "intercept_warmup_requests": true}
-			row, err := client.Provider.Create().SetName("test-credential-field").SetPlatform(provider.PlatformAnthropic).SetType(provider.ProviderTypeOAuth).SetStatus(provider.StatusActive).SetCredentials(initial).Save(ctx)
+			row, err := client.Provider.Create().SetName("test-credential-field").SetPlatform(capability.PlatformAnthropic).SetType(capability.ProviderTypeOAuth).SetStatus(provider.StatusActive).SetCredentials(initial).Save(ctx)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, client.Provider.DeleteOneID(row.ID).Exec(context.Background())) })
 			store := newProviderStoreContract(client, integrationDB, nil)

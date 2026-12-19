@@ -20,6 +20,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // text_apikey_test_deepseek_tools_test.go verifies standalone DeepSeek tool
@@ -124,8 +125,8 @@ func TestNativeProtocolTestDeepSeekToolsSingleSelect(t *testing.T) {
 	}
 	record := &providercore.Record{
 		ID:       42,
-		Platform: providercore.PlatformDeepseek,
-		Type:     providercore.ProviderTypeAPIKey,
+		Platform: capability.PlatformDeepseek,
+		Type:     capability.ProviderTypeAPIKey,
 		Status:   providercore.StatusActive,
 		Credentials: map[string]any{
 			"api_key":  "sk-deepseek-test",
@@ -233,8 +234,8 @@ func TestNativeProtocolTestAdaptiveSkipsToolsWhenTextEnabledAndProbesToolOnly(t 
 	// Mixed text + tool provider: "All enabled protocols" probes Chat only and skips OCR.
 	mixedRecord := &providercore.Record{
 		ID:       51,
-		Platform: providercore.PlatformDeepseek,
-		Type:     providercore.ProviderTypeAPIKey,
+		Platform: capability.PlatformDeepseek,
+		Type:     capability.ProviderTypeAPIKey,
 		Status:   providercore.StatusActive,
 		Credentials: map[string]any{
 			"api_key":            "sk-mixed",
@@ -254,8 +255,8 @@ func TestNativeProtocolTestAdaptiveSkipsToolsWhenTextEnabledAndProbesToolOnly(t 
 	hitPaths = nil
 	toolOnlyRecord := &providercore.Record{
 		ID:       52,
-		Platform: providercore.PlatformDeepseek,
-		Type:     providercore.ProviderTypeAPIKey,
+		Platform: capability.PlatformDeepseek,
+		Type:     capability.ProviderTypeAPIKey,
 		Status:   providercore.StatusActive,
 		Credentials: map[string]any{
 			"api_key":            "sk-tool-only",

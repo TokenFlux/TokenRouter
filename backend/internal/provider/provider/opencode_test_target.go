@@ -55,11 +55,11 @@ func (t openCodeTestTarget) Execute(ctx context.Context, request provider.Prepar
 	defer run.Cancel()
 	output := TestStreamOutput{}
 	source := request.ProtocolRoute.ClientProtocol
-	var fallbacks map[capability.ProtocolID][]capability.ProtocolID
+	var fallbacks map[protocol.ProtocolID][]protocol.ProtocolID
 	if source != "" {
 		// Restrict conversion to the endpoint chosen during scheduling so refreshed
 		// provider data cannot silently select a different protocol for this probe.
-		fallbacks = map[capability.ProtocolID][]capability.ProtocolID{source: {request.ProtocolRoute.UpstreamProtocol}}
+		fallbacks = map[protocol.ProtocolID][]protocol.ProtocolID{source: {request.ProtocolRoute.UpstreamProtocol}}
 	}
 	snapshot := t.record.RoutingSnapshot()
 	resolved, ok := snapshot.ResolveModelRoute(strings.TrimSpace(request.Model), source, fallbacks)
@@ -72,10 +72,10 @@ func (t openCodeTestTarget) Execute(ctx context.Context, request provider.Prepar
 	if request.ProtocolRoute.UpstreamProtocol != "" && request.ProtocolRoute.UpstreamProtocol != resolved.Protocol {
 		return output.Error(run, "OpenCode model protocol changed")
 	}
-	if (request.TestType == provider.ProviderTestTypeDecision || len(request.SystemOne) > 0) && resolved.Protocol != capability.ProtocolSystemOne {
+	if (request.TestType == provider.ProviderTestTypeDecision || len(request.SystemOne) > 0) && resolved.Protocol != protocol.ProtocolSystemOne {
 		return output.Error(run, "Decision tests require a SystemOne model")
 	}
-	if t.record.Type != provider.ProviderTypeAPIKey || strings.TrimSpace(t.record.GetCredential("api_key")) == "" {
+	if t.record.Type != capability.ProviderTypeAPIKey || strings.TrimSpace(t.record.GetCredential("api_key")) == "" {
 		return output.Error(run, "OpenCode probes require an API key")
 	}
 	base, err := t.executor.ValidateURL((provider.ProtocolTarget{Record: t.record, Protocol: resolved.Protocol}).BaseURL())
@@ -111,7 +111,7 @@ func (t openCodeTestTarget) execute(run *TestRun, request provider.PreparedTestR
 	route := probe.route
 	var body []byte
 	var err error
-	if route.Protocol == capability.ProtocolSystemOne {
+	if route.Protocol == protocol.ProtocolSystemOne {
 		if t.executor.Attributes != nil {
 			if _, err := t.executor.Attributes(run.Context, t.record, run.GroupID, route.Model, string(route.Protocol)); err != nil {
 				return output.Error(run, err.Error())
@@ -120,7 +120,7 @@ func (t openCodeTestTarget) execute(run *TestRun, request provider.PreparedTestR
 		body, err = systemOneProbeBody(route.Model, request.Prompt, request.SystemOne)
 	} else {
 		kind := request.TestType
-		if route.Protocol != capability.ProtocolGeminiGenerateContent {
+		if route.Protocol != protocol.ProtocolGeminiGenerateContent {
 			if kind == provider.ProviderTestTypeImage {
 				return output.Error(run, "Selected native protocol supports text probes")
 			}
@@ -142,7 +142,7 @@ func (t openCodeTestTarget) execute(run *TestRun, request provider.PreparedTestR
 	if err := run.Context.Err(); err != nil {
 		return err
 	}
-	if route.Protocol == capability.ProtocolSystemOne {
+	if route.Protocol == protocol.ProtocolSystemOne {
 		return executeSystemOneProbe(run, &jev.Target{
 			ImagesOptIn: request.SystemOneImages,
 			ProviderID:  t.record.ID, URL: jev.EndpointURL(probe.baseURL, "systemone"), Model: route.Model,

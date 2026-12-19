@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol/google"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // antigravity_subscription.go combines registered tier and eligibility warnings
@@ -90,7 +91,7 @@ func ObservedAntigravityPlanType(info *UsageInfo) string {
 // and differs case-insensitively from the current value. Nil stores,
 // providers, blank plans, and storage errors leave the caller record unchanged.
 func PersistAntigravityObservedPlan(ctx context.Context, repo OpenAIPlanWriter, provider *Record, planType string, info, warn func(string, ...any)) {
-	if repo == nil || provider == nil || provider.Platform != PlatformAntigravity {
+	if repo == nil || provider == nil || provider.Platform != capability.PlatformAntigravity {
 		return
 	}
 	planType = strings.TrimSpace(planType)

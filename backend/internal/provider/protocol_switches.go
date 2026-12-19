@@ -1,6 +1,9 @@
 package provider
 
-import "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+import (
+	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+)
 
 // protocol_switches.go keeps provider-specific boolean Extra settings consistent
 // across creation, full replacements and per-key patches. Patch validation
@@ -17,12 +20,12 @@ const (
 var (
 	protocolSwitches = []protocolSwitch{
 		{
-			key: GeminiMixedToolsEnabledExtraKey, platform: PlatformGemini,
+			key: GeminiMixedToolsEnabledExtraKey, platform: capability.PlatformGemini,
 			code:    "GEMINI_MIXED_TOOLS_SETTING_INVALID",
 			message: "gemini_mixed_tools_enabled must be a boolean on a Gemini provider",
 		},
 		{
-			key: DeepSeekUserIDEnabledExtraKey, platform: PlatformDeepseek, providerType: ProviderTypeAPIKey,
+			key: DeepSeekUserIDEnabledExtraKey, platform: capability.PlatformDeepseek, providerType: capability.ProviderTypeAPIKey,
 			code:    "DEEPSEEK_USER_ID_SETTING_INVALID",
 			message: "deepseek_user_id_enabled must be a boolean on a DeepSeek API key provider",
 		},
@@ -41,7 +44,7 @@ type protocolSwitch struct {
 // IsGeminiMixedToolsEnabled defaults to enabled on existing Gemini accounts.
 // @project-doc docs/interfaces/gemini_upstream.md#gemini_mixed_tools
 func (r *Record) IsGeminiMixedToolsEnabled() bool {
-	if r == nil || r.Platform != PlatformGemini {
+	if r == nil || r.Platform != capability.PlatformGemini {
 		return false
 	}
 	value, present := r.Extra[GeminiMixedToolsEnabledExtraKey]

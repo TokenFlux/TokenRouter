@@ -2,6 +2,8 @@ package provider
 
 import (
 	"testing"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 )
 
 // TestResolveUpstreamTextProtocol crosses all three routing modes with two
@@ -14,7 +16,7 @@ func TestResolveUpstreamTextProtocol(t *testing.T) {
 		TextRouteModeForceChatCompletions,
 	}
 	statuses := []string{"supported", "unsupported", "unknown"}
-	preferredProtocols := []TextProtocol{TextProtocolChatCompletions, TextProtocolResponses}
+	preferredProtocols := []openai.TextProtocol{openai.TextProtocolChatCompletions, openai.TextProtocolResponses}
 
 	for _, mode := range modes {
 		for _, status := range statuses {
@@ -26,9 +28,9 @@ func TestResolveUpstreamTextProtocol(t *testing.T) {
 				want := preferred
 				switch mode {
 				case TextRouteModeForceResponses:
-					want = TextProtocolResponses
+					want = openai.TextProtocolResponses
 				case TextRouteModeForceChatCompletions:
-					want = TextProtocolChatCompletions
+					want = openai.TextProtocolChatCompletions
 				}
 
 				if got := ResolveUpstreamTextProtocol(extra, preferred); got != want {
@@ -43,16 +45,16 @@ func TestResolveUpstreamTextProtocol(t *testing.T) {
 // settings with recognized endpoint preferences. It checks that each preference
 // remains selected when no valid forced mode is configured.
 func TestResolveUpstreamTextProtocolDefaults(t *testing.T) {
-	if got := ResolveUpstreamTextProtocol(nil, TextProtocolChatCompletions); got != TextProtocolChatCompletions {
+	if got := ResolveUpstreamTextProtocol(nil, openai.TextProtocolChatCompletions); got != openai.TextProtocolChatCompletions {
 		t.Fatalf("Chat 首选协议默认得到 %q", got)
 	}
-	if got := ResolveUpstreamTextProtocol(map[string]any{}, TextProtocolResponses); got != TextProtocolResponses {
+	if got := ResolveUpstreamTextProtocol(map[string]any{}, openai.TextProtocolResponses); got != openai.TextProtocolResponses {
 		t.Fatalf("Responses 首选协议默认得到 %q", got)
 	}
 	if got := ResolveUpstreamTextProtocol(map[string]any{
 		ExtraKeyTextRouteMode:           "invalid",
 		"openai_responses_probe_status": "invalid",
-	}, TextProtocolResponses); got != TextProtocolResponses {
+	}, openai.TextProtocolResponses); got != openai.TextProtocolResponses {
 		t.Fatalf("非法配置默认得到 %q", got)
 	}
 }

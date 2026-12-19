@@ -10,6 +10,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
@@ -93,7 +94,7 @@ func openAIForwardProfile(provider *gatewayprovider.ExecutionProvider) gatewaypr
 func (p openAIForwardPreludeAdapter) BlockGroupImages() bool {
 	if source, _ := requeststate.ClientProtocolFromContext(p.ctx); source == protocol.ProtocolOpenAIResponses {
 		if key := GetExecutionAPIKey(p.c); key != nil && key.Group != nil {
-			return key.Group.ResponsesImagePolicy == "block"
+			return key.Group.ResponsesImagePolicy == capability.ResponsesImagePolicyBlock
 		}
 	}
 	return false
@@ -247,7 +248,7 @@ func (p openAIForwardPreludeAdapter) BindMessagesBridge(v bool) {
 // CodexClient recognizes official request identity or the configured force-CLI
 // setting.
 func (p openAIForwardPreludeAdapter) CodexClient() bool {
-	return openai.IsCodexOfficialClientByHeaders(p.c.GetHeader("User-Agent"), p.c.GetHeader("originator")) || p.s.Requests.Options.ForceCLI
+	return clientmeta.IsCodexOfficialClientByHeaders(p.c.GetHeader("User-Agent"), p.c.GetHeader("originator")) || p.s.Requests.Options.ForceCLI
 }
 
 // ImageToolPolicy reads explicit image-tool handling from the selected
@@ -333,7 +334,7 @@ func (p openAIForwardPreludeAdapter) AdaptClientTools(ctx context.Context, model
 // client-tool lowering from provider and model attributes. Catalog lookup
 // failures fall back to a zero resolution so downstream TransformRequest keeps
 // single ownership of model-attribute admission.
-func (p openAIForwardPreludeAdapter) resolveClientToolDialect(ctx context.Context, model string, body []byte) convert.Dialect {
+func (p openAIForwardPreludeAdapter) resolveClientToolDialect(ctx context.Context, model string, body []byte) ir.Dialect {
 	reqCtx := p.resolveContext(ctx)
 	var attrs modelrules.Resolution
 	if p.s != nil {

@@ -12,6 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream/opencode"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/usagecontract"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/usageprovider"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/zhipu"
 )
 
@@ -57,17 +58,17 @@ type UpstreamUsageExecution struct {
 func NewUpstreamUsageExecution(options UpstreamUsageExecutionOptions) *UpstreamUsageExecution {
 	source := &UpstreamUsageExecution{Options: options, adapters: make(map[string]usagecontract.Adapter)}
 	factories := map[string]func() usagecontract.Adapter{
-		provider.UpstreamUsageAdapterOpenCodeGo:      func() usagecontract.Adapter { return &opencode.GoUsageAdapter{} },
-		provider.UpstreamUsageAdapterSub2API:         func() usagecontract.Adapter { return &usageprovider.Sub2APIUsageAdapter{} },
-		provider.UpstreamUsageAdapterNewAPI:          func() usagecontract.Adapter { return &usageprovider.NewAPIUsageAdapter{} },
-		provider.UpstreamUsageAdapterDerouter:        func() usagecontract.Adapter { return &usageprovider.DerouterUsageAdapter{} },
-		provider.UpstreamUsageAdapterGeToken:         func() usagecontract.Adapter { return &usageprovider.GeTokenUsageAdapter{} },
-		provider.UpstreamUsageAdapterZivv:            func() usagecontract.Adapter { return &usageprovider.ZivvUsageAdapter{} },
-		provider.UpstreamUsageAdapterKimiCoding:      func() usagecontract.Adapter { return &kimi.KimiCodingUsageAdapter{} },
-		provider.UpstreamUsageAdapterKimiBalance:     func() usagecontract.Adapter { return &kimi.KimiBalanceUsageAdapter{} },
-		provider.UpstreamUsageAdapterZhipuCoding:     func() usagecontract.Adapter { return &zhipu.ZhipuCodingUsageAdapter{} },
-		provider.UpstreamUsageAdapterMinimaxCoding:   func() usagecontract.Adapter { return &minimax.MinimaxCodingUsageAdapter{} },
-		provider.UpstreamUsageAdapterDeepseekBalance: func() usagecontract.Adapter { return &deepseek.DeepseekBalanceUsageAdapter{} },
+		usageview.UpstreamUsageAdapterOpenCodeGo:      func() usagecontract.Adapter { return &opencode.GoUsageAdapter{} },
+		usageview.UpstreamUsageAdapterSub2API:         func() usagecontract.Adapter { return &usageprovider.Sub2APIUsageAdapter{} },
+		usageview.UpstreamUsageAdapterNewAPI:          func() usagecontract.Adapter { return &usageprovider.NewAPIUsageAdapter{} },
+		usageview.UpstreamUsageAdapterDerouter:        func() usagecontract.Adapter { return &usageprovider.DerouterUsageAdapter{} },
+		usageview.UpstreamUsageAdapterGeToken:         func() usagecontract.Adapter { return &usageprovider.GeTokenUsageAdapter{} },
+		usageview.UpstreamUsageAdapterZivv:            func() usagecontract.Adapter { return &usageprovider.ZivvUsageAdapter{} },
+		usageview.UpstreamUsageAdapterKimiCoding:      func() usagecontract.Adapter { return &kimi.KimiCodingUsageAdapter{} },
+		usageview.UpstreamUsageAdapterKimiBalance:     func() usagecontract.Adapter { return &kimi.KimiBalanceUsageAdapter{} },
+		usageview.UpstreamUsageAdapterZhipuCoding:     func() usagecontract.Adapter { return &zhipu.ZhipuCodingUsageAdapter{} },
+		usageview.UpstreamUsageAdapterMinimaxCoding:   func() usagecontract.Adapter { return &minimax.MinimaxCodingUsageAdapter{} },
+		usageview.UpstreamUsageAdapterDeepseekBalance: func() usagecontract.Adapter { return &deepseek.DeepseekBalanceUsageAdapter{} },
 	}
 	for _, spec := range provider.UpstreamUsageAdapterCatalog() {
 		source.RegisterAdapter(factories[spec.Name]())
@@ -122,10 +123,10 @@ func (s *UpstreamUsageExecution) BaseURL(value *provider.Record) string {
 // name. Missing adapters return the unsupported error before request
 // construction; caller-supplied Request errors and adapter errors propagate to
 // provider query orchestration.
-func (s *UpstreamUsageExecution) Query(ctx context.Context, value *provider.Record, config provider.UpstreamUsageQueryConfig) (*provider.UpstreamUsageInfo, error) {
+func (s *UpstreamUsageExecution) Query(ctx context.Context, value *provider.Record, config provider.UpstreamUsageQueryConfig) (*usageview.UpstreamUsageInfo, error) {
 	adapter := s.adapter(config.Adapter)
 	if adapter == nil {
-		return nil, provider.ErrUpstreamUsageUnsupported
+		return nil, usageview.ErrUpstreamUsageUnsupported
 	}
 	input, err := s.Options.Request(value, config)
 	if err != nil {

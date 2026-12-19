@@ -3,6 +3,8 @@ package provider
 import (
 	"strings"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // model_health_snapshot.go reads model cooldown scopes and evaluates admission
@@ -125,7 +127,7 @@ func (r *Record) ModelRateLimitAllows(keys []string) bool {
 			// A matching model window can be served through enabled overages while
 			// credits have no active exhausted window, allowing this supplied-key check
 			// to accept that route.
-			if r.Platform == PlatformAntigravity && r.IsOveragesEnabled() && !r.ModelRateLimitActive(CreditsExhaustedKey) {
+			if r.Platform == capability.PlatformAntigravity && r.IsOveragesEnabled() && !r.ModelRateLimitActive(CreditsExhaustedKey) {
 				return true
 			}
 			return false

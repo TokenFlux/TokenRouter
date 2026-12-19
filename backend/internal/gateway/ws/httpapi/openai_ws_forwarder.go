@@ -38,12 +38,8 @@ import (
 // the response ID's first group so follow-up HTTP or WebSocket requests can
 // verify same-user ownership and group isolation.
 
-// Handshake state identifies retained turn metadata; idle timeout configures
-// relay lifecycle fallback.
-const (
-	openAIWSTurnStateHeader               = "x-codex-turn-state" // opaque continuation state header
-	openAIWSPassthroughIdleTimeoutDefault = time.Hour            // fallback relay idle duration
-)
+// openAIWSPassthroughIdleTimeoutDefault configures relay lifecycle fallback.
+const openAIWSPassthroughIdleTimeoutDefault = time.Hour // fallback relay idle duration
 
 // openAIWSIngressPreflightPingIdle delays pooled health probes after a clean turn
 // so immediately following requests reuse the connection without another ping.

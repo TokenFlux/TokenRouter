@@ -10,7 +10,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // quotaLifecycleClient blocks serial requests to test cancellation and stop
@@ -68,7 +70,7 @@ func TestOpenAIQuotaQueryChecksConfigurationBeforeLookup(t *testing.T) {
 			Configured: configured,
 			Read: func(context.Context, int64) (*Record, error) {
 				reads++
-				return nil, ErrProviderNotFound
+				return nil, billing.ErrProviderNotFound
 			},
 		})
 		_, err := service.QueryUsage(t.Context(), 42)
@@ -81,7 +83,7 @@ func TestOpenAIQuotaQueryChecksConfigurationBeforeLookup(t *testing.T) {
 // and client preparation uses the same record that passed the initial lookup.
 func TestOpenAIQuotaResetLookupOrder(t *testing.T) {
 	record := &Record{
-		ID: 42, Platform: PlatformOpenAI, Type: ProviderTypeOAuth,
+		ID: 42, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth,
 		Credentials: map[string]any{"chatgpt_account_id": "fixture", "access_token": "stored"},
 	}
 	reads := 0
@@ -92,7 +94,7 @@ func TestOpenAIQuotaResetLookupOrder(t *testing.T) {
 		Read: func(_ context.Context, id int64) (*Record, error) {
 			reads++
 			if id != record.ID {
-				return nil, ErrProviderNotFound
+				return nil, billing.ErrProviderNotFound
 			}
 			return record, nil
 		},
@@ -103,7 +105,7 @@ func TestOpenAIQuotaResetLookupOrder(t *testing.T) {
 		},
 	})
 	_, err := service.ResetCredit(t.Context(), 99)
-	require.ErrorIs(t, err, ErrProviderNotFound)
+	require.ErrorIs(t, err, billing.ErrProviderNotFound)
 	require.Equal(t, 1, reads)
 	_, err = service.ResetCredit(t.Context(), record.ID)
 	require.Equal(t, "OPENAI_QUOTA_NOT_CONFIGURED", apperror.Reason(err))

@@ -584,10 +584,10 @@ func TestCalculateCostUnified_ExplicitIntervalsDoNotReapplyLongContextMultiplier
 	longCacheWrite := 4e-6
 	longCacheRead := 0.4e-6
 	resolved := &billingpricing.ResolvedPricing{
-		Mode:        routing.BillingModeToken,
+		Mode:        billingpricing.BillingModeToken,
 		BasePricing: basePricing,
 		Source:      billingpricing.PricingSourceConfig,
-		Intervals: []routing.PricingInterval{
+		Intervals: []billingpricing.PricingInterval{
 			{
 				MinTokens: 0, MaxTokens: &shortMax,
 				InputPrice: &shortInput, OutputPrice: &shortOutput,
@@ -1489,7 +1489,7 @@ func TestSettleCacheWrite_BillingSafetyInvariant(t *testing.T) {
 func TestGetModelPricingWithConfig_CacheWrite5mPricePreserves1h(t *testing.T) {
 	svc := newTestCalculator()
 
-	pricing, err := svc.GetModelPricingWithConfig("claude-fable-5-1", &routing.ModelPricingEntry{
+	pricing, err := svc.GetModelPricingWithConfig("claude-fable-5-1", &billingpricing.ModelPricingEntry{
 		CacheWrite5mPrice: testPtrFloat64(7e-6),
 	})
 	require.NoError(t, err)
@@ -1555,7 +1555,7 @@ func TestCalculateCost_LargeTokenCount(t *testing.T) {
 // equal four times the standard total selected after those manual token rates.
 func TestCalculateCostWithServiceTier_PricingConfigUltrafastMultiplier(t *testing.T) {
 	svc := newTestCalculator()
-	configPricing := &routing.ModelPricingEntry{
+	configPricing := &billingpricing.ModelPricingEntry{
 		UltrafastMultiplier: testPtrFloat64(4),
 		InputPrice:          testPtrFloat64(10e-6),
 		OutputPrice:         testPtrFloat64(20e-6),
@@ -1885,7 +1885,7 @@ func TestGetModelPricingWithConfig_NilConfigPricing_ReturnsOriginal(t *testing.T
 func TestGetModelPricingWithConfig_OverrideInputPriceOnly(t *testing.T) {
 	svc := newTestCalculator()
 
-	chPricing := &routing.ModelPricingEntry{
+	chPricing := &billingpricing.ModelPricingEntry{
 		InputPrice: testPtrFloat64(99e-6),
 	}
 	pricing, err := svc.GetModelPricingWithConfig("claude-sonnet-4", chPricing)
@@ -1906,7 +1906,7 @@ func TestGetModelPricingWithConfig_OverrideInputPriceOnly(t *testing.T) {
 func TestGetModelPricingWithConfig_PriceMultiplierAppliesAfterOverrides(t *testing.T) {
 	svc := newTestCalculator()
 
-	chPricing := &routing.ModelPricingEntry{
+	chPricing := &billingpricing.ModelPricingEntry{
 		PriceMultiplier: testPtrFloat64(2),
 		InputPrice:      testPtrFloat64(10e-6),
 	}
@@ -1927,7 +1927,7 @@ func TestGetModelPricingWithConfig_PriceMultiplierAppliesAfterOverrides(t *testi
 func TestGetModelPricingWithConfig_PreservesNativeTierRatio(t *testing.T) {
 	svc := newTestCalculator()
 
-	pricing, err := svc.GetModelPricingWithConfig("gpt-5.4", &routing.ModelPricingEntry{
+	pricing, err := svc.GetModelPricingWithConfig("gpt-5.4", &billingpricing.ModelPricingEntry{
 		InputPrice:      testPtrFloat64(10e-6),
 		OutputPrice:     testPtrFloat64(40e-6),
 		CacheWritePrice: testPtrFloat64(8e-6),
@@ -1950,7 +1950,7 @@ func TestGetModelPricingWithConfig_PreservesNativeTierRatio(t *testing.T) {
 // standard calculation by 1.5.
 func TestCalculateCostWithPricingConfigFastModeMultiplierUsesFinalStandardPrice(t *testing.T) {
 	svc := newTestCalculator()
-	configPricing := &routing.ModelPricingEntry{
+	configPricing := &billingpricing.ModelPricingEntry{
 		PriceMultiplier:    testPtrFloat64(1.25),
 		FastModeMultiplier: testPtrFloat64(1.5),
 		InputPrice:         testPtrFloat64(10e-6),
@@ -1993,7 +1993,7 @@ func TestCalculateCostWithPricingConfigFastModeMultiplierUsesFinalStandardPrice(
 func TestGetModelPricingWithConfig_DoesNotMutateFallbackPricing(t *testing.T) {
 	svc := newTestCalculator()
 
-	chPricing := &routing.ModelPricingEntry{
+	chPricing := &billingpricing.ModelPricingEntry{
 		InputPrice: testPtrFloat64(99e-6),
 	}
 	_, err := svc.GetModelPricingWithConfig("claude-sonnet-4", chPricing)
@@ -2012,7 +2012,7 @@ func TestGetModelPricingWithConfig_DoesNotMutateFallbackPricing(t *testing.T) {
 func TestGetModelPricingWithConfig_OverrideOutputPriceOnly(t *testing.T) {
 	svc := newTestCalculator()
 
-	chPricing := &routing.ModelPricingEntry{
+	chPricing := &billingpricing.ModelPricingEntry{
 		OutputPrice: testPtrFloat64(88e-6),
 	}
 	pricing, err := svc.GetModelPricingWithConfig("claude-sonnet-4", chPricing)
@@ -2034,7 +2034,7 @@ func TestGetModelPricingWithConfig_OverrideOutputPriceOnly(t *testing.T) {
 func TestGetModelPricingWithConfig_OverrideAllFields(t *testing.T) {
 	svc := newTestCalculator()
 
-	chPricing := &routing.ModelPricingEntry{
+	chPricing := &billingpricing.ModelPricingEntry{
 		InputPrice:       testPtrFloat64(10e-6),
 		OutputPrice:      testPtrFloat64(20e-6),
 		CacheWritePrice:  testPtrFloat64(5e-6),
@@ -2063,7 +2063,7 @@ func TestGetModelPricingWithConfig_OverrideAllFields(t *testing.T) {
 func TestGetModelPricingWithConfig_CacheWritePriceAffects5mAnd1h(t *testing.T) {
 	svc := newTestCalculator()
 
-	chPricing := &routing.ModelPricingEntry{
+	chPricing := &billingpricing.ModelPricingEntry{
 		CacheWritePrice: testPtrFloat64(7e-6),
 	}
 	pricing, err := svc.GetModelPricingWithConfig("claude-sonnet-4", chPricing)
@@ -2081,7 +2081,7 @@ func TestGetModelPricingWithConfig_CacheWritePriceAffects5mAnd1h(t *testing.T) {
 func TestGetModelPricingWithConfig_CacheWriteTTLPricesCanDiffer(t *testing.T) {
 	svc := newTestCalculator()
 
-	pricing, err := svc.GetModelPricingWithConfig("claude-fable-5-1", &routing.ModelPricingEntry{
+	pricing, err := svc.GetModelPricingWithConfig("claude-fable-5-1", &billingpricing.ModelPricingEntry{
 		CacheWritePrice:   testPtrFloat64(13e-6),
 		CacheWrite1hPrice: testPtrFloat64(21e-6),
 	})
@@ -2117,7 +2117,7 @@ func TestGetModelPricing_Fable51FallbackPricing(t *testing.T) {
 func TestGetModelPricingWithConfig_CacheReadPriceAffectsPriority(t *testing.T) {
 	svc := newTestCalculator()
 
-	chPricing := &routing.ModelPricingEntry{
+	chPricing := &billingpricing.ModelPricingEntry{
 		CacheReadPrice: testPtrFloat64(2e-6),
 	}
 	pricing, err := svc.GetModelPricingWithConfig("claude-sonnet-4", chPricing)
@@ -2137,7 +2137,7 @@ func TestGetModelPricingWithConfig_CacheReadPriceAffectsPriority(t *testing.T) {
 func TestGetModelPricingWithConfig_UnknownModelReturnsError(t *testing.T) {
 	svc := newTestCalculator()
 
-	chPricing := &routing.ModelPricingEntry{
+	chPricing := &billingpricing.ModelPricingEntry{
 		InputPrice: testPtrFloat64(1e-6),
 	}
 	pricing, err := svc.GetModelPricingWithConfig("totally-unknown-model", chPricing)
@@ -2153,7 +2153,7 @@ func TestGetModelPricingWithConfig_UnknownModelReturnsError(t *testing.T) {
 func TestGetModelPricingWithConfig_NilImageOutputPriceZerosAndMarksExplicit(t *testing.T) {
 	svc := newTestCalculator()
 
-	chPricing := &routing.ModelPricingEntry{
+	chPricing := &billingpricing.ModelPricingEntry{
 		InputPrice:  testPtrFloat64(10e-6),
 		OutputPrice: testPtrFloat64(20e-6),
 		// Leave this configuration image bucket absent so the returned explicit-zero
@@ -2338,7 +2338,7 @@ func TestCalculateCostUnified_TokenMode(t *testing.T) {
 	// Allow float arithmetic residue in these calculated component amounts.
 	require.InDelta(t, expectedTotal, cost.TotalCost, 1e-10)
 	require.InDelta(t, expectedTotal*1.5, cost.ActualCost, 1e-10)
-	require.Equal(t, string(routing.BillingModeToken), cost.BillingMode)
+	require.Equal(t, string(billingpricing.BillingModeToken), cost.BillingMode)
 }
 
 // TestCalculateCostUnified_Fable51MaxReasoningMultiplier compares xhigh and
@@ -2371,9 +2371,9 @@ func TestCalculateCostUnified_PricingConfigOverridesFable51MaxReasoningMultiplie
 	configured := 1.5
 	groupID := int64(7)
 	cs := newTestPricingConfigServiceWithCache(t, &routingtestkit.ModelConfigData{
-		Prices: map[routingtestkit.ModelKey]*routing.ModelPricingEntry{
+		Prices: map[routingtestkit.ModelKey]*billingpricing.ModelPricingEntry{
 			{GroupID: groupID, Platform: capability.PlatformAnthropic, Model: "claude-fable-5-1"}: {
-				BillingMode: routing.BillingModeToken,
+				BillingMode: billingpricing.BillingModeToken,
 				InputPrice:  testPtrFloat64(10e-6), OutputPrice: testPtrFloat64(50e-6),
 				MaxReasoningEffortMultiplier: &configured,
 			},
@@ -2402,9 +2402,9 @@ func TestCalculateCostUnified_PricingConfigOverridesFable51MaxReasoningMultiplie
 // actual-cost scaling.
 func TestCalculateCostUnified_AppliesPricingConfigPriceMultiplierBeforeRateMultiplier(t *testing.T) {
 	cs := newTestPricingConfigServiceWithCache(t, &routingtestkit.ModelConfigData{
-		Prices: map[routingtestkit.ModelKey]*routing.ModelPricingEntry{
+		Prices: map[routingtestkit.ModelKey]*billingpricing.ModelPricingEntry{
 			{GroupID: 2, Model: "claude-sonnet-4"}: {
-				BillingMode:     routing.BillingModeToken,
+				BillingMode:     billingpricing.BillingModeToken,
 				PriceMultiplier: testPtrFloat64(2),
 				InputPrice:      testPtrFloat64(5e-6),
 			},
@@ -2472,9 +2472,9 @@ func TestCalculateCostUnified_TokenModeAppliesRateMultiplierToImageTokens(t *tes
 // follow unit-count arithmetic and report per-request mode.
 func TestCalculateCostUnified_PerRequestMode(t *testing.T) {
 	cs := newTestPricingConfigServiceWithCache(t, &routingtestkit.ModelConfigData{
-		Prices: map[routingtestkit.ModelKey]*routing.ModelPricingEntry{
+		Prices: map[routingtestkit.ModelKey]*billingpricing.ModelPricingEntry{
 			{GroupID: 1, Model: "claude-sonnet-4"}: {
-				BillingMode:     routing.BillingModePerRequest,
+				BillingMode:     billingpricing.BillingModePerRequest,
 				PerRequestPrice: testPtrFloat64(0.05),
 			},
 		},
@@ -2508,7 +2508,7 @@ func TestCalculateCostUnified_PerRequestMode(t *testing.T) {
 	// Allow float arithmetic residue in these calculated component amounts.
 	require.InDelta(t, 0.15, cost.TotalCost, 1e-10)
 	require.InDelta(t, 0.30, cost.ActualCost, 1e-10)
-	require.Equal(t, string(routing.BillingModePerRequest), cost.BillingMode)
+	require.Equal(t, string(billingpricing.BillingModePerRequest), cost.BillingMode)
 }
 
 // TestCalculateCostUnified_PerRequestTierExplicitZeroDoesNotFallbackToDefault
@@ -2518,11 +2518,11 @@ func TestCalculateCostUnified_PerRequestTierExplicitZeroDoesNotFallbackToDefault
 	zero := 0.0
 	defaultPrice := 0.10
 	cs := newTestPricingConfigServiceWithCache(t, &routingtestkit.ModelConfigData{
-		Prices: map[routingtestkit.ModelKey]*routing.ModelPricingEntry{
+		Prices: map[routingtestkit.ModelKey]*billingpricing.ModelPricingEntry{
 			{GroupID: 3, Model: "qoder-image"}: {
-				BillingMode:     routing.BillingModeImage,
+				BillingMode:     billingpricing.BillingModeImage,
 				PerRequestPrice: &defaultPrice,
-				Intervals: []routing.PricingInterval{
+				Intervals: []billingpricing.PricingInterval{
 					{TierLabel: "1K", PerRequestPrice: &zero},
 				},
 			},
@@ -2555,7 +2555,7 @@ func TestCalculateCostUnified_PerRequestTierExplicitZeroDoesNotFallbackToDefault
 	// Allow float multiplication residue in these scaled component comparisons.
 	require.InDelta(t, 0.0, cost.TotalCost, 1e-10)
 	require.InDelta(t, 0.0, cost.ActualCost, 1e-10)
-	require.Equal(t, string(routing.BillingModeImage), cost.BillingMode)
+	require.Equal(t, string(billingpricing.BillingModeImage), cost.BillingMode)
 }
 
 // TestCalculateCostUnified_PerRequestContextTierExplicitZeroDoesNotFallbackToDefault
@@ -2567,11 +2567,11 @@ func TestCalculateCostUnified_PerRequestContextTierExplicitZeroDoesNotFallbackTo
 	defaultPrice := 0.10
 	maxTokens := 1000
 	cs := newTestPricingConfigServiceWithCache(t, &routingtestkit.ModelConfigData{
-		Prices: map[routingtestkit.ModelKey]*routing.ModelPricingEntry{
+		Prices: map[routingtestkit.ModelKey]*billingpricing.ModelPricingEntry{
 			{GroupID: 4, Model: "qoder-request"}: {
-				BillingMode:     routing.BillingModePerRequest,
+				BillingMode:     billingpricing.BillingModePerRequest,
 				PerRequestPrice: &defaultPrice,
-				Intervals: []routing.PricingInterval{
+				Intervals: []billingpricing.PricingInterval{
 					{MinTokens: 0, MaxTokens: &maxTokens, PerRequestPrice: &zero},
 				},
 			},
@@ -2604,7 +2604,7 @@ func TestCalculateCostUnified_PerRequestContextTierExplicitZeroDoesNotFallbackTo
 	// Allow float multiplication residue in these scaled component comparisons.
 	require.InDelta(t, 0.0, cost.TotalCost, 1e-10)
 	require.InDelta(t, 0.0, cost.ActualCost, 1e-10)
-	require.Equal(t, string(routing.BillingModePerRequest), cost.BillingMode)
+	require.Equal(t, string(billingpricing.BillingModePerRequest), cost.BillingMode)
 }
 
 // TestCalculateCostUnified_ImageMode supplies a manual per-image amount for a
@@ -2612,9 +2612,9 @@ func TestCalculateCostUnified_PerRequestContextTierExplicitZeroDoesNotFallbackTo
 // configured total and report image mode with unit-factor actual cost.
 func TestCalculateCostUnified_ImageMode(t *testing.T) {
 	cs := newTestPricingConfigServiceWithCache(t, &routingtestkit.ModelConfigData{
-		Prices: map[routingtestkit.ModelKey]*routing.ModelPricingEntry{
+		Prices: map[routingtestkit.ModelKey]*billingpricing.ModelPricingEntry{
 			{GroupID: 2, Model: "gemini-image"}: {
-				BillingMode:     routing.BillingModeImage,
+				BillingMode:     billingpricing.BillingModeImage,
 				PerRequestPrice: testPtrFloat64(0.10),
 			},
 		},
@@ -2648,7 +2648,7 @@ func TestCalculateCostUnified_ImageMode(t *testing.T) {
 	// Allow float residue in the selected media-unit charge comparisons.
 	require.InDelta(t, 0.20, cost.TotalCost, 1e-10)
 	require.InDelta(t, 0.20, cost.ActualCost, 1e-10)
-	require.Equal(t, string(routing.BillingModeImage), cost.BillingMode)
+	require.Equal(t, string(billingpricing.BillingModeImage), cost.BillingMode)
 }
 
 // TestCalculateCostUnified_RateMultiplierZeroProducesZero supplies known token
@@ -2726,7 +2726,7 @@ func TestCalculateCostUnified_UsesPreResolvedPricing(t *testing.T) {
 	// selected funding unit for the call and makes an accidental second
 	// resolution observable in its result.
 	preResolved := &billingpricing.ResolvedPricing{
-		Mode:                   routing.BillingModePerRequest,
+		Mode:                   billingpricing.BillingModePerRequest,
 		DefaultPerRequestPrice: 0.07,
 	}
 
@@ -2744,7 +2744,7 @@ func TestCalculateCostUnified_UsesPreResolvedPricing(t *testing.T) {
 
 	// Allow float arithmetic residue in these calculated component amounts.
 	require.InDelta(t, 0.14, cost.TotalCost, 1e-10)
-	require.Equal(t, string(routing.BillingModePerRequest), cost.BillingMode)
+	require.Equal(t, string(billingpricing.BillingModePerRequest), cost.BillingMode)
 }
 
 // TestEmptyCatalogNeverRecreatesHistoricalPrices constructs a production
@@ -2946,16 +2946,16 @@ func TestGetDefaultImagePrice_UnknownModel(t *testing.T) {
 // charge.
 func TestCalculateCostUnifiedAppliesPricingTimeMultiplierToTokenBuckets(t *testing.T) {
 	groupID := int64(71)
-	pricing := &routing.ModelPricingEntry{
-		BillingMode: routing.BillingModeToken,
+	pricing := &billingpricing.ModelPricingEntry{
+		BillingMode: billingpricing.BillingModeToken,
 		InputPrice:  floatPtr(5e-6),
-		TimePricing: &routing.TimePricingConfig{
+		TimePricing: &billingpricing.TimePricingConfig{
 			Timezone: "Asia/Shanghai",
-			Periods:  []routing.TimePricingPeriod{{StartTime: "09:00", EndTime: "12:00", Multiplier: 2}},
+			Periods:  []billingpricing.TimePricingPeriod{{StartTime: "09:00", EndTime: "12:00", Multiplier: 2}},
 		},
 	}
 	resolved := &billingpricing.ResolvedPricing{
-		Mode:          routing.BillingModeToken,
+		Mode:          billingpricing.BillingModeToken,
 		Source:        billingpricing.PricingSourceConfig,
 		BasePricing:   &billingpricing.ModelPricing{InputPricePerToken: 5e-6, OutputPricePerToken: 15e-6},
 		ConfigPricing: pricing,
@@ -2988,12 +2988,12 @@ func TestCalculateCostUnifiedAppliesPricingTimeMultiplierToTokenBuckets(t *testi
 // token-only time rule.
 func TestCalculateCostUnifiedDoesNotApplyConfigTimeMultiplierToPerRequest(t *testing.T) {
 	groupID := int64(72)
-	pricing := &routing.ModelPricingEntry{
-		BillingMode:     routing.BillingModePerRequest,
+	pricing := &billingpricing.ModelPricingEntry{
+		BillingMode:     billingpricing.BillingModePerRequest,
 		PerRequestPrice: floatPtr(0.05),
-		TimePricing: &routing.TimePricingConfig{
+		TimePricing: &billingpricing.TimePricingConfig{
 			Timezone: "Asia/Shanghai",
-			Periods:  []routing.TimePricingPeriod{{StartTime: "09:00", EndTime: "12:00", Multiplier: 2}},
+			Periods:  []billingpricing.TimePricingPeriod{{StartTime: "09:00", EndTime: "12:00", Multiplier: 2}},
 		},
 	}
 	resolved := &billingpricing.ResolvedPricing{Mode: billingpricing.BillingModePerRequest, Source: billingpricing.PricingSourceConfig, ConfigPricing: pricing, DefaultPerRequestPrice: 0.05}
@@ -3024,17 +3024,17 @@ func TestCalculateCostUnifiedDoesNotApplyConfigTimeMultiplierToPerRequest(t *tes
 // separate and the schedule is a different object.
 func TestDisplayPricingCarriesConfigTimePricingAndMaxReasoningMultiplier(t *testing.T) {
 	maxMultiplier := 1.5
-	pricing := &routing.ModelPricingEntry{
-		BillingMode: routing.BillingModeToken,
+	pricing := &billingpricing.ModelPricingEntry{
+		BillingMode: billingpricing.BillingModeToken,
 		InputPrice:  floatPtr(5e-6),
-		TimePricing: &routing.TimePricingConfig{
+		TimePricing: &billingpricing.TimePricingConfig{
 			Timezone:     "Asia/Shanghai",
 			WeekdaysOnly: true,
-			Periods:      []routing.TimePricingPeriod{{StartTime: "09:00", EndTime: "12:00", Multiplier: 2}},
+			Periods:      []billingpricing.TimePricingPeriod{{StartTime: "09:00", EndTime: "12:00", Multiplier: 2}},
 		},
 	}
 	resolved := &billingpricing.ResolvedPricing{
-		Mode:   routing.BillingModeToken,
+		Mode:   billingpricing.BillingModeToken,
 		Source: billingpricing.PricingSourceConfig,
 		BasePricing: &billingpricing.ModelPricing{
 			InputPricePerToken:           5e-6,
@@ -3064,19 +3064,19 @@ func TestDisplayPricingCarriesConfigTimePricingAndMaxReasoningMultiplier(t *test
 func TestDisplayPricingOmitsNeutralModifiers(t *testing.T) {
 	neutral := 1.0
 	resolved := &billingpricing.ResolvedPricing{
-		Mode:   routing.BillingModeToken,
+		Mode:   billingpricing.BillingModeToken,
 		Source: billingpricing.PricingSourceConfig,
 		BasePricing: &billingpricing.ModelPricing{
 			InputPricePerToken:           5e-6,
 			MaxReasoningEffortMultiplier: &neutral,
 		},
-		ConfigPricing: &routing.ModelPricingEntry{
-			BillingMode: routing.BillingModeToken,
+		ConfigPricing: &billingpricing.ModelPricingEntry{
+			BillingMode: billingpricing.BillingModeToken,
 			InputPrice:  floatPtr(5e-6),
 			// Overlapping periods are omitted from display because settlement treats them as 1x.
-			TimePricing: &routing.TimePricingConfig{
+			TimePricing: &billingpricing.TimePricingConfig{
 				Timezone: "UTC",
-				Periods: []routing.TimePricingPeriod{
+				Periods: []billingpricing.TimePricingPeriod{
 					{StartTime: "01:00", EndTime: "04:00", Multiplier: 2},
 					{StartTime: "03:00", EndTime: "05:00", Multiplier: 3},
 				},
@@ -3098,8 +3098,8 @@ func TestDisplayPricingOmitsNeutralModifiers(t *testing.T) {
 func TestCalculateCostUnified_UsesContinuousMediaUnits(t *testing.T) {
 	bs := testkit.ResolverCalculator()
 	price := 0.08
-	cards := []routing.ModelPricingEntry{{
-		Models: []string{"grok-voice-think-fast-2.0"}, BillingMode: routing.BillingModePerRequest,
+	cards := []billingpricing.ModelPricingEntry{{
+		Models: []string{"grok-voice-think-fast-2.0"}, BillingMode: billingpricing.BillingModePerRequest,
 		PerRequestPrice: &price,
 	}}
 	r, _ := settingsResolver(bs, billingpricing.DefaultBillingSettings(), cards)

@@ -91,10 +91,6 @@ type RuntimeSanityReport struct {
 	ProxyPolicy           string             `json:"proxy_policy"`            // fixed proxy diagnostic description
 }
 
-// TokenResponse aliases the xAI OAuth token fields used by credential
-// exchange callers.
-type TokenResponse = wiregrok.TokenResponse
-
 // EffectiveAuthorizeURL returns the trimmed authorization endpoint
 // configuration override or DefaultAuthorizeURL. This selection performs no URL
 // validation; callers use ValidatedAuthorizeURL before constructing a

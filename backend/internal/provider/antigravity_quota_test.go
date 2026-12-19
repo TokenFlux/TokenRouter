@@ -7,7 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol/google"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/antigravity"
 )
 
 // TestNormalizeTier supplies empty, recognized substring, mixed-case, and
@@ -53,7 +52,7 @@ func aqfIntPtr(v int) *int { return &v }
 func TestBuildUsageInfo_BasicModels(t *testing.T) {
 	fetcher := &AntigravityQuota{}
 
-	modelsResp := &antigravity.FetchAvailableModelsResponse{
+	modelsResp := &google.AntigravityFetchAvailableModelsResponse{
 		Models: map[string]google.AntigravityModelInfo{
 			"claude-sonnet-4-20250514": {
 				QuotaInfo: &google.AntigravityModelQuotaInfo{
@@ -133,7 +132,7 @@ func TestBuildUsageInfo_BasicModels(t *testing.T) {
 func TestBuildUsageInfo_DeprecatedModels(t *testing.T) {
 	fetcher := &AntigravityQuota{}
 
-	modelsResp := &antigravity.FetchAvailableModelsResponse{
+	modelsResp := &google.AntigravityFetchAvailableModelsResponse{
 		Models: map[string]google.AntigravityModelInfo{
 			"claude-sonnet-4-20250514": {
 				QuotaInfo: &google.AntigravityModelQuotaInfo{
@@ -160,7 +159,7 @@ func TestBuildUsageInfo_DeprecatedModels(t *testing.T) {
 func TestBuildUsageInfo_NoDeprecatedModels(t *testing.T) {
 	fetcher := &AntigravityQuota{}
 
-	modelsResp := &antigravity.FetchAvailableModelsResponse{
+	modelsResp := &google.AntigravityFetchAvailableModelsResponse{
 		Models: map[string]google.AntigravityModelInfo{
 			"some-model": {
 				QuotaInfo: &google.AntigravityModelQuotaInfo{RemainingFraction: 0.9},
@@ -179,7 +178,7 @@ func TestBuildUsageInfo_NoDeprecatedModels(t *testing.T) {
 func TestBuildUsageInfo_EmptyModels(t *testing.T) {
 	fetcher := &AntigravityQuota{}
 
-	modelsResp := &antigravity.FetchAvailableModelsResponse{
+	modelsResp := &google.AntigravityFetchAvailableModelsResponse{
 		Models: map[string]google.AntigravityModelInfo{},
 	}
 
@@ -199,7 +198,7 @@ func TestBuildUsageInfo_EmptyModels(t *testing.T) {
 func TestBuildUsageInfo_ModelWithNilQuotaInfo(t *testing.T) {
 	fetcher := &AntigravityQuota{}
 
-	modelsResp := &antigravity.FetchAvailableModelsResponse{
+	modelsResp := &google.AntigravityFetchAvailableModelsResponse{
 		Models: map[string]google.AntigravityModelInfo{
 			"model-without-quota": {
 				DisplayName: "No Quota Model",
@@ -217,7 +216,7 @@ func TestBuildUsageInfo_ModelWithNilQuotaInfo(t *testing.T) {
 
 // TestCompatibilityFiveHour verifies future model names and paired reset evidence.
 func TestCompatibilityFiveHour(t *testing.T) {
-	models := &antigravity.FetchAvailableModelsResponse{Models: map[string]google.AntigravityModelInfo{
+	models := &google.AntigravityFetchAvailableModelsResponse{Models: map[string]google.AntigravityModelInfo{
 		"gemini-17.8-pro":    {QuotaInfo: &google.AntigravityModelQuotaInfo{RemainingFraction: 0.25, ResetTime: "2027-03-08T18:00:00Z"}},
 		"claude-sonnet-19-5": {QuotaInfo: &google.AntigravityModelQuotaInfo{RemainingFraction: 0.75, ResetTime: "2027-03-08T12:00:00Z"}},
 	}}
@@ -238,7 +237,7 @@ func TestBuildUsageInfo_FiveHourNoPriorityModel(t *testing.T) {
 	fetcher := &AntigravityQuota{}
 
 	// No priority model is present.
-	modelsResp := &antigravity.FetchAvailableModelsResponse{
+	modelsResp := &google.AntigravityFetchAvailableModelsResponse{
 		Models: map[string]google.AntigravityModelInfo{
 			"some-other-model": {
 				QuotaInfo: &google.AntigravityModelQuotaInfo{
@@ -259,7 +258,7 @@ func TestBuildUsageInfo_FiveHourNoPriorityModel(t *testing.T) {
 func TestBuildUsageInfo_FiveHourWithEmptyResetTime(t *testing.T) {
 	fetcher := &AntigravityQuota{}
 
-	modelsResp := &antigravity.FetchAvailableModelsResponse{
+	modelsResp := &google.AntigravityFetchAvailableModelsResponse{
 		Models: map[string]google.AntigravityModelInfo{
 			"claude-sonnet-4-20250514": {
 				QuotaInfo: &google.AntigravityModelQuotaInfo{
@@ -283,7 +282,7 @@ func TestBuildUsageInfo_FiveHourWithEmptyResetTime(t *testing.T) {
 func TestBuildUsageInfo_FullUtilization(t *testing.T) {
 	fetcher := &AntigravityQuota{}
 
-	modelsResp := &antigravity.FetchAvailableModelsResponse{
+	modelsResp := &google.AntigravityFetchAvailableModelsResponse{
 		Models: map[string]google.AntigravityModelInfo{
 			"claude-sonnet-4-20250514": {
 				QuotaInfo: &google.AntigravityModelQuotaInfo{
@@ -307,7 +306,7 @@ func TestBuildUsageInfo_FullUtilization(t *testing.T) {
 func TestBuildUsageInfo_ZeroUtilization(t *testing.T) {
 	fetcher := &AntigravityQuota{}
 
-	modelsResp := &antigravity.FetchAvailableModelsResponse{
+	modelsResp := &google.AntigravityFetchAvailableModelsResponse{
 		Models: map[string]google.AntigravityModelInfo{
 			"claude-sonnet-4-20250514": {
 				QuotaInfo: &google.AntigravityModelQuotaInfo{
@@ -328,10 +327,10 @@ func TestBuildUsageInfo_ZeroUtilization(t *testing.T) {
 // the configured converted balance values.
 func TestBuildUsageInfo_AICredits(t *testing.T) {
 	fetcher := &AntigravityQuota{}
-	modelsResp := &antigravity.FetchAvailableModelsResponse{
+	modelsResp := &google.AntigravityFetchAvailableModelsResponse{
 		Models: map[string]google.AntigravityModelInfo{},
 	}
-	loadResp := &antigravity.LoadCodeAssistResponse{
+	loadResp := &google.AntigravityLoadCodeAssistResponse{
 		PaidTier: &google.AntigravityPaidTierInfo{
 			ID: "g1-pro-tier",
 			AvailableCredits: []google.AntigravityAvailableCredit{
@@ -358,13 +357,13 @@ func TestBuildUsageInfo_AICredits(t *testing.T) {
 // CloneUsageInfo isolation.
 func TestBuildUsageInfoWithSummary_GroupsWeeklyAndFiveHourWindows(t *testing.T) {
 	fetcher := &AntigravityQuota{}
-	modelsResp := &antigravity.FetchAvailableModelsResponse{
+	modelsResp := &google.AntigravityFetchAvailableModelsResponse{
 		Models: map[string]google.AntigravityModelInfo{},
 	}
 	rem12 := 0.12
 	rem100 := 1.0
 	rem50 := 0.50
-	summaryResp := &antigravity.RetrieveUserQuotaSummaryResponse{
+	summaryResp := &google.AntigravityRetrieveUserQuotaSummaryResponse{
 		Groups: []google.AntigravityQuotaSummaryGroup{
 			{
 				DisplayName: "Gemini Models",

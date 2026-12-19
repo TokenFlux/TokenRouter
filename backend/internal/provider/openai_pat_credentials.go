@@ -1,6 +1,10 @@
 package provider
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+)
 
 // openai_pat_credentials.go normalizes PAT authentication markers and removes
 // incompatible OAuth credential fields.
@@ -47,7 +51,7 @@ func NormalizeOpenAIPersonalAccessTokenCredentials(provider *Record, tokenInfo *
 	for _, key := range openAIPersonalAccessTokenOAuthCredentialKeys {
 		delete(credentials, key)
 	}
-	credentials[OpenAIAuthModeCredentialKey] = OpenAIAuthModePersonalAccessToken
+	credentials[OpenAIAuthModeCredentialKey] = capability.OpenAIAuthModePersonalAccessToken
 	credentials[OpenAIAuthModeLegacyCredentialKey] = "personal_access_token"
 	credentials["token_type"] = "Bearer"
 	return credentials

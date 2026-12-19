@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 )
@@ -500,7 +501,7 @@ func (s *OpenAIQuotaService) LoadProvider(ctx context.Context, providerID int64)
 		return nil, err
 	}
 	if provider == nil {
-		return nil, apperror.NotFound("PROVIDER_NOT_FOUND", "provider not found")
+		return nil, billing.ErrProviderNotFound
 	}
 	return provider, nil
 }

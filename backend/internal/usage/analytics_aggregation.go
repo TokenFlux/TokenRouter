@@ -3,8 +3,6 @@ package usage
 import (
 	"context"
 	"time"
-
-	"github.com/TokenFlux/TokenRouter/internal/settings/preaggregation"
 )
 
 // analytics_aggregation.go defines multidimensional usage-aggregation progress
@@ -97,7 +95,3 @@ type UsageAnalyticsAggregationRepository interface {
 	// coordinate their cutoff values with raw-record retention and query coverage.
 	CleanupUsageAnalytics(ctx context.Context, hourlyCutoff, dailyCutoff time.Time) error
 }
-
-// PreAggregationRuntimeStatus is the shared settings-page view of aggregation
-// runtime progress.
-type PreAggregationRuntimeStatus = preaggregation.PreAggregationRuntimeStatus

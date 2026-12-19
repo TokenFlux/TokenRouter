@@ -16,9 +16,11 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	billingpg "github.com/TokenFlux/TokenRouter/internal/billing/postgres"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	creativepg "github.com/TokenFlux/TokenRouter/internal/creative/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/creative/rediscache"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -62,7 +64,7 @@ func TestProviderOutcomeRollbackAndDeliveryLost(t *testing.T) {
 	key := mustCreateApiKey(t, client, &apikey.APIKey{UserID: user.ID, Key: "sk-test-" + uuid.NewString(), Name: "test"})
 	repo := creativepg.NewCreativeRunRepository(client)
 	id := "crun_" + uuid.NewString()
-	_, err := repo.CreateCreativeRun(ctx, creative.CreateCreativeRunParams{RunID: id, PricingMode: creative.CreativePricingModeToken, UserID: user.ID, GroupID: group.ID, APIKeyID: key.ID, Model: "image", RequestedModel: "image", Operation: creative.CreativeOperationGenerate, RequestedOutputCount: 1, ImageSize: "1K", ResponseMIMEType: "image/png", PromptHash: "hash", RequestFingerprint: "fingerprint"})
+	_, err := repo.CreateCreativeRun(ctx, creative.CreateCreativeRunParams{RunID: id, PricingMode: string(pricing.BillingModeToken), UserID: user.ID, GroupID: group.ID, APIKeyID: key.ID, Model: "image", RequestedModel: "image", Operation: image.OperationGenerate, RequestedOutputCount: 1, ImageSize: "1K", ResponseMIMEType: "image/png", PromptHash: "hash", RequestFingerprint: "fingerprint"})
 	require.NoError(t, err)
 	require.NoError(t, repo.MarkCreativeRunRunning(ctx, id, 0, time.Now()))
 	outcomes, ok := repo.(creative.ProviderOutcomeStore)
@@ -151,7 +153,7 @@ func TestTaskFundingProjectionRollback(t *testing.T) {
 	key := mustCreateApiKey(t, client, &apikey.APIKey{UserID: user.ID, Key: "sk-test-funds-" + uuid.NewString(), Name: "test"})
 	repo := creativepg.NewCreativeRunRepository(client)
 	id := "crun_" + uuid.NewString()
-	_, err := repo.CreateCreativeRun(ctx, creative.CreateCreativeRunParams{RunID: id, UserID: user.ID, GroupID: group.ID, APIKeyID: key.ID, Model: "image", RequestedModel: "image", Operation: creative.CreativeOperationGenerate, RequestedOutputCount: 1, ImageSize: "1K", ResponseMIMEType: "image/png", PromptHash: "hash", RequestFingerprint: "fingerprint", EstimatedCost: 0.2})
+	_, err := repo.CreateCreativeRun(ctx, creative.CreateCreativeRunParams{RunID: id, UserID: user.ID, GroupID: group.ID, APIKeyID: key.ID, Model: "image", RequestedModel: "image", Operation: image.OperationGenerate, RequestedOutputCount: 1, ImageSize: "1K", ResponseMIMEType: "image/png", PromptHash: "hash", RequestFingerprint: "fingerprint", EstimatedCost: 0.2})
 	require.NoError(t, err)
 	store := billingpg.NewSettlementStore(integrationDB, timezone.NewCalendar(time.Local),
 
@@ -192,7 +194,7 @@ func TestNativeCreativeFundingReplay(t *testing.T) {
 	group := mustCreateGroup(t, client, &routing.Group{Name: "test-native-" + uuid.NewString()})
 	key := mustCreateApiKey(t, client, &apikey.APIKey{UserID: user.ID, Key: "sk-test-native-" + uuid.NewString(), Name: "native"})
 	repo := creativepg.NewCreativeRunRepository(client)
-	run, err := repo.CreateCreativeRun(ctx, creative.CreateCreativeRunParams{RunID: "crun_" + uuid.NewString(), UserID: user.ID, GroupID: group.ID, APIKeyID: key.ID, Model: "image", RequestedModel: "image", Operation: creative.CreativeOperationGenerate, RequestedOutputCount: 1, ImageSize: "1K", ResponseMIMEType: "image/png", PromptHash: "hash", RequestFingerprint: "fingerprint", EstimatedCost: 0.2, HoldAmount: 0.2, BaseUnitPrice: 0.2, SubscriptionRateMultiplier: 1, BalanceRateMultiplier: 1, PlanGroupRateEnabled: true})
+	run, err := repo.CreateCreativeRun(ctx, creative.CreateCreativeRunParams{RunID: "crun_" + uuid.NewString(), UserID: user.ID, GroupID: group.ID, APIKeyID: key.ID, Model: "image", RequestedModel: "image", Operation: image.OperationGenerate, RequestedOutputCount: 1, ImageSize: "1K", ResponseMIMEType: "image/png", PromptHash: "hash", RequestFingerprint: "fingerprint", EstimatedCost: 0.2, HoldAmount: 0.2, BaseUnitPrice: 0.2, SubscriptionRateMultiplier: 1, BalanceRateMultiplier: 1, PlanGroupRateEnabled: true})
 	require.NoError(t, err)
 	store := billingpg.NewSettlementStore(integrationDB, timezone.NewCalendar(time.Local),
 
@@ -230,7 +232,7 @@ func TestCreativeGIFFrameFunding(t *testing.T) {
 	group := mustCreateGroup(t, client, &routing.Group{Name: "test-gif-" + uuid.NewString()})
 	key := mustCreateApiKey(t, client, &apikey.APIKey{UserID: user.ID, Key: "sk-test-gif-" + uuid.NewString(), Name: "gif"})
 	repo := creativepg.NewCreativeRunRepository(client)
-	run, err := repo.CreateCreativeRun(ctx, creative.CreateCreativeRunParams{RunID: "crun_" + uuid.NewString(), UserID: user.ID, GroupID: group.ID, APIKeyID: key.ID, Model: "gpt-image-2.6-flare", RequestedModel: "gpt-image-2.6-flare", Operation: creative.CreativeOperationGenerate, RequestedOutputCount: 1, ImageSize: "1K", ResponseMIMEType: "image/gif", FrameCount: 4, FrameDurationMS: 200, PromptHash: "hash", RequestFingerprint: "gif-fingerprint", EstimatedCost: 1, HoldAmount: 1, BaseUnitPrice: 0.25, SubscriptionRateMultiplier: 1, BalanceRateMultiplier: 1, PlanGroupRateEnabled: true})
+	run, err := repo.CreateCreativeRun(ctx, creative.CreateCreativeRunParams{RunID: "crun_" + uuid.NewString(), UserID: user.ID, GroupID: group.ID, APIKeyID: key.ID, Model: "gpt-image-2.6-flare", RequestedModel: "gpt-image-2.6-flare", Operation: image.OperationGenerate, RequestedOutputCount: 1, ImageSize: "1K", ResponseMIMEType: "image/gif", FrameCount: 4, FrameDurationMS: 200, PromptHash: "hash", RequestFingerprint: "gif-fingerprint", EstimatedCost: 1, HoldAmount: 1, BaseUnitPrice: 0.25, SubscriptionRateMultiplier: 1, BalanceRateMultiplier: 1, PlanGroupRateEnabled: true})
 	require.NoError(t, err)
 	store := billingpg.NewSettlementStore(integrationDB, timezone.NewCalendar(time.Local), nil, billingpg.TaskProjectionFactories{creative.FundingScope: func(tx *sql.Tx, ref billing.TaskReference) billingpg.TaskProjection {
 		return creativepg.NewFundingParticipant(tx, ref.ID)

@@ -81,7 +81,7 @@ type Results struct {
 	RecordUsage func(context.Context, *usage.UsageLog) error
 	// ResolveActualBaseCost optionally computes the unmultiplied base USD amount
 	// for a completed token-priced run before RecordProviderOutcome persists it.
-	ResolveActualBaseCost func(ctx context.Context, run *CreativeRun, upstreamModel, serviceTier, thinkingLevel string, usage CreativeTokenUsage, outputCount int) (float64, bool)
+	ResolveActualBaseCost func(ctx context.Context, run *CreativeRun, upstreamModel, serviceTier, thinkingLevel string, usage gatewayimage.TokenUsage, outputCount int) (float64, bool)
 	// ResolveActualImageUnitPrice optionally resolves the unmultiplied per-image
 	// USD price for an observed output billing tier when an image-priced run
 	// submitted an unresolved size hint such as auto.
@@ -101,14 +101,6 @@ func (s *Results) warn(event string, values ...any) {
 	if s.Observe != nil {
 		s.Observe(event, values...)
 	}
-}
-
-// SanitizeCreativeMessage trims a message, replaces selected control
-// characters, and limits it to five hundred Unicode runes. Newlines, carriage
-// returns, and tabs remain; callers remove sensitive information before using
-// this formatting helper.
-func SanitizeCreativeMessage(message string) string {
-	return gatewayimage.SanitizeMessage(message)
 }
 
 // firstAllocatedSubscriptionID returns a copied identifier from the first
@@ -219,7 +211,7 @@ func (s *Results) ReconcileCreativeOutboxOnce(ctx context.Context) (int, error) 
 		}
 		if err := s.ReconcileCreativeOutboxEvent(ctx, event); err != nil {
 			lastErr = err
-			if retryErr := s.Outbox.Retry(ctx, event.ID, event.LeaseToken, s.now().Add(creativeOutboxRetry), SanitizeCreativeMessage(err.Error())); retryErr != nil {
+			if retryErr := s.Outbox.Retry(ctx, event.ID, event.LeaseToken, s.now().Add(creativeOutboxRetry), gatewayimage.SanitizeMessage(err.Error())); retryErr != nil {
 				s.warn("creative.outbox_retry_failed", "outbox_id", event.ID, "error", retryErr)
 			}
 			continue
@@ -445,7 +437,7 @@ func (s *Results) SucceedRun(ctx context.Context, runID string, providerID int64
 	}
 	outputs := make([]ProviderOutput, 0, len(results))
 	for _, result := range results {
-		outputs = append(outputs, ProviderOutput{Index: result.Index, Success: result.Success, Bytes: result.Bytes, Mime: result.Mime, ErrorCode: result.ErrorCode, ErrorMessage: SanitizeCreativeMessage(result.ErrorMessage)})
+		outputs = append(outputs, ProviderOutput{Index: result.Index, Success: result.Success, Bytes: result.Bytes, Mime: result.Mime, ErrorCode: result.ErrorCode, ErrorMessage: gatewayimage.SanitizeMessage(result.ErrorMessage)})
 	}
 	if err := s.CreativeDelivery().Record(ctx, runID, providerID, outputs, outcome...); err != nil {
 		return nil, err
@@ -652,7 +644,7 @@ func (s *Results) FailRun(ctx context.Context, runID, errorCode, errorMessage st
 	if code == "" {
 		code = "PROVIDER_FAILED"
 	}
-	message := SanitizeCreativeMessage(errorMessage)
+	message := gatewayimage.SanitizeMessage(errorMessage)
 	// Persist the failed release target before ensuring outbox recovery and trying
 	// funds release. A funds error can therefore leave the task recoverable through
 	// its stored release_pending state and action.
@@ -776,7 +768,7 @@ func (s *Results) RecordCreativeUsageLog(ctx context.Context, run *CreativeRun, 
 			continue
 		}
 		if out.Width > 0 && out.Height > 0 {
-			outputSizes = append(outputSizes, FormatPixelDimensions(out.Width, out.Height))
+			outputSizes = append(outputSizes, gatewayimage.FormatPixelDimensions(out.Width, out.Height))
 		}
 	}
 	var fixedTier string
@@ -822,7 +814,7 @@ func (s *Results) RecordCreativeUsageLog(ctx context.Context, run *CreativeRun, 
 	}
 	totalCost := 0.0
 	switch billingMode {
-	case CreativePricingModeToken:
+	case string(pricing.BillingModeToken):
 		if run.ActualBaseAmountUSD != nil && *run.ActualBaseAmountUSD >= 0 {
 			totalCost = *run.ActualBaseAmountUSD
 		} else if run.BaseUnitPrice > 0 {
@@ -830,7 +822,7 @@ func (s *Results) RecordCreativeUsageLog(ctx context.Context, run *CreativeRun, 
 		} else {
 			totalCost = fallbackBaseFromActual()
 		}
-	case CreativePricingModePerRequest:
+	case string(pricing.BillingModePerRequest):
 		if run.BaseUnitPrice > 0 {
 			totalCost = run.BaseUnitPrice
 		} else {

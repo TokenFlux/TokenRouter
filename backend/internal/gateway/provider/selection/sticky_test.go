@@ -74,7 +74,7 @@ func TestOpenAIProviderSchedulerGuardianAffinitySelectsParent(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, selection)
 	require.Equal(t, int64(39001), selection.Provider.Record.ID)
-	require.Equal(t, openAIProviderScheduleLayerGuardianParent, decision.Layer)
+	require.Equal(t, schedulercore.OpenAIProviderScheduleLayerGuardianParent, decision.Layer)
 	require.Zero(t, cache.deletedSessions["openai:"+parentHash])
 	if selection.ReleaseFunc != nil {
 		selection.ReleaseFunc()

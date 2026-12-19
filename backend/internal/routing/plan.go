@@ -61,7 +61,7 @@ type PlanInput struct {
 	// authorizes this group first; Plan copies its protocol collections for
 	// retained request use.
 	Group          *Group
-	ClientProtocol capability.ProtocolID // admitted client entry protocol
+	ClientProtocol protocol.ProtocolID // admitted client entry protocol
 	// ReasoningEffort carries the optional post-policy effort label used when
 	// resolving provider effort_model_mapping rules; blank values use ordinary
 	// model mappings only.
@@ -71,15 +71,15 @@ type PlanInput struct {
 // RoutePlan retains group policy, optional effort, and model metadata for
 // provider-attempt resolution.
 type RoutePlan struct {
-	imageIntent     protocol.ImageIntent  // requested image operation and constraints
-	models          ModelChain            // retained request identity stages
-	groupID         int64                 // captured final group identifier
-	clientProtocol  capability.ProtocolID // current plan client source
-	reasoningEffort string                // normalized effort for provider mapping
+	imageIntent     protocol.ImageIntent // requested image operation and constraints
+	models          ModelChain           // retained request identity stages
+	groupID         int64                // captured final group identifier
+	clientProtocol  protocol.ProtocolID  // current plan client source
+	reasoningEffort string               // normalized effort for provider mapping
 	// fallbacks is copied, including each target list, when Plan captures group
 	// policy. Missing and present empty entries retain their distinct automatic
 	// and native-only choices.
-	fallbacks map[capability.ProtocolID][]capability.ProtocolID
+	fallbacks map[protocol.ProtocolID][]protocol.ProtocolID
 }
 
 // CandidatePlan records the provider and protocol selected for one request
@@ -180,12 +180,12 @@ func (p RoutePlan) ReasoningEffort() string { return p.reasoningEffort }
 
 // ClientProtocol returns the client protocol source captured on this route plan,
 // or empty when planning began without a client protocol.
-func (p RoutePlan) ClientProtocol() capability.ProtocolID { return p.clientProtocol }
+func (p RoutePlan) ClientProtocol() protocol.ProtocolID { return p.clientProtocol }
 
 // WithClientProtocol returns a plan copy with the supplied client protocol.
 // Retained group policy collections remain shared between copies as read-only
 // plan data, and candidate routing uses the replacement source.
-func (p RoutePlan) WithClientProtocol(source capability.ProtocolID) RoutePlan {
+func (p RoutePlan) WithClientProtocol(source protocol.ProtocolID) RoutePlan {
 	p.clientProtocol = source
 	return p
 }

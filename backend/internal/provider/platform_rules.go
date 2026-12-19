@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
@@ -23,30 +24,30 @@ import (
 // platformRuleRegistry binds platform identities to independently declared policies.
 // Unlisted platforms retain their existing dedicated credential and execution paths.
 var platformRuleRegistry = map[string]platformRules{
-	PlatformKimi:     kimiRules(),
-	PlatformZhipu:    zhipuRules(),
-	PlatformDeepseek: deepseekRules(),
-	PlatformMinimax:  minimaxRules(),
-	PlatformOpenAI: {
+	capability.PlatformKimi:     kimiRules(),
+	capability.PlatformZhipu:    zhipuRules(),
+	capability.PlatformDeepseek: deepseekRules(),
+	capability.PlatformMinimax:  minimaxRules(),
+	capability.PlatformOpenAI: {
 		countForbidden:        true,
 		repairToolSchema:      true,
 		apiKeyHeaderOverrides: true,
 	},
-	PlatformAnthropic: {
+	capability.PlatformAnthropic: {
 		messagesAuthOverride:  true,
 		repairToolSchema:      true,
 		apiKeyHeaderOverrides: true,
 	},
-	PlatformGemini: {
+	capability.PlatformGemini: {
 		apiKeyHeaderOverrides: true,
 	},
-	PlatformGrok: {
+	capability.PlatformGrok: {
 		repairToolSchema:      true,
 		apiKeyHeaderOverrides: true,
 		oauthHeaderOverrides:  true,
 	},
-	PlatformJev:      {apiKeyHeaderOverrides: true, explicitTestProtocol: true},
-	PlatformOpenCode: openCodeRules(),
+	capability.PlatformJev:      {apiKeyHeaderOverrides: true, explicitTestProtocol: true},
+	capability.PlatformOpenCode: openCodeRules(),
 }
 
 // platformRules holds independent choices consumed by provider workflow owners.
@@ -150,7 +151,7 @@ func (r *Record) SupportsAPIKeyResponses() bool {
 	if r == nil {
 		return false
 	}
-	return slices.Contains(capability.NativeProtocolOptions(r.Platform, ProviderTypeAPIKey, ""), capability.ProtocolOpenAIResponses)
+	return slices.Contains(capability.NativeProtocolOptions(r.Platform, capability.ProviderTypeAPIKey, ""), protocolcore.ProtocolOpenAIResponses)
 }
 
 // ResponsesOperationPath returns the platform's native Responses operation suffix.

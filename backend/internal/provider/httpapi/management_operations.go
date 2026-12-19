@@ -276,7 +276,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Sensitive:   true,
 		Response:    adminapi.ResponseBrowser,
 		BrowserPath: "/admin/providers",
-		Input:       adminapi.Arguments("/api/v1/admin/grok/sso-to-oauth", []string{}, (*GrokSSOToOAuthRequest)(nil)),
+		Input:       adminapi.Arguments("/api/v1/admin/grok/sso-to-oauth", []string{}, (*provider.GrokSSOToOAuthRequest)(nil)),
 	}),
 	"openai.create_from_codex_pat.create": adminapi.Define(adminapi.Operation{
 		ID:          "openai.create_from_codex_pat.create",

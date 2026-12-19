@@ -95,7 +95,7 @@ func (b *textSession) prepareNativeAttemptBody(
 	isAntigravityGemini := isAntigravity && strings.HasPrefix(antigravityModel, "gemini-")
 
 	if b.cleanNativeSignatures && b.action != "countTokens" {
-		placeholder := protocolgemini.DummyThoughtSignature
+		placeholder := protocol.DummyThoughtSignature
 		if isAntigravityClaude {
 			placeholder = ""
 		}
@@ -137,7 +137,7 @@ func (b *textSession) prepareNativeAttemptBody(
 	}
 	if isAntigravityGemini && (b.action == "generateContent" || b.action == "streamGenerateContent") {
 		attemptBody = protocolgemini.NativeEnsureGeminiFunctionCallThoughtSignatures(
-			protocolgemini.DummyThoughtSignature,
+			protocol.DummyThoughtSignature,
 			attemptBody,
 		)
 	}

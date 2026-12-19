@@ -64,18 +64,6 @@ type Client struct {
 	onboardPollInterval time.Duration // wait between pending onboarding checks
 }
 
-// FetchAvailableModelsResponse represents shared Antigravity models, quota
-// observations, and account-level response metadata.
-type FetchAvailableModelsResponse = googlewire.AntigravityFetchAvailableModelsResponse
-
-// RetrieveUserQuotaSummaryResponse represents family-grouped Antigravity weekly
-// and 5-hour quota buckets returned by v1internal:retrieveUserQuotaSummary.
-type RetrieveUserQuotaSummaryResponse = googlewire.AntigravityRetrieveUserQuotaSummaryResponse
-
-// LoadCodeAssistResponse represents shared project, tier, and credit
-// observations returned by account discovery.
-type LoadCodeAssistResponse = googlewire.AntigravityLoadCodeAssistResponse
-
 // ClientOptions holds an optional HTTPClient and onboarding poll delay.
 // Configure HTTPClient before use and keep its settings stable during account
 // operations; nil keeps the constructed default client.

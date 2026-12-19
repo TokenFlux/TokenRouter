@@ -313,13 +313,13 @@ func resolveAnthropicInputTokensDialect(
 	upstreamModel string,
 	body []byte,
 	service *routing.ModelAttributeService,
-) (convert.Dialect, error) {
+) (ir.Dialect, error) {
 	var res modelrules.Resolution
 	if service != nil {
 		var err error
 		res, err = ResolveModelAttributes(ctx, provider, upstreamModel, service, string(protocol.ProtocolOpenAIResponses))
 		if err != nil {
-			return convert.Dialect{}, err
+			return ir.Dialect{}, err
 		}
 	} else {
 		target := ExecutionProtocolRecord(provider).ModelAttributeTarget(upstreamModel, string(protocol.ProtocolOpenAIResponses))

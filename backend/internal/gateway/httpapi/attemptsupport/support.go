@@ -11,6 +11,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
@@ -56,7 +57,7 @@ type Support struct {
 	Sticky      gatewayhttp.SlotStickyBinder         // selected-provider affinity write service
 	Rules       *errorpolicy.ErrorPassthroughService // optional terminal error-rule matcher
 	Cyber       *gatewayhttp.CyberHandler            // request Cyber-policy recording service
-	Quota       gatewayprovider.QuotaUpdater         // captured Key quota update service
+	Quota       completion.AuthInvalidator           // captured Key quota update service
 	Moderation  gatewayhttp.ModerationPort           // upstream warning moderation recorder
 	Submission  gatewayhttp.CompletionSubmission     // shared completion task submission service
 }
@@ -313,7 +314,7 @@ func (h *Support) RecordCyberPolicyIfMarked(c *gin.Context, apiKey *apikey.APIKe
 		Subscription:       subscription,
 		RequestID:          telemetry.RequestIDValue(c.Request.Context()),
 		Model:              model,
-		Stream:             requestIsStream(c),
+		Stream:             gatewayhttp.GetOpsStream(c),
 		InputTokens:        mark.UpstreamInTok,
 		OutputTokens:       mark.UpstreamOutTok,
 		InboundEndpoint:    gatewayhttp.GetInboundEndpoint(c),
@@ -328,14 +329,6 @@ func (h *Support) RecordCyberPolicyIfMarked(c *gin.Context, apiKey *apikey.APIKe
 		PricingUsageFields: pricingFields,
 	})
 	return h.Cyber.RecordPolicy(c, call)
-}
-
-// requestIsStream reports the boolean stream observation stored on the HTTP
-// request. Nil context, missing value, and nonboolean values return false,
-// giving Cyber usage capture a nonstreaming default when that observation is
-// unavailable.
-func requestIsStream(c *gin.Context) bool {
-	return gatewayhttp.GetOpsStream(c)
 }
 
 // OpenAIForwardMayFailover evaluates retry permission against meaningful-output

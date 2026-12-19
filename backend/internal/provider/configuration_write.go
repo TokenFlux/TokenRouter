@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // configuration_write.go merges selected administrator configuration fields
@@ -234,7 +235,7 @@ func ApplyConfigurationChange(current, desired *Record, change ConfigurationChan
 		// The overages observation and credit limits describe the former allowance
 		// setting. Clear that observation, and clear all model limits when enabling
 		// overages or just the AICredits entry when disabling it.
-		if current.Platform == PlatformAntigravity && current.IsOveragesEnabled() != out.IsOveragesEnabled() {
+		if current.Platform == capability.PlatformAntigravity && current.IsOveragesEnabled() != out.IsOveragesEnabled() {
 			delete(out.Extra, "antigravity_credits_overages")
 			if out.IsOveragesEnabled() {
 				delete(out.Extra, "model_rate_limits")

@@ -24,6 +24,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
@@ -322,7 +323,7 @@ func TestTextSession_ClientDisconnectSkipsFallbackAndSchedulePenalty(t *testing.
 					reqModel:                "gemini-4-argon",
 					reqLog:                  zap.NewNop(),
 					streamStarted:           streamStarted,
-					provider:                gatewayprovider.NewExecutionProvider(&provider.Record{ID: 3752, Platform: provider.PlatformGemini}),
+					provider:                gatewayprovider.NewExecutionProvider(&provider.Record{ID: 3752, Platform: capability.PlatformGemini}),
 					writerSizeBeforeForward: gatewayhttp.HeartbeatAdjustedWrittenSize(c),
 				}
 				b.OtherFailure(err)
@@ -343,7 +344,7 @@ func TestTextSession_ClientDisconnectSkipsFallbackAndSchedulePenalty(t *testing.
 					forwardModel:            "gemini-4-argon",
 					reqLog:                  zap.NewNop(),
 					streamStarted:           streamStarted,
-					provider:                gatewayprovider.NewExecutionProvider(&provider.Record{ID: 3752, Platform: provider.PlatformGemini}),
+					provider:                gatewayprovider.NewExecutionProvider(&provider.Record{ID: 3752, Platform: capability.PlatformGemini}),
 					writerSizeBeforeForward: gatewayhttp.HeartbeatAdjustedWrittenSize(c),
 				}
 				b.OtherFailure(err)
@@ -364,7 +365,7 @@ func TestTextSession_ClientDisconnectSkipsFallbackAndSchedulePenalty(t *testing.
 					reqModel:                "gemini-4-argon",
 					reqLog:                  zap.NewNop(),
 					streamStarted:           streamStarted,
-					provider:                gatewayprovider.NewExecutionProvider(&provider.Record{ID: 3752, Platform: provider.PlatformGemini}),
+					provider:                gatewayprovider.NewExecutionProvider(&provider.Record{ID: 3752, Platform: capability.PlatformGemini}),
 					writerSizeBeforeForward: gatewayhttp.HeartbeatAdjustedWrittenSize(c),
 				}
 				b.OtherFailure(err)
@@ -523,7 +524,7 @@ func TestResponsesSession_FeedbackHygieneDedupFastSwitchAndStickyRebind(t *testi
 	target := &gatewayprovider.ExecutionProvider{
 		Record: provider.Record{
 			ID:       9001,
-			Platform: provider.PlatformOpenAI,
+			Platform: capability.PlatformOpenAI,
 			Extra:    map[string]any{"account_mode": "pool", "pool_mode_retry_count": 3},
 		},
 	}

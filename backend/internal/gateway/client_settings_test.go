@@ -128,6 +128,6 @@ func TestSettingService_MigrateGrokDefaultTextModel(t *testing.T) {
 // TestCodexFallbackIdentitiesStayPaired prevents version drift in browser and
 // native fallbacks without tying production pins to a CLI test package.
 func TestCodexFallbackIdentitiesStayPaired(t *testing.T) {
-	require.Equal(t, clientmeta.CodexCLIUserAgent+" ("+clientmeta.CodexDefaultOriginator+"; "+clientmeta.CodexCLIVersion+")", DefaultOpenAICodexUserAgent)
+	require.Equal(t, clientmeta.CodexCLIUserAgent+" ("+clientmeta.CodexDefaultOriginator+"; "+clientmeta.CodexCLIVersion+")", clientmeta.CodexBrowserUserAgent)
 	require.Contains(t, clientmeta.CodexCLIUserAgent, clientmeta.CodexDefaultOriginator+"/"+clientmeta.CodexCLIVersion)
 }

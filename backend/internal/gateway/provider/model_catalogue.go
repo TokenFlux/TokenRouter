@@ -5,11 +5,12 @@ import (
 	"slices"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
@@ -48,14 +49,14 @@ type catalogueRules struct {
 // Target.UpstreamProtocol then record their separate values, allowing
 // catalogue attributes to distinguish converter capabilities from the
 // provider's selected wire protocol.
-func (v catalogueRules) AttributeTarget(requested, model string, source, target capability.ProtocolID) modelrules.Target {
+func (v catalogueRules) AttributeTarget(requested, model string, source, target protocol.ProtocolID) modelrules.Target {
 	// Compact can send a model selected by its own mapping. Look up attributes
 	// under that final model while retaining both protocol identities on the target.
-	if source == capability.ProtocolResponsesCompact && v.policy.Record.IsOpenAI() {
+	if source == protocol.ProtocolResponsesCompact && v.policy.Record.IsOpenAI() {
 		_, model = v.policy.ForwardMappedModels(requested, true)
 	}
 	route := v.policy.Record.ModelAttributeRoute(model, string(source), string(target))
-	if target == capability.ProtocolAnthropicMessages {
+	if target == protocol.ProtocolAnthropicMessages {
 		route.FastBetaHeaderSet = v.fastBetaHeaderSet
 		route.FastBetaHeaderEnabled = v.fastBetaHeaderEnabled
 	}
@@ -97,7 +98,7 @@ func (p ModelPolicy) CatalogueRules() routing.CatalogueRules {
 	return catalogueRules{
 		policy:                p.Prepared(),
 		fastBetaHeaderSet:     set,
-		fastBetaHeaderEnabled: anthropic.ContainsBetaToken(header, anthropic.BetaFastMode),
+		fastBetaHeaderEnabled: anthropic.ContainsBetaToken(header, protocolanthropic.BetaFastMode),
 	}
 }
 

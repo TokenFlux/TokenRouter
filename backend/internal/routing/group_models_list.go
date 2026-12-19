@@ -3,6 +3,7 @@ package routing
 import (
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
 )
 
@@ -17,8 +18,8 @@ import (
 // occurrence of each case-sensitive model ID. Enabled is retained independently
 // of the entries; an empty or wholly blank list has nil Models, and the output
 // slice has separate storage when the result contains entries.
-func NormalizeGroupModelsListConfig(cfg GroupModelsListConfig) GroupModelsListConfig {
-	out := GroupModelsListConfig{Enabled: cfg.Enabled}
+func NormalizeGroupModelsListConfig(cfg accessview.GroupModelsListConfig) accessview.GroupModelsListConfig {
+	out := accessview.GroupModelsListConfig{Enabled: cfg.Enabled}
 	if len(cfg.Models) == 0 {
 		return out
 	}
@@ -59,7 +60,7 @@ func (g *Group) CustomModelsListEnabled() bool {
 // allowing GroupAdmin's candidate response to retain an empty intersection.
 // The returned collection has its own storage.
 func FilterModelsListCandidates(candidates []string, selectedModels []string) []string {
-	normalizedSelected := NormalizeGroupModelsListConfig(GroupModelsListConfig{
+	normalizedSelected := NormalizeGroupModelsListConfig(accessview.GroupModelsListConfig{
 		Enabled: true,
 		Models:  selectedModels,
 	}).Models
@@ -84,17 +85,9 @@ func FilterModelsListCandidates(candidates []string, selectedModels []string) []
 	// sorted.
 	filtered := make([]string, 0, len(normalizedSelected))
 	for _, model := range normalizedSelected {
-		if ModelsListCandidateAllowsModel(allowed, model) {
+		if modelmap.MatchesAny(model, allowed) {
 			filtered = append(filtered, model)
 		}
 	}
 	return filtered
-}
-
-// ModelsListCandidateAllowsModel reports whether an exact or trailing-wildcard
-// candidate admits the selected ID via modelmap.MatchesAny. Matching is
-// case-sensitive and inputs are used as supplied; a bare asterisk accepts
-// every model.
-func ModelsListCandidateAllowsModel(availablePatterns []string, model string) bool {
-	return modelmap.MatchesAny(model, availablePatterns)
 }

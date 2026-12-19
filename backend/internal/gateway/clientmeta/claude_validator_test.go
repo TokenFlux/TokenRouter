@@ -10,7 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	wire "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
 // claudeCodeMetadataUserIDJSON supplies a valid JSON identity for monitor and
@@ -986,100 +986,100 @@ func TestClaudeCodeValidator_ClassifyRequestSurfaces(t *testing.T) {
 	validator := NewClaudeCodeValidator()
 
 	cases := []struct {
-		name              string                    // test scenario label
-		userAgent         string                    // client User-Agent header
-		billingEntrypoint string                    // optional cc_entrypoint value
-		wantSurface       wire.ClaudeCodeClientType // expected classified surface
-		wantOK            bool                      // expected acceptance flag
+		name              string                        // test scenario label
+		userAgent         string                        // client User-Agent header
+		billingEntrypoint string                        // optional cc_entrypoint value
+		wantSurface       protocol.ClaudeCodeClientType // expected classified surface
+		wantOK            bool                          // expected acceptance flag
 	}{
 		{
 			name:        "legacy_bare_cli",
 			userAgent:   "claude-cli/2.1.156",
-			wantSurface: wire.ClaudeCodeClientCLI,
+			wantSurface: protocol.ClaudeCodeClientCLI,
 			wantOK:      true,
 		},
 		{
 			name:              "cli_entrypoint",
 			userAgent:         "claude-cli/2.1.333 (external, cli)",
 			billingEntrypoint: "cli",
-			wantSurface:       wire.ClaudeCodeClientCLI,
+			wantSurface:       protocol.ClaudeCodeClientCLI,
 			wantOK:            true,
 		},
 		{
 			name:              "ssh_remote_maps_to_cli",
 			userAgent:         "claude-cli/2.1.333 (external, ssh-remote)",
 			billingEntrypoint: "ssh-remote",
-			wantSurface:       wire.ClaudeCodeClientCLI,
+			wantSurface:       protocol.ClaudeCodeClientCLI,
 			wantOK:            true,
 		},
 		{
 			name:              "cli_with_unknown_billing_entrypoint_defers_to_ua",
 			userAgent:         "claude-cli/2.1.333 (external, cli)",
 			billingEntrypoint: "unknown",
-			wantSurface:       wire.ClaudeCodeClientCLI,
+			wantSurface:       protocol.ClaudeCodeClientCLI,
 			wantOK:            true,
 		},
 		{
 			name:              "desktop_3p",
 			userAgent:         "claude-cli/2.1.333 (external, claude-desktop-3p, agent-sdk/0.2.112)",
 			billingEntrypoint: "claude-desktop-3p",
-			wantSurface:       wire.ClaudeCodeClientDesktop,
+			wantSurface:       protocol.ClaudeCodeClientDesktop,
 			wantOK:            true,
 		},
 		{
 			name:              "desktop_3p_custom_host_suffix",
 			userAgent:         "claude-cli/2.1.333 (external, claude-desktop-3p-code)",
 			billingEntrypoint: "claude-desktop-3p-code",
-			wantSurface:       wire.ClaudeCodeClientDesktop,
+			wantSurface:       protocol.ClaudeCodeClientDesktop,
 			wantOK:            true,
 		},
 		{
 			name:              "local_agent_maps_to_desktop",
 			userAgent:         "claude-cli/2.1.333 (external, local-agent)",
 			billingEntrypoint: "local-agent",
-			wantSurface:       wire.ClaudeCodeClientDesktop,
+			wantSurface:       protocol.ClaudeCodeClientDesktop,
 			wantOK:            true,
 		},
 		{
 			name:              "coworker_maps_to_desktop",
 			userAgent:         "claude-cli/2.1.333 (external, claude-coworker)",
 			billingEntrypoint: "claude-coworker",
-			wantSurface:       wire.ClaudeCodeClientDesktop,
+			wantSurface:       protocol.ClaudeCodeClientDesktop,
 			wantOK:            true,
 		},
 		{
 			name:              "vscode_extension",
 			userAgent:         "claude-cli/2.1.333 (external, claude-vscode, agent-sdk/0.2.112)",
 			billingEntrypoint: "claude-vscode",
-			wantSurface:       wire.ClaudeCodeClientVSCode,
+			wantSurface:       protocol.ClaudeCodeClientVSCode,
 			wantOK:            true,
 		},
 		{
 			name:              "sdk_cli_print_mode",
 			userAgent:         "claude-cli/2.1.333 (external, sdk-cli)",
 			billingEntrypoint: "sdk-cli",
-			wantSurface:       wire.ClaudeCodeClientSDK,
+			wantSurface:       protocol.ClaudeCodeClientSDK,
 			wantOK:            true,
 		},
 		{
 			name:              "custom_entrypoint_with_agent_sdk_maps_to_sdk",
 			userAgent:         "claude-cli/2.1.333 (external, acme-runner, agent-sdk/0.2.112)",
 			billingEntrypoint: "acme-runner",
-			wantSurface:       wire.ClaudeCodeClientSDK,
+			wantSurface:       protocol.ClaudeCodeClientSDK,
 			wantOK:            true,
 		},
 		{
 			name:              "github_action_with_agent_sdk_stays_other",
 			userAgent:         "claude-cli/2.1.333 (external, claude-code-github-action, agent-sdk/0.2.112)",
 			billingEntrypoint: "claude-code-github-action",
-			wantSurface:       wire.ClaudeCodeClientOther,
+			wantSurface:       protocol.ClaudeCodeClientOther,
 			wantOK:            true,
 		},
 		{
 			name:              "remote_cowork_maps_to_other",
 			userAgent:         "claude-cli/2.1.333 (external, remote_cowork)",
 			billingEntrypoint: "remote_cowork",
-			wantSurface:       wire.ClaudeCodeClientOther,
+			wantSurface:       protocol.ClaudeCodeClientOther,
 			wantOK:            true,
 		},
 		{
@@ -1201,7 +1201,7 @@ func TestClaudeCodeValidator_SecurityMonitor21333Format(t *testing.T) {
 		},
 	})
 	require.True(t, ok)
-	require.Equal(t, wire.ClaudeCodeClientDesktop, surface)
+	require.Equal(t, protocol.ClaudeCodeClientDesktop, surface)
 
 	tampered := strings.ReplaceAll(prompt, "**HARD BLOCK**", "**ALTERED BLOCK**")
 	_, tamperedOK := validator.ClassifyRequest(claudeCodeInputFixture(req), map[string]any{
@@ -1250,6 +1250,6 @@ func TestClaudeCodeValidator_MultiParagraphOfficialPromptsWithoutBillingHeader(t
 			},
 		})
 		require.True(t, ok)
-		require.Equal(t, wire.ClaudeCodeClientCLI, surface)
+		require.Equal(t, protocol.ClaudeCodeClientCLI, surface)
 	}
 }

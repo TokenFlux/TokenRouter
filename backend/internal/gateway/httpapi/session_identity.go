@@ -11,6 +11,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewaysession "github.com/TokenFlux/TokenRouter/internal/gateway/session"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/grok"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
@@ -38,8 +39,7 @@ const (
 	OpenCodeNativeSessionHeader   = "X-OpenCode-Session"
 	CodeBuddyConversationHeader   = "X-Conversation-ID"
 
-	GrokConversationIDHeader = "X-Grok-Conv-Id"
-	ClaudeCodeSessionHeader  = "X-Claude-Code-Session-Id"
+	ClaudeCodeSessionHeader = "X-Claude-Code-Session-Id"
 )
 
 // These lists order common affinity headers before the extra Claude persistence
@@ -128,7 +128,7 @@ func ExplicitOpenAIRequestSessionID(c *gin.Context, body []byte) string {
 	// actual or forced platform evidence has not identified another execution
 	// platform.
 	if sessionID == "" && IsGrokRequestContext(c) {
-		sessionID = strings.TrimSpace(c.GetHeader(GrokConversationIDHeader))
+		sessionID = strings.TrimSpace(c.GetHeader(grok.ConversationIDHeader))
 	}
 	if sessionID == "" && len(body) > 0 {
 		sessionID = strings.TrimSpace(gjson.GetBytes(body, "prompt_cache_key").String())
@@ -252,5 +252,5 @@ func IsGrokRequestContext(c *gin.Context) bool {
 			return platform == capability.PlatformGrok
 		}
 	}
-	return strings.TrimSpace(c.GetHeader(GrokConversationIDHeader)) != ""
+	return strings.TrimSpace(c.GetHeader(grok.ConversationIDHeader)) != ""
 }

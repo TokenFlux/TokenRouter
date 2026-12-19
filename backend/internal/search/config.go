@@ -13,6 +13,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/search/contract"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
@@ -47,7 +48,7 @@ const (
 
 // validProviderTypes enumerates the literal supplier identifiers accepted by
 // ValidateConfig before configuration persistence and Manager publication.
-var validProviderTypes = map[string]bool{ProviderTypeBrave: true, ProviderTypeTavily: true}
+var validProviderTypes = map[string]bool{contract.ProviderTypeBrave: true, contract.ProviderTypeTavily: true}
 
 // ConfigRepository reads and replaces serialized search settings in persistent
 // storage.
@@ -75,7 +76,7 @@ type (
 	// ManagerFactory builds a Manager from copied supplier settings using the
 	// shared WorkGroup. Construction runs outside publishMu but during Save's
 	// saveMu hold, so callbacks must not synchronously reenter Save.
-	ManagerFactory func([]ProviderConfig, *WorkGroup) *Manager
+	ManagerFactory func([]contract.ProviderConfig, *WorkGroup) *Manager
 	// cachedConfig pairs an immutable configuration snapshot with its cache
 	// expiration time.
 	cachedConfig struct {
@@ -185,9 +186,9 @@ type WebSearchProviderConfig struct {
 // WebSearchTestResult returns the successful administrator-test supplier,
 // results, and submitted query.
 type WebSearchTestResult struct {
-	Provider string         `json:"provider"` // successful configured supplier type
-	Results  []SearchResult `json:"results"`  // normalized administrator test results
-	Query    string         `json:"query"`    // query submitted by test
+	Provider string                  `json:"provider"` // successful configured supplier type
+	Results  []contract.SearchResult `json:"results"`  // normalized administrator test results
+	Query    string                  `json:"query"`    // query submitted by test
 }
 
 // NewConfigService binds persistent settings, optional proxy resolution, and
@@ -391,12 +392,12 @@ func (s *ConfigService) publishManager(ctx context.Context, cfg *WebSearchEmulat
 				slog.Warn("websearch: failed to resolve proxy URLs", "error", err)
 			}
 		}
-		configs := make([]ProviderConfig, 0, len(cfg.Providers))
+		configs := make([]contract.ProviderConfig, 0, len(cfg.Providers))
 		for _, p := range cfg.Providers {
 			if p.APIKey == "" {
 				continue
 			}
-			pc := ProviderConfig{Type: p.Type, APIKey: p.APIKey, SubscribedAt: CloneInt64(p.SubscribedAt), ExpiresAt: CloneInt64(p.ExpiresAt)}
+			pc := contract.ProviderConfig{Type: p.Type, APIKey: p.APIKey, SubscribedAt: CloneInt64(p.SubscribedAt), ExpiresAt: CloneInt64(p.ExpiresAt)}
 			if p.QuotaLimit != nil {
 				pc.QuotaLimit = *p.QuotaLimit
 			}
@@ -666,9 +667,9 @@ func TestWebSearch(ctx context.Context, query string, registry *Registry) (*WebS
 	}
 	testCtx, cancel := context.WithTimeout(ctx, testSearchTimeout)
 	defer cancel()
-	resp, providerName, err := mgr.TestSearch(testCtx, SearchRequest{
+	resp, providerName, err := mgr.TestSearch(testCtx, contract.SearchRequest{
 		Query:      query,
-		MaxResults: defaultMaxResults,
+		MaxResults: contract.DefaultMaxResults,
 	})
 	if err != nil {
 		return nil, err

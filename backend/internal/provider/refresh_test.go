@@ -1303,7 +1303,7 @@ func TestRefreshPreservesAdministratorCredentials(t *testing.T) {
 // before a deadline-limited coordinator call. It receives the deadline error and
 // nil result with zero exchanges; any early repository read would panic.
 func TestRefreshIfNeeded_LocalLockWaitHonorsContext(t *testing.T) {
-	provider := &Record{ID: 80, Platform: PlatformGrok, Type: ProviderTypeOAuth, Status: StatusActive}
+	provider := &Record{ID: 80, Platform: capability.PlatformGrok, Type: capability.ProviderTypeOAuth, Status: StatusActive}
 	repo := &refreshCoreRepo{}
 	executor := &refreshCoreExecutor{}
 	api := NewOAuthRefreshAPI(repo, nil, RefreshOptions{})
@@ -1350,7 +1350,7 @@ func (e *refreshCoreExecutor) Refresh(context.Context, *Record) (map[string]any,
 // observation.
 func TestRefreshAttemptSnapshotIsolation(t *testing.T) {
 	credentials := map[string]any{"refresh_token": "initial", "session": map[string]any{"cookie": "initial"}}
-	provider := &Record{ID: 1, Platform: PlatformOpenAI, Type: ProviderTypeOAuth, Credentials: credentials}
+	provider := &Record{ID: 1, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Credentials: credentials}
 	attempted := snapshotRefreshRecord(provider)
 	session, ok := credentials["session"].(map[string]any)
 	require.True(t, ok)

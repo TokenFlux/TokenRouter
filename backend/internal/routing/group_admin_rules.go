@@ -3,6 +3,8 @@ package routing
 import (
 	"context"
 	"fmt"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
 
 // group_admin_rules.go validates group fallbacks and normalizes stored
@@ -43,7 +45,7 @@ func SanitizeGroupReasoningEffortPolicy(group *Group) {
 		maxEffort = ""
 	}
 	if mappingsErr != nil {
-		mappings = []ReasoningEffortMapping{}
+		mappings = []accessview.ReasoningEffortMapping{}
 	}
 	overLimit := NormalizeMaxReasoningEffortOverLimit(group.MaxReasoningEffortOverLimit)
 	// Unrecognized saved actions use downgrade, matching the administrative

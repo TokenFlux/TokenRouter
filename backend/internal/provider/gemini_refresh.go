@@ -3,6 +3,8 @@ package provider
 import (
 	"context"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // gemini_refresh.go adapts Gemini token exchange and expiry checks to
@@ -50,7 +52,7 @@ func (r *GeminiTokenRefresher) Refresh(ctx context.Context, value *Record) (map[
 
 // CanRefreshGemini reports whether a nonnil record is Gemini OAuth.
 func CanRefreshGemini(provider *Record) bool {
-	return provider.Platform == PlatformGemini && provider.Type == ProviderTypeOAuth
+	return provider.Platform == capability.PlatformGemini && provider.Type == capability.ProviderTypeOAuth
 }
 
 // NeedsRefreshGemini qualifies Gemini OAuth whose expiry is strictly inside

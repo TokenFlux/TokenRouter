@@ -268,21 +268,6 @@ func (r *Record) GetQuotaNotifyTotalThresholdType() string {
 	return tt
 }
 
-// LastFixedDailyReset delegates the preceding local daily reset date to
-// billing. Supply a nonnil timezone and the intended clock hour; equality with
-// today's reset selects today and earlier times select the preceding calendar
-// day.
-func LastFixedDailyReset(hour int, tz *time.Location, now time.Time) time.Time {
-	return billing.LastFixedDailyReset(hour, tz, now)
-}
-
-// LastFixedWeeklyReset delegates the preceding local weekly reset date to
-// billing. Supply a nonnil timezone, Sunday-zero weekday, and intended clock
-// hour; the selected boundary moves back a week before its matching-day reset.
-func LastFixedWeeklyReset(day, hour int, tz *time.Location, now time.Time) time.Time {
-	return billing.LastFixedWeeklyReset(day, hour, tz, now)
-}
-
 // IsFixedDailyPeriodExpired compares a stored start with the most recent
 // configured local daily reset. A zero start is expired, an invalid timezone
 // uses UTC, and equality with the reset remains current. Nil LoadLocation
@@ -297,7 +282,7 @@ func (r *Record) IsFixedDailyPeriodExpired(periodStart time.Time) bool {
 		// UTC to compare the stored start with a usable reset date for admission.
 		tz = time.UTC
 	}
-	lastReset := LastFixedDailyReset(r.GetQuotaDailyResetHour(), tz, r.now())
+	lastReset := billing.LastFixedDailyReset(r.GetQuotaDailyResetHour(), tz, r.now())
 	return periodStart.Before(lastReset)
 }
 
@@ -315,7 +300,7 @@ func (r *Record) IsFixedWeeklyPeriodExpired(periodStart time.Time) bool {
 		// UTC to compare the stored start with a usable reset date for admission.
 		tz = time.UTC
 	}
-	lastReset := LastFixedWeeklyReset(r.GetQuotaWeeklyResetDay(), r.GetQuotaWeeklyResetHour(), tz, r.now())
+	lastReset := billing.LastFixedWeeklyReset(r.GetQuotaWeeklyResetDay(), r.GetQuotaWeeklyResetHour(), tz, r.now())
 	return periodStart.Before(lastReset)
 }
 

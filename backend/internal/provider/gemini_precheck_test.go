@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // geminiUsageReaderFunc adapts a configured callback to local model usage
@@ -111,7 +113,7 @@ func TestGeminiPrecheckSingleQuota(t *testing.T) {
 				Location: time.UTC,
 			})
 			allowed, err := core.PreCheckUsage(context.Background(), &Record{
-				ID: 1, Platform: PlatformGemini, Type: ProviderTypeAPIKey,
+				ID: 1, Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey,
 			}, tt.model)
 			require.NoError(t, err)
 			require.Equal(t, tt.wantAllowed, allowed)

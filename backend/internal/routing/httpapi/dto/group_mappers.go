@@ -2,6 +2,7 @@ package dto
 
 import (
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
 )
 
@@ -65,7 +66,7 @@ func AdminGroupFromRouting[A any](g *routing.Group) *AdminGroup[A] {
 	}
 	out := &AdminGroup[A]{
 		DefaultImageModel:              g.DefaultImageModel,
-		Localization:                   routing.GroupLocalization(routing.GroupContent(g)),
+		Localization:                   accessview.GroupLocalization(routing.GroupContent(g)),
 		Group:                          GroupFromRoutingBase(g),
 		ForceOpenAIFast:                g.ForceOpenAIFast,
 		OpenAIPersistentEnabled:        g.AllowsOpenAIPersistent(),
@@ -119,7 +120,7 @@ func GroupFromRouting(g *routing.Group, language ...string) *Group {
 // GroupCapacityFromSummary returns a new capacity DTO from aggregate
 // observations. A nil summary remains nil so callers can omit unavailable
 // capacity, while a present summary retains all six values including zero.
-func GroupCapacityFromSummary(v *routing.GroupCapacitySummary) *GroupCapacity {
+func GroupCapacityFromSummary(v *accessview.GroupCapacitySummary) *GroupCapacity {
 	if v == nil {
 		return nil
 	}

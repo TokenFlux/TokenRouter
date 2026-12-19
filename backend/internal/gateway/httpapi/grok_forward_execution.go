@@ -19,6 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
@@ -84,7 +85,7 @@ func (a *grokForwardAdapter) options() gatewayresponses.Options {
 		return result.Attributes, err
 	}, Codec: grok.BodyCodec{
 		NewID: uuid.NewString,
-	}, MaxLineSize: maxLine, Enter: a.s.Enter, ResolveDialect: func(ctx context.Context, model string, body []byte) convert.Dialect {
+	}, MaxLineSize: maxLine, Enter: a.s.Enter, ResolveDialect: func(ctx context.Context, model string, body []byte) ir.Dialect {
 		if ctx == nil && a.c != nil && a.c.Request != nil {
 			ctx = a.c.Request.Context()
 		}

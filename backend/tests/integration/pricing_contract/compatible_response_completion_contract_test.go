@@ -53,9 +53,9 @@ func TestFilterCompatibleClaudeBillingCandidatesKeepsExplicitConfigPricing(t *te
 	inputPrice := 0.000001
 	outputPrice := 0.000002
 	billing := billingtestkit.Calculator(nil, nil)
-	resolver := billingtestkit.SharedPriceResolver(billing, 1, pricing.DefaultBillingSettings(), []routing.ModelPricingEntry{{
+	resolver := billingtestkit.SharedPriceResolver(billing, 1, pricing.DefaultBillingSettings(), []pricing.ModelPricingEntry{{
 		Models:      []string{"claude-sonnet-4-5"},
-		BillingMode: routing.BillingModeToken,
+		BillingMode: pricing.BillingModeToken,
 		InputPrice:  &inputPrice,
 		OutputPrice: &outputPrice,
 	}})

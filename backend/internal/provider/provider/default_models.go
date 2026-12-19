@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/bedrock"
 )
 
@@ -27,7 +28,7 @@ func DefaultProviderModels(value *provider.Record) []string {
 		slices.Sort(ids)
 		return slices.Compact(ids)
 	}
-	if value.Platform == provider.PlatformQoder {
+	if value.Platform == capability.PlatformQoder {
 		return value.QoderRequestModelIDs()
 	}
 	return nil

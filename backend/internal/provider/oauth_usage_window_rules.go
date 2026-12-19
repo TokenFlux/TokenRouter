@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 )
 
 // oauth_usage_window_rules.go converts provider-specific quota observations
@@ -224,7 +226,7 @@ func ParseUsageTime(s string) (time.Time, error) {
 // countdowns retain signed whole seconds and do not clear utilization on
 // expiry, allowing this view to reflect sampled upstream usage separately from
 // the Codex reset rule.
-func BuildUsageInfo(resp *ClaudeUsageResponse, updatedAt *time.Time, now func() time.Time, logf func(string, ...any)) *UsageInfo {
+func BuildUsageInfo(resp *anthropic.ClaudeUsageResponse, updatedAt *time.Time, now func() time.Time, logf func(string, ...any)) *UsageInfo {
 	info := &UsageInfo{
 		UpdatedAt: updatedAt,
 	}

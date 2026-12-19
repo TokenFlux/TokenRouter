@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
@@ -17,30 +18,30 @@ import (
 // Unsupported endpoints and disabled native protocols fail before target execution can occur.
 func TestGroupProbeProtocolRoutes(t *testing.T) {
 	for _, tc := range []struct {
-		name     string                // route scenario name
-		platform string                // provider platform identity
-		kind     string                // provider credential type
-		client   capability.ProtocolID // selected client entry
-		upstream capability.ProtocolID // resolved upstream endpoint
-		allowed  bool                  // expected executor admission
+		name     string              // route scenario name
+		platform string              // provider platform identity
+		kind     string              // provider credential type
+		client   protocol.ProtocolID // selected client entry
+		upstream protocol.ProtocolID // resolved upstream endpoint
+		allowed  bool                // expected executor admission
 	}{
-		{"messages native", PlatformAnthropic, ProviderTypeAPIKey, capability.ProtocolAnthropicMessages, capability.ProtocolAnthropicMessages, true},
-		{"messages converted", PlatformOpenAI, ProviderTypeAPIKey, capability.ProtocolAnthropicMessages, capability.ProtocolOpenAIChatCompletions, true},
-		{"responses", PlatformOpenAI, ProviderTypeOAuth, capability.ProtocolOpenAIResponses, capability.ProtocolOpenAIResponses, true},
-		{"chat to gemini", PlatformGemini, ProviderTypeAPIKey, capability.ProtocolOpenAIChatCompletions, capability.ProtocolGeminiGenerateContent, true},
-		{"gemini", PlatformGemini, ProviderTypeAPIKey, capability.ProtocolGeminiGenerateContent, capability.ProtocolGeminiGenerateContent, true},
-		{"images", PlatformOpenAI, ProviderTypeAPIKey, capability.ProtocolImagesGenerations, capability.ProtocolImagesGenerations, true},
-		{"oauth images", PlatformOpenAI, ProviderTypeOAuth, capability.ProtocolImagesGenerations, capability.ProtocolOpenAIResponses, true},
-		{"systemone", PlatformJev, ProviderTypeAPIKey, capability.ProtocolSystemOne, capability.ProtocolSystemOne, true},
-		{"qoder conversion", PlatformQoder, ProviderTypeCosy, capability.ProtocolOpenAIResponses, capability.ProtocolQoderChat, true},
-		{"grok chat lacks tester", PlatformGrok, ProviderTypeAPIKey, capability.ProtocolOpenAIChatCompletions, capability.ProtocolOpenAIChatCompletions, false},
-		{"compact", PlatformOpenAI, ProviderTypeAPIKey, capability.ProtocolResponsesCompact, capability.ProtocolResponsesCompact, false},
-		{"embeddings", PlatformOpenAI, ProviderTypeAPIKey, capability.ProtocolEmbeddings, capability.ProtocolEmbeddings, false},
-		{"unknown", PlatformOpenAI, ProviderTypeAPIKey, "unknown", capability.ProtocolOpenAIResponses, false},
-		{"partial route", PlatformOpenAI, ProviderTypeAPIKey, capability.ProtocolOpenAIResponses, "", false},
+		{"messages native", capability.PlatformAnthropic, capability.ProviderTypeAPIKey, protocol.ProtocolAnthropicMessages, protocol.ProtocolAnthropicMessages, true},
+		{"messages converted", capability.PlatformOpenAI, capability.ProviderTypeAPIKey, protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIChatCompletions, true},
+		{"responses", capability.PlatformOpenAI, capability.ProviderTypeOAuth, protocol.ProtocolOpenAIResponses, protocol.ProtocolOpenAIResponses, true},
+		{"chat to gemini", capability.PlatformGemini, capability.ProviderTypeAPIKey, protocol.ProtocolOpenAIChatCompletions, protocol.ProtocolGeminiGenerateContent, true},
+		{"gemini", capability.PlatformGemini, capability.ProviderTypeAPIKey, protocol.ProtocolGeminiGenerateContent, protocol.ProtocolGeminiGenerateContent, true},
+		{"images", capability.PlatformOpenAI, capability.ProviderTypeAPIKey, protocol.ProtocolImagesGenerations, protocol.ProtocolImagesGenerations, true},
+		{"oauth images", capability.PlatformOpenAI, capability.ProviderTypeOAuth, protocol.ProtocolImagesGenerations, protocol.ProtocolOpenAIResponses, true},
+		{"systemone", capability.PlatformJev, capability.ProviderTypeAPIKey, protocol.ProtocolSystemOne, protocol.ProtocolSystemOne, true},
+		{"qoder conversion", capability.PlatformQoder, capability.ProviderTypeCosy, protocol.ProtocolOpenAIResponses, protocol.ProtocolQoderChat, true},
+		{"grok chat lacks tester", capability.PlatformGrok, capability.ProviderTypeAPIKey, protocol.ProtocolOpenAIChatCompletions, protocol.ProtocolOpenAIChatCompletions, false},
+		{"compact", capability.PlatformOpenAI, capability.ProviderTypeAPIKey, protocol.ProtocolResponsesCompact, protocol.ProtocolResponsesCompact, false},
+		{"embeddings", capability.PlatformOpenAI, capability.ProviderTypeAPIKey, protocol.ProtocolEmbeddings, protocol.ProtocolEmbeddings, false},
+		{"unknown", capability.PlatformOpenAI, capability.ProviderTypeAPIKey, "unknown", protocol.ProtocolOpenAIResponses, false},
+		{"partial route", capability.PlatformOpenAI, capability.ProviderTypeAPIKey, protocol.ProtocolOpenAIResponses, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			snapshot := ProviderSnapshot{Platform: tc.platform, Type: tc.kind, EnabledProtocols: []capability.ProtocolID{tc.upstream}}
+			snapshot := ProviderSnapshot{Platform: tc.platform, Type: tc.kind, EnabledProtocols: []protocol.ProtocolID{tc.upstream}}
 			route := TestProtocolRoute{ClientProtocol: tc.client, UpstreamProtocol: tc.upstream}
 			require.Equal(t, tc.allowed, route.SupportsProvider(snapshot, ""))
 			executed := false
@@ -64,22 +65,22 @@ func TestGroupProbeProtocolRoutes(t *testing.T) {
 // declared protocol is testable, including through conversion, while unknown
 // models and other enabled protocols fail before target execution.
 func TestGroupProbeOpenCodeRoutesFollowModelProtocol(t *testing.T) {
-	record := &Record{Platform: PlatformOpenCode, Type: ProviderTypeAPIKey, Credentials: map[string]any{
+	record := &Record{Platform: capability.PlatformOpenCode, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{
 		"model_mapping":           map[string]any{"alias": "flash"},
 		OpenCodeModelProtocolsKey: map[string]any{"payg": map[string]any{"flash": "gemini_generate_content"}},
 	}}
 	snapshot := record.RoutingSnapshot()
 	for _, tc := range []struct {
-		name     string                // route scenario name
-		model    string                // model sent before provider mapping
-		client   capability.ProtocolID // selected client entry
-		upstream capability.ProtocolID // resolved upstream endpoint
-		allowed  bool                  // expected executor admission
+		name     string              // route scenario name
+		model    string              // model sent before provider mapping
+		client   protocol.ProtocolID // selected client entry
+		upstream protocol.ProtocolID // resolved upstream endpoint
+		allowed  bool                // expected executor admission
 	}{
-		{"native gemini", "alias", capability.ProtocolGeminiGenerateContent, capability.ProtocolGeminiGenerateContent, true},
-		{"chat to gemini", "alias", capability.ProtocolOpenAIChatCompletions, capability.ProtocolGeminiGenerateContent, true},
-		{"chat endpoint", "alias", capability.ProtocolOpenAIChatCompletions, capability.ProtocolOpenAIChatCompletions, false},
-		{"unknown model", "missing", capability.ProtocolGeminiGenerateContent, capability.ProtocolGeminiGenerateContent, false},
+		{"native gemini", "alias", protocol.ProtocolGeminiGenerateContent, protocol.ProtocolGeminiGenerateContent, true},
+		{"chat to gemini", "alias", protocol.ProtocolOpenAIChatCompletions, protocol.ProtocolGeminiGenerateContent, true},
+		{"chat endpoint", "alias", protocol.ProtocolOpenAIChatCompletions, protocol.ProtocolOpenAIChatCompletions, false},
+		{"unknown model", "missing", protocol.ProtocolGeminiGenerateContent, protocol.ProtocolGeminiGenerateContent, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			route := TestProtocolRoute{ClientProtocol: tc.client, UpstreamProtocol: tc.upstream}

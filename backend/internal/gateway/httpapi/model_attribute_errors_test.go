@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
+	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
@@ -66,12 +67,12 @@ func TestOpenAIErrorOutput_EnsureResponse_HandlesAnthropicBetaBlockedError(t *te
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 
-	wrapped := fmt.Errorf("build upstream request: %w", &anthropic.BetaBlockedError{Message: "beta feature " + anthropic.BetaFastMode + " is not allowed"})
+	wrapped := fmt.Errorf("build upstream request: %w", &anthropic.BetaBlockedError{Message: "beta feature " + protocolanthropic.BetaFastMode + " is not allowed"})
 	require.True(t, IsAnthropicBetaBlockedError(wrapped))
 	require.True(t, DefaultOpenAIErrorOutput().EnsureResponse(c, false, wrapped))
 	require.Equal(t, http.StatusBadRequest, recorder.Code)
 	require.Equal(t, "invalid_request_error", gjson.GetBytes(recorder.Body.Bytes(), "error.type").String())
-	require.Contains(t, gjson.GetBytes(recorder.Body.Bytes(), "error.message").String(), anthropic.BetaFastMode)
+	require.Contains(t, gjson.GetBytes(recorder.Body.Bytes(), "error.message").String(), protocolanthropic.BetaFastMode)
 	reason, ok := c.Get(OpsClientBusinessLimitedReasonKey)
 	require.True(t, ok)
 	require.Equal(t, OpsClientBusinessLimitedReasonLocalPolicyDenied, reason)

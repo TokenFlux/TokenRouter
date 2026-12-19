@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol/google"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // antigravity_quota.go fetches Antigravity model quotas and assembles
@@ -115,7 +116,7 @@ type AntigravityQuota struct {
 // whitespace-only content, so callers retain their own provider admission
 // rules.
 func (f *AntigravityQuota) CanFetch(provider *Record) bool {
-	if provider.Platform != PlatformAntigravity {
+	if provider.Platform != capability.PlatformAntigravity {
 		return false
 	}
 	accessToken := provider.GetCredential("access_token")

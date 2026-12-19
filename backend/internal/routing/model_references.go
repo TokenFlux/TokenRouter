@@ -42,7 +42,7 @@ func validateReference(target string, sources []string) error {
 // validatePriceReferences normalizes targets and rejects source-side price fields.
 // A token billing mode is accepted as the storage default for reference rows;
 // the selected target determines the effective charging mode at resolution time.
-func validatePriceReferences(entries []ModelPricingEntry) error {
+func validatePriceReferences(entries []pricing.ModelPricingEntry) error {
 	var sources []string
 	for i := range entries {
 		entries[i].ReferenceModel = strings.TrimSpace(entries[i].ReferenceModel)
@@ -62,7 +62,7 @@ func validatePriceReferences(entries []ModelPricingEntry) error {
 		hasOverrides := card.HasEffectivePricing() || card.PriceMultiplier != nil ||
 			card.PerRequestPrice != nil || card.FastModeMultiplier != nil ||
 			len(card.Intervals) > 0 || card.TimePricing != nil ||
-			card.BillingMode != "" && card.BillingMode != BillingModeToken
+			card.BillingMode != "" && card.BillingMode != pricing.BillingModeToken
 		if hasOverrides {
 			return apperror.BadRequest("INVALID_MODEL_REFERENCE", "reference rules cannot contain price overrides")
 		}
@@ -105,7 +105,7 @@ func (c *ModelAttributeConfig) ValidateReferences() error {
 // an empty lookup identity, leaving pricing unavailable instead of reading the
 // source's catalog record. Repository failures retain the existing observed
 // catalog-only behavior used by ordinary configured-price lookup.
-func (s *PricingConfigService) ResolveModelPricing(ctx context.Context, groupID int64, model string) (string, *ModelPricingEntry) {
+func (s *PricingConfigService) ResolveModelPricing(ctx context.Context, groupID int64, model string) (string, *pricing.ModelPricingEntry) {
 	lk, err := s.lookupGroupPricingConfig(ctx, groupID)
 	if err != nil {
 		// Failed profile reads retain the existing catalog-only policy and are
@@ -130,7 +130,7 @@ func (s *PricingConfigService) ResolveGroupModelPricingSnapshot(
 	groupID int64,
 	model string,
 	knownSnapshotID uint64,
-) (string, *ModelPricingEntry, pricing.BillingSettings, uint64, bool) {
+) (string, *pricing.ModelPricingEntry, pricing.BillingSettings, uint64, bool) {
 	if s == nil {
 		return model, nil, pricing.DefaultBillingSettings(), 0, knownSnapshotID != 0
 	}
@@ -158,8 +158,8 @@ func (s *PricingConfigService) ResolveGroupModelPricingSnapshot(
 
 // resolveModelPricingFromCache selects the effective model identity and cloned
 // price card for groupID and model within a single immutable pricing snapshot.
-func resolveModelPricingFromCache(cache *pricingConfigCache, groupID int64, model string) (string, *ModelPricingEntry) {
-	lookup := func(name string) *ModelPricingEntry {
+func resolveModelPricingFromCache(cache *pricingConfigCache, groupID int64, model string) (string, *pricing.ModelPricingEntry) {
+	lookup := func(name string) *pricing.ModelPricingEntry {
 		for _, candidate := range pricing.BuildModelIdentityCandidates(name) {
 			if entry := lookupPricing(cache, groupID, candidate); entry != nil {
 				return entry

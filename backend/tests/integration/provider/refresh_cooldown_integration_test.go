@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // Refresh cooldown recovery qualifies the observed credentials, provider
@@ -28,7 +29,7 @@ func TestRefreshCooldownDatabaseIdentity(t *testing.T) {
 			client := testEntClient(t)
 			// Match database precision when comparing the observed and stored cooldown.
 			until := time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond)
-			row, err := client.Provider.Create().SetName("test-refresh-cooldown").SetPlatform(provider.PlatformGemini).SetType(provider.ProviderTypeOAuth).SetStatus(provider.StatusActive).SetCredentials(map[string]any{"refresh_token": "observed"}).SetTempUnschedulableUntil(until).SetTempUnschedulableReason("old").Save(ctx)
+			row, err := client.Provider.Create().SetName("test-refresh-cooldown").SetPlatform(capability.PlatformGemini).SetType(capability.ProviderTypeOAuth).SetStatus(provider.StatusActive).SetCredentials(map[string]any{"refresh_token": "observed"}).SetTempUnschedulableUntil(until).SetTempUnschedulableReason("old").Save(ctx)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, client.Provider.DeleteOneID(row.ID).Exec(context.Background())) })
 			store := newProviderStoreContract(client, integrationDB, nil)

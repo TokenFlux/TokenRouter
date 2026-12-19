@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
@@ -184,7 +186,7 @@ func (s *Public) ListModels(ctx context.Context, userID int64) (*CreativeModelsR
 				continue
 			}
 			publicPricing := quote.ToPublic(effectiveRate)
-			if publicPricing.PricingMode == CreativePricingModeToken {
+			if publicPricing.PricingMode == string(pricing.BillingModeToken) {
 				publicPricing.TokenEstimation = tokenEstimationFor(routes[model].ReferenceModel, finalModel, model)
 				if publicPricing.TokenEstimation == nil {
 					continue
@@ -204,7 +206,7 @@ func (s *Public) ListModels(ctx context.Context, userID int64) (*CreativeModelsR
 				if attrs.Media != nil {
 					rawFormats = attrs.Media.OutputFormats
 				}
-				formats := normalizeRouteOutputFormats(rawFormats, operation != CreativeOperationInpaint)
+				formats := normalizeRouteOutputFormats(rawFormats, operation != image.OperationInpaint)
 				formatsByOperation[operation] = formats
 				for _, format := range formats {
 					if !slices.Contains(outputFormats, format) {
@@ -217,7 +219,7 @@ func (s *Public) ListModels(ctx context.Context, userID int64) (*CreativeModelsR
 				displayName = s.ModelDisplayName(finalModel)
 			}
 			price512, price1K, price2K, price4K, price8K := 0.0, 0.0, 0.0, 0.0, 0.0
-			if quote.Mode != CreativePricingModeToken {
+			if quote.Mode != string(pricing.BillingModeToken) {
 				price512 = s.quoteTierDisplayPrice(ctx, group, pricingModel, quote, "512", effectiveRate)
 				price1K = s.quoteTierDisplayPrice(ctx, group, pricingModel, quote, "1K", effectiveRate)
 				price2K = s.quoteTierDisplayPrice(ctx, group, pricingModel, quote, "2K", effectiveRate)
@@ -389,7 +391,7 @@ func CreativeCapabilitiesForModel(platform, model string, attributes ...modelcat
 	if media == nil {
 		return result
 	}
-	result.SizeMode = EffectiveMediaSizeMode(media)
+	result.SizeMode = image.EffectiveMediaSizeMode(media)
 	if result.SizeMode == modelcatalog.ImageSizeModeCustomDimensions && media.CustomSize != nil {
 		copied := *media.CustomSize
 		allow := effectiveCustomSizeAllowsAuto(media)
@@ -432,7 +434,7 @@ func creativeRouteImageSizes(route creativeModelRoute) []string {
 		return nil
 	}
 	media := route.Attributes.Media
-	if EffectiveMediaSizeMode(media) == modelcatalog.ImageSizeModeCustomDimensions && media.CustomSize != nil {
+	if image.EffectiveMediaSizeMode(media) == modelcatalog.ImageSizeModeCustomDimensions && media.CustomSize != nil {
 		copied := *media.CustomSize
 		allow := effectiveCustomSizeAllowsAuto(media)
 		copied.AllowAuto = &allow
@@ -445,7 +447,7 @@ func creativeRouteImageSizes(route creativeModelRoute) []string {
 			return filtered
 		}
 		if w, h, ok := synthesizeDefaultCustomDimensions(&copied); ok {
-			return []string{FormatPixelDimensions(w, h)}
+			return []string{image.FormatPixelDimensions(w, h)}
 		}
 		return []string{}
 	}
@@ -472,7 +474,7 @@ func effectiveCustomSizeAllowsAuto(media *modelcatalog.MediaCapabilities) bool {
 // pair within spec when omitted requests or narrowed overrides lack presets.
 // Impossible bounds return zeros and false.
 func synthesizeDefaultCustomDimensions(spec *modelcatalog.CustomImageSizeCapabilities) (int, int, bool) {
-	if ValidateCustomDimensions(1024, 1024, spec) == nil {
+	if image.ValidateCustomDimensions(1024, 1024, spec) == nil {
 		return 1024, 1024, true
 	}
 	if spec == nil {
@@ -514,7 +516,7 @@ func synthesizeDefaultCustomDimensions(spec *modelcatalog.CustomImageSizeCapabil
 			break
 		}
 	}
-	if ValidateCustomDimensions(w, h, spec) == nil {
+	if image.ValidateCustomDimensions(w, h, spec) == nil {
 		return w, h, true
 	}
 	return 0, 0, false
@@ -539,11 +541,11 @@ func filterCustomDimensionPresets(presets []string, spec *modelcatalog.CustomIma
 			}
 			continue
 		}
-		w, h, ok := ParsePixelDimensions(trimmed)
+		w, h, ok := image.ParsePixelDimensions(trimmed)
 		if !ok {
 			continue
 		}
-		if ValidateCustomDimensions(w, h, spec) == nil {
+		if image.ValidateCustomDimensions(w, h, spec) == nil {
 			out = append(out, trimmed)
 		}
 	}
@@ -689,7 +691,7 @@ func (s *Public) effectiveUserGroupDisplayRate(ctx context.Context, userID int64
 // effective multipliers clamp to zero, and unpriced fallback lookups return zero.
 func (s *Public) quoteTierDisplayPrice(ctx context.Context, group *GroupView, model string, quote CreativeModelPricingQuote, tier string, effectiveRate float64) float64 {
 	rate := max(effectiveRate, 0)
-	if quote.Mode == CreativePricingModePerRequest {
+	if quote.Mode == string(pricing.BillingModePerRequest) {
 		return quote.UnitPrice * rate
 	}
 	if price, ok := quote.ImagePrices[tier]; ok {

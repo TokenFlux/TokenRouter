@@ -310,7 +310,7 @@ func (s *managementListFixture) ListSchedulableProvidersForAdvancedSchedulerScor
 // HTTP requests, while the initial record supplies the standard list response.
 func newManagementListFixture() *managementListFixture {
 	now := time.Now().UTC()
-	return &managementListFixture{providers: []providercore.Record{{ID: 3, Name: "provider", Platform: providercore.PlatformAnthropic, Type: providercore.ProviderTypeOAuth, Status: providercore.StatusActive, CreatedAt: now, UpdatedAt: now}}}
+	return &managementListFixture{providers: []providercore.Record{{ID: 3, Name: "provider", Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeOAuth, Status: providercore.StatusActive, CreatedAt: now, UpdatedAt: now}}}
 }
 
 // setupProviderMutationContractRouter mounts creation, editing and bulk editing

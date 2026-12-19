@@ -17,7 +17,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
+	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -133,7 +134,7 @@ func (p *openAIMessagesExecutionAdapter) PrepareMessages(ctx context.Context) (g
 		switch {
 		case profile.Upstream == protocol.ProtocolAnthropicMessages || gatewayprovider.ExecutionProtocolTarget(provider).IsAdaptiveAPIProtocol():
 			route = protocol.ProtocolAnthropicMessages
-		case profile.Upstream == protocol.ProtocolOpenAIChatCompletions || !provider.View().HasProtocolEndpointDefaults() && resolveOpenAITextProtocolForAttempt(p.c, provider, providercore.TextProtocolResponses) == providercore.TextProtocolChatCompletions:
+		case profile.Upstream == protocol.ProtocolOpenAIChatCompletions || !provider.View().HasProtocolEndpointDefaults() && resolveOpenAITextProtocolForAttempt(p.c, provider, protocolopenai.TextProtocolResponses) == protocolopenai.TextProtocolChatCompletions:
 			route = protocol.ProtocolOpenAIChatCompletions
 		default:
 			route = protocol.ProtocolOpenAIResponses
@@ -210,7 +211,7 @@ func (p *openAIMessagesExecutionAdapter) FindDigestKey(key int64, chain string) 
 
 // BetaFast reports whether the inbound Anthropic beta list contains fast mode.
 func (p *openAIMessagesExecutionAdapter) BetaFast() bool {
-	return claude.ContainsBetaToken(p.c.GetHeader("anthropic-beta"), claude.BetaFastMode)
+	return claude.ContainsBetaToken(p.c.GetHeader("anthropic-beta"), anthropic.BetaFastMode)
 }
 
 // Debug writes supplied structured execution diagnostics through the shared

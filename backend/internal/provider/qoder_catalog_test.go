@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/provider/qodermodel"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // qoderCatalogStore models identity-checked persistence for catalog tests.
@@ -66,7 +67,7 @@ func (s *qoderCatalogStore) UpdateUsageExtraIfUnchanged(ctx context.Context, ver
 
 // newQoderCatalogStore supplies a synthetic account with no initial models.
 func newQoderCatalogStore() *qoderCatalogStore {
-	return &qoderCatalogStore{row: &Record{ID: 7, Platform: PlatformQoder, Type: ProviderTypeCosy, Status: StatusActive, Credentials: map[string]any{"site": "global", "uid": "test-user", "security_oauth_token": "test-token"}}}
+	return &qoderCatalogStore{row: &Record{ID: 7, Platform: capability.PlatformQoder, Type: capability.ProviderTypeCosy, Status: StatusActive, Credentials: map[string]any{"site": "global", "uid": "test-user", "security_oauth_token": "test-token"}}}
 }
 
 // TestQoderCatalogManualReplacement verifies that age and failed queries leave

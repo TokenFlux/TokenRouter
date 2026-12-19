@@ -33,11 +33,11 @@ import (
 // preliminary subscription-plan rate.
 func TestMediaAllocationRatesPreserveBalanceMultiplier(t *testing.T) {
 	for _, gatewayKind := range []string{"openai", "generic"} {
-		for _, mode := range []routing.BillingMode{routing.BillingModeToken, routing.BillingModeImage, routing.BillingModePerRequest, routing.BillingModeVideo} {
+		for _, mode := range []pricing.BillingMode{pricing.BillingModeToken, pricing.BillingModeImage, pricing.BillingModePerRequest, pricing.BillingModeVideo} {
 			// Video is supplied through execution.Observation in this table. Skip the
 			// Messages row because that fixture is constructed
 			// with image quantities.
-			if gatewayKind == "generic" && mode == routing.BillingModeVideo {
+			if gatewayKind == "generic" && mode == pricing.BillingModeVideo {
 				continue
 			}
 			for _, peak := range []bool{false, true} {
@@ -49,11 +49,11 @@ func TestMediaAllocationRatesPreserveBalanceMultiplier(t *testing.T) {
 					if gatewayKind == "generic" {
 						model, platform = "gemini-3.1-flash-image", capability.PlatformGemini
 					}
-					if mode == routing.BillingModeVideo {
+					if mode == pricing.BillingModeVideo {
 						model, platform = "grok-imagine-video", capability.PlatformGrok
 					}
-					card := routing.ModelPricingEntry{Models: []string{model}, BillingMode: mode, PerRequestPrice: testPtrFloat64(1)}
-					if mode == routing.BillingModeToken {
+					card := pricing.ModelPricingEntry{Models: []string{model}, BillingMode: mode, PerRequestPrice: testPtrFloat64(1)}
+					if mode == pricing.BillingModeToken {
 						card.PerRequestPrice = nil
 						card.InputPrice = testPtrFloat64(0.1)
 					}
@@ -66,14 +66,14 @@ func TestMediaAllocationRatesPreserveBalanceMultiplier(t *testing.T) {
 					now := time.Date(2026, 9, 9, 12, 0, 0, 0, time.Local)
 					if gatewayKind == "openai" {
 						svc := newOpenAIRecordUsageServiceWithBillingRepoForTest(logs, billingRepo, &gatewaytestkit.UserStore{}, &gatewaytestkit.SubscriptionStore{}, nil)
-						svc.Dependencies.Prices = billingtestkit.SharedPriceResolver(svc.Dependencies.Calculator, group.ID, settings, []routing.ModelPricingEntry{card})
+						svc.Dependencies.Prices = billingtestkit.SharedPriceResolver(svc.Dependencies.Calculator, group.ID, settings, []pricing.ModelPricingEntry{card})
 						svc.Options.Now = func() time.Time { return now }
 						result := &gatewayexecution.Observation{RequestID: name, ModelIdentity: gatewayexecution.ModelIdentity{Model: model}, ImageResult: gatewayexecution.ImageResult{ImageCount: 1, ImageSize: "1K"}}
-						if mode == routing.BillingModeToken {
+						if mode == pricing.BillingModeToken {
 							result.ImageCount = 0
 							result.Usage = openai.ForwardUsage{InputTokens: 10}
 						}
-						if mode == routing.BillingModeVideo {
+						if mode == pricing.BillingModeVideo {
 							result.ImageCount = 0
 							result.VideoCount = 1
 							result.VideoDurationSeconds = 2
@@ -82,10 +82,10 @@ func TestMediaAllocationRatesPreserveBalanceMultiplier(t *testing.T) {
 						require.NoError(t, svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{Result: result, APIKey: key, User: user, Provider: gatewaycapture.ExecutionCompletionRecord(provider), Subscription: subscription}))
 					} else {
 						svc := newGatewayRecordUsageServiceWithBillingRepoForTest(logs, billingRepo, &gatewaytestkit.UserStore{}, &gatewaytestkit.SubscriptionStore{})
-						svc.Dependencies.Prices = billingtestkit.SharedPriceResolver(svc.Dependencies.Calculator, group.ID, settings, []routing.ModelPricingEntry{card})
+						svc.Dependencies.Prices = billingtestkit.SharedPriceResolver(svc.Dependencies.Calculator, group.ID, settings, []pricing.ModelPricingEntry{card})
 						svc.Options.Now = func() time.Time { return now }
 						result := &gatewayexecution.NativeResult{RequestID: name, Model: model, ImageCount: 1, ImageSize: "1K"}
-						if mode == routing.BillingModeToken {
+						if mode == pricing.BillingModeToken {
 							result.ImageCount = 0
 							result.Usage.InputTokens = 10
 						}
@@ -95,7 +95,7 @@ func TestMediaAllocationRatesPreserveBalanceMultiplier(t *testing.T) {
 					// peak only for token mode; preliminary plan pricing is
 					// checked separately below.
 					scale := 1.0
-					if mode == routing.BillingModeToken && peak {
+					if mode == pricing.BillingModeToken && peak {
 						scale = 3
 					}
 					require.NotNil(t, billingRepo.LastCmd)

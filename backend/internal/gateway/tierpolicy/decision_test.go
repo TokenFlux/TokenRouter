@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
@@ -76,7 +77,7 @@ func TestResolveGroupAllowedTierRestrictions(t *testing.T) {
 			name:     "priority_only_downgrades_ultrafast_to_priority",
 			group:    routing.GroupOpenAIFastSettings{Policy: routing.GroupOpenAIFastPolicyFollowRequest, AllowedTiers: []string{"priority"}, DisallowedAction: "downgrade"},
 			rawTier:  "ultrafast",
-			wantTier: OpenAIFastTierPriority,
+			wantTier: openai.ServiceTierPriority,
 		},
 		{
 			name:       "priority_only_downgrade_respects_key_force_off",
@@ -95,7 +96,7 @@ func TestResolveGroupAllowedTierRestrictions(t *testing.T) {
 			name:     "priority_only_allows_fast_alias",
 			group:    routing.GroupOpenAIFastSettings{Policy: routing.GroupOpenAIFastPolicyFollowRequest, AllowedTiers: []string{"priority"}, DisallowedAction: "block"},
 			rawTier:  "fast",
-			wantTier: OpenAIFastTierPriority,
+			wantTier: openai.ServiceTierPriority,
 		},
 		{
 			name:     "empty_allowed_tiers_keeps_default_untouched",
@@ -125,7 +126,7 @@ func TestResolveGroupAllowedTierRestrictions(t *testing.T) {
 			name:      "key_force_ultrafast_downgraded_to_priority",
 			group:     routing.GroupOpenAIFastSettings{Policy: routing.GroupOpenAIFastPolicyFollowRequest, AllowedTiers: []string{"priority"}, DisallowedAction: "downgrade"},
 			keyPolicy: "force_ultrafast",
-			wantTier:  OpenAIFastTierPriority,
+			wantTier:  openai.ServiceTierPriority,
 		},
 		{
 			name:      "key_force_ultrafast_filtered_without_incoming_field_keeps_body_unchanged",

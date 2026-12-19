@@ -22,6 +22,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
 
 // nativeQueueProbe records serialization, throttle and release observations
@@ -149,7 +150,7 @@ func TestUnifiedMessageThrottleAndToolResults(t *testing.T) {
 // GetGroupPolicy returns enabled Bedrock Claude-Code compatibility for every
 // group lookup.
 func (nativeBedrockPolicy) GetGroupPolicy(context.Context, int64) (*routing.GroupPolicyView, error) {
-	return &routing.GroupPolicyView{GroupRoutingPolicy: routing.GroupRoutingPolicy{Enabled: true, FeaturesConfig: map[string]any{"bedrock_cc_compat": map[string]any{"anthropic": true}}}}, nil
+	return &routing.GroupPolicyView{GroupRoutingPolicy: accessview.GroupRoutingPolicy{Enabled: true, FeaturesConfig: map[string]any{"bedrock_cc_compat": map[string]any{"anthropic": true}}}}, nil
 }
 
 // TestUnifiedMessagePreparationKeepsBedrockCompatibility supplies native

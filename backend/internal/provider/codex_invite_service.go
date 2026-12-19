@@ -7,7 +7,9 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 )
 
 // codex_invite_service.go queries Codex invitation and reset-credit status and
@@ -30,10 +32,8 @@ import (
 // count, and nonfatal administrator availability diagnostics used when
 // eligibility requests cannot be completed.
 const (
-	codexInviteResetReferralKey        = "codex_referral_persistent_invite"
-	codexInviteResetMaxEmails          = 5
-	codexInviteResetUnavailable        = "CODEX_INVITE_RESET_REFERRAL_UNAVAILABLE"
-	codexInviteResetUnavailableMessage = "Codex referral invitations are temporarily unavailable; existing resets can still be used"
+	codexInviteResetReferralKey = "codex_referral_persistent_invite"
+	codexInviteResetMaxEmails   = 5
 )
 
 // codexInviteResetEmailPattern recognizes the basic address shape accepted for
@@ -137,7 +137,7 @@ func (s *CodexInviteResetService) prepareProvider(ctx context.Context, id int64)
 		return nil, err
 	}
 	if value == nil {
-		return nil, apperror.NotFound("PROVIDER_NOT_FOUND", "provider not found")
+		return nil, billing.ErrProviderNotFound
 	}
 	if !value.IsOpenAIOAuth() {
 		return nil, apperror.BadRequest("CODEX_INVITE_RESET_UNSUPPORTED_PROVIDER", "only OpenAI OAuth providers support Codex invite reset")
@@ -250,8 +250,8 @@ func (s *CodexInviteResetService) getInviteState(ctx context.Context, providerCt
 		eligibility:        eligibility,
 		rules:              rules,
 		available:          false,
-		unavailableReason:  codexInviteResetUnavailable,
-		unavailableMessage: codexInviteResetUnavailableMessage,
+		unavailableReason:  openai.ErrCodeCodexInviteResetUnavailable,
+		unavailableMessage: openai.CodexInviteResetUnavailableMessage,
 	}
 }
 

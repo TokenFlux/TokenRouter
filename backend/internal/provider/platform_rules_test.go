@@ -14,9 +14,9 @@ import (
 func TestUsageMonitorPlatformsReturnsIndependentSelection(t *testing.T) {
 	t.Parallel()
 	platforms := UsageMonitorPlatforms()
-	require.Equal(t, []string{PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMinimax}, platforms)
-	platforms[0] = PlatformOpenAI
-	require.Equal(t, []string{PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMinimax}, UsageMonitorPlatforms())
+	require.Equal(t, []string{capability.PlatformKimi, capability.PlatformZhipu, capability.PlatformDeepseek, capability.PlatformMinimax}, platforms)
+	platforms[0] = capability.PlatformOpenAI
+	require.Equal(t, []string{capability.PlatformKimi, capability.PlatformZhipu, capability.PlatformDeepseek, capability.PlatformMinimax}, UsageMonitorPlatforms())
 }
 
 // TestResponsesOperationPathRetainsPlatformSuffixes compares the unversioned
@@ -24,8 +24,8 @@ func TestUsageMonitorPlatformsReturnsIndependentSelection(t *testing.T) {
 // the shared URL builder receives the existing suffix for every declaration.
 func TestResponsesOperationPathRetainsPlatformSuffixes(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, "/responses", ResponsesOperationPath(PlatformDeepseek))
-	for _, platform := range []string{PlatformKimi, PlatformZhipu, PlatformMinimax, PlatformOpenAI, PlatformOpenCode, "unknown"} {
+	require.Equal(t, "/responses", ResponsesOperationPath(capability.PlatformDeepseek))
+	for _, platform := range []string{capability.PlatformKimi, capability.PlatformZhipu, capability.PlatformMinimax, capability.PlatformOpenAI, capability.PlatformOpenCode, "unknown"} {
 		require.Equal(t, "/v1/responses", ResponsesOperationPath(platform))
 	}
 }

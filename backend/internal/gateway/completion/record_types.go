@@ -30,34 +30,6 @@ import (
 // settlement failure with zero ActualCost, and log errors can follow a committed
 // charge, so consumers verify financial success from the settlement result.
 
-// These aliases identify the pricing mode, funding category, request classification,
-// and model-source choices shared with billing, usage, and routing consumers.
-const (
-	// InputInclusive includes cache buckets in the reported input total.
-	InputInclusive = protocol.InputInclusive
-	// InputDisjoint counts uncached input separately from cache reads and writes.
-	InputDisjoint = protocol.InputDisjoint
-
-	BillingModeToken              = pricing.BillingModeToken              // token-count price mode
-	BillingModeImage              = pricing.BillingModeImage              // image-count price mode
-	BillingModeVideo              = pricing.BillingModeVideo              // video-duration price mode
-	BillingModePerRequest         = pricing.BillingModePerRequest         // request-unit price mode
-	BillingTypeBalance            = usage.BillingTypeBalance              // balance funding category
-	BillingTypeSubscription       = usage.BillingTypeSubscription         // subscription funding category
-	RequestTypeCyberBlocked       = usage.RequestTypeCyberBlocked         // Cyber failure classification
-	BillingModelSourceRequested   = routing.BillingModelSourceRequested   // client model price source
-	BillingModelSourceUpstream    = routing.BillingModelSourceUpstream    // outbound model price source
-	BillingModelSourceGroupMapped = routing.BillingModelSourceGroupMapped // mapped model price source
-)
-
-// ErrModelPricingUnavailable shares billing's missing-price sentinel so completion
-// can preserve measured work with a zero-cost diagnostic record.
-var ErrModelPricingUnavailable = pricing.ErrModelPricingUnavailable
-
-// InputAccounting is selected at the upstream observation boundary. The
-// client protocol and the platform name cannot determine the token layout.
-type InputAccounting = protocol.InputAccounting
-
 // Result contains observed usage and metadata needed for completion processing.
 type Result struct {
 	UsageState protocol.UsageState // raw validity survives asynchronous capture
@@ -73,7 +45,7 @@ type Result struct {
 	// value yields unknown mismatch evidence rather than a requested-model substitute.
 	UpstreamResponseModel string
 	// Accounting travels with these counters through the asynchronous snapshot.
-	Accounting InputAccounting
+	Accounting protocol.InputAccounting
 	// RequestID: result operation identity. ResponseID: upstream response identity.
 	// Model: internal request model. BillingModel: selected billing model candidate.
 	// UpstreamModel: actual outbound model. SettlementKey applies operation IDs;
@@ -266,26 +238,9 @@ type Input struct {
 	NativeCompactionV2 bool // native compaction observation
 	// PricingAt fixes OpenAI turn pricing when nonzero; RecordAnthropic chooses
 	// recording time independently, so callers use the protocol-specific timing rule.
-	PricingAt          time.Time
-	PricingUsageFields // captured routing and billing choices
+	PricingAt                  time.Time
+	routing.PricingUsageFields // captured routing and billing choices
 }
-
-type (
-	// PricingUsageFields aliases routing evidence used to select the billed model.
-	PricingUsageFields = routing.PricingUsageFields
-	// UsageLog aliases the analysis row written after attempted financial settlement.
-	UsageLog = usage.UsageLog
-	// UsageTokens aliases the measured token buckets consumed by billing calculations.
-	UsageTokens = pricing.UsageTokens
-	// CostBreakdown aliases calculated base costs and the provisional user charge.
-	CostBreakdown = pricing.CostBreakdown
-	// ResolvedPricing aliases an effective price card selected by the resolver.
-	ResolvedPricing = pricing.ResolvedPricing
-	// CostInput aliases the combined measurements and settings passed to billing.
-	CostInput = billing.CostInput
-	// PricingInput aliases the model and group lookup supplied to pricing.
-	PricingInput = billing.PricingInput
-)
 
 // PricingOptions holds the recording time used by native-bucket pricing calculations.
 type PricingOptions struct {
@@ -542,7 +497,7 @@ func (s *Recorder) Record(ctx context.Context, input *Input) (err error) {
 		})
 	}()
 	input = Snapshot(input)
-	if input == nil || input.Result == nil || input.Result.Accounting == InputInclusive {
+	if input == nil || input.Result == nil || input.Result.Accounting == protocol.InputInclusive {
 		return s.recordInclusive(ctx, input)
 	}
 	return s.RecordDisjoint(ctx, input, &PricingOptions{})

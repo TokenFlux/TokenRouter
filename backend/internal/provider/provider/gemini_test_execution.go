@@ -14,6 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/google"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -269,7 +270,7 @@ func (s *GeminiProviderTest) buildCodeAssistRequest(ctx context.Context, accessT
 	// from caller objects.
 	wrappedBytes, _ := json.Marshal(wrapped)
 
-	normalizedBaseURL, err := s.ValidateURL(geminicli.GeminiCliBaseURL)
+	normalizedBaseURL, err := s.ValidateURL(google.CodeAssistBaseURL)
 	if err != nil {
 		return nil, err
 	}

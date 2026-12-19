@@ -18,19 +18,6 @@ import (
 // public gateway image endpoints can present them directly.
 
 const (
-	ErrorCodeContentPolicyBlocked  = "CONTENT_POLICY_BLOCKED"          // upstream safety, moderation, or prohibited-content block
-	ErrorCodeCopyrightBlocked      = "COPYRIGHT_OR_RECITATION_BLOCKED" // recitation, copyright, brand, or likeness restriction
-	ErrorCodeModelNoImage          = "MODEL_NO_IMAGE_RETURNED"         // model returned text or NO_IMAGE without image bytes
-	ErrorCodeUnsupportedImage      = "UNSUPPORTED_IMAGE_INPUT"         // reference image or mask MIME, dimensions, or format rejected
-	ErrorCodeInvalidParams         = "INVALID_REQUEST_PARAMS"          // unsupported parameter combination rejected by upstream
-	ErrorCodeRateLimited           = "RATE_LIMITED"                    // all eligible providers exhausted by 429 rate limits
-	ErrorCodeUpstreamUnavailable   = "UPSTREAM_UNAVAILABLE"            // all eligible providers exhausted by 5xx or transport failures
-	ErrorCodeImageDownloadFailed   = upstream.ImageDownloadFailed      // temporary generated image URL could not be downloaded
-	ErrorCodeImageResponseTooLarge = upstream.ImageResponseTooLarge    // encoded document or event exceeded its budget
-	ErrorCodeImageOutputTooLarge   = upstream.ImageOutputTooLarge      // decoded file exceeded its budget
-	ErrorCodeInvalidImageResponse  = upstream.InvalidImageResponseCode // malformed response envelope
-	ErrorCodeInvalidImageOutput    = upstream.InvalidImageOutputCode   // generated payload contained missing or undecodable image bytes
-
 	maxDiagnosticRunes     = 280 // maximum persisted diagnostic message length in runes
 	minPromptFragmentRunes = 4   // minimum split clause length stripped as an echoed prompt fragment
 	promptSlidingRunes     = 10  // sliding rune window length stripped when upstream echoes unpunctuated substrings
@@ -57,7 +44,7 @@ type UpstreamError struct {
 func ImageResultError(code, message string) *UpstreamError {
 	normalizedCode := strings.TrimSpace(code)
 	if normalizedCode == "" {
-		normalizedCode = ErrorCodeInvalidImageOutput
+		normalizedCode = upstream.InvalidImageOutputCode
 	}
 	cleaned := SanitizeDiagnosticMessage(message, "")
 	if cleaned == "" {
@@ -83,10 +70,10 @@ func NonRetryableError(format string, args ...any) *UpstreamError {
 	raw := fmt.Sprintf(format, args...)
 	cleaned := SanitizeDiagnosticMessage(raw, "")
 	if cleaned == "" {
-		cleaned = DefaultErrorMessage(ErrorCodeInvalidParams, 0)
+		cleaned = DefaultErrorMessage(upstream.ImageInvalidRequestParams, 0)
 	}
 	return &UpstreamError{
-		Code:       ErrorCodeInvalidParams,
+		Code:       upstream.ImageInvalidRequestParams,
 		StatusCode: 0,
 		Message:    cleaned,
 		Retryable:  false,
@@ -106,13 +93,13 @@ func ClassifyUpstreamFailure(
 	code := selectDiagnosticCode(statusCode, upstreamCode, upstreamType, rawMessage)
 	retryable := retryableHint
 	switch code {
-	case ErrorCodeContentPolicyBlocked,
-		ErrorCodeCopyrightBlocked,
-		ErrorCodeModelNoImage,
-		ErrorCodeUnsupportedImage,
-		ErrorCodeInvalidParams,
-		ErrorCodeImageDownloadFailed,
-		ErrorCodeInvalidImageResponse, ErrorCodeImageResponseTooLarge, ErrorCodeImageOutputTooLarge, ErrorCodeInvalidImageOutput:
+	case upstream.ImageContentPolicyBlocked,
+		upstream.ImageCopyrightBlocked,
+		upstream.ImageModelNoImageReturned,
+		upstream.ImageUnsupportedInput,
+		upstream.ImageInvalidRequestParams,
+		upstream.ImageDownloadFailed,
+		upstream.InvalidImageResponseCode, upstream.ImageResponseTooLarge, upstream.ImageOutputTooLarge, upstream.InvalidImageOutputCode:
 		retryable = false
 	}
 
@@ -131,15 +118,15 @@ func ClassifyUpstreamFailure(
 func selectDiagnosticCode(statusCode int, upstreamCode, upstreamType, rawMessage string) string {
 	upperCode := strings.ToUpper(strings.TrimSpace(upstreamCode))
 	switch upperCode {
-	case ErrorCodeContentPolicyBlocked,
-		ErrorCodeCopyrightBlocked,
-		ErrorCodeModelNoImage,
-		ErrorCodeUnsupportedImage,
-		ErrorCodeInvalidParams,
-		ErrorCodeRateLimited,
-		ErrorCodeUpstreamUnavailable,
-		ErrorCodeImageDownloadFailed,
-		ErrorCodeInvalidImageResponse, ErrorCodeImageResponseTooLarge, ErrorCodeImageOutputTooLarge, ErrorCodeInvalidImageOutput:
+	case upstream.ImageContentPolicyBlocked,
+		upstream.ImageCopyrightBlocked,
+		upstream.ImageModelNoImageReturned,
+		upstream.ImageUnsupportedInput,
+		upstream.ImageInvalidRequestParams,
+		upstream.ImageRateLimited,
+		upstream.ImageUpstreamUnavailable,
+		upstream.ImageDownloadFailed,
+		upstream.InvalidImageResponseCode, upstream.ImageResponseTooLarge, upstream.ImageOutputTooLarge, upstream.InvalidImageOutputCode:
 		return upperCode
 	}
 
@@ -150,11 +137,11 @@ func selectDiagnosticCode(statusCode int, upstreamCode, upstreamType, rawMessage
 
 	switch lowerCode {
 	case "recitation", "image_recitation", "copyright_violation":
-		return ErrorCodeCopyrightBlocked
+		return upstream.ImageCopyrightBlocked
 	case "moderation_blocked", "content_policy_violation", "safety_system",
 		"image_safety", "prohibited_content", "image_prohibited_content",
 		"safety", "blocklist", "spii":
-		return ErrorCodeContentPolicyBlocked
+		return upstream.ImageContentPolicyBlocked
 	}
 
 	if statusCode == 451 ||
@@ -174,7 +161,7 @@ func selectDiagnosticCode(statusCode int, upstreamCode, upstreamType, rawMessage
 		strings.Contains(combined, "成人内容") ||
 		strings.Contains(combined, "暴力血腥") ||
 		strings.Contains(combined, "内容审核") {
-		return ErrorCodeContentPolicyBlocked
+		return upstream.ImageContentPolicyBlocked
 	}
 
 	if strings.Contains(combined, "copyright") ||
@@ -184,7 +171,7 @@ func selectDiagnosticCode(statusCode int, upstreamCode, upstreamType, rawMessage
 		strings.Contains(combined, "版权") ||
 		strings.Contains(combined, "商标") ||
 		strings.Contains(combined, "近似复刻") {
-		return ErrorCodeCopyrightBlocked
+		return upstream.ImageCopyrightBlocked
 	}
 
 	if lowerCode == "no_image" ||
@@ -193,7 +180,7 @@ func selectDiagnosticCode(statusCode int, upstreamCode, upstreamType, rawMessage
 		lowerCode == "model_text_only" ||
 		strings.Contains(combined, "did not return an image") ||
 		strings.Contains(combined, "returned text instead of an image") {
-		return ErrorCodeModelNoImage
+		return upstream.ImageModelNoImageReturned
 	}
 
 	if statusCode == 415 ||
@@ -207,26 +194,26 @@ func selectDiagnosticCode(statusCode int, upstreamCode, upstreamType, rawMessage
 		strings.Contains(combined, "mask dimensions") ||
 		strings.Contains(combined, "图片类型不受支持") ||
 		strings.Contains(combined, "不支持的图片") {
-		return ErrorCodeUnsupportedImage
+		return upstream.ImageUnsupportedInput
 	}
 
 	if statusCode == 429 || lowerCode == "rate_limit_exceeded" || lowerType == "rate_limit_error" {
-		return ErrorCodeRateLimited
+		return upstream.ImageRateLimited
 	}
 	if statusCode == 400 || statusCode == 404 || statusCode == 422 {
-		return ErrorCodeInvalidParams
+		return upstream.ImageInvalidRequestParams
 	}
 	if statusCode == 0 || statusCode == 401 || statusCode == 403 || statusCode == 408 || statusCode >= 500 {
-		return ErrorCodeUpstreamUnavailable
+		return upstream.ImageUpstreamUnavailable
 	}
 	if statusCode >= 400 {
-		return ErrorCodeInvalidParams
+		return upstream.ImageInvalidRequestParams
 	}
-	return ErrorCodeUpstreamUnavailable
+	return upstream.ImageUpstreamUnavailable
 }
 
 func isGenericTransportNoise(code string, statusCode int, message string) bool {
-	if code != ErrorCodeUpstreamUnavailable && statusCode != 0 && statusCode < 500 {
+	if code != upstream.ImageUpstreamUnavailable && statusCode != 0 && statusCode < 500 {
 		return false
 	}
 	lower := strings.ToLower(message)
@@ -248,7 +235,7 @@ func isGenericTransportNoise(code string, statusCode int, message string) bool {
 }
 
 func isGenericSafetyBoilerplate(code, message string) bool {
-	if code != ErrorCodeContentPolicyBlocked && code != ErrorCodeCopyrightBlocked {
+	if code != upstream.ImageContentPolicyBlocked && code != upstream.ImageCopyrightBlocked {
 		return false
 	}
 	lower := strings.ToLower(message)
@@ -275,27 +262,27 @@ func isGenericSafetyBoilerplate(code, message string) bool {
 // phrasing) when an upstream error response lacks usable explanation.
 func DefaultErrorMessage(code string, statusCode int) string {
 	switch code {
-	case ErrorCodeContentPolicyBlocked:
+	case upstream.ImageContentPolicyBlocked:
 		return "Request was blocked by the model safety policy. Adjust sensitive descriptions or reference images and try again."
-	case ErrorCodeCopyrightBlocked:
+	case upstream.ImageCopyrightBlocked:
 		return "Request triggered copyright, brand, or likeness protection rules. Use general visual descriptions instead."
-	case ErrorCodeModelNoImage:
+	case upstream.ImageModelNoImageReturned:
 		return "The model returned no image for this prompt. Add concrete visual subject, style, and composition details."
-	case ErrorCodeUnsupportedImage:
+	case upstream.ImageUnsupportedInput:
 		return "One or more uploaded images or masks use an unsupported format or dimension. Replace them with standard PNG or JPEG files."
-	case ErrorCodeInvalidParams:
+	case upstream.ImageInvalidRequestParams:
 		return "The selected model rejected this parameter combination. Check dimensions, format, or generation options."
-	case ErrorCodeRateLimited:
+	case upstream.ImageRateLimited:
 		return "The image model is temporarily rate limited. Try again shortly."
-	case ErrorCodeImageDownloadFailed:
+	case upstream.ImageDownloadFailed:
 		return "The generated image could not be retrieved from upstream storage."
-	case ErrorCodeImageResponseTooLarge:
+	case upstream.ImageResponseTooLarge:
 		return "Upstream image response exceeds the platform size limit."
-	case ErrorCodeImageOutputTooLarge:
+	case upstream.ImageOutputTooLarge:
 		return "Generated image exceeds the file size limit."
-	case ErrorCodeInvalidImageResponse:
+	case upstream.InvalidImageResponseCode:
 		return "Invalid upstream image response."
-	case ErrorCodeInvalidImageOutput:
+	case upstream.InvalidImageOutputCode:
 		return "The upstream service returned an incomplete or unreadable image payload."
 	default:
 		if statusCode == 429 {

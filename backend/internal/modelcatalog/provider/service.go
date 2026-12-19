@@ -69,11 +69,11 @@ type Service struct {
 	// pointer, so production callers keep its fields and referenced host list
 	// read-only.
 	options      *Options
-	remoteClient RemoteClient                    // injected conditional catalog downloader
-	mu           sync.RWMutex                    // retained publication read write lock
-	pricingData  map[string]*CatalogModelPricing // published model price records
-	lastUpdated  time.Time                       // retained catalog update time
-	localHash    string                          // unsupplemented catalog content fingerprint
+	remoteClient RemoteClient                                // injected conditional catalog downloader
+	mu           sync.RWMutex                                // retained publication read write lock
+	pricingData  map[string]*purepricing.CatalogModelPricing // published model price records
+	lastUpdated  time.Time                                   // retained catalog update time
+	localHash    string                                      // unsupplemented catalog content fingerprint
 	// customFilesHash records supplement content from the last successful
 	// build. Reload compares it with the current content fingerprint before
 	// preparing a replacement.
@@ -87,11 +87,6 @@ type Service struct {
 	startOnce sync.Once      // one-time update loop start
 	stopOnce  sync.Once      // one-time stop signal close
 }
-
-// CatalogModelPricing is the billing package's representation of catalog prices.
-type (
-	CatalogModelPricing = purepricing.CatalogModelPricing
-)
 
 // Options contains catalog configuration supplied by app at startup.
 type Options struct {
@@ -138,7 +133,7 @@ type Snapshot struct {
 	// Data contains copied prices when returned by Snapshot. Passing it to
 	// NewServiceFromSnapshot transfers its map and entry ownership to that
 	// service.
-	Data                       map[string]*CatalogModelPricing
+	Data                       map[string]*purepricing.CatalogModelPricing
 	LastUpdated                time.Time // retained publication update time
 	LocalHash, CustomFilesHash string    // raw catalog content fingerprint and custom supplement content fingerprint
 	LastError                  string    // captured candidate update failure
@@ -152,7 +147,7 @@ func NewService(options Options, remoteClient RemoteClient) *Service {
 	s := &Service{
 		options:      &options,
 		remoteClient: remoteClient,
-		pricingData:  make(map[string]*CatalogModelPricing),
+		pricingData:  make(map[string]*purepricing.CatalogModelPricing),
 		stopCh:       make(chan struct{}),
 	}
 	return s
@@ -434,7 +429,7 @@ func warnOrphanCacheTierFields(entries []string) {
 // a remaining model's lost surcharge rules. The warning reports the complete
 // affected count and at most twenty sorted names, giving administrators a
 // bounded sample when inspecting catalog or supplement changes.
-func warnDroppedLongContextLadders(old, next map[string]*CatalogModelPricing) {
+func warnDroppedLongContextLadders(old, next map[string]*purepricing.CatalogModelPricing) {
 	if len(old) == 0 {
 		return
 	}
@@ -491,7 +486,7 @@ func (s *Service) validateCatalogURL(raw string) (string, error) {
 // TokenPricingAbsent. Other identities use the pricing query's candidates and
 // can return nil when unresolved. Each query acquires one candidate generator
 // from the injected factory before looking up its price values.
-func (s *Service) GetModelPricing(modelName string) *CatalogModelPricing {
+func (s *Service) GetModelPricing(modelName string) *purepricing.CatalogModelPricing {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	query := s.catalogQuery()
@@ -509,7 +504,7 @@ func (s *Service) GetModelPricing(modelName string) *CatalogModelPricing {
 			// Qualified or ambiguous names cannot use another source's price.
 			// Return an unpriced marker so callers retain that identity's
 			// missing token pricing state.
-			return &CatalogModelPricing{Source: "unpriced", TokenPricingAbsent: true}
+			return &purepricing.CatalogModelPricing{Source: "unpriced", TokenPricingAbsent: true}
 		}
 	}
 	return query.GetModelPricing(modelName)
@@ -569,7 +564,7 @@ func (s *Service) Snapshot() Snapshot {
 	defer s.mu.RUnlock()
 	out := Snapshot{BillingDefaults: s.billingDefaults.Clone(), catalogIdentity: s.modelCatalog, LastError: s.lastCatalogError, LastUpdated: s.lastUpdated, LocalHash: s.localHash, CustomFilesHash: s.customFilesHash}
 	if s.pricingData != nil {
-		out.Data = make(map[string]*CatalogModelPricing, len(s.pricingData))
+		out.Data = make(map[string]*purepricing.CatalogModelPricing, len(s.pricingData))
 	}
 	for key, value := range s.pricingData {
 		if value == nil {

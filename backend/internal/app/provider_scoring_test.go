@@ -41,7 +41,7 @@ func TestRateLimitServiceAdvancedSchedulerScoreSnapshotUsesSharedRuntimeStats(t 
 	shared := newScoreFixtureState()
 	stats := shared.Feedback
 	options := providerScoreOptions(nil, shared, nil, cfg)
-	group := &routing.Group{ID: 71, SchedulerType: routing.GroupSchedulerTypeAdvanced}
+	group := &routing.Group{ID: 71, SchedulerType: accessview.GroupSchedulerTypeAdvanced}
 	providers := []*provider.Record{
 		{ID: 7101, Platform: capability.PlatformGemini, Priority: 1},
 		{ID: 7102, Platform: capability.PlatformGemini, Priority: 1},
@@ -98,8 +98,8 @@ func TestAdvancedSchedulerScoreSnapshotUsesPreviousResponseOnlyForOpenAI(t *test
 		t.Run(platform, func(t *testing.T) {
 			group := &routing.Group{
 				ID:            int64(7200 + index),
-				SchedulerType: routing.GroupSchedulerTypeAdvanced,
-				AdvancedSchedulerOverrides: routing.GroupAdvancedSchedulerOverrides{
+				SchedulerType: accessview.GroupSchedulerTypeAdvanced,
+				AdvancedSchedulerOverrides: policy.GroupAdvancedSchedulerOverrides{
 					StickyWeightedEnabled:  &stickyWeighted,
 					WeightPreviousResponse: &previousWeight,
 					WeightSessionSticky:    &sessionWeight,
@@ -127,8 +127,8 @@ func TestAdvancedSchedulerScoreSnapshotKeepsHardStickyInfinity(t *testing.T) {
 	stickyWeighted := false
 	group := &routing.Group{
 		ID:            7401,
-		SchedulerType: routing.GroupSchedulerTypeAdvanced,
-		AdvancedSchedulerOverrides: routing.GroupAdvancedSchedulerOverrides{
+		SchedulerType: accessview.GroupSchedulerTypeAdvanced,
+		AdvancedSchedulerOverrides: policy.GroupAdvancedSchedulerOverrides{
 			StickyWeightedEnabled: &stickyWeighted,
 		},
 	}

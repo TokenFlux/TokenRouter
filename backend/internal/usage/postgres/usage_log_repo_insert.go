@@ -12,6 +12,7 @@ import (
 	"time"
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
+	infrapostgres "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	logger "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
@@ -399,7 +400,7 @@ func (r *Store) CreateBestEffort(ctx context.Context, log *usage.UsageLog) error
 // while insert preparation stores its trimmed value. Lookup and scan errors
 // remain errors, and prepared RateMultiplier is published only after the write
 // or recovery succeeds.
-func (r *Store) createSingle(ctx context.Context, sqlq sqlExecutor, log *usage.UsageLog) (bool, error) {
+func (r *Store) createSingle(ctx context.Context, sqlq infrapostgres.Executor, log *usage.UsageLog) (bool, error) {
 	prepared := prepareUsageLogInsert(log)
 	if sqlq == nil {
 		sqlq = r.sql
@@ -410,7 +411,7 @@ func (r *Store) createSingle(ctx context.Context, sqlq sqlExecutor, log *usage.U
 
 	query := usageLogInsert.statement + " RETURNING id, created_at"
 
-	if err := scanSingleRow(ctx, sqlq, query, prepared.args, &log.ID, &log.CreatedAt); err != nil {
+	if err := infrapostgres.ScanSingleRow(ctx, sqlq, query, prepared.args, &log.ID, &log.CreatedAt); err != nil {
 		// A uniqueness conflict may refer to a retained legacy financial key; recover
 		// its row identity under the same key ID before reporting a duplicate.
 		if errors.Is(err, sql.ErrNoRows) && prepared.requestID != "" {
@@ -424,7 +425,7 @@ func (r *Store) createSingle(ctx context.Context, sqlq sqlExecutor, log *usage.U
 				selectQuery = "SELECT id, created_at FROM usage_logs WHERE request_id=$1 AND request_source=$2"
 				selectArgs = []any{prepared.requestID, log.RequestSource}
 			}
-			if err := scanSingleRow(ctx, sqlq, selectQuery, selectArgs, &log.ID, &log.CreatedAt); err != nil {
+			if err := infrapostgres.ScanSingleRow(ctx, sqlq, selectQuery, selectArgs, &log.ID, &log.CreatedAt); err != nil {
 				return false, err
 			}
 			log.RateMultiplier = prepared.rateMultiplier
@@ -830,17 +831,17 @@ func (r *Store) flushBestEffortBatch(db *sql.DB, batch []usageLogBestEffortReque
 	// Reissue the entire conflict-tolerant batch after a deadlock before trying
 	// individual records, using the same background budget for all permitted
 	// retries.
-	_, err := retryPostgresDeadlock(ctx, "usage_log_best_effort_batch_insert", len(preparedList), func() (sql.Result, error) {
+	_, err := infrapostgres.RetryDeadlock(ctx, "usage_log_best_effort_batch_insert", len(preparedList), func() (sql.Result, error) {
 		return db.ExecContext(ctx, query, args...)
 	})
 	if err != nil {
-		sqlState := postgresSQLState(err)
+		sqlState := infrapostgres.SQLState(err)
 		if sqlState == "" {
 			sqlState = "unknown"
 		}
 		attempts := 1
-		if isPostgresDeadlock(err) {
-			attempts = postgresDeadlockMaxAttempts
+		if infrapostgres.IsDeadlock(err) {
+			attempts = infrapostgres.DeadlockMaxAttempts
 		}
 		logger.LegacyPrintf(
 			"repository.usage_log",
@@ -859,7 +860,7 @@ func (r *Store) flushBestEffortBatch(db *sql.DB, batch []usageLogBestEffortReque
 			singleErr := execUsageLogInsertNoResult(ctx, db, group.prepared)
 			if singleErr != nil {
 				fallbackFailures++
-				fallbackSQLState := postgresSQLState(singleErr)
+				fallbackSQLState := infrapostgres.SQLState(singleErr)
 				if fallbackSQLState == "" {
 					fallbackSQLState = "unknown"
 				}
@@ -1123,7 +1124,7 @@ func buildUsageLogBestEffortInsertQuery(preparedList []usageLogInsertPrepared) (
 // payload. Conflict handling follows the statement's DO NOTHING rule, so a nil
 // error acknowledges execution and does not distinguish a new row from an
 // existing row.
-func execUsageLogInsertNoResult(ctx context.Context, sqlq sqlExecutor, prepared usageLogInsertPrepared) error {
+func execUsageLogInsertNoResult(ctx context.Context, sqlq infrapostgres.Executor, prepared usageLogInsertPrepared) error {
 	_, err := sqlq.ExecContext(ctx, usageLogInsert.statement, prepared.args...)
 	return err
 }
@@ -1155,8 +1156,8 @@ func prepareUsageLogInsert(log *usage.UsageLog) usageLogInsertPrepared {
 	log.SyncRequestTypeAndLegacyFields()
 	requestType := int16(log.RequestType)
 
-	groupID := nullInt64(log.GroupID)
-	subscriptionID := nullInt64(log.SubscriptionID)
+	groupID := infrapostgres.NullableInt64(log.GroupID)
+	subscriptionID := infrapostgres.NullableInt64(log.SubscriptionID)
 	duration := nullInt(log.DurationMs)
 	var timingJSON any
 	if log.Timings != nil {
@@ -1179,7 +1180,7 @@ func prepareUsageLogInsert(log *usage.UsageLog) usageLogInsertPrepared {
 	requestedReasoningEffort := nullString(log.RequestedReasoningEffort)
 	inboundEndpoint := nullString(log.InboundEndpoint)
 	upstreamEndpoint := nullString(log.UpstreamEndpoint)
-	pricingConfigID := nullInt64(log.PricingConfigID)
+	pricingConfigID := infrapostgres.NullableInt64(log.PricingConfigID)
 	modelMappingChain := nullString(log.ModelMappingChain)
 	billingTier := nullString(log.BillingTier)
 	billingMode := nullString(log.BillingMode)
@@ -1258,7 +1259,7 @@ func prepareUsageLogInsert(log *usage.UsageLog) usageLogInsertPrepared {
 		args: []any{
 			userIDArg,
 			payerIDArg,
-			nullInt64(log.TeamID),
+			infrapostgres.NullableInt64(log.TeamID),
 			keyIDArg,
 			log.ProviderID,
 			requestIDArg,

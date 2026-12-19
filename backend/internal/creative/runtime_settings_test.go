@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
@@ -45,7 +46,7 @@ func TestSettingServiceGetCreativeModelSettings(t *testing.T) {
 	require.Equal(t, []CreativeModelSetting{{
 		GroupID:    12,
 		Model:      "gpt-image-2",
-		Operations: []string{CreativeOperationGenerate},
+		Operations: []string{image.OperationGenerate},
 	}}, svc.GetCreativeModelSettings(context.Background()))
 
 	repo.values[SettingKeyCreativeModelSettings] = "not-json"

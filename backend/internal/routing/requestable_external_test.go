@@ -11,8 +11,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
 
 // Finite request catalogues combine saved model mappings with group
@@ -46,7 +48,7 @@ func TestCatalogueIncludesGroupMappingTargets(t *testing.T) {
 	for _, source := range []string{"client-alias", "client-*"} {
 		t.Run(source, func(t *testing.T) {
 			groupID := int64(1)
-			group := &routing.Group{ID: groupID, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses}, RoutingPolicy: routing.GroupRoutingPolicy{Enabled: true, ModelMapping: map[string]string{source: "gpt-5.6-sol"}}}
+			group := &routing.Group{ID: groupID, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses}, RoutingPolicy: accessview.GroupRoutingPolicy{Enabled: true, ModelMapping: map[string]string{source: "gpt-5.6-sol"}}}
 			policies := &countedCataloguePolicies{PricingConfigService: routing.NewPricingConfigService(nil, nil, routing.PricingConfigOptions{ReadGroup: func(context.Context, int64) (*routing.Group, error) {
 				return group, nil
 			}})}
@@ -89,7 +91,7 @@ func TestCatalogueReadsGroupOnce(t *testing.T) {
 			reads := 0
 			policies := &countedCataloguePolicies{PricingConfigService: routing.NewPricingConfigService(nil, nil, routing.PricingConfigOptions{ReadGroup: func(context.Context, int64) (*routing.Group, error) {
 				reads++
-				return &routing.Group{ID: 1, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses}, RoutingPolicy: routing.GroupRoutingPolicy{Enabled: true, RestrictModels: true, RestrictionModelSource: stage, AllowedModels: []string{"allowed"}}}, nil
+				return &routing.Group{ID: 1, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses}, RoutingPolicy: accessview.GroupRoutingPolicy{Enabled: true, RestrictModels: true, RestrictionModelSource: stage, AllowedModels: []string{"allowed"}}}, nil
 			}})}
 			resolver := routing.RequestableResolver{GroupPolicies: policies}
 			records := []provider.Record{{Platform: "openai", Type: "apikey", Credentials: map[string]any{"model_whitelist": []string{"allowed"}}}}
@@ -142,7 +144,7 @@ func TestSelectedCatalogueChecksOnlyTargets(t *testing.T) {
 	reads := 0
 	policies := &countedCataloguePolicies{PricingConfigService: routing.NewPricingConfigService(nil, nil, routing.PricingConfigOptions{ReadGroup: func(context.Context, int64) (*routing.Group, error) {
 		reads++
-		return &routing.Group{ID: groupID, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses}, ModelsListConfig: routing.GroupModelsListConfig{Enabled: true, Models: []string{"manual"}}}, nil
+		return &routing.Group{ID: groupID, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses}, ModelsListConfig: accessview.GroupModelsListConfig{Enabled: true, Models: []string{"manual"}}}, nil
 	}})}
 	resolver := routing.RequestableResolver{GroupPolicies: policies}
 	records := []provider.Record{{Platform: "openai", Type: "apikey", Credentials: map[string]any{"model_whitelist": []string{}, "model_mapping": map[string]any{"alias": "target"}}}}
@@ -344,7 +346,7 @@ func TestCatalogueAccountRestrictions(t *testing.T) {
 	record := provider.Record{Platform: "openai", Type: "apikey", Credentials: map[string]any{"model_whitelist": []string{"gpt-5.5"}}}
 	group.RequirePrivacySet = true
 	require.Empty(t, resolve(record))
-	record.Extra = map[string]any{"privacy_mode": provider.PrivacyModeTrainingOff}
+	record.Extra = map[string]any{"privacy_mode": openai.PrivacyModeTrainingOff}
 	require.NotEmpty(t, resolve(record))
 	group.RequirePrivacySet = false
 	group.RequireOAuthOnly = true

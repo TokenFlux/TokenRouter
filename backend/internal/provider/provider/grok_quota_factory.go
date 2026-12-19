@@ -7,6 +7,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // grok_quota_factory.go assembles Grok quota and observed-model services
@@ -55,7 +56,7 @@ func NewGrokQuota(store GrokQuotaStore, token *provider.GrokTokenSource, request
 		Token: token.GetAccessToken, ResolveProxy: requests.ResolveProxy, Active: requests.ActiveQuota, Billing: requests.FetchBilling,
 		ProbeModel: func() string { return grok.DefaultResponsesModel }, ScheduleModels: func(value *provider.Record) { provider.ScheduleGrokObservedModels(models, value) },
 		MergeBilling: grok.MergeBillingProbeResult, StampBilling: grok.StampBillingSummary,
-		StampQuota: func(value *provider.Record, snapshot *grok.QuotaSnapshot, model string) {
+		StampQuota: func(value *provider.Record, snapshot *usageview.QuotaSnapshot, model string) {
 			provider.StampGrokQuotaPlan(value, snapshot, model, grok.ResolveGrokTextResponsesModelID, grok.ApplyGrok45ResponsesPlanSignal)
 		},
 		ResetAt: provider.GrokRateLimitResetAtForProvider, NormalizeResets: provider.NormalizeGrokExhaustedWindowResets,
@@ -68,7 +69,7 @@ func NewGrokQuota(store GrokQuotaStore, token *provider.GrokTokenSource, request
 		MediaEligibility: func(value *provider.Record) (bool, string) {
 			return provider.GrokMediaGenerationEligibility(value, GrokTierRules())
 		},
-		LocalStats: func(ctx context.Context, id int64, billing *grok.BillingSummary, now time.Time) (*provider.WindowStats, *provider.WindowStats, *provider.WindowStats) {
+		LocalStats: func(ctx context.Context, id int64, billing *usageview.BillingSummary, now time.Time) (*provider.WindowStats, *provider.WindowStats, *provider.WindowStats) {
 			return provider.GrokLocalUsageForQuota(ctx, stats, id, billing, now, slog.Warn)
 		},
 		MapStatus: requests.MapStatus, Warn: slog.Warn,

@@ -19,6 +19,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egressadapter "github.com/TokenFlux/TokenRouter/internal/egress/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -152,7 +153,7 @@ func TestForwardAlphaSearchOAuthPreservesWire(t *testing.T) {
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/alpha/search?feature=standalone", bytes.NewReader(body))
 	c.Request.Header.Set("Content-Type", "application/json")
-	c.Request.Header.Set("User-Agent", openai.CodexCLIUserAgent)
+	c.Request.Header.Set("User-Agent", clientmeta.CodexCLIUserAgent)
 	c.Request.Header.Set("Originator", "codex_cli_rs")
 	c.Request.Header.Set("Version", "0.144.1")
 	c.Request.Header.Set("X-Codex-Turn-Metadata", `{"session_id":"search-session","turn_id":"search-turn"}`)
@@ -226,7 +227,7 @@ func TestForwardAlphaSearchPATUsesResponsesWebSearchFallback(t *testing.T) {
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/alpha/search", bytes.NewReader(body))
 	c.Request.Header.Set("Content-Type", "application/json")
-	c.Request.Header.Set("User-Agent", openai.CodexCLIUserAgent)
+	c.Request.Header.Set("User-Agent", clientmeta.CodexCLIUserAgent)
 	c.Request.Header.Set("Originator", "codex_cli_rs")
 	c.Request.Header.Set("Version", "0.144.1")
 	c.Request.Header.Set("OpenAI-Beta", "responses=experimental")
@@ -256,7 +257,7 @@ func TestForwardAlphaSearchPATUsesResponsesWebSearchFallback(t *testing.T) {
 			Concurrency: 1,
 			Credentials: map[string]any{
 				"access_token":               "at-test-token",
-				"auth_mode":                  providercore.OpenAIAuthModePersonalAccessToken,
+				"auth_mode":                  capability.OpenAIAuthModePersonalAccessToken,
 				"chatgpt_account_id":         "chatgpt-provider",
 				"chatgpt_account_is_fedramp": true,
 			},
@@ -355,7 +356,7 @@ func TestForwardAlphaSearchPATBackfillsMissingChatGPTAccountMetadata(t *testing.
 			Concurrency: 1,
 			Credentials: map[string]any{
 				"access_token": "at-test-token",
-				"auth_mode":    providercore.OpenAIAuthModePersonalAccessToken,
+				"auth_mode":    capability.OpenAIAuthModePersonalAccessToken,
 			},
 		},
 	}
@@ -369,9 +370,9 @@ func TestForwardAlphaSearchPATBackfillsMissingChatGPTAccountMetadata(t *testing.
 	require.Equal(t, "true", upstream.lastReq.Header.Get("X-OpenAI-Fedramp"))
 	require.Equal(t, "acct-123", provider.Record.Credentials["chatgpt_account_id"])
 	require.Equal(t, "user-123", provider.Record.Credentials["chatgpt_user_id"])
-	require.Equal(t, providercore.OpenAIAuthModePersonalAccessToken, provider.Record.Credentials["auth_mode"])
+	require.Equal(t, capability.OpenAIAuthModePersonalAccessToken, provider.Record.Credentials["auth_mode"])
 	require.Equal(t, "acct-123", repo.updatedCredentials["chatgpt_account_id"])
-	require.Equal(t, providercore.OpenAIAuthModePersonalAccessToken, repo.updatedCredentials["auth_mode"])
+	require.Equal(t, capability.OpenAIAuthModePersonalAccessToken, repo.updatedCredentials["auth_mode"])
 }
 
 // TestForwardAlphaSearchAPIKeyMapsModelAndPassesThroughError returns a
@@ -579,7 +580,7 @@ func TestForwardAlphaSearchPATFallbackAccessStateUsesTypedFailover(t *testing.T)
 			Concurrency: 1,
 			Credentials: map[string]any{
 				"access_token":       "at-test-token",
-				"auth_mode":          providercore.OpenAIAuthModePersonalAccessToken,
+				"auth_mode":          capability.OpenAIAuthModePersonalAccessToken,
 				"chatgpt_account_id": "chatgpt-provider",
 			},
 		},
@@ -692,7 +693,7 @@ func TestForwardAlphaSearchPATResponsesFallbackUnauthorizedDoesNotMarkProviderEr
 			Concurrency: 1,
 			Credentials: map[string]any{
 				"access_token":       "at-test-token",
-				"auth_mode":          providercore.OpenAIAuthModePersonalAccessToken,
+				"auth_mode":          capability.OpenAIAuthModePersonalAccessToken,
 				"chatgpt_account_id": "chatgpt-provider",
 			},
 		},

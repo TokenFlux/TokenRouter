@@ -52,11 +52,6 @@ import (
 const (
 	geminiAppliedTempPolicyHeader = "X-TokenRouter-Internal-Temp-Policy-Applied" // applied temporary-policy marker
 
-	// Missing functionCall thought signatures receive this sentinel through
-	// protocol/gemini so native tool history uses the compatibility marker.
-	// Protocol reference: https://ai.google.dev/gemini-api/docs/thought-signatures
-	geminiDummyThoughtSignature = gemini.DummyThoughtSignature
-
 	geminiCustomCodeSkippedClientMessage = "Upstream gateway error" // custom-code miss client message
 )
 
@@ -261,7 +256,7 @@ func (s *Gemini) ForwardNative(ctx context.Context, output Output, provider *gat
 					return &gatewayexecution.NativeResult{
 						RequestID:       requestID,
 						UpstreamHeaders: resp.Header,
-						Usage:           upstream.TokenUsage{},
+						Usage:           protocolcore.TokenUsage{},
 						Model:           originalModel,
 						UpstreamModel:   mappedModel,
 						Stream:          false,
@@ -327,7 +322,7 @@ func (s *Gemini) ForwardNative(ctx context.Context, output Output, provider *gat
 	}
 	if result.EstimatedTokenCount != nil {
 		return &gatewayexecution.NativeResult{
-			Usage:         upstream.TokenUsage{},
+			Usage:         protocolcore.TokenUsage{},
 			Model:         originalModel,
 			UpstreamModel: mappedModel,
 			Stream:        false,
@@ -554,7 +549,7 @@ func (s *Gemini) applyGeminiUpstreamErrorPolicy(
 // signature compatibility to protocol/gemini. It supplies the configured
 // sentinel while protocol/gemini owns JSON parsing and byte-slice fallback.
 func ensureGeminiFunctionCallThoughtSignatures(body []byte) []byte {
-	return gemini.NativeEnsureGeminiFunctionCallThoughtSignatures(geminiDummyThoughtSignature, body)
+	return gemini.NativeEnsureGeminiFunctionCallThoughtSignatures(protocolcore.DummyThoughtSignature, body)
 }
 
 // observeHealth delegates default Gemini error observation using the selected

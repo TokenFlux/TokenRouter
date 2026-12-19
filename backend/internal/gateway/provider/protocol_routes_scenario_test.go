@@ -50,6 +50,6 @@ func TestProtocolAuxiliaryModelURLAndIndependentTransports(t *testing.T) {
 		require.False(t, provideradapter.SupportsOpenAIEndpoint(ExecutionProtocolRecord(a), providercore.OpenAIEndpointCapabilityTextGeneration))
 	}
 	group := &routing.Group{AllowedProtocols: []protocolcore.ProtocolID{protocolcore.ProtocolImagesEdits}, ResponsesImagePolicy: "block"}
-	require.Equal(t, []string{gatewayimage.OperationEdit, gatewayimage.OperationInpaint}, gatewayimage.OperationsForGroup(group.ResponsesImagePolicy != "" || group.ProtocolFallbacks != nil, group.AllowsClientProtocol)[gatewayimage.PlatformOpenAI])
+	require.Equal(t, []string{gatewayimage.OperationEdit, gatewayimage.OperationInpaint}, gatewayimage.OperationsForGroup(group.ResponsesImagePolicy != "" || group.ProtocolFallbacks != nil, group.AllowsClientProtocol)[capability.PlatformOpenAI])
 	require.Nil(t, ResponsesPolicyGroup(requeststate.WithClientProtocol(context.Background(), protocolcore.ProtocolImagesEdits), group))
 }

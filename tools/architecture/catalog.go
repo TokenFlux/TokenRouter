@@ -117,11 +117,11 @@ internal/server/clientip/policy internal/server/httpconfig`},
 internal/identity/httpapi/authctx internal/infra/telemetry/... internal/pkg/ internal/server/...
 internal/settings`, Tests: `internal/provider internal/provider/httpapi internal/provider/provider internal/apikey
 internal/apikey/testkit internal/billing internal/billing/httpapi internal/billing/postgres
-internal/config internal/egress internal/gateway internal/gateway/httpapi internal/gateway/provider
+internal/config internal/egress internal/gateway internal/gateway/clientmeta internal/gateway/httpapi internal/gateway/modeltrace internal/gateway/provider
 internal/gateway/provider/selection internal/gateway/requeststate internal/gateway/session
 internal/gateway/testkit internal/gateway/tierpolicy internal/identity/contact internal/identity/testkit
 internal/infra/httpclient/... internal/notification internal/ops internal/payment internal/promotion
-internal/protocol internal/routing internal/routing/accessview internal/routing/capability
+internal/protocol internal/protocol/openai internal/routing internal/routing/accessview internal/routing/capability
 internal/routing/httpapi/dto internal/scheduler internal/settings/httpapi internal/settings/testkit
 internal/site internal/team internal/upstream/anthropic internal/upstream/openai internal/usage
 internal/usage/httpapi internal/usage/httpapi/ports`},
@@ -140,11 +140,11 @@ internal/protocol/openai internal/protocol/sse internal/protocol/wirejson intern
 		"internal/site/content": {Production: "internal/site/content internal/pkg/locale"},
 		"internal/pkg/locale":   {Production: "internal/pkg/locale internal/pkg/apperror"},
 		"internal/provider/httpapi/dto": {Production: `internal/provider internal/provider/httpapi/dto internal/egress/httpapi/dto internal/routing
-internal/routing/httpapi/dto`, Tests: "internal/routing/capability"},
+internal/routing/accessview internal/routing/httpapi/dto internal/upstream/usageview`, Tests: "internal/routing/capability"},
 		"internal/provider/modelrules": {Production: "internal/modelcatalog"},
 		"internal/provider/qodermodel": {Production: "internal/modelcatalog", Tests: "internal/provider/modelrules"},
 		"internal/provider/transfer":   {Production: "internal/provider/transfer internal/egress"},
-		"internal/apikey/httpapi/dto":  {Production: "internal/apikey internal/apikey/httpapi/dto internal/billing internal/routing"},
+		"internal/apikey/httpapi/dto":  {Production: "internal/apikey internal/apikey/httpapi/dto internal/billing internal/routing internal/routing/accessview"},
 		"internal/app/bootstrap": {Production: `ent ent/securitysecret internal/app/bootstrap internal/config internal/identity
 internal/identity/postgres internal/infra/crypto internal/infra/postgres internal/infra/redis
 internal/infra/telemetry/logging internal/pkg/timezone internal/routing/postgres migrations`, Tests: "ent/enttest ent/group ent/runtime internal/billing internal/routing/capability"},
@@ -153,7 +153,7 @@ internal/infra/telemetry/logging internal/pkg/timezone internal/routing/postgres
 		"internal/billing/pricing":     {Production: "internal/modelcatalog internal/billing/pricing internal/protocol internal/protocol/openai internal/routing/capability"},
 		"internal/egress/httpapi/dto":  {Production: "internal/egress internal/egress/httpapi/dto"},
 		"internal/egress/urlpolicy":    {Production: "internal/egress/urlpolicy internal/pkg/ipmatch"},
-		"internal/gateway/clientmeta":  {Production: "internal/gateway/clientmeta internal/protocol/anthropic internal/protocol/openai", Tests: "internal/gateway/requeststate"},
+		"internal/gateway/clientmeta":  {Production: "internal/gateway/clientmeta internal/protocol internal/protocol/anthropic internal/protocol/openai", Tests: "internal/gateway/requeststate"},
 		"internal/gateway/execution": {Production: `internal/provider internal/apikey internal/billing internal/gateway/execution
 internal/gateway/requeststate internal/protocol internal/routing internal/upstream`},
 		"internal/gateway/httpapi/dto":      {Production: "internal/pkg/locale internal/gateway/httpapi/dto"},
@@ -205,8 +205,8 @@ internal/protocol/convert internal/protocol/ir internal/protocol/qoder internal/
 		"internal/protocol/wirejson":             {Production: "internal/protocol/wirejson"},
 		"internal/routing/accessview":            {Production: "internal/pkg/locale internal/billing/pricing internal/protocol internal/routing/accessview internal/scheduler/policy"},
 		"internal/routing/capability":            {Production: "internal/protocol internal/protocol/openai internal/routing/capability"},
-		"internal/routing/httpapi/dto": {Production: `internal/pkg/locale internal/modelcatalog internal/billing/pricing internal/protocol internal/routing internal/routing/httpapi/dto
-internal/scheduler/policy`, Tests: "internal/billing internal/routing/capability"},
+		"internal/routing/httpapi/dto": {Production: `internal/pkg/locale internal/modelcatalog internal/billing/pricing internal/protocol internal/routing internal/routing/accessview
+internal/routing/httpapi/dto internal/scheduler/policy`, Tests: "internal/billing internal/routing/capability"},
 		"internal/routing/modelmap":       {Production: "internal/routing/modelmap"},
 		"internal/scheduler/policy":       {Production: "internal/scheduler/policy"},
 		"internal/search/contract":        {Production: "internal/search/contract"},
@@ -222,8 +222,8 @@ internal/payment internal/settings/httpapi/dto internal/site/content`},
 		"internal/upstream/usagecontract":         {Production: "internal/upstream/usagecontract internal/upstream/usageview"},
 		"internal/upstream/usageview":             {Production: "internal/pkg/apperror internal/upstream/usageview"},
 		"internal/usage/httpapi/dto": {Production: `internal/apikey internal/apikey/httpapi/dto internal/billing internal/billing/httpapi internal/billing/httpapi/dto
-internal/billing/pricing internal/identity internal/identity/httpapi/dto internal/ops internal/routing
-internal/routing/httpapi/dto internal/usage internal/usage/httpapi/dto`},
+internal/billing/pricing internal/identity internal/identity/httpapi/dto internal/infra/telemetry internal/ops internal/routing
+internal/routing/accessview internal/routing/httpapi/dto internal/usage internal/usage/httpapi/dto`},
 	}
 
 	platformDependencies = map[string]dependencySet{
@@ -243,7 +243,7 @@ internal/upstream/bedrock/...`},
 internal/upstream/deepseek/... internal/upstream/internal/usageclient
 internal/upstream/usagecontract internal/upstream/usageview`},
 		"internal/upstream/gemini": {Production: `internal/infra/httpclient/... internal/infra/telemetry/... internal/pkg/ internal/protocol
-internal/protocol/wirejson internal/protocol/convert internal/protocol/gemini
+internal/protocol/codec/images internal/protocol/wirejson internal/protocol/convert internal/protocol/gemini
 internal/protocol/google internal/protocol/ir internal/protocol/sse internal/upstream internal/upstream/gemini/... internal/upstream/internal/delivery internal/upstream/internal/responsebody`, Tests: "internal/protocol/testkit"},
 		"internal/upstream/grok": {Production: `internal/provider/modelrules internal/modelcatalog internal/egress/urlpolicy internal/infra/httpclient/... internal/pkg/ internal/protocol
 internal/protocol/codec/images internal/protocol/convert internal/protocol/grok internal/protocol/ir

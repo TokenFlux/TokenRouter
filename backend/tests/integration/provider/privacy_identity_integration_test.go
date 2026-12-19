@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // OpenAI and Antigravity privacy observations are applied to the provider
@@ -22,12 +23,12 @@ import (
 // identities and failing event writes retain the previous privacy mode and
 // outbox count; the unchanged case commits both.
 func TestPrivacyObservationIdentityAndOutbox(t *testing.T) {
-	for _, platform := range []string{provider.PlatformOpenAI, provider.PlatformAntigravity} {
+	for _, platform := range []string{capability.PlatformOpenAI, capability.PlatformAntigravity} {
 		for _, scenario := range []string{"success", "credential_changed", "status_changed", "outbox_failure"} {
 			t.Run(platform+"/"+scenario, func(t *testing.T) {
 				ctx := context.Background()
 				client := testEntClient(t)
-				row, err := client.Provider.Create().SetName("test-privacy").SetPlatform(platform).SetType(provider.ProviderTypeOAuth).SetStatus(provider.StatusActive).SetCredentials(map[string]any{"access_token": "old", "project_id": "fixture"}).SetExtra(map[string]any{"privacy_mode": "previous"}).Save(ctx)
+				row, err := client.Provider.Create().SetName("test-privacy").SetPlatform(platform).SetType(capability.ProviderTypeOAuth).SetStatus(provider.StatusActive).SetCredentials(map[string]any{"access_token": "old", "project_id": "fixture"}).SetExtra(map[string]any{"privacy_mode": "previous"}).Save(ctx)
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, client.Provider.DeleteOneID(row.ID).Exec(ctx)) })
 				store := newProviderStoreContract(client, integrationDB, nil)
@@ -50,7 +51,7 @@ func TestPrivacyObservationIdentityAndOutbox(t *testing.T) {
 				core := provider.NewPrivacyService(store, nil, provider.PrivacyOptions{OpenAI: func(context.Context, string, string) string { return observe() }, Antigravity: func(context.Context, string, string, string) string { return observe() }})
 				var before int
 				require.NoError(t, integrationDB.QueryRow("SELECT COUNT(*) FROM scheduler_outbox WHERE provider_id=$1", row.ID).Scan(&before))
-				if platform == provider.PlatformOpenAI {
+				if platform == capability.PlatformOpenAI {
 					core.ForceOpenAIPrivacy(ctx, v)
 				} else {
 					core.ForceAntigravityPrivacy(ctx, v)

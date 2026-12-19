@@ -55,13 +55,13 @@ type RequestableRoute struct {
 // RequestableModel records an eligible client identity, its execution routes,
 // and its public pricing identity.
 type RequestableModel struct {
-	Routes         []RequestableRoute      `json:"-"` // routes surviving static admission
-	UpstreamModels []string                // eligible final upstream names
-	Protocols      []capability.ProtocolID // supported client entry protocols
+	Routes         []RequestableRoute    `json:"-"` // routes surviving static admission
+	UpstreamModels []string              // eligible final upstream names
+	Protocols      []protocol.ProtocolID // supported client entry protocols
 	// NativeProtocols contains a client protocol when every provider contributing
 	// that protocol executes it directly. A converted contributing route removes
 	// that marker while Protocols still includes the entry.
-	NativeProtocols  []capability.ProtocolID
+	NativeProtocols  []protocol.ProtocolID
 	ID               string // client request model identity
 	GroupMappedModel string `json:"-"` // effort policy scope, before provider mapping
 	// PricingModel follows the group's billing source. Upstream billing leaves it
@@ -106,7 +106,7 @@ type CatalogueRules interface {
 	// restrictions and protocols.
 	Supports(context.Context, string) bool
 	// AttributeTarget supplies the mapped identity used for protocol-specific metadata.
-	AttributeTarget(requested, model string, source, target capability.ProtocolID) modelrules.Target
+	AttributeTarget(requested, model string, source, target protocol.ProtocolID) modelrules.Target
 	// UpstreamVariants preserves branch constraints for route projection.
 	UpstreamVariants(context.Context, string) []CatalogueModel
 }
@@ -166,8 +166,8 @@ type preparedProviderProtocols struct {
 // catalogueRoute binds each entry to one possible executable protocol.
 // GenerateContent can correspond to distinct text, generate and edit routes.
 type catalogueRoute struct {
-	source capability.ProtocolID // allowed client entry
-	target capability.ProtocolID // supported upstream wire protocol
+	source protocol.ProtocolID // allowed client entry
+	target protocol.ProtocolID // supported upstream wire protocol
 }
 
 // requestableQuery retains the inputs and initial result shared by one group
@@ -409,7 +409,7 @@ func catalogueRoutes(provider capability.ProviderProtocols, policy *GroupPolicyV
 		if ok {
 			routes = append(routes, catalogueRoute{source: source, target: target})
 		}
-		if source != capability.ProtocolGeminiGenerateContent || target == source {
+		if source != protocol.ProtocolGeminiGenerateContent || target == source {
 			continue
 		}
 		for _, edit := range []bool{false, true} {
@@ -582,11 +582,11 @@ func (q *requestableQuery) resolve(ctx context.Context, requestedModel string) (
 
 	upstreamModels := make([]string, 0, len(providers))
 	var admitted []RequestableRoute
-	var protocols []capability.ProtocolID
+	var protocols []protocol.ProtocolID
 	// Each client entry combines all contributing provider routes. One converted
 	// route clears its native marker so display consumers do not infer universal
 	// native execution.
-	nativeByProtocol := map[capability.ProtocolID]bool{}
+	nativeByProtocol := map[protocol.ProtocolID]bool{}
 	for i := range providers {
 		provider := &providers[i]
 		prepared := q.providerRoutes[i]
@@ -650,7 +650,7 @@ func (q *requestableQuery) resolve(ctx context.Context, requestedModel string) (
 		return RequestableModel{}, false
 	}
 
-	var nativeProtocols []capability.ProtocolID
+	var nativeProtocols []protocol.ProtocolID
 	for _, source := range protocols {
 		if nativeByProtocol[source] {
 			nativeProtocols = append(nativeProtocols, source)
@@ -729,52 +729,52 @@ func matchesCataloguePlatform(provider *CatalogueProvider, platform string) bool
 // unknown ordinary text models remain requestable on text protocols, while
 // unrecognized protocols fail closed.
 func modelSupportsClientProtocol(target modelrules.Target, attrs modelcatalog.Attributes) bool {
-	source := capability.ProtocolID(target.ClientProtocol)
+	source := protocol.ProtocolID(target.ClientProtocol)
 	if source == "" {
 		return true
 	}
 	embedding := attrs.Operation == "embedding"
-	if embedding || source == capability.ProtocolEmbeddings {
-		return embedding && source == capability.ProtocolEmbeddings
+	if embedding || source == protocol.ProtocolEmbeddings {
+		return embedding && source == protocol.ProtocolEmbeddings
 	}
 	switch source {
-	case capability.ProtocolDeepSeekSearch,
-		capability.ProtocolDeepSeekFetch,
-		capability.ProtocolDeepSeekOCR,
-		capability.ProtocolDeepSeekTTS,
-		capability.ProtocolDeepSeekASR,
-		capability.ProtocolCustomVoices:
+	case protocol.ProtocolDeepSeekSearch,
+		protocol.ProtocolDeepSeekFetch,
+		protocol.ProtocolDeepSeekOCR,
+		protocol.ProtocolDeepSeekTTS,
+		protocol.ProtocolDeepSeekASR,
+		protocol.ProtocolCustomVoices:
 		// Standalone tool and voice-resource endpoints do not target chat models.
 		return false
-	case capability.ProtocolAlphaSearch, capability.ProtocolWebSearch, capability.ProtocolXSearch:
+	case protocol.ProtocolAlphaSearch, protocol.ProtocolWebSearch, protocol.ProtocolXSearch:
 		return attrs.Operation == "search"
-	case capability.ProtocolImagesGenerations, capability.ProtocolImagesEdits:
+	case protocol.ProtocolImagesGenerations, protocol.ProtocolImagesEdits:
 		return RequireImageOperation(attrs, source, protocol.ImageIntent{Explicit: true}) == nil
-	case capability.ProtocolVideosGenerations:
+	case protocol.ProtocolVideosGenerations:
 		return modelSupportsVideoProtocol(attrs, "generate")
-	case capability.ProtocolVideosEdits:
+	case protocol.ProtocolVideosEdits:
 		return modelSupportsVideoProtocol(attrs, "edit")
-	case capability.ProtocolVideosExtensions:
+	case protocol.ProtocolVideosExtensions:
 		return modelSupportsVideoProtocol(attrs, "extend")
-	case capability.ProtocolTTS:
+	case protocol.ProtocolTTS:
 		return attrs.Operation == "speech" || (attrs.Operation == "" && attrs.OutputOnly("audio"))
-	case capability.ProtocolSTT:
+	case protocol.ProtocolSTT:
 		return attrs.Operation == "transcription"
-	case capability.ProtocolVoiceRealtime:
+	case protocol.ProtocolVoiceRealtime:
 		return attrs.Operation == "realtime"
-	case capability.ProtocolOpenAIChatCompletions, capability.ProtocolAnthropicMessages, capability.ProtocolResponsesCompact:
+	case protocol.ProtocolOpenAIChatCompletions, protocol.ProtocolAnthropicMessages, protocol.ProtocolResponsesCompact:
 		return modelSupportsTextProtocol(attrs)
-	case capability.ProtocolOpenAIResponses, capability.ProtocolResponsesWebSocket:
+	case protocol.ProtocolOpenAIResponses, protocol.ProtocolResponsesWebSocket:
 		return modelSupportsTextOrHostedImage(target.Platform, attrs)
-	case capability.ProtocolSystemOne:
+	case protocol.ProtocolSystemOne:
 		return attrs.Operation == "decision" || (attrs.Operation == "" && modelSupportsTextProtocol(attrs))
-	case capability.ProtocolGeminiGenerateContent:
-		switch upstream := capability.ProtocolID(target.UpstreamProtocol); upstream {
-		case "", capability.ProtocolGeminiGenerateContent:
+	case protocol.ProtocolGeminiGenerateContent:
+		switch upstream := protocol.ProtocolID(target.UpstreamProtocol); upstream {
+		case "", protocol.ProtocolGeminiGenerateContent:
 			return !modelHasSpecializedNonTextOperation(attrs.Operation) && !attrs.OutputOnly("video") && !attrs.OutputOnly("audio")
-		case capability.ProtocolImagesGenerations, capability.ProtocolImagesEdits:
+		case protocol.ProtocolImagesGenerations, protocol.ProtocolImagesEdits:
 			return RequireImageOperation(attrs, upstream, protocol.ImageIntent{Explicit: true}) == nil
-		case capability.ProtocolOpenAIResponses:
+		case protocol.ProtocolOpenAIResponses:
 			if target.Platform == capability.PlatformOpenAI && target.ProviderType == capability.ProviderTypeOAuth {
 				return modelSupportsTextOrHostedImage(target.Platform, attrs)
 			}

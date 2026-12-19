@@ -229,12 +229,12 @@ func (w *timingWriter) WriteString(s string) (int, error) {
 // remains available to the following Flush. Thus content observation never
 // performs a flush itself or commits staged output early.
 func (w *timingWriter) observe(data, event string) {
-	if (event == "@json" && !w.stages.Streaming()) || !timingDataEvent(data, event) {
+	if (event == "@json" && !w.stages.Streaming()) || !timing.DataEvent(data, event) {
 		return
 	}
 	w.stages.SetStream(true)
 	w.pending = true
-	if timingVisible(data, event) {
+	if timing.UsefulOutput(data, event) {
 		w.stages.Mark("first_visible_output_ms")
 		w.frames.stopped = true
 	}
@@ -378,12 +378,6 @@ func (f *timingFrames) finish() {
 
 // reset discards partial delivery evidence after a failed downstream write.
 func (f *timingFrames) reset() { f.line = f.line[:0]; f.data = f.data[:0]; f.event = "" }
-
-// timingDataEvent applies the shared protocol event classification for HTTP frames.
-func timingDataEvent(data, event string) bool { return timing.DataEvent(data, event) }
-
-// timingVisible applies the shared useful-content classification after successful writes.
-func timingVisible(data, event string) bool { return timing.UsefulOutput(data, event) }
 
 // disconnected freezes the observed downstream end before any remaining usage drain.
 // Repeated failures retain the earliest timestamp and never erase an existing error;

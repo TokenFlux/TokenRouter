@@ -24,7 +24,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egressadapter "github.com/TokenFlux/TokenRouter/internal/egress/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
@@ -1020,7 +1020,7 @@ func TestProviderTestServiceOpenAICompactAgentIdentityUsesFreshAssertion(t *test
 		Schedulable: true,
 		Concurrency: 1,
 		Credentials: map[string]any{
-			"auth_mode":                  providercore.OpenAIAuthModeAgentIdentity,
+			"auth_mode":                  capability.OpenAIAuthModeAgentIdentity,
 			"agent_runtime_id":           key.RuntimeID,
 			"agent_private_key":          privateKey,
 			"task_id":                    key.TaskID,
@@ -1062,7 +1062,7 @@ func TestProviderTestServiceOpenAICompactAgentIdentityRecoversInvalidTaskOnce(t 
 		Schedulable: true,
 		Concurrency: 1,
 		Credentials: map[string]any{
-			"auth_mode":          providercore.OpenAIAuthModeAgentIdentity,
+			"auth_mode":          capability.OpenAIAuthModeAgentIdentity,
 			"agent_runtime_id":   key.RuntimeID,
 			"agent_private_key":  privateKey,
 			"task_id":            "task-compact-old",
@@ -1140,11 +1140,11 @@ func TestProviderTestService_TestProviderConnection_OpenAICompactOAuthUsesNative
 	require.Equal(t, "https://chatgpt.com/backend-api/codex/responses", upstream.lastReq.URL.String())
 	require.Equal(t, "chatgpt.com", upstream.lastReq.Host)
 	require.Equal(t, "text/event-stream", upstream.lastReq.Header.Get("Accept"))
-	require.Equal(t, openai.CodexCLIVersion, upstream.lastReq.Header.Get("Version"))
+	require.Equal(t, clientmeta.CodexCLIVersion, upstream.lastReq.Header.Get("Version"))
 	require.NotEmpty(t, upstream.lastReq.Header.Get("Session_Id"))
 	require.Contains(t, upstream.lastReq.Header.Get("x-codex-beta-features"), "remote_compaction_v2")
 	require.Equal(t, upstreamcore.HTTPUpstreamProfileOpenAI, upstreamcore.HTTPUpstreamProfileFromContext(upstream.lastReq.Context()))
-	require.Equal(t, openai.CodexCLIUserAgent, upstream.lastReq.Header.Get("User-Agent"))
+	require.Equal(t, clientmeta.CodexCLIUserAgent, upstream.lastReq.Header.Get("User-Agent"))
 	require.Equal(t, "codex-tui", upstream.lastReq.Header.Get("Originator"))
 	require.Equal(t, "chatgpt-acc", upstream.lastReq.Header.Get("chatgpt-account-id"))
 	require.Equal(t, "gpt-5.4", gjson.GetBytes(upstream.lastBody, "model").String())
@@ -1688,7 +1688,7 @@ func TestProviderTestService_OpenAISuccessPersistsSnapshotFromHeaders(t *testing
 	require.Equal(t, upstreamcore.HTTPUpstreamProfileOpenAI, upstreamcore.HTTPUpstreamProfileFromContext(req.Context()))
 	require.Equal(t, "responses=experimental", req.Header.Get("OpenAI-Beta"))
 	require.Equal(t, "codex-tui", req.Header.Get("Originator"))
-	require.Equal(t, openai.CodexCLIUserAgent, req.Header.Get("User-Agent"))
+	require.Equal(t, clientmeta.CodexCLIUserAgent, req.Header.Get("User-Agent"))
 	require.NotEmpty(t, repo.updatedExtra)
 	require.Equal(t, 42.0, repo.updatedExtra["codex_5h_used_percent"])
 	require.Equal(t, 88.0, repo.updatedExtra["codex_7d_used_percent"])
@@ -2535,9 +2535,9 @@ func TestProviderTestService_AutomaticOpenAIProbeEmptyUserAgentParticipatesInRou
 			name:            "内置 Codex UA",
 			providers:       []providercore.Record{defaultProvider},
 			providerID:      defaultProvider.ID,
-			pattern:         openai.CodexCLIUserAgent,
+			pattern:         clientmeta.CodexCLIUserAgent,
 			routeProfileID:  0,
-			expectedUA:      openai.CodexCLIUserAgent,
+			expectedUA:      clientmeta.CodexCLIUserAgent,
 			expectedProfile: "Built-in Default (Node.js 24.x)",
 		},
 	}
@@ -3502,7 +3502,7 @@ func (r openAIProbeRecords) GetByID(_ context.Context, id int64) (*providercore.
 // configureOpenAIProbe fills missing preparation, routing and TLS callbacks
 // from a production probe policy and preserves existing callbacks.
 func configureOpenAIProbe(executor *provideradapter.OpenAIProviderTest) {
-	policy := &provideradapter.OpenAIProbePolicy{Available: true, DefaultBrowserUserAgent: gateway.DefaultOpenAICodexUserAgent}
+	policy := &provideradapter.OpenAIProbePolicy{Available: true, DefaultBrowserUserAgent: clientmeta.CodexBrowserUserAgent}
 	if executor.Prepare == nil {
 		executor.Prepare = policy.Prepare
 	}
@@ -3674,7 +3674,7 @@ func newOpenAIAutomaticProbeTestService(t *testing.T, values []providercore.Reco
 		records.providersByID[values[i].ID] = &values[i]
 	}
 	store := &openAIProbeStore{openAIProbeRecords: records}
-	policy := &provideradapter.OpenAIProbePolicy{Available: true, DefaultBrowserUserAgent: gateway.DefaultOpenAICodexUserAgent, Profiles: profileService, ManualProfiles: profileService}
+	policy := &provideradapter.OpenAIProbePolicy{Available: true, DefaultBrowserUserAgent: clientmeta.CodexBrowserUserAgent, Profiles: profileService, ManualProfiles: profileService}
 	if router != nil {
 		routers := egress.NewTLSFingerprintRouterService(&automaticProbeRouterStore{values: []*egress.TLSFingerprintRouter{router}}, nil)
 		// Router matching uses routes loaded during Start. Register Stop with the

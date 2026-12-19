@@ -27,6 +27,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egressadapter "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/compact"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
@@ -42,6 +43,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	upstreamcore "github.com/TokenFlux/TokenRouter/internal/upstream"
 	openaicore "github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -506,7 +508,7 @@ func TestOpenAIAgentIdentityTaskInvalidRetriesExactlyOnce(t *testing.T) {
 			Schedulable: true,
 			Concurrency: 1,
 			Credentials: map[string]any{
-				"auth_mode":          providercore.OpenAIAuthModeAgentIdentity,
+				"auth_mode":          capability.OpenAIAuthModeAgentIdentity,
 				"agent_runtime_id":   key.RuntimeID,
 				"agent_private_key":  privateKey,
 				"task_id":            "task-old",
@@ -2533,7 +2535,7 @@ func TestOpenAIGatewayService_Forward_AstraReasoningEffortUsesGroupMapping(t *te
 			SetOpenAIClientTransport(c, OpenAIClientTransportHTTP)
 
 			body := []byte(`{"model":"client-model","stream":false,"reasoning":{"effort":"` + effort + `"},"input":"hi"}`)
-			mappedBody, changed, err := requeststate.ApplyReasoningEffortPolicy(t.Context(), body, "openai_responses", "client-model", routing.ReasoningEffortPolicy{Mappings: []routing.ReasoningEffortMapping{{
+			mappedBody, changed, err := requeststate.ApplyReasoningEffortPolicy(t.Context(), body, "openai_responses", "client-model", routing.ReasoningEffortPolicy{Mappings: []accessview.ReasoningEffortMapping{{
 				From:      effort,
 				To:        "low",
 				MatchType: "exact",
@@ -4687,7 +4689,7 @@ func TestOpenAIGatewayService_OAuthPassthrough_CompactUsesJSONAndKeepsNonStreami
 	require.Equal(t, "compact me", gjson.GetBytes(upstream.lastBody, "input.0.text").String())
 	require.Equal(t, "local-test-instructions", strings.TrimSpace(gjson.GetBytes(upstream.lastBody, "instructions").String()))
 	require.Equal(t, "application/json", upstream.lastReq.Header.Get("Accept"))
-	require.Equal(t, openaicore.CodexCLIVersion, upstream.lastReq.Header.Get("Version"))
+	require.Equal(t, clientmeta.CodexCLIVersion, upstream.lastReq.Header.Get("Version"))
 	require.NotEmpty(t, upstream.lastReq.Header.Get("Session_Id"))
 	require.Equal(t, "chatgpt.com", upstream.lastReq.Host)
 	require.Equal(t, "chatgpt-acc", upstream.lastReq.Header.Get("chatgpt-account-id"))
@@ -4993,7 +4995,7 @@ func TestOpenAIGatewayService_OAuthLegacy_CompositeCodexUAUsesCodexOriginator(t 
 	require.NoError(t, err)
 	require.NotNil(t, upstream.lastReq)
 	// The outgoing user agent and originator describe the same fixture client.
-	require.Equal(t, gateway.DefaultOpenAICodexUserAgent, upstream.lastReq.Header.Get("User-Agent"))
+	require.Equal(t, clientmeta.CodexBrowserUserAgent, upstream.lastReq.Header.Get("User-Agent"))
 	require.Equal(t, "codex-tui", upstream.lastReq.Header.Get("originator"))
 	require.NotEqual(t, "opencode", upstream.lastReq.Header.Get("originator"))
 }
@@ -5740,7 +5742,7 @@ func TestOpenAIGatewayService_OAuthPassthrough_NonCodexUAFallbackToCodexUA(t *te
 	require.NoError(t, err)
 	require.Equal(t, false, gjson.GetBytes(upstream.lastBody, "store").Bool())
 	require.Equal(t, true, gjson.GetBytes(upstream.lastBody, "stream").Bool())
-	require.Equal(t, openaicore.CodexCLIUserAgent, upstream.lastReq.Header.Get("User-Agent"))
+	require.Equal(t, clientmeta.CodexCLIUserAgent, upstream.lastReq.Header.Get("User-Agent"))
 }
 
 // TestOpenAIGatewayService_OAuthPassthrough_BrowserUAUsesConfiguredCodexUA

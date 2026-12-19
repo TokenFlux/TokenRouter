@@ -24,13 +24,13 @@ import (
 func TestPricingDisplayPreservesDefaultRanges(t *testing.T) {
 	for _, source := range []string{"channel"} {
 		t.Run(source, func(t *testing.T) {
-			card := routing.ModelPricingEntry{
-				Models: []string{"custom-ranges"}, BillingMode: routing.BillingModeToken,
+			card := pricing.ModelPricingEntry{
+				Models: []string{"custom-ranges"}, BillingMode: pricing.BillingModeToken,
 				InputPrice: testPtrFloat64(0.001), FastMultiplier: testPtrFloat64(3),
 				// Supply the later range first so quote sorting can be
 				// checked against the retained source order
 				// after display construction.
-				Intervals: []routing.PricingInterval{
+				Intervals: []pricing.PricingInterval{
 					{MinTokens: 200, MaxTokens: testPtrInt(300), InputPrice: testPtrFloat64(0.003)},
 					{MinTokens: 100, MaxTokens: testPtrInt(150), InputPrice: testPtrFloat64(0.002)},
 				},
@@ -41,7 +41,7 @@ func TestPricingDisplayPreservesDefaultRanges(t *testing.T) {
 			}
 			rCalculator := billingtestkit.ResolverCalculator()
 			settings := pricing.DefaultBillingSettings()
-			r := billingtestkit.SharedPriceResolver(rCalculator, group.ID, settings, []routing.ModelPricingEntry{card})
+			r := billingtestkit.SharedPriceResolver(rCalculator, group.ID, settings, []pricing.ModelPricingEntry{card})
 			market := newPricingMarketplaceFixture(nil, nil, r, rCalculator, nil, nil, nil)
 			display := market.PublicModelPricing(context.Background(), group, "custom-ranges")
 			require.Len(t, display.ContextIntervals, 5)
@@ -87,9 +87,9 @@ func TestPricingDisplayPreservesDefaultRanges(t *testing.T) {
 func TestPricingDisplayOnlyFlattensCompleteUniformRanges(t *testing.T) {
 	rCalculator := billingtestkit.ResolverCalculator()
 	for _, pricedBase := range []bool{true, false} {
-		card := routing.ModelPricingEntry{
-			Models: []string{"custom-uniform"}, BillingMode: routing.BillingModeToken,
-			Intervals: []routing.PricingInterval{{MinTokens: 100, MaxTokens: testPtrInt(200), InputPrice: testPtrFloat64(0.001)}},
+		card := pricing.ModelPricingEntry{
+			Models: []string{"custom-uniform"}, BillingMode: pricing.BillingModeToken,
+			Intervals: []pricing.PricingInterval{{MinTokens: 100, MaxTokens: testPtrInt(200), InputPrice: testPtrFloat64(0.001)}},
 		}
 		if pricedBase {
 			card.InputPrice = testPtrFloat64(0.001)
@@ -98,7 +98,7 @@ func TestPricingDisplayOnlyFlattensCompleteUniformRanges(t *testing.T) {
 			ID:             1,
 			RateMultiplier: 1,
 		}
-		r := billingtestkit.SharedPriceResolver(rCalculator, 1, pricing.DefaultBillingSettings(), []routing.ModelPricingEntry{card})
+		r := billingtestkit.SharedPriceResolver(rCalculator, 1, pricing.DefaultBillingSettings(), []pricing.ModelPricingEntry{card})
 		market := newPricingMarketplaceFixture(nil, nil, r, rCalculator, nil, nil, nil)
 		display := market.PublicModelPricing(context.Background(), group, "custom-uniform")
 		if pricedBase {
@@ -124,9 +124,9 @@ func TestPricingIntervalsDistinguishMissingBaseFromExplicitZero(t *testing.T) {
 				if kind == "builtin" {
 					model = "claude-sonnet-4"
 				}
-				card := routing.ModelPricingEntry{
-					Models: []string{model}, BillingMode: routing.BillingModeToken,
-					Intervals: []routing.PricingInterval{{MinTokens: 0, InputMultiplier: testPtrFloat64(2)}},
+				card := pricing.ModelPricingEntry{
+					Models: []string{model}, BillingMode: pricing.BillingModeToken,
+					Intervals: []pricing.PricingInterval{{MinTokens: 0, InputMultiplier: testPtrFloat64(2)}},
 				}
 				if kind == "zero_base" {
 					card.InputPrice = testPtrFloat64(0)
@@ -134,7 +134,7 @@ func TestPricingIntervalsDistinguishMissingBaseFromExplicitZero(t *testing.T) {
 				if kind == "zero_interval" {
 					card.Intervals[0].InputPrice = testPtrFloat64(0)
 				}
-				err := (routing.PricingConfigValidation{LoadLocation: pricing.LoadPricingLocation}).PricingEntries([]routing.ModelPricingEntry{card})
+				err := (routing.PricingConfigValidation{LoadLocation: pricing.LoadPricingLocation}).PricingEntries([]pricing.ModelPricingEntry{card})
 				require.NoError(t, err)
 				group := &routing.Group{
 					ID:             100,
@@ -144,7 +144,7 @@ func TestPricingIntervalsDistinguishMissingBaseFromExplicitZero(t *testing.T) {
 				r := billingtestkit.ResolverWithCards(t, rCalculator, nil)
 				if source == "channel" {
 					rCalculator = billingtestkit.ResolverCalculator()
-					r = billingtestkit.ResolverWithCards(t, rCalculator, []routing.ModelPricingEntry{card})
+					r = billingtestkit.ResolverWithCards(t, rCalculator, []pricing.ModelPricingEntry{card})
 				}
 				cost, err := rCalculator.CalculateCostUnified(billing.CostInput{
 					Ctx: context.Background(), Model: model, GroupID: &group.ID,
@@ -178,7 +178,7 @@ func TestPricingIntervalsDistinguishMissingBaseFromExplicitZero(t *testing.T) {
 // in the quote.
 func TestPricingMissingMultiplierRangeDoesNotBorrowOtherIntervalPrice(t *testing.T) {
 	rCalculator := billingtestkit.ResolverCalculator()
-	r := billingtestkit.SharedPriceResolver(rCalculator, 1, pricing.DefaultBillingSettings(), []routing.ModelPricingEntry{{Models: []string{"custom-partial"}, BillingMode: routing.BillingModeToken, Intervals: []routing.PricingInterval{{MinTokens: 0, MaxTokens: testPtrInt(100), InputMultiplier: testPtrFloat64(2)}, {MinTokens: 100, InputPrice: testPtrFloat64(0.003)}}}})
+	r := billingtestkit.SharedPriceResolver(rCalculator, 1, pricing.DefaultBillingSettings(), []pricing.ModelPricingEntry{{Models: []string{"custom-partial"}, BillingMode: pricing.BillingModeToken, Intervals: []pricing.PricingInterval{{MinTokens: 0, MaxTokens: testPtrInt(100), InputMultiplier: testPtrFloat64(2)}, {MinTokens: 100, InputPrice: testPtrFloat64(0.003)}}}})
 	group := &routing.Group{
 		ID:             1,
 		RateMultiplier: 1,

@@ -10,6 +10,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity/contact"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
+	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
 )
 
 // key_view.go converts selected Ent user and group fields into views consumed
@@ -130,7 +131,7 @@ func authGroupEntityToKeyView(g *dbent.Group) *routing.Group {
 		ID:                             g.ID,
 		Name:                           g.Name,
 		SchedulerType:                  accessview.GroupSchedulerType(g.SchedulerType),
-		AdvancedSchedulerOverrides:     accessview.CloneGroupAdvancedSchedulerOverrides(g.AdvancedSchedulerOverrides),
+		AdvancedSchedulerOverrides:     policy.CloneGroupAdvancedSchedulerOverrides(g.AdvancedSchedulerOverrides),
 		RateMultiplier:                 g.RateMultiplier,
 		IsExclusive:                    g.IsExclusive,
 		Status:                         g.Status,

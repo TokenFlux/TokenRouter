@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // model_sync_test.go checks input isolation, catalogue ownership, and shutdown
@@ -55,15 +57,15 @@ func TestModelSyncOwnsInflightQueryAndInput(t *testing.T) {
 func TestModelSyncQueryPairsSuggestions(t *testing.T) {
 	models := []string{"first", "second"}
 	svc := NewModelSyncService(func(context.Context, *Record) ([]string, error) { return models, nil })
-	result, err := svc.Query(context.Background(), &Record{Platform: PlatformOpenCode})
+	result, err := svc.Query(context.Background(), &Record{Platform: capability.PlatformOpenCode})
 	require.NoError(t, err)
 	require.Nil(t, result.ModelProtocols)
 	svc.Suggest = func(value *Record, ids []string) map[string]string {
-		require.Equal(t, PlatformOpenCode, value.Platform)
+		require.Equal(t, capability.PlatformOpenCode, value.Platform)
 		require.Equal(t, models, ids)
 		return map[string]string{"first": "openai_responses"}
 	}
-	result, err = svc.Query(context.Background(), &Record{Platform: PlatformOpenCode})
+	result, err = svc.Query(context.Background(), &Record{Platform: capability.PlatformOpenCode})
 	require.NoError(t, err)
 	require.Equal(t, map[string]string{"first": "openai_responses"}, result.ModelProtocols)
 	result.Models[0] = "changed"
@@ -82,18 +84,18 @@ func TestModelSyncQuerySerializesSuggestions(t *testing.T) {
 		wantPresent bool                                      // JSON suggestion field presence
 		want        map[string]string                         // serialized protocol suggestions
 	}{
-		{name: "no hook", platform: PlatformOpenCode},
+		{name: "no hook", platform: capability.PlatformOpenCode},
 		{
-			name: "unsupported platform", platform: PlatformOpenAI,
+			name: "unsupported platform", platform: capability.PlatformOpenAI,
 			suggest: OpenCodeProtocolSuggestions(nil),
 		},
 		{
-			name: "empty publication", platform: PlatformOpenCode, wantPresent: true,
+			name: "empty publication", platform: capability.PlatformOpenCode, wantPresent: true,
 			suggest: OpenCodeProtocolSuggestions(func(string) map[string]string { return map[string]string{} }),
 			want:    map[string]string{},
 		},
 		{
-			name: "recognized model", platform: PlatformOpenCode, wantPresent: true,
+			name: "recognized model", platform: capability.PlatformOpenCode, wantPresent: true,
 			suggest: OpenCodeProtocolSuggestions(func(string) map[string]string {
 				return map[string]string{"custom-model": "anthropic_messages"}
 			}),

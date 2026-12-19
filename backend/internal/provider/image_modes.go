@@ -3,6 +3,7 @@ package provider
 import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // image_modes.go reads and validates per-endpoint Images transport capabilities.
@@ -23,7 +24,7 @@ const (
 // operation. Missing keys and inapplicable provider types follow the client;
 // malformed stored values return an error before a generation can be submitted.
 func (r *Record) ImageStreamMode(operation protocol.ProtocolID) (protocol.ImageStreamMode, error) {
-	if r == nil || r.Platform != PlatformOpenAI || r.Type != ProviderTypeAPIKey {
+	if r == nil || r.Platform != capability.PlatformOpenAI || r.Type != capability.ProviderTypeAPIKey {
 		return protocol.ImageModeBoth, nil
 	}
 	key := ImagesGenerationsModeKey
@@ -38,7 +39,7 @@ func (r *Record) ImageStreamMode(operation protocol.ProtocolID) (protocol.ImageS
 // corresponding Images protocol is currently disabled and retains its settings.
 func validateImageStreamModes(r *Record) error {
 	if value, exists := r.Extra[ImagesGIFEnabledKey]; exists {
-		if _, valid := value.(bool); !valid || r.Platform != PlatformOpenAI || (r.Type != ProviderTypeOAuth && r.Type != ProviderTypeAPIKey) {
+		if _, valid := value.(bool); !valid || r.Platform != capability.PlatformOpenAI || (r.Type != capability.ProviderTypeOAuth && r.Type != capability.ProviderTypeAPIKey) {
 			return apperror.BadRequest("IMAGE_GIF_SETTING_INVALID", "images_gif_enabled must be a boolean on an OpenAI OAuth or API key provider")
 		}
 	}
@@ -46,7 +47,7 @@ func validateImageStreamModes(r *Record) error {
 		if _, exists := r.Credentials[key]; !exists {
 			continue
 		}
-		if r.Platform != PlatformOpenAI || r.Type != ProviderTypeAPIKey {
+		if r.Platform != capability.PlatformOpenAI || r.Type != capability.ProviderTypeAPIKey {
 			return apperror.BadRequest("IMAGE_STREAM_MODE_INVALID", "Image stream modes require an OpenAI API key provider")
 		}
 		if _, err := readImageStreamMode(r.Credentials, key); err != nil {
@@ -76,7 +77,7 @@ func readImageStreamMode(credentials map[string]any, key string) (protocol.Image
 // Missing settings enable supported OpenAI credentials. Native Images endpoints
 // configured as streaming-only remain ineligible because GIFs require buffered output.
 func (r *Record) SupportsImageGIF(operation protocol.ProtocolID) bool {
-	if r == nil || r.Platform != PlatformOpenAI || (r.Type != ProviderTypeOAuth && r.Type != ProviderTypeAPIKey) {
+	if r == nil || r.Platform != capability.PlatformOpenAI || (r.Type != capability.ProviderTypeOAuth && r.Type != capability.ProviderTypeAPIKey) {
 		return false
 	}
 	if value, present := r.Extra[ImagesGIFEnabledKey]; present {

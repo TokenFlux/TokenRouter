@@ -7,6 +7,7 @@ import (
 
 	"github.com/lib/pq"
 
+	infrapostgres "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	"github.com/TokenFlux/TokenRouter/internal/settings/preaggregation"
 )
@@ -38,7 +39,7 @@ type apiKeyThirtyDayTotalsPlan struct {
 // predicate as PageAPIKeyIDsByUsage; an unavailable or failed analytics read
 // retries the full raw [start, now) range. Raw rows are closed before success,
 // and query, scan, iteration, or closing failures return an error.
-func ReadAPIKeyUsageTotals(ctx context.Context, sqlq sqlExecutor, preAggregation *preaggregation.PreAggregationSettingsService, keyIDs []int64) (map[int64]float64, error) {
+func ReadAPIKeyUsageTotals(ctx context.Context, sqlq infrapostgres.Executor, preAggregation *preaggregation.PreAggregationSettingsService, keyIDs []int64) (map[int64]float64, error) {
 	return readAPIKeyUsageTotalsAt(ctx, sqlq, preAggregation, keyIDs, time.Now())
 }
 
@@ -47,7 +48,7 @@ func ReadAPIKeyUsageTotals(ctx context.Context, sqlq sqlExecutor, preAggregation
 // source-selection boundaries across midnight transitions.
 func readAPIKeyUsageTotalsAt(
 	ctx context.Context,
-	sqlq sqlExecutor,
+	sqlq infrapostgres.Executor,
 	preAggregation *preaggregation.PreAggregationSettingsService,
 	keyIDs []int64,
 	now time.Time,
@@ -86,7 +87,7 @@ func readAPIKeyUsageTotalsAt(
 // usage_logs answers the identical [start, now) window.
 func PageAPIKeyIDsByUsage(
 	ctx context.Context,
-	sqlq sqlExecutor,
+	sqlq infrapostgres.Executor,
 	preAggregation *preaggregation.PreAggregationSettingsService,
 	keyIDs []int64,
 	ascending bool,
@@ -99,7 +100,7 @@ func PageAPIKeyIDsByUsage(
 // clock instant so midnight watermark boundaries can be tested deterministically.
 func pageAPIKeyIDsByUsageAt(
 	ctx context.Context,
-	sqlq sqlExecutor,
+	sqlq infrapostgres.Executor,
 	preAggregation *preaggregation.PreAggregationSettingsService,
 	keyIDs []int64,
 	ascending bool,
@@ -159,7 +160,7 @@ func pageAPIKeyIDsByUsageAt(
 // source selection once from now without re-sampling system time.
 func prepareAPIKeyThirtyDayTotalsPlan(
 	ctx context.Context,
-	sqlq sqlExecutor,
+	sqlq infrapostgres.Executor,
 	preAggregation *preaggregation.PreAggregationSettingsService,
 	keyIDs []int64,
 	now time.Time,
@@ -234,7 +235,7 @@ func rawAPIKeyThirtyDayTotalsCTE(keyIDs []int64, start, end time.Time) (string, 
 
 // queryAPIKeyTotalsMap executes query and populates a zero-initialized map for
 // every requested keyID. Scan, iteration, and close errors reject the map.
-func queryAPIKeyTotalsMap(ctx context.Context, sqlq sqlExecutor, keyIDs []int64, query string, args ...any) (map[int64]float64, error) {
+func queryAPIKeyTotalsMap(ctx context.Context, sqlq infrapostgres.Executor, keyIDs []int64, query string, args ...any) (map[int64]float64, error) {
 	result := make(map[int64]float64, len(keyIDs))
 	for _, id := range keyIDs {
 		result[id] = 0
@@ -267,7 +268,7 @@ func queryAPIKeyTotalsMap(ctx context.Context, sqlq sqlExecutor, keyIDs []int64,
 
 // queryPagedAPIKeyIDs executes query and collects ordered key IDs into a
 // non-nil slice. Scan, iteration, and close errors reject the page.
-func queryPagedAPIKeyIDs(ctx context.Context, sqlq sqlExecutor, query string, args ...any) ([]int64, error) {
+func queryPagedAPIKeyIDs(ctx context.Context, sqlq infrapostgres.Executor, query string, args ...any) ([]int64, error) {
 	rows, err := sqlq.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err

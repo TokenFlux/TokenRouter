@@ -3,6 +3,8 @@ package session
 import (
 	"strings"
 	"unicode/utf8"
+
+	protocolgrok "github.com/TokenFlux/TokenRouter/internal/protocol/grok"
 )
 
 // client_id.go validates client session IDs and selects them from ordered
@@ -54,7 +56,7 @@ func ExtractClientSessionID(header func(string) string, names []string, grok boo
 		}
 	}
 	if grok {
-		return SanitizeClientSessionID(header("X-Grok-Conv-Id"))
+		return SanitizeClientSessionID(header(protocolgrok.ConversationIDHeader))
 	}
 	return ""
 }

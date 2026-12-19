@@ -36,7 +36,7 @@ type performanceWriteFixture struct {
 
 // Create accepts the supplied usage row for lifecycle-observation tests and
 // returns successful creation without retaining or persisting any fixture data.
-func (usageWriterSpy) Create(context.Context, *UsageLog) (bool, error) { return true, nil }
+func (usageWriterSpy) Create(context.Context, *usage.UsageLog) (bool, error) { return true, nil }
 
 // TestWriteUsagePreservesRequestLifecycle supplements HTTP and child-turn captures
 // in running and terminal states. It checks unchanged timing, outcome, and status,
@@ -71,7 +71,7 @@ func TestWriteUsagePreservesRequestLifecycle(t *testing.T) {
 				recorder := NewRecorder(Dependencies{Logs: usageWriterSpy{}, RequestRecords: observe}, RecorderOptions{})
 				duration := 2000
 				upstream := "upstream-id"
-				row := &UsageLog{RequestID: initial.RequestID, BillingKey: "billing", RequestedModel: "upstream-model", ProviderID: 7, Platform: "openai", DurationMs: &duration, UpstreamRequestID: &upstream}
+				row := &usage.UsageLog{RequestID: initial.RequestID, BillingKey: "billing", RequestedModel: "upstream-model", ProviderID: 7, Platform: "openai", DurationMs: &duration, UpstreamRequestID: &upstream}
 				WrapTaskContext(ctx, func(taskCtx context.Context) { recorder.WriteUsage(taskCtx, row, "test") })(context.Background())
 				require.Equal(t, initial.StartedAt, latest.StartedAt)
 				require.Equal(t, initial.FinishedAt, latest.FinishedAt)
@@ -95,7 +95,7 @@ func TestWriteUsageKeepsTaskSeparateFromPollingRequest(t *testing.T) {
 	var parent, task telemetry.RequestRecord
 	ctx := telemetry.WithRequestCapture(t.Context(), telemetry.RequestRecord{RequestID: "poll", State: "running"}, func(record telemetry.RequestRecord) { parent = record })
 	recorder := NewRecorder(Dependencies{Logs: usageWriterSpy{}, RequestRecords: func(record telemetry.RequestRecord) { task = record }}, RecorderOptions{})
-	recorder.WriteUsage(ctx, &UsageLog{RequestID: "task", BillingKey: "task-billing"}, "test")
+	recorder.WriteUsage(ctx, &usage.UsageLog{RequestID: "task", BillingKey: "task-billing"}, "test")
 	require.Equal(t, "running", parent.State)
 	require.Empty(t, parent.Aliases)
 	require.Equal(t, "task", task.RequestID)
@@ -104,13 +104,13 @@ func TestWriteUsageKeepsTaskSeparateFromPollingRequest(t *testing.T) {
 }
 
 // Create returns the configured fallback outcome without changing the supplied row.
-func (f *performanceWriteFixture) Create(context.Context, *UsageLog) (bool, error) {
+func (f *performanceWriteFixture) Create(context.Context, *usage.UsageLog) (bool, error) {
 	return f.createError == nil, f.createError
 }
 
 // CreateBestEffort holds its acknowledgement until the test releases the writer.
 // The caller's row remains immutable while the simulated database owns the write.
-func (f *performanceWriteFixture) CreateBestEffort(context.Context, *UsageLog) error {
+func (f *performanceWriteFixture) CreateBestEffort(context.Context, *usage.UsageLog) error {
 	if f.panicWrite {
 		panic("writer interrupted")
 	}
@@ -143,7 +143,7 @@ func TestUsagePerformancePersistenceEvidence(t *testing.T) {
 			p.Values["attempt_number"] = 2
 			p.Values["upstream_first_output_ms"] = 20
 			p.Values["upstream_last_output_ms"] = 120
-			row := &UsageLog{RequestID: "request", OutputTokens: 10, Timings: p}
+			row := &usage.UsageLog{RequestID: "request", OutputTokens: 10, Timings: p}
 			recorder := NewRecorder(Dependencies{Logs: &performanceWriteFixture{bestError: tc.best, createError: tc.fallback}}, RecorderOptions{})
 			recorder.WriteUsage(ctx, row, "test")
 			require.Equal(t, tc.state, saved.UsageWriteState)
@@ -175,7 +175,7 @@ func TestUsagePerformanceWaitsForAcknowledgement(t *testing.T) {
 	})
 	writer := &performanceWriteFixture{entered: make(chan struct{}), release: make(chan struct{})}
 	recorder := NewRecorder(Dependencies{Logs: writer}, RecorderOptions{})
-	row := &UsageLog{RequestID: "request", Timings: timing.NewPerformance(timing.FirstOutput, 0)}
+	row := &usage.UsageLog{RequestID: "request", Timings: timing.NewPerformance(timing.FirstOutput, 0)}
 	observeUsageWrite(ctx, "pending", "", row.Timings)
 	done := make(chan struct{})
 	go func() {
@@ -213,7 +213,7 @@ func TestWriteUsagePanicCannotAcknowledgePersistence(t *testing.T) {
 	ctx := telemetry.WithRequestCapture(t.Context(), telemetry.RequestRecord{RequestID: "request"}, func(record telemetry.RequestRecord) { saved = record })
 	p := timing.NewPerformance(timing.FirstOutput, 10)
 	recorder := NewRecorder(Dependencies{Logs: &performanceWriteFixture{panicWrite: true}}, RecorderOptions{})
-	require.Panics(t, func() { recorder.WriteUsage(ctx, &UsageLog{RequestID: "request", Timings: p}, "test") })
+	require.Panics(t, func() { recorder.WriteUsage(ctx, &usage.UsageLog{RequestID: "request", Timings: p}, "test") })
 	require.Equal(t, "unknown", saved.UsageWriteState)
 	require.Equal(t, int64(10), saved.FailureTimings["upstream_started_ms"])
 }
@@ -237,7 +237,7 @@ func TestWriteUsageKeepsDiagnosticHeaderAndStoredValueSeparate(t *testing.T) {
 		}
 		ctx := telemetry.WithRequestCapture(t.Context(), initial, observe)
 		recorder := NewRecorder(Dependencies{Logs: usageWriterSpy{}, RequestRecords: observe}, RecorderOptions{})
-		row := &UsageLog{RequestID: "request", ProviderID: 7, UpstreamRequestID: &stored}
+		row := &usage.UsageLog{RequestID: "request", ProviderID: 7, UpstreamRequestID: &stored}
 		recorder.WriteUsage(ctx, row, "test")
 		require.Equal(t, strings.Repeat("a", 128), *row.UpstreamRequestID)
 		require.Equal(t, []telemetry.RequestAlias{{Kind: "upstream_request", Value: full, Source: "X-Custom-ID", ProviderID: 7, AttemptNumber: 1}}, latest.Aliases)
@@ -258,7 +258,7 @@ func TestWriteUsageSuppressesOnlyLinkedDiagnosticAliases(t *testing.T) {
 			ctx := telemetry.WithRequestCapture(t.Context(), initial, nil)
 			recorder := NewRecorder(Dependencies{Logs: usageWriterSpy{}, RequestRecords: func(r telemetry.RequestRecord) { task = r }}, RecorderOptions{})
 			value := "stored"
-			row := &UsageLog{RequestID: "child", ProviderID: providerID, UpstreamRequestID: &value}
+			row := &usage.UsageLog{RequestID: "child", ProviderID: providerID, UpstreamRequestID: &value}
 			recorder.WriteUsage(ctx, row, "test")
 			require.Equal(t, "stored", *row.UpstreamRequestID)
 			legacy := telemetry.RequestAlias{Kind: "upstream", Value: "stored"}
@@ -285,21 +285,21 @@ func TestApplyProviderStatsCostForwardsFamilyTierAndUnits(t *testing.T) {
 	rec.stats = stats
 	now := time.Unix(1_700_000_000, 0).UTC()
 
-	imgRow := &UsageLog{ImageCount: 2}
-	rec.applyProviderStatsCost(t.Context(), imgRow, &Result{ImageSize: "2K"}, 1, 2, "gpt-image-2", "gpt-image-2", "", UsageTokens{}, pricing.CacheWriteFamilyOpenAI, now)
+	imgRow := &usage.UsageLog{ImageCount: 2}
+	rec.applyProviderStatsCost(t.Context(), imgRow, &Result{ImageSize: "2K"}, 1, 2, "gpt-image-2", "gpt-image-2", "", pricing.UsageTokens{}, pricing.CacheWriteFamilyOpenAI, now)
 	require.Equal(t, pricing.CacheWriteFamilyOpenAI, stats.last.DefaultCacheWriteFamily)
 	require.Equal(t, "2K", stats.last.SizeTier)
 	require.Equal(t, 2, stats.last.RequestCount)
 
-	audioRow := &UsageLog{}
-	rec.applyProviderStatsCost(t.Context(), audioRow, &Result{AudioUsage: &AudioUsage{Mode: "hd", DurationOrUnits: 12.5}}, 1, 2, "tts-1", "tts-1", "", UsageTokens{}, pricing.CacheWriteFamilyClaude, now)
+	audioRow := &usage.UsageLog{}
+	rec.applyProviderStatsCost(t.Context(), audioRow, &Result{AudioUsage: &AudioUsage{Mode: "hd", DurationOrUnits: 12.5}}, 1, 2, "tts-1", "tts-1", "", pricing.UsageTokens{}, pricing.CacheWriteFamilyClaude, now)
 	require.Equal(t, pricing.CacheWriteFamilyClaude, stats.last.DefaultCacheWriteFamily)
 	require.Equal(t, "hd", stats.last.SizeTier)
 	require.InDelta(t, 12.5, stats.last.UsageUnits, 1e-12)
 
-	mode := string(BillingModeVideo)
-	videoRow := &UsageLog{BillingMode: &mode}
-	rec.applyProviderStatsCost(t.Context(), videoRow, &Result{VideoCount: 2, VideoDurationSeconds: 5, VideoResolution: "720p"}, 1, 2, "grok-imagine-video", "grok-imagine-video", "", UsageTokens{}, pricing.CacheWriteFamilyOpenAI, now)
+	mode := string(pricing.BillingModeVideo)
+	videoRow := &usage.UsageLog{BillingMode: &mode}
+	rec.applyProviderStatsCost(t.Context(), videoRow, &Result{VideoCount: 2, VideoDurationSeconds: 5, VideoResolution: "720p"}, 1, 2, "grok-imagine-video", "grok-imagine-video", "", pricing.UsageTokens{}, pricing.CacheWriteFamilyOpenAI, now)
 	require.Equal(t, "720p", stats.last.SizeTier)
 	require.Equal(t, 2, stats.last.RequestCount)
 	require.InDelta(t, 10, stats.last.UsageUnits, 1e-12)

@@ -20,6 +20,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/modeltrace"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -458,7 +459,7 @@ func resolveCompositeAPIKeyRequest(c *gin.Context, keys *apikey.APIKeyService, k
 // the chunk and use the returned bytes; arbitrary content text is outside those
 // supported metadata patterns.
 func replaceCompositeResponseModel(data []byte, actualModel, clientModel string) []byte {
-	return gatewayhttp.ReplaceCompositeResponseModel(data, actualModel, clientModel)
+	return modeltrace.ReplaceModelMetadata(data, actualModel, clientModel)
 }
 
 // isCompositeKeyBillingBypassEndpoint delegates consumption-bypass

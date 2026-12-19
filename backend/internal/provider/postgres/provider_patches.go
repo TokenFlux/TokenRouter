@@ -11,6 +11,7 @@ import (
 	"github.com/lib/pq"
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	acctcore "github.com/TokenFlux/TokenRouter/internal/provider"
 )
@@ -92,7 +93,7 @@ func (r *ProviderStore) updateExtra(ctx context.Context, id int64, updates map[s
 		setClause = "extra = " + extraExpression + ", version = version + 1, updated_at = NOW()"
 	}
 	query := "UPDATE providers SET " + setClause + " WHERE " + where
-	var notFoundErr error = acctcore.ErrProviderNotFound
+	var notFoundErr error = billing.ErrProviderNotFound
 	if version != nil {
 		notFoundErr = acctcore.ErrUsageObservationChanged
 	}

@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/search/contract"
 )
 
 // TestIsProxyError_Classification verifies that only proxy-layer failures return
@@ -34,7 +36,7 @@ func TestIsProxyError_Classification(t *testing.T) {
 // types return an error instead of silently falling back to Brave.
 func TestExecutor_BuildProviderRejectsUnknownType(t *testing.T) {
 	exec := NewExecutor()
-	_, err := exec.buildProvider(ProviderConfig{Type: "unknown"}, nil)
+	_, err := exec.buildProvider(contract.ProviderConfig{Type: "unknown"}, nil)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "unknown provider type")
 }

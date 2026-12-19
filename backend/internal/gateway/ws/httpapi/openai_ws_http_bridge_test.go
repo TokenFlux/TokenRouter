@@ -32,9 +32,12 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/requestcontext"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/grok"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
+	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	xai "github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -129,7 +132,7 @@ func TestGrokContentPolicySSEErrorDoesNotMutateOrFailover(t *testing.T) {
 // wsFixtureRuntimeOptions returns the fixture's WS settings pointer or nil
 // when options are absent. The pointer aliases the original WS field, so
 // subsequent fixture writes are visible through the returned configuration.
-func wsFixtureRuntimeOptions(options *wsFixtureOptions) *OpenAIWSOptions {
+func wsFixtureRuntimeOptions(options *wsFixtureOptions) *ws.Parameters {
 	if options == nil {
 		return nil
 	}
@@ -768,7 +771,7 @@ func TestOpenAIWSHTTPBridgeObjectToolOutputWithoutPreviousResponseIDReplaysMatch
 // case bridges for ordinary providers; Grok selects HTTP even for a small
 // anchored payload.
 func TestOpenAIWSHTTPBridgeDecisionKeepsSmallFramesOnWS(t *testing.T) {
-	svc := newWSFixture(wsFixtureInputs{options: &wsFixtureOptions{WS: OpenAIWSOptions{HTTPBridgeThresholdBytes: 100}}})
+	svc := newWSFixture(wsFixtureInputs{options: &wsFixtureOptions{WS: ws.Parameters{HTTPBridgeThresholdBytes: 100}}})
 
 	require.False(t, svc.shouldBridgeOpenAIWSHTTP(nil, 99, ""))
 	require.True(t, svc.shouldBridgeOpenAIWSHTTP(nil, 100, ""))
@@ -785,7 +788,7 @@ func TestOpenAIWSHTTPBridgeDecisionKeepsSmallFramesOnWS(t *testing.T) {
 func TestOpenAIWSPassthroughFirstMessageBridgeDecision(t *testing.T) {
 	// Build an exact-size frame to exercise the inclusive bridge threshold.
 	const threshold = 100
-	svc := newWSFixture(wsFixtureInputs{options: &wsFixtureOptions{WS: OpenAIWSOptions{HTTPBridgeThresholdBytes: threshold}}})
+	svc := newWSFixture(wsFixtureInputs{options: &wsFixtureOptions{WS: ws.Parameters{HTTPBridgeThresholdBytes: threshold}}})
 	exactThresholdPayload := `{"type":"response.create","input":"` +
 		strings.Repeat("x", threshold-len(`{"type":"response.create","input":""}`)) + `"}`
 
@@ -1092,8 +1095,8 @@ func TestOpenAIWSHTTPBridgeLaterTurn429CarriesCurrentTurnReplayPayload(t *testin
 		{
 			StatusCode: http.StatusOK,
 			Header: http.Header{
-				"Content-Type":          []string{"text/event-stream"},
-				openAIWSTurnStateHeader: []string{"old-provider-state"},
+				"Content-Type":                      []string{"text/event-stream"},
+				protocolopenai.CodexTurnStateHeader: []string{"old-provider-state"},
 			},
 			Body: io.NopCloser(strings.NewReader(
 				"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_first\",\"output\":[{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"first-ok\"}]},{\"id\":\"fc_1\",\"type\":\"function_call\",\"call_id\":\"call_1\",\"name\":\"inspect\",\"arguments\":\"{}\"}],\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n",
@@ -1146,7 +1149,7 @@ func TestOpenAIWSHTTPBridgeLaterTurn429CarriesCurrentTurnReplayPayload(t *testin
 			serverErrCh <- readErr
 			return
 		}
-		hooks := &ws.OpenAIIngressHooks{EffortPolicy: routing.ReasoningEffortPolicy{Mappings: []routing.ReasoningEffortMapping{{From: "high", To: "medium"}, {From: "medium", To: "low"}}}}
+		hooks := &ws.OpenAIIngressHooks{EffortPolicy: routing.ReasoningEffortPolicy{Mappings: []accessview.ReasoningEffortMapping{{From: "high", To: "medium"}, {From: "medium", To: "low"}}}}
 		proxyErr := svc.ProxyResponsesWebSocketFromClient(r.Context(), ginCtx, conn, provider, "access-token-a", firstMessage, hooks)
 		if _, ok := errors.AsType[*failover.UpstreamFailoverError](proxyErr); !ok {
 			serverErrCh <- proxyErr
@@ -1551,7 +1554,7 @@ func TestOpenAIWSHTTPBridgeRelaysSSEFramesAsWebSocketMessages(t *testing.T) {
 		},
 		Body: io.NopCloser(strings.NewReader(sseBody)),
 	}}
-	svc := newWSFixture(wsFixtureInputs{options: &wsFixtureOptions{WS: OpenAIWSOptions{HTTPBridgeThresholdBytes: 1}, Output: gatewayhttp.OpenAIResponseOptions{MaxLineSize: gatewayhttp.OpenAIResponseDefaultMaxLineSize}}, transport: upstream, corrector: openai.NewCodexToolCorrector()})
+	svc := newWSFixture(wsFixtureInputs{options: &wsFixtureOptions{WS: ws.Parameters{HTTPBridgeThresholdBytes: 1}, Output: gatewayhttp.OpenAIResponseOptions{MaxLineSize: gatewayhttp.OpenAIResponseDefaultMaxLineSize}}, transport: upstream, corrector: openai.NewCodexToolCorrector()})
 	provider := &gatewayprovider.ExecutionProvider{
 		Record: providercore.Record{
 			LoadLocation: time.LoadLocation, ID: 7,
@@ -1844,7 +1847,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnPromotesCodexAdditionalToolsForMixedCache(t 
 	require.False(t, gjson.GetBytes(upstream.lastBody, `tools.#(type=="custom")`).Exists())
 	require.False(t, gjson.GetBytes(upstream.lastBody, `tools.#(type=="namespace")`).Exists())
 	require.Equal(t, "isolated-ws-cache-id", gjson.GetBytes(upstream.lastBody, "prompt_cache_key").String())
-	require.Equal(t, "isolated-ws-cache-id", upstream.lastReq.Header.Get(gatewayhttp.GrokConversationIDHeader))
+	require.Equal(t, "isolated-ws-cache-id", upstream.lastReq.Header.Get(grok.ConversationIDHeader))
 	require.Empty(t, upstream.lastReq.Header.Get("X-TokenRouter-Grok-Client-Tool-Cache"))
 }
 
@@ -2019,7 +2022,7 @@ func TestProxyResponsesWebSocketFromClientForGrokUsesXAIHTTPBridge(t *testing.T)
 	require.Equal(t, "grok", gjson.GetBytes(upstream.bodies[1], "model").String())
 	require.Equal(t, "grok-4.3", gjson.GetBytes(upstream.bodies[2], "model").String())
 	require.NotEmpty(t, gjson.GetBytes(upstream.lastBody, "prompt_cache_key").String())
-	require.Equal(t, gjson.GetBytes(upstream.lastBody, "prompt_cache_key").String(), upstream.lastReq.Header.Get(gatewayhttp.GrokConversationIDHeader))
+	require.Equal(t, gjson.GetBytes(upstream.lastBody, "prompt_cache_key").String(), upstream.lastReq.Header.Get(grok.ConversationIDHeader))
 	require.Equal(t, "web_search", gjson.GetBytes(upstream.lastBody, "tools.0.type").String())
 	require.Equal(t, "x_search", gjson.GetBytes(upstream.lastBody, "tools.1.type").String())
 	require.Equal(t, "none", gjson.GetBytes(upstream.lastBody, "tool_choice").String())
@@ -2030,9 +2033,9 @@ func TestProxyResponsesWebSocketFromClientForGrokUsesXAIHTTPBridge(t *testing.T)
 	require.Equal(t, firstIdentity, secondIdentity)
 	require.NotEmpty(t, thirdIdentity)
 	require.NotEqual(t, firstIdentity, thirdIdentity)
-	require.Equal(t, firstIdentity, upstream.requests[0].Header.Get(gatewayhttp.GrokConversationIDHeader))
-	require.Equal(t, secondIdentity, upstream.requests[1].Header.Get(gatewayhttp.GrokConversationIDHeader))
-	require.Equal(t, thirdIdentity, upstream.requests[2].Header.Get(gatewayhttp.GrokConversationIDHeader))
+	require.Equal(t, firstIdentity, upstream.requests[0].Header.Get(grok.ConversationIDHeader))
+	require.Equal(t, secondIdentity, upstream.requests[1].Header.Get(grok.ConversationIDHeader))
+	require.Equal(t, thirdIdentity, upstream.requests[2].Header.Get(grok.ConversationIDHeader))
 	require.False(t, gjson.GetBytes(upstream.lastBody, "type").Exists())
 	require.False(t, gjson.GetBytes(upstream.lastBody, "generate").Exists())
 	require.False(t, gjson.GetBytes(upstream.lastBody, "prompt_cache_retention").Exists())
@@ -2058,7 +2061,7 @@ func TestOpenAIWSHTTPBridgeAcceptsFirstFrameAboveLegacy16MiB(t *testing.T) {
 		},
 		Body: io.NopCloser(strings.NewReader(sseBody)),
 	}}
-	options := &wsFixtureOptions{WS: OpenAIWSOptions{ClientReadLimitBytes: 64 * 1024 * 1024, HTTPBridgeThresholdBytes: 17*1024*1024 + 512}, Output: gatewayhttp.OpenAIResponseOptions{MaxLineSize: gatewayhttp.OpenAIResponseDefaultMaxLineSize}}
+	options := &wsFixtureOptions{WS: ws.Parameters{ClientReadLimitBytes: 64 * 1024 * 1024, HTTPBridgeThresholdBytes: 17*1024*1024 + 512}, Output: gatewayhttp.OpenAIResponseOptions{MaxLineSize: gatewayhttp.OpenAIResponseDefaultMaxLineSize}}
 	svc := newWSFixture(wsFixtureInputs{options: options, transport: upstream, corrector: openai.NewCodexToolCorrector()})
 	provider := &gatewayprovider.ExecutionProvider{
 		Record: providercore.Record{

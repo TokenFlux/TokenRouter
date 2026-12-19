@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // execution_error_test.go verifies zero-prompt-retention diagnostic message
@@ -59,11 +60,11 @@ func TestSanitizeCreativeDiagnosticMessageStripsPromptSecretsAndMarkup(t *testin
 // disable queue retries while 429 and 5xx remain retryable.
 func TestClassifyCreativeUpstreamFailureAssignsTaxonomyAndRetryability(t *testing.T) {
 	safety := gatewayimage.ClassifyUpstreamFailure(400, "moderation_blocked", "image_generation_user_error", "Your request was rejected as a result of our safety system.", "secret prompt", true)
-	require.Equal(t, gatewayimage.ErrorCodeContentPolicyBlocked, safety.Code)
+	require.Equal(t, upstream.ImageContentPolicyBlocked, safety.Code)
 	require.False(t, safety.Retryable)
 
 	legal451 := gatewayimage.ClassifyUpstreamFailure(451, "", "", "Blocked by Adobe Firefly content safety policy", "", true)
-	require.Equal(t, gatewayimage.ErrorCodeContentPolicyBlocked, legal451.Code)
+	require.Equal(t, upstream.ImageContentPolicyBlocked, legal451.Code)
 	require.False(t, legal451.Retryable)
 	require.NotContains(t, strings.ToLower(legal451.Message), "adobe")
 
@@ -75,30 +76,30 @@ func TestClassifyCreativeUpstreamFailureAssignsTaxonomyAndRetryability(t *testin
 		"生成一张r18图",
 		true,
 	)
-	require.Equal(t, gatewayimage.ErrorCodeContentPolicyBlocked, adobeRelaySafety.Code)
+	require.Equal(t, upstream.ImageContentPolicyBlocked, adobeRelaySafety.Code)
 	require.False(t, adobeRelaySafety.Retryable)
 	require.NotContains(t, strings.ToLower(adobeRelaySafety.Message), "adobe")
 
 	copyright := gatewayimage.ClassifyUpstreamFailure(200, "IMAGE_RECITATION", "", "Protected trademark likeness", "", true)
-	require.Equal(t, gatewayimage.ErrorCodeCopyrightBlocked, copyright.Code)
+	require.Equal(t, upstream.ImageCopyrightBlocked, copyright.Code)
 	require.False(t, copyright.Retryable)
 
 	noImage := gatewayimage.ClassifyUpstreamFailure(200, "NO_IMAGE", "", "I need a clearer visual scene description to draw an image.", "", true)
-	require.Equal(t, gatewayimage.ErrorCodeModelNoImage, noImage.Code)
+	require.Equal(t, upstream.ImageModelNoImageReturned, noImage.Code)
 	require.False(t, noImage.Retryable)
 	require.Contains(t, noImage.Message, "clearer visual scene")
 
 	badImage := gatewayimage.ClassifyUpstreamFailure(415, "", "", "上传图片类型不受支持，仅支持 PNG/JPEG", "", false)
-	require.Equal(t, gatewayimage.ErrorCodeUnsupportedImage, badImage.Code)
+	require.Equal(t, upstream.ImageUnsupportedInput, badImage.Code)
 	require.False(t, badImage.Retryable)
 	require.Contains(t, badImage.Message, "上传图片类型不受支持")
 
 	rateLimited := gatewayimage.ClassifyUpstreamFailure(429, "rate_limit_exceeded", "", "Too many requests", "", true)
-	require.Equal(t, CreativeErrorCodeRateLimited, rateLimited.Code)
+	require.Equal(t, upstream.ImageRateLimited, rateLimited.Code)
 	require.True(t, rateLimited.Retryable)
 
 	unavailable := gatewayimage.ClassifyUpstreamFailure(502, "", "", "<!DOCTYPE html><html>502 Bad Gateway</html>", "", true)
-	require.Equal(t, CreativeErrorCodeUpstreamUnavailable, unavailable.Code)
+	require.Equal(t, upstream.ImageUpstreamUnavailable, unavailable.Code)
 	require.True(t, unavailable.Retryable)
 	require.NotContains(t, unavailable.Message, "<html")
 }

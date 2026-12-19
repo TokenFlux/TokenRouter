@@ -3,25 +3,6 @@ package scheduler
 import (
 	"context"
 	"sync/atomic"
-
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
-)
-
-// Platform aliases keep scheduler fixture platform identities consistent with
-// the shared capability catalog values.
-const (
-	// Anthropic fixture platform identifier.
-	PlatformAnthropic = capability.PlatformAnthropic
-	// OpenAI fixture platform identifier.
-	PlatformOpenAI = capability.PlatformOpenAI
-	// Gemini fixture platform identifier.
-	PlatformGemini = capability.PlatformGemini
-	// Antigravity fixture platform identifier.
-	PlatformAntigravity = capability.PlatformAntigravity
-	// Qoder fixture platform identifier.
-	PlatformQoder = capability.PlatformQoder
-	// Grok fixture platform identifier.
-	PlatformGrok = capability.PlatformGrok
 )
 
 // runtimeSlotCache simulates provider admission and blocks release for

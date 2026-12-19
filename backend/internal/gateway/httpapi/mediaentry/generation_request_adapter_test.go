@@ -257,7 +257,7 @@ func TestGenerationCompletionKeepsDispatchThroughForwarding(t *testing.T) {
 // via context.Canceled or a canceled context must skip scheduler feedback,
 // while a live-client upstream timeout still records negative feedback.
 func TestGenerationRequestAdapter_ReportGenerationSkipsClientCancel(t *testing.T) {
-	for _, platform := range []string{provider.PlatformGrok, provider.PlatformOpenAI} {
+	for _, platform := range []string{capability.PlatformGrok, capability.PlatformOpenAI} {
 		t.Run(platform, func(t *testing.T) {
 			reports := 0
 			runtime := New(Bindings{

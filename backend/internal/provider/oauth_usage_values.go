@@ -3,7 +3,6 @@ package provider
 import (
 	"time"
 
-	wire "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
@@ -319,6 +318,3 @@ type UsageInfo struct {
 
 	Error string `json:"error,omitempty"` // usage query display diagnostic
 }
-
-// ClaudeUsageResponse aliases the upstream collection of Claude quota windows.
-type ClaudeUsageResponse = wire.ClaudeUsageResponse

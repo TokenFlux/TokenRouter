@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // Recovery fixtures record each primary clear and inject failures at selected
@@ -304,7 +306,7 @@ func TestRecoveryService_RecoverProviderState_InvalidatesOAuthTokenOnErrorRecove
 	repo := &rateLimitClearRepoStub{
 		getByIDProvider: &Record{
 			ID:     21,
-			Type:   ProviderTypeOAuth,
+			Type:   capability.ProviderTypeOAuth,
 			Status: StatusError,
 		},
 	}
@@ -332,8 +334,8 @@ func TestRecoveryService_RecoverProviderState_InvalidatesQoderCosyTokenOnErrorRe
 	repo := &rateLimitClearRepoStub{
 		getByIDProvider: &Record{
 			ID:       22,
-			Platform: PlatformQoder,
-			Type:     ProviderTypeCosy,
+			Platform: capability.PlatformQoder,
+			Type:     capability.ProviderTypeCosy,
 			Status:   StatusError,
 		},
 	}
@@ -426,16 +428,16 @@ func TestRecoveryService_RecoverProviderState_SkipsClearErrorForDisabled(t *test
 func TestRecoveryService_ClearManagedRefreshError_ResetsCounterOnSuccess(t *testing.T) {
 	initial := &Record{
 		ID:           70,
-		Platform:     PlatformAntigravity,
-		Type:         ProviderTypeOAuth,
+		Platform:     capability.PlatformAntigravity,
+		Type:         capability.ProviderTypeOAuth,
 		Status:       StatusError,
 		ErrorMessage: "missing_project_id: none",
 		Credentials:  map[string]any{"access_token": "tok"},
 	}
 	final := &Record{
 		ID:          70,
-		Platform:    PlatformAntigravity,
-		Type:        ProviderTypeOAuth,
+		Platform:    capability.PlatformAntigravity,
+		Type:        capability.ProviderTypeOAuth,
 		Status:      StatusActive,
 		Credentials: map[string]any{"access_token": "tok"},
 	}

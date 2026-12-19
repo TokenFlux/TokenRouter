@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
@@ -45,7 +47,7 @@ func TestPricingChangesDoNotChangeGroupPolicy(t *testing.T) {
 	store := &policyPriceStore{configs: []PricingConfig{{ID: 9, Status: StatusActive, GroupIDs: []int64{1, 2}, BillingModelSource: BillingModelSourceRequested}}}
 	groups := map[int64]*Group{}
 	for _, id := range []int64{1, 2} {
-		groups[id] = &Group{ID: id, RoutingPolicy: GroupRoutingPolicy{
+		groups[id] = &Group{ID: id, RoutingPolicy: accessview.GroupRoutingPolicy{
 			Enabled: true, RestrictModels: true, RestrictionModelSource: BillingModelSourceGroupMapped,
 			AllowedModels:  []string{"gpt-allowed"},
 			ModelMapping:   map[string]string{"alias": "gpt-allowed"},
@@ -66,7 +68,7 @@ func TestPricingChangesDoNotChangeGroupPolicy(t *testing.T) {
 		require.True(t, policy.IsWebSearchEmulationEnabled(capability.PlatformOpenAI))
 	}
 	assertPolicy(1)
-	store.configs[0].ModelPricing = []ModelPricingEntry{{Models: []string{"gpt-denied"}}}
+	store.configs[0].ModelPricing = []pricing.ModelPricingEntry{{Models: []string{"gpt-denied"}}}
 	store.configs[0].BillingModelSource = BillingModelSourceUpstream
 	// Rebuild prices after changing the input row so subsequent policy
 	// assertions exercise the changed pricing snapshot while the separate group
@@ -95,7 +97,7 @@ func TestPricingChangesDoNotChangeGroupPolicy(t *testing.T) {
 // case-insensitive wildcard admission, rejection by an empty enabled
 // allowlist, and unrestricted disabled checks.
 func TestGroupPolicyAllowlistAndSnapshot(t *testing.T) {
-	policy := GroupRoutingPolicy{Enabled: true, RestrictModels: true, AllowedModels: []string{"claude-sonnet-*"}, FeaturesConfig: map[string]any{"nested": []any{map[string]any{"enabled": true}}}}
+	policy := accessview.GroupRoutingPolicy{Enabled: true, RestrictModels: true, AllowedModels: []string{"claude-sonnet-*"}, FeaturesConfig: map[string]any{"nested": []any{map[string]any{"enabled": true}}}}
 	copy := policy.Clone()
 	copy.AllowedModels[0] = "changed"
 	copiedItems, ok := copy.FeaturesConfig["nested"].([]any)
@@ -124,7 +126,7 @@ func TestGroupPolicyAllowlistAndSnapshot(t *testing.T) {
 // than the lexically earliest pattern.
 func TestGroupPolicyResolveModel_PrefersLongestWildcard(t *testing.T) {
 	view := &GroupPolicyView{
-		GroupRoutingPolicy: GroupRoutingPolicy{
+		GroupRoutingPolicy: accessview.GroupRoutingPolicy{
 			Enabled: true,
 			ModelMapping: map[string]string{
 				"gpt-*":  "broad",
@@ -151,7 +153,7 @@ func TestGroupPolicyReadFailureDoesNotAllowRequests(t *testing.T) {
 
 // TestCodexModelCatalogPolicy checks the upgrade default and boolean-only writes.
 func TestCodexModelCatalogPolicy(t *testing.T) {
-	var policy GroupRoutingPolicy
+	var policy accessview.GroupRoutingPolicy
 	require.True(t, policy.FeaturesConfig.CodexModelCatalogEnabled())
 	for _, enabled := range []bool{true, false} {
 		policy.FeaturesConfig = map[string]any{"codex_model_catalog": enabled}

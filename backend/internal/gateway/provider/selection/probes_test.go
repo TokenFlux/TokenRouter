@@ -13,6 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler/rediscache/codec"
 )
@@ -51,7 +52,7 @@ func TestProbeSelectPreservesGroupMappedModel(t *testing.T) {
 					// group mapping twice would produce a target the provider cannot serve.
 					mapping[groupModel] = "wrong-second-hop"
 				}
-				group := &routing.Group{ID: 59, RoutingPolicy: routing.GroupRoutingPolicy{
+				group := &routing.Group{ID: 59, RoutingPolicy: accessview.GroupRoutingPolicy{
 					Enabled: true, RestrictModels: true, RestrictionModelSource: routing.BillingModelSourceRequested,
 					AllowedModels: []string{requested}, ModelMapping: mapping,
 				}}
@@ -119,23 +120,23 @@ func TestProbeTestPreservesGroup(t *testing.T) {
 // TestProbeSelectUsesEntryRoute exercises both scheduler modes with mapped models and conversion policy.
 // Selection retains the chosen entry and endpoint, skips untestable native routes, and rejects disabled conversions before testing.
 func TestProbeSelectUsesEntryRoute(t *testing.T) {
-	for _, schedulerType := range []routing.GroupSchedulerType{routing.GroupSchedulerTypeBasic, routing.GroupSchedulerTypeAdvanced} {
+	for _, schedulerType := range []accessview.GroupSchedulerType{accessview.GroupSchedulerTypeBasic, accessview.GroupSchedulerTypeAdvanced} {
 		for _, tc := range []struct {
-			name      string                                            // selected route scenario
-			entry     capability.ProtocolID                             // requested client entry
-			fallbacks map[capability.ProtocolID][]capability.ProtocolID // group conversion choices
-			want      capability.ProtocolID                             // expected upstream endpoint
+			name      string                                        // selected route scenario
+			entry     protocol.ProtocolID                           // requested client entry
+			fallbacks map[protocol.ProtocolID][]protocol.ProtocolID // group conversion choices
+			want      protocol.ProtocolID                           // expected upstream endpoint
 		}{
-			{"native", capability.ProtocolOpenAIChatCompletions, nil, capability.ProtocolOpenAIChatCompletions},
-			{"converted", capability.ProtocolAnthropicMessages, nil, capability.ProtocolOpenAIResponses},
-			{"ordered", capability.ProtocolAnthropicMessages, map[capability.ProtocolID][]capability.ProtocolID{capability.ProtocolAnthropicMessages: {capability.ProtocolOpenAIChatCompletions, capability.ProtocolOpenAIResponses}}, capability.ProtocolOpenAIChatCompletions},
-			{"conversion disabled", capability.ProtocolAnthropicMessages, map[capability.ProtocolID][]capability.ProtocolID{capability.ProtocolAnthropicMessages: {}}, ""},
+			{"native", protocol.ProtocolOpenAIChatCompletions, nil, protocol.ProtocolOpenAIChatCompletions},
+			{"converted", protocol.ProtocolAnthropicMessages, nil, protocol.ProtocolOpenAIResponses},
+			{"ordered", protocol.ProtocolAnthropicMessages, map[protocol.ProtocolID][]protocol.ProtocolID{protocol.ProtocolAnthropicMessages: {protocol.ProtocolOpenAIChatCompletions, protocol.ProtocolOpenAIResponses}}, protocol.ProtocolOpenAIChatCompletions},
+			{"conversion disabled", protocol.ProtocolAnthropicMessages, map[protocol.ProtocolID][]protocol.ProtocolID{protocol.ProtocolAnthropicMessages: {}}, ""},
 		} {
 			t.Run(string(schedulerType)+"/"+tc.name, func(t *testing.T) {
 				group := &routing.Group{
 					ID: 59, Hydrated: true, Status: "active", SchedulerType: schedulerType,
-					AllowedProtocols: []capability.ProtocolID{tc.entry}, ProtocolFallbacks: tc.fallbacks,
-					RoutingPolicy: routing.GroupRoutingPolicy{Enabled: true, ModelMapping: map[string]string{"alias": "group-model", "group-model": "wrong-hop"}},
+					AllowedProtocols: []protocol.ProtocolID{tc.entry}, ProtocolFallbacks: tc.fallbacks,
+					RoutingPolicy: accessview.GroupRoutingPolicy{Enabled: true, ModelMapping: map[string]string{"alias": "group-model", "group-model": "wrong-hop"}},
 				}
 				policies := routing.NewPricingConfigService(probePricingStore{}, nil, routing.PricingConfigOptions{ReadGroup: func(context.Context, int64) (*routing.Group, error) { return group, nil }})
 				reads := Reads{Providers: selectionProviderFixture{providers: []gatewayprovider.ExecutionProvider{{Record: providercore.Record{
@@ -144,7 +145,7 @@ func TestProbeSelectUsesEntryRoute(t *testing.T) {
 				}}}}}
 				probe := Probe{openAIGateway: newCompatibleSelectionForTest(CompatibleDependencies{Reads: reads, Shared: Shared{GroupPolicies: policies}}, nil)}
 				ctx := requeststate.WithGroup(t.Context(), group)
-				target, err := probe.Select(ctx, routing.GroupAvailabilityProbeDueGroup{GroupID: 59, Config: routing.GroupAvailabilityProbeConfig{Protocol: tc.entry}}, "alias")
+				target, err := probe.Select(ctx, routing.GroupAvailabilityProbeDueGroup{GroupID: 59, Config: accessview.GroupAvailabilityProbeConfig{Protocol: tc.entry}}, "alias")
 				if tc.want == "" {
 					require.Error(t, err)
 					return
@@ -153,7 +154,7 @@ func TestProbeSelectUsesEntryRoute(t *testing.T) {
 				require.Equal(t, "group-model", target.ModelID)
 				require.Equal(t, providercore.TestProtocolRoute{ClientProtocol: tc.entry, UpstreamProtocol: tc.want, Operation: capability.Conversation}, target.ProtocolRoute)
 				group.AllowedProtocols = nil
-				_, err = probe.Select(requeststate.WithGroup(t.Context(), group), routing.GroupAvailabilityProbeDueGroup{GroupID: 59, Config: routing.GroupAvailabilityProbeConfig{Protocol: tc.entry}}, "alias")
+				_, err = probe.Select(requeststate.WithGroup(t.Context(), group), routing.GroupAvailabilityProbeDueGroup{GroupID: 59, Config: accessview.GroupAvailabilityProbeConfig{Protocol: tc.entry}}, "alias")
 				require.ErrorContains(t, err, "does not allow")
 			})
 		}
@@ -163,7 +164,7 @@ func TestProbeSelectUsesEntryRoute(t *testing.T) {
 // TestProbeSelectSkipsUntestableRoute starts with a Grok Chat-only candidate ahead of an OpenAI provider.
 // The probe excludes the unsupported test endpoint, retains Chat for the next provider, and fails when every candidate is untestable.
 func TestProbeSelectSkipsUntestableRoute(t *testing.T) {
-	group := &routing.Group{ID: 59, Hydrated: true, Status: "active", AllowedProtocols: []capability.ProtocolID{capability.ProtocolOpenAIChatCompletions}}
+	group := &routing.Group{ID: 59, Hydrated: true, Status: "active", AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIChatCompletions}}
 	policies := routing.NewPricingConfigService(probePricingStore{}, nil, routing.PricingConfigOptions{ReadGroup: func(context.Context, int64) (*routing.Group, error) { return group, nil }})
 	for _, onlyUnsupported := range []bool{false, true} {
 		candidates := []gatewayprovider.ExecutionProvider{}
@@ -174,14 +175,14 @@ func TestProbeSelectSkipsUntestableRoute(t *testing.T) {
 			candidates = append(candidates, gatewayprovider.ExecutionProvider{Record: providercore.Record{ID: int64(index + 1), Platform: platform, Type: capability.ProviderTypeAPIKey, Status: "active", Schedulable: true, Priority: index, Concurrency: 10, LoadLocation: time.LoadLocation, Credentials: map[string]any{"upstream_protocols": []string{"openai_chat_completions"}, "model_whitelist": []string{"custom-model"}}}})
 		}
 		probe := Probe{openAIGateway: newCompatibleSelectionForTest(CompatibleDependencies{Reads: Reads{Providers: selectionProviderFixture{providers: candidates}}, Shared: Shared{GroupPolicies: policies}}, nil)}
-		target, err := probe.Select(requeststate.WithGroup(t.Context(), group), routing.GroupAvailabilityProbeDueGroup{GroupID: 59, Config: routing.GroupAvailabilityProbeConfig{Protocol: capability.ProtocolOpenAIChatCompletions}}, "custom-model")
+		target, err := probe.Select(requeststate.WithGroup(t.Context(), group), routing.GroupAvailabilityProbeDueGroup{GroupID: 59, Config: accessview.GroupAvailabilityProbeConfig{Protocol: protocol.ProtocolOpenAIChatCompletions}}, "custom-model")
 		if onlyUnsupported {
 			require.ErrorContains(t, err, "no testable provider")
 			continue
 		}
 		require.NoError(t, err)
 		require.Equal(t, int64(2), target.ProviderID)
-		require.Equal(t, capability.ProtocolOpenAIChatCompletions, target.ProtocolRoute.UpstreamProtocol)
+		require.Equal(t, protocol.ProtocolOpenAIChatCompletions, target.ProtocolRoute.UpstreamProtocol)
 	}
 }
 
@@ -197,7 +198,7 @@ func TestProbeSelectCachedImageReference(t *testing.T) {
 	full, metadata, err := cacheCodec.Encode(codec.WrapRecord(&value.Record))
 	require.NoError(t, err)
 
-	for _, mode := range []routing.GroupSchedulerType{routing.GroupSchedulerTypeBasic, routing.GroupSchedulerTypeAdvanced} {
+	for _, mode := range []accessview.GroupSchedulerType{accessview.GroupSchedulerTypeBasic, accessview.GroupSchedulerTypeAdvanced} {
 		for name, payload := range map[string][]byte{"full": full, "metadata": metadata} {
 			t.Run(string(mode)+"/"+name, func(t *testing.T) {
 				decoded, err := cacheCodec.Decode(payload)
@@ -206,8 +207,8 @@ func TestProbeSelectCachedImageReference(t *testing.T) {
 				require.NoError(t, err)
 				group := &routing.Group{
 					ID: 59, Hydrated: true, Status: routing.StatusActive, SchedulerType: mode,
-					AllowedProtocols: []capability.ProtocolID{capability.ProtocolImagesGenerations},
-					RoutingPolicy: routing.GroupRoutingPolicy{
+					AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolImagesGenerations},
+					RoutingPolicy: accessview.GroupRoutingPolicy{
 						Enabled: true, RestrictModels: true,
 						RestrictionModelSource: routing.BillingModelSourceGroupMapped,
 						AllowedModels:          []string{"nano-banana-pro"},
@@ -237,13 +238,13 @@ func TestProbeSelectCachedImageReference(t *testing.T) {
 				}
 				target, err := probe.Select(requeststate.WithGroup(t.Context(), group), routing.GroupAvailabilityProbeDueGroup{
 					GroupID: group.ID,
-					Config:  routing.GroupAvailabilityProbeConfig{Protocol: capability.ProtocolImagesGenerations},
+					Config:  accessview.GroupAvailabilityProbeConfig{Protocol: protocol.ProtocolImagesGenerations},
 				}, "nano-banana-pro")
 				require.NoError(t, err)
 				require.Equal(t, value.Record.ID, target.ProviderID)
 				require.Equal(t, group.ID, target.GroupID)
 				require.Equal(t, "nano-banana-pro", target.ModelID)
-				require.Equal(t, capability.ProtocolImagesGenerations, target.ProtocolRoute.UpstreamProtocol)
+				require.Equal(t, protocol.ProtocolImagesGenerations, target.ProtocolRoute.UpstreamProtocol)
 			})
 		}
 	}
@@ -261,7 +262,7 @@ func TestProbeSelectAllowsClaudeCodeOnlyGroup(t *testing.T) {
 	)
 
 	for _, selector := range []string{"compatible", "generic"} {
-		for _, entry := range []capability.ProtocolID{"", capability.ProtocolAnthropicMessages} {
+		for _, entry := range []protocol.ProtocolID{"", protocol.ProtocolAnthropicMessages} {
 			mode := "auto"
 			if entry != "" {
 				mode = string(entry)
@@ -272,8 +273,8 @@ func TestProbeSelectAllowsClaudeCodeOnlyGroup(t *testing.T) {
 					Hydrated:                 true,
 					Status:                   routing.StatusActive,
 					ClaudeCodeOnly:           true,
-					ClaudeCodeAllowedClients: []capability.ClaudeCodeClientType{protocol.ClaudeCodeClientDesktop},
-					AllowedProtocols:         []capability.ProtocolID{capability.ProtocolAnthropicMessages},
+					ClaudeCodeAllowedClients: []protocol.ClaudeCodeClientType{protocol.ClaudeCodeClientDesktop},
+					AllowedProtocols:         []protocol.ProtocolID{protocol.ProtocolAnthropicMessages},
 				}
 				policies := routing.NewPricingConfigService(probePricingStore{}, nil, routing.PricingConfigOptions{
 					ReadGroup: func(context.Context, int64) (*routing.Group, error) { return group, nil },
@@ -311,7 +312,7 @@ func TestProbeSelectAllowsClaudeCodeOnlyGroup(t *testing.T) {
 
 				target, err := probe.Select(t.Context(), routing.GroupAvailabilityProbeDueGroup{
 					GroupID: group.ID,
-					Config:  routing.GroupAvailabilityProbeConfig{Protocol: entry},
+					Config:  accessview.GroupAvailabilityProbeConfig{Protocol: entry},
 				}, requested)
 				require.NoError(t, err)
 				require.Equal(t, group.ID, target.GroupID)
@@ -320,7 +321,7 @@ func TestProbeSelectAllowsClaudeCodeOnlyGroup(t *testing.T) {
 				if entry != "" {
 					require.Equal(t, providercore.TestProtocolRoute{
 						ClientProtocol: entry, Operation: capability.Conversation,
-						UpstreamProtocol: capability.ProtocolAnthropicMessages,
+						UpstreamProtocol: protocol.ProtocolAnthropicMessages,
 					}, target.ProtocolRoute)
 				}
 			})

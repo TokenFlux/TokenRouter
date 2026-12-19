@@ -103,7 +103,7 @@ type Bindings struct {
 	// optional API Key quota updater Quota optionally updates Key usage
 	// after recorded completion. Nil leaves the recorder without this
 	// Key-specific updater while other accounting proceeds.
-	Quota gatewayadapter.QuotaUpdater
+	Quota completion.AuthInvalidator
 	// authenticated funding and RPM checker CheckFunding expects the
 	// authenticated Key and resolved subscription. Its final flag selects
 	// funding-only recheck when true and funding plus RPM policy when

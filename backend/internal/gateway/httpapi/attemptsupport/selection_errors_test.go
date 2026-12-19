@@ -89,7 +89,7 @@ func TestClassifyNoProviderError_NilDiagnoser_Falls503(t *testing.T) {
 // rate_limit_error, while zero or absent cooling evidence retains the supplied
 // fallback response.
 func TestClassifySelectionFailureError_RateLimitedPool(t *testing.T) {
-	fallback := noProviderErrorClassification{Status: http.StatusServiceUnavailable, ErrType: "api_error", Message: "Service temporarily unavailable"}
+	fallback := gatewayhttp.SelectionErrorResponse{Status: http.StatusServiceUnavailable, ErrType: "api_error", Message: "Service temporarily unavailable"}
 
 	got := gatewayhttp.RefineSelectionError(
 		fmt.Errorf("no available providers supporting model: gpt-5.6-sol (total=3 eligible=0 model_rate_limited=3)"),
@@ -307,7 +307,7 @@ func TestClassifyNoProviderError_FromGin_NilContextStillSafe(t *testing.T) {
 // count. It checks the supplied 404 result remains intact when temporary
 // filtering evidence also exists.
 func TestClassifySelectionFailureError_ModelNotFoundIsNotOverriddenByRateLimited(t *testing.T) {
-	modelNotFound := noProviderErrorClassification{
+	modelNotFound := gatewayhttp.SelectionErrorResponse{
 		Status:        http.StatusNotFound,
 		ErrType:       "model_not_found",
 		Message:       `Model "gpt-5.3-codex" is not supported by any configured provider in this group`,
@@ -353,7 +353,7 @@ func TestClassifySelectionFailureError_CallSiteChainKeepsModelNotFoundAttributio
 // checks refinement returns 429 rate_limit_error while keeping model-not-found
 // attribution false.
 func TestClassifySelectionFailureError_StillUpgradesNonModelNotFoundFallback(t *testing.T) {
-	fallback := noProviderErrorClassification{
+	fallback := gatewayhttp.SelectionErrorResponse{
 		Status:  http.StatusServiceUnavailable,
 		ErrType: "api_error",
 		Message: "Service temporarily unavailable",

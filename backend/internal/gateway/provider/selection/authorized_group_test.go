@@ -9,7 +9,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
@@ -42,7 +44,7 @@ func TestSelectorsNeverFollowClientFallbackWithoutAdmission(t *testing.T) {
 	source := &routing.Group{ID: sourceID, Hydrated: true, Status: routing.StatusActive, ClaudeCodeOnly: true, FallbackGroupID: &targetID}
 	for _, name := range []string{"generic", "compatible", "gemini"} {
 		t.Run(name, func(t *testing.T) {
-			target := &routing.Group{ID: targetID, Hydrated: true, Status: routing.StatusActive, SchedulerType: routing.GroupSchedulerTypeAdvanced}
+			target := &routing.Group{ID: targetID, Hydrated: true, Status: routing.StatusActive, SchedulerType: accessview.GroupSchedulerTypeAdvanced}
 			groups := &authorizedGroupReader{groups: map[int64]*routing.Group{sourceID: source, targetID: target}}
 			repo := &mixedGroupProviders{values: []gatewayprovider.ExecutionProvider{mixedGroupProvider(9, capability.PlatformGemini, "shared", targetID)}}
 			reads := Reads{Providers: repo, Groups: groups}
@@ -55,7 +57,7 @@ func TestSelectorsNeverFollowClientFallbackWithoutAdmission(t *testing.T) {
 			case "gemini":
 				selector := NewCompatible(CompatibleDependencies{Reads: reads}, DefaultOptions())
 				choose = func(ctx context.Context, groupID *int64, sessionHash, model string) (*gatewayprovider.ExecutionProvider, error) {
-					ctx = requeststate.WithClientProtocol(ctx, capability.ProtocolGeminiGenerateContent)
+					ctx = requeststate.WithClientProtocol(ctx, protocol.ProtocolGeminiGenerateContent)
 					selected, _, err := selector.SelectText(ctx, TextRequest{GroupID: groupID, SessionHash: sessionHash, RequestedModel: model, RoutingModel: model})
 					if err != nil {
 						return nil, err
@@ -72,7 +74,7 @@ func TestSelectorsNeverFollowClientFallbackWithoutAdmission(t *testing.T) {
 			_, err = choose(ctx, &targetID, "", "shared")
 			require.ErrorIs(t, err, apikey.ErrGroupNotAllowed)
 			require.Empty(t, repo.groupQueries)
-			for _, mode := range []routing.GroupSchedulerType{routing.GroupSchedulerTypeBasic, routing.GroupSchedulerTypeAdvanced} {
+			for _, mode := range []accessview.GroupSchedulerType{accessview.GroupSchedulerTypeBasic, accessview.GroupSchedulerTypeAdvanced} {
 				target.SchedulerType = mode
 				admitted := requeststate.WithGroup(context.Background(), target)
 				admitted = requeststate.WithRoutePlan(admitted, routing.Plan(routing.PlanInput{Group: target}))

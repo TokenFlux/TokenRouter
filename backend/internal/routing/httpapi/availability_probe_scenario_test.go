@@ -8,6 +8,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
 
@@ -17,20 +18,20 @@ import (
 // User-Agent values, and injected header characters.
 func TestNormalizeGroupAvailabilityProbeConfig(t *testing.T) {
 	tests := []struct {
-		name    string                               // normalization scenario display name
-		input   routing.GroupAvailabilityProbeConfig // submitted probe configuration value
-		want    routing.GroupAvailabilityProbeConfig // expected normalized configuration value
-		wantErr bool                                 // expected configuration rejection flag
+		name    string                                  // normalization scenario display name
+		input   accessview.GroupAvailabilityProbeConfig // submitted probe configuration value
+		want    accessview.GroupAvailabilityProbeConfig // expected normalized configuration value
+		wantErr bool                                    // expected configuration rejection flag
 	}{
 		{
 			name:  "disabled clears detail fields",
-			input: routing.GroupAvailabilityProbeConfig{Enabled: false, ModelID: "gpt-5.4", Prompt: "hi", IntervalMinutes: 10, TimeoutSeconds: 10, MaxRetries: groupAvailabilityProbeRetryPointer(2), UserAgent: "probe/1.0"},
-			want:  routing.GroupAvailabilityProbeConfig{},
+			input: accessview.GroupAvailabilityProbeConfig{Enabled: false, ModelID: "gpt-5.4", Prompt: "hi", IntervalMinutes: 10, TimeoutSeconds: 10, MaxRetries: groupAvailabilityProbeRetryPointer(2), UserAgent: "probe/1.0"},
+			want:  accessview.GroupAvailabilityProbeConfig{},
 		},
 		{
 			name:  "enabled applies defaults and trims strings",
-			input: routing.GroupAvailabilityProbeConfig{Enabled: true, ModelID: " gpt-5.4 ", Prompt: " hi ", UserAgent: " probe/1.0 "},
-			want: routing.GroupAvailabilityProbeConfig{
+			input: accessview.GroupAvailabilityProbeConfig{Enabled: true, ModelID: " gpt-5.4 ", Prompt: " hi ", UserAgent: " probe/1.0 "},
+			want: accessview.GroupAvailabilityProbeConfig{
 				Enabled:         true,
 				ModelID:         "gpt-5.4",
 				Prompt:          "hi",
@@ -42,8 +43,8 @@ func TestNormalizeGroupAvailabilityProbeConfig(t *testing.T) {
 		},
 		{
 			name:  "enabled preserves explicit zero retries",
-			input: routing.GroupAvailabilityProbeConfig{Enabled: true, ModelID: "gpt-5.4", Prompt: "hi", MaxRetries: groupAvailabilityProbeRetryPointer(0)},
-			want: routing.GroupAvailabilityProbeConfig{
+			input: accessview.GroupAvailabilityProbeConfig{Enabled: true, ModelID: "gpt-5.4", Prompt: "hi", MaxRetries: groupAvailabilityProbeRetryPointer(0)},
+			want: accessview.GroupAvailabilityProbeConfig{
 				Enabled:         true,
 				ModelID:         "gpt-5.4",
 				Prompt:          "hi",
@@ -54,42 +55,42 @@ func TestNormalizeGroupAvailabilityProbeConfig(t *testing.T) {
 		},
 		{
 			name:    "enabled requires model",
-			input:   routing.GroupAvailabilityProbeConfig{Enabled: true, Prompt: "hi"},
+			input:   accessview.GroupAvailabilityProbeConfig{Enabled: true, Prompt: "hi"},
 			wantErr: true,
 		},
 		{
 			name:    "enabled requires prompt",
-			input:   routing.GroupAvailabilityProbeConfig{Enabled: true, ModelID: "gpt-5.4"},
+			input:   accessview.GroupAvailabilityProbeConfig{Enabled: true, ModelID: "gpt-5.4"},
 			wantErr: true,
 		},
 		{
 			name:    "rejects too short interval",
-			input:   routing.GroupAvailabilityProbeConfig{Enabled: true, ModelID: "gpt-5.4", Prompt: "hi", IntervalMinutes: -1},
+			input:   accessview.GroupAvailabilityProbeConfig{Enabled: true, ModelID: "gpt-5.4", Prompt: "hi", IntervalMinutes: -1},
 			wantErr: true,
 		},
 		{
 			name:    "rejects too short timeout",
-			input:   routing.GroupAvailabilityProbeConfig{Enabled: true, ModelID: "gpt-5.4", Prompt: "hi", TimeoutSeconds: 1},
+			input:   accessview.GroupAvailabilityProbeConfig{Enabled: true, ModelID: "gpt-5.4", Prompt: "hi", TimeoutSeconds: 1},
 			wantErr: true,
 		},
 		{
 			name:    "rejects negative retries",
-			input:   routing.GroupAvailabilityProbeConfig{Enabled: true, ModelID: "gpt-5.4", Prompt: "hi", MaxRetries: groupAvailabilityProbeRetryPointer(-1)},
+			input:   accessview.GroupAvailabilityProbeConfig{Enabled: true, ModelID: "gpt-5.4", Prompt: "hi", MaxRetries: groupAvailabilityProbeRetryPointer(-1)},
 			wantErr: true,
 		},
 		{
 			name:    "rejects too many retries",
-			input:   routing.GroupAvailabilityProbeConfig{Enabled: true, ModelID: "gpt-5.4", Prompt: "hi", MaxRetries: groupAvailabilityProbeRetryPointer(routing.MaxGroupAvailabilityProbeMaxRetries + 1)},
+			input:   accessview.GroupAvailabilityProbeConfig{Enabled: true, ModelID: "gpt-5.4", Prompt: "hi", MaxRetries: groupAvailabilityProbeRetryPointer(routing.MaxGroupAvailabilityProbeMaxRetries + 1)},
 			wantErr: true,
 		},
 		{
 			name:    "rejects too long user agent",
-			input:   routing.GroupAvailabilityProbeConfig{Enabled: true, ModelID: "gpt-5.4", Prompt: "hi", UserAgent: strings.Repeat("a", routing.MaxGroupAvailabilityProbeUserAgentLength+1)},
+			input:   accessview.GroupAvailabilityProbeConfig{Enabled: true, ModelID: "gpt-5.4", Prompt: "hi", UserAgent: strings.Repeat("a", routing.MaxGroupAvailabilityProbeUserAgentLength+1)},
 			wantErr: true,
 		},
 		{
 			name:    "rejects invalid user agent header characters",
-			input:   routing.GroupAvailabilityProbeConfig{Enabled: true, ModelID: "gpt-5.4", Prompt: "hi", UserAgent: "probe/1.0\r\nx-test: injected"},
+			input:   accessview.GroupAvailabilityProbeConfig{Enabled: true, ModelID: "gpt-5.4", Prompt: "hi", UserAgent: "probe/1.0\r\nx-test: injected"},
 			wantErr: true,
 		},
 	}
@@ -118,7 +119,7 @@ func TestNormalizeGroupAvailabilityProbeConfig(t *testing.T) {
 // administrator write wrapper returns HTTP 400 with
 // INVALID_AVAILABILITY_PROBE_CONFIG as its reason.
 func TestNormalizeGroupAvailabilityProbeConfigForAdminWriteReturnsBadRequest(t *testing.T) {
-	_, err := routing.NormalizeGroupAvailabilityProbeConfigForAdminWrite(routing.GroupAvailabilityProbeConfig{
+	_, err := routing.NormalizeGroupAvailabilityProbeConfigForAdminWrite(accessview.GroupAvailabilityProbeConfig{
 		Enabled:    true,
 		ModelID:    "gpt-5.4",
 		Prompt:     "hi",

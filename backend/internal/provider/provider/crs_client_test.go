@@ -15,6 +15,7 @@ import (
 	"github.com/imroc/req/v3"
 	"github.com/stretchr/testify/require"
 
+	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -297,13 +298,13 @@ func crsStaleCopy(v *providercore.Record) *providercore.Record {
 // RefreshTokenWithClientID counts the exchange and replaces repository
 // credentials with administrator values before returning delayed tokens. This
 // fixture makes the exchange result stale without adding another refresh call.
-func (c *crsStaleOAuthClient) RefreshTokenWithClientID(context.Context, string, string, string, ...openai.OAuthTokenRequestOptions) (*openai.TokenResponse, error) {
+func (c *crsStaleOAuthClient) RefreshTokenWithClientID(context.Context, string, string, string, ...openai.OAuthTokenRequestOptions) (*protocolopenai.OAuthTokenResponse, error) {
 	c.calls++
 	// Model an administrator replacement while token exchange is still in flight.
 	// Conditional persistence must compare against these newer credentials before
 	// accepting the late result.
 	c.repo.current.Credentials = map[string]any{"access_token": "admin-new-at", "refresh_token": "admin-new-rt"}
-	return &openai.TokenResponse{AccessToken: "late-at", RefreshToken: "late-rt", ExpiresIn: 3600}, nil
+	return &protocolopenai.OAuthTokenResponse{AccessToken: "late-at", RefreshToken: "late-rt", ExpiresIn: 3600}, nil
 }
 
 // newCRSDeprecatedExtraProviderRepo indexes nonnil input records by CRS ID and

@@ -15,6 +15,7 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -185,7 +186,7 @@ func (s *OpenAIWebSocketExecutor) buildOpenAIWSHeaders(
 				gatewayhttp.SetOpenAICodexRoutingHint(headers, provider, routingModel, routingServiceTier)
 			},
 			Diagnostics: func(headers http.Header, _ []byte) {
-				gatewayhttp.LogOpenAIRoutingDiagnostics(ctx, provider, string(decision.Transport), routingModel, routingServiceTier, strings.TrimSpace(headers.Get(gatewayhttp.OpenAICodexRoutingHintHeader)) != "", "soft_routing_hint")
+				gatewayhttp.LogOpenAIRoutingDiagnostics(ctx, provider, string(decision.Transport), routingModel, routingServiceTier, strings.TrimSpace(headers.Get(openai.CodexRoutingHintHeader)) != "", "soft_routing_hint")
 			},
 		},
 	})

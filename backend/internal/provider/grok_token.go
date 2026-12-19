@@ -125,7 +125,7 @@ func (p *GrokTokenSource) GetAccessToken(ctx context.Context, provider *Record) 
 	if provider == nil {
 		return "", errors.New("provider is nil")
 	}
-	if provider.Platform != PlatformGrok || provider.Type != ProviderTypeOAuth {
+	if provider.Platform != capability.PlatformGrok || provider.Type != capability.ProviderTypeOAuth {
 		return "", errors.New("not a grok oauth provider")
 	}
 	selectedProxyID := CloneGrokProxyID(provider.ProxyID)
@@ -273,7 +273,7 @@ func (p *GrokTokenSource) GetAccessTokenForManualTest(ctx context.Context, provi
 	if provider == nil {
 		return "", errors.New("provider is nil")
 	}
-	if provider.Platform != PlatformGrok || provider.Type != ProviderTypeOAuth {
+	if provider.Platform != capability.PlatformGrok || provider.Type != capability.ProviderTypeOAuth {
 		return "", errors.New("not a grok oauth provider")
 	}
 	if provider.ProxyID != nil && provider.Proxy == nil {

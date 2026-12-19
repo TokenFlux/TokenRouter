@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // quota_auto_pause_test.go verifies OAuth snapshot identity checks, shared
@@ -22,8 +24,8 @@ func TestEvaluateQuotaAutoPauseForRecord_ChecksOAuthIdentity(t *testing.T) {
 	}())
 
 	mismatched := &Record{
-		Platform: PlatformOpenAI,
-		Type:     ProviderTypeOAuth,
+		Platform: capability.PlatformOpenAI,
+		Type:     capability.ProviderTypeOAuth,
 		Credentials: map[string]any{
 			"email":              "new@example.com",
 			"chatgpt_account_id": "acct-new",
@@ -43,8 +45,8 @@ func TestEvaluateQuotaAutoPauseForRecord_ChecksOAuthIdentity(t *testing.T) {
 	require.Empty(t, decision.Window)
 
 	matching := &Record{
-		Platform: PlatformOpenAI,
-		Type:     ProviderTypeOAuth,
+		Platform: capability.PlatformOpenAI,
+		Type:     capability.ProviderTypeOAuth,
 		Credentials: map[string]any{
 			"email":              "same@example.com",
 			"chatgpt_account_id": "acct-same",
@@ -78,13 +80,13 @@ func TestEvaluateQuotaAutoPause_RespectsSharedResetAndStaleness(t *testing.T) {
 		"codex_7d_used_percent":        85.0,
 		"codex_7d_reset_after_seconds": 3600,
 	}
-	paused, decision := EvaluateQuotaAutoPause(PlatformOpenAI, extra, settings, now)
+	paused, decision := EvaluateQuotaAutoPause(capability.PlatformOpenAI, extra, settings, now)
 	require.True(t, paused)
 	require.Equal(t, "7d", decision.Window)
 
 	// Elapsed relative reset clears 7d as well.
 	extra["codex_7d_reset_after_seconds"] = 60
-	paused, _ = EvaluateQuotaAutoPause(PlatformOpenAI, extra, settings, now)
+	paused, _ = EvaluateQuotaAutoPause(capability.PlatformOpenAI, extra, settings, now)
 	require.False(t, paused)
 
 	// Stale observation suppresses pause even with future reset.
@@ -93,7 +95,7 @@ func TestEvaluateQuotaAutoPause_RespectsSharedResetAndStaleness(t *testing.T) {
 		"codex_5h_used_percent":  100.0,
 		"codex_5h_reset_at":      now.Add(2 * time.Hour).Format(time.RFC3339),
 	}
-	paused, _ = EvaluateQuotaAutoPause(PlatformOpenAI, stale, settings, now)
+	paused, _ = EvaluateQuotaAutoPause(capability.PlatformOpenAI, stale, settings, now)
 	require.False(t, paused)
 
 	// Explicit disable flag exempts 5h without disabling 7d.
@@ -102,7 +104,7 @@ func TestEvaluateQuotaAutoPause_RespectsSharedResetAndStaleness(t *testing.T) {
 		"codex_5h_used_percent":  100.0,
 		"codex_7d_used_percent":  82.0,
 	}
-	paused, decision = EvaluateQuotaAutoPause(PlatformOpenAI, disabled, settings, now)
+	paused, decision = EvaluateQuotaAutoPause(capability.PlatformOpenAI, disabled, settings, now)
 	require.True(t, paused)
 	require.Equal(t, "7d", decision.Window)
 }

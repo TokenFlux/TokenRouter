@@ -28,11 +28,6 @@ const (
 	// TextRouteModeForceChatCompletions selects Chat Completions.
 	TextRouteModeForceChatCompletions TextRouteMode = "force_chat_completions"
 
-	// Text protocol aliases share the wire identifiers used by protocol/openai,
-	// allowing callers to compare endpoint preferences with the selected upstream route.
-	TextProtocolChatCompletions = openai.TextProtocolChatCompletions
-	TextProtocolResponses       = openai.TextProtocolResponses
-
 	// Extra keys separate endpoint policy from HTTP continuation capability. The
 	// latter requires a boolean value and does not change endpoint preference resolution.
 	// ExtraKeyTextRouteMode stores the administrator's text routing policy.
@@ -43,9 +38,6 @@ const (
 
 // TextRouteMode selects the upstream protocol for ordinary text requests.
 type TextRouteMode string
-
-// TextProtocol aliases the text protocol identifiers defined by protocol/openai.
-type TextProtocol = openai.TextProtocol
 
 // NormalizeTextRouteMode resolves an exact configured mode or the preference
 // preserving default. Empty, unrecognized, differently cased, and padded strings
@@ -97,18 +89,18 @@ func ResolveResponsesContinuationSupported(extra map[string]any) bool {
 // rule. Stored probe statuses and the continuation switch do not alter selection,
 // so observations cannot silently replace an administrator's endpoint policy.
 // Callers separately apply protocol capability and continuation eligibility checks.
-func ResolveUpstreamTextProtocol(extra map[string]any, preferred TextProtocol) TextProtocol {
+func ResolveUpstreamTextProtocol(extra map[string]any, preferred openai.TextProtocol) openai.TextProtocol {
 	switch ResolveTextRouteMode(extra) {
 	case TextRouteModeForceResponses:
-		return TextProtocolResponses
+		return openai.TextProtocolResponses
 	case TextRouteModeForceChatCompletions:
-		return TextProtocolChatCompletions
+		return openai.TextProtocolChatCompletions
 	}
 
 	// A caller without an exact Chat preference uses Responses as the text
 	// endpoint, including unknown identifiers after a missing or invalid administrator mode.
-	if preferred == TextProtocolChatCompletions {
-		return TextProtocolChatCompletions
+	if preferred == openai.TextProtocolChatCompletions {
+		return openai.TextProtocolChatCompletions
 	}
-	return TextProtocolResponses
+	return openai.TextProtocolResponses
 }

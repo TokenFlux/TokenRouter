@@ -18,6 +18,7 @@ import (
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
 // videoDiagnosticUsageWriter accepts rows while retaining the real completion
@@ -69,12 +70,12 @@ func TestCompletionCaptureKeepsTurnTimeAndIndependentInputs(t *testing.T) {
 // interface with one containing a typed nil API Key service. Both Messages and
 // OpenAI capture record capability presence rather than invoking that service.
 func TestCompletionCapturePreservesQuotaCapabilityPresence(t *testing.T) {
-	var absent QuotaUpdater
+	var absent completion.AuthInvalidator
 	var typedNil *apikey.APIKeyService
 	for _, tc := range []struct {
-		name  string       // quota interface presence case
-		value QuotaUpdater // supplied quota capability interface
-		want  bool         // expected quota capability presence
+		name  string                     // quota interface presence case
+		value completion.AuthInvalidator // supplied quota capability interface
+		want  bool                       // expected quota capability presence
 	}{{"absent", absent, false}, {"typed-nil", typedNil, true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.want, CaptureMessages(context.Background(), &MessagesCapture{APIKeyService: tc.value}).QuotaUpdates)
@@ -274,7 +275,7 @@ func TestCompletionMediaRetriesUseCapturedDispatch(t *testing.T) {
 }
 
 // Create acknowledges fixture rows without changing their configured upstream ID.
-func (videoDiagnosticUsageWriter) Create(context.Context, *completion.UsageLog) (bool, error) {
+func (videoDiagnosticUsageWriter) Create(context.Context, *usage.UsageLog) (bool, error) {
 	return true, nil
 }
 
@@ -299,7 +300,7 @@ func TestVideoUsageKeepsOneDiagnosticID(t *testing.T) {
 	target := &providercore.Record{ID: 7, Extra: map[string]any{providercore.ProviderExtraUpstreamRequestIDHeader: "X-Custom"}}
 	input := CaptureOpenAI(ctx, &OpenAICapture{Provider: target, Result: &gatewayexecution.Observation{RequestAttempt: telemetry.RequestAttemptFromContext(exchange), RequestID: "grok-video:task", ResponseID: "task", ModelIdentity: gatewayexecution.ModelIdentity{Model: "video"}, VideoResult: gatewayexecution.VideoResult{VideoCount: 1}, UpstreamHeaders: headers}})
 	recorder := completion.NewRecorder(completion.Dependencies{Logs: videoDiagnosticUsageWriter{}, RequestRecords: observe}, completion.RecorderOptions{})
-	row := &completion.UsageLog{RequestID: input.RequestID, BillingKey: input.BillingKey, ProviderID: 7, UpstreamRequestID: input.Result.UpstreamRequestID}
+	row := &usage.UsageLog{RequestID: input.RequestID, BillingKey: input.BillingKey, ProviderID: 7, UpstreamRequestID: input.Result.UpstreamRequestID}
 	completion.WrapTaskContext(ctx, func(worker context.Context) { recorder.WriteUsage(worker, row, "review") })(t.Context())
 	t.Logf("video aliases: %+v", records[input.RequestID].Aliases)
 	require.Equal(t, full[:128], *row.UpstreamRequestID)

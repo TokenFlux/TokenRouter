@@ -35,11 +35,11 @@ type mockClaudeOAuthClient struct {
 	// exchangeCodeFunc supplies token exchange and receives the setup-token
 	// flag. A nil callback makes exchange panic rather than returning a
 	// fabricated token response.
-	exchangeCodeFunc func(ctx context.Context, code, codeVerifier, state, proxyURL string, isSetupToken bool) (*oauth.TokenResponse, error)
+	exchangeCodeFunc func(ctx context.Context, code, codeVerifier, state, proxyURL string, isSetupToken bool) (*protocolanthropic.OAuthTokenResponse, error)
 	// refreshTokenFunc supplies token refresh with the selected proxy URL. A
 	// nil callback makes refresh panic, so callers configure the exercised
 	// exchange path.
-	refreshTokenFunc func(ctx context.Context, refreshToken, proxyURL string) (*oauth.TokenResponse, error)
+	refreshTokenFunc func(ctx context.Context, refreshToken, proxyURL string) (*protocolanthropic.OAuthTokenResponse, error)
 }
 
 // mockProxyRepoForOAuth supports exact configured lookup and rejects unused
@@ -211,7 +211,7 @@ func TestOAuthService_ExchangeCode_Success(t *testing.T) {
 
 	exchangeCalled := false
 	client := &mockClaudeOAuthClient{
-		exchangeCodeFunc: func(ctx context.Context, code, codeVerifier, state, proxyURL string, isSetupToken bool) (*oauth.TokenResponse, error) {
+		exchangeCodeFunc: func(ctx context.Context, code, codeVerifier, state, proxyURL string, isSetupToken bool) (*protocolanthropic.OAuthTokenResponse, error) {
 			exchangeCalled = true
 			if code != "auth-code-123" {
 				t.Errorf("code 不匹配: got=%q", code)
@@ -219,7 +219,7 @@ func TestOAuthService_ExchangeCode_Success(t *testing.T) {
 			if isSetupToken {
 				t.Error("isSetupToken 应为 false（ScopeOAuth）")
 			}
-			return &oauth.TokenResponse{
+			return &protocolanthropic.OAuthTokenResponse{
 				AccessToken:  "access-token-abc",
 				TokenType:    "Bearer",
 				ExpiresIn:    3600,
@@ -291,11 +291,11 @@ func TestOAuthService_ExchangeCode_SetupToken(t *testing.T) {
 	t.Parallel()
 
 	client := &mockClaudeOAuthClient{
-		exchangeCodeFunc: func(ctx context.Context, code, codeVerifier, state, proxyURL string, isSetupToken bool) (*oauth.TokenResponse, error) {
+		exchangeCodeFunc: func(ctx context.Context, code, codeVerifier, state, proxyURL string, isSetupToken bool) (*protocolanthropic.OAuthTokenResponse, error) {
 			if !isSetupToken {
 				t.Error("isSetupToken 应为 true（ScopeInference）")
 			}
-			return &oauth.TokenResponse{
+			return &protocolanthropic.OAuthTokenResponse{
 				AccessToken: "setup-token",
 				TokenType:   "Bearer",
 				ExpiresIn:   3600,
@@ -333,7 +333,7 @@ func TestOAuthService_ExchangeCode_ClientError(t *testing.T) {
 	t.Parallel()
 
 	client := &mockClaudeOAuthClient{
-		exchangeCodeFunc: func(ctx context.Context, code, codeVerifier, state, proxyURL string, isSetupToken bool) (*oauth.TokenResponse, error) {
+		exchangeCodeFunc: func(ctx context.Context, code, codeVerifier, state, proxyURL string, isSetupToken bool) (*protocolanthropic.OAuthTokenResponse, error) {
 			return nil, fmt.Errorf("upstream error: invalid code")
 		},
 	}
@@ -362,14 +362,14 @@ func TestOAuthService_RefreshToken(t *testing.T) {
 	t.Parallel()
 
 	client := &mockClaudeOAuthClient{
-		refreshTokenFunc: func(ctx context.Context, refreshToken, proxyURL string) (*oauth.TokenResponse, error) {
+		refreshTokenFunc: func(ctx context.Context, refreshToken, proxyURL string) (*protocolanthropic.OAuthTokenResponse, error) {
 			if refreshToken != "my-refresh-token" {
 				t.Errorf("refreshToken 不匹配: got=%q", refreshToken)
 			}
 			if proxyURL != "" {
 				t.Errorf("proxyURL 应为空: got=%q", proxyURL)
 			}
-			return &oauth.TokenResponse{
+			return &protocolanthropic.OAuthTokenResponse{
 				AccessToken:  "new-access-token",
 				TokenType:    "Bearer",
 				ExpiresIn:    7200,
@@ -408,7 +408,7 @@ func TestOAuthService_RefreshToken_Error(t *testing.T) {
 	t.Parallel()
 
 	client := &mockClaudeOAuthClient{
-		refreshTokenFunc: func(ctx context.Context, refreshToken, proxyURL string) (*oauth.TokenResponse, error) {
+		refreshTokenFunc: func(ctx context.Context, refreshToken, proxyURL string) (*protocolanthropic.OAuthTokenResponse, error) {
 			return nil, fmt.Errorf("invalid_grant: token expired")
 		},
 	}
@@ -485,11 +485,11 @@ func TestOAuthService_RefreshProviderToken_Success(t *testing.T) {
 	t.Parallel()
 
 	client := &mockClaudeOAuthClient{
-		refreshTokenFunc: func(ctx context.Context, refreshToken, proxyURL string) (*oauth.TokenResponse, error) {
+		refreshTokenFunc: func(ctx context.Context, refreshToken, proxyURL string) (*protocolanthropic.OAuthTokenResponse, error) {
 			if refreshToken != "provider-refresh-token" {
 				t.Errorf("refreshToken 不匹配: got=%q", refreshToken)
 			}
-			return &oauth.TokenResponse{
+			return &protocolanthropic.OAuthTokenResponse{
 				AccessToken:  "refreshed-access",
 				TokenType:    "Bearer",
 				ExpiresIn:    3600,
@@ -540,11 +540,11 @@ func TestOAuthService_RefreshProviderToken_WithProxy(t *testing.T) {
 	}
 
 	client := &mockClaudeOAuthClient{
-		refreshTokenFunc: func(ctx context.Context, refreshToken, proxyURL string) (*oauth.TokenResponse, error) {
+		refreshTokenFunc: func(ctx context.Context, refreshToken, proxyURL string) (*protocolanthropic.OAuthTokenResponse, error) {
 			if proxyURL != "socks5://user:pass@socks.example.com:1080" {
 				t.Errorf("proxyURL 不匹配: got=%q", proxyURL)
 			}
-			return &oauth.TokenResponse{
+			return &protocolanthropic.OAuthTokenResponse{
 				AccessToken: "refreshed",
 				ExpiresIn:   3600,
 			}, nil
@@ -580,8 +580,8 @@ func TestOAuthService_ExchangeCode_NilOrg(t *testing.T) {
 	t.Parallel()
 
 	client := &mockClaudeOAuthClient{
-		exchangeCodeFunc: func(ctx context.Context, code, codeVerifier, state, proxyURL string, isSetupToken bool) (*oauth.TokenResponse, error) {
-			return &oauth.TokenResponse{
+		exchangeCodeFunc: func(ctx context.Context, code, codeVerifier, state, proxyURL string, isSetupToken bool) (*protocolanthropic.OAuthTokenResponse, error) {
+			return &protocolanthropic.OAuthTokenResponse{
 				AccessToken:  "token-no-org",
 				TokenType:    "Bearer",
 				ExpiresIn:    3600,
@@ -652,7 +652,7 @@ func (m *mockClaudeOAuthClient) GetAuthorizationCode(ctx context.Context, sessio
 // its callback. A missing callback panics. Returned token response ownership
 // and error behavior belong to the configured test function invoked with those
 // exact inputs.
-func (m *mockClaudeOAuthClient) ExchangeCodeForToken(ctx context.Context, code, codeVerifier, state, proxyURL string, isSetupToken bool) (*oauth.TokenResponse, error) {
+func (m *mockClaudeOAuthClient) ExchangeCodeForToken(ctx context.Context, code, codeVerifier, state, proxyURL string, isSetupToken bool) (*protocolanthropic.OAuthTokenResponse, error) {
 	if m.exchangeCodeFunc != nil {
 		return m.exchangeCodeFunc(ctx, code, codeVerifier, state, proxyURL, isSetupToken)
 	}
@@ -663,7 +663,7 @@ func (m *mockClaudeOAuthClient) ExchangeCodeForToken(ctx context.Context, code, 
 // callback. It panics when that callback is absent. Returned token data and
 // errors are passed directly to the tested core conversion path without
 // fixture rewriting.
-func (m *mockClaudeOAuthClient) RefreshToken(ctx context.Context, refreshToken, proxyURL string) (*oauth.TokenResponse, error) {
+func (m *mockClaudeOAuthClient) RefreshToken(ctx context.Context, refreshToken, proxyURL string) (*protocolanthropic.OAuthTokenResponse, error) {
 	if m.refreshTokenFunc != nil {
 		return m.refreshTokenFunc(ctx, refreshToken, proxyURL)
 	}

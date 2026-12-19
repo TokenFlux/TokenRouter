@@ -26,6 +26,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
@@ -46,7 +48,7 @@ type contextSensitiveGatewayCache struct {
 // public request. The second turn retains the upstream identifier only for an
 // owned, eligible provider binding, in both basic and advanced scheduler modes.
 func TestOpenCodePublicResponsesContinuation(t *testing.T) {
-	for _, mode := range []routing.GroupSchedulerType{routing.GroupSchedulerTypeBasic, routing.GroupSchedulerTypeAdvanced} {
+	for _, mode := range []accessview.GroupSchedulerType{accessview.GroupSchedulerTypeBasic, accessview.GroupSchedulerTypeAdvanced} {
 		for _, scenario := range []string{"owned", "unknown", "foreign owner", "unavailable provider", "missing affinity", "converted chat", "converted messages", "converted gemini"} {
 			t.Run(string(mode)+"/"+scenario, func(t *testing.T) {
 				observed := make(chan openCodeHTTPExchange, 2)
@@ -74,8 +76,8 @@ func TestOpenCodePublicResponsesContinuation(t *testing.T) {
 				cfg.Security.URLAllowlist.AllowInsecureHTTP = true
 				cfg.Gateway.Failover.MaxProviderSwitches = 2
 				record := &provider.Record{
-					ID: 31, Name: "OpenCode", Platform: provider.PlatformOpenCode,
-					Type: provider.ProviderTypeAPIKey, Status: "active", Schedulable: true,
+					ID: 31, Name: "OpenCode", Platform: capability.PlatformOpenCode,
+					Type: capability.ProviderTypeAPIKey, Status: "active", Schedulable: true,
 					Priority: 1, Concurrency: 1, GroupIDs: []int64{groupID},
 					Credentials: map[string]any{
 						"api_key": "upstream-secret", "base_url": upstream.URL,
@@ -142,7 +144,7 @@ func TestOpenCodePublicResponsesContinuation(t *testing.T) {
 				// its source, so rejected continuations cannot pass by selecting this alternative.
 				alternative := provider.CloneRecord(record)
 				alternative.ID = 32
-				alternative.Platform = provider.PlatformOpenAI
+				alternative.Platform = capability.PlatformOpenAI
 				alternative.Credentials["api_key"] = "other-upstream-secret"
 				providers.values = append(providers.values, *gatewayprovider.NewExecutionProvider(alternative))
 				second := send(fmt.Sprintf(`{"model":"gpt-5.4","input":"continue","previous_response_id":%q,"store":true,"stream":false}`, previous))
@@ -206,7 +208,7 @@ func TestOpenAIAPIKeyPublicResponsesContinuationRequiresExplicitSwitch(t *testin
 				Name:             "OpenAI",
 				Status:           "active",
 				RateMultiplier:   1,
-				SchedulerType:    routing.GroupSchedulerTypeBasic,
+				SchedulerType:    accessview.GroupSchedulerTypeBasic,
 				AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
 			}
 			cfg := &config.Config{}
@@ -215,8 +217,8 @@ func TestOpenAIAPIKeyPublicResponsesContinuationRequiresExplicitSwitch(t *testin
 			cfg.Gateway.Failover.MaxProviderSwitches = 2
 
 			primary := &provider.Record{
-				ID: 41, Name: "OpenAI Primary", Platform: provider.PlatformOpenAI,
-				Type: provider.ProviderTypeAPIKey, Status: "active", Schedulable: true,
+				ID: 41, Name: "OpenAI Primary", Platform: capability.PlatformOpenAI,
+				Type: capability.ProviderTypeAPIKey, Status: "active", Schedulable: true,
 				Priority: 1, Concurrency: 1, GroupIDs: []int64{groupID},
 				Credentials: map[string]any{
 					"api_key":            "sk-primary",
@@ -343,7 +345,7 @@ func TestOpenAIResponsesInputTokensContinuation(t *testing.T) {
 				Name:             "OpenAI Count",
 				Status:           "active",
 				RateMultiplier:   1,
-				SchedulerType:    routing.GroupSchedulerTypeBasic,
+				SchedulerType:    accessview.GroupSchedulerTypeBasic,
 				AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
 			}
 			cfg := &config.Config{}
@@ -352,8 +354,8 @@ func TestOpenAIResponsesInputTokensContinuation(t *testing.T) {
 			cfg.Gateway.Failover.MaxProviderSwitches = 2
 
 			primary := &provider.Record{
-				ID: 51, Name: "OpenAI Count Primary", Platform: provider.PlatformOpenAI,
-				Type: provider.ProviderTypeAPIKey, Status: "active", Schedulable: true,
+				ID: 51, Name: "OpenAI Count Primary", Platform: capability.PlatformOpenAI,
+				Type: capability.ProviderTypeAPIKey, Status: "active", Schedulable: true,
 				Priority: 1, Concurrency: 1, GroupIDs: []int64{groupID},
 				Credentials: map[string]any{
 					"api_key":            "sk-count-primary",
@@ -488,7 +490,7 @@ func TestOpenAIResponsesContinuation_ClientDisconnectAfterResponseID(t *testing.
 			Name:             "OpenAI",
 			Status:           "active",
 			RateMultiplier:   1,
-			SchedulerType:    routing.GroupSchedulerTypeBasic,
+			SchedulerType:    accessview.GroupSchedulerTypeBasic,
 			AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
 		}
 		cfg := &config.Config{}
@@ -499,8 +501,8 @@ func TestOpenAIResponsesContinuation_ClientDisconnectAfterResponseID(t *testing.
 		primary := &provider.Record{
 			ID:          71,
 			Name:        "OpenAI Primary",
-			Platform:    provider.PlatformOpenAI,
-			Type:        provider.ProviderTypeAPIKey,
+			Platform:    capability.PlatformOpenAI,
+			Type:        capability.ProviderTypeAPIKey,
 			Status:      "active",
 			Schedulable: true,
 			Priority:    1,
@@ -656,7 +658,7 @@ func TestOpenAIResponsesContinuation_ClientDisconnectAfterResponseID(t *testing.
 			Name:             "OpenAI Failover",
 			Status:           "active",
 			RateMultiplier:   1,
-			SchedulerType:    routing.GroupSchedulerTypeBasic,
+			SchedulerType:    accessview.GroupSchedulerTypeBasic,
 			AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
 		}
 		cfg := &config.Config{}
@@ -667,8 +669,8 @@ func TestOpenAIResponsesContinuation_ClientDisconnectAfterResponseID(t *testing.
 		first := &provider.Record{
 			ID:          81,
 			Name:        "OpenAI First",
-			Platform:    provider.PlatformOpenAI,
-			Type:        provider.ProviderTypeAPIKey,
+			Platform:    capability.PlatformOpenAI,
+			Type:        capability.ProviderTypeAPIKey,
 			Status:      "active",
 			Schedulable: true,
 			Priority:    1,

@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
@@ -41,7 +42,7 @@ type TestRun struct {
 	Headers http.Header
 	// RequestedProtocol selects the OpenAI API-key text route when nonempty.
 	// Otherwise Execute uses the record's resolved text protocol.
-	RequestedProtocol provider.TextProtocol
+	RequestedProtocol openai.TextProtocol
 	// TaskRecoveryTried records a task replay in this synchronous run. Recovery
 	// paths consult it to allow one retry and suppress another test_start event.
 	TaskRecoveryTried bool

@@ -223,7 +223,7 @@ func (a *geminiExecutionAdapter) Recover(ctx context.Context, in conversation.Ge
 		},
 
 		CleanSignatures: func(body []byte) []byte {
-			return protocolgemini.CleanNativeThoughtSignatures(body, protocolgemini.DummyThoughtSignature)
+			return protocolgemini.CleanNativeThoughtSignatures(body, protocol.DummyThoughtSignature)
 		},
 		ReadErrorBody: a.s.readUpstreamErrorBody,
 		ErrorDetail:   a.s.getUpstreamErrorDetail,

@@ -26,6 +26,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 	settingstestkit "github.com/TokenFlux/TokenRouter/internal/settings/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 const (
@@ -1721,7 +1722,7 @@ func TestHandleGrokProviderUpstreamErrorPoolModeSkipsDefaultLocalState(t *testin
 
 			if tt.statusCode == http.StatusTooManyRequests {
 				require.Equal(t, 1, repo.updateCalls)
-				stored, ok := provider.Record.Extra[grokQuotaSnapshotExtraKey].(*grok.QuotaSnapshot)
+				stored, ok := provider.Record.Extra[grokQuotaSnapshotExtraKey].(*usageview.QuotaSnapshot)
 				require.True(t, ok)
 				require.NotNil(t, stored.RetryAfterSeconds)
 				require.Equal(t, 60, *stored.RetryAfterSeconds)
@@ -1749,7 +1750,7 @@ func TestUpdateGrokUsageSnapshotPoolModeExhaustedSuccessIsObservationOnly(t *tes
 	require.Equal(t, 1, repo.updateCalls)
 	require.Zero(t, repo.rateLimitedCalls)
 	require.False(t, svc.Runtime.Blocked(provider.Record.ID, func() string { return providercore.RefreshCredentialIdentity(provider.View()) }))
-	stored, ok := provider.Record.Extra[grokQuotaSnapshotExtraKey].(*grok.QuotaSnapshot)
+	stored, ok := provider.Record.Extra[grokQuotaSnapshotExtraKey].(*usageview.QuotaSnapshot)
 	require.True(t, ok)
 	require.NotNil(t, stored.Requests)
 	require.NotNil(t, stored.Requests.Remaining)
@@ -2104,7 +2105,7 @@ func TestHandleGrokProviderUpstreamError429UsesFallbackReset(t *testing.T) {
 func TestGrokRateLimitResetAtForProviderEscalatesRepeated429s(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	retryAfter := 45
-	snapshot := &grok.QuotaSnapshot{
+	snapshot := &usageview.QuotaSnapshot{
 		StatusCode:        http.StatusTooManyRequests,
 		RetryAfterSeconds: &retryAfter,
 		UpdatedAt:         now.Format(time.RFC3339),
@@ -2162,7 +2163,7 @@ func TestGrokRateLimitResetAtForProviderPreservesAuthoritativeAndQuietRecovery(t
 			RateLimitResetAt: &previousReset,
 		},
 	}
-	snapshot := &grok.QuotaSnapshot{
+	snapshot := &usageview.QuotaSnapshot{
 		StatusCode:        http.StatusTooManyRequests,
 		RetryAfterSeconds: &retryAfter,
 		UpdatedAt:         now.Format(time.RFC3339),
@@ -2174,7 +2175,7 @@ func TestGrokRateLimitResetAtForProviderPreservesAuthoritativeAndQuietRecovery(t
 
 	authoritativeReset := now.Add(2 * time.Hour)
 	remaining := int64(0)
-	snapshot.Requests = &grok.QuotaWindow{Remaining: &remaining, ResetUnix: grokInt64PtrForTest(authoritativeReset.Unix())}
+	snapshot.Requests = &usageview.QuotaWindow{Remaining: &remaining, ResetUnix: grokInt64PtrForTest(authoritativeReset.Unix())}
 	recentReset := now.Add(-time.Second)
 	recentLimited := recentReset.Add(-grokRateLimitSustainedCooldown)
 	provider.Record.RateLimitResetAt = &recentReset
@@ -2203,7 +2204,7 @@ func TestGrokRateLimitResetAtForProviderLeavesAPIKey429PolicyUnchanged(t *testin
 			RateLimitResetAt: &previousReset,
 		},
 	}
-	snapshot := &grok.QuotaSnapshot{
+	snapshot := &usageview.QuotaSnapshot{
 		StatusCode:        http.StatusTooManyRequests,
 		RetryAfterSeconds: &retryAfter,
 		UpdatedAt:         now.Format(time.RFC3339),
@@ -2222,11 +2223,11 @@ func TestGrokRateLimitResetAtUsesFutureWindowAfterRetryAfterExpires(t *testing.T
 	observedAt := now.Add(-2 * time.Minute)
 	windowReset := now.Add(15 * time.Minute)
 	retryAfter := 30
-	snapshot := &grok.QuotaSnapshot{
+	snapshot := &usageview.QuotaSnapshot{
 		StatusCode:        http.StatusTooManyRequests,
 		UpdatedAt:         observedAt.Format(time.RFC3339),
 		RetryAfterSeconds: &retryAfter,
-		Requests: &grok.QuotaWindow{
+		Requests: &usageview.QuotaWindow{
 			Limit:     grokInt64PtrForTest(10),
 			Remaining: grokInt64PtrForTest(0),
 			ResetUnix: grokInt64PtrForTest(windowReset.Unix()),
@@ -2280,18 +2281,18 @@ func TestUpdateGrokUsageSnapshotExhaustedSuccessBypassesThrottleAndSetsRateLimit
 	now := time.Now()
 
 	// Consume the ordinary snapshot write allowance first.
-	svc.StoreSnapshot(context.Background(), provider.View(), &grok.QuotaSnapshot{
+	svc.StoreSnapshot(context.Background(), provider.View(), &usageview.QuotaSnapshot{
 		StatusCode: http.StatusOK,
-		Requests: &grok.QuotaWindow{
+		Requests: &usageview.QuotaWindow{
 			Limit:     grokInt64PtrForTest(10),
 			Remaining: grokInt64PtrForTest(9),
 		},
 		UpdatedAt: now.UTC().Format(time.RFC3339),
 	}, true, "")
 	resetAt := now.Add(30 * time.Minute).Truncate(time.Second)
-	svc.StoreSnapshot(context.Background(), provider.View(), &grok.QuotaSnapshot{
+	svc.StoreSnapshot(context.Background(), provider.View(), &usageview.QuotaSnapshot{
 		StatusCode: http.StatusOK,
-		Requests: &grok.QuotaWindow{
+		Requests: &usageview.QuotaWindow{
 			Limit:     grokInt64PtrForTest(10),
 			Remaining: grokInt64PtrForTest(0),
 			ResetUnix: grokInt64PtrForTest(resetAt.Unix()),
@@ -2316,9 +2317,9 @@ func TestUpdateGrokUsageSnapshotAvailableSuccessDoesNotSetRateLimited(t *testing
 	svc := newGrokHealthForTest(repo, nil)
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 66, Platform: capability.PlatformGrok, Type: capability.ProviderTypeOAuth}}
 
-	svc.StoreSnapshot(context.Background(), provider.View(), &grok.QuotaSnapshot{
+	svc.StoreSnapshot(context.Background(), provider.View(), &usageview.QuotaSnapshot{
 		StatusCode: http.StatusOK,
-		Requests: &grok.QuotaWindow{
+		Requests: &usageview.QuotaWindow{
 			Limit:     grokInt64PtrForTest(10),
 			Remaining: grokInt64PtrForTest(1),
 		},
@@ -2416,9 +2417,9 @@ func TestUpdateGrokUsageSnapshotExhaustedSuccessWithoutResetUsesFallback(t *test
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 67, Platform: capability.PlatformGrok, Type: capability.ProviderTypeOAuth}}
 	before := time.Now()
 
-	svc.StoreSnapshot(context.Background(), provider.View(), &grok.QuotaSnapshot{
+	svc.StoreSnapshot(context.Background(), provider.View(), &usageview.QuotaSnapshot{
 		StatusCode: http.StatusOK,
-		Tokens: &grok.QuotaWindow{
+		Tokens: &usageview.QuotaWindow{
 			Limit:     grokInt64PtrForTest(2_000_000),
 			Remaining: grokInt64PtrForTest(0),
 		},
@@ -2427,7 +2428,7 @@ func TestUpdateGrokUsageSnapshotExhaustedSuccessWithoutResetUsesFallback(t *test
 
 	require.Equal(t, 1, repo.rateLimitedCalls)
 	require.WithinDuration(t, before.Add(grokRateLimitFallbackCooldown), repo.lastRateLimitResetAt, time.Second)
-	stored, ok := repo.updates[provider.Record.ID][grokQuotaSnapshotExtraKey].(*grok.QuotaSnapshot)
+	stored, ok := repo.updates[provider.Record.ID][grokQuotaSnapshotExtraKey].(*usageview.QuotaSnapshot)
 	require.True(t, ok)
 	require.NotNil(t, stored.Tokens.ResetUnix)
 	paused, _ := providercore.GrokQuotaWindowAutoPause("tokens", stored.Tokens, before.Add(time.Second))

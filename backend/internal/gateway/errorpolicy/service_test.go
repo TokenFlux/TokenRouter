@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/egress"
 )
 
 // mockErrorPassthroughRepo retains serial rule pointers and supplies preset
@@ -938,7 +940,7 @@ func TestErrorPassthroughRule_Validate(t *testing.T) {
 			err := tt.rule.Validate()
 			if tt.expectError {
 				require.Error(t, err)
-				validationErr, ok := err.(*ValidationError)
+				validationErr, ok := err.(*egress.ValidationError)
 				require.True(t, ok, "应该返回 ValidationError")
 				assert.Equal(t, tt.errorField, validationErr.Field)
 			} else {

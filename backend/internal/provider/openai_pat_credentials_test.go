@@ -41,7 +41,7 @@ func TestNormalizeOpenAIPersonalAccessTokenCredentialsRemovesOAuthFields(t *test
 	got := NormalizeOpenAIPersonalAccessTokenCredentials(provider, nil, credentials)
 
 	require.Equal(t, "at-test-token", got["access_token"])
-	require.Equal(t, OpenAIAuthModePersonalAccessToken, got["auth_mode"])
+	require.Equal(t, capability.OpenAIAuthModePersonalAccessToken, got["auth_mode"])
 	require.Equal(t, "personal_access_token", got["openai_auth_mode"])
 	require.Equal(t, "Bearer", got["token_type"])
 	require.NotContains(t, got, "refresh_token")

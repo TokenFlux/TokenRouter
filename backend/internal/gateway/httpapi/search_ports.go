@@ -24,6 +24,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/search/contract"
 	"github.com/TokenFlux/TokenRouter/internal/server/clientip"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 )
 
 // search_ports.go connects standalone search admission, selected-provider
@@ -86,7 +87,7 @@ type SearchPorts struct {
 	// Keys enables Key quota updates in CaptureMessages when present. Nil leaves
 	// that captured update flag disabled while other recording fields remain
 	// available.
-	Keys     gatewaycapture.QuotaUpdater
+	Keys     completion.AuthInvalidator
 	Recorder *completion.Recorder // captured search completion recorder
 	// Workers optionally accepts captured recording tasks. Mandatory rejected
 	// work runs inline through completion submission; a nil pool also selects
@@ -123,7 +124,7 @@ func (p SearchPorts) DefaultModel() string { return gatewaycapture.GrokStandalon
 // twenty, and WebSearch keeps the optional original request field for native
 // builders.
 func (p SearchPorts) NormalizeMaxResults(n int) int {
-	return gatewaycapture.GrokStandaloneSearchMaxResults(n)
+	return grok.NormalizeGrokWebSearchMaxResults(n)
 }
 
 // Access reads the authenticated Key and supplies standalone group

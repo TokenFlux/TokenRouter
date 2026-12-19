@@ -169,7 +169,7 @@ func (s *editorRepoStub) Create(_ context.Context, provider *providercore.Record
 func (s *editorRepoStub) GetByID(_ context.Context, id int64) (*providercore.Record, error) {
 	acc, ok := s.providers[id]
 	if !ok {
-		return nil, providercore.ErrProviderNotFound
+		return nil, billing.ErrProviderNotFound
 	}
 	return providercore.CloneRecord(acc), nil
 }
@@ -209,7 +209,7 @@ func (s *editorRepoStub) ExistsByID(_ context.Context, id int64) (bool, error) {
 // indexes share the same saved clone address.
 func (s *editorRepoStub) Update(_ context.Context, provider *providercore.Record) error {
 	if _, ok := s.providers[provider.ID]; !ok {
-		return providercore.ErrProviderNotFound
+		return billing.ErrProviderNotFound
 	}
 	cp := *providercore.CloneRecord(provider)
 	// Both lookup paths point at this one saved clone. Update and Delete keep
@@ -324,7 +324,7 @@ func (r *providerServiceTestRepo) GetByID(_ context.Context, id int64) (*provide
 	defer r.mu.Unlock()
 	provider := r.providers[id]
 	if provider == nil {
-		return nil, providercore.ErrProviderNotFound
+		return nil, billing.ErrProviderNotFound
 	}
 	clone := *provider
 	clone.Credentials = providercore.CRSMergeMap(nil, provider.Credentials)
@@ -356,7 +356,7 @@ func (r *providerServiceTestRepo) UpdateExtra(_ context.Context, id int64, updat
 	defer r.mu.Unlock()
 	provider := r.providers[id]
 	if provider == nil {
-		return providercore.ErrProviderNotFound
+		return billing.ErrProviderNotFound
 	}
 	if provider.Extra == nil {
 		provider.Extra = make(map[string]any)

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // importProbeLifecyclePort holds quota work across cancellation for scheduler
@@ -106,7 +107,7 @@ func TestImportProbesStopCancelsPendingAndWaits(t *testing.T) {
 	queue := NewGrokImportProbeScheduler(GrokImportProbeOptions{Concurrency: 1})
 	require.Zero(t, queue.workers)
 	require.Zero(t, p.calls.Load())
-	value := ProviderSnapshot{ID: 1, Platform: PlatformGrok, Type: ProviderTypeOAuth}
+	value := ProviderSnapshot{ID: 1, Platform: capability.PlatformGrok, Type: capability.ProviderTypeOAuth}
 	queue.Schedule(p, &value)
 	waitUsageSignal(t, p.started)
 	value.ID = 2
@@ -133,7 +134,7 @@ func TestImportProbesStopCancelsPendingAndWaits(t *testing.T) {
 func TestImportProbesStopReportsNonCooperativeExecution(t *testing.T) {
 	p := &importProbeLifecyclePort{started: make(chan struct{}), cancelled: make(chan struct{}), release: make(chan struct{}), ignore: true}
 	queue := NewGrokImportProbeScheduler(GrokImportProbeOptions{Concurrency: 1})
-	queue.Schedule(p, &ProviderSnapshot{ID: 1, Platform: PlatformGrok, Type: ProviderTypeOAuth})
+	queue.Schedule(p, &ProviderSnapshot{ID: 1, Platform: capability.PlatformGrok, Type: capability.ProviderTypeOAuth})
 	waitUsageSignal(t, p.started)
 	// Expire shutdown before the test releases the deliberately noncooperative query.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
@@ -271,8 +272,8 @@ func snapshotGrokImportProbeScheduler(s *grokImportProbeScheduler) grokImportPro
 func newGrokOAuthImportProvider(id int64) *ProviderSnapshot {
 	return &ProviderSnapshot{
 		ID:       id,
-		Platform: PlatformGrok,
-		Type:     ProviderTypeOAuth,
+		Platform: capability.PlatformGrok,
+		Type:     capability.ProviderTypeOAuth,
 	}
 }
 
@@ -447,8 +448,8 @@ func TestGrokImportProbeSchedulerSkipsMissingServiceAndNonGrokProviders(t *testi
 	prober := newGrokImportProbeStub(1)
 
 	scheduler.Schedule(nil, newGrokOAuthImportProvider(301))
-	scheduler.Schedule(prober, &ProviderSnapshot{ID: 302, Platform: PlatformOpenAI, Type: ProviderTypeOAuth})
-	scheduler.Schedule(prober, &ProviderSnapshot{ID: 303, Platform: PlatformGrok, Type: ProviderTypeAPIKey})
+	scheduler.Schedule(prober, &ProviderSnapshot{ID: 302, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth})
+	scheduler.Schedule(prober, &ProviderSnapshot{ID: 303, Platform: capability.PlatformGrok, Type: capability.ProviderTypeAPIKey})
 
 	// Observe rejected inputs during a bounded interval while the recorded call
 	// map separately confirms that no eligible query was admitted by this scenario.

@@ -16,6 +16,7 @@ import (
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
 	claude "github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/bedrock"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/vertex"
@@ -200,7 +201,7 @@ func (s *AnthropicProviderTest) Execute(c *TestRun, value *providercore.Record, 
 // method closes its response and attempts provider error persistence for
 // forbidden replies before emitting the probe failure.
 func (s *AnthropicProviderTest) executeVertex(c *TestRun, ctx context.Context, value *providercore.Record, testModelID string, prompt string) error {
-	if mappedModel, matched := providercore.ResolveMappedModel(providercore.ResolveModelMapping(value, ModelDefaults()), testModelID); matched {
+	if mappedModel, matched := modelmap.ResolveTrimmedFallback(providercore.ResolveModelMapping(value, ModelDefaults()), testModelID); matched {
 		testModelID = mappedModel
 	} else {
 		// An unmapped Claude ID needs Vertex's service spelling for its resource URL.
@@ -435,7 +436,7 @@ func (s *AnthropicProviderTest) resolveTLSProfile(value *providercore.Record) *t
 // Unmatched input is retained, and mapped targets are returned directly so
 // alias chains are not applied repeatedly during preparation.
 func mappedTestModel(value *providercore.Record, model string) string {
-	mapped, _ := providercore.ResolveMappedModel(providercore.ResolveModelMapping(value, ModelDefaults()), model)
+	mapped, _ := modelmap.ResolveTrimmedFallback(providercore.ResolveModelMapping(value, ModelDefaults()), model)
 	return mapped
 }
 

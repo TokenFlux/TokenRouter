@@ -24,7 +24,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // creative_executor.go wires Creative Studio task execution to the shared
@@ -85,11 +84,11 @@ func provideCreativeExecutor(
 			group := routing.CloneGroup(rawGroup)
 			value := &creative.ExecutionGroup{
 				RoutingPolicy: group.RoutingPolicy.Clone(),
-				AllowsProtocol: func(source capability.ProtocolID) bool {
+				AllowsProtocol: func(source protocol.ProtocolID) bool {
 					return group.IsActive() && !group.ClaudeCodeOnly && group.AllowsClientProtocol(source)
 				},
 			}
-			value.ConfigureContext = func(ctx context.Context, route creative.OperationRoute, run creative.CreativeRun, mapped string, intent protocol.ImageIntent) context.Context {
+			value.ConfigureContext = func(ctx context.Context, route gatewayimage.OperationRoute, run creative.CreativeRun, mapped string, intent protocol.ImageIntent) context.Context {
 				return images.CreativeRouteContext(ctx, group, route, run.Task(), mapped, intent)
 			}
 			return value, err
@@ -130,7 +129,7 @@ func provideCreativeExecutor(
 			resolvedTarget = target
 			return *target.Capabilities, nil
 		}
-		sel.CheckOptions = func(_ context.Context, run creative.CreativeRun, payload creative.CreativeRunPayload) bool {
+		sel.CheckOptions = func(_ context.Context, run creative.CreativeRun, payload gatewayimage.TaskPayload) bool {
 			if resolvedTarget == nil {
 				return false
 			}
@@ -141,30 +140,30 @@ func provideCreativeExecutor(
 			optionsChecked = true
 			return true
 		}
-		sel.ExecuteAttempt = func(ctx context.Context, run creative.CreativeRun, payload creative.CreativeRunPayload) (*creative.CreativeExecuteResult, error) {
+		sel.ExecuteAttempt = func(ctx context.Context, run creative.CreativeRun, payload gatewayimage.TaskPayload) (*gatewayimage.ExecuteResult, error) {
 			if runner == nil {
-				return nil, creative.CreativeNonRetryableError("creative image runner is not configured")
+				return nil, gatewayimage.NonRetryableError("creative image runner is not configured")
 			}
 			currentGroup := preparedGroup
 			if currentGroup == nil {
 				if groups == nil {
-					return nil, creative.CreativeNonRetryableError("creative group reader is not configured")
+					return nil, gatewayimage.NonRetryableError("creative group reader is not configured")
 				}
 				rawGroup, groupErr := groups.GetByIDLite(ctx, run.GroupID)
 				if groupErr != nil {
 					return nil, groupErr
 				}
 				if rawGroup == nil {
-					return nil, creative.CreativeNonRetryableError("creative group %d is unavailable", run.GroupID)
+					return nil, gatewayimage.NonRetryableError("creative group %d is unavailable", run.GroupID)
 				}
 				currentGroup = routing.CloneGroup(rawGroup)
 			}
 			if !currentGroup.IsActive() || currentGroup.ClaudeCodeOnly || !currentGroup.AllowsImageGeneration() {
-				return nil, creative.CreativeNonRetryableError("creative group %d does not permit image generation", run.GroupID)
+				return nil, gatewayimage.NonRetryableError("creative group %d does not permit image generation", run.GroupID)
 			}
 			groupMappedModel, allowed, allowUpstream := creative.ResolveCreativeGroupModelPolicy(currentGroup.RoutingPolicy, run.Model)
 			if !allowed {
-				return nil, creative.CreativeNonRetryableError("creative model %s is restricted by group %d", run.Model, run.GroupID)
+				return nil, gatewayimage.NonRetryableError("creative model %s is restricted by group %d", run.Model, run.GroupID)
 			}
 			if groupMappedModel == "" {
 				groupMappedModel = strings.TrimSpace(run.Model)

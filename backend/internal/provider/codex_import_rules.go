@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // codex_import_rules.go parses Codex import payloads and resolves credential
@@ -206,7 +208,7 @@ func NormalizeCodexImportEntry(entry CodexImportEntry, options CodexImportOption
 	case string:
 		item.AccessToken = strings.TrimSpace(raw)
 	case map[string]any:
-		if agentIdentity, ok := firstCodexMap(raw, []string{"agent_identity"}, []string{"agentIdentity"}); ok || strings.EqualFold(firstCodexString(raw, []string{"auth_mode"}, []string{"authMode"}), OpenAIAuthModeAgentIdentity) {
+		if agentIdentity, ok := firstCodexMap(raw, []string{"agent_identity"}, []string{"agentIdentity"}); ok || strings.EqualFold(firstCodexString(raw, []string{"auth_mode"}, []string{"authMode"}), capability.OpenAIAuthModeAgentIdentity) {
 			if !ok {
 				agentIdentity = raw
 			}
@@ -228,7 +230,7 @@ func NormalizeCodexImportEntry(entry CodexImportEntry, options CodexImportOption
 			if err := validateCodexPrivateKey(options.ValidatePrivateKey, item.AgentPrivateKey); err != nil {
 				return nil, errors.New("invalid agent identity private key format")
 			}
-			item.Credentials["auth_mode"] = OpenAIAuthModeAgentIdentity
+			item.Credentials["auth_mode"] = capability.OpenAIAuthModeAgentIdentity
 			item.Credentials["agent_runtime_id"] = item.AgentRuntimeID
 			item.Credentials["agent_private_key"] = item.AgentPrivateKey
 			item.Credentials["chatgpt_account_id"] = item.ProviderID

@@ -24,6 +24,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/querycache"
+	protocolgrok "github.com/TokenFlux/TokenRouter/internal/protocol/grok"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -35,9 +36,9 @@ import (
 type grokOAuthClientStub struct {
 	providercore.GrokAuthorizationClient // unused password-login operation panics
 	// configured refresh exchange response
-	refreshResponse *xai.TokenResponse
+	refreshResponse *protocolgrok.TokenResponse
 	// configured SSO exchange response
-	ssoResponse         *xai.TokenResponse
+	ssoResponse         *protocolgrok.TokenResponse
 	exchangeCalls       int    // authorization code exchange count
 	exchangeRedirectURI string // observed exchange redirect URI
 }
@@ -284,23 +285,23 @@ type grokCredentialCountingRefresher struct {
 
 // ExchangeCode records invocation and redirect URI, then returns a fixed
 // access token fixture.
-func (s *grokOAuthClientStub) ExchangeCode(_ context.Context, _, _, redirectURI, _, _ string) (*xai.TokenResponse, error) {
+func (s *grokOAuthClientStub) ExchangeCode(_ context.Context, _, _, redirectURI, _, _ string) (*protocolgrok.TokenResponse, error) {
 	s.exchangeCalls++
 	s.exchangeRedirectURI = redirectURI
-	return &xai.TokenResponse{AccessToken: "access-token"}, nil
+	return &protocolgrok.TokenResponse{AccessToken: "access-token"}, nil
 }
 
 // RefreshToken returns the configured borrowed refresh-response pointer with a
 // nil error. The fixture ignores exchange parameters, allowing tests to choose
 // the token result through its saved response.
-func (s *grokOAuthClientStub) RefreshToken(context.Context, string, string, string) (*xai.TokenResponse, error) {
+func (s *grokOAuthClientStub) RefreshToken(context.Context, string, string, string) (*protocolgrok.TokenResponse, error) {
 	return s.refreshResponse, nil
 }
 
 // ConvertSSOToBuild returns the configured borrowed SSO-response pointer and a
 // nil error. The exchange parameters are ignored, leaving the fixture response
 // to define the authorization observation.
-func (s *grokOAuthClientStub) ConvertSSOToBuild(context.Context, string, string) (*xai.TokenResponse, error) {
+func (s *grokOAuthClientStub) ConvertSSOToBuild(context.Context, string, string) (*protocolgrok.TokenResponse, error) {
 	return s.ssoResponse, nil
 }
 

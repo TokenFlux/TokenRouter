@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/modeldisplay"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
@@ -25,7 +26,7 @@ func compositeModelItems(items []listedModel) []gin.H {
 
 // publicMetadata reads vendor metadata using the one-hop target. With no
 // known display name an alias must not expose an internal target ID.
-func (h *ModelsHandler) publicMetadata(item listedModel) OpenAIModel {
+func (h *ModelsHandler) publicMetadata(item listedModel) modeldisplay.OpenAIModel {
 	model := h.catalog.Model(item.target.ID)
 	model.ID = item.id
 	if model.DisplayName == item.target.ID {
@@ -75,14 +76,14 @@ func (h *ModelsHandler) writePlatformModels(c *gin.Context, platform string, ite
 		case capability.PlatformOpenAI:
 			out = append(out, model)
 		case capability.PlatformGrok:
-			grok := grokModelListItem{GrokModel: GrokModel{ID: item.id, Object: "model", OwnedBy: "xai", DisplayName: model.DisplayName}, Type: "model"}
+			grok := grokModelListItem{GrokModel: modeldisplay.GrokModel{ID: item.id, Object: "model", OwnedBy: "xai", DisplayName: model.DisplayName}, Type: "model"}
 			if efforts := item.attributes.Efforts(); len(efforts) > 0 {
 				grok.SupportsReasoningEffort = true
 				grok.ReasoningEffort, grok.ReasoningEfforts = grokEffortOptions(efforts)
 			}
 			out = append(out, grok)
 		default:
-			out = append(out, ClaudeModel{ID: item.id, Type: "model", DisplayName: model.DisplayName})
+			out = append(out, modeldisplay.ClaudeModel{ID: item.id, Type: "model", DisplayName: model.DisplayName})
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"object": "list", "data": out})

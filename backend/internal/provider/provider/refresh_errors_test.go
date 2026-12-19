@@ -19,6 +19,7 @@ import (
 	"github.com/imroc/req/v3"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -2807,7 +2808,7 @@ func (r *grokReconcileRepo) GetByID(_ context.Context, id int64) (*providercore.
 			return &provider, nil
 		}
 	}
-	return nil, providercore.ErrProviderNotFound
+	return nil, billing.ErrProviderNotFound
 }
 
 // ListOAuthRefreshCandidatePage captures options and returns an override or
@@ -3389,7 +3390,7 @@ func (r *poolHealthProviderRepo) GetByID(_ context.Context, _ int64) (*providerc
 	if r.getByIDErr != nil {
 		return nil, r.getByIDErr
 	}
-	return nil, providercore.ErrProviderNotFound
+	return nil, billing.ErrProviderNotFound
 }
 
 // ListOAuthRefreshCandidatePage captures options and copies the slice scripted
@@ -3543,7 +3544,7 @@ func (r *productionPathRateRepo) GetByID(_ context.Context, id int64) (*provider
 	defer r.mu.Unlock()
 	provider := r.providers[id]
 	if provider == nil {
-		return nil, providercore.ErrProviderNotFound
+		return nil, billing.ErrProviderNotFound
 	}
 	return providercore.CloneRecord(provider), nil
 }
@@ -3556,7 +3557,7 @@ func (r *productionPathRateRepo) UpdateCredentials(_ context.Context, id int64, 
 	defer r.mu.Unlock()
 	provider := r.providers[id]
 	if provider == nil {
-		return providercore.ErrProviderNotFound
+		return billing.ErrProviderNotFound
 	}
 	provider.Credentials = maps.Clone(credentials)
 	return nil

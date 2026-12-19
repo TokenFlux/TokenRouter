@@ -5,7 +5,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
+	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 )
 
@@ -85,7 +85,7 @@ func thinkingRequestOptions(models ...string) requeststate.ThinkingRequestOption
 // optional resolved route and fallback model names. Omitted resolution and
 // model arguments keep default strict Anthropic filters enabled.
 func thinkingRequestOptionsForResolution(res *modelrules.Resolution, models ...string) requeststate.ThinkingRequestOptions {
-	options := requeststate.ThinkingRequestOptions{PreFilter: true, RetryFilters: true, DummySignature: gemini.DummyThoughtSignature}
+	options := requeststate.ThinkingRequestOptions{PreFilter: true, RetryFilters: true, DummySignature: protocolcore.DummyThoughtSignature}
 	if res == nil && len(models) == 0 {
 		return options
 	}

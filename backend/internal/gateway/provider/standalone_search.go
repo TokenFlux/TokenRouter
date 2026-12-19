@@ -19,12 +19,6 @@ func GrokStandaloneSearchModel() string {
 	return xai.ResolveDefaultTextModel(xai.RuntimeDefaultTextModel())
 }
 
-// GrokStandaloneSearchMaxResults normalizes the requested result count using
-// Grok search limits. Nonpositive counts use the upstream default, oversized
-// counts use the upstream maximum, and counts inside that range remain
-// unchanged.
-func GrokStandaloneSearchMaxResults(n int) int { return xai.NormalizeGrokWebSearchMaxResults(n) }
-
 // GrokStandaloneSearchBody encodes X search with request filters or web search
 // with maxResults. X search uses request.MaxResults and can return validation
 // errors; the web encoder uses the separate maxResults argument and returns

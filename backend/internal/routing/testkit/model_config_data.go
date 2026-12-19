@@ -8,6 +8,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
@@ -47,7 +48,7 @@ type PricePattern struct {
 	Prefix string // model prefix before wildcard
 	// Pricing points to nonnil test-owned entry data. ModelConfigFromData clones that
 	// entry before replacing its model names, so fixture values remain reusable.
-	Pricing *routing.ModelPricingEntry
+	Pricing *pricing.ModelPricingEntry
 }
 
 // ModelPattern pairs a wildcard request-model prefix with its fixture mapping
@@ -63,7 +64,7 @@ type ModelConfigData struct {
 	// GroupPolicies receives generated policies and remains captured by the group
 	// reader. Flattened construction also edits any existing nonnil ModelMapping
 	// map directly; tests coordinate mutations of those shared maps with reads.
-	GroupPolicies map[int64]routing.GroupRoutingPolicy
+	GroupPolicies map[int64]accessview.GroupRoutingPolicy
 	// Configurations supplies row mode by reference. UseRows selects these rows
 	// instead of rebuilding from ByGroup, while the production pricing cache later
 	// copies each configuration.
@@ -74,7 +75,7 @@ type ModelConfigData struct {
 	// fixture platform dimension during construction.
 	// Prices holds nonnil entries for selected ByGroup IDs; construction clones
 	// each entry before replacing its model names.
-	Prices map[ModelKey]*routing.ModelPricingEntry // exact fixture price entries
+	Prices map[ModelKey]*pricing.ModelPricingEntry // exact fixture price entries
 	// PricePatterns retains order within each slice, whose patterns and Pricing
 	// pointers are nonnil. Iteration across group-platform keys is unspecified,
 	// so tests use unambiguous group-wide prices when several keys contribute.
@@ -109,7 +110,7 @@ type ModelConfigData struct {
 // disabled.
 func NewModelConfigData() *ModelConfigData {
 	return &ModelConfigData{
-		Prices:        make(map[ModelKey]*routing.ModelPricingEntry),
+		Prices:        make(map[ModelKey]*pricing.ModelPricingEntry),
 		PricePatterns: make(map[GroupPlatform][]*PricePattern),
 		Models:        make(map[ModelKey]string),
 		ModelPatterns: make(map[GroupPlatform][]*ModelPattern),
@@ -149,7 +150,7 @@ func ModelConfigDataFromRows(pricingConfigs []Configuration, platforms map[int64
 // while the service reads it.
 func ModelConfigFromData(fixture *ModelConfigData) *routing.PricingConfigService {
 	if fixture.GroupPolicies == nil {
-		fixture.GroupPolicies = make(map[int64]routing.GroupRoutingPolicy)
+		fixture.GroupPolicies = make(map[int64]accessview.GroupRoutingPolicy)
 	}
 	var pricingConfigs []Configuration
 	if fixture.UseRows {

@@ -10,6 +10,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	billingpricing "github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
@@ -24,7 +25,7 @@ type staticCreativePriceCatalog struct {
 
 type staticCreativePricingRepo struct {
 	routing.PricingConfigRepository
-	cards []routing.ModelPricingEntry
+	cards []billingpricing.ModelPricingEntry
 }
 
 func (c staticCreativePriceCatalog) GetModelPricing(model string) *billingpricing.CatalogModelPricing {
@@ -59,9 +60,9 @@ func TestResolveCreativeModelPricingReusesCalculatorModifiers(t *testing.T) {
 		Now:          func() time.Time { return at },
 		LoadLocation: time.LoadLocation,
 	})
-	cards := []routing.ModelPricingEntry{{
+	cards := []billingpricing.ModelPricingEntry{{
 		Models:                       []string{"token-img"},
-		BillingMode:                  routing.BillingModeToken,
+		BillingMode:                  billingpricing.BillingModeToken,
 		InputPrice:                   &inRate,
 		OutputPrice:                  &outRate,
 		MaxReasoningEffortMultiplier: &maxEffort,
@@ -83,7 +84,7 @@ func TestResolveCreativeModelPricingReusesCalculatorModifiers(t *testing.T) {
 
 	quotePeak, ok := resolveCreativeModelPricingAt(context.Background(), resolver, calc, group, "token-img", nil, at)
 	require.True(t, ok)
-	require.Equal(t, creative.CreativePricingModeToken, quotePeak.Mode)
+	require.Equal(t, string(billingpricing.BillingModeToken), quotePeak.Mode)
 	require.InDelta(t, 15e-6, quotePeak.TokenRates.InputPerToken, 1e-12)
 	require.InDelta(t, 30e-6, quotePeak.TokenRates.OutputPerToken, 1e-12)
 
@@ -92,7 +93,7 @@ func TestResolveCreativeModelPricingReusesCalculatorModifiers(t *testing.T) {
 	require.InDelta(t, 10e-6, quoteOff.TokenRates.InputPerToken, 1e-12)
 
 	// Reservation estimator also applies MaxReasoningEffortMultiplier on "max".
-	usage := creative.CreativeTokenUsage{InputTokens: 100, OutputTokens: 100}
+	usage := image.TokenUsage{InputTokens: 100, OutputTokens: 100}
 	baseStd, ok := resolveCreativeTokenBaseCostAt(context.Background(), calc, resolver, 1, "token-img", "", "", usage, 1, offPeak)
 	require.True(t, ok)
 	baseMax, ok := resolveCreativeTokenBaseCostAt(context.Background(), calc, resolver, 1, "token-img", "", "max", usage, 1, offPeak)

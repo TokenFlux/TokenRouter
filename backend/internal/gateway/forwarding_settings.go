@@ -37,8 +37,6 @@ const (
 	SettingKeyMaxClaudeCodeVersion                   = "max_claude_code_version"
 	SettingKeyMinClaudeCodeVersion                   = "min_claude_code_version"
 	SettingKeyTTFTMode                               = "ttft_mode"
-	TTFTModeFirstEvent                               = timing.FirstEvent  // first upstream event selection
-	TTFTModeFirstOutput                              = timing.FirstOutput // first useful content selection
 
 	// versionBoundsCacheTTL retains successfully loaded version bounds until a
 	// later gateway read needs to refresh their paired values.
@@ -143,11 +141,6 @@ func (s *RuntimeSettings) GetGrokDefaultBaseURLMode(ctx context.Context) string 
 	return NormalizeGrokDefaultBaseURLMode(raw)
 }
 
-// NormalizeTTFTMode applies the shared upstream event selection to stored settings.
-// First-event spelling is case insensitive; an absent or unsupported value selects
-// first useful output, matching new installations and request collector defaults.
-func NormalizeTTFTMode(mode string) string { return timing.NormalizeMode(mode) }
-
 // getGatewayForwardingSettingsCached returns interpreted forwarding values from
 // the current unexpired cache or a shared refresh. Supply a nonnil runtime,
 // repository, and context; refreshes have a five-second budget detached from
@@ -210,7 +203,7 @@ func (s *RuntimeSettings) getGatewayForwardingSettingsCached(ctx context.Context
 			// recovers instead of retaining these defaults for the normal lifetime.
 			slog.Warn("failed to get gateway forwarding settings", "error", err)
 			s.gatewayForwardingCache.Store(&cachedGatewayForwardingSettings{
-				ttftMode:                         TTFTModeFirstOutput,
+				ttftMode:                         timing.FirstOutput,
 				fingerprintUnification:           true,
 				metadataPassthrough:              false,
 				cchSigning:                       false,
@@ -219,13 +212,13 @@ func (s *RuntimeSettings) getGatewayForwardingSettingsCached(ctx context.Context
 				expiresAt:                        time.Now().Add(gatewayForwardingErrorTTL).UnixNano(),
 			})
 			return gatewayForwardingSettingsResult{
-				ttftMode:                         TTFTModeFirstOutput,
+				ttftMode:                         timing.FirstOutput,
 				fp:                               true,
 				claudeOAuthSystemPromptInjection: true,
 				clientDatelineNormalization:      true,
 			}, nil
 		}
-		ttftMode := NormalizeTTFTMode(values[SettingKeyTTFTMode])
+		ttftMode := timing.NormalizeMode(values[SettingKeyTTFTMode])
 		fp := true
 		if v, ok := values[SettingKeyEnableFingerprintUnification]; ok && v != "" {
 			fp = v == "true"
@@ -272,7 +265,7 @@ func (s *RuntimeSettings) getGatewayForwardingSettingsCached(ctx context.Context
 	// An unexpected shared value uses the same interpreted defaults as storage
 	// failure, so forwarding accessors receive a defined tuple rather than
 	// unresolved switch values.
-	return gatewayForwardingSettingsResult{ttftMode: TTFTModeFirstOutput, fp: true, claudeOAuthSystemPromptInjection: true, clientDatelineNormalization: true}
+	return gatewayForwardingSettingsResult{ttftMode: timing.FirstOutput, fp: true, claudeOAuthSystemPromptInjection: true, clientDatelineNormalization: true}
 }
 
 // GetTTFTMode returns the normalized time-to-first-token interpretation
@@ -280,7 +273,7 @@ func (s *RuntimeSettings) getGatewayForwardingSettingsCached(ctx context.Context
 // expired entries use the shared refresh rules documented by
 // getGatewayForwardingSettingsCached.
 func (s *RuntimeSettings) GetTTFTMode(ctx context.Context) string {
-	return NormalizeTTFTMode(s.getGatewayForwardingSettingsCached(ctx).ttftMode)
+	return timing.NormalizeMode(s.getGatewayForwardingSettingsCached(ctx).ttftMode)
 }
 
 // GetGatewayForwardingSettings returns fingerprint, metadata passthrough, and CCH signing switches.

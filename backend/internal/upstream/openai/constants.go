@@ -13,14 +13,9 @@ import (
 // probes. Only the final model name selects a template. Routing, billing and
 // logging keep the original identifier.
 
-const (
-	// CodexUsageProbeModel bypasses provider mappings for OAuth quota discovery.
-	CodexUsageProbeModel = clientmeta.CodexAutoReviewModel
-
-	// NeutralCodingInstructions avoids attributing an unknown or mixed route
-	// to a specific model or vendor.
-	NeutralCodingInstructions = "You are a coding assistant. Follow the user's instructions and repository guidelines. Inspect relevant files before editing, preserve unrelated changes, and verify your work. Explain changes and any verification limits clearly."
-)
+// NeutralCodingInstructions avoids attributing an unknown or mixed route
+// to a specific model or vendor.
+const NeutralCodingInstructions = "You are a coding assistant. Follow the user's instructions and repository guidelines. Inspect relevant files before editing, preserve unrelated changes, and verify your work. Explain changes and any verification limits clearly."
 
 // These prompts come from openai/codex rust-v0.177.4. The first three files
 // store codex-rs/core/gpt_{5_codex,5_1,5_2}_prompt.md. The remaining files

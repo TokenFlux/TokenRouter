@@ -151,7 +151,7 @@ func (w *CompositeModelResponseWriter) Write(data []byte) (int, error) {
 	// The client's prefixed model can be longer than the internal model, so a
 	// length computed before metadata restoration cannot describe the emitted response.
 	w.Header().Del("Content-Length")
-	rewritten := ReplaceCompositeResponseModel(data, w.actualModel, w.clientModel)
+	rewritten := modeltrace.ReplaceModelMetadata(data, w.actualModel, w.clientModel)
 	_, err := w.ResponseWriter.Write(rewritten)
 	return len(data), err
 }
@@ -161,13 +161,6 @@ func (w *CompositeModelResponseWriter) Write(data []byte) (int, error) {
 // is returned to the response producer.
 func (w *CompositeModelResponseWriter) WriteString(value string) (int, error) {
 	return w.Write([]byte(value))
-}
-
-// ReplaceCompositeResponseModel restores known model-metadata byte patterns in data.
-// It delegates to modeltrace, which recognizes specific JSON field spellings and
-// spacing; callers supply a chunk containing each complete pattern they expect restored.
-func ReplaceCompositeResponseModel(data []byte, actualModel, clientModel string) []byte {
-	return modeltrace.ReplaceModelMetadata(data, actualModel, clientModel)
 }
 
 // GetCompositeModelFromContext returns the composite key's client and internal model names.

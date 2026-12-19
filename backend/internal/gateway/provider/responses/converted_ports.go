@@ -7,7 +7,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
@@ -53,9 +53,9 @@ type ConvertedResponsesPorts interface {
 	// ResolveResponsesDialect resolves model capabilities from body and builds the
 	// target convert.Dialect for the selected provider and Responses upstream.
 	// Successful capability lookup updates attempt provider state before returning.
-	ResolveResponsesDialect(model string, body []byte) (convert.Dialect, error)
+	ResolveResponsesDialect(model string, body []byte) (ir.Dialect, error)
 	// ConversionRuntime returns the wall-clock and random ID source for convert.Exchange.
-	ConversionRuntime() convert.Runtime
+	ConversionRuntime() ir.Runtime
 	// BetaFast reports whether inbound Anthropic beta headers requested fast mode.
 	BetaFast() bool
 	// MessagesEffortValue reconciles explicit Messages max effort with catalog support.

@@ -23,10 +23,6 @@ import (
 // uses the same stable read-error classification as failures after output
 // begins.
 
-// openAIRawStreamTruncatedUpstreamMessage identifies missing terminal Chat chunks in Ops and
-// supplies the common prefix used when a transport cause is appended.
-const openAIRawStreamTruncatedUpstreamMessage = "Upstream Chat Completions stream ended before any terminal chunk"
-
 // NewOpenAIRawTruncationFailure records truncation and returns a 502 failover
 // error with its read classification. Callers verify that retry remains
 // permitted before invoking it; a trimmed request identifier is copied into
@@ -92,9 +88,9 @@ func RecordOpenAIRawTruncation(
 // sentinel already describes the missing terminal chunk.
 func openAIRawStreamTruncatedMessage(cause error) string {
 	if cause == nil || errors.Is(cause, openai.ErrOpenAIUpstreamStreamTruncated) {
-		return openAIRawStreamTruncatedUpstreamMessage
+		return openai.RawChatTruncatedUpstreamMessage
 	}
-	return openAIRawStreamTruncatedUpstreamMessage + ": " + cause.Error()
+	return openai.RawChatTruncatedUpstreamMessage + ": " + cause.Error()
 }
 
 // openAIRawStreamTruncatedErrorBody builds a JSON failover envelope from the

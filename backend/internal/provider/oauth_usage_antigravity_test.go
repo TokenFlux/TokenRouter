@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // oauth_usage_antigravity_test.go verifies Antigravity usage caching,
@@ -30,7 +32,7 @@ func TestAntigravitySharedUsageRejectsDifferentIdentity(t *testing.T) {
 			<-release
 			return &UsageInfo{Source: "old"}, nil
 		}}})
-		old := &Record{ID: 9, Platform: PlatformAntigravity, Type: ProviderTypeOAuth, Status: StatusActive, Credentials: map[string]any{"access_token": "old"}}
+		old := &Record{ID: 9, Platform: capability.PlatformAntigravity, Type: capability.ProviderTypeOAuth, Status: StatusActive, Credentials: map[string]any{"access_token": "old"}}
 		first := make(chan error, 1)
 		go func() { _, err := core.GetAntigravityUsage(context.Background(), old); first <- err }()
 		<-entered
@@ -99,8 +101,8 @@ func TestGetAntigravityUsage_ForceBypassAndFamilyWindowStats(t *testing.T) {
 
 	rec := &Record{
 		ID:          42,
-		Platform:    PlatformAntigravity,
-		Type:        ProviderTypeOAuth,
+		Platform:    capability.PlatformAntigravity,
+		Type:        capability.ProviderTypeOAuth,
 		Status:      StatusActive,
 		Credentials: map[string]any{"access_token": "tok"},
 	}

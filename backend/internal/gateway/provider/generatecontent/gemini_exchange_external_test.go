@@ -20,6 +20,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // TestOpenCodeGeminiRetriesUseOuterBudget returns quota failures on repeated
@@ -29,7 +30,7 @@ import (
 func TestOpenCodeGeminiRetriesUseOuterBudget(t *testing.T) {
 	for _, pool := range []bool{false, true} {
 		value := &gatewayprovider.ExecutionProvider{Record: providercore.Record{
-			ID: 17, Platform: providercore.PlatformOpenCode, Type: providercore.ProviderTypeAPIKey,
+			ID: 17, Platform: capability.PlatformOpenCode, Type: capability.ProviderTypeAPIKey,
 			Credentials: map[string]any{"api_key": "key", "pool_mode": pool, providercore.OpenCodeModelProtocolsKey: map[string]any{"payg": map[string]any{"gemini-2.5-flash": "gemini_generate_content"}}},
 		}}
 		stub := &geminiCompatHTTPUpstreamStub{}
@@ -44,7 +45,7 @@ func TestOpenCodeGeminiRetriesUseOuterBudget(t *testing.T) {
 			var failure *failover.UpstreamFailoverError
 			require.ErrorAs(t, err, &failure)
 			require.Equal(t, attempt, stub.calls)
-			require.Equal(t, providercore.PlatformOpenCode, failure.Platform)
+			require.Equal(t, capability.PlatformOpenCode, failure.Platform)
 			require.Equal(t, 30*time.Second, failure.RetryFailure().SameProviderRetryDelay)
 			require.Equal(t, pool, failure.RetryableOnSameProvider)
 			if pool {
@@ -69,7 +70,7 @@ func TestOpenCodeGeminiRetriesUseOuterBudget(t *testing.T) {
 // match the retained provider identity rather than the Gemini wire format.
 func TestOpenCodeGeminiErrorRulesUseExplicitProvider(t *testing.T) {
 	rule := newNonFailoverPassthroughRule(422, "invalid schema", 418, "OpenCode rule")
-	rule.Platforms = []string{providercore.PlatformOpenCode}
+	rule.Platforms = []string{capability.PlatformOpenCode}
 	rules := newErrorRulesTestService([]*errorpolicy.ErrorPassthroughRule{rule})
 	body := []byte(`{"error":{"message":"invalid schema"}}`)
 	for _, exhausted := range []bool{false, true} {
@@ -77,10 +78,10 @@ func TestOpenCodeGeminiErrorRulesUseExplicitProvider(t *testing.T) {
 		c, _ := gin.CreateTestContext(writer)
 		gatewayhttp.BindErrorPassthroughService(c, rules)
 		if exhausted {
-			gatewayhttp.WriteTextFailure(c, protocol.ProtocolGeminiGenerateContent, rules, &failover.UpstreamFailoverError{Platform: providercore.PlatformOpenCode, StatusCode: 422, ResponseBody: body, ResponseHeaders: http.Header{"Retry-After": {"30"}}}, false)
+			gatewayhttp.WriteTextFailure(c, protocol.ProtocolGeminiGenerateContent, rules, &failover.UpstreamFailoverError{Platform: capability.PlatformOpenCode, StatusCode: 422, ResponseBody: body, ResponseHeaders: http.Header{"Retry-After": {"30"}}}, false)
 		} else {
 			svc := newGeminiFixture(geminiDependencies{})
-			value := &gatewayprovider.ExecutionProvider{Record: providercore.Record{Platform: providercore.PlatformOpenCode}}
+			value := &gatewayprovider.ExecutionProvider{Record: providercore.Record{Platform: capability.PlatformOpenCode}}
 			require.Error(t, gatewayhttp.NewGoogleBoundary(c, svc.Options, false).GeminiMappedError(value, 422, "", body))
 		}
 		require.Equal(t, 418, writer.Code)
@@ -98,7 +99,7 @@ func TestOpenCodeGeminiCompatibleRetriesUseOuterBudget(t *testing.T) {
 	for _, client := range []string{"messages", "responses", "chat"} {
 		t.Run(client, func(t *testing.T) {
 			value := &gatewayprovider.ExecutionProvider{Record: providercore.Record{
-				ID: 19, Platform: providercore.PlatformOpenCode, Type: providercore.ProviderTypeAPIKey,
+				ID: 19, Platform: capability.PlatformOpenCode, Type: capability.ProviderTypeAPIKey,
 				Credentials: map[string]any{"api_key": "key", "pool_mode": true, providercore.OpenCodeModelProtocolsKey: map[string]any{"payg": map[string]any{"gemini-2.5-flash": "gemini_generate_content"}}},
 			}}
 			stub := &geminiCompatHTTPUpstreamStub{response: &http.Response{StatusCode: 429, Header: http.Header{"Retry-After": {"30"}}, Body: io.NopCloser(strings.NewReader(`{"error":{"message":"busy"}}`))}}
@@ -119,7 +120,7 @@ func TestOpenCodeGeminiCompatibleRetriesUseOuterBudget(t *testing.T) {
 			var failure *failover.UpstreamFailoverError
 			require.ErrorAs(t, err, &failure)
 			require.Equal(t, 1, stub.calls)
-			require.Equal(t, providercore.PlatformOpenCode, failure.Platform)
+			require.Equal(t, capability.PlatformOpenCode, failure.Platform)
 			require.Equal(t, 30*time.Second, failure.RetryFailure().SameProviderRetryDelay)
 			require.True(t, failure.RetryableOnSameProvider)
 			require.Zero(t, writer.Body.Len())
@@ -133,7 +134,7 @@ func TestOpenCodeGeminiCompatibleRetriesUseOuterBudget(t *testing.T) {
 func TestOpenCodeGeminiTransportFailureUsesProviderPolicy(t *testing.T) {
 	for _, pool := range []bool{false, true} {
 		value := &gatewayprovider.ExecutionProvider{Record: providercore.Record{
-			ID: 21, Platform: providercore.PlatformOpenCode, Type: providercore.ProviderTypeAPIKey,
+			ID: 21, Platform: capability.PlatformOpenCode, Type: capability.ProviderTypeAPIKey,
 			Credentials: map[string]any{"api_key": "key", "pool_mode": pool, "pool_mode_retry_status_codes": []any{float64(http.StatusBadGateway)}, providercore.OpenCodeModelProtocolsKey: map[string]any{"payg": map[string]any{"gemini-2.5-flash": "gemini_generate_content"}}},
 		}}
 		stub := &geminiCompatHTTPUpstreamStub{err: io.ErrUnexpectedEOF}
@@ -145,7 +146,7 @@ func TestOpenCodeGeminiTransportFailureUsesProviderPolicy(t *testing.T) {
 		var failure *failover.UpstreamFailoverError
 		require.ErrorAs(t, err, &failure)
 		require.Equal(t, 1, stub.calls)
-		require.Equal(t, providercore.PlatformOpenCode, failure.Platform)
+		require.Equal(t, capability.PlatformOpenCode, failure.Platform)
 		require.Equal(t, pool, failure.RetryableOnSameProvider)
 		require.Zero(t, writer.Body.Len())
 	}
@@ -162,7 +163,7 @@ func TestThirdPartyGeminiAPIKeyUsesExternalRetry(t *testing.T) {
 		poolLabel := map[bool]string{false: "off", true: "on"}[pool]
 		t.Run("converted_429_pool_"+poolLabel, func(t *testing.T) {
 			value := &gatewayprovider.ExecutionProvider{Record: providercore.Record{
-				ID: 3752, Platform: providercore.PlatformGemini, Type: providercore.ProviderTypeAPIKey,
+				ID: 3752, Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey,
 				Credentials: map[string]any{
 					"api_key":  "key",
 					"base_url": "https://relay.example.com",
@@ -194,7 +195,7 @@ func TestThirdPartyGeminiAPIKeyUsesExternalRetry(t *testing.T) {
 			var failure *failover.UpstreamFailoverError
 			require.ErrorAs(t, err, &failure)
 			require.Equal(t, 1, stub.calls)
-			require.Equal(t, providercore.PlatformGemini, failure.Platform)
+			require.Equal(t, capability.PlatformGemini, failure.Platform)
 			require.Equal(t, 30*time.Second, failure.RetryFailure().SameProviderRetryDelay)
 			require.Equal(t, pool, failure.RetryableOnSameProvider)
 			require.Zero(t, writer.Body.Len())
@@ -207,7 +208,7 @@ func TestThirdPartyGeminiAPIKeyUsesExternalRetry(t *testing.T) {
 
 		t.Run("native_429_pool_"+poolLabel, func(t *testing.T) {
 			value := &gatewayprovider.ExecutionProvider{Record: providercore.Record{
-				ID: 3754, Platform: providercore.PlatformGemini, Type: providercore.ProviderTypeAPIKey,
+				ID: 3754, Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey,
 				Credentials: map[string]any{
 					"api_key":  "key",
 					"base_url": "https://relay.example.com",
@@ -241,7 +242,7 @@ func TestThirdPartyGeminiAPIKeyUsesExternalRetry(t *testing.T) {
 			var failure *failover.UpstreamFailoverError
 			require.ErrorAs(t, err, &failure)
 			require.Equal(t, 1, stub.calls)
-			require.Equal(t, providercore.PlatformGemini, failure.Platform)
+			require.Equal(t, capability.PlatformGemini, failure.Platform)
 			require.Equal(t, 30*time.Second, failure.RetryFailure().SameProviderRetryDelay)
 			require.Equal(t, pool, failure.RetryableOnSameProvider)
 			require.Zero(t, writer.Body.Len())
@@ -254,7 +255,7 @@ func TestThirdPartyGeminiAPIKeyUsesExternalRetry(t *testing.T) {
 
 		t.Run("transport_error_pool_"+poolLabel, func(t *testing.T) {
 			value := &gatewayprovider.ExecutionProvider{Record: providercore.Record{
-				ID: 3753, Platform: providercore.PlatformGemini, Type: providercore.ProviderTypeAPIKey,
+				ID: 3753, Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey,
 				Credentials: map[string]any{
 					"api_key":  "key",
 					"base_url": "https://relay.example.com",
@@ -280,7 +281,7 @@ func TestThirdPartyGeminiAPIKeyUsesExternalRetry(t *testing.T) {
 			var failure *failover.UpstreamFailoverError
 			require.ErrorAs(t, err, &failure)
 			require.Equal(t, 1, stub.calls)
-			require.Equal(t, providercore.PlatformGemini, failure.Platform)
+			require.Equal(t, capability.PlatformGemini, failure.Platform)
 			require.Equal(t, pool, failure.RetryableOnSameProvider)
 			require.Zero(t, writer.Body.Len())
 		})

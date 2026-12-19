@@ -60,7 +60,7 @@ func TestSystemUsageRawAndAnalyticsParity(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, inserted)
 	}
-	filters := UsageLogFilters{Model: suffix, ModelFilterSource: usage.ModelSourceRequested, StartTime: &start, EndTime: &end}
+	filters := usage.UsageLogFilters{Model: suffix, ModelFilterSource: usage.ModelSourceRequested, StartTime: &start, EndTime: &end}
 	expected := map[string]struct {
 		requests   int64   // matching record count
 		cost       float64 // known provider cost USD

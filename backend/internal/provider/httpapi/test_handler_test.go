@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // Structured decision input must reach the provider test use case unchanged,
@@ -40,7 +41,7 @@ func (l *decisionTestLoader) LoadTestTarget(_ context.Context, request provider.
 // Information returns the fixed Jev API-key target identity for decision
 // request preparation.
 func (l *decisionTestLoader) Information() provider.TestTargetInfo {
-	return provider.TestTargetInfo{ProviderSnapshot: provider.ProviderSnapshot{Platform: provider.PlatformJev, Type: provider.ProviderTypeAPIKey}}
+	return provider.TestTargetInfo{ProviderSnapshot: provider.ProviderSnapshot{Platform: capability.PlatformJev, Type: capability.ProviderTypeAPIKey}}
 }
 
 // Execute commits the stream and emits a successful terminal fixture event.

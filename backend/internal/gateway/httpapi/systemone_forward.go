@@ -23,6 +23,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/jev"
 )
@@ -251,7 +252,7 @@ func WriteSystemOneFailoverExhausted(c *gin.Context, failure *failover.UpstreamF
 	case 500, 502, 503, 504:
 		message = "Upstream service temporarily unavailable"
 	}
-	status, kind, message, _ = ApplyErrorPassthroughRule(c, failure.ProviderPlatform(provider.PlatformJev), failure.StatusCode, failure.ResponseBody, status, kind, message)
+	status, kind, message, _ = ApplyErrorPassthroughRule(c, failure.ProviderPlatform(capability.PlatformJev), failure.StatusCode, failure.ResponseBody, status, kind, message)
 	SetOpsUpstreamError(c, failure.StatusCode, upstream.ExtractErrorMessage(failure.ResponseBody), "")
 	WriteSystemOneError(c, status, kind, "", "", message)
 }

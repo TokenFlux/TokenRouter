@@ -1,5 +1,9 @@
 package provider
 
+import (
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
+)
+
 // kimi_rules.go declares Kimi access modes, protocol roots, usage queries, and
 // provider policies. Pay-as-you-go uses Moonshot balance queries, while coding
 // uses percentage quota windows; both modes use stateless Responses and permit
@@ -25,13 +29,13 @@ func kimiRules() platformRules {
 					chatBase:      DefaultKimiPayGBaseURL,
 					messagesBase:  DefaultKimiPayGAnthropicBaseURL,
 					responsesBase: DefaultKimiPayGBaseURL,
-					usageAdapter:  UpstreamUsageAdapterKimiBalance,
+					usageAdapter:  usageview.UpstreamUsageAdapterKimiBalance,
 				},
 				ProviderModeCoding: {
 					chatBase:      DefaultKimiCodingBaseURL,
 					messagesBase:  DefaultKimiCodingAnthropicBaseURL,
 					responsesBase: DefaultKimiCodingBaseURL,
-					usageAdapter:  UpstreamUsageAdapterKimiCoding,
+					usageAdapter:  usageview.UpstreamUsageAdapterKimiCoding,
 				},
 			},
 		},

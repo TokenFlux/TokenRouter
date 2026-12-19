@@ -28,17 +28,13 @@ type (
 	qoderOrganizationTagsGetter func(ctx context.Context, token, organizationID string) (*qoder.OrganizationTags, error)
 )
 
-// qoderSessionCacheEntry aliases the core cache entry holding a Qoder session
-// pointer.
-type qoderSessionCacheEntry = providercore.QoderSessionCacheEntry[*qoder.SessionContext]
-
 // QoderTokenProvider builds and caches COSY sessions for Qoder providers.
 type QoderTokenProvider struct {
 	// Core and coreOnce retain one initialized session owner. Configure Core before
 	// first use; qoderState creates it once when absent and later calls reuse the
 	// same owner for cache, invalidation and stop operations.
-	Core     *qoderSessionState // shared session state owner
-	coreOnce sync.Once          // lazy core initialization gate
+	Core     *providercore.QoderSessions[*qoder.SessionContext] // shared session state owner
+	coreOnce sync.Once                                          // lazy core initialization gate
 	// exchangePAT optionally replaces Global PAT exchange in each session builder.
 	// Nil selects the upstream builder default with this provider request doer.
 	exchangePAT qoderPATExchanger
@@ -57,18 +53,14 @@ type QoderTokenProvider struct {
 	tlsFPProfileService *egressadapter.TLSProfiles // optional TLS fingerprint resolver
 }
 
-// qoderSessionState aliases generation-aware core session storage for Qoder
-// session pointers.
-type qoderSessionState = providercore.QoderSessions[*qoder.SessionContext]
-
 // NewQoderTokenProvider allocates core session state and retains builder overrides.
 // Only the PAT and organization callbacks are retained from builder. Configure
 // the provider transport separately through SetHTTPUpstream; construction sets the
 // core's default shared build timeout and starts no build.
 func NewQoderTokenProvider(builder qoder.SessionBuilder) *QoderTokenProvider {
 	return &QoderTokenProvider{
-		Core: &qoderSessionState{
-			Sessions:            make(map[int64]qoderSessionCacheEntry),
+		Core: &providercore.QoderSessions[*qoder.SessionContext]{
+			Sessions:            make(map[int64]providercore.QoderSessionCacheEntry[*qoder.SessionContext]),
 			ProviderStates:      make(map[int64]providercore.QoderSessionProviderState),
 			SessionBuildTimeout: providercore.DefaultQoderSessionBuildTimeout,
 		},
@@ -133,10 +125,10 @@ func (p *QoderTokenProvider) InvalidateProvider(provider *providercore.Record) {
 // A nonnil receiver is required. Core configuration belongs before first use;
 // the sync.Once gate protects allocation, while session coordination belongs
 // to the returned core.
-func (p *QoderTokenProvider) qoderState() *qoderSessionState {
+func (p *QoderTokenProvider) qoderState() *providercore.QoderSessions[*qoder.SessionContext] {
 	p.coreOnce.Do(func() {
 		if p.Core == nil {
-			p.Core = &qoderSessionState{}
+			p.Core = &providercore.QoderSessions[*qoder.SessionContext]{}
 		}
 	})
 	return p.Core

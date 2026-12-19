@@ -46,7 +46,7 @@ func (s *OpenAIExecutionCredentials) Resolve(ctx context.Context, provider *Reco
 	switch provider.Type {
 	case capability.ProviderTypeOAuth:
 		if provider.IsOpenAIAgentIdentity() {
-			return "", OpenAIAuthModeAgentIdentity, nil
+			return "", capability.OpenAIAuthModeAgentIdentity, nil
 		}
 		if provider.Platform == capability.PlatformGrok {
 			if s != nil && s.Grok != nil {

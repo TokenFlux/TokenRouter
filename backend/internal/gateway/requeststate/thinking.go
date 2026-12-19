@@ -56,7 +56,7 @@ func FilterThinkingBlocks(body []byte, options ThinkingRequestOptions) []byte {
 	if !options.PreFilter {
 		return body
 	}
-	return FilterThinkingBlocksInternal(body, options.DummySignature)
+	return protocolanthropic.FilterThinkingBlocksInternal(body, options.DummySignature)
 }
 
 // FilterThinkingBlocksForRetry delegates the protocol's retry stripping when
@@ -91,14 +91,6 @@ func FilterSignatureSensitiveBlocksForRetry(body []byte, options ThinkingRequest
 		return body
 	}
 	return protocolanthropic.FilterSignatureSensitiveBlocksForRetry(body)
-}
-
-// FilterThinkingBlocksInternal delegates protocol filtering with the supplied
-// rejected placeholder signature. The protocol dependency selects history
-// changes and returns original bytes on decline or failure; changed generic-map
-// encoding can round unrelated numbers.
-func FilterThinkingBlocksInternal(body []byte, dummySignature string) []byte {
-	return protocolanthropic.FilterThinkingBlocksInternal(body, dummySignature)
 }
 
 // DefaultEffortForThinkingEnabled returns a separate high display-effort

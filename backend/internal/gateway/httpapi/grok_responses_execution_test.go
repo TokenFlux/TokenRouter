@@ -24,6 +24,7 @@ import (
 	gatewaysession "github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
+	protocolgrok "github.com/TokenFlux/TokenRouter/internal/protocol/grok"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -244,7 +245,7 @@ func TestForwardGrokResponsesCodexAdditionalToolsUsesMixedCacheIntent(t *testing
 	require.False(t, gjson.GetBytes(upstream.lastBody, `tools.#(type=="namespace")`).Exists())
 	identity := gjson.GetBytes(upstream.lastBody, "prompt_cache_key").String()
 	require.NotEmpty(t, identity)
-	require.Equal(t, identity, upstream.lastReq.Header.Get(GrokConversationIDHeader))
+	require.Equal(t, identity, upstream.lastReq.Header.Get(protocolgrok.ConversationIDHeader))
 	require.Empty(t, upstream.lastReq.Header.Get("X-TokenRouter-Grok-Client-Tool-Cache"))
 }
 
@@ -344,8 +345,8 @@ func TestForwardGrokResponsesClaudeDesktopClientToolsUseCacheRoute(t *testing.T)
 	secondIdentity := gjson.GetBytes(upstream.bodies[1], "prompt_cache_key").String()
 	require.NotEmpty(t, firstIdentity)
 	require.Equal(t, firstIdentity, secondIdentity)
-	require.Equal(t, firstIdentity, upstream.requests[0].Header.Get(GrokConversationIDHeader))
-	require.Equal(t, secondIdentity, upstream.requests[1].Header.Get(GrokConversationIDHeader))
+	require.Equal(t, firstIdentity, upstream.requests[0].Header.Get(protocolgrok.ConversationIDHeader))
+	require.Equal(t, secondIdentity, upstream.requests[1].Header.Get(protocolgrok.ConversationIDHeader))
 }
 
 // TestForwardGrokResponsesCompactRoundTrip returns encrypted reasoning and
@@ -457,7 +458,7 @@ func TestForwardGrokResponsesStreamingDefaultsEmptyModelTo45AndSnapshots(t *test
 	require.Equal(t, "responses=experimental", upstream.lastReq.Header.Get("OpenAI-Beta"))
 	require.Equal(t, "grok-4.5", gjson.GetBytes(upstream.lastBody, "model").String())
 	require.NotEmpty(t, gjson.GetBytes(upstream.lastBody, "prompt_cache_key").String())
-	require.Equal(t, gjson.GetBytes(upstream.lastBody, "prompt_cache_key").String(), upstream.lastReq.Header.Get(GrokConversationIDHeader))
+	require.Equal(t, gjson.GetBytes(upstream.lastBody, "prompt_cache_key").String(), upstream.lastReq.Header.Get(protocolgrok.ConversationIDHeader))
 	require.Equal(t, "web_search", gjson.GetBytes(upstream.lastBody, "tools.0.type").String())
 	require.Equal(t, "x_search", gjson.GetBytes(upstream.lastBody, "tools.1.type").String())
 	require.Equal(t, "none", gjson.GetBytes(upstream.lastBody, "tool_choice").String())
@@ -661,7 +662,7 @@ func TestForwardGrokResponsesRetriesInvalidEncryptedContentOnce(t *testing.T) {
 	require.Equal(t, firstIdentity, secondIdentity)
 	for _, req := range upstream.requests {
 		require.Equal(t, "Bearer same-token", req.Header.Get("Authorization"))
-		require.Equal(t, firstIdentity, req.Header.Get(GrokConversationIDHeader))
+		require.Equal(t, firstIdentity, req.Header.Get(protocolgrok.ConversationIDHeader))
 	}
 	require.Equal(t, billing.StatusActive, provider.Record.Status)
 	_, hasUpstreamErrors := c.Get(OpsUpstreamErrorsKey)
@@ -872,7 +873,7 @@ func TestForwardGrokResponsesNonStreamingUsesCacheIdentityAndCachedUsage(t *test
 	require.Equal(t, "grok-4.5", gjson.GetBytes(upstream.lastBody, "model").String())
 	identity := gjson.GetBytes(upstream.lastBody, "prompt_cache_key").String()
 	require.NotEmpty(t, identity)
-	require.Equal(t, identity, upstream.lastReq.Header.Get(GrokConversationIDHeader))
+	require.Equal(t, identity, upstream.lastReq.Header.Get(protocolgrok.ConversationIDHeader))
 	// Client tool declarations suppress cache-tool injection even when capability filtering removes those tools.
 	require.False(t, gjson.GetBytes(upstream.lastBody, "tools").Exists())
 	require.False(t, gjson.GetBytes(upstream.lastBody, "tool_choice").Exists())
@@ -980,8 +981,8 @@ func TestForwardGrokResponsesFailoverKeepsCacheIdentityAcrossProviders(t *testin
 	secondIdentity := gjson.GetBytes(upstream.bodies[1], "prompt_cache_key").String()
 	require.NotEmpty(t, firstIdentity)
 	require.Equal(t, firstIdentity, secondIdentity)
-	require.Equal(t, firstIdentity, upstream.requests[0].Header.Get(GrokConversationIDHeader))
-	require.Equal(t, secondIdentity, upstream.requests[1].Header.Get(GrokConversationIDHeader))
+	require.Equal(t, firstIdentity, upstream.requests[0].Header.Get(protocolgrok.ConversationIDHeader))
+	require.Equal(t, secondIdentity, upstream.requests[1].Header.Get(protocolgrok.ConversationIDHeader))
 	require.Equal(t, "Bearer access-token-a", upstream.requests[0].Header.Get("Authorization"))
 	require.Equal(t, "Bearer access-token-b", upstream.requests[1].Header.Get("Authorization"))
 }

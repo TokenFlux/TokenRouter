@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/search/contract"
 )
 
 // proxyErrExecutor fails every search with err and marks it as a proxy error when isProxy is true.
@@ -29,7 +31,7 @@ type proxyErrExecutor struct {
 func TestConfirmedReservationReleasesOnlyOnce(t *testing.T) {
 	q := &quotaFixture{used: 1}
 	manager := NewManager(nil, q, noSearchExecutor{}, nil)
-	lease := &quotaReservation{manager: manager, config: ProviderConfig{Type: ProviderTypeBrave, QuotaLimit: 10}, acquired: true}
+	lease := &quotaReservation{manager: manager, config: contract.ProviderConfig{Type: contract.ProviderTypeBrave, QuotaLimit: 10}, acquired: true}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	var wg sync.WaitGroup
@@ -50,10 +52,10 @@ func TestConfirmedReservationReleasesOnlyOnce(t *testing.T) {
 func TestUncertainReservationDoesNotCompensate(t *testing.T) {
 	q := &quotaFixture{uncertain: true}
 	manager := NewManager(nil, q, noSearchExecutor{}, nil)
-	allowed, acquired := manager.tryReserveQuota(context.Background(), ProviderConfig{Type: ProviderTypeBrave, QuotaLimit: 10})
+	allowed, acquired := manager.tryReserveQuota(context.Background(), contract.ProviderConfig{Type: contract.ProviderTypeBrave, QuotaLimit: 10})
 	require.True(t, allowed)
 	require.False(t, acquired)
-	lease := &quotaReservation{manager: manager, config: ProviderConfig{Type: ProviderTypeBrave, QuotaLimit: 10}, acquired: acquired}
+	lease := &quotaReservation{manager: manager, config: contract.ProviderConfig{Type: contract.ProviderTypeBrave, QuotaLimit: 10}, acquired: acquired}
 	lease.release(context.Background())
 	require.Zero(t, q.decrements)
 }
@@ -62,7 +64,7 @@ func TestUncertainReservationDoesNotCompensate(t *testing.T) {
 // Tavily. Returned configuration snapshots retain those supplier positions,
 // protecting the order used by administrator testing and unweighted candidates.
 func TestNewManager_PreservesOrder(t *testing.T) {
-	configs := []ProviderConfig{
+	configs := []contract.ProviderConfig{
 		{Type: "brave", APIKey: "k3"},
 		{Type: "tavily", APIKey: "k1"},
 	}
@@ -75,11 +77,11 @@ func TestNewManager_PreservesOrder(t *testing.T) {
 // whitespace-only production queries. Both calls return the empty-query error
 // before any candidate can reach the helper's absent executor.
 func TestManager_SearchWithBestProvider_EmptyQuery(t *testing.T) {
-	m := newTestManager([]ProviderConfig{{Type: "brave", APIKey: "k"}}, nil)
-	_, _, err := m.SearchWithBestProvider(context.Background(), SearchRequest{Query: ""})
+	m := newTestManager([]contract.ProviderConfig{{Type: "brave", APIKey: "k"}}, nil)
+	_, _, err := m.SearchWithBestProvider(context.Background(), contract.SearchRequest{Query: ""})
 	require.ErrorContains(t, err, "empty search query")
 
-	_, _, err = m.SearchWithBestProvider(context.Background(), SearchRequest{Query: "   "})
+	_, _, err = m.SearchWithBestProvider(context.Background(), contract.SearchRequest{Query: "   "})
 	require.ErrorContains(t, err, "empty search query")
 }
 
@@ -88,8 +90,8 @@ func TestManager_SearchWithBestProvider_EmptyQuery(t *testing.T) {
 // filtering instead of attempting execution through the helper's absent
 // executor.
 func TestManager_SearchWithBestProvider_SkipEmptyAPIKey(t *testing.T) {
-	m := newTestManager([]ProviderConfig{{Type: "brave", APIKey: ""}}, nil)
-	_, _, err := m.SearchWithBestProvider(context.Background(), SearchRequest{Query: "test"})
+	m := newTestManager([]contract.ProviderConfig{{Type: "brave", APIKey: ""}}, nil)
+	_, _, err := m.SearchWithBestProvider(context.Background(), contract.SearchRequest{Query: "test"})
 	require.ErrorContains(t, err, "no available provider")
 }
 
@@ -98,10 +100,10 @@ func TestManager_SearchWithBestProvider_SkipEmptyAPIKey(t *testing.T) {
 // providers because the candidate is filtered before supplier execution.
 func TestManager_SearchWithBestProvider_SkipExpired(t *testing.T) {
 	past := time.Now().Add(-1 * time.Hour).Unix()
-	m := newTestManager([]ProviderConfig{
+	m := newTestManager([]contract.ProviderConfig{
 		{Type: "brave", APIKey: "k", ExpiresAt: &past},
 	}, nil)
-	_, _, err := m.SearchWithBestProvider(context.Background(), SearchRequest{Query: "test"})
+	_, _, err := m.SearchWithBestProvider(context.Background(), contract.SearchRequest{Query: "test"})
 	require.ErrorContains(t, err, "no available provider")
 }
 
@@ -224,14 +226,14 @@ func TestAddMonthsClamped_NormalDay(t *testing.T) {
 // presence independently of quota or proxy filtering.
 func TestIsProviderAvailable_EmptyAPIKey(t *testing.T) {
 	m := newTestManager(nil, nil)
-	require.False(t, m.isProviderAvailable(ProviderConfig{Type: ProviderTypeBrave, APIKey: ""}))
+	require.False(t, m.isProviderAvailable(contract.ProviderConfig{Type: contract.ProviderTypeBrave, APIKey: ""}))
 }
 
 // TestIsProviderAvailable_UnknownType rejects unsupported provider types even
 // when an API key is configured.
 func TestIsProviderAvailable_UnknownType(t *testing.T) {
 	m := newTestManager(nil, nil)
-	require.False(t, m.isProviderAvailable(ProviderConfig{Type: "unknown", APIKey: "k"}))
+	require.False(t, m.isProviderAvailable(contract.ProviderConfig{Type: "unknown", APIKey: "k"}))
 }
 
 // TestIsProviderAvailable_Expired checks a keyed entry whose expiration is one
@@ -240,7 +242,7 @@ func TestIsProviderAvailable_UnknownType(t *testing.T) {
 func TestIsProviderAvailable_Expired(t *testing.T) {
 	m := newTestManager(nil, nil)
 	past := time.Now().Add(-1 * time.Hour).Unix()
-	require.False(t, m.isProviderAvailable(ProviderConfig{Type: ProviderTypeBrave, APIKey: "k", ExpiresAt: &past}))
+	require.False(t, m.isProviderAvailable(contract.ProviderConfig{Type: contract.ProviderTypeBrave, APIKey: "k", ExpiresAt: &past}))
 }
 
 // TestIsProviderAvailable_Valid checks both a future expiration and an omitted
@@ -249,15 +251,15 @@ func TestIsProviderAvailable_Expired(t *testing.T) {
 func TestIsProviderAvailable_Valid(t *testing.T) {
 	m := newTestManager(nil, nil)
 	future := time.Now().Add(1 * time.Hour).Unix()
-	require.True(t, m.isProviderAvailable(ProviderConfig{Type: ProviderTypeBrave, APIKey: "k", ExpiresAt: &future}))
-	require.True(t, m.isProviderAvailable(ProviderConfig{Type: ProviderTypeBrave, APIKey: "k"})) // No expiration is configured.
+	require.True(t, m.isProviderAvailable(contract.ProviderConfig{Type: contract.ProviderTypeBrave, APIKey: "k", ExpiresAt: &future}))
+	require.True(t, m.isProviderAvailable(contract.ProviderConfig{Type: contract.ProviderTypeBrave, APIKey: "k"})) // No expiration is configured.
 }
 
 // TestResolveProxyID_ProviderProxyOverrides uses a configured proxy ID with and
 // without a request override. The override yields zero marker identity; absence
 // returns the configured ID unchanged.
 func TestResolveProxyID_ProviderProxyOverrides(t *testing.T) {
-	cfg := ProviderConfig{ProxyID: 42}
+	cfg := contract.ProviderConfig{ProxyID: 42}
 	require.Equal(t, int64(0), resolveProxyID(cfg, "http://provider-proxy:8080"))
 	require.Equal(t, int64(42), resolveProxyID(cfg, ""))
 }
@@ -283,7 +285,7 @@ func TestIsProxyAvailable_ZeroID(t *testing.T) {
 // ranks first, and the unlimited candidate stays in the returned list.
 func TestSelectByQuotaWeight_NoQuotaLast(t *testing.T) {
 	m := newTestManager(nil, nil)
-	candidates := []ProviderConfig{
+	candidates := []contract.ProviderConfig{
 		{Type: "brave", APIKey: "k1", QuotaLimit: 0},
 		{Type: "tavily", APIKey: "k2", QuotaLimit: 100},
 	}
@@ -298,7 +300,7 @@ func TestSelectByQuotaWeight_NoQuotaLast(t *testing.T) {
 // and does not assert their individual output positions.
 func TestSelectByQuotaWeight_AllNoQuota(t *testing.T) {
 	m := newTestManager(nil, nil)
-	candidates := []ProviderConfig{
+	candidates := []contract.ProviderConfig{
 		{Type: "brave", APIKey: "k1", QuotaLimit: 0},
 		{Type: "tavily", APIKey: "k2", QuotaLimit: 0},
 	}
@@ -324,7 +326,7 @@ func TestManager_ResetUsage_NilRedis(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func (e *proxyErrExecutor) Search(context.Context, ProviderConfig, SearchRequest) (*SearchResponse, error) {
+func (e *proxyErrExecutor) Search(context.Context, contract.ProviderConfig, contract.SearchRequest) (*contract.SearchResponse, error) {
 	e.calls++
 	return nil, e.err
 }
@@ -337,19 +339,19 @@ func (e *proxyErrExecutor) CloseIdle()              {}
 // non-proxy errors.
 func TestManager_TestSearchPropagatesProxyError(t *testing.T) {
 	exec := &proxyErrExecutor{err: errors.New("proxyconnect tcp: refused"), isProxy: true}
-	m := NewManager([]ProviderConfig{
-		{Type: ProviderTypeBrave, APIKey: "k1", ProxyID: 7, ProxyURL: "http://proxy.invalid:8080"},
-		{Type: ProviderTypeTavily, APIKey: "k2"},
+	m := NewManager([]contract.ProviderConfig{
+		{Type: contract.ProviderTypeBrave, APIKey: "k1", ProxyID: 7, ProxyURL: "http://proxy.invalid:8080"},
+		{Type: contract.ProviderTypeTavily, APIKey: "k2"},
 	}, nil, exec, nil)
-	_, _, err := m.TestSearch(context.Background(), SearchRequest{Query: "golang"})
+	_, _, err := m.TestSearch(context.Background(), contract.SearchRequest{Query: "golang"})
 	require.ErrorIs(t, err, ErrProxyUnavailable)
 	require.Equal(t, 1, exec.calls)
 
 	nonProxy := &proxyErrExecutor{err: errors.New("upstream 503"), isProxy: false}
-	m2 := NewManager([]ProviderConfig{
-		{Type: ProviderTypeBrave, APIKey: "k1"},
+	m2 := NewManager([]contract.ProviderConfig{
+		{Type: contract.ProviderTypeBrave, APIKey: "k1"},
 	}, nil, nonProxy, nil)
-	_, _, err = m2.TestSearch(context.Background(), SearchRequest{Query: "golang"})
+	_, _, err = m2.TestSearch(context.Background(), contract.SearchRequest{Query: "golang"})
 	require.ErrorContains(t, err, "websearch: no available provider")
 	require.ErrorContains(t, err, "upstream 503")
 }
@@ -357,6 +359,6 @@ func TestManager_TestSearchPropagatesProxyError(t *testing.T) {
 // newTestManager copies configs into a Manager with nil state and executor. Its
 // second argument is ignored; tests use it for pure selection or rejection
 // paths that cannot execute suppliers.
-func newTestManager(configs []ProviderConfig, _ any) *Manager {
+func newTestManager(configs []contract.ProviderConfig, _ any) *Manager {
 	return NewManager(configs, nil, nil, nil)
 }

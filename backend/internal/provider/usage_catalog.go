@@ -9,25 +9,14 @@ import "github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 // categories together so diagnostics can name every adapter while administrator
 // choices remain limited to the manual formats.
 
-// Adapter identifiers select fixed registered usage formats and identify
-// normalized results returned by manual queries or upstream usage monitoring.
+// Wallet credential keys, default adapter selection, and dedicated management
+// roots configure manual and automatic upstream usage queries.
 const (
-	UpstreamUsageAdapterOpenCodeGo      = usageview.UpstreamUsageAdapterOpenCodeGo      // OpenCode Go allowance format
-	UpstreamUsageAdapterSub2API         = usageview.UpstreamUsageAdapterSub2API         // Sub2API relay usage format
-	UpstreamUsageAdapterNewAPI          = usageview.UpstreamUsageAdapterNewAPI          // New API usage format
-	UpstreamUsageAdapterDerouter        = usageview.UpstreamUsageAdapterDerouter        // derouter.ai account balance format
-	UpstreamUsageAdapterGeToken         = usageview.UpstreamUsageAdapterGeToken         // GeToken wallet balance format
-	UpstreamUsageAdapterZivv            = usageview.UpstreamUsageAdapterZivv            // Zivv wallet usage format
-	UpstreamUsageAdapterKimiCoding      = usageview.UpstreamUsageAdapterKimiCoding      // Kimi coding percentage format
-	UpstreamUsageAdapterZhipuCoding     = usageview.UpstreamUsageAdapterZhipuCoding     // Zhipu coding percentage format
-	UpstreamUsageAdapterMinimaxCoding   = usageview.UpstreamUsageAdapterMinimaxCoding   // MiniMax M Plan percentage format
-	UpstreamUsageAdapterKimiBalance     = usageview.UpstreamUsageAdapterKimiBalance     // Kimi wallet balance format
-	UpstreamUsageAdapterDeepseekBalance = usageview.UpstreamUsageAdapterDeepseekBalance // DeepSeek multicurrency balance format
 	// Wallet credentials are scoped to their own adapter and never used for forwarding.
-	GeTokenBalanceQueryCredentialKey   = "getoken_balance_query_key" // read-only balance key
-	NewAPIUserAccessTokenCredentialKey = "new_api_user_access_token" // wallet access token key
-	NewAPIUserIDCredentialKey          = "new_api_user_id"           // wallet user ID key
-	UpstreamUsageDefaultAdapter        = UpstreamUsageAdapterSub2API // default relay query format
+	GeTokenBalanceQueryCredentialKey   = "getoken_balance_query_key"           // read-only balance key
+	NewAPIUserAccessTokenCredentialKey = "new_api_user_access_token"           // wallet access token key
+	NewAPIUserIDCredentialKey          = "new_api_user_id"                     // wallet user ID key
+	UpstreamUsageDefaultAdapter        = usageview.UpstreamUsageAdapterSub2API // default relay query format
 
 	// Default management roots apply when the resolved adapter queries a host
 	// separate from model forwarding and no query address override is saved.
@@ -39,17 +28,17 @@ const (
 // usageAdapterCatalog associates each supported format with its display name and
 // automatic selection rule for catalog and administrator-option consumers.
 var usageAdapterCatalog = []UsageAdapterSpec{
-	{Name: UpstreamUsageAdapterOpenCodeGo, Label: "OpenCode Go", Automatic: true, DefaultBaseURL: OpenCodeGoUsageDefaultBaseURL},
-	{Name: UpstreamUsageAdapterSub2API, Label: "Sub2API / TokenRouter", Automatic: false},
-	{Name: UpstreamUsageAdapterNewAPI, Label: "New API", Automatic: false},
-	{Name: UpstreamUsageAdapterZivv, Label: "Zivv", Automatic: false},
-	{Name: UpstreamUsageAdapterDerouter, Label: "derouter.ai (Account Key)", Automatic: false, DefaultBaseURL: DerouterUsageDefaultBaseURL},
-	{Name: UpstreamUsageAdapterGeToken, Label: "GeToken", DefaultBaseURL: GeTokenUsageDefaultBaseURL},
-	{Name: UpstreamUsageAdapterKimiCoding, Label: "Kimi Coding Plan", Automatic: true},
-	{Name: UpstreamUsageAdapterZhipuCoding, Label: "Zhipu Coding Plan", Automatic: true},
-	{Name: UpstreamUsageAdapterMinimaxCoding, Label: "MiniMax M Plan", Automatic: true},
-	{Name: UpstreamUsageAdapterKimiBalance, Label: "Kimi Balance", Automatic: true},
-	{Name: UpstreamUsageAdapterDeepseekBalance, Label: "DeepSeek Balance", Automatic: true},
+	{Name: usageview.UpstreamUsageAdapterOpenCodeGo, Label: "OpenCode Go", Automatic: true, DefaultBaseURL: OpenCodeGoUsageDefaultBaseURL},
+	{Name: usageview.UpstreamUsageAdapterSub2API, Label: "Sub2API / TokenRouter", Automatic: false},
+	{Name: usageview.UpstreamUsageAdapterNewAPI, Label: "New API", Automatic: false},
+	{Name: usageview.UpstreamUsageAdapterZivv, Label: "Zivv", Automatic: false},
+	{Name: usageview.UpstreamUsageAdapterDerouter, Label: "derouter.ai (Account Key)", Automatic: false, DefaultBaseURL: DerouterUsageDefaultBaseURL},
+	{Name: usageview.UpstreamUsageAdapterGeToken, Label: "GeToken", DefaultBaseURL: GeTokenUsageDefaultBaseURL},
+	{Name: usageview.UpstreamUsageAdapterKimiCoding, Label: "Kimi Coding Plan", Automatic: true},
+	{Name: usageview.UpstreamUsageAdapterZhipuCoding, Label: "Zhipu Coding Plan", Automatic: true},
+	{Name: usageview.UpstreamUsageAdapterMinimaxCoding, Label: "MiniMax M Plan", Automatic: true},
+	{Name: usageview.UpstreamUsageAdapterKimiBalance, Label: "Kimi Balance", Automatic: true},
+	{Name: usageview.UpstreamUsageAdapterDeepseekBalance, Label: "DeepSeek Balance", Automatic: true},
 }
 
 // UsageAdapterSpec names a usage format, its selection category, and its

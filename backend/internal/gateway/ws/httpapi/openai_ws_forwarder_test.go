@@ -16,10 +16,10 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	catalogprovider "github.com/TokenFlux/TokenRouter/internal/modelcatalog/provider"
+	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -298,7 +298,7 @@ func TestOpenAIWSFastModePolicyContextRefreshesEachTurn(t *testing.T) {
 	updated, blocked, err := gatewayws.ApplyServiceTierFrame([]byte(`{"type":"response.create","model":"gpt-5.5"}`), "gpt-5.5", svc.Input(turnOneCtx, provider, "gpt-5.5"))
 	require.NoError(t, err)
 	require.Nil(t, blocked)
-	require.Equal(t, tierpolicy.OpenAIFastTierPriority, gjson.GetBytes(updated, "service_tier").String())
+	require.Equal(t, protocolopenai.ServiceTierPriority, gjson.GetBytes(updated, "service_tier").String())
 
 	turnTwoCtx := openAIWSFastModePolicyContext(baseCtx, hooks, 2)
 	updated, blocked, err = gatewayws.ApplyServiceTierFrame([]byte(`{"type":"response.create","model":"gpt-5.5","service_tier":"priority"}`), "gpt-5.5", svc.Input(turnTwoCtx, provider, "gpt-5.5"))

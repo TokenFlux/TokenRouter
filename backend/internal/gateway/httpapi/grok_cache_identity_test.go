@@ -15,6 +15,7 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaysession "github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/grok"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	xai "github.com/TokenFlux/TokenRouter/internal/upstream/grok"
@@ -196,7 +197,7 @@ func TestResolveGrokCacheIdentityIsolatesAPIKeyAndMappedModel(t *testing.T) {
 // appear in the identity.
 func TestResolveGrokCacheIdentityUsesAndIsolatesNativeConversationHeader(t *testing.T) {
 	c := newGrokCacheTestContext(301)
-	c.Request.Header.Set(GrokConversationIDHeader, "raw-native-conversation")
+	c.Request.Header.Set(grok.ConversationIDHeader, "raw-native-conversation")
 	body1 := []byte(`{"model":"grok","input":"one"}`)
 	body2 := []byte(`{"model":"grok","input":"different body that must not replace the explicit session"}`)
 
@@ -216,7 +217,7 @@ func TestResolveGrokCacheIdentityUsesAndIsolatesNativeConversationHeader(t *test
 func TestResolveGrokCacheIdentityExplicitHeaderPriority(t *testing.T) {
 	body := []byte(`{"model":"grok","prompt_cache_key":"body-key","input":"hi"}`)
 	c := newGrokCacheTestContext(401)
-	c.Request.Header.Set(GrokConversationIDHeader, "grok-key")
+	c.Request.Header.Set(grok.ConversationIDHeader, "grok-key")
 	c.Request.Header.Set("conversation_id", "conversation-key")
 	c.Request.Header.Set("session_id", "session-key")
 
@@ -241,7 +242,7 @@ func TestResolveGrokCacheIdentityIDEHeaderPriority(t *testing.T) {
 		{name: OpenCodeSessionIDHeader, value: "opencode-session-id"},
 		{name: OpenCodeNativeSessionHeader, value: "opencode-native-session"},
 		{name: CodeBuddyConversationHeader, value: "codebuddy-conversation"},
-		{name: GrokConversationIDHeader, value: "grok-conversation"},
+		{name: grok.ConversationIDHeader, value: "grok-conversation"},
 	}
 
 	c := newGrokCacheTestContext(402)
@@ -252,7 +253,7 @@ func TestResolveGrokCacheIdentityIDEHeaderPriority(t *testing.T) {
 		got := ResolveGrokCacheIdentity(c, body, "explicit-argument", "grok-4.5")
 		onlyCurrent := newGrokCacheTestContext(402)
 		onlyCurrent.Request.Header.Set(header.name, header.value)
-		if header.name == GrokConversationIDHeader {
+		if header.name == grok.ConversationIDHeader {
 			// prompt_cache_key beats X-Grok-Conv-Id: verify the identity is
 			// derived from the body key, not the per-call conv label.
 			withOnlyBody := newGrokCacheTestContext(402)
@@ -278,18 +279,18 @@ func TestResolveGrokCacheIdentitySideCallSharesParentCacheKey(t *testing.T) {
 	parentSession := "6f1c2f46-0f5e-4f9d-9d4e-2f0f1c3d5b7a"
 
 	mainTurn := newGrokCacheTestContext(910)
-	mainTurn.Request.Header.Set(GrokConversationIDHeader, parentSession)
+	mainTurn.Request.Header.Set(grok.ConversationIDHeader, parentSession)
 	mainIdentity := ResolveGrokCacheIdentity(mainTurn, []byte(`{"model":"grok-4.6","input":"main conversation"}`), "", "grok-4.6")
 	require.NotEmpty(t, mainIdentity)
 
 	sideCall := newGrokCacheTestContext(910)
-	sideCall.Request.Header.Set(GrokConversationIDHeader, "turn-summary-"+uuidNew())
+	sideCall.Request.Header.Set(grok.ConversationIDHeader, "turn-summary-"+uuidNew())
 	sideIdentity := ResolveGrokCacheIdentity(sideCall, []byte(`{"model":"grok-4.6","prompt_cache_key":"`+parentSession+`","input":"summary replay"}`), "", "grok-4.6")
 	require.Equal(t, mainIdentity, sideIdentity,
 		"side-call with parent prompt_cache_key must share the main turn cache identity")
 
 	titleRefresh := newGrokCacheTestContext(910)
-	titleRefresh.Request.Header.Set(GrokConversationIDHeader, "title-refresh-"+uuidNew())
+	titleRefresh.Request.Header.Set(grok.ConversationIDHeader, "title-refresh-"+uuidNew())
 	titleIdentity := ResolveGrokCacheIdentity(titleRefresh, []byte(`{"model":"grok-4.6","prompt_cache_key":"`+parentSession+`","input":"title replay"}`), "", "grok-4.6")
 	require.Equal(t, mainIdentity, titleIdentity)
 }
@@ -317,7 +318,7 @@ func TestExplicitGrokCacheSeedPriority(t *testing.T) {
 		{name: OpenCodeSessionIDHeader, value: "opencode-session-id"},
 		{name: OpenCodeNativeSessionHeader, value: "opencode-native-session"},
 		{name: CodeBuddyConversationHeader, value: "codebuddy-conversation"},
-		{name: GrokConversationIDHeader, value: "grok-conversation"},
+		{name: grok.ConversationIDHeader, value: "grok-conversation"},
 	}
 	for _, header := range headers {
 		c.Request.Header.Set(header.name, header.value)
@@ -327,7 +328,7 @@ func TestExplicitGrokCacheSeedPriority(t *testing.T) {
 	for _, header := range headers {
 		var want string
 		switch header.name {
-		case GrokConversationIDHeader:
+		case grok.ConversationIDHeader:
 			// prompt_cache_key takes precedence over X-Grok-Conv-Id so a side call can
 			// keep its parent session cache identity despite a new conversation label.
 
@@ -405,7 +406,7 @@ func TestOpenCodeResponsesHeaderAndBodyCacheSignalsConverge(t *testing.T) {
 	require.Equal(t, second, gjson.GetBytes(patched, "prompt_cache_key").String())
 	headers := make(http.Header)
 	xai.ApplyGrokCacheHeaders(headers, second)
-	require.Equal(t, second, headers.Get(GrokConversationIDHeader))
+	require.Equal(t, second, headers.Get(grok.ConversationIDHeader))
 	require.NotContains(t, string(patched), rawSession)
 }
 
@@ -440,7 +441,7 @@ func TestResolveGrokCacheIdentityPrefersClaudeCodeSession(t *testing.T) {
 // unscoped routing.
 func TestResolveGrokCacheIdentityFailsClosedWithoutAPIKeyContext(t *testing.T) {
 	c := newGrokCacheTestContext(0)
-	c.Request.Header.Set(GrokConversationIDHeader, "native-session")
+	c.Request.Header.Set(grok.ConversationIDHeader, "native-session")
 
 	require.Empty(t, ResolveGrokCacheIdentity(c, []byte(`{"model":"grok","input":"hi"}`), "", "grok-4.5"))
 	require.Empty(t, ResolveGrokCacheIdentity(nil, []byte(`{"model":"grok","prompt_cache_key":"key"}`), "key", "grok-4.5"))
@@ -460,11 +461,11 @@ func TestApplyGrokCacheIdentityWritesResponsesBodyAndHeader(t *testing.T) {
 	require.Equal(t, "none", gjson.GetBytes(body, "tool_choice").String())
 
 	headers := make(http.Header)
-	headers.Set(GrokConversationIDHeader, "spoofed-client-value")
+	headers.Set(grok.ConversationIDHeader, "spoofed-client-value")
 	xai.ApplyGrokCacheHeaders(headers, "isolated-id")
-	require.Equal(t, "isolated-id", headers.Get(GrokConversationIDHeader))
+	require.Equal(t, "isolated-id", headers.Get(grok.ConversationIDHeader))
 	xai.ApplyGrokCacheHeaders(headers, "")
-	require.Empty(t, headers.Get(GrokConversationIDHeader))
+	require.Empty(t, headers.Get(grok.ConversationIDHeader))
 
 	chatBody, err := xai.StripGrokChatPromptCacheKey(body)
 	require.NoError(t, err)

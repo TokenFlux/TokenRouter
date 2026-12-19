@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
 
@@ -45,7 +46,7 @@ func (api *OAuthRefreshAPI) WithManagedRefresh(ctx context.Context, observed *Re
 		return nil, "", errors.New("oauth refresh provider repository is not configured")
 	}
 	if observed == nil {
-		return nil, "", ErrProviderNotFound
+		return nil, "", billing.ErrProviderNotFound
 	}
 	ctx, finish, err := api.beginRefresh(ctx)
 	if err != nil {
@@ -86,7 +87,7 @@ func (api *OAuthRefreshAPI) WithManagedRefresh(ctx context.Context, observed *Re
 // credential kinds return NOT_OAUTH before exchange.
 func ValidateManagedRefreshTarget(value *Record) error {
 	if value == nil {
-		return ErrProviderNotFound
+		return billing.ErrProviderNotFound
 	}
 	if !value.IsOAuth() && !value.IsQoderCosy() {
 		return apperror.BadRequest("NOT_OAUTH", "cannot refresh non-OAuth provider")

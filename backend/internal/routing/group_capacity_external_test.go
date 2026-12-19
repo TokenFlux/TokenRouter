@@ -13,6 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
@@ -171,12 +172,12 @@ type groupCapacityRPMCacheStub struct {
 // partial runtime counts, query gating, idle defaults, and single-result identity.
 func TestGroupCapacitySingleAndBatchContributions(t *testing.T) {
 	tests := []struct {
-		name         string                       // capacity boundary scenario name
-		providers    []provider.CapacitySnapshot  // supplied provider membership snapshots
-		want         routing.GroupCapacitySummary // expected summary without group identity
-		wantTimeouts map[int64]time.Duration      // expected bounded session durations
-		wantSessions bool                         // whether sessions are queried
-		wantRPM      bool                         // whether RPM is queried
+		name         string                          // capacity boundary scenario name
+		providers    []provider.CapacitySnapshot     // supplied provider membership snapshots
+		want         accessview.GroupCapacitySummary // expected summary without group identity
+		wantTimeouts map[int64]time.Duration         // expected bounded session durations
+		wantSessions bool                            // whether sessions are queried
+		wantRPM      bool                            // whether RPM is queried
 	}{
 		{
 			name: "bounded with missing counters",
@@ -184,7 +185,7 @@ func TestGroupCapacitySingleAndBatchContributions(t *testing.T) {
 				{ID: 1, Concurrency: 3, MaxSessions: 4, SessionIdleTimeoutMinutes: 7, BaseRPM: 11},
 				{ID: 2, Concurrency: 5, MaxSessions: 6, SessionIdleTimeoutMinutes: 9, BaseRPM: 13},
 			},
-			want:         routing.GroupCapacitySummary{ConcurrencyMax: 8, ConcurrencyUsed: 2, SessionsMax: 10, SessionsUsed: 2, RPMMax: 24, RPMUsed: 2},
+			want:         accessview.GroupCapacitySummary{ConcurrencyMax: 8, ConcurrencyUsed: 2, SessionsMax: 10, SessionsUsed: 2, RPMMax: 24, RPMUsed: 2},
 			wantTimeouts: map[int64]time.Duration{1: 7 * time.Minute, 2: 9 * time.Minute},
 			wantSessions: true,
 			wantRPM:      true,
@@ -195,7 +196,7 @@ func TestGroupCapacitySingleAndBatchContributions(t *testing.T) {
 				{ID: 1, Concurrency: -2, MaxSessions: -3, BaseRPM: -5},
 				{ID: 2, Concurrency: 5, MaxSessions: 6, SessionIdleTimeoutMinutes: 8, BaseRPM: 13},
 			},
-			want:         routing.GroupCapacitySummary{ConcurrencyMax: 3, ConcurrencyUsed: 2, SessionsMax: 6, SessionsUsed: 2, RPMMax: 13, RPMUsed: 2},
+			want:         accessview.GroupCapacitySummary{ConcurrencyMax: 3, ConcurrencyUsed: 2, SessionsMax: 6, SessionsUsed: 2, RPMMax: 13, RPMUsed: 2},
 			wantTimeouts: map[int64]time.Duration{2: 8 * time.Minute},
 			wantSessions: true,
 			wantRPM:      true,
@@ -206,7 +207,7 @@ func TestGroupCapacitySingleAndBatchContributions(t *testing.T) {
 				{ID: 1, Concurrency: 3, MaxSessions: 4, SessionIdleTimeoutMinutes: 0},
 				{ID: 2, Concurrency: 5, MaxSessions: 6, SessionIdleTimeoutMinutes: -2},
 			},
-			want:         routing.GroupCapacitySummary{ConcurrencyMax: 8, ConcurrencyUsed: 2, SessionsMax: 10, SessionsUsed: 2},
+			want:         accessview.GroupCapacitySummary{ConcurrencyMax: 8, ConcurrencyUsed: 2, SessionsMax: 10, SessionsUsed: 2},
 			wantTimeouts: map[int64]time.Duration{1: 5 * time.Minute, 2: 5 * time.Minute},
 			wantSessions: true,
 		},
@@ -216,7 +217,7 @@ func TestGroupCapacitySingleAndBatchContributions(t *testing.T) {
 				{ID: 1, Concurrency: 3},
 				{ID: 2, Concurrency: 5, MaxSessions: -1, BaseRPM: -1},
 			},
-			want: routing.GroupCapacitySummary{ConcurrencyMax: 8, ConcurrencyUsed: 2},
+			want: accessview.GroupCapacitySummary{ConcurrencyMax: 8, ConcurrencyUsed: 2},
 		},
 		{
 			name: "RPM alone queries every member",
@@ -224,7 +225,7 @@ func TestGroupCapacitySingleAndBatchContributions(t *testing.T) {
 				{ID: 1, Concurrency: 3},
 				{ID: 2, Concurrency: 5, BaseRPM: 13},
 			},
-			want:    routing.GroupCapacitySummary{ConcurrencyMax: 8, ConcurrencyUsed: 2, RPMMax: 13, RPMUsed: 2},
+			want:    accessview.GroupCapacitySummary{ConcurrencyMax: 8, ConcurrencyUsed: 2, RPMMax: 13, RPMUsed: 2},
 			wantRPM: true,
 		},
 	}
@@ -251,7 +252,7 @@ func TestGroupCapacitySingleAndBatchContributions(t *testing.T) {
 						got, err := svc.GetGroupCapacityByIDs(t.Context(), []int64{10})
 						require.NoError(t, err)
 						want.GroupID = 10
-						require.Equal(t, map[int64]routing.GroupCapacitySummary{10: want}, got)
+						require.Equal(t, map[int64]accessview.GroupCapacitySummary{10: want}, got)
 					}
 					wantCalls := []string{path, "concurrency"}
 					wantRequested := map[string][]int64{"concurrency": {1, 2}}
@@ -292,7 +293,7 @@ func TestGroupCapacityBatchMembershipNormalization(t *testing.T) {
 	svc := routing.NewCapacityService(fixture, &groupCapacityGroupRepoStub{groupIDs: []int64{20, 10, 30}}, fixture, fixture, fixture)
 	got, err := svc.GetAllGroupCapacity(t.Context())
 	require.NoError(t, err)
-	require.Equal(t, []routing.GroupCapacitySummary{
+	require.Equal(t, []accessview.GroupCapacitySummary{
 		{GroupID: 20, ConcurrencyMax: 3, ConcurrencyUsed: 1},
 		{GroupID: 10, ConcurrencyMax: 7, ConcurrencyUsed: 3, SessionsMax: 5, SessionsUsed: 3, RPMMax: 7, RPMUsed: 3},
 		{GroupID: 30},
@@ -464,7 +465,7 @@ func TestGetAllGroupCapacityBatchExcludesOpenAIQuotaAutoPausedProviders(t *testi
 
 	results, err := svc.GetAllGroupCapacity(context.Background())
 	require.NoError(t, err)
-	require.Equal(t, []routing.GroupCapacitySummary{{
+	require.Equal(t, []accessview.GroupCapacitySummary{{
 		GroupID:         10,
 		ConcurrencyUsed: 2,
 		ConcurrencyMax:  3,
@@ -541,7 +542,7 @@ func TestGetAllGroupCapacityBatchAggregatesRuntimeAndLimits(t *testing.T) {
 	require.Equal(t, 7*time.Minute, sessionCache.idleTimeouts[1])
 	require.Equal(t, 9*time.Minute, sessionCache.idleTimeouts[2])
 
-	require.Equal(t, []routing.GroupCapacitySummary{
+	require.Equal(t, []accessview.GroupCapacitySummary{
 		{
 			GroupID:         10,
 			ConcurrencyUsed: 1,
@@ -578,7 +579,7 @@ func TestGetAllGroupCapacityBatchKeepsEmptyGroupRows(t *testing.T) {
 	results, err := svc.GetAllGroupCapacity(context.Background())
 	require.NoError(t, err)
 
-	require.Equal(t, []routing.GroupCapacitySummary{
+	require.Equal(t, []accessview.GroupCapacitySummary{
 		{GroupID: 10},
 		{GroupID: 20, ConcurrencyMax: 4},
 	}, results)
@@ -596,7 +597,7 @@ func TestGetGroupCapacityByIDsUsesBatchPathAndDeduplicatesIDs(t *testing.T) {
 	results, err := svc.GetGroupCapacityByIDs(context.Background(), []int64{20, 10, 20, 0, -1})
 	require.NoError(t, err)
 	require.Equal(t, []int64{20, 10}, providerRepo.requested)
-	require.Equal(t, map[int64]routing.GroupCapacitySummary{
+	require.Equal(t, map[int64]accessview.GroupCapacitySummary{
 		10: {GroupID: 10},
 		20: {GroupID: 20, ConcurrencyMax: 4},
 	}, results)

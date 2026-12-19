@@ -7,6 +7,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol/google"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/vertex"
 )
 
@@ -28,7 +29,7 @@ import (
 // Otherwise it uses GeminiOAuthTokenCacheKey, which prefers project_id and then
 // the provider ID. A nonnil record is required for that ordinary Gemini path.
 func GeminiTokenCacheKey(value *provider.Record) string {
-	if value != nil && value.Type == provider.ProviderTypeServiceAccount {
+	if value != nil && value.Type == capability.ProviderTypeServiceAccount {
 		if key, err := ParseVertexServiceAccountKey(value); err == nil {
 			return VertexServiceAccountCacheKey(value, key)
 		}

@@ -415,7 +415,7 @@ func (r *grokQuotaHandlerProviderRepo) GetByID(_ context.Context, id int64) (*pr
 	if r.provider != nil && r.provider.ID == id {
 		return r.provider, nil
 	}
-	return nil, providercore.ErrProviderNotFound
+	return nil, billing.ErrProviderNotFound
 }
 
 // UpdateExtra stores the supplied borrowed Extra patch under mu, allocating the
@@ -487,14 +487,14 @@ func (u *grokQuotaHandlerUpstream) DoWithTLS(
 
 // ExchangeCode rejects the unexpected browser-code exchange path in this SSO
 // fixture.
-func (c *grokOAuthHandlerClient) ExchangeCode(context.Context, string, string, string, string, string) (*xai.TokenResponse, error) {
+func (c *grokOAuthHandlerClient) ExchangeCode(context.Context, string, string, string, string, string) (*protocolgrok.TokenResponse, error) {
 	return nil, errors.New("unexpected exchange")
 }
 
 // RefreshToken returns the fixed access and refresh tokens used by the
 // authorization fixture.
-func (c *grokOAuthHandlerClient) RefreshToken(context.Context, string, string, string) (*xai.TokenResponse, error) {
-	return &xai.TokenResponse{AccessToken: "access-token", RefreshToken: "refresh-token", ExpiresIn: 3600}, nil
+func (c *grokOAuthHandlerClient) RefreshToken(context.Context, string, string, string) (*protocolgrok.TokenResponse, error) {
+	return &protocolgrok.TokenResponse{AccessToken: "access-token", RefreshToken: "refresh-token", ExpiresIn: 3600}, nil
 }
 
 // LoginWithPassword echoes the supplied email and returns fixed SSO material.
@@ -509,8 +509,8 @@ func (c *grokOAuthHandlerClient) LoginWithPassword(_ context.Context, email, _ s
 
 // ConvertSSOToBuild returns the fixed Build token information for supplied SSO
 // input.
-func (c *grokOAuthHandlerClient) ConvertSSOToBuild(context.Context, string, string) (*xai.TokenResponse, error) {
-	return &xai.TokenResponse{AccessToken: "access-token", RefreshToken: "refresh-token", ExpiresIn: 3600}, nil
+func (c *grokOAuthHandlerClient) ConvertSSOToBuild(context.Context, string, string) (*protocolgrok.TokenResponse, error) {
+	return &protocolgrok.TokenResponse{AccessToken: "access-token", RefreshToken: "refresh-token", ExpiresIn: 3600}, nil
 }
 
 // newGrokAuthorizationForTest constructs authorization with the production
@@ -533,14 +533,14 @@ func stopGrokAuthorizationForTest(t *testing.T, authorization *providercore.Grok
 
 // ExchangeCode returns fixed token information for the unused browser import
 // exchange path.
-func (grokImportOAuthClientStub) ExchangeCode(context.Context, string, string, string, string, string) (*xai.TokenResponse, error) {
-	return &xai.TokenResponse{AccessToken: "access-token", RefreshToken: "refresh-token", ExpiresIn: 3600}, nil
+func (grokImportOAuthClientStub) ExchangeCode(context.Context, string, string, string, string, string) (*protocolgrok.TokenResponse, error) {
+	return &protocolgrok.TokenResponse{AccessToken: "access-token", RefreshToken: "refresh-token", ExpiresIn: 3600}, nil
 }
 
 // RefreshToken returns fixed token information for the import client's logical
 // refresh path.
-func (grokImportOAuthClientStub) RefreshToken(context.Context, string, string, string) (*xai.TokenResponse, error) {
-	return &xai.TokenResponse{AccessToken: "access-token", RefreshToken: "refresh-token", ExpiresIn: 3600}, nil
+func (grokImportOAuthClientStub) RefreshToken(context.Context, string, string, string) (*protocolgrok.TokenResponse, error) {
+	return &protocolgrok.TokenResponse{AccessToken: "access-token", RefreshToken: "refresh-token", ExpiresIn: 3600}, nil
 }
 
 // LoginWithPassword rejects unexpected password login in the SSO-only import
@@ -551,8 +551,8 @@ func (grokImportOAuthClientStub) LoginWithPassword(context.Context, string, stri
 
 // ConvertSSOToBuild returns fixed Build credentials for each supplied SSO
 // import item.
-func (grokImportOAuthClientStub) ConvertSSOToBuild(context.Context, string, string) (*xai.TokenResponse, error) {
-	return &xai.TokenResponse{AccessToken: "access-token", RefreshToken: "refresh-token", ExpiresIn: 3600}, nil
+func (grokImportOAuthClientStub) ConvertSSOToBuild(context.Context, string, string) (*protocolgrok.TokenResponse, error) {
+	return &protocolgrok.TokenResponse{AccessToken: "access-token", RefreshToken: "refresh-token", ExpiresIn: 3600}, nil
 }
 
 // newGrokImportProbeStub initializes synchronized call/failure maps and

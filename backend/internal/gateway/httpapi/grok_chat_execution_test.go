@@ -23,6 +23,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	protocolgrok "github.com/TokenFlux/TokenRouter/internal/protocol/grok"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -381,7 +382,7 @@ func TestGrokChatResponsesIR_OmitStoreAndIncludeAndCacheRoutes(t *testing.T) {
 		require.Equal(t, "none", gjson.GetBytes(up.lastBody, "tool_choice").String())
 		identity := gjson.GetBytes(up.lastBody, "prompt_cache_key").String()
 		require.NotEmpty(t, identity)
-		require.Equal(t, identity, up.lastReq.Header.Get(GrokConversationIDHeader))
+		require.Equal(t, identity, up.lastReq.Header.Get(protocolgrok.ConversationIDHeader))
 
 		require.Equal(t, http.StatusOK, rec.Code)
 		require.Equal(t, "ir cached ok", gjson.Get(rec.Body.String(), "choices.0.message.content").String())

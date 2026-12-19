@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // managed_refresh.go coordinates managed credential exchange, conditional
@@ -183,7 +185,7 @@ func (s *ManagedRefreshService) refresh(ctx context.Context, value *Record) (*Re
 		return nil, "", err
 	}
 	credentials := CloneValues(observed.Credentials)
-	if value.Platform == PlatformAntigravity {
+	if value.Platform == capability.PlatformAntigravity {
 		// An empty exchange project can reuse a nonblank project from the coordinated
 		// record, keeping existing routing identity available when the supplier
 		// observation omits it.

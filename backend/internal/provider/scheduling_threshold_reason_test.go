@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // Threshold reason text carries a source marker alongside readable
@@ -22,7 +24,7 @@ func TestBuildDetailedProviderSchedulingThresholdReason_IncludesReadableFields(t
 	until := now.Add(5 * time.Hour)
 
 	raw := BuildDetailedProviderSchedulingThresholdReason(ProviderSchedulingThresholdReasonInput{
-		Platform:         PlatformOpenAI,
+		Platform:         capability.PlatformOpenAI,
 		Window:           "7d",
 		ThresholdPercent: 90,
 		UsedPercent:      92.5,
@@ -33,7 +35,7 @@ func TestBuildDetailedProviderSchedulingThresholdReason_IncludesReadableFields(t
 	var payload map[string]any
 	require.NoError(t, json.Unmarshal([]byte(raw), &payload))
 	require.Equal(t, ProviderSchedulingThresholdReasonSource, payload["source"])
-	require.Equal(t, PlatformOpenAI, payload["platform"])
+	require.Equal(t, capability.PlatformOpenAI, payload["platform"])
 	require.Equal(t, "7d", payload["window"])
 	require.Equal(t, float64(90), payload["threshold_percent"])
 	require.Equal(t, float64(92.5), payload["used_percent"])

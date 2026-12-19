@@ -14,6 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -239,7 +240,7 @@ func (s TestStreamOutput) Qoder(c *TestRun, body io.ReadCloser) error {
 				Client:   protocol.ProtocolOpenAIChatCompletions,
 				Upstream: protocol.ProtocolQoderChat,
 			},
-			Runtime: convert.DefaultRuntime(),
+			Runtime: ir.DefaultRuntime(),
 		},
 	)
 	if err != nil {

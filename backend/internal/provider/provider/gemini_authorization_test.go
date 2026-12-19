@@ -12,6 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
 	protocolgemini "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/google"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	geminicli "github.com/TokenFlux/TokenRouter/internal/upstream/gemini/codeassist"
@@ -36,11 +37,11 @@ type mockGeminiOAuthClient struct {
 	// exchangeCodeFunc receives stored variant, code/proof, redirect and proxy
 	// inputs. A missing callback makes ExchangeCode panic so an unexpected
 	// exchange is visible.
-	exchangeCodeFunc func(ctx context.Context, oauthType, code, codeVerifier, redirectURI, proxyURL string) (*geminicli.TokenResponse, error)
+	exchangeCodeFunc func(ctx context.Context, oauthType, code, codeVerifier, redirectURI, proxyURL string) (*google.TokenResponse, error)
 	// refreshTokenFunc receives the variant and refresh credential selected by
 	// the core. A missing callback makes RefreshToken panic rather than
 	// producing default access data.
-	refreshTokenFunc func(ctx context.Context, oauthType, refreshToken, proxyURL string) (*geminicli.TokenResponse, error)
+	refreshTokenFunc func(ctx context.Context, oauthType, refreshToken, proxyURL string) (*google.TokenResponse, error)
 }
 
 // mockGeminiCodeAssistClient supplies configured project/tier discovery,
@@ -49,14 +50,14 @@ type mockGeminiCodeAssistClient struct {
 	// loadCodeAssistFunc supplies project and tier metadata for the request
 	// pointer. A missing callback makes that query panic, exposing discovery
 	// not configured by the case.
-	loadCodeAssistFunc func(ctx context.Context, accessToken, proxyURL string, req *geminicli.LoadCodeAssistRequest) (*geminicli.LoadCodeAssistResponse, error)
+	loadCodeAssistFunc func(ctx context.Context, accessToken, proxyURL string, req *protocolgemini.LoadCodeAssistRequest) (*protocolgemini.LoadCodeAssistResponse, error)
 	// onboardUserFunc supplies onboarding responses for the requested
 	// project/tier. A missing callback makes OnboardUser panic when discovery
 	// unexpectedly reaches that path.
-	onboardUserFunc func(ctx context.Context, accessToken, proxyURL string, req *geminicli.OnboardUserRequest) (*geminicli.OnboardUserResponse, error)
+	onboardUserFunc func(ctx context.Context, accessToken, proxyURL string, req *protocolgemini.OnboardUserRequest) (*protocolgemini.OnboardUserResponse, error)
 	// getOperationFunc supplies long-running operation polling responses. A
 	// missing callback panics when unconfigured polling occurs.
-	getOperationFunc func(ctx context.Context, accessToken, proxyURL, operationName string) (*geminicli.OnboardUserResponse, error)
+	getOperationFunc func(ctx context.Context, accessToken, proxyURL, operationName string) (*protocolgemini.OnboardUserResponse, error)
 }
 
 // mockGeminiProxyRepo supports exact configured lookup and rejects
@@ -84,7 +85,7 @@ func TestGeminiOAuthService_GenerateAuthURL_RedirectURIStrategy(t *testing.T) {
 		// cfg is retained by the configuration callback for this row. Keep its
 		// client fields stable while that parallel row reads effective OAuth
 		// settings.
-		cfg           *geminicli.OAuthConfig
+		cfg           *google.OAuthConfig
 		oauthType     string // selected OAuth variant name
 		projectID     string // supplied project identity hint
 		wantClientID  string // expected effective client identity
@@ -100,7 +101,7 @@ func TestGeminiOAuthService_GenerateAuthURL_RedirectURIStrategy(t *testing.T) {
 	tests := []testCase{
 		{
 			name: "code_assist uses built-in client when not configured and redirects to upstream",
-			cfg:  &geminicli.OAuthConfig{},
+			cfg:  &google.OAuthConfig{},
 
 			oauthType:     "code_assist",
 			wantClientID:  geminicli.GeminiCLIOAuthClientID,
@@ -110,14 +111,14 @@ func TestGeminiOAuthService_GenerateAuthURL_RedirectURIStrategy(t *testing.T) {
 		},
 		{
 			name: "google_one is rejected and directs personal accounts to Antigravity",
-			cfg:  &geminicli.OAuthConfig{},
+			cfg:  &google.OAuthConfig{},
 
 			oauthType:     "google_one",
 			wantErrSubstr: "must be 'code_assist' or 'ai_studio'",
 		},
 		{
 			name: "code_assist always forces built-in client even when custom client configured",
-			cfg: &geminicli.OAuthConfig{
+			cfg: &google.OAuthConfig{
 				ClientID:     "custom-client-id",
 				ClientSecret: "custom-client-secret",
 			},
@@ -131,7 +132,7 @@ func TestGeminiOAuthService_GenerateAuthURL_RedirectURIStrategy(t *testing.T) {
 		},
 		{
 			name: "ai_studio requires custom client",
-			cfg:  &geminicli.OAuthConfig{},
+			cfg:  &google.OAuthConfig{},
 
 			oauthType:     "ai_studio",
 			wantErrSubstr: "AI Studio OAuth requires a custom OAuth Client",
@@ -190,7 +191,7 @@ func TestGeminiOAuthService_GenerateAuthURL_RedirectURIStrategy(t *testing.T) {
 func TestGeminiOAuthService_BuildProviderCredentials(t *testing.T) {
 	t.Parallel()
 
-	svc := newGeminiAuthorizationForTest(nil, nil, nil, &geminicli.OAuthConfig{})
+	svc := newGeminiAuthorizationForTest(nil, nil, nil, &google.OAuthConfig{})
 	svc.Start()
 	defer stopGeminiAuthorization(t, svc)
 
@@ -305,30 +306,30 @@ func TestGeminiOAuthService_GetOAuthConfig(t *testing.T) {
 		// cfg supplies the capability row settings by a retained pointer. The
 		// helper returns its current value whenever GetOAuthConfig reads
 		// configuration.
-		cfg         *geminicli.OAuthConfig
+		cfg         *google.OAuthConfig
 		wantEnabled bool // expected AI Studio eligibility
 	}{
 		{
 			name: "无自定义 OAuth 客户端",
-			cfg:  &geminicli.OAuthConfig{},
+			cfg:  &google.OAuthConfig{},
 
 			wantEnabled: false,
 		},
 		{
 			name: "仅 ClientID 无 ClientSecret",
-			cfg:  &geminicli.OAuthConfig{ClientID: "custom-id"},
+			cfg:  &google.OAuthConfig{ClientID: "custom-id"},
 
 			wantEnabled: false,
 		},
 		{
 			name: "仅 ClientSecret 无 ClientID",
-			cfg:  &geminicli.OAuthConfig{ClientSecret: "custom-secret"},
+			cfg:  &google.OAuthConfig{ClientSecret: "custom-secret"},
 
 			wantEnabled: false,
 		},
 		{
 			name: "使用内置 Gemini CLI ClientID（不算自定义）",
-			cfg: &geminicli.OAuthConfig{
+			cfg: &google.OAuthConfig{
 				ClientID:     geminicli.GeminiCLIOAuthClientID,
 				ClientSecret: "some-secret",
 			},
@@ -337,7 +338,7 @@ func TestGeminiOAuthService_GetOAuthConfig(t *testing.T) {
 		},
 		{
 			name: "自定义 OAuth 客户端（非内置 ID）",
-			cfg: &geminicli.OAuthConfig{
+			cfg: &google.OAuthConfig{
 				ClientID:     "my-custom-client-id",
 				ClientSecret: "my-custom-client-secret",
 			},
@@ -346,7 +347,7 @@ func TestGeminiOAuthService_GetOAuthConfig(t *testing.T) {
 		},
 		{
 			name: "带空白的自定义客户端",
-			cfg: &geminicli.OAuthConfig{
+			cfg: &google.OAuthConfig{
 				ClientID:     "  my-custom-client-id  ",
 				ClientSecret: "  my-custom-client-secret  ",
 			},
@@ -355,7 +356,7 @@ func TestGeminiOAuthService_GetOAuthConfig(t *testing.T) {
 		},
 		{
 			name: "纯空白字符串不算配置",
-			cfg: &geminicli.OAuthConfig{
+			cfg: &google.OAuthConfig{
 				ClientID:     "   ",
 				ClientSecret: "   ",
 			},
@@ -388,7 +389,7 @@ func TestGeminiOAuthService_GetOAuthConfig(t *testing.T) {
 func TestGeminiOAuthService_Stop_NoPanic(t *testing.T) {
 	t.Parallel()
 
-	svc := newGeminiAuthorizationForTest(nil, nil, nil, &geminicli.OAuthConfig{})
+	svc := newGeminiAuthorizationForTest(nil, nil, nil, &google.OAuthConfig{})
 	svc.Start()
 
 	stopGeminiAuthorization(t, svc)
@@ -404,8 +405,8 @@ func TestGeminiOAuthService_RefreshToken_Success(t *testing.T) {
 	t.Parallel()
 
 	client := &mockGeminiOAuthClient{
-		refreshTokenFunc: func(ctx context.Context, oauthType, refreshToken, proxyURL string) (*geminicli.TokenResponse, error) {
-			return &geminicli.TokenResponse{
+		refreshTokenFunc: func(ctx context.Context, oauthType, refreshToken, proxyURL string) (*google.TokenResponse, error) {
+			return &google.TokenResponse{
 				AccessToken:  "new-access",
 				RefreshToken: "new-refresh",
 				TokenType:    "Bearer",
@@ -415,13 +416,13 @@ func TestGeminiOAuthService_RefreshToken_Success(t *testing.T) {
 		},
 	}
 
-	svc := newGeminiAuthorizationForTest(nil, client, nil, &geminicli.OAuthConfig{})
+	svc := newGeminiAuthorizationForTest(nil, client, nil, &google.OAuthConfig{})
 	svc.Start()
 	defer stopGeminiAuthorization(t, svc)
 
 	info, err := svc.RefreshProviderToken(context.Background(), &providercore.Record{
-		Platform: providercore.PlatformGemini,
-		Type:     providercore.ProviderTypeOAuth,
+		Platform: capability.PlatformGemini,
+		Type:     capability.ProviderTypeOAuth,
 		Credentials: map[string]any{
 			"oauth_type":    "code_assist",
 			"refresh_token": "old-refresh",
@@ -449,18 +450,18 @@ func TestGeminiOAuthService_RefreshToken_NonRetryableError(t *testing.T) {
 	t.Parallel()
 
 	client := &mockGeminiOAuthClient{
-		refreshTokenFunc: func(ctx context.Context, oauthType, refreshToken, proxyURL string) (*geminicli.TokenResponse, error) {
+		refreshTokenFunc: func(ctx context.Context, oauthType, refreshToken, proxyURL string) (*google.TokenResponse, error) {
 			return nil, fmt.Errorf("invalid_grant: token revoked")
 		},
 	}
 
-	svc := newGeminiAuthorizationForTest(nil, client, nil, &geminicli.OAuthConfig{})
+	svc := newGeminiAuthorizationForTest(nil, client, nil, &google.OAuthConfig{})
 	svc.Start()
 	defer stopGeminiAuthorization(t, svc)
 
 	_, err := svc.RefreshProviderToken(context.Background(), &providercore.Record{
-		Platform: providercore.PlatformGemini,
-		Type:     providercore.ProviderTypeOAuth,
+		Platform: capability.PlatformGemini,
+		Type:     capability.ProviderTypeOAuth,
 		Credentials: map[string]any{
 			"oauth_type":    "code_assist",
 			"refresh_token": "revoked-token",
@@ -483,7 +484,7 @@ func TestGeminiOAuthService_RefreshToken_RetryableError(t *testing.T) {
 
 	callCount := 0
 	client := &mockGeminiOAuthClient{
-		refreshTokenFunc: func(ctx context.Context, oauthType, refreshToken, proxyURL string) (*geminicli.TokenResponse, error) {
+		refreshTokenFunc: func(ctx context.Context, oauthType, refreshToken, proxyURL string) (*google.TokenResponse, error) {
 			callCount++
 			// Fail the first two exchanges so the core must exercise transient
 			// recovery
@@ -491,20 +492,20 @@ func TestGeminiOAuthService_RefreshToken_RetryableError(t *testing.T) {
 			if callCount <= 2 {
 				return nil, fmt.Errorf("temporary network error")
 			}
-			return &geminicli.TokenResponse{
+			return &google.TokenResponse{
 				AccessToken: "recovered",
 				ExpiresIn:   3600,
 			}, nil
 		},
 	}
 
-	svc := newGeminiAuthorizationForTest(nil, client, nil, &geminicli.OAuthConfig{})
+	svc := newGeminiAuthorizationForTest(nil, client, nil, &google.OAuthConfig{})
 	svc.Start()
 	defer stopGeminiAuthorization(t, svc)
 
 	info, err := svc.RefreshProviderToken(context.Background(), &providercore.Record{
-		Platform: providercore.PlatformGemini,
-		Type:     providercore.ProviderTypeOAuth,
+		Platform: capability.PlatformGemini,
+		Type:     capability.ProviderTypeOAuth,
 		Credentials: map[string]any{
 			"oauth_type":    "code_assist",
 			"refresh_token": "rt",
@@ -528,7 +529,7 @@ func TestGeminiOAuthService_RefreshToken_RetryableError(t *testing.T) {
 func TestGeminiOAuthService_RefreshProviderToken_NotGeminiOAuth(t *testing.T) {
 	t.Parallel()
 
-	svc := newGeminiAuthorizationForTest(nil, nil, nil, &geminicli.OAuthConfig{})
+	svc := newGeminiAuthorizationForTest(nil, nil, nil, &google.OAuthConfig{})
 	svc.Start()
 	defer stopGeminiAuthorization(t, svc)
 
@@ -553,7 +554,7 @@ func TestGeminiOAuthService_RefreshProviderToken_NotGeminiOAuth(t *testing.T) {
 func TestGeminiOAuthService_RefreshProviderToken_NoRefreshToken(t *testing.T) {
 	t.Parallel()
 
-	svc := newGeminiAuthorizationForTest(nil, nil, nil, &geminicli.OAuthConfig{})
+	svc := newGeminiAuthorizationForTest(nil, nil, nil, &google.OAuthConfig{})
 	svc.Start()
 	defer stopGeminiAuthorization(t, svc)
 
@@ -583,8 +584,8 @@ func TestGeminiOAuthService_RefreshProviderToken_AIStudio(t *testing.T) {
 	t.Parallel()
 
 	client := &mockGeminiOAuthClient{
-		refreshTokenFunc: func(ctx context.Context, oauthType, refreshToken, proxyURL string) (*geminicli.TokenResponse, error) {
-			return &geminicli.TokenResponse{
+		refreshTokenFunc: func(ctx context.Context, oauthType, refreshToken, proxyURL string) (*google.TokenResponse, error) {
+			return &google.TokenResponse{
 				AccessToken:  "refreshed-at",
 				RefreshToken: "refreshed-rt",
 				ExpiresIn:    3600,
@@ -593,7 +594,7 @@ func TestGeminiOAuthService_RefreshProviderToken_AIStudio(t *testing.T) {
 		},
 	}
 
-	svc := newGeminiAuthorizationForTest(&mockGeminiProxyRepo{}, client, nil, &geminicli.OAuthConfig{})
+	svc := newGeminiAuthorizationForTest(&mockGeminiProxyRepo{}, client, nil, &google.OAuthConfig{})
 	svc.Start()
 	defer stopGeminiAuthorization(t, svc)
 
@@ -628,8 +629,8 @@ func TestGeminiOAuthService_RefreshProviderToken_CodeAssist_WithProjectID(t *tes
 	t.Parallel()
 
 	client := &mockGeminiOAuthClient{
-		refreshTokenFunc: func(ctx context.Context, oauthType, refreshToken, proxyURL string) (*geminicli.TokenResponse, error) {
-			return &geminicli.TokenResponse{
+		refreshTokenFunc: func(ctx context.Context, oauthType, refreshToken, proxyURL string) (*google.TokenResponse, error) {
+			return &google.TokenResponse{
 				AccessToken:  "refreshed",
 				RefreshToken: "new-rt",
 				ExpiresIn:    3600,
@@ -637,7 +638,7 @@ func TestGeminiOAuthService_RefreshProviderToken_CodeAssist_WithProjectID(t *tes
 		},
 	}
 
-	svc := newGeminiAuthorizationForTest(&mockGeminiProxyRepo{}, client, nil, &geminicli.OAuthConfig{})
+	svc := newGeminiAuthorizationForTest(&mockGeminiProxyRepo{}, client, nil, &google.OAuthConfig{})
 	svc.Start()
 	defer stopGeminiAuthorization(t, svc)
 
@@ -676,18 +677,18 @@ func TestGeminiOAuthService_RefreshProviderToken_DefaultOAuthType(t *testing.T) 
 	t.Parallel()
 
 	client := &mockGeminiOAuthClient{
-		refreshTokenFunc: func(ctx context.Context, oauthType, refreshToken, proxyURL string) (*geminicli.TokenResponse, error) {
+		refreshTokenFunc: func(ctx context.Context, oauthType, refreshToken, proxyURL string) (*google.TokenResponse, error) {
 			if oauthType != "code_assist" {
 				t.Errorf("默认 oauthType 应为 code_assist: got=%q", oauthType)
 			}
-			return &geminicli.TokenResponse{
+			return &google.TokenResponse{
 				AccessToken: "refreshed",
 				ExpiresIn:   3600,
 			}, nil
 		},
 	}
 
-	svc := newGeminiAuthorizationForTest(&mockGeminiProxyRepo{}, client, nil, &geminicli.OAuthConfig{})
+	svc := newGeminiAuthorizationForTest(&mockGeminiProxyRepo{}, client, nil, &google.OAuthConfig{})
 	svc.Start()
 	defer stopGeminiAuthorization(t, svc)
 
@@ -729,18 +730,18 @@ func TestGeminiOAuthService_RefreshProviderToken_WithProxy(t *testing.T) {
 	}
 
 	client := &mockGeminiOAuthClient{
-		refreshTokenFunc: func(ctx context.Context, oauthType, refreshToken, proxyURL string) (*geminicli.TokenResponse, error) {
+		refreshTokenFunc: func(ctx context.Context, oauthType, refreshToken, proxyURL string) (*google.TokenResponse, error) {
 			if proxyURL != "http://proxy.test:3128" {
 				t.Errorf("proxyURL 不匹配: got=%q", proxyURL)
 			}
-			return &geminicli.TokenResponse{
+			return &google.TokenResponse{
 				AccessToken: "refreshed",
 				ExpiresIn:   3600,
 			}, nil
 		},
 	}
 
-	svc := newGeminiAuthorizationForTest(proxyRepo, client, nil, &geminicli.OAuthConfig{})
+	svc := newGeminiAuthorizationForTest(proxyRepo, client, nil, &google.OAuthConfig{})
 	svc.Start()
 	defer stopGeminiAuthorization(t, svc)
 
@@ -770,8 +771,8 @@ func TestGeminiOAuthService_RefreshProviderToken_CodeAssist_NoProjectID_AutoDete
 	t.Parallel()
 
 	client := &mockGeminiOAuthClient{
-		refreshTokenFunc: func(ctx context.Context, oauthType, refreshToken, proxyURL string) (*geminicli.TokenResponse, error) {
-			return &geminicli.TokenResponse{
+		refreshTokenFunc: func(ctx context.Context, oauthType, refreshToken, proxyURL string) (*google.TokenResponse, error) {
+			return &google.TokenResponse{
 				AccessToken: "at",
 				ExpiresIn:   3600,
 			}, nil
@@ -779,15 +780,15 @@ func TestGeminiOAuthService_RefreshProviderToken_CodeAssist_NoProjectID_AutoDete
 	}
 
 	codeAssist := &mockGeminiCodeAssistClient{
-		loadCodeAssistFunc: func(ctx context.Context, accessToken, proxyURL string, req *geminicli.LoadCodeAssistRequest) (*geminicli.LoadCodeAssistResponse, error) {
-			return &geminicli.LoadCodeAssistResponse{
+		loadCodeAssistFunc: func(ctx context.Context, accessToken, proxyURL string, req *protocolgemini.LoadCodeAssistRequest) (*protocolgemini.LoadCodeAssistResponse, error) {
+			return &protocolgemini.LoadCodeAssistResponse{
 				CloudAICompanionProject: "auto-project-123",
 				CurrentTier:             &protocolgemini.TierInfo{ID: "STANDARD"},
 			}, nil
 		},
 	}
 
-	svc := newGeminiAuthorizationForTest(&mockGeminiProxyRepo{}, client, codeAssist, &geminicli.OAuthConfig{})
+	svc := newGeminiAuthorizationForTest(&mockGeminiProxyRepo{}, client, codeAssist, &google.OAuthConfig{})
 
 	// Keep Resource Manager discovery unavailable so the Code Assist response
 	// determines whether this fixture returns its project or a missing-project error.
@@ -827,8 +828,8 @@ func TestGeminiOAuthService_RefreshProviderToken_CodeAssist_NoProjectID_FailsEmp
 	t.Parallel()
 
 	client := &mockGeminiOAuthClient{
-		refreshTokenFunc: func(ctx context.Context, oauthType, refreshToken, proxyURL string) (*geminicli.TokenResponse, error) {
-			return &geminicli.TokenResponse{
+		refreshTokenFunc: func(ctx context.Context, oauthType, refreshToken, proxyURL string) (*google.TokenResponse, error) {
+			return &google.TokenResponse{
 				AccessToken: "at",
 				ExpiresIn:   3600,
 			}, nil
@@ -840,14 +841,14 @@ func TestGeminiOAuthService_RefreshProviderToken_CodeAssist_NoProjectID_FailsEmp
 	// This reaches the failing resource-manager lookup without waiting for
 	// onboarding retries.
 	codeAssist := &mockGeminiCodeAssistClient{
-		loadCodeAssistFunc: func(ctx context.Context, accessToken, proxyURL string, req *geminicli.LoadCodeAssistRequest) (*geminicli.LoadCodeAssistResponse, error) {
-			return &geminicli.LoadCodeAssistResponse{
+		loadCodeAssistFunc: func(ctx context.Context, accessToken, proxyURL string, req *protocolgemini.LoadCodeAssistRequest) (*protocolgemini.LoadCodeAssistResponse, error) {
+			return &protocolgemini.LoadCodeAssistResponse{
 				CurrentTier: &protocolgemini.TierInfo{ID: "STANDARD"},
 			}, nil
 		},
 	}
 
-	svc := newGeminiAuthorizationForTest(&mockGeminiProxyRepo{}, client, codeAssist, &geminicli.OAuthConfig{})
+	svc := newGeminiAuthorizationForTest(&mockGeminiProxyRepo{}, client, codeAssist, &google.OAuthConfig{})
 
 	// Keep Resource Manager discovery unavailable so the Code Assist response
 	// determines whether this fixture returns its project or a missing-project error.
@@ -884,12 +885,12 @@ func TestGeminiOAuthService_RefreshProviderToken_UnauthorizedClient_Fallback(t *
 
 	callCount := 0
 	client := &mockGeminiOAuthClient{
-		refreshTokenFunc: func(ctx context.Context, oauthType, refreshToken, proxyURL string) (*geminicli.TokenResponse, error) {
+		refreshTokenFunc: func(ctx context.Context, oauthType, refreshToken, proxyURL string) (*google.TokenResponse, error) {
 			callCount++
 			if oauthType == "code_assist" {
 				return nil, fmt.Errorf("unauthorized_client: client mismatch")
 			}
-			return &geminicli.TokenResponse{
+			return &google.TokenResponse{
 				AccessToken: "recovered",
 				ExpiresIn:   3600,
 			}, nil
@@ -897,7 +898,7 @@ func TestGeminiOAuthService_RefreshProviderToken_UnauthorizedClient_Fallback(t *
 	}
 
 	// A custom OAuth client enables recovery through AI Studio.
-	cfg := &geminicli.OAuthConfig{
+	cfg := &google.OAuthConfig{
 		ClientID:     "custom-id",
 		ClientSecret: "custom-secret",
 	}
@@ -934,13 +935,13 @@ func TestGeminiOAuthService_RefreshProviderToken_UnauthorizedClient_NoFallback(t
 	t.Parallel()
 
 	client := &mockGeminiOAuthClient{
-		refreshTokenFunc: func(ctx context.Context, oauthType, refreshToken, proxyURL string) (*geminicli.TokenResponse, error) {
+		refreshTokenFunc: func(ctx context.Context, oauthType, refreshToken, proxyURL string) (*google.TokenResponse, error) {
 			return nil, fmt.Errorf("unauthorized_client: client mismatch")
 		},
 	}
 
 	// Without a custom OAuth client, the alternate exchange is unavailable.
-	svc := newGeminiAuthorizationForTest(&mockGeminiProxyRepo{}, client, nil, &geminicli.OAuthConfig{})
+	svc := newGeminiAuthorizationForTest(&mockGeminiProxyRepo{}, client, nil, &google.OAuthConfig{})
 	svc.Start()
 	defer stopGeminiAuthorization(t, svc)
 
@@ -969,7 +970,7 @@ func TestGeminiOAuthService_RefreshProviderToken_UnauthorizedClient_NoFallback(t
 func TestGeminiOAuthService_ExchangeCode_SessionNotFound(t *testing.T) {
 	t.Parallel()
 
-	svc := newGeminiAuthorizationForTest(nil, nil, nil, &geminicli.OAuthConfig{})
+	svc := newGeminiAuthorizationForTest(nil, nil, nil, &google.OAuthConfig{})
 	svc.Start()
 	defer stopGeminiAuthorization(t, svc)
 
@@ -993,7 +994,7 @@ func TestGeminiOAuthService_ExchangeCode_SessionNotFound(t *testing.T) {
 func TestGeminiOAuthService_ExchangeCode_InvalidState(t *testing.T) {
 	t.Parallel()
 
-	svc := newGeminiAuthorizationForTest(nil, nil, nil, &geminicli.OAuthConfig{})
+	svc := newGeminiAuthorizationForTest(nil, nil, nil, &google.OAuthConfig{})
 	svc.Start()
 	defer stopGeminiAuthorization(t, svc)
 
@@ -1025,7 +1026,7 @@ func TestGeminiOAuthService_ExchangeCode_InvalidState(t *testing.T) {
 func TestGeminiOAuthService_ExchangeCode_EmptyState(t *testing.T) {
 	t.Parallel()
 
-	svc := newGeminiAuthorizationForTest(nil, nil, nil, &geminicli.OAuthConfig{})
+	svc := newGeminiAuthorizationForTest(nil, nil, nil, &google.OAuthConfig{})
 	svc.Start()
 	defer stopGeminiAuthorization(t, svc)
 
@@ -1048,7 +1049,7 @@ func TestGeminiOAuthService_ExchangeCode_EmptyState(t *testing.T) {
 // ExchangeCode delegates variant, code, verifier, redirect and proxy to its
 // callback. A missing callback panics at this operation. Configured responses
 // and errors are returned directly for the core to convert and validate.
-func (m *mockGeminiOAuthClient) ExchangeCode(ctx context.Context, oauthType, code, codeVerifier, redirectURI, proxyURL string) (*geminicli.TokenResponse, error) {
+func (m *mockGeminiOAuthClient) ExchangeCode(ctx context.Context, oauthType, code, codeVerifier, redirectURI, proxyURL string) (*google.TokenResponse, error) {
 	if m.exchangeCodeFunc != nil {
 		return m.exchangeCodeFunc(ctx, oauthType, code, codeVerifier, redirectURI, proxyURL)
 	}
@@ -1059,7 +1060,7 @@ func (m *mockGeminiOAuthClient) ExchangeCode(ctx context.Context, oauthType, cod
 // callback. A missing callback panics. Cases use callback state for repeated
 // transient failures or return an explicit terminal rejection through this
 // unchanged result path.
-func (m *mockGeminiOAuthClient) RefreshToken(ctx context.Context, oauthType, refreshToken, proxyURL string) (*geminicli.TokenResponse, error) {
+func (m *mockGeminiOAuthClient) RefreshToken(ctx context.Context, oauthType, refreshToken, proxyURL string) (*google.TokenResponse, error) {
 	if m.refreshTokenFunc != nil {
 		return m.refreshTokenFunc(ctx, oauthType, refreshToken, proxyURL)
 	}
@@ -1070,7 +1071,7 @@ func (m *mockGeminiOAuthClient) RefreshToken(ctx context.Context, oauthType, ref
 // discovery. A missing callback panics instead of returning an empty project
 // observation. The callback controls result ownership and whether discovery
 // metadata is available.
-func (m *mockGeminiCodeAssistClient) LoadCodeAssist(ctx context.Context, accessToken, proxyURL string, req *geminicli.LoadCodeAssistRequest) (*geminicli.LoadCodeAssistResponse, error) {
+func (m *mockGeminiCodeAssistClient) LoadCodeAssist(ctx context.Context, accessToken, proxyURL string, req *protocolgemini.LoadCodeAssistRequest) (*protocolgemini.LoadCodeAssistResponse, error) {
 	if m.loadCodeAssistFunc != nil {
 		return m.loadCodeAssistFunc(ctx, accessToken, proxyURL, req)
 	}
@@ -1081,7 +1082,7 @@ func (m *mockGeminiCodeAssistClient) LoadCodeAssist(ctx context.Context, accessT
 // missing callback panics when discovery reaches unconfigured onboarding. The
 // result and error are passed directly to the core's retry and project
 // handling.
-func (m *mockGeminiCodeAssistClient) OnboardUser(ctx context.Context, accessToken, proxyURL string, req *geminicli.OnboardUserRequest) (*geminicli.OnboardUserResponse, error) {
+func (m *mockGeminiCodeAssistClient) OnboardUser(ctx context.Context, accessToken, proxyURL string, req *protocolgemini.OnboardUserRequest) (*protocolgemini.OnboardUserResponse, error) {
 	if m.onboardUserFunc != nil {
 		return m.onboardUserFunc(ctx, accessToken, proxyURL, req)
 	}
@@ -1090,7 +1091,7 @@ func (m *mockGeminiCodeAssistClient) OnboardUser(ctx context.Context, accessToke
 
 // GetOperation delegates operation polling to its configured callback. A
 // missing callback panics when discovery reaches unconfigured polling.
-func (m *mockGeminiCodeAssistClient) GetOperation(ctx context.Context, accessToken, proxyURL, operationName string) (*geminicli.OnboardUserResponse, error) {
+func (m *mockGeminiCodeAssistClient) GetOperation(ctx context.Context, accessToken, proxyURL, operationName string) (*protocolgemini.OnboardUserResponse, error) {
 	if m.getOperationFunc != nil {
 		return m.getOperationFunc(ctx, accessToken, proxyURL, operationName)
 	}
@@ -1268,7 +1269,7 @@ func credKeys(m map[string]any) []string {
 // Proxies may be nil, leaving resolution absent; a configured lookup failure
 // returns empty/false. The caller owns startup and shutdown of the constructed
 // core.
-func newGeminiAuthorizationForTest(proxies *mockGeminiProxyRepo, client providercore.GeminiOAuthClient, discovery providercore.GeminiCodeAssistClient, cfg *geminicli.OAuthConfig) *providercore.GeminiAuthorization {
+func newGeminiAuthorizationForTest(proxies *mockGeminiProxyRepo, client providercore.GeminiOAuthClient, discovery providercore.GeminiCodeAssistClient, cfg *google.OAuthConfig) *providercore.GeminiAuthorization {
 	var resolve func(context.Context, int64) (string, bool)
 	if proxies != nil {
 		resolve = func(ctx context.Context, id int64) (string, bool) {
@@ -1283,7 +1284,7 @@ func newGeminiAuthorizationForTest(proxies *mockGeminiProxyRepo, client provider
 			return proxy.URL(), true
 		}
 	}
-	return providercore.NewGeminiAuthorization(client, discovery, GeminiAuthorizationOptions(func() geminicli.OAuthConfig { return *cfg }, resolve))
+	return providercore.NewGeminiAuthorization(client, discovery, GeminiAuthorizationOptions(func() google.OAuthConfig { return *cfg }, resolve))
 }
 
 // stopGeminiAuthorization stops the supplied core and reports lifecycle errors

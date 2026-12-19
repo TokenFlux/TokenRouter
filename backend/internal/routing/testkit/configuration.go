@@ -8,6 +8,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
@@ -46,10 +47,10 @@ type Configuration struct {
 	// Price; Clone copies their nested pricing values. Policy copies ModelMapping
 	// and derives allowed names from ModelPricing.
 	GroupIDs     []int64                     // associated fixture group identities
-	ModelPricing []routing.ModelPricingEntry // fixture customer model prices
+	ModelPricing []pricing.ModelPricingEntry // fixture customer model prices
 	ModelMapping map[string]string           // fixture group mapping rules
 	// fixture provider-cost pricing rules
-	ProviderStatsPricingRules []routing.ProviderStatsPricingRule
+	ProviderStatsPricingRules []pricing.ProviderStatsPricingRule
 }
 
 // configurationRows adapts combined fixtures into production pricing and
@@ -88,14 +89,14 @@ func (c Configuration) Price() routing.PricingConfig {
 // Policy creates group rules using active status, fixture mappings, and model
 // names from price entries. The mapping and allowed-name slice are copied,
 // while FeaturesConfig remains shared with the fixture.
-func (c Configuration) Policy() routing.GroupRoutingPolicy {
+func (c Configuration) Policy() accessview.GroupRoutingPolicy {
 	var allowed []string
 	for _, price := range c.ModelPricing {
 		allowed = append(allowed, price.Models...)
 	}
 	mapping := make(map[string]string)
 	maps.Copy(mapping, c.ModelMapping)
-	return routing.GroupRoutingPolicy{Enabled: c.Status == routing.StatusActive, ModelMapping: mapping, RestrictModels: c.RestrictModels, RestrictionModelSource: c.BillingModelSource, AllowedModels: allowed, Features: c.Features, FeaturesConfig: c.FeaturesConfig}
+	return accessview.GroupRoutingPolicy{Enabled: c.Status == routing.StatusActive, ModelMapping: mapping, RestrictModels: c.RestrictModels, RestrictionModelSource: c.BillingModelSource, AllowedModels: allowed, Features: c.Features, FeaturesConfig: c.FeaturesConfig}
 }
 
 // Clone copies fixture pricing collections and supported nested policy values,

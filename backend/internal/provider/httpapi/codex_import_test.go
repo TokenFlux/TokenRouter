@@ -78,7 +78,7 @@ func TestNormalizeCodexImportEntryAcceptsAgentIdentityAuthJSON(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, item)
 	require.True(t, item.IsAgentIdentity)
-	require.Equal(t, provider.OpenAIAuthModeAgentIdentity, item.Credentials["auth_mode"])
+	require.Equal(t, capability.OpenAIAuthModeAgentIdentity, item.Credentials["auth_mode"])
 	require.Equal(t, "runtime-import", item.Credentials["agent_runtime_id"])
 	require.Equal(t, privateKeyBase64, item.Credentials["agent_private_key"])
 	require.Equal(t, "provider-import", item.Credentials["chatgpt_account_id"])
@@ -118,7 +118,7 @@ func TestImportCodexSessionsMergesAgentIdentityRuntimesForSameTeam(t *testing.T)
 		Platform: capability.PlatformOpenAI,
 		Type:     capability.ProviderTypeOAuth,
 		Credentials: map[string]any{
-			"auth_mode":          provider.OpenAIAuthModeAgentIdentity,
+			"auth_mode":          capability.OpenAIAuthModeAgentIdentity,
 			"agent_runtime_id":   firstIdentity["agent_runtime_id"],
 			"agent_private_key":  firstIdentity["agent_private_key"],
 			"task_id":            firstIdentity["task_id"],
@@ -170,7 +170,7 @@ func TestImportCodexSessionsCreatesAgentIdentityWithoutOAuthExpiry(t *testing.T)
 	created := svc.createdProviders[0]
 	require.Nil(t, created.ExpiresAt)
 	require.Nil(t, created.AutoPauseOnExpired)
-	require.Equal(t, provider.OpenAIAuthModeAgentIdentity, created.Credentials["auth_mode"])
+	require.Equal(t, capability.OpenAIAuthModeAgentIdentity, created.Credentials["auth_mode"])
 	require.NotContains(t, created.Credentials, "access_token")
 	require.NotContains(t, created.Credentials, "refresh_token")
 }

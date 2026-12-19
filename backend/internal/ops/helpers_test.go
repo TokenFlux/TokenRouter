@@ -5,17 +5,13 @@ import (
 	"maps"
 	"time"
 
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
-// These platform and provider-state labels supply Ops fixtures with the same
-// platform values used by routing capabilities.
+// These provider-state labels supply Ops fixtures.
 const (
-	PlatformOpenAI    = capability.PlatformOpenAI    // OpenAI fixture platform
-	PlatformAnthropic = capability.PlatformAnthropic // Anthropic fixture platform
-	StatusActive      = "active"                     // active provider state
-	StatusError       = "error"                      // error provider state
+	StatusActive = "active" // active provider state
+	StatusError  = "error"  // error provider state
 )
 
 // opsRepoMock is checked against the complete OpsRepository interface so

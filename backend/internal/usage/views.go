@@ -14,26 +14,21 @@ import (
 // DTO conversion, including optional associations and mutable collections
 // whose sharing follows the owning mapper.
 
-type (
-	// GroupView names routing group configuration reused for nested usage
-	// response display.
-	GroupView = accessview.GroupConfig
-	// ProviderView carries the provider identity used by administrator usage
-	// response display.
-	ProviderView struct {
-		ID   int64  // loaded provider identifier
-		Name string // loaded provider name
-	}
-)
+// ProviderView carries the provider identity used by administrator usage
+// response display.
+type ProviderView struct {
+	ID   int64  // loaded provider identifier
+	Name string // loaded provider name
+}
 
 // KeyCompositeGroupView carries one loaded composite-key binding for usage
 // response conversion.
 type KeyCompositeGroupView struct {
-	ID, APIKeyID, GroupID    int64      // ID: binding identifier; APIKeyID: owning key; GroupID: selected group
-	Prefix, NormalizedPrefix string     // Prefix: display prefix; NormalizedPrefix: comparison prefix
-	SortOrder                int        // binding display order
-	UserGroupRPMOverride     *int       // binding request rate override
-	Group                    *GroupView // loaded binding group data
+	ID, APIKeyID, GroupID    int64                   // ID: binding identifier; APIKeyID: owning key; GroupID: selected group
+	Prefix, NormalizedPrefix string                  // Prefix: display prefix; NormalizedPrefix: comparison prefix
+	SortOrder                int                     // binding display order
+	UserGroupRPMOverride     *int                    // binding request rate override
+	Group                    *accessview.GroupConfig // loaded binding group data
 }
 
 // UserView carries loaded account metadata consumed by shallow usage HTTP
@@ -94,19 +89,19 @@ type KeyView struct {
 	// IPWhitelist and IPBlacklist hold the key's access-list entries.
 	// keyFromView and the API-key DTO mapper retain these slice references, so
 	// response readers treat them as immutable.
-	IPWhitelist                  []string   // permitted client address entries
-	IPBlacklist                  []string   // blocked client address entries
-	LastUsedAt                   *time.Time // optional latest use instant
-	LastUsedIP                   *string    // optional latest client address
-	CreatedAt                    time.Time  // key creation instant
-	UpdatedAt                    time.Time  // key update instant
-	Group                        *GroupView // loaded direct group data
-	FallbackWhenGroupUnavailable bool       // group fallback enable flag
-	CurrentConcurrency           int        // current key request count
-	ManagedBy                    *string    // optional key management label
-	Quota                        float64    // lifetime spending limit USD; zero unbounded
-	QuotaUsed                    float64    // lifetime charged amount USD
-	ExpiresAt                    *time.Time // optional key expiration instant
+	IPWhitelist                  []string                // permitted client address entries
+	IPBlacklist                  []string                // blocked client address entries
+	LastUsedAt                   *time.Time              // optional latest use instant
+	LastUsedIP                   *string                 // optional latest client address
+	CreatedAt                    time.Time               // key creation instant
+	UpdatedAt                    time.Time               // key update instant
+	Group                        *accessview.GroupConfig // loaded direct group data
+	FallbackWhenGroupUnavailable bool                    // group fallback enable flag
+	CurrentConcurrency           int                     // current key request count
+	ManagedBy                    *string                 // optional key management label
+	Quota                        float64                 // lifetime spending limit USD; zero unbounded
+	QuotaUsed                    float64                 // lifetime charged amount USD
+	ExpiresAt                    *time.Time              // optional key expiration instant
 	// RateLimit5h, RateLimit1d and RateLimit7d hold window spending allowances
 	// in USD. Positive values enable their respective limits; the view passes
 	// these stored choices to the key DTO mapper.

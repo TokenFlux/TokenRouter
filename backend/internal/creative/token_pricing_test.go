@@ -4,6 +4,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/image"
 )
 
 // token_pricing_test.go verifies that separate image rates survive public
@@ -15,8 +18,8 @@ import (
 // and ordinary text input retain their own charges.
 func TestCreativeImageInputPricePresence(t *testing.T) {
 	rates := &CreativeTokenPricingRates{InputPerToken: 2, CacheReadPerToken: 1}
-	quote := CreativeModelPricingQuote{Mode: CreativePricingModeToken, TokenRates: rates}
-	usage := CreativeTokenUsage{InputTokens: 10, ImageInputTokens: 8, CacheReadTokens: 2, ImageCacheReadTokens: 2}
+	quote := CreativeModelPricingQuote{Mode: string(pricing.BillingModeToken), TokenRates: rates}
+	usage := image.TokenUsage{InputTokens: 10, ImageInputTokens: 8, CacheReadTokens: 2, ImageCacheReadTokens: 2}
 
 	require.Equal(t, 2e6, *quote.ToPublic(1).ImageInputPricePer1M)
 	require.Equal(t, 22.0, EstimateCreativeTokenBaseCostUSD(rates, usage))

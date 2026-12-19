@@ -16,6 +16,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/deepseek"
 )
 
@@ -89,8 +90,8 @@ func TestDeepSeekToolsExecutorForwardPolicies(t *testing.T) {
 		Record: provider.Record{
 			ID:          42,
 			Name:        "deepseek-main",
-			Platform:    provider.PlatformDeepseek,
-			Type:        provider.ProviderTypeAPIKey,
+			Platform:    capability.PlatformDeepseek,
+			Type:        capability.ProviderTypeAPIKey,
 			Concurrency: 10,
 			Credentials: map[string]any{
 				"api_key":  "sk-deepseek-key",
@@ -263,8 +264,8 @@ func TestDeepSeekToolsExecutorForwardPolicies(t *testing.T) {
 			Record: provider.Record{
 				ID:       43,
 				Name:     "deepseek-no-key",
-				Platform: provider.PlatformDeepseek,
-				Type:     provider.ProviderTypeAPIKey,
+				Platform: capability.PlatformDeepseek,
+				Type:     capability.ProviderTypeAPIKey,
 				Credentials: map[string]any{
 					"base_url":                    "https://api.deepseek.com",
 					provider.UpstreamProtocolsKey: []string{"deepseek_search"},
@@ -299,8 +300,8 @@ func TestDeepSeekToolsExecutorForwardPolicies(t *testing.T) {
 			Record: provider.Record{
 				ID:       44,
 				Name:     "deepseek-pool-custom",
-				Platform: provider.PlatformDeepseek,
-				Type:     provider.ProviderTypeAPIKey,
+				Platform: capability.PlatformDeepseek,
+				Type:     capability.ProviderTypeAPIKey,
 				Credentials: map[string]any{
 					"api_key":                     "sk-deepseek-key",
 					"base_url":                    "https://api.deepseek.com",
@@ -335,8 +336,8 @@ func TestGrokNativeSearchCounterIsolation(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 
 	out := &OpenAIResponseOutput{}
-	grokProvider := &gatewayprovider.ExecutionProvider{Record: provider.Record{ID: 1, Platform: provider.PlatformGrok, Type: provider.ProviderTypeAPIKey}}
-	deepSeekProvider := &gatewayprovider.ExecutionProvider{Record: provider.Record{ID: 2, Platform: provider.PlatformDeepseek, Type: provider.ProviderTypeAPIKey}}
+	grokProvider := &gatewayprovider.ExecutionProvider{Record: provider.Record{ID: 1, Platform: capability.PlatformGrok, Type: capability.ProviderTypeAPIKey}}
+	deepSeekProvider := &gatewayprovider.ExecutionProvider{Record: provider.Record{ID: 2, Platform: capability.PlatformDeepseek, Type: capability.ProviderTypeAPIKey}}
 
 	grokStreamOpts := out.StreamOptions(context.Background(), c, grokProvider, "")
 	require.NotNil(t, grokStreamOpts.CountSearch)

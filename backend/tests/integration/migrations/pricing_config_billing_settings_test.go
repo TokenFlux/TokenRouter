@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	routingpostgres "github.com/TokenFlux/TokenRouter/internal/routing/postgres"
@@ -83,7 +84,7 @@ func TestPricingConfigBillingSettingsRoundTrip(t *testing.T) {
 	config, err := svc.Create(ctx, &routing.CreatePricingConfigInput{
 		Name:                 "billing-settings-roundtrip",
 		BillingSettingsPatch: routing.BillingSettingsPatch{WebSearchPricePerCall: routing.PriceUpdate{Set: true, Value: &zero}},
-		ModelPricing:         []routing.ModelPricingEntry{{Models: []string{"custom-image"}, BillingMode: routing.BillingModeImage, PerRequestPrice: &price}},
+		ModelPricing:         []pricing.ModelPricingEntry{{Models: []string{"custom-image"}, BillingMode: pricing.BillingModeImage, PerRequestPrice: &price}},
 	})
 	require.NoError(t, err)
 	// This service test commits through the shared repository, so cleanup

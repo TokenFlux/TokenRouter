@@ -7,6 +7,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/modeltrace"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -256,7 +257,7 @@ func (p ModelPolicy) RawChat() bool {
 			return false
 		}
 	}
-	return provider.ResolveUpstreamTextProtocol(p.Record.Extra, provider.TextProtocolResponses) == provider.TextProtocolChatCompletions
+	return provider.ResolveUpstreamTextProtocol(p.Record.Extra, openai.TextProtocolResponses) == openai.TextProtocolChatCompletions
 }
 
 // OpenAIUpstream resolves the outbound model for ordinary or Compact

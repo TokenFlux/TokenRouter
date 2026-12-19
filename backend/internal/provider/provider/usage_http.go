@@ -14,6 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/usagecontract"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // usage_http.go constructs provider usage requests with validated roots,
@@ -87,7 +88,7 @@ func usageHTTPRequest(value *provider.Record, query provider.UpstreamUsageQueryC
 	}
 	validated, err := options.Policy.Validate(base)
 	if err != nil {
-		return nil, provider.ErrUpstreamUsageConfigInvalid.WithCause(err)
+		return nil, usageview.ErrUpstreamUsageConfigInvalid.WithCause(err)
 	}
 	proxyURL := ""
 	// A selected proxy must be loaded and match the record's ProxyID. Reject stale
@@ -95,7 +96,7 @@ func usageHTTPRequest(value *provider.Record, query provider.UpstreamUsageQueryC
 	// directly or through another proxy.
 	if value.ProxyID != nil {
 		if value.Proxy == nil {
-			return nil, provider.ErrUpstreamUsageRequestFailed
+			return nil, usageview.ErrUpstreamUsageRequestFailed
 		}
 		if value.Proxy.ID != *value.ProxyID {
 			return nil, provider.ErrUpstreamUsageIdentityChanged
@@ -126,9 +127,9 @@ func usageHTTPRequest(value *provider.Record, query provider.UpstreamUsageQueryC
 	// A provider may retain credentials for several adapters across edits.
 	// Only bind the selected wallet identity to this query.
 	switch query.Adapter {
-	case provider.UpstreamUsageAdapterGeToken:
+	case usageview.UpstreamUsageAdapterGeToken:
 		input.WalletToken, _ = value.Credentials[provider.GeTokenBalanceQueryCredentialKey].(string)
-	case provider.UpstreamUsageAdapterNewAPI:
+	case usageview.UpstreamUsageAdapterNewAPI:
 		input.WalletToken = value.GetCredential(provider.NewAPIUserAccessTokenCredentialKey)
 		input.WalletUserID = value.GetCredential(provider.NewAPIUserIDCredentialKey)
 	}

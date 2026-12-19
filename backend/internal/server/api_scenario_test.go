@@ -2591,7 +2591,7 @@ func (s *stubProviderRepo) CreateWithProviderGroups(ctx context.Context, provide
 // fixture. No provider records are stored, so management cases needing actual
 // provider reads configure another store.
 func (s *stubProviderRepo) GetByID(ctx context.Context, id int64) (*gatewayprovider.ExecutionProvider, error) {
-	return nil, providercore.ErrProviderNotFound
+	return nil, billing.ErrProviderNotFound
 }
 
 // GetByIDs rejects batch provider lookup with the fixture's

@@ -12,6 +12,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // imageProbeSink retains test events from a synchronous native Images probe.
@@ -47,7 +48,7 @@ func TestExecuteImageAPIKeyStreamOnly(t *testing.T) {
 		}
 		sink := &imageProbeSink{}
 		run := NewTestRun(t.Context(), nil, sink)
-		value := &providercore.Record{Platform: providercore.PlatformOpenAI, Type: providercore.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "fixture", providercore.ImagesGenerationsModeKey: "streaming"}}
+		value := &providercore.Record{Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "fixture", providercore.ImagesGenerationsModeKey: "streaming"}}
 		err := probe.ExecuteImageAPIKey(run, run.Context, value, "gpt-image-2", "draw")
 		run.Cancel()
 		require.Equal(t, failed, err != nil)

@@ -7,6 +7,7 @@ import (
 
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
@@ -36,11 +37,11 @@ const openAIUpstreamEndpointContextKey = "openai_actual_upstream_endpoint"
 func resolveOpenAITextProtocolForAttempt(
 	c *gin.Context,
 	provider *gatewayprovider.ExecutionProvider,
-	preferred providercore.TextProtocol,
-) providercore.TextProtocol {
+	preferred openai.TextProtocol,
+) openai.TextProtocol {
 	// API key providers resolve the preferred protocol through configured route mode.
 	// Other provider types default to Responses; a resolved Chat route overrides that default below.
-	protocol := providercore.TextProtocolResponses
+	protocol := openai.TextProtocolResponses
 	if provider != nil && provider.Record.Type == capability.ProviderTypeAPIKey {
 		protocol = providercore.ResolveUpstreamTextProtocol(provider.Record.Extra, preferred)
 	}
@@ -48,13 +49,13 @@ func resolveOpenAITextProtocolForAttempt(
 	// Use the resolved route ahead of raw provider preferences, because scheduling
 	// may have selected a different protocol conversion path for this attempt.
 	if provider != nil && provider.Route.Protocol() == protocolcore.ProtocolOpenAIChatCompletions {
-		protocol = providercore.TextProtocolChatCompletions
+		protocol = openai.TextProtocolChatCompletions
 	}
 	if provider != nil && provider.Route.Protocol() == protocolcore.ProtocolOpenAIResponses {
-		protocol = providercore.TextProtocolResponses
+		protocol = openai.TextProtocolResponses
 	}
 	endpoint := "/v1/responses"
-	if protocol == providercore.TextProtocolChatCompletions {
+	if protocol == openai.TextProtocolChatCompletions {
 		endpoint = "/v1/chat/completions"
 	}
 	SetActualOpenAIUpstreamEndpoint(c, endpoint)

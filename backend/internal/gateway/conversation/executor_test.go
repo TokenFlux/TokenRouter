@@ -179,7 +179,7 @@ func TestPricingRejectionStopsTextAttempts(t *testing.T) {
 func TestUsagePricingFailureKeepsCompletion(t *testing.T) {
 	runtime := &fixedResponseRuntime{outcome: Outcome{
 		NativePartial: true, Err: pricing.ErrModelPricingUnavailable, HasResult: true,
-		Attempt: upstream.AttemptResult{HasUsage: true, Usage: upstream.TokenUsage{OutputTokens: 2}},
+		Attempt: upstream.AttemptResult{HasUsage: true, Usage: protocol.TokenUsage{OutputTokens: 2}},
 	}}
 	executor := NewExecutor(runtime, Options{})
 	result, err := executor.Execute(context.Background(), execution.Request{}, nil)

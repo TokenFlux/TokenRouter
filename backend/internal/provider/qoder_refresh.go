@@ -4,6 +4,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // qoder_refresh.go selects Qoder refresh candidates and merges exchanged
@@ -24,7 +26,7 @@ import (
 // CanRefreshQoder reports whether a nonnil record has Qoder platform and COSY
 // type.
 func CanRefreshQoder(provider *Record) bool {
-	return provider != nil && provider.Platform == PlatformQoder && provider.Type == ProviderTypeCosy
+	return provider != nil && provider.Platform == capability.PlatformQoder && provider.Type == capability.ProviderTypeCosy
 }
 
 // NeedsRefreshQoder reports whether a Qoder COSY token is within the fixed

@@ -29,7 +29,7 @@ func TestReportFiltersRawQueryArguments(t *testing.T) {
 	stream := false
 	compaction := false
 	billingType := int8(1)
-	filters := UsageLogFilters{
+	filters := usage.UsageLogFilters{
 		UserID: 101, APIKeyID: 303, ProviderID: 404, GroupID: 505, TeamID: 606,
 		IncludeOwnedTeam: true, PersonalOnly: true, RequestID: "  request-7  ",
 		Model: "  model-8  ", ModelFilterSource: usage.ModelSourceUpstream,
@@ -38,51 +38,51 @@ func TestReportFiltersRawQueryArguments(t *testing.T) {
 		StartTime: &ignoredStart, EndTime: &ignoredEnd, EndpointSource: "path", ExactTotal: true,
 	}
 	cases := []struct {
-		name      string                                     // report reader case name
-		alias     string                                     // expected raw table alias
-		modelExpr string                                     // expected model matching expression
-		columns   []string                                   // mocked result column names
-		read      func(*Store, UsageLogFilters) (any, error) // report reader under test
+		name      string                                           // report reader case name
+		alias     string                                           // expected raw table alias
+		modelExpr string                                           // expected model matching expression
+		columns   []string                                         // mocked result column names
+		read      func(*Store, usage.UsageLogFilters) (any, error) // report reader under test
 	}{
 		{
 			name: "inbound", modelExpr: "COALESCE(NULLIF(TRIM(upstream_model), ''), model)",
 			columns: []string{"endpoint", "requests", "tokens", "cost", "actual"},
-			read: func(r *Store, f UsageLogFilters) (any, error) {
+			read: func(r *Store, f usage.UsageLogFilters) (any, error) {
 				return r.getEndpointStatsByColumnWithFilters(context.Background(), "inbound_endpoint", start, end, f)
 			},
 		},
 		{
 			name: "upstream", modelExpr: "COALESCE(NULLIF(TRIM(upstream_model), ''), model)",
 			columns: []string{"endpoint", "requests", "tokens", "cost", "actual"},
-			read: func(r *Store, f UsageLogFilters) (any, error) {
+			read: func(r *Store, f usage.UsageLogFilters) (any, error) {
 				return r.getEndpointStatsByColumnWithFilters(context.Background(), "upstream_endpoint", start, end, f)
 			},
 		},
 		{
 			name: "path", modelExpr: "COALESCE(NULLIF(TRIM(upstream_model), ''), model)",
 			columns: []string{"endpoint", "requests", "tokens", "cost", "actual"},
-			read: func(r *Store, f UsageLogFilters) (any, error) {
+			read: func(r *Store, f usage.UsageLogFilters) (any, error) {
 				return r.getEndpointPathStatsWithFilters(context.Background(), start, end, f)
 			},
 		},
 		{
 			name: "trend", modelExpr: "COALESCE(NULLIF(TRIM(upstream_model), ''), model)",
 			columns: []string{"date", "requests", "input", "output", "creation", "read", "tokens", "cost", "actual"},
-			read: func(r *Store, f UsageLogFilters) (any, error) {
+			read: func(r *Store, f usage.UsageLogFilters) (any, error) {
 				return r.GetUsageTrendWithUsageFilters(context.Background(), start, end, "hour", f)
 			},
 		},
 		{
 			name: "model", modelExpr: "COALESCE(NULLIF(TRIM(model), ''), NULLIF(TRIM(requested_model), ''), '')",
 			columns: []string{"model", "requests", "input", "output", "creation", "read", "tokens", "cost", "actual", "provider"},
-			read: func(r *Store, f UsageLogFilters) (any, error) {
+			read: func(r *Store, f usage.UsageLogFilters) (any, error) {
 				return r.GetModelStatsWithUsageFiltersBySource(context.Background(), start, end, f, usage.ModelSourceRequested)
 			},
 		},
 		{
 			name: "group", alias: "ul.", modelExpr: "COALESCE(NULLIF(TRIM(ul.model), ''), NULLIF(TRIM(ul.requested_model), ''), '')",
 			columns: []string{"group_id", "name", "requests", "tokens", "cost", "actual", "provider"},
-			read: func(r *Store, f UsageLogFilters) (any, error) {
+			read: func(r *Store, f usage.UsageLogFilters) (any, error) {
 				return r.GetGroupStatsWithUsageFilters(context.Background(), start, end, f)
 			},
 		},

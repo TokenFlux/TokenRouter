@@ -18,7 +18,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -251,7 +251,7 @@ func (p *openAINativeAnthropicAdapter) PrepareNativeMessagesReplay(ctx context.C
 // from raw client bytes and builds the target Anthropic Messages convert.Dialect
 // alongside passback mode. Nil contexts fall back to p.c.Request.Context() or
 // context.Background(), and successful lookups publish p.provider.Capabilities.
-func (p *openAINativeAnthropicAdapter) ResolveAnthropicDialect(ctx context.Context, model string, body []byte) (convert.Dialect, bool, error) {
+func (p *openAINativeAnthropicAdapter) ResolveAnthropicDialect(ctx context.Context, model string, body []byte) (ir.Dialect, bool, error) {
 	if ctx == nil {
 		ctx = context.Background()
 		if p.c != nil && p.c.Request != nil {
@@ -260,15 +260,15 @@ func (p *openAINativeAnthropicAdapter) ResolveAnthropicDialect(ctx context.Conte
 	}
 	res, err := p.modelResolutionFromBytes(ctx, model, body, "anthropic_messages")
 	if err != nil {
-		return convert.Dialect{}, false, err
+		return ir.Dialect{}, false, err
 	}
 	return gatewayprovider.ConversionDialect(ctx, p.provider, res, protocol.ProtocolAnthropicMessages), res.Rules.SignatureMode == "passback", nil
 }
 
 // ConversionRuntime returns the default wall-clock and crypto/rand ID runtime
 // used by convert.NewExchange.
-func (*openAINativeAnthropicAdapter) ConversionRuntime() convert.Runtime {
-	return convert.DefaultRuntime()
+func (*openAINativeAnthropicAdapter) ConversionRuntime() ir.Runtime {
+	return ir.DefaultRuntime()
 }
 
 // SourceError writes a client-protocol rejection on p.c, promoting to an

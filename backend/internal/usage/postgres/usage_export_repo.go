@@ -18,6 +18,7 @@ import (
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
 	dbusageexporttask "github.com/TokenFlux/TokenRouter/ent/usageexporttask"
+	infrapostgres "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
@@ -48,7 +49,7 @@ type ExportStore struct {
 	client *dbent.Client // default Ent client for export task metadata
 	// sql executes SKIP LOCKED worker claims and backs all repository methods
 	// when client is nil.
-	sql sqlExecutor // SQL executor for atomic claims and fallback queries
+	sql infrapostgres.Executor // SQL executor for atomic claims and fallback queries
 	// quotaMu serializes active-quota checks on non-PostgreSQL unit-test drivers
 	// such as SQLite where pg_advisory_xact_lock is unavailable.
 	quotaMu sync.Mutex // local quota serialization lock for non-PostgreSQL drivers
@@ -62,7 +63,7 @@ func NewUsageExportRepository(client *dbent.Client, sqlDB *sql.DB) usage.UsageEx
 
 // NewExportStoreWithSQL binds export task persistence and SKIP LOCKED claims to
 // caller-owned Ent and SQL handles.
-func NewExportStoreWithSQL(client *dbent.Client, sqlq sqlExecutor) *ExportStore {
+func NewExportStoreWithSQL(client *dbent.Client, sqlq infrapostgres.Executor) *ExportStore {
 	return &ExportStore{client: client, sql: sqlq}
 }
 
@@ -305,7 +306,7 @@ func (r *ExportStore) GetTaskStatus(ctx context.Context, taskID int64) (string, 
 	}
 
 	var status string
-	if err := scanSingleRow(ctx, r.sql, "SELECT status FROM usage_export_tasks WHERE id = $1", []any{taskID}, &status); err != nil {
+	if err := infrapostgres.ScanSingleRow(ctx, r.sql, "SELECT status FROM usage_export_tasks WHERE id = $1", []any{taskID}, &status); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", errors.Join(usage.ErrExportTaskNotFound, err)
 		}
@@ -380,7 +381,7 @@ func (r *ExportStore) CancelTask(ctx context.Context, taskID int64, canceledBy i
 		RETURNING id
 	`
 	var id int64
-	err := scanSingleRow(ctx, r.sql, query, []any{
+	err := infrapostgres.ScanSingleRow(ctx, r.sql, query, []any{
 		usage.UsageExportStatusCanceled,
 		taskID,
 		canceledBy,
@@ -448,7 +449,7 @@ func (r *ExportStore) MarkTaskSucceeded(
 		RETURNING id
 	`
 	var id int64
-	err := scanSingleRow(ctx, r.sql, query, []any{
+	err := infrapostgres.ScanSingleRow(ctx, r.sql, query, []any{
 		usage.UsageExportStatusSucceeded,
 		taskID,
 		exportedRows,
@@ -743,7 +744,7 @@ func (r *ExportStore) createTaskWithSQL(
 }
 
 // countActiveTasksSQL counts pending and running export tasks on exec for scope and createdBy.
-func countActiveTasksSQL(ctx context.Context, exec sqlExecutor, scope string, createdBy int64) (int64, error) {
+func countActiveTasksSQL(ctx context.Context, exec infrapostgres.Executor, scope string, createdBy int64) (int64, error) {
 	args := []any{scope, usage.UsageExportStatusPending, usage.UsageExportStatusRunning}
 	query := "SELECT COUNT(*) FROM usage_export_tasks WHERE scope = $1 AND status IN ($2, $3)"
 	if createdBy > 0 {
@@ -751,7 +752,7 @@ func countActiveTasksSQL(ctx context.Context, exec sqlExecutor, scope string, cr
 		query += fmt.Sprintf(" AND created_by = $%d", len(args))
 	}
 	var count int64
-	if err := scanSingleRow(ctx, exec, query, args, &count); err != nil {
+	if err := infrapostgres.ScanSingleRow(ctx, exec, query, args, &count); err != nil {
 		return 0, err
 	}
 	return count, nil
@@ -761,7 +762,7 @@ func countActiveTasksSQL(ctx context.Context, exec sqlExecutor, scope string, cr
 // its generated ID and timestamps into task.
 func insertUsageExportTaskSQL(
 	ctx context.Context,
-	exec sqlExecutor,
+	exec infrapostgres.Executor,
 	task *usage.UsageExportTask,
 	filtersJSON []byte,
 ) error {
@@ -776,7 +777,7 @@ func insertUsageExportTaskSQL(
 		) VALUES ($1, $2, $3, $4, $5, $6)
 		RETURNING id, created_at, updated_at
 	`
-	return scanSingleRow(
+	return infrapostgres.ScanSingleRow(
 		ctx,
 		exec,
 		query,
@@ -878,7 +879,7 @@ func queryExportTaskPageEnt(
 	if total == 0 {
 		return &usage.UsageExportTaskListResult{
 			Items:      []usage.UsageExportTask{},
-			Pagination: paginationResultFromTotal(0, params),
+			Pagination: pagination.ResultFromTotal(0, params),
 			ActiveIDs:  []int64{},
 		}, nil
 	}
@@ -935,7 +936,7 @@ func queryExportTaskPageEnt(
 
 	return &usage.UsageExportTaskListResult{
 		Items:        items,
-		Pagination:   paginationResultFromTotal(int64(total), params),
+		Pagination:   pagination.ResultFromTotal(int64(total), params),
 		ActiveCount:  int64(len(activeIDs)),
 		ActiveIDs:    activeIDs,
 		WatchedItems: watchedItems,
@@ -946,7 +947,7 @@ func queryExportTaskPageEnt(
 // rows on exec for raw-SQL callers.
 func listTaskPageWithSQL(
 	ctx context.Context,
-	exec sqlExecutor,
+	exec infrapostgres.Executor,
 	filter usage.UsageExportListFilter,
 	params pagination.PaginationParams,
 	watchIDs []int64,
@@ -960,13 +961,13 @@ func listTaskPageWithSQL(
 	whereClause := "WHERE " + strings.Join(conditions, " AND ")
 
 	var total int64
-	if err := scanSingleRow(ctx, exec, "SELECT COUNT(*) FROM usage_export_tasks "+whereClause, args, &total); err != nil {
+	if err := infrapostgres.ScanSingleRow(ctx, exec, "SELECT COUNT(*) FROM usage_export_tasks "+whereClause, args, &total); err != nil {
 		return nil, err
 	}
 	if total == 0 {
 		return &usage.UsageExportTaskListResult{
 			Items:      []usage.UsageExportTask{},
-			Pagination: paginationResultFromTotal(0, params),
+			Pagination: pagination.ResultFromTotal(0, params),
 			ActiveIDs:  []int64{},
 		}, nil
 	}
@@ -1054,7 +1055,7 @@ func listTaskPageWithSQL(
 
 	return &usage.UsageExportTaskListResult{
 		Items:        items,
-		Pagination:   paginationResultFromTotal(total, params),
+		Pagination:   pagination.ResultFromTotal(total, params),
 		ActiveCount:  int64(len(activeIDs)),
 		ActiveIDs:    activeIDs,
 		WatchedItems: watchedItems,

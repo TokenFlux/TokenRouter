@@ -27,7 +27,7 @@ import (
 type asConvertedTestPorts struct {
 	mappedModel string                 // resolved target model returned by ResolveModel
 	resolveErr  error                  // optional ResolveModel error simulating Bedrock route rejection
-	dialect     convert.Dialect        // target IR dialect returned by ResolveDialect
+	dialect     ir.Dialect             // target IR dialect returned by ResolveDialect
 	passback    bool                   // whether passback signature stripping applies
 	wireSpeed   string                 // optional speed field injected during Build
 	statuses    []int                  // HTTP statuses returned sequentially by Send
@@ -130,8 +130,8 @@ func TestAsConverted_SignatureRetryAndOrderInvariants(t *testing.T) {
 
 	ports := &asConvertedTestPorts{
 		mappedModel: "claude-opus-4-6",
-		dialect: convert.Dialect{
-			Tools:            convert.ToolSupportFunction,
+		dialect: ir.Dialect{
+			Tools:            ir.ToolSupportFunction,
 			ToolNameMaxBytes: 128,
 			ReplayScheme:     ir.SchemeAnthropic,
 		},
@@ -210,8 +210,8 @@ func TestAsConverted_SignatureRetryAndOrderInvariants(t *testing.T) {
 	// and return MODEL_CAPABILITY_UNSUPPORTED without contacting credentials or Build.
 	ultraPorts := &asConvertedTestPorts{
 		mappedModel: "claude-opus-4-6",
-		dialect: convert.Dialect{
-			Tools:            convert.ToolSupportFunction,
+		dialect: ir.Dialect{
+			Tools:            ir.ToolSupportFunction,
 			ToolNameMaxBytes: 128,
 		},
 	}
@@ -302,8 +302,8 @@ func TestAsConverted_HTTPErrorDecisions(t *testing.T) {
 					failoverSentinel := errors.New("fixture failover sentinel")
 					ports := &asConvertedTestPorts{
 						mappedModel: "claude-sonnet-4-5",
-						dialect: convert.Dialect{
-							Tools:            convert.ToolSupportFunction,
+						dialect: ir.Dialect{
+							Tools:            ir.ToolSupportFunction,
 							ToolNameMaxBytes: 128,
 						},
 						statuses:    []int{tc.status},
@@ -359,14 +359,14 @@ func (p *asConvertedTestPorts) ResolveModel(_ context.Context, _ string) (string
 }
 
 // ResolveDialect returns the configured target dialect and passback flag.
-func (p *asConvertedTestPorts) ResolveDialect(_ context.Context, _ string, _ []byte) (convert.Dialect, bool, error) {
+func (p *asConvertedTestPorts) ResolveDialect(_ context.Context, _ string, _ []byte) (ir.Dialect, bool, error) {
 	p.events = append(p.events, "resolve_dialect")
 	return p.dialect, p.passback, nil
 }
 
 // ConversionRuntime returns convert.DefaultRuntime for deterministic exchange IDs and clocks.
-func (*asConvertedTestPorts) ConversionRuntime() convert.Runtime {
-	return convert.DefaultRuntime()
+func (*asConvertedTestPorts) ConversionRuntime() ir.Runtime {
+	return ir.DefaultRuntime()
 }
 
 // Effort extracts normalized OpenAI effort from client bytes using capability rules.
@@ -497,8 +497,8 @@ func TestAsConverted_GeminiOutOfBandModelAndStream(t *testing.T) {
 	streamTrue := true
 	ports := &asConvertedTestPorts{
 		mappedModel: "claude-sonnet-4-5",
-		dialect: convert.Dialect{
-			Tools:            convert.ToolSupportFunction,
+		dialect: ir.Dialect{
+			Tools:            ir.ToolSupportFunction,
 			ToolNameMaxBytes: 128,
 			ReplayScheme:     ir.SchemeAnthropic,
 		},
@@ -540,8 +540,8 @@ func TestSignatureRepairBudgetAcrossAttempts(t *testing.T) {
 
 	ports := &asConvertedTestPorts{
 		mappedModel: "claude-opus-4-6",
-		dialect: convert.Dialect{
-			Tools:            convert.ToolSupportFunction,
+		dialect: ir.Dialect{
+			Tools:            ir.ToolSupportFunction,
 			ToolNameMaxBytes: 128,
 			ReplayScheme:     ir.SchemeAnthropic,
 		},

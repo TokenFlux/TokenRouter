@@ -9,12 +9,13 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
-// record.go defines the core provider Record, platform and authentication type
-// aliases, and identity and availability accessors.
+// record.go defines the core provider Record and identity and availability
+// accessors.
 // A provider record carries both administrator configuration and runtime
 // observations consumed by scheduling, forwarding, and management display.
 // Scalar and map accessors interpret stored JSON representations while keeping
@@ -41,9 +42,8 @@ const (
 	// media scheduler read the provider's upstream observations.
 	GrokMediaEligibleExtraKey = "grok_media_eligible"
 
-	// PAT mode labels and canonical/legacy key names identify Codex authentication
-	// in existing OpenAI OAuth records for token and routing consumers.
-	OpenAIAuthModePersonalAccessToken = "personalAccessToken"
+	// Canonical and legacy key names identify Codex authentication mode in
+	// existing OpenAI OAuth records for token and routing consumers.
 	OpenAIAuthModeCredentialKey       = "auth_mode"
 	OpenAIAuthModeLegacyCredentialKey = "openai_auth_mode"
 
@@ -53,22 +53,6 @@ const (
 	StatusDisabled = "disabled" // disabled provider status
 	StatusError    = "error"    // recorded provider failure status
 
-	// Platform aliases identify upstream implementations used by provider
-	// classification, credential dispatch, and endpoint selection throughout the
-	// gateway.
-	PlatformAnthropic   = capability.PlatformAnthropic
-	PlatformOpenAI      = capability.PlatformOpenAI
-	PlatformGemini      = capability.PlatformGemini
-	PlatformAntigravity = capability.PlatformAntigravity
-	PlatformQoder       = capability.PlatformQoder
-	PlatformGrok        = capability.PlatformGrok
-	PlatformKimi        = capability.PlatformKimi
-	PlatformZhipu       = capability.PlatformZhipu
-	PlatformDeepseek    = capability.PlatformDeepseek
-	PlatformMinimax     = capability.PlatformMinimax
-	PlatformOpenCode    = capability.PlatformOpenCode
-	PlatformJev         = capability.PlatformJev
-
 	// Kimi, Zhipu, DeepSeek, and MiniMax access modes select the provider's
 	// endpoint defaults and usage policy. Coding mode remains a supplier
 	// classification even through a custom relay.
@@ -77,37 +61,15 @@ const (
 
 	// Compatibility protocol labels select upstream request formats for stored
 	// legacy credentials and administrator tests before current route resolution.
-	APIProtocolChatCompletions = "chat_completions"                   // legacy Chat Completions protocol
-	APIProtocolAnthropic       = "anthropic"                          // legacy Anthropic Messages protocol
-	APIProtocolResponses       = "responses"                          // legacy Responses text protocol
-	APIProtocolAdaptive        = "adaptive"                           // automatic legacy protocol selection
-	APIProtocolSystemOne       = string(capability.ProtocolSystemOne) // synchronous SystemOne decision protocol
-
-	// Provider type aliases select the credential lifecycle and authentication
-	// implementation used by platform-specific token, signature, and request
-	// consumers.
-	ProviderTypeOAuth      = capability.ProviderTypeOAuth      // refreshable OAuth credential type
-	ProviderTypeSetupToken = capability.ProviderTypeSetupToken // stored Setup Token type
-	ProviderTypeAPIKey     = capability.ProviderTypeAPIKey     // API Key authentication.
-	ProviderTypeUpstream   = capability.ProviderTypeUpstream   // legacy relay credential type
-	// ProviderTypeBedrock selects AWS credentials whose auth_mode chooses SigV4
-	// signing or Bedrock API Key authentication at the downstream forwarder.
-	ProviderTypeBedrock        = capability.ProviderTypeBedrock        // AWS Bedrock credential type
-	ProviderTypeServiceAccount = capability.ProviderTypeServiceAccount // Google Service Account for Vertex AI.
-	ProviderTypeCosy           = capability.ProviderTypeCosy           // Qoder COSY protocol.
+	APIProtocolChatCompletions = string(protocolopenai.TextProtocolChatCompletions) // legacy Chat Completions protocol
+	APIProtocolAnthropic       = "anthropic"                                        // legacy Anthropic Messages protocol
+	APIProtocolResponses       = string(protocolopenai.TextProtocolResponses)       // legacy Responses text protocol
+	APIProtocolAdaptive        = "adaptive"                                         // automatic legacy protocol selection
 
 	// Antigravity privacy observations identify successful configuration or a
 	// failed attempt for management display and the platform privacy-success check.
 	AntigravityPrivacySet    = "privacy_set"        // successful Antigravity privacy setting
 	AntigravityPrivacyFailed = "privacy_set_failed" // failed Antigravity privacy setting
-
-	// OpenAI privacy observations distinguish disabled training, failed writes,
-	// and an upstream Cloudflare block for management display and privacy
-	// eligibility.
-	PrivacyModeTrainingOff = "training_off"            // successful training opt-out setting
-	PrivacyModeFailed      = "training_set_failed"     // failed training opt-out attempt
-	PrivacyModeCFBlocked   = "training_set_cf_blocked" // Cloudflare-blocked training opt-out attempt
-
 )
 
 // Record holds administrator provider configuration and observed runtime state.
@@ -377,7 +339,7 @@ func (r *Record) IsRateLimited() bool {
 
 // IsOAuth reports whether the record uses OAuth or Setup Token credentials.
 func (r *Record) IsOAuth() bool {
-	return r.Type == ProviderTypeOAuth || r.Type == ProviderTypeSetupToken
+	return r.Type == capability.ProviderTypeOAuth || r.Type == capability.ProviderTypeSetupToken
 }
 
 // IsPrivacySet reports whether the platform's saved privacy result is
@@ -386,9 +348,9 @@ func (r *Record) IsOAuth() bool {
 // privacy requirement for them.
 func (r *Record) IsPrivacySet() bool {
 	switch r.Platform {
-	case PlatformOpenAI:
-		return r.GetExtraString("privacy_mode") == PrivacyModeTrainingOff
-	case PlatformAntigravity:
+	case capability.PlatformOpenAI:
+		return r.GetExtraString("privacy_mode") == protocolopenai.PrivacyModeTrainingOff
+	case capability.PlatformAntigravity:
 		return r.GetExtraString("privacy_mode") == AntigravityPrivacySet
 	default:
 		return true
@@ -397,18 +359,18 @@ func (r *Record) IsPrivacySet() bool {
 
 // IsGemini reports whether the provider belongs to the Gemini platform.
 func (r *Record) IsGemini() bool {
-	return r.Platform == PlatformGemini
+	return r.Platform == capability.PlatformGemini
 }
 
 // IsGrok reports whether the provider belongs to the Grok platform.
 func (r *Record) IsGrok() bool {
-	return r.Platform == PlatformGrok
+	return r.Platform == capability.PlatformGrok
 }
 
 // IsGrokOAuth reports whether the provider combines Grok platform and OAuth
 // authentication.
 func (r *Record) IsGrokOAuth() bool {
-	return r.IsGrok() && r.Type == ProviderTypeOAuth
+	return r.IsGrok() && r.Type == capability.ProviderTypeOAuth
 }
 
 // IsOpenAICompatible identifies OpenAI, Grok, Kimi, Zhipu, DeepSeek, MiniMax,
@@ -423,7 +385,7 @@ func (r *Record) IsOpenAICompatible() bool {
 // and OpenCode as the platforms whose text requests use the OpenAI-compatible
 // gateway family.
 func IsOpenAICompatible(platform string) bool {
-	return platform == PlatformOpenAI || platform == PlatformGrok || platform == PlatformOpenCode || platformRuleRegistry[platform].text != nil
+	return platform == capability.PlatformOpenAI || platform == capability.PlatformGrok || platform == capability.PlatformOpenCode || platformRuleRegistry[platform].text != nil
 }
 
 // GeminiOAuthType returns the trimmed channel label for Gemini OAuth records.
@@ -431,7 +393,7 @@ func IsOpenAICompatible(platform string) bool {
 // platform/type combinations return an empty string before reading that
 // channel.
 func (r *Record) GeminiOAuthType() string {
-	if r.Platform != PlatformGemini || r.Type != ProviderTypeOAuth {
+	if r.Platform != capability.PlatformGemini || r.Type != capability.ProviderTypeOAuth {
 		return ""
 	}
 	oauthType := strings.TrimSpace(r.GetCredential("oauth_type"))
@@ -452,7 +414,7 @@ func (r *Record) GeminiTierID() string {
 // and other authentication types return false for this local official-quota
 // classification.
 func (r *Record) IsGeminiThirdPartyProvider() bool {
-	if r == nil || r.Platform != PlatformGemini || r.Type != ProviderTypeAPIKey {
+	if r == nil || r.Platform != capability.PlatformGemini || r.Type != capability.ProviderTypeAPIKey {
 		return false
 	}
 	return strings.EqualFold(r.GetCredential(GeminiProviderTypeCredentialKey), GeminiProviderTypeThirdParty)
@@ -478,7 +440,7 @@ func (r *Record) HasGeminiThirdPartyBaseURL() bool {
 // GeminiOAuthType can infer that label from an absent oauth_type and a nonblank
 // project_id; other platforms, types, and supplied channel labels return false.
 func (r *Record) IsGeminiCodeAssist() bool {
-	if r.Platform != PlatformGemini || r.Type != ProviderTypeOAuth {
+	if r.Platform != capability.PlatformGemini || r.Type != capability.ProviderTypeOAuth {
 		return false
 	}
 	oauthType := r.GeminiOAuthType()
@@ -490,7 +452,7 @@ func (r *Record) IsGeminiCodeAssist() bool {
 
 // CanGetUsage reports whether this record has the OAuth provider type.
 func (r *Record) CanGetUsage() bool {
-	return r.Type == ProviderTypeOAuth
+	return r.Type == capability.ProviderTypeOAuth
 }
 
 // GetCredential returns a string representation of a supported credential
@@ -676,7 +638,7 @@ func (r *Record) GetExtraInt(key string) int {
 
 // IsBedrock identifies Anthropic records using the AWS Bedrock provider type.
 func (r *Record) IsBedrock() bool {
-	return r.Platform == PlatformAnthropic && r.Type == ProviderTypeBedrock
+	return r.Platform == capability.PlatformAnthropic && r.Type == capability.ProviderTypeBedrock
 }
 
 // IsBedrockAPIKey identifies Bedrock records selecting the exact apikey
@@ -688,40 +650,40 @@ func (r *Record) IsBedrockAPIKey() bool {
 // IsAPIKeyOrBedrock identifies the provider types used by generic quota and
 // pool checks.
 func (r *Record) IsAPIKeyOrBedrock() bool {
-	return r.Type == ProviderTypeAPIKey || r.Type == ProviderTypeBedrock
+	return r.Type == capability.ProviderTypeAPIKey || r.Type == capability.ProviderTypeBedrock
 }
 
 // IsOpenAI reports whether the record belongs to the OpenAI platform.
 func (r *Record) IsOpenAI() bool {
-	return r.Platform == PlatformOpenAI
+	return r.Platform == capability.PlatformOpenAI
 }
 
 // IsAnthropic reports whether the record belongs to the Anthropic platform.
 func (r *Record) IsAnthropic() bool {
-	return r.Platform == PlatformAnthropic
+	return r.Platform == capability.PlatformAnthropic
 }
 
 // IsQoder reports whether the record belongs to the Qoder platform.
 func (r *Record) IsQoder() bool {
-	return r.Platform == PlatformQoder
+	return r.Platform == capability.PlatformQoder
 }
 
 // IsQoderCosy identifies Qoder records using the COSY credential type.
 func (r *Record) IsQoderCosy() bool {
-	return r.IsQoder() && r.Type == ProviderTypeCosy
+	return r.IsQoder() && r.Type == capability.ProviderTypeCosy
 }
 
 // IsOpenAIOAuth identifies OpenAI records using the refreshable OAuth provider
 // type.
 func (r *Record) IsOpenAIOAuth() bool {
-	return r.IsOpenAI() && r.Type == ProviderTypeOAuth
+	return r.IsOpenAI() && r.Type == capability.ProviderTypeOAuth
 }
 
 // IsOpenAIOAuthLike identifies OpenAI OAuth and Setup Token inference records.
 // Nil records return false; the shared forwarding classification does not grant
 // Setup Tokens the refresh lifecycle used by full OAuth credentials.
 func (r *Record) IsOpenAIOAuthLike() bool {
-	return r != nil && r.IsOpenAI() && (r.Type == ProviderTypeOAuth || r.Type == ProviderTypeSetupToken)
+	return r != nil && r.IsOpenAI() && (r.Type == capability.ProviderTypeOAuth || r.Type == capability.ProviderTypeSetupToken)
 }
 
 // UsesOpenAICodexProtocol accepts every OAuth record through its compatibility
@@ -729,7 +691,7 @@ func (r *Record) IsOpenAIOAuthLike() bool {
 // return false; callers use separate platform checks when their route requires
 // an OpenAI provider.
 func (r *Record) UsesOpenAICodexProtocol() bool {
-	return r != nil && (r.Type == ProviderTypeOAuth || r.IsOpenAIOAuthLike())
+	return r != nil && (r.Type == capability.ProviderTypeOAuth || r.IsOpenAIOAuthLike())
 }
 
 // IsOpenAIChatGPTSubscription classifies an OpenAI OAuth record by trimmed,
@@ -760,7 +722,7 @@ func (r *Record) IsOpenAIPersonalAccessToken() bool {
 
 // IsOpenAIApiKey identifies OpenAI records using the API Key provider type.
 func (r *Record) IsOpenAIApiKey() bool {
-	return r.IsOpenAI() && r.Type == ProviderTypeAPIKey
+	return r.IsOpenAI() && r.Type == capability.ProviderTypeAPIKey
 }
 
 // GetProviderMode returns the platform's interpreted access mode for endpoint
@@ -845,7 +807,7 @@ func (r *Record) GetOpenAIProtocolAPIKey() string {
 		return ""
 	}
 	if r.HasProtocolEndpointDefaults() || r.IsOpenCode() {
-		if r.Type != ProviderTypeAPIKey {
+		if r.Type != capability.ProviderTypeAPIKey {
 			return ""
 		}
 		return r.GetCredential("api_key")
@@ -1011,7 +973,7 @@ func (r *Record) OpenAIWorkloadCapabilitySet() (map[string]bool, bool) {
 // Other platforms, missing maps or keys, and nonboolean values return false,
 // leaving the provider on its normal credit allowance path.
 func (r *Record) IsOveragesEnabled() bool {
-	if r.Platform != PlatformAntigravity {
+	if r.Platform != capability.PlatformAntigravity {
 		return false
 	}
 	if r.Extra == nil {

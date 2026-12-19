@@ -29,14 +29,14 @@ func TestDiagnosticPolicySignalsOnlyReturnsContextualOrEnabledStrategies(t *test
 
 	// Baseline diagnostics mark capability checks as unevaluated when their
 	// request inputs are missing.
-	baselineSignals := diagnosticPolicySignals(group, AdvancedSchedulerScoreDiagnosticRequest{}, effective, diagnosticPolicyOutcome{})
+	baselineSignals := diagnosticPolicySignals(group, policy.AdvancedSchedulerScoreDiagnosticRequest{}, effective, diagnosticPolicyOutcome{})
 	require.Len(t, baselineSignals, 1)
 	require.Equal(t, "request_capabilities", baselineSignals[0].Key)
 	require.Equal(t, "not_evaluated", baselineSignals[0].State)
 
 	effective.StickyWeightedEnabled = true
 	effective.SubscriptionPriorityEnabled = true
-	signals := diagnosticPolicySignals(group, AdvancedSchedulerScoreDiagnosticRequest{StickyProviderID: 99}, effective, diagnosticPolicyOutcome{
+	signals := diagnosticPolicySignals(group, policy.AdvancedSchedulerScoreDiagnosticRequest{StickyProviderID: 99}, effective, diagnosticPolicyOutcome{
 		sessionStickyState:     "weighted",
 		subscriptionPoolActive: true,
 	})
@@ -56,7 +56,7 @@ func TestDiagnosticWeightedPreviousResponseIsIgnoredOutsideOpenAI(t *testing.T) 
 	outcome := diagnosticHardStickyPolicyOutcomeAt(
 		[]*DiagnosticProvider{{ID: 99, Platform: capability.PlatformGemini}},
 		group,
-		AdvancedSchedulerScoreDiagnosticRequest{PreviousResponseProviderID: 99, StickyProviderID: 99},
+		policy.AdvancedSchedulerScoreDiagnosticRequest{PreviousResponseProviderID: 99, StickyProviderID: 99},
 		policy.EffectiveSettings{StickyWeightedEnabled: true},
 		nil,
 		policy.StickyEscapeConfig{},
@@ -83,7 +83,7 @@ func TestDiagnosticDisabledProviderReason(t *testing.T) {
 // emit contextual policy signals ahead of request_capabilities.
 func TestDiagnosticPolicySignalsReportsIsolationAndStandbySpillover(t *testing.T) {
 	group := &DiagnosticGroup{ID: 603, Advanced: true}
-	signals := diagnosticPolicySignals(group, AdvancedSchedulerScoreDiagnosticRequest{}, policy.EffectiveSettings{
+	signals := diagnosticPolicySignals(group, policy.AdvancedSchedulerScoreDiagnosticRequest{}, policy.EffectiveSettings{
 		PriorityMode: policy.PriorityModeTieredSpillover,
 	}, diagnosticPolicyOutcome{
 		standbyDeferredCount:   2,
@@ -151,7 +151,7 @@ func TestDiagnosticServiceGetDetailSimulatesDraftOverridesOnBasicGroup(t *testin
 	})
 
 	weightedMode := policy.PriorityModeWeighted
-	res, err := svc.GetDetail(context.Background(), 1, AdvancedSchedulerScoreDiagnosticRequest{
+	res, err := svc.GetDetail(context.Background(), 1, policy.AdvancedSchedulerScoreDiagnosticRequest{
 		GroupID: 88,
 		Overrides: &policy.GroupAdvancedSchedulerOverrides{
 			PriorityMode: &weightedMode,
@@ -165,7 +165,7 @@ func TestDiagnosticServiceGetDetailSimulatesDraftOverridesOnBasicGroup(t *testin
 	require.Equal(t, CandidatePoolStateActive, res.Detail.CandidatePool.Candidates[1].PoolState)
 
 	badMode := "invalid_mode"
-	_, err = svc.GetDetail(context.Background(), 1, AdvancedSchedulerScoreDiagnosticRequest{
+	_, err = svc.GetDetail(context.Background(), 1, policy.AdvancedSchedulerScoreDiagnosticRequest{
 		GroupID: 88,
 		Overrides: &policy.GroupAdvancedSchedulerOverrides{
 			PriorityMode: &badMode,
@@ -174,7 +174,7 @@ func TestDiagnosticServiceGetDetailSimulatesDraftOverridesOnBasicGroup(t *testin
 	require.ErrorContains(t, err, "invalid overrides")
 
 	hugeWeight := 1e308
-	_, err = svc.GetDetail(context.Background(), 1, AdvancedSchedulerScoreDiagnosticRequest{
+	_, err = svc.GetDetail(context.Background(), 1, policy.AdvancedSchedulerScoreDiagnosticRequest{
 		GroupID: 88,
 		Overrides: &policy.GroupAdvancedSchedulerOverrides{
 			WeightPriority: &hugeWeight,
@@ -210,7 +210,7 @@ func TestDiagnosticServiceGetDetailExplainsEveryCandidateAndExclusion(t *testing
 
 	subscriptionPriority := true
 	weightedMode := policy.PriorityModeWeighted
-	res, err := svc.GetDetail(context.Background(), 2, AdvancedSchedulerScoreDiagnosticRequest{
+	res, err := svc.GetDetail(context.Background(), 2, policy.AdvancedSchedulerScoreDiagnosticRequest{
 		GroupID: 89,
 		Overrides: &policy.GroupAdvancedSchedulerOverrides{
 			SubscriptionPriorityEnabled: &subscriptionPriority,
@@ -233,7 +233,7 @@ func TestDiagnosticServiceGetDetailExplainsEveryCandidateAndExclusion(t *testing
 		require.InDelta(t, candidate.BaseScore+candidate.StickyBonus, candidate.FinalScore, 1e-9)
 	}
 
-	target := pool.Candidates[slices.IndexFunc(pool.Candidates, func(c AdvancedSchedulerScoreDiagnosticCandidate) bool { return c.ID == 2 })]
+	target := pool.Candidates[slices.IndexFunc(pool.Candidates, func(c policy.AdvancedSchedulerScoreDiagnosticCandidate) bool { return c.ID == 2 })]
 	require.Len(t, res.Detail.Metrics, len(target.Factors))
 	for i, metric := range res.Detail.Metrics {
 		require.Equal(t, metric.Key, target.Factors[i].Key)

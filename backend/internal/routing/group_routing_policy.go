@@ -8,8 +8,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
+	"github.com/TokenFlux/TokenRouter/internal/search/contract"
 )
 
 // group_routing_policy.go prepares group policy views and resolves model
@@ -30,7 +32,7 @@ import (
 // GroupPolicyView contains copied model rules and admission settings for
 // routing consumers.
 type GroupPolicyView struct {
-	GroupRoutingPolicy // copied group model rules
+	accessview.GroupRoutingPolicy // copied group model rules
 	// AllowedProtocols and ProtocolFallbacks describe client entries and the
 	// conversions usable on provider candidates. A conversion target can remain
 	// closed as a client entry; protocol.CloneFallbacks copies the nested target
@@ -105,13 +107,13 @@ func BoolOverridePtr(v bool) *bool {
 // that partial value and return the enabled empty restriction so consumers deny
 // every model instead of using whichever fields happened to decode. Valid JSON,
 // including a zero policy, returns its decoded values.
-func DecodeGroupRoutingPolicy(raw []byte) GroupRoutingPolicy {
-	var policy GroupRoutingPolicy
+func DecodeGroupRoutingPolicy(raw []byte) accessview.GroupRoutingPolicy {
+	var policy accessview.GroupRoutingPolicy
 	if len(raw) > 0 && json.Unmarshal(raw, &policy) != nil {
 		// Discard partially decoded values on failure and install an empty enabled
 		// restriction so malformed storage cannot permit models through a recovered
 		// partial policy.
-		return GroupRoutingPolicy{Enabled: true, RestrictModels: true}
+		return accessview.GroupRoutingPolicy{Enabled: true, RestrictModels: true}
 	}
 	return policy
 }
@@ -120,7 +122,7 @@ func DecodeGroupRoutingPolicy(raw []byte) GroupRoutingPolicy {
 // conflicts, and stored model patterns. It validates supplied spelling without
 // rewriting it, permits trailing wildcards in mapping sources and allowlist
 // patterns, and bounds pattern byte lengths and allowlist entry counts.
-func ValidateGroupRoutingPolicy(p GroupRoutingPolicy) error {
+func ValidateGroupRoutingPolicy(p accessview.GroupRoutingPolicy) error {
 	if value, found := p.FeaturesConfig["codex_model_catalog"]; found {
 		if _, ok := value.(bool); !ok {
 			return apperror.BadRequest("INVALID_ROUTING_POLICY", "codex_model_catalog must be a boolean")
@@ -164,7 +166,7 @@ func BuildGroupPolicyView(group *Group) *GroupPolicyView {
 	}
 	policy := group.RoutingPolicy.Clone()
 	if !policy.Enabled {
-		policy = GroupRoutingPolicy{}
+		policy = accessview.GroupRoutingPolicy{}
 	}
 	var models []string
 	if group.CustomModelsListEnabled() {
@@ -257,7 +259,7 @@ func (p *GroupPolicyView) IsWebSearchEmulationEnabled(platform string) bool {
 	if p == nil {
 		return false
 	}
-	values, ok := p.FeaturesConfig[featureKeyWebSearchEmulation].(map[string]any)
+	values, ok := p.FeaturesConfig[contract.FeatureKeyWebSearchEmulation].(map[string]any)
 	if !ok {
 		return false
 	}

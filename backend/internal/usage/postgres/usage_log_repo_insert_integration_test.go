@@ -15,6 +15,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -63,7 +64,7 @@ func TestResponseModelBatchRoundTrip(t *testing.T) {
 					ReportedTotal: 311,
 					Reported5m:    211,
 				}
-				log.ProtocolConversion = &usage.ProtocolConversion{
+				log.ProtocolConversion = &telemetry.ProtocolConversion{
 					Mode:             "ir_converted",
 					ClientProtocol:   "anthropic_messages",
 					UpstreamProtocol: "openai_responses",
@@ -93,7 +94,7 @@ func TestResponseModelBatchRoundTrip(t *testing.T) {
 				ReportedTotal: 311,
 				Reported5m:    211,
 			}, log.CacheWriteAnomaly)
-			require.Equal(t, &usage.ProtocolConversion{
+			require.Equal(t, &telemetry.ProtocolConversion{
 				Mode:             "ir_converted",
 				ClientProtocol:   "anthropic_messages",
 				UpstreamProtocol: "openai_responses",

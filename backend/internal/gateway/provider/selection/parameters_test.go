@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	schedulercore "github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
 	schedulerredis "github.com/TokenFlux/TokenRouter/internal/scheduler/rediscache"
@@ -35,8 +36,8 @@ func TestSnapshotNativeBindingPreservesGroupOverrides(t *testing.T) {
 		t.Run(platform, func(t *testing.T) {
 			topK := 17
 			group := &routing.Group{
-				ID: 71, SchedulerType: routing.GroupSchedulerTypeAdvanced,
-				AdvancedSchedulerOverrides: routing.GroupAdvancedSchedulerOverrides{LBTopK: &topK},
+				ID: 71, SchedulerType: accessview.GroupSchedulerTypeAdvanced,
+				AdvancedSchedulerOverrides: policy.GroupAdvancedSchedulerOverrides{LBTopK: &topK},
 			}
 			reader := &snapshotGroupBindingReader{group: group}
 			snapshot := schedulercore.NewSnapshotService(nil, nil, nil, nil, nil, schedulercore.SnapshotBindings{})

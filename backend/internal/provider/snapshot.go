@@ -35,15 +35,15 @@ type ProviderSnapshot struct {
 	// ModelProtocols maps exact final models to their single declared protocol.
 	// Nil means protocol choice is model independent; a nonnil table rejects
 	// models it does not list. RoutingSnapshot gives each snapshot its own copy.
-	ModelProtocols map[string]capability.ProtocolID
+	ModelProtocols map[string]protocol.ProtocolID
 	// EnabledProtocols is resolved and copied by RoutingSnapshot; Protocols
 	// copies it again before returning a capability view to its caller.
-	EnabledProtocols []capability.ProtocolID // resolved upstream protocol choices
-	Status           string                  // stored provider lifecycle status
-	Schedulable      bool                    // configured candidate scheduling flag
-	Concurrency      int                     // configured request concurrency limit
-	RequestIDHeader  string                  `json:"-"` // selected diagnostic response header
-	Priority         int                     // configured candidate ordering priority
+	EnabledProtocols []protocol.ProtocolID // resolved upstream protocol choices
+	Status           string                // stored provider lifecycle status
+	Schedulable      bool                  // configured candidate scheduling flag
+	Concurrency      int                   // configured request concurrency limit
+	RequestIDHeader  string                `json:"-"` // selected diagnostic response header
+	Priority         int                   // configured candidate ordering priority
 	// ExpiresAt retains the optional stored expiry. RoutingSnapshot copies that
 	// value so changing the snapshot's timestamp leaves the source record unchanged.
 	ExpiresAt *time.Time // optional provider expiry time
@@ -53,10 +53,10 @@ type ProviderSnapshot struct {
 // Consumers send Model directly and resolve a fresh result after selecting a
 // different provider or configuration, including retries that change service mode.
 type ResolvedModelRoute struct {
-	Model                string                // final upstream model identity
-	Protocol             capability.ProtocolID // selected upstream execution protocol
-	MappingMatched       bool                  // provider alias match indicator
-	EffortMappingMatched bool                  // effort-scoped override match indicator
+	Model                string              // final upstream model identity
+	Protocol             protocol.ProtocolID // selected upstream execution protocol
+	MappingMatched       bool                // provider alias match indicator
+	EffortMappingMatched bool                // effort-scoped override match indicator
 }
 
 // RoutingSnapshot copies selection fields with protocols resolved from the
@@ -102,9 +102,9 @@ func (s ProviderSnapshot) ProtocolsForModel(model string) capability.ProviderPro
 	result := s.Protocols()
 	if s.ModelProtocols != nil {
 		target, known := s.ModelProtocols[model]
-		result.Enabled = []capability.ProtocolID{}
+		result.Enabled = []protocol.ProtocolID{}
 		if known && slices.Contains(s.EnabledProtocols, target) {
-			result.Enabled = []capability.ProtocolID{target}
+			result.Enabled = []protocol.ProtocolID{target}
 		}
 	}
 	return result
@@ -114,7 +114,7 @@ func (s ProviderSnapshot) ProtocolsForModel(model string) capability.ProviderPro
 // without a request reasoning effort. It delegates to ResolveModelRouteForEffort
 // with an empty effort so effort-free probes and legacy callers reuse the same
 // protocol selection path.
-func (s ProviderSnapshot) ResolveModelRoute(requested string, source capability.ProtocolID, fallbacks map[capability.ProtocolID][]capability.ProtocolID) (ResolvedModelRoute, bool) {
+func (s ProviderSnapshot) ResolveModelRoute(requested string, source protocol.ProtocolID, fallbacks map[protocol.ProtocolID][]protocol.ProtocolID) (ResolvedModelRoute, bool) {
 	return s.ResolveModelRouteForEffort(requested, "", source, fallbacks)
 }
 
@@ -128,13 +128,13 @@ func (s ProviderSnapshot) ResolveModelRoute(requested string, source capability.
 // disabled protocols then fail even when the provider supports the protocol
 // generally. Callers keep the returned values together during an attempt and
 // resolve again against a fresh snapshot when retrying another configuration.
-func (s ProviderSnapshot) ResolveModelRouteForEffort(requested, effort string, source capability.ProtocolID, fallbacks map[capability.ProtocolID][]capability.ProtocolID) (ResolvedModelRoute, bool) {
+func (s ProviderSnapshot) ResolveModelRouteForEffort(requested, effort string, source protocol.ProtocolID, fallbacks map[protocol.ProtocolID][]protocol.ProtocolID) (ResolvedModelRoute, bool) {
 	return s.ResolveModelRouteForIntent(requested, effort, source, fallbacks, protocol.ImageIntent{})
 }
 
 // ResolveModelRouteForIntent resolves a mapped identity and the eligible
 // transport for a text or image operation on the same provider snapshot.
-func (s ProviderSnapshot) ResolveModelRouteForIntent(requested, effort string, source capability.ProtocolID, fallbacks map[capability.ProtocolID][]capability.ProtocolID, intent protocol.ImageIntent) (ResolvedModelRoute, bool) {
+func (s ProviderSnapshot) ResolveModelRouteForIntent(requested, effort string, source protocol.ProtocolID, fallbacks map[protocol.ProtocolID][]protocol.ProtocolID, intent protocol.ImageIntent) (ResolvedModelRoute, bool) {
 	model, matched, effortMatched := s.ModelPolicy.ResolveForEffort(requested, effort)
 	// Image transports trim model names. Resolve endpoint restrictions and
 	// attributes against that same spelling, including a blank alias target.

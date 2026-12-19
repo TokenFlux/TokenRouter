@@ -22,6 +22,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	providerhttp "github.com/TokenFlux/TokenRouter/internal/provider/httpapi"
 	providerpostgres "github.com/TokenFlux/TokenRouter/internal/provider/postgres"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 	usagepostgres "github.com/TokenFlux/TokenRouter/internal/usage/postgres"
 )
@@ -38,13 +39,13 @@ func TestSystemUsageTransactionAndReplay(t *testing.T) {
 	f := newDatabaseFixture(t)
 	calendar := timezone.NewCalendar(time.UTC)
 	store := provideSettlementStore(f.db, calendar)
-	providerRow, err := f.client.Provider.Create().SetName("system-probe").SetPlatform(provider.PlatformOpenAI).SetType(provider.ProviderTypeAPIKey).SetCredentials(map[string]any{"api_key": "fixture"}).SetExtra(map[string]any{"quota_limit": 1.0, "quota_used": 0.8, "quota_daily_limit": 1.0, "quota_daily_used": 0.8, "quota_daily_start": time.Now().UTC().Format(time.RFC3339)}).Save(t.Context())
+	providerRow, err := f.client.Provider.Create().SetName("system-probe").SetPlatform(capability.PlatformOpenAI).SetType(capability.ProviderTypeAPIKey).SetCredentials(map[string]any{"api_key": "fixture"}).SetExtra(map[string]any{"quota_limit": 1.0, "quota_used": 0.8, "quota_daily_limit": 1.0, "quota_daily_used": 0.8, "quota_daily_start": time.Now().UTC().Format(time.RFC3339)}).Save(t.Context())
 	require.NoError(t, err)
 	amount := 0.3
-	row := usage.UsageLog{RequestID: uuid.NewString(), RequestSource: usage.SourceGroupProbe, ProviderID: providerRow.ID, Platform: provider.PlatformOpenAI, Model: "fixture", InputTokens: 10, OutputTokens: 3, ProviderStatsCost: &amount, RateMultiplier: 1, CreatedAt: time.Now().UTC(), SystemUsage: &usage.SystemUsage{ParentRequestID: uuid.NewString(), Outcome: "success", UsageState: "complete", CostState: "calculated"}}
+	row := usage.UsageLog{RequestID: uuid.NewString(), RequestSource: usage.SourceGroupProbe, ProviderID: providerRow.ID, Platform: capability.PlatformOpenAI, Model: "fixture", InputTokens: 10, OutputTokens: 3, ProviderStatsCost: &amount, RateMultiplier: 1, CreatedAt: time.Now().UTC(), SystemUsage: &usage.SystemUsage{ParentRequestID: uuid.NewString(), Outcome: "success", UsageState: "complete", CostState: "calculated"}}
 	evidence, err := json.Marshal(row)
 	require.NoError(t, err)
-	command := billing.SystemUsageCommand{RequestID: row.RequestID, ProviderID: row.ProviderID, ProviderType: provider.ProviderTypeAPIKey, CostUSD: &amount, Evidence: evidence}
+	command := billing.SystemUsageCommand{RequestID: row.RequestID, ProviderID: row.ProviderID, ProviderType: capability.ProviderTypeAPIKey, CostUSD: &amount, Evidence: evidence}
 	_, err = store.ApplySystemUsage(t.Context(), command, func(context.Context, *sql.Tx) error { return errors.New("projection unavailable") })
 	require.ErrorContains(t, err, "projection unavailable")
 	var ledgerCount int
@@ -117,7 +118,7 @@ func TestProviderTestAssemblyRecordsSystemUsage(t *testing.T) {
 	manager := lifecycle.New()
 	t.Cleanup(func() { require.NoError(t, manager.Stop(context.Background())) })
 	core := provideProviderTests(store, nil, nil, nil, nil, base, &config.Config{}, nil, nil, nil, nil, manager, nil, nil, transport)
-	value, err := f.client.Provider.Create().SetName("recorded-test").SetPlatform(provider.PlatformOpenAI).SetType(provider.ProviderTypeAPIKey).SetCredentials(map[string]any{"api_key": "fixture", "base_url": "https://upstream.example"}).Save(t.Context())
+	value, err := f.client.Provider.Create().SetName("recorded-test").SetPlatform(capability.PlatformOpenAI).SetType(capability.ProviderTypeAPIKey).SetCredentials(map[string]any{"api_key": "fixture", "base_url": "https://upstream.example"}).Save(t.Context())
 	require.NoError(t, err)
 	kind := provider.ProviderTestTypeText
 	require.NoError(t, core.Test(t.Context(), provider.TestRequest{ProviderID: value.ID, Model: "custom-model", Type: &kind}, providerhttp.NewTestEventSink(httptest.NewRecorder())))

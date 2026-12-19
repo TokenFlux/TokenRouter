@@ -458,7 +458,7 @@ func (h *UsageHandler) PerformanceTrend(c *gin.Context) {
 	trend, err := h.usageService.GetPerformanceTrend(c.Request.Context(), usage.PerformanceTrendQuery{
 		Filters: *filters, Granularity: granularity,
 		Timezone: h.calendar.NowInUserLocation(c.Query("timezone")).Location().String(),
-	}, parseBoolQueryWithDefault(c.Query("nocache"), false))
+	}, response.ParseBoolQueryWithDefault(c.Query("nocache"), false))
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -504,7 +504,7 @@ func (h *UsageHandler) Stats(c *gin.Context) {
 	var stats *usage.UsageStats
 	// nocache bypasses this response's lookup and insertion. Existing snapshots remain
 	// available for later callers, so this flag is a read choice rather than cache eviction.
-	if parseBoolQueryWithDefault(c.Query("nocache"), false) {
+	if response.ParseBoolQueryWithDefault(c.Query("nocache"), false) {
 		s, err := h.usageService.GetStatsWithFilters(c.Request.Context(), filters)
 		if err != nil {
 			response.ErrorFrom(c, err)

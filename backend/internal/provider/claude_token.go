@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // claude_token.go selects Claude request credentials from cache, refresh
@@ -128,10 +130,10 @@ func GetClaudeAccessToken(ctx context.Context, provider *Record, options ClaudeT
 	if provider == nil {
 		return "", errors.New("provider is nil")
 	}
-	if provider.Platform != PlatformAnthropic || (provider.Type != ProviderTypeOAuth && provider.Type != ProviderTypeServiceAccount) {
+	if provider.Platform != capability.PlatformAnthropic || (provider.Type != capability.ProviderTypeOAuth && provider.Type != capability.ProviderTypeServiceAccount) {
 		return "", errors.New("not an anthropic oauth or service account")
 	}
-	if provider.Type == ProviderTypeServiceAccount {
+	if provider.Type == capability.ProviderTypeServiceAccount {
 		return options.Vertex(ctx, provider)
 	}
 

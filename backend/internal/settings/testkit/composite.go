@@ -13,6 +13,7 @@ import (
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	identityprovider "github.com/TokenFlux/TokenRouter/internal/identity/provider"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	"github.com/TokenFlux/TokenRouter/internal/promotion"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -129,7 +130,7 @@ func NewComposite(repo settings.Repository, cfg *config.Config) *Composite {
 			// Publish admission, forwarding, and user-agent values from this prepared
 			// snapshot before invalidating prompt compilation for later fixture requests.
 			result.Backend.Publish(s.BackendModeEnabled)
-			result.Gateway.PublishForwarding(s.MinClaudeCodeVersion, s.MaxClaudeCodeVersion, gateway.ForwardingSnapshot{TTFTMode: gateway.NormalizeTTFTMode(s.TTFTMode), FingerprintUnification: s.EnableFingerprintUnification, MetadataPassthrough: s.EnableMetadataPassthrough, CCHSigning: s.EnableCCHSigning, ClaudeOAuthSystemPromptInjection: s.EnableClaudeOAuthSystemPromptInjection, ClaudeOAuthSystemPrompt: s.ClaudeOAuthSystemPrompt, ClaudeOAuthSystemPromptBlocks: s.ClaudeOAuthSystemPromptBlocks, ClientDatelineNormalization: s.EnableClientDatelineNormalization})
+			result.Gateway.PublishForwarding(s.MinClaudeCodeVersion, s.MaxClaudeCodeVersion, gateway.ForwardingSnapshot{TTFTMode: timing.NormalizeMode(s.TTFTMode), FingerprintUnification: s.EnableFingerprintUnification, MetadataPassthrough: s.EnableMetadataPassthrough, CCHSigning: s.EnableCCHSigning, ClaudeOAuthSystemPromptInjection: s.EnableClaudeOAuthSystemPromptInjection, ClaudeOAuthSystemPrompt: s.ClaudeOAuthSystemPrompt, ClaudeOAuthSystemPromptBlocks: s.ClaudeOAuthSystemPromptBlocks, ClientDatelineNormalization: s.EnableClientDatelineNormalization})
 			result.Gateway.PublishClientUserAgents(s.AntigravityUserAgentVersion, s.OpenAICodexUserAgent)
 			// Reset compiled prompt replacement after gateway publication so the next
 			// fixture request recompiles against the settings just committed by this update.

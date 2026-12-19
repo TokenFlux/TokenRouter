@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // Administrative refresh needs the current credentials while retaining
@@ -32,7 +34,7 @@ func TestManagedRefreshSharesLockAndStopWithBackground(t *testing.T) {
 	api := NewOAuthRefreshAPI(repo, nil, RefreshOptions{})
 	entered := make(chan struct{})
 	done := make(chan error, 2)
-	observed := &Record{ID: 1, Platform: PlatformOpenAI, Type: ProviderTypeOAuth, Status: StatusActive}
+	observed := &Record{ID: 1, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Status: StatusActive}
 	executor := &lifecycleRefreshExecutor{started: make(chan struct{}), release: make(chan struct{})}
 	// Hold the administrator callback after entry so normal refresh queues on its
 	// lock; stop cancellation then releases that owner before both results are
@@ -78,7 +80,7 @@ func (r *managedRefreshReader) GetByID(context.Context, int64) (*Record, error) 
 // returned status stays disabled, and the selected record retains its earlier
 // token.
 func TestManagedRefreshUsesLockTimeCredentialSnapshot(t *testing.T) {
-	observed := &Record{ID: 5, Platform: PlatformOpenAI, Type: ProviderTypeOAuth, Status: StatusDisabled, Credentials: map[string]any{"refresh_token": "selected"}}
+	observed := &Record{ID: 5, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Status: StatusDisabled, Credentials: map[string]any{"refresh_token": "selected"}}
 	current := CloneRecord(observed)
 	current.Credentials["refresh_token"] = "current"
 	reader := &managedRefreshReader{current: current}

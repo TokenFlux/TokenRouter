@@ -20,12 +20,15 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	creativeredis "github.com/TokenFlux/TokenRouter/internal/creative/rediscache"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	catalogtestkit "github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/images"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // Generated output is delivered through production Redis queue and transient
@@ -430,10 +433,10 @@ func (r *smokeFakeBillingRepo) Release(ctx context.Context, cmd *billingcore.Tas
 // Prepare supplies provider 55, Gemini platform and the run's model for the
 // fixed executor. Its release callback is empty because this fixture acquires
 // no scheduler capacity or provider resource.
-func (e *smokeFakeExecutor) Prepare(ctx context.Context, run creative.CreativeRun, _ creative.CreativeRunPayload) (*creative.CreativeExecution, error) {
+func (e *smokeFakeExecutor) Prepare(ctx context.Context, run creative.CreativeRun, _ gatewayimage.TaskPayload) (*creative.CreativeExecution, error) {
 	return &creative.CreativeExecution{
 		ProviderID:    55,
-		Platform:      creative.PlatformGemini,
+		Platform:      capability.PlatformGemini,
 		Target:        e,
 		UpstreamModel: run.Model,
 		ReleaseFunc:   func() {},
@@ -443,9 +446,9 @@ func (e *smokeFakeExecutor) Prepare(ctx context.Context, run creative.CreativeRu
 // Execute returns one nonempty output labelled image/png with provider 55. The
 // bytes are an opaque transport fixture; the smoke assertion compares their
 // content and MIME instead of decoding a generated image.
-func (e *smokeFakeExecutor) Execute(ctx context.Context, run creative.CreativeRun, payload creative.CreativeRunPayload) (*creative.CreativeExecuteResult, error) {
-	return &creative.CreativeExecuteResult{
-		Outputs:    []creative.CreativeOutput{{Index: 0, Bytes: []byte("smoke-image-bytes"), Mime: "image/png"}},
+func (e *smokeFakeExecutor) Execute(ctx context.Context, run creative.CreativeRun, payload gatewayimage.TaskPayload) (*gatewayimage.ExecuteResult, error) {
+	return &gatewayimage.ExecuteResult{
+		Outputs:    []images.Output{{Index: 0, Bytes: []byte("smoke-image-bytes"), Mime: "image/png"}},
 		ProviderID: 55,
 	}, nil
 }
@@ -483,7 +486,7 @@ func (r *smokeFakeUserRepo) GetByID(ctx context.Context, id int64) (creative.Use
 // identifier and unit rate. Generate and edit are allowed for Gemini, while the
 // fixture accepts every group lookup.
 func (r *smokeFakeGroupRepo) GetByIDLite(ctx context.Context, id int64) (*creative.GroupView, error) {
-	return &creative.GroupView{ID: id, Name: "Smoke Group", Active: true, AllowsProtocol: func(protocol.ProtocolID) bool { return true }, RateMultiplier: 1, Operations: map[string][]string{creative.PlatformGemini: {creative.CreativeOperationGenerate, creative.CreativeOperationEdit}}}, nil
+	return &creative.GroupView{ID: id, Name: "Smoke Group", Active: true, AllowsProtocol: func(protocol.ProtocolID) bool { return true }, RateMultiplier: 1, Operations: map[string][]string{capability.PlatformGemini: {gatewayimage.OperationGenerate, gatewayimage.OperationEdit}}}, nil
 }
 
 // ListActive returns no catalog groups for the direct-request smoke fixture.
@@ -494,8 +497,8 @@ func (r *smokeFakeGroupRepo) ListActive(context.Context) ([]creative.GroupView, 
 // ListSchedulableByGroupIDAndPlatform returns one active Gemini provider whose
 // model maps to itself. The supplied filters are ignored, keeping this fixture
 // focused on the scenario's single configured route.
-func (r *smokeFakeProviderRepo) ListSchedulableByGroupIDAndPlatform(context.Context, int64, string) ([]creative.CatalogProvider, error) {
-	return []creative.CatalogProvider{gatewayprovider.CreativeCatalogProvider(&provider.Record{ID: 55, Platform: "gemini", Type: "apikey", Status: billingcore.StatusActive, Schedulable: true, Credentials: map[string]any{"model_mapping": map[string]any{"gemini-3.1-flash-image": "gemini-3.1-flash-image"}}})}, nil
+func (r *smokeFakeProviderRepo) ListSchedulableByGroupIDAndPlatform(context.Context, int64, string) ([]gatewayimage.CatalogProvider, error) {
+	return []gatewayimage.CatalogProvider{gatewayprovider.CreativeCatalogProvider(&provider.Record{ID: 55, Platform: "gemini", Type: "apikey", Status: billingcore.StatusActive, Schedulable: true, Credentials: map[string]any{"model_mapping": map[string]any{"gemini-3.1-flash-image": "gemini-3.1-flash-image"}}})}, nil
 }
 
 // GetByUserAndGroup returns no user-group rate override and no error for any
@@ -516,7 +519,7 @@ func (smokeCreativeSettingReader) GetCreativeModelSettings(context.Context) []cr
 	return []creative.CreativeModelSetting{{
 		GroupID:    12,
 		Model:      "gemini-3.1-flash-image",
-		Operations: []string{creative.CreativeOperationGenerate, creative.CreativeOperationEdit},
+		Operations: []string{gatewayimage.OperationGenerate, gatewayimage.OperationEdit},
 	}}
 }
 
@@ -572,7 +575,7 @@ func TestCreativeFullChainSmoke(t *testing.T) {
 	managed := apikey.ManagedKeys{Store: &smokeFakeManagedKeyRepo{}, Prefix: cfg.APIKey.Prefix, ManagedBy: creative.CreativeManagedBy, NamePrefix: "creative-studio"}
 	// Use a fixed image price to exercise nonzero funding capture.
 	price := 0.02
-	prices := billingtestkit.SharedPriceResolver(billingtestkit.Calculator(nil, nil), 12, pricing.DefaultBillingSettings(), []routing.ModelPricingEntry{{Models: []string{"*"}, BillingMode: routing.BillingModeImage, PerRequestPrice: &price}})
+	prices := billingtestkit.SharedPriceResolver(billingtestkit.Calculator(nil, nil), 12, pricing.DefaultBillingSettings(), []pricing.ModelPricingEntry{{Models: []string{"*"}, BillingMode: pricing.BillingModeImage, PerRequestPrice: &price}})
 	svc := &creative.Public{
 		Attributes: &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: catalogtestkit.OfflineView}},
 		Repo:       repo, UserRepo: &smokeFakeUserRepo{}, ProviderRepo: &smokeFakeProviderRepo{}, GroupRepo: &smokeFakeGroupRepo{}, UserGroupRateRepo: &smokeFakeRateRepo{}, Queue: queue, TransientStore: store, Results: results, Settings: smokeCreativeSettingReader{}, UserNotFound: billingcore.ErrUserNotFound,
@@ -604,15 +607,15 @@ func TestCreativeFullChainSmoke(t *testing.T) {
 	created, err := svc.CreateRun(ctx, scope, creative.CreateCreativeRunParamsPublic{
 		GroupID:      12,
 		Model:        "gemini-3.1-flash-image",
-		Operation:    creative.CreativeOperationGenerate,
+		Operation:    gatewayimage.OperationGenerate,
 		Prompt:       "smoke prompt",
-		SourceImages: []creative.CreativeInputImage{{Bytes: png, Mime: "image/png"}},
+		SourceImages: []gatewayimage.InputImage{{Bytes: png, Mime: "image/png"}},
 		ImageSize:    "1K",
 	}, "smoke-idem-key")
 	require.NoError(t, err)
 	require.Equal(t, creative.CreativeRunStatusQueued, created.Status)
 	runID := created.ID
-	require.Equal(t, creative.PlatformGemini, repo.runs[runID].Platform)
+	require.Equal(t, capability.PlatformGemini, repo.runs[runID].Platform)
 
 	// RunOnce reserves the queued task and joins its heartbeat before
 	// returning; the following shared-memory assertions therefore observe

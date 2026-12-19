@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/testutil/postgrescontainer"
 )
@@ -40,10 +41,10 @@ func TestListAllReadsConsistentRepeatableReadSnapshotAcrossConcurrentUpdate(t *t
 		PeakEnd:                   "00:00",
 		PeakRateMultiplier:        1,
 		LongContextPricingEnabled: true,
-		ModelPricing: []routing.ModelPricingEntry{
+		ModelPricing: []pricing.ModelPricingEntry{
 			{
 				Models:      []string{"claude-sonnet-4-5"},
-				BillingMode: routing.BillingModeToken,
+				BillingMode: pricing.BillingModeToken,
 				InputPrice:  &v1Input,
 				OutputPrice: &v1Output,
 			},

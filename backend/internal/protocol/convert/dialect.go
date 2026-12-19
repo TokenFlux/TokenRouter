@@ -9,8 +9,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 )
 
-// dialect.go re-exports target endpoint capability descriptors from ir and
-// applies cross-protocol parameter filters and default request settings.
+// dialect.go applies cross-protocol parameter filters and default request
+// settings on top of canonical IR dialect descriptors.
 // Upstream protocols differ in supported tool categories, identifier byte
 // limits, reasoning history retention, and default transport flags even when
 // driven through one canonical IR pipeline.
@@ -25,51 +25,11 @@ import (
 // accounts for target dialect pruning.
 
 const (
-	// ToolSupport constants re-export bitmask flags describing which tool
-	// declaration and invocation categories an upstream endpoint accepts natively.
-	ToolSupportFunction        = ir.ToolSupportFunction        // standard JSON-schema function tools
-	ToolSupportCustom          = ir.ToolSupportCustom          // free-form custom grammar tools
-	ToolSupportNamespace       = ir.ToolSupportNamespace       // scoped Responses tool namespaces
-	ToolSupportClientSearch    = ir.ToolSupportClientSearch    // client-executed tool_search discovery
-	ToolSupportHostedWebSearch = ir.ToolSupportHostedWebSearch // provider-hosted web search declarations
-	ToolSupportAllResponses    = ir.ToolSupportAllResponses    // full Responses native tool support
-
-	// HistoryMode constants re-export rules governing when unsigned plaintext
-	// reasoning segments return on historical assistant turns.
-	HistoryNone      = ir.HistoryNone      // omit unsigned plaintext reasoning on all turns
-	HistoryToolTurns = ir.HistoryToolTurns // retain plaintext reasoning on tool-calling turns
-
-	// SchemaDialect constants re-export JSON Schema cleaning dialects enforced
-	// by target upstream tool and structured-output encoders.
-	SchemaJSONSchema  = ir.SchemaJSONSchema  // standard JSON Schema pass-through
-	SchemaGemini      = ir.SchemaGemini      // Google Gemini uppercase schema subset
-	SchemaAntigravity = ir.SchemaAntigravity // Antigravity lowercase seven-key cleaned schema subset with constraint hints
-
 	// Cross-protocol Responses output floors and Anthropic thinking budget floors
 	// align converted requests with upstream rules.
 	minResponsesMaxOutputTokens      = 128  // minimum positive max_output_tokens sent to Responses
 	minAnthropicThinkingBudgetTokens = 1024 // minimum positive thinking.budget_tokens sent to Anthropic Messages
 )
-
-// Dialect aliases ir.Dialect so callers of convert configure endpoint capabilities without extra imports.
-type Dialect = ir.Dialect
-
-// ToolSupport aliases ir.ToolSupport for upstream tool capability bitmasks.
-type ToolSupport = ir.ToolSupport
-
-// ReasoningCapabilities aliases ir.ReasoningCapabilities for model thinking effort and budget controls.
-type ReasoningCapabilities = ir.ReasoningCapabilities
-
-// ClientView aliases ir.ClientView for client-facing response model naming and request echoing.
-type ClientView = ir.ClientView
-
-// Runtime aliases ir.Runtime for deterministic clock and response-side ID injection.
-type Runtime = ir.Runtime
-
-// DefaultRuntime returns a production Runtime backed by time.Now and crypto/rand hex identifiers.
-func DefaultRuntime() Runtime {
-	return ir.DefaultRuntime()
-}
 
 // resolveEffectiveDialect returns a detached copy of route.Dialect populated
 // with protocol-natural defaults for unset Tools, ToolNameMaxBytes,

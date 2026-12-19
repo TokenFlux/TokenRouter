@@ -14,6 +14,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -22,7 +23,7 @@ import (
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	openaicore "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -91,9 +92,9 @@ func (p *wsPassthroughAdapter) ModelAttributes(ctx context.Context, turn int, mo
 // rules under the openai_responses wire family so protocol-scoped rules do not
 // fall back to Chat Completions, and specializes conditional attributes against
 // body before constructing the dialect.
-func (p *wsPassthroughAdapter) ResolveNativeReplayDialect(ctx context.Context, model string, body []byte) (convert.Dialect, error) {
+func (p *wsPassthroughAdapter) ResolveNativeReplayDialect(ctx context.Context, model string, body []byte) (ir.Dialect, error) {
 	if p == nil || p.provider == nil {
-		return convert.Dialect{}, nil
+		return ir.Dialect{}, nil
 	}
 	resolvedCtx := p.attributeContext
 	if resolvedCtx == nil {
@@ -114,7 +115,7 @@ func (p *wsPassthroughAdapter) ResolveNativeReplayDialect(ctx context.Context, m
 	}
 	result, err := gatewayprovider.ResolveModelAttributes(resolvedCtx, p.provider, model, service, string(protocol.ProtocolOpenAIResponses))
 	if err != nil {
-		return convert.Dialect{}, err
+		return ir.Dialect{}, err
 	}
 	resolved := result.ForRequest(gatewayprovider.ModelRequestState(body))
 	return gatewayprovider.ConversionDialect(resolvedCtx, p.provider, resolved, protocol.ProtocolResponsesWebSocket), nil
@@ -296,7 +297,7 @@ func (p *wsPassthroughAdapter) PrepareDial(ctx context.Context, body []byte, pro
 
 	isCodexCLI := false
 	if p.request != nil {
-		isCodexCLI = openai.IsCodexOfficialClientByHeaders(p.request.GetHeader("User-Agent"), p.request.GetHeader("originator"))
+		isCodexCLI = clientmeta.IsCodexOfficialClientByHeaders(p.request.GetHeader("User-Agent"), p.request.GetHeader("originator"))
 	}
 	if p.service.Options != nil && p.service.Requests.Options.ForceCLI {
 		isCodexCLI = true
@@ -304,8 +305,8 @@ func (p *wsPassthroughAdapter) PrepareDial(ctx context.Context, body []byte, pro
 	turnState := ""
 	turnMetadata := ""
 	if p.request != nil {
-		turnState = strings.TrimSpace(p.request.GetHeader(openAIWSTurnStateHeader))
-		turnMetadata = strings.TrimSpace(p.request.GetHeader(openai.WSTurnMetadataHeader))
+		turnState = strings.TrimSpace(p.request.GetHeader(openaicore.CodexTurnStateHeader))
+		turnMetadata = strings.TrimSpace(p.request.GetHeader(clientmeta.CodexTurnMetadataHeader))
 	}
 	headers, _, buildHdrErr := p.service.buildOpenAIWSHeaders(
 		ctx,

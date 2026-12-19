@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
 
 // marketplace_metrics_test.go verifies opt-in per-group runtime metric policy
@@ -129,7 +131,7 @@ func TestMarketplaceGetVisibleModelRuntimeMetricsEnforcesAccessAndMasking(t *tes
 				Name:                "PublicMapped",
 				Status:              StatusActive,
 				ActiveProviderCount: 1,
-				RoutingPolicy: GroupRoutingPolicy{
+				RoutingPolicy: accessview.GroupRoutingPolicy{
 					Enabled:      true,
 					ModelMapping: map[string]string{"public-alias": "internal-target"},
 					FeaturesConfig: map[string]any{
@@ -152,7 +154,7 @@ func TestMarketplaceGetVisibleModelRuntimeMetricsEnforcesAccessAndMasking(t *tes
 				Status:              StatusActive,
 				IsExclusive:         true,
 				ActiveProviderCount: 1,
-				RoutingPolicy: GroupRoutingPolicy{
+				RoutingPolicy: accessview.GroupRoutingPolicy{
 					FeaturesConfig: map[string]any{
 						FeatureKeyMarketplaceRuntimeMetrics: map[string]bool{
 							"tps": true,

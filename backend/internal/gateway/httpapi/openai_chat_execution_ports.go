@@ -10,7 +10,7 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
+	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -148,7 +148,7 @@ func (p *openAIChatExecutionAdapter) ChatError(status int, kind, message string)
 // DefaultChat reports whether attempt protocol policy resolves to Chat
 // Completions.
 func (p *openAIChatExecutionAdapter) DefaultChat() bool {
-	return resolveOpenAITextProtocolForAttempt(p.c, p.provider, providercore.TextProtocolChatCompletions) == providercore.TextProtocolChatCompletions
+	return resolveOpenAITextProtocolForAttempt(p.c, p.provider, protocolopenai.TextProtocolChatCompletions) == protocolopenai.TextProtocolChatCompletions
 }
 
 // IsolateCacheKey namespaces the compatibility seed with the authenticated

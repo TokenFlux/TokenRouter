@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // A configuration edit can carry older usage totals or redacted credentials
@@ -26,7 +28,7 @@ func TestConfigurationUsesCurrentWindowAndIsolatedValues(t *testing.T) {
 				start = now.Add(-time.Hour)
 			}
 			current := &Record{
-				ID: 1, Platform: PlatformOpenAI, Type: ProviderTypeAPIKey, LoadLocation: time.LoadLocation,
+				ID: 1, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, LoadLocation: time.LoadLocation,
 				Credentials: map[string]any{"api_key": "latest-secret"},
 				Extra:       map[string]any{"quota_used": 7.0, "quota_daily_used": 5.0, "quota_daily_start": start.Format(time.RFC3339)},
 			}
@@ -84,7 +86,7 @@ func TestConfigurationSensitiveCredentialIntent(t *testing.T) {
 // access_token while removing password, SSO, and cookie keys, leaving current
 // input intact.
 func TestConfigurationDoesNotRestoreTemporaryCredentials(t *testing.T) {
-	current := &Record{Platform: PlatformGrok, Credentials: map[string]any{
+	current := &Record{Platform: capability.PlatformGrok, Credentials: map[string]any{
 		"access_token": "current-token", "password": "old-password", "sso_token": "old-sso", "cookie": "old-cookie",
 	}}
 	desired := &Record{Credentials: map[string]any{"model_mapping": map[string]any{"alias": "model"}}}
@@ -122,8 +124,8 @@ func TestConfigurationRetainsCurrentMonthlyUsage(t *testing.T) {
 // effort values.
 func TestConfigurationNormalizesPatchedEffortModelMapping(t *testing.T) {
 	current := &Record{
-		Platform:    PlatformAnthropic,
-		Type:        ProviderTypeAPIKey,
+		Platform:    capability.PlatformAnthropic,
+		Type:        capability.ProviderTypeAPIKey,
 		Credentials: map[string]any{"api_key": "secret"},
 	}
 	desired := CloneRecord(current)

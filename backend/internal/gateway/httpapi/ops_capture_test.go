@@ -179,7 +179,7 @@ func TestOpsCaptureWriterPool_ResetOnRelease(t *testing.T) {
 // oversized capacity instead of admitting it for reuse.
 func TestOpsCaptureWriterPool_DropsLargeBuffers(t *testing.T) {
 	state := &opsCaptureWriterState{}
-	state.buf.Grow(opsCaptureWriterPoolMaxRetainedCapacity + 1)
+	state.buf.Grow(opscore.OpsErrorLogQueueBodyMaxBytes + 1)
 	require.False(t, shouldPoolOpsCaptureWriterState(state))
 }
 
@@ -445,7 +445,7 @@ func TestOpsCaptureWriter_CapturesSplitDataOnlyTerminalMarkers(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			state := &opsCaptureWriterState{limit: opsCaptureWriterLimit}
+			state := &opsCaptureWriterState{limit: opscore.OpsErrorLogQueueBodyMaxBytes}
 			state.captureResponseChunk([]byte(tt.prefix), http.StatusOK)
 			require.Empty(t, state.buf.Bytes(), "partial frame must remain in the bounded probe")
 			state.captureResponseChunk([]byte(tt.suffix+"\n\n"), http.StatusOK)
@@ -1823,7 +1823,7 @@ func TestApplyOpsUpstreamFieldsFinalStatuslessAttemptClearsStaleContext(t *testi
 // event field and payload across CRLF writes. Protocol parsing must recover the
 // terminal code, message and logical service-unavailable status.
 func TestOpsCaptureWriter_ProtocolLevelTerminalFrameDetection(t *testing.T) {
-	state := &opsCaptureWriterState{limit: opsCaptureWriterLimit}
+	state := &opsCaptureWriterState{limit: opscore.OpsErrorLogQueueBodyMaxBytes}
 	chunks := []string{
 		"event : response.failed\r\n",
 		"data: { \"response\" : { \"error\" : { \"message\" : \"busy\", \"code\" : \"service_unavailable\" } },",
@@ -1895,7 +1895,7 @@ func TestParseOpsSSEFailure_TopLevelErrorsAndUnknownStatus(t *testing.T) {
 // oversized successful data frame before a terminal error. Probe capacity must
 // remain bounded, and the following valid failure must still activate capture.
 func TestOpsCaptureWriter_OversizedNonTerminalFrameRemainsBounded(t *testing.T) {
-	state := &opsCaptureWriterState{limit: opsCaptureWriterLimit}
+	state := &opsCaptureWriterState{limit: opscore.OpsErrorLogQueueBodyMaxBytes}
 	state.captureResponseChunk([]byte("data: "+strings.Repeat("x", opsTerminalSSEFrameProbeLimit*2)+"\n\n"), http.StatusOK)
 	require.Empty(t, state.buf.Bytes())
 	require.LessOrEqual(t, cap(state.probe), opsTerminalSSEFrameProbeLimit)
@@ -1910,12 +1910,12 @@ func TestOpsCaptureWriter_OversizedNonTerminalFrameRemainsBounded(t *testing.T) 
 // probe. Known failure and its richer parsed category/message must survive the
 // bounded diagnostic prefix.
 func TestOpsCaptureWriter_TerminalMetadataSurvivesBodyCaptureTruncation(t *testing.T) {
-	state := &opsCaptureWriterState{limit: opsCaptureWriterLimit}
-	frame := "event: response.failed\ndata: {\"padding\":\"" + strings.Repeat("x", opsCaptureWriterLimit) + "\",\"type\":\"response.failed\",\"error\":{\"code\":\"service_unavailable\",\"message\":\"busy\"}}\n\n"
+	state := &opsCaptureWriterState{limit: opscore.OpsErrorLogQueueBodyMaxBytes}
+	frame := "event: response.failed\ndata: {\"padding\":\"" + strings.Repeat("x", opscore.OpsErrorLogQueueBodyMaxBytes) + "\",\"type\":\"response.failed\",\"error\":{\"code\":\"service_unavailable\",\"message\":\"busy\"}}\n\n"
 	state.captureResponseChunk([]byte(frame), http.StatusOK)
 	state.finalizeResponseCapture()
 
-	require.Len(t, state.buf.Bytes(), opsCaptureWriterLimit)
+	require.Len(t, state.buf.Bytes(), opscore.OpsErrorLogQueueBodyMaxBytes)
 	require.True(t, opscore.ParseOpsErrorResponse(state.buf.Bytes()).StreamFailure, "the bounded parser must fail closed from the terminal event line")
 	require.True(t, state.terminalFound)
 	require.Equal(t, "service_unavailable_error", state.terminalError.ErrorType)
@@ -1980,7 +1980,7 @@ func TestOpsErrorLoggerMiddleware_DetectsTerminalDataAtEOFWithoutBlankLine(t *te
 // using carriage returns alone. Capture must recognize terminal evidence and
 // extract the expected service-unavailable error category.
 func TestOpsCaptureWriter_DetectsCROnlySSEFrame(t *testing.T) {
-	state := &opsCaptureWriterState{limit: opsCaptureWriterLimit}
+	state := &opsCaptureWriterState{limit: opscore.OpsErrorLogQueueBodyMaxBytes}
 	state.captureResponseChunk([]byte("data: {\"type\":\"error\",\"code\":\"service_unavailable\",\"message\":\"busy\"}\r\r"), http.StatusOK)
 
 	require.True(t, state.sseCapturing)
@@ -2018,7 +2018,7 @@ func TestSanitizeOpsSSEDataForPersistence_DropsTruncatedJSONFragment(t *testing.
 // final diagnostic body to stay empty after the successful-stream workload.
 func BenchmarkOpsCaptureWriterSuccessfulSSEFrames(b *testing.B) {
 	frame := []byte("event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\n")
-	state := &opsCaptureWriterState{limit: opsCaptureWriterLimit}
+	state := &opsCaptureWriterState{limit: opscore.OpsErrorLogQueueBodyMaxBytes}
 	b.ReportAllocs()
 	for range b.N {
 		state.captureResponseChunk(frame, http.StatusOK)
@@ -2095,7 +2095,7 @@ func (w *blockingOpsResponseWriter) WriteString(s string) (int, error) {
 // has no mutex and is used to prove reuse of specific storage.
 func (p *deterministicOpsCaptureWriterStatePool) Get() any {
 	if len(p.states) == 0 {
-		return &opsCaptureWriterState{limit: opsCaptureWriterLimit}
+		return &opsCaptureWriterState{limit: opscore.OpsErrorLogQueueBodyMaxBytes}
 	}
 	last := len(p.states) - 1
 	state := p.states[last]

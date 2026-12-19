@@ -11,7 +11,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/ws"
-	wshttp "github.com/TokenFlux/TokenRouter/internal/gateway/ws/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 	openaiws "github.com/TokenFlux/TokenRouter/internal/upstream/openai/ws"
@@ -74,12 +73,12 @@ func responsesWSPoolOptions(options ws.Parameters) openaiws.WSPoolOptions {
 // openAIWSExecutionOptions returns nil for missing cfg or copies all WS
 // options. Zero values are retained so downstream resolvers can apply their own
 // defaults and disabled-feature interpretations.
-func openAIWSExecutionOptions(cfg *config.Config) *wshttp.OpenAIWSOptions {
+func openAIWSExecutionOptions(cfg *config.Config) *ws.Parameters {
 	if cfg == nil {
 		return nil
 	}
 	v := cfg.Gateway.OpenAI.ResponsesWS
-	return &wshttp.OpenAIWSOptions{
+	return &ws.Parameters{
 		MaxConnsPerProvider:                         v.MaxConnsPerProvider,
 		MinIdlePerProvider:                          v.MinIdlePerProvider,
 		MaxIdlePerProvider:                          v.MaxIdlePerProvider,

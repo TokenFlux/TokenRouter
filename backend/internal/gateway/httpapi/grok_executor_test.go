@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/grok"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	xai "github.com/TokenFlux/TokenRouter/internal/upstream/grok"
@@ -49,7 +50,7 @@ func TestBuildGrokResponsesRequestPinsOAuthBaseURLAndUsesBearerToken(t *testing.
 	require.Equal(t, "application/json", req.Header.Get("Content-Type"))
 	require.Contains(t, req.Header.Get("Accept"), "text/event-stream")
 	require.Equal(t, xai.CLIClientVersion, req.Header.Get("X-Grok-Client-Version"))
-	require.Equal(t, "isolated-cache-id", req.Header.Get(GrokConversationIDHeader))
+	require.Equal(t, "isolated-cache-id", req.Header.Get(grok.ConversationIDHeader))
 
 	data, err := io.ReadAll(req.Body)
 	require.NoError(t, err)
@@ -132,7 +133,7 @@ func TestBuildGrokResponsesRequestAppliesHeaderOverridesLast(t *testing.T) {
 	require.Empty(t, req.Header.Get("X-Grok-Client-Version"))
 	require.Equal(t, []string{"relay-secret"}, map[string][]string(req.Header)["x-relay-token"])
 	// Session-routing and authorization headers are protected from overrides.
-	require.Equal(t, "conv-1", req.Header.Get(GrokConversationIDHeader))
+	require.Equal(t, "conv-1", req.Header.Get(grok.ConversationIDHeader))
 	require.Equal(t, "Bearer access-token", req.Header.Get("Authorization"))
 }
 
@@ -160,7 +161,7 @@ func TestBuildGrokResponsesRequestIgnoresBlockedHeaderOverrides(t *testing.T) {
 	req, err := (&GrokExecutor{Routes: gatewayprovider.GrokRoutes{Validate: xai.ValidateBaseURL}}).BuildResponsesRequest(context.Background(), nil, provider, []byte(`{"model":"grok-4.3"}`), "api-key", "conv-2", false)
 	require.NoError(t, err)
 	require.Equal(t, "Bearer api-key", req.Header.Get("Authorization"))
-	require.Equal(t, "conv-2", req.Header.Get(GrokConversationIDHeader))
+	require.Equal(t, "conv-2", req.Header.Get(grok.ConversationIDHeader))
 }
 
 // TestResolveGrokUpstreamUserAgentNeverPassthrough compares a supplied Claude

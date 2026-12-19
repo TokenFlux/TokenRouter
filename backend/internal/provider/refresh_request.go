@@ -1,6 +1,10 @@
 package provider
 
-import "context"
+import (
+	"context"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+)
 
 // refresh_request.go defines and evaluates Antigravity one-time refresh
 // requests and their clearing fields.
@@ -39,5 +43,5 @@ func ClearedAntigravityRefreshRequest() map[string]any {
 // NeedsAntigravityRefreshRequest reports a set one-time flag on an Antigravity
 // OAuth provider.
 func NeedsAntigravityRefreshRequest(value *Record) bool {
-	return value != nil && value.Platform == PlatformAntigravity && value.Type == ProviderTypeOAuth && value.GetExtraBool(AntigravityForceTokenRefreshExtraKey)
+	return value != nil && value.Platform == capability.PlatformAntigravity && value.Type == capability.ProviderTypeOAuth && value.GetExtraBool(AntigravityForceTokenRefreshExtraKey)
 }

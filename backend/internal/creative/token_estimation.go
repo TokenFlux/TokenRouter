@@ -3,6 +3,8 @@ package creative
 import (
 	"math"
 	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/gateway/image"
 )
 
 // token_estimation.go selects the image token rules for a resolved model and
@@ -170,7 +172,7 @@ func isRecognizedImageEstimationFamily(model string) bool {
 // A caller estimating several outputs pays for the prompt and thinking once,
 // regardless of the number of frames or images. No cache hits are presumed
 // in advance of receiving a provider report.
-func (rule *CreativeTokenEstimation) Estimate(input CreativeTokenEstimateInput) CreativeTokenUsage {
+func (rule *CreativeTokenEstimation) Estimate(input CreativeTokenEstimateInput) image.TokenUsage {
 	imageOut := rule.imageTokens(input) * max(1, input.OutputCount) * max(1, input.FrameCount)
 	return rule.withRequestTokens(input, imageOut)
 }
@@ -181,7 +183,7 @@ func (rule *CreativeTokenEstimation) Estimate(input CreativeTokenEstimateInput) 
 // input count. Reasoning increases aggregate output only, so callers can
 // subtract the image subset before applying the text output price without
 // double charging either kind of token.
-func (rule *CreativeTokenEstimation) withRequestTokens(input CreativeTokenEstimateInput, imageOut int) CreativeTokenUsage {
+func (rule *CreativeTokenEstimation) withRequestTokens(input CreativeTokenEstimateInput, imageOut int) image.TokenUsage {
 	perRef := rule.ReferenceTokens
 	if strings.TrimSpace(input.ImageSize) == "512" && rule.ReferenceTokens512 > 0 {
 		perRef = rule.ReferenceTokens512
@@ -198,7 +200,7 @@ func (rule *CreativeTokenEstimation) withRequestTokens(input CreativeTokenEstima
 		// estimator knows its name. Keep the published generic reasoning allowance.
 		thinking = rule.ThinkingTokens["default"]
 	}
-	return CreativeTokenUsage{
+	return image.TokenUsage{
 		InputTokens:       max(rule.MinPromptTokens, estimatePromptTextTokens(input.Prompt)) + imageIn,
 		ImageInputTokens:  imageIn,
 		OutputTokens:      imageOut + thinking,
@@ -224,12 +226,12 @@ func (rule *CreativeTokenEstimation) imageTokens(input CreativeTokenEstimateInpu
 	}
 	w, h := input.Width, input.Height
 	if w <= 0 || h <= 0 {
-		w, h, _ = ParsePixelDimensions(input.ImageSize)
+		w, h, _ = image.ParsePixelDimensions(input.ImageSize)
 	}
 	if w <= 0 || h <= 0 {
 		// Automatic sizes remain automatic on the wire. The browser and server
 		// use this same representative geometry only when computing estimates.
-		w, h, _ = ParsePixelDimensions(rule.DefaultSize)
+		w, h, _ = image.ParsePixelDimensions(rule.DefaultSize)
 	}
 	quality := strings.ToLower(strings.TrimSpace(input.Quality))
 	if rule.Algorithm == "grid" {
@@ -286,7 +288,7 @@ func estimatePromptTextTokens(prompt string) int {
 // A grid model accepts measured pixels directly. Animation estimates use
 // decoded positive frame counts when available, falling back to the requested
 // frame count.
-func (rule *CreativeTokenEstimation) estimateDelivered(payload *CreativeRunPayload, outputs []ProviderOutput) CreativeTokenUsage {
+func (rule *CreativeTokenEstimation) estimateDelivered(payload *image.TaskPayload, outputs []ProviderOutput) image.TokenUsage {
 	input := CreativeTokenEstimateInput{
 		Prompt:        payload.Prompt,
 		ImageSize:     payload.ImageSize,

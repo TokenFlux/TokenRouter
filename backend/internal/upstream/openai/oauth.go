@@ -46,9 +46,6 @@ const (
 	RefreshScopes = "openid profile email"
 )
 
-// TokenResponse names the protocol value returned by an OAuth token exchange.
-type TokenResponse = wire.OAuthTokenResponse
-
 // GenerateState returns a random thirty-two-byte OAuth state encoded as
 // hexadecimal.
 func GenerateState() (string, error) {

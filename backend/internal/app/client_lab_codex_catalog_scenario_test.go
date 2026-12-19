@@ -31,6 +31,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
 
 // client_lab_codex_catalog_scenario_test.go verifies models_list.go and
@@ -67,10 +68,10 @@ func TestClientLabCodexCatalog(t *testing.T) {
 			// Match the group model before provider mapping. A client choosing
 			// high would hit the deny rule after the scoped rewrite to max.
 			lab.groupMu.Lock()
-			lab.group.RoutingPolicy = routing.GroupRoutingPolicy{Enabled: true, ModelMapping: map[string]string{alias: "coding"}}
+			lab.group.RoutingPolicy = accessview.GroupRoutingPolicy{Enabled: true, ModelMapping: map[string]string{alias: "coding"}}
 			lab.group.MaxReasoningEffort = "high"
 			lab.group.MaxReasoningEffortOverLimit = "deny"
-			lab.group.ReasoningEffortMappings = []routing.ReasoningEffortMapping{{Model: "coding", From: "high", To: "max"}}
+			lab.group.ReasoningEffortMappings = []accessview.ReasoningEffortMapping{{Model: "coding", From: "high", To: "max"}}
 			lab.groupMu.Unlock()
 			var discovery atomic.Bool
 			var request atomic.Pointer[[]byte]

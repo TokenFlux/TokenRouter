@@ -14,6 +14,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	infrapostgres "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
@@ -36,10 +37,10 @@ type sqlCall struct {
 // countingSQL captures query calls while delegating SQL execution to its fixture
 // executor.
 type countingSQL struct {
-	// sqlExecutor and calls share the fixture's serial access. QueryContext appends
+	// Executor and calls share the fixture's serial access. QueryContext appends
 	// to calls without synchronization and retains arguments for later plan reads.
-	sqlExecutor           // wrapped fixture SQL executor
-	calls       []sqlCall // captured ordered query invocations
+	infrapostgres.Executor           // wrapped fixture SQL executor
+	calls                  []sqlCall // captured ordered query invocations
 }
 
 // TestUsageBatchQueryShape records multiple actors and compares four-ID versus
@@ -63,7 +64,7 @@ func TestUsageBatchQueryShape(t *testing.T) {
 			require.NoError(t, e)
 		}
 	}
-	counter := &countingSQL{sqlExecutor: tx}
+	counter := &countingSQL{Executor: tx}
 	repo := NewUsageLogRepositoryWithSQL(client, counter, timezone.NewCalendar(time.Local))
 	start, end := time.Now().Add(-2*time.Hour), time.Now()
 	results := map[string]any{}
@@ -295,5 +296,5 @@ func (s *countingSQL) QueryContext(ctx context.Context, q string, a ...any) (*sq
 	// the caller uses this serial fixture capture for counts and EXPLAIN
 	// statements.
 	s.calls = append(s.calls, sqlCall{q, a})
-	return s.sqlExecutor.QueryContext(ctx, q, a...)
+	return s.Executor.QueryContext(ctx, q, a...)
 }

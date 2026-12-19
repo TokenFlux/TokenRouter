@@ -7,7 +7,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
+	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
 // pricing.go selects charge modes and calculates costs from captured token,
@@ -49,7 +51,7 @@ func (s *Recorder) CalculateRecordUsageCost(
 	multiplier float64,
 	imageMultiplier float64,
 	opts *PricingOptions,
-) *CostBreakdown {
+) *pricing.CostBreakdown {
 	if opts == nil {
 		opts = &PricingOptions{}
 	}
@@ -60,7 +62,7 @@ func (s *Recorder) CalculateRecordUsageCost(
 	// retain image units only after the token-card and catalogue-evidence decisions decline.
 	if result.ImageCount > 0 {
 		resolved, pricingModel := s.resolveConfigPricingForUsage(ctx, billingModel, apiKey)
-		if resolved != nil && resolved.Mode == BillingModeToken {
+		if resolved != nil && resolved.Mode == pricing.BillingModeToken {
 			return s.CalculateTokenCost(ctx, result, apiKey, provider, billingModel, requestedModel, billingModelSource, groupMappedModel, multiplier, opts)
 		} else if resolved != nil {
 			return s.CalculateImageCost(ctx, result, apiKey, provider, billingModel, requestedModel, billingModelSource, groupMappedModel, pricingModel, resolved, imageMultiplier, opts.PricingAt)
@@ -77,9 +79,9 @@ func (s *Recorder) CalculateRecordUsageCost(
 		resolved, pricingModel := s.resolveConfigPricingForUsage(
 			ctx, billingModel, apiKey,
 		)
-		if resolved != nil && resolved.Mode == BillingModePerRequest {
+		if resolved != nil && resolved.Mode == pricing.BillingModePerRequest {
 			gid := apiKey.Group.ID
-			cost, err := s.billingService.CalculateCostUnified(CostInput{
+			cost, err := s.billingService.CalculateCostUnified(billing.CostInput{
 				Ctx:     ctx,
 				Model:   pricingModel,
 				GroupID: &gid,
@@ -134,7 +136,7 @@ func (s *Recorder) CalculateRecordUsageCost(
 // ResolveConfigPricing returns configured pricing for the selected model and
 // the key's group snapshot ID. Missing resolver, key, or group yields nil; a
 // catalogue-only resolution also returns nil for caller-specific catalogue handling.
-func (s *Recorder) ResolveConfigPricing(ctx context.Context, billingModel string, apiKey *KeySnapshot) *ResolvedPricing {
+func (s *Recorder) ResolveConfigPricing(ctx context.Context, billingModel string, apiKey *KeySnapshot) *pricing.ResolvedPricing {
 	resolved, _ := s.resolveConfigPricingForUsage(ctx, billingModel, apiKey)
 	return resolved
 }
@@ -154,16 +156,16 @@ func (s *Recorder) CalculateImageCost(
 	billingModelSource string,
 	groupMappedModel string,
 	resolvedModel string,
-	resolved *ResolvedPricing,
+	resolved *pricing.ResolvedPricing,
 	multiplier float64,
 	pricingAt time.Time,
-) *CostBreakdown {
-	sizeTier := NormalizeImageBillingTierOrDefault(result.ImageSize)
+) *pricing.CostBreakdown {
+	sizeTier := pricing.NormalizeImageBillingTierOrDefault(result.ImageSize)
 	if resolved == nil {
 		resolved, resolvedModel = s.resolveConfigPricingForUsage(ctx, billingModel, apiKey)
 	}
 	if resolved != nil {
-		tokens := UsageTokens{
+		tokens := pricing.UsageTokens{
 			InputTokens:          result.Usage.InputTokens,
 			ImageInputTokens:     result.Usage.ImageInputTokens,
 			CacheReadTokens:      result.Usage.CacheReadInputTokens,
@@ -172,7 +174,7 @@ func (s *Recorder) CalculateImageCost(
 			ImageOutputTokens:    result.Usage.ImageOutputTokens,
 		}
 		gid := apiKey.Group.ID
-		cost, err := s.billingService.CalculateCostUnified(CostInput{
+		cost, err := s.billingService.CalculateCostUnified(billing.CostInput{
 			Ctx:     ctx,
 			Model:   resolvedModel,
 			GroupID: &gid,
@@ -189,7 +191,7 @@ func (s *Recorder) CalculateImageCost(
 			// Keep an analysis-compatible zero placeholder after configured image failure;
 			// the recorder can retain the image count even though this price was unavailable.
 			s.printf("service.gateway", "Calculate image token cost failed: %v", err)
-			return &CostBreakdown{ActualCost: 0}
+			return &pricing.CostBreakdown{ActualCost: 0}
 		}
 		return cost
 	}
@@ -199,7 +201,7 @@ func (s *Recorder) CalculateImageCost(
 		// Missing catalogue image pricing retains image mode for the measured output
 		// row, leaving the actual charge at zero and reporting the failed price lookup.
 		s.printf("service.gateway", "Calculate image cost failed: %v", err)
-		return &CostBreakdown{BillingMode: string(BillingModeImage)}
+		return &pricing.CostBreakdown{BillingMode: string(pricing.BillingModeImage)}
 	}
 	return cost
 }
@@ -225,9 +227,9 @@ func (s *Recorder) CalculateTokenCost(
 	groupMappedModel string,
 	multiplier float64,
 	opts *PricingOptions,
-) *CostBreakdown {
+) *pricing.CostBreakdown {
 	serviceTier := ForwardServiceTier(result)
-	tokens := UsageTokens{
+	tokens := pricing.UsageTokens{
 		InputTokens:            result.Usage.InputTokens,
 		ImageInputTokens:       result.Usage.ImageInputTokens,
 		OutputTokens:           result.Usage.OutputTokens,
@@ -241,7 +243,7 @@ func (s *Recorder) CalculateTokenCost(
 		ImageOutputTokens:      result.Usage.ImageOutputTokens,
 	}
 
-	var cost *CostBreakdown
+	var cost *pricing.CostBreakdown
 	var err error
 	if opts == nil {
 		opts = &PricingOptions{}
@@ -252,7 +254,7 @@ func (s *Recorder) CalculateTokenCost(
 	// another route identity cannot supply its price after this source was selected.
 	if resolved, resolvedModel := s.resolveConfigPricingForUsage(ctx, billingModel, apiKey); resolved != nil {
 		gid := apiKey.Group.ID
-		cost, err = s.billingService.CalculateCostUnified(CostInput{
+		cost, err = s.billingService.CalculateCostUnified(billing.CostInput{
 			Ctx:     ctx,
 			Model:   resolvedModel,
 			GroupID: &gid,
@@ -271,7 +273,7 @@ func (s *Recorder) CalculateTokenCost(
 		switch {
 		case s.resolver != nil && apiKey.Group != nil:
 			gid := apiKey.Group.ID
-			cost, err = s.billingService.CalculateCostUnified(CostInput{
+			cost, err = s.billingService.CalculateCostUnified(billing.CostInput{
 				Ctx:     ctx,
 				Model:   billingModel,
 				GroupID: &gid,
@@ -286,7 +288,7 @@ func (s *Recorder) CalculateTokenCost(
 				Resolver:                s.resolver,
 			})
 		default:
-			cost, err = s.billingService.CalculateCostUnified(CostInput{
+			cost, err = s.billingService.CalculateCostUnified(billing.CostInput{
 				Ctx: ctx, Model: billingModel, Tokens: tokens, RateMultiplier: multiplier,
 				PricingAt: opts.PricingAt, ServiceTier: serviceTier, ReasoningEffort: stringValueOrEmpty(result.ReasoningEffort),
 				DefaultCacheWriteFamily: defaultFamily,
@@ -297,10 +299,10 @@ func (s *Recorder) CalculateTokenCost(
 		// Preserve measured native usage after a pricing error with a token-mode
 		// zero cost, so record construction can still retain a reconcilable request fact.
 		s.printf("service.gateway", "Calculate cost failed: %v", err)
-		return &CostBreakdown{BillingMode: string(BillingModeToken)}
+		return &pricing.CostBreakdown{BillingMode: string(pricing.BillingModeToken)}
 	}
 	if cost != nil && cost.BillingMode == "" {
-		cost.BillingMode = string(BillingModeToken)
+		cost.BillingMode = string(pricing.BillingModeToken)
 	}
 	return cost
 }
@@ -329,10 +331,10 @@ func (s *Recorder) CalculateOpenAIRecordUsageCostAt(
 	imageMultiplier float64,
 	videoMultiplier float64,
 	webSearchMultiplier float64,
-	tokens UsageTokens,
+	tokens pricing.UsageTokens,
 	serviceTier string,
 	pricingAt time.Time,
-) (*CostBreakdown, error) {
+) (*pricing.CostBreakdown, error) {
 	billingModel := firstUsageBillingModel(billingModels)
 	if result != nil && result.WebSearchCalls > 0 {
 		// Alpha Search calls select their dedicated operation charge even if other
@@ -347,15 +349,15 @@ func (s *Recorder) CalculateOpenAIRecordUsageCostAt(
 		return s.calculateDeepSeekToolCost(result, apiKey, webSearchMultiplier), nil
 	}
 	if IsGrokVideoUsageResult(result, billingModels) {
-		if resolved := s.ResolveConfigPricing(ctx, billingModel, apiKey); resolved == nil || resolved.Mode != BillingModeToken {
+		if resolved := s.ResolveConfigPricing(ctx, billingModel, apiKey); resolved == nil || resolved.Mode != pricing.BillingModeToken {
 			return s.CalculateOpenAIVideoCost(ctx, billingModel, apiKey, result, videoMultiplier)
 		}
 	}
 	if result != nil && result.AudioUsage != nil {
 		if resolved := s.ResolveConfigPricing(ctx, billingModel, apiKey); resolved != nil &&
-			(resolved.Mode == BillingModePerRequest) {
+			(resolved.Mode == pricing.BillingModePerRequest) {
 			gid := apiKey.Group.ID
-			return s.billingService.CalculateCostUnified(CostInput{
+			return s.billingService.CalculateCostUnified(billing.CostInput{
 				Ctx: ctx, Model: billingModel, GroupID: &gid,
 				UsageUnits: result.AudioUsage.DurationOrUnits, SizeTier: result.AudioUsage.Mode,
 				RateMultiplier: webSearchMultiplier, Resolver: s.resolver, Resolved: resolved,
@@ -369,7 +371,7 @@ func (s *Recorder) CalculateOpenAIRecordUsageCostAt(
 		// Positive image quantity can still use a token card; catalogue token pricing
 		// requires observed usage and a failed per-image lookup before this media path declines.
 		resolved, lookupModel := s.resolveConfigPricingForUsage(ctx, billingModel, apiKey)
-		if resolved != nil && resolved.Mode != BillingModeToken {
+		if resolved != nil && resolved.Mode != pricing.BillingModeToken {
 			return s.CalculateOpenAIImageCost(ctx, billingModel, apiKey, result, imageMultiplier)
 		}
 		if resolved == nil && !s.imageUsesTokenPricing(lookupModel, result.ImageSize, result.Usage) {
@@ -379,7 +381,7 @@ func (s *Recorder) CalculateOpenAIRecordUsageCostAt(
 
 	// Keep the last candidate failure until a model cost succeeds, so a positive
 	// search surcharge cannot turn missing selected-model pricing into a priced request.
-	var tokenCost *CostBreakdown
+	var tokenCost *pricing.CostBreakdown
 	var lastErr error
 	if len(billingModels) > 0 && billingModel != "" {
 		for _, candidate := range billingModels {
@@ -400,7 +402,7 @@ func (s *Recorder) CalculateOpenAIRecordUsageCostAt(
 			if err == nil {
 				tokenCost = cost
 				if tokenCost != nil && tokenCost.BillingMode == "" {
-					tokenCost.BillingMode = string(BillingModeToken)
+					tokenCost.BillingMode = string(pricing.BillingModeToken)
 				}
 				break
 			}
@@ -408,7 +410,7 @@ func (s *Recorder) CalculateOpenAIRecordUsageCostAt(
 		}
 	}
 
-	var searchCost *CostBreakdown
+	var searchCost *pricing.CostBreakdown
 	if result != nil && result.SearchCount > 0 {
 		price := groupSearchPricePer1kFromAPIKey(apiKey)
 		if price != nil && *price == 0 {
@@ -421,7 +423,7 @@ func (s *Recorder) CalculateOpenAIRecordUsageCostAt(
 	if tokenCost == nil {
 		if tokenBillingAttempted {
 			if lastErr == nil {
-				lastErr = fmt.Errorf("%w: no non-empty billing model candidates", ErrModelPricingUnavailable)
+				lastErr = fmt.Errorf("%w: no non-empty billing model candidates", pricing.ErrModelPricingUnavailable)
 			}
 			return nil, fmt.Errorf("calculate OpenAI usage cost failed for billing models %s: %w", strings.Join(billingModels, ","), lastErr)
 		}
@@ -431,7 +433,7 @@ func (s *Recorder) CalculateOpenAIRecordUsageCostAt(
 			return searchCost, nil
 		}
 		if lastErr == nil {
-			lastErr = fmt.Errorf("%w: openai usage billing model is empty", ErrModelPricingUnavailable)
+			lastErr = fmt.Errorf("%w: openai usage billing model is empty", pricing.ErrModelPricingUnavailable)
 		}
 		return nil, fmt.Errorf("calculate OpenAI usage cost failed for billing models %s: %w", strings.Join(billingModels, ","), lastErr)
 	}
@@ -454,8 +456,8 @@ func (s *Recorder) CalculateOpenAIRecordUsageCostAt(
 // supplied non-peak multiplier. Zero billable quantities still return a
 // per-request breakdown with zero cost so model-free empty-result responses
 // never trigger missing-model errors.
-func (s *Recorder) calculateDeepSeekToolCost(result *Result, apiKey *KeySnapshot, multiplier float64) *CostBreakdown {
-	out := &CostBreakdown{BillingMode: string(BillingModePerRequest)}
+func (s *Recorder) calculateDeepSeekToolCost(result *Result, apiKey *KeySnapshot, multiplier float64) *pricing.CostBreakdown {
+	out := &pricing.CostBreakdown{BillingMode: string(pricing.BillingModePerRequest)}
 	if result == nil {
 		return out
 	}
@@ -511,7 +513,7 @@ func IsUsagePricingUnavailableError(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, ErrModelPricingUnavailable) {
+	if errors.Is(err, pricing.ErrModelPricingUnavailable) {
 		return true
 	}
 	msg := strings.ToLower(err.Error())
@@ -529,13 +531,13 @@ func (s *Recorder) CalculateOpenAIRecordUsageTokenCostAt(
 	billingModel string,
 	multiplier float64,
 	pricingAt time.Time,
-	tokens UsageTokens,
+	tokens pricing.UsageTokens,
 	serviceTier string,
 	reasoningEffort string,
-) (*CostBreakdown, error) {
+) (*pricing.CostBreakdown, error) {
 	if s.resolver != nil && apiKey.Group != nil {
 		gid := apiKey.Group.ID
-		return s.billingService.CalculateCostUnified(CostInput{
+		return s.billingService.CalculateCostUnified(billing.CostInput{
 			Ctx:     ctx,
 			Model:   billingModel,
 			GroupID: &gid,
@@ -550,7 +552,7 @@ func (s *Recorder) CalculateOpenAIRecordUsageTokenCostAt(
 			Resolver:                s.resolver,
 		})
 	}
-	return s.billingService.CalculateCostUnified(CostInput{
+	return s.billingService.CalculateCostUnified(billing.CostInput{
 		Ctx: ctx, Model: billingModel, Tokens: tokens, RateMultiplier: multiplier,
 		PricingAt: pricingAt, ServiceTier: serviceTier, ReasoningEffort: reasoningEffort,
 		DefaultCacheWriteFamily: pricing.CacheWriteFamilyOpenAI,
@@ -591,7 +593,7 @@ func ForwardResultReasoningEffort(result *Result) string {
 // only when GetModelPricing succeeds. That successful lookup is enough for this
 // availability check, even when the later token calculation can still fail.
 func (s *Recorder) imageUsesTokenPricing(model, size string, usage TokenUsage) bool {
-	effectiveWrites := pricing.EffectiveCacheWriteTotal(UsageTokens{
+	effectiveWrites := pricing.EffectiveCacheWriteTotal(pricing.UsageTokens{
 		CacheCreationTokens:    usage.CacheCreationInputTokens,
 		CacheCreation5mTokens:  usage.CacheCreation5mTokens,
 		CacheCreation1hTokens:  usage.CacheCreation1hTokens,
@@ -601,7 +603,7 @@ func (s *Recorder) imageUsesTokenPricing(model, size string, usage TokenUsage) b
 	if usage.InputTokens <= 0 && usage.OutputTokens <= 0 && usage.CacheReadInputTokens <= 0 && effectiveWrites <= 0 && usage.ImageInputTokens <= 0 && usage.ImageOutputTokens <= 0 {
 		return false
 	}
-	if _, err := s.billingService.DefaultImagePrice(model, NormalizeImageBillingTierOrDefault(size)); err == nil {
+	if _, err := s.billingService.DefaultImagePrice(model, pricing.NormalizeImageBillingTierOrDefault(size)); err == nil {
 		return false
 	}
 	_, err := s.billingService.GetModelPricing(model)
@@ -611,11 +613,11 @@ func (s *Recorder) imageUsesTokenPricing(model, size string, usage TokenUsage) b
 // CalculateOpenAIImageCost prices a nonnil image result using normalized size,
 // configured card units, or catalogue per-image rates. Callers supply the key and
 // calculator; failures return both a mode-tagged zero breakdown and the pricing error.
-func (s *Recorder) CalculateOpenAIImageCost(ctx context.Context, billingModel string, apiKey *KeySnapshot, result *Result, multiplier float64) (*CostBreakdown, error) {
-	sizeTier := NormalizeImageBillingTierOrDefault(result.ImageSize)
+func (s *Recorder) CalculateOpenAIImageCost(ctx context.Context, billingModel string, apiKey *KeySnapshot, result *Result, multiplier float64) (*pricing.CostBreakdown, error) {
+	sizeTier := pricing.NormalizeImageBillingTierOrDefault(result.ImageSize)
 	resolved, lookupModel := s.resolveConfigPricingForUsage(ctx, billingModel, apiKey)
 	if resolved != nil {
-		cost, err := s.billingService.CalculateCostUnified(CostInput{
+		cost, err := s.billingService.CalculateCostUnified(billing.CostInput{
 			Ctx: ctx, Model: billingModel, GroupID: apiKey.GroupID,
 			ImageUsage: result.ImageUsage, RequestCount: imageBillingUnits(result, resolved), SizeTier: sizeTier, RateMultiplier: multiplier,
 			Resolver: s.resolver, Resolved: resolved,
@@ -624,7 +626,7 @@ func (s *Recorder) CalculateOpenAIImageCost(ctx context.Context, billingModel st
 			// Return the attempted card mode with the error so missing-price recording
 			// can retain image metadata while the caller decides whether zero charging applies.
 			s.printf("service.openai_gateway", "Calculate image model card cost failed: %v", err)
-			return &CostBreakdown{BillingMode: string(resolved.Mode)}, err
+			return &pricing.CostBreakdown{BillingMode: string(resolved.Mode)}, err
 		}
 		return cost, nil
 	}
@@ -632,7 +634,7 @@ func (s *Recorder) CalculateOpenAIImageCost(ctx context.Context, billingModel st
 	if err != nil {
 		// Retain image mode beside the catalogue failure so the recorder can classify
 		// measured media while choosing whether this pricing error allows zero charging.
-		return &CostBreakdown{BillingMode: string(BillingModeImage)}, err
+		return &pricing.CostBreakdown{BillingMode: string(pricing.BillingModeImage)}, err
 	}
 	return cost, nil
 }
@@ -645,22 +647,22 @@ func (s *Recorder) CalculateOpenAIImageCost(ctx context.Context, billingModel st
 // modes receive output count as units. With no configured card, catalogue pricing
 // uses count and duration together. The key and result must be nonnil; failures
 // return a zero breakdown retaining the attempted mode with the pricing error.
-func (s *Recorder) CalculateOpenAIVideoCost(ctx context.Context, billingModel string, apiKey *KeySnapshot, result *Result, multiplier float64) (*CostBreakdown, error) {
+func (s *Recorder) CalculateOpenAIVideoCost(ctx context.Context, billingModel string, apiKey *KeySnapshot, result *Result, multiplier float64) (*pricing.CostBreakdown, error) {
 	videoCount := result.VideoCount
 	if videoCount <= 0 {
 		videoCount = 1
 	}
-	resolution := NormalizeVideoBillingResolutionOrDefault(result.VideoResolution)
-	durationSeconds := NormalizeVideoBillingDurationSecondsOrDefault(result.VideoDurationSeconds)
+	resolution := pricing.NormalizeVideoBillingResolutionOrDefault(result.VideoResolution)
+	durationSeconds := pricing.NormalizeVideoBillingDurationSecondsOrDefault(result.VideoDurationSeconds)
 	resolved, lookupModel := s.resolveConfigPricingForUsage(ctx, billingModel, apiKey)
 	if resolved != nil {
 		units := float64(videoCount)
 		// Video cards price seconds for each output; count alone is the unit for
 		// other configured modes, so multiply duration only for the video card here.
-		if resolved.Mode == BillingModeVideo {
+		if resolved.Mode == pricing.BillingModeVideo {
 			units *= float64(durationSeconds)
 		}
-		cost, err := s.billingService.CalculateCostUnified(CostInput{
+		cost, err := s.billingService.CalculateCostUnified(billing.CostInput{
 			Ctx: ctx, Model: billingModel, GroupID: apiKey.GroupID,
 			RequestCount: videoCount, UsageUnits: units, SizeTier: resolution, RateMultiplier: multiplier,
 			Resolver: s.resolver, Resolved: resolved,
@@ -669,7 +671,7 @@ func (s *Recorder) CalculateOpenAIVideoCost(ctx context.Context, billingModel st
 			// Keep the attempted card mode beside the pricing error, allowing the recorder
 			// to retain completed video dimensions and duration under its missing-price policy.
 			s.printf("service.openai_gateway", "Calculate video model card cost failed: %v", err)
-			return &CostBreakdown{BillingMode: string(resolved.Mode)}, err
+			return &pricing.CostBreakdown{BillingMode: string(resolved.Mode)}, err
 		}
 		return cost, nil
 	}
@@ -677,7 +679,7 @@ func (s *Recorder) CalculateOpenAIVideoCost(ctx context.Context, billingModel st
 	if err != nil {
 		// Retain video mode beside the catalogue failure so missing-price handling can
 		// keep completed output count, normalized resolution, and duration in its row.
-		return &CostBreakdown{BillingMode: string(BillingModeVideo)}, err
+		return &pricing.CostBreakdown{BillingMode: string(pricing.BillingModeVideo)}, err
 	}
 	return cost, nil
 }
@@ -714,7 +716,7 @@ func (s *Recorder) FilterCompatibleClaudeBillingCandidates(
 				continue
 			}
 			groupID := apiKey.Group.ID
-			resolved := s.resolver.Resolve(ctx, PricingInput{Model: candidate, GroupID: &groupID})
+			resolved := s.resolver.Resolve(ctx, billing.PricingInput{Model: candidate, GroupID: &groupID})
 			referencePriced := resolved.ConfiguredReference && !resolved.IsUnpriced()
 			if resolved.ConfiguredReference && !referencePriced && s.billingService != nil {
 				// A token-normalized result can lack token rates while its referenced target
@@ -753,7 +755,7 @@ func IsClaudeModelAlias(model string) bool {
 // from overriding group pricing. Requested source selects OriginalModel, while
 // unknown or blank sources retain the initial choice. Display and raw response
 // model metadata remain separate from this returned pricing identity.
-func OpenAIUsageBillingModel(result *Result, fields PricingUsageFields) string {
+func OpenAIUsageBillingModel(result *Result, fields routing.PricingUsageFields) string {
 	if result == nil {
 		return ""
 	}
@@ -771,13 +773,13 @@ func OpenAIUsageBillingModel(result *Result, fields PricingUsageFields) string {
 		explicitBillingModel != upstreamModel
 
 	switch fields.BillingModelSource {
-	case BillingModelSourceUpstream:
+	case routing.BillingModelSourceUpstream:
 		// Image output can have a distinct explicit pricing identity from the sent
 		// text model, so positive image usage keeps that candidate under upstream source.
 		if upstreamModel != "" && !preserveImageBillingModel {
 			billingModel = upstreamModel
 		}
-	case BillingModelSourceGroupMapped:
+	case routing.BillingModelSourceGroupMapped:
 		mappedModel := strings.TrimSpace(fields.GroupMappedModel)
 		// Group-mapped billing honors the group-stage model even when no group
 		// remap changed OriginalModel, unless an unmapped image-tool turn needs
@@ -785,7 +787,7 @@ func OpenAIUsageBillingModel(result *Result, fields PricingUsageFields) string {
 		if mappedModel != "" && (!preserveImageBillingModel || mappedModel != strings.TrimSpace(fields.OriginalModel)) {
 			billingModel = mappedModel
 		}
-	case BillingModelSourceRequested:
+	case routing.BillingModelSourceRequested:
 		if requestedModel := strings.TrimSpace(fields.OriginalModel); requestedModel != "" {
 			billingModel = requestedModel
 		}
@@ -796,8 +798,8 @@ func OpenAIUsageBillingModel(result *Result, fields PricingUsageFields) string {
 // imageBillingUnits selects observed frames only for image-priced output.
 // Per-request cards retain file counts, and token cards ignore this quantity.
 // Historical and static results have no frame observation and keep image counts.
-func imageBillingUnits(result *Result, resolved *ResolvedPricing) int {
-	if result.ImageFrameCount > 0 && (resolved == nil || resolved.Mode == BillingModeImage) {
+func imageBillingUnits(result *Result, resolved *pricing.ResolvedPricing) int {
+	if result.ImageFrameCount > 0 && (resolved == nil || resolved.Mode == pricing.BillingModeImage) {
 		return result.ImageFrameCount
 	}
 	return result.ImageCount

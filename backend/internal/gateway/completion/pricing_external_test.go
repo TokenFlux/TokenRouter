@@ -153,7 +153,7 @@ func TestGatewayServiceCalculateRecordUsageCost_PricingConfigImageBillingUsesIma
 	)
 
 	require.NotNil(t, cost)
-	require.Equal(t, string(routing.BillingModeImage), cost.BillingMode)
+	require.Equal(t, string(pricing.BillingModeImage), cost.BillingMode)
 	// Allow arithmetic rounding in the configured image-charge comparison.
 	require.InDelta(t, 0.5, cost.TotalCost, 1e-12)
 	require.InDelta(t, 0.5, cost.ActualCost, 1e-12)
@@ -167,10 +167,10 @@ func TestGatewayServiceCalculateRecordUsageCost_PricingConfigImageBillingUsesSiz
 	defaultPrice := 0.10
 	price4K := 0.40
 	cache := routingtestkit.NewModelConfigData()
-	cache.Prices[routingtestkit.ModelKey{GroupID: groupID, Model: "gemini-image"}] = &routing.ModelPricingEntry{
-		BillingMode:     routing.BillingModeImage,
+	cache.Prices[routingtestkit.ModelKey{GroupID: groupID, Model: "gemini-image"}] = &pricing.ModelPricingEntry{
+		BillingMode:     pricing.BillingModeImage,
 		PerRequestPrice: &defaultPrice,
-		Intervals: []routing.PricingInterval{{
+		Intervals: []pricing.PricingInterval{{
 			TierLabel:       "4K",
 			PerRequestPrice: &price4K,
 		}},
@@ -198,7 +198,7 @@ func TestGatewayServiceCalculateRecordUsageCost_PricingConfigImageBillingUsesSiz
 	)
 
 	require.NotNil(t, cost)
-	require.Equal(t, string(routing.BillingModeImage), cost.BillingMode)
+	require.Equal(t, string(pricing.BillingModeImage), cost.BillingMode)
 	// Allow arithmetic rounding in the configured image-charge comparison.
 	require.InDelta(t, 0.80, cost.TotalCost, 1e-12)
 	require.InDelta(t, 0.80, cost.ActualCost, 1e-12)
@@ -232,7 +232,7 @@ func TestGatewayServiceCalculateRecordUsageCost_UsesSharedImagePrice(t *testing.
 	)
 
 	require.NotNil(t, cost)
-	require.Equal(t, string(routing.BillingModeImage), cost.BillingMode)
+	require.Equal(t, string(pricing.BillingModeImage), cost.BillingMode)
 	// Allow arithmetic rounding in the configured image-charge comparison.
 	require.InDelta(t, 0.50, cost.TotalCost, 1e-12)
 	require.InDelta(t, 0.50, cost.ActualCost, 1e-12)
@@ -246,10 +246,10 @@ func TestGatewayServiceCalculateRecordUsageCost_PricingConfigImageBillingNormali
 	defaultPrice := 0.10
 	price2K := 0.22
 	cache := routingtestkit.NewModelConfigData()
-	cache.Prices[routingtestkit.ModelKey{GroupID: groupID, Model: "gemini-image"}] = &routing.ModelPricingEntry{
-		BillingMode:     routing.BillingModeImage,
+	cache.Prices[routingtestkit.ModelKey{GroupID: groupID, Model: "gemini-image"}] = &pricing.ModelPricingEntry{
+		BillingMode:     pricing.BillingModeImage,
 		PerRequestPrice: &defaultPrice,
-		Intervals: []routing.PricingInterval{{
+		Intervals: []pricing.PricingInterval{{
 			TierLabel:       "2K",
 			PerRequestPrice: &price2K,
 		}},
@@ -277,7 +277,7 @@ func TestGatewayServiceCalculateRecordUsageCost_PricingConfigImageBillingNormali
 	)
 
 	require.NotNil(t, cost)
-	require.Equal(t, string(routing.BillingModeImage), cost.BillingMode)
+	require.Equal(t, string(pricing.BillingModeImage), cost.BillingMode)
 	// Allow arithmetic rounding in the configured image-charge comparison.
 	require.InDelta(t, 0.44, cost.TotalCost, 1e-12)
 	require.InDelta(t, 0.44, cost.ActualCost, 1e-12)

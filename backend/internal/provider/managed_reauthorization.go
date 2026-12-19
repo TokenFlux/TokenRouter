@@ -3,7 +3,9 @@ package provider
 import (
 	"context"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // managed_reauthorization.go merges administrator-selected OAuth credentials
@@ -56,7 +58,7 @@ type ManagedReauthorizationInput struct {
 // snapshot is passed on this reauthorization path.
 func (s *ManagedRefreshService) Reauthorize(ctx context.Context, existing *Record, req ManagedReauthorizationInput) (*Record, error) {
 	if existing == nil {
-		return nil, ErrProviderNotFound
+		return nil, billing.ErrProviderNotFound
 	}
 	providerID := existing.ID
 	DiscardDeprecatedProviderExtra(req.Extra)
@@ -103,7 +105,7 @@ func (s *ManagedRefreshService) Reauthorize(ctx context.Context, existing *Recor
 	// Reset Grok's reauthorization markers through another Extra call after saving
 	// credentials. A failure is observed independently and does not discard the
 	// successful replacement record.
-	if existing.Platform == PlatformGrok {
+	if existing.Platform == capability.PlatformGrok {
 		if clearErr := s.options.Store.UpdateProviderExtra(ctx, providerID, map[string]any{
 			"grok_needs_reauth":        false,
 			"grok_needs_reauth_reason": "",

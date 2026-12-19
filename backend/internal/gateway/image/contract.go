@@ -7,8 +7,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/images"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
-	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // contract.go defines shared image execution contracts, provider catalogue
@@ -17,13 +17,6 @@ import (
 // creative package.
 
 const (
-	// PlatformOpenAI identifies OpenAI-family image execution providers.
-	PlatformOpenAI = capability.PlatformOpenAI
-	// PlatformGemini identifies Gemini/Vertex image execution providers.
-	PlatformGemini = capability.PlatformGemini
-	// PlatformGrok identifies xAI Grok image execution providers.
-	PlatformGrok = capability.PlatformGrok
-
 	// OperationGenerate creates new images from a text prompt.
 	OperationGenerate = "generate"
 	// OperationEdit transforms one or more reference images using a prompt.
@@ -37,10 +30,6 @@ const (
 // ErrExecutionPending requests a short requeue when provider concurrency
 // admission is temporarily unavailable.
 var ErrExecutionPending = errors.New("creative execution is pending concurrency admission")
-
-// Output aliases the shared indexed image bytes and MIME returned by
-// platform execution.
-type Output = upstream.ImageOutput
 
 // InputImage pairs caller-owned image bytes with the MIME label used by
 // provider request builders.
@@ -118,14 +107,14 @@ type TokenUsage struct {
 // ExecuteResult contains the selected provider's image outputs, final route
 // attribution, and observed token usage.
 type ExecuteResult struct {
-	ServedImageQuality string     // explicit quality evidence from the upstream receipt
-	Outputs            []Output   // normalized provider image result values
-	ProviderID         int64      // final executing provider identifier
-	Platform           string     // final executing provider platform
-	UpstreamModel      string     // final model submitted to upstream provider
-	ReferenceModel     string     // resolved profile reference model identity
-	ServiceTier        string     // observed or forwarded billing service tier
-	Usage              TokenUsage // observed upstream multimodal token usage
+	ServedImageQuality string          // explicit quality evidence from the upstream receipt
+	Outputs            []images.Output // normalized provider image result values
+	ProviderID         int64           // final executing provider identifier
+	Platform           string          // final executing provider platform
+	UpstreamModel      string          // final model submitted to upstream provider
+	ReferenceModel     string          // resolved profile reference model identity
+	ServiceTier        string          // observed or forwarded billing service tier
+	Usage              TokenUsage      // observed upstream multimodal token usage
 }
 
 // CatalogProvider supplies a provider's scheduling state, platform, model
@@ -200,9 +189,9 @@ func ExecutionRoutesFromContext(ctx context.Context) ([]OperationRoute, bool) {
 // given platform family.
 func OperationsForPlatform(platform string) []string {
 	switch strings.TrimSpace(platform) {
-	case PlatformOpenAI:
+	case capability.PlatformOpenAI:
 		return []string{OperationGenerate, OperationEdit, OperationInpaint}
-	case PlatformGemini, PlatformGrok:
+	case capability.PlatformGemini, capability.PlatformGrok:
 		return []string{OperationGenerate, OperationEdit}
 	default:
 		return nil

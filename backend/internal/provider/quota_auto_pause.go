@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // quota_auto_pause.go evaluates OpenAI quota pauses from configured thresholds
@@ -273,7 +275,7 @@ func EvaluateQuotaAutoPauseForRecord(provider *Record, settings QuotaAutoPauseSe
 // true result describes a calculated pause condition for the caller to
 // display or apply.
 func EvaluateQuotaAutoPause(platform string, extra map[string]any, settings QuotaAutoPauseSettings, now time.Time) (bool, QuotaAutoPauseDecision) {
-	if platform != PlatformOpenAI {
+	if platform != capability.PlatformOpenAI {
 		return false, QuotaAutoPauseDecision{}
 	}
 	// Disable flags are evaluated separately from inherited ratios so an

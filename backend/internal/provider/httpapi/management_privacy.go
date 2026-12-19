@@ -5,7 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	response "github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
 
@@ -36,15 +36,15 @@ func (h *ManagementHandler) SetPrivacy(c *gin.Context) {
 		response.NotFound(c, "Provider not found")
 		return
 	}
-	if provider.Type != providercore.ProviderTypeOAuth {
+	if provider.Type != capability.ProviderTypeOAuth {
 		response.BadRequest(c, "Only OAuth providers support privacy setting")
 		return
 	}
 	var mode string
 	switch provider.Platform {
-	case providercore.PlatformOpenAI:
+	case capability.PlatformOpenAI:
 		mode = h.privacy.ForceOpenAIPrivacy(c.Request.Context(), provider)
-	case providercore.PlatformAntigravity:
+	case capability.PlatformAntigravity:
 		mode = h.privacy.ForceAntigravityPrivacy(c.Request.Context(), provider)
 	default:
 		response.BadRequest(c, "Only OpenAI and Antigravity OAuth providers support privacy setting")

@@ -581,11 +581,11 @@ func TestGeminiCallMemoryExchangeRoundTrip(t *testing.T) {
 		route := convert.Route{
 			Client:   protocol.ProtocolAnthropicMessages,
 			Upstream: protocol.ProtocolGeminiGenerateContent,
-			Dialect: convert.Dialect{
+			Dialect: ir.Dialect{
 				Name:             "gemini",
-				Tools:            convert.ToolSupportFunction,
+				Tools:            ir.ToolSupportFunction,
 				ReplayScheme:     ir.SchemeGemini,
-				SchemaDialect:    convert.SchemaGemini,
+				SchemaDialect:    ir.SchemaGemini,
 				PlaceholderToken: "skip_thought_signature_validator",
 			},
 		}
@@ -713,11 +713,11 @@ func TestGeminiCallMemoryExchangeRoundTrip(t *testing.T) {
 		agRoute := convert.Route{
 			Client:   protocol.ProtocolOpenAIResponses,
 			Upstream: protocol.ProtocolGeminiGenerateContent,
-			Dialect: convert.Dialect{
+			Dialect: ir.Dialect{
 				Name:          "antigravity",
-				Tools:         convert.ToolSupportFunction,
+				Tools:         ir.ToolSupportFunction,
 				ReplayScheme:  ir.SchemeAntigravityClaude,
-				SchemaDialect: convert.SchemaAntigravity,
+				SchemaDialect: ir.SchemaAntigravity,
 			},
 		}
 
@@ -750,7 +750,7 @@ func TestGeminiCallMemoryExchangeRoundTrip(t *testing.T) {
 		// Replaying the same memory entry against a gemini scheme drops the antigravity_claude token cleanly.
 		geminiRoute := agRoute
 		geminiRoute.Dialect.ReplayScheme = ir.SchemeGemini
-		geminiRoute.Dialect.SchemaDialect = convert.SchemaGemini
+		geminiRoute.Dialect.SchemaDialect = ir.SchemaGemini
 		exMismatch, err := convert.NewExchange(req2, convert.Options{
 			Route:       geminiRoute,
 			ClientModel: "gpt-5",
@@ -784,9 +784,9 @@ func sumAccountedBytes(calls *GeminiToolCalls) int {
 // deterministicTestRuntime constructs a convert.Runtime with fixed timestamps
 // and sequential IDs for repeatable Exchange round-trip tests. Each invocation
 // starts an independent counter at zero so turn assertions stay deterministic.
-func deterministicTestRuntime() convert.Runtime {
+func deterministicTestRuntime() ir.Runtime {
 	seq := 0
-	return convert.Runtime{
+	return ir.Runtime{
 		Now: func() time.Time {
 			return time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC)
 		},

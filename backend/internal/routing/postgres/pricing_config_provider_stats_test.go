@@ -9,7 +9,7 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 )
 
 // pricing_config_provider_stats_test.go checks PostgreSQL serialization and
@@ -36,7 +36,7 @@ func TestProviderStatsModelPricingTimeRoundTrip(t *testing.T) {
 	mock.ExpectQuery(`(?s)SELECT .*per_request_price, time_pricing, created_at, updated_at.*FROM pricing_config_provider_stats_model_pricing WHERE rule_id = ANY\(\$1\)`).
 		WithArgs(sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows(providerStatsModelColumns).AddRow(
-			int64(21), int64(5), `["claude-*"]`, routing.BillingModeToken, nil,
+			int64(21), int64(5), `["claude-*"]`, pricing.BillingModeToken, nil,
 			nil, nil, nil, nil, nil, nil, nil, nil, 0.0, nil, nil,
 			`{"timezone":"Asia/Shanghai","weekdays_only":true,"periods":[{"start_time":"00:00","end_time":"08:00","multiplier":0.5}]}`,
 			created, created,
@@ -67,7 +67,7 @@ func TestProviderStatsModelPricingInvalidTimeJSON(t *testing.T) {
 	mock.ExpectQuery(`(?s)SELECT .*per_request_price, time_pricing, created_at, updated_at.*FROM pricing_config_provider_stats_model_pricing WHERE rule_id = ANY\(\$1\)`).
 		WithArgs(sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows(providerStatsModelColumns).AddRow(
-			int64(22), int64(5), `["claude-*"]`, routing.BillingModeToken, nil,
+			int64(22), int64(5), `["claude-*"]`, pricing.BillingModeToken, nil,
 			nil, nil, nil, nil, nil, nil, nil, nil, 0.0, nil, nil,
 			`{"timezone":`,
 			created, created,
@@ -98,14 +98,14 @@ func TestProviderStatsModelPricingCreateWritesTimeJSON(t *testing.T) {
 	)
 	mock.ExpectQuery(insertQuery).
 		WithArgs(
-			int64(9), []byte(`["claude-*"]`), routing.BillingModeToken, nil,
+			int64(9), []byte(`["claude-*"]`), pricing.BillingModeToken, nil,
 			nil, nil, nil, nil, nil, nil, nil, nil, 0.0, nil, nil,
 			`{"timezone":"Asia/Shanghai","weekdays_only":true,"periods":[{"start_time":"00:00","end_time":"08:00","multiplier":0.5}]}`,
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "created_at", "updated_at"}).AddRow(int64(31), time.Time{}, time.Time{}))
 	mock.ExpectQuery(insertQuery).
 		WithArgs(
-			int64(9), []byte(`["gpt-5"]`), routing.BillingModeToken, nil,
+			int64(9), []byte(`["gpt-5"]`), pricing.BillingModeToken, nil,
 			nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "created_at", "updated_at"}).AddRow(int64(32), time.Time{}, time.Time{}))
@@ -113,21 +113,21 @@ func TestProviderStatsModelPricingCreateWritesTimeJSON(t *testing.T) {
 
 	tx, err := db.BeginTx(context.Background(), nil)
 	require.NoError(t, err)
-	entryWithTime := &routing.ModelPricingEntry{
+	entryWithTime := &pricing.ModelPricingEntry{
 		Models:          []string{"claude-*"},
 		ImageInputPrice: new(0.0),
-		TimePricing: &routing.TimePricingConfig{
+		TimePricing: &pricing.TimePricingConfig{
 			Timezone:     "Asia/Shanghai",
 			WeekdaysOnly: true,
-			Periods:      []routing.TimePricingPeriod{{StartTime: "00:00", EndTime: "08:00", Multiplier: 0.5}},
+			Periods:      []pricing.TimePricingPeriod{{StartTime: "00:00", EndTime: "08:00", Multiplier: 0.5}},
 		},
 	}
 	require.NoError(t, createProviderStatsModelPricingTx(context.Background(), tx, 9, entryWithTime))
 	require.Equal(t, int64(31), entryWithTime.ID)
 
-	entryWithoutTime := &routing.ModelPricingEntry{
+	entryWithoutTime := &pricing.ModelPricingEntry{
 		Models:      []string{"gpt-5"},
-		TimePricing: &routing.TimePricingConfig{Timezone: "UTC"},
+		TimePricing: &pricing.TimePricingConfig{Timezone: "UTC"},
 	}
 	require.NoError(t, createProviderStatsModelPricingTx(context.Background(), tx, 9, entryWithoutTime))
 	require.Equal(t, int64(32), entryWithoutTime.ID)

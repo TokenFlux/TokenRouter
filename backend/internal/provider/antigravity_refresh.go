@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // antigravity_refresh.go qualifies Antigravity OAuth refreshes and merges
@@ -50,7 +52,7 @@ func (r *AntigravityRefreshRules) CacheKey(value *Record) string {
 
 // CanRefresh reports whether a nonnil record is Antigravity OAuth.
 func (r *AntigravityRefreshRules) CanRefresh(provider *Record) bool {
-	return provider.Platform == PlatformAntigravity && provider.Type == ProviderTypeOAuth
+	return provider.Platform == capability.PlatformAntigravity && provider.Type == capability.ProviderTypeOAuth
 }
 
 // NeedsRefresh qualifies Antigravity OAuth by force flag or stored expiry. The

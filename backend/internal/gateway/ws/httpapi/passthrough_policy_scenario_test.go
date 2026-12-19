@@ -23,7 +23,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -246,7 +248,7 @@ func TestWSResponseCreate_GroupForcePriorityRewritesKnownTier(t *testing.T) {
 		updated, blocked, err := gatewayws.ApplyServiceTierFrame(frame, "gpt-5.5", svc.Input(ctx, provider, "gpt-5.5"))
 		require.NoError(t, err)
 		require.Nil(t, blocked)
-		require.Equal(t, tierpolicy.OpenAIFastTierPriority, gjson.GetBytes(updated, "service_tier").String(),
+		require.Equal(t, protocolopenai.ServiceTierPriority, gjson.GetBytes(updated, "service_tier").String(),
 			"tier %q should be forced to priority", tier)
 	}
 }
@@ -518,8 +520,8 @@ func TestForwardAsAnthropicMessages_BetaFastModePassesOpenAIFastPolicyByDefault(
 	// Supply priority directly after recognizing the beta token; the fixture checks
 	// subsequent policy handling after that manual tier assignment in the Responses body.
 	headers := http.Header{}
-	headers.Set("anthropic-beta", claude.BetaFastMode)
-	require.True(t, claude.ContainsBetaToken(headers.Get("anthropic-beta"), claude.BetaFastMode))
+	headers.Set("anthropic-beta", anthropic.BetaFastMode)
+	require.True(t, claude.ContainsBetaToken(headers.Get("anthropic-beta"), anthropic.BetaFastMode))
 	var responsesMap map[string]any
 	require.NoError(t, json.Unmarshal(convertedBytes, &responsesMap))
 	responsesMap["service_tier"] = "priority"

@@ -18,7 +18,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
-	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
@@ -187,7 +186,7 @@ func TestProviderHandlerListReturnsSchedulerScoresPerGroup(t *testing.T) {
 			Concurrency: 10,
 			Priority:    1,
 			ProviderGroups: []provider.GroupMembership{
-				{ProviderID: 101, GroupID: groupID, Group: &accessview.GroupConfig{Hydrated: true, Status: billing.StatusActive, AllowedProtocols: capability.DefaultGroupClientProtocols(""), ID: groupID, Name: "openai", SchedulerType: routing.GroupSchedulerTypeAdvanced}},
+				{ProviderID: 101, GroupID: groupID, Group: &accessview.GroupConfig{Hydrated: true, Status: billing.StatusActive, AllowedProtocols: capability.DefaultGroupClientProtocols(""), ID: groupID, Name: "openai", SchedulerType: accessview.GroupSchedulerTypeAdvanced}},
 			},
 			GroupIDs:  []int64{groupID},
 			CreatedAt: now,
@@ -203,7 +202,7 @@ func TestProviderHandlerListReturnsSchedulerScoresPerGroup(t *testing.T) {
 			Concurrency: 10,
 			Priority:    100000,
 			ProviderGroups: []provider.GroupMembership{
-				{ProviderID: 102, GroupID: groupID, Group: &accessview.GroupConfig{Hydrated: true, Status: billing.StatusActive, AllowedProtocols: capability.DefaultGroupClientProtocols(""), ID: groupID, Name: "openai", SchedulerType: routing.GroupSchedulerTypeAdvanced}},
+				{ProviderID: 102, GroupID: groupID, Group: &accessview.GroupConfig{Hydrated: true, Status: billing.StatusActive, AllowedProtocols: capability.DefaultGroupClientProtocols(""), ID: groupID, Name: "openai", SchedulerType: accessview.GroupSchedulerTypeAdvanced}},
 			},
 			GroupIDs:  []int64{groupID},
 			CreatedAt: now,
@@ -279,8 +278,8 @@ func TestProviderHandlerListNonOpenAIStickyScoreExcludesPreviousResponse(t *test
 		ID:   groupID,
 		Name: "gemini",
 
-		SchedulerType: routing.GroupSchedulerTypeAdvanced,
-		AdvancedSchedulerOverrides: routing.GroupAdvancedSchedulerOverrides{
+		SchedulerType: accessview.GroupSchedulerTypeAdvanced,
+		AdvancedSchedulerOverrides: policy.GroupAdvancedSchedulerOverrides{
 			StickyWeightedEnabled:  &stickyWeighted,
 			WeightPreviousResponse: &previousWeight,
 			WeightSessionSticky:    &sessionWeight,
@@ -329,12 +328,12 @@ func TestProviderHandlerListReusesHydratedGroupsWithoutRepositoryLookups(t *test
 	firstGroup := &accessview.GroupConfig{
 		Hydrated: true, Status: billing.StatusActive, AllowedProtocols: capability.DefaultGroupClientProtocols(""),
 		ID: 51, Name: "openai-primary",
-		SchedulerType: routing.GroupSchedulerTypeAdvanced,
+		SchedulerType: accessview.GroupSchedulerTypeAdvanced,
 	}
 	secondGroup := &accessview.GroupConfig{
 		Hydrated: true, Status: billing.StatusActive, AllowedProtocols: capability.DefaultGroupClientProtocols(""),
 		ID: 52, Name: "openai-secondary",
-		SchedulerType: routing.GroupSchedulerTypeAdvanced,
+		SchedulerType: accessview.GroupSchedulerTypeAdvanced,
 	}
 	providerGroups := func(providerID int64) []provider.GroupMembership {
 		return []provider.GroupMembership{
@@ -440,7 +439,7 @@ func TestProviderHandlerListKeepsSchedulerScoreScopedToFilter(t *testing.T) {
 		Concurrency: 10,
 		Priority:    100000,
 		ProviderGroups: []provider.GroupMembership{
-			{ProviderID: 201, GroupID: groupID, Group: &accessview.GroupConfig{Hydrated: true, Status: billing.StatusActive, AllowedProtocols: capability.DefaultGroupClientProtocols(""), ID: groupID, Name: "openai", SchedulerType: routing.GroupSchedulerTypeAdvanced}},
+			{ProviderID: 201, GroupID: groupID, Group: &accessview.GroupConfig{Hydrated: true, Status: billing.StatusActive, AllowedProtocols: capability.DefaultGroupClientProtocols(""), ID: groupID, Name: "openai", SchedulerType: accessview.GroupSchedulerTypeAdvanced}},
 		},
 		GroupIDs:  []int64{groupID},
 		CreatedAt: now,
@@ -456,7 +455,7 @@ func TestProviderHandlerListKeepsSchedulerScoreScopedToFilter(t *testing.T) {
 		Concurrency: 10,
 		Priority:    1,
 		ProviderGroups: []provider.GroupMembership{
-			{ProviderID: 202, GroupID: groupID, Group: &accessview.GroupConfig{Hydrated: true, Status: billing.StatusActive, AllowedProtocols: capability.DefaultGroupClientProtocols(""), ID: groupID, Name: "openai", SchedulerType: routing.GroupSchedulerTypeAdvanced}},
+			{ProviderID: 202, GroupID: groupID, Group: &accessview.GroupConfig{Hydrated: true, Status: billing.StatusActive, AllowedProtocols: capability.DefaultGroupClientProtocols(""), ID: groupID, Name: "openai", SchedulerType: accessview.GroupSchedulerTypeAdvanced}},
 		},
 		GroupIDs:  []int64{groupID},
 		CreatedAt: now,

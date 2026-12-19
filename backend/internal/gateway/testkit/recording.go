@@ -67,7 +67,7 @@ func NewRecording(logs usage.UsageLogRepository, funds completion.Store, rates b
 // options. It copies dependency and effect structs while retaining their
 // referenced services; subscription and authentication capabilities are
 // detected from the supplied implementations.
-func (f *Recording) Core(updater gatewayadapter.QuotaUpdater) *completion.Recorder {
+func (f *Recording) Core(updater completion.AuthInvalidator) *completion.Recorder {
 	deps := f.Dependencies
 	deps.Subscriptions, _ = deps.Funds.(completion.SubscriptionReader)
 	var stats billing.ProviderStatsSource
@@ -87,7 +87,7 @@ func (f *Recording) Core(updater gatewayadapter.QuotaUpdater) *completion.Record
 // built recorder. Nil input selects no quota updater; production CaptureOpenAI
 // determines the snapshot and Record determines whether it can settle.
 func (f *Recording) RecordOpenAI(ctx context.Context, in *gatewayadapter.OpenAICapture) error {
-	var updater gatewayadapter.QuotaUpdater
+	var updater completion.AuthInvalidator
 	if in != nil {
 		updater = in.APIKeyService
 	}

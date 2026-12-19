@@ -20,6 +20,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
@@ -68,9 +69,9 @@ func codingListRequest(p *modelsBackendStub, service *routing.ModelAttributeServ
 func TestCodexCatalogWire(t *testing.T) {
 	key := prefaceKey()
 	key.ModelMapping = map[string]string{"review": "alias", "missing": "hidden", "a*": "hidden", "al*": "real"}
-	key.Group.ModelsListConfig = routing.GroupModelsListConfig{Enabled: true, Models: []string{"real", "alias", "real"}}
+	key.Group.ModelsListConfig = accessview.GroupModelsListConfig{Enabled: true, Models: []string{"real", "alias", "real"}}
 	key.Group.MaxReasoningEffort = "high"
-	key.Group.ReasoningEffortMappings = []routing.ReasoningEffortMapping{{From: "low", To: "medium", Model: "real"}}
+	key.Group.ReasoningEffortMappings = []accessview.ReasoningEffortMapping{{From: "low", To: "medium", Model: "real"}}
 	p := &modelsBackendStub{key: key, result: routing.RequestableModelsResult{Models: []routing.RequestableModel{
 		{ID: "alias", Routes: []routing.RequestableRoute{{Target: codingTarget("unrelated")}}},
 		{ID: "hidden", Routes: []routing.RequestableRoute{{Target: codingTarget("hidden")}}},

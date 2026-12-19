@@ -67,30 +67,26 @@ type ErrorPassthroughRule struct {
 	UpdatedAt   time.Time `json:"updated_at"`  // persisted rule update wall-clock time
 }
 
-// ValidationError identifies the rejected field and message using the egress
-// error representation.
-type ValidationError = egress.ValidationError
-
 // Validate returns the first missing name, invalid mode, absent condition
 // category, or unusable custom-action value. The receiver must be nonnil;
 // condition entries are not validated individually, and custom response status
 // requires positivity without an HTTP range check.
 func (r *ErrorPassthroughRule) Validate() error {
 	if r.Name == "" {
-		return &ValidationError{Field: "name", Message: "name is required"}
+		return &egress.ValidationError{Field: "name", Message: "name is required"}
 	}
 	if r.MatchMode != MatchModeAny && r.MatchMode != MatchModeAll {
-		return &ValidationError{Field: "match_mode", Message: "match_mode must be 'any' or 'all'"}
+		return &egress.ValidationError{Field: "match_mode", Message: "match_mode must be 'any' or 'all'"}
 	}
 
 	if len(r.ErrorCodes) == 0 && len(r.Keywords) == 0 {
-		return &ValidationError{Field: "conditions", Message: "at least one error_code or keyword is required"}
+		return &egress.ValidationError{Field: "conditions", Message: "at least one error_code or keyword is required"}
 	}
 	if !r.PassthroughCode && (r.ResponseCode == nil || *r.ResponseCode <= 0) {
-		return &ValidationError{Field: "response_code", Message: "response_code is required when passthrough_code is false"}
+		return &egress.ValidationError{Field: "response_code", Message: "response_code is required when passthrough_code is false"}
 	}
 	if !r.PassthroughBody && (r.CustomMessage == nil || *r.CustomMessage == "") {
-		return &ValidationError{Field: "custom_message", Message: "custom_message is required when passthrough_body is false"}
+		return &egress.ValidationError{Field: "custom_message", Message: "custom_message is required when passthrough_body is false"}
 	}
 	return nil
 }

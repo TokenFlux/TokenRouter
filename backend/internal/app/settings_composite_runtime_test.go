@@ -24,6 +24,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	creativehttp "github.com/TokenFlux/TokenRouter/internal/creative/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/contact"
@@ -1703,7 +1704,7 @@ func (s *creativeModelCandidateReaderStub) NormalizeCreativeModelSettingsForSave
 		// its normalized operation storage while retaining generation choices and removing each inpaint occurrence before save.
 		filtered := normalized[i].Operations[:0]
 		for _, operation := range normalized[i].Operations {
-			if operation != creative.CreativeOperationInpaint {
+			if operation != gatewayimage.OperationInpaint {
 				filtered = append(filtered, operation)
 			}
 		}
@@ -1721,7 +1722,7 @@ func TestListCreativeModelCandidates(t *testing.T) {
 		GroupName:  "Exclusive Images",
 		Platform:   "grok",
 		Model:      "grok-imagine",
-		Operations: []string{creative.CreativeOperationGenerate},
+		Operations: []string{gatewayimage.OperationGenerate},
 	}}}, nil)
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)

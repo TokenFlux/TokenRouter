@@ -23,9 +23,6 @@ import (
 // date syntax, and body version requirements.
 
 const (
-	// DefaultTokenURL aliases google.OAuthTokenURL for external callers
-	// migrating from upstream/vertex to protocol/google.
-	DefaultTokenURL = google.OAuthTokenURL
 	// AnthropicVersion chooses the Claude request body dialect on Vertex.
 	AnthropicVersion = "vertex-2023-10-16"
 )

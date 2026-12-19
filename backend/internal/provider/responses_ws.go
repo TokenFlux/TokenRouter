@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
 // responses_ws.go normalizes Responses WebSocket connection settings and
@@ -46,7 +46,7 @@ func (r *Record) ResponsesWSConnectionMode() string {
 // records return false; callers keep credentials stable during protocol
 // resolution.
 func (r *Record) SupportsResponsesWS() bool {
-	return r != nil && r.IsOpenAI() && slices.Contains(r.UpstreamProtocols(), capability.ProtocolResponsesWebSocket)
+	return r != nil && r.IsOpenAI() && slices.Contains(r.UpstreamProtocols(), protocol.ProtocolResponsesWebSocket)
 }
 
 // parseResponsesWSConnectionMode validates an exact string mode used by
@@ -120,7 +120,7 @@ func normalizeResponsesWS(a *Record) error {
 	// copied credential storage, keeping other protocols and shared input maps available.
 	if bridge {
 		protocols := slices.Clone(a.UpstreamProtocols())
-		protocols = slices.DeleteFunc(protocols, func(id capability.ProtocolID) bool { return id == capability.ProtocolResponsesWebSocket })
+		protocols = slices.DeleteFunc(protocols, func(id protocol.ProtocolID) bool { return id == protocol.ProtocolResponsesWebSocket })
 		a.Credentials = maps.Clone(a.Credentials)
 		if a.Credentials == nil {
 			a.Credentials = map[string]any{}

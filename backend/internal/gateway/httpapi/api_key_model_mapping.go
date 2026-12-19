@@ -191,7 +191,7 @@ func (w *ApiKeyModelResponseWriter) Write(data []byte) (int, error) {
 	w.trace.RegisterResponsePayload(data)
 	rewritten := data
 	for _, model := range w.trace.ResponseModels() {
-		rewritten = ReplaceCompositeResponseModel(rewritten, model, w.clientModel)
+		rewritten = modeltrace.ReplaceModelMetadata(rewritten, model, w.clientModel)
 	}
 	_, err := w.ResponseWriter.Write(rewritten)
 	return len(data), err

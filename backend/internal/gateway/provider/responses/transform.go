@@ -299,7 +299,7 @@ func TransformRequest(ctx context.Context, prepared *Prelude, profile gatewaypro
 			markDecodedModified()
 			logging.LegacyPrintf("service.openai_gateway", "[OpenAI] Injected /responses image_generation tool for Codex client")
 		}
-		if codexImageGenerationBridgeEnabled && gatewayprovider.EnsureOpenAIResponsesImageGenerationToolChoiceAuto(decoded) {
+		if codexImageGenerationBridgeEnabled && openai.EnsureOpenAIResponsesImageGenerationToolChoiceAuto(decoded) {
 			markDecodedModified()
 			logging.LegacyPrintf("service.openai_gateway", "[OpenAI] Set /responses image_generation tool_choice=auto for Codex client")
 		}
@@ -346,7 +346,7 @@ func TransformRequest(ctx context.Context, prepared *Prelude, profile gatewaypro
 		if decodeErr != nil {
 			return nil, decodeErr
 		}
-		if gatewayprovider.ApplyCodexImageGenerationBridgeInstructions(decoded) {
+		if openai.ApplyCodexImageGenerationBridgeInstructions(decoded) {
 			markDecodedModified()
 			logging.LegacyPrintf("service.openai_gateway", "[OpenAI] Added Codex image_generation bridge instructions")
 		}

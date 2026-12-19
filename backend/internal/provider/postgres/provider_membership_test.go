@@ -17,6 +17,7 @@ import (
 	_ "github.com/TokenFlux/TokenRouter/ent/runtime"
 	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	acctcore "github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 type recordedMembershipEvent struct {
@@ -233,9 +234,9 @@ func providerEntityRows(id int64, name string, now time.Time) *sqlmock.Rows {
 		case dbprovider.FieldName:
 			values[i] = name
 		case dbprovider.FieldPlatform:
-			values[i] = acctcore.PlatformOpenAI
+			values[i] = capability.PlatformOpenAI
 		case dbprovider.FieldType:
-			values[i] = acctcore.ProviderTypeAPIKey
+			values[i] = capability.ProviderTypeAPIKey
 		case dbprovider.FieldCredentials, dbprovider.FieldExtra:
 			values[i] = []byte(`{}`)
 		case dbprovider.FieldConcurrency, dbprovider.FieldPriority:
@@ -353,8 +354,8 @@ func TestUpdateConfigurationWithGroupsCommitsAtomically(t *testing.T) {
 	record := &acctcore.Record{
 		ID:       15,
 		Name:     "after",
-		Platform: acctcore.PlatformOpenAI,
-		Type:     acctcore.ProviderTypeAPIKey,
+		Platform: capability.PlatformOpenAI,
+		Type:     capability.ProviderTypeAPIKey,
 		Status:   acctcore.StatusActive,
 	}
 	err := store.UpdateConfigurationWithGroups(context.Background(), record, acctcore.ConfigurationChange{Fields: acctcore.ConfigName}, []int64{})
@@ -387,8 +388,8 @@ func TestUpdateConfigurationWithGroupsRollsBackOnBindFailure(t *testing.T) {
 	record := &acctcore.Record{
 		ID:       16,
 		Name:     "after",
-		Platform: acctcore.PlatformOpenAI,
-		Type:     acctcore.ProviderTypeAPIKey,
+		Platform: capability.PlatformOpenAI,
+		Type:     capability.ProviderTypeAPIKey,
 		Status:   acctcore.StatusActive,
 	}
 	err := store.UpdateConfigurationWithGroups(context.Background(), record, acctcore.ConfigurationChange{Fields: acctcore.ConfigName}, []int64{})

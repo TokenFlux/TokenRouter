@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/image"
 )
 
 // token_pricing.go defines Creative Studio pricing modes, multimodal token
@@ -24,12 +25,6 @@ import (
 // the difference to be charged as text or thinking tokens.
 
 const (
-	// Creative pricing modes identify the unit used to reserve and settle a run
-	// and match the billing_mode values persisted in usage_logs.
-	CreativePricingModeImage      = "image"       // per-image or per-GIF-frame unit pricing
-	CreativePricingModePerRequest = "per_request" // fixed single-unit charge per completed run
-	CreativePricingModeToken      = "token"       // six-bucket multimodal token usage pricing
-
 	// These labels identify the origin of token counts recorded with a provider outcome.
 	CreativeUsageSourceUpstream  = "upstream"  // provider reported positive counts
 	CreativeUsageSourceEstimated = "estimated" // worker reconstructed missing counts
@@ -110,12 +105,12 @@ type CreativeRunTokenUsagePublic struct {
 // image so historical rows constructed before token billing remain valid.
 func NormalizeCreativePricingMode(mode string) string {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
-	case CreativePricingModeToken:
-		return CreativePricingModeToken
-	case CreativePricingModePerRequest:
-		return CreativePricingModePerRequest
+	case string(pricing.BillingModeToken):
+		return string(pricing.BillingModeToken)
+	case string(pricing.BillingModePerRequest):
+		return string(pricing.BillingModePerRequest)
 	default:
-		return CreativePricingModeImage
+		return string(pricing.BillingModeImage)
 	}
 }
 
@@ -130,7 +125,7 @@ func (q CreativeModelPricingQuote) ToPublic(groupRateMultiplier float64) *Creati
 	mode := NormalizeCreativePricingMode(q.Mode)
 	out := &CreativeModelPricingPublic{PricingMode: mode}
 	switch mode {
-	case CreativePricingModeToken:
+	case string(pricing.BillingModeToken):
 		if q.TokenRates == nil {
 			return out
 		}
@@ -153,7 +148,7 @@ func (q CreativeModelPricingQuote) ToPublic(groupRateMultiplier float64) *Creati
 		out.OutputPricePer1M = &outPer1M
 		out.ImageInputPricePer1M = &imgInPer1M
 		out.ImageOutputPricePer1M = &imgOutPer1M
-	case CreativePricingModePerRequest:
+	case string(pricing.BillingModePerRequest):
 		unit := q.UnitPrice * rate
 		out.UnitPrice = &unit
 	default:
@@ -191,7 +186,7 @@ func (rates *CreativeTokenPricingRates) imageInputRate() float64 {
 // Subtract cached images before splitting ordinary input so a cache hit
 // cannot also consume a paid text or image token. The image rate applies
 // only to the remaining uncached subset, even when that rate is zero.
-func EstimateCreativeTokenBaseCostUSD(rates *CreativeTokenPricingRates, usage CreativeTokenUsage) float64 {
+func EstimateCreativeTokenBaseCostUSD(rates *CreativeTokenPricingRates, usage image.TokenUsage) float64 {
 	if rates == nil {
 		return 0
 	}

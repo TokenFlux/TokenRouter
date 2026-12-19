@@ -17,6 +17,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/ent/enttest"
 	_ "github.com/TokenFlux/TokenRouter/ent/runtime"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/image"
 )
 
 // Workspace repository fixtures use SQLite with Ent schema creation to compare
@@ -61,7 +62,7 @@ func creativeRepoWorkspaceRunParams(runID, workspaceID string, key *string) crea
 		APIKeyID:             100,
 		Model:                "gpt-image-1",
 		RequestedModel:       "gpt-image-1",
-		Operation:            creative.CreativeOperationGenerate,
+		Operation:            image.OperationGenerate,
 		RequestedOutputCount: 0,
 		ImageSize:            "1K",
 		ResponseMIMEType:     "image/png",

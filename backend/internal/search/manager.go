@@ -11,6 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/search/contract"
 )
 
 // manager.go selects search suppliers, reserves quota, and coordinates
@@ -51,7 +53,7 @@ type weighted struct {
 	// cfg shares optional date pointers with the immutable Manager snapshot.
 	// Selection rearranges candidate values and leaves those retained dates
 	// unchanged.
-	cfg ProviderConfig
+	cfg contract.ProviderConfig
 	// weight is positive observed quota remainder, or zero for unlimited or
 	// exhausted candidates. Reservation later enforces the actual current limit.
 	weight int64
@@ -63,7 +65,7 @@ type Manager struct {
 	// configs is an immutable copied slice with copied optional timestamps.
 	// Production selection reads it, and administrator testing retains its
 	// configured supplier order.
-	configs []ProviderConfig
+	configs []contract.ProviderConfig
 	// state stores counters and proxy markers. Nil state permits limited searches
 	// with unconfirmed reservation and reports zero usage or successful resets.
 	state QuotaState
@@ -87,16 +89,16 @@ type quotaReservation struct {
 	// once guards release of acquired through manager using config. These values
 	// belong to one supplier attempt; uncertain increments remain unacquired so
 	// compensation cannot decrement another call.
-	once     sync.Once      // single compensation attempt guard
-	manager  *Manager       // owning supplier quota manager
-	config   ProviderConfig // attempted supplier quota configuration
-	acquired bool           // confirmed eligible quota increment
+	once     sync.Once               // single compensation attempt guard
+	manager  *Manager                // owning supplier quota manager
+	config   contract.ProviderConfig // attempted supplier quota configuration
+	acquired bool                    // confirmed eligible quota increment
 }
 
 // NewManager copies supplier settings and optional timestamp pointers before
 // retaining them. Nil work creates a tracker; nil state permits quota checks to
 // fail open, and callers supply an executor for actual search or retirement.
-func NewManager(configs []ProviderConfig, state QuotaState, executor Executor, work *WorkGroup) *Manager {
+func NewManager(configs []contract.ProviderConfig, state QuotaState, executor Executor, work *WorkGroup) *Manager {
 	if work == nil {
 		work = NewWorkGroup()
 	}
@@ -115,7 +117,7 @@ func NewManager(configs []ProviderConfig, state QuotaState, executor Executor, w
 // errors and ordinary errors can continue. Work completes after detached quota
 // cleanup and retired-client idle closing return.
 // @project-doc docs/architecture/gateway_request_lifecycle.md#moderation_search_boundaries
-func (m *Manager) SearchWithBestProvider(ctx context.Context, req SearchRequest) (*SearchResponse, string, error) {
+func (m *Manager) SearchWithBestProvider(ctx context.Context, req contract.SearchRequest) (*contract.SearchResponse, string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, "", err
 	}
@@ -188,8 +190,8 @@ func (m *Manager) SearchWithBestProvider(ctx context.Context, req SearchRequest)
 // unexpired credentials, and an available configured proxy. A request proxy
 // override bypasses stored proxy markers, and absent quota state permits proxy
 // attempts.
-func (m *Manager) filterAvailableProviders(ctx context.Context, providerProxyURL string) []ProviderConfig {
-	var out []ProviderConfig
+func (m *Manager) filterAvailableProviders(ctx context.Context, providerProxyURL string) []contract.ProviderConfig {
+	var out []contract.ProviderConfig
 	for _, cfg := range m.configs {
 		if !m.isProviderAvailable(cfg) {
 			continue
@@ -215,7 +217,7 @@ func (m *Manager) filterAvailableProviders(ctx context.Context, providerProxyURL
 // tryReserveQuota makes the later admission decision. Weighting suppresses read
 // errors while using each returned count, and its result authorizes no quota
 // consumption by itself.
-func (m *Manager) selectByQuotaWeight(ctx context.Context, candidates []ProviderConfig) []ProviderConfig {
+func (m *Manager) selectByQuotaWeight(ctx context.Context, candidates []contract.ProviderConfig) []contract.ProviderConfig {
 	items := m.computeWeights(ctx, candidates)
 	withQuota, withoutQuota := partitionByQuota(items)
 	sortByStableRandomWeight(withQuota)
@@ -231,7 +233,7 @@ func (m *Manager) selectByQuotaWeight(ctx context.Context, candidates []Provider
 // can reset after observation. Each weighted value retains its configuration so
 // later partitioning and sorting keep the candidate's identity attached to the
 // observed remainder.
-func (m *Manager) computeWeights(ctx context.Context, candidates []ProviderConfig) []weighted {
+func (m *Manager) computeWeights(ctx context.Context, candidates []contract.ProviderConfig) []weighted {
 	items := make([]weighted, 0, len(candidates))
 	for _, cfg := range candidates {
 		w := int64(0)
@@ -304,8 +306,8 @@ func sortByStableRandomWeight(items []weighted) {
 // partition. Each partition's current order is retained, so callers sort the
 // positive partition first and pass nonpositive candidates in configuration
 // order.
-func mergeWeightedResults(withQuota, withoutQuota []weighted, capacity int) []ProviderConfig {
-	result := make([]ProviderConfig, 0, capacity)
+func mergeWeightedResults(withQuota, withoutQuota []weighted, capacity int) []contract.ProviderConfig {
+	result := make([]contract.ProviderConfig, 0, capacity)
 	for _, item := range withQuota {
 		result = append(result, item.cfg)
 	}
@@ -318,7 +320,7 @@ func mergeWeightedResults(withQuota, withoutQuota []weighted, capacity int) []Pr
 // isProviderAvailable requires a supported provider type, a nonempty key, and
 // an optional expiration that has not been exceeded. Expiration uses current
 // Unix seconds and a strict greater-than comparison, so equality remains eligible.
-func (m *Manager) isProviderAvailable(cfg ProviderConfig) bool {
+func (m *Manager) isProviderAvailable(cfg contract.ProviderConfig) bool {
 	if !validProviderTypes[cfg.Type] {
 		slog.Warn("websearch: unknown provider type, skipping", "provider", cfg.Type)
 		return false
@@ -337,7 +339,7 @@ func (m *Manager) isProviderAvailable(cfg ProviderConfig) bool {
 // markProxyUnavailable attempts to mark a configured supplier proxy for five
 // minutes. Request overrides, nonpositive IDs, and nil state skip marking;
 // storage errors are logged and suppressed.
-func (m *Manager) markProxyUnavailable(ctx context.Context, cfg ProviderConfig, providerProxyURL string) {
+func (m *Manager) markProxyUnavailable(ctx context.Context, cfg contract.ProviderConfig, providerProxyURL string) {
 	proxyID := resolveProxyID(cfg, providerProxyURL)
 	if proxyID <= 0 || m.state == nil {
 		return
@@ -363,7 +365,7 @@ func (m *Manager) isProxyAvailable(ctx context.Context, proxyID int64) bool {
 // resolveProxyID returns zero when a nonempty request proxy overrides the
 // supplier proxy. Zero skips configured marker lookup and writes; otherwise the
 // configured ID is returned as supplied.
-func resolveProxyID(cfg ProviderConfig, providerProxyURL string) int64 {
+func resolveProxyID(cfg contract.ProviderConfig, providerProxyURL string) int64 {
 	if providerProxyURL != "" {
 		// Skip stored identity when the caller selects a shared request proxy, whose
 		// address is outside the configured search-provider proxy IDs.
@@ -381,7 +383,7 @@ func resolveProxyID(cfg ProviderConfig, providerProxyURL string) int64 {
 // compensation unconfirmed, while rejection still returns false for both
 // results. Counts within the limit confirm a reservation that failed execution
 // can release once. Uncertain increments receive no speculative decrement.
-func (m *Manager) tryReserveQuota(ctx context.Context, cfg ProviderConfig) (bool, bool) {
+func (m *Manager) tryReserveQuota(ctx context.Context, cfg contract.ProviderConfig) (bool, bool) {
 	if cfg.QuotaLimit <= 0 {
 		return true, false
 	}
@@ -421,7 +423,7 @@ func (m *Manager) tryReserveQuota(ctx context.Context, cfg ProviderConfig) (bool
 // configured state. It supplies a three-second context detached from request
 // cancellation, logs errors, and requires the adapter to return for cleanup
 // completion. Storage clients can retry that invocation internally.
-func (m *Manager) rollbackQuota(ctx context.Context, cfg ProviderConfig) {
+func (m *Manager) rollbackQuota(ctx context.Context, cfg contract.ProviderConfig) {
 	if cfg.QuotaLimit <= 0 || m.state == nil {
 		return
 	}
@@ -443,7 +445,7 @@ func (m *Manager) rollbackQuota(ctx context.Context, cfg ProviderConfig) {
 // Context cancellation and proxy errors abort immediately and propagate to the
 // caller without marking production proxy failure state; ordinary provider
 // errors continue to the next candidate.
-func (m *Manager) TestSearch(ctx context.Context, req SearchRequest) (*SearchResponse, string, error) {
+func (m *Manager) TestSearch(ctx context.Context, req contract.SearchRequest) (*contract.SearchResponse, string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, "", err
 	}

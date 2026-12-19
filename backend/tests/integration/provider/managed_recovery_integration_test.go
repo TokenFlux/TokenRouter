@@ -13,6 +13,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	providerpostgres "github.com/TokenFlux/TokenRouter/internal/provider/postgres"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // Managed refresh recovery clears health state in five independently applied
@@ -59,7 +60,7 @@ func TestManagedRecoveryIndependentCommitsAndIdentity(t *testing.T) {
 				// window instants for the recovery predicates and subsequent comparisons.
 				now := time.Now().UTC().Truncate(time.Second)
 				until := now.Add(time.Hour)
-				row, err := client.Provider.Create().SetName("test-ag-recovery").SetPlatform(provider.PlatformAntigravity).SetType(provider.ProviderTypeOAuth).SetStatus(provider.StatusError).SetErrorMessage("missing_project_id: original").SetCredentials(map[string]any{"access_token": "old", "refresh_token": "old"}).SetRateLimitedAt(now).SetRateLimitResetAt(until).SetOverloadUntil(until).SetTempUnschedulableUntil(until).SetTempUnschedulableReason("old reason").SetExtra(map[string]any{"antigravity_quota_scopes": map[string]any{"old": true}, "model_rate_limits": map[string]any{"old": true}, "unrelated": "keep"}).Save(ctx)
+				row, err := client.Provider.Create().SetName("test-ag-recovery").SetPlatform(capability.PlatformAntigravity).SetType(capability.ProviderTypeOAuth).SetStatus(provider.StatusError).SetErrorMessage("missing_project_id: original").SetCredentials(map[string]any{"access_token": "old", "refresh_token": "old"}).SetRateLimitedAt(now).SetRateLimitResetAt(until).SetOverloadUntil(until).SetTempUnschedulableUntil(until).SetTempUnschedulableReason("old reason").SetExtra(map[string]any{"antigravity_quota_scopes": map[string]any{"old": true}, "model_rate_limits": map[string]any{"old": true}, "unrelated": "keep"}).Save(ctx)
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, client.Provider.DeleteOneID(row.ID).Exec(context.Background())) })
 				store := newProviderStoreContract(client, integrationDB, nil)

@@ -4,6 +4,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
 )
 
 // TestModelMappingDefaultsAreLazyAndIsolated supplies explicit Antigravity rules
@@ -13,7 +16,7 @@ func TestModelMappingDefaultsAreLazyAndIsolated(t *testing.T) {
 	calls := 0
 	defaults := map[string]string{"alias": "default-model"}
 	options := ModelMappingDefaults{Antigravity: func() map[string]string { calls++; return defaults }}
-	r := &Record{Platform: PlatformAntigravity, Credentials: map[string]any{"model_mapping": map[string]any{"explicit": "target"}}}
+	r := &Record{Platform: capability.PlatformAntigravity, Credentials: map[string]any{"model_mapping": map[string]any{"explicit": "target"}}}
 	value := ResolveModelMapping(r, options)
 	require.Zero(t, calls)
 	require.Equal(t, "target", value["explicit"])
@@ -44,7 +47,7 @@ func TestResolveMappedModelPreservesMatchOrder(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			model, matched := ResolveMappedModel(tc.mapping, tc.requested)
+			model, matched := modelmap.ResolveTrimmedFallback(tc.mapping, tc.requested)
 			require.Equal(t, tc.want, model)
 			require.Equal(t, tc.matched, matched)
 		})
@@ -56,13 +59,13 @@ func TestResolveMappedModelPreservesMatchOrder(t *testing.T) {
 // source isolation, and unchanged resolution through a nil mapping.
 func TestExplicitAntigravityMappingIsNotAugmented(t *testing.T) {
 	raw := map[string]any{"gemini-pro-agent": "custom", "gemini-3.1-pro-high": "gemini-3.1-pro-high"}
-	value := &Record{Platform: PlatformAntigravity, Credentials: map[string]any{"model_mapping": raw}}
+	value := &Record{Platform: capability.PlatformAntigravity, Credentials: map[string]any{"model_mapping": raw}}
 	defaults := ModelMappingDefaults{}
 	got := ResolveModelMapping(value, defaults)
 	require.Equal(t, map[string]string{"gemini-pro-agent": "custom", "gemini-3.1-pro-high": "gemini-3.1-pro-high"}, got)
 	got["gemini-pro-agent"] = "changed"
 	require.Equal(t, "custom", raw["gemini-pro-agent"])
-	model, matched := ResolveMappedModel(nil, "gemini-3.1-pro-preview-customtools")
+	model, matched := modelmap.ResolveTrimmedFallback(nil, "gemini-3.1-pro-preview-customtools")
 	require.False(t, matched)
 	require.Equal(t, "gemini-3.1-pro-preview-customtools", model)
 }

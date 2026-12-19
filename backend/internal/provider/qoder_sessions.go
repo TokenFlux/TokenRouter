@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"golang.org/x/sync/singleflight"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // qoder_sessions.go coalesces Qoder session builds and coordinates cached
@@ -154,7 +156,7 @@ func (p *QoderSessions[T]) GetSession(ctx context.Context, provider *Record, bui
 	if provider == nil {
 		return zero, errors.New("provider is nil")
 	}
-	if provider.Platform != PlatformQoder || provider.Type != ProviderTypeCosy {
+	if provider.Platform != capability.PlatformQoder || provider.Type != capability.ProviderTypeCosy {
 		return zero, errors.New("not a qoder cosy provider")
 	}
 

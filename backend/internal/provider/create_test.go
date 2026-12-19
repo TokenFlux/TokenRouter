@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // createSnapshotStore records conditional privacy writes for postcreation
@@ -53,7 +55,7 @@ func TestCreatePrivacyTaskHasIndependentReturnSnapshot(t *testing.T) {
 		Credentials: CreateCredentialHooks{Validate: func(context.Context, *Record) error { return nil }},
 		Privacy:     privacy, Background: func(_ string, fn func()) bool { task = fn; return true }, Error: func(string, ...any) {},
 	})
-	result, err := admin.CreateProvider(context.Background(), &CreateProviderInput{Name: "snapshot", Platform: PlatformAntigravity, Type: ProviderTypeOAuth, Credentials: map[string]any{"access_token": "fixture"}})
+	result, err := admin.CreateProvider(context.Background(), &CreateProviderInput{Name: "snapshot", Platform: capability.PlatformAntigravity, Type: capability.ProviderTypeOAuth, Credentials: map[string]any{"access_token": "fixture"}})
 	require.NoError(t, err)
 	require.NotNil(t, task)
 	require.Empty(t, result.Extra)
@@ -72,8 +74,8 @@ func TestAdminServiceCreateProviderDiscardsDeprecatedLongContextBillingExtra(t *
 
 	provider, err := svc.CreateProvider(context.Background(), &CreateProviderInput{
 		Name:        "openai-provider",
-		Platform:    PlatformOpenAI,
-		Type:        ProviderTypeAPIKey,
+		Platform:    capability.PlatformOpenAI,
+		Type:        capability.ProviderTypeAPIKey,
 		Credentials: map[string]any{"api_key": "test"},
 		Extra:       map[string]any{"openai_long_context_billing_enabled": "malformed", "preserved": true},
 	})

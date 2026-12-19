@@ -4,13 +4,16 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // TestBalanceAlertConfiguration checks saved defaults, invalid inputs, and wallet eligibility.
 // It keeps fractional thresholds valid while rejecting malformed policies before any
 // provider is persisted or a periodic query can be scheduled.
 func TestBalanceAlertConfiguration(t *testing.T) {
-	p := &Record{Type: ProviderTypeAPIKey, Platform: PlatformDeepseek}
+	p := &Record{Type: capability.ProviderTypeAPIKey, Platform: capability.PlatformDeepseek}
 	c, err := BalanceAlertConfiguration(p)
 	require.NoError(t, err)
 	require.Equal(t, BalanceAlertConfig{Threshold: 1000, IntervalMinutes: 60}, c)
@@ -22,10 +25,10 @@ func TestBalanceAlertConfiguration(t *testing.T) {
 	p.Extra = map[string]any{UpstreamBalanceAlertExtraKey: BalanceAlertConfig{Enabled: true, Threshold: 1000.5, IntervalMinutes: 5, RecipientEmail: "alerts@example.com"}}
 	_, err = BalanceAlertConfiguration(p)
 	require.NoError(t, err)
-	p.Type = ProviderTypeOAuth
+	p.Type = capability.ProviderTypeOAuth
 	_, err = BalanceAlertConfiguration(p)
 	require.Error(t, err)
-	p.Type, p.Platform = ProviderTypeAPIKey, PlatformKimi
+	p.Type, p.Platform = capability.ProviderTypeAPIKey, capability.PlatformKimi
 	p.Credentials = map[string]any{"provider_mode": "coding"}
 	_, err = BalanceAlertConfiguration(p)
 	require.Error(t, err)
@@ -36,7 +39,7 @@ func TestBalanceAlertConfiguration(t *testing.T) {
 // invalid replacements are rejected before storage can persist them.
 func TestBalanceAlertConfigurationMerge(t *testing.T) {
 	c := BalanceAlertConfig{Enabled: true, Threshold: 1000, IntervalMinutes: 60, RecipientEmail: "alerts@example.com"}
-	current := &Record{Type: ProviderTypeAPIKey, Platform: PlatformDeepseek, Extra: map[string]any{UpstreamBalanceAlertExtraKey: c}}
+	current := &Record{Type: capability.ProviderTypeAPIKey, Platform: capability.PlatformDeepseek, Extra: map[string]any{UpstreamBalanceAlertExtraKey: c}}
 	desired := CloneRecord(current)
 	desired.Extra = map[string]any{"quota_limit": 100}
 	merged, err := ApplyConfigurationChange(current, desired, ConfigurationChange{Fields: ConfigExtra, PreserveExtraKeys: []string{UpstreamBalanceAlertExtraKey}})
@@ -54,9 +57,9 @@ func TestBalanceAlertConfigurationMerge(t *testing.T) {
 // adapter and keeps the administrator's threshold and delivery settings.
 func TestBalanceAlertConfigurationDerouter(t *testing.T) {
 	p := &Record{
-		Type: ProviderTypeAPIKey, Platform: PlatformAnthropic,
+		Type: capability.ProviderTypeAPIKey, Platform: capability.PlatformAnthropic,
 		Extra: map[string]any{
-			UpstreamUsageQueryExtraKey: map[string]any{"adapter": UpstreamUsageAdapterDerouter},
+			UpstreamUsageQueryExtraKey: map[string]any{"adapter": usageview.UpstreamUsageAdapterDerouter},
 			UpstreamBalanceAlertExtraKey: map[string]any{
 				"enabled": true, "threshold": 100.0, "interval_minutes": 60, "recipient_email": "ops@example.com",
 			},

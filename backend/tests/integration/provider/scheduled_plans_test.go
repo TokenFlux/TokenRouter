@@ -12,6 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	providerpostgres "github.com/TokenFlux/TokenRouter/internal/provider/postgres"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // Scheduled provider tests store the next cron occurrence and retain a bounded
@@ -25,7 +26,7 @@ import (
 func TestScheduledPlanStorageContract(t *testing.T) {
 	ctx := context.Background()
 	client := testEntClient(t)
-	row, err := client.Provider.Create().SetName("test-scheduled-fixture").SetPlatform(provider.PlatformOpenAI).SetType(provider.ProviderTypeAPIKey).Save(ctx)
+	row, err := client.Provider.Create().SetName("test-scheduled-fixture").SetPlatform(capability.PlatformOpenAI).SetType(capability.ProviderTypeAPIKey).Save(ctx)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, client.Provider.DeleteOneID(row.ID).Exec(context.Background())) })
 	plans := providerpostgres.NewScheduledTestPlanRepository(integrationDB)

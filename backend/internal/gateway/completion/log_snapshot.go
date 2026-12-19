@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/querycache"
+	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
 // log_snapshot.go wraps usage writers with mutable-row cloning for each storage
@@ -43,7 +44,7 @@ func SnapshotLogWriter(repo LogWriter) LogWriter {
 // The repository determines deduplication and errors. Callers leave the input
 // unchanged while cloning reads it, supply acyclic row data, and treat retained
 // unexported references as immutable.
-func (w snapshotLogWriter) Create(ctx context.Context, row *UsageLog) (bool, error) {
+func (w snapshotLogWriter) Create(ctx context.Context, row *usage.UsageLog) (bool, error) {
 	return w.repo.Create(ctx, querycache.Clone(row))
 }
 
@@ -51,6 +52,6 @@ func (w snapshotLogWriter) Create(ctx context.Context, row *UsageLog) (bool, err
 // The delegate controls queue acceptance and errors; a rejected call can therefore
 // be retried from the recorder's separately retained row. Inputs must be acyclic
 // and stable during cloning, with retained unexported references treated as immutable.
-func (w snapshotBestEffortLogWriter) CreateBestEffort(ctx context.Context, row *UsageLog) error {
+func (w snapshotBestEffortLogWriter) CreateBestEffort(ctx context.Context, row *usage.UsageLog) error {
 	return w.best.CreateBestEffort(ctx, querycache.Clone(row))
 }

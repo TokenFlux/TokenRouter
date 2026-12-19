@@ -158,7 +158,7 @@ func (r *bulkUpdateProbeProviderRepo) GetByID(ctx context.Context, id int64) (*p
 	defer r.mu.Unlock()
 	provider := r.providers[id]
 	if provider == nil {
-		return nil, providercore.ErrProviderNotFound
+		return nil, billing.ErrProviderNotFound
 	}
 	copy := *provider
 	return &copy, nil

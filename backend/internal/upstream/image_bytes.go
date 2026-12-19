@@ -68,9 +68,6 @@ type ImageResponse struct {
 	HasUsage           bool   `json:"-"` // includes an explicitly reported zero snapshot
 }
 
-// ImageOutput is shared with bounded image decoders and creative jobs.
-type ImageOutput = images.Output
-
 // ReadLimitedBody reads at most limit bytes from a nonnil reader into new
 // storage. Nonpositive limits select sixty-four MiB; reaching the limit
 // returns the prefix successfully, so callers cannot infer truncation from the
@@ -127,10 +124,10 @@ func RequireImageCount(expected, completed int) error {
 
 // Decode decodes directly into one bounded file allocation. Encoded length
 // excludes CR/LF and padding; decoding still checks the complete final quantum.
-func (r *ImageResponse) Decode(encoded []byte) (ImageOutput, error) {
+func (r *ImageResponse) Decode(encoded []byte) (images.Output, error) {
 	length, err := r.CheckEncoded(encoded)
 	if err != nil {
-		return ImageOutput{}, err
+		return images.Output{}, err
 	}
 	codec := base64.RawStdEncoding
 	if bytes.HasSuffix(bytes.TrimRight(encoded, "\r\n"), []byte("=")) {
@@ -143,14 +140,14 @@ func (r *ImageResponse) Decode(encoded []byte) (ImageOutput, error) {
 	if err == nil {
 		count, tailErr := decoder.Read(extra[:])
 		if count != 0 || !errors.Is(tailErr, io.EOF) {
-			return ImageOutput{}, InvalidImageOutput("Upstream image data is not valid Base64")
+			return images.Output{}, InvalidImageOutput("Upstream image data is not valid Base64")
 		}
 	}
 	r.DecodedBytes = int64(n)
 	if err != nil || n == 0 {
-		return ImageOutput{}, InvalidImageOutput("Upstream image data is not valid Base64")
+		return images.Output{}, InvalidImageOutput("Upstream image data is not valid Base64")
 	}
-	return ImageOutput{Bytes: dst, Mime: SniffImageMIME(dst)}, nil
+	return images.Output{Bytes: dst, Mime: SniffImageMIME(dst)}, nil
 }
 
 // ImageDimensions reads a static image header without expanding its pixels.
@@ -172,22 +169,22 @@ func ImageDimensions(data []byte, mime string) (int, int, error) {
 // DecodeOutput accepts only recognized files with a readable header and a
 // bounded container. It never allocates a pixel buffer. Static terminators
 // detect truncated transfers even when their headers have arrived intact.
-func (r *ImageResponse) DecodeOutput(encoded []byte) (ImageOutput, error) {
+func (r *ImageResponse) DecodeOutput(encoded []byte) (images.Output, error) {
 	file, err := r.Decode(encoded)
 	if err != nil {
-		return ImageOutput{}, err
+		return images.Output{}, err
 	}
 	return r.ValidateOutput(file.Bytes)
 }
 
 // ValidateOutput checks downloaded and inline bytes under the same budget
 // without a second Base64 representation or an expanded pixel buffer.
-func (r *ImageResponse) ValidateOutput(data []byte) (ImageOutput, error) {
+func (r *ImageResponse) ValidateOutput(data []byte) (images.Output, error) {
 	r.DecodedBytes = int64(len(data))
 	if r.DecodedBytes > r.OutputLimitBytes {
-		return ImageOutput{}, &ImageFailure{Code: ImageOutputTooLarge, Stage: "decode", Message: "Generated image exceeds the file size limit"}
+		return images.Output{}, &ImageFailure{Code: ImageOutputTooLarge, Stage: "decode", Message: "Generated image exceeds the file size limit"}
 	}
-	file := ImageOutput{Bytes: data, Mime: SniffImageMIME(data)}
+	file := images.Output{Bytes: data, Mime: SniffImageMIME(data)}
 	complete := false
 	switch file.Mime {
 	case "image/png":
@@ -199,7 +196,7 @@ func (r *ImageResponse) ValidateOutput(data []byte) (ImageOutput, error) {
 	case "image/gif":
 		metadata, err := protocol.ParseGIFMetadata(data)
 		if err != nil {
-			return ImageOutput{}, InvalidImageOutput("Upstream returned an incomplete GIF")
+			return images.Output{}, InvalidImageOutput("Upstream returned an incomplete GIF")
 		}
 		file.Size = fmt.Sprintf("%dx%d", metadata.Width, metadata.Height)
 		file.FrameCount = metadata.FrameCount
@@ -207,7 +204,7 @@ func (r *ImageResponse) ValidateOutput(data []byte) (ImageOutput, error) {
 	}
 	width, height, err := ImageDimensions(data, file.Mime)
 	if !complete || err != nil || width <= 0 || height <= 0 {
-		return ImageOutput{}, InvalidImageOutput("Upstream returned invalid image data")
+		return images.Output{}, InvalidImageOutput("Upstream returned invalid image data")
 	}
 	file.Size = fmt.Sprintf("%dx%d", width, height)
 	return file, nil

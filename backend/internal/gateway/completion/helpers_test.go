@@ -5,9 +5,9 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/provider"
-	"github.com/TokenFlux/TokenRouter/internal/routing"
 	routingtestkit "github.com/TokenFlux/TokenRouter/internal/routing/testkit"
 )
 
@@ -22,8 +22,8 @@ func i64p(v int64) *int64 {
 func newOpenAIImageConfigPricingResolverForTest(t *testing.T, groupID int64, model string, price float64) *billing.PriceResolver {
 	t.Helper()
 	cache := routingtestkit.NewModelConfigData()
-	cache.Prices[routingtestkit.ModelKey{GroupID: groupID, Model: model}] = &routing.ModelPricingEntry{
-		BillingMode:     routing.BillingModeImage,
+	cache.Prices[routingtestkit.ModelKey{GroupID: groupID, Model: model}] = &pricing.ModelPricingEntry{
+		BillingMode:     pricing.BillingModeImage,
 		PerRequestPrice: &price,
 	}
 	cache.ByGroup[groupID] = &routingtestkit.Configuration{ID: groupID, Status: billing.StatusActive}

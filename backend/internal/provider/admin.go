@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -21,9 +20,8 @@ import (
 // when those writes become durable.
 
 var (
-	// Administration reuses billing's missing-provider error and defines distinct
-	// input and proxy-state errors so callers can classify management failures.
-	ErrProviderNotFound      = billing.ErrProviderNotFound
+	// Administration defines distinct input and proxy-state errors so callers
+	// can classify management failures.
 	ErrProviderNilInput      = apperror.BadRequest("PROVIDER_NIL_INPUT", "provider input cannot be nil")
 	ErrProviderNotInFallback = apperror.BadRequest("PROVIDER_NOT_IN_FALLBACK", "provider is not in proxy fallback state")
 )

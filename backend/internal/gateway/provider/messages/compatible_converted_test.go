@@ -20,7 +20,6 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -38,7 +37,7 @@ type anthropicConvertedTestSink struct {
 type fakeConvertedAnthropicPorts struct {
 	profile       gatewayprovider.MessagesProfile // provider profile snapshot
 	upstreamModel string                          // mapped upstream model returned by UpstreamModel
-	dialect       convert.Dialect                 // target dialect returned by ResolveAnthropicDialect
+	dialect       ir.Dialect                      // target dialect returned by ResolveAnthropicDialect
 	passback      bool                            // whether passback signature stripping applies
 	force1h       bool                            // whether CacheTTL rewrites ephemeral markers to 1h
 	missingAPIKey bool                            // return empty api_key when true
@@ -78,13 +77,13 @@ func (f *fakeConvertedAnthropicPorts) UpstreamModel(model string) string {
 }
 
 // ResolveAnthropicDialect returns the configured dialect and passback flag.
-func (f *fakeConvertedAnthropicPorts) ResolveAnthropicDialect(context.Context, string, []byte) (convert.Dialect, bool, error) {
+func (f *fakeConvertedAnthropicPorts) ResolveAnthropicDialect(context.Context, string, []byte) (ir.Dialect, bool, error) {
 	return f.dialect, f.passback, nil
 }
 
 // ConversionRuntime returns convert.DefaultRuntime for deterministic exchange IDs and clocks.
-func (*fakeConvertedAnthropicPorts) ConversionRuntime() convert.Runtime {
-	return convert.DefaultRuntime()
+func (*fakeConvertedAnthropicPorts) ConversionRuntime() ir.Runtime {
+	return ir.DefaultRuntime()
 }
 
 // SourceError records the client source protocol and HTTP status code on f.
@@ -259,8 +258,8 @@ func TestForwardConvertedAnthropic_OrderCacheTTLSigRetryAndCarrierDispatch(t *te
 		ports := &fakeConvertedAnthropicPorts{
 			profile:       gatewayprovider.MessagesProfile{Profile: gatewayprovider.Profile{Platform: "opencode", OAuth: true}, ID: 91},
 			upstreamModel: "claude-opus-4-6",
-			dialect: convert.Dialect{
-				Tools:            convert.ToolSupportFunction,
+			dialect: ir.Dialect{
+				Tools:            ir.ToolSupportFunction,
 				ToolNameMaxBytes: 128,
 				ReplayScheme:     ir.SchemeAnthropic,
 				DropTemperature:  true,
@@ -323,10 +322,10 @@ func TestForwardConvertedAnthropic_OrderCacheTTLSigRetryAndCarrierDispatch(t *te
 		ports := &fakeConvertedAnthropicPorts{
 			profile:       gatewayprovider.MessagesProfile{Profile: gatewayprovider.Profile{Platform: "deepseek"}, ID: 92},
 			upstreamModel: "deepseek-reasoner",
-			dialect: convert.Dialect{
-				Tools:            convert.ToolSupportFunction,
+			dialect: ir.Dialect{
+				Tools:            ir.ToolSupportFunction,
 				ToolNameMaxBytes: 128,
-				ReasoningHistory: convert.HistoryToolTurns,
+				ReasoningHistory: ir.HistoryToolTurns,
 				DropTemperature:  true,
 			},
 			passback: true,
@@ -346,8 +345,8 @@ func TestForwardConvertedAnthropic_OrderCacheTTLSigRetryAndCarrierDispatch(t *te
 		ports := &fakeConvertedAnthropicPorts{
 			profile:       gatewayprovider.MessagesProfile{Profile: gatewayprovider.Profile{Platform: "kimi"}, ID: 93},
 			upstreamModel: "kimi-k2.5",
-			dialect: convert.Dialect{
-				Tools:            convert.ToolSupportFunction,
+			dialect: ir.Dialect{
+				Tools:            ir.ToolSupportFunction,
 				ToolNameMaxBytes: 128,
 			},
 		}

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"sync"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/search/contract"
 )
 
 // Quota fixtures can increment usage and then report an uncertain result,
@@ -41,8 +43,8 @@ type quotaFixture struct {
 // Search returns a new empty successful response for every fixture call. It
 // ignores context, supplier settings, and query input so Manager tests exercise
 // their own reservation and publication paths.
-func (noSearchExecutor) Search(context.Context, ProviderConfig, SearchRequest) (*SearchResponse, error) {
-	return &SearchResponse{}, nil
+func (noSearchExecutor) Search(context.Context, contract.ProviderConfig, contract.SearchRequest) (*contract.SearchResponse, error) {
+	return &contract.SearchResponse{}, nil
 }
 
 // IsProxyError reports false for every error passed to the inert executor.

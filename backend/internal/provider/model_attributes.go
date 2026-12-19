@@ -5,6 +5,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/provider/qodermodel"
 )
@@ -79,7 +80,7 @@ func (r *Record) ModelAttributeRoute(model, clientProtocol, upstreamProtocol str
 	// setting to choose Chat-specific interpretation; the default is Responses,
 	// which leaves Ollama handling inactive for that route.
 	if upstreamProtocol == "" {
-		chat = ResolveUpstreamTextProtocol(r.Extra, TextProtocolResponses) == TextProtocolChatCompletions
+		chat = ResolveUpstreamTextProtocol(r.Extra, openai.TextProtocolResponses) == openai.TextProtocolChatCompletions
 	}
 	if r.Platform == "openai" && r.Type == "apikey" && chat {
 		target.Ollama = egress.IsOllamaCloudBaseURL(target.BaseURL)

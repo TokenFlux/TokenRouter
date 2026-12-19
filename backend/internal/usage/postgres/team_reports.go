@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 
+	infrapostgres "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/team"
+	"github.com/TokenFlux/TokenRouter/internal/usage"
 	"github.com/TokenFlux/TokenRouter/internal/usage/postgres/query"
 )
 
@@ -37,7 +39,7 @@ func (r *Store) teamReportSource(ctx context.Context, teamID int64, request team
 	if r.preAggregation == nil || !r.preAggregation.UsageEnabled(ctx) {
 		return query.TeamReportSource{}, false, nil
 	}
-	filters := UsageLogFilters{TeamID: teamID}
+	filters := usage.UsageLogFilters{TeamID: teamID}
 	if request.ActorUserID != nil {
 		filters.UserID = *request.ActorUserID
 	}
@@ -52,7 +54,7 @@ func (r *Store) teamReportSource(ctx context.Context, teamID int64, request team
 	// under these same filters so report history begins with data still retained.
 	where, args := query.TeamUsageWhere(teamID, request)
 	var oldest sql.NullTime
-	if err := scanSingleRow(ctx, r.sql, "SELECT MIN(ul.created_at) FROM usage_logs ul WHERE "+where, args, &oldest); err != nil {
+	if err := infrapostgres.ScanSingleRow(ctx, r.sql, "SELECT MIN(ul.created_at) FROM usage_logs ul WHERE "+where, args, &oldest); err != nil {
 		return query.TeamReportSource{}, false, err
 	}
 	if !oldest.Valid {

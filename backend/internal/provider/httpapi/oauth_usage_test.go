@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
@@ -66,7 +67,7 @@ func TestPassiveUsageEndpointNeverSelectsActiveMaintenance(t *testing.T) {
 	reader := passiveUsageReader{row}
 	cache := provider.NewOAuthUsageCache()
 	stats := provider.NewLocalUsageStatistics(reader, cache, provider.LocalUsageStatisticsOptions{Now: time.Now, Today: time.Now, Log: func(string, ...any) {}})
-	core := provider.NewOAuthUsageService(reader, cache, stats, provider.OAuthUsageOptions{Anthropic: func(context.Context, *provider.Record) (*provider.ClaudeUsageResponse, error) {
+	core := provider.NewOAuthUsageService(reader, cache, stats, provider.OAuthUsageOptions{Anthropic: func(context.Context, *provider.Record) (*anthropic.ClaudeUsageResponse, error) {
 		activeCalls++
 		return nil, nil
 	}})

@@ -12,6 +12,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	infrapostgres "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -24,22 +25,22 @@ import (
 // persisted analytics buckets and live_watermark immediately after the range
 // query completes and before today's query executes.
 type rangeAdvanceExecutor struct {
-	base                  sqlExecutor // underlying transaction SQL executor
-	rangeQuerySubstring   string      // SQL substring identifying the range query
-	onAfterRangeCompleted func()      // one-shot hook run after range rows close
-	sawRange              bool        // records whether the range query started
-	advanced              bool        // ensures onAfterRangeCompleted runs once
+	base                  infrapostgres.Executor // underlying transaction SQL executor
+	rangeQuerySubstring   string                 // SQL substring identifying the range query
+	onAfterRangeCompleted func()                 // one-shot hook run after range rows close
+	sawRange              bool                   // records whether the range query started
+	advanced              bool                   // ensures onAfterRangeCompleted runs once
 }
 
 // stateReadAdvanceExecutor wraps sqlExecutor to advance persisted hourly
 // buckets and live_watermark immediately after a target state-read count
 // completes and right before the subsequent summary SQL executes.
 type stateReadAdvanceExecutor struct {
-	base               sqlExecutor // underlying transaction SQL executor
-	advanceAfterReads  int         // 1-based state query count that arms the hook
-	onBeforeNextQuery  func()      // one-shot hook run right before the next query
-	observedStateReads int         // completed state queries observed so far
-	advanced           bool        // ensures onBeforeNextQuery runs once
+	base               infrapostgres.Executor // underlying transaction SQL executor
+	advanceAfterReads  int                    // 1-based state query count that arms the hook
+	onBeforeNextQuery  func()                 // one-shot hook run right before the next query
+	observedStateReads int                    // completed state queries observed so far
+	advanced           bool                   // ensures onBeforeNextQuery runs once
 }
 
 // ExecContext delegates statement execution unchanged to the base executor.

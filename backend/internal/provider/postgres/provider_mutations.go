@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	acctcore "github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
@@ -74,7 +75,7 @@ func (r *ProviderStore) updateProvider(ctx context.Context, provider *acctcore.R
 
 	updated, err := r.updateLockedProvider(ctx, client, provider, change)
 	if err != nil {
-		return translatePersistenceError(err, acctcore.ErrProviderNotFound, nil)
+		return translatePersistenceError(err, billing.ErrProviderNotFound, nil)
 	}
 	// Save the event on the same client after the locked configuration write;
 	// failure rejects a locally owned transaction before any snapshot callback can run.
@@ -228,7 +229,7 @@ func (r *ProviderStore) LockAndMergeProviderManagedExtra(ctx context.Context, cl
 		if err := rows.Err(); err != nil {
 			return nil, err
 		}
-		return nil, acctcore.ErrProviderNotFound
+		return nil, billing.ErrProviderNotFound
 	}
 
 	var (
@@ -398,7 +399,7 @@ func (r *ProviderStore) UpdateCredentials(ctx context.Context, id int64, credent
 		return err
 	}
 	if affected == 0 {
-		return acctcore.ErrProviderNotFound
+		return billing.ErrProviderNotFound
 	}
 	// Enlist credential publication with the replacement so a locally owned rollback
 	// also restores any observations removed by the identity comparison in SQL.

@@ -62,8 +62,3 @@ func IsNewMetadataFormatVersion(version string) bool {
 	}
 	return clientmeta.CompareVersions(version, NewMetadataFormatMinVersion) >= 0
 }
-
-// ExtractCLIVersion returns release components from a leading case-insensitive
-// Claude CLI User-Agent. A trailing suffix can remain after the matched
-// components, and unmatched input returns an empty string.
-func ExtractCLIVersion(ua string) string { return clientmeta.ExtractClaudeCLIVersion(ua) }

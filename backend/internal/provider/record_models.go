@@ -5,6 +5,7 @@ import (
 	"maps"
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
 )
 
@@ -60,14 +61,6 @@ func StringMappingFromRaw(raw any) map[string]string {
 	default:
 		return nil
 	}
-}
-
-// ResolveRequestedModelInMapping delegates exact and trailing-wildcard lookup
-// to modelmap.Resolve. Exact keys win, wildcard matches use the longest pattern
-// with lexical ties, and an unmatched request returns its model with matched
-// false.
-func ResolveRequestedModelInMapping(mapping map[string]string, requestedModel string) (mappedModel string, matched bool) {
-	return modelmap.Resolve(mapping, requestedModel)
 }
 
 // ExtractFinalModelWhitelist derives the legacy whitelist from exact identity
@@ -155,7 +148,7 @@ func ResolveFinalModelWhitelist(platform string, credentials map[string]any, map
 			return ExtractExplicitFinalModelWhitelist(rawWhitelist), true
 		}
 	}
-	if platform == PlatformQoder {
+	if platform == capability.PlatformQoder {
 		return nil, false
 	}
 	return ExtractFinalModelWhitelist(mapping), false
@@ -224,7 +217,7 @@ func (r *Record) ResolveCompactMappedModel(requestedModel string) (mappedModel s
 	if len(mapping) == 0 {
 		return requestedModel, false
 	}
-	if mappedModel, matched := ResolveRequestedModelInMapping(mapping, requestedModel); matched {
+	if mappedModel, matched := modelmap.Resolve(mapping, requestedModel); matched {
 		return mappedModel, true
 	}
 	return requestedModel, false

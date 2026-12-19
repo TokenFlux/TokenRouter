@@ -16,6 +16,15 @@ import (
 // value. Consumers therefore choose the policy or display fields appropriate to
 // their operation.
 
+// Group scheduler names select basic or advanced provider ordering after
+// admission checks complete.
+const (
+	// GroupSchedulerTypeBasic selects basic provider ordering.
+	GroupSchedulerTypeBasic GroupSchedulerType = "basic"
+	// GroupSchedulerTypeAdvanced selects the shared advanced scoring rules.
+	GroupSchedulerTypeAdvanced GroupSchedulerType = "advanced"
+)
+
 // GroupConfig contains persisted group policy and query-specific display
 // information. CloneGroupConfig detaches its declared collections and optional
 // scalar pointers for retained snapshots; nested feature values follow
@@ -40,7 +49,7 @@ type GroupConfig struct {
 	// scheduling. Unset pointer fields inherit gateway settings; validated
 	// supplied values, including false and permitted zeros, take precedence during
 	// parameter merging.
-	AdvancedSchedulerOverrides GroupAdvancedSchedulerOverrides
+	AdvancedSchedulerOverrides policy.GroupAdvancedSchedulerOverrides
 	DisplayBrand               string  // administrator-selected display brand
 	RateMultiplier             float64 // group user-price multiplier
 	IsExclusive                bool    // restricted group access flag
@@ -162,10 +171,6 @@ type GroupConfig struct {
 	ActiveProviderCount      int64     // active associated provider count
 	RateLimitedProviderCount int64     // rate-limited associated provider count
 }
-
-// GroupAdvancedSchedulerOverrides aliases the scheduler policy's optional group
-// parameter overrides.
-type GroupAdvancedSchedulerOverrides = policy.GroupAdvancedSchedulerOverrides
 
 // GroupAvailabilityProbeConfig records the model, schedule, and attempt budget
 // for probes.

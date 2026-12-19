@@ -11,6 +11,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/images"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/gemini/codeassist"
@@ -36,14 +37,14 @@ type ImageSemanticError struct {
 // ImageExchangeResult pairs decoded image outputs with observed token usage and
 // upstream response metadata from one Gemini image attempt.
 type ImageExchangeResult struct {
-	Outputs      []upstream.ImageOutput // selected zero-indexed decoded image result
-	Usage        *protocol.TokenUsage   // extracted six-bucket Gemini usageMetadata counters
-	ModelVersion string                 // upstream modelVersion string when present
-	RequestID    string                 // upstream correlation header value when present
-	TargetURL    string                 // resolved outbound generation endpoint URL
-	StatusCode   int                    // observed HTTP response status code
-	Headers      http.Header            // cloned upstream HTTP response headers
-	ErrorBody    []byte                 // bounded response body retained on HTTP status >= 400
+	Outputs      []images.Output      // selected zero-indexed decoded image result
+	Usage        *protocol.TokenUsage // extracted six-bucket Gemini usageMetadata counters
+	ModelVersion string               // upstream modelVersion string when present
+	RequestID    string               // upstream correlation header value when present
+	TargetURL    string               // resolved outbound generation endpoint URL
+	StatusCode   int                  // observed HTTP response status code
+	Headers      http.Header          // cloned upstream HTTP response headers
+	ErrorBody    []byte               // bounded response body retained on HTTP status >= 400
 }
 
 // ImageOptions supplies image endpoint selection, credentials, transport, and
@@ -83,7 +84,7 @@ func (e *ImageSemanticError) Error() string {
 
 // parseImageOutputs visits non-thought images from the end. A later malformed
 // part must not displace an earlier usable result or retain every decoded file.
-func parseImageOutputs(body []byte, httpError func(int, string) error, response *upstream.ImageResponse) ([]upstream.ImageOutput, error) {
+func parseImageOutputs(body []byte, httpError func(int, string) error, response *upstream.ImageResponse) ([]images.Output, error) {
 	root, err := wirejson.Fields(body, "candidates", "error")
 	if err != nil {
 		return nil, upstream.InvalidImageResponse("gemini upstream returned malformed or truncated JSON")
@@ -134,7 +135,7 @@ func parseImageOutputs(body []byte, httpError func(int, string) error, response 
 			invalid = err
 			continue
 		}
-		return []upstream.ImageOutput{decoded}, nil
+		return []images.Output{decoded}, nil
 	}
 	if invalid != nil {
 		return nil, invalid

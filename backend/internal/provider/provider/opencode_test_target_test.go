@@ -18,6 +18,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // opencode_test_target_test.go exercises OpenCode probe selection and captures
@@ -78,7 +79,7 @@ func (s *openCodeProbeSink) Emit(_ context.Context, event provider.TestEvent) er
 // unavailable native executors. Every invalid request produces an error event
 // before any executor is invoked or credentials could be sent upstream.
 func TestOpenCodeProbeRejectsUnknownAndConflictingRoutes(t *testing.T) {
-	record := &provider.Record{Platform: provider.PlatformOpenCode, Type: provider.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "test", "opencode_model_protocols": map[string]any{"payg": map[string]any{"custom": "openai_chat_completions"}}}}
+	record := &provider.Record{Platform: capability.PlatformOpenCode, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "test", "opencode_model_protocols": map[string]any{"payg": map[string]any{"custom": "openai_chat_completions"}}}}
 	target := openCodeTestTarget{record: record}
 	for _, request := range []provider.PreparedTestRequest{
 		{TestRequest: provider.TestRequest{Model: "unknown"}},
@@ -98,7 +99,7 @@ func TestOpenCodeProbeRejectsUnknownAndConflictingRoutes(t *testing.T) {
 // selected during validation, including for probes without a group route.
 func TestOpenCodeProbeGeminiWildcardKeepsValidatedModel(t *testing.T) {
 	transport := &openCodeProbeTransport{response: "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hello\"}]},\"finishReason\":\"STOP\"}]}\n\n"}
-	record := &provider.Record{ID: 9, Platform: provider.PlatformOpenCode, Type: provider.ProviderTypeAPIKey, Credentials: map[string]any{
+	record := &provider.Record{ID: 9, Platform: capability.PlatformOpenCode, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{
 		"api_key": "test-key", "model_mapping": map[string]any{"alias-*": "gemini-2.5-flash"},
 		"opencode_model_protocols": map[string]any{"payg": map[string]any{"gemini-2.5-flash": "gemini_generate_content"}},
 	}}
@@ -167,7 +168,7 @@ func TestOpenCodeProbeNativeProtocolsKeepOneMappedIdentity(t *testing.T) {
 				}
 				t.Run(name, func(t *testing.T) {
 					transport := &openCodeProbeTransport{response: wire.response}
-					record := &provider.Record{ID: 8, Platform: provider.PlatformOpenCode, Type: provider.ProviderTypeAPIKey, Credentials: map[string]any{
+					record := &provider.Record{ID: 8, Platform: capability.PlatformOpenCode, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{
 						"api_key": " fixture-key \n", "model_mapping": alias.mapping,
 						"header_override_enabled":  true,
 						"opencode_model_protocols": map[string]any{"payg": map[string]any{wire.model: string(wire.id), "model-c": "systemone"}},
@@ -238,7 +239,7 @@ func TestOpenCodeProbeNativeProtocolsKeepOneMappedIdentity(t *testing.T) {
 // inline image and accepts a Box answer whose confidence is explicitly unknown.
 func TestOpenCodeSystemOneImages(t *testing.T) {
 	transport := &openCodeProbeTransport{response: `{"model":"jev-1.14.0","answers":{"target":{"type":"box","box":{"top":0,"bottom":1,"left":0,"right":1},"confidence":null}},"usage":{"input_tokens":2,"output_tokens":0}}`}
-	record := &provider.Record{ID: 8, Platform: provider.PlatformOpenCode, Type: provider.ProviderTypeAPIKey, Credentials: map[string]any{
+	record := &provider.Record{ID: 8, Platform: capability.PlatformOpenCode, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{
 		"api_key": "test-key", "opencode_model_protocols": map[string]any{"payg": map[string]any{"jev-latest": "systemone"}},
 	}}
 	executor := &NativeProtocolTest{Transport: transport, ValidateURL: func(raw string) (string, error) { return raw, nil }}
@@ -260,7 +261,7 @@ func TestOpenCodeProbeFailureAndCancellationKeepsOneRun(t *testing.T) {
 	for _, mode := range []string{"upstream-error", "cancelled", "during-send", "sink-error"} {
 		t.Run(mode, func(t *testing.T) {
 			transport := &openCodeProbeTransport{status: http.StatusTooManyRequests, response: "limited"}
-			record := &provider.Record{Platform: provider.PlatformOpenCode, Type: provider.ProviderTypeAPIKey, Credentials: map[string]any{
+			record := &provider.Record{Platform: capability.PlatformOpenCode, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{
 				"api_key": "key", "opencode_model_protocols": map[string]any{"payg": map[string]any{"probe": "gemini_generate_content"}},
 			}}
 			target := openCodeTestTarget{record: record, executor: &NativeProtocolTest{Transport: transport, ValidateURL: func(raw string) (string, error) { return raw, nil }}}
@@ -311,7 +312,7 @@ func TestOpenCodeProbeFailureAndCancellationKeepsOneRun(t *testing.T) {
 func TestOpenCodeProbePreparationRejectsDisabledAndFailedAttributes(t *testing.T) {
 	for _, disabled := range []bool{false, true} {
 		transport := &openCodeProbeTransport{}
-		record := &provider.Record{Platform: provider.PlatformOpenCode, Type: provider.ProviderTypeAPIKey, Credentials: map[string]any{
+		record := &provider.Record{Platform: capability.PlatformOpenCode, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{
 			"api_key": "key", "opencode_model_protocols": map[string]any{"payg": map[string]any{"probe": "openai_chat_completions"}},
 		}}
 		if disabled {
@@ -346,7 +347,7 @@ func TestOpenCodeProbeUserAgentDefaultsDoesNotInventSession(t *testing.T) {
 		{"", "", "TokenRouter"},
 	} {
 		transport := &openCodeProbeTransport{response: "data: {\"type\":\"response.completed\"}\n\n"}
-		record := &provider.Record{Platform: provider.PlatformOpenCode, Type: provider.ProviderTypeAPIKey, Credentials: map[string]any{
+		record := &provider.Record{Platform: capability.PlatformOpenCode, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{
 			"api_key": "key", "header_override_enabled": true, "header_overrides": map[string]any{"User-Agent": test.configured},
 			"opencode_model_protocols": map[string]any{"payg": map[string]any{"probe": "openai_responses"}},
 		}}
@@ -368,7 +369,7 @@ func TestOpenCodeProbeUnauthorizedRecordsProviderError(t *testing.T) {
 		t.Run(strconv.Itoa(status), func(t *testing.T) {
 			transport := &openCodeProbeTransport{status: status, response: "rejected"}
 			store := &openCodeProbeStore{}
-			record := &provider.Record{ID: 31, Platform: provider.PlatformOpenCode, Type: provider.ProviderTypeAPIKey, Credentials: map[string]any{
+			record := &provider.Record{ID: 31, Platform: capability.PlatformOpenCode, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{
 				"api_key": "key", "opencode_model_protocols": map[string]any{"payg": map[string]any{"probe": "anthropic_messages"}},
 			}}
 			target := openCodeTestTarget{record: record, executor: &NativeProtocolTest{Transport: transport, Store: store, ValidateURL: func(raw string) (string, error) { return raw, nil }}}

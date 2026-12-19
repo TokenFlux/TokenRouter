@@ -27,7 +27,7 @@ func TestEmptyCompletionKeepsOneObservationAndFailure(t *testing.T) {
 		create  func(*gin.Context, *UpstreamErrorProvider, string) *failover.UpstreamFailoverError // matching failure constructor
 		message string                                                                             // expected Ops explanation
 	}{
-		{"chat", NewOpenAISilentRefusalFailoverError, openAISilentRefusalUpstreamMessage},
+		{"chat", NewOpenAISilentRefusalFailoverError, failover.OpenAISilentRefusalUpstreamMessage},
 		{"responses", NewOpenAIResponsesEmptyCompletedFailoverError, openAIResponsesEmptyCompletedMessage},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

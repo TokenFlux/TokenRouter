@@ -14,6 +14,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/google"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // gemini_authorization_test.go exercises Gemini OAuth lifecycle bounds, tier
@@ -152,8 +153,8 @@ func TestGeminiAuthorizationStopBoundsInFlightRefresh(t *testing.T) {
 		authorization.Start()
 		authorization.Start()
 		record := &Record{
-			Platform: PlatformGemini,
-			Type:     ProviderTypeOAuth,
+			Platform: capability.PlatformGemini,
+			Type:     capability.ProviderTypeOAuth,
 			Credentials: map[string]any{
 				"oauth_type":    "code_assist",
 				"refresh_token": "fixture-token",

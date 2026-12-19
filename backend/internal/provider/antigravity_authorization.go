@@ -10,6 +10,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/google"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // antigravity_authorization.go exchanges and refreshes Antigravity credentials
@@ -473,7 +474,7 @@ func IsNonRetryableAntigravityOAuthError(err error) bool {
 // nonblank refresh token while preserving existing stored project_id on
 // transient discovery errors.
 func (s *AntigravityAuthorization) refreshProviderToken(ctx context.Context, provider *Record) (*AntigravityTokenInfo, error) {
-	if provider.Platform != PlatformAntigravity || provider.Type != ProviderTypeOAuth {
+	if provider.Platform != capability.PlatformAntigravity || provider.Type != capability.ProviderTypeOAuth {
 		return nil, fmt.Errorf("provider is not an Antigravity OAuth provider")
 	}
 

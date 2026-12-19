@@ -11,9 +11,11 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/modeldisplay"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
 
 // models_gemini_test.go compares the list and detail paths for projected
@@ -27,7 +29,7 @@ type geminiCompositeAttrRepoStub struct {
 }
 
 // targetDescriptionCatalog exposes the lookup identity in test metadata.
-type targetDescriptionCatalog struct{ ModelsCatalog }
+type targetDescriptionCatalog struct{ modeldisplay.Catalog }
 
 // ForGroups records the requested group ID slice and returns an empty map.
 func (r *geminiCompositeAttrRepoStub) ForGroups(_ context.Context, groupIDs []int64) (map[int64]*routing.ModelAttributeConfig, error) {
@@ -36,8 +38,8 @@ func (r *geminiCompositeAttrRepoStub) ForGroups(_ context.Context, groupIDs []in
 }
 
 // GeminiModel retains the target identity when the public name is rewritten.
-func (targetDescriptionCatalog) GeminiModel(id string, _ bool) GeminiModel {
-	return GeminiModel{Name: "models/" + id, Description: id, DisplayName: id}
+func (targetDescriptionCatalog) GeminiModel(id string, _ bool) modeldisplay.GeminiModel {
+	return modeldisplay.GeminiModel{Name: "models/" + id, Description: id, DisplayName: id}
 }
 
 // TestGeminiCatalogSingleHop tests the actual list and resource handlers.
@@ -79,7 +81,7 @@ func TestGeminiCatalogSingleHop(t *testing.T) {
 // requested name and exact target reach selected resolution; full catalogue
 // resolution stays unused.
 func TestGeminiSingleModelSelectsOnlyBoundTarget(t *testing.T) {
-	group := &routing.Group{ID: 7, Status: "active", AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent}, ModelsListConfig: routing.GroupModelsListConfig{Enabled: true, Models: []string{"known"}}}
+	group := &routing.Group{ID: 7, Status: "active", AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent}, ModelsListConfig: accessview.GroupModelsListConfig{Enabled: true, Models: []string{"known"}}}
 	other := &routing.Group{ID: 8, Status: "active", AllowedProtocols: group.AllowedProtocols}
 	p := &modelsBackendStub{key: &apikey.APIKey{IsComposite: true, User: &identity.User{ID: 1}, ModelMapping: map[string]string{"alias": "known"}, CompositeGroups: []apikey.APIKeyCompositeGroup{{GroupID: 7, Prefix: "chosen", NormalizedPrefix: "chosen", Group: group}, {GroupID: 8, Prefix: "other", NormalizedPrefix: "other", Group: other}}}, byGroup: map[int64]routing.RequestableModelsResult{
 		7: {Models: []routing.RequestableModel{{ID: "known", Protocols: group.AllowedProtocols}, {ID: "hidden", Protocols: group.AllowedProtocols}}},

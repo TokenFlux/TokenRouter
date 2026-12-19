@@ -10,6 +10,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
 
 // group_probe_runner_test.go checks attempt identity, timing, retries, and round admission.
@@ -38,7 +39,7 @@ type mappedProbeExecutor struct {
 // name and selected provider ID.
 func TestGroupProbeAttemptUsesMappedTargetAndRecordsRequestedModel(t *testing.T) {
 	runner := NewGroupAvailabilityProbeRunnerService(nil, mappedProbeExecutor{t: t}, GroupProbeOptions{})
-	result := runner.runProbeAttempt(context.Background(), GroupAvailabilityProbeDueGroup{GroupID: 59}, GroupAvailabilityProbeConfig{
+	result := runner.runProbeAttempt(context.Background(), GroupAvailabilityProbeDueGroup{GroupID: 59}, accessview.GroupAvailabilityProbeConfig{
 		ModelID: "gemini-3.8-flash", Prompt: "hi", UserAgent: "probe-client", Protocol: protocol.ProtocolOpenAIChatCompletions,
 	})
 	require.True(t, result.Success)

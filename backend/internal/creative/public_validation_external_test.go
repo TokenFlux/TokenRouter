@@ -10,6 +10,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	testassert "github.com/TokenFlux/TokenRouter/internal/testutil/assertion"
@@ -169,7 +170,7 @@ func TestValidateCreateParams(t *testing.T) {
 		}}
 		params := validCreateParams()
 		params.Model = "grok-imagine-image-2.0"
-		params.Operation = creative.CreativeOperationInpaint
+		params.Operation = image.OperationInpaint
 		_, err := svc.ValidateCreateParams(context.Background(), 7, &params)
 		require.ErrorIs(t, err, creative.ErrCreativeOperationUnsupported)
 	})
@@ -185,12 +186,12 @@ func TestValidateCreateParams(t *testing.T) {
 		}}
 		params := validCreateParams()
 		params.Model = "grok-imagine-image-2.0"
-		params.Operation = creative.CreativeOperationEdit
-		params.SourceImages = []creative.CreativeInputImage{{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"}}
+		params.Operation = image.OperationEdit
+		params.SourceImages = []image.InputImage{{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"}}
 		_, err := svc.ValidateCreateParams(context.Background(), 7, &params)
 		require.NoError(t, err)
 
-		params.SourceImages = []creative.CreativeInputImage{
+		params.SourceImages = []image.InputImage{
 			{Bytes: makeTestPNG(t, 2, 2), Mime: "image/png"},
 			{Bytes: makeTestPNG(t, 2, 2), Mime: "image/png"},
 			{Bytes: makeTestPNG(t, 2, 2), Mime: "image/png"},
@@ -211,7 +212,7 @@ func TestValidateCreateParams(t *testing.T) {
 	t.Run("非法 MIME", func(t *testing.T) {
 		svc := newCreativeTestService()
 		params := validCreateParams()
-		params.SourceImages = []creative.CreativeInputImage{{Bytes: []byte("not-an-image"), Mime: "image/gif"}}
+		params.SourceImages = []image.InputImage{{Bytes: []byte("not-an-image"), Mime: "image/gif"}}
 		_, err := svc.ValidateCreateParams(context.Background(), 7, &params)
 		require.ErrorIs(t, err, creative.ErrCreativeInvalidMime)
 	})
@@ -220,7 +221,7 @@ func TestValidateCreateParams(t *testing.T) {
 		svc := newCreativeTestService()
 		svc.Options.MaxAssetBytes = 16
 		params := validCreateParams()
-		params.SourceImages = []creative.CreativeInputImage{{Bytes: makeTestPNG(t, 4, 4), Mime: "image/png"}}
+		params.SourceImages = []image.InputImage{{Bytes: makeTestPNG(t, 4, 4), Mime: "image/png"}}
 		_, err := svc.ValidateCreateParams(context.Background(), 7, &params)
 		require.ErrorIs(t, err, creative.ErrCreativeAssetTooLarge)
 	})
@@ -229,7 +230,7 @@ func TestValidateCreateParams(t *testing.T) {
 		svc := newCreativeTestService()
 		svc.Options.MaxTotalInputBytes = 100
 		params := validCreateParams()
-		params.SourceImages = []creative.CreativeInputImage{
+		params.SourceImages = []image.InputImage{
 			{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"},
 			{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"},
 		}
@@ -242,9 +243,9 @@ func TestValidateCreateParams(t *testing.T) {
 		configureOpenAICreativeTestService(svc)
 		params := validCreateParams()
 		params.Model = "gpt-image-2"
-		params.SourceImages = make([]creative.CreativeInputImage, 17)
+		params.SourceImages = make([]image.InputImage, 17)
 		for i := range params.SourceImages {
-			params.SourceImages[i] = creative.CreativeInputImage{Bytes: makeTestPNG(t, 2, 2), Mime: "image/png"}
+			params.SourceImages[i] = image.InputImage{Bytes: makeTestPNG(t, 2, 2), Mime: "image/png"}
 		}
 		_, err := svc.ValidateCreateParams(context.Background(), 7, &params)
 		require.ErrorIs(t, err, creative.ErrCreativeInvalidParams)
@@ -256,8 +257,8 @@ func TestValidateCreateParams(t *testing.T) {
 		params := validCreateParams()
 		params.Model = "gpt-image-2"
 		params.ImageSize = ""
-		params.Operation = creative.CreativeOperationInpaint
-		params.SourceImages = []creative.CreativeInputImage{{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"}}
+		params.Operation = image.OperationInpaint
+		params.SourceImages = []image.InputImage{{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"}}
 		_, err := svc.ValidateCreateParams(context.Background(), 7, &params)
 		require.ErrorIs(t, err, creative.ErrCreativeMaskRequired)
 	})
@@ -265,9 +266,9 @@ func TestValidateCreateParams(t *testing.T) {
 	t.Run("gemini inpaint 直接拒绝", func(t *testing.T) {
 		svc := newCreativeTestService()
 		params := validCreateParams()
-		params.Operation = creative.CreativeOperationInpaint
-		params.SourceImages = []creative.CreativeInputImage{{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"}}
-		params.Mask = &creative.CreativeInputImage{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"}
+		params.Operation = image.OperationInpaint
+		params.SourceImages = []image.InputImage{{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"}}
+		params.Mask = &image.InputImage{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"}
 		_, err := svc.ValidateCreateParams(context.Background(), 7, &params)
 		require.ErrorIs(t, err, creative.ErrCreativeOperationUnsupported)
 	})
@@ -275,9 +276,9 @@ func TestValidateCreateParams(t *testing.T) {
 	t.Run("gemini edit 不接受 mask", func(t *testing.T) {
 		svc := newCreativeTestService()
 		params := validCreateParams()
-		params.Operation = creative.CreativeOperationEdit
-		params.SourceImages = []creative.CreativeInputImage{{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"}}
-		params.Mask = &creative.CreativeInputImage{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"}
+		params.Operation = image.OperationEdit
+		params.SourceImages = []image.InputImage{{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"}}
+		params.Mask = &image.InputImage{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"}
 		_, err := svc.ValidateCreateParams(context.Background(), 7, &params)
 		require.ErrorIs(t, err, creative.ErrCreativeInvalidParams)
 	})
@@ -288,9 +289,9 @@ func TestValidateCreateParams(t *testing.T) {
 		params := validCreateParams()
 		params.Model = "gpt-image-2"
 		params.ImageSize = ""
-		params.Operation = creative.CreativeOperationInpaint
-		params.SourceImages = []creative.CreativeInputImage{{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"}}
-		params.Mask = &creative.CreativeInputImage{Bytes: []byte{0xFF, 0xD8, 0xFF, 0x00}, Mime: "image/jpeg"}
+		params.Operation = image.OperationInpaint
+		params.SourceImages = []image.InputImage{{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"}}
+		params.Mask = &image.InputImage{Bytes: []byte{0xFF, 0xD8, 0xFF, 0x00}, Mime: "image/jpeg"}
 		_, err := svc.ValidateCreateParams(context.Background(), 7, &params)
 		require.ErrorIs(t, err, creative.ErrCreativeMaskRequired)
 	})
@@ -301,9 +302,9 @@ func TestValidateCreateParams(t *testing.T) {
 		params := validCreateParams()
 		params.Model = "gpt-image-2"
 		params.ImageSize = ""
-		params.Operation = creative.CreativeOperationInpaint
-		params.SourceImages = []creative.CreativeInputImage{{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"}}
-		params.Mask = &creative.CreativeInputImage{Bytes: makeTestPNG(t, 16, 16), Mime: "image/png"}
+		params.Operation = image.OperationInpaint
+		params.SourceImages = []image.InputImage{{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"}}
+		params.Mask = &image.InputImage{Bytes: makeTestPNG(t, 16, 16), Mime: "image/png"}
 		_, err := svc.ValidateCreateParams(context.Background(), 7, &params)
 		require.ErrorIs(t, err, creative.ErrCreativeMaskSizeMismatch)
 	})
@@ -314,8 +315,8 @@ func TestValidateCreateParams(t *testing.T) {
 		params := validCreateParams()
 		params.Model = "gpt-image-2"
 		params.ImageSize = ""
-		params.SourceImages = []creative.CreativeInputImage{{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"}}
-		params.Mask = &creative.CreativeInputImage{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"}
+		params.SourceImages = []image.InputImage{{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"}}
+		params.Mask = &image.InputImage{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"}
 		_, err := svc.ValidateCreateParams(context.Background(), 7, &params)
 		require.ErrorIs(t, err, creative.ErrCreativeInvalidParams)
 	})
@@ -323,7 +324,7 @@ func TestValidateCreateParams(t *testing.T) {
 	t.Run("edit 必须带源图", func(t *testing.T) {
 		svc := newCreativeTestService()
 		params := validCreateParams()
-		params.Operation = creative.CreativeOperationEdit
+		params.Operation = image.OperationEdit
 		_, err := svc.ValidateCreateParams(context.Background(), 7, &params)
 		require.ErrorIs(t, err, creative.ErrCreativeInvalidParams)
 	})
@@ -333,10 +334,10 @@ func TestValidateCreateParams(t *testing.T) {
 		configureOpenAICreativeTestService(svc)
 		params := validCreateParams()
 		params.Model = "gpt-image-2"
-		params.Operation = creative.CreativeOperationInpaint
+		params.Operation = image.OperationInpaint
 		params.ImageSize = ""
-		params.SourceImages = []creative.CreativeInputImage{{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"}}
-		params.Mask = &creative.CreativeInputImage{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"}
+		params.SourceImages = []image.InputImage{{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"}}
+		params.Mask = &image.InputImage{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"}
 		validated, err := svc.ValidateCreateParams(context.Background(), 7, &params)
 		require.NoError(t, err)
 		require.Equal(t, "auto", validated.ImageSize)
@@ -358,7 +359,7 @@ func TestValidateCreateParamsCustomDimensionsAndNativeControls(t *testing.T) {
 		{
 			ID:          55,
 			Platform:    capability.PlatformOpenAI,
-			Type:        providercore.ProviderTypeAPIKey,
+			Type:        capability.ProviderTypeAPIKey,
 			Status:      billing.StatusActive,
 			Schedulable: true,
 			Credentials: map[string]any{
@@ -368,7 +369,7 @@ func TestValidateCreateParamsCustomDimensionsAndNativeControls(t *testing.T) {
 		{
 			ID:          56,
 			Platform:    capability.PlatformGemini,
-			Type:        providercore.ProviderTypeAPIKey,
+			Type:        capability.ProviderTypeAPIKey,
 			Status:      billing.StatusActive,
 			Schedulable: true,
 			Credentials: map[string]any{
@@ -377,12 +378,12 @@ func TestValidateCreateParamsCustomDimensionsAndNativeControls(t *testing.T) {
 		},
 	}
 	settings.models = []creative.CreativeModelSetting{
-		{GroupID: 12, Model: "gpt-image-2", Operations: []string{creative.CreativeOperationGenerate, creative.CreativeOperationEdit, creative.CreativeOperationInpaint}},
-		{GroupID: 12, Model: "gpt-image-2.6-flare", Operations: []string{creative.CreativeOperationGenerate, creative.CreativeOperationEdit, creative.CreativeOperationInpaint}},
-		{GroupID: 12, Model: "gpt-image-1", Operations: []string{creative.CreativeOperationGenerate, creative.CreativeOperationEdit}},
-		{GroupID: 12, Model: "dall-e-3", Operations: []string{creative.CreativeOperationGenerate, creative.CreativeOperationEdit}},
-		{GroupID: 12, Model: "gemini-nano-banana-2.1", Operations: []string{creative.CreativeOperationGenerate}},
-		{GroupID: 12, Model: "gemini-nano-banana-3", Operations: []string{creative.CreativeOperationGenerate}},
+		{GroupID: 12, Model: "gpt-image-2", Operations: []string{image.OperationGenerate, image.OperationEdit, image.OperationInpaint}},
+		{GroupID: 12, Model: "gpt-image-2.6-flare", Operations: []string{image.OperationGenerate, image.OperationEdit, image.OperationInpaint}},
+		{GroupID: 12, Model: "gpt-image-1", Operations: []string{image.OperationGenerate, image.OperationEdit}},
+		{GroupID: 12, Model: "dall-e-3", Operations: []string{image.OperationGenerate, image.OperationEdit}},
+		{GroupID: 12, Model: "gemini-nano-banana-2.1", Operations: []string{image.OperationGenerate}},
+		{GroupID: 12, Model: "gemini-nano-banana-3", Operations: []string{image.OperationGenerate}},
 	}
 	svc.ImageUnitPrice = func(context.Context, *creative.GroupView, string, string) (float64, bool) { return 0.04, true }
 
@@ -391,7 +392,7 @@ func TestValidateCreateParamsCustomDimensionsAndNativeControls(t *testing.T) {
 	validated, err := svc.ValidateCreateParams(context.Background(), 7, &creative.CreateCreativeRunParamsPublic{
 		GroupID:   12,
 		Model:     "gpt-image-2",
-		Operation: creative.CreativeOperationGenerate,
+		Operation: image.OperationGenerate,
 		Prompt:    "panoramic studio skyline",
 		Width:     &w,
 		Height:    &h,
@@ -412,7 +413,7 @@ func TestValidateCreateParamsCustomDimensionsAndNativeControls(t *testing.T) {
 		_, err := svc.ValidateCreateParams(context.Background(), 7, &creative.CreateCreativeRunParamsPublic{
 			GroupID:   12,
 			Model:     "gpt-image-2",
-			Operation: creative.CreativeOperationGenerate,
+			Operation: image.OperationGenerate,
 			Prompt:    "invalid bounds probe",
 			Width:     &bw,
 			Height:    &bh,
@@ -424,7 +425,7 @@ func TestValidateCreateParamsCustomDimensionsAndNativeControls(t *testing.T) {
 	dalleValidated, err := svc.ValidateCreateParams(context.Background(), 7, &creative.CreateCreativeRunParamsPublic{
 		GroupID:   12,
 		Model:     "dall-e-3",
-		Operation: creative.CreativeOperationGenerate,
+		Operation: image.OperationGenerate,
 		Prompt:    "oil painting of lighthouse",
 		ImageSize: "1792x1024",
 		Quality:   "hd",
@@ -437,10 +438,10 @@ func TestValidateCreateParamsCustomDimensionsAndNativeControls(t *testing.T) {
 	_, err = svc.ValidateCreateParams(context.Background(), 7, &creative.CreateCreativeRunParamsPublic{
 		GroupID:      12,
 		Model:        "dall-e-3",
-		Operation:    creative.CreativeOperationEdit,
+		Operation:    image.OperationEdit,
 		Prompt:       "edit lighthouse",
 		ImageSize:    "1024x1024",
-		SourceImages: []creative.CreativeInputImage{{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"}},
+		SourceImages: []image.InputImage{{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"}},
 	})
 	require.ErrorIs(t, err, creative.ErrCreativeOperationUnsupported)
 
@@ -448,11 +449,11 @@ func TestValidateCreateParamsCustomDimensionsAndNativeControls(t *testing.T) {
 	editValidated, err := svc.ValidateCreateParams(context.Background(), 7, &creative.CreateCreativeRunParamsPublic{
 		GroupID:       12,
 		Model:         "gpt-image-1",
-		Operation:     creative.CreativeOperationEdit,
+		Operation:     image.OperationEdit,
 		Prompt:        "preserve product logo",
 		ImageSize:     "1536x1024",
 		InputFidelity: "high",
-		SourceImages:  []creative.CreativeInputImage{{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"}},
+		SourceImages:  []image.InputImage{{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"}},
 	})
 	require.NoError(t, err)
 	require.Equal(t, "high", editValidated.InputFidelity)
@@ -460,7 +461,7 @@ func TestValidateCreateParamsCustomDimensionsAndNativeControls(t *testing.T) {
 	_, err = svc.ValidateCreateParams(context.Background(), 7, &creative.CreateCreativeRunParamsPublic{
 		GroupID:       12,
 		Model:         "gpt-image-1",
-		Operation:     creative.CreativeOperationGenerate,
+		Operation:     image.OperationGenerate,
 		Prompt:        "no reference image",
 		ImageSize:     "1024x1024",
 		InputFidelity: "high",
@@ -472,7 +473,7 @@ func TestValidateCreateParamsCustomDimensionsAndNativeControls(t *testing.T) {
 	flareDefault, err := svc.ValidateCreateParams(context.Background(), 7, &creative.CreateCreativeRunParamsPublic{
 		GroupID:   12,
 		Model:     "gpt-image-2.6-flare",
-		Operation: creative.CreativeOperationGenerate,
+		Operation: image.OperationGenerate,
 		Prompt:    "layered sci-fi market",
 		ImageSize: "1024x1024",
 	})
@@ -482,7 +483,7 @@ func TestValidateCreateParamsCustomDimensionsAndNativeControls(t *testing.T) {
 	flareLow, err := svc.ValidateCreateParams(context.Background(), 7, &creative.CreateCreativeRunParamsPublic{
 		GroupID:    12,
 		Model:      "gpt-image-2.6-flare",
-		Operation:  creative.CreativeOperationGenerate,
+		Operation:  image.OperationGenerate,
 		Prompt:     "layered sci-fi market",
 		ImageSize:  "1024x1024",
 		Complexity: "LOW",
@@ -494,7 +495,7 @@ func TestValidateCreateParamsCustomDimensionsAndNativeControls(t *testing.T) {
 	_, err = svc.ValidateCreateParams(context.Background(), 7, &creative.CreateCreativeRunParamsPublic{
 		GroupID:    12,
 		Model:      "gpt-image-2.6-flare",
-		Operation:  creative.CreativeOperationGenerate,
+		Operation:  image.OperationGenerate,
 		Prompt:     "layered sci-fi market",
 		ImageSize:  "1024x1024",
 		Complexity: "ultra",
@@ -505,7 +506,7 @@ func TestValidateCreateParamsCustomDimensionsAndNativeControls(t *testing.T) {
 	flareGIFOpaque, err := svc.ValidateCreateParams(context.Background(), 7, &creative.CreateCreativeRunParamsPublic{
 		GroupID:      12,
 		Model:        "gpt-image-2.6-flare",
-		Operation:    creative.CreativeOperationGenerate,
+		Operation:    image.OperationGenerate,
 		Prompt:       "looping cat mascot",
 		ImageSize:    "1024x1024",
 		OutputFormat: "gif",
@@ -518,7 +519,7 @@ func TestValidateCreateParamsCustomDimensionsAndNativeControls(t *testing.T) {
 	_, err = svc.ValidateCreateParams(context.Background(), 7, &creative.CreateCreativeRunParamsPublic{
 		GroupID:      12,
 		Model:        "gpt-image-2.6-flare",
-		Operation:    creative.CreativeOperationGenerate,
+		Operation:    image.OperationGenerate,
 		Prompt:       "looping cat mascot",
 		ImageSize:    "1024x1024",
 		OutputFormat: "gif",
@@ -529,7 +530,7 @@ func TestValidateCreateParamsCustomDimensionsAndNativeControls(t *testing.T) {
 	_, err = svc.ValidateCreateParams(context.Background(), 7, &creative.CreateCreativeRunParamsPublic{
 		GroupID:    12,
 		Model:      "gpt-image-2",
-		Operation:  creative.CreativeOperationGenerate,
+		Operation:  image.OperationGenerate,
 		Prompt:     "older model rejects complexity",
 		ImageSize:  "1024x1024",
 		Complexity: "low",
@@ -541,7 +542,7 @@ func TestValidateCreateParamsCustomDimensionsAndNativeControls(t *testing.T) {
 	bananaValidated, err := svc.ValidateCreateParams(context.Background(), 7, &creative.CreateCreativeRunParamsPublic{
 		GroupID:   12,
 		Model:     "gemini-nano-banana-2.1",
-		Operation: creative.CreativeOperationGenerate,
+		Operation: image.OperationGenerate,
 		Prompt:    "botanical watercolor",
 		ImageSize: "1K",
 	})
@@ -551,7 +552,7 @@ func TestValidateCreateParamsCustomDimensionsAndNativeControls(t *testing.T) {
 	_, err = svc.ValidateCreateParams(context.Background(), 7, &creative.CreateCreativeRunParamsPublic{
 		GroupID:   12,
 		Model:     "gemini-nano-banana-2.1",
-		Operation: creative.CreativeOperationGenerate,
+		Operation: image.OperationGenerate,
 		Prompt:    "botanical watercolor",
 		ImageSize: "8K",
 	})
@@ -560,7 +561,7 @@ func TestValidateCreateParamsCustomDimensionsAndNativeControls(t *testing.T) {
 	banana3Validated, err := svc.ValidateCreateParams(context.Background(), 7, &creative.CreateCreativeRunParamsPublic{
 		GroupID:    12,
 		Model:      "gemini-nano-banana-3",
-		Operation:  creative.CreativeOperationGenerate,
+		Operation:  image.OperationGenerate,
 		Prompt:     "botanical watercolor",
 		ImageSize:  "8K",
 		Background: "transparent",
@@ -581,22 +582,22 @@ func TestCreativeModelSettingsFilterAndCreateValidation(t *testing.T) {
 		models: []creative.CreativeModelSetting{{
 			GroupID:    12,
 			Model:      "gemini-3.1-flash-image",
-			Operations: []string{creative.CreativeOperationEdit},
+			Operations: []string{image.OperationEdit},
 		}},
 	}
 
 	models, err := svc.ListModels(context.Background(), 7)
 	require.NoError(t, err)
 	require.Len(t, models.Data, 1)
-	require.Equal(t, []string{creative.CreativeOperationEdit}, models.Data[0].Operations)
+	require.Equal(t, []string{image.OperationEdit}, models.Data[0].Operations)
 
 	params := validCreateParams()
-	params.Operation = creative.CreativeOperationGenerate
+	params.Operation = image.OperationGenerate
 	_, err = svc.ValidateCreateParams(context.Background(), 7, &params)
 	require.ErrorIs(t, err, creative.ErrCreativeOperationUnsupported)
 
-	params.Operation = creative.CreativeOperationEdit
-	params.SourceImages = []creative.CreativeInputImage{{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"}}
+	params.Operation = image.OperationEdit
+	params.SourceImages = []image.InputImage{{Bytes: makeTestPNG(t, 8, 8), Mime: "image/png"}}
 	_, err = svc.ValidateCreateParams(context.Background(), 7, &params)
 	require.NoError(t, err)
 }
@@ -609,7 +610,7 @@ func TestBuildCreativeRequestFingerprint(t *testing.T) {
 	base := creative.CreativeFingerprintPayload{
 		GroupID:      12,
 		Model:        "gemini-3.1-flash-image",
-		Operation:    creative.CreativeOperationGenerate,
+		Operation:    image.OperationGenerate,
 		PromptSHA256: creative.Sha256Hex([]byte("hello")),
 		ImageSHA256:  []string{creative.Sha256Hex([]byte("img"))},
 		ImageSize:    "1K",

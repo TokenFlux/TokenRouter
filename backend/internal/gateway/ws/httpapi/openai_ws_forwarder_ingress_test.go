@@ -27,6 +27,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
@@ -37,10 +38,12 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
@@ -493,7 +496,7 @@ func TestWSResponseCreate_IngressFiltersServiceTierBeforeUpstream(t *testing.T) 
 				ID:               901,
 				Status:           billing.StatusActive,
 				Hydrated:         true,
-				AllowedProtocols: []capability.ProtocolID{capability.ProtocolResponsesWebSocket},
+				AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolResponsesWebSocket},
 				OpenAIFastPolicy: routing.GroupOpenAIFastPolicyForceOff,
 			},
 		})
@@ -610,7 +613,7 @@ func TestWSResponseCreate_IngressBlockSendsErrorEventAndSkipsUpstream(t *testing
 				ID:                         902,
 				Status:                     billing.StatusActive,
 				Hydrated:                   true,
-				AllowedProtocols:           []capability.ProtocolID{capability.ProtocolResponsesWebSocket},
+				AllowedProtocols:           []protocol.ProtocolID{protocol.ProtocolResponsesWebSocket},
 				OpenAIFastPolicy:           routing.GroupOpenAIFastPolicyFollowRequest,
 				OpenAIFastAllowedTiers:     []string{},
 				OpenAIFastDisallowedAction: routing.GroupOpenAIFastDisallowedActionBlock,
@@ -2456,8 +2459,8 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_PassthroughHeade
 		req := r.Clone(r.Context())
 		req.Header = req.Header.Clone()
 		req.Header.Set("User-Agent", "codex_cli_rs/0.98.0")
-		req.Header.Set(openAIWSTurnStateHeader, "turn-state-1")
-		req.Header.Set(openai.WSTurnMetadataHeader, "turn-meta-1")
+		req.Header.Set(protocolopenai.CodexTurnStateHeader, "turn-state-1")
+		req.Header.Set(clientmeta.CodexTurnMetadataHeader, "turn-meta-1")
 		ginCtx.Request = req
 
 		readCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
@@ -2517,8 +2520,8 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_PassthroughHeade
 	}
 
 	require.Equal(t, openai.IsolateOpenAIUpstreamSessionID(0, provideradapter.CodexIdentityNamespace(provider.View()), "pcache_passthrough"), captureDialer.lastHeaders.Get("session_id"))
-	require.Equal(t, "turn-state-1", captureDialer.lastHeaders.Get(openAIWSTurnStateHeader))
-	require.Equal(t, "turn-meta-1", captureDialer.lastHeaders.Get(openai.WSTurnMetadataHeader))
+	require.Equal(t, "turn-state-1", captureDialer.lastHeaders.Get(protocolopenai.CodexTurnStateHeader))
+	require.Equal(t, "turn-meta-1", captureDialer.lastHeaders.Get(clientmeta.CodexTurnMetadataHeader))
 	require.Len(t, upstreamConn.writes, 1)
 	forwarded := requestToJSONString(upstreamConn.writes[0])
 	require.True(t, gjson.Get(forwarded, "parallel_tool_calls").Exists())
@@ -5989,7 +5992,7 @@ func TestOpenAIWSIngressPreviousResponseRecoveryEnabled(t *testing.T) {
 // low effort.
 func TestApplyOpenAIWSReasoningEffortPolicyUsesSessionModel(t *testing.T) {
 	hooks := &ws.OpenAIIngressHooks{
-		EffortModel: func(string) string { return "gpt-6-astra" }, EffortPolicy: routing.ReasoningEffortPolicy{Mappings: []routing.ReasoningEffortMapping{{
+		EffortModel: func(string) string { return "gpt-6-astra" }, EffortPolicy: routing.ReasoningEffortPolicy{Mappings: []accessview.ReasoningEffortMapping{{
 			From:      "none",
 			To:        "low",
 			MatchType: "exact",

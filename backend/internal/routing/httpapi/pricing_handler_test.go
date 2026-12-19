@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	billingpricing "github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
@@ -39,12 +40,12 @@ func TestPricingConfigToResponse_FullPricingConfig(t *testing.T) {
 		CreatedAt: now,
 		UpdatedAt: now.Add(time.Hour),
 		GroupIDs:  []int64{1, 2, 3},
-		ModelPricing: []routing.ModelPricingEntry{
+		ModelPricing: []billingpricing.ModelPricingEntry{
 			{
 				ID: 10,
 
 				Models:              []string{"gpt-4"},
-				BillingMode:         routing.BillingModeToken,
+				BillingMode:         billingpricing.BillingModeToken,
 				PriceMultiplier:     float64Ptr(1.5),
 				FastModeMultiplier:  float64Ptr(2),
 				FastMultiplier:      float64Ptr(2.5),
@@ -54,10 +55,10 @@ func TestPricingConfigToResponse_FullPricingConfig(t *testing.T) {
 				CacheWritePrice:     float64Ptr(0.005),
 				CacheReadPrice:      float64Ptr(0.002),
 				PerRequestPrice:     float64Ptr(0.5),
-				TimePricing: &routing.TimePricingConfig{
+				TimePricing: &billingpricing.TimePricingConfig{
 					Timezone:     "Asia/Shanghai",
 					WeekdaysOnly: true,
-					Periods: []routing.TimePricingPeriod{{
+					Periods: []billingpricing.TimePricingPeriod{{
 						StartTime: "09:00", EndTime: "12:00", Multiplier: 2,
 					}},
 				},
@@ -130,7 +131,7 @@ func TestPricingConfigToResponse_EmptyDefaults(t *testing.T) {
 		UpdatedAt:          now,
 		GroupIDs:           nil,
 
-		ModelPricing: []routing.ModelPricingEntry{
+		ModelPricing: []billingpricing.ModelPricingEntry{
 			{
 				BillingMode: "",
 				Models:      []string{"m1"},
@@ -157,7 +158,7 @@ func TestPricingConfigToResponse_NilModels(t *testing.T) {
 		Name:      "ch",
 		CreatedAt: now,
 		UpdatedAt: now,
-		ModelPricing: []routing.ModelPricingEntry{
+		ModelPricing: []billingpricing.ModelPricingEntry{
 			{
 				Models: nil,
 			},
@@ -181,11 +182,11 @@ func TestPricingConfigToResponse_WithIntervals(t *testing.T) {
 		Name:      "ch",
 		CreatedAt: now,
 		UpdatedAt: now,
-		ModelPricing: []routing.ModelPricingEntry{
+		ModelPricing: []billingpricing.ModelPricingEntry{
 			{
 				Models:      []string{"m1"},
-				BillingMode: routing.BillingModePerRequest,
-				Intervals: []routing.PricingInterval{
+				BillingMode: billingpricing.BillingModePerRequest,
+				Intervals: []billingpricing.PricingInterval{
 					{
 						ID:                   100,
 						MinTokens:            0,
@@ -253,12 +254,12 @@ func TestPricingConfigToResponse_MultipleEntries(t *testing.T) {
 		Name:      "multi",
 		CreatedAt: now,
 		UpdatedAt: now,
-		ModelPricing: []routing.ModelPricingEntry{
+		ModelPricing: []billingpricing.ModelPricingEntry{
 			{
 				ID: 1,
 
 				Models:      []string{"claude-sonnet-4"},
-				BillingMode: routing.BillingModeToken,
+				BillingMode: billingpricing.BillingModeToken,
 				InputPrice:  float64Ptr(0.003),
 				OutputPrice: float64Ptr(0.015),
 			},
@@ -266,14 +267,14 @@ func TestPricingConfigToResponse_MultipleEntries(t *testing.T) {
 				ID: 2,
 
 				Models:          []string{"gpt-4", "gpt-4o"},
-				BillingMode:     routing.BillingModePerRequest,
+				BillingMode:     billingpricing.BillingModePerRequest,
 				PerRequestPrice: float64Ptr(1.0),
 			},
 			{
 				ID: 3,
 
 				Models:           []string{"gemini-2.5-pro"},
-				BillingMode:      routing.BillingModeImage,
+				BillingMode:      billingpricing.BillingModeImage,
 				ImageOutputPrice: float64Ptr(0.05),
 				PerRequestPrice:  float64Ptr(0.2),
 			},
@@ -314,7 +315,7 @@ func TestPricingRequestToService_Defaults(t *testing.T) {
 				BillingMode: "",
 			},
 			wantField: "BillingMode",
-			wantValue: string(routing.BillingModeToken),
+			wantValue: string(billingpricing.BillingModeToken),
 		},
 	}
 
@@ -323,7 +324,7 @@ func TestPricingRequestToService_Defaults(t *testing.T) {
 			result := pricingRequestToService([]modelPricingRequest{tt.req})
 			require.Len(t, result, 1)
 			if tt.wantField == "BillingMode" {
-				require.Equal(t, routing.BillingMode(tt.wantValue), result[0].BillingMode)
+				require.Equal(t, billingpricing.BillingMode(tt.wantValue), result[0].BillingMode)
 			}
 		})
 	}
@@ -352,7 +353,7 @@ func TestPricingRequestToService_WithAllFields(t *testing.T) {
 	require.Len(t, result, 1)
 	r := result[0]
 	require.Equal(t, []string{"gpt-4", "gpt-4o"}, r.Models)
-	require.Equal(t, routing.BillingModePerRequest, r.BillingMode)
+	require.Equal(t, billingpricing.BillingModePerRequest, r.BillingMode)
 	require.Equal(t, float64Ptr(1.5), r.PriceMultiplier)
 	require.Equal(t, float64Ptr(0.01), r.InputPrice)
 	require.Equal(t, float64Ptr(0.03), r.OutputPrice)
@@ -368,7 +369,7 @@ func TestPricingRequestToService_WithAllFields(t *testing.T) {
 func TestPricingRequestToService_WithFastModeMultiplier(t *testing.T) {
 	reqs := []modelPricingRequest{{
 		Models:             []string{"gpt-5.4"},
-		BillingMode:        string(routing.BillingModeToken),
+		BillingMode:        string(billingpricing.BillingModeToken),
 		FastModeMultiplier: float64Ptr(2),
 		InputPrice:         float64Ptr(0.01),
 	}}
@@ -385,7 +386,7 @@ func TestPricingRequestToService_WithFastModeMultiplier(t *testing.T) {
 func TestPricingRequestToService_WithTierMultipliers(t *testing.T) {
 	result := pricingRequestToService([]modelPricingRequest{{
 		Models:              []string{"claude-opus-4-8"},
-		BillingMode:         string(routing.BillingModeToken),
+		BillingMode:         string(billingpricing.BillingModeToken),
 		FastMultiplier:      float64Ptr(2),
 		UltrafastMultiplier: float64Ptr(4),
 		Intervals: []pricingIntervalRequest{{
@@ -534,7 +535,7 @@ func TestProviderStatsPricingRuleTimePricingWireRoundTrip(t *testing.T) {
 		ID:                        1,
 		Name:                      "stats-time",
 		Status:                    "active",
-		ProviderStatsPricingRules: []routing.ProviderStatsPricingRule{rule},
+		ProviderStatsPricingRules: []billingpricing.ProviderStatsPricingRule{rule},
 	})
 	require.Len(t, resp.ProviderStatsPricingRules, 1)
 	require.Len(t, resp.ProviderStatsPricingRules[0].Pricing, 1)

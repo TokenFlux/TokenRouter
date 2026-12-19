@@ -20,6 +20,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
 	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
@@ -183,14 +184,14 @@ func TestAdminServiceGroupAdvancedSchedulerOverrides(t *testing.T) {
 	t.Run("create deep copies sparse overrides", func(t *testing.T) {
 		repo := &groupRepoStubForAdmin{}
 		svc := newGroupAdminForTest(repo, nil, nil)
-		overrides := routing.GroupAdvancedSchedulerOverrides{
+		overrides := policy.GroupAdvancedSchedulerOverrides{
 			StickyWeightedEnabled: groupAdvancedSchedulerOverrideTestPointer(false),
 			LBTopK:                groupAdvancedSchedulerOverrideTestPointer(3),
 		}
 
 		group, err := svc.CreateGroup(context.Background(), &routing.CreateGroupInput{
 			Name: "advanced-overrides", RateMultiplier: 1,
-			SchedulerType: string(routing.GroupSchedulerTypeAdvanced), AdvancedSchedulerOverrides: overrides,
+			SchedulerType: string(accessview.GroupSchedulerTypeAdvanced), AdvancedSchedulerOverrides: overrides,
 		})
 
 		require.NoError(t, err)
@@ -203,8 +204,8 @@ func TestAdminServiceGroupAdvancedSchedulerOverrides(t *testing.T) {
 	t.Run("update retains omission and clears explicit empty object", func(t *testing.T) {
 		existing := &routing.Group{
 			ID: 7, Name: "advanced", Status: billing.StatusActive,
-			SchedulerType: routing.GroupSchedulerTypeAdvanced,
-			AdvancedSchedulerOverrides: routing.GroupAdvancedSchedulerOverrides{
+			SchedulerType: accessview.GroupSchedulerTypeAdvanced,
+			AdvancedSchedulerOverrides: policy.GroupAdvancedSchedulerOverrides{
 				LBTopK: groupAdvancedSchedulerOverrideTestPointer(3),
 			},
 		}
@@ -215,7 +216,7 @@ func TestAdminServiceGroupAdvancedSchedulerOverrides(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, 3, *unchanged.AdvancedSchedulerOverrides.LBTopK)
 
-		empty := routing.GroupAdvancedSchedulerOverrides{}
+		empty := policy.GroupAdvancedSchedulerOverrides{}
 		cleared, err := svc.UpdateGroup(context.Background(), existing.ID, &routing.UpdateGroupInput{AdvancedSchedulerOverrides: &empty})
 		require.NoError(t, err)
 		require.Zero(t, cleared.AdvancedSchedulerOverrides)
@@ -226,7 +227,7 @@ func TestAdminServiceGroupAdvancedSchedulerOverrides(t *testing.T) {
 		svc := newGroupAdminForTest(&groupRepoStubForAdmin{}, nil, nil)
 		_, err := svc.CreateGroup(context.Background(), &routing.CreateGroupInput{
 			Name: "invalid-advanced-overrides", RateMultiplier: 1,
-			AdvancedSchedulerOverrides: routing.GroupAdvancedSchedulerOverrides{
+			AdvancedSchedulerOverrides: policy.GroupAdvancedSchedulerOverrides{
 				LBTopK: groupAdvancedSchedulerOverrideTestPointer(0),
 			},
 		})
@@ -245,7 +246,7 @@ func TestAdminServiceGroupAdvancedSchedulerOverrides(t *testing.T) {
 
 		_, err := svc.CreateGroup(context.Background(), &routing.CreateGroupInput{
 			Name: "overflowing-advanced-overrides", RateMultiplier: 1,
-			AdvancedSchedulerOverrides: routing.GroupAdvancedSchedulerOverrides{
+			AdvancedSchedulerOverrides: policy.GroupAdvancedSchedulerOverrides{
 				WeightLoad: groupAdvancedSchedulerOverrideTestPointer(math.MaxFloat64 * 0.75),
 			},
 		})
@@ -258,7 +259,7 @@ func TestAdminServiceGroupAdvancedSchedulerOverrides(t *testing.T) {
 	t.Run("update rejects merged weight overflow", func(t *testing.T) {
 		existing := &routing.Group{
 			ID: 8, Name: "existing-advanced-overrides",
-			Status: billing.StatusActive, SchedulerType: routing.GroupSchedulerTypeAdvanced,
+			Status: billing.StatusActive, SchedulerType: accessview.GroupSchedulerTypeAdvanced,
 		}
 		repo := &groupRepoStubForAdmin{getByID: existing}
 		// Choose individually finite weights whose sum overflows float64 so
@@ -266,7 +267,7 @@ func TestAdminServiceGroupAdvancedSchedulerOverrides(t *testing.T) {
 		// write can be recorded.
 		weights := policy.ConfigScoreWeights{Priority: math.MaxFloat64 * 0.75}
 		svc := newGroupAdminPortsForTest(repo, nil, nil, nil, nil, nil, &weights)
-		overrides := routing.GroupAdvancedSchedulerOverrides{
+		overrides := policy.GroupAdvancedSchedulerOverrides{
 			WeightLoad: groupAdvancedSchedulerOverrideTestPointer(math.MaxFloat64 * 0.75),
 		}
 
@@ -286,7 +287,7 @@ func TestAdminServiceGroupAdvancedSchedulerOverrides(t *testing.T) {
 
 		_, err := svc.CreateGroup(context.Background(), &routing.CreateGroupInput{
 			Name: "zero-base-advanced-overrides", RateMultiplier: 1,
-			AdvancedSchedulerOverrides: routing.GroupAdvancedSchedulerOverrides{
+			AdvancedSchedulerOverrides: policy.GroupAdvancedSchedulerOverrides{
 				WeightPriority:      &zero,
 				WeightLoad:          &zero,
 				WeightQueue:         &zero,
@@ -345,7 +346,7 @@ func TestAdminService_GetGroupModelsListCandidates_UsesConfiguredRequestModels(t
 func TestGroupModelsListCandidatesApplyGroupMappingAndRestrictions(t *testing.T) {
 	for _, stage := range []string{routing.BillingModelSourceRequested, routing.BillingModelSourceGroupMapped, routing.BillingModelSourceUpstream} {
 		t.Run(stage, func(t *testing.T) {
-			group := &routing.Group{ID: 59, RoutingPolicy: routing.GroupRoutingPolicy{
+			group := &routing.Group{ID: 59, RoutingPolicy: accessview.GroupRoutingPolicy{
 				Enabled: true, RestrictModels: true, RestrictionModelSource: stage,
 				ModelMapping: map[string]string{
 					"gemini-3.8-flash":  "gemini-3.8-flash-tiered",
@@ -376,7 +377,7 @@ func TestGroupModelsListCandidatesApplyGroupMappingAndRestrictions(t *testing.T)
 			// Select one supported request name and an alias whose target has no
 			// provider route, so custom-list filtering must retain the supported
 			// entry alone.
-			group.ModelsListConfig = routing.GroupModelsListConfig{Enabled: true, Models: []string{"gemini-3.8-flash", "unavailable-alias"}}
+			group.ModelsListConfig = accessview.GroupModelsListConfig{Enabled: true, Models: []string{"gemini-3.8-flash", "unavailable-alias"}}
 			models, err = svc.GetGroupModelsListCandidates(context.Background(), group.ID, "")
 			require.NoError(t, err)
 			require.Equal(t, []string{"gemini-3.8-flash"}, models)
@@ -394,7 +395,7 @@ func TestAdminServiceCustomModelsCannotInventUnsupportedModels(t *testing.T) {
 		getByID: &routing.Group{
 			ID: groupID,
 
-			ModelsListConfig: routing.GroupModelsListConfig{
+			ModelsListConfig: accessview.GroupModelsListConfig{
 				Enabled: true,
 				Models:  []string{"deepseek-v4-flash", "deepseek-v4-pro"},
 			},
@@ -428,7 +429,7 @@ func TestAdminService_GetGroupModelsListCandidates_FiltersCustomModelsList(t *te
 		getByID: &routing.Group{
 			ID: groupID,
 
-			ModelsListConfig: routing.GroupModelsListConfig{
+			ModelsListConfig: accessview.GroupModelsListConfig{
 				Enabled: true,
 				Models:  []string{"deepseek-v4-pro", "gpt-5.5", "deepseek-v4-flash"},
 			},
@@ -462,7 +463,7 @@ func TestAdminServiceGetGroupModelsListCandidatesKeepsEmptyIntersection(t *testi
 		getByID: &routing.Group{
 			ID: groupID,
 
-			ModelsListConfig: routing.GroupModelsListConfig{
+			ModelsListConfig: accessview.GroupModelsListConfig{
 				Enabled: true,
 				Models:  []string{"deepseek-v4-flash"},
 			},
@@ -740,7 +741,7 @@ func TestAdminServiceCreateGroupUsesUnifiedClientProtocolDefaults(t *testing.T) 
 // write.
 func TestAdminServiceGroupAvailabilityProbeConfigReturnsBadRequest(t *testing.T) {
 	invalidRetries := routing.MaxGroupAvailabilityProbeMaxRetries + 1
-	invalidConfig := routing.GroupAvailabilityProbeConfig{
+	invalidConfig := accessview.GroupAvailabilityProbeConfig{
 		Enabled:    true,
 		ModelID:    "gpt-5.4",
 		Prompt:     "hi",
@@ -790,8 +791,8 @@ func TestAdminServiceGroupSchedulerTypeDefaultsValidatesAndUpdates(t *testing.T)
 		})
 
 		require.NoError(t, err)
-		require.Equal(t, routing.GroupSchedulerTypeBasic, group.SchedulerType)
-		require.Equal(t, routing.GroupSchedulerTypeBasic, repo.created.SchedulerType)
+		require.Equal(t, accessview.GroupSchedulerTypeBasic, group.SchedulerType)
+		require.Equal(t, accessview.GroupSchedulerTypeBasic, repo.created.SchedulerType)
 	})
 
 	t.Run("create accepts advanced", func(t *testing.T) {
@@ -799,11 +800,11 @@ func TestAdminServiceGroupSchedulerTypeDefaultsValidatesAndUpdates(t *testing.T)
 		svc := newGroupAdminForTest(repo, nil, nil)
 
 		group, err := svc.CreateGroup(context.Background(), &routing.CreateGroupInput{
-			Name: "advanced-scheduler", RateMultiplier: 1, SchedulerType: string(routing.GroupSchedulerTypeAdvanced),
+			Name: "advanced-scheduler", RateMultiplier: 1, SchedulerType: string(accessview.GroupSchedulerTypeAdvanced),
 		})
 
 		require.NoError(t, err)
-		require.Equal(t, routing.GroupSchedulerTypeAdvanced, group.SchedulerType)
+		require.Equal(t, accessview.GroupSchedulerTypeAdvanced, group.SchedulerType)
 	})
 
 	t.Run("invalid value is rejected", func(t *testing.T) {
@@ -818,16 +819,16 @@ func TestAdminServiceGroupSchedulerTypeDefaultsValidatesAndUpdates(t *testing.T)
 	})
 
 	t.Run("update preserves explicit advanced choice", func(t *testing.T) {
-		existing := &routing.Group{ID: 7, Name: "basic", Status: billing.StatusActive, SchedulerType: routing.GroupSchedulerTypeBasic}
+		existing := &routing.Group{ID: 7, Name: "basic", Status: billing.StatusActive, SchedulerType: accessview.GroupSchedulerTypeBasic}
 		repo := &groupRepoStubForAdmin{getByID: existing}
 		svc := newGroupAdminForTest(repo, nil, nil)
-		advanced := string(routing.GroupSchedulerTypeAdvanced)
+		advanced := string(accessview.GroupSchedulerTypeAdvanced)
 
 		group, err := svc.UpdateGroup(context.Background(), existing.ID, &routing.UpdateGroupInput{SchedulerType: &advanced})
 
 		require.NoError(t, err)
-		require.Equal(t, routing.GroupSchedulerTypeAdvanced, group.SchedulerType)
-		require.Equal(t, routing.GroupSchedulerTypeAdvanced, repo.updated.SchedulerType)
+		require.Equal(t, accessview.GroupSchedulerTypeAdvanced, group.SchedulerType)
+		require.Equal(t, accessview.GroupSchedulerTypeAdvanced, repo.updated.SchedulerType)
 	})
 }
 
@@ -1196,41 +1197,41 @@ func TestAdminService_UpdateGroup_PreservesDescriptionWhenNil(t *testing.T) {
 // and match-type spelling.
 func TestAdminService_UpdateGroup_ReasoningEffortMappingsTriState(t *testing.T) {
 	tests := []struct {
-		name  string                           // effort update case label
-		input *routing.UpdateGroupInput        // supplied group update fields
-		want  []routing.ReasoningEffortMapping // expected normalized effort mappings
+		name  string                              // effort update case label
+		input *routing.UpdateGroupInput           // supplied group update fields
+		want  []accessview.ReasoningEffortMapping // expected normalized effort mappings
 	}{
 		{
 			name:  "nil preserves existing mappings",
 			input: &routing.UpdateGroupInput{},
-			want:  []routing.ReasoningEffortMapping{{From: "max", To: "xhigh"}},
+			want:  []accessview.ReasoningEffortMapping{{From: "max", To: "xhigh"}},
 		},
 		{
 			name: "empty array clears mappings",
 			input: func() *routing.UpdateGroupInput {
-				empty := []routing.ReasoningEffortMapping{}
+				empty := []accessview.ReasoningEffortMapping{}
 				return &routing.UpdateGroupInput{ReasoningEffortMappings: &empty}
 			}(),
-			want: []routing.ReasoningEffortMapping{},
+			want: []accessview.ReasoningEffortMapping{},
 		},
 		{
 			name: "non empty array replaces and canonicalizes mappings",
 			input: func() *routing.UpdateGroupInput {
-				replacement := []routing.ReasoningEffortMapping{{From: " X-HIGH ", To: " high "}}
+				replacement := []accessview.ReasoningEffortMapping{{From: " X-HIGH ", To: " high "}}
 				return &routing.UpdateGroupInput{ReasoningEffortMappings: &replacement}
 			}(),
-			want: []routing.ReasoningEffortMapping{{From: "xhigh", To: "high"}},
+			want: []accessview.ReasoningEffortMapping{{From: "xhigh", To: "high"}},
 		},
 		{
 			name: "model scoped mappings are canonicalized independently",
 			input: func() *routing.UpdateGroupInput {
-				replacement := []routing.ReasoningEffortMapping{
+				replacement := []accessview.ReasoningEffortMapping{
 					{From: " MAX ", To: " low ", MatchType: "PREFIX", Model: " gpt "},
 					{From: "max", To: "medium", Model: "gpt-5.4"},
 				}
 				return &routing.UpdateGroupInput{ReasoningEffortMappings: &replacement}
 			}(),
-			want: []routing.ReasoningEffortMapping{
+			want: []accessview.ReasoningEffortMapping{
 				{From: "max", To: "low", MatchType: "prefix", Model: "gpt"},
 				{From: "max", To: "medium", MatchType: "exact", Model: "gpt-5.4"},
 			},
@@ -1244,7 +1245,7 @@ func TestAdminService_UpdateGroup_ReasoningEffortMappingsTriState(t *testing.T) 
 				Name: "openai-group",
 
 				Status:                  billing.StatusActive,
-				ReasoningEffortMappings: []routing.ReasoningEffortMapping{{From: "max", To: "xhigh"}},
+				ReasoningEffortMappings: []accessview.ReasoningEffortMapping{{From: "max", To: "xhigh"}},
 			}
 			repo := &groupRepoStubForAdmin{getByID: existing}
 			svc := newGroupAdminForTest(repo, nil, nil)
@@ -1270,7 +1271,7 @@ func TestAdminService_UpdateGroup_RejectsInvalidReasoningEffortMappings(t *testi
 	}
 	repo := &groupAdminRepoStub{groups: map[int64]*routing.Group{existing.ID: existing}}
 	svc := newGroupAdminForTest(repo, nil, nil)
-	invalid := []routing.ReasoningEffortMapping{
+	invalid := []accessview.ReasoningEffortMapping{
 		{From: "max", To: "xhigh"},
 		{From: " MAX ", To: "high"},
 	}
@@ -1295,7 +1296,7 @@ func TestAdminServiceUpdateGroupPreservesReasoningPolicy(t *testing.T) {
 		Status:                      billing.StatusActive,
 		MaxReasoningEffort:          "medium",
 		MaxReasoningEffortOverLimit: routing.ReasoningEffortOverLimitDeny,
-		ReasoningEffortMappings:     []routing.ReasoningEffortMapping{{From: "max", To: "xhigh"}},
+		ReasoningEffortMappings:     []accessview.ReasoningEffortMapping{{From: "max", To: "xhigh"}},
 	}
 	repo := &groupRepoStubForAdmin{getByID: existing}
 	svc := newGroupAdminForTest(repo, nil, nil)
@@ -2115,12 +2116,12 @@ func TestAdminServiceProbeProtocolValidatesMergedGroup(t *testing.T) {
 		existing := &routing.Group{
 			ID: 7, Name: "probe", Status: billing.StatusActive,
 			AllowedProtocols:        []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
-			AvailabilityProbeConfig: routing.GroupAvailabilityProbeConfig{Enabled: true, ModelID: "alias", Prompt: "hi", Protocol: protocol.ProtocolOpenAIResponses},
+			AvailabilityProbeConfig: accessview.GroupAvailabilityProbeConfig{Enabled: true, ModelID: "alias", Prompt: "hi", Protocol: protocol.ProtocolOpenAIResponses},
 		}
 		repo := &groupRepoStubForAdmin{getByID: existing}
 		input := &routing.UpdateGroupInput{AllowedProtocols: ptrGroupClientProtocols([]protocol.ProtocolID{protocol.ProtocolAnthropicMessages})}
 		if disable {
-			input.AvailabilityProbeConfig = &routing.GroupAvailabilityProbeConfig{Enabled: false}
+			input.AvailabilityProbeConfig = &accessview.GroupAvailabilityProbeConfig{Enabled: false}
 		}
 		_, err := newGroupAdminForTest(repo, nil, nil).UpdateGroup(t.Context(), existing.ID, input)
 		if disable {

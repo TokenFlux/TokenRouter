@@ -12,6 +12,7 @@ import (
 	dbent "github.com/TokenFlux/TokenRouter/ent"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	infrapostgres "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/querycache"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	"github.com/TokenFlux/TokenRouter/internal/settings/preaggregation"
@@ -93,7 +94,7 @@ type Store struct {
 	client *dbent.Client
 	// sql runs on the caller-selected connection or transaction. Its owner controls
 	// transaction completion and database resource shutdown.
-	sql sqlExecutor
+	sql infrapostgres.Executor
 	// db is set only for a concrete pool executor, enabling queued writes and
 	// independently connected report queries. Nil selects direct writes, while
 	// runDashboardQueries uses its serial callback path.
@@ -116,13 +117,6 @@ type Store struct {
 	bestEffortRecent *querycache.TTLMap[struct{}]
 }
 
-// UsageRankingItem is a public billing-user ranking entry with display data.
-type UsageRankingItem = usage.UsageRankingItem
-
-// UsageRankingResponse combines limited public entries with all eligible payer
-// totals.
-type UsageRankingResponse = usage.UsageRankingResponse
-
 // NewUsageLogRepository constructs a usage store with the supplied shared
 // database and Calendar. It binds preAggregation for query selection; batch
 // workers start lazily during writes, and the caller owns database shutdown.
@@ -136,7 +130,7 @@ func NewUsageLogRepository(client *dbent.Client, sqlDB *sql.DB, preAggregation *
 // executor and Calendar. A concrete *sql.DB enables queued writes and pool
 // report dispatch; other executors use direct writes. The caller owns the Ent
 // client, SQL resource, and transaction completion.
-func NewUsageLogRepositoryWithSQL(client *dbent.Client, sqlq sqlExecutor, calendar timezone.Calendar) *Store {
+func NewUsageLogRepositoryWithSQL(client *dbent.Client, sqlq infrapostgres.Executor, calendar timezone.Calendar) *Store {
 	// The infra row scanner accepts QueryContext executors such as Ent
 	// transactions, allowing report reads to use the caller's chosen transaction.
 	repo := &Store{client: client, sql: sqlq, calendar: calendar}
@@ -459,7 +453,7 @@ func usageRankingQueryParts(sortBy usage.UsageRankingSortBy) (eligibility, order
 // LIMIT, so totals cover every eligible payer. Current identity supplies
 // username or masked-email display, while only ranked entries are returned to
 // the caller.
-func (r *Store) GetUsageRanking(ctx context.Context, startTime, endTime time.Time, limit int, sortBy usage.UsageRankingSortBy) (result *UsageRankingResponse, err error) {
+func (r *Store) GetUsageRanking(ctx context.Context, startTime, endTime time.Time, limit int, sortBy usage.UsageRankingSortBy) (result *usage.UsageRankingResponse, err error) {
 	if limit <= 0 {
 		limit = usage.DefaultUsageRankingLimit
 	}
@@ -542,12 +536,12 @@ func (r *Store) GetUsageRanking(ctx context.Context, startTime, endTime time.Tim
 		}
 	}()
 
-	ranking := make([]UsageRankingItem, 0)
+	ranking := make([]usage.UsageRankingItem, 0)
 	totalRequests := int64(0)
 	totalTokens := int64(0)
 	totalActualCost := 0.0
 	for rows.Next() {
-		var row UsageRankingItem
+		var row usage.UsageRankingItem
 		var email string
 		var username string
 		if err = rows.Scan(
@@ -576,7 +570,7 @@ func (r *Store) GetUsageRanking(ctx context.Context, startTime, endTime time.Tim
 		return nil, err
 	}
 
-	return &UsageRankingResponse{
+	return &usage.UsageRankingResponse{
 		Ranking:         ranking,
 		TotalRequests:   totalRequests,
 		TotalTokens:     totalTokens,
@@ -594,7 +588,7 @@ func (r *Store) fillDashboardPublicTokenStatsAggregated(ctx context.Context, sta
 			COALESCE(SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens), 0) AS total_tokens
 		FROM usage_dashboard_daily
 	`
-	return scanSingleRow(ctx, r.sql, query, []any{todayStart}, &stats.TodayTokens, &stats.TotalTokens)
+	return infrapostgres.ScanSingleRow(ctx, r.sql, query, []any{todayStart}, &stats.TodayTokens, &stats.TotalTokens)
 }
 
 // fillDashboardPublicTokenStatsFromUsageLogs fills range and today token totals
@@ -631,7 +625,7 @@ func (r *Store) fillDashboardPublicTokenStatsFromUsageLogs(ctx context.Context, 
 			COALESCE(SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens) FILTER (WHERE created_at >= $1::timestamptz AND created_at < $2::timestamptz), 0) AS total_tokens
 		FROM scoped
 	`
-	return scanSingleRow(ctx, r.sql, query, []any{startUTC, endUTC, todayStartUTC, todayEndUTC}, &stats.TodayTokens, &stats.TotalTokens)
+	return infrapostgres.ScanSingleRow(ctx, r.sql, query, []any{startUTC, endUTC, todayStartUTC, todayEndUTC}, &stats.TodayTokens, &stats.TotalTokens)
 }
 
 // fillDashboardPublicUserStats fills the count of current nondeleted users in
@@ -639,7 +633,7 @@ func (r *Store) fillDashboardPublicTokenStatsFromUsageLogs(ctx context.Context, 
 // errors leave the caller to discard the response.
 func (r *Store) fillDashboardPublicUserStats(ctx context.Context, stats *usage.DashboardPublicStats) error {
 	query := `SELECT COUNT(*) FROM users WHERE deleted_at IS NULL`
-	return scanSingleRow(ctx, r.sql, query, nil, &stats.TotalUsers)
+	return infrapostgres.ScanSingleRow(ctx, r.sql, query, nil, &stats.TotalUsers)
 }
 
 // rankingDisplayName chooses a public label from trimmed username, masked email,

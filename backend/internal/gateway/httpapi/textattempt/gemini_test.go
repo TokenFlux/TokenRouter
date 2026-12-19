@@ -60,10 +60,10 @@ func TestNativeGeminiForwardRejectsMissingPricing(t *testing.T) {
 		// platform identifies the provider family; kind identifies its credential type.
 		platform, kind string
 	}{
-		{provider.PlatformGemini, "apikey"},
-		{provider.PlatformGemini, "oauth"},
-		{provider.PlatformGemini, "service_account"},
-		{provider.PlatformAntigravity, "oauth"},
+		{capability.PlatformGemini, "apikey"},
+		{capability.PlatformGemini, "oauth"},
+		{capability.PlatformGemini, "service_account"},
+		{capability.PlatformAntigravity, "oauth"},
 	} {
 		for _, action := range []string{"generateContent", "streamGenerateContent"} {
 			t.Run(target.platform+"/"+target.kind+"/"+action, func(t *testing.T) {
@@ -89,7 +89,7 @@ func TestNativeGeminiForwardRejectsMissingPricing(t *testing.T) {
 // which runs pricing separately from converted Gemini requests.
 func TestNativeGeminiForwardRejectsEstimatedCost(t *testing.T) {
 	for _, action := range []string{"generateContent", "streamGenerateContent"} {
-		fixture := newNativeGeminiPricingFixture(t, provider.PlatformGemini, action, routing.ModelPricingEntry{
+		fixture := newNativeGeminiPricingFixture(t, capability.PlatformGemini, action, pricing.ModelPricingEntry{
 			Models: []string{"unpriced-gemini-model"}, BillingMode: pricing.BillingModePerRequest, PerRequestPrice: new(12.5),
 		})
 		settings := billing.NewCostGuardSettingsRuntime(nil, nil)
@@ -133,21 +133,21 @@ func TestNativeGeminiAcquireAdmissionTiming(t *testing.T) {
 // capacity.
 func TestNativeGeminiForwardPricingModels(t *testing.T) {
 	input, zero, multiplier := 2e-6, 0.0, 2.0
-	for _, platform := range []string{provider.PlatformGemini, provider.PlatformAntigravity} {
+	for _, platform := range []string{capability.PlatformGemini, capability.PlatformAntigravity} {
 		for _, tc := range []struct {
 			// name labels the price scenario; requested is the client name; mapped is
 			// the group route; upstream is the provider target; source chooses the
 			// billing model origin.
 			name, requested, mapped, upstream, source string
-			card                                      *routing.ModelPricingEntry // optional explicit price card
+			card                                      *pricing.ModelPricingEntry // optional explicit price card
 			missing                                   bool                       // expected price admission failure
 		}{
 			{name: "catalog", mapped: "gemini-2.5-flash"},
-			{name: "manual", card: &routing.ModelPricingEntry{InputPrice: &input}},
-			{name: "free", card: &routing.ModelPricingEntry{InputPrice: &zero, OutputPrice: &zero}},
-			{name: "interval", card: &routing.ModelPricingEntry{Intervals: []pricing.PricingInterval{{InputPrice: &input}}}},
-			{name: "image_card", card: &routing.ModelPricingEntry{BillingMode: pricing.BillingModeImage, PerRequestPrice: &input}},
-			{name: "multiplier_missing", card: &routing.ModelPricingEntry{FastMultiplier: &multiplier}, missing: true},
+			{name: "manual", card: &pricing.ModelPricingEntry{InputPrice: &input}},
+			{name: "free", card: &pricing.ModelPricingEntry{InputPrice: &zero, OutputPrice: &zero}},
+			{name: "interval", card: &pricing.ModelPricingEntry{Intervals: []pricing.PricingInterval{{InputPrice: &input}}}},
+			{name: "image_card", card: &pricing.ModelPricingEntry{BillingMode: pricing.BillingModeImage, PerRequestPrice: &input}},
+			{name: "multiplier_missing", card: &pricing.ModelPricingEntry{FastMultiplier: &multiplier}, missing: true},
 			{name: "group_mapping", mapped: "gemini-2.5-flash", source: routing.BillingModelSourceGroupMapped},
 			{name: "provider_mapping", upstream: "gemini-2.5-flash", source: routing.BillingModelSourceUpstream},
 			{name: "requested_missing", mapped: "gemini-2.5-flash", source: routing.BillingModelSourceRequested, missing: true},
@@ -155,7 +155,7 @@ func TestNativeGeminiForwardPricingModels(t *testing.T) {
 			{name: "upstream_missing", mapped: "gemini-2.5-flash", upstream: "private-gemini-model", source: routing.BillingModelSourceUpstream, missing: true},
 		} {
 			t.Run(platform+"/"+tc.name, func(t *testing.T) {
-				var cards []routing.ModelPricingEntry
+				var cards []pricing.ModelPricingEntry
 				if tc.card != nil {
 					card := *tc.card
 					card.Models = []string{"unpriced-gemini-model"}
@@ -207,7 +207,7 @@ func TestNativeGeminiForwardPricingScope(t *testing.T) {
 		{"generateContent", "gpt-image-1"},
 	} {
 		t.Run(tc.action+"/"+tc.model, func(t *testing.T) {
-			fixture := newNativeGeminiPricingFixture(t, provider.PlatformGemini, tc.action)
+			fixture := newNativeGeminiPricingFixture(t, capability.PlatformGemini, tc.action)
 			fixture.bridge.forwardModel = tc.model
 			outcome := fixture.bridge.Forward()
 			if tc.action == "generateContent" {
@@ -228,7 +228,7 @@ func TestNativeGeminiForwardPricingScope(t *testing.T) {
 // mapping must stop before another forward or feedback while releasing the
 // second attempt.
 func TestNativeGeminiForwardRechecksProviderPricing(t *testing.T) {
-	fixture := newNativeGeminiPricingFixture(t, provider.PlatformGemini, "generateContent")
+	fixture := newNativeGeminiPricingFixture(t, capability.PlatformGemini, "generateContent")
 	bridge := fixture.bridge
 	plan := routing.Plan(routing.PlanInput{GroupID: bridge.apiKey.GroupID, RequestedModel: bridge.reqModel, GroupMapping: routing.GroupMappingResult{MappedModel: bridge.forwardModel, BillingModelSource: routing.BillingModelSourceUpstream}})
 	bridge.c.Request = bridge.c.Request.WithContext(requeststate.WithRoutePlan(bridge.Context(), plan))
@@ -237,7 +237,7 @@ func TestNativeGeminiForwardRechecksProviderPricing(t *testing.T) {
 	bridge.Success()
 	bridge.providerReleaseFunc = func() { fixture.releases++ }
 	bridge.switchCount = 1
-	bridge.provider = gatewayprovider.NewExecutionProvider(&provider.Record{ID: 2, Platform: provider.PlatformGemini, Type: "apikey"})
+	bridge.provider = gatewayprovider.NewExecutionProvider(&provider.Record{ID: 2, Platform: capability.PlatformGemini, Type: "apikey"})
 	outcome := bridge.Forward()
 	require.ErrorIs(t, outcome.Err, admission.ErrModelPricingRejected)
 	require.True(t, outcome.Stop)
@@ -251,7 +251,7 @@ func TestNativeGeminiForwardRechecksProviderPricing(t *testing.T) {
 // original route cause, no forward or feedback, and returned provider
 // ownership.
 func TestNativeGeminiForwardRouteErrorReleasesSlot(t *testing.T) {
-	fixture := newNativeGeminiPricingFixture(t, provider.PlatformAntigravity, "generateContent")
+	fixture := newNativeGeminiPricingFixture(t, capability.PlatformAntigravity, "generateContent")
 	bridge := fixture.bridge
 	bridge.provider.Record.Type = "apikey"
 	plan := routing.Plan(routing.PlanInput{GroupID: bridge.apiKey.GroupID, RequestedModel: bridge.reqModel})
@@ -273,7 +273,7 @@ func TestNativeGeminiForwardRouteErrorReleasesSlot(t *testing.T) {
 // in flight. Forward must skip negative scheduling feedback, and OtherFailure
 // must mark unwritten responses with 499 instead of writing a 502 error body.
 func TestNativeGeminiAttemptBridge_ClientDisconnectMarks499AndSkipsSchedulePenalty(t *testing.T) {
-	for _, platform := range []string{provider.PlatformGemini, provider.PlatformAntigravity} {
+	for _, platform := range []string{capability.PlatformGemini, capability.PlatformAntigravity} {
 		t.Run(platform, func(t *testing.T) {
 			fixture := newNativeGeminiPricingFixture(t, platform, "generateContent")
 			bridge := fixture.bridge
@@ -329,7 +329,7 @@ func TestNativeGeminiAttemptBridge_ClientDisconnectMarks499AndSkipsSchedulePenal
 // catalogue pricing and optional group cards. Platform callbacks count
 // forwarding and enforce the expected platform; the fixture retains a response
 // recorder plus independent release and scheduling-feedback counts.
-func newNativeGeminiPricingFixture(t *testing.T, platform, action string, cards ...routing.ModelPricingEntry) *nativeGeminiPricingFixture {
+func newNativeGeminiPricingFixture(t *testing.T, platform, action string, cards ...pricing.ModelPricingEntry) *nativeGeminiPricingFixture {
 	t.Helper()
 	fixture := &nativeGeminiPricingFixture{response: httptest.NewRecorder()}
 	c, _ := gin.CreateTestContext(fixture.response)
@@ -347,11 +347,11 @@ func newNativeGeminiPricingFixture(t *testing.T, platform, action string, cards 
 		Forward: ForwardPorts{
 			Exchange: fixture.executor.Exchange,
 			ForwardGeminiNative: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, string, string, bool, []byte) (*gatewayexecution.NativeResult, error) {
-				require.Equal(t, provider.PlatformGemini, platform)
+				require.Equal(t, capability.PlatformGemini, platform)
 				return forwardCall()
 			},
 			ForwardAntigravityGemini: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, string, string, bool, []byte, ...conversation.GeminiSessionOption) (*gatewayexecution.NativeResult, error) {
-				require.Equal(t, provider.PlatformAntigravity, platform)
+				require.Equal(t, capability.PlatformAntigravity, platform)
 				return forwardCall()
 			},
 		},
@@ -374,7 +374,7 @@ func newNativeGeminiPricingFixture(t *testing.T, platform, action string, cards 
 		reqStream:           action == "streamGenerateContent",
 	}
 	c.Set("gateway_effective_key", fixture.bridge.apiKey)
-	if platform == provider.PlatformAntigravity {
+	if platform == capability.PlatformAntigravity {
 		fixture.bridge.provider.Record.Type = "oauth"
 	}
 	return fixture
@@ -396,7 +396,7 @@ func TestNativeGeminiConsecutive429SelectionExhaustedReturns429AndUpstreamOpsAtt
 
 		antigravityProvider := gatewayprovider.NewExecutionProvider(&provider.Record{
 			ID:       3752,
-			Platform: provider.PlatformAntigravity,
+			Platform: capability.PlatformAntigravity,
 			Type:     "oauth",
 			Extra:    map[string]any{"pool_mode": true, "pool_mode_retry_count": 3},
 		})
@@ -429,7 +429,7 @@ func TestNativeGeminiConsecutive429SelectionExhaustedReturns429AndUpstreamOpsAtt
 					forwardCalls++
 					body := []byte(`{"error":{"code":429,"message":"Upstream rate limit exceeded, please retry later","status":"RESOURCE_EXHAUSTED"}}`)
 					gatewayhttp.AppendOpsUpstreamError(c, opscore.OpsUpstreamErrorEvent{
-						Platform:           provider.PlatformAntigravity,
+						Platform:           capability.PlatformAntigravity,
 						ProviderID:         3752,
 						UpstreamStatusCode: http.StatusTooManyRequests,
 						Message:            "Upstream rate limit exceeded, please retry later",
@@ -440,7 +440,7 @@ func TestNativeGeminiConsecutive429SelectionExhaustedReturns429AndUpstreamOpsAtt
 						ResponseBody:            body,
 						RetryableOnSameProvider: true,
 						SameProviderRetryDelay:  time.Millisecond,
-						Platform:                provider.PlatformAntigravity,
+						Platform:                capability.PlatformAntigravity,
 					}
 				},
 			},
@@ -885,7 +885,7 @@ func TestNativeGeminiAttemptBridge_ConvertedGenerateAndCountTokens(t *testing.T)
 // while only a converted Gemini request submits partial usage.
 func TestGeminiInterruptedUsageEligibility(t *testing.T) {
 	for _, native := range []bool{false, true} {
-		fixture := newNativeGeminiPricingFixture(t, provider.PlatformGemini, "streamGenerateContent")
+		fixture := newNativeGeminiPricingFixture(t, capability.PlatformGemini, "streamGenerateContent")
 		b := fixture.bridge
 		b.forwardModel = "gemini-2.5-flash"
 		b.reqModel = b.forwardModel
@@ -917,7 +917,7 @@ func TestGeminiInterruptedUsageEligibility(t *testing.T) {
 // scheduler.WithSelectOnly into SelectText, bypass provider-slot acquisition in
 // Acquire, and skip schedule reporting in Success.
 func TestTextSession_GeminiCountTokensSelectOnlySkipsSlotsAndSessions(t *testing.T) {
-	fixture := newNativeGeminiPricingFixture(t, provider.PlatformGemini, "countTokens")
+	fixture := newNativeGeminiPricingFixture(t, capability.PlatformGemini, "countTokens")
 	b := fixture.bridge
 	b.providerReleaseFunc = nil
 

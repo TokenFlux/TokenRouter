@@ -9,6 +9,7 @@ import (
 	dbent "github.com/TokenFlux/TokenRouter/ent"
 	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	acctcore "github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // grok_credentials.go conditionally writes Grok credential failures, refreshed
@@ -54,7 +55,7 @@ func (r *ProviderStore) SetGrokCredentialErrorIfMatch(
 		))`
 	args := []any{
 		acctcore.StatusError, errorMsg, id, acctcore.StatusActive,
-		acctcore.PlatformGrok, acctcore.ProviderTypeOAuth,
+		capability.PlatformGrok, capability.ProviderTypeOAuth,
 		snapshot.CredentialsJSON, snapshot.ProxyID, proxyInvalidReason,
 	}
 	where, args = appendExpectedVersionClause(where, args, "a.version", snapshot.Version)
@@ -101,7 +102,7 @@ func (r *ProviderStore) SetGrokOAuthErrorIfCredentialsUnchanged(
 				AND a.status = $6
 				AND a.credentials = $7::jsonb
 				AND NULLIF(BTRIM(a.credentials->>'refresh_token'), '') IS NULL
-		`, acctcore.StatusError, errorMsg, id, acctcore.PlatformGrok, acctcore.ProviderTypeOAuth, acctcore.StatusActive, string(expectedJSON))
+		`, acctcore.StatusError, errorMsg, id, capability.PlatformGrok, capability.ProviderTypeOAuth, acctcore.StatusActive, string(expectedJSON))
 	})
 }
 
@@ -137,7 +138,7 @@ func (r *ProviderStore) UpdateGrokOAuthCredentialsIfUnchanged(
 				AND a.type = $4
 				AND a.credentials = $5::jsonb
 				AND a.proxy_id IS NOT DISTINCT FROM $6
-		`, string(credentialsJSON), id, acctcore.PlatformGrok, acctcore.ProviderTypeOAuth, string(expectedJSON), expectedProxyID)
+		`, string(credentialsJSON), id, capability.PlatformGrok, capability.ProviderTypeOAuth, string(expectedJSON), expectedProxyID)
 	})
 }
 
@@ -172,7 +173,7 @@ func (r *ProviderStore) SetGrokOAuthRefreshErrorIfCredentialsUnchanged(
 				AND a.status = $6
 				AND a.credentials = $7::jsonb
 				AND a.proxy_id IS NOT DISTINCT FROM $8
-		`, acctcore.StatusError, errorMsg, id, acctcore.PlatformGrok, acctcore.ProviderTypeOAuth, acctcore.StatusActive, string(expectedJSON), expectedProxyID)
+		`, acctcore.StatusError, errorMsg, id, capability.PlatformGrok, capability.ProviderTypeOAuth, acctcore.StatusActive, string(expectedJSON), expectedProxyID)
 	})
 }
 
@@ -209,7 +210,7 @@ func (r *ProviderStore) SetGrokOAuthRefreshTempUnschedulableIfCredentialsUnchang
 				AND a.credentials = $7::jsonb
 				AND a.proxy_id IS NOT DISTINCT FROM $8
 				AND (a.temp_unschedulable_until IS NULL OR a.temp_unschedulable_until < $1)
-		`, until, reason, id, acctcore.PlatformGrok, acctcore.ProviderTypeOAuth, acctcore.StatusActive, string(expectedJSON), expectedProxyID)
+		`, until, reason, id, capability.PlatformGrok, capability.ProviderTypeOAuth, acctcore.StatusActive, string(expectedJSON), expectedProxyID)
 	})
 }
 
@@ -237,7 +238,7 @@ func (r *ProviderStore) SetGrokCredentialTempUnschedulableIfMatch(
 		AND a.proxy_id IS NOT DISTINCT FROM $8`
 	args := []any{
 		until, reason, id, acctcore.StatusActive,
-		acctcore.PlatformGrok, acctcore.ProviderTypeOAuth,
+		capability.PlatformGrok, capability.ProviderTypeOAuth,
 		snapshot.CredentialsJSON, snapshot.ProxyID,
 	}
 	where, args = appendExpectedVersionClause(where, args, "a.version", snapshot.Version)

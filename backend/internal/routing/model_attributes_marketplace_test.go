@@ -10,8 +10,8 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // TestResolveMarketplaceGroupsGrokModalities reproduces a text model exposed
@@ -28,8 +28,8 @@ func TestResolveMarketplaceGroupsGrokModalities(t *testing.T) {
 	require.NoError(t, err)
 	got := result[1]["alias"]
 	require.Contains(t, *got.Presentation.OutputModalities, "text")
-	require.Equal(t, []string{"text"}, *got.Protocols[capability.ProtocolID("openai_responses")].OutputModalities)
-	require.Empty(t, *got.Protocols[capability.ProtocolID("openai_images_generations")].OutputModalities)
+	require.Equal(t, []string{"text"}, *got.Protocols[protocol.ProtocolID("openai_responses")].OutputModalities)
+	require.Empty(t, *got.Protocols[protocol.ProtocolID("openai_images_generations")].OutputModalities)
 	conservative, err := resolveAttributeGroupsForTest(&service, context.Background(), models)
 	require.NoError(t, err)
 	require.Empty(t, *conservative[1]["alias"].OutputModalities)
@@ -71,10 +71,10 @@ func TestResolveMarketplaceGroupsBatchAndProtocolUnions(t *testing.T) {
 	require.Equal(t, 0, repo.singleCalls)
 	require.Equal(t, 4, lookups)
 	require.Equal(t, 500, *got[1]["alias"].Presentation.OutputLimit)
-	require.Equal(t, 500, *got[1]["alias"].Protocols[capability.ProtocolID("openai_chat_completions")].OutputLimit)
-	require.True(t, *got[1]["alias"].Protocols[capability.ProtocolID("openai_chat_completions")].ToolCall)
-	require.Equal(t, 50, *got[1]["alias"].Protocols[capability.ProtocolID("openai_responses")].OutputLimit)
-	require.False(t, *got[1]["alias"].Protocols[capability.ProtocolID("openai_responses")].ToolCall)
+	require.Equal(t, 500, *got[1]["alias"].Protocols[protocol.ProtocolID("openai_chat_completions")].OutputLimit)
+	require.True(t, *got[1]["alias"].Protocols[protocol.ProtocolID("openai_chat_completions")].ToolCall)
+	require.Equal(t, 50, *got[1]["alias"].Protocols[protocol.ProtocolID("openai_responses")].OutputLimit)
+	require.False(t, *got[1]["alias"].Protocols[protocol.ProtocolID("openai_responses")].ToolCall)
 	require.True(t, *got[1]["alias"].Presentation.ToolCall)
 	require.Empty(t, got[2]["final"].Protocols)
 	published := ModelAttributeService{Catalog: ModelAttributeCatalog{View: func() modelrules.View { views++; return testkit.OfflineView() }}}
@@ -155,13 +155,13 @@ func TestResolveMarketplaceGroupsVideoReadProtocolsHonorsOverrides(t *testing.T)
 	require.NoError(t, err)
 	require.Equal(
 		t,
-		[]capability.ProtocolID{capability.ProtocolOpenAIResponses, capability.ProtocolResponsesWebSocket},
+		[]protocol.ProtocolID{protocol.ProtocolOpenAIResponses, protocol.ProtocolResponsesWebSocket},
 		resolved[1]["astra-alias"].VideoReadProtocols,
 	)
 	require.Empty(t, resolved[2]["gpt-6.3-astra"].VideoReadProtocols)
 	require.Equal(
 		t,
-		[]capability.ProtocolID{capability.ProtocolOpenAIResponses},
+		[]protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
 		resolved[3]["custom-video-model"].VideoReadProtocols,
 	)
 	require.Empty(t, resolved[4]["gpt-6.3-astra"].VideoReadProtocols)

@@ -5,8 +5,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/searchtools"
 	"github.com/TokenFlux/TokenRouter/internal/routing/testkit"
+	"github.com/TokenFlux/TokenRouter/internal/search/contract"
 )
 
 // Web-search emulation reads a boolean from the requested platform's feature
@@ -20,7 +20,7 @@ import (
 func TestGroupPolicy_IsWebSearchEmulationEnabled_Enabled(t *testing.T) {
 	c := &testkit.Configuration{
 		FeaturesConfig: map[string]any{
-			searchtools.FeatureKey: map[string]any{"anthropic": true},
+			contract.FeatureKeyWebSearchEmulation: map[string]any{"anthropic": true},
 		},
 	}
 	require.True(t, c.IsWebSearchEmulationEnabled("anthropic"))
@@ -32,7 +32,7 @@ func TestGroupPolicy_IsWebSearchEmulationEnabled_Enabled(t *testing.T) {
 func TestGroupPolicy_IsWebSearchEmulationEnabled_DifferentPlatform(t *testing.T) {
 	c := &testkit.Configuration{
 		FeaturesConfig: map[string]any{
-			searchtools.FeatureKey: map[string]any{"anthropic": true},
+			contract.FeatureKeyWebSearchEmulation: map[string]any{"anthropic": true},
 		},
 	}
 	require.False(t, c.IsWebSearchEmulationEnabled("openai"))
@@ -44,7 +44,7 @@ func TestGroupPolicy_IsWebSearchEmulationEnabled_DifferentPlatform(t *testing.T)
 func TestGroupPolicy_IsWebSearchEmulationEnabled_Disabled(t *testing.T) {
 	c := &testkit.Configuration{
 		FeaturesConfig: map[string]any{
-			searchtools.FeatureKey: map[string]any{"anthropic": false},
+			contract.FeatureKeyWebSearchEmulation: map[string]any{"anthropic": false},
 		},
 	}
 	require.False(t, c.IsWebSearchEmulationEnabled("anthropic"))
@@ -72,7 +72,7 @@ func TestGroupPolicy_IsWebSearchEmulationEnabled_NilGroupPolicy(t *testing.T) {
 func TestGroupPolicy_IsWebSearchEmulationEnabled_WrongStructure(t *testing.T) {
 	c := &testkit.Configuration{
 		FeaturesConfig: map[string]any{
-			searchtools.FeatureKey: true, // bare boolean feature input
+			contract.FeatureKeyWebSearchEmulation: true, // bare boolean feature input
 		},
 	}
 	require.False(t, c.IsWebSearchEmulationEnabled("anthropic"))
@@ -84,7 +84,7 @@ func TestGroupPolicy_IsWebSearchEmulationEnabled_WrongStructure(t *testing.T) {
 func TestGroupPolicy_IsWebSearchEmulationEnabled_PlatformValueNotBool(t *testing.T) {
 	c := &testkit.Configuration{
 		FeaturesConfig: map[string]any{
-			searchtools.FeatureKey: map[string]any{"anthropic": "yes"},
+			contract.FeatureKeyWebSearchEmulation: map[string]any{"anthropic": "yes"},
 		},
 	}
 	require.False(t, c.IsWebSearchEmulationEnabled("anthropic"))

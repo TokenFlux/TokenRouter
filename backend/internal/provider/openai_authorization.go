@@ -8,6 +8,7 @@ import (
 
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // openai_authorization.go exchanges OpenAI authorization codes and refreshes
@@ -504,10 +505,10 @@ func ResolveChatGPTSubscriptionProviderID(tokenInfo *OpenAITokenInfo, orgID stri
 // missing-access error. Returned metadata is assembled independently of
 // credential persistence, which belongs to callers.
 func (s *OpenAIAuthorization) refreshProviderToken(ctx context.Context, provider *Record) (*OpenAITokenInfo, error) {
-	if provider.Platform != PlatformOpenAI {
+	if provider.Platform != capability.PlatformOpenAI {
 		return nil, infraerrors.New(400, "OPENAI_OAUTH_INVALID_PROVIDER", "provider is not an OpenAI provider")
 	}
-	if provider.Type != ProviderTypeOAuth {
+	if provider.Type != capability.ProviderTypeOAuth {
 		return nil, infraerrors.New(400, "OPENAI_OAUTH_INVALID_PROVIDER_TYPE", "provider is not an OAuth provider")
 	}
 
@@ -524,7 +525,7 @@ func (s *OpenAIAuthorization) refreshProviderToken(ctx context.Context, provider
 	accessToken := provider.GetCredential("access_token")
 	if provider.IsOpenAIPersonalAccessToken() {
 		if accessToken == "" {
-			return nil, infraerrors.New(400, "OPENAI_CODEX_PAT_REQUIRED", "access token is required")
+			return nil, infraerrors.New(400, wire.ErrCodeOpenAICodexPATRequired, "access token is required")
 		}
 		return s.Options.ValidatePAT(ctx, accessToken, proxyURL)
 	}
@@ -566,7 +567,7 @@ func (s *OpenAIAuthorization) refreshProviderToken(ctx context.Context, provider
 // flow, and callers enforce endpoint eligibility before asking this helper to
 // choose parameters.
 func NormalizeOpenAIOAuthPlatform(platform string) string {
-	return PlatformOpenAI
+	return capability.PlatformOpenAI
 }
 
 // Start enables authorization-session eviction unless the service's activity

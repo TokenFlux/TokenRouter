@@ -51,7 +51,7 @@ func TestOpenAIGatewayServiceGetAccessTokenSetupToken(t *testing.T) {
 // TestOpenAIOAuthExecutionUsesSelectedProvider checks the stored and refreshed
 // token paths for an OAuth provider configured for Spark.
 func TestOpenAIOAuthExecutionUsesSelectedProvider(t *testing.T) {
-	value := &Record{ID: 55, Platform: PlatformOpenAI, Type: ProviderTypeOAuth, Credentials: map[string]any{
+	value := &Record{ID: 55, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Credentials: map[string]any{
 		"access_token": "stored", "model_whitelist": []string{"gpt-5.3-codex-spark"},
 	}}
 	source := &OpenAIExecutionCredentials{}

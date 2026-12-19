@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/provider/transfer"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // archive_rules.go validates imported provider records and fills missing OpenAI
@@ -51,17 +52,17 @@ func ValidateArchiveProvider(item transfer.DataProvider) error {
 		return errors.New("provider credentials is required")
 	}
 	switch item.Type {
-	case ProviderTypeOAuth, ProviderTypeSetupToken, ProviderTypeAPIKey, ProviderTypeUpstream,
-		ProviderTypeBedrock, ProviderTypeServiceAccount, ProviderTypeCosy:
+	case capability.ProviderTypeOAuth, capability.ProviderTypeSetupToken, capability.ProviderTypeAPIKey, capability.ProviderTypeUpstream,
+		capability.ProviderTypeBedrock, capability.ProviderTypeServiceAccount, capability.ProviderTypeCosy:
 	default:
 		return fmt.Errorf("provider type is invalid: %s", item.Type)
 	}
 	platform := strings.ToLower(strings.TrimSpace(item.Platform))
-	if platform == PlatformQoder && item.Type != ProviderTypeCosy {
-		return fmt.Errorf("qoder providers require %s provider type", ProviderTypeCosy)
+	if platform == capability.PlatformQoder && item.Type != capability.ProviderTypeCosy {
+		return fmt.Errorf("qoder providers require %s provider type", capability.ProviderTypeCosy)
 	}
-	if platform != PlatformQoder && item.Type == ProviderTypeCosy {
-		return fmt.Errorf("%s provider type requires %s platform", ProviderTypeCosy, PlatformQoder)
+	if platform != capability.PlatformQoder && item.Type == capability.ProviderTypeCosy {
+		return fmt.Errorf("%s provider type requires %s platform", capability.ProviderTypeCosy, capability.PlatformQoder)
 	}
 	if item.RateMultiplier != nil && *item.RateMultiplier < 0 {
 		return errors.New("rate_multiplier must be >= 0")
@@ -79,7 +80,7 @@ func ValidateArchiveProvider(item transfer.DataProvider) error {
 // entries. Platform and type matching ignores surrounding whitespace and case;
 // the token text is returned unchanged when nonblank.
 func ArchiveIDToken(item *transfer.DataProvider) string {
-	if item == nil || item.Credentials == nil || strings.ToLower(strings.TrimSpace(item.Platform)) != PlatformOpenAI || strings.ToLower(strings.TrimSpace(item.Type)) != ProviderTypeOAuth {
+	if item == nil || item.Credentials == nil || strings.ToLower(strings.TrimSpace(item.Platform)) != capability.PlatformOpenAI || strings.ToLower(strings.TrimSpace(item.Type)) != capability.ProviderTypeOAuth {
 		return ""
 	}
 	token, _ := item.Credentials["id_token"].(string)

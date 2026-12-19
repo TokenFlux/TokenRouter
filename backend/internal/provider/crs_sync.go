@@ -11,6 +11,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/provider/transfer"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // crs_sync.go imports CRS providers and proxies and previews source-account
@@ -170,19 +171,19 @@ type crsCategorySpec struct {
 // crsSourceEntry normalizes one exported CRS item across all six source
 // collections while borrowing the caller's source maps as read-only inputs.
 type crsSourceEntry struct {
-	spec               crsCategorySpec    // category normalization rules
-	id                 string             // source account identifier
-	kind               string             // source category label
-	name               string             // source display name
-	authType           string             // optional source authentication hint
-	isActive           bool               // source activation switch
-	schedulable        bool               // source scheduling switch
-	priority           int                // source ordering priority
-	status             string             // source status text
-	maxConcurrentTasks int                // optional positive concurrency override
-	proxy              *transfer.CRSProxy // optional source proxy specification
-	credentials        map[string]any     // borrowed read-only source credentials
-	extra              map[string]any     // borrowed read-only source Extra map
+	spec               crsCategorySpec      // category normalization rules
+	id                 string               // source account identifier
+	kind               string               // source category label
+	name               string               // source display name
+	authType           string               // optional source authentication hint
+	isActive           bool                 // source activation switch
+	schedulable        bool                 // source scheduling switch
+	priority           int                  // source ordering priority
+	status             string               // source status text
+	maxConcurrentTasks int                  // optional positive concurrency override
+	proxy              *egress.CRSProxySpec // optional source proxy specification
+	credentials        map[string]any       // borrowed read-only source credentials
+	extra              map[string]any       // borrowed read-only source Extra map
 }
 
 // NewCRSSync retains provider, proxy, and export dependencies for later serial
@@ -424,13 +425,13 @@ func collectCRSSourceEntries(exported *transfer.CRSExportResponse) []crsSourceEn
 	}
 	data := exported.Data
 	claudeSpec := crsCategorySpec{
-		platform: PlatformAnthropic,
+		platform: capability.PlatformAnthropic,
 		resolveAuthType: func(raw string) (string, string) {
 			targetType := strings.TrimSpace(raw)
 			if targetType == "" {
-				targetType = ProviderTypeOAuth
+				targetType = capability.ProviderTypeOAuth
 			}
-			if targetType != ProviderTypeOAuth && targetType != ProviderTypeSetupToken {
+			if targetType != capability.ProviderTypeOAuth && targetType != capability.ProviderTypeSetupToken {
 				return targetType, "unsupported authType: " + targetType
 			}
 			return targetType, ""
@@ -456,16 +457,16 @@ func collectCRSSourceEntries(exported *transfer.CRSExportResponse) []crsSourceEn
 				extra["account_uuid"] = accountUUID
 			}
 		},
-		refreshOAuth: func(targetType string) bool { return targetType == ProviderTypeOAuth },
+		refreshOAuth: func(targetType string) bool { return targetType == capability.ProviderTypeOAuth },
 	}
 	consoleSpec := crsCategorySpec{
-		platform:           PlatformAnthropic,
-		fixedType:          ProviderTypeAPIKey,
+		platform:           capability.PlatformAnthropic,
+		fixedType:          capability.ProviderTypeAPIKey,
 		requiredCredential: "api_key",
 	}
 	openAIOAuthSpec := crsCategorySpec{
-		platform:           PlatformOpenAI,
-		fixedType:          ProviderTypeOAuth,
+		platform:           capability.PlatformOpenAI,
+		fixedType:          capability.ProviderTypeOAuth,
 		requiredCredential: "access_token",
 		copySourceExtra:    true,
 		prepareCredentials: func(credentials map[string]any) {
@@ -486,8 +487,8 @@ func collectCRSSourceEntries(exported *transfer.CRSExportResponse) []crsSourceEn
 		refreshOAuth: func(string) bool { return true },
 	}
 	openAIResponsesSpec := crsCategorySpec{
-		platform:           PlatformOpenAI,
-		fixedType:          ProviderTypeAPIKey,
+		platform:           capability.PlatformOpenAI,
+		fixedType:          capability.ProviderTypeAPIKey,
 		requiredCredential: "api_key",
 		copySourceExtra:    true,
 		prepareCredentials: func(credentials map[string]any) {
@@ -498,8 +499,8 @@ func collectCRSSourceEntries(exported *transfer.CRSExportResponse) []crsSourceEn
 		},
 	}
 	geminiOAuthSpec := crsCategorySpec{
-		platform:           PlatformGemini,
-		fixedType:          ProviderTypeOAuth,
+		platform:           capability.PlatformGemini,
+		fixedType:          capability.ProviderTypeOAuth,
 		requiredCredential: "refresh_token",
 		copySourceExtra:    true,
 		prepareCredentials: func(credentials map[string]any) {
@@ -515,8 +516,8 @@ func collectCRSSourceEntries(exported *transfer.CRSExportResponse) []crsSourceEn
 		refreshOAuth: func(string) bool { return true },
 	}
 	geminiAPIKeySpec := crsCategorySpec{
-		platform:           PlatformGemini,
-		fixedType:          ProviderTypeAPIKey,
+		platform:           capability.PlatformGemini,
+		fixedType:          capability.ProviderTypeAPIKey,
 		requiredCredential: "api_key",
 		copySourceExtra:    true,
 		prepareCredentials: func(credentials map[string]any) {

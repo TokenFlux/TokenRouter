@@ -5,30 +5,32 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // TestOpenCodeCredentialsValidateAndResolveMode exercises save validation and
 // endpoint selection for API-key providers. Per-mode model overrides and custom
 // protocol bases remain isolated from another mode's defaults.
 func TestOpenCodeCredentialsValidateAndResolveMode(t *testing.T) {
-	r := &Record{Platform: PlatformOpenCode, Type: ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "test"}}
+	r := &Record{Platform: capability.PlatformOpenCode, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "test"}}
 	require.NoError(t, NormalizeProviderProtocols(r))
 	require.Len(t, r.UpstreamProtocols(), 5)
-	require.Equal(t, "https://opencode.ai/inference/openai/v1", r.OpenCodeBaseURL(capability.ProtocolOpenAIChatCompletions))
+	require.Equal(t, "https://opencode.ai/inference/openai/v1", r.OpenCodeBaseURL(protocol.ProtocolOpenAIChatCompletions))
 	r.Credentials["provider_mode"] = ProviderModeGo
 	r.Credentials[OpenCodeModelProtocolsKey] = map[string]any{"go": map[string]any{"custom": "systemone"}, "payg": map[string]any{"custom": "anthropic_messages"}}
 	require.NoError(t, ValidateOpenCodeCredentials(r))
-	require.Equal(t, capability.ProtocolSystemOne, r.ModelProtocols()["custom"])
-	require.Equal(t, "https://opencode.ai/inference/go/google/v1beta", (ProtocolTarget{Record: r, Protocol: capability.ProtocolGeminiGenerateContent}).BaseURL())
+	require.Equal(t, protocol.ProtocolSystemOne, r.ModelProtocols()["custom"])
+	require.Equal(t, "https://opencode.ai/inference/go/google/v1beta", (ProtocolTarget{Record: r, Protocol: protocol.ProtocolGeminiGenerateContent}).BaseURL())
 	r.Credentials["api_base_urls"] = map[string]any{"gemini": "https://relay.example/google/v1beta"}
-	require.Equal(t, "https://relay.example/google/v1beta", (ProtocolTarget{Record: r, Protocol: capability.ProtocolGeminiGenerateContent}).BaseURL())
+	require.Equal(t, "https://relay.example/google/v1beta", (ProtocolTarget{Record: r, Protocol: protocol.ProtocolGeminiGenerateContent}).BaseURL())
 	for _, field := range []string{"provider_mode", OpenCodeModelProtocolsKey, OpenCodeCatalogProtocolsKey, "api_base_urls", "base_url"} {
 		invalid := CloneRecord(r)
 		invalid.Credentials[field] = 7
 		require.Error(t, ValidateOpenCodeCredentials(invalid), field)
 	}
-	r.Type = ProviderTypeOAuth
+	r.Type = capability.ProviderTypeOAuth
 	require.Error(t, ValidateOpenCodeCredentials(r))
 }
 
@@ -36,7 +38,7 @@ func TestOpenCodeCredentialsValidateAndResolveMode(t *testing.T) {
 // override on payg. Only Go can select its fixed adapter, and configured generic
 // adapter text cannot change the OpenCode response interpretation.
 func TestOpenCodeUsageModesKeepPaygDisabled(t *testing.T) {
-	r := &Record{Platform: PlatformOpenCode, Type: ProviderTypeAPIKey, Credentials: map[string]any{}, Extra: map[string]any{UpstreamUsageQueryExtraKey: map[string]any{"enabled": true, "adapter": "new_api"}}}
+	r := &Record{Platform: capability.PlatformOpenCode, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{}, Extra: map[string]any{UpstreamUsageQueryExtraKey: map[string]any{"enabled": true, "adapter": "new_api"}}}
 	config, err := EffectiveUpstreamUsageConfig(r)
 	require.NoError(t, err)
 	require.False(t, config.Enabled)
@@ -44,25 +46,25 @@ func TestOpenCodeUsageModesKeepPaygDisabled(t *testing.T) {
 	config, err = EffectiveUpstreamUsageConfig(r)
 	require.NoError(t, err)
 	require.True(t, config.Enabled)
-	require.Equal(t, UpstreamUsageAdapterOpenCodeGo, config.Adapter)
+	require.Equal(t, usageview.UpstreamUsageAdapterOpenCodeGo, config.Adapter)
 }
 
 // TestOpenCodeAcceptedCatalogRoutesAndManualOverrides exercises a newly accepted
 // catalog model and a manual override. Removing the manual entry restores the
 // accepted suggestion, and secret rotation retains both separate configuration tables.
 func TestOpenCodeAcceptedCatalogRoutesAndManualOverrides(t *testing.T) {
-	r := &Record{Platform: PlatformOpenCode, Type: ProviderTypeAPIKey, Credentials: map[string]any{
+	r := &Record{Platform: capability.PlatformOpenCode, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{
 		"api_key": "test", "provider_mode": "go",
 		OpenCodeCatalogProtocolsKey: map[string]any{"go": map[string]any{"new-model": "anthropic_messages"}},
 		OpenCodeModelProtocolsKey:   map[string]any{"go": map[string]any{"new-model": "systemone"}},
 	}}
 	require.NoError(t, ValidateOpenCodeCredentials(r))
-	require.Equal(t, capability.ProtocolSystemOne, r.ModelProtocols()["new-model"])
+	require.Equal(t, protocol.ProtocolSystemOne, r.ModelProtocols()["new-model"])
 	r.Credentials[OpenCodeModelProtocolsKey] = map[string]any{}
-	require.Equal(t, capability.ProtocolAnthropicMessages, r.ModelProtocols()["new-model"])
+	require.Equal(t, protocol.ProtocolAnthropicMessages, r.ModelProtocols()["new-model"])
 	resolved, ok := r.RoutingSnapshot().ResolveModelRoute("new-model", "", nil)
 	require.True(t, ok)
-	require.Equal(t, capability.ProtocolAnthropicMessages, resolved.Protocol)
+	require.Equal(t, protocol.ProtocolAnthropicMessages, resolved.Protocol)
 	rotated := PreserveProtocolCredentials(r.Credentials, map[string]any{"api_key": "rotated"})
 	require.Equal(t, r.Credentials[OpenCodeCatalogProtocolsKey], rotated[OpenCodeCatalogProtocolsKey])
 	require.Equal(t, r.Credentials[OpenCodeModelProtocolsKey], rotated[OpenCodeModelProtocolsKey])
@@ -75,7 +77,7 @@ func TestOpenCodeAcceptedCatalogRoutesAndManualOverrides(t *testing.T) {
 // taking a snapshot. The retained attempt binds one mapping hop to its payg
 // protocol, while a fresh snapshot observes Go mode and disabled protocols.
 func TestOpenCodeResolvedRouteCopiesModeAndMapping(t *testing.T) {
-	r := &Record{Platform: PlatformOpenCode, Type: ProviderTypeAPIKey, Credentials: map[string]any{
+	r := &Record{Platform: capability.PlatformOpenCode, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{
 		"api_key": "test", "model_mapping": map[string]any{"alias-*": "minimax-m3", "minimax-m3": "wrong-second-hop"},
 	}}
 	snapshot := r.RoutingSnapshot()
@@ -83,10 +85,10 @@ func TestOpenCodeResolvedRouteCopiesModeAndMapping(t *testing.T) {
 	resolved, ok := snapshot.ResolveModelRoute("alias-fast", "", nil)
 	require.True(t, ok)
 	require.Equal(t, "minimax-m3", resolved.Model)
-	require.Equal(t, capability.ProtocolOpenAIChatCompletions, resolved.Protocol)
+	require.Equal(t, protocol.ProtocolOpenAIChatCompletions, resolved.Protocol)
 	fresh, ok := r.RoutingSnapshot().ResolveModelRoute("alias-fast", "", nil)
 	require.True(t, ok)
-	require.Equal(t, capability.ProtocolAnthropicMessages, fresh.Protocol)
+	require.Equal(t, protocol.ProtocolAnthropicMessages, fresh.Protocol)
 	r.Credentials[UpstreamProtocolsKey] = []string{}
 	_, ok = r.RoutingSnapshot().ResolveModelRoute("alias-fast", "", nil)
 	require.False(t, ok)
@@ -102,7 +104,7 @@ func TestOpenCodeProtocolSuggestionsExcludeSavedOverrides(t *testing.T) {
 		return routes
 	})
 	value := &Record{
-		Platform: PlatformOpenCode, Type: ProviderTypeAPIKey,
+		Platform: capability.PlatformOpenCode, Type: capability.ProviderTypeAPIKey,
 		Credentials: map[string]any{
 			"provider_mode": "go",
 			OpenCodeModelProtocolsKey: map[string]any{
@@ -116,7 +118,7 @@ func TestOpenCodeProtocolSuggestionsExcludeSavedOverrides(t *testing.T) {
 	require.Equal(t, map[string]string{"new": "openai_responses", "custom": "openai_chat_completions"}, result)
 	result["new"] = "changed"
 	require.Equal(t, "openai_responses", routes["new"])
-	require.Nil(t, suggest(&Record{Platform: PlatformOpenAI}, []string{"new"}))
+	require.Nil(t, suggest(&Record{Platform: capability.PlatformOpenAI}, []string{"new"}))
 }
 
 // TestOpenCodeProtocolSuggestionsUseBundledTables queries without a published
@@ -124,7 +126,7 @@ func TestOpenCodeProtocolSuggestionsExcludeSavedOverrides(t *testing.T) {
 // remain available, and saved manual values cannot replace them.
 func TestOpenCodeProtocolSuggestionsUseBundledTables(t *testing.T) {
 	value := &Record{
-		Platform: PlatformOpenCode, Type: ProviderTypeAPIKey,
+		Platform: capability.PlatformOpenCode, Type: capability.ProviderTypeAPIKey,
 		Credentials: map[string]any{
 			"provider_mode":           "go",
 			OpenCodeModelProtocolsKey: map[string]any{"go": map[string]any{"minimax-m3": "systemone"}},

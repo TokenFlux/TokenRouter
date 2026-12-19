@@ -43,7 +43,7 @@ func (s *OpenAIRequests) Target(c *gin.Context, a *gatewayprovider.ExecutionProv
 			// Preserve its Responses slot selection while BaseURL owns
 			// platform-specific address resolution.
 			if target.UsesStatelessResponses() {
-				target.Protocol = capability.ProtocolOpenAIResponses
+				target.Protocol = protocol.ProtocolOpenAIResponses
 			}
 			return target.BaseURL()
 		}, Validate: s.ValidateBaseURL, FromBase: func(base string) string { return gatewayresponses.ResponsesEndpoint(a.Record.Platform, base) }, AppendSuffix: func(base string) string {

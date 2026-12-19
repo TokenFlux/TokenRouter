@@ -10,6 +10,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
 
 // Subscription display uses translated group text while retaining the stored
@@ -39,10 +40,10 @@ func (r subscriptionGroupFixture) GetByIDLite(context.Context, int64) (*routing.
 // unchanged.
 func TestSubscriptionGroupLanguage(t *testing.T) {
 	en := "en"
-	group := &routing.Group{ID: 1, Name: "business-name", Localization: routing.GroupLocalization{
-		SourceLocale: &en, Source: routing.GroupCopy{DisplayName: "English group"},
+	group := &routing.Group{ID: 1, Name: "business-name", Localization: accessview.GroupLocalization{
+		SourceLocale: &en, Source: accessview.GroupCopy{DisplayName: "English group"},
 		Revision: 1, SourceRevision: 1,
-		Translations: map[string]locale.Translation[routing.GroupCopy]{"zh-Hans": {Value: routing.GroupCopy{DisplayName: "中文分组"}, SourceRevision: 1}},
+		Translations: map[string]locale.Translation[accessview.GroupCopy]{"zh-Hans": {Value: accessview.GroupCopy{DisplayName: "中文分组"}, SourceRevision: 1}},
 	}}
 	service := billing.NewSubscriptionService(billingGroups{Repository: subscriptionGroupFixture{group: group}}, nil, nil)
 	for _, test := range []struct {
@@ -57,7 +58,7 @@ func TestSubscriptionGroupLanguage(t *testing.T) {
 	} {
 		group.Localization.SourceRevision = test.sourceRevision
 		if test.sourceRevision == 0 {
-			group.Localization = routing.GroupLocalization{}
+			group.Localization = accessview.GroupLocalization{}
 		}
 		items := []billing.UserSubscription{{Plan: &billing.SubscriptionPlan{ID: 1, Name: "Plan", GroupIDs: []int64{1}}}}
 		ctx := locale.WithLanguage(context.Background(), test.language)

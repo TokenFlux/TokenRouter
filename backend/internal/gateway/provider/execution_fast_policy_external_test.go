@@ -35,7 +35,7 @@ func TestOpenAIAPIKeyFastModeForceOnAndOff(t *testing.T) {
 	forceOnCtx := fastModeTestContext(apikey.APIKeyFastModePolicyForceOn, "gpt-5.5")
 	updated, err := tierpolicy.ApplyBody([]byte(`{"model":"gpt-5.5"}`), svc.Input(forceOnCtx, provider, "gpt-5.5"))
 	require.NoError(t, err)
-	require.Equal(t, tierpolicy.OpenAIFastTierPriority, gjson.GetBytes(updated, "service_tier").String())
+	require.Equal(t, protocolopenai.ServiceTierPriority, gjson.GetBytes(updated, "service_tier").String())
 
 	forceOffCtx := fastModeTestContext(apikey.APIKeyFastModePolicyForceOff, "gpt-5.5")
 	updated, err = tierpolicy.ApplyBody([]byte(`{"model":"gpt-5.5","service_tier":"priority"}`), svc.Input(forceOffCtx, provider, "gpt-5.5"))
@@ -54,12 +54,12 @@ func TestOpenAIGroupFastForcesHTTPAndWS(t *testing.T) {
 
 	body, err := tierpolicy.ApplyBody([]byte(`{"model":"gpt-5.5"}`), svc.Input(ctx, provider, "gpt-5.5"))
 	require.NoError(t, err)
-	require.Equal(t, tierpolicy.OpenAIFastTierPriority, gjson.GetBytes(body, "service_tier").String())
+	require.Equal(t, protocolopenai.ServiceTierPriority, gjson.GetBytes(body, "service_tier").String())
 
 	frame, blocked, err := gatewayws.ApplyServiceTierFrame([]byte(`{"type":"response.create","model":"gpt-5.5"}`), "gpt-5.5", svc.Input(ctx, provider, "gpt-5.5"))
 	require.NoError(t, err)
 	require.Nil(t, blocked)
-	require.Equal(t, tierpolicy.OpenAIFastTierPriority, gjson.GetBytes(frame, "service_tier").String())
+	require.Equal(t, protocolopenai.ServiceTierPriority, gjson.GetBytes(frame, "service_tier").String())
 }
 
 // TestOpenAIGroupFastStillHonorsKeyPolicy combines group forced Fast with Key
@@ -209,7 +209,7 @@ func TestOpenAIAPIKeyFastModeAppliesToRealtimeFrames(t *testing.T) {
 	updated, blocked, err := gatewayws.ApplyServiceTierFrame([]byte(`{"type":"response.create","model":"gpt-5.5"}`), "gpt-5.5", svc.Input(forceOnCtx, provider, "gpt-5.5"))
 	require.NoError(t, err)
 	require.Nil(t, blocked)
-	require.Equal(t, tierpolicy.OpenAIFastTierPriority, gjson.GetBytes(updated, "service_tier").String())
+	require.Equal(t, protocolopenai.ServiceTierPriority, gjson.GetBytes(updated, "service_tier").String())
 
 	forceOffCtx := fastModeTestContext(apikey.APIKeyFastModePolicyForceOff, "gpt-5.5")
 	updated, blocked, err = gatewayws.ApplyServiceTierFrame([]byte(`{"type":"response.create","model":"gpt-5.5","service_tier":"priority"}`), "gpt-5.5", svc.Input(forceOffCtx, provider, "gpt-5.5"))

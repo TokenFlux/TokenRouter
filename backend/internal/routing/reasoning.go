@@ -48,9 +48,9 @@ const (
 // ReasoningEffortPolicy applies the group's model-scoped rewrite followed by
 // its ceiling. Missing effort always leaves the provider's ordinary path intact.
 type ReasoningEffortPolicy struct {
-	Mappings  []ReasoningEffortMapping // ordered, one-hop effort rules
-	Max       string                   // highest permitted ranked choice
-	OverLimit string                   // downgrade or deny
+	Mappings  []accessview.ReasoningEffortMapping // ordered, one-hop effort rules
+	Max       string                              // highest permitted ranked choice
+	OverLimit string                              // downgrade or deny
 }
 
 // ReasoningEffortOverLimitError reports the requested effort and group ceiling
@@ -62,10 +62,6 @@ type ReasoningEffortOverLimitError struct {
 	Requested string // requested ranked effort label
 	Max       string // group ranked effort ceiling
 }
-
-// ReasoningEffortMapping aliases the group's request-effort rewrite and
-// model-scope configuration.
-type ReasoningEffortMapping = accessview.ReasoningEffortMapping
 
 // Error formats an over-limit rejection using trimmed request and ceiling
 // labels. A nil receiver or absent labels uses the generic message; a single
@@ -211,13 +207,13 @@ func RequestModelMatchesReasoningEffortMapping(requestModel, matchType, mappingM
 // break remaining ties, keeping overlap decisions independent of incidental
 // candidate traversal. With no matching candidate, the result is a zero
 // mapping with false; a selected value retains its configured target text.
-func SelectReasoningEffortMapping(mappings []ReasoningEffortMapping, from, requestModel string) (ReasoningEffortMapping, bool) {
+func SelectReasoningEffortMapping(mappings []accessview.ReasoningEffortMapping, from, requestModel string) (accessview.ReasoningEffortMapping, bool) {
 	// candidate records a matched rewrite and its deterministic precedence inputs.
 	type candidate struct {
-		mapping       ReasoningEffortMapping // matched configured rewrite value
-		matchStrength int                    // exact scoped or global precedence
-		patternLen    int                    // case-folded model pattern bytes
-		index         int                    // original configured rule position
+		mapping       accessview.ReasoningEffortMapping // matched configured rewrite value
+		matchStrength int                               // exact scoped or global precedence
+		patternLen    int                               // case-folded model pattern bytes
+		index         int                               // original configured rule position
 	}
 	candidates := make([]candidate, 0, len(mappings))
 	for i, mapping := range mappings {
@@ -251,7 +247,7 @@ func SelectReasoningEffortMapping(mappings []ReasoningEffortMapping, from, reque
 		})
 	}
 	if len(candidates) == 0 {
-		return ReasoningEffortMapping{}, false
+		return accessview.ReasoningEffortMapping{}, false
 	}
 	best := candidates[0]
 	for _, item := range candidates[1:] {
@@ -284,14 +280,14 @@ func SelectReasoningEffortMapping(mappings []ReasoningEffortMapping, from, reque
 // scope type, and case-folded model, so the same source can remain in distinct
 // scopes. The first invalid rule rejects the entire result, and an empty input
 // returns an allocated empty slice.
-func NormalizeReasoningEffortMappings(raw []ReasoningEffortMapping) ([]ReasoningEffortMapping, error) {
+func NormalizeReasoningEffortMappings(raw []accessview.ReasoningEffortMapping) ([]accessview.ReasoningEffortMapping, error) {
 	// Bound administrator rule count before allocating the normalized mapping
 	// slice.
 	if len(raw) > MaxReasoningEffortMappings {
 		return nil, fmt.Errorf("reasoning effort mappings cannot exceed %d entries", MaxReasoningEffortMappings)
 	}
 
-	normalized := make([]ReasoningEffortMapping, 0, len(raw))
+	normalized := make([]accessview.ReasoningEffortMapping, 0, len(raw))
 	seen := make(map[string]struct{}, len(raw))
 	for i, mapping := range raw {
 		from := protocol.NormalizeReasoningEffort(mapping.From)
@@ -316,7 +312,7 @@ func NormalizeReasoningEffortMappings(raw []ReasoningEffortMapping) ([]Reasoning
 			return nil, fmt.Errorf("duplicate reasoning effort mapping source %q for %s model %q", from, matchType, strings.ToLower(model))
 		}
 		seen[key] = struct{}{}
-		normalized = append(normalized, ReasoningEffortMapping{
+		normalized = append(normalized, accessview.ReasoningEffortMapping{
 			From:      from,
 			To:        to,
 			MatchType: matchType,
@@ -359,7 +355,7 @@ func (p ReasoningEffortPolicy) Resolve(model, requested string) (string, error) 
 // MapReasoningEffort applies one selected rewrite to a recognized client effort
 // and request model. Unknown or unmatched inputs return their trimmed supplied
 // text with false; matched targets are trimmed without another rewrite.
-func MapReasoningEffort(raw string, mappings []ReasoningEffortMapping, requestModel string) (string, bool) {
+func MapReasoningEffort(raw string, mappings []accessview.ReasoningEffortMapping, requestModel string) (string, bool) {
 	value := strings.TrimSpace(raw)
 	canonical := protocol.NormalizeReasoningEffort(value)
 	if canonical == "" {

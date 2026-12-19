@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
 
 // Rejection suggestions read provider rules lazily so ineligible candidates
@@ -166,7 +168,7 @@ func TestAvailableModelsForRejection_GroupPolicyStages(t *testing.T) {
 
 	t.Run("requested stage excludes unlisted suffixed models", func(t *testing.T) {
 		policy := &GroupPolicyView{
-			GroupRoutingPolicy: GroupRoutingPolicy{
+			GroupRoutingPolicy: accessview.GroupRoutingPolicy{
 				Enabled:                true,
 				RestrictModels:         true,
 				RestrictionModelSource: BillingModelSourceRequested,
@@ -178,7 +180,7 @@ func TestAvailableModelsForRejection_GroupPolicyStages(t *testing.T) {
 
 	t.Run("group_mapped stage checks mapped target and admits mapping alias", func(t *testing.T) {
 		policy := &GroupPolicyView{
-			GroupRoutingPolicy: GroupRoutingPolicy{
+			GroupRoutingPolicy: accessview.GroupRoutingPolicy{
 				Enabled:                true,
 				RestrictModels:         true,
 				RestrictionModelSource: BillingModelSourceGroupMapped,
@@ -191,7 +193,7 @@ func TestAvailableModelsForRejection_GroupPolicyStages(t *testing.T) {
 
 	t.Run("upstream stage filters by resolved upstream name", func(t *testing.T) {
 		policy := &GroupPolicyView{
-			GroupRoutingPolicy: GroupRoutingPolicy{
+			GroupRoutingPolicy: accessview.GroupRoutingPolicy{
 				Enabled:                true,
 				RestrictModels:         true,
 				RestrictionModelSource: BillingModelSourceUpstream,
@@ -204,7 +206,7 @@ func TestAvailableModelsForRejection_GroupPolicyStages(t *testing.T) {
 
 	t.Run("enabled empty allowlist returns empty", func(t *testing.T) {
 		policy := &GroupPolicyView{
-			GroupRoutingPolicy: GroupRoutingPolicy{
+			GroupRoutingPolicy: accessview.GroupRoutingPolicy{
 				Enabled:                true,
 				RestrictModels:         true,
 				RestrictionModelSource: BillingModelSourceRequested,
@@ -261,7 +263,7 @@ func TestNewGroupModelRejection_EffortsAndSelfExclusion(t *testing.T) {
 	}
 
 	policy := &GroupPolicyView{
-		GroupRoutingPolicy: GroupRoutingPolicy{
+		GroupRoutingPolicy: accessview.GroupRoutingPolicy{
 			Enabled:                true,
 			RestrictModels:         true,
 			RestrictionModelSource: BillingModelSourceUpstream,
@@ -307,7 +309,7 @@ func TestNewGroupModelRejection_TypoFallsBackToEffortOnlyModels(t *testing.T) {
 		},
 	}
 	policy := &GroupPolicyView{
-		GroupRoutingPolicy: GroupRoutingPolicy{
+		GroupRoutingPolicy: accessview.GroupRoutingPolicy{
 			Enabled:                true,
 			RestrictModels:         true,
 			RestrictionModelSource: BillingModelSourceRequested,

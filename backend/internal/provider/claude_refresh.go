@@ -4,6 +4,8 @@ import (
 	"context"
 	"strconv"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // claude_refresh.go qualifies Claude credential refreshes and builds merged
@@ -48,7 +50,7 @@ func (r *ClaudeTokenRefresher) Refresh(ctx context.Context, value *Record) (map[
 // predicate checks category alone; NeedsRefreshClaude checks expiry and the
 // eventual exchange requires a usable refresh token.
 func CanRefreshClaude(provider *Record) bool {
-	return provider.Platform == PlatformAnthropic && provider.IsOAuth()
+	return provider.Platform == capability.PlatformAnthropic && provider.IsOAuth()
 }
 
 // NeedsRefreshClaude reports whether stored expiry is strictly inside

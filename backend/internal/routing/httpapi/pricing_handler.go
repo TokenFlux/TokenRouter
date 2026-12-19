@@ -459,14 +459,14 @@ func pricingConfigToResponse(ch *routing.PricingConfig) *pricingConfigResponse {
 // Interval and time records are allocated; model-name slices and amount,
 // modifier, or endpoint pointers can retain source storage. Keep those
 // retained values read-only during encoding.
-func pricingToResponse(p *routing.ModelPricingEntry) modelPricingResponse {
+func pricingToResponse(p *pricing.ModelPricingEntry) modelPricingResponse {
 	models := p.Models
 	if models == nil {
 		models = []string{}
 	}
 	billingMode := string(p.BillingMode)
 	if billingMode == "" {
-		billingMode = string(routing.BillingModeToken)
+		billingMode = string(pricing.BillingModeToken)
 	}
 	intervals := make([]pricingIntervalResponse, 0, len(p.Intervals))
 	for _, iv := range p.Intervals {
@@ -500,7 +500,7 @@ func pricingToResponse(p *routing.ModelPricingEntry) modelPricingResponse {
 // timePricingToResponse returns a new HTTP schedule and period list, or nil
 // for nil input. It retains the configured timezone, clock spellings, weekday
 // flag, and original period order for administrator display.
-func timePricingToResponse(value *routing.TimePricingConfig) *timePricingResponse {
+func timePricingToResponse(value *pricing.TimePricingConfig) *timePricingResponse {
 	if value == nil {
 		return nil
 	}
@@ -523,7 +523,7 @@ func timePricingToResponse(value *routing.TimePricingConfig) *timePricingRespons
 // resolving inherited prices. Optional bounds, amount pointers, and
 // multiplier pointers remain shared with the interval, so consumers treat
 // them as read-only while encoding.
-func intervalToResponse(iv routing.PricingInterval) pricingIntervalResponse {
+func intervalToResponse(iv pricing.PricingInterval) pricingIntervalResponse {
 	return pricingIntervalResponse{
 		ID:                iv.ID,
 		MinTokens:         iv.MinTokens,
@@ -553,16 +553,16 @@ func intervalToResponse(iv routing.PricingInterval) pricingIntervalResponse {
 // slices, amount and modifier pointers, and upper endpoints remain shared
 // with decoded input. Nil and zero amounts retain distinct representations;
 // the service and pricing consumers validate and interpret those amounts.
-func pricingRequestToService(reqs []modelPricingRequest) []routing.ModelPricingEntry {
-	result := make([]routing.ModelPricingEntry, 0, len(reqs))
+func pricingRequestToService(reqs []modelPricingRequest) []pricing.ModelPricingEntry {
+	result := make([]pricing.ModelPricingEntry, 0, len(reqs))
 	for _, r := range reqs {
-		billingMode := routing.BillingMode(r.BillingMode)
+		billingMode := pricing.BillingMode(r.BillingMode)
 		if billingMode == "" {
-			billingMode = routing.BillingModeToken
+			billingMode = pricing.BillingModeToken
 		}
-		intervals := make([]routing.PricingInterval, 0, len(r.Intervals))
+		intervals := make([]pricing.PricingInterval, 0, len(r.Intervals))
 		for _, iv := range r.Intervals {
-			intervals = append(intervals, routing.PricingInterval{
+			intervals = append(intervals, pricing.PricingInterval{
 				MinTokens:         iv.MinTokens,
 				MaxTokens:         iv.MaxTokens,
 				TierLabel:         iv.TierLabel,
@@ -580,7 +580,7 @@ func pricingRequestToService(reqs []modelPricingRequest) []routing.ModelPricingE
 				SortOrder:            iv.SortOrder,
 			})
 		}
-		result = append(result, routing.ModelPricingEntry{
+		result = append(result, pricing.ModelPricingEntry{
 			Models:                       r.Models,
 			ReferenceModel:               r.ReferenceModel,
 			BillingMode:                  billingMode,
@@ -609,19 +609,19 @@ func pricingRequestToService(reqs []modelPricingRequest) []routing.ModelPricingE
 // period records. Nil input remains nil, and supplied timezone, clock
 // spellings, weekday restriction, and period order are copied for later
 // service validation.
-func timePricingRequestToService(value *timePricingRequest) *routing.TimePricingConfig {
+func timePricingRequestToService(value *timePricingRequest) *pricing.TimePricingConfig {
 	if value == nil {
 		return nil
 	}
-	periods := make([]routing.TimePricingPeriod, 0, len(value.Periods))
+	periods := make([]pricing.TimePricingPeriod, 0, len(value.Periods))
 	for _, period := range value.Periods {
-		periods = append(periods, routing.TimePricingPeriod{
+		periods = append(periods, pricing.TimePricingPeriod{
 			StartTime:  period.StartTime,
 			EndTime:    period.EndTime,
 			Multiplier: period.Multiplier,
 		})
 	}
-	return &routing.TimePricingConfig{
+	return &pricing.TimePricingConfig{
 		Timezone:     value.Timezone,
 		WeekdaysOnly: value.WeekdaysOnly,
 		Periods:      periods,
@@ -632,8 +632,8 @@ func timePricingRequestToService(value *timePricingRequest) *routing.TimePricing
 // rule's model cards. Selector slices remain shared with decoded input; the
 // enclosing HTTP writer assigns rule order before passing the result to the
 // service.
-func providerStatsPricingRuleRequestToService(r providerStatsPricingRuleRequest) routing.ProviderStatsPricingRule {
-	return routing.ProviderStatsPricingRule{
+func providerStatsPricingRuleRequestToService(r providerStatsPricingRuleRequest) pricing.ProviderStatsPricingRule {
+	return pricing.ProviderStatsPricingRule{
 		Name:        r.Name,
 		GroupIDs:    r.GroupIDs,
 		ProviderIDs: r.ProviderIDs,
@@ -703,9 +703,9 @@ func (h *PricingHandler) Create(c *gin.Context) {
 		return
 	}
 
-	pricing := pricingRequestToService(req.ModelPricing)
+	modelPricing := pricingRequestToService(req.ModelPricing)
 
-	var statsRules []routing.ProviderStatsPricingRule
+	var statsRules []pricing.ProviderStatsPricingRule
 	for i, r := range req.ProviderStatsPricingRules {
 		if len(r.GroupIDs) == 0 && len(r.ProviderIDs) == 0 {
 			httpx.ErrorFrom(c, infraerrors.BadRequest("PRICING_RULE_EMPTY_SCOPE",
@@ -729,7 +729,7 @@ func (h *PricingHandler) Create(c *gin.Context) {
 		Name:                 req.Name,
 		Description:          req.Description,
 		GroupIDs:             req.GroupIDs,
-		ModelPricing:         pricing,
+		ModelPricing:         modelPricing,
 
 		BillingModelSource: req.BillingModelSource,
 
@@ -775,7 +775,7 @@ func (h *PricingHandler) Update(c *gin.Context) {
 		input.ModelPricing = &pricing
 	}
 	if req.ProviderStatsPricingRules != nil {
-		statsRules := make([]routing.ProviderStatsPricingRule, 0, len(*req.ProviderStatsPricingRules))
+		statsRules := make([]pricing.ProviderStatsPricingRule, 0, len(*req.ProviderStatsPricingRules))
 		for i, r := range *req.ProviderStatsPricingRules {
 			if len(r.GroupIDs) == 0 && len(r.ProviderIDs) == 0 {
 				httpx.ErrorFrom(c, infraerrors.BadRequest("PRICING_RULE_EMPTY_SCOPE",

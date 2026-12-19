@@ -10,6 +10,7 @@ import (
 	dbprovider "github.com/TokenFlux/TokenRouter/ent/provider"
 	dbprovidergroup "github.com/TokenFlux/TokenRouter/ent/providergroup"
 	dbproxy "github.com/TokenFlux/TokenRouter/ent/proxy"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
@@ -113,7 +114,7 @@ func CreateRecord(ctx context.Context, client *dbent.Client, record *provider.Re
 
 	created, err := builder.Save(ctx)
 	if err != nil {
-		return translatePersistenceError(err, provider.ErrProviderNotFound, nil)
+		return translatePersistenceError(err, billing.ErrProviderNotFound, nil)
 	}
 
 	record.ID = created.ID
@@ -179,7 +180,7 @@ func (r *ProviderStore) CreateWithProviderGroups(ctx context.Context, record *pr
 func (r *ProviderStore) GetByID(ctx context.Context, id int64) (*provider.Record, error) {
 	m, err := r.client.Provider.Query().Where(dbprovider.IDEQ(id)).Only(ctx)
 	if err != nil {
-		return nil, translatePersistenceError(err, provider.ErrProviderNotFound, nil)
+		return nil, translatePersistenceError(err, billing.ErrProviderNotFound, nil)
 	}
 
 	providers, err := r.RecordsFromEntities(ctx, []*dbent.Provider{m})
@@ -187,7 +188,7 @@ func (r *ProviderStore) GetByID(ctx context.Context, id int64) (*provider.Record
 		return nil, err
 	}
 	if len(providers) == 0 {
-		return nil, provider.ErrProviderNotFound
+		return nil, billing.ErrProviderNotFound
 	}
 	return &providers[0], nil
 }

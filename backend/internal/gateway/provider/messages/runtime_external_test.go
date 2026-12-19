@@ -32,6 +32,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -917,10 +918,10 @@ func TestGatewayService_AnthropicOAuthRealClaudeCodeHaiku_PreservesClientHeaders
 	c.Request.Header.Set("User-Agent", "claude-cli/"+claude.CLICurrentVersion+" (external, cli)")
 	c.Request.Header.Set("X-Stainless-Package-Version", "real-client-package")
 	clientBeta := strings.Join([]string{
-		claude.BetaClaudeCode,
-		claude.BetaOAuth,
-		claude.BetaInterleavedThinking,
-		claude.BetaContextManagement,
+		anthropic.BetaClaudeCode,
+		anthropic.BetaOAuth,
+		anthropic.BetaInterleavedThinking,
+		anthropic.BetaContextManagement,
 	}, ",")
 	c.Request.Header.Set("Anthropic-Beta", clientBeta)
 
@@ -974,7 +975,7 @@ func TestGatewayService_AnthropicOAuthProxiedClaudeCode_PreservesSystemCachePref
 	c, _ := gin.CreateTestContext(rec)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
 	c.Request.Header.Set("User-Agent", "Go-http-client/2.0")
-	clientBeta := strings.Join([]string{claude.BetaClaudeCode, claude.BetaOAuth, claude.BetaPromptCachingScope}, ",")
+	clientBeta := strings.Join([]string{anthropic.BetaClaudeCode, anthropic.BetaOAuth, anthropic.BetaPromptCachingScope}, ",")
 	c.Request.Header.Set("Anthropic-Beta", clientBeta)
 
 	upstream := &anthropicHTTPUpstreamRecorder{resp: &http.Response{
@@ -1302,7 +1303,7 @@ func TestGatewayService_Forward_StreamMissingTerminalPreservesPartialUsage(t *te
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
-	c.Request.Header.Set("anthropic-beta", claude.BetaFastMode)
+	c.Request.Header.Set("anthropic-beta", anthropic.BetaFastMode)
 
 	body := []byte(`{"model":"claude-3-5-sonnet-latest","stream":true,"speed":"fast","messages":[{"role":"user","content":[{"type":"text","text":"hello"}]}]}`)
 	parsed, err := requeststate.ParseGatewayRequest(requeststate.NewRequestBodyRef(body), capability.PlatformAnthropic)

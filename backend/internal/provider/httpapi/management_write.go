@@ -156,7 +156,7 @@ func (h *ManagementHandler) Create(c *gin.Context) {
 	}
 	// Normalize the managed request-rate setting before fingerprinting so the
 	// idempotency payload records the same supported value passed to administration.
-	SanitizeExtraBaseRPM(req.Extra)
+	providercore.SanitizeManagedBaseRPM(req.Extra)
 	if err := providercore.ValidateUpstreamRequestIDHeaderExtra(req.Extra); err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -298,7 +298,7 @@ func (h *ManagementHandler) Update(c *gin.Context) {
 	}
 	// Normalize the supplied managed request-rate setting before administration,
 	// whose configuration writes consume an integer value within the supported range.
-	SanitizeExtraBaseRPM(req.Extra)
+	providercore.SanitizeManagedBaseRPM(req.Extra)
 	if err := providercore.ValidateUpstreamRequestIDHeaderExtra(req.Extra); err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -327,9 +327,3 @@ func (h *ManagementHandler) Update(c *gin.Context) {
 
 	response.Success(c, h.presenter.Present(c.Request.Context(), provider))
 }
-
-// SanitizeExtraBaseRPM mutates the supplied Extra map through provider
-// sanitation. Missing or nil maps are unchanged; supported numeric
-// representations are converted to an integer and clamped between zero and
-// 10000.
-func SanitizeExtraBaseRPM(extra map[string]any) { providercore.SanitizeManagedBaseRPM(extra) }

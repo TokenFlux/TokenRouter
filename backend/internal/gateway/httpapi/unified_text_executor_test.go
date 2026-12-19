@@ -29,6 +29,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
@@ -106,7 +107,7 @@ func TestTextPricingCompactModel(t *testing.T) {
 				c.Request = httptest.NewRequest(http.MethodPost, path, nil).WithContext(ctx)
 				c.Set("gateway_effective_key", key)
 				target := gatewayadapter.NewExecutionProvider(&provider.Record{
-					ID: 1, Platform: provider.PlatformOpenAI, Type: "apikey",
+					ID: 1, Platform: capability.PlatformOpenAI, Type: "apikey",
 					Extra:       map[string]any{"openai_passthrough": passthrough},
 					Credentials: map[string]any{"api_key": "test-key", provider.UpstreamProtocolsKey: []string{"openai_responses", "openai_responses_compact"}},
 				})
@@ -148,7 +149,7 @@ func TestTextPricingResolvesResponsesChatRoute(t *testing.T) {
 			ctx := requeststate.WithClientProtocol(context.Background(), protocol.ProtocolOpenAIResponses)
 			ctx = requeststate.WithRoutePlan(ctx, routing.Plan(routing.PlanInput{Group: group, ClientProtocol: protocol.ProtocolOpenAIResponses, RequestedModel: "codex-auto-review", GroupMapping: mapping}))
 			target := gatewayadapter.NewExecutionProvider(&provider.Record{
-				ID: 1, Platform: provider.PlatformOpenAI, Type: "apikey",
+				ID: 1, Platform: capability.PlatformOpenAI, Type: "apikey",
 				Extra:       map[string]any{"openai_passthrough": passthrough},
 				Credentials: map[string]any{"api_key": "test-key", provider.UpstreamProtocolsKey: []string{"openai_chat_completions"}, "model_mapping": map[string]any{"codex-auto-review": "gpt-5.6-luna"}},
 			})
@@ -175,7 +176,7 @@ func TestTextPricingRouteErrorPreservesCause(t *testing.T) {
 	group := &routing.Group{ID: 100, ProtocolFallbacks: map[protocol.ProtocolID][]protocol.ProtocolID{protocol.ProtocolOpenAIResponses: {}}}
 	ctx := requeststate.WithClientProtocol(context.Background(), protocol.ProtocolOpenAIResponses)
 	ctx = requeststate.WithRoutePlan(ctx, routing.Plan(routing.PlanInput{Group: group, ClientProtocol: protocol.ProtocolOpenAIResponses, RequestedModel: "codex-auto-review"}))
-	target := gatewayadapter.NewExecutionProvider(&provider.Record{ID: 1, Platform: provider.PlatformOpenAI, Type: "apikey", Credentials: map[string]any{provider.UpstreamProtocolsKey: []string{"openai_chat_completions"}}})
+	target := gatewayadapter.NewExecutionProvider(&provider.Record{ID: 1, Platform: capability.PlatformOpenAI, Type: "apikey", Credentials: map[string]any{provider.UpstreamProtocolsKey: []string{"openai_chat_completions"}}})
 	executor := &UnifiedTextExecutor{Pricing: textPricingFixture(t)}
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil).WithContext(ctx)
@@ -240,7 +241,7 @@ func TestUnifiedTextDispatchUsesSelectedProvider(t *testing.T) {
 				require.Empty(t, transport.lastReq.Header.Get("x-goog-api-key"))
 				require.Equal(t, "fixture-agent/1", transport.lastReq.Header.Get("User-Agent"))
 				require.Equal(t, "fixture-conversation", transport.lastReq.Header.Get("X-OpenCode-Session"))
-				require.Equal(t, EndpointGeminiModels, GetUpstreamEndpoint(c, provider.PlatformOpenCode))
+				require.Equal(t, EndpointGeminiModels, GetUpstreamEndpoint(c, capability.PlatformOpenCode))
 			}
 			require.NotNil(t, result)
 			require.Contains(t, transport.lastReq.URL.Path, tt.path)
@@ -294,7 +295,7 @@ func TestUnifiedNativeUsageSurvivesCaptureAndRecord(t *testing.T) {
 	require.Equal(t, 7, result.NativeUsage.CacheCreation1hTokens)
 	user := &identity.User{ID: 1}
 	input := gatewayadapter.CaptureOpenAI(context.Background(), &gatewayadapter.OpenAICapture{Result: result, APIKey: &apikey.APIKey{ID: 2, User: user}, User: user, Provider: &provider.Record{ID: 3, Platform: "anthropic", Type: "apikey"}})
-	require.Equal(t, completion.InputDisjoint, input.Result.Accounting)
+	require.Equal(t, protocol.InputDisjoint, input.Result.Accounting)
 	require.Equal(t, 5, input.Result.Usage.CacheCreation5mTokens)
 	require.Equal(t, 7, input.Result.Usage.CacheCreation1hTokens)
 	require.Equal(t, "fast", input.Result.Usage.Speed)
@@ -314,7 +315,7 @@ func TestUnifiedNativeUsageSurvivesCaptureAndRecord(t *testing.T) {
 	require.Equal(t, "priority", *row.ServiceTier)
 
 	// When interpreted as OpenAI total input, the same value includes cache tokens that billing subtracts.
-	input.Result.Accounting = completion.InputInclusive
+	input.Result.Accounting = protocol.InputInclusive
 	require.NoError(t, recorder.Record(context.Background(), input))
 	require.Len(t, logs.rows, 2)
 	require.Equal(t, 58, logs.rows[1].InputTokens)
@@ -354,8 +355,8 @@ func TestUnifiedTextExecutorPrepareRefreshesEffortMappingAfterGroupDowngrade(t *
 
 	target := gatewayadapter.NewExecutionProvider(&provider.Record{
 		ID:       99,
-		Platform: provider.PlatformAnthropic,
-		Type:     provider.ProviderTypeAPIKey,
+		Platform: capability.PlatformAnthropic,
+		Type:     capability.ProviderTypeAPIKey,
 		Credentials: map[string]any{
 			"api_key": "agy-key",
 			provider.EffortModelMappingCredentialKey: map[string]any{
@@ -419,8 +420,8 @@ func TestUnifiedTextExecutorRestoresContextEffortAfterFailedAttempt(t *testing.T
 	require.NoError(t, err)
 	failingAnthropic := gatewayadapter.NewExecutionProvider(&provider.Record{
 		ID:       101,
-		Platform: provider.PlatformAnthropic,
-		Type:     provider.ProviderTypeAPIKey,
+		Platform: capability.PlatformAnthropic,
+		Type:     capability.ProviderTypeAPIKey,
 		Credentials: map[string]any{
 			"api_key":            "k",
 			"upstream_protocols": []string{},
@@ -436,8 +437,8 @@ func TestUnifiedTextExecutorRestoresContextEffortAfterFailedAttempt(t *testing.T
 	// The Gemini candidate must use the same admitted high effort.
 	geminiTarget := gatewayadapter.NewExecutionProvider(&provider.Record{
 		ID:       102,
-		Platform: provider.PlatformGemini,
-		Type:     provider.ProviderTypeAPIKey,
+		Platform: capability.PlatformGemini,
+		Type:     capability.ProviderTypeAPIKey,
 		Credentials: map[string]any{
 			"api_key": "g",
 			provider.EffortModelMappingCredentialKey: map[string]any{
@@ -533,8 +534,8 @@ func TestUnifiedTextDispatchOpenCodeGeminiIRConversionAndSignatureRetry(t *testi
 				return gatewayadapter.NewExecutionProvider(&provider.Record{
 					ID:          88,
 					Name:        "opencode-gemini",
-					Platform:    provider.PlatformOpenCode,
-					Type:        provider.ProviderTypeAPIKey,
+					Platform:    capability.PlatformOpenCode,
+					Type:        capability.ProviderTypeAPIKey,
 					Concurrency: 2,
 					Credentials: map[string]any{
 						"api_key": "oc-secret",

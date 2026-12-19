@@ -11,6 +11,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // duplicate.go creates disabled provider copies and recovers completed
@@ -90,7 +91,7 @@ func duplicateProviderExtra(value map[string]any) (map[string]any, error) {
 // static authentication type.
 func canDuplicateProviderType(providerType string) bool {
 	switch providerType {
-	case ProviderTypeAPIKey, ProviderTypeUpstream, ProviderTypeBedrock, ProviderTypeServiceAccount:
+	case capability.ProviderTypeAPIKey, capability.ProviderTypeUpstream, capability.ProviderTypeBedrock, capability.ProviderTypeServiceAccount:
 		return true
 	default:
 		return false

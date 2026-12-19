@@ -71,14 +71,6 @@ var (
 	}
 )
 
-// QuotaWindow aliases the shared display representation of one parsed quota
-// dimension.
-type QuotaWindow = usageview.QuotaWindow
-
-// QuotaSnapshot aliases the shared provider display value for Grok quota
-// evidence.
-type QuotaSnapshot = usageview.QuotaSnapshot
-
 // IsGrokFreeRolling24hTokenLimit reports whether a limit matches a configured
 // Free rolling-day variant.
 func IsGrokFreeRolling24hTokenLimit(limit int64) bool {

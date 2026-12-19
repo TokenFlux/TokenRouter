@@ -20,6 +20,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/systemone"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // SystemOne execution uses application-bound price checks and copied
@@ -64,7 +65,7 @@ func TestProvideSystemOneExecutor(t *testing.T) {
 	activity := &gatewayRequestActivity{Operations: lifecycle.NewOperations("SystemOneTest")}
 	executor := provideSystemOneExecutor(cfg, transport, headers, nil, prices, activity)
 	cfg.Security.URLAllowlist.UpstreamHosts[0] = "changed.example"
-	target := gatewayprovider.NewExecutionProvider(&provider.Record{ID: 9, Platform: provider.PlatformJev, Type: provider.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "test-key"}})
+	target := gatewayprovider.NewExecutionProvider(&provider.Record{ID: 9, Platform: capability.PlatformJev, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "test-key"}})
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/systemone", nil)
 	result, err := executor.Forward(context.Background(), c, target, systemone.ProbeBody("jev-latest", ""))

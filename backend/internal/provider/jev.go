@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // jev.go validates Jev API Key credentials and resolves the configured or
@@ -17,10 +18,10 @@ import (
 // their trimmed api_key is nonempty. Nil and other-platform records pass
 // through so shared protocol normalization can call this validator.
 func ValidateJevCredentials(value *Record) error {
-	if value == nil || value.Platform != PlatformJev {
+	if value == nil || value.Platform != capability.PlatformJev {
 		return nil
 	}
-	if value.Type != ProviderTypeAPIKey {
+	if value.Type != capability.ProviderTypeAPIKey {
 		return apperror.BadRequest("JEV_PROVIDER_TYPE_INVALID", "Jev providers require API Key credentials")
 	}
 	if strings.TrimSpace(value.GetCredential("api_key")) == "" {

@@ -13,6 +13,7 @@ import (
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
 
 // public.go provisions personal image tasks, resolves creation pricing, and
@@ -27,13 +28,9 @@ import (
 // failures request release recovery for the persisted task while preserving
 // prompt and media privacy by storing only SHA-256 digests in PostgreSQL.
 
-// Platform names select image routes and adapters; MIME and input-size limits
-// govern task defaults, PNG masks, and encoded Gemini request admission.
+// MIME and input-size limits govern task defaults, PNG masks, and encoded
+// Gemini request admission.
 const (
-	PlatformOpenAI = gatewayimage.PlatformOpenAI
-	PlatformGemini = gatewayimage.PlatformGemini
-	PlatformGrok   = gatewayimage.PlatformGrok
-
 	DefaultCreativeResponseMime = "image/png"
 
 	MaxCreativeMaskBytes         = 4 << 20
@@ -97,7 +94,7 @@ type GroupView struct {
 	// group protocol conversion route rules
 	ProtocolFallbacks map[protocol.ProtocolID][]protocol.ProtocolID
 	// current group model routing policy
-	RoutingPolicy routing.GroupRoutingPolicy
+	RoutingPolicy accessview.GroupRoutingPolicy
 	// ModelsList contains enabled custom request names included in finite
 	// administrator candidates. Queries keep this supplied slice stable while
 	// combining it with provider and policy names.
@@ -117,17 +114,13 @@ type GroupReader interface {
 	ListActive(context.Context) ([]GroupView, error)
 }
 
-// CatalogProvider supplies a provider scheduling state, platform, model
-// mappings, and protocol capabilities.
-type CatalogProvider = gatewayimage.CatalogProvider
-
 // ProviderReader reads eligible group/platform candidates for creative model
 // and image capability resolution.
 type ProviderReader interface {
 	// ListSchedulableByGroupIDAndPlatform returns candidates for one selected
 	// group and platform. A creative query reads each enabled platform list once
 	// and reuses it across concrete model resolution.
-	ListSchedulableByGroupIDAndPlatform(context.Context, int64, string) ([]CatalogProvider, error)
+	ListSchedulableByGroupIDAndPlatform(context.Context, int64, string) ([]gatewayimage.CatalogProvider, error)
 }
 
 // UserRateReader supplies optional user-specific balance rates used by
@@ -251,7 +244,7 @@ type Public struct {
 	// through the unified billing calculator (honoring context tiers, calendar
 	// and time pricing, service tier, and reasoning effort). When nil or false,
 	// ResolveCreativePricing falls back to EstimateCreativeTokenBaseCostUSD.
-	EstimateTokenBaseCost func(ctx context.Context, group *GroupView, billingModel, serviceTier, thinkingLevel string, usage CreativeTokenUsage, outputCount int) (float64, bool)
+	EstimateTokenBaseCost func(ctx context.Context, group *GroupView, billingModel, serviceTier, thinkingLevel string, usage gatewayimage.TokenUsage, outputCount int) (float64, bool)
 	// ModelDisplayName optionally returns the catalog display title for a
 	// resolved model identity when route attributes omit DisplayName.
 	ModelDisplayName func(string) string
@@ -527,7 +520,7 @@ func (s *Public) FailRunAfterCreateError(ctx context.Context, run *CreativeRun, 
 	if run == nil {
 		return
 	}
-	message := SanitizeCreativeMessage(cause.Error())
+	message := gatewayimage.SanitizeMessage(cause.Error())
 	if err := s.Repo.TransitionCreativeRunStatus(ctx, run.RunID, CreativeRunStatusReleasePending, CreativeRunTransitionOptions{
 		ErrorCode:           &code,
 		ErrorMessage:        &message,
@@ -559,7 +552,7 @@ func (s *Public) SaveRunTransient(ctx context.Context, run *CreativeRun, validat
 	if s.TransientStore == nil {
 		return errors.New("creative transient store is not configured")
 	}
-	payload := &CreativeRunPayload{
+	payload := &gatewayimage.TaskPayload{
 		FrameCount: run.FrameCount, FrameDurationMS: run.FrameDurationMS,
 		RunID:              run.RunID,
 		UserID:             run.UserID,
@@ -642,7 +635,7 @@ func (s *Public) ResolveModelPricingQuote(ctx context.Context, group *GroupView,
 		}
 	}
 	return CreativeModelPricingQuote{
-		Mode:         CreativePricingModeImage,
+		Mode:         string(pricing.BillingModeImage),
 		BillingModel: billingModel,
 		UnitPrice:    unit,
 		ImagePrices:  prices,
@@ -696,7 +689,7 @@ func (s *Public) ResolveCreativePricing(ctx context.Context, userID int64, valid
 	var image *pricing.ImageUsage
 
 	switch mode {
-	case CreativePricingModeToken:
+	case string(pricing.BillingModeToken):
 		peak := 1.0
 		if quote.TokenRates != nil && quote.TokenRates.PeakMultiplier > 0 {
 			peak = quote.TokenRates.PeakMultiplier
@@ -735,7 +728,7 @@ func (s *Public) ResolveCreativePricing(ctx context.Context, userID int64, valid
 		}
 		estimatedCost = baseUnitPrice * effective
 
-	case CreativePricingModePerRequest:
+	case string(pricing.BillingModePerRequest):
 		baseUnitPrice = quote.UnitPrice
 		estimatedCost = baseUnitPrice * effective
 

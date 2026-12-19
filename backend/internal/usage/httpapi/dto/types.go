@@ -8,6 +8,7 @@ import (
 	billingdto "github.com/TokenFlux/TokenRouter/internal/billing/httpapi/dto"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	identitydto "github.com/TokenFlux/TokenRouter/internal/identity/httpapi/dto"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	routingdto "github.com/TokenFlux/TokenRouter/internal/routing/httpapi/dto"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
@@ -20,20 +21,6 @@ import (
 // performance observations read from the same persisted usage row. Export-task
 // responses expose validated half-open time bounds, explicit IANA timezone,
 // progress counters, and committed download metadata without leaking local disk keys.
-
-type (
-	// User names the account response used for loaded usage display relations.
-	User = identitydto.User[APIKey]
-	// APIKey names the key response containing routing-group display data for
-	// usage.
-	APIKey = keydto.APIKey[Group]
-	// Group names the routing-group response used in nested usage detail
-	// display.
-	Group = routingdto.Group
-	// UserSubscription names the billing grant response used in nested usage
-	// details.
-	UserSubscription = billingdto.UserSubscription
-)
 
 // UsageLog carries regular-user request details and charged usage values for
 // HTTP encoding.
@@ -126,10 +113,10 @@ type UsageLog struct {
 
 	CreatedAt time.Time `json:"created_at"` // usage row creation instant
 
-	User         *User             `json:"user,omitempty"`         // loaded actor account response
-	APIKey       *APIKey           `json:"api_key,omitempty"`      // loaded key display response
-	Group        *Group            `json:"group,omitempty"`        // loaded group display response
-	Subscription *UserSubscription `json:"subscription,omitempty"` // loaded funding grant response
+	User         *identitydto.User[keydto.APIKey[routingdto.Group]] `json:"user,omitempty"`         // loaded actor account response
+	APIKey       *keydto.APIKey[routingdto.Group]                   `json:"api_key,omitempty"`      // loaded key display response
+	Group        *routingdto.Group                                  `json:"group,omitempty"`        // loaded group display response
+	Subscription *billingdto.UserSubscription                       `json:"subscription,omitempty"` // loaded funding grant response
 }
 
 // AdminUsageLog carries usage details with administrator model, provider-cost
@@ -150,14 +137,14 @@ type AdminUsageLog struct {
 	// UpstreamResponseModel and UpstreamModelMismatch retain raw response
 	// declaration and comparison observations. Missing historical or upstream
 	// declarations leave these pointers nil and their JSON fields omitted.
-	UpstreamResponseModel *string                    `json:"upstream_response_model,omitempty"` // optional upstream response model
-	UpstreamModelMismatch *bool                      `json:"upstream_model_mismatch,omitempty"` // optional response model difference flag
-	CacheWriteAnomaly     *pricing.CacheWriteAnomaly `json:"cache_write_anomaly,omitempty"`     // optional cache-write discrepancy diagnostics
-	ProtocolConversion    *usage.ProtocolConversion  `json:"protocol_conversion,omitempty"`     // optional protocol conversion diagnostics
-	PricingConfigID       *int64                     `json:"pricing_config_id,omitempty"`       // optional selected pricing configuration
-	ModelMappingChain     *string                    `json:"model_mapping_chain,omitempty"`     // optional recorded model mapping chain
-	UpstreamRequestID     *string                    `json:"upstream_request_id,omitempty"`     // optional immediate upstream request identifier
-	BillingTier           *string                    `json:"billing_tier,omitempty"`            // optional selected price tier
+	UpstreamResponseModel *string                       `json:"upstream_response_model,omitempty"` // optional upstream response model
+	UpstreamModelMismatch *bool                         `json:"upstream_model_mismatch,omitempty"` // optional response model difference flag
+	CacheWriteAnomaly     *pricing.CacheWriteAnomaly    `json:"cache_write_anomaly,omitempty"`     // optional cache-write discrepancy diagnostics
+	ProtocolConversion    *telemetry.ProtocolConversion `json:"protocol_conversion,omitempty"`     // optional protocol conversion diagnostics
+	PricingConfigID       *int64                        `json:"pricing_config_id,omitempty"`       // optional selected pricing configuration
+	ModelMappingChain     *string                       `json:"model_mapping_chain,omitempty"`     // optional recorded model mapping chain
+	UpstreamRequestID     *string                       `json:"upstream_request_id,omitempty"`     // optional immediate upstream request identifier
+	BillingTier           *string                       `json:"billing_tier,omitempty"`            // optional selected price tier
 
 	// ProviderRateMultiplier carries the recorded provider multiplier and
 	// remains JSON null when absent. Cost readers use one for absent historical

@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/creative"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/image"
 )
 
 // Miniredis fixtures inspect payload/media round trips, expiry, and queue
@@ -82,13 +83,13 @@ func TestCreativeTransientStoreRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	runID := "crun_testroundtrip0123"
 
-	payload := &creative.CreativeRunPayload{
+	payload := &image.TaskPayload{
 		RunID:       runID,
 		UserID:      7,
 		GroupID:     12,
 		APIKeyID:    900,
 		Model:       "gemini-3.1-flash-image",
-		Operation:   creative.CreativeOperationInpaint,
+		Operation:   image.OperationInpaint,
 		Prompt:      "临时 prompt",
 		SourceCount: 2,
 		HasMask:     true,
@@ -141,7 +142,7 @@ func TestCreativeTransientStoreExpiry(t *testing.T) {
 	ctx := context.Background()
 	runID := "crun_testexpiry012345"
 
-	require.NoError(t, store.SavePayload(ctx, runID, &creative.CreativeRunPayload{RunID: runID, Prompt: "x"}))
+	require.NoError(t, store.SavePayload(ctx, runID, &image.TaskPayload{RunID: runID, Prompt: "x"}))
 	require.NoError(t, store.SaveOutput(ctx, runID, 0, []byte("out"), time.Minute))
 
 	// Advance the simulated Redis expiry clock beyond its configured lifetime so
@@ -342,7 +343,7 @@ func TestCreativeTransientDeleteNeverUsesKeys(t *testing.T) {
 	ctx := t.Context()
 
 	runZero := "crun_nokeys_zero"
-	require.NoError(t, store.SavePayload(ctx, runZero, &creative.CreativeRunPayload{RunID: runZero, Prompt: "p"}))
+	require.NoError(t, store.SavePayload(ctx, runZero, &image.TaskPayload{RunID: runZero, Prompt: "p"}))
 	require.NoError(t, store.SaveMask(ctx, runZero, []byte("m")))
 	require.NoError(t, store.SaveInput(ctx, runZero, 0, []byte("i0")))
 	require.NoError(t, store.DeleteRunTransient(ctx, runZero, 0, 0))
@@ -352,7 +353,7 @@ func TestCreativeTransientDeleteNeverUsesKeys(t *testing.T) {
 	require.True(t, server.Exists("creative:input:"+runZero+":0"))
 
 	runExact := "crun_nokeys_exact"
-	require.NoError(t, store.SavePayload(ctx, runExact, &creative.CreativeRunPayload{RunID: runExact, Prompt: "p"}))
+	require.NoError(t, store.SavePayload(ctx, runExact, &image.TaskPayload{RunID: runExact, Prompt: "p"}))
 	require.NoError(t, store.SaveInput(ctx, runExact, 0, []byte("i0")))
 	require.NoError(t, store.SaveInput(ctx, runExact, 1, []byte("i1")))
 	require.NoError(t, store.SaveInput(ctx, runExact, 2, []byte("i2")))

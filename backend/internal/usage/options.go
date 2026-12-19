@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	p "github.com/TokenFlux/TokenRouter/internal/settings/preaggregation"
 )
@@ -33,6 +34,8 @@ var (
 	// ErrExportActiveLimitExceeded marks an admission rejection when creating a
 	// pending export task would exceed the caller's active-task quota.
 	ErrExportActiveLimitExceeded = errors.New("usage export active task limit exceeded")
+	// ErrUsageExportDisabled reports that background usage export is turned off.
+	ErrUsageExportDisabled = infraerrors.ServiceUnavailable("USAGE_EXPORT_DISABLED", "usage export is disabled")
 	// ErrDatabaseMaintenanceBusy marks contention with another holder of the
 	// shared database-heavy maintenance lock.
 	ErrDatabaseMaintenanceBusy = errors.New("database maintenance task is running")
@@ -158,9 +161,6 @@ type AggregationSettings interface {
 	RegisterListener(func(p.PreAggregationSettings, p.PreAggregationSettings))
 }
 type (
-	// PreAggregationSettings is the shared runtime settings value consumed by
-	// usage aggregation.
-	PreAggregationSettings = p.PreAggregationSettings
 	// SingletonLocker attempts a lease for key and owner for ttl, returning a
 	// release callback and an acquired flag. Success requires a nonnil callback,
 	// which the aggregation service defers until protected work returns; false

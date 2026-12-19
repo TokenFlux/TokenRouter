@@ -124,7 +124,7 @@ func TestValidateOpenAIWSBearerTokenAllowsAgentIdentityWithoutStoredToken(t *tes
 				LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI,
 				Type: capability.ProviderTypeOAuth,
 				Credentials: map[string]any{
-					"auth_mode": providercore.OpenAIAuthModeAgentIdentity,
+					"auth_mode": capability.OpenAIAuthModeAgentIdentity,
 				},
 			},
 		}
@@ -135,7 +135,7 @@ func TestValidateOpenAIWSBearerTokenAllowsAgentIdentityWithoutStoredToken(t *tes
 	t.Run("Given bearer credentials When a WS path receives no token Then the request is rejected", func(t *testing.T) {
 		providers := []*gatewayprovider.ExecutionProvider{
 			{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth}},
-			{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Credentials: map[string]any{"auth_mode": providercore.OpenAIAuthModePersonalAccessToken}}},
+			{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Credentials: map[string]any{"auth_mode": capability.OpenAIAuthModePersonalAccessToken}}},
 			{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}},
 		}
 

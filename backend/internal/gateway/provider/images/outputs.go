@@ -98,7 +98,7 @@ func (diag *AttemptDiagnostics) consumeImageOutputs(ctx context.Context, doc *im
 
 // acceptImage uses verified media metadata. GIFs checked by the streaming
 // reader already carry their measured size and frame count on the item.
-func (diag *AttemptDiagnostics) acceptImage(decoded upstream.ImageOutput, item images.Item, createdAt int64) {
+func (diag *AttemptDiagnostics) acceptImage(decoded images.Output, item images.Item, createdAt int64) {
 	if decoded.Size != "" {
 		item.Size = decoded.Size
 		item.FrameCount = decoded.FrameCount

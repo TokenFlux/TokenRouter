@@ -13,6 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	providerpostgres "github.com/TokenFlux/TokenRouter/internal/provider/postgres"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	routingpostgres "github.com/TokenFlux/TokenRouter/internal/routing/postgres"
 	schedulerpostgres "github.com/TokenFlux/TokenRouter/internal/scheduler/postgres"
 	schedulerredis "github.com/TokenFlux/TokenRouter/internal/scheduler/rediscache"
@@ -67,7 +68,7 @@ func TestSchedulerSnapshotOutboxReplay(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Scheduling.Snapshot.OutboxPollIntervalSeconds = 1
 	cfg.Scheduling.Snapshot.DbFallbackEnabled = true
-	value := &provider.Record{Name: "outbox-replay-" + time.Now().Format("150405.000000"), Platform: provider.PlatformOpenAI, Type: provider.ProviderTypeAPIKey, Status: provider.StatusActive, Schedulable: true, Concurrency: 3, Priority: 1, Credentials: map[string]any{}, Extra: map[string]any{}}
+	value := &provider.Record{Name: "outbox-replay-" + time.Now().Format("150405.000000"), Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Status: provider.StatusActive, Schedulable: true, Concurrency: 3, Priority: 1, Credentials: map[string]any{}, Extra: map[string]any{}}
 	require.NoError(t, store.Create(ctx, value))
 	require.NoError(t, cache.SetProvider(ctx, codec.WrapRecord(value)))
 	groups := routingpostgres.NewGroupStore(f.client, f.db, routingpostgres.GroupStoreOptions{})

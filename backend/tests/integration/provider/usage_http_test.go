@@ -12,12 +12,14 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	providerhttp "github.com/TokenFlux/TokenRouter/internal/provider/httpapi"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // Administrator upstream-usage endpoints return normalized display data and
@@ -45,7 +47,7 @@ type upstreamUsageHandlerHTTP struct {
 func (r *upstreamUsageHandlerRepo) GetByID(_ context.Context, id int64) (*providercore.Record, error) {
 	provider := r.providers[id]
 	if provider == nil {
-		return nil, providercore.ErrProviderNotFound
+		return nil, billing.ErrProviderNotFound
 	}
 	copy := *provider
 	return &copy, nil
@@ -104,7 +106,7 @@ func TestProviderHandlerQueryUpstreamUsageReturnsNormalizedResult(t *testing.T) 
 	}
 	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &envelope))
 	require.Equal(t, int64(7), envelope.Data.ProviderID)
-	require.Equal(t, providercore.UpstreamUsageAdapterSub2API, envelope.Data.Adapter)
+	require.Equal(t, usageview.UpstreamUsageAdapterSub2API, envelope.Data.Adapter)
 	require.Equal(t, "balance", envelope.Data.Mode)
 	require.Equal(t, 12.5, *envelope.Data.Balance.Remaining)
 	require.NotContains(t, recorder.Body.String(), `"usage"`)

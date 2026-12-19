@@ -24,7 +24,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/google"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -187,7 +186,7 @@ func (s *Antigravity) ForwardConverted(
 			Dialect:  dialect,
 		},
 		ClientModel: originalModel,
-		Runtime:     convert.DefaultRuntime(),
+		Runtime:     ir.DefaultRuntime(),
 		Calls:       s.CallMemory(toolScope),
 	})
 	if err != nil {
@@ -488,7 +487,7 @@ func (s *Antigravity) recoverAntigravityConvertedGemini(ctx context.Context, tar
 			return s.Gateway != nil && s.Gateway.IsSignatureRectifierEnabled(rCtx)
 		},
 		CleanSignatures: func(rawBody []byte) []byte {
-			cleaned, count := replaceGeminiThoughtSignaturesLossless(rawBody, gemini.DummyThoughtSignature)
+			cleaned, count := replaceGeminiThoughtSignaturesLossless(rawBody, protocol.DummyThoughtSignature)
 			droppedTokens = count
 			return cleaned
 		},

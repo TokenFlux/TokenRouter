@@ -33,12 +33,9 @@ const (
 	openAICodexUserAgentCacheTTL         = 60 * time.Second
 	openAICodexUserAgentErrorTTL         = 5 * time.Second
 	openAICodexUserAgentDBTimeout        = 5 * time.Second
-	// DefaultOpenAICodexUserAgent supplies the fixed outbound Codex identity used
-	// when no usable persisted override can be read or published.
-	DefaultOpenAICodexUserAgent     = clientmeta.CodexBrowserUserAgent
-	openAIAllowCodexPluginCacheTTL  = 60 * time.Second
-	openAIAllowCodexPluginErrorTTL  = 5 * time.Second
-	openAIAllowCodexPluginDBTimeout = 5 * time.Second
+	openAIAllowCodexPluginCacheTTL       = 60 * time.Second
+	openAIAllowCodexPluginErrorTTL       = 5 * time.Second
+	openAIAllowCodexPluginDBTimeout      = 5 * time.Second
 )
 
 // ClientSettingsOptions supplies platform normalization callbacks and dynamic version defaults.
@@ -139,7 +136,7 @@ func (s *RuntimeSettings) GetAntigravityUserAgentVersion(ctx context.Context) st
 // cancellation. Read failures store the default for five seconds; successful,
 // empty, and missing settings use the normal sixty-second cache lifetime.
 func (s *RuntimeSettings) GetOpenAICodexUserAgent(ctx context.Context) string {
-	fallback := DefaultOpenAICodexUserAgent
+	fallback := clientmeta.CodexBrowserUserAgent
 	if s == nil || s.settingRepo == nil {
 		return fallback
 	}
@@ -270,7 +267,7 @@ func (s *RuntimeSettings) PublishClientUserAgents(version, codex string) {
 	s.openAICodexUASF.Forget("openai_codex_user_agent")
 	codexUA := strings.TrimSpace(codex)
 	if codexUA == "" {
-		codexUA = DefaultOpenAICodexUserAgent
+		codexUA = clientmeta.CodexBrowserUserAgent
 	}
 	s.openAICodexUACache.Store(&cachedOpenAICodexUserAgent{
 		value:     codexUA,

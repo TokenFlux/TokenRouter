@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/provider/qodermodel"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // qoder_catalog.go maintains account-scoped Qoder model observations and
@@ -215,7 +216,7 @@ func (s *QoderCatalogService) refresh(ctx context.Context, record *Record) (*Qod
 // Database and Redis readers call it before publishing a record. Replacing the
 // Extra entry ties the lifetime of the index to the data it represents.
 func (r *Record) PrepareQoderCatalog() {
-	if r == nil || r.Platform != PlatformQoder {
+	if r == nil || r.Platform != capability.PlatformQoder {
 		return
 	}
 	if catalog := parseQoderCatalog(r); catalog != nil {

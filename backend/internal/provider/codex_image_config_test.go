@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // codex_image_config_test.go verifies OAuth image driver selection and storage
@@ -15,13 +17,13 @@ import (
 // cannot accidentally inherit an OAuth-only selection.
 func TestCodexImageResponsesModel(t *testing.T) {
 	for _, value := range []any{nil, "", "  ", " gpt-6.1-sol ", false} {
-		record := &Record{Platform: PlatformOpenAI, Type: ProviderTypeOAuth, Extra: map[string]any{CodexImageResponsesModelKey: value}}
+		record := &Record{Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Extra: map[string]any{CodexImageResponsesModelKey: value}}
 		expected := DefaultCodexImageResponsesModel
 		if value == " gpt-6.1-sol " {
 			expected = "gpt-6.1-sol"
 		}
 		require.Equal(t, expected, record.CodexImageResponsesModel())
-		record.Type = ProviderTypeAPIKey
+		record.Type = capability.ProviderTypeAPIKey
 		require.Equal(t, DefaultCodexImageResponsesModel, record.CodexImageResponsesModel())
 	}
 }

@@ -20,6 +20,7 @@ import (
 	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
+	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	providerhttp "github.com/TokenFlux/TokenRouter/internal/provider/httpapi"
 	providerpostgres "github.com/TokenFlux/TokenRouter/internal/provider/postgres"
@@ -111,7 +112,7 @@ func provideOAuthUsageCore(store *providerpostgres.ProviderStore, usageStore *us
 	options := provider.OAuthUsageOptions{
 		Now: time.Now, Jitter: rand.Int64N, Log: func(format string, args ...any) { logging.LegacyPrintf("service.oauth_usage", format, args...) }, Warn: slog.Warn,
 		Qoder: qoderOptions,
-		Anthropic: func(ctx context.Context, value *provider.Record) (*provider.ClaudeUsageResponse, error) {
+		Anthropic: func(ctx context.Context, value *provider.Record) (*protocolanthropic.ClaudeUsageResponse, error) {
 			return requests.FetchAnthropic(ctx, value, fetcher)
 		},
 		OpenAI: provider.OpenAIUsageOptions{

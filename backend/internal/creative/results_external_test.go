@@ -10,6 +10,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	testassert "github.com/TokenFlux/TokenRouter/internal/testutil/assertion"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
@@ -72,7 +73,7 @@ func TestCreativeSucceedRunIdempotentSettlement(t *testing.T) {
 		APIKeyID:             900,
 		ProviderID:           &providerID,
 		Model:                "gemini-3.1-flash-image",
-		Operation:            creative.CreativeOperationGenerate,
+		Operation:            image.OperationGenerate,
 		RequestedOutputCount: 1,
 		Status:               creative.CreativeRunStatusRunning,
 		EstimatedCost:        0.02,
@@ -151,7 +152,7 @@ func TestCreativeSucceedRunRequiresTransientOutput(t *testing.T) {
 				APIKeyID:             900,
 				ProviderID:           &providerID,
 				Model:                "gemini-3.1-flash-image",
-				Operation:            creative.CreativeOperationGenerate,
+				Operation:            image.OperationGenerate,
 				RequestedOutputCount: 1,
 				Status:               creative.CreativeRunStatusRunning,
 				EstimatedCost:        0.02,
@@ -254,8 +255,8 @@ func TestCreativeProvisionOutboxLifecycle(t *testing.T) {
 		repo := testassert.MustType[*creativeFakeRunRepo](svc.Repo)
 
 		params := validCreateParams()
-		params.Operation = creative.CreativeOperationEdit
-		params.SourceImages = []creative.CreativeInputImage{
+		params.Operation = image.OperationEdit
+		params.SourceImages = []image.InputImage{
 			{Bytes: makeTestPNG(t, 16, 16), Mime: "image/png"},
 			{Bytes: makeTestPNG(t, 16, 16), Mime: "image/png"},
 		}
@@ -387,8 +388,8 @@ func TestRecordCreativeUsageLogFallbackIncludesInputImages(t *testing.T) {
 		APIKeyID:              900,
 		ProviderID:            &providerID,
 		Model:                 "grok-imagine-image-2.0",
-		Operation:             creative.CreativeOperationEdit,
-		PricingMode:           creative.CreativePricingModeImage,
+		Operation:             image.OperationEdit,
+		PricingMode:           string(pricing.BillingModeImage),
 		BaseUnitPrice:         0.07,
 		FrameCount:            9,
 		ActualFrameCount:      4,
@@ -428,7 +429,7 @@ func TestCreativeSettleRunRetriesWhenRecordUsageFails(t *testing.T) {
 		APIKeyID:             900,
 		ProviderID:           &providerID,
 		Model:                "gemini-3.1-flash-image",
-		Operation:            creative.CreativeOperationGenerate,
+		Operation:            image.OperationGenerate,
 		RequestedOutputCount: 1,
 		Status:               creative.CreativeRunStatusRunning,
 		EstimatedCost:        0.02,

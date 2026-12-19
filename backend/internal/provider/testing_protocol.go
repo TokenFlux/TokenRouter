@@ -29,14 +29,14 @@ type testProtocolRouteKey struct{}
 // GroupProbeProtocols returns the supported group probe entries in catalogue order.
 // Callers may modify the returned slice. Compact and operations needing inputs
 // beyond the probe prompt remain outside this list.
-func GroupProbeProtocols() []capability.ProtocolID {
-	return []capability.ProtocolID{
-		capability.ProtocolAnthropicMessages,
-		capability.ProtocolOpenAIResponses,
-		capability.ProtocolOpenAIChatCompletions,
-		capability.ProtocolGeminiGenerateContent,
-		capability.ProtocolSystemOne,
-		capability.ProtocolImagesGenerations,
+func GroupProbeProtocols() []protocol.ProtocolID {
+	return []protocol.ProtocolID{
+		protocol.ProtocolAnthropicMessages,
+		protocol.ProtocolOpenAIResponses,
+		protocol.ProtocolOpenAIChatCompletions,
+		protocol.ProtocolGeminiGenerateContent,
+		protocol.ProtocolSystemOne,
+		protocol.ProtocolImagesGenerations,
 	}
 }
 
@@ -57,34 +57,34 @@ func (r TestProtocolRoute) SupportsProvider(value ProviderSnapshot, model string
 	if !slices.Contains(GroupProbeProtocols(), r.ClientProtocol) || r.UpstreamProtocol == "" {
 		return false
 	}
-	intent := protocol.ImageIntent{Explicit: r.Operation.IsImage() || r.UpstreamProtocol == capability.ProtocolImagesGenerations, Count: 1}
+	intent := protocol.ImageIntent{Explicit: r.Operation.IsImage() || r.UpstreamProtocol == protocol.ProtocolImagesGenerations, Count: 1}
 	resolved, ok := value.ResolveModelRouteForIntent(model, "", r.ClientProtocol,
-		map[capability.ProtocolID][]capability.ProtocolID{r.ClientProtocol: {r.UpstreamProtocol}}, intent)
+		map[protocol.ProtocolID][]protocol.ProtocolID{r.ClientProtocol: {r.UpstreamProtocol}}, intent)
 	if !ok || resolved.Protocol != r.UpstreamProtocol {
 		return false
 	}
 	if platformRuleRegistry[value.Platform].text != nil {
-		return r.UpstreamProtocol == capability.ProtocolAnthropicMessages ||
-			r.UpstreamProtocol == capability.ProtocolOpenAIResponses ||
-			r.UpstreamProtocol == capability.ProtocolOpenAIChatCompletions
+		return r.UpstreamProtocol == protocol.ProtocolAnthropicMessages ||
+			r.UpstreamProtocol == protocol.ProtocolOpenAIResponses ||
+			r.UpstreamProtocol == protocol.ProtocolOpenAIChatCompletions
 	}
 	switch value.Platform {
-	case PlatformOpenAI:
-		return r.UpstreamProtocol == capability.ProtocolOpenAIResponses ||
-			r.UpstreamProtocol == capability.ProtocolOpenAIChatCompletions ||
-			r.UpstreamProtocol == capability.ProtocolImagesGenerations
-	case PlatformAnthropic:
-		return r.UpstreamProtocol == capability.ProtocolAnthropicMessages
-	case PlatformGemini, PlatformAntigravity:
-		return r.UpstreamProtocol == capability.ProtocolGeminiGenerateContent
-	case PlatformQoder:
-		return r.UpstreamProtocol == capability.ProtocolQoderChat
-	case PlatformGrok:
-		return r.UpstreamProtocol == capability.ProtocolOpenAIResponses ||
-			r.UpstreamProtocol == capability.ProtocolImagesGenerations
-	case PlatformJev:
-		return r.UpstreamProtocol == capability.ProtocolSystemOne
-	case PlatformOpenCode:
+	case capability.PlatformOpenAI:
+		return r.UpstreamProtocol == protocol.ProtocolOpenAIResponses ||
+			r.UpstreamProtocol == protocol.ProtocolOpenAIChatCompletions ||
+			r.UpstreamProtocol == protocol.ProtocolImagesGenerations
+	case capability.PlatformAnthropic:
+		return r.UpstreamProtocol == protocol.ProtocolAnthropicMessages
+	case capability.PlatformGemini, capability.PlatformAntigravity:
+		return r.UpstreamProtocol == protocol.ProtocolGeminiGenerateContent
+	case capability.PlatformQoder:
+		return r.UpstreamProtocol == protocol.ProtocolQoderChat
+	case capability.PlatformGrok:
+		return r.UpstreamProtocol == protocol.ProtocolOpenAIResponses ||
+			r.UpstreamProtocol == protocol.ProtocolImagesGenerations
+	case capability.PlatformJev:
+		return r.UpstreamProtocol == protocol.ProtocolSystemOne
+	case capability.PlatformOpenCode:
 		// The OpenCode executor implements every protocol an OpenCode provider can
 		// enable, so the resolved route needs no further executor restriction.
 		return true

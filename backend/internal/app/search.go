@@ -8,6 +8,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/app/lifecycle"
 	egresspg "github.com/TokenFlux/TokenRouter/internal/egress/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/search"
+	"github.com/TokenFlux/TokenRouter/internal/search/contract"
 	searchhttp "github.com/TokenFlux/TokenRouter/internal/search/httpapi"
 	searchadapter "github.com/TokenFlux/TokenRouter/internal/search/provider"
 	"github.com/TokenFlux/TokenRouter/internal/search/rediscache"
@@ -39,7 +40,7 @@ func provideSearchRuntime(store *settings.Store, proxies *egresspg.ProxyStore, r
 	if r != nil {
 		state = rediscache.New(r)
 	}
-	runtime := search.NewConfigService(store, searchProxies{proxies}, func(configs []search.ProviderConfig, work *search.WorkGroup) *search.Manager {
+	runtime := search.NewConfigService(store, searchProxies{proxies}, func(configs []contract.ProviderConfig, work *search.WorkGroup) *search.Manager {
 		return search.NewManager(configs, state, searchadapter.NewExecutor(), work)
 	}, registry)
 	manager.Register(lifecycle.Hook{Name: "WebSearchRuntime", StartOrder: 181, StopOrder: shutdownStageAggregatesSessionsAndSearch, Start: runtime.Initialize, Stop: runtime.StopContext})

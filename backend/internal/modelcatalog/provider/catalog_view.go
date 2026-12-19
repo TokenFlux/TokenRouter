@@ -75,7 +75,7 @@ func (v PricingView) Models() iter.Seq[PriceModel] {
 // GetModelPricing resolves a model against the retained price data and
 // copies the result for caller mutation. A zero view returns nil; unresolved
 // prices keep the lookup's unpriced marker when supplied.
-func (v PricingView) GetModelPricing(model string) *CatalogModelPricing {
+func (v PricingView) GetModelPricing(model string) *pricing.CatalogModelPricing {
 	if v.snapshot == nil {
 		return nil
 	}
@@ -98,7 +98,7 @@ func (v PricingView) ForceUpdate() error {
 // billing mode is derived from explicit modes and price dimensions. Model
 // enumeration is independent of token price availability, allowing media and
 // attribute-only records to appear in the same fixed price listing.
-func buildPriceModels(catalog *modelcatalog.Catalog, prices map[string]*CatalogModelPricing) []PriceModel {
+func buildPriceModels(catalog *modelcatalog.Catalog, prices map[string]*pricing.CatalogModelPricing) []PriceModel {
 	entries := map[string]PriceModel{}
 	if catalog != nil {
 		for model, entry := range catalog.Entries {

@@ -15,6 +15,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
+	schedpolicy "github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
 	"github.com/TokenFlux/TokenRouter/internal/team"
 )
 
@@ -51,8 +53,8 @@ func TestAPIKeyService_SnapshotRoundTrip_PreservesGroupCaptureControls(t *testin
 		Group: &routing.Group{
 			ID:            groupID,
 			Name:          "openai-images",
-			SchedulerType: routing.GroupSchedulerTypeAdvanced,
-			AdvancedSchedulerOverrides: routing.GroupAdvancedSchedulerOverrides{
+			SchedulerType: accessview.GroupSchedulerTypeAdvanced,
+			AdvancedSchedulerOverrides: schedpolicy.GroupAdvancedSchedulerOverrides{
 				StickyWeightedEnabled: &stickyWeighted,
 				LBTopK:                &lbTopK,
 			},
@@ -68,7 +70,7 @@ func TestAPIKeyService_SnapshotRoundTrip_PreservesGroupCaptureControls(t *testin
 
 	require.NotNil(t, roundTrip)
 	require.NotNil(t, roundTrip.Group)
-	require.Equal(t, routing.GroupSchedulerTypeAdvanced, roundTrip.Group.SchedulerType)
+	require.Equal(t, accessview.GroupSchedulerTypeAdvanced, roundTrip.Group.SchedulerType)
 	require.NotNil(t, roundTrip.Group.AdvancedSchedulerOverrides.StickyWeightedEnabled)
 	require.False(t, *roundTrip.Group.AdvancedSchedulerOverrides.StickyWeightedEnabled)
 	require.Equal(t, 3, *roundTrip.Group.AdvancedSchedulerOverrides.LBTopK)
@@ -243,7 +245,7 @@ func TestAPIKeyAuthSnapshotGroupCopiesMutableFields(t *testing.T) {
 	topK := 3
 	group := &routing.Group{
 		ID: 3,
-		AdvancedSchedulerOverrides: routing.GroupAdvancedSchedulerOverrides{
+		AdvancedSchedulerOverrides: schedpolicy.GroupAdvancedSchedulerOverrides{
 			LBTopK: &topK,
 		},
 		FallbackGroupID:            &fallbackID,
@@ -253,11 +255,11 @@ func TestAPIKeyAuthSnapshotGroupCopiesMutableFields(t *testing.T) {
 		ProtocolFallbacks: map[protocol.ProtocolID][]protocol.ProtocolID{
 			protocol.ProtocolOpenAIResponses: {protocol.ProtocolOpenAIChatCompletions},
 		},
-		ModelsListConfig: routing.GroupModelsListConfig{Models: []string{"model"}},
-		ReasoningEffortMappings: []routing.ReasoningEffortMapping{
+		ModelsListConfig: accessview.GroupModelsListConfig{Models: []string{"model"}},
+		ReasoningEffortMappings: []accessview.ReasoningEffortMapping{
 			{From: "max", To: "xhigh"},
 		},
-		RoutingPolicy: routing.GroupRoutingPolicy{
+		RoutingPolicy: accessview.GroupRoutingPolicy{
 			ModelMapping:  map[string]string{"alias": "model"},
 			AllowedModels: []string{"model"},
 			FeaturesConfig: map[string]any{
@@ -626,7 +628,7 @@ func TestAPIKeyService_SnapshotRoundTrip_PreservesReasoningEffortPolicy(t *testi
 			RateMultiplier:              1,
 			MaxReasoningEffort:          "medium",
 			MaxReasoningEffortOverLimit: routing.ReasoningEffortOverLimitDeny,
-			ReasoningEffortMappings: []routing.ReasoningEffortMapping{
+			ReasoningEffortMappings: []accessview.ReasoningEffortMapping{
 				{From: "max", To: "xhigh"},
 			},
 		},
@@ -652,7 +654,7 @@ func TestAPIKeySnapshotPreservesIndependentRoutingPolicy(t *testing.T) {
 		ID: 1, UserID: 2, GroupID: &groupID, Key: "policy-snapshot", Status: billing.StatusActive,
 		User: &identity.User{ID: 2, Status: billing.StatusActive}, Group: &routing.Group{
 			ID: groupID,
-			RoutingPolicy: routing.GroupRoutingPolicy{
+			RoutingPolicy: accessview.GroupRoutingPolicy{
 				Enabled: true, RestrictModels: true, RestrictionModelSource: routing.BillingModelSourceUpstream,
 				ModelMapping: map[string]string{"alias": "real"}, AllowedModels: []string{"real"},
 				FeaturesConfig: map[string]any{"codex_image_generation_bridge": map[string]any{"openai": false}},

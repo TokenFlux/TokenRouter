@@ -13,7 +13,7 @@ import (
 	gatewaymessages "github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
@@ -168,22 +168,22 @@ func (p *openAIConvertedRawChatAdapter) SourceError(source protocol.ProtocolID, 
 // request bytes and constructs the target convert.Dialect for the selected
 // provider attempt. Successful lookup publishes base capabilities onto
 // p.provider.Capabilities, and missing HTTP requests fall back to Background.
-func (p *openAIConvertedRawChatAdapter) ResolveChatDialect(model string, body []byte) (convert.Dialect, error) {
+func (p *openAIConvertedRawChatAdapter) ResolveChatDialect(model string, body []byte) (ir.Dialect, error) {
 	ctx := context.Background()
 	if p.c != nil && p.c.Request != nil {
 		ctx = p.c.Request.Context()
 	}
 	res, err := p.modelResolutionFromBytes(ctx, model, body, "openai_chat_completions")
 	if err != nil {
-		return convert.Dialect{}, err
+		return ir.Dialect{}, err
 	}
 	return gatewayprovider.ConversionDialect(ctx, p.provider, res, protocol.ProtocolOpenAIChatCompletions), nil
 }
 
 // ConversionRuntime returns the default wall-clock and crypto/rand ID runtime
 // used by convert.Exchange.
-func (p *openAIConvertedRawChatAdapter) ConversionRuntime() convert.Runtime {
-	return convert.DefaultRuntime()
+func (p *openAIConvertedRawChatAdapter) ConversionRuntime() ir.Runtime {
+	return ir.DefaultRuntime()
 }
 
 // MessagesEffortValue reconciles explicit Anthropic max client effort against

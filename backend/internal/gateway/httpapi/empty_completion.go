@@ -18,14 +18,9 @@ import (
 // that output and usage are absent before invoking these constructors, which
 // record failure evidence and retain the trimmed upstream request identifier.
 
-// Empty-completion messages distinguish the two upstream response shapes for Ops
-// while their constructed failures use the common silent-refusal classification.
-const (
-	// openAISilentRefusalUpstreamMessage describes empty stopped Chat output without usage.
-	openAISilentRefusalUpstreamMessage = "OpenAI upstream returned an empty completion stream with finish_reason=stop and no usage"
-	// openAIResponsesEmptyCompletedMessage describes empty Responses terminal output without usage.
-	openAIResponsesEmptyCompletedMessage = "OpenAI upstream returned an empty response.completed stream with no output and no usage"
-)
+// openAIResponsesEmptyCompletedMessage describes empty Responses terminal
+// output without usage.
+const openAIResponsesEmptyCompletedMessage = "OpenAI upstream returned an empty response.completed stream with no output and no usage"
 
 // UpstreamErrorProvider contains the selected provider's ID, name, and platform for error observation.
 type UpstreamErrorProvider struct {
@@ -46,7 +41,7 @@ func NewOpenAISilentRefusalFailoverError(c *gin.Context, provider *UpstreamError
 		providerName = provider.Name
 		platform = provider.Platform
 	}
-	SetOpsUpstreamError(c, http.StatusBadGateway, openAISilentRefusalUpstreamMessage, "")
+	SetOpsUpstreamError(c, http.StatusBadGateway, failover.OpenAISilentRefusalUpstreamMessage, "")
 	AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
 		Platform:           platform,
 		ProviderID:         providerID,
@@ -54,7 +49,7 @@ func NewOpenAISilentRefusalFailoverError(c *gin.Context, provider *UpstreamError
 		UpstreamStatusCode: http.StatusBadGateway,
 		UpstreamRequestID:  upstreamRequestID,
 		Kind:               "failover",
-		Message:            openAISilentRefusalUpstreamMessage,
+		Message:            failover.OpenAISilentRefusalUpstreamMessage,
 	})
 
 	headers := http.Header{}

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol/google"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // antigravity_subscription_test.go checks Antigravity tier normalization,
@@ -112,8 +113,8 @@ func TestPersistAntigravityObservedPlan_BackfillsMissingAndSkipsEmptyRaw(t *test
 	writer := &antigravityPlanWriterStub{}
 	rec := &Record{
 		ID:          17,
-		Platform:    PlatformAntigravity,
-		Type:        ProviderTypeOAuth,
+		Platform:    capability.PlatformAntigravity,
+		Type:        capability.ProviderTypeOAuth,
 		Credentials: map[string]any{"access_token": "tok"},
 	}
 

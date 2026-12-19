@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol/google"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/rediscache"
@@ -76,9 +77,9 @@ func TestGeminiTokenRefreshUsesOriginalCAS(t *testing.T) {
 			// handler first, allowing server shutdown even when a later assertion fails.
 			defer server.Close()
 			defer resumeOnce.Do(func() { close(resume) })
-			native := codeassist.NewOAuthClient(func() codeassist.OAuthConfig { return codeassist.OAuthConfig{} })
+			native := codeassist.NewOAuthClient(func() google.OAuthConfig { return google.OAuthConfig{} })
 			native.TokenURL = server.URL
-			oauth := provider.NewGeminiAuthorization(native, nil, provideradapter.GeminiAuthorizationOptions(func() codeassist.OAuthConfig { return codeassist.OAuthConfig{} }, nil))
+			oauth := provider.NewGeminiAuthorization(native, nil, provideradapter.GeminiAuthorizationOptions(func() google.OAuthConfig { return google.OAuthConfig{} }, nil))
 			defer func() { require.NoError(t, oauth.StopContext(context.Background())) }()
 			cache := rediscache.NewOAuthTokenCache(rediscontainer.New(t))
 			store := repo

@@ -18,6 +18,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -57,9 +58,9 @@ type ConvertedRawChatPorts interface {
 	// ResolveChatDialect resolves target Chat Completions model rules from body
 	// and builds the convert.Dialect for the selected provider attempt. Successful
 	// resolution publishes capabilities onto the attempt provider before returning.
-	ResolveChatDialect(model string, body []byte) (convert.Dialect, error)
+	ResolveChatDialect(model string, body []byte) (ir.Dialect, error)
 	// ConversionRuntime returns the wall-clock and random ID source for convert.Exchange.
-	ConversionRuntime() convert.Runtime
+	ConversionRuntime() ir.Runtime
 	// MessagesEffortValue reconciles explicit Anthropic max client effort against
 	// resolved catalog attributes on the selected provider, retaining "max" when
 	// supported or unknown and downgrading converted "max" to "xhigh" when

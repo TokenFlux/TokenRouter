@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	billingpg "github.com/TokenFlux/TokenRouter/internal/billing/postgres"
+	infrapostgres "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 )
 
@@ -21,7 +22,7 @@ import (
 // newDashboardAggregationRepositoryWithSQL constructs a fixture aggregation
 // store for q and local Calendar rules. Its archival callback uses that same
 // executor, leaving any transaction commit or rollback to the calling test.
-func newDashboardAggregationRepositoryWithSQL(q sqlExecutor) *AggregationStore {
+func newDashboardAggregationRepositoryWithSQL(q infrapostgres.Executor) *AggregationStore {
 	return NewAggregationStoreWithSQL(q, timezone.NewCalendar(time.Local), func(ctx context.Context, t time.Time) error { return billingpg.ArchiveUsageDedup(ctx, q, t) })
 }
 

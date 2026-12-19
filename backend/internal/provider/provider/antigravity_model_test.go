@@ -20,7 +20,7 @@ import (
 func TestAntigravityFinalModelChecksWhitelistAfterThinking(t *testing.T) {
 	enabled := true
 	disabled := false
-	value := &providercore.Record{Platform: providercore.PlatformAntigravity, Type: providercore.ProviderTypeOAuth, Credentials: map[string]any{
+	value := &providercore.Record{Platform: capability.PlatformAntigravity, Type: capability.ProviderTypeOAuth, Credentials: map[string]any{
 		"model_mapping":   map[string]any{"public": "claude-sonnet-4-5", "claude-sonnet-4-5-thinking": "must-not-map-again"},
 		"model_whitelist": []string{"claude-sonnet-4-5-thinking"},
 	}}
@@ -36,7 +36,7 @@ func TestAntigravityFinalModelChecksWhitelistAfterThinking(t *testing.T) {
 // unlisted custom target. It checks rejection until an explicit wildcard admits
 // that target, keeping mapping and permission as separate decisions.
 func TestAntigravityMappedTargetCannotBypassExplicitWhitelist(t *testing.T) {
-	value := &providercore.Record{Platform: providercore.PlatformAntigravity, Credentials: map[string]any{
+	value := &providercore.Record{Platform: capability.PlatformAntigravity, Credentials: map[string]any{
 		"model_mapping":   map[string]any{"public": "custom-upstream"},
 		"model_whitelist": []string{"different-model"},
 	}}

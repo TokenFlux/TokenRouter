@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // Threshold reads select defaults or persisted percentages and publish an
@@ -71,7 +73,7 @@ func TestGetProviderSchedulingThresholds_MissingSettingUsesDefaultsAndNormalCach
 
 	repo.data[SettingKeyProviderSchedulingThresholds] = `{"openai":91}`
 	got = svc.GetProviderSchedulingThresholds(context.Background())
-	require.Equal(t, 100, got[PlatformOpenAI], "未配置时的默认值应按正常周期保持缓存")
+	require.Equal(t, 100, got[capability.PlatformOpenAI], "未配置时的默认值应按正常周期保持缓存")
 	require.Equal(t, 1, repo.getValueCalls)
 
 	cached, ok := svc.providerSchedulingThresholdsCache.Load().(*cachedProviderSchedulingThresholds)
@@ -140,10 +142,10 @@ func TestGetProviderSchedulingThresholds_ReadAndCacheBranches(t *testing.T) {
 			name: "valid_json",
 			raw:  " \n" + `{"openai":91,"kimi":42}` + " \t",
 			want: map[string]int{
-				PlatformOpenAI:    91,
-				PlatformAnthropic: 100,
-				PlatformGrok:      100,
-				PlatformKimi:      42,
+				capability.PlatformOpenAI:    91,
+				capability.PlatformAnthropic: 100,
+				capability.PlatformGrok:      100,
+				capability.PlatformKimi:      42,
 			},
 			ttl: providerSchedulingThresholdsCacheTTL,
 		},
@@ -206,15 +208,15 @@ func TestGetProviderSchedulingThresholds_ReadAndCacheBranches(t *testing.T) {
 				}
 				warnings.Reset()
 
-				got[PlatformOpenAI] = 1
-				delete(got, PlatformGrok)
-				got[PlatformZhipu] = 3
+				got[capability.PlatformOpenAI] = 1
+				delete(got, capability.PlatformGrok)
+				got[capability.PlatformZhipu] = 3
 				repo.getValue = nil
 				repo.data = map[string]string{SettingKeyProviderSchedulingThresholds: `{"openai":73}`}
 				got = svc.GetProviderSchedulingThresholds(callerCtx)
 				require.Equal(t, tc.want, got)
 				require.Equal(t, 1, repo.getValueCalls)
-				got[PlatformOpenAI] = 2
+				got[capability.PlatformOpenAI] = 2
 				require.Equal(t, tc.want, cached.thresholds)
 
 				// Reach the stored expiration to exercise the next read at its exact
@@ -222,9 +224,9 @@ func TestGetProviderSchedulingThresholds_ReadAndCacheBranches(t *testing.T) {
 				time.Sleep(tc.ttl)
 				got = svc.GetProviderSchedulingThresholds(callerCtx)
 				require.Equal(t, map[string]int{
-					PlatformOpenAI:    73,
-					PlatformAnthropic: 100,
-					PlatformGrok:      100,
+					capability.PlatformOpenAI:    73,
+					capability.PlatformAnthropic: 100,
+					capability.PlatformGrok:      100,
 				}, got)
 				require.Equal(t, 2, repo.getValueCalls)
 				require.Empty(t, warnings.String())

@@ -16,6 +16,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	creativehttp "github.com/TokenFlux/TokenRouter/internal/creative/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
@@ -100,7 +101,7 @@ func provideCreativePublic(requests *requestlog.Service, repo creative.CreativeR
 		TransientTTL:   ttl,
 		Observe:        creativeObserve,
 		InvalidateAuth: auth.InvalidateAuthCacheByUserID,
-		ResolveActualBaseCost: func(ctx context.Context, run *creative.CreativeRun, upstreamModel, serviceTier, thinkingLevel string, tokenUsage creative.CreativeTokenUsage, outputCount int) (float64, bool) {
+		ResolveActualBaseCost: func(ctx context.Context, run *creative.CreativeRun, upstreamModel, serviceTier, thinkingLevel string, tokenUsage image.TokenUsage, outputCount int) (float64, bool) {
 			return resolveCreativeActualTokenBaseCost(ctx, calculator, pricing, run, serviceTier, thinkingLevel, tokenUsage, outputCount)
 		},
 		ResolveActualImageUnitPrice: func(ctx context.Context, run *creative.CreativeRun, billingSize string) (float64, bool) {
@@ -173,7 +174,7 @@ func provideCreativePublic(requests *requestlog.Service, repo creative.CreativeR
 		ModelPricing: func(ctx context.Context, g *creative.GroupView, model string, sizes []string) (creative.CreativeModelPricingQuote, bool) {
 			return resolveCreativeModelPricing(ctx, pricing, calculator, g, model, sizes)
 		},
-		EstimateTokenBaseCost: func(ctx context.Context, g *creative.GroupView, billingModel, serviceTier, thinkingLevel string, tokenUsage creative.CreativeTokenUsage, outputCount int) (float64, bool) {
+		EstimateTokenBaseCost: func(ctx context.Context, g *creative.GroupView, billingModel, serviceTier, thinkingLevel string, tokenUsage image.TokenUsage, outputCount int) (float64, bool) {
 			if g == nil {
 				return 0, false
 			}
@@ -312,14 +313,14 @@ func resolveCreativeModelPricingAt(
 			rates.ImageCacheReadPerToken = probeRate(billingpricing.UsageTokens{CacheReadTokens: 1, ImageCacheReadTokens: 1}, rates.ImageCacheReadPerToken)
 		}
 		return creative.CreativeModelPricingQuote{
-			Mode:         creative.CreativePricingModeToken,
+			Mode:         string(billingpricing.BillingModeToken),
 			BillingModel: trimmedModel,
 			TokenRates:   rates,
 		}, true
 	}
 
 	buildImageOrRequestQuote := func(mode string) (creative.CreativeModelPricingQuote, bool) {
-		if mode == creative.CreativePricingModePerRequest {
+		if mode == string(billingpricing.BillingModePerRequest) {
 			firstSize := "1K"
 			if len(sizes) > 0 && strings.TrimSpace(sizes[0]) != "" {
 				firstSize = sizes[0]
@@ -329,7 +330,7 @@ func resolveCreativeModelPricingAt(
 				return creative.CreativeModelPricingQuote{}, false
 			}
 			return creative.CreativeModelPricingQuote{
-				Mode:         creative.CreativePricingModePerRequest,
+				Mode:         string(billingpricing.BillingModePerRequest),
 				BillingModel: trimmedModel,
 				UnitPrice:    unit,
 			}, true
@@ -372,7 +373,7 @@ func resolveCreativeModelPricingAt(
 		table, sourcePrice := pricing.ImageRateTable(resolved, trimmedModel)
 		return creative.CreativeModelPricingQuote{
 			ImagePricesByQuality: table, InputPricePerImage: sourcePrice,
-			Mode:         creative.CreativePricingModeImage,
+			Mode:         string(billingpricing.BillingModeImage),
 			BillingModel: trimmedModel,
 			UnitPrice:    defaultUnit,
 			ImagePrices:  imagePrices,
@@ -385,9 +386,9 @@ func resolveCreativeModelPricingAt(
 		case billingpricing.BillingModeToken:
 			return buildTokenQuote(resolved)
 		case billingpricing.BillingModePerRequest:
-			return buildImageOrRequestQuote(creative.CreativePricingModePerRequest)
+			return buildImageOrRequestQuote(string(billingpricing.BillingModePerRequest))
 		case billingpricing.BillingModeImage:
-			return buildImageOrRequestQuote(creative.CreativePricingModeImage)
+			return buildImageOrRequestQuote(string(billingpricing.BillingModeImage))
 		default:
 			return creative.CreativeModelPricingQuote{}, false
 		}
@@ -395,7 +396,7 @@ func resolveCreativeModelPricingAt(
 
 	// Without an explicit group card, prefer catalog per-image pricing first and
 	// fall back to catalog token pricing for token-only image generation models.
-	if quote, ok := buildImageOrRequestQuote(creative.CreativePricingModeImage); ok {
+	if quote, ok := buildImageOrRequestQuote(string(billingpricing.BillingModeImage)); ok {
 		return quote, true
 	}
 	return buildTokenQuote(resolved)
@@ -403,7 +404,7 @@ func resolveCreativeModelPricingAt(
 
 // creativeUsageTokens converts observed creative six-bucket token counts into
 // the shared billing.UsageTokens structure.
-func creativeUsageTokens(tokenUsage creative.CreativeTokenUsage) billingpricing.UsageTokens {
+func creativeUsageTokens(tokenUsage image.TokenUsage) billingpricing.UsageTokens {
 	return billingpricing.UsageTokens{
 		InputTokens:          tokenUsage.InputTokens,
 		OutputTokens:         tokenUsage.OutputTokens,
@@ -425,7 +426,7 @@ func resolveCreativeActualTokenBaseCost(
 	run *creative.CreativeRun,
 	serviceTier string,
 	thinkingLevel string,
-	tokenUsage creative.CreativeTokenUsage,
+	tokenUsage image.TokenUsage,
 	outputCount int,
 ) (float64, bool) {
 	if run == nil {
@@ -446,7 +447,7 @@ func resolveCreativeTokenBaseCostAt(
 	billingModel string,
 	serviceTier string,
 	thinkingLevel string,
-	tokenUsage creative.CreativeTokenUsage,
+	tokenUsage image.TokenUsage,
 	outputCount int,
 	at time.Time,
 ) (float64, bool) {
@@ -545,7 +546,7 @@ func resolveCreativeProviderQuota(
 			UpstreamModel:  upstreamModel,
 			RequestedModel: run.RequestedModel,
 			MappedModel:    run.Model,
-			Tokens: creativeUsageTokens(creative.CreativeTokenUsage{
+			Tokens: creativeUsageTokens(image.TokenUsage{
 				InputTokens:          run.InputTokens,
 				OutputTokens:         run.OutputTokens,
 				CacheReadTokens:      run.CacheReadTokens,
@@ -581,7 +582,7 @@ func enrichCreativeUsageLog(
 	if run == nil || row == nil {
 		return
 	}
-	tokens := creativeUsageTokens(creative.CreativeTokenUsage{
+	tokens := creativeUsageTokens(image.TokenUsage{
 		InputTokens:          run.InputTokens,
 		OutputTokens:         run.OutputTokens,
 		CacheReadTokens:      run.CacheReadTokens,
@@ -621,7 +622,7 @@ func enrichCreativeUsageLog(
 			row.ProviderStatsCost = statsCost
 		}
 	}
-	if calculator != nil && creative.NormalizeCreativePricingMode(run.PricingMode) == creative.CreativePricingModeToken {
+	if calculator != nil && creative.NormalizeCreativePricingMode(run.PricingMode) == string(billingpricing.BillingModeToken) {
 		billingModel := strings.TrimSpace(run.BillingModel)
 		if billingModel == "" {
 			billingModel = strings.TrimSpace(run.Model)
@@ -667,12 +668,12 @@ func (r creativeUsers) GetByID(ctx context.Context, id int64) (creative.UserAcce
 
 // ListSchedulableByGroupIDAndPlatform adapts stored eligible providers for the
 // creative catalog.
-func (r creativeProviders) ListSchedulableByGroupIDAndPlatform(ctx context.Context, id int64, platform string) ([]creative.CatalogProvider, error) {
+func (r creativeProviders) ListSchedulableByGroupIDAndPlatform(ctx context.Context, id int64, platform string) ([]image.CatalogProvider, error) {
 	v, err := r.store.ListSchedulableByGroupIDAndPlatform(ctx, id, platform)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]creative.CatalogProvider, len(v))
+	out := make([]image.CatalogProvider, len(v))
 	for i := range v {
 		out[i] = gatewayprovider.CreativeCatalogProvider(&v[i])
 	}
@@ -724,7 +725,7 @@ func creativeGroupView(g *routing.Group, language string) *creative.GroupView {
 		RateMultiplier: g.RateMultiplier,
 		RoutingPolicy:  g.RoutingPolicy.Clone(), ProtocolFallbacks: g.ProtocolFallbacks,
 		AllowsProtocol: g.AllowsClientProtocol,
-		Operations:     creative.OperationsForGroup(true, g.AllowsClientProtocol),
+		Operations:     image.OperationsForGroup(true, g.AllowsClientProtocol),
 	}
 }
 
@@ -769,13 +770,13 @@ func provideCreativeSettingsHTTP(public *creative.Public, worker *creative.Creat
 	return creativehttp.NewSettingsHandler(public, worker.Status)
 }
 
-func (w *creativeCapturingLogWriter) Create(ctx context.Context, row *completion.UsageLog) (bool, error) {
+func (w *creativeCapturingLogWriter) Create(ctx context.Context, row *usage.UsageLog) (bool, error) {
 	created, err := w.repo.Create(ctx, row)
 	w.err = err
 	return created, err
 }
 
-func (w *creativeCapturingBestEffortLogWriter) CreateBestEffort(ctx context.Context, row *completion.UsageLog) error {
+func (w *creativeCapturingBestEffortLogWriter) CreateBestEffort(ctx context.Context, row *usage.UsageLog) error {
 	err := w.best.CreateBestEffort(ctx, row)
 	w.err = err
 	return err

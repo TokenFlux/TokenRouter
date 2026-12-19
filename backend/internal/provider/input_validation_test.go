@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
@@ -36,7 +37,7 @@ func TestKimiZhipuDeepSeekProviderModeAndCredentialValidation(t *testing.T) {
 	require.NoError(t, NormalizeTextEndpointCredentials(created, true))
 	require.Equal(t, ProviderModePayG, created.Credentials["provider_mode"])
 	require.NotContains(t, created.Credentials, "api_protocol")
-	require.Equal(t, []capability.ProtocolID{capability.ProtocolOpenAIChatCompletions}, created.Credentials[UpstreamProtocolsKey])
+	require.Equal(t, []protocolcore.ProtocolID{protocolcore.ProtocolOpenAIChatCompletions}, created.Credentials[UpstreamProtocolsKey])
 
 	invalidResponses := &Record{
 		Platform: capability.PlatformZhipu, Type: capability.ProviderTypeAPIKey,

@@ -177,16 +177,11 @@ func ExtractCacheableContent(parsed *requeststate.ParsedRequest) string {
 	return systemText
 }
 
-// ParseRawJSONView returns a gjson view over the supplied raw byte storage.
-// Empty input yields an empty view; callers keep bytes unchanged while the view
-// or derived strings are used, and validate JSON separately.
-func ParseRawJSONView(raw []byte) gjson.Result { return wirejson.ParseView(raw) }
-
 // ExtractTextFromSystemRaw reads a system string or concatenates array text fields.
 // Other representations return empty. Array parts need no particular type label;
 // text fields use gjson string conversion and are joined without separators.
 func ExtractTextFromSystemRaw(raw []byte) string {
-	system := ParseRawJSONView(raw)
+	system := wirejson.ParseView(raw)
 	switch system.Type {
 	case gjson.String:
 		return system.String()
@@ -239,7 +234,7 @@ func AppendMessageTextsFromRaw(builder *strings.Builder, raw []byte) {
 	if builder == nil || len(raw) == 0 {
 		return
 	}
-	messages := ParseRawJSONView(raw)
+	messages := wirejson.ParseView(raw)
 	if !messages.IsArray() {
 		return
 	}
@@ -282,7 +277,7 @@ func AppendResponsesSessionAnchorFromRaw(builder *strings.Builder, raw []byte) {
 	if builder == nil || len(raw) == 0 {
 		return
 	}
-	input := ParseRawJSONView(raw)
+	input := wirejson.ParseView(raw)
 	if input.Type == gjson.String {
 		_, _ = builder.WriteString(input.String())
 		return
@@ -346,7 +341,7 @@ func AppendResponsesContentText(builder *strings.Builder, content gjson.Result) 
 // an exact ephemeral cache-control label. String systems and other representations
 // return empty; marked part text uses gjson conversion and is joined without separators.
 func ExtractCacheableTextFromSystemRaw(raw []byte) string {
-	system := ParseRawJSONView(raw)
+	system := wirejson.ParseView(raw)
 	if !system.IsArray() {
 		return ""
 	}
@@ -373,7 +368,7 @@ func ExtractCacheableTextFromSystemRaw(raw []byte) string {
 // text after this empty result, so selection and text availability remain separate
 // decisions that affect the chosen cache identity.
 func ExtractCacheableTextFromMessagesRaw(raw []byte) string {
-	messages := ParseRawJSONView(raw)
+	messages := wirejson.ParseView(raw)
 	if !messages.IsArray() {
 		return ""
 	}

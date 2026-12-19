@@ -192,9 +192,9 @@ func Anthropic(body []byte) (int, error) {
 		Route: convert.Route{
 			Client:   protocol.ProtocolAnthropicMessages,
 			Upstream: protocol.ProtocolOpenAIResponses,
-			Dialect: convert.Dialect{
+			Dialect: ir.Dialect{
 				Name:             "openai",
-				Tools:            convert.ToolSupportFunction | convert.ToolSupportHostedWebSearch,
+				Tools:            ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch,
 				ToolNameMaxBytes: defaultCountingToolNameMaxBytes,
 				ReplayScheme:     ir.SchemeOpenAI,
 			},
@@ -358,9 +358,9 @@ func Gemini(body []byte, model string) (int, error) {
 		Route: convert.Route{
 			Client:   protocol.ProtocolGeminiGenerateContent,
 			Upstream: protocol.ProtocolOpenAIResponses,
-			Dialect: convert.Dialect{
+			Dialect: ir.Dialect{
 				Name:             "openai",
-				Tools:            convert.ToolSupportFunction | convert.ToolSupportHostedWebSearch,
+				Tools:            ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch,
 				ToolNameMaxBytes: defaultCountingToolNameMaxBytes,
 				ReplayScheme:     ir.SchemeOpenAI,
 			},

@@ -18,16 +18,16 @@ import (
 // validation must accept it while rejecting unknown sources and duplicate
 // targets.
 func TestMixedGroupFallbackSnapshotOwnsLists(t *testing.T) {
-	input := map[ProtocolID][]ProtocolID{ProtocolOpenAIChatCompletions: {ProtocolAnthropicMessages}, ProtocolOpenAIResponses: {}}
+	input := map[protocol.ProtocolID][]protocol.ProtocolID{protocol.ProtocolOpenAIChatCompletions: {protocol.ProtocolAnthropicMessages}, protocol.ProtocolOpenAIResponses: {}}
 	copy := protocol.CloneFallbacks(input)
-	copy[ProtocolOpenAIChatCompletions][0] = ProtocolGeminiGenerateContent
-	require.Equal(t, ProtocolAnthropicMessages, input[ProtocolOpenAIChatCompletions][0])
-	_, exists := copy[ProtocolOpenAIResponses]
+	copy[protocol.ProtocolOpenAIChatCompletions][0] = protocol.ProtocolGeminiGenerateContent
+	require.Equal(t, protocol.ProtocolAnthropicMessages, input[protocol.ProtocolOpenAIChatCompletions][0])
+	_, exists := copy[protocol.ProtocolOpenAIResponses]
 	require.True(t, exists)
-	require.Empty(t, copy[ProtocolOpenAIResponses])
+	require.Empty(t, copy[protocol.ProtocolOpenAIResponses])
 	require.NoError(t, ValidateProtocolFallbacks("", input))
-	require.Error(t, ValidateProtocolFallbacks("", map[ProtocolID][]ProtocolID{"unknown": {}}))
-	require.Error(t, ValidateProtocolFallbacks("", map[ProtocolID][]ProtocolID{ProtocolOpenAIChatCompletions: {ProtocolAnthropicMessages, ProtocolAnthropicMessages}}))
+	require.Error(t, ValidateProtocolFallbacks("", map[protocol.ProtocolID][]protocol.ProtocolID{"unknown": {}}))
+	require.Error(t, ValidateProtocolFallbacks("", map[protocol.ProtocolID][]protocol.ProtocolID{protocol.ProtocolOpenAIChatCompletions: {protocol.ProtocolAnthropicMessages, protocol.ProtocolAnthropicMessages}}))
 }
 
 // TestValidateProtocolFallbacksGeminiGenerateContent checks group fallback
@@ -35,21 +35,21 @@ func TestMixedGroupFallbackSnapshotOwnsLists(t *testing.T) {
 // targets and empty native-only lists pass, while self-targeting and duplicate
 // entries return errors.
 func TestValidateProtocolFallbacksGeminiGenerateContent(t *testing.T) {
-	require.NoError(t, ValidateProtocolFallbacks("", map[ProtocolID][]ProtocolID{
-		ProtocolGeminiGenerateContent: {
-			ProtocolOpenAIResponses,
-			ProtocolOpenAIChatCompletions,
-			ProtocolAnthropicMessages,
-			ProtocolQoderChat,
+	require.NoError(t, ValidateProtocolFallbacks("", map[protocol.ProtocolID][]protocol.ProtocolID{
+		protocol.ProtocolGeminiGenerateContent: {
+			protocol.ProtocolOpenAIResponses,
+			protocol.ProtocolOpenAIChatCompletions,
+			protocol.ProtocolAnthropicMessages,
+			protocol.ProtocolQoderChat,
 		},
 	}))
-	require.NoError(t, ValidateProtocolFallbacks("", map[ProtocolID][]ProtocolID{
-		ProtocolGeminiGenerateContent: {},
+	require.NoError(t, ValidateProtocolFallbacks("", map[protocol.ProtocolID][]protocol.ProtocolID{
+		protocol.ProtocolGeminiGenerateContent: {},
 	}))
-	require.Error(t, ValidateProtocolFallbacks("", map[ProtocolID][]ProtocolID{
-		ProtocolGeminiGenerateContent: {ProtocolGeminiGenerateContent},
+	require.Error(t, ValidateProtocolFallbacks("", map[protocol.ProtocolID][]protocol.ProtocolID{
+		protocol.ProtocolGeminiGenerateContent: {protocol.ProtocolGeminiGenerateContent},
 	}))
-	require.Error(t, ValidateProtocolFallbacks("", map[ProtocolID][]ProtocolID{
-		ProtocolGeminiGenerateContent: {ProtocolOpenAIResponses, ProtocolOpenAIResponses},
+	require.Error(t, ValidateProtocolFallbacks("", map[protocol.ProtocolID][]protocol.ProtocolID{
+		protocol.ProtocolGeminiGenerateContent: {protocol.ProtocolOpenAIResponses, protocol.ProtocolOpenAIResponses},
 	}))
 }

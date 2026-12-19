@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
@@ -35,7 +36,6 @@ const (
 	SettingKeyIdentityPatchPrompt              = "identity_patch_prompt"
 	SettingKeyOpenAIAllowClaudeCodeCodexPlugin = "openai_allow_claude_code_codex_plugin"
 	SettingKeyOpenAICodexUserAgent             = "openai_codex_user_agent"
-	SettingKeyUserPromptReplacementConfig      = promptpolicy.SettingKeyUserPromptReplacementConfig
 )
 
 // AdminSettings contains gateway ingress and forwarding settings for administration reads and updates.
@@ -114,9 +114,9 @@ func PrepareAdminSettings(settings *AdminSettings, rules AdminSettingsRules) (ma
 	updates[SettingKeyMinClaudeCodeVersion] = settings.MinClaudeCodeVersion
 	updates[SettingKeyMaxClaudeCodeVersion] = settings.MaxClaudeCodeVersion
 	updates[settingscore.SettingKeyBackendModeEnabled] = strconv.FormatBool(settings.BackendModeEnabled)
-	mode := NormalizeTTFTMode(settings.TTFTMode)
-	if raw := strings.TrimSpace(settings.TTFTMode); raw != "" && !strings.EqualFold(raw, TTFTModeFirstEvent) && !strings.EqualFold(raw, TTFTModeFirstOutput) {
-		return nil, fmt.Errorf("%s must be one of: %s/%s", SettingKeyTTFTMode, TTFTModeFirstEvent, TTFTModeFirstOutput)
+	mode := timing.NormalizeMode(settings.TTFTMode)
+	if raw := strings.TrimSpace(settings.TTFTMode); raw != "" && !strings.EqualFold(raw, timing.FirstEvent) && !strings.EqualFold(raw, timing.FirstOutput) {
+		return nil, fmt.Errorf("%s must be one of: %s/%s", SettingKeyTTFTMode, timing.FirstEvent, timing.FirstOutput)
 	}
 	updates[SettingKeyTTFTMode] = mode
 	updates[SettingKeyEnableFingerprintUnification] = strconv.FormatBool(settings.EnableFingerprintUnification)
@@ -136,7 +136,7 @@ func PrepareAdminSettings(settings *AdminSettings, rules AdminSettingsRules) (ma
 	if err != nil {
 		return nil, err
 	}
-	updates[SettingKeyUserPromptReplacementConfig] = userPromptReplacementConfigJSON
+	updates[promptpolicy.SettingKeyUserPromptReplacementConfig] = userPromptReplacementConfigJSON
 	return updates, nil
 }
 
@@ -171,7 +171,7 @@ func NormalizeGrokDefaultBaseURLMode(mode string) string {
 // string-valued storage update. For example, a supplied backend-mode false
 // persists as "false" while another omitted toggle produces no update.
 func AdminSettingsParticipant(rules AdminSettingsRules) settingscore.Participant {
-	keys := []string{SettingKeyAntigravityUserAgentVersion, settingscore.SettingKeyBackendModeEnabled, SettingKeyClaudeOAuthSystemPrompt, SettingKeyClaudeOAuthSystemPromptBlocks, SettingKeyEnableCCHSigning, SettingKeyEnableClaudeOAuthSystemPromptInjection, SettingKeyEnableClientDatelineNormalization, SettingKeyEnableFingerprintUnification, SettingKeyEnableIdentityPatch, SettingKeyEnableMetadataPassthrough, SettingKeyGrokDefaultBaseURLMode, SettingKeyGrokDefaultTextModel, SettingKeyIdentityPatchPrompt, SettingKeyMaxClaudeCodeVersion, SettingKeyMinClaudeCodeVersion, SettingKeyOpenAIAllowClaudeCodeCodexPlugin, SettingKeyOpenAICodexUserAgent, SettingKeyTTFTMode, SettingKeyUserPromptReplacementConfig}
+	keys := []string{SettingKeyAntigravityUserAgentVersion, settingscore.SettingKeyBackendModeEnabled, SettingKeyClaudeOAuthSystemPrompt, SettingKeyClaudeOAuthSystemPromptBlocks, SettingKeyEnableCCHSigning, SettingKeyEnableClaudeOAuthSystemPromptInjection, SettingKeyEnableClientDatelineNormalization, SettingKeyEnableFingerprintUnification, SettingKeyEnableIdentityPatch, SettingKeyEnableMetadataPassthrough, SettingKeyGrokDefaultBaseURLMode, SettingKeyGrokDefaultTextModel, SettingKeyIdentityPatchPrompt, SettingKeyMaxClaudeCodeVersion, SettingKeyMinClaudeCodeVersion, SettingKeyOpenAIAllowClaudeCodeCodexPlugin, SettingKeyOpenAICodexUserAgent, SettingKeyTTFTMode, promptpolicy.SettingKeyUserPromptReplacementConfig}
 	return settingscore.Participant{Module: "gateway-forwarding", Fields: keys, Keys: keys, Prepare: func(_ context.Context, input settingscore.Fields, _ map[string]string) (settingscore.PreparedChange, error) {
 		if len(input) == 0 {
 			return settingscore.PreparedChange{}, nil
@@ -225,7 +225,7 @@ func ReadAdminSettings(settings map[string]string, rules AdminSettingsRules) *Ad
 	result.GrokDefaultBaseURLMode = NormalizeGrokDefaultBaseURLMode(settings[SettingKeyGrokDefaultBaseURLMode])
 	result.MinClaudeCodeVersion = settings[SettingKeyMinClaudeCodeVersion]
 	result.MaxClaudeCodeVersion = settings[SettingKeyMaxClaudeCodeVersion]
-	result.TTFTMode = NormalizeTTFTMode(settings[SettingKeyTTFTMode])
+	result.TTFTMode = timing.NormalizeMode(settings[SettingKeyTTFTMode])
 	if v, ok := settings[SettingKeyEnableFingerprintUnification]; ok && v != "" {
 		result.EnableFingerprintUnification = v == "true"
 	} else {
@@ -248,7 +248,7 @@ func ReadAdminSettings(settings map[string]string, rules AdminSettingsRules) *Ad
 	result.AntigravityUserAgentVersion = rules.NormalizeUserAgentVersion(settings[SettingKeyAntigravityUserAgentVersion])
 	result.OpenAICodexUserAgent = strings.TrimSpace(settings[SettingKeyOpenAICodexUserAgent])
 	result.OpenAIAllowClaudeCodeCodexPlugin = settings[SettingKeyOpenAIAllowClaudeCodeCodexPlugin] == "true"
-	result.UserPromptReplacementConfig = parseAdminPromptConfig(settings[SettingKeyUserPromptReplacementConfig])
+	result.UserPromptReplacementConfig = parseAdminPromptConfig(settings[promptpolicy.SettingKeyUserPromptReplacementConfig])
 	return result
 }
 

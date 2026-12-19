@@ -30,14 +30,6 @@ import (
 // property stay untouched, and NativeEnsureGeminiFunctionCallThoughtSignatures
 // screens raw bytes for functionCall tokens before decoding.
 
-// These fallback literals supply compatibility placeholders when repairing
-// unsigned tool calls or stripping bare foreign thought blocks on replay.
-const (
-	// DummyThoughtSignature aliases protocol.DummyThoughtSignature for callers
-	// migrating from protocol/gemini to protocol.
-	DummyThoughtSignature = protocol.DummyThoughtSignature
-)
-
 // CleanNativeThoughtSignatures replaces every exact thoughtSignature field
 // with placeholder in a decoded request while preserving json.Number integer
 // precision. Empty bodies and decoding or encoding failures return the supplied

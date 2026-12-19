@@ -11,6 +11,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/qodermodel"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/qoder"
 )
 
@@ -129,7 +130,7 @@ func NewQoderFixture(tokens *provideradapter.QoderTokenProvider, client qoder.St
 // token, one output token, and completion; callers own the returned fixture
 // lifetime.
 func NewDefaultQoderFixture() (*provider.Record, *QoderFixture, *QoderClient) {
-	value := &provider.Record{ID: 8801, Name: "qoder", Platform: provider.PlatformQoder, Type: provider.ProviderTypeCosy, Credentials: map[string]any{"model_mapping": map[string]any{"claude-opus-4-6": "ultimate"}}}
+	value := &provider.Record{ID: 8801, Name: "qoder", Platform: capability.PlatformQoder, Type: capability.ProviderTypeCosy, Credentials: map[string]any{"model_mapping": map[string]any{"claude-opus-4-6": "ultimate"}}}
 	SetQoderCatalog(value)
 	client := &QoderClient{Body: "data: {\"body\":\"{\\\"choices\\\":[{\\\"delta\\\":{\\\"content\\\":\\\"OK\\\"}}]}\"}\n\n" +
 		"data: {\"body\":\"{\\\"usage\\\":{\\\"prompt_tokens\\\":1,\\\"completion_tokens\\\":1,\\\"total_tokens\\\":2}}\"}\n\n" +

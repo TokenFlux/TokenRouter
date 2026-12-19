@@ -13,7 +13,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
@@ -32,10 +31,6 @@ import (
 // reduced to the recognized Codex values before header validation. API-key
 // attempts therefore clear inherited Codex hints, while diagnostics describe
 // the final body and the header actually produced for the current provider.
-
-// OpenAICodexRoutingHintHeader names the final OAuth model/tier hint inspected
-// by request construction and routing diagnostics.
-const OpenAICodexRoutingHintHeader = "x-codex-routing-hint"
 
 // openAIHTTPRoutingMemo caches one final-body model and service_tier extraction
 // across the paired RoutingHint and Diagnostics callbacks of a single HTTP build.
@@ -101,7 +96,7 @@ func SetOpenAICodexRoutingHint(headers http.Header, provider *gatewayprovider.Ex
 	// A previous attempt or override may have supplied noncanonical keys.
 	// Delete them before eligibility checks so another provider cannot
 	// inherit the hint.
-	DeleteOpenAIHeaderEqualFold(headers, OpenAICodexRoutingHintHeader)
+	DeleteOpenAIHeaderEqualFold(headers, protocolopenai.CodexRoutingHintHeader)
 	if provider == nil || !provider.View().IsOpenAIOAuthLike() {
 		return
 	}
@@ -119,7 +114,7 @@ func SetOpenAICodexRoutingHint(headers http.Header, provider *gatewayprovider.Ex
 	// and other compatibility values omit tier metadata while retaining the
 	// final model.
 	switch canonicalTier {
-	case tierpolicy.OpenAIFastTierPriority, tierpolicy.OpenAIFastTierUltrafast:
+	case protocolopenai.ServiceTierPriority, protocolopenai.ServiceTierUltrafast:
 	default:
 		canonicalTier = ""
 	}
@@ -131,7 +126,7 @@ func SetOpenAICodexRoutingHint(headers http.Header, provider *gatewayprovider.Ex
 	if !httpguts.ValidHeaderFieldValue(hint) {
 		return
 	}
-	headers.Set(OpenAICodexRoutingHintHeader, hint)
+	headers.Set(protocolopenai.CodexRoutingHintHeader, hint)
 }
 
 // DeleteOpenAIHeaderEqualFold removes every outgoing key matching the trimmed
@@ -192,7 +187,7 @@ func (m *openAIHTTPRoutingMemo) routingHint(headers http.Header, body []byte) {
 	if headers == nil {
 		return
 	}
-	DeleteOpenAIHeaderEqualFold(headers, OpenAICodexRoutingHintHeader)
+	DeleteOpenAIHeaderEqualFold(headers, protocolopenai.CodexRoutingHintHeader)
 	if m.provider == nil || !m.provider.View().IsOpenAIOAuthLike() {
 		return
 	}
@@ -210,7 +205,7 @@ func (m *openAIHTTPRoutingMemo) diagnostics(headers http.Header, body []byte) {
 		m.transport,
 		model,
 		serviceTier,
-		strings.TrimSpace(headers.Get(OpenAICodexRoutingHintHeader)) != "",
+		strings.TrimSpace(headers.Get(protocolopenai.CodexRoutingHintHeader)) != "",
 		"not_applicable",
 	)
 }

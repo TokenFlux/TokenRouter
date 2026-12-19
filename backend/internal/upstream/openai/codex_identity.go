@@ -34,9 +34,6 @@ const (
 	CodexUpstreamMinVersion = "0.144.0"
 
 	CodexClientVersionMaxLen = 64
-
-	CodexCLIVersion   = clientmeta.CodexCLIVersion
-	CodexCLIUserAgent = clientmeta.CodexCLIUserAgent
 )
 
 // The version pattern validates header syntax; codexCanonicalUAMu protects
@@ -292,47 +289,4 @@ func ResolveUpstreamOriginator(read func() string, official, matched bool, route
 		return ResolveCodexOutboundIdentity("").Originator
 	}
 	return "opencode"
-}
-
-// IsBrowserUserAgent reports whether clientmeta recognizes browser markers in
-// userAgent.
-func IsBrowserUserAgent(userAgent string) bool { return clientmeta.IsBrowserUserAgent(userAgent) }
-
-// IsCodexOfficialClientRequest recognizes official Codex format through the
-// compatibility User-Agent matcher. Embedded known prefixes, a leading Codex
-// family name, or a recognized final trailer can qualify after trimming and
-// case normalization.
-func IsCodexOfficialClientRequest(userAgent string) bool {
-	return clientmeta.IsCodexOfficialClientRequest(userAgent)
-}
-
-// IsCodexOfficialClientRequestStrict recognizes leading Codex prefixes, family
-// names, or final trailer names. Embedded compatibility markers alone do not
-// qualify; the check identifies a client format rather than authenticating the
-// caller.
-func IsCodexOfficialClientRequestStrict(userAgent string) bool {
-	return clientmeta.IsCodexOfficialClientRequestStrict(userAgent)
-}
-
-// IsCodexOfficialClientOriginator recognizes exact known originators or the
-// Codex space-prefixed family. Whitespace is trimmed and case is ignored, while
-// unrelated names containing a known identifier remain unmatched.
-func IsCodexOfficialClientOriginator(originator string) bool {
-	return clientmeta.IsCodexOfficialClientOriginator(originator)
-}
-
-// IsCodexOfficialClientByHeaders reports whether either header identifies an
-// official Codex format. User-Agent uses compatibility matching, and a
-// recognized originator can qualify independently even when the User-Agent is
-// missing.
-func IsCodexOfficialClientByHeaders(userAgent, originator string) bool {
-	return clientmeta.IsCodexOfficialClientByHeaders(userAgent, originator)
-}
-
-// PairCodexClientIdentity delegates originator/User-Agent pairing to
-// clientmeta. Recognized leading names precede trailer recovery; unusable
-// inputs return empty values and false so callers can select their canonical
-// default identity.
-func PairCodexClientIdentity(userAgent string) (originator string, pairedUA string, ok bool) {
-	return clientmeta.PairCodexClientIdentity(userAgent)
 }

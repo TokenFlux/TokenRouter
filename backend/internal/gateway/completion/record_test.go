@@ -12,6 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
+	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
@@ -142,7 +143,7 @@ func TestRecordSettlementFailureRetainsUnsettledFact(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
 			if !openAI {
-				in.Result.Accounting = InputDisjoint
+				in.Result.Accounting = protocolcore.InputDisjoint
 			}
 			err := core.Record(ctx, in)
 			require.ErrorIs(t, err, funds.err)
@@ -238,7 +239,7 @@ func TestRecordCyberRetainsFailureFactAndDoesNotResettleLogFailure(t *testing.T)
 		require.Equal(t, 1, funds.calls)
 		require.NotEmpty(t, logs.rows)
 		for _, row := range logs.rows {
-			require.Equal(t, RequestTypeCyberBlocked, row.RequestType)
+			require.Equal(t, usage.RequestTypeCyberBlocked, row.RequestType)
 			if failed {
 				require.Zero(t, row.ActualCost)
 			}
@@ -258,7 +259,7 @@ func TestRecordCyberPreservesZeroUsage(t *testing.T) {
 	require.Zero(t, funds.command.BillableAmountUSD)
 	require.NotEmpty(t, logs.rows)
 	require.Zero(t, logs.rows[0].ActualCost)
-	require.Equal(t, RequestTypeCyberBlocked, logs.rows[0].RequestType)
+	require.Equal(t, usage.RequestTypeCyberBlocked, logs.rows[0].RequestType)
 }
 
 // ResolveProviderStats captures token evidence and applies distinct fixture TTL
@@ -280,7 +281,7 @@ func TestRecordProviderStatisticsRetainCacheLifetimes(t *testing.T) {
 	recorder.stats = stats
 	groupID := int64(1)
 	input.APIKey.GroupID = &groupID
-	input.Result.Accounting = InputDisjoint
+	input.Result.Accounting = protocolcore.InputDisjoint
 	input.Result.Usage = TokenUsage{InputTokens: 100, OutputTokens: 10, CacheReadInputTokens: 30, CacheCreationInputTokens: 12, CacheCreation5mTokens: 5, CacheCreation1hTokens: 7}
 	require.NoError(t, recorder.Record(t.Context(), input))
 	require.Equal(t, pricing.UsageTokens{InputTokens: 100, OutputTokens: 10, CacheReadTokens: 30, CacheCreationTokens: 12, CacheCreation5mTokens: 5, CacheCreation1hTokens: 7}, stats.tokens)
@@ -482,9 +483,9 @@ func TestRecordPreliminaryFunding(t *testing.T) {
 					}
 					require.Equal(t, wantMode, funds.command.APIKeyBillingMode)
 					require.Equal(t, input.APIKey.PreferredSubscriptionID, funds.command.PreferredSubscriptionID)
-					wantType := BillingTypeBalance
+					wantType := usage.BillingTypeBalance
 					if tc.wantSubscriptionID != nil {
-						wantType = BillingTypeSubscription
+						wantType = usage.BillingTypeSubscription
 					}
 					require.Equal(t, wantType, funds.command.BillingType)
 					// The fixture catalog prices ordinary input at three and output at fifteen

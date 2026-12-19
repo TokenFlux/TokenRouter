@@ -9,6 +9,10 @@ import (
 
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/singleflight"
+
+	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // upstream_queries.go coalesces upstream usage queries while enforcing
@@ -62,7 +66,7 @@ type UpstreamUsageExecution interface {
 	// Query returns normalized usage for the supplied provider and query choices.
 	// It uses the shared operation context for upstream work, and its returned
 	// mutable observation stays stable while flight waiters copy the result.
-	Query(context.Context, *Record, UpstreamUsageQueryConfig) (*UpstreamUsageInfo, error)
+	Query(context.Context, *Record, UpstreamUsageQueryConfig) (*usageview.UpstreamUsageInfo, error)
 }
 
 // UpstreamUsageOptions supplies the optional clock for successful observation
@@ -171,13 +175,13 @@ func (s *UpstreamUsageService) QueryProvider(ctx context.Context, providerID int
 	// A platform mode without a query format resolves as disabled. Report it as
 	// unsupported first so administrators see that no saved switch can enable it.
 	if queryConfig.Adapter == "" {
-		return nil, ErrUpstreamUsageUnsupported
+		return nil, usageview.ErrUpstreamUsageUnsupported
 	}
 	if !queryConfig.Enabled {
 		return nil, ErrUpstreamUsageDisabled
 	}
 	if !s.execution.Supports(queryConfig.Adapter) {
-		return nil, ErrUpstreamUsageUnsupported
+		return nil, usageview.ErrUpstreamUsageUnsupported
 	}
 	fingerprint := UpstreamUsageContextFingerprint(provider, queryConfig, s.execution.BaseURL(provider))
 	key := fmt.Sprintf("%d:%s", providerID, fingerprint)
@@ -206,7 +210,7 @@ func (s *UpstreamUsageService) QueryProvider(ctx context.Context, providerID int
 		}
 		queryResult, ok := result.Val.(*UpstreamUsageQueryResult)
 		if !ok || queryResult == nil {
-			return nil, ErrUpstreamUsageInvalidResponse
+			return nil, usageview.ErrUpstreamUsageInvalidResponse
 		}
 		return CloneUpstreamUsageResult(queryResult), nil
 	}
@@ -315,21 +319,21 @@ func (s *UpstreamUsageService) queryProvider(ctx context.Context, providerID int
 		return nil, ErrUpstreamUsageIdentityChanged
 	}
 	if !s.execution.Supports(expectedConfig.Adapter) {
-		return nil, ErrUpstreamUsageUnsupported
+		return nil, usageview.ErrUpstreamUsageUnsupported
 	}
 	usage, err := s.execution.Query(ctx, provider, expectedConfig)
 	if err != nil {
 		return nil, err
 	}
-	if err := ValidateNormalizedUsage(usage); err != nil {
-		return nil, ErrUpstreamUsageInvalidResponse.WithCause(err)
+	if err := usageview.ValidateNormalizedUsage(usage); err != nil {
+		return nil, usageview.ErrUpstreamUsageInvalidResponse.WithCause(err)
 	}
 	// Reread after validating the upstream reply so an observation produced during
 	// credential or configuration replacement is discarded before constructing the
 	// shared display result.
 	current, err := s.providerRepo.GetByID(ctx, providerID)
 	if err != nil {
-		if errors.Is(err, ErrProviderNotFound) {
+		if errors.Is(err, billing.ErrProviderNotFound) {
 			// Deletion during execution removes the owner of this completed reply.
 			// Convert that not-found outcome to identity change so callers discard the
 			// earlier observation.
@@ -370,7 +374,7 @@ func (s *UpstreamUsageService) loadQueryProvider(ctx context.Context, providerID
 	if err != nil {
 		return nil, upstreamUsageRepositoryError(ctx, err)
 	}
-	if provider == nil || provider.Type != ProviderTypeAPIKey {
+	if provider == nil || provider.Type != capability.ProviderTypeAPIKey {
 		return nil, ErrUpstreamUsageProviderInvalid
 	}
 	if provider.Status != "" && provider.Status != StatusActive {
@@ -385,15 +389,15 @@ func (s *UpstreamUsageService) loadQueryProvider(ctx context.Context, providerID
 // cancellation, become request-failed.
 func upstreamUsageRepositoryError(ctx context.Context, err error) error {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
-		return ErrUpstreamUsageTimeout
+		return usageview.ErrUpstreamUsageTimeout
 	}
-	if errors.Is(err, ErrProviderNotFound) {
+	if errors.Is(err, billing.ErrProviderNotFound) {
 		return ErrUpstreamUsageProviderInvalid
 	}
 	// Collapse storage failures outside the deadline and not-found cases to one
 	// query-failure key. This path returns stable administrator errors instead of
 	// backend error strings.
-	return ErrUpstreamUsageRequestFailed
+	return usageview.ErrUpstreamUsageRequestFailed
 }
 
 // acquireQuerySlot returns a release callback after occupying the service's

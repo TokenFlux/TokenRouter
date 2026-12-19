@@ -2,6 +2,8 @@ package provider
 
 import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // deepseek_rules.go declares DeepSeek protocol roots, wallet queries, per-user
@@ -26,7 +28,7 @@ const (
 // true so existing and newly created DeepSeek API Key providers isolate users
 // without a storage backfill.
 func (r *Record) IsDeepSeekUserIDEnabled() bool {
-	if r == nil || r.Platform != PlatformDeepseek || r.Type != ProviderTypeAPIKey {
+	if r == nil || r.Platform != capability.PlatformDeepseek || r.Type != capability.ProviderTypeAPIKey {
 		return false
 	}
 	if value, present := r.Extra[DeepSeekUserIDEnabledExtraKey]; present {
@@ -49,7 +51,7 @@ func deepseekRules() platformRules {
 					chatBase:      DefaultDeepseekBaseURL,
 					messagesBase:  DefaultDeepseekAnthropicBaseURL,
 					responsesBase: DefaultDeepseekBaseURL,
-					usageAdapter:  UpstreamUsageAdapterDeepseekBalance,
+					usageAdapter:  usageview.UpstreamUsageAdapterDeepseekBalance,
 				},
 				ProviderModeCoding: {
 					chatBase:         DefaultDeepseekBaseURL,

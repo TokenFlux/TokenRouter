@@ -9,7 +9,7 @@ import (
 
 	keydto "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi/dto"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	groupdto "github.com/TokenFlux/TokenRouter/internal/routing/httpapi/dto"
 	response "github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
@@ -73,7 +73,7 @@ type GroupResources struct {
 		// GetAllGroupCapacity returns aggregated concurrency, session, and RPM
 		// observations for active groups. Query failures propagate to the handler,
 		// which returns its generic capacity-summary error response.
-		GetAllGroupCapacity(context.Context) ([]routing.GroupCapacitySummary, error)
+		GetAllGroupCapacity(context.Context) ([]accessview.GroupCapacitySummary, error)
 	}
 	Keys  func(context.Context, int64, int, int) ([]keydto.APIKey[groupdto.Group], int64, error) // paginated linked API-key reader
 	Rates GroupRateAdministration                                                                // per-user group override administrator

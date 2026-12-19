@@ -127,7 +127,7 @@ func TestJevHealthUsesRetryAfter(t *testing.T) {
 		for _, pool := range []bool{false, true} {
 			repo := &jevRateLimitRepoStub{}
 			observer := &UpstreamHealth{Core: providercore.NewHealthService(repo, providercore.HealthOptions{})}
-			value := &providercore.Record{ID: 9, Platform: providercore.PlatformJev, Type: providercore.ProviderTypeAPIKey, Credentials: map[string]any{"pool_mode": pool}}
+			value := &providercore.Record{ID: 9, Platform: capability.PlatformJev, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{"pool_mode": pool}}
 			before := time.Now()
 			decision := observer.ApplyUpstreamError(context.Background(), value, HealthObservation{Status: status, Headers: http.Header{"Retry-After": []string{"17"}}})
 			require.False(t, decision.StopScheduling)
@@ -148,7 +148,7 @@ func TestJevOverloadHonorsTemporaryRule(t *testing.T) {
 	repo := &errorPolicyRepoStub{}
 	observer := newErrorPolicyObserver(repo)
 	value := &providercore.Record{
-		ID: 9, Platform: providercore.PlatformJev, Type: providercore.ProviderTypeAPIKey,
+		ID: 9, Platform: capability.PlatformJev, Type: capability.ProviderTypeAPIKey,
 		Credentials: map[string]any{
 			"temp_unschedulable_enabled": true,
 			"temp_unschedulable_rules": []any{map[string]any{
@@ -1944,7 +1944,7 @@ func TestOpenCodeHealthUsesRetryAfterDeadline(t *testing.T) {
 	repo := &jevRateLimitRepoStub{}
 	before := time.Now()
 	health := &UpstreamHealth{Core: providercore.NewHealthService(repo, providercore.HealthOptions{})}
-	value := &providercore.Record{ID: 13, Platform: providercore.PlatformOpenCode, Type: providercore.ProviderTypeAPIKey}
+	value := &providercore.Record{ID: 13, Platform: capability.PlatformOpenCode, Type: capability.ProviderTypeAPIKey}
 	headers := http.Header{"Retry-After": {"30"}}
 	health.ApplyUpstreamError(context.Background(), value, HealthObservation{Status: 429, Headers: headers})
 	require.Equal(t, 1, repo.calls)
@@ -1958,7 +1958,7 @@ func TestOpenCodeCustomPolicyPrecedesRetryAfter(t *testing.T) {
 	for _, pool := range []bool{false, true} {
 		repo := &errorPolicyRepoStub{}
 		observer := newErrorPolicyObserver(repo)
-		value := &providercore.Record{ID: 18, Platform: providercore.PlatformOpenCode, Type: providercore.ProviderTypeAPIKey, Credentials: map[string]any{
+		value := &providercore.Record{ID: 18, Platform: capability.PlatformOpenCode, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{
 			"pool_mode": pool, "custom_error_codes_enabled": true, "custom_error_codes": []any{float64(429)},
 		}}
 		headers := http.Header{"Retry-After": {"30"}}

@@ -53,7 +53,7 @@ func providerScoreOptions(concurrency *scheduler.ConcurrencyService, shared *sch
 		var overrides policy.GroupAdvancedSchedulerOverrides
 		// Basic groups can retain old advanced configuration. Admit overrides
 		// only for an advanced group so those retained fields cannot alter its basic score display.
-		if group != nil && group.SchedulerType == "advanced" {
+		if group != nil && group.SchedulerType == accessview.GroupSchedulerTypeAdvanced {
 			overrides = group.AdvancedSchedulerOverrides
 		}
 		return parameters.Effective(ctx, overrides)

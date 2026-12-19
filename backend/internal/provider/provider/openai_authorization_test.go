@@ -18,8 +18,10 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providerauth "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
@@ -489,8 +491,8 @@ func TestOpenAIOAuthService_ValidateCodexPersonalAccessToken(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "Bearer at-test-token", gotAuthorization)
 	require.Equal(t, "codex-tui", gotOriginator)
-	require.Equal(t, upstreamopenai.CodexCLIUserAgent, gotUserAgent)
-	require.Equal(t, providerauth.OpenAIAuthModePersonalAccessToken, info.AuthMode)
+	require.Equal(t, clientmeta.CodexCLIUserAgent, gotUserAgent)
+	require.Equal(t, capability.OpenAIAuthModePersonalAccessToken, info.AuthMode)
 	require.Equal(t, "user@example.com", info.Email)
 	require.Equal(t, "user-123", info.ChatGPTUserID)
 	require.Equal(t, "acct-123", info.ChatGPTAccountID)
@@ -524,7 +526,7 @@ func TestOpenAIOAuthService_BuildProviderCredentialsForPAT(t *testing.T) {
 
 	credentials := providerauth.BuildOpenAIProviderCredentials(&providerauth.OpenAITokenInfo{
 		AccessToken:           "at-test-token",
-		AuthMode:              providerauth.OpenAIAuthModePersonalAccessToken,
+		AuthMode:              capability.OpenAIAuthModePersonalAccessToken,
 		Email:                 "user@example.com",
 		ChatGPTAccountID:      "acct-123",
 		ChatGPTUserID:         "user-123",
@@ -533,7 +535,7 @@ func TestOpenAIOAuthService_BuildProviderCredentialsForPAT(t *testing.T) {
 	})
 
 	require.Equal(t, "at-test-token", credentials["access_token"])
-	require.Equal(t, providerauth.OpenAIAuthModePersonalAccessToken, credentials["auth_mode"])
+	require.Equal(t, capability.OpenAIAuthModePersonalAccessToken, credentials["auth_mode"])
 	require.Equal(t, "personal_access_token", credentials["openai_auth_mode"])
 	require.Equal(t, "Bearer", credentials["token_type"])
 	require.Equal(t, true, credentials["chatgpt_account_is_fedramp"])
@@ -838,14 +840,14 @@ func TestEnrichTokenInfo_WorkspacePlanKeepsItsOwnExpiry(t *testing.T) {
 // ExchangeCode returns the fixed unsupported-operation error for this refresh
 // fixture. These tests use refresh callbacks, so a code-exchange call receives
 // failure rather than any configured token metadata.
-func (s *openaiOAuthClientRefreshStub) ExchangeCode(ctx context.Context, code, codeVerifier, redirectURI, proxyURL, clientID string, options ...upstreamopenai.OAuthTokenRequestOptions) (*upstreamopenai.TokenResponse, error) {
+func (s *openaiOAuthClientRefreshStub) ExchangeCode(ctx context.Context, code, codeVerifier, redirectURI, proxyURL, clientID string, options ...upstreamopenai.OAuthTokenRequestOptions) (*openai.OAuthTokenResponse, error) {
 	return nil, errors.New("not implemented")
 }
 
 // RefreshToken counts a logical invocation and captures a copied option slice
 // before returning the unsupported-operation error. Profile pointers remain
 // shared; the successful refresh fixture path uses RefreshTokenWithClientID.
-func (s *openaiOAuthClientRefreshStub) RefreshToken(ctx context.Context, refreshToken, proxyURL string, options ...upstreamopenai.OAuthTokenRequestOptions) (*upstreamopenai.TokenResponse, error) {
+func (s *openaiOAuthClientRefreshStub) RefreshToken(ctx context.Context, refreshToken, proxyURL string, options ...upstreamopenai.OAuthTokenRequestOptions) (*openai.OAuthTokenResponse, error) {
 	atomic.AddInt32(&s.refreshCalls, 1)
 	s.lastOptions = append([]upstreamopenai.OAuthTokenRequestOptions(nil), options...)
 	return nil, errors.New("not implemented")
@@ -855,11 +857,11 @@ func (s *openaiOAuthClientRefreshStub) RefreshToken(ctx context.Context, refresh
 // copies the supplied option slice before returning fixed token metadata.
 // Profile pointers remain borrowed, and tests serialize capture-field reads
 // with callback completion.
-func (s *openaiOAuthClientRefreshStub) RefreshTokenWithClientID(ctx context.Context, refreshToken, proxyURL string, clientID string, options ...upstreamopenai.OAuthTokenRequestOptions) (*upstreamopenai.TokenResponse, error) {
+func (s *openaiOAuthClientRefreshStub) RefreshTokenWithClientID(ctx context.Context, refreshToken, proxyURL string, clientID string, options ...upstreamopenai.OAuthTokenRequestOptions) (*openai.OAuthTokenResponse, error) {
 	atomic.AddInt32(&s.refreshCalls, 1)
 	s.lastClientID = clientID
 	s.lastOptions = append([]upstreamopenai.OAuthTokenRequestOptions(nil), options...)
-	return &upstreamopenai.TokenResponse{AccessToken: "new-at", RefreshToken: "new-rt", ExpiresIn: 3600}, nil
+	return &openai.OAuthTokenResponse{AccessToken: "new-at", RefreshToken: "new-rt", ExpiresIn: 3600}, nil
 }
 
 // ResolveTokenTLSProfileByID returns the configured profile pointer and
@@ -929,14 +931,14 @@ func (s *openAIOAuthSettingRepoStub) Delete(context.Context, string) error {
 // ExchangeCode returns an unsupported-operation error for the URL-generation
 // fixture. Generating PKCE parameters and a stored session requires no
 // exchange, so any attempted token call receives this fixed failure.
-func (s *openaiOAuthClientAuthURLStub) ExchangeCode(ctx context.Context, code, codeVerifier, redirectURI, proxyURL, clientID string, options ...upstreamopenai.OAuthTokenRequestOptions) (*upstreamopenai.TokenResponse, error) {
+func (s *openaiOAuthClientAuthURLStub) ExchangeCode(ctx context.Context, code, codeVerifier, redirectURI, proxyURL, clientID string, options ...upstreamopenai.OAuthTokenRequestOptions) (*openai.OAuthTokenResponse, error) {
 	return nil, errors.New("not implemented")
 }
 
 // RefreshToken returns an unsupported-operation error for the URL-generation
 // fixture. Its tests construct authorization URLs and session state, leaving
 // OAuth renewal outside this stub's supported behavior.
-func (s *openaiOAuthClientAuthURLStub) RefreshToken(ctx context.Context, refreshToken, proxyURL string, options ...upstreamopenai.OAuthTokenRequestOptions) (*upstreamopenai.TokenResponse, error) {
+func (s *openaiOAuthClientAuthURLStub) RefreshToken(ctx context.Context, refreshToken, proxyURL string, options ...upstreamopenai.OAuthTokenRequestOptions) (*openai.OAuthTokenResponse, error) {
 	return nil, errors.New("not implemented")
 }
 
@@ -944,7 +946,7 @@ func (s *openaiOAuthClientAuthURLStub) RefreshToken(ctx context.Context, refresh
 // authorization-URL fixture regardless of client identity. Its consumers
 // generate and inspect session parameters, so no refresh metadata is
 // configured here.
-func (s *openaiOAuthClientAuthURLStub) RefreshTokenWithClientID(ctx context.Context, refreshToken, proxyURL string, clientID string, options ...upstreamopenai.OAuthTokenRequestOptions) (*upstreamopenai.TokenResponse, error) {
+func (s *openaiOAuthClientAuthURLStub) RefreshTokenWithClientID(ctx context.Context, refreshToken, proxyURL string, clientID string, options ...upstreamopenai.OAuthTokenRequestOptions) (*openai.OAuthTokenResponse, error) {
 	return nil, errors.New("not implemented")
 }
 
@@ -952,11 +954,11 @@ func (s *openaiOAuthClientAuthURLStub) RefreshTokenWithClientID(ctx context.Cont
 // copies options before returning fixed successful token metadata. State
 // validation is performed by the service before calling this stub; captured
 // profile pointers remain shared.
-func (s *openaiOAuthClientStateStub) ExchangeCode(ctx context.Context, code, codeVerifier, redirectURI, proxyURL, clientID string, options ...upstreamopenai.OAuthTokenRequestOptions) (*upstreamopenai.TokenResponse, error) {
+func (s *openaiOAuthClientStateStub) ExchangeCode(ctx context.Context, code, codeVerifier, redirectURI, proxyURL, clientID string, options ...upstreamopenai.OAuthTokenRequestOptions) (*openai.OAuthTokenResponse, error) {
 	atomic.AddInt32(&s.exchangeCalled, 1)
 	s.lastClientID = clientID
 	s.lastOptions = append([]upstreamopenai.OAuthTokenRequestOptions(nil), options...)
-	return &upstreamopenai.TokenResponse{
+	return &openai.OAuthTokenResponse{
 		AccessToken:  "at",
 		RefreshToken: "rt",
 		ExpiresIn:    3600,
@@ -966,14 +968,14 @@ func (s *openaiOAuthClientStateStub) ExchangeCode(ctx context.Context, code, cod
 // RefreshToken returns the unsupported-operation error for this code-exchange
 // fixture. Only ExchangeCode has a configured success result, so attempting
 // renewal fails without producing token metadata or exchange counts.
-func (s *openaiOAuthClientStateStub) RefreshToken(ctx context.Context, refreshToken, proxyURL string, options ...upstreamopenai.OAuthTokenRequestOptions) (*upstreamopenai.TokenResponse, error) {
+func (s *openaiOAuthClientStateStub) RefreshToken(ctx context.Context, refreshToken, proxyURL string, options ...upstreamopenai.OAuthTokenRequestOptions) (*openai.OAuthTokenResponse, error) {
 	return nil, errors.New("not implemented")
 }
 
 // RefreshTokenWithClientID delegates to the fixture's unsupported RefreshToken
 // method, discarding client ID and options. It returns the same renewal error
 // and leaves the exchange capture fields unchanged.
-func (s *openaiOAuthClientStateStub) RefreshTokenWithClientID(ctx context.Context, refreshToken, proxyURL string, clientID string, options ...upstreamopenai.OAuthTokenRequestOptions) (*upstreamopenai.TokenResponse, error) {
+func (s *openaiOAuthClientStateStub) RefreshTokenWithClientID(ctx context.Context, refreshToken, proxyURL string, clientID string, options ...upstreamopenai.OAuthTokenRequestOptions) (*openai.OAuthTokenResponse, error) {
 	return s.RefreshToken(ctx, refreshToken, proxyURL)
 }
 

@@ -12,6 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/contact"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/team"
 )
 
@@ -33,7 +34,7 @@ func isolationKey() *apikey.APIKey {
 		Team: &team.Team{ID: 4}, TeamMembership: &team.TeamMembership{ID: 6, DailyWindowStart: &now},
 		Group: &routing.Group{
 			ID: 3, ModelRouting: map[string][]int64{"model": {7, 8}},
-			ModelsListConfig: routing.GroupModelsListConfig{Enabled: true, Models: []string{"model"}},
+			ModelsListConfig: accessview.GroupModelsListConfig{Enabled: true, Models: []string{"model"}},
 		},
 	}
 }

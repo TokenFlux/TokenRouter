@@ -292,7 +292,7 @@ func TestAntigravityCallMemoryScoping(t *testing.T) {
 			require.NoError(t, err)
 			dialect := gatewayprovider.ConversionDialect(t.Context(), prov, res, protocol.ProtocolGeminiGenerateContent)
 			require.Equal(t, family.wantScheme, dialect.ReplayScheme)
-			require.Equal(t, convert.SchemaAntigravity, dialect.SchemaDialect)
+			require.Equal(t, ir.SchemaAntigravity, dialect.SchemaDialect)
 
 			turn1Req := []byte(`{"model":"gpt-5","tools":[{"type":"function","name":"lookup","parameters":{"type":"object","properties":{"q":{"type":"string"}}}}],"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"search"}]}]}`)
 			ex1, err := convert.NewExchange(turn1Req, convert.Options{

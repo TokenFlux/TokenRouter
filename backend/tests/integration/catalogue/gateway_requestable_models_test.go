@@ -151,7 +151,7 @@ func TestResolveRequestableModels_UsesConfiguredPricingBasis(t *testing.T) {
 				BillingModelSource: test.billingSource,
 				RestrictModels:     true,
 				ModelMapping:       map[string]string{"client-alias": "group-model"},
-				ModelPricing: []routing.ModelPricingEntry{{
+				ModelPricing: []pricing.ModelPricingEntry{{
 					Models:     []string{test.pricingModel},
 					InputPrice: &inputPrice,
 				}},
@@ -190,7 +190,7 @@ func TestResolveRequestableModels_WildcardsMatchConcreteCandidateOnly(t *testing
 		BillingModelSource: routing.BillingModelSourceGroupMapped,
 		RestrictModels:     true,
 		ModelMapping:       map[string]string{"client-*": "group-model"},
-		ModelPricing: []routing.ModelPricingEntry{{
+		ModelPricing: []pricing.ModelPricingEntry{{
 			Models:     []string{"group-*"},
 			InputPrice: &price,
 		}},
@@ -339,7 +339,7 @@ func TestResolveRequestableModels_UpstreamUsesBedrockRegionalModel(t *testing.T)
 		BillingModelSource: routing.BillingModelSourceUpstream,
 		RestrictModels:     true,
 		ModelMapping:       map[string]string{"claude-sonnet-4-5": "claude-sonnet-4-5"},
-		ModelPricing: []routing.ModelPricingEntry{{
+		ModelPricing: []pricing.ModelPricingEntry{{
 			Models:     []string{upstreamModel},
 			InputPrice: &price,
 		}},
@@ -464,7 +464,7 @@ func TestResolveRequestableModels_OpenAIUsesActualForwardedModel(t *testing.T) {
 				BillingModelSource: routing.BillingModelSourceUpstream,
 				RestrictModels:     true,
 				ModelMapping:       map[string]string{"client-alias": tt.pricingConfigModel},
-				ModelPricing: []routing.ModelPricingEntry{{
+				ModelPricing: []pricing.ModelPricingEntry{{
 					Models:     []string{tt.pricingModel},
 					InputPrice: &price,
 				}},
@@ -516,7 +516,7 @@ func TestResolveRequestableModelsUsesUnifiedPriceSpace(t *testing.T) {
 		Status:             billing.StatusActive,
 		BillingModelSource: routing.BillingModelSourceRequested,
 		RestrictModels:     true,
-		ModelPricing: []routing.ModelPricingEntry{{
+		ModelPricing: []pricing.ModelPricingEntry{{
 			Models:     []string{"same-model"},
 			InputPrice: &price,
 		}},
@@ -546,7 +546,7 @@ func TestResolveRequestableModels_QoderRequiresEffectivePricing(t *testing.T) {
 		Status:             billing.StatusActive,
 		BillingModelSource: routing.BillingModelSourceRequested,
 		RestrictModels:     true,
-		ModelPricing: []routing.ModelPricingEntry{
+		ModelPricing: []pricing.ModelPricingEntry{
 			{Models: []string{"qoder-model"}},
 			{Models: []string{"qoder-*"}, InputPrice: &effectivePrice},
 		},
@@ -663,7 +663,7 @@ func TestModelMarketplaceUsesResolvedGroupMappedPricingModel(t *testing.T) {
 		BillingModelSource: routing.BillingModelSourceGroupMapped,
 		RestrictModels:     true,
 		ModelMapping:       map[string]string{"client-alias": "group-model"},
-		ModelPricing: []routing.ModelPricingEntry{{
+		ModelPricing: []pricing.ModelPricingEntry{{
 			Models:      []string{"group-model"},
 			InputPrice:  &inputPrice,
 			OutputPrice: &outputPrice,
@@ -707,7 +707,7 @@ func TestModelMarketplaceKeepsAmbiguousUpstreamModelUnpriced(t *testing.T) {
 		Status:             billing.StatusActive,
 		BillingModelSource: routing.BillingModelSourceUpstream,
 		ModelMapping:       map[string]string{"client-alias": "group-model"},
-		ModelPricing: []routing.ModelPricingEntry{
+		ModelPricing: []pricing.ModelPricingEntry{
 			{Models: []string{"upstream-a"}, InputPrice: &price},
 			{Models: []string{"upstream-b"}, InputPrice: &price},
 		},
@@ -745,7 +745,7 @@ func TestModelMarketplaceQoderUsesResolvedRequestedPricingModelWithoutRemapping(
 		Status:             billing.StatusActive,
 		BillingModelSource: routing.BillingModelSourceRequested,
 		ModelMapping:       map[string]string{"client-model": "group-model"},
-		ModelPricing: []routing.ModelPricingEntry{{
+		ModelPricing: []pricing.ModelPricingEntry{{
 			Models:     []string{"group-model"},
 			InputPrice: &groupMappedPrice,
 		}},

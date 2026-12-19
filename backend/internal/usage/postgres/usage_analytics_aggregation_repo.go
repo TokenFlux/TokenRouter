@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"time"
 
+	infrapostgres "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
@@ -315,7 +316,7 @@ func (r *AggregationStore) GetUsageAnalyticsAggregationState(ctx context.Context
 	state := &usage.UsageAnalyticsAggregationState{}
 	var coverageStart, backfillCursor, sourceOldest, modelMetricsCoverage, modelMetricsCursor, manualStart, manualCursor sql.NullTime
 	var lastRun, lastSuccess, lastErrorAt, performanceCoverage sql.NullTime
-	err := scanSingleRow(ctx, r.sql, `
+	err := infrapostgres.ScanSingleRow(ctx, r.sql, `
 		SELECT live_watermark, coverage_start, backfill_cursor, source_oldest_at,
 		       model_metrics_coverage_start, model_metrics_backfill_cursor,
 		       manual_backfill_start, manual_backfill_cursor,
@@ -387,7 +388,7 @@ func (r *AggregationStore) SaveUsageAnalyticsAggregationState(ctx context.Contex
 // result cleanup failures propagate.
 func (r *AggregationStore) GetOldestUsageLogTime(ctx context.Context) (*time.Time, error) {
 	var oldest sql.NullTime
-	if err := scanSingleRow(ctx, r.sql, `
+	if err := infrapostgres.ScanSingleRow(ctx, r.sql, `
 		SELECT (
 			SELECT created_at
 			FROM usage_logs
@@ -477,7 +478,7 @@ func (r *AggregationStore) applyUsageAnalyticsStateInTx(ctx context.Context, cha
 	// Acquire the singleton lock before reading field ownership inputs so another
 	// state writer cannot replace the observed manual target during this
 	// transaction.
-	if err := scanSingleRow(ctx, r.sql, "SELECT id FROM usage_analytics_aggregation_state WHERE id=1 FOR UPDATE", nil, &id); err != nil {
+	if err := infrapostgres.ScanSingleRow(ctx, r.sql, "SELECT id FROM usage_analytics_aggregation_state WHERE id=1 FOR UPDATE", nil, &id); err != nil {
 		return nil, err
 	}
 	current, err := r.GetUsageAnalyticsAggregationState(ctx)

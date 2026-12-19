@@ -39,13 +39,6 @@ import (
 // performance statistics, counters, and a separately published Grok soft-quota
 // cache across invocations.
 
-// Compatible decision-layer values identify load-based choices and
-// guardian-parent affinity in gateway diagnostics and selection metrics.
-const (
-	openAIProviderScheduleLayerLoadBalance    = "load_balance"    // ordinary ranked choice
-	openAIProviderScheduleLayerGuardianParent = "guardian_parent" // guardian parent affinity
-)
-
 // openAIProviderSchedulerMetrics embeds the shared counter set used by
 // compatible scheduler decisions.
 type openAIProviderSchedulerMetrics struct {
@@ -669,7 +662,7 @@ func (s *Compatible) selectProviderWithSchedulerForRoutingOnce(
 		return selection, decision, nil
 	}
 	if scheduler == nil {
-		decision.Layer = openAIProviderScheduleLayerLoadBalance
+		decision.Layer = schedulercore.OpenAIProviderScheduleLayerLoadBalance
 		// Basic mode can still reuse an eligible guardian parent provider. Preserve
 		// its binding during this optional affinity pass before ordinary pool selection.
 		if guardianParentProviderID > 0 {
@@ -692,7 +685,7 @@ func (s *Compatible) selectProviderWithSchedulerForRoutingOnce(
 				return nil, decision, err
 			}
 			if selection != nil && selection.Provider != nil {
-				decision.Layer = openAIProviderScheduleLayerGuardianParent
+				decision.Layer = schedulercore.OpenAIProviderScheduleLayerGuardianParent
 				decision.StickySessionHit = true
 				decision.SelectedProviderID = selection.Provider.Record.ID
 				decision.SelectedProviderType = selection.Provider.Record.Type
@@ -814,7 +807,7 @@ func (s *Compatible) isOpenAIProviderTransportCompatible(provider *gatewayprovid
 			return true
 		}
 		return provider.Route.Protocol() == protocol.ProtocolOpenAIResponses || provider.View().SupportsResponsesWS() ||
-			(provider.View().IsOpenAI() && slices.Contains(provider.View().UpstreamProtocols(), capability.ProtocolOpenAIResponses))
+			(provider.View().IsOpenAI() && slices.Contains(provider.View().UpstreamProtocols(), protocol.ProtocolOpenAIResponses))
 	}
 	return s.ResolveTransport(provider).Transport == requiredTransport
 }

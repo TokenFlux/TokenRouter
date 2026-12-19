@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	billingpricing "github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
@@ -27,6 +28,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/systemone"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/jev"
 )
 
@@ -66,7 +68,7 @@ func TestSystemOneErrorRepresentation(t *testing.T) {
 						defer rules.Stop()
 						BindErrorPassthroughService(c, rules)
 					}
-					(&SystemOneExecutor{}).writeUpstreamError(c, provider.PlatformJev, &jev.HTTPError{Status: 422, Header: headers, Body: body})
+					(&SystemOneExecutor{}).writeUpstreamError(c, capability.PlatformJev, &jev.HTTPError{Status: 422, Header: headers, Body: body})
 					require.Equal(t, "upstream-id", recorder.Header().Get("X-Request-Id"))
 					require.Equal(t, "17", recorder.Header().Get("Retry-After"))
 					if matched {
@@ -96,7 +98,7 @@ func TestSystemOneTerminalErrorRules(t *testing.T) {
 				body := `{"error":{"message":"invalid schema"}}`
 				transport := &auxiliaryHTTPRecorder{resp: &http.Response{StatusCode: sourceStatus, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}}
 				zero := 0.0
-				executor := &SystemOneExecutor{Transport: transport, Pricing: textPricingFixture(t, routing.ModelPricingEntry{Models: []string{"jev-latest"}, InputPrice: &zero, OutputPrice: &zero})}
+				executor := &SystemOneExecutor{Transport: transport, Pricing: textPricingFixture(t, billingpricing.ModelPricingEntry{Models: []string{"jev-latest"}, InputPrice: &zero, OutputPrice: &zero})}
 				recorder := httptest.NewRecorder()
 				c, _ := gin.CreateTestContext(recorder)
 				c.Request = httptest.NewRequest(http.MethodPost, EndpointSystemOne, nil)
@@ -109,7 +111,7 @@ func TestSystemOneTerminalErrorRules(t *testing.T) {
 				rules := gatewaytestkit.ErrorRules([]*errorpolicy.ErrorPassthroughRule{rule})
 				defer rules.Stop()
 				BindErrorPassthroughService(c, rules)
-				target := gatewayprovider.NewExecutionProvider(&provider.Record{ID: 1, Platform: provider.PlatformJev, Type: provider.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "test"}})
+				target := gatewayprovider.NewExecutionProvider(&provider.Record{ID: 1, Platform: capability.PlatformJev, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "test"}})
 				_, err := executor.Forward(c.Request.Context(), c, target, systemone.ProbeBody("jev-latest", ""))
 				require.Error(t, err)
 				var retry *failover.UpstreamFailoverError
@@ -155,7 +157,7 @@ func TestSystemOnePoolErrorPolicy(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			transport := &auxiliaryHTTPRecorder{resp: &http.Response{StatusCode: tc.status, Header: http.Header{"Retry-After": []string{"3"}}, Body: io.NopCloser(strings.NewReader(`{"error":{"message":"busy"}}`))}}
 			zero := 0.0
-			executor := &SystemOneExecutor{Transport: transport, Pricing: textPricingFixture(t, routing.ModelPricingEntry{Models: []string{"jev-latest"}, InputPrice: &zero, OutputPrice: &zero})}
+			executor := &SystemOneExecutor{Transport: transport, Pricing: textPricingFixture(t, billingpricing.ModelPricingEntry{Models: []string{"jev-latest"}, InputPrice: &zero, OutputPrice: &zero})}
 			credentials := map[string]any{"api_key": "test", "pool_mode": tc.pool, "pool_mode_retry_status_codes": tc.retryCodes}
 			if tc.customCodes != nil {
 				credentials["custom_error_codes_enabled"] = true
@@ -164,7 +166,7 @@ func TestSystemOnePoolErrorPolicy(t *testing.T) {
 			encoded, err := json.Marshal(credentials)
 			require.NoError(t, err)
 			require.NoError(t, json.Unmarshal(encoded, &credentials))
-			target := gatewayprovider.NewExecutionProvider(&provider.Record{ID: 1, Platform: provider.PlatformJev, Type: provider.ProviderTypeAPIKey, Credentials: credentials})
+			target := gatewayprovider.NewExecutionProvider(&provider.Record{ID: 1, Platform: capability.PlatformJev, Type: capability.ProviderTypeAPIKey, Credentials: credentials})
 			recorder := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(recorder)
 			c.Request = httptest.NewRequest(http.MethodPost, EndpointSystemOne, nil)
@@ -194,7 +196,7 @@ func TestSystemOnePoolErrorPolicy(t *testing.T) {
 // outbound identity and raw vendor response version remain separately
 // observed.
 func TestSystemOneForwardResponseModel(t *testing.T) {
-	for _, platform := range []string{provider.PlatformJev, provider.PlatformOpenCode} {
+	for _, platform := range []string{capability.PlatformJev, capability.PlatformOpenCode} {
 		for _, tc := range []struct {
 			// requested supplies route-plan identity and groupMapped optionally replaces
 			// the transmitted model. composite restores the prefixed client label, while
@@ -216,9 +218,9 @@ func TestSystemOneForwardResponseModel(t *testing.T) {
 			t.Run(platform+"/"+tc.name, func(t *testing.T) {
 				transport := &auxiliaryHTTPRecorder{resp: &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"model":"jev-1.13.0","answers":{"available":{"type":"noul","noul":0.8}},"usage":{"input_tokens":12,"output_tokens":4}}`))}}
 				zero := 0.0
-				executor := &SystemOneExecutor{Transport: transport, Pricing: textPricingFixture(t, routing.ModelPricingEntry{Models: []string{"jev-latest"}, InputPrice: &zero, OutputPrice: &zero})}
-				target := gatewayprovider.NewExecutionProvider(&provider.Record{ID: 1, Platform: platform, Type: provider.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "test-key", "model_mapping": map[string]any{"provider-alias": "jev-latest"}}})
-				if platform == provider.PlatformOpenCode {
+				executor := &SystemOneExecutor{Transport: transport, Pricing: textPricingFixture(t, billingpricing.ModelPricingEntry{Models: []string{"jev-latest"}, InputPrice: &zero, OutputPrice: &zero})}
+				target := gatewayprovider.NewExecutionProvider(&provider.Record{ID: 1, Platform: platform, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "test-key", "model_mapping": map[string]any{"provider-alias": "jev-latest"}}})
+				if platform == capability.PlatformOpenCode {
 					target.Record.Credentials[provider.OpenCodeModelProtocolsKey] = map[string]any{"payg": map[string]any{"jev-latest": "systemone"}}
 				}
 				recorder := httptest.NewRecorder()
@@ -246,7 +248,7 @@ func TestSystemOneForwardResponseModel(t *testing.T) {
 				c.Request = c.Request.WithContext(ctx)
 				result, err := executor.Forward(ctx, c, target, systemone.ProbeBody(mapped, ""))
 				require.NoError(t, err)
-				if platform == provider.PlatformOpenCode {
+				if platform == capability.PlatformOpenCode {
 					require.Equal(t, "/inference/systemone/v1/systemone", transport.lastReq.URL.Path)
 					require.Equal(t, "Bearer test-key", transport.lastReq.Header.Get("Authorization"))
 				}
@@ -281,14 +283,14 @@ func TestSystemOneForwardPricingAndMapping(t *testing.T) {
 				if source == routing.BillingModelSourceUpstream {
 					model = actual
 				}
-				var cards []routing.ModelPricingEntry
+				var cards []billingpricing.ModelPricingEntry
 				zero := 0.0
 				if priced {
-					cards = []routing.ModelPricingEntry{{Models: []string{model}, InputPrice: &zero, OutputPrice: &zero}}
+					cards = []billingpricing.ModelPricingEntry{{Models: []string{model}, InputPrice: &zero, OutputPrice: &zero}}
 				}
 				transport := &auxiliaryHTTPRecorder{resp: &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"model":"jev-1.13.0","answers":{"available":{"type":"noul","noul":0.8}},"usage":{"input_tokens":12,"output_tokens":4}}`))}}
 				executor := &SystemOneExecutor{Transport: transport, Pricing: textPricingFixture(t, cards...)}
-				value := gatewayprovider.NewExecutionProvider(&provider.Record{ID: 1, Platform: provider.PlatformJev, Type: provider.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "test-key", "model_mapping": map[string]any{mapped: actual}}})
+				value := gatewayprovider.NewExecutionProvider(&provider.Record{ID: 1, Platform: capability.PlatformJev, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "test-key", "model_mapping": map[string]any{mapped: actual}}})
 				recorder := httptest.NewRecorder()
 				c, _ := gin.CreateTestContext(recorder)
 				c.Request = httptest.NewRequest(http.MethodPost, EndpointSystemOne, nil)
@@ -325,8 +327,8 @@ func TestSystemOneForwardFailurePolicy(t *testing.T) {
 	for _, status := range []int{401, 422, 429, 529, 503} {
 		transport := &auxiliaryHTTPRecorder{resp: &http.Response{StatusCode: status, Header: http.Header{"Retry-After": []string{"17"}}, Body: io.NopCloser(strings.NewReader(`{"error":"upstream failure"}`))}}
 		zero := 0.0
-		executor := &SystemOneExecutor{Transport: transport, Pricing: textPricingFixture(t, routing.ModelPricingEntry{Models: []string{"jev-latest"}, InputPrice: &zero, OutputPrice: &zero})}
-		target := gatewayprovider.NewExecutionProvider(&provider.Record{ID: 1, Platform: provider.PlatformJev, Type: provider.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "test"}})
+		executor := &SystemOneExecutor{Transport: transport, Pricing: textPricingFixture(t, billingpricing.ModelPricingEntry{Models: []string{"jev-latest"}, InputPrice: &zero, OutputPrice: &zero})}
+		target := gatewayprovider.NewExecutionProvider(&provider.Record{ID: 1, Platform: capability.PlatformJev, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "test"}})
 		c, recorder := gin.CreateTestContext(httptest.NewRecorder())
 		c.Request = httptest.NewRequest(http.MethodPost, EndpointSystemOne, bytes.NewReader(nil))
 		c.Set("gateway_effective_key", &apikey.APIKey{GroupID: testkit.GroupID()})

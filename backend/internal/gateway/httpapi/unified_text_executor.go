@@ -21,8 +21,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	openaiwire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
-	"github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/qoder"
 )
@@ -211,7 +211,7 @@ func compatibleTextTarget(target *gatewayadapter.ExecutionProvider) bool {
 	case protocol.ProtocolOpenAIResponses, protocol.ProtocolOpenAIChatCompletions, protocol.ProtocolResponsesCompact:
 		return true
 	case protocol.ProtocolAnthropicMessages:
-		return target.Record.Platform != provider.PlatformAnthropic
+		return target.Record.Platform != capability.PlatformAnthropic
 	case protocol.ProtocolGeminiGenerateContent, protocol.ProtocolQoderChat:
 		return false
 	default:
@@ -252,17 +252,17 @@ func (e *UnifiedTextExecutor) native(ctx context.Context, c *gin.Context, target
 		ctx = c.Request.Context()
 	}
 	switch target.Record.Platform {
-	case provider.PlatformAnthropic:
+	case capability.PlatformAnthropic:
 		if source == protocol.ProtocolAnthropicMessages {
 			result, err = e.Anthropic.Forward(ctx, c, target, parsed)
 		} else {
 			result, err = e.Anthropic.ForwardConverted(ctx, c, target, source, body)
 		}
-	case provider.PlatformGemini:
+	case capability.PlatformGemini:
 		result, err = e.forwardGemini(ctx, c, target, body, source)
-	case provider.PlatformAntigravity:
+	case capability.PlatformAntigravity:
 		result, err = e.forwardAntigravity(ctx, c, target, body, source)
-	case provider.PlatformQoder:
+	case capability.PlatformQoder:
 		result, err = e.forwardQoderConverted(ctx, c, target, body, source)
 	default:
 		// A compatible platform can route a model through Gemini encoding; that
@@ -394,7 +394,7 @@ func buildQoderFailoverError(err error) *failover.UpstreamFailoverError {
 		clientMessage = view.Message
 	}
 	return &failover.UpstreamFailoverError{
-		Platform:         provider.PlatformQoder,
+		Platform:         capability.PlatformQoder,
 		StatusCode:       statusCode,
 		ResponseBody:     respBody,
 		Stage:            failover.GatewayFailureStageInference,

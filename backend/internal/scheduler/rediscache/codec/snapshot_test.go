@@ -8,7 +8,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // snapshot_test.go verifies cached provider capability and quota metadata.
@@ -31,7 +34,7 @@ type geminiQuotaUsageFixture struct {
 // eligibility before full credential hydration. The metadata payload carries
 // its derived observation identity and site without copying the access token.
 func TestProviderCodecQoderCatalogSurvivesCredentialFiltering(t *testing.T) {
-	value := &provider.Record{ID: 19, Platform: provider.PlatformQoder, Type: provider.ProviderTypeCosy, Credentials: map[string]any{"site": "cn", "uid": "fixture-user", "security_oauth_token": "private-access-token"}}
+	value := &provider.Record{ID: 19, Platform: capability.PlatformQoder, Type: capability.ProviderTypeCosy, Credentials: map[string]any{"site": "cn", "uid": "fixture-user", "security_oauth_token": "private-access-token"}}
 	value.Extra = map[string]any{provider.QoderCatalogExtraKey: map[string]any{"identity": provider.QoderCatalogIdentity(value), "version": "fixture", "fetched_at": time.Now(), "models": []map[string]any{{"key": "qmodel", "alias": "qwen-test", "enabled": true, "input_limit": 1000000}}}}
 	full, metadata, err := (ProviderCodec{}).Encode(WrapRecord(value))
 	require.NoError(t, err)
@@ -80,7 +83,7 @@ func TestProviderCodecGeminiQuotaPrecheck(t *testing.T) {
 	}{
 		{
 			name: "third_party",
-			kind: provider.ProviderTypeAPIKey,
+			kind: capability.ProviderTypeAPIKey,
 			credentials: map[string]any{
 				"provider_type": provider.GeminiProviderTypeThirdParty,
 			},
@@ -88,12 +91,12 @@ func TestProviderCodecGeminiQuotaPrecheck(t *testing.T) {
 		},
 		{
 			name:       "official_free_default",
-			kind:       provider.ProviderTypeAPIKey,
+			kind:       capability.ProviderTypeAPIKey,
 			usageReads: true,
 		},
 		{
 			name: "official_paid",
-			kind: provider.ProviderTypeAPIKey,
+			kind: capability.ProviderTypeAPIKey,
 			credentials: map[string]any{
 				"provider_type": "official",
 				"tier_id":       "aistudio_paid",
@@ -103,7 +106,7 @@ func TestProviderCodecGeminiQuotaPrecheck(t *testing.T) {
 		},
 		{
 			name: "code_assist_enterprise",
-			kind: provider.ProviderTypeOAuth,
+			kind: capability.ProviderTypeOAuth,
 			credentials: map[string]any{
 				"oauth_type": "code_assist",
 				"tier_id":    "gcp_enterprise",
@@ -115,7 +118,7 @@ func TestProviderCodecGeminiQuotaPrecheck(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			value := &provider.Record{
 				ID:          3726,
-				Platform:    provider.PlatformGemini,
+				Platform:    capability.PlatformGemini,
 				Type:        tc.kind,
 				Credentials: tc.credentials,
 				Extra:       map[string]any{provider.GeminiMixedToolsEnabledExtraKey: false},
@@ -154,7 +157,7 @@ func TestProviderCodecGeminiQuotaPrecheck(t *testing.T) {
 // record for a Go provider. Model aliases and protocol overrides survive so
 // pre-hydration checks resolve the same endpoint as the complete provider.
 func TestProviderCodecOpenCodeRetainsModelRoutes(t *testing.T) {
-	value := provider.Record{ID: 12, Platform: provider.PlatformOpenCode, Type: provider.ProviderTypeAPIKey, Credentials: map[string]any{
+	value := provider.Record{ID: 12, Platform: capability.PlatformOpenCode, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{
 		"api_key": "secret", "provider_mode": "payg", "model_mapping": map[string]any{"alias": "custom", "public": "nemotron-3.5-lightning-free"},
 		provider.OpenCodeCatalogProtocolsKey: map[string]any{"payg": map[string]any{"custom": "anthropic_messages"}},
 		provider.OpenCodeModelProtocolsKey:   map[string]any{"payg": map[string]any{"custom": "systemone"}},
@@ -211,8 +214,8 @@ func TestProviderCodecUsageMonitorAndSchedulingMetadataSurviveFiltering(t *testi
 	proxyID := int64(44)
 	kimi := &provider.Record{
 		ID:          81,
-		Platform:    provider.PlatformKimi,
-		Type:        provider.ProviderTypeAPIKey,
+		Platform:    capability.PlatformKimi,
+		Type:        capability.ProviderTypeAPIKey,
 		Status:      provider.StatusActive,
 		ProxyID:     &proxyID,
 		Schedulable: true,
@@ -227,11 +230,11 @@ func TestProviderCodecUsageMonitorAndSchedulingMetadataSurviveFiltering(t *testi
 	}
 	kimi.Extra[provider.UsageMonitorSnapshotExtraKey] = provider.UsageMonitorSnapshot{
 		Version:      provider.UsageMonitorSnapshotVersion,
-		Adapter:      provider.UpstreamUsageAdapterKimiCoding,
+		Adapter:      usageview.UpstreamUsageAdapterKimiCoding,
 		IdentityHash: provider.UsageMonitorIdentityFingerprint(kimi),
 		Mode:         "limits",
 		ObservedAt:   &now,
-		Limits: []provider.UpstreamUsageLimit{
+		Limits: []usageview.UpstreamUsageLimit{
 			{Name: "5h", Used: &usedAmount, Limit: &limitAmount, Remaining: &remainingAmount, ResetAt: &resetAt},
 		},
 	}
@@ -253,8 +256,8 @@ func TestProviderCodecUsageMonitorAndSchedulingMetadataSurviveFiltering(t *testi
 
 	oauth := &provider.Record{
 		ID:          82,
-		Platform:    provider.PlatformOpenAI,
-		Type:        provider.ProviderTypeOAuth,
+		Platform:    capability.PlatformOpenAI,
+		Type:        capability.ProviderTypeOAuth,
 		Status:      provider.StatusActive,
 		Schedulable: true,
 		Credentials: map[string]any{
@@ -264,7 +267,7 @@ func TestProviderCodecUsageMonitorAndSchedulingMetadataSurviveFiltering(t *testi
 			"plan_type":     "plus",
 		},
 		Extra: map[string]any{
-			"privacy_mode": provider.PrivacyModeTrainingOff,
+			"privacy_mode": openai.PrivacyModeTrainingOff,
 			"base_rpm":     120,
 		},
 	}

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // health_rules.go matches configured temporary-pause rules and applies
@@ -577,5 +579,5 @@ func (s *HealthService) HandleTempUnschedulable(ctx context.Context, value *Reco
 	if value == nil || !value.ShouldHandleErrorCode(status) {
 		return false
 	}
-	return s.TryTempUnschedulable(ctx, value, status, body, !value.IsPoolMode() && value.Platform != PlatformAntigravity, model)
+	return s.TryTempUnschedulable(ctx, value, status, body, !value.IsPoolMode() && value.Platform != capability.PlatformAntigravity, model)
 }

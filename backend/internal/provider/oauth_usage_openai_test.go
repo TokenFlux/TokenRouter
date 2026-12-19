@@ -136,7 +136,7 @@ func TestOpenAIUsesOneWindowQuery(t *testing.T) {
 	reader := &windowPairReader{}
 	stats := NewLocalUsageStatistics(reader, NewOAuthUsageCache(), LocalUsageStatisticsOptions{Now: func() time.Time { return now }})
 	service := NewOAuthUsageService(nil, nil, stats, OAuthUsageOptions{Now: func() time.Time { return now }})
-	value, err := service.GetOpenAIUsage(context.Background(), &Record{ID: 1, Platform: PlatformOpenAI, Type: ProviderTypeOAuth, Extra: map[string]any{
+	value, err := service.GetOpenAIUsage(context.Background(), &Record{ID: 1, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Extra: map[string]any{
 		"codex_5h_used_percent": 10.0, "codex_7d_used_percent": 20.0,
 		"codex_5h_reset_at": reset5.Format(time.RFC3339), "codex_7d_reset_at": reset7.Format(time.RFC3339),
 	}}, false)

@@ -516,7 +516,7 @@ func TestResetCreditAgentIdentityUsesAssertionAndRecoversInvalidTaskOnce(t *test
 		Platform: capability.PlatformOpenAI,
 		Type:     capability.ProviderTypeOAuth,
 		Credentials: map[string]any{
-			"auth_mode":          providercore.OpenAIAuthModeAgentIdentity,
+			"auth_mode":          capability.OpenAIAuthModeAgentIdentity,
 			"agent_runtime_id":   "runtime-reset-recovery",
 			"agent_private_key":  base64.StdEncoding.EncodeToString(der),
 			"task_id":            "task-reset-old",
@@ -578,7 +578,7 @@ func TestResetCreditAgentIdentityReusesConcurrentlyRecoveredTask(t *testing.T) {
 		Platform: capability.PlatformOpenAI,
 		Type:     capability.ProviderTypeOAuth,
 		Credentials: map[string]any{
-			"auth_mode":          providercore.OpenAIAuthModeAgentIdentity,
+			"auth_mode":          capability.OpenAIAuthModeAgentIdentity,
 			"agent_runtime_id":   "runtime-reset-concurrent",
 			"agent_private_key":  base64.StdEncoding.EncodeToString(der),
 			"task_id":            "task-reset-old",
@@ -638,7 +638,7 @@ func TestQueryUsageAgentIdentityUsesAssertionWithoutOAuthToken(t *testing.T) {
 		Platform: capability.PlatformOpenAI,
 		Type:     capability.ProviderTypeOAuth,
 		Credentials: map[string]any{
-			"auth_mode":                  providercore.OpenAIAuthModeAgentIdentity,
+			"auth_mode":                  capability.OpenAIAuthModeAgentIdentity,
 			"agent_runtime_id":           "runtime-quota",
 			"agent_private_key":          base64.StdEncoding.EncodeToString(der),
 			"task_id":                    "task-quota",
@@ -681,7 +681,7 @@ func TestQueryUsageAgentIdentityRecoversInvalidTaskOnce(t *testing.T) {
 		Platform: capability.PlatformOpenAI,
 		Type:     capability.ProviderTypeOAuth,
 		Credentials: map[string]any{
-			"auth_mode":          providercore.OpenAIAuthModeAgentIdentity,
+			"auth_mode":          capability.OpenAIAuthModeAgentIdentity,
 			"agent_runtime_id":   "runtime-quota-recovery",
 			"agent_private_key":  base64.StdEncoding.EncodeToString(der),
 			"task_id":            "task-quota-old",

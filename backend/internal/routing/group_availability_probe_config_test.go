@@ -8,6 +8,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
 
 // group_availability_probe_config_test.go checks stored protocol compatibility
@@ -19,7 +20,7 @@ import (
 func TestGroupAvailabilityProbeProtocolCompatibility(t *testing.T) {
 	protocols := append([]protocol.ProtocolID{""}, provider.GroupProbeProtocols()...)
 	for _, entry := range protocols {
-		cfg := GroupAvailabilityProbeConfig{}
+		cfg := accessview.GroupAvailabilityProbeConfig{}
 		require.NoError(t, json.Unmarshal([]byte(`{"enabled":true,"model_id":"alias","prompt":"hi"}`), &cfg))
 		require.Empty(t, cfg.Protocol)
 		cfg.Protocol = entry
@@ -37,7 +38,7 @@ func TestGroupAvailabilityProbeProtocolCompatibility(t *testing.T) {
 		require.Equal(t, entry == "", ValidateGroupProbeProtocol(group) == nil)
 	}
 	for _, entry := range []protocol.ProtocolID{"unknown", protocol.ProtocolResponsesCompact, protocol.ProtocolEmbeddings, protocol.ProtocolImagesEdits} {
-		_, err := NormalizeGroupAvailabilityProbeConfig(GroupAvailabilityProbeConfig{Enabled: true, ModelID: "alias", Prompt: "hi", Protocol: entry})
+		_, err := NormalizeGroupAvailabilityProbeConfig(accessview.GroupAvailabilityProbeConfig{Enabled: true, ModelID: "alias", Prompt: "hi", Protocol: entry})
 		require.Error(t, err)
 	}
 }

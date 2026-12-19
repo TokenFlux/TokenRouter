@@ -63,7 +63,7 @@ func TestStatsEndpointSourceQueries(t *testing.T) {
 			}
 			mock.ExpectQuery(pattern).WillReturnRows(sqlmock.NewRows([]string{"endpoint", "requests", "tokens", "cost", "actual"}).AddRow(kind, 1, 2, 3, 4))
 		}
-		result, err := r.GetStatsWithFilters(context.Background(), UsageLogFilters{EndpointSource: source})
+		result, err := r.GetStatsWithFilters(context.Background(), usage.UsageLogFilters{EndpointSource: source})
 		require.NoError(t, err)
 		if source == "" || source == "inbound" {
 			require.Len(t, result.Endpoints, 1)
@@ -131,12 +131,12 @@ func TestProviderFilteredEndpointStatsKeepUserActualCost(t *testing.T) {
 	require.NoError(t, err)
 	upstream, err := repo.GetUpstreamEndpointStatsWithFilters(context.Background(), start, end, 0, 0, providerID, 0, "", nil, nil, nil)
 	require.NoError(t, err)
-	paths, err := repo.getEndpointPathStatsWithFilters(context.Background(), start, end, UsageLogFilters{ProviderID: providerID})
+	paths, err := repo.getEndpointPathStatsWithFilters(context.Background(), start, end, usage.UsageLogFilters{ProviderID: providerID})
 	require.NoError(t, err)
 
 	// Apply one absolute tolerance to monetary readback in all three endpoint
 	// shapes, allowing decimal-to-float conversion differences.
-	for _, rows := range [][]EndpointStat{inbound, upstream, paths} {
+	for _, rows := range [][]usage.EndpointStat{inbound, upstream, paths} {
 		require.Len(t, rows, 1)
 		require.InDelta(t, 530.797, rows[0].ActualCost, 0.000001)
 		require.InDelta(t, 10.603, rows[0].Cost, 0.000001)
@@ -294,14 +294,14 @@ func TestUsageLogRepositoryGetBatchUserUsageStatsSplitsByEffectivePlatform(t *te
 	// for both actors and the accompanying platform entries.
 	require.InDelta(t, 6.5, stats[1].TotalActualCost, 0.000001)
 	require.InDelta(t, 2.25, stats[1].TodayActualCost, 0.000001)
-	require.Equal(t, []PlatformUsage{
+	require.Equal(t, []usage.PlatformUsage{
 		{Platform: "anthropic", TotalActualCost: 3.5, TodayActualCost: 1.5},
 		{Platform: "openai", TotalActualCost: 2.25, TodayActualCost: 0.25},
 	}, stats[1].ByPlatform)
 
 	require.InDelta(t, 7.0, stats[2].TotalActualCost, 0.000001)
 	require.InDelta(t, 4.0, stats[2].TodayActualCost, 0.000001)
-	require.Equal(t, []PlatformUsage{
+	require.Equal(t, []usage.PlatformUsage{
 		{Platform: "gemini", TotalActualCost: 7.0, TodayActualCost: 4.0},
 	}, stats[2].ByPlatform)
 }

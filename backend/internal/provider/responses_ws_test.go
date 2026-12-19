@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
 // WebSocket migration fixtures combine legacy modes, explicit connection choices
@@ -37,7 +37,7 @@ func TestResponsesWSMigrationUsesSavedModeAndPreservesProtocols(t *testing.T) {
 			})
 		}
 	}
-	value := &Record{Platform: "openai", Type: "apikey", Credentials: map[string]any{UpstreamProtocolsKey: []capability.ProtocolID{}}, Extra: map[string]any{ResponsesWSConnectionModeKey: ResponsesWSPerSession, "openai_ws_force_http": true}}
+	value := &Record{Platform: "openai", Type: "apikey", Credentials: map[string]any{UpstreamProtocolsKey: []protocol.ProtocolID{}}, Extra: map[string]any{ResponsesWSConnectionModeKey: ResponsesWSPerSession, "openai_ws_force_http": true}}
 	require.NoError(t, NormalizeProviderProtocols(value))
 	require.Empty(t, value.UpstreamProtocols())
 	require.Equal(t, ResponsesWSPerSession, value.ResponsesWSConnectionMode())

@@ -9,6 +9,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
@@ -31,7 +32,7 @@ func newCodexDetectorTestContext(ua string, originator string) func() (string, s
 // A nil configuration disables ForceCLI; other configurations copy its current
 // flag into detector options for the fixture's lifetime.
 func newCodexDetectorFixture(cfg *config.Config) *CodexClientDetector {
-	return &CodexClientDetector{Options: CodexClientOptions{ForceCLI: cfg != nil && cfg.Gateway.OpenAI.Codex.ForceCLI, OfficialUserAgent: openai.IsCodexOfficialClientRequestStrict, OfficialOriginator: openai.IsCodexOfficialClientOriginator, AllowedClients: openai.MatchAllowedClients}}
+	return &CodexClientDetector{Options: CodexClientOptions{ForceCLI: cfg != nil && cfg.Gateway.OpenAI.Codex.ForceCLI, OfficialUserAgent: clientmeta.IsCodexOfficialClientRequestStrict, OfficialOriginator: clientmeta.IsCodexOfficialClientOriginator, AllowedClients: openai.MatchAllowedClients}}
 }
 
 // TestOpenAICodexClientRestrictionDetector_Detect exercises disabled enforcement,

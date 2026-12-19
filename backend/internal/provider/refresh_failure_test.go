@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // TestFailureVersionCapturesScheduling records enabled and disabled providers
@@ -15,8 +17,8 @@ func TestFailureVersionCapturesScheduling(t *testing.T) {
 		proxyID := int64(7)
 		value := &Record{
 			ID:          41,
-			Platform:    PlatformOpenAI,
-			Type:        ProviderTypeOAuth,
+			Platform:    capability.PlatformOpenAI,
+			Type:        capability.ProviderTypeOAuth,
 			Status:      StatusActive,
 			Schedulable: schedulable,
 			ProxyID:     &proxyID,
@@ -26,8 +28,8 @@ func TestFailureVersionCapturesScheduling(t *testing.T) {
 		proxyID = 8
 		require.Equal(t, schedulable, observed.Schedulable)
 		require.Equal(t, int64(41), observed.ID)
-		require.Equal(t, PlatformOpenAI, observed.Platform)
-		require.Equal(t, ProviderTypeOAuth, observed.Type)
+		require.Equal(t, capability.PlatformOpenAI, observed.Platform)
+		require.Equal(t, capability.ProviderTypeOAuth, observed.Type)
 		require.Equal(t, StatusActive, observed.Status)
 		require.NotNil(t, observed.Credentials)
 		require.Empty(t, observed.Credentials)

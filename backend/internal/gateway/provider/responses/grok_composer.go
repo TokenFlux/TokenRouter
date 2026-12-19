@@ -45,7 +45,7 @@ func DescribeImage(ctx context.Context, p Ports, o Options, in Input, imageURL s
 	var usage protocolopenai.ForwardUsage
 	target := &grok.ResponsesTarget{
 		ProviderID:    in.ProviderID,
-		Model:         ComposerVisionModel,
+		Model:         grok.ComposerImageBridgeVisionModel,
 		Enter:         o.Enter,
 		PassRawStream: true,
 		Exchange: grok.ResponsesExchange{
@@ -69,7 +69,7 @@ func DescribeImage(ctx context.Context, p Ports, o Options, in Input, imageURL s
 				if upstreamMsg == "" {
 					upstreamMsg = fmt.Sprintf("xAI image bridge upstream returned status %d", resp.StatusCode)
 				}
-				decision := p.Health(ctx, resp.StatusCode, resp.Header, respBody, ComposerVisionModel, false)
+				decision := p.Health(ctx, resp.StatusCode, resp.Header, respBody, grok.ComposerImageBridgeVisionModel, false)
 				kind := "http_error"
 				if decision.Failure != nil {
 					kind = "failover"
@@ -93,7 +93,7 @@ func DescribeImage(ctx context.Context, p Ports, o Options, in Input, imageURL s
 				}
 				return true, fmt.Errorf("grok composer image bridge upstream error: %s", upstreamMsg)
 			}
-			p.ObserveSuccess(ctx, resp.Header, resp.StatusCode, ComposerVisionModel)
+			p.ObserveSuccess(ctx, resp.Header, resp.StatusCode, grok.ComposerImageBridgeVisionModel)
 			return false, nil
 		},
 		ReadResponse: func(resp *http.Response, _ upstream.AttemptInput, _ upstream.OutputSink) (upstream.ResponsesObservation, error) {

@@ -4,8 +4,8 @@ import (
 	"context"
 
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
+	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // model_attributes_marketplace.go resolves display ranges for public models and
@@ -25,11 +25,11 @@ import (
 // MarketplaceModelAttributes contains overall and per-protocol available ranges
 // for one publicly requestable model.
 type MarketplaceModelAttributes struct {
-	serviceTiers       map[modelrules.TargetKey]*[]string                  // private route pricing evidence
-	Presentation       modelcatalog.Presentation                           // overall available attribute range
-	Protocols          map[capability.ProtocolID]modelcatalog.Presentation // client protocol attribute ranges
-	VideoReadProtocols []capability.ProtocolID                             // client protocols advertising video_read tools
-	Author             string                                              // unanimous verified canonical author ID
+	serviceTiers       map[modelrules.TargetKey]*[]string                    // private route pricing evidence
+	Presentation       modelcatalog.Presentation                             // overall available attribute range
+	Protocols          map[protocolcore.ProtocolID]modelcatalog.Presentation // client protocol attribute ranges
+	VideoReadProtocols []protocolcore.ProtocolID                             // client protocols advertising video_read tools
+	Author             string                                                // unanimous verified canonical author ID
 }
 
 // ResolveMarketplaceGroups batch-loads visible group profiles and resolves both
@@ -57,7 +57,7 @@ func (s *ModelAttributeService) ResolveMarketplaceGroups(ctx context.Context, gr
 			presentation := modelcatalog.Union(resolved.values)
 			presentation.SearchTerms = resolved.searchTerms
 			presentation.LocalizationResolution = resolved.resolution
-			protocols := make(map[capability.ProtocolID]modelcatalog.Presentation, len(resolved.byProtocol))
+			protocols := make(map[protocolcore.ProtocolID]modelcatalog.Presentation, len(resolved.byProtocol))
 			for protocol, values := range resolved.byProtocol {
 				protocols[protocol] = modelcatalog.Union(values)
 			}

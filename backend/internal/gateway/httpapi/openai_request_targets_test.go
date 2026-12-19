@@ -15,6 +15,7 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -229,17 +230,17 @@ func TestOpenAIRequests_BuildAnthropicEnforcesGroupBetaAndFastPolicies(t *testin
 			AnthropicContext1MPolicy: routing.GroupAnthropicContext1MPolicyFilter,
 		})
 		c := adaptiveProtocolTestContext("/v1/messages", nil)
-		c.Request.Header.Add("Anthropic-Beta", anthropicupstream.BetaFastMode+",interleaved-thinking-2025-05-14")
-		c.Request.Header["ANTHROPIC-BETA"] = []string{anthropicupstream.BetaContext1M}
+		c.Request.Header.Add("Anthropic-Beta", anthropic.BetaFastMode+",interleaved-thinking-2025-05-14")
+		c.Request.Header["ANTHROPIC-BETA"] = []string{anthropic.BetaContext1M}
 
-		prov := newCompat(anthropicupstream.BetaFastMode + "," + anthropicupstream.BetaContext1M + ",interleaved-thinking-2025-05-14")
+		prov := newCompat(anthropic.BetaFastMode + "," + anthropic.BetaContext1M + ",interleaved-thinking-2025-05-14")
 		req, prepared, err := svc.Requests.BuildAnthropic(ctx, c, prov, fastBody, "sk-opencode", "https://opencode.ai/zen/v1/messages")
 		require.NoError(t, err)
 		require.False(t, gjson.GetBytes(prepared, "speed").Exists())
 		require.Equal(t, "interleaved-thinking-2025-05-14", anthropicupstream.GetHeaderRaw(req.Header, "anthropic-beta"))
 		require.Empty(t, map[string][]string(req.Header)["ANTHROPIC-BETA"])
 		// Inbound headers remain unmodified.
-		require.Contains(t, c.Request.Header.Get("Anthropic-Beta"), anthropicupstream.BetaFastMode)
+		require.Contains(t, c.Request.Header.Get("Anthropic-Beta"), anthropic.BetaFastMode)
 	})
 
 	t.Run("block rejects body speed, client header, and provider override including gin fallback ctx", func(t *testing.T) {
@@ -258,12 +259,12 @@ func TestOpenAIRequests_BuildAnthropicEnforcesGroupBetaAndFastPolicies(t *testin
 		require.ErrorAs(t, err, &blocked)
 
 		cBeta := adaptiveProtocolTestContext("/v1/messages", nil)
-		cBeta.Request.Header.Set("anthropic-beta", anthropicupstream.BetaContext1M)
+		cBeta.Request.Header.Set("anthropic-beta", anthropic.BetaContext1M)
 		_, _, err = svc.Requests.BuildAnthropic(groupCtx, cBeta, newCompat(""), plainBody, "sk-opencode", "https://opencode.ai/zen/v1/messages")
 		require.ErrorAs(t, err, &blocked)
 
 		cOverride := adaptiveProtocolTestContext("/v1/messages", nil)
-		_, _, err = svc.Requests.BuildAnthropic(groupCtx, cOverride, newCompat(anthropicupstream.BetaFastMode), plainBody, "sk-opencode", "https://opencode.ai/zen/v1/messages")
+		_, _, err = svc.Requests.BuildAnthropic(groupCtx, cOverride, newCompat(anthropic.BetaFastMode), plainBody, "sk-opencode", "https://opencode.ai/zen/v1/messages")
 		require.ErrorAs(t, err, &blocked)
 	})
 
@@ -275,14 +276,14 @@ func TestOpenAIRequests_BuildAnthropicEnforcesGroupBetaAndFastPolicies(t *testin
 			AnthropicFastPolicy: routing.GroupAnthropicFastPolicyFollowRequest,
 		})
 		c := adaptiveProtocolTestContext("/v1/messages", nil)
-		c.Request.Header.Set("anthropic-beta", anthropicupstream.BetaFastMode)
+		c.Request.Header.Set("anthropic-beta", anthropic.BetaFastMode)
 		req, prepared, err := svc.Requests.BuildAnthropic(followCtx, c, newCompat(""), fastBody, "sk-opencode", "https://opencode.ai/zen/v1/messages")
 		require.NoError(t, err)
 		require.Equal(t, "fast", gjson.GetBytes(prepared, "speed").String())
-		require.Equal(t, anthropicupstream.BetaFastMode, anthropicupstream.GetHeaderRaw(req.Header, "anthropic-beta"))
+		require.Equal(t, anthropic.BetaFastMode, anthropicupstream.GetHeaderRaw(req.Header, "anthropic-beta"))
 
 		forceOffCtx := gatewayprovider.WithAPIKeyFastModePolicy(followCtx, apikey.APIKeyFastModePolicyForceOff)
-		reqOff, preparedOff, err := svc.Requests.BuildAnthropic(forceOffCtx, c, newCompat(anthropicupstream.BetaFastMode), fastBody, "sk-opencode", "https://opencode.ai/zen/v1/messages")
+		reqOff, preparedOff, err := svc.Requests.BuildAnthropic(forceOffCtx, c, newCompat(anthropic.BetaFastMode), fastBody, "sk-opencode", "https://opencode.ai/zen/v1/messages")
 		require.NoError(t, err)
 		require.False(t, gjson.GetBytes(preparedOff, "speed").Exists())
 		require.Empty(t, anthropicupstream.GetHeaderRaw(reqOff.Header, "anthropic-beta"))

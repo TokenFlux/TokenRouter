@@ -15,20 +15,12 @@ import (
 // CandidatesFactory returns the complete-identity lookup callback for pricing
 // and catalogue consumers.
 func CandidatesFactory() func(string) []string {
-	return LookupCandidates
-}
-
-// LookupCandidates delegates ordered identity lookup to pricing after
-// whitespace and case normalization. Empty input returns nil; Google resource
-// paths may add a shorter candidate while complete model suffixes remain part
-// of each key.
-func LookupCandidates(model string) []string {
-	return pricing.BuildModelIdentityCandidates(model)
+	return pricing.BuildModelIdentityCandidates
 }
 
 // Identity packages the pricing lookup candidates for one model into a billing
 // value. Blank model input produces an identity with nil candidates for
 // consumers to handle as missing identity.
 func Identity(model string) billing.ModelIdentity {
-	return billing.ModelIdentity{Candidates: LookupCandidates(model)}
+	return billing.ModelIdentity{Candidates: pricing.BuildModelIdentityCandidates(model)}
 }

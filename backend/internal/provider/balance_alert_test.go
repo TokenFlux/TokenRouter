@@ -8,6 +8,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // balanceAlertFixture models stored provider and deadline state for worker behavior tests.
@@ -19,9 +22,9 @@ type balanceAlertFixture struct {
 
 // balanceAlertExecution returns controlled query results and optional in-flight mutations.
 type balanceAlertExecution struct {
-	result *UpstreamUsageInfo // normalized wallet observation
-	err    error              // injected query error
-	after  func()             // optional configuration mutation
+	result *usageview.UpstreamUsageInfo // normalized wallet observation
+	err    error                        // injected query error
+	after  func()                       // optional configuration mutation
 }
 
 // balanceAlertCompletionStore exposes the final write's lifetime to shutdown tests.
@@ -100,7 +103,7 @@ func (*balanceAlertExecution) Supports(string) bool { return true }
 func (*balanceAlertExecution) BaseURL(*Record) string { return "https://api.deepseek.com" }
 
 // Query returns a controlled normalized observation after any configured mutation.
-func (e *balanceAlertExecution) Query(context.Context, *Record, UpstreamUsageQueryConfig) (*UpstreamUsageInfo, error) {
+func (e *balanceAlertExecution) Query(context.Context, *Record, UpstreamUsageQueryConfig) (*usageview.UpstreamUsageInfo, error) {
 	if e.after != nil {
 		e.after()
 	}
@@ -112,8 +115,8 @@ func (e *balanceAlertExecution) Query(context.Context, *Record, UpstreamUsageQue
 // no shared upstream operation survives the test's fixture lifetime.
 func newBalanceAlertFixture(t *testing.T, balance *float64, send BalanceAlertSend) (*BalanceAlertMonitor, *balanceAlertFixture, *balanceAlertExecution) {
 	t.Helper()
-	f := &balanceAlertFixture{p: &Record{ID: 1, Name: "Wallet", Platform: PlatformDeepseek, Type: ProviderTypeAPIKey, Status: StatusActive, Extra: map[string]any{UpstreamBalanceAlertExtraKey: BalanceAlertConfig{Enabled: true, Threshold: 1000, IntervalMinutes: 60, RecipientEmail: "alerts@example.com"}}}}
-	e := &balanceAlertExecution{result: &UpstreamUsageInfo{Provider: "deepseek", Mode: "balance", Unit: "CNY", Balance: &UpstreamUsageAmount{Remaining: balance}}}
+	f := &balanceAlertFixture{p: &Record{ID: 1, Name: "Wallet", Platform: capability.PlatformDeepseek, Type: capability.ProviderTypeAPIKey, Status: StatusActive, Extra: map[string]any{UpstreamBalanceAlertExtraKey: BalanceAlertConfig{Enabled: true, Threshold: 1000, IntervalMinutes: 60, RecipientEmail: "alerts@example.com"}}}}
+	e := &balanceAlertExecution{result: &usageview.UpstreamUsageInfo{Provider: "deepseek", Mode: "balance", Unit: "CNY", Balance: &usageview.UpstreamUsageAmount{Remaining: balance}}}
 	q := NewUpstreamUsageService(f, e, UpstreamUsageOptions{})
 	t.Cleanup(func() { require.NoError(t, q.StopContext(context.Background())) })
 	m := NewBalanceAlertMonitor(f, q, send)
@@ -185,7 +188,7 @@ func TestBalanceAlertFailuresAndChangedPolicy(t *testing.T) {
 			})
 			switch kind {
 			case "query":
-				e.err = ErrUpstreamUsageTimeout
+				e.err = usageview.ErrUpstreamUsageTimeout
 			case "smtp":
 			case "recipient", "disabled":
 				e.after = func() {
@@ -202,7 +205,7 @@ func TestBalanceAlertFailuresAndChangedPolicy(t *testing.T) {
 					f.p.Extra[UpstreamBalanceAlertExtraKey] = c
 				}
 			case "query_config":
-				e.err = ErrUpstreamUsageConfigInvalid
+				e.err = usageview.ErrUpstreamUsageConfigInvalid
 			}
 			m.RunOnce(context.Background())
 			if kind == "smtp" {
@@ -252,7 +255,7 @@ func TestBalanceAlertFailureDiscardsPreviousObservation(t *testing.T) {
 	m.RunOnce(context.Background())
 	require.Equal(t, 1, sent)
 	now = now.Add(time.Hour)
-	e.err = ErrUpstreamUsageTimeout
+	e.err = usageview.ErrUpstreamUsageTimeout
 	m.RunOnce(context.Background())
 	require.Equal(t, 1, sent)
 	require.Nil(t, f.state.Balance)

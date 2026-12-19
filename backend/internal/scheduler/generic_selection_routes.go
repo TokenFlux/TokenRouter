@@ -261,7 +261,7 @@ func (s *GenericSelector) SelectPlatform(ctx context.Context, groupID *int64, se
 				// The binding is attempted before execution hydration. A cache failure is
 				// logged, while this eligible metadata choice remains available to the
 				// caller.
-				if err := s.cache.SetSessionProviderID(ctx, derefGroupID(groupID), sessionHash, selected.ID, stickySessionTTL); err != nil {
+				if err := s.cache.SetSessionProviderID(ctx, derefGroupID(groupID), sessionHash, selected.ID, StickySessionTTL); err != nil {
 					s.diagnostics.printf("service.gateway", "set session provider failed: session=%s provider_id=%d err=%v", sessionHash, selected.ID, err)
 				}
 			}
@@ -392,7 +392,7 @@ func (s *GenericSelector) SelectPlatform(ctx context.Context, groupID *int64, se
 		// The binding is attempted before execution hydration. A cache failure is
 		// logged, while this eligible metadata choice remains available to the
 		// caller.
-		if err := s.cache.SetSessionProviderID(ctx, derefGroupID(groupID), sessionHash, selected.ID, stickySessionTTL); err != nil {
+		if err := s.cache.SetSessionProviderID(ctx, derefGroupID(groupID), sessionHash, selected.ID, StickySessionTTL); err != nil {
 			s.diagnostics.printf("service.gateway", "set session provider failed: session=%s provider_id=%d err=%v", sessionHash, selected.ID, err)
 		}
 	}

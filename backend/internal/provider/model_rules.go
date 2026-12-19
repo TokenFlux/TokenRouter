@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
 )
 
@@ -26,11 +27,6 @@ import (
 // Returned maps and candidate slices are copied so editing a query result does
 // not change the prepared mapping or candidate names.
 
-// compiledModelMapping aliases the shared indexed matcher in routing/modelmap
-// so prepared provider lookups share exact-first, longest-wildcard precedence
-// with ResolveMappedModel.
-type compiledModelMapping = modelmap.Compiled
-
 // ModelRulesSnapshot holds captured model configuration and matching indexes
 // together with the provider and eligibility callbacks used by a query.
 type ModelRulesSnapshot struct {
@@ -41,9 +37,9 @@ type ModelRulesSnapshot struct {
 	rules  ModelPlatformRules // platform callbacks for eligibility
 	// base and byEffort index ordinary and per-effort one-hop mappings;
 	// effortMapping retains the source-keyed copy exposed by EffortMapping.
-	base          compiledModelMapping            // indexed ordinary model mapping
-	effortMapping EffortModelMapping              // captured source -> effort -> target map
-	byEffort      map[string]compiledModelMapping // canonical effort -> indexed mapping
+	base          modelmap.Compiled            // indexed ordinary model mapping
+	effortMapping EffortModelMapping           // captured source -> effort -> target map
+	byEffort      map[string]modelmap.Compiled // canonical effort -> indexed mapping
 	// exact indexes the trimmed effective whitelist using Unicode SimpleFold keys.
 	// whitelistMember constructs the same keys when checking each candidate model.
 	exact map[string]struct{} // folded exact whitelist keys
@@ -79,7 +75,7 @@ func PrepareModelRules(record *Record, defaults ModelMappingDefaults, rules Mode
 	result.base = modelmap.Compile(mapping)
 	result.effortMapping = ResolveEffortModelMapping(record)
 	if grouped := groupEffortMappingByEffort(result.effortMapping); len(grouped) > 0 {
-		result.byEffort = make(map[string]compiledModelMapping, len(grouped))
+		result.byEffort = make(map[string]modelmap.Compiled, len(grouped))
 		for effort, subset := range grouped {
 			result.byEffort[effort] = modelmap.Compile(subset)
 		}
@@ -95,7 +91,7 @@ func PrepareModelRules(record *Record, defaults ModelMappingDefaults, rules Mode
 		if prefix, wildcard := strings.CutSuffix(pattern, "*"); wildcard {
 			result.prefixes = append(result.prefixes, strings.ToLower(prefix))
 		}
-		if record.Platform == PlatformQoder && rules.NormalizeQoder != nil {
+		if record.Platform == capability.PlatformQoder && rules.NormalizeQoder != nil {
 			if result.qoder == nil {
 				result.qoder = map[string]struct{}{}
 			}
@@ -180,7 +176,7 @@ func (s *ModelRulesSnapshot) FinalModelWhitelisted(model string) bool {
 	if s == nil || s.record == nil {
 		return false
 	}
-	if s.record.Platform == PlatformQoder && s.rules.QoderCompatible != nil && !s.rules.QoderCompatible(model) {
+	if s.record.Platform == capability.PlatformQoder && s.rules.QoderCompatible != nil && !s.rules.QoderCompatible(model) {
 		return false
 	}
 	return s.whitelisted(model)

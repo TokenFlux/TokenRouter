@@ -11,8 +11,10 @@ import (
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
 	dbprovider "github.com/TokenFlux/TokenRouter/ent/provider"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	acctcore "github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // provider_states.go writes provider activity, health windows, and scheduling
@@ -156,8 +158,8 @@ func (r *ProviderStore) ClearRateLimitIfObserved(ctx context.Context, id int64, 
 		updated, saveErr := client.Provider.Update().
 			Where(
 				dbprovider.IDEQ(id),
-				dbprovider.PlatformEQ(acctcore.PlatformGrok),
-				dbprovider.TypeEQ(acctcore.ProviderTypeOAuth),
+				dbprovider.PlatformEQ(capability.PlatformGrok),
+				dbprovider.TypeEQ(capability.ProviderTypeOAuth),
 				dbprovider.RateLimitedAtEQ(observedLimitedAt),
 				dbprovider.RateLimitResetAtEQ(observedResetAt),
 			).
@@ -213,7 +215,7 @@ func (r *ProviderStore) SetModelRateLimit(ctx context.Context, id int64, scope s
 			return false, execErr
 		}
 		if !changed {
-			return false, acctcore.ErrProviderNotFound
+			return false, billing.ErrProviderNotFound
 		}
 		return true, nil
 	})
@@ -302,7 +304,7 @@ func (r *ProviderStore) ClearAntigravityQuotaScopes(ctx context.Context, id int6
 			return false, execErr
 		}
 		if !changed {
-			return false, acctcore.ErrProviderNotFound
+			return false, billing.ErrProviderNotFound
 		}
 		return true, nil
 	})
@@ -324,7 +326,7 @@ func (r *ProviderStore) ClearModelRateLimits(ctx context.Context, id int64) erro
 			return false, execErr
 		}
 		if !changed {
-			return false, acctcore.ErrProviderNotFound
+			return false, billing.ErrProviderNotFound
 		}
 		return true, nil
 	})

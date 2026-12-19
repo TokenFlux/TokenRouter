@@ -10,6 +10,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // opencode.go resolves OpenCode service modes, model encodings, endpoints, and
@@ -43,7 +44,7 @@ func openCodeRules() platformRules {
 			fixedAdapter: true,
 			modeAdapter: func(r *Record) string {
 				if r.OpenCodeMode() == ProviderModeGo {
-					return UpstreamUsageAdapterOpenCodeGo
+					return usageview.UpstreamUsageAdapterOpenCodeGo
 				}
 				return ""
 			},
@@ -52,7 +53,7 @@ func openCodeRules() platformRules {
 }
 
 // IsOpenCode reports whether this record uses the OpenCode inference platform.
-func (r *Record) IsOpenCode() bool { return r != nil && r.Platform == PlatformOpenCode }
+func (r *Record) IsOpenCode() bool { return r != nil && r.Platform == capability.PlatformOpenCode }
 
 // OpenCodeMode returns the configured mode or the default payg mode.
 // Validation rejects other saved values; read paths retain invalid nonempty
@@ -77,21 +78,21 @@ func (r *Record) OpenCodeMode() string {
 // model IDs stay absent and therefore cannot acquire a route merely because the
 // provider has enabled a compatible protocol family.
 // @project-doc docs/interfaces/opencode_upstream.md#opencode_routing
-func (r *Record) ModelProtocols() map[string]capability.ProtocolID {
+func (r *Record) ModelProtocols() map[string]protocol.ProtocolID {
 	if !r.IsOpenCode() {
 		return nil
 	}
 	mode := r.OpenCodeMode()
-	result := make(map[string]capability.ProtocolID)
+	result := make(map[string]protocol.ProtocolID)
 	for id, value := range modelrules.OpenCodeProtocols(mode) {
-		result[id] = capability.ProtocolID(value)
+		result[id] = protocol.ProtocolID(value)
 	}
 	for _, key := range []string{OpenCodeCatalogProtocolsKey, OpenCodeModelProtocolsKey} {
 		modes, _ := r.Credentials[key].(map[string]any)
 		overrides, _ := modes[mode].(map[string]any)
 		for id, value := range overrides {
 			if text, ok := value.(string); ok {
-				result[id] = capability.ProtocolID(text)
+				result[id] = protocol.ProtocolID(text)
 			}
 		}
 	}
@@ -178,7 +179,7 @@ func ValidateOpenCodeCredentials(r *Record) error {
 	}
 	// invalid gives administrator input failures the shared OpenCode configuration reason.
 	invalid := func(message string) error { return infraerrors.BadRequest("OPENCODE_CONFIG_INVALID", message) }
-	if r.Type != ProviderTypeAPIKey {
+	if r.Type != capability.ProviderTypeAPIKey {
 		return invalid("OpenCode requires API Key credentials")
 	}
 	if strings.TrimSpace(r.GetCredential("api_key")) == "" {
@@ -209,7 +210,7 @@ func ValidateOpenCodeCredentials(r *Record) error {
 			}
 			for id, rawProtocol := range models {
 				value, ok := rawProtocol.(string)
-				if strings.TrimSpace(id) == "" || id != strings.TrimSpace(id) || !ok || !slices.Contains(r.NativeProtocolOptions(), capability.ProtocolID(value)) {
+				if strings.TrimSpace(id) == "" || id != strings.TrimSpace(id) || !ok || !slices.Contains(r.NativeProtocolOptions(), protocol.ProtocolID(value)) {
 					return invalid(fmt.Sprintf("Invalid OpenCode protocol for model %q", id))
 				}
 			}

@@ -16,6 +16,7 @@ import (
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // Managed provider Extra values are selected from stored observations and
@@ -51,7 +52,7 @@ func TestUpdateUsageMonitorSnapshotCASWritesSnapshotAndOutboxAtomically(t *testi
 	repo := newProviderStoreContract(client, db, nil)
 	written, err := repo.UpdateUsageMonitorSnapshotCAS(context.Background(), 27, expectedUpdatedAt, &providercore.UsageMonitorSnapshot{
 		Version:       1,
-		Adapter:       providercore.UpstreamUsageAdapterKimiBalance,
+		Adapter:       usageview.UpstreamUsageAdapterKimiBalance,
 		IdentityHash:  "identity",
 		LastAttemptAt: expectedUpdatedAt,
 	}, "")
@@ -80,7 +81,7 @@ func TestUpdateUsageMonitorSnapshotCASRejectsStaleUpdatedAt(t *testing.T) {
 	repo := newProviderStoreContract(client, db, nil)
 	written, err := repo.UpdateUsageMonitorSnapshotCAS(context.Background(), 27, expectedUpdatedAt, &providercore.UsageMonitorSnapshot{
 		Version:       1,
-		Adapter:       providercore.UpstreamUsageAdapterKimiBalance,
+		Adapter:       usageview.UpstreamUsageAdapterKimiBalance,
 		IdentityHash:  "stale",
 		LastAttemptAt: expectedUpdatedAt,
 	}, "")

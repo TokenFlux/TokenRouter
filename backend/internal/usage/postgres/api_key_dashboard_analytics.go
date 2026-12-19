@@ -4,6 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"time"
+
+	infrapostgres "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
+	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
 // api_key_dashboard_analytics.go calculates API-key dashboard totals from
@@ -33,15 +36,15 @@ import (
 // public caller retry the full raw calculation. Both totals include the
 // unbounded raw tail.
 // @project-doc docs/operations/pre_aggregation.md#query_routing_and_fallback
-func (r *Store) getAPIKeyDashboardStatsFromAnalytics(ctx context.Context, keyID int64) (*UserDashboardStats, bool, error) {
+func (r *Store) getAPIKeyDashboardStatsFromAnalytics(ctx context.Context, keyID int64) (*usage.UserDashboardStats, bool, error) {
 	if r.preAggregation == nil || !r.preAggregation.UsageEnabled(ctx) {
 		return nil, false, nil
 	}
 	var oldest sql.NullTime
-	if err := scanSingleRow(ctx, r.sql, `SELECT MIN(created_at) FROM usage_logs WHERE api_key_id = $1`, []any{keyID}, &oldest); err != nil {
+	if err := infrapostgres.ScanSingleRow(ctx, r.sql, `SELECT MIN(created_at) FROM usage_logs WHERE api_key_id = $1`, []any{keyID}, &oldest); err != nil {
 		return nil, false, err
 	}
-	stats := &UserDashboardStats{}
+	stats := &usage.UserDashboardStats{}
 	if !oldest.Valid {
 		return stats, true, nil
 	}
@@ -73,7 +76,7 @@ func (r *Store) getAPIKeyDashboardStatsFromAnalytics(ctx context.Context, keyID 
 	} else {
 		// Today can begin after the usable aggregate segment. Read its full raw range
 		// so the cumulative analytics result can still be returned.
-		err = scanSingleRow(ctx, r.sql, `SELECT COUNT(*), COALESCE(SUM(input_tokens), 0),
+		err = infrapostgres.ScanSingleRow(ctx, r.sql, `SELECT COUNT(*), COALESCE(SUM(input_tokens), 0),
 			COALESCE(SUM(output_tokens), 0), COALESCE(SUM(cache_creation_tokens), 0),
 			COALESCE(SUM(cache_read_tokens), 0), COALESCE(SUM(total_cost), 0), COALESCE(SUM(actual_cost), 0)
 			FROM usage_logs WHERE api_key_id = $1 AND created_at >= $2`, []any{keyID, today},
@@ -94,7 +97,7 @@ func (r *Store) getAPIKeyDashboardStatsFromAnalytics(ctx context.Context, keyID 
 // remain fixed, so extending the tail does not reinterpret coverage or include
 // future rollup buckets.
 func (r *Store) openEndedAPIKeyAnalytics(ctx context.Context, keyID int64, start, now time.Time) (usageAnalyticsQuery, bool, error) {
-	query, ok, err := r.buildUsageAnalyticsQuery(ctx, UsageLogFilters{APIKeyID: keyID}, start, now, true)
+	query, ok, err := r.buildUsageAnalyticsQuery(ctx, usage.UsageLogFilters{APIKeyID: keyID}, start, now, true)
 	if ok && err == nil {
 		// The builder assigns $2 to the raw upper endpoint; changing that argument
 		// includes future raw records while keeping independently resolved rollup
@@ -117,7 +120,7 @@ func (r *Store) openEndedAPIKeyAnalytics(ctx context.Context, keyID int64, start
 func (r *Store) scanAPIKeyAnalytics(ctx context.Context, query usageAnalyticsQuery, dest ...any) error {
 	// NULLIF makes an empty measured-duration count produce SQL NULL, then
 	// COALESCE supplies the zero average expected by dashboard consumers.
-	return scanSingleRow(ctx, r.sql, query.cte+` SELECT
+	return infrapostgres.ScanSingleRow(ctx, r.sql, query.cte+` SELECT
 		COALESCE(SUM(total_requests), 0), COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0),
 		COALESCE(SUM(cache_creation_tokens), 0), COALESCE(SUM(cache_read_tokens), 0),
 		COALESCE(SUM(total_cost), 0), COALESCE(SUM(actual_cost), 0),

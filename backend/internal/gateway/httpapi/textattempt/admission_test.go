@@ -17,6 +17,7 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
@@ -62,7 +63,7 @@ func TestMessagesAttemptBridge_ClientDisconnectSkipsFallback(t *testing.T) {
 			c:                       c,
 			reqLog:                  zap.NewNop(),
 			streamStarted:           &streamStarted,
-			provider:                gatewayprovider.NewExecutionProvider(&provider.Record{ID: 7, Name: "anthropic", Platform: provider.PlatformAnthropic}),
+			provider:                gatewayprovider.NewExecutionProvider(&provider.Record{ID: 7, Name: "anthropic", Platform: capability.PlatformAnthropic}),
 			writerSizeBeforeForward: gatewayhttp.HeartbeatAdjustedWrittenSize(c),
 		}
 
@@ -94,7 +95,7 @@ func TestMessagesAttemptBridge_FeedbackHygieneDedupAndStickyRebind(t *testing.T)
 	target := gatewayprovider.NewExecutionProvider(&provider.Record{
 		ID:       7702,
 		Name:     "healthy-peer",
-		Platform: provider.PlatformAnthropic,
+		Platform: capability.PlatformAnthropic,
 	})
 	selection := &gatewayprovider.SelectionResult{
 		Provider:              target,

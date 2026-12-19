@@ -13,7 +13,6 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/provider"
-	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
 // WebSearchCalls selects a dedicated per-call calculation before token
@@ -35,7 +34,7 @@ func TestCalculateWebSearchCostDefaultAndOverride(t *testing.T) {
 	// rate multiplication rounding.
 	require.InDelta(t, 0.01, cost.TotalCost, 1e-12)
 	require.InDelta(t, 0.01, cost.ActualCost, 1e-12)
-	require.Equal(t, string(routing.BillingModePerRequest), cost.BillingMode)
+	require.Equal(t, string(pricing.BillingModePerRequest), cost.BillingMode)
 
 	// Apply the configured price and group multiplier.
 	cost = s.CalculateWebSearchCost(1, testPtrFloat64(0.02), 2.5)
@@ -80,7 +79,7 @@ func TestCalculateOpenAIRecordUsageCostWebSearchPerCall(t *testing.T) {
 	result := &gatewayexecution.Observation{ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.6-sol", UpstreamModel: "gpt-5.6-sol"}, ToolResult: gatewayexecution.ToolResult{WebSearchCalls: 1}}
 	cost, err := svc.CalculateOpenAIRecordUsageCostAt(context.Background(), gatewaycapture.ProjectOpenAICompletionResult(result, nil), apiKey, []string{"gpt-5.6-sol"}, 3.0, 1.0, 1.0, 2.0, pricing.UsageTokens{}, "", time.Time{})
 	require.NoError(t, err)
-	require.Equal(t, string(routing.BillingModePerRequest), cost.BillingMode)
+	require.Equal(t, string(pricing.BillingModePerRequest), cost.BillingMode)
 	// Search-operation USD totals allow absolute tolerances for
 	// rate multiplication rounding.
 	require.InDelta(t, 0.01, cost.TotalCost, 1e-12)

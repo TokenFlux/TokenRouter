@@ -17,11 +17,12 @@ const (
 
 	// Only explicitly published value packages are shared. DTOs and arbitrary
 	// children of these packages remain private.
-	sharedContracts = `billing/pricing egress/urlpolicy identity/contact moderation/contract notification/contract
-		provider/modelrules routing/accessview routing/capability routing/modelmap scheduler/policy search/contract site/content`
+	sharedContracts = `billing/pricing egress/urlpolicy gateway/clientmeta identity/contact moderation/contract notification/contract
+		provider/modelrules routing/accessview routing/capability routing/modelmap scheduler/policy search/contract site/content
+		upstream/usageview`
 
 	gatewayFormats = "protocol protocol/anthropic protocol/convert protocol/ir protocol/openai protocol/wirejson upstream"
-	gatewayWire    = gatewayFormats + ` protocol/codec/generatecontent protocol/codec/images protocol/gemini protocol/google protocol/sse protocol/systemone
+	gatewayWire    = gatewayFormats + ` protocol/codec/generatecontent protocol/codec/images protocol/gemini protocol/google protocol/grok protocol/sse protocol/systemone
 		upstream/anthropic upstream/antigravity upstream/gemini upstream/grok upstream/openai upstream/qoder`
 	gatewayServices = "apikey billing egress egress/provider modelcatalog moderation ops provider provider/provider routing scheduler"
 )
@@ -90,9 +91,11 @@ var (
 		"billing/httpapi":       {Production: "idempotency/httpapi server/middleware"},
 		"billing/postgres":      {Tests: "testutil/sqlite"},
 		"billing/testkit":       {Production: "gateway/provider gateway/provider/modelidentity modelcatalog/provider routing routing/testkit"},
-		"creative":              {Production: "gateway/image protocol upstream", Tests: "apikey billing/testkit config gateway/completion gateway/provider/modelidentity identity modelcatalog/testkit moderation provider provider/provider"},
-		"creative/postgres":     {Production: "billing"},
+		"creative":              {Production: "gateway/image protocol protocol/codec/images upstream", Tests: "apikey billing/testkit config gateway/completion gateway/provider/modelidentity identity modelcatalog/testkit moderation provider provider/provider"},
+		"creative/httpapi":      {Production: "gateway/image"},
+		"creative/postgres":     {Production: "billing", Tests: "gateway/image"},
 		"creative/provider":     {Production: "routing", Tests: "gateway/image"},
+		"creative/rediscache":   {Production: "gateway/image"},
 		"egress":                {Tests: "billing"},
 		"egress/httpapi":        {Production: "idempotency/httpapi provider/transfer", Tests: "billing"},
 		"identity":              {Tests: "billing/postgres config notification notification/smtp promotion scheduler site"},
@@ -117,31 +120,31 @@ var (
 		"promotion/httpapi":     {Production: "idempotency/httpapi identity identity/httpapi/dto"},
 		"promotion/postgres":    {Production: "billing identity"},
 		"provider": {
-			Production: "infra/lease protocol protocol/anthropic protocol/gemini protocol/google protocol/grok protocol/openai upstream/usageview",
+			Production: "infra/lease protocol protocol/anthropic protocol/gemini protocol/google protocol/grok protocol/openai",
 			Tests:      "config infra/timingwheel modelcatalog ops routing server/httpx upstream/antigravity upstream/grok upstream/openai",
 		},
 		"provider/httpapi": {
 			Production: "idempotency idempotency/httpapi protocol/openai protocol/systemone routing usage",
 			Tests: `billing egress egress/provider gateway gateway/failover idempotency/testkit infra/httpclient/tlsfingerprint modelcatalog
-			protocol protocol/grok routing/provider upstream upstream/anthropic upstream/antigravity upstream/grok upstream/openai upstream/qoder`,
+			protocol protocol/anthropic protocol/grok routing/provider upstream upstream/anthropic upstream/antigravity upstream/grok upstream/openai upstream/qoder`,
 		},
-		"provider/postgres": {Production: "egress"},
+		"provider/postgres": {Production: "billing egress"},
 		"provider/provider": {
-			Production: `billing egress egress/provider modelcatalog protocol protocol/convert protocol/google protocol/ir protocol/openai
+			Production: `billing egress egress/provider modelcatalog protocol protocol/anthropic protocol/convert protocol/gemini protocol/google protocol/grok protocol/ir protocol/openai
 			protocol/qoder protocol/sse protocol/systemone routing scheduler upstream upstream/anthropic upstream/anthropic/oauth upstream/antigravity
 			upstream/bedrock upstream/deepseek upstream/gemini upstream/gemini/codeassist upstream/grok upstream/jev upstream/kimi upstream/minimax
 			upstream/ollama upstream/openai upstream/opencode upstream/qoder upstream/usagecontract upstream/usageprovider upstream/vertex upstream/zhipu usage`,
-			Tests: "gateway gateway/failover gateway/requeststate gateway/session modelcatalog/testkit protocol/anthropic protocol/gemini protocol/grok server/httpx settings upstream/usageview",
+			Tests: "gateway gateway/failover gateway/requeststate gateway/session modelcatalog/testkit server/httpx settings",
 		},
-		"routing":                 {Production: "protocol", Tests: "apikey billing billing/testkit gateway/provider gateway/provider/modelidentity modelcatalog/provider modelcatalog/testkit provider/provider scheduler server/httpx"},
+		"routing":                 {Production: "protocol", Tests: "apikey billing billing/testkit gateway/provider gateway/provider/modelidentity modelcatalog/provider modelcatalog/testkit protocol/openai provider/provider scheduler server/httpx"},
 		"routing/httpapi":         {Production: "apikey/httpapi/dto billing idempotency idempotency/httpapi modelcatalog protocol provider", Tests: "apikey idempotency/testkit"},
 		"routing/postgres":        {Tests: "modelcatalog"},
 		"routing/provider":        {Production: "modelcatalog"},
-		"scheduler/rediscache":    {Production: "egress provider", Tests: "billing protocol provider/provider"},
+		"scheduler/rediscache":    {Production: "egress provider", Tests: "billing protocol protocol/openai provider/provider"},
 		"search/provider":         {Tests: "testutil/rediscontainer"},
 		"settings/preaggregation": {Tests: "ops"},
 		"settings/composite":      {Production: "gateway/promptpolicy gateway/ws server/runtimeconfig"},
-		"settings/httpapi":        {Production: "billing billing/httpapi creative gateway/clientmeta gateway/promptpolicy identity identity/authconfig identity/httpapi identity/httpapi/dto notification payment promotion provider site site/httpapi/dto usage", Tests: "ops"},
+		"settings/httpapi":        {Production: "billing billing/httpapi creative gateway/promptpolicy identity identity/authconfig identity/httpapi identity/httpapi/dto notification payment promotion provider site site/httpapi/dto usage", Tests: "ops"},
 		"settings/testkit": {Production: `billing config gateway gateway/admission gateway/promptpolicy gateway/testkit identity identity/provider promotion provider
 			scheduler server/runtimeconfig site team upstream/anthropic upstream/antigravity upstream/grok usage`},
 		"team":          {Tests: "apikey notification notification/smtp notification/testkit site"},
@@ -167,7 +170,8 @@ var (
 		"gateway/admission":     {Tests: "identity"},
 		"gateway/completion":    {Tests: "billing/testkit identity modelcatalog/provider routing/testkit"},
 		"gateway/conversation":  {Production: "protocol/sse"},
-		"gateway/session":       {Tests: "protocol/sse"},
+		"gateway/image":         {Production: "protocol/codec/images"},
+		"gateway/session":       {Production: "protocol/grok", Tests: "protocol/sse"},
 		"gateway/tokenestimate": {Tests: "protocol/testkit"},
 		"gateway/video":         {Tests: "testutil/rediscontainer"},
 	}

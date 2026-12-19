@@ -62,22 +62,6 @@ func EnsureOpenAIResponsesImageGenerationTool(reqBody map[string]any) bool {
 	return openai.EnsureOpenAIResponsesImageGenerationTool(reqBody) != nil
 }
 
-// EnsureOpenAIResponsesImageGenerationToolChoiceAuto adds auto selection for a
-// hosted image tool when tool_choice is absent. Client image functions,
-// and existing choices retain their configuration; the request map is mutated
-// on success.
-func EnsureOpenAIResponsesImageGenerationToolChoiceAuto(reqBody map[string]any) bool {
-	return openai.EnsureOpenAIResponsesImageGenerationToolChoiceAuto(reqBody)
-}
-
-// ApplyCodexImageGenerationBridgeInstructions adds hosted-image guidance to
-// eligible requests and reports modification. Existing bridge
-// markers, client image functions, or absent image tools retain current
-// instructions.
-func ApplyCodexImageGenerationBridgeInstructions(reqBody map[string]any) bool {
-	return openai.ApplyCodexImageGenerationBridgeInstructions(reqBody)
-}
-
 // ApplyCodexClientMetadata fills missing installation metadata from the
 // provider device ID. Nil targets return false; the upstream helper retains
 // existing nonblank IDs and declines unsupported metadata shapes.

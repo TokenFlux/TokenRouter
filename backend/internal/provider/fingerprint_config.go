@@ -2,6 +2,8 @@ package provider
 
 import (
 	"strings"
+
+	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 )
 
 // fingerprint_config.go parses Codex fingerprint modes and checks whether
@@ -23,10 +25,10 @@ import (
 const (
 	// CodexFingerprintOff passes client identifiers through unchanged.
 	// This is the default until an administrator enables a fingerprint mode.
-	CodexFingerprintOff CodexFingerprintMode = "off"
+	CodexFingerprintOff CodexFingerprintMode = protocolopenai.CodexFingerprintOff
 	// CodexFingerprintDevice gives installation_id a stable provider-specific value.
 	// Client sessions remain distinct under the shared installation.
-	CodexFingerprintDevice CodexFingerprintMode = "device"
+	CodexFingerprintDevice CodexFingerprintMode = protocolopenai.CodexFingerprintDevice
 	// CodexFingerprintSession gives installation_id and session_id stable
 	// provider-specific values.
 	// It derives thread_id from the client session ID, or uses the provider

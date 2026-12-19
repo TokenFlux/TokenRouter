@@ -13,6 +13,7 @@ import (
 	"github.com/lib/pq"
 	"github.com/stretchr/testify/require"
 
+	infrapostgres "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	"github.com/TokenFlux/TokenRouter/internal/settings/preaggregation"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
@@ -28,7 +29,7 @@ import (
 // it to simulate lib/pq statement-cancellation errors after a child context
 // deadline expires without altering production store code.
 type groupModelMetricsInterceptExecutor struct {
-	base    sqlExecutor                                                                   // fallback SQL executor
+	base    infrapostgres.Executor                                                        // fallback SQL executor
 	onQuery func(ctx context.Context, query string, args ...any) (*sql.Rows, error, bool) // optional query hook
 }
 
@@ -60,7 +61,7 @@ func groupModelMetricsTestColumns() []string {
 
 // newEnabledGroupModelMetricsStore builds a Store with usage pre-aggregation
 // enabled for hybrid rollup-and-edge unit tests.
-func newEnabledGroupModelMetricsStore(exec sqlExecutor) *Store {
+func newEnabledGroupModelMetricsStore(exec infrapostgres.Executor) *Store {
 	return &Store{
 		sql: exec,
 		preAggregation: preaggregation.NewPreAggregationSettingsService(nil, &preaggregation.Options{

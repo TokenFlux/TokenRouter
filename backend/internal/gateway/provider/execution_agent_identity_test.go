@@ -68,7 +68,7 @@ func TestEnsureAgentIdentityTaskPersistsAndRedactsCredentials(t *testing.T) {
 
 	repo := &agentIdentityCredentialsRepo{}
 	provider := &ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 7, Type: capability.ProviderTypeOAuth, Platform: capability.PlatformOpenAI, Credentials: map[string]any{
-		"auth_mode":          providercore.OpenAIAuthModeAgentIdentity,
+		"auth_mode":          capability.OpenAIAuthModeAgentIdentity,
 		"agent_runtime_id":   key.RuntimeID,
 		"agent_private_key":  privateKey,
 		"chatgpt_account_id": "provider-test",
@@ -94,7 +94,7 @@ func TestEnsureAgentIdentityTaskPersistsAndRedactsCredentials(t *testing.T) {
 func TestEnsureAgentIdentityTaskSharesLockAcrossServicesForSameProvider(t *testing.T) {
 	key, privateKey := newTestAgentIdentityKey(t)
 	provider := &ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 9001, Type: capability.ProviderTypeOAuth, Platform: capability.PlatformOpenAI, Credentials: map[string]any{
-		"auth_mode":         providercore.OpenAIAuthModeAgentIdentity,
+		"auth_mode":         capability.OpenAIAuthModeAgentIdentity,
 		"agent_runtime_id":  key.RuntimeID,
 		"agent_private_key": privateKey,
 	}}}

@@ -30,12 +30,8 @@ import (
 // large fields. Existing malformed embedded metadata is left untouched rather
 // than treated as a usable identity object.
 
-// Provider identity constants version the stable namespace derivation and name
-// embedded turn metadata shared by HTTP and WebSocket request identity handling.
-const (
-	codexProviderIdentityNamespaceVersion = "v1"
-	WSTurnMetadataHeader                  = clientmeta.CodexTurnMetadataHeader
-)
+// codexProviderIdentityNamespaceVersion versions the stable namespace derivation.
+const codexProviderIdentityNamespaceVersion = "v1"
 
 // codexProviderIdentityFields maps known identity spellings to separate derivation
 // kinds so equivalent session aliases share a hash domain while unrelated IDs remain distinct.

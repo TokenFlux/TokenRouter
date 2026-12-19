@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // gemini_quota_policy.go assembles Gemini quota policies from tier defaults
@@ -267,7 +269,7 @@ func (s *GeminiQuotaService) Policy(ctx context.Context) *GeminiQuotaPolicy {
 // are unavailable; Policy supplies defaults or cached overrides for applicable
 // records.
 func (s *GeminiQuotaService) QuotaForProvider(ctx context.Context, provider *Record) (GeminiQuota, bool) {
-	if provider == nil || provider.Platform != PlatformGemini {
+	if provider == nil || provider.Platform != capability.PlatformGemini {
 		return GeminiQuota{}, false
 	}
 
@@ -294,7 +296,7 @@ func (s *GeminiQuotaService) CooldownForTier(ctx context.Context, tierID string)
 // minutes. Nil service/record, another platform, third-party records, or an
 // unresolved key use that fallback before any settings read.
 func (s *GeminiQuotaService) CooldownForProvider(ctx context.Context, provider *Record) time.Duration {
-	if s == nil || provider == nil || provider.Platform != PlatformGemini {
+	if s == nil || provider == nil || provider.Platform != capability.PlatformGemini {
 		return 5 * time.Minute
 	}
 	tierKey := GeminiQuotaTierKeyForProvider(provider)
@@ -550,7 +552,7 @@ func GeminiCooldownForTier(tierID string) time.Duration {
 // non-OAuth types, allowing recognized tiers through unknown-variant filtering
 // but selecting AI Studio when tier is unresolved.
 func GeminiQuotaTierKeyForProvider(provider *Record) string {
-	if provider == nil || provider.Platform != PlatformGemini {
+	if provider == nil || provider.Platform != capability.PlatformGemini {
 		return ""
 	}
 	// Third-party providers have no Google tier, so local Google quota estimates

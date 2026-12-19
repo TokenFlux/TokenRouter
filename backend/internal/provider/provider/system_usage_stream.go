@@ -9,8 +9,8 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
-	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/deepseek"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
@@ -49,7 +49,7 @@ type systemUsageObserver struct {
 	seenOutput    bool                // explicit valid output count observed
 	seenUsage     bool                // explicit usage counters were observed
 	openAI        bool                // input includes cache subcategories
-	tokens        upstream.TokenUsage // latest normalized protocol counters
+	tokens        protocol.TokenUsage // latest normalized protocol counters
 	imageInput    int                 // observed image input subset
 	servedQuality string              // Quality explicitly observed on a media receipt.
 	imageCount    int                 // observed completed image quantity
@@ -293,7 +293,7 @@ func (o *systemUsageObserver) frame(raw []byte) {
 		// Complete hosted-image usage replaces the carrier model observation as
 		// one unit, matching normal image forwarding without mixing token records.
 		if imageUsage, ok := upstreamopenai.OpenAIImagesToolUsageFromGJSON(data.Get("response.tool_usage.image_gen")); ok {
-			o.tokens = upstream.TokenUsage{InputTokens: imageUsage.InputTokens, OutputTokens: imageUsage.OutputTokens, ImageOutputTokens: imageUsage.ImageOutputTokens}
+			o.tokens = protocol.TokenUsage{InputTokens: imageUsage.InputTokens, OutputTokens: imageUsage.OutputTokens, ImageOutputTokens: imageUsage.ImageOutputTokens}
 			o.imageInput = imageUsage.ImageInputTokens
 			o.seenUsage, o.seenInput, o.seenOutput, o.openAI = true, true, true, true
 		}

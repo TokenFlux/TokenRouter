@@ -37,6 +37,7 @@ import (
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
@@ -2055,7 +2056,7 @@ func TestOpenAIStreamingTimeoutTiming(t *testing.T) {
 					go func() { _, _ = io.WriteString(pw, tt.prefix) }()
 					resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: pr}
 					timing.ObserveResponse(timing.BeginHTTPTrace(c.Request.Context()), resp)
-					target := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 1, Platform: providercore.PlatformOpenAI}}
+					target := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 1, Platform: capability.PlatformOpenAI}}
 					result, err := svc.Output.ReadStreamObservation(c.Request.Context(), resp, c, target, time.Now(), "model", "model", "")
 					require.ErrorContains(t, err, "stream data interval timeout")
 					require.NotNil(t, result)
@@ -3695,7 +3696,7 @@ func TestOpenAIResponsesTTFTStartsAtCompletedImage(t *testing.T) {
 // created and empty reasoning metadata before expiry. It checks safe typed
 // recovery, absent client body and eventual local writer exit.
 func TestOpenAINativeMetadataDoesNotDisarmFirstOutputTimeout(t *testing.T) {
-	svc := newResponsesFixture(responsesFixtureInputs{readers: newHTTPReadersFixture(&gatewaytestkit.FastPolicySettingsRepo{Values: map[string]string{gateway.SettingKeyTTFTMode: gateway.TTFTModeFirstOutput}}, nil), options: &responsesFixtureOptions{Response: OpenAIResponseOptions{MaxLineSize: OpenAIResponseDefaultMaxLineSize, OpenAIFirstOutputTimeoutSeconds: 1}}})
+	svc := newResponsesFixture(responsesFixtureInputs{readers: newHTTPReadersFixture(&gatewaytestkit.FastPolicySettingsRepo{Values: map[string]string{gateway.SettingKeyTTFTMode: timing.FirstOutput}}, nil), options: &responsesFixtureOptions{Response: OpenAIResponseOptions{MaxLineSize: OpenAIResponseDefaultMaxLineSize, OpenAIFirstOutputTimeoutSeconds: 1}}})
 	reader, writer := io.Pipe()
 	writerDone := make(chan struct{})
 	// Send only created and empty-reasoning metadata, then keep EOF unavailable
@@ -3745,7 +3746,7 @@ func TestOpenAINativeMetadataDoesNotDisarmFirstOutputTimeout(t *testing.T) {
 func runSyntheticVisibleTTFTStream(t *testing.T, passthrough bool, visibleDelay time.Duration, timeoutSeconds int, visibleEvent string) *timing.Performance {
 	t.Helper()
 
-	svc := newResponsesFixture(responsesFixtureInputs{readers: newHTTPReadersFixture(&gatewaytestkit.FastPolicySettingsRepo{Values: map[string]string{gateway.SettingKeyTTFTMode: gateway.TTFTModeFirstOutput}}, nil), options: &responsesFixtureOptions{Response: OpenAIResponseOptions{MaxLineSize: OpenAIResponseDefaultMaxLineSize, OpenAIFirstOutputTimeoutSeconds: timeoutSeconds}}})
+	svc := newResponsesFixture(responsesFixtureInputs{readers: newHTTPReadersFixture(&gatewaytestkit.FastPolicySettingsRepo{Values: map[string]string{gateway.SettingKeyTTFTMode: timing.FirstOutput}}, nil), options: &responsesFixtureOptions{Response: OpenAIResponseOptions{MaxLineSize: OpenAIResponseDefaultMaxLineSize, OpenAIFirstOutputTimeoutSeconds: timeoutSeconds}}})
 	reader, writer := io.Pipe()
 	writerDone := make(chan struct{})
 	// Publish metadata before delaying visible output, then send terminal usage.
@@ -3838,7 +3839,7 @@ func selectionDiagnosticForStreamTest(t *testing.T, source *OpenAIResponsesExecu
 	copy.Record.Status = "active"
 	copy.Record.Schedulable = true
 	copy.Record.GroupIDs = []int64{1}
-	projection := streamSelectionDiagnosticSource{value: copy, group: routing.Group{ID: 1, Status: "active", Hydrated: true, SchedulerType: routing.GroupSchedulerTypeAdvanced}}
+	projection := streamSelectionDiagnosticSource{value: copy, group: routing.Group{ID: 1, Status: "active", Hydrated: true, SchedulerType: accessview.GroupSchedulerTypeAdvanced}}
 	parameters := scheduler.NewParameters(scheduler.NewSettingsRuntime(scheduler.Diagnostics{}), nil, scheduler.DefaultParameters())
 	choices := selectionadapter.NewCompatible(selectionadapter.CompatibleDependencies{Responses: source.Lineage.Store, RuntimeBlocks: source.Output.Health.Runtime, ModelTransient: source.Output.Health.ModelTransient, ProxyCircuit: source.Output.ProxyCircuit}, selectionadapter.DefaultOptions())
 	diagnostic := selectionadapter.NewDiagnostics(projection, selectionadapter.Shared{Parameters: parameters}, nil, choices)
@@ -3863,7 +3864,7 @@ func TestStreamSinkDoesNotClaimOwnershipAfterRacingHeartbeat(t *testing.T) {
 		require.True(t, ok)
 		writer.openHeaderWait(c.Request.Context())
 		output := upstreamcore.NewOutputContext(fixture.Output.streamSink(c, target))
-		output.Writer.Header().Set(CodexTurnStateHeader, "undelivered-state")
+		output.Writer.Header().Set(protocolopenai.CodexTurnStateHeader, "undelivered-state")
 		require.False(t, output.Writer.Written())
 		// The reader can be preempted after checking Written and before applying headers.
 		// Advance the heartbeat now to exercise that otherwise tiny scheduling window.
@@ -3873,7 +3874,7 @@ func TestStreamSinkDoesNotClaimOwnershipAfterRacingHeartbeat(t *testing.T) {
 		require.NoError(t, err)
 		_, known := origins.Owner("7\x00staged-race")
 		require.False(t, known, "undelivered header must not claim provider ownership")
-		require.Empty(t, rec.Header().Get(CodexTurnStateHeader))
+		require.Empty(t, rec.Header().Get(protocolopenai.CodexTurnStateHeader))
 	})
 }
 
@@ -3889,13 +3890,13 @@ func TestStreamSinkRecordsAppliedHeaderOwnership(t *testing.T) {
 		fixture.Output.Turns = &CodexTurnStateHeaders{Origins: origins}
 		target := &gatewayprovider.ExecutionProvider{Record: providercore.Record{ID: 42, Platform: capability.PlatformOpenAI}}
 		output := upstreamcore.NewOutputContext(fixture.Output.streamSink(c, target))
-		output.Writer.Header().Set(CodexTurnStateHeader, "delivered-state")
+		output.Writer.Header().Set(protocolopenai.CodexTurnStateHeader, "delivered-state")
 		_, err := output.Writer.Write([]byte("data: {}\n\n"))
 		require.NoError(t, err)
 		owner, known := origins.Owner("7\x00applied-header")
 		require.True(t, known)
 		require.Equal(t, int64(42), owner)
-		require.Equal(t, "delivered-state", rec.Result().Header.Get(CodexTurnStateHeader))
+		require.Equal(t, "delivered-state", rec.Result().Header.Get(protocolopenai.CodexTurnStateHeader))
 	})
 }
 

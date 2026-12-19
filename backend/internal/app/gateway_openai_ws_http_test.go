@@ -43,6 +43,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	opscore "github.com/TokenFlux/TokenRouter/internal/ops"
 	opsprovider "github.com/TokenFlux/TokenRouter/internal/ops/provider"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -1712,7 +1713,7 @@ func (r *wsTurnGroups) GetByIDLite(context.Context, int64) (*routing.Group, erro
 	value := r.group
 	// Copy protocol storage before unlocking so later permission replacement cannot
 	// alter the allowed-protocol view already returned for an earlier authentication lookup.
-	value.AllowedProtocols = append([]capability.ProtocolID(nil), r.group.AllowedProtocols...)
+	value.AllowedProtocols = append([]protocol.ProtocolID(nil), r.group.AllowedProtocols...)
 	return &value, nil
 }
 
@@ -1725,7 +1726,7 @@ func (r *wsTurnGroups) revokeWS() {
 	defer r.mu.Unlock()
 	// Keep HTTP Responses permission while removing WebSocket permission under
 	// the same lock used by lookups, isolating revocation to the follow-up protocol.
-	r.group.AllowedProtocols = []capability.ProtocolID{capability.ProtocolOpenAIResponses}
+	r.group.AllowedProtocols = []protocol.ProtocolID{protocol.ProtocolOpenAIResponses}
 }
 
 // newOpenAIWSPassthroughHandlerHarness opens a Responses WebSocket backed by a
@@ -1806,7 +1807,7 @@ func newOpenAIWSPassthroughHandlerHarness(t *testing.T, upstreamURL string) *ope
 		GroupID: &groupID,
 		User:    &identity.User{ID: 1751, Status: billing.StatusActive},
 	}
-	apiKey.Group = &routing.Group{ID: groupID, Status: "active", AllowedProtocols: []capability.ProtocolID{capability.ProtocolResponsesWebSocket}}
+	apiKey.Group = &routing.Group{ID: groupID, Status: "active", AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolResponsesWebSocket}}
 	keys := &wsTurnKeys{key: apikey.CopyAPIKey(apiKey)}
 	groups := &wsTurnGroups{group: *apiKey.Group}
 	keyService := testkit.NewService(keys, nil, groups, nil, nil, nil, nil)
@@ -2390,7 +2391,7 @@ func TestOpenAIResponsesWebSocket_BidirectionalContinuationWithHTTP(t *testing.T
 	group := &routing.Group{
 		ID:               groupID,
 		Status:           billing.StatusActive,
-		AllowedProtocols: []capability.ProtocolID{capability.ProtocolOpenAIResponses, capability.ProtocolResponsesWebSocket},
+		AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses, protocol.ProtocolResponsesWebSocket},
 	}
 	userAKey := &apikey.APIKey{
 		ID:      1861,
@@ -2529,7 +2530,7 @@ func TestOpenAIResponsesWebSocket_LocalWarmupBindsOwnerWithoutProviderAffinity(t
 			Credentials: map[string]any{
 				"api_key":            "sk-bridge",
 				"base_url":           upstream.URL + "/v1",
-				"upstream_protocols": []string{string(capability.ProtocolOpenAIResponses)},
+				"upstream_protocols": []string{string(protocol.ProtocolOpenAIResponses)},
 			},
 		},
 	}
@@ -2561,9 +2562,9 @@ func TestOpenAIResponsesWebSocket_LocalWarmupBindsOwnerWithoutProviderAffinity(t
 		ID:               groupID,
 		Hydrated:         true,
 		Status:           billing.StatusActive,
-		AllowedProtocols: []capability.ProtocolID{capability.ProtocolOpenAIResponses, capability.ProtocolResponsesWebSocket},
-		ProtocolFallbacks: map[capability.ProtocolID][]capability.ProtocolID{
-			capability.ProtocolResponsesWebSocket: {capability.ProtocolOpenAIResponses},
+		AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses, protocol.ProtocolResponsesWebSocket},
+		ProtocolFallbacks: map[protocol.ProtocolID][]protocol.ProtocolID{
+			protocol.ProtocolResponsesWebSocket: {protocol.ProtocolOpenAIResponses},
 		},
 	}
 	userAKey := &apikey.APIKey{
@@ -2603,7 +2604,7 @@ func TestOpenAIResponsesWebSocket_LocalWarmupBindsOwnerWithoutProviderAffinity(t
 		if c.GetHeader("X-Test-User") == "B" {
 			activeKey = userBKey
 		}
-		c.Request = c.Request.WithContext(requeststate.WithClientProtocol(c.Request.Context(), capability.ProtocolResponsesWebSocket))
+		c.Request = c.Request.WithContext(requeststate.WithClientProtocol(c.Request.Context(), protocol.ProtocolResponsesWebSocket))
 		c.Set(string(keyhttp.ContextKeyAPIKey), activeKey)
 		c.Set(string(authctx.ContextKeyUser), authctx.AuthSubject{UserID: activeKey.UserID, Concurrency: 2})
 		c.Next()

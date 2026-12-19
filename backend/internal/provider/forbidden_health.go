@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // forbidden_health.go applies forbidden-response cooldowns and escalates
@@ -133,7 +135,7 @@ func (s *HealthService) ApplyForbidden(ctx context.Context, provider *Record, ms
 	// separate from the counter's first-increment counting window.
 	until := s.options.Now().Add(time.Duration(cooldownMinutes) * time.Minute)
 	platformLabel := "OpenAI"
-	if provider.Platform != PlatformOpenAI {
+	if provider.Platform != capability.PlatformOpenAI {
 		platformLabel = provider.Platform
 	}
 	reason := fmt.Sprintf("%s 403 temporary cooldown: %s", platformLabel, msg)

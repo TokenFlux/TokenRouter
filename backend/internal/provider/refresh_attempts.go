@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // refresh_attempts.go runs bounded credential refresh attempts and classifies
@@ -394,7 +395,7 @@ func (s RefreshAttempts) Run(
 			// Keep token invalidation outcome separate from durable blocking so Grok
 			// reconciliation can report a partially completed permanent-failure action.
 			cacheInvalidationFailed := false
-			if provider.Type == ProviderTypeOAuth && (!isGrokOAuth || persistentlyBlocked) {
+			if provider.Type == capability.ProviderTypeOAuth && (!isGrokOAuth || persistentlyBlocked) {
 				if s.Invalidate == nil {
 					cacheInvalidationFailed = true
 				} else if invalidateErr := s.Invalidate(ctx, provider); invalidateErr != nil {

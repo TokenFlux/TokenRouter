@@ -29,10 +29,6 @@ import (
 // configuration and observations are serialized except for the explicitly
 // synchronized regression helpers.
 
-// SettingKeyPreAggregationSettings names the persisted pre-aggregation JSON
-// key used by runtime configuration fixture reads.
-const SettingKeyPreAggregationSettings = p.SettingKeyPreAggregationSettings
-
 // blockingAggregation holds one repair query and records whether its runtime
 // context was canceled.
 type blockingAggregation struct {
@@ -108,20 +104,12 @@ type usageAnalyticsAggregationRepoTestStub struct {
 	dailyCallback  func(context.Context, time.Time, time.Time) error // optional daily outcome injection callback
 }
 
-type (
-	// PreAggregationUsageSettings names runtime usage settings used by
-	// aggregation configuration fixtures.
-	PreAggregationUsageSettings = p.PreAggregationUsageSettings
-	// PreAggregationOpsSettings names runtime Ops settings included in
-	// aggregation configuration fixtures.
-	PreAggregationOpsSettings = p.PreAggregationOpsSettings
-	// runtimeSettingRepoStub stores configuration text under a mutex for runtime
-	// setting tests.
-	runtimeSettingRepoStub struct {
-		mu     sync.Mutex        // fixture setting map access mutex
-		values map[string]string // configured persisted setting text map
-	}
-)
+// runtimeSettingRepoStub stores configuration text under a mutex for runtime
+// setting tests.
+type runtimeSettingRepoStub struct {
+	mu     sync.Mutex        // fixture setting map access mutex
+	values map[string]string // configured persisted setting text map
+}
 
 // modelMetricsAggregationRepoTestStub extends usageAnalyticsAggregationRepoTestStub
 // with configurable hourly group-model metrics backfill behavior.
@@ -425,7 +413,7 @@ func TestDashboardAggregationService_RunScheduledAggregation_EpochUsesLiveLookba
 func TestDashboardAggregationServiceRuntimeDisabledStopsWrites(t *testing.T) {
 	repo := &dashboardAggregationRepoTestStub{watermark: time.Unix(0, 0).UTC()}
 	settingRepo := newRuntimeSettingRepoStub()
-	settingRepo.values[SettingKeyPreAggregationSettings] = `{"usage":{"enabled":false,"interval_seconds":60},"ops":{"enabled":true}}`
+	settingRepo.values[p.SettingKeyPreAggregationSettings] = `{"usage":{"enabled":false,"interval_seconds":60},"ops":{"enabled":true}}`
 	cfg := &Options{DashboardAgg: DashboardAggregationConfig{Enabled: true, IntervalSeconds: 60}}
 	settings := NewPreAggregationSettingsService(settingRepo, cfg)
 	svc := NewDashboardAggregationService(repo, nil, cfg)
@@ -447,7 +435,7 @@ func TestDashboardAggregationServiceRuntimeDisabledRunsMaintenance(t *testing.T)
 	t.Run("runs once then throttles under singleton lease", func(t *testing.T) {
 		repo := &dashboardAggregationRepoTestStub{watermark: time.Unix(0, 0).UTC()}
 		settingRepo := newRuntimeSettingRepoStub()
-		settingRepo.values[SettingKeyPreAggregationSettings] = `{"usage":{"enabled":false,"interval_seconds":60},"ops":{"enabled":true}}`
+		settingRepo.values[p.SettingKeyPreAggregationSettings] = `{"usage":{"enabled":false,"interval_seconds":60},"ops":{"enabled":true}}`
 		cfg := &Options{DashboardAgg: DashboardAggregationConfig{
 			Enabled:         true,
 			IntervalSeconds: 60,
@@ -482,7 +470,7 @@ func TestDashboardAggregationServiceRuntimeDisabledRunsMaintenance(t *testing.T)
 	t.Run("skips work when singleton lease is contended", func(t *testing.T) {
 		repo := &dashboardAggregationRepoTestStub{}
 		settingRepo := newRuntimeSettingRepoStub()
-		settingRepo.values[SettingKeyPreAggregationSettings] = `{"usage":{"enabled":false,"interval_seconds":60},"ops":{"enabled":true}}`
+		settingRepo.values[p.SettingKeyPreAggregationSettings] = `{"usage":{"enabled":false,"interval_seconds":60},"ops":{"enabled":true}}`
 		cfg := &Options{DashboardAgg: DashboardAggregationConfig{Enabled: true, IntervalSeconds: 60}}
 		svc := NewDashboardAggregationService(repo, nil, cfg)
 		svc.SetPreAggregationSettings(NewPreAggregationSettingsService(settingRepo, cfg))
@@ -499,7 +487,7 @@ func TestDashboardAggregationServiceRuntimeDisabledRunsMaintenance(t *testing.T)
 	t.Run("retries failed partition check without repeating succeeded retention", func(t *testing.T) {
 		repo := &dashboardAggregationRepoTestStub{ensurePartitionErr: errors.New("partition lock timeout")}
 		settingRepo := newRuntimeSettingRepoStub()
-		settingRepo.values[SettingKeyPreAggregationSettings] = `{"usage":{"enabled":false,"interval_seconds":60},"ops":{"enabled":true}}`
+		settingRepo.values[p.SettingKeyPreAggregationSettings] = `{"usage":{"enabled":false,"interval_seconds":60},"ops":{"enabled":true}}`
 		cfg := &Options{DashboardAgg: DashboardAggregationConfig{Enabled: true, IntervalSeconds: 60}}
 		svc := NewDashboardAggregationService(repo, nil, cfg)
 		svc.SetPreAggregationSettings(NewPreAggregationSettingsService(settingRepo, cfg))
@@ -552,7 +540,7 @@ func TestDashboardAggregationServiceRuntimeEnableTriggersImmediately(t *testing.
 		aggregateStarted: make(chan struct{}, 1),
 	}
 	settingRepo := newRuntimeSettingRepoStub()
-	settingRepo.values[SettingKeyPreAggregationSettings] = `{"usage":{"enabled":false,"interval_seconds":60},"ops":{"enabled":true}}`
+	settingRepo.values[p.SettingKeyPreAggregationSettings] = `{"usage":{"enabled":false,"interval_seconds":60},"ops":{"enabled":true}}`
 	cfg := &Options{
 		DashboardAgg: DashboardAggregationConfig{
 			Enabled: true, IntervalSeconds: 60, LookbackSeconds: 120,
@@ -565,9 +553,9 @@ func TestDashboardAggregationServiceRuntimeEnableTriggersImmediately(t *testing.
 	svc.Start()
 	t.Cleanup(svc.Stop)
 
-	_, err := settings.Update(context.Background(), PreAggregationSettings{
-		Usage: PreAggregationUsageSettings{Enabled: true, IntervalSeconds: 60},
-		Ops:   PreAggregationOpsSettings{Enabled: true},
+	_, err := settings.Update(context.Background(), p.PreAggregationSettings{
+		Usage: p.PreAggregationUsageSettings{Enabled: true, IntervalSeconds: 60},
+		Ops:   p.PreAggregationOpsSettings{Enabled: true},
 	})
 	require.NoError(t, err)
 	select {
@@ -605,7 +593,7 @@ func TestDashboardAggregationServiceRunningJobPreservesWakeup(t *testing.T) {
 func TestDashboardAggregationServiceRecomputeRunsWhileRuntimeDisabled(t *testing.T) {
 	repo := &dashboardAggregationRepoTestStub{aggregateStarted: make(chan struct{}, 1)}
 	settingRepo := newRuntimeSettingRepoStub()
-	settingRepo.values[SettingKeyPreAggregationSettings] = `{"usage":{"enabled":false,"interval_seconds":60},"ops":{"enabled":true}}`
+	settingRepo.values[p.SettingKeyPreAggregationSettings] = `{"usage":{"enabled":false,"interval_seconds":60},"ops":{"enabled":true}}`
 	cfg := &Options{DashboardAgg: DashboardAggregationConfig{Enabled: true, IntervalSeconds: 60}}
 	settings := NewPreAggregationSettingsService(settingRepo, cfg)
 	svc := NewDashboardAggregationService(repo, nil, cfg)

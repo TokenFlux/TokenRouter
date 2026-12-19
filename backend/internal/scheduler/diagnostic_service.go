@@ -35,70 +35,6 @@ import (
 // explanations.
 const AdvancedSchedulerScoreCalculationVersion = "v2"
 
-// AdvancedSchedulerScoreDiagnosticRequest contains the administrator's group,
-// model, and simulated affinity inputs.
-type AdvancedSchedulerScoreDiagnosticRequest = policy.AdvancedSchedulerScoreDiagnosticRequest
-
-// AdvancedSchedulerScoreDiagnosticProvider identifies the target provider
-// using credential-free display and status fields.
-type AdvancedSchedulerScoreDiagnosticProvider = policy.AdvancedSchedulerScoreDiagnosticProvider
-
-// AdvancedSchedulerScoreDiagnosticGroup identifies the scheduling group
-// represented in a diagnostic response.
-type AdvancedSchedulerScoreDiagnosticGroup = policy.AdvancedSchedulerScoreDiagnosticGroup
-
-// AdvancedSchedulerScoreDiagnosticGroupSummary reports target eligibility and
-// an optional final score for one group tab.
-type AdvancedSchedulerScoreDiagnosticGroupSummary = policy.AdvancedSchedulerScoreDiagnosticGroupSummary
-
-// AdvancedSchedulerScoreDiagnosticResponse contains provider identity,
-// generation time, group summaries, and optional detail.
-type AdvancedSchedulerScoreDiagnosticResponse = policy.AdvancedSchedulerScoreDiagnosticResponse
-
-// AdvancedSchedulerScoreDiagnosticContext describes the baseline or model and
-// affinity simulation used for scoring.
-type AdvancedSchedulerScoreDiagnosticContext = policy.AdvancedSchedulerScoreDiagnosticContext
-
-// AdvancedSchedulerScoreDiagnosticDetail contains one group's target
-// explanation, ranked pool, settings, and policy signals.
-type AdvancedSchedulerScoreDiagnosticDetail = policy.AdvancedSchedulerScoreDiagnosticDetail
-
-// AdvancedSchedulerScoreDiagnosticCandidatePool reports ranked eligibility,
-// exclusion counts, normalization ranges, and Top-K probabilities.
-type AdvancedSchedulerScoreDiagnosticCandidatePool = policy.AdvancedSchedulerScoreDiagnosticCandidatePool
-
-// AdvancedSchedulerScoreDiagnosticRanges contains the observed extrema used by
-// the shared score normalizations.
-type AdvancedSchedulerScoreDiagnosticRanges = policy.AdvancedSchedulerScoreDiagnosticRanges
-
-// AdvancedSchedulerScoreDiagnosticCandidate contains one provider's displayed
-// rank, score, and optional sampling probability.
-type AdvancedSchedulerScoreDiagnosticCandidate = policy.AdvancedSchedulerScoreDiagnosticCandidate
-
-// AdvancedSchedulerScoreDiagnosticCandidateFactor is one candidate's compact
-// factor observation, normalized value, weight, and contribution.
-type AdvancedSchedulerScoreDiagnosticCandidateFactor = policy.AdvancedSchedulerScoreDiagnosticCandidateFactor
-
-// AdvancedSchedulerScoreDiagnosticExcludedProvider names one provider removed
-// before ranking together with its exclusion reason.
-type AdvancedSchedulerScoreDiagnosticExcludedProvider = policy.AdvancedSchedulerScoreDiagnosticExcludedProvider
-
-// AdvancedSchedulerScoreDiagnosticScore explains the target provider's score,
-// rank, and effective selection mode.
-type AdvancedSchedulerScoreDiagnosticScore = policy.AdvancedSchedulerScoreDiagnosticScore
-
-// AdvancedSchedulerScoreDiagnosticMetric describes a score factor's
-// observation, availability, weight, and contribution.
-type AdvancedSchedulerScoreDiagnosticMetric = policy.AdvancedSchedulerScoreDiagnosticMetric
-
-// AdvancedSchedulerScoreDiagnosticSetting pairs an effective policy value with
-// its inferred configuration source.
-type AdvancedSchedulerScoreDiagnosticSetting = policy.AdvancedSchedulerScoreDiagnosticSetting
-
-// AdvancedSchedulerScoreDiagnosticPolicySignal reports simulated affinity
-// policy or a request check left unevaluated.
-type AdvancedSchedulerScoreDiagnosticPolicySignal = policy.AdvancedSchedulerScoreDiagnosticPolicySignal
-
 // DiagnosticProvider carries credential-free observations and an invocation
 // association for filtering and scoring.
 type DiagnosticProvider struct {
@@ -215,7 +151,7 @@ type DiagnosticPorts struct {
 	// supply a read-only implementation that returns an empty reason for an
 	// eligible candidate.
 	// additional platform rejection reason
-	Filter func(context.Context, *DiagnosticProvider, *DiagnosticGroup, AdvancedSchedulerScoreDiagnosticRequest, time.Time) string
+	Filter func(context.Context, *DiagnosticProvider, *DiagnosticGroup, policy.AdvancedSchedulerScoreDiagnosticRequest, time.Time) string
 	// FeedbackModel is optional and resolves a candidate's provider-mapped
 	// scheduling model key from the group and requested model for TTFT lookup.
 	// provider-mapped model feedback key resolver
@@ -283,8 +219,8 @@ type diagnosticTopKSelection struct {
 // response reports both per-reason counts and individual providers, and
 // recording them together through add keeps the two views consistent.
 type diagnosticExclusions struct {
-	counts    map[string]int                                     // exclusion count by reason
-	providers []AdvancedSchedulerScoreDiagnosticExcludedProvider // excluded providers in record order
+	counts    map[string]int                                            // exclusion count by reason
+	providers []policy.AdvancedSchedulerScoreDiagnosticExcludedProvider // excluded providers in record order
 }
 
 // UsesAdvancedScheduler reports whether a nonnil diagnostic group enables
@@ -319,7 +255,7 @@ func (s *DiagnosticService) prepareEligibilityContext(ctx context.Context, g *Di
 // optional platform reason. Empty output means the available checks accept
 // this metadata; absent request capabilities still require evaluation during
 // actual selection.
-func (s *DiagnosticService) HardFilterReason(ctx context.Context, a *DiagnosticProvider, g *DiagnosticGroup, request AdvancedSchedulerScoreDiagnosticRequest, now time.Time) string {
+func (s *DiagnosticService) HardFilterReason(ctx context.Context, a *DiagnosticProvider, g *DiagnosticGroup, request policy.AdvancedSchedulerScoreDiagnosticRequest, now time.Time) string {
 	if reason := diagnosticBaseHardFilterReason(a, g, now); reason != "" {
 		return reason
 	}
@@ -331,7 +267,7 @@ func (s *DiagnosticService) HardFilterReason(ctx context.Context, a *DiagnosticP
 
 // diagnosticHardFilterReason delegates candidate eligibility to the service's
 // ordered hard-filter checks.
-func (s *DiagnosticService) diagnosticHardFilterReason(ctx context.Context, a *DiagnosticProvider, g *DiagnosticGroup, request AdvancedSchedulerScoreDiagnosticRequest, now time.Time) string {
+func (s *DiagnosticService) diagnosticHardFilterReason(ctx context.Context, a *DiagnosticProvider, g *DiagnosticGroup, request policy.AdvancedSchedulerScoreDiagnosticRequest, now time.Time) string {
 	return s.HardFilterReason(ctx, a, g, request, now)
 }
 
@@ -390,7 +326,7 @@ func (s *DiagnosticService) scoreCandidates(group *DiagnosticGroup, providers []
 // GetOverview returns baseline eligibility and scores for the provider's
 // advanced groups in display order. Source and group reads propagate errors;
 // model and simulated affinity inputs are absent from every summary.
-func (s *DiagnosticService) GetOverview(ctx context.Context, providerID int64) (*AdvancedSchedulerScoreDiagnosticResponse, error) {
+func (s *DiagnosticService) GetOverview(ctx context.Context, providerID int64) (*policy.AdvancedSchedulerScoreDiagnosticResponse, error) {
 	provider, groups, err := s.loadProviderAndAdvancedGroups(ctx, providerID)
 	if err != nil {
 		return nil, err
@@ -419,7 +355,7 @@ func (s *DiagnosticService) GetOverview(ctx context.Context, providerID int64) (
 // weight validation so overflowing sums fail explicitly instead of silently
 // reverting to global weights. Read failures stop the response, and unavailable
 // request capability inputs remain unevaluated in the policy signals.
-func (s *DiagnosticService) GetDetail(ctx context.Context, providerID int64, request AdvancedSchedulerScoreDiagnosticRequest) (*AdvancedSchedulerScoreDiagnosticResponse, error) {
+func (s *DiagnosticService) GetDetail(ctx context.Context, providerID int64, request policy.AdvancedSchedulerScoreDiagnosticRequest) (*policy.AdvancedSchedulerScoreDiagnosticResponse, error) {
 	provider, groups, err := s.loadProviderAndAdvancedGroups(ctx, providerID)
 	if err != nil {
 		return nil, err
@@ -573,23 +509,23 @@ func (s *DiagnosticService) loadProviderAndAdvancedGroups(ctx context.Context, p
 // newResponse builds provider identity and an allocated empty group list with
 // the bound clock's UTC timestamp. A nil provider produces an empty identity
 // summary; callers append overview or detail results.
-func (s *DiagnosticService) newResponse(provider *DiagnosticProvider) *AdvancedSchedulerScoreDiagnosticResponse {
-	return &AdvancedSchedulerScoreDiagnosticResponse{
+func (s *DiagnosticService) newResponse(provider *DiagnosticProvider) *policy.AdvancedSchedulerScoreDiagnosticResponse {
+	return &policy.AdvancedSchedulerScoreDiagnosticResponse{
 		Provider:           diagnosticProviderSummary(provider),
 		GeneratedAt:        s.now().UTC(),
 		CalculationVersion: AdvancedSchedulerScoreCalculationVersion,
-		Groups:             make([]AdvancedSchedulerScoreDiagnosticGroupSummary, 0),
+		Groups:             make([]policy.AdvancedSchedulerScoreDiagnosticGroupSummary, 0),
 	}
 }
 
 // diagnosticProviderSummary copies provider identity and display fields into a
 // response value. Nil metadata returns a zero summary, allowing unavailable
 // identity to be represented without dereferencing a provider.
-func diagnosticProviderSummary(provider *DiagnosticProvider) AdvancedSchedulerScoreDiagnosticProvider {
+func diagnosticProviderSummary(provider *DiagnosticProvider) policy.AdvancedSchedulerScoreDiagnosticProvider {
 	if provider == nil {
-		return AdvancedSchedulerScoreDiagnosticProvider{}
+		return policy.AdvancedSchedulerScoreDiagnosticProvider{}
 	}
-	return AdvancedSchedulerScoreDiagnosticProvider{
+	return policy.AdvancedSchedulerScoreDiagnosticProvider{
 		ID:       provider.ID,
 		Name:     provider.Name,
 		Platform: provider.Platform,
@@ -601,18 +537,18 @@ func diagnosticProviderSummary(provider *DiagnosticProvider) AdvancedSchedulerSc
 // diagnosticGroupSummary copies a group's ID and display name for response
 // output. Nil metadata returns a zero summary; the scheduling and invocation
 // association fields stay outside this display value.
-func diagnosticGroupSummary(group *DiagnosticGroup) AdvancedSchedulerScoreDiagnosticGroup {
+func diagnosticGroupSummary(group *DiagnosticGroup) policy.AdvancedSchedulerScoreDiagnosticGroup {
 	if group == nil {
-		return AdvancedSchedulerScoreDiagnosticGroup{}
+		return policy.AdvancedSchedulerScoreDiagnosticGroup{}
 	}
-	return AdvancedSchedulerScoreDiagnosticGroup{ID: group.ID, Name: group.Name}
+	return policy.AdvancedSchedulerScoreDiagnosticGroup{ID: group.ID, Name: group.Name}
 }
 
 // summaryFromDiagnosticDetail builds a group tab from a nonnil detail
 // response. Filtered targets have no displayed score, while eligible targets
 // copy the optional FinalScore into an independent scalar pointer.
-func summaryFromDiagnosticDetail(detail *AdvancedSchedulerScoreDiagnosticDetail) AdvancedSchedulerScoreDiagnosticGroupSummary {
-	summary := AdvancedSchedulerScoreDiagnosticGroupSummary{
+func summaryFromDiagnosticDetail(detail *policy.AdvancedSchedulerScoreDiagnosticDetail) policy.AdvancedSchedulerScoreDiagnosticGroupSummary {
+	summary := policy.AdvancedSchedulerScoreDiagnosticGroupSummary{
 		AdvancedSchedulerScoreDiagnosticGroup: detail.Group,
 		Eligible:                              detail.Eligible,
 		Status:                                "eligible",
@@ -643,8 +579,8 @@ func (s *DiagnosticService) buildGroupSummary(
 	ctx context.Context,
 	target *DiagnosticProvider,
 	group *DiagnosticGroup,
-) (AdvancedSchedulerScoreDiagnosticGroupSummary, error) {
-	summary := AdvancedSchedulerScoreDiagnosticGroupSummary{
+) (policy.AdvancedSchedulerScoreDiagnosticGroupSummary, error) {
+	summary := policy.AdvancedSchedulerScoreDiagnosticGroupSummary{
 		AdvancedSchedulerScoreDiagnosticGroup: diagnosticGroupSummary(group),
 		Status:                                "eligible",
 	}
@@ -662,7 +598,7 @@ func (s *DiagnosticService) buildGroupSummary(
 	filtered := make([]*DiagnosticProvider, 0, len(poolProviders))
 	for index := range poolProviders {
 		candidate := poolProviders[index]
-		if s.diagnosticHardFilterReason(ctx, &candidate, group, AdvancedSchedulerScoreDiagnosticRequest{GroupID: group.ID}, now) == "" {
+		if s.diagnosticHardFilterReason(ctx, &candidate, group, policy.AdvancedSchedulerScoreDiagnosticRequest{GroupID: group.ID}, now) == "" {
 			filtered = append(filtered, &candidate)
 		}
 	}
@@ -715,8 +651,8 @@ func (s *DiagnosticService) buildDetail(
 	ctx context.Context,
 	target *DiagnosticProvider,
 	group *DiagnosticGroup,
-	request AdvancedSchedulerScoreDiagnosticRequest,
-) (*AdvancedSchedulerScoreDiagnosticDetail, error) {
+	request policy.AdvancedSchedulerScoreDiagnosticRequest,
+) (*policy.AdvancedSchedulerScoreDiagnosticDetail, error) {
 	now := s.now()
 	effective, runtime := s.effectiveSettings(ctx, group)
 	allProviders, err := s.source.ListProvidersForSchedulerScoreFilter(ctx, "", "", "", "", group.ID, "")
@@ -834,16 +770,16 @@ func (s *DiagnosticService) buildDetail(
 	topKCandidates := SelectTopK(candidates, effective.TopK)
 	selection := diagnosticSelectionStats(topKCandidates, effective.Weights.BaseWeightSum(), policyOutcome.forcedProviderID)
 
-	detail := &AdvancedSchedulerScoreDiagnosticDetail{
+	detail := &policy.AdvancedSchedulerScoreDiagnosticDetail{
 		Group:   diagnosticGroupSummary(group),
 		Context: diagnosticContext(request),
 		CandidatePool: diagnosticCandidatePool(candidates, topKCandidates, ranges, exclusions, selection,
-			func(candidate *CandidateScore) []AdvancedSchedulerScoreDiagnosticCandidateFactor {
+			func(candidate *CandidateScore) []policy.AdvancedSchedulerScoreDiagnosticCandidateFactor {
 				return diagnosticCandidateFactors(s.diagnosticMetrics(candidate, ranges, effective.Weights, now))
 			}),
 		EffectiveSettings: diagnosticEffectiveSettings(group, runtime, effective),
 		PolicySignals:     diagnosticPolicySignals(group, request, effective, policyOutcome),
-		Metrics:           make([]AdvancedSchedulerScoreDiagnosticMetric, 0),
+		Metrics:           make([]policy.AdvancedSchedulerScoreDiagnosticMetric, 0),
 	}
 	targetReason := s.diagnosticHardFilterReason(ctx, target, group, eligibilityRequest, now)
 	if target != nil {
@@ -873,7 +809,7 @@ func (s *DiagnosticService) buildDetail(
 func newDiagnosticExclusions() *diagnosticExclusions {
 	return &diagnosticExclusions{
 		counts:    make(map[string]int),
-		providers: make([]AdvancedSchedulerScoreDiagnosticExcludedProvider, 0),
+		providers: make([]policy.AdvancedSchedulerScoreDiagnosticExcludedProvider, 0),
 	}
 }
 
@@ -881,7 +817,7 @@ func newDiagnosticExclusions() *diagnosticExclusions {
 // count. Callers record each provider once with the first reason found.
 func (e *diagnosticExclusions) add(provider *DiagnosticProvider, reason string) {
 	e.counts[reason]++
-	e.providers = append(e.providers, AdvancedSchedulerScoreDiagnosticExcludedProvider{
+	e.providers = append(e.providers, policy.AdvancedSchedulerScoreDiagnosticExcludedProvider{
 		ID:       provider.ID,
 		Name:     provider.Name,
 		Platform: provider.Platform,
@@ -910,8 +846,8 @@ func (s *DiagnosticService) LoadMap(ctx context.Context, providers []*Diagnostic
 // diagnosticContext trims the requested model and records simulated affinity
 // IDs plus optional override presence. Baseline is true only when model text,
 // both affinity IDs, and simulated overrides are absent.
-func diagnosticContext(request AdvancedSchedulerScoreDiagnosticRequest) AdvancedSchedulerScoreDiagnosticContext {
-	return AdvancedSchedulerScoreDiagnosticContext{
+func diagnosticContext(request policy.AdvancedSchedulerScoreDiagnosticRequest) policy.AdvancedSchedulerScoreDiagnosticContext {
+	return policy.AdvancedSchedulerScoreDiagnosticContext{
 		RequestedModel:             strings.TrimSpace(request.RequestedModel),
 		StickyProviderID:           request.StickyProviderID,
 		PreviousResponseProviderID: request.PreviousResponseProviderID,
@@ -1027,7 +963,7 @@ func diagnosticSubscriptionPriorityPool(
 func diagnosticHardStickyPolicyOutcomeAt(
 	providers []*DiagnosticProvider,
 	_ *DiagnosticGroup,
-	request AdvancedSchedulerScoreDiagnosticRequest,
+	request policy.AdvancedSchedulerScoreDiagnosticRequest,
 	effective policy.EffectiveSettings,
 	stats *RuntimeStats,
 	escapeConfig policy.StickyEscapeConfig,
@@ -1159,15 +1095,15 @@ func diagnosticCandidatePool(
 	ranges ScoreRanges,
 	exclusions *diagnosticExclusions,
 	selection diagnosticTopKSelection,
-	factorsOf func(*CandidateScore) []AdvancedSchedulerScoreDiagnosticCandidateFactor,
-) AdvancedSchedulerScoreDiagnosticCandidatePool {
-	pool := AdvancedSchedulerScoreDiagnosticCandidatePool{
+	factorsOf func(*CandidateScore) []policy.AdvancedSchedulerScoreDiagnosticCandidateFactor,
+) policy.AdvancedSchedulerScoreDiagnosticCandidatePool {
+	pool := policy.AdvancedSchedulerScoreDiagnosticCandidatePool{
 		EligibleCandidates:  len(candidates),
 		ExcludedCandidates:  len(exclusions.providers),
 		ExclusionReasons:    exclusions.counts,
 		TopK:                len(topK),
 		NormalizationRanges: diagnosticRanges(ranges),
-		Candidates:          make([]AdvancedSchedulerScoreDiagnosticCandidate, 0, len(candidates)),
+		Candidates:          make([]policy.AdvancedSchedulerScoreDiagnosticCandidate, 0, len(candidates)),
 		ExcludedProviders:   exclusions.providers,
 	}
 	pool.TotalCandidates = pool.EligibleCandidates + pool.ExcludedCandidates
@@ -1188,7 +1124,7 @@ func diagnosticCandidatePool(
 			continue
 		}
 		_, inTopK := topKIDs[candidate.Provider.ID]
-		item := AdvancedSchedulerScoreDiagnosticCandidate{
+		item := policy.AdvancedSchedulerScoreDiagnosticCandidate{
 			ID:               candidate.Provider.ID,
 			Name:             candidate.Provider.Name,
 			Platform:         candidate.Provider.Platform,
@@ -1226,8 +1162,8 @@ func diagnosticCandidatePool(
 // diagnosticRanges copies score extrema into response ranges and allocates
 // optional latency and reset scalar pointers. Those pointers are present only
 // when the scorer observed the corresponding signal in this pool.
-func diagnosticRanges(ranges ScoreRanges) AdvancedSchedulerScoreDiagnosticRanges {
-	result := AdvancedSchedulerScoreDiagnosticRanges{
+func diagnosticRanges(ranges ScoreRanges) policy.AdvancedSchedulerScoreDiagnosticRanges {
+	result := policy.AdvancedSchedulerScoreDiagnosticRanges{
 		PriorityMin:     ranges.MinPriority,
 		PriorityMax:     ranges.MaxPriority,
 		MaxWaitingCount: ranges.MaxWaiting,
@@ -1272,13 +1208,13 @@ func diagnosticScore(
 	topK []CandidateScore,
 	selection diagnosticTopKSelection,
 	effective policy.EffectiveSettings,
-	request AdvancedSchedulerScoreDiagnosticRequest,
-) *AdvancedSchedulerScoreDiagnosticScore {
+	request policy.AdvancedSchedulerScoreDiagnosticRequest,
+) *policy.AdvancedSchedulerScoreDiagnosticScore {
 	if candidate == nil {
 		return nil
 	}
 	healthMultiplier := candidate.HealthMultiplier
-	score := &AdvancedSchedulerScoreDiagnosticScore{
+	score := &policy.AdvancedSchedulerScoreDiagnosticScore{
 		BaseScore:        candidate.BaseScore,
 		StickyBonus:      candidate.StickyBonus,
 		HealthMultiplier: &healthMultiplier,
@@ -1377,11 +1313,11 @@ func (s *DiagnosticService) diagnosticMetrics(
 	ranges ScoreRanges,
 	weights policy.ScoreWeights,
 	now time.Time,
-) []AdvancedSchedulerScoreDiagnosticMetric {
+) []policy.AdvancedSchedulerScoreDiagnosticMetric {
 	if candidate == nil || candidate.Provider == nil {
-		return []AdvancedSchedulerScoreDiagnosticMetric{}
+		return []policy.AdvancedSchedulerScoreDiagnosticMetric{}
 	}
-	metrics := []AdvancedSchedulerScoreDiagnosticMetric{
+	metrics := []policy.AdvancedSchedulerScoreDiagnosticMetric{
 		{
 			Key:                  "priority",
 			RawValue:             strconv.Itoa(candidate.Provider.Priority),
@@ -1405,10 +1341,10 @@ func (s *DiagnosticService) diagnosticMetrics(
 // diagnosticCandidateFactors projects detailed metrics onto the compact
 // candidate factor shape, dropping formula text, source names, and timestamps
 // that only the target explanation displays.
-func diagnosticCandidateFactors(metrics []AdvancedSchedulerScoreDiagnosticMetric) []AdvancedSchedulerScoreDiagnosticCandidateFactor {
-	factors := make([]AdvancedSchedulerScoreDiagnosticCandidateFactor, 0, len(metrics))
+func diagnosticCandidateFactors(metrics []policy.AdvancedSchedulerScoreDiagnosticMetric) []policy.AdvancedSchedulerScoreDiagnosticCandidateFactor {
+	factors := make([]policy.AdvancedSchedulerScoreDiagnosticCandidateFactor, 0, len(metrics))
 	for _, metric := range metrics {
-		factors = append(factors, AdvancedSchedulerScoreDiagnosticCandidateFactor{
+		factors = append(factors, policy.AdvancedSchedulerScoreDiagnosticCandidateFactor{
 			Key:                  metric.Key,
 			RawValue:             metric.RawValue,
 			NormalizedValue:      metric.NormalizedValue,
@@ -1434,8 +1370,8 @@ func diagnosticPriorityNormalization(priority int, ranges ScoreRanges) string {
 // diagnosticLoadMetric explains the candidate's already computed load factor
 // and contribution. Unknown load is marked neutral and unavailable; a known
 // sample displays its percentage using the observed-load denominator.
-func diagnosticLoadMetric(candidate *CandidateScore, weights policy.ScoreWeights) AdvancedSchedulerScoreDiagnosticMetric {
-	metric := AdvancedSchedulerScoreDiagnosticMetric{
+func diagnosticLoadMetric(candidate *CandidateScore, weights policy.ScoreWeights) policy.AdvancedSchedulerScoreDiagnosticMetric {
+	metric := policy.AdvancedSchedulerScoreDiagnosticMetric{
 		Key:                  "load",
 		NormalizedValue:      candidate.Factors.Load,
 		Weight:               weights.Load,
@@ -1457,8 +1393,8 @@ func diagnosticLoadMetric(candidate *CandidateScore, weights policy.ScoreWeights
 // diagnosticQueueMetric explains the candidate's already computed queue factor
 // relative to the pool's maximum waiting count. An unknown load sample also
 // makes queue observation unavailable and neutral for display.
-func diagnosticQueueMetric(candidate *CandidateScore, ranges ScoreRanges, weights policy.ScoreWeights) AdvancedSchedulerScoreDiagnosticMetric {
-	metric := AdvancedSchedulerScoreDiagnosticMetric{
+func diagnosticQueueMetric(candidate *CandidateScore, ranges ScoreRanges, weights policy.ScoreWeights) policy.AdvancedSchedulerScoreDiagnosticMetric {
+	metric := policy.AdvancedSchedulerScoreDiagnosticMetric{
 		Key:                  "queue",
 		NormalizedValue:      candidate.Factors.Queue,
 		Weight:               weights.Queue,
@@ -1481,8 +1417,8 @@ func diagnosticQueueMetric(candidate *CandidateScore, ranges ScoreRanges, weight
 // observation. Missing feedback displays an unobserved zero error baseline
 // with Neutral=true; observed feedback includes its sample count and last
 // observation time.
-func diagnosticErrorRateMetric(candidate *CandidateScore, weights policy.ScoreWeights) AdvancedSchedulerScoreDiagnosticMetric {
-	metric := AdvancedSchedulerScoreDiagnosticMetric{
+func diagnosticErrorRateMetric(candidate *CandidateScore, weights policy.ScoreWeights) policy.AdvancedSchedulerScoreDiagnosticMetric {
+	metric := policy.AdvancedSchedulerScoreDiagnosticMetric{
 		Key:                  "error_rate",
 		NormalizedValue:      candidate.Factors.ErrorRate,
 		Weight:               weights.ErrorRate,
@@ -1510,8 +1446,8 @@ func diagnosticErrorRateMetric(candidate *CandidateScore, weights policy.ScoreWe
 // Missing latency without failures is unavailable and neutral; missing latency
 // alongside failure feedback receives zero preference so failing nodes do not
 // outscore measured healthy peers.
-func diagnosticTTFTMetric(candidate *CandidateScore, ranges ScoreRanges, weights policy.ScoreWeights) AdvancedSchedulerScoreDiagnosticMetric {
-	metric := AdvancedSchedulerScoreDiagnosticMetric{
+func diagnosticTTFTMetric(candidate *CandidateScore, ranges ScoreRanges, weights policy.ScoreWeights) policy.AdvancedSchedulerScoreDiagnosticMetric {
+	metric := policy.AdvancedSchedulerScoreDiagnosticMetric{
 		Key:                  "ttft",
 		NormalizedValue:      candidate.Factors.TTFT,
 		Weight:               weights.TTFT,
@@ -1554,8 +1490,8 @@ func diagnosticTTFTMetric(candidate *CandidateScore, ranges ScoreRanges, weights
 // diagnosticResetMetric explains the reset factor using a future session
 // window endpoint. Disabled weight or missing/expired windows are neutral and
 // unavailable; equal observed reset ranges use one as their factor.
-func diagnosticResetMetric(candidate *CandidateScore, ranges ScoreRanges, weights policy.ScoreWeights, now time.Time) AdvancedSchedulerScoreDiagnosticMetric {
-	metric := AdvancedSchedulerScoreDiagnosticMetric{
+func diagnosticResetMetric(candidate *CandidateScore, ranges ScoreRanges, weights policy.ScoreWeights, now time.Time) policy.AdvancedSchedulerScoreDiagnosticMetric {
+	metric := policy.AdvancedSchedulerScoreDiagnosticMetric{
 		Key:                  "reset",
 		NormalizedValue:      candidate.Factors.Reset,
 		Weight:               weights.Reset,
@@ -1590,8 +1526,8 @@ func diagnosticResetMetric(candidate *CandidateScore, ranges ScoreRanges, weight
 // Grok candidates when its weight is positive. A factor exactly 0.5 is
 // displayed as unavailable and neutral, including a measured half-headroom
 // value.
-func (s *DiagnosticService) diagnosticQuotaMetric(candidate *CandidateScore, weights policy.ScoreWeights, now time.Time) AdvancedSchedulerScoreDiagnosticMetric {
-	metric := AdvancedSchedulerScoreDiagnosticMetric{
+func (s *DiagnosticService) diagnosticQuotaMetric(candidate *CandidateScore, weights policy.ScoreWeights, now time.Time) policy.AdvancedSchedulerScoreDiagnosticMetric {
+	metric := policy.AdvancedSchedulerScoreDiagnosticMetric{
 		Key:                  "quota_headroom",
 		NormalizedValue:      candidate.Factors.QuotaHeadroom,
 		Weight:               weights.QuotaHeadroom,
@@ -1638,7 +1574,7 @@ func (s *DiagnosticService) diagnosticQuotaMetric(candidate *CandidateScore, wei
 // override, and individual weight labels use map membership. The returned
 // display rows carry formatted values rather than the mutable source
 // configuration.
-func diagnosticEffectiveSettings(group *DiagnosticGroup, runtime policy.RuntimeSettings, effective policy.EffectiveSettings) []AdvancedSchedulerScoreDiagnosticSetting {
+func diagnosticEffectiveSettings(group *DiagnosticGroup, runtime policy.RuntimeSettings, effective policy.EffectiveSettings) []policy.AdvancedSchedulerScoreDiagnosticSetting {
 	overrides := policy.GroupAdvancedSchedulerOverrides{}
 	if group != nil {
 		overrides = group.AdvancedSchedulerOverrides
@@ -1652,7 +1588,7 @@ func diagnosticEffectiveSettings(group *DiagnosticGroup, runtime policy.RuntimeS
 		}
 		return "process_default"
 	}
-	settings := []AdvancedSchedulerScoreDiagnosticSetting{
+	settings := []policy.AdvancedSchedulerScoreDiagnosticSetting{
 		{Key: "priority_mode", Value: policy.NormalizePriorityMode(effective.PriorityMode), Source: settingSource(overrides.PriorityMode != nil, runtime.PriorityModeSet)},
 		{Key: "sticky_weighted_enabled", Value: strconv.FormatBool(effective.StickyWeightedEnabled), Source: settingSource(overrides.StickyWeightedEnabled != nil, true)},
 		{Key: "subscription_priority_enabled", Value: strconv.FormatBool(effective.SubscriptionPriorityEnabled), Source: settingSource(overrides.SubscriptionPriorityEnabled != nil, true)},
@@ -1682,7 +1618,7 @@ func diagnosticEffectiveSettings(group *DiagnosticGroup, runtime policy.RuntimeS
 		{"weight_session_sticky", effective.Weights.SessionSticky, overrides.WeightSessionSticky, "session_sticky"},
 	} {
 		_, hasRuntimeOverride := runtime.WeightOverrides[item.runtimeKey]
-		settings = append(settings, AdvancedSchedulerScoreDiagnosticSetting{
+		settings = append(settings, policy.AdvancedSchedulerScoreDiagnosticSetting{
 			Key: item.key, Value: diagnosticFloat(item.value), Source: settingSource(item.groupOverride != nil, hasRuntimeOverride),
 		})
 	}
@@ -1702,17 +1638,17 @@ func diagnosticEffectiveSettings(group *DiagnosticGroup, runtime policy.RuntimeS
 // session policy supplies a reason.
 func diagnosticPolicySignals(
 	group *DiagnosticGroup,
-	request AdvancedSchedulerScoreDiagnosticRequest,
+	request policy.AdvancedSchedulerScoreDiagnosticRequest,
 	effective policy.EffectiveSettings,
 	outcome diagnosticPolicyOutcome,
-) []AdvancedSchedulerScoreDiagnosticPolicySignal {
-	signals := make([]AdvancedSchedulerScoreDiagnosticPolicySignal, 0, 4)
+) []policy.AdvancedSchedulerScoreDiagnosticPolicySignal {
+	signals := make([]policy.AdvancedSchedulerScoreDiagnosticPolicySignal, 0, 4)
 	if request.PreviousResponseProviderID > 0 {
 		state := outcome.previousResponseState
 		if state == "" {
 			state = "ignored"
 		}
-		signals = append(signals, AdvancedSchedulerScoreDiagnosticPolicySignal{
+		signals = append(signals, policy.AdvancedSchedulerScoreDiagnosticPolicySignal{
 			Key: "previous_response_binding", State: state,
 			Detail: "仅使用管理员输入的提供商 ID 模拟上一响应粘性；不会读取响应正文或响应标识。",
 		})
@@ -1726,7 +1662,7 @@ func diagnosticPolicySignals(
 		if outcome.stickyEscapeReason != "" {
 			detail += " 当前运行时反馈触发粘性逃逸：" + outcome.stickyEscapeReason + "。"
 		}
-		signals = append(signals, AdvancedSchedulerScoreDiagnosticPolicySignal{
+		signals = append(signals, policy.AdvancedSchedulerScoreDiagnosticPolicySignal{
 			Key: "session_sticky", State: state,
 			Detail: detail,
 		})
@@ -1739,27 +1675,27 @@ func diagnosticPolicySignals(
 			detail = "当前存在可用订阅提供商，排名、Top-K 与概率仅基于订阅池计算。"
 		}
 		signals = append(signals,
-			AdvancedSchedulerScoreDiagnosticPolicySignal{
+			policy.AdvancedSchedulerScoreDiagnosticPolicySignal{
 				Key: "subscription_priority", State: state,
 				Detail: detail,
 			},
 		)
 	}
 	if outcome.degradedProbationCount > 0 {
-		signals = append(signals, AdvancedSchedulerScoreDiagnosticPolicySignal{
+		signals = append(signals, policy.AdvancedSchedulerScoreDiagnosticPolicySignal{
 			Key:    "health_pool_isolation",
 			State:  "isolated",
 			Detail: "当前有 " + strconv.Itoa(outcome.degradedProbationCount) + " 个候选因高错误率或连续失败进入隔离观察池，不参与正常 Top-K 抽样。",
 		})
 	}
 	if outcome.standbyDeferredCount > 0 {
-		signals = append(signals, AdvancedSchedulerScoreDiagnosticPolicySignal{
+		signals = append(signals, policy.AdvancedSchedulerScoreDiagnosticPolicySignal{
 			Key:    "priority_tier_spillover",
 			State:  "standby_deferred",
 			Detail: "主优先级梯队仍有健康余量，当前有 " + strconv.Itoa(outcome.standbyDeferredCount) + " 个低优先级候选作为热备待命。",
 		})
 	}
-	signals = append(signals, AdvancedSchedulerScoreDiagnosticPolicySignal{
+	signals = append(signals, policy.AdvancedSchedulerScoreDiagnosticPolicySignal{
 		Key:    "request_capabilities",
 		State:  "not_evaluated",
 		Detail: "诊断请求未提供端点、传输协议、compact 与会话注册上下文，这些请求级门禁不参与本次结果。",

@@ -15,6 +15,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -48,7 +49,7 @@ type privacyProviderWriter struct {
 func TestAdminService_EnsureOpenAIPrivacy_RetriesNonSuccessModes(t *testing.T) {
 	t.Parallel()
 
-	for _, mode := range []string{openai.PrivacyModeFailed, openai.PrivacyModeCFBlocked} {
+	for _, mode := range []string{protocolopenai.PrivacyModeFailed, protocolopenai.PrivacyModeCFBlocked} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 
@@ -73,7 +74,7 @@ func TestAdminService_EnsureOpenAIPrivacy_RetriesNonSuccessModes(t *testing.T) {
 			svc := providercore.NewPrivacyService(&privacyIdentityWriter{current: *provider}, nil, PrivacyOptions(factory, openai.PrivacyEndpoints{}))
 			got := svc.EnsureOpenAIPrivacy(context.Background(), provider)
 
-			require.Equal(t, openai.PrivacyModeFailed, got)
+			require.Equal(t, protocolopenai.PrivacyModeFailed, got)
 			require.Equal(t, 1, privacyCalls)
 		})
 	}
@@ -86,7 +87,7 @@ func TestAdminService_EnsureOpenAIPrivacy_RetriesNonSuccessModes(t *testing.T) {
 func TestTokenRefreshService_ensureOpenAIPrivacy_RetriesNonSuccessModes(t *testing.T) {
 	t.Parallel()
 
-	for _, mode := range []string{openai.PrivacyModeFailed, openai.PrivacyModeCFBlocked} {
+	for _, mode := range []string{protocolopenai.PrivacyModeFailed, protocolopenai.PrivacyModeCFBlocked} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 

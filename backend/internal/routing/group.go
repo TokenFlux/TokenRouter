@@ -10,7 +10,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
-	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
 )
 
 // group.go defines routing groups and resolves their model-specific provider
@@ -27,49 +26,23 @@ import (
 // snapshots, while CloneGroup delegates their collection and optional-value
 // copying to accessview when a caller retains or edits a group.
 
-// Group scheduler names select basic or advanced provider ordering after
-// admission checks complete.
+// Default image model, group status labels, and compatibility feature keys.
 const (
 	// DefaultImageModel is inherited by groups without an explicit selection.
 	DefaultImageModel = "gpt-image-2.6-sunburst"
 
-	// GroupSchedulerTypeBasic selects basic provider ordering.
-	GroupSchedulerTypeBasic GroupSchedulerType = "basic"
-	// GroupSchedulerTypeAdvanced selects the shared advanced scoring rules.
-	GroupSchedulerTypeAdvanced GroupSchedulerType = "advanced"
-
 	// Group statuses distinguish enabled routing from administrative disablement.
 	StatusActive   = "active"
 	StatusDisabled = "disabled"
-	// Feature keys identify optional compatibility settings in a group's
-	// FeaturesConfig object for their respective policy readers.
-	featureKeyBedrockCCCompat    = "bedrock_cc_compat"
-	featureKeyWebSearchEmulation = "web_search_emulation"
+	// featureKeyBedrockCCCompat identifies the Bedrock Claude Code compatibility
+	// setting in a group's FeaturesConfig object.
+	featureKeyBedrockCCCompat = "bedrock_cc_compat"
 )
 
 // ErrClaudeCodeOnly identifies a client-restricted group whose configured
 // fallback cannot be followed under the selected resolution policy.
 // @project-doc docs/domains/gateway_policy_controls.md#gateway_policy_layers
 var ErrClaudeCodeOnly = errors.New("this group only allows Claude Code clients")
-
-// GroupModelsListConfig selects an ordered custom catalog of request model IDs.
-type GroupModelsListConfig = accessview.GroupModelsListConfig
-
-// GroupAvailabilityProbeConfig contains scheduling and request settings for
-// active availability probes.
-type GroupAvailabilityProbeConfig = accessview.GroupAvailabilityProbeConfig
-
-// GroupAdvancedSchedulerOverrides supplies sparse values that override the
-// shared advanced scheduler settings.
-type GroupAdvancedSchedulerOverrides = policy.GroupAdvancedSchedulerOverrides
-
-// GroupSchedulerType identifies the provider selection algorithm configured for
-// a group.
-type GroupSchedulerType = accessview.GroupSchedulerType
-
-// GroupRoutingPolicy contains model mappings, admission restrictions, and
-// stored feature settings.
-type GroupRoutingPolicy = accessview.GroupRoutingPolicy
 
 // Group is the administrative and request-routing view of a saved group
 // configuration.
@@ -79,13 +52,13 @@ type Group accessview.GroupConfig
 // returns its canonical name. Surrounding whitespace and letter case are
 // normalized; an empty value selects basic, and every other value returns an
 // error.
-func NormalizeGroupSchedulerType(value string) (GroupSchedulerType, error) {
-	normalized := GroupSchedulerType(strings.ToLower(strings.TrimSpace(value)))
+func NormalizeGroupSchedulerType(value string) (accessview.GroupSchedulerType, error) {
+	normalized := accessview.GroupSchedulerType(strings.ToLower(strings.TrimSpace(value)))
 	switch normalized {
-	case "", GroupSchedulerTypeBasic:
-		return GroupSchedulerTypeBasic, nil
-	case GroupSchedulerTypeAdvanced:
-		return GroupSchedulerTypeAdvanced, nil
+	case "", accessview.GroupSchedulerTypeBasic:
+		return accessview.GroupSchedulerTypeBasic, nil
+	case accessview.GroupSchedulerTypeAdvanced:
+		return accessview.GroupSchedulerTypeAdvanced, nil
 	default:
 		return "", fmt.Errorf("scheduler_type must be basic or advanced")
 	}
@@ -95,7 +68,7 @@ func NormalizeGroupSchedulerType(value string) (GroupSchedulerType, error) {
 // scheduler. A nil group returns false; the stored value must already equal the
 // canonical advanced name for this predicate to enable advanced selection.
 func (g *Group) UsesAdvancedScheduler() bool {
-	return g != nil && g.SchedulerType == GroupSchedulerTypeAdvanced
+	return g != nil && g.SchedulerType == accessview.GroupSchedulerTypeAdvanced
 }
 
 // IsActive reports whether the stored status enables this group.

@@ -16,6 +16,7 @@ import (
 	dbpredicate "github.com/TokenFlux/TokenRouter/ent/predicate"
 	dbprovider "github.com/TokenFlux/TokenRouter/ent/provider"
 	dbprovidergroup "github.com/TokenFlux/TokenRouter/ent/providergroup"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
 	acctcore "github.com/TokenFlux/TokenRouter/internal/provider"
 )
@@ -140,7 +141,7 @@ func (r *ProviderStore) FindByExtraField(ctx context.Context, key string, value 
 		).
 		All(ctx)
 	if err != nil {
-		return nil, translatePersistenceError(err, acctcore.ErrProviderNotFound, nil)
+		return nil, translatePersistenceError(err, billing.ErrProviderNotFound, nil)
 	}
 
 	return r.RecordsFromEntities(ctx, providers)

@@ -1,6 +1,9 @@
 package provider
 
-import "github.com/TokenFlux/TokenRouter/internal/provider"
+import (
+	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+)
 
 // managed_refresh_key.go selects the token-cache namespace for managed
 // provider refreshes. Managed refreshes share token-cache namespaces with
@@ -17,13 +20,13 @@ func ManagedRefreshCacheKey(value *provider.Record) string {
 		return provider.QoderTokenCacheKey(value)
 	}
 	switch value.Platform {
-	case provider.PlatformOpenAI:
+	case capability.PlatformOpenAI:
 		return provider.OpenAITokenCacheKey(value)
-	case provider.PlatformGemini:
+	case capability.PlatformGemini:
 		return GeminiTokenCacheKey(value)
-	case provider.PlatformAntigravity:
+	case capability.PlatformAntigravity:
 		return provider.AntigravityTokenCacheKey(value)
-	case provider.PlatformGrok:
+	case capability.PlatformGrok:
 		return provider.GrokTokenCacheKey(value)
 	default:
 		return provider.ClaudeTokenCacheKey(value)

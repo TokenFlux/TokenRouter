@@ -10,7 +10,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	billingpricing "github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
@@ -91,15 +93,15 @@ type mockPricingConfigRepository struct {
 	// listModelPricingFn supplies ListModelPricing cards when installed. The
 	// callback controls their backing storage and error, and its results are
 	// forwarded directly to the caller.
-	listModelPricingFn func(ctx context.Context, pricingConfigID int64) ([]ModelPricingEntry, error)
+	listModelPricingFn func(ctx context.Context, pricingConfigID int64) ([]billingpricing.ModelPricingEntry, error)
 	// createModelPricingFn receives the card pointer when installed. The
 	// callback can assign a card identity or capture submitted amounts through
 	// that same working object.
-	createModelPricingFn func(ctx context.Context, pricing *ModelPricingEntry) error
+	createModelPricingFn func(ctx context.Context, pricing *billingpricing.ModelPricingEntry) error
 	// updateModelPricingFn receives the card pointer when installed. The
 	// callback determines which submitted fields are observed and whether the
 	// fixture's stored card changes.
-	updateModelPricingFn func(ctx context.Context, pricing *ModelPricingEntry) error
+	updateModelPricingFn func(ctx context.Context, pricing *billingpricing.ModelPricingEntry) error
 	// deleteModelPricingFn receives the card ID when installed. The callback
 	// controls failure injection and any removal observation retained by the
 	// test.
@@ -107,7 +109,7 @@ type mockPricingConfigRepository struct {
 	// replaceModelPricingFn receives the original card slice when installed.
 	// The callback chooses how to capture its storage and whether replacing the
 	// fixture's stored cards succeeds.
-	replaceModelPricingFn func(ctx context.Context, pricingConfigID int64, pricingList []ModelPricingEntry) error
+	replaceModelPricingFn func(ctx context.Context, pricingConfigID int64, pricingList []billingpricing.ModelPricingEntry) error
 }
 
 // mockPricingConfigAuthCacheInvalidator records credential, user, and group
@@ -271,7 +273,7 @@ func TestGetConfigModelPricing_ExactMatch(t *testing.T) {
 		ID:       1,
 		Status:   StatusActive,
 		GroupIDs: []int64{10},
-		ModelPricing: []ModelPricingEntry{
+		ModelPricing: []billingpricing.ModelPricingEntry{
 			{ID: 100, Models: []string{"claude-opus-4"}, InputPrice: testPtrFloat64(15e-6)},
 		},
 	}
@@ -294,7 +296,7 @@ func TestGetConfigModelPricing_CaseInsensitive(t *testing.T) {
 		ID:       1,
 		Status:   StatusActive,
 		GroupIDs: []int64{10},
-		ModelPricing: []ModelPricingEntry{
+		ModelPricing: []billingpricing.ModelPricingEntry{
 			{ID: 100, Models: []string{"claude-opus-4"}, InputPrice: testPtrFloat64(15e-6)},
 		},
 	}
@@ -315,8 +317,8 @@ func TestGetConfigModelPricing_NormalizesDotsAndHyphens(t *testing.T) {
 		ID:       1,
 		Status:   StatusActive,
 		GroupIDs: []int64{10},
-		ModelPricing: []ModelPricingEntry{
-			{ID: 100, Models: []string{"claude-opus-4.8"}, BillingMode: BillingModePerRequest, PerRequestPrice: testPtrFloat64(0.007)},
+		ModelPricing: []billingpricing.ModelPricingEntry{
+			{ID: 100, Models: []string{"claude-opus-4.8"}, BillingMode: billingpricing.BillingModePerRequest, PerRequestPrice: testPtrFloat64(0.007)},
 		},
 	}
 	repo := makeStandardRepo(ch, map[int64]string{10: "anthropic"})
@@ -326,7 +328,7 @@ func TestGetConfigModelPricing_NormalizesDotsAndHyphens(t *testing.T) {
 	effective := svc.GetEffectiveConfigModelPricing(context.Background(), 10, "claude-opus-4.8")
 	require.NotNil(t, effective)
 	require.Equal(t, int64(100), effective.ID)
-	require.Equal(t, BillingModePerRequest, effective.BillingMode)
+	require.Equal(t, billingpricing.BillingModePerRequest, effective.BillingMode)
 	// The tiny absolute tolerance compares stored dollar-denominated price
 	// amounts.
 	require.InDelta(t, 0.007, *effective.PerRequestPrice, 1e-12)
@@ -340,7 +342,7 @@ func TestGetConfigModelPricing_WildcardMatch(t *testing.T) {
 		ID:       1,
 		Status:   StatusActive,
 		GroupIDs: []int64{10},
-		ModelPricing: []ModelPricingEntry{
+		ModelPricing: []billingpricing.ModelPricingEntry{
 			{ID: 200, Models: []string{"claude-*"}, InputPrice: testPtrFloat64(10e-6)},
 		},
 	}
@@ -360,7 +362,7 @@ func TestGetConfigModelPricing_WildcardFirstMatch(t *testing.T) {
 		ID:       1,
 		Status:   StatusActive,
 		GroupIDs: []int64{10},
-		ModelPricing: []ModelPricingEntry{
+		ModelPricing: []billingpricing.ModelPricingEntry{
 			{ID: 200, Models: []string{"claude-*"}, InputPrice: testPtrFloat64(10e-6)},
 			{ID: 300, Models: []string{"claude-sonnet-*"}, InputPrice: testPtrFloat64(5e-6)},
 		},
@@ -384,7 +386,7 @@ func TestGetConfigModelPricing_NoMatch(t *testing.T) {
 		ID:       1,
 		Status:   StatusActive,
 		GroupIDs: []int64{10},
-		ModelPricing: []ModelPricingEntry{
+		ModelPricing: []billingpricing.ModelPricingEntry{
 			{ID: 100, Models: []string{"claude-opus-4"}, InputPrice: testPtrFloat64(15e-6)},
 		},
 	}
@@ -403,7 +405,7 @@ func TestGetConfigModelPricing_InactivePricingConfig(t *testing.T) {
 		ID:       1,
 		Status:   StatusDisabled,
 		GroupIDs: []int64{10},
-		ModelPricing: []ModelPricingEntry{
+		ModelPricing: []billingpricing.ModelPricingEntry{
 			{ID: 100, Models: []string{"claude-opus-4"}, InputPrice: testPtrFloat64(15e-6)},
 		},
 	}
@@ -422,7 +424,7 @@ func TestGetConfigModelPricing_UnifiedModelSpace(t *testing.T) {
 		ID:       1,
 		Status:   StatusActive,
 		GroupIDs: []int64{10, 20},
-		ModelPricing: []ModelPricingEntry{
+		ModelPricing: []billingpricing.ModelPricingEntry{
 			{ID: 100, Models: []string{"gpt-5.1"}, InputPrice: testPtrFloat64(5e-6)},
 			{ID: 200, Models: []string{"claude-opus-4"}, InputPrice: testPtrFloat64(15e-6)},
 		},
@@ -453,7 +455,7 @@ func TestGetConfigModelPricing_ReturnsCopy(t *testing.T) {
 		ID:       1,
 		Status:   StatusActive,
 		GroupIDs: []int64{10},
-		ModelPricing: []ModelPricingEntry{
+		ModelPricing: []billingpricing.ModelPricingEntry{
 			{ID: 100, Models: []string{"claude-opus-4"}, InputPrice: testPtrFloat64(15e-6)},
 		},
 	}
@@ -481,7 +483,7 @@ func TestGetConfigModelPricing_EntryPointLoadBehavior(t *testing.T) {
 		ID:       1,
 		Status:   StatusActive,
 		GroupIDs: []int64{10},
-		ModelPricing: []ModelPricingEntry{
+		ModelPricing: []billingpricing.ModelPricingEntry{
 			{ID: 100, Models: []string{"model"}, InputPrice: testPtrFloat64(0)},
 		},
 	}
@@ -494,7 +496,7 @@ func TestGetConfigModelPricing_EntryPointLoadBehavior(t *testing.T) {
 		// public lookup entry name
 		name string
 		// selected public card lookup
-		lookup func(*PricingConfigService, context.Context, int64, string) *ModelPricingEntry
+		lookup func(*PricingConfigService, context.Context, int64, string) *billingpricing.ModelPricingEntry
 	}{
 		{name: "effective", lookup: (*PricingConfigService).GetEffectiveConfigModelPricing},
 	} {
@@ -582,14 +584,14 @@ func TestGetConfigModelPricing_EntryPointLoadBehavior(t *testing.T) {
 // public methods.
 func TestGetConfigModelPricing_EntryPointSelection(t *testing.T) {
 	for _, scenario := range []struct {
-		name            string              // price card selection scenario
-		cards           []ModelPricingEntry // configured card match order
-		model           string              // supplied complete model identity
-		wantEffectiveID int64               // expected effective card ID
+		name            string                             // price card selection scenario
+		cards           []billingpricing.ModelPricingEntry // configured card match order
+		model           string                             // supplied complete model identity
+		wantEffectiveID int64                              // expected effective card ID
 	}{
 		{
 			name: "zero_exact_before_wildcard",
-			cards: []ModelPricingEntry{
+			cards: []billingpricing.ModelPricingEntry{
 				{ID: 200, Models: []string{"model*"}, InputPrice: testPtrFloat64(5)},
 				{ID: 100, Models: []string{"model.2"}, InputPrice: testPtrFloat64(0)},
 			},
@@ -597,15 +599,15 @@ func TestGetConfigModelPricing_EntryPointSelection(t *testing.T) {
 		},
 		{
 			name: "zero_request_exact_before_wildcard",
-			cards: []ModelPricingEntry{
+			cards: []billingpricing.ModelPricingEntry{
 				{ID: 200, Models: []string{"model*"}, InputPrice: testPtrFloat64(5)},
-				{ID: 100, Models: []string{"model.2"}, BillingMode: BillingModePerRequest, PerRequestPrice: testPtrFloat64(0)},
+				{ID: 100, Models: []string{"model.2"}, BillingMode: billingpricing.BillingModePerRequest, PerRequestPrice: testPtrFloat64(0)},
 			},
 			model: "model.2", wantEffectiveID: 100,
 		},
 		{
 			name: "blank_exact_before_effective_wildcard",
-			cards: []ModelPricingEntry{
+			cards: []billingpricing.ModelPricingEntry{
 				{ID: 200, Models: []string{"model*"}, InputPrice: testPtrFloat64(5)},
 				{ID: 100, Models: []string{"model.2"}},
 			},
@@ -613,7 +615,7 @@ func TestGetConfigModelPricing_EntryPointSelection(t *testing.T) {
 		},
 		{
 			name: "blank_wildcard_before_effective_wildcards",
-			cards: []ModelPricingEntry{
+			cards: []billingpricing.ModelPricingEntry{
 				{ID: 100, Models: []string{"model*"}},
 				{ID: 200, Models: []string{"model*"}, InputPrice: testPtrFloat64(5)},
 				{ID: 300, Models: []string{"model.2*"}, InputPrice: testPtrFloat64(6)},
@@ -622,7 +624,7 @@ func TestGetConfigModelPricing_EntryPointSelection(t *testing.T) {
 		},
 		{
 			name: "effective_wildcards_in_configuration_order",
-			cards: []ModelPricingEntry{
+			cards: []billingpricing.ModelPricingEntry{
 				{ID: 200, Models: []string{"model*"}, InputPrice: testPtrFloat64(5)},
 				{ID: 300, Models: []string{"model.2*"}, InputPrice: testPtrFloat64(6)},
 			},
@@ -630,21 +632,21 @@ func TestGetConfigModelPricing_EntryPointSelection(t *testing.T) {
 		},
 		{
 			name: "supported_modifier_exact",
-			cards: []ModelPricingEntry{
+			cards: []billingpricing.ModelPricingEntry{
 				{ID: 100, Models: []string{"model.2"}, FastMultiplier: testPtrFloat64(2)},
 			},
 			model: "model.2", wantEffectiveID: 100,
 		},
 		{
 			name: "blank_exact_only",
-			cards: []ModelPricingEntry{
+			cards: []billingpricing.ModelPricingEntry{
 				{ID: 100, Models: []string{"model.2"}},
 			},
 			model: "model.2",
 		},
 		{
 			name: "different_complete_identity",
-			cards: []ModelPricingEntry{
+			cards: []billingpricing.ModelPricingEntry{
 				{ID: 100, Models: []string{"model.2"}, InputPrice: testPtrFloat64(5)},
 			},
 			model: "model-2",
@@ -674,10 +676,10 @@ func TestGetConfigModelPricing_EntryPointSelection(t *testing.T) {
 // lookups and the repository fixture retain every seeded value and nullable
 // distinction.
 func TestGetConfigModelPricing_EntryPointNestedCopies(t *testing.T) {
-	card := ModelPricingEntry{
+	card := billingpricing.ModelPricingEntry{
 		ID:                           100,
 		Models:                       []string{"model"},
-		BillingMode:                  BillingModeToken,
+		BillingMode:                  billingpricing.BillingModeToken,
 		PriceMultiplier:              testPtrFloat64(1.2),
 		FastModeMultiplier:           testPtrFloat64(3),
 		FastMultiplier:               testPtrFloat64(4),
@@ -690,7 +692,7 @@ func TestGetConfigModelPricing_EntryPointNestedCopies(t *testing.T) {
 		ImageInputPrice:              testPtrFloat64(4),
 		ImageOutputPrice:             testPtrFloat64(5),
 		PerRequestPrice:              testPtrFloat64(6),
-		Intervals: []PricingInterval{{
+		Intervals: []billingpricing.PricingInterval{{
 			MaxTokens:            testPtrInt(1000),
 			TierLabel:            "standard",
 			InputPrice:           testPtrFloat64(7),
@@ -704,23 +706,23 @@ func TestGetConfigModelPricing_EntryPointNestedCopies(t *testing.T) {
 			CacheWriteMultiplier: testPtrFloat64(1.3),
 			CacheReadMultiplier:  testPtrFloat64(1.4),
 		}},
-		TimePricing: &TimePricingConfig{
+		TimePricing: &billingpricing.TimePricingConfig{
 			Timezone:     "UTC",
 			WeekdaysOnly: true,
-			Periods:      []TimePricingPeriod{{StartTime: "01:00", EndTime: "02:00", Multiplier: 2}},
+			Periods:      []billingpricing.TimePricingPeriod{{StartTime: "01:00", EndTime: "02:00", Multiplier: 2}},
 		},
 	}
 	for _, method := range []struct {
 		// public lookup entry name
 		name string
 		// selected public card lookup
-		lookup func(*PricingConfigService, context.Context, int64, string) *ModelPricingEntry
+		lookup func(*PricingConfigService, context.Context, int64, string) *billingpricing.ModelPricingEntry
 	}{
 		{name: "effective", lookup: (*PricingConfigService).GetEffectiveConfigModelPricing},
 	} {
 		t.Run(method.name, func(t *testing.T) {
 			repo := makeStandardRepo(PricingConfig{
-				ID: 1, Status: StatusActive, GroupIDs: []int64{10}, ModelPricing: []ModelPricingEntry{card},
+				ID: 1, Status: StatusActive, GroupIDs: []int64{10}, ModelPricing: []billingpricing.ModelPricingEntry{card},
 			}, nil)
 			svc := newTestPricingConfigService(repo)
 			result := method.lookup(svc, context.Background(), 10, "model")
@@ -782,7 +784,7 @@ func TestResolveGroupMapping_NoGroupPolicy(t *testing.T) {
 // rewrite and an active pricing association. The result reports mapping to
 // its configured target and the associated configuration ID.
 func TestResolveGroupMapping_ExactMapping(t *testing.T) {
-	routingPolicy := GroupRoutingPolicy{ModelMapping: map[string]string{"claude-sonnet-4": "claude-sonnet-4-20250514"}}
+	routingPolicy := accessview.GroupRoutingPolicy{ModelMapping: map[string]string{"claude-sonnet-4": "claude-sonnet-4-20250514"}}
 
 	ch := PricingConfig{
 		ID:       1,
@@ -802,7 +804,7 @@ func TestResolveGroupMapping_ExactMapping(t *testing.T) {
 // in the fixture group policy. An arbitrary request name maps to the supplied
 // target and reports mapping applied.
 func TestResolveGroupMapping_WildcardMapping(t *testing.T) {
-	routingPolicy := GroupRoutingPolicy{ModelMapping: map[string]string{"*": "gpt-5.4"}}
+	routingPolicy := accessview.GroupRoutingPolicy{ModelMapping: map[string]string{"*": "gpt-5.4"}}
 
 	ch := PricingConfig{
 		ID:       1,
@@ -822,7 +824,7 @@ func TestResolveGroupMapping_WildcardMapping(t *testing.T) {
 // mapping occurs and accepts either configured target, leaving precedence
 // unasserted.
 func TestResolveGroupMapping_WildcardFirstMatch(t *testing.T) {
-	routingPolicy := GroupRoutingPolicy{ModelMapping: map[string]string{"claude-*": "target2", "claude-sonnet-*": "target1"}}
+	routingPolicy := accessview.GroupRoutingPolicy{ModelMapping: map[string]string{"claude-*": "target2", "claude-sonnet-*": "target1"}}
 
 	ch := PricingConfig{
 		ID:       1,
@@ -841,7 +843,7 @@ func TestResolveGroupMapping_WildcardFirstMatch(t *testing.T) {
 // policy's exact rewrite. The result retains the request, reports no mapping,
 // and still carries its pricing association ID.
 func TestResolveGroupMapping_NoMapping(t *testing.T) {
-	routingPolicy := GroupRoutingPolicy{ModelMapping: map[string]string{"claude-sonnet-4": "mapped"}}
+	routingPolicy := accessview.GroupRoutingPolicy{ModelMapping: map[string]string{"claude-sonnet-4": "mapped"}}
 
 	ch := PricingConfig{
 		ID:       1,
@@ -896,7 +898,7 @@ func TestResolveGroupMapping_UpstreamBillingModelSource(t *testing.T) {
 // The request stays unmapped and its inactive pricing association produces
 // zero configuration ID.
 func TestResolveGroupMapping_DisabledGroupPolicy(t *testing.T) {
-	routingPolicy := GroupRoutingPolicy{ModelMapping: map[string]string{"claude-sonnet-4": "mapped"}}
+	routingPolicy := accessview.GroupRoutingPolicy{ModelMapping: map[string]string{"claude-sonnet-4": "mapped"}}
 
 	ch := PricingConfig{
 		ID:       1,
@@ -916,7 +918,7 @@ func TestResolveGroupMapping_DisabledGroupPolicy(t *testing.T) {
 // makePolicyRepo's configured membership list. Its missing policy view allows
 // the supplied model despite a restriction on the fixture's associated group.
 func TestIsModelRestricted_NoPricingConfig(t *testing.T) {
-	routingPolicy := GroupRoutingPolicy{RestrictModels: true}
+	routingPolicy := accessview.GroupRoutingPolicy{RestrictModels: true}
 
 	ch := PricingConfig{
 		ID:       1,
@@ -934,14 +936,14 @@ func TestIsModelRestricted_NoPricingConfig(t *testing.T) {
 // model restriction switch is false. A model absent from the derived
 // allowlist remains permitted.
 func TestIsModelRestricted_RestrictDisabled(t *testing.T) {
-	routingPolicy := GroupRoutingPolicy{RestrictModels: false}
+	routingPolicy := accessview.GroupRoutingPolicy{RestrictModels: false}
 
 	ch := PricingConfig{
 		ID:       1,
 		Status:   StatusActive,
 		GroupIDs: []int64{10},
 
-		ModelPricing: []ModelPricingEntry{
+		ModelPricing: []billingpricing.ModelPricingEntry{
 			{Models: []string{"claude-opus-4"}},
 		},
 	}
@@ -959,7 +961,7 @@ func TestIsModelRestricted_RestrictDisabled(t *testing.T) {
 // disabled policy from a disabled row. The resulting zero policy allows the
 // queried model.
 func TestIsModelRestricted_InactivePricingConfig(t *testing.T) {
-	routingPolicy := GroupRoutingPolicy{RestrictModels: true}
+	routingPolicy := accessview.GroupRoutingPolicy{RestrictModels: true}
 
 	ch := PricingConfig{
 		ID:       1,
@@ -977,14 +979,14 @@ func TestIsModelRestricted_InactivePricingConfig(t *testing.T) {
 // names into a fixture allowlist. A configured exact model name is permitted
 // by that supplied policy.
 func TestIsModelRestricted_ModelInPricing(t *testing.T) {
-	routingPolicy := GroupRoutingPolicy{RestrictModels: true}
+	routingPolicy := accessview.GroupRoutingPolicy{RestrictModels: true}
 
 	ch := PricingConfig{
 		ID:       1,
 		Status:   StatusActive,
 		GroupIDs: []int64{10},
 
-		ModelPricing: []ModelPricingEntry{
+		ModelPricing: []billingpricing.ModelPricingEntry{
 			{Models: []string{"claude-opus-4", "claude-sonnet-4"}},
 		},
 	}
@@ -999,7 +1001,7 @@ func TestIsModelRestricted_ModelInPricing(t *testing.T) {
 // permissions from blank and explicitly free price-card names. Both names are
 // admitted because the reader supplies them in its allowlist.
 func TestIsModelRestricted_QoderBlankPricingIsAllowlist(t *testing.T) {
-	routingPolicy := GroupRoutingPolicy{RestrictModels: true}
+	routingPolicy := accessview.GroupRoutingPolicy{RestrictModels: true}
 
 	zero := 0.0
 	ch := PricingConfig{
@@ -1007,9 +1009,9 @@ func TestIsModelRestricted_QoderBlankPricingIsAllowlist(t *testing.T) {
 		Status:   StatusActive,
 		GroupIDs: []int64{10},
 
-		ModelPricing: []ModelPricingEntry{
-			{Models: []string{"qmodel"}, BillingMode: BillingModeToken},
-			{Models: []string{"free-model"}, BillingMode: BillingModeToken, InputPrice: &zero},
+		ModelPricing: []billingpricing.ModelPricingEntry{
+			{Models: []string{"qmodel"}, BillingMode: billingpricing.BillingModeToken},
+			{Models: []string{"free-model"}, BillingMode: billingpricing.BillingModeToken, InputPrice: &zero},
 		},
 	}
 	repo := makePolicyRepo(routingPolicy, ch, map[int64]string{10: capability.PlatformQoder})
@@ -1023,7 +1025,7 @@ func TestIsModelRestricted_QoderBlankPricingIsAllowlist(t *testing.T) {
 // two wildcard names into the fixture policy, one from a blank card. Models
 // matching each supplied pattern remain permitted by that allowlist.
 func TestIsModelRestricted_QoderBlankWildcardDoesNotMaskEffectiveWildcard(t *testing.T) {
-	routingPolicy := GroupRoutingPolicy{RestrictModels: true}
+	routingPolicy := accessview.GroupRoutingPolicy{RestrictModels: true}
 
 	price := 1e-6
 	ch := PricingConfig{
@@ -1031,9 +1033,9 @@ func TestIsModelRestricted_QoderBlankWildcardDoesNotMaskEffectiveWildcard(t *tes
 		Status:   StatusActive,
 		GroupIDs: []int64{10},
 
-		ModelPricing: []ModelPricingEntry{
-			{Models: []string{"qwen3.*"}, BillingMode: BillingModeToken},
-			{Models: []string{"qwen3.7-*"}, BillingMode: BillingModeToken, InputPrice: &price},
+		ModelPricing: []billingpricing.ModelPricingEntry{
+			{Models: []string{"qwen3.*"}, BillingMode: billingpricing.BillingModeToken},
+			{Models: []string{"qwen3.7-*"}, BillingMode: billingpricing.BillingModeToken, InputPrice: &price},
 		},
 	}
 	repo := makePolicyRepo(routingPolicy, ch, map[int64]string{10: capability.PlatformQoder})
@@ -1047,14 +1049,14 @@ func TestIsModelRestricted_QoderBlankWildcardDoesNotMaskEffectiveWildcard(t *tes
 // from the supplied fixture card. The matching Claude request is permitted by
 // the resulting group policy.
 func TestIsModelRestricted_ModelInWildcard(t *testing.T) {
-	routingPolicy := GroupRoutingPolicy{RestrictModels: true}
+	routingPolicy := accessview.GroupRoutingPolicy{RestrictModels: true}
 
 	ch := PricingConfig{
 		ID:       1,
 		Status:   StatusActive,
 		GroupIDs: []int64{10},
 
-		ModelPricing: []ModelPricingEntry{
+		ModelPricing: []billingpricing.ModelPricingEntry{
 			{Models: []string{"claude-*"}},
 		},
 	}
@@ -1069,14 +1071,14 @@ func TestIsModelRestricted_ModelInWildcard(t *testing.T) {
 // fixture card and queries another family. The supplied enabled group policy
 // rejects that unmatched model.
 func TestIsModelRestricted_ModelNotFound(t *testing.T) {
-	routingPolicy := GroupRoutingPolicy{RestrictModels: true}
+	routingPolicy := accessview.GroupRoutingPolicy{RestrictModels: true}
 
 	ch := PricingConfig{
 		ID:       1,
 		Status:   StatusActive,
 		GroupIDs: []int64{10},
 
-		ModelPricing: []ModelPricingEntry{
+		ModelPricing: []billingpricing.ModelPricingEntry{
 			{Models: []string{"claude-opus-4"}},
 		},
 	}
@@ -1091,14 +1093,14 @@ func TestIsModelRestricted_ModelNotFound(t *testing.T) {
 // entry from the fixture card. A mixed-case request matches that entry and
 // remains permitted.
 func TestIsModelRestricted_CaseInsensitive(t *testing.T) {
-	routingPolicy := GroupRoutingPolicy{RestrictModels: true}
+	routingPolicy := accessview.GroupRoutingPolicy{RestrictModels: true}
 
 	ch := PricingConfig{
 		ID:       1,
 		Status:   StatusActive,
 		GroupIDs: []int64{10},
 
-		ModelPricing: []ModelPricingEntry{
+		ModelPricing: []billingpricing.ModelPricingEntry{
 			{Models: []string{"claude-opus-4"}},
 		},
 	}
@@ -1113,14 +1115,14 @@ func TestIsModelRestricted_CaseInsensitive(t *testing.T) {
 // policy and an exact group rewrite. The mapping result reports restriction
 // and the expected mapped target.
 func TestResolveGroupMapping_WithPolicy(t *testing.T) {
-	routingPolicy := GroupRoutingPolicy{ModelMapping: map[string]string{"claude-sonnet-4": "claude-sonnet-4-20250514"}, RestrictModels: true}
+	routingPolicy := accessview.GroupRoutingPolicy{ModelMapping: map[string]string{"claude-sonnet-4": "claude-sonnet-4-20250514"}, RestrictModels: true}
 
 	ch := PricingConfig{
 		ID:       1,
 		Status:   StatusActive,
 		GroupIDs: []int64{10},
 
-		ModelPricing: []ModelPricingEntry{
+		ModelPricing: []billingpricing.ModelPricingEntry{
 			{Models: []string{"claude-sonnet-4"}},
 		},
 	}
@@ -1138,14 +1140,14 @@ func TestResolveGroupMapping_WithPolicy(t *testing.T) {
 // with no model rewrite. An unknown name stays unchanged while the result
 // still reports that model restriction is enabled.
 func TestResolveGroupMapping_UnmappedPolicy(t *testing.T) {
-	routingPolicy := GroupRoutingPolicy{RestrictModels: true}
+	routingPolicy := accessview.GroupRoutingPolicy{RestrictModels: true}
 
 	ch := PricingConfig{
 		ID:       1,
 		Status:   StatusActive,
 		GroupIDs: []int64{10},
 
-		ModelPricing: []ModelPricingEntry{
+		ModelPricing: []billingpricing.ModelPricingEntry{
 			{Models: []string{"claude-sonnet-4"}},
 		},
 	}
@@ -1196,7 +1198,7 @@ func TestBuildCacheDoesNotReadRetiredGroupPlatform(t *testing.T) {
 		ID:       1,
 		Status:   StatusActive,
 		GroupIDs: []int64{10},
-		ModelPricing: []ModelPricingEntry{
+		ModelPricing: []billingpricing.ModelPricingEntry{
 			{ID: 100, Models: []string{"claude-opus-4"}},
 		},
 	}
@@ -1227,7 +1229,7 @@ func TestBuildCache_MultipleGroupsSamePricingConfig(t *testing.T) {
 		ID:       1,
 		Status:   StatusActive,
 		GroupIDs: []int64{10, 20, 30},
-		ModelPricing: []ModelPricingEntry{
+		ModelPricing: []billingpricing.ModelPricingEntry{
 			{ID: 100, Models: []string{"claude-opus-4"}, InputPrice: testPtrFloat64(15e-6)},
 		},
 	}
@@ -1253,7 +1255,7 @@ func TestBuildCache_UnifiedModelSpace(t *testing.T) {
 		ID:       1,
 		Status:   StatusActive,
 		GroupIDs: []int64{10, 20},
-		ModelPricing: []ModelPricingEntry{
+		ModelPricing: []billingpricing.ModelPricingEntry{
 			{ID: 100, Models: []string{"claude-opus-4"}, InputPrice: testPtrFloat64(15e-6)},
 			{ID: 200, Models: []string{"gpt-5.1"}, InputPrice: testPtrFloat64(5e-6)},
 		},
@@ -1280,7 +1282,7 @@ func TestBuildCache_WildcardPreservesConfigOrder(t *testing.T) {
 		ID:       1,
 		Status:   StatusActive,
 		GroupIDs: []int64{10},
-		ModelPricing: []ModelPricingEntry{
+		ModelPricing: []billingpricing.ModelPricingEntry{
 			// Seed overlapping wildcard rows directly so this lookup can exercise
 			// supplied-order resolution even though write validation would reject
 			// the intersecting model ranges.
@@ -1317,7 +1319,7 @@ func TestInvalidateCache(t *testing.T) {
 		ID:       1,
 		Status:   StatusActive,
 		GroupIDs: []int64{10},
-		ModelPricing: []ModelPricingEntry{
+		ModelPricing: []billingpricing.ModelPricingEntry{
 			{ID: 100, Models: []string{"claude-opus-4"}, InputPrice: testPtrFloat64(15e-6)},
 		},
 	}
@@ -1437,7 +1439,7 @@ func TestCreate_DuplicateModel(t *testing.T) {
 
 	_, err := svc.Create(context.Background(), &CreatePricingConfigInput{
 		Name: "new-channel",
-		ModelPricing: []ModelPricingEntry{
+		ModelPricing: []billingpricing.ModelPricingEntry{
 			{Models: []string{"claude-opus-4"}},
 			{Models: []string{"claude-opus-4"}}, // duplicate
 		},
@@ -1459,10 +1461,10 @@ func TestCreate_InvalidPricingIntervals(t *testing.T) {
 
 	_, err := svc.Create(context.Background(), &CreatePricingConfigInput{
 		Name: "new-channel",
-		ModelPricing: []ModelPricingEntry{
+		ModelPricing: []billingpricing.ModelPricingEntry{
 			{
 				Models: []string{"claude-opus-4"},
-				Intervals: []PricingInterval{
+				Intervals: []billingpricing.PricingInterval{
 					{MinTokens: 0, MaxTokens: testPtrInt(2000), InputPrice: testPtrFloat64(1e-6)},
 					{MinTokens: 1000, MaxTokens: testPtrInt(3000), InputPrice: testPtrFloat64(2e-6)},
 				},
@@ -1515,7 +1517,7 @@ func TestCreate_InvalidatesCache(t *testing.T) {
 		ID:       1,
 		Status:   StatusActive,
 		GroupIDs: []int64{10},
-		ModelPricing: []ModelPricingEntry{
+		ModelPricing: []billingpricing.ModelPricingEntry{
 			{ID: 100, Models: []string{"claude-opus-4"}},
 		},
 	}
@@ -1670,7 +1672,7 @@ func TestUpdate_DuplicateModel(t *testing.T) {
 	}
 	svc := newTestPricingConfigService(repo)
 
-	dupPricing := []ModelPricingEntry{
+	dupPricing := []billingpricing.ModelPricingEntry{
 		{Models: []string{"claude-opus-4"}},
 		{Models: []string{"claude-opus-4"}},
 	}
@@ -1697,10 +1699,10 @@ func TestUpdate_InvalidPricingIntervals(t *testing.T) {
 	}
 	svc := newTestPricingConfigService(repo)
 
-	invalidPricing := []ModelPricingEntry{
+	invalidPricing := []billingpricing.ModelPricingEntry{
 		{
 			Models: []string{"claude-opus-4"},
-			Intervals: []PricingInterval{
+			Intervals: []billingpricing.PricingInterval{
 				{MinTokens: 0, MaxTokens: nil, InputPrice: testPtrFloat64(1e-6)},
 				{MinTokens: 2000, MaxTokens: testPtrInt(4000), InputPrice: testPtrFloat64(2e-6)},
 			},
@@ -1975,7 +1977,7 @@ func TestPricingConfigDelete_GetGroupIDsError(t *testing.T) {
 // mapping through makePolicyRepo. The request resolves to the configured full
 // target and reports mapping applied.
 func TestResolveGroupMappingUsesUnifiedModelNames(t *testing.T) {
-	routingPolicy := GroupRoutingPolicy{ModelMapping: map[string]string{"claude-opus-4-5": "claude-opus-4-6"}}
+	routingPolicy := accessview.GroupRoutingPolicy{ModelMapping: map[string]string{"claude-opus-4-5": "claude-opus-4-6"}}
 
 	ch := PricingConfig{
 		ID:       1,
@@ -1994,7 +1996,7 @@ func TestResolveGroupMappingUsesUnifiedModelNames(t *testing.T) {
 // target in the fixture group policy. The result returns that target and
 // reports a successful mapping.
 func TestResolveGroupMappingUsesExplicitAlias(t *testing.T) {
-	routingPolicy := GroupRoutingPolicy{ModelMapping: map[string]string{"alias": "anthropic-target"}}
+	routingPolicy := accessview.GroupRoutingPolicy{ModelMapping: map[string]string{"alias": "anthropic-target"}}
 
 	ch := PricingConfig{
 		ID:       1,
@@ -2013,14 +2015,14 @@ func TestResolveGroupMappingUsesExplicitAlias(t *testing.T) {
 // from its shared card. The configured name is admitted and an unrelated
 // request is rejected by that supplied policy.
 func TestCheckRestrictedUsesUnifiedAllowlist(t *testing.T) {
-	routingPolicy := GroupRoutingPolicy{RestrictModels: true}
+	routingPolicy := accessview.GroupRoutingPolicy{RestrictModels: true}
 
 	ch := PricingConfig{
 		ID:     1,
 		Status: StatusActive,
 
 		GroupIDs: []int64{10},
-		ModelPricing: []ModelPricingEntry{
+		ModelPricing: []billingpricing.ModelPricingEntry{
 			{ID: 500, Models: []string{"shared-model"}, InputPrice: testPtrFloat64(10e-6)},
 		},
 	}
@@ -2042,7 +2044,7 @@ func TestGetConfigModelPricing_AntigravityOwnPricingWorks(t *testing.T) {
 		ID:       1,
 		Status:   StatusActive,
 		GroupIDs: []int64{10},
-		ModelPricing: []ModelPricingEntry{
+		ModelPricing: []billingpricing.ModelPricingEntry{
 			{ID: 600, Models: []string{"claude-*"}, InputPrice: testPtrFloat64(15e-6)},
 			{ID: 601, Models: []string{"gemini-*"}, InputPrice: testPtrFloat64(2e-6)},
 		},
@@ -2120,7 +2122,7 @@ func TestToUsageFields_WithUpstreamDifference(t *testing.T) {
 // policy with Claude and Gemini wildcard rewrites to two groups. Assertions
 // check both families in one group and the Claude rewrite in the other.
 func TestResolveGroupMappingUnifiedWildcardsAcrossGroups(t *testing.T) {
-	routingPolicy := GroupRoutingPolicy{ModelMapping: map[string]string{"claude-*": "claude-override", "gemini-*": "gemini-override"}}
+	routingPolicy := accessview.GroupRoutingPolicy{ModelMapping: map[string]string{"claude-*": "claude-override", "gemini-*": "gemini-override"}}
 
 	ch := PricingConfig{
 		ID:       1,
@@ -2148,7 +2150,7 @@ func TestResolveGroupMappingUnifiedWildcardsAcrossGroups(t *testing.T) {
 // mapping-pattern reason returned by policy validation before any
 // administrative creation is attempted.
 func TestGroupRoutingPolicyCreateMappingConflict(t *testing.T) {
-	err := ValidateGroupRoutingPolicy(GroupRoutingPolicy{ModelMapping: map[string]string{"claude-*": "a", "claude-opus-*": "b"}})
+	err := ValidateGroupRoutingPolicy(accessview.GroupRoutingPolicy{ModelMapping: map[string]string{"claude-*": "a", "claude-opus-*": "b"}})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "MAPPING_PATTERN_CONFLICT")
 }
@@ -2158,7 +2160,7 @@ func TestGroupRoutingPolicyCreateMappingConflict(t *testing.T) {
 // assertion checks its mapping-pattern reason independently of an
 // administrative update call.
 func TestGroupRoutingPolicyUpdateMappingConflict(t *testing.T) {
-	err := ValidateGroupRoutingPolicy(GroupRoutingPolicy{ModelMapping: map[string]string{"claude-*": "a", "claude-opus-*": "b"}})
+	err := ValidateGroupRoutingPolicy(accessview.GroupRoutingPolicy{ModelMapping: map[string]string{"claude-*": "a", "claude-opus-*": "b"}})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "MAPPING_PATTERN_CONFLICT")
 }
@@ -2167,7 +2169,7 @@ func TestGroupRoutingPolicyUpdateMappingConflict(t *testing.T) {
 // callback that panics and shares two cards between groups. Exact and
 // wildcard prices resolve for both groups without invoking that callback.
 func TestPricingConfigModelLookupIndependentOfGroupPlatform(t *testing.T) {
-	config := PricingConfig{ID: 1, Status: StatusActive, GroupIDs: []int64{10, 20}, ModelPricing: []ModelPricingEntry{{Models: []string{"claude-x"}, InputPrice: testPtrFloat64(3)}, {Models: []string{"gpt-*"}, InputPrice: testPtrFloat64(5)}}}
+	config := PricingConfig{ID: 1, Status: StatusActive, GroupIDs: []int64{10, 20}, ModelPricing: []billingpricing.ModelPricingEntry{{Models: []string{"claude-x"}, InputPrice: testPtrFloat64(3)}, {Models: []string{"gpt-*"}, InputPrice: testPtrFloat64(5)}}}
 	repo := &mockPricingConfigRepository{listAllFn: func(context.Context) ([]PricingConfig, error) { return []PricingConfig{config}, nil }, getGroupPlatformsFn: func(context.Context, []int64) (map[int64]string, error) {
 		panic("pricing must not read group platforms")
 	}}
@@ -2311,7 +2313,7 @@ func (m *mockPricingConfigRepository) GetGroupPlatforms(ctx context.Context, gro
 // ListModelPricing forwards the configuration ID to listModelPricingFn when
 // configured. A nil callback returns no cards with no error, giving the
 // caller an empty successful fixture read.
-func (m *mockPricingConfigRepository) ListModelPricing(ctx context.Context, pricingConfigID int64) ([]ModelPricingEntry, error) {
+func (m *mockPricingConfigRepository) ListModelPricing(ctx context.Context, pricingConfigID int64) ([]billingpricing.ModelPricingEntry, error) {
 	if m.listModelPricingFn != nil {
 		return m.listModelPricingFn(ctx, pricingConfigID)
 	}
@@ -2322,7 +2324,7 @@ func (m *mockPricingConfigRepository) ListModelPricing(ctx context.Context, pric
 // createModelPricingFn when configured. A nil callback succeeds and assigns
 // no card identity; callbacks control any observable mutation of that
 // pointer.
-func (m *mockPricingConfigRepository) CreateModelPricing(ctx context.Context, pricing *ModelPricingEntry) error {
+func (m *mockPricingConfigRepository) CreateModelPricing(ctx context.Context, pricing *billingpricing.ModelPricingEntry) error {
 	if m.createModelPricingFn != nil {
 		return m.createModelPricingFn(ctx, pricing)
 	}
@@ -2332,7 +2334,7 @@ func (m *mockPricingConfigRepository) CreateModelPricing(ctx context.Context, pr
 // UpdateModelPricing forwards the supplied card pointer to
 // updateModelPricingFn when configured. A nil callback succeeds and records
 // no state change, so tests provide callbacks for observed writes.
-func (m *mockPricingConfigRepository) UpdateModelPricing(ctx context.Context, pricing *ModelPricingEntry) error {
+func (m *mockPricingConfigRepository) UpdateModelPricing(ctx context.Context, pricing *billingpricing.ModelPricingEntry) error {
 	if m.updateModelPricingFn != nil {
 		return m.updateModelPricingFn(ctx, pricing)
 	}
@@ -2353,7 +2355,7 @@ func (m *mockPricingConfigRepository) DeleteModelPricing(ctx context.Context, id
 // to replaceModelPricingFn when configured. A nil callback succeeds without
 // recording replacement, while callbacks control any retained slice
 // ownership.
-func (m *mockPricingConfigRepository) ReplaceModelPricing(ctx context.Context, pricingConfigID int64, pricingList []ModelPricingEntry) error {
+func (m *mockPricingConfigRepository) ReplaceModelPricing(ctx context.Context, pricingConfigID int64, pricingList []billingpricing.ModelPricingEntry) error {
 	if m.replaceModelPricingFn != nil {
 		return m.replaceModelPricingFn(ctx, pricingConfigID, pricingList)
 	}
@@ -2421,7 +2423,7 @@ func makeStandardRepo(ch PricingConfig, groupPlatforms map[int64]string) *mockPr
 // collections can be edited separately. These fixture derivations supply the
 // test input and do not establish a production dependency between pricing
 // changes and group permissions.
-func makePolicyRepo(policy GroupRoutingPolicy, config PricingConfig, platforms map[int64]string) *mockPricingConfigRepository {
+func makePolicyRepo(policy accessview.GroupRoutingPolicy, config PricingConfig, platforms map[int64]string) *mockPricingConfigRepository {
 	repo := makeStandardRepo(config, platforms)
 	// Replace these policy fields together before installing readGroup so every
 	// matching group receives the fixture's chosen enabled state, restriction
@@ -2553,7 +2555,7 @@ func TestResolveRoutingModelSkipsPricingCacheLookup(t *testing.T) {
 			require.Equal(t, int64(7), id)
 			return &Group{
 				ID: 7,
-				RoutingPolicy: GroupRoutingPolicy{
+				RoutingPolicy: accessview.GroupRoutingPolicy{
 					Enabled:      true,
 					ModelMapping: map[string]string{"claude-*": "claude-sonnet-4-5"},
 				},

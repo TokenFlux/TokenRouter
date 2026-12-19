@@ -12,8 +12,10 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // Shared Ollama identity resolution must expose the same usage and
@@ -128,7 +130,7 @@ func TestOllamaCloudUsageSharedStateMatchesListDetailAndSpecialEndpointWithoutLi
 			providercore.OllamaCloudUsageSessionExtraKey:     "ciphertext-secret",
 			providercore.OllamaCloudUsageAutoRefreshExtraKey: true,
 			providercore.OllamaCloudUsageSnapshotExtraKey: &providercore.OllamaCloudUsageSnapshot{
-				Status: providercore.OllamaCloudUsageStatusOK, Data: &providercore.OllamaCloudUsageData{Plan: "pro"},
+				Status: providercore.OllamaCloudUsageStatusOK, Data: &usageview.OllamaCloudUsageData{Plan: "pro"},
 				LastAttemptAt: now, NextRefreshAt: now.Add(time.Hour),
 			},
 		},
@@ -208,7 +210,7 @@ func (f *ollamaManagementFixture) GetProvider(_ context.Context, id int64) (*pro
 			return &value, nil
 		}
 	}
-	return nil, providercore.ErrProviderNotFound
+	return nil, billing.ErrProviderNotFound
 }
 
 // ListProviders returns its entire borrowed fixture population and count in
@@ -245,7 +247,7 @@ func (r *ollamaCloudUsageHandlerTestRepo) GetByID(_ context.Context, id int64) (
 			return provider, nil
 		}
 	}
-	return nil, providercore.ErrProviderNotFound
+	return nil, billing.ErrProviderNotFound
 }
 
 // ListOllamaCloudUsageGroupProviders counts a serial resolution call and

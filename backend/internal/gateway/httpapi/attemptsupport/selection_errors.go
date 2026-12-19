@@ -18,10 +18,6 @@ import (
 // mark model-configuration limitations separately from routing-capacity
 // observations.
 
-// noProviderErrorClassification aliases the HTTP selection response and its
-// model-support attribution.
-type noProviderErrorClassification = gatewayhttp.SelectionErrorResponse
-
 // classifyNoProviderError diagnoses selection against the effective key's
 // optional group. The routing model controls lookup and displayModel controls
 // client text. Missing key data passes a nil group to the shared classifier's
@@ -33,7 +29,7 @@ func classifyNoProviderError(
 	routingModel string,
 	displayModel string,
 	platform string,
-) noProviderErrorClassification {
+) gatewayhttp.SelectionErrorResponse {
 	var groupID *int64
 	if apiKey != nil {
 		groupID = apiKey.GroupID
@@ -53,7 +49,7 @@ func ClassifyNoProviderErrorFromGin(
 	routingModel string,
 	displayModel string,
 	platform string,
-) noProviderErrorClassification {
+) gatewayhttp.SelectionErrorResponse {
 	ctx := context.Background()
 	if c != nil && c.Request != nil {
 		ctx = c.Request.Context()

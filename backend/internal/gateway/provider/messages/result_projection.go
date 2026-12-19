@@ -1,8 +1,8 @@
 package messages
 
 import (
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
-	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // result_projection.go converts compatible wire observations for completion.
@@ -19,7 +19,7 @@ import (
 // tokens and 173056 cache-read tokens produce 173306 input tokens with 173056
 // still reported in CacheReadInputTokens. Output tokens are copied from the
 // same observation.
-func AnthropicUsageToOpenAI(u *upstream.TokenUsage) protocolopenai.ForwardUsage {
+func AnthropicUsageToOpenAI(u *protocol.TokenUsage) protocolopenai.ForwardUsage {
 	if u == nil {
 		return protocolopenai.ForwardUsage{}
 	}

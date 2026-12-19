@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
@@ -411,23 +412,23 @@ func (s *TestService) execute(ctx context.Context, request TestRequest, sink Tes
 		// OAuth, where both text and image operations use Responses.
 		kind, explicit = ProviderTestTypeText, true
 		switch request.ProtocolRoute.ClientProtocol {
-		case capability.ProtocolImagesGenerations:
+		case protocolcore.ProtocolImagesGenerations:
 			kind = ProviderTestTypeImage
-		case capability.ProtocolSystemOne:
+		case protocolcore.ProtocolSystemOne:
 			kind = ProviderTestTypeDecision
-		case capability.ProtocolGeminiGenerateContent:
-			if request.ProtocolRoute.Operation.IsImage() || request.ProtocolRoute.UpstreamProtocol == capability.ProtocolImagesGenerations {
+		case protocolcore.ProtocolGeminiGenerateContent:
+			if request.ProtocolRoute.Operation.IsImage() || request.ProtocolRoute.UpstreamProtocol == protocolcore.ProtocolImagesGenerations {
 				kind = ProviderTestTypeImage
-			} else if info.Platform == PlatformGemini {
+			} else if info.Platform == capability.PlatformGemini {
 				kind, explicit = "", false
 			}
 		}
 	}
 	native := capability.NativeProtocolOptions(info.Platform, info.Type, info.AuthMode)
-	if (kind == ProviderTestTypeDecision || len(request.SystemOne) > 0) && !slices.Contains(native, capability.ProtocolSystemOne) {
+	if (kind == ProviderTestTypeDecision || len(request.SystemOne) > 0) && !slices.Contains(native, protocolcore.ProtocolSystemOne) {
 		return s.fail(ctx, sink, "Decision tests require a provider with SystemOne support")
 	}
-	if explicit && kind == ProviderTestTypeImage && info.Platform != PlatformOpenAI && info.Platform != PlatformGemini && info.Platform != PlatformGrok {
+	if explicit && kind == ProviderTestTypeImage && info.Platform != capability.PlatformOpenAI && info.Platform != capability.PlatformGemini && info.Platform != capability.PlatformGrok {
 		return s.fail(ctx, sink, fmt.Sprintf("Image tests are not supported for platform %s", info.Platform))
 	}
 	if request.Protocol != "" && kind != ProviderTestTypeImage && !testProtocolAllowed(info, native, request.Protocol) {
@@ -463,8 +464,8 @@ func (s *TestService) execute(ctx context.Context, request TestRequest, sink Tes
 
 // allowsModelFreeProbe admits only standalone tool operations. An unspecified
 // protocol selects a tool only when there is no text endpoint to probe.
-func allowsModelFreeProbe(info ProviderSnapshot, selected capability.ProtocolID) bool {
-	if info.Platform != PlatformDeepseek {
+func allowsModelFreeProbe(info ProviderSnapshot, selected protocolcore.ProtocolID) bool {
+	if info.Platform != capability.PlatformDeepseek {
 		return false
 	}
 	tool := false
@@ -473,9 +474,9 @@ func allowsModelFreeProbe(info ProviderSnapshot, selected capability.ProtocolID)
 			continue
 		}
 		switch wire {
-		case capability.ProtocolOpenAIChatCompletions, capability.ProtocolAnthropicMessages, capability.ProtocolOpenAIResponses:
+		case protocolcore.ProtocolOpenAIChatCompletions, protocolcore.ProtocolAnthropicMessages, protocolcore.ProtocolOpenAIResponses:
 			return false
-		case capability.ProtocolDeepSeekSearch, capability.ProtocolDeepSeekFetch, capability.ProtocolDeepSeekOCR, capability.ProtocolDeepSeekTTS, capability.ProtocolDeepSeekASR:
+		case protocolcore.ProtocolDeepSeekSearch, protocolcore.ProtocolDeepSeekFetch, protocolcore.ProtocolDeepSeekOCR, protocolcore.ProtocolDeepSeekTTS, protocolcore.ProtocolDeepSeekASR:
 			tool = true
 		}
 	}
@@ -486,28 +487,28 @@ func allowsModelFreeProbe(info ProviderSnapshot, selected capability.ProtocolID)
 // capability IDs. Unknown values, including differently cased or padded
 // spellings, return empty so execute can reject supplied invalid syntax before
 // provider loading.
-func TestProtocolID(protocol string) capability.ProtocolID {
+func TestProtocolID(protocol string) protocolcore.ProtocolID {
 	switch protocol {
 	case "gemini":
-		return capability.ProtocolGeminiGenerateContent
-	case APIProtocolSystemOne:
-		return capability.ProtocolSystemOne
+		return protocolcore.ProtocolGeminiGenerateContent
+	case string(protocolcore.ProtocolSystemOne):
+		return protocolcore.ProtocolSystemOne
 	case APIProtocolAnthropic:
-		return capability.ProtocolAnthropicMessages
+		return protocolcore.ProtocolAnthropicMessages
 	case APIProtocolResponses:
-		return capability.ProtocolOpenAIResponses
+		return protocolcore.ProtocolOpenAIResponses
 	case APIProtocolChatCompletions:
-		return capability.ProtocolOpenAIChatCompletions
-	case string(capability.ProtocolDeepSeekSearch):
-		return capability.ProtocolDeepSeekSearch
-	case string(capability.ProtocolDeepSeekFetch):
-		return capability.ProtocolDeepSeekFetch
-	case string(capability.ProtocolDeepSeekOCR):
-		return capability.ProtocolDeepSeekOCR
-	case string(capability.ProtocolDeepSeekTTS):
-		return capability.ProtocolDeepSeekTTS
-	case string(capability.ProtocolDeepSeekASR):
-		return capability.ProtocolDeepSeekASR
+		return protocolcore.ProtocolOpenAIChatCompletions
+	case string(protocolcore.ProtocolDeepSeekSearch):
+		return protocolcore.ProtocolDeepSeekSearch
+	case string(protocolcore.ProtocolDeepSeekFetch):
+		return protocolcore.ProtocolDeepSeekFetch
+	case string(protocolcore.ProtocolDeepSeekOCR):
+		return protocolcore.ProtocolDeepSeekOCR
+	case string(protocolcore.ProtocolDeepSeekTTS):
+		return protocolcore.ProtocolDeepSeekTTS
+	case string(protocolcore.ProtocolDeepSeekASR):
+		return protocolcore.ProtocolDeepSeekASR
 	default:
 		return ""
 	}
@@ -524,14 +525,14 @@ func TestProtocolID(protocol string) capability.ProtocolID {
 // selection. execute calls this helper after spelling validation and image
 // eligibility; explicit images skip this check once their protocol spelling is
 // known.
-func testProtocolAllowed(info TestTargetInfo, native []capability.ProtocolID, protocol string) bool {
+func testProtocolAllowed(info TestTargetInfo, native []protocolcore.ProtocolID, protocol string) bool {
 	rules := platformRuleRegistry[info.Platform]
 	if rules.text != nil || rules.explicitTestProtocol {
 		selected := TestProtocolID(protocol)
 		return slices.Contains(info.EnabledProtocols, selected) && slices.Contains(native, selected)
 	}
-	if info.Platform == PlatformOpenAI {
-		if info.Type == ProviderTypeAPIKey {
+	if info.Platform == capability.PlatformOpenAI {
+		if info.Type == capability.ProviderTypeAPIKey {
 			return protocol == APIProtocolResponses || protocol == APIProtocolChatCompletions
 		}
 		return protocol == APIProtocolResponses

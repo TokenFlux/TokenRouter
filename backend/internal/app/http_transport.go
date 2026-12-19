@@ -4,6 +4,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/google"
 	providerauth "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
@@ -87,8 +88,8 @@ func provideOpenAIOAuthClient(upstream httpclient.UpstreamTransport) providerada
 // Exchanges and refreshes read those values from the captured cfg, so callers
 // coordinate cfg writes with concurrent client use.
 func provideGeminiOAuthClient(cfg *config.Config) providerauth.GeminiOAuthClient {
-	return codeassist.NewOAuthClient(func() codeassist.OAuthConfig {
-		return codeassist.OAuthConfig{
+	return codeassist.NewOAuthClient(func() google.OAuthConfig {
+		return google.OAuthConfig{
 			ClientID:     cfg.Provider.Gemini.OAuth.ClientID,
 			ClientSecret: cfg.Provider.Gemini.OAuth.ClientSecret,
 			Scopes:       cfg.Provider.Gemini.OAuth.Scopes,

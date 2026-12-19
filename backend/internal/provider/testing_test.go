@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
@@ -92,12 +93,12 @@ func TestNormalizeProviderTestMode(t *testing.T) {
 // protocols include SystemOne receive their family, kind and original payload,
 // while OpenAI rejects the request before execution.
 func TestDecisionTestingRequiresSystemOne(t *testing.T) {
-	for _, platform := range []string{PlatformJev, PlatformOpenCode, PlatformOpenAI} {
+	for _, platform := range []string{capability.PlatformJev, capability.PlatformOpenCode, capability.PlatformOpenAI} {
 		t.Run(platform, func(t *testing.T) {
 			called := false
 			kind := ProviderTestTypeDecision
 			request := TestRequest{Model: "decision-model", Type: &kind, SystemOne: []byte(`{"state":["ready"],"questions":{"x":{"type":"noul","instructions":"Ready?"}}}`)}
-			loader := &testLoaderStub{target: testTargetStub{info: TestTargetInfo{ProviderSnapshot: ProviderSnapshot{Platform: platform, Type: ProviderTypeAPIKey}}, run: func(_ context.Context, got PreparedTestRequest, _ TestEventSink) error {
+			loader := &testLoaderStub{target: testTargetStub{info: TestTargetInfo{ProviderSnapshot: ProviderSnapshot{Platform: platform, Type: capability.ProviderTypeAPIKey}}, run: func(_ context.Context, got PreparedTestRequest, _ TestEventSink) error {
 				called = true
 				require.Equal(t, TestRouteDefault, got.Route)
 				require.Equal(t, kind, got.TestType)
@@ -105,7 +106,7 @@ func TestDecisionTestingRequiresSystemOne(t *testing.T) {
 				return nil
 			}}}
 			err := NewTestService(loader, TestOptions{}).Test(context.Background(), request, &testSinkStub{})
-			if platform != PlatformOpenAI {
+			if platform != capability.PlatformOpenAI {
 				require.NoError(t, err)
 				require.True(t, called)
 			} else {
@@ -203,7 +204,7 @@ func TestTestingValidatesBeforeLoadAndPreservesMissingProvider(t *testing.T) {
 // default prepared mode, and the explicit-kind flag.
 func TestTestingDispatchesExplicitImageWithoutDuplicateLoad(t *testing.T) {
 	var got PreparedTestRequest
-	loader := &testLoaderStub{target: testTargetStub{info: TestTargetInfo{ProviderSnapshot: ProviderSnapshot{Platform: PlatformGemini, Type: ProviderTypeAPIKey}}, run: func(_ context.Context, req PreparedTestRequest, _ TestEventSink) error { got = req; return nil }}}
+	loader := &testLoaderStub{target: testTargetStub{info: TestTargetInfo{ProviderSnapshot: ProviderSnapshot{Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey}}, run: func(_ context.Context, req PreparedTestRequest, _ TestEventSink) error { got = req; return nil }}}
 	svc := NewTestService(loader, TestOptions{})
 	kind := ProviderTestTypeImage
 	require.NoError(t, svc.Test(context.Background(), TestRequest{ProviderID: 9, Model: "explicit", Mode: ProviderTestModeCompact, Type: &kind}, &testSinkStub{}))
@@ -284,12 +285,12 @@ func TestTestingRejectsProtocolOutsideProviderCapability(t *testing.T) {
 		protocol string           // requested administrator protocol spelling
 		allowed  bool             // expected request execution admission
 	}{
-		{"OpenAI API Key 可选 Chat", ProviderSnapshot{Platform: PlatformOpenAI, Type: ProviderTypeAPIKey}, APIProtocolChatCompletions, true},
-		{"OpenAI API Key 不支持 Messages", ProviderSnapshot{Platform: PlatformOpenAI, Type: ProviderTypeAPIKey}, APIProtocolAnthropic, false},
-		{"OpenAI OAuth 只有 Responses", ProviderSnapshot{Platform: PlatformOpenAI, Type: ProviderTypeOAuth}, APIProtocolChatCompletions, false},
-		{"国产平台已启用 Messages", ProviderSnapshot{Platform: PlatformZhipu, Type: ProviderTypeAPIKey, EnabledProtocols: []capability.ProtocolID{capability.ProtocolAnthropicMessages}}, APIProtocolAnthropic, true},
-		{"国产平台未启用 Responses", ProviderSnapshot{Platform: PlatformKimi, Type: ProviderTypeAPIKey, EnabledProtocols: []capability.ProtocolID{capability.ProtocolAnthropicMessages}}, APIProtocolResponses, false},
-		{"其他平台不接受显式协议", ProviderSnapshot{Platform: PlatformAnthropic, Type: ProviderTypeAPIKey}, APIProtocolAnthropic, false},
+		{"OpenAI API Key 可选 Chat", ProviderSnapshot{Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}, APIProtocolChatCompletions, true},
+		{"OpenAI API Key 不支持 Messages", ProviderSnapshot{Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}, APIProtocolAnthropic, false},
+		{"OpenAI OAuth 只有 Responses", ProviderSnapshot{Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth}, APIProtocolChatCompletions, false},
+		{"国产平台已启用 Messages", ProviderSnapshot{Platform: capability.PlatformZhipu, Type: capability.ProviderTypeAPIKey, EnabledProtocols: []protocolcore.ProtocolID{protocolcore.ProtocolAnthropicMessages}}, APIProtocolAnthropic, true},
+		{"国产平台未启用 Responses", ProviderSnapshot{Platform: capability.PlatformKimi, Type: capability.ProviderTypeAPIKey, EnabledProtocols: []protocolcore.ProtocolID{protocolcore.ProtocolAnthropicMessages}}, APIProtocolResponses, false},
+		{"其他平台不接受显式协议", ProviderSnapshot{Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeAPIKey}, APIProtocolAnthropic, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -305,7 +306,7 @@ func TestTestingRejectsProtocolOutsideProviderCapability(t *testing.T) {
 	}
 
 	kind := ProviderTestTypeImage
-	loader := &testLoaderStub{target: testTargetStub{info: TestTargetInfo{ProviderSnapshot: ProviderSnapshot{Platform: PlatformGemini, Type: ProviderTypeAPIKey}}, run: func(context.Context, PreparedTestRequest, TestEventSink) error { return nil }}}
+	loader := &testLoaderStub{target: testTargetStub{info: TestTargetInfo{ProviderSnapshot: ProviderSnapshot{Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey}}, run: func(context.Context, PreparedTestRequest, TestEventSink) error { return nil }}}
 	require.NoError(t, NewTestService(loader, TestOptions{}).Test(context.Background(), TestRequest{ProviderID: 1, Model: "chosen", Type: &kind, Protocol: APIProtocolResponses}, &testSinkStub{}))
 }
 

@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // admin_write_pipeline_test.go verifies the shared prepareProviderWrite
@@ -96,7 +98,7 @@ func (s *pipelineBulkStoreStub) UpdateExtra(_ context.Context, _ int64, updates 
 // UpdateProvider returns a copy of an OAuth provider and captures input.
 func (s *reauthorizeStoreStub) UpdateProvider(_ context.Context, id int64, input *UpdateProviderInput) (*Record, error) {
 	s.updatedInput = input
-	return &Record{ID: id, Platform: PlatformAnthropic, Type: ProviderTypeOAuth}, nil
+	return &Record{ID: id, Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeOAuth}, nil
 }
 
 // UpdateProviderExtra captures updates and succeeds.
@@ -137,8 +139,8 @@ func TestCreateProviderUsesAtomicCreateWithProviderGroupsAndStripsManagedKeys(t 
 
 	created, err := admin.CreateProvider(context.Background(), &CreateProviderInput{
 		Name:        "atomic",
-		Platform:    PlatformAnthropic,
-		Type:        ProviderTypeAPIKey,
+		Platform:    capability.PlatformAnthropic,
+		Type:        capability.ProviderTypeAPIKey,
 		Credentials: map[string]any{"api_key": "sk-test"},
 		Extra: map[string]any{
 			"quota_used":            999,
@@ -171,8 +173,8 @@ func TestBulkUpdateProvidersNormalizesConcurrencyAndLegacyWS(t *testing.T) {
 	t.Run("mixed batch uses per-ID concurrency updates and strips managed/legacy keys", func(t *testing.T) {
 		store := &pipelineBulkStoreStub{
 			targets: []*Record{
-				{ID: 1, Platform: PlatformGrok, Type: ProviderTypeOAuth},
-				{ID: 2, Platform: PlatformOpenAI, Type: ProviderTypeOAuth, Credentials: map[string]any{"access_token": "tok"}},
+				{ID: 1, Platform: capability.PlatformGrok, Type: capability.ProviderTypeOAuth},
+				{ID: 2, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Credentials: map[string]any{"access_token": "tok"}},
 			},
 		}
 		admin := newTestPipelineAdmin(store, nil)
@@ -198,7 +200,7 @@ func TestBulkUpdateProvidersNormalizesConcurrencyAndLegacyWS(t *testing.T) {
 	t.Run("uniform grok oauth batch clamps concurrency to 1", func(t *testing.T) {
 		store := &pipelineBulkStoreStub{
 			targets: []*Record{
-				{ID: 1, Platform: PlatformGrok, Type: ProviderTypeOAuth},
+				{ID: 1, Platform: capability.PlatformGrok, Type: capability.ProviderTypeOAuth},
 			},
 		}
 		admin := newTestPipelineAdmin(store, nil)
@@ -249,7 +251,7 @@ func TestWritePathsRejectInvalidQuotaAndHeaderAndStripManagedKeys(t *testing.T) 
 		Warn:  func(string, ...any) {},
 		Error: func(string, ...any) {},
 	})
-	existing := &Record{ID: 8, Platform: PlatformAnthropic, Type: ProviderTypeOAuth}
+	existing := &Record{ID: 8, Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeOAuth}
 	_, err = svc.Reauthorize(context.Background(), existing, ManagedReauthorizationInput{
 		Credentials: map[string]any{"access_token": "tok"},
 		Extra: map[string]any{

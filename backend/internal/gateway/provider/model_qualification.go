@@ -55,7 +55,7 @@ func (p ModelPolicy) ProtocolRoute(group *routing.Group, source protocol.Protoco
 	if p.Record == nil {
 		return "", false
 	}
-	var fallbacks map[capability.ProtocolID][]capability.ProtocolID
+	var fallbacks map[protocol.ProtocolID][]protocol.ProtocolID
 	if group != nil {
 		fallbacks = group.ProtocolFallbacks
 	}
@@ -86,7 +86,7 @@ func (p ModelPolicy) AllowsProtocol(ctx context.Context, model string) bool {
 	snapshot := p.CandidateSnapshot()
 	intent := requeststate.ImageIntentFromContext(ctx)
 	if source == protocol.ProtocolGeminiGenerateContent && (intent.Explicit || intent.Infer) {
-		var fallbacks map[capability.ProtocolID][]capability.ProtocolID
+		var fallbacks map[protocol.ProtocolID][]protocol.ProtocolID
 		if group != nil {
 			fallbacks = group.ProtocolFallbacks
 		}

@@ -6,6 +6,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // background_refresh.go runs periodic credential scans and Grok reconciliation
@@ -126,7 +128,7 @@ func NewBackgroundRefreshService(options BackgroundRefreshOptions) *BackgroundRe
 	options.Reconciliation.Pager = options.Pager
 	options.Reconciliation.Execution = func() *RefreshProviderExecution {
 		for _, registration := range options.Registrations {
-			if registration.Platform == PlatformGrok && registration.Refresher != nil {
+			if registration.Platform == capability.PlatformGrok && registration.Refresher != nil {
 				return s.execution(registration)
 			}
 		}

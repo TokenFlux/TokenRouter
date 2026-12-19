@@ -7,6 +7,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // Background refresh eligibility comes from the same platform registration that
@@ -27,5 +28,5 @@ func TestTokenRefreshService_RegistrationsAreCandidateEligibilitySource(t *testi
 		require.NotNil(t, registration.Refresher)
 		require.NotNil(t, registration.Executor)
 	}
-	require.Equal(t, []string{provider.PlatformAnthropic, provider.PlatformOpenAI, provider.PlatformGemini, provider.PlatformAntigravity, provider.PlatformQoder, provider.PlatformGrok}, platforms)
+	require.Equal(t, []string{capability.PlatformAnthropic, capability.PlatformOpenAI, capability.PlatformGemini, capability.PlatformAntigravity, capability.PlatformQoder, capability.PlatformGrok}, platforms)
 }

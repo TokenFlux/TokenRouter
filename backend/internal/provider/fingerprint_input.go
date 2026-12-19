@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // fingerprint_input.go prepares provider fingerprint configuration while
@@ -72,7 +74,7 @@ func CodexFingerprintSeed(extra map[string]any) (string, bool) {
 // owning write path copies them.
 func PrepareCodexFingerprintExtraForCreate(platform, providerType string, extra map[string]any, newSeed func() string) map[string]any {
 	prepared := StripCodexFingerprintSeed(extra)
-	if platform != PlatformOpenAI || (providerType != ProviderTypeOAuth && providerType != ProviderTypeSetupToken) || !CodexFingerprintModeRequiresSeed(CodexFingerprintModeFromExtra(prepared)) {
+	if platform != capability.PlatformOpenAI || (providerType != capability.ProviderTypeOAuth && providerType != capability.ProviderTypeSetupToken) || !CodexFingerprintModeRequiresSeed(CodexFingerprintModeFromExtra(prepared)) {
 		return prepared
 	}
 	if prepared == nil {

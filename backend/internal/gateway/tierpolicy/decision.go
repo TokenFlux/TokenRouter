@@ -24,13 +24,6 @@ import (
 // restrictions again before being returned, keeping rejection, field removal,
 // and tier replacement distinct for HTTP and WebSocket callers.
 
-// These canonical tier constants identify the OpenAI accelerated service tiers
-// managed by group and API Key policies.
-const (
-	OpenAIFastTierPriority  = openai.ServiceTierPriority  // canonical Fast service tier
-	OpenAIFastTierUltrafast = openai.ServiceTierUltrafast // canonical Ultra Fast service tier
-)
-
 // DecisionInput supplies platform and group acceleration settings along with
 // lazy key-policy and pricing callbacks for the shared HTTP and WebSocket decision.
 type DecisionInput struct {
@@ -62,7 +55,7 @@ type Decision struct {
 
 // IsAcceleratedTier reports whether the tier is Fast or Ultra Fast.
 func IsAcceleratedTier(tier string) bool {
-	return tier == OpenAIFastTierPriority || tier == OpenAIFastTierUltrafast
+	return tier == openai.ServiceTierPriority || tier == openai.ServiceTierUltrafast
 }
 
 // Resolve selects a tier replacement, field removal, or policy rejection from
@@ -81,9 +74,9 @@ func Resolve(input DecisionInput, rawTier string, hasField bool) Decision {
 	groupPolicy := groupSettings.Policy
 	switch groupPolicy {
 	case routing.GroupOpenAIFastPolicyForcePriority:
-		normTier, hasField = OpenAIFastTierPriority, true
+		normTier, hasField = openai.ServiceTierPriority, true
 	case routing.GroupOpenAIFastPolicyForceUltrafast:
-		normTier, hasField = OpenAIFastTierUltrafast, true
+		normTier, hasField = openai.ServiceTierUltrafast, true
 	}
 	supported := func(tier string) bool {
 		return !input.OpenAI || input.ServiceTiers == nil || slices.Contains(*input.ServiceTiers, tier)
@@ -97,8 +90,8 @@ func Resolve(input DecisionInput, rawTier string, hasField bool) Decision {
 		case routing.GroupOpenAIFastDisallowedActionFilter:
 			return Decision{DeleteField: fieldPresent}, "", true
 		case routing.GroupOpenAIFastDisallowedActionDowngrade:
-			if tier == OpenAIFastTierUltrafast && allowed(OpenAIFastTierPriority) {
-				return Decision{}, OpenAIFastTierPriority, false
+			if tier == openai.ServiceTierUltrafast && allowed(openai.ServiceTierPriority) {
+				return Decision{}, openai.ServiceTierPriority, false
 			}
 			return Decision{DeleteField: fieldPresent}, "", true
 		default:
@@ -127,7 +120,7 @@ func Resolve(input DecisionInput, rawTier string, hasField bool) Decision {
 	if handled {
 		return decision
 	}
-	downgradedFromUltrafast := normTier == OpenAIFastTierUltrafast && adjustedTier == OpenAIFastTierPriority
+	downgradedFromUltrafast := normTier == openai.ServiceTierUltrafast && adjustedTier == openai.ServiceTierPriority
 	normTier = adjustedTier
 
 	candidateTier := normTier
@@ -135,12 +128,12 @@ func Resolve(input DecisionInput, rawTier string, hasField bool) Decision {
 	case apikey.APIKeyFastModePolicyForceOn:
 		// Keep the group's higher tier when the key asks for priority, even
 		// when this target would otherwise qualify for the key override.
-		if (!supported(OpenAIFastTierPriority) || input.CanForceTier(OpenAIFastTierPriority)) && groupPolicy != routing.GroupOpenAIFastPolicyForceUltrafast {
-			candidateTier = OpenAIFastTierPriority
+		if (!supported(openai.ServiceTierPriority) || input.CanForceTier(openai.ServiceTierPriority)) && groupPolicy != routing.GroupOpenAIFastPolicyForceUltrafast {
+			candidateTier = openai.ServiceTierPriority
 		}
 	case apikey.APIKeyFastModePolicyForceUltrafast:
-		if !downgradedFromUltrafast && (!supported(OpenAIFastTierUltrafast) || input.CanForceTier(OpenAIFastTierUltrafast)) {
-			candidateTier = OpenAIFastTierUltrafast
+		if !downgradedFromUltrafast && (!supported(openai.ServiceTierUltrafast) || input.CanForceTier(openai.ServiceTierUltrafast)) {
+			candidateTier = openai.ServiceTierUltrafast
 		}
 	case apikey.APIKeyFastModePolicyForceOff:
 		// Remove OpenAI accelerated tiers without disturbing standard labels or

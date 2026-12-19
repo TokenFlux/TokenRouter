@@ -29,21 +29,10 @@ import (
 // separately. Training preference updates distinguish success, ordinary
 // failure, and recognized Cloudflare blocking.
 
-// Privacy labels distinguish disabled training, failed preference updates, and
-// recognized Cloudflare blocking when provider imports consume optional settings results.
-const (
-	PrivacyModeTrainingOff = wire.PrivacyModeTrainingOff
-	PrivacyModeFailed      = wire.PrivacyModeFailed
-	PrivacyModeCFBlocked   = wire.PrivacyModeCFBlocked
-)
-
 type (
 	// PrivacyClientFactory supplies a proxy-configured req client for optional
 	// ChatGPT metadata exchanges.
 	PrivacyClientFactory func(string) (*req.Client, error)
-	// ChatGPTAccountInfo names the protocol metadata extracted from a selected
-	// ChatGPT account.
-	ChatGPTAccountInfo = wire.ChatGPTAccountInfo
 	// PrivacyEndpoints supplies the configured ChatGPT settings, account, and
 	// subscription URLs.
 	PrivacyEndpoints struct {

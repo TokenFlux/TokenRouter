@@ -3,6 +3,8 @@ package provider
 import (
 	"context"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // runtime_status.go builds administrative runtime status from a copied provider
@@ -137,7 +139,7 @@ func (s *RuntimeStatusReader) Read(ctx context.Context, value *Record) RuntimeSt
 // using this read's clock and defaults. An absent settings callback supplies
 // zero defaults; callers pass a nonnil mutable display record.
 func (s *RuntimeStatusReader) applyQuotaAutoPauseState(ctx context.Context, v *Record) {
-	if v.Platform == PlatformOpenAI {
+	if v.Platform == capability.PlatformOpenAI {
 		var settings QuotaAutoPauseSettings
 		if s.options.QuotaSettings != nil {
 			settings = s.options.QuotaSettings(ctx)

@@ -11,9 +11,9 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	catalogprovider "github.com/TokenFlux/TokenRouter/internal/modelcatalog/provider"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
@@ -40,7 +40,7 @@ func fastModeTestResolver() *billingcore.PriceResolver {
 		"gpt-5.6-sol": {
 			CatalogRules: billingpricing.CatalogRules{
 				ServiceTierPrices: []billingpricing.CatalogServicePrice{
-					{Tier: tierpolicy.OpenAIFastTierUltrafast, Factor: new(3.0)},
+					{Tier: openai.ServiceTierUltrafast, Factor: new(3.0)},
 				},
 			},
 			InputCostPerToken:   5e-6,

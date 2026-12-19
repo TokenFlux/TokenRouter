@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	routingcap "github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // openai_configuration.go normalizes OpenAI API-key workload and route
@@ -34,7 +35,7 @@ const (
 // IsOpenAIAPIKeyProvider reports whether a nonnil record uses OpenAI API-key
 // authentication.
 func IsOpenAIAPIKeyProvider(provider *Record) bool {
-	return provider != nil && provider.Platform == PlatformOpenAI && provider.Type == ProviderTypeAPIKey
+	return provider != nil && provider.Platform == routingcap.PlatformOpenAI && provider.Type == routingcap.ProviderTypeAPIKey
 }
 
 // HasOpenAIConfigurationPatch reports presence of current or legacy workload,

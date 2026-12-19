@@ -9,6 +9,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
 
 // marketplace.go converts routing marketplace results into JSON response
@@ -169,13 +170,13 @@ type ModelMarketplaceModel struct {
 	// Attributes contains route-aware display information when the attribute
 	// query succeeds; nil leaves capability details unknown while the model and
 	// quote remain available.
-	Attributes       *routing.EffectiveModelAttributes `json:"attributes,omitempty"`        // optional effective display attributes
-	ID               string                            `json:"id"`                          // client request model ID
-	Author           string                            `json:"author,omitempty"`            // optional verified canonical author ID
-	DisplayName      string                            `json:"display_name"`                // resolved model display name
-	Pricing          ModelMarketplacePricing           `json:"pricing"`                     // public group model quote
-	InputModalities  []string                          `json:"input_modalities,omitempty"`  // legacy input modality labels
-	OutputModalities []string                          `json:"output_modalities,omitempty"` // legacy output modality labels
+	Attributes       *modelcatalog.Presentation `json:"attributes,omitempty"`        // optional effective display attributes
+	ID               string                     `json:"id"`                          // client request model ID
+	Author           string                     `json:"author,omitempty"`            // optional verified canonical author ID
+	DisplayName      string                     `json:"display_name"`                // resolved model display name
+	Pricing          ModelMarketplacePricing    `json:"pricing"`                     // public group model quote
+	InputModalities  []string                   `json:"input_modalities,omitempty"`  // legacy input modality labels
+	OutputModalities []string                   `json:"output_modalities,omitempty"` // legacy output modality labels
 	// Protocols and NativeProtocols come from the same requestable model
 	// resolution. For each client entry, NativeProtocols requires every provider
 	// contributing that entry to route it directly; Protocols also contains
@@ -377,7 +378,7 @@ func modelMarketplaceAvailabilityFromRouting(availability *routing.GroupAvailabi
 // modelMarketplaceCapacityFromRouting copies current capacity observations
 // into a new DTO. A nil summary remains nil so unavailable capacity can be
 // omitted, while a present summary retains zero observations.
-func modelMarketplaceCapacityFromRouting(capacity *routing.GroupCapacitySummary) *ModelMarketplaceCapacity {
+func modelMarketplaceCapacityFromRouting(capacity *accessview.GroupCapacitySummary) *ModelMarketplaceCapacity {
 	if capacity == nil {
 		return nil
 	}

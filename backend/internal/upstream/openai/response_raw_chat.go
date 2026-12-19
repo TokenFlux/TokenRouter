@@ -43,9 +43,9 @@ import (
 // keepalive-committed SSE streams receive untimed terminal client error frames.
 
 const (
-	// openAIRawChatConvertedTruncatedMessage describes a Chat Completions stream
-	// that ended without [DONE] or a nonblank finish_reason chunk.
-	openAIRawChatConvertedTruncatedMessage = "Upstream Chat Completions stream ended before any terminal chunk"
+	// RawChatTruncatedUpstreamMessage describes a Chat Completions stream that
+	// ended without [DONE] or a nonblank finish_reason chunk.
+	RawChatTruncatedUpstreamMessage = "Upstream Chat Completions stream ended before any terminal chunk"
 )
 
 // RawResponseOptions binds raw Chat delivery to attempt-specific observation
@@ -628,7 +628,7 @@ func ReadRawChatConvertedBuffered(
 			if options.TruncatedFailover != nil {
 				return nil, options.TruncatedFailover(ErrOpenAIUpstreamStreamTruncated)
 			}
-			writeConvertedRawChatUnstartedError(c, options, http.StatusBadGateway, errTypeDefault, OpenAIUpstreamStreamTruncatedCode, openAIRawChatConvertedTruncatedMessage)
+			writeConvertedRawChatUnstartedError(c, options, http.StatusBadGateway, errTypeDefault, OpenAIUpstreamStreamTruncatedCode, RawChatTruncatedUpstreamMessage)
 			return nil, NewUpstreamStreamReadError(ErrOpenAIUpstreamStreamTruncated)
 		}
 		if options.MissingUsage != nil {
@@ -1044,7 +1044,7 @@ func ReadRawChatConvertedStreaming(
 					http.StatusBadGateway,
 					errTypeDefault,
 					OpenAIUpstreamStreamTruncatedCode,
-					openAIRawChatConvertedTruncatedMessage,
+					RawChatTruncatedUpstreamMessage,
 				)
 				return nil, NewUpstreamStreamReadError(ErrOpenAIUpstreamStreamTruncated)
 			}
@@ -1054,7 +1054,7 @@ func ReadRawChatConvertedStreaming(
 			d.EmitStartedAbort(&ir.StreamError{
 				Type:    errTypeDefault,
 				Code:    OpenAIUpstreamStreamTruncatedCode,
-				Message: openAIRawChatConvertedTruncatedMessage,
+				Message: RawChatTruncatedUpstreamMessage,
 				Status:  http.StatusBadGateway,
 			})
 			var classified error

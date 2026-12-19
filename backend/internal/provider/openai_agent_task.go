@@ -6,6 +6,8 @@ import (
 	"maps"
 	"strings"
 	"sync"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // openai_agent_task.go coordinates OpenAI Agent Identity task registration and
@@ -22,10 +24,6 @@ import (
 // Optional reread errors leave the captured record usable, and this local
 // mutex does not serialize other processes or administrator writes. Callers
 // provide stable records and coordinate those separate writers.
-
-// The Agent Identity mode selects task registration and signed request headers
-// for OpenAI OAuth records whose current credential mode matches this value.
-const OpenAIAuthModeAgentIdentity = "agentIdentity"
 
 // OpenAITaskOptions supplies provider lookup, task registration, credential
 // persistence and connection invalidation callbacks.
@@ -64,7 +62,7 @@ func (r *Record) IsOpenAIAgentIdentity() bool {
 	if r == nil || !r.IsOpenAIOAuth() {
 		return false
 	}
-	return strings.EqualFold(strings.TrimSpace(r.GetCredential(OpenAIAuthModeCredentialKey)), OpenAIAuthModeAgentIdentity)
+	return strings.EqualFold(strings.TrimSpace(r.GetCredential(OpenAIAuthModeCredentialKey)), capability.OpenAIAuthModeAgentIdentity)
 }
 
 // openAITaskCopyCredentials returns a shallow top-level copy for task-ID

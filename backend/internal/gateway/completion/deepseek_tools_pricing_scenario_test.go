@@ -10,6 +10,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
+	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
 // deepseek_tools_pricing_scenario_test.go verifies standalone DeepSeek Search,
@@ -68,10 +69,10 @@ func TestDeepSeekStandaloneToolPricing(t *testing.T) {
 	}
 	cost, err := recorder.CalculateOpenAIRecordUsageCostAt(
 		context.Background(), res, &KeySnapshot{Group: &GroupSnapshot{ID: 1}},
-		[]string{"deepseek-search"}, 3.0, 1.5, 1.5, 1.5, UsageTokens{}, "", time.Now(),
+		[]string{"deepseek-search"}, 3.0, 1.5, 1.5, 1.5, pricing.UsageTokens{}, "", time.Now(),
 	)
 	require.NoError(t, err)
-	require.Equal(t, string(BillingModePerRequest), cost.BillingMode)
+	require.Equal(t, string(pricing.BillingModePerRequest), cost.BillingMode)
 	require.InDelta(t, 3*(0.75/1000.0), cost.TotalCost, 1e-12)
 	require.InDelta(t, 3*(0.75/1000.0)*1.5, cost.ActualCost, 1e-12)
 
@@ -87,7 +88,7 @@ func TestDeepSeekStandaloneToolPricing(t *testing.T) {
 	}
 	cost, err = recorder.CalculateOpenAIRecordUsageCostAt(
 		context.Background(), res, keyOverride,
-		[]string{"deepseek-search"}, 1.0, 1.0, 1.0, 1.0, UsageTokens{}, "", time.Now(),
+		[]string{"deepseek-search"}, 1.0, 1.0, 1.0, 1.0, pricing.UsageTokens{}, "", time.Now(),
 	)
 	require.NoError(t, err)
 	require.InDelta(t, 2*(2.0/1000.0), cost.TotalCost, 1e-12)
@@ -97,10 +98,10 @@ func TestDeepSeekStandaloneToolPricing(t *testing.T) {
 	emptyRes := &Result{Model: "deepseek-search", DeepSeekToolStandalone: true}
 	cost, err = recorder.CalculateOpenAIRecordUsageCostAt(
 		context.Background(), emptyRes, &KeySnapshot{Group: &GroupSnapshot{ID: 1}},
-		[]string{"deepseek-search"}, 1.0, 1.0, 1.0, 1.0, UsageTokens{}, "", time.Now(),
+		[]string{"deepseek-search"}, 1.0, 1.0, 1.0, 1.0, pricing.UsageTokens{}, "", time.Now(),
 	)
 	require.NoError(t, err)
-	require.Equal(t, string(BillingModePerRequest), cost.BillingMode)
+	require.Equal(t, string(pricing.BillingModePerRequest), cost.BillingMode)
 	require.Zero(t, cost.TotalCost)
 	require.Zero(t, cost.ActualCost)
 
@@ -115,10 +116,10 @@ func TestDeepSeekStandaloneToolPricing(t *testing.T) {
 	expectedMediaTotal := 10*(0.225/1000.0) + 500*(0.45/10000.0) + 0.5*0.116
 	cost, err = recorder.CalculateOpenAIRecordUsageCostAt(
 		context.Background(), mediaToolRes, &KeySnapshot{Group: &GroupSnapshot{ID: 1}},
-		[]string{"deepseek-ocr"}, 2.0, 1.5, 1.5, 1.5, UsageTokens{}, "", time.Now(),
+		[]string{"deepseek-ocr"}, 2.0, 1.5, 1.5, 1.5, pricing.UsageTokens{}, "", time.Now(),
 	)
 	require.NoError(t, err)
-	require.Equal(t, string(BillingModePerRequest), cost.BillingMode)
+	require.Equal(t, string(pricing.BillingModePerRequest), cost.BillingMode)
 	require.InDelta(t, expectedMediaTotal, cost.TotalCost, 1e-12)
 	require.InDelta(t, expectedMediaTotal*1.5, cost.ActualCost, 1e-12)
 }
@@ -137,7 +138,7 @@ func TestDeepSeekModelToolBillingToggle(t *testing.T) {
 		DeepSeekSearchCalls: 2,
 		DeepSeekFetchCalls:  1,
 	}
-	tokens := UsageTokens{InputTokens: 1000, OutputTokens: 500}
+	tokens := pricing.UsageTokens{InputTokens: 1000, OutputTokens: 500}
 	baseTokenTotal := 1000*1e-6 + 500*2e-6 // $0.002
 	toolTotal := 3 * (0.75 / 1000.0)       // $0.00225
 
@@ -203,7 +204,7 @@ func TestDeepSeekStandaloneProviderStatsBaseCost(t *testing.T) {
 	resolver := billing.NewPriceResolver(nil, calculator, nil, nil)
 	recorder := NewRecorder(Dependencies{Calculator: calculator, Prices: resolver}, RecorderOptions{})
 	groupID := int64(7)
-	alphaRow := &UsageLog{}
+	alphaRow := &usage.UsageLog{}
 	recorder.applyProviderStatsForRecord(
 		context.Background(),
 		alphaRow,
@@ -213,14 +214,14 @@ func TestDeepSeekStandaloneProviderStatsBaseCost(t *testing.T) {
 		"deepseek-chat",
 		"deepseek-chat",
 		"",
-		UsageTokens{},
+		pricing.UsageTokens{},
 		"",
 		time.Now(),
 	)
 	require.NotNil(t, alphaRow.ProviderStatsCost)
 	require.InDelta(t, 2*(0.75/1000.0), *alphaRow.ProviderStatsCost, 1e-12)
 
-	emptyToolRow := &UsageLog{}
+	emptyToolRow := &usage.UsageLog{}
 	recorder.applyProviderStatsForRecord(
 		context.Background(),
 		emptyToolRow,
@@ -230,7 +231,7 @@ func TestDeepSeekStandaloneProviderStatsBaseCost(t *testing.T) {
 		"deepseek-search",
 		"deepseek-search",
 		"",
-		UsageTokens{},
+		pricing.UsageTokens{},
 		"",
 		time.Now(),
 	)

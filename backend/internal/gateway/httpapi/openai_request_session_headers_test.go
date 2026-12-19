@@ -14,6 +14,7 @@ import (
 
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
@@ -56,7 +57,7 @@ func TestOpenAIHTTPRoutingHeadersAndDiagnostics_SingleScanStaleCleanupAndDetachm
 
 		routingHint, diagnostics := BindOpenAIHTTPRoutingCallbacks(ctx, oauthProvider, "http")
 		routingHint(headers, mutableBody)
-		require.Equal(t, "model=gpt-5.6-sol;tier=priority", headers.Get(OpenAICodexRoutingHintHeader))
+		require.Equal(t, "model=gpt-5.6-sol;tier=priority", headers.Get(openai.CodexRoutingHintHeader))
 
 		diagnostics(headers, mutableBody)
 		entries := logs.All()
@@ -73,14 +74,14 @@ func TestOpenAIHTTPRoutingHeadersAndDiagnostics_SingleScanStaleCleanupAndDetachm
 		for i := range mutableBody {
 			mutableBody[i] = 'x'
 		}
-		require.Equal(t, "model=gpt-5.6-sol;tier=priority", headers.Get(OpenAICodexRoutingHintHeader))
+		require.Equal(t, "model=gpt-5.6-sol;tier=priority", headers.Get(openai.CodexRoutingHintHeader))
 		require.Equal(t, "gpt-5.6-sol", entries[0].ContextMap()["final_model"])
 
 		// Supplying a distinct replacement slice refreshes the memoized fields.
 		rewrittenBody := []byte("\xef\xbb\xbf" + `{"model":"gpt-5.6-mini","service_tier":"ultrafast"}`)
 		routingHint(headers, rewrittenBody)
 		diagnostics(headers, rewrittenBody)
-		require.Equal(t, "model=gpt-5.6-mini;tier=ultrafast", headers.Get(OpenAICodexRoutingHintHeader))
+		require.Equal(t, "model=gpt-5.6-mini;tier=ultrafast", headers.Get(openai.CodexRoutingHintHeader))
 		require.Len(t, logs.All(), 2)
 		require.Equal(t, "gpt-5.6-mini", logs.All()[1].ContextMap()["final_model"])
 		require.Equal(t, "ultrafast", logs.All()[1].ContextMap()["final_service_tier"])
@@ -103,7 +104,7 @@ func TestOpenAIHTTPRoutingHeadersAndDiagnostics_SingleScanStaleCleanupAndDetachm
 			routingHint(headers, largeBody)
 		})
 		require.Equal(t, 0.0, allocs)
-		require.Empty(t, headers.Values(OpenAICodexRoutingHintHeader))
+		require.Empty(t, headers.Values(openai.CodexRoutingHintHeader))
 
 		headers[" X-Codex-Routing-Hint "] = []string{"model=stale-spaced"}
 
@@ -190,7 +191,7 @@ func BenchmarkOpenAIHTTPRoutingHeadersAndDiagnostics8MB(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for b.Loop() {
-			headers.Set(OpenAICodexRoutingHintHeader, "model=stale")
+			headers.Set(openai.CodexRoutingHintHeader, "model=stale")
 			routingHint, diagnostics := BindOpenAIHTTPRoutingCallbacks(ctx, apiKeyProvider, "http_passthrough")
 			routingHint(headers, body)
 			diagnostics(headers, body)

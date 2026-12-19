@@ -32,10 +32,10 @@ type providerReportData struct {
 	// groupings of the same scoped requests; adding across these collections
 	// would count the same request more than once.
 	// chronological daily usage history
-	history           []ProviderUsageHistory
-	models            []ModelStat    // models ordered by token total
-	endpoints         []EndpointStat // inbound endpoints by request count
-	upstreamEndpoints []EndpointStat // upstream endpoints by request count
+	history           []usage.ProviderUsageHistory
+	models            []usage.ModelStat    // models ordered by token total
+	endpoints         []usage.EndpointStat // inbound endpoints by request count
+	upstreamEndpoints []usage.EndpointStat // upstream endpoints by request count
 	// durationSum and durationCount accumulate daily grouping rows alone.
 	// Their ratio is the overall measured-request average even though the query
 	// returns the same duration observations in several other groupings.
@@ -113,7 +113,7 @@ func (r *Store) scanProviderReport(ctx context.Context, id int64, start, end tim
 	// finishes; deferred closing releases that stream while retaining scan and
 	// iteration errors.
 	defer func() { _ = rows.Close() }()
-	data := &providerReportData{history: make([]ProviderUsageHistory, 0), models: make([]ModelStat, 0), endpoints: make([]EndpointStat, 0), upstreamEndpoints: make([]EndpointStat, 0)}
+	data := &providerReportData{history: make([]usage.ProviderUsageHistory, 0), models: make([]usage.ModelStat, 0), endpoints: make([]usage.EndpointStat, 0), upstreamEndpoints: make([]usage.EndpointStat, 0)}
 	for rows.Next() {
 		var kind, label string
 		var requests, input, output, creation, read, duration, count int64
@@ -128,7 +128,7 @@ func (r *Store) scanProviderReport(ctx context.Context, id int64, start, end tim
 			// SQL emits date-only labels for daily rows. A parse error leaves the
 			// zero date for display formatting while retaining the SQL Date string.
 			date, _ := time.Parse(time.DateOnly, label)
-			data.history = append(data.history, ProviderUsageHistory{Date: label, Label: date.Format("01/02"), Requests: requests, Tokens: tokens, Cost: cost, ActualCost: providerCost, UserCost: userCost})
+			data.history = append(data.history, usage.ProviderUsageHistory{Date: label, Label: date.Format("01/02"), Requests: requests, Tokens: tokens, Cost: cost, ActualCost: providerCost, UserCost: userCost})
 			// Each request also appears in model and endpoint groupings. Accumulate
 			// duration inputs here so the overall average counts each measured
 			// request once across the four representations.
@@ -136,11 +136,11 @@ func (r *Store) scanProviderReport(ctx context.Context, id int64, start, end tim
 			data.durationCount += count
 			data.incompleteCostRequests += incomplete
 		case "model":
-			data.models = append(data.models, ModelStat{Model: label, Requests: requests, InputTokens: input, OutputTokens: output, CacheCreationTokens: creation, CacheReadTokens: read, TotalTokens: tokens, Cost: cost, ActualCost: userCost, ProviderCost: providerCost})
+			data.models = append(data.models, usage.ModelStat{Model: label, Requests: requests, InputTokens: input, OutputTokens: output, CacheCreationTokens: creation, CacheReadTokens: read, TotalTokens: tokens, Cost: cost, ActualCost: userCost, ProviderCost: providerCost})
 		case "inbound":
-			data.endpoints = append(data.endpoints, EndpointStat{Endpoint: label, Requests: requests, TotalTokens: tokens, Cost: cost, ActualCost: userCost})
+			data.endpoints = append(data.endpoints, usage.EndpointStat{Endpoint: label, Requests: requests, TotalTokens: tokens, Cost: cost, ActualCost: userCost})
 		case "upstream":
-			data.upstreamEndpoints = append(data.upstreamEndpoints, EndpointStat{Endpoint: label, Requests: requests, TotalTokens: tokens, Cost: cost, ActualCost: userCost})
+			data.upstreamEndpoints = append(data.upstreamEndpoints, usage.EndpointStat{Endpoint: label, Requests: requests, TotalTokens: tokens, Cost: cost, ActualCost: userCost})
 		}
 	}
 	if err := rows.Err(); err != nil {

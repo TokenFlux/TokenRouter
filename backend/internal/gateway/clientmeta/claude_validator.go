@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 )
 
@@ -35,16 +36,6 @@ const (
 	// claudeCodeSecurityMonitorPromptMinLen measures bytes, so short classifier
 	// prefixes need the complete prompt body before monitor recognition can pass.
 	claudeCodeSecurityMonitorPromptMinLen = 10_000
-
-	// claudeCodeBillingHeaderPrefix identifies the billing-attribution block in
-	// Claude Code system prompts. This block identifies subrequests that lack
-	// identity text. Fixed auxiliary requests have separate detection rules.
-	// See protocol/convert/markers.go for the corresponding protocol conversion.
-	claudeCodeBillingHeaderPrefix = wire.ClaudeCodeBillingHeaderPrefix
-	// claudeCodeEntrypointMarker detects the presence of an entrypoint field.
-	// Entrypoint values such as cli, claude-vscode, jetbrains, and sdk can be
-	// supplied by the requester.
-	claudeCodeEntrypointMarker = wire.ClaudeCodeEntrypointMarker
 
 	// ClaudeCodeSystemPromptThreshold is the minimum Dice similarity accepted
 	// for identity templates.
@@ -194,7 +185,7 @@ func NewClaudeCodeValidator() *ClaudeCodeValidator {
 // metadata.user_id. When both a parenthesized User-Agent entrypoint and a
 // non-unknown billing attribution entrypoint are present, conflicting surface
 // classifications reject the request.
-func (v *ClaudeCodeValidator) ClassifyRequest(input ClaudeCodeValidationInput, body map[string]any) (wire.ClaudeCodeClientType, bool) {
+func (v *ClaudeCodeValidator) ClassifyRequest(input ClaudeCodeValidationInput, body map[string]any) (protocol.ClaudeCodeClientType, bool) {
 	ua := input.UserAgent
 	if !claudeCodeUAPattern.MatchString(ua) {
 		return "", false
@@ -298,8 +289,8 @@ func (v *ClaudeCodeValidator) matchClaudeCodeSystemPrompt(body map[string]any) (
 
 		// Billing attribution identifies subrequests that omit ordinary identity
 		// banners and supplies the payload entrypoint used for surface checks.
-		if strings.HasPrefix(text, claudeCodeBillingHeaderPrefix) &&
-			strings.Contains(text, claudeCodeEntrypointMarker) {
+		if strings.HasPrefix(text, wire.ClaudeCodeBillingHeaderPrefix) &&
+			strings.Contains(text, wire.ClaudeCodeEntrypointMarker) {
 			if ep := extractBillingHeaderEntrypoint(text); ep != "" {
 				matched = true
 				if billingEntrypoint == "" {
@@ -357,7 +348,7 @@ func parseClaudeCodeUAEntrypoint(ua string) (entrypoint string, explicit bool, h
 // trailing semicolon or whitespace boundary in a billing attribution block.
 // It returns an empty string when the marker or its assigned token is absent.
 func extractBillingHeaderEntrypoint(text string) string {
-	_, after, found := strings.Cut(text, claudeCodeEntrypointMarker)
+	_, after, found := strings.Cut(text, wire.ClaudeCodeEntrypointMarker)
 	if !found {
 		return ""
 	}
@@ -375,13 +366,13 @@ func extractBillingHeaderEntrypoint(text string) string {
 // agent-sdk UA marker to one of the five official Claude Code client surfaces.
 // Empty entrypoints default to SDK when hasAgentSDK is set or CLI otherwise,
 // while non-empty tokens outside claudeCodeEntrypointPattern return false.
-func classifyClaudeCodeEntrypoint(entrypoint string, hasAgentSDK bool) (wire.ClaudeCodeClientType, bool) {
+func classifyClaudeCodeEntrypoint(entrypoint string, hasAgentSDK bool) (protocol.ClaudeCodeClientType, bool) {
 	ep := strings.ToLower(strings.TrimSpace(entrypoint))
 	if ep == "" {
 		if hasAgentSDK {
-			return wire.ClaudeCodeClientSDK, true
+			return protocol.ClaudeCodeClientSDK, true
 		}
-		return wire.ClaudeCodeClientCLI, true
+		return protocol.ClaudeCodeClientCLI, true
 	}
 	if !claudeCodeEntrypointPattern.MatchString(ep) {
 		return "", false
@@ -389,23 +380,23 @@ func classifyClaudeCodeEntrypoint(entrypoint string, hasAgentSDK bool) (wire.Cla
 
 	switch {
 	case ep == "cli" || ep == "ssh-remote" || ep == "local_projects":
-		return wire.ClaudeCodeClientCLI, true
+		return protocol.ClaudeCodeClientCLI, true
 	case ep == "claude-desktop" || ep == "claude-desktop-3p" ||
 		ep == "local-agent" || ep == "local_agent" ||
 		ep == "claude-coworker" || ep == "claude-coworker-terminal" ||
 		hasLowerAlphaDashSuffix(ep, "claude-desktop-3p-") ||
 		hasLowerAlphaDashSuffix(ep, "local-agent-"):
-		return wire.ClaudeCodeClientDesktop, true
+		return protocol.ClaudeCodeClientDesktop, true
 	case ep == "claude-vscode" || ep == "vscode" || ep == "jetbrains" || ep == "claude-jetbrains":
-		return wire.ClaudeCodeClientVSCode, true
+		return protocol.ClaudeCodeClientVSCode, true
 	case ep == "sdk-cli" || ep == "sdk-ts" || ep == "sdk-py" || ep == "sdk":
-		return wire.ClaudeCodeClientSDK, true
+		return protocol.ClaudeCodeClientSDK, true
 	case claudeCodeKnownOtherEntrypoints[ep] || strings.HasPrefix(ep, "remote_"):
-		return wire.ClaudeCodeClientOther, true
+		return protocol.ClaudeCodeClientOther, true
 	case hasAgentSDK:
-		return wire.ClaudeCodeClientSDK, true
+		return protocol.ClaudeCodeClientSDK, true
 	default:
-		return wire.ClaudeCodeClientOther, true
+		return protocol.ClaudeCodeClientOther, true
 	}
 }
 

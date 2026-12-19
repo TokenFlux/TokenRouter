@@ -48,7 +48,7 @@ type modelEntry struct {
 // It trims reference targets, clears empty time objects, and canonicalizes video labels in the
 // supplied working entries. Callers publish or persist these entries only after
 // validation succeeds, keeping stored labels within the validated character limit.
-func (v PricingConfigValidation) PricingEntries(entries []ModelPricingEntry) error {
+func (v PricingConfigValidation) PricingEntries(entries []pricing.ModelPricingEntry) error {
 	if err := validatePriceReferences(entries); err != nil {
 		return err
 	}
@@ -65,7 +65,7 @@ func (v PricingConfigValidation) PricingEntries(entries []ModelPricingEntry) err
 		return err
 	}
 	for i := range entries {
-		if entries[i].BillingMode != BillingModeVideo {
+		if entries[i].BillingMode != pricing.BillingModeVideo {
 			continue
 		}
 		for j := range entries[i].Intervals {
@@ -85,9 +85,9 @@ func (v PricingConfigValidation) PricingEntries(entries []ModelPricingEntry) err
 // objects with no periods. Other explicit billing modes reject populated time
 // pricing; missing mode behaves as token, and accepted periods require the
 // configured timezone loader.
-func (v PricingConfigValidation) PricingTime(pricing []ModelPricingEntry) error {
-	for i := range pricing {
-		config := pricing[i].TimePricing
+func (v PricingConfigValidation) PricingTime(entries []pricing.ModelPricingEntry) error {
+	for i := range entries {
+		config := entries[i].TimePricing
 		if config == nil {
 			continue
 		}
@@ -95,16 +95,16 @@ func (v PricingConfigValidation) PricingTime(pricing []ModelPricingEntry) error 
 		// persistence so omission and an unused editor object resolve to the same
 		// inherited pricing behavior.
 		if len(config.Periods) == 0 {
-			pricing[i].TimePricing = nil
+			entries[i].TimePricing = nil
 			continue
 		}
-		mode := pricing[i].BillingMode
-		if mode != "" && mode != BillingModeToken {
+		mode := entries[i].BillingMode
+		if mode != "" && mode != pricing.BillingModeToken {
 			return infraerrors.BadRequest("TIME_PRICING_UNSUPPORTED_MODE", "time pricing only supports token billing mode")
 		}
 		if err := v.TimePricing(config); err != nil {
 			return infraerrors.BadRequest("INVALID_TIME_PRICING", fmt.Sprintf(
-				"invalid time pricing for models %v: %v", pricing[i].Models, err))
+				"invalid time pricing for models %v: %v", entries[i].Models, err))
 		}
 	}
 	return nil
@@ -114,7 +114,7 @@ func (v PricingConfigValidation) PricingTime(pricing []ModelPricingEntry) error 
 // bounds, and interval content. It stops at the first failure; empty card lists
 // succeed, and interval range ordering is validated separately by
 // validatePricingIntervals.
-func validatePricingBillingMode(pricing []ModelPricingEntry) error {
+func validatePricingBillingMode(pricing []pricing.ModelPricingEntry) error {
 	for _, p := range pricing {
 		if err := CheckBillingModeRequirements(p); err != nil {
 			return err
@@ -134,8 +134,8 @@ func validatePricingBillingMode(pricing []ModelPricingEntry) error {
 // amount or intervals; legacy amount multipliers require supplied prices, while
 // token-only service-tier and reasoning multipliers must be finite and
 // positive.
-func CheckBillingModeRequirements(p ModelPricingEntry) error {
-	if p.BillingMode == BillingModePerRequest || p.BillingMode == BillingModeImage || p.BillingMode == BillingModeVideo {
+func CheckBillingModeRequirements(p pricing.ModelPricingEntry) error {
+	if p.BillingMode == pricing.BillingModePerRequest || p.BillingMode == pricing.BillingModeImage || p.BillingMode == pricing.BillingModeVideo {
 		if p.PerRequestPrice == nil && len(p.Intervals) == 0 {
 			return infraerrors.BadRequest(
 				"BILLING_MODE_MISSING_PRICE",
@@ -143,7 +143,7 @@ func CheckBillingModeRequirements(p ModelPricingEntry) error {
 			)
 		}
 	}
-	if p.PriceMultiplier != nil && !hasExplicitPricingPrice(p) {
+	if p.PriceMultiplier != nil && !pricing.HasExplicitPricingPrice(p) {
 		return infraerrors.BadRequest(
 			"PRICE_MULTIPLIER_MISSING_PRICE",
 			"price_multiplier requires at least one explicit price",
@@ -152,15 +152,15 @@ func CheckBillingModeRequirements(p ModelPricingEntry) error {
 	if p.FastModeMultiplier != nil {
 		mode := p.BillingMode
 		if mode == "" {
-			mode = BillingModeToken
+			mode = pricing.BillingModeToken
 		}
-		if mode != BillingModeToken {
+		if mode != pricing.BillingModeToken {
 			return infraerrors.BadRequest(
 				"FAST_MODE_MULTIPLIER_UNSUPPORTED_BILLING_MODE",
 				"fast_mode_multiplier is only supported for token billing mode",
 			)
 		}
-		if !hasExplicitPricingPrice(p) {
+		if !pricing.HasExplicitPricingPrice(p) {
 			return infraerrors.BadRequest(
 				"FAST_MODE_MULTIPLIER_MISSING_PRICE",
 				"fast_mode_multiplier requires at least one explicit price",
@@ -185,9 +185,9 @@ func CheckBillingModeRequirements(p ModelPricingEntry) error {
 	if p.FastMultiplier != nil || p.UltrafastMultiplier != nil || p.MaxReasoningEffortMultiplier != nil {
 		mode := p.BillingMode
 		if mode == "" {
-			mode = BillingModeToken
+			mode = pricing.BillingModeToken
 		}
-		if mode != BillingModeToken {
+		if mode != pricing.BillingModeToken {
 			return infraerrors.BadRequest(
 				"TIER_MULTIPLIER_UNSUPPORTED_BILLING_MODE",
 				"fast_multiplier, ultrafast_multiplier and max_reasoning_effort_multiplier are only supported for token billing mode",
@@ -197,15 +197,11 @@ func CheckBillingModeRequirements(p ModelPricingEntry) error {
 	return nil
 }
 
-// hasExplicitPricingPrice delegates optional amount presence detection to the
-// shared price-card rules.
-func hasExplicitPricingPrice(p ModelPricingEntry) bool { return pricing.HasExplicitPricingPrice(p) }
-
 // checkPricesNotNegative rejects supplied prices and legacy multipliers that
 // are negative or nonfinite. Nil values remain unspecified and zero remains
 // supplied; strictly positive tier and reasoning factors are checked by
 // CheckBillingModeRequirements.
-func checkPricesNotNegative(p ModelPricingEntry) error {
+func checkPricesNotNegative(p pricing.ModelPricingEntry) error {
 	checks := []struct {
 		field string   // rejected price field label
 		val   *float64 // supplied optional price amount
@@ -237,10 +233,10 @@ func checkPricesNotNegative(p ModelPricingEntry) error {
 // time pricing with or without explicit prices, while empty time objects are
 // cleared by PricingEntries; callers supply separate working cards for their
 // provider statistics rules.
-func (v PricingConfigValidation) ProviderStatsPricing(pricing []ModelPricingEntry) error {
-	for _, p := range pricing {
+func (v PricingConfigValidation) ProviderStatsPricing(entries []pricing.ModelPricingEntry) error {
+	for _, p := range entries {
 		switch p.BillingMode {
-		case "", BillingModeToken, BillingModePerRequest, BillingModeImage, BillingModeVideo:
+		case "", pricing.BillingModeToken, pricing.BillingModePerRequest, pricing.BillingModeImage, pricing.BillingModeVideo:
 		default:
 			return infraerrors.BadRequest(
 				"PROVIDER_STATS_UNSUPPORTED_BILLING_MODE",
@@ -269,13 +265,13 @@ func (v PricingConfigValidation) ProviderStatsPricing(pricing []ModelPricingEntr
 			)
 		}
 	}
-	return v.PricingEntries(pricing)
+	return v.PricingEntries(entries)
 }
 
 // checkIntervalsHavePrices rejects intervals containing none of the recognized
 // amount or scaling fields. A default card amount does not make a blank
 // interval valid, and supplied zero pointers still count as present values.
-func checkIntervalsHavePrices(p ModelPricingEntry) error {
+func checkIntervalsHavePrices(p pricing.ModelPricingEntry) error {
 	for _, iv := range p.Intervals {
 		if iv.InputPrice == nil && iv.OutputPrice == nil &&
 			iv.CacheWritePrice == nil && iv.CacheWrite5mPrice == nil && iv.CacheWrite1hPrice == nil && iv.CacheWrite30mPrice == nil && iv.CacheWrite12hPrice == nil && iv.CacheReadPrice == nil &&
@@ -358,7 +354,7 @@ func toPricingModelEntry(pattern string) modelEntry {
 	}
 	return modelEntry{
 		pattern:  pattern,
-		prefix:   normalizePriceModelName(prefix),
+		prefix:   pricing.NormalizePriceModelName(prefix),
 		wildcard: isWild,
 	}
 }
@@ -367,7 +363,7 @@ func toPricingModelEntry(pattern string) modelEntry {
 // supplied price-card list. It normalizes with cache identity rules, so exact
 // duplicates, case differences, trimmed-name collisions, and intersecting
 // wildcard ranges cannot compete during valid saved lookup.
-func validateNoConflictingModels(pricingList []ModelPricingEntry) error {
+func validateNoConflictingModels(pricingList []pricing.ModelPricingEntry) error {
 	var entries []modelEntry
 	for _, price := range pricingList {
 		for _, model := range price.Models {
@@ -392,12 +388,12 @@ func validateNoConflictingMappings(mapping map[string]string) error {
 // validatePricingIntervals delegates each card's ranges to the shared interval
 // validator and labels failures with its models. Validation stops at the first
 // card error and leaves the supplied interval ordering unchanged.
-func validatePricingIntervals(pricingList []ModelPricingEntry) error {
-	for _, pricing := range pricingList {
-		if err := ValidateIntervals(pricing.Intervals, pricing.BillingMode); err != nil {
+func validatePricingIntervals(pricingList []pricing.ModelPricingEntry) error {
+	for _, entry := range pricingList {
+		if err := pricing.ValidateIntervals(entry.Intervals, entry.BillingMode); err != nil {
 			return infraerrors.BadRequest(
 				"INVALID_PRICING_INTERVALS",
-				fmt.Sprintf("invalid pricing intervals for models %v: %v", pricing.Models, err),
+				fmt.Sprintf("invalid pricing intervals for models %v: %v", entry.Models, err),
 			)
 		}
 	}
@@ -426,7 +422,7 @@ func detectConflicts(entries []modelEntry, errCode, label string) error {
 // or period-empty objects succeed without loading a timezone; populated objects
 // require LoadLocation after timezone-name validation, then use shared period
 // and multiplier checks.
-func (v PricingConfigValidation) TimePricing(config *TimePricingConfig) error {
+func (v PricingConfigValidation) TimePricing(config *pricing.TimePricingConfig) error {
 	if config == nil || len(config.Periods) == 0 {
 		return nil
 	}

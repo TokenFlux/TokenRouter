@@ -16,20 +16,6 @@ import (
 // Protocol beta names and platform defaults determine capability Headers, probe
 // models, prompt templates, and cache-marker settings for request preparation.
 const (
-
-	// Wire beta values come from the protocol package; this package retains
-	// aliases still referenced by external callers while selecting header
-	// combinations directly from protocol/anthropic.
-	BetaOAuth               = anthropic.BetaOAuth
-	BetaClaudeCode          = anthropic.BetaClaudeCode
-	BetaInterleavedThinking = anthropic.BetaInterleavedThinking
-	BetaTokenCounting       = anthropic.BetaTokenCounting
-	BetaContext1M           = anthropic.BetaContext1M
-	BetaFastMode            = anthropic.BetaFastMode
-	BetaPromptCachingScope  = anthropic.BetaPromptCachingScope
-	BetaContextManagement   = anthropic.BetaContextManagement
-	BetaServerSideFallback  = anthropic.BetaServerSideFallback
-
 	// DefaultBetaHeader begins the platform's authentication-specific beta
 	// combinations, which request builders select according to endpoint, model
 	// family, and mimic mode.

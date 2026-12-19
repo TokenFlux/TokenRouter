@@ -9,6 +9,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -40,12 +41,12 @@ const (
 // tokenPricingForModels creates a token card for the supplied model patterns.
 // inputPerMillion is a dollar amount per million tokens and is converted to a
 // per-token price alongside fixed output and cache fixture rates.
-func tokenPricingForModels(models []string, inputPerMillion float64) routing.ModelPricingEntry {
+func tokenPricingForModels(models []string, inputPerMillion float64) pricing.ModelPricingEntry {
 	// Only the input argument uses a per-million unit; the fixed output and
 	// cache amounts below already use dollars per token.
-	return routing.ModelPricingEntry{
+	return pricing.ModelPricingEntry{
 		Models:          models,
-		BillingMode:     routing.BillingModeToken,
+		BillingMode:     pricing.BillingModeToken,
 		InputPrice:      new(float64(inputPerMillion / 1e6)),
 		OutputPrice:     new(float64(2.4e-6)),
 		CacheWritePrice: new(float64(0.5e-6)),
@@ -57,7 +58,7 @@ func tokenPricingForModels(models []string, inputPerMillion float64) routing.Mod
 // configuration associated with groupID. The supplied cards are compiled
 // through the routing testkit, with OpenAI platform metadata available to
 // the configuration fixture.
-func newPricingConfigServiceWithPricings(groupID int64, pricings []routing.ModelPricingEntry) *routing.PricingConfigService {
+func newPricingConfigServiceWithPricings(groupID int64, pricings []pricing.ModelPricingEntry) *routing.PricingConfigService {
 	ch := routingtestkit.Configuration{
 		ID:           1,
 		Name:         "codex-channel",
@@ -73,7 +74,7 @@ func newPricingConfigServiceWithPricings(groupID int64, pricings []routing.Model
 // recordUsageWithConfigPricing records one million input tokens using the
 // supplied full requested model name and cards. It fails the test on recording
 // errors or a missing captured log, then returns the stored row.
-func recordUsageWithConfigPricing(t *testing.T, requestedModel string, pricings []routing.ModelPricingEntry) *usage.UsageLog {
+func recordUsageWithConfigPricing(t *testing.T, requestedModel string, pricings []pricing.ModelPricingEntry) *usage.UsageLog {
 	t.Helper()
 	const groupID = int64(777)
 
@@ -119,7 +120,7 @@ func recordUsageWithConfigPricing(t *testing.T, requestedModel string, pricings 
 // appears on the configured card. It checks that one million input tokens
 // receive the expected configured dollar amount.
 func TestConfigPricing_ExactModelMatch(t *testing.T) {
-	log := recordUsageWithConfigPricing(t, "gpt-5.6-luna", []routing.ModelPricingEntry{
+	log := recordUsageWithConfigPricing(t, "gpt-5.6-luna", []pricing.ModelPricingEntry{
 		tokenPricingForModels([]string{"gpt-5.6-luna"}, configPricingExpectedPricingConfigCost),
 	})
 	// The million-token USD charge allows a small
@@ -131,7 +132,7 @@ func TestConfigPricing_ExactModelMatch(t *testing.T) {
 // high-suffixed model while configuring its base name. It checks a zero
 // input-cost bucket for the complete unpriced variant.
 func TestConfigPricing_SuffixedModelUsesNormalizedConfigPricing(t *testing.T) {
-	log := recordUsageWithConfigPricing(t, "gpt-5.6-luna-high", []routing.ModelPricingEntry{
+	log := recordUsageWithConfigPricing(t, "gpt-5.6-luna-high", []pricing.ModelPricingEntry{
 		tokenPricingForModels([]string{"gpt-5.6-luna"}, configPricingExpectedPricingConfigCost),
 	})
 	require.Zero(t, log.InputCost, "缺价不能借用基础型号或无关价卡")
@@ -141,7 +142,7 @@ func TestConfigPricing_SuffixedModelUsesNormalizedConfigPricing(t *testing.T) {
 // dated model variant while configuring the undated base name. It checks a
 // zero input-cost bucket for that unpriced complete identity.
 func TestConfigPricing_DateSuffixedModelUsesNormalizedConfigPricing(t *testing.T) {
-	log := recordUsageWithConfigPricing(t, "gpt-5.6-luna-2026-08-01", []routing.ModelPricingEntry{
+	log := recordUsageWithConfigPricing(t, "gpt-5.6-luna-2026-08-01", []pricing.ModelPricingEntry{
 		tokenPricingForModels([]string{"gpt-5.6-luna"}, configPricingExpectedPricingConfigCost),
 	})
 	require.Zero(t, log.InputCost, "缺价不能借用基础型号或无关价卡")
@@ -151,7 +152,7 @@ func TestConfigPricing_DateSuffixedModelUsesNormalizedConfigPricing(t *testing.T
 // high-suffixed variant and base model distinct configured prices. It checks
 // that recorded input cost uses the complete variant's amount.
 func TestConfigPricing_ExactVariantWinsOverNormalizedBaseName(t *testing.T) {
-	log := recordUsageWithConfigPricing(t, "gpt-5.6-luna-high", []routing.ModelPricingEntry{
+	log := recordUsageWithConfigPricing(t, "gpt-5.6-luna-high", []pricing.ModelPricingEntry{
 		tokenPricingForModels([]string{"gpt-5.6-luna-high"}, configPricingUnrelatedCost),
 		tokenPricingForModels([]string{"gpt-5.6-luna"}, configPricingExpectedPricingConfigCost),
 	})
@@ -165,7 +166,7 @@ func TestConfigPricing_ExactVariantWinsOverNormalizedBaseName(t *testing.T) {
 // complete model while configuring a different model's card. It checks that
 // the saved input-cost bucket remains zero for the unresolved price.
 func TestConfigPricing_UnrelatedPricingConfigModelNotMatched(t *testing.T) {
-	log := recordUsageWithConfigPricing(t, "gpt-5.6-luna-high", []routing.ModelPricingEntry{
+	log := recordUsageWithConfigPricing(t, "gpt-5.6-luna-high", []pricing.ModelPricingEntry{
 		tokenPricingForModels([]string{"gpt-5.4"}, configPricingUnrelatedCost),
 	})
 	require.Zero(t, log.InputCost, "缺价不能借用基础型号或无关价卡")

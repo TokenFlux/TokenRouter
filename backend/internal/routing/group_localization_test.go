@@ -8,6 +8,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
 
 // A newly created group receives editable source copy from its administrative
@@ -30,12 +31,12 @@ func TestGroupLocalizationWithoutCopy(t *testing.T) {
 	for _, legacy := range []bool{false, true} {
 		group.ID = 1
 		if legacy {
-			group.Localization = routing.GroupLocalization{}
+			group.Localization = accessview.GroupLocalization{}
 		}
 		repo.getByID = group
 		content := routing.GroupContent(group)
 		updated, err := admin.UpdateGroup(context.Background(), group.ID, &routing.UpdateGroupInput{
-			Localization: &locale.Update[routing.GroupCopy]{Content: content},
+			Localization: &locale.Update[accessview.GroupCopy]{Content: content},
 		})
 		require.NoError(t, err)
 		require.Equal(t, "business", updated.Localization.Source.DisplayName)
@@ -46,7 +47,7 @@ func TestGroupLocalizationWithoutCopy(t *testing.T) {
 		content.Source.DisplayName = "Display name"
 		repo.getByID = updated
 		updated, err = admin.UpdateGroup(context.Background(), group.ID, &routing.UpdateGroupInput{
-			Localization: &locale.Update[routing.GroupCopy]{Content: content},
+			Localization: &locale.Update[accessview.GroupCopy]{Content: content},
 		})
 		require.NoError(t, err)
 		display, _ := routing.GroupDisplay(updated, "en")

@@ -126,10 +126,6 @@ type GrokOAuthReconcileRequest struct {
 	RefreshWindowSeconds int64 `json:"refresh_window_seconds"` // seconds
 }
 
-// GrokSSOToOAuthRequest reuses the core request for per-item SSO conversion and
-// provider creation.
-type GrokSSOToOAuthRequest = providercore.GrokSSOToOAuthRequest
-
 // GrokSSOToOAuthItemResult presents one source item with a redacted provider or
 // failure text.
 type GrokSSOToOAuthItemResult struct {
@@ -434,7 +430,7 @@ func (h *GrokOAuthHandler) CreateProviderFromOAuth(c *gin.Context) {
 // created and failed item arrays. Core input errors map to 400; each successful
 // provider is redacted before the separate outcome collections are encoded.
 func (h *GrokOAuthHandler) CreateProvidersFromSSO(c *gin.Context) {
-	var req GrokSSOToOAuthRequest
+	var req providercore.GrokSSOToOAuthRequest
 	if err := response.BindJSONStrict(c, &req); err != nil {
 		response.BadRequest(c, "Invalid request: "+err.Error())
 		return

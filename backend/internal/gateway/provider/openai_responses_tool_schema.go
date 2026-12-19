@@ -15,14 +15,6 @@ import (
 // providers, while regex-pattern sanitization is limited to OpenAI; each stage
 // returns the original body if it fails.
 
-// ShouldRepairOpenAIResponsesNullToolSchemaType selects parameter-root type
-// repair for OpenAI, Anthropic, Grok, and Kimi, Zhipu, and DeepSeek provider
-// paths. Other platform names return false, leaving their schema values for
-// that path's own handling.
-func ShouldRepairOpenAIResponsesNullToolSchemaType(platform string) bool {
-	return provider.SupportsToolSchemaRepair(platform)
-}
-
 // ShouldSanitizeOpenAIResponsesToolSchemaPatterns enables Responses
 // regex-pattern sanitization for the OpenAI platform.
 func ShouldSanitizeOpenAIResponsesToolSchemaPatterns(platform string) bool {
@@ -34,7 +26,7 @@ func ShouldSanitizeOpenAIResponsesToolSchemaPatterns(platform string) bool {
 // returns the original body and false, leaving partial repairs unpublished.
 func SanitizeOpenAIResponsesToolSchemasForPlatform(body []byte, platform string) ([]byte, bool, error) {
 	options := wire.ToolSchemaSanitizeOptions{
-		RepairParameterTypes:     ShouldRepairOpenAIResponsesNullToolSchemaType(platform),
+		RepairParameterTypes:     provider.SupportsToolSchemaRepair(platform),
 		RemoveLookaroundPatterns: ShouldSanitizeOpenAIResponsesToolSchemaPatterns(platform),
 	}
 	if !options.RepairParameterTypes && !options.RemoveLookaroundPatterns {

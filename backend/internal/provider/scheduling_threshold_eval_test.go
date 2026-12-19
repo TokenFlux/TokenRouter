@@ -27,7 +27,7 @@ func TestCodingPlanThresholdCandidates(t *testing.T) {
 	resetWeekly := observed.Add(4 * 24 * time.Hour)
 	used5h, usedWeekly := 90.0, 50.0
 	provider := codingPlanTestProvider(capability.PlatformKimi)
-	attachUsageMonitorLimits(provider, observed, []UpstreamUsageLimit{
+	attachUsageMonitorLimits(provider, observed, []usageview.UpstreamUsageLimit{
 		{Name: "5h", Used: &used5h, ResetAt: &reset5h},
 		{Name: "7d", Used: &usedWeekly, ResetAt: &resetWeekly},
 	})
@@ -35,7 +35,7 @@ func TestCodingPlanThresholdCandidates(t *testing.T) {
 	require.Len(t, cands, 2)
 
 	partial := codingPlanTestProvider(capability.PlatformKimi)
-	attachUsageMonitorLimits(partial, observed, []UpstreamUsageLimit{{Name: "5h", ResetAt: &reset5h}})
+	attachUsageMonitorLimits(partial, observed, []usageview.UpstreamUsageLimit{{Name: "5h", ResetAt: &reset5h}})
 	require.Empty(t, filterNil(CodingPlanThresholdCandidates(partial, capability.PlatformKimi)))
 
 	// Keep the stored observation unchanged while replacing its API Key so the
@@ -67,7 +67,7 @@ func TestEvaluateProviderSchedulingThreshold_KimiCodingPlan(t *testing.T) {
 	used5h, usedWeekly := 90.0, 30.0
 	weeklyReset := now.Add(7 * 24 * time.Hour)
 	provider := codingPlanTestProvider(capability.PlatformKimi)
-	attachUsageMonitorLimits(provider, now, []UpstreamUsageLimit{
+	attachUsageMonitorLimits(provider, now, []usageview.UpstreamUsageLimit{
 		{Name: "5h", Used: &used5h, ResetAt: &reset},
 		{Name: "7d", Used: &usedWeekly, ResetAt: &weeklyReset},
 	})
@@ -89,19 +89,19 @@ func TestEvaluateProviderSchedulingThreshold_CodingPlanWindowResetSkipped(t *tes
 	expiredUsed := 99.0
 	expiredReset := now.Add(-time.Hour)
 	expired := codingPlanTestProvider(capability.PlatformZhipu)
-	attachUsageMonitorLimits(expired, now, []UpstreamUsageLimit{{Name: "5h", Used: &expiredUsed, ResetAt: &expiredReset}})
+	attachUsageMonitorLimits(expired, now, []usageview.UpstreamUsageLimit{{Name: "5h", Used: &expiredUsed, ResetAt: &expiredReset}})
 	require.False(t, EvaluateProviderSchedulingThreshold(expired, map[string]int{capability.PlatformZhipu: 80}, now).ShouldPause)
 
 	lowUsed := 20.0
 	lowReset := now.Add(3 * time.Hour)
 	low := codingPlanTestProvider(capability.PlatformZhipu)
-	attachUsageMonitorLimits(low, now, []UpstreamUsageLimit{{Name: "5h", Used: &lowUsed, ResetAt: &lowReset}})
+	attachUsageMonitorLimits(low, now, []usageview.UpstreamUsageLimit{{Name: "5h", Used: &lowUsed, ResetAt: &lowReset}})
 	require.False(t, EvaluateProviderSchedulingThreshold(low, map[string]int{capability.PlatformZhipu: 80}, now).ShouldPause)
 
 	highUsed := 85.0
 	highReset := now.Add(4 * time.Hour)
 	minimaxProvider := codingPlanTestProvider(capability.PlatformMinimax)
-	attachUsageMonitorLimits(minimaxProvider, now, []UpstreamUsageLimit{{Name: "5h", Used: &highUsed, ResetAt: &highReset}})
+	attachUsageMonitorLimits(minimaxProvider, now, []usageview.UpstreamUsageLimit{{Name: "5h", Used: &highUsed, ResetAt: &highReset}})
 	minimaxDecision := EvaluateProviderSchedulingThreshold(minimaxProvider, map[string]int{capability.PlatformMinimax: 80}, now)
 	require.True(t, minimaxDecision.ShouldPause)
 	require.Equal(t, capability.PlatformMinimax, minimaxDecision.Platform)
@@ -117,7 +117,7 @@ func TestEvaluateProviderSchedulingThreshold_OpenAIChoosesLatestResetWindow(t *t
 	now := time.Date(2026, 6, 3, 12, 0, 0, 0, time.UTC)
 	wantUntil := now.Add(72 * time.Hour)
 	provider := &Record{
-		Platform: PlatformOpenAI,
+		Platform: capability.PlatformOpenAI,
 		Extra: map[string]any{
 			"codex_5h_used_percent": 90.0,
 			"codex_5h_reset_at":     now.Add(2 * time.Hour).Format(time.RFC3339),
@@ -127,11 +127,11 @@ func TestEvaluateProviderSchedulingThreshold_OpenAIChoosesLatestResetWindow(t *t
 	}
 
 	decision := EvaluateProviderSchedulingThreshold(provider, map[string]int{
-		PlatformOpenAI: 80,
+		capability.PlatformOpenAI: 80,
 	}, now)
 
 	require.True(t, decision.ShouldPause)
-	require.Equal(t, PlatformOpenAI, decision.Platform)
+	require.Equal(t, capability.PlatformOpenAI, decision.Platform)
 	require.Equal(t, "7d", decision.Window)
 	require.Empty(t, decision.Scope)
 	require.Equal(t, 85.0, decision.UsedPercent)
@@ -147,8 +147,8 @@ func TestEvaluateProviderSchedulingThreshold_OpenAIIgnoresMismatchedCodexSnapsho
 
 	now := time.Date(2026, 6, 13, 8, 50, 0, 0, time.UTC)
 	provider := &Record{
-		Platform: PlatformOpenAI,
-		Type:     ProviderTypeOAuth,
+		Platform: capability.PlatformOpenAI,
+		Type:     capability.ProviderTypeOAuth,
 		Credentials: map[string]any{
 			"email":                "CageLeen9208@outlook.com",
 			"chatgpt_account_id":   "1f945aa7-d9a9-4369-9542-0c702ff4adb0",
@@ -165,7 +165,7 @@ func TestEvaluateProviderSchedulingThreshold_OpenAIIgnoresMismatchedCodexSnapsho
 	}
 
 	decision := EvaluateProviderSchedulingThreshold(provider, map[string]int{
-		PlatformOpenAI: 99,
+		capability.PlatformOpenAI: 99,
 	}, now)
 
 	require.False(t, decision.ShouldPause)
@@ -182,7 +182,7 @@ func TestEvaluateProviderSchedulingThreshold_AnthropicIgnoresExpiredFiveHourWind
 	expiredEnd := now.Add(-30 * time.Minute)
 	wantUntil := now.Add(5 * 24 * time.Hour)
 	provider := &Record{
-		Platform:         PlatformAnthropic,
+		Platform:         capability.PlatformAnthropic,
 		SessionWindowEnd: &expiredEnd,
 		Extra: map[string]any{
 			"session_window_utilization":   0.99,
@@ -192,11 +192,11 @@ func TestEvaluateProviderSchedulingThreshold_AnthropicIgnoresExpiredFiveHourWind
 	}
 
 	decision := EvaluateProviderSchedulingThreshold(provider, map[string]int{
-		PlatformAnthropic: 80,
+		capability.PlatformAnthropic: 80,
 	}, now)
 
 	require.True(t, decision.ShouldPause)
-	require.Equal(t, PlatformAnthropic, decision.Platform)
+	require.Equal(t, capability.PlatformAnthropic, decision.Platform)
 	require.Equal(t, "7d", decision.Window)
 	require.Empty(t, decision.Scope)
 	require.Equal(t, 82.0, decision.UsedPercent)
@@ -214,7 +214,7 @@ func TestEvaluateAnthropicFableSchedulingThreshold_UsesProviderOverrideWithoutPa
 	now := time.Date(2026, 8, 29, 1, 0, 0, 0, time.UTC)
 	wantUntil := now.Add(4 * 24 * time.Hour)
 	provider := &Record{
-		Platform: PlatformAnthropic,
+		Platform: capability.PlatformAnthropic,
 		Credentials: map[string]any{
 			"provider_scheduling_threshold": 60,
 		},
@@ -227,7 +227,7 @@ func TestEvaluateAnthropicFableSchedulingThreshold_UsesProviderOverrideWithoutPa
 	}
 
 	thresholds := map[string]int{
-		PlatformAnthropic: 100,
+		capability.PlatformAnthropic: 100,
 	}
 
 	providerDecision := EvaluateProviderSchedulingThreshold(provider, thresholds, now)
@@ -236,7 +236,7 @@ func TestEvaluateAnthropicFableSchedulingThreshold_UsesProviderOverrideWithoutPa
 	decision := EvaluateAnthropicFableSchedulingThreshold(provider, thresholds, now)
 
 	require.True(t, decision.ShouldPause)
-	require.Equal(t, PlatformAnthropic, decision.Platform)
+	require.Equal(t, capability.PlatformAnthropic, decision.Platform)
 	require.Equal(t, "7d_oi", decision.Window)
 	require.Equal(t, AnthropicFableRateLimitKey, decision.Scope)
 	require.Equal(t, 60, decision.ThresholdPercent)
@@ -255,7 +255,7 @@ func TestEvaluateProviderSchedulingThreshold_OpenAIPreservesPercentageSemantics(
 	now := time.Date(2026, 6, 3, 12, 0, 0, 0, time.UTC)
 	openAIUntil := now.Add(24 * time.Hour)
 	openAIProvider := &Record{
-		Platform: PlatformOpenAI,
+		Platform: capability.PlatformOpenAI,
 		Extra: map[string]any{
 			"codex_5h_used_percent": 1.0,
 			"codex_5h_reset_at":     openAIUntil.Format(time.RFC3339),
@@ -267,13 +267,13 @@ func TestEvaluateProviderSchedulingThreshold_OpenAIPreservesPercentageSemantics(
 	require.Equal(t, 1.0, candidate.UsedPercent)
 
 	openAIDecision := EvaluateProviderSchedulingThreshold(openAIProvider, map[string]int{
-		PlatformOpenAI: 90,
+		capability.PlatformOpenAI: 90,
 	}, now)
 	require.False(t, openAIDecision.ShouldPause)
 
 	openAIProvider.Extra["codex_5h_used_percent"] = 91.0
 	openAIDecision = EvaluateProviderSchedulingThreshold(openAIProvider, map[string]int{
-		PlatformOpenAI: 90,
+		capability.PlatformOpenAI: 90,
 	}, now)
 	require.True(t, openAIDecision.ShouldPause)
 	require.Equal(t, 91.0, openAIDecision.UsedPercent)
@@ -287,7 +287,7 @@ func TestEvaluateProviderSchedulingThreshold_OpenAISkipsStaleSnapshot(t *testing
 
 	now := time.Date(2026, 6, 3, 12, 0, 0, 0, time.UTC)
 	provider := &Record{
-		Platform: PlatformOpenAI,
+		Platform: capability.PlatformOpenAI,
 		Extra: map[string]any{
 			"codex_usage_updated_at": now.Add(-2 * time.Hour).Format(time.RFC3339),
 			"codex_5h_used_percent":  100.0,
@@ -295,7 +295,7 @@ func TestEvaluateProviderSchedulingThreshold_OpenAISkipsStaleSnapshot(t *testing
 		},
 	}
 
-	decision := EvaluateProviderSchedulingThreshold(provider, map[string]int{PlatformOpenAI: 90}, now)
+	decision := EvaluateProviderSchedulingThreshold(provider, map[string]int{capability.PlatformOpenAI: 90}, now)
 
 	require.False(t, decision.ShouldPause)
 }
@@ -308,7 +308,7 @@ func TestEvaluateProviderSchedulingThreshold_OpenAISkipsResetWindow(t *testing.T
 
 	now := time.Date(2026, 6, 3, 12, 0, 0, 0, time.UTC)
 	provider := &Record{
-		Platform: PlatformOpenAI,
+		Platform: capability.PlatformOpenAI,
 		Extra: map[string]any{
 			"codex_usage_updated_at": now.Add(-time.Minute).Format(time.RFC3339),
 			"codex_5h_used_percent":  100.0,
@@ -316,7 +316,7 @@ func TestEvaluateProviderSchedulingThreshold_OpenAISkipsResetWindow(t *testing.T
 		},
 	}
 
-	decision := EvaluateProviderSchedulingThreshold(provider, map[string]int{PlatformOpenAI: 90}, now)
+	decision := EvaluateProviderSchedulingThreshold(provider, map[string]int{capability.PlatformOpenAI: 90}, now)
 
 	require.False(t, decision.ShouldPause)
 }
@@ -330,7 +330,7 @@ func TestEvaluateProviderSchedulingThreshold_OpenAIPausesFreshExhaustedSnapshot(
 	now := time.Date(2026, 6, 3, 12, 0, 0, 0, time.UTC)
 	resetAt := now.Add(3 * time.Hour)
 	provider := &Record{
-		Platform: PlatformOpenAI,
+		Platform: capability.PlatformOpenAI,
 		Extra: map[string]any{
 			"codex_usage_updated_at": now.Add(-time.Minute).Format(time.RFC3339),
 			"codex_5h_used_percent":  100.0,
@@ -338,7 +338,7 @@ func TestEvaluateProviderSchedulingThreshold_OpenAIPausesFreshExhaustedSnapshot(
 		},
 	}
 
-	decision := EvaluateProviderSchedulingThreshold(provider, map[string]int{PlatformOpenAI: 90}, now)
+	decision := EvaluateProviderSchedulingThreshold(provider, map[string]int{capability.PlatformOpenAI: 90}, now)
 
 	require.True(t, decision.ShouldPause)
 	require.Equal(t, "5h", decision.Window)
@@ -356,7 +356,7 @@ func TestEvaluateProviderSchedulingThreshold_OpenAIPausesFreshExhaustedSevenDayW
 	now := time.Date(2026, 6, 3, 12, 0, 0, 0, time.UTC)
 	resetAt := now.Add(5 * 24 * time.Hour)
 	provider := &Record{
-		Platform: PlatformOpenAI,
+		Platform: capability.PlatformOpenAI,
 		Extra: map[string]any{
 			"codex_usage_updated_at": now.Add(-time.Minute).Format(time.RFC3339),
 			"codex_7d_used_percent":  95.0,
@@ -364,7 +364,7 @@ func TestEvaluateProviderSchedulingThreshold_OpenAIPausesFreshExhaustedSevenDayW
 		},
 	}
 
-	decision := EvaluateProviderSchedulingThreshold(provider, map[string]int{PlatformOpenAI: 90}, now)
+	decision := EvaluateProviderSchedulingThreshold(provider, map[string]int{capability.PlatformOpenAI: 90}, now)
 
 	require.True(t, decision.ShouldPause)
 	require.Equal(t, "7d", decision.Window)
@@ -383,7 +383,7 @@ func TestEvaluateProviderSchedulingThreshold_AnthropicPreservesFractionalUtiliza
 
 	anthropicUntil := now.Add(5 * time.Hour)
 	anthropicProvider := &Record{
-		Platform:         PlatformAnthropic,
+		Platform:         capability.PlatformAnthropic,
 		SessionWindowEnd: &anthropicUntil,
 		Extra: map[string]any{
 			"session_window_utilization": 0.92,
@@ -391,7 +391,7 @@ func TestEvaluateProviderSchedulingThreshold_AnthropicPreservesFractionalUtiliza
 	}
 
 	anthropicDecision := EvaluateProviderSchedulingThreshold(anthropicProvider, map[string]int{
-		PlatformAnthropic: 90,
+		capability.PlatformAnthropic: 90,
 	}, now)
 
 	require.True(t, anthropicDecision.ShouldPause)
@@ -408,7 +408,7 @@ func TestEvaluateProviderSchedulingThreshold_ProviderOverrideCanLowerOpenAIThres
 	now := time.Date(2026, 6, 3, 12, 0, 0, 0, time.UTC)
 	wantUntil := now.Add(12 * time.Hour)
 	provider := &Record{
-		Platform: PlatformOpenAI,
+		Platform: capability.PlatformOpenAI,
 		Credentials: map[string]any{
 			"provider_scheduling_threshold": 80,
 		},
@@ -419,11 +419,11 @@ func TestEvaluateProviderSchedulingThreshold_ProviderOverrideCanLowerOpenAIThres
 	}
 
 	decision := EvaluateProviderSchedulingThreshold(provider, map[string]int{
-		PlatformOpenAI: 90,
+		capability.PlatformOpenAI: 90,
 	}, now)
 
 	require.True(t, decision.ShouldPause)
-	require.Equal(t, PlatformOpenAI, decision.Platform)
+	require.Equal(t, capability.PlatformOpenAI, decision.Platform)
 	require.Equal(t, 80, decision.ThresholdPercent)
 	require.Equal(t, "7d", decision.Window)
 	require.Empty(t, decision.Scope)
@@ -440,7 +440,7 @@ func TestEvaluateProviderSchedulingThreshold_ProviderOverrideHundredDisablesOpen
 
 	now := time.Date(2026, 6, 3, 12, 0, 0, 0, time.UTC)
 	provider := &Record{
-		Platform: PlatformOpenAI,
+		Platform: capability.PlatformOpenAI,
 		Credentials: map[string]any{
 			"provider_scheduling_threshold": 100,
 		},
@@ -451,7 +451,7 @@ func TestEvaluateProviderSchedulingThreshold_ProviderOverrideHundredDisablesOpen
 	}
 
 	decision := EvaluateProviderSchedulingThreshold(provider, map[string]int{
-		PlatformOpenAI: 80,
+		capability.PlatformOpenAI: 80,
 	}, now)
 
 	require.False(t, decision.ShouldPause)
@@ -468,7 +468,7 @@ func TestEvaluateProviderSchedulingThreshold_ProviderOverrideRoundsDecimalThresh
 	now := time.Date(2026, 6, 3, 12, 0, 0, 0, time.UTC)
 	wantUntil := now.Add(12 * time.Hour)
 	provider := &Record{
-		Platform: PlatformOpenAI,
+		Platform: capability.PlatformOpenAI,
 		Credentials: map[string]any{
 			"provider_scheduling_threshold": 75.5,
 		},
@@ -479,7 +479,7 @@ func TestEvaluateProviderSchedulingThreshold_ProviderOverrideRoundsDecimalThresh
 	}
 
 	decision := EvaluateProviderSchedulingThreshold(provider, map[string]int{
-		PlatformOpenAI: 90,
+		capability.PlatformOpenAI: 90,
 	}, now)
 
 	require.True(t, decision.ShouldPause)
@@ -505,7 +505,7 @@ func TestEvaluateProviderSchedulingThreshold_UnsupportedPlatformsDoNotPause(t *t
 	}{
 		{
 			name:      "gemini",
-			platform:  PlatformGemini,
+			platform:  capability.PlatformGemini,
 			threshold: 80,
 			extra: map[string]any{
 				"gemini_usage_raw": map[string]any{
@@ -530,7 +530,7 @@ func TestEvaluateProviderSchedulingThreshold_UnsupportedPlatformsDoNotPause(t *t
 		},
 		{
 			name:      "antigravity",
-			platform:  PlatformAntigravity,
+			platform:  capability.PlatformAntigravity,
 			threshold: 90,
 			extra: map[string]any{
 				"antigravity_sched_utilization": 92.0,
@@ -572,7 +572,7 @@ func TestEvaluateProviderSchedulingThreshold_GrokUsesConfiguredThresholds(t *tes
 	now := time.Date(2026, 6, 3, 12, 0, 0, 0, time.UTC)
 	wantUntil := now.Add(2 * time.Hour)
 	provider := &Record{
-		Platform: PlatformGrok,
+		Platform: capability.PlatformGrok,
 		Extra: map[string]any{
 			"grok_sched_utilization": 92.0,
 			"grok_sched_reset_at":    wantUntil.Format(time.RFC3339),
@@ -580,11 +580,11 @@ func TestEvaluateProviderSchedulingThreshold_GrokUsesConfiguredThresholds(t *tes
 	}
 
 	decision := EvaluateProviderSchedulingThreshold(provider, map[string]int{
-		PlatformGrok: 90,
+		capability.PlatformGrok: 90,
 	}, now)
 
 	require.True(t, decision.ShouldPause)
-	require.Equal(t, PlatformGrok, decision.Platform)
+	require.Equal(t, capability.PlatformGrok, decision.Platform)
 	require.Equal(t, 90, decision.ThresholdPercent)
 	require.Equal(t, "grok", decision.Scope)
 	require.Equal(t, 92.0, decision.UsedPercent)
@@ -605,7 +605,7 @@ func TestEvaluateProviderSchedulingThreshold_GrokUsesOnlyHeaderQuotaWindow(t *te
 	weeklyPct := 99.0
 	headerUntil := now.Add(2 * time.Hour)
 	provider := &Record{
-		Platform: PlatformGrok,
+		Platform: capability.PlatformGrok,
 		Extra: map[string]any{
 			"grok_sched_utilization": 50.0,
 			"grok_sched_reset_at":    headerUntil.Format(time.RFC3339),
@@ -615,11 +615,11 @@ func TestEvaluateProviderSchedulingThreshold_GrokUsesOnlyHeaderQuotaWindow(t *te
 			},
 		},
 	}
-	decision := EvaluateProviderSchedulingThreshold(provider, map[string]int{PlatformGrok: 90}, now)
+	decision := EvaluateProviderSchedulingThreshold(provider, map[string]int{capability.PlatformGrok: 90}, now)
 	require.False(t, decision.ShouldPause, "high billing % alone must not pause under scheduling windows")
 
 	provider.Extra["grok_sched_utilization"] = 95.0
-	decision = EvaluateProviderSchedulingThreshold(provider, map[string]int{PlatformGrok: 90}, now)
+	decision = EvaluateProviderSchedulingThreshold(provider, map[string]int{capability.PlatformGrok: 90}, now)
 	require.True(t, decision.ShouldPause)
 	require.Equal(t, "grok", decision.Scope)
 	require.Equal(t, "quota", decision.Window)
@@ -657,7 +657,7 @@ func TestEvaluateProviderSchedulingThreshold_OpenAIUsesResetAfterSecondsFallback
 	updatedAt := now.Add(-10 * time.Minute)
 	wantUntil := updatedAt.Add(3600 * time.Second)
 	provider := &Record{
-		Platform: PlatformOpenAI,
+		Platform: capability.PlatformOpenAI,
 		Extra: map[string]any{
 			"codex_usage_updated_at":       updatedAt.Format(time.RFC3339),
 			"codex_5h_used_percent":        95,
@@ -665,13 +665,13 @@ func TestEvaluateProviderSchedulingThreshold_OpenAIUsesResetAfterSecondsFallback
 		},
 	}
 
-	decision := EvaluateProviderSchedulingThreshold(provider, map[string]int{PlatformOpenAI: 90}, now)
+	decision := EvaluateProviderSchedulingThreshold(provider, map[string]int{capability.PlatformOpenAI: 90}, now)
 	require.True(t, decision.ShouldPause)
 	require.Equal(t, "5h", decision.Window)
 	require.NotNil(t, decision.Until)
 	require.True(t, wantUntil.Equal(*decision.Until))
 
 	provider.Extra["codex_5h_reset_after_seconds"] = 300
-	decision = EvaluateProviderSchedulingThreshold(provider, map[string]int{PlatformOpenAI: 90}, now)
+	decision = EvaluateProviderSchedulingThreshold(provider, map[string]int{capability.PlatformOpenAI: 90}, now)
 	require.False(t, decision.ShouldPause)
 }

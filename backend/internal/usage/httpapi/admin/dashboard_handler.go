@@ -617,7 +617,7 @@ func (h *DashboardHandler) GetBatchUsersUsage(c *gin.Context) {
 		return
 	}
 
-	userIDs := normalizeInt64IDList(req.UserIDs)
+	userIDs := response.NormalizeInt64IDList(req.UserIDs)
 	if len(userIDs) == 0 {
 		response.Success(c, gin.H{"stats": map[string]any{}})
 		return
@@ -646,7 +646,7 @@ func (h *DashboardHandler) GetBatchAPIKeysUsage(c *gin.Context) {
 		return
 	}
 
-	apiKeyIDs := normalizeInt64IDList(req.APIKeyIDs)
+	apiKeyIDs := response.NormalizeInt64IDList(req.APIKeyIDs)
 	if len(apiKeyIDs) == 0 {
 		response.Success(c, gin.H{"stats": map[string]any{}})
 		return

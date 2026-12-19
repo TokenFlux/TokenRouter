@@ -6,8 +6,8 @@ import (
 	"net/http"
 
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	gemininative "github.com/TokenFlux/TokenRouter/internal/upstream/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/vertex"
 )
@@ -36,7 +36,7 @@ func (s *Gemini) geminiRequestPlan(ctx context.Context, value *gatewayprovider.E
 		ForceAIStudio:  forceAIStudio,
 		APIKey:         func() string { return value.View().GetCredential("api_key") },
 		BaseURL: func() string {
-			return (providercore.ProtocolTarget{Record: value.View(), Protocol: capability.ProtocolGeminiGenerateContent}).BaseURL()
+			return (providercore.ProtocolTarget{Record: value.View(), Protocol: protocol.ProtocolGeminiGenerateContent}).BaseURL()
 		},
 		ValidateURL: s.validateUpstreamBaseURL,
 		VertexURL: func(action string, stream bool) (string, error) {

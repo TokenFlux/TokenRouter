@@ -1115,7 +1115,7 @@ func TestOpenAITokenProvider_PersonalAccessTokenDoesNotExpireLikeOAuth(t *testin
 		Type:     capability.ProviderTypeOAuth,
 		Credentials: map[string]any{
 			"access_token":       "at-expired-metadata",
-			"auth_mode":          OpenAIAuthModePersonalAccessToken,
+			"auth_mode":          capability.OpenAIAuthModePersonalAccessToken,
 			"openai_auth_mode":   "personal_access_token",
 			"expires_at":         expiresAt,
 			"chatgpt_account_id": "acct-123",

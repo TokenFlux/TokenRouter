@@ -62,10 +62,6 @@ type OllamaUsageFetchInput struct {
 	ObservedAt  time.Time // timestamp captured before fetching
 }
 
-// OllamaUsageObservation aliases the upstream parsed display data and sanitized
-// fetch failure evidence.
-type OllamaUsageObservation = usageview.OllamaUsageObservation
-
 // OllamaCloudUsageSettings configures global activity-triggered scans and their
 // timing in minutes.
 type OllamaCloudUsageSettings struct {
@@ -80,10 +76,6 @@ type OllamaCloudUsageSettings struct {
 	DebounceMinutes int `json:"debounce_minutes"` // quiet period after activity in minutes
 }
 
-// OllamaCloudUsageData aliases parsed plan, window, balance, and model-count
-// display observations.
-type OllamaCloudUsageData = usageview.OllamaCloudUsageData
-
 // OllamaCloudUsageSnapshot stores the latest attempt beside retained successful
 // display data in provider Extra.
 type OllamaCloudUsageSnapshot struct {
@@ -93,9 +85,9 @@ type OllamaCloudUsageSnapshot struct {
 	// on later failure. A failed attempt advances LastAttemptAt and retry
 	// state
 	// while the previous display observation remains available.
-	Data          *OllamaCloudUsageData `json:"data,omitempty"`       // last successful display data
-	FetchedAt     *time.Time            `json:"fetched_at,omitempty"` // last successful observation timestamp
-	LastAttemptAt time.Time             `json:"last_attempt_at"`      // latest fetch attempt timestamp
+	Data          *usageview.OllamaCloudUsageData `json:"data,omitempty"`       // last successful display data
+	FetchedAt     *time.Time                      `json:"fetched_at,omitempty"` // last successful observation timestamp
+	LastAttemptAt time.Time                       `json:"last_attempt_at"`      // latest fetch attempt timestamp
 	// NextRefreshAt supplies a retry floor after failure or unauthorized
 	// status; successful periodic scheduling instead derives its due time
 	// from

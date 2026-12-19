@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/compact"
+	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
@@ -27,12 +28,8 @@ import (
 // still release that exchange and treat the returned payload as the bytes shared
 // by the new body's reader.
 
-// Native compaction values link the request recognition marker to the beta
-// feature supplied during outbound Codex header construction.
-const (
-	openAINativeCompactionV2Key     = "openai_native_compaction_v2" // native request marker key
-	openAIRemoteCompactionV2Feature = "remote_compaction_v2"        // native beta feature token
-)
+// openAINativeCompactionV2Key marks a request using native compaction v2.
+const openAINativeCompactionV2Key = "openai_native_compaction_v2"
 
 // CompactFallbackErrorResponse converts a compact recovery signal to an HTTP error.
 // A nil response uses fresh JSON headers. Callers supplying a response also
@@ -122,5 +119,5 @@ func ApplyOpenAICodexBetaFeatures(c *gin.Context, oauthLike bool, h http.Header)
 	// Blank OAuth negotiation receives the compaction feature used by Codex.
 	// Existing nonblank lists returned earlier so unrelated client feature choices
 	// remain available.
-	h.Set("x-codex-beta-features", openAIRemoteCompactionV2Feature)
+	h.Set("x-codex-beta-features", string(providercore.OpenAIEndpointCapabilityRemoteCompactionV2))
 }

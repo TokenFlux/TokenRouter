@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
 
@@ -104,11 +105,11 @@ type CreativeTransientStore interface {
 	// SavePayload stores execution prompt and metadata with the transient store
 	// lifetime. Source and mask bytes belong in their separate storage
 	// operations; callers save those before marking provisioning transient_saved.
-	SavePayload(ctx context.Context, runID string, payload *CreativeRunPayload) error
+	SavePayload(ctx context.Context, runID string, payload *image.TaskPayload) error
 	// LoadPayload returns decoded execution metadata or an error distinguishing
 	// absence, corruption, and store unavailability. Callers separately load
 	// referenced input and mask bytes before dispatching a provider request.
-	LoadPayload(ctx context.Context, runID string) (*CreativeRunPayload, error)
+	LoadPayload(ctx context.Context, runID string) (*image.TaskPayload, error)
 	// SaveInput stores nonempty source bytes under the run and supplied input
 	// index. The bytes expire with the store lifetime; callers keep the original
 	// index order for later payload SourceCount loading.

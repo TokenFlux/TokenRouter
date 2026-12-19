@@ -13,8 +13,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
+	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // model_attributes.go validates and saves group attribute profiles and builds
@@ -161,10 +161,6 @@ type ModelAttributeSnapshot struct {
 	LastError string `json:"last_error,omitempty"`
 }
 
-// EffectiveModelAttributes aliases the aggregate presentation returned for
-// locally eligible model routes.
-type EffectiveModelAttributes = modelcatalog.Presentation
-
 // resolvedModelAttributes retains localized values shared by overall and protocol
 // summaries within one group profile and catalogue publication.
 type resolvedModelAttributes struct {
@@ -172,12 +168,12 @@ type resolvedModelAttributes struct {
 
 	// values and byProtocol refer to the same resolved attribute values. Consumers
 	// aggregate them into detached presentations before returning data to callers.
-	values             []modelcatalog.Attributes                           // all distinct route attributes
-	byProtocol         map[capability.ProtocolID][]modelcatalog.Attributes // values grouped by client protocol
-	videoReadProtocols []capability.ProtocolID                             // sorted client protocols advertising video_read
-	author             string                                              // unanimous verified canonical author ID
-	searchTerms        []string                                            // translated model search texts
-	resolution         *locale.Resolution                                  // resolved display name language
+	values             []modelcatalog.Attributes                             // all distinct route attributes
+	byProtocol         map[protocolcore.ProtocolID][]modelcatalog.Attributes // values grouped by client protocol
+	videoReadProtocols []protocolcore.ProtocolID                             // sorted client protocols advertising video_read
+	author             string                                                // unanimous verified canonical author ID
+	searchTerms        []string                                              // translated model search texts
+	resolution         *locale.Resolution                                    // resolved display name language
 }
 
 // ModelAttributeService saves group profiles and resolves their overrides for
@@ -323,7 +319,7 @@ func (s *ModelAttributeService) Delete(ctx context.Context, id int64) error {
 }
 
 // ResolveModels aggregates common capabilities using the current snapshot.
-func (s *ModelAttributeService) ResolveModels(ctx context.Context, groupID int64, models []RequestableModel) (map[string]EffectiveModelAttributes, error) {
+func (s *ModelAttributeService) ResolveModels(ctx context.Context, groupID int64, models []RequestableModel) (map[string]modelcatalog.Presentation, error) {
 	return s.sessionFor(ctx).DisplayModels(ctx, groupID, models)
 }
 
@@ -341,15 +337,15 @@ func (s *ModelAttributeService) displayGroups(ctx context.Context, groups map[in
 }
 
 // DisplayModels projects each model once from the same route cache used for admission.
-func (s *ModelAttributeSession) DisplayModels(ctx context.Context, groupID int64, models []RequestableModel) (map[string]EffectiveModelAttributes, error) {
-	out := make(map[string]EffectiveModelAttributes, len(models))
+func (s *ModelAttributeSession) DisplayModels(ctx context.Context, groupID int64, models []RequestableModel) (map[string]modelcatalog.Presentation, error) {
+	out := make(map[string]modelcatalog.Presentation, len(models))
 	for _, model := range models {
 		resolved, err := s.resolveModelRoutes(ctx, groupID, model)
 		if err != nil {
 			return nil, err
 		}
 		attrs, different := modelcatalog.Common(resolved.values)
-		out[model.ID] = EffectiveModelAttributes{Attributes: attrs, RouteDifferences: different, SearchTerms: resolved.searchTerms, LocalizationResolution: resolved.resolution}
+		out[model.ID] = modelcatalog.Presentation{Attributes: attrs, RouteDifferences: different, SearchTerms: resolved.searchTerms, LocalizationResolution: resolved.resolution}
 	}
 	return out, nil
 }
@@ -394,7 +390,7 @@ func (s *ModelAttributeSession) resolveModelRoutes(ctx context.Context, groupID 
 			routes = append(routes, RequestableRoute{Target: modelrules.Target{Model: name}})
 		}
 	}
-	resolved := resolvedModelAttributes{byProtocol: map[capability.ProtocolID][]modelcatalog.Attributes{}}
+	resolved := resolvedModelAttributes{byProtocol: map[protocolcore.ProtocolID][]modelcatalog.Attributes{}}
 	var searchTerms []string
 	var resolution *locale.Resolution
 	author := ""
@@ -432,7 +428,7 @@ func (s *ModelAttributeSession) resolveModelRoutes(ctx context.Context, groupID 
 		}
 		resolved.values = append(resolved.values, base)
 		if target.ClientProtocol != "" {
-			protocol := capability.ProtocolID(target.ClientProtocol)
+			protocol := protocolcore.ProtocolID(target.ClientProtocol)
 			resolved.byProtocol[protocol] = append(resolved.byProtocol[protocol], base)
 			if entry.AdvertisesResponsesVideoRead() && !slices.Contains(resolved.videoReadProtocols, protocol) {
 				resolved.videoReadProtocols = append(resolved.videoReadProtocols, protocol)

@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // opsProviderStatsRepoStub returns fixture observations and captures direct
@@ -71,11 +72,11 @@ func TestListAllProvidersForOpsUsesLightweightRepository(t *testing.T) {
 	repo := &opsProviderStatsRepoStub{providers: []ProviderObservation{{ID: 1}}}
 	service := &OpsService{providerRepo: repo}
 
-	providers, err := service.listAllProvidersForOps(context.Background(), PlatformOpenAI, &groupID)
+	providers, err := service.listAllProvidersForOps(context.Background(), capability.PlatformOpenAI, &groupID)
 
 	require.NoError(t, err)
 	require.Len(t, providers, 1)
-	require.Equal(t, PlatformOpenAI, repo.platformFilter)
+	require.Equal(t, capability.PlatformOpenAI, repo.platformFilter)
 	require.Same(t, &groupID, repo.groupIDFilter)
 }
 
@@ -88,11 +89,11 @@ func TestListAllProvidersForOpsFallbackPassesGroupFilter(t *testing.T) {
 	repo := &opsProviderStatsFallbackRepoStub{}
 	service := &OpsService{providerRepo: repo}
 
-	providers, err := service.listAllProvidersForOps(context.Background(), PlatformAnthropic, &groupID)
+	providers, err := service.listAllProvidersForOps(context.Background(), capability.PlatformAnthropic, &groupID)
 
 	require.NoError(t, err)
 	require.Len(t, providers, 1)
-	require.Equal(t, PlatformAnthropic, repo.platformFilter)
+	require.Equal(t, capability.PlatformAnthropic, repo.platformFilter)
 	require.Equal(t, groupID, repo.groupIDFilter)
 }
 
@@ -108,7 +109,7 @@ func TestGetProviderAvailabilityStatsOnlyAggregatesSelectedGroup(t *testing.T) {
 		{
 			ID:          11,
 			Name:        "多分组提供商",
-			Platform:    PlatformAnthropic,
+			Platform:    capability.PlatformAnthropic,
 			Status:      StatusActive,
 			Schedulable: true,
 			Groups:      []*GroupObservation{otherGroup, targetGroup},
@@ -118,7 +119,7 @@ func TestGetProviderAvailabilityStatsOnlyAggregatesSelectedGroup(t *testing.T) {
 
 	_, groups, providers, _, err := service.GetProviderAvailabilityStats(
 		context.Background(),
-		PlatformAnthropic,
+		capability.PlatformAnthropic,
 		&targetGroupID,
 	)
 

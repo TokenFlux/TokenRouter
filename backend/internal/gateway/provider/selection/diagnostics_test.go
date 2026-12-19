@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -170,8 +171,8 @@ func TestAdvancedSchedulerScoreDiagnosticService_UsesActualFormulaAndSafeDTO(t *
 		ID:   301,
 		Name: "advanced",
 
-		SchedulerType: routing.GroupSchedulerTypeAdvanced,
-		AdvancedSchedulerOverrides: routing.GroupAdvancedSchedulerOverrides{
+		SchedulerType: accessview.GroupSchedulerTypeAdvanced,
+		AdvancedSchedulerOverrides: policy.GroupAdvancedSchedulerOverrides{
 			PriorityMode:           advancedSchedulerDiagnosticString(policy.PriorityModeWeighted),
 			StickyWeightedEnabled:  advancedSchedulerDiagnosticBool(true),
 			LBTopK:                 advancedSchedulerDiagnosticInt(2),
@@ -276,7 +277,7 @@ func TestAdvancedSchedulerScoreDiagnosticService_UsesActualFormulaAndSafeDTO(t *
 // Detail uses those values and reports their source, protecting process
 // defaults before runtime or group overrides.
 func TestAdvancedSchedulerScoreDiagnosticService_UsesProcessConfigBeforeFallback(t *testing.T) {
-	group := &routing.Group{ID: 501, Name: "advanced", SchedulerType: routing.GroupSchedulerTypeAdvanced}
+	group := &routing.Group{ID: 501, Name: "advanced", SchedulerType: accessview.GroupSchedulerTypeAdvanced}
 	target := &gatewayprovider.ExecutionProvider{
 		Record: providercore.Record{
 			Credentials: map[string]any{"model_whitelist": []string{"*"}}, LoadLocation: time.LoadLocation, ID: 5011,
@@ -323,8 +324,8 @@ func TestAdvancedSchedulerScoreDiagnosticService_HardStickyForcesProviderOutside
 		ID:   701,
 		Name: "advanced",
 
-		SchedulerType: routing.GroupSchedulerTypeAdvanced,
-		AdvancedSchedulerOverrides: routing.GroupAdvancedSchedulerOverrides{
+		SchedulerType: accessview.GroupSchedulerTypeAdvanced,
+		AdvancedSchedulerOverrides: policy.GroupAdvancedSchedulerOverrides{
 			StickyWeightedEnabled: advancedSchedulerDiagnosticBool(false),
 			LBTopK:                advancedSchedulerDiagnosticInt(1),
 			WeightPriority:        advancedSchedulerDiagnosticFloat(1),
@@ -373,8 +374,8 @@ func TestAdvancedSchedulerScoreDiagnosticService_SubscriptionPriorityUsesSubscri
 		ID:   801,
 		Name: "advanced",
 
-		SchedulerType: routing.GroupSchedulerTypeAdvanced,
-		AdvancedSchedulerOverrides: routing.GroupAdvancedSchedulerOverrides{
+		SchedulerType: accessview.GroupSchedulerTypeAdvanced,
+		AdvancedSchedulerOverrides: policy.GroupAdvancedSchedulerOverrides{
 			SubscriptionPriorityEnabled: advancedSchedulerDiagnosticBool(true),
 		},
 	}
@@ -414,7 +415,7 @@ func TestAdvancedSchedulerScoreDiagnosticService_SubscriptionPriorityUsesSubscri
 // counts the entire unpaged source pool, protecting complete exclusion totals
 // beyond pagination-sized fixtures.
 func TestAdvancedSchedulerScoreDiagnosticService_CountsMoreThanOneThousandExcludedProviders(t *testing.T) {
-	group := &routing.Group{ID: 901, Name: "advanced", SchedulerType: routing.GroupSchedulerTypeAdvanced}
+	group := &routing.Group{ID: 901, Name: "advanced", SchedulerType: accessview.GroupSchedulerTypeAdvanced}
 	target := &gatewayprovider.ExecutionProvider{
 		Record: providercore.Record{
 			Credentials: map[string]any{"model_whitelist": []string{"*"}}, LoadLocation: time.LoadLocation, ID: 9011, Name: "target", Platform: capability.PlatformGemini, Status: billing.StatusActive, Schedulable: true,
@@ -443,8 +444,8 @@ func TestAdvancedSchedulerScoreDiagnosticService_CountsMoreThanOneThousandExclud
 // every returned record.
 func TestAdvancedSchedulerScoreDiagnosticService_StableSortsLargeCandidatePool(t *testing.T) {
 	group := &routing.Group{
-		ID: 1001, Name: "advanced", SchedulerType: routing.GroupSchedulerTypeAdvanced,
-		AdvancedSchedulerOverrides: routing.GroupAdvancedSchedulerOverrides{
+		ID: 1001, Name: "advanced", SchedulerType: accessview.GroupSchedulerTypeAdvanced,
+		AdvancedSchedulerOverrides: policy.GroupAdvancedSchedulerOverrides{
 			WeightPriority:      advancedSchedulerDiagnosticFloat(1),
 			WeightLoad:          advancedSchedulerDiagnosticFloat(0),
 			WeightQueue:         advancedSchedulerDiagnosticFloat(0),
@@ -506,7 +507,7 @@ func TestAdvancedSchedulerScoreDiagnosticService_LoadUsesEffectiveLoadFactor(t *
 // diagnosis reports model_runtime_blocked, protecting model-specific runtime
 // eligibility in score explanations.
 func TestAdvancedSchedulerScoreDiagnosticService_FiltersModelRuntimeBlock(t *testing.T) {
-	group := &routing.Group{ID: 1201, SchedulerType: routing.GroupSchedulerTypeAdvanced}
+	group := &routing.Group{ID: 1201, SchedulerType: accessview.GroupSchedulerTypeAdvanced}
 	provider := &gatewayprovider.ExecutionProvider{
 		Record: providercore.Record{
 			Credentials: map[string]any{"model_whitelist": []string{"*"}}, LoadLocation: time.LoadLocation, ID: 12011, GroupIDs: []int64{1201}, Type: capability.ProviderTypeAPIKey, Platform: capability.PlatformGemini, Status: billing.StatusActive, Schedulable: true,
@@ -532,8 +533,8 @@ func TestAdvancedSchedulerScoreDiagnosticService_FiltersModelRuntimeBlock(t *tes
 // affinity, protecting eligibility after escape.
 func TestAdvancedSchedulerScoreDiagnosticService_EscapedStickyUsesRegularWindowCostGate(t *testing.T) {
 	group := &routing.Group{
-		ID: 1301, SchedulerType: routing.GroupSchedulerTypeAdvanced,
-		AdvancedSchedulerOverrides: routing.GroupAdvancedSchedulerOverrides{
+		ID: 1301, SchedulerType: accessview.GroupSchedulerTypeAdvanced,
+		AdvancedSchedulerOverrides: policy.GroupAdvancedSchedulerOverrides{
 			StickyWeightedEnabled: advancedSchedulerDiagnosticBool(false),
 		},
 	}
@@ -584,7 +585,7 @@ func TestAdvancedSchedulerScoreDiagnosticService_ParityHardFiltersAndGroupModelM
 	now := time.Now().UTC()
 
 	t.Run("oauth_required", func(t *testing.T) {
-		group := &routing.Group{ID: 1401, SchedulerType: routing.GroupSchedulerTypeAdvanced, RequireOAuthOnly: true}
+		group := &routing.Group{ID: 1401, SchedulerType: accessview.GroupSchedulerTypeAdvanced, RequireOAuthOnly: true}
 		provider := &gatewayprovider.ExecutionProvider{
 			Record: providercore.Record{
 				ID: 14011, GroupIDs: []int64{group.ID}, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey,
@@ -597,7 +598,7 @@ func TestAdvancedSchedulerScoreDiagnosticService_ParityHardFiltersAndGroupModelM
 	})
 
 	t.Run("quota_exceeded_precedes_model_runtime_blocked", func(t *testing.T) {
-		group := &routing.Group{ID: 1402, SchedulerType: routing.GroupSchedulerTypeAdvanced}
+		group := &routing.Group{ID: 1402, SchedulerType: accessview.GroupSchedulerTypeAdvanced}
 		provider := &gatewayprovider.ExecutionProvider{
 			Record: providercore.Record{
 				ID: 14021, GroupIDs: []int64{group.ID}, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey,
@@ -614,7 +615,7 @@ func TestAdvancedSchedulerScoreDiagnosticService_ParityHardFiltersAndGroupModelM
 	t.Run("protocol_unavailable", func(t *testing.T) {
 		group := &routing.Group{
 			ID:                1403,
-			SchedulerType:     routing.GroupSchedulerTypeAdvanced,
+			SchedulerType:     accessview.GroupSchedulerTypeAdvanced,
 			AllowedProtocols:  []protocol.ProtocolID{protocol.ProtocolAnthropicMessages},
 			ProtocolFallbacks: map[protocol.ProtocolID][]protocol.ProtocolID{protocol.ProtocolAnthropicMessages: {}},
 		}
@@ -631,7 +632,7 @@ func TestAdvancedSchedulerScoreDiagnosticService_ParityHardFiltersAndGroupModelM
 	})
 
 	t.Run("read_only_scheduling_threshold", func(t *testing.T) {
-		group := &routing.Group{ID: 1404, SchedulerType: routing.GroupSchedulerTypeAdvanced}
+		group := &routing.Group{ID: 1404, SchedulerType: accessview.GroupSchedulerTypeAdvanced}
 		provider := &gatewayprovider.ExecutionProvider{
 			Record: providercore.Record{
 				ID: 14041, GroupIDs: []int64{group.ID}, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth,
@@ -663,13 +664,13 @@ func TestAdvancedSchedulerScoreDiagnosticService_ParityHardFiltersAndGroupModelM
 	})
 
 	t.Run("group_model_mapping", func(t *testing.T) {
-		group := &routing.Group{ID: 1405, SchedulerType: routing.GroupSchedulerTypeAdvanced}
+		group := &routing.Group{ID: 1405, SchedulerType: accessview.GroupSchedulerTypeAdvanced}
 		price := 0.01
 		pricingSvc := routingtestkit.PricingConfig(group.ID, capability.PlatformOpenAI, routingtestkit.Configuration{
 			ID:           91,
 			Status:       billing.StatusActive,
 			ModelMapping: map[string]string{"client-alias": "gpt-5.4"},
-			ModelPricing: []routing.ModelPricingEntry{{Models: []string{"gpt-5.4"}, InputPrice: &price}},
+			ModelPricing: []pricing.ModelPricingEntry{{Models: []string{"gpt-5.4"}, InputPrice: &price}},
 		})
 		provider := &gatewayprovider.ExecutionProvider{
 			Record: providercore.Record{
@@ -753,8 +754,8 @@ func TestAdvancedSchedulerScoreDiagnosticService_V2IsolatesDegradedAndDefersStan
 	group := &routing.Group{
 		ID:            901,
 		Name:          "v2-tiered",
-		SchedulerType: routing.GroupSchedulerTypeAdvanced,
-		AdvancedSchedulerOverrides: routing.GroupAdvancedSchedulerOverrides{
+		SchedulerType: accessview.GroupSchedulerTypeAdvanced,
+		AdvancedSchedulerOverrides: policy.GroupAdvancedSchedulerOverrides{
 			LBTopK: advancedSchedulerDiagnosticInt(3),
 		},
 	}
@@ -842,8 +843,8 @@ func TestAdvancedSchedulerScoreDiagnosticService_ClaudeCodeOnlyProviderRemainsEl
 	group := &routing.Group{
 		ID:               950,
 		Name:             "mixed-anthropic",
-		SchedulerType:    routing.GroupSchedulerTypeAdvanced,
-		AllowedProtocols: []capability.ProtocolID{capability.ProtocolAnthropicMessages},
+		SchedulerType:    accessview.GroupSchedulerTypeAdvanced,
+		AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages},
 	}
 	target := &gatewayprovider.ExecutionProvider{
 		Record: providercore.Record{
@@ -892,7 +893,7 @@ func TestDiagnosticPlatformFilterReasonReportsGrokModelQuotaBlock(t *testing.T) 
 			LoadLocation: time.LoadLocation,
 			ID:           providerID,
 			Platform:     capability.PlatformGrok,
-			Type:         providercore.ProviderTypeOAuth,
+			Type:         capability.ProviderTypeOAuth,
 			Status:       billing.StatusActive,
 			Schedulable:  true,
 			Concurrency:  1,

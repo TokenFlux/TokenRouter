@@ -19,6 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	providerhttp "github.com/TokenFlux/TokenRouter/internal/provider/httpapi"
 	providerpostgres "github.com/TokenFlux/TokenRouter/internal/provider/postgres"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // Antigravity test requests use persisted provider credentials and the retry
@@ -93,7 +94,7 @@ func TestNativeAntigravityProbeAssembly(t *testing.T) {
 	core := NewProviderTestsForTest(store, nil, nil, nil, probe, transport, cfg, nil, nil, nil, nil, manager, nil, nil, nil)
 	require.Empty(t, transport.requests)
 
-	row, err := f.client.Provider.Create().SetName("test-antigravity-probe").SetPlatform(provider.PlatformAntigravity).SetType(provider.ProviderTypeOAuth).SetCredentials(map[string]any{
+	row, err := f.client.Provider.Create().SetName("test-antigravity-probe").SetPlatform(capability.PlatformAntigravity).SetType(capability.ProviderTypeOAuth).SetCredentials(map[string]any{
 		"access_token": "fixture-probe-token", "project_id": "fixture-project",
 		"expires_at":    time.Now().Add(time.Hour).Format(time.RFC3339),
 		"model_mapping": map[string]any{"claude-sonnet-4-5": "claude-sonnet-4-5", "gemini-3.1-pro-preview": "gemini-3.1-pro-high"},

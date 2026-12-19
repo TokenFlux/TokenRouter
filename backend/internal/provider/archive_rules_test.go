@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/provider/transfer"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // TestArchiveIdentityHintsDoNotReplaceExplicitValues checks OpenAI OAuth token
@@ -19,7 +20,7 @@ func TestArchiveIdentityHintsDoNotReplaceExplicitValues(t *testing.T) {
 	require.Equal(t, "admin@example.test", item.Credentials["email"])
 	require.Equal(t, "pro", item.Credentials["plan_type"])
 	require.Equal(t, "workspace", item.Credentials["chatgpt_account_id"])
-	item.Type = ProviderTypeAPIKey
+	item.Type = capability.ProviderTypeAPIKey
 	require.Empty(t, ArchiveIDToken(&item))
 	require.Empty(t, ArchiveIDToken(nil))
 }

@@ -3,6 +3,8 @@ package provider
 import (
 	"slices"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
@@ -37,15 +39,15 @@ const (
 	// It requires ordinary Responses capability and the provider's V2 switch.
 	OpenAIEndpointCapabilityRemoteCompactionV2 OpenAIEndpointCapability = "remote_compaction_v2"
 	// OpenAIEndpointCapabilityDeepSeekSearch identifies DeepSeek standalone web search.
-	OpenAIEndpointCapabilityDeepSeekSearch OpenAIEndpointCapability = "deepseek_search"
+	OpenAIEndpointCapabilityDeepSeekSearch = OpenAIEndpointCapability(protocol.ProtocolDeepSeekSearch)
 	// OpenAIEndpointCapabilityDeepSeekFetch identifies DeepSeek standalone webpage fetch.
-	OpenAIEndpointCapabilityDeepSeekFetch OpenAIEndpointCapability = "deepseek_fetch"
+	OpenAIEndpointCapabilityDeepSeekFetch = OpenAIEndpointCapability(protocol.ProtocolDeepSeekFetch)
 	// OpenAIEndpointCapabilityDeepSeekOCR identifies DeepSeek standalone document and image OCR.
-	OpenAIEndpointCapabilityDeepSeekOCR OpenAIEndpointCapability = "deepseek_ocr"
+	OpenAIEndpointCapabilityDeepSeekOCR = OpenAIEndpointCapability(protocol.ProtocolDeepSeekOCR)
 	// OpenAIEndpointCapabilityDeepSeekTTS identifies DeepSeek standalone speech synthesis.
-	OpenAIEndpointCapabilityDeepSeekTTS OpenAIEndpointCapability = "deepseek_tts"
+	OpenAIEndpointCapabilityDeepSeekTTS = OpenAIEndpointCapability(protocol.ProtocolDeepSeekTTS)
 	// OpenAIEndpointCapabilityDeepSeekASR identifies DeepSeek standalone speech recognition.
-	OpenAIEndpointCapabilityDeepSeekASR OpenAIEndpointCapability = "deepseek_asr"
+	OpenAIEndpointCapabilityDeepSeekASR = OpenAIEndpointCapability(protocol.ProtocolDeepSeekASR)
 )
 
 // OpenAIEndpointCapability identifies an operation requested during compatible
@@ -77,45 +79,45 @@ func (r *Record) SupportsOpenAIEndpointCapability(requested OpenAIEndpointCapabi
 	// checks run.
 	if _, unified := r.Credentials[UpstreamProtocolsKey]; unified && !r.IsGrok() {
 		enabled := r.UpstreamProtocols()
-		has := func(p capability.ProtocolID) bool { return slices.Contains(enabled, p) }
+		has := func(p protocol.ProtocolID) bool { return slices.Contains(enabled, p) }
 		switch requested {
 		case OpenAIEndpointCapabilityTextGeneration:
-			if !has(capability.ProtocolOpenAIResponses) && !has(capability.ProtocolOpenAIChatCompletions) && !has(capability.ProtocolAnthropicMessages) && !has(capability.ProtocolGeminiGenerateContent) {
+			if !has(protocol.ProtocolOpenAIResponses) && !has(protocol.ProtocolOpenAIChatCompletions) && !has(protocol.ProtocolAnthropicMessages) && !has(protocol.ProtocolGeminiGenerateContent) {
 				return false
 			}
 		case OpenAIEndpointCapabilityResponses, OpenAIEndpointCapabilityRemoteCompactionV2:
-			if !has(capability.ProtocolOpenAIResponses) {
+			if !has(protocol.ProtocolOpenAIResponses) {
 				return false
 			}
 		case OpenAIEndpointCapabilityEmbeddings:
-			if !has(capability.ProtocolEmbeddings) {
+			if !has(protocol.ProtocolEmbeddings) {
 				return false
 			}
 		case OpenAIEndpointCapabilityAlphaSearch:
 			// Personal access tokens use the Responses route for converted Alpha Search,
 			// so their native selection can qualify through Responses while ordinary
 			// records need Alpha Search itself.
-			if !has(capability.ProtocolAlphaSearch) && (!r.IsOpenAIPersonalAccessToken() || !has(capability.ProtocolOpenAIResponses)) {
+			if !has(protocol.ProtocolAlphaSearch) && (!r.IsOpenAIPersonalAccessToken() || !has(protocol.ProtocolOpenAIResponses)) {
 				return false
 			}
 		case OpenAIEndpointCapabilityDeepSeekSearch:
-			if !has(capability.ProtocolDeepSeekSearch) {
+			if !has(protocol.ProtocolDeepSeekSearch) {
 				return false
 			}
 		case OpenAIEndpointCapabilityDeepSeekFetch:
-			if !has(capability.ProtocolDeepSeekFetch) {
+			if !has(protocol.ProtocolDeepSeekFetch) {
 				return false
 			}
 		case OpenAIEndpointCapabilityDeepSeekOCR:
-			if !has(capability.ProtocolDeepSeekOCR) {
+			if !has(protocol.ProtocolDeepSeekOCR) {
 				return false
 			}
 		case OpenAIEndpointCapabilityDeepSeekTTS:
-			if !has(capability.ProtocolDeepSeekTTS) {
+			if !has(protocol.ProtocolDeepSeekTTS) {
 				return false
 			}
 		case OpenAIEndpointCapabilityDeepSeekASR:
-			if !has(capability.ProtocolDeepSeekASR) {
+			if !has(protocol.ProtocolDeepSeekASR) {
 				return false
 			}
 		}
@@ -146,10 +148,10 @@ func (r *Record) SupportsOpenAIEndpointCapability(requested OpenAIEndpointCapabi
 	case OpenAIEndpointCapabilityResponses:
 		// Native Responses operations such as image generation cannot use a Chat-only route.
 		// Exclude API Key providers whose configured route resolves Responses to another protocol.
-		if r.Type == ProviderTypeAPIKey && ResolveUpstreamTextProtocol(
+		if r.Type == capability.ProviderTypeAPIKey && ResolveUpstreamTextProtocol(
 			r.Extra,
-			TextProtocolResponses,
-		) != TextProtocolResponses {
+			openai.TextProtocolResponses,
+		) != openai.TextProtocolResponses {
 			return false
 		}
 		// Responses uses the text-generation workload after its route checks, so
@@ -158,10 +160,10 @@ func (r *Record) SupportsOpenAIEndpointCapability(requested OpenAIEndpointCapabi
 	case OpenAIEndpointCapabilityAlphaSearch:
 		// Alpha Search requires OAuth or API Key authentication on OpenAI, or API Key
 		// authentication on DeepSeek; the execution adapter chooses its endpoint and handles rejection.
-		if r.Platform == PlatformDeepseek {
-			return r.Type == ProviderTypeAPIKey
+		if r.Platform == capability.PlatformDeepseek {
+			return r.Type == capability.ProviderTypeAPIKey
 		}
-		if r.Type != ProviderTypeOAuth && r.Type != ProviderTypeAPIKey {
+		if r.Type != capability.ProviderTypeOAuth && r.Type != capability.ProviderTypeAPIKey {
 			return false
 		}
 	case OpenAIEndpointCapabilityDeepSeekSearch,
@@ -169,9 +171,9 @@ func (r *Record) SupportsOpenAIEndpointCapability(requested OpenAIEndpointCapabi
 		OpenAIEndpointCapabilityDeepSeekOCR,
 		OpenAIEndpointCapabilityDeepSeekTTS,
 		OpenAIEndpointCapabilityDeepSeekASR:
-		return r.Platform == PlatformDeepseek && r.Type == ProviderTypeAPIKey
+		return r.Platform == capability.PlatformDeepseek && r.Type == capability.ProviderTypeAPIKey
 	case OpenAIEndpointCapabilityEmbeddings:
-		if r.Type != ProviderTypeAPIKey {
+		if r.Type != capability.ProviderTypeAPIKey {
 			return false
 		}
 	default:

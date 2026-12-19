@@ -23,6 +23,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/video"
 	"github.com/TokenFlux/TokenRouter/internal/infra/timingwheel"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	providerpg "github.com/TokenFlux/TokenRouter/internal/provider/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/testutil/rediscontainer"
@@ -118,10 +119,10 @@ func TestNativeCompletionRuntimeOneFinancialEffect(t *testing.T) {
 				Provider:           &completion.ProviderSnapshot{ID: selected.ID, Platform: "openai", Type: "apikey", OpenAI: true, RateMultiplier: 1},
 				RequestPayloadHash: "fixture-payload",
 			}
-			input.Result.Accounting = completion.InputDisjoint
+			input.Result.Accounting = protocol.InputDisjoint
 			recorder := recorders.Forward
 			if openAI {
-				input.Result.Accounting = completion.InputInclusive
+				input.Result.Accounting = protocol.InputInclusive
 				recorder = recorders.OpenAI
 			}
 			require.NoError(t, recorder.Record(ctx, input))

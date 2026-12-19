@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
@@ -46,14 +47,14 @@ func (t openaiTestTarget) Execute(ctx context.Context, request provider.Prepared
 	run.GroupID = request.GroupID
 	defer run.Cancel()
 	run.Automatic = request.Automatic
-	run.RequestedProtocol = provider.TextProtocol(request.Protocol)
+	run.RequestedProtocol = openai.TextProtocol(request.Protocol)
 	// The executor's existing text selector uses legacy provider spellings. Map
 	// the resolved upstream identity here so provider defaults cannot replace it.
 	switch request.ProtocolRoute.UpstreamProtocol {
 	case "openai_responses":
-		run.RequestedProtocol = provider.TextProtocolResponses
+		run.RequestedProtocol = openai.TextProtocolResponses
 	case "openai_chat_completions":
-		run.RequestedProtocol = provider.TextProtocolChatCompletions
+		run.RequestedProtocol = openai.TextProtocolChatCompletions
 	}
 	if t.executor.Prepare != nil {
 		if err := t.executor.Prepare(run, t.record); err != nil {

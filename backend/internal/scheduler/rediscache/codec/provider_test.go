@@ -8,6 +8,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // Stored provider JSON carries credentials that the public Record encoder
@@ -70,8 +71,8 @@ func TestProviderWireReadsExistingNestedGroup(t *testing.T) {
 func TestProviderWireRoundTripsEffortModelMapping(t *testing.T) {
 	value := &provider.Record{
 		ID:       88,
-		Platform: provider.PlatformAnthropic,
-		Type:     provider.ProviderTypeAPIKey,
+		Platform: capability.PlatformAnthropic,
+		Type:     capability.ProviderTypeAPIKey,
 		Credentials: map[string]any{
 			"api_key": "secret-key",
 			provider.EffortModelMappingCredentialKey: map[string]any{

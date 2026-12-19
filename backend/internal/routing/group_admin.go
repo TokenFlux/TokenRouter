@@ -12,6 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
 	wireprotocol "github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
 )
@@ -320,13 +321,13 @@ func (s *GroupAdmin) CreateGroup(ctx context.Context, input *CreateGroupInput) (
 		group.ProtocolFallbacks = capability.DefaultProtocolFallbacks(platform)
 	}
 	if input.Localization != nil {
-		next, err := locale.Prepare(locale.Original(GroupCopy{DisplayName: group.Name, Description: group.Description}), *input.Localization, ValidateGroupCopy)
+		next, err := locale.Prepare(locale.Original(accessview.GroupCopy{DisplayName: group.Name, Description: group.Description}), *input.Localization, ValidateGroupCopy)
 		if err != nil {
 			return nil, err
 		}
-		group.Localization = GroupLocalization(next)
+		group.Localization = accessview.GroupLocalization(next)
 	} else {
-		group.Localization = GroupLocalization(GroupContent(group))
+		group.Localization = accessview.GroupLocalization(GroupContent(group))
 	}
 	var legacy *LegacyGroupProtocolPatch
 	if input.AllowedProtocols == nil || input.LegacyProtocolInput {
@@ -487,7 +488,7 @@ func (s *GroupAdmin) UpdateGroup(ctx context.Context, id int64, input *UpdateGro
 		if err != nil {
 			return nil, err
 		}
-		group.Localization = GroupLocalization(next)
+		group.Localization = accessview.GroupLocalization(next)
 	}
 	previousAllowedProtocols := group.EffectiveAllowedProtocols()
 
@@ -935,7 +936,7 @@ func normalizeGroupModelRouting(input map[string][]int64) map[string][]int64 {
 // deterministic order so whitespace-padded patterns cannot bypass exact or
 // wildcard matching after save. Blank trimmed keys are preserved for
 // ValidateGroupRoutingPolicy to reject.
-func normalizeGroupRoutingPolicy(policy GroupRoutingPolicy) GroupRoutingPolicy {
+func normalizeGroupRoutingPolicy(policy accessview.GroupRoutingPolicy) accessview.GroupRoutingPolicy {
 	cloned := policy.Clone()
 	if len(cloned.ModelMapping) == 0 {
 		return cloned

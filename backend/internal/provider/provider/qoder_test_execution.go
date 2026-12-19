@@ -15,6 +15,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	protocolqoder "github.com/TokenFlux/TokenRouter/internal/protocol/qoder"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
@@ -132,7 +133,7 @@ func BuildQoderTestPayload(
 			Client:   protocol.ProtocolOpenAIChatCompletions,
 			Upstream: protocol.ProtocolQoderChat,
 		},
-		Runtime: convert.DefaultRuntime(),
+		Runtime: ir.DefaultRuntime(),
 	})
 	if err != nil {
 		return nil, "", fmt.Errorf("create qoder probe exchange: %w", err)
@@ -212,16 +213,16 @@ func (s *QoderProviderTest) Execute(c *TestRun, value *providercore.Record, mode
 
 	var resolution modelrules.Resolution
 	if s.Attributes != nil {
-		resolution, err = s.Attributes(ctx, value, c.GroupID, model, string(capability.ProtocolQoderChat))
+		resolution, err = s.Attributes(ctx, value, c.GroupID, model, string(protocol.ProtocolQoderChat))
 		if err != nil {
 			return (TestStreamOutput{}).Error(c, err.Error())
 		}
 	} else {
 		client := c.ProtocolRoute.ClientProtocol
 		if client == "" {
-			client = capability.ProtocolOpenAIChatCompletions
+			client = protocol.ProtocolOpenAIChatCompletions
 		}
-		target := value.ModelAttributeRoute(model, string(client), string(capability.ProtocolQoderChat))
+		target := value.ModelAttributeRoute(model, string(client), string(protocol.ProtocolQoderChat))
 		resolution = modelrules.View{}.Resolve(target, modelcatalog.Attributes{})
 	}
 

@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/testutil/postgrescontainer"
 	"github.com/TokenFlux/TokenRouter/migrations"
 )
@@ -42,7 +42,7 @@ func TestPriceReferenceMigrationAndRoundTrip(t *testing.T) {
 	require.Empty(t, old[0].ReferenceModel)
 	require.NotNil(t, old[0].InputPrice)
 	require.Zero(t, *old[0].InputPrice)
-	entry := routing.ModelPricingEntry{PricingConfigID: configID, Models: []string{"custom-*"}, ReferenceModel: "target"}
+	entry := pricing.ModelPricingEntry{PricingConfigID: configID, Models: []string{"custom-*"}, ReferenceModel: "target"}
 	require.NoError(t, store.CreateModelPricing(ctx, &entry))
 	loaded, err := store.GetByID(ctx, configID)
 	require.NoError(t, err)
@@ -52,7 +52,7 @@ func TestPriceReferenceMigrationAndRoundTrip(t *testing.T) {
 	all, err := store.ListAll(ctx)
 	require.NoError(t, err)
 	require.Equal(t, "replacement", all[0].ModelPricing[1].ReferenceModel)
-	require.NoError(t, store.ReplaceModelPricing(ctx, configID, []routing.ModelPricingEntry{entry}))
+	require.NoError(t, store.ReplaceModelPricing(ctx, configID, []pricing.ModelPricingEntry{entry}))
 	rows, err := store.ListModelPricing(ctx, configID)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
@@ -99,7 +99,7 @@ func TestGPTCacheWriteMigrationAndRoundTrip(t *testing.T) {
 	entry := rows[0]
 	entry.CacheWrite30mPrice = new(2.5e-6)
 	entry.CacheWrite12hPrice = new(0.0)
-	require.NoError(t, store.ReplaceModelPricing(ctx, configID, []routing.ModelPricingEntry{entry}))
+	require.NoError(t, store.ReplaceModelPricing(ctx, configID, []pricing.ModelPricingEntry{entry}))
 	rows, err = store.ListModelPricing(ctx, configID)
 	require.NoError(t, err)
 	require.Equal(t, 2.5e-6, *rows[0].CacheWrite30mPrice)

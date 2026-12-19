@@ -21,7 +21,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -303,7 +302,7 @@ func TestForwardNativeAnthropicFlows_RewritesExistingMessagesCacheControlWithout
 		ports := &fakeConvertedAnthropicPorts{
 			profile:       gatewayprovider.MessagesProfile{Profile: gatewayprovider.Profile{Platform: "opencode"}, ID: 7},
 			upstreamModel: "claude-sonnet-4-6",
-			dialect:       convert.Dialect{Tools: convert.ToolSupportFunction, ToolNameMaxBytes: 128},
+			dialect:       ir.Dialect{Tools: ir.ToolSupportFunction, ToolNameMaxBytes: 128},
 			force1h:       true,
 		}
 		_, err := ForwardConvertedAnthropic(enabledCtx, protocol.ProtocolOpenAIResponses, respBody, "", ports)
@@ -317,7 +316,7 @@ func TestForwardNativeAnthropicFlows_RewritesExistingMessagesCacheControlWithout
 		ports := &fakeConvertedAnthropicPorts{
 			profile:       gatewayprovider.MessagesProfile{Profile: gatewayprovider.Profile{Platform: "opencode"}, ID: 7},
 			upstreamModel: "claude-sonnet-4-6",
-			dialect:       convert.Dialect{Tools: convert.ToolSupportFunction, ToolNameMaxBytes: 128},
+			dialect:       ir.Dialect{Tools: ir.ToolSupportFunction, ToolNameMaxBytes: 128},
 			force1h:       true,
 		}
 		_, err := ForwardConvertedAnthropic(enabledCtx, protocol.ProtocolOpenAIChatCompletions, chatBody, "", ports)

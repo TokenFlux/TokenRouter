@@ -3,6 +3,8 @@ package provider
 import (
 	"context"
 	"maps"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // create.go validates and persists new providers, binds their groups, and
@@ -78,7 +80,7 @@ func (s *Admin) CreateProvider(ctx context.Context, input *CreateProviderInput) 
 
 	// Privacy writes may run after the HTTP response. Copy supported mutable record
 	// values so the privacy service's updates do not race with returned Extra maps.
-	if provider.Type == ProviderTypeOAuth && (provider.Platform == PlatformOpenAI || provider.Platform == PlatformAntigravity) {
+	if provider.Type == capability.ProviderTypeOAuth && (provider.Platform == capability.PlatformOpenAI || provider.Platform == capability.PlatformAntigravity) {
 		value := CloneRecord(provider)
 		s.options.Background("service/admin_provider.go:CreateProvider", func() {
 			defer func() {
@@ -87,13 +89,13 @@ func (s *Admin) CreateProvider(ctx context.Context, input *CreateProviderInput) 
 				// operations to their existing transaction owner.
 				if r := recover(); r != nil {
 					event := "create_provider_openai_privacy_panic"
-					if value.Platform == PlatformAntigravity {
+					if value.Platform == capability.PlatformAntigravity {
 						event = "create_provider_antigravity_privacy_panic"
 					}
 					s.options.Error(event, "provider_id", value.ID, "recover", r)
 				}
 			}()
-			if value.Platform == PlatformOpenAI {
+			if value.Platform == capability.PlatformOpenAI {
 				s.options.Privacy.EnsureOpenAIPrivacy(context.Background(), value)
 			} else {
 				s.options.Privacy.EnsureAntigravityPrivacy(context.Background(), value)

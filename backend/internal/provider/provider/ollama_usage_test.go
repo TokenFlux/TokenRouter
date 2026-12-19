@@ -18,6 +18,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -25,6 +26,7 @@ import (
 	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 	upstreamcore "github.com/TokenFlux/TokenRouter/internal/upstream"
 	upstreamollama "github.com/TokenFlux/TokenRouter/internal/upstream/ollama"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // Ollama fixture values express session bytes, the expected parallel-fetch
@@ -267,7 +269,7 @@ func TestOllamaCloudUsageGroupSharesAcrossPlatformsURLVariantsAndDynamicSiblings
 	source.Extra[providercore.OllamaCloudUsageAutoRefreshExtraKey] = true
 	source.Extra[providercore.OllamaCloudUsageSnapshotExtraKey] = &providercore.OllamaCloudUsageSnapshot{
 		Status: providercore.OllamaCloudUsageStatusOK,
-		Data:   &providercore.OllamaCloudUsageData{Plan: "pro"},
+		Data:   &usageview.OllamaCloudUsageData{Plan: "pro"},
 	}
 	source.UpdatedAt = time.Now().Add(-time.Minute)
 	sibling := ollamaUsageProvider(72)
@@ -1095,7 +1097,7 @@ func (r *ollamaUsageRows) GetByID(_ context.Context, id int64) (*providercore.Re
 	defer r.mu.Unlock()
 	v := r.providers[id]
 	if v == nil {
-		return nil, providercore.ErrProviderNotFound
+		return nil, billing.ErrProviderNotFound
 	}
 	copy := cloneOllamaUsageTestProvider(*v)
 	return &copy, nil

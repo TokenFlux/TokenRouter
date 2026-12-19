@@ -8,6 +8,8 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // routes_test.go checks mixed-platform execution route probing and neutral
@@ -32,7 +34,7 @@ func TestExecutionRoutesProbesTaskPlatformInsteadOfHardcodedOpenAI(t *testing.T)
 			Rules: []routing.ModelAttributeRule{{
 				Models:         []string{"my-gemini-alias"},
 				ReferenceModel: "google/gemini-3-pro-image-preview",
-				Match:          &routing.ModelAttributeMatch{Platform: PlatformGemini},
+				Match:          &routing.ModelAttributeMatch{Platform: capability.PlatformGemini},
 			}},
 		}},
 		Catalog: routing.ModelAttributeCatalog{
@@ -45,22 +47,22 @@ func TestExecutionRoutesProbesTaskPlatformInsteadOfHardcodedOpenAI(t *testing.T)
 		Operation: OperationGenerate,
 	}, "my-gemini-alias", "", nil)
 	require.NotEmpty(t, routes)
-	require.Equal(t, PlatformGemini, routes[0].Platform, "mixed group should probe Gemini instead of stopping at PlatformOpenAI")
+	require.Equal(t, capability.PlatformGemini, routes[0].Platform, "mixed group should probe Gemini instead of stopping at PlatformOpenAI")
 }
 
 // TestDefaultErrorMessageHasNoCreativeHoldWording verifies gateway-facing
 // default error messages remain neutral and omit held-quota/refund copy.
 func TestDefaultErrorMessageHasNoCreativeHoldWording(t *testing.T) {
 	for _, code := range []string{
-		ErrorCodeContentPolicyBlocked,
-		ErrorCodeCopyrightBlocked,
-		ErrorCodeModelNoImage,
-		ErrorCodeUnsupportedImage,
-		ErrorCodeInvalidParams,
-		ErrorCodeRateLimited,
-		ErrorCodeUpstreamUnavailable,
-		ErrorCodeImageDownloadFailed,
-		ErrorCodeInvalidImageOutput,
+		upstream.ImageContentPolicyBlocked,
+		upstream.ImageCopyrightBlocked,
+		upstream.ImageModelNoImageReturned,
+		upstream.ImageUnsupportedInput,
+		upstream.ImageInvalidRequestParams,
+		upstream.ImageRateLimited,
+		upstream.ImageUpstreamUnavailable,
+		upstream.ImageDownloadFailed,
+		upstream.InvalidImageOutputCode,
 	} {
 		msg := DefaultErrorMessage(code, 502)
 		require.NotEmpty(t, msg)

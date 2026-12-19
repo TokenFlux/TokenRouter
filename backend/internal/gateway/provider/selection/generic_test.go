@@ -13,6 +13,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -22,9 +23,11 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	routingtestkit "github.com/TokenFlux/TokenRouter/internal/routing/testkit"
 	schedulercore "github.com/TokenFlux/TokenRouter/internal/scheduler"
+	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
 	schedulerredis "github.com/TokenFlux/TokenRouter/internal/scheduler/rediscache"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 	settingstestkit "github.com/TokenFlux/TokenRouter/internal/settings/testkit"
@@ -300,8 +303,8 @@ func advancedSchedulerRegressionFloat(value float64) *float64 { return &value }
 // weighted stickiness and Top-K one. Callers change individual fields for each
 // scenario, allowing the tests to distinguish supplied zero overrides from
 // inheritance.
-func advancedSchedulerRegressionOverrides() routing.GroupAdvancedSchedulerOverrides {
-	return routing.GroupAdvancedSchedulerOverrides{
+func advancedSchedulerRegressionOverrides() policy.GroupAdvancedSchedulerOverrides {
+	return policy.GroupAdvancedSchedulerOverrides{
 		StickyWeightedEnabled:  advancedSchedulerRegressionBool(true),
 		LBTopK:                 advancedSchedulerRegressionInt(1),
 		WeightPriority:         advancedSchedulerRegressionFloat(0),
@@ -320,10 +323,10 @@ func advancedSchedulerRegressionOverrides() routing.GroupAdvancedSchedulerOverri
 // with supplied overrides. The platform compatibility input is unused, so the
 // fixture's group mode applies independently of later forced-platform
 // filtering.
-func advancedSchedulerRegressionGroup(id int64, platform string, overrides routing.GroupAdvancedSchedulerOverrides) *routing.Group {
+func advancedSchedulerRegressionGroup(id int64, platform string, overrides policy.GroupAdvancedSchedulerOverrides) *routing.Group {
 	return &routing.Group{
 		ID: id, Name: "advanced", Status: billing.StatusActive, Hydrated: true,
-		SchedulerType: routing.GroupSchedulerTypeAdvanced, AdvancedSchedulerOverrides: overrides,
+		SchedulerType: accessview.GroupSchedulerTypeAdvanced, AdvancedSchedulerOverrides: overrides,
 	}
 }
 
@@ -634,7 +637,7 @@ func TestSelectProviderForModelWithExclusions_UsesAdmittedFallbackGroupForGroupR
 		Status:         billing.StatusActive,
 		GroupIDs:       []int64{fallbackID},
 		RestrictModels: true,
-		ModelPricing: []routing.ModelPricingEntry{
+		ModelPricing: []pricing.ModelPricingEntry{
 			{Models: []string{"claude-sonnet-4-6"}},
 		},
 	}
@@ -700,7 +703,7 @@ func TestSelectProviderWithLoadAwareness_UsesAdmittedFallbackGroupForGroupRestri
 		Status:         billing.StatusActive,
 		GroupIDs:       []int64{fallbackID},
 		RestrictModels: true,
-		ModelPricing: []routing.ModelPricingEntry{
+		ModelPricing: []pricing.ModelPricingEntry{
 			{Models: []string{"claude-sonnet-4-6"}},
 		},
 	}
@@ -1397,7 +1400,7 @@ func TestSelectProviderWithLoadAwareness_FiltersUpstreamRestrictedProviders(t *t
 					RestrictModels:     true,
 					BillingModelSource: routing.BillingModelSourceUpstream,
 					ModelMapping:       map[string]string{"client-alias": "group-model"},
-					ModelPricing: []routing.ModelPricingEntry{{
+					ModelPricing: []pricing.ModelPricingEntry{{
 						Models: []string{"allowed-upstream"},
 					}},
 				}
@@ -3413,9 +3416,9 @@ func TestGenericSelection_MixedGroupClaudeCodeProviderRestriction(t *testing.T) 
 		ID:       groupID,
 		Status:   billing.StatusActive,
 		Hydrated: true,
-		AllowedProtocols: []capability.ProtocolID{
-			capability.ProtocolAnthropicMessages,
-			capability.ProtocolOpenAIChatCompletions,
+		AllowedProtocols: []protocol.ProtocolID{
+			protocol.ProtocolAnthropicMessages,
+			protocol.ProtocolOpenAIChatCompletions,
 		},
 	}
 
@@ -3463,7 +3466,7 @@ func TestGenericSelection_MixedGroupClaudeCodeProviderRestriction(t *testing.T) 
 	)
 
 	cliCtx := requeststate.SetClaudeCodeClientType(
-		requeststate.WithClientProtocol(requeststate.WithGroup(t.Context(), group), capability.ProtocolAnthropicMessages),
+		requeststate.WithClientProtocol(requeststate.WithGroup(t.Context(), group), protocol.ProtocolAnthropicMessages),
 		protocol.ClaudeCodeClientCLI,
 	)
 	selectedCLI, err := svc.SelectProviderForModel(cliCtx, &groupID, "", "claude-sonnet-4-6")
@@ -3471,7 +3474,7 @@ func TestGenericSelection_MixedGroupClaudeCodeProviderRestriction(t *testing.T) 
 	require.Equal(t, int64(101), selectedCLI.Record.ID)
 
 	desktopCtx := requeststate.SetClaudeCodeClientType(
-		requeststate.WithClientProtocol(requeststate.WithGroup(t.Context(), group), capability.ProtocolAnthropicMessages),
+		requeststate.WithClientProtocol(requeststate.WithGroup(t.Context(), group), protocol.ProtocolAnthropicMessages),
 		protocol.ClaudeCodeClientDesktop,
 	)
 	selectedDesktop, err := svc.SelectProviderForModel(desktopCtx, &groupID, "", "claude-sonnet-4-6")
@@ -3480,7 +3483,7 @@ func TestGenericSelection_MixedGroupClaudeCodeProviderRestriction(t *testing.T) 
 
 	thirdPartyMessagesCtx := requeststate.WithClientProtocol(
 		requeststate.WithGroup(t.Context(), group),
-		capability.ProtocolAnthropicMessages,
+		protocol.ProtocolAnthropicMessages,
 	)
 	selectedThirdParty, err := svc.SelectProviderForModel(thirdPartyMessagesCtx, &groupID, "", "claude-sonnet-4-6")
 	require.NoError(t, err)
@@ -3488,7 +3491,7 @@ func TestGenericSelection_MixedGroupClaudeCodeProviderRestriction(t *testing.T) 
 
 	openAIChatCtx := requeststate.WithClientProtocol(
 		requeststate.WithGroup(t.Context(), group),
-		capability.ProtocolOpenAIChatCompletions,
+		protocol.ProtocolOpenAIChatCompletions,
 	)
 	selectedChat, err := svc.SelectProviderForModel(openAIChatCtx, &groupID, "", "claude-sonnet-4-6")
 	require.NoError(t, err)

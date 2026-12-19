@@ -11,6 +11,7 @@ import (
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
 	dbusagecleanuptask "github.com/TokenFlux/TokenRouter/ent/usagecleanuptask"
+	infrapostgres "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
@@ -39,14 +40,14 @@ type CleanupStore struct {
 	client *dbent.Client // default cleanup Ent client
 	// sql executes claims and raw deletion, plus task CRUD when client is nil.
 	// Its owner controls the connection, transaction completion, and shutdown.
-	sql               sqlExecutor             // caller-selected cleanup SQL executor
+	sql               infrapostgres.Executor  // caller-selected cleanup SQL executor
 	maintenanceLocker usage.MaintenanceLocker // optional shared database-heavy maintenance lock
 }
 
 // NewCleanupStoreWithSQL binds task persistence and batch deletion to
 // caller-owned dependencies. A nonnil client selects Ent task CRUD, and the
 // supplied SQL executor retains its own connection and transaction lifecycle.
-func NewCleanupStoreWithSQL(client *dbent.Client, sqlq sqlExecutor) *CleanupStore {
+func NewCleanupStoreWithSQL(client *dbent.Client, sqlq infrapostgres.Executor) *CleanupStore {
 	return &CleanupStore{client: client, sql: sqlq}
 }
 
@@ -89,11 +90,11 @@ func (r *CleanupStore) ListTasks(ctx context.Context, params pagination.Paginati
 		return r.listTasksWithEnt(ctx, params)
 	}
 	var total int64
-	if err := scanSingleRow(ctx, r.sql, "SELECT COUNT(*) FROM usage_cleanup_tasks", nil, &total); err != nil {
+	if err := infrapostgres.ScanSingleRow(ctx, r.sql, "SELECT COUNT(*) FROM usage_cleanup_tasks", nil, &total); err != nil {
 		return nil, nil, err
 	}
 	if total == 0 {
-		return []usage.UsageCleanupTask{}, paginationResultFromTotal(0, params), nil
+		return []usage.UsageCleanupTask{}, pagination.ResultFromTotal(0, params), nil
 	}
 
 	query := `
@@ -162,7 +163,7 @@ func (r *CleanupStore) ListTasks(ctx context.Context, params pagination.Paginati
 	if err := rows.Err(); err != nil {
 		return nil, nil, err
 	}
-	return tasks, paginationResultFromTotal(total, params), nil
+	return tasks, pagination.ResultFromTotal(total, params), nil
 }
 
 // ClaimNextPendingTask selects the oldest eligible task and marks it running in
@@ -212,7 +213,7 @@ func (r *CleanupStore) ClaimNextPendingTask(ctx context.Context, staleRunningAft
 	var errMsg sql.NullString
 	var startedAt sql.NullTime
 	var finishedAt sql.NullTime
-	if err := scanSingleRow(
+	if err := infrapostgres.ScanSingleRow(
 		ctx,
 		r.sql,
 		query,
@@ -265,7 +266,7 @@ func (r *CleanupStore) GetTaskStatus(ctx context.Context, taskID int64) (string,
 		return r.getTaskStatusWithEnt(ctx, taskID)
 	}
 	var status string
-	if err := scanSingleRow(ctx, r.sql, "SELECT status FROM usage_cleanup_tasks WHERE id = $1", []any{taskID}, &status); err != nil {
+	if err := infrapostgres.ScanSingleRow(ctx, r.sql, "SELECT status FROM usage_cleanup_tasks WHERE id = $1", []any{taskID}, &status); err != nil {
 		// Attach the cleanup sentinel while retaining the SQL cause so cancellation
 		// polling and storage callers can identify the same missing task.
 		if errors.Is(err, sql.ErrNoRows) {
@@ -315,7 +316,7 @@ func (r *CleanupStore) CancelTask(ctx context.Context, taskID int64, canceledBy 
 		RETURNING id
 	`
 	var id int64
-	err := scanSingleRow(ctx, r.sql, query, []any{
+	err := infrapostgres.ScanSingleRow(ctx, r.sql, query, []any{
 		usage.UsageCleanupStatusCanceled,
 		taskID,
 		canceledBy,
@@ -548,7 +549,7 @@ func (r *CleanupStore) createTaskWithSQL(ctx context.Context, task *usage.UsageC
 		) VALUES ($1, $2, $3, $4)
 		RETURNING id, created_at, updated_at
 	`
-	return scanSingleRow(ctx, r.sql, query, []any{task.Status, filtersJSON, task.CreatedBy, task.DeletedRows}, &task.ID, &task.CreatedAt, &task.UpdatedAt)
+	return infrapostgres.ScanSingleRow(ctx, r.sql, query, []any{task.Status, filtersJSON, task.CreatedBy, task.DeletedRows}, &task.ID, &task.CreatedAt, &task.UpdatedAt)
 }
 
 // listTasksWithEnt returns task rows ordered by creation time and ID descending
@@ -563,7 +564,7 @@ func (r *CleanupStore) listTasksWithEnt(ctx context.Context, params pagination.P
 		return nil, nil, err
 	}
 	if total == 0 {
-		return []usage.UsageCleanupTask{}, paginationResultFromTotal(0, params), nil
+		return []usage.UsageCleanupTask{}, pagination.ResultFromTotal(0, params), nil
 	}
 	rows, err := query.
 		Order(dbent.Desc(dbusagecleanuptask.FieldCreatedAt), dbent.Desc(dbusagecleanuptask.FieldID)).
@@ -581,7 +582,7 @@ func (r *CleanupStore) listTasksWithEnt(ctx context.Context, params pagination.P
 		}
 		tasks = append(tasks, task)
 	}
-	return tasks, paginationResultFromTotal(int64(total), params), nil
+	return tasks, pagination.ResultFromTotal(int64(total), params), nil
 }
 
 // getTaskStatusWithEnt reads taskID through the context-selected Ent client. A

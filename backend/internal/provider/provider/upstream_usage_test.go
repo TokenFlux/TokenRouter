@@ -19,6 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream/minimax"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/usagecontract"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/usageprovider"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/zhipu"
 )
 
@@ -124,6 +125,6 @@ func TestUpstreamUsageCatalogMatchesExecutionRegistry(t *testing.T) {
 		require.True(t, exec.Supports(spec.Name), "catalogued adapter %s must be registered", spec.Name)
 		require.Equal(t, spec.DefaultBaseURL, providercore.DefaultUsageAdapterBaseURL(spec.Name))
 	}
-	require.Equal(t, providercore.DerouterUsageDefaultBaseURL, providercore.DefaultUsageAdapterBaseURL(providercore.UpstreamUsageAdapterDerouter))
-	require.Equal(t, providercore.OpenCodeGoUsageDefaultBaseURL, providercore.DefaultUsageAdapterBaseURL(providercore.UpstreamUsageAdapterOpenCodeGo))
+	require.Equal(t, providercore.DerouterUsageDefaultBaseURL, providercore.DefaultUsageAdapterBaseURL(usageview.UpstreamUsageAdapterDerouter))
+	require.Equal(t, providercore.OpenCodeGoUsageDefaultBaseURL, providercore.DefaultUsageAdapterBaseURL(usageview.UpstreamUsageAdapterOpenCodeGo))
 }

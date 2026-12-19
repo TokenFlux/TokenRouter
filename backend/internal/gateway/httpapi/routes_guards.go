@@ -12,6 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	wireprotocol "github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
 
 // routes_guards.go enforces selected-group protocol permissions and resolves
@@ -112,7 +113,7 @@ func GoogleErrorWriter(c *gin.Context, status int, message string) {
 		"error": gin.H{
 			"code":    status,
 			"message": message,
-			"status":  HTTPStatusToGoogleStatus(status),
+			"status":  httpx.HTTPStatusToGoogleStatus(status),
 		},
 	})
 }

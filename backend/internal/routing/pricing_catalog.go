@@ -18,7 +18,7 @@ type ModelPriceReader interface {
 	// GetModelPricing returns the billing price for the supplied model identity.
 	// Missing or ambiguous prices return the reader's error, allowing callers to
 	// distinguish absent pricing from a record with explicit zero amounts.
-	GetModelPricing(string) (*ModelPricing, error)
+	GetModelPricing(string) (*pricing.ModelPricing, error)
 }
 
 // PricingCatalog connects default-price queries and refreshes to an injected
@@ -46,10 +46,6 @@ type DefaultPricingSnapshot struct {
 	Prices    []pricing.DefaultModelPrice // published default price entries
 	UpdatedAt time.Time                   // latest successful update time
 }
-
-// ModelPricing represents normalized billing rates supplied by the shared
-// pricing package.
-type ModelPricing = pricing.ModelPricing
 
 // DefaultPricingQuery selects filters and a page of default model prices.
 type DefaultPricingQuery struct {
@@ -80,6 +76,6 @@ type DefaultPricingPage struct {
 // DefaultPricing delegates a complete model lookup to the configured price
 // reader. Supply a catalog with a non-nil Prices implementation; its returned
 // price and errors follow the reader's ownership and lookup rules.
-func (c *PricingCatalog) DefaultPricing(model string) (*ModelPricing, error) {
+func (c *PricingCatalog) DefaultPricing(model string) (*pricing.ModelPricing, error) {
 	return c.Prices.GetModelPricing(model)
 }

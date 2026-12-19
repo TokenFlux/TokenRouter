@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
 
 // reasoning_test.go exercises group-wide fixed effort normalization and scoped rules.
@@ -36,13 +38,13 @@ func TestNormalizeMaxReasoningEffort(t *testing.T) {
 // Anthropic subset.
 func TestNormalizeReasoningEffortMappings(t *testing.T) {
 	t.Run("canonicalizes fixed OpenAI values", func(t *testing.T) {
-		got, err := NormalizeReasoningEffortMappings([]ReasoningEffortMapping{
+		got, err := NormalizeReasoningEffortMappings([]accessview.ReasoningEffortMapping{
 			{From: " MAX ", To: " x-high "},
 			{From: "minimal", To: "high"},
 			{From: "none", To: "low"},
 		})
 		require.NoError(t, err)
-		require.Equal(t, []ReasoningEffortMapping{
+		require.Equal(t, []accessview.ReasoningEffortMapping{
 			{From: "max", To: "xhigh"},
 			{From: "minimal", To: "high"},
 			{From: "none", To: "low"},
@@ -50,12 +52,12 @@ func TestNormalizeReasoningEffortMappings(t *testing.T) {
 	})
 
 	t.Run("rejects empty values", func(t *testing.T) {
-		_, err := NormalizeReasoningEffortMappings([]ReasoningEffortMapping{{From: "max"}})
+		_, err := NormalizeReasoningEffortMappings([]accessview.ReasoningEffortMapping{{From: "max"}})
 		require.ErrorContains(t, err, "empty or unknown")
 	})
 
 	t.Run("rejects duplicate sources case insensitively", func(t *testing.T) {
-		_, err := NormalizeReasoningEffortMappings([]ReasoningEffortMapping{
+		_, err := NormalizeReasoningEffortMappings([]accessview.ReasoningEffortMapping{
 			{From: "max", To: "xhigh"},
 			{From: " MAX ", To: "high"},
 		})
@@ -63,13 +65,13 @@ func TestNormalizeReasoningEffortMappings(t *testing.T) {
 	})
 
 	t.Run("allows same source across different model scopes", func(t *testing.T) {
-		got, err := NormalizeReasoningEffortMappings([]ReasoningEffortMapping{
+		got, err := NormalizeReasoningEffortMappings([]accessview.ReasoningEffortMapping{
 			{From: "max", To: "low", MatchType: "prefix", Model: " gpt "},
 			{From: "max", To: "medium", MatchType: "exact", Model: "GPT-5.4"},
 			{From: "max", To: "high"},
 		})
 		require.NoError(t, err)
-		require.Equal(t, []ReasoningEffortMapping{
+		require.Equal(t, []accessview.ReasoningEffortMapping{
 			{From: "max", To: "low", MatchType: ReasoningEffortMatchPrefix, Model: "gpt"},
 			{From: "max", To: "medium", MatchType: ReasoningEffortMatchExact, Model: "GPT-5.4"},
 			{From: "max", To: "high"},
@@ -77,46 +79,46 @@ func TestNormalizeReasoningEffortMappings(t *testing.T) {
 	})
 
 	t.Run("defaults missing match type to exact when model is set", func(t *testing.T) {
-		got, err := NormalizeReasoningEffortMappings([]ReasoningEffortMapping{
+		got, err := NormalizeReasoningEffortMappings([]accessview.ReasoningEffortMapping{
 			{From: "max", To: "low", Model: "gpt-5.4"},
 		})
 		require.NoError(t, err)
-		require.Equal(t, []ReasoningEffortMapping{
+		require.Equal(t, []accessview.ReasoningEffortMapping{
 			{From: "max", To: "low", MatchType: ReasoningEffortMatchExact, Model: "gpt-5.4"},
 		}, got)
 	})
 
 	t.Run("empty type and model collapse to a global mapping", func(t *testing.T) {
-		got, err := NormalizeReasoningEffortMappings([]ReasoningEffortMapping{
+		got, err := NormalizeReasoningEffortMappings([]accessview.ReasoningEffortMapping{
 			{From: "max", To: "low", MatchType: "prefix"},
 			{From: "high", To: "low", MatchType: "suffix"},
 		})
 		require.NoError(t, err)
-		require.Equal(t, []ReasoningEffortMapping{
+		require.Equal(t, []accessview.ReasoningEffortMapping{
 			{From: "max", To: "low"},
 			{From: "high", To: "low"},
 		}, got)
 	})
 
 	t.Run("canonicalizes suffix match", func(t *testing.T) {
-		got, err := NormalizeReasoningEffortMappings([]ReasoningEffortMapping{
+		got, err := NormalizeReasoningEffortMappings([]accessview.ReasoningEffortMapping{
 			{From: "max", To: "low", MatchType: " SUFFIX ", Model: " mini "},
 		})
 		require.NoError(t, err)
-		require.Equal(t, []ReasoningEffortMapping{
+		require.Equal(t, []accessview.ReasoningEffortMapping{
 			{From: "max", To: "low", MatchType: ReasoningEffortMatchSuffix, Model: "mini"},
 		}, got)
 	})
 
 	t.Run("rejects invalid match type", func(t *testing.T) {
-		_, err := NormalizeReasoningEffortMappings([]ReasoningEffortMapping{
+		_, err := NormalizeReasoningEffortMappings([]accessview.ReasoningEffortMapping{
 			{From: "max", To: "low", MatchType: "wildcard", Model: "gpt"},
 		})
 		require.ErrorContains(t, err, "invalid match_type")
 	})
 
 	t.Run("rejects duplicate source within the same model scope", func(t *testing.T) {
-		_, err := NormalizeReasoningEffortMappings([]ReasoningEffortMapping{
+		_, err := NormalizeReasoningEffortMappings([]accessview.ReasoningEffortMapping{
 			{From: "max", To: "low", MatchType: "prefix", Model: "gpt"},
 			{From: "MAX", To: "high", MatchType: "PREFIX", Model: " GPT "},
 		})
@@ -125,10 +127,10 @@ func TestNormalizeReasoningEffortMappings(t *testing.T) {
 	})
 
 	t.Run("all group levels", func(t *testing.T) {
-		got, err := NormalizeReasoningEffortMappings([]ReasoningEffortMapping{{From: " MAX ", To: " x-high "}, {From: "none", To: "minimal"}})
+		got, err := NormalizeReasoningEffortMappings([]accessview.ReasoningEffortMapping{{From: " MAX ", To: " x-high "}, {From: "none", To: "minimal"}})
 		require.NoError(t, err)
-		require.Equal(t, []ReasoningEffortMapping{{From: "max", To: "xhigh"}, {From: "none", To: "minimal"}}, got)
-		_, err = NormalizeReasoningEffortMappings([]ReasoningEffortMapping{{From: "ultra", To: "high"}})
+		require.Equal(t, []accessview.ReasoningEffortMapping{{From: "max", To: "xhigh"}, {From: "none", To: "minimal"}}, got)
+		_, err = NormalizeReasoningEffortMappings([]accessview.ReasoningEffortMapping{{From: "ultra", To: "high"}})
 		require.ErrorContains(t, err, "empty or unknown")
 	})
 }

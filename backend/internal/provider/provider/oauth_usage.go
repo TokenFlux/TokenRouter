@@ -12,8 +12,10 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
+	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
@@ -66,7 +68,7 @@ type ClaudeUsageClient interface {
 	// FetchUsageWithOptions queries Anthropic usage with supplied authentication,
 	// proxy, and fingerprint settings. The caller keeps options stable through the
 	// request and receives either parsed usage or a fetch error.
-	FetchUsageWithOptions(context.Context, *anthropic.UsageFetchOptions) (*provider.ClaudeUsageResponse, error)
+	FetchUsageWithOptions(context.Context, *anthropic.UsageFetchOptions) (*protocolanthropic.ClaudeUsageResponse, error)
 }
 
 // ensureTask invokes the injected task callback when present, otherwise
@@ -102,7 +104,7 @@ func (s *OAuthUsageTransport) profile(value *provider.Record) *tlsfingerprint.Pr
 // takes precedence over status errors, allowing useful observations from a
 // rate-limited probe.
 func (s *OAuthUsageTransport) ProbeOpenAI(ctx context.Context, value *provider.Record) (map[string]any, error) {
-	ctx = usage.WithSystemRequest(ctx, usage.SystemRequest{Source: usage.SourceQuotaProbe, RequestedModel: openai.CodexUsageProbeModel, Automatic: true})
+	ctx = usage.WithSystemRequest(ctx, usage.SystemRequest{Source: usage.SourceQuotaProbe, RequestedModel: clientmeta.CodexAutoReviewModel, Automatic: true})
 
 	if value == nil || !value.IsOAuth() {
 		return nil, nil
@@ -114,7 +116,7 @@ func (s *OAuthUsageTransport) ProbeOpenAI(ctx context.Context, value *provider.R
 	if accessToken == "" && !value.IsOpenAIAgentIdentity() {
 		return nil, fmt.Errorf("no access token available")
 	}
-	payload := openai.TestResponsesPayload(openai.CodexUsageProbeModel, "", true)
+	payload := openai.TestResponsesPayload(clientmeta.CodexAutoReviewModel, "", true)
 	payloadBytes, err := json.Marshal(payload)
 	if err != nil {
 		return nil, fmt.Errorf("marshal openai probe payload: %w", err)
@@ -217,7 +219,7 @@ func ExtractOpenAIUsageUpdates(response *http.Response, now time.Time) (map[stri
 // Missing access tokens fail before the request; loaded proxy and optional
 // fingerprint values populate fetch options, and fingerprint lookup errors
 // leave those options unaugmented.
-func (s *OAuthUsageTransport) FetchAnthropic(ctx context.Context, value *provider.Record, client ClaudeUsageClient) (*provider.ClaudeUsageResponse, error) {
+func (s *OAuthUsageTransport) FetchAnthropic(ctx context.Context, value *provider.Record, client ClaudeUsageClient) (*protocolanthropic.ClaudeUsageResponse, error) {
 	token := value.GetCredential("access_token")
 	if token == "" {
 		return nil, fmt.Errorf("no access token available")

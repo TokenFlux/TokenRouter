@@ -22,6 +22,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
@@ -276,7 +277,7 @@ type creativeFakeTransient struct {
 	// caller byte slices. These maps enforce no TTL; scenarios keep values stable
 	// or explicitly delete them to model missing execution or delivery data.
 	// shared execution payload value pointers
-	payloads map[string]*creative.CreativeRunPayload
+	payloads map[string]*gatewayimage.TaskPayload
 	inputs   map[string][]byte // retained indexed source byte slices
 	masks    map[string][]byte // retained run mask byte slices
 	outputs  map[string][]byte // retained indexed output byte slices
@@ -308,7 +309,7 @@ type creativeFakeSettingReader struct {
 
 // creativeFixtureTarget adapts a supplied function to the creative worker
 // execution interface.
-type creativeFixtureTarget func(context.Context, creative.CreativeRun, creative.CreativeRunPayload) (*creative.CreativeExecuteResult, error)
+type creativeFixtureTarget func(context.Context, creative.CreativeRun, gatewayimage.TaskPayload) (*gatewayimage.ExecuteResult, error)
 
 // creativeFakeExecutor returns configured outcomes and observes execution or
 // synchronous task mutations.
@@ -319,7 +320,7 @@ type creativeFakeExecutor struct {
 	// target is returned, giving scenarios separate admission and execution
 	// failures.
 	// configured shared provider result
-	result         *creative.CreativeExecuteResult
+	result         *gatewayimage.ExecuteResult
 	err            error // configured provider execution error
 	execPrepareErr error // configured provider preparation error
 	// onExecute runs synchronously after calls increases and can change task
@@ -357,7 +358,7 @@ type creativeUserCacheFixture struct {
 type creativeCatalogTestProviders struct {
 	// values remains shared with the scenario after each lookup. The creative
 	// query reads these provider adapters while the test keeps them stable.
-	values []creative.CatalogProvider // retained fixture catalogue provider values
+	values []gatewayimage.CatalogProvider // retained fixture catalogue provider values
 }
 
 // creativePricingConfigFixture supplies one active configuration with retained
@@ -369,7 +370,7 @@ type creativePricingConfigFixture struct {
 	routing.PricingConfigRepository // unused price repository methods
 	// cards retains the supplied slice and nested price pointers. Tests keep
 	// those values stable while the shared price-config resolver reads them.
-	cards    []routing.ModelPricingEntry // retained configured model price cards
+	cards    []pricing.ModelPricingEntry // retained configured model price cards
 	platform string                      // fixed fixture group platform
 }
 
@@ -467,19 +468,19 @@ func (r creativeGroupReader) ListActive(ctx context.Context) ([]creative.GroupVi
 // ListSchedulableByGroupIDAndPlatform clones returned native records and
 // prepares their creative catalogue rules. Missing platform and type use Gemini
 // and API-Key fixture defaults; a source error discards its candidate slice.
-func (r creativeProviderReader) ListSchedulableByGroupIDAndPlatform(ctx context.Context, id int64, platform string) ([]creative.CatalogProvider, error) {
+func (r creativeProviderReader) ListSchedulableByGroupIDAndPlatform(ctx context.Context, id int64, platform string) ([]gatewayimage.CatalogProvider, error) {
 	values, err := r.source.ListSchedulableByGroupIDAndPlatform(ctx, id, platform)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]creative.CatalogProvider, len(values))
+	out := make([]gatewayimage.CatalogProvider, len(values))
 	for i := range values {
 		// Clone before applying fixture defaults so preparing creative candidates
 		// leaves the native source records available for subsequent
 		// scenario reads.
 		value := providercore.CloneRecord(&values[i])
 		if value.Platform == "" {
-			value.Platform = creative.PlatformGemini
+			value.Platform = capability.PlatformGemini
 		}
 		if value.Type == "" {
 			value.Type = "apikey"
@@ -501,7 +502,7 @@ func creativeGroupProjection(value *routing.Group) *creative.GroupView {
 	if value.CustomModelsListEnabled() {
 		models = append([]string(nil), value.ModelsListConfig.Models...)
 	}
-	return &creative.GroupView{ModelsList: models, ID: value.ID, Name: value.Name, ClaudeCodeOnly: value.ClaudeCodeOnly, IsExclusive: value.IsExclusive, Active: value.IsActive(), RateMultiplier: value.RateMultiplier, RoutingPolicy: value.RoutingPolicy.Clone(), ProtocolFallbacks: value.ProtocolFallbacks, AllowsProtocol: value.AllowsClientProtocol, Operations: creative.OperationsForGroup(value.ResponsesImagePolicy != "" || value.ProtocolFallbacks != nil, value.AllowsClientProtocol)}
+	return &creative.GroupView{ModelsList: models, ID: value.ID, Name: value.Name, ClaudeCodeOnly: value.ClaudeCodeOnly, IsExclusive: value.IsExclusive, Active: value.IsActive(), RateMultiplier: value.RateMultiplier, RoutingPolicy: value.RoutingPolicy.Clone(), ProtocolFallbacks: value.ProtocolFallbacks, AllowsProtocol: value.AllowsClientProtocol, Operations: gatewayimage.OperationsForGroup(value.ResponsesImagePolicy != "" || value.ProtocolFallbacks != nil, value.AllowsClientProtocol)}
 }
 
 // GetModelPricing returns a fresh positive image quote for the exact listed
@@ -682,10 +683,10 @@ func newCreativePublicFixture(repo creative.CreativeRunRepository, keys creative
 // retained fixture price cards across image, per_request, and token modes.
 // Calls for other groups use the prior callbacks; supply a configured service
 // and nonnil group views during quotes.
-func setCreativeConfigPricing(svc *creative.Public, groupID int64, cards []routing.ModelPricingEntry) {
+func setCreativeConfigPricing(svc *creative.Public, groupID int64, cards []pricing.ModelPricingEntry) {
 	previousUnit := svc.ImageUnitPrice
 	previousModelPricing := svc.ModelPricing
-	var previousResolveActual func(context.Context, *creative.CreativeRun, string, string, string, creative.CreativeTokenUsage, int) (float64, bool)
+	var previousResolveActual func(context.Context, *creative.CreativeRun, string, string, string, gatewayimage.TokenUsage, int) (float64, bool)
 	var previousResolveActualImage func(context.Context, *creative.CreativeRun, string) (float64, bool)
 	if svc.Results != nil {
 		previousResolveActual = svc.Results.ResolveActualBaseCost
@@ -725,7 +726,7 @@ func setCreativeConfigPricing(svc *creative.Public, groupID int64, cards []routi
 	}
 	hasNonImageCard := false
 	for _, card := range cards {
-		if card.BillingMode == routing.BillingModeToken || card.BillingMode == routing.BillingModePerRequest {
+		if card.BillingMode == pricing.BillingModeToken || card.BillingMode == pricing.BillingModePerRequest {
 			hasNonImageCard = true
 			break
 		}
@@ -761,7 +762,7 @@ func setCreativeConfigPricing(svc *creative.Public, groupID int64, cards []routi
 					peak = 1
 				}
 				return creative.CreativeModelPricingQuote{
-					Mode:         creative.CreativePricingModeToken,
+					Mode:         string(pricing.BillingModeToken),
 					BillingModel: model,
 					TokenRates: &creative.CreativeTokenPricingRates{
 						InputPerToken:          mp.InputPricePerToken,
@@ -786,7 +787,7 @@ func setCreativeConfigPricing(svc *creative.Public, groupID int64, cards []routi
 					return creative.CreativeModelPricingQuote{}, false
 				}
 				return creative.CreativeModelPricingQuote{
-					Mode:         creative.CreativePricingModePerRequest,
+					Mode:         string(pricing.BillingModePerRequest),
 					BillingModel: model,
 					UnitPrice:    unit,
 				}, true
@@ -795,7 +796,7 @@ func setCreativeConfigPricing(svc *creative.Public, groupID int64, cards []routi
 		return creativeFixtureModelPricingFromUnit(ctx, svc.ImageUnitPrice, group, model, sizes)
 	}
 	if svc.Results != nil {
-		svc.Results.ResolveActualBaseCost = func(ctx context.Context, run *creative.CreativeRun, upstreamModel, serviceTier, thinkingLevel string, tokenUsage creative.CreativeTokenUsage, outputCount int) (float64, bool) {
+		svc.Results.ResolveActualBaseCost = func(ctx context.Context, run *creative.CreativeRun, upstreamModel, serviceTier, thinkingLevel string, tokenUsage gatewayimage.TokenUsage, outputCount int) (float64, bool) {
 			if run == nil {
 				return 0, false
 			}
@@ -875,7 +876,7 @@ func creativeFixtureModelPricingFromUnit(
 		return creative.CreativeModelPricingQuote{}, false
 	}
 	return creative.CreativeModelPricingQuote{
-		Mode:         creative.CreativePricingModeImage,
+		Mode:         string(pricing.BillingModeImage),
 		BillingModel: model,
 		UnitPrice:    defaultUnit,
 		ImagePrices:  imagePrices,
@@ -1470,7 +1471,7 @@ func (q *creativeFakeQueue) TryAcquireJobLock(ctx context.Context, runID string,
 // values.
 func newCreativeFakeTransient() *creativeFakeTransient {
 	return &creativeFakeTransient{
-		payloads: make(map[string]*creative.CreativeRunPayload),
+		payloads: make(map[string]*gatewayimage.TaskPayload),
 		inputs:   make(map[string][]byte),
 		masks:    make(map[string][]byte),
 		outputs:  make(map[string][]byte),
@@ -1480,7 +1481,7 @@ func newCreativeFakeTransient() *creativeFakeTransient {
 // SavePayload retains the entire supplied execution pointer and succeeds,
 // including any in-memory Sources or Mask. This fake performs no JSON encoding
 // or TTL expiry; callers keep retained payload data stable during use.
-func (s *creativeFakeTransient) SavePayload(ctx context.Context, runID string, payload *creative.CreativeRunPayload) error {
+func (s *creativeFakeTransient) SavePayload(ctx context.Context, runID string, payload *gatewayimage.TaskPayload) error {
 	s.payloads[runID] = payload
 	return nil
 }
@@ -1489,7 +1490,7 @@ func (s *creativeFakeTransient) SavePayload(ctx context.Context, runID string, p
 // transient-failed error for absence. The payload remains shared with later
 // fixture reads and mutations, including worker reconstruction of its media
 // fields.
-func (s *creativeFakeTransient) LoadPayload(ctx context.Context, runID string) (*creative.CreativeRunPayload, error) {
+func (s *creativeFakeTransient) LoadPayload(ctx context.Context, runID string) (*gatewayimage.TaskPayload, error) {
 	if s.loadPayloadErr != nil {
 		return nil, s.loadPayloadErr
 	}
@@ -1657,8 +1658,8 @@ func newCreativeTestService() *creative.Public {
 		&creativeFakeRateRepo{},
 		&creativeFakeQueue{}, nil, newCreativeFakeTransient(),
 		&creativeFakeBillingRepo{}, nil, newCreativeMediaCalculator(), nil, nil, nil, nil, &creativeFakeSettingReader{enabled: true, models: []creative.CreativeModelSetting{
-			{GroupID: 12, Model: "gemini-3.1-flash-image", Operations: []string{creative.CreativeOperationGenerate, creative.CreativeOperationEdit}},
-			{GroupID: 12, Model: "grok-imagine-image-2.0", Operations: []string{creative.CreativeOperationGenerate, creative.CreativeOperationEdit}},
+			{GroupID: 12, Model: "gemini-3.1-flash-image", Operations: []string{gatewayimage.OperationGenerate, gatewayimage.OperationEdit}},
+			{GroupID: 12, Model: "grok-imagine-image-2.0", Operations: []string{gatewayimage.OperationGenerate, gatewayimage.OperationEdit}},
 		}},
 		&config.Config{
 			Creative: config.CreativeConfig{
@@ -1682,7 +1683,7 @@ func validCreateParams() creative.CreateCreativeRunParamsPublic {
 	return creative.CreateCreativeRunParamsPublic{
 		GroupID:   12,
 		Model:     "gemini-3.1-flash-image",
-		Operation: creative.CreativeOperationGenerate,
+		Operation: gatewayimage.OperationGenerate,
 		Prompt:    "画一只猫",
 		ImageSize: "1K",
 	}
@@ -1834,7 +1835,7 @@ func newCreativeWorkerFixtureForSources(queue creative.CreativeRunQueue, repo cr
 }
 
 // Execute delegates this fixture target with the supplied task and payload.
-func (f creativeFixtureTarget) Execute(ctx context.Context, run creative.CreativeRun, payload creative.CreativeRunPayload) (*creative.CreativeExecuteResult, error) {
+func (f creativeFixtureTarget) Execute(ctx context.Context, run creative.CreativeRun, payload gatewayimage.TaskPayload) (*gatewayimage.ExecuteResult, error) {
 	return f(ctx, run, payload)
 }
 
@@ -1849,14 +1850,14 @@ func bindCreativeTransientFixture(public *creative.Public, store creative.Creati
 // Prepare returns the configured preparation error or a provider-fifty-five
 // Gemini target. Its upstream model comes from the run, its release callback is
 // a no-op, and the target delegates the configured fake Execute behavior.
-func (e *creativeFakeExecutor) Prepare(ctx context.Context, run creative.CreativeRun, _ creative.CreativeRunPayload) (*creative.CreativeExecution, error) {
+func (e *creativeFakeExecutor) Prepare(ctx context.Context, run creative.CreativeRun, _ gatewayimage.TaskPayload) (*creative.CreativeExecution, error) {
 	if e.execPrepareErr != nil {
 		return nil, e.execPrepareErr
 	}
 	return &creative.CreativeExecution{
 		ProviderID: 55,
-		Platform:   creative.PlatformGemini,
-		Target: creativeFixtureTarget(func(ctx context.Context, run creative.CreativeRun, payload creative.CreativeRunPayload) (*creative.CreativeExecuteResult, error) {
+		Platform:   capability.PlatformGemini,
+		Target: creativeFixtureTarget(func(ctx context.Context, run creative.CreativeRun, payload gatewayimage.TaskPayload) (*gatewayimage.ExecuteResult, error) {
 			return e.Execute(ctx, run, payload, nil)
 		}),
 		UpstreamModel:  run.Model,
@@ -1868,7 +1869,7 @@ func (e *creativeFakeExecutor) Prepare(ctx context.Context, run creative.Creativ
 // Execute increments the call counter, then invokes onExecute synchronously
 // when configured. It returns the retained result and error afterward, allowing
 // scenarios to mutate task state before simulated generation completes.
-func (e *creativeFakeExecutor) Execute(ctx context.Context, run creative.CreativeRun, payload creative.CreativeRunPayload, execution *creative.CreativeExecution) (*creative.CreativeExecuteResult, error) {
+func (e *creativeFakeExecutor) Execute(ctx context.Context, run creative.CreativeRun, payload gatewayimage.TaskPayload, execution *creative.CreativeExecution) (*gatewayimage.ExecuteResult, error) {
 	e.calls++
 	if e.onExecute != nil {
 		e.onExecute(run.RunID)
@@ -1882,7 +1883,7 @@ func (e *creativeFakeExecutor) Execute(ctx context.Context, run creative.Creativ
 // IsRetryable delegates the creative classification for this fixture execution
 // error.
 func (e *creativeFakeExecutor) IsRetryable(err error) bool {
-	return creative.IsRetryableCreativeError(err)
+	return gatewayimage.IsRetryableError(err)
 }
 
 // newCreativeWorkerFixture binds shared service fakes with short polling and
@@ -1933,7 +1934,7 @@ func seedCreativeRun(f *creativeWorkerFixture, runID string, withPayload bool) {
 		GroupID:              12,
 		APIKeyID:             900,
 		Model:                "gemini-3.1-flash-image",
-		Operation:            creative.CreativeOperationGenerate,
+		Operation:            gatewayimage.OperationGenerate,
 		RequestedOutputCount: 1,
 		Status:               creative.CreativeRunStatusQueued,
 		EstimatedCost:        0.02,
@@ -1943,7 +1944,7 @@ func seedCreativeRun(f *creativeWorkerFixture, runID string, withPayload bool) {
 		{RunID: runID, OutputIndex: 0, Status: creative.CreativeRunOutputStatusPending},
 	}
 	if withPayload {
-		f.store.payloads[runID] = &creative.CreativeRunPayload{RunID: runID, Prompt: "p"}
+		f.store.payloads[runID] = &gatewayimage.TaskPayload{RunID: runID, Prompt: "p"}
 	}
 }
 
@@ -1961,18 +1962,18 @@ func (c *creativeUserCacheFixture) ReleaseUserSlot(context.Context, int64, strin
 // testImageModelPricing returns one wildcard image card containing the supplied
 // tier price pointers. Map iteration determines interval order, and the
 // returned card retains those pointers for configured fixture pricing reads.
-func testImageModelPricing(prices map[string]*float64) []routing.ModelPricingEntry {
-	card := routing.ModelPricingEntry{Models: []string{"*"}, BillingMode: routing.BillingModeImage}
+func testImageModelPricing(prices map[string]*float64) []pricing.ModelPricingEntry {
+	card := pricing.ModelPricingEntry{Models: []string{"*"}, BillingMode: pricing.BillingModeImage}
 	for tier, price := range prices {
-		card.Intervals = append(card.Intervals, routing.PricingInterval{TierLabel: tier, PerRequestPrice: price})
+		card.Intervals = append(card.Intervals, pricing.PricingInterval{TierLabel: tier, PerRequestPrice: price})
 	}
-	return []routing.ModelPricingEntry{card}
+	return []pricing.ModelPricingEntry{card}
 }
 
 // ListSchedulableByGroupIDAndPlatform returns the retained catalogue provider
 // slice and succeeds. Group, platform and context arguments do not filter it,
 // so creative query checks determine candidate eligibility in these fixtures.
-func (a creativeCatalogTestProviders) ListSchedulableByGroupIDAndPlatform(context.Context, int64, string) ([]creative.CatalogProvider, error) {
+func (a creativeCatalogTestProviders) ListSchedulableByGroupIDAndPlatform(context.Context, int64, string) ([]gatewayimage.CatalogProvider, error) {
 	return a.values, nil
 }
 
@@ -1990,9 +1991,9 @@ func creativeProviderModelsForTest(t *testing.T, value *providercore.Record) []s
 		value.Type = "apikey"
 	}
 	value.Schedulable = true
-	svc := &creative.Public{Attributes: &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}, ProviderRepo: creativeCatalogTestProviders{[]creative.CatalogProvider{creativeCatalogProviderForTest(value)}}}
+	svc := &creative.Public{Attributes: &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}, ProviderRepo: creativeCatalogTestProviders{[]gatewayimage.CatalogProvider{creativeCatalogProviderForTest(value)}}}
 
-	models, err := svc.CreativeModelsForGroup(context.Background(), &creative.GroupView{ID: 12, Operations: creative.OperationsForGroup(false, nil)})
+	models, err := svc.CreativeModelsForGroup(context.Background(), &creative.GroupView{ID: 12, Operations: gatewayimage.OperationsForGroup(false, nil)})
 	require.NoError(t, err)
 	result := make([]string, 0, len(models))
 	for model := range models {
@@ -2014,7 +2015,7 @@ func byModel(models []creative.CreativeModelPublic, model string) creative.Creat
 	return creative.CreativeModelPublic{}
 }
 
-func creativeCatalogProviderForTest(value *providercore.Record) creative.CatalogProvider {
+func creativeCatalogProviderForTest(value *providercore.Record) gatewayimage.CatalogProvider {
 	if value == nil {
 		return nil
 	}
@@ -2084,7 +2085,7 @@ func configureOpenAICreativeTestService(svc *creative.Public) {
 	}}
 	testassert.MustType[*creativeFakeSettingReader](svc.Settings).models = []creative.CreativeModelSetting{{
 		GroupID: group.ID, Model: "gpt-image-2",
-		Operations: []string{creative.CreativeOperationGenerate, creative.CreativeOperationEdit, creative.CreativeOperationInpaint},
+		Operations: []string{gatewayimage.OperationGenerate, gatewayimage.OperationEdit, gatewayimage.OperationInpaint},
 	}}
 }
 
@@ -2106,7 +2107,7 @@ func configureGrok2CreativeTestService(svc *creative.Public) {
 	}}
 	testassert.MustType[*creativeFakeSettingReader](svc.Settings).models = []creative.CreativeModelSetting{{
 		GroupID: group.ID, Model: "grok-imagine-image-2.0",
-		Operations: []string{creative.CreativeOperationGenerate, creative.CreativeOperationEdit},
+		Operations: []string{gatewayimage.OperationGenerate, gatewayimage.OperationEdit},
 	}}
 }
 
@@ -2128,7 +2129,7 @@ func (r *creativePricingConfigFixture) GetGroupPlatforms(context.Context, []int6
 // calculator to the shared billing resolver. Group one hundred uses the fixture
 // configuration, and unavailable catalogue quotes are observed through the
 // supplied diagnostic callback.
-func newResolverWithPricingConfig(t *testing.T, cards []routing.ModelPricingEntry) *billing.PriceResolver {
+func newResolverWithPricingConfig(t *testing.T, cards []pricing.ModelPricingEntry) *billing.PriceResolver {
 	t.Helper()
 	platform := capability.PlatformAnthropic
 	calculator := billingtestkit.Calculator(nil, map[string]*pricing.ModelPricing{"claude-sonnet-4": {InputPricePerToken: 3e-6, OutputPricePerToken: 15e-6, CacheCreationPricePerToken: 3.75e-6, CacheReadPricePerToken: 0.3e-6, SupportsCacheBreakdown: false}})

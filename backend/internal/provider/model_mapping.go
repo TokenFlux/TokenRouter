@@ -6,6 +6,8 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
 )
 
 // model_mapping.go resolves configured provider model mappings, effort-scoped
@@ -129,13 +131,13 @@ func ResolveModelMapping(a *Record, defaults ModelMappingDefaults) map[string]st
 	// usable entries here and follow the same default selection as missing maps.
 	rawMapping, _ := a.Credentials["model_mapping"].(map[string]any)
 	if a.Credentials == nil {
-		if a.Platform == PlatformAntigravity {
+		if a.Platform == capability.PlatformAntigravity {
 			return defaults.antigravityMapping()
 		}
 		return nil
 	}
 	if len(rawMapping) == 0 {
-		if a.Platform == PlatformAntigravity {
+		if a.Platform == capability.PlatformAntigravity {
 			return defaults.antigravityMapping()
 		}
 		return nil
@@ -153,7 +155,7 @@ func ResolveModelMapping(a *Record, defaults ModelMappingDefaults) map[string]st
 
 	// A populated raw map can contain only nonstring values. Treat that unusable
 	// configuration like an absent mapping so Antigravity still receives defaults.
-	if a.Platform == PlatformAntigravity {
+	if a.Platform == capability.PlatformAntigravity {
 		return defaults.antigravityMapping()
 	}
 	return nil
@@ -350,12 +352,12 @@ func ResolveMappedModelForEffort(mapping map[string]string, effortMapping Effort
 	if normalizedEffort != "" && len(effortMapping) > 0 {
 		subset := effortMappingForEffort(effortMapping, normalizedEffort)
 		if len(subset) > 0 {
-			if mapped, ok := ResolveMappedModel(subset, requestedModel); ok {
+			if mapped, ok := modelmap.ResolveTrimmedFallback(subset, requestedModel); ok {
 				return mapped, true, true
 			}
 		}
 	}
-	mapped, ok := ResolveMappedModel(mapping, requestedModel)
+	mapped, ok := modelmap.ResolveTrimmedFallback(mapping, requestedModel)
 	return mapped, ok, false
 }
 
@@ -373,7 +375,7 @@ func EffortMappingMatchedEfforts(effortMapping EffortModelMapping, requestedMode
 		if len(subset) == 0 {
 			continue
 		}
-		if _, ok := ResolveMappedModel(subset, requestedModel); ok {
+		if _, ok := modelmap.ResolveTrimmedFallback(subset, requestedModel); ok {
 			matched = append(matched, effort)
 		}
 	}

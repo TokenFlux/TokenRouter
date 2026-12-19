@@ -17,13 +17,13 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
+	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	providerpostgres "github.com/TokenFlux/TokenRouter/internal/provider/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler/rediscache/codec"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
 // Provider persistence connects configuration and health changes with scheduler
@@ -610,10 +610,10 @@ func (s *ProviderRepoSuite) TestListWithFilters() {
 		{
 			name: "filter_by_privacy_mode",
 			setup: func(client *dbent.Client) {
-				mustCreateProvider(s.T(), client, &providercore.Record{Name: "privacy-ok", Extra: map[string]any{"privacy_mode": openai.PrivacyModeTrainingOff}})
-				mustCreateProvider(s.T(), client, &providercore.Record{Name: "privacy-fail", Extra: map[string]any{"privacy_mode": openai.PrivacyModeFailed}})
+				mustCreateProvider(s.T(), client, &providercore.Record{Name: "privacy-ok", Extra: map[string]any{"privacy_mode": protocolopenai.PrivacyModeTrainingOff}})
+				mustCreateProvider(s.T(), client, &providercore.Record{Name: "privacy-fail", Extra: map[string]any{"privacy_mode": protocolopenai.PrivacyModeFailed}})
 			},
-			privacyMode: openai.PrivacyModeTrainingOff,
+			privacyMode: protocolopenai.PrivacyModeTrainingOff,
 			wantCount:   1,
 			validate: func(providers []providercore.Record) {
 				s.Require().Equal("privacy-ok", providers[0].Name)
@@ -624,7 +624,7 @@ func (s *ProviderRepoSuite) TestListWithFilters() {
 			setup: func(client *dbent.Client) {
 				mustCreateProvider(s.T(), client, &providercore.Record{Name: "privacy-unset", Extra: nil})
 				mustCreateProvider(s.T(), client, &providercore.Record{Name: "privacy-empty", Extra: map[string]any{"privacy_mode": ""}})
-				mustCreateProvider(s.T(), client, &providercore.Record{Name: "privacy-set", Extra: map[string]any{"privacy_mode": openai.PrivacyModeTrainingOff}})
+				mustCreateProvider(s.T(), client, &providercore.Record{Name: "privacy-set", Extra: map[string]any{"privacy_mode": protocolopenai.PrivacyModeTrainingOff}})
 			},
 			privacyMode: providercore.ProviderPrivacyModeUnsetFilter,
 			wantCount:   2,

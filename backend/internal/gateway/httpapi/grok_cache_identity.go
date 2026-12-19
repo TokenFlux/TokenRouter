@@ -9,6 +9,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaysession "github.com/TokenFlux/TokenRouter/internal/gateway/session"
+	protocolgrok "github.com/TokenFlux/TokenRouter/internal/protocol/grok"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 )
 
@@ -133,7 +134,7 @@ func grokCacheInput(c *gin.Context, explicitKey, model string) grok.CacheIdentit
 	if c != nil {
 		input.ClaudeSession = c.GetHeader(ClaudeCodeSessionHeader)
 		input.HeaderSession = ExplicitOpenAIHeaderSessionID(c)
-		input.ConversationID = c.GetHeader(GrokConversationIDHeader)
+		input.ConversationID = c.GetHeader(protocolgrok.ConversationIDHeader)
 	}
 	return input
 }

@@ -105,7 +105,7 @@ func TestCheckGroupModelRestriction_GroupMapped_Restricted(t *testing.T) {
 		GroupIDs:           []int64{10},
 		RestrictModels:     true,
 		BillingModelSource: routing.BillingModelSourceGroupMapped,
-		ModelPricing: []routing.ModelPricingEntry{
+		ModelPricing: []pricing.ModelPricingEntry{
 			{Models: []string{"claude-opus-4-6"}},
 		},
 		ModelMapping: map[string]string{"claude-sonnet-4-5": "claude-sonnet-4-6"},
@@ -130,7 +130,7 @@ func TestCheckGroupModelRestriction_GroupMapped_Allowed(t *testing.T) {
 		GroupIDs:           []int64{10},
 		RestrictModels:     true,
 		BillingModelSource: routing.BillingModelSourceGroupMapped,
-		ModelPricing: []routing.ModelPricingEntry{
+		ModelPricing: []pricing.ModelPricingEntry{
 			{Models: []string{"claude-sonnet-4-6"}},
 		},
 		ModelMapping: map[string]string{"claude-sonnet-4-5": "claude-sonnet-4-6"},
@@ -156,9 +156,9 @@ func TestCheckGroupModelRestriction_QoderGroupMappedBasisAllowsConfiguredRouteKe
 		GroupIDs:           []int64{10},
 		RestrictModels:     true,
 		BillingModelSource: routing.BillingModelSourceGroupMapped,
-		ModelPricing: []routing.ModelPricingEntry{
-			{Models: []string{"qmodel"}, BillingMode: routing.BillingModeToken},
-			{Models: []string{"qwen3.7-plus"}, BillingMode: routing.BillingModeToken, InputPrice: &price},
+		ModelPricing: []pricing.ModelPricingEntry{
+			{Models: []string{"qmodel"}, BillingMode: pricing.BillingModeToken},
+			{Models: []string{"qwen3.7-plus"}, BillingMode: pricing.BillingModeToken, InputPrice: &price},
 		},
 		ModelMapping: map[string]string{"qwen3.7-plus": "qmodel"},
 	}
@@ -183,7 +183,7 @@ func TestCheckGroupModelRestriction_Requested_Restricted(t *testing.T) {
 		GroupIDs:           []int64{10},
 		RestrictModels:     true,
 		BillingModelSource: routing.BillingModelSourceRequested,
-		ModelPricing: []routing.ModelPricingEntry{
+		ModelPricing: []pricing.ModelPricingEntry{
 			{Models: []string{"claude-sonnet-4-6"}},
 		},
 	}
@@ -206,7 +206,7 @@ func TestCheckGroupModelRestriction_Requested_Allowed(t *testing.T) {
 		GroupIDs:           []int64{10},
 		RestrictModels:     true,
 		BillingModelSource: routing.BillingModelSourceRequested,
-		ModelPricing: []routing.ModelPricingEntry{
+		ModelPricing: []pricing.ModelPricingEntry{
 			{Models: []string{"claude-sonnet-4-5"}},
 		},
 	}
@@ -230,7 +230,7 @@ func TestCheckGroupModelRestriction_Upstream_SkipsPreCheck(t *testing.T) {
 		GroupIDs:           []int64{10},
 		RestrictModels:     true,
 		BillingModelSource: routing.BillingModelSourceUpstream,
-		ModelPricing: []routing.ModelPricingEntry{
+		ModelPricing: []pricing.ModelPricingEntry{
 			{Models: []string{"claude-opus-4-6"}},
 		},
 	}
@@ -252,7 +252,7 @@ func TestCheckGroupModelRestriction_RestrictModelsDisabled(t *testing.T) {
 		Status:         billing.StatusActive,
 		GroupIDs:       []int64{10},
 		RestrictModels: false, // Model restrictions are disabled.
-		ModelPricing: []routing.ModelPricingEntry{
+		ModelPricing: []pricing.ModelPricingEntry{
 			{Models: []string{"claude-opus-4-6"}},
 		},
 	}
@@ -291,7 +291,7 @@ func TestIsUpstreamModelRestrictedByGroup_Restricted(t *testing.T) {
 		Status:         billing.StatusActive,
 		GroupIDs:       []int64{10},
 		RestrictModels: true,
-		ModelPricing: []routing.ModelPricingEntry{
+		ModelPricing: []pricing.ModelPricingEntry{
 			{Models: []string{"claude-opus-4-6"}},
 		},
 	}
@@ -315,7 +315,7 @@ func TestIsUpstreamModelRestrictedByGroup_Allowed(t *testing.T) {
 		Status:         billing.StatusActive,
 		GroupIDs:       []int64{10},
 		RestrictModels: true,
-		ModelPricing: []routing.ModelPricingEntry{
+		ModelPricing: []pricing.ModelPricingEntry{
 			{Models: []string{"claude-sonnet-4-6"}},
 		},
 	}
@@ -340,8 +340,8 @@ func TestIsUpstreamModelRestrictedByGroup_AppliesGroupMappingBeforeProviderMappi
 		GroupIDs:           []int64{10},
 		RestrictModels:     true,
 		BillingModelSource: routing.BillingModelSourceUpstream,
-		ModelPricing: []routing.ModelPricingEntry{
-			{Models: []string{"ultimate"}, BillingMode: routing.BillingModeToken, InputPrice: &price},
+		ModelPricing: []pricing.ModelPricingEntry{
+			{Models: []string{"ultimate"}, BillingMode: pricing.BillingModeToken, InputPrice: &price},
 		},
 		ModelMapping: map[string]string{"my-qoder": "qmodel"},
 	}
@@ -374,9 +374,9 @@ func TestIsUpstreamModelRestrictedByGroup_QoderUpstreamBasisAllowsConfiguredUpst
 		GroupIDs:           []int64{10},
 		RestrictModels:     true,
 		BillingModelSource: routing.BillingModelSourceUpstream,
-		ModelPricing: []routing.ModelPricingEntry{
-			{Models: []string{"qmodel"}, BillingMode: routing.BillingModeToken},
-			{Models: []string{"qwen3.7-plus"}, BillingMode: routing.BillingModeToken, InputPrice: &price},
+		ModelPricing: []pricing.ModelPricingEntry{
+			{Models: []string{"qmodel"}, BillingMode: pricing.BillingModeToken},
+			{Models: []string{"qwen3.7-plus"}, BillingMode: pricing.BillingModeToken, InputPrice: &price},
 		},
 		ModelMapping: map[string]string{"qwen3.7-plus": "qmodel"},
 	}
@@ -400,7 +400,7 @@ func TestIsUpstreamModelRestrictedByGroup_UnsupportedModel(t *testing.T) {
 		Status:         billing.StatusActive,
 		GroupIDs:       []int64{10},
 		RestrictModels: true,
-		ModelPricing: []routing.ModelPricingEntry{
+		ModelPricing: []pricing.ModelPricingEntry{
 			{Models: []string{"claude-opus-4-6"}},
 		},
 	}

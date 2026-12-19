@@ -14,6 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	providerpostgres "github.com/TokenFlux/TokenRouter/internal/provider/postgres"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // Assembled provider health shares one core across platform and model observers
@@ -36,7 +37,7 @@ func TestNativeProviderHealthAssembly(t *testing.T) {
 	require.NotNil(t, runtime.Recovery)
 
 	t.Run("anthropic window", func(t *testing.T) {
-		row, err := f.client.Provider.Create().SetName("test-health-window").SetPlatform(provider.PlatformAnthropic).SetType(provider.ProviderTypeOAuth).Save(t.Context())
+		row, err := f.client.Provider.Create().SetName("test-health-window").SetPlatform(capability.PlatformAnthropic).SetType(capability.ProviderTypeOAuth).Save(t.Context())
 		require.NoError(t, err)
 		value, err := store.GetByID(t.Context(), row.ID)
 		require.NoError(t, err)
@@ -57,7 +58,7 @@ func TestNativeProviderHealthAssembly(t *testing.T) {
 	})
 
 	t.Run("image scope", func(t *testing.T) {
-		row, err := f.client.Provider.Create().SetName("test-health-image").SetPlatform(provider.PlatformOpenAI).SetType(provider.ProviderTypeAPIKey).Save(t.Context())
+		row, err := f.client.Provider.Create().SetName("test-health-image").SetPlatform(capability.PlatformOpenAI).SetType(capability.ProviderTypeAPIKey).Save(t.Context())
 		require.NoError(t, err)
 		value, err := store.GetByID(t.Context(), row.ID)
 		require.NoError(t, err)
@@ -69,7 +70,7 @@ func TestNativeProviderHealthAssembly(t *testing.T) {
 	})
 
 	t.Run("OAuth provider unauthorized", func(t *testing.T) {
-		parent, err := f.client.Provider.Create().SetName("test-health-parent").SetPlatform(provider.PlatformOpenAI).SetType(provider.ProviderTypeOAuth).SetCredentials(map[string]any{"refresh_token": "fixture-refresh"}).Save(t.Context())
+		parent, err := f.client.Provider.Create().SetName("test-health-parent").SetPlatform(capability.PlatformOpenAI).SetType(capability.ProviderTypeOAuth).SetCredentials(map[string]any{"refresh_token": "fixture-refresh"}).Save(t.Context())
 		require.NoError(t, err)
 		value, err := store.GetByID(t.Context(), parent.ID)
 		require.NoError(t, err)

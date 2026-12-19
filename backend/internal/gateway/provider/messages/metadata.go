@@ -7,6 +7,7 @@ import (
 
 	"github.com/tidwall/gjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -70,7 +71,7 @@ func metadataUserID(parsed *requeststate.ParsedRequest, provider *gatewayprovide
 	// account identity.
 	var uaVersion string
 	if fp != nil {
-		uaVersion = claude.ExtractCLIVersion(fp.UserAgent)
+		uaVersion = clientmeta.ExtractClaudeCLIVersion(fp.UserAgent)
 	}
 	providerUUID := strings.TrimSpace(provider.View().GetExtraString("account_uuid"))
 	return claude.FormatMetadataUserID(userID, providerUUID, sessionID, uaVersion)
@@ -122,7 +123,7 @@ func metadataUserIDFromBody(
 
 	var uaVersion string
 	if fp != nil {
-		uaVersion = claude.ExtractCLIVersion(fp.UserAgent)
+		uaVersion = clientmeta.ExtractClaudeCLIVersion(fp.UserAgent)
 	}
 	providerUUID := strings.TrimSpace(provider.View().GetExtraString("account_uuid"))
 	return claude.FormatMetadataUserID(userID, providerUUID, sessionID, uaVersion)

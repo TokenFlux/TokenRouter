@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/gateway/image"
 )
 
 // model_settings.go normalizes creative model allowlists and intersects their
@@ -26,9 +28,9 @@ import (
 // CreativeOperationOrder orders normalized settings and operation intersections
 // as generate, edit, then inpaint for persisted values and client capability lists.
 var CreativeOperationOrder = []string{
-	CreativeOperationGenerate,
-	CreativeOperationEdit,
-	CreativeOperationInpaint,
+	image.OperationGenerate,
+	image.OperationEdit,
+	image.OperationInpaint,
 }
 
 // CreativeModelSetting is an administrator allowlist entry for a group, model,
@@ -116,7 +118,7 @@ func NormalizeCreativeModelSettings(input []CreativeModelSetting) ([]CreativeMod
 		for _, operation := range item.Operations {
 			operation = strings.ToLower(strings.TrimSpace(operation))
 			switch operation {
-			case CreativeOperationGenerate, CreativeOperationEdit, CreativeOperationInpaint:
+			case image.OperationGenerate, image.OperationEdit, image.OperationInpaint:
 				configured[operation] = struct{}{}
 			default:
 				return nil, fmt.Errorf("creative model setting %d operation %q is invalid", index, operation)

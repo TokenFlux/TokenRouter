@@ -13,6 +13,8 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // usage_monitor.go polls Kimi, Zhipu, and DeepSeek provider usage and writes
@@ -324,7 +326,7 @@ func (s *UsageMonitor) monitorCandidates(ctx context.Context) []Record {
 		}
 		for i := range providers {
 			provider := providers[i]
-			if provider.Type != ProviderTypeAPIKey || provider.Status != StatusActive {
+			if provider.Type != capability.ProviderTypeAPIKey || provider.Status != StatusActive {
 				continue
 			}
 			queryConfig, err := EffectiveUpstreamUsageConfig(&provider)
@@ -654,7 +656,7 @@ func (s *UsageMonitor) validateMonitorHost(value *Record, config UpstreamUsageQu
 	// monitor
 	// URLs while retaining distinct policy errors for denied hosts.
 	if errors.Is(err, egress.ErrMonitorURLInvalid) {
-		return ErrUpstreamUsageConfigInvalid
+		return usageview.ErrUpstreamUsageConfigInvalid
 	}
 	return err
 }

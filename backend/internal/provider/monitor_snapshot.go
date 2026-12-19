@@ -2,6 +2,8 @@ package provider
 
 import (
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // monitor_snapshot.go defines stored upstream usage-monitor snapshots with
@@ -31,16 +33,16 @@ type UsageMonitorSnapshot struct {
 	// ExpiresAt, and ObservedAt are refreshed by successful queries. For a retained
 	// identity, a failed query keeps these values while LastAttemptAt and LastError
 	// describe the new attempt.
-	Provider      string                      `json:"provider,omitempty"`     // reported upstream provider identity
-	Mode          string                      `json:"mode,omitempty"`         // reported upstream usage mode
-	Unit          string                      `json:"unit,omitempty"`         // reported usage amount unit
-	Balance       *UpstreamUsageAmount        `json:"balance,omitempty"`      // latest primary balance observation
-	Balances      []UpstreamUsageBalanceEntry `json:"balances,omitempty"`     // latest named balance observations
-	Available     *bool                       `json:"available,omitempty"`    // latest reported account availability
-	Limits        []UpstreamUsageLimit        `json:"limits,omitempty"`       // latest usage limit observations
-	Subscription  *UpstreamUsageSubscription  `json:"subscription,omitempty"` // latest subscription plan observation
-	ExpiresAt     *time.Time                  `json:"expires_at,omitempty"`   // reported account expiry time
-	ObservedAt    *time.Time                  `json:"observed_at,omitempty"`  // latest successful observation time
-	LastAttemptAt time.Time                   `json:"last_attempt_at"`        // latest query attempt time
-	LastError     *UsageMonitorError          `json:"last_error,omitempty"`   // latest usage query failure
+	Provider      string                                `json:"provider,omitempty"`     // reported upstream provider identity
+	Mode          string                                `json:"mode,omitempty"`         // reported upstream usage mode
+	Unit          string                                `json:"unit,omitempty"`         // reported usage amount unit
+	Balance       *usageview.UpstreamUsageAmount        `json:"balance,omitempty"`      // latest primary balance observation
+	Balances      []usageview.UpstreamUsageBalanceEntry `json:"balances,omitempty"`     // latest named balance observations
+	Available     *bool                                 `json:"available,omitempty"`    // latest reported account availability
+	Limits        []usageview.UpstreamUsageLimit        `json:"limits,omitempty"`       // latest usage limit observations
+	Subscription  *usageview.UpstreamUsageSubscription  `json:"subscription,omitempty"` // latest subscription plan observation
+	ExpiresAt     *time.Time                            `json:"expires_at,omitempty"`   // reported account expiry time
+	ObservedAt    *time.Time                            `json:"observed_at,omitempty"`  // latest successful observation time
+	LastAttemptAt time.Time                             `json:"last_attempt_at"`        // latest query attempt time
+	LastError     *UsageMonitorError                    `json:"last_error,omitempty"`   // latest usage query failure
 }

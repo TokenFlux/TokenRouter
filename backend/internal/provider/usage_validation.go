@@ -6,6 +6,7 @@ import (
 	"reflect"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
@@ -32,7 +33,7 @@ import (
 // details, client construction handles that missing configuration; a populated
 // proxy on either side requires a matching proxy record.
 func SameUpstreamUsageIdentity(expected, current *Record, expectedConfig UpstreamUsageQueryConfig) bool {
-	if expected == nil || current == nil || expected.ID != current.ID || current.Type != ProviderTypeAPIKey ||
+	if expected == nil || current == nil || expected.ID != current.ID || current.Type != capability.ProviderTypeAPIKey ||
 		expected.Platform != current.Platform || !reflect.DeepEqual(expected.Credentials, current.Credentials) ||
 		!SameUpstreamUsageOptionalInt64(expected.ProxyID, current.ProxyID) || expected.Concurrency != current.Concurrency ||
 		expected.Status != current.Status {
@@ -89,19 +90,12 @@ func ExtraValue(extra map[string]any, key string) any {
 	return extra[key]
 }
 
-// ValidateNormalizedUsage delegates normalized shape and numeric checks to
-// upstream usageview. It returns validation errors directly and leaves the
-// supplied usage values available for query response construction after success.
-func ValidateNormalizedUsage(usage *UpstreamUsageInfo) error {
-	return usageview.ValidateNormalizedUsage(usage)
-}
-
 // UpstreamUsageContextError maps a deadline-exceeded context to the usage
 // timeout error. Cancellation and other context states select the general
 // query-failure error used while waiting for query capacity.
 func UpstreamUsageContextError(ctx context.Context) error {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return ErrUpstreamUsageTimeout
+		return usageview.ErrUpstreamUsageTimeout
 	}
-	return ErrUpstreamUsageRequestFailed
+	return usageview.ErrUpstreamUsageRequestFailed
 }

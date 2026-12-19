@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 )
 
 // record_quota_test.go verifies fixed and rolling quota reset boundaries,
@@ -17,7 +19,7 @@ import (
 func TestLastFixedDailyReset_BeforeResetHour(t *testing.T) {
 	tz := time.UTC
 	now := time.Date(2026, 3, 14, 6, 0, 0, 0, tz)
-	got := LastFixedDailyReset(9, tz, now)
+	got := billing.LastFixedDailyReset(9, tz, now)
 	want := time.Date(2026, 3, 13, 9, 0, 0, 0, tz)
 	assert.Equal(t, want, got)
 }
@@ -28,7 +30,7 @@ func TestLastFixedDailyReset_BeforeResetHour(t *testing.T) {
 func TestLastFixedDailyReset_AtResetHour(t *testing.T) {
 	tz := time.UTC
 	now := time.Date(2026, 3, 14, 9, 0, 0, 0, tz)
-	got := LastFixedDailyReset(9, tz, now)
+	got := billing.LastFixedDailyReset(9, tz, now)
 	want := time.Date(2026, 3, 14, 9, 0, 0, 0, tz)
 	assert.Equal(t, want, got)
 }
@@ -39,7 +41,7 @@ func TestLastFixedDailyReset_AtResetHour(t *testing.T) {
 func TestLastFixedDailyReset_AfterResetHour(t *testing.T) {
 	tz := time.UTC
 	now := time.Date(2026, 3, 14, 15, 0, 0, 0, tz)
-	got := LastFixedDailyReset(9, tz, now)
+	got := billing.LastFixedDailyReset(9, tz, now)
 	want := time.Date(2026, 3, 14, 9, 0, 0, 0, tz)
 	assert.Equal(t, want, got)
 }
@@ -50,7 +52,7 @@ func TestLastFixedDailyReset_AfterResetHour(t *testing.T) {
 func TestLastFixedWeeklyReset_SameDay_AfterHour(t *testing.T) {
 	tz := time.UTC
 	now := time.Date(2026, 3, 16, 15, 0, 0, 0, tz)
-	got := LastFixedWeeklyReset(1, 9, tz, now)
+	got := billing.LastFixedWeeklyReset(1, 9, tz, now)
 	want := time.Date(2026, 3, 16, 9, 0, 0, 0, tz)
 	assert.Equal(t, want, got)
 }
@@ -61,7 +63,7 @@ func TestLastFixedWeeklyReset_SameDay_AfterHour(t *testing.T) {
 func TestLastFixedWeeklyReset_SameDay_BeforeHour(t *testing.T) {
 	tz := time.UTC
 	now := time.Date(2026, 3, 16, 6, 0, 0, 0, tz)
-	got := LastFixedWeeklyReset(1, 9, tz, now)
+	got := billing.LastFixedWeeklyReset(1, 9, tz, now)
 	want := time.Date(2026, 3, 9, 9, 0, 0, 0, tz)
 	assert.Equal(t, want, got)
 }
@@ -72,7 +74,7 @@ func TestLastFixedWeeklyReset_SameDay_BeforeHour(t *testing.T) {
 func TestLastFixedWeeklyReset_DifferentDay(t *testing.T) {
 	tz := time.UTC
 	now := time.Date(2026, 3, 18, 10, 0, 0, 0, tz)
-	got := LastFixedWeeklyReset(1, 9, tz, now)
+	got := billing.LastFixedWeeklyReset(1, 9, tz, now)
 	want := time.Date(2026, 3, 16, 9, 0, 0, 0, tz)
 	assert.Equal(t, want, got)
 }

@@ -368,7 +368,7 @@ func WriteCSVDownloadStream(c *gin.Context, stream *usage.UsageExportDownloadStr
 // WriteExportDisabledResponse writes the structured HTTP 503 USAGE_EXPORT_DISABLED
 // error response when background exports are unconfigured or turned off.
 func WriteExportDisabledResponse(c *gin.Context) {
-	response.ErrorFrom(c, infraerrors.ServiceUnavailable("USAGE_EXPORT_DISABLED", "usage export is disabled"))
+	response.ErrorFrom(c, usage.ErrUsageExportDisabled)
 }
 
 // ParseExportWatchIDsParam parses an optional comma-separated watch_ids query

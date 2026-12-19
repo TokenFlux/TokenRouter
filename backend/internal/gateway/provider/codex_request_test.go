@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -700,7 +701,7 @@ func TestApplyCodexOAuthTransform_PreservesMCPToolCallIDAndName(t *testing.T) {
 func TestCodexInputItemRequiresNameTypesAllowCallID(t *testing.T) {
 	for _, typ := range []string{"function_call", "custom_tool_call", "mcp_tool_call"} {
 		require.True(t, openai.CodexInputItemRequiresName(typ), typ)
-		require.True(t, openai.IsCodexToolCallItemType(typ), typ)
+		require.True(t, protocolopenai.IsCodexToolCallItemType(typ), typ)
 	}
 }
 
@@ -1094,8 +1095,8 @@ func TestCodexImageGenerationBridge_PreservesClientImageFunctionTools(t *testing
 			require.Equal(t, tt.wantClient, openai.HasCodexImageGenerationFunctionTool(tt.reqBody))
 
 			toolModified := EnsureOpenAIResponsesImageGenerationTool(tt.reqBody)
-			choiceModified := EnsureOpenAIResponsesImageGenerationToolChoiceAuto(tt.reqBody)
-			instructionsModified := ApplyCodexImageGenerationBridgeInstructions(tt.reqBody)
+			choiceModified := openai.EnsureOpenAIResponsesImageGenerationToolChoiceAuto(tt.reqBody)
+			instructionsModified := openai.ApplyCodexImageGenerationBridgeInstructions(tt.reqBody)
 
 			require.Equal(t, !tt.wantClient, toolModified)
 			require.Equal(t, !tt.wantClient, choiceModified)
@@ -1134,7 +1135,7 @@ func TestApplyCodexImageGenerationBridgeInstructions_AppendsBridgeOnce(t *testin
 		},
 	}
 
-	modified := ApplyCodexImageGenerationBridgeInstructions(reqBody)
+	modified := openai.ApplyCodexImageGenerationBridgeInstructions(reqBody)
 	require.True(t, modified)
 
 	instructions, ok := reqBody["instructions"].(string)
@@ -1143,7 +1144,7 @@ func TestApplyCodexImageGenerationBridgeInstructions_AppendsBridgeOnce(t *testin
 	require.Contains(t, instructions, openai.CodexImageGenerationBridgeMarker)
 	require.Contains(t, instructions, "Responses native `image_generation` tool")
 
-	modified = ApplyCodexImageGenerationBridgeInstructions(reqBody)
+	modified = openai.ApplyCodexImageGenerationBridgeInstructions(reqBody)
 	require.False(t, modified)
 }
 
@@ -1159,7 +1160,7 @@ func TestApplyCodexImageGenerationBridgeInstructions_SkipsWithoutImageTool(t *te
 		},
 	}
 
-	modified := ApplyCodexImageGenerationBridgeInstructions(reqBody)
+	modified := openai.ApplyCodexImageGenerationBridgeInstructions(reqBody)
 	require.False(t, modified)
 	require.Equal(t, "existing instructions", reqBody["instructions"])
 }

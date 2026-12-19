@@ -3,6 +3,7 @@ package postgres
 import (
 	dbent "github.com/TokenFlux/TokenRouter/ent"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
 )
 
@@ -31,7 +32,7 @@ func GroupFromEnt(g *dbent.Group) *routing.Group {
 		ID:                             g.ID,
 		Name:                           g.Name,
 		Description:                    derefString(g.Description),
-		SchedulerType:                  routing.GroupSchedulerType(g.SchedulerType),
+		SchedulerType:                  accessview.GroupSchedulerType(g.SchedulerType),
 		AdvancedSchedulerOverrides:     policy.CloneGroupAdvancedSchedulerOverrides(g.AdvancedSchedulerOverrides),
 		DisplayBrand:                   g.DisplayBrand,
 		RateMultiplier:                 g.RateMultiplier,

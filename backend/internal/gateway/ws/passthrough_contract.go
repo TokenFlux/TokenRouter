@@ -100,7 +100,7 @@ type nativeReplayDialectResolver interface {
 	// ResolveNativeReplayDialect builds the target convert.Dialect for model and
 	// body on the selected WebSocket provider attempt. Catalog lookup failures
 	// return an error before the frame is admitted or forwarded upstream.
-	ResolveNativeReplayDialect(ctx context.Context, model string, body []byte) (convert.Dialect, error)
+	ResolveNativeReplayDialect(ctx context.Context, model string, body []byte) (ir.Dialect, error)
 }
 
 // PassthroughPort provides selected-provider protocol and transport operations
@@ -308,7 +308,7 @@ func prepareOutboundNativeReplay(ctx context.Context, port any, providerID int64
 		telemetry.ReplaceProtocolConversion(ctx, nil)
 		return body, nil
 	}
-	dialect := convert.Dialect{
+	dialect := ir.Dialect{
 		ReplayScheme: ir.SchemeOpenAI,
 		ProviderID:   providerID,
 	}

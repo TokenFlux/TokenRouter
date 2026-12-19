@@ -31,13 +31,6 @@ const (
 	DataVersion    = 2 // supported provider archive version
 )
 
-type (
-	// DataProxy aliases the egress proxy entry shared by provider archives.
-	DataProxy = egress.TransferProxy
-	// DataImportError aliases the per-item failures reported by egress imports.
-	DataImportError = egress.TransferError
-)
-
 // DataPayload is the versioned provider/proxy archive exchanged by
 // administrator import and export.
 type DataPayload struct {
@@ -50,8 +43,8 @@ type DataPayload struct {
 	// Proxies and Providers must both be nonnil for header validation; empty
 	// arrays are valid archives. Archive.Import processes proxies before providers
 	// so each provider can resolve its proxy key against that import result.
-	Proxies   []DataProxy    `json:"proxies"`   // exported proxy connection entries
-	Providers []DataProvider `json:"providers"` // exported provider entries
+	Proxies   []egress.TransferProxy `json:"proxies"`   // exported proxy connection entries
+	Providers []DataProvider         `json:"providers"` // exported provider entries
 }
 
 // DataProvider is an administrator archive entry with plaintext credential values.
@@ -113,7 +106,7 @@ type DataImportResult struct {
 	// Errors combines proxy-import failures with provider validation,
 	// proxy-binding and creation failures in processing order; a successful
 	// partial import may still return these entries.
-	Errors []DataImportError `json:"errors,omitempty"` // per-item import failure details
+	Errors []egress.TransferError `json:"errors,omitempty"` // per-item import failure details
 }
 
 // UnmarshalJSON decodes a provider entry through an alias while permitting

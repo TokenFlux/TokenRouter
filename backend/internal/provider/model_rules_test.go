@@ -5,6 +5,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
 )
 
 // TestPreparedModelRulesParity exercises four platforms with empty, wildcard,
@@ -17,7 +20,7 @@ func TestPreparedModelRulesParity(t *testing.T) {
 		OpenAIOAuthServable: func(model string) bool { return !strings.HasPrefix(model, "foreign-") },
 	}
 	defaults := ModelMappingDefaults{Models: func(*Record) []string { return []string{"known", "foreign-model"} }, Antigravity: func() map[string]string { return map[string]string{"alias": "known"} }}
-	for _, platform := range []string{PlatformOpenAI, PlatformQoder, PlatformAnthropic, PlatformAntigravity} {
+	for _, platform := range []string{capability.PlatformOpenAI, capability.PlatformQoder, capability.PlatformAnthropic, capability.PlatformAntigravity} {
 		for _, whitelist := range [][]string{nil, {}, {"known", "gpt-*", "ſ", "Σ", "K", "İ"}, {"*"}, {"known-alias", "blocked-site"}} {
 			record := &Record{Platform: platform, Type: "oauth", Credentials: map[string]any{
 				"model_whitelist": whitelist,
@@ -27,7 +30,7 @@ func TestPreparedModelRulesParity(t *testing.T) {
 			for _, model := range []string{"", "known", "KNOWN", " known ", "alias", " alias ", "gpt-new", "gpt-special-new", "empty-target", "unknown", "foreign-model", "blocked-site", "known-alias", "S", "s", "ſ", "σ", "ς", "Σ", "K", "k", "K", "İ", "i", "I", "ı"} {
 				require.Equal(t, record.IsModelSupported(model, defaults, rules), snapshot.SupportsForEffort(model, ""), "platform=%s whitelist=%v model=%s", platform, whitelist, model)
 				require.Equal(t, record.FinalModelWhitelisted(model, defaults, rules), snapshot.FinalModelWhitelisted(model), "platform=%s whitelist=%v model=%s", platform, whitelist, model)
-				mapped, matched := ResolveMappedModel(ResolveModelMapping(record, defaults), model)
+				mapped, matched := modelmap.ResolveTrimmedFallback(ResolveModelMapping(record, defaults), model)
 				got, gotMatch, _ := snapshot.ResolveMappedModelForEffort(model, "")
 				require.Equal(t, mapped, got)
 				require.Equal(t, matched, gotMatch)
@@ -43,7 +46,7 @@ func TestPreparedModelRulesParity(t *testing.T) {
 func TestPreparedModelRulesOwnConfiguration(t *testing.T) {
 	mapping := map[string]any{"alias": "known"}
 	whitelist := []string{"known"}
-	record := &Record{Platform: PlatformOpenAI, Credentials: map[string]any{"model_mapping": mapping, "model_whitelist": whitelist}}
+	record := &Record{Platform: capability.PlatformOpenAI, Credentials: map[string]any{"model_mapping": mapping, "model_whitelist": whitelist}}
 	snapshot := PrepareModelRules(record, ModelMappingDefaults{}, ModelPlatformRules{})
 	mapping["alias"] = "changed"
 	whitelist[0] = "changed"
@@ -68,7 +71,7 @@ func TestPreparedModelRulesReadDefaultsOnce(t *testing.T) {
 		Models:      func(*Record) []string { modelsReads++; return []string{"known"} },
 		Antigravity: func() map[string]string { mappingReads++; return map[string]string{"alias": "known"} },
 	}
-	record := &Record{Platform: PlatformAntigravity}
+	record := &Record{Platform: capability.PlatformAntigravity}
 	snapshot := PrepareModelRules(record, defaults, ModelPlatformRules{})
 	for range 100 {
 		require.True(t, snapshot.SupportsForEffort("alias", ""))
@@ -86,8 +89,8 @@ func TestPreparedModelRulesReadDefaultsOnce(t *testing.T) {
 // catalogue discovery.
 func TestPreparedModelRulesEffortMapping(t *testing.T) {
 	record := &Record{
-		Platform: PlatformAnthropic,
-		Type:     ProviderTypeAPIKey,
+		Platform: capability.PlatformAnthropic,
+		Type:     capability.ProviderTypeAPIKey,
 		Credentials: map[string]any{
 			"model_whitelist": []string{"claude-opus-5-5-low", "claude-opus-5-5-high"},
 			EffortModelMappingCredentialKey: map[string]any{
@@ -123,13 +126,13 @@ func TestPreparedModelRulesEffortMapping(t *testing.T) {
 func TestPreparedModelRules_ExactBeatsUntrimmedWildcard(t *testing.T) {
 	mapping := map[string]string{" *": "wild", "gpt-4": "exact"}
 	record := &Record{
-		Platform: PlatformOpenAI,
+		Platform: capability.PlatformOpenAI,
 		Credentials: map[string]any{
 			"model_mapping": map[string]any{" *": "wild", "gpt-4": "exact"},
 		},
 	}
 	snapshot := PrepareModelRules(record, ModelMappingDefaults{}, ModelPlatformRules{})
-	got, ok := ResolveMappedModel(mapping, " gpt-4")
+	got, ok := modelmap.ResolveTrimmedFallback(mapping, " gpt-4")
 	require.True(t, ok)
 	require.Equal(t, "exact", got)
 	sgot, sok, _ := snapshot.ResolveMappedModelForEffort(" gpt-4", "")

@@ -16,6 +16,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
@@ -122,7 +123,7 @@ func (s *GrokQuotaTransport) ResolveProxy(ctx context.Context, value *provider.R
 // and a 100ms
 // retry delay for platform retryable failures. A 429 returns its status without
 // a billing error, and the platform closes each response body.
-func (s *GrokQuotaTransport) FetchBilling(ctx context.Context, value *provider.Record, token, proxy string, weekly bool) (*grok.BillingSummary, int, error) {
+func (s *GrokQuotaTransport) FetchBilling(ctx context.Context, value *provider.Record, token, proxy string, weekly bool) (*usageview.BillingSummary, int, error) {
 	validator, err := GrokBaseURLValidator(value, s.OperatorValidator)
 	var target string
 	if err == nil {
@@ -159,7 +160,7 @@ func GrokQuotaProbeBody(model string) ([]byte, error) {
 // status handling; 429 is an observed quota result rather than an error.
 // OAuth CLI headers precede provider overrides, and the platform closes the
 // response.
-func (s *GrokQuotaTransport) ActiveQuota(ctx context.Context, value *provider.Record, token, proxy, model string, observe func(*grok.QuotaSnapshot, int)) error {
+func (s *GrokQuotaTransport) ActiveQuota(ctx context.Context, value *provider.Record, token, proxy, model string, observe func(*usageview.QuotaSnapshot, int)) error {
 	ctx = usage.WithSystemRequest(ctx, usage.SystemRequest{Source: usage.SourceQuotaProbe, RequestedModel: model, Automatic: true})
 
 	body, err := GrokQuotaProbeBody(model)

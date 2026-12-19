@@ -9,6 +9,7 @@ import (
 
 	"github.com/lib/pq"
 
+	infrapostgres "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 )
@@ -41,7 +42,7 @@ type AggregationStore struct {
 	archiveDedup func(context.Context, time.Time) error // billing archive callback
 	// sql selects transaction ownership. Range methods begin and finish a
 	// transaction for *sql.DB; other executors remain controlled by their caller.
-	sql sqlExecutor // aggregation SQL execution source
+	sql infrapostgres.Executor // aggregation SQL execution source
 	// calendar supplies dashboard dates and SQL timezone names. Transaction
 	// stores retain this value, and a zero calendar uses time.Local.
 	calendar timezone.Calendar // dashboard calendar date rules
@@ -66,7 +67,7 @@ func NewDashboardAggregationRepository(sqlDB *sql.DB, calendar timezone.Calendar
 // retention. The first optional archive callback is retained; additional
 // callbacks are ignored, and callers keep ownership of executor shutdown and
 // supplied transactions.
-func NewAggregationStoreWithSQL(sqlq sqlExecutor, calendar timezone.Calendar, archive ...func(context.Context, time.Time) error) *AggregationStore {
+func NewAggregationStoreWithSQL(sqlq infrapostgres.Executor, calendar timezone.Calendar, archive ...func(context.Context, time.Time) error) *AggregationStore {
 	r := &AggregationStore{sql: sqlq, calendar: calendar}
 	if len(archive) > 0 {
 		r.archiveDedup = archive[0]
@@ -263,7 +264,7 @@ func (r *AggregationStore) recomputeRangeInTx(ctx context.Context, hourStart, ho
 func (r *AggregationStore) GetAggregationWatermark(ctx context.Context) (time.Time, error) {
 	var ts time.Time
 	query := "SELECT last_aggregated_at FROM usage_dashboard_aggregation_watermark WHERE id = 1"
-	if err := scanSingleRow(ctx, r.sql, query, nil, &ts); err != nil {
+	if err := infrapostgres.ScanSingleRow(ctx, r.sql, query, nil, &ts); err != nil {
 		// A missing singleton starts dashboard progress at the Unix epoch, giving the
 		// aggregation service an initial cursor for its next range decision.
 		if err == sql.ErrNoRows {
@@ -615,7 +616,7 @@ func (r *AggregationStore) isUsageLogsPartitioned(ctx context.Context) (bool, er
 		)
 	`
 	var partitioned bool
-	if err := scanSingleRow(ctx, r.sql, query, nil, &partitioned); err != nil {
+	if err := infrapostgres.ScanSingleRow(ctx, r.sql, query, nil, &partitioned); err != nil {
 		return false, err
 	}
 	return partitioned, nil

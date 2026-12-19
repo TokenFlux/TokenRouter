@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
 
 // Nested JSON-like group feature values can contain objects inside arrays and
@@ -15,7 +17,7 @@ import (
 // returned by GroupRoutingPolicy.Clone. It checks that the source boolean and
 // string remain unchanged in this supported JSON-shaped copying case.
 func TestPricingConfigNestedSnapshotIsolation(t *testing.T) {
-	source := &GroupRoutingPolicy{FeaturesConfig: map[string]any{"extension": []any{map[string]any{"enabled": true}, []any{"original"}}}}
+	source := &accessview.GroupRoutingPolicy{FeaturesConfig: map[string]any{"extension": []any{map[string]any{"enabled": true}, []any{"original"}}}}
 	copied := source.Clone()
 	values, ok := copied.FeaturesConfig["extension"].([]any)
 	require.True(t, ok)

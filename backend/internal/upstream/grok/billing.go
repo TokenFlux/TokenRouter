@@ -120,10 +120,6 @@ type BillingPayload struct {
 	Config *BillingConfig `json:"config,omitempty"` // optional upstream billing configuration
 }
 
-// BillingSummary aliases the billing display value shared with provider usage
-// consumers.
-type BillingSummary = usageview.BillingSummary
-
 // BuildBillingURLWithValidator appends the selected billing path after
 // validating and normalizing baseURL. A nil validator uses platform base
 // policy; callers pass their provider policy for custom endpoints and receive

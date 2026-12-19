@@ -30,6 +30,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/routing/testkit"
 )
@@ -140,7 +141,7 @@ func TestGeminiV1BetaListUsesMixedGroupCapabilitiesAndAliases(t *testing.T) {
 		{ID: 1, Platform: "gemini", Type: "apikey", Credentials: map[string]any{"model_whitelist": []string{"gemini-2.5-pro", "gemini-custom", "gemini-2.5-flash"}}},
 		{ID: 2, Platform: "anthropic", Type: "apikey", Credentials: map[string]any{"model_whitelist": []string{"claude-sonnet-4-6"}}},
 	}}}
-	key := &apikey.APIKey{GroupID: &groupID, Group: &routing.Group{ID: groupID, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent}, ModelsListConfig: routing.GroupModelsListConfig{Enabled: true, Models: []string{"gemini-2.5-pro", "gemini-custom", "phantom", "claude-sonnet-4-6"}}}, ModelMapping: map[string]string{"my-gemini": "gemini-2.5-pro", "custom-alias": "gemini-custom", "unlisted-alias": "gemini-2.5-flash", "wildcard-*": "gemini-2.5-pro"}}
+	key := &apikey.APIKey{GroupID: &groupID, Group: &routing.Group{ID: groupID, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent}, ModelsListConfig: accessview.GroupModelsListConfig{Enabled: true, Models: []string{"gemini-2.5-pro", "gemini-custom", "phantom", "claude-sonnet-4-6"}}}, ModelMapping: map[string]string{"my-gemini": "gemini-2.5-pro", "custom-alias": "gemini-custom", "unlisted-alias": "gemini-2.5-flash", "wildcard-*": "gemini-2.5-pro"}}
 	handler := newGatewayModelsHandlerWithPricingConfigForTest(
 		source,
 		routing.NewPricingConfigService(modelCatalogueEmptyPrices{}, nil, routing.PricingConfigOptions{
@@ -213,7 +214,7 @@ func TestGeminiV1BetaCustomListCannotInventProviders(t *testing.T) {
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
 	c.Request = httptest.NewRequest(http.MethodGet, "/v1beta/models", nil)
-	c.Set(string(keyhttp.ContextKeyAPIKey), &apikey.APIKey{Group: &routing.Group{ID: 42, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent}, ModelsListConfig: routing.GroupModelsListConfig{Enabled: true, Models: []string{"gemini-2.5-pro"}}}})
+	c.Set(string(keyhttp.ContextKeyAPIKey), &apikey.APIKey{Group: &routing.Group{ID: 42, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent}, ModelsListConfig: accessview.GroupModelsListConfig{Enabled: true, Models: []string{"gemini-2.5-pro"}}}})
 	provideModelsHTTP(nil, nil, nil, nil, nil, nil).GeminiV1BetaListModels(c)
 	require.Equal(t, 200, rec.Code)
 	require.JSONEq(t, `{"models":[]}`, rec.Body.String())
@@ -229,7 +230,7 @@ func TestGeminiV1BetaForcedAntigravityKeepsGroupRestrictions(t *testing.T) {
 		{ID: 2, Platform: "gemini", Type: "apikey", Credentials: map[string]any{"model_whitelist": []string{"gemini-2.5-pro"}}},
 	}}}
 	handler := newGatewayModelsHandlerForTest(source)
-	group := &routing.Group{ID: groupID, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent}, ModelsListConfig: routing.GroupModelsListConfig{Enabled: true, Models: []string{"gemini-3-flash", "gemini-2.5-pro"}}}
+	group := &routing.Group{ID: groupID, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent}, ModelsListConfig: accessview.GroupModelsListConfig{Enabled: true, Models: []string{"gemini-3-flash", "gemini-2.5-pro"}}}
 	for _, allowed := range []bool{true, false} {
 		if !allowed {
 			group.AllowedProtocols = nil
@@ -952,7 +953,7 @@ func TestGatewayModels_CustomModelsListDisabledKeepsOriginalModels(t *testing.T)
 	c.Set(string(keyhttp.ContextKeyAPIKey), &apikey.APIKey{
 		Group: &routing.Group{
 			ID: groupID,
-			ModelsListConfig: routing.GroupModelsListConfig{
+			ModelsListConfig: accessview.GroupModelsListConfig{
 				Enabled: false,
 				Models:  []string{"gpt-5.5"},
 			},
@@ -1002,7 +1003,7 @@ func TestGatewayModels_CustomModelsListFiltersAndOrdersMappedModels(t *testing.T
 	c.Set(string(keyhttp.ContextKeyAPIKey), &apikey.APIKey{
 		Group: &routing.Group{
 			ID: groupID,
-			ModelsListConfig: routing.GroupModelsListConfig{
+			ModelsListConfig: accessview.GroupModelsListConfig{
 				Enabled: true,
 				Models:  []string{"gpt-5.5", "missing-model", "gpt-5.4"},
 			},
@@ -1048,7 +1049,7 @@ func TestGatewayModels_CustomModelsListKeepsConcreteModelAllowedByWildcardMappin
 	c.Set(string(keyhttp.ContextKeyAPIKey), &apikey.APIKey{
 		Group: &routing.Group{
 			ID: groupID,
-			ModelsListConfig: routing.GroupModelsListConfig{
+			ModelsListConfig: accessview.GroupModelsListConfig{
 				Enabled: true,
 				Models:  []string{"claude-sonnet-4-6"},
 			},
@@ -1101,7 +1102,7 @@ func TestGatewayModels_AnthropicCustomModelsListIncludesOAuthClaudeAndMappedDeep
 	c.Set(string(keyhttp.ContextKeyAPIKey), &apikey.APIKey{
 		Group: &routing.Group{
 			ID: groupID,
-			ModelsListConfig: routing.GroupModelsListConfig{
+			ModelsListConfig: accessview.GroupModelsListConfig{
 				Enabled: true,
 				Models:  []string{"claude-fable-5", "claude-opus-4-8", "deepseek-v4-pro"},
 			},
@@ -1152,7 +1153,7 @@ func TestGatewayModels_DisabledCustomListUsesConfiguredModels(t *testing.T) {
 	c.Set(string(keyhttp.ContextKeyAPIKey), &apikey.APIKey{
 		Group: &routing.Group{
 			ID: groupID,
-			ModelsListConfig: routing.GroupModelsListConfig{
+			ModelsListConfig: accessview.GroupModelsListConfig{
 				Enabled: false,
 				Models:  []string{"claude-fable-5", "deepseek-v4-pro"},
 			},
@@ -1196,7 +1197,7 @@ func TestGatewayModels_AnthropicCustomModelsListDoesNotAddModelsOutsideResolvedC
 	c.Set(string(keyhttp.ContextKeyAPIKey), &apikey.APIKey{
 		Group: &routing.Group{
 			ID: groupID,
-			ModelsListConfig: routing.GroupModelsListConfig{
+			ModelsListConfig: accessview.GroupModelsListConfig{
 				Enabled: true,
 				Models:  []string{"claude-opus-4-6-thinking", "claude-sonnet-4-5"},
 			},
@@ -1241,7 +1242,7 @@ func TestGatewayModels_CustomModelsListCanReturnEmptyWhenSelectionsUnavailable(t
 	c.Set(string(keyhttp.ContextKeyAPIKey), &apikey.APIKey{
 		Group: &routing.Group{
 			ID: groupID,
-			ModelsListConfig: routing.GroupModelsListConfig{
+			ModelsListConfig: accessview.GroupModelsListConfig{
 				Enabled: true,
 				Models:  []string{"gpt-5.5"},
 			},
@@ -1278,7 +1279,7 @@ func TestGatewayModels_CustomModelsListFiltersConfiguredModels(t *testing.T) {
 	c.Set(string(keyhttp.ContextKeyAPIKey), &apikey.APIKey{
 		Group: &routing.Group{
 			ID: groupID,
-			ModelsListConfig: routing.GroupModelsListConfig{
+			ModelsListConfig: accessview.GroupModelsListConfig{
 				Enabled: true,
 				Models:  []string{"gpt-5.5", "legacy-gpt-2024", "gpt-5.4"},
 			},
@@ -1315,7 +1316,7 @@ func TestGatewayModels_OpenAICustomModelsListKeepsOpenAIResponseShapeForConfigur
 	c.Set(string(keyhttp.ContextKeyAPIKey), &apikey.APIKey{
 		Group: &routing.Group{
 			ID: groupID,
-			ModelsListConfig: routing.GroupModelsListConfig{
+			ModelsListConfig: accessview.GroupModelsListConfig{
 				Enabled: true,
 				Models:  []string{"gpt-5.5", "gpt-5.4"},
 			},
@@ -1388,7 +1389,7 @@ func TestGatewayModels_QoderCustomModelsListFiltersConfiguredModels(t *testing.T
 	c.Set(string(keyhttp.ContextKeyAPIKey), &apikey.APIKey{
 		Group: &routing.Group{
 			ID: groupID,
-			ModelsListConfig: routing.GroupModelsListConfig{
+			ModelsListConfig: accessview.GroupModelsListConfig{
 				Enabled: true,
 				Models:  []string{"deepseek-v4-pro", "claude-sonnet-4-6", "lite"},
 			},
@@ -1458,7 +1459,7 @@ func TestGatewayModels_CustomListIntersectsPricingConfigFilteredModels(t *testin
 		Status:             billing.StatusActive,
 		RestrictModels:     true,
 		BillingModelSource: routing.BillingModelSourceRequested,
-		ModelPricing: []routing.ModelPricingEntry{{
+		ModelPricing: []pricing.ModelPricingEntry{{
 			Models:     []string{"allowed-model"},
 			InputPrice: &price,
 		}},
@@ -1471,7 +1472,7 @@ func TestGatewayModels_CustomListIntersectsPricingConfigFilteredModels(t *testin
 	c.Set(string(keyhttp.ContextKeyAPIKey), &apikey.APIKey{
 		Group: &routing.Group{
 			ID: groupID,
-			ModelsListConfig: routing.GroupModelsListConfig{
+			ModelsListConfig: accessview.GroupModelsListConfig{
 				Enabled: true,
 				Models:  []string{"blocked-model", "allowed-model"},
 			},
@@ -1653,7 +1654,7 @@ func TestProtocolLabCodexCatalogEffortBranches(t *testing.T) {
 				ModelAttributeRules: []routing.ModelAttributeRule{{Models: []string{"base", "converted"}, Attributes: attrs}, {Models: []string{"variant"}, Attributes: variant}},
 			})
 			lab.groupMu.Lock()
-			lab.group.ModelsListConfig = routing.GroupModelsListConfig{Enabled: true, Models: []string{"coding", "converted"}}
+			lab.group.ModelsListConfig = accessview.GroupModelsListConfig{Enabled: true, Models: []string{"coding", "converted"}}
 			lab.group.MaxReasoningEffort = "high"
 			lab.groupMu.Unlock()
 			get := func(path string) *httptest.ResponseRecorder {
@@ -1679,7 +1680,7 @@ func TestProtocolLabCodexCatalogEffortBranches(t *testing.T) {
 				require.JSONEq(t, want, list.Get("models.0.supported_reasoning_levels.#.effort").Raw)
 			}
 			lab.groupMu.Lock()
-			lab.group.RoutingPolicy = routing.GroupRoutingPolicy{Enabled: true, FeaturesConfig: map[string]any{"codex_model_catalog": false}}
+			lab.group.RoutingPolicy = accessview.GroupRoutingPolicy{Enabled: true, FeaturesConfig: map[string]any{"codex_model_catalog": false}}
 			lab.groupMu.Unlock()
 			require.Equal(t, http.StatusForbidden, get("/v1/models?format=codex").Code)
 			standard := get("/models?client_version=0.177.4")
@@ -1746,14 +1747,14 @@ func TestProtocolLabCatalogUnreachableEffort(t *testing.T) {
 		})
 		for _, action := range []string{"deny", "downgrade", "remap"} {
 			lab.groupMu.Lock()
-			lab.group.RoutingPolicy = routing.GroupRoutingPolicy{Enabled: true, ModelMapping: map[string]string{"customer": "coding"}}
-			lab.group.ModelsListConfig = routing.GroupModelsListConfig{Enabled: true, Models: []string{"customer"}}
+			lab.group.RoutingPolicy = accessview.GroupRoutingPolicy{Enabled: true, ModelMapping: map[string]string{"customer": "coding"}}
+			lab.group.ModelsListConfig = accessview.GroupModelsListConfig{Enabled: true, Models: []string{"customer"}}
 			lab.group.MaxReasoningEffort = "medium"
 			lab.group.MaxReasoningEffortOverLimit = action
 			if action == "remap" {
 				lab.group.MaxReasoningEffort = ""
 				lab.group.MaxReasoningEffortOverLimit = ""
-				lab.group.ReasoningEffortMappings = []routing.ReasoningEffortMapping{{From: "high", To: "medium", Model: "coding"}}
+				lab.group.ReasoningEffortMappings = []accessview.ReasoningEffortMapping{{From: "high", To: "medium", Model: "coding"}}
 			}
 			lab.groupMu.Unlock()
 			req := httptest.NewRequest(http.MethodGet, "/v1/models?format=codex", nil)

@@ -384,9 +384,9 @@ func buildAnthropicCountingPayloadForTest(t *testing.T, body []byte) CountingPay
 		Route: convert.Route{
 			Client:   protocol.ProtocolAnthropicMessages,
 			Upstream: protocol.ProtocolOpenAIResponses,
-			Dialect: convert.Dialect{
+			Dialect: ir.Dialect{
 				Name:             "openai",
-				Tools:            convert.ToolSupportFunction | convert.ToolSupportHostedWebSearch,
+				Tools:            ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch,
 				ToolNameMaxBytes: defaultCountingToolNameMaxBytes,
 				ReplayScheme:     ir.SchemeOpenAI,
 			},

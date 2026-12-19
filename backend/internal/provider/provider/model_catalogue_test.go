@@ -651,7 +651,7 @@ func (f *modelCatalogueTransportFixture) DoWithTLS(req *http.Request, _ string, 
 // defaults, and IDs must be sorted from complete names.
 func TestJevModelSyncUsesNames(t *testing.T) {
 	service := &ModelCatalogue{Options: upstreamModelSyncTestConfig()}
-	value := &providercore.Record{Platform: providercore.PlatformJev, Type: providercore.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "test"}}
+	value := &providercore.Record{Platform: capability.PlatformJev, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "test"}}
 	request, err := service.buildUpstreamModelsRequest(context.Background(), value)
 	require.NoError(t, err)
 	require.Equal(t, "https://api.typesafe.ai/v1/models", request.URL.String())

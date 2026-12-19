@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/modeldisplay"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/modeltrace"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -63,7 +64,7 @@ func (h *ModelsHandler) serveGeminiModels(c *gin.Context, single bool) {
 		WriteGoogleError(c, http.StatusServiceUnavailable, err.Error())
 		return
 	}
-	models := make([]GeminiModel, 0, len(list.items))
+	models := make([]modeldisplay.GeminiModel, 0, len(list.items))
 	for _, item := range list.items {
 		model := h.catalog.GeminiModel(item.target.ID, query.platform == capability.PlatformAntigravity)
 		model.Name = "models/" + item.id
@@ -80,7 +81,7 @@ func (h *ModelsHandler) serveGeminiModels(c *gin.Context, single bool) {
 		WriteGoogleError(c, http.StatusNotFound, "Model is not available in this group")
 		return
 	}
-	c.JSON(http.StatusOK, GeminiModelsList{Models: models})
+	c.JSON(http.StatusOK, modeldisplay.GeminiModelsList{Models: models})
 }
 
 // validGeminiResource restricts public URL segments only. JSON model names

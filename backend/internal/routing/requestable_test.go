@@ -39,31 +39,31 @@ func TestModelSupportsClientProtocol_CatalogDrivenAndFailClosed(t *testing.T) {
 		name     string
 		platform string
 		model    string
-		proto    capability.ProtocolID
+		proto    protocol.ProtocolID
 		attrs    modelcatalog.Attributes
 		want     bool
 	}{
-		{"non-openai embedding accepted", capability.PlatformGemini, "gemini-embedding-001", capability.ProtocolEmbeddings, embedAttrs, true},
-		{"embedding rejected on chat", capability.PlatformOpenAI, "text-embedding-3-small", capability.ProtocolOpenAIChatCompletions, embedAttrs, false},
-		{"chat rejected on embeddings", capability.PlatformOpenAI, "gpt-5.4", capability.ProtocolEmbeddings, chatAttrs, false},
-		{"prefix-only unknown rejected on embeddings", capability.PlatformOpenAI, "text-embedding-custom", capability.ProtocolEmbeddings, modelcatalog.Attributes{}, false},
-		{"chat rejected on video", capability.PlatformGrok, "grok-4", capability.ProtocolVideosGenerations, chatAttrs, false},
-		{"chat rejected on tts", capability.PlatformGrok, "grok-4", capability.ProtocolTTS, chatAttrs, false},
-		{"chat rejected on stt", capability.PlatformGrok, "grok-4", capability.ProtocolSTT, chatAttrs, false},
-		{"chat rejected on realtime", capability.PlatformGrok, "grok-4", capability.ProtocolVoiceRealtime, chatAttrs, false},
-		{"chat rejected on custom voices", capability.PlatformGrok, "grok-4", capability.ProtocolCustomVoices, chatAttrs, false},
-		{"chat rejected on web search", capability.PlatformGrok, "grok-4", capability.ProtocolWebSearch, chatAttrs, false},
-		{"video generate allowed", capability.PlatformGrok, "grok-imagine-video", capability.ProtocolVideosGenerations, videoAttrs, true},
-		{"video edit allowed", capability.PlatformGrok, "grok-imagine-video", capability.ProtocolVideosEdits, videoAttrs, true},
-		{"video extend rejected when undeclared", capability.PlatformGrok, "grok-imagine-video", capability.ProtocolVideosExtensions, videoAttrs, false},
-		{"video rejected on chat", capability.PlatformGrok, "grok-imagine-video", capability.ProtocolOpenAIChatCompletions, videoAttrs, false},
-		{"tts allowed", capability.PlatformGrok, "grok-tts", capability.ProtocolTTS, ttsAttrs, true},
-		{"stt allowed", capability.PlatformGrok, "grok-voice-transcribe-2.0", capability.ProtocolSTT, sttAttrs, true},
-		{"realtime allowed", capability.PlatformGrok, "grok-voice-3.0", capability.ProtocolVoiceRealtime, realtimeAttrs, true},
-		{"image-only rejected on grok responses", capability.PlatformGrok, "grok-imagine-image", capability.ProtocolOpenAIResponses, imageAttrs, false},
-		{"image-only allowed on openai responses", capability.PlatformOpenAI, "gpt-image-2", capability.ProtocolOpenAIResponses, imageAttrs, true},
-		{"unknown model allowed on chat", capability.PlatformOpenAI, "custom-chat", capability.ProtocolOpenAIChatCompletions, modelcatalog.Attributes{}, true},
-		{"unknown protocol fails closed", capability.PlatformOpenAI, "gpt-5.4", capability.ProtocolID("future_unknown_protocol"), chatAttrs, false},
+		{"non-openai embedding accepted", capability.PlatformGemini, "gemini-embedding-001", protocol.ProtocolEmbeddings, embedAttrs, true},
+		{"embedding rejected on chat", capability.PlatformOpenAI, "text-embedding-3-small", protocol.ProtocolOpenAIChatCompletions, embedAttrs, false},
+		{"chat rejected on embeddings", capability.PlatformOpenAI, "gpt-5.4", protocol.ProtocolEmbeddings, chatAttrs, false},
+		{"prefix-only unknown rejected on embeddings", capability.PlatformOpenAI, "text-embedding-custom", protocol.ProtocolEmbeddings, modelcatalog.Attributes{}, false},
+		{"chat rejected on video", capability.PlatformGrok, "grok-4", protocol.ProtocolVideosGenerations, chatAttrs, false},
+		{"chat rejected on tts", capability.PlatformGrok, "grok-4", protocol.ProtocolTTS, chatAttrs, false},
+		{"chat rejected on stt", capability.PlatformGrok, "grok-4", protocol.ProtocolSTT, chatAttrs, false},
+		{"chat rejected on realtime", capability.PlatformGrok, "grok-4", protocol.ProtocolVoiceRealtime, chatAttrs, false},
+		{"chat rejected on custom voices", capability.PlatformGrok, "grok-4", protocol.ProtocolCustomVoices, chatAttrs, false},
+		{"chat rejected on web search", capability.PlatformGrok, "grok-4", protocol.ProtocolWebSearch, chatAttrs, false},
+		{"video generate allowed", capability.PlatformGrok, "grok-imagine-video", protocol.ProtocolVideosGenerations, videoAttrs, true},
+		{"video edit allowed", capability.PlatformGrok, "grok-imagine-video", protocol.ProtocolVideosEdits, videoAttrs, true},
+		{"video extend rejected when undeclared", capability.PlatformGrok, "grok-imagine-video", protocol.ProtocolVideosExtensions, videoAttrs, false},
+		{"video rejected on chat", capability.PlatformGrok, "grok-imagine-video", protocol.ProtocolOpenAIChatCompletions, videoAttrs, false},
+		{"tts allowed", capability.PlatformGrok, "grok-tts", protocol.ProtocolTTS, ttsAttrs, true},
+		{"stt allowed", capability.PlatformGrok, "grok-voice-transcribe-2.0", protocol.ProtocolSTT, sttAttrs, true},
+		{"realtime allowed", capability.PlatformGrok, "grok-voice-3.0", protocol.ProtocolVoiceRealtime, realtimeAttrs, true},
+		{"image-only rejected on grok responses", capability.PlatformGrok, "grok-imagine-image", protocol.ProtocolOpenAIResponses, imageAttrs, false},
+		{"image-only allowed on openai responses", capability.PlatformOpenAI, "gpt-image-2", protocol.ProtocolOpenAIResponses, imageAttrs, true},
+		{"unknown model allowed on chat", capability.PlatformOpenAI, "custom-chat", protocol.ProtocolOpenAIChatCompletions, modelcatalog.Attributes{}, true},
+		{"unknown protocol fails closed", capability.PlatformOpenAI, "gpt-5.4", protocol.ProtocolID("future_unknown_protocol"), chatAttrs, false},
 	}
 
 	for _, tc := range cases {

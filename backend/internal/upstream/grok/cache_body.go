@@ -8,6 +8,8 @@ import (
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
+
+	protocolgrok "github.com/TokenFlux/TokenRouter/internal/protocol/grok"
 )
 
 // cache_body.go applies Grok cache identities and prepares native search
@@ -31,7 +33,6 @@ import (
 const (
 	grokFreeCacheNativeToolsJSON    = `[{"type":"web_search"},{"type":"x_search"}]` // native search tool declarations
 	grokFreeCacheDisabledToolChoice = "none"                                        // disabled tool selection value
-	grokConversationIDHeader        = "X-Grok-Conv-Id"                              // Chat session routing header
 )
 
 // claudeCodeSessionSuffixPattern extracts lowercase hex-and-hyphen session suffixes
@@ -317,10 +318,10 @@ func ApplyGrokCacheHeaders(headers http.Header, identity string) {
 	}
 	identity = strings.TrimSpace(identity)
 	if identity == "" {
-		headers.Del(grokConversationIDHeader)
+		headers.Del(protocolgrok.ConversationIDHeader)
 		return
 	}
-	headers.Set(grokConversationIDHeader, identity)
+	headers.Set(protocolgrok.ConversationIDHeader, identity)
 }
 
 // StripGrokChatPromptCacheKey removes a Responses prompt_cache_key from a

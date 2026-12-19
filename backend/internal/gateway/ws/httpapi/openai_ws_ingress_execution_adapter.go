@@ -15,10 +15,12 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -152,9 +154,9 @@ func (s *OpenAIWebSocketExecutor) executeWSIngressAdapter(
 		}
 	}
 	debugEnabled := gatewayprovider.IsOpenAIWSModeDebugEnabled()
-	isCodexCLI := openai.IsCodexOfficialClientByHeaders(c.GetHeader("User-Agent"), c.GetHeader("originator")) || (s.Options != nil && s.Requests.Options.ForceCLI)
+	isCodexCLI := clientmeta.IsCodexOfficialClientByHeaders(c.GetHeader("User-Agent"), c.GetHeader("originator")) || (s.Options != nil && s.Requests.Options.ForceCLI)
 
-	state := &gatewayws.IngressState{TurnState: strings.TrimSpace(c.GetHeader(openAIWSTurnStateHeader))}
+	state := &gatewayws.IngressState{TurnState: strings.TrimSpace(c.GetHeader(protocolopenai.CodexTurnStateHeader))}
 
 	decoder := hooks.UsageDecoder(isCodexCLI)
 	normalizer := &gatewayws.RequestNormalizer{
@@ -240,7 +242,7 @@ func (s *OpenAIWebSocketExecutor) executeWSIngressAdapter(
 			wsDecision,
 			isCodexCLI,
 			state.TurnState,
-			strings.TrimSpace(c.GetHeader(openai.WSTurnMetadataHeader)),
+			strings.TrimSpace(c.GetHeader(clientmeta.CodexTurnMetadataHeader)),
 			firstPayload.PromptCacheKey,
 			firstRoutingFields[0].String(),
 			firstRoutingFields[1].String(),
@@ -380,7 +382,7 @@ func (s *OpenAIWebSocketExecutor) executeWSIngressAdapter(
 		connID := strings.TrimSpace(lease.ConnID())
 		// Handshake state belongs to the newly acquired connection. Publish it to
 		// session affinity and cloned future headers before any subsequent acquisition.
-		if handshakeTurnState := strings.TrimSpace(lease.HandshakeHeader(openAIWSTurnStateHeader)); handshakeTurnState != "" {
+		if handshakeTurnState := strings.TrimSpace(lease.HandshakeHeader(protocolopenai.CodexTurnStateHeader)); handshakeTurnState != "" {
 			state.TurnState = handshakeTurnState
 			if stateStore != nil && state.SessionHash != "" {
 				stateStore.BindSessionTurnState(groupID, state.SessionHash, handshakeTurnState, s.Selection.SessionStickyTTL())
@@ -389,7 +391,7 @@ func (s *OpenAIWebSocketExecutor) executeWSIngressAdapter(
 			if updatedHeaders == nil {
 				updatedHeaders = make(http.Header)
 			}
-			updatedHeaders.Set(openAIWSTurnStateHeader, handshakeTurnState)
+			updatedHeaders.Set(protocolopenai.CodexTurnStateHeader, handshakeTurnState)
 			baseAcquireReq.Headers = updatedHeaders
 		}
 		gatewayprovider.LogOpenAIWSModeInfo(
@@ -439,7 +441,7 @@ func (s *OpenAIWebSocketExecutor) executeWSIngressAdapter(
 		},
 		SetStateFn: func(turnState, sessionHash string) {
 			if turnState != "" && c != nil && c.Request != nil {
-				c.Request.Header.Set(openAIWSTurnStateHeader, turnState)
+				c.Request.Header.Set(protocolopenai.CodexTurnStateHeader, turnState)
 			}
 			if c != nil && sessionHash != "" {
 				c.Set(gatewayhttp.OpenAIWSIngressLineageContextKey, sessionHash)
@@ -493,7 +495,7 @@ func (s *OpenAIWebSocketExecutor) executeWSIngressAdapter(
 		UpdateHeadersFn: func(nextPayload gatewayws.ClientPayload, turnState string) {
 			nextRoutingFields := gjson.GetManyBytes(nextPayload.PayloadRaw, "model", "service_tier")
 			if nextPayload.PromptCacheKey != "" {
-				updatedHeaders, _, err := s.buildOpenAIWSHeaders(ctx, c, provider, token, wsDecision, isCodexCLI, turnState, strings.TrimSpace(c.GetHeader(openai.WSTurnMetadataHeader)), nextPayload.PromptCacheKey, nextRoutingFields[0].String(), nextRoutingFields[1].String(), tlsRouterMatch)
+				updatedHeaders, _, err := s.buildOpenAIWSHeaders(ctx, c, provider, token, wsDecision, isCodexCLI, turnState, strings.TrimSpace(c.GetHeader(clientmeta.CodexTurnMetadataHeader)), nextPayload.PromptCacheKey, nextRoutingFields[0].String(), nextRoutingFields[1].String(), tlsRouterMatch)
 				// Keep prior handshake headers if identity rebuilding fails, while the
 				// routing hint below still follows this accepted frame's model and tier.
 				if err != nil {
@@ -537,13 +539,13 @@ func responsesWSHTTPBridgeAllowed(c *gin.Context, provider *gatewayprovider.Exec
 	value := provider.View().RoutingSnapshot().Protocols()
 	// Query conversion using a copied protocol list; retaining the native WS
 	// entry here would select WS before the group's HTTP fallback is considered.
-	value.Enabled = slices.DeleteFunc(slices.Clone(value.Enabled), func(id capability.ProtocolID) bool { return id == capability.ProtocolResponsesWebSocket })
-	var fallbacks map[capability.ProtocolID][]capability.ProtocolID
+	value.Enabled = slices.DeleteFunc(slices.Clone(value.Enabled), func(id protocol.ProtocolID) bool { return id == protocol.ProtocolResponsesWebSocket })
+	var fallbacks map[protocol.ProtocolID][]protocol.ProtocolID
 	if key.Group != nil {
 		fallbacks = key.Group.ProtocolFallbacks
 	}
-	target, ok := capability.ResolveRoute(value, capability.ProtocolResponsesWebSocket, fallbacks)
-	return ok && target == capability.ProtocolOpenAIResponses
+	target, ok := capability.ResolveRoute(value, protocol.ProtocolResponsesWebSocket, fallbacks)
+	return ok && target == protocol.ProtocolOpenAIResponses
 }
 
 // activeCodexFingerprintMode returns the configured fingerprint mode only when

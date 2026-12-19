@@ -5,6 +5,7 @@ import (
 	"time"
 
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // openai_token_values.go builds OpenAI credential maps from OAuth exchanges
@@ -130,8 +131,8 @@ func BuildOpenAIProviderCredentials(tokenInfo *OpenAITokenInfo) map[string]any {
 	}
 	// Canonical PAT metadata supplies an authoritative boolean, including false,
 	// while other results add only a true flag and permit an omitted value to survive merging.
-	if tokenInfo.AuthMode == OpenAIAuthModePersonalAccessToken {
-		creds[OpenAIAuthModeCredentialKey] = OpenAIAuthModePersonalAccessToken
+	if tokenInfo.AuthMode == capability.OpenAIAuthModePersonalAccessToken {
+		creds[OpenAIAuthModeCredentialKey] = capability.OpenAIAuthModePersonalAccessToken
 		creds[OpenAIAuthModeLegacyCredentialKey] = "personal_access_token"
 		creds["token_type"] = "Bearer"
 		creds["chatgpt_account_is_fedramp"] = tokenInfo.ChatGPTAccountFedRAMP
@@ -149,7 +150,7 @@ func BuildOpenAIProviderCredentials(tokenInfo *OpenAITokenInfo) map[string]any {
 func OpenAIPATTokenInfo(accessToken string, whoami *wire.PATWhoamiResponse) *OpenAITokenInfo {
 	return &OpenAITokenInfo{
 		AccessToken:           accessToken,
-		AuthMode:              OpenAIAuthModePersonalAccessToken,
+		AuthMode:              capability.OpenAIAuthModePersonalAccessToken,
 		Email:                 strings.TrimSpace(whoami.Email),
 		ChatGPTAccountID:      strings.TrimSpace(whoami.ChatGPTAccountID),
 		ChatGPTUserID:         strings.TrimSpace(whoami.ChatGPTUserID),

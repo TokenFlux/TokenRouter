@@ -37,24 +37,6 @@ const (
 // endpoint prefix.
 type Client struct{ BaseURL string } // BaseURL is the account API endpoint prefix.
 
-type (
-	// LoadCodeAssistRequest carries project hints and client metadata for account
-	// discovery.
-	LoadCodeAssistRequest = wire.LoadCodeAssistRequest
-	// LoadCodeAssistResponse describes account tiers, ineligible tiers, and the
-	// discovered companion project.
-	LoadCodeAssistResponse = wire.LoadCodeAssistResponse
-)
-
-type (
-	// OnboardUserRequest carries the selected tier, optional project ID, and
-	// client metadata for enrollment.
-	OnboardUserRequest = wire.OnboardUserRequest
-	// OnboardUserResponse represents onboarding completion and its optional
-	// companion project result.
-	OnboardUserResponse = wire.OnboardUserResponse
-)
-
 // NewClient creates a Code Assist client using the Gemini CLI API endpoint.
 func NewClient() *Client { return &Client{BaseURL: google.CodeAssistBaseURL} }
 

@@ -110,7 +110,7 @@ func (a ProtocolTarget) BaseURL() string {
 			return a.GetTextAPIKeyProtocolBaseURL(APIProtocolResponses)
 		}
 	case protocolcore.ProtocolDeepSeekSearch, protocolcore.ProtocolDeepSeekFetch, protocolcore.ProtocolDeepSeekOCR, protocolcore.ProtocolDeepSeekTTS, protocolcore.ProtocolDeepSeekASR, protocolcore.ProtocolAlphaSearch:
-		if a.Platform == PlatformDeepseek {
+		if a.Platform == capability.PlatformDeepseek {
 			return a.DeepSeekToolsBaseURL()
 		}
 	}
@@ -128,7 +128,7 @@ func (a ProtocolTarget) BaseURL() string {
 // enabled text slots fall back to customized base_url or saved slot values
 // before DefaultDeepseekBaseURL.
 func (a ProtocolTarget) DeepSeekToolsBaseURL() string {
-	if a.Record == nil || a.Platform != PlatformDeepseek {
+	if a.Record == nil || a.Platform != capability.PlatformDeepseek {
 		return ""
 	}
 	enabled := a.UpstreamProtocols()

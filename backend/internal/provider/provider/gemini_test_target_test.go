@@ -12,6 +12,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // Gemini's test target selects four authentication routes while using one event
@@ -45,14 +46,14 @@ func TestGeminiProviderTestNativeCredentialRoutes(t *testing.T) {
 		bearer  string // expected bearer authorization header
 		apiKey  string // expected API-key header value
 	}{
-		{name: "api_key", kind: provider.ProviderTypeAPIKey, path: "/v1beta/models/gemini-2.5-flash:streamGenerateContent", apiKey: "test-key"},
-		{name: "oauth_studio", kind: provider.ProviderTypeOAuth, path: "/v1beta/models/gemini-2.5-flash:streamGenerateContent", bearer: "Bearer test-token"},
-		{name: "oauth_codeassist", kind: provider.ProviderTypeOAuth, project: "test-project", path: "/v1internal:streamGenerateContent", bearer: "Bearer test-token"},
-		{name: "service_account", kind: provider.ProviderTypeServiceAccount, project: "test-project", path: "/v1/projects/test-project/locations/us-central1/publishers/google/models/gemini-2.5-flash:streamGenerateContent", bearer: "Bearer vertex-token"},
+		{name: "api_key", kind: capability.ProviderTypeAPIKey, path: "/v1beta/models/gemini-2.5-flash:streamGenerateContent", apiKey: "test-key"},
+		{name: "oauth_studio", kind: capability.ProviderTypeOAuth, path: "/v1beta/models/gemini-2.5-flash:streamGenerateContent", bearer: "Bearer test-token"},
+		{name: "oauth_codeassist", kind: capability.ProviderTypeOAuth, project: "test-project", path: "/v1internal:streamGenerateContent", bearer: "Bearer test-token"},
+		{name: "service_account", kind: capability.ProviderTypeServiceAccount, project: "test-project", path: "/v1/projects/test-project/locations/us-central1/publishers/google/models/gemini-2.5-flash:streamGenerateContent", bearer: "Bearer vertex-token"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			value := &provider.Record{ID: 7, Platform: provider.PlatformGemini, Type: test.kind, Credentials: map[string]any{"api_key": "test-key", "access_token": "test-token", "expires_at": time.Now().Add(time.Hour).Format(time.RFC3339), "project_id": test.project}}
+			value := &provider.Record{ID: 7, Platform: capability.PlatformGemini, Type: test.kind, Credentials: map[string]any{"api_key": "test-key", "access_token": "test-token", "expires_at": time.Now().Add(time.Hour).Format(time.RFC3339), "project_id": test.project}}
 			transport := &geminiTestTransportFixture{}
 			executor := &GeminiProviderTest{Transport: transport, Tokens: &provider.GeminiTokenSource{Options: provider.GeminiTokenOptions{Vertex: func(context.Context, *provider.Record) (string, error) { return "vertex-token", nil }}}, ValidateURL: func(raw string) (string, error) { return raw, nil }}
 			sink := &geminiTestSinkFixture{}

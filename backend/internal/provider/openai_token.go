@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // openai_token.go selects OpenAI access tokens through cache lookup, refresh
@@ -144,7 +146,7 @@ func (p *OpenAITokenSource) GetAccessToken(ctx context.Context, provider *Record
 	if provider == nil {
 		return "", errors.New("provider is nil")
 	}
-	if provider.Platform != PlatformOpenAI || provider.Type != ProviderTypeOAuth {
+	if provider.Platform != capability.PlatformOpenAI || provider.Type != capability.ProviderTypeOAuth {
 		return "", errors.New("not an openai oauth provider")
 	}
 

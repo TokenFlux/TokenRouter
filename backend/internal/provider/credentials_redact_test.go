@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // A redacted administrator credential object leaves secret keys absent while
@@ -28,7 +30,7 @@ func TestSanitizeStoredCredentials_StripsEphemeralSSOSecrets(t *testing.T) {
 		"cookie":            "jar",
 		"base_url":          "https://api.x.ai",
 	}
-	out := SanitizeStoredCredentials(PlatformGrok, creds)
+	out := SanitizeStoredCredentials(capability.PlatformGrok, creds)
 	require.Equal(t, "at", out["access_token"])
 	require.Equal(t, "rt", out["refresh_token"])
 	require.Equal(t, "https://api.x.ai", out["base_url"])
@@ -46,7 +48,7 @@ func TestSanitizeStoredCredentials_StripsEphemeralSSOSecrets(t *testing.T) {
 func TestSanitizeStoredCredentials_AlwaysStripsCookie(t *testing.T) {
 	// Bulk updates may omit the platform, but cookies must still be removed before
 	// storage.
-	for _, platform := range []string{PlatformOpenAI, PlatformGrok, ""} {
+	for _, platform := range []string{capability.PlatformOpenAI, capability.PlatformGrok, ""} {
 		creds := map[string]any{
 			"cookie":   "session",
 			"password": "x",
@@ -63,7 +65,7 @@ func TestSanitizeStoredCredentials_AlwaysStripsCookie(t *testing.T) {
 // storage sanitizer. The result remains nil, allowing absent credentials to
 // pass through cleanup as an absent object.
 func TestSanitizeStoredCredentials_NilSafe(t *testing.T) {
-	require.Nil(t, SanitizeStoredCredentials(PlatformGrok, nil))
+	require.Nil(t, SanitizeStoredCredentials(capability.PlatformGrok, nil))
 }
 
 // TestMergePreservingSensitiveCreds_PreservesSensitiveWhenIncomingMissing

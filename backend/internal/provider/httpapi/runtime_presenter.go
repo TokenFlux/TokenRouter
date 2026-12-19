@@ -18,9 +18,9 @@ type ProviderWithConcurrency struct {
 	// CurrentRPM retain pointers or slice storage from the loaded RuntimeStatus.
 	// Callers keep all five observations stable until response encoding finishes.
 	// optional filter-pool scheduler score
-	SchedulerScore *ProviderSchedulerScore `json:"scheduler_score,omitempty"`
+	SchedulerScore *providercore.ProviderSchedulerScore `json:"scheduler_score,omitempty"`
 	// optional per-group scheduler scores
-	SchedulerScores []ProviderSchedulerGroupScore `json:"scheduler_scores,omitempty"`
+	SchedulerScores []providercore.ProviderSchedulerGroupScore `json:"scheduler_scores,omitempty"`
 	// CurrentWindowCost, ActiveSessions and CurrentRPM appear when the runtime use
 	// case obtains their configured Anthropic OAuth or Setup Token observations.
 	// Missing optional observations remain omitted in JSON.
@@ -28,17 +28,6 @@ type ProviderWithConcurrency struct {
 	ActiveSessions    *int     `json:"active_sessions,omitempty"`     // current active session count
 	CurrentRPM        *int     `json:"current_rpm,omitempty"`         // current counted requests per minute
 }
-
-// Provider use cases calculate these scheduler observations before the
-// presenter borrows them for administrator JSON output, with no further scoring.
-type (
-	// ProviderSchedulerScore is the provider use case's filter-pool scheduling
-	// observation, reused here for administrator response encoding.
-	ProviderSchedulerScore = providercore.ProviderSchedulerScore
-	// ProviderSchedulerGroupScore is the provider use case's group-specific
-	// scheduling observation, reused here for administrator response encoding.
-	ProviderSchedulerGroupScore = providercore.ProviderSchedulerGroupScore
-)
 
 // RuntimePresenter reads runtime status and optional Ollama usage.
 type RuntimePresenter struct {

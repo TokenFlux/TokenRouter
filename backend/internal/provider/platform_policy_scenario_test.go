@@ -5,7 +5,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // platform_policy_scenario_test.go checks platform declarations through the
@@ -26,23 +28,23 @@ func TestPlatformPolicyModes(t *testing.T) {
 		adapter  string // expected fixed usage adapter
 		rejected bool   // mode cannot be saved
 	}{
-		{PlatformKimi, ProviderModePayG, DefaultKimiPayGBaseURL, DefaultKimiPayGAnthropicBaseURL, UpstreamUsageAdapterKimiBalance, false},
-		{PlatformKimi, ProviderModeCoding, DefaultKimiCodingBaseURL, DefaultKimiCodingAnthropicBaseURL, UpstreamUsageAdapterKimiCoding, false},
-		{PlatformZhipu, ProviderModePayG, DefaultZhipuPayGBaseURL, DefaultZhipuAnthropicBaseURL, "", false},
-		{PlatformZhipu, ProviderModeCoding, DefaultZhipuCodingBaseURL, DefaultZhipuAnthropicBaseURL, UpstreamUsageAdapterZhipuCoding, false},
-		{PlatformDeepseek, ProviderModePayG, DefaultDeepseekBaseURL, DefaultDeepseekAnthropicBaseURL, UpstreamUsageAdapterDeepseekBalance, false},
-		{PlatformDeepseek, ProviderModeCoding, DefaultDeepseekBaseURL, DefaultDeepseekAnthropicBaseURL, "", true},
-		{PlatformMinimax, ProviderModePayG, DefaultMinimaxBaseURL, DefaultMinimaxAnthropicBaseURL, "", false},
-		{PlatformMinimax, ProviderModeCoding, DefaultMinimaxBaseURL, DefaultMinimaxAnthropicBaseURL, UpstreamUsageAdapterMinimaxCoding, false},
+		{capability.PlatformKimi, ProviderModePayG, DefaultKimiPayGBaseURL, DefaultKimiPayGAnthropicBaseURL, usageview.UpstreamUsageAdapterKimiBalance, false},
+		{capability.PlatformKimi, ProviderModeCoding, DefaultKimiCodingBaseURL, DefaultKimiCodingAnthropicBaseURL, usageview.UpstreamUsageAdapterKimiCoding, false},
+		{capability.PlatformZhipu, ProviderModePayG, DefaultZhipuPayGBaseURL, DefaultZhipuAnthropicBaseURL, "", false},
+		{capability.PlatformZhipu, ProviderModeCoding, DefaultZhipuCodingBaseURL, DefaultZhipuAnthropicBaseURL, usageview.UpstreamUsageAdapterZhipuCoding, false},
+		{capability.PlatformDeepseek, ProviderModePayG, DefaultDeepseekBaseURL, DefaultDeepseekAnthropicBaseURL, usageview.UpstreamUsageAdapterDeepseekBalance, false},
+		{capability.PlatformDeepseek, ProviderModeCoding, DefaultDeepseekBaseURL, DefaultDeepseekAnthropicBaseURL, "", true},
+		{capability.PlatformMinimax, ProviderModePayG, DefaultMinimaxBaseURL, DefaultMinimaxAnthropicBaseURL, "", false},
+		{capability.PlatformMinimax, ProviderModeCoding, DefaultMinimaxBaseURL, DefaultMinimaxAnthropicBaseURL, usageview.UpstreamUsageAdapterMinimaxCoding, false},
 	}
 	for _, test := range cases {
 		t.Run(test.platform+"/"+test.mode, func(t *testing.T) {
-			record := &Record{Platform: test.platform, Type: ProviderTypeAPIKey, Credentials: map[string]any{
+			record := &Record{Platform: test.platform, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{
 				"provider_mode":      test.mode,
-				UpstreamProtocolsKey: []string{string(capability.ProtocolAnthropicMessages), string(capability.ProtocolOpenAIChatCompletions)},
+				UpstreamProtocolsKey: []string{string(protocol.ProtocolAnthropicMessages), string(protocol.ProtocolOpenAIChatCompletions)},
 			}}
 			require.Equal(t, test.chat, record.OpenAIBaseURL(true))
-			require.Equal(t, test.messages, (ProtocolTarget{Record: record, Protocol: capability.ProtocolAnthropicMessages}).BaseURL())
+			require.Equal(t, test.messages, (ProtocolTarget{Record: record, Protocol: protocol.ProtocolAnthropicMessages}).BaseURL())
 			adapter, fixed := PlatformUsageAdapter(record)
 			require.True(t, fixed)
 			require.Equal(t, test.adapter, adapter)
@@ -71,19 +73,19 @@ func TestPlatformPoliciesDoNotInferUnrelatedCapabilities(t *testing.T) {
 		countForbidden  bool   // forbidden failures use counters
 		explicitPricing bool   // Claude aliases require configured prices
 	}{
-		{PlatformKimi, true, true, true, true, true, true},
-		{PlatformDeepseek, true, true, true, true, true, true},
-		{PlatformZhipu, false, false, true, true, true, true},
-		{PlatformMinimax, true, true, true, true, true, true},
-		{PlatformOpenAI, true, false, false, false, true, false},
-		{PlatformOpenCode, true, false, false, false, false, false},
-		{PlatformAnthropic, false, false, false, false, false, false},
-		{PlatformGrok, true, false, false, false, false, false},
+		{capability.PlatformKimi, true, true, true, true, true, true},
+		{capability.PlatformDeepseek, true, true, true, true, true, true},
+		{capability.PlatformZhipu, false, false, true, true, true, true},
+		{capability.PlatformMinimax, true, true, true, true, true, true},
+		{capability.PlatformOpenAI, true, false, false, false, true, false},
+		{capability.PlatformOpenCode, true, false, false, false, false, false},
+		{capability.PlatformAnthropic, false, false, false, false, false, false},
+		{capability.PlatformGrok, true, false, false, false, false, false},
 		{"unknown", false, false, false, false, false, false},
 	}
 	for _, test := range cases {
 		t.Run(test.platform, func(t *testing.T) {
-			record := &Record{Platform: test.platform, Type: ProviderTypeAPIKey}
+			record := &Record{Platform: test.platform, Type: capability.ProviderTypeAPIKey}
 			require.Equal(t, test.nativeResponses, record.SupportsAPIKeyResponses())
 			require.Equal(t, test.stateless, record.RequiresStatelessResponses())
 			require.Equal(t, test.monitor, record.SupportsUsageMonitoring())

@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
@@ -39,7 +39,7 @@ func TestOpenAIConvertedResponsesAdapter_DialectAndCursorConversion(t *testing.T
 
 	dialect, err := adapter.ResolveResponsesDialect("gpt-5.4", []byte(`{"model":"claude-sonnet-4-5","messages":[{"role":"user","content":"hi"}]}`))
 	require.NoError(t, err)
-	require.True(t, dialect.Tools.Has(convert.ToolSupportHostedWebSearch))
+	require.True(t, dialect.Tools.Has(ir.ToolSupportHostedWebSearch))
 
 	chatBytes, err := adapter.ConvertCursorResponsesToChat([]byte(`{"model":"gpt-5.4","temperature":0.7,"top_p":0.8,"reasoning_effort":"high","input":[{"type":"message","role":"user","content":"cursor input"}]}`))
 	require.NoError(t, err)

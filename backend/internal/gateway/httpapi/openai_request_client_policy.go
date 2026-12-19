@@ -9,6 +9,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -230,5 +231,5 @@ func (s *OpenAIRequests) clientDetector() providercore.ClientRestrictionDetector
 	// startup emulation and the same official-client predicates used by
 	// configured services.
 	force := s != nil && s.Options.ForceCLI
-	return &providercore.CodexClientDetector{Options: providercore.CodexClientOptions{ForceCLI: force, OfficialUserAgent: openai.IsCodexOfficialClientRequestStrict, OfficialOriginator: openai.IsCodexOfficialClientOriginator, AllowedClients: openai.MatchAllowedClients}}
+	return &providercore.CodexClientDetector{Options: providercore.CodexClientOptions{ForceCLI: force, OfficialUserAgent: clientmeta.IsCodexOfficialClientRequestStrict, OfficialOriginator: clientmeta.IsCodexOfficialClientOriginator, AllowedClients: openai.MatchAllowedClients}}
 }

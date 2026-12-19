@@ -15,7 +15,6 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -25,7 +24,7 @@ import (
 // ConvertedRawChatPorts for Chat fallback runner unit tests.
 type fakeConvertedRawChatPorts struct {
 	profile         gatewayprovider.MessagesProfile // provider profile snapshot
-	dialect         convert.Dialect                 // target Chat dialect returned by ResolveChatDialect
+	dialect         ir.Dialect                      // target Chat dialect returned by ResolveChatDialect
 	mappedUpstream  string                          // model returned by UpstreamModel when non-empty
 	preparedCalls   int                             // count of PrepareModel invocations
 	grokUsageCalled bool                            // true if UpdateGrokUsage was invoked
@@ -94,17 +93,17 @@ func (f *fakeConvertedRawChatPorts) UpstreamModel(model string) string {
 // ResolveChatDialect returns f.dialect for convert.NewExchange during unit
 // tests. Empty ReasoningHistory fields default to HistoryToolTurns so Chat
 // tool-call turns retain plaintext reasoning across simulated multi-turn runs.
-func (f *fakeConvertedRawChatPorts) ResolveChatDialect(string, []byte) (convert.Dialect, error) {
+func (f *fakeConvertedRawChatPorts) ResolveChatDialect(string, []byte) (ir.Dialect, error) {
 	d := f.dialect
 	if d.ReasoningHistory == "" {
-		d.ReasoningHistory = convert.HistoryToolTurns
+		d.ReasoningHistory = ir.HistoryToolTurns
 	}
 	return d, nil
 }
 
 // ConversionRuntime returns a default Runtime for convert.Exchange test runs.
-func (f *fakeConvertedRawChatPorts) ConversionRuntime() convert.Runtime {
-	return convert.DefaultRuntime()
+func (f *fakeConvertedRawChatPorts) ConversionRuntime() ir.Runtime {
+	return ir.DefaultRuntime()
 }
 
 // MessagesEffortValue preserves explicit Anthropic "max" client effort when
@@ -260,7 +259,7 @@ func TestRunConvertedRawChat_MessagesPreservesPreStrippedEffortAndPreparesModel(
 
 	ports := &fakeConvertedRawChatPorts{
 		profile:        gatewayprovider.MessagesProfile{Profile: gatewayprovider.Profile{Platform: "zhipu", OpenAI: false}, ID: 12},
-		dialect:        convert.Dialect{StripEffort: true},
+		dialect:        ir.Dialect{StripEffort: true},
 		mappedUpstream: "glm-5-high",
 		resp: &http.Response{
 			StatusCode: http.StatusOK,
@@ -296,8 +295,8 @@ func TestRunConvertedRawChat_MessagesPreservesPreStrippedEffortAndPreparesModel(
 	disabledMaxReq := `{"model":"claude-sonnet-4-5","max_tokens":512,"stream":false,"thinking":{"type":"disabled"},"output_config":{"effort":"max"},"messages":[{"role":"user","content":"ping"}]}`
 	minPorts := &fakeConvertedRawChatPorts{
 		profile: gatewayprovider.MessagesProfile{Profile: gatewayprovider.Profile{Platform: "openai", OpenAI: true}, ID: 14},
-		dialect: convert.Dialect{
-			Reasoning: convert.ReasoningCapabilities{
+		dialect: ir.Dialect{
+			Reasoning: ir.ReasoningCapabilities{
 				ControlsKnown: true,
 				Efforts:       []string{"minimal", "low", "medium", "high"},
 			},

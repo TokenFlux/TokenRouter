@@ -9,6 +9,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // routes.go enumerates authorized image entry points and orders candidate
@@ -47,7 +48,7 @@ func OperationRoutes(platforms []string, operation string, allows func(protocol.
 			continue
 		}
 		first, second := images, protocol.ProtocolGeminiGenerateContent
-		if platform == PlatformGemini {
+		if platform == capability.PlatformGemini {
 			first, second = second, first
 		}
 		if allows == nil || allows(first) {
@@ -63,7 +64,7 @@ func OperationRoutes(platforms []string, operation string, allows func(protocol.
 // OperationsForGroup filters possible operations by group admission.
 func OperationsForGroup(explicit bool, allows func(protocol.ProtocolID) bool) map[string][]string {
 	out := make(map[string][]string)
-	for _, platform := range []string{PlatformOpenAI, PlatformGemini, PlatformGrok} {
+	for _, platform := range []string{capability.PlatformOpenAI, capability.PlatformGemini, capability.PlatformGrok} {
 		operations := OperationsForPlatform(platform)
 		if explicit {
 			operations = slices.DeleteFunc(operations, func(operation string) bool {
@@ -81,7 +82,7 @@ func OperationsForGroup(explicit bool, allows func(protocol.ProtocolID) bool) ma
 // platform-agnostic target before checking individual platforms in mixed groups.
 func ExecutionRoutes(ctx context.Context, task Task, groupModel, thinkingLevel string, allows func(protocol.ProtocolID) bool) []OperationRoute {
 	if task.FrameCount > 0 || OutputFormatFromMIME(task.ResponseMIMEType) == "gif" {
-		return OperationRoutes([]string{PlatformOpenAI}, task.Operation, func(source protocol.ProtocolID) bool {
+		return OperationRoutes([]string{capability.PlatformOpenAI}, task.Operation, func(source protocol.ProtocolID) bool {
 			return source != protocol.ProtocolGeminiGenerateContent && (allows == nil || allows(source))
 		})
 	}
@@ -89,7 +90,7 @@ func ExecutionRoutes(ctx context.Context, task Task, groupModel, thinkingLevel s
 	if session := routing.ModelAttributesFromContext(ctx); session != nil {
 		lookupPlatforms := []string{task.Platform, ""}
 		if strings.TrimSpace(task.Platform) == "" {
-			lookupPlatforms = []string{"", PlatformOpenAI, PlatformGemini, PlatformGrok}
+			lookupPlatforms = []string{"", capability.PlatformOpenAI, capability.PlatformGemini, capability.PlatformGrok}
 		}
 		for _, plat := range lookupPlatforms {
 			if resolved, err := session.Resolve(ctx, task.GroupID, modelrules.Target{Platform: plat, Model: groupModel}); err == nil {
@@ -113,7 +114,7 @@ func ExecutionRoutes(ctx context.Context, task Task, groupModel, thinkingLevel s
 // groups try a model family's native protocol first before cross-protocol relays.
 func PreferredPlatformsForModel(model, thinkingLevel string, hints ...string) []string {
 	if strings.TrimSpace(thinkingLevel) != "" {
-		return []string{PlatformGemini, PlatformOpenAI, PlatformGrok}
+		return []string{capability.PlatformGemini, capability.PlatformOpenAI, capability.PlatformGrok}
 	}
 	candidates := make([]string, 0, len(hints)+1)
 	candidates = append(candidates, hints...)
@@ -132,18 +133,18 @@ func PreferredPlatformsForModel(model, thinkingLevel string, hints ...string) []
 			strings.HasPrefix(lower, "google/"),
 			strings.HasPrefix(bare, "gemini-"),
 			strings.Contains(bare, "nano-banana"):
-			return []string{PlatformGemini, PlatformOpenAI, PlatformGrok}
+			return []string{capability.PlatformGemini, capability.PlatformOpenAI, capability.PlatformGrok}
 		case lower == "xai",
 			strings.HasPrefix(lower, "xai/"),
 			strings.HasPrefix(bare, "grok-"):
-			return []string{PlatformGrok, PlatformOpenAI, PlatformGemini}
+			return []string{capability.PlatformGrok, capability.PlatformOpenAI, capability.PlatformGemini}
 		case lower == "openai",
 			strings.HasPrefix(lower, "openai/"),
 			strings.HasPrefix(bare, "gpt-image-"),
 			strings.HasPrefix(bare, "chatgpt-image"),
 			strings.HasPrefix(bare, "dall-e-"):
-			return []string{PlatformOpenAI, PlatformGemini, PlatformGrok}
+			return []string{capability.PlatformOpenAI, capability.PlatformGemini, capability.PlatformGrok}
 		}
 	}
-	return []string{PlatformOpenAI, PlatformGemini, PlatformGrok}
+	return []string{capability.PlatformOpenAI, capability.PlatformGemini, capability.PlatformGrok}
 }

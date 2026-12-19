@@ -116,7 +116,7 @@ func TestIRResponsesClientToolMapStateAndBufferedRestoration(t *testing.T) {
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 
 	reqBody := []byte(`{"model":"gpt-5.4","tools":[{"type":"custom","name":"exec"},{"type":"tool_search","execution":"client"},{"type":"namespace","name":"db","tools":[{"type":"function","name":"query"}]}]}`)
-	_, toolMap, _, err := convert.AdaptResponsesTools(reqBody, convert.Dialect{Tools: ir.ToolSupportFunction}, nil)
+	_, toolMap, _, err := convert.AdaptResponsesTools(reqBody, ir.Dialect{Tools: ir.ToolSupportFunction}, nil)
 	require.NoError(t, err)
 	require.True(t, toolMap.HasRestorations())
 
@@ -187,7 +187,7 @@ func TestIRResponsesToolRestorationComposesWithCodexAliasAndNativeNamespace(t *t
 	require.Equal(t, 1, report.Lowered)
 
 	irReq := []byte(`{"model":"gpt-5.4","tools":[{"type":"custom","name":"exec"},{"type":"namespace","name":"nb","tools":[{"type":"function","name":"python__tokenrouter","parameters":{"type":"object"}}]}]}`)
-	_, toolMap, _, err := convert.AdaptResponsesTools(irReq, convert.Dialect{Tools: ir.ToolSupportFunction}, nil)
+	_, toolMap, _, err := convert.AdaptResponsesTools(irReq, ir.Dialect{Tools: ir.ToolSupportFunction}, nil)
 	require.NoError(t, err)
 	SetOpenAIResponsesClientToolMap(c, toolMap)
 

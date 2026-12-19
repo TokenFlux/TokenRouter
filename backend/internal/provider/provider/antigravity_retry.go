@@ -10,6 +10,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/antigravity"
 )
 
@@ -154,7 +155,7 @@ func (s *AntigravityRetry) Bind(p AntigravityRetryRequest) (*antigravity.RetryAd
 	}
 	input := antigravity.RetryInput{
 		Ctx: p.Context, Prefix: p.Prefix, ProviderID: value.ID, ProviderName: value.Name,
-		Native: value.Platform == provider.PlatformAntigravity, OveragesEnabled: value.IsOveragesEnabled(),
+		Native: value.Platform == capability.PlatformAntigravity, OveragesEnabled: value.IsOveragesEnabled(),
 		AccessToken: p.AccessToken, Action: p.Action, Body: p.Body, RequestedModel: p.RequestedModel,
 		CreditsExhausted: func() bool {
 			reset := value.ModelRateLimitResetAt(provider.CreditsExhaustedKey)
@@ -303,7 +304,7 @@ func (s *AntigravityRetry) applyPolicy(p AntigravityRetryRequest, status int, he
 // handling would otherwise consume this failure before ordinary smart retry.
 // The result requires at least one applicable key write, not every shared key.
 func (s *AntigravityRetry) modelLimitBeforePolicy(p AntigravityRetryRequest, status int, body []byte) bool {
-	if (status != http.StatusTooManyRequests && status != http.StatusServiceUnavailable) || p.Provider == nil || p.Provider.Platform != provider.PlatformAntigravity {
+	if (status != http.StatusTooManyRequests && status != http.StatusServiceUnavailable) || p.Provider == nil || p.Provider.Platform != capability.PlatformAntigravity {
 		return false
 	}
 	decision := antigravity.ClassifyAntigravitySmartRetry(true, body)

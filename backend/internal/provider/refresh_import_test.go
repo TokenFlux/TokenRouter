@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // An imported provider can remain disabled or errored while its supplied
@@ -80,7 +82,7 @@ func (s *importRefreshStore) UpdateOAuthCredentialsIfUnchanged(_ context.Context
 // newImportRefreshStore creates the active OpenAI fixture with an initial
 // refresh token.
 func newImportRefreshStore() *importRefreshStore {
-	return &importRefreshStore{current: &Record{ID: 1, Platform: PlatformOpenAI, Type: ProviderTypeOAuth, Status: StatusActive, Credentials: map[string]any{"refresh_token": "old"}}}
+	return &importRefreshStore{current: &Record{ID: 1, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Status: StatusActive, Credentials: map[string]any{"refresh_token": "old"}}}
 }
 
 // TestRefreshImportedPreservesExplicitStatusAndTokenVersion refreshes active,

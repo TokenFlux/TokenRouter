@@ -137,5 +137,5 @@ func (o Operation) IsImage() bool { return o == GenerateImage || o == EditImage 
 // Consult the upstream protocol because a resumed session can have been
 // admitted with a different client transport.
 func (p ExecutionPlan) ResponsesOverHTTP() bool {
-	return p.UpstreamProtocol == ProtocolOpenAIResponses
+	return p.UpstreamProtocol == protocol.ProtocolOpenAIResponses
 }

@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
@@ -24,49 +25,49 @@ func TestRecord_IsDeepSeekUserIDEnabled_DefaultsTrueAndRespectsOverride(t *testi
 	require.False(t, nilRecord.IsDeepSeekUserIDEnabled())
 
 	defaultRecord := &Record{
-		Platform: PlatformDeepseek,
-		Type:     ProviderTypeAPIKey,
+		Platform: capability.PlatformDeepseek,
+		Type:     capability.ProviderTypeAPIKey,
 	}
 	require.True(t, defaultRecord.IsDeepSeekUserIDEnabled())
 
 	emptyExtraRecord := &Record{
-		Platform: PlatformDeepseek,
-		Type:     ProviderTypeAPIKey,
+		Platform: capability.PlatformDeepseek,
+		Type:     capability.ProviderTypeAPIKey,
 		Extra:    map[string]any{},
 	}
 	require.True(t, emptyExtraRecord.IsDeepSeekUserIDEnabled())
 
 	explicitTrue := &Record{
-		Platform: PlatformDeepseek,
-		Type:     ProviderTypeAPIKey,
+		Platform: capability.PlatformDeepseek,
+		Type:     capability.ProviderTypeAPIKey,
 		Extra:    map[string]any{DeepSeekUserIDEnabledExtraKey: true},
 	}
 	require.True(t, explicitTrue.IsDeepSeekUserIDEnabled())
 
 	explicitFalse := &Record{
-		Platform: PlatformDeepseek,
-		Type:     ProviderTypeAPIKey,
+		Platform: capability.PlatformDeepseek,
+		Type:     capability.ProviderTypeAPIKey,
 		Extra:    map[string]any{DeepSeekUserIDEnabledExtraKey: false},
 	}
 	require.False(t, explicitFalse.IsDeepSeekUserIDEnabled())
 
 	malformedValue := &Record{
-		Platform: PlatformDeepseek,
-		Type:     ProviderTypeAPIKey,
+		Platform: capability.PlatformDeepseek,
+		Type:     capability.ProviderTypeAPIKey,
 		Extra:    map[string]any{DeepSeekUserIDEnabledExtraKey: "true"},
 	}
 	require.False(t, malformedValue.IsDeepSeekUserIDEnabled())
 
 	otherPlatform := &Record{
-		Platform: PlatformOpenAI,
-		Type:     ProviderTypeAPIKey,
+		Platform: capability.PlatformOpenAI,
+		Type:     capability.ProviderTypeAPIKey,
 		Extra:    map[string]any{DeepSeekUserIDEnabledExtraKey: true},
 	}
 	require.False(t, otherPlatform.IsDeepSeekUserIDEnabled())
 
 	wrongType := &Record{
-		Platform: PlatformDeepseek,
-		Type:     ProviderTypeOAuth,
+		Platform: capability.PlatformDeepseek,
+		Type:     capability.ProviderTypeOAuth,
 		Extra:    map[string]any{DeepSeekUserIDEnabledExtraKey: true},
 	}
 	require.False(t, wrongType.IsDeepSeekUserIDEnabled())
@@ -79,30 +80,30 @@ func TestRecord_IsDeepSeekUserIDEnabled_DefaultsTrueAndRespectsOverride(t *testi
 // non-boolean values or other platforms fail with a validation error.
 func TestValidateDeepSeekSettings_RejectsInvalidTypesAndTargets(t *testing.T) {
 	valid := &Record{
-		Platform: PlatformDeepseek,
-		Type:     ProviderTypeAPIKey,
+		Platform: capability.PlatformDeepseek,
+		Type:     capability.ProviderTypeAPIKey,
 		Credentials: map[string]any{
-			UpstreamProtocolsKey: []capability.ProtocolID{capability.ProtocolOpenAIChatCompletions},
+			UpstreamProtocolsKey: []protocol.ProtocolID{protocol.ProtocolOpenAIChatCompletions},
 		},
 		Extra: map[string]any{DeepSeekUserIDEnabledExtraKey: false},
 	}
 	require.NoError(t, NormalizeProviderProtocols(valid))
 
 	nonBool := &Record{
-		Platform: PlatformDeepseek,
-		Type:     ProviderTypeAPIKey,
+		Platform: capability.PlatformDeepseek,
+		Type:     capability.ProviderTypeAPIKey,
 		Credentials: map[string]any{
-			UpstreamProtocolsKey: []capability.ProtocolID{capability.ProtocolOpenAIChatCompletions},
+			UpstreamProtocolsKey: []protocol.ProtocolID{protocol.ProtocolOpenAIChatCompletions},
 		},
 		Extra: map[string]any{DeepSeekUserIDEnabledExtraKey: "false"},
 	}
 	require.Error(t, NormalizeProviderProtocols(nonBool))
 
 	nonDeepSeek := &Record{
-		Platform: PlatformOpenAI,
-		Type:     ProviderTypeAPIKey,
+		Platform: capability.PlatformOpenAI,
+		Type:     capability.ProviderTypeAPIKey,
 		Credentials: map[string]any{
-			UpstreamProtocolsKey: []capability.ProtocolID{capability.ProtocolOpenAIChatCompletions},
+			UpstreamProtocolsKey: []protocol.ProtocolID{protocol.ProtocolOpenAIChatCompletions},
 		},
 		Extra: map[string]any{DeepSeekUserIDEnabledExtraKey: false},
 	}
@@ -126,8 +127,8 @@ func TestValidateDeepSeekSettings_RejectsInvalidTypesAndTargets(t *testing.T) {
 func TestApplyConfigurationChange_PreservesDisabledDeepSeekUserIDWhenRequested(t *testing.T) {
 	current := &Record{
 		ID:       42,
-		Platform: PlatformDeepseek,
-		Type:     ProviderTypeAPIKey,
+		Platform: capability.PlatformDeepseek,
+		Type:     capability.ProviderTypeAPIKey,
 		Extra: map[string]any{
 			DeepSeekUserIDEnabledExtraKey: false,
 			"base_rpm":                    30,
@@ -135,8 +136,8 @@ func TestApplyConfigurationChange_PreservesDisabledDeepSeekUserIDWhenRequested(t
 	}
 	desired := &Record{
 		ID:       42,
-		Platform: PlatformDeepseek,
-		Type:     ProviderTypeAPIKey,
+		Platform: capability.PlatformDeepseek,
+		Type:     capability.ProviderTypeAPIKey,
 		Extra: map[string]any{
 			"base_rpm": 60,
 		},

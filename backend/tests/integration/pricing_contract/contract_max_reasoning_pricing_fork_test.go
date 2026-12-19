@@ -33,9 +33,9 @@ func TestMaxReasoningPricing_IntervalsAndBillingModes(t *testing.T) {
 	resolver := billingtestkit.PriceResolver(nil, bs)
 	for _, factor := range []float64{1, 1.5, 3} {
 		resolved := &pricing.ResolvedPricing{
-			Mode:        routing.BillingModeToken,
+			Mode:        pricing.BillingModeToken,
 			BasePricing: &pricing.ModelPricing{MaxReasoningEffortMultiplier: &factor},
-			Intervals: []routing.PricingInterval{{
+			Intervals: []pricing.PricingInterval{{
 				MinTokens: 0, InputPrice: testPtrFloat64(0.01), OutputPrice: testPtrFloat64(0.02),
 				CacheWritePrice: testPtrFloat64(0.03), CacheReadPrice: testPtrFloat64(0.001),
 			}},
@@ -62,7 +62,7 @@ func TestMaxReasoningPricing_IntervalsAndBillingModes(t *testing.T) {
 	// These resolved operation fixtures carry a default amount and no
 	// BasePricing record. Their totals check mode dispatch with the supplied
 	// max effort present.
-	for _, mode := range []routing.BillingMode{routing.BillingModePerRequest, routing.BillingModeImage, routing.BillingModeVideo} {
+	for _, mode := range []pricing.BillingMode{pricing.BillingModePerRequest, pricing.BillingModeImage, pricing.BillingModeVideo} {
 		cost, err := bs.CalculateCostUnified(billing.CostInput{
 			Model: "claude-fable-5-1", ReasoningEffort: "max",
 			RequestCount: 2, RateMultiplier: 2, Resolver: resolver,
@@ -79,8 +79,8 @@ func TestMaxReasoningPricing_IntervalsAndBillingModes(t *testing.T) {
 // then the historical catalog's threefold max-effort amount relative to xhigh.
 func TestMaxReasoningPricing_ProviderStatsPriority(t *testing.T) {
 	bs := newCalculator(nil)
-	pricingConfig := &routingtestkit.Configuration{ID: 1, Status: billing.StatusActive, ProviderStatsPricingRules: []routing.ProviderStatsPricingRule{{
-		GroupIDs: []int64{10}, Pricing: []routing.ModelPricingEntry{{Models: []string{"claude-fable-5-1"}, InputPrice: testPtrFloat64(0.01)}},
+	pricingConfig := &routingtestkit.Configuration{ID: 1, Status: billing.StatusActive, ProviderStatsPricingRules: []pricing.ProviderStatsPricingRule{{
+		GroupIDs: []int64{10}, Pricing: []pricing.ModelPricingEntry{{Models: []string{"claude-fable-5-1"}, InputPrice: testPtrFloat64(0.01)}},
 	}}}
 	cs := newTestPricingConfigServiceForStats(t, pricingConfig, 10, capability.PlatformAnthropic)
 	tokens := pricing.UsageTokens{InputTokens: 100}
@@ -127,6 +127,6 @@ func TestMaxReasoningPricing_OpenAIUsageUsesFinalEffort(t *testing.T) {
 // invalid token-pricing multiplier produces an error.
 func TestMaxReasoningPricing_RejectsInvalidMultipliers(t *testing.T) {
 	for _, factor := range []float64{0, -1, math.NaN(), math.Inf(1)} {
-		require.Error(t, routing.CheckBillingModeRequirements(routing.ModelPricingEntry{BillingMode: routing.BillingModeToken, MaxReasoningEffortMultiplier: &factor}))
+		require.Error(t, routing.CheckBillingModeRequirements(pricing.ModelPricingEntry{BillingMode: pricing.BillingModeToken, MaxReasoningEffortMultiplier: &factor}))
 	}
 }

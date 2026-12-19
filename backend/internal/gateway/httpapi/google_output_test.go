@@ -13,6 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
 
 // google_output_test.go verifies that GoogleOutput.ReadBody formats oversized
@@ -32,7 +33,7 @@ func TestGoogleOutputReadBodySelectsProtocolOversizeError(t *testing.T) {
 			source: "",
 			assert: func(t *testing.T, body []byte) {
 				require.Equal(t, int64(http.StatusBadGateway), gjson.GetBytes(body, "error.code").Int())
-				require.Equal(t, HTTPStatusToGoogleStatus(http.StatusBadGateway), gjson.GetBytes(body, "error.status").String())
+				require.Equal(t, httpx.HTTPStatusToGoogleStatus(http.StatusBadGateway), gjson.GetBytes(body, "error.status").String())
 			},
 		},
 		{
@@ -40,7 +41,7 @@ func TestGoogleOutputReadBodySelectsProtocolOversizeError(t *testing.T) {
 			source: protocol.ProtocolGeminiGenerateContent,
 			assert: func(t *testing.T, body []byte) {
 				require.Equal(t, int64(http.StatusBadGateway), gjson.GetBytes(body, "error.code").Int())
-				require.Equal(t, HTTPStatusToGoogleStatus(http.StatusBadGateway), gjson.GetBytes(body, "error.status").String())
+				require.Equal(t, httpx.HTTPStatusToGoogleStatus(http.StatusBadGateway), gjson.GetBytes(body, "error.status").String())
 			},
 		},
 		{

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // scheduling_threshold_eval.go evaluates provider scheduling thresholds
@@ -98,18 +99,18 @@ func EvaluateProviderSchedulingThreshold(provider *Record, thresholds map[string
 
 	var winner *SchedulingThresholdCandidate
 	switch decision.Platform {
-	case PlatformOpenAI:
+	case capability.PlatformOpenAI:
 		winner = pickLatestResetSchedulingCandidate(openAIThresholdCandidates(provider, now), threshold, now)
-	case PlatformAnthropic:
+	case capability.PlatformAnthropic:
 		winner = pickLatestResetSchedulingCandidate(anthropicThresholdCandidates(provider), threshold, now)
-	case PlatformGrok:
+	case capability.PlatformGrok:
 		winner = pickLatestResetSchedulingCandidate(grokThresholdCandidates(provider), threshold, now)
-	case PlatformKimi:
-		winner = pickLatestResetSchedulingCandidate(CodingPlanThresholdCandidates(provider, PlatformKimi), threshold, now)
-	case PlatformZhipu:
-		winner = pickLatestResetSchedulingCandidate(CodingPlanThresholdCandidates(provider, PlatformZhipu), threshold, now)
-	case PlatformMinimax:
-		winner = pickLatestResetSchedulingCandidate(CodingPlanThresholdCandidates(provider, PlatformMinimax), threshold, now)
+	case capability.PlatformKimi:
+		winner = pickLatestResetSchedulingCandidate(CodingPlanThresholdCandidates(provider, capability.PlatformKimi), threshold, now)
+	case capability.PlatformZhipu:
+		winner = pickLatestResetSchedulingCandidate(CodingPlanThresholdCandidates(provider, capability.PlatformZhipu), threshold, now)
+	case capability.PlatformMinimax:
+		winner = pickLatestResetSchedulingCandidate(CodingPlanThresholdCandidates(provider, capability.PlatformMinimax), threshold, now)
 	default:
 		return decision
 	}
@@ -138,12 +139,12 @@ func EvaluateProviderSchedulingThreshold(provider *Record, thresholds map[string
 // values; one hundred or greater disables this decision.
 func EvaluateAnthropicFableSchedulingThreshold(provider *Record, thresholds map[string]int, now time.Time) ProviderSchedulingThresholdDecision {
 	decision := ProviderSchedulingThresholdDecision{}
-	if provider == nil || !strings.EqualFold(strings.TrimSpace(provider.Platform), PlatformAnthropic) {
+	if provider == nil || !strings.EqualFold(strings.TrimSpace(provider.Platform), capability.PlatformAnthropic) {
 		return decision
 	}
 
-	decision.Platform = PlatformAnthropic
-	threshold, ok := resolveEffectiveProviderSchedulingThreshold(provider, thresholds, PlatformAnthropic)
+	decision.Platform = capability.PlatformAnthropic
+	threshold, ok := resolveEffectiveProviderSchedulingThreshold(provider, thresholds, capability.PlatformAnthropic)
 	decision.ThresholdPercent = threshold
 	// Keep the resolved threshold in this nonmatching result so callers can
 	// distinguish a disabled configured gate from missing window observations.
@@ -595,7 +596,7 @@ func parseSchedulingResetAt(raw any) *time.Time {
 		}
 		// An unparseable timestamp leaves the candidate without a deadline, which
 		// prevents CandidateMatchesThreshold from selecting a provider hold.
-		ts, err := ParseSchedulingTime(trimmed)
+		ts, err := timezone.ParseFlexibleTimestamp(trimmed)
 		if err != nil {
 			return nil
 		}
@@ -636,11 +637,6 @@ func parseSchedulingResetAt(raw any) *time.Time {
 	}
 	return nil
 }
-
-// ParseSchedulingTime delegates supported RFC3339 timestamp parsing to the
-// timezone helper. Input is passed through without trimming, and unsupported
-// formats return the shared syntax error for caller handling.
-func ParseSchedulingTime(raw string) (time.Time, error) { return timezone.ParseFlexibleTimestamp(raw) }
 
 // CloneThresholdTime returns a separately allocated time value or nil for an
 // absent source. Keep the source stable during the scalar copy; modifying the

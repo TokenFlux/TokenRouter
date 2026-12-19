@@ -19,11 +19,6 @@ import (
 // the executor retains the injected services so HTTP bridging and pooled or
 // dedicated WS execution observe the same provider and session data.
 
-// OpenAIWSOptions names the turn parameters consumed by WebSocket execution.
-// A dependency with nil Options uses each adapter's documented defaults unless
-// Runtime supplies a snapshot before the turn begins.
-type OpenAIWSOptions = gatewayws.Parameters
-
 // OpenAIWSSelection resolves transport and session TTL for an already selected provider.
 type OpenAIWSSelection interface {
 	// ResolveTransport reads the selected provider's configured upstream transport.
@@ -43,7 +38,7 @@ type OpenAIWSSelection interface {
 type OpenAIWSDependencies struct {
 	// Options supplies static turn settings when Runtime is absent. Adapter
 	// accessors choose their own defaults for a nil pointer or unsupported values.
-	Options *OpenAIWSOptions
+	Options *gatewayws.Parameters
 	// Runtime publishes immutable settings snapshots. forTurn captures Options
 	// from it while retaining the other dependency references for the current turn.
 	Runtime     *gatewayws.Runtime

@@ -36,7 +36,7 @@ func TestManagedRecoveryFencePreservesNewRuntimeBlock(t *testing.T) {
 // second of the longer window after fallback resolution.
 func TestOpenAIRuntimeBlock_DoesNotShortenExistingBlock(t *testing.T) {
 	svc := NewRuntimeBlockState(time.Now)
-	provider := &Record{ID: 46, Platform: PlatformOpenAI, Type: ProviderTypeOAuth}
+	provider := &Record{ID: 46, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth}
 	// Ten minutes exceeds the two-minute fallback and exposes shortening.
 	longUntil := time.Now().Add(10 * time.Minute)
 
@@ -57,7 +57,7 @@ func TestOpenAIRuntimeBlock_DoesNotShortenExistingBlock(t *testing.T) {
 // and false afterward for the same provider and credential callback.
 func TestOpenAIRuntimeBlock_ClearProviderSchedulingBlock(t *testing.T) {
 	svc := NewRuntimeBlockState(time.Now)
-	provider := &Record{ID: 47, Platform: PlatformOpenAI, Type: ProviderTypeOAuth}
+	provider := &Record{ID: 47, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth}
 
 	svc.Block(provider.ID, time.Now().Add(time.Minute), "429")
 	require.True(t, svc.Blocked(provider.ID, func() string { return RefreshCredentialIdentity(provider) }))
@@ -89,7 +89,7 @@ func TestRefreshRuntimePublicationHonorsClearAndOtherVersions(t *testing.T) {
 		return gateway.Blocked(v.ID, func() string { return RefreshCredentialIdentity(v) })
 	}
 	value := func(token string) *Record {
-		return &Record{LoadLocation: time.LoadLocation, ID: 1, Platform: PlatformGrok, Type: ProviderTypeOAuth, Credentials: map[string]any{"access_token": token}}
+		return &Record{LoadLocation: time.LoadLocation, ID: 1, Platform: capability.PlatformGrok, Type: capability.ProviderTypeOAuth, Credentials: map[string]any{"access_token": token}}
 	}
 	a, b, c := value("a"), value("b"), value("c")
 	notice := func(v *Record) RefreshFailureNotice {

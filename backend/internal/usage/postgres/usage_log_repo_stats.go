@@ -12,6 +12,7 @@ import (
 	"github.com/lib/pq"
 	"golang.org/x/sync/errgroup"
 
+	infrapostgres "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	logger "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
@@ -31,35 +32,6 @@ import (
 // individual endpoint-detail failures. The chosen SQL executor determines
 // concurrent versus serial dispatch, and duration averages count either all rows
 // or observed values at the owning entry point.
-
-// UsageStats contains request, token, cost, timing, and endpoint summary values.
-type UsageStats = usage.UsageStats
-
-// BatchUserUsageStats holds actor range/today charges with recorded platform
-// breakdowns.
-type BatchUserUsageStats = usage.BatchUserUsageStats
-
-// PlatformUsage holds range and today user charges for one recorded platform.
-type PlatformUsage = usage.PlatformUsage
-
-// BatchAPIKeyUsageStats holds range and today charges for one selected key.
-type BatchAPIKeyUsageStats = usage.BatchAPIKeyUsageStats
-
-// ProviderUsageHistory contains a populated provider day with separate monetary
-// measures.
-type ProviderUsageHistory = usage.ProviderUsageHistory
-
-// ProviderUsageSummary holds provider report totals, populated-day averages, and
-// peak-day values.
-type ProviderUsageSummary = usage.ProviderUsageSummary
-
-// ProviderUsageStatsResponse groups provider history, summary, models, and
-// endpoint report rows.
-type ProviderUsageStatsResponse = usage.ProviderUsageStatsResponse
-
-// EndpointStat contains endpoint requests, cache-inclusive tokens, base cost,
-// and user charges.
-type EndpointStat = usage.EndpointStat
 
 // GetProviderWindowStatsPair returns two provider summaries starting at their
 // supplied instants. Both starts are inclusive with no upper bound, so
@@ -85,7 +57,7 @@ func (r *Store) GetProviderWindowStatsPair(ctx context.Context, id int64, firstS
 	 COALESCE(SUM(actual_cost) FILTER (WHERE created_at >= $3),0)
 	 FROM usage_logs WHERE provider_id=$1 AND created_at >= LEAST($2,$3)`
 	a, b := &usage.ProviderStats{}, &usage.ProviderStats{}
-	if err := scanSingleRow(ctx, r.sql, query, []any{id, firstStart, secondStart},
+	if err := infrapostgres.ScanSingleRow(ctx, r.sql, query, []any{id, firstStart, secondStart},
 		&a.Requests, &a.Tokens, &a.Cost, &a.StandardCost, &a.UserCost,
 		&b.Requests, &b.Tokens, &b.Cost, &b.StandardCost, &b.UserCost); err != nil {
 		return nil, nil, err
@@ -113,7 +85,7 @@ func (r *Store) GetUserStatsAggregated(ctx context.Context, userID int64, startT
 	`
 
 	var stats usage.UsageStats
-	if err := scanSingleRow(
+	if err := infrapostgres.ScanSingleRow(
 		ctx,
 		r.sql,
 		query,
@@ -155,7 +127,7 @@ func (r *Store) GetAPIKeyStatsAggregated(ctx context.Context, apiKeyID int64, st
 	`
 
 	var stats usage.UsageStats
-	if err := scanSingleRow(
+	if err := infrapostgres.ScanSingleRow(
 		ctx,
 		r.sql,
 		query,
@@ -197,7 +169,7 @@ func (r *Store) GetProviderStatsAggregated(ctx context.Context, providerID int64
 	`
 
 	var stats usage.UsageStats
-	if err := scanSingleRow(
+	if err := infrapostgres.ScanSingleRow(
 		ctx,
 		r.sql,
 		query,
@@ -239,7 +211,7 @@ func (r *Store) GetModelStatsAggregated(ctx context.Context, modelName string, s
 	`, rawUsageLogModelColumn)
 
 	var stats usage.UsageStats
-	if err := scanSingleRow(
+	if err := infrapostgres.ScanSingleRow(
 		ctx,
 		r.sql,
 		query,
@@ -373,7 +345,7 @@ func (r *Store) GetProviderTodayStats(ctx context.Context, providerID int64) (*u
 	`
 
 	stats := &usage.ProviderStats{}
-	if err := scanSingleRow(
+	if err := infrapostgres.ScanSingleRow(
 		ctx,
 		r.sql,
 		query,
@@ -406,7 +378,7 @@ func (r *Store) GetProviderWindowStats(ctx context.Context, providerID int64, st
 	`
 
 	stats := &usage.ProviderStats{}
-	if err := scanSingleRow(
+	if err := infrapostgres.ScanSingleRow(
 		ctx,
 		r.sql,
 		query,
@@ -576,8 +548,8 @@ func normalizePositiveInt64IDs(ids []int64) []int64 {
 // requested user starts with zero fields, and absent platform labels contribute
 // to totals while remaining absent from ByPlatform. Aggregate errors are logged
 // before complete raw recovery.
-func (r *Store) GetBatchUserUsageStats(ctx context.Context, userIDs []int64, startTime, endTime time.Time) (map[int64]*BatchUserUsageStats, error) {
-	result := make(map[int64]*BatchUserUsageStats)
+func (r *Store) GetBatchUserUsageStats(ctx context.Context, userIDs []int64, startTime, endTime time.Time) (map[int64]*usage.BatchUserUsageStats, error) {
+	result := make(map[int64]*usage.BatchUserUsageStats)
 	normalizedUserIDs := normalizePositiveInt64IDs(userIDs)
 	if len(normalizedUserIDs) == 0 {
 		return result, nil
@@ -598,7 +570,7 @@ func (r *Store) GetBatchUserUsageStats(ctx context.Context, userIDs []int64, sta
 	}
 
 	for _, id := range normalizedUserIDs {
-		result[id] = &BatchUserUsageStats{UserID: id}
+		result[id] = &usage.BatchUserUsageStats{UserID: id}
 	}
 
 	// Grouping keeps recorded platform attribution stable after configuration
@@ -641,7 +613,7 @@ func (r *Store) GetBatchUserUsageStats(ctx context.Context, userIDs []int64, sta
 		stats.TotalActualCost += total
 		stats.TodayActualCost += todayTotal
 		if platform.Valid && platform.String != "" {
-			stats.ByPlatform = append(stats.ByPlatform, PlatformUsage{
+			stats.ByPlatform = append(stats.ByPlatform, usage.PlatformUsage{
 				Platform:        platform.String,
 				TotalActualCost: total,
 				TodayActualCost: todayTotal,
@@ -669,8 +641,8 @@ func (r *Store) GetBatchUserUsageStats(ctx context.Context, userIDs []int64, sta
 // range and Calendar-today values. Today's raw predicate has no upper bound, so
 // future rows remain included independently of endTime. Requested keys with no
 // rows retain zero fields, and raw query failures discard the batch.
-func (r *Store) GetBatchAPIKeyUsageStats(ctx context.Context, apiKeyIDs []int64, startTime, endTime time.Time) (map[int64]*BatchAPIKeyUsageStats, error) {
-	result := make(map[int64]*BatchAPIKeyUsageStats)
+func (r *Store) GetBatchAPIKeyUsageStats(ctx context.Context, apiKeyIDs []int64, startTime, endTime time.Time) (map[int64]*usage.BatchAPIKeyUsageStats, error) {
+	result := make(map[int64]*usage.BatchAPIKeyUsageStats)
 	normalizedAPIKeyIDs := normalizePositiveInt64IDs(apiKeyIDs)
 	if len(normalizedAPIKeyIDs) == 0 {
 		return result, nil
@@ -692,7 +664,7 @@ func (r *Store) GetBatchAPIKeyUsageStats(ctx context.Context, apiKeyIDs []int64,
 	}
 
 	for _, id := range normalizedAPIKeyIDs {
-		result[id] = &BatchAPIKeyUsageStats{APIKeyID: id}
+		result[id] = &usage.BatchAPIKeyUsageStats{APIKeyID: id}
 	}
 
 	query := `
@@ -756,7 +728,7 @@ func resolveEndpointColumn(endpointType string) string {
 // range. Its duration average counts nonnull timings, all cache tokens enter
 // TotalTokens, and provider-expense totals remain unset in this simpler
 // response.
-func (r *Store) GetGlobalStats(ctx context.Context, startTime, endTime time.Time) (*UsageStats, error) {
+func (r *Store) GetGlobalStats(ctx context.Context, startTime, endTime time.Time) (*usage.UsageStats, error) {
 	query := `
 		SELECT
 			COUNT(*) as total_requests,
@@ -772,8 +744,8 @@ func (r *Store) GetGlobalStats(ctx context.Context, startTime, endTime time.Time
 		WHERE created_at >= $1 AND created_at < $2
 	`
 
-	stats := &UsageStats{}
-	if err := scanSingleRow(
+	stats := &usage.UsageStats{}
+	if err := infrapostgres.ScanSingleRow(
 		ctx,
 		r.sql,
 		query,
@@ -798,7 +770,7 @@ func (r *Store) GetGlobalStats(ctx context.Context, startTime, endTime time.Time
 // upstream, and path details. Missing summary bounds leave its raw total
 // unrestricted, while endpoint details default to epoch through now; detail
 // failures can produce empty lists.
-func (r *Store) GetStatsWithFilters(ctx context.Context, filters UsageLogFilters) (*UsageStats, error) {
+func (r *Store) GetStatsWithFilters(ctx context.Context, filters usage.UsageLogFilters) (*usage.UsageStats, error) {
 	return r.getStatsWithFilters(ctx, filters, true)
 }
 
@@ -806,13 +778,13 @@ func (r *Store) GetStatsWithFilters(ctx context.Context, filters UsageLogFilters
 // details. It omits upstream/path dispatch, shares the summary's scope and date
 // defaults, and permits endpoint failures to return empty details while summary
 // failures remain errors.
-func (r *Store) GetUserStatsWithFilters(ctx context.Context, filters UsageLogFilters) (*UsageStats, error) {
+func (r *Store) GetUserStatsWithFilters(ctx context.Context, filters usage.UsageLogFilters) (*usage.UsageStats, error) {
 	return r.getStatsWithFilters(ctx, filters, false)
 }
 
 // usageStatsScope builds the raw relation and predicates shared by the
 // administrator summary and its performance series.
-func (r *Store) usageStatsScope(ctx context.Context, filters UsageLogFilters) (string, string, []any, error) {
+func (r *Store) usageStatsScope(ctx context.Context, filters usage.UsageLogFilters) (string, string, []any, error) {
 	conditions := make([]string, 0, 9)
 	args := make([]any, 0, 9)
 
@@ -878,7 +850,7 @@ func (r *Store) usageStatsScope(ctx context.Context, filters UsageLogFilters) (s
 // with non-cancellation errors logged, while summary failure aborts the
 // response. Pool queries execute concurrently and transaction executors
 // serially; returned provider cost stays allocated even when zero.
-func (r *Store) getStatsWithFilters(ctx context.Context, filters UsageLogFilters, includeRawEndpointDetails bool) (*UsageStats, error) {
+func (r *Store) getStatsWithFilters(ctx context.Context, filters usage.UsageLogFilters, includeRawEndpointDetails bool) (*usage.UsageStats, error) {
 	source, where, args, scopeErr := r.usageStatsScope(ctx, filters)
 	if scopeErr != nil {
 		return nil, scopeErr
@@ -900,7 +872,7 @@ func (r *Store) getStatsWithFilters(ctx context.Context, filters UsageLogFilters
 		%s
 	`, source, where)
 
-	stats := &UsageStats{}
+	stats := &usage.UsageStats{}
 	var totalProviderCost float64
 	// An unavailable or failed analytics summary leaves the complete raw query to
 	// runSummary; partial analytics values do not become inputs to that read.
@@ -922,7 +894,7 @@ func (r *Store) getStatsWithFilters(ctx context.Context, filters UsageLogFilters
 		end = *filters.EndTime
 	}
 
-	var endpoints, upstreamEndpoints, endpointPaths []EndpointStat
+	var endpoints, upstreamEndpoints, endpointPaths []usage.EndpointStat
 
 	// TotalProviderCost marks a completed analytics summary. If absent, raw SQL
 	// fills the summary, whose failure aborts the response rather than returning
@@ -931,7 +903,7 @@ func (r *Store) getStatsWithFilters(ctx context.Context, filters UsageLogFilters
 		if stats.TotalProviderCost != nil {
 			return nil
 		}
-		return scanSingleRow(
+		return infrapostgres.ScanSingleRow(
 			c, r.sql, query, args,
 			&stats.TotalRequests,
 			&stats.TotalInputTokens,
@@ -960,7 +932,7 @@ func (r *Store) getStatsWithFilters(ctx context.Context, filters UsageLogFilters
 			}
 			// Detail failure leaves summary values useful. Discard any partial endpoint
 			// rows and return an empty detail list for this selected dimension.
-			res = []EndpointStat{}
+			res = []usage.EndpointStat{}
 		}
 		endpoints = res
 	}
@@ -975,7 +947,7 @@ func (r *Store) getStatsWithFilters(ctx context.Context, filters UsageLogFilters
 			}
 			// Detail failure leaves summary values useful. Discard any partial endpoint
 			// rows and return an empty detail list for this selected dimension.
-			res = []EndpointStat{}
+			res = []usage.EndpointStat{}
 		}
 		upstreamEndpoints = res
 	}
@@ -990,7 +962,7 @@ func (r *Store) getStatsWithFilters(ctx context.Context, filters UsageLogFilters
 			}
 			// Detail failure leaves summary values useful. Discard any partial endpoint
 			// rows and return an empty detail list for this selected dimension.
-			res = []EndpointStat{}
+			res = []usage.EndpointStat{}
 		}
 		endpointPaths = res
 	}
@@ -1041,7 +1013,7 @@ func (r *Store) getStatsWithFilters(ctx context.Context, filters UsageLogFilters
 // unknown. Base cost and actual user charge remain separate even under provider
 // filters. Scan, iteration, or successful-path cleanup failures reject the
 // response.
-func (r *Store) getEndpointStatsByColumnWithFilters(ctx context.Context, endpointColumn string, startTime, endTime time.Time, filters UsageLogFilters) (results []EndpointStat, err error) {
+func (r *Store) getEndpointStatsByColumnWithFilters(ctx context.Context, endpointColumn string, startTime, endTime time.Time, filters usage.UsageLogFilters) (results []usage.EndpointStat, err error) {
 	requestID := strings.TrimSpace(filters.RequestID)
 
 	if endpointColumn == "inbound_endpoint" {
@@ -1128,9 +1100,9 @@ func (r *Store) getEndpointStatsByColumnWithFilters(ctx context.Context, endpoin
 		}
 	}()
 
-	results = make([]EndpointStat, 0)
+	results = make([]usage.EndpointStat, 0)
 	for rows.Next() {
-		var row EndpointStat
+		var row usage.EndpointStat
 		if err := rows.Scan(&row.Endpoint, &row.Requests, &row.TotalTokens, &row.Cost, &row.ActualCost); err != nil {
 			return nil, err
 		}
@@ -1152,7 +1124,7 @@ func (r *Store) getEndpointStatsByColumnWithFilters(ctx context.Context, endpoin
 // rule, and provider restrictions retain base cost and user-charge meanings.
 // This path has no aggregate dimension, so it reads raw records; scan,
 // iteration, or successful-path close failures discard the result.
-func (r *Store) getEndpointPathStatsWithFilters(ctx context.Context, startTime, endTime time.Time, filters UsageLogFilters) (results []EndpointStat, err error) {
+func (r *Store) getEndpointPathStatsWithFilters(ctx context.Context, startTime, endTime time.Time, filters usage.UsageLogFilters) (results []usage.EndpointStat, err error) {
 	requestID := strings.TrimSpace(filters.RequestID)
 
 	// Path labels combine inbound and upstream evidence, while actual_cost keeps
@@ -1232,9 +1204,9 @@ func (r *Store) getEndpointPathStatsWithFilters(ctx context.Context, startTime, 
 		}
 	}()
 
-	results = make([]EndpointStat, 0)
+	results = make([]usage.EndpointStat, 0)
 	for rows.Next() {
-		var row EndpointStat
+		var row usage.EndpointStat
 		if err := rows.Scan(&row.Endpoint, &row.Requests, &row.TotalTokens, &row.Cost, &row.ActualCost); err != nil {
 			return nil, err
 		}
@@ -1249,8 +1221,8 @@ func (r *Store) getEndpointPathStatsWithFilters(ctx context.Context, startTime, 
 // GetEndpointStatsWithFilters returns inbound endpoint totals over a half-open
 // range with the base selectors. Zero IDs and nil transport/billing selectors
 // leave those dimensions unrestricted; the caller authorizes the selected scope.
-func (r *Store) GetEndpointStatsWithFilters(ctx context.Context, startTime, endTime time.Time, userID, apiKeyID, providerID, groupID int64, model string, requestType *int16, stream *bool, billingType *int8) ([]EndpointStat, error) {
-	return r.getEndpointStatsByColumnWithFilters(ctx, "inbound_endpoint", startTime, endTime, UsageLogFilters{
+func (r *Store) GetEndpointStatsWithFilters(ctx context.Context, startTime, endTime time.Time, userID, apiKeyID, providerID, groupID int64, model string, requestType *int16, stream *bool, billingType *int8) ([]usage.EndpointStat, error) {
+	return r.getEndpointStatsByColumnWithFilters(ctx, "inbound_endpoint", startTime, endTime, usage.UsageLogFilters{
 		UserID:      userID,
 		APIKeyID:    apiKeyID,
 		ProviderID:  providerID,
@@ -1266,8 +1238,8 @@ func (r *Store) GetEndpointStatsWithFilters(ctx context.Context, startTime, endT
 // the supplied half-open range. Zero IDs and nil selectors leave dimensions
 // unrestricted, and actual cost retains user charges even when selecting a
 // provider.
-func (r *Store) GetUpstreamEndpointStatsWithFilters(ctx context.Context, startTime, endTime time.Time, userID, apiKeyID, providerID, groupID int64, model string, requestType *int16, stream *bool, billingType *int8) ([]EndpointStat, error) {
-	return r.getEndpointStatsByColumnWithFilters(ctx, "upstream_endpoint", startTime, endTime, UsageLogFilters{
+func (r *Store) GetUpstreamEndpointStatsWithFilters(ctx context.Context, startTime, endTime time.Time, userID, apiKeyID, providerID, groupID int64, model string, requestType *int16, stream *bool, billingType *int8) ([]usage.EndpointStat, error) {
+	return r.getEndpointStatsByColumnWithFilters(ctx, "upstream_endpoint", startTime, endTime, usage.UsageLogFilters{
 		UserID:      userID,
 		APIKeyID:    apiKeyID,
 		ProviderID:  providerID,
@@ -1290,7 +1262,7 @@ func (r *Store) GetUpstreamEndpointStatsWithFilters(ctx context.Context, startTi
 // twenty-four-hour intervals plus one, with thirty for nonpositive counts.
 // Today's matching label uses Calendar's current date, while history dates
 // follow the provider reader's SQL grouping.
-func (r *Store) GetProviderUsageStats(ctx context.Context, providerID int64, startTime, endTime time.Time) (resp *ProviderUsageStatsResponse, err error) {
+func (r *Store) GetProviderUsageStats(ctx context.Context, providerID int64, startTime, endTime time.Time) (resp *usage.ProviderUsageStatsResponse, err error) {
 	// Count elapsed twenty-four-hour intervals plus one for the summary's Days
 	// value.
 	daysCount := int(endTime.Sub(startTime).Hours()/24) + 1
@@ -1308,7 +1280,7 @@ func (r *Store) GetProviderUsageStats(ctx context.Context, providerID int64, sta
 
 	var totalProviderCost, totalUserCost, totalStandardCost float64
 	var totalRequests, totalTokens int64
-	var highestCostDay, highestRequestDay *ProviderUsageHistory
+	var highestCostDay, highestRequestDay *usage.ProviderUsageHistory
 
 	for i := range history {
 		h := &history[i]
@@ -1338,7 +1310,7 @@ func (r *Store) GetProviderUsageStats(ctx context.Context, providerID int64, sta
 		avgDuration = float64(data.durationSum) / float64(data.durationCount)
 	}
 
-	summary := ProviderUsageSummary{
+	summary := usage.ProviderUsageSummary{
 		IncompleteCostRequests: data.incompleteCostRequests,
 		Days:                   daysCount,
 		ActualDaysUsed:         actualDaysUsed,
@@ -1406,7 +1378,7 @@ func (r *Store) GetProviderUsageStats(ctx context.Context, providerID int64, sta
 		}
 	}
 
-	resp = &ProviderUsageStatsResponse{
+	resp = &usage.ProviderUsageStatsResponse{
 		History:           history,
 		Summary:           summary,
 		Models:            data.models,

@@ -15,6 +15,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
@@ -154,7 +155,7 @@ func TestEstimateBodyTokensSkipsBase64AndExtractsSmallOutputCap(t *testing.T) {
 	body := []byte(`{"model":"claude-opus-5-5","max_tokens":64000,"messages":[{"role":"user","content":[{"type":"text","text":"hello world"},{"type":"image_url","image_url":{"url":"` + imgPayload + `"}}]}]}`)
 	inTokens, maxOut := EstimateBodyTokens(body)
 	require.Less(t, inTokens, 2000)
-	require.GreaterOrEqual(t, inTokens, estimatedTokensPerMediaBlob)
+	require.GreaterOrEqual(t, inTokens, openai.InlineMediaTokens)
 	require.Equal(t, 64000, maxOut)
 
 	smallBody := []byte(`{"model":"gpt-6.2-sol","max_output_tokens":256,"input":"你好世界你好世界"}`)

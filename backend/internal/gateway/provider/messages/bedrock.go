@@ -17,6 +17,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -300,14 +301,14 @@ func (r *Runtime) PrepareBedrockCompatibility(ctx context.Context, headers http.
 		// still rejects client requests that explicitly asked for them.
 		groupSettings := gatewayprovider.GroupAnthropicSettings(ctx)
 		if groupSettings.FastPolicy == routing.GroupAnthropicFastPolicyBlock &&
-			anthropic.ContainsBetaToken(beta, anthropic.BetaFastMode) &&
-			!bedrock.ContainsBedrockBetaToken(filtered, anthropic.BetaFastMode) {
-			filtered = append(filtered, anthropic.BetaFastMode)
+			anthropic.ContainsBetaToken(beta, protocolanthropic.BetaFastMode) &&
+			!bedrock.ContainsBedrockBetaToken(filtered, protocolanthropic.BetaFastMode) {
+			filtered = append(filtered, protocolanthropic.BetaFastMode)
 		}
 		if groupSettings.Context1MPolicy == routing.GroupAnthropicContext1MPolicyBlock &&
-			anthropic.ContainsBetaToken(beta, anthropic.BetaContext1M) &&
-			!bedrock.ContainsBedrockBetaToken(filtered, anthropic.BetaContext1M) {
-			filtered = append(filtered, anthropic.BetaContext1M)
+			anthropic.ContainsBetaToken(beta, protocolanthropic.BetaContext1M) &&
+			!bedrock.ContainsBedrockBetaToken(filtered, protocolanthropic.BetaContext1M) {
+			filtered = append(filtered, protocolanthropic.BetaContext1M)
 		}
 		if len(filtered) > 0 {
 			headers.Set("anthropic-beta", strings.Join(filtered, ", "))

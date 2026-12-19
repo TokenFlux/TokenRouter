@@ -12,6 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // Catalogue scenarios prepare production routing rules from in-memory provider
@@ -131,12 +132,12 @@ func newCatalogueFixture(rows catalogueRows, pricingConfigs *routing.PricingConf
 			for index := range values {
 				if values[index].Type == "" {
 					switch values[index].Platform {
-					case provider.PlatformQoder:
-						values[index].Type = provider.ProviderTypeCosy
-					case provider.PlatformAntigravity:
-						values[index].Type = provider.ProviderTypeOAuth
+					case capability.PlatformQoder:
+						values[index].Type = capability.ProviderTypeCosy
+					case capability.PlatformAntigravity:
+						values[index].Type = capability.ProviderTypeOAuth
 					default:
-						values[index].Type = provider.ProviderTypeAPIKey
+						values[index].Type = capability.ProviderTypeAPIKey
 					}
 				}
 			}

@@ -9,6 +9,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
 
 // executor.go admits an image provider slot for a queued creative task.
@@ -20,12 +21,12 @@ import (
 // provider selection.
 type ExecutionGroup struct {
 	// current group model admission policy
-	RoutingPolicy routing.GroupRoutingPolicy
+	RoutingPolicy accessview.GroupRoutingPolicy
 	// AllowsProtocol checks which client entries remain available on this group.
 	AllowsProtocol func(protocol.ProtocolID) bool
 	// ConfigureContext binds the selected entry, forced platform, and precomputed
 	// routes for scheduling so execution reuses the prepared snapshot.
-	ConfigureContext func(context.Context, OperationRoute, CreativeRun, string, protocol.ImageIntent) context.Context
+	ConfigureContext func(context.Context, gatewayimage.OperationRoute, CreativeRun, string, protocol.ImageIntent) context.Context
 }
 
 // Selection binds one provider admission to its model and execution callbacks.
@@ -36,8 +37,8 @@ type Selection struct {
 	Acquired, Waiting bool
 	Release           func()
 	Resolve           func(context.Context, string) (modelrules.Resolution, error)
-	CheckOptions      func(context.Context, CreativeRun, CreativeRunPayload) bool
-	ExecuteAttempt    func(context.Context, CreativeRun, CreativeRunPayload) (*CreativeExecuteResult, error)
+	CheckOptions      func(context.Context, CreativeRun, gatewayimage.TaskPayload) bool
+	ExecuteAttempt    func(context.Context, CreativeRun, gatewayimage.TaskPayload) (*gatewayimage.ExecuteResult, error)
 }
 
 // Executor prepares current group rules and provider capacity for creative
@@ -56,7 +57,7 @@ type Executor struct {
 
 // preparedExecution holds the accepted slot's dispatch callback and limits.
 type preparedExecution struct {
-	execute        func(context.Context, CreativeRun, CreativeRunPayload) (*CreativeExecuteResult, error)
+	execute        func(context.Context, CreativeRun, gatewayimage.TaskPayload) (*gatewayimage.ExecuteResult, error)
 	maxOutputBytes int64
 	timeout        time.Duration
 }
@@ -65,7 +66,7 @@ type preparedExecution struct {
 // slots are released immediately. If only waiting selections remain, the worker
 // requeues the task without consuming an execution attempt.
 // @project-doc docs/domains/creative_studio.md#creative_model_policy
-func (e *Executor) Prepare(ctx context.Context, run CreativeRun, payload CreativeRunPayload) (*CreativeExecution, error) {
+func (e *Executor) Prepare(ctx context.Context, run CreativeRun, payload gatewayimage.TaskPayload) (*CreativeExecution, error) {
 	if e == nil {
 		return nil, errors.New("creative executor is not configured")
 	}
@@ -75,16 +76,16 @@ func (e *Executor) Prepare(ctx context.Context, run CreativeRun, payload Creativ
 	ctx = routing.WithModelAttributes(ctx, e.Attributes)
 	group, err := e.Group(ctx, run.GroupID)
 	if err != nil || group == nil {
-		return nil, CreativeNonRetryableError("creative group %d policy is unavailable", run.GroupID)
+		return nil, gatewayimage.NonRetryableError("creative group %d policy is unavailable", run.GroupID)
 	}
 	policy := newGroupModelPolicy(group.RoutingPolicy)
 	groupModel, allowed := policy.resolve(run.Model)
 	if !allowed {
-		return nil, CreativeNonRetryableError("creative model %s is restricted by group %d", run.Model, run.GroupID)
+		return nil, gatewayimage.NonRetryableError("creative model %s is restricted by group %d", run.Model, run.GroupID)
 	}
-	intent := ImageOperationIntent(run.Operation)
+	intent := gatewayimage.ImageOperationIntent(run.Operation)
 	intent.References = len(payload.Sources)
-	intent.GIF = run.FrameCount > 0 || OutputFormatFromMIME(run.ResponseMIMEType) == "gif"
+	intent.GIF = run.FrameCount > 0 || gatewayimage.OutputFormatFromMIME(run.ResponseMIMEType) == "gif"
 	var lastErr error
 	waiting := false
 	routes := ExecutionRoutes(ctx, run, groupModel, payload.ThinkingLevel, group.AllowsProtocol)
@@ -119,14 +120,14 @@ func (e *Executor) Prepare(ctx context.Context, run CreativeRun, payload Creativ
 				lastErr = err
 				continue
 			}
-			lastErr = CreativeNonRetryableError("creative upstream model %s is unavailable for group %d", model, run.GroupID)
+			lastErr = gatewayimage.NonRetryableError("creative upstream model %s is unavailable for group %d", model, run.GroupID)
 			continue
 		}
 		if selection.CheckOptions != nil && !selection.CheckOptions(selectionCtx, run, payload) {
 			if selection.Release != nil {
 				selection.Release()
 			}
-			lastErr = CreativeNonRetryableError("creative provider %d does not support the requested options", selection.ProviderID)
+			lastErr = gatewayimage.NonRetryableError("creative provider %d does not support the requested options", selection.ProviderID)
 			continue
 		}
 		referenceModel := resolved.ReferenceModel
@@ -143,27 +144,27 @@ func (e *Executor) Prepare(ctx context.Context, run CreativeRun, payload Creativ
 		}, nil
 	}
 	if waiting {
-		return nil, ErrCreativeExecutionPending
+		return nil, gatewayimage.ErrExecutionPending
 	}
 	if lastErr != nil {
 		return nil, lastErr
 	}
-	return nil, CreativeNonRetryableError("no compatible creative provider available for group %d model %s", run.GroupID, run.Model)
+	return nil, gatewayimage.NonRetryableError("no compatible creative provider available for group %d model %s", run.GroupID, run.Model)
 }
 
 // IsRetryable returns the creative worker retry classification for the
 // supplied execution error.
-func (e *Executor) IsRetryable(err error) bool { return IsRetryableCreativeError(err) }
+func (e *Executor) IsRetryable(err error) bool { return gatewayimage.IsRetryableError(err) }
 
 // ExecutionRoutes orders authorized entries for both preparation and retries.
 // A saved platform is a preference within the currently compatible routes.
-func ExecutionRoutes(ctx context.Context, run CreativeRun, groupModel, thinkingLevel string, allows func(protocol.ProtocolID) bool) []OperationRoute {
+func ExecutionRoutes(ctx context.Context, run CreativeRun, groupModel, thinkingLevel string, allows func(protocol.ProtocolID) bool) []gatewayimage.OperationRoute {
 	return gatewayimage.ExecutionRoutes(ctx, run.Task(), groupModel, thinkingLevel, allows)
 }
 
 // Execute applies the worker timeout and validates the final image once.
 // The runner owns provider selection, slot release, and scheduler feedback.
-func (t *preparedExecution) Execute(ctx context.Context, run CreativeRun, payload CreativeRunPayload) (*CreativeExecuteResult, error) {
+func (t *preparedExecution) Execute(ctx context.Context, run CreativeRun, payload gatewayimage.TaskPayload) (*gatewayimage.ExecuteResult, error) {
 	if t == nil || t.execute == nil {
 		return nil, errors.New("creative execution handler is not configured")
 	}
@@ -179,7 +180,7 @@ func (t *preparedExecution) Execute(ctx context.Context, run CreativeRun, payloa
 		return nil, err
 	}
 	if result == nil {
-		return nil, CreativeNonRetryableError("creative executor returned no result")
+		return nil, gatewayimage.NonRetryableError("creative executor returned no result")
 	}
 	result.Outputs, err = normalizeCreativeOutputs(result.Outputs, t.maxOutputBytes)
 	if err != nil {

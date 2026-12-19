@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/creative"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	middleware2 "github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	response "github.com/TokenFlux/TokenRouter/internal/server/httpx"
@@ -68,18 +69,18 @@ type creativeCreateRunRequest struct {
 	Operation         string // normalized creative operation name
 	Prompt            string // trimmed multipart prompt text
 	// source uploads in arrival order
-	SourceImages []creative.CreativeInputImage
+	SourceImages []image.InputImage
 	// Mask keeps the last nonempty mask upload, while later empty parts leave
 	// that value present. Submission validation checks its operation and size.
-	Mask          *creative.CreativeInputImage // last nonempty mask upload
-	ImageSize     string                       // requested image size tier or WxH token
-	AspectRatio   string                       // requested image aspect ratio
-	Quality       string                       // requested image quality option
-	Complexity    string                       // normalized complexity option name
-	Background    string                       // normalized background option name
-	Style         string                       // normalized style option name
-	InputFidelity string                       // normalized reference image fidelity name
-	ThinkingLevel string                       // normalized thinking level name
+	Mask          *image.InputImage // last nonempty mask upload
+	ImageSize     string            // requested image size tier or WxH token
+	AspectRatio   string            // requested image aspect ratio
+	Quality       string            // requested image quality option
+	Complexity    string            // normalized complexity option name
+	Background    string            // normalized background option name
+	Style         string            // normalized style option name
+	InputFidelity string            // normalized reference image fidelity name
+	ThinkingLevel string            // normalized thinking level name
 }
 
 // CreativeUseCases supplies run operations to the HTTP handler.
@@ -343,11 +344,11 @@ func parseCreativeCreateRunMultipart(c *gin.Context, partLimit, totalInputLimit 
 			switch {
 			case name == "mask":
 				if len(data) > 0 {
-					req.Mask = &creative.CreativeInputImage{Bytes: data, Mime: partMIME}
+					req.Mask = &image.InputImage{Bytes: data, Mime: partMIME}
 				}
 			case name == "source_images" || name == "source_images[]" || strings.HasPrefix(name, "source_images["):
 				if len(data) > 0 {
-					req.SourceImages = append(req.SourceImages, creative.CreativeInputImage{Bytes: data, Mime: partMIME})
+					req.SourceImages = append(req.SourceImages, image.InputImage{Bytes: data, Mime: partMIME})
 				}
 			}
 			continue

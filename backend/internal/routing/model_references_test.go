@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 )
 
@@ -20,13 +21,13 @@ func TestModelReferenceValidation(t *testing.T) {
 	zero := 0.0
 	disabled := false
 	for _, target := range []string{"custom-one", "CUSTOM-TWO", "models/custom-three", "custom-*"} {
-		require.Error(t, validatePriceReferences([]ModelPricingEntry{{Models: []string{"custom-*"}, ReferenceModel: target}}))
+		require.Error(t, validatePriceReferences([]pricing.ModelPricingEntry{{Models: []string{"custom-*"}, ReferenceModel: target}}))
 	}
-	require.NoError(t, validatePriceReferences([]ModelPricingEntry{{Models: []string{"custom-*"}, ReferenceModel: " missing "}}))
-	require.Error(t, validatePriceReferences([]ModelPricingEntry{{Models: []string{"a"}, ReferenceModel: "b"}, {Models: []string{"b"}, ReferenceModel: "c"}}))
-	require.Error(t, validatePriceReferences([]ModelPricingEntry{{Models: []string{"a"}, ReferenceModel: "b", InputPrice: &zero}}))
-	require.Error(t, validatePriceReferences([]ModelPricingEntry{{Models: []string{"a"}, ReferenceModel: "b", PerRequestPrice: &zero}}))
-	require.Error(t, (PricingConfigValidation{}).ProviderStatsPricing([]ModelPricingEntry{{Models: []string{"a"}, ReferenceModel: "b"}}))
+	require.NoError(t, validatePriceReferences([]pricing.ModelPricingEntry{{Models: []string{"custom-*"}, ReferenceModel: " missing "}}))
+	require.Error(t, validatePriceReferences([]pricing.ModelPricingEntry{{Models: []string{"a"}, ReferenceModel: "b"}, {Models: []string{"b"}, ReferenceModel: "c"}}))
+	require.Error(t, validatePriceReferences([]pricing.ModelPricingEntry{{Models: []string{"a"}, ReferenceModel: "b", InputPrice: &zero}}))
+	require.Error(t, validatePriceReferences([]pricing.ModelPricingEntry{{Models: []string{"a"}, ReferenceModel: "b", PerRequestPrice: &zero}}))
+	require.Error(t, (PricingConfigValidation{}).ProviderStatsPricing([]pricing.ModelPricingEntry{{Models: []string{"a"}, ReferenceModel: "b"}}))
 	config := &ModelAttributeConfig{Rules: []ModelAttributeRule{{Models: []string{"a"}, ReferenceModel: "b", Attributes: modelcatalog.Attributes{ToolCall: &disabled}}}}
 	require.Error(t, config.ValidateReferences())
 	config.Rules[0].Attributes = modelcatalog.Attributes{}
@@ -40,7 +41,7 @@ func TestModelReferenceValidation(t *testing.T) {
 func TestResolveModelPricingReferences(t *testing.T) {
 	amount := 2.0
 	reads := 0
-	rows := []PricingConfig{{ID: 1, Status: StatusActive, GroupIDs: []int64{7}, ModelPricing: []ModelPricingEntry{
+	rows := []PricingConfig{{ID: 1, Status: StatusActive, GroupIDs: []int64{7}, ModelPricing: []pricing.ModelPricingEntry{
 		{Models: []string{"custom-*"}, ReferenceModel: "models/target"},
 		{Models: []string{"target"}, InputPrice: &amount},
 		{Models: []string{"absent"}, ReferenceModel: "missing"},

@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
@@ -173,8 +174,8 @@ func TestGrokUsageOwnsProviderAndProbeResults(t *testing.T) {
 	}})
 	record := &Record{
 		ID:          5,
-		Platform:    PlatformGrok,
-		Type:        ProviderTypeOAuth,
+		Platform:    capability.PlatformGrok,
+		Type:        capability.ProviderTypeOAuth,
 		Credentials: map[string]any{"refresh_token": "fixture", "access_token": "fixture", "auth_mode": "oauth"},
 	}
 	require.True(t, record.IsGrokOAuth())

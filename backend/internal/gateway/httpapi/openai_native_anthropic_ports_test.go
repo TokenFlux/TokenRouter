@@ -17,7 +17,6 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaymessages "github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
@@ -91,7 +90,7 @@ func TestOpenAINativeAnthropicAdapter_DialectAndCommittedSSE(t *testing.T) {
 	)
 	require.NoError(t, err)
 	assert.True(t, dsPassback)
-	assert.Equal(t, convert.HistoryToolTurns, dsDialect.ReasoningHistory)
+	assert.Equal(t, ir.HistoryToolTurns, dsDialect.ReasoningHistory)
 	assert.Empty(t, dsDialect.ReplayScheme)
 
 	assert.True(t, adapter.IsSignatureError(

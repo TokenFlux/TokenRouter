@@ -10,6 +10,7 @@ import (
 	"github.com/lib/pq"
 
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	infrapostgres "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
@@ -187,7 +188,7 @@ func (r *Store) readUsageAnalyticsState(ctx context.Context) (time.Time, sql.Nul
 	}
 	var watermark time.Time
 	var coverage sql.NullTime
-	if err := scanSingleRow(ctx, r.sql, `
+	if err := infrapostgres.ScanSingleRow(ctx, r.sql, `
 		SELECT live_watermark, coverage_start
 		FROM usage_analytics_aggregation_state
 		WHERE id = 1
@@ -338,7 +339,7 @@ func ceilDayUTC(value time.Time) time.Time {
 // propagate, and membership authorization remains the caller's responsibility.
 func (r *Store) getOwnedTeamID(ctx context.Context, userID int64) (int64, error) {
 	var teamID sql.NullInt64
-	err := scanSingleRow(ctx, r.sql, `
+	err := infrapostgres.ScanSingleRow(ctx, r.sql, `
 		SELECT (
 			SELECT tm.team_id
 			FROM team_memberships tm
@@ -372,7 +373,7 @@ func (r *Store) getUserDashboardStatsFromAnalytics(ctx context.Context, userID i
 		var sourceOldest sql.NullTime
 		var watermark time.Time
 		var coverage sql.NullTime
-		if err := scanSingleRow(ctx, r.sql, `
+		if err := infrapostgres.ScanSingleRow(ctx, r.sql, `
 			SELECT source_oldest_at, live_watermark, coverage_start
 			FROM usage_analytics_aggregation_state
 			WHERE id = 1
@@ -402,7 +403,7 @@ func (r *Store) getUserDashboardStatsFromAnalytics(ctx context.Context, userID i
 
 		stats := &usage.UserDashboardStats{}
 		var totalDuration, durationCount int64
-		var todayStats *UsageStats
+		var todayStats *usage.UsageStats
 		var rpm, tpm int64
 
 		// These callbacks write disjoint result fields. Wait for runDashboardQueries
@@ -411,7 +412,7 @@ func (r *Store) getUserDashboardStatsFromAnalytics(ctx context.Context, userID i
 		err = r.runDashboardQueries(
 			ctx,
 			func(queryCtx context.Context) error {
-				return scanSingleRow(queryCtx, r.sql, `
+				return infrapostgres.ScanSingleRow(queryCtx, r.sql, `
 				WITH scoped AS (
 					SELECT status FROM api_keys WHERE deleted_at IS NULL AND user_id = $1
 					UNION ALL
@@ -422,7 +423,7 @@ func (r *Store) getUserDashboardStatsFromAnalytics(ctx context.Context, userID i
 			`, []any{userID, teamID, identity.StatusActive}, &stats.TotalAPIKeys, &stats.ActiveAPIKeys)
 			},
 			func(queryCtx context.Context) error {
-				return scanSingleRow(queryCtx, r.sql, `
+				return infrapostgres.ScanSingleRow(queryCtx, r.sql, `
 			WITH combined AS (
 				SELECT
 					total_requests, input_tokens, output_tokens,
@@ -514,7 +515,7 @@ func (r *Store) getUserDashboardStatsFromAnalytics(ctx context.Context, userID i
 				if !freshTodayOK {
 					return errUsageAnalyticsWindowUncovered
 				}
-				todayQuery := buildUsageAnalyticsQueryFromWindowWithOwnedTeam(UsageLogFilters{
+				todayQuery := buildUsageAnalyticsQueryFromWindowWithOwnedTeam(usage.UsageLogFilters{
 					UserID:           userID,
 					IncludeOwnedTeam: true,
 					StartTime:        &todayStart,
@@ -568,7 +569,7 @@ func (r *Store) getUserDashboardStatsFromAnalytics(ctx context.Context, userID i
 // per-minute counts before the dashboard receives them.
 func (r *Store) getPerformanceStatsForScope(ctx context.Context, userID, teamID int64) (int64, int64, error) {
 	var requests, tokens int64
-	err := scanSingleRow(ctx, r.sql, `
+	err := infrapostgres.ScanSingleRow(ctx, r.sql, `
 		WITH scoped AS (
 			SELECT input_tokens, output_tokens FROM usage_logs
 			WHERE user_id = $1 AND created_at >= $3
@@ -670,7 +671,7 @@ func (r *Store) getBatchAPIKeyUsageStatsFromAnalytics(ctx context.Context, apiKe
 	if err != nil || !freshTodayOK {
 		return nil, false, err
 	}
-	todayQuery := buildUsageAnalyticsQueryFromWindowWithOwnedTeam(UsageLogFilters{}, freshTodayWindow, false, 0)
+	todayQuery := buildUsageAnalyticsQueryFromWindowWithOwnedTeam(usage.UsageLogFilters{}, freshTodayWindow, false, 0)
 	todayQuery.args = append(todayQuery.args, pq.Array(apiKeyIDs))
 	apiKeyIDsPosition := len(todayQuery.args)
 	todayRows, err := r.sql.QueryContext(ctx, todayQuery.cte+fmt.Sprintf(`
@@ -798,7 +799,7 @@ func (r *Store) getBatchUserUsageStatsFromAnalytics(ctx context.Context, userIDs
 	if err != nil || !freshTodayOK {
 		return nil, false, err
 	}
-	todayQuery := buildUsageAnalyticsQueryFromWindowWithOwnedTeam(UsageLogFilters{}, freshTodayWindow, false, 0)
+	todayQuery := buildUsageAnalyticsQueryFromWindowWithOwnedTeam(usage.UsageLogFilters{}, freshTodayWindow, false, 0)
 	todayQuery.args = append(todayQuery.args, pq.Array(userIDs))
 	userIDsPosition := len(todayQuery.args)
 	todayRows, err := r.sql.QueryContext(ctx, todayQuery.cte+fmt.Sprintf(`

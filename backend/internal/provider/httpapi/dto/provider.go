@@ -249,7 +249,7 @@ type Provider struct {
 	// total notification threshold value
 	QuotaNotifyTotalThreshold *float64 `json:"quota_notify_total_threshold,omitempty"`
 
-	Proxy *Proxy `json:"proxy,omitempty"` // selected proxy display details
+	Proxy *proxydto.Proxy `json:"proxy,omitempty"` // selected proxy display details
 	// ProviderGroups and Groups are populated by ProviderFromRecord from loaded
 	// associations. ProviderFromRecordShallow supplies GroupIDs but leaves these
 	// nested relationship objects absent.
@@ -259,7 +259,7 @@ type Provider struct {
 	// associated routing group identifiers
 	GroupIDs []int64 `json:"group_ids,omitempty"`
 	// associated routing group views
-	Groups []*Group `json:"groups,omitempty"`
+	Groups []*routingdto.Group `json:"groups,omitempty"`
 }
 
 // ProviderGroup is a loaded provider-to-routing-group association for
@@ -278,11 +278,5 @@ type ProviderGroup struct {
 	// optional shallow provider view
 	Provider *Provider `json:"provider,omitempty"`
 	// optional routing group view
-	Group *Group `json:"group,omitempty"`
+	Group *routingdto.Group `json:"group,omitempty"`
 }
-
-// Group reuses the routing administrator DTO for loaded provider associations.
-type Group = routingdto.Group
-
-// Proxy reuses the egress administrator DTO for a provider's selected proxy.
-type Proxy = proxydto.Proxy

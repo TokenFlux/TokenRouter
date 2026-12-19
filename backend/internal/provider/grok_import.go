@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // grok_import.go creates Grok providers from OAuth and SSO input and refreshes
@@ -219,9 +220,9 @@ func (h *GrokProviderImport) createProviderFromSSOToken(ctx context.Context, req
 
 		Notes: req.Notes,
 
-		Platform: PlatformGrok,
+		Platform: capability.PlatformGrok,
 
-		Type: ProviderTypeOAuth,
+		Type: capability.ProviderTypeOAuth,
 
 		Credentials: credentials,
 
@@ -318,7 +319,7 @@ func GrokSSOImportCredentials(built map[string]any, reqCredentials map[string]an
 	if reqBaseURL, ok := reqCredentials["base_url"].(string); ok && strings.TrimSpace(reqBaseURL) != "" {
 		credentials["base_url"] = strings.TrimSpace(reqBaseURL)
 	}
-	return SanitizeStoredCredentials(PlatformGrok, credentials)
+	return SanitizeStoredCredentials(capability.PlatformGrok, credentials)
 }
 
 // GrokSSOImportExpiry chooses provider expiry settings from request pointers
@@ -537,9 +538,9 @@ func (h *GrokProviderImport) CreateFromOAuth(ctx context.Context, req GrokOAuthP
 	provider, err := h.Options.Create(ctx, &CreateProviderInput{
 		Name: name,
 
-		Platform: PlatformGrok,
+		Platform: capability.PlatformGrok,
 
-		Type: ProviderTypeOAuth,
+		Type: capability.ProviderTypeOAuth,
 
 		Credentials: credentials,
 
@@ -576,7 +577,7 @@ func (h *GrokProviderImport) RefreshProvider(ctx context.Context, providerID int
 	if err != nil {
 		return nil, err
 	}
-	if provider.Platform != PlatformGrok {
+	if provider.Platform != capability.PlatformGrok {
 		return nil, &GrokImportInputError{Message: "Provider platform does not match Grok OAuth endpoint"}
 	}
 	if !provider.IsOAuth() {

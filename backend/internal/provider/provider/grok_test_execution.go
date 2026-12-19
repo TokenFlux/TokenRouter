@@ -15,6 +15,7 @@ import (
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	xai "github.com/TokenFlux/TokenRouter/internal/upstream/grok"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // grok_test_execution.go executes Grok text and image probes and publishes
@@ -209,7 +210,7 @@ func (s *GrokProviderTest) Execute(c *TestRun, value *providercore.Record, model
 		} else if providercore.IsSuccessfulGrokRateLimitRecovery(value, snapshot) {
 			providercore.ClearGrokRateLimitAfterRecovery(ctx, s.Store, value, slog.Warn)
 		}
-	} else if s.Store != nil && providercore.IsSuccessfulGrokRateLimitRecovery(value, &xai.QuotaSnapshot{StatusCode: resp.StatusCode}) {
+	} else if s.Store != nil && providercore.IsSuccessfulGrokRateLimitRecovery(value, &usageview.QuotaSnapshot{StatusCode: resp.StatusCode}) {
 		providercore.ClearGrokRateLimitAfterRecovery(ctx, s.Store, value, slog.Warn)
 	}
 

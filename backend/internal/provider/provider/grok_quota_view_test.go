@@ -11,6 +11,7 @@ import (
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	xai "github.com/TokenFlux/TokenRouter/internal/upstream/grok"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // Grok quota display can combine billing state, active probe headers and stored
@@ -95,9 +96,9 @@ func TestGrokQuotaFetcherDoesNotTreatGrok45ResponsesWindowAsHeavy(t *testing.T) 
 			"subscription_tier": "SuperGrokPro",
 		},
 		Extra: map[string]any{
-			providercore.GrokQuotaSnapshotExtraKey: &xai.QuotaSnapshot{
-				Requests:          &xai.QuotaWindow{Limit: &reqLimit},
-				Tokens:            &xai.QuotaWindow{Limit: &tokLimit},
+			providercore.GrokQuotaSnapshotExtraKey: &usageview.QuotaSnapshot{
+				Requests:          &usageview.QuotaWindow{Limit: &reqLimit},
+				Tokens:            &usageview.QuotaWindow{Limit: &tokLimit},
 				LastHeadersSeenAt: fresh,
 				HeadersObserved:   true,
 				UpdatedAt:         fresh,
@@ -124,10 +125,10 @@ func TestGrokQuotaFetcherUsesGrok45ResponsesWindowAsHeavy(t *testing.T) {
 			"subscription_tier": "SuperGrokPro",
 		},
 		Extra: map[string]any{
-			providercore.GrokQuotaSnapshotExtraKey: &xai.QuotaSnapshot{
+			providercore.GrokQuotaSnapshotExtraKey: &usageview.QuotaSnapshot{
 				Model:             "grok-4.5",
-				Requests:          &xai.QuotaWindow{Limit: &reqLimit},
-				Tokens:            &xai.QuotaWindow{Limit: &tokLimit},
+				Requests:          &usageview.QuotaWindow{Limit: &reqLimit},
+				Tokens:            &usageview.QuotaWindow{Limit: &tokLimit},
 				LastHeadersSeenAt: fresh,
 				HeadersObserved:   true,
 				UpdatedAt:         fresh,
@@ -155,8 +156,8 @@ func TestGrokQuotaFetcherJWTBeatsAmbiguousSuperGrokProQuota(t *testing.T) {
 			"subscription_tier": "SuperGrokPro",
 		},
 		Extra: map[string]any{
-			providercore.GrokQuotaSnapshotExtraKey: &xai.QuotaSnapshot{
-				Requests:          &xai.QuotaWindow{Limit: &heavyReq},
+			providercore.GrokQuotaSnapshotExtraKey: &usageview.QuotaSnapshot{
+				Requests:          &usageview.QuotaWindow{Limit: &heavyReq},
 				LastHeadersSeenAt: fresh,
 				HeadersObserved:   true,
 				UpdatedAt:         fresh,
@@ -182,7 +183,7 @@ func TestGrokQuotaFetcherPrefersLiveJWTTierOverStaleBillingPlan(t *testing.T) {
 			"subscription_tier": "supergrok_heavy",
 		},
 		Extra: map[string]any{
-			providercore.GrokUsageBillingExtraKey: &xai.BillingSummary{
+			providercore.GrokUsageBillingExtraKey: &usageview.BillingSummary{
 				Plan:       "SuperGrok Heavy",
 				StatusCode: http.StatusOK,
 				UpdatedAt:  "2030-01-01T00:00:00Z",
@@ -209,7 +210,7 @@ func TestGrokQuotaFetcherUsesCredentialTierWhenBillingHasNoPlan(t *testing.T) {
 			"entitlement_status": " active ",
 		},
 		Extra: map[string]any{
-			providercore.GrokUsageBillingExtraKey: &xai.BillingSummary{
+			providercore.GrokUsageBillingExtraKey: &usageview.BillingSummary{
 				PeriodType: "weekly",
 				StatusCode: http.StatusOK,
 				UpdatedAt:  "2030-01-01T00:00:00Z",
@@ -236,13 +237,13 @@ func TestGrokQuotaFetcherBuildUsageInfoFromSnapshot(t *testing.T) {
 		Platform: capability.PlatformGrok,
 		Type:     capability.ProviderTypeOAuth,
 		Extra: map[string]any{
-			providercore.GrokQuotaSnapshotExtraKey: &xai.QuotaSnapshot{
-				Requests: &xai.QuotaWindow{
+			providercore.GrokQuotaSnapshotExtraKey: &usageview.QuotaSnapshot{
+				Requests: &usageview.QuotaWindow{
 					Limit:     grokInt64PtrForTest(100),
 					Remaining: grokInt64PtrForTest(12),
 					ResetAt:   updatedAt,
 				},
-				Tokens: &xai.QuotaWindow{
+				Tokens: &usageview.QuotaWindow{
 					Limit:     grokInt64PtrForTest(1000),
 					Remaining: grokInt64PtrForTest(900),
 				},
@@ -284,12 +285,12 @@ func TestGrokQuotaFetcherSnapshotErrorOverridesSuccessfulBillingStatus(t *testin
 		Platform: capability.PlatformGrok,
 		Type:     capability.ProviderTypeOAuth,
 		Extra: map[string]any{
-			providercore.GrokUsageBillingExtraKey: &xai.BillingSummary{
+			providercore.GrokUsageBillingExtraKey: &usageview.BillingSummary{
 				PeriodType: "weekly",
 				StatusCode: http.StatusOK,
 				UpdatedAt:  updatedAt,
 			},
-			providercore.GrokQuotaSnapshotExtraKey: &xai.QuotaSnapshot{
+			providercore.GrokQuotaSnapshotExtraKey: &usageview.QuotaSnapshot{
 				StatusCode: http.StatusTooManyRequests,
 				UpdatedAt:  updatedAt,
 			},
@@ -317,11 +318,11 @@ func TestGrokQuotaFetcherNewerSuccessfulActiveProbeClearsBillingForbidden(t *tes
 			"entitlement_status": "forbidden",
 		},
 		Extra: map[string]any{
-			providercore.GrokUsageBillingExtraKey: &xai.BillingSummary{
+			providercore.GrokUsageBillingExtraKey: &usageview.BillingSummary{
 				StatusCode: http.StatusForbidden,
 				UpdatedAt:  billingAt,
 			},
-			providercore.GrokQuotaSnapshotExtraKey: &xai.QuotaSnapshot{
+			providercore.GrokQuotaSnapshotExtraKey: &usageview.QuotaSnapshot{
 				StatusCode:        http.StatusOK,
 				ObservationSource: "active_probe",
 				LastProbeAt:       probeAt,
@@ -353,11 +354,11 @@ func TestGrokQuotaFetcherSameSecondSuccessfulActiveProbeClearsBillingForbidden(t
 		Platform: capability.PlatformGrok,
 		Type:     capability.ProviderTypeOAuth,
 		Extra: map[string]any{
-			providercore.GrokUsageBillingExtraKey: &xai.BillingSummary{
+			providercore.GrokUsageBillingExtraKey: &usageview.BillingSummary{
 				StatusCode: http.StatusForbidden,
 				UpdatedAt:  observedAt,
 			},
-			providercore.GrokQuotaSnapshotExtraKey: &xai.QuotaSnapshot{
+			providercore.GrokQuotaSnapshotExtraKey: &usageview.QuotaSnapshot{
 				StatusCode:        http.StatusOK,
 				ObservationSource: "active_probe",
 				LastProbeAt:       observedAt,
@@ -382,12 +383,12 @@ func TestGrokQuotaFetcherDoesNotClearBillingForbiddenWithoutNewerSuccessfulActiv
 	t.Parallel()
 
 	tests := []struct {
-		name     string            // subtest display label
-		snapshot xai.QuotaSnapshot // candidate quota observation data
+		name     string                  // subtest display label
+		snapshot usageview.QuotaSnapshot // candidate quota observation data
 	}{
 		{
 			name: "older active probe",
-			snapshot: xai.QuotaSnapshot{
+			snapshot: usageview.QuotaSnapshot{
 				StatusCode:        http.StatusOK,
 				ObservationSource: "active_probe",
 				LastProbeAt:       "2030-01-01T00:04:59Z",
@@ -396,7 +397,7 @@ func TestGrokQuotaFetcherDoesNotClearBillingForbiddenWithoutNewerSuccessfulActiv
 		},
 		{
 			name: "newer passive response",
-			snapshot: xai.QuotaSnapshot{
+			snapshot: usageview.QuotaSnapshot{
 				StatusCode:        http.StatusOK,
 				ObservationSource: "upstream_response",
 				UpdatedAt:         "2030-01-01T00:05:01Z",
@@ -404,7 +405,7 @@ func TestGrokQuotaFetcherDoesNotClearBillingForbiddenWithoutNewerSuccessfulActiv
 		},
 		{
 			name: "newer failed active probe",
-			snapshot: xai.QuotaSnapshot{
+			snapshot: usageview.QuotaSnapshot{
 				StatusCode:        http.StatusTooManyRequests,
 				ObservationSource: "active_probe",
 				LastProbeAt:       "2030-01-01T00:05:01Z",
@@ -420,7 +421,7 @@ func TestGrokQuotaFetcherDoesNotClearBillingForbiddenWithoutNewerSuccessfulActiv
 				Platform: capability.PlatformGrok,
 				Type:     capability.ProviderTypeOAuth,
 				Extra: map[string]any{
-					providercore.GrokUsageBillingExtraKey: &xai.BillingSummary{
+					providercore.GrokUsageBillingExtraKey: &usageview.BillingSummary{
 						StatusCode: http.StatusForbidden,
 						UpdatedAt:  "2030-01-01T00:05:00Z",
 					},
@@ -449,7 +450,7 @@ func TestGrokQuotaFetcherBuildUsageInfoFromNoHeadersProbe(t *testing.T) {
 		Platform: capability.PlatformGrok,
 		Type:     capability.ProviderTypeOAuth,
 		Extra: map[string]any{
-			providercore.GrokQuotaSnapshotExtraKey: xai.QuotaSnapshot{
+			providercore.GrokQuotaSnapshotExtraKey: usageview.QuotaSnapshot{
 				StatusCode:        http.StatusOK,
 				HeadersObserved:   false,
 				ObservationSource: "active_probe",
@@ -495,7 +496,7 @@ func TestGrokQuotaFetcherClassifiesForbiddenAndReauth(t *testing.T) {
 				Platform: capability.PlatformGrok,
 				Type:     capability.ProviderTypeOAuth,
 				Extra: map[string]any{
-					providercore.GrokQuotaSnapshotExtraKey: xai.QuotaSnapshot{
+					providercore.GrokQuotaSnapshotExtraKey: usageview.QuotaSnapshot{
 						StatusCode:      tt.statusCode,
 						HeadersObserved: true,
 						UpdatedAt:       time.Now().UTC().Format(time.RFC3339),

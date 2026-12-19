@@ -15,6 +15,7 @@ import (
 	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -90,22 +91,22 @@ func (p *openAIConvertedResponsesAdapter) SourceError(source protocol.ProtocolID
 // bytes and builds the target convert.Dialect for OpenAI Responses execution.
 // Successful attribute lookup updates p.provider.Capabilities on the attempt,
 // and missing HTTP requests fall back to context.Background().
-func (p *openAIConvertedResponsesAdapter) ResolveResponsesDialect(model string, body []byte) (convert.Dialect, error) {
+func (p *openAIConvertedResponsesAdapter) ResolveResponsesDialect(model string, body []byte) (ir.Dialect, error) {
 	ctx := context.Background()
 	if p.c != nil && p.c.Request != nil {
 		ctx = p.c.Request.Context()
 	}
 	res, err := p.modelResolutionFromBytes(ctx, model, body, "openai_responses")
 	if err != nil {
-		return convert.Dialect{}, err
+		return ir.Dialect{}, err
 	}
 	return gatewayprovider.ConversionDialect(ctx, p.provider, res, protocol.ProtocolOpenAIResponses), nil
 }
 
 // ConversionRuntime returns the default wall-clock and crypto/rand ID runtime
 // used by convert.Exchange.
-func (p *openAIConvertedResponsesAdapter) ConversionRuntime() convert.Runtime {
-	return convert.DefaultRuntime()
+func (p *openAIConvertedResponsesAdapter) ConversionRuntime() ir.Runtime {
+	return ir.DefaultRuntime()
 }
 
 // ConvertCursorResponsesToChat resolves target Chat Completions model rules for

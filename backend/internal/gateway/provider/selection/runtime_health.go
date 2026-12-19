@@ -35,12 +35,6 @@ func (s *Compatible) isOpenAIProviderRuntimeBlocked(provider *gatewayprovider.Ex
 	})
 }
 
-// openAIProviderModelTransientModel delegates normalization of scheduling names
-// used by transient cooldown observations.
-func openAIProviderModelTransientModel(canonicalModel string) string {
-	return providercore.NormalizeTransientModel(canonicalModel)
-}
-
 // clearOpenAIProviderModelTransientState records success for the supplied
 // provider and model in the bound transient store. An absent store is ignored,
 // letting successful basic requests clear available observations too.
@@ -65,7 +59,7 @@ func (s *Compatible) isOpenAIProviderModelRuntimeBlocked(ctx context.Context, pr
 		return false
 	}
 	canonicalModel := gatewayprovider.ExecutionModelPolicy(provider).WithContext(ctx).CanonicalSchedulingModel(requestedModel)
-	return state.IsBlocked(provider.Record.ID, openAIProviderModelTransientModel(canonicalModel), time.Now())
+	return state.IsBlocked(provider.Record.ID, providercore.NormalizeTransientModel(canonicalModel), time.Now())
 }
 
 // isOpenAIProviderRequestRuntimeBlocked reports either a credential block or a

@@ -9,6 +9,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
 
 // TestCurrentSnapshotDropsRetiredFields rejects an obsolete version, then
@@ -210,7 +211,7 @@ func TestPersistentAuthSnapshot(t *testing.T) {
 // TestCodexCatalogAuthSnapshot verifies the feature survives cached group
 // serialization and mutations of either side remain request-local.
 func TestCodexCatalogAuthSnapshot(t *testing.T) {
-	group := &routing.Group{RoutingPolicy: routing.GroupRoutingPolicy{FeaturesConfig: map[string]any{"codex_model_catalog": false}}}
+	group := &routing.Group{RoutingPolicy: accessview.GroupRoutingPolicy{FeaturesConfig: map[string]any{"codex_model_catalog": false}}}
 	snapshot := KeyAuthGroupSnapshotFromGroup(group)
 	group.RoutingPolicy.FeaturesConfig["codex_model_catalog"] = true
 	raw, err := json.Marshal(snapshot)

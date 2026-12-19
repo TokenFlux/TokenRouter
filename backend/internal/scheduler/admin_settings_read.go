@@ -139,11 +139,11 @@ func ReadAdminSettings(settings map[string]string, defaults AdminDefaults) *Admi
 			result.AdvancedSchedulerStickyEscapeEnabledSet = true
 		}
 	}
-	result.AdvancedSchedulerEffectiveEWMAErrorRateAlpha = formatAdminFloat(NormalizeFeedbackConfig(FeedbackConfig{
+	result.AdvancedSchedulerEffectiveEWMAErrorRateAlpha = formatAdminFloat(policy.NormalizeFeedback(policy.FeedbackConfig{
 		ErrorRateAlpha: processSchedulerDefaults.EwmaErrorRateAlpha,
 		TtftAlpha:      processSchedulerDefaults.EwmaTTFTAlpha,
 	}).ErrorRateAlpha)
-	result.AdvancedSchedulerEffectiveEWMATTFTAlpha = formatAdminFloat(NormalizeFeedbackConfig(FeedbackConfig{
+	result.AdvancedSchedulerEffectiveEWMATTFTAlpha = formatAdminFloat(policy.NormalizeFeedback(policy.FeedbackConfig{
 		ErrorRateAlpha: processSchedulerDefaults.EwmaErrorRateAlpha,
 		TtftAlpha:      processSchedulerDefaults.EwmaTTFTAlpha,
 	}).TtftAlpha)

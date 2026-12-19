@@ -11,6 +11,7 @@ import (
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // Configuration edits must not overwrite quota consumption accumulated after an
@@ -32,7 +33,7 @@ func TestExecutionStoreUsesNativeStateAndOuterTransaction(t *testing.T) {
 	ctx := t.Context()
 	data := NewProviderStoreForTest(f.client, f.db, nil)
 	store := NewExecutionProviderStoreForTest(data)
-	row, err := f.client.Provider.Create().SetName("execution-store").SetPlatform(provider.PlatformOpenAI).SetType(provider.ProviderTypeAPIKey).SetCredentials(map[string]any{"api_key": "fixture-key"}).SetExtra(map[string]any{"quota_limit": 100.0, "quota_used": 0.0}).Save(ctx)
+	row, err := f.client.Provider.Create().SetName("execution-store").SetPlatform(capability.PlatformOpenAI).SetType(capability.ProviderTypeAPIKey).SetCredentials(map[string]any{"api_key": "fixture-key"}).SetExtra(map[string]any{"quota_limit": 100.0, "quota_used": 0.0}).Save(ctx)
 	require.NoError(t, err)
 	value, err := store.GetByID(ctx, row.ID)
 	require.NoError(t, err)

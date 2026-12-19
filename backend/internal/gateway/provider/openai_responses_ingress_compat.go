@@ -13,6 +13,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
@@ -244,7 +245,7 @@ func convertLegacyResponsesMessages(members []rawLegacyIngressMember) (converted
 // legacyIngressChatToResponsesDialect constructs the OpenAI Responses target
 // dialect for legacy Chat-messages ingress normalization, retaining full
 // Responses tool support before final provider routing.
-func legacyIngressChatToResponsesDialect(model string) convert.Dialect {
+func legacyIngressChatToResponsesDialect(model string) ir.Dialect {
 	return ConversionDialect(
 		context.Background(),
 		nil,

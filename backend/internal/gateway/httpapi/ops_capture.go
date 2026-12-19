@@ -43,20 +43,15 @@ import (
 // stream, or recovered-upstream logging, and builds entries through a shared
 // request/identity constructor before handing ownership to OpsErrorLogQueue.
 
-// Capture byte budgets bound pooled response buffers and split-write SSE
-// terminal probes.
-const (
-	opsCaptureWriterLimit                   = opscore.OpsErrorLogQueueBodyMaxBytes // maximum captured response body bytes
-	opsTerminalSSEFrameProbeLimit           = 16 * 1024                            // maximum buffered terminal SSE frame probe bytes
-	opsCaptureWriterPoolMaxRetainedCapacity = opscore.OpsErrorLogQueueBodyMaxBytes // maximum buffer capacity returned to sync.Pool
-)
+// opsTerminalSSEFrameProbeLimit bounds split-write SSE terminal probes.
+const opsTerminalSSEFrameProbeLimit = 16 * 1024 // maximum buffered terminal SSE frame probe bytes
 
 // opsCaptureWriterPool reuses bounded capture state across requests, and the
 // interface check verifies Gin ResponseWriter compatibility at compile time.
 var (
 	opsCaptureWriterPool opsCaptureWriterStatePool = &sync.Pool{
 		New: func() any {
-			return &opsCaptureWriterState{limit: opsCaptureWriterLimit}
+			return &opsCaptureWriterState{limit: opscore.OpsErrorLogQueueBodyMaxBytes}
 		},
 	}
 
@@ -243,7 +238,7 @@ func acquireOpsCaptureWriterFromPool(pool opsCaptureWriterStatePool, rw gin.Resp
 	state.mu.Lock()
 	state.generation++
 	state.responseWriter = rw
-	state.limit = opsCaptureWriterLimit
+	state.limit = opscore.OpsErrorLogQueueBodyMaxBytes
 	state.buf.Reset()
 	state.probe = state.probe[:0]
 	state.lineProbe = state.lineProbe[:0]
@@ -288,7 +283,7 @@ func releaseOpsCaptureWriter(w *opsCaptureWriter) {
 	state.inFlight.Wait()
 
 	state.mu.Lock()
-	state.limit = opsCaptureWriterLimit
+	state.limit = opscore.OpsErrorLogQueueBodyMaxBytes
 	state.probe = state.probe[:0]
 	state.lineProbe = state.lineProbe[:0]
 	state.frameLineLen = 0
@@ -309,7 +304,7 @@ func releaseOpsCaptureWriter(w *opsCaptureWriter) {
 // shouldPoolOpsCaptureWriterState reports whether state's buffer capacities fit
 // within pool retention limits.
 func shouldPoolOpsCaptureWriterState(state *opsCaptureWriterState) bool {
-	return state != nil && state.buf.Cap() <= opsCaptureWriterPoolMaxRetainedCapacity &&
+	return state != nil && state.buf.Cap() <= opscore.OpsErrorLogQueueBodyMaxBytes &&
 		cap(state.probe) <= opsTerminalSSEFrameProbeLimit && cap(state.lineProbe) <= 256
 }
 

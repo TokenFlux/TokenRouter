@@ -30,10 +30,6 @@ type OAuthClient struct {
 	Config func() wire.OAuthConfig // current OAuth configuration callback
 }
 
-// TokenResponse represents Google access, refresh, expiry, and granted-scope
-// observations.
-type TokenResponse = wire.TokenResponse
-
 // NewOAuthClient retains config and the fixed Google token URL for later
 // requests. Callers supply a nonnil callback; each exchange or refresh reads
 // current configuration through that callback.

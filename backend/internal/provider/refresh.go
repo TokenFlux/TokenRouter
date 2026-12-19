@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // refresh.go coordinates OAuth token exchange, conditional credential
@@ -271,7 +273,7 @@ func (api *OAuthRefreshAPI) refreshIfNeeded(
 		}
 		return &OAuthRefreshResult{Provider: freshProvider}, nil
 	}
-	if requestPath && freshProvider.Platform == PlatformGrok {
+	if requestPath && freshProvider.Platform == capability.PlatformGrok {
 		if eligibilityErr := GrokOAuthRequestProviderEligibilityError(freshProvider); eligibilityErr != nil {
 			return nil, WithGrokCredentialFailureSnapshot(eligibilityErr, freshProvider)
 		}
@@ -320,7 +322,7 @@ func (api *OAuthRefreshAPI) refreshIfNeeded(
 		// credentials after one exchange rather than invalidating their provider.
 		if IsInvalidGrantError(refreshErr) {
 			if recoveredProvider, recovered := api.tryRecoverFromRefreshRace(ctx, freshProvider); recovered {
-				if requestPath && recoveredProvider.Platform == PlatformGrok {
+				if requestPath && recoveredProvider.Platform == capability.PlatformGrok {
 					if eligibilityErr := GrokOAuthRequestProviderEligibilityError(recoveredProvider); eligibilityErr != nil {
 						return nil, WithGrokCredentialFailureSnapshot(eligibilityErr, recoveredProvider)
 					}
@@ -337,7 +339,7 @@ func (api *OAuthRefreshAPI) refreshIfNeeded(
 		// Return the captured attempted identity with the exchange error so failure
 		// persistence can reject a newer administrator credential or proxy state.
 		result := &OAuthRefreshResult{Provider: attemptedProvider}
-		if requestPath && attemptedProvider.Platform == PlatformGrok {
+		if requestPath && attemptedProvider.Platform == capability.PlatformGrok {
 			return result, WithGrokCredentialFailureSnapshot(refreshErr, attemptedProvider)
 		}
 		return result, refreshErr
@@ -443,7 +445,7 @@ func (api *OAuthRefreshAPI) refreshIfNeeded(
 		}
 	}
 
-	if requestPath && freshProvider.Platform == PlatformGrok {
+	if requestPath && freshProvider.Platform == capability.PlatformGrok {
 		if eligibilityErr := GrokOAuthRequestProviderEligibilityError(freshProvider); eligibilityErr != nil {
 			return nil, WithGrokCredentialFailureSnapshot(eligibilityErr, freshProvider)
 		}

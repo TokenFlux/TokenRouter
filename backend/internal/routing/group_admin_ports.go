@@ -116,7 +116,7 @@ func NewGroupAdmin(repo GroupRepository, duplicate GroupDuplicateRepository, sor
 // effective weights when a weight override exists. Invalid local fields fail
 // before any global read; nonweight overrides need no GlobalWeights callback or
 // settings lookup.
-func (s *GroupAdmin) ValidateAdvancedOverrides(ctx context.Context, overrides GroupAdvancedSchedulerOverrides) error {
+func (s *GroupAdmin) ValidateAdvancedOverrides(ctx context.Context, overrides policy.GroupAdvancedSchedulerOverrides) error {
 	if err := policy.ValidateGroupOverrides(overrides); err != nil {
 		return err
 	}

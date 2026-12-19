@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
@@ -20,19 +21,19 @@ func TestProtocolRouteMethodAndResourceBoundaries(t *testing.T) {
 	for _, tc := range []struct {
 		// method is the HTTP verb; path is its normalized resource target.
 		method, path string
-		want         ProtocolID // expected admission protocol identifier
+		want         protocolcore.ProtocolID // expected admission protocol identifier
 	}{
-		{http.MethodGet, "/responses", ProtocolResponsesWebSocket},
+		{http.MethodGet, "/responses", protocolcore.ProtocolResponsesWebSocket},
 		{http.MethodPost, "/responses", ""},
-		{http.MethodPost, "/responses/compact", ProtocolResponsesCompact},
+		{http.MethodPost, "/responses/compact", protocolcore.ProtocolResponsesCompact},
 		{http.MethodGet, "/responses/compact", ""},
-		{http.MethodPost, "/videos", ProtocolVideosGenerations},
+		{http.MethodPost, "/videos", protocolcore.ProtocolVideosGenerations},
 		{http.MethodGet, "/videos/id/content", ""},
 		{http.MethodPost, "/images/batches", ""},
-		{http.MethodGet, "/custom-voices", ProtocolCustomVoices},
-		{http.MethodDelete, "/custom-voices/id", ProtocolCustomVoices},
-		{http.MethodPatch, "/custom-voices/id", ProtocolCustomVoices},
-		{http.MethodGet, "/custom-voices/id/audio", ProtocolCustomVoices},
+		{http.MethodGet, "/custom-voices", protocolcore.ProtocolCustomVoices},
+		{http.MethodDelete, "/custom-voices/id", protocolcore.ProtocolCustomVoices},
+		{http.MethodPatch, "/custom-voices/id", protocolcore.ProtocolCustomVoices},
+		{http.MethodGet, "/custom-voices/id/audio", protocolcore.ProtocolCustomVoices},
 		{http.MethodPost, "/custom-voices-other", ""},
 	} {
 		t.Run(tc.method+tc.path, func(t *testing.T) {
@@ -48,15 +49,15 @@ func TestProtocolRouteMethodAndResourceBoundaries(t *testing.T) {
 // and embedding capability remains present for both checked platforms.
 func TestProtocolCatalogRoutesAreIndependent(t *testing.T) {
 	for _, protocol := range ProtocolEndpoints() {
-		if protocol.ID == ProtocolEmbeddings {
+		if protocol.ID == protocolcore.ProtocolEmbeddings {
 			protocol.Routes[0].Path = "/changed"
 		}
 	}
 	got, ok := ProtocolForRoute(http.MethodPost, "/embeddings")
 	require.True(t, ok)
-	require.Equal(t, ProtocolEmbeddings, got)
+	require.Equal(t, protocolcore.ProtocolEmbeddings, got)
 	_, ok = ProtocolForRoute(http.MethodPost, "/changed")
 	require.False(t, ok)
-	require.Contains(t, capability.SupportedGroupClientProtocols(capability.PlatformOpenAI), ProtocolEmbeddings)
-	require.Contains(t, capability.SupportedGroupClientProtocols(capability.PlatformGrok), ProtocolEmbeddings)
+	require.Contains(t, capability.SupportedGroupClientProtocols(capability.PlatformOpenAI), protocolcore.ProtocolEmbeddings)
+	require.Contains(t, capability.SupportedGroupClientProtocols(capability.PlatformGrok), protocolcore.ProtocolEmbeddings)
 }

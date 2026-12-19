@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // qoder_validation.go validates Qoder COSY credentials and controls whether
@@ -42,14 +44,14 @@ func ValidateQoderCredentials(ctx context.Context, provider *Record, deferPATExc
 	if provider == nil {
 		return nil
 	}
-	if provider.Platform != PlatformQoder {
-		if provider.Type == ProviderTypeCosy {
-			return fmt.Errorf("%s provider type requires %s platform", ProviderTypeCosy, PlatformQoder)
+	if provider.Platform != capability.PlatformQoder {
+		if provider.Type == capability.ProviderTypeCosy {
+			return fmt.Errorf("%s provider type requires %s platform", capability.ProviderTypeCosy, capability.PlatformQoder)
 		}
 		return nil
 	}
-	if provider.Type != ProviderTypeCosy {
-		return fmt.Errorf("qoder providers require %s provider type", ProviderTypeCosy)
+	if provider.Type != capability.ProviderTypeCosy {
+		return fmt.Errorf("qoder providers require %s provider type", capability.ProviderTypeCosy)
 	}
 	if provider.Credentials == nil {
 		return errors.New("qoder cosy credentials are required")

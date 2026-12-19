@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/search/contract"
 )
 
 // Tavily fixtures check JSON field names and decoded result values
@@ -56,9 +58,9 @@ func TestTavilyProvider_Search_ResponseParsing(t *testing.T) {
 
 	// Construct the shared result manually from decoded Tavily content, protecting
 	// its snippet identity and empty page age without executing the HTTP adapter.
-	results := make([]SearchResult, 0, len(resp.Results))
+	results := make([]contract.SearchResult, 0, len(resp.Results))
 	for _, r := range resp.Results {
-		results = append(results, SearchResult{
+		results = append(results, contract.SearchResult{
 			URL: r.URL, Title: r.Title, Snippet: r.Content,
 		})
 	}

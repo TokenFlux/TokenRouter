@@ -18,6 +18,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
@@ -41,9 +42,9 @@ type ConvertedAnthropicPorts interface {
 	// ResolveAnthropicDialect resolves catalog attributes and model rules from
 	// raw client bytes and returns the target convert.Dialect plus passback mode.
 	// Attribute lookup errors stop execution before request conversion begins.
-	ResolveAnthropicDialect(ctx context.Context, model string, body []byte) (convert.Dialect, bool, error)
+	ResolveAnthropicDialect(ctx context.Context, model string, body []byte) (ir.Dialect, bool, error)
 	// ConversionRuntime returns the wall-clock and cryptographic ID runtime passed to convert.NewExchange.
-	ConversionRuntime() convert.Runtime
+	ConversionRuntime() ir.Runtime
 	// SourceError writes a client-protocol rejection, promoting to an untimed
 	// terminal SSE error when CommittedSSE is already true on the active stream.
 	// Uncommitted responses mark semantic commitment before writing HTTP JSON.

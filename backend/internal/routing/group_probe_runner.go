@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
 
 // group_probe_runner.go claims due groups, runs bounded probe attempts, and
@@ -239,7 +240,7 @@ func runGroupAvailabilityProbeAttempts(
 // error keeps locally measured success. Test errors override success while
 // retaining an existing diagnostic, and an already-canceled attempt context
 // converts a remaining success into failure before this method returns.
-func (s *GroupAvailabilityProbeRunnerService) runProbeAttempt(ctx context.Context, due GroupAvailabilityProbeDueGroup, probeConfig GroupAvailabilityProbeConfig) *GroupAvailabilityProbeResult {
+func (s *GroupAvailabilityProbeRunnerService) runProbeAttempt(ctx context.Context, due GroupAvailabilityProbeDueGroup, probeConfig accessview.GroupAvailabilityProbeConfig) *GroupAvailabilityProbeResult {
 	// Locally measured elapsed values are truncated to whole milliseconds for
 	// history; returned test metadata can replace those wall-clock measurements
 	// with its own recorded timing.
@@ -314,7 +315,7 @@ func (s *GroupAvailabilityProbeRunnerService) runProbeAttempt(ctx context.Contex
 // the normalized name is blank, keeping history tied to the administrator's
 // selection. saveResult supplies a default next interval when invalid settings
 // also leave the interval unset.
-func (s *GroupAvailabilityProbeRunnerService) saveFailure(ctx context.Context, due GroupAvailabilityProbeDueGroup, cfg GroupAvailabilityProbeConfig, message string, providerID *int64) {
+func (s *GroupAvailabilityProbeRunnerService) saveFailure(ctx context.Context, due GroupAvailabilityProbeDueGroup, cfg accessview.GroupAvailabilityProbeConfig, message string, providerID *int64) {
 	now := s.now()
 	modelID := strings.TrimSpace(cfg.ModelID)
 	// Invalid configuration can return a zero normalized value. Recover its
@@ -339,7 +340,7 @@ func (s *GroupAvailabilityProbeRunnerService) saveFailure(ctx context.Context, d
 // next attempt interval from the current clock. Nonpositive intervals use the
 // default; a save error is observed and leaves the repository's lease recovery
 // behavior in effect.
-func (s *GroupAvailabilityProbeRunnerService) saveResult(ctx context.Context, due GroupAvailabilityProbeDueGroup, cfg GroupAvailabilityProbeConfig, result *GroupAvailabilityProbeResult) {
+func (s *GroupAvailabilityProbeRunnerService) saveResult(ctx context.Context, due GroupAvailabilityProbeDueGroup, cfg accessview.GroupAvailabilityProbeConfig, result *GroupAvailabilityProbeResult) {
 	interval := time.Duration(cfg.IntervalMinutes) * time.Minute
 	// Synthetic failures from invalid settings still receive a positive schedule
 	// interval, preventing an unusable configuration from being reclaimed

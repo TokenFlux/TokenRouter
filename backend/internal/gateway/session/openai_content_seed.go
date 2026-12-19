@@ -8,6 +8,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
 // openai_content_seed.go derives OpenAI-compatible affinity seeds from initial
@@ -87,7 +88,7 @@ func OpenAIContentSeed(body []byte) string {
 
 scanRoot:
 	nextKeyOffset := 1
-	ParseRawJSONView(root).ForEach(func(key, value gjson.Result) bool {
+	wirejson.ParseView(root).ForEach(func(key, value gjson.Result) bool {
 		if key.Index < nextKeyOffset || key.Index > len(root) {
 			return false
 		}

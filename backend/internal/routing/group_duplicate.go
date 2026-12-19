@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
 )
 
@@ -165,7 +166,7 @@ func CloneGroupForDuplicate(source *Group, operationID string) *Group {
 		RequireOAuthOnly:               source.RequireOAuthOnly,
 		RequirePrivacySet:              source.RequirePrivacySet,
 		DefaultMappedModel:             source.DefaultMappedModel,
-		ModelsListConfig: GroupModelsListConfig{
+		ModelsListConfig: accessview.GroupModelsListConfig{
 			Enabled: source.ModelsListConfig.Enabled,
 			Models:  append([]string(nil), source.ModelsListConfig.Models...),
 		},
@@ -177,7 +178,7 @@ func CloneGroupForDuplicate(source *Group, operationID string) *Group {
 		OpenAIPersistentDisabled:    source.OpenAIPersistentDisabled,
 		MaxReasoningEffort:          source.MaxReasoningEffort,
 		MaxReasoningEffortOverLimit: source.MaxReasoningEffortOverLimit,
-		ReasoningEffortMappings:     append([]ReasoningEffortMapping(nil), source.ReasoningEffortMappings...),
+		ReasoningEffortMappings:     append([]accessview.ReasoningEffortMapping(nil), source.ReasoningEffortMappings...),
 	}
 }
 

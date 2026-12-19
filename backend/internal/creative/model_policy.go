@@ -7,10 +7,13 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // model_policy.go resolves creative model candidates through group
@@ -44,13 +47,13 @@ type creativeModelQuery struct {
 	group  *GroupView       // supplied group view pointer
 	policy groupModelPolicy // cloned group model restriction policy
 	// queried eligible providers by platform
-	providers map[string][]CatalogProvider
+	providers map[string][]image.CatalogProvider
 }
 
 // newGroupModelPolicy clones an enabled group routing policy for creative
 // admission. A disabled policy yields a nil view, whose routing methods
 // preserve the requested model and allow unrestricted admission.
-func newGroupModelPolicy(policy routing.GroupRoutingPolicy) groupModelPolicy {
+func newGroupModelPolicy(policy accessview.GroupRoutingPolicy) groupModelPolicy {
 	if !policy.Enabled {
 		return groupModelPolicy{}
 	}
@@ -62,7 +65,7 @@ func newGroupModelPolicy(policy routing.GroupRoutingPolicy) groupModelPolicy {
 // ResolveCreativeGroupModelPolicy evaluates requested and group-mapped model
 // restrictions against a snapshot of policy and returns the single group-mapped
 // model alongside an upstream-stage allowlist predicate.
-func ResolveCreativeGroupModelPolicy(policy routing.GroupRoutingPolicy, requested string) (string, bool, func(string) bool) {
+func ResolveCreativeGroupModelPolicy(policy accessview.GroupRoutingPolicy, requested string) (string, bool, func(string) bool) {
 	p := newGroupModelPolicy(policy)
 	mapped, allowed := p.resolve(requested)
 	return mapped, allowed, p.allowsUpstream
@@ -98,7 +101,7 @@ func (p groupModelPolicy) allowsUpstream(model string) bool {
 // Candidate inclusion alone grants no route permission: resolve later checks
 // group restrictions, provider support, protocols, and image capability before
 // a name reaches the catalogue.
-func (p groupModelPolicy) candidates(configured []string, providers []CatalogProvider) []string {
+func (p groupModelPolicy) candidates(configured []string, providers []image.CatalogProvider) []string {
 	models := make(map[string]struct{})
 	add := func(values ...string) {
 		for _, model := range values {
@@ -144,9 +147,9 @@ func (s *Public) prepareCreativeModels(ctx context.Context, group *GroupView) (*
 	if s.ProviderRepo == nil || group == nil || group.ClaudeCodeOnly {
 		return nil, nil
 	}
-	query := &creativeModelQuery{group: group, policy: newGroupModelPolicy(group.RoutingPolicy), providers: map[string][]CatalogProvider{}}
+	query := &creativeModelQuery{group: group, policy: newGroupModelPolicy(group.RoutingPolicy), providers: map[string][]image.CatalogProvider{}}
 	query.attributes = s.Attributes.NewSession()
-	for _, platform := range []string{PlatformOpenAI, PlatformGemini, PlatformGrok} {
+	for _, platform := range []string{capability.PlatformOpenAI, capability.PlatformGemini, capability.PlatformGrok} {
 		if len(group.Operations[platform]) == 0 {
 			continue
 		}
@@ -178,8 +181,8 @@ func (q *creativeModelQuery) candidates(configured []string) []string {
 	if q == nil {
 		return nil
 	}
-	var providers []CatalogProvider
-	for _, platform := range []string{PlatformOpenAI, PlatformGemini, PlatformGrok} {
+	var providers []image.CatalogProvider
+	for _, platform := range []string{capability.PlatformOpenAI, capability.PlatformGemini, capability.PlatformGrok} {
 		providers = append(providers, q.providers[platform]...)
 	}
 	models := append([]string(nil), configured...)
@@ -237,7 +240,7 @@ func (q *creativeModelQuery) resolve(ctx context.Context, model string, display 
 	var values []modelcatalog.Attributes
 	perOperation := map[string][]modelcatalog.Attributes{}
 
-	for _, platform := range []string{PlatformOpenAI, PlatformGemini, PlatformGrok} {
+	for _, platform := range []string{capability.PlatformOpenAI, capability.PlatformGemini, capability.PlatformGrok} {
 		platformMatched := false
 		for _, provider := range q.providers[platform] {
 			if provider == nil || provider.PlatformID() != platform || !provider.IsSchedulable() || !provider.IsModelSupported(mapped) {
@@ -255,8 +258,8 @@ func (q *creativeModelQuery) resolve(ctx context.Context, model string, display 
 				target = aware.AttributeTarget(finalModel)
 			}
 			for _, operation := range q.group.Operations[platform] {
-				intent := ImageOperationIntent(operation)
-				for _, candidate := range OperationRoutes([]string{platform}, operation, q.group.AllowsProtocol) {
+				intent := image.ImageOperationIntent(operation)
+				for _, candidate := range image.OperationRoutes([]string{platform}, operation, q.group.AllowsProtocol) {
 					source := candidate.Source
 					upstream, ok := provider.ResolveProtocol(source, q.group.ProtocolFallbacks, intent)
 					if !ok {
@@ -275,7 +278,7 @@ func (q *creativeModelQuery) resolve(ctx context.Context, model string, display 
 					if resolved.Attributes.Media != nil {
 						formats := normalizeRouteOutputFormats(
 							resolved.Attributes.Media.OutputFormats,
-							operation != CreativeOperationInpaint && source != protocol.ProtocolGeminiGenerateContent && provider.SupportsImageGIF(source),
+							operation != image.OperationInpaint && source != protocol.ProtocolGeminiGenerateContent && provider.SupportsImageGIF(source),
 						)
 						resolved.Attributes = modelcatalog.Merge(resolved.Attributes, modelcatalog.Attributes{
 							Media: &modelcatalog.MediaCapabilities{OutputFormats: formats},

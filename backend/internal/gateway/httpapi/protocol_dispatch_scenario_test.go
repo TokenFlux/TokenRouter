@@ -274,7 +274,7 @@ func TestOpenAIAgentIdentityCompatRoutesRecoverInvalidTaskOnce(t *testing.T) {
 					Schedulable: true,
 					Concurrency: 1,
 					Credentials: map[string]any{
-						"auth_mode":          providercore.OpenAIAuthModeAgentIdentity,
+						"auth_mode":          capability.OpenAIAuthModeAgentIdentity,
 						"agent_runtime_id":   key.RuntimeID,
 						"agent_private_key":  privateKey,
 						"task_id":            "task-compat-old",

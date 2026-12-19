@@ -19,6 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/deepseek"
@@ -40,8 +41,8 @@ func newDeepSeekPoolProvider(id int64, retryCount int) *gatewayprovider.Executio
 	return gatewayprovider.NewExecutionProvider(&provider.Record{
 		ID:          id,
 		Name:        "deepseek-pool",
-		Platform:    provider.PlatformDeepseek,
-		Type:        provider.ProviderTypeAPIKey,
+		Platform:    capability.PlatformDeepseek,
+		Type:        capability.ProviderTypeAPIKey,
 		Status:      provider.StatusActive,
 		Schedulable: true,
 		Credentials: map[string]any{
@@ -203,7 +204,7 @@ func TestDeepSeekToolsDegradedFastSwitchSkipsSameProviderPoolRetries(t *testing.
 				forwardProviders = append(forwardProviders, selected.Record.ID)
 				if selected.Record.ID == 201 {
 					return deepseek.ToolResult{}, &failover.UpstreamFailoverError{
-						Platform:                provider.PlatformDeepseek,
+						Platform:                capability.PlatformDeepseek,
 						StatusCode:              http.StatusServiceUnavailable,
 						RetryableOnSameProvider: true,
 						SameProviderRetryDelay:  time.Millisecond,
@@ -278,7 +279,7 @@ func TestDeepSeekToolsDeduplicatesPoolRetryNegativeFeedback(t *testing.T) {
 			DeepSeekTools: func(_ context.Context, _ *gin.Context, selected *gatewayprovider.ExecutionProvider, _ deepseek.ToolKind, _ deepseek.PreparedToolRequest) (deepseek.ToolResult, error) {
 				if selected.Record.ID == 301 {
 					return deepseek.ToolResult{}, &failover.UpstreamFailoverError{
-						Platform:                provider.PlatformDeepseek,
+						Platform:                capability.PlatformDeepseek,
 						StatusCode:              http.StatusTooManyRequests,
 						RetryableOnSameProvider: true,
 						SameProviderRetryDelay:  time.Millisecond,
@@ -356,7 +357,7 @@ func TestDeepSeekToolsSkipsNegativeFeedbackOnCanceledAndNonFailoverErrors(t *tes
 	canceledRun, _ := newDeepSeekTestRun(deepseek.ToolASR, 15, makeBindings(func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, deepseek.ToolKind, deepseek.PreparedToolRequest) (deepseek.ToolResult, error) {
 		cancel()
 		return deepseek.ToolResult{}, &failover.UpstreamFailoverError{
-			Platform:   provider.PlatformDeepseek,
+			Platform:   capability.PlatformDeepseek,
 			StatusCode: http.StatusBadGateway,
 		}
 	}))

@@ -16,6 +16,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/team"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
@@ -84,7 +85,7 @@ func TestApplyExecutionHeadersPopulatesTeamAndRoutingVariables(t *testing.T) {
 		ID:     fallbackGroupID,
 		Name:   "fallback-pro",
 		Status: routing.StatusActive,
-		RoutingPolicy: routing.GroupRoutingPolicy{
+		RoutingPolicy: accessview.GroupRoutingPolicy{
 			Enabled:      true,
 			ModelMapping: map[string]string{"claude-sonnet-4-5": "claude-sonnet-4-5-20250929"},
 		},

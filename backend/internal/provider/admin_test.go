@@ -10,8 +10,8 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
+	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
 // providerRepoStubForClearProviderError records recovery steps while mutating a
@@ -212,9 +212,9 @@ func (s *deleteProviderStore) Delete(_ context.Context, id int64) error {
 // missing. The missing-provider error remains inspectable, and the fixture
 // records the attempted provider deletion identifier.
 func TestAdminDeleteProviderNotFound(t *testing.T) {
-	repo := &deleteProviderStore{deleteErr: ErrProviderNotFound}
+	repo := &deleteProviderStore{deleteErr: billing.ErrProviderNotFound}
 	err := NewAdmin(repo, AdminOptions{}).DeleteProvider(t.Context(), 55)
-	require.ErrorIs(t, err, ErrProviderNotFound)
+	require.ErrorIs(t, err, billing.ErrProviderNotFound)
 	require.Equal(t, []int64{55}, repo.deletedIDs)
 }
 
@@ -297,11 +297,11 @@ func TestAdminService_ListProviders_WithPrivacyMode(t *testing.T) {
 		}
 		svc := NewAdmin(repo, AdminOptions{})
 
-		providers, total, err := svc.ListProviders(context.Background(), 1, 20, capability.PlatformOpenAI, capability.ProviderTypeOAuth, billing.StatusActive, "acc2", 0, openai.PrivacyModeCFBlocked, "", "")
+		providers, total, err := svc.ListProviders(context.Background(), 1, 20, capability.PlatformOpenAI, capability.ProviderTypeOAuth, billing.StatusActive, "acc2", 0, protocolopenai.PrivacyModeCFBlocked, "", "")
 		require.NoError(t, err)
 		require.Equal(t, int64(1), total)
 		require.Equal(t, []Record{{ID: 2, Name: "acc2"}}, providers)
-		require.Equal(t, openai.PrivacyModeCFBlocked, repo.listWithFiltersPrivacy)
+		require.Equal(t, protocolopenai.PrivacyModeCFBlocked, repo.listWithFiltersPrivacy)
 	})
 }
 

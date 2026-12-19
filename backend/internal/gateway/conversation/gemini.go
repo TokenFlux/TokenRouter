@@ -9,7 +9,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
-	"github.com/TokenFlux/TokenRouter/internal/upstream"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
 // gemini.go prepares Antigravity Gemini requests and coordinates recovery,
@@ -75,7 +75,7 @@ func Gemini(ctx context.Context, p GeminiPorts, in GeminiInput) (*gatewayexecuti
 		p.ZeroCount()
 		return &gatewayexecution.NativeResult{
 			RequestID: "",
-			Usage:     upstream.TokenUsage{},
+			Usage:     protocol.TokenUsage{},
 			Model:     originalModel,
 			Stream:    false,
 			Duration:  time.Since(startTime),

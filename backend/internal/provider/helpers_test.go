@@ -9,6 +9,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // CRS fixtures retain the exact Record pointers supplied to storage, so callers
@@ -61,7 +62,7 @@ type lifecycleRefreshRepository struct {
 // matching the provider's current usage identity. It retains the supplied
 // limits slice, copies the observation time value, and panics when fixture
 // query configuration is invalid.
-func attachUsageMonitorLimits(provider *Record, observedAt time.Time, limits []UpstreamUsageLimit) {
+func attachUsageMonitorLimits(provider *Record, observedAt time.Time, limits []usageview.UpstreamUsageLimit) {
 	if provider.Extra == nil {
 		provider.Extra = make(map[string]any)
 	}
@@ -212,7 +213,7 @@ func (e *lifecycleRefreshExecutor) Refresh(ctx context.Context, _ *Record) (map[
 // GetByID returns a fresh active OpenAI OAuth fixture for refresh shutdown
 // tests.
 func (*lifecycleRefreshRepository) GetByID(context.Context, int64) (*Record, error) {
-	return &Record{ID: 1, Platform: PlatformOpenAI, Type: ProviderTypeOAuth, Status: StatusActive}, nil
+	return &Record{ID: 1, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Status: StatusActive}, nil
 }
 
 // UpdateOAuthCredentialsIfUnchanged counts the attempted conditional credential

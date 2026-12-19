@@ -10,6 +10,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
@@ -23,9 +24,6 @@ import (
 // result can describe the selected attempt to completion processing.
 //
 // The adapter resolves provider recovery once, before protocol presentation.
-
-// ComposerVisionModel selects the auxiliary image-description model used by Composer before the main text request is sent.
-const ComposerVisionModel = "grok-build-0.1"
 
 // Input is the selected provider and one Responses request attempt.
 type Input struct {
@@ -54,7 +52,7 @@ type Options struct {
 	Enter func() (func(), error)
 	// ResolveDialect constructs the target convert.Dialect for IR client-tool
 	// lowering from the resolved upstream model and request body.
-	ResolveDialect func(context.Context, string, []byte) convert.Dialect
+	ResolveDialect func(context.Context, string, []byte) ir.Dialect
 	// PrepareNativeReplay unpacks matching xai trc1 envelopes or strips foreign
 	// and cross-account envelopes for the resolved upstream model.
 	PrepareNativeReplay func(context.Context, string, []byte) ([]byte, error)

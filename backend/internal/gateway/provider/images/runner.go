@@ -19,9 +19,11 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	codecimages "github.com/TokenFlux/TokenRouter/internal/protocol/codec/images"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // runner.go drives multi-provider image execution and same-turn failover across
@@ -204,7 +206,7 @@ func (d *Dependencies) Execute(
 	if ctxErr := ctx.Err(); ctxErr != nil && !session.hasLastDiag {
 		return nil, gatewayimage.ClassifyUpstreamFailure(
 			http.StatusGatewayTimeout,
-			gatewayimage.ErrorCodeUpstreamUnavailable,
+			upstream.ImageUpstreamUnavailable,
 			"",
 			"",
 			payload.Prompt,
@@ -220,7 +222,7 @@ func (d *Dependencies) Execute(
 	if session.terminalErr == nil {
 		session.terminalErr = gatewayimage.ClassifyUpstreamFailure(
 			http.StatusBadGateway,
-			gatewayimage.ErrorCodeUpstreamUnavailable,
+			upstream.ImageUpstreamUnavailable,
 			"",
 			"",
 			payload.Prompt,
@@ -463,7 +465,7 @@ func (s *runSession) CompleteGeneration(ctx context.Context, _ gatewaygeneration
 	image := s.currentDiag.Response.Parts[0].Media
 	s.completedResult = &gatewayimage.ExecuteResult{
 		ServedImageQuality: s.currentDiag.ServedImageQuality,
-		Outputs:            []gatewayimage.Output{{Bytes: image.Bytes, Mime: image.MIME}},
+		Outputs:            []codecimages.Output{{Bytes: image.Bytes, Mime: image.MIME}},
 		ProviderID:         prov.Record.ID,
 		Platform:           prov.Record.Platform,
 		UpstreamModel:      s.currentModel,
@@ -515,7 +517,7 @@ func (s *runSession) EndGeneration(failure gatewaygeneration.GenerationFailure) 
 	// ran so persisted public task diagnostics never expose infrastructure details.
 	s.terminalErr = gatewayimage.ClassifyUpstreamFailure(
 		http.StatusServiceUnavailable,
-		gatewayimage.ErrorCodeUpstreamUnavailable,
+		upstream.ImageUpstreamUnavailable,
 		"",
 		"",
 		s.prompt,

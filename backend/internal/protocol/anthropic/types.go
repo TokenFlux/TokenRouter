@@ -1,10 +1,6 @@
 package anthropic
 
-import (
-	"encoding/json"
-
-	"github.com/TokenFlux/TokenRouter/internal/protocol"
-)
+import "encoding/json"
 
 // types.go defines Anthropic Messages wire types and Claude Code system-prompt
 // markers used by client attribution, response decoding, and compatible usage
@@ -21,22 +17,13 @@ import (
 // message_start envelopes, message_delta updates, and unfinished null stop
 // reasons.
 
-// These markers and surface constants identify Claude Code billing attribution,
-// entrypoint fields, and classified client categories when request fingerprints
-// and client-validation policies inspect Messages headers and system prompts.
+// These markers identify Claude Code billing attribution and entrypoint fields
+// when request fingerprints and client-validation policies inspect Messages
+// headers and system prompts.
 const (
-	ClaudeCodeBillingHeaderPrefix = "x-anthropic-billing-header"     // billing-attribution system prompt prefix
-	ClaudeCodeEntrypointMarker    = "cc_entrypoint="                 // Claude Code entrypoint field marker
-	ClaudeCodeClientCLI           = protocol.ClaudeCodeClientCLI     // interactive and remote terminal CLI
-	ClaudeCodeClientDesktop       = protocol.ClaudeCodeClientDesktop // Claude Desktop Code and local-agent workspaces
-	ClaudeCodeClientVSCode        = protocol.ClaudeCodeClientVSCode  // VS Code and IDE extension harnesses
-	ClaudeCodeClientSDK           = protocol.ClaudeCodeClientSDK     // TypeScript, Python, and CLI Agent SDK runners
-	ClaudeCodeClientOther         = protocol.ClaudeCodeClientOther   // GitHub Action, MCP, remote, and other official surfaces
+	ClaudeCodeBillingHeaderPrefix = "x-anthropic-billing-header" // billing-attribution system prompt prefix
+	ClaudeCodeEntrypointMarker    = "cc_entrypoint="             // Claude Code entrypoint field marker
 )
-
-// ClaudeCodeClientType aliases the persisted protocol client-surface identifier
-// for Anthropic client-recognition callers.
-type ClaudeCodeClientType = protocol.ClaudeCodeClientType
 
 // AnthropicContentBlock is one block inside a message's content array.
 type AnthropicContentBlock struct {

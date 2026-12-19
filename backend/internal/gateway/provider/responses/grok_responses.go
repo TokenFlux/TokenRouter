@@ -15,7 +15,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
@@ -99,7 +99,7 @@ func Forward(ctx context.Context, p Ports, o Options, in Input) (*gatewayexecuti
 		body = rewritten
 	}
 	p.ClientToolMap(nil)
-	var dialect convert.Dialect
+	var dialect ir.Dialect
 	if o.ResolveDialect != nil {
 		dialect = o.ResolveDialect(ctx, upstreamModel, body)
 	}

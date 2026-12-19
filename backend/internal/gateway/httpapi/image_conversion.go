@@ -195,18 +195,18 @@ func writeImageFailure(c *gin.Context, client protocol.ProtocolID, diag *images.
 		// gatewayimage.DefaultErrorMessage returns neutral phrasing without
 		// Creative Studio hold or refund claims.
 		switch code {
-		case gatewayimage.ErrorCodeImageDownloadFailed:
+		case upstream.ImageDownloadFailed:
 			message = "Unable to retrieve the generated image"
-		case gatewayimage.ErrorCodeInvalidImageOutput:
+		case upstream.InvalidImageOutputCode:
 			message = "The upstream image is invalid"
-		case gatewayimage.ErrorCodeRateLimited:
+		case upstream.ImageRateLimited:
 			status = http.StatusTooManyRequests
 			kind = "rate_limit_error"
 			message = "The image model is temporarily rate limited"
-		case gatewayimage.ErrorCodeContentPolicyBlocked, gatewayimage.ErrorCodeCopyrightBlocked,
-			gatewayimage.ErrorCodeModelNoImage, gatewayimage.ErrorCodeUnsupportedImage,
-			gatewayimage.ErrorCodeInvalidParams, gatewayimage.ErrorCodeImageResponseTooLarge,
-			gatewayimage.ErrorCodeImageOutputTooLarge, gatewayimage.ErrorCodeInvalidImageResponse:
+		case upstream.ImageContentPolicyBlocked, upstream.ImageCopyrightBlocked,
+			upstream.ImageModelNoImageReturned, upstream.ImageUnsupportedInput,
+			upstream.ImageInvalidRequestParams, upstream.ImageResponseTooLarge,
+			upstream.ImageOutputTooLarge, upstream.InvalidImageResponseCode:
 			message = gatewayimage.DefaultErrorMessage(code, status)
 		}
 	}

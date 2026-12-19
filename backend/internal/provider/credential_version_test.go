@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // TestObserveCredentialVersionEmptyInputs distinguishes an absent record from
@@ -36,8 +38,8 @@ func TestObserveCredentialVersionValueOwnership(t *testing.T) {
 	labels := map[string]string{"region": "old"}
 	value := &Record{
 		ID:       41,
-		Platform: PlatformOpenAI,
-		Type:     ProviderTypeOAuth,
+		Platform: capability.PlatformOpenAI,
+		Type:     capability.ProviderTypeOAuth,
 		Status:   StatusActive,
 		ProxyID:  &proxyID,
 		Credentials: map[string]any{
@@ -51,8 +53,8 @@ func TestObserveCredentialVersionValueOwnership(t *testing.T) {
 	}
 	observed := ObserveCredentialVersion(value)
 	require.Equal(t, int64(41), observed.ID)
-	require.Equal(t, PlatformOpenAI, observed.Platform)
-	require.Equal(t, ProviderTypeOAuth, observed.Type)
+	require.Equal(t, capability.PlatformOpenAI, observed.Platform)
+	require.Equal(t, capability.ProviderTypeOAuth, observed.Type)
 	require.Equal(t, StatusActive, observed.Status)
 	require.NotSame(t, value.ProxyID, observed.ProxyID)
 

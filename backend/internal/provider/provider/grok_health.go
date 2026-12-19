@@ -9,6 +9,7 @@ import (
 
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // grok_health.go records Grok quota observations and updates local and
@@ -25,10 +26,6 @@ import (
 // compare, and pool-mode snapshot handling leaves default provider limit
 // installation to request recovery rather than forcing it from exhausted
 // headers.
-
-// grokQuotaSnapshotExtraKey names the stored usage observation consumed by
-// provider quota display and health recovery.
-const grokQuotaSnapshotExtraKey = "grok_usage_snapshot"
 
 // GrokHealthStore writes quota snapshots and provider health; conditional
 // limit operations depend on
@@ -102,7 +99,7 @@ func ProviderStateContext(ctx context.Context) (context.Context, context.CancelF
 // effort. Active windows install limits only when requested and outside pool
 // mode; otherwise successful recovery can request observed-timestamp cleanup.
 // The in-memory snapshot therefore remains available even when a write fails.
-func (s *GrokHealth) StoreSnapshot(ctx context.Context, value *providercore.Record, snapshot *grok.QuotaSnapshot, installRateLimit bool, teamModel string) {
+func (s *GrokHealth) StoreSnapshot(ctx context.Context, value *providercore.Record, snapshot *usageview.QuotaSnapshot, installRateLimit bool, teamModel string) {
 	if s == nil || value == nil || value.ID <= 0 || snapshot == nil {
 		return
 	}
@@ -125,7 +122,7 @@ func (s *GrokHealth) StoreSnapshot(ctx context.Context, value *providercore.Reco
 	}
 
 	updates := map[string]any{
-		grokQuotaSnapshotExtraKey: snapshot,
+		providercore.GrokQuotaSnapshotExtraKey: snapshot,
 	}
 	// The scheduler reads derived grok_sched_* utilization and reset fields. Copy
 	// them beside the snapshot so one observation supplies both display and
@@ -144,7 +141,7 @@ func (s *GrokHealth) StoreSnapshot(ctx context.Context, value *providercore.Reco
 	if value.Extra == nil {
 		value.Extra = map[string]any{}
 	}
-	value.Extra[grokQuotaSnapshotExtraKey] = snapshot
+	value.Extra[providercore.GrokQuotaSnapshotExtraKey] = snapshot
 	if s.Store != nil {
 		_ = s.Store.UpdateExtra(stateCtx, providerID, updates)
 	}
@@ -234,7 +231,7 @@ func (s *GrokHealth) ObserveResponse(ctx context.Context, value *providercore.Re
 		s.StoreSnapshot(ctx, value, snapshot, true, model)
 		return
 	}
-	if providercore.IsSuccessfulGrokRateLimitRecovery(providercore.CloneRecord(value), &grok.QuotaSnapshot{StatusCode: status}) {
+	if providercore.IsSuccessfulGrokRateLimitRecovery(providercore.CloneRecord(value), &usageview.QuotaSnapshot{StatusCode: status}) {
 		providercore.ClearGrokRateLimitAfterRecovery(ctx, s.Store, providercore.CloneRecord(value), slog.Warn)
 	}
 }

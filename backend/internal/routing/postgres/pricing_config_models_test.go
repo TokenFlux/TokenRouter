@@ -12,7 +12,7 @@ import (
 	"github.com/lib/pq"
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/routing"
+	billingpricing "github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 )
 
 // Model prices store time-based multipliers as JSON alongside nullable price
@@ -141,7 +141,7 @@ func TestConfigPricingTimeRoundTrip(t *testing.T) {
 	mock.ExpectQuery(`(?s)SELECT .*per_request_price, time_pricing, reference_model, created_at, updated_at.*FROM pricing_config_model_pricing.*pricing_config_id = \$1`).
 		WithArgs(int64(7)).
 		WillReturnRows(sqlmock.NewRows(configPricingTimeColumns).AddRow(
-			int64(11), int64(7), `["gpt-5"]`, routing.BillingModeToken, nil, nil, nil, nil, nil,
+			int64(11), int64(7), `["gpt-5"]`, billingpricing.BillingModeToken, nil, nil, nil, nil, nil,
 			nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, `{"timezone":"Asia/Shanghai","periods":[{"start_time":"09:00","end_time":"12:00","multiplier":2}]}`,
 			"", created, created,
 		))
@@ -162,17 +162,17 @@ func TestConfigPricingTimeRoundTrip(t *testing.T) {
 // the token default and the exact time-pricing JSON argument.
 func TestConfigPricingTimeCreateWritesJSON(t *testing.T) {
 	repo, mock := newConfigPricingTimeRepo(t)
-	pricing := &routing.ModelPricingEntry{
+	pricing := &billingpricing.ModelPricingEntry{
 		PricingConfigID: 7,
 
 		Models: []string{"gpt-5"},
-		TimePricing: &routing.TimePricingConfig{
+		TimePricing: &billingpricing.TimePricingConfig{
 			Timezone: "Asia/Shanghai",
-			Periods:  []routing.TimePricingPeriod{{StartTime: "09:00", EndTime: "12:00", Multiplier: 2}},
+			Periods:  []billingpricing.TimePricingPeriod{{StartTime: "09:00", EndTime: "12:00", Multiplier: 2}},
 		},
 	}
 	mock.ExpectQuery(regexp.QuoteMeta("INSERT INTO pricing_config_model_pricing (pricing_config_id, models, billing_mode, price_multiplier, fast_mode_multiplier, fast_multiplier, ultrafast_multiplier, max_reasoning_effort_multiplier, input_price, output_price, cache_write_price, cache_write_5m_price, cache_write_1h_price, cache_write_30m_price, cache_write_12h_price, cache_read_price, image_input_price, image_output_price, per_request_price, time_pricing, reference_model)")).
-		WithArgs(int64(7), []byte(`["gpt-5"]`), routing.BillingModeToken, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, `{"timezone":"Asia/Shanghai","periods":[{"start_time":"09:00","end_time":"12:00","multiplier":2}]}`, "").
+		WithArgs(int64(7), []byte(`["gpt-5"]`), billingpricing.BillingModeToken, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, `{"timezone":"Asia/Shanghai","periods":[{"start_time":"09:00","end_time":"12:00","multiplier":2}]}`, "").
 		WillReturnRows(sqlmock.NewRows([]string{"id", "created_at", "updated_at"}).AddRow(int64(11), time.Time{}, time.Time{}))
 
 	require.NoError(t, repo.CreateModelPricing(context.Background(), pricing))

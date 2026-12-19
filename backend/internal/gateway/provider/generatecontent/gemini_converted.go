@@ -27,6 +27,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -148,7 +149,7 @@ func (s *Gemini) ForwardConverted(
 			Dialect:  dialect,
 		},
 		ClientModel: originalModel,
-		Runtime:     convert.DefaultRuntime(),
+		Runtime:     ir.DefaultRuntime(),
 		Calls:       s.CallMemory(toolScope),
 	})
 	if err != nil {
@@ -201,7 +202,7 @@ func (s *Gemini) ForwardConverted(
 				Dialect:  retryDialect,
 			},
 			ClientModel: originalModel,
-			Runtime:     convert.DefaultRuntime(),
+			Runtime:     ir.DefaultRuntime(),
 		})
 		if retryErr != nil {
 			return false

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+
+	"github.com/TokenFlux/TokenRouter/internal/search/contract"
 )
 
 // tavily.go submits Tavily searches and converts supplier results into the
@@ -16,11 +18,10 @@ import (
 // the supplier score is decoded for response compatibility while the shared
 // result shape carries links, titles, and snippets.
 
-// These values select Tavily's endpoint, result identity, and the search depth
-// encoded in every outgoing supplier request.
+// These values select Tavily's endpoint and the search depth encoded in every
+// outgoing supplier request.
 const (
 	tavilySearchEndpoint   = "https://api.tavily.com/search" // fixed supplier search endpoint
-	tavilyProviderName     = "tavily"                        // normalized Tavily supplier name
 	tavilySearchDepthBasic = "basic"                         // outgoing basic search depth
 )
 
@@ -68,16 +69,16 @@ func NewTavilyProvider(apiKey string, httpClient *http.Client) *TavilyProvider {
 }
 
 // Name returns the Tavily identifier used to label successful search results.
-func (t *TavilyProvider) Name() string { return tavilyProviderName }
+func (t *TavilyProvider) Name() string { return contract.ProviderTypeTavily }
 
 // Search sends a Tavily JSON POST using basic depth and normalizes its results.
 // Nonpositive MaxResults selects five; positive values pass through to the
 // supplier. The chosen client and nonnil context govern transport and
 // cancellation, and deferred response-body close errors are suppressed.
-func (t *TavilyProvider) Search(ctx context.Context, req SearchRequest) (*SearchResponse, error) {
+func (t *TavilyProvider) Search(ctx context.Context, req contract.SearchRequest) (*contract.SearchResponse, error) {
 	maxResults := req.MaxResults
 	if maxResults <= 0 {
-		maxResults = defaultMaxResults
+		maxResults = contract.DefaultMaxResults
 	}
 
 	payload := tavilyRequest{
@@ -124,14 +125,14 @@ func (t *TavilyProvider) Search(ctx context.Context, req SearchRequest) (*Search
 
 	// Use Tavily content as the shared snippet and leave page age empty because
 	// this decoded supplier shape supplies no age field.
-	results := make([]SearchResult, 0, len(raw.Results))
+	results := make([]contract.SearchResult, 0, len(raw.Results))
 	for _, r := range raw.Results {
-		results = append(results, SearchResult{
+		results = append(results, contract.SearchResult{
 			URL:     r.URL,
 			Title:   r.Title,
 			Snippet: r.Content,
 		})
 	}
 
-	return &SearchResponse{Results: results, Query: req.Query}, nil
+	return &contract.SearchResponse{Results: results, Query: req.Query}, nil
 }

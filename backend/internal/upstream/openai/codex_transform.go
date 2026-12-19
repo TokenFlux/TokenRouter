@@ -1811,10 +1811,6 @@ func FilterCodexInputWithOptions(input []any, opts CodexInputFilterOptions) []an
 	return filtered
 }
 
-// IsCodexToolCallItemType delegates recognition of call and output items to the
-// shared protocol rules.
-func IsCodexToolCallItemType(typ string) bool { return protocolopenai.IsCodexToolCallItemType(typ) }
-
 // IsCodexToolCallInputType recognizes exact tool call-input types with
 // constrained item identity prefixes. Output types are handled separately by
 // OpenAIResponsesInputItemIDPrefix. Callers normalize surrounding type

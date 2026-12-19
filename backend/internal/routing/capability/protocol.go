@@ -21,61 +21,6 @@ import (
 // their own permitted ordering. Catalogue reads copy platform slices so
 // administrative consumers can edit returned descriptions independently.
 
-// Protocol aliases share the persisted protocol package identifiers across
-// client admission, upstream capability declarations, and conversion lookup.
-const (
-	// Anthropic Messages entry identity.
-	ProtocolAnthropicMessages = protocol.ProtocolAnthropicMessages
-	// OpenAI Responses entry identity.
-	ProtocolOpenAIResponses = protocol.ProtocolOpenAIResponses
-	// Chat Completions entry identity.
-	ProtocolOpenAIChatCompletions = protocol.ProtocolOpenAIChatCompletions
-	// Gemini GenerateContent entry identity.
-	ProtocolGeminiGenerateContent = protocol.ProtocolGeminiGenerateContent
-	// SystemOne decision entry identity.
-	ProtocolSystemOne = protocol.ProtocolSystemOne
-	// OpenAI Embeddings entry identity.
-	ProtocolEmbeddings = protocol.ProtocolEmbeddings
-	// image generation entry identity.
-	ProtocolImagesGenerations = protocol.ProtocolImagesGenerations
-	// image editing entry identity.
-	ProtocolImagesEdits = protocol.ProtocolImagesEdits
-	// video generation entry identity.
-	ProtocolVideosGenerations = protocol.ProtocolVideosGenerations
-	// video editing entry identity.
-	ProtocolVideosEdits = protocol.ProtocolVideosEdits
-	// video extension entry identity.
-	ProtocolVideosExtensions = protocol.ProtocolVideosExtensions
-	// text-to-speech entry identity.
-	ProtocolTTS = protocol.ProtocolTTS
-	// speech-to-text entry identity.
-	ProtocolSTT = protocol.ProtocolSTT
-	// custom voice resource entry.
-	ProtocolCustomVoices = protocol.ProtocolCustomVoices
-	// realtime voice entry identity.
-	ProtocolVoiceRealtime = protocol.ProtocolVoiceRealtime
-	// Responses WebSocket entry identity.
-	ProtocolResponsesWebSocket = protocol.ProtocolResponsesWebSocket
-	// Responses Compact entry identity.
-	ProtocolResponsesCompact = protocol.ProtocolResponsesCompact
-	// Alpha Search entry identity.
-	ProtocolAlphaSearch = protocol.ProtocolAlphaSearch
-	ProtocolWebSearch   = protocol.ProtocolWebSearch // Grok web search entry
-	ProtocolXSearch     = protocol.ProtocolXSearch   // Grok X search entry
-	// DeepSeek standalone web search entry identity.
-	ProtocolDeepSeekSearch = protocol.ProtocolDeepSeekSearch
-	// DeepSeek standalone webpage fetch entry identity.
-	ProtocolDeepSeekFetch = protocol.ProtocolDeepSeekFetch
-	// DeepSeek standalone document and image OCR entry identity.
-	ProtocolDeepSeekOCR = protocol.ProtocolDeepSeekOCR
-	// DeepSeek standalone text-to-speech entry identity.
-	ProtocolDeepSeekTTS = protocol.ProtocolDeepSeekTTS
-	// DeepSeek standalone speech-to-text entry identity.
-	ProtocolDeepSeekASR = protocol.ProtocolDeepSeekASR
-	// dedicated Qoder upstream identity.
-	ProtocolQoderChat = protocol.ProtocolQoderChat
-)
-
 // protocolCatalog retains the ordered protocol descriptors used by group
 // validation, native option ordering, and administrative capability queries.
 var protocolCatalog = buildProtocolCatalog()
@@ -84,18 +29,14 @@ var protocolCatalog = buildProtocolCatalog()
 // range.
 // @project-doc docs/interfaces/protocol_capabilities.md#protocol_catalog
 type Protocol struct {
-	ID   ProtocolID `json:"id"`   // stable persisted protocol identifier
-	Name string     `json:"name"` // administrative protocol display name
+	ID   protocol.ProtocolID `json:"id"`   // stable persisted protocol identifier
+	Name string              `json:"name"` // administrative protocol display name
 	// UpstreamOnly excludes dedicated execution protocols from
 	// canonicalGroupClientProtocols. Provider-native option selection can still
 	// include them for platform-specific upstream exchanges.
 	UpstreamOnly bool     `json:"upstream_only"`
 	Platforms    []string `json:"platforms"` // platforms with corresponding adapters
 }
-
-// ProtocolID aliases the protocol package's shared persisted protocol
-// identifier type.
-type ProtocolID = protocol.ProtocolID
 
 // buildProtocolCatalog returns ordered protocol descriptors with their platform
 // adapter ranges. Dedicated upstream entries are marked upstream-only so they
@@ -107,32 +48,32 @@ func buildProtocolCatalog() []Protocol {
 	both := []string{PlatformOpenAI, PlatformGrok}
 	images := []string{PlatformOpenAI, PlatformGrok, PlatformGemini}
 	return []Protocol{
-		{ID: ProtocolAnthropicMessages, Name: "Anthropic Messages", Platforms: all},
-		{ID: ProtocolOpenAIResponses, Name: "OpenAI Responses", Platforms: all},
-		{ID: ProtocolOpenAIChatCompletions, Name: "Chat Completions", Platforms: all},
-		{ID: ProtocolGeminiGenerateContent, Name: "Gemini GenerateContent", Platforms: all},
-		{ID: ProtocolSystemOne, Name: "SystemOne", Platforms: []string{PlatformJev, PlatformOpenCode}},
-		{ID: ProtocolEmbeddings, Name: "Embeddings", Platforms: openai},
-		{ID: ProtocolImagesGenerations, Name: "Images Generations", Platforms: images},
-		{ID: ProtocolImagesEdits, Name: "Images Edits", Platforms: images},
-		{ID: ProtocolVideosGenerations, Name: "Video Generations", Platforms: grok},
-		{ID: ProtocolVideosEdits, Name: "Video Edits", Platforms: grok},
-		{ID: ProtocolVideosExtensions, Name: "Video Extensions", Platforms: grok},
-		{ID: ProtocolTTS, Name: "TTS", Platforms: grok},
-		{ID: ProtocolSTT, Name: "STT", Platforms: grok},
-		{ID: ProtocolCustomVoices, Name: "Custom Voices", Platforms: grok},
-		{ID: ProtocolVoiceRealtime, Name: "Voice Realtime", Platforms: grok},
-		{ID: ProtocolResponsesWebSocket, Name: "Responses WebSocket", Platforms: both},
-		{ID: ProtocolResponsesCompact, Name: "Responses Compact", Platforms: both},
-		{ID: ProtocolAlphaSearch, Name: "Alpha Search", Platforms: []string{PlatformOpenAI, PlatformDeepseek}},
-		{ID: ProtocolDeepSeekSearch, Name: "DeepSeek Search", Platforms: []string{PlatformDeepseek}},
-		{ID: ProtocolDeepSeekFetch, Name: "DeepSeek Fetch", Platforms: []string{PlatformDeepseek}},
-		{ID: ProtocolDeepSeekOCR, Name: "DeepSeek OCR", Platforms: []string{PlatformDeepseek}},
-		{ID: ProtocolDeepSeekTTS, Name: "DeepSeek TTS", Platforms: []string{PlatformDeepseek}},
-		{ID: ProtocolDeepSeekASR, Name: "DeepSeek ASR", Platforms: []string{PlatformDeepseek}},
-		{ID: ProtocolWebSearch, Name: "Web Search", Platforms: grok},
-		{ID: ProtocolXSearch, Name: "X Search", Platforms: grok},
-		{ID: ProtocolQoderChat, Name: "Qoder Chat", Platforms: []string{PlatformQoder}, UpstreamOnly: true},
+		{ID: protocol.ProtocolAnthropicMessages, Name: "Anthropic Messages", Platforms: all},
+		{ID: protocol.ProtocolOpenAIResponses, Name: "OpenAI Responses", Platforms: all},
+		{ID: protocol.ProtocolOpenAIChatCompletions, Name: "Chat Completions", Platforms: all},
+		{ID: protocol.ProtocolGeminiGenerateContent, Name: "Gemini GenerateContent", Platforms: all},
+		{ID: protocol.ProtocolSystemOne, Name: "SystemOne", Platforms: []string{PlatformJev, PlatformOpenCode}},
+		{ID: protocol.ProtocolEmbeddings, Name: "Embeddings", Platforms: openai},
+		{ID: protocol.ProtocolImagesGenerations, Name: "Images Generations", Platforms: images},
+		{ID: protocol.ProtocolImagesEdits, Name: "Images Edits", Platforms: images},
+		{ID: protocol.ProtocolVideosGenerations, Name: "Video Generations", Platforms: grok},
+		{ID: protocol.ProtocolVideosEdits, Name: "Video Edits", Platforms: grok},
+		{ID: protocol.ProtocolVideosExtensions, Name: "Video Extensions", Platforms: grok},
+		{ID: protocol.ProtocolTTS, Name: "TTS", Platforms: grok},
+		{ID: protocol.ProtocolSTT, Name: "STT", Platforms: grok},
+		{ID: protocol.ProtocolCustomVoices, Name: "Custom Voices", Platforms: grok},
+		{ID: protocol.ProtocolVoiceRealtime, Name: "Voice Realtime", Platforms: grok},
+		{ID: protocol.ProtocolResponsesWebSocket, Name: "Responses WebSocket", Platforms: both},
+		{ID: protocol.ProtocolResponsesCompact, Name: "Responses Compact", Platforms: both},
+		{ID: protocol.ProtocolAlphaSearch, Name: "Alpha Search", Platforms: []string{PlatformOpenAI, PlatformDeepseek}},
+		{ID: protocol.ProtocolDeepSeekSearch, Name: "DeepSeek Search", Platforms: []string{PlatformDeepseek}},
+		{ID: protocol.ProtocolDeepSeekFetch, Name: "DeepSeek Fetch", Platforms: []string{PlatformDeepseek}},
+		{ID: protocol.ProtocolDeepSeekOCR, Name: "DeepSeek OCR", Platforms: []string{PlatformDeepseek}},
+		{ID: protocol.ProtocolDeepSeekTTS, Name: "DeepSeek TTS", Platforms: []string{PlatformDeepseek}},
+		{ID: protocol.ProtocolDeepSeekASR, Name: "DeepSeek ASR", Platforms: []string{PlatformDeepseek}},
+		{ID: protocol.ProtocolWebSearch, Name: "Web Search", Platforms: grok},
+		{ID: protocol.ProtocolXSearch, Name: "X Search", Platforms: grok},
+		{ID: protocol.ProtocolQoderChat, Name: "Qoder Chat", Platforms: []string{PlatformQoder}, UpstreamOnly: true},
 	}
 }
 
@@ -140,71 +81,71 @@ func buildProtocolCatalog() []Protocol {
 // platform, provider type, and OpenAI authentication mode. Unsupported
 // combinations produce an allocated empty list; enabled provider selections are
 // applied separately.
-func NativeProtocolOptions(platform, providerType, authMode string) []ProtocolID {
-	var selected []ProtocolID
+func NativeProtocolOptions(platform, providerType, authMode string) []protocol.ProtocolID {
+	var selected []protocol.ProtocolID
 	switch platform {
 	case PlatformOpenCode:
 		if providerType == ProviderTypeAPIKey {
-			selected = []ProtocolID{ProtocolAnthropicMessages, ProtocolOpenAIResponses, ProtocolOpenAIChatCompletions, ProtocolGeminiGenerateContent, ProtocolSystemOne}
+			selected = []protocol.ProtocolID{protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIResponses, protocol.ProtocolOpenAIChatCompletions, protocol.ProtocolGeminiGenerateContent, protocol.ProtocolSystemOne}
 		}
 	case PlatformJev:
 		if providerType == ProviderTypeAPIKey {
-			selected = []ProtocolID{ProtocolSystemOne}
+			selected = []protocol.ProtocolID{protocol.ProtocolSystemOne}
 		}
 	case PlatformAnthropic:
 		if slices.Contains([]string{ProviderTypeOAuth, ProviderTypeSetupToken, ProviderTypeAPIKey, ProviderTypeBedrock, ProviderTypeServiceAccount}, providerType) {
-			selected = []ProtocolID{ProtocolAnthropicMessages}
+			selected = []protocol.ProtocolID{protocol.ProtocolAnthropicMessages}
 		}
 	case PlatformOpenAI:
 		switch providerType {
 		case ProviderTypeAPIKey:
-			selected = []ProtocolID{ProtocolOpenAIResponses, ProtocolOpenAIChatCompletions, ProtocolEmbeddings, ProtocolImagesGenerations, ProtocolImagesEdits, ProtocolResponsesWebSocket, ProtocolResponsesCompact, ProtocolAlphaSearch}
+			selected = []protocol.ProtocolID{protocol.ProtocolOpenAIResponses, protocol.ProtocolOpenAIChatCompletions, protocol.ProtocolEmbeddings, protocol.ProtocolImagesGenerations, protocol.ProtocolImagesEdits, protocol.ProtocolResponsesWebSocket, protocol.ProtocolResponsesCompact, protocol.ProtocolAlphaSearch}
 		case ProviderTypeOAuth:
-			selected = []ProtocolID{ProtocolOpenAIResponses, ProtocolResponsesWebSocket, ProtocolResponsesCompact}
+			selected = []protocol.ProtocolID{protocol.ProtocolOpenAIResponses, protocol.ProtocolResponsesWebSocket, protocol.ProtocolResponsesCompact}
 			if authMode != "personalAccessToken" {
-				selected = append(selected, ProtocolAlphaSearch)
+				selected = append(selected, protocol.ProtocolAlphaSearch)
 			}
 		}
 	case PlatformKimi, PlatformMinimax:
 		if providerType == ProviderTypeAPIKey {
-			selected = []ProtocolID{ProtocolAnthropicMessages, ProtocolOpenAIChatCompletions, ProtocolOpenAIResponses}
+			selected = []protocol.ProtocolID{protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIChatCompletions, protocol.ProtocolOpenAIResponses}
 		}
 	case PlatformDeepseek:
 		if providerType == ProviderTypeAPIKey {
-			selected = []ProtocolID{
-				ProtocolAnthropicMessages,
-				ProtocolOpenAIChatCompletions,
-				ProtocolOpenAIResponses,
-				ProtocolAlphaSearch,
-				ProtocolDeepSeekSearch,
-				ProtocolDeepSeekFetch,
-				ProtocolDeepSeekOCR,
-				ProtocolDeepSeekTTS,
-				ProtocolDeepSeekASR,
+			selected = []protocol.ProtocolID{
+				protocol.ProtocolAnthropicMessages,
+				protocol.ProtocolOpenAIChatCompletions,
+				protocol.ProtocolOpenAIResponses,
+				protocol.ProtocolAlphaSearch,
+				protocol.ProtocolDeepSeekSearch,
+				protocol.ProtocolDeepSeekFetch,
+				protocol.ProtocolDeepSeekOCR,
+				protocol.ProtocolDeepSeekTTS,
+				protocol.ProtocolDeepSeekASR,
 			}
 		}
 	case PlatformZhipu:
 		if providerType == ProviderTypeAPIKey {
-			selected = []ProtocolID{ProtocolAnthropicMessages, ProtocolOpenAIChatCompletions}
+			selected = []protocol.ProtocolID{protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIChatCompletions}
 		}
 	case PlatformGemini:
 		if slices.Contains([]string{ProviderTypeOAuth, ProviderTypeAPIKey, ProviderTypeServiceAccount}, providerType) {
-			selected = []ProtocolID{ProtocolGeminiGenerateContent}
+			selected = []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent}
 		}
 	case PlatformAntigravity:
 		if providerType == ProviderTypeOAuth {
-			selected = []ProtocolID{ProtocolGeminiGenerateContent}
+			selected = []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent}
 		}
 	case PlatformQoder:
 		if providerType == ProviderTypeCosy {
-			selected = []ProtocolID{ProtocolQoderChat}
+			selected = []protocol.ProtocolID{protocol.ProtocolQoderChat}
 		}
 	case PlatformGrok:
 		if providerType == ProviderTypeAPIKey || providerType == ProviderTypeOAuth {
-			selected = []ProtocolID{ProtocolOpenAIResponses, ProtocolOpenAIChatCompletions, ProtocolImagesGenerations, ProtocolImagesEdits, ProtocolVideosGenerations, ProtocolVideosEdits, ProtocolVideosExtensions, ProtocolTTS, ProtocolSTT, ProtocolCustomVoices, ProtocolVoiceRealtime}
+			selected = []protocol.ProtocolID{protocol.ProtocolOpenAIResponses, protocol.ProtocolOpenAIChatCompletions, protocol.ProtocolImagesGenerations, protocol.ProtocolImagesEdits, protocol.ProtocolVideosGenerations, protocol.ProtocolVideosEdits, protocol.ProtocolVideosExtensions, protocol.ProtocolTTS, protocol.ProtocolSTT, protocol.ProtocolCustomVoices, protocol.ProtocolVoiceRealtime}
 		}
 	}
-	out := []ProtocolID{}
+	out := []protocol.ProtocolID{}
 	for _, protocol := range protocolCatalog {
 		if slices.Contains(selected, protocol.ID) {
 			out = append(out, protocol.ID)
@@ -216,51 +157,51 @@ func NativeProtocolOptions(platform, providerType, authMode string) []ProtocolID
 // ProtocolFallbackTargets returns implemented single-step target choices for a
 // platform and client source. It excludes the source itself and returns an
 // allocated empty list when the platform has no corresponding client adapter.
-func ProtocolFallbackTargets(platform string, source ProtocolID) []ProtocolID {
+func ProtocolFallbackTargets(platform string, source protocol.ProtocolID) []protocol.ProtocolID {
 	if !platformSupportsClientProtocol(platform, source) {
-		return []ProtocolID{}
+		return []protocol.ProtocolID{}
 	}
-	var targets []ProtocolID
+	var targets []protocol.ProtocolID
 	switch source {
-	case ProtocolAnthropicMessages, ProtocolOpenAIResponses, ProtocolOpenAIChatCompletions, ProtocolGeminiGenerateContent:
+	case protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIResponses, protocol.ProtocolOpenAIChatCompletions, protocol.ProtocolGeminiGenerateContent:
 		switch platform {
 		case PlatformAnthropic:
-			targets = []ProtocolID{ProtocolAnthropicMessages}
+			targets = []protocol.ProtocolID{protocol.ProtocolAnthropicMessages}
 		case PlatformOpenAI, PlatformGrok:
-			targets = []ProtocolID{ProtocolOpenAIResponses, ProtocolOpenAIChatCompletions}
-			if source == ProtocolGeminiGenerateContent {
-				targets = append(targets, ProtocolImagesGenerations, ProtocolImagesEdits)
+			targets = []protocol.ProtocolID{protocol.ProtocolOpenAIResponses, protocol.ProtocolOpenAIChatCompletions}
+			if source == protocol.ProtocolGeminiGenerateContent {
+				targets = append(targets, protocol.ProtocolImagesGenerations, protocol.ProtocolImagesEdits)
 			}
 		case PlatformOpenCode:
-			targets = []ProtocolID{ProtocolAnthropicMessages, ProtocolOpenAIResponses, ProtocolOpenAIChatCompletions, ProtocolGeminiGenerateContent}
+			targets = []protocol.ProtocolID{protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIResponses, protocol.ProtocolOpenAIChatCompletions, protocol.ProtocolGeminiGenerateContent}
 		case PlatformKimi, PlatformDeepseek, PlatformMinimax:
-			targets = []ProtocolID{ProtocolAnthropicMessages, ProtocolOpenAIResponses, ProtocolOpenAIChatCompletions}
+			targets = []protocol.ProtocolID{protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIResponses, protocol.ProtocolOpenAIChatCompletions}
 		case PlatformZhipu:
-			targets = []ProtocolID{ProtocolAnthropicMessages, ProtocolOpenAIChatCompletions}
+			targets = []protocol.ProtocolID{protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIChatCompletions}
 		case PlatformGemini, PlatformAntigravity:
-			targets = []ProtocolID{ProtocolGeminiGenerateContent}
+			targets = []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent}
 		case PlatformQoder:
-			targets = []ProtocolID{ProtocolQoderChat}
+			targets = []protocol.ProtocolID{protocol.ProtocolQoderChat}
 		}
-	case ProtocolImagesGenerations, ProtocolImagesEdits:
+	case protocol.ProtocolImagesGenerations, protocol.ProtocolImagesEdits:
 		switch platform {
 		case PlatformOpenAI:
-			targets = []ProtocolID{ProtocolOpenAIResponses}
+			targets = []protocol.ProtocolID{protocol.ProtocolOpenAIResponses}
 		case PlatformGemini:
-			targets = []ProtocolID{ProtocolGeminiGenerateContent}
+			targets = []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent}
 		}
-	case ProtocolResponsesWebSocket, ProtocolWebSearch, ProtocolXSearch:
-		targets = []ProtocolID{ProtocolOpenAIResponses}
-	case ProtocolAlphaSearch:
+	case protocol.ProtocolResponsesWebSocket, protocol.ProtocolWebSearch, protocol.ProtocolXSearch:
+		targets = []protocol.ProtocolID{protocol.ProtocolOpenAIResponses}
+	case protocol.ProtocolAlphaSearch:
 		if platform == PlatformOpenAI {
-			targets = []ProtocolID{ProtocolOpenAIResponses}
+			targets = []protocol.ProtocolID{protocol.ProtocolOpenAIResponses}
 		}
-	case ProtocolResponsesCompact:
+	case protocol.ProtocolResponsesCompact:
 		if platform == PlatformGrok {
-			targets = []ProtocolID{ProtocolOpenAIResponses}
+			targets = []protocol.ProtocolID{protocol.ProtocolOpenAIResponses}
 		}
 	}
-	out := []ProtocolID{}
+	out := []protocol.ProtocolID{}
 	for _, target := range targets {
 		if target != source {
 			out = append(out, target)
@@ -273,19 +214,19 @@ func ProtocolFallbackTargets(platform string, source ProtocolID) []ProtocolID {
 // authentication, source, and target have an implemented conversion. OAuth
 // images and PAT Alpha Search have dedicated authentication checks; other
 // targets require native-option support.
-func SupportsProtocolConversion(platform, providerType, authMode string, source, target ProtocolID) bool {
+func SupportsProtocolConversion(platform, providerType, authMode string, source, target protocol.ProtocolID) bool {
 	if !slices.Contains(ProtocolFallbackTargets(platform, source), target) {
 		return false
 	}
 	// OAuth image requests execute through Responses; API-key image selections use
 	// their native image endpoints, so this conversion is reserved for OAuth.
-	if (source == ProtocolImagesGenerations || source == ProtocolImagesEdits) && target == ProtocolOpenAIResponses {
+	if (source == protocol.ProtocolImagesGenerations || source == protocol.ProtocolImagesEdits) && target == protocol.ProtocolOpenAIResponses {
 		return platform == PlatformOpenAI && providerType == ProviderTypeOAuth
 	}
 	// PAT lacks the native Alpha Search option and uses its hosted-search
 	// Responses path. Other authentication modes do not acquire that conversion
 	// here.
-	if source == ProtocolAlphaSearch {
+	if source == protocol.ProtocolAlphaSearch {
 		return platform == PlatformOpenAI && providerType == ProviderTypeOAuth && authMode == "personalAccessToken"
 	}
 	return slices.Contains(NativeProtocolOptions(platform, providerType, authMode), target)
@@ -305,7 +246,7 @@ func ProtocolCatalog() []Protocol {
 // platformSupportsClientProtocol reports whether a catalogue entry lists the
 // supplied platform as an adapter. UpstreamOnly is not considered here; callers
 // select the appropriate client source before checking.
-func platformSupportsClientProtocol(platform string, source ProtocolID) bool {
+func platformSupportsClientProtocol(platform string, source protocol.ProtocolID) bool {
 	for _, entry := range protocolCatalog {
 		if entry.ID == source {
 			return slices.Contains(entry.Platforms, platform)
@@ -318,7 +259,7 @@ func platformSupportsClientProtocol(platform string, source ProtocolID) bool {
 // deterministic traversal derived from ProviderPlatforms with OpenAI ordered
 // first. First appearance determines target order, giving automatic mixed-group
 // resolution a stable sequence across repeated catalogue queries.
-func AutomaticProtocolFallbackTargets(source ProtocolID) []ProtocolID {
+func AutomaticProtocolFallbackTargets(source protocol.ProtocolID) []protocol.ProtocolID {
 	platforms := make([]string, 0, len(ProviderPlatforms()))
 	platforms = append(platforms, PlatformOpenAI)
 	for _, platform := range ProviderPlatforms() {
@@ -326,7 +267,7 @@ func AutomaticProtocolFallbackTargets(source ProtocolID) []ProtocolID {
 			platforms = append(platforms, platform)
 		}
 	}
-	targets := []ProtocolID{}
+	targets := []protocol.ProtocolID{}
 	for _, platform := range platforms {
 		for _, target := range ProtocolFallbackTargets(platform, source) {
 			if !slices.Contains(targets, target) {

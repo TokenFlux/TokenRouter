@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/oauthpkce"
-	wire "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 )
 
 // oauth.go builds Claude authorization URLs and generates OAuth state and
@@ -36,10 +35,6 @@ const (
 	// ScopeInference limits setup tokens to inference.
 	ScopeInference = "user:inference"
 )
-
-// TokenResponse aliases credential and identity data decoded from token
-// exchange.
-type TokenResponse = wire.OAuthTokenResponse
 
 // GenerateState returns unpadded base64url text from thirty-two random bytes
 // for OAuth state. BuildAuthorizationURL inserts this URL-safe value directly.

@@ -50,7 +50,7 @@ const (
 // selects the Anthropic default endpoint, and other provider types return
 // empty; the accessor does not validate or trim a supplied URL.
 func (r *Record) GetBaseURL() string {
-	if r.Type != ProviderTypeAPIKey {
+	if r.Type != capability.ProviderTypeAPIKey {
 		return ""
 	}
 	baseURL := r.GetCredential("base_url")
@@ -187,7 +187,7 @@ func (r *Record) IsOpenAIWSAllowStoreRecoveryEnabled() bool {
 // configuration, and nonboolean values return false, so the option needs both
 // eligibility and a true boolean.
 func (r *Record) IsAnthropicAPIKeyPassthroughEnabled() bool {
-	if r == nil || r.Platform != PlatformAnthropic || r.Type != ProviderTypeAPIKey || r.Extra == nil {
+	if r == nil || r.Platform != capability.PlatformAnthropic || r.Type != capability.ProviderTypeAPIKey || r.Extra == nil {
 		return false
 	}
 	enabled, ok := r.Extra["anthropic_passthrough"].(bool)
@@ -269,7 +269,7 @@ func (r *Record) IsAnthropicOAuthOrSetupToken() bool {
 	if r == nil {
 		return false
 	}
-	return r.Platform == PlatformAnthropic && (r.Type == ProviderTypeOAuth || r.Type == ProviderTypeSetupToken)
+	return r.Platform == capability.PlatformAnthropic && (r.Type == capability.ProviderTypeOAuth || r.Type == capability.ProviderTypeSetupToken)
 }
 
 // SupportsTLSFingerprint classifies provider types whose outbound transport can
@@ -283,8 +283,8 @@ func (r *Record) SupportsTLSFingerprint() bool {
 	if r.IsAnthropicOAuthOrSetupToken() {
 		return true
 	}
-	return (r.Platform == PlatformOpenAI && r.Type == ProviderTypeOAuth) ||
-		(r.rules().apiKeyTLSFingerprint && r.Type == ProviderTypeAPIKey) ||
+	return (r.Platform == capability.PlatformOpenAI && r.Type == capability.ProviderTypeOAuth) ||
+		(r.rules().apiKeyTLSFingerprint && r.Type == capability.ProviderTypeAPIKey) ||
 		r.IsQoderCosy()
 }
 
@@ -413,11 +413,11 @@ func (r *Record) SupportsClaudeCodeClientRestriction() bool {
 	if r == nil {
 		return false
 	}
-	if r.Platform == PlatformAnthropic {
+	if r.Platform == capability.PlatformAnthropic {
 		return true
 	}
-	return r.Type == ProviderTypeAPIKey &&
-		slices.Contains(r.UpstreamProtocols(), capability.ProtocolAnthropicMessages)
+	return r.Type == capability.ProviderTypeAPIKey &&
+		slices.Contains(r.UpstreamProtocols(), protocol.ProtocolAnthropicMessages)
 }
 
 // IsClaudeCodeOnlyEnabled reports whether this provider restricts scheduling to

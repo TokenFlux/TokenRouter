@@ -8,7 +8,7 @@ import (
 
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
-	xai "github.com/TokenFlux/TokenRouter/internal/upstream/grok"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // Grok media eligibility requires usable paid evidence for OAuth providers,
@@ -22,37 +22,37 @@ import (
 // enable and disable choices.
 func TestGrokMediaGenerationEligibility(t *testing.T) {
 	weeklyUsagePercent := 12.5
-	forbiddenBilling := &xai.BillingSummary{
+	forbiddenBilling := &usageview.BillingSummary{
 		StatusCode:        http.StatusForbidden,
 		WeeklyStatusCode:  http.StatusForbidden,
 		MonthlyStatusCode: http.StatusForbidden,
 	}
-	weeklyAllowance := &xai.BillingSummary{
+	weeklyAllowance := &usageview.BillingSummary{
 		PeriodType:       "weekly",
 		UsagePercent:     &weeklyUsagePercent,
 		StatusCode:       http.StatusOK,
 		WeeklyStatusCode: http.StatusOK,
 	}
-	freeBilling := &xai.BillingSummary{
+	freeBilling := &usageview.BillingSummary{
 		PeriodType:        "monthly",
 		StatusCode:        http.StatusOK,
 		WeeklyStatusCode:  http.StatusOK,
 		MonthlyStatusCode: http.StatusOK,
 		MonthlyUpdatedAt:  "2026-07-17T00:00:00Z",
 	}
-	inconclusiveBilling := &xai.BillingSummary{
+	inconclusiveBilling := &usageview.BillingSummary{
 		StatusCode:        http.StatusOK,
 		WeeklyStatusCode:  http.StatusOK,
 		MonthlyStatusCode: http.StatusBadGateway,
 		Partial:           true,
 		FailedWindows:     []string{"monthly"},
 	}
-	weeklyForbidden := &xai.BillingSummary{
+	weeklyForbidden := &usageview.BillingSummary{
 		StatusCode:        http.StatusOK,
 		WeeklyStatusCode:  http.StatusForbidden,
 		MonthlyStatusCode: http.StatusOK,
 	}
-	monthlyForbidden := &xai.BillingSummary{
+	monthlyForbidden := &usageview.BillingSummary{
 		StatusCode:        http.StatusOK,
 		WeeklyStatusCode:  http.StatusOK,
 		MonthlyStatusCode: http.StatusForbidden,

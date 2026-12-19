@@ -490,7 +490,7 @@ func TestOpenAIResponsesInputTextIsNeverSilentlyTruncated(t *testing.T) {
 
 	encoded, err := wirejson.Marshal(reqBody)
 	require.NoError(t, err)
-	preserved, changed, err := NormalizeOpenAIResponsesWebSocketCompatibilityBody(encoded, &providercore.Record{Platform: providercore.PlatformOpenAI, Type: providercore.ProviderTypeAPIKey}, false)
+	preserved, changed, err := NormalizeOpenAIResponsesWebSocketCompatibilityBody(encoded, &providercore.Record{Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}, false)
 	require.NoError(t, err)
 	require.False(t, changed)
 	var decoded map[string]any
@@ -528,19 +528,19 @@ func TestOpenAIResponsesInputNeverRequestsPreemptiveTruncation(t *testing.T) {
 	largeOutput := []byte(`{"input":[{"type":"function_call_output","output":"` + strings.Repeat("x", openAIResponsesInputTextMaxChars+1) + `"}]}`)
 
 	{
-		preserved, changed, err := NormalizeOpenAIResponsesWebSocketCompatibilityBody(short, &providercore.Record{Platform: providercore.PlatformOpenAI, Type: providercore.ProviderTypeAPIKey}, false)
+		preserved, changed, err := NormalizeOpenAIResponsesWebSocketCompatibilityBody(short, &providercore.Record{Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}, false)
 		require.NoError(t, err)
 		require.False(t, changed)
 		require.Equal(t, short, preserved)
 	}
 	{
-		preserved, changed, err := NormalizeOpenAIResponsesWebSocketCompatibilityBody(largeUnrelated, &providercore.Record{Platform: providercore.PlatformOpenAI, Type: providercore.ProviderTypeAPIKey}, false)
+		preserved, changed, err := NormalizeOpenAIResponsesWebSocketCompatibilityBody(largeUnrelated, &providercore.Record{Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}, false)
 		require.NoError(t, err)
 		require.False(t, changed)
 		require.Equal(t, largeUnrelated, preserved)
 	}
 	{
-		preserved, changed, err := NormalizeOpenAIResponsesWebSocketCompatibilityBody(largeOutput, &providercore.Record{Platform: providercore.PlatformOpenAI, Type: providercore.ProviderTypeAPIKey}, false)
+		preserved, changed, err := NormalizeOpenAIResponsesWebSocketCompatibilityBody(largeOutput, &providercore.Record{Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}, false)
 		require.NoError(t, err)
 		require.False(t, changed)
 		require.Equal(t, largeOutput, preserved)

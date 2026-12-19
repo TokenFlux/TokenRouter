@@ -52,9 +52,9 @@ func GroupResponsesExplicitToolPolicy(group *routing.Group, inherited string) st
 		return inherited
 	}
 	switch group.ResponsesImagePolicy {
-	case "block":
+	case capability.ResponsesImagePolicyBlock:
 		return providercore.CodexImagePolicyStrip
-	case "enabled", "disabled":
+	case capability.ResponsesImagePolicyEnabled, capability.ResponsesImagePolicyDisabled:
 		return providercore.CodexImagePolicyAllow
 	default:
 		return inherited
@@ -89,9 +89,9 @@ func APIKeyGroup(apiKey *apikey.APIKey) *routing.Group {
 func (s *ResponseImagePolicy) Enabled(ctx context.Context, provider *ExecutionProvider, apiKey *apikey.APIKey) bool {
 	if group := ResponsesPolicyGroup(ctx, APIKeyGroup(apiKey)); group != nil {
 		switch group.ResponsesImagePolicy {
-		case "enabled":
+		case capability.ResponsesImagePolicyEnabled:
 			return true
-		case "disabled", "block":
+		case capability.ResponsesImagePolicyDisabled, capability.ResponsesImagePolicyBlock:
 			return false
 		}
 	}

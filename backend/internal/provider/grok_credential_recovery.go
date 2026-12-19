@@ -7,6 +7,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // grok_credential_recovery.go contains failed Grok credential use through
@@ -333,7 +336,7 @@ func (s *GrokCredentialRecovery) validateCurrent(
 	defer cancel()
 	latest, err := s.Read(checkCtx, providerID)
 	if err != nil {
-		if errors.Is(err, ErrProviderNotFound) {
+		if errors.Is(err, billing.ErrProviderNotFound) {
 			return "", ErrRefreshProviderStateChanged
 		}
 		return "", fmt.Errorf("%w: %v", ErrRefreshProviderRereadFailed, err)
@@ -493,7 +496,7 @@ func (s *GrokCredentialRecovery) concurrentlyRefreshedToken(ctx context.Context,
 // their refresh credential identity. Nil receiver, record, or other platforms
 // return false; the runtime decides timed and identity-scoped blocking.
 func (s *GrokCredentialRecovery) blocked(value *Record) bool {
-	if s == nil || value == nil || (value.Platform != PlatformOpenAI && value.Platform != PlatformGrok) {
+	if s == nil || value == nil || (value.Platform != capability.PlatformOpenAI && value.Platform != capability.PlatformGrok) {
 		return false
 	}
 	return s.Runtime.Blocked(value.ID, func() string { return RefreshCredentialIdentity(value) })

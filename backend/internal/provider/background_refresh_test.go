@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // Maintenance shutdown needs to cancel both periodic scan calls and
@@ -71,7 +73,7 @@ func (backgroundRefreshUnusedProvider) Refresh(context.Context, *Record) (map[st
 // exits, and prevents later entry points from increasing its call count.
 func TestBackgroundRefreshStopsBothEntrypoints(t *testing.T) {
 	pager := &backgroundRefreshBlockingPager{entered: make(chan struct{}, 2)}
-	core := NewBackgroundRefreshService(BackgroundRefreshOptions{Tuning: &RefreshTuning{Enabled: true}, Pager: pager, Registrations: []RefreshRegistration{{Platform: PlatformGrok, Refresher: backgroundRefreshUnusedProvider{}}}, Reconciliation: GrokReconciliationOptions{Skew: time.Minute}})
+	core := NewBackgroundRefreshService(BackgroundRefreshOptions{Tuning: &RefreshTuning{Enabled: true}, Pager: pager, Registrations: []RefreshRegistration{{Platform: capability.PlatformGrok, Refresher: backgroundRefreshUnusedProvider{}}}, Reconciliation: GrokReconciliationOptions{Skew: time.Minute}})
 	require.Zero(t, pager.calls.Load())
 	// Run both entry points and join their separate results after stopping, so
 	// pager completion counts represent exited calls rather than delivered
@@ -116,7 +118,7 @@ func (p *refreshStartPager) ListOAuthRefreshCandidatePage(ctx context.Context, _
 // during the fixture window, and cleanup joins the scan.
 func TestTokenRefreshStartIsIdempotent(t *testing.T) {
 	p := &refreshStartPager{entered: make(chan struct{}, 2)}
-	s := NewBackgroundRefreshService(BackgroundRefreshOptions{Tuning: &RefreshTuning{Enabled: true}, Pager: p, Registrations: []RefreshRegistration{{Platform: PlatformOpenAI, Refresher: &tokenRefreshTestRefresher{}}}})
+	s := NewBackgroundRefreshService(BackgroundRefreshOptions{Tuning: &RefreshTuning{Enabled: true}, Pager: p, Registrations: []RefreshRegistration{{Platform: capability.PlatformOpenAI, Refresher: &tokenRefreshTestRefresher{}}}})
 	defer func() { require.NoError(t, s.StopContext(context.Background())) }()
 	require.Zero(t, p.calls.Load())
 	require.NoError(t, s.StartContext(context.Background()))

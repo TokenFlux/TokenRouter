@@ -12,7 +12,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
+	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
 )
 
 // API Key reads combine credential rows with owner and routing relationships,
@@ -241,8 +242,8 @@ func (s *APIKeyRepoSuite) TestGetByKeyForAuth_PreservesSelectedGroupFields() {
 		SetName("g-auth-dispatch").
 		SetStatus(billing.StatusActive).
 		SetRateMultiplier(1).
-		SetSchedulerType(string(routing.GroupSchedulerTypeAdvanced)).
-		SetAdvancedSchedulerOverrides(routing.GroupAdvancedSchedulerOverrides{LBTopK: &lbTopK}).
+		SetSchedulerType(string(accessview.GroupSchedulerTypeAdvanced)).
+		SetAdvancedSchedulerOverrides(policy.GroupAdvancedSchedulerOverrides{LBTopK: &lbTopK}).
 		SetForceOpenaiFast(true).
 		SetAllowedProtocols([]protocol.ProtocolID{
 			protocol.ProtocolAnthropicMessages,
@@ -272,7 +273,7 @@ func (s *APIKeyRepoSuite) TestGetByKeyForAuth_PreservesSelectedGroupFields() {
 		protocol.ProtocolOpenAIChatCompletions,
 	}, got.Group.AllowedProtocols)
 	s.Require().Empty(got.Group.DefaultMappedModel)
-	s.Require().Equal(routing.GroupSchedulerTypeAdvanced, got.Group.SchedulerType)
+	s.Require().Equal(accessview.GroupSchedulerTypeAdvanced, got.Group.SchedulerType)
 	s.Require().NotNil(got.Group.AdvancedSchedulerOverrides.LBTopK)
 	s.Require().Equal(4, *got.Group.AdvancedSchedulerOverrides.LBTopK)
 	s.Require().True(got.Group.ForceOpenAIFast)

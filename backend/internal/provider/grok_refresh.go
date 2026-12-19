@@ -6,6 +6,8 @@ import (
 	"hash/fnv"
 	"strings"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // grok_refresh.go selects Grok credentials for timed refresh and builds their
@@ -89,7 +91,7 @@ func (r *GrokTokenRefresher) CacheKey(provider *Record) string {
 // token. This admission check leaves expiry timing to NeedsRefresh, whose
 // direct callers apply platform and type qualification separately.
 func (r *GrokTokenRefresher) CanRefresh(provider *Record) bool {
-	return provider != nil && provider.Platform == PlatformGrok && provider.Type == ProviderTypeOAuth &&
+	return provider != nil && provider.Platform == capability.PlatformGrok && provider.Type == capability.ProviderTypeOAuth &&
 		strings.TrimSpace(provider.GetGrokRefreshToken()) != ""
 }
 

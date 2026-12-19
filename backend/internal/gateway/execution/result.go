@@ -26,7 +26,7 @@ type NativeResult struct {
 	// UpstreamHeaders retains the direct exchange's header map and slices.
 	// NativeResult assignments share those collections, so mutable consumers clone both levels first.
 	UpstreamHeaders map[string][]string
-	Usage           upstream.TokenUsage // observed protocol token buckets
+	Usage           protocol.TokenUsage // observed protocol token buckets
 	// Model retains logical input, and UpstreamModel retains the producer's
 	// selected upstream name. Gemini keeps its initial mapping after provider-local
 	// model recovery. Completion applies its configured source, while the response

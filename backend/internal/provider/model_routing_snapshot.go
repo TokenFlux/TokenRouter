@@ -4,6 +4,7 @@ import (
 	"maps"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
 )
 
 // model_routing_snapshot.go captures a private model mapping and optional
@@ -45,11 +46,11 @@ func (s ModelRoutingSnapshot) ResolveForEffort(requested, effort string) (mapped
 	normalized := protocol.NormalizeReasoningEffort(effort)
 	if normalized != "" && len(s.effortMapping) > 0 {
 		if subset := s.effortMapping[normalized]; len(subset) > 0 {
-			if target, ok := ResolveMappedModel(subset, requested); ok {
+			if target, ok := modelmap.ResolveTrimmedFallback(subset, requested); ok {
 				return target, true, true
 			}
 		}
 	}
-	target, ok := ResolveMappedModel(s.mapping, requested)
+	target, ok := modelmap.ResolveTrimmedFallback(s.mapping, requested)
 	return target, ok, false
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
@@ -618,10 +619,10 @@ func (s *GrokQuotaService) LoadGrokOAuthProvider(ctx context.Context, providerID
 	if provider == nil {
 		return nil, infraerrors.New(infraerrors.Category(404), "GROK_QUOTA_PROVIDER_NOT_FOUND", "provider not found")
 	}
-	if provider.Platform != PlatformGrok {
+	if provider.Platform != capability.PlatformGrok {
 		return nil, infraerrors.New(infraerrors.Category(400), "GROK_QUOTA_INVALID_PLATFORM", "provider is not a Grok provider")
 	}
-	if provider.Type != ProviderTypeOAuth {
+	if provider.Type != capability.ProviderTypeOAuth {
 		return nil, infraerrors.New(infraerrors.Category(400), "GROK_QUOTA_INVALID_TYPE", "provider is not an OAuth provider")
 	}
 	return provider, nil

@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // Usage observations compare the queried credential identity before Extra or
@@ -32,7 +33,7 @@ func TestUsageObservationDatabaseIdentity(t *testing.T) {
 					// Use stable rate-limit instants for the observed-window SQL comparisons.
 					now := time.Now().UTC().Truncate(time.Millisecond)
 					until := now.Add(time.Hour)
-					row, err := client.Provider.Create().SetName("test-observation").SetPlatform(provider.PlatformQoder).SetType(provider.ProviderTypeCosy).SetStatus(provider.StatusActive).SetCredentials(map[string]any{"security_oauth_token": "observed"}).SetRateLimitedAt(now).SetRateLimitResetAt(until).Save(ctx)
+					row, err := client.Provider.Create().SetName("test-observation").SetPlatform(capability.PlatformQoder).SetType(capability.ProviderTypeCosy).SetStatus(provider.StatusActive).SetCredentials(map[string]any{"security_oauth_token": "observed"}).SetRateLimitedAt(now).SetRateLimitResetAt(until).Save(ctx)
 					require.NoError(t, err)
 					t.Cleanup(func() { require.NoError(t, client.Provider.DeleteOneID(row.ID).Exec(context.Background())) })
 					store := newProviderStoreContract(client, integrationDB, nil)

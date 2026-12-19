@@ -87,7 +87,7 @@ func TestBuildProviderForCreateNormalizesLegacyOpenAIConfigurationForCreateAndIm
 func TestBuildProviderForCreateGeminiMixedTools(t *testing.T) {
 	options := CreationOptions{Now: time.Now, LoadLocation: time.LoadLocation, NewSeed: uuid.NewString}
 	for _, kind := range []string{capability.ProviderTypeOAuth, capability.ProviderTypeAPIKey, capability.ProviderTypeServiceAccount} {
-		input := &CreateProviderInput{Platform: PlatformGemini, Type: kind, Credentials: map[string]any{}}
+		input := &CreateProviderInput{Platform: capability.PlatformGemini, Type: kind, Credentials: map[string]any{}}
 		record, err := BuildProviderForCreate(input, nil, options)
 		require.NoError(t, err)
 		require.True(t, record.IsGeminiMixedToolsEnabled())
@@ -101,6 +101,6 @@ func TestBuildProviderForCreateGeminiMixedTools(t *testing.T) {
 			}
 		}
 	}
-	_, err := BuildProviderForCreate(&CreateProviderInput{Platform: PlatformOpenAI, Type: ProviderTypeAPIKey}, map[string]any{GeminiMixedToolsEnabledExtraKey: true}, options)
+	_, err := BuildProviderForCreate(&CreateProviderInput{Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}, map[string]any{GeminiMixedToolsEnabledExtraKey: true}, options)
 	require.Equal(t, "GEMINI_MIXED_TOOLS_SETTING_INVALID", apperror.Reason(err))
 }

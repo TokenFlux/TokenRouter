@@ -20,6 +20,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
@@ -135,7 +136,7 @@ func openAIWSHTTPBridgeToolUpstreamName(provider *gatewayprovider.ExecutionProvi
 // budget from positive configured seconds. A nil configuration or nonpositive
 // value selects thirty seconds; callers pass the duration to the first-frame
 // read controller.
-func ResolveOpenAIWSClientFirstMessageTimeout(cfg *OpenAIWSOptions) time.Duration {
+func ResolveOpenAIWSClientFirstMessageTimeout(cfg *ws.Parameters) time.Duration {
 	seconds := 30
 	if cfg != nil && cfg.ClientFirstMessageTimeoutSeconds > 0 {
 		seconds = cfg.ClientFirstMessageTimeoutSeconds
@@ -147,7 +148,7 @@ func ResolveOpenAIWSClientFirstMessageTimeout(cfg *OpenAIWSOptions) time.Duratio
 // ResolveOpenAIWSClientReadLimitBytes returns the configured positive client
 // frame byte limit. Nil configuration or a nonpositive value selects 64 MiB,
 // providing the entry adapter's bounded read default before upgrade.
-func ResolveOpenAIWSClientReadLimitBytes(cfg *OpenAIWSOptions) int64 {
+func ResolveOpenAIWSClientReadLimitBytes(cfg *ws.Parameters) int64 {
 	if cfg == nil || cfg.ClientReadLimitBytes <= 0 {
 		return openAIWSClientReadLimitBytesDefault
 	}
@@ -602,7 +603,7 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 	// request or an explicit CLI override establishes client identity here.
 	codex := s.Requests != nil && s.Requests.Options.ForceCLI
 	if c != nil && c.Request != nil {
-		codex = codex || upstreamopenai.IsCodexOfficialClientByHeaders(c.GetHeader("User-Agent"), c.GetHeader("originator"))
+		codex = codex || clientmeta.IsCodexOfficialClientByHeaders(c.GetHeader("User-Agent"), c.GetHeader("originator"))
 	}
 	responseModelObserver := gatewayhttp.BeginUpstreamResponseModelObservation(c)
 	provider := in.Provider
@@ -628,7 +629,7 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 	var (
 		clientToolMap           *convert.ToolMap
 		sessionToolMap          *convert.ToolMap
-		bridgeToolDialect       convert.Dialect
+		bridgeToolDialect       ir.Dialect
 		bridgeToolLosses        []ir.Loss
 		commitSessionToolMap    bool
 		sessionToolMapCommitted bool
@@ -1520,7 +1521,7 @@ func (s *OpenAIWebSocketExecutor) resolveWSHTTPBridgeDialect(
 	body []byte,
 	routingModel string,
 	originalModel string,
-) convert.Dialect {
+) ir.Dialect {
 	if ctx == nil {
 		ctx = context.Background()
 	}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	schedulercore "github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
@@ -22,7 +23,7 @@ import (
 // forwards a supplied RoutePlan directly into selection for both basic and
 // advanced scheduler groups while keeping select-only context active.
 func TestGenericSelectorSelectOnlyPropagatesRoutePlan(t *testing.T) {
-	for _, schedulerType := range []routing.GroupSchedulerType{routing.GroupSchedulerTypeBasic, routing.GroupSchedulerTypeAdvanced} {
+	for _, schedulerType := range []accessview.GroupSchedulerType{accessview.GroupSchedulerTypeBasic, accessview.GroupSchedulerTypeAdvanced} {
 		t.Run(string(schedulerType), func(t *testing.T) {
 			groupID := int64(77)
 			plan := routing.Plan(routing.PlanInput{
@@ -125,7 +126,7 @@ func TestGenericSelectorSelectOnlyPropagatesRoutePlan(t *testing.T) {
 			require.NotNil(t, selected)
 			require.Equal(t, int64(10), selected.ID)
 			require.True(t, observedSelectOnly)
-			if schedulerType == routing.GroupSchedulerTypeAdvanced {
+			if schedulerType == accessview.GroupSchedulerTypeAdvanced {
 				require.Equal(t, "claude-sonnet-4-5", observedFeedbackModel)
 			}
 		})

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/TokenFlux/TokenRouter/internal/settings/preaggregation"
 )
 
 // dashboard_aggregation_service.go schedules usage aggregation, advances
@@ -209,7 +211,7 @@ func (s *DashboardAggregationService) SetPreAggregationSettings(settings Aggrega
 		s.analyticsRepo = analyticsRepo
 	}
 	if settings != nil {
-		settings.RegisterListener(func(previous, next PreAggregationSettings) {
+		settings.RegisterListener(func(previous, next preaggregation.PreAggregationSettings) {
 			if (!previous.Usage.Enabled && next.Usage.Enabled) || previous.Usage.IntervalSeconds != next.Usage.IntervalSeconds {
 				// Reset due-time admission before dispatch so the next accepted scheduled
 				// round can attempt current settings immediately rather than wait for its
@@ -765,8 +767,8 @@ func (s *DashboardAggregationService) TriggerNow() {
 // runtime disablement overrides the phase, and lag is clamped to nonnegative
 // whole seconds. Returned progress pointers retain the state reader's storage,
 // so callers treat those pointed-to timestamps as immutable.
-func (s *DashboardAggregationService) RuntimeStatus(ctx context.Context) PreAggregationRuntimeStatus {
-	status := PreAggregationRuntimeStatus{Phase: "unavailable"}
+func (s *DashboardAggregationService) RuntimeStatus(ctx context.Context) preaggregation.PreAggregationRuntimeStatus {
+	status := preaggregation.PreAggregationRuntimeStatus{Phase: "unavailable"}
 	if s == nil || s.analyticsRepo == nil {
 		return status
 	}

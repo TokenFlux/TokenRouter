@@ -9,7 +9,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/routing/postgres"
 )
@@ -32,7 +34,7 @@ func TestPricingConfigCRUDPreservesIndependentGroupPolicies(t *testing.T) {
 		AllowedProtocols:     capability.DefaultGroupClientProtocols(capability.PlatformOpenAI),
 		ProtocolFallbacks:    capability.DefaultProtocolFallbacks(capability.PlatformOpenAI),
 		ResponsesImagePolicy: "inherit",
-		RoutingPolicy: routing.GroupRoutingPolicy{
+		RoutingPolicy: accessview.GroupRoutingPolicy{
 			Enabled: true, RestrictModels: true, RestrictionModelSource: routing.BillingModelSourceGroupMapped,
 			ModelMapping: map[string]string{"alias": "gpt-allowed"}, AllowedModels: []string{"gpt-allowed"},
 			FeaturesConfig: map[string]any{"codex_image_generation_bridge": map[string]any{"openai": false}},
@@ -56,7 +58,7 @@ func TestPricingConfigCRUDPreservesIndependentGroupPolicies(t *testing.T) {
 	// A nonnil zero price distinguishes a configured free price from a missing
 	// amount, so the persisted pointer is checked before exercising the policy reads.
 	zero := 0.0
-	config, err := service.Create(ctx, &routing.CreatePricingConfigInput{Name: "shared-price", GroupIDs: []int64{source.ID, duplicate.ID}, ModelPricing: []routing.ModelPricingEntry{{Models: []string{"gpt-other"}, InputPrice: &zero, BillingMode: routing.BillingModeToken}}})
+	config, err := service.Create(ctx, &routing.CreatePricingConfigInput{Name: "shared-price", GroupIDs: []int64{source.ID, duplicate.ID}, ModelPricing: []pricing.ModelPricingEntry{{Models: []string{"gpt-other"}, InputPrice: &zero, BillingMode: pricing.BillingModeToken}}})
 	require.NoError(t, err)
 	require.Len(t, config.ModelPricing, 1)
 	require.NotNil(t, config.ModelPricing[0].InputPrice)

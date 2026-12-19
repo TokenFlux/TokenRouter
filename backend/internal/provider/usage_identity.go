@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // usage_identity.go computes usage-query identities from provider credentials
@@ -102,7 +103,7 @@ func UpstreamUsageContextFingerprint(provider *Record, config UpstreamUsageQuery
 // configuration or an unavailable adapter returns empty, leaving snapshot
 // consumers without a trusted identity for that configuration.
 func UsageMonitorIdentityFingerprint(provider *Record) string {
-	if provider == nil || !provider.SupportsUsageMonitoring() || provider.Type != ProviderTypeAPIKey {
+	if provider == nil || !provider.SupportsUsageMonitoring() || provider.Type != capability.ProviderTypeAPIKey {
 		return ""
 	}
 	if provider.UsageMonitorIdentityHint != "" {
@@ -125,7 +126,7 @@ func UsageMonitorIdentityFingerprint(provider *Record) string {
 // record targets an Ollama Cloud base URL. Nil, other provider types and other
 // platforms return false.
 func IsOllamaCloudUsageProvider(provider *Record) bool {
-	if provider == nil || provider.Type != ProviderTypeAPIKey || (provider.Platform != PlatformOpenAI && provider.Platform != PlatformAnthropic) {
+	if provider == nil || provider.Type != capability.ProviderTypeAPIKey || (provider.Platform != capability.PlatformOpenAI && provider.Platform != capability.PlatformAnthropic) {
 		return false
 	}
 	baseURL, _ := provider.Credentials["base_url"].(string)

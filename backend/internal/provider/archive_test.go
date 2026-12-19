@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider/transfer"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
@@ -110,7 +111,7 @@ func TestArchiveImportRetainsPartialResults(t *testing.T) {
 		return &ArchiveIdentityHints{Email: "decoded@example.test"}, nil
 	}}
 	archive := NewArchive(records, archiveProxiesFixture{events: &events}, options)
-	input := transfer.DataImportRequest{Data: transfer.DataPayload{Proxies: []transfer.DataProxy{}, Providers: []transfer.DataProvider{{Name: "good", Platform: PlatformOpenAI, Type: ProviderTypeOAuth, Credentials: map[string]any{"id_token": "fixture"}}, {Name: "bad", Platform: PlatformOpenAI, Type: ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "fixture"}}}}}
+	input := transfer.DataImportRequest{Data: transfer.DataPayload{Proxies: []egress.TransferProxy{}, Providers: []transfer.DataProvider{{Name: "good", Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Credentials: map[string]any{"id_token": "fixture"}}, {Name: "bad", Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "fixture"}}}}}
 	result, err := archive.Import(context.Background(), input)
 	require.NoError(t, err)
 	require.Equal(t, 1, result.ProxyCreated)
@@ -127,7 +128,7 @@ func TestArchiveImportRetainsPartialResults(t *testing.T) {
 func TestArchiveRoundTripsImageModes(t *testing.T) {
 	events := []string{}
 	credentials := map[string]any{"api_key": "fixture", ImagesGenerationsModeKey: "non_streaming", ImagesEditsModeKey: "streaming"}
-	records := &archiveProvidersFixture{events: &events, values: []*Record{{ID: 1, Name: "images", Platform: PlatformOpenAI, Type: ProviderTypeAPIKey, Credentials: credentials}}}
+	records := &archiveProvidersFixture{events: &events, values: []*Record{{ID: 1, Name: "images", Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Credentials: credentials}}}
 	archive := NewArchive(records, archiveProxiesFixture{events: &events}, ArchiveOptions{Now: time.Now})
 	payload, err := archive.Export(t.Context(), ArchiveExportQuery{IDs: []int64{1}, IncludeProxies: func() (bool, error) { return false, nil }})
 	require.NoError(t, err)
@@ -169,12 +170,12 @@ func TestArchiveImportPrunesRetiredGeminiBatchProtocols(t *testing.T) {
 
 	req := transfer.DataImportRequest{
 		Data: transfer.DataPayload{
-			Proxies: []transfer.DataProxy{},
+			Proxies: []egress.TransferProxy{},
 			Providers: []transfer.DataProvider{
-				{Name: "gemini-key", Platform: PlatformGemini, Type: ProviderTypeAPIKey, Credentials: apiKeyInput},
-				{Name: "vertex-sa", Platform: PlatformGemini, Type: ProviderTypeServiceAccount, Credentials: vertexBatchOnlyInput},
-				{Name: "wrong-type", Platform: PlatformGemini, Type: ProviderTypeAPIKey, Credentials: crossTypeInvalid},
-				{Name: "dup-retired", Platform: PlatformGemini, Type: ProviderTypeAPIKey, Credentials: duplicateInvalid},
+				{Name: "gemini-key", Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey, Credentials: apiKeyInput},
+				{Name: "vertex-sa", Platform: capability.PlatformGemini, Type: capability.ProviderTypeServiceAccount, Credentials: vertexBatchOnlyInput},
+				{Name: "wrong-type", Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey, Credentials: crossTypeInvalid},
+				{Name: "dup-retired", Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey, Credentials: duplicateInvalid},
 			},
 		},
 	}
@@ -185,11 +186,11 @@ func TestArchiveImportPrunesRetiredGeminiBatchProtocols(t *testing.T) {
 
 	first := &Record{Platform: records.created[0].Platform, Type: records.created[0].Type, Credentials: records.created[0].Credentials}
 	require.NoError(t, NormalizeProviderProtocols(first))
-	require.Equal(t, []capability.ProtocolID{capability.ProtocolGeminiGenerateContent}, first.Credentials[UpstreamProtocolsKey])
+	require.Equal(t, []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent}, first.Credentials[UpstreamProtocolsKey])
 
 	second := &Record{Platform: records.created[1].Platform, Type: records.created[1].Type, Credentials: records.created[1].Credentials}
 	require.NoError(t, NormalizeProviderProtocols(second))
-	require.Equal(t, []capability.ProtocolID{}, second.Credentials[UpstreamProtocolsKey])
+	require.Equal(t, []protocol.ProtocolID{}, second.Credentials[UpstreamProtocolsKey])
 
 	third := &Record{Platform: records.created[2].Platform, Type: records.created[2].Type, Credentials: records.created[2].Credentials}
 	require.Error(t, NormalizeProviderProtocols(third))
@@ -225,12 +226,12 @@ func TestArchiveImportPrunesRetiredOpenAILiveProtocol(t *testing.T) {
 
 	result, err := archive.Import(t.Context(), transfer.DataImportRequest{
 		Data: transfer.DataPayload{
-			Proxies: []transfer.DataProxy{},
+			Proxies: []egress.TransferProxy{},
 			Providers: []transfer.DataProvider{
-				{Name: "openai-oauth", Platform: PlatformOpenAI, Type: ProviderTypeOAuth, Credentials: oauthInput},
-				{Name: "openai-oauth-live-only", Platform: PlatformOpenAI, Type: ProviderTypeOAuth, Credentials: oauthLiveOnly},
-				{Name: "openai-key-invalid", Platform: PlatformOpenAI, Type: ProviderTypeAPIKey, Credentials: apiKeyInvalid},
-				{Name: "openai-oauth-dup", Platform: PlatformOpenAI, Type: ProviderTypeOAuth, Credentials: duplicateInvalid},
+				{Name: "openai-oauth", Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Credentials: oauthInput},
+				{Name: "openai-oauth-live-only", Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Credentials: oauthLiveOnly},
+				{Name: "openai-key-invalid", Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Credentials: apiKeyInvalid},
+				{Name: "openai-oauth-dup", Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Credentials: duplicateInvalid},
 			},
 		},
 	})
@@ -239,11 +240,11 @@ func TestArchiveImportPrunesRetiredOpenAILiveProtocol(t *testing.T) {
 
 	first := &Record{Platform: records.created[0].Platform, Type: records.created[0].Type, Credentials: records.created[0].Credentials}
 	require.NoError(t, NormalizeProviderProtocols(first))
-	require.Equal(t, []capability.ProtocolID{capability.ProtocolOpenAIResponses}, first.Credentials[UpstreamProtocolsKey])
+	require.Equal(t, []protocol.ProtocolID{protocol.ProtocolOpenAIResponses}, first.Credentials[UpstreamProtocolsKey])
 
 	second := &Record{Platform: records.created[1].Platform, Type: records.created[1].Type, Credentials: records.created[1].Credentials}
 	require.NoError(t, NormalizeProviderProtocols(second))
-	require.Equal(t, []capability.ProtocolID{}, second.Credentials[UpstreamProtocolsKey])
+	require.Equal(t, []protocol.ProtocolID{}, second.Credentials[UpstreamProtocolsKey])
 
 	third := &Record{Platform: records.created[2].Platform, Type: records.created[2].Type, Credentials: records.created[2].Credentials}
 	require.Error(t, NormalizeProviderProtocols(third))

@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // managed_recovery.go coordinates conditional recovery of Antigravity
@@ -185,7 +187,7 @@ func (v ManagedRecoveryVersion) Matches(value *Record) bool {
 // record returned with false comes from the final read after primary cleanup
 // and can expose later changes.
 func (s *RecoveryService) ClearManagedRefreshError(ctx context.Context, value *Record) (*Record, bool, error) {
-	if value == nil || value.Platform != PlatformAntigravity || value.Status != StatusError || !strings.Contains(value.ErrorMessage, "missing_project_id:") {
+	if value == nil || value.Platform != capability.PlatformAntigravity || value.Status != StatusError || !strings.Contains(value.ErrorMessage, "missing_project_id:") {
 		return nil, false, nil
 	}
 	writer, ok := s.providerRepo.(ManagedRecoveryWriter)
@@ -229,7 +231,7 @@ func (s *RecoveryService) ClearManagedRefreshError(ctx context.Context, value *R
 // recovery to RecoveryService after confirming any configured RuntimeBlocker
 // supplies fenced cleanup.
 func (s *Admin) ClearManagedRefreshError(ctx context.Context, value *Record) (*Record, bool, error) {
-	if value == nil || value.Platform != PlatformAntigravity || value.Status != StatusError || !strings.Contains(value.ErrorMessage, "missing_project_id:") {
+	if value == nil || value.Platform != capability.PlatformAntigravity || value.Status != StatusError || !strings.Contains(value.ErrorMessage, "missing_project_id:") {
 		return nil, false, nil
 	}
 	recovery := s.recoveryService()

@@ -46,9 +46,9 @@ const (
 	genericCandidateWindowCost                                     // window cost limit reached
 	genericCandidateRPM                                            // request rate limit reached
 
-	// stickySessionTTL sets the lifetime requested when generic selection creates
+	// StickySessionTTL sets the lifetime requested when generic selection creates
 	// or refreshes a session's provider binding.
-	stickySessionTTL = time.Hour
+	StickySessionTTL = time.Hour
 )
 
 // ErrNoAvailableProviders identifies selection exhaustion and is wrapped with
@@ -825,7 +825,7 @@ func (s *GenericSelector) Select(ctx context.Context, input SelectionInput) (*Fl
 							// Binding is best effort after routed session admission. A failed cache
 							// write keeps the slot selected while the completion adapter hydrates
 							// its target.
-							_ = s.cache.SetSessionProviderID(ctx, derefGroupID(groupID), sessionHash, item.Provider.ID, stickySessionTTL)
+							_ = s.cache.SetSessionProviderID(ctx, derefGroupID(groupID), sessionHash, item.Provider.ID, StickySessionTTL)
 						}
 						if s.ports.DebugModelRoutingEnabled() {
 							s.diagnostics.printf("service.gateway", "[ModelRoutingDebug] routed select: group_id=%v model=%s session=%s provider=%d", derefGroupID(groupID), requestedModel, shortFlowSessionHash(sessionHash), item.Provider.ID)
@@ -924,7 +924,7 @@ func (s *GenericSelector) Select(ctx context.Context, input SelectionInput) (*Fl
 								// The accepted hard binding remains this request's choice if
 								// refreshing its expiry fails; the forwarding result can still be
 								// completed.
-								_ = s.cache.RefreshSessionTTL(ctx, derefGroupID(groupID), sessionHash, stickySessionTTL)
+								_ = s.cache.RefreshSessionTTL(ctx, derefGroupID(groupID), sessionHash, StickySessionTTL)
 							}
 							return s.ports.NewSelectionResult(ctx, provider, true, result.ReleaseFunc, nil)
 						}
@@ -1100,7 +1100,7 @@ func (s *GenericSelector) Select(ctx context.Context, input SelectionInput) (*Fl
 					if sessionHash != "" && s.cache != nil {
 						// The basic acquired candidate becomes the binding before hydration. A
 						// failed cache write leaves capacity and session admission accepted.
-						_ = s.cache.SetSessionProviderID(ctx, derefGroupID(groupID), sessionHash, selected.Provider.ID, stickySessionTTL)
+						_ = s.cache.SetSessionProviderID(ctx, derefGroupID(groupID), sessionHash, selected.Provider.ID, StickySessionTTL)
 					}
 					return s.ports.NewSelectionResult(ctx, selected.Provider, true, result.ReleaseFunc, nil)
 				}
@@ -1289,7 +1289,7 @@ func (s *GenericSelector) tryAdvancedForModel(
 			if sessionHash != "" && s.cache != nil && !preserveSticky {
 				// The request may have escaped an older binding; the preceding
 				// preserve check protects it. Otherwise this write is best effort.
-				_ = s.cache.SetSessionProviderID(ctx, derefGroupID(groupID), sessionHash, candidate.Provider.ID, stickySessionTTL)
+				_ = s.cache.SetSessionProviderID(ctx, derefGroupID(groupID), sessionHash, candidate.Provider.ID, StickySessionTTL)
 			}
 			selection, selectErr := s.ports.NewSelectionResult(ctx, candidate.Provider, true, result.ReleaseFunc, nil)
 			if selectErr != nil {
@@ -1394,7 +1394,7 @@ func (s *GenericSelector) TryLegacyOrder(ctx context.Context, candidates []*Flow
 				// Load failure selected this candidate by priority/LRU. Binding failure
 				// leaves the selected capacity usable while execution completion can still
 				// fail.
-				_ = s.cache.SetSessionProviderID(ctx, derefGroupID(groupID), sessionHash, acc.ID, stickySessionTTL)
+				_ = s.cache.SetSessionProviderID(ctx, derefGroupID(groupID), sessionHash, acc.ID, StickySessionTTL)
 			}
 			selection, err := s.ports.NewSelectionResult(ctx, acc, true, result.ReleaseFunc, nil)
 			if err != nil {

@@ -330,12 +330,12 @@ func BenchmarkModelAttributeDistinctRoutes(b *testing.B) {
 	}
 }
 
-func resolveAttributeGroupsForTest(s *ModelAttributeService, ctx context.Context, groups map[int64][]RequestableModel) (map[int64]map[string]EffectiveModelAttributes, error) {
+func resolveAttributeGroupsForTest(s *ModelAttributeService, ctx context.Context, groups map[int64][]RequestableModel) (map[int64]map[string]modelcatalog.Presentation, error) {
 	session, ids, err := s.displayGroups(ctx, groups)
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[int64]map[string]EffectiveModelAttributes, len(ids))
+	out := make(map[int64]map[string]modelcatalog.Presentation, len(ids))
 	for _, id := range ids {
 		out[id], err = session.DisplayModels(ctx, id, groups[id])
 		if err != nil {

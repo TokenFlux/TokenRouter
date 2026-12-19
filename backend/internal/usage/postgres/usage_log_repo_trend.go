@@ -28,30 +28,6 @@ import (
 // Ranking totals are calculated before limiting entries, and every monetary
 // result keeps base, charged, and provider amounts distinct.
 
-// TrendDataPoint records one date bucket of requests, tokens, and monetary
-// totals.
-type TrendDataPoint = usage.TrendDataPoint
-
-// ModelStat records requests, token buckets, and distinct costs for one model.
-type ModelStat = usage.ModelStat
-
-// UserUsageTrendPoint records date-bucket totals for a billing user with current
-// identity.
-type UserUsageTrendPoint = usage.UserUsageTrendPoint
-
-type (
-	// UserSpendingRankingItem records a payer spending rank with current identity
-	// fields.
-	UserSpendingRankingItem = usage.UserSpendingRankingItem
-	// UserSpendingRankingResponse holds limited payer entries and complete
-	// selected-range totals.
-	UserSpendingRankingResponse = usage.UserSpendingRankingResponse
-)
-
-// APIKeyUsageTrendPoint records date-bucket requests and tokens with current key
-// display names.
-type APIKeyUsageTrendPoint = usage.APIKeyUsageTrendPoint
-
 // GetAPIKeyUsageTrend returns date buckets for keys selected by range-wide token
 // totals. The caller supplies a positive limit for consistent behavior:
 // analytics defaults nonpositive values to twelve, while the raw branch binds
@@ -62,7 +38,7 @@ type APIKeyUsageTrendPoint = usage.APIKeyUsageTrendPoint
 // and cache tokens participate in selection and bucket sums. Analytics uses the
 // resolved named timezone; raw TO_CHAR uses the SQL session timezone. Failed
 // analytics logs a warning before the complete raw query.
-func (r *Store) GetAPIKeyUsageTrend(ctx context.Context, startTime, endTime time.Time, granularity string, limit int) (results []APIKeyUsageTrendPoint, err error) {
+func (r *Store) GetAPIKeyUsageTrend(ctx context.Context, startTime, endTime time.Time, granularity string, limit int) (results []usage.APIKeyUsageTrendPoint, err error) {
 	// Failed or unusable multidimensional analytics is discarded before the later
 	// source executes, keeping partial aggregate data out of raw report totals.
 	if aggregated, ok, aggregateErr := r.getAPIKeyUsageTrendFromAnalytics(ctx, startTime, endTime, granularity, limit); aggregateErr == nil && ok {
@@ -108,9 +84,9 @@ func (r *Store) GetAPIKeyUsageTrend(ctx context.Context, startTime, endTime time
 		}
 	}()
 
-	results = make([]APIKeyUsageTrendPoint, 0)
+	results = make([]usage.APIKeyUsageTrendPoint, 0)
 	for rows.Next() {
-		var row APIKeyUsageTrendPoint
+		var row usage.APIKeyUsageTrendPoint
 		if err = rows.Scan(&row.Date, &row.APIKeyID, &row.KeyName, &row.Requests, &row.Tokens); err != nil {
 			return nil, err
 		}
@@ -132,7 +108,7 @@ func (r *Store) GetAPIKeyUsageTrend(ctx context.Context, startTime, endTime time
 // recovery on raw rows. Current email and username provide display fields. Raw
 // date grouping uses the SQL session zone, analytics uses the resolved named
 // zone, and cost versus actual_cost retain base versus user-charge meanings.
-func (r *Store) GetUserUsageTrend(ctx context.Context, startTime, endTime time.Time, granularity string, limit int) (results []UserUsageTrendPoint, err error) {
+func (r *Store) GetUserUsageTrend(ctx context.Context, startTime, endTime time.Time, granularity string, limit int) (results []usage.UserUsageTrendPoint, err error) {
 	// Failed or unusable multidimensional analytics is discarded before the later
 	// source executes, keeping partial aggregate data out of raw report totals.
 	if aggregated, ok, aggregateErr := r.getUserUsageTrendFromAnalytics(ctx, startTime, endTime, granularity, limit); aggregateErr == nil && ok {
@@ -182,9 +158,9 @@ func (r *Store) GetUserUsageTrend(ctx context.Context, startTime, endTime time.T
 		}
 	}()
 
-	results = make([]UserUsageTrendPoint, 0)
+	results = make([]usage.UserUsageTrendPoint, 0)
 	for rows.Next() {
-		var row UserUsageTrendPoint
+		var row usage.UserUsageTrendPoint
 		if err = rows.Scan(&row.Date, &row.UserID, &row.Email, &row.Username, &row.Requests, &row.Tokens, &row.Cost, &row.ActualCost); err != nil {
 			return nil, err
 		}
@@ -206,7 +182,7 @@ func (r *Store) GetUserUsageTrend(ctx context.Context, startTime, endTime time.T
 // therefore cover every grouped payer even when only a few entries are returned.
 // Current email and username are presentation data, and ordering breaks charge
 // ties by tokens then user ID.
-func (r *Store) GetUserSpendingRanking(ctx context.Context, startTime, endTime time.Time, limit int) (result *UserSpendingRankingResponse, err error) {
+func (r *Store) GetUserSpendingRanking(ctx context.Context, startTime, endTime time.Time, limit int) (result *usage.UserSpendingRankingResponse, err error) {
 	if limit <= 0 {
 		limit = 12
 	}
@@ -275,12 +251,12 @@ func (r *Store) GetUserSpendingRanking(ctx context.Context, startTime, endTime t
 		}
 	}()
 
-	ranking := make([]UserSpendingRankingItem, 0)
+	ranking := make([]usage.UserSpendingRankingItem, 0)
 	totalActualCost := 0.0
 	totalRequests := int64(0)
 	totalTokens := int64(0)
 	for rows.Next() {
-		var row UserSpendingRankingItem
+		var row usage.UserSpendingRankingItem
 		if err = rows.Scan(&row.UserID, &row.Email, &row.Username, &row.ActualCost, &row.Requests, &row.Tokens, &totalActualCost, &totalRequests, &totalTokens); err != nil {
 			return nil, err
 		}
@@ -290,7 +266,7 @@ func (r *Store) GetUserSpendingRanking(ctx context.Context, startTime, endTime t
 		return nil, err
 	}
 
-	return &UserSpendingRankingResponse{
+	return &usage.UserSpendingRankingResponse{
 		Ranking:         ranking,
 		TotalActualCost: totalActualCost,
 		TotalRequests:   totalRequests,
@@ -302,24 +278,24 @@ func (r *Store) GetUserSpendingRanking(ctx context.Context, startTime, endTime t
 // owned-team scope. The half-open range and granularity pass through unchanged;
 // the richer helper handles source availability and prevents duplicate owner
 // rows.
-func (r *Store) GetUserUsageTrendByUserID(ctx context.Context, userID int64, startTime, endTime time.Time, granularity string) (results []TrendDataPoint, err error) {
-	return r.getUsageTrendWithFilters(ctx, startTime, endTime, granularity, UsageLogFilters{UserID: userID, IncludeOwnedTeam: true})
+func (r *Store) GetUserUsageTrendByUserID(ctx context.Context, userID int64, startTime, endTime time.Time, granularity string) (results []usage.TrendDataPoint, err error) {
+	return r.getUsageTrendWithFilters(ctx, startTime, endTime, granularity, usage.UsageLogFilters{UserID: userID, IncludeOwnedTeam: true})
 }
 
 // GetUserModelStats groups actor and current owned-team records by internal
 // request model. The caller authorizes that scope and supplies a half-open
 // range; current client display prefixes remain in detail records rather than
 // model grouping.
-func (r *Store) GetUserModelStats(ctx context.Context, userID int64, startTime, endTime time.Time) (results []ModelStat, err error) {
-	return r.getModelStatsWithFiltersBySource(ctx, startTime, endTime, UsageLogFilters{UserID: userID, IncludeOwnedTeam: true}, usage.ModelSourceRequested)
+func (r *Store) GetUserModelStats(ctx context.Context, userID int64, startTime, endTime time.Time) (results []usage.ModelStat, err error) {
+	return r.getModelStatsWithFiltersBySource(ctx, startTime, endTime, usage.UsageLogFilters{UserID: userID, IncludeOwnedTeam: true}, usage.ModelSourceRequested)
 }
 
 // GetUsageTrendWithFilters returns buckets over a half-open range with the base
 // scalar selectors. Zero IDs and nil optional selectors leave dimensions
 // unrestricted; richer team/personal/request-ID scopes use the unified-filter
 // entry point.
-func (r *Store) GetUsageTrendWithFilters(ctx context.Context, startTime, endTime time.Time, granularity string, userID, apiKeyID, providerID, groupID int64, model string, requestType *int16, stream *bool, billingType *int8) (results []TrendDataPoint, err error) {
-	return r.getUsageTrendWithFilters(ctx, startTime, endTime, granularity, UsageLogFilters{
+func (r *Store) GetUsageTrendWithFilters(ctx context.Context, startTime, endTime time.Time, granularity string, userID, apiKeyID, providerID, groupID int64, model string, requestType *int16, stream *bool, billingType *int8) (results []usage.TrendDataPoint, err error) {
+	return r.getUsageTrendWithFilters(ctx, startTime, endTime, granularity, usage.UsageLogFilters{
 		UserID:      userID,
 		APIKeyID:    apiKeyID,
 		ProviderID:  providerID,
@@ -335,7 +311,7 @@ func (r *Store) GetUsageTrendWithFilters(ctx context.Context, startTime, endTime
 // range and granularity. StartTime/EndTime fields inside filters do not replace
 // those explicit arguments; the helper chooses analytics, legacy buckets, or raw
 // SQL.
-func (r *Store) GetUsageTrendWithUsageFilters(ctx context.Context, startTime, endTime time.Time, granularity string, filters UsageLogFilters) (results []TrendDataPoint, err error) {
+func (r *Store) GetUsageTrendWithUsageFilters(ctx context.Context, startTime, endTime time.Time, granularity string, filters usage.UsageLogFilters) (results []usage.TrendDataPoint, err error) {
 	return r.getUsageTrendWithFilters(ctx, startTime, endTime, granularity, filters)
 }
 
@@ -349,7 +325,7 @@ func (r *Store) GetUsageTrendWithUsageFilters(ctx context.Context, startTime, en
 // request-ID-filtered queries so they always reach raw SQL. Raw actor/team
 // branches stay disjoint, RequestType precedes Stream, and dates use the SQL
 // session zone.
-func (r *Store) getUsageTrendWithFilters(ctx context.Context, startTime, endTime time.Time, granularity string, filters UsageLogFilters) (results []TrendDataPoint, err error) {
+func (r *Store) getUsageTrendWithFilters(ctx context.Context, startTime, endTime time.Time, granularity string, filters usage.UsageLogFilters) (results []usage.TrendDataPoint, err error) {
 	requestID := strings.TrimSpace(filters.RequestID)
 
 	analyticsFilters := filters
@@ -459,7 +435,7 @@ func (r *Store) getUsageTrendWithFilters(ctx context.Context, startTime, endTime
 // shouldUsePreaggregatedTrend checks the represented selectors for legacy global
 // hour/day eligibility. It returns true only when those selectors (including
 // trimmed RequestID) are absent; the caller checks team separately.
-func shouldUsePreaggregatedTrend(granularity string, filters UsageLogFilters) bool {
+func shouldUsePreaggregatedTrend(granularity string, filters usage.UsageLogFilters) bool {
 	if granularity != "day" && granularity != "hour" {
 		return false
 	}
@@ -483,7 +459,7 @@ func shouldUsePreaggregatedTrend(granularity string, filters UsageLogFilters) bo
 // in the supplied range. Bound settings disabling usage return nil; unsupported
 // granularities also return nil, and this reader performs no multidimensional
 // coverage validation.
-func (r *Store) getUsageTrendFromAggregates(ctx context.Context, startTime, endTime time.Time, granularity string) (results []TrendDataPoint, err error) {
+func (r *Store) getUsageTrendFromAggregates(ctx context.Context, startTime, endTime time.Time, granularity string) (results []usage.TrendDataPoint, err error) {
 	if r.preAggregation != nil && !r.preAggregation.UsageEnabled(ctx) {
 		return nil, nil
 	}
@@ -552,8 +528,8 @@ func (r *Store) getUsageTrendFromAggregates(ctx context.Context, startTime, endT
 // selectors and a half-open range. Nil transport selectors leave them
 // unrestricted, and model dimensions or richer scope selectors use the
 // corresponding source/unified entry points.
-func (r *Store) GetModelStatsWithFilters(ctx context.Context, startTime, endTime time.Time, userID, apiKeyID, providerID, groupID int64, requestType *int16, stream *bool, billingType *int8) (results []ModelStat, err error) {
-	return r.getModelStatsWithFiltersBySource(ctx, startTime, endTime, UsageLogFilters{
+func (r *Store) GetModelStatsWithFilters(ctx context.Context, startTime, endTime time.Time, userID, apiKeyID, providerID, groupID int64, requestType *int16, stream *bool, billingType *int8) (results []usage.ModelStat, err error) {
+	return r.getModelStatsWithFiltersBySource(ctx, startTime, endTime, usage.UsageLogFilters{
 		UserID:      userID,
 		APIKeyID:    apiKeyID,
 		ProviderID:  providerID,
@@ -568,8 +544,8 @@ func (r *Store) GetModelStatsWithFilters(ctx context.Context, startTime, endTime
 // requested, upstream, or mapping dimension. Invalid source labels normalize to
 // requested, and the caller authorizes the selected IDs before reading the
 // supplied half-open range.
-func (r *Store) GetModelStatsWithFiltersBySource(ctx context.Context, startTime, endTime time.Time, userID, apiKeyID, providerID, groupID int64, requestType *int16, stream *bool, billingType *int8, source string) (results []ModelStat, err error) {
-	return r.getModelStatsWithFiltersBySource(ctx, startTime, endTime, UsageLogFilters{
+func (r *Store) GetModelStatsWithFiltersBySource(ctx context.Context, startTime, endTime time.Time, userID, apiKeyID, providerID, groupID int64, requestType *int16, stream *bool, billingType *int8, source string) (results []usage.ModelStat, err error) {
+	return r.getModelStatsWithFiltersBySource(ctx, startTime, endTime, usage.UsageLogFilters{
 		UserID:      userID,
 		APIKeyID:    apiKeyID,
 		ProviderID:  providerID,
@@ -584,7 +560,7 @@ func (r *Store) GetModelStatsWithFiltersBySource(ctx context.Context, startTime,
 // using the explicit source argument. That source governs both grouping and
 // filters.Model matching; explicit start/end arguments govern the half-open
 // range.
-func (r *Store) GetModelStatsWithUsageFiltersBySource(ctx context.Context, startTime, endTime time.Time, filters UsageLogFilters, source string) (results []ModelStat, err error) {
+func (r *Store) GetModelStatsWithUsageFiltersBySource(ctx context.Context, startTime, endTime time.Time, filters usage.UsageLogFilters, source string) (results []usage.ModelStat, err error) {
 	return r.getModelStatsWithFiltersBySource(ctx, startTime, endTime, filters, source)
 }
 
@@ -599,7 +575,7 @@ func (r *Store) GetModelStatsWithUsageFiltersBySource(ctx context.Context, start
 // and ActualCost remain base and user charges; provider expense is computed
 // separately from its recorded base/multiplier. Scan, iteration, or
 // successful-path cleanup failures discard the result.
-func (r *Store) getModelStatsWithFiltersBySource(ctx context.Context, startTime, endTime time.Time, filters UsageLogFilters, source string) (results []ModelStat, err error) {
+func (r *Store) getModelStatsWithFiltersBySource(ctx context.Context, startTime, endTime time.Time, filters usage.UsageLogFilters, source string) (results []usage.ModelStat, err error) {
 	requestID := strings.TrimSpace(filters.RequestID)
 
 	analyticsFilters := filters
@@ -709,7 +685,7 @@ func (r *Store) getModelStatsWithFiltersBySource(ctx context.Context, startTime,
 // current group names supply presentation labels and absent groups use zero
 // identity.
 func (r *Store) GetGroupStatsWithFilters(ctx context.Context, startTime, endTime time.Time, userID, apiKeyID, providerID, groupID int64, requestType *int16, stream *bool, billingType *int8) (results []usage.GroupStat, err error) {
-	return r.getGroupStatsWithFilters(ctx, startTime, endTime, UsageLogFilters{
+	return r.getGroupStatsWithFilters(ctx, startTime, endTime, usage.UsageLogFilters{
 		UserID:      userID,
 		APIKeyID:    apiKeyID,
 		ProviderID:  providerID,
@@ -724,7 +700,7 @@ func (r *Store) GetGroupStatsWithFilters(ctx context.Context, startTime, endTime
 // diagnostic selectors. The Model value selects the internal request-model
 // dimension, while explicit start/end arguments supply the half-open range for
 // this query.
-func (r *Store) GetGroupStatsWithUsageFilters(ctx context.Context, startTime, endTime time.Time, filters UsageLogFilters) (results []usage.GroupStat, err error) {
+func (r *Store) GetGroupStatsWithUsageFilters(ctx context.Context, startTime, endTime time.Time, filters usage.UsageLogFilters) (results []usage.GroupStat, err error) {
 	return r.getGroupStatsWithFilters(ctx, startTime, endTime, filters)
 }
 
@@ -739,7 +715,7 @@ func (r *Store) GetGroupStatsWithUsageFilters(ctx context.Context, startTime, en
 // requests them. Requests/tokens, base cost, user charges, and provider expense
 // remain distinct. An absent group ID becomes zero, and a trimmed RequestID
 // reaches raw lookup. The model filter source is the requested dimension.
-func (r *Store) getGroupStatsWithFilters(ctx context.Context, startTime, endTime time.Time, filters UsageLogFilters) (results []usage.GroupStat, err error) {
+func (r *Store) getGroupStatsWithFilters(ctx context.Context, startTime, endTime time.Time, filters usage.UsageLogFilters) (results []usage.GroupStat, err error) {
 	requestID := strings.TrimSpace(filters.RequestID)
 
 	analyticsFilters := filters
@@ -1086,10 +1062,10 @@ func resolveModelDimensionExpressionWithAlias(modelType, alias string) string {
 // scanTrendRows decodes the nine-column trend shape into an allocated slice. The
 // caller owns and closes rows; scan or iteration errors discard the partial
 // result before it can enter a report.
-func scanTrendRows(rows *sql.Rows) ([]TrendDataPoint, error) {
-	results := make([]TrendDataPoint, 0)
+func scanTrendRows(rows *sql.Rows) ([]usage.TrendDataPoint, error) {
+	results := make([]usage.TrendDataPoint, 0)
 	for rows.Next() {
-		var row TrendDataPoint
+		var row usage.TrendDataPoint
 		if err := rows.Scan(
 			&row.Date,
 			&row.Requests,
@@ -1114,10 +1090,10 @@ func scanTrendRows(rows *sql.Rows) ([]TrendDataPoint, error) {
 // scanModelStatsRows decodes model totals with separate base, charged, and
 // provider amounts. The caller owns row cleanup, while scan or iteration errors
 // discard the partially collected slice.
-func scanModelStatsRows(rows *sql.Rows) ([]ModelStat, error) {
-	results := make([]ModelStat, 0)
+func scanModelStatsRows(rows *sql.Rows) ([]usage.ModelStat, error) {
+	results := make([]usage.ModelStat, 0)
 	for rows.Next() {
-		var row ModelStat
+		var row usage.ModelStat
 		if err := rows.Scan(
 			&row.Model,
 			&row.Requests,

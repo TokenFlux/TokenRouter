@@ -5,6 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/server/adminapi"
 	response "github.com/TokenFlux/TokenRouter/internal/server/httpx"
@@ -205,7 +206,7 @@ func (h *ErrorPassthroughHandler) Create(c *gin.Context) {
 
 	created, err := h.service.Create(c.Request.Context(), rule)
 	if err != nil {
-		if _, ok := err.(*errorpolicy.ValidationError); ok {
+		if _, ok := err.(*egress.ValidationError); ok {
 			response.BadRequest(c, err.Error())
 			return
 		}
@@ -327,7 +328,7 @@ func (h *ErrorPassthroughHandler) Update(c *gin.Context) {
 
 	updated, err := h.service.Update(c.Request.Context(), rule)
 	if err != nil {
-		if _, ok := err.(*errorpolicy.ValidationError); ok {
+		if _, ok := err.(*egress.ValidationError); ok {
 			response.BadRequest(c, err.Error())
 			return
 		}

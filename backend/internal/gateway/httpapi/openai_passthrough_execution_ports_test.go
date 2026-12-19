@@ -16,6 +16,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
+	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -607,13 +608,13 @@ func TestPassthroughSinkRecordsAppliedTurnState(t *testing.T) {
 		s: &OpenAITextExecutor{Requests: &OpenAIRequests{Turns: &CodexTurnStateHeaders{Origins: origins}}},
 	}}
 	output := upstream.NewOutputContext(adapter.Sink())
-	output.Writer.Header().Set(CodexTurnStateHeader, "delivered-state")
+	output.Writer.Header().Set(protocolopenai.CodexTurnStateHeader, "delivered-state")
 	_, err := output.Writer.Write([]byte("data: {}\n\n"))
 	require.NoError(t, err)
 	owner, known := origins.Owner("7\x00passthrough-applied")
 	require.True(t, known)
 	require.Equal(t, int64(42), owner)
-	require.Equal(t, "delivered-state", rec.Result().Header.Get(CodexTurnStateHeader))
+	require.Equal(t, "delivered-state", rec.Result().Header.Get(protocolopenai.CodexTurnStateHeader))
 }
 
 // TestOpenAIRejectedExplicitCacheTTLIsNotRetried supplies a model rejection

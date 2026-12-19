@@ -7,6 +7,7 @@ import (
 
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
 
 // group_availability_probe_config.go validates enabled probe settings and
@@ -43,44 +44,44 @@ const (
 // explicit zero retries through separate pointer storage. User-Agent control
 // checks apply after trimming, so surrounding spaces and tabs are removed
 // before validation. A nonempty protocol must belong to the group probe catalog.
-func NormalizeGroupAvailabilityProbeConfig(cfg GroupAvailabilityProbeConfig) (GroupAvailabilityProbeConfig, error) {
+func NormalizeGroupAvailabilityProbeConfig(cfg accessview.GroupAvailabilityProbeConfig) (accessview.GroupAvailabilityProbeConfig, error) {
 	if !cfg.Enabled {
-		return GroupAvailabilityProbeConfig{}, nil
+		return accessview.GroupAvailabilityProbeConfig{}, nil
 	}
 	if cfg.Protocol != "" && !slices.Contains(provider.GroupProbeProtocols(), cfg.Protocol) {
-		return GroupAvailabilityProbeConfig{}, errors.New("availability_probe_config.protocol is not supported by group probes")
+		return accessview.GroupAvailabilityProbeConfig{}, errors.New("availability_probe_config.protocol is not supported by group probes")
 	}
 
 	cfg.ModelID = strings.TrimSpace(cfg.ModelID)
 	cfg.Prompt = strings.TrimSpace(cfg.Prompt)
 	cfg.UserAgent = strings.TrimSpace(cfg.UserAgent)
 	if cfg.ModelID == "" {
-		return GroupAvailabilityProbeConfig{}, errors.New("availability_probe_config.model_id is required when enabled")
+		return accessview.GroupAvailabilityProbeConfig{}, errors.New("availability_probe_config.model_id is required when enabled")
 	}
 	if cfg.Prompt == "" {
-		return GroupAvailabilityProbeConfig{}, errors.New("availability_probe_config.prompt is required when enabled")
+		return accessview.GroupAvailabilityProbeConfig{}, errors.New("availability_probe_config.prompt is required when enabled")
 	}
 	// Bound the stored User-Agent by bytes, matching the header representation
 	// used when the provider test service constructs its probe request.
 	if len(cfg.UserAgent) > MaxGroupAvailabilityProbeUserAgentLength {
-		return GroupAvailabilityProbeConfig{}, errors.New("availability_probe_config.user_agent is too long")
+		return accessview.GroupAvailabilityProbeConfig{}, errors.New("availability_probe_config.user_agent is too long")
 	}
 	if HasInvalidHTTPHeaderValueByte(cfg.UserAgent) {
-		return GroupAvailabilityProbeConfig{}, errors.New("availability_probe_config.user_agent contains invalid header characters")
+		return accessview.GroupAvailabilityProbeConfig{}, errors.New("availability_probe_config.user_agent contains invalid header characters")
 	}
 
 	if cfg.IntervalMinutes == 0 {
 		cfg.IntervalMinutes = DefaultGroupAvailabilityProbeIntervalMinutes
 	}
 	if cfg.IntervalMinutes < MinGroupAvailabilityProbeIntervalMinutes || cfg.IntervalMinutes > MaxGroupAvailabilityProbeIntervalMinutes {
-		return GroupAvailabilityProbeConfig{}, errors.New("availability_probe_config.interval_minutes must be between 1 and 1440")
+		return accessview.GroupAvailabilityProbeConfig{}, errors.New("availability_probe_config.interval_minutes must be between 1 and 1440")
 	}
 
 	if cfg.TimeoutSeconds == 0 {
 		cfg.TimeoutSeconds = DefaultGroupAvailabilityProbeTimeoutSeconds
 	}
 	if cfg.TimeoutSeconds < MinGroupAvailabilityProbeTimeoutSeconds || cfg.TimeoutSeconds > MaxGroupAvailabilityProbeTimeoutSeconds {
-		return GroupAvailabilityProbeConfig{}, errors.New("availability_probe_config.timeout_seconds must be between 5 and 120")
+		return accessview.GroupAvailabilityProbeConfig{}, errors.New("availability_probe_config.timeout_seconds must be between 5 and 120")
 	}
 
 	// Missing legacy retry input keeps the default retry allowance, while an
@@ -91,7 +92,7 @@ func NormalizeGroupAvailabilityProbeConfig(cfg GroupAvailabilityProbeConfig) (Gr
 		maxRetries = *cfg.MaxRetries
 	}
 	if maxRetries < MinGroupAvailabilityProbeMaxRetries || maxRetries > MaxGroupAvailabilityProbeMaxRetries {
-		return GroupAvailabilityProbeConfig{}, errors.New("availability_probe_config.max_retries must be between 0 and 10")
+		return accessview.GroupAvailabilityProbeConfig{}, errors.New("availability_probe_config.max_retries must be between 0 and 10")
 	}
 	cfg.MaxRetries = &maxRetries
 
@@ -102,10 +103,10 @@ func NormalizeGroupAvailabilityProbeConfig(cfg GroupAvailabilityProbeConfig) (Gr
 // failures into the shared administrative bad-request reason. It returns the
 // same accepted configuration as the core validator, allowing create and update
 // handlers to report invalid probe settings consistently.
-func NormalizeGroupAvailabilityProbeConfigForAdminWrite(cfg GroupAvailabilityProbeConfig) (GroupAvailabilityProbeConfig, error) {
+func NormalizeGroupAvailabilityProbeConfigForAdminWrite(cfg accessview.GroupAvailabilityProbeConfig) (accessview.GroupAvailabilityProbeConfig, error) {
 	normalized, err := NormalizeGroupAvailabilityProbeConfig(cfg)
 	if err != nil {
-		return GroupAvailabilityProbeConfig{}, infraerrors.BadRequest(InvalidGroupAvailabilityProbeConfigReason, err.Error())
+		return accessview.GroupAvailabilityProbeConfig{}, infraerrors.BadRequest(InvalidGroupAvailabilityProbeConfigReason, err.Error())
 	}
 	return normalized, nil
 }

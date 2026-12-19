@@ -339,7 +339,7 @@ func candidateOutputEligibility(ctx context.Context, value *gatewayadapter.Execu
 	intent := requeststate.ImageIntentFromContext(ctx)
 	tools := gatewayimage.ResponsesImageSelectionFromContext(ctx)
 	source, _ := requeststate.ClientProtocolFromContext(ctx)
-	textOnly := source == capability.ProtocolOpenAIChatCompletions || source == capability.ProtocolAnthropicMessages
+	textOnly := source == protocol.ProtocolOpenAIChatCompletions || source == protocol.ProtocolAnthropicMessages
 	imageRequired := intent.Explicit || source == protocol.ProtocolImagesGenerations || source == protocol.ProtocolImagesEdits
 	if !imageRequired && !intent.Infer && !textOnly && len(tools.Models) == 0 && !requeststate.ResponsesFeatures(ctx).Native() {
 		return ""
@@ -393,15 +393,15 @@ func candidateOutputEligibility(ctx context.Context, value *gatewayadapter.Execu
 			explicit = value.View().CodexImageGenerationExplicitToolPolicy()
 		}
 		explicit = gatewayadapter.GroupResponsesExplicitToolPolicy(gatewayadapter.ResponsesPolicyGroup(ctx, group), explicit)
-		protocol := target.Route.Protocol()
+		routeProtocol := target.Route.Protocol()
 		// Grok and non-Responses converters remove hosted image tools. Provider or
 		// group stripping likewise removes the declared operation.
-		retained := target.Record.Platform != capability.PlatformGrok && (protocol == "" || protocol == capability.ProtocolOpenAIResponses || protocol == capability.ProtocolResponsesWebSocket)
+		retained := target.Record.Platform != capability.PlatformGrok && (routeProtocol == "" || routeProtocol == protocol.ProtocolOpenAIResponses || routeProtocol == protocol.ProtocolResponsesWebSocket)
 		if retained && explicit != provider.CodexImagePolicyStrip {
 			models := tools.Models
 			// Managed HTTP conversion moves an image-only main model into the first
 			// unspecified tool before applying the hosted default to any remaining tools.
-			if source == capability.ProtocolOpenAIResponses && !target.View().IsOpenAIPassthroughEnabled() && resolution.Attributes.OutputOnly("image") && models[0] == "" {
+			if source == protocol.ProtocolOpenAIResponses && !target.View().IsOpenAIPassthroughEnabled() && resolution.Attributes.OutputOnly("image") && models[0] == "" {
 				models = slices.Clone(models)
 				models[0] = model
 			}
@@ -409,7 +409,7 @@ func candidateOutputEligibility(ctx context.Context, value *gatewayadapter.Execu
 			if err == nil {
 				for _, gifModel := range tools.GIFModels {
 					if gifModel == "" {
-						if source == capability.ProtocolOpenAIResponses && !target.View().IsOpenAIPassthroughEnabled() && resolution.Attributes.OutputOnly("image") {
+						if source == protocol.ProtocolOpenAIResponses && !target.View().IsOpenAIPassthroughEnabled() && resolution.Attributes.OutputOnly("image") {
 							gifModel = model
 						} else {
 							gifModel, err = gatewayadapter.DefaultImageToolModel(ctx, target)

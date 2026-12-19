@@ -9,7 +9,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // probes.go selects availability-probe targets and passes the group-mapped
@@ -134,10 +133,10 @@ func (s Probe) selectProtocolTarget(ctx context.Context, due routing.GroupAvaila
 	ctx = requeststate.WithClientProtocol(requeststate.WithGroup(ctx, group), due.Config.Protocol)
 	ctx = routing.WithModelAttributes(ctx, s.Attributes)
 	switch due.Config.Protocol {
-	case capability.ProtocolImagesGenerations:
+	case protocol.ProtocolImagesGenerations:
 		ctx = requeststate.WithImageIntent(ctx, protocol.ImageIntent{Explicit: true, Count: 1})
 		ctx = requeststate.WithOpenAIImagesEndpoint(requeststate.WithOpenAIImageGenerationIntent(ctx))
-	case capability.ProtocolGeminiGenerateContent:
+	case protocol.ProtocolGeminiGenerateContent:
 		ctx = requeststate.WithImageIntent(ctx, protocol.ImageIntent{Infer: true, Count: 1})
 	}
 	plan := gatewayprovider.NewRoutePlanner(policies).PlanRoute(ctx, group, &due.GroupID, model)

@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/search/contract"
 )
 
 // TestGetWebSearchEmulationMode_Enabled stores an enabled string on an
@@ -15,7 +16,7 @@ func TestGetWebSearchEmulationMode_Enabled(t *testing.T) {
 	a := &ProviderPolicy{
 		Platform: capability.PlatformAnthropic,
 		Type:     capability.ProviderTypeAPIKey,
-		Extra:    map[string]any{FeatureKey: "enabled"},
+		Extra:    map[string]any{contract.FeatureKeyWebSearchEmulation: "enabled"},
 	}
 	require.Equal(t, ModeEnabled, ProviderMode(a).Mode)
 }
@@ -27,7 +28,7 @@ func TestGetWebSearchEmulationMode_Disabled(t *testing.T) {
 	a := &ProviderPolicy{
 		Platform: capability.PlatformAnthropic,
 		Type:     capability.ProviderTypeAPIKey,
-		Extra:    map[string]any{FeatureKey: "disabled"},
+		Extra:    map[string]any{contract.FeatureKeyWebSearchEmulation: "disabled"},
 	}
 	require.Equal(t, ModeDisabled, ProviderMode(a).Mode)
 }
@@ -39,7 +40,7 @@ func TestGetWebSearchEmulationMode_Default(t *testing.T) {
 	a := &ProviderPolicy{
 		Platform: capability.PlatformAnthropic,
 		Type:     capability.ProviderTypeAPIKey,
-		Extra:    map[string]any{FeatureKey: "default"},
+		Extra:    map[string]any{contract.FeatureKeyWebSearchEmulation: "default"},
 	}
 	require.Equal(t, ModeDefault, ProviderMode(a).Mode)
 }
@@ -51,7 +52,7 @@ func TestGetWebSearchEmulationMode_UnknownString(t *testing.T) {
 	a := &ProviderPolicy{
 		Platform: capability.PlatformAnthropic,
 		Type:     capability.ProviderTypeAPIKey,
-		Extra:    map[string]any{FeatureKey: "unknown"},
+		Extra:    map[string]any{contract.FeatureKeyWebSearchEmulation: "unknown"},
 	}
 	require.Equal(t, ModeDefault, ProviderMode(a).Mode)
 }
@@ -64,7 +65,7 @@ func TestGetWebSearchEmulationMode_OldBoolTrue(t *testing.T) {
 	a := &ProviderPolicy{
 		Platform: capability.PlatformAnthropic,
 		Type:     capability.ProviderTypeAPIKey,
-		Extra:    map[string]any{FeatureKey: true},
+		Extra:    map[string]any{contract.FeatureKeyWebSearchEmulation: true},
 	}
 	// Legacy true explicitly enables emulation.
 	require.Equal(t, ModeEnabled, ProviderMode(a).Mode)
@@ -78,7 +79,7 @@ func TestGetWebSearchEmulationMode_OldBoolFalse(t *testing.T) {
 	a := &ProviderPolicy{
 		Platform: capability.PlatformAnthropic,
 		Type:     capability.ProviderTypeAPIKey,
-		Extra:    map[string]any{FeatureKey: false},
+		Extra:    map[string]any{contract.FeatureKeyWebSearchEmulation: false},
 	}
 	require.Equal(t, ModeDefault, ProviderMode(a).Mode)
 }
@@ -123,7 +124,7 @@ func TestGetWebSearchEmulationMode_NonAnthropicPlatform(t *testing.T) {
 	a := &ProviderPolicy{
 		Platform: capability.PlatformOpenAI,
 		Type:     capability.ProviderTypeAPIKey,
-		Extra:    map[string]any{FeatureKey: "enabled"},
+		Extra:    map[string]any{contract.FeatureKeyWebSearchEmulation: "enabled"},
 	}
 	require.Equal(t, ModeDefault, ProviderMode(a).Mode)
 }
@@ -135,7 +136,7 @@ func TestGetWebSearchEmulationMode_NonAPIKeyType(t *testing.T) {
 	a := &ProviderPolicy{
 		Platform: capability.PlatformAnthropic,
 		Type:     capability.ProviderTypeOAuth,
-		Extra:    map[string]any{FeatureKey: "enabled"},
+		Extra:    map[string]any{contract.FeatureKeyWebSearchEmulation: "enabled"},
 	}
 	require.Equal(t, ModeDefault, ProviderMode(a).Mode)
 }

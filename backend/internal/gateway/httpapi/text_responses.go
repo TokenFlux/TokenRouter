@@ -9,13 +9,13 @@ import (
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
 // text_responses.go admits Responses requests while retaining canonical
@@ -114,7 +114,7 @@ func (h *TextHandler) prepareResponses(c *gin.Context, in *textIngress) {
 		writeClientGroupFallbackError(c, err, h.errorResponse)
 		return
 	}
-	isCodexClient := openai.IsCodexOfficialClientByHeaders(c.GetHeader("User-Agent"), c.GetHeader("originator")) || h.options.ForceCodexCLI
+	isCodexClient := clientmeta.IsCodexOfficialClientByHeaders(c.GetHeader("User-Agent"), c.GetHeader("originator")) || h.options.ForceCodexCLI
 	if outcome := bindResponsesFeatures(c, apiKey, body, isCodexClient); outcome.status != 0 {
 		recordIngressValidate()
 		if outcome.policyDenied {

@@ -1,6 +1,9 @@
 package searchtools
 
-import "github.com/TokenFlux/TokenRouter/internal/routing/capability"
+import (
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/search/contract"
+)
 
 // provider_mode.go interprets Anthropic API-key provider settings as search
 // emulation modes. The legacy false value retains default mode, allowing the
@@ -56,7 +59,7 @@ func ProviderMode(value *ProviderPolicy) ModeSelection {
 	if value == nil || value.Platform != capability.PlatformAnthropic || value.Type != capability.ProviderTypeAPIKey || value.Extra == nil {
 		return result
 	}
-	raw := value.Extra[FeatureKey]
+	raw := value.Extra[contract.FeatureKeyWebSearchEmulation]
 	// Copy bool evidence for diagnostics while retaining false as default, so
 	// this legacy spelling still permits the group-policy decision that follows.
 	if legacy, ok := raw.(bool); ok {

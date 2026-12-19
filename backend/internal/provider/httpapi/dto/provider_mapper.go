@@ -353,7 +353,7 @@ func ProviderFromRecord(a *provider.Record) *Provider {
 		}
 	}
 	if len(a.Groups) > 0 {
-		out.Groups = make([]*Group, 0, len(a.Groups))
+		out.Groups = make([]*routingdto.Group, 0, len(a.Groups))
 		for _, g := range a.Groups {
 			out.Groups = append(out.Groups, routingdto.GroupFromRouting((*routing.Group)(g)))
 		}

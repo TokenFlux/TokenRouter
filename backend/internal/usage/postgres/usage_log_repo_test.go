@@ -8,7 +8,7 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
@@ -28,22 +28,22 @@ func TestAppendUsageLogBillingModeWhereCondition(t *testing.T) {
 	}{
 		{
 			name:          "image includes explicit image and legacy image rows",
-			billingMode:   string(routing.BillingModeImage),
+			billingMode:   string(pricing.BillingModeImage),
 			wantCondition: "(billing_mode = $1 OR ((billing_mode IS NULL OR billing_mode = '') AND COALESCE(video_duration_seconds, 0) <= 0 AND COALESCE(image_count, 0) > 0))",
 		},
 		{
 			name:          "video includes explicit video and legacy video rows",
-			billingMode:   string(routing.BillingModeVideo),
+			billingMode:   string(pricing.BillingModeVideo),
 			wantCondition: "(billing_mode = $1 OR ((billing_mode IS NULL OR billing_mode = '') AND COALESCE(video_duration_seconds, 0) > 0))",
 		},
 		{
 			name:          "token includes legacy non-media rows",
-			billingMode:   string(routing.BillingModeToken),
+			billingMode:   string(pricing.BillingModeToken),
 			wantCondition: "(billing_mode = $1 OR ((billing_mode IS NULL OR billing_mode = '') AND COALESCE(video_duration_seconds, 0) <= 0 AND COALESCE(image_count, 0) <= 0))",
 		},
 		{
 			name:          "per request remains exact",
-			billingMode:   string(routing.BillingModePerRequest),
+			billingMode:   string(pricing.BillingModePerRequest),
 			wantCondition: "billing_mode = $1",
 		},
 	}
@@ -61,20 +61,20 @@ func TestAppendUsageLogBillingModeWhereCondition(t *testing.T) {
 // compatibility with the ul alias. It checks that every referenced legacy/media
 // column is qualified and the mode parameter remains bound.
 func TestAppendUsageLogBillingModeWhereConditionWithAlias(t *testing.T) {
-	conditions, args := appendUsageLogBillingModeWhereConditionWithAlias(nil, nil, string(routing.BillingModeImage), "ul")
+	conditions, args := appendUsageLogBillingModeWhereConditionWithAlias(nil, nil, string(pricing.BillingModeImage), "ul")
 
 	require.Equal(t, []string{"(ul.billing_mode = $1 OR ((ul.billing_mode IS NULL OR ul.billing_mode = '') AND COALESCE(ul.video_duration_seconds, 0) <= 0 AND COALESCE(ul.image_count, 0) > 0))"}, conditions)
-	require.Equal(t, []any{string(routing.BillingModeImage)}, args)
+	require.Equal(t, []any{string(pricing.BillingModeImage)}, args)
 }
 
 // TestAppendUsageLogBillingModeQueryFilter adds token compatibility after an
 // existing user predicate. It checks the next placeholder number and preserves
 // the preceding argument in order.
 func TestAppendUsageLogBillingModeQueryFilter(t *testing.T) {
-	query, args := appendUsageLogBillingModeQueryFilter("SELECT * FROM usage_logs WHERE user_id = $1", []any{int64(42)}, string(routing.BillingModeToken), "")
+	query, args := appendUsageLogBillingModeQueryFilter("SELECT * FROM usage_logs WHERE user_id = $1", []any{int64(42)}, string(pricing.BillingModeToken), "")
 
 	require.Equal(t, "SELECT * FROM usage_logs WHERE user_id = $1 AND (billing_mode = $2 OR ((billing_mode IS NULL OR billing_mode = '') AND COALESCE(video_duration_seconds, 0) <= 0 AND COALESCE(image_count, 0) <= 0))", query)
-	require.Equal(t, []any{int64(42), string(routing.BillingModeToken)}, args)
+	require.Equal(t, []any{int64(42), string(pricing.BillingModeToken)}, args)
 }
 
 // TestUsageLogRepositoryGetUsageRankingMasksEmail supplies payer-ranking rows

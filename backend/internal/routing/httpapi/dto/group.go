@@ -6,7 +6,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
+	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
 )
 
 // group.go defines user and administrator group response structures for the
@@ -91,7 +92,7 @@ type Group struct {
 	MaxReasoningEffortOverLimit string `json:"max_reasoning_effort_over_limit"` // effort ceiling excess action
 	// ReasoningEffortMappings rewrites requested effort before the cap; rules
 	// can apply generally or match exact, prefix, and suffix model names.
-	ReasoningEffortMappings []routing.ReasoningEffortMapping `json:"reasoning_effort_mappings"` // model-scoped effort rewrite rules
+	ReasoningEffortMappings []accessview.ReasoningEffortMapping `json:"reasoning_effort_mappings"` // model-scoped effort rewrite rules
 
 	CreatedAt time.Time `json:"created_at"` // stored group creation time
 	UpdatedAt time.Time `json:"updated_at"` // stored group update time
@@ -113,10 +114,10 @@ type GroupCapacity struct {
 // administrator settings include internal provider selection and scheduling
 // information.
 type AdminGroup[A any] struct {
-	DefaultImageModel       string                    `json:"default_image_model"` // Empty inherits the default image model.
-	Localization            routing.GroupLocalization `json:"localization"`        // editable localized group content
-	Group                                             // user-visible shared group fields
-	OpenAIPersistentEnabled bool                      `json:"openai_persistent_enabled"` // independent persistent reasoning permission
+	DefaultImageModel       string                       `json:"default_image_model"` // Empty inherits the default image model.
+	Localization            accessview.GroupLocalization `json:"localization"`        // editable localized group content
+	Group                                                // user-visible shared group fields
+	OpenAIPersistentEnabled bool                         `json:"openai_persistent_enabled"` // independent persistent reasoning permission
 	// ForceOpenAIFast mirrors the legacy forced-priority setting. The effective
 	// OpenAIFastPolicy expresses the complete administrator acceleration
 	// selection including the newer fast tiers.
@@ -141,8 +142,8 @@ type AdminGroup[A any] struct {
 	// AdvancedSchedulerOverrides contains optional advanced scheduling values;
 	// fields absent from the configuration inherit the corresponding gateway
 	// settings.
-	AdvancedSchedulerOverrides routing.GroupAdvancedSchedulerOverrides `json:"advanced_scheduler_overrides"` // per-group advanced scheduler settings
-	RoutingPolicy              routing.GroupRoutingPolicy              `json:"routing_policy"`               // group model and feature rules
+	AdvancedSchedulerOverrides policy.GroupAdvancedSchedulerOverrides `json:"advanced_scheduler_overrides"` // per-group advanced scheduler settings
+	RoutingPolicy              accessview.GroupRoutingPolicy          `json:"routing_policy"`               // group model and feature rules
 
 	// ModelRouting and ModelRoutingEnabled define optional preferred-provider
 	// selection. Enabled rules map request model patterns to ordered provider
@@ -152,9 +153,9 @@ type AdminGroup[A any] struct {
 
 	MCPXMLInject bool `json:"mcp_xml_inject"` // legacy Antigravity XML setting
 
-	DefaultMappedModel      string                               `json:"default_mapped_model"`      // configured default mapped model
-	ModelsListConfig        routing.GroupModelsListConfig        `json:"models_list_config"`        // custom request-model catalog settings
-	AvailabilityProbeConfig routing.GroupAvailabilityProbeConfig `json:"availability_probe_config"` // active availability probe settings
+	DefaultMappedModel      string                                  `json:"default_mapped_model"`      // configured default mapped model
+	ModelsListConfig        accessview.GroupModelsListConfig        `json:"models_list_config"`        // custom request-model catalog settings
+	AvailabilityProbeConfig accessview.GroupAvailabilityProbeConfig `json:"availability_probe_config"` // active availability probe settings
 
 	SupportedModelScopes     []string `json:"supported_model_scopes"`                // legacy Antigravity family metadata
 	ProviderGroups           []A      `json:"provider_groups,omitempty"`             // optional linked provider details

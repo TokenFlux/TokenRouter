@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/gateway/image"
 )
 
 // Administrator model settings need stable operation ordering and exact
@@ -29,13 +31,13 @@ func TestNormalizeCreativeModelSettings(t *testing.T) {
 	}}, settings)
 
 	for name, input := range map[string][]CreativeModelSetting{
-		"非正整数分组": {{GroupID: 0, Model: "image", Operations: []string{CreativeOperationGenerate}}},
-		"空模型":    {{GroupID: 1, Model: " ", Operations: []string{CreativeOperationGenerate}}},
+		"非正整数分组": {{GroupID: 0, Model: "image", Operations: []string{image.OperationGenerate}}},
+		"空模型":    {{GroupID: 1, Model: " ", Operations: []string{image.OperationGenerate}}},
 		"空能力":    {{GroupID: 1, Model: "image", Operations: nil}},
 		"非法能力":   {{GroupID: 1, Model: "image", Operations: []string{"upscale"}}},
 		"重复模型": {
-			{GroupID: 1, Model: "image", Operations: []string{CreativeOperationGenerate}},
-			{GroupID: 1, Model: "image", Operations: []string{CreativeOperationEdit}},
+			{GroupID: 1, Model: "image", Operations: []string{image.OperationGenerate}},
+			{GroupID: 1, Model: "image", Operations: []string{image.OperationEdit}},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -52,8 +54,8 @@ func TestCreativeSettingsReuseGroupQuery(t *testing.T) {
 	fixture := &targetQueryFixture{}
 	service := newTargetQueryPublic(fixture)
 	result, err := service.NormalizeCreativeModelSettingsForSave(context.Background(), []CreativeModelSetting{
-		{GroupID: 1, Model: "gpt-image-1", Operations: []string{CreativeOperationGenerate}},
-		{GroupID: 1, Model: "gpt-image-2", Operations: []string{CreativeOperationGenerate}},
+		{GroupID: 1, Model: "gpt-image-1", Operations: []string{image.OperationGenerate}},
+		{GroupID: 1, Model: "gpt-image-2", Operations: []string{image.OperationGenerate}},
 	})
 	require.NoError(t, err)
 	require.Len(t, result, 2)

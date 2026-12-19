@@ -28,6 +28,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
@@ -214,7 +215,7 @@ func (s *GrokExecutor) ConvertedResponses(
 		},
 		ClientModel:  originalModel,
 		ClientStream: clientStreamPtr,
-		Runtime:      convert.DefaultRuntime(),
+		Runtime:      ir.DefaultRuntime(),
 	})
 	if err != nil {
 		writeInvalid(err.Error(), "")

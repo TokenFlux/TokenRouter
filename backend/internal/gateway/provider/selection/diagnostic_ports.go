@@ -7,7 +7,6 @@ import (
 
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
-	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	schedulercore "github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
 )
@@ -74,7 +73,7 @@ func (s *Diagnostics) diagnosticCore() (*schedulercore.DiagnosticService, *diagn
 			}
 			return s.prepareEligibilityContext(ctx, scope.originalGroup(g), values)
 		},
-		Filter: func(ctx context.Context, a *schedulercore.DiagnosticProvider, g *schedulercore.DiagnosticGroup, request schedulercore.AdvancedSchedulerScoreDiagnosticRequest, now time.Time) string {
+		Filter: func(ctx context.Context, a *schedulercore.DiagnosticProvider, g *schedulercore.DiagnosticGroup, request policy.AdvancedSchedulerScoreDiagnosticRequest, now time.Time) string {
 			return s.diagnosticPlatformFilterReason(ctx, scope.providerValues[a.ProjectionID], scope.originalGroup(g), request, now)
 		},
 		FeedbackModel: func(ctx context.Context, a *schedulercore.DiagnosticProvider, g *schedulercore.DiagnosticGroup, requestedModel string) string {
@@ -117,7 +116,7 @@ func (s *diagnosticScope) group(v *routing.Group) *schedulercore.DiagnosticGroup
 	s.next++
 	id := s.next
 	s.groupValues[id] = v
-	return &schedulercore.DiagnosticGroup{ProjectionID: id, ID: v.ID, Name: v.Name, SortOrder: v.SortOrder, Advanced: v.UsesAdvancedScheduler(), RequireOAuthOnly: v.RequireOAuthOnly, RequirePrivacySet: v.RequirePrivacySet, AdvancedSchedulerOverrides: accessview.CloneGroupAdvancedSchedulerOverrides(v.AdvancedSchedulerOverrides)}
+	return &schedulercore.DiagnosticGroup{ProjectionID: id, ID: v.ID, Name: v.Name, SortOrder: v.SortOrder, Advanced: v.UsesAdvancedScheduler(), RequireOAuthOnly: v.RequireOAuthOnly, RequirePrivacySet: v.RequirePrivacySet, AdvancedSchedulerOverrides: policy.CloneGroupAdvancedSchedulerOverrides(v.AdvancedSchedulerOverrides)}
 }
 
 // provider registers an execution target and returns credential-free diagnostic

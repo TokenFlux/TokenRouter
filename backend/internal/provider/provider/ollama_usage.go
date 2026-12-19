@@ -7,6 +7,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/ollama"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // ollama_usage.go binds provider transport to the managed-cookie Ollama Cloud
@@ -19,8 +20,8 @@ import (
 // supplied sender. A nil sender returns the unavailable error; requests pass
 // captured transport parameters and disable redirects through the upstream
 // fetch options.
-func OllamaUsageFetcher(do func(*http.Request, string, int64, int) (*http.Response, error)) func(context.Context, provider.OllamaUsageFetchInput) (*provider.OllamaUsageObservation, error) {
-	return func(ctx context.Context, input provider.OllamaUsageFetchInput) (*provider.OllamaUsageObservation, error) {
+func OllamaUsageFetcher(do func(*http.Request, string, int64, int) (*http.Response, error)) func(context.Context, provider.OllamaUsageFetchInput) (*usageview.OllamaUsageObservation, error) {
+	return func(ctx context.Context, input provider.OllamaUsageFetchInput) (*usageview.OllamaUsageObservation, error) {
 		if do == nil {
 			return nil, provider.ErrOllamaCloudUsageUnavailable
 		}

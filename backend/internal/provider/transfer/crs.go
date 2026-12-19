@@ -46,9 +46,6 @@ type CRSExportResponse struct {
 	} `json:"data"` // exported provider source data
 }
 
-// CRSProxy uses the egress import representation and its JSON field names.
-type CRSProxy = egress.CRSProxySpec
-
 // CRSClaudeProvider holds one CRS Anthropic OAuth or setup-token entry for
 // provider synchronization.
 type CRSClaudeProvider struct {
@@ -84,7 +81,7 @@ type CRSClaudeProvider struct {
 	// Proxy contributes a new selection when SyncProxies is enabled and egress
 	// can match or create it. A nil result selects no proxy for creation;
 	// updates retain the existing proxy.
-	Proxy *CRSProxy `json:"proxy"` // optional source proxy specification
+	Proxy *egress.CRSProxySpec `json:"proxy"` // optional source proxy specification
 	// Credentials and Extra hold mutable decoded objects.
 	// CRSSanitizeCredentialsMap drops nil credential values and copies supported
 	// containers; CRSSync merges Extra through shallow temporary maps before
@@ -129,7 +126,7 @@ type CRSConsoleProvider struct {
 	// Proxy contributes a new selection when SyncProxies is enabled and egress
 	// can match or create it. A nil result selects no proxy for creation;
 	// updates retain the existing proxy.
-	Proxy *CRSProxy `json:"proxy"` // optional source proxy specification
+	Proxy *egress.CRSProxySpec `json:"proxy"` // optional source proxy specification
 	// Credentials retains decoded plaintext secrets for CRSSync, which validates
 	// the required API key and sanitizes the supplied map before writing
 	// provider configuration.
@@ -167,7 +164,7 @@ type CRSOpenAIResponsesProvider struct {
 	// Proxy contributes a new selection when SyncProxies is enabled and egress
 	// can match or create it. A nil result selects no proxy for creation;
 	// updates retain the existing proxy.
-	Proxy *CRSProxy `json:"proxy"` // optional source proxy specification
+	Proxy *egress.CRSProxySpec `json:"proxy"` // optional source proxy specification
 	// Credentials and Extra hold mutable decoded objects.
 	// CRSSanitizeCredentialsMap drops nil credential values and copies supported
 	// containers; CRSSync merges Extra through shallow temporary maps before
@@ -211,7 +208,7 @@ type CRSOpenAIOAuthProvider struct {
 	// Proxy contributes a new selection when SyncProxies is enabled and egress
 	// can match or create it. A nil result selects no proxy for creation;
 	// updates retain the existing proxy.
-	Proxy *CRSProxy `json:"proxy"` // optional source proxy specification
+	Proxy *egress.CRSProxySpec `json:"proxy"` // optional source proxy specification
 	// Credentials and Extra hold mutable decoded objects.
 	// CRSSanitizeCredentialsMap drops nil credential values and copies supported
 	// containers; CRSSync merges Extra through shallow temporary maps before
@@ -255,7 +252,7 @@ type CRSGeminiOAuthProvider struct {
 	// Proxy contributes a new selection when SyncProxies is enabled and egress
 	// can match or create it. A nil result selects no proxy for creation;
 	// updates retain the existing proxy.
-	Proxy *CRSProxy `json:"proxy"` // optional source proxy specification
+	Proxy *egress.CRSProxySpec `json:"proxy"` // optional source proxy specification
 	// Credentials and Extra hold mutable decoded objects.
 	// CRSSanitizeCredentialsMap drops nil credential values and copies supported
 	// containers; CRSSync merges Extra through shallow temporary maps before
@@ -295,7 +292,7 @@ type CRSGeminiAPIKeyProvider struct {
 	// Proxy contributes a new selection when SyncProxies is enabled and egress
 	// can match or create it. A nil result selects no proxy for creation;
 	// updates retain the existing proxy.
-	Proxy *CRSProxy `json:"proxy"` // optional source proxy specification
+	Proxy *egress.CRSProxySpec `json:"proxy"` // optional source proxy specification
 	// Credentials and Extra hold mutable decoded objects.
 	// CRSSanitizeCredentialsMap drops nil credential values and copies supported
 	// containers; CRSSync merges Extra through shallow temporary maps before

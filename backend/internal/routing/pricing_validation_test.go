@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	billingpricing "github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 )
 
 // Validation tests check exact and wildcard model pattern conflicts, group
@@ -18,14 +20,14 @@ import (
 // distinct punctuation identities.
 func TestValidateNoConflictingModels(t *testing.T) {
 	tests := []struct {
-		name        string              // subtest model conflict label
-		pricingList []ModelPricingEntry // supplied model pattern cards
-		wantErr     bool                // expected model conflict presence
-		errContains string              // expected conflict message fragment
+		name        string                             // subtest model conflict label
+		pricingList []billingpricing.ModelPricingEntry // supplied model pattern cards
+		wantErr     bool                               // expected model conflict presence
+		errContains string                             // expected conflict message fragment
 	}{
 		{
 			name: "no duplicates",
-			pricingList: []ModelPricingEntry{
+			pricingList: []billingpricing.ModelPricingEntry{
 				{Models: []string{"claude-sonnet-4", "claude-opus-4"}},
 				{Models: []string{"gpt-5.1"}},
 			},
@@ -33,7 +35,7 @@ func TestValidateNoConflictingModels(t *testing.T) {
 		},
 		{
 			name: "same platform duplicate",
-			pricingList: []ModelPricingEntry{
+			pricingList: []billingpricing.ModelPricingEntry{
 				{Models: []string{"claude-sonnet-4"}},
 				{Models: []string{"claude-sonnet-4"}},
 			},
@@ -42,7 +44,7 @@ func TestValidateNoConflictingModels(t *testing.T) {
 		},
 		{
 			name: "same model duplicate in unified space",
-			pricingList: []ModelPricingEntry{
+			pricingList: []billingpricing.ModelPricingEntry{
 				{Models: []string{"model-a"}},
 				{Models: []string{"model-a"}},
 			},
@@ -50,7 +52,7 @@ func TestValidateNoConflictingModels(t *testing.T) {
 		},
 		{
 			name: "case insensitive",
-			pricingList: []ModelPricingEntry{
+			pricingList: []billingpricing.ModelPricingEntry{
 				{Models: []string{"Claude"}},
 				{Models: []string{"claude"}},
 			},
@@ -63,7 +65,7 @@ func TestValidateNoConflictingModels(t *testing.T) {
 		},
 		{
 			name: "wildcard_vs_wildcard_conflict",
-			pricingList: []ModelPricingEntry{
+			pricingList: []billingpricing.ModelPricingEntry{
 				{Models: []string{"claude-*"}},
 				{Models: []string{"claude-opus-*"}},
 			},
@@ -72,7 +74,7 @@ func TestValidateNoConflictingModels(t *testing.T) {
 		},
 		{
 			name: "wildcard_vs_exact_conflict",
-			pricingList: []ModelPricingEntry{
+			pricingList: []billingpricing.ModelPricingEntry{
 				{Models: []string{"claude-*"}},
 				{Models: []string{"claude-opus-4-6"}},
 			},
@@ -81,7 +83,7 @@ func TestValidateNoConflictingModels(t *testing.T) {
 		},
 		{
 			name: "overlapping wildcard in unified space",
-			pricingList: []ModelPricingEntry{
+			pricingList: []billingpricing.ModelPricingEntry{
 				{Models: []string{"claude-opus-*"}},
 				{Models: []string{"claude-*"}},
 			},
@@ -89,7 +91,7 @@ func TestValidateNoConflictingModels(t *testing.T) {
 		},
 		{
 			name: "no_conflict_same_platform_different_prefix",
-			pricingList: []ModelPricingEntry{
+			pricingList: []billingpricing.ModelPricingEntry{
 				{Models: []string{"claude-opus-*"}},
 				{Models: []string{"gpt-*"}},
 			},
@@ -97,7 +99,7 @@ func TestValidateNoConflictingModels(t *testing.T) {
 		},
 		{
 			name: "catch_all_wildcard_conflicts_with_everything",
-			pricingList: []ModelPricingEntry{
+			pricingList: []billingpricing.ModelPricingEntry{
 				{Models: []string{"*"}},
 				{Models: []string{"gpt-5"}},
 			},
@@ -108,7 +110,7 @@ func TestValidateNoConflictingModels(t *testing.T) {
 		// Distinct punctuation remains distinct, while normalization collisions are rejected.
 		{
 			name: "claude_dot_and_hyphen_spelling_conflict",
-			pricingList: []ModelPricingEntry{
+			pricingList: []billingpricing.ModelPricingEntry{
 				{Models: []string{"claude-sonnet-4.5"}},
 				{Models: []string{"claude-sonnet-4-5"}},
 			},
@@ -117,7 +119,7 @@ func TestValidateNoConflictingModels(t *testing.T) {
 		},
 		{
 			name: "claude_dot_and_hyphen_spelling_conflict_wildcard",
-			pricingList: []ModelPricingEntry{
+			pricingList: []billingpricing.ModelPricingEntry{
 				{Models: []string{"claude-sonnet-4.5*"}},
 				{Models: []string{"claude-sonnet-4-5-x"}},
 			},
@@ -126,7 +128,7 @@ func TestValidateNoConflictingModels(t *testing.T) {
 		},
 		{
 			name: "surrounding_whitespace_conflict",
-			pricingList: []ModelPricingEntry{
+			pricingList: []billingpricing.ModelPricingEntry{
 				{Models: []string{"gpt-5.6"}},
 				{Models: []string{" gpt-5.6 "}},
 			},
@@ -136,7 +138,7 @@ func TestValidateNoConflictingModels(t *testing.T) {
 		{
 			// GPT model punctuation also remains part of model identity.
 			name: "non_claude_dot_spelling_is_not_normalized",
-			pricingList: []ModelPricingEntry{
+			pricingList: []billingpricing.ModelPricingEntry{
 				{Models: []string{"gpt-5.6"}},
 				{Models: []string{"gpt-5-6"}},
 			},
@@ -159,7 +161,7 @@ func TestValidateNoConflictingModels(t *testing.T) {
 	}
 
 	t.Run("empty list (empty slice)", func(t *testing.T) {
-		err := validateNoConflictingModels([]ModelPricingEntry{})
+		err := validateNoConflictingModels([]billingpricing.ModelPricingEntry{})
 		require.NoError(t, err)
 	})
 }
@@ -258,49 +260,49 @@ func TestConflictsBetween(t *testing.T) {
 // combinations and the reported reason text for each invalid supplied card.
 func TestValidatePricingBillingMode(t *testing.T) {
 	tests := []struct {
-		name    string              // subtest billing validation label
-		pricing []ModelPricingEntry // supplied charging mode cards
-		wantErr bool                // expected validation error presence
-		errMsg  string              // expected validation message fragment
+		name    string                             // subtest billing validation label
+		pricing []billingpricing.ModelPricingEntry // supplied charging mode cards
+		wantErr bool                               // expected validation error presence
+		errMsg  string                             // expected validation message fragment
 	}{
 		{
 			name:    "token mode - valid",
-			pricing: []ModelPricingEntry{{BillingMode: BillingModeToken}},
+			pricing: []billingpricing.ModelPricingEntry{{BillingMode: billingpricing.BillingModeToken}},
 		},
 		{
 			name: "per_request with price - valid",
-			pricing: []ModelPricingEntry{{
-				BillingMode:     BillingModePerRequest,
+			pricing: []billingpricing.ModelPricingEntry{{
+				BillingMode:     billingpricing.BillingModePerRequest,
 				PerRequestPrice: testPtrFloat64(0.5),
 			}},
 		},
 		{
 			name: "per_request with intervals - valid",
-			pricing: []ModelPricingEntry{{
-				BillingMode: BillingModePerRequest,
-				Intervals:   []PricingInterval{{MinTokens: 0, MaxTokens: testPtrInt(1000), PerRequestPrice: testPtrFloat64(0.1)}},
+			pricing: []billingpricing.ModelPricingEntry{{
+				BillingMode: billingpricing.BillingModePerRequest,
+				Intervals:   []billingpricing.PricingInterval{{MinTokens: 0, MaxTokens: testPtrInt(1000), PerRequestPrice: testPtrFloat64(0.1)}},
 			}},
 		},
 		{
 			name:    "per_request no price no intervals - invalid",
-			pricing: []ModelPricingEntry{{BillingMode: BillingModePerRequest}},
+			pricing: []billingpricing.ModelPricingEntry{{BillingMode: billingpricing.BillingModePerRequest}},
 			wantErr: true,
 			errMsg:  "per-request price or intervals required",
 		},
 		{
 			name:    "image no price no intervals - invalid",
-			pricing: []ModelPricingEntry{{BillingMode: BillingModeImage}},
+			pricing: []billingpricing.ModelPricingEntry{{BillingMode: billingpricing.BillingModeImage}},
 			wantErr: true,
 			errMsg:  "per-request price or intervals required",
 		},
 		{
 			name:    "empty list - valid",
-			pricing: []ModelPricingEntry{},
+			pricing: []billingpricing.ModelPricingEntry{},
 		},
 		{
 			name: "negative input_price - invalid",
-			pricing: []ModelPricingEntry{{
-				BillingMode: BillingModeToken,
+			pricing: []billingpricing.ModelPricingEntry{{
+				BillingMode: billingpricing.BillingModeToken,
 				InputPrice:  testPtrFloat64(-0.01),
 			}},
 			wantErr: true,
@@ -308,8 +310,8 @@ func TestValidatePricingBillingMode(t *testing.T) {
 		},
 		{
 			name: "negative price_multiplier - invalid",
-			pricing: []ModelPricingEntry{{
-				BillingMode:     BillingModeToken,
+			pricing: []billingpricing.ModelPricingEntry{{
+				BillingMode:     billingpricing.BillingModeToken,
 				PriceMultiplier: testPtrFloat64(-1),
 				InputPrice:      testPtrFloat64(0.01),
 			}},
@@ -318,8 +320,8 @@ func TestValidatePricingBillingMode(t *testing.T) {
 		},
 		{
 			name: "price_multiplier without explicit price - invalid",
-			pricing: []ModelPricingEntry{{
-				BillingMode:     BillingModeToken,
+			pricing: []billingpricing.ModelPricingEntry{{
+				BillingMode:     billingpricing.BillingModeToken,
 				PriceMultiplier: testPtrFloat64(1.5),
 			}},
 			wantErr: true,
@@ -327,10 +329,10 @@ func TestValidatePricingBillingMode(t *testing.T) {
 		},
 		{
 			name: "price_multiplier with interval price - valid",
-			pricing: []ModelPricingEntry{{
-				BillingMode:     BillingModeToken,
+			pricing: []billingpricing.ModelPricingEntry{{
+				BillingMode:     billingpricing.BillingModeToken,
 				PriceMultiplier: testPtrFloat64(1.5),
-				Intervals: []PricingInterval{{
+				Intervals: []billingpricing.PricingInterval{{
 					MinTokens:  0,
 					InputPrice: testPtrFloat64(0.01),
 				}},
@@ -338,32 +340,32 @@ func TestValidatePricingBillingMode(t *testing.T) {
 		},
 		{
 			name: "price_multiplier with image input price - valid",
-			pricing: []ModelPricingEntry{{
-				BillingMode:     BillingModeToken,
+			pricing: []billingpricing.ModelPricingEntry{{
+				BillingMode:     billingpricing.BillingModeToken,
 				PriceMultiplier: testPtrFloat64(1.5),
 				ImageInputPrice: testPtrFloat64(0.01),
 			}},
 		},
 		{
 			name: "OpenAI token fast_mode_multiplier with explicit price - valid",
-			pricing: []ModelPricingEntry{{
-				BillingMode:        BillingModeToken,
+			pricing: []billingpricing.ModelPricingEntry{{
+				BillingMode:        billingpricing.BillingModeToken,
 				FastModeMultiplier: testPtrFloat64(2),
 				InputPrice:         testPtrFloat64(0.01),
 			}},
 		},
 		{
 			name: "fast_mode_multiplier in unified pricing - valid",
-			pricing: []ModelPricingEntry{{
-				BillingMode:        BillingModeToken,
+			pricing: []billingpricing.ModelPricingEntry{{
+				BillingMode:        billingpricing.BillingModeToken,
 				FastModeMultiplier: testPtrFloat64(2),
 				InputPrice:         testPtrFloat64(0.01),
 			}},
 		},
 		{
 			name: "fast_mode_multiplier on per-request pricing - invalid",
-			pricing: []ModelPricingEntry{{
-				BillingMode:        BillingModePerRequest,
+			pricing: []billingpricing.ModelPricingEntry{{
+				BillingMode:        billingpricing.BillingModePerRequest,
 				FastModeMultiplier: testPtrFloat64(2),
 				PerRequestPrice:    testPtrFloat64(0.01),
 			}},
@@ -372,8 +374,8 @@ func TestValidatePricingBillingMode(t *testing.T) {
 		},
 		{
 			name: "fast_mode_multiplier without explicit price - invalid",
-			pricing: []ModelPricingEntry{{
-				BillingMode:        BillingModeToken,
+			pricing: []billingpricing.ModelPricingEntry{{
+				BillingMode:        billingpricing.BillingModeToken,
 				FastModeMultiplier: testPtrFloat64(2),
 			}},
 			wantErr: true,
@@ -381,8 +383,8 @@ func TestValidatePricingBillingMode(t *testing.T) {
 		},
 		{
 			name: "negative fast_mode_multiplier - invalid",
-			pricing: []ModelPricingEntry{{
-				BillingMode:        BillingModeToken,
+			pricing: []billingpricing.ModelPricingEntry{{
+				BillingMode:        billingpricing.BillingModeToken,
 				FastModeMultiplier: testPtrFloat64(-1),
 				InputPrice:         testPtrFloat64(0.01),
 			}},
@@ -391,10 +393,10 @@ func TestValidatePricingBillingMode(t *testing.T) {
 		},
 		{
 			name: "interval with no price fields - invalid",
-			pricing: []ModelPricingEntry{{
-				BillingMode:     BillingModePerRequest,
+			pricing: []billingpricing.ModelPricingEntry{{
+				BillingMode:     billingpricing.BillingModePerRequest,
 				PerRequestPrice: testPtrFloat64(0.5),
-				Intervals:       []PricingInterval{{MinTokens: 0, MaxTokens: testPtrInt(1000)}},
+				Intervals:       []billingpricing.PricingInterval{{MinTokens: 0, MaxTokens: testPtrInt(1000)}},
 			}},
 			wantErr: true,
 			errMsg:  "has no price fields set",
@@ -418,8 +420,8 @@ func TestValidatePricingBillingMode(t *testing.T) {
 // a user Fast multiplier of two in a provider-cost card. Validation rejects
 // it with the provider statistics restriction message.
 func TestValidateProviderStatsPricingEntries_RejectsFastModeMultiplier(t *testing.T) {
-	err := (PricingConfigValidation{LoadLocation: time.LoadLocation}).ProviderStatsPricing([]ModelPricingEntry{{
-		BillingMode:        BillingModeToken,
+	err := (PricingConfigValidation{LoadLocation: time.LoadLocation}).ProviderStatsPricing([]billingpricing.ModelPricingEntry{{
+		BillingMode:        billingpricing.BillingModeToken,
 		FastModeMultiplier: testPtrFloat64(2),
 		InputPrice:         testPtrFloat64(0.01),
 	}})
@@ -432,12 +434,12 @@ func TestValidateProviderStatsPricingEntries_RejectsFastModeMultiplier(t *testin
 // per-request card. Entry validation returns the designated unsupported-mode
 // reason.
 func TestValidatePricingEntries_RejectsTimePricingForNonTokenMode(t *testing.T) {
-	err := (PricingConfigValidation{LoadLocation: time.LoadLocation}).PricingEntries([]ModelPricingEntry{{
-		BillingMode:     BillingModePerRequest,
+	err := (PricingConfigValidation{LoadLocation: time.LoadLocation}).PricingEntries([]billingpricing.ModelPricingEntry{{
+		BillingMode:     billingpricing.BillingModePerRequest,
 		PerRequestPrice: testPtrFloat64(0.05),
-		TimePricing: &TimePricingConfig{
+		TimePricing: &billingpricing.TimePricingConfig{
 			Timezone: "Asia/Shanghai",
-			Periods:  []TimePricingPeriod{{StartTime: "09:00", EndTime: "12:00", Multiplier: 2}},
+			Periods:  []billingpricing.TimePricingPeriod{{StartTime: "09:00", EndTime: "12:00", Multiplier: 2}},
 		},
 	}})
 	require.Error(t, err)
@@ -448,11 +450,11 @@ func TestValidatePricingEntries_RejectsTimePricingForNonTokenMode(t *testing.T) 
 // empty billing mode and a valid timezone. Validation succeeds because the
 // omitted mode uses token requirements.
 func TestModelPricingAcceptsTimePricing(t *testing.T) {
-	err := (PricingConfigValidation{LoadLocation: time.LoadLocation}).PricingEntries([]ModelPricingEntry{{
+	err := (PricingConfigValidation{LoadLocation: time.LoadLocation}).PricingEntries([]billingpricing.ModelPricingEntry{{
 		Models: []string{"gpt-5"},
-		TimePricing: &TimePricingConfig{
+		TimePricing: &billingpricing.TimePricingConfig{
 			Timezone: "Asia/Shanghai",
-			Periods:  []TimePricingPeriod{{StartTime: "09:00", EndTime: "12:00", Multiplier: 2}},
+			Periods:  []billingpricing.TimePricingPeriod{{StartTime: "09:00", EndTime: "12:00", Multiplier: 2}},
 		},
 	}})
 	require.NoError(t, err)
@@ -463,7 +465,7 @@ func TestModelPricingAcceptsTimePricing(t *testing.T) {
 // collisions or oversized dimensions fail before configuration publication.
 func TestVideoPriceConfigurationCanonicalizesStoredLabels(t *testing.T) {
 	validator := PricingConfigValidation{LoadLocation: time.LoadLocation}
-	entries := []ModelPricingEntry{{Models: []string{"custom-video"}, BillingMode: BillingModeVideo, Intervals: []PricingInterval{
+	entries := []billingpricing.ModelPricingEntry{{Models: []string{"custom-video"}, BillingMode: billingpricing.BillingModeVideo, Intervals: []billingpricing.PricingInterval{
 		{TierLabel: " 768P ", PerRequestPrice: testPtrFloat64(0.1)},
 		{TierLabel: " 2K ", PerRequestPrice: testPtrFloat64(0)},
 	}}}
@@ -480,15 +482,15 @@ func TestVideoPriceConfigurationCanonicalizesStoredLabels(t *testing.T) {
 // cleared, and non-token or malformed schedules return bad-request errors.
 func TestValidateProviderStatsPricingEntries_TimePricing(t *testing.T) {
 	validator := PricingConfigValidation{LoadLocation: time.LoadLocation}
-	schedule := &TimePricingConfig{
+	schedule := &billingpricing.TimePricingConfig{
 		Timezone: "Asia/Shanghai",
-		Periods:  []TimePricingPeriod{{StartTime: "00:00", EndTime: "08:00", Multiplier: 0.5}},
+		Periods:  []billingpricing.TimePricingPeriod{{StartTime: "00:00", EndTime: "08:00", Multiplier: 0.5}},
 	}
 
 	t.Run("accepts explicit token price with time pricing", func(t *testing.T) {
-		err := validator.ProviderStatsPricing([]ModelPricingEntry{{
+		err := validator.ProviderStatsPricing([]billingpricing.ModelPricingEntry{{
 			Models:      []string{"claude-opus-4"},
-			BillingMode: BillingModeToken,
+			BillingMode: billingpricing.BillingModeToken,
 			InputPrice:  testPtrFloat64(0.01),
 			TimePricing: schedule,
 		}})
@@ -496,7 +498,7 @@ func TestValidateProviderStatsPricingEntries_TimePricing(t *testing.T) {
 	})
 
 	t.Run("accepts time-pricing-only token card", func(t *testing.T) {
-		err := validator.ProviderStatsPricing([]ModelPricingEntry{{
+		err := validator.ProviderStatsPricing([]billingpricing.ModelPricingEntry{{
 			Models:      []string{"claude-*"},
 			TimePricing: schedule,
 		}})
@@ -504,19 +506,19 @@ func TestValidateProviderStatsPricingEntries_TimePricing(t *testing.T) {
 	})
 
 	t.Run("clears empty time pricing periods", func(t *testing.T) {
-		entries := []ModelPricingEntry{{
+		entries := []billingpricing.ModelPricingEntry{{
 			Models:      []string{"claude-opus-4"},
-			BillingMode: BillingModeToken,
+			BillingMode: billingpricing.BillingModeToken,
 			InputPrice:  testPtrFloat64(0.01),
-			TimePricing: &TimePricingConfig{Timezone: "Asia/Shanghai"},
+			TimePricing: &billingpricing.TimePricingConfig{Timezone: "Asia/Shanghai"},
 		}}
 		require.NoError(t, validator.ProviderStatsPricing(entries))
 		require.Nil(t, entries[0].TimePricing)
 	})
 
 	t.Run("rejects time pricing for non-token modes", func(t *testing.T) {
-		for _, mode := range []BillingMode{BillingModePerRequest, BillingModeImage, BillingModeVideo} {
-			err := validator.ProviderStatsPricing([]ModelPricingEntry{{
+		for _, mode := range []billingpricing.BillingMode{billingpricing.BillingModePerRequest, billingpricing.BillingModeImage, billingpricing.BillingModeVideo} {
+			err := validator.ProviderStatsPricing([]billingpricing.ModelPricingEntry{{
 				Models:          []string{"media-model"},
 				BillingMode:     mode,
 				PerRequestPrice: testPtrFloat64(0.05),
@@ -528,12 +530,12 @@ func TestValidateProviderStatsPricingEntries_TimePricing(t *testing.T) {
 	})
 
 	t.Run("rejects invalid timezone in provider stats time pricing", func(t *testing.T) {
-		err := validator.ProviderStatsPricing([]ModelPricingEntry{{
+		err := validator.ProviderStatsPricing([]billingpricing.ModelPricingEntry{{
 			Models:      []string{"claude-*"},
-			BillingMode: BillingModeToken,
-			TimePricing: &TimePricingConfig{
+			BillingMode: billingpricing.BillingModeToken,
+			TimePricing: &billingpricing.TimePricingConfig{
 				Timezone: "UTC+8",
-				Periods:  []TimePricingPeriod{{StartTime: "00:00", EndTime: "08:00", Multiplier: 0.5}},
+				Periods:  []billingpricing.TimePricingPeriod{{StartTime: "00:00", EndTime: "08:00", Multiplier: 0.5}},
 			},
 		}})
 		require.Error(t, err)
@@ -541,9 +543,9 @@ func TestValidateProviderStatsPricingEntries_TimePricing(t *testing.T) {
 	})
 
 	t.Run("rejects unsupported billing mode in provider stats pricing", func(t *testing.T) {
-		err := validator.ProviderStatsPricing([]ModelPricingEntry{{
+		err := validator.ProviderStatsPricing([]billingpricing.ModelPricingEntry{{
 			Models:          []string{"audio-model"},
-			BillingMode:     BillingMode("audio"),
+			BillingMode:     billingpricing.BillingMode("audio"),
 			PerRequestPrice: testPtrFloat64(0.05),
 		}})
 		require.Error(t, err)

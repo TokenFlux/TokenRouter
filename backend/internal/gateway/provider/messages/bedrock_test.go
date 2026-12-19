@@ -17,9 +17,11 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
+	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
@@ -72,14 +74,14 @@ func TestResolveBedrockBetaTokensForRequest_BlocksGroupContext1M(t *testing.T) {
 	_, err := svc.bedrockBetaTokens(
 		ctx,
 		provider,
-		anthropic.BetaContext1M,
+		protocolanthropic.BetaContext1M,
 		[]byte(`{"messages":[{"role":"user","content":"hi"}]}`),
 		"us.anthropic.claude-opus-4-6-v1",
 	)
 	require.Error(t, err)
 	var blocked *anthropic.BetaBlockedError
 	require.ErrorAs(t, err, &blocked)
-	require.Contains(t, blocked.Message, anthropic.BetaContext1M)
+	require.Contains(t, blocked.Message, protocolanthropic.BetaContext1M)
 }
 
 // TestResolveBedrockBetaTokensForRequest_FiltersGroupContext1M supplies the 1M
@@ -98,12 +100,12 @@ func TestResolveBedrockBetaTokensForRequest_FiltersGroupContext1M(t *testing.T) 
 	betaTokens, err := svc.bedrockBetaTokens(
 		ctx,
 		provider,
-		anthropic.BetaContext1M+",computer-use-2025-11-24",
+		protocolanthropic.BetaContext1M+",computer-use-2025-11-24",
 		[]byte(`{"messages":[{"role":"user","content":"hi"}]}`),
 		"us.anthropic.claude-opus-4-6-v1",
 	)
 	require.NoError(t, err)
-	require.NotContains(t, betaTokens, anthropic.BetaContext1M)
+	require.NotContains(t, betaTokens, protocolanthropic.BetaContext1M)
 	require.Contains(t, betaTokens, "computer-use-2025-11-24")
 }
 
@@ -131,7 +133,7 @@ func TestResolveBedrockBetaTokensForRequest_BlocksGroupFastSpeedInBody(t *testin
 	require.Error(t, err)
 	var blocked *anthropic.BetaBlockedError
 	require.ErrorAs(t, err, &blocked)
-	require.Contains(t, blocked.Message, anthropic.BetaFastMode)
+	require.Contains(t, blocked.Message, protocolanthropic.BetaFastMode)
 }
 
 // TestResolveBedrockBetaTokensForRequest_PassesUnrelatedBetas blocks
@@ -307,7 +309,7 @@ func TestBedrockAttempt_StripsFastSpeedOnNativeMessages(t *testing.T) {
 	boundary, err := newPrivateHTTPFixture(httptest.NewRecorder())
 	require.NoError(t, err)
 	boundary.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
-	boundary.Request.Header.Set("anthropic-beta", anthropic.BetaFastMode)
+	boundary.Request.Header.Set("anthropic-beta", protocolanthropic.BetaFastMode)
 
 	fastBody := []byte(`{"model":"claude-opus-4-6","max_tokens":64,"speed":"fast","messages":[{"role":"user","content":"hi"}]}`)
 	_, err = svc.bedrock(context.Background(), boundary, &AttemptState{}, provider, &requeststate.ParsedRequest{
@@ -328,7 +330,7 @@ func TestPrepareBedrockCompatibility_PreservesBlockedBetaTokens(t *testing.T) {
 	svc := NewRuntime(Dependencies{
 		GroupPolicies: stubBedrockGroupPolicies{
 			view: &routing.GroupPolicyView{
-				GroupRoutingPolicy: routing.GroupRoutingPolicy{
+				GroupRoutingPolicy: accessview.GroupRoutingPolicy{
 					FeaturesConfig: map[string]any{"bedrock_cc_compat": true},
 				},
 			},
@@ -349,17 +351,17 @@ func TestPrepareBedrockCompatibility_PreservesBlockedBetaTokens(t *testing.T) {
 			Hydrated:            true,
 			AnthropicFastPolicy: routing.GroupAnthropicFastPolicyBlock,
 		})
-		headers := http.Header{"Anthropic-Beta": []string{anthropic.BetaFastMode}}
+		headers := http.Header{"Anthropic-Beta": []string{protocolanthropic.BetaFastMode}}
 		body := []byte(`{"messages":[{"role":"user","content":"hi"}]}`)
 
 		prepared := svc.PrepareBedrockCompatibility(ctx, headers, body, "claude-opus-4-6", provider, &groupID)
-		require.True(t, anthropic.ContainsBetaToken(headers.Get("anthropic-beta"), anthropic.BetaFastMode))
+		require.True(t, anthropic.ContainsBetaToken(headers.Get("anthropic-beta"), protocolanthropic.BetaFastMode))
 
 		_, err := svc.bedrockBetaTokens(ctx, provider, headers.Get("anthropic-beta"), prepared, "us.anthropic.claude-opus-4-6-v1")
 		require.Error(t, err)
 		var blocked *anthropic.BetaBlockedError
 		require.ErrorAs(t, err, &blocked)
-		require.Contains(t, blocked.Message, anthropic.BetaFastMode)
+		require.Contains(t, blocked.Message, protocolanthropic.BetaFastMode)
 	})
 
 	t.Run("preserves blocked context-1m header token on non-1m model", func(t *testing.T) {
@@ -369,16 +371,16 @@ func TestPrepareBedrockCompatibility_PreservesBlockedBetaTokens(t *testing.T) {
 			Hydrated:                 true,
 			AnthropicContext1MPolicy: routing.GroupAnthropicContext1MPolicyBlock,
 		})
-		headers := http.Header{"Anthropic-Beta": []string{anthropic.BetaContext1M}}
+		headers := http.Header{"Anthropic-Beta": []string{protocolanthropic.BetaContext1M}}
 		body := []byte(`{"messages":[{"role":"user","content":"hi"}]}`)
 
 		prepared := svc.PrepareBedrockCompatibility(ctx, headers, body, "anthropic.claude-3-5-sonnet-20241022-v2:0", provider, &groupID)
-		require.True(t, anthropic.ContainsBetaToken(headers.Get("anthropic-beta"), anthropic.BetaContext1M))
+		require.True(t, anthropic.ContainsBetaToken(headers.Get("anthropic-beta"), protocolanthropic.BetaContext1M))
 
 		_, err := svc.bedrockBetaTokens(ctx, provider, headers.Get("anthropic-beta"), prepared, "anthropic.claude-3-5-sonnet-20241022-v2:0")
 		require.Error(t, err)
 		var blocked *anthropic.BetaBlockedError
 		require.ErrorAs(t, err, &blocked)
-		require.Contains(t, blocked.Message, anthropic.BetaContext1M)
+		require.Contains(t, blocked.Message, protocolanthropic.BetaContext1M)
 	})
 }

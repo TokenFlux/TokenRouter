@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/search/contract"
 )
 
 // Brave request tests route the shared endpoint to a local HTTP server and
@@ -57,7 +59,7 @@ func TestBraveProvider_Search_Success(t *testing.T) {
 	*braveSearchURL = *u.URL
 	defer func() { *braveSearchURL = origURL }()
 
-	resp, err := p.Search(context.Background(), SearchRequest{Query: "golang", MaxResults: 3})
+	resp, err := p.Search(context.Background(), contract.SearchRequest{Query: "golang", MaxResults: 3})
 	require.NoError(t, err)
 	require.Len(t, resp.Results, 3)
 	require.Equal(t, "https://go.dev", resp.Results[0].URL)
@@ -92,7 +94,7 @@ func TestBraveProvider_Search_DefaultMaxResults(t *testing.T) {
 
 	// Ignore the search outcome because this scenario observes only the outgoing
 	// default count already captured by the local request handler.
-	_, _ = p.Search(context.Background(), SearchRequest{Query: "test", MaxResults: 0})
+	_, _ = p.Search(context.Background(), contract.SearchRequest{Query: "test", MaxResults: 0})
 	require.Equal(t, "5", receivedCount)
 }
 
@@ -118,7 +120,7 @@ func TestBraveProvider_Search_HTTPError(t *testing.T) {
 	*braveSearchURL = *u.URL
 	defer func() { *braveSearchURL = origURL }()
 
-	_, err := p.Search(context.Background(), SearchRequest{Query: "test"})
+	_, err := p.Search(context.Background(), contract.SearchRequest{Query: "test"})
 	require.ErrorContains(t, err, "brave: status 429")
 }
 
@@ -143,7 +145,7 @@ func TestBraveProvider_Search_InvalidJSON(t *testing.T) {
 	*braveSearchURL = *u.URL
 	defer func() { *braveSearchURL = origURL }()
 
-	_, err := p.Search(context.Background(), SearchRequest{Query: "test"})
+	_, err := p.Search(context.Background(), contract.SearchRequest{Query: "test"})
 	require.ErrorContains(t, err, "brave: decode response")
 }
 
@@ -169,7 +171,7 @@ func TestBraveProvider_Search_EmptyResults(t *testing.T) {
 	*braveSearchURL = *u.URL
 	defer func() { *braveSearchURL = origURL }()
 
-	resp, err := p.Search(context.Background(), SearchRequest{Query: "test"})
+	resp, err := p.Search(context.Background(), contract.SearchRequest{Query: "test"})
 	require.NoError(t, err)
 	require.Empty(t, resp.Results)
 }

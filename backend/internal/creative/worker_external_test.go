@@ -11,6 +11,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/images"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	testassert "github.com/TokenFlux/TokenRouter/internal/testutil/assertion"
 )
@@ -30,11 +32,11 @@ func TestCreativeWorkerSuccessPath(t *testing.T) {
 	runID := "crun_workersuccess01"
 	seedCreativeRun(f, runID, true)
 	f.exec.onExecute = func(id string) {
-		require.Equal(t, creative.PlatformGemini, f.repo.runs[id].Platform)
+		require.Equal(t, capability.PlatformGemini, f.repo.runs[id].Platform)
 		require.Equal(t, int64(55), *f.repo.runs[id].ProviderID)
 	}
-	f.exec.result = &creative.CreativeExecuteResult{
-		Outputs:    []creative.CreativeOutput{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}},
+	f.exec.result = &gatewayimage.ExecuteResult{
+		Outputs:    []images.Output{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}},
 		ProviderID: 55,
 	}
 
@@ -113,7 +115,7 @@ func TestCreativeWorkerUserConcurrencyPending(t *testing.T) {
 func TestCreativeWorkerProviderConcurrencyPending(t *testing.T) {
 	f := newCreativeWorkerFixture()
 	seedCreativeRun(f, "crun_worker_provider_pending", true)
-	f.exec.execPrepareErr = creative.ErrCreativeExecutionPending
+	f.exec.execPrepareErr = gatewayimage.ErrExecutionPending
 
 	result, err := f.worker.Process(context.Background(), "crun_worker_provider_pending")
 	require.NoError(t, err)
@@ -130,7 +132,7 @@ func TestCreativeWorkerRetriesTransientOutputFailure(t *testing.T) {
 	id := "crun_workeroutputretry1"
 	seedCreativeRun(f, id, true)
 	f.store.saveOutputErr = errors.New("redis unavailable")
-	f.exec.result = &creative.CreativeExecuteResult{Outputs: []creative.CreativeOutput{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}}, ProviderID: 55}
+	f.exec.result = &gatewayimage.ExecuteResult{Outputs: []images.Output{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}}, ProviderID: 55}
 	result, err := f.worker.Process(context.Background(), id)
 	require.NoError(t, err)
 	require.True(t, result.Terminal)
@@ -211,7 +213,7 @@ func TestCreativeWorkerNonRetryableError(t *testing.T) {
 	f := newCreativeWorkerFixture()
 	runID := "crun_workernonretry01"
 	seedCreativeRun(f, runID, true)
-	f.exec.err = creative.CreativeNonRetryableError("grok platform does not support creative operation edit")
+	f.exec.err = gatewayimage.NonRetryableError("grok platform does not support creative operation edit")
 
 	result, err := f.worker.Process(context.Background(), runID)
 	require.NoError(t, err)
@@ -232,8 +234,8 @@ func TestCreativeWorkerCancelRace(t *testing.T) {
 	f := newCreativeWorkerFixture()
 	runID := "crun_workercancel001"
 	seedCreativeRun(f, runID, true)
-	f.exec.result = &creative.CreativeExecuteResult{
-		Outputs:    []creative.CreativeOutput{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}},
+	f.exec.result = &gatewayimage.ExecuteResult{
+		Outputs:    []images.Output{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}},
 		ProviderID: 55,
 	}
 	// Change status synchronously inside the fake execution callback before it
@@ -304,8 +306,8 @@ func TestCreativeWorkerRunOnceAck(t *testing.T) {
 	runID := "crun_workerrunonce001"
 	seedCreativeRun(f, runID, true)
 	f.queue.reserveBatch = []string{runID}
-	f.exec.result = &creative.CreativeExecuteResult{
-		Outputs:    []creative.CreativeOutput{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}},
+	f.exec.result = &gatewayimage.ExecuteResult{
+		Outputs:    []images.Output{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}},
 		ProviderID: 55,
 	}
 
@@ -325,7 +327,7 @@ func TestCreativeOutputFailureMustNotInferAgain(t *testing.T) {
 	id := "crun_test_output_failure"
 	seedCreativeRun(f, id, true)
 	f.store.saveOutputErr = errors.New("redis unavailable")
-	f.exec.result = &creative.CreativeExecuteResult{Outputs: []creative.CreativeOutput{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}}, ProviderID: 55}
+	f.exec.result = &gatewayimage.ExecuteResult{Outputs: []images.Output{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}}, ProviderID: 55}
 	_, err := f.worker.Process(context.Background(), id)
 	require.NoError(t, err)
 	f.store.saveOutputErr = nil
@@ -346,8 +348,8 @@ func TestCreativeWorkerSucceedRunBoundedRetryBudget(t *testing.T) {
 	id := "crun_succeed_budget"
 	seedCreativeRun(f, id, true)
 	f.repo.recordOutcomeErr = errors.New("db temporarily unavailable")
-	f.exec.result = &creative.CreativeExecuteResult{
-		Outputs:    []creative.CreativeOutput{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}},
+	f.exec.result = &gatewayimage.ExecuteResult{
+		Outputs:    []images.Output{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}},
 		ProviderID: 55,
 	}
 	res, err := f.worker.Process(context.Background(), id)
@@ -366,14 +368,14 @@ func TestCreativeWorkerBeforeAttemptPersistsFailoverProvider(t *testing.T) {
 	f.exec.onExecuteCtx = func(ctx context.Context, runID string) {
 		hook := gatewayimage.BeforeAttemptFromContext(ctx)
 		require.NotNil(t, hook)
-		require.NoError(t, hook(ctx, 88, creative.PlatformOpenAI))
+		require.NoError(t, hook(ctx, 88, capability.PlatformOpenAI))
 		require.Equal(t, int64(88), *f.repo.runs[runID].ProviderID)
-		require.Equal(t, creative.PlatformOpenAI, f.repo.runs[runID].Platform)
+		require.Equal(t, capability.PlatformOpenAI, f.repo.runs[runID].Platform)
 	}
-	f.exec.result = &creative.CreativeExecuteResult{
-		Outputs:    []creative.CreativeOutput{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}},
+	f.exec.result = &gatewayimage.ExecuteResult{
+		Outputs:    []images.Output{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}},
 		ProviderID: 88,
-		Platform:   creative.PlatformOpenAI,
+		Platform:   capability.PlatformOpenAI,
 	}
 	res, err := f.worker.Process(context.Background(), id)
 	require.NoError(t, err)

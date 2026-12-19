@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	billingpricing "github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -36,7 +37,7 @@ func TestModelMarketplaceQoderProviderMappedCustomModelUsesRouteKeyManualPricing
 	groupID := int64(903)
 	inputPrice := 0.01
 	outputPrice := 0.02
-	pricingConfigService := routingtestkit.PricingConfig(groupID, capability.PlatformQoder, routingtestkit.Configuration{ID: groupID, Status: billing.StatusActive, BillingModelSource: routing.BillingModelSourceUpstream, ModelPricing: []routing.ModelPricingEntry{{Models: []string{"qmodel"}, BillingMode: routing.BillingModeToken, InputPrice: &inputPrice, OutputPrice: &outputPrice}}})
+	pricingConfigService := routingtestkit.PricingConfig(groupID, capability.PlatformQoder, routingtestkit.Configuration{ID: groupID, Status: billing.StatusActive, BillingModelSource: routing.BillingModelSourceUpstream, ModelPricing: []billingpricing.ModelPricingEntry{{Models: []string{"qmodel"}, BillingMode: billingpricing.BillingModeToken, InputPrice: &inputPrice, OutputPrice: &outputPrice}}})
 
 	billingService := billingtestkit.Calculator(nil, nil)
 	svc := newCatalogueMarketplace(nil, newCatalogueFixture(&modelsListProviderRepoStub{byGroup: map[int64][]providercore.Record{

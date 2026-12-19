@@ -17,11 +17,11 @@ import (
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
-	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // group_pricing_parity_test.go checks shared pricing-config card parity across
@@ -48,7 +48,7 @@ type configuredPrices struct {
 	settings pricing.BillingSettings // configured group billing settings
 	// cards is retained by the fixture; callers leave its slice and nested
 	// values unchanged while lookups are running.
-	cards []routing.ModelPricingEntry // ordered shared model cards
+	cards []pricing.ModelPricingEntry // ordered shared model cards
 }
 
 // TestGroupPricingFastWithIntervalsAndTurnTime records priority usage in a
@@ -69,14 +69,14 @@ func TestGroupPricingFastWithIntervalsAndTurnTime(t *testing.T) {
 	}, pricing.BillingSettings{
 		LongContextPricingEnabled: true,
 		PeakRateMultiplier:        1,
-	}, []routing.ModelPricingEntry{{
-		Models: []string{"gpt-5.6-sol"}, BillingMode: routing.BillingModeToken,
+	}, []pricing.ModelPricingEntry{{
+		Models: []string{"gpt-5.6-sol"}, BillingMode: pricing.BillingModeToken,
 		FastMultiplier: testPtrFloat64(3), MaxReasoningEffortMultiplier: testPtrFloat64(2),
-		Intervals: []routing.PricingInterval{
+		Intervals: []pricing.PricingInterval{
 			{MinTokens: 0, MaxTokens: testPtrInt(50), InputPrice: testPtrFloat64(0.001), OutputPrice: testPtrFloat64(0)},
 			{MinTokens: 50, InputPrice: testPtrFloat64(0.002), OutputPrice: testPtrFloat64(0)},
 		},
-		TimePricing: &routing.TimePricingConfig{Timezone: "UTC", Periods: []routing.TimePricingPeriod{{StartTime: "01:00", EndTime: "02:00", Multiplier: 0.5}}},
+		TimePricing: &pricing.TimePricingConfig{Timezone: "UTC", Periods: []pricing.TimePricingPeriod{{StartTime: "01:00", EndTime: "02:00", Multiplier: 0.5}}},
 	}})
 	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
 		Result: &gatewayexecution.Observation{
@@ -119,7 +119,7 @@ func TestConfigPricingFastDisplayRespectsModelSupport(t *testing.T) {
 	settings := pricing.DefaultBillingSettings()
 	group := &routing.Group{ID: 100, RateMultiplier: 1}
 	for _, factor := range []*float64{nil, testPtrFloat64(0), testPtrFloat64(2)} {
-		r := billingtestkit.SharedPriceResolver(bs, group.ID, settings, []routing.ModelPricingEntry{{Models: []string{"embedding-parity"}, InputPrice: testPtrFloat64(0.02), FastModeMultiplier: factor}})
+		r := billingtestkit.SharedPriceResolver(bs, group.ID, settings, []pricing.ModelPricingEntry{{Models: []string{"embedding-parity"}, InputPrice: testPtrFloat64(0.02), FastModeMultiplier: factor}})
 		svc := newPricingMarketplaceFixture(nil, nil, r, bs, nil, nil, nil)
 		display := svc.PublicModelPricing(context.Background(), group, "embedding-parity")
 		require.Equal(t, 0.02, display.InputPricePerToken)
@@ -139,24 +139,24 @@ func TestConfiguredIntervalsPreserveDefaultPrices(t *testing.T) {
 	for _, source := range []string{"channel"} {
 		for _, model := range []string{"claude-sonnet-4", "custom-priced"} {
 			t.Run(source+"/"+model, func(t *testing.T) {
-				card := routing.ModelPricingEntry{
-					Models: []string{model}, BillingMode: routing.BillingModeToken,
+				card := pricing.ModelPricingEntry{
+					Models: []string{model}, BillingMode: pricing.BillingModeToken,
 					InputPrice: testPtrFloat64(0.001), OutputPrice: testPtrFloat64(0.002),
 					CacheWritePrice: testPtrFloat64(0.003), CacheWrite1hPrice: testPtrFloat64(0.004), CacheReadPrice: testPtrFloat64(0.005),
 					PriceMultiplier: testPtrFloat64(1.2), FastMultiplier: testPtrFloat64(1.5),
-					Intervals: []routing.PricingInterval{
+					Intervals: []pricing.PricingInterval{
 						{MinTokens: 100, MaxTokens: testPtrInt(200), InputMultiplier: testPtrFloat64(2), OutputPrice: testPtrFloat64(0), CacheWriteMultiplier: testPtrFloat64(2), CacheReadPrice: testPtrFloat64(0.001)},
 						{MinTokens: 200, InputPrice: testPtrFloat64(0.008)},
 					},
 				}
-				err := (routing.PricingConfigValidation{LoadLocation: pricing.LoadPricingLocation}).PricingEntries([]routing.ModelPricingEntry{card})
+				err := (routing.PricingConfigValidation{LoadLocation: pricing.LoadPricingLocation}).PricingEntries([]pricing.ModelPricingEntry{card})
 				require.NoError(t, err)
 				rCalculator := billingtestkit.ResolverCalculator()
 				r := billingtestkit.ResolverWithCards(t, rCalculator, nil)
 				group := &routing.Group{ID: 100}
 				if source == "channel" {
 					rCalculator = billingtestkit.ResolverCalculator()
-					r = billingtestkit.ResolverWithCards(t, rCalculator, []routing.ModelPricingEntry{card})
+					r = billingtestkit.ResolverWithCards(t, rCalculator, []pricing.ModelPricingEntry{card})
 				}
 				// Interval selection uses input plus cache creation and cache
 				// reads. The expected dollar totals therefore account for the
@@ -196,16 +196,16 @@ func TestIntervalOnlyFastDisplayPreservesSettlementMultiplier(t *testing.T) {
 	for _, source := range []string{"channel"} {
 		for _, tierCount := range []int{1, 2} {
 			t.Run(fmt.Sprintf("%s/%d", source, tierCount), func(t *testing.T) {
-				intervals := []routing.PricingInterval{{MinTokens: 0, InputPrice: testPtrFloat64(0.001), CacheReadPrice: testPtrFloat64(0.0001)}}
+				intervals := []pricing.PricingInterval{{MinTokens: 0, InputPrice: testPtrFloat64(0.001), CacheReadPrice: testPtrFloat64(0.0001)}}
 				if tierCount == 2 {
 					intervals[0].MaxTokens = testPtrInt(100)
-					intervals = append(intervals, routing.PricingInterval{MinTokens: 100, InputPrice: testPtrFloat64(0.002), CacheReadPrice: testPtrFloat64(0.0002)})
+					intervals = append(intervals, pricing.PricingInterval{MinTokens: 100, InputPrice: testPtrFloat64(0.002), CacheReadPrice: testPtrFloat64(0.0002)})
 				}
-				card := routing.ModelPricingEntry{
-					Models: []string{"custom-priced"}, BillingMode: routing.BillingModeToken,
+				card := pricing.ModelPricingEntry{
+					Models: []string{"custom-priced"}, BillingMode: pricing.BillingModeToken,
 					FastMultiplier: testPtrFloat64(3), Intervals: intervals,
 				}
-				err := (routing.PricingConfigValidation{LoadLocation: pricing.LoadPricingLocation}).PricingEntries([]routing.ModelPricingEntry{card})
+				err := (routing.PricingConfigValidation{LoadLocation: pricing.LoadPricingLocation}).PricingEntries([]pricing.ModelPricingEntry{card})
 				require.NoError(t, err)
 				group := &routing.Group{
 					ID:             100,
@@ -213,7 +213,7 @@ func TestIntervalOnlyFastDisplayPreservesSettlementMultiplier(t *testing.T) {
 				}
 				rCalculator := billingtestkit.ResolverCalculator()
 				settings := pricing.DefaultBillingSettings()
-				r := billingtestkit.SharedPriceResolver(rCalculator, group.ID, settings, []routing.ModelPricingEntry{card})
+				r := billingtestkit.SharedPriceResolver(rCalculator, group.ID, settings, []pricing.ModelPricingEntry{card})
 				svc := newPricingMarketplaceFixture(nil, nil, r, rCalculator, nil, nil, nil)
 				display := svc.PublicModelPricing(context.Background(), group, "custom-priced")
 				require.Equal(t, "priced", display.PriceStatus)
@@ -253,11 +253,11 @@ func TestIntervalOnlyFastDisplayPreservesSettlementMultiplier(t *testing.T) {
 // multiplier with no base price. It checks the inherited Claude fixture input
 // amount inside the configured UTC period.
 func TestTimeOnlyPricingGroupPricingConfigParity(t *testing.T) {
-	card := routing.ModelPricingEntry{
-		Models: []string{"claude-sonnet-4"}, BillingMode: routing.BillingModeToken,
-		TimePricing: &routing.TimePricingConfig{Timezone: "UTC", Periods: []routing.TimePricingPeriod{{StartTime: "09:00", EndTime: "10:00", Multiplier: 2}}},
+	card := pricing.ModelPricingEntry{
+		Models: []string{"claude-sonnet-4"}, BillingMode: pricing.BillingModeToken,
+		TimePricing: &pricing.TimePricingConfig{Timezone: "UTC", Periods: []pricing.TimePricingPeriod{{StartTime: "09:00", EndTime: "10:00", Multiplier: 2}}},
 	}
-	require.NoError(t, (routing.PricingConfigValidation{LoadLocation: pricing.LoadPricingLocation}).PricingEntries([]routing.ModelPricingEntry{card}))
+	require.NoError(t, (routing.PricingConfigValidation{LoadLocation: pricing.LoadPricingLocation}).PricingEntries([]pricing.ModelPricingEntry{card}))
 	var costs []float64
 	for _, source := range []string{"channel"} {
 		group := &routing.Group{ID: 100}
@@ -265,7 +265,7 @@ func TestTimeOnlyPricingGroupPricingConfigParity(t *testing.T) {
 		r := billingtestkit.ResolverWithCards(t, rCalculator, nil)
 		if source == "channel" {
 			rCalculator = billingtestkit.ResolverCalculator()
-			r = billingtestkit.ResolverWithCards(t, rCalculator, []routing.ModelPricingEntry{card})
+			r = billingtestkit.ResolverWithCards(t, rCalculator, []pricing.ModelPricingEntry{card})
 		}
 		cost, err := rCalculator.CalculateCostUnified(billing.CostInput{
 			Ctx: context.Background(), Model: "claude-sonnet-4", GroupID: &group.ID,
@@ -283,7 +283,7 @@ func TestTimeOnlyPricingGroupPricingConfigParity(t *testing.T) {
 // inherited text and image-token prices. It checks the combined user amount
 // for the supplied shared-card priority request.
 func TestTierOnlyPricingPreservesImagePricesEqually(t *testing.T) {
-	card := routing.ModelPricingEntry{Models: []string{"claude-sonnet-4"}, BillingMode: routing.BillingModeToken, FastMultiplier: testPtrFloat64(2)}
+	card := pricing.ModelPricingEntry{Models: []string{"claude-sonnet-4"}, BillingMode: pricing.BillingModeToken, FastMultiplier: testPtrFloat64(2)}
 	var costs []float64
 	for _, source := range []string{"channel"} {
 		prices := billingtestkit.ResolverFallbackPrices()
@@ -294,7 +294,7 @@ func TestTierOnlyPricingPreservesImagePricesEqually(t *testing.T) {
 		group := &routing.Group{ID: 100}
 		r := billingtestkit.ResolverWithCards(t, bs, nil)
 		if source == "channel" {
-			r = billingtestkit.ResolverWithCards(t, bs, []routing.ModelPricingEntry{card})
+			r = billingtestkit.ResolverWithCards(t, bs, []pricing.ModelPricingEntry{card})
 		}
 		cost, err := bs.CalculateCostUnified(billing.CostInput{
 			Ctx: context.Background(), Model: "claude-sonnet-4", GroupID: &group.ID,
@@ -312,14 +312,14 @@ func TestTierOnlyPricingPreservesImagePricesEqually(t *testing.T) {
 // overriding only the Claude model's input price. It checks that output-only
 // usage still receives the historical catalog output amount.
 func TestQoderGroupPricingConfigBlankPricesParity(t *testing.T) {
-	card := routing.ModelPricingEntry{Models: []string{"claude-opus-4-6"}, BillingMode: routing.BillingModeToken, InputPrice: testPtrFloat64(0.001)}
+	card := pricing.ModelPricingEntry{Models: []string{"claude-opus-4-6"}, BillingMode: pricing.BillingModeToken, InputPrice: testPtrFloat64(0.001)}
 	var costs []float64
 	for _, source := range []string{"channel"} {
 		bs := newCalculator(nil)
 		group := &routing.Group{ID: 100}
 		r := billingtestkit.ResolverWithCards(t, bs, nil)
 		if source == "channel" {
-			r = billingtestkit.ResolverWithCards(t, bs, []routing.ModelPricingEntry{card})
+			r = billingtestkit.ResolverWithCards(t, bs, []pricing.ModelPricingEntry{card})
 		}
 		gateway := completion.NewRecorder(completion.Dependencies{Prices: r, Calculator: bs}, completion.RecorderOptions{DefaultMultiplier: 1})
 
@@ -339,15 +339,15 @@ func TestQoderGroupPricingConfigBlankPricesParity(t *testing.T) {
 // source and token totals inside and outside the configured UTC period.
 func TestModifierCardsPreserveBuiltinPricingPolicy(t *testing.T) {
 	model := "deepseek-v4-flash"
-	card := routing.ModelPricingEntry{
+	card := pricing.ModelPricingEntry{
 		Models: []string{model}, FastMultiplier: testPtrFloat64(3),
-		TimePricing: &routing.TimePricingConfig{Timezone: "UTC", Periods: []routing.TimePricingPeriod{{StartTime: "01:00", EndTime: "04:00", Multiplier: 2}}},
+		TimePricing: &pricing.TimePricingConfig{Timezone: "UTC", Periods: []pricing.TimePricingPeriod{{StartTime: "01:00", EndTime: "04:00", Multiplier: 2}}},
 	}
 	for _, scope := range []string{"channel"} {
 		t.Run(scope, func(t *testing.T) {
 			bs := newCalculator(nil)
 			group := &routing.Group{ID: 100}
-			pricingConfigCards := []routing.ModelPricingEntry{card}
+			pricingConfigCards := []pricing.ModelPricingEntry{card}
 
 			r := billingtestkit.ResolverWithCards(t, bs, pricingConfigCards)
 			for _, hour := range []int{0, 1, 3, 4} {
@@ -384,21 +384,21 @@ func TestQoderPricingMatchesOtherPlatforms(t *testing.T) {
 				var costs []*pricing.CostBreakdown
 				for _, platform := range []string{capability.PlatformQoder, capability.PlatformOpenAI} {
 					group := &routing.Group{ID: 100, RateMultiplier: 1}
-					card := routing.ModelPricingEntry{Models: []string{model}}
+					card := pricing.ModelPricingEntry{Models: []string{model}}
 					switch kind {
 					case "modifiers":
 						card.FastMultiplier = testPtrFloat64(2)
-						card.TimePricing = &routing.TimePricingConfig{Timezone: "UTC", Periods: []routing.TimePricingPeriod{{StartTime: "00:00", EndTime: "12:00", Multiplier: 2}}}
+						card.TimePricing = &pricing.TimePricingConfig{Timezone: "UTC", Periods: []pricing.TimePricingPeriod{{StartTime: "00:00", EndTime: "12:00", Multiplier: 2}}}
 					case "free":
 						card.InputPrice, card.OutputPrice = testPtrFloat64(0), testPtrFloat64(0)
 					}
 					bs := newCalculator(nil)
-					r := billingtestkit.ResolverWithCards(t, bs, []routing.ModelPricingEntry{card})
+					r := billingtestkit.ResolverWithCards(t, bs, []pricing.ModelPricingEntry{card})
 					gateway := completion.NewRecorder(completion.Dependencies{Prices: r, Calculator: bs}, completion.RecorderOptions{DefaultMultiplier: 1})
 
 					market := newPricingMarketplaceFixture(nil, nil, r, bs, nil, nil, nil)
 					prices = append(prices, market.RequestableModelPricing(context.Background(), group, routing.RequestableModel{ID: model, PricingModel: model}))
-					result := &gatewayexecution.NativeResult{Usage: upstream.TokenUsage{InputTokens: 100, OutputTokens: 10}, ServiceTier: testPtrString("priority")}
+					result := &gatewayexecution.NativeResult{Usage: protocol.TokenUsage{InputTokens: 100, OutputTokens: 10}, ServiceTier: testPtrString("priority")}
 					if model == "gemini-2.5-flash-image" {
 						result.ImageCount = 1
 					}
@@ -435,7 +435,7 @@ func requireOpenAIRecordUsageBillingRepoStub(t *testing.T, svc *testkit.Recordin
 // recording fixture's price resolver. Callers provide a nonnil group, which is
 // returned unchanged. The card slice and optional settings amounts remain
 // shared, so callers keep them stable during lookups.
-func configureBillingGroup(svc *testkit.Recording, group *routing.Group, settings pricing.BillingSettings, cards []routing.ModelPricingEntry) *routing.Group {
+func configureBillingGroup(svc *testkit.Recording, group *routing.Group, settings pricing.BillingSettings, cards []pricing.ModelPricingEntry) *routing.Group {
 	source := configuredPrices{base: svc.Dependencies.Prices, groupID: group.ID, settings: settings, cards: cards}
 	svc.Dependencies.Prices = billing.NewPriceResolver(source, svc.Dependencies.Calculator, nil, nil)
 	return group

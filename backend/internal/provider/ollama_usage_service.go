@@ -13,6 +13,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // ollama_usage_service.go manages shared Ollama browser sessions and
@@ -96,7 +97,7 @@ type OllamaUsageOptions struct {
 	// snapshot creation. Successful Data remains shared with the returned
 	// snapshot; fetch owners keep it stable while storage and callers use
 	// it.
-	Fetch func(context.Context, OllamaUsageFetchInput) (*OllamaUsageObservation, error)
+	Fetch func(context.Context, OllamaUsageFetchInput) (*usageview.OllamaUsageObservation, error)
 	// Lease optionally arbitrates cycle ownership; admitted calls supply a
 	// usable release function and rejected calls cause RunDue to skip the
 	// cycle.

@@ -19,6 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	catalogtestkit "github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -206,8 +207,8 @@ func (r availableGroupsRepoStub) GetByID(_ context.Context, id int64) (*routing.
 func TestProvideKeyHTTPAvailableGroupsBatchesAttributesAndFallsBackPerGroup(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	groups := []routing.Group{
-		{ID: 20, Name: "second-in-order", Status: "active", AllowedProtocols: []capability.ProtocolID{capability.ProtocolOpenAIResponses}},
-		{ID: 10, Name: "first-id-second-pos", Status: "active", AllowedProtocols: []capability.ProtocolID{capability.ProtocolOpenAIResponses}},
+		{ID: 20, Name: "second-in-order", Status: "active", AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses}},
+		{ID: 10, Name: "first-id-second-pos", Status: "active", AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses}},
 	}
 	groupRepo := availableGroupsRepoStub{groups: groups}
 	keySvc := apikey.NewAPIKeyService(nil, availableGroupsUserStub{}, groupRepo, nil, nil, nil, nil)
@@ -464,8 +465,8 @@ func (marketplacePrefetchStub) ResolveRequestableModels(context.Context, *int64,
 // settings snapshot per group, and unversioned sources read settings per model.
 func TestMarketplaceListVisibleReusesLoadedGroupPolicies(t *testing.T) {
 	groups := []routing.Group{
-		{ID: 1, Name: "g1", Status: "active", ActiveProviderCount: 1, RateMultiplier: 1, AllowedProtocols: []capability.ProtocolID{capability.ProtocolOpenAIResponses}},
-		{ID: 2, Name: "g2", Status: "active", ActiveProviderCount: 1, RateMultiplier: 2, AllowedProtocols: []capability.ProtocolID{capability.ProtocolOpenAIResponses}},
+		{ID: 1, Name: "g1", Status: "active", ActiveProviderCount: 1, RateMultiplier: 1, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses}},
+		{ID: 2, Name: "g2", Status: "active", ActiveProviderCount: 1, RateMultiplier: 2, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses}},
 	}
 	readGroupCalls := 0
 	policies := routing.NewPricingConfigService(modelCatalogueEmptyPrices{}, nil, routing.PricingConfigOptions{
@@ -601,7 +602,7 @@ func TestMarketplaceGroupQuoterRefreshesAtomicallyWhenPricingVersionChanges(t *t
 			Status:          routing.StatusActive,
 			GroupIDs:        []int64{7},
 			BillingSettings: pricing.BillingSettings{LongContextPricingEnabled: true},
-			ModelPricing: []routing.ModelPricingEntry{{
+			ModelPricing: []pricing.ModelPricingEntry{{
 				BillingMode: pricing.BillingModeToken,
 				Models:      []string{"claude-sonnet-4-6"},
 				InputPrice:  &v1In,
@@ -632,7 +633,7 @@ func TestMarketplaceGroupQuoterRefreshesAtomicallyWhenPricingVersionChanges(t *t
 		Status:          routing.StatusActive,
 		GroupIDs:        []int64{7},
 		BillingSettings: pricing.BillingSettings{LongContextPricingEnabled: false},
-		ModelPricing: []routing.ModelPricingEntry{{
+		ModelPricing: []pricing.ModelPricingEntry{{
 			BillingMode: pricing.BillingModeToken,
 			Models:      []string{"claude-sonnet-4-6"},
 			InputPrice:  &v2In,
@@ -695,12 +696,12 @@ func TestMarketplaceSynthesizesDeepSeekToolsAndQuotesPerRequest(t *testing.T) {
 			Status:              routing.StatusActive,
 			ActiveProviderCount: 1,
 			RateMultiplier:      2.0,
-			AllowedProtocols: []capability.ProtocolID{
-				capability.ProtocolOpenAIChatCompletions,
-				capability.ProtocolDeepSeekSearch,
-				capability.ProtocolDeepSeekOCR,
-				capability.ProtocolDeepSeekTTS,
-				capability.ProtocolDeepSeekASR,
+			AllowedProtocols: []protocol.ProtocolID{
+				protocol.ProtocolOpenAIChatCompletions,
+				protocol.ProtocolDeepSeekSearch,
+				protocol.ProtocolDeepSeekOCR,
+				protocol.ProtocolDeepSeekTTS,
+				protocol.ProtocolDeepSeekASR,
 			},
 		},
 		{
@@ -709,8 +710,8 @@ func TestMarketplaceSynthesizesDeepSeekToolsAndQuotesPerRequest(t *testing.T) {
 			Status:              routing.StatusActive,
 			ActiveProviderCount: 1,
 			RateMultiplier:      1.0,
-			AllowedProtocols: []capability.ProtocolID{
-				capability.ProtocolDeepSeekOCR,
+			AllowedProtocols: []protocol.ProtocolID{
+				protocol.ProtocolDeepSeekOCR,
 			},
 		},
 	}
@@ -756,7 +757,7 @@ func TestMarketplaceSynthesizesDeepSeekToolsAndQuotesPerRequest(t *testing.T) {
 			BillingSettings: pricing.BillingSettings{
 				DeepSeekOCRPricePer1kPages: &customOCR,
 			},
-			ModelPricing: []routing.ModelPricingEntry{{
+			ModelPricing: []pricing.ModelPricingEntry{{
 				BillingMode:     pricing.BillingModePerRequest,
 				Models:          []string{"custom-per-req"},
 				PerRequestPrice: &perReqDefault,
@@ -805,7 +806,7 @@ func TestMarketplaceSynthesizesDeepSeekToolsAndQuotesPerRequest(t *testing.T) {
 
 	// Chat model must not carry standalone tool protocols.
 	chatModel := byModel["deepseek-chat"]
-	require.Equal(t, []capability.ProtocolID{capability.ProtocolOpenAIChatCompletions}, chatModel.Protocols)
+	require.Equal(t, []protocol.ProtocolID{protocol.ProtocolOpenAIChatCompletions}, chatModel.Protocols)
 
 	// Non-image per_request custom card must quote request_units scaled by 2.0.
 	customPerReq := byModel["custom-per-req"]

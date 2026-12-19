@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+
+	"github.com/TokenFlux/TokenRouter/internal/search/contract"
 )
 
 // brave.go sends search requests to Brave and converts its web results into
@@ -17,12 +19,11 @@ import (
 // description text; successful empty result sets remain valid searches, while
 // non-200 responses become bounded diagnostic excerpts.
 
-// These values select Brave's endpoint, identify its normalized results, and
-// cap the count placed in outgoing query parameters.
+// These values select Brave's endpoint and cap the count placed in outgoing
+// query parameters.
 const (
 	braveSearchEndpoint = "https://api.search.brave.com/res/v1/web/search" // fixed supplier search endpoint
 	braveMaxCount       = 20                                               // maximum outgoing result count
-	braveProviderName   = "brave"                                          // normalized Brave supplier name
 )
 
 // braveSearchURL holds the parsed fixed endpoint copied for each request's
@@ -66,17 +67,17 @@ func NewBraveProvider(apiKey string, httpClient *http.Client) *BraveProvider {
 }
 
 // Name returns the Brave identifier used to label successful search results.
-func (b *BraveProvider) Name() string { return braveProviderName }
+func (b *BraveProvider) Name() string { return contract.ProviderTypeBrave }
 
 // Search sends a Brave GET and converts its web results to shared search
 // values. Nonpositive MaxResults selects five, positive counts cap at twenty,
 // and the query is submitted as supplied. The configured client and nonnil
 // context govern the HTTP exchange; response-body closure errors are suppressed
 // after reading.
-func (b *BraveProvider) Search(ctx context.Context, req SearchRequest) (*SearchResponse, error) {
+func (b *BraveProvider) Search(ctx context.Context, req contract.SearchRequest) (*contract.SearchResponse, error) {
 	count := req.MaxResults
 	if count <= 0 {
-		count = defaultMaxResults
+		count = contract.DefaultMaxResults
 	}
 	// Limit Brave's outgoing count while retaining the caller's requested query
 	// text.
@@ -125,9 +126,9 @@ func (b *BraveProvider) Search(ctx context.Context, req SearchRequest) (*SearchR
 
 	// Map Brave descriptions and age into the common result fields so gateway tool
 	// output can consume both supplier response formats.
-	results := make([]SearchResult, 0, len(raw.Web.Results))
+	results := make([]contract.SearchResult, 0, len(raw.Web.Results))
 	for _, r := range raw.Web.Results {
-		results = append(results, SearchResult{
+		results = append(results, contract.SearchResult{
 			URL:     r.URL,
 			Title:   r.Title,
 			Snippet: r.Description,
@@ -135,5 +136,5 @@ func (b *BraveProvider) Search(ctx context.Context, req SearchRequest) (*SearchR
 		})
 	}
 
-	return &SearchResponse{Results: results, Query: req.Query}, nil
+	return &contract.SearchResponse{Results: results, Query: req.Query}, nil
 }

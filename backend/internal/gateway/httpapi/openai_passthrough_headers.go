@@ -6,6 +6,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egressadapter "github.com/TokenFlux/TokenRouter/internal/egress/provider"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 )
 
 // openai_passthrough_headers.go relays passthrough response headers with
@@ -82,9 +83,9 @@ func WriteOpenAIPassthroughResponseHeaders(dst http.Header, src http.Header, fil
 
 	// Turn state bypasses the general allowlist. Clear the prior value even when the upstream omits it
 	// so failover cannot leave another provider's turn state in the downstream headers.
-	turnStateKey := http.CanonicalHeaderKey(CodexTurnStateHeader)
+	turnStateKey := http.CanonicalHeaderKey(openai.CodexTurnStateHeader)
 	dst.Del(turnStateKey)
-	for _, value := range getCaseInsensitiveValues(src, CodexTurnStateHeader) {
+	for _, value := range getCaseInsensitiveValues(src, openai.CodexTurnStateHeader) {
 		dst.Add(turnStateKey, value)
 	}
 }

@@ -5,7 +5,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/identity/contact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
 	"github.com/TokenFlux/TokenRouter/internal/team"
@@ -181,7 +180,7 @@ type APIKeyAuthGroupSnapshot struct {
 	// group image generation allowance.
 	AllowImageGeneration bool `json:"allow_image_generation"`
 	// copied model and feature policy.
-	RoutingPolicy routing.GroupRoutingPolicy `json:"routing_policy"`
+	RoutingPolicy accessview.GroupRoutingPolicy `json:"routing_policy"`
 	// ClaudeCodeOnly and ClaudeCodeAllowedClients carry the group's official
 	// Claude Code client restriction and permitted launch surfaces.
 	// ClaudeCodeAllowedClients is serialized without omitempty so an explicit

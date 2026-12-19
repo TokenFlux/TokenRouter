@@ -47,7 +47,7 @@ const (
 	// Silent-refusal values share one identifying code while retaining separate
 	// upstream diagnostic and exhausted-failover messages for their respective consumers.
 	openAISilentRefusalErrorCode       = "openai_silent_refusal"
-	openAISilentRefusalUpstreamMessage = "OpenAI upstream returned an empty completion stream with finish_reason=stop and no usage"
+	OpenAISilentRefusalUpstreamMessage = "OpenAI upstream returned an empty completion stream with finish_reason=stop and no usage"
 	openAISilentRefusalClientMessage   = "Upstream returned an empty completion without usage; no fallback provider was available"
 
 	// Failure stages distinguish execution outcomes from credential acquisition
@@ -140,7 +140,7 @@ func OpenAISilentRefusalErrorBody() []byte {
 		"error": map[string]any{
 			"type":    "upstream_error",
 			"code":    openAISilentRefusalErrorCode,
-			"message": openAISilentRefusalUpstreamMessage,
+			"message": OpenAISilentRefusalUpstreamMessage,
 		},
 	})
 	if err != nil {

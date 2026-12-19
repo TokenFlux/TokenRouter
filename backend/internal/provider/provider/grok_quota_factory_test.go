@@ -19,6 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 	xai "github.com/TokenFlux/TokenRouter/internal/upstream/grok"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // grok_quota_factory_test.go checks billing GETs, active Responses POSTs and
@@ -288,7 +289,7 @@ func TestGrokQuotaServiceProbeUsageStoresNoHeadersState(t *testing.T) {
 	require.NotEmpty(t, result.Snapshot.LastProbeAt)
 	require.Empty(t, result.Snapshot.LastHeadersSeenAt)
 
-	stored, ok := repo.updates[45]["grok_usage_snapshot"].(*xai.QuotaSnapshot)
+	stored, ok := repo.updates[45]["grok_usage_snapshot"].(*usageview.QuotaSnapshot)
 	require.True(t, ok)
 	require.False(t, stored.HeadersObserved)
 	require.Equal(t, http.StatusOK, stored.StatusCode)
@@ -305,7 +306,7 @@ func TestGrokQuotaServiceProbeUsageDoesNotOverwriteSnapshotOnUnauthorized(t *tes
 	t.Parallel()
 
 	provider := healthyGrokQuotaOAuthProvider(44)
-	previous := &xai.QuotaSnapshot{StatusCode: http.StatusOK, HeadersObserved: true}
+	previous := &usageview.QuotaSnapshot{StatusCode: http.StatusOK, HeadersObserved: true}
 	provider.Extra = map[string]any{"grok_usage_snapshot": previous}
 	repo := &grokQuotaProviderRepo{grokQuotaReadStore: &grokQuotaReadStore{
 		providersByID: map[int64]*providercore.Record{provider.ID: provider},
@@ -601,7 +602,7 @@ func TestGrokQuotaServiceBilling403PersistsMediaEligibilitySignal(t *testing.T) 
 	require.Nil(t, result)
 	require.Equal(t, 1, repo.updateCalls)
 	raw := repo.updates[provider.ID][providercore.GrokUsageBillingExtraKey]
-	billing, ok := raw.(*xai.BillingSummary)
+	billing, ok := raw.(*usageview.BillingSummary)
 	require.True(t, ok)
 	require.Equal(t, http.StatusForbidden, billing.StatusCode)
 	require.Equal(t, http.StatusForbidden, billing.WeeklyStatusCode)

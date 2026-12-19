@@ -8,6 +8,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // test_targets.go loads provider records and selects the platform executor for
@@ -58,21 +59,21 @@ func (t *TestTargets) LoadTestTarget(ctx context.Context, request provider.TestR
 		return nil, err
 	}
 	switch value.Platform {
-	case provider.PlatformOpenCode:
+	case capability.PlatformOpenCode:
 		return openCodeTestTarget{executor: t.Native, record: value}, nil
-	case provider.PlatformJev:
+	case capability.PlatformJev:
 		return t.Jev.Target(value), nil
-	case provider.PlatformQoder:
+	case capability.PlatformQoder:
 		return t.Qoder.Target(value), nil
-	case provider.PlatformGemini:
+	case capability.PlatformGemini:
 		return t.Gemini.Target(value), nil
-	case provider.PlatformGrok:
+	case capability.PlatformGrok:
 		return t.Grok.Target(value), nil
-	case provider.PlatformOpenAI:
+	case capability.PlatformOpenAI:
 		return t.OpenAI.Target(value), nil
-	case provider.PlatformKimi, provider.PlatformDeepseek, provider.PlatformZhipu, provider.PlatformMinimax:
+	case capability.PlatformKimi, capability.PlatformDeepseek, capability.PlatformZhipu, capability.PlatformMinimax:
 		return t.Native.Target(value), nil
-	case provider.PlatformAntigravity:
+	case capability.PlatformAntigravity:
 		return t.Antigravity.Target(value), nil
 	default:
 		return t.Anthropic.Target(value), nil
@@ -122,7 +123,7 @@ func resolveProbeType(ctx context.Context, lookup ModelAttributeLookup, value *p
 		return kind, nil
 	}
 	imageProtocol := endpoint
-	if value.Platform == provider.PlatformGrok || (value.Platform == provider.PlatformOpenAI && value.Type == provider.ProviderTypeAPIKey) {
+	if value.Platform == capability.PlatformGrok || (value.Platform == capability.PlatformOpenAI && value.Type == capability.ProviderTypeAPIKey) {
 		imageProtocol = "openai_images_generations"
 	}
 	resolved := modelrules.Resolution{}

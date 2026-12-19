@@ -161,14 +161,6 @@ func StripMessagesRejectedSignatures(
 	return rewritten, changed
 }
 
-// DisableMessagesTopThinkingBytes removes top-level thinking and dependent
-// clear_thinking_20251015 context edits via ordered jsontext members while
-// preserving all other request fields verbatim. Payloads without a top-level
-// thinking member or malformed JSON return body and false.
-func DisableMessagesTopThinkingBytes(body []byte) ([]byte, bool) {
-	return protocol.DisableMessagesThinkingBytes(body)
-}
-
 // rewriteMessagesSignaturePayload executes ordered jsontext message rewriting
 // for either index-scoped retry stripping (matchRejected nil) or selective
 // rejected-digest pre-filtering (matchRejected non-nil).

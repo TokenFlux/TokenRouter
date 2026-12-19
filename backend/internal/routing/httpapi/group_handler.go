@@ -14,7 +14,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	groupdto "github.com/TokenFlux/TokenRouter/internal/routing/httpapi/dto"
+	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
 	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
 
@@ -39,18 +41,18 @@ type CreateGroupRequest struct {
 	// Localization supplies editable display content; when omitted, GroupAdmin
 	// builds source text from Name and Description at the initial content
 	// revision.
-	Localization  *locale.Update[routing.GroupCopy] `json:"localization"`            // localized display content input
-	RoutingPolicy routing.GroupRoutingPolicy        `json:"routing_policy"`          // group model and feature policy
-	Name          string                            `json:"name" binding:"required"` // group business name input
-	Description   string                            `json:"description"`             // group description input
+	Localization  *locale.Update[accessview.GroupCopy] `json:"localization"`            // localized display content input
+	RoutingPolicy accessview.GroupRoutingPolicy        `json:"routing_policy"`          // group model and feature policy
+	Name          string                               `json:"name" binding:"required"` // group business name input
+	Description   string                               `json:"description"`             // group description input
 	// SchedulerType selects basic or advanced scheduling; an empty input is
 	// normalized by GroupAdmin to the basic scheduler.
 	SchedulerType string `json:"scheduler_type" binding:"omitempty,oneof=basic advanced"` // basic or advanced scheduler
 	// AdvancedSchedulerOverrides supplies advanced scheduling values; absent
 	// nested fields inherit corresponding gateway settings when the group uses
 	// advanced scheduling.
-	AdvancedSchedulerOverrides routing.GroupAdvancedSchedulerOverrides `json:"advanced_scheduler_overrides"` // optional advanced scheduling values
-	DisplayBrand               string                                  `json:"display_brand"`                // optional display brand input
+	AdvancedSchedulerOverrides policy.GroupAdvancedSchedulerOverrides `json:"advanced_scheduler_overrides"` // optional advanced scheduling values
+	DisplayBrand               string                                 `json:"display_brand"`                // optional display brand input
 	// SortOrder overrides automatic placement when supplied; omission lets
 	// GroupAdmin choose the next display order within its creation transaction.
 	SortOrder *int `json:"sort_order"` // manual group display order
@@ -140,10 +142,10 @@ type CreateGroupRequest struct {
 	// RequirePrivacySet requests the provider privacy readiness check. OpenAI
 	// and Antigravity use saved privacy flags, while other platforms pass that
 	// check.
-	RequirePrivacySet       bool                                 `json:"require_privacy_set"`       // provider privacy readiness requirement
-	DefaultMappedModel      string                               `json:"default_mapped_model"`      // default mapped model input
-	ModelsListConfig        routing.GroupModelsListConfig        `json:"models_list_config"`        // custom request-model catalog input
-	AvailabilityProbeConfig routing.GroupAvailabilityProbeConfig `json:"availability_probe_config"` // active probe configuration input
+	RequirePrivacySet       bool                                    `json:"require_privacy_set"`       // provider privacy readiness requirement
+	DefaultMappedModel      string                                  `json:"default_mapped_model"`      // default mapped model input
+	ModelsListConfig        accessview.GroupModelsListConfig        `json:"models_list_config"`        // custom request-model catalog input
+	AvailabilityProbeConfig accessview.GroupAvailabilityProbeConfig `json:"availability_probe_config"` // active probe configuration input
 	// RPMLimit supplies each user's allowance within this group. Nonpositive
 	// values disable this group gate; user-group overrides take precedence, and
 	// a positive user-wide RPM allowance still applies independently.
@@ -159,7 +161,7 @@ type CreateGroupRequest struct {
 	MaxReasoningEffortOverLimit string `json:"max_reasoning_effort_over_limit"` // effort ceiling excess action
 	// ReasoningEffortMappings supplies effort rewrites evaluated before the
 	// ceiling, with optional exact, prefix, or suffix request-model conditions.
-	ReasoningEffortMappings []routing.ReasoningEffortMapping `json:"reasoning_effort_mappings"` // model-scoped effort rewrite rules
+	ReasoningEffortMappings []accessview.ReasoningEffortMapping `json:"reasoning_effort_mappings"` // model-scoped effort rewrite rules
 	// CopyProvidersFromGroupIDs names existing source groups whose provider
 	// associations are copied into the new group during the creation
 	// transaction.
@@ -173,8 +175,8 @@ type UpdateGroupRequest struct {
 	// AdvancedSchedulerOverrides, DisplayBrand, SortOrder, RateMultiplier, and
 	// IsExclusive retain stored values when omitted or null. Supplied values are
 	// passed to GroupAdmin for replacement and validation.
-	Localization  *locale.Update[routing.GroupCopy] `json:"localization"`   // localized display content input
-	RoutingPolicy *routing.GroupRoutingPolicy       `json:"routing_policy"` // group model and feature policy
+	Localization  *locale.Update[accessview.GroupCopy] `json:"localization"`   // localized display content input
+	RoutingPolicy *accessview.GroupRoutingPolicy       `json:"routing_policy"` // group model and feature policy
 	// Name replaces the stored business name when nonempty; an empty or omitted
 	// string leaves that name unchanged in GroupAdmin.
 	Name          string  `json:"name"`                                                    // group business name input
@@ -183,9 +185,9 @@ type UpdateGroupRequest struct {
 	// AdvancedSchedulerOverrides retains the stored overrides when nil; an empty
 	// object clears per-group overrides so advanced fields inherit gateway
 	// settings.
-	AdvancedSchedulerOverrides *routing.GroupAdvancedSchedulerOverrides `json:"advanced_scheduler_overrides"` // optional advanced scheduling values
-	DisplayBrand               *string                                  `json:"display_brand"`                // optional display brand input
-	SortOrder                  *int                                     `json:"sort_order"`                   // manual group display order
+	AdvancedSchedulerOverrides *policy.GroupAdvancedSchedulerOverrides `json:"advanced_scheduler_overrides"` // optional advanced scheduling values
+	DisplayBrand               *string                                 `json:"display_brand"`                // optional display brand input
+	SortOrder                  *int                                    `json:"sort_order"`                   // manual group display order
 	// RateMultiplier is passed to GroupAdmin, which requires a positive value
 	// before storing the group or its provider bindings.
 	RateMultiplier *float64 `json:"rate_multiplier"` // user price scaling factor
@@ -284,11 +286,11 @@ type UpdateGroupRequest struct {
 	// ModelsListConfig retains the stored custom list when nil. Supplied lists
 	// are normalized, and an empty or disabled list leaves model candidates
 	// unfiltered by this setting.
-	ModelsListConfig *routing.GroupModelsListConfig `json:"models_list_config"` // custom request-model catalog input
+	ModelsListConfig *accessview.GroupModelsListConfig `json:"models_list_config"` // custom request-model catalog input
 	// AvailabilityProbeConfig retains stored probe settings when nil; a supplied
 	// disabled configuration normalizes to a zero value, clearing its stored
 	// probe details.
-	AvailabilityProbeConfig *routing.GroupAvailabilityProbeConfig `json:"availability_probe_config"` // active probe configuration input
+	AvailabilityProbeConfig *accessview.GroupAvailabilityProbeConfig `json:"availability_probe_config"` // active probe configuration input
 	// RPMLimit retains the stored per-user group allowance when nil. A
 	// nonpositive value disables this group gate; user-group overrides take
 	// precedence, and a positive user-wide allowance remains independently
@@ -305,7 +307,7 @@ type UpdateGroupRequest struct {
 	MaxReasoningEffortOverLimit *string `json:"max_reasoning_effort_over_limit"` // effort ceiling excess action
 	// ReasoningEffortMappings retains stored rules when nil; a supplied empty
 	// array clears them and a nonempty array replaces the entire mapping list.
-	ReasoningEffortMappings *[]routing.ReasoningEffortMapping `json:"reasoning_effort_mappings"` // model-scoped effort rewrite rules
+	ReasoningEffortMappings *[]accessview.ReasoningEffortMapping `json:"reasoning_effort_mappings"` // model-scoped effort rewrite rules
 	// CopyProvidersFromGroupIDs replaces current provider bindings when nonempty
 	// by copying associations from the named groups; an empty list leaves
 	// current bindings unchanged.

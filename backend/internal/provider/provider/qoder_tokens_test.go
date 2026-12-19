@@ -71,7 +71,7 @@ type qoderInvalidationCache struct {
 // least 80 percent accepted outcomes, including recognized
 // generation-invalidation errors.
 func TestQoderTokenProviderConcurrent(t *testing.T) {
-	tokenSource := &QoderTokenProvider{Core: &qoderSessionState{Sessions: make(map[int64]qoderSessionCacheEntry)}}
+	tokenSource := &QoderTokenProvider{Core: &providercore.QoderSessions[*qoder.SessionContext]{Sessions: make(map[int64]providercore.QoderSessionCacheEntry[*qoder.SessionContext])}}
 
 	provider := &providercore.Record{
 		ID:       12345,
@@ -157,7 +157,7 @@ func TestQoderTokenProviderConcurrent(t *testing.T) {
 // panic; read errors are discarded, so the case does not assert per-call
 // session success.
 func TestQoderTokenProviderInvalidateRace(t *testing.T) {
-	tokenSource := &QoderTokenProvider{Core: &qoderSessionState{Sessions: make(map[int64]qoderSessionCacheEntry)}}
+	tokenSource := &QoderTokenProvider{Core: &providercore.QoderSessions[*qoder.SessionContext]{Sessions: make(map[int64]providercore.QoderSessionCacheEntry[*qoder.SessionContext])}}
 
 	provider := &providercore.Record{
 		ID:       999,
