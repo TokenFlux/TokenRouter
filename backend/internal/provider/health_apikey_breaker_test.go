@@ -142,7 +142,7 @@ func TestOpenAIAPIKeyHealthBreakerTripsPersistedAndRuntimeState(t *testing.T) {
 
 	require.True(t, svc.ApplyAPIKeyHealthFailure(context.Background(), provider, http.StatusBadGateway, []byte(`{"error":"upstream"}`), true))
 	require.Equal(t, 1, cache.recordCalls)
-	require.Equal(t, 1, cache.setCalls)
+	require.Zero(t, cache.setCalls)
 	require.Equal(t, 1, repo.setCalls)
 	require.Equal(t, 1, blocker.calls)
 	require.NotNil(t, provider.TempUnschedulableUntil)

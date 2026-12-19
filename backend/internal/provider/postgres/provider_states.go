@@ -134,17 +134,19 @@ func (r *ProviderStore) SetError(ctx context.Context, id int64, errorMsg string)
 	return nil
 }
 
-// ClearError writes active status and an empty error message before
-// attempting its notification. The stored scheduling switch and health
-// windows remain unchanged, zero affected rows succeed, and notification
-// errors are observed before current snapshot synchronization.
+// ClearError transitions a provider from error status to active with an empty
+// error message before attempting its notification. Non-error rows (including
+// disabled providers) are left unchanged with no event emitted. The stored
+// scheduling switch and health windows remain unchanged, zero affected rows
+// succeed, and notification errors are observed before current snapshot
+// synchronization.
 func (r *ProviderStore) ClearError(ctx context.Context, id int64) error {
-	_, err := r.client.Provider.Update().
-		Where(dbprovider.IDEQ(id)).
+	updated, err := r.client.Provider.Update().
+		Where(dbprovider.IDEQ(id), dbprovider.StatusEQ(acctcore.StatusError)).
 		SetStatus(acctcore.StatusActive).
 		SetErrorMessage("").
 		Save(ctx)
-	if err != nil {
+	if err != nil || updated == 0 {
 		return err
 	}
 	// The active status does not restore the scheduling switch; a complete change

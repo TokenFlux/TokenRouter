@@ -79,12 +79,10 @@ type AntigravityTokenOptions struct {
 	// credential assignment in place and requires Warn for its diagnostic.
 	Persist func(context.Context, *Record, map[string]any) error
 	// SetTempUnschedulable optionally persists request refresh failure as a pause.
-	// Its absence skips pause handling; failure prevents the following cache
-	// publication.
+	// Its absence skips pause handling.
 	SetTempUnschedulable func(context.Context, int64, time.Time, string) error
-	// TempUnschedCache optionally publishes a successfully stored pause
-	// synchronously.
-	// A cache error is logged while the durable scheduling pause remains in place.
+	// TempUnschedCache is deprecated and ignored because temporary pauses are no
+	// longer mirrored in Redis. Retained temporarily for Wire compatibility.
 	TempUnschedCache TempUnschedCache
 	// Warn reports persistence and pause failures; Debug reports stale-version
 	// replacement. Both callbacks are required whenever their respective branch
@@ -307,22 +305,6 @@ func (p *AntigravityTokenState) markTempUnschedulable(provider *Record, refreshE
 		"until", until.Format(time.RFC3339),
 		"reason", reason,
 	)
-	// Publish cache state only after durable pause success. A failed cache
-	// update retains that stored pause and leaves later readers to their normal
-	// fallback.
-	if options.TempUnschedCache != nil {
-		state := &TempUnschedState{
-			UntilUnix:       until.Unix(),
-			TriggeredAtUnix: now.Unix(),
-			ErrorMessage:    reason,
-		}
-		if err := options.TempUnschedCache.SetTempUnsched(bgCtx, provider.ID, state); err != nil {
-			options.Warn("antigravity_token_provider.temp_unsched_cache_set_failed",
-				"provider_id", provider.ID,
-				"error", err,
-			)
-		}
-	}
 }
 
 // markBackfillAttempted stores the row discovery time in the shared cooldown

@@ -147,6 +147,10 @@ type (
 		// cleanup calls succeed. Nil skips that process-local action while storage
 		// cleanup still runs.
 		RuntimeBlocker RuntimeUnblocker
+		// Recovery optionally supplies the shared RecoveryService used by
+		// ClearProviderError and ClearManagedRefreshError. When nil, Admin builds a
+		// store-backed RecoveryService from providerRepo and RuntimeBlocker.
+		Recovery *RecoveryService
 	}
 )
 

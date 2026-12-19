@@ -12,11 +12,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
-// Temporary suspension keeps its longest deadline, while OpenAI API Key
-// failures count events within a sliding time window. These isolated Redis
-// cases cover temp_unsched_cache.go, including expired input, replacement
-// expiry, malformed JSON, repeated deletion, and threshold observations
-// before and after old failures age out.
+// OpenAI API Key failures count events within a sliding Redis window, while
+// the retired TempUnschedCache methods are no-ops that perform no Redis I/O.
+// These isolated Redis cases cover temp_unsched_cache.go.
 
 // newTempUnschedCacheTest returns a suspension adapter, client, and isolated
 // miniredis server for one test. The test owns those handles; cleanup closes
@@ -38,111 +36,10 @@ func newTempUnschedCacheTest(t *testing.T) (provider.TempUnschedCache, *redis.Cl
 	return NewTempUnschedCache(client), client, server
 }
 
-// TestTempUnschedCacheShorterStateDoesNotReplaceLongerState writes a longer
-// suspension followed by a shorter one carrying different error details.
-// Reading returns the entire longer observation, protecting metadata as well
-// as its deadline.
-func TestTempUnschedCacheShorterStateDoesNotReplaceLongerState(t *testing.T) {
-	cache, _, _ := newTempUnschedCacheTest(t)
-	ctx := context.Background()
-	now := time.Now().Unix()
-	longer := &provider.TempUnschedState{
-		UntilUnix:       now + 300,
-		TriggeredAtUnix: now,
-		StatusCode:      429,
-		MatchedKeyword:  "rate limit",
-		RuleIndex:       1,
-		ErrorMessage:    "longer state",
-	}
-	shorter := &provider.TempUnschedState{
-		UntilUnix:       now + 120,
-		TriggeredAtUnix: now + 1,
-		StatusCode:      503,
-		MatchedKeyword:  "overloaded",
-		RuleIndex:       2,
-		ErrorMessage:    "shorter state",
-	}
-
-	require.NoError(t, cache.SetTempUnsched(ctx, 101, longer))
-	require.NoError(t, cache.SetTempUnsched(ctx, 101, shorter))
-
-	got, err := cache.GetTempUnsched(ctx, 101)
-	require.NoError(t, err)
-	require.Equal(t, longer, got)
-}
-
-// TestTempUnschedCacheLongerStateExtendsExpiry replaces a short suspension
-// with a longer observation and advances Redis beyond the former lifetime.
-// The replacement still reads back with its complete metadata.
-func TestTempUnschedCacheLongerStateExtendsExpiry(t *testing.T) {
-	cache, _, server := newTempUnschedCacheTest(t)
-	ctx := context.Background()
-	now := time.Now().Unix()
-	shorter := &provider.TempUnschedState{
-		UntilUnix:       now + 120,
-		TriggeredAtUnix: now,
-		StatusCode:      429,
-		ErrorMessage:    "shorter state",
-	}
-	longer := &provider.TempUnschedState{
-		UntilUnix:       now + 300,
-		TriggeredAtUnix: now + 1,
-		StatusCode:      503,
-		ErrorMessage:    "longer state",
-	}
-
-	require.NoError(t, cache.SetTempUnsched(ctx, 102, shorter))
-	require.NoError(t, cache.SetTempUnsched(ctx, 102, longer))
-
-	// Advance past the short key lifetime while remaining inside the longer one,
-	// checking that replacing state also makes its later deadline survive Redis expiry.
-	server.FastForward(150 * time.Second)
-
-	got, err := cache.GetTempUnsched(ctx, 102)
-	require.NoError(t, err)
-	require.Equal(t, longer, got)
-}
-
-// TestTempUnschedCacheExpiredStateIsNotStored supplies a suspension whose
-// deadline is already behind the application clock. The write succeeds as an
-// ignored observation and a subsequent read returns nil.
-func TestTempUnschedCacheExpiredStateIsNotStored(t *testing.T) {
-	cache, _, _ := newTempUnschedCacheTest(t)
-	ctx := context.Background()
-	expired := &provider.TempUnschedState{
-		UntilUnix:       time.Now().Add(-time.Minute).Unix(),
-		TriggeredAtUnix: time.Now().Add(-2 * time.Minute).Unix(),
-		StatusCode:      429,
-		ErrorMessage:    "expired state",
-	}
-
-	require.NoError(t, cache.SetTempUnsched(ctx, 103, expired))
-
-	got, err := cache.GetTempUnsched(ctx, 103)
-	require.NoError(t, err)
-	require.Nil(t, got)
-}
-
-// TestTempUnschedCacheMalformedStateReturnsClearError inserts invalid JSON
-// under a provider's suspension key. Reading returns no state and identifies
-// decoding in its error, protecting callers from treating corrupt data as
-// absence.
-func TestTempUnschedCacheMalformedStateReturnsClearError(t *testing.T) {
+// TestTempUnschedCacheMethodsAreNoOps checks that the retired suspension
+// methods return nil without reading, writing, or deleting Redis keys.
+func TestTempUnschedCacheMethodsAreNoOps(t *testing.T) {
 	cache, client, _ := newTempUnschedCacheTest(t)
-	ctx := context.Background()
-	require.NoError(t, client.Set(ctx, tempUnschedPrefix+"104", "{invalid-json", time.Minute).Err())
-
-	got, err := cache.GetTempUnsched(ctx, 104)
-
-	require.Nil(t, got)
-	require.ErrorContains(t, err, "unmarshal state")
-}
-
-// TestTempUnschedCacheDeleteIsIdempotent saves a live suspension and deletes
-// the same key twice. Both deletions succeed, and the final read confirms the
-// state remains absent.
-func TestTempUnschedCacheDeleteIsIdempotent(t *testing.T) {
-	cache, _, _ := newTempUnschedCacheTest(t)
 	ctx := context.Background()
 	state := &provider.TempUnschedState{
 		UntilUnix:       time.Now().Add(5 * time.Minute).Unix(),
@@ -151,13 +48,15 @@ func TestTempUnschedCacheDeleteIsIdempotent(t *testing.T) {
 		ErrorMessage:    "temporary state",
 	}
 
-	require.NoError(t, cache.SetTempUnsched(ctx, 105, state))
-	require.NoError(t, cache.DeleteTempUnsched(ctx, 105))
-	require.NoError(t, cache.DeleteTempUnsched(ctx, 105))
+	require.NoError(t, cache.SetTempUnsched(ctx, 101, state))
+	require.Zero(t, client.Exists(ctx, "temp_unsched:provider:101").Val())
 
-	got, err := cache.GetTempUnsched(ctx, 105)
+	require.NoError(t, client.Set(ctx, "temp_unsched:provider:101", "{invalid-json", time.Minute).Err())
+	got, err := cache.GetTempUnsched(ctx, 101)
 	require.NoError(t, err)
 	require.Nil(t, got)
+	require.NoError(t, cache.DeleteTempUnsched(ctx, 101))
+	require.EqualValues(t, 1, client.Exists(ctx, "temp_unsched:provider:101").Val())
 }
 
 // TestOpenAIAPIKeyHealthCacheTripsWithinRollingWindow records three failures

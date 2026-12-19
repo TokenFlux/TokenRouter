@@ -91,38 +91,34 @@ func (s *Admin) DeleteProvider(ctx context.Context, id int64) error {
 	return s.providerRepo.Delete(ctx, id)
 }
 
-// ClearProviderError clears error status, global rate limits, Antigravity
-// scopes, model limits, and temporary unschedulability in that order. It stops
-// at the first storage error. The updates are separate calls whose transaction
-// completion belongs to the supplied store, so earlier steps can remain applied
-// after a later failure.
+// ClearProviderError delegates recovery to RecoveryService so error cleanup
+// requires StatusError (never reactivating disabled providers), clears observed
+// runtime health windows, resets failure counters when configured, and removes
+// the process scheduling block once before reloading the record.
 //
-// The optional runtime scheduling block is removed after every storage cleanup
-// succeeds. Keeping that step last prevents an incomplete reset from releasing
-// the process block. The final lookup can fail after cleanup has completed.
+// Earlier storage steps remain applied if a later step fails. The final lookup
+// can also fail after cleanup has completed.
 func (s *Admin) ClearProviderError(ctx context.Context, id int64) (*Record, error) {
-	// Finish the separate storage cleanup calls before releasing the process
-	// scheduling block. A later error stops this sequence while earlier calls
-	// remain governed by the store's transaction ownership.
-	if err := s.providerRepo.ClearError(ctx, id); err != nil {
+	if _, err := s.recoveryService().RecoverProviderState(ctx, id, ProviderRecoveryOptions{}); err != nil {
 		return nil, err
-	}
-	if err := s.providerRepo.ClearRateLimit(ctx, id); err != nil {
-		return nil, err
-	}
-	if err := s.providerRepo.ClearAntigravityQuotaScopes(ctx, id); err != nil {
-		return nil, err
-	}
-	if err := s.providerRepo.ClearModelRateLimits(ctx, id); err != nil {
-		return nil, err
-	}
-	if err := s.providerRepo.ClearTempUnschedulable(ctx, id); err != nil {
-		return nil, err
-	}
-	if s.options.RuntimeBlocker != nil {
-		s.options.RuntimeBlocker.ClearProviderSchedulingBlock(id)
 	}
 	return s.providerRepo.GetByID(ctx, id)
+}
+
+// recoveryService returns the configured shared RecoveryService or builds a
+// store-backed instance carrying the optional RuntimeBlocker.
+func (s *Admin) recoveryService() *RecoveryService {
+	if s.options.Recovery != nil {
+		return s.options.Recovery
+	}
+	options := RecoveryOptions{}
+	if s.options.RuntimeBlocker != nil {
+		options.ClearSchedulingBlock = s.options.RuntimeBlocker.ClearProviderSchedulingBlock
+		if fenced, ok := s.options.RuntimeBlocker.(ManagedRecoveryUnblocker); ok {
+			options.ManagedUnblocker = fenced
+		}
+	}
+	return NewRecoveryService(s.providerRepo, nil, options)
 }
 
 // SetProviderSchedulable writes the administrator's scheduling switch and

@@ -168,18 +168,18 @@ func (v ManagedRecoveryVersion) Matches(value *Record) bool {
 
 // ClearManagedRefreshError attempts ordered conditional cleanup for an errored
 // Antigravity missing-project record. Other or nil records return false without
-// work. The conditional writer is required; a configured RuntimeBlocker also
-// supplies the fence methods. Missing required capabilities return
-// ErrManagedRecoveryUnavailable before primary cleanup begins.
+// work. The conditional writer is required; missing ManagedRecoveryWriter
+// support returns ErrManagedRecoveryUnavailable before primary cleanup begins.
 //
-// Capture the runtime fence, apply five steps and advance expectation only
-// after each true result. Cancellation, error or conflict stops later steps
-// while earlier successful production writes may remain. A final matching read
-// then admits conditional runtime clearing when a blocker is configured;
-// mismatch or changed generation returns false. Completion true confirms that
-// final decision. A nonnil record returned with false comes from the final read
-// after primary cleanup and can expose later changes.
-func (s *Admin) ClearManagedRefreshError(ctx context.Context, value *Record) (*Record, bool, error) {
+// Capture the optional runtime fence, apply five steps and advance expectation
+// only after each true result. Cancellation, error or conflict stops later
+// steps while earlier successful production writes may remain. A final matching
+// read then admits conditional runtime clearing when a ManagedUnblocker is
+// configured; mismatch or changed generation returns false. On completion,
+// configured failure counters are reset once before returning true. A nonnil
+// record returned with false comes from the final read after primary cleanup
+// and can expose later changes.
+func (s *RecoveryService) ClearManagedRefreshError(ctx context.Context, value *Record) (*Record, bool, error) {
 	if value == nil || value.Platform != PlatformAntigravity || value.Status != StatusError || !strings.Contains(value.ErrorMessage, "missing_project_id:") {
 		return nil, false, nil
 	}
@@ -187,13 +187,9 @@ func (s *Admin) ClearManagedRefreshError(ctx context.Context, value *Record) (*R
 	if !ok {
 		return nil, false, ErrManagedRecoveryUnavailable
 	}
-	var blocker ManagedRecoveryUnblocker
+	blocker := s.options.ManagedUnblocker
 	var fence uint64
-	if s.options.RuntimeBlocker != nil {
-		blocker, ok = s.options.RuntimeBlocker.(ManagedRecoveryUnblocker)
-		if !ok {
-			return nil, false, ErrManagedRecoveryUnavailable
-		}
+	if blocker != nil {
 		fence = blocker.ManagedRecoveryFence(value.ID)
 	}
 	// Apply each conditional step against the state left by its predecessor.
@@ -220,5 +216,20 @@ func (s *Admin) ClearManagedRefreshError(ctx context.Context, value *Record) (*R
 	if blocker != nil && !blocker.ClearProviderSchedulingBlockIfFence(value.ID, fence) {
 		return current, false, nil
 	}
+	s.resetCounter(ctx, value.ID)
 	return current, true, nil
+}
+
+// ClearManagedRefreshError delegates Antigravity missing-project conditional
+// recovery to RecoveryService after confirming any configured RuntimeBlocker
+// supplies fenced cleanup.
+func (s *Admin) ClearManagedRefreshError(ctx context.Context, value *Record) (*Record, bool, error) {
+	if value == nil || value.Platform != PlatformAntigravity || value.Status != StatusError || !strings.Contains(value.ErrorMessage, "missing_project_id:") {
+		return nil, false, nil
+	}
+	recovery := s.recoveryService()
+	if s.options.RuntimeBlocker != nil && recovery.options.ManagedUnblocker == nil {
+		return nil, false, ErrManagedRecoveryUnavailable
+	}
+	return recovery.ClearManagedRefreshError(ctx, value)
 }

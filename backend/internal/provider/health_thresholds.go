@@ -92,14 +92,6 @@ func (s *HealthService) ApplyProviderSchedulingThreshold(ctx context.Context, pr
 			"used_percent", decision.UsedPercent,
 			"until", decision.Until.UTC(),
 			"error", err)
-	} else if s.tempUnschedCache != nil {
-		// Cache the structured state after a successful store call. Cache failures
-		// are diagnostic only and leave the record and runtime pause already applied.
-		if state := tempUnschedStateFromStoredReason(reason, decision.Until.Unix()); state != nil {
-			if err := s.tempUnschedCache.SetTempUnsched(ctx, provider.ID, state); err != nil {
-				s.options.Warn("provider_scheduling_threshold_cache_set_failed", "provider_id", provider.ID, "error", err)
-			}
-		}
 	}
 
 	s.options.Info("provider_scheduling_threshold_temp_unschedulable",

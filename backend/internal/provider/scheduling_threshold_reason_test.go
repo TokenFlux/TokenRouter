@@ -36,40 +36,6 @@ func TestIsProviderSchedulingThresholdReason(t *testing.T) {
 	require.False(t, IsProviderSchedulingThresholdReason("plain text reason"))
 }
 
-// TestTempUnschedStateFromStoredReason_EmptyReasonUsesFallbackErrorMessage
-// restores state from whitespace and a storage deadline. It verifies the
-// state retains that deadline and supplies the built-in temporary-block
-// message.
-func TestTempUnschedStateFromStoredReason_EmptyReasonUsesFallbackErrorMessage(t *testing.T) {
-	state := tempUnschedStateFromStoredReason(" \n ", 1735689600)
-
-	require.NotNil(t, state)
-	require.Equal(t, int64(1735689600), state.UntilUnix)
-	require.Equal(t, defaultTempUnschedReasonErrorMessage, state.ErrorMessage)
-}
-
-// TestTempUnschedStateFromStoredReason_MissingRuleIndexIsSystemRule decodes a
-// stored message whose JSON omits rule_index. It verifies the initialized
-// minus-one sentinel remains selected for the system rule.
-func TestTempUnschedStateFromStoredReason_MissingRuleIndexIsSystemRule(t *testing.T) {
-	state := tempUnschedStateFromStoredReason(`{"error_message":"system cooldown"}`, 123)
-	require.Equal(t, -1, state.RuleIndex)
-}
-
-// TestTempUnschedStateFromStoredReason_SchedulingThresholdJSONWithoutMessageUsesThresholdFallback
-// restores a recognized source payload with no readable text. It verifies the
-// threshold-specific message and the storage-provided deadline remain
-// available.
-func TestTempUnschedStateFromStoredReason_SchedulingThresholdJSONWithoutMessageUsesThresholdFallback(t *testing.T) {
-	raw := `{"source":"` + ProviderSchedulingThresholdReasonSource + `"}`
-
-	state := tempUnschedStateFromStoredReason(raw, 1735689600)
-
-	require.NotNil(t, state)
-	require.Equal(t, int64(1735689600), state.UntilUnix)
-	require.Equal(t, defaultProviderSchedulingThresholdErrorMessage, state.ErrorMessage)
-}
-
 // TestBuildDetailedProviderSchedulingThresholdReason_IncludesReadableFields
 // builds a weekly OpenAI reason at fixed trigger and reset times. It verifies
 // source, window, percentages, Unix timestamps, and readable percentage

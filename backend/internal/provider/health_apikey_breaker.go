@@ -120,14 +120,6 @@ func (s *HealthService) ApplyAPIKeyHealthFailure(ctx context.Context, provider *
 		provider.TempUnschedulableReason = reason
 	}
 	s.notifyProviderSchedulingBlocked(provider, until, OpenAIAPIKeyHealthBreakerReason)
-	// A cache write follows successful storage and runtime notification. Its
-	// failure leaves those completed effects in place and remains a diagnostic
-	// rather than changing the handled result.
-	if s.tempUnschedCache != nil {
-		if err := s.tempUnschedCache.SetTempUnsched(persistCtx, provider.ID, state); err != nil {
-			s.options.APIKeyHealthWarn("openai.apikey_health_breaker_cache_failed", "provider_id", provider.ID, "error", err)
-		}
-	}
 	s.options.APIKeyHealthWarn("openai.apikey_health_breaker_tripped",
 		"provider_id", provider.ID,
 		"failure_count", count,

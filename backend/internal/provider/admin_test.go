@@ -161,6 +161,39 @@ func TestAdminService_ClearProviderError_AlsoClearsRecoverableRuntimeState(t *te
 	require.Equal(t, []int64{31}, blocker.clearedIDs)
 }
 
+// TestAdminService_ClearProviderError_DoesNotActivateDisabledAndResetsCounter
+// verifies that Admin.ClearProviderError delegates through RecoveryService:
+// disabled providers are never reactivated, and configured counters reset once
+// when an error provider is recovered.
+func TestAdminService_ClearProviderError_DoesNotActivateDisabledAndResetsCounter(t *testing.T) {
+	disabledRepo := &providerRepoStubForClearProviderError{
+		provider: &Record{ID: 32, Status: StatusDisabled, ErrorMessage: "manual disable"},
+	}
+	var resetIDs []int64
+	disabledRecovery := NewRecoveryService(disabledRepo, nil, RecoveryOptions{
+		ResetCounter: func(_ context.Context, id int64) { resetIDs = append(resetIDs, id) },
+	})
+	disabledSvc := NewAdmin(disabledRepo, AdminOptions{Recovery: disabledRecovery})
+	got, err := disabledSvc.ClearProviderError(context.Background(), 32)
+	require.NoError(t, err)
+	require.Equal(t, StatusDisabled, got.Status)
+	require.Zero(t, disabledRepo.clearErrorCalls)
+	require.Empty(t, resetIDs)
+
+	errRepo := &providerRepoStubForClearProviderError{
+		provider: &Record{ID: 33, Status: StatusError, ErrorMessage: "boom"},
+	}
+	errRecovery := NewRecoveryService(errRepo, nil, RecoveryOptions{
+		ResetCounter: func(_ context.Context, id int64) { resetIDs = append(resetIDs, id) },
+	})
+	errSvc := NewAdmin(errRepo, AdminOptions{Recovery: errRecovery})
+	got, err = errSvc.ClearProviderError(context.Background(), 33)
+	require.NoError(t, err)
+	require.Equal(t, StatusActive, got.Status)
+	require.Equal(t, 1, errRepo.clearErrorCalls)
+	require.Equal(t, []int64{33}, resetIDs)
+}
+
 // ClearProviderSchedulingBlock records the provider ID unblocked after storage
 // recovery calls finish.
 func (r *adminClearErrorRuntimeBlockRecorder) ClearProviderSchedulingBlock(id int64) {

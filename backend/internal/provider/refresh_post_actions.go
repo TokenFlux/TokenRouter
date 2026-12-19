@@ -51,7 +51,9 @@ type RefreshPostActions struct {
 	// disables SyncProvider on a health comparison conflict while retaining Invalidate,
 	// so an observed stale record cannot overwrite a newer scheduling snapshot.
 	Invalidate, SyncProvider func(context.Context, *Record) error
-	// optional runtime pause deletion
+	// DeleteCooldown is deprecated and ignored because temporary-pause state is
+	// no longer mirrored in Redis. Retained temporarily for Wire/caller
+	// compatibility until Wave 2 removes it from internal/app.
 	DeleteCooldown func(context.Context, int64) error
 	// ClearBlock is callable after a matched health clear. NeedsReauth and
 	// ClearReauth are callable when the Grok follow-up reaches them; the predicate
@@ -114,14 +116,6 @@ func (s *RefreshPostActions) Run(ctx context.Context, provider *Record) {
 			s.ClearBlock(provider.ID)
 		} else {
 			changed = true
-		}
-		// Distinguish a comparison conflict from storage failure: the conflict
-		// protects newer runtime cache state, while a write error still permits
-		// the existing best-effort deletion path for the observed pause.
-		if (applied || clearErr != nil) && s.DeleteCooldown != nil {
-			if err := s.DeleteCooldown(ctx, provider.ID); err != nil {
-				s.Warn("token_refresh.clear_temp_unsched_cache_failed", "provider_id", provider.ID, "error", err)
-			}
 		}
 	}
 	// A comparison conflict means this exchanged record is stale for publication.

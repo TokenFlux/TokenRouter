@@ -1124,8 +1124,8 @@ func TestTokenRefreshService_RefreshWithRetry_ClearsTempUnschedulable(t *testing
 	err := service.Attempts.Run(context.Background(), provider, refresher, refresher, time.Hour, nil)
 	require.NoError(t, err)
 	require.Equal(t, 1, repo.updateCalls)
-	require.Equal(t, 1, repo.clearTempCalls)   // database suspension clear requested
-	require.Equal(t, 1, tempCache.deleteCalls) // cached suspension deletion requested
+	require.Equal(t, 1, repo.clearTempCalls) // database suspension clear requested
+	require.Zero(t, tempCache.deleteCalls)   // retired shadow cache is untouched
 }
 
 // TestTokenRefreshService_RefreshWithRetry_NonRetryableErrorAllPlatforms
