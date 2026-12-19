@@ -201,4 +201,13 @@ func TestGrokLoopEligibilityAndCancellationBudgets(t *testing.T) {
 	Run(context.Background(), GenerationRequest{Operation: capability.GenerateVideo}, p)
 	require.Zero(t, p.selected)
 	require.Nil(t, p.terminal)
+
+	// Image generation runs with CheckEligibility enabled also exclude ineligible
+	// candidates before acquisition without reporting a failure.
+	p = &generationStub{rejected: true}
+	Run(context.Background(), GenerationRequest{Operation: capability.GenerateImage, CheckEligibility: true, MaxSwitches: 0}, p)
+	require.Equal(t, 1, p.selected)
+	require.Zero(t, p.acquired)
+	require.Empty(t, p.reports)
+	require.Equal(t, "ineligible", p.terminal.Stage)
 }

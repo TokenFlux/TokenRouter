@@ -781,9 +781,10 @@ func shouldFailoverGeminiHTTP(status int) bool {
 		status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500
 }
 
-// executeGrokAttempt checks Grok media eligibility and runs one xAI image
-// generation or edit exchange via grok.MediaExecutor, applying GrokHealth,
-// content-policy classification, and ErrorPassthroughService rules.
+// executeGrokAttempt runs one xAI image generation or edit exchange via
+// grok.MediaExecutor, applying GrokHealth, content-policy classification, and
+// ErrorPassthroughService rules. Eligibility is checked ahead of dispatch via
+// GenerationEligible.
 func (d *Dependencies) executeGrokAttempt(
 	ctx context.Context,
 	target *gatewayprovider.ExecutionProvider,
@@ -793,16 +794,6 @@ func (d *Dependencies) executeGrokAttempt(
 	upstreamModel := a.model
 	if d == nil || d.Credentials == nil || d.Transport == nil {
 		diag.TerminalErr = creative.CreativeNonRetryableError("grok image execution dependencies are not configured")
-		return diag
-	}
-	eligible, reason, probeErr := gatewayprovider.CheckGrokMediaEligibility(ctx, target, d.GrokProber)
-	if !eligible && (d.GrokProber != nil || reason != "billing_probe_unavailable") {
-		diag.RawMessage = reason
-		if probeErr != nil {
-			diag.RawMessage = logredact.SanitizeUpstreamQueries(probeErr.Error())
-		}
-		diag.Retryable = true
-		diag.FailoverErr = &failover.UpstreamFailoverError{StatusCode: http.StatusServiceUnavailable}
 		return diag
 	}
 

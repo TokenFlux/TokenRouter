@@ -125,9 +125,10 @@ func (d *Dependencies) Execute(
 		op = capability.EditImage
 	}
 	gatewaygeneration.Run(ctx, gatewaygeneration.GenerationRequest{
-		Operation:      op,
-		MaxSwitches:    maxSwitches,
-		RoutingStarted: time.Now(),
+		Operation:        op,
+		CheckEligibility: true,
+		MaxSwitches:      maxSwitches,
+		RoutingStarted:   time.Now(),
 	}, session)
 
 	if session.completedResult != nil {
@@ -234,12 +235,25 @@ func (s *runSession) SelectGeneration(ctx context.Context, excluded map[int64]st
 // installed by SelectGeneration.
 func (s *runSession) ActivateGeneration(_ gatewaygeneration.GenerationSelection) {}
 
-// GenerationEligible checks Grok quota eligibility when invoked by Grok loops.
+// GenerationEligible checks Grok media eligibility before dispatch and releases
+// the pre-acquired provider slot when the candidate is rejected, avoiding a
+// downstream 503 failover penalty that would pollute scheduler EWMA.
 func (s *runSession) GenerationEligible(ctx context.Context, _ gatewaygeneration.GenerationSelection) (bool, string, error) {
 	if s.currentSel == nil || s.currentSel.Provider == nil {
 		return false, "missing_provider", nil
 	}
-	return gatewayprovider.CheckGrokMediaEligibility(ctx, s.currentSel.Provider, s.runner.GrokProber)
+	if !s.currentSel.Provider.View().IsGrok() {
+		return true, "", nil
+	}
+	eligible, reason, err := gatewayprovider.CheckGrokMediaEligibility(ctx, s.currentSel.Provider, s.runner.GrokProber)
+	if !eligible && s.runner.GrokProber == nil && reason == "billing_probe_unavailable" {
+		return true, "", nil
+	}
+	if !eligible && s.currentRel != nil {
+		s.currentRel()
+		s.currentRel = nil
+	}
+	return eligible, reason, err
 }
 
 // AcquireGeneration hands the already-acquired provider slot release callback to

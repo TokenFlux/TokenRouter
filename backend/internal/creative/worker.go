@@ -522,7 +522,7 @@ func (w *CreativeRunWorker) Process(ctx context.Context, runID string) (Creative
 		// pre-execution result loss and release through Results so an absent or
 		// malformed payload does not trigger an upstream call with
 		// incomplete input.
-		if markErr := w.service.MarkResultLost(ctx, runID, false); markErr != nil {
+		if markErr := w.service.MarkResultLost(ctx, runID); markErr != nil {
 			w.warn("creative.worker_mark_result_lost_failed",
 				"run_id", runID,
 				"error", markErr,
@@ -545,7 +545,7 @@ func (w *CreativeRunWorker) Process(ctx context.Context, runID string) (Creative
 				// This branch discards result-loss recovery
 				// errors, so that queue decision
 				// does not confirm the metadata transition succeeded.
-				_ = w.service.MarkResultLost(ctx, runID, false)
+				_ = w.service.MarkResultLost(ctx, runID)
 				return CreativeProcessResult{Terminal: true}, nil
 			}
 			return CreativeProcessResult{}, err

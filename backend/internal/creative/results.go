@@ -55,7 +55,7 @@ const (
 
 // ErrCreativeSettlementProviderMissing rejects settlement when the run lacks a
 // positive provider identity needed to attribute generated work and usage.
-var ErrCreativeSettlementProviderMissing = apperror.BadRequest("BATCH_IMAGE_SETTLEMENT_MISSING_PROVIDER_ID", "batch image settlement provider id is missing")
+var ErrCreativeSettlementProviderMissing = apperror.BadRequest("CREATIVE_SETTLEMENT_MISSING_PROVIDER_ID", "creative settlement provider id is missing")
 
 // Results advances provider outcomes, funds recovery, usage submission, and
 // terminal transient cleanup.
@@ -331,7 +331,7 @@ func (s *Results) ReconcileCreativeProvision(ctx context.Context, run *CreativeR
 		if errors.Is(err, ErrCreativeTransientUnavailable) {
 			return err
 		}
-		return s.MarkResultLost(ctx, run.RunID, false)
+		return s.MarkResultLost(ctx, run.RunID)
 	}
 	// Readable saved inputs can resume an existing inflight attempt as well as
 	// create a ready entry. Accept duplicate admission before recording enqueued
@@ -726,17 +726,12 @@ func (s *Results) CancelRunByWorker(ctx context.Context, runID string) error {
 	return s.ReleaseRun(ctx, runID)
 }
 
-// MarkResultLost requests pre-execution release toward result_lost when
-// providerSucceeded is false. Existing terminal states and confirmed provider
-// success return unchanged.
+// MarkResultLost requests pre-execution release toward result_lost. Existing
+// terminal states return unchanged.
 //
-// The caller flag distinguishes lost inputs before execution from completed
-// work whose bytes later disappeared. For pre-execution loss, the
-// release_pending transition persists its target and error before a release
-// action is ensured and attempted. A transition or recovery error propagates,
-// while confirmed provider work is left for the separate settlement path to
-// count and charge.
-func (s *Results) MarkResultLost(ctx context.Context, runID string, providerSucceeded bool) error {
+// The release_pending transition persists its target and error before a release
+// action is ensured and attempted. A transition or recovery error propagates.
+func (s *Results) MarkResultLost(ctx context.Context, runID string) error {
 	if s == nil || s.Repo == nil {
 		return nil
 	}
@@ -748,9 +743,6 @@ func (s *Results) MarkResultLost(ctx context.Context, runID string, providerSucc
 		return nil
 	}
 	if IsTerminalCreativeRunStatus(run.Status) {
-		return nil
-	}
-	if providerSucceeded {
 		return nil
 	}
 	code := "RESULT_LOST"

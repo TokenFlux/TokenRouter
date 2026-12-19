@@ -56,11 +56,12 @@ type GenerationOutcome struct {
 
 // GenerationRequest borrows the original input for all generation attempts.
 type GenerationRequest struct {
-	Operation      capability.Operation
-	Body           []byte
-	Stream         bool
-	MaxSwitches    int
-	RoutingStarted time.Time
+	Operation        capability.Operation
+	Body             []byte
+	Stream           bool
+	CheckEligibility bool // invoke GenerationEligible for non-job lifecycles too
+	MaxSwitches      int
+	RoutingStarted   time.Time
 }
 
 // GenerationEvent carries the current media-loop stage and its available
@@ -102,8 +103,9 @@ type GenerationPorts interface {
 	// after successful selection.
 	ActivateGeneration(GenerationSelection)
 	// GenerationEligible reports selected Grok provider eligibility and
-	// optional reason/probe error. Only video submissions require this probe, excluding a rejected provider and spending transition allowance
-	// without acquiring its slot.
+	// optional reason/probe error. Video submissions and requests with
+	// CheckEligibility set invoke this probe, excluding a rejected provider and
+	// spending transition allowance without acquiring its slot.
 	GenerationEligible(context.Context, GenerationSelection) (bool, string, error)
 	// AcquireGeneration waits for the selected provider slot and reports
 	// admission. False ends the loop with adapter-owned handling; any nonnil
@@ -208,7 +210,7 @@ func Run(ctx context.Context, request GenerationRequest, p GenerationPorts) {
 		if !image {
 			p.ObserveGeneration(GenerationEvent{Kind: "schedule", Selection: selected})
 		}
-		if submit {
+		if submit || request.CheckEligibility {
 			eligible, reason, err := p.GenerationEligible(ctx, selected)
 			if !eligible {
 				rejected = true

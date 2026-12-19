@@ -16,6 +16,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
@@ -767,4 +768,38 @@ func TestPreselectedProviderUsesCurrentGroupPolicy(t *testing.T) {
 		}
 		require.Equal(t, 1, released)
 	}
+}
+
+// TestRunSession_GenerationEligibleChecksGrokAndReleasesSlot verifies that
+// non-Grok providers pass without probing, while ineligible Grok providers
+// release their pre-acquired slot and return false.
+func TestRunSession_GenerationEligibleChecksGrokAndReleasesSlot(t *testing.T) {
+	openAIReleased := 0
+	openAISession := &runSession{
+		runner:     &Dependencies{},
+		currentSel: &gatewayprovider.SelectionResult{Provider: gatewayprovider.NewExecutionProvider(&providercore.Record{ID: 1, Platform: capability.PlatformOpenAI})},
+		currentRel: func() { openAIReleased++ },
+	}
+	eligible, _, err := openAISession.GenerationEligible(t.Context(), gatewaygeneration.GenerationSelection{})
+	require.NoError(t, err)
+	require.True(t, eligible)
+	require.Zero(t, openAIReleased)
+
+	grokReleased := 0
+	grokSession := &runSession{
+		runner: &Dependencies{},
+		currentSel: &gatewayprovider.SelectionResult{Provider: gatewayprovider.NewExecutionProvider(&providercore.Record{
+			ID:       2,
+			Platform: capability.PlatformGrok,
+			Type:     capability.ProviderTypeOAuth,
+			Extra:    map[string]any{"grok_media_eligible": false},
+		})},
+		currentRel: func() { grokReleased++ },
+	}
+	eligible, reason, err := grokSession.GenerationEligible(t.Context(), gatewaygeneration.GenerationSelection{})
+	require.NoError(t, err)
+	require.False(t, eligible)
+	require.Equal(t, "override_disabled", reason)
+	require.Equal(t, 1, grokReleased)
+	require.Nil(t, grokSession.currentRel)
 }
