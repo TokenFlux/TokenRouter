@@ -21,6 +21,10 @@ type standaloneStub struct {
 	acquireError   bool     // force provider admission error
 }
 
+type standaloneAcquireSkipStub struct {
+	selected int
+}
+
 // Select returns a numbered candidate and checks the previous provider's
 // exclusion on later invocations. A configured selection error returns
 // unavailable; otherwise a missing expected exclusion panics to expose
@@ -108,4 +112,32 @@ func TestStandaloneFourAttemptsAndFirstFailureKinds(t *testing.T) {
 			require.Equal(t, 1, p.selected)
 		})
 	}
+}
+
+func (s *standaloneAcquireSkipStub) Select(context.Context, string, map[int64]struct{}) (Selection, bool, error) {
+	s.selected++
+	if s.selected == 1 {
+		return Selection{ProviderID: 1}, true, nil
+	}
+	return Selection{}, false, nil
+}
+
+func (s *standaloneAcquireSkipStub) Acquire(context.Context, Selection) (func(), bool, error) {
+	return nil, false, nil
+}
+
+func (s *standaloneAcquireSkipStub) Execute(context.Context, int64, StandaloneRequest, string, int) (*contract.SearchResponse, string, error) {
+	return nil, "", nil
+}
+
+func (s *standaloneAcquireSkipStub) CanSwitch(error) bool { return true }
+
+func TestStandaloneNeverReturnsNilCauseAfterAcquireSkip(t *testing.T) {
+	lease := scheduler.NewLease(t.Context(), scheduler.ReleaseOnCompletion)
+	defer lease.Release()
+	_, err := RunStandaloneWithMaxSwitches(t.Context(), StandaloneRequest{Query: "q"}, "model", 5, 2, &standaloneAcquireSkipStub{}, lease)
+	var failure *StandaloneFailure
+	require.ErrorAs(t, err, &failure)
+	require.Equal(t, "selection", failure.Stage)
+	require.NotNil(t, failure.Cause)
 }

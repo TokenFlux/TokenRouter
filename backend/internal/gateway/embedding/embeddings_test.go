@@ -44,6 +44,10 @@ type embeddingPortsStub struct {
 	selectErr error // optional injected selection error
 }
 
+type embeddingEmptyAfterFailStub struct {
+	embeddingPortsStub
+}
+
 // SelectEmbedding copies exclusions and advances the candidate and script
 // index. It returns selectErr when injected; otherwise the selection count
 // supplies the provider ID without enforcing the exclusion set.
@@ -128,7 +132,7 @@ func TestEmbeddingsRetryReleasesBeforeFeedbackAndCompletesOnce(t *testing.T) {
 
 // TestEmbeddingsOutputClosesRetryWindow injects a failover error with
 // changed output. It checks the exhausted stage after slot release and
-// confirms that report, switch and completion callbacks are not invoked.
+// confirms failure reporting still runs while switch and completion do not.
 func TestEmbeddingsOutputClosesRetryWindow(t *testing.T) {
 	ports := &embeddingPortsStub{outcomes: []EmbeddingOutcome{{Err: errors.New("partial"), Failover: true, OutputChanged: true}}}
 	failure := RunEmbeddings(context.Background(), nil, 3, ports)
@@ -136,9 +140,10 @@ func TestEmbeddingsOutputClosesRetryWindow(t *testing.T) {
 	require.Equal(t, "exhausted", failure.Stage)
 	require.True(t, failure.Outcome.OutputChanged)
 	require.Equal(t, 1, ports.released)
-	require.Zero(t, ports.reported)
+	require.Equal(t, 1, ports.reported)
 	require.Zero(t, ports.completed)
 	require.Zero(t, ports.switches)
+	require.Equal(t, []string{"forward", "release", "report"}, ports.events)
 }
 
 // TestEmbeddingsWaitCancellationAndExhaustion injects wait rejection,
@@ -167,4 +172,23 @@ func TestEmbeddingsWaitCancellationAndExhaustion(t *testing.T) {
 		require.Equal(t, 2, ports.released)
 		require.Zero(t, ports.completed)
 	})
+}
+
+func (p *embeddingEmptyAfterFailStub) SelectEmbedding(_ context.Context, excluded map[int64]struct{}) (provider.ProviderSnapshot, bool, error) {
+	if len(excluded) > 0 {
+		return provider.ProviderSnapshot{}, false, nil
+	}
+	return p.embeddingPortsStub.SelectEmbedding(context.Background(), excluded)
+}
+
+func TestEmbeddingsEmptySelectionPreservesLastOutcome(t *testing.T) {
+	firstErr := errors.New("first failed")
+	p := &embeddingEmptyAfterFailStub{embeddingPortsStub: embeddingPortsStub{
+		outcomes: []EmbeddingOutcome{{Err: firstErr, Failover: true}},
+	}}
+	failure := RunEmbeddings(t.Context(), nil, 3, p)
+	require.NotNil(t, failure)
+	require.Equal(t, "empty_selection", failure.Stage)
+	require.ErrorIs(t, failure.Outcome.Err, firstErr)
+	require.Equal(t, 1, failure.Excluded)
 }

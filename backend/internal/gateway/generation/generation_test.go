@@ -41,6 +41,11 @@ type generationStub struct {
 	rejected, gone bool // fixture rejects eligibility and adapter reports departure
 }
 
+type generationEventObserver struct {
+	generationStub
+	observed []string
+}
+
 // SelectGeneration returns provider one with retry limit one while
 // advancing the script index. It ignores exclusions, so tests measure loop
 // accounting and do not enforce routing eligibility through this fixture.
@@ -210,4 +215,17 @@ func TestGrokLoopEligibilityAndCancellationBudgets(t *testing.T) {
 	require.Zero(t, p.acquired)
 	require.Empty(t, p.reports)
 	require.Equal(t, "ineligible", p.terminal.Stage)
+}
+
+func (p *generationEventObserver) ObserveGeneration(e GenerationEvent) {
+	p.observed = append(p.observed, e.Kind)
+}
+
+func TestImagesLoopSkipsAfterOutputEventWhenOutputUnchanged(t *testing.T) {
+	p := &generationEventObserver{generationStub: generationStub{
+		outcomes: []GenerationOutcome{{Err: errors.New("terminal"), Failure: &failover.FailureInfo{RetryNext: false}, OutputChanged: false}},
+	}}
+	Run(t.Context(), GenerationRequest{Operation: capability.GenerateImage, RoutingStarted: time.Now()}, p)
+	require.NotContains(t, p.observed, "after_output")
+	require.Equal(t, "exhausted", p.terminal.Stage)
 }

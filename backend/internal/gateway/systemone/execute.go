@@ -67,110 +67,85 @@ type Ports interface {
 	Switch()
 }
 
-// Run executes SystemOne with same-provider retries inside a separate
-// provider-switch budget. Negative maxSwitches permits the initial provider
-// alone, and a nil release callback is accepted for a successful acquisition.
-//
-// Each held slot remains active through reporting and served-result completion
-// before release. A later selection failure returns the prior eligible
-// upstream error when one exists. Output commitment or served work ends replay
-// even when the error is otherwise retryable. Acquire refusal returns ctx.Err
-// directly, including nil when that context remains live. The HTTP slot
-// adapter can already have written a local error, so nil alone does not prove
-// that an upstream exchange occurred.
-// @project-doc docs/interfaces/jev_upstream.md#systemone_usage
-func Run(ctx context.Context, maxSwitches int, ports Ports) error {
-	excluded := make(map[int64]struct{})
-	var last error
-	for attempt := 0; attempt <= max(0, maxSwitches); attempt++ {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		selected, err := ports.Select(ctx, excluded)
-		if err != nil {
-			if last != nil {
-				return last
-			}
-			return err
-		}
-		if selected.ID == 0 {
-			if last != nil {
-				return last
-			}
-			return ErrNoProvider
-		}
-		release, ok := ports.Acquire(ctx)
-		if !ok {
-			return ctx.Err()
-		}
-		// Keep one acquired slot through every same-provider retry and completion
-		// callback, then release before the outer loop can select another provider
-		// for recovery.
-		outcome := func() Outcome {
-			if release != nil {
-				defer release()
-			}
-			return runSelected(ctx, ports, selected.ID)
-		}()
-		if !outcome.canRetry() {
-			return outcome.Err
-		}
-		last = outcome.Err
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if attempt == max(0, maxSwitches) {
-			break
-		}
-		// Exclude the failed provider only after its inner retry opportunity
-		// finishes; the separate outer switch counter bounds how often this
-		// selection transition can occur.
-		excluded[selected.ID] = struct{}{}
-		ports.Switch()
-	}
-	return last
+type systemOneAttempt struct {
+	ports   Ports
+	pending []Outcome
 }
 
-// runSelected reports each exchange and retries eligible unserved work within
-// one provider lease. The caller owns that lease until this function returns;
-// served usage reaches Complete, while served missing usage reaches
-// MissingUsage.
+// Run executes SystemOne with same-provider retries inside a separate
+// provider-switch budget via failover.RunRequestWithOptions with
+// HoldSlotAcrossRetry enabled. Negative maxSwitches permits the initial
+// provider alone, and a nil release callback is accepted for a successful
+// acquisition.
 //
-// An error can replay only before served work and both commitment flags.
-// Reserve checks the provider count and the earliest deadline together.
-// After the cancellable wait, CanDispatch rechecks the same window.
-func runSelected(ctx context.Context, ports Ports, id int64) Outcome {
-	retries := make(failover.ProviderRetries)
-	for {
-		outcome := ports.Forward(ctx)
-		ports.Report(ctx, outcome)
-		// Retain completion for served work even when its exchange reports an output
-		// error; missing usage is observed separately and cannot authorize a normal
-		// settlement.
-		if outcome.Result.Served {
-			if outcome.Result.HasUsage {
-				ports.Complete(ctx, outcome.Result)
-			} else {
-				ports.MissingUsage(ctx, outcome.Result)
-			}
-		}
-		if !outcome.canRetry() {
-			return outcome
-		}
-		retry, ok := retries.Reserve(ctx, id, outcome.Failure, outcome.RetryLimit)
-		if !ok {
-			return outcome
-		}
-		// Wait under the same provider slot after retry admission, with cancellation
-		// preventing another inference call even when the ordinary retry count would
-		// still permit it.
-		if !failover.SleepWithContext(ctx, retry.Delay) {
-			return Outcome{Err: ctx.Err()}
-		}
-		if !retries.CanDispatch(ctx, id) {
-			return outcome
+// Each held slot stays open across same-provider retry waits and exchanges, and
+// is released before Report, Complete, MissingUsage, provider switching, or
+// exit. Acquire refusal returns ctx.Err directly, including nil when that
+// context remains live.
+// @project-doc docs/interfaces/jev_upstream.md#systemone_usage
+func Run(ctx context.Context, maxSwitches int, ports Ports) error {
+	return failover.RunRequestWithOptions(ctx, max(0, maxSwitches), failover.RequestOptions{
+		HoldSlotAcrossRetry:      true,
+		CheckContextBeforeSelect: true,
+		ReturnCanceledError:      true,
+	}, &systemOneAttempt{ports: ports})
+}
+
+func (a *systemOneAttempt) SelectRequest(ctx context.Context, excluded map[int64]struct{}, _ int64) (failover.Attempt[provider.ProviderSnapshot], error) {
+	selected, err := a.ports.Select(ctx, excluded)
+	if err != nil {
+		return failover.Attempt[provider.ProviderSnapshot]{}, err
+	}
+	if selected.ID == 0 {
+		return failover.Attempt[provider.ProviderSnapshot]{}, ErrNoProvider
+	}
+	return failover.Attempt[provider.ProviderSnapshot]{Target: selected, ProviderID: selected.ID, Available: true}, nil
+}
+
+func (a *systemOneAttempt) AcquireRequest(ctx context.Context, _ provider.ProviderSnapshot) (func(), bool) {
+	return a.ports.Acquire(ctx)
+}
+
+func (a *systemOneAttempt) ExchangeRequest(ctx context.Context, _ provider.ProviderSnapshot) Outcome {
+	outcome := a.ports.Forward(ctx)
+	a.pending = append(a.pending, outcome)
+	return outcome
+}
+
+func (a *systemOneAttempt) ClassifyRequest(_ provider.ProviderSnapshot, outcome Outcome) (*failover.FailureInfo, int, error) {
+	if !outcome.canRetry() {
+		return nil, 0, outcome.Err
+	}
+	return outcome.Failure, outcome.RetryLimit, outcome.Err
+}
+
+func (a *systemOneAttempt) FinishRequest(ctx context.Context, _ provider.ProviderSnapshot, outcome Outcome) (*failover.FailureInfo, error) {
+	for _, recorded := range a.pending {
+		a.ports.Report(ctx, recorded)
+	}
+	a.pending = nil
+	// Retain completion for served work even when its exchange reports an output
+	// error; missing usage is observed separately and cannot authorize a normal
+	// settlement.
+	if outcome.Result.Served {
+		if outcome.Result.HasUsage {
+			a.ports.Complete(ctx, outcome.Result)
+		} else {
+			a.ports.MissingUsage(ctx, outcome.Result)
 		}
 	}
+	if !outcome.canRetry() {
+		return nil, outcome.Err
+	}
+	return outcome.Failure, outcome.Err
+}
+
+func (a *systemOneAttempt) RequestSwitch() {}
+
+func (a *systemOneAttempt) RequestRetried(int64, int, int, failover.RetryWindow) {}
+
+func (a *systemOneAttempt) RequestSwitched(int64, int, int, int) {
+	a.ports.Switch()
 }
 
 // canRetry reports whether this failed outcome permits replay before service

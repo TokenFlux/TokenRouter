@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -120,95 +121,117 @@ type EmbeddingFailure struct {
 	Excluded int              // excluded IDs on selection error
 }
 
+type embeddingAttempt struct {
+	ports        EmbeddingsPorts
+	body         []byte
+	routingStart time.Time
+	current      provider.ProviderSnapshot
+	last         EmbeddingOutcome
+	lastElapsed  time.Duration
+	switches     int
+	completed    bool
+	stopSilently bool
+	terminal     *EmbeddingFailure
+}
+
 // RunEmbeddings forwards an admitted embedding request and switches
-// providers within maxSwitches, defaulting nonpositive values to three. The
-// caller keeps body bytes stable and supplies adapter handling for
-// unavailable clients or failed slot waits. Slots are released before
-// feedback or completion, and successful completion receives the result
-// even when nil.
-//
-// For failover errors, observed output change stops execution before
-// failure reporting or exclusion. Otherwise reporting precedes the
-// client-departure check, then switch bookkeeping excludes the current
-// provider before exhaustion is tested. A selection error retains the last
-// switched outcome, whereas absent selection returns its own
-// empty-selection stage.
+// providers within maxSwitches, defaulting nonpositive values to
+// failover.DefaultMaxSwitches. Slots are released before feedback or
+// completion, and every forwarding error (including failover errors after
+// output changed) is reported to ReportEmbedding before returning.
 func RunEmbeddings(ctx context.Context, body []byte, maxSwitches int, ports EmbeddingsPorts) *EmbeddingFailure {
 	if maxSwitches <= 0 {
-		maxSwitches = 3
+		maxSwitches = failover.DefaultMaxSwitches
 	}
-	excluded := make(map[int64]struct{})
-	var last EmbeddingOutcome
-	switches := 0
-	routingStart := time.Now()
-	for {
-		selected, present, err := ports.SelectEmbedding(ctx, excluded)
-		// Selection errors reach final handling only while the client remains
-		// available; departure turns this path into an adapter-handled return
-		// instead of another response.
-		if err != nil {
-			if ports.ClientGone() {
-				ports.ObserveEmbedding(EmbeddingEvent{Kind: "select_canceled", Outcome: EmbeddingOutcome{Err: err}})
-				return nil
-			}
-			ports.ObserveEmbedding(EmbeddingEvent{Kind: "select_failed", Outcome: EmbeddingOutcome{Err: err}, Excluded: len(excluded)})
-			return &EmbeddingFailure{Stage: "selection", Err: err, Outcome: last, Excluded: len(excluded)}
-		}
-		if !present {
-			return &EmbeddingFailure{Stage: "empty_selection"}
-		}
-		ports.ObserveEmbedding(EmbeddingEvent{Kind: "selected", Provider: selected})
-		release, acquired := ports.AcquireEmbedding(ctx, selected)
-		if !acquired {
-			return nil
-		}
-		ports.ObserveEmbedding(EmbeddingEvent{Kind: "routing", Elapsed: time.Since(routingStart)})
-		started := time.Now()
-		// Release the provider slot as forwarding returns, allowing later report
-		// and completion callbacks to perform their work without retaining attempt
-		// admission.
-		outcome := func() EmbeddingOutcome {
-			if release != nil {
-				defer release()
-			}
-			return ports.ForwardEmbedding(ctx, selected, body)
-		}()
-		ports.ObserveEmbedding(EmbeddingEvent{Kind: "response", Elapsed: time.Since(started)})
-		if outcome.Err != nil {
-			if outcome.Failover {
-				// A failover-classified error can switch only before observed output
-				// changes; return here before reporting or excluding the provider for
-				// this response.
-				if outcome.OutputChanged {
-					return &EmbeddingFailure{Stage: "exhausted", Outcome: outcome}
-				}
-				ports.ReportEmbedding(ctx, selected, outcome.Result, false, outcome.Err)
-				// Failure feedback is already recorded when client departure ends
-				// recovery, preventing another provider attempt or final protocol
-				// response for the departed client.
-				if ports.ClientGone() {
-					ports.ObserveEmbedding(EmbeddingEvent{Kind: "forward_canceled", Provider: selected, Outcome: outcome})
-					return nil
-				}
-				// Apply adapter switching state and exclude this provider before
-				// testing exhaustion, so recovery state includes the failed attempt
-				// even on its terminal path.
-				ports.SwitchEmbedding(selected)
-				excluded[selected.ID] = struct{}{}
-				last = outcome
-				if switches >= maxSwitches {
-					return &EmbeddingFailure{Stage: "exhausted", Outcome: outcome}
-				}
-				switches++
-				ports.ObserveEmbedding(EmbeddingEvent{Kind: "switch", Provider: selected, Outcome: outcome, Switches: switches, MaxSwitches: maxSwitches})
-				continue
-			}
-			ports.ReportEmbedding(ctx, selected, outcome.Result, false, outcome.Err)
-			return &EmbeddingFailure{Stage: "forward", Outcome: outcome, Err: outcome.Err}
-		}
-		ports.ReportEmbedding(ctx, selected, outcome.Result, true, nil)
-		ports.CompleteEmbedding(ctx, selected, outcome.Result)
-		ports.ObserveEmbedding(EmbeddingEvent{Kind: "completed", Provider: selected, Switches: switches})
+	attempt := &embeddingAttempt{
+		ports:        ports,
+		body:         body,
+		routingStart: time.Now(),
+	}
+	_ = failover.RunRequestWithOptions(ctx, maxSwitches, failover.RequestOptions{
+		CheckContextBeforeSelect: true,
+	}, attempt)
+	if attempt.completed || attempt.stopSilently || ctx.Err() != nil {
 		return nil
 	}
+	if attempt.terminal != nil {
+		return attempt.terminal
+	}
+	return &EmbeddingFailure{Stage: "exhausted", Outcome: attempt.last}
+}
+
+func (a *embeddingAttempt) SelectRequest(ctx context.Context, excluded map[int64]struct{}, _ int64) (failover.Attempt[provider.ProviderSnapshot], error) {
+	selected, present, err := a.ports.SelectEmbedding(ctx, excluded)
+	if err != nil {
+		if a.ports.ClientGone() {
+			a.ports.ObserveEmbedding(EmbeddingEvent{Kind: "select_canceled", Outcome: EmbeddingOutcome{Err: err}})
+			a.stopSilently = true
+			return failover.Attempt[provider.ProviderSnapshot]{}, err
+		}
+		a.ports.ObserveEmbedding(EmbeddingEvent{Kind: "select_failed", Outcome: EmbeddingOutcome{Err: err}, Excluded: len(excluded)})
+		a.terminal = &EmbeddingFailure{Stage: "selection", Err: err, Outcome: a.last, Excluded: len(excluded)}
+		return failover.Attempt[provider.ProviderSnapshot]{}, err
+	}
+	if !present {
+		a.terminal = &EmbeddingFailure{Stage: "empty_selection", Outcome: a.last, Excluded: len(excluded)}
+		return failover.Attempt[provider.ProviderSnapshot]{}, nil
+	}
+	a.current = selected
+	a.ports.ObserveEmbedding(EmbeddingEvent{Kind: "selected", Provider: selected})
+	return failover.Attempt[provider.ProviderSnapshot]{Target: selected, ProviderID: selected.ID, Available: true}, nil
+}
+
+func (a *embeddingAttempt) AcquireRequest(ctx context.Context, selected provider.ProviderSnapshot) (func(), bool) {
+	release, acquired := a.ports.AcquireEmbedding(ctx, selected)
+	if !acquired {
+		a.stopSilently = true
+		return nil, false
+	}
+	return release, true
+}
+
+func (a *embeddingAttempt) ExchangeRequest(ctx context.Context, selected provider.ProviderSnapshot) EmbeddingOutcome {
+	a.ports.ObserveEmbedding(EmbeddingEvent{Kind: "routing", Elapsed: time.Since(a.routingStart)})
+	started := time.Now()
+	outcome := a.ports.ForwardEmbedding(ctx, selected, a.body)
+	a.lastElapsed = time.Since(started)
+	return outcome
+}
+
+func (a *embeddingAttempt) FinishRequest(ctx context.Context, selected provider.ProviderSnapshot, outcome EmbeddingOutcome) (*failover.FailureInfo, error) {
+	a.ports.ObserveEmbedding(EmbeddingEvent{Kind: "response", Elapsed: a.lastElapsed})
+	if outcome.Err != nil {
+		a.ports.ReportEmbedding(ctx, selected, outcome.Result, false, outcome.Err)
+		if outcome.Failover {
+			if outcome.OutputChanged {
+				a.terminal = &EmbeddingFailure{Stage: "exhausted", Outcome: outcome}
+				return nil, outcome.Err
+			}
+			if a.ports.ClientGone() {
+				a.ports.ObserveEmbedding(EmbeddingEvent{Kind: "forward_canceled", Provider: selected, Outcome: outcome})
+				a.stopSilently = true
+				return nil, nil
+			}
+			a.last = outcome
+			return &failover.FailureInfo{StatusCode: outcome.StatusCode, RetryNext: true}, outcome.Err
+		}
+		a.terminal = &EmbeddingFailure{Stage: "forward", Outcome: outcome, Err: outcome.Err}
+		return nil, outcome.Err
+	}
+	a.ports.ReportEmbedding(ctx, selected, outcome.Result, true, nil)
+	a.ports.CompleteEmbedding(ctx, selected, outcome.Result)
+	a.ports.ObserveEmbedding(EmbeddingEvent{Kind: "completed", Provider: selected, Switches: a.switches})
+	a.completed = true
+	return nil, nil
+}
+
+func (a *embeddingAttempt) RequestSwitch() {
+	a.ports.SwitchEmbedding(a.current)
+}
+
+func (a *embeddingAttempt) RequestRetried(int64, int, int, failover.RetryWindow) {}
+
+func (a *embeddingAttempt) RequestSwitched(_ int64, _, count, limit int) {
+	a.switches = count
+	a.ports.ObserveEmbedding(EmbeddingEvent{Kind: "switch", Provider: a.current, Outcome: a.last, Switches: count, MaxSwitches: limit})
 }

@@ -34,6 +34,11 @@ type alphaPortsStub struct {
 	cancel context.CancelFunc // optional retry-observer cancellation callback
 }
 
+type alphaRetryLimitObserver struct {
+	alphaPortsStub
+	observedLimit int
+}
+
 // SelectAlpha records a copied exclusion set and returns provider one with
 // retry limit one. It observes exclusions for assertions but keeps choosing
 // that provider, using selected to advance the outcome script.
@@ -134,4 +139,26 @@ func TestAlphaSearchOutputFailureAndUnbillableResponse(t *testing.T) {
 	require.Nil(t, RunAlphaSearch(context.Background(), nil, 3, p))
 	require.Equal(t, 1, p.reported)
 	require.Zero(t, p.completed, "成功透传但无搜索计量不生成完成任务")
+}
+
+func (p *alphaRetryLimitObserver) SelectAlpha(context.Context, map[int64]struct{}) (AlphaSelection, bool, error) {
+	p.selected++
+	return AlphaSelection{Provider: provider.ProviderSnapshot{ID: 1}, RetryLimit: 5}, true, nil
+}
+
+func (p *alphaRetryLimitObserver) ObserveAlpha(e AlphaEvent) {
+	if e.Kind == "retry" {
+		p.observedLimit = e.RetryLimit
+	}
+}
+
+func TestAlphaSearchObservesEffectiveRetryLimit(t *testing.T) {
+	p := &alphaRetryLimitObserver{alphaPortsStub: alphaPortsStub{
+		outcomes: []AlphaOutcome{
+			{Err: errors.New("retry"), Failure: &failover.FailureInfo{RetryNext: true, RetryableOnSameProvider: true, SameProviderRetryMax: 2, SameProviderRetryDelay: time.Millisecond}},
+			{},
+		},
+	}}
+	require.Nil(t, RunAlphaSearch(t.Context(), nil, 1, p))
+	require.Equal(t, 2, p.observedLimit)
 }

@@ -112,133 +112,120 @@ type AlphaFailure struct {
 	Excluded int          // excluded provider count for selection
 }
 
+type alphaAttempt struct {
+	ports          AlphaPorts
+	body           []byte
+	routingStarted time.Time
+	current        AlphaSelection
+	last           AlphaOutcome
+	lastElapsed    time.Duration
+	completed      bool
+	stopSilently   bool
+	terminal       *AlphaFailure
+}
+
 // RunAlphaSearch performs admitted search attempts with separate
-// same-provider retry and provider-switch accounting. Nonpositive
-// maxSwitches uses three; each available release callback runs immediately
-// after forwarding, before feedback and completion. Nil can mean success,
-// client departure or adapter-handled admission failure.
-//
-// A classified failure is reported before OutputChanged stops recovery.
-// Same-provider retries retain the provider's count and wait under ctx
-// cancellation; later switching records exclusion before testing the switch
-// allowance and status-specific stop rule. Selection failures include the
-// prior switched outcome, and a nonnil successful result alone reaches
-// CompleteAlpha.
+// same-provider retry and provider-switch accounting via failover.RunRequestWithOptions.
+// Nonpositive maxSwitches uses failover.DefaultMaxSwitches; each available release
+// callback runs immediately after forwarding, before feedback and completion.
+// Nil can mean success, client departure or adapter-handled admission failure.
 func RunAlphaSearch(ctx context.Context, body []byte, maxSwitches int, ports AlphaPorts) *AlphaFailure {
 	if maxSwitches <= 0 {
-		maxSwitches = 3
+		maxSwitches = failover.DefaultMaxSwitches
 	}
-	excluded := make(map[int64]struct{})
-	retries := make(failover.ProviderRetries)
-	var pin int64
-	var last AlphaOutcome
-	switches := 0
-	routingStarted := time.Now()
-	for {
-		if ctx.Err() != nil {
-			return nil
-		}
-		selection, present, err := ports.SelectAlpha(scheduler.WithRetryProvider(ctx, pin), excluded)
-		if pin != 0 && (errors.Is(err, scheduler.ErrNoAvailableProviders) || err == nil && !present) && switches < maxSwitches {
-			excluded[pin] = struct{}{}
-			switches++
-			pin = 0
-			continue
-		}
-		pin = 0
-		// When selection fails or yields no candidate, client departure
-		// suppresses final HTTP error handling because the adapter no longer has
-		// a usable recipient.
-		if err != nil || !present {
-			if ports.AlphaClientGone() {
-				ports.ObserveAlpha(AlphaEvent{Kind: "select_canceled", Outcome: AlphaOutcome{Err: err}})
-				return nil
-			}
-			return &AlphaFailure{Stage: "selection", Err: err, Outcome: last, Excluded: len(excluded)}
-		}
-		selected := selection.Provider
-		ports.ObserveAlpha(AlphaEvent{Kind: "selected", Provider: selected})
-		release, acquired := ports.AcquireAlpha(ctx, selection)
-		if !acquired {
-			return nil
-		}
-		if !retries.CanDispatch(ctx, selected.ID) {
-			if release != nil {
-				release()
-			}
-			if ctx.Err() != nil || ports.AlphaClientGone() {
-				return nil
-			}
-			if switches >= maxSwitches {
-				return &AlphaFailure{Stage: "exhausted", Outcome: last}
-			}
-			ports.SwitchAlpha(selection)
-			excluded[selected.ID] = struct{}{}
-			switches++
-			continue
-		}
-		ports.ObserveAlpha(AlphaEvent{Kind: "routing", Elapsed: time.Since(routingStarted)})
-		started := time.Now()
-		// Keep the acquired slot around forwarding only; deferred release finishes
-		// before report and completion callbacks can perform their independent
-		// scheduling or usage work.
-		outcome := func() AlphaOutcome {
-			if release != nil {
-				defer release()
-			}
-			return ports.ForwardAlpha(ctx, selection, body)
-		}()
-		ports.ObserveAlpha(AlphaEvent{Kind: "response", Elapsed: time.Since(started)})
-		if outcome.Err == nil {
-			ports.ReportAlpha(ctx, selection, outcome.Result, true, nil)
-			if outcome.Result != nil {
-				ports.CompleteAlpha(ctx, selection, outcome.Result)
-			}
-			return nil
-		}
-		ports.ReportAlpha(ctx, selection, outcome.Result, false, outcome.Err)
-		if outcome.Failure == nil {
-			return &AlphaFailure{Stage: "forward", Err: outcome.Err, Outcome: outcome}
-		}
-		// Scheduling has already observed this failed attempt. Changed output
-		// prevents retrying its body through another attempt that could append an
-		// incompatible response.
-		if outcome.OutputChanged || !outcome.Failure.RetryNext {
-			return &AlphaFailure{Stage: "exhausted", Outcome: outcome}
-		}
-		// After failure feedback, client departure stops recovery and suppresses
-		// a terminal response; another attempt would have no client to consume
-		// its search output.
-		if ports.AlphaClientGone() {
-			ports.ObserveAlpha(AlphaEvent{Kind: "forward_canceled", Provider: selected, Outcome: outcome})
-			return nil
-		}
-		// Retain the classified failure before same-provider retry so a later
-		// selection error with zero exclusions still surfaces the upstream cause.
-		last = outcome
-		// Retryable classification and remaining provider allowance select a wait
-		// on delay and ctx.Done; when cancellation wins that select, return
-		// before the next selection.
-		if retry, ok := retries.Reserve(ctx, selected.ID, outcome.Failure, selection.RetryLimit); ok {
-			pin = selected.ID
-			delay := retry.Delay
-			ports.ObserveAlpha(AlphaEvent{Kind: "retry", Provider: selected, Outcome: outcome, RetryLimit: selection.RetryLimit, RetryCount: retry.Count, RetryDelay: delay})
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-time.After(delay):
-			}
-			continue
-		}
-		// Apply switch bookkeeping and record exclusion even when the remaining
-		// allowance is exhausted, retaining this outcome for a later selection
-		// failure.
-		ports.SwitchAlpha(selection)
-		excluded[selected.ID] = struct{}{}
-		if switches >= maxSwitches {
-			return &AlphaFailure{Stage: "exhausted", Outcome: outcome}
-		}
-		switches++
-		ports.ObserveAlpha(AlphaEvent{Kind: "switch", Provider: selected, Outcome: outcome, Switches: switches, MaxSwitches: maxSwitches})
+	attempt := &alphaAttempt{
+		ports:          ports,
+		body:           body,
+		routingStarted: time.Now(),
 	}
+	_ = failover.RunRequestWithOptions(ctx, maxSwitches, failover.RequestOptions{
+		CheckContextBeforeSelect: true,
+	}, attempt)
+	if attempt.completed || attempt.stopSilently || ctx.Err() != nil {
+		return nil
+	}
+	if attempt.terminal != nil {
+		return attempt.terminal
+	}
+	if ports.AlphaClientGone() {
+		return nil
+	}
+	return &AlphaFailure{Stage: "exhausted", Outcome: attempt.last}
+}
+
+func (a *alphaAttempt) SelectRequest(ctx context.Context, excluded map[int64]struct{}, pin int64) (failover.Attempt[AlphaSelection], error) {
+	selection, present, err := a.ports.SelectAlpha(scheduler.WithRetryProvider(ctx, pin), excluded)
+	if pin != 0 && (errors.Is(err, scheduler.ErrNoAvailableProviders) || (err == nil && !present)) {
+		return failover.Attempt[AlphaSelection]{}, err
+	}
+	if err != nil || !present {
+		if a.ports.AlphaClientGone() {
+			a.ports.ObserveAlpha(AlphaEvent{Kind: "select_canceled", Outcome: AlphaOutcome{Err: err}})
+			a.stopSilently = true
+			return failover.Attempt[AlphaSelection]{}, err
+		}
+		a.terminal = &AlphaFailure{Stage: "selection", Err: err, Outcome: a.last, Excluded: len(excluded)}
+		return failover.Attempt[AlphaSelection]{}, err
+	}
+	a.current = selection
+	a.ports.ObserveAlpha(AlphaEvent{Kind: "selected", Provider: selection.Provider})
+	limit := selection.RetryLimit
+	return failover.Attempt[AlphaSelection]{Target: selection, ProviderID: selection.Provider.ID, Available: true, PoolRetryLimit: &limit}, nil
+}
+
+func (a *alphaAttempt) AcquireRequest(ctx context.Context, selection AlphaSelection) (func(), bool) {
+	release, acquired := a.ports.AcquireAlpha(ctx, selection)
+	if !acquired {
+		a.stopSilently = true
+		return nil, false
+	}
+	return release, true
+}
+
+func (a *alphaAttempt) ExchangeRequest(ctx context.Context, selection AlphaSelection) AlphaOutcome {
+	a.ports.ObserveAlpha(AlphaEvent{Kind: "routing", Elapsed: time.Since(a.routingStarted)})
+	started := time.Now()
+	outcome := a.ports.ForwardAlpha(ctx, selection, a.body)
+	a.lastElapsed = time.Since(started)
+	return outcome
+}
+
+func (a *alphaAttempt) FinishRequest(ctx context.Context, selection AlphaSelection, outcome AlphaOutcome) (*failover.FailureInfo, error) {
+	a.ports.ObserveAlpha(AlphaEvent{Kind: "response", Elapsed: a.lastElapsed})
+	if outcome.Err == nil {
+		a.ports.ReportAlpha(ctx, selection, outcome.Result, true, nil)
+		if outcome.Result != nil {
+			a.ports.CompleteAlpha(ctx, selection, outcome.Result)
+		}
+		a.completed = true
+		return nil, nil
+	}
+	a.ports.ReportAlpha(ctx, selection, outcome.Result, false, outcome.Err)
+	if outcome.Failure == nil {
+		a.terminal = &AlphaFailure{Stage: "forward", Err: outcome.Err, Outcome: outcome}
+		return nil, outcome.Err
+	}
+	if outcome.OutputChanged || !outcome.Failure.RetryNext {
+		a.terminal = &AlphaFailure{Stage: "exhausted", Outcome: outcome}
+		return nil, outcome.Err
+	}
+	if a.ports.AlphaClientGone() {
+		a.ports.ObserveAlpha(AlphaEvent{Kind: "forward_canceled", Provider: selection.Provider, Outcome: outcome})
+		a.stopSilently = true
+		return nil, nil
+	}
+	a.last = outcome
+	return outcome.Failure, outcome.Err
+}
+
+func (a *alphaAttempt) RequestSwitch() {
+	a.ports.SwitchAlpha(a.current)
+}
+
+func (a *alphaAttempt) RequestRetried(_ int64, _, limit int, retry failover.RetryWindow) {
+	a.ports.ObserveAlpha(AlphaEvent{Kind: "retry", Provider: a.current.Provider, Outcome: a.last, RetryLimit: limit, RetryCount: retry.Count, RetryDelay: retry.Delay})
+}
+
+func (a *alphaAttempt) RequestSwitched(_ int64, _, count, limit int) {
+	a.ports.ObserveAlpha(AlphaEvent{Kind: "switch", Provider: a.current.Provider, Outcome: a.last, Switches: count, MaxSwitches: limit})
 }

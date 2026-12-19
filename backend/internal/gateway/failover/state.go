@@ -250,10 +250,12 @@ func SleepWithContext(ctx context.Context, d time.Duration) bool {
 	}
 	// Cancellation interrupts the caller's backoff so another upstream attempt
 	// cannot start merely because its normal retry delay has yet to elapse.
+	timer := time.NewTimer(d)
+	defer timer.Stop()
 	select {
 	case <-ctx.Done():
 		return false
-	case <-time.After(d):
+	case <-timer.C:
 		return true
 	}
 }

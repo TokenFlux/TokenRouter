@@ -33,6 +33,11 @@ type runProbe struct {
 	calls, completed, warnings, released, slots, switches int
 }
 
+type slotOrderProbe struct {
+	runProbe
+	events []string
+}
+
 // Select records a fixture provider ID derived from the current exchange
 // count.
 func (p *runProbe) Select(context.Context, map[int64]struct{}) (provider.ProviderSnapshot, error) {
@@ -179,5 +184,47 @@ func TestRunPoolRetryCancellation(t *testing.T) {
 		require.Equal(t, 1, p.released)
 		require.Zero(t, p.completed)
 		require.Zero(t, p.slots)
+	})
+}
+
+func (p *slotOrderProbe) Acquire(ctx context.Context) (func(), bool) {
+	rel, ok := p.runProbe.Acquire(ctx)
+	return func() {
+		rel()
+		p.events = append(p.events, "release")
+	}, ok
+}
+
+func (p *slotOrderProbe) Report(_ context.Context, _ Outcome) {
+	p.events = append(p.events, "report")
+	if p.slots != 0 {
+		p.events = append(p.events, "report_while_held")
+	}
+}
+
+func (p *slotOrderProbe) Complete(ctx context.Context, r upstream.AttemptResult) {
+	p.runProbe.Complete(ctx, r)
+	p.events = append(p.events, "complete")
+	if p.slots != 0 {
+		p.events = append(p.events, "complete_while_held")
+	}
+}
+
+func (p *slotOrderProbe) MissingUsage(ctx context.Context, r upstream.AttemptResult) {
+	p.runProbe.MissingUsage(ctx, r)
+	p.events = append(p.events, "missing_usage")
+	if p.slots != 0 {
+		p.events = append(p.events, "missing_usage_while_held")
+	}
+}
+
+func TestRunReleasesSlotBeforeReportAndCompletion(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := &slotOrderProbe{runProbe: runProbe{outcomes: []Outcome{
+			{Err: errors.New("busy"), Failure: &failover.FailureInfo{RetryNext: true, RetryableOnSameProvider: true, SameProviderRetryDelay: time.Millisecond}, RetryLimit: 1},
+			{Result: upstream.AttemptResult{Served: true, HasUsage: true}},
+		}}}
+		require.NoError(t, Run(t.Context(), 0, p))
+		require.Equal(t, []string{"release", "report", "report", "complete"}, p.events)
 	})
 }

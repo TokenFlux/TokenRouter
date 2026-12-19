@@ -150,6 +150,22 @@ type GenerationPorts interface {
 	EndGeneration(GenerationFailure)
 }
 
+type generationAttempt struct {
+	p             GenerationPorts
+	req           GenerationRequest
+	image         bool
+	submit        bool
+	stopKeepalive *func()
+	current       GenerationSelection
+	last          GenerationOutcome
+	lastElapsed   time.Duration
+	rejected      bool
+	switches      int
+	completed     bool
+	stopSilently  bool
+	terminal      *GenerationFailure
+}
+
 // Run retains one dispatch budget for image generation and video submission.
 // @project-doc docs/architecture/gateway_request_lifecycle.md#upstream_attempt_ownership
 func Run(ctx context.Context, request GenerationRequest, p GenerationPorts) {
@@ -160,14 +176,11 @@ func Run(ctx context.Context, request GenerationRequest, p GenerationPorts) {
 		return
 	}
 	if !image && request.MaxSwitches <= 0 {
-		request.MaxSwitches = 3
+		request.MaxSwitches = failover.DefaultMaxSwitches
 	}
-	excluded := map[int64]struct{}{}
-	retries := make(failover.ProviderRetries)
-	var pin int64
-	switches := 0
-	var last GenerationOutcome
-	var rejected bool
+	if request.MaxSwitches < 0 {
+		request.MaxSwitches = 0
+	}
 	var stopKeepalive func()
 	// Keep nonstream output activity alive across attempts, then invoke its
 	// retained stopper on every exit after any forwarding slot has been
@@ -177,140 +190,137 @@ func Run(ctx context.Context, request GenerationRequest, p GenerationPorts) {
 			stopKeepalive()
 		}
 	}()
-	for {
-		if image {
-			p.ObserveGeneration(GenerationEvent{Kind: "selecting", Excluded: len(excluded)})
-		} else if p.GenerationClientGone() {
-			return
-		}
-		if ctx.Err() != nil {
-			return
-		}
-		selected, present, err := p.SelectGeneration(scheduler.WithRetryProvider(ctx, pin), excluded)
-		if pin != 0 && (errors.Is(err, scheduler.ErrNoAvailableProviders) || err == nil && !present) && switches < request.MaxSwitches {
-			excluded[pin] = struct{}{}
-			switches++
-			pin = 0
-			continue
-		}
-		pin = 0
-		if err != nil {
-			if p.GenerationClientGone() {
-				p.ObserveGeneration(GenerationEvent{Kind: "select_canceled", Outcome: GenerationOutcome{Err: err}})
-				return
-			}
-			p.ObserveGeneration(GenerationEvent{Kind: "select_failed", Outcome: GenerationOutcome{Err: err}, Excluded: len(excluded)})
-			p.EndGeneration(GenerationFailure{Stage: "selection", Err: err, Outcome: last, Excluded: len(excluded), EligibilityRejected: rejected})
-			return
-		}
-		if !present {
-			p.EndGeneration(GenerationFailure{Stage: "empty_selection"})
-			return
-		}
-		if !image {
-			p.ObserveGeneration(GenerationEvent{Kind: "schedule", Selection: selected})
-		}
-		if submit || request.CheckEligibility {
-			eligible, reason, err := p.GenerationEligible(ctx, selected)
-			if !eligible {
-				rejected = true
-				excluded[selected.Provider.ID] = struct{}{}
-				p.ObserveGeneration(GenerationEvent{Kind: "ineligible", Selection: selected, Reason: reason, ProbeFailed: err != nil})
-				if switches >= request.MaxSwitches {
-					p.EndGeneration(GenerationFailure{Stage: "ineligible"})
-					return
-				}
-				switches++
-				continue
-			}
-		}
-		p.ActivateGeneration(selected)
-		release, acquired := p.AcquireGeneration(ctx, selected)
-		if !acquired {
-			return
-		}
-		if !retries.CanDispatch(ctx, selected.Provider.ID) {
-			if release != nil {
-				release()
-			}
-			if ctx.Err() != nil || p.GenerationClientGone() {
-				return
-			}
-			if switches >= request.MaxSwitches {
-				p.EndGeneration(GenerationFailure{Stage: "exhausted", Outcome: last})
-				return
-			}
-			p.SwitchGeneration(selected)
-			excluded[selected.Provider.ID] = struct{}{}
-			switches++
-			continue
-		}
-		p.ObserveGeneration(GenerationEvent{Kind: "routing", Elapsed: time.Since(request.RoutingStarted)})
-		// Start a nonstream keepalive only while no stopper has been retained, so
-		// a valid returned callback spans recovery and is closed by the loop
-		// defer.
-		if image && !request.Stream && stopKeepalive == nil {
-			stopKeepalive = p.StartGenerationKeepalive()
-		}
-		started := time.Now()
-		// Release attempt admission as forwarding returns, before result
-		// classification, scheduling feedback or completion can begin independent
-		// work on the observed response.
-		result := func() GenerationOutcome {
-			if release != nil {
-				defer release()
-			}
-			return p.ForwardGeneration(ctx, selected, request.Body)
-		}()
-		p.ObserveGeneration(GenerationEvent{Kind: "response", Selection: selected, Outcome: result, Elapsed: time.Since(started)})
-		if result.Err == nil || image && result.Result != nil && result.Result.ImageCount > 0 {
-			if !image {
-				p.ReportGeneration(ctx, selected, result.Result, true, nil)
-			} else if result.Err != nil {
-				p.ObserveGeneration(GenerationEvent{Kind: "partial", Selection: selected, Outcome: result})
-			}
-			p.CompleteGeneration(ctx, selected, result.Result)
-			p.ObserveGeneration(GenerationEvent{Kind: "completed", Selection: selected, Switches: switches})
-			return
-		}
-		if image {
-			if !retryImage(ctx, p, selected, result) {
-				return
-			}
-		} else if !retryVideo(ctx, p, selected, result) {
-			return
-		}
-		retryLimit := failover.EffectiveSameProviderRetryLimit(result.Failure, selected.RetryLimit)
-		// Retain the classified failure before same-provider retry so a
-		// subsequent selection error with zero exclusions still surfaces the
-		// upstream cause instead of initial no-provider diagnosis.
-		last = result
-		// Spend this provider's repeat allowance before switching, then wait on
-		// its delay and ctx.Done together; when cancellation wins that select,
-		// return before another selection.
-		if retry, ok := retries.Reserve(ctx, selected.Provider.ID, result.Failure, retryLimit); ok {
-			pin = selected.Provider.ID
-			delay := retry.Delay
-			p.ObserveGeneration(GenerationEvent{Kind: "retry", Selection: selected, Outcome: result, RetryCount: retry.Count, RetryLimit: retryLimit, Delay: delay})
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(delay):
-			}
-			continue
-		}
-		// Record transition bookkeeping and exclude this provider before testing
-		// exhaustion, keeping the failed outcome available if a subsequent
-		// selection cannot choose a candidate.
-		p.SwitchGeneration(selected)
-		excluded[selected.Provider.ID] = struct{}{}
-		if switches >= request.MaxSwitches {
-			p.EndGeneration(GenerationFailure{Stage: "exhausted", Outcome: result})
-			return
-		}
-		switches++
-		p.ObserveGeneration(GenerationEvent{Kind: "switch", Selection: selected, Outcome: result, Switches: switches, MaxSwitches: request.MaxSwitches})
+	attempt := &generationAttempt{
+		p:             p,
+		req:           request,
+		image:         image,
+		submit:        submit,
+		stopKeepalive: &stopKeepalive,
 	}
+	_ = failover.RunRequestWithOptions(ctx, request.MaxSwitches, failover.RequestOptions{
+		CheckContextBeforeSelect: true,
+	}, attempt)
+	if attempt.completed || attempt.stopSilently || ctx.Err() != nil {
+		return
+	}
+	if attempt.terminal != nil {
+		p.EndGeneration(*attempt.terminal)
+		return
+	}
+	if p.GenerationClientGone() {
+		return
+	}
+	p.EndGeneration(GenerationFailure{Stage: "exhausted", Outcome: attempt.last})
+}
+
+func (a *generationAttempt) SelectRequest(ctx context.Context, excluded map[int64]struct{}, pin int64) (failover.Attempt[GenerationSelection], error) {
+	if a.image {
+		a.p.ObserveGeneration(GenerationEvent{Kind: "selecting", Excluded: len(excluded)})
+	} else if a.p.GenerationClientGone() {
+		a.stopSilently = true
+		return failover.Attempt[GenerationSelection]{}, nil
+	}
+	selected, present, err := a.p.SelectGeneration(scheduler.WithRetryProvider(ctx, pin), excluded)
+	if pin != 0 && (errors.Is(err, scheduler.ErrNoAvailableProviders) || (err == nil && !present)) {
+		return failover.Attempt[GenerationSelection]{}, err
+	}
+	if err != nil {
+		if a.p.GenerationClientGone() {
+			a.p.ObserveGeneration(GenerationEvent{Kind: "select_canceled", Outcome: GenerationOutcome{Err: err}})
+			a.stopSilently = true
+			return failover.Attempt[GenerationSelection]{}, err
+		}
+		a.p.ObserveGeneration(GenerationEvent{Kind: "select_failed", Outcome: GenerationOutcome{Err: err}, Excluded: len(excluded)})
+		a.terminal = &GenerationFailure{Stage: "selection", Err: err, Outcome: a.last, Excluded: len(excluded), EligibilityRejected: a.rejected}
+		return failover.Attempt[GenerationSelection]{}, err
+	}
+	if !present {
+		a.terminal = &GenerationFailure{Stage: "empty_selection", Outcome: a.last, Excluded: len(excluded)}
+		return failover.Attempt[GenerationSelection]{}, nil
+	}
+	if !a.image {
+		a.p.ObserveGeneration(GenerationEvent{Kind: "schedule", Selection: selected})
+	}
+	if a.submit || a.req.CheckEligibility {
+		eligible, reason, probeErr := a.p.GenerationEligible(ctx, selected)
+		if !eligible {
+			a.rejected = true
+			a.p.ObserveGeneration(GenerationEvent{Kind: "ineligible", Selection: selected, Reason: reason, ProbeFailed: probeErr != nil})
+			return failover.Attempt[GenerationSelection]{ProviderID: selected.Provider.ID, Ineligible: true}, nil
+		}
+	}
+	a.current = selected
+	a.p.ActivateGeneration(selected)
+	limit := selected.RetryLimit
+	return failover.Attempt[GenerationSelection]{Target: selected, ProviderID: selected.Provider.ID, Available: true, PoolRetryLimit: &limit}, nil
+}
+
+func (a *generationAttempt) AcquireRequest(ctx context.Context, selected GenerationSelection) (func(), bool) {
+	release, acquired := a.p.AcquireGeneration(ctx, selected)
+	if !acquired {
+		a.stopSilently = true
+		return nil, false
+	}
+	return release, true
+}
+
+func (a *generationAttempt) ExchangeRequest(ctx context.Context, selected GenerationSelection) GenerationOutcome {
+	a.p.ObserveGeneration(GenerationEvent{Kind: "routing", Elapsed: time.Since(a.req.RoutingStarted)})
+	// Start a nonstream keepalive only while no stopper has been retained, so
+	// a valid returned callback spans recovery and is closed by the loop
+	// defer.
+	if a.image && !a.req.Stream && *a.stopKeepalive == nil {
+		*a.stopKeepalive = a.p.StartGenerationKeepalive()
+	}
+	started := time.Now()
+	result := a.p.ForwardGeneration(ctx, selected, a.req.Body)
+	a.lastElapsed = time.Since(started)
+	return result
+}
+
+func (a *generationAttempt) FinishRequest(ctx context.Context, selected GenerationSelection, result GenerationOutcome) (*failover.FailureInfo, error) {
+	a.p.ObserveGeneration(GenerationEvent{Kind: "response", Selection: selected, Outcome: result, Elapsed: a.lastElapsed})
+	if result.Err == nil || (a.image && result.Result != nil && result.Result.ImageCount > 0) {
+		if !a.image {
+			a.p.ReportGeneration(ctx, selected, result.Result, true, nil)
+		} else if result.Err != nil {
+			a.p.ObserveGeneration(GenerationEvent{Kind: "partial", Selection: selected, Outcome: result})
+		}
+		a.p.CompleteGeneration(ctx, selected, result.Result)
+		a.p.ObserveGeneration(GenerationEvent{Kind: "completed", Selection: selected, Switches: a.switches})
+		a.completed = true
+		return nil, nil
+	}
+	if a.image {
+		if !retryImage(ctx, a.p, selected, result) {
+			a.stopSilently = true
+			return nil, nil
+		}
+	} else if !retryVideo(ctx, a.p, selected, result) {
+		a.stopSilently = true
+		return nil, nil
+	}
+	// Retain the classified failure before same-provider retry so a subsequent
+	// selection error with zero exclusions still surfaces the upstream cause.
+	a.last = result
+	return result.Failure, result.Err
+}
+
+func (a *generationAttempt) RequestSwitch() {
+	a.p.SwitchGeneration(a.current)
+}
+
+func (a *generationAttempt) RequestRetried(_ int64, _, limit int, retry failover.RetryWindow) {
+	a.p.ObserveGeneration(GenerationEvent{Kind: "retry", Selection: a.current, Outcome: a.last, RetryCount: retry.Count, RetryLimit: limit, Delay: retry.Delay})
+}
+
+func (a *generationAttempt) RequestSwitched(_ int64, _, count, limit int) {
+	a.switches = count
+	a.p.ObserveGeneration(GenerationEvent{Kind: "switch", Selection: a.current, Outcome: a.last, Switches: count, MaxSwitches: limit})
+}
+
+func (a *generationAttempt) RequestIneligibleExhausted() {
+	a.terminal = &GenerationFailure{Stage: "ineligible"}
 }
 
 // retryImage reports the original result even when committed output prevents
@@ -334,7 +344,9 @@ func retryImage(ctx context.Context, p GenerationPorts, selected GenerationSelec
 	// recovery, preventing another image attempt from appending output after
 	// this response has progressed.
 	if result.OutputChanged || !result.Failure.RetryNext {
-		p.ObserveGeneration(GenerationEvent{Kind: "after_output", Selection: selected, Outcome: result})
+		if result.OutputChanged {
+			p.ObserveGeneration(GenerationEvent{Kind: "after_output", Selection: selected, Outcome: result})
+		}
 		p.EndGeneration(GenerationFailure{Stage: "exhausted", Outcome: result})
 		return false
 	}
