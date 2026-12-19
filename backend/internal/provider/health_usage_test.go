@@ -36,7 +36,7 @@ func TestKimiConcurrencyRepositoryFailureKeepsRuntimeBlock(t *testing.T) {
 	var order []string
 	var blocked *Record
 	now := time.Now()
-	core := NewHealthService(usageHealthFailureStore{order: &order}, nil, HealthOptions{Now: func() time.Time { return now }, Block: func(v *Record, until time.Time, reason string) {
+	core := NewHealthService(usageHealthFailureStore{order: &order}, HealthOptions{Now: func() time.Time { return now }, Block: func(v *Record, until time.Time, reason string) {
 		order = append(order, "block")
 		blocked = v
 		require.Equal(t, now.Add(10*time.Minute), until)

@@ -135,16 +135,14 @@ type Runtime struct {
 	// on the corresponding helper's ordinary error path.
 	MissingRow  func(error) bool // absent review row classifier
 	MissingUser func(error) bool // absent identity user classifier
-	// Audit, SnapshotMedia, Background, CyberText, and CyberPolicy are invoked by
-	// their corresponding enabled service paths. App supplies all five before
-	// requests or background workers begin; enabled paths require usable
+	// Audit, SnapshotMediaWithProxy, Background, CyberText, and CyberPolicy are
+	// invoked by their corresponding enabled service paths. App supplies all five
+	// before requests or background workers begin; enabled paths require usable
 	// implementations.
 	Audit AuditTransport // external moderation request executor
-	// retained image snapshot operation (direct-only legacy callback)
-	SnapshotMedia func(context.Context, []ContentModerationMedia) []ContentModerationMedia
 	// SnapshotMediaWithProxy fetches retained review images using an optional
 	// proxy resolver. When cfg.ProxyID is configured, the service requires this
-	// callback and refuses to fall back to direct SnapshotMedia.
+	// callback and fails closed when absent or when proxy resolution fails.
 	SnapshotMediaWithProxy func(context.Context, []ContentModerationMedia, func() (string, error)) []ContentModerationMedia
 	// Background launches snapshot refresh work while its caller holds
 	// runtimeRefreshMu and reports whether the task was accepted. When it returns

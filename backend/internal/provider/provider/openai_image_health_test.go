@@ -36,7 +36,7 @@ type imageHealthWrite struct {
 // expected reason.
 func TestRateLimitService_HandleOpenAIImageRateLimit_ParsesTryAgainCooldown(t *testing.T) {
 	repo := &imageHealthStore{}
-	svc := providercore.NewHealthService(repo, nil, providercore.HealthOptions{})
+	svc := providercore.NewHealthService(repo, providercore.HealthOptions{})
 	provider := &providercore.Record{ID: 201, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth}
 	body := []byte(`{"error":{"type":"rate_limit_exceeded","message":"Rate limit reached for gpt-image-2-codex (for limit gpt-image) on input-images per min. Please try again in 2s."}}`)
 
@@ -57,7 +57,7 @@ func TestRateLimitService_HandleOpenAIImageRateLimit_ParsesTryAgainCooldown(t *t
 // one-minute image cooldown with the expected scope and reason.
 func TestRateLimitService_HandleOpenAIImageRateLimit_DefaultsToOneMinute(t *testing.T) {
 	repo := &imageHealthStore{}
-	svc := providercore.NewHealthService(repo, nil, providercore.HealthOptions{})
+	svc := providercore.NewHealthService(repo, providercore.HealthOptions{})
 	provider := &providercore.Record{ID: 202, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth}
 	body := []byte(`{"error":{"type":"rate_limit_exceeded","message":"Rate limit reached for gpt-image-2-codex (for limit gpt-image) on input-images per min."}}`)
 
@@ -77,7 +77,7 @@ func TestRateLimitService_HandleOpenAIImageRateLimit_DefaultsToOneMinute(t *test
 // observer must report unhandled and leave captured model-limit writes empty.
 func TestRateLimitServiceHandleOpenAIImageCapabilityLoss_IgnoresGenericBadRequest(t *testing.T) {
 	repo := &imageHealthStore{}
-	svc := providercore.NewHealthService(repo, nil, providercore.HealthOptions{})
+	svc := providercore.NewHealthService(repo, providercore.HealthOptions{})
 	provider := &providercore.Record{ID: 207, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth}
 	body := []byte(`{"error":{"message":"Invalid type for input[0].arguments"}}`)
 
@@ -96,7 +96,7 @@ func TestRateLimitServiceHandleOpenAIImageCapabilityLoss_RespectsPlatformAndErro
 
 	t.Run("non_openai_platform", func(t *testing.T) {
 		repo := &imageHealthStore{}
-		svc := providercore.NewHealthService(repo, nil, providercore.HealthOptions{})
+		svc := providercore.NewHealthService(repo, providercore.HealthOptions{})
 		provider := &providercore.Record{ID: 208, Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeOAuth}
 
 		handled := ObserveOpenAIImageCapabilityLoss(context.Background(), svc, provider, http.StatusBadRequest, body)
@@ -107,7 +107,7 @@ func TestRateLimitServiceHandleOpenAIImageCapabilityLoss_RespectsPlatformAndErro
 
 	t.Run("custom_error_code_policy_excludes_400", func(t *testing.T) {
 		repo := &imageHealthStore{}
-		svc := providercore.NewHealthService(repo, nil, providercore.HealthOptions{})
+		svc := providercore.NewHealthService(repo, providercore.HealthOptions{})
 		provider := &providercore.Record{
 			ID:       209,
 			Platform: capability.PlatformOpenAI,

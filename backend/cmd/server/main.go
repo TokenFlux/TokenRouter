@@ -11,6 +11,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
@@ -172,7 +173,7 @@ func runSetupServer(ctx context.Context, restarter *lifecycle.Restarter) (err er
 	setup.RegisterRoutes(r, restarter)
 
 	if web.HasEmbeddedFrontend() {
-		r.Use(web.ServeEmbeddedFrontend())
+		r.Use(web.ServeEmbeddedFrontendWithOverrideDir(filepath.Join(config.ResolveDataDir(""), "public")))
 	}
 
 	// The installation listener uses SERVER_HOST and SERVER_PORT before a runtime

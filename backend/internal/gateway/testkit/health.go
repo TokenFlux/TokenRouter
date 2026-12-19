@@ -19,7 +19,6 @@ import (
 // fixtures.
 type HealthInput struct {
 	Store gatewayadapter.ExecutionProviderStore // execution-provider fixture storage source
-	Cache provider.TempUnschedCache             // temporary scheduling block cache
 	// Options seeds the health service. NewHealthObserver replaces its clock,
 	// loggers, session-window source and recovery callback before constructing
 	// the service.
@@ -97,8 +96,8 @@ func NewHealthObserver(input HealthInput) *provideradapter.UpstreamHealth {
 	// Bind the health callback before constructing recovery, then populate its
 	// captured service before the returned observer can process any window event.
 	options.ClearWindowRateLimit = func(ctx context.Context, id int64) error { return recovery.ClearRateLimit(ctx, id) }
-	health := provider.NewHealthService(store, input.Cache, options)
-	recovery = provider.NewRecoveryService(healthStore{input.Store}, input.Cache, provider.RecoveryOptions{Now: time.Now, Warn: slog.Warn, ResetCounter: health.ResetForbiddenCounter, InvalidateToken: options.InvalidateUnauthorizedToken})
+	health := provider.NewHealthService(store, options)
+	recovery = provider.NewRecoveryService(healthStore{input.Store}, provider.RecoveryOptions{Now: time.Now, Warn: slog.Warn, ResetCounter: health.ResetForbiddenCounter, InvalidateToken: options.InvalidateUnauthorizedToken})
 	return &provideradapter.UpstreamHealth{
 		Core: health,
 		Team: provider.NewTeamLinkedHealth(teamStore, provider.TeamLinkedOptions{Now: time.Now, Warn: slog.Warn, Block: options.Block}),

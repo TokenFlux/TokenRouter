@@ -575,14 +575,8 @@ func TestContentModerationURLPolicyAndInvalidProxy(t *testing.T) {
 	require.Equal(t, "error", snapped[0].SnapshotStatus)
 	require.Contains(t, snapped[0].SnapshotError, "unavailable")
 
-	// Legacy Runtime without SnapshotMediaWithProxy also fails closed when ProxyID is set.
-	legacyCalled := false
+	// Runtime without SnapshotMediaWithProxy fails closed when ProxyID is set.
 	svc.runtime.SnapshotMediaWithProxy = nil
-	svc.runtime.SnapshotMedia = func(_ context.Context, m []ContentModerationMedia) []ContentModerationMedia {
-		legacyCalled = true
-		return m
-	}
 	snapped = svc.snapshotMedia(ctx, cfg, []ContentModerationMedia{{OriginalRef: "https://example.com/a.png"}})
-	require.False(t, legacyCalled)
 	require.Equal(t, "error", snapped[0].SnapshotStatus)
 }

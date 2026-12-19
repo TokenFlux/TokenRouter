@@ -148,7 +148,7 @@ func TestValidateCreateParams(t *testing.T) {
 	t.Run("分组未开启图片生成", func(t *testing.T) {
 		svc := newCreativeTestService()
 		group := newCreativeTestGroup()
-		group.AllowImageGeneration = false
+		group.AllowedProtocols = nil
 		testassert.MustType[*creativeFakeGroupRepo](testassert.MustType[creativeGroupReader](svc.GroupRepo).source).byID[12] = group
 		params := validCreateParams()
 		_, err := svc.ValidateCreateParams(context.Background(), 7, &params)

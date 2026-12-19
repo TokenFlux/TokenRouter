@@ -22,7 +22,7 @@ import (
 // provider storage. Error and cooldown clearing use observed identity versions;
 // optional invalidator, snapshot cache, cooldown cache, and runtime unblocker
 // add the corresponding effects for the provider core to order.
-func provideRefreshPostActions(store *postgres.ProviderStore, privacy *provider.PrivacyService, invalidator provider.TokenCacheInvalidator, cache scheduler.SnapshotCache, cooldown provider.TempUnschedCache, blocker provider.RuntimeUnblocker) *provider.RefreshPostActions {
+func provideRefreshPostActions(store *postgres.ProviderStore, privacy *provider.PrivacyService, invalidator provider.TokenCacheInvalidator, cache scheduler.SnapshotCache, blocker provider.RuntimeUnblocker) *provider.RefreshPostActions {
 	post := &provider.RefreshPostActions{
 		Now: time.Now, Info: slog.Info, Warn: slog.Warn, Debug: slog.Debug,
 		Privacy: privacy, RequestClearer: store, NeedsReauth: provider.GrokNeedsReauth,
@@ -50,9 +50,6 @@ func provideRefreshPostActions(store *postgres.ProviderStore, privacy *provider.
 		post.SyncProvider = func(ctx context.Context, value *provider.Record) error {
 			return cache.SetProvider(ctx, codec.WrapRecord(value))
 		}
-	}
-	if cooldown != nil {
-		post.DeleteCooldown = cooldown.DeleteTempUnsched
 	}
 	return post
 }

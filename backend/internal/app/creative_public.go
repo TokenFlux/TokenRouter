@@ -716,15 +716,14 @@ func creativeGroupView(g *routing.Group, language string) *creative.GroupView {
 	}
 	display, _ := routing.GroupDisplay(g, language)
 	return &creative.GroupView{
-		ModelsList:           models,
-		ID:                   g.ID,
-		Name:                 display.DisplayName,
-		ClaudeCodeOnly:       g.ClaudeCodeOnly,
-		IsExclusive:          g.IsExclusive,
-		AllowImageGeneration: g.AllowImageGeneration,
-		Active:               g.IsActive(),
-		RateMultiplier:       g.RateMultiplier,
-		RoutingPolicy:        g.RoutingPolicy.Clone(), ProtocolFallbacks: g.ProtocolFallbacks,
+		ModelsList:     models,
+		ID:             g.ID,
+		Name:           display.DisplayName,
+		ClaudeCodeOnly: g.ClaudeCodeOnly,
+		IsExclusive:    g.IsExclusive,
+		Active:         g.IsActive(),
+		RateMultiplier: g.RateMultiplier,
+		RoutingPolicy:  g.RoutingPolicy.Clone(), ProtocolFallbacks: g.ProtocolFallbacks,
 		AllowsProtocol: g.AllowsClientProtocol,
 		Operations:     creative.OperationsForGroup(true, g.AllowsClientProtocol),
 	}

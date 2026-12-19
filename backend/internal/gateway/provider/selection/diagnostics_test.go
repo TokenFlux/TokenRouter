@@ -646,7 +646,7 @@ func TestAdvancedSchedulerScoreDiagnosticService_ParityHardFiltersAndGroupModelM
 			},
 		}
 		health := &provideradapter.UpstreamHealth{
-			Core: providercore.NewHealthService(nil, nil, providercore.HealthOptions{
+			Core: providercore.NewHealthService(nil, providercore.HealthOptions{
 				Now:                  func() time.Time { return now },
 				HasThresholdSettings: func() bool { return true },
 				Thresholds:           func(context.Context) map[string]int { return map[string]int{capability.PlatformOpenAI: 80} },

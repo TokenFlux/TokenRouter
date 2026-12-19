@@ -23,6 +23,7 @@ import (
 	creativeredis "github.com/TokenFlux/TokenRouter/internal/creative/rediscache"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	catalogtestkit "github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
@@ -482,7 +483,7 @@ func (r *smokeFakeUserRepo) GetByID(ctx context.Context, id int64) (creative.Use
 // identifier and unit rate. Generate and edit are allowed for Gemini, while the
 // fixture accepts every group lookup.
 func (r *smokeFakeGroupRepo) GetByIDLite(ctx context.Context, id int64) (*creative.GroupView, error) {
-	return &creative.GroupView{ID: id, Name: "Smoke Group", Active: true, AllowImageGeneration: true, RateMultiplier: 1, Operations: map[string][]string{creative.PlatformGemini: {creative.CreativeOperationGenerate, creative.CreativeOperationEdit}}}, nil
+	return &creative.GroupView{ID: id, Name: "Smoke Group", Active: true, AllowsProtocol: func(protocol.ProtocolID) bool { return true }, RateMultiplier: 1, Operations: map[string][]string{creative.PlatformGemini: {creative.CreativeOperationGenerate, creative.CreativeOperationEdit}}}, nil
 }
 
 // ListActive returns no catalog groups for the direct-request smoke fixture.

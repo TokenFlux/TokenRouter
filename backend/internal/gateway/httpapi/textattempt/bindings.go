@@ -72,8 +72,6 @@ type SelectionPorts struct {
 // Bindings supplies app-owned services and platform callbacks for text-attempt
 // runtime construction.
 type Bindings struct {
-	NativeRecorder *completion.Recorder
-
 	// authorized group switch callbacks
 	// request session tracking callbacks
 	Sessions SessionPorts

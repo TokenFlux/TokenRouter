@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"database/sql"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -147,12 +146,22 @@ func provideUsageService(store *usagepg.Store) *usage.UsageService {
 	return usage.NewUsageService(store)
 }
 
-// provideUsageAggregationRepository binds calendar aggregation and billing
-// deduplication archiving to SQL. If construction returns no repository, the
-// interface result remains nil; otherwise its archive callback uses that same
-// database pool.
-func provideUsageAggregationRepository(db *sql.DB, calendar timezone.Calendar) usage.DashboardAggregationRepository {
-	store := usagepg.NewDashboardAggregationRepository(db, calendar, func(ctx context.Context, t time.Time) error { return billingpg.ArchiveUsageDedup(ctx, db, t) })
+// provideUsageAggregationRepository binds calendar aggregation, billing
+// deduplication archiving, and bounded archive purging to SQL. Archived rows
+// are retained for an additional BillingDedupDays window (default 365 days)
+// past the active-table cutoff before PurgeUsageDedupArchive removes them.
+func provideUsageAggregationRepository(db *sql.DB, calendar timezone.Calendar, cfg *config.Config) usage.DashboardAggregationRepository {
+	archiveRetentionDays := 365
+	if cfg != nil && cfg.Usage.Retention.BillingDedupDays > 0 {
+		archiveRetentionDays = cfg.Usage.Retention.BillingDedupDays
+	}
+	store := usagepg.NewDashboardAggregationRepository(db, calendar, func(ctx context.Context, t time.Time) error {
+		if err := billingpg.ArchiveUsageDedup(ctx, db, t); err != nil {
+			return err
+		}
+		_, err := billingpg.PurgeUsageDedupArchive(ctx, db, t.AddDate(0, 0, -archiveRetentionDays))
+		return err
+	})
 	if store == nil {
 		return nil
 	}
@@ -205,21 +214,16 @@ func provideUsageExportArtifactStore(cfg *config.Config, manager *lifecycle.Mana
 }
 
 // resolveUsageExportDir returns the configured usage-export directory or
-// derives <DATA_DIR or storage.dir or ./data>/exports/usage when omitted.
+// derives <config.ResolveDataDir(storage.dir)>/exports/usage when omitted.
 func resolveUsageExportDir(cfg *config.Config) string {
+	var storageDir string
 	if cfg != nil {
 		if dir := strings.TrimSpace(cfg.Usage.ExportTasks.Dir); dir != "" {
 			return dir
 		}
+		storageDir = cfg.Storage.Dir
 	}
-	base := strings.TrimSpace(os.Getenv("DATA_DIR"))
-	if base == "" && cfg != nil {
-		base = strings.TrimSpace(cfg.Storage.Dir)
-	}
-	if base == "" {
-		base = "./data"
-	}
-	return filepath.Join(base, "exports", "usage")
+	return filepath.Join(config.ResolveDataDir(storageDir), "exports", "usage")
 }
 
 // provideUsageAggregation constructs aggregation with shared time-wheel and

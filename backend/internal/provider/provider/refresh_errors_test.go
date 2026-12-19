@@ -126,17 +126,6 @@ type tokenRefreshSchedulerCache struct {
 	lastProvider *providercore.Record // cloned published provider record snapshot
 }
 
-// tempUnschedCacheStub captures temporary-state storage and deletion calls
-// during refresh cleanup.
-type tempUnschedCacheStub struct {
-	deleteCalls int // captured temporary-state deletion count
-	setCalls    int // captured temporary-state storage count
-	// lastState retains the caller's state pointer from SetTempUnsched.
-	// GetTempUnsched still returns nil, so capture does not model a readable
-	// cache.
-	lastState *providercore.TempUnschedState
-}
-
 // mockTokenCacheForRefreshAPI controls refresh lock admission and captures
 // invalidation cleanup context.
 type mockTokenCacheForRefreshAPI struct {
@@ -1102,12 +1091,11 @@ func TestTokenRefreshService_RefreshWithRetry_AntigravityNonRetryableError(t *te
 func TestTokenRefreshService_RefreshWithRetry_ClearsTempUnschedulable(t *testing.T) {
 	repo := &tokenRefreshProviderRepo{}
 	invalidator := &tokenCacheInvalidatorStub{}
-	tempCache := &tempUnschedCacheStub{}
 	cfg := &providercore.RefreshTuning{
 		MaxRetries:          1,
 		RetryBackoffSeconds: 0,
 	}
-	service := newRefreshAttemptFixture(repo, cfg, invalidator, nil, tempCache)
+	service := newRefreshAttemptFixture(repo, cfg, invalidator, nil, nil)
 	until := time.Now().Add(10 * time.Minute)
 	provider := &providercore.Record{
 		ID:                     15,
@@ -1125,7 +1113,6 @@ func TestTokenRefreshService_RefreshWithRetry_ClearsTempUnschedulable(t *testing
 	require.NoError(t, err)
 	require.Equal(t, 1, repo.updateCalls)
 	require.Equal(t, 1, repo.clearTempCalls) // database suspension clear requested
-	require.Zero(t, tempCache.deleteCalls)   // retired shadow cache is untouched
 }
 
 // TestTokenRefreshService_RefreshWithRetry_NonRetryableErrorAllPlatforms
@@ -3242,27 +3229,6 @@ func (s *tokenRefreshSchedulerCache) SetProvider(ctx context.Context, provider *
 	return nil
 }
 
-// SetTempUnsched counts the call and retains the supplied state pointer.
-// Callers keep that state stable while assertions inspect it; the fixture does
-// not associate storage with the requested provider ID.
-func (s *tempUnschedCacheStub) SetTempUnsched(ctx context.Context, providerID int64, state *providercore.TempUnschedState) error {
-	s.setCalls++
-	s.lastState = state
-	return nil
-}
-
-// GetTempUnsched returns no retained runtime state for these refresh fixtures.
-func (s *tempUnschedCacheStub) GetTempUnsched(ctx context.Context, providerID int64) (*providercore.TempUnschedState, error) {
-	return nil, nil
-}
-
-// DeleteTempUnsched counts temporary-state deletion and reports fixture
-// success.
-func (s *tempUnschedCacheStub) DeleteTempUnsched(ctx context.Context, providerID int64) error {
-	s.deleteCalls++
-	return nil
-}
-
 // GetAccessToken returns the fixture cache-miss error for every requested key.
 func (m *mockTokenCacheForRefreshAPI) GetAccessToken(_ context.Context, _ string) (string, error) {
 	return "", errors.New("not cached")
@@ -3348,7 +3314,7 @@ func (r *alwaysFreshRefresherStub) CacheKey(provider *providercore.Record) strin
 // dependencies attach their callbacks; classifiers and conditional writers
 // retain their production configuration while the default failure notice is a
 // no-op.
-func newRefreshAttemptFixture(repo *tokenRefreshProviderRepo, tuning *providercore.RefreshTuning, invalidator providercore.TokenCacheInvalidator, scheduler *tokenRefreshSchedulerCache, cooldown providercore.TempUnschedCache) *refreshAttemptFixture {
+func newRefreshAttemptFixture(repo *tokenRefreshProviderRepo, tuning *providercore.RefreshTuning, invalidator providercore.TokenCacheInvalidator, scheduler *tokenRefreshSchedulerCache, _ any) *refreshAttemptFixture {
 	post := &providercore.RefreshPostActions{
 		Now: time.Now, Info: slog.Info, Warn: slog.Warn, Debug: slog.Debug,
 		RequestClearer: repo, NeedsReauth: providercore.GrokNeedsReauth,
@@ -3368,9 +3334,6 @@ func newRefreshAttemptFixture(repo *tokenRefreshProviderRepo, tuning *providerco
 	}
 	if scheduler != nil {
 		post.SyncProvider = scheduler.SetProvider
-	}
-	if cooldown != nil {
-		post.DeleteCooldown = cooldown.DeleteTempUnsched
 	}
 	return &refreshAttemptFixture{Post: post, Attempts: providercore.RefreshAttempts{
 		Tuning: tuning, Policy: providercore.DefaultBackgroundRefreshPolicy(), AttemptTimeout: tuning.AttemptTimeout(0, 0, false),

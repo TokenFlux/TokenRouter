@@ -50,7 +50,7 @@ func (f *targetQueryFixture) GetByID(context.Context, int64) (UserAccess, error)
 // model-query behavior from group storage admission.
 func (f *targetQueryFixture) GetByIDLite(context.Context, int64) (*GroupView, error) {
 	f.groupReads++
-	return &GroupView{ID: 1, Active: true, AllowImageGeneration: true, Operations: map[string][]string{PlatformOpenAI: {CreativeOperationGenerate}}}, nil
+	return &GroupView{ID: 1, Active: true, AllowsProtocol: func(protocol.ProtocolID) bool { return true }, Operations: map[string][]string{PlatformOpenAI: {CreativeOperationGenerate}}}, nil
 }
 
 // ListActive obtains the fixture group through GetByIDLite and returns its

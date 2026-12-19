@@ -57,33 +57,7 @@ var (
 	// IP addresses at dial time.
 	directSnapshotTransportOnce sync.Once
 	directSnapshotTransport     http.RoundTripper
-
-	// extraNonPublicSnapshotPrefixes lists deprecated or transition ranges kept
-	// blocked by snapshot fetches in addition to ipmatch.IsPublicUnicast until
-	// pkg/ipmatch adopts them.
-	extraNonPublicSnapshotPrefixes = []netip.Prefix{
-		netip.MustParsePrefix("192.88.99.0/24"), // Deprecated 6to4 relay anycast (RFC 7526)
-		netip.MustParsePrefix("::/96"),          // Unspecified, loopback, deprecated IPv4-compatible
-		netip.MustParsePrefix("2001::/32"),      // Teredo tunneling (RFC 4380)
-		netip.MustParsePrefix("2001:2::/48"),    // Benchmarking (RFC 5180)
-		netip.MustParsePrefix("fec0::/10"),      // Deprecated site-local (RFC 3879)
-	}
 )
-
-// SnapshotMedia fetches images into copied slice entries and returns those
-// entries in input order. Supply a nonnil context and keep input pointers and
-// byte slices stable until it returns: the initial copy retains those
-// references, while completed fetches replace Content. Errors mark an entry and
-// clear its content, leaving other supplied metadata as it was.
-//
-// Up to four workers share one batch deadline and reserve completed bytes
-// against a 256 MiB total with CAS. Reservation order determines which images
-// fit that budget. Cancellation marks undispatched entries and reaches HTTP
-// fetches; inline decoding already underway completes locally, and the function
-// joins all workers before returning.
-func SnapshotMedia(ctx context.Context, media []contract.ContentModerationMedia) []contract.ContentModerationMedia {
-	return SnapshotMediaWithProxy(ctx, media, nil)
-}
 
 // SnapshotMediaWithProxy fetches images into copied slice entries using
 // resolveProxy for remote HTTP(S) URLs when nonnil. Proxy resolution runs once
@@ -548,21 +522,13 @@ func isContentModerationPublicIP(ip net.IP) bool {
 }
 
 // isContentModerationPublicAddr reports whether addr is an unzoned globally
-// routable unicast address accepted by ipmatch.IsPublicUnicast and outside
-// extraNonPublicSnapshotPrefixes. IPv4-mapped IPv6 addresses are unmapped first
-// so mapped private and reserved IPv4 literals match their IPv4 form.
+// routable unicast address accepted by ipmatch.IsPublicUnicast. IPv4-mapped
+// IPv6 addresses are unmapped first so mapped private and reserved IPv4
+// literals match their IPv4 form.
 func isContentModerationPublicAddr(addr netip.Addr) bool {
 	if !addr.IsValid() || addr.Zone() != "" {
 		return false
 	}
 	addr = addr.Unmap()
-	if !ipmatch.IsPublicUnicast(net.IP(addr.AsSlice())) {
-		return false
-	}
-	for _, prefix := range extraNonPublicSnapshotPrefixes {
-		if prefix.Contains(addr) {
-			return false
-		}
-	}
-	return true
+	return ipmatch.IsPublicUnicast(net.IP(addr.AsSlice()))
 }

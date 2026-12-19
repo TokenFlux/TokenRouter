@@ -81,7 +81,7 @@ func provideRiskDelivery(mail *notification.Mailer, _ *notification.Notification
 // are recognized through errors.Is, and the shared proxy adapter and operator
 // URL allowlist policy are installed before the service is returned.
 func provideModerationCore(store *settings.Store, repo moderation.ContentModerationRepository, hash moderation.ContentModerationHashCache, groups *routingpg.GroupStore, users *identity.RiskStatusCommands, proxies *egresspg.ProxyStore, keys *apikey.APIKeyService, mail *notification.RiskDelivery, tasks *lifecycle.Tasks, cfg *config.Config) *moderation.ContentModerationService {
-	runtime := moderation.Runtime{Audit: moderationadapter.NewAuditClient(), SnapshotMedia: moderationadapter.SnapshotMedia, SnapshotMediaWithProxy: moderationadapter.SnapshotMediaWithProxy, Background: tasks.Go, CyberText: openai.IsOpenAICyberWarningText, CyberPolicy: openai.DetectOpenAICyberPolicy, MissingRow: func(e error) bool { return errors.Is(e, sql.ErrNoRows) }, MissingUser: func(e error) bool { return errors.Is(e, identity.ErrUserNotFound) }}
+	runtime := moderation.Runtime{Audit: moderationadapter.NewAuditClient(), SnapshotMediaWithProxy: moderationadapter.SnapshotMediaWithProxy, Background: tasks.Go, CyberText: openai.IsOpenAICyberWarningText, CyberPolicy: openai.DetectOpenAICyberPolicy, MissingRow: func(e error) bool { return errors.Is(e, sql.ErrNoRows) }, MissingUser: func(e error) bool { return errors.Is(e, identity.ErrUserNotFound) }}
 	core := moderation.NewContentModerationService(store, repo, hash, moderationGroups{groups}, moderationUsers{users}, keys, mail, runtime)
 	core.SetProxyRepository(moderationProxies{proxies})
 	if cfg != nil {

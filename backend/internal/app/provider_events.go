@@ -118,20 +118,13 @@ func providerSchedulerEventName(event providerpostgres.ProviderEvent) string {
 	}
 }
 
-// providerUsageEvents binds quota-change notification and snapshot reload to
-// the selected executor. Changed writes a full provider event, while Sync uses
-// current store reads; the billing usage caller controls transaction and
-// callback timing.
-func providerUsageEvents(reader providerRecordsReader, cache scheduler.SnapshotCache, exec postgresinfra.Executor) billingpostgres.ProviderUsageOptions {
+// providerUsageEvents binds transactional quota-change outbox enqueueing and
+// post-commit snapshot reload for billing provider usage writes.
+func providerUsageEvents(reader providerRecordsReader, cache scheduler.SnapshotCache) billingpostgres.ProviderUsageOptions {
 	events := newProviderEvents(reader, cache)
 	return billingpostgres.ProviderUsageOptions{
-		Changed: func(ctx context.Context, id int64) error {
-			return events.Write(ctx, exec, providerpostgres.ProviderChanged, &id, nil, nil)
-		},
-		Sync: events.SyncOne,
-		Observe: func(format string, args ...any) {
-			logging.LegacyPrintf("repository.provider", format, args...)
-		},
+		Changed: schedulerpostgres.EnqueueProviderQuotaChangedInTx,
+		Sync:    events.SyncOne,
 	}
 }
 
@@ -165,8 +158,8 @@ func provideProviderStore(client *dbent.Client, db *sql.DB, cache scheduler.Snap
 	return store
 }
 
-// provideExecutionProviderStore joins provider configuration reads with billing
-// quota writes for execution.
-func provideExecutionProviderStore(store *providerpostgres.ProviderStore, usage *billingpostgres.ProviderUsageStore) gatewayprovider.ExecutionProviderStore {
-	return &executionProviderStore{data: store, usage: usage}
+// provideExecutionProviderStore adapts provider configuration reads for
+// gateway execution.
+func provideExecutionProviderStore(store *providerpostgres.ProviderStore) gatewayprovider.ExecutionProviderStore {
+	return &executionProviderStore{data: store}
 }

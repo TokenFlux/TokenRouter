@@ -24,7 +24,7 @@ import (
 	httpapi7 "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	postgres10 "github.com/TokenFlux/TokenRouter/internal/gateway/postgres"
 	provider5 "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	rediscache7 "github.com/TokenFlux/TokenRouter/internal/gateway/rediscache"
+	rediscache8 "github.com/TokenFlux/TokenRouter/internal/gateway/rediscache"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	httpapi4 "github.com/TokenFlux/TokenRouter/internal/identity/httpapi"
 	postgres2 "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
@@ -41,7 +41,7 @@ import (
 	httpapi6 "github.com/TokenFlux/TokenRouter/internal/provider/httpapi"
 	postgres11 "github.com/TokenFlux/TokenRouter/internal/provider/postgres"
 	provider4 "github.com/TokenFlux/TokenRouter/internal/provider/provider"
-	rediscache8 "github.com/TokenFlux/TokenRouter/internal/provider/rediscache"
+	rediscache7 "github.com/TokenFlux/TokenRouter/internal/provider/rediscache"
 	httpapi8 "github.com/TokenFlux/TokenRouter/internal/routing/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/routing/postgres"
 	postgres9 "github.com/TokenFlux/TokenRouter/internal/scheduler/postgres"
@@ -122,7 +122,7 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	quotaSettingsCache := provideQuotaSettings(store)
 	capacityService := provideGroupCapacity(providerStore, groupStore, concurrencyService, sessionLimitCache, rpmCache, quotaSettingsCache)
 	groupAvailabilityProbeRepository := postgres.NewGroupAvailabilityProbeRepository(db)
-	dashboardAggregationRepository := provideUsageAggregationRepository(db, calendar)
+	dashboardAggregationRepository := provideUsageAggregationRepository(db, calendar, cfg)
 	dashboardStatsCache := provideUsageDashboardCache(redisClient, cfg)
 	usageOptions := provideUsageOptions(cfg, calendar)
 	dashboardService := provideUsageDashboard(postgresStore, dashboardAggregationRepository, dashboardStatsCache, usageOptions, preAggregationSettingsService, tasks)
@@ -230,7 +230,7 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	usageExportService := provideUsageExport(usageExportRepository, postgresStore, usageExportArtifactStore, store, wheel, usageOptions)
 	usageHandler := provideUsageHTTP(usageService, keyReader, opsService, usageRuntimeSettings, usageExportService, calendar)
 	teamInvitationLimiter := rediscache5.NewTeamInvitationLimiter(redisClient)
-	teamService := provideTeam(teamRepository, userStore, mailer, apiKeyCache, teamInvitationLimiter, displaySettings, cfg)
+	teamService := provideTeam(teamRepository, userStore, mailer, apiKeyCache, apiKeyService, teamInvitationLimiter, displaySettings, cfg)
 	httpapiUserHandler := httpapi3.NewUserHandler(teamService, calendar)
 	totpHandler := httpapi4.NewTotpHandler(totpService)
 	userHandler2 := providePanelUserHTTP(userService, appIdentityAuthGraph, mailer, emailCache, emailChallenges)
@@ -242,28 +242,29 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	tlsFingerprintProfileHandler := provideEgressProfileHTTP(tlsFingerprintProfileService, tlsFingerprintCollectorService)
 	providerUsageStore := provideProviderUsage(db, providerStore, snapshotCache)
 	runtimeBlockState := provideProviderRuntimeState()
-	privacyClientFactory := providePrivacyClientFactory()
-	privacyService := provideProviderPrivacy(providerStore, proxyStore, privacyClientFactory, manager)
+	openAIAPIKeyHealthCache := rediscache7.NewOpenAIAPIKeyHealthCache(redisClient)
+	providerRuntimeSettings := provideProviderSettings(store)
+	timeoutCounterCache := rediscache7.NewTimeoutCounterCache(redisClient)
+	openAI403CounterCache := rediscache7.NewOpenAI403CounterCache(redisClient)
+	accessTokenCache := provideOAuthTokenCache(redisClient)
 	transportClient := provideHTTPUpstream(cfg)
 	tlsProfiles := provider2.NewTLSProfiles(tlsFingerprintProfileService)
-	admin := provideProviderAdmin(providerStore, providerUsageStore, runtimeBlockState, privacyService, groupStore, proxyStore, tasks, transportClient, tlsProfiles)
+	qoderTokenProvider := provideQoderTokens(transportClient, tlsProfiles)
+	tokenCacheInvalidator := provideTokenCacheInvalidator(accessTokenCache, qoderTokenProvider)
+	appProviderHealthRuntime := provideProviderHealthRuntime(providerStore, openAIAPIKeyHealthCache, cfg, providerRuntimeSettings, timeoutCounterCache, openAI403CounterCache, tokenCacheInvalidator, runtimeBlockState)
+	recoveryService := provideProviderRecovery(appProviderHealthRuntime)
+	privacyClientFactory := providePrivacyClientFactory()
+	privacyService := provideProviderPrivacy(providerStore, proxyStore, privacyClientFactory, manager)
+	admin := provideProviderAdmin(providerStore, providerUsageStore, runtimeBlockState, recoveryService, privacyService, groupStore, proxyStore, tasks, transportClient, tlsProfiles)
 	adminDefaults := provideSchedulerAdminDefaults(cfg)
 	groupAdmin := provideRoutingGroupAdmin(providerService, groupStore, providerStore, keyStore, apiKeyAuthCacheInvalidator, pricingConfigService, store, adminDefaults, modelAttributeService)
-	providerExecutionProviderStore := provideExecutionProviderStore(providerStore, providerUsageStore)
+	providerExecutionProviderStore := provideExecutionProviderStore(providerStore)
 	groupRepository := provideGroupReader(groupStore)
 	schedulerOutboxRepository := postgres9.NewSchedulerOutboxRepository(db)
 	snapshotService := provideSchedulerSnapshot(snapshotCache, schedulerOutboxRepository, providerStore, groupStore, cfg)
 	snapshots := provideSelectionSnapshots(snapshotService)
 	reads := provideSelectionReads(providerExecutionProviderStore, groupRepository, snapshots)
-	gatewayCache := rediscache7.NewGatewayCache(redisClient)
-	tempUnschedCache := rediscache8.NewTempUnschedCache(redisClient)
-	providerRuntimeSettings := provideProviderSettings(store)
-	timeoutCounterCache := rediscache8.NewTimeoutCounterCache(redisClient)
-	openAI403CounterCache := rediscache8.NewOpenAI403CounterCache(redisClient)
-	accessTokenCache := provideOAuthTokenCache(redisClient)
-	qoderTokenProvider := provideQoderTokens(transportClient, tlsProfiles)
-	tokenCacheInvalidator := provideTokenCacheInvalidator(accessTokenCache, qoderTokenProvider)
-	appProviderHealthRuntime := provideProviderHealthRuntime(providerStore, tempUnschedCache, cfg, providerRuntimeSettings, timeoutCounterCache, openAI403CounterCache, tokenCacheInvalidator, runtimeBlockState)
+	gatewayCache := rediscache8.NewGatewayCache(redisClient)
 	upstreamHealth := provideUpstreamHealth(appProviderHealthRuntime)
 	appSchedulerSharedState := provideSchedulerSharedState(cfg, store)
 	shared := provideSelectionShared(gatewayCache, concurrencyService, upstreamHealth, pricingConfigService, appSchedulerSharedState)
@@ -323,12 +324,11 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	geminiAuthorization := provideGeminiAuthorization(proxyStore, geminiOAuthClient, codeassistClient, cfg)
 	antigravityAuthorization := provideAntigravityAuthorization(proxyStore)
 	managedRefreshService := provideManagedRefresh(admin, privacyService, oAuthRefreshAPI, transportClient, tlsProfiles, claudeAuthorization, openAIAuthorization, geminiAuthorization, antigravityAuthorization, grokAuthorization, tokenCacheInvalidator)
-	recoveryService := provideProviderRecovery(appProviderHealthRuntime)
 	managementList := provideProviderManagementList(admin, ollamaCloudUsageService, concurrencyService, postgresStore, sessionLimitCache, rpmCache, quotaSettingsCache, appSchedulerSharedState, store, cfg)
 	adminCatalog := provideAdminModelCatalog(providerService)
 	claudeTokenSource := provideClaudeTokens(providerStore, accessTokenCache, claudeAuthorization, oAuthRefreshAPI)
 	geminiTokenSource := provideGeminiTokens(providerStore, accessTokenCache, geminiAuthorization, oAuthRefreshAPI)
-	antigravityTokenSource := provideAntigravityTokens(providerStore, accessTokenCache, antigravityAuthorization, oAuthRefreshAPI, tempUnschedCache)
+	antigravityTokenSource := provideAntigravityTokens(providerStore, accessTokenCache, antigravityAuthorization, oAuthRefreshAPI)
 	qoderCatalogService := provideQoderCatalog(providerStore, qoderTokenProvider, transportClient, tlsProfiles, manager)
 	probeTasks := provideProviderProbeTasks(providerStore, openAIWSConnections, openAITaskCoordinator)
 	modelSyncService := provideProviderModelSync(providerService, providerStore, transportClient, claudeTokenSource, geminiTokenSource, grokTokenSource, antigravityTokenSource, qoderCatalogService, tlsProfiles, probeTasks, gatewayRuntimeSettings, cfg, manager)
@@ -336,7 +336,7 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	contentModerationHandler := provideModerationHTTP(contentModerationService)
 	antigravityOAuthHandler := httpapi6.NewAntigravityOAuthHandler(antigravityAuthorization)
 	errorPassthroughRepository := postgres10.NewErrorPassthroughRepository(client)
-	errorPassthroughCache := rediscache7.NewErrorPassthroughCache(redisClient)
+	errorPassthroughCache := rediscache8.NewErrorPassthroughCache(redisClient)
 	errorPassthroughService := provideGatewayErrorRules(errorPassthroughRepository, errorPassthroughCache)
 	errorPassthroughHandler := httpapi7.NewErrorPassthroughHandler(errorPassthroughService)
 	openAITokenSource := provideOpenAITokens(providerStore, accessTokenCache, openAIAuthorization, oAuthRefreshAPI, runtimeBlockState)
@@ -354,7 +354,7 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	ollamaUsageHandler := httpapi6.NewOllamaUsageHandler(ollamaCloudUsageService)
 	adminSubscriptionHandler := httpapi.NewAdminSubscriptionHandler(subscriptionService)
 	adminAnnouncementHandler := httpapi2.NewAdminAnnouncementHandler(announcementService)
-	internal500CounterCache := rediscache8.NewInternal500CounterCache(redisClient)
+	internal500CounterCache := rediscache7.NewInternal500CounterCache(redisClient)
 	antigravityRetry := provideAntigravityRetry(providerStore, internal500CounterCache, appProviderHealthRuntime, snapshotService, transportClient, cfg)
 	appGatewayRequestActivity := provideGatewayRequestActivity(manager)
 	antigravityProbe := provideAntigravityProbe(antigravityTokenSource, antigravityRetry, appGatewayRequestActivity)
@@ -374,7 +374,7 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	userAdmin := provideIdentityAdmin(client, userStore, keyStore, groupStore, groupRateStore, userRPMCache, appIdentityAuthSettings, subscriptionService, balanceAdjuster, redeemAdmin, apiKeyAuthCacheInvalidator, eligibility, affiliateService, tasks)
 	affiliateHandler := providePromotionAffiliateHTTP(affiliateService, userAdmin, calendar)
 	appProviderRefreshRegistrations := provideRefreshPlatforms(claudeAuthorization, openAIAuthorization, geminiAuthorization, antigravityAuthorization, qoderAuthorization, grokAuthorization, transportClient, tlsProfiles)
-	refreshPostActions := provideRefreshPostActions(providerStore, privacyService, tokenCacheInvalidator, snapshotCache, tempUnschedCache, runtimeBlockState)
+	refreshPostActions := provideRefreshPostActions(providerStore, privacyService, tokenCacheInvalidator, snapshotCache, runtimeBlockState)
 	backgroundRefreshService := provideBackgroundRefresh(providerStore, oAuthRefreshAPI, cfg, appProviderRefreshRegistrations, refreshPostActions, runtimeBlockState)
 	grokOAuthHandler := provideGrokOAuthWithImports(grokImportProbeScheduler, grokAuthorization, admin, proxyAdmin, tasks, grokQuotaService, backgroundRefreshService)
 	auditLogRepository := provideAuditRepository(db)
@@ -520,7 +520,7 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	imageConversion := provideImageConversion(cfg, dependencies, modelAttributeService)
 	unifiedTextExecutor := provideUnifiedTextExecutor(openAIResponsesExecutor, messagesExecutor, geminiExecutor, antigravityExecutor, qoderRuntime, appQoderRequestActivity, qoderRequestRefresh, userMessageQueueService, cfg, priceResolver, chatCostGuard, imageConversion)
 	bindings := provideTransportBindings(openAIResponsesExecutor, apiKeyService, openAIHTTPResources, cyberHandler, errorPassthroughService, contentModerationService, gatewayCompletionRecorders, usageRecordWorkerPool, appGatewayModelAvailability, compatible, unifiedTextExecutor)
-	textattemptBindings := provideTextAttemptBindings(bindings, gatewayCompletionRecorders, compatible, generic, unifiedTextExecutor, appGatewayModelAvailability)
+	textattemptBindings := provideTextAttemptBindings(bindings, compatible, generic, unifiedTextExecutor, appGatewayModelAvailability)
 	textattemptRuntime := provideTextAttemptRuntime(textattemptBindings, retryCooldown, unifiedTextExecutor, openAIAuxiliary)
 	geminiServices := provideGeminiServices(generic, openAIHTTPResources)
 	textHandler := provideTextHTTP(openAIResponsesExecutor, fundingAdmission, apiKeyService, openAIHTTPResources, cyberHandler, errorPassthroughService, contentModerationService, promptpolicyService, cfg, textattemptRuntime, appGatewayRequestActivity, routePlanner, gatewayCache, gatewayRuntimeSettings, subscriptionService, geminiServices)
@@ -569,7 +569,10 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	if err != nil {
 		return nil, err
 	}
-	engine := server.ProvideRouter(options, routerRuntime)
+	engine, err := server.ProvideRouter(options, routerRuntime)
+	if err != nil {
+		return nil, err
+	}
 	httpServer := server.ProvideHTTPServer(options, engine)
 	appBstatsRuntimeReady := provideBStatsRuntime(manager, bstatsService)
 	appModelCatalogRuntimeReady := provideModelCatalogRuntime(providerService, manager)
@@ -594,8 +597,8 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	orderExpiry := providePaymentExpiry(runtime, leaderLock, db)
 	appCoreRuntimeReady := provideCoreRuntime(authCacheInvalidationWorker, snapshotService, usageCleanupService, usageExportService, idempotencyCleanupService, orderExpiry, tlsFingerprintCollectorService, manager, wheel, usageLogRepository, tasks, transportClient, appGatewayBillingRates)
 	appPluginRuntimeReady := providePluginRuntime(cfg, pluginManager, kv, catalogService, manager)
-	appIdempotencyHTTPReady := provideIdempotencyHTTP(idempotencyCoordinator, managementHandler, archiveHandler, codexImportHandler, apiKeyHandler, adminRedeemHandler, adminSubscriptionHandler, proxyHandler, adminUserHandler, groupHandler, systemHandler, adminUsageHandler, usageHandler)
+	appIdempotencyHTTPReady := provideIdempotencyHTTP(idempotencyCoordinator, managementHandler, archiveHandler, codexImportHandler, apiKeyHandler, adminRedeemHandler, adminSubscriptionHandler, proxyHandler, adminUserHandler, groupHandler, systemHandler, adminUsageHandler, usageHandler, paymentHandler, httpapiAdminHandler, userHandler)
 	appRuntimeReady := provideRuntime(appBstatsRuntimeReady, appModelCatalogRuntimeReady, appSettingsRuntimeReady, appAuthRuntimeReady, appMaintenanceRuntimeReady, appOpsRuntimeReady, appQueuesRuntimeReady, appJobsRuntimeReady, appCoreRuntimeReady, appPluginRuntimeReady, appIdempotencyHTTPReady, promptpolicyService)
-	application := provideApplication(httpServer, manager, appRuntimeReady, opsService, errorLogQueue)
+	application := provideApplication(httpServer, manager, appRuntimeReady, errorLogQueue)
 	return application, nil
 }

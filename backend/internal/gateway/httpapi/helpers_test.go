@@ -1390,8 +1390,8 @@ func newWSFixture(v wsFixtureInputs) *wsExecutionFixture {
 
 // newUpstreamHealthForTest delegates fixture store, cache and settings to the
 // shared health constructor.
-func newUpstreamHealthForTest(store gatewayprovider.ExecutionProviderStore, _ *wsFixtureOptions, cache providercore.TempUnschedCache, options providercore.HealthOptions, readers *gatewayprovider.RuntimeReaders) *provideradapter.UpstreamHealth {
-	return gatewaytestkit.NewHealthObserver(gatewaytestkit.HealthInput{Store: store, Cache: cache, Options: options, Readers: readers})
+func newUpstreamHealthForTest(store gatewayprovider.ExecutionProviderStore, _ *wsFixtureOptions, _ any, options providercore.HealthOptions, readers *gatewayprovider.RuntimeReaders) *provideradapter.UpstreamHealth {
+	return gatewaytestkit.NewHealthObserver(gatewaytestkit.HealthInput{Store: store, Options: options, Readers: readers})
 }
 
 // setWSFixtureHealth replaces output, OpenAI and Grok health observer
@@ -2455,13 +2455,13 @@ func newHTTPReadersFixture(repo settings.Repository, _ *responsesFixtureOptions)
 // observer constructor. Optional fixture configuration replaces unauthorized,
 // overload and Kimi, Zhipu, and DeepSeek cooldown values in the supplied health
 // options; other option values stay supplied for that observer.
-func newHTTPHealthFixture(store gatewayprovider.ExecutionProviderStore, options *responsesFixtureOptions, cache providercore.TempUnschedCache, health providercore.HealthOptions, readers *gatewayprovider.RuntimeReaders) *provideradapter.UpstreamHealth {
+func newHTTPHealthFixture(store gatewayprovider.ExecutionProviderStore, options *responsesFixtureOptions, _ any, health providercore.HealthOptions, readers *gatewayprovider.RuntimeReaders) *provideradapter.UpstreamHealth {
 	if options != nil {
 		health.UnauthorizedCooldownMinutes = options.Health.UnauthorizedCooldownMinutes
 		health.OverloadMinutes = options.Health.OverloadMinutes
 		health.UsageMonitorIntervalMinutes = options.Health.UsageMonitorIntervalMinutes
 	}
-	return gatewaytestkit.NewHealthObserver(gatewaytestkit.HealthInput{Store: store, Cache: cache, Options: health, Readers: readers})
+	return gatewaytestkit.NewHealthObserver(gatewaytestkit.HealthInput{Store: store, Options: health, Readers: readers})
 }
 
 // httpFixtureRuntimeBlocked delegates runtime blocking checks with the

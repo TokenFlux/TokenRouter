@@ -134,7 +134,7 @@ func (s *Public) ListModels(ctx context.Context, userID int64) (*CreativeModelsR
 		if !user.CanBindGroup(group.ID, group.IsExclusive) {
 			continue
 		}
-		if !group.AllowImageGeneration || !group.Active || group.ClaudeCodeOnly {
+		if !group.AllowsImageGeneration() || !group.Active || group.ClaudeCodeOnly {
 			continue
 		}
 		platformOperations := groupOperations(group)
@@ -303,7 +303,7 @@ func (s *Public) ListCreativeModelCandidates(ctx context.Context) ([]CreativeMod
 	out := make([]CreativeModelCandidate, 0)
 	for i := range groups {
 		group := &groups[i]
-		if !group.Active || !group.AllowImageGeneration || group.ClaudeCodeOnly {
+		if !group.Active || !group.AllowsImageGeneration() || group.ClaudeCodeOnly {
 			continue
 		}
 		operations := groupOperations(group)

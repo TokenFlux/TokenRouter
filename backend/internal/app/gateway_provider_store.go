@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 
-	billingpostgres "github.com/TokenFlux/TokenRouter/internal/billing/postgres"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	providerpostgres "github.com/TokenFlux/TokenRouter/internal/provider/postgres"
@@ -18,13 +17,9 @@ import (
 // retaining nil list results so selection sees the underlying query's absence
 // convention.
 
-// executionProviderStore adapts provider reads and quota writes for gateway
-// execution.
+// executionProviderStore adapts provider reads for gateway execution.
 type executionProviderStore struct {
-	// usage handles funding counters while data handles configuration and health.
-	// Application assembly supplies both shared stores, keeping request reads and accounting writes on their owning APIs.
-	usage *billingpostgres.ProviderUsageStore // provider quota writer
-	data  *providerpostgres.ProviderStore     // provider configuration store
+	data *providerpostgres.ProviderStore // provider configuration store
 }
 
 // GetByID converts the stored record into a copied execution target. Missing

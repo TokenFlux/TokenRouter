@@ -133,7 +133,7 @@ func creativeGroupProjection(value *routing.Group) *creative.GroupView {
 	if value == nil {
 		return nil
 	}
-	return &creative.GroupView{ID: value.ID, Name: value.Name, IsExclusive: value.IsExclusive, AllowImageGeneration: value.AllowImageGeneration, Active: value.IsActive(), RateMultiplier: value.RateMultiplier, Operations: creative.OperationsForGroup(value.ResponsesImagePolicy != "" || value.ProtocolFallbacks != nil, value.AllowsClientProtocol)}
+	return &creative.GroupView{ID: value.ID, Name: value.Name, IsExclusive: value.IsExclusive, Active: value.IsActive(), RateMultiplier: value.RateMultiplier, AllowsProtocol: value.AllowsClientProtocol, Operations: creative.OperationsForGroup(value.ResponsesImagePolicy != "" || value.ProtocolFallbacks != nil, value.AllowsClientProtocol)}
 }
 
 // creativePriceFixture returns a callback that resolves one image's unit

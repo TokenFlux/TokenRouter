@@ -275,11 +275,11 @@ func TestCreativeTokenBillingGroup88LifecycleAndFallback(t *testing.T) {
 	}
 
 	group88 := &routing.Group{
-		ID:                   88,
-		Name:                 "ChatGPT Image (Azure)",
-		Status:               billing.StatusActive,
-		AllowImageGeneration: true,
-		RateMultiplier:       1.5,
+		ID:               88,
+		Name:             "ChatGPT Image (Azure)",
+		Status:           billing.StatusActive,
+		AllowedProtocols: []capability.ProtocolID{capability.ProtocolImagesGenerations, capability.ProtocolImagesEdits},
+		RateMultiplier:   1.5,
 	}
 	groups.byID[88] = group88
 	groups.active = []routing.Group{*group88}
@@ -439,11 +439,11 @@ func TestCreativeImageCardPixelDimensionsAutoReRateAndUsageLog(t *testing.T) {
 	}
 
 	group90 := &routing.Group{
-		ID:                   90,
-		Name:                 "ChatGPT Image Tiered",
-		Status:               billing.StatusActive,
-		AllowImageGeneration: true,
-		RateMultiplier:       2.0,
+		ID:               90,
+		Name:             "ChatGPT Image Tiered",
+		Status:           billing.StatusActive,
+		AllowedProtocols: []capability.ProtocolID{capability.ProtocolImagesGenerations, capability.ProtocolImagesEdits},
+		RateMultiplier:   2.0,
 	}
 	groups.byID[90] = group90
 	groups.active = []routing.Group{*group90}

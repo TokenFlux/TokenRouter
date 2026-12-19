@@ -233,7 +233,7 @@ func TestCreativeListModelsFiltersAndContent(t *testing.T) {
 	// Groups with image generation disabled are excluded.
 	noImage := newCreativeTestGroup()
 	noImage.ID = 13
-	noImage.AllowImageGeneration = false
+	noImage.AllowedProtocols = nil
 	groupRepo.byID[13] = noImage
 	groupRepo.active = append(groupRepo.active, *noImage)
 

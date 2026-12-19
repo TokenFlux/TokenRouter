@@ -52,7 +52,7 @@ var providerAssemblyProviders = wire.NewSet(
 	provideCodexInvites,
 	wire.Bind(new(providerhttp.CodexInviteResetCommands), new(*providerauth.CodexInviteResetService)),
 	provideOpenAIProviderOAuth,
-	providerredis.NewTempUnschedCache,
+	providerredis.NewOpenAIAPIKeyHealthCache,
 	providerredis.NewTimeoutCounterCache,
 	providerredis.NewOpenAI403CounterCache,
 	provideGeminiPrecheck,

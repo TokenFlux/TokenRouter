@@ -29,7 +29,7 @@ var ProviderSet = wire.NewSet(
 // ProvideRouter constructs the engine with recovery, proxy trust, and app's routes.
 // Call before serving requests with a nonnil RouterRuntime; "release" changes
 // Gin's process-wide mode, and invalid or absent proxy lists disable Gin forwarding trust.
-func ProvideRouter(cfg Options, runtime *RouterRuntime) *gin.Engine {
+func ProvideRouter(cfg Options, runtime *RouterRuntime) (*gin.Engine, error) {
 	if cfg.Mode == "release" {
 		gin.SetMode(gin.ReleaseMode)
 	}

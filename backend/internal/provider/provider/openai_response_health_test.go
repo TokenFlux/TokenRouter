@@ -39,7 +39,7 @@ func TestOpenAI429FastPath_BlocksOAuthOnlyAfterRetryWindow(t *testing.T) {
 // window with a reported reset after retry expiry. The runtime block must
 // remain active six days later under that header deadline.
 func TestOpenAIHTTP429StillUsesQuotaResetHeaders(t *testing.T) {
-	svc := &OpenAIResponseHealth{Runtime: providercore.NewRuntimeBlockState(time.Now), Health: &UpstreamHealth{Core: providercore.NewHealthService(nil, nil, providercore.HealthOptions{Now: time.Now})}}
+	svc := &OpenAIResponseHealth{Runtime: providercore.NewRuntimeBlockState(time.Now), Health: &UpstreamHealth{Core: providercore.NewHealthService(nil, providercore.HealthOptions{Now: time.Now})}}
 	provider := &providercore.Record{LoadLocation: time.LoadLocation, ID: 422, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth}
 	clock := expireResponseRetryForTest(svc, provider.ID)
 	headers := http.Header{}

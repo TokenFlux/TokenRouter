@@ -78,14 +78,9 @@ type OpsService struct {
 	// is independent of runtimeSettings preference publication.
 	snapshotOnce  sync.Once         // single dashboard cache initializer
 	snapshotCache *querycache.Cache // short-lived dashboard snapshot cache
-	// realtimeOnce initializes realtime on first live access. RealtimeRuntime owns
-	// sampling and idle shutdown; its resource lifecycle is independent of the
-	// preference refresh loop.
-	realtimeOnce sync.Once        // single live runtime initializer
-	realtime     *RealtimeRuntime // lazily constructed live runtime
-	logging      LogControl       // assembled process logger control
-	opsRepo      OpsRepository    // observation and alert persistence
-	settingRepo  Settings         // runtime preference storage reader
+	logging       LogControl        // assembled process logger control
+	opsRepo       OpsRepository     // observation and alert persistence
+	settingRepo   Settings          // runtime preference storage reader
 	// cfg retains deployment options, logger callbacks, and hard monitoring
 	// policy. Callers keep this object immutable while request readers and
 	// background jobs consult it.

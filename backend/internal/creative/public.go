@@ -83,12 +83,11 @@ type GroupView struct {
 	// client restricted group flag
 	ClaudeCodeOnly bool
 	// IsExclusive supplies the user binding check, while Active and
-	// AllowImageGeneration gate creative admission. Discovery and submission
-	// require these current group flags before a model can create funded work.
-	// IsExclusive is exclusive group binding flag; AllowImageGeneration is group
-	// image admission enabled flag; Active is current group active flag
-	IsExclusive, AllowImageGeneration, Active bool
-	RateMultiplier                            float64 // group default price multiplier
+	// AllowsProtocol gate creative admission. Discovery and submission require
+	// an active group admitting an image-capable protocol before a model can
+	// create funded work.
+	IsExclusive, Active bool
+	RateMultiplier      float64 // group default price multiplier
 	// Operations and ProtocolFallbacks retain the supplied route maps;
 	// RoutingPolicy is cloned by each query. Callers keep the supplied maps
 	// stable while model and operation eligibility is resolved.
@@ -283,6 +282,17 @@ type CreativePricingSnapshot struct {
 	BalanceRateMultiplier      float64             // saved balance price multiplier
 	PlanGroupRateEnabled       bool                // plan group multiplier enabled flag
 	EstimatedCost              float64             // USD
+}
+
+// AllowsImageGeneration reports whether the group's explicit protocol policy
+// admits an image-capable client protocol.
+func (g *GroupView) AllowsImageGeneration() bool {
+	if g == nil || g.AllowsProtocol == nil {
+		return false
+	}
+	return g.AllowsProtocol(protocol.ProtocolImagesGenerations) ||
+		g.AllowsProtocol(protocol.ProtocolImagesEdits) ||
+		g.AllowsProtocol(protocol.ProtocolGeminiGenerateContent)
 }
 
 // warn sends a creative request event and attributes to Observe synchronously.

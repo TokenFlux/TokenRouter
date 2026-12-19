@@ -81,9 +81,6 @@ type AntigravityTokenOptions struct {
 	// SetTempUnschedulable optionally persists request refresh failure as a pause.
 	// Its absence skips pause handling.
 	SetTempUnschedulable func(context.Context, int64, time.Time, string) error
-	// TempUnschedCache is deprecated and ignored because temporary pauses are no
-	// longer mirrored in Redis. Retained temporarily for Wire compatibility.
-	TempUnschedCache TempUnschedCache
 	// Warn reports persistence and pause failures; Debug reports stale-version
 	// replacement. Both callbacks are required whenever their respective branch
 	// is reached.

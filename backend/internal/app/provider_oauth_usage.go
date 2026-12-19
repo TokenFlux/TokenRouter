@@ -254,5 +254,5 @@ func provideUpstreamUsageHTTP(source *provider.UpstreamUsageService, alerts *pro
 // provideProviderUsage constructs shared quota consumption with provider events
 // and snapshot publication.
 func provideProviderUsage(db *sql.DB, store *providerpostgres.ProviderStore, cache scheduler.SnapshotCache) *billingpostgres.ProviderUsageStore {
-	return billingpostgres.NewProviderUsageStore(db, providerUsageEvents(store, cache, db))
+	return billingpostgres.NewProviderUsageStore(db, providerUsageEvents(store, cache))
 }

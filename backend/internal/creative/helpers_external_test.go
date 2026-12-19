@@ -492,7 +492,7 @@ func creativeGroupProjection(value *routing.Group) *creative.GroupView {
 	if value.CustomModelsListEnabled() {
 		models = append([]string(nil), value.ModelsListConfig.Models...)
 	}
-	return &creative.GroupView{ModelsList: models, ID: value.ID, Name: value.Name, ClaudeCodeOnly: value.ClaudeCodeOnly, IsExclusive: value.IsExclusive, AllowImageGeneration: value.AllowImageGeneration, Active: value.IsActive(), RateMultiplier: value.RateMultiplier, RoutingPolicy: value.RoutingPolicy.Clone(), ProtocolFallbacks: value.ProtocolFallbacks, AllowsProtocol: creativeTestPermissions(value), Operations: creative.OperationsForGroup(value.ResponsesImagePolicy != "" || value.ProtocolFallbacks != nil, value.AllowsClientProtocol)}
+	return &creative.GroupView{ModelsList: models, ID: value.ID, Name: value.Name, ClaudeCodeOnly: value.ClaudeCodeOnly, IsExclusive: value.IsExclusive, Active: value.IsActive(), RateMultiplier: value.RateMultiplier, RoutingPolicy: value.RoutingPolicy.Clone(), ProtocolFallbacks: value.ProtocolFallbacks, AllowsProtocol: value.AllowsClientProtocol, Operations: creative.OperationsForGroup(value.ResponsesImagePolicy != "" || value.ProtocolFallbacks != nil, value.AllowsClientProtocol)}
 }
 
 // GetModelPricing returns a fresh positive image quote for the exact listed
@@ -1604,11 +1604,11 @@ func fmtInputKey(runID string, idx int) string {
 // multiplier.
 func newCreativeTestGroup() *routing.Group {
 	return &routing.Group{
-		ID:                   12,
-		Name:                 "Gemini Image",
-		Status:               billing.StatusActive,
-		AllowImageGeneration: true,
-		RateMultiplier:       1,
+		ID:               12,
+		Name:             "Gemini Image",
+		Status:           billing.StatusActive,
+		AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolImagesGenerations, protocol.ProtocolImagesEdits, protocol.ProtocolGeminiGenerateContent},
+		RateMultiplier:   1,
 	}
 }
 
@@ -2094,9 +2094,3 @@ func (creativeAttributeFailureRepo) ForGroup(context.Context, int64) (*routing.M
 
 // creativeTestPermissions preserves unconfigured fixtures while matching
 // explicit group entry restrictions used by production discovery.
-func creativeTestPermissions(value *routing.Group) func(protocol.ProtocolID) bool {
-	if value.ResponsesImagePolicy == "" && value.ProtocolFallbacks == nil {
-		return nil
-	}
-	return value.AllowsClientProtocol
-}

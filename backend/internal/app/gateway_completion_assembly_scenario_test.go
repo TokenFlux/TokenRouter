@@ -47,14 +47,14 @@ func TestCompletionRuntimeOwnsIsolatedRatesAndSharedRecorders(t *testing.T) {
 	cfg := &config.Config{}
 	repo := &completionRateScopeFixture{value: 2}
 	rates := provideGatewayBillingRates(repo, cfg)
-	health := &providerHealthRuntime{Health: provider.NewHealthService(nil, nil, provider.HealthOptions{})}
+	health := &providerHealthRuntime{Health: provider.NewHealthService(nil, provider.HealthOptions{})}
 	tasks := lifecycle.NewTasks()
 	recorders := ProvideGatewayCompletionRecorders(nil, rates, nil, nil, nil, nil, nil, nil, nil, nil, nil, health, tasks, cfg)
 	require.Zero(t, repo.calls)
 	prices := &billing.PriceResolver{}
 	unified := &gatewayhttp.UnifiedTextExecutor{Pricing: &admission.ModelPricing{Resolver: prices}}
 	openai := provideTransportBindings(nil, nil, nil, nil, nil, nil, recorders, nil, nil, nil, unified)
-	forward := provideTextAttemptBindings(openai, recorders, nil, nil, unified, nil)
+	forward := provideTextAttemptBindings(openai, nil, nil, unified, nil)
 	require.Same(t, prices, unified.Pricing.Resolver)
 	require.NotNil(t, forward.Forward.Exchange)
 	require.Same(t, recorders.OpenAI, forward.Recorder)
@@ -62,7 +62,6 @@ func TestCompletionRuntimeOwnsIsolatedRatesAndSharedRecorders(t *testing.T) {
 	cache := provideAnthropicPromptCache()
 	text := openAITextExecution(cfg, nil, nil, nil, nil, nil, nil, nil, nil, nil, cache, func() time.Duration { return time.Hour }, nil)
 
-	require.Same(t, recorders.Forward, forward.NativeRecorder)
 	require.Same(t, recorders.OpenAI, openai.Recorder)
 	// Bind a digest and look it up through a longer chain to check the
 	// text bindings retain the prompt cache instance supplied during construction.
@@ -81,7 +80,6 @@ func TestCompletionRuntimeOwnsIsolatedRatesAndSharedRecorders(t *testing.T) {
 	rates.Forward.InvalidateGroup(9)
 	require.Equal(t, 3.0, rates.OpenAI.Resolve(t.Context(), 7, 9, 1))
 	require.Equal(t, 2, repo.calls)
-	require.Same(t, recorders.Forward, forward.NativeRecorder)
 	require.Same(t, recorders.OpenAI, openai.Recorder)
 	require.NoError(t, tasks.Stop(t.Context()))
 }

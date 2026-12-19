@@ -4,6 +4,7 @@ package provider_test
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
 
@@ -1963,8 +1964,8 @@ func idsOfProviders(providers []providercore.Record) []int64 {
 func newProviderUsageContract(exec postgres.Executor, store *providerpostgres.ProviderStore, cache scheduler.SnapshotPublicationCache) *billingpostgres.ProviderUsageStore {
 	events := providerPublicationEvents(store, cache)
 	return billingpostgres.NewProviderUsageStore(exec, billingpostgres.ProviderUsageOptions{
-		Changed: func(ctx context.Context, id int64) error {
-			return events.Write(ctx, exec, providerpostgres.ProviderChanged, &id, nil, nil)
+		Changed: func(ctx context.Context, tx *sql.Tx, id int64) error {
+			return events.Write(ctx, tx, providerpostgres.ProviderChanged, &id, nil, nil)
 		},
 		Sync: events.SyncOne,
 	})

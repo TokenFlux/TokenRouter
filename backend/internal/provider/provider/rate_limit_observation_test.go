@@ -109,7 +109,7 @@ func TestHandle429_FallbackUsesDBSeconds(t *testing.T) {
 	settingRepo.data[providercore.SettingKeyRateLimit429CooldownSettings] = string(data)
 
 	settingSvc := providercore.NewRuntimeSettings(settingRepo, errCooldownSettingMissing)
-	svc := &RateLimitObserver{Health: providercore.NewHealthService(providerRepo, nil, providercore.HealthOptions{RateLimit429Settings: settingSvc.GetRateLimit429CooldownSettings})}
+	svc := &RateLimitObserver{Health: providercore.NewHealthService(providerRepo, providercore.HealthOptions{RateLimit429Settings: settingSvc.GetRateLimit429CooldownSettings})}
 
 	provider := &providercore.Record{ID: 42, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth}
 	before := time.Now()
@@ -132,7 +132,7 @@ func TestHandle429_FallbackDisabledSkipsLocalMark(t *testing.T) {
 	settingRepo.data[providercore.SettingKeyRateLimit429CooldownSettings] = string(data)
 
 	settingSvc := providercore.NewRuntimeSettings(settingRepo, errCooldownSettingMissing)
-	svc := &RateLimitObserver{Health: providercore.NewHealthService(providerRepo, nil, providercore.HealthOptions{RateLimit429Settings: settingSvc.GetRateLimit429CooldownSettings})}
+	svc := &RateLimitObserver{Health: providercore.NewHealthService(providerRepo, providercore.HealthOptions{RateLimit429Settings: settingSvc.GetRateLimit429CooldownSettings})}
 
 	provider := &providercore.Record{ID: 43, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth}
 	svc.Observe429(context.Background(), provider, http.Header{}, []byte(`{"error":{"type":"rate_limit_error","message":"slow down"}}`))
@@ -151,7 +151,7 @@ func TestHandle429_AnthropicNoResetTimeUsesFallbackCooldown(t *testing.T) {
 	settingRepo.data[providercore.SettingKeyRateLimit429CooldownSettings] = string(data)
 
 	settingSvc := providercore.NewRuntimeSettings(settingRepo, errCooldownSettingMissing)
-	svc := &RateLimitObserver{Health: providercore.NewHealthService(providerRepo, nil, providercore.HealthOptions{RateLimit429Settings: settingSvc.GetRateLimit429CooldownSettings})}
+	svc := &RateLimitObserver{Health: providercore.NewHealthService(providerRepo, providercore.HealthOptions{RateLimit429Settings: settingSvc.GetRateLimit429CooldownSettings})}
 
 	provider := &providercore.Record{ID: 45, Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeOAuth}
 	before := time.Now()
@@ -174,7 +174,7 @@ func TestHandle429_AnthropicNoResetTimeFallbackDisabledSkipsMark(t *testing.T) {
 	settingRepo.data[providercore.SettingKeyRateLimit429CooldownSettings] = string(data)
 
 	settingSvc := providercore.NewRuntimeSettings(settingRepo, errCooldownSettingMissing)
-	svc := &RateLimitObserver{Health: providercore.NewHealthService(providerRepo, nil, providercore.HealthOptions{RateLimit429Settings: settingSvc.GetRateLimit429CooldownSettings})}
+	svc := &RateLimitObserver{Health: providercore.NewHealthService(providerRepo, providercore.HealthOptions{RateLimit429Settings: settingSvc.GetRateLimit429CooldownSettings})}
 
 	provider := &providercore.Record{ID: 46, Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeOAuth}
 	svc.Observe429(context.Background(), provider, http.Header{}, []byte(`{"error":{"type":"rate_limit_error","message":"Extra usage required"}}`))
@@ -187,7 +187,7 @@ func TestHandle429_AnthropicNoResetTimeFallbackDisabledSkipsMark(t *testing.T) {
 // provider cooldown ending five seconds after observation.
 func TestHandle429_FallbackUsesDefaultSecondsWhenSettingServiceMissing(t *testing.T) {
 	providerRepo := &rateLimit429ProviderRepoStub{}
-	svc := &RateLimitObserver{Health: providercore.NewHealthService(providerRepo, nil, providercore.HealthOptions{})}
+	svc := &RateLimitObserver{Health: providercore.NewHealthService(providerRepo, providercore.HealthOptions{})}
 
 	provider := &providercore.Record{ID: 44, Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey}
 	before := time.Now()
@@ -226,7 +226,7 @@ func (r *openAI429SnapshotRepo) BulkUpdate(_ context.Context, ids []int64, updat
 // The same repository supplies health, session-window, and observed-plan
 // writes, allowing tests to inspect each captured observation effect.
 func newOpenAI429Observer(repo openAI429Store) *RateLimitObserver {
-	return &RateLimitObserver{Health: providercore.NewHealthService(repo, nil, providercore.HealthOptions{SessionWindows: repo}), Plans: repo}
+	return &RateLimitObserver{Health: providercore.NewHealthService(repo, providercore.HealthOptions{SessionWindows: repo}), Plans: repo}
 }
 
 // UpdateSessionWindow panics because these OpenAI-only fixtures expect no

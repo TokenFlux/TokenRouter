@@ -87,27 +87,16 @@ func Initialize(ctx context.Context, cfg *config.Config, buildInfo BuildInfo, re
 	return initializeApplication(ctx, cfg, buildInfo, manager, restarter, tasks)
 }
 
-// provideApplication attaches HTTP request tracking and registers Ops
-// WebSocket shutdown using the supplied manager. Its runtimeReady dependency
-// makes Wire resolve prior registrations first. Call before manager startup or
-// shutdown and before HTTP serving.
+// provideApplication attaches HTTP request tracking using the supplied manager.
+// Its runtimeReady dependency makes Wire resolve prior registrations first. Call
+// before manager startup or shutdown and before HTTP serving.
 func provideApplication(
 	server *http.Server,
 	manager *lifecycle.Manager,
 	_ *runtimeReady,
-	opsService *ops.OpsService,
 	_ *ops.ErrorLogQueue,
 ) *Application {
 	lifecycle.TrackRequests(server, manager)
-	manager.Register(lifecycle.Hook{
-		Name:       "OpsWSRuntime",
-		StartOrder: 983,
-		StopOrder:  17,
-		Stop: func(context.Context) error {
-			opsService.Realtime().Stop()
-			return nil
-		},
-	})
 	return &Application{Server: server, lifecycle: manager}
 }
 

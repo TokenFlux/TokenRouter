@@ -1039,13 +1039,13 @@ func TestHandleUpstreamError_Anthropic429Without7dOiKeepsLegacyBehavior(t *testi
 // cache, settings, and health options. A supplied config replaces
 // unauthorized, overload, and usage-monitor interval options before gatewaytestkit
 // creates the shared components.
-func newUpstreamHealthForTest(store gatewayprovider.ExecutionProviderStore, cfg *config.Config, cache providercore.TempUnschedCache, options providercore.HealthOptions, readers *gatewayprovider.RuntimeReaders) *provideradapter.UpstreamHealth {
+func newUpstreamHealthForTest(store gatewayprovider.ExecutionProviderStore, cfg *config.Config, _ any, options providercore.HealthOptions, readers *gatewayprovider.RuntimeReaders) *provideradapter.UpstreamHealth {
 	if cfg != nil {
 		options.UnauthorizedCooldownMinutes = cfg.Provider.Cooldown.OAuth401Minutes
 		options.OverloadMinutes = cfg.Provider.Cooldown.OverloadMinutes
 		options.UsageMonitorIntervalMinutes = cfg.Provider.UsageMonitor.IntervalMinutes
 	}
-	return gatewaytestkit.NewHealthObserver(gatewaytestkit.HealthInput{Store: store, Cache: cache, Options: options, Readers: readers})
+	return gatewaytestkit.NewHealthObserver(gatewaytestkit.HealthInput{Store: store, Options: options, Readers: readers})
 }
 
 // newExecutionReadersFixture binds runtime readers after wrapping a nonnil

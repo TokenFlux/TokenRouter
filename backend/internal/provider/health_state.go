@@ -28,19 +28,6 @@ type TempUnschedState struct {
 	TriggerWindowMinutes int   `json:"trigger_window_minutes,omitempty"` // Counting window in minutes.
 }
 
-// TempUnschedCache is a retired shadow-cache contract for temporary provider
-// pauses. Temporary-pause status is now read directly from persistent storage;
-// this interface remains temporarily for caller and Wire compatibility because
-// rediscache.NewTempUnschedCache also implements OpenAIAPIKeyHealthCache.
-type TempUnschedCache interface {
-	// SetTempUnsched is a retired no-op in production.
-	SetTempUnsched(ctx context.Context, providerID int64, state *TempUnschedState) error
-	// GetTempUnsched is a retired no-op returning nil, nil in production.
-	GetTempUnsched(ctx context.Context, providerID int64) (*TempUnschedState, error)
-	// DeleteTempUnsched is a retired no-op in production.
-	DeleteTempUnsched(ctx context.Context, providerID int64) error
-}
-
 // OpenAIAPIKeyHealthCache supplies rolling failure counts used by the OpenAI
 // pool API Key breaker.
 type OpenAIAPIKeyHealthCache interface {

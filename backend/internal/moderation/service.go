@@ -679,25 +679,16 @@ func (s *ContentModerationService) snapshotMedia(ctx context.Context, cfg *Conte
 		if _, err := resolveProxy(); err != nil {
 			snapshotErr = err
 		}
-		return failRemoteSnapshotMedia(ctx, media, snapshotErr, s.runtime.SnapshotMedia)
-	}
-	if s.runtime.SnapshotMedia != nil {
-		return s.runtime.SnapshotMedia(ctx, media)
+		return failRemoteSnapshotMedia(media, snapshotErr)
 	}
 	return append([]ContentModerationMedia(nil), media...)
 }
 
-// failRemoteSnapshotMedia marks non-data media entries as failed with cause
-// while delegating inline data references to directSnapshot when present.
-func failRemoteSnapshotMedia(ctx context.Context, media []ContentModerationMedia, cause error, directSnapshot func(context.Context, []ContentModerationMedia) []ContentModerationMedia) []ContentModerationMedia {
+// failRemoteSnapshotMedia marks non-data media entries as failed with cause.
+func failRemoteSnapshotMedia(media []ContentModerationMedia, cause error) []ContentModerationMedia {
 	out := append([]ContentModerationMedia(nil), media...)
 	for i := range out {
 		if strings.HasPrefix(strings.TrimSpace(out[i].OriginalRef), "data:") {
-			if directSnapshot != nil {
-				if decoded := directSnapshot(ctx, out[i:i+1]); len(decoded) == 1 {
-					out[i] = decoded[0]
-				}
-			}
 			continue
 		}
 		out[i].SnapshotStatus = "error"

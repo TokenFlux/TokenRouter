@@ -42,12 +42,7 @@ type openAIAPIKeyHealthProviderRepo struct {
 // openAIAPIKeyHealthCacheStub selects the trip result and records failure
 // accounting and pause publication.
 type openAIAPIKeyHealthCacheStub struct {
-	// TempUnschedCache remains unset because this fixture overrides every method
-	// its scenario reaches; an unexpected inherited operation fails through the
-	// nil interface.
-	TempUnschedCache     // unused pause methods
-	recordCalls      int // failure accounting calls
-	setCalls         int // cache publication calls
+	recordCalls int // failure accounting calls
 	// tripped supplies the accounting result directly, letting each scenario
 	// choose an accepted trip independently of the fixed returned failure count.
 	tripped bool
@@ -84,14 +79,6 @@ func (c *openAIAPIKeyHealthCacheStub) RecordOpenAIAPIKeyHealthFailure(context.Co
 	return 3, c.tripped, nil
 }
 
-// SetTempUnsched records one cache publication and returns success for the
-// fixture. Its input state is unused because the test checks publication count
-// and inspects serialized evidence through the provider store.
-func (c *openAIAPIKeyHealthCacheStub) SetTempUnsched(context.Context, int64, *TempUnschedState) error {
-	c.setCalls++
-	return nil
-}
-
 // BlockProviderScheduling increments the fixture's count for a runtime
 // scheduling-block notification.
 func (b *openAIAPIKeyHealthRuntimeBlocker) BlockProviderScheduling(*Record, time.Time, string) {
@@ -121,7 +108,7 @@ func openAIHealthPoolProvider() *Record {
 func TestOpenAIAPIKeyHealthBreakerDefaultDisabled(t *testing.T) {
 	settings := NewRuntimeSettings(&openAIAPIKeyHealthSettingRepo{}, nil)
 	cache := &openAIAPIKeyHealthCacheStub{tripped: true}
-	svc := NewHealthService(&openAIAPIKeyHealthProviderRepo{}, cache, HealthOptions{APIKeyHealthCounter: cache, APIKeyHealthSettings: settings.GetOpenAIAPIKeyHealthBreakerSettings})
+	svc := NewHealthService(&openAIAPIKeyHealthProviderRepo{}, HealthOptions{APIKeyHealthCounter: cache, APIKeyHealthSettings: settings.GetOpenAIAPIKeyHealthBreakerSettings})
 
 	require.False(t, svc.ApplyAPIKeyHealthFailure(context.Background(), openAIHealthPoolProvider(), http.StatusBadGateway, nil, true))
 	require.Zero(t, cache.recordCalls)
@@ -137,12 +124,11 @@ func TestOpenAIAPIKeyHealthBreakerTripsPersistedAndRuntimeState(t *testing.T) {
 	cache := &openAIAPIKeyHealthCacheStub{tripped: true}
 	repo := &openAIAPIKeyHealthProviderRepo{}
 	blocker := &openAIAPIKeyHealthRuntimeBlocker{}
-	svc := NewHealthService(repo, cache, HealthOptions{APIKeyHealthCounter: cache, APIKeyHealthSettings: settings.GetOpenAIAPIKeyHealthBreakerSettings, Block: blocker.BlockProviderScheduling})
+	svc := NewHealthService(repo, HealthOptions{APIKeyHealthCounter: cache, APIKeyHealthSettings: settings.GetOpenAIAPIKeyHealthBreakerSettings, Block: blocker.BlockProviderScheduling})
 	provider := openAIHealthPoolProvider()
 
 	require.True(t, svc.ApplyAPIKeyHealthFailure(context.Background(), provider, http.StatusBadGateway, []byte(`{"error":"upstream"}`), true))
 	require.Equal(t, 1, cache.recordCalls)
-	require.Zero(t, cache.setCalls)
 	require.Equal(t, 1, repo.setCalls)
 	require.Equal(t, 1, blocker.calls)
 	require.NotNil(t, provider.TempUnschedulableUntil)
@@ -158,7 +144,7 @@ func TestOpenAIAPIKeyHealthSuccessDoesNotTouchSettingsOrCache(t *testing.T) {
 	settingRepo := &openAIAPIKeyHealthSettingRepo{value: string(encoded)}
 	settings := NewRuntimeSettings(settingRepo, nil)
 	cache := &openAIAPIKeyHealthCacheStub{}
-	svc := NewHealthService(&openAIAPIKeyHealthProviderRepo{}, cache, HealthOptions{APIKeyHealthCounter: cache, APIKeyHealthSettings: settings.GetOpenAIAPIKeyHealthBreakerSettings})
+	svc := NewHealthService(&openAIAPIKeyHealthProviderRepo{}, HealthOptions{APIKeyHealthCounter: cache, APIKeyHealthSettings: settings.GetOpenAIAPIKeyHealthBreakerSettings})
 
 	svc.ObserveAPIKeyHealthSuccess(context.Background(), openAIHealthPoolProvider())
 	svc.ObserveAPIKeyHealthSuccess(context.Background(), &Record{ID: 43, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey})

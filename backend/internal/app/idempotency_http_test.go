@@ -18,6 +18,8 @@ import (
 	idempotencytest "github.com/TokenFlux/TokenRouter/internal/idempotency/testkit"
 	identityhttp "github.com/TokenFlux/TokenRouter/internal/identity/httpapi"
 	opshttp "github.com/TokenFlux/TokenRouter/internal/ops/httpapi"
+	paymenthttp "github.com/TokenFlux/TokenRouter/internal/payment/httpapi"
+	promotionhttp "github.com/TokenFlux/TokenRouter/internal/promotion/httpapi"
 	providerhttp "github.com/TokenFlux/TokenRouter/internal/provider/httpapi"
 	routinghttp "github.com/TokenFlux/TokenRouter/internal/routing/httpapi"
 	routingdto "github.com/TokenFlux/TokenRouter/internal/routing/httpapi/dto"
@@ -52,7 +54,10 @@ func TestIdempotencyHTTPUsesExplicitApplicationCoordinator(t *testing.T) {
 	system := &opshttp.SystemHandler{}
 	usage := &usagehttp.UsageHandler{}
 	userUsage := &usageuserhttp.UsageHandler{}
-	provideIdempotencyHTTP(coordinator, providers, archive, codex, keys, redeem, subscriptions, proxies, users, groups, system, usage, userUsage)
+	payments := &paymenthttp.PaymentHandler{}
+	paymentAdmin := &paymenthttp.AdminHandler{}
+	promotionUser := &promotionhttp.UserHandler{}
+	provideIdempotencyHTTP(coordinator, providers, archive, codex, keys, redeem, subscriptions, proxies, users, groups, system, usage, userUsage, payments, paymentAdmin, promotionUser)
 	for _, handler := range []interface {
 		// DefaultWriteIdempotencyTTL returns write-record retention from the bound
 		// coordinator. Nil coordinators and nonpositive configured periods use that
@@ -63,7 +68,7 @@ func TestIdempotencyHTTPUsesExplicitApplicationCoordinator(t *testing.T) {
 		// periods use that accessor's default, keeping this retention setting
 		// separate from the normal write period.
 		DefaultSystemOperationIdempotencyTTL() time.Duration
-	}{providers, archive, codex, keys, redeem, subscriptions, proxies, users, groups, system, usage, userUsage} {
+	}{providers, archive, codex, keys, redeem, subscriptions, proxies, users, groups, system, usage, userUsage, payments, paymentAdmin, promotionUser} {
 		require.Equal(t, 2*time.Hour, handler.DefaultWriteIdempotencyTTL())
 		require.Equal(t, 17*time.Minute, handler.DefaultSystemOperationIdempotencyTTL())
 	}

@@ -34,7 +34,7 @@ func TestContentModerationSnapshotStopsImmediatelyWhenContextCanceled(t *testing
 		media[index] = contract.ContentModerationMedia{OriginalRef: "https://example.com/image.png", SnapshotStatus: "pending"}
 	}
 
-	result := SnapshotMedia(ctx, media)
+	result := SnapshotMediaWithProxy(ctx, media, nil)
 
 	require.Len(t, result, len(media))
 	for _, item := range result {

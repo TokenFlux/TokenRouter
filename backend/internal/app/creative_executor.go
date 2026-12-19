@@ -159,7 +159,7 @@ func provideCreativeExecutor(
 				}
 				currentGroup = routing.CloneGroup(rawGroup)
 			}
-			if !currentGroup.IsActive() || currentGroup.ClaudeCodeOnly || !currentGroup.AllowImageGeneration {
+			if !currentGroup.IsActive() || currentGroup.ClaudeCodeOnly || !currentGroup.AllowsImageGeneration() {
 				return nil, creative.CreativeNonRetryableError("creative group %d does not permit image generation", run.GroupID)
 			}
 			groupMappedModel, allowed, allowUpstream := creative.ResolveCreativeGroupModelPolicy(currentGroup.RoutingPolicy, run.Model)

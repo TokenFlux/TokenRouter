@@ -21,13 +21,14 @@ type RouterRuntime struct {
 	// Frontend serves the embedded SPA and static assets via NoRoute when
 	// nonnil, plus content negotiation on the shared /models route.
 	Frontend gin.HandlerFunc
-	Register []func(*gin.Engine) // module route registration callbacks
+	Register []func(*gin.Engine) error // module route registration callbacks
 }
 
 // SetupRouter installs middleware, all routes, and optional frontend serving.
 // Callers provide a nonnil runtime and engine before serving requests; registration
-// callbacks run in slice order after the common endpoints have been registered.
-func SetupRouter(r *gin.Engine, runtime *RouterRuntime) *gin.Engine {
+// callbacks run in slice order after the common endpoints have been registered,
+// stopping and returning the first registration error.
+func SetupRouter(r *gin.Engine, runtime *RouterRuntime) (*gin.Engine, error) {
 	r.Use(runtime.Middleware...)
 	if runtime.Frontend != nil {
 		// /models serves both the gateway model list API and the public HTML
@@ -45,12 +46,14 @@ func SetupRouter(r *gin.Engine, runtime *RouterRuntime) *gin.Engine {
 	}
 	RegisterCommonRoutes(r)
 	for _, register := range runtime.Register {
-		register(r)
+		if err := register(r); err != nil {
+			return nil, err
+		}
 	}
 	if runtime.Frontend != nil {
 		r.NoRoute(runtime.Frontend)
 	}
-	return r
+	return r, nil
 }
 
 // RegisterCommonRoutes adds public health, telemetry acknowledgement, and setup status.

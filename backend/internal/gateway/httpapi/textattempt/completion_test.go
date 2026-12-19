@@ -106,8 +106,7 @@ func TestTextSession_CompleteHandsOffCostHoldBeforeHandlerExit(t *testing.T) {
 			session := &textSession{
 				source: protocol.ProtocolAnthropicMessages,
 				bindings: Bindings{
-					Recorder:       recorder,
-					NativeRecorder: recorder,
+					Recorder: recorder,
 					Support: &attemptsupport.Support{
 						Submission: gatewayhttp.NewCompletionSubmission(pool, true),
 					},

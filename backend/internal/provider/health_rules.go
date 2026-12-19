@@ -162,10 +162,8 @@ type TempUnschedulableRuleMatch struct {
 
 // NewHealthService stores the supplied health dependencies and normalizes its
 // diagnostic callbacks. Missing Now uses time.Now, missing Warn and Info become
-// no-ops, and missing APIKeyHealthWarn uses Warn. The second TempUnschedCache
-// parameter is retired and ignored; it remains temporarily for caller and Wire
-// compatibility.
-func NewHealthService(store HealthStore, _ TempUnschedCache, options HealthOptions) *HealthService {
+// no-ops, and missing APIKeyHealthWarn uses Warn.
+func NewHealthService(store HealthStore, options HealthOptions) *HealthService {
 	if options.Now == nil {
 		options.Now = time.Now
 	}

@@ -64,7 +64,7 @@ func (p teamIdentityUsers) GetByEmail(ctx context.Context, email string) (*team.
 // and mail delivery. Optional cfg supplies deployment defaults, display
 // settings remain an optional interface, and Key invalidation is exposed only
 // when a cache is supplied.
-func provideTeam(repo team.TeamRepository, users *identitypostgres.UserStore, email *notification.Mailer, cache apikey.APIKeyCache, limiter team.TeamInvitationLimiter, settings *site.DisplaySettings, cfg *config.Config) *team.TeamService {
+func provideTeam(repo team.TeamRepository, users *identitypostgres.UserStore, email *notification.Mailer, cache apikey.APIKeyCache, apiKeyService *apikey.APIKeyService, limiter team.TeamInvitationLimiter, settings *site.DisplaySettings, cfg *config.Config) *team.TeamService {
 	var options *team.Options
 	if cfg != nil {
 		options = &team.Options{Enabled: cfg.Team.Enabled, SelfServiceEnabled: cfg.Team.SelfServiceEnabled, DefaultMemberLimit: cfg.Team.DefaultMaxMembers, FrontendURL: cfg.Site.FrontendURL, Now: time.Now}
@@ -74,8 +74,8 @@ func provideTeam(repo team.TeamRepository, users *identitypostgres.UserStore, em
 		settingReader = settings
 	}
 	var invalidator team.KeyInvalidator
-	if cache != nil {
-		invalidator = apikey.PublishedAuthCacheInvalidator{Cache: cache}
+	if cache != nil || apiKeyService != nil {
+		invalidator = apikey.PublishedAuthCacheInvalidator{Cache: cache, Local: apiKeyService}
 	}
 	return team.NewTeamService(repo, teamIdentityUsers{Users: users}, team.NewEmailNotifications(email, teamIdentityUsers{Users: users}), invalidator, limiter, settingReader, options)
 }

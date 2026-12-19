@@ -202,9 +202,8 @@ type fixtureRetryStore struct {
 // gatewayHTTPFixtureInput supplies mutable handler dependencies and
 // provider-switch options for HTTP tests.
 type gatewayHTTPFixtureInput struct {
-	Cooldown       *providercore.RetryCooldown
-	Auxiliary      *gatewayhttp.OpenAIAuxiliary
-	NativeRecorder *completion.Recorder
+	Cooldown  *providercore.RetryCooldown
+	Auxiliary *gatewayhttp.OpenAIAuxiliary
 
 	// Request credential execution component.
 	Credentials *gatewayhttp.RequestCredentialExecutor
@@ -1423,7 +1422,7 @@ func newGatewayHTTPEndpoints(input gatewayHTTPFixtureInput) *gatewayHTTPEndpoint
 		options := textOptions(input.Config)
 		options.MaxSwitches = input.MaxSwitches
 		bindings := textBindings(responses, input.Funding, input.Keys, resources(), cyber, input.Rules, input.Moderator, planner, cache, nil)
-		attempts := provideTextAttemptBindings(common, GatewayCompletionRecorders{Forward: input.NativeRecorder}, input.Choices, input.Generic, unified, input.Availability)
+		attempts := provideTextAttemptBindings(common, input.Choices, input.Generic, unified, input.Availability)
 		executor := conversation.NewExecutor(provideTextAttemptRuntime(attempts, input.Cooldown, unified, input.Auxiliary), conversation.Options{MaxSwitches: input.MaxSwitches, Observe: telemetry.Failover})
 		return gatewayhttp.NewBoundTextHandler(options, bindings, input.Prompts, executor)
 	}
@@ -1580,7 +1579,7 @@ func newMessageEndpointsFixture(source *messageExecutionFixture, messages *gatew
 	bindings := gatewayhttp.TextBindings{Resources: resources, Dependencies: gatewayhttp.OpenAIDependencies{Handler: true, Gateway: true, Keys: true, Funding: true, Concurrency: true}, PlanRoute: plan, ClientVersions: settings.GetClaudeCodeVersionBounds, Funding: funding, IsolateSession: messageSessionIsolation(source.Cache)}
 	unified := &gatewayhttp.UnifiedTextExecutor{Anthropic: messages}
 	transport := provideTransportBindings(nil, nil, resources, nil, nil, nil, GatewayCompletionRecorders{OpenAI: source.Recorder}, nil, availability, nil, unified)
-	b := provideTextAttemptBindings(transport, GatewayCompletionRecorders{}, nil, choices, unified, availability)
+	b := provideTextAttemptBindings(transport, nil, choices, unified, availability)
 	b.Selection.SelectText = func(ctx context.Context, in selection.TextRequest) (*gatewayprovider.SelectionResult, scheduler.PlatformDecision, error) {
 		target, err := choices.SelectProviderWithLoadAwareness(ctx, in.GroupID, in.SessionHash, in.RequestedModel, in.Excluded)
 		return target, scheduler.PlatformDecision{}, err
@@ -1903,13 +1902,13 @@ func newHTTPModeration(t *testing.T, settings moderation.SettingRepository, repo
 	// begins.
 	t.Cleanup(background.Wait)
 	core := moderation.NewContentModerationService(settings, repo, nil, nil, nil, nil, nil, moderation.Runtime{
-		Audit:         moderationadapter.NewAuditClient(),
-		SnapshotMedia: moderationadapter.SnapshotMedia,
-		Background:    func(_ string, fn func()) bool { background.Go(fn); return true },
-		CyberText:     openai.IsOpenAICyberWarningText,
-		CyberPolicy:   openai.DetectOpenAICyberPolicy,
-		MissingRow:    func(err error) bool { return errors.Is(err, sql.ErrNoRows) },
-		MissingUser:   func(err error) bool { return errors.Is(err, identity.ErrUserNotFound) },
+		Audit:                  moderationadapter.NewAuditClient(),
+		SnapshotMediaWithProxy: moderationadapter.SnapshotMediaWithProxy,
+		Background:             func(_ string, fn func()) bool { background.Go(fn); return true },
+		CyberText:              openai.IsOpenAICyberWarningText,
+		CyberPolicy:            openai.DetectOpenAICyberPolicy,
+		MissingRow:             func(err error) bool { return errors.Is(err, sql.ErrNoRows) },
+		MissingUser:            func(err error) bool { return errors.Is(err, identity.ErrUserNotFound) },
 	})
 	t.Cleanup(func() {
 		if err := core.Stop(); err != nil {
@@ -2728,6 +2727,8 @@ func newGrokCredentialFailoverHandler(t *testing.T, mode string) (*gatewayHTTPEn
 				protocolcore.ProtocolAnthropicMessages,
 				protocolcore.ProtocolOpenAIResponses,
 				protocolcore.ProtocolOpenAIChatCompletions,
+				protocolcore.ProtocolImagesGenerations,
+				protocolcore.ProtocolImagesEdits,
 			},
 		},
 	}
@@ -5742,7 +5743,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	resources := provideOpenAIHTTPResources(concurrency, cfg)
 	retryCooldown := providercore.NewRetryCooldown(fixtureRetryStore{providerStore}, providercore.RetryCooldownOptions{})
 	endpoints := newGatewayHTTPEndpoints(gatewayHTTPFixtureInput{
-		Cooldown: retryCooldown, Auxiliary: source.Auxiliary, NativeRecorder: recorders.Forward,
+		Cooldown: retryCooldown, Auxiliary: source.Auxiliary,
 
 		Source:       source,
 		Native:       unified,

@@ -8,6 +8,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/idempotency"
 	identityhttp "github.com/TokenFlux/TokenRouter/internal/identity/httpapi"
 	opshttp "github.com/TokenFlux/TokenRouter/internal/ops/httpapi"
+	paymenthttp "github.com/TokenFlux/TokenRouter/internal/payment/httpapi"
+	promotionhttp "github.com/TokenFlux/TokenRouter/internal/promotion/httpapi"
 	providerhttp "github.com/TokenFlux/TokenRouter/internal/provider/httpapi"
 	routinghttp "github.com/TokenFlux/TokenRouter/internal/routing/httpapi"
 	routingdto "github.com/TokenFlux/TokenRouter/internal/routing/httpapi/dto"
@@ -43,6 +45,9 @@ func provideIdempotencyHTTP(
 	system *opshttp.SystemHandler,
 	usage *usagehttp.UsageHandler,
 	userUsage *usageuserhttp.UsageHandler,
+	payments *paymenthttp.PaymentHandler,
+	paymentAdmin *paymenthttp.AdminHandler,
+	promotionUser *promotionhttp.UserHandler,
 ) *idempotencyHTTPReady {
 	// Bind every consumer before endpoints read its unsynchronized executor
 	// pointer. A configured coordinator supplies shared storage, while command
@@ -53,7 +58,7 @@ func provideIdempotencyHTTP(
 		// with requests, and another binding replaces the executor's current pointer.
 		// Nil clears the binding for standalone direct-callback fixtures.
 		BindIdempotency(*idempotency.IdempotencyCoordinator)
-	}{providers, archive, codex, keys, redeem, subscriptions, proxies, users, groups, system, usage, userUsage} {
+	}{providers, archive, codex, keys, redeem, subscriptions, proxies, users, groups, system, usage, userUsage, payments, paymentAdmin, promotionUser} {
 		consumer.BindIdempotency(coordinator)
 	}
 	return &idempotencyHTTPReady{}

@@ -38,6 +38,9 @@ func NewFrontendServer(settingsProvider PublicSettingsProvider) (*FrontendServer
 	return nil, errors.New("frontend not embedded")
 }
 
+// SetOverrideDir performs no work in this API-only build.
+func (s *FrontendServer) SetOverrideDir(string) {}
+
 // InvalidateCache accepts invalidation notifications and performs no work in
 // this API-only build.
 func (s *FrontendServer) InvalidateCache() {}
@@ -53,6 +56,12 @@ func (s *FrontendServer) Middleware() gin.HandlerFunc {
 // handler for unmatched routes. Matched routes continue to their registered Gin
 // handler so the /models hook cannot block API routes if mounted in a !embed build.
 func ServeEmbeddedFrontend() gin.HandlerFunc {
+	return ServeEmbeddedFrontendWithOverrideDir("")
+}
+
+// ServeEmbeddedFrontendWithOverrideDir returns the API-only build's
+// missing-frontend HTTP 404 handler, ignoring overrideDir.
+func ServeEmbeddedFrontendWithOverrideDir(string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if c.FullPath() != "" {
 			c.Next()

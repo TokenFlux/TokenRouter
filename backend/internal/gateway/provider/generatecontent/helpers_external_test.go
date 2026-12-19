@@ -589,6 +589,6 @@ func newAntigravityTokenSourceForTest(cache providercore.AccessTokenCache) *prov
 // newUpstreamHealthForTest binds borrowed store, cache, options, and runtime
 // readers into a health observer. The supplied Google options parameter is
 // unused, leaving health behavior controlled by the explicit fixture inputs.
-func newUpstreamHealthForTest(store gatewayprovider.ExecutionProviderStore, _ *generatecontent.Options, cache providercore.TempUnschedCache, options providercore.HealthOptions, readers *gatewayprovider.RuntimeReaders) *provideradapter.UpstreamHealth {
-	return gatewaytestkit.NewHealthObserver(gatewaytestkit.HealthInput{Store: store, Cache: cache, Options: options, Readers: readers})
+func newUpstreamHealthForTest(store gatewayprovider.ExecutionProviderStore, _ *generatecontent.Options, _ any, options providercore.HealthOptions, readers *gatewayprovider.RuntimeReaders) *provideradapter.UpstreamHealth {
+	return gatewaytestkit.NewHealthObserver(gatewaytestkit.HealthInput{Store: store, Options: options, Readers: readers})
 }

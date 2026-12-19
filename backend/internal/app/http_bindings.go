@@ -3,7 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
-	"log/slog"
+	"path/filepath"
 	"sync/atomic"
 	"time"
 
@@ -101,6 +101,7 @@ func provideRouterRuntime(requests *requestlog.Service, public *site.PublicServi
 		if err != nil {
 			return nil, err
 		}
+		frontend.SetOverrideDir(filepath.Join(config.ResolveDataDir(cfg.Storage.Dir), "public"))
 		rt.Frontend = frontend.Middleware()
 		// One settings notification invalidates rendered public data before loading
 		// frame origins, so later HTML generation and CSP reads can consume the refreshed inputs.
@@ -181,23 +182,14 @@ func provideRouterRuntime(requests *requestlog.Service, public *site.PublicServi
 			registerRequestLogRoutes(v1, requests, security.Admin, security.Audit, panelLimiter.Heavy())
 		})
 	}
-	// Pre-validate the MCP catalogue on a probe engine while still inside
-	// provideRouterRuntime so a missing route operation returns an error and
-	// triggers app.Initialize rollback instead of panicking inside Register.
-	if mcpHandler != nil {
-		probe := gin.New()
-		mountAll(probe)
-		if err := mcpHandler.ValidateCatalog(probe, security.Admin, security.Audit, mcpExtra...); err != nil {
-			return nil, fmt.Errorf("validate MCP catalog: %w", err)
-		}
-	}
-	rt.Register = []func(*gin.Engine){func(r *gin.Engine) {
+	rt.Register = []func(*gin.Engine) error{func(r *gin.Engine) error {
 		mountAll(r)
 		if mcpHandler != nil {
 			if err := mcpHandler.Mount(r, security.Admin, security.Audit, mcpExtra...); err != nil {
-				slog.Error("MCP route mount failed after catalogue validation", "error", err)
+				return fmt.Errorf("mount MCP routes: %w", err)
 			}
 		}
+		return nil
 	}}
 
 	return rt, nil

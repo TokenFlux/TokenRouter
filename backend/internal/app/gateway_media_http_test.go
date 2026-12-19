@@ -86,6 +86,7 @@ func TestOpenAIGatewayHandlerResponses_ImageIntentRejectedByImageConcurrency(t *
 		Group: &routing.Group{
 			ID:                   groupID,
 			AllowImageGeneration: true,
+			AllowedProtocols:     []protocol.ProtocolID{protocol.ProtocolOpenAIResponses, protocol.ProtocolImagesGenerations, protocol.ProtocolImagesEdits},
 		},
 		User: &identity.User{ID: 20},
 	})
@@ -140,6 +141,7 @@ func TestOpenAIGatewayHandlerResponses_TextOnlyNotRejectedByImageConcurrency(t *
 		Group: &routing.Group{
 			ID:                   groupID,
 			AllowImageGeneration: true,
+			AllowedProtocols:     []protocol.ProtocolID{protocol.ProtocolOpenAIResponses, protocol.ProtocolImagesGenerations, protocol.ProtocolImagesEdits},
 		},
 		User: &identity.User{ID: 20},
 	})
@@ -359,12 +361,16 @@ func TestOpenAIGatewayHandlerImagesValidatesGroupMappedModel(t *testing.T) {
 			rec := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(rec)
 			c.Request = req
+			var allowed []protocol.ProtocolID
+			if tt.allowImage {
+				allowed = []protocol.ProtocolID{protocol.ProtocolImagesGenerations, protocol.ProtocolImagesEdits}
+			}
 			apiKey := &apikey.APIKey{
 				ID:      223,
 				GroupID: &groupID,
 				Group: &routing.Group{
-					ID:                   groupID,
-					AllowImageGeneration: tt.allowImage,
+					ID:               groupID,
+					AllowedProtocols: allowed,
 				},
 				User: &identity.User{ID: 334},
 			}
@@ -574,6 +580,7 @@ func TestOpenAIGatewayHandlerImages_ServerErrorFailsOverAndReturnsClearErrorWhen
 		Group: &routing.Group{
 			ID:                   groupID,
 			AllowImageGeneration: true,
+			AllowedProtocols:     []protocol.ProtocolID{protocol.ProtocolOpenAIResponses, protocol.ProtocolImagesGenerations, protocol.ProtocolImagesEdits},
 		},
 		User: &identity.User{ID: 100},
 	})
@@ -634,7 +641,7 @@ func TestMediaAssemblyKeepsReadAndStopBoundaries(t *testing.T) {
 				c, _ := gin.CreateTestContext(writer)
 				body := &protocolGateTrackingReader{}
 				c.Request = httptest.NewRequest(http.MethodPost, "/v1/"+entry.name, body)
-				c.Set(string(keyhttp.ContextKeyAPIKey), &apikey.APIKey{ID: 9, UserID: 7, Group: &routing.Group{AllowImageGeneration: true}})
+				c.Set(string(keyhttp.ContextKeyAPIKey), &apikey.APIKey{ID: 9, UserID: 7, Group: &routing.Group{AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolImagesGenerations, protocol.ProtocolImagesEdits}}})
 				c.Set(authctx.ContextKeyUser, authctx.AuthSubject{UserID: 7})
 				entry.run(c)
 				require.Equal(t, http.StatusServiceUnavailable, writer.Code)

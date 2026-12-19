@@ -95,10 +95,8 @@ type ProviderRecoveryOptions struct {
 }
 
 // NewRecoveryService retains the store and replaces missing clock and logger
-// callbacks with defaults. The second TempUnschedCache parameter is retired and
-// ignored because temporary-pause state is read directly from persistent
-// storage; it remains temporarily for caller and Wire compatibility.
-func NewRecoveryService(store RecoveryStore, _ TempUnschedCache, options RecoveryOptions) *RecoveryService {
+// callbacks with defaults.
+func NewRecoveryService(store RecoveryStore, options RecoveryOptions) *RecoveryService {
 	if options.Now == nil {
 		options.Now = time.Now
 	}

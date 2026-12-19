@@ -238,11 +238,10 @@ func (g *countingPolicyGroups) GetByIDLite(context.Context, int64) (*routing.Gro
 // issuing a second GetByIDLite query.
 func TestCreativeExecutorSingleGroupReadAcrossPrepareAndExecute(t *testing.T) {
 	group := &routing.Group{
-		ID:                   12,
-		Hydrated:             true,
-		Status:               "active",
-		AllowImageGeneration: false,
-		AllowedProtocols:     []capability.ProtocolID{capability.ProtocolImagesGenerations},
+		ID:               12,
+		Hydrated:         true,
+		Status:           "active",
+		AllowedProtocols: []capability.ProtocolID{capability.ProtocolImagesGenerations},
 	}
 	groups := &countingPolicyGroups{group: group}
 	providers := creativePolicyProviders{value: gatewayprovider.NewExecutionProvider(&provider.Record{
@@ -261,7 +260,11 @@ func TestCreativeExecutorSingleGroupReadAcrossPrepareAndExecute(t *testing.T) {
 	defer prepared.ReleaseFunc()
 	require.Equal(t, 1, groups.reads)
 
+	// Mutate the backing store's group after Prepare so Execute can only pass
+	// the protocol check if it reuses the cloned snapshot captured in Prepare.
+	group.AllowedProtocols = nil
 	_, err = prepared.Target.Execute(t.Context(), run, creative.CreativeRunPayload{})
-	require.ErrorContains(t, err, "does not permit image generation")
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "does not permit image generation")
 	require.Equal(t, 1, groups.reads, "Execute must reuse the group snapshot captured during Prepare")
 }

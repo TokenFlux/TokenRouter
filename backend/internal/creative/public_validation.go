@@ -152,7 +152,7 @@ func (s *Public) ValidateCreateParams(ctx context.Context, userID int64, params 
 	if group.ClaudeCodeOnly {
 		return nil, ErrCreativeGroupForbidden
 	}
-	if !group.AllowImageGeneration {
+	if !group.AllowsImageGeneration() {
 		return nil, ErrCreativeGroupImageDisabled
 	}
 	operations := groupOperations(group)

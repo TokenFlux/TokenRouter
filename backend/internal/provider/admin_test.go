@@ -170,7 +170,7 @@ func TestAdminService_ClearProviderError_DoesNotActivateDisabledAndResetsCounter
 		provider: &Record{ID: 32, Status: StatusDisabled, ErrorMessage: "manual disable"},
 	}
 	var resetIDs []int64
-	disabledRecovery := NewRecoveryService(disabledRepo, nil, RecoveryOptions{
+	disabledRecovery := NewRecoveryService(disabledRepo, RecoveryOptions{
 		ResetCounter: func(_ context.Context, id int64) { resetIDs = append(resetIDs, id) },
 	})
 	disabledSvc := NewAdmin(disabledRepo, AdminOptions{Recovery: disabledRecovery})
@@ -183,7 +183,7 @@ func TestAdminService_ClearProviderError_DoesNotActivateDisabledAndResetsCounter
 	errRepo := &providerRepoStubForClearProviderError{
 		provider: &Record{ID: 33, Status: StatusError, ErrorMessage: "boom"},
 	}
-	errRecovery := NewRecoveryService(errRepo, nil, RecoveryOptions{
+	errRecovery := NewRecoveryService(errRepo, RecoveryOptions{
 		ResetCounter: func(_ context.Context, id int64) { resetIDs = append(resetIDs, id) },
 	})
 	errSvc := NewAdmin(errRepo, AdminOptions{Recovery: errRecovery})

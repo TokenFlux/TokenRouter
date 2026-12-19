@@ -20,14 +20,13 @@ import (
 // to the same service instances used by media and WebSocket connections.
 func provideTextAttemptBindings(
 	common attemptsupport.Bindings,
-	records GatewayCompletionRecorders,
 	choices *selection.Compatible,
 	generic *selection.Generic,
 	unified *gatewayhttp.UnifiedTextExecutor,
 	availability *gatewayModelAvailability,
 ) textattempt.Bindings {
 	b := textattempt.Bindings{
-		Support: common.Support, Recorder: common.Recorder, NativeRecorder: records.Forward, Diagnoser: common.Diagnoser,
+		Support: common.Support, Recorder: common.Recorder, Diagnoser: common.Diagnoser,
 		Forward: textattempt.ForwardPorts{
 			MatchOpenAITLSFingerprintRouterForRequest: common.Forward.MatchOpenAITLSFingerprintRouterForRequest,
 			EnforceOpenAIClientPolicyForRequest:       common.Forward.EnforceOpenAIClientPolicyForRequest,

@@ -51,10 +51,6 @@ type RefreshPostActions struct {
 	// disables SyncProvider on a health comparison conflict while retaining Invalidate,
 	// so an observed stale record cannot overwrite a newer scheduling snapshot.
 	Invalidate, SyncProvider func(context.Context, *Record) error
-	// DeleteCooldown is deprecated and ignored because temporary-pause state is
-	// no longer mirrored in Redis. Retained temporarily for Wire/caller
-	// compatibility until Wave 2 removes it from internal/app.
-	DeleteCooldown func(context.Context, int64) error
 	// ClearBlock is callable after a matched health clear. NeedsReauth and
 	// ClearReauth are callable when the Grok follow-up reaches them; the predicate
 	// selects whether the stored reauthentication hint needs clearing.

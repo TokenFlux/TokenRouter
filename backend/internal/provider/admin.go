@@ -118,7 +118,7 @@ func (s *Admin) recoveryService() *RecoveryService {
 			options.ManagedUnblocker = fenced
 		}
 	}
-	return NewRecoveryService(s.providerRepo, nil, options)
+	return NewRecoveryService(s.providerRepo, options)
 }
 
 // SetProviderSchedulable writes the administrator's scheduling switch and

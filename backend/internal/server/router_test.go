@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -16,7 +17,7 @@ import (
 func TestSetupRouterInstallsFrontendOnNoRouteAndModelsOnly(t *testing.T) {
 	frontendCalls := 0
 	serveMarketplace := false
-	router := SetupRouter(gin.New(), &RouterRuntime{
+	router, err := SetupRouter(gin.New(), &RouterRuntime{
 		Frontend: func(c *gin.Context) {
 			frontendCalls++
 			if c.Request.URL.Path == "/models" && serveMarketplace {
@@ -36,17 +37,19 @@ func TestSetupRouterInstallsFrontendOnNoRouteAndModelsOnly(t *testing.T) {
 			c.Data(http.StatusOK, "text/html; charset=utf-8", []byte("<html>spa</html>"))
 			c.Abort()
 		},
-		Register: []func(*gin.Engine){
-			func(r *gin.Engine) {
+		Register: []func(*gin.Engine) error{
+			func(r *gin.Engine) error {
 				r.POST("/chat/completions", func(c *gin.Context) {
 					c.JSON(http.StatusOK, gin.H{"ok": true})
 				})
 				r.GET("/models", func(c *gin.Context) {
 					c.JSON(http.StatusOK, gin.H{"object": "list"})
 				})
+				return nil
 			},
 		},
 	})
+	require.NoError(t, err)
 
 	// Registered non-/models routes bypass runtime.Frontend entirely.
 	rec := httptest.NewRecorder()
@@ -81,4 +84,20 @@ func TestSetupRouterInstallsFrontendOnNoRouteAndModelsOnly(t *testing.T) {
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/missing", nil))
 	require.Equal(t, http.StatusNotFound, rec.Code)
 	require.Equal(t, 4, frontendCalls)
+}
+
+// TestSetupRouterReturnsRegistrationError verifies SetupRouter aborts and
+// returns the first failing Register callback error without invoking later ones.
+func TestSetupRouterReturnsRegistrationError(t *testing.T) {
+	boom := errors.New("register failed")
+	secondCalled := false
+	router, err := SetupRouter(gin.New(), &RouterRuntime{
+		Register: []func(*gin.Engine) error{
+			func(*gin.Engine) error { return boom },
+			func(*gin.Engine) error { secondCalled = true; return nil },
+		},
+	})
+	require.ErrorIs(t, err, boom)
+	require.Nil(t, router)
+	require.False(t, secondCalled)
 }

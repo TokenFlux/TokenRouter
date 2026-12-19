@@ -612,7 +612,7 @@ func TestRetryLoop_ErrorPolicy_CustomErrorCodes(t *testing.T) {
 
 			upstream := &epFixedUpstream{statusCode: tt.upstreamStatus, body: tt.upstreamBody}
 			repo := &epProviderRepo{}
-			rlSvc := acct.NewHealthService(repo, nil, acct.HealthOptions{})
+			rlSvc := acct.NewHealthService(repo, acct.HealthOptions{})
 
 			provider := &acct.Record{
 				ID:          100,
@@ -690,7 +690,7 @@ func TestRetryLoop_ErrorPolicy_TempUnschedulable(t *testing.T) {
 
 		upstream := &epFixedUpstream{statusCode: 503, body: `overloaded`}
 		repo := &epProviderRepo{}
-		rlSvc := acct.NewHealthService(repo, nil, acct.HealthOptions{})
+		rlSvc := acct.NewHealthService(repo, acct.HealthOptions{})
 		svc := newAntigravityRetryFixture()
 		svc.Policy = rlSvc
 
@@ -714,7 +714,7 @@ func TestRetryLoop_ErrorPolicy_TempUnschedulable(t *testing.T) {
 
 		upstream := &epFixedUpstream{statusCode: 429, body: `rate limited keyword`}
 		repo := &epProviderRepo{}
-		rlSvc := acct.NewHealthService(repo, nil, acct.HealthOptions{})
+		rlSvc := acct.NewHealthService(repo, acct.HealthOptions{})
 		svc := newAntigravityRetryFixture()
 		svc.Policy = rlSvc
 
@@ -738,7 +738,7 @@ func TestRetryLoop_ErrorPolicy_TempUnschedulable(t *testing.T) {
 
 		upstream := &epFixedUpstream{statusCode: 503, body: `random`}
 		repo := &epProviderRepo{}
-		rlSvc := acct.NewHealthService(repo, nil, acct.HealthOptions{})
+		rlSvc := acct.NewHealthService(repo, acct.HealthOptions{})
 		svc := newAntigravityRetryFixture()
 		svc.Policy = rlSvc
 
@@ -812,7 +812,7 @@ func TestRetryLoop_ErrorPolicy_NoPolicy_OriginalBehavior(t *testing.T) {
 
 	upstream := &epFixedUpstream{statusCode: 429, body: `{"error":"rate limited"}`}
 	repo := &epProviderRepo{}
-	rlSvc := acct.NewHealthService(repo, nil, acct.HealthOptions{})
+	rlSvc := acct.NewHealthService(repo, acct.HealthOptions{})
 	svc := newAntigravityRetryFixture()
 	svc.Policy = rlSvc
 
@@ -864,7 +864,7 @@ func TestCustomErrorCode599_SkippedErrors_Return500_NoRateLimit(t *testing.T) {
 				body:       `{"error":"some upstream error"}`,
 			}
 			repo := &epTrackingRepo{}
-			rlSvc := acct.NewHealthService(repo, nil, acct.HealthOptions{})
+			rlSvc := acct.NewHealthService(repo, acct.HealthOptions{})
 			svc := newAntigravityRetryFixture()
 			svc.Policy = rlSvc
 
@@ -1060,7 +1060,7 @@ func TestApplyErrorPolicy(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := &antigravityPolicyStoreFixture{}
-			rlSvc := acct.NewHealthService(repo, nil, acct.HealthOptions{})
+			rlSvc := acct.NewHealthService(repo, acct.HealthOptions{})
 			svc := newAntigravityPolicyFixture(repo, rlSvc)
 
 			var handleErrorCount int
@@ -1103,7 +1103,7 @@ func TestApplyErrorPolicy_GeminiRateLimitBypassesCustomSkip(t *testing.T) {
 		groupID     int64  // Group owning the cleared session.
 		sessionHash string // Hash identifying the cleared session.
 	}
-	rlSvc := acct.NewHealthService(repo, nil, acct.HealthOptions{})
+	rlSvc := acct.NewHealthService(repo, acct.HealthOptions{})
 	svc := newAntigravityPolicyFixture(repo, rlSvc)
 
 	provider := &acct.Record{

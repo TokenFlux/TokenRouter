@@ -97,7 +97,7 @@ func provideGeminiTokens(store *postgres.ProviderStore, cache provider.AccessTok
 // pause state, and platform refresh. It delegates conditional persistence and
 // refresh to provider helpers, retaining their errors while diagnostics use the
 // configured print and log callbacks.
-func provideAntigravityTokens(store *postgres.ProviderStore, cache provider.AccessTokenCache, authorization *provider.AntigravityAuthorization, refresh *provider.OAuthRefreshAPI, cooldown provider.TempUnschedCache) *provider.AntigravityTokenSource {
+func provideAntigravityTokens(store *postgres.ProviderStore, cache provider.AccessTokenCache, authorization *provider.AntigravityAuthorization, refresh *provider.OAuthRefreshAPI) *provider.AntigravityTokenSource {
 	executor := &provider.AntigravityRefreshRules{
 		RefreshProviderToken:     authorization.RefreshProviderToken,
 		BuildProviderCredentials: authorization.BuildProviderCredentials,
@@ -108,7 +108,7 @@ func provideAntigravityTokens(store *postgres.ProviderStore, cache provider.Acce
 	}
 	return &provider.AntigravityTokenSource{Options: provider.AntigravityTokenOptions{
 		Cache: cache, Repository: store, Policy: provider.AntigravityProviderRefreshPolicy(),
-		Debug: slog.Debug, Warn: slog.Warn, TempUnschedCache: cooldown,
+		Debug: slog.Debug, Warn: slog.Warn,
 		SetTempUnschedulable: store.SetTempUnschedulable,
 		FillProject:          authorization.FillProjectID,
 		Persist: func(ctx context.Context, value *provider.Record, credentials map[string]any) error {

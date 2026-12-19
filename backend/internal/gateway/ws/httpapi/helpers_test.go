@@ -448,8 +448,8 @@ func newExecutionReadersFixture(repo settings.Repository, _ *wsFixtureOptions) *
 // supplied store, cache, health options and readers. The transport fixture
 // options parameter is unused; health defaults and injected observations come
 // from the HealthInput passed to the testkit.
-func newUpstreamHealthForTest(store gatewayadapter.ExecutionProviderStore, _ *wsFixtureOptions, cache provider.TempUnschedCache, options provider.HealthOptions, readers *gatewayadapter.RuntimeReaders) *provideradapter.UpstreamHealth {
-	return gatewaytestkit.NewHealthObserver(gatewaytestkit.HealthInput{Store: store, Cache: cache, Options: options, Readers: readers})
+func newUpstreamHealthForTest(store gatewayadapter.ExecutionProviderStore, _ *wsFixtureOptions, _ any, options provider.HealthOptions, readers *gatewayadapter.RuntimeReaders) *provideradapter.UpstreamHealth {
+	return gatewaytestkit.NewHealthObserver(gatewaytestkit.HealthInput{Store: store, Options: options, Readers: readers})
 }
 
 // setWSFixtureHealth replaces the OpenAI, Grok and general response observer

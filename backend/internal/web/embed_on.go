@@ -128,6 +128,15 @@ func NewFrontendServer(settingsProvider PublicSettingsProvider) (*FrontendServer
 	}, nil
 }
 
+// SetOverrideDir replaces the directory checked for disk copies of embedded
+// bundle assets. Call before serving requests; blank text disables overrides.
+func (s *FrontendServer) SetOverrideDir(dir string) {
+	if s == nil {
+		return
+	}
+	s.overrideDir = strings.TrimSpace(dir)
+}
+
 // InvalidateCache clears all cached language pages and advances their
 // publication generation through HTMLCache. Call it after public settings
 // change; nil receivers and nil caches accept this notification without further
@@ -424,12 +433,18 @@ func replaceNoncePlaceholder(html []byte, nonce string) []byte {
 // does not inject settings or per-response nonces. /models uses the shared
 // negotiation rule and appends Vary: Accept in either route outcome.
 func ServeEmbeddedFrontend() gin.HandlerFunc {
+	return ServeEmbeddedFrontendWithOverrideDir(filepath.Join("data", "public"))
+}
+
+// ServeEmbeddedFrontendWithOverrideDir serves the embedded bundle using
+// overrideDir for optional disk overrides of existing bundle paths.
+func ServeEmbeddedFrontendWithOverrideDir(overrideDir string) gin.HandlerFunc {
 	distFS, err := fs.Sub(frontendFS, "dist")
 	if err != nil {
 		panic("failed to get dist subdirectory: " + err.Error())
 	}
 	fileServer := http.FileServer(http.FS(distFS))
-	overrideDir := filepath.Join("data", "public")
+	overrideDir = strings.TrimSpace(overrideDir)
 	serveRawIndex := func(c *gin.Context) {
 		serveIndexHTML(c, distFS)
 	}
