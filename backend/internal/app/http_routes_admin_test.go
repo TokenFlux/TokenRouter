@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -17,6 +18,7 @@ import (
 	providerhttp "github.com/TokenFlux/TokenRouter/internal/provider/httpapi"
 	routinghttpapi "github.com/TokenFlux/TokenRouter/internal/routing/httpapi"
 	schedulerhttp "github.com/TokenFlux/TokenRouter/internal/scheduler/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/server/adminapi"
 	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 	servermiddleware "github.com/TokenFlux/TokenRouter/internal/server/middleware"
 )
@@ -326,5 +328,78 @@ func TestOpsAdminRoutesRequireAdminAuthentication(t *testing.T) {
 				require.Equal(t, tc.wantStatus, recorder.Code)
 			})
 		}
+	}
+}
+
+// TestAdminStepUpOperationsEnforceMiddleware mounts the full production
+// administrator router and asserts bidirectional alignment between
+// adminapi.Operation.StepUp and the installed StepUp middleware (ordered after
+// admin auth and audit) across every mounted /api/v1/admin/* route.
+func TestAdminStepUpOperationsEnforceMiddleware(t *testing.T) {
+	router := gin.New()
+	var chain []string
+	router.Use(func(c *gin.Context) {
+		chain = c.HandlerNames()
+		c.Abort()
+	})
+
+	limiter := servermiddleware.NewRateLimiter(nil)
+	security := httpRouteSecurity{
+		Admin:  inventoryAdmin,
+		Audit:  inventoryAudit,
+		StepUp: inventoryStepUp,
+		Panel:  servermiddleware.NewPanelRateLimiter(limiter, nil),
+	}
+	routeInventoryMount[adminRouteMount](t, provideAdminRouteMount)(router.Group("/api/v1"), security, func(c *gin.Context) {
+		c.Status(http.StatusOK)
+	})
+
+	catalog, err := adminapi.FromRoutes(router.Routes())
+	require.NoError(t, err)
+
+	position := func(names []string, suffix string) int {
+		for i, name := range names {
+			if strings.HasSuffix(name, "."+suffix) {
+				return i
+			}
+		}
+		return -1
+	}
+
+	requiredStepUp := map[string]bool{
+		"system.update.create":   false,
+		"system.rollback.create": false,
+		"system.restart.create":  false,
+		"settings.update":        false,
+	}
+
+	for _, op := range catalog.Operations() {
+		segments := strings.Split(op.Path, "/")
+		for i, seg := range segments {
+			if strings.HasPrefix(seg, ":") || strings.HasPrefix(seg, "*") {
+				segments[i] = "1"
+			}
+		}
+		chain = nil
+		router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(op.Method, strings.Join(segments, "/"), nil))
+		require.NotEmpty(t, chain, op.ID)
+
+		stepUpPos := position(chain, "inventoryStepUp")
+		if op.StepUp {
+			require.True(t, op.Sensitive, "%s declares StepUp without Sensitive", op.ID)
+			require.GreaterOrEqual(t, stepUpPos, 0, "%s declares StepUp: true but lacks StepUp middleware", op.ID)
+			require.Greater(t, stepUpPos, position(chain, "inventoryAdmin"), op.ID)
+			require.Greater(t, stepUpPos, position(chain, "inventoryAudit"), op.ID)
+		} else {
+			require.Equal(t, -1, stepUpPos, "%s attaches StepUp middleware without declaring StepUp: true", op.ID)
+		}
+		if _, tracked := requiredStepUp[op.ID]; tracked {
+			require.True(t, op.StepUp, "%s must declare StepUp: true", op.ID)
+			requiredStepUp[op.ID] = true
+		}
+	}
+
+	for id, seen := range requiredStepUp {
+		require.True(t, seen, "expected %s to be mounted in admin catalog", id)
 	}
 }

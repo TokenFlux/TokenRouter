@@ -34,9 +34,9 @@ import (
 // http_routes_admin.go mounts administrator endpoints and assigns their shared
 // and operation-specific guards. Administrator routes inherit administrator
 // authentication, panel limits, audit, and provider terminology handling before
-// module registration. Sensitive plugin, provider, proxy, backup, data-management, and
-// team operations additionally receive the shared step-up guard at the
-// registrar or individual route that requires it.
+// module registration. Sensitive plugin, provider, proxy, settings, backup,
+// data-management, system, and team operations additionally receive the shared
+// step-up guard at the registrar or individual route that requires it.
 
 // provideAdminRouteMount returns administrator registration under /api/v1/admin
 // using constructed handlers. The callback installs administrator, panel,
@@ -189,7 +189,7 @@ func provideAdminRouteMount(eAdminTLSFingerprintProfile *routeegress.TLSFingerpr
 			// System settings.
 			{
 				adminSettings := admin.Group("/settings")
-				routesettings.RegisterSettingsSettingsRoutes(adminSettings, eAdminSetting, ePreAggregation)
+				routesettings.RegisterSettingsSettingsRoutes(adminSettings, eAdminSetting, ePreAggregation, security.StepUp)
 				routecreative.RegisterCreativeSettingsRoutes(adminSettings, eCreativeSettings)
 				routeprovider.RegisterProviderSettingsRoutes(adminSettings, eProviderSettings)
 				serverhttp.RegisterPanelSettingsRoutes(adminSettings, ePanelSettings)
@@ -215,7 +215,7 @@ func provideAdminRouteMount(eAdminTLSFingerprintProfile *routeegress.TLSFingerpr
 
 			// System administration.
 			{
-				routeops.RegisterSystemRoutes(admin, eAdminSystem)
+				routeops.RegisterSystemRoutes(admin, eAdminSystem, security.StepUp)
 			}
 
 			// Subscription management.

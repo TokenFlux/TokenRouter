@@ -248,6 +248,10 @@ func (h *TotpHandler) StepUp(c *gin.Context) {
 	}
 
 	sessionKey := StepUpSessionKey(c, subject.UserID)
+	if sessionKey == "" {
+		AbortWithError(c, 403, "STEP_UP_REQUIRED", "This operation requires an authenticated session")
+		return
+	}
 	ttl, err := h.totpService.VerifyStepUp(c.Request.Context(), subject.UserID, sessionKey, req.Code)
 	if err != nil {
 		response.ErrorFrom(c, err)

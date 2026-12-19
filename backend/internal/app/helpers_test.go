@@ -3612,7 +3612,7 @@ func RegisterAdminRoutes(
 
 		registerPromoCodeRoutes(admin, h)
 
-		registerSettingsRoutes(admin, h)
+		registerSettingsRoutes(admin, h, stepUpAuth)
 
 		registerDataManagementRoutes(admin, h, stepUpAuth)
 
@@ -3620,7 +3620,7 @@ func RegisterAdminRoutes(
 
 		registerOpsRoutes(admin, h)
 
-		registerSystemRoutes(admin, h)
+		registerSystemRoutes(admin, h, stepUpAuth)
 
 		registerSubscriptionRoutes(admin, h)
 
@@ -3797,8 +3797,8 @@ func registerBackupRoutes(admin *gin.RouterGroup, h *routeTestHandlers, stepUpAu
 
 // registerSystemRoutes mounts system administration endpoints using the fixture
 // receiver.
-func registerSystemRoutes(admin *gin.RouterGroup, h *routeTestHandlers) {
-	routeops.RegisterSystemRoutes(admin, h.Admin.System)
+func registerSystemRoutes(admin *gin.RouterGroup, h *routeTestHandlers, stepUpAuth routeidentity.StepUpAuthMiddleware) {
+	routeops.RegisterSystemRoutes(admin, h.Admin.System, gin.HandlerFunc(stepUpAuth))
 }
 
 // registerSubscriptionRoutes mounts subscription administration using the
@@ -3853,9 +3853,9 @@ func registerPricingConfigRoutes(admin *gin.RouterGroup, h *routeTestHandlers) {
 // plus the fixture's notification and search handlers. These registrations
 // support route inventory assertions; their receivers require real dependencies
 // for successful settings operations.
-func registerSettingsRoutes(admin *gin.RouterGroup, h *routeTestHandlers) {
+func registerSettingsRoutes(admin *gin.RouterGroup, h *routeTestHandlers, stepUpAuth routeidentity.StepUpAuthMiddleware) {
 	group := admin.Group("/settings")
-	routesettings.RegisterSettingsSettingsRoutes(group, &routesettings.Handler{}, &routesettings.PreAggregationHandler{})
+	routesettings.RegisterSettingsSettingsRoutes(group, &routesettings.Handler{}, &routesettings.PreAggregationHandler{}, gin.HandlerFunc(stepUpAuth))
 	routecreative.RegisterCreativeSettingsRoutes(group, &routecreative.SettingsHandler{})
 	routeprovider.RegisterProviderSettingsRoutes(group, &routeprovider.RuntimeSettingsHandler{})
 	serverhttp.RegisterPanelSettingsRoutes(group, &serverhttp.PanelSettingsHandler{})

@@ -283,16 +283,15 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 
 	// Enabling step-up requires the actor's own TOTP to prevent locking the administrator out
 	// of sensitive operations. Check the precondition on the false-to-true transition;
-	// routine saves with step-up already enabled do not require this check.
+	// updates while step-up is already enabled are gated by the route's step-up middleware.
 	if stepUpEnabled && !previousSettings.StepUpEnabled {
 		if !h.ensureActorTotpForStepUp(c) {
 			return
 		}
 	}
-	// Disabling step-up requires verification before a session can remove that
-	// protection from later sensitive operations.
-	// The previous snapshot establishes that the switch is enabled. Use the unconditional check
-	// so a second settings read cannot fail open; the frontend handles STEP_UP_REQUIRED and retries.
+	// Disabling step-up also re-checks unconditionally against the serialized
+	// previous snapshot under the update session so a concurrent toggle cannot
+	// slip past the route middleware's settings read and fail open.
 	if !stepUpEnabled && previousSettings.StepUpEnabled {
 		if !identityhttp.EnforceStepUp(c, h.totpService, h.userService, nil) {
 			return

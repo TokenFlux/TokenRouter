@@ -44,11 +44,13 @@ type PreAggregationEndpoints interface {
 
 // RegisterSettingsSettingsRoutes mounts combined settings and dedicated
 // preaggregation handlers on the supplied administrator group. The caller installs
-// authentication and audit middleware first and supplies every endpoint dependency
-// before requests can reach these routes.
-func RegisterSettingsSettingsRoutes(adminSettings *gin.RouterGroup, endpoint SettingsSettingsEndpoints, pre PreAggregationEndpoints) {
+// authentication and audit middleware first, passes stepUpAuth to enforce
+// recent TOTP verification on PUT /api/v1/admin/settings (matching the MCP
+// catalog declaration), and supplies every endpoint dependency before requests
+// can reach these routes.
+func RegisterSettingsSettingsRoutes(adminSettings *gin.RouterGroup, endpoint SettingsSettingsEndpoints, pre PreAggregationEndpoints, stepUpAuth gin.HandlerFunc) {
 	adminapi.Register(adminSettings, ManagementOperations["settings.list"], endpoint.GetSettings)
-	adminapi.Register(adminSettings, ManagementOperations["settings.update"], endpoint.UpdateSettings)
+	adminapi.Register(adminSettings, ManagementOperations["settings.update"], stepUpAuth, endpoint.UpdateSettings)
 	adminapi.Register(adminSettings, ManagementOperations["settings.pre_aggregation.list"], pre.GetPreAggregationSettings)
 	adminapi.Register(adminSettings, ManagementOperations["settings.pre_aggregation.update"], pre.UpdatePreAggregationSettings)
 	adminapi.Register(adminSettings, ManagementOperations["settings.pre_aggregation.backfill.create"], pre.BackfillPreAggregation)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -88,6 +89,7 @@ func TestEnforceStepUpFailsClosedOnNilUser(t *testing.T) {
 func TestEnforceStepUpFailsClosedOnGrantError(t *testing.T) {
 	c, rec := newStepUpTestContext(t)
 	c.Set(string(authctx.ContextKeyUser), authctx.AuthSubject{UserID: 1})
+	c.Set(authctx.ContextKeySessionID, "family-1")
 
 	ok := EnforceStepUp(c, stubStepUpGrantChecker{err: errors.New("redis down")}, stubStepUpUserReader{user: &identity.User{ID: 1, TotpEnabled: true}}, stepUpEnabled)
 
@@ -102,6 +104,7 @@ func TestEnforceStepUpFailsClosedOnGrantError(t *testing.T) {
 func TestEnforceStepUpRequiresGrant(t *testing.T) {
 	c, rec := newStepUpTestContext(t)
 	c.Set(string(authctx.ContextKeyUser), authctx.AuthSubject{UserID: 1})
+	c.Set(authctx.ContextKeySessionID, "family-1")
 
 	ok := EnforceStepUp(c, stubStepUpGrantChecker{granted: false}, stubStepUpUserReader{user: &identity.User{ID: 1, TotpEnabled: true}}, stepUpEnabled)
 
@@ -116,6 +119,7 @@ func TestEnforceStepUpRequiresGrant(t *testing.T) {
 func TestEnforceStepUpPassesWithGrant(t *testing.T) {
 	c, _ := newStepUpTestContext(t)
 	c.Set(string(authctx.ContextKeyUser), authctx.AuthSubject{UserID: 1})
+	c.Set(authctx.ContextKeySessionID, "family-1")
 
 	ok := EnforceStepUp(c, stubStepUpGrantChecker{granted: true}, stubStepUpUserReader{user: &identity.User{ID: 1, TotpEnabled: true}}, stepUpEnabled)
 
@@ -149,13 +153,30 @@ func TestStepUpSessionKeySeparatesLegacyTokens(t *testing.T) {
 	require.NotEqual(t, first, keyFor("legacy-token-b"))
 }
 
-// TestStepUpSessionKeyFallsBackWithoutCredential supplies no session ID or
-// Authorization credential for the user. It checks that the returned key uses
-// the supplied user identifier.
-func TestStepUpSessionKeyFallsBackWithoutCredential(t *testing.T) {
+// TestStepUpSessionKeyReturnsEmptyWithoutCredential supplies no session ID or
+// Authorization credential for the user. It checks that an empty key is
+// returned instead of falling back to a shared user-level key, and that both
+// EnforceStepUp and TotpHandler.StepUp fail closed with HTTP 403.
+func TestStepUpSessionKeyReturnsEmptyWithoutCredential(t *testing.T) {
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
-	require.Equal(t, "u42", StepUpSessionKey(c, 42))
+	require.Empty(t, StepUpSessionKey(c, 42))
+
+	enforceCtx, enforceRec := newStepUpTestContext(t)
+	enforceCtx.Set(string(authctx.ContextKeyUser), authctx.AuthSubject{UserID: 42})
+	ok := EnforceStepUp(enforceCtx, stubStepUpGrantChecker{granted: true}, stubStepUpUserReader{user: &identity.User{ID: 42, TotpEnabled: true}}, stepUpEnabled)
+	require.False(t, ok)
+	require.Equal(t, http.StatusForbidden, enforceRec.Code)
+	require.Contains(t, enforceRec.Body.String(), "STEP_UP_REQUIRED")
+
+	totpRec := httptest.NewRecorder()
+	totpCtx, _ := gin.CreateTestContext(totpRec)
+	totpCtx.Request = httptest.NewRequest(http.MethodPost, "/api/v1/auth/totp/step-up", strings.NewReader(`{"code":"123456"}`))
+	totpCtx.Request.Header.Set("Content-Type", "application/json")
+	totpCtx.Set(string(authctx.ContextKeyUser), authctx.AuthSubject{UserID: 42})
+	(&TotpHandler{}).StepUp(totpCtx)
+	require.Equal(t, http.StatusForbidden, totpRec.Code)
+	require.Contains(t, totpRec.Body.String(), "STEP_UP_REQUIRED")
 }
 
 // TestEnforceStepUpDisabledSkipsAllChecks verifies that disabled enforcement
@@ -173,6 +194,7 @@ func TestEnforceStepUpDisabledSkipsAllChecks(t *testing.T) {
 func TestEnforceStepUpNilSettingsFailsClosed(t *testing.T) {
 	c, rec := newStepUpTestContext(t)
 	c.Set(string(authctx.ContextKeyUser), authctx.AuthSubject{UserID: 1})
+	c.Set(authctx.ContextKeySessionID, "family-1")
 
 	ok := EnforceStepUp(c, stubStepUpGrantChecker{granted: false}, stubStepUpUserReader{user: &identity.User{ID: 1, TotpEnabled: true}}, nil)
 
