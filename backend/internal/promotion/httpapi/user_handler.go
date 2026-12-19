@@ -1,8 +1,11 @@
 package httpapi
 
 import (
+	"context"
+
 	"github.com/gin-gonic/gin"
 
+	idempotencyhttp "github.com/TokenFlux/TokenRouter/internal/idempotency/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/promotion"
 	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
@@ -18,6 +21,7 @@ import (
 // UserHandler serves authenticated users' affiliate detail and quota-transfer
 // requests.
 type UserHandler struct {
+	idempotencyhttp.Executor
 	// affiliateService is retained by the handler and invoked with each request
 	// context. Callers provide an initialized service and coordinate its
 	// lifetime.
@@ -70,14 +74,14 @@ func (h *UserHandler) TransferAffiliateQuota(c *gin.Context) {
 		return
 	}
 
-	transferred, balance, err := h.affiliateService.TransferAffiliateQuota(c.Request.Context(), subject.UserID)
-	if err != nil {
-		httpx.ErrorFrom(c, err)
-		return
-	}
-
-	httpx.Success(c, gin.H{
-		"transferred_quota": transferred,
-		"balance":           balance,
+	h.ExecuteUserIdempotentJSON(c, "promotion.affiliate.transfer", gin.H{"user_id": subject.UserID}, h.DefaultWriteIdempotencyTTL(), func(ctx context.Context) (any, error) {
+		transferred, balance, err := h.affiliateService.TransferAffiliateQuota(ctx, subject.UserID)
+		if err != nil {
+			return nil, err
+		}
+		return gin.H{
+			"transferred_quota": transferred,
+			"balance":           balance,
+		}, nil
 	})
 }

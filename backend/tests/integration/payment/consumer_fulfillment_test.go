@@ -984,3 +984,17 @@ func (r *recordedRedeemer) Redeem(_ context.Context, _ int64, code string) (*bil
 	r.repo.useCalls = append(r.repo.useCalls, code)
 	return r.repo.codesByCode[code], nil
 }
+
+// IssueAndRedeem returns an already-used matching code without recording a
+// duplicate call, and otherwise records the redemption in useCalls.
+func (r *recordedRedeemer) IssueAndRedeem(_ context.Context, input billing.IssueAndRedeemInput) (*billing.RedeemCode, error) {
+	if existing := r.repo.codesByCode[input.Code]; existing != nil {
+		if existing.IsUsed() {
+			return existing, nil
+		}
+		r.repo.useCalls = append(r.repo.useCalls, input.Code)
+		return existing, nil
+	}
+	r.repo.useCalls = append(r.repo.useCalls, input.Code)
+	return &billing.RedeemCode{Code: input.Code, Type: input.Type, Value: input.Value}, nil
+}

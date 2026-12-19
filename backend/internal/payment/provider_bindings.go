@@ -149,13 +149,16 @@ func hasPinnedProviderInstance(order *Order) bool {
 }
 
 // GetEnabledWebhookProvidersByKey constructs current enabled candidates in
-// store sort order for a trimmed provider key. List errors return, while
-// individual construction errors are logged and skipped; no usable candidates
-// returns ErrProviderNotFound. The HTTP caller still validates each
-// candidate's notification before handling its order.
+// store sort order for a trimmed provider key. For official WeChat Pay,
+// disabled instances that still hold in-progress or force-expired orders are
+// appended afterward so encrypted callbacks without a plaintext order hint can
+// still be decrypted and reconciled. List errors return, while individual
+// construction errors are logged and skipped; no usable candidates returns
+// ErrProviderNotFound.
 func (s *ProviderBindings) GetEnabledWebhookProvidersByKey(ctx context.Context, providerKey string) ([]Provider, error) {
 	providerKey = strings.TrimSpace(providerKey)
-	instances, err := s.store.ListInstances(ctx, InstanceFilter{ProviderKey: providerKey, EnabledOnly: true, SortByOrder: true})
+	includeRecoverableDisabled := providerKey == TypeWxpay
+	instances, err := s.store.ListInstances(ctx, InstanceFilter{ProviderKey: providerKey, EnabledOnly: !includeRecoverableDisabled, SortByOrder: true})
 	if err != nil {
 		return nil, fmt.Errorf("query webhook provider instances: %w", err)
 	}
@@ -163,8 +166,51 @@ func (s *ProviderBindings) GetEnabledWebhookProvidersByKey(ctx context.Context, 
 		return nil, ErrProviderNotFound
 	}
 
-	providers := make([]Provider, 0, len(instances))
+	var (
+		enabled     []*ProviderInstance
+		disabled    []*ProviderInstance
+		recoverable = make([]*ProviderInstance, 0)
+	)
 	for _, inst := range instances {
+		if inst.Enabled {
+			enabled = append(enabled, inst)
+		} else if includeRecoverableDisabled {
+			disabled = append(disabled, inst)
+		}
+	}
+	if len(disabled) > 0 {
+		if counter, ok := s.store.(interface {
+			CountInProgressByProvider(context.Context, int64) (int, error)
+			CountForcedExpiredByProvider(context.Context, int64) (int, error)
+		}); ok {
+			for _, inst := range disabled {
+				inProgress, countErr := counter.CountInProgressByProvider(ctx, inst.ID)
+				if countErr != nil {
+					s.warn("skip disabled webhook provider after in-progress count error", "provider", providerKey, "instanceID", inst.ID, "error", countErr)
+					continue
+				}
+				if inProgress > 0 {
+					recoverable = append(recoverable, inst)
+					continue
+				}
+				forced, forcedErr := counter.CountForcedExpiredByProvider(ctx, inst.ID)
+				if forcedErr != nil {
+					s.warn("skip disabled webhook provider after forced-expired count error", "provider", providerKey, "instanceID", inst.ID, "error", forcedErr)
+					continue
+				}
+				if forced > 0 {
+					recoverable = append(recoverable, inst)
+				}
+			}
+		}
+	}
+
+	candidates := append(enabled, recoverable...)
+	if len(candidates) == 0 {
+		return nil, ErrProviderNotFound
+	}
+	providers := make([]Provider, 0, len(candidates))
+	for _, inst := range candidates {
 		prov, provErr := s.CreateProviderFromInstance(ctx, inst)
 		// An unusable instance need not remove other verification candidates. Log
 		// its construction error and continue, returning provider-not-found only if

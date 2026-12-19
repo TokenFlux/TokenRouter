@@ -59,6 +59,9 @@ func (s *RefundWorkflow) ExecuteRefund(ctx context.Context, p *RefundPlan) (*Ref
 	// The preparation transaction has returned before this provider call.
 	// External progress can therefore survive a later completion or compensation
 	// error in its separate transaction.
+	if p.OperationID == "" && receipt != nil {
+		p.OperationID = receipt.OperationID
+	}
 	resp, err := s.GwRefund(ctx, p)
 	// Persist a known reference before changing rights again. If that write
 	// fails, preserve the preparation for recovery without a second submission.
@@ -118,7 +121,9 @@ func (s *RefundWorkflow) FinishRefund(ctx context.Context, p *RefundPlan, r *Ref
 			// a terminal result. Only the order changes in this transaction.
 			compensate = func(context.Context, RefundRights, *RefundPlan) error { return nil }
 		}
-		if err := s.store.CompensateRefund(ctx, p, r, RefundResponseID(resp), "", compensate); err != nil {
+		pendingCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), refundLocalRecoveryTimeout)
+		defer cancel()
+		if err := s.store.CompensateRefund(pendingCtx, p, r, RefundResponseID(resp), "", compensate); err != nil {
 			return nil, RefundRecoveryRequired("could not record pending refund")
 		}
 		p.BalanceToDeduct = 0
@@ -131,7 +136,9 @@ func (s *RefundWorkflow) FinishRefund(ctx context.Context, p *RefundPlan, r *Ref
 		// both its marker and the channel reference available for another query.
 		finalize = ApplyRefundDeduction
 	}
-	result, err := s.store.CompleteRefund(ctx, p, r, finalize)
+	completeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), refundLocalRecoveryTimeout)
+	defer cancel()
+	result, err := s.store.CompleteRefund(completeCtx, p, r, finalize)
 	if err != nil {
 		s.runtime.Warn("refund: completion failed", "orderID", p.OrderID, "error", err)
 		return nil, RefundRecoveryRequired("could not record the confirmed refund")

@@ -561,14 +561,14 @@ func (s *Fulfillment) AcquirePaymentFulfillmentLease(ctx context.Context, o *Ord
 	// conditioning later completion/failure updates.
 	now := s.runtime.Now().UTC().Truncate(time.Microsecond)
 	staleBefore := now.Add(-FulfillmentLeaseDuration)
-	updated, err := s.store.ClaimFulfillment(ctx, o.ID, now, staleBefore)
+	updatedAt, claimed, err := s.store.ClaimFulfillment(ctx, o.ID, now, staleBefore)
 	if err != nil {
 		return nil, fmt.Errorf("acquire fulfillment lease: %w", err)
 	}
 	// A claim affected no row, so do not start entitlement work from the stale
 	// observation. Reread completion or active processing to choose the nil
 	// result or conflict.
-	if updated == 0 {
+	if !claimed {
 		current, getErr := s.store.Order(ctx, o.ID)
 		if getErr != nil {
 			return nil, fmt.Errorf("reload fulfillment lease: %w", getErr)
@@ -582,17 +582,10 @@ func (s *Fulfillment) AcquirePaymentFulfillmentLease(ctx context.Context, o *Ord
 		return nil, infraerrors.Conflict("CONFLICT", "order status changed while acquiring fulfillment lease")
 	}
 
-	// Use the reread persisted timestamp for final-write equality and require
-	// recharging state. This checks the returned state but does not compare its
-	// time to the originally requested claim timestamp.
-	claimed, err := s.store.Order(ctx, o.ID)
-	if err != nil {
-		return nil, fmt.Errorf("reload acquired fulfillment lease: %w", err)
+	if updatedAt.IsZero() || !updatedAt.UTC().Truncate(time.Microsecond).Equal(now) {
+		return nil, infraerrors.Conflict("CONFLICT", "fulfillment lease version mismatch")
 	}
-	if claimed.Status != OrderStatusRecharging {
-		return nil, infraerrors.Conflict("CONFLICT", "fulfillment lease was lost")
-	}
-	return &FulfillmentLease{Version: claimed.UpdatedAt}, nil
+	return &FulfillmentLease{Version: updatedAt}, nil
 }
 
 // ResolveRedeemAction selects code creation for nil result or any lookup
@@ -621,32 +614,16 @@ func ResolveRedeemAction(existing *billing.RedeemCode, lookupErr error) RedeemAc
 // step. These operations do not share one enclosing transaction, so a later
 // error can leave the grant available for the next attempt to recognize.
 func (s *Fulfillment) DoBalance(ctx context.Context, o *Order, lease *FulfillmentLease) error {
-	// A prior grant step can survive a later rebate/completion failure. Read its
-	// code status before choosing create, redeem or used-code continuation,
-	// retaining creation errors when the lookup itself failed.
-	existing, lookupErr := s.redeemService.GetByCode(ctx, o.RechargeCode)
-	action := ResolveRedeemAction(existing, lookupErr)
-
-	switch action {
-	case RedeemActionSkipCompleted:
-		if err := s.ApplyAffiliateRebateForOrder(ctx, o); err != nil {
-			return err
-		}
-		// The lookup code reports used, so skip another redemption and finish
-		// remaining completion after rebate. This decision does not independently
-		// verify which buyer consumed that code.
-		return s.MarkCompleted(ctx, o, lease, "RECHARGE_SUCCESS")
-	case RedeemActionCreate:
-		rc := &billing.RedeemCode{Code: o.RechargeCode, Type: billing.RedeemTypeBalance, Value: o.Amount, Status: billing.StatusUnused}
-		if err := s.redeemService.CreateCode(ctx, rc); err != nil {
-			return fmt.Errorf("create redeem code: %w", err)
-		}
-	case RedeemActionRedeem:
-	}
-	// Redeem with billing's affiliate step suppressed, then apply the separately
-	// claimed order rebate before completion. A later failure leaves the already
-	// persisted code usage for the next fulfillment attempt.
-	if _, err := s.redeemService.Redeem(billing.ContextSkipRedeemAffiliate(ctx), o.UserID, o.RechargeCode); err != nil {
+	// Issue and redeem atomically in a single billing transaction with
+	// self-service rate limits and billing's own affiliate step bypassed so
+	// payment's audited order rebate remains the sole affiliate accrual path.
+	if _, err := s.redeemService.IssueAndRedeem(ctx, billing.IssueAndRedeemInput{
+		UserID:        o.UserID,
+		Code:          o.RechargeCode,
+		Type:          billing.RedeemTypeBalance,
+		Value:         o.Amount,
+		SkipAffiliate: true,
+	}); err != nil {
 		return fmt.Errorf("redeem balance: %w", err)
 	}
 	if err := s.ApplyAffiliateRebateForOrder(ctx, o); err != nil {

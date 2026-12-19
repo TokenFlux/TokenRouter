@@ -816,9 +816,14 @@ func (s *Stripe) Refund(ctx context.Context, req payment.RefundRequest) (*paymen
 		Amount:        stripe.Int64(amountInMinorUnit),
 		Reason:        stripe.String(string(stripe.RefundReasonRequestedByCustomer)),
 	}
-	// Reuse the order and minor-amount request key on retries; the workflow
-	// OperationID and human reason do not distinguish these channel submissions.
-	params.SetIdempotencyKey(fmt.Sprintf("re-%s-%d", req.OrderID, amountInMinorUnit))
+	// Include the prepared OperationID when supplied so retries of the same
+	// preparation reuse the identical key while a new preparation after a
+	// definitive rejection or subsequent partial refund gets a fresh key.
+	idempotencyKey := fmt.Sprintf("re-%s-%d", req.OrderID, amountInMinorUnit)
+	if opID := strings.TrimSpace(req.OperationID); opID != "" {
+		idempotencyKey = fmt.Sprintf("re-%s-%d-%s", req.OrderID, amountInMinorUnit, opID)
+	}
+	params.SetIdempotencyKey(idempotencyKey)
 	params.Context = ctx
 
 	r, err := s.sc.V1Refunds.Create(ctx, params)

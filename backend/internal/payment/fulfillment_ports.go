@@ -99,12 +99,9 @@ type FulfillmentStore interface {
 	// payment confirmation uses its accepted current status list.
 	TransitionOrder(context.Context, OrderTransition) (int, error)
 	// ClaimFulfillment changes PAID or FAILED, or sufficiently stale RECHARGING,
-	// to RECHARGING and stores the supplied claim time. The stale threshold is
-	// inclusive and earlier failure fields are cleared by the same update. Zero
-	// count requires the caller to reread completion or competing state.
-	// AcquirePaymentFulfillmentLease rereads the stored timestamp after success
-	// to obtain database precision for subsequent conditional finalization.
-	ClaimFulfillment(context.Context, int64, time.Time, time.Time) (int, error)
+	// to RECHARGING and returns the stored updated_at timestamp atomically via
+	// RETURNING so callers do not issue a second racy read.
+	ClaimFulfillment(context.Context, int64, time.Time, time.Time) (time.Time, bool, error)
 	// HasAudit reports whether an order audit action exists for skip and observation
 	// decisions, returning storage query errors instead of collapsing them to false.
 	HasAudit(context.Context, int64, string) (bool, error)
@@ -130,10 +127,12 @@ type FulfillmentRedeemer interface {
 	// uniqueness and errors belong to the redeem implementation.
 	CreateCode(context.Context, *billing.RedeemCode) error
 	// Redeem grants the supplied user the order code's balance entitlement and
-	// records usage under billing rules. Payment passes
-	// ContextSkipRedeemAffiliate, then applies its separate order rebate before
-	// marking completion.
+	// records usage under billing rules.
 	Redeem(context.Context, int64, string) (*billing.RedeemCode, error)
+	// IssueAndRedeem atomically creates (when absent) and redeems a single-use
+	// credential in one transaction, returning idempotently when the same user
+	// already consumed a code with matching terms.
+	IssueAndRedeem(context.Context, billing.IssueAndRedeemInput) (*billing.RedeemCode, error)
 }
 
 // FulfillmentSubscriptions grants source-order subscriptions and reads current

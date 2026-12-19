@@ -105,6 +105,23 @@ func TestStripeRefundUsesStableAmountSpecificIdempotencyKey(t *testing.T) {
 	require.Equal(t, int64(1235), *backend.params[2].Amount)
 	require.Equal(t, "re-sub2_order_456-1235", *backend.params[2].IdempotencyKey)
 	require.NotEqual(t, *backend.params[0].IdempotencyKey, *backend.params[2].IdempotencyKey)
+
+	_, err := provider.Refund(context.Background(), payment.RefundRequest{
+		TradeNo:     "pi_123",
+		OrderID:     "sub2_order_456",
+		Amount:      "12.34",
+		OperationID: "op-1",
+	})
+	require.NoError(t, err)
+	_, err = provider.Refund(context.Background(), payment.RefundRequest{
+		TradeNo:     "pi_123",
+		OrderID:     "sub2_order_456",
+		Amount:      "12.34",
+		OperationID: "op-2",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "re-sub2_order_456-1234-op-1", *backend.params[3].IdempotencyKey)
+	require.Equal(t, "re-sub2_order_456-1234-op-2", *backend.params[4].IdempotencyKey)
 }
 
 // TestBuildStripeCheckoutSessionCreateParamsUsesDashboardPaymentMethods builds

@@ -125,7 +125,7 @@ func (s *RefundWorkflow) PrepareRefund(ctx context.Context, oid int64, amt float
 	if !inst.RefundEnabled {
 		return nil, nil, infraerrors.Forbidden("REFUND_DISABLED", "refund is not enabled for this provider")
 	}
-	if math.IsNaN(amt) || math.IsInf(amt, 0) || (o.OrderType == OrderTypeSubscription && amt < 0) {
+	if math.IsNaN(amt) || math.IsInf(amt, 0) || amt < 0 {
 		return nil, nil, infraerrors.BadRequest("INVALID_AMOUNT", "invalid refund amount")
 	}
 	if amt <= 0 {
@@ -146,7 +146,11 @@ func (s *RefundWorkflow) PrepareRefund(ctx context.Context, oid int64, amt float
 		}
 		amt = o.Amount
 	}
-	if amt-o.Amount > PaymentAmountToleranceForCurrency(orderCurrency) {
+	amountTolerance := ProviderAmountTolerance
+	if o.OrderType == OrderTypeSubscription {
+		amountTolerance = PaymentAmountToleranceForCurrency(PaymentOrderAmountCurrency(o))
+	}
+	if amt-o.Amount > amountTolerance {
 		return nil, nil, infraerrors.BadRequest("REFUND_AMOUNT_EXCEEDED", "refund amount exceeds recharge")
 	}
 	ga := o.PayAmount
@@ -177,7 +181,11 @@ func (s *RefundWorkflow) PrepareRefund(ctx context.Context, oid int64, amt float
 		DeductionType: DeductionTypeNone,
 	}
 	if deduct {
-		if er := s.PrepDeduct(ctx, o, p, force); er != nil {
+		er, err := s.PrepDeduct(ctx, o, p, force)
+		if err != nil {
+			return nil, nil, err
+		}
+		if er != nil {
 			return nil, er, nil
 		}
 	}
@@ -185,35 +193,27 @@ func (s *RefundWorkflow) PrepareRefund(ctx context.Context, oid int64, amt float
 }
 
 // PrepDeduct records the subscription hold intent or plans a wallet deduction
-// from current funds. The hold target is resolved in the preparation
-// transaction so a later renewal or revocation cannot substitute another grant.
-//
-// Wallet lookup failure or insufficient funds requires explicit force consent.
-// With force, a usable balance is capped at its current nonnegative amount,
-// while a failed read leaves the existing deduction fields unchanged.
-func (s *RefundWorkflow) PrepDeduct(ctx context.Context, o *Order, p *RefundPlan, force bool) *RefundResult {
+// from current funds. Balance lookup failures always return an error, even when
+// force is true, so refund planning never silently skips balance deduction on a
+// transient read error. Insufficient observed balance still requires force, and
+// with force is capped at the current nonnegative balance.
+func (s *RefundWorkflow) PrepDeduct(ctx context.Context, o *Order, p *RefundPlan, force bool) (*RefundResult, error) {
 	if o.OrderType == OrderTypeSubscription {
 		p.DeductionType = DeductionTypeSubscription
 		p.SubscriptionHold = true
-		return nil
+		return nil, nil
 	}
 	u, err := s.runtime.User(ctx, o.UserID)
 	if err != nil {
-		if !force {
-			return &RefundResult{Status: RefundResultRequiresForce, Warning: "cannot fetch user balance, use force", RequireForce: true}
-		}
-		// Forced planning proceeds after this failed balance observation with its
-		// existing deduction fields. Preparation receipt validation still checks the
-		// resulting intent before any gateway call.
-		return nil
+		return nil, fmt.Errorf("fetch user balance: %w", err)
 	}
 	p.DeductionType = DeductionTypeBalance
 	// A non-forced attempt needs the observed full wallet quantity. Return the
 	// force-decision warning before selecting a partial deduction from current
 	// funds.
 	if u.Balance < p.RefundAmount && !force {
-		return &RefundResult{Status: RefundResultRequiresForce, Warning: "user balance is insufficient for deduction, use force", RequireForce: true}
+		return &RefundResult{Status: RefundResultRequiresForce, Warning: "user balance is insufficient for deduction, use force", RequireForce: true}, nil
 	}
 	p.BalanceToDeduct = math.Max(0, math.Min(p.RefundAmount, u.Balance))
-	return nil
+	return nil, nil
 }

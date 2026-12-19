@@ -96,17 +96,42 @@ func (s *OrderStore) TransitionOrder(ctx context.Context, c payment.OrderTransit
 
 // ClaimFulfillment conditionally writes RECHARGING, the supplied claim time,
 // and cleared failure fields for paid, failed, or sufficiently stale
-// recharging orders. The stale comparison is inclusive and occurs in that same
-// update.
-//
-// The returned affected count reports admission rather than a retained
-// database lock over grant work. AcquirePaymentFulfillmentLease rereads the
-// stored timestamp for its later completion/failure version check; entitlement
-// replay protection belongs to the grant operation. The claim applies its
-// supplied times directly and performs no lease renewal or paid_at requirement
-// of its own.
-func (s *OrderStore) ClaimFulfillment(ctx context.Context, id int64, now, stale time.Time) (int, error) {
-	return s.client.PaymentOrder.Update().Where(paymentorder.IDEQ(id), paymentorder.Or(paymentorder.StatusIn(payment.OrderStatusPaid, payment.OrderStatusFailed), paymentorder.And(paymentorder.StatusEQ(payment.OrderStatusRecharging), paymentorder.UpdatedAtLTE(stale)))).SetStatus(payment.OrderStatusRecharging).SetUpdatedAt(now).ClearFailedAt().ClearFailedReason().Save(ctx)
+// recharging orders, returning the stored updated_at value via RETURNING so
+// callers avoid a second racy read.
+func (s *OrderStore) ClaimFulfillment(ctx context.Context, id int64, now, stale time.Time) (time.Time, bool, error) {
+	const query = `
+		UPDATE payment_orders
+		SET status = $1, updated_at = $2, failed_at = NULL, failed_reason = NULL
+		WHERE id = $3
+		  AND (status IN ($4, $5) OR (status = $1 AND updated_at <= $6))
+		RETURNING updated_at
+	`
+	rows, err := s.client.QueryContext(ctx, query,
+		payment.OrderStatusRecharging,
+		now,
+		id,
+		payment.OrderStatusPaid,
+		payment.OrderStatusFailed,
+		stale,
+	)
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	defer func() { _ = rows.Close() }()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return time.Time{}, false, err
+		}
+		return time.Time{}, false, nil
+	}
+	var updatedAt time.Time
+	if err := rows.Scan(&updatedAt); err != nil {
+		return time.Time{}, false, err
+	}
+	if err := rows.Err(); err != nil {
+		return time.Time{}, false, err
+	}
+	return updatedAt, true, nil
 }
 
 // HasAudit reports whether at least one audit row exists for the order and

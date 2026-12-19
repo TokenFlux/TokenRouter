@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	billinghttpapi "github.com/TokenFlux/TokenRouter/internal/billing/httpapi"
+	idempotencyhttp "github.com/TokenFlux/TokenRouter/internal/idempotency/httpapi"
 	middleware2 "github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
@@ -34,6 +36,7 @@ import (
 // PaymentHandler adapts buyer payment requests using runtime, configuration
 // and sale-plan dependencies.
 type PaymentHandler struct {
+	idempotencyhttp.Executor
 	paymentService *payment.Runtime       // buyer payment runtime
 	configService  *payment.ConfigService // checkout configuration service
 	plans          *billing.Plans         // sale plan lookup
@@ -525,7 +528,7 @@ func (h *PaymentHandler) CreateOrder(c *gin.Context) {
 	if req.IsMobile != nil {
 		mobile = *req.IsMobile
 	}
-	result, err := h.paymentService.CreateOrder(c.Request.Context(), payment.CreateOrderRequest{
+	orderReq := payment.CreateOrderRequest{
 		UserID:          subject.UserID,
 		Amount:          req.Amount,
 		PaymentType:     req.PaymentType,
@@ -541,12 +544,10 @@ func (h *PaymentHandler) CreateOrder(c *gin.Context) {
 		PlanID:          req.PlanID,
 		BillingInfo:     req.BillingInfo,
 		Locale:          c.GetHeader("Accept-Language"),
-	})
-	if err != nil {
-		response.ErrorFrom(c, err)
-		return
 	}
-	response.Success(c, result)
+	h.ExecuteUserIdempotentJSON(c, "payment.orders.create", req, h.DefaultWriteIdempotencyTTL(), func(ctx context.Context) (any, error) {
+		return h.paymentService.CreateOrder(ctx, orderReq)
+	})
 }
 
 // UserApplyWeChatPaymentResumeClaims applies a previously parsed continuation
@@ -717,11 +718,12 @@ func (h *PaymentHandler) RequestRefund(c *gin.Context) {
 		return
 	}
 
-	if err := h.paymentService.RequestRefund(c.Request.Context(), orderID, subject.UserID, req.Reason); err != nil {
-		response.ErrorFrom(c, err)
-		return
-	}
-	response.Success(c, gin.H{"message": "refund requested"})
+	h.ExecuteUserIdempotentJSON(c, "payment.orders.request_refund", gin.H{"order_id": orderID, "request": req}, h.DefaultWriteIdempotencyTTL(), func(ctx context.Context) (any, error) {
+		if err := h.paymentService.RequestRefund(ctx, orderID, subject.UserID, req.Reason); err != nil {
+			return nil, err
+		}
+		return gin.H{"message": "refund requested"}, nil
+	})
 }
 
 // GetRefundEligibleProviders writes IDs whose administrative and user-refund

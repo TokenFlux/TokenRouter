@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"io"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	billinghttpapi "github.com/TokenFlux/TokenRouter/internal/billing/httpapi"
+	idempotencyhttp "github.com/TokenFlux/TokenRouter/internal/idempotency/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	response "github.com/TokenFlux/TokenRouter/internal/server/httpx"
@@ -35,6 +37,7 @@ import (
 // AdminHandler adapts administrative payment operations, configuration changes
 // and dashboard calendar requests.
 type AdminHandler struct {
+	idempotencyhttp.Executor
 	paymentService *payment.Runtime       // administrative payment runtime
 	configService  *payment.ConfigService // payment configuration service
 	plans          *billing.Plans         // administrative plan operations
@@ -192,7 +195,7 @@ type AdminProcessRefundRequest struct {
 	// Amount is the local requested refund quantity. Nonpositive input selects
 	// the order amount during preparation; provider gateway quantity is derived
 	// separately from paid versus credited amount.
-	Amount float64 `json:"amount"`
+	Amount float64 `json:"amount" binding:"gte=0"`
 	Reason string  `json:"reason"` // refund processing reason text
 	// Force permits preparation's documented insufficient-entitlement paths to
 	// continue. It does not establish that recorded subscription days were fully
@@ -517,22 +520,16 @@ func (h *AdminHandler) ProcessRefund(c *gin.Context) {
 		return
 	}
 
-	plan, earlyResult, err := h.paymentService.PrepareRefund(c.Request.Context(), orderID, req.Amount, req.Reason, req.Force, req.DeductBalance)
-	if err != nil {
-		response.ErrorFrom(c, err)
-		return
-	}
-	if earlyResult != nil {
-		response.Success(c, earlyResult)
-		return
-	}
-
-	result, err := h.paymentService.ExecuteRefund(c.Request.Context(), plan)
-	if err != nil {
-		response.ErrorFrom(c, err)
-		return
-	}
-	response.Success(c, result)
+	h.ExecuteAdminIdempotentJSON(c, "admin.payment.orders.process_refund", gin.H{"order_id": orderID, "request": req}, h.DefaultWriteIdempotencyTTL(), func(ctx context.Context) (any, error) {
+		plan, earlyResult, err := h.paymentService.PrepareRefund(ctx, orderID, req.Amount, req.Reason, req.Force, req.DeductBalance)
+		if err != nil {
+			return nil, err
+		}
+		if earlyResult != nil {
+			return earlyResult, nil
+		}
+		return h.paymentService.ExecuteRefund(ctx, plan)
+	})
 }
 
 // QueryAndFinalizeRefund reads the current channel outcome and applies it to

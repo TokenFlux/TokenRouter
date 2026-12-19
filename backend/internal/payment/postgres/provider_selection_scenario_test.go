@@ -391,6 +391,57 @@ func TestGetWebhookProviderRejectsAmbiguousRegistryFallback(t *testing.T) {
 	providers, err := svc.GetWebhookProviders(ctx, payment.TypeWxpay, "")
 	require.NoError(t, err)
 	require.Len(t, providers, 2)
+
+	// A disabled WeChat instance without in-progress or force-expired orders is
+	// excluded, whereas one holding an in-progress order is appended for
+	// encrypted webhook recovery.
+	disabledIdle, err := client.PaymentProviderInstance.Create().
+		SetProviderKey(payment.TypeWxpay).
+		SetName("wxpay-disabled-idle").
+		SetConfig(wxpayConfigA).
+		SetSupportedTypes("wxpay").
+		SetEnabled(false).
+		Save(ctx)
+	require.NoError(t, err)
+	_ = disabledIdle
+
+	disabledActive, err := client.PaymentProviderInstance.Create().
+		SetProviderKey(payment.TypeWxpay).
+		SetName("wxpay-disabled-active").
+		SetConfig(wxpayConfigB).
+		SetSupportedTypes("wxpay").
+		SetEnabled(false).
+		Save(ctx)
+	require.NoError(t, err)
+	recUser, err := client.User.Create().
+		SetEmail("wxrec@example.com").
+		SetPasswordHash("hash").
+		SetUsername("wxrec").
+		Save(ctx)
+	require.NoError(t, err)
+	_, err = client.PaymentOrder.Create().
+		SetUserID(recUser.ID).
+		SetUserEmail(recUser.Email).
+		SetUserName(recUser.Username).
+		SetAmount(10).
+		SetPayAmount(10).
+		SetFeeRate(0).
+		SetRechargeCode("WX-REC-1").
+		SetOutTradeNo("wx_rec_1").
+		SetPaymentType(payment.TypeWxpay).
+		SetPaymentTradeNo("").
+		SetOrderType(payment.OrderTypeBalance).
+		SetStatus(payment.OrderStatusPending).
+		SetClientIP("127.0.0.1").
+		SetSrcHost("api.example.com").
+		SetProviderInstanceID(strconv.FormatInt(disabledActive.ID, 10)).
+		SetExpiresAt(time.Now().Add(time.Hour)).
+		Save(ctx)
+	require.NoError(t, err)
+
+	providers, err = svc.GetWebhookProviders(ctx, payment.TypeWxpay, "")
+	require.NoError(t, err)
+	require.Len(t, providers, 3)
 }
 
 // TestGetWebhookProvidersEnumeratesEnabledInfiniCandidates stores two enabled

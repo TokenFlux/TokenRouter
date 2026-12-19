@@ -64,10 +64,11 @@ func (s *RefundWorkflow) GwRefund(ctx context.Context, p *RefundPlan) (*RefundRe
 	}
 	finishProviderCall := s.runtime.Observe(ctx)
 	resp, err := prov.Refund(ctx, RefundRequest{
-		TradeNo: p.Order.PaymentTradeNo,
-		OrderID: p.Order.OutTradeNo,
-		Amount:  FormatGatewayRefundAmount(p.GatewayAmount, p.Order),
-		Reason:  p.Reason,
+		TradeNo:     p.Order.PaymentTradeNo,
+		OrderID:     p.Order.OutTradeNo,
+		Amount:      FormatGatewayRefundAmount(p.GatewayAmount, p.Order),
+		Reason:      p.Reason,
+		OperationID: p.OperationID,
 	})
 	finishProviderCall()
 	if err != nil {
