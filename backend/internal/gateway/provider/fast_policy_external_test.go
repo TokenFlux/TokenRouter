@@ -162,3 +162,101 @@ func TestAPIKeyFastModeIgnoresUnsupportedProviderAdapters(t *testing.T) {
 	require.False(t, gjson.GetBytes(body, "speed").Exists())
 	require.Empty(t, claude.GetHeaderRaw(headers, "anthropic-beta"))
 }
+
+// TestApplyAnthropicOutboundPolicy_CompatiblePlatformsAndCapabilityGating
+// checks that block, filter, and Key force-off apply to compatible non-Anthropic
+// Messages targets, while forced Fast Mode injection remains limited to eligible
+// direct Anthropic API Key targets.
+func TestApplyAnthropicOutboundPolicy_CompatiblePlatformsAndCapabilityGating(t *testing.T) {
+	resolver := fastModeTestResolver()
+	compat := &gatewayprovider.ExecutionProvider{
+		Record: providercore.Record{
+			LoadLocation: time.LoadLocation,
+			Platform:     capability.PlatformOpenCode,
+			Type:         capability.ProviderTypeAPIKey,
+		},
+	}
+	official := &gatewayprovider.ExecutionProvider{
+		Record: providercore.Record{
+			LoadLocation: time.LoadLocation,
+			Platform:     capability.PlatformAnthropic,
+			Type:         capability.ProviderTypeAPIKey,
+		},
+	}
+
+	t.Run("compatible filter strips fast and 1m across mixed-case headers", func(t *testing.T) {
+		ctx := requeststate.WithGroup(context.Background(), &routing.Group{
+			ID:                       21,
+			Status:                   billingcore.StatusActive,
+			Hydrated:                 true,
+			AnthropicFastPolicy:      routing.GroupAnthropicFastPolicyFilter,
+			AnthropicContext1MPolicy: routing.GroupAnthropicContext1MPolicyFilter,
+		})
+		headers := http.Header{
+			"Anthropic-Beta": {claude.BetaFastMode + ",interleaved-thinking-2025-05-14"},
+			"ANTHROPIC-BETA": {claude.BetaContext1M},
+		}
+		res, err := gatewayprovider.ApplyAnthropicOutboundPolicy(ctx, resolver, compat, "claude-opus-4-8", []byte(`{"model":"claude-opus-4-8","speed":"fast"}`), headers)
+		require.NoError(t, err)
+		require.False(t, gjson.GetBytes(res.Body, "speed").Exists())
+		require.Equal(t, "interleaved-thinking-2025-05-14", claude.GetHeaderRaw(res.Headers, "anthropic-beta"))
+		require.Empty(t, map[string][]string(res.Headers)["ANTHROPIC-BETA"])
+		require.Contains(t, res.FilterSet, claude.BetaFastMode)
+		require.Contains(t, res.FilterSet, claude.BetaContext1M)
+		// Caller-supplied headers must stay intact.
+		require.Contains(t, headers["Anthropic-Beta"][0], claude.BetaFastMode)
+		require.Contains(t, map[string][]string(headers)["ANTHROPIC-BETA"][0], claude.BetaContext1M)
+	})
+
+	t.Run("compatible block rejects client fast and 1m but skips key force-on conflict", func(t *testing.T) {
+		blockCtx := requeststate.WithGroup(fastModeTestContext(apikey.APIKeyFastModePolicyForceOn, "claude-opus-4-8"), &routing.Group{
+			ID:                       22,
+			Status:                   billingcore.StatusActive,
+			Hydrated:                 true,
+			AnthropicFastPolicy:      routing.GroupAnthropicFastPolicyBlock,
+			AnthropicContext1MPolicy: routing.GroupAnthropicContext1MPolicyBlock,
+		})
+		var blocked *claude.BetaBlockedError
+		_, err := gatewayprovider.ApplyAnthropicOutboundPolicy(blockCtx, resolver, compat, "claude-opus-4-8", []byte(`{"model":"claude-opus-4-8","speed":"fast"}`), http.Header{})
+		require.ErrorAs(t, err, &blocked)
+
+		_, err = gatewayprovider.ApplyAnthropicOutboundPolicy(blockCtx, resolver, compat, "claude-opus-4-8", []byte(`{"model":"claude-opus-4-8"}`), http.Header{"anthropic-beta": {claude.BetaContext1M}})
+		require.ErrorAs(t, err, &blocked)
+
+		// Without explicit fast signaling, Key force-on does not trigger block on an unsupported target.
+		res, err := gatewayprovider.ApplyAnthropicOutboundPolicy(blockCtx, resolver, compat, "claude-opus-4-8", []byte(`{"model":"claude-opus-4-8"}`), http.Header{})
+		require.NoError(t, err)
+		require.False(t, gjson.GetBytes(res.Body, "speed").Exists())
+	})
+
+	t.Run("compatible force_fast stays gated while follow_request and key force_off apply", func(t *testing.T) {
+		forceCtx := requeststate.WithGroup(context.Background(), &routing.Group{
+			ID:                       23,
+			Status:                   billingcore.StatusActive,
+			Hydrated:                 true,
+			AnthropicFastPolicy:      routing.GroupAnthropicFastPolicyForceFast,
+			AnthropicContext1MPolicy: routing.GroupAnthropicContext1MPolicyFilter,
+		})
+		compatRes, err := gatewayprovider.ApplyAnthropicOutboundPolicy(forceCtx, resolver, compat, "claude-opus-4-8", []byte(`{"model":"claude-opus-4-8"}`), http.Header{"anthropic-beta": {claude.BetaContext1M}})
+		require.NoError(t, err)
+		require.False(t, gjson.GetBytes(compatRes.Body, "speed").Exists())
+		require.Empty(t, claude.GetHeaderRaw(compatRes.Headers, "anthropic-beta"))
+
+		officialRes, err := gatewayprovider.ApplyAnthropicOutboundPolicy(forceCtx, resolver, official, "claude-opus-4-8", []byte(`{"model":"claude-opus-4-8"}`), http.Header{"anthropic-beta": {claude.BetaContext1M}})
+		require.NoError(t, err)
+		require.Equal(t, "fast", gjson.GetBytes(officialRes.Body, "speed").String())
+		require.Equal(t, claude.BetaFastMode, claude.GetHeaderRaw(officialRes.Headers, "anthropic-beta"))
+
+		forceOffCtx := requeststate.WithGroup(fastModeTestContext(apikey.APIKeyFastModePolicyForceOff, "claude-opus-4-8"), &routing.Group{
+			ID:                  24,
+			Status:              billingcore.StatusActive,
+			Hydrated:            true,
+			AnthropicFastPolicy: routing.GroupAnthropicFastPolicyFollowRequest,
+		})
+		offRes, err := gatewayprovider.ApplyAnthropicOutboundPolicy(forceOffCtx, resolver, compat, "claude-opus-4-8", []byte(`{"model":"claude-opus-4-8","speed":"fast"}`), http.Header{"anthropic-beta": {claude.BetaFastMode}})
+		require.NoError(t, err)
+		require.False(t, gjson.GetBytes(offRes.Body, "speed").Exists())
+		require.Empty(t, claude.GetHeaderRaw(offRes.Headers, "anthropic-beta"))
+		require.Contains(t, offRes.FilterSet, claude.BetaFastMode)
+	})
+}

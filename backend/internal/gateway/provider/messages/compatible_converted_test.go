@@ -14,6 +14,7 @@ import (
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 
+	billingcore "github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -21,6 +22,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
+	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	anthropicupstream "github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
@@ -354,4 +356,31 @@ func TestForwardConvertedAnthropic_OrderCacheTTLSigRetryAndCarrierDispatch(t *te
 		require.Equal(t, "gemini-2.5-pro", gjson.GetBytes(ports.sink.buf.Bytes(), "modelVersion").String())
 		require.Equal(t, "done", gjson.GetBytes(ports.sink.buf.Bytes(), "candidates.0.content.parts.0.text").String())
 	})
+}
+
+// TestCompatibleMessagesPrepare_EnforcesAnthropicFastPolicy checks that
+// converted compatible Anthropic preparation blocks or strips speed="fast"
+// before invoking BuildConvertedNative.
+func TestCompatibleMessagesPrepare_EnforcesAnthropicFastPolicy(t *testing.T) {
+	target := &compatibleMessages{
+		ConvertedAnthropicPorts: &fakeConvertedAnthropicPorts{
+			profile:       gatewayprovider.MessagesProfile{Profile: gatewayprovider.Profile{Platform: capability.PlatformOpenCode}, ID: 94},
+			upstreamModel: "claude-opus-4-6",
+		},
+		source: protocol.ProtocolOpenAIResponses,
+		key:    "sk-compat-test",
+		url:    "http://127.0.0.1:18080/v1/messages",
+	}
+	fastBody := []byte(`{"model":"claude-opus-4-6","speed":"fast","messages":[{"role":"user","content":"hi"}]}`)
+
+	blockCtx := requeststate.WithGroup(t.Context(), &routing.Group{
+		ID: 43, Status: billingcore.StatusActive, Hydrated: true, AnthropicFastPolicy: routing.GroupAnthropicFastPolicyBlock,
+	})
+	_, err := target.Prepare(blockCtx, fastBody, "claude-opus-4-6", false)
+	var blocked *anthropicupstream.BetaBlockedError
+	require.ErrorAs(t, err, &blocked)
+
+	wire, err := target.Prepare(t.Context(), fastBody, "claude-opus-4-6", false)
+	require.NoError(t, err)
+	require.False(t, gjson.GetBytes(wire, "speed").Exists())
 }

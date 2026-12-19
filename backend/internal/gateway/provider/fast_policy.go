@@ -3,7 +3,9 @@ package provider
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/tidwall/sjson"
@@ -17,20 +19,30 @@ import (
 	claude "github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
-// fast_policy.go applies group and API Key Fast policies to Anthropic speed
-// and beta signaling.
+// fast_policy.go applies group and API Key Fast Mode and 1M Context policies to
+// Anthropic speed and beta signaling across official and compatible channels.
 // Forced Fast mode depends on group Anthropic policy, trusted Key policy, and
 // the selected group's effective price capability. The shared lookup also
 // supplies OpenAI tier eligibility. Anthropic rewriting treats body speed and
-// beta headers as one requested mode: group block rejects fast requests, group
-// filter or key force-off strips Fast signaling, and eligible direct API Key
-// traffic can gain speed and its beta token together.
+// beta headers as one requested mode: group block rejects disallowed requests,
+// group filter or key force-off strips disallowed signaling across every
+// Anthropic Messages channel, and eligible direct API Key traffic can gain
+// speed and its beta token together.
 //
 // The ingress model retained in telemetry supplies pricing identity before a
 // fallback model is considered, keeping capability checks tied to the group's
 // price lookup. Rewritten header maps are cloned, and body mutation errors
 // return the supplied body with the current header value. Downstream group
-// beta checks still run afterward so synthesized headers cannot bypass a block.
+// beta checks still run afterward so synthesized headers or provider overrides
+// cannot bypass a block.
+
+// AnthropicOutboundPolicyResult carries the rewritten body, headers, and beta
+// filter set produced by enforcing Anthropic Fast Mode and 1M Context policies.
+type AnthropicOutboundPolicyResult struct {
+	Body      []byte
+	Headers   http.Header
+	FilterSet map[string]struct{}
+}
 
 // APIKeyFastModePolicy reads and normalizes the authenticated access
 // snapshot's Fast policy. Nil context or unrecognized stored policy selects
@@ -134,11 +146,147 @@ func addAnthropicBetaToken(header, token string) string {
 	return header + "," + token
 }
 
+// EvaluateAnthropicBetaPolicy reads the admitted group's Anthropic Fast Mode
+// and 1M Context policies from ctx and evaluates inbound beta headers together
+// with optional body fast-speed signaling.
+func EvaluateAnthropicBetaPolicy(ctx context.Context, header string, fastBodyRequested bool) claude.BetaPolicyResult {
+	settings := GroupAnthropicSettings(ctx)
+	return claude.EvaluateGroupBetaPolicy(claude.GroupBetaPolicy{
+		FastPolicy:      settings.FastPolicy,
+		Context1MPolicy: settings.Context1MPolicy,
+	}, header, fastBodyRequested)
+}
+
+// CheckAnthropicBetaHeaderBlock validates a comma-separated resolved beta
+// header against the admitted group's Fast Mode and 1M Context block policies.
+func CheckAnthropicBetaHeaderBlock(ctx context.Context, betaHeader string) error {
+	var tokens []string
+	for token := range strings.SplitSeq(betaHeader, ",") {
+		if trimmed := strings.TrimSpace(token); trimmed != "" {
+			tokens = append(tokens, trimmed)
+		}
+	}
+	return CheckAnthropicBetaTokensBlock(ctx, tokens)
+}
+
+// CheckAnthropicBetaTokensBlock validates resolved beta tokens against the
+// admitted group's Fast Mode and 1M Context block policies.
+func CheckAnthropicBetaTokensBlock(ctx context.Context, tokens []string) error {
+	if len(tokens) == 0 {
+		return nil
+	}
+	settings := GroupAnthropicSettings(ctx)
+	//nolint:revive // CheckGroupBetaPolicyBlockForTokens returns a concrete pointer; returning a nil pointer directly would produce a non-nil error interface.
+	if err := claude.CheckGroupBetaPolicyBlockForTokens(claude.GroupBetaPolicy{
+		FastPolicy:      settings.FastPolicy,
+		Context1MPolicy: settings.Context1MPolicy,
+	}, tokens); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ApplyAnthropicOutboundPolicy enforces the admitted group's Anthropic Fast
+// Mode and 1M Context policies (together with API Key Fast preferences) on
+// outbound Anthropic Messages bodies and headers for both official and
+// compatible channels. Group block and filter rules and API Key force-off apply
+// regardless of provider platform, while forced Fast Mode injection remains
+// gated by SupportsAnthropicFastMode.
+//
+// When API Key force-off applies, BetaFastMode is included in FilterSet so
+// callers can also strip it from provider-level anthropic-beta overrides.
+func ApplyAnthropicOutboundPolicy(
+	ctx context.Context,
+	resolver *billing.PriceResolver,
+	provider *ExecutionProvider,
+	model string,
+	body []byte,
+	headers http.Header,
+) (AnthropicOutboundPolicyResult, error) {
+	betaHeader, _ := joinAnthropicBetaHeaders(headers)
+	policy := EvaluateAnthropicBetaPolicy(ctx, betaHeader, claude.HasFastSpeed(body))
+	if policy.BlockErr != nil {
+		return AnthropicOutboundPolicyResult{Body: body, Headers: headers}, policy.BlockErr
+	}
+	updatedBody, updatedHeaders, err := ApplyAnthropicFastMode(ctx, resolver, provider, model, body, headers)
+	if err != nil {
+		return AnthropicOutboundPolicyResult{Body: body, Headers: headers}, err
+	}
+	filterSet := policy.FilterSet
+	if APIKeyFastModePolicy(ctx) == apikey.APIKeyFastModePolicyForceOff {
+		if filterSet == nil {
+			filterSet = map[string]struct{}{claude.BetaFastMode: {}}
+		} else {
+			filterSet = maps.Clone(filterSet)
+			filterSet[claude.BetaFastMode] = struct{}{}
+		}
+	}
+	if len(filterSet) > 0 {
+		currentBeta, hasBeta := joinAnthropicBetaHeaders(updatedHeaders)
+		if hasBeta {
+			stripped := claude.StripBetaTokensWithSet(currentBeta, filterSet)
+			if stripped != currentBeta {
+				cloned := updatedHeaders.Clone()
+				deleteAnthropicBetaHeaders(cloned)
+				if stripped != "" {
+					claude.SetHeaderRaw(cloned, "anthropic-beta", stripped)
+				}
+				updatedHeaders = cloned
+			}
+		}
+	}
+	return AnthropicOutboundPolicyResult{
+		Body:      updatedBody,
+		Headers:   updatedHeaders,
+		FilterSet: filterSet,
+	}, nil
+}
+
+// joinAnthropicBetaHeaders combines every case-insensitive anthropic-beta
+// header value into one deterministic comma-separated string.
+func joinAnthropicBetaHeaders(headers http.Header) (string, bool) {
+	if len(headers) == 0 {
+		return "", false
+	}
+	var keys []string
+	for key := range headers {
+		if strings.EqualFold(strings.TrimSpace(key), "anthropic-beta") {
+			keys = append(keys, key)
+		}
+	}
+	if len(keys) == 0 {
+		return "", false
+	}
+	if len(keys) > 1 {
+		slices.Sort(keys)
+	}
+	var parts []string
+	for _, key := range keys {
+		for _, value := range headers[key] {
+			if trimmed := strings.TrimSpace(value); trimmed != "" {
+				parts = append(parts, trimmed)
+			}
+		}
+	}
+	return strings.Join(parts, ","), true
+}
+
+// deleteAnthropicBetaHeaders removes every case-insensitive spelling of
+// anthropic-beta from headers.
+func deleteAnthropicBetaHeaders(headers http.Header) {
+	claude.DeleteHeaderAllForms(headers, "anthropic-beta")
+	for key := range headers {
+		if strings.EqualFold(strings.TrimSpace(key), "anthropic-beta") {
+			delete(headers, key)
+		}
+	}
+}
+
 // ApplyAnthropicFastMode resolves group and Key Fast policies and returns
 // request bytes plus the header map used for forwarding. Group block rejects
 // client fast requests, or Key force-on when the target supports Fast Mode,
 // with BetaBlockedError; group filter or Key force-off removes fast speed and
-// its beta token on Anthropic targets.
+// its beta token across both official Anthropic and compatible Messages targets.
 //
 // Enabling Fast Mode requires a direct Anthropic API Key target with group
 // pricing support. Body speed and Fast beta token both count as client Fast
@@ -147,19 +295,15 @@ func addAnthropicBetaToken(header, token string) string {
 // clone, and body-update errors return the supplied bytes.
 func ApplyAnthropicFastMode(
 	ctx context.Context, resolver *billing.PriceResolver,
-
 	provider *ExecutionProvider,
 	model string,
 	body []byte,
 	headers http.Header,
 ) ([]byte, http.Header, error) {
-	if provider == nil || !provider.View().IsAnthropic() {
-		return body, headers, nil
-	}
 	groupPolicy := GroupAnthropicSettings(ctx).FastPolicy
 	keyPolicy := APIKeyFastModePolicy(ctx)
-	fastRequested := claude.HasFastSpeed(body) ||
-		claude.ContainsBetaToken(claude.GetHeaderRaw(headers, "anthropic-beta"), claude.BetaFastMode)
+	betaHeader, hasBeta := joinAnthropicBetaHeaders(headers)
+	fastRequested := claude.HasFastSpeed(body) || claude.ContainsBetaToken(betaHeader, claude.BetaFastMode)
 
 	if groupPolicy == routing.GroupAnthropicFastPolicyBlock {
 		if fastRequested ||
@@ -170,9 +314,6 @@ func ApplyAnthropicFastMode(
 	}
 
 	if groupPolicy == routing.GroupAnthropicFastPolicyFilter || keyPolicy == apikey.APIKeyFastModePolicyForceOff {
-		if headers == nil {
-			headers = make(http.Header)
-		}
 		updated := body
 		if claude.HasFastSpeed(body) {
 			var err error
@@ -181,11 +322,18 @@ func ApplyAnthropicFastMode(
 				return body, headers, fmt.Errorf("remove Claude fast speed: %w", err)
 			}
 		}
+		if !hasBeta {
+			return updated, headers, nil
+		}
 		// Keep the caller's header map intact while removing Fast beta signaling;
 		// the returned body and cloned headers carry the strip decision together.
 		cloned := headers.Clone()
 		fastOnly := map[string]struct{}{claude.BetaFastMode: {}}
-		claude.SetHeaderRaw(cloned, "anthropic-beta", claude.StripBetaTokensWithSet(claude.GetHeaderRaw(cloned, "anthropic-beta"), fastOnly))
+		stripped := claude.StripBetaTokensWithSet(betaHeader, fastOnly)
+		deleteAnthropicBetaHeaders(cloned)
+		if stripped != "" {
+			claude.SetHeaderRaw(cloned, "anthropic-beta", stripped)
+		}
 		return updated, cloned, nil
 	}
 
@@ -208,7 +356,8 @@ func ApplyAnthropicFastMode(
 		// Publish speed and its beta token together after speed encoding succeeds,
 		// using cloned headers so caller-held request headers retain their existing values.
 		cloned := headers.Clone()
-		claude.SetHeaderRaw(cloned, "anthropic-beta", addAnthropicBetaToken(claude.GetHeaderRaw(cloned, "anthropic-beta"), claude.BetaFastMode))
+		deleteAnthropicBetaHeaders(cloned)
+		claude.SetHeaderRaw(cloned, "anthropic-beta", addAnthropicBetaToken(betaHeader, claude.BetaFastMode))
 		return updated, cloned, nil
 	}
 

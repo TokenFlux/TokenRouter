@@ -305,7 +305,8 @@ func (r *Runtime) requestOptions(ctx context.Context, output HTTPBoundary, state
 		return r.requestURL(target, false, false)
 	}
 	options.FastMode = func(ctx context.Context, body []byte, headers http.Header) ([]byte, http.Header, error) {
-		return gatewayadapter.ApplyAnthropicFastMode(ctx, r.dependencies.Prices, target, model, body, headers)
+		result, err := gatewayadapter.ApplyAnthropicOutboundPolicy(ctx, r.dependencies.Prices, target, model, body, headers)
+		return result.Body, result.Headers, err
 	}
 	options.Forwarding = func(ctx context.Context) (bool, bool) {
 		if r.dependencies.Settings == nil {
@@ -321,17 +322,7 @@ func (r *Runtime) requestOptions(ctx context.Context, output HTTPBoundary, state
 		return gatewayadapter.BindExecutionHeaderValueWithModel(ctx, target, model)("anthropic-beta")
 	}
 	options.CheckFinalBeta = func(ctx context.Context, betaHeader string) error {
-		var tokens []string
-		for token := range strings.SplitSeq(betaHeader, ",") {
-			if trimmed := strings.TrimSpace(token); trimmed != "" {
-				tokens = append(tokens, trimmed)
-			}
-		}
-		//nolint:revive // checkBetaTokens returns a concrete pointer; returning a nil pointer directly would produce a non-nil error interface.
-		if err := r.checkBetaTokens(ctx, tokens); err != nil {
-			return err
-		}
-		return nil
+		return gatewayadapter.CheckAnthropicBetaHeaderBlock(ctx, betaHeader)
 	}
 	options.Debug = func(req *http.Request, body []byte, fields map[string]string) {
 		if r.dependencies.Debug != nil {
@@ -407,13 +398,6 @@ func (r *Runtime) countOptions(ctx context.Context, output HTTPBoundary, state *
 // checkBetaTokens returns the block error for resolved tokens under the
 // admitted group's Anthropic beta policy. Empty token input returns nil while
 // construction continues its remaining beta rules.
-func (r *Runtime) checkBetaTokens(ctx context.Context, tokens []string) *anthropic.BetaBlockedError {
-	if len(tokens) == 0 {
-		return nil
-	}
-	settings := gatewayadapter.GroupAnthropicSettings(ctx)
-	return anthropic.CheckGroupBetaPolicyBlockForTokens(anthropic.GroupBetaPolicy{
-		FastPolicy:      settings.FastPolicy,
-		Context1MPolicy: settings.Context1MPolicy,
-	}, tokens)
+func (r *Runtime) checkBetaTokens(ctx context.Context, tokens []string) error {
+	return gatewayadapter.CheckAnthropicBetaTokensBlock(ctx, tokens)
 }

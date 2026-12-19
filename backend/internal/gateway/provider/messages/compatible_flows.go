@@ -11,6 +11,7 @@ import (
 	"github.com/tidwall/sjson"
 
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
@@ -97,12 +98,19 @@ func ForwardNativeMessages(ctx context.Context, body []byte, defaultMappedModel 
 		billingModel,
 	)
 
-	// Apply the Messages passthrough filters and group cache policy: empty text
-	// and unsupported search history can cause compatible upstreams to reject
-	// the request, while eligible Claude targets apply breakpoint and TTL rules.
+	// Apply the Messages passthrough filters, group cache policy, and outbound
+	// Fast/1M policy: empty text and unsupported search history can cause
+	// compatible upstreams to reject the request, eligible Claude targets apply
+	// breakpoint and TTL rules, and body fast-mode blocks/filters run before
+	// request construction (which also enforces header and override policies).
 	body = p.StripEmpty(body)
 	body = p.FilterSearch(body, upstreamModel)
 	body = p.CachePolicy(ctx, body, upstreamModel)
+	policy, err := gatewayprovider.ApplyAnthropicOutboundPolicy(ctx, nil, nil, upstreamModel, body, nil)
+	if err != nil {
+		return nil, err
+	}
+	body = policy.Body
 
 	p.Log("[Messages passthrough] provider=%d(%s) platform=%s model=%s upstream=%s stream=%v",
 		profile.ID, profile.Name, profile.Platform, originalModel, upstreamModel, clientStream)

@@ -85,8 +85,8 @@ Responses、Chat 或 Gemini GenerateContent 转换为 Anthropic Messages 以及�
 
 | 分组策略字段 | 可选值与默认值 | 控制目标 | 处置语义与优先级 |
 | --- | --- | --- | --- |
-| `anthropic_fast_policy` | `filter`（默认）、`follow_request`、`force_fast`、`block` | Fast Mode（`fast-mode-2026-02-01` beta 头与 `speed: "fast"`） | 按常规、直通、Bedrock 与 Vertex 各自能力生效：`filter` 移除 beta 头与 `speed`；`block` 返回本地 `400`；`force_fast` 在 API Key 未设 `force_off` 时强制启用（Key `force_off` 优先关闭，Key `force_on` 仍受分组 `filter`/`block` 约束） |
-| `anthropic_context_1m_policy` | `pass`（默认）、`filter`、`block` | 1M 上下文（`context-1m-2025-08-07` beta 头） | 按各通道能力生效：`pass` 放行，`filter` 移除对应 beta 头，`block` 返回本地 `400` 拒绝 |
+| `anthropic_fast_policy` | `filter`（默认）、`follow_request`、`force_fast`、`block` | Fast Mode（`fast-mode-2026-02-01` beta 头与 `speed: "fast"`） | 覆盖常规、直通、Bedrock、Vertex 与兼容平台 `anthropic_messages`：`block` 返回本地 `400`，`filter` 与 Key `force_off` 全通道移除 beta 头与 `speed`（含提供商覆写）；`force_fast` 与 Key `force_on` 仅在支持该能力的官方 API Key 通道注入 |
+| `anthropic_context_1m_policy` | `pass`（默认）、`filter`、`block` | 1M 上下文（`context-1m-2025-08-07` beta 头） | 覆盖常规、直通、Bedrock、Vertex 与兼容平台 `anthropic_messages`：`pass` 放行，`filter` 全通道移除对应 beta 头（含提供商覆写），`block` 返回本地 `400` 拒绝 |
 
 - 推理与内容：保持 thinking、tool use、图片和长上下文在协议转换中的完整性。四个文本入口均对客户端推理档位执行分组映射、上限或拒绝；`xhigh` 与 `max` 转换后保持独立，原始档位和实际转发档位分别记入用量，计价规则见[路由与结算](../domains/routing_and_billing.md)。
 - 缓存与附加策略：支持分组级 prompt caching 断点管理、写入模式切换与 TTL 覆写（见 [Claude 提示词缓存策略](#claude_cache_ttl_policy)），以及可选 web search 模拟、Claude Code 客户端约束、metadata/header 策略和长上下文计价。

@@ -125,7 +125,7 @@ Claude Code 官方客户端形态准入在分组与提供商两层共用五类�
 - Fast 短路与复核：分组 `force_off` 或禁用档位 `block`/`filter` 直接终止（跳过 Key 查价）；`downgrade` 降为 `priority` 或 Key 强制档位仍须满足分组范围，见 [Fast 与 Ultra Fast 策略](../interfaces/openai_upstream.md#openai_fast_policy)。
 - Anthropic 加速与长上下文：分组通过 `anthropic_fast_policy` 与 `anthropic_context_1m_policy` 独立控制 Claude Fast Mode 与 1M 上下文 Beta。
 - Anthropic 缓存断点与 TTL：分组通过 `anthropic_cache_breakpoint_policy`、`anthropic_cache_breakpoint_mode` 与 `anthropic_cache_ttl_policy` 控制提示词缓存断点、写入模式与 TTL 覆写。
-- Anthropic 策略生效范围：上述五项 Anthropic 分组策略在常规、直通、Bedrock、Vertex 与兼容平台 Claude 出站前统一执行，详见[Anthropic 上游](../interfaces/anthropic_upstream.md#模型与请求策略)。
+- Anthropic 策略生效范围：上述五项策略在常规、直通、Bedrock、Vertex 与兼容平台 `anthropic_messages` 出站前统一执行；`block`/`filter` 全通道强制，`force_fast` 仅按通道能力启用，详见[Anthropic 上游](../interfaces/anthropic_upstream.md#模型与请求策略)。
 - Header 策略：由平台默认值、全局设置和允许的提供商 override 组合，认证头、hop-by-hop 头、Host 和长度等受保护头不可随意覆盖。
 - 平台兼容与缓存：Anthropic beta/cache、OpenAI UA、Claude Code 模拟、dateline 与 metadata 在适配层处理并经出站校验；`force_claude_1h_cache` 优先级见 [Claude 提示词缓存策略](../interfaces/anthropic_upstream.md#claude_cache_ttl_policy)。
 

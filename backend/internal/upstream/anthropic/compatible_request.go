@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
@@ -44,6 +45,13 @@ type NativeAnthropicRequestOptions struct {
 	// adapter filters forbidden names before permitted values replace earlier
 	// header sources.
 	ApplyOverrides func(http.Header)
+	// ApplyPolicy optionally enforces outbound body and header policy before
+	// beta resolution, returning the updated body, cloned headers, and beta
+	// tokens to strip from incoming and provider-overridden anthropic-beta headers.
+	ApplyPolicy func(context.Context, []byte, http.Header) ([]byte, http.Header, map[string]struct{}, error)
+	// CheckFinalBeta optionally validates the resolved outbound anthropic-beta
+	// header (including any provider override) against group block policies.
+	CheckFinalBeta func(context.Context, string) error
 }
 
 // NativeAnthropicTargetURL validates a trimmed configured base and appends
@@ -76,14 +84,35 @@ func NativeAnthropicTargetURL(providerID int64, baseURL string, validate func(st
 // after required defaults. A changed sanitation result is the body used to
 // build the request and returned to the caller.
 func BuildNativeAnthropicRequest(ctx context.Context, body []byte, apiKey, targetURL string, o NativeAnthropicRequestOptions) (*http.Request, []byte, error) {
+	clientHeaders := o.Headers
+	var filterSet map[string]struct{}
+	if o.ApplyPolicy != nil {
+		var err error
+		body, clientHeaders, filterSet, err = o.ApplyPolicy(ctx, body, clientHeaders)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
 	// Keep beta-dependent body fields consistent with the final beta header.
 	// Sending a field without its required beta token can cause an upstream 400.
-	clientBeta := ""
-	if o.Headers != nil {
-		clientBeta = o.GetHeader(o.Headers, "anthropic-beta")
+	clientBeta := collectAnthropicHeaderValues(clientHeaders, "anthropic-beta")
+	if clientBeta == "" && clientHeaders != nil && o.GetHeader != nil {
+		clientBeta = o.GetHeader(clientHeaders, "anthropic-beta")
+	}
+	if len(filterSet) > 0 && clientBeta != "" {
+		clientBeta = StripBetaTokensWithSet(clientBeta, filterSet)
 	}
 	if beta, ok := o.OverrideValue("anthropic-beta"); ok {
 		clientBeta = beta
+	}
+	if o.CheckFinalBeta != nil && clientBeta != "" {
+		if blockErr := o.CheckFinalBeta(ctx, clientBeta); blockErr != nil {
+			return nil, nil, blockErr
+		}
+	}
+	if len(filterSet) > 0 && clientBeta != "" {
+		clientBeta = StripBetaTokensWithSet(clientBeta, filterSet)
 	}
 	if sanitized, changed := o.Sanitize(body, clientBeta); changed {
 		body = sanitized
@@ -94,17 +123,21 @@ func BuildNativeAnthropicRequest(ctx context.Context, body []byte, apiKey, targe
 		return nil, nil, err
 	}
 
-	if o.Headers != nil {
-		for key, values := range o.Headers {
-			lowerKey := strings.ToLower(strings.TrimSpace(key))
-			if !o.AllowedHeader(lowerKey) {
-				continue
-			}
-			wireKey := o.WireCasing(key)
-			for _, v := range values {
-				o.AddHeader(req.Header, wireKey, v)
-			}
+	for key, values := range clientHeaders {
+		lowerKey := strings.ToLower(strings.TrimSpace(key))
+		if !o.AllowedHeader(lowerKey) {
+			continue
 		}
+		wireKey := o.WireCasing(key)
+		for _, v := range values {
+			o.AddHeader(req.Header, wireKey, v)
+		}
+	}
+	// Replace every copied case form of anthropic-beta with the resolved value
+	// used to validate and sanitize this request.
+	deleteAnthropicHeaderFold(req.Header, "anthropic-beta")
+	if clientBeta != "" {
+		o.SetHeader(req.Header, "anthropic-beta", clientBeta)
 	}
 
 	// Remove client credentials before applying upstream authentication.
@@ -123,9 +156,59 @@ func BuildNativeAnthropicRequest(ctx context.Context, body []byte, apiKey, targe
 	}
 
 	// Apply permitted provider overrides after authentication and required
-	// defaults so allowed replacements determine the final wire values already
-	// considered during beta-body sanitation.
+	// defaults, then re-enforce group beta rules so overrides cannot reintroduce
+	// blocked or filtered tokens.
 	o.ApplyOverrides(req.Header)
+	if o.CheckFinalBeta != nil {
+		if finalBeta := collectAnthropicHeaderValues(req.Header, "anthropic-beta"); finalBeta != "" {
+			if blockErr := o.CheckFinalBeta(ctx, finalBeta); blockErr != nil {
+				return nil, nil, blockErr
+			}
+		}
+	}
+	if len(filterSet) > 0 {
+		stripped := StripBetaTokensWithSet(collectAnthropicHeaderValues(req.Header, "anthropic-beta"), filterSet)
+		deleteAnthropicHeaderFold(req.Header, "anthropic-beta")
+		if stripped != "" {
+			o.SetHeader(req.Header, "anthropic-beta", stripped)
+		}
+	}
 
 	return req, body, nil
+}
+
+func collectAnthropicHeaderValues(headers http.Header, name string) string {
+	if len(headers) == 0 {
+		return ""
+	}
+	var keys []string
+	for key := range headers {
+		if strings.EqualFold(strings.TrimSpace(key), name) {
+			keys = append(keys, key)
+		}
+	}
+	if len(keys) == 0 {
+		return ""
+	}
+	if len(keys) > 1 {
+		slices.Sort(keys)
+	}
+	var parts []string
+	for _, key := range keys {
+		for _, value := range headers[key] {
+			if trimmed := strings.TrimSpace(value); trimmed != "" {
+				parts = append(parts, trimmed)
+			}
+		}
+	}
+	return strings.Join(parts, ",")
+}
+
+func deleteAnthropicHeaderFold(headers http.Header, name string) {
+	DeleteHeaderAllForms(headers, name)
+	for key := range headers {
+		if strings.EqualFold(strings.TrimSpace(key), name) {
+			delete(headers, key)
+		}
+	}
 }

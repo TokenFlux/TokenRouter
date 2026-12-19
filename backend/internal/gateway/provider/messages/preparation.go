@@ -192,11 +192,7 @@ func (r *Runtime) betaFilters(ctx context.Context, state *AttemptState) map[stri
 // evaluateBeta reads the admitted group's Anthropic policy from ctx and
 // evaluates inbound beta headers and optional body fast-speed signaling.
 func (r *Runtime) evaluateBeta(ctx context.Context, header string, fastBodyRequested bool) anthropic.BetaPolicyResult {
-	settings := gatewayadapter.GroupAnthropicSettings(ctx)
-	return anthropic.EvaluateGroupBetaPolicy(anthropic.GroupBetaPolicy{
-		FastPolicy:      settings.FastPolicy,
-		Context1MPolicy: settings.Context1MPolicy,
-	}, header, fastBodyRequested)
+	return gatewayadapter.EvaluateAnthropicBetaPolicy(ctx, header, fastBodyRequested)
 }
 
 // validateBaseURL returns a normalized upstream URL allowed by the startup

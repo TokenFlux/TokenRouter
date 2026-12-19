@@ -265,6 +265,11 @@ func (p *compatibleMessages) Prepare(ctx context.Context, body []byte, model str
 		return nil, err
 	}
 	body = p.CachePolicy(ctx, body, model)
+	policy, err := gatewayprovider.ApplyAnthropicOutboundPolicy(ctx, nil, nil, model, body, nil)
+	if err != nil {
+		return nil, err
+	}
+	body = policy.Body
 	upstreamCtx, release := p.StreamContext(ctx, true)
 	defer release()
 	req, wire, err := p.BuildConvertedNative(upstreamCtx, body, p.key, p.url)
