@@ -54,7 +54,9 @@ func (b *textSession) Complete() {
 	if compatible {
 		images = b.result.ImageCount
 	}
-	b.support().Submission.SubmitImages(gatewayhttp.CompletionContext(b.c), images, task)
+	// Pass the live request context so completion.SubmitTask can hand off any
+	// CostHoldHandle before snapshotting correlation values onto a detached context.
+	b.support().Submission.SubmitImages(b.c.Request.Context(), images, task)
 }
 
 func (b *textSession) captureCompletion(capture gatewaycapture.OpenAICapture) *completion.Input {

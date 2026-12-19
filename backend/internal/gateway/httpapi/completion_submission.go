@@ -58,7 +58,9 @@ func NewCompletionSubmission(pool *completion.UsageRecordWorkerPool, openAI bool
 // CompletionContext snapshots correlation fields and the model mapping chain for completion work.
 // Missing HTTP request data supplies a background source. The delegated snapshot
 // holds completion correlation values rather than the mutable Gin context, and
-// callers pass the returned context to completion capture consumers.
+// callers pass the returned context to completion capture consumers. It omits the
+// request-scoped CostHoldHandle, so callers must not pass it as the submission
+// source to SubmitImages or completion.SubmitTask.
 func CompletionContext(c *gin.Context) context.Context {
 	return completion.SnapshotContext(completionSource(c))
 }
@@ -91,8 +93,9 @@ func (s CompletionSubmission) SubmitMandatory(c *gin.Context, task completion.Us
 
 // SubmitImages marks completion mandatory when a positive image count has been confirmed.
 // Nonpositive counts use ordinary submission policy. Positive counts enable
-// SubmitTask's fallback for a dropped task. Source identifies the completed
-// request or socket turn independently of any later Gin request context changes.
+// SubmitTask's fallback for a dropped task. Source must be the live request or
+// turn context (not a CompletionContext/SnapshotContext snapshot) so
+// completion.SubmitTask remains the sole CostHoldHandle handoff and snapshot boundary.
 func (s CompletionSubmission) SubmitImages(source context.Context, images int, task completion.UsageRecordTask) {
 	policy := completion.BestEffort
 	if images > 0 {
