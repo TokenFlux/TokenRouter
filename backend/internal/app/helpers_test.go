@@ -650,8 +650,6 @@ type routeTestAdminHandlers struct {
 	ContentModeration *routemoderation.ContentModerationHandler
 	// Usage dashboard administration routes.
 	Dashboard *routeusageadmin.DashboardHandler
-	// Data maintenance administration routes.
-	DataManagement *routebackup.DataManagementHandler
 	// Error policy administration routes.
 	ErrorPassthrough *gatewayhttp.ErrorPassthroughHandler
 	// Gemini OAuth administration routes.
@@ -3614,7 +3612,7 @@ func RegisterAdminRoutes(
 
 		registerSettingsRoutes(admin, h, stepUpAuth)
 
-		registerDataManagementRoutes(admin, h, stepUpAuth)
+		routebackup.RegisterDataManagementRoutes(admin)
 
 		registerBackupRoutes(admin, h, stepUpAuth)
 
@@ -3781,12 +3779,6 @@ func registerRedeemCodeRoutes(admin *gin.RouterGroup, h *routeTestHandlers) {
 // fixture's promotion receiver.
 func registerPromoCodeRoutes(admin *gin.RouterGroup, h *routeTestHandlers) {
 	routepromotion.RegisterPromoCodeRoutes(admin, h.Admin.Promo)
-}
-
-// registerDataManagementRoutes mounts data administration with the fixture
-// receiver and converted step-up middleware.
-func registerDataManagementRoutes(admin *gin.RouterGroup, h *routeTestHandlers, stepUpAuth routeidentity.StepUpAuthMiddleware) {
-	routebackup.RegisterDataManagementRoutes(admin, h.Admin.DataManagement, gin.HandlerFunc(stepUpAuth))
 }
 
 // registerBackupRoutes mounts backup administration with the fixture receiver

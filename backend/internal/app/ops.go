@@ -21,7 +21,6 @@ import (
 	logger "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/notification"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
-	"github.com/TokenFlux/TokenRouter/internal/ops/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/ops/maintenance"
 	opspostgres "github.com/TokenFlux/TokenRouter/internal/ops/postgres"
 	opsadapter "github.com/TokenFlux/TokenRouter/internal/ops/provider"
@@ -174,19 +173,5 @@ func provideOpsObservationAccess() gatewayhttp.OpsObservationAccess {
 			_, rejected := middleware.GetIngressRejectReason(c)
 			return rejected
 		},
-	}
-}
-
-// provideOpsWSOptions copies validated process settings into the HTTP adapter.
-// The handler parses and owns its proxy prefixes, so its handshake policy is
-// isolated from other handlers and from the caller's configuration slice storage.
-func provideOpsWSOptions(cfg *config.Config) httpapi.OpsWSOptions {
-	value := cfg.Ops.WebSocket
-	return httpapi.OpsWSOptions{
-		TrustProxy:     value.TrustProxy,
-		TrustedProxies: value.TrustedProxies,
-		OriginPolicy:   value.OriginPolicy,
-		MaxConns:       value.MaxConns,
-		MaxConnsPerIP:  value.MaxConnsPerIP,
 	}
 }

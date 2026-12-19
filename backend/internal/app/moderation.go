@@ -5,12 +5,15 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/app/lifecycle"
+	"github.com/TokenFlux/TokenRouter/internal/config"
+	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egresspg "github.com/TokenFlux/TokenRouter/internal/egress/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	identitypg "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
@@ -75,12 +78,21 @@ func provideRiskDelivery(mail *notification.Mailer, _ *notification.Notification
 
 // provideModerationCore binds content review, risk commands, media capture, and
 // diagnostics. tasks owns admitted background work; database and user absence
-// are recognized through errors.Is, and the shared proxy adapter is installed
-// before the service is returned.
-func provideModerationCore(store *settings.Store, repo moderation.ContentModerationRepository, hash moderation.ContentModerationHashCache, groups *routingpg.GroupStore, users *identity.RiskStatusCommands, proxies *egresspg.ProxyStore, keys *apikey.APIKeyService, mail *notification.RiskDelivery, tasks *lifecycle.Tasks) *moderation.ContentModerationService {
+// are recognized through errors.Is, and the shared proxy adapter and operator
+// URL allowlist policy are installed before the service is returned.
+func provideModerationCore(store *settings.Store, repo moderation.ContentModerationRepository, hash moderation.ContentModerationHashCache, groups *routingpg.GroupStore, users *identity.RiskStatusCommands, proxies *egresspg.ProxyStore, keys *apikey.APIKeyService, mail *notification.RiskDelivery, tasks *lifecycle.Tasks, cfg *config.Config) *moderation.ContentModerationService {
 	runtime := moderation.Runtime{Audit: moderationadapter.NewAuditClient(), SnapshotMedia: moderationadapter.SnapshotMedia, SnapshotMediaWithProxy: moderationadapter.SnapshotMediaWithProxy, Background: tasks.Go, CyberText: openai.IsOpenAICyberWarningText, CyberPolicy: openai.DetectOpenAICyberPolicy, MissingRow: func(e error) bool { return errors.Is(e, sql.ErrNoRows) }, MissingUser: func(e error) bool { return errors.Is(e, identity.ErrUserNotFound) }}
 	core := moderation.NewContentModerationService(store, repo, hash, moderationGroups{groups}, moderationUsers{users}, keys, mail, runtime)
 	core.SetProxyRepository(moderationProxies{proxies})
+	if cfg != nil {
+		allow := cfg.Security.URLAllowlist
+		core.SetURLPolicy(egress.OperatorURLPolicy{
+			Enabled:           allow.Enabled,
+			AllowInsecureHTTP: allow.AllowInsecureHTTP,
+			AllowPrivateHosts: allow.AllowPrivateHosts,
+			UpstreamHosts:     slices.Clone(allow.UpstreamHosts),
+		})
+	}
 	return core
 }
 

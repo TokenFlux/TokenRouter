@@ -81,7 +81,7 @@ func TestNativeRouteInventory(t *testing.T) {
 			require.GreaterOrEqual(t, position("inventoryJWT"), 0)
 			require.Greater(t, position("inventoryAudit"), position("inventoryJWT"))
 		}
-		if position("inventoryAdmin") >= 0 {
+		if position("inventoryAdmin") >= 0 && !adminapi.IsRetired(route.Method, route.Path) {
 			require.NotNil(t, descriptions[route.Method+" "+route.Path], "administrator route lacks operation metadata: "+route.Path)
 		}
 		if strings.HasPrefix(route.Path, "/api/v1/admin/") {
@@ -111,7 +111,8 @@ func TestNativeRouteInventory(t *testing.T) {
 	sort.Strings(expected)
 	expectedAdminCount := 0
 	for _, registered := range expected {
-		if strings.Contains(registered, " /api/v1/admin/") {
+		method, path, _ := strings.Cut(registered, " ")
+		if strings.HasPrefix(path, "/api/v1/admin/") && !adminapi.IsRetired(method, path) {
 			expectedAdminCount++
 		}
 	}
@@ -120,7 +121,7 @@ func TestNativeRouteInventory(t *testing.T) {
 	require.ErrorContains(t, missingMetadata, "missing management operation")
 	sort.Strings(actual)
 	require.Equal(t, expected, actual)
-	for _, id := range []string{"settings.admin_api_key.list", "settings.admin_api_key.delete", "settings.admin_api_key.regenerate.create", "groups.live_capability.list"} {
+	for _, id := range []string{"settings.admin_api_key.list", "settings.admin_api_key.delete", "settings.admin_api_key.regenerate.create", "groups.live_capability.list", "data_management.agent.health.list", "data_management.config.list", "ops.ws.qps.list"} {
 		_, ok := catalog.Get(id)
 		require.False(t, ok, id)
 	}
@@ -147,6 +148,7 @@ func TestNativeRouteInventory(t *testing.T) {
 		{http.MethodGet, "/v1/live/call_1"},
 		{http.MethodPost, "/backend-api/codex/realtime/calls"},
 		{http.MethodGet, "/backend-api/codex/call_1"},
+		{http.MethodGet, "/api/v1/admin/ops/ws/qps"},
 	} {
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, httptest.NewRequest(legacy.method, legacy.path, nil))

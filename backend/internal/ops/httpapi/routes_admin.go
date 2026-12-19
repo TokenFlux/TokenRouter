@@ -63,12 +63,6 @@ func RegisterOpsRoutes(admin *gin.RouterGroup, endpoint *OpsHandler) {
 			adminapi.Register(settings, ManagementOperations["ops.settings.metric_thresholds.update"], endpoint.UpdateMetricThresholds)
 		}
 
-		// Realtime QPS/TPS over WebSocket.
-		ws := ops.Group("/ws")
-		{
-			adminapi.Register(ws, ManagementOperations["ops.ws.qps.list"], endpoint.QPSWSHandler)
-		}
-
 		// Legacy error log routes.
 		adminapi.Register(ops, ManagementOperations["ops.errors.list"], endpoint.GetErrorLogs)
 		adminapi.Register(ops, ManagementOperations["ops.errors.get"], endpoint.GetErrorLogByID)

@@ -759,30 +759,6 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		BrowserPath: "/admin/ops",
 		Input:       adminapi.Arguments("/api/v1/admin/ops/user-concurrency", []string{}, nil),
 	}),
-	"ops.ws.qps.list": adminapi.Define(adminapi.Operation{
-		ID:      "ops.ws.qps.list",
-		Module:  "ops",
-		Title:   "Query realtime traffic",
-		TitleZH: "查询实时流量",
-		Description: "QPSWSHandler admits an enabled realtime socket and serves the shared cached traffic payload. " +
-			"It requires a usable Gin request before checking a nil handler or service. Route middleware " +
-			"supplies administrator authentication.  Disabled realtime attempts an upgrade followed by " +
-			"application close 4001. Handshake rejection can already write an HTTP error before that failure " +
-			"branch checks whether to write its JSON 404 response. Enabled requests prepare the runtime before reserving " +
-			"counts, so a refused admission can still start or keep its sampler active.  Positive global " +
-			"and known-address limits are reserved before upgrade and released by deferred handler " +
-			"cleanup after socket handling returns. Nonpositive global limits bypass reservation although " +
-			"ReleaseTotal still runs. Authorized Server-Timing headers are copied onto the response " +
-			"writer before completing the 101 handshake. This operation is available through read_operation.",
-		Method:      "GET",
-		Path:        "/api/v1/admin/ops/ws/qps",
-		ReadOnly:    true,
-		Response:    "json",
-		BrowserPath: "/admin/ops",
-		Alias:       "ops.realtime_traffic.list",
-		HTTPUpgrade: "websocket",
-		Input:       adminapi.Arguments("/api/v1/admin/ops/ws/qps", []string{"window", "platform", "group_id"}, nil),
-	}),
 	"system.check_updates.list": adminapi.Define(adminapi.Operation{
 		ID:     "system.check_updates.list",
 		Module: "system",

@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/server/adminapi"
+	response "github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
 
 // routes_admin.go registers backup and retired data-management endpoints with
@@ -51,31 +52,13 @@ func RegisterBackupRoutes(admin *gin.RouterGroup, endpoint *BackupHandler, stepU
 	}
 }
 
-// RegisterDataManagementRoutes retains retired agent endpoints beneath the protected
-// administrator group. Existing step-up checks remain on selected profile and
-// archive operations, while handlers validate legacy input before reporting configured agent retirement or absence.
-func RegisterDataManagementRoutes(admin *gin.RouterGroup, endpoint *DataManagementHandler, stepUpAuth gin.HandlerFunc) {
-	dataManagement := admin.Group("/data-management")
-	{
-		adminapi.Register(dataManagement, ManagementOperations["data_management.agent.health.list"], endpoint.GetAgentHealth)
-		adminapi.Register(dataManagement, ManagementOperations["data_management.config.list"], endpoint.GetConfig)
-		adminapi.Register(dataManagement, ManagementOperations["data_management.config.update"], endpoint.UpdateConfig)
-		adminapi.Register(dataManagement, ManagementOperations["data_management.sources.profiles.list"], endpoint.ListSourceProfiles)
-		adminapi.Register(dataManagement, ManagementOperations["data_management.sources.profiles.create"], endpoint.CreateSourceProfile)
-		adminapi.Register(dataManagement, ManagementOperations["data_management.sources.profiles.update"], endpoint.UpdateSourceProfile)
-		adminapi.Register(dataManagement, ManagementOperations["data_management.sources.profiles.delete"], endpoint.DeleteSourceProfile)
-		adminapi.Register(dataManagement, ManagementOperations["data_management.sources.profiles.activate.create"], endpoint.SetActiveSourceProfile)
-		adminapi.Register(dataManagement, ManagementOperations["data_management.s3.test.create"], endpoint.TestS3)
-		adminapi.Register(dataManagement, ManagementOperations["data_management.s3.profiles.list"], endpoint.ListS3Profiles)
-		// Retired destination changes retain their supplied step-up policy before the legacy handler performs validation and availability reporting.
-		adminapi.Register(dataManagement, ManagementOperations["data_management.s3.profiles.create"], stepUpAuth, endpoint.CreateS3Profile)
-		adminapi.Register(dataManagement, ManagementOperations["data_management.s3.profiles.update"], stepUpAuth, endpoint.UpdateS3Profile)
-		adminapi.Register(dataManagement, ManagementOperations["data_management.s3.profiles.delete"], endpoint.DeleteS3Profile)
-		adminapi.Register(dataManagement, ManagementOperations["data_management.s3.profiles.activate.create"], stepUpAuth, endpoint.SetActiveS3Profile)
-		adminapi.Register(dataManagement, ManagementOperations["data_management.backups.create"], stepUpAuth, endpoint.CreateBackupJob)
-		adminapi.Register(dataManagement, ManagementOperations["data_management.backups.list"], endpoint.ListBackupJobs)
-		adminapi.Register(dataManagement, ManagementOperations["data_management.backups.get"], endpoint.GetBackupJob)
-	}
+// RegisterDataManagementRoutes mounts a single retired wildcard beneath the
+// protected administrator group that returns HTTP 410 Gone for all methods
+// without exposing retired operations in the adminapi/MCP catalogue.
+func RegisterDataManagementRoutes(admin *gin.RouterGroup) {
+	adminapi.RegisterRetired(admin, "/data-management/*any", func(c *gin.Context) {
+		response.ErrorWithDetails(c, http.StatusGone, "data management API has been retired; use /api/v1/admin/backups instead", "DATA_MANAGEMENT_DEPRECATED", nil)
+	})
 }
 
 // RequireCanonicalBackupID continues handlers when id matches the generated

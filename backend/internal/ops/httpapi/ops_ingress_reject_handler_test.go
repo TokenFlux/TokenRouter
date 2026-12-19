@@ -17,7 +17,7 @@ import (
 // reads therefore expose capacity alone, while malformed filters fail during
 // HTTP validation.
 func newIngressRejectHandlerForTest() *OpsHandler {
-	return NewOpsHandler(ops.NewOpsService(nil, nil, nil, nil, nil, nil, nil, opsprovider.LogControl{}), OpsWSOptions{})
+	return NewOpsHandler(ops.NewOpsService(nil, nil, nil, nil, nil, nil, nil, opsprovider.LogControl{}))
 }
 
 // TestListIngressRejectsValidatesFilters supplies an unknown reason, an invalid

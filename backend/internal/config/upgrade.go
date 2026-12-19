@@ -44,7 +44,7 @@ var (
 	// keeping historical transformations independent of the current application's schema.
 	upgradeSteps = []upgradeStep{{From: 1, Apply: upgradeV1ToV2}, {From: 2, Apply: upgradeV2ToV3}, {From: 3, Apply: upgradeV3ToV4}}
 
-	v4RetiredKeys = []string{"gateway.failover.max_provider_switches_gemini", "gateway.openai.live", "scheduling.session_affinity.read_legacy_hash", "scheduling.session_affinity.dual_write_legacy_hash"}
+	v4RetiredKeys = []string{"gateway.failover.max_provider_switches_gemini", "gateway.openai.live", "ops.websocket", "scheduling.session_affinity.read_legacy_hash", "scheduling.session_affinity.dual_write_legacy_hash"}
 )
 
 // upgradeEnvironment supplies external observations used by migration and loading.

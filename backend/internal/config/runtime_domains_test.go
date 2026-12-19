@@ -136,6 +136,49 @@ func TestLoadOpenAILiveRetiredSettings(t *testing.T) {
 	}
 }
 
+// TestLoadOpsWebSocketRetiredSettings verifies retired ops.websocket blocks and
+// OPS_WS_* environment variables are pruned or ignored without failing load.
+func TestLoadOpsWebSocketRetiredSettings(t *testing.T) {
+	secret := strings.Repeat("a", 32)
+	for _, tc := range []struct {
+		name      string
+		content   string
+		keepBytes bool
+	}{
+		{
+			name:    "v3",
+			content: "config_version: 3\nauth:\n  jwt:\n    secret: \"" + secret + "\"\nops:\n  websocket:\n    trust_proxy: true\n",
+		},
+		{
+			name:      "v4",
+			content:   "config_version: 4\nauth:\n  jwt:\n    secret: \"" + secret + "\"\nops:\n  websocket:\n    origin_policy: \"${OPS_WS_UNSET_POLICY}\"\n",
+			keepBytes: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := newConfigFixture(t)
+			configFile := filepath.Join(t.TempDir(), "config.yaml")
+			require.NoError(t, os.WriteFile(configFile, []byte(tc.content), 0o600))
+			fixture.Setenv("CONFIG_FILE", configFile)
+			fixture.Setenv("OPS_WS_TRUST_PROXY", "true")
+			cfg, err := fixture.Load()
+			require.NoError(t, err)
+			disk, readErr := os.ReadFile(configFile)
+			require.NoError(t, readErr)
+			if tc.keepBytes {
+				require.Equal(t, tc.content, string(disk))
+			} else {
+				require.NotContains(t, string(disk), "websocket:")
+			}
+			ignored := ignoredEnvironmentNames(cfg, nil, func(name string) (string, bool) {
+				v, ok := fixture.values[name]
+				return v, ok
+			})
+			require.Contains(t, ignored, "OPS_WS_TRUST_PROXY")
+		})
+	}
+}
+
 // TestLoadDefaultDatabaseSSLMode reads the normal startup PostgreSQL settings.
 // The TLS mode must default to prefer, keeping this loader default observable
 // separately from the installer's disable default.

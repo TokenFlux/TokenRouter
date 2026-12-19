@@ -943,19 +943,6 @@ ops:
     hourly_metrics_retention_days: 30
     # Maximum records deleted in one cleanup batch.
     batch_size: 1000
-  websocket:
-    # Trust forwarded host and client-IP headers only from the trusted direct peers below.
-    trust_proxy: true
-    # Trusted direct-peer IP addresses or CIDR ranges for Ops WebSocket handshakes.
-    trusted_proxies:
-      - 127.0.0.0/8
-      - ::1/128
-    # Missing-Origin policy: strict rejects, permissive accepts. Present origins must match.
-    origin_policy: permissive
-    # Maximum concurrent Ops WebSocket connections; must be positive and fit int32.
-    max_conns: 100
-    # Maximum concurrent connections per client address; zero disables this limit.
-    max_conns_per_ip: 20
 # =============================================================================
 # Idempotency for HTTP write operations.
 # Idempotency Configuration

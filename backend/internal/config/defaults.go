@@ -17,11 +17,6 @@ func defaultConfig() Config {
 	cfg.Gateway.OpenAI.ProxyStreamCircuit.Enabled = true
 	cfg.Provider.Antigravity.FallbackCooldownSeconds = 60
 	cfg.Provider.Antigravity.ForwardEndpoint = "auto"
-	cfg.Ops.WebSocket.TrustProxy = true
-	cfg.Ops.WebSocket.TrustedProxies = []string{"127.0.0.0/8", "::1/128"}
-	cfg.Ops.WebSocket.OriginPolicy = "permissive"
-	cfg.Ops.WebSocket.MaxConns = 100
-	cfg.Ops.WebSocket.MaxConnsPerIP = 20
 
 	cfg.Plugins = defaultPluginsConfig()
 	// Server

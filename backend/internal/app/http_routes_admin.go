@@ -35,7 +35,7 @@ import (
 // and operation-specific guards. Administrator routes inherit administrator
 // authentication, panel limits, audit, and provider terminology handling before
 // module registration. Sensitive plugin, provider, proxy, settings, backup,
-// data-management, system, and team operations additionally receive the shared
+// system, and team operations additionally receive the shared
 // step-up guard at the registrar or individual route that requires it.
 
 // provideAdminRouteMount returns administrator registration under /api/v1/admin
@@ -52,7 +52,6 @@ func provideAdminRouteMount(eAdminTLSFingerprintProfile *routeegress.TLSFingerpr
 	eAdminAntigravityOAuth *routeprovider.AntigravityOAuthHandler,
 	eAdminErrorPassthrough *routegateway.ErrorPassthroughHandler,
 	eAdminCodexInviteReset *routeprovider.CodexInviteResetHandler,
-	eAdminDataManagement *routebackup.DataManagementHandler,
 	eAdminProviderArchive *routeprovider.ArchiveHandler,
 	eAdminUserAttribute *routeidentity.UserAttributeHandler,
 	eAdminUpstreamUsage *routeprovider.UpstreamUsageHandler,
@@ -198,9 +197,9 @@ func provideAdminRouteMount(eAdminTLSFingerprintProfile *routeegress.TLSFingerpr
 				routesearch.RegisterSettingsRoutes(adminSettings, eSearch)
 			}
 
-			// Data management.
+			// Retired data-management wildcard returning 410 Gone.
 			{
-				routebackup.RegisterDataManagementRoutes(admin, eAdminDataManagement, security.StepUp)
+				routebackup.RegisterDataManagementRoutes(admin)
 			}
 
 			// Database backup and restore.

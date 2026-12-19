@@ -37,9 +37,26 @@ const (
 
 var (
 	// declarations holds startup descriptions shared by registered HTTP modules.
-	// The lock allows independent router fixtures to read declarations concurrently.
+	// retiredRoutes records mounted method/path pairs intentionally excluded from
+	// the management catalogue (for example, wildcard 410 stubs for retired APIs).
+	// The lock allows independent router fixtures to read both maps concurrently.
 	declarationsMu sync.RWMutex
 	declarations   = map[string]*Operation{}
+	retiredRoutes  = map[string]struct{}{}
+
+	// retiredAnyMethods mirrors Gin's RouterGroup.Any method set so registered
+	// retired handlers and retiredRoutes entries stay identical.
+	retiredAnyMethods = []string{
+		http.MethodGet,
+		http.MethodPost,
+		http.MethodPut,
+		http.MethodPatch,
+		http.MethodHead,
+		http.MethodOptions,
+		http.MethodDelete,
+		http.MethodConnect,
+		http.MethodTrace,
+	}
 )
 
 // Operation describes one permission-bearing management action and its HTTP representation.
@@ -134,16 +151,50 @@ func Register(group *gin.RouterGroup, op *Operation, handlers ...gin.HandlerFunc
 	group.Handle(op.Method, relative, handlers...)
 }
 
+// RegisterRetired mounts handlers for relativePath across all standard HTTP
+// methods and records those method/path pairs so FromRoutes excludes them from
+// the management catalogue instead of rejecting them as undocumented routes.
+func RegisterRetired(group *gin.RouterGroup, relativePath string, handlers ...gin.HandlerFunc) {
+	base := strings.TrimSuffix(group.BasePath(), "/")
+	fullPath := base + "/" + strings.TrimPrefix(relativePath, "/")
+	if base == "" {
+		fullPath = "/" + strings.TrimPrefix(relativePath, "/")
+	}
+	declarationsMu.Lock()
+	for _, method := range retiredAnyMethods {
+		retiredRoutes[method+" "+fullPath] = struct{}{}
+	}
+	declarationsMu.Unlock()
+	for _, method := range retiredAnyMethods {
+		group.Handle(method, relativePath, handlers...)
+	}
+}
+
+// IsRetired reports whether method and routePath were registered via
+// RegisterRetired and intentionally excluded from the management catalogue.
+func IsRetired(method, routePath string) bool {
+	declarationsMu.RLock()
+	_, ok := retiredRoutes[method+" "+routePath]
+	declarationsMu.RUnlock()
+	return ok
+}
+
 // FromRoutes selects descriptions for every mounted administrator route.
-// Missing metadata prevents publication; aliases must refer to another mounted
-// operation so their target cannot escape the registered management surface.
+// Routes marked via RegisterRetired are skipped; missing metadata on any other
+// /api/v1/admin/ route prevents publication. Aliases must refer to another
+// mounted operation so their target cannot escape the registered surface.
 func FromRoutes(routes gin.RoutesInfo) (*Catalog, error) {
 	declarationsMu.RLock()
 	available := maps.Clone(declarations)
+	retired := maps.Clone(retiredRoutes)
 	declarationsMu.RUnlock()
 	var operations []*Operation
 	for _, route := range routes {
-		op := available[route.Method+" "+route.Path]
+		key := route.Method + " " + route.Path
+		if _, skip := retired[key]; skip {
+			continue
+		}
+		op := available[key]
 		if !strings.HasPrefix(route.Path, "/api/v1/admin/") && op == nil {
 			continue
 		}

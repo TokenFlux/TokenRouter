@@ -55,7 +55,7 @@ func TestDashboardLatencyQueryPreservesSamples(t *testing.T) {
 func TestDashboardLatencyTimeoutReturnsHTTP200(t *testing.T) {
 	repo := opsstore.NewOpsRepository(openDashboardLatencyFixture(t))
 	service := ops.BuildOpsService(repo, nil, nil, nil, nil, nil, nil, nil)
-	handler := httpapi.NewOpsHandler(service, httpapi.OpsWSOptions{})
+	handler := httpapi.NewOpsHandler(service)
 	router := gin.New()
 	const dashboard = "/api/v1/admin/ops/dashboard/"
 	router.GET(dashboard+"overview", handler.GetDashboardOverview)

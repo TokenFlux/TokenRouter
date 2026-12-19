@@ -67,12 +67,6 @@ func provideBackupHTTP(core *backup.BackupService, users *identity.UserService) 
 	})
 }
 
-// provideDataManagementHTTP constructs the administration handler for backup
-// data management.
-func provideDataManagementHTTP() *bh.DataManagementHandler {
-	return bh.NewDataManagementHandler(backup.NewDataManagementService())
-}
-
 // provideSystemLock binds persistent system-operation leases with configured
 // time budgets. cfg is required, and processing timeout plus lease lifetime
 // seconds become durations consumed by the operation lock service.

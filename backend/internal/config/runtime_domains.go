@@ -2,8 +2,6 @@ package config
 
 import (
 	"fmt"
-	"math"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -163,8 +161,7 @@ type OpsConfig struct {
 	//
 	// The database setting ops_monitoring_enabled controls runtime availability
 	// when this deployment-level switch is enabled.
-	Enabled   bool               `yaml:"enabled"`
-	WebSocket OpsWebSocketConfig `yaml:"websocket"` // ops websocket settings
+	Enabled bool `yaml:"enabled"`
 }
 
 // OpsCleanupConfig supplies the schedule, batch pacing, and retention of Ops
@@ -194,15 +191,6 @@ type OpsCleanupConfig struct {
 // preaggregation jobs.
 type OpsAggregationConfig struct {
 	Enabled bool `yaml:"enabled"` // Ops aggregation job availability switch
-}
-
-// OpsWebSocketConfig bounds administrator WebSocket admission and defines handshake proxy trust.
-type OpsWebSocketConfig struct {
-	MaxConns       int      `yaml:"max_conns"`        // Global websocket connection admission limit.
-	MaxConnsPerIP  int      `yaml:"max_conns_per_ip"` // Per-address admission limit; zero disables it.
-	OriginPolicy   string   `yaml:"origin_policy"`    // strict or permissive missing-Origin policy.
-	TrustProxy     bool     `yaml:"trust_proxy"`      // Trust forwarded addresses from configured peers.
-	TrustedProxies []string `yaml:"trusted_proxies"`  // Trusted peer addresses and CIDR ranges.
 }
 
 // UsageConfig groups request-record queues, dashboard caches, aggregation, retention, cleanup, and export tasks.
@@ -474,29 +462,6 @@ func (e UsageExportConfig) validate() error {
 	}
 	if e.TaskTimeoutSeconds < 0 {
 		return fmt.Errorf("usage.export_tasks.task_timeout_seconds must be non-negative")
-	}
-	return nil
-}
-
-// validateOpsWebSocket checks Ops WebSocket origin policy, connection caps, and
-// trusted proxy address or CIDR entries.
-func (c *Config) validateOpsWebSocket() error {
-	if c.Ops.WebSocket.OriginPolicy != "strict" && c.Ops.WebSocket.OriginPolicy != "permissive" {
-		return fmt.Errorf("ops.websocket.origin_policy must be strict or permissive")
-	}
-	if c.Ops.WebSocket.MaxConns <= 0 || c.Ops.WebSocket.MaxConns > math.MaxInt32 {
-		return fmt.Errorf("ops.websocket.max_conns must be between 1 and 2147483647")
-	}
-	if c.Ops.WebSocket.MaxConnsPerIP < 0 || c.Ops.WebSocket.MaxConnsPerIP > math.MaxInt32 {
-		return fmt.Errorf("ops.websocket.max_conns_per_ip must be between 0 and 2147483647")
-	}
-	for _, raw := range c.Ops.WebSocket.TrustedProxies {
-		if _, err := netip.ParseAddr(raw); err == nil {
-			continue
-		}
-		if _, err := netip.ParsePrefix(raw); err != nil {
-			return fmt.Errorf("ops.websocket.trusted_proxies must contain IP addresses or CIDRs")
-		}
 	}
 	return nil
 }
