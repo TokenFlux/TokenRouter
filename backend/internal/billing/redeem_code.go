@@ -218,16 +218,17 @@ func (r *RedeemCode) IsUsed() bool {
 	return r.EffectiveStatus() == StatusUsed
 }
 
+// isUsableRedeemStatus reports whether a derived effective status allows
+// direct redemption.
+func isUsableRedeemStatus(status string) bool {
+	return status == StatusUnused || status == StatusActive
+}
+
 // CanUse reports whether the effective label is unused or active. Nil inherits
 // EffectiveStatus's unused label and therefore returns true; callers establish
 // a non-nil loaded record before using this predicate for admission.
 func (r *RedeemCode) CanUse() bool {
-	switch r.EffectiveStatus() {
-	case StatusUnused, StatusActive:
-		return true
-	default:
-		return false
-	}
+	return isUsableRedeemStatus(r.EffectiveStatus())
 }
 
 // CanDelete reports whether a present code has no recorded successful uses.
