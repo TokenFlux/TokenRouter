@@ -170,12 +170,14 @@ type creativeFakeRunRepo struct {
 	setPhaseTarget string
 	setPhaseErr    error
 	// observed metadata creation parameters
-	createParams []creative.CreateCreativeRunParams
-	transition   []string // observed run/status transition text
-	setProviderN int      // provider identity write call count
-	dueCleanup   []*creative.CreativeRun
-	cleanedRuns  []string
-	markCleanErr error
+	createParams     []creative.CreateCreativeRunParams
+	transition       []string // observed run/status transition text
+	setProviderN     int      // provider identity write call count
+	dueCleanup       []*creative.CreativeRun
+	cleanedRuns      []string
+	markCleanErr     error
+	recordOutcomeErr error
+	recordOutcomeN   int
 }
 
 // creativeFakeManagedKeyRepo retains a fixture managed Key and observes its
@@ -236,6 +238,7 @@ type creativeFakeBillingRepo struct {
 	releaseIDs     []string                  // observed release request identifiers
 	lastReserveCmd *billing.TaskFundsCommand // last observed reservation command
 	lastCaptureCmd *billing.TaskFundsCommand // last observed capture command
+	reserveErr     error
 }
 
 // creativeFakeQueue observes enqueue, reserve, acknowledgment, and requeue
@@ -313,8 +316,9 @@ type creativeFakeExecutor struct {
 	execPrepareErr error // configured provider preparation error
 	// onExecute runs synchronously after calls increases and can change task
 	// state before the configured provider result and error are returned.
-	onExecute func(runID string) // optional synchronous task mutation callback
-	calls     int                // observed provider execution call count
+	onExecute    func(runID string)                      // optional synchronous task mutation callback
+	onExecuteCtx func(ctx context.Context, runID string) // optional context-aware execution callback
+	calls        int                                     // observed provider execution call count
 }
 
 // creativeWorkerFixture groups shared worker dependencies and the retained
@@ -363,6 +367,11 @@ type creativePricingConfigFixture struct {
 // creativeAttributeFailureRepo returns a configuration failure during discovery.
 type creativeAttributeFailureRepo struct {
 	routing.ModelAttributeRepository
+}
+
+type fixtureCapturingLogWriter struct {
+	repo  completion.LogWriter
+	onErr func(error)
 }
 
 // creativeLegacyObserve writes fixture diagnostics through the legacy warning
@@ -553,9 +562,19 @@ func bindCreativeUsageFixture(results *creative.Results, logs usage.UsageLogRepo
 	// Clone the row before completion can adjust display metadata, and bind a
 	// snapshot writer so repository mutations cannot alter the recorder retry
 	// input retained for supported usage fields.
-	results.RecordUsage = func(ctx context.Context, row *usage.UsageLog) {
-		completion.NewRecorder(completion.Dependencies{Logs: completion.SnapshotLogWriter(logs), Observe: func(component, message string) { logging.LegacyPrintf(component, "%s", message) }}, completion.RecorderOptions{}).WriteUsage(ctx, querycache.Clone(row), "service.creative_settlement")
+	results.RecordUsage = func(ctx context.Context, row *usage.UsageLog) error {
+		snapshot := completion.SnapshotLogWriter(logs)
+		var writeErr error
+		writer := &fixtureCapturingLogWriter{repo: snapshot, onErr: func(err error) { writeErr = err }}
+		completion.NewRecorder(completion.Dependencies{Logs: writer, Observe: func(component, message string) { logging.LegacyPrintf(component, "%s", message) }}, completion.RecorderOptions{}).WriteUsage(ctx, querycache.Clone(row), "service.creative_settlement")
+		return writeErr
 	}
+}
+
+func (w *fixtureCapturingLogWriter) Create(ctx context.Context, row *usage.UsageLog) (bool, error) {
+	created, err := w.repo.Create(ctx, row)
+	w.onErr(err)
+	return created, err
 }
 
 // Check forwards creative identity, content and retention controls to the native
@@ -1002,6 +1021,12 @@ func (r *creativeFakeRunRepo) TransitionCreativeRunStatus(ctx context.Context, r
 	if opts.ReleaseTargetStatus != "" {
 		run.ReleaseTargetStatus = opts.ReleaseTargetStatus
 	}
+	if opts.ClearIdempotencyKey && run.IdempotencyKey != nil {
+		if run.WorkspaceID != nil {
+			delete(r.byIdem, *run.WorkspaceID+":"+*run.IdempotencyKey)
+		}
+		run.IdempotencyKey = nil
+	}
 	if toStatus == creative.CreativeRunStatusCancelled && opts.Now != nil {
 		run.CancelledAt = opts.Now
 	}
@@ -1328,6 +1353,9 @@ func (r *creativeFakeBillingRepo) Reserve(ctx context.Context, cmd *billing.Task
 	r.reserveN++
 	r.reserveIDs = append(r.reserveIDs, cmd.RequestID)
 	r.lastReserveCmd = cmd
+	if r.reserveErr != nil {
+		return nil, r.reserveErr
+	}
 	return &billing.TaskFundsResult{
 		Applied:            true,
 		HoldAmountUSD:      cmd.HoldAmount,
@@ -1675,6 +1703,10 @@ func (f *creativeFakeSettingReader) GetCreativeModelSettings(ctx context.Context
 // method retains cancelled status and changes running rows to
 // provider-succeeded.
 func (r *creativeFakeRunRepo) RecordProviderOutcome(ctx context.Context, id string, providerID int64, outputs []creative.CreativeRunOutput, now time.Time, outcome ...creative.CreativeOutcomeMetadata) error {
+	r.recordOutcomeN++
+	if r.recordOutcomeErr != nil {
+		return r.recordOutcomeErr
+	}
 	run, err := r.GetCreativeRunByRunID(ctx, id)
 	if err != nil {
 		return err
@@ -1831,6 +1863,9 @@ func (e *creativeFakeExecutor) Execute(ctx context.Context, run creative.Creativ
 	e.calls++
 	if e.onExecute != nil {
 		e.onExecute(run.RunID)
+	}
+	if e.onExecuteCtx != nil {
+		e.onExecuteCtx(ctx, run.RunID)
 	}
 	return e.result, e.err
 }

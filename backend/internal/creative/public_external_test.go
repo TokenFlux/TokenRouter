@@ -2,6 +2,7 @@ package creative_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -268,8 +269,9 @@ func TestCreativeTokenBillingGroup88LifecycleAndFallback(t *testing.T) {
 		observedWarnings = append(observedWarnings, event)
 	}
 	var recordedLogs []*usage.UsageLog
-	svc.Results.RecordUsage = func(_ context.Context, row *usage.UsageLog) {
+	svc.Results.RecordUsage = func(_ context.Context, row *usage.UsageLog) error {
 		recordedLogs = append(recordedLogs, row)
+		return nil
 	}
 
 	group88 := &routing.Group{
@@ -431,8 +433,9 @@ func TestCreativeImageCardPixelDimensionsAutoReRateAndUsageLog(t *testing.T) {
 	settings := testassert.MustType[*creativeFakeSettingReader](svc.Settings)
 
 	var recordedLogs []*usage.UsageLog
-	svc.Results.RecordUsage = func(_ context.Context, row *usage.UsageLog) {
+	svc.Results.RecordUsage = func(_ context.Context, row *usage.UsageLog) error {
 		recordedLogs = append(recordedLogs, row)
+		return nil
 	}
 
 	group90 := &routing.Group{
@@ -578,8 +581,9 @@ func TestCreativeImageCardPixelDimensionsAutoReRateAndUsageLog(t *testing.T) {
 func TestRecordCreativeUsageLogReflectsEffectiveSubscriptionAndZeroMultipliers(t *testing.T) {
 	var rows []*usage.UsageLog
 	results := &creative.Results{
-		RecordUsage: func(_ context.Context, row *usage.UsageLog) {
+		RecordUsage: func(_ context.Context, row *usage.UsageLog) error {
 			rows = append(rows, row)
+			return nil
 		},
 	}
 	providerID := int64(901)
@@ -610,7 +614,7 @@ func TestRecordCreativeUsageLogReflectsEffectiveSubscriptionAndZeroMultipliers(t
 	}}
 
 	// Mixed subscription ($0.04 at 1x) + balance overage ($0.24 at 2x) = $0.28 actual on $0.16 base -> 1.75x.
-	results.RecordCreativeUsageLog(context.Background(), run, 0.28, 1, &billing.TaskFundsResult{
+	require.NoError(t, results.RecordCreativeUsageLog(context.Background(), run, 0.28, 1, &billing.TaskFundsResult{
 		ActualAmountUSD:       0.28,
 		SubscriptionAmountUSD: 0.04,
 		BalanceAmountUSD:      0.24,
@@ -618,7 +622,7 @@ func TestRecordCreativeUsageLogReflectsEffectiveSubscriptionAndZeroMultipliers(t
 			{Type: billing.BillingAllocationTypeSubscription, SubscriptionID: &subID, AmountUSD: 0.04},
 			{Type: billing.BillingAllocationTypeBalance, AmountUSD: 0.24},
 		},
-	}, time.Now(), outputs...)
+	}, time.Now(), outputs...))
 	require.Len(t, rows, 1)
 	require.Zero(t, rows[0].ImageOutputCost)
 	require.InDelta(t, 0.16, rows[0].TotalCost, 1e-9)
@@ -629,9 +633,9 @@ func TestRecordCreativeUsageLogReflectsEffectiveSubscriptionAndZeroMultipliers(t
 	// Explicit 0x free rate on a priced model preserves TotalCost = 0.16, ActualCost = 0, RateMultiplier = 0.
 	freeRun := *run
 	freeRun.BalanceRateMultiplier = 0
-	results.RecordCreativeUsageLog(context.Background(), &freeRun, 0, 1, &billing.TaskFundsResult{
+	require.NoError(t, results.RecordCreativeUsageLog(context.Background(), &freeRun, 0, 1, &billing.TaskFundsResult{
 		ActualAmountUSD: 0,
-	}, time.Now(), outputs...)
+	}, time.Now(), outputs...))
 	require.Len(t, rows, 2)
 	require.InDelta(t, 0.16, rows[1].TotalCost, 1e-9)
 	require.Zero(t, rows[1].ActualCost)
@@ -701,4 +705,25 @@ func TestCreativeQualityReservation(t *testing.T) {
 	params.ImageSize = "4K"
 	_, err = public.ResolveCreativePricing(t.Context(), 1, params)
 	require.ErrorIs(t, err, billing.ErrImageTaskPricingMissing)
+}
+
+// TestCreativeCreateRunPreEnqueueFailureReleasesIdempotencyKey verifies that a
+// pre-enqueue reservation failure releases the idempotency key so a subsequent
+// retry with the same key creates a fresh run instead of replaying failed.
+func TestCreativeCreateRunPreEnqueueFailureReleasesIdempotencyKey(t *testing.T) {
+	svc := newCreativeTestService()
+	ctx := context.Background()
+	repo := testassert.MustType[*creativeFakeRunRepo](svc.Repo)
+	bill := testassert.MustType[*creativeFakeBillingRepo](creativeFixtureBilling(svc))
+	bill.reserveErr = errors.New("insufficient balance")
+
+	_, err := svc.CreateRun(ctx, testCreativeScope(7), validCreateParams(), "idem-retry-1")
+	require.Error(t, err)
+	require.Empty(t, repo.byIdem, "pre-enqueue failure must clear idempotency key")
+
+	bill.reserveErr = nil
+	created, err := svc.CreateRun(ctx, testCreativeScope(7), validCreateParams(), "idem-retry-1")
+	require.NoError(t, err)
+	require.False(t, created.IdempotentReplay)
+	require.Len(t, repo.createParams, 2)
 }

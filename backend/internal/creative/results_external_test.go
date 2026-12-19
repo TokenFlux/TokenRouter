@@ -396,10 +396,54 @@ func TestRecordCreativeUsageLogFallbackIncludesInputImages(t *testing.T) {
 		ImageUsage:            &billing.ImageUsage{Inputs: 2, InputUnit: 0.01, Resolution: "1.5K"},
 	}
 	wantBase := 0.07*4 + 2*0.01
-	svc.Results.RecordCreativeUsageLog(context.Background(), run, wantBase*2, 1, nil, time.Now())
+	require.NoError(t, svc.Results.RecordCreativeUsageLog(context.Background(), run, wantBase*2, 1, nil, time.Now()))
 	require.Len(t, usageRepo.logs, 1)
 	require.InDelta(t, wantBase, usageRepo.logs[0].TotalCost, 1e-12)
 	require.InDelta(t, 0.02, usageRepo.logs[0].ImageInputCost, 1e-12)
 	require.InDelta(t, 0.28, usageRepo.logs[0].ImageOutputCost, 1e-12)
 	require.InDelta(t, 2.0, usageRepo.logs[0].RateMultiplier, 1e-12)
+}
+
+// TestCreativeSettleRunRetriesWhenRecordUsageFails ensures a usage-log write
+// failure returns an error before terminal completion so settlement retries.
+func TestCreativeSettleRunRetriesWhenRecordUsageFails(t *testing.T) {
+	svc := newCreativeTestService()
+	ctx := context.Background()
+	repo := testassert.MustType[*creativeFakeRunRepo](svc.Repo)
+	attempts := 0
+	svc.Results.RecordUsage = func(context.Context, *usage.UsageLog) error {
+		attempts++
+		if attempts == 1 {
+			return errors.New("usage store unavailable")
+		}
+		return nil
+	}
+	runID := "crun_usage_retry"
+	providerID := int64(55)
+	repo.runs[runID] = &creative.CreativeRun{
+		RunID:                runID,
+		UserID:               7,
+		WorkspaceID:          creativeStringValuePtr(testCreativeWorkspaceID),
+		GroupID:              12,
+		APIKeyID:             900,
+		ProviderID:           &providerID,
+		Model:                "gemini-3.1-flash-image",
+		Operation:            creative.CreativeOperationGenerate,
+		RequestedOutputCount: 1,
+		Status:               creative.CreativeRunStatusRunning,
+		EstimatedCost:        0.02,
+		BaseUnitPrice:        0.02,
+	}
+	repo.outputs[runID] = []*creative.CreativeRunOutput{
+		{RunID: runID, OutputIndex: 0, Status: creative.CreativeRunOutputStatusPending},
+	}
+	results := []creative.ProviderOutput{{Index: 0, Success: true, Bytes: []byte("img"), Mime: "image/png"}}
+
+	_, err := svc.Results.SucceedRun(ctx, runID, providerID, results)
+	require.Error(t, err)
+	require.NotEqual(t, creative.CreativeRunStatusSucceeded, repo.runs[runID].Status)
+
+	require.NoError(t, svc.Results.SettleRun(ctx, runID))
+	require.Equal(t, creative.CreativeRunStatusSucceeded, repo.runs[runID].Status)
+	require.Equal(t, 2, attempts)
 }

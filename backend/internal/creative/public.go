@@ -8,6 +8,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -29,9 +30,9 @@ import (
 // Platform names select image routes and adapters; MIME and input-size limits
 // govern task defaults, PNG masks, and encoded Gemini request admission.
 const (
-	PlatformOpenAI = "openai"
-	PlatformGemini = "gemini"
-	PlatformGrok   = "grok"
+	PlatformOpenAI = gatewayimage.PlatformOpenAI
+	PlatformGemini = gatewayimage.PlatformGemini
+	PlatformGrok   = gatewayimage.PlatformGrok
 
 	DefaultCreativeResponseMime = "image/png"
 
@@ -119,38 +120,7 @@ type GroupReader interface {
 
 // CatalogProvider supplies a provider scheduling state, platform, model
 // mappings, and protocol capabilities.
-type CatalogProvider interface {
-	// SupportsImageGIF reports the provider's animation switch and endpoint mode.
-	// Model format support is resolved separately; this method cannot grant a
-	// model capability missing from its final-route attributes.
-	SupportsImageGIF(protocol.ProtocolID) bool
-
-	// PlatformID returns the provider platform used to select creative image
-	// adapter rules.
-	PlatformID() string
-	// ResolveProtocol returns the actual upstream protocol for this image operation.
-	ResolveProtocol(protocol.ProtocolID, map[protocol.ProtocolID][]protocol.ProtocolID, protocol.ImageIntent) (protocol.ProtocolID, bool)
-	// IsSchedulable reports whether the provider current scheduling state permits
-	// creative route discovery.
-	IsSchedulable() bool
-	// GetModelMapping returns configured provider mapping names used for finite
-	// candidate generation. Actual admission still resolves each candidate and
-	// checks provider support, protocols, group restrictions, and image output.
-	GetModelMapping() map[string]string
-	// GetConfiguredRequestModels returns concrete provider candidate names from
-	// prepared execution rules. A candidate contributes discovery input, while
-	// model resolution separately verifies scheduling, support, protocol routing,
-	// and image capability.
-	GetConfiguredRequestModels() []string
-	// ResolveMappedModel applies one provider model mapping and reports whether
-	// it matched. Creative route construction retains nonblank mapped spelling
-	// and uses the requested name when that spelling is blank.
-	ResolveMappedModel(string) (string, bool)
-	// IsModelSupported reports provider admission for a group-mapped request
-	// name. A rejected provider contributes no operation or parameter
-	// observations to the resolved creative model route for that name.
-	IsModelSupported(string) bool
-}
+type CatalogProvider = gatewayimage.CatalogProvider
 
 // ProviderReader reads eligible group/platform candidates for creative model
 // and image capability resolution.
@@ -278,6 +248,11 @@ type Public struct {
 	// pricing mode and unmultiplied base rates for a group and billing model.
 	// When nil, Public falls back to ImageUnitPrice in image mode.
 	ModelPricing func(context.Context, *GroupView, string, []string) (CreativeModelPricingQuote, bool)
+	// EstimateTokenBaseCost optionally prices an estimated multimodal token hold
+	// through the unified billing calculator (honoring context tiers, calendar
+	// and time pricing, service tier, and reasoning effort). When nil or false,
+	// ResolveCreativePricing falls back to EstimateCreativeTokenBaseCostUSD.
+	EstimateTokenBaseCost func(ctx context.Context, group *GroupView, billingModel, serviceTier, thinkingLevel string, usage CreativeTokenUsage, outputCount int) (float64, bool)
 	// ModelDisplayName optionally returns the catalog display title for a
 	// resolved model identity when route attributes omit DisplayName.
 	ModelDisplayName func(string) string
@@ -547,6 +522,7 @@ func (s *Public) FailRunAfterCreateError(ctx context.Context, run *CreativeRun, 
 		ErrorCode:           &code,
 		ErrorMessage:        &message,
 		ReleaseTargetStatus: CreativeRunStatusFailed,
+		ClearIdempotencyKey: true,
 	}); err != nil {
 		s.warn("creative.create_failure_mark_failed",
 			"run_id", run.RunID,
@@ -742,6 +718,11 @@ func (s *Public) ResolveCreativePricing(ctx context.Context, userID int64, valid
 			FrameCount:    validated.FrameCount,
 		})
 		baseUnitPrice = EstimateCreativeTokenBaseCostUSD(quote.TokenRates, reserveTokens)
+		if s.EstimateTokenBaseCost != nil {
+			if estimated, ok := s.EstimateTokenBaseCost(ctx, group, pricingModel, "", validated.ThinkingLevel, reserveTokens, validated.OutputCount); ok {
+				baseUnitPrice = estimated
+			}
+		}
 		estimatedCost = baseUnitPrice * effective
 
 	case CreativePricingModePerRequest:

@@ -3,6 +3,7 @@ package creative
 import (
 	"math"
 	"strings"
+	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 )
@@ -118,17 +119,6 @@ func NormalizeCreativePricingMode(mode string) string {
 	}
 }
 
-// HasPositiveTokens reports whether any of the six multimodal token buckets
-// carries a positive token count.
-func (u CreativeTokenUsage) HasPositiveTokens() bool {
-	return u.InputTokens > 0 ||
-		u.OutputTokens > 0 ||
-		u.CacheReadTokens > 0 ||
-		u.ImageInputTokens > 0 ||
-		u.ImageOutputTokens > 0 ||
-		u.ImageCacheReadTokens > 0
-}
-
 // ToPublic scales unmultiplied base rates by groupRateMultiplier (and token
 // PeakMultiplier when active) into the browser-facing pricing summary. Negative
 // multipliers clamp to zero, and absent image-modality token rates inherit
@@ -205,36 +195,36 @@ func EstimateCreativeTokenBaseCostUSD(rates *CreativeTokenPricingRates, usage Cr
 	if rates == nil {
 		return 0
 	}
-	cachedTotal := max(0, usage.CacheReadTokens)
-	cachedImage := min(max(0, usage.ImageCacheReadTokens), cachedTotal)
-	cachedText := max(0, cachedTotal-cachedImage)
-
-	uncachedTotal := max(0, usage.InputTokens)
-	uncachedImageRaw := max(0, usage.ImageInputTokens-cachedImage)
-	uncachedImage := min(uncachedImageRaw, uncachedTotal)
-	uncachedText := max(0, uncachedTotal-uncachedImage)
-
-	imageOut := max(0, usage.ImageOutputTokens)
-	textOut := max(0, usage.OutputTokens-imageOut)
-
-	imageInRate := rates.imageInputRate()
-	imageOutRate := rates.ImageOutputPerToken
-	if imageOutRate <= 0 && !rates.ImageOutputExplicit {
-		imageOutRate = rates.OutputPerToken
+	modelPricing := &pricing.ModelPricing{
+		InputPricePerToken:          math.Max(rates.InputPerToken, 0),
+		OutputPricePerToken:         math.Max(rates.OutputPerToken, 0),
+		CacheReadPricePerToken:      math.Max(rates.CacheReadPerToken, 0),
+		ImageInputPricePerToken:     math.Max(rates.ImageInputPerToken, 0),
+		ImageInputPriceExplicit:     rates.ImageInputExplicit,
+		ImageOutputPricePerToken:    math.Max(rates.ImageOutputPerToken, 0),
+		ImageOutputPriceExplicit:    rates.ImageOutputExplicit,
+		ImageCacheReadPricePerToken: math.Max(rates.ImageCacheReadPerToken, 0),
+		ImageCacheReadPriceExplicit: rates.ImageCacheReadExplicit,
 	}
-	imageCacheRate := rates.CacheReadPerToken
-	if rates.ImageCacheReadExplicit {
-		imageCacheRate = rates.ImageCacheReadPerToken
+	tokens := pricing.UsageTokens{
+		InputTokens:          max(0, usage.InputTokens),
+		OutputTokens:         max(0, usage.OutputTokens),
+		CacheReadTokens:      max(0, usage.CacheReadTokens),
+		ImageInputTokens:     max(0, usage.ImageInputTokens),
+		ImageOutputTokens:    max(0, usage.ImageOutputTokens),
+		ImageCacheReadTokens: max(0, usage.ImageCacheReadTokens),
 	}
-
-	total := float64(uncachedText)*math.Max(rates.InputPerToken, 0) +
-		float64(uncachedImage)*math.Max(imageInRate, 0) +
-		float64(cachedText)*math.Max(rates.CacheReadPerToken, 0) +
-		float64(cachedImage)*math.Max(imageCacheRate, 0) +
-		float64(textOut)*math.Max(rates.OutputPerToken, 0) +
-		float64(imageOut)*math.Max(imageOutRate, 0)
-	if math.IsNaN(total) || math.IsInf(total, 0) || total < 0 {
+	breakdown := pricing.ComputeTokenBreakdownAtWithFamily(
+		modelPricing,
+		tokens,
+		1,
+		"",
+		false,
+		time.Time{},
+		pricing.CacheWriteFamilyOpenAI,
+	)
+	if breakdown == nil || math.IsNaN(breakdown.TotalCost) || math.IsInf(breakdown.TotalCost, 0) || breakdown.TotalCost < 0 {
 		return 0
 	}
-	return total
+	return breakdown.TotalCost
 }

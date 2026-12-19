@@ -229,7 +229,10 @@ func (q *creativeModelQuery) resolve(ctx context.Context, model string, display 
 		return creativeModelRoute{}, false, nil
 	}
 	var capabilityErr error
-	route := creativeModelRoute{OperationAttributes: map[string]modelcatalog.Attributes{}}
+	route := creativeModelRoute{
+		OperationAttributes: map[string]modelcatalog.Attributes{},
+		OperationPlatforms:  map[string][]string{},
+	}
 	var matchedPlatforms []string
 	var values []modelcatalog.Attributes
 	perOperation := map[string][]modelcatalog.Attributes{}
@@ -282,6 +285,9 @@ func (q *creativeModelQuery) resolve(ctx context.Context, model string, display 
 					route.Model = cmp.Or(route.Model, finalModel)
 					route.ReferenceModel = cmp.Or(route.ReferenceModel, resolved.ReferenceModel, resolved.Target.AttributeModel)
 					perOperation[operation] = append(perOperation[operation], resolved.Attributes)
+					if !slices.Contains(route.OperationPlatforms[operation], platform) {
+						route.OperationPlatforms[operation] = append(route.OperationPlatforms[operation], platform)
+					}
 					values = append(values, resolved.Attributes)
 					// Prefer a validated native entry. One provider contributes once
 					// per operation, even if both client protocols can reach it.

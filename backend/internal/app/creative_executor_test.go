@@ -54,6 +54,11 @@ type creativeNoPrices struct {
 	routing.PricingConfigRepository
 }
 
+type countingPolicyGroups struct {
+	reads int
+	group *routing.Group
+}
+
 // GetByIDLite counts the lookup and returns an active Gemini image group.
 func (p *creativeExecutionGroupProbe) GetByIDLite(context.Context, int64) (*routing.Group, error) {
 	p.reads++
@@ -136,7 +141,7 @@ func TestCreativeExecutorForwardsModelAllowedByGroupScheduler(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(prepared.ReleaseFunc)
 	require.Equal(t, "gpt-image-2", prepared.UpstreamModel)
-	req := gatewayimage.ConstructIR(run, creative.CreativeRunPayload{Prompt: "cat"})
+	req := gatewayimage.ConstructIR(run.Task(), creative.CreativeRunPayload{Prompt: "cat"})
 	require.Equal(t, run.Model, req.Model)
 	req.Model = prepared.UpstreamModel
 	body, _, _, err := convert.EncodeImageRequest(req, convert.Route{Upstream: capability.ProtocolImagesGenerations})
@@ -217,4 +222,46 @@ func TestCreativeExecutionThroughAllowedImageEntry(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
+}
+
+func (g *countingPolicyGroups) GetByID(context.Context, int64) (*routing.Group, error) {
+	return routing.CloneGroup(g.group), nil
+}
+
+func (g *countingPolicyGroups) GetByIDLite(context.Context, int64) (*routing.Group, error) {
+	g.reads++
+	return routing.CloneGroup(g.group), nil
+}
+
+// TestCreativeExecutorSingleGroupReadAcrossPrepareAndExecute confirms that
+// Prepare loads the group once and Execute reuses that cloned snapshot without
+// issuing a second GetByIDLite query.
+func TestCreativeExecutorSingleGroupReadAcrossPrepareAndExecute(t *testing.T) {
+	group := &routing.Group{
+		ID:                   12,
+		Hydrated:             true,
+		Status:               "active",
+		AllowImageGeneration: false,
+		AllowedProtocols:     []capability.ProtocolID{capability.ProtocolImagesGenerations},
+	}
+	groups := &countingPolicyGroups{group: group}
+	providers := creativePolicyProviders{value: gatewayprovider.NewExecutionProvider(&provider.Record{
+		ID: 55, Platform: creative.PlatformOpenAI, Type: "apikey", Status: "active", Schedulable: true,
+		GroupIDs: []int64{group.ID}, Credentials: map[string]any{"model_whitelist": []string{"gpt-image-2"}},
+	})}
+	choices := selection.NewCompatible(selection.CompatibleDependencies{
+		Reads: selection.Reads{Providers: providers, Groups: groups},
+	}, selection.DefaultOptions())
+	attrs := &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}
+	executor := provideCreativeExecutor(nil, groups, &images.Dependencies{}, nil, choices, attrs)
+	run := creative.CreativeRun{GroupID: group.ID, Model: "gpt-image-2", Operation: creative.CreativeOperationGenerate}
+
+	prepared, err := executor.Prepare(t.Context(), run, creative.CreativeRunPayload{})
+	require.NoError(t, err)
+	defer prepared.ReleaseFunc()
+	require.Equal(t, 1, groups.reads)
+
+	_, err = prepared.Target.Execute(t.Context(), run, creative.CreativeRunPayload{})
+	require.ErrorContains(t, err, "does not permit image generation")
+	require.Equal(t, 1, groups.reads, "Execute must reuse the group snapshot captured during Prepare")
 }

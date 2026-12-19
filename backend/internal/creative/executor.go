@@ -3,10 +3,9 @@ package creative
 import (
 	"context"
 	"errors"
-	"slices"
-	"strings"
 	"time"
 
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -24,8 +23,8 @@ type ExecutionGroup struct {
 	RoutingPolicy routing.GroupRoutingPolicy
 	// AllowsProtocol checks which client entries remain available on this group.
 	AllowsProtocol func(protocol.ProtocolID) bool
-	// ConfigureContext binds the selected entry and forced platform for
-	// scheduling. Execution receives a fresh group snapshot.
+	// ConfigureContext binds the selected entry, forced platform, and precomputed
+	// routes for scheduling so execution reuses the prepared snapshot.
 	ConfigureContext func(context.Context, OperationRoute, CreativeRun, string, protocol.ImageIntent) context.Context
 }
 
@@ -37,6 +36,7 @@ type Selection struct {
 	Acquired, Waiting bool
 	Release           func()
 	Resolve           func(context.Context, string) (modelrules.Resolution, error)
+	CheckOptions      func(context.Context, CreativeRun, CreativeRunPayload) bool
 	ExecuteAttempt    func(context.Context, CreativeRun, CreativeRunPayload) (*CreativeExecuteResult, error)
 }
 
@@ -87,13 +87,15 @@ func (e *Executor) Prepare(ctx context.Context, run CreativeRun, payload Creativ
 	intent.GIF = run.FrameCount > 0 || OutputFormatFromMIME(run.ResponseMIMEType) == "gif"
 	var lastErr error
 	waiting := false
-	for _, route := range ExecutionRoutes(ctx, run, groupModel, payload.ThinkingLevel, group.AllowsProtocol) {
+	routes := ExecutionRoutes(ctx, run, groupModel, payload.ThinkingLevel, group.AllowsProtocol)
+	routesCtx := gatewayimage.WithExecutionRoutes(ctx, routes)
+	for _, route := range routes {
 		if e.Select == nil {
 			break
 		}
-		selectionCtx := ctx
+		selectionCtx := routesCtx
 		if group.ConfigureContext != nil {
-			selectionCtx = group.ConfigureContext(ctx, route, run, groupModel, intent)
+			selectionCtx = group.ConfigureContext(routesCtx, route, run, groupModel, intent)
 		}
 		selection, selectErr := e.Select(selectionCtx, route.Platform, run)
 		if selectErr != nil {
@@ -118,6 +120,13 @@ func (e *Executor) Prepare(ctx context.Context, run CreativeRun, payload Creativ
 				continue
 			}
 			lastErr = CreativeNonRetryableError("creative upstream model %s is unavailable for group %d", model, run.GroupID)
+			continue
+		}
+		if selection.CheckOptions != nil && !selection.CheckOptions(selectionCtx, run, payload) {
+			if selection.Release != nil {
+				selection.Release()
+			}
+			lastErr = CreativeNonRetryableError("creative provider %d does not support the requested options", selection.ProviderID)
 			continue
 		}
 		referenceModel := resolved.ReferenceModel
@@ -149,23 +158,7 @@ func (e *Executor) IsRetryable(err error) bool { return IsRetryableCreativeError
 // ExecutionRoutes orders authorized entries for both preparation and retries.
 // A saved platform is a preference within the currently compatible routes.
 func ExecutionRoutes(ctx context.Context, run CreativeRun, groupModel, thinkingLevel string, allows func(protocol.ProtocolID) bool) []OperationRoute {
-	if run.FrameCount > 0 || OutputFormatFromMIME(run.ResponseMIMEType) == "gif" {
-		return OperationRoutes([]string{PlatformOpenAI}, run.Operation, func(source protocol.ProtocolID) bool {
-			return source != protocol.ProtocolGeminiGenerateContent && (allows == nil || allows(source))
-		})
-	}
-	var reference, author string
-	if session := routing.ModelAttributesFromContext(ctx); session != nil {
-		if resolved, err := session.Resolve(ctx, run.GroupID, modelrules.Target{Platform: PlatformOpenAI, Model: groupModel}); err == nil {
-			reference, author = resolved.ReferenceModel, resolved.CanonicalAuthor
-		}
-	}
-	platforms := PreferredPlatformsForModel(groupModel, thinkingLevel, reference, author)
-	if index := slices.Index(platforms, run.Platform); index > 0 {
-		copy(platforms[1:], platforms[:index])
-		platforms[0] = run.Platform
-	}
-	return OperationRoutes(platforms, run.Operation, allows)
+	return gatewayimage.ExecutionRoutes(ctx, run.Task(), groupModel, thinkingLevel, allows)
 }
 
 // PreferredPlatformsForModel orders candidate execution platforms so mixed
@@ -174,40 +167,7 @@ func ExecutionRoutes(ctx context.Context, run CreativeRun, groupModel, thinkingL
 // OpenAI relays. Optional resolved reference_model or canonical author hints
 // are evaluated ahead of raw model aliases.
 func PreferredPlatformsForModel(model, thinkingLevel string, hints ...string) []string {
-	if strings.TrimSpace(thinkingLevel) != "" {
-		return []string{PlatformGemini, PlatformOpenAI, PlatformGrok}
-	}
-	candidates := make([]string, 0, len(hints)+1)
-	candidates = append(candidates, hints...)
-	candidates = append(candidates, model)
-	for _, candidate := range candidates {
-		lower := strings.ToLower(strings.TrimSpace(candidate))
-		if lower == "" {
-			continue
-		}
-		bare := lower
-		if slash := strings.LastIndex(bare, "/"); slash >= 0 {
-			bare = bare[slash+1:]
-		}
-		switch {
-		case lower == "google",
-			strings.HasPrefix(lower, "google/"),
-			strings.HasPrefix(bare, "gemini-"),
-			strings.Contains(bare, "nano-banana"):
-			return []string{PlatformGemini, PlatformOpenAI, PlatformGrok}
-		case lower == "xai",
-			strings.HasPrefix(lower, "xai/"),
-			strings.HasPrefix(bare, "grok-"):
-			return []string{PlatformGrok, PlatformOpenAI, PlatformGemini}
-		case lower == "openai",
-			strings.HasPrefix(lower, "openai/"),
-			strings.HasPrefix(bare, "gpt-image-"),
-			strings.HasPrefix(bare, "chatgpt-image"),
-			strings.HasPrefix(bare, "dall-e-"):
-			return []string{PlatformOpenAI, PlatformGemini, PlatformGrok}
-		}
-	}
-	return []string{PlatformOpenAI, PlatformGemini, PlatformGrok}
+	return gatewayimage.PreferredPlatformsForModel(model, thinkingLevel, hints...)
 }
 
 // Execute applies the worker timeout and validates the final image once.

@@ -1,77 +1,27 @@
 package creative
 
 import (
-	"slices"
-
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
-// operation_protocol.go enumerates authorized image entry points for discovery,
-// initial scheduling, and retries. A group can expose a compatible image model
-// through either entry family. Provider protocol and model checks still run for
-// each candidate before admission.
+// operation_protocol.go delegates image entry-point routing helpers to the
+// shared gateway/image contract package.
 
-// OperationRoute keeps the admitted client entry separate from the platform.
-type OperationRoute struct {
-	Platform string              // forced candidate platform
-	Source   protocol.ProtocolID // authorized client protocol
-}
+// OperationRoute aliases the shared gateway/image client-entry route pair.
+type OperationRoute = gatewayimage.OperationRoute
 
-// ImageOperationIntent carries operation constraints before a task's temporary
-// input files have been loaded by the worker.
+// ImageOperationIntent carries operation constraints before input loading.
 func ImageOperationIntent(operation string) protocol.ImageIntent {
-	return protocol.ImageIntent{
-		Explicit: true,
-		Edit:     operation == CreativeOperationEdit || operation == CreativeOperationInpaint,
-		Mask:     operation == CreativeOperationInpaint,
-		Count:    1,
-	}
+	return gatewayimage.ImageOperationIntent(operation)
 }
 
 // OperationRoutes yields native entries first on each preferred platform.
-// Masked edits must use OpenAI's edits entrance. A nil policy preserves the
-// legacy native-only behavior of unconfigured operation snapshots.
 func OperationRoutes(platforms []string, operation string, allows func(protocol.ProtocolID) bool) []OperationRoute {
-	if operation == "" {
-		operation = CreativeOperationGenerate
-	}
-	images := protocol.ProtocolImagesGenerations
-	if operation != CreativeOperationGenerate {
-		images = protocol.ProtocolImagesEdits
-	}
-	var routes []OperationRoute
-	for _, platform := range platforms {
-		if !slices.Contains(CreativeOperationsForPlatform(platform), operation) {
-			continue
-		}
-		first, second := images, protocol.ProtocolGeminiGenerateContent
-		if platform == PlatformGemini {
-			first, second = second, first
-		}
-		if allows == nil || allows(first) {
-			routes = append(routes, OperationRoute{Platform: platform, Source: first})
-		}
-		// Both entries can reach the same provider yet carry different
-		// model-attribute overrides or fallback restrictions.
-		if allows != nil && operation != CreativeOperationInpaint && allows(second) {
-			routes = append(routes, OperationRoute{Platform: platform, Source: second})
-		}
-	}
-	return routes
+	return gatewayimage.OperationRoutes(platforms, operation, allows)
 }
 
-// OperationsForGroup filters possible operations by group admission. The
-// provider-level check in discovery applies the configured fallback targets.
+// OperationsForGroup filters possible operations by group admission.
 func OperationsForGroup(explicit bool, allows func(protocol.ProtocolID) bool) map[string][]string {
-	out := make(map[string][]string)
-	for _, platform := range []string{PlatformOpenAI, PlatformGemini, PlatformGrok} {
-		operations := CreativeOperationsForPlatform(platform)
-		if explicit {
-			operations = slices.DeleteFunc(operations, func(operation string) bool {
-				return len(OperationRoutes([]string{platform}, operation, allows)) == 0
-			})
-		}
-		out[platform] = operations
-	}
-	return out
+	return gatewayimage.OperationsForGroup(explicit, allows)
 }

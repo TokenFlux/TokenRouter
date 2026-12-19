@@ -3,10 +3,11 @@ package provider
 import (
 	"context"
 
-	"github.com/TokenFlux/TokenRouter/internal/creative"
-	creativeprovider "github.com/TokenFlux/TokenRouter/internal/creative/provider"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // creative_catalog.go applies execution model rules to creative image
@@ -16,13 +17,14 @@ import (
 // reusable model rules, while attribute lookup still describes the supplied
 // provider and selected upstream model.
 
-// creativeCatalogProvider adds execution model policy to the creative provider
-// catalogue adapter.
+// creativeCatalogProvider binds a provider record, prepared model policy, and
+// captured native protocols to the gateway image catalogue interface.
 type creativeCatalogProvider struct {
-	creative.CatalogProvider // underlying creative catalogue adapter
+	*provider.Record // retained provider scheduling record
 	// policy retains the supplied record and prepared rules for this catalogue
 	// query; callers keep the source record stable while methods use it.
-	policy ModelPolicy
+	policy    ModelPolicy
+	protocols capability.ProviderProtocols // captured provider native protocols
 }
 
 // AttributeTarget describes the supplied model for the provider's attribute
@@ -32,15 +34,37 @@ func (a creativeCatalogProvider) AttributeTarget(model string) modelrules.Target
 }
 
 // CreativeCatalogProvider prepares execution model rules and binds them to the
-// creative catalogue adapter. Nil input returns nil; the prepared policy
-// retains the supplied record, so callers keep configuration stable while
-// querying.
-func CreativeCatalogProvider(value *provider.Record) creative.CatalogProvider {
+// image catalogue adapter. Nil input returns nil; the prepared policy retains
+// the supplied record, so callers keep configuration stable while querying.
+func CreativeCatalogProvider(value *provider.Record) gatewayimage.CatalogProvider {
 	if value == nil {
 		return nil
 	}
 	policy := (ModelPolicy{Record: value}).Prepared()
-	return creativeCatalogProvider{CatalogProvider: creativeprovider.CatalogProviderWithRules(value, policy.models), policy: policy}
+	return creativeCatalogProvider{
+		Record:    value,
+		policy:    policy,
+		protocols: value.RoutingSnapshot().Protocols(),
+	}
+}
+
+// PlatformID returns the retained provider platform used by image route selection.
+func (a creativeCatalogProvider) PlatformID() string { return a.Platform }
+
+// ResolveProtocol resolves the captured native protocols for source under the
+// supplied group fallbacks and image intent.
+func (a creativeCatalogProvider) ResolveProtocol(source protocol.ProtocolID, fallbacks map[protocol.ProtocolID][]protocol.ProtocolID, intent protocol.ImageIntent) (protocol.ProtocolID, bool) {
+	return capability.ResolveRouteForIntent(a.protocols, source, fallbacks, intent)
+}
+
+// GetModelMapping returns a copy of this provider's prepared model mappings.
+func (a creativeCatalogProvider) GetModelMapping() map[string]string {
+	return a.policy.models.Mapping()
+}
+
+// GetConfiguredRequestModels returns a copy of finite configured provider names.
+func (a creativeCatalogProvider) GetConfiguredRequestModels() []string {
+	return a.policy.models.ConfiguredModels()
 }
 
 // ResolveMappedModel resolves the upstream name through execution policy and

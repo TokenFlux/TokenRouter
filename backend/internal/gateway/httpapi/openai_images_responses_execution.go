@@ -67,7 +67,29 @@ func (s *OpenAIImagesExecutor) handleOpenAIImagesErrorResponse(
 	requestedModel ...string,
 ) (*gatewayexecution.Observation, error) {
 	body := s.Output.ReadErrorBody(resp)
+	model := ""
+	if len(requestedModel) > 0 {
+		model = strings.TrimSpace(requestedModel[0])
+	}
+	_, err := s.resolveOpenAIImagesHTTPFailure(ctx, resp, body, c, provider, requestBody, "", model, false, nil)
+	return nil, err
+}
 
+// resolveOpenAIImagesHTTPFailure evaluates optional identity recovery and image
+// HTTP failure classification in a single pass so provider health policy runs
+// at most once per response.
+func (s *OpenAIImagesExecutor) resolveOpenAIImagesHTTPFailure(
+	ctx context.Context,
+	resp *http.Response,
+	body []byte,
+	c *gin.Context,
+	provider *gatewayprovider.ExecutionProvider,
+	requestBody []byte,
+	upstreamURL string,
+	requestedModel string,
+	oauth bool,
+	recoverFn func() (bool, error),
+) (bool, error) {
 	upstreamMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(body)))
 	upstreamDetail := ""
 	if s.Output.Options.LogUpstreamErrorBody {
@@ -80,44 +102,60 @@ func (s *OpenAIImagesExecutor) handleOpenAIImagesErrorResponse(
 		}
 		upstreamDetail = logredact.TruncateUTF8(string(body), maxBytes)
 	}
-	SetOpsUpstreamError(c, resp.StatusCode, upstreamMsg, upstreamDetail)
-	LogOpenAIInstructionsRequiredDebug(ctx, c, provider, resp.StatusCode, upstreamMsg, requestBody, body)
-
-	if s.Output.Options.LogUpstreamErrorBody {
-		logging.LegacyPrintf("service.openai_gateway",
-			"OpenAI images upstream error %d (provider=%d platform=%s type=%s): %s",
-			resp.StatusCode,
-			provider.Record.ID,
-			provider.Record.Platform,
-			provider.Record.Type,
-			logredact.TruncateLine(body, s.Output.Options.LogUpstreamErrorBodyMaxBytes),
-		)
+	diagnosticsRecorded := false
+	recordDiagnostics := func() {
+		if diagnosticsRecorded {
+			return
+		}
+		diagnosticsRecorded = true
+		SetOpsUpstreamError(c, resp.StatusCode, upstreamMsg, upstreamDetail)
+		LogOpenAIInstructionsRequiredDebug(ctx, c, provider, resp.StatusCode, upstreamMsg, requestBody, body)
+		if s.Output.Options.LogUpstreamErrorBody {
+			logging.LegacyPrintf("service.openai_gateway",
+				"OpenAI images upstream error %d (provider=%d platform=%s type=%s): %s",
+				resp.StatusCode,
+				provider.Record.ID,
+				provider.Record.Platform,
+				provider.Record.Type,
+				logredact.TruncateLine(body, s.Output.Options.LogUpstreamErrorBodyMaxBytes),
+			)
+		}
 	}
 
 	var decision providercore.UpstreamErrorDecision
 	// Keep warning presentation ahead of health and recovery choices; the
 	// resolver orders these callbacks so configured display rewriting cannot
-	// hide a selected failover decision.
-	return nil, gatewaygeneration.ResolveImageResponseFailure(resp.StatusCode, upstreamMsg, gatewaygeneration.ImageResponseFailurePorts{
+	// hide a selected failover decision and provider policy runs at most once.
+	return gatewaygeneration.ResolveImageHTTPFailure(resp.StatusCode, upstreamMsg, gatewaygeneration.ImageResponseFailurePorts{
+		Recover: recoverFn,
 		CyberMessage: func() (string, bool) {
 			if !gatewayprovider.IsOpenAICyberWarningPayload(body, upstreamMsg) {
 				return "", false
 			}
+			recordDiagnostics()
 			return gatewayprovider.ExtractOpenAICyberWarningMessage(body, upstreamMsg), true
 		},
 		Observe: func(kind, message string) {
+			detail := upstreamDetail
+			if kind != "failover" {
+				recordDiagnostics()
+			} else if upstreamURL != "" {
+				detail = ""
+			}
 			AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
 				Platform:           provider.Record.Platform,
 				ProviderID:         provider.Record.ID,
 				ProviderName:       provider.Record.Name,
 				UpstreamStatusCode: resp.StatusCode,
 				UpstreamRequestID:  resp.Header.Get("x-request-id"),
+				UpstreamURL:        upstreamURL,
 				Kind:               kind,
 				Message:            message,
-				Detail:             upstreamDetail,
+				Detail:             detail,
 			}, telemetry.RequestAttemptFromResponse(resp))
 		},
 		Write: func(response gatewaygeneration.ErrorResponse) error {
+			recordDiagnostics()
 			upErr := &openai.OpenAIImagesUpstreamError{StatusCode: response.Status, ErrorType: response.Type, Message: response.Message, UpstreamRequestID: strings.TrimSpace(resp.Header.Get("x-request-id"))}
 			WriteOpenAIImagesUpstreamErrorResponse(c, upErr)
 			return upErr
@@ -126,24 +164,34 @@ func (s *OpenAIImagesExecutor) handleOpenAIImagesErrorResponse(
 			return gatewayprovider.WrapOpenAIUpstreamWarningIfCyber(resp.StatusCode, body, gatewayprovider.ExtractOpenAICyberWarningMessage(body, upstreamMsg), cause)
 		},
 		ApplyPolicy: func() {
-			model := ""
-			if len(requestedModel) > 0 {
-				model = strings.TrimSpace(requestedModel[0])
-			}
-			decision = gatewayprovider.ApplyOpenAIResponseHealth(ctx, s.Output.Health, provider, resp.StatusCode, resp.Header, body, false, model)
+			decision = s.Output.ApplyHTTPFailure(ctx, resp, provider, body, requestedModel)
 		},
 		Generic: func() bool { return decision.ShouldReturnGenericError() },
 		Failover: func() bool {
 			return decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode, gatewayprovider.ShouldFailoverOpenAIResponse(resp.StatusCode, upstreamMsg, body))
 		},
 		NewFailover: func() error {
-			return &failover.UpstreamFailoverError{StatusCode: resp.StatusCode, ResponseBody: body, RetryableOnSameProvider: decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode)}
+			retryableOnSameProvider := decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode)
+			if oauth && provider.View().IsOpenAIOAuthLike() && resp.StatusCode == http.StatusTooManyRequests {
+				return (gatewayprovider.OpenAIFailoverPolicy{Health: s.Output.Health}).NewProviderFailure(
+					provider,
+					resp.StatusCode,
+					resp.Header,
+					body,
+					upstreamMsg,
+					false,
+					retryableOnSameProvider,
+				)
+			}
+			return &failover.UpstreamFailoverError{StatusCode: resp.StatusCode, ResponseBody: body, RetryableOnSameProvider: retryableOnSameProvider}
 		},
 		Rewrite: func() (gatewaygeneration.ErrorResponse, bool) {
+			recordDiagnostics()
 			status, typ, message, matched := ApplyErrorPassthroughRule(c, provider.Record.Platform, resp.StatusCode, body, http.StatusBadGateway, "upstream_error", "Upstream request failed")
 			return gatewaygeneration.ErrorResponse{Status: status, Type: typ, Message: logredact.SanitizeUpstreamQueries(message)}, matched
 		},
 		DefaultResponse: func() error {
+			recordDiagnostics()
 			upErr := openai.OpenAIImagesUpstreamErrorFromHTTP(resp.StatusCode, resp.Header, body)
 			WriteOpenAIImagesUpstreamErrorResponse(c, upErr)
 			return upErr
@@ -294,13 +342,20 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesOAuth(
 				WriteOpenAIImagesUpstreamErrorResponse(c, &clientError)
 				return driverErr
 			}
-			upstreamMsg := ""
-			var decision providercore.UpstreamErrorDecision
 			// Preserve HTTP rejection as its own outcome while the resolver first
-			// tries identity recovery, then applies provider policy or final error
-			// output without counting generated images.
-			retry, err := gatewaygeneration.ResolveImageFailure(gatewaygeneration.ImageFailurePorts{
-				Recover: func() (bool, error) {
+			// tries identity recovery, then applies provider policy once or writes
+			// final error output without counting generated images.
+			retry, err := s.resolveOpenAIImagesHTTPFailure(
+				upstreamCtx,
+				resp,
+				respBody,
+				c,
+				provider,
+				responsesBody,
+				logredact.SafeUpstreamURL(upstreamReq.URL.String()),
+				strings.TrimSpace(requestModel),
+				true,
+				func() (bool, error) {
 					// Try task recovery before provider failure policy for this identity-specific
 					// rejection, using the request flag to keep recursive recovery bounded to once.
 					if requeststate.AgentTaskRecoveryTried(ctx) || !s.Requests.Identity.UsesAgentIdentity(ctx, provider) || !openai.IsAgentTaskInvalidHTTPResponse(resp.StatusCode, respBody) {
@@ -308,60 +363,7 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesOAuth(
 					}
 					return true, s.Requests.Identity.Recover(ctx, provider, provider.View().GetCredential("task_id"))
 				},
-				Failover: func() bool {
-					upstreamMsg = logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(respBody)))
-					return gatewayprovider.ShouldFailoverOpenAIResponse(resp.StatusCode, upstreamMsg, respBody)
-				},
-				Observe: func() {
-					AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
-						Platform: provider.Record.Platform,
-
-						ProviderID: provider.Record.ID,
-
-						ProviderName: provider.Record.Name,
-
-						UpstreamStatusCode: resp.StatusCode,
-
-						UpstreamRequestID: resp.Header.Get("x-request-id"),
-
-						UpstreamURL: logredact.SafeUpstreamURL(upstreamReq.URL.String()),
-
-						Kind: "failover",
-
-						Message: upstreamMsg,
-					}, telemetry.RequestAttemptFromResponse(resp))
-				},
-				ApplyPolicy: func() bool {
-					decision = s.Output.ApplyHTTPFailure(upstreamCtx, resp, provider, respBody, requestModel)
-					return decision.ShouldReturnGenericError()
-				},
-				NewFailover: func() error {
-					retryableOnSameProvider := decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode)
-					if provider.View().IsOpenAIOAuthLike() && resp.StatusCode == http.StatusTooManyRequests {
-						return (gatewayprovider.OpenAIFailoverPolicy{Health: s.Output.Health}).NewProviderFailure(
-							provider,
-							resp.StatusCode,
-							resp.Header,
-							respBody,
-							upstreamMsg,
-							false,
-							retryableOnSameProvider,
-						)
-					}
-					return &failover.UpstreamFailoverError{
-						StatusCode: resp.StatusCode,
-
-						ResponseBody: respBody,
-
-						RetryableOnSameProvider: retryableOnSameProvider,
-					}
-				},
-				Handle: func() error {
-					var failure error
-					legacyHTTPResult, failure = s.handleOpenAIImagesErrorResponse(upstreamCtx, resp, c, provider, responsesBody, requestModel)
-					return failure
-				},
-			})
+			)
 			retryAgent = retry
 			return err
 		},
@@ -538,10 +540,7 @@ func (s *OpenAIImagesExecutor) handleOpenAIImagesOAuthResponseError(
 	if !retryable || responseWritten {
 		return err
 	}
-	// Reapply health policy for the remaining retryable image errors before
-	// building the final failure, so same-provider permission reflects this
-	// branch's stop-scheduling decision.
-	shouldDisable := gatewayprovider.ApplyOpenAIResponseHealth(ctx, s.Output.Health, provider, upstreamErr.StatusCode, headers, responseBody, false, requestedModel).StopScheduling
+	shouldDisable := decision.StopScheduling
 	return (gatewayprovider.OpenAIFailoverPolicy{Health: s.Output.Health}).NewProviderFailure(
 		provider,
 		upstreamErr.StatusCode,

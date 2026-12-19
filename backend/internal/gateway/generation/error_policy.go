@@ -87,12 +87,16 @@ type ImageFailurePorts struct {
 	Handle func() error // ordinary final image failure handler
 }
 
-// ImageResponseFailurePorts supplies cyber-warning, provider policy and
-// final image-response decisions.
+// ImageResponseFailurePorts supplies optional identity recovery, cyber-warning,
+// single-evaluation provider policy, and final image-response decisions.
 type ImageResponseFailurePorts struct {
-	// CyberMessage runs first and returns client text when matched. That path
-	// writes the warning response and bypasses ordinary provider policy,
-	// generic handling and switching.
+	// Recover optionally runs before cyber classification, provider policy, and
+	// observation. Matched success requests retry; matched error is wrapped,
+	// while an error accompanying unmatched false is discarded.
+	Recover func() (bool, error) // optional authorization recovery callback
+	// CyberMessage runs before provider policy and returns client text when
+	// matched. That path writes the warning response and bypasses ordinary
+	// provider policy, generic handling and switching.
 	CyberMessage func() (string, bool) // cyber-warning client message classifier
 	// Observe records the selected message before warning output, failover
 	// construction or final rewriting. Its captured upstream details remain
@@ -213,38 +217,64 @@ func ResolveImageFailure(p ImageFailurePorts) (bool, error) {
 	return false, p.Handle()
 }
 
-// ResolveImageResponseFailure chooses warning, recovery or final image
-// output using callbacks bound to one response. CyberMessage wins before
-// provider policy, attempts warning output and returns a wrapped warning
-// error while discarding Write's error.
+// ResolveImageHTTPFailure evaluates optional authorization recovery and image
+// response classification in a single pass so provider policy runs at most once.
+// Recover runs first: matched success returns true without calling later hooks,
+// matched error is wrapped, and an unmatched error is discarded.
 //
-// Other paths apply policy before generic handling and failover; a selected
-// switch precedes display rewriting. Generic or matched rewritten output
-// returns Write's value directly, which can be nil, while unmatched final
-// output returns DefaultResponse. The resolver therefore separates warning
-// identity, recovery classification and output error according to the path
-// instead of assuming every written failure returns the same kind of error.
-func ResolveImageResponseFailure(status int, message string, p ImageResponseFailurePorts) error {
+// CyberMessage wins before provider policy, attempts warning output and returns
+// a wrapped warning error while discarding Write's error. Remaining paths call
+// ApplyPolicy once before branching across Generic, Failover, Rewrite, and
+// DefaultResponse in that order.
+func ResolveImageHTTPFailure(status int, message string, p ImageResponseFailurePorts) (bool, error) {
+	if p.Recover != nil {
+		matched, err := p.Recover()
+		if matched {
+			if err != nil {
+				return false, fmt.Errorf("agent identity task recovery failed: %w", err)
+			}
+			return true, nil
+		}
+	}
+	observe := func(kind, text string) {
+		if p.Observe != nil {
+			p.Observe(kind, text)
+		}
+	}
 	// Write the warning response before wrapping its failure identity; ignore
 	// the writer's returned error here so WrapCyber supplies the selected
 	// warning result.
-	if client, matched := p.CyberMessage(); matched {
-		p.Observe("http_error", client)
-		_ = p.Write(ErrorResponse{Status: status, Type: "invalid_request_error", Message: client})
-		return p.WrapCyber(fmt.Errorf("upstream error: %d message=%s", status, client))
+	if p.CyberMessage != nil {
+		if client, matched := p.CyberMessage(); matched {
+			observe("http_error", client)
+			_ = p.Write(ErrorResponse{Status: status, Type: "invalid_request_error", Message: client})
+			return false, p.WrapCyber(fmt.Errorf("upstream error: %d message=%s", status, client))
+		}
 	}
-	p.ApplyPolicy()
-	if p.Generic() {
-		p.Observe("http_error", message)
-		return p.Write(ErrorResponse{Status: 500, Type: "upstream_error", Message: "Upstream gateway error"})
+	if p.ApplyPolicy != nil {
+		p.ApplyPolicy()
 	}
-	if p.Failover() {
-		p.Observe("failover", message)
-		return p.NewFailover()
+	if p.Generic != nil && p.Generic() {
+		observe("http_error", message)
+		return false, p.Write(ErrorResponse{Status: 500, Type: "upstream_error", Message: "Upstream gateway error"})
 	}
-	p.Observe("http_error", message)
-	if response, matched := p.Rewrite(); matched {
-		return p.Write(response)
+	if p.Failover != nil && p.Failover() {
+		observe("failover", message)
+		return false, p.NewFailover()
 	}
-	return p.DefaultResponse()
+	observe("http_error", message)
+	if p.Rewrite != nil {
+		if response, matched := p.Rewrite(); matched {
+			return false, p.Write(response)
+		}
+	}
+	return false, p.DefaultResponse()
+}
+
+// ResolveImageResponseFailure chooses warning, recovery or final image
+// output using callbacks bound to one response by delegating to
+// ResolveImageHTTPFailure without handling a retry signal.
+func ResolveImageResponseFailure(status int, message string, p ImageResponseFailurePorts) error {
+	_, err := ResolveImageHTTPFailure(status, message, p)
+	return err
 }

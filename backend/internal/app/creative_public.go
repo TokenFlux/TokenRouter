@@ -62,6 +62,20 @@ type creativeModeration struct {
 	service *moderation.ContentModerationService // content review service
 }
 
+// creativeCapturingLogWriter captures the final persistence error emitted by
+// completion.Recorder.WriteUsage so creative settlement can retry failed writes.
+type creativeCapturingLogWriter struct {
+	repo completion.LogWriter
+	err  error
+}
+
+// creativeCapturingBestEffortLogWriter preserves BestEffortLogWriter support
+// while capturing the latest write error (cleared when fallback Create succeeds).
+type creativeCapturingBestEffortLogWriter struct {
+	*creativeCapturingLogWriter
+	best completion.BestEffortLogWriter
+}
+
 // provideCreativePublic constructs creative submission and result services
 // using required application dependencies. Transient results default to thirty
 // minutes unless cfg supplies a positive TTL; managed Keys use the configured
@@ -97,15 +111,27 @@ func provideCreativePublic(requests *requestlog.Service, repo creative.CreativeR
 			enrichCreativeUsageLog(ctx, providers, pricing, calculator, run, row)
 		},
 	}
-	recorder := completion.NewRecorder(completion.Dependencies{
-		RequestRecords: requests.Observe,
-		Logs:           completion.SnapshotLogWriter(logs),
-		Observe:        func(component, message string) { logging.LegacyPrintf(component, "%s", message) },
-	}, completion.RecorderOptions{})
-	// Result settlement passes a copied row to the shared recorder so later
-	// record processing reads the values captured for this completed creative task.
-	results.RecordUsage = func(ctx context.Context, row *usage.UsageLog) {
+	snapshotLogs := completion.SnapshotLogWriter(logs)
+	observeUsage := func(component, message string) { logging.LegacyPrintf(component, "%s", message) }
+	// Result settlement passes a copied row to the shared recorder wrapped in a
+	// per-call error-capturing LogWriter so failed usage writes return an error
+	// and keep the creative settlement path retryable.
+	results.RecordUsage = func(ctx context.Context, row *usage.UsageLog) error {
+		if snapshotLogs == nil {
+			return nil
+		}
+		capture := &creativeCapturingLogWriter{repo: snapshotLogs}
+		var writer completion.LogWriter = capture
+		if best, ok := snapshotLogs.(completion.BestEffortLogWriter); ok {
+			writer = &creativeCapturingBestEffortLogWriter{creativeCapturingLogWriter: capture, best: best}
+		}
+		recorder := completion.NewRecorder(completion.Dependencies{
+			RequestRecords: requests.Observe,
+			Logs:           writer,
+			Observe:        observeUsage,
+		}, completion.RecorderOptions{})
 		recorder.WriteUsage(ctx, querycache.Clone(row), "service.creative_settlement")
+		return capture.err
 	}
 	managed := apikey.ManagedKeys{
 		Store:      creativeManagedKeys{store: keys},
@@ -146,7 +172,13 @@ func provideCreativePublic(requests *requestlog.Service, repo creative.CreativeR
 			return resolveCreativeCatalogDisplayName(attributes, model)
 		},
 		ModelPricing: func(ctx context.Context, g *creative.GroupView, model string, sizes []string) (creative.CreativeModelPricingQuote, bool) {
-			return resolveCreativeModelPricing(ctx, pricing, g, model, sizes)
+			return resolveCreativeModelPricing(ctx, pricing, calculator, g, model, sizes)
+		},
+		EstimateTokenBaseCost: func(ctx context.Context, g *creative.GroupView, billingModel, serviceTier, thinkingLevel string, tokenUsage creative.CreativeTokenUsage, outputCount int) (float64, bool) {
+			if g == nil {
+				return 0, false
+			}
+			return resolveCreativeTokenBaseCostAt(ctx, calculator, pricing, g.ID, billingModel, serviceTier, thinkingLevel, tokenUsage, outputCount, time.Now())
 		},
 		ImageUnitPrice: func(ctx context.Context, g *creative.GroupView, model, size string) (float64, bool) {
 			price, err := pricing.ResolveImageUnitPrice(ctx, billing.PricingInput{
@@ -202,9 +234,22 @@ func resolveCreativeCatalogDisplayName(attributes *routing.ModelAttributeService
 func resolveCreativeModelPricing(
 	ctx context.Context,
 	pricing *billing.PriceResolver,
+	calculator *billing.Calculator,
 	g *creative.GroupView,
 	model string,
 	sizes []string,
+) (creative.CreativeModelPricingQuote, bool) {
+	return resolveCreativeModelPricingAt(ctx, pricing, calculator, g, model, sizes, time.Now())
+}
+
+func resolveCreativeModelPricingAt(
+	ctx context.Context,
+	pricing *billing.PriceResolver,
+	calculator *billing.Calculator,
+	g *creative.GroupView,
+	model string,
+	sizes []string,
+	at time.Time,
 ) (creative.CreativeModelPricingQuote, bool) {
 	trimmedModel := strings.TrimSpace(model)
 	if pricing == nil || g == nil || trimmedModel == "" {
@@ -225,25 +270,52 @@ func resolveCreativeModelPricing(
 		if mp == nil {
 			return creative.CreativeModelPricingQuote{}, false
 		}
-		peak := settings.PeakMultiplierAt(time.Now())
+		peak := settings.PeakMultiplierAt(at)
 		if peak <= 0 {
 			peak = 1
+		}
+		rates := &creative.CreativeTokenPricingRates{
+			InputPerToken:          mp.InputPricePerToken,
+			OutputPerToken:         mp.OutputPricePerToken,
+			CacheReadPerToken:      mp.CacheReadPricePerToken,
+			ImageInputPerToken:     mp.ImageInputPricePerToken,
+			ImageInputExplicit:     mp.ImageInputPriceExplicit,
+			ImageOutputPerToken:    mp.ImageOutputPricePerToken,
+			ImageOutputExplicit:    mp.ImageOutputPriceExplicit,
+			ImageCacheReadPerToken: mp.ImageCacheReadPricePerToken,
+			ImageCacheReadExplicit: mp.ImageCacheReadPriceExplicit,
+			PeakMultiplier:         peak,
+		}
+		if calculator != nil {
+			probeRate := func(tokens billing.UsageTokens, fallback float64) float64 {
+				cost, err := calculator.CalculateCostUnified(billing.CostInput{
+					Ctx:                     ctx,
+					Model:                   trimmedModel,
+					GroupID:                 &g.ID,
+					Tokens:                  tokens,
+					RequestCount:            1,
+					RateMultiplier:          1,
+					PricingAt:               at,
+					DefaultCacheWriteFamily: billingpricing.CacheWriteFamilyOpenAI,
+					Resolver:                pricing,
+					Resolved:                res,
+				})
+				if err != nil || cost == nil {
+					return fallback
+				}
+				return cost.TotalCost
+			}
+			rates.InputPerToken = probeRate(billing.UsageTokens{InputTokens: 1}, rates.InputPerToken)
+			rates.OutputPerToken = probeRate(billing.UsageTokens{OutputTokens: 1}, rates.OutputPerToken)
+			rates.CacheReadPerToken = probeRate(billing.UsageTokens{CacheReadTokens: 1}, rates.CacheReadPerToken)
+			rates.ImageInputPerToken = probeRate(billing.UsageTokens{InputTokens: 1, ImageInputTokens: 1}, rates.ImageInputPerToken)
+			rates.ImageOutputPerToken = probeRate(billing.UsageTokens{OutputTokens: 1, ImageOutputTokens: 1}, rates.ImageOutputPerToken)
+			rates.ImageCacheReadPerToken = probeRate(billing.UsageTokens{CacheReadTokens: 1, ImageCacheReadTokens: 1}, rates.ImageCacheReadPerToken)
 		}
 		return creative.CreativeModelPricingQuote{
 			Mode:         creative.CreativePricingModeToken,
 			BillingModel: trimmedModel,
-			TokenRates: &creative.CreativeTokenPricingRates{
-				InputPerToken:          mp.InputPricePerToken,
-				OutputPerToken:         mp.OutputPricePerToken,
-				CacheReadPerToken:      mp.CacheReadPricePerToken,
-				ImageInputPerToken:     mp.ImageInputPricePerToken,
-				ImageInputExplicit:     mp.ImageInputPriceExplicit,
-				ImageOutputPerToken:    mp.ImageOutputPricePerToken,
-				ImageOutputExplicit:    mp.ImageOutputPriceExplicit,
-				ImageCacheReadPerToken: mp.ImageCacheReadPricePerToken,
-				ImageCacheReadExplicit: mp.ImageCacheReadPriceExplicit,
-				PeakMultiplier:         peak,
-			},
+			TokenRates:   rates,
 		}, true
 	}
 
@@ -357,26 +429,41 @@ func resolveCreativeActualTokenBaseCost(
 	tokenUsage creative.CreativeTokenUsage,
 	outputCount int,
 ) (float64, bool) {
-	if calculator == nil || run == nil {
+	if run == nil {
 		return 0, false
 	}
 	billingModel := strings.TrimSpace(run.BillingModel)
 	if billingModel == "" {
 		billingModel = strings.TrimSpace(run.Model)
 	}
-	if billingModel == "" {
+	return resolveCreativeTokenBaseCostAt(ctx, calculator, pricing, run.GroupID, billingModel, serviceTier, thinkingLevel, tokenUsage, outputCount, run.CreatedAt)
+}
+
+func resolveCreativeTokenBaseCostAt(
+	ctx context.Context,
+	calculator *billing.Calculator,
+	pricing *billing.PriceResolver,
+	groupID int64,
+	billingModel string,
+	serviceTier string,
+	thinkingLevel string,
+	tokenUsage creative.CreativeTokenUsage,
+	outputCount int,
+	at time.Time,
+) (float64, bool) {
+	trimmedModel := strings.TrimSpace(billingModel)
+	if calculator == nil || trimmedModel == "" {
 		return 0, false
 	}
-	groupID := run.GroupID
 	normalizedTier := completion.ResolveBillingServiceTier("", serviceTier).Billing
 	cost, err := calculator.CalculateCostUnified(billing.CostInput{
 		Ctx:                     ctx,
-		Model:                   billingModel,
+		Model:                   trimmedModel,
 		GroupID:                 &groupID,
 		Tokens:                  creativeUsageTokens(tokenUsage),
 		RequestCount:            max(1, outputCount),
 		RateMultiplier:          1,
-		PricingAt:               run.CreatedAt,
+		PricingAt:               at,
 		ServiceTier:             normalizedTier,
 		ReasoningEffort:         thinkingLevel,
 		DefaultCacheWriteFamily: billingpricing.CacheWriteFamilyOpenAI,
@@ -682,4 +769,16 @@ func creativeObserve(event string, values ...any) {
 // status reporting.
 func provideCreativeSettingsHTTP(public *creative.Public, worker *creative.CreativeWorkerRuntime) *creativehttp.SettingsHandler {
 	return creativehttp.NewSettingsHandler(public, worker.Status)
+}
+
+func (w *creativeCapturingLogWriter) Create(ctx context.Context, row *completion.UsageLog) (bool, error) {
+	created, err := w.repo.Create(ctx, row)
+	w.err = err
+	return created, err
+}
+
+func (w *creativeCapturingBestEffortLogWriter) CreateBestEffort(ctx context.Context, row *completion.UsageLog) error {
+	err := w.best.CreateBestEffort(ctx, row)
+	w.err = err
+	return err
 }

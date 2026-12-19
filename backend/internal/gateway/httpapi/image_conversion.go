@@ -8,8 +8,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/TokenFlux/TokenRouter/internal/creative"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/images"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
@@ -190,24 +190,24 @@ func writeImageFailure(c *gin.Context, client protocol.ProtocolID, diag *images.
 		code = "invalid_image_request"
 		message = "Unsupported image request or content"
 	}
-	if classified, ok := errors.AsType[*creative.CreativeUpstreamError](diag.TerminalErr); ok && classified.Code != "" {
+	if classified, ok := errors.AsType[*gatewayimage.UpstreamError](diag.TerminalErr); ok && classified.Code != "" {
 		code = classified.Code
-		// A gateway request has no creative hold. Only use diagnoses that
-		// contain no claims about refunds or reserved funds.
+		// gatewayimage.DefaultErrorMessage returns neutral phrasing without
+		// Creative Studio hold or refund claims.
 		switch code {
-		case creative.CreativeErrorCodeImageDownloadFailed:
+		case gatewayimage.ErrorCodeImageDownloadFailed:
 			message = "Unable to retrieve the generated image"
-		case creative.CreativeErrorCodeInvalidImageOutput:
+		case gatewayimage.ErrorCodeInvalidImageOutput:
 			message = "The upstream image is invalid"
-		case creative.CreativeErrorCodeRateLimited:
+		case gatewayimage.ErrorCodeRateLimited:
 			status = http.StatusTooManyRequests
 			kind = "rate_limit_error"
 			message = "The image model is temporarily rate limited"
-		case creative.CreativeErrorCodeContentPolicyBlocked, creative.CreativeErrorCodeCopyrightBlocked,
-			creative.CreativeErrorCodeModelNoImage, creative.CreativeErrorCodeUnsupportedImage,
-			creative.CreativeErrorCodeInvalidParams, creative.CreativeErrorCodeImageResponseTooLarge,
-			creative.CreativeErrorCodeImageOutputTooLarge, creative.CreativeErrorCodeInvalidImageResponse:
-			message = creative.DefaultCreativeErrorMessage(code, status)
+		case gatewayimage.ErrorCodeContentPolicyBlocked, gatewayimage.ErrorCodeCopyrightBlocked,
+			gatewayimage.ErrorCodeModelNoImage, gatewayimage.ErrorCodeUnsupportedImage,
+			gatewayimage.ErrorCodeInvalidParams, gatewayimage.ErrorCodeImageResponseTooLarge,
+			gatewayimage.ErrorCodeImageOutputTooLarge, gatewayimage.ErrorCodeInvalidImageResponse:
+			message = gatewayimage.DefaultErrorMessage(code, status)
 		}
 	}
 	if client == protocol.ProtocolGeminiGenerateContent {

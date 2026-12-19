@@ -11,6 +11,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
@@ -49,8 +50,6 @@ const (
 	creativeTransientCleanupInterval = 5 * time.Minute  // terminal byte cleanup interval
 	creativeTransientCleanupAge      = 10 * time.Minute // minimum terminal cleanup age
 	creativeTransientCleanupLimit    = 100              // maximum terminal cleanup rows
-
-	maxCreativeErrorMessageChars = 500 // maximum public message runes
 )
 
 // ErrCreativeSettlementProviderMissing rejects settlement when the run lacks a
@@ -77,10 +76,9 @@ type Results struct {
 	// TransientTTL supplies metadata deadlines and Redis output lifetimes through
 	// CreativeDelivery. Application wiring configures a positive duration for both.
 	TransientTTL time.Duration // generated image retention duration
-	// RecordUsage submits the completed image usage row when configured. Its void
-	// callback provides no persistence confirmation, so Results cannot retry a
-	// rejected row using a returned storage error.
-	RecordUsage func(context.Context, *usage.UsageLog)
+	// RecordUsage submits the completed image usage row when configured. Returning
+	// an error keeps settlement retryable so usage_logs rows are not silently lost.
+	RecordUsage func(context.Context, *usage.UsageLog) error
 	// ResolveActualBaseCost optionally computes the unmultiplied base USD amount
 	// for a completed token-priced run before RecordProviderOutcome persists it.
 	ResolveActualBaseCost func(ctx context.Context, run *CreativeRun, upstreamModel, serviceTier, thinkingLevel string, usage CreativeTokenUsage, outputCount int) (float64, bool)
@@ -110,25 +108,7 @@ func (s *Results) warn(event string, values ...any) {
 // returns, and tabs remain; callers remove sensitive information before using
 // this formatting helper.
 func SanitizeCreativeMessage(message string) string {
-	message = strings.TrimSpace(message)
-	message = strings.Map(func(r rune) rune {
-		if r == '\n' || r == '\r' || r == '\t' || (r >= 0x20 && r != 0x7f) {
-			return r
-		}
-		return ' '
-	}, message)
-	if !utf8.ValidString(message) {
-		message = strings.ToValidUTF8(message, "?")
-	}
-	runes := []rune(message)
-	if len(runes) > maxCreativeErrorMessageChars {
-		// Limit after rune conversion so the public message cannot end inside a
-		// UTF-8 encoding sequence; the retained prefix still contains
-		// any supplied
-		// secrets because this helper performs formatting rather than redaction.
-		message = string(runes[:maxCreativeErrorMessageChars])
-	}
-	return message
+	return gatewayimage.SanitizeMessage(message)
 }
 
 // firstAllocatedSubscriptionID returns a copied identifier from the first
@@ -569,15 +549,17 @@ func (s *Results) SettleRun(ctx context.Context, runID string) error {
 	if outcomes == nil {
 		return errors.New("creative platform outcome store is not configured")
 	}
+	// Persist usage before advancing to the terminal state so a usage-log write
+	// failure keeps the run retryable through the settlement path. Both capture
+	// and usage logging deduplicate on their run-scoped billing keys.
+	if err := s.RecordCreativeUsageLog(ctx, run, actualCost, successCount, billingResult, s.now(), outputs...); err != nil {
+		return err
+	}
 	if err := outcomes.CompleteProviderOutcome(ctx, runID, actualCost, lost, s.now()); err != nil {
 		if !errors.Is(err, ErrCreativeInvalidTransition) {
 			return err
 		}
 	}
-	// The completion implementation can retain cancelled status for recorded
-	// provider work. Submit its usage after completion handling so that in-flight
-	// cancellation does not erase the observed image count and captured cost.
-	s.RecordCreativeUsageLog(ctx, run, actualCost, successCount, billingResult, s.now(), outputs...)
 	return nil
 }
 
@@ -620,7 +602,13 @@ func (s *Results) ReleaseRun(ctx context.Context, runID string) error {
 	if target == "" {
 		target = CreativeRunStatusFailed
 	}
-	if err := s.Repo.TransitionCreativeRunStatus(ctx, runID, target, CreativeRunTransitionOptions{}); err != nil && !errors.Is(err, ErrCreativeInvalidTransition) {
+	clearIdempotency := run.IdempotencyKey != nil &&
+		run.ProviderResultRecordedAt == nil &&
+		run.ProvisioningPhase != CreativeProvisioningPhaseEnqueued &&
+		run.ProvisioningPhase != CreativeProvisioningPhaseComplete
+	if err := s.Repo.TransitionCreativeRunStatus(ctx, runID, target, CreativeRunTransitionOptions{
+		ClearIdempotencyKey: clearIdempotency,
+	}); err != nil && !errors.Is(err, ErrCreativeInvalidTransition) {
 		return err
 	}
 	s.InvalidateCreativeAuthCache(ctx, run.UserID)
@@ -777,9 +765,9 @@ func (s *Results) MarkResultLost(ctx context.Context, runID string) error {
 // completion transactions, so this method does not report whether storage
 // accepted it. GroupID points into the supplied run; callers keep that field
 // stable while a callback retaining the row still consumes it.
-func (s *Results) RecordCreativeUsageLog(ctx context.Context, run *CreativeRun, actualCost float64, successCount int, billingResult *billing.TaskFundsResult, createdAt time.Time, outputs ...*CreativeRunOutput) {
+func (s *Results) RecordCreativeUsageLog(ctx context.Context, run *CreativeRun, actualCost float64, successCount int, billingResult *billing.TaskFundsResult, createdAt time.Time, outputs ...*CreativeRunOutput) error {
 	if s == nil || s.RecordUsage == nil || run == nil || run.ProviderID == nil || successCount <= 0 {
-		return
+		return nil
 	}
 	billingMode := NormalizeCreativePricingMode(run.PricingMode)
 	outputSizes := make([]string, 0, len(outputs))
@@ -936,7 +924,7 @@ func (s *Results) RecordCreativeUsageLog(ctx context.Context, run *CreativeRun, 
 	if s.EnrichUsageLog != nil {
 		s.EnrichUsageLog(ctx, run, usageLog)
 	}
-	s.RecordUsage(ctx, usageLog)
+	return s.RecordUsage(ctx, usageLog)
 }
 
 // TruncateCreativeUTF8Bytes sanitizes invalid UTF-8 sequences and bounds s to

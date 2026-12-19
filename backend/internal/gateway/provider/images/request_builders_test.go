@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
-	"github.com/TokenFlux/TokenRouter/internal/creative"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
@@ -24,7 +23,7 @@ import (
 // request_builders_test.go checks that creative inputs reach each provider
 // through the same IR preparation used by cross-protocol image requests.
 
-func prepareCreative(t *testing.T, platform string, run creative.CreativeRun, payload creative.CreativeRunPayload, model string, media ...*modelcatalog.MediaCapabilities) imageAttempt {
+func prepareCreative(t *testing.T, platform string, run gatewayimage.Task, payload gatewayimage.TaskPayload, model string, media ...*modelcatalog.MediaCapabilities) imageAttempt {
 	t.Helper()
 	target := gatewayprovider.NewExecutionProvider(&provider.Record{Platform: platform, Type: capability.ProviderTypeAPIKey})
 	if len(media) > 0 {
@@ -43,12 +42,12 @@ func prepareCreative(t *testing.T, platform string, run creative.CreativeRun, pa
 // response_format fields serialize without lossy aspect-ratio remapping.
 func TestBuildOpenAIRequestPreservesNativeDimensionsCompressionStyleAndFidelity(t *testing.T) {
 	compression := 82
-	genRun := creative.CreativeRun{
-		Operation:        creative.CreativeOperationGenerate,
+	genRun := gatewayimage.Task{
+		Operation:        gatewayimage.OperationGenerate,
 		ImageSize:        "1920x1088",
 		ResponseMIMEType: "image/webp",
 	}
-	genPayload := creative.CreativeRunPayload{
+	genPayload := gatewayimage.TaskPayload{
 		Prompt:            "studio product render",
 		ImageSize:         "1920x1088",
 		OutputFormat:      "webp",
@@ -68,11 +67,11 @@ func TestBuildOpenAIRequestPreservesNativeDimensionsCompressionStyleAndFidelity(
 	require.Equal(t, "opaque", gjson.GetBytes(body, "background").String())
 	require.False(t, gjson.GetBytes(body, "response_format").Exists())
 
-	dalleRun := creative.CreativeRun{
-		Operation: creative.CreativeOperationGenerate,
+	dalleRun := gatewayimage.Task{
+		Operation: gatewayimage.OperationGenerate,
 		ImageSize: "1792x1024",
 	}
-	dallePayload := creative.CreativeRunPayload{
+	dallePayload := gatewayimage.TaskPayload{
 		Prompt:     "watercolor mountains",
 		Quality:    "hd",
 		Complexity: "low",
@@ -85,21 +84,21 @@ func TestBuildOpenAIRequestPreservesNativeDimensionsCompressionStyleAndFidelity(
 	require.False(t, gjson.GetBytes(dalleBody, "complexity").Exists())
 	require.False(t, gjson.GetBytes(dalleBody, "output_format").Exists())
 
-	editRun := creative.CreativeRun{
-		Operation:        creative.CreativeOperationInpaint,
+	editRun := gatewayimage.Task{
+		Operation:        gatewayimage.OperationInpaint,
 		ImageSize:        "auto",
 		ResponseMIMEType: "image/jpeg",
 	}
 	jpegComp := 90
-	editPayload := creative.CreativeRunPayload{
+	editPayload := gatewayimage.TaskPayload{
 		Prompt:            "replace background sky",
 		ImageSize:         "auto",
 		OutputFormat:      "jpeg",
 		OutputCompression: &jpegComp,
 		Complexity:        "medium",
 		InputFidelity:     "high",
-		Sources:           []creative.CreativeInputImage{{Bytes: []byte("src"), Mime: "image/png"}},
-		Mask:              &creative.CreativeInputImage{Bytes: []byte("msk"), Mime: "image/png"},
+		Sources:           []gatewayimage.InputImage{{Bytes: []byte("src"), Mime: "image/png"}},
+		Mask:              &gatewayimage.InputImage{Bytes: []byte("msk"), Mime: "image/png"},
 	}
 	edit := prepareCreative(t, capability.PlatformOpenAI, editRun, editPayload, "gpt-image-1.5")
 	mpBody, mpType := edit.body, edit.contentType
@@ -136,8 +135,8 @@ func TestBuildOpenAIRequestPreservesNativeDimensionsCompressionStyleAndFidelity(
 
 func TestPrepareCreativeGeminiAndGrokRequests(t *testing.T) {
 	geminiReq := prepareCreative(t, capability.PlatformGemini,
-		creative.CreativeRun{Operation: creative.CreativeOperationGenerate, ImageSize: "1536x1024"},
-		creative.CreativeRunPayload{Prompt: "sunset over lake", Background: "auto", ThinkingLevel: "medium"},
+		gatewayimage.Task{Operation: gatewayimage.OperationGenerate, ImageSize: "1536x1024"},
+		gatewayimage.TaskPayload{Prompt: "sunset over lake", Background: "auto", ThinkingLevel: "medium"},
 		"gemini-image",
 	)
 	config := gjson.GetBytes(geminiReq.body, "generationConfig")
@@ -148,8 +147,8 @@ func TestPrepareCreativeGeminiAndGrokRequests(t *testing.T) {
 	require.Equal(t, "false", config.Get("thinkingConfig.includeThoughts").Raw)
 
 	banana3Req := prepareCreative(t, capability.PlatformGemini,
-		creative.CreativeRun{Operation: creative.CreativeOperationGenerate, ImageSize: "8K", AspectRatio: "16:9"},
-		creative.CreativeRunPayload{Prompt: "transparent mascot", Background: "transparent", ThinkingLevel: "high"},
+		gatewayimage.Task{Operation: gatewayimage.OperationGenerate, ImageSize: "8K", AspectRatio: "16:9"},
+		gatewayimage.TaskPayload{Prompt: "transparent mascot", Background: "transparent", ThinkingLevel: "high"},
 		"gemini-image",
 	)
 	config = gjson.GetBytes(banana3Req.body, "generationConfig.imageConfig")
@@ -158,11 +157,11 @@ func TestPrepareCreativeGeminiAndGrokRequests(t *testing.T) {
 	require.Equal(t, "TRANSPARENT", config.Get("background").String())
 
 	grok := prepareCreative(t, capability.PlatformGrok,
-		creative.CreativeRun{Operation: creative.CreativeOperationEdit, ImageSize: "2K", AspectRatio: "16:9"},
-		creative.CreativeRunPayload{
+		gatewayimage.Task{Operation: gatewayimage.OperationEdit, ImageSize: "2K", AspectRatio: "16:9"},
+		gatewayimage.TaskPayload{
 			Prompt:  "stylize",
 			Quality: "medium",
-			Sources: []creative.CreativeInputImage{
+			Sources: []gatewayimage.InputImage{
 				{Bytes: []byte("a"), Mime: "image/png"},
 				{Bytes: []byte("b"), Mime: "image/jpeg"},
 			},
@@ -219,8 +218,8 @@ func TestResolveOpenAIWireSizePrefersMediaCapabilities(t *testing.T) {
 	)
 
 	body := prepareCreative(t, capability.PlatformOpenAI,
-		creative.CreativeRun{Operation: creative.CreativeOperationGenerate, ImageSize: "4K", AspectRatio: "16:9"},
-		creative.CreativeRunPayload{Prompt: "panorama"},
+		gatewayimage.Task{Operation: gatewayimage.OperationGenerate, ImageSize: "4K", AspectRatio: "16:9"},
+		gatewayimage.TaskPayload{Prompt: "panorama"},
 		"custom-image-alias",
 		&modelcatalog.MediaCapabilities{ImageSizeMode: &customMode},
 	).body
@@ -229,8 +228,8 @@ func TestResolveOpenAIWireSizePrefersMediaCapabilities(t *testing.T) {
 	// Legacy DALL-E reference_model aliases with empty OutputFormats and false
 	// OutputCompression emit response_format="b64_json" instead of output_format.
 	legacyBody := prepareCreative(t, capability.PlatformOpenAI,
-		creative.CreativeRun{Operation: creative.CreativeOperationGenerate, ImageSize: "1024x1024"},
-		creative.CreativeRunPayload{Prompt: "vintage poster", Style: "vivid"},
+		gatewayimage.Task{Operation: gatewayimage.OperationGenerate, ImageSize: "1024x1024"},
+		gatewayimage.TaskPayload{Prompt: "vintage poster", Style: "vivid"},
 		"custom-dalle3-alias",
 		&modelcatalog.MediaCapabilities{
 			ImageSizeMode:     &presetMode,
@@ -244,8 +243,8 @@ func TestResolveOpenAIWireSizePrefersMediaCapabilities(t *testing.T) {
 }
 
 func TestPrepareRequestReusesBorrowedIRAndPreservesUnsupportedOptionsOnRetry(t *testing.T) {
-	original := gatewayimage.ConstructIR(creative.CreativeRun{Operation: "edit", ImageSize: "8K", AspectRatio: "21:9"}, creative.CreativeRunPayload{
-		Prompt: "edit this", Quality: "high", Sources: []creative.CreativeInputImage{{Mime: "image/png", Bytes: []byte("abc")}},
+	original := gatewayimage.ConstructIR(gatewayimage.Task{Operation: "edit", ImageSize: "8K", AspectRatio: "21:9"}, gatewayimage.TaskPayload{
+		Prompt: "edit this", Quality: "high", Sources: []gatewayimage.InputImage{{Mime: "image/png", Bytes: []byte("abc")}},
 	})
 	target := gatewayprovider.NewExecutionProvider(&provider.Record{Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey})
 	target.Capabilities = &modelrules.Resolution{Target: modelrules.Target{Model: "gemini-image"}, Attributes: modelcatalog.Attributes{Media: &modelcatalog.MediaCapabilities{
@@ -271,16 +270,16 @@ func TestPrepareRequestProjectsLegalGeometry(t *testing.T) {
 	require.Equal(t, "2048x1152", ResolveOpenAIWireSize("2K", "16:9", "alias", preset))
 	require.Equal(t, "1024x576", ResolveOpenAIWireSize("1K", "16:9", "alias", preset))
 	require.Equal(t, "3840x2160", ResolveOpenAIWireSize("8K", "16:9", "gpt-image-2"))
-	sent := prepareCreative(t, capability.PlatformGrok, creative.CreativeRun{Operation: "generate", ImageSize: "1.5K"},
-		creative.CreativeRunPayload{Prompt: "gradient", Quality: "medium"}, "grok-imagine-image-2.0")
+	sent := prepareCreative(t, capability.PlatformGrok, gatewayimage.Task{Operation: "generate", ImageSize: "1.5K"},
+		gatewayimage.TaskPayload{Prompt: "gradient", Quality: "medium"}, "grok-imagine-image-2.0")
 	require.Equal(t, "1.5K", sent.fixedTier)
 	require.Equal(t, "1.5k", gjson.GetBytes(sent.body, "resolution").String())
 	require.Equal(t, sent.quality, gjson.GetBytes(sent.body, "quality").String())
 }
 
 func TestConstructIROAuthAndStreamingEdit(t *testing.T) {
-	req := gatewayimage.ConstructIR(creative.CreativeRun{Model: "alias", Operation: "edit", ImageSize: "1K"},
-		creative.CreativeRunPayload{Prompt: "edit", Sources: []creative.CreativeInputImage{{Mime: "image/jpeg", Bytes: []byte("abc")}}})
+	req := gatewayimage.ConstructIR(gatewayimage.Task{Model: "alias", Operation: "edit", ImageSize: "1K"},
+		gatewayimage.TaskPayload{Prompt: "edit", Sources: []gatewayimage.InputImage{{Mime: "image/jpeg", Bytes: []byte("abc")}}})
 
 	oauth := gatewayprovider.NewExecutionProvider(&provider.Record{
 		Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth,

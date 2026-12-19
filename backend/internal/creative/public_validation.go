@@ -370,7 +370,9 @@ func (s *Public) ValidateCreateParams(ctx context.Context, userID int64, params 
 	if totalBytes > 0 && int64(totalBytes) > s.MaxTotalInputBytes() {
 		return nil, ErrCreativeInputTooLarge
 	}
-	if route.Platform == PlatformGemini {
+	mayUseGemini := route.Platform == PlatformGemini ||
+		(route.Platform == "" && operation != CreativeOperationInpaint && format != "gif" && slices.Contains(route.OperationPlatforms[operation], PlatformGemini))
+	if mayUseGemini {
 		encodedBytes := base64.StdEncoding.EncodedLen(len([]byte(prompt)))
 		for _, source := range sources {
 			encodedBytes += base64.StdEncoding.EncodedLen(len(source.Bytes))

@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
-	"github.com/TokenFlux/TokenRouter/internal/creative"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -139,7 +139,7 @@ func projectImageOptions(req *ir.Request, route convert.Route, attributes modelc
 		o.Size, o.AspectRatio = normalizeGeminiGeometry(size, ratio)
 		if media != nil {
 			o.Size = nearestTier(o.Size, media.ImageSizes)
-			if w, h, ok := creative.ParsePixelDimensions(size); ok && (ratio == "" || ratio == "auto") && len(media.AspectRatios) > 0 {
+			if w, h, ok := gatewayimage.ParsePixelDimensions(size); ok && (ratio == "" || ratio == "auto") && len(media.AspectRatios) > 0 {
 				o.AspectRatio = fmt.Sprintf("%d:%d", w, h)
 			}
 			o.AspectRatio = nearestAspect(o.AspectRatio, media.AspectRatios)
@@ -227,16 +227,16 @@ func ResolveOpenAIWireSize(imageSize, aspectRatio string, upstreamModel string, 
 	if len(mediaCaps) > 0 {
 		media = mediaCaps[0]
 	}
-	mode := creative.EffectiveMediaSizeMode(media)
+	mode := gatewayimage.EffectiveMediaSizeMode(media)
 	if strings.EqualFold(trimmed, "auto") {
-		if mode == modelcatalog.ImageSizeModeResolutionAndAspect || creative.ExecutionRouteSupportsImageSize(media, "auto") {
+		if mode == modelcatalog.ImageSizeModeResolutionAndAspect || gatewayimage.ExecutionRouteSupportsImageSize(media, "auto") {
 			return "auto"
 		}
 		trimmed = "1K"
 	}
-	if w, h, ok := creative.ParsePixelDimensions(trimmed); ok {
-		pixels := creative.FormatPixelDimensions(w, h)
-		if mode == modelcatalog.ImageSizeModeResolutionAndAspect || creative.ExecutionRouteSupportsImageSize(media, pixels) {
+	if w, h, ok := gatewayimage.ParsePixelDimensions(trimmed); ok {
+		pixels := gatewayimage.FormatPixelDimensions(w, h)
+		if mode == modelcatalog.ImageSizeModeResolutionAndAspect || gatewayimage.ExecutionRouteSupportsImageSize(media, pixels) {
 			return pixels
 		}
 		ratio = fmt.Sprintf("%d:%d", w, h)
@@ -245,7 +245,7 @@ func ResolveOpenAIWireSize(imageSize, aspectRatio string, upstreamModel string, 
 		switch mode {
 		case modelcatalog.ImageSizeModeCustomDimensions:
 			size := resolveGPTImage2FallbackSize(trimmed, ratio)
-			if creative.ExecutionRouteSupportsImageSize(media, size) {
+			if gatewayimage.ExecutionRouteSupportsImageSize(media, size) {
 				return size
 			}
 			return nearestPixelPreset(media, trimmed, ratio)
@@ -273,9 +273,9 @@ func ResolveOpenAIWireSize(imageSize, aspectRatio string, upstreamModel string, 
 		w, h, _ := parseAspectRatioPair(ratio)
 		switch {
 		case w > h:
-			return creative.FormatPixelDimensions(longEdge, 1024)
+			return gatewayimage.FormatPixelDimensions(longEdge, 1024)
 		case w < h:
-			return creative.FormatPixelDimensions(1024, longEdge)
+			return gatewayimage.FormatPixelDimensions(1024, longEdge)
 		default:
 			return "1024x1024"
 		}
@@ -314,25 +314,25 @@ func nearestPixelPreset(media *modelcatalog.MediaCapabilities, size, ratio strin
 	if !ok {
 		rw, rh = 1, 1
 	}
-	w, h, ok := creative.ParsePixelDimensions(size)
+	w, h, ok := gatewayimage.ParsePixelDimensions(size)
 	if !ok {
-		w, h, _ = creative.ParsePixelDimensions(resolveProportionalTierSize(size, ratio))
+		w, h, _ = gatewayimage.ParsePixelDimensions(resolveProportionalTierSize(size, ratio))
 	}
 	var selected string
 	bestShape, bestSize := math.Inf(1), math.Inf(1)
 	for _, preset := range media.ImageSizes {
-		pw, ph, valid := creative.ParsePixelDimensions(preset)
-		if !valid || creative.ValidateCustomDimensions(pw, ph, media.CustomSize) != nil {
+		pw, ph, valid := gatewayimage.ParsePixelDimensions(preset)
+		if !valid || gatewayimage.ValidateCustomDimensions(pw, ph, media.CustomSize) != nil {
 			continue
 		}
 		shape := math.Abs(math.Log(float64(pw) / float64(ph) / (rw / rh)))
 		distance := math.Abs(float64(max(pw, ph)) - float64(max(w, h)))
 		if shape < bestShape || shape == bestShape && distance < bestSize {
-			selected = creative.FormatPixelDimensions(pw, ph)
+			selected = gatewayimage.FormatPixelDimensions(pw, ph)
 			bestShape, bestSize = shape, distance
 		}
 	}
-	if selected == "" && creative.ExecutionRouteSupportsImageSize(media, "auto") {
+	if selected == "" && gatewayimage.ExecutionRouteSupportsImageSize(media, "auto") {
 		return "auto"
 	}
 	return selected
@@ -472,7 +472,7 @@ func normalizeGeminiGeometry(imageSize, aspectRatio string) (string, string) {
 	if strings.EqualFold(ratio, "auto") {
 		ratio = ""
 	}
-	w, h, ok := creative.ParsePixelDimensions(trimmed)
+	w, h, ok := gatewayimage.ParsePixelDimensions(trimmed)
 	if !ok {
 		return trimmed, ratio
 	}

@@ -161,19 +161,19 @@ internal/upstream/openai`},
 		"internal/config": {Production: `internal/config/... internal/identity/authconfig internal/protocol internal/scheduler/policy
 internal/server/clientip/policy internal/server/httpconfig`, Tests: ""},
 		"internal/creative": {Production: `internal/provider/modelrules internal/server/adminapi internal/modelcatalog ent/... internal/provider internal/provider/provider internal/billing internal/billing/pricing
-internal/creative/... internal/identity/httpapi/authctx internal/infra/postgres/... internal/infra/redis/... internal/infra/telemetry/... internal/pkg/
+internal/creative/... internal/gateway/image internal/identity/httpapi/authctx internal/infra/postgres/... internal/infra/redis/... internal/infra/telemetry/... internal/pkg/
 internal/protocol internal/protocol/gemini internal/routing internal/routing/capability internal/routing/modelmap
 internal/scheduler internal/server/httpx internal/settings internal/upstream
 internal/upstream/gemini internal/upstream/grok internal/upstream/openai internal/usage`, Tests: `internal/modelcatalog/testkit internal/apikey internal/billing/testkit internal/config
-internal/gateway/completion internal/gateway/image internal/gateway/provider/modelidentity
+internal/gateway/completion internal/gateway/provider/modelidentity
 internal/identity internal/infra/telemetry/... internal/moderation internal/routing/capability
 internal/testutil/assertion`},
 		"internal/egress": {Production: `internal/server/adminapi ent/... internal/provider/transfer internal/egress/... internal/idempotency/httpapi
 internal/infra/httpclient/... internal/infra/postgres/... internal/infra/telemetry/... internal/pkg/
 internal/server/httpx`, Tests: "internal/billing"},
 		"internal/gateway": {Production: `internal/provider/modelrules internal/provider/qodermodel internal/server/adminapi internal/modelcatalog internal/modelcatalog/testkit ent/... internal/provider internal/provider/provider internal/apikey internal/apikey/httpapi
-internal/billing internal/billing/pricing internal/billing/testkit internal/creative
-internal/creative/provider internal/egress internal/egress/provider internal/gateway/...
+internal/billing internal/billing/pricing internal/billing/testkit
+internal/egress internal/egress/provider internal/gateway/...
 internal/identity internal/identity/httpapi/authctx internal/infra/httpclient/...
 internal/infra/telemetry/... internal/infra/timingwheel/... internal/moderation internal/ops
 internal/pkg/ internal/protocol internal/protocol/anthropic

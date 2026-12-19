@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
@@ -351,6 +352,9 @@ type CreativeRunTransitionOptions struct {
 	ErrorCode           *string // optional public failure classification
 	ErrorMessage        *string // optional formatted public failure text
 	ReleaseTargetStatus string  // terminal target after funds release
+	// ClearIdempotencyKey removes the stored idempotency_key so a pre-enqueue
+	// failure does not block clients retrying with the same Idempotency-Key.
+	ClearIdempotencyKey bool // clear idempotency_key on transition
 	// Now overrides the transition clock when supplied. A nil value lets the
 	// persistence implementation use system time for state and event timestamps.
 	Now *time.Time // optional transition clock value
@@ -550,62 +554,11 @@ type CreativeRunRepository interface {
 	SetCreativeRunReconcileError(ctx context.Context, runID, message string, next time.Time) error
 }
 
-// CreativeRunPayload stores plaintext execution input temporarily with
-// references to separately stored media. Sources and Mask are excluded from
-// JSON and rebuilt by the worker before provider execution.
-type CreativeRunPayload struct {
-	FrameCount      int `json:"frame_count,omitempty"`       // requested animation frame count
-	FrameDurationMS int `json:"frame_duration_ms,omitempty"` // milliseconds per animation frame
+// CreativeRunPayload aliases the shared gateway/image transient payload contract.
+type CreativeRunPayload = gatewayimage.TaskPayload
 
-	// SourceCount and HasMask identify separate input keys used to reconstruct
-	// Sources and Mask for execution. Prompt remains plaintext here only for the
-	// transient lifetime; persistent task metadata stores its digest.
-	RunID       string `json:"run_id"`       // public creative task identifier
-	UserID      int64  `json:"user_id"`      // authenticated task owner identifier
-	GroupID     int64  `json:"group_id"`     // saved target group identifier
-	APIKeyID    int64  `json:"api_key_id"`   // managed execution Key identifier
-	Model       string `json:"model"`        // normalized public request model
-	Operation   string `json:"operation"`    // creative image operation name
-	Prompt      string `json:"prompt"`       // trimmed plaintext execution prompt
-	ImageSize   string `json:"image_size"`   // selected image size tier
-	AspectRatio string `json:"aspect_ratio"` // selected image aspect ratio
-	// selected image background option
-	Background string `json:"background,omitempty"`
-	// selected image reasoning option
-	ThinkingLevel string `json:"thinking_level,omitempty"`
-	// selected image quality option
-	Quality string `json:"quality,omitempty"`
-	// OutputFormat, OutputCompression, Complexity, Style, and InputFidelity carry
-	// model-native protocol controls validated at submission time; omitted fields
-	// stay unset.
-	OutputFormat      string `json:"output_format,omitempty"`      // requested output format token
-	OutputCompression *int   `json:"output_compression,omitempty"` // JPEG or WebP compression 0..100
-	Complexity        string `json:"complexity,omitempty"`         // requested scene planning complexity level
-	Style             string `json:"style,omitempty"`              // requested image style option
-	InputFidelity     string `json:"input_fidelity,omitempty"`     // reference image fidelity level
-	// separately stored input image count
-	SourceCount int  `json:"source_count"`
-	HasMask     bool `json:"has_mask"` // separately stored mask presence flag
-	// SHA-256 normalized request digest
-	RequestFingerprint string `json:"request_fingerprint"`
-
-	// Sources and Mask retain reconstructed transient byte storage during execution.
-	// Worker Process fills these values after loading the SourceCount input keys
-	// and optional HasMask key, then provider builders read the retained bytes.
-	// loaded execution source image values
-	Sources []CreativeInputImage `json:"-"`
-	Mask    *CreativeInputImage  `json:"-"` // optional loaded mask image value
-}
-
-// CreativeInputImage pairs caller-owned image bytes with the MIME label used
-// by provider request builders.
-type CreativeInputImage struct {
-	// Bytes remains caller-owned through normalization, which retains the same
-	// storage. Keep it stable until request construction and transient saving
-	// finish reading the image.
-	Bytes []byte // caller supplied image byte buffer
-	Mime  string // source image MIME label
-}
+// CreativeInputImage aliases the shared gateway/image input image contract.
+type CreativeInputImage = gatewayimage.InputImage
 
 // CreateCreativeRunParamsPublic supplies user-submitted fields and uploaded
 // media for creative task validation.
@@ -788,6 +741,26 @@ type CreativeCapabilitiesResponse struct {
 type CreativeListRunsResponse struct {
 	Data    []*CreativeRunPublic `json:"data"`     // returned public task metadata
 	HasMore bool                 `json:"has_more"` // page filled selected limit flag
+}
+
+// Task projects the execution metadata subset shared with gateway/image.
+func (r CreativeRun) Task() gatewayimage.Task {
+	return gatewayimage.Task{
+		RunID:                r.RunID,
+		UserID:               r.UserID,
+		GroupID:              r.GroupID,
+		APIKeyID:             r.APIKeyID,
+		Platform:             r.Platform,
+		Model:                r.Model,
+		RequestedModel:       r.RequestedModel,
+		Operation:            r.Operation,
+		RequestedOutputCount: r.RequestedOutputCount,
+		ImageSize:            r.ImageSize,
+		AspectRatio:          r.AspectRatio,
+		ResponseMIMEType:     r.ResponseMIMEType,
+		FrameCount:           r.FrameCount,
+		FrameDurationMS:      r.FrameDurationMS,
+	}
 }
 
 // NormalizeCreativeWorkspaceID returns the canonical lowercase form of a
@@ -1034,16 +1007,5 @@ func CreativeStringPtr(v string) *string {
 // MIME. JPEG and JPG map to jpeg, WebP and GIF keep their format, and every other spelling
 // uses png.
 func OutputFormatFromMIME(mime string) string {
-	// Public task metadata uses format names. Normalize JPEG aliases and select
-	// PNG when the saved MIME supplies no recognized JPEG, WebP, or GIF label.
-	switch strings.ToLower(strings.TrimSpace(mime)) {
-	case "image/jpeg", "image/jpg":
-		return "jpeg"
-	case "image/gif":
-		return "gif"
-	case "image/webp":
-		return "webp"
-	default:
-		return "png"
-	}
+	return gatewayimage.OutputFormatFromMIME(mime)
 }

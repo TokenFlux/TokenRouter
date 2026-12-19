@@ -3,7 +3,6 @@ package image
 import (
 	"strings"
 
-	"github.com/TokenFlux/TokenRouter/internal/creative"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 )
@@ -13,8 +12,8 @@ import (
 
 // ConstructIR restores transient references and the saved defaults of queued
 // tasks. Protocol choice and model mapping are deferred until provider selection.
-func ConstructIR(run creative.CreativeRun, payload creative.CreativeRunPayload) *ir.Request {
-	media := func(source creative.CreativeInputImage) *ir.Media {
+func ConstructIR(run Task, payload TaskPayload) *ir.Request {
+	media := func(source InputImage) *ir.Media {
 		return &ir.Media{Type: ir.MediaImage, Source: ir.MediaSourceBytes, MIME: requeststate.FirstNonEmpty(source.Mime, "image/png"), Bytes: source.Bytes}
 	}
 	options := &ir.ImageOptions{
@@ -52,12 +51,12 @@ func ConstructIR(run creative.CreativeRun, payload creative.CreativeRunPayload) 
 
 // ResolveRequestedOutputFormat returns the normalized lowercase output format
 // ("png", "jpeg", "webp", or "gif") from payload or run MIME metadata.
-func ResolveRequestedOutputFormat(run creative.CreativeRun, payload creative.CreativeRunPayload) string {
+func ResolveRequestedOutputFormat(run Task, payload TaskPayload) string {
 	if format := strings.ToLower(strings.TrimSpace(payload.OutputFormat)); format != "" {
 		if format == "jpg" {
 			return "jpeg"
 		}
 		return format
 	}
-	return creative.OutputFormatFromMIME(run.ResponseMIMEType)
+	return OutputFormatFromMIME(run.ResponseMIMEType)
 }

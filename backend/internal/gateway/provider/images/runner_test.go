@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,7 +15,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/creative"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
@@ -23,7 +23,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
@@ -260,17 +262,17 @@ func TestRunnerFailsOverAcrossProvidersAndCapturesTokenUsage(t *testing.T) {
 	}
 
 	initialReleased := 0
-	run := creative.CreativeRun{
+	run := gatewayimage.Task{
 		RunID:            "crun_failover_test",
 		GroupID:          group.ID,
 		UserID:           7,
 		APIKeyID:         9,
 		Model:            "gpt-image-2",
-		Operation:        creative.CreativeOperationGenerate,
+		Operation:        gatewayimage.OperationGenerate,
 		ImageSize:        "1536x1024",
 		ResponseMIMEType: "image/png",
 	}
-	payload := creative.CreativeRunPayload{
+	payload := gatewayimage.TaskPayload{
 		Prompt:    "cozy cabin in snowy forest",
 		ImageSize: "1536x1024",
 	}
@@ -400,11 +402,11 @@ func TestRunnerMixedPlatformFailoverAndContentPolicyScrubbing(t *testing.T) {
 		MaxSwitches:      3,
 	}
 
-	run := creative.CreativeRun{
+	run := gatewayimage.Task{
 		RunID:       "crun_mixed_67",
 		GroupID:     group.ID,
 		Model:       "gemini-3.1-flash-image",
-		Operation:   creative.CreativeOperationGenerate,
+		Operation:   gatewayimage.OperationGenerate,
 		ImageSize:   "1K",
 		AspectRatio: "16:9",
 	}
@@ -416,7 +418,7 @@ func TestRunnerMixedPlatformFailoverAndContentPolicyScrubbing(t *testing.T) {
 		nil,
 		&gatewayprovider.SelectionResult{Provider: openaiRelay, Acquired: true},
 		run,
-		creative.CreativeRunPayload{Prompt: "mountain sunrise", ImageSize: "1K", AspectRatio: "16:9"},
+		gatewayimage.TaskPayload{Prompt: "mountain sunrise", ImageSize: "1K", AspectRatio: "16:9"},
 	)
 	require.NoError(t, err)
 	require.Equal(t, []int64{201, 202}, transport.calls)
@@ -447,13 +449,13 @@ func TestRunnerMixedPlatformFailoverAndContentPolicyScrubbing(t *testing.T) {
 		nil,
 		&gatewayprovider.SelectionResult{Provider: nativeGemini, Acquired: true},
 		run,
-		creative.CreativeRunPayload{Prompt: secretPrompt, ImageSize: "1K", AspectRatio: "16:9"},
+		gatewayimage.TaskPayload{Prompt: secretPrompt, ImageSize: "1K", AspectRatio: "16:9"},
 	)
 	require.Error(t, safetyErr)
 	require.Equal(t, []int64{202}, transport.calls)
-	var upErr *creative.CreativeUpstreamError
+	var upErr *gatewayimage.UpstreamError
 	require.ErrorAs(t, safetyErr, &upErr)
-	require.Equal(t, creative.CreativeErrorCodeContentPolicyBlocked, upErr.Code)
+	require.Equal(t, gatewayimage.ErrorCodeContentPolicyBlocked, upErr.Code)
 	require.False(t, upErr.Retryable)
 	require.NotContains(t, upErr.Message, "sapphire phoenix")
 	require.NotContains(t, upErr.Message, "crystal towers")
@@ -565,15 +567,15 @@ func TestRunnerCapsUnrequestedServiceTierAndStopsAfterPost200GIFDownloadFailure(
 		"gpt-image-2.5",
 		nil,
 		&gatewayprovider.SelectionResult{Provider: p1, Acquired: true},
-		creative.CreativeRun{
+		gatewayimage.Task{
 			RunID:     "crun_tier_cap",
 			GroupID:   77,
 			Platform:  capability.PlatformOpenAI,
 			Model:     "gpt-image-2.5",
-			Operation: creative.CreativeOperationGenerate,
+			Operation: gatewayimage.OperationGenerate,
 			ImageSize: "1024x1024",
 		},
-		creative.CreativeRunPayload{Prompt: "wooden chair", ImageSize: "1024x1024"},
+		gatewayimage.TaskPayload{Prompt: "wooden chair", ImageSize: "1024x1024"},
 	)
 	require.NoError(t, err)
 	require.Empty(t, res.ServiceTier, "unrequested priority tier must not propagate to creative settlement")
@@ -588,18 +590,18 @@ func TestRunnerCapsUnrequestedServiceTierAndStopsAfterPost200GIFDownloadFailure(
 		"gpt-image-2.6-flare",
 		nil,
 		&gatewayprovider.SelectionResult{Provider: p1, Acquired: true},
-		creative.CreativeRun{
+		gatewayimage.Task{
 			RunID:            "crun_gif_post200",
 			GroupID:          77,
 			Platform:         capability.PlatformOpenAI,
 			Model:            "gpt-image-2.6-flare",
-			Operation:        creative.CreativeOperationGenerate,
+			Operation:        gatewayimage.OperationGenerate,
 			ImageSize:        "1024x1024",
 			FrameCount:       4,
 			FrameDurationMS:  250,
 			ResponseMIMEType: "image/gif",
 		},
-		creative.CreativeRunPayload{
+		gatewayimage.TaskPayload{
 			Prompt:          "spinning coin",
 			ImageSize:       "1024x1024",
 			OutputFormat:    "gif",
@@ -609,9 +611,9 @@ func TestRunnerCapsUnrequestedServiceTierAndStopsAfterPost200GIFDownloadFailure(
 	)
 	require.Error(t, gifErr)
 	require.Equal(t, []int64{301}, transport.calls)
-	var upErr *creative.CreativeUpstreamError
+	var upErr *gatewayimage.UpstreamError
 	require.ErrorAs(t, gifErr, &upErr)
-	require.Equal(t, creative.CreativeErrorCodeInvalidImageOutput, upErr.Code)
+	require.Equal(t, gatewayimage.ErrorCodeInvalidImageOutput, upErr.Code)
 	require.False(t, upErr.Retryable)
 
 	// Verify input_fidelity="high" on edit skips OAuth candidate 302 during
@@ -633,19 +635,19 @@ func TestRunnerCapsUnrequestedServiceTierAndStopsAfterPost200GIFDownloadFailure(
 		"gpt-image-1",
 		nil,
 		&gatewayprovider.SelectionResult{Provider: p1, Acquired: true},
-		creative.CreativeRun{
+		gatewayimage.Task{
 			RunID:     "crun_edit_fidelity_failover",
 			GroupID:   77,
 			Platform:  capability.PlatformOpenAI,
 			Model:     "gpt-image-1",
-			Operation: creative.CreativeOperationEdit,
+			Operation: gatewayimage.OperationEdit,
 			ImageSize: "1024x1024",
 		},
-		creative.CreativeRunPayload{
+		gatewayimage.TaskPayload{
 			Prompt:        "sharpen wooden chair",
 			ImageSize:     "1024x1024",
 			InputFidelity: "high",
-			Sources: []creative.CreativeInputImage{
+			Sources: []gatewayimage.InputImage{
 				{Bytes: rawPNG, Mime: "image/png"},
 			},
 		},
@@ -665,15 +667,15 @@ func TestRunnerCapsUnrequestedServiceTierAndStopsAfterPost200GIFDownloadFailure(
 		"gpt-image-2.6-flare",
 		nil,
 		&gatewayprovider.SelectionResult{Provider: p1, Acquired: true},
-		creative.CreativeRun{
+		gatewayimage.Task{
 			RunID:     "crun_complexity_failover",
 			GroupID:   77,
 			Platform:  capability.PlatformOpenAI,
 			Model:     "gpt-image-2.6-flare",
-			Operation: creative.CreativeOperationGenerate,
+			Operation: gatewayimage.OperationGenerate,
 			ImageSize: "1024x1024",
 		},
-		creative.CreativeRunPayload{
+		gatewayimage.TaskPayload{
 			Prompt:     "minimalist icon layout",
 			ImageSize:  "1024x1024",
 			Complexity: "low",
@@ -711,7 +713,7 @@ func TestCreativeImageResultDiagnostics(t *testing.T) {
 				},
 			}}
 			d := Dependencies{Requests: fakeImageRequests{}, Credentials: &providercore.OpenAIExecutionCredentials{}, Transport: tr, ImageLimits: protocol.ImageLimits{OutputBytes: tc.file, ResponseBytes: tc.cap}}
-			req := gatewayimage.ConstructIR(creative.CreativeRun{Model: model, Operation: creative.CreativeOperationGenerate, ImageSize: "8K"}, creative.CreativeRunPayload{Prompt: "sensitive fixture", ImageSize: "8K", AspectRatio: "16:9"})
+			req := gatewayimage.ConstructIR(gatewayimage.Task{Model: model, Operation: gatewayimage.OperationGenerate, ImageSize: "8K"}, gatewayimage.TaskPayload{Prompt: "sensitive fixture", ImageSize: "8K", AspectRatio: "16:9"})
 			diag := d.ExecuteIR(t.Context(), selectedImageTarget(t, target, req, model), req)
 			require.Len(t, tr.calls, 1)
 			require.Nil(t, diag.FailoverErr)
@@ -721,7 +723,7 @@ func TestCreativeImageResultDiagnostics(t *testing.T) {
 				require.Len(t, diag.Response.Parts, 1)
 				return
 			}
-			var result *creative.CreativeUpstreamError
+			var result *gatewayimage.UpstreamError
 			require.ErrorAs(t, diag.TerminalErr, &result)
 			require.Equal(t, tc.code, result.Code)
 			require.Zero(t, diag.ObservedImages)
@@ -743,13 +745,13 @@ func TestPreselectedProviderUsesCurrentGroupPolicy(t *testing.T) {
 		ID: 55, Platform: "openai", Type: "apikey", Status: "active", Schedulable: true,
 		Credentials: map[string]any{"model_mapping": map[string]any{"new-alias": "gpt-image-1", "gpt-image-1": "gpt-image-2"}, "model_whitelist": []string{"gpt-image-1", "gpt-image-2"}},
 	})
-	run := creative.CreativeRun{GroupID: group.ID, Model: "draw", Operation: "generate", ImageSize: "1024x1024"}
+	run := gatewayimage.Task{GroupID: group.ID, Model: "draw", Operation: "generate", ImageSize: "1024x1024"}
 	runner := &Dependencies{Attributes: &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}}
 	for _, allowed := range []bool{false, true} {
 		released := 0
 		s := &runSession{
 			ctx: t.Context(), runner: runner, group: group, groupMappedModel: "new-alias",
-			run: run, request: gatewayimage.ConstructIR(run, creative.CreativeRunPayload{Prompt: "test"}),
+			run: run, request: gatewayimage.ConstructIR(run, gatewayimage.TaskPayload{Prompt: "test"}),
 			initial:       &gatewayprovider.SelectionResult{Provider: target, Acquired: true, ReleaseFunc: func() { released++ }},
 			allowUpstream: func(model string) bool { return allowed && model == "gpt-image-1" },
 		}
@@ -802,4 +804,64 @@ func TestRunSession_GenerationEligibleChecksGrokAndReleasesSlot(t *testing.T) {
 	require.Equal(t, "override_disabled", reason)
 	require.Equal(t, 1, grokReleased)
 	require.Nil(t, grokSession.currentRel)
+}
+
+// TestRunSession_OnBeforeAttemptStopsBeforeExecuteIROnError verifies that
+// ForwardGeneration invokes onBeforeAttempt before calling ExecuteIR and aborts
+// without touching transport when persistence fails.
+func TestRunSession_OnBeforeAttemptStopsBeforeExecuteIROnError(t *testing.T) {
+	transportCalls := 0
+	boom := errors.New("persist provider failed")
+	var gotID int64
+	var gotPlatform string
+	prov := gatewayprovider.NewExecutionProvider(&providercore.Record{ID: 42, Platform: capability.PlatformOpenAI})
+	session := &runSession{
+		runner: &Dependencies{
+			Requests: creativeDownloadRequests{},
+			Transport: &creativeDownloadTransport{
+				do: func(*http.Request, string, int64, int) (*http.Response, error) {
+					transportCalls++
+					return nil, errors.New("should not execute upstream")
+				},
+			},
+		},
+		run:          gatewayimage.Task{GroupID: 1, Model: "gpt-image-2", Operation: gatewayimage.OperationGenerate},
+		request:      &ir.Request{Model: "gpt-image-2", Image: &ir.ImageOptions{Operation: gatewayimage.OperationGenerate}},
+		currentRoute: gatewayimage.OperationRoute{Platform: capability.PlatformOpenAI, Source: protocol.ProtocolImagesGenerations},
+		currentSel:   &gatewayprovider.SelectionResult{Provider: prov},
+		onBeforeAttempt: func(_ context.Context, providerID int64, platform string) error {
+			gotID = providerID
+			gotPlatform = platform
+			return boom
+		},
+	}
+	outcome := session.ForwardGeneration(context.Background(), gatewaygeneration.GenerationSelection{}, nil)
+	require.Equal(t, int64(42), gotID)
+	require.Equal(t, capability.PlatformOpenAI, gotPlatform)
+	require.ErrorIs(t, outcome.Err, boom)
+	require.ErrorIs(t, session.terminalErr, boom)
+	require.True(t, outcome.ImageError)
+	require.True(t, outcome.ImageErrorRetryable)
+	require.Zero(t, transportCalls)
+}
+
+// TestRunSession_InitialAdmittedConsumedWithoutReResolve ensures a pre-admitted
+// selection marked via initialAdmitted is consumed directly without repeating
+// ResolveCreativeTarget or option validation.
+func TestRunSession_InitialAdmittedConsumedWithoutReResolve(t *testing.T) {
+	route := gatewayimage.OperationRoute{Platform: capability.PlatformOpenAI, Source: protocol.ProtocolImagesGenerations}
+	prov := gatewayprovider.NewExecutionProvider(&providercore.Record{ID: 9, Platform: capability.PlatformOpenAI})
+	prov.Capabilities = &modelrules.Resolution{Target: modelrules.Target{Model: "gpt-image-2"}}
+	session := &runSession{
+		initial:         &gatewayprovider.SelectionResult{Provider: prov, Acquired: true},
+		initialAdmitted: true,
+		initialRoute:    route,
+		routes:          []gatewayimage.OperationRoute{route},
+	}
+	_, ok, err := session.SelectGeneration(context.Background(), map[int64]struct{}{})
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, "gpt-image-2", session.currentModel)
+	require.Equal(t, int64(9), session.currentSel.Provider.Record.ID)
+	require.Nil(t, session.initial)
 }

@@ -7,7 +7,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/creative"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -51,6 +50,6 @@ func TestProtocolAuxiliaryModelURLAndIndependentTransports(t *testing.T) {
 		require.False(t, provideradapter.SupportsOpenAIEndpoint(ExecutionProtocolRecord(a), providercore.OpenAIEndpointCapabilityTextGeneration))
 	}
 	group := &routing.Group{AllowedProtocols: []protocolcore.ProtocolID{protocolcore.ProtocolImagesEdits}, ResponsesImagePolicy: "block"}
-	require.Equal(t, []string{creative.CreativeOperationEdit, creative.CreativeOperationInpaint}, creative.OperationsForGroup(group.ResponsesImagePolicy != "" || group.ProtocolFallbacks != nil, group.AllowsClientProtocol)[creative.PlatformOpenAI])
+	require.Equal(t, []string{gatewayimage.OperationEdit, gatewayimage.OperationInpaint}, gatewayimage.OperationsForGroup(group.ResponsesImagePolicy != "" || group.ProtocolFallbacks != nil, group.AllowsClientProtocol)[gatewayimage.PlatformOpenAI])
 	require.Nil(t, ResponsesPolicyGroup(requeststate.WithClientProtocol(context.Background(), protocolcore.ProtocolImagesEdits), group))
 }

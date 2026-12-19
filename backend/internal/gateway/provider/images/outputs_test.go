@@ -15,7 +15,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/creative"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -310,13 +309,13 @@ func TestCompletedImageClosesRetryWindow(t *testing.T) {
 				},
 			}}
 			d := Dependencies{Requests: fakeImageRequests{}, Credentials: &provider.OpenAIExecutionCredentials{}, Transport: tr}
-			req := gatewayimage.ConstructIR(creative.CreativeRun{Operation: "generate", Model: "gpt-image-2"}, creative.CreativeRunPayload{Prompt: "draw"})
+			req := gatewayimage.ConstructIR(gatewayimage.Task{Operation: "generate", Model: "gpt-image-2"}, gatewayimage.TaskPayload{Prompt: "draw"})
 			diag := d.ExecuteIR(t.Context(), selectedImageTarget(t, target, req, req.Model), req)
 			require.Error(t, diag.TerminalErr)
 			require.NoError(t, diag.FailoverErr)
 			require.Equal(t, tc.count, diag.ObservedImages)
 			require.Equal(t, tc.count == 0, diag.Retryable)
-			require.Equal(t, tc.count == 0, creative.IsRetryableCreativeError(diag.TerminalErr))
+			require.Equal(t, tc.count == 0, gatewayimage.IsRetryableError(diag.TerminalErr))
 			require.Nil(t, diag.Response)
 			require.Len(t, tr.calls, 1)
 			if tc.count > 0 {
@@ -339,7 +338,7 @@ func TestConvertedImageIdleBudget(t *testing.T) {
 			},
 		}}
 		d := Dependencies{Requests: fakeImageRequests{}, Credentials: &provider.OpenAIExecutionCredentials{}, Transport: tr, StreamIdleTimeout: time.Second}
-		req := gatewayimage.ConstructIR(creative.CreativeRun{Operation: "generate", Model: "gpt-image-2"}, creative.CreativeRunPayload{Prompt: "draw"})
+		req := gatewayimage.ConstructIR(gatewayimage.Task{Operation: "generate", Model: "gpt-image-2"}, gatewayimage.TaskPayload{Prompt: "draw"})
 		start := time.Now()
 		diag := d.ExecuteIR(t.Context(), selectedImageTarget(t, target, req, req.Model), req)
 		require.Error(t, diag.TerminalErr)

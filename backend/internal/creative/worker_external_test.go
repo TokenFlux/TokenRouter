@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/creative"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	testassert "github.com/TokenFlux/TokenRouter/internal/testutil/assertion"
@@ -331,4 +332,51 @@ func TestCreativeOutputFailureMustNotInferAgain(t *testing.T) {
 	_, err = f.worker.Process(context.Background(), id)
 	require.NoError(t, err)
 	require.Equal(t, 1, f.exec.calls, "platform 已成功，保存输出失败后的恢复不能再次推理")
+}
+
+// TestCreativeWorkerSucceedRunBoundedRetryBudget ensures persistent SucceedRun
+// failures terminate after SucceedRunMaxAttempts instead of looping forever.
+func TestCreativeWorkerSucceedRunBoundedRetryBudget(t *testing.T) {
+	f := newCreativeWorkerFixture()
+	opts := f.worker.Options()
+	opts.SucceedRunMaxAttempts = 3
+	opts.ErrorRetryDelay = time.Millisecond
+	f.worker = newCreativeWorkerFixtureForSources(f.queue, f.repo, f.store, f.exec, f.service, opts, nil)
+
+	id := "crun_succeed_budget"
+	seedCreativeRun(f, id, true)
+	f.repo.recordOutcomeErr = errors.New("db temporarily unavailable")
+	f.exec.result = &creative.CreativeExecuteResult{
+		Outputs:    []creative.CreativeOutput{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}},
+		ProviderID: 55,
+	}
+	res, err := f.worker.Process(context.Background(), id)
+	require.Error(t, err)
+	require.False(t, res.Terminal)
+	require.Equal(t, 3, f.repo.recordOutcomeN)
+}
+
+// TestCreativeWorkerBeforeAttemptPersistsFailoverProvider checks that the
+// worker attaches a BeforeAttempt hook persisting failover provider IDs before
+// Execute returns, without issuing redundant post-Execute writes.
+func TestCreativeWorkerBeforeAttemptPersistsFailoverProvider(t *testing.T) {
+	f := newCreativeWorkerFixture()
+	id := "crun_before_attempt"
+	seedCreativeRun(f, id, true)
+	f.exec.onExecuteCtx = func(ctx context.Context, runID string) {
+		hook := gatewayimage.BeforeAttemptFromContext(ctx)
+		require.NotNil(t, hook)
+		require.NoError(t, hook(ctx, 88, creative.PlatformOpenAI))
+		require.Equal(t, int64(88), *f.repo.runs[runID].ProviderID)
+		require.Equal(t, creative.PlatformOpenAI, f.repo.runs[runID].Platform)
+	}
+	f.exec.result = &creative.CreativeExecuteResult{
+		Outputs:    []creative.CreativeOutput{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}},
+		ProviderID: 88,
+		Platform:   creative.PlatformOpenAI,
+	}
+	res, err := f.worker.Process(context.Background(), id)
+	require.NoError(t, err)
+	require.True(t, res.Terminal)
+	require.Equal(t, 2, f.repo.setProviderN, "initial + BeforeAttempt switch only, no duplicate post-Execute write")
 }

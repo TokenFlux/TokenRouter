@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TokenFlux/TokenRouter/internal/creative"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
@@ -150,9 +150,9 @@ func (diag *AttemptDiagnostics) projectResult(usage *ir.Usage) {
 }
 
 // creativeUsage projects the disjoint receipt only when a task is settled.
-func (diag *AttemptDiagnostics) creativeUsage() creative.CreativeTokenUsage {
+func (diag *AttemptDiagnostics) creativeUsage() gatewayimage.TokenUsage {
 	u := diag.Usage.ToTokenUsage()
-	return creative.CreativeTokenUsage{
+	return gatewayimage.TokenUsage{
 		InputTokens:          u.InputTokens,
 		OutputTokens:         u.OutputTokens,
 		CacheReadTokens:      u.CacheReadInputTokens,

@@ -11,10 +11,12 @@ import (
 	creativeprovider "github.com/TokenFlux/TokenRouter/internal/creative/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/images"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -76,10 +78,11 @@ func provideCreativeExecutor(
 	}
 	if groups != nil {
 		out.Group = func(ctx context.Context, id int64) (*creative.ExecutionGroup, error) {
-			group, err := groups.GetByIDLite(ctx, id)
-			if group == nil {
+			rawGroup, err := groups.GetByIDLite(ctx, id)
+			if rawGroup == nil {
 				return nil, err
 			}
+			group := routing.CloneGroup(rawGroup)
 			value := &creative.ExecutionGroup{
 				RoutingPolicy: group.RoutingPolicy.Clone(),
 				AllowsProtocol: func(source capability.ProtocolID) bool {
@@ -87,19 +90,31 @@ func provideCreativeExecutor(
 				},
 			}
 			value.ConfigureContext = func(ctx context.Context, route creative.OperationRoute, run creative.CreativeRun, mapped string, intent protocol.ImageIntent) context.Context {
-				return images.CreativeRouteContext(ctx, group, route, run, mapped, intent)
+				return images.CreativeRouteContext(ctx, group, route, run.Task(), mapped, intent)
 			}
 			return value, err
 		}
 	}
 
-	project := func(result *gatewayprovider.SelectionResult, err error) (*creative.Selection, error) {
+	project := func(
+		selectCtx context.Context,
+		platform string,
+		result *gatewayprovider.SelectionResult,
+		err error,
+	) (*creative.Selection, error) {
 		if result == nil || result.Provider == nil {
 			return nil, err
 		}
 		value := result.Provider
 		initial := *result
 		initial.ReleaseFunc = images.WrapIdempotentRelease(result.ReleaseFunc)
+		preparedGroup, _ := requeststate.GroupFromContext(selectCtx)
+		attrSession := routing.ModelAttributesFromContext(selectCtx)
+		clientProtocol, _ := requeststate.ClientProtocolFromContext(selectCtx)
+		preparedRoutes, _ := gatewayimage.ExecutionRoutesFromContext(selectCtx)
+		initialRoute := gatewayimage.OperationRoute{Platform: platform, Source: clientProtocol}
+		var resolvedTarget *gatewayprovider.ExecutionProvider
+		var optionsChecked bool
 		sel := &creative.Selection{
 			ProviderID: value.Record.ID,
 			Platform:   value.Record.Platform,
@@ -112,23 +127,38 @@ func provideCreativeExecutor(
 			if err != nil {
 				return modelrules.Resolution{}, err
 			}
+			resolvedTarget = target
 			return *target.Capabilities, nil
+		}
+		sel.CheckOptions = func(_ context.Context, run creative.CreativeRun, payload creative.CreativeRunPayload) bool {
+			if resolvedTarget == nil {
+				return false
+			}
+			irReq := gatewayimage.ConstructIR(run.Task(), payload)
+			if !images.SupportsCreativeOptions(resolvedTarget, run.Platform, irReq.Image) {
+				return false
+			}
+			optionsChecked = true
+			return true
 		}
 		sel.ExecuteAttempt = func(ctx context.Context, run creative.CreativeRun, payload creative.CreativeRunPayload) (*creative.CreativeExecuteResult, error) {
 			if runner == nil {
 				return nil, creative.CreativeNonRetryableError("creative image runner is not configured")
 			}
-			if groups == nil {
-				return nil, creative.CreativeNonRetryableError("creative group reader is not configured")
+			currentGroup := preparedGroup
+			if currentGroup == nil {
+				if groups == nil {
+					return nil, creative.CreativeNonRetryableError("creative group reader is not configured")
+				}
+				rawGroup, groupErr := groups.GetByIDLite(ctx, run.GroupID)
+				if groupErr != nil {
+					return nil, groupErr
+				}
+				if rawGroup == nil {
+					return nil, creative.CreativeNonRetryableError("creative group %d is unavailable", run.GroupID)
+				}
+				currentGroup = routing.CloneGroup(rawGroup)
 			}
-			rawGroup, groupErr := groups.GetByIDLite(ctx, run.GroupID)
-			if groupErr != nil {
-				return nil, groupErr
-			}
-			if rawGroup == nil {
-				return nil, creative.CreativeNonRetryableError("creative group %d is unavailable", run.GroupID)
-			}
-			currentGroup := routing.CloneGroup(rawGroup)
 			if !currentGroup.IsActive() || currentGroup.ClaudeCodeOnly || !currentGroup.AllowImageGeneration {
 				return nil, creative.CreativeNonRetryableError("creative group %d does not permit image generation", run.GroupID)
 			}
@@ -140,8 +170,25 @@ func provideCreativeExecutor(
 				groupMappedModel = strings.TrimSpace(run.Model)
 			}
 			execCtx := ctx
+			if attrSession != nil && routing.ModelAttributesFromContext(execCtx) == nil {
+				execCtx = attrSession.WithContext(execCtx)
+			}
 			if run.RunID != "" && telemetry.RequestIDValue(execCtx) == "" {
 				execCtx = context.WithValue(execCtx, telemetry.RequestID, run.RunID)
+			}
+			attemptInitial := initial
+			if resolvedTarget != nil {
+				attemptInitial.Provider = resolvedTarget
+			}
+			opts := make([]images.ExecuteOption, 0, 3)
+			if beforeAttempt := gatewayimage.BeforeAttemptFromContext(execCtx); beforeAttempt != nil {
+				opts = append(opts, images.WithOnBeforeAttempt(beforeAttempt))
+			}
+			if optionsChecked && resolvedTarget != nil && resolvedTarget.Capabilities != nil && initialRoute.Source != "" {
+				opts = append(opts, images.WithInitialAdmitted(initialRoute))
+			}
+			if len(preparedRoutes) > 0 {
+				opts = append(opts, images.WithRoutes(preparedRoutes))
 			}
 			return runner.Execute(
 				execCtx,
@@ -149,16 +196,18 @@ func provideCreativeExecutor(
 				allowUpstream,
 				groupMappedModel,
 				headerHashKey,
-				&initial,
-				run,
+				&attemptInitial,
+				run.Task(),
 				payload,
+				opts...,
 			)
 		}
 		return sel, err
 	}
 
 	out.Select = func(ctx context.Context, platform string, run creative.CreativeRun) (*creative.Selection, error) {
-		return project(runner.SelectCreative(ctx, platform, run, nil))
+		result, err := runner.SelectCreative(ctx, platform, run.Task(), nil)
+		return project(ctx, platform, result, err)
 	}
 	return out
 }

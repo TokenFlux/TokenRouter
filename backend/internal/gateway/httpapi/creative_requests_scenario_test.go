@@ -12,7 +12,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/creative"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/images"
@@ -63,8 +62,8 @@ func TestExecuteCreativeGrokEditUsesJSONEditEndpoint(t *testing.T) {
 			},
 		},
 	}
-	run := creative.CreativeRun{Operation: creative.CreativeOperationEdit, RequestedOutputCount: 1, ImageSize: "2K", AspectRatio: "16:9"}
-	payload := creative.CreativeRunPayload{Prompt: "edit this", Sources: []creative.CreativeInputImage{{Bytes: []byte("source"), Mime: "image/png"}}}
+	run := gatewayimage.Task{Operation: gatewayimage.OperationEdit, RequestedOutputCount: 1, ImageSize: "2K", AspectRatio: "16:9"}
+	payload := gatewayimage.TaskPayload{Prompt: "edit this", Sources: []gatewayimage.InputImage{{Bytes: []byte("source"), Mime: "image/png"}}}
 	execute := func(source protocol.ProtocolID, req *ir.Request) *images.AttemptDiagnostics {
 		ctx := requeststate.WithClientProtocol(t.Context(), source)
 		ctx = requeststate.WithRoutePlan(ctx, routing.Plan(routing.PlanInput{ClientProtocol: source, RequestedModel: "grok-imagine-image-2.0", ImageIntent: req.ImageIntent()}))
@@ -91,8 +90,8 @@ func TestExecuteCreativeGrokEditUsesJSONEditEndpoint(t *testing.T) {
 	require.Equal(t, "image_url", image["type"])
 	require.Equal(t, "data:image/png;base64,c291cmNl", image["url"])
 
-	generateRun := creative.CreativeRun{Operation: creative.CreativeOperationGenerate, RequestedOutputCount: 1, ImageSize: "1K"}
-	generate := gatewayimage.ConstructIR(generateRun, creative.CreativeRunPayload{Prompt: "generate"})
+	generateRun := gatewayimage.Task{Operation: gatewayimage.OperationGenerate, RequestedOutputCount: 1, ImageSize: "1K"}
+	generate := gatewayimage.ConstructIR(generateRun, gatewayimage.TaskPayload{Prompt: "generate"})
 	res = execute(protocol.ProtocolImagesGenerations, generate)
 	require.NoError(t, res.FailoverErr)
 	require.NoError(t, res.TerminalErr)
@@ -119,8 +118,8 @@ func TestCreativeGeminiInpaintIsRejectedBeforeUpstream(t *testing.T) {
 			Platform:     capability.PlatformGemini,
 		},
 	}
-	req := gatewayimage.ConstructIR(creative.CreativeRun{Operation: creative.CreativeOperationInpaint},
-		creative.CreativeRunPayload{Prompt: "edit", Sources: []creative.CreativeInputImage{{Bytes: []byte("src")}}, Mask: &creative.CreativeInputImage{Bytes: []byte("mask")}})
+	req := gatewayimage.ConstructIR(gatewayimage.Task{Operation: gatewayimage.OperationInpaint},
+		gatewayimage.TaskPayload{Prompt: "edit", Sources: []gatewayimage.InputImage{{Bytes: []byte("src")}}, Mask: &gatewayimage.InputImage{Bytes: []byte("mask")}})
 	ctx := requeststate.WithClientProtocol(t.Context(), protocol.ProtocolGeminiGenerateContent)
 	ctx = requeststate.WithRoutePlan(ctx, routing.Plan(routing.PlanInput{ClientProtocol: protocol.ProtocolGeminiGenerateContent, RequestedModel: "gemini-3.1-flash-image", ImageIntent: req.ImageIntent()}))
 	_, routeErr := gatewayprovider.ProviderForProtocolAttempt(ctx, geminiTarget)
@@ -129,6 +128,6 @@ func TestCreativeGeminiInpaintIsRejectedBeforeUpstream(t *testing.T) {
 	require.NoError(t, res.FailoverErr)
 	err := res.TerminalErr
 	require.Error(t, err)
-	require.False(t, creative.IsRetryableCreativeError(err))
+	require.False(t, gatewayimage.IsRetryableError(err))
 	require.Empty(t, upstream.requests)
 }

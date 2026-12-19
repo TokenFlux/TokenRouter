@@ -337,6 +337,9 @@ func (r *creativeRunRepository) TransitionCreativeRunStatus(ctx context.Context,
 			builder.SetErrorMessage(*opts.ErrorMessage)
 		}
 	}
+	if opts.ClearIdempotencyKey {
+		builder.ClearIdempotencyKey()
+	}
 	affected, err := builder.Save(ctx)
 	if err != nil {
 		return err

@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
-	"github.com/TokenFlux/TokenRouter/internal/creative"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
@@ -35,27 +34,43 @@ import (
 // Attempt diagnostics are scrubbed of prompt echoes, credentials, and raw
 // bodies before asynchronous submission to ops.ErrorLogQueue.
 
+// executeOptions configures optional pre-admitted state and hooks for Execute.
+type executeOptions struct {
+	onBeforeAttempt gatewayimage.BeforeAttemptFunc
+	initialAdmitted bool
+	initialRoute    gatewayimage.OperationRoute
+	routes          []gatewayimage.OperationRoute
+}
+
+// ExecuteOption customizes a single Dependencies.Execute invocation.
+type ExecuteOption func(*executeOptions)
+
 // runSession implements gatewaygeneration.GenerationPorts for one Execute invocation.
 type runSession struct {
-	runner           *Dependencies        // owning failover runner and shared dependencies
-	group            *routing.Group       // cloned target group snapshot for this run
-	allowUpstream    func(string) bool    // group upstream allowlist predicate
-	groupMappedModel string               // model ID after group-level mapping
-	headerHashKey    []byte               // HMAC key for session affinity hashing
-	run              creative.CreativeRun // persisted creative task metadata
-	prompt           string               // original prompt for diagnostic redaction
-	request          *ir.Request          // immutable semantic input shared by provider attempts
+	runner           *Dependencies     // owning failover runner and shared dependencies
+	group            *routing.Group    // cloned target group snapshot for this run
+	allowUpstream    func(string) bool // group upstream allowlist predicate
+	groupMappedModel string            // model ID after group-level mapping
+	headerHashKey    []byte            // HMAC key for session affinity hashing
+	run              gatewayimage.Task // persisted creative task metadata
+	prompt           string            // original prompt for diagnostic redaction
+	request          *ir.Request       // immutable semantic input shared by provider attempts
 	// ctx, initial, and sawSaturatedCandidate coordinate early
 	// lease cancellation, one-time consumption of the pre-admitted attempt-zero
 	// provider slot, and concurrency requeue signaling when all candidates are busy.
-	ctx                   context.Context                  // execution lease context checked for early cancellation
-	initial               *gatewayprovider.SelectionResult // optional pre-admitted initial provider selection
-	sawSaturatedCandidate bool                             // true when at least one eligible provider lacked a free slot
+	ctx                      context.Context                  // execution lease context checked for early cancellation
+	initial                  *gatewayprovider.SelectionResult // optional pre-admitted initial provider selection
+	initialAdmitted          bool                             // true when initial already passed target resolution and option checks
+	initialRoute             gatewayimage.OperationRoute      // admitted route for initial when initialAdmitted is true
+	routes                   []gatewayimage.OperationRoute    // precomputed candidate routes for this execution
+	onBeforeAttempt          gatewayimage.BeforeAttemptFunc   // optional hook called right before each upstream attempt
+	sawSaturatedCandidate    bool                             // true when at least one eligible provider lacked a free slot
+	sawIncompatibleCandidate bool                             // true when at least one eligible provider failed SupportsCreativeOptions
 
 	// currentSel, currentModel, currentRel, currentDiag, lastDiag, and
 	// hasLastDiag track per-attempt selection and failure observations across
 	// generation.Run callbacks.
-	currentRoute creative.OperationRoute          // authorized client entry and forced platform
+	currentRoute gatewayimage.OperationRoute      // authorized client entry and forced platform
 	currentSel   *gatewayprovider.SelectionResult // active attempt scheduler selection
 	currentModel string                           // validated upstream model for currentSel
 	currentRel   func()                           // idempotent slot release for currentSel
@@ -69,8 +84,34 @@ type runSession struct {
 	skipOps           bool                         // true when error rule suppresses Ops logging
 	excludeSLA        bool                         // true when error rule excludes failure from SLA
 
-	completedResult *creative.CreativeExecuteResult // populated on first successful exchange
-	terminalErr     error                           // populated when failure declines further failover
+	completedResult *gatewayimage.ExecuteResult // populated on first successful exchange
+	terminalErr     error                       // populated when failure declines further failover
+}
+
+// WithOnBeforeAttempt registers fn to run synchronously before each upstream
+// provider attempt (including after in-turn failover).
+func WithOnBeforeAttempt(fn gatewayimage.BeforeAttemptFunc) ExecuteOption {
+	return func(o *executeOptions) {
+		o.onBeforeAttempt = fn
+	}
+}
+
+// WithInitialAdmitted marks the initial selection as already resolved and
+// option-checked for route during admission so Execute consumes it directly
+// without repeating ResolveCreativeTarget or SupportsCreativeOptions.
+func WithInitialAdmitted(route gatewayimage.OperationRoute) ExecuteOption {
+	return func(o *executeOptions) {
+		o.initialAdmitted = true
+		o.initialRoute = route
+	}
+}
+
+// WithRoutes supplies precomputed candidate routes so Execute does not
+// recompute ExecutionRoutes across admission and failover.
+func WithRoutes(routes []gatewayimage.OperationRoute) ExecuteOption {
+	return func(o *executeOptions) {
+		o.routes = routes
+	}
 }
 
 // WrapIdempotentRelease wraps fn in a sync.Once guard so worker slot leases and
@@ -95,19 +136,30 @@ func (d *Dependencies) Execute(
 	groupMappedModel string,
 	headerHashKey []byte,
 	initial *gatewayprovider.SelectionResult,
-	run creative.CreativeRun,
-	payload creative.CreativeRunPayload,
-) (*creative.CreativeExecuteResult, error) {
+	run gatewayimage.Task,
+	payload gatewayimage.TaskPayload,
+	opts ...ExecuteOption,
+) (*gatewayimage.ExecuteResult, error) {
 	if d == nil {
 		return nil, errors.New("images runner is not configured")
 	}
 	maxSwitches := d.MaxSwitches
 	if maxSwitches <= 0 {
-		maxSwitches = 3
+		maxSwitches = failover.DefaultMaxSwitches
 	}
-	// Bind one fresh attribute snapshot to the worker's current group policy.
-	// Selection and forwarding share it across retries of this execution.
-	ctx = routing.WithModelAttributes(ctx, d.Attributes)
+	options := executeOptions{
+		onBeforeAttempt: gatewayimage.BeforeAttemptFromContext(ctx),
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&options)
+		}
+	}
+	// Reuse the admission attribute session when present; otherwise bind a fresh
+	// snapshot shared across all failover attempts of this execution.
+	if routing.ModelAttributesFromContext(ctx) == nil {
+		ctx = routing.WithModelAttributes(ctx, d.Attributes)
+	}
 	session := &runSession{
 		ctx:              ctx,
 		runner:           d,
@@ -119,6 +171,13 @@ func (d *Dependencies) Execute(
 		prompt:           payload.Prompt,
 		request:          gatewayimage.ConstructIR(run, payload),
 		initial:          initial,
+		initialAdmitted:  options.initialAdmitted,
+		initialRoute:     options.initialRoute,
+		routes:           options.routes,
+		onBeforeAttempt:  options.onBeforeAttempt,
+	}
+	if len(session.routes) == 0 {
+		session.routes = session.candidateRoutes()
 	}
 	op := capability.GenerateImage
 	if session.request.ImageIntent().Edit {
@@ -143,9 +202,9 @@ func (d *Dependencies) Execute(
 		return nil, ctx.Err()
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil && !session.hasLastDiag {
-		return nil, creative.ClassifyCreativeUpstreamFailure(
+		return nil, gatewayimage.ClassifyUpstreamFailure(
 			http.StatusGatewayTimeout,
-			creative.CreativeErrorCodeUpstreamUnavailable,
+			gatewayimage.ErrorCodeUpstreamUnavailable,
 			"",
 			"",
 			payload.Prompt,
@@ -153,12 +212,15 @@ func (d *Dependencies) Execute(
 		)
 	}
 	if !session.hasLastDiag && session.sawSaturatedCandidate {
-		return nil, creative.ErrCreativeExecutionPending
+		return nil, gatewayimage.ErrExecutionPending
+	}
+	if !session.hasLastDiag && !session.sawSaturatedCandidate && session.sawIncompatibleCandidate && session.terminalErr == nil {
+		return nil, gatewayimage.NonRetryableError("no compatible image provider supports the requested options")
 	}
 	if session.terminalErr == nil {
-		session.terminalErr = creative.ClassifyCreativeUpstreamFailure(
+		session.terminalErr = gatewayimage.ClassifyUpstreamFailure(
 			http.StatusBadGateway,
-			creative.CreativeErrorCodeUpstreamUnavailable,
+			gatewayimage.ErrorCodeUpstreamUnavailable,
 			"",
 			"",
 			payload.Prompt,
@@ -177,12 +239,23 @@ func (s *runSession) SelectGeneration(ctx context.Context, excluded map[int64]st
 	s.currentSel = nil
 	s.currentModel = ""
 	s.currentRel = nil
-	routes := s.candidateRoutes()
+	routes := s.routes
+	if routes == nil {
+		routes = s.candidateRoutes()
+		s.routes = routes
+	}
 
 	if initial := s.initial; initial != nil && initial.Provider != nil {
 		s.initial = nil
 		id := initial.Provider.Record.ID
 		if _, skipped := excluded[id]; !skipped {
+			if s.initialAdmitted && initial.Provider.Capabilities != nil &&
+				initial.Provider.Record.Platform == s.initialRoute.Platform &&
+				slices.Contains(routes, s.initialRoute) &&
+				(s.allowUpstream == nil || s.allowUpstream(initial.Provider.Capabilities.Target.Model)) {
+				s.currentRoute = s.initialRoute
+				return s.acceptSelection(initial, initial.Provider), true, nil
+			}
 			for _, route := range routes {
 				if selected, ok := s.admit(ctx, route, initial); ok {
 					return selected, true, nil
@@ -278,12 +351,18 @@ func (s *runSession) StartGenerationKeepalive() func() { return nil }
 // outputs, usage, and retry/terminal classifications into GenerationOutcome.
 func (s *runSession) ForwardGeneration(ctx context.Context, _ gatewaygeneration.GenerationSelection, _ []byte) gatewaygeneration.GenerationOutcome {
 	if s.currentSel == nil || s.currentSel.Provider == nil {
-		err := creative.CreativeNonRetryableError("selected image provider is unavailable")
+		err := gatewayimage.NonRetryableError("selected image provider is unavailable")
 		s.terminalErr = err
 		return gatewaygeneration.GenerationOutcome{Err: err, ImageError: true, ImageErrorRetryable: false}
 	}
 	prov := s.currentSel.Provider
 	execCtx := s.prepareAttemptContext(ctx)
+	if s.onBeforeAttempt != nil {
+		if err := s.onBeforeAttempt(execCtx, prov.Record.ID, prov.Record.Platform); err != nil {
+			s.terminalErr = err
+			return gatewaygeneration.GenerationOutcome{Err: err, ImageError: true, ImageErrorRetryable: true}
+		}
+	}
 	started := time.Now()
 	diag := *s.runner.ExecuteIR(execCtx, prov, s.request)
 	elapsedMs := time.Since(started).Milliseconds()
@@ -317,7 +396,7 @@ func (s *runSession) ForwardGeneration(ctx context.Context, _ gatewaygeneration.
 		return gatewaygeneration.GenerationOutcome{
 			Err:                 diag.TerminalErr,
 			ImageError:          true,
-			ImageErrorRetryable: !diag.UserError && creative.IsRetryableCreativeError(diag.TerminalErr),
+			ImageErrorRetryable: !diag.UserError && gatewayimage.IsRetryableError(diag.TerminalErr),
 			ImageErrorStatus:    diag.StatusCode,
 			ImageErrorType:      diag.ErrorType,
 			ImageErrorCode:      diag.ErrorCode,
@@ -382,9 +461,9 @@ func (s *runSession) CompleteGeneration(ctx context.Context, _ gatewaygeneration
 		}
 	}
 	image := s.currentDiag.Response.Parts[0].Media
-	s.completedResult = &creative.CreativeExecuteResult{
+	s.completedResult = &gatewayimage.ExecuteResult{
 		ServedImageQuality: s.currentDiag.ServedImageQuality,
-		Outputs:            []creative.CreativeOutput{{Bytes: image.Bytes, Mime: image.MIME}},
+		Outputs:            []gatewayimage.Output{{Bytes: image.Bytes, Mime: image.MIME}},
 		ProviderID:         prov.Record.ID,
 		Platform:           prov.Record.Platform,
 		UpstreamModel:      s.currentModel,
@@ -418,7 +497,7 @@ func (s *runSession) EndGeneration(failure gatewaygeneration.GenerationFailure) 
 	if s.hasLastDiag {
 		d := s.lastDiag
 		retryable := d.Retryable || d.FailoverErr != nil
-		s.terminalErr = creative.ClassifyCreativeUpstreamFailure(
+		s.terminalErr = gatewayimage.ClassifyUpstreamFailure(
 			d.StatusCode,
 			d.ErrorCode,
 			d.ErrorType,
@@ -428,11 +507,15 @@ func (s *runSession) EndGeneration(failure gatewaygeneration.GenerationFailure) 
 		)
 		return
 	}
+	if s.sawIncompatibleCandidate && !s.sawSaturatedCandidate {
+		s.terminalErr = gatewayimage.NonRetryableError("no compatible image provider supports the requested options")
+		return
+	}
 	// Omit raw internal scheduler or database errors when no upstream exchange
 	// ran so persisted public task diagnostics never expose infrastructure details.
-	s.terminalErr = creative.ClassifyCreativeUpstreamFailure(
+	s.terminalErr = gatewayimage.ClassifyUpstreamFailure(
 		http.StatusServiceUnavailable,
-		creative.CreativeErrorCodeUpstreamUnavailable,
+		gatewayimage.ErrorCodeUpstreamUnavailable,
 		"",
 		"",
 		s.prompt,
@@ -442,7 +525,7 @@ func (s *runSession) EndGeneration(failure gatewaygeneration.GenerationFailure) 
 
 // candidateRoutes returns authorized entry points for the requested
 // operation and output format, ordering any saved run.Platform hint first.
-func (s *runSession) candidateRoutes() []creative.OperationRoute {
+func (s *runSession) candidateRoutes() []gatewayimage.OperationRoute {
 	var allows func(protocol.ProtocolID) bool
 	if s.group != nil {
 		if !s.group.IsActive() || s.group.ClaudeCodeOnly {
@@ -450,12 +533,12 @@ func (s *runSession) candidateRoutes() []creative.OperationRoute {
 		}
 		allows = s.group.AllowsClientProtocol
 	}
-	return creative.ExecutionRoutes(s.ctx, s.run, s.groupMappedModel, s.request.Image.ThinkingLevel, allows)
+	return gatewayimage.ExecutionRoutes(s.ctx, s.run, s.groupMappedModel, s.request.Image.ThinkingLevel, allows)
 }
 
 // SelectCreative applies the same scheduler and animation gate during
 // admission and replacement. The caller supplies the current group route.
-func (d *Dependencies) SelectCreative(ctx context.Context, platform string, run creative.CreativeRun, excluded map[int64]struct{}) (*gatewayprovider.SelectionResult, error) {
+func (d *Dependencies) SelectCreative(ctx context.Context, platform string, run gatewayimage.Task, excluded map[int64]struct{}) (*gatewayprovider.SelectionResult, error) {
 	if d == nil {
 		return nil, nil
 	}
@@ -486,7 +569,7 @@ func (d *Dependencies) ResolveCreativeTarget(ctx context.Context, value *gateway
 	}
 	policy := gatewayprovider.ExecutionModelPolicy(target)
 	if !policy.AllowsProtocol(ctx, groupModel) || !policy.Supports(ctx, groupModel) {
-		return nil, creative.CreativeNonRetryableError("creative provider has no eligible image route")
+		return nil, gatewayimage.NonRetryableError("creative provider has no eligible image route")
 	}
 	if _, err = gatewayprovider.ResolveImageCapabilities(ctx, target, d.Attributes); err != nil {
 		return nil, err
@@ -497,7 +580,7 @@ func (d *Dependencies) ResolveCreativeTarget(ctx context.Context, value *gateway
 // admit checks both a pre-acquired slot and a newly selected provider against
 // the current group mapping. A slot acquired during Prepare carries no authority
 // to use a model that is no longer allowed when execution starts.
-func (s *runSession) admit(ctx context.Context, route creative.OperationRoute, sel *gatewayprovider.SelectionResult) (gatewaygeneration.GenerationSelection, bool) {
+func (s *runSession) admit(ctx context.Context, route gatewayimage.OperationRoute, sel *gatewayprovider.SelectionResult) (gatewaygeneration.GenerationSelection, bool) {
 	if sel.Provider.Record.Platform != route.Platform {
 		return gatewaygeneration.GenerationSelection{}, false
 	}
@@ -511,25 +594,32 @@ func (s *runSession) admit(ctx context.Context, route creative.OperationRoute, s
 	if s.allowUpstream != nil && !s.allowUpstream(model) {
 		return gatewaygeneration.GenerationSelection{}, false
 	}
-	if !s.supportsCreativeOptions(target) {
+	if !SupportsCreativeOptions(target, s.run.Platform, s.request.Image) {
+		s.sawIncompatibleCandidate = true
 		return gatewaygeneration.GenerationSelection{}, false
 	}
+	return s.acceptSelection(sel, target), true
+}
+
+func (s *runSession) acceptSelection(sel *gatewayprovider.SelectionResult, target *gatewayprovider.ExecutionProvider) gatewaygeneration.GenerationSelection {
 	selected := *sel
 	selected.Provider = target
 	s.currentSel = &selected
-	s.currentModel = model
+	s.currentModel = target.Capabilities.Target.Model
 	s.currentRel = WrapIdempotentRelease(sel.ReleaseFunc)
 	return gatewaygeneration.GenerationSelection{
 		Provider:   gatewayprovider.ExecutionSnapshot(target),
 		RetryLimit: target.View().GetPoolModeRetryCount(),
-	}, true
+	}
 }
 
-// supportsCreativeOptions keeps explicit studio controls strict when trying a
+// SupportsCreativeOptions keeps explicit studio controls strict when trying a
 // different provider. Public protocol conversions may approximate optional
 // controls and report losses, while these choices were validated at submission.
-func (s *runSession) supportsCreativeOptions(target *gatewayprovider.ExecutionProvider) bool {
-	o := s.request.Image
+func SupportsCreativeOptions(target *gatewayprovider.ExecutionProvider, pinnedPlatform string, o *ir.ImageOptions) bool {
+	if target == nil || target.Capabilities == nil || o == nil {
+		return false
+	}
 	attrs := target.Capabilities.Attributes
 	platform := target.Record.Platform
 	openAI := platform == capability.PlatformOpenAI
@@ -557,7 +647,7 @@ func (s *runSession) supportsCreativeOptions(target *gatewayprovider.ExecutionPr
 	}
 	// A pinned platform uses its native shape. A cross-platform candidate may
 	// project pixel dimensions to a resolution tier or vice versa.
-	if s.run.Platform == platform && (!creative.ExecutionRouteSupportsImageSize(media, o.Size) ||
+	if pinnedPlatform == platform && (!gatewayimage.ExecutionRouteSupportsImageSize(media, o.Size) ||
 		o.AspectRatio != "" && media.AspectRatios != nil && !slices.Contains(media.AspectRatios, o.AspectRatio)) {
 		return false
 	}
@@ -591,7 +681,7 @@ func (s *runSession) supportsCreativeOptions(target *gatewayprovider.ExecutionPr
 
 // CreativeRouteContext binds the permitted entry and group model before
 // scheduling. It deliberately retains no prompt or media.
-func CreativeRouteContext(ctx context.Context, group *routing.Group, route creative.OperationRoute, run creative.CreativeRun, mapped string, intent protocol.ImageIntent) context.Context {
+func CreativeRouteContext(ctx context.Context, group *routing.Group, route gatewayimage.OperationRoute, run gatewayimage.Task, mapped string, intent protocol.ImageIntent) context.Context {
 	ctx = apikey.WithForcePlatform(ctx, route.Platform)
 	if group != nil {
 		ctx = requeststate.WithGroup(ctx, group)
@@ -634,9 +724,9 @@ func (s *runSession) appendOpsAttemptEvent(
 	if prov == nil || diag.SkipOps {
 		return
 	}
-	safeMsg := creative.SanitizeCreativeDiagnosticMessage(diag.RawMessage, s.prompt)
+	safeMsg := gatewayimage.SanitizeDiagnosticMessage(diag.RawMessage, s.prompt)
 	if safeMsg == "" {
-		safeMsg = creative.DefaultCreativeErrorMessage(diag.ErrorCode, diag.StatusCode)
+		safeMsg = gatewayimage.DefaultErrorMessage(diag.ErrorCode, diag.StatusCode)
 	}
 	s.upstreamErrors = append(s.upstreamErrors, &ops.OpsUpstreamErrorEvent{
 		AtUnixMs:           time.Now().UnixMilli(),
@@ -713,7 +803,7 @@ func (s *runSession) enqueueOpsErrorLog(recovered bool) {
 	if recovered {
 		errType = "failover_recovered"
 		errMsg = "Creative image generation recovered after provider failover."
-	} else if upErr, ok := errors.AsType[*creative.CreativeUpstreamError](s.terminalErr); ok {
+	} else if upErr, ok := errors.AsType[*gatewayimage.UpstreamError](s.terminalErr); ok {
 		errMsg = upErr.Message
 		if upErr.Code != "" {
 			errType = strings.ToLower(upErr.Code)
@@ -722,10 +812,10 @@ func (s *runSession) enqueueOpsErrorLog(recovered bool) {
 			isBusinessLimited = true
 		}
 	} else if s.terminalErr != nil {
-		errMsg = creative.SanitizeCreativeDiagnosticMessage(s.terminalErr.Error(), s.prompt)
+		errMsg = gatewayimage.SanitizeDiagnosticMessage(s.terminalErr.Error(), s.prompt)
 	}
 	if errMsg == "" {
-		errMsg = creative.DefaultCreativeErrorMessage(s.lastDiag.ErrorCode, statusCode)
+		errMsg = gatewayimage.DefaultErrorMessage(s.lastDiag.ErrorCode, statusCode)
 	}
 
 	requestedModel := s.run.RequestedModel
@@ -738,7 +828,7 @@ func (s *runSession) enqueueOpsErrorLog(recovered bool) {
 		upstreamStatusPtr = &st
 	}
 	var upstreamMsgPtr *string
-	if safeUpstream := creative.SanitizeCreativeDiagnosticMessage(s.lastDiag.RawMessage, s.prompt); safeUpstream != "" {
+	if safeUpstream := gatewayimage.SanitizeDiagnosticMessage(s.lastDiag.RawMessage, s.prompt); safeUpstream != "" {
 		upstreamMsgPtr = &safeUpstream
 	}
 	routingMs := s.routingLatencyMs
