@@ -26,6 +26,9 @@ type updateServiceGitHubClientStub struct {
 	recentErr      error                // injected candidate enumeration failure
 }
 
+// nilReleaseInfoQueryStub returns an UpdateInfo claiming an update with nil ReleaseInfo.
+type nilReleaseInfoQueryStub struct{}
+
 // GetUpdateInfo returns fixture update JSON or a cache-miss error for empty data.
 // The release query consumes that miss by fetching its configured client response;
 // this fixture does not consult the supplied context or an external cache.
@@ -85,6 +88,14 @@ func TestUpdateServicePerformUpdateNoUpdateReturnsSentinel(t *testing.T) {
 	require.Error(t, err)
 	require.True(t, errors.Is(err, ErrNoUpdateAvailable))
 	require.ErrorIs(t, err, ErrNoUpdateAvailable)
+}
+
+// TestUpdateServicePerformUpdateNilReleaseInfoReturnsError ensures a cached
+// update entry with HasUpdate=true and nil ReleaseInfo returns
+// ErrReleaseInfoUnavailable instead of panicking.
+func TestUpdateServicePerformUpdateNilReleaseInfoReturnsError(t *testing.T) {
+	svc := NewUpdateService(nilReleaseInfoQueryStub{}, nil)
+	require.ErrorIs(t, svc.PerformUpdate(context.Background()), ErrReleaseInfoUnavailable)
 }
 
 // newRollbackTestService builds a release-query fixture using the selected current
@@ -151,4 +162,16 @@ func TestUpdateServiceRollbackToVersionAcceptsVPrefix(t *testing.T) {
 // build kind so tests exercise their eligibility decisions before any forbidden download callback.
 func newMaintenanceUpdateForTest(cache ops.UpdateCache, client *updateServiceGitHubClientStub, version, buildType string) *UpdateService {
 	return NewUpdateService(ops.NewReleaseQuery(cache, client, version, buildType), opsadapter.NewBinaryInstaller(client, nil))
+}
+
+func (nilReleaseInfoQueryStub) CheckUpdate(context.Context, bool) (*ops.UpdateInfo, error) {
+	return &ops.UpdateInfo{HasUpdate: true, ReleaseInfo: nil}, nil
+}
+
+func (nilReleaseInfoQueryStub) ListRollbackVersions(context.Context) ([]ops.RollbackVersion, error) {
+	return nil, nil
+}
+
+func (nilReleaseInfoQueryStub) FetchRollbackCandidates(context.Context) ([]*ops.GitHubRelease, error) {
+	return nil, nil
 }

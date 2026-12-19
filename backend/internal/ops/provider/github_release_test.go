@@ -175,6 +175,45 @@ func TestGitHubReleaseClientRedirectAuthorization(t *testing.T) {
 	})
 }
 
+// TestNewReleaseClientFailsClosedAndValidatesDownloadRedirects verifies invalid
+// proxies fail closed even when AllowDirectOnProxyError is true, download
+// redirects reject untrusted hosts and strip Authorization, and checksum reads
+// reject payloads exceeding maxChecksumFileBytes.
+func TestNewReleaseClientFailsClosedAndValidatesDownloadRedirects(t *testing.T) {
+	rc := NewReleaseClient(ReleaseOptions{
+		ProxyURL:                "://bad-proxy",
+		AllowDirectOnProxyError: true,
+	})
+	_, err := rc.FetchLatestRelease(context.Background(), "test/repo")
+	require.Error(t, err)
+	require.Error(t, rc.DownloadFile(context.Background(), "https://github.com/a", filepath.Join(t.TempDir(), "x"), 10))
+
+	check := githubDownloadCheckRedirect(nil)
+	badReq, err := http.NewRequest(http.MethodGet, "https://evil.example.com/asset.tar.gz", nil)
+	require.NoError(t, err)
+	badReq.Header.Set("Authorization", "Bearer secret")
+	require.Error(t, check(badReq, nil))
+	require.Empty(t, badReq.Header.Get("Authorization"))
+
+	goodReq, err := http.NewRequest(http.MethodGet, "https://objects.githubusercontent.com/asset.tar.gz", nil)
+	require.NoError(t, err)
+	goodReq.Header.Set("Authorization", "Bearer secret")
+	require.NoError(t, check(goodReq, nil))
+	require.Empty(t, goodReq.Header.Get("Authorization"))
+
+	client := newTestGitHubReleaseClient()
+	client.httpClient.Transport = githubReleaseRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(strings.Repeat("a", int(maxChecksumFileBytes)+1))),
+			Request:    req,
+		}, nil
+	})
+	_, err = client.FetchChecksumFile(context.Background(), "https://github.com/test/repo/releases/download/v1/checksums.txt")
+	require.Error(t, err)
+}
+
 // TestGitHubReleaseClientDoesNotAuthorizeDownloads configures an update token
 // and captures asset/checksum request headers through a fake transport. It
 // checks both generic download paths omit Authorization when requesting the

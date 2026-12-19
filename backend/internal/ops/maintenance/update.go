@@ -19,6 +19,7 @@ import (
 // unmatched candidate targets before installer work starts.
 var (
 	ErrNoUpdateAvailable         = infraerrors.Conflict("ALREADY_UP_TO_DATE", "no update available; current version is latest")
+	ErrReleaseInfoUnavailable    = infraerrors.New(infraerrors.CategoryBadGateway, "RELEASE_INFO_UNAVAILABLE", "release metadata is unavailable")
 	ErrRollbackVersionNotAllowed = infraerrors.BadRequest("ROLLBACK_VERSION_NOT_ALLOWED", "version is not in the allowed rollback list")
 )
 
@@ -97,13 +98,13 @@ func (s *UpdateService) PerformUpdate(ctx context.Context) error {
 		return err
 	}
 
-	if !info.HasUpdate {
+	if info == nil || !info.HasUpdate {
 		return ErrNoUpdateAvailable
 	}
+	if info.ReleaseInfo == nil {
+		return ErrReleaseInfoUnavailable
+	}
 
-	// Argument evaluation reads the metadata slice before invoking Apply. A nil
-	// pointer therefore fails here before installer asset validation or error
-	// handling can run.
 	return s.installer.Apply(ctx, info.ReleaseInfo.Assets)
 }
 

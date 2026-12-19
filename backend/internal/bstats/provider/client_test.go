@@ -51,6 +51,11 @@ func TestClientWireProtocolAndLogging(t *testing.T) {
 	require.Equal(t, reportURL, client.endpoint)
 	require.Equal(t, 10*time.Second, client.client.Timeout)
 	client.endpoint = server.URL
+	baseTransport, ok := server.Client().Transport.(*http.Transport)
+	require.True(t, ok)
+	testTransport := baseTransport.Clone()
+	testTransport.DisableCompression = true
+	client.client.Transport = testTransport
 	client.platform = func(context.Context) (platformData, error) {
 		return platformData{OSName: "Linux", OSVersion: "6.1", OSArch: "amd64", CoreCount: 4}, nil
 	}
@@ -134,4 +139,21 @@ func TestClientFailuresAndEmptyChart(t *testing.T) {
 		})
 		require.Error(t, client.Submit(context.Background(), "fixture", bstats.Config{}))
 	}
+}
+
+// TestClientUsesSharedPoolAndRejectsLoopback verifies NewClient creates a
+// shared pooled client with resolved-IP validation enabled and fails closed
+// when client initialization fails.
+func TestClientUsesSharedPoolAndRejectsLoopback(t *testing.T) {
+	c1 := NewClient("v1", nil)
+	c2 := NewClient("v2", nil)
+	require.NotNil(t, c1.client)
+	require.Same(t, c1.client.Transport, c2.client.Transport)
+
+	c1.endpoint = "http://127.0.0.1:1/bstats"
+	c1.platform = func(context.Context) (platformData, error) { return platformData{}, nil }
+	require.Error(t, c1.Submit(context.Background(), "fixture", bstats.Config{}))
+
+	uninit := &Client{initErr: errors.New("pool error"), platform: func(context.Context) (platformData, error) { return platformData{}, nil }}
+	require.ErrorContains(t, uninit.Submit(context.Background(), "fixture", bstats.Config{}), "pool error")
 }

@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"github.com/shirou/gopsutil/v4/host"
 
 	"github.com/TokenFlux/TokenRouter/internal/bstats"
+	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 )
 
 // client.go collects the explicitly allowed system fields and sends bStats
@@ -36,7 +38,8 @@ const (
 // Client implements the fixed bStats protocol with cancellable bounded requests.
 type Client struct {
 	version  string                                      // TokenRouter build version
-	client   *http.Client                                // dedicated metrics client
+	client   *http.Client                                // cloned shared metrics client
+	initErr  error                                       // retained shared-client init failure for fail-closed handling
 	endpoint string                                      // fixed production destination
 	log      func(string, ...any)                        // optional diagnostic logger
 	platform func(context.Context) (platformData, error) // allowed system field collector
@@ -75,25 +78,29 @@ type pieValue struct {
 	Value string `json:"value"` // observed version string
 }
 
-// NewClient constructs the production transport without collecting or sending data.
-// The client uses system proxy settings and a ten-second request timeout. Its
-// closed connections require no persistent pool cleanup during application shutdown.
+// NewClient constructs the production transport backed by the shared httpclient
+// pool with a ten-second timeout, disabled automatic compression (to preserve
+// the bStats wire header contract), and redirects rejected.
 func NewClient(version string, log func(string, ...any)) *Client {
+	baseClient, err := httpclient.GetClient(httpclient.Options{
+		Timeout:            requestTimeout,
+		ValidateResolvedIP: true,
+		DisableCompression: true,
+	})
+	var client *http.Client
+	if err == nil && baseClient != nil {
+		cloned := *baseClient
+		cloned.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+			// A metrics redirect must not forward the instance identifier to an
+			// unrelated destination; the configured official endpoint remains the only recipient.
+			return http.ErrUseLastResponse
+		}
+		client = &cloned
+	}
 	return &Client{
-		version: version,
-		client: &http.Client{
-			Timeout: requestTimeout,
-			Transport: &http.Transport{
-				Proxy:              http.ProxyFromEnvironment,
-				DisableKeepAlives:  true,
-				DisableCompression: true,
-			},
-			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-				// A metrics redirect must not forward the instance identifier to an
-				// unrelated destination; the configured official endpoint remains the only recipient.
-				return http.ErrUseLastResponse
-			},
-		},
+		version:  version,
+		client:   client,
+		initErr:  err,
 		endpoint: reportURL,
 		log:      log,
 		platform: collectPlatform,
@@ -158,6 +165,12 @@ func (c *Client) Submit(ctx context.Context, id string, config bstats.Config) er
 	request.Header.Set("Content-Encoding", "gzip")
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("User-Agent", "Metrics-Service/1")
+	if c == nil || c.client == nil {
+		if c != nil && c.initErr != nil {
+			return fmt.Errorf("bStats http client unavailable: %w", c.initErr)
+		}
+		return errors.New("bStats http client is not initialized")
+	}
 	response, err := c.client.Do(request)
 	if err != nil {
 		return fmt.Errorf("send bStats report: %w", err)

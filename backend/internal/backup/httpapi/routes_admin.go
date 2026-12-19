@@ -26,7 +26,7 @@ func RegisterBackupRoutes(admin *gin.RouterGroup, endpoint *BackupHandler, stepU
 		adminapi.Register(backup, ManagementOperations["backups.storage_config.list"], endpoint.GetStorageConfig)
 		// Storage changes can redirect exports, so this route applies the supplied step-up policy before accepting new credentials.
 		adminapi.Register(backup, ManagementOperations["backups.storage_config.update"], stepUpAuth, endpoint.UpdateStorageConfig)
-		adminapi.Register(backup, ManagementOperations["backups.storage_config.test.create"], endpoint.TestStorageConnection)
+		adminapi.Register(backup, ManagementOperations["backups.storage_config.test.create"], stepUpAuth, endpoint.TestStorageConnection)
 
 		adminapi.Register(backup, ManagementOperations["backups.content_config.list"], endpoint.GetContentConfig)
 		adminapi.Register(backup, ManagementOperations["backups.content_config.update"], endpoint.UpdateContentConfig)
@@ -34,7 +34,7 @@ func RegisterBackupRoutes(admin *gin.RouterGroup, endpoint *BackupHandler, stepU
 		adminapi.Register(backup, ManagementOperations["backups.s3_config.list"], endpoint.GetS3Config)
 		// Apply the supplied step-up policy before changing the remote destination that receives database archive contents.
 		adminapi.Register(backup, ManagementOperations["backups.s3_config.update"], stepUpAuth, endpoint.UpdateS3Config)
-		adminapi.Register(backup, ManagementOperations["backups.s3_config.test.create"], endpoint.TestS3Connection)
+		adminapi.Register(backup, ManagementOperations["backups.s3_config.test.create"], stepUpAuth, endpoint.TestS3Connection)
 
 		adminapi.Register(backup, ManagementOperations["backups.schedule.list"], endpoint.GetSchedule)
 		adminapi.Register(backup, ManagementOperations["backups.schedule.update"], endpoint.UpdateSchedule)

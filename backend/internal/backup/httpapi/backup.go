@@ -2,7 +2,9 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -10,6 +12,8 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/backup"
 	middleware "github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	response "github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
 
@@ -100,8 +104,9 @@ func (h *BackupHandler) TestStorageConnection(c *gin.Context) {
 	err := h.backupService.TestStorageConnection(c.Request.Context(), req)
 	if err != nil {
 		// Connection failure is a tested configuration outcome for the administrator,
-		// so report it as ok=false in data while reserving request errors for malformed input.
-		response.Success(c, gin.H{"ok": false, "message": err.Error()})
+		// so report ok=false with a sanitized message while logging details server-side.
+		slog.Warn("backup storage connection test failed", "error", logredact.RedactText(err.Error()))
+		response.Success(c, gin.H{"ok": false, "message": sanitizeBackupConnectionTestError(err, "storage connection test failed")})
 		return
 	}
 	response.Success(c, gin.H{"ok": true, "message": "connection successful"})
@@ -177,8 +182,9 @@ func (h *BackupHandler) TestS3Connection(c *gin.Context) {
 	err := h.backupService.TestS3Connection(c.Request.Context(), req)
 	if err != nil {
 		// Keep legacy connection-test responses compatible with the unified probe's
-		// ok/message data shape, so a rejected bucket remains an inspectable administrator test result.
-		response.Success(c, gin.H{"ok": false, "message": err.Error()})
+		// ok/message data shape without echoing raw upstream or network error strings.
+		slog.Warn("backup s3 connection test failed", "error", logredact.RedactText(err.Error()))
+		response.Success(c, gin.H{"ok": false, "message": sanitizeBackupConnectionTestError(err, "S3 connection test failed")})
 		return
 	}
 	response.Success(c, gin.H{"ok": true, "message": "connection successful"})
@@ -383,4 +389,15 @@ func (h *BackupHandler) RestoreBackup(c *gin.Context) {
 		return
 	}
 	response.Accepted(c, record)
+}
+
+// sanitizeBackupConnectionTestError exposes only safe client-facing validation
+// messages from 4xx ApplicationErrors, replacing raw upstream or network errors
+// with fallback so connection probes cannot leak internal hosts or credentials.
+func sanitizeBackupConnectionTestError(err error, fallback string) string {
+	var appErr *apperror.ApplicationError
+	if errors.As(err, &appErr) && appErr != nil && appErr.Code >= 400 && appErr.Code < 500 && strings.TrimSpace(appErr.Message) != "" {
+		return appErr.Message
+	}
+	return fallback
 }

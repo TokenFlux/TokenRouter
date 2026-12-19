@@ -23,3 +23,27 @@ func TestDownloadRejectsHTTPAndDowngradeRedirects(t *testing.T) {
 	_, err = download.get(t.Context(), server.URL)
 	require.Error(t, err)
 }
+
+// TestDownloadEnforcesURLPolicyAndSupportsSOCKS5H verifies private-host prefixes
+// and redirects are rejected, socks5h proxies are accepted, and invalid proxy
+// credentials never leak in error messages.
+func TestDownloadEnforcesURLPolicyAndSupportsSOCKS5H(t *testing.T) {
+	_, err := newDownloader(DownloadOptions{URLPrefix: "https://127.0.0.1/mirror/"})
+	require.Error(t, err)
+
+	_, err = newDownloader(DownloadOptions{ProxyURL: "socks5h://proxy.example.com:1080"})
+	require.NoError(t, err)
+
+	_, err = newDownloader(DownloadOptions{ProxyURL: "ftp://user:topsecret@proxy.example.com:21"})
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "topsecret")
+
+	download, err := newDownloader(DownloadOptions{})
+	require.NoError(t, err)
+	_, err = download.get(t.Context(), "https://127.0.0.1/plugin.tar.gz")
+	require.Error(t, err)
+
+	req, err := http.NewRequest(http.MethodGet, "https://169.254.169.254/latest/meta-data", nil)
+	require.NoError(t, err)
+	require.Error(t, download.client.CheckRedirect(req, nil))
+}

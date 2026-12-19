@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -17,7 +18,10 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
 	"github.com/TokenFlux/TokenRouter/internal/backup"
+	"github.com/TokenFlux/TokenRouter/internal/egress/urlpolicy"
+	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	servertiming "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
 
 // s3.go uploads backup archives to S3-compatible storage and provides
@@ -77,12 +81,49 @@ type s3UploadProgressListener struct {
 	onProgress func(uploadedBytes int64)
 }
 
-// NewS3BackupStoreFactory returns a factory for configured object-storage clients.
-// Factory calls require nonnil configuration, default empty regions to "auto",
-// and normalize transfer limits and upload mode. A configured endpoint is retained
-// through its field pointer, so callers keep cfg.Endpoint stable while the client is used.
+// S3FactoryOptions configures endpoint validation and transport security for
+// S3BackupStore clients created by NewS3BackupStoreFactoryWithOptions.
+type S3FactoryOptions struct {
+	AllowPrivateHosts  bool // permit private/loopback endpoints (e.g. self-hosted MinIO)
+	AllowInsecureHTTP  bool // permit plain http:// endpoints
+	ValidateResolvedIP bool // enforce resolved-IP checks when AllowPrivateHosts is false
+}
+
+// NewS3BackupStoreFactory returns a factory for configured object-storage clients
+// backed by the shared httpclient pool with default self-hosted compatibility.
+// Callers needing stricter endpoint policies can use NewS3BackupStoreFactoryWithOptions.
 func NewS3BackupStoreFactory() backup.BackupObjectStoreFactory {
+	return NewS3BackupStoreFactoryWithOptions(S3FactoryOptions{
+		AllowPrivateHosts: true,
+		AllowInsecureHTTP: true,
+	})
+}
+
+// NewS3BackupStoreFactoryWithOptions returns a factory that validates any
+// configured endpoint URL and injects the shared httpclient pool into the AWS SDK.
+func NewS3BackupStoreFactoryWithOptions(opts S3FactoryOptions) backup.BackupObjectStoreFactory {
 	return func(ctx context.Context, cfg *backup.BackupS3Config) (backup.BackupObjectStore, error) {
+		if cfg == nil {
+			return nil, apperror.BadRequest("INVALID_BACKUP_S3_CONFIG", "S3 backup configuration is required")
+		}
+		endpoint := strings.TrimSpace(cfg.Endpoint)
+		if endpoint != "" {
+			if _, err := urlpolicy.ValidateHTTPURL(endpoint, opts.AllowInsecureHTTP, urlpolicy.ValidationOptions{
+				AllowPrivate: opts.AllowPrivateHosts,
+			}); err != nil {
+				return nil, apperror.BadRequest("INVALID_BACKUP_S3_ENDPOINT", "invalid S3 endpoint URL").WithCause(err)
+			}
+		}
+
+		// Leave Timeout at zero so large backup uploads and downloads follow caller ctx deadlines.
+		httpClient, err := httpclient.GetClient(httpclient.Options{
+			ValidateResolvedIP: opts.ValidateResolvedIP,
+			AllowPrivateHosts:  opts.AllowPrivateHosts,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("create s3 http client: %w", err)
+		}
+
 		region := cfg.Region
 		if region == "" {
 			region = "auto"
@@ -90,6 +131,7 @@ func NewS3BackupStoreFactory() backup.BackupObjectStoreFactory {
 
 		awsCfg, err := awsconfig.LoadDefaultConfig(ctx,
 			awsconfig.WithRegion(region),
+			awsconfig.WithHTTPClient(httpClient),
 			awsconfig.WithCredentialsProvider(
 				credentials.NewStaticCredentialsProvider(cfg.AccessKeyID, cfg.SecretAccessKey, ""),
 			),
@@ -99,8 +141,8 @@ func NewS3BackupStoreFactory() backup.BackupObjectStoreFactory {
 		}
 
 		client := s3.NewFromConfig(awsCfg, func(o *s3.Options) {
-			if cfg.Endpoint != "" {
-				o.BaseEndpoint = &cfg.Endpoint
+			if endpoint != "" {
+				o.BaseEndpoint = &endpoint
 			}
 			if cfg.ForcePathStyle {
 				o.UsePathStyle = true

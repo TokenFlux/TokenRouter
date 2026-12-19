@@ -118,6 +118,23 @@ func TestS3BackupStoreUploadFileWithProgressUsesConcurrentMultipart(t *testing.T
 	require.Equal(t, int64(len(payload)), lastProgress.Load())
 }
 
+// TestNewS3BackupStoreFactoryValidatesEndpoint verifies invalid schemes, nil
+// config, and disallowed private/HTTP endpoints under strict options are rejected.
+func TestNewS3BackupStoreFactoryValidatesEndpoint(t *testing.T) {
+	factory := NewS3BackupStoreFactory()
+	_, err := factory(context.Background(), nil)
+	require.Error(t, err)
+
+	_, err = factory(context.Background(), &backup.BackupS3Config{Endpoint: "file:///etc/passwd"})
+	require.ErrorContains(t, err, "invalid S3 endpoint URL")
+
+	strict := NewS3BackupStoreFactoryWithOptions(S3FactoryOptions{ValidateResolvedIP: true})
+	_, err = strict(context.Background(), &backup.BackupS3Config{Endpoint: "http://s3.example.com"})
+	require.ErrorContains(t, err, "invalid S3 endpoint URL")
+	_, err = strict(context.Background(), &backup.BackupS3Config{Endpoint: "https://127.0.0.1:9000"})
+	require.ErrorContains(t, err, "invalid S3 endpoint URL")
+}
+
 // TestS3BackupStoreUploadSizedUsesSinglePut supplies a measured archive segment to
 // the sized uploader. The endpoint must receive an ordinary PutObject request
 // with exact Content-Length and body bytes, without multipart query state.

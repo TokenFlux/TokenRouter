@@ -39,3 +39,27 @@ func TestRegisterDataManagementRoutesReturns410AndSkipsCatalog(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, catalog.Operations())
 }
+
+// TestRegisterBackupRoutesAppliesStepUpToTestEndpoints verifies both backup
+// connection-test routes run the supplied stepUpAuth middleware and declare
+// StepUp in ManagementOperations.
+func TestRegisterBackupRoutesAppliesStepUpToTestEndpoints(t *testing.T) {
+	require.True(t, ManagementOperations["backups.storage_config.test.create"].StepUp)
+	require.True(t, ManagementOperations["backups.s3_config.test.create"].StepUp)
+
+	router := gin.New()
+	admin := router.Group("/api/v1/admin")
+	stepUp := func(c *gin.Context) {
+		c.AbortWithStatus(http.StatusForbidden)
+	}
+	RegisterBackupRoutes(admin, NewBackupHandler(nil, nil), stepUp)
+
+	for _, path := range []string{
+		"/api/v1/admin/backups/storage-config/test",
+		"/api/v1/admin/backups/s3-config/test",
+	} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, nil))
+		require.Equal(t, http.StatusForbidden, rec.Code, path)
+	}
+}

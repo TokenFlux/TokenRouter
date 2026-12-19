@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/egress/urlpolicy"
+	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/plugin"
 	"github.com/TokenFlux/TokenRouter/plugin-sdk/go/index"
 	"github.com/TokenFlux/TokenRouter/plugin-sdk/go/pkgfmt"
@@ -41,32 +43,49 @@ type contextReader struct {
 	reader io.Reader       // underlying archive byte source
 }
 
-// newDownloader validates transfer options and constructs an isolated HTTP transport.
-// The client permits only HTTPS destinations, including redirects. Download limits
-// apply to response bytes independently of Content-Length or transfer encoding.
+// pluginURLPolicyTransport enforces urlpolicy.ValidateHTTPSURL on every outbound
+// request without rewriting req.URL, and forwards CloseIdleConnections when supported.
+type pluginURLPolicyTransport struct {
+	base http.RoundTripper
+}
+
+// newDownloader validates transfer options and constructs a shallow-cloned client
+// backed by the shared httpclient pool. Direct requests enforce resolved-IP and
+// URL-policy validation on every hop; proxied requests support http, https,
+// socks5, and socks5h without exposing proxy credentials in returned errors.
 func newDownloader(options DownloadOptions) (*downloader, error) {
-	if options.URLPrefix != "" && !index.HTTPSURL(options.URLPrefix) {
-		return nil, fmt.Errorf("plugin download prefix must use HTTPS")
+	if options.URLPrefix != "" {
+		if !index.HTTPSURL(options.URLPrefix) {
+			return nil, fmt.Errorf("plugin download prefix must use HTTPS")
+		}
+		if _, err := urlpolicy.ValidateHTTPSURL(options.URLPrefix, urlpolicy.ValidationOptions{}); err != nil {
+			return nil, fmt.Errorf("plugin download prefix host is not allowed")
+		}
 	}
-	base, ok := http.DefaultTransport.(*http.Transport)
-	if !ok {
-		return nil, fmt.Errorf("plugin downloads require an HTTP transport")
-	}
-	transport := base.Clone()
-	if options.ProxyURL != "" {
-		proxy, err := url.Parse(options.ProxyURL)
-		if err != nil || proxy.Host == "" || (proxy.Scheme != "http" && proxy.Scheme != "https" && proxy.Scheme != "socks5") {
+	proxyURL := strings.TrimSpace(options.ProxyURL)
+	baseClient, err := httpclient.GetClient(httpclient.Options{
+		ProxyURL:           proxyURL,
+		Timeout:            120 * time.Second,
+		ValidateResolvedIP: proxyURL == "",
+	})
+	if err != nil {
+		if proxyURL != "" {
 			return nil, fmt.Errorf("invalid plugin download proxy")
 		}
-		transport.Proxy = http.ProxyURL(proxy)
+		return nil, fmt.Errorf("create plugin download client: %w", err)
 	}
-	client := &http.Client{Transport: transport, Timeout: 120 * time.Second, CheckRedirect: func(request *http.Request, via []*http.Request) error {
-		if !index.HTTPSURL(request.URL.String()) || len(via) >= 10 {
+	client := *baseClient
+	client.Transport = &pluginURLPolicyTransport{base: baseClient.Transport}
+	client.CheckRedirect = func(request *http.Request, via []*http.Request) error {
+		if len(via) >= 10 || request.URL == nil || !index.HTTPSURL(request.URL.String()) {
+			return fmt.Errorf("plugin download redirect rejected")
+		}
+		if _, err := urlpolicy.ValidateHTTPSURL(request.URL.String(), urlpolicy.ValidationOptions{}); err != nil {
 			return fmt.Errorf("plugin download redirect rejected")
 		}
 		return nil
-	}}
-	return &downloader{client: client, prefix: options.URLPrefix}, nil
+	}
+	return &downloader{client: &client, prefix: options.URLPrefix}, nil
 }
 
 // archive copies an uploaded or indexed archive into a caller-owned staging file.
@@ -131,6 +150,9 @@ func (d *downloader) get(ctx context.Context, location string) (*http.Response, 
 	if !index.HTTPSURL(location) {
 		return nil, fmt.Errorf("invalid prefixed plugin URL")
 	}
+	if _, err := urlpolicy.ValidateURLFormat(location, false); err != nil {
+		return nil, fmt.Errorf("invalid plugin URL: %w", err)
+	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, location, nil)
 	if err != nil {
 		return nil, err
@@ -144,6 +166,25 @@ func (d *downloader) get(ctx context.Context, location string) (*http.Response, 
 		return nil, fmt.Errorf("plugin download returned status %d or exceeded the size limit", response.StatusCode)
 	}
 	return response, nil
+}
+
+// RoundTrip validates the destination URL against urlpolicy before forwarding
+// the unmodified request to base.
+func (t *pluginURLPolicyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req == nil || req.URL == nil {
+		return nil, fmt.Errorf("plugin download request URL is missing")
+	}
+	if _, err := urlpolicy.ValidateHTTPSURL(req.URL.String(), urlpolicy.ValidationOptions{}); err != nil {
+		return nil, fmt.Errorf("plugin download URL rejected: %w", err)
+	}
+	return t.base.RoundTrip(req)
+}
+
+// CloseIdleConnections forwards idle-connection cleanup to base when supported.
+func (t *pluginURLPolicyTransport) CloseIdleConnections() {
+	if closer, ok := t.base.(interface{ CloseIdleConnections() }); ok {
+		closer.CloseIdleConnections()
+	}
 }
 
 // Read checks cancellation before forwarding one read to the archive source.

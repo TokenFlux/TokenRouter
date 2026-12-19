@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/backup"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
 
 // emptyBackupSettings supplies absent settings for direct restore password validation scenarios.
@@ -70,4 +72,17 @@ func TestRestorePasswordBoundary(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestSanitizeBackupConnectionTestError verifies 4xx ApplicationError messages
+// pass through while raw or 5xx errors collapse to the generic fallback.
+func TestSanitizeBackupConnectionTestError(t *testing.T) {
+	raw := errors.New("dial tcp 10.0.0.9:9000: connection refused secret=abc")
+	require.Equal(t, "S3 connection test failed", sanitizeBackupConnectionTestError(raw, "S3 connection test failed"))
+
+	serverErr := apperror.New(apperror.CategoryInternalServer, "INTERNAL", "db password leak")
+	require.Equal(t, "storage connection test failed", sanitizeBackupConnectionTestError(serverErr, "storage connection test failed"))
+
+	clientErr := apperror.BadRequest("INVALID_BACKUP_S3_ENDPOINT", "invalid S3 endpoint URL").WithCause(raw)
+	require.Equal(t, "invalid S3 endpoint URL", sanitizeBackupConnectionTestError(clientErr, "S3 connection test failed"))
 }
