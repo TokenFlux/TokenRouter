@@ -19,10 +19,10 @@ import (
 // signal for the outer provider loop.
 
 // shouldEmulate asks the shared search emulator whether provider mode and group
-// policy enable this request. The selected target and emulator must be
-// available before this decision is invoked.
-func (r *Runtime) shouldEmulate(ctx context.Context, target *gatewayadapter.ExecutionProvider, group *int64, body []byte) bool {
-	return r.dependencies.Search.ShouldEmulate(ctx, searchtools.PolicyInput{
+// policy enable this request, returning the snapshotted searcher so emulate
+// reuses it without reading Current a second time.
+func (r *Runtime) shouldEmulate(ctx context.Context, target *gatewayadapter.ExecutionProvider, group *int64, body []byte) (searchtools.Searcher, bool) {
+	return r.dependencies.Search.ResolveSearcher(ctx, searchtools.PolicyInput{
 		Body:     body,
 		Mode:     gatewayadapter.SearchProviderMode(&searchtools.ProviderPolicy{ID: target.Record.ID, Platform: target.Record.Platform, Type: target.Record.Type, Extra: target.Record.Extra}),
 		Platform: target.Record.Platform,
@@ -30,10 +30,10 @@ func (r *Runtime) shouldEmulate(ctx context.Context, target *gatewayadapter.Exec
 	})
 }
 
-// emulate executes search using the parsed request and selected provider proxy,
-// forwarding acceptance and output callbacks. ProxyFailure becomes a gateway
-// failover signal; other errors pass back to the caller.
-func (r *Runtime) emulate(ctx context.Context, output HTTPBoundary, target *gatewayadapter.ExecutionProvider, parsed *requeststate.ParsedRequest) (*gatewayexecution.NativeResult, error) {
+// emulate executes search using the parsed request, snapshotted searcher, and
+// selected provider proxy, forwarding acceptance and output callbacks.
+// ProxyFailure becomes a gateway failover signal; other errors pass back to the caller.
+func (r *Runtime) emulate(ctx context.Context, output HTTPBoundary, target *gatewayadapter.ExecutionProvider, parsed *requeststate.ParsedRequest, searcher searchtools.Searcher) (*gatewayexecution.NativeResult, error) {
 	proxyURL := ""
 	if target.Record.ProxyID != nil && target.Record.Proxy != nil {
 		proxyURL = target.Record.Proxy.URL()
@@ -41,7 +41,7 @@ func (r *Runtime) emulate(ctx context.Context, output HTTPBoundary, target *gate
 	result, err := r.dependencies.Search.Execute(ctx, searchtools.Request{
 		Body: parsed.Body.Bytes(), Model: parsed.Model, Stream: parsed.Stream,
 		ProviderID: target.Record.ID, ProviderName: target.Record.Name,
-		ProxyURL: proxyURL, OnAccepted: parsed.OnUpstreamAccepted,
+		ProxyURL: proxyURL, OnAccepted: parsed.OnUpstreamAccepted, Searcher: searcher,
 	}, output.SearchOutput())
 	if err != nil {
 		// A proxy failure names an unusable selected path, so expose a

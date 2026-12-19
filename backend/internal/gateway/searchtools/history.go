@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"strings"
-	"unsafe"
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -20,10 +19,10 @@ import (
 // Filtering removes synthetic pairs, or all supported server-search blocks when
 // callers select stripAll for mapped-model rules. Empty messages receive
 // role-specific text to retain their conversation positions. Declined and
-// failed rewrites return supplied bytes; changed messages use encoding/json
-// float64 decoding, so numbers inside that replaced messages array can lose
-// precision. The surrounding top-level body is patched at messages after its
-// replacement array is prepared, retaining other raw top-level fields.
+// failed rewrites return supplied bytes; changed messages decode numbers via
+// json.Decoder.UseNumber so large integers retain precision. The surrounding
+// top-level body is patched at messages after its replacement array is
+// prepared, retaining other raw top-level fields.
 
 // These type labels identify paired search invocation/result blocks whose
 // replay eligibility follows their source IDs or the caller's stripAll rule.
@@ -46,25 +45,28 @@ var (
 //
 // Invocation id and result tool_use_id use ToolUseIDPrefix to identify
 // emulated blocks. Other blocks and summary text retain their order; empty
-// messages receive a role-specific placeholder. Changed message arrays use
-// float64 number decoding, while other top-level bytes bypass that encoding.
-// Missing arrays, no eligible removal, and decode/marshal/patch failures
-// return the original body without adopting a replacement.
+// messages receive a role-specific placeholder. Changed message arrays decode
+// numbers with UseNumber to preserve precision, while other top-level bytes
+// bypass that encoding. Missing arrays, no eligible removal, and
+// decode/marshal/patch failures return the original body without adopting a
+// replacement.
 func FilterWebSearchHistoryBlocks(body []byte, stripAll bool) []byte {
 	if !bytes.Contains(body, patternServerToolUse) && !bytes.Contains(body, patternWebSearchToolResult) {
 		return body
 	}
 
-	jsonStr := *(*string)(unsafe.Pointer(&body))
-	msgsRes := gjson.Get(jsonStr, "messages")
+	msgsRes := gjson.GetBytes(body, "messages")
 	if !msgsRes.Exists() || !msgsRes.IsArray() {
 		return body
 	}
 
 	var messages []any
-	// Prepare the selected message array before making content changes. Decode
-	// failure retains the complete supplied body for later protocol or error handling.
-	if err := json.Unmarshal(wire.SliceRawFromBody(body, msgsRes), &messages); err != nil {
+	// Prepare the selected message array before making content changes, keeping
+	// json.Number tokens so integers beyond 2^53 do not round through float64.
+	// Decode failure retains the complete supplied body for later protocol or error handling.
+	decoder := json.NewDecoder(bytes.NewReader(wire.SliceRawFromBody(body, msgsRes)))
+	decoder.UseNumber()
+	if err := decoder.Decode(&messages); err != nil {
 		return body
 	}
 

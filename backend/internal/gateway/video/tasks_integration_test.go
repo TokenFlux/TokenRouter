@@ -79,11 +79,12 @@ func TestVideoTasksRedisOwnershipAndCompletion(t *testing.T) {
 	require.EqualValues(t, 15, restored.ProviderID)
 	require.Equal(t, 1, restored.BindingIndex)
 
-	// The conflicting group is checked after its provider binding write;
-	// assertions retain the original group's provider evidence and do not
-	// claim rollback of the other group's earlier write.
+	// Owner-group claim runs before writing provider state, so a conflicting
+	// group is rejected without leaving an orphaned provider key behind.
 	other := int64(10)
 	require.ErrorContains(t, tasks.BindGrokMediaVideoRequestProvider(ctx, &other, task, 2, 3, 16), "another group")
+	otherKey := "sticky_session:10:openai:" + GrokMediaVideoRequestSessionHash(task, 2, 3)
+	require.Equal(t, int64(0), rdb.Exists(ctx, otherKey).Val())
 	_, err = tasks.ResolveGrokMediaVideoRequestGroup(ctx, task, 2, 4)
 	require.Error(t, err, "不同 Key 不能读取原任务归属")
 	key := "sticky_session:9:openai:" + GrokMediaVideoRequestSessionHash(task, 2, 3)

@@ -22,9 +22,9 @@ import (
 // start time for delayed billing. Redis accepts a claim only when its key is
 // absent, while persistent billing deduplication remains with the recorder.
 //
-// Provider binding is written before owner-group claim validation, and a
-// later conflict or cache error leaves earlier writes in place. Saved
-// owner/provider lookup precedes scanning current composite bindings,
+// Owner-group claim validation precedes provider binding writes for positive
+// groups so a cross-group conflict never leaves an orphaned provider mapping.
+// Saved owner/provider lookup precedes scanning current composite bindings,
 // allowing ownership recovery after a group mapping disappears. Creation
 // tracking submits request aliases, then performs best-effort binding and
 // snapshot storage with one immediate retry. Those updates have no rollback
@@ -49,6 +49,9 @@ type VideoOptions struct {
 	// positive and longer than VideoPendingTTL. Zero or shorter values leave
 	// the pending lifetime as the requested binding minimum.
 	StickyTTL time.Duration // optional longer binding retention duration
+	// DefaultModel supplies the fallback video model when both the completion
+	// status body and saved creation snapshot omit Model.
+	DefaultModel string // optional fallback video model name
 }
 
 // VideoTasks binds task ownership and delayed billing through retained
@@ -131,16 +134,6 @@ func NewVideoTasks(owners session.GatewayCache, billing session.GrokVideoBilling
 	return &VideoTasks{owners: owners, billing: billing, options: options}
 }
 
-// videoSessionCacheKey trims a nonblank video session hash and prefixes it
-// for the OpenAI session-provider cache. Blank input returns empty,
-// allowing callers to reject an unavailable owner key before cache access.
-func videoSessionCacheKey(hash string) string {
-	if strings.TrimSpace(hash) == "" {
-		return ""
-	}
-	return "openai:" + strings.TrimSpace(hash)
-}
-
 // derefGroupID returns a supplied group value or zero for nil. Zero is the
 // ungrouped cache lookup value; nonpositive pointed values are retained for
 // the cache caller's own handling.
@@ -174,12 +167,11 @@ func GrokMediaVideoRequestSessionHash(requestID string, userID, apiKeyID int64) 
 // receiver/owner cache returns unavailable; retention uses the longer of
 // pending lifetime and a positive StickyTTL.
 //
-// Provider state is written first using the dereferenced group. Nil or
-// nonpositive group then ends without owner-group state. Positive group
-// uses owner claim; an existing same owner refreshes TTL, while a different
-// owner returns conflict. Later claim/read/refresh failure does not roll
-// back provider state, so callers handle each reported failure rather than
-// assume both entries changed atomically.
+// Positive groups claim and validate owner-group state before writing the
+// provider mapping so a cross-group conflict leaves no orphaned provider key.
+// An existing same owner refreshes TTL before updating the provider binding;
+// a different owner returns conflict. Nil or nonpositive groups write only the
+// provider binding under group zero.
 func (s *VideoTasks) BindGrokMediaVideoRequestProvider(
 	ctx context.Context,
 	groupID *int64,
@@ -190,7 +182,7 @@ func (s *VideoTasks) BindGrokMediaVideoRequestProvider(
 		return fmt.Errorf("grok video request binding cache is unavailable")
 	}
 	sessionHash := GrokMediaVideoRequestSessionHash(requestID, userID, apiKeyID)
-	cacheKey := videoSessionCacheKey(sessionHash)
+	cacheKey := scheduler.StickyKey(sessionHash)
 	if cacheKey == "" || providerID <= 0 {
 		return fmt.Errorf("grok video request binding is invalid")
 	}
@@ -203,36 +195,30 @@ func (s *VideoTasks) BindGrokMediaVideoRequestProvider(
 			ttl = sticky
 		}
 	}
-	// Write provider binding before owner claim validation; a later owner
-	// conflict or failure leaves this write in place, so this sequence
-	// provides no rollback.
-	if err := s.owners.SetSessionProviderID(ctx, derefGroupID(groupID), cacheKey, providerID, ttl); err != nil {
-		return err
-	}
-	if groupID == nil || *groupID <= 0 {
-		return nil
-	}
-	// Claim positive group ownership after provider state is available; an
-	// existing owner must match before its TTL can be refreshed for these
-	// polls.
-	written, err := s.owners.SetSessionOwnerGroupID(ctx, userID, grokMediaVideoRequestOwnerSource, sessionHash, *groupID, ttl)
-	if err != nil {
-		return err
-	}
-	if !written {
-		ownerGroupID, getErr := s.owners.GetSessionOwnerGroupID(ctx, userID, grokMediaVideoRequestOwnerSource, sessionHash)
-		if getErr != nil {
-			return getErr
+	if groupID != nil && *groupID > 0 {
+		// Claim positive group ownership before writing provider state so a
+		// cross-group conflict never leaves an orphaned provider mapping behind.
+		written, err := s.owners.SetSessionOwnerGroupID(ctx, userID, grokMediaVideoRequestOwnerSource, sessionHash, *groupID, ttl)
+		if err != nil {
+			return err
 		}
-		if ownerGroupID != *groupID {
-			return fmt.Errorf("grok video request binding belongs to another group")
+		if !written {
+			ownerGroupID, getErr := s.owners.GetSessionOwnerGroupID(ctx, userID, grokMediaVideoRequestOwnerSource, sessionHash)
+			if getErr != nil {
+				return getErr
+			}
+			if ownerGroupID != *groupID {
+				return fmt.Errorf("grok video request binding belongs to another group")
+			}
+			// Refresh an existing matching owner after validation, retaining its
+			// group identity while extending the owner key to the same requested
+			// binding lifetime.
+			if err := s.owners.RefreshSessionOwnerTTL(ctx, userID, grokMediaVideoRequestOwnerSource, sessionHash, ttl); err != nil {
+				return err
+			}
 		}
-		// Refresh an existing matching owner after validation, retaining its
-		// group identity while extending the owner key to the same requested
-		// binding lifetime.
-		return s.owners.RefreshSessionOwnerTTL(ctx, userID, grokMediaVideoRequestOwnerSource, sessionHash, ttl)
 	}
-	return nil
+	return s.owners.SetSessionProviderID(ctx, derefGroupID(groupID), cacheKey, providerID, ttl)
 }
 
 // ResolveGrokMediaVideoRequestGroup looks up the saved group for trimmed
@@ -267,7 +253,7 @@ func (s *VideoTasks) ResolveGrokMediaVideoRequestProvider(
 	if s == nil || s.owners == nil {
 		return 0, fmt.Errorf("grok video request binding cache is unavailable")
 	}
-	cacheKey := videoSessionCacheKey(GrokMediaVideoRequestSessionHash(requestID, userID, apiKeyID))
+	cacheKey := scheduler.StickyKey(GrokMediaVideoRequestSessionHash(requestID, userID, apiKeyID))
 	if cacheKey == "" {
 		return 0, fmt.Errorf("grok video request binding is invalid")
 	}

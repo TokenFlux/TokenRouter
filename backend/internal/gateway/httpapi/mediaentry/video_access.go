@@ -3,6 +3,7 @@ package mediaentry
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -61,6 +62,12 @@ func (p mediaHTTPAdapter) AccessVideo(c *gin.Context, endpoint grok.GrokMediaEnd
 		task.RecordState(receiptCtx, status.VideoState)
 		tasks := p.h.bindings.VideoTasks()
 		if billable := tasks.ClaimObservation(receiptCtx, task, status, grokVideoObserver{log: log}); billable != nil {
+			if strings.TrimSpace(billable.Model) == "" {
+				billable.Model = grok.DefaultImagineVideoModel
+			}
+			if strings.TrimSpace(billable.BillingModel) == "" {
+				billable.BillingModel = billable.Model
+			}
 			recordGrokMediaUsage(c, p.h, log, key, subject, subscription, target, billable, billable.Model, routing.GroupMappingResult{}, nil, id)
 		}
 	}

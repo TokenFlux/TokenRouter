@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -18,10 +19,11 @@ import (
 //
 // Policy requires a manager, one search tool and the global gate before
 // provider mode. Enabled mode bypasses group lookup; disabled mode declines;
-// default requires the group feature. Search rereads the current manager, so
-// configuration can change after the policy check. OnAccepted runs before query
-// validation/search to release serial ownership, while output builders handle
-// the successful response's JSON or event sequence.
+// default requires the group feature. ResolveSearcher returns the snapshotted
+// manager so Execute reuses the same instance without rereading Current.
+// Query extraction and manager availability run before OnAccepted so missing
+// queries do not release serial ownership prematurely, while output builders
+// handle the successful response's JSON or event sequence.
 
 // Searcher executes external search with manager-owned vendor selection and
 // quota reservation. Success supplies a nonnil response for synthetic output.
@@ -84,10 +86,13 @@ type Request struct {
 	// selects the fixed response default.
 	ProviderName, ProxyURL, Model string // gateway candidate name, search outbound proxy and synthetic response model
 	Stream                        bool   // select event or JSON output
-	// OnAccepted runs before query extraction/search, including missing-query
-	// failure. Its caller chooses serial-resource release, and invocation
-	// supplies no vendor-acceptance evidence.
+	// OnAccepted runs after query extraction and manager resolution succeed and
+	// before invoking the search backend. Its caller chooses serial-resource
+	// release, and invocation supplies no vendor-acceptance evidence.
 	OnAccepted func() // optional serial-resource release callback
+	// Searcher carries an optional manager snapshot captured by ResolveSearcher
+	// so Execute skips a second Current lookup. Nil reads source.Current.
+	Searcher Searcher // optional pre-resolved search manager snapshot
 }
 
 // Result carries synthetic response identity and duration with zero TokenUsage
@@ -184,39 +189,48 @@ func (s *Emulator) observe(e Event) {
 	}
 }
 
-// ShouldEmulate checks manager availability, one search tool and the global
-// gate before provider/group mode. Callers supply usable source/settings and
-// stable body bytes; this decision executes no query.
+// ResolveSearcher checks manager availability, one search tool and the global
+// gate before provider/group mode, returning the snapshotted manager when
+// emulation is permitted so Execute can reuse it without rereading Current.
 //
 // Enabled mode allows after prerequisites and bypasses group lookup, while
 // disabled mode declines. Other modes need a group/reader and treat its error
 // as disabled emulation. Platform is passed to that reader rather than
-// separately validated here. Search later rereads the manager, so a true
-// decision retains no particular manager instance for execution.
-func (s *Emulator) ShouldEmulate(ctx context.Context, in PolicyInput) bool {
-	if s.source.Current() == nil {
-		return false
+// separately validated here.
+func (s *Emulator) ResolveSearcher(ctx context.Context, in PolicyInput) (Searcher, bool) {
+	manager := s.source.Current()
+	if manager == nil {
+		return nil, false
 	}
 	if !IsOnlyWebSearchToolInBody(in.Body) {
-		return false
+		return nil, false
 	}
 	if !s.settings.IsWebSearchEmulationEnabled(ctx) {
-		return false
+		return nil, false
 	}
 	switch in.Mode {
 	case "enabled":
-		return true
+		return manager, true
 	case "disabled":
-		return false
+		return nil, false
 	default:
 		if in.GroupID == nil || s.groupPolicies == nil {
-			return false
+			return nil, false
 		}
 		// Lookup failure declines emulation at this gate; the owning forwarder still
 		// chooses its ordinary upstream handling for the complete supplied request.
 		enabled, err := s.groupPolicies.Enabled(ctx, *in.GroupID, in.Platform)
-		return err == nil && enabled
+		if err != nil || !enabled {
+			return nil, false
+		}
+		return manager, true
 	}
+}
+
+// ShouldEmulate reports whether ResolveSearcher permits emulation for in.
+func (s *Emulator) ShouldEmulate(ctx context.Context, in PolicyInput) bool {
+	_, ok := s.ResolveSearcher(ctx, in)
+	return ok
 }
 
 // Search calls the current manager with query, default result limit and proxy
@@ -224,7 +238,10 @@ func (s *Emulator) ShouldEmulate(ctx context.Context, in PolicyInput) bool {
 // errors are observed and wrapped, while success retains its response and
 // vendor label.
 func (s *Emulator) Search(ctx context.Context, proxyURL, query string) (*contract.SearchResponse, string, error) {
-	manager := s.source.Current()
+	return s.searchWith(ctx, s.source.Current(), proxyURL, query)
+}
+
+func (s *Emulator) searchWith(ctx context.Context, manager Searcher, proxyURL, query string) (*contract.SearchResponse, string, error) {
 	if manager == nil {
 		return nil, "", fmt.Errorf("web search emulation: manager not initialized")
 	}
@@ -236,10 +253,10 @@ func (s *Emulator) Search(ctx context.Context, proxyURL, query string) (*contrac
 	return response, provider, nil
 }
 
-// Execute invokes optional serial release, extracts the final user query and
-// searches before producing synthetic output. Callers supply usable
-// bindings/output and stable body storage; OnAccepted also runs before a
-// missing-query failure.
+// Execute extracts the final user query, ensures a search manager is available,
+// invokes optional serial release, and searches before producing synthetic
+// output. Callers supply usable bindings/output and stable body storage;
+// OnAccepted is skipped when the query is blank or no manager is available.
 //
 // Proxy-unavailable errors are wrapped for forwarding classification.
 // Successful search requires nonnil response data and uses supplied Model,
@@ -250,15 +267,22 @@ func (s *Emulator) Search(ctx context.Context, proxyURL, query string) (*contrac
 // outcome.
 func (s *Emulator) Execute(ctx context.Context, in Request, out Output) (*Result, error) {
 	started := s.now()
+	query := ExtractSearchQueryFromBody(in.Body)
+	if strings.TrimSpace(query) == "" {
+		return nil, fmt.Errorf("web search emulation: no query found in messages")
+	}
+	manager := in.Searcher
+	if manager == nil {
+		manager = s.source.Current()
+	}
+	if manager == nil {
+		return nil, fmt.Errorf("web search emulation: manager not initialized")
+	}
 	if in.OnAccepted != nil {
 		in.OnAccepted()
 	}
-	query := ExtractSearchQueryFromBody(in.Body)
-	if query == "" {
-		return nil, fmt.Errorf("web search emulation: no query found in messages")
-	}
 	s.observe(Event{Kind: "executing", ProviderID: in.ProviderID, ProviderName: in.ProviderName, Query: query})
-	response, provider, err := s.Search(ctx, in.ProxyURL, query)
+	response, provider, err := s.searchWith(ctx, manager, in.ProxyURL, query)
 	if err != nil {
 		// Retain configured-proxy failure identity for the forwarding adapter's
 		// distinct failover decision, before any successful synthetic output is created.

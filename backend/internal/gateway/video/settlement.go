@@ -94,8 +94,8 @@ func firstNonEmpty(values ...string) string {
 // Creation state is loaded before claiming. Missing snapshot, including a
 // failed load, requires positive observed duration before claiming. The
 // copied result prefers creation resolution and fills missing
-// model/duration; a missing Model uses grok-imagine-video and missing
-// BillingModel follows Model. Resolution and duration use shared pricing
+// model/duration; a missing Model uses VideoOptions.DefaultModel when set and
+// missing BillingModel follows Model. Resolution and duration use shared pricing
 // defaults, and units become one video with no images. Billing RequestID
 // prefers ResponseID over task ID, so callers keep ResponseID associated
 // with the same task across polls. The recording adapter releases claims on
@@ -162,7 +162,7 @@ func (s *VideoTasks) PrepareCompletion(ctx context.Context, userID, keyID int64,
 		}
 	}
 	if strings.TrimSpace(merged.Model) == "" {
-		merged.Model = "grok-imagine-video"
+		merged.Model = strings.TrimSpace(s.options.DefaultModel)
 	}
 	if strings.TrimSpace(merged.BillingModel) == "" {
 		merged.BillingModel = merged.Model
@@ -241,8 +241,9 @@ func IsGrokVideoStatusBillable(statusBody []byte) bool {
 // fallback. Numeric range is not validated before those conversions; positive
 // integer results retain every second, while nonpositive results use pending data.
 // Positive duration and nonempty resolution are normalized, while missing
-// values remain for PrepareCompletion defaults. Missing model uses
-// grok-imagine-video and missing billing model follows Model. Nonempty
+// values remain for PrepareCompletion defaults. Missing model stays empty for
+// PrepareCompletion or the platform caller to fill, and missing billing model
+// follows Model. Nonempty
 // observedResponseID is retained as supplied; otherwise trimmed requestID
 // supplies ResponseID, whose task association remains a caller obligation.
 func ExtractGrokVideoBillingFromStatusBody(statusBody []byte, pending *GrokVideoPendingBilling, requestID, observedResponseID string) *VideoCompletion {
@@ -286,12 +287,6 @@ func ExtractGrokVideoBillingFromStatusBody(statusBody []byte, pending *GrokVideo
 		if durationSeconds <= 0 {
 			durationSeconds = pending.VideoDurationSeconds
 		}
-	}
-	if model == "" {
-		// Use grok-imagine-video only after status and pending model candidates
-		// are empty, retaining a video-family model for the completion resolver's
-		// later billing decisions.
-		model = "grok-imagine-video"
 	}
 	if billingModel == "" {
 		billingModel = model

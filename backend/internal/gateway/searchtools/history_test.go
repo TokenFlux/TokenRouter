@@ -175,3 +175,16 @@ func TestFilterWebSearchHistoryBlocks_PreservesOtherToolBlocks(t *testing.T) {
 
 	require.Equal(t, []string{"tool_use", "text", "tool_result"}, collectContentTypes(t, out))
 }
+
+// TestFilterWebSearchHistoryBlocks_PreservesLargeIntegerPrecision ensures that
+// integers exceeding 2^53 inside kept message blocks retain exact decimal
+// digits when sibling server-search blocks are stripped.
+func TestFilterWebSearchHistoryBlocks_PreservesLargeIntegerPrecision(t *testing.T) {
+	const snowflake = "9007199254740993123"
+	body := []byte(`{"model":"glm-4.7","messages":[{"role":"assistant","content":[` +
+		`{"type":"tool_use","id":"toolu_01","name":"lookup","input":{"id":` + snowflake + `}},` +
+		`{"type":"server_tool_use","id":"srvtoolu_ws_abc","name":"web_search","input":{"query":"q"}}]}]}`)
+
+	out := FilterWebSearchHistoryBlocks(body, true)
+	require.Equal(t, snowflake, gjson.GetBytes(out, "messages.0.content.0.input.id").Raw)
+}
