@@ -430,6 +430,113 @@ func TestDashboardAggregationServiceRuntimeDisabledStopsWrites(t *testing.T) {
 	require.Zero(t, repo.aggregateCalls)
 }
 
+// TestDashboardAggregationServiceRuntimeDisabledRunsMaintenance verifies that
+// disabling runtime usage pre-aggregation keeps partition preparation and
+// retention cleanup running under the singleton lease without writing rollups,
+// consuming lastScheduledAt, or re-acquiring the lease while both throttles are
+// fresh. It also confirms failed partition checks retry without repeating
+// succeeded retention, aggregation errors do not starve retention, and
+// deployment-level disablement skips maintenance.
+func TestDashboardAggregationServiceRuntimeDisabledRunsMaintenance(t *testing.T) {
+	t.Run("runs once then throttles under singleton lease", func(t *testing.T) {
+		repo := &dashboardAggregationRepoTestStub{watermark: time.Unix(0, 0).UTC()}
+		settingRepo := newRuntimeSettingRepoStub()
+		settingRepo.values[SettingKeyPreAggregationSettings] = `{"usage":{"enabled":false,"interval_seconds":60},"ops":{"enabled":true}}`
+		cfg := &Options{DashboardAgg: DashboardAggregationConfig{
+			Enabled:         true,
+			IntervalSeconds: 60,
+			Retention:       DashboardAggregationRetentionConfig{UsageLogsDays: 90, UsageBillingDedupDays: 365, HourlyDays: 180, DailyDays: 730},
+		}}
+		svc := NewDashboardAggregationService(repo, nil, cfg)
+		svc.SetPreAggregationSettings(NewPreAggregationSettingsService(settingRepo, cfg))
+		lockCalls := 0
+		released := 0
+		svc.SetSingletonLocker(func(context.Context, string, string, time.Duration) (func(), bool) {
+			lockCalls++
+			return func() { released++ }, true
+		})
+
+		svc.runScheduledAggregation()
+		require.Zero(t, repo.aggregateCalls)
+		require.Equal(t, 1, repo.ensurePartitionCalls)
+		require.Equal(t, 1, repo.cleanupUsageCalls)
+		require.Equal(t, 1, repo.cleanupDedupCalls)
+		require.Equal(t, 1, lockCalls)
+		require.Equal(t, 1, released)
+		require.Zero(t, svc.lastScheduledAt.Load())
+
+		// Second immediate tick must skip both repo work and lease acquisition.
+		svc.runScheduledAggregation()
+		require.Equal(t, 1, repo.ensurePartitionCalls)
+		require.Equal(t, 1, repo.cleanupUsageCalls)
+		require.Equal(t, 1, repo.cleanupDedupCalls)
+		require.Equal(t, 1, lockCalls)
+	})
+
+	t.Run("skips work when singleton lease is contended", func(t *testing.T) {
+		repo := &dashboardAggregationRepoTestStub{}
+		settingRepo := newRuntimeSettingRepoStub()
+		settingRepo.values[SettingKeyPreAggregationSettings] = `{"usage":{"enabled":false,"interval_seconds":60},"ops":{"enabled":true}}`
+		cfg := &Options{DashboardAgg: DashboardAggregationConfig{Enabled: true, IntervalSeconds: 60}}
+		svc := NewDashboardAggregationService(repo, nil, cfg)
+		svc.SetPreAggregationSettings(NewPreAggregationSettingsService(settingRepo, cfg))
+		svc.SetSingletonLocker(func(context.Context, string, string, time.Duration) (func(), bool) {
+			return nil, false
+		})
+
+		svc.runScheduledAggregation()
+		require.Zero(t, repo.ensurePartitionCalls)
+		require.Zero(t, repo.cleanupUsageCalls)
+		require.Zero(t, repo.cleanupDedupCalls)
+	})
+
+	t.Run("retries failed partition check without repeating succeeded retention", func(t *testing.T) {
+		repo := &dashboardAggregationRepoTestStub{ensurePartitionErr: errors.New("partition lock timeout")}
+		settingRepo := newRuntimeSettingRepoStub()
+		settingRepo.values[SettingKeyPreAggregationSettings] = `{"usage":{"enabled":false,"interval_seconds":60},"ops":{"enabled":true}}`
+		cfg := &Options{DashboardAgg: DashboardAggregationConfig{Enabled: true, IntervalSeconds: 60}}
+		svc := NewDashboardAggregationService(repo, nil, cfg)
+		svc.SetPreAggregationSettings(NewPreAggregationSettingsService(settingRepo, cfg))
+
+		svc.runScheduledAggregation()
+		require.Equal(t, 1, repo.ensurePartitionCalls)
+		require.Equal(t, 1, repo.cleanupUsageCalls)
+		require.Equal(t, 1, repo.cleanupDedupCalls)
+
+		repo.ensurePartitionErr = nil
+		svc.runScheduledAggregation()
+		require.Equal(t, 2, repo.ensurePartitionCalls)
+		require.Equal(t, 1, repo.cleanupUsageCalls)
+		require.Equal(t, 1, repo.cleanupDedupCalls)
+	})
+
+	t.Run("live aggregation failure still runs retention", func(t *testing.T) {
+		repo := &dashboardAggregationRepoTestStub{aggregateErr: errors.New("rollup query failed")}
+		svc := NewDashboardAggregationService(repo, nil, &Options{DashboardAgg: DashboardAggregationConfig{
+			Enabled:         true,
+			IntervalSeconds: 60,
+			LookbackSeconds: 120,
+		}})
+
+		svc.runScheduledAggregation()
+		require.Equal(t, 1, repo.aggregateCalls)
+		require.Equal(t, 1, repo.ensurePartitionCalls)
+		require.Equal(t, 1, repo.cleanupUsageCalls)
+		require.Equal(t, 1, repo.cleanupDedupCalls)
+	})
+
+	t.Run("deployment disablement skips maintenance", func(t *testing.T) {
+		repo := &dashboardAggregationRepoTestStub{}
+		svc := NewDashboardAggregationService(repo, nil, &Options{DashboardAgg: DashboardAggregationConfig{Enabled: false}})
+
+		svc.runScheduledAggregation()
+		require.Zero(t, repo.aggregateCalls)
+		require.Zero(t, repo.ensurePartitionCalls)
+		require.Zero(t, repo.cleanupUsageCalls)
+		require.Zero(t, repo.cleanupDedupCalls)
+	})
+}
+
 // TestDashboardAggregationServiceRuntimeEnableTriggersImmediately starts an
 // initially disabled runtime, then enables usage settings. It requires a
 // range-write notification before the observation timeout expires.

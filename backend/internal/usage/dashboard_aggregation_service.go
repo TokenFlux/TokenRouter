@@ -23,10 +23,13 @@ import (
 // Scheduled rounds acquire local admission before consuming their wakeup and
 // then acquire the application's singleton lease. Historical chunks have a
 // round budget and a maximum hour count; daily rebuilding finishes before
-// automatic coverage crosses a completed date. Deletion repair uses the same
-// local running flag with a separate runtime task. Shutdown closes task
-// admission, cancels runtime contexts and waits for both dispatched work and
-// timing-wheel callbacks.
+// automatic coverage crosses a completed date. When deployment aggregation is
+// enabled but the runtime usage switch is disabled, scheduled ticks still run
+// throttled usage_logs partition preparation and retention cleanup without
+// writing rollups or consuming the aggregation schedule timestamp. Deletion
+// repair uses the same local running flag with a separate runtime task.
+// Shutdown closes task admission, cancels runtime contexts and waits for both
+// dispatched work and timing-wheel callbacks.
 
 // Aggregation constants bound scheduled rounds, historical chunk work,
 // retention frequency and singleton lease lifetime.
@@ -34,6 +37,7 @@ const (
 	defaultDashboardAggregationTimeout         = 2 * time.Minute  // scheduled and state operation timeout
 	defaultDashboardAggregationBackfillTimeout = 30 * time.Minute // legacy backfill and repair timeout
 	dashboardAggregationRetentionInterval      = 6 * time.Hour    // successful retention cleanup retry interval
+	dashboardAggregationPartitionInterval      = 6 * time.Hour    // successful partition check interval while paused
 	dashboardAggregationSchedulerTick          = 30 * time.Second // runtime schedule eligibility check interval
 	dashboardAggregationBackfillBudget         = 10 * time.Second // historical round work time budget
 	dashboardAggregationBackfillMaxHours       = 24               // historical round maximum hour count
@@ -158,6 +162,7 @@ type DashboardAggregationService struct {
 	// The singleton scheduler alternates metric jobs when both need the same
 	// round budget. A failed hour cannot starve the other series.
 	preferModelMetrics   bool         // next metric job preference
+	lastPartitionEnsure  atomic.Value // last successful usage_logs partition check instant
 	lastRetentionCleanup atomic.Value // last successful retention cleanup instant
 	// locker is bound before concurrent scheduled work. Nil uses local admission
 	// alone; successful configured acquisition returns a release callback held
@@ -427,18 +432,24 @@ func (s *DashboardAggregationService) recomputeRange(ctx context.Context, start,
 }
 
 // runScheduledAggregation performs an eligible live round and its bounded
-// historical and retention work. It acquires the local running flag before
-// consuming schedule time, then requires the configured singleton lease
-// before writing rollups.
+// historical and retention work. Deployment-disabled services return immediately,
+// matching the documented deployment gate. When deployment aggregation is
+// enabled but the runtime usage switch is disabled, it delegates to
+// runScheduledMaintenance so usage_logs partition preparation and retention
+// cleanup continue on their own throttled cadence without writing rollups.
 //
-// An unavailable or unusable watermark selects the recent lookback; older
-// coverage is handled by reverse backfill. Live range writes precede
-// dashboard watermark publication and field-specific analytics success
-// updates. Historical and retention work follow that result. Contexts derive
-// from the runtime, and deferred releases end both local admission and the
-// acquired lease on every return.
+// When enabled, it acquires the local running flag before consuming schedule
+// time, then requires the configured singleton lease before writing rollups. An
+// unavailable or unusable watermark selects the recent lookback; older coverage
+// is handled by reverse backfill. Live range writes precede dashboard watermark
+// publication and field-specific analytics success updates, and retention runs
+// before releasing the lease even if live aggregation fails.
 func (s *DashboardAggregationService) runScheduledAggregation() {
+	if s == nil || s.repo == nil || !s.cfg.Enabled {
+		return
+	}
 	if !s.usageEnabled(s.operationContext()) {
+		s.runScheduledMaintenance()
 		return
 	}
 	// Admit one local range-writing sequence and release its flag on every exit.
@@ -466,6 +477,9 @@ func (s *DashboardAggregationService) runScheduledAggregation() {
 	defer release()
 
 	now := time.Now().UTC()
+	// Run throttled retention before releasing the lease even when live
+	// aggregation fails, so rollup errors cannot starve raw-log or dedup cleanup.
+	defer s.maybeCleanupRetention(ctx, now)
 	s.markAnalyticsRunStarted(ctx, now)
 	last, err := s.repo.GetAggregationWatermark(ctx)
 	if err != nil {
@@ -487,6 +501,9 @@ func (s *DashboardAggregationService) runScheduledAggregation() {
 		// lookback so this round can refresh current data before historical work.
 		start = now.Add(-lookback)
 	}
+	if !now.After(start) {
+		s.maybeEnsureUsageLogsPartitions(ctx, now)
+	}
 	if err := s.aggregateLiveRange(ctx, start, now); err != nil {
 		s.logMessage("service.dashboard_aggregation", "[INFO] [DashboardAggregation] Aggregation failed: %v", err)
 		s.markAnalyticsRunFailed(ctx, now, jobStart, err)
@@ -507,7 +524,36 @@ func (s *DashboardAggregationService) runScheduledAggregation() {
 	)
 	s.markAnalyticsLiveSuccess(ctx, now, start, jobStart)
 	s.runHistoricalBackfill(ctx, now)
+}
 
+// runScheduledMaintenance runs throttled partition preparation and retention
+// cleanup while deployment aggregation is enabled and the runtime usage switch
+// is disabled. It returns without taking local admission or the singleton lease
+// when neither task is due, and leaves lastScheduledAt unchanged so re-enabling
+// aggregation can proceed immediately.
+func (s *DashboardAggregationService) runScheduledMaintenance() {
+	if s == nil || s.repo == nil || !s.cfg.Enabled {
+		return
+	}
+	now := time.Now().UTC()
+	if !s.partitionEnsureDue(now) && !s.retentionCleanupDue(now) {
+		return
+	}
+	if !atomic.CompareAndSwapInt32(&s.running, 0, 1) {
+		return
+	}
+	defer atomic.StoreInt32(&s.running, 0)
+
+	ctx, cancel := context.WithTimeout(s.operationContext(), defaultDashboardAggregationTimeout)
+	defer cancel()
+	release, ok := s.acquireSingleton(ctx)
+	if !ok {
+		return
+	}
+	defer release()
+
+	now = time.Now().UTC()
+	s.maybeEnsureUsageLogsPartitions(ctx, now)
 	s.maybeCleanupRetention(ctx, now)
 }
 
@@ -581,9 +627,7 @@ func (s *DashboardAggregationService) aggregateRange(ctx context.Context, start,
 	}
 	// Partition preparation can fail while existing storage still accepts this
 	// range. Log the preparation error and let the subsequent aggregation write decide progress.
-	if err := s.repo.EnsureUsageLogsPartitions(ctx, end); err != nil {
-		s.logMessage("service.dashboard_aggregation", "[INFO] [DashboardAggregation] Partition check failed: %v", err)
-	}
+	s.ensureUsageLogsPartitions(ctx, end)
 	// Complete dashboard writes before the analytics stage. An analytics error can
 	// leave this earlier work completed, so the caller advances its cursor only on full success.
 	if err := s.repo.AggregateRange(ctx, start, end); err != nil {
@@ -610,9 +654,7 @@ func (s *DashboardAggregationService) aggregateHourlyRange(ctx context.Context, 
 	}
 	// Partition preparation can fail while existing storage still accepts this
 	// range. Log the preparation error and let the subsequent aggregation write decide progress.
-	if err := s.repo.EnsureUsageLogsPartitions(ctx, end); err != nil {
-		s.logMessage("service.dashboard_aggregation", "[INFO] [DashboardAggregation] Partition check failed: %v", err)
-	}
+	s.ensureUsageLogsPartitions(ctx, end)
 	// Complete dashboard writes before the analytics stage. An analytics error can
 	// leave this earlier work completed, so the caller advances its cursor only on full success.
 	if err := s.repo.AggregateRange(ctx, start, end); err != nil {
@@ -670,6 +712,51 @@ func (s *DashboardAggregationService) aggregateAutomaticBackfillHour(ctx context
 	return s.analyticsRepo.RebuildUsageAnalyticsDailyRange(ctx, dayStart, dayStart.AddDate(0, 0, 1))
 }
 
+// ensureUsageLogsPartitions runs partition preparation, logs failures, and
+// advances lastPartitionEnsure monotonically so historical backfills cannot
+// rewind a newer successful check timestamp.
+func (s *DashboardAggregationService) ensureUsageLogsPartitions(ctx context.Context, now time.Time) {
+	if err := s.repo.EnsureUsageLogsPartitions(ctx, now); err != nil {
+		s.logMessage("service.dashboard_aggregation", "[INFO] [DashboardAggregation] Partition check failed: %v", err)
+		return
+	}
+	if lastAny := s.lastPartitionEnsure.Load(); lastAny != nil {
+		if last, ok := lastAny.(time.Time); ok && !now.After(last) {
+			return
+		}
+	}
+	s.lastPartitionEnsure.Store(now)
+}
+
+// maybeEnsureUsageLogsPartitions runs partition preparation when the throttle
+// interval has elapsed or no check has succeeded yet.
+func (s *DashboardAggregationService) maybeEnsureUsageLogsPartitions(ctx context.Context, now time.Time) {
+	if !s.partitionEnsureDue(now) {
+		return
+	}
+	s.ensureUsageLogsPartitions(ctx, now)
+}
+
+// partitionEnsureDue reports whether partition preparation is outside its cooldown.
+func (s *DashboardAggregationService) partitionEnsureDue(now time.Time) bool {
+	return !recentTimestamp(&s.lastPartitionEnsure, now, dashboardAggregationPartitionInterval)
+}
+
+// retentionCleanupDue reports whether retention cleanup is outside its cooldown.
+func (s *DashboardAggregationService) retentionCleanupDue(now time.Time) bool {
+	return !recentTimestamp(&s.lastRetentionCleanup, now, dashboardAggregationRetentionInterval)
+}
+
+// recentTimestamp reports whether slot holds a timestamp strictly within interval of now.
+func recentTimestamp(slot *atomic.Value, now time.Time, interval time.Duration) bool {
+	lastAny := slot.Load()
+	if lastAny == nil {
+		return false
+	}
+	last, ok := lastAny.(time.Time)
+	return ok && now.Sub(last) < interval
+}
+
 // maybeCleanupRetention attempts configured rollup, original-row and
 // billing-dedup cleanup using cutoffs derived from now. A successful prior
 // cleanup suppresses another attempt within six hours measured against the
@@ -683,11 +770,8 @@ func (s *DashboardAggregationService) aggregateAutomaticBackfillHour(ctx context
 func (s *DashboardAggregationService) maybeCleanupRetention(ctx context.Context, now time.Time) {
 	// Throttle from the last fully successful cleanup, allowing failed retention
 	// operations to be attempted again on a later round instead of consuming the interval.
-	lastAny := s.lastRetentionCleanup.Load()
-	if lastAny != nil {
-		if last, ok := lastAny.(time.Time); ok && now.Sub(last) < dashboardAggregationRetentionInterval {
-			return
-		}
+	if !s.retentionCleanupDue(now) {
+		return
 	}
 
 	hourlyCutoff := now.AddDate(0, 0, -s.cfg.Retention.HourlyDays)
