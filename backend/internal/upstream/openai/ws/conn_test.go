@@ -7,6 +7,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
 // TestNormalizeOpenAIWSRoutingAffinityPrefersCanonicalAndSortsVariants supplies
@@ -34,10 +37,10 @@ func TestOpenAIWSConnLease_WriteJSONAndGuards(t *testing.T) {
 
 	var nilLease *WSConnLease
 	err := nilLease.WriteJSONWithContextTimeout(context.Background(), map[string]any{"type": "response.create"}, time.Second)
-	require.ErrorIs(t, err, errOpenAIWSConnClosed)
+	require.ErrorIs(t, err, openai.ErrWSConnClosed)
 
 	err = (&WSConnLease{}).WriteJSONWithContextTimeout(context.Background(), map[string]any{"type": "response.create"}, time.Second)
-	require.ErrorIs(t, err, errOpenAIWSConnClosed)
+	require.ErrorIs(t, err, openai.ErrWSConnClosed)
 }
 
 // TestOpenAIWSConn_WriteJSONWithTimeout_NilParentContextUsesBackground
@@ -108,7 +111,7 @@ func TestOpenAIWSConnLease_PingWithTimeout(t *testing.T) {
 
 	var nilLease *WSConnLease
 	err := nilLease.PingWithTimeout(50 * time.Millisecond)
-	require.ErrorIs(t, err, errOpenAIWSConnClosed)
+	require.ErrorIs(t, err, openai.ErrWSConnClosed)
 }
 
 // TestOpenAIWSConn_ReadAndWriteCanProceedConcurrently starts a delayed read
@@ -172,9 +175,9 @@ func TestOpenAIWSConnLease_ReadWriteHelpersAndConnStats(t *testing.T) {
 	require.NoError(t, err)
 
 	var nilConn *WSConn
-	require.ErrorIs(t, nilConn.writeJSONWithTimeout(context.Background(), map[string]any{}, time.Second), errOpenAIWSConnClosed)
+	require.ErrorIs(t, nilConn.writeJSONWithTimeout(context.Background(), map[string]any{}, time.Second), openai.ErrWSConnClosed)
 	_, err = nilConn.readMessageWithContextTimeout(context.Background(), 10*time.Millisecond)
-	require.ErrorIs(t, err, errOpenAIWSConnClosed)
+	require.ErrorIs(t, err, openai.ErrWSConnClosed)
 }
 
 // TestOpenAIWSConnLease_BasicGetterBranches inspects nil and populated leases
@@ -230,12 +233,12 @@ func TestOpenAIWSConn_LeaseAndTimeHelpers_NilAndClosedBranches(t *testing.T) {
 // returns the shared closed-resource sentinel before transport work.
 func TestOpenAIWSConnLease_ReadWriteNilConnBranches(t *testing.T) {
 	lease := &WSConnLease{}
-	require.ErrorIs(t, lease.WriteJSONWithContextTimeout(context.Background(), map[string]any{"k": "v"}, time.Second), errOpenAIWSConnClosed)
-	require.ErrorIs(t, lease.WriteJSONWithContextTimeout(context.Background(), map[string]any{"k": "v"}, 0), errOpenAIWSConnClosed)
+	require.ErrorIs(t, lease.WriteJSONWithContextTimeout(context.Background(), map[string]any{"k": "v"}, time.Second), openai.ErrWSConnClosed)
+	require.ErrorIs(t, lease.WriteJSONWithContextTimeout(context.Background(), map[string]any{"k": "v"}, 0), openai.ErrWSConnClosed)
 	_, err := lease.ReadMessageWithContextTimeout(context.Background(), 10*time.Millisecond)
-	require.ErrorIs(t, err, errOpenAIWSConnClosed)
+	require.ErrorIs(t, err, openai.ErrWSConnClosed)
 	_, err = lease.ReadMessageWithContextTimeout(context.Background(), 0)
-	require.ErrorIs(t, err, errOpenAIWSConnClosed)
+	require.ErrorIs(t, err, openai.ErrWSConnClosed)
 }
 
 // TestOpenAIWSConnLease_ReleasedLeaseGuards releases one fake lease twice after
@@ -250,15 +253,15 @@ func TestOpenAIWSConnLease_ReleasedLeaseGuards(t *testing.T) {
 	lease.Release()
 	lease.Release() // idempotent
 
-	require.ErrorIs(t, lease.WriteJSONWithContextTimeout(context.Background(), map[string]any{"k": "v"}, time.Second), errOpenAIWSConnClosed)
-	require.ErrorIs(t, lease.WriteJSONWithContextTimeout(context.Background(), map[string]any{"k": "v"}, 0), errOpenAIWSConnClosed)
+	require.ErrorIs(t, lease.WriteJSONWithContextTimeout(context.Background(), map[string]any{"k": "v"}, time.Second), openai.ErrWSConnClosed)
+	require.ErrorIs(t, lease.WriteJSONWithContextTimeout(context.Background(), map[string]any{"k": "v"}, 0), openai.ErrWSConnClosed)
 
 	_, err := lease.ReadMessageWithContextTimeout(context.Background(), 10*time.Millisecond)
-	require.ErrorIs(t, err, errOpenAIWSConnClosed)
+	require.ErrorIs(t, err, openai.ErrWSConnClosed)
 	_, err = lease.ReadMessageWithContextTimeout(context.Background(), 0)
-	require.ErrorIs(t, err, errOpenAIWSConnClosed)
+	require.ErrorIs(t, err, openai.ErrWSConnClosed)
 
-	require.ErrorIs(t, lease.PingWithTimeout(50*time.Millisecond), errOpenAIWSConnClosed)
+	require.ErrorIs(t, lease.PingWithTimeout(50*time.Millisecond), openai.ErrWSConnClosed)
 }
 
 // TestOpenAIWSConnLease_MarkBrokenAfterRelease_NoEviction releases a recorded
@@ -305,17 +308,17 @@ func TestOpenAIWSConn_AdditionalGuardBranches(t *testing.T) {
 	require.ErrorIs(
 		t,
 		connClosed.writeJSONWithTimeout(context.Background(), map[string]any{"k": "v"}, time.Second),
-		errOpenAIWSConnClosed,
+		openai.ErrWSConnClosed,
 	)
 	_, err := connClosed.readMessageWithContextTimeout(context.Background(), time.Second)
-	require.ErrorIs(t, err, errOpenAIWSConnClosed)
-	require.ErrorIs(t, connClosed.pingWithTimeout(time.Second), errOpenAIWSConnClosed)
+	require.ErrorIs(t, err, openai.ErrWSConnClosed)
+	require.ErrorIs(t, connClosed.pingWithTimeout(time.Second), openai.ErrWSConnClosed)
 
 	connNoWS := NewWSConn("no_ws", 1, nil, nil, nil, "")
-	require.ErrorIs(t, connNoWS.writeJSON(map[string]any{"k": "v"}, context.Background()), errOpenAIWSConnClosed)
+	require.ErrorIs(t, connNoWS.writeJSON(map[string]any{"k": "v"}, context.Background()), openai.ErrWSConnClosed)
 	_, err = connNoWS.readMessage(context.Background())
-	require.ErrorIs(t, err, errOpenAIWSConnClosed)
-	require.ErrorIs(t, connNoWS.pingWithTimeout(time.Second), errOpenAIWSConnClosed)
+	require.ErrorIs(t, err, openai.ErrWSConnClosed)
+	require.ErrorIs(t, connNoWS.pingWithTimeout(time.Second), openai.ErrWSConnClosed)
 	require.Equal(t, "", connNoWS.handshakeHeader("x-test"))
 
 	connOK := NewWSConn("ok", 1, &openAIWSFakeConn{}, nil, nil, "")
@@ -333,7 +336,7 @@ func TestOpenAIWSConn_AdditionalGuardBranches(t *testing.T) {
 	require.Equal(t, time.Duration(0), connZero.age(time.Now()))
 
 	require.Nil(t, CloneWSAcquireRequestPtr(nil))
-	copied := cloneHeader(http.Header{
+	copied := upstream.CloneHeader(http.Header{
 		"X-Empty": []string{},
 		"X-Test":  []string{"v1"},
 	})

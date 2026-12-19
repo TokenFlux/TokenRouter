@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol/google"
 )
 
 // oauth_test.go exercises OAuth secrets, Hub User-Agent formatting, endpoint
@@ -119,7 +121,7 @@ func TestForwardBaseURLs_Daily优先(t *testing.T) {
 		t.Errorf("URL 数量不匹配: got %d, want %d", len(urls), len(BaseURLs))
 	}
 
-	found := slices.Contains(urls, antigravityProdBaseURL)
+	found := slices.Contains(urls, google.CodeAssistBaseURL)
 	if !found {
 		t.Error("ForwardBaseURLs 中缺少 prod URL")
 	}
@@ -223,8 +225,8 @@ func TestBuildAuthorizationURL_参数验证(t *testing.T) {
 
 	authURL := BuildAuthorizationURL(state, codeChallenge)
 
-	if !strings.HasPrefix(authURL, AuthorizeURL+"?") {
-		t.Errorf("URL 应以 %s? 开头: got %s", AuthorizeURL, authURL)
+	if !strings.HasPrefix(authURL, google.OAuthAuthorizeURL+"?") {
+		t.Errorf("URL 应以 %s? 开头: got %s", google.OAuthAuthorizeURL, authURL)
 	}
 
 	parsed, err := url.Parse(authURL)
@@ -296,11 +298,11 @@ func TestBuildAuthorizationURL_特殊字符编码(t *testing.T) {
 // and User-Agent settings, so external startup overrides affect its
 // assertions.
 func TestConstants_值正确(t *testing.T) {
-	if AuthorizeURL != "https://accounts.google.com/o/oauth2/v2/auth" {
-		t.Errorf("AuthorizeURL 不匹配: got %s", AuthorizeURL)
+	if google.OAuthAuthorizeURL != "https://accounts.google.com/o/oauth2/v2/auth" {
+		t.Errorf("AuthorizeURL 不匹配: got %s", google.OAuthAuthorizeURL)
 	}
-	if TokenURL != "https://oauth2.googleapis.com/token" {
-		t.Errorf("TokenURL 不匹配: got %s", TokenURL)
+	if google.OAuthTokenURL != "https://oauth2.googleapis.com/token" {
+		t.Errorf("TokenURL 不匹配: got %s", google.OAuthTokenURL)
 	}
 	if UserInfoURL != "https://www.googleapis.com/oauth2/v2/userinfo" {
 		t.Errorf("UserInfoURL 不匹配: got %s", UserInfoURL)

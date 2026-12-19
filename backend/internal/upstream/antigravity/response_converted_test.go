@@ -17,7 +17,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
@@ -195,7 +194,7 @@ func newTestAntigravityExchange(
 ) *convert.Exchange {
 	t.Helper()
 	scheme := ir.SchemeGemini
-	placeholder := gemini.DummyThoughtSignature
+	placeholder := protocol.DummyThoughtSignature
 	if isClaude {
 		scheme = ir.SchemeAntigravityClaude
 		placeholder = ""
@@ -204,18 +203,18 @@ func newTestAntigravityExchange(
 		Route: convert.Route{
 			Client:   source,
 			Upstream: protocol.ProtocolGeminiGenerateContent,
-			Dialect: convert.Dialect{
+			Dialect: ir.Dialect{
 				Name:             "antigravity",
 				ReplayScheme:     scheme,
-				SchemaDialect:    convert.SchemaAntigravity,
+				SchemaDialect:    ir.SchemaAntigravity,
 				PlaceholderToken: placeholder,
-				Reasoning: convert.ReasoningCapabilities{
+				Reasoning: ir.ReasoningCapabilities{
 					ForceBudget: isClaude,
 				},
 			},
 		},
 		ClientModel: model,
-		Runtime:     convert.DefaultRuntime(),
+		Runtime:     ir.DefaultRuntime(),
 		Calls:       calls,
 	})
 	require.NoError(t, err)

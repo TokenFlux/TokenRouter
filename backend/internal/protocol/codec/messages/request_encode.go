@@ -31,10 +31,6 @@ const (
 	// thinking.budget_tokens on outgoing Anthropic Messages requests.
 	defaultMessagesMaxTokens      int64 = 8192
 	defaultThinkingHeadroomTokens int64 = 4096
-
-	// emptyObjectSchemaJSON provides the default JSON Schema object emitted when
-	// a cross-protocol function tool omits input_schema.
-	emptyObjectSchemaJSON = `{"type":"object","properties":{}}`
 )
 
 // EncodeRequest serializes req into deterministic Anthropic Messages JSON bytes
@@ -64,7 +60,7 @@ func EncodeRequest(req *ir.Request, dialect ir.Dialect) ([]byte, []ir.Loss, erro
 		maxTokens = ensureMaxTokensAboveBudget(maxTokens, thinking.BudgetTokens, dialect.Reasoning)
 	}
 
-	maxNameBytes := defaultMessagesToolNameMaxBytes
+	maxNameBytes := ir.DefaultMessagesToolNameMaxBytes
 	if dialect.ToolNameMaxBytes > 0 {
 		maxNameBytes = dialect.ToolNameMaxBytes
 	}
@@ -674,7 +670,7 @@ func encodeMessagesOutputFormat(out *ir.OutputFormat, losses *[]ir.Loss) *wireOu
 // Same-origin hosted server tools pass through when permitted by dialect.Tools,
 // cross-protocol hosted web search maps onto web_search_20250305 when enabled,
 // and unsupported hosted tools emit LossHostedToolDropped. Function tools
-// missing an object input_schema receive emptyObjectSchemaJSON with LossSchemaApproximated.
+// missing an object input_schema receive ir.EmptyObjectSchemaJSON with LossSchemaApproximated.
 func encodeMessagesTools(
 	tools []ir.Tool,
 	dialect ir.Dialect,
@@ -746,7 +742,7 @@ func encodeMessagesTools(
 			if isValidSingleJSONObject(t.InputSchema) {
 				schema = jsontext.Value(bytes.Clone(t.InputSchema))
 			} else {
-				schema = jsontext.Value(emptyObjectSchemaJSON)
+				schema = jsontext.Value(ir.EmptyObjectSchemaJSON)
 				*losses = append(*losses, ir.Loss{
 					Kind: ir.LossSchemaApproximated,
 					Path: tPath + ".input_schema",
@@ -778,7 +774,7 @@ func encodeMessagesTools(
 			rawTool, err := marshalDeterministic(wireToolWrite{
 				Name:         name,
 				Description:  t.Description,
-				InputSchema:  jsontext.Value(customToolInputSchemaJSON),
+				InputSchema:  jsontext.Value(ir.CustomToolInputSchemaJSON),
 				DeferLoading: t.DeferLoading,
 				CacheControl: cache,
 				Unknown:      unknown,
@@ -800,14 +796,14 @@ func encodeMessagesTools(
 			}
 			searchEmitted = true
 			rawTool, err := marshalDeterministic(wireToolWrite{
-				Name:        toolSearchProxyName,
+				Name:        ir.ToolSearchProxyName,
 				Description: "Search and load tools, plugins, connectors, and MCP namespaces for the current task.",
-				InputSchema: jsontext.Value(toolSearchProxySchemaJSON),
+				InputSchema: jsontext.Value(ir.ToolSearchProxySchemaJSON),
 			})
 			if err != nil {
 				return nil, nil, err
 			}
-			declared[toolSearchProxyName] = true
+			declared[ir.ToolSearchProxyName] = true
 			out = append(out, jsontext.Value(rawTool))
 		}
 	}
@@ -906,10 +902,10 @@ func encodeMessagesToolChoice(
 
 // resolveMessagesChoiceName maps a ToolChoice ToolRef onto its outgoing
 // Anthropic Messages tool identifier bounded by maxNameBytes. Client search
-// references resolve to toolSearchProxyName and namespaced tools flatten with "__".
+// references resolve to ir.ToolSearchProxyName and namespaced tools flatten with "__".
 func resolveMessagesChoiceName(ref ir.ToolRef, maxNameBytes int) string {
 	if ref.Kind == ir.ToolClientSearch {
-		return toolSearchProxyName
+		return ir.ToolSearchProxyName
 	}
 	if ref.Namespace != "" {
 		return flattenMessagesToolName(ref.Namespace, ref.Name, maxNameBytes)

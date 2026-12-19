@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
@@ -49,23 +50,10 @@ const (
 	openAIWSPrewarmFailureWindow   = 30 * time.Second
 	openAIWSPrewarmFailureSuppress = 2
 
-	// Fingerprint modes select beta-only compatibility for off and installation
-	// identity for device, while other supplied modes include full stable identity.
-	codexFingerprintOff    = "off"
-	codexFingerprintDevice = "device"
-	// openAICodexRoutingHintHeader names advisory routing metadata; changing it
-	// affects preferred selection while compatible prewarm/socket identity remains usable.
-	openAICodexRoutingHintHeader = "x-codex-routing-hint"
-
 	// WSConnHealthCheckTimeout exposes the fixed probe budget to transport/session
 	// callers so their health checks can use the same timeout as pool acquisition.
 	WSConnHealthCheckTimeout = openAIWSConnHealthCheckTO
 )
-
-// errOpenAIWSConnClosed shares the upstream closed-resource sentinel so lease
-// entry checks and transport adapters support the same errors.Is
-// classification.
-var errOpenAIWSConnClosed = openai.ErrWSConnClosed
 
 // openAIWSProviderPool stores a provider's connections and admission/prewarm
 // state under its mutex.
@@ -205,10 +193,10 @@ type WSPoolProviderState struct{ Connections, LeasedConnections, PinnedConnectio
 // this helper does not reserve an additional lifetime token.
 func (l *WSConnLease) activeConn() (*WSConn, error) {
 	if l == nil || l.Conn == nil {
-		return nil, errOpenAIWSConnClosed
+		return nil, openai.ErrWSConnClosed
 	}
 	if l.released.Load() {
-		return nil, errOpenAIWSConnClosed
+		return nil, openai.ErrWSConnClosed
 	}
 	return l.Conn, nil
 }
@@ -272,7 +260,7 @@ func (l *WSConnLease) HandshakeHeaders() http.Header {
 	if l == nil || l.Conn == nil {
 		return nil
 	}
-	return cloneHeader(l.Conn.handshakeHeaders)
+	return upstream.CloneHeader(l.Conn.handshakeHeaders)
 }
 
 // WriteJSONWithContextTimeout delegates active-lease output with parent context
@@ -453,11 +441,11 @@ func (c *WSConn) close() {
 // while waiting for writeMu; that mutex wait itself has no context-select path.
 func (c *WSConn) writeJSONWithTimeout(parent context.Context, value any, timeout time.Duration) error {
 	if c == nil {
-		return errOpenAIWSConnClosed
+		return openai.ErrWSConnClosed
 	}
 	select {
 	case <-c.closedCh:
-		return errOpenAIWSConnClosed
+		return openai.ErrWSConnClosed
 	default:
 	}
 
@@ -482,7 +470,7 @@ func (c *WSConn) writeJSON(value any, writeCtx context.Context) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	if c.ws == nil {
-		return errOpenAIWSConnClosed
+		return openai.ErrWSConnClosed
 	}
 	if err := c.peerCloseError(); err != nil {
 		return err
@@ -504,11 +492,11 @@ func (c *WSConn) writeJSON(value any, writeCtx context.Context) error {
 // after ordinary read-mutex acquisition.
 func (c *WSConn) readMessageWithContextTimeout(parent context.Context, timeout time.Duration) ([]byte, error) {
 	if c == nil {
-		return nil, errOpenAIWSConnClosed
+		return nil, openai.ErrWSConnClosed
 	}
 	select {
 	case <-c.closedCh:
-		return nil, errOpenAIWSConnClosed
+		return nil, openai.ErrWSConnClosed
 	default:
 	}
 
@@ -531,7 +519,7 @@ func (c *WSConn) readMessage(readCtx context.Context) ([]byte, error) {
 	c.readMu.Lock()
 	defer c.readMu.Unlock()
 	if c.ws == nil {
-		return nil, errOpenAIWSConnClosed
+		return nil, openai.ErrWSConnClosed
 	}
 	if readCtx == nil {
 		readCtx = context.Background()
@@ -551,18 +539,18 @@ func (c *WSConn) readMessage(readCtx context.Context) ([]byte, error) {
 // from health probes.
 func (c *WSConn) pingWithTimeout(timeout time.Duration) error {
 	if c == nil {
-		return errOpenAIWSConnClosed
+		return openai.ErrWSConnClosed
 	}
 	select {
 	case <-c.closedCh:
-		return errOpenAIWSConnClosed
+		return openai.ErrWSConnClosed
 	default:
 	}
 
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	if c.ws == nil {
-		return errOpenAIWSConnClosed
+		return openai.ErrWSConnClosed
 	}
 	if timeout <= 0 {
 		timeout = openAIWSConnHealthCheckTO
@@ -734,7 +722,7 @@ func (c *WSConn) peerCloseError() error {
 		if err := observer.PeerCloseErr(); err != nil {
 			return err
 		}
-		return errOpenAIWSConnClosed
+		return openai.ErrWSConnClosed
 	default:
 		return nil
 	}
@@ -1088,7 +1076,7 @@ func (p *WSConnPool) Acquire(ctx context.Context, req WSAcquireRequest) (*WSConn
 		p.runtimeMu.Lock()
 		if p.closed {
 			p.runtimeMu.Unlock()
-			return nil, errOpenAIWSConnClosed
+			return nil, openai.ErrWSConnClosed
 		}
 		// Register under lifecycle locking before Close can begin waiting, so
 		// this acquisition retains shutdown ownership throughout delegated selection and dialing.
@@ -1163,7 +1151,7 @@ func (p *WSConnPool) acquire(ctx context.Context, req WSAcquireRequest) (lease *
 		closed := p.closed
 		p.runtimeMu.Unlock()
 		if closed {
-			return nil, errOpenAIWSConnClosed
+			return nil, openai.ErrWSConnClosed
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -1253,7 +1241,7 @@ func (p *WSConnPool) acquire(ctx context.Context, req WSAcquireRequest) (lease *
 					retry++
 					continue
 				}
-				return nil, errOpenAIWSConnClosed
+				return nil, openai.ErrWSConnClosed
 			}
 			if dialErr != nil {
 				ap.prewarmFails++
@@ -1271,7 +1259,7 @@ func (p *WSConnPool) acquire(ctx context.Context, req WSAcquireRequest) (lease *
 			if !conn.tryAcquire() {
 				ap.mu.Unlock()
 				conn.close()
-				return nil, errOpenAIWSConnClosed
+				return nil, openai.ErrWSConnClosed
 			}
 			ap.conns[conn.id] = conn
 			ap.prewarmFails = 0
@@ -1305,7 +1293,7 @@ func (p *WSConnPool) acquire(ctx context.Context, req WSAcquireRequest) (lease *
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-p.workerStopCh:
-			return nil, errOpenAIWSConnClosed
+			return nil, openai.ErrWSConnClosed
 		case <-changed:
 		}
 	}
@@ -1329,7 +1317,7 @@ func (p *WSConnPool) deliverLease(ctx context.Context, req WSAcquireRequest, gen
 	p.runtimeMu.Unlock()
 	if closed {
 		p.releaseUndeliveredConn(req.Provider.ID, conn)
-		return nil, errOpenAIWSConnClosed
+		return nil, openai.ErrWSConnClosed
 	}
 	if err := ctx.Err(); err != nil {
 		p.releaseUndeliveredConn(req.Provider.ID, conn)
@@ -1706,7 +1694,7 @@ func (p *WSConnPool) dialConn(ctx context.Context, req WSAcquireRequest) (*WSCon
 	if p == nil || p.clientDialer == nil {
 		return nil, errors.New("openai ws client dialer is nil")
 	}
-	headers := cloneHeader(req.Headers)
+	headers := upstream.CloneHeader(req.Headers)
 	var err error
 	if req.HeadersFactory != nil {
 		headers, err = req.HeadersFactory(ctx, headers)
@@ -1724,7 +1712,7 @@ func (p *WSConnPool) dialConn(ctx context.Context, req WSAcquireRequest) (*WSCon
 		return nil, &openai.WSDialError{
 			StatusCode: status,
 
-			ResponseHeaders: cloneHeader(handshakeHeaders),
+			ResponseHeaders: upstream.CloneHeader(handshakeHeaders),
 
 			ResponseBody: responseBody,
 
@@ -1735,7 +1723,7 @@ func (p *WSConnPool) dialConn(ctx context.Context, req WSAcquireRequest) (*WSCon
 		return nil, &openai.WSDialError{
 			StatusCode: status,
 
-			ResponseHeaders: cloneHeader(handshakeHeaders),
+			ResponseHeaders: upstream.CloneHeader(handshakeHeaders),
 
 			Err: errors.New("openai ws dialer returned nil connection"),
 		}
@@ -1874,7 +1862,7 @@ func (p *WSConnPool) UpdateOptions(options WSPoolOptions) error {
 	p.runtimeMu.Lock()
 	if p.closed {
 		p.runtimeMu.Unlock()
-		return errOpenAIWSConnClosed
+		return openai.ErrWSConnClosed
 	}
 	// Publish the copied scalar snapshot before provider reconciliation, allowing
 	// concurrent readers to select current limits while slow idle closes finish outside lifecycle locking.

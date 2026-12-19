@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+
+	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 )
 
 // TestNativeAnthropicTargetURLKeepsProtocolVersion covers root, relay prefix,
@@ -56,11 +58,11 @@ func TestBuildNativeAnthropicRequest_PolicyAndOverrideEnforcement(t *testing.T) 
 	}
 
 	opts := baseOpts(http.Header{
-		"Anthropic-Beta": {BetaFastMode + ",interleaved-thinking-2025-05-14"},
-		"ANTHROPIC-BETA": {BetaContext1M},
-	}, BetaFastMode+","+BetaContext1M+",interleaved-thinking-2025-05-14")
+		"Anthropic-Beta": {protocolanthropic.BetaFastMode + ",interleaved-thinking-2025-05-14"},
+		"ANTHROPIC-BETA": {protocolanthropic.BetaContext1M},
+	}, protocolanthropic.BetaFastMode+","+protocolanthropic.BetaContext1M+",interleaved-thinking-2025-05-14")
 	opts.ApplyPolicy = func(_ context.Context, body []byte, hdrs http.Header) ([]byte, http.Header, map[string]struct{}, error) {
-		return body, hdrs, map[string]struct{}{BetaFastMode: {}, BetaContext1M: {}}, nil
+		return body, hdrs, map[string]struct{}{protocolanthropic.BetaFastMode: {}, protocolanthropic.BetaContext1M: {}}, nil
 	}
 	req, wire, err := BuildNativeAnthropicRequest(t.Context(), []byte(`{"model":"claude-opus-4-6","speed":"fast"}`), "sk-test", "https://relay.example/v1/messages", opts)
 	require.NoError(t, err)
@@ -68,9 +70,9 @@ func TestBuildNativeAnthropicRequest_PolicyAndOverrideEnforcement(t *testing.T) 
 	require.Equal(t, "interleaved-thinking-2025-05-14", GetHeaderRaw(req.Header, "anthropic-beta"))
 	require.Empty(t, map[string][]string(req.Header)["ANTHROPIC-BETA"])
 
-	emptyOpts := baseOpts(http.Header{"Anthropic-Beta": {BetaContext1M}}, "")
+	emptyOpts := baseOpts(http.Header{"Anthropic-Beta": {protocolanthropic.BetaContext1M}}, "")
 	emptyOpts.ApplyPolicy = func(_ context.Context, body []byte, hdrs http.Header) ([]byte, http.Header, map[string]struct{}, error) {
-		return body, hdrs, map[string]struct{}{BetaContext1M: {}}, nil
+		return body, hdrs, map[string]struct{}{protocolanthropic.BetaContext1M: {}}, nil
 	}
 	emptyReq, _, err := BuildNativeAnthropicRequest(t.Context(), []byte(`{"model":"claude-opus-4-6"}`), "sk-test", "https://relay.example/v1/messages", emptyOpts)
 	require.NoError(t, err)
@@ -78,7 +80,7 @@ func TestBuildNativeAnthropicRequest_PolicyAndOverrideEnforcement(t *testing.T) 
 	_, hasKey := map[string][]string(emptyReq.Header)["anthropic-beta"]
 	require.False(t, hasKey)
 
-	blockOpts := baseOpts(http.Header{}, BetaContext1M)
+	blockOpts := baseOpts(http.Header{}, protocolanthropic.BetaContext1M)
 	blockOpts.CheckFinalBeta = func(_ context.Context, beta string) error {
 		//nolint:revive // CheckGroupBetaPolicyBlockForTokens returns a concrete pointer; returning a nil pointer directly would produce a non-nil error interface.
 		if err := CheckGroupBetaPolicyBlockForTokens(GroupBetaPolicy{Context1MPolicy: "block"}, []string{beta}); err != nil {

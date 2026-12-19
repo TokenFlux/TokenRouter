@@ -32,14 +32,14 @@ type toolCallNameRecord struct {
 // and streaming restoration with hosted tool events. Adapted requests must pass
 // function-only strict validation and restore client tool identities cleanly.
 func TestAdaptAndRestoreResponsesTools_CustomNamespaceSearchAndWSWarmup(t *testing.T) {
-	fnOnlyDialect := Dialect{
+	fnOnlyDialect := ir.Dialect{
 		Name:             "openai-apikey",
-		Tools:            ToolSupportFunction,
+		Tools:            ir.ToolSupportFunction,
 		ToolNameMaxBytes: 64,
 	}
-	fullDialect := Dialect{
+	fullDialect := ir.Dialect{
 		Name:  "openai-oauth",
-		Tools: ToolSupportAllResponses,
+		Tools: ir.ToolSupportAllResponses,
 	}
 
 	for _, scenario := range []string{"tools_custom", "tools_namespace", "tools_search"} {
@@ -363,14 +363,14 @@ func TestAdaptAndRestoreResponsesTools_CustomNamespaceSearchAndWSWarmup(t *testi
 // and allowed_tools selectors. Requests needing no lowering must return false
 // and remain byte-identical under AdaptResponsesTools.
 func TestNeedsResponsesToolAdaptation_CapabilityAndEnvelopeMatrix(t *testing.T) {
-	fnOnly := Dialect{Tools: ToolSupportFunction, ToolNameMaxBytes: 64}
-	keepNS := Dialect{Tools: ToolSupportFunction | ToolSupportNamespace | ToolSupportClientSearch, ToolNameMaxBytes: 64}
-	keepCustom := Dialect{Tools: ToolSupportFunction | ToolSupportCustom | ToolSupportClientSearch, ToolNameMaxBytes: 64}
-	keepSearch := Dialect{Tools: ToolSupportFunction | ToolSupportCustom | ToolSupportNamespace, ToolNameMaxBytes: 64}
+	fnOnly := ir.Dialect{Tools: ir.ToolSupportFunction, ToolNameMaxBytes: 64}
+	keepNS := ir.Dialect{Tools: ir.ToolSupportFunction | ir.ToolSupportNamespace | ir.ToolSupportClientSearch, ToolNameMaxBytes: 64}
+	keepCustom := ir.Dialect{Tools: ir.ToolSupportFunction | ir.ToolSupportCustom | ir.ToolSupportClientSearch, ToolNameMaxBytes: 64}
+	keepSearch := ir.Dialect{Tools: ir.ToolSupportFunction | ir.ToolSupportCustom | ir.ToolSupportNamespace, ToolNameMaxBytes: 64}
 
 	cases := []struct {
 		name    string
-		dialect Dialect
+		dialect ir.Dialect
 		body    string
 		inh     *ToolMap
 		want    bool
@@ -466,7 +466,7 @@ func TestNeedsResponsesToolAdaptation_CapabilityAndEnvelopeMatrix(t *testing.T) 
 				withModel = append([]byte(`{"model":"gpt-5",`), adapted[1:]...)
 			}
 			var rules []string
-			if tc.dialect.Tools == ToolSupportFunction {
+			if tc.dialect.Tools == ir.ToolSupportFunction {
 				rules = []string{"function-only"}
 			}
 			// Grok Compact single-object input and Chat-nested allowed_tools wrappers
@@ -482,7 +482,7 @@ func TestNeedsResponsesToolAdaptation_CapabilityAndEnvelopeMatrix(t *testing.T) 
 				require.Contains(t, string(adapted), `"tools":[{"type":"function","name":"git__status"}]`)
 				require.NotContains(t, string(adapted), `"namespace":"git"`)
 			}
-			if tc.dialect.Tools.Has(ToolSupportNamespace) && !tc.dialect.Tools.Has(ToolSupportCustom) && strings.Contains(tc.body, `"namespace":"patch"`) {
+			if tc.dialect.Tools.Has(ir.ToolSupportNamespace) && !tc.dialect.Tools.Has(ir.ToolSupportCustom) && strings.Contains(tc.body, `"namespace":"patch"`) {
 				adaptedStr := string(adapted)
 				require.Contains(t, adaptedStr, `"type":"namespace"`)
 				require.Contains(t, adaptedStr, `"name":"apply_patch"`)
@@ -513,7 +513,7 @@ func TestNeedsResponsesToolAdaptation_CapabilityAndEnvelopeMatrix(t *testing.T) 
 				require.Contains(t, string(fAdded[0].Data), `"namespace":"patch"`)
 				require.Contains(t, string(fAdded[0].Data), `"name":"apply.patch"`)
 			}
-			if tc.dialect.Tools.Has(ToolSupportNamespace) && !tc.dialect.Tools.Has(ToolSupportClientSearch) {
+			if tc.dialect.Tools.Has(ir.ToolSupportNamespace) && !tc.dialect.Tools.Has(ir.ToolSupportClientSearch) {
 				adaptedStr := string(adapted)
 				require.Contains(t, adaptedStr, `"type":"namespace"`)
 				require.NotContains(t, adaptedStr, `"defer_loading"`)
@@ -529,7 +529,7 @@ func TestNeedsResponsesToolAdaptation_CapabilityAndEnvelopeMatrix(t *testing.T) 
 // inputs, and disappeared namespace replay names. Malformed or colliding
 // declarations must return errors while valid inputs preserve unrelated bytes.
 func TestAdaptResponsesTools_UTF8DuplicatesAdditionalToolsChoiceAndCollisions(t *testing.T) {
-	fnOnly := Dialect{Tools: ToolSupportFunction, ToolNameMaxBytes: 64}
+	fnOnly := ir.Dialect{Tools: ir.ToolSupportFunction, ToolNameMaxBytes: 64}
 
 	t.Run("tolerates invalid UTF-8 bytes in untouched and adapted payloads", func(t *testing.T) {
 		untouched := append([]byte(`{"model":"gpt-5","input":"prefix `), 0xff, 0xfe)
@@ -956,20 +956,20 @@ func TestRestoreResponsesToolsAndStream_HostedEventsEnvelopesAndQuirks(t *testin
 // breakpoint, compaction, bare reasoning token, and 64-bit unknown fields) must
 // preserve every non-tool field and untouched item without loss.
 func TestRecordedResponsesCorpus_LosslessPrecheckAndFieldPreservation(t *testing.T) {
-	allToolsDialect := Dialect{
+	allToolsDialect := ir.Dialect{
 		Name:             "openai-oauth",
-		Tools:            ToolSupportAllResponses,
+		Tools:            ir.ToolSupportAllResponses,
 		ToolNameMaxBytes: 64,
 	}
-	fnOnlyDialects := []Dialect{
+	fnOnlyDialects := []ir.Dialect{
 		{
 			Name:             "openai-apikey",
-			Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+			Tools:            ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch,
 			ToolNameMaxBytes: 64,
 		},
 		{
 			Name:             "deepseek-apikey",
-			Tools:            ToolSupportFunction,
+			Tools:            ir.ToolSupportFunction,
 			ToolNameMaxBytes: 64,
 		},
 	}
@@ -1302,9 +1302,9 @@ func enrichRecordedCodexWithNativeExtensions(t *testing.T, orig []byte) []byte {
 // their function identities even when default functions or client tool_search
 // proxies share the same tool name.
 func TestRestoreResponsesTools_IdempotentAfterStreamRestoration(t *testing.T) {
-	fnOnlyDialect := Dialect{
+	fnOnlyDialect := ir.Dialect{
 		Name:             "grok",
-		Tools:            ToolSupportFunction,
+		Tools:            ir.ToolSupportFunction,
 		ToolNameMaxBytes: 64,
 	}
 	reqBody := []byte(`{
@@ -1555,7 +1555,7 @@ func TestHasResponsesToolAdaptation_ExcludesPlainFunctionWSInheritance(t *testin
 	}
 	require.False(t, HasResponsesToolAdaptation(plainSessionMap, nil))
 
-	fnOnlyDialect := Dialect{Tools: ToolSupportFunction}
+	fnOnlyDialect := ir.Dialect{Tools: ir.ToolSupportFunction}
 	turn2Plain := []byte(`{"type":"response.create","response":{"model":"gpt-5","input":[{"type":"message","role":"user","content":"hi"}]}}`)
 	_, tmPlain, lossesPlain, err := AdaptResponsesTools(turn2Plain, fnOnlyDialect, plainSessionMap)
 	require.NoError(t, err)
@@ -1579,19 +1579,19 @@ func TestHasResponsesToolAdaptation_ExcludesPlainFunctionWSInheritance(t *testin
 // non-adapted payloads must remain byte-for-byte identical under
 // AdaptResponsesTools, while malformed inputs must return false.
 func TestNeedsResponsesToolAdaptation_StreamingEscapedNestedAndMalformedCases(t *testing.T) {
-	fnOnly := Dialect{Tools: ToolSupportFunction, ToolNameMaxBytes: 64}
-	keepNS := Dialect{Tools: ToolSupportFunction | ToolSupportNamespace | ToolSupportClientSearch, ToolNameMaxBytes: 64}
-	keepCustom := Dialect{Tools: ToolSupportFunction | ToolSupportCustom | ToolSupportClientSearch, ToolNameMaxBytes: 64}
-	keepSearch := Dialect{Tools: ToolSupportFunction | ToolSupportCustom | ToolSupportNamespace, ToolNameMaxBytes: 64}
+	fnOnly := ir.Dialect{Tools: ir.ToolSupportFunction, ToolNameMaxBytes: 64}
+	keepNS := ir.Dialect{Tools: ir.ToolSupportFunction | ir.ToolSupportNamespace | ir.ToolSupportClientSearch, ToolNameMaxBytes: 64}
+	keepCustom := ir.Dialect{Tools: ir.ToolSupportFunction | ir.ToolSupportCustom | ir.ToolSupportClientSearch, ToolNameMaxBytes: 64}
+	keepSearch := ir.Dialect{Tools: ir.ToolSupportFunction | ir.ToolSupportCustom | ir.ToolSupportNamespace, ToolNameMaxBytes: 64}
 	inheritedCustom := &ToolMap{CustomTools: map[string]bool{"exec": true}}
 
 	validCases := []struct {
-		name      string   // subtest scenario description
-		dialect   Dialect  // upstream Responses tool capability dialect
-		body      string   // raw client JSON payload
-		inh       *ToolMap // optional inherited session tool map
-		want      bool     // expected NeedsResponsesToolAdaptation result
-		skipAdapt bool     // skip AdaptResponsesTools byte-identity check when probe intentionally ignores null defer_loading
+		name      string     // subtest scenario description
+		dialect   ir.Dialect // upstream Responses tool capability dialect
+		body      string     // raw client JSON payload
+		inh       *ToolMap   // optional inherited session tool map
+		want      bool       // expected NeedsResponsesToolAdaptation result
+		skipAdapt bool       // skip AdaptResponsesTools byte-identity check when probe intentionally ignores null defer_loading
 	}{
 		{
 			name:    "escaped tools key and custom type value",
@@ -1772,7 +1772,7 @@ func TestScanResponsesRootAdaptation_BytesReaderDeferredReadValueLifetime(t *tes
 // client-tool lowering. Streaming inspection must avoid cloning message bodies
 // and keep heap allocations bounded on passthrough probes.
 func TestNeedsResponsesToolAdaptation_LargeInputAllocationBound(t *testing.T) {
-	fnOnly := Dialect{Tools: ToolSupportFunction, ToolNameMaxBytes: 64}
+	fnOnly := ir.Dialect{Tools: ir.ToolSupportFunction, ToolNameMaxBytes: 64}
 	scalarBody := []byte(`{"model":"gpt-5","tools":[{"type":"function","name":"ping","parameters":{"type":"object"}}],"input":"` + strings.Repeat("x", 2<<20) + `"}`)
 	scalarAllocs := testing.AllocsPerRun(10, func() {
 		if NeedsResponsesToolAdaptation(fnOnly, scalarBody, nil) {
@@ -1808,7 +1808,7 @@ func BenchmarkNeedsResponsesToolAdaptation8MB(b *testing.B) {
 		items[i] = msg
 	}
 	body := []byte(`{"model":"gpt-5","stream":false,"instructions":"helpful","tools":[{"type":"function","name":"ping","parameters":{"type":"object"}}],"input":[` + strings.Join(items, ",") + `]}`)
-	fnOnly := Dialect{Tools: ToolSupportFunction, ToolNameMaxBytes: 64}
+	fnOnly := ir.Dialect{Tools: ir.ToolSupportFunction, ToolNameMaxBytes: 64}
 	b.SetBytes(int64(len(body)))
 	b.ReportAllocs()
 	b.ResetTimer()

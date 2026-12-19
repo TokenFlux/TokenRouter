@@ -49,9 +49,6 @@ const (
 // TokenResponse names the protocol value returned by an OAuth token exchange.
 type TokenResponse = wire.OAuthTokenResponse
 
-// IDTokenClaims names decoded protocol metadata carried by OpenAI ID tokens.
-type IDTokenClaims = wire.OAuthIDTokenClaims
-
 // GenerateState returns a random thirty-two-byte OAuth state encoded as
 // hexadecimal.
 func GenerateState() (string, error) {
@@ -111,7 +108,7 @@ func OAuthClientConfigByPlatform(platform string) (clientID string, codexFlow bo
 // padding. It accepts URL-safe or standard Base64 and checks JSON decoding;
 // callers use the result for metadata because signature and expiration
 // validation are separate.
-func DecodeIDToken(idToken string) (*IDTokenClaims, error) {
+func DecodeIDToken(idToken string) (*wire.OAuthIDTokenClaims, error) {
 	parts := strings.Split(idToken, ".")
 	if len(parts) != 3 {
 		return nil, fmt.Errorf("invalid JWT format: expected 3 parts, got %d", len(parts))
@@ -139,7 +136,7 @@ func DecodeIDToken(idToken string) (*IDTokenClaims, error) {
 		}
 	}
 
-	var claims IDTokenClaims
+	var claims wire.OAuthIDTokenClaims
 	if err := json.Unmarshal(decoded, &claims); err != nil {
 		return nil, fmt.Errorf("failed to parse JWT claims: %w", err)
 	}
@@ -150,7 +147,7 @@ func DecodeIDToken(idToken string) (*IDTokenClaims, error) {
 // ParseIDToken decodes metadata and checks positive exp against a two-minute
 // clock tolerance. Missing or nonpositive expiry is accepted, and signature
 // validation remains the responsibility of an authenticated authorization path.
-func ParseIDToken(idToken string) (*IDTokenClaims, error) {
+func ParseIDToken(idToken string) (*wire.OAuthIDTokenClaims, error) {
 	claims, err := DecodeIDToken(idToken)
 	if err != nil {
 		return nil, err

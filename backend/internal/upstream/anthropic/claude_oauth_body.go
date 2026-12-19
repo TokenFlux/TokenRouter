@@ -13,6 +13,7 @@ import (
 
 	logger "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	wire "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 )
 
 // claude_oauth_body.go normalizes OAuth request bodies, system instructions,
@@ -1106,7 +1107,7 @@ func SystemHasClaudeCodeBillingAttribution(body []byte) bool {
 	found := false
 	system.ForEach(func(_, item gjson.Result) bool {
 		text := item.Get("text").String()
-		if strings.HasPrefix(text, ClaudeCodeBillingHeaderPrefix+":") && strings.Contains(text, ClaudeCodeEntrypointMarker) {
+		if strings.HasPrefix(text, wire.ClaudeCodeBillingHeaderPrefix+":") && strings.Contains(text, wire.ClaudeCodeEntrypointMarker) {
 			found = true
 			return false
 		}
@@ -1119,7 +1120,7 @@ func SystemHasClaudeCodeBillingAttribution(body []byte) bool {
 // system billing attribution. Both checks need to succeed for the request to
 // qualify, while authorization policy remains with the caller.
 func IsProxiedClaudeCodeRequest(body []byte, metadataUserID string) bool {
-	return ParseMetadataUserID(metadataUserID) != nil && SystemHasClaudeCodeBillingAttribution(body)
+	return wire.ParseMetadataUserID(metadataUserID) != nil && SystemHasClaudeCodeBillingAttribution(body)
 }
 
 // mayContainCacheControlToken screens raw JSON bytes for literal cache_control

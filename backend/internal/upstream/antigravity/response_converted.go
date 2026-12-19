@@ -15,6 +15,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
@@ -181,7 +182,7 @@ func (s *ResponseAdapter) ReadConvertedBuffered(
 
 	billingUsage := extractAntigravityBillingUsage(observed.UsageJSON)
 	if billingUsage == nil {
-		billingUsage = &upstream.TokenUsage{}
+		billingUsage = &protocol.TokenUsage{}
 	}
 	result := &StreamResult{Usage: billingUsage}
 	if readErr != nil {
@@ -304,7 +305,7 @@ func (s *ResponseAdapter) ReadConvertedStreaming(
 
 	billingUsage := extractAntigravityBillingUsage(observed.UsageJSON)
 	if billingUsage == nil {
-		billingUsage = &upstream.TokenUsage{}
+		billingUsage = &protocol.TokenUsage{}
 	}
 
 	if d.Disconnected() || c.Err() != nil {
@@ -622,7 +623,7 @@ func validateUsageMetadataMember(members []rawJSONObjectMember) error {
 // Gemini usageMetadata counters into billing TokenUsage via the existing native
 // projection path. Empty, invalid, or ambiguous payloads return nil so tainted
 // frames never contribute billing counts.
-func extractAntigravityBillingUsage(data []byte) *upstream.TokenUsage {
+func extractAntigravityBillingUsage(data []byte) *protocol.TokenUsage {
 	if len(bytes.TrimSpace(data)) == 0 {
 		return nil
 	}
@@ -635,7 +636,7 @@ func extractAntigravityBillingUsage(data []byte) *upstream.TokenUsage {
 // observe merges non-null usageMetadata fields from unwrappedBody after wirejson
 // validation and returns the cumulative native billing TokenUsage snapshot.
 // Ambiguous or non-usage payloads return (nil, false) without mutating a.fields.
-func (a *antigravityRawUsageAccumulator) observe(unwrappedBody []byte) (*upstream.TokenUsage, bool) {
+func (a *antigravityRawUsageAccumulator) observe(unwrappedBody []byte) (*protocol.TokenUsage, bool) {
 	trimmed := bytes.TrimSpace(unwrappedBody)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
 		return nil, false

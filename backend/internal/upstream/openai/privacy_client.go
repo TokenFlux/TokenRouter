@@ -32,9 +32,9 @@ import (
 // Privacy labels distinguish disabled training, failed preference updates, and
 // recognized Cloudflare blocking when provider imports consume optional settings results.
 const (
-	PrivacyModeTrainingOff = "training_off"
-	PrivacyModeFailed      = "training_set_failed"
-	PrivacyModeCFBlocked   = "training_set_cf_blocked"
+	PrivacyModeTrainingOff = wire.PrivacyModeTrainingOff
+	PrivacyModeFailed      = wire.PrivacyModeFailed
+	PrivacyModeCFBlocked   = wire.PrivacyModeCFBlocked
 )
 
 type (
@@ -78,7 +78,7 @@ func (p PrivacyClient) DisableOpenAITraining(ctx context.Context, clientFactory 
 	client, err := clientFactory(proxyURL)
 	if err != nil {
 		slog.Warn("openai_privacy_client_error", "error", err.Error())
-		return PrivacyModeFailed
+		return wire.PrivacyModeFailed
 	}
 
 	resp, err := client.R().
@@ -95,24 +95,24 @@ func (p PrivacyClient) DisableOpenAITraining(ctx context.Context, clientFactory 
 		Patch(p.Endpoints.Settings)
 	if err != nil {
 		slog.Warn("openai_privacy_request_error", "error", err.Error())
-		return PrivacyModeFailed
+		return wire.PrivacyModeFailed
 	}
 
 	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusServiceUnavailable {
 		body := resp.String()
 		if strings.Contains(body, "cloudflare") || strings.Contains(body, "cf-") || strings.Contains(body, "Just a moment") {
 			slog.Warn("openai_privacy_cf_blocked", "status", resp.StatusCode)
-			return PrivacyModeCFBlocked
+			return wire.PrivacyModeCFBlocked
 		}
 	}
 
 	if !resp.IsSuccessState() {
 		slog.Warn("openai_privacy_failed", "status", resp.StatusCode, "body", Truncate(resp.String(), 200))
-		return PrivacyModeFailed
+		return wire.PrivacyModeFailed
 	}
 
 	slog.Info("openai_privacy_training_disabled")
-	return PrivacyModeTrainingOff
+	return wire.PrivacyModeTrainingOff
 }
 
 // FetchChatGPTAccountInfo returns plan, expiry, and source account ID from a
@@ -126,7 +126,7 @@ func (p PrivacyClient) DisableOpenAITraining(ctx context.Context, clientFactory 
 // paid, then arbitrary; ties within those categories follow map iteration and
 // are not deterministic. Each chosen tuple comes from one entry so account
 // identity and subscription metadata stay together.
-func (p PrivacyClient) FetchChatGPTAccountInfo(ctx context.Context, clientFactory PrivacyClientFactory, accessToken, proxyURL, orgID string) *ChatGPTAccountInfo {
+func (p PrivacyClient) FetchChatGPTAccountInfo(ctx context.Context, clientFactory PrivacyClientFactory, accessToken, proxyURL, orgID string) *wire.ChatGPTAccountInfo {
 	if accessToken == "" || clientFactory == nil {
 		return nil
 	}
@@ -163,7 +163,7 @@ func (p PrivacyClient) FetchChatGPTAccountInfo(ctx context.Context, clientFactor
 		return nil
 	}
 
-	info := &ChatGPTAccountInfo{}
+	info := &wire.ChatGPTAccountInfo{}
 
 	providers, ok := result["accounts"].(map[string]any)
 	if !ok {
@@ -306,7 +306,7 @@ func (p PrivacyClient) FetchChatGPTSubscriptionExpiresAt(ctx context.Context, cl
 // identity extracted from acct. Missing nested account ID uses fallbackID
 // through ChatGPTAccountObjectID, while plan and expiry remain the supplied
 // account values.
-func FillProviderInfo(info *ChatGPTAccountInfo, acct map[string]any, fallbackID string) {
+func FillProviderInfo(info *wire.ChatGPTAccountInfo, acct map[string]any, fallbackID string) {
 	info.PlanType = ExtractPlanType(acct)
 	info.SubscriptionExpiresAt = ExtractEntitlementExpiresAt(acct)
 	info.ProviderID = ChatGPTAccountObjectID(acct, fallbackID)

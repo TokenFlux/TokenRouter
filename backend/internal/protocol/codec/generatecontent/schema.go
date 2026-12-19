@@ -299,7 +299,7 @@ func CleanAntigravitySchema(raw jsontext.Value) (jsontext.Value, bool, error) {
 			"type":       "object",
 			"properties": map[string]any{},
 		}
-		cleaned := CleanAntigravitySchemaMap(empty)
+		cleaned := gemini.CleanJSONSchema(empty)
 		outBytes, err := marshalDeterministic(cleaned)
 		if err != nil {
 			return nil, false, err
@@ -316,28 +316,13 @@ func CleanAntigravitySchema(raw jsontext.Value) (jsontext.Value, bool, error) {
 		return nil, false, err
 	}
 
-	DeepCleanUndefined(parsed)
-	cleaned := CleanAntigravitySchemaMap(parsed)
+	gemini.DeepCleanUndefined(parsed)
+	cleaned := gemini.CleanJSONSchema(parsed)
 	outBytes, err := marshalDeterministic(cleaned)
 	if err != nil {
 		return nil, false, err
 	}
 	return jsontext.Value(outBytes), !bytes.Equal(origBytes, outBytes), nil
-}
-
-// CleanAntigravitySchemaMap adapts a decoded JSON Schema map in place to
-// Antigravity's seven-key schema whitelist by delegating to protocol/gemini.
-// Callers must pass an unshared map or nil because nested containers mutate in place.
-func CleanAntigravitySchemaMap(schema map[string]any) map[string]any {
-	return gemini.CleanJSONSchema(schema)
-}
-
-// DeepCleanUndefined removes map entries whose value equals the literal string
-// "[undefined]" across nested map[string]any and []any containers in place by
-// delegating to protocol/gemini. Nil inputs and scalar elements stay unchanged;
-// callers supply acyclic containers.
-func DeepCleanUndefined(value any) {
-	gemini.DeepCleanUndefined(value)
 }
 
 // decodeSchemaMap parses trimmed JSON object bytes into a map[string]any while

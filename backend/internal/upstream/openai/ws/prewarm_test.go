@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 )
 
 // TestPrewarmUpdatesDuringDial blocks the first prewarm dial while changing
@@ -161,8 +163,8 @@ func TestWSPoolPrewarmDropsChangedDestination(t *testing.T) {
 // change and fails for each hard transport identity change.
 func TestSameOpenAIWSPrewarmTargetKeepsRoutingHintSoftAndTLSHard(t *testing.T) {
 	baseHeaders := http.Header{
-		"X-Codex-Beta-Features":      {"responses_websockets_v2"},
-		openAICodexRoutingHintHeader: {"model=gpt-5.6-codex"},
+		"X-Codex-Beta-Features":               {"responses_websockets_v2"},
+		protocolopenai.CodexRoutingHintHeader: {"model=gpt-5.6-codex"},
 	}
 	base := WSAcquireRequest{
 		WSURL:         "wss://example.com/v1/responses",
@@ -172,7 +174,7 @@ func TestSameOpenAIWSPrewarmTargetKeepsRoutingHintSoftAndTLSHard(t *testing.T) {
 	}
 
 	hintChanged := CloneWSAcquireRequest(base)
-	hintChanged.Headers.Set(openAICodexRoutingHintHeader, "model=gpt-5.6-codex;tier=priority")
+	hintChanged.Headers.Set(protocolopenai.CodexRoutingHintHeader, "model=gpt-5.6-codex;tier=priority")
 	require.True(t, sameOpenAIWSPrewarmTarget(base, hintChanged), "路由提示变化不应使预热拨号失效")
 
 	tlsChanged := CloneWSAcquireRequest(base)
@@ -407,9 +409,9 @@ func TestOpenAIWSConnPool_PrewarmHintChangeDoesNotInvalidateHealthyDial(t *testi
 	pool.SetClientDialerForTest(dialer)
 	provider := &WSPoolProvider{ID: 992, Type: "oauth"}
 	oldHeaders := make(http.Header)
-	oldHeaders.Set(openAICodexRoutingHintHeader, "model=gpt-5.6-codex")
+	oldHeaders.Set(protocolopenai.CodexRoutingHintHeader, "model=gpt-5.6-codex")
 	newHeaders := make(http.Header)
-	newHeaders.Set(openAICodexRoutingHintHeader, "model=gpt-5.6-codex;tier=priority")
+	newHeaders.Set(protocolopenai.CodexRoutingHintHeader, "model=gpt-5.6-codex;tier=priority")
 	ap := pool.getOrCreateProviderPool(provider.ID)
 	ap.mu.Lock()
 	ap.lastAcquire = &WSAcquireRequest{

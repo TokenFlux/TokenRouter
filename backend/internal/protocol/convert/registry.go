@@ -71,11 +71,11 @@ type clientCodec interface {
 	// EncodeResponse serializes a buffered ir.Response into client wire JSON bytes
 	// using view for model naming and echoed fields, returning all incurred losses.
 	// Nil responses or serialization failures return an error.
-	EncodeResponse(resp *ir.Response, view ClientView) ([]byte, []ir.Loss, error)
+	EncodeResponse(resp *ir.Response, view ir.ClientView) ([]byte, []ir.Loss, error)
 	// NewStreamEncoder allocates a fresh per-stream encoder configured with model
 	// naming and request echo fields from view. Callers must allocate an
 	// independent StreamEncoder for each downstream client SSE stream.
-	NewStreamEncoder(view ClientView) StreamEncoder
+	NewStreamEncoder(view ir.ClientView) StreamEncoder
 }
 
 // upstreamCodec defines the request-encoding and response-decoding half required
@@ -84,7 +84,7 @@ type upstreamCodec interface {
 	// EncodeRequest serializes req into deterministic upstream wire JSON bytes
 	// under dialect and returns all incurred information-loss records. Nil requests
 	// or unsupported dialect settings return an error without mutating req.
-	EncodeRequest(req *ir.Request, dialect Dialect) ([]byte, []ir.Loss, error)
+	EncodeRequest(req *ir.Request, dialect ir.Dialect) ([]byte, []ir.Loss, error)
 	// DecodeResponse parses a buffered upstream JSON response body into a validated
 	// ir.Response structure. Malformed JSON, upstream error envelopes, or invalid
 	// tool-call arguments return a non-nil error.
@@ -158,7 +158,7 @@ func (messagesCodecAdapter) NewStreamDecoder() StreamDecoder {
 // NewStreamEncoder allocates a fresh Anthropic Messages client StreamEncoder
 // bound to view and wrapped as convert.StreamEncoder. Callers must construct a
 // separate encoder for each downstream client SSE stream.
-func (messagesCodecAdapter) NewStreamEncoder(view ClientView) StreamEncoder {
+func (messagesCodecAdapter) NewStreamEncoder(view ir.ClientView) StreamEncoder {
 	return messages.NewStreamEncoder(view)
 }
 
@@ -172,7 +172,7 @@ func (responsesCodecAdapter) NewStreamDecoder() StreamDecoder {
 // NewStreamEncoder allocates a fresh OpenAI Responses client StreamEncoder
 // bound to view and wrapped as convert.StreamEncoder. Callers must construct a
 // separate encoder for each downstream client SSE stream.
-func (responsesCodecAdapter) NewStreamEncoder(view ClientView) StreamEncoder {
+func (responsesCodecAdapter) NewStreamEncoder(view ir.ClientView) StreamEncoder {
 	return responses.NewStreamEncoder(view)
 }
 
@@ -186,7 +186,7 @@ func (chatCodecAdapter) NewStreamDecoder() StreamDecoder {
 // NewStreamEncoder allocates a fresh OpenAI Chat Completions client
 // StreamEncoder bound to view and wrapped as convert.StreamEncoder. Callers
 // must construct a separate encoder for each downstream client SSE stream.
-func (chatCodecAdapter) NewStreamEncoder(view ClientView) StreamEncoder {
+func (chatCodecAdapter) NewStreamEncoder(view ir.ClientView) StreamEncoder {
 	return chat.NewStreamEncoder(view)
 }
 
@@ -202,7 +202,7 @@ func (generatecontentCodecAdapter) NewStreamDecoder() StreamDecoder {
 // NewStreamEncoder allocates a fresh Google Gemini GenerateContent client
 // StreamEncoder bound to view and wrapped as convert.StreamEncoder. Callers
 // must construct a separate encoder for each downstream client SSE stream.
-func (generatecontentCodecAdapter) NewStreamEncoder(view ClientView) StreamEncoder {
+func (generatecontentCodecAdapter) NewStreamEncoder(view ir.ClientView) StreamEncoder {
 	return generatecontent.NewStreamEncoder(view)
 }
 
@@ -276,7 +276,7 @@ func DecodeResponse(proto protocol.ProtocolID, body []byte) (*ir.Response, error
 // EncodeResponse serializes resp into deterministic client wire JSON bytes
 // using the registered client codec for proto and view. Unregistered protocol
 // identifiers or nil responses return a descriptive error.
-func EncodeResponse(proto protocol.ProtocolID, resp *ir.Response, view ClientView) ([]byte, []ir.Loss, error) {
+func EncodeResponse(proto protocol.ProtocolID, resp *ir.Response, view ir.ClientView) ([]byte, []ir.Loss, error) {
 	c, err := lookupClientCodec(proto)
 	if err != nil {
 		return nil, nil, err
@@ -299,7 +299,7 @@ func NewStreamDecoder(proto protocol.ProtocolID) (StreamDecoder, error) {
 // NewStreamEncoder allocates a fresh stateful client StreamEncoder for proto
 // configured with view. Unregistered protocol identifiers return a descriptive
 // lookup error instead of a nil interface value.
-func NewStreamEncoder(proto protocol.ProtocolID, view ClientView) (StreamEncoder, error) {
+func NewStreamEncoder(proto protocol.ProtocolID, view ir.ClientView) (StreamEncoder, error) {
 	c, err := lookupClientCodec(proto)
 	if err != nil {
 		return nil, err
@@ -326,6 +326,6 @@ func lookupUpstreamCodec(proto protocol.ProtocolID) (upstreamCodec, error) {
 }
 
 // NewStreamEncoder selects generation or edit completion events.
-func (c imagesCodecAdapter) NewStreamEncoder(view ClientView) StreamEncoder {
+func (c imagesCodecAdapter) NewStreamEncoder(view ir.ClientView) StreamEncoder {
 	return &images.StreamEncoder{Protocol: c.Protocol, View: view}
 }

@@ -87,7 +87,7 @@ func TestParseImageOutputsClassifiesSemanticHTTP200Failures(t *testing.T) {
 		{
 			name:      "prompt feedback prohibited content",
 			payload:   `{"promptFeedback":{"blockReason":"PROHIBITED_CONTENT","blockReasonMessage":"Prompt violates safety policy"}}`,
-			category:  ImageSemanticContentPolicy,
+			category:  upstream.ImageContentPolicyBlocked,
 			reason:    "PROHIBITED_CONTENT",
 			message:   "Prompt violates safety policy",
 			retryable: false,
@@ -95,7 +95,7 @@ func TestParseImageOutputsClassifiesSemanticHTTP200Failures(t *testing.T) {
 		{
 			name:      "candidate image safety",
 			payload:   `{"candidates":[{"finishReason":"IMAGE_SAFETY","finishMessage":"Generated image filtered by safety check"}]}`,
-			category:  ImageSemanticContentPolicy,
+			category:  upstream.ImageContentPolicyBlocked,
 			reason:    "IMAGE_SAFETY",
 			message:   "Generated image filtered by safety check",
 			retryable: false,
@@ -103,7 +103,7 @@ func TestParseImageOutputsClassifiesSemanticHTTP200Failures(t *testing.T) {
 		{
 			name:      "candidate recitation",
 			payload:   `{"candidates":[{"finishReason":"IMAGE_RECITATION","finishMessage":"Protected brand likeness detected"}]}`,
-			category:  ImageSemanticRecitation,
+			category:  upstream.ImageCopyrightBlocked,
 			reason:    "IMAGE_RECITATION",
 			message:   "Protected brand likeness detected",
 			retryable: false,
@@ -111,7 +111,7 @@ func TestParseImageOutputsClassifiesSemanticHTTP200Failures(t *testing.T) {
 		{
 			name:      "candidate no image",
 			payload:   `{"candidates":[{"finishReason":"NO_IMAGE","finishMessage":"Model produced no image candidate"}]}`,
-			category:  ImageSemanticNoImage,
+			category:  upstream.ImageModelNoImageReturned,
 			reason:    "NO_IMAGE",
 			message:   "Model produced no image candidate",
 			retryable: false,
@@ -119,7 +119,7 @@ func TestParseImageOutputsClassifiesSemanticHTTP200Failures(t *testing.T) {
 		{
 			name:      "text only refusal under stop",
 			payload:   `{"candidates":[{"finishReason":"STOP","content":{"parts":[{"thought":true,"text":"internal"},{"text":"I cannot generate an image from this ambiguous request; please describe the visual scene."}]}}]}`,
-			category:  ImageSemanticNoImage,
+			category:  upstream.ImageModelNoImageReturned,
 			reason:    "STOP",
 			message:   "I cannot generate an image from this ambiguous request; please describe the visual scene.",
 			retryable: false,
@@ -127,7 +127,7 @@ func TestParseImageOutputsClassifiesSemanticHTTP200Failures(t *testing.T) {
 		{
 			name:      "transient image other",
 			payload:   `{"candidates":[{"finishReason":"IMAGE_OTHER"}]}`,
-			category:  ImageSemanticTransient,
+			category:  upstream.ImageUpstreamUnavailable,
 			reason:    "IMAGE_OTHER",
 			message:   "",
 			retryable: true,
@@ -167,7 +167,7 @@ func TestParseImageOutputsSkipsThoughtImagesAndRejectsErrorEnvelope(t *testing.T
 	require.Nil(t, outputs)
 	var semErr *ImageSemanticError
 	require.ErrorAs(t, err, &semErr)
-	require.Equal(t, ImageSemanticContentPolicy, semErr.Category)
+	require.Equal(t, upstream.ImageContentPolicyBlocked, semErr.Category)
 
 	var gotStatus int
 	var gotMsg string

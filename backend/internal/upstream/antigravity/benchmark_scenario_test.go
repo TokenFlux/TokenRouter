@@ -22,7 +22,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
@@ -388,16 +387,16 @@ func buildAgBenchRouteSpecs() []agBenchRouteSpec {
 	return out
 }
 
-// buildAgBenchDialect constructs the Antigravity convert.Dialect matching
+// buildAgBenchDialect constructs the Antigravity ir.Dialect matching
 // gatewayprovider.ConversionDialect from a resolved modelrules.Resolution and
 // mappedModel prefix. Claude targets select SchemeAntigravityClaude with
 // ForceBudget=true and empty PlaceholderToken, whereas Gemini targets select
-// SchemeGemini with gemini.DummyThoughtSignature.
+// SchemeGemini with protocol.DummyThoughtSignature.
 func buildAgBenchDialect(
 	res modelrules.Resolution,
 	source protocol.ProtocolID,
 	mappedModel string,
-) convert.Dialect {
+) ir.Dialect {
 	attrs := res.Attributes
 	minB, maxB := attrs.ReasoningBudget()
 	isClaude := strings.HasPrefix(mappedModel, "claude-")
@@ -414,7 +413,7 @@ func buildAgBenchDialect(
 	}
 
 	replayScheme := ir.SchemeGemini
-	placeholder := gemini.DummyThoughtSignature
+	placeholder := protocol.DummyThoughtSignature
 	if isClaude {
 		replayScheme = ir.SchemeAntigravityClaude
 		placeholder = ""
@@ -428,14 +427,14 @@ func buildAgBenchDialect(
 		maxVal = *maxB
 	}
 
-	return convert.Dialect{
+	return ir.Dialect{
 		Name:             "antigravity",
-		Tools:            convert.ToolSupportFunction | convert.ToolSupportHostedWebSearch,
+		Tools:            ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch,
 		ToolNameMaxBytes: 64,
 		ReplayScheme:     replayScheme,
-		ReasoningHistory: convert.HistoryNone,
-		SchemaDialect:    convert.SchemaAntigravity,
-		Reasoning: (convert.ReasoningCapabilities{
+		ReasoningHistory: ir.HistoryNone,
+		SchemaDialect:    ir.SchemaAntigravity,
+		Reasoning: (ir.ReasoningCapabilities{
 			ControlsKnown:  attrs.ReasoningOptions != nil,
 			Supported:      attrs.Reasoning,
 			Toggle:         attrs.HasReasoningOption("toggle"),
@@ -456,12 +455,12 @@ func buildAgBenchDialect(
 	}
 }
 
-// newAgBenchDeterministicRuntime returns a deterministic convert.Runtime with a
+// newAgBenchDeterministicRuntime returns a deterministic ir.Runtime with a
 // fixed UTC clock and monotonic SHA-256 identifier generator. Each NewID call
 // increments a local counter so repeated benchmark runs produce identical IDs.
-func newAgBenchDeterministicRuntime() convert.Runtime {
+func newAgBenchDeterministicRuntime() ir.Runtime {
 	var seq uint64
-	return convert.Runtime{
+	return ir.Runtime{
 		Now: func() time.Time { return time.Unix(1760000000, 0).UTC() },
 		NewID: func(prefix string) string {
 			seq++

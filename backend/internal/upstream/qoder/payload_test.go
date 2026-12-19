@@ -12,6 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	protocolqoder "github.com/TokenFlux/TokenRouter/internal/protocol/qoder"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/provider/qodermodel"
@@ -30,9 +31,9 @@ func parseQoderRequestViaIRForTest(t *testing.T, proto protocol.ProtocolID, body
 		Route: convert.Route{
 			Client:   proto,
 			Upstream: protocol.ProtocolQoderChat,
-			Dialect: convert.Dialect{
+			Dialect: ir.Dialect{
 				Name:               "qoder",
-				Tools:              convert.ToolSupportFunction,
+				Tools:              ir.ToolSupportFunction,
 				AllowBillingHeader: true,
 				StatelessResponses: proto == protocol.ProtocolOpenAIResponses,
 			},

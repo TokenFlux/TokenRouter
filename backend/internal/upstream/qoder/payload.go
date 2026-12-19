@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
+	protocolqoder "github.com/TokenFlux/TokenRouter/internal/protocol/qoder"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 )
 
@@ -30,15 +30,6 @@ import (
 // FallbackMaxInputTokens supplies the native wire limit when no group, account
 // or catalog source provided an input limit for the selected model.
 const FallbackMaxInputTokens = 200000
-
-// Billing checksum normalization keeps volatile client billing metadata from
-// changing the stable conversation prefix used for session prefix comparison.
-var (
-	// QoderClaudeBillingCCHRe recognizes five-hex billing checksum text ending in a
-	// semicolon. System normalization replaces that volatile value before message
-	// payload or conversation fingerprint construction.
-	QoderClaudeBillingCCHRe = regexp.MustCompile(`(x-anthropic-billing-header:[^\n\r;]*?(?:;[^\n\r;]*?)*\bcch=)[0-9a-fA-F]{5}(;)`)
-)
 
 // QoderThinkingDirective carries normalized client intent before
 // route-capability effort mapping.
@@ -146,7 +137,7 @@ func QoderNormalizeSystemForFingerprint(system string) string {
 	if !strings.Contains(system, "x-anthropic-billing-header") || !strings.Contains(system, "cch=") {
 		return system
 	}
-	return QoderClaudeBillingCCHRe.ReplaceAllString(system, "${1}<cch>${2}")
+	return protocolqoder.ClaudeBillingCCHPattern.ReplaceAllString(system, "${1}<cch>${2}")
 }
 
 // QoderFingerprintAny hashes compact JSON, using formatted text when JSON

@@ -359,12 +359,12 @@ func TestPrepareBedrockRequestBody_BetaHeader(t *testing.T) {
 // JSON-array header forms. It checks delegation to the shared parser returns
 // the expected ordered token values.
 func TestParseAnthropicBetaHeader(t *testing.T) {
-	assert.Nil(t, ParseAnthropicBetaHeader(""))
-	assert.Equal(t, []string{"a"}, ParseAnthropicBetaHeader("a"))
-	assert.Equal(t, []string{"a", "b"}, ParseAnthropicBetaHeader("a,b"))
-	assert.Equal(t, []string{"a", "b"}, ParseAnthropicBetaHeader("a , b "))
-	assert.Equal(t, []string{"a", "b", "c"}, ParseAnthropicBetaHeader("a,b,c"))
-	assert.Equal(t, []string{"a", "b"}, ParseAnthropicBetaHeader(`["a","b"]`))
+	assert.Nil(t, claude.ParseAnthropicBetaHeader(""))
+	assert.Equal(t, []string{"a"}, claude.ParseAnthropicBetaHeader("a"))
+	assert.Equal(t, []string{"a", "b"}, claude.ParseAnthropicBetaHeader("a,b"))
+	assert.Equal(t, []string{"a", "b"}, claude.ParseAnthropicBetaHeader("a , b "))
+	assert.Equal(t, []string{"a", "b", "c"}, claude.ParseAnthropicBetaHeader("a,b,c"))
+	assert.Equal(t, []string{"a", "b"}, claude.ParseAnthropicBetaHeader(`["a","b"]`))
 }
 
 // TestFilterBedrockBetaTokens combines accepted, rejected, duplicate, and
@@ -500,13 +500,13 @@ func TestPrepareBedrockRequestBodyWithTokens_ContextManagementRequiresSupportedB
 		result, err := PrepareBedrockRequestBodyWithTokens(
 			[]byte(input),
 			modelID,
-			[]string{BedrockContextManagementBetaToken, "context-1m-2025-08-07"},
+			[]string{claude.BetaContextManagement, "context-1m-2025-08-07"},
 			false,
 		)
 		require.NoError(t, err)
 
 		assert.True(t, gjson.GetBytes(result, "context_management").Exists())
-		assert.Equal(t, []string{BedrockContextManagementBetaToken, "context-1m-2025-08-07"}, bedrockAnthropicBetaNames(result))
+		assert.Equal(t, []string{claude.BetaContextManagement, "context-1m-2025-08-07"}, bedrockAnthropicBetaNames(result))
 	})
 }
 

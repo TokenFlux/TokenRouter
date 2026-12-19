@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -159,7 +160,7 @@ func TestExtractGeminiUsage(t *testing.T) {
 		name      string               // case identity label
 		input     string               // source usage JSON text
 		wantNil   bool                 // expected absent usage observation
-		wantUsage *upstream.TokenUsage // expected normalized token counters
+		wantUsage *protocol.TokenUsage // expected normalized token counters
 	}{
 		{
 			name: "完整 usageMetadata",
@@ -168,7 +169,7 @@ func TestExtractGeminiUsage(t *testing.T) {
 
 			wantNil: false,
 
-			wantUsage: &upstream.TokenUsage{
+			wantUsage: &protocol.TokenUsage{
 				InputTokens:          80,
 				OutputTokens:         50,
 				CacheReadInputTokens: 20,
@@ -182,7 +183,7 @@ func TestExtractGeminiUsage(t *testing.T) {
 
 			wantNil: false,
 
-			wantUsage: &upstream.TokenUsage{
+			wantUsage: &protocol.TokenUsage{
 				InputTokens:          100,
 				OutputTokens:         70,
 				CacheReadInputTokens: 0,
@@ -196,7 +197,7 @@ func TestExtractGeminiUsage(t *testing.T) {
 
 			wantNil: false,
 
-			wantUsage: &upstream.TokenUsage{
+			wantUsage: &protocol.TokenUsage{
 				InputTokens:          70,
 				OutputTokens:         70,
 				CacheReadInputTokens: 30,
@@ -210,7 +211,7 @@ func TestExtractGeminiUsage(t *testing.T) {
 
 			wantNil: false,
 
-			wantUsage: &upstream.TokenUsage{
+			wantUsage: &protocol.TokenUsage{
 				InputTokens:          100,
 				OutputTokens:         50,
 				CacheReadInputTokens: 0,
@@ -233,7 +234,7 @@ func TestExtractGeminiUsage(t *testing.T) {
 
 			wantNil: false,
 
-			wantUsage: &upstream.TokenUsage{
+			wantUsage: &protocol.TokenUsage{
 				InputTokens:          0,
 				OutputTokens:         0,
 				CacheReadInputTokens: 0,
@@ -247,7 +248,7 @@ func TestExtractGeminiUsage(t *testing.T) {
 
 			wantNil: false,
 
-			wantUsage: &upstream.TokenUsage{
+			wantUsage: &protocol.TokenUsage{
 				InputTokens:          0,
 				OutputTokens:         0,
 				CacheReadInputTokens: 0,

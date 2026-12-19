@@ -12,6 +12,7 @@ import (
 	"go.uber.org/zap"
 
 	logger "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -276,7 +277,7 @@ func (s *QoderConversationStore) PruneExpiredLocked(now time.Time) {
 // usage snapshot. Disabled plans are handled by CommitFingerprints, which owns
 // versioning, compatible-history merging, and stored expiry renewal; a nil
 // plan panics before that delegation.
-func (p *QoderConversationPlan) Commit(usages ...upstream.TokenUsage) {
+func (p *QoderConversationPlan) Commit(usages ...protocol.TokenUsage) {
 	p.CommitFingerprints(p.CommittedFingerprints, usages...)
 }
 
@@ -398,7 +399,7 @@ func (p *QoderConversationPlan) AcceptedFingerprints() []string {
 // Fingerprints are copied before publication and expiry renews from the store
 // TTL. This prevents a shorter concurrent commit from erasing accumulated
 // history and invalidates older acceptance rollbacks.
-func (p *QoderConversationPlan) CommitFingerprints(fingerprints []string, usages ...upstream.TokenUsage) *QoderConversationState {
+func (p *QoderConversationPlan) CommitFingerprints(fingerprints []string, usages ...protocol.TokenUsage) *QoderConversationState {
 	if p == nil || p.Store == nil || strings.TrimSpace(p.Key) == "" {
 		return nil
 	}
@@ -564,7 +565,7 @@ func (p *QoderConversationPlan) Log(metadata RequestMetadata, providerID int64, 
 
 // RecordUsage returns the supplied upstream token usage unchanged for completion
 // accounting.
-func (p *QoderConversationPlan) RecordUsage(upstreamUsage upstream.TokenUsage) upstream.TokenUsage {
+func (p *QoderConversationPlan) RecordUsage(upstreamUsage protocol.TokenUsage) protocol.TokenUsage {
 	return upstreamUsage
 }
 
@@ -614,7 +615,7 @@ func (p *QoderConversationPlan) PreviousUsageForRecord() (int, int, bool) {
 // observes payload reduction; RecordUsage returns the supplied usage
 // unchanged, so this decision contributes diagnostics rather than a
 // subtraction from completion accounting.
-func (p *QoderConversationPlan) ShouldTreatUsageAsCumulative(usage upstream.TokenUsage, previousInput int, hasPrevious bool) bool {
+func (p *QoderConversationPlan) ShouldTreatUsageAsCumulative(usage protocol.TokenUsage, previousInput int, hasPrevious bool) bool {
 	if p == nil || !p.Reused || !hasPrevious || previousInput <= 0 || usage.InputTokens <= previousInput {
 		return false
 	}
@@ -626,7 +627,7 @@ func (p *QoderConversationPlan) ShouldTreatUsageAsCumulative(usage upstream.Toke
 // diagnostics. Nil plans are ignored. PreviousUsageForRecord and the reduction
 // heuristic add diagnostic context, while recorded usage values remain supplied
 // by the execution caller.
-func (p *QoderConversationPlan) LogUsage(metadata RequestMetadata, providerID int64, upstreamUsage upstream.TokenUsage, recordUsage upstream.TokenUsage) {
+func (p *QoderConversationPlan) LogUsage(metadata RequestMetadata, providerID int64, upstreamUsage protocol.TokenUsage, recordUsage protocol.TokenUsage) {
 	if p == nil {
 		return
 	}

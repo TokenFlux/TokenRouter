@@ -16,7 +16,9 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	logger "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	wire "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 )
 
 // request_fingerprint.go maintains provider fingerprints and rewrites OAuth
@@ -400,7 +402,7 @@ func (s *RequestFingerprint) RewriteUserID(body []byte, providerID int64, provid
 		return body, nil
 	}
 
-	parsed := ParseMetadataUserID(userID)
+	parsed := wire.ParseMetadataUserID(userID)
 	if parsed == nil {
 		return body, nil
 	}
@@ -413,7 +415,7 @@ func (s *RequestFingerprint) RewriteUserID(body []byte, providerID int64, provid
 	seed := fmt.Sprintf("%d::%s", providerID, sessionTail)
 	newSessionHash := GenerateUUIDFromSeed(seed)
 
-	version := ExtractCLIVersion(fingerprintUA)
+	version := clientmeta.ExtractClaudeCLIVersion(fingerprintUA)
 	newUserID := FormatMetadataUserID(cachedClientID, providerUUID, newSessionHash, version)
 	if newUserID == userID {
 		return body, nil
@@ -468,7 +470,7 @@ func (s *RequestFingerprint) RewriteUserIDWithMasking(ctx context.Context, body 
 		return newBody, nil
 	}
 
-	uidParsed := ParseMetadataUserID(userID)
+	uidParsed := wire.ParseMetadataUserID(userID)
 	if uidParsed == nil {
 		return newBody, nil
 	}
@@ -500,7 +502,7 @@ func (s *RequestFingerprint) RewriteUserIDWithMasking(ctx context.Context, body 
 	// Retain the device and account parsed after ordinary rewriting while
 	// changing the session. Select metadata wire format from the same
 	// fingerprint UA used by that earlier step.
-	version := ExtractCLIVersion(fingerprintUA)
+	version := clientmeta.ExtractClaudeCLIVersion(fingerprintUA)
 	newUserID := FormatMetadataUserID(uidParsed.DeviceID, uidParsed.AccountUUID, maskedSessionID, version)
 
 	slog.Debug("session_id_masking_applied",

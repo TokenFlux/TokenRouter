@@ -79,7 +79,7 @@ type AttemptResult struct {
 	// found in response content and can differ from either requested name.
 	// Model: client-facing model name. UpstreamModel: selected vendor model.
 	Model, UpstreamModel string
-	Usage                TokenUsage // extracted protocol token usage
+	Usage                protocol.TokenUsage // extracted protocol token usage
 	// HasUsage, Served, Stream, and ClientDisconnect retain independent evidence:
 	// observed usage, served output, requested streaming, and a failed client write.
 	// Completion rules interpret these flags alongside errors for the active protocol.
@@ -218,7 +218,7 @@ func ObserveToolAdaptedConversion(
 	ctx context.Context,
 	clientProto protocol.ProtocolID,
 	upstreamProto protocol.ProtocolID,
-	dialect convert.Dialect,
+	dialect ir.Dialect,
 	tools *convert.ToolMap,
 	losses []ir.Loss,
 ) *telemetry.ProtocolConversion {
@@ -231,7 +231,7 @@ func ObserveToolAdaptedConversion(
 // ObserveToolConversionCounts stages a tool adaptation confirmed by a request
 // transformer. Callers supply only edits applied to the outbound bytes so
 // native replay and namespace lowering can share the attempt's diagnostic scope.
-func ObserveToolConversionCounts(ctx context.Context, clientProto, upstreamProto protocol.ProtocolID, dialect convert.Dialect, counts map[string]int) *telemetry.ProtocolConversion {
+func ObserveToolConversionCounts(ctx context.Context, clientProto, upstreamProto protocol.ProtocolID, dialect ir.Dialect, counts map[string]int) *telemetry.ProtocolConversion {
 	snap := telemetry.NewProtocolConversion(
 		telemetry.ConversionModeToolAdapted,
 		string(clientProto),

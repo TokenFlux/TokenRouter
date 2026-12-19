@@ -13,6 +13,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
@@ -33,8 +34,8 @@ func newTestMessagesToChatExchange(t *testing.T, stream bool) *convert.Exchange 
 		Route: convert.Route{
 			Client:   protocol.ProtocolAnthropicMessages,
 			Upstream: protocol.ProtocolOpenAIChatCompletions,
-			Dialect: convert.Dialect{
-				ReasoningHistory: convert.HistoryToolTurns,
+			Dialect: ir.Dialect{
+				ReasoningHistory: ir.HistoryToolTurns,
 			},
 		},
 		ClientModel: "claude-sonnet-4-5",
@@ -57,9 +58,9 @@ func newTestResponsesToChatExchange(t *testing.T, stream bool) *convert.Exchange
 		Route: convert.Route{
 			Client:   protocol.ProtocolOpenAIResponses,
 			Upstream: protocol.ProtocolOpenAIChatCompletions,
-			Dialect: convert.Dialect{
-				Tools:            convert.ToolSupportFunction,
-				ReasoningHistory: convert.HistoryToolTurns,
+			Dialect: ir.Dialect{
+				Tools:            ir.ToolSupportFunction,
+				ReasoningHistory: ir.HistoryToolTurns,
 			},
 		},
 		ClientModel: "gpt-5.4",

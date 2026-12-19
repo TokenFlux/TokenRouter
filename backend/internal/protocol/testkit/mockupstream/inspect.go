@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
@@ -29,15 +30,6 @@ import (
 // and jsontext with invalid UTF-8 tolerated and duplicate keys rejected so turn
 // counts stay aligned across Anthropic Messages, OpenAI Responses, OpenAI Chat
 // Completions, and Gemini GenerateContent.
-
-const (
-	// Canonical protocol identifier strings match internal/protocol constants
-	// so Endpoint and RecordedRequest report persisted protocol IDs directly.
-	protocolAnthropicMessages     = "anthropic_messages"      // Anthropic Messages wire protocol
-	protocolOpenAIResponses       = "openai_responses"        // OpenAI Responses wire protocol
-	protocolOpenAIChatCompletions = "openai_chat_completions" // OpenAI Chat Completions wire protocol
-	protocolGeminiGenerateContent = "gemini_generate_content" // Google Gemini GenerateContent wire protocol
-)
 
 // Endpoint describes the upstream wire protocol and path-encoded attributes
 // recognized from an incoming HTTP request URL.
@@ -141,11 +133,11 @@ func IdentifyEndpoint(urlPath, rawQuery string) (Endpoint, bool) {
 
 	switch {
 	case cleanPath == "/v1/messages" || strings.HasSuffix(cleanPath, "/v1/messages") || cleanPath == "/messages":
-		return Endpoint{Protocol: protocolAnthropicMessages}, true
+		return Endpoint{Protocol: string(protocol.ProtocolAnthropicMessages)}, true
 	case cleanPath == "/v1/responses" || strings.HasSuffix(cleanPath, "/v1/responses") || cleanPath == "/responses" || strings.HasSuffix(cleanPath, "/codex/responses"):
-		return Endpoint{Protocol: protocolOpenAIResponses}, true
+		return Endpoint{Protocol: string(protocol.ProtocolOpenAIResponses)}, true
 	case cleanPath == "/v1/chat/completions" || strings.HasSuffix(cleanPath, "/v1/chat/completions") || cleanPath == "/chat/completions":
-		return Endpoint{Protocol: protocolOpenAIChatCompletions}, true
+		return Endpoint{Protocol: string(protocol.ProtocolOpenAIChatCompletions)}, true
 	}
 
 	_, tail, hasModels := strings.CutLast(cleanPath, "/models/")
@@ -178,7 +170,7 @@ func IdentifyEndpoint(urlPath, rawQuery string) (Endpoint, bool) {
 		}
 	}
 	return Endpoint{
-		Protocol:       protocolGeminiGenerateContent,
+		Protocol:       string(protocol.ProtocolGeminiGenerateContent),
 		PathModel:      unescapedModel,
 		StreamFromPath: streamFromPath,
 	}, true
@@ -241,13 +233,13 @@ func summarizeDecodedRequest(endpoint Endpoint, req *ir.Request) RequestSummary 
 // keys, or unrecognized protocol identifiers return an error.
 func InspectRequest(endpoint Endpoint, body []byte) (RequestSummary, error) {
 	switch endpoint.Protocol {
-	case protocolAnthropicMessages:
+	case string(protocol.ProtocolAnthropicMessages):
 		return inspectMessagesRequest(body)
-	case protocolOpenAIResponses:
+	case string(protocol.ProtocolOpenAIResponses):
 		return inspectResponsesRequest(body)
-	case protocolOpenAIChatCompletions:
+	case string(protocol.ProtocolOpenAIChatCompletions):
 		return inspectChatRequest(body)
-	case protocolGeminiGenerateContent:
+	case string(protocol.ProtocolGeminiGenerateContent):
 		return inspectGeminiRequest(endpoint, body)
 	default:
 		return RequestSummary{}, fmt.Errorf("unsupported endpoint protocol %q", endpoint.Protocol)

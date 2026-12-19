@@ -1,6 +1,10 @@
 package openai
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
+)
 
 // allowed_client.go matches configured client presets against request
 // originator and User-Agent headers.
@@ -43,20 +47,20 @@ type AllowedClientEntry struct {
 // marker rejects the entry; UA matching uses substrings after the same
 // normalization.
 func IsAllowedClientMatch(userAgent, originator string, entry AllowedClientEntry) bool {
-	wantOriginator := normalizeCodexClientHeader(entry.Originator)
+	wantOriginator := clientmeta.NormalizeCodexClientHeader(entry.Originator)
 	if wantOriginator == "" {
 		return false
 	}
-	if normalizeCodexClientHeader(originator) != wantOriginator {
+	if clientmeta.NormalizeCodexClientHeader(originator) != wantOriginator {
 		return false
 	}
 	// Require a UA signature as well as the caller-controlled originator.
 	if len(entry.UAContains) == 0 {
 		return false
 	}
-	ua := normalizeCodexClientHeader(userAgent)
+	ua := clientmeta.NormalizeCodexClientHeader(userAgent)
 	for _, marker := range entry.UAContains {
-		normalizedMarker := normalizeCodexClientHeader(marker)
+		normalizedMarker := clientmeta.NormalizeCodexClientHeader(marker)
 		if normalizedMarker == "" {
 			// A blank marker invalidates the preset, even if other markers match.
 			return false
@@ -73,7 +77,7 @@ func IsAllowedClientMatch(userAgent, originator string, entry AllowedClientEntry
 // empty or entirely unknown list rejects the request.
 func MatchAllowedClients(userAgent, originator string, clientIDs []string) bool {
 	for _, id := range clientIDs {
-		entry, ok := allowedClientRegistry[normalizeCodexClientHeader(id)]
+		entry, ok := allowedClientRegistry[clientmeta.NormalizeCodexClientHeader(id)]
 		if !ok {
 			continue
 		}

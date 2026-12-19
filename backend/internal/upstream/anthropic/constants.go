@@ -17,40 +17,36 @@ import (
 // models, prompt templates, and cache-marker settings for request preparation.
 const (
 
-	// Wire beta values come from the protocol package; this package selects header
-	// combinations.
-	BetaOAuth                    = anthropic.BetaOAuth
-	BetaClaudeCode               = anthropic.BetaClaudeCode
-	BetaInterleavedThinking      = anthropic.BetaInterleavedThinking
-	BetaFineGrainedToolStreaming = anthropic.BetaFineGrainedToolStreaming
-	BetaTokenCounting            = anthropic.BetaTokenCounting
-	BetaContext1M                = anthropic.BetaContext1M
-	BetaFastMode                 = anthropic.BetaFastMode
-	BetaPromptCachingScope       = anthropic.BetaPromptCachingScope
-	BetaEffort                   = anthropic.BetaEffort
-	BetaContextManagement        = anthropic.BetaContextManagement
-	BetaExtendedCacheTTL         = anthropic.BetaExtendedCacheTTL
-	BetaServerSideFallback       = anthropic.BetaServerSideFallback
-	BetaFallbackCredit           = anthropic.BetaFallbackCredit
-	BetaFallbackCreditLegacy     = anthropic.BetaFallbackCreditLegacy
+	// Wire beta values come from the protocol package; this package retains
+	// aliases still referenced by external callers while selecting header
+	// combinations directly from protocol/anthropic.
+	BetaOAuth               = anthropic.BetaOAuth
+	BetaClaudeCode          = anthropic.BetaClaudeCode
+	BetaInterleavedThinking = anthropic.BetaInterleavedThinking
+	BetaTokenCounting       = anthropic.BetaTokenCounting
+	BetaContext1M           = anthropic.BetaContext1M
+	BetaFastMode            = anthropic.BetaFastMode
+	BetaPromptCachingScope  = anthropic.BetaPromptCachingScope
+	BetaContextManagement   = anthropic.BetaContextManagement
+	BetaServerSideFallback  = anthropic.BetaServerSideFallback
 
 	// DefaultBetaHeader begins the platform's authentication-specific beta
 	// combinations, which request builders select according to endpoint, model
 	// family, and mimic mode.
-	DefaultBetaHeader = BetaClaudeCode + "," + BetaOAuth + "," + BetaInterleavedThinking + "," + BetaFineGrainedToolStreaming
+	DefaultBetaHeader = anthropic.BetaClaudeCode + "," + anthropic.BetaOAuth + "," + anthropic.BetaInterleavedThinking + "," + anthropic.BetaFineGrainedToolStreaming
 
 	// CountTokensBetaHeader is the default count_tokens beta header.
-	CountTokensBetaHeader = BetaClaudeCode + "," + BetaOAuth + "," + BetaInterleavedThinking + "," + BetaTokenCounting
+	CountTokensBetaHeader = anthropic.BetaClaudeCode + "," + anthropic.BetaOAuth + "," + anthropic.BetaInterleavedThinking + "," + anthropic.BetaTokenCounting
 
 	// HaikuBetaHeader is the Haiku OAuth passthrough default.
 	// OAuth mimic uses FullClaudeCodeMimicryBetas for all models.
-	HaikuBetaHeader = BetaOAuth + "," + BetaInterleavedThinking
+	HaikuBetaHeader = anthropic.BetaOAuth + "," + anthropic.BetaInterleavedThinking
 
 	// APIKeyBetaHeader is the default beta header for API Key requests.
-	APIKeyBetaHeader = BetaClaudeCode + "," + BetaInterleavedThinking + "," + BetaFineGrainedToolStreaming
+	APIKeyBetaHeader = anthropic.BetaClaudeCode + "," + anthropic.BetaInterleavedThinking + "," + anthropic.BetaFineGrainedToolStreaming
 
 	// APIKeyHaikuBetaHeader enables interleaved thinking for API Key Haiku requests.
-	APIKeyHaikuBetaHeader = BetaInterleavedThinking
+	APIKeyHaikuBetaHeader = anthropic.BetaInterleavedThinking
 
 	// DefaultCacheControlTTL supplies generated ephemeral markers. Message cache
 	// injection fills absent or empty ttl values with this default;
@@ -87,14 +83,10 @@ IMPORTANT: You must NEVER generate or guess URLs for the user unless you are con
  - When referencing GitHub issues or pull requests, use the owner/repo#123 format (e.g. anthropics/claude-code#100) so they render as clickable links.
  - Do not use a colon before tool calls. Your tool calls may not be shown directly in the output, so text like "Let me read the file:" followed by a read tool call should just be "Let me read the file." with a period.`
 
-	// MaxCacheControlBlocks and cache-marker values control block-count reduction,
-	// forced lifetime selection, and recognition of CLI billing attribution in
-	// system text.
-	MaxCacheControlBlocks         = 4
-	CacheTTLTarget1h              = "1h"
-	ClaudeCodeBillingHeaderPrefix = anthropic.ClaudeCodeBillingHeaderPrefix
-
-	ClaudeCodeEntrypointMarker = anthropic.ClaudeCodeEntrypointMarker
+	// MaxCacheControlBlocks and CacheTTLTarget1h control block-count reduction
+	// and forced lifetime selection during request preparation.
+	MaxCacheControlBlocks = 4
+	CacheTTLTarget1h      = "1h"
 )
 
 // Static beta drops, default fingerprint Headers, and recognized client banners
@@ -147,13 +139,13 @@ var (
 // separate applicable merge.
 func FullClaudeCodeMimicryBetas() []string {
 	return []string{
-		BetaClaudeCode,
-		BetaOAuth,
-		BetaInterleavedThinking,
-		BetaPromptCachingScope,
-		BetaEffort,
-		BetaContextManagement,
-		BetaExtendedCacheTTL,
+		anthropic.BetaClaudeCode,
+		anthropic.BetaOAuth,
+		anthropic.BetaInterleavedThinking,
+		anthropic.BetaPromptCachingScope,
+		anthropic.BetaEffort,
+		anthropic.BetaContextManagement,
+		anthropic.BetaExtendedCacheTTL,
 	}
 }
 

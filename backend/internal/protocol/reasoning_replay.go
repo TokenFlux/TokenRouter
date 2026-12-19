@@ -29,6 +29,15 @@ const (
 	// edit strategy that upstream rejects when top-level thinking is absent or
 	// disabled.
 	ClearThinkingStrategyType = "clear_thinking_20251015"
+
+	// DummyThoughtSignature is the Gemini compatibility sentinel used to bypass
+	// upstream thoughtSignature validation when replaying unsigned or cross-account
+	// history parts.
+	DummyThoughtSignature = "skip_thought_signature_validator"
+
+	// RemovedAssistantPlaceholderText fills an assistant or model turn emptied
+	// after foreign thinking blocks are stripped on Messages or Gemini replay.
+	RemovedAssistantPlaceholderText = "(assistant content removed)"
 )
 
 // rawJSONMember pairs one decoded JSON object key with its cloned raw value

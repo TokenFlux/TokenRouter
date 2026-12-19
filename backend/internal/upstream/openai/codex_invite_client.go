@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -29,12 +30,10 @@ import (
 // authenticated request is sent.
 
 // Invitation constants select the desktop request identity and ChatGPT backend
-// endpoint, and define the application error used for unavailable referral entry.
+// endpoint.
 const (
-	CodexInviteDefaultUserAgent        = "Codex Desktop/0.0.0 (Linux; x86_64)"
-	codexBackendAPIBaseURL             = "https://chatgpt.com/backend-api"
-	codexInviteResetUnavailable        = "CODEX_INVITE_RESET_REFERRAL_UNAVAILABLE"
-	codexInviteResetUnavailableMessage = "Codex referral invitations are temporarily unavailable; existing resets can still be used"
+	CodexInviteDefaultUserAgent = "Codex Desktop/0.0.0 (Linux; x86_64)"
+	codexBackendAPIBaseURL      = "https://chatgpt.com/backend-api"
 )
 
 // CodexInviteClient holds credentials and callbacks for ChatGPT invitation
@@ -159,7 +158,7 @@ func codexInviteResetUpstreamBusinessError(statusCode int, body string) error {
 	}
 	// This 403 describes referral entry availability; existing reset credits can
 	// still be used, so expose that distinction through the dedicated application error.
-	return apperror.Forbidden(codexInviteResetUnavailable, codexInviteResetUnavailableMessage).WithMetadata(map[string]string{
+	return apperror.Forbidden(wire.ErrCodeCodexInviteResetUnavailable, wire.CodexInviteResetUnavailableMessage).WithMetadata(map[string]string{
 		"upstream_status": fmt.Sprint(statusCode),
 		"upstream_detail": detail,
 	})

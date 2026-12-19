@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	geminiwire "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/google"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/gemini/codeassist"
 )
@@ -138,7 +139,7 @@ func BuildRequest(ctx context.Context, body []byte, plan RequestPlan) (*http.Req
 	if plan.Mode == ServiceAccountCredential {
 		target, err = plan.VertexURL(action, stream)
 	} else if plan.Mode == OAuthCredential && strings.TrimSpace(token.ProjectID) != "" && !plan.ForceAIStudio {
-		base, validationErr := plan.ValidateURL(codeassist.GeminiCliBaseURL)
+		base, validationErr := plan.ValidateURL(google.CodeAssistBaseURL)
 		if validationErr != nil {
 			return nil, "", validationErr
 		}

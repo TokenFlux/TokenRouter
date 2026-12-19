@@ -15,6 +15,20 @@ package openai
 // verification themselves. Account-check and PAT values retain their own
 // returned identities for authorization's subsequent reconciliation.
 
+const (
+	// PrivacyMode values distinguish disabled training, failed preference
+	// updates, and recognized Cloudflare blocking for OpenAI OAuth accounts.
+	PrivacyModeTrainingOff = "training_off"            // successful training opt-out setting
+	PrivacyModeFailed      = "training_set_failed"     // failed training opt-out attempt
+	PrivacyModeCFBlocked   = "training_set_cf_blocked" // Cloudflare-blocked training opt-out attempt
+
+	// Codex referral and personal-access-token error codes and copy shared
+	// between upstream clients and provider authorization flows.
+	ErrCodeCodexInviteResetUnavailable = "CODEX_INVITE_RESET_REFERRAL_UNAVAILABLE"
+	CodexInviteResetUnavailableMessage = "Codex referral invitations are temporarily unavailable; existing resets can still be used"
+	ErrCodeOpenAICodexPATRequired      = "OPENAI_CODEX_PAT_REQUIRED"
+)
+
 // OAuthTokenResponse holds credentials and relative lifetime returned by
 // OpenAI authorization.
 type OAuthTokenResponse struct {

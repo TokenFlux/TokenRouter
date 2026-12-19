@@ -7,6 +7,7 @@ import (
 	"github.com/tidwall/sjson"
 
 	logger "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	wire "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 )
 
 // beta_body.go removes request fields whose required capabilities are absent
@@ -23,10 +24,6 @@ import (
 // deletion failures keep that field and allow later checks to run. The changed
 // flag identifies successful work rather than complete removal of every
 // unsupported field.
-
-// AnthropicBetaContextManagementToken names the accepted capability used to
-// retain context_management during final request-body sanitization.
-const AnthropicBetaContextManagementToken = "context-management-2025-06-27"
 
 // SanitizeAnthropicBodyForBetaTokens removes extension fields whose accepted
 // beta is absent from the final header. Call it after token selection and
@@ -48,7 +45,7 @@ func SanitizeAnthropicBodyForBetaTokens(body []byte, anthropicBetaHeader string)
 	updated := body
 	changed := false
 	if gjson.GetBytes(updated, "context_management").Exists() &&
-		!AnthropicBetaTokensContains(anthropicBetaHeader, AnthropicBetaContextManagementToken) {
+		!AnthropicBetaTokensContains(anthropicBetaHeader, wire.BetaContextManagement) {
 		if b, err := sjson.DeleteBytes(updated, "context_management"); err == nil {
 			updated = b
 			changed = true
@@ -59,7 +56,7 @@ func SanitizeAnthropicBodyForBetaTokens(body []byte, anthropicBetaHeader string)
 	// Final beta selection controls the fast-speed extension independently of
 	// context management, so filtering that capability also removes its body selector.
 	if strings.EqualFold(strings.TrimSpace(gjson.GetBytes(updated, "speed").String()), "fast") &&
-		!AnthropicBetaTokensContains(anthropicBetaHeader, BetaFastMode) {
+		!AnthropicBetaTokensContains(anthropicBetaHeader, wire.BetaFastMode) {
 		if b, err := sjson.DeleteBytes(updated, "speed"); err == nil {
 			updated = b
 			changed = true
@@ -70,10 +67,10 @@ func SanitizeAnthropicBodyForBetaTokens(body []byte, anthropicBetaHeader string)
 	// The fallback list and credit value have different accepted-token sets;
 	// check each field separately so a credit beta cannot retain an unsupported
 	// fallback list.
-	if b, deleted := StripAnthropicBodyFieldUnlessBeta(updated, "fallbacks", anthropicBetaHeader, BetaServerSideFallback); deleted {
+	if b, deleted := StripAnthropicBodyFieldUnlessBeta(updated, "fallbacks", anthropicBetaHeader, wire.BetaServerSideFallback); deleted {
 		updated, changed = b, true
 	}
-	if b, deleted := StripAnthropicBodyFieldUnlessBeta(updated, "fallback_credit_token", anthropicBetaHeader, BetaServerSideFallback, BetaFallbackCredit, BetaFallbackCreditLegacy); deleted {
+	if b, deleted := StripAnthropicBodyFieldUnlessBeta(updated, "fallback_credit_token", anthropicBetaHeader, wire.BetaServerSideFallback, wire.BetaFallbackCredit, wire.BetaFallbackCreditLegacy); deleted {
 		updated, changed = b, true
 	}
 	return updated, changed

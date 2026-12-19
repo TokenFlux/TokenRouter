@@ -410,10 +410,10 @@ func resolveClientModel(view ir.ClientView, responseModel string) string {
 func resolveResponseCallName(ref ir.ToolRef, path string, losses *[]ir.Loss) string {
 	name := ref.Name
 	if ref.Kind == ir.ToolClientSearch && name == "" {
-		name = toolSearchProxyName
+		name = ir.ToolSearchProxyName
 	}
 	if ref.Namespace != "" {
-		name = ir.FlattenNamespaceToolName(ref.Namespace, name, defaultChatToolNameMaxBytes)
+		name = ir.FlattenNamespaceToolName(ref.Namespace, name, ir.DefaultToolNameMaxBytes)
 	}
 	if isLoweredToolRef(ref) {
 		*losses = append(*losses, ir.Loss{

@@ -39,7 +39,7 @@ func TestPatchGrokResponsesBodyPreservesGrokShellFunctionOutputImages(t *testing
 		]
 	}`)
 
-	patched, _, _, err := (BodyCodec{NewID: uuid.NewString}).PatchGrokResponsesBodyWithToolMap(body, "grok-4.6", convert.Dialect{})
+	patched, _, _, err := (BodyCodec{NewID: uuid.NewString}).PatchGrokResponsesBodyWithToolMap(body, "grok-4.6", ir.Dialect{})
 	require.NoError(t, err)
 	require.Equal(t, "function_call_output", gjson.GetBytes(patched, "input.1.type").String())
 	require.Equal(t, "Read image file: /tmp/example.png", gjson.GetBytes(patched, "input.1.output").String())
@@ -66,7 +66,7 @@ func TestPatchGrokResponsesBodyPreservesGrok105StructuredFunctionOutputImages(t 
 		]
 	}`)
 
-	patched, _, _, err := (BodyCodec{NewID: uuid.NewString}).PatchGrokResponsesBodyWithToolMap(body, "grok-4.6", convert.Dialect{})
+	patched, _, _, err := (BodyCodec{NewID: uuid.NewString}).PatchGrokResponsesBodyWithToolMap(body, "grok-4.6", ir.Dialect{})
 	require.NoError(t, err)
 	require.Equal(t, "Read image file: /tmp/example.png", gjson.GetBytes(patched, "input.1.output").String())
 	require.Equal(t, "input_image", gjson.GetBytes(patched, "input.2.content.1.type").String())
@@ -91,7 +91,7 @@ func TestPatchGrokResponsesBodyFlattensNamespaceTools(t *testing.T) {
 		"tool_choice": {"type": "function", "namespace": "functions", "name": "inner"}
 	}`)
 
-	patched, mapping, _, err := (BodyCodec{NewID: uuid.NewString}).PatchGrokResponsesBodyWithToolMap(body, "grok-4.3", convert.Dialect{})
+	patched, mapping, _, err := (BodyCodec{NewID: uuid.NewString}).PatchGrokResponsesBodyWithToolMap(body, "grok-4.3", ir.Dialect{})
 	require.NoError(t, err)
 	require.NotNil(t, mapping)
 	require.True(t, json.Valid(patched))
@@ -170,7 +170,7 @@ func TestPatchGrokResponsesBodySimplifiesTypedInvalidRootUnion(t *testing.T) {
 		}]
 	}`)
 
-	patched, _, _, err := (BodyCodec{NewID: uuid.NewString}).PatchGrokResponsesBodyWithToolMap(body, "grok-4.6", convert.Dialect{})
+	patched, _, _, err := (BodyCodec{NewID: uuid.NewString}).PatchGrokResponsesBodyWithToolMap(body, "grok-4.6", ir.Dialect{})
 	require.NoError(t, err)
 	require.True(t, json.Valid(patched))
 	require.False(t, gjson.GetBytes(patched, "metadata").Exists())
@@ -285,7 +285,7 @@ func TestPatchGrokResponsesBodyPromotesCodexAdditionalTools(t *testing.T) {
 		]
 	}`)
 
-	patched, _, _, err := (BodyCodec{NewID: uuid.NewString}).PatchGrokResponsesBodyWithToolMap(body, "grok-4.5", convert.Dialect{})
+	patched, _, _, err := (BodyCodec{NewID: uuid.NewString}).PatchGrokResponsesBodyWithToolMap(body, "grok-4.5", ir.Dialect{})
 	require.NoError(t, err)
 	require.True(t, json.Valid(patched))
 	require.Equal(t, "grok-4.5", gjson.GetBytes(patched, "model").String())
@@ -315,7 +315,7 @@ func TestPatchGrokResponsesBodyPromotesCodexAdditionalTools(t *testing.T) {
 // the call and result paired without adding that historical tool to callable state.
 func TestPatchGrokResponsesBodyWithToolMapReplaysUndeclaredHistory(t *testing.T) {
 	body := []byte(`{"model":"grok","input":[{"type":"function_call","namespace":"mcp__cua_proxy","name":"js","call_id":"old","arguments":"{}"},{"type":"function_call_output","call_id":"old","output":"ok"}],"tools":[{"type":"tool_search"}]}`)
-	patched, mapping, _, err := (BodyCodec{NewID: uuid.NewString}).PatchGrokResponsesBodyWithToolMap(body, "grok-4.6", convert.Dialect{})
+	patched, mapping, _, err := (BodyCodec{NewID: uuid.NewString}).PatchGrokResponsesBodyWithToolMap(body, "grok-4.6", ir.Dialect{})
 	require.NoError(t, err)
 	require.NotNil(t, mapping)
 	require.Equal(t, "mcp__cua_proxy__js", gjson.GetBytes(patched, "input.0.name").String())
@@ -334,7 +334,7 @@ func TestPatchGrokResponsesBodyWithToolMapLowersCodexProtocol(t *testing.T) {
 	t.Parallel()
 
 	body := groktestkit.ClientToolsRequest(false)
-	patched, mapping, _, err := (BodyCodec{NewID: uuid.NewString}).PatchGrokResponsesBodyWithToolMap(body, "grok-4.5", convert.Dialect{})
+	patched, mapping, _, err := (BodyCodec{NewID: uuid.NewString}).PatchGrokResponsesBodyWithToolMap(body, "grok-4.5", ir.Dialect{})
 	require.NoError(t, err)
 	require.NotNil(t, mapping)
 	require.True(t, json.Valid(patched))
@@ -396,7 +396,7 @@ func TestPatchGrokResponsesBodyWithToolMapLowersDiscoveredToolsOutput(t *testing
 		]
 	}`)
 
-	patched, mapping, _, err := (BodyCodec{NewID: uuid.NewString}).PatchGrokResponsesBodyWithToolMap(body, "grok-4.5", convert.Dialect{})
+	patched, mapping, _, err := (BodyCodec{NewID: uuid.NewString}).PatchGrokResponsesBodyWithToolMap(body, "grok-4.5", ir.Dialect{})
 	require.NoError(t, err)
 	require.NotNil(t, mapping)
 	require.True(t, mapping.ToolSearch)
@@ -479,7 +479,7 @@ func TestPatchGrokResponsesBodyWithToolMapRewritesEveryToolChoice(t *testing.T) 
 				"tool_choice":%s
 			}`, tt.choice))
 
-			patched, _, _, err := (BodyCodec{NewID: uuid.NewString}).PatchGrokResponsesBodyWithToolMap(body, "grok-4.5", convert.Dialect{})
+			patched, _, _, err := (BodyCodec{NewID: uuid.NewString}).PatchGrokResponsesBodyWithToolMap(body, "grok-4.5", ir.Dialect{})
 			require.NoError(t, err)
 			require.Equal(t, tt.wantType, gjson.GetBytes(patched, "tool_choice.type").String())
 			require.Equal(t, tt.wantName, gjson.GetBytes(patched, "tool_choice.name").String())
@@ -497,7 +497,7 @@ func TestPatchGrokResponsesBodyWithToolMapRejectsTrailingJSONDocument(t *testing
 	t.Parallel()
 
 	body := []byte(`{"model":"grok","input":"hello","tools":[{"type":"custom","name":"apply_patch"}]} {"ignored":true}`)
-	patched, mapping, _, err := (BodyCodec{NewID: uuid.NewString}).PatchGrokResponsesBodyWithToolMap(body, "grok-4.5", convert.Dialect{})
+	patched, mapping, _, err := (BodyCodec{NewID: uuid.NewString}).PatchGrokResponsesBodyWithToolMap(body, "grok-4.5", ir.Dialect{})
 
 	require.Error(t, err)
 	require.Contains(t, strings.ToLower(err.Error()), "invalid json")
@@ -612,7 +612,7 @@ func TestPatchGrokResponsesBodyWithToolMap_LowersToolsPreservesPatchesAndCompact
 		]
 	}`)
 
-	patched, toolMap, _, err := codec.PatchGrokResponsesBodyWithToolMap(body, "grok-4.5", convert.Dialect{
+	patched, toolMap, _, err := codec.PatchGrokResponsesBodyWithToolMap(body, "grok-4.5", ir.Dialect{
 		Tools: ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch,
 	})
 	require.NoError(t, err)

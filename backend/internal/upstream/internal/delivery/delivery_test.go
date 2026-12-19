@@ -99,13 +99,13 @@ func newTestExchange(t *testing.T, client, upstreamProto protocol.ProtocolID) *c
 			Route: convert.Route{
 				Client:   client,
 				Upstream: upstreamProto,
-				Dialect: convert.Dialect{
+				Dialect: ir.Dialect{
 					Name:         "anthropic",
 					ReplayScheme: ir.SchemeAnthropic,
 				},
 			},
 			ClientModel: "gpt-5",
-			Runtime:     convert.DefaultRuntime(),
+			Runtime:     ir.DefaultRuntime(),
 		},
 	)
 	require.NoError(t, err)

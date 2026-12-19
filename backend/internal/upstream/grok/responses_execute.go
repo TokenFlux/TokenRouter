@@ -128,7 +128,7 @@ func (ResponsesExecutor) Execute(ctx context.Context, input upstream.AttemptInpu
 	// disconnect and timing evidence remain separate even when reading failed.
 	if observed.Usage != nil {
 		u := observed.Usage
-		result.Usage = upstream.TokenUsage{
+		result.Usage = protocol.TokenUsage{
 			InputTokens:              u.InputTokens,
 			OutputTokens:             u.OutputTokens,
 			CacheCreationInputTokens: u.CacheCreationInputTokens,

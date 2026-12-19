@@ -4,6 +4,8 @@ import (
 	"encoding/hex"
 	"strings"
 	"testing"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol/google"
 )
 
 // oauth_test.go verifies state and session helpers, scope normalization,
@@ -96,7 +98,7 @@ func TestHasRestrictedScope(t *testing.T) {
 // Google endpoint prefix, and omission of an absent project identifier.
 func TestBuildAuthorizationURL(t *testing.T) {
 	authURL, err := BuildAuthorizationURL(
-		OAuthConfig{},
+		google.OAuthConfig{},
 		"test-state",
 		"test-challenge",
 		"https://example.com/callback",
@@ -129,8 +131,8 @@ func TestBuildAuthorizationURL(t *testing.T) {
 		t.Errorf("BuildAuthorizationURL() 空 projectID 时不应包含 project_id 参数")
 	}
 
-	if !strings.HasPrefix(authURL, AuthorizeURL+"?") {
-		t.Errorf("BuildAuthorizationURL() URL 应以 %s? 开头，实际: %s", AuthorizeURL, authURL)
+	if !strings.HasPrefix(authURL, google.OAuthAuthorizeURL+"?") {
+		t.Errorf("BuildAuthorizationURL() URL 应以 %s? 开头，实际: %s", google.OAuthAuthorizeURL, authURL)
 	}
 }
 
@@ -139,7 +141,7 @@ func TestBuildAuthorizationURL(t *testing.T) {
 // redirect_uri error before producing a usable consent URL.
 func TestBuildAuthorizationURL_EmptyRedirectURI(t *testing.T) {
 	_, err := BuildAuthorizationURL(
-		OAuthConfig{},
+		google.OAuthConfig{},
 		"test-state",
 		"test-challenge",
 		"", // Empty redirect URI.
@@ -160,7 +162,7 @@ func TestBuildAuthorizationURL_EmptyRedirectURI(t *testing.T) {
 // the browser flow.
 func TestBuildAuthorizationURL_WithProjectID(t *testing.T) {
 	authURL, err := BuildAuthorizationURL(
-		OAuthConfig{},
+		google.OAuthConfig{},
 		"test-state",
 		"test-challenge",
 		"https://example.com/callback",
@@ -180,7 +182,7 @@ func TestBuildAuthorizationURL_WithProjectID(t *testing.T) {
 // client ID using its configured constant.
 func TestBuildAuthorizationURL_UsesBuiltinSecretFallback(t *testing.T) {
 	authURL, err := BuildAuthorizationURL(
-		OAuthConfig{},
+		google.OAuthConfig{},
 		"test-state",
 		"test-challenge",
 		"https://example.com/callback",
@@ -200,16 +202,16 @@ func TestBuildAuthorizationURL_UsesBuiltinSecretFallback(t *testing.T) {
 // client must be filtered or fall back to DefaultCodeAssistScopes.
 func TestEffectiveOAuthConfig_CodeAssistBuiltinScopePolicy(t *testing.T) {
 	tests := []struct {
-		name         string      // case identity label
-		input        OAuthConfig // configured credential and scope input
-		oauthType    string      // selected OAuth variant
-		wantClientID string      // expected effective client identifier
-		wantScopes   string      // expected normalized scope text
-		wantErr      bool        // expected configuration error presence
+		name         string             // case identity label
+		input        google.OAuthConfig // configured credential and scope input
+		oauthType    string             // selected OAuth variant
+		wantClientID string             // expected effective client identifier
+		wantScopes   string             // expected normalized scope text
+		wantErr      bool               // expected configuration error presence
 	}{
 		{
 			name:         "Code Assist built-in client default scopes",
-			input:        OAuthConfig{},
+			input:        google.OAuthConfig{},
 			oauthType:    "code_assist",
 			wantClientID: GeminiCLIOAuthClientID,
 			wantScopes:   DefaultCodeAssistScopes,
@@ -217,7 +219,7 @@ func TestEffectiveOAuthConfig_CodeAssistBuiltinScopePolicy(t *testing.T) {
 		},
 		{
 			name: "Code Assist built-in client filters restricted scopes",
-			input: OAuthConfig{
+			input: google.OAuthConfig{
 				Scopes: "https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/generative-language.retriever https://www.googleapis.com/auth/drive.readonly",
 			},
 			oauthType:    "code_assist",
@@ -227,7 +229,7 @@ func TestEffectiveOAuthConfig_CodeAssistBuiltinScopePolicy(t *testing.T) {
 		},
 		{
 			name: "Code Assist built-in client falls back when all scopes are restricted",
-			input: OAuthConfig{
+			input: google.OAuthConfig{
 				Scopes: "https://www.googleapis.com/auth/generative-language.retriever https://www.googleapis.com/auth/drive.readonly",
 			},
 			oauthType:    "code_assist",
@@ -261,7 +263,7 @@ func TestEffectiveOAuthConfig_CodeAssistBuiltinScopePolicy(t *testing.T) {
 // credential field. It checks an error names both client fields so partial
 // configuration cannot silently combine configured and built-in credentials.
 func TestEffectiveOAuthConfig_OnlyClientID_NoSecret(t *testing.T) {
-	_, err := EffectiveOAuthConfig(OAuthConfig{
+	_, err := EffectiveOAuthConfig(google.OAuthConfig{
 		ClientID: "some-client-id",
 	}, "code_assist")
 	if err == nil {
@@ -276,7 +278,7 @@ func TestEffectiveOAuthConfig_OnlyClientID_NoSecret(t *testing.T) {
 // client ID. It checks the configuration error mentions both required fields
 // before an effective OAuth identity is returned.
 func TestEffectiveOAuthConfig_OnlyClientSecret_NoID(t *testing.T) {
-	_, err := EffectiveOAuthConfig(OAuthConfig{
+	_, err := EffectiveOAuthConfig(google.OAuthConfig{
 		ClientSecret: "some-client-secret",
 	}, "code_assist")
 	if err == nil {
@@ -292,7 +294,7 @@ func TestEffectiveOAuthConfig_OnlyClientSecret_NoID(t *testing.T) {
 // client uses Code Assist defaults according to the local restricted-scope
 // policy.
 func TestEffectiveOAuthConfig_AIStudio_DefaultScopes_BuiltinClient(t *testing.T) {
-	cfg, err := EffectiveOAuthConfig(OAuthConfig{}, "ai_studio")
+	cfg, err := EffectiveOAuthConfig(google.OAuthConfig{}, "ai_studio")
 	if err != nil {
 		t.Fatalf("EffectiveOAuthConfig() error = %v", err)
 	}
@@ -305,7 +307,7 @@ func TestEffectiveOAuthConfig_AIStudio_DefaultScopes_BuiltinClient(t *testing.T)
 // complete custom credential pair with absent scopes. It checks AI Studio
 // receives its retriever defaults while retaining the custom-client path.
 func TestEffectiveOAuthConfig_AIStudio_DefaultScopes_CustomClient(t *testing.T) {
-	cfg, err := EffectiveOAuthConfig(OAuthConfig{
+	cfg, err := EffectiveOAuthConfig(google.OAuthConfig{
 		ClientID:     "custom-id",
 		ClientSecret: "custom-secret",
 	}, "ai_studio")
@@ -321,7 +323,7 @@ func TestEffectiveOAuthConfig_AIStudio_DefaultScopes_CustomClient(t *testing.T) 
 // legacy Generative Language scope to a custom AI Studio client. It checks the
 // retriever spelling appears and the legacy complete token is removed.
 func TestEffectiveOAuthConfig_AIStudio_ScopeNormalization(t *testing.T) {
-	cfg, err := EffectiveOAuthConfig(OAuthConfig{
+	cfg, err := EffectiveOAuthConfig(google.OAuthConfig{
 		ClientID:     "custom-id",
 		ClientSecret: "custom-secret",
 		Scopes:       "https://www.googleapis.com/auth/generative-language https://www.googleapis.com/auth/cloud-platform",
@@ -347,7 +349,7 @@ func TestEffectiveOAuthConfig_AIStudio_ScopeNormalization(t *testing.T) {
 // and profile scopes with custom credentials. It checks commas are removed and
 // both requested token families remain in the normalized output.
 func TestEffectiveOAuthConfig_CommaSeparatedScopes(t *testing.T) {
-	cfg, err := EffectiveOAuthConfig(OAuthConfig{
+	cfg, err := EffectiveOAuthConfig(google.OAuthConfig{
 		ClientID:     "custom-id",
 		ClientSecret: "custom-secret",
 		Scopes:       "https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/userinfo.email",
@@ -370,7 +372,7 @@ func TestEffectiveOAuthConfig_CommaSeparatedScopes(t *testing.T) {
 // between three configured scopes. It checks normalization yields exactly
 // three tokens, protecting the shared delimiter handling before filtering.
 func TestEffectiveOAuthConfig_MixedCommaAndSpaceScopes(t *testing.T) {
-	cfg, err := EffectiveOAuthConfig(OAuthConfig{
+	cfg, err := EffectiveOAuthConfig(google.OAuthConfig{
 		ClientID:     "custom-id",
 		ClientSecret: "custom-secret",
 		Scopes:       "https://www.googleapis.com/auth/cloud-platform, https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile",
@@ -388,7 +390,7 @@ func TestEffectiveOAuthConfig_MixedCommaAndSpaceScopes(t *testing.T) {
 // one scope with whitespace. It checks each value is trimmed before
 // configuration is returned for the token and consent clients.
 func TestEffectiveOAuthConfig_WhitespaceTriming(t *testing.T) {
-	cfg, err := EffectiveOAuthConfig(OAuthConfig{
+	cfg, err := EffectiveOAuthConfig(google.OAuthConfig{
 		ClientID:     "  custom-id  ",
 		ClientSecret: "  custom-secret  ",
 		Scopes:       "  https://www.googleapis.com/auth/cloud-platform  ",
@@ -410,7 +412,7 @@ func TestEffectiveOAuthConfig_WhitespaceTriming(t *testing.T) {
 // TestEffectiveOAuthConfig_NoEnvSecret omits configured credentials. It checks
 // the built-in client ID and nonblank secret remain available from constants.
 func TestEffectiveOAuthConfig_NoEnvSecret(t *testing.T) {
-	cfg, err := EffectiveOAuthConfig(OAuthConfig{}, "code_assist")
+	cfg, err := EffectiveOAuthConfig(google.OAuthConfig{}, "code_assist")
 	if err != nil {
 		t.Fatalf("不设置环境变量时应回退到内置 secret，实际报错: %v", err)
 	}
@@ -427,7 +429,7 @@ func TestEffectiveOAuthConfig_NoEnvSecret(t *testing.T) {
 // local filtering removes the restricted family while retaining cloud-platform
 // access text.
 func TestEffectiveOAuthConfig_AIStudio_BuiltinClient_CustomScopes(t *testing.T) {
-	cfg, err := EffectiveOAuthConfig(OAuthConfig{
+	cfg, err := EffectiveOAuthConfig(google.OAuthConfig{
 		Scopes: "https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/generative-language.retriever",
 	}, "ai_studio")
 	if err != nil {
@@ -445,7 +447,7 @@ func TestEffectiveOAuthConfig_AIStudio_BuiltinClient_CustomScopes(t *testing.T) 
 // variant with absent configuration. It checks Code Assist scope defaults are
 // returned for the built-in identity rather than an empty scope set.
 func TestEffectiveOAuthConfig_UnknownOAuthType_DefaultScopes(t *testing.T) {
-	cfg, err := EffectiveOAuthConfig(OAuthConfig{}, "unknown_type")
+	cfg, err := EffectiveOAuthConfig(google.OAuthConfig{}, "unknown_type")
 	if err != nil {
 		t.Fatalf("EffectiveOAuthConfig() error = %v", err)
 	}
@@ -458,7 +460,7 @@ func TestEffectiveOAuthConfig_UnknownOAuthType_DefaultScopes(t *testing.T) {
 // variant and no configuration. It checks the built-in identity uses Code
 // Assist scope defaults, protecting the unspecified-variant selection rule.
 func TestEffectiveOAuthConfig_EmptyOAuthType_DefaultScopes(t *testing.T) {
-	cfg, err := EffectiveOAuthConfig(OAuthConfig{}, "")
+	cfg, err := EffectiveOAuthConfig(google.OAuthConfig{}, "")
 	if err != nil {
 		t.Fatalf("EffectiveOAuthConfig() error = %v", err)
 	}
@@ -471,7 +473,7 @@ func TestEffectiveOAuthConfig_EmptyOAuthType_DefaultScopes(t *testing.T) {
 // custom AI Studio identity with restricted prefix families. It checks those
 // configured scopes remain available because built-in filtering is keyed by client ID.
 func TestEffectiveOAuthConfig_CustomClient_NoScopeFiltering(t *testing.T) {
-	cfg, err := EffectiveOAuthConfig(OAuthConfig{
+	cfg, err := EffectiveOAuthConfig(google.OAuthConfig{
 		ClientID:     "custom-id",
 		ClientSecret: "custom-secret",
 		Scopes:       "https://www.googleapis.com/auth/generative-language.retriever https://www.googleapis.com/auth/drive.readonly",

@@ -14,6 +14,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	protocolqoder "github.com/TokenFlux/TokenRouter/internal/protocol/qoder"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -36,17 +37,17 @@ import (
 // upstream aliases before convert raises lowered custom, namespaced, and search
 // tool identities.
 
-// newQoderExchangeRuntime wraps convert.DefaultRuntime so OpenAI Responses
+// newQoderExchangeRuntime wraps ir.DefaultRuntime so OpenAI Responses
 // conversions emit the exact pre-allocated resp_ identifier recorded on
 // AttemptResult.RequestID. Empty responseID inputs return DefaultRuntime
 // directly, and subsequent or non-"resp_" prefixes delegate to the base source.
-func newQoderExchangeRuntime(responseID string) convert.Runtime {
-	base := convert.DefaultRuntime()
+func newQoderExchangeRuntime(responseID string) ir.Runtime {
+	base := ir.DefaultRuntime()
 	if responseID == "" {
 		return base
 	}
 	var usedRespID atomic.Bool
-	return convert.Runtime{
+	return ir.Runtime{
 		Now: base.Now,
 		NewID: func(prefix string) string {
 			if prefix == "resp_" && usedRespID.CompareAndSwap(false, true) {
@@ -227,7 +228,7 @@ func (e *Executor) executeConverted(
 		effectiveModel = FirstNonEmptyQoder(strings.TrimSpace(target.MappedModel), strings.TrimSpace(input.ResponseModel))
 	}
 
-	dialect := convert.Dialect{AllowBillingHeader: true}
+	dialect := ir.Dialect{AllowBillingHeader: true}
 	if target.Dialect != nil && validObj && effectiveModel != "" {
 		resolvedDialect, dialectErr := target.Dialect(ctx, effectiveModel, input.Protocol)
 		if dialectErr != nil {
@@ -369,7 +370,7 @@ func (e *Executor) executeConverted(
 		WriteRawTerminalSSE:          target.WriteRawTerminalSSE,
 	}
 
-	var nativeUsage upstream.TokenUsage
+	var nativeUsage protocol.TokenUsage
 	commitComplete := true
 
 	if input.Stream {

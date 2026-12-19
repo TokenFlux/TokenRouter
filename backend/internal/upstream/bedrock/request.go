@@ -39,12 +39,10 @@ const (
 	// region.
 	DefaultBedrockRegion = "us-east-1"
 
-	// BedrockContextManagementBetaToken gates context edits;
 	// DefaultThinkingBudgetTokens and DefaultCCMaxTokens supply missing budget
 	// and output values for their separate compatibility paths.
-	BedrockContextManagementBetaToken = "context-management-2025-06-27"
-	DefaultThinkingBudgetTokens       = 10000
-	DefaultCCMaxTokens                = 81920
+	DefaultThinkingBudgetTokens = 10000
+	DefaultCCMaxTokens          = 81920
 )
 
 var (
@@ -57,12 +55,12 @@ var (
 	// Sources: AWS Bedrock documentation and litellm anthropic_beta_headers_config.json.
 	// Verify upstream support when updating this allowlist.
 	BedrockSupportedBetaTokens = map[string]bool{
-		"computer-use-2025-01-24":                true,
-		"computer-use-2025-11-24":                true,
-		"context-1m-2025-08-07":                  true,
-		"context-management-2025-06-27":          true, // context compaction and clear_thinking
-		"compact-2026-01-12":                     true, // InvokeModel compaction for supported Opus models
-		"fine-grained-tool-streaming-2025-05-14": true, // fine-grained tool streaming
+		"computer-use-2025-01-24":           true,
+		"computer-use-2025-11-24":           true,
+		claude.BetaContext1M:                true,
+		claude.BetaContextManagement:        true, // context compaction and clear_thinking
+		"compact-2026-01-12":                true, // InvokeModel compaction for supported Opus models
+		claude.BetaFineGrainedToolStreaming: true, // fine-grained tool streaming
 		// interleaved-thinking-2025-05-14 is excluded pending documented Bedrock support.
 		"tool-search-tool-2025-10-19": true,
 		"tool-examples-2025-10-29":    true,
@@ -263,7 +261,7 @@ func PrepareBedrockRequestBodyWithTokens(body []byte, modelID string, betaTokens
 // overrides catalogue capability for feature detection; the returned list uses
 // the Invoke allowlist and translations.
 func ResolveBedrockBetaTokens(betaHeader string, body []byte, modelID string, rules ...modelrules.ExecutionRules) []string {
-	betaTokens := ParseAnthropicBetaHeader(betaHeader)
+	betaTokens := claude.ParseAnthropicBetaHeader(betaHeader)
 	betaTokens = AutoInjectBedrockBetaTokens(betaTokens, body, modelID, rules...)
 	return FilterBedrockBetaTokens(betaTokens)
 }
@@ -459,10 +457,6 @@ func DeleteCacheControlUnsupportedFields(body []byte, basePath string, cc gjson.
 	return body
 }
 
-// ParseAnthropicBetaHeader delegates comma-list and JSON-array parsing to the
-// shared Anthropic parser.
-func ParseAnthropicBetaHeader(header string) []string { return claude.ParseAnthropicBetaHeader(header) }
-
 // AutoInjectBedrockBetaTokens adds missing feature-required beta values to
 // tokens before caller filtering. It can reuse the supplied slice storage,
 // retains existing duplicates, and uses the first execution-rule override when
@@ -612,7 +606,7 @@ func SanitizeBedrockFieldsForBetaTokens(body []byte, betaTokens []string) []byte
 	// Remove beta-dependent body fields against the same final token list used
 	// for Invoke encoding, so filtered capabilities cannot leave their associated
 	// direct-API options active.
-	if !ContainsBedrockBetaToken(betaTokens, BedrockContextManagementBetaToken) && gjson.GetBytes(body, "context_management").Exists() {
+	if !ContainsBedrockBetaToken(betaTokens, claude.BetaContextManagement) && gjson.GetBytes(body, "context_management").Exists() {
 		body, _ = sjson.DeleteBytes(body, "context_management")
 	}
 	if !ContainsBedrockBetaToken(betaTokens, claude.BetaFastMode) && gjson.GetBytes(body, "speed").Exists() {

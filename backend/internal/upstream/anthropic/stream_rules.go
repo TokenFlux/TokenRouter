@@ -30,7 +30,7 @@ const ClaudeCodeNoopDeltaKeepaliveMinVersion = "2.1.193"
 // configured minimum and unrecognized User-Agents return false, selecting
 // ordinary pings at the HTTP output boundary.
 func ShouldUseClaudeCodeNoopDeltaKeepalive(userAgent string) bool {
-	version := ExtractCLIVersion(userAgent)
+	version := clientmeta.ExtractClaudeCLIVersion(userAgent)
 	if version == "" {
 		return false
 	}

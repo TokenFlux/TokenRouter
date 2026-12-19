@@ -111,7 +111,7 @@ func ConfiguredCodexUserAgent() string {
 			return value
 		}
 	}
-	return CodexCLIUserAgent
+	return clientmeta.CodexCLIUserAgent
 }
 
 // NormalizeCodexClientVersion returns a trimmed ASCII version accepted for
@@ -151,7 +151,7 @@ func ResolveCodexOutboundIdentity(candidateUA string) CodexOutboundIdentity {
 	// Invalid canonical settings still need a complete recognized pair; select
 	// compiled values together so originator cannot describe a different outgoing identity.
 	if !ok {
-		originator, pairedUA = clientmeta.CodexDefaultOriginator, CodexCLIUserAgent
+		originator, pairedUA = clientmeta.CodexDefaultOriginator, clientmeta.CodexCLIUserAgent
 	}
 	version := CodexClientVersionFromUA(canonical)
 	// Pairing already fixed the leading name. Rewrite only its version segment
@@ -171,13 +171,13 @@ func CodexClientVersionFromUA(userAgent string) string {
 	// A User-Agent with no parseable release still needs an accepted version
 	// header; the compiled release supplies the value used by canonical callers.
 	if !ok {
-		return CodexCLIVersion
+		return clientmeta.CodexCLIVersion
 	}
 	version = NormalizeCodexClientVersion(version)
 	// Reject a malformed or below-floor release for header selection, since the
 	// separate version header controls whether the Codex endpoint accepts this identity.
 	if version == "" || clientmeta.CompareVersions(version, CodexUpstreamMinVersion) < 0 {
-		return CodexCLIVersion
+		return clientmeta.CodexCLIVersion
 	}
 	return version
 }
@@ -335,10 +335,4 @@ func IsCodexOfficialClientByHeaders(userAgent, originator string) bool {
 // default identity.
 func PairCodexClientIdentity(userAgent string) (originator string, pairedUA string, ok bool) {
 	return clientmeta.PairCodexClientIdentity(userAgent)
-}
-
-// normalizeCodexClientHeader trims whitespace and lowercases one client header
-// value.
-func normalizeCodexClientHeader(value string) string {
-	return clientmeta.NormalizeCodexClientHeader(value)
 }

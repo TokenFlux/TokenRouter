@@ -10,6 +10,7 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 )
 
@@ -59,18 +60,18 @@ func SetOpenAIWSTurnMetadata(payload map[string]any, turnMetadata string) {
 
 	switch existing := payload["client_metadata"].(type) {
 	case map[string]any:
-		existing[WSTurnMetadataHeader] = metadata
+		existing[clientmeta.CodexTurnMetadataHeader] = metadata
 		payload["client_metadata"] = existing
 	case map[string]string:
 		next := make(map[string]any, len(existing)+1)
 		for k, v := range existing {
 			next[k] = v
 		}
-		next[WSTurnMetadataHeader] = metadata
+		next[clientmeta.CodexTurnMetadataHeader] = metadata
 		payload["client_metadata"] = next
 	default:
 		payload["client_metadata"] = map[string]any{
-			WSTurnMetadataHeader: metadata,
+			clientmeta.CodexTurnMetadataHeader: metadata,
 		}
 	}
 }

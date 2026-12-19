@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 )
 
 // constants.go shares Codex model profiles across discovery, forwarding and
@@ -13,7 +15,7 @@ import (
 
 const (
 	// CodexUsageProbeModel bypasses provider mappings for OAuth quota discovery.
-	CodexUsageProbeModel = "codex-auto-review"
+	CodexUsageProbeModel = clientmeta.CodexAutoReviewModel
 
 	// NeutralCodingInstructions avoids attributing an unknown or mixed route
 	// to a specific model or vendor.
@@ -69,14 +71,14 @@ var (
 	// Keys are normalized by codexPromptModelID. In particular, the -max
 	// suffix on gpt-5.1-codex-max resolves to the gpt-5.1-codex entry.
 	codexInstructionProfiles = map[string]codexInstructionProfile{
-		CodexUsageProbeModel:  {template: instructionsGPT5Codex, requireOnPassthrough: true},
-		"codex-mini-latest":   {template: instructionsGPT5Codex, requireOnPassthrough: true},
-		"gpt-5-codex":         {template: instructionsGPT5Codex, requireOnPassthrough: true},
-		"gpt-5.1-codex":       {template: instructionsGPT5Codex, requireOnPassthrough: true},
-		"gpt-5.1-codex-mini":  {template: instructionsGPT5Codex, requireOnPassthrough: true},
-		"gpt-5.2-codex":       {template: instructionsGPT5Codex, requireOnPassthrough: true},
-		"gpt-5.3-codex":       {template: instructionsGPT5Codex, requireOnPassthrough: true},
-		"gpt-5.3-codex-spark": {template: instructionsGPT5Codex, requireOnPassthrough: true},
+		clientmeta.CodexAutoReviewModel: {template: instructionsGPT5Codex, requireOnPassthrough: true},
+		"codex-mini-latest":             {template: instructionsGPT5Codex, requireOnPassthrough: true},
+		"gpt-5-codex":                   {template: instructionsGPT5Codex, requireOnPassthrough: true},
+		"gpt-5.1-codex":                 {template: instructionsGPT5Codex, requireOnPassthrough: true},
+		"gpt-5.1-codex-mini":            {template: instructionsGPT5Codex, requireOnPassthrough: true},
+		"gpt-5.2-codex":                 {template: instructionsGPT5Codex, requireOnPassthrough: true},
+		"gpt-5.3-codex":                 {template: instructionsGPT5Codex, requireOnPassthrough: true},
+		"gpt-5.3-codex-spark":           {template: instructionsGPT5Codex, requireOnPassthrough: true},
 
 		"gpt-5.1":             {template: instructionsGPT51},
 		"gpt-5.1-chat-latest": {template: instructionsGPT51},

@@ -23,10 +23,10 @@ func newStreamTestExchange(t *testing.T, client, upstreamProto protocol.Protocol
 			Route: Route{
 				Client:   client,
 				Upstream: upstreamProto,
-				Dialect:  Dialect{Name: "test"},
+				Dialect:  ir.Dialect{Name: "test"},
 			},
 			ClientModel: "gpt-5",
-			Runtime:     DefaultRuntime(),
+			Runtime:     ir.DefaultRuntime(),
 		},
 	)
 	require.NoError(t, err)

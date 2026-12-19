@@ -30,13 +30,6 @@ import (
 // restoration decodes and re-encodes matched payloads with HTML escaping
 // disabled.
 
-const (
-	// responsesDefaultToolNamespace and namespaceToolNameMaxLen govern bare
-	// default-scope naming and the 64-byte flattened function-name ceiling.
-	responsesDefaultToolNamespace = ir.DefaultFunctionsNamespace // Codex default function scope omitted on restoration
-	namespaceToolNameMaxLen       = ir.DefaultToolNameMaxBytes   // maximum byte length for flattened namespace tool names
-)
-
 // openAIResponsesToolCallItemTypes lists the four lowercase call-item types
 // that retain namespace fields when StripOpenAIResponsesInputNamespaces runs
 // with keepToolCallNamespaces enabled.
@@ -117,9 +110,9 @@ func FlattenResponsesNamespacesWithReport(req map[string]any, preserved map[stri
 			if name == "" {
 				continue
 			}
-			flat := ir.FlattenNamespaceToolName(namespace, name, namespaceToolNameMaxLen)
+			flat := ir.FlattenNamespaceToolName(namespace, name, ir.DefaultToolNameMaxBytes)
 			entry := ResponsesNamespaceName{Namespace: namespace, Name: name}
-			if entry.Namespace == responsesDefaultToolNamespace {
+			if entry.Namespace == ir.DefaultFunctionsNamespace {
 				entry.Namespace = ""
 			}
 			// Reject collisions before mutating declarations or history so every
@@ -156,7 +149,7 @@ func FlattenResponsesNamespacesWithReport(req map[string]any, preserved map[stri
 				continue
 			}
 			name := strings.TrimSpace(stringValue(child["name"]))
-			flat := ir.FlattenNamespaceToolName(namespace, name, namespaceToolNameMaxLen)
+			flat := ir.FlattenNamespaceToolName(namespace, name, ir.DefaultToolNameMaxBytes)
 			if name == "" || seen[flat] {
 				continue
 			}
@@ -334,10 +327,10 @@ func rewriteNamespaceQualifiedCall(item map[string]any, names map[string]Respons
 	if namespace == "" || name == "" {
 		return false
 	}
-	flat := ir.FlattenNamespaceToolName(namespace, name, namespaceToolNameMaxLen)
+	flat := ir.FlattenNamespaceToolName(namespace, name, ir.DefaultToolNameMaxBytes)
 	entry, ok := names[flat]
 	canonicalNamespace := namespace
-	if canonicalNamespace == responsesDefaultToolNamespace {
+	if canonicalNamespace == ir.DefaultFunctionsNamespace {
 		canonicalNamespace = ""
 	}
 	if !ok || entry.Namespace != canonicalNamespace || entry.Name != name {

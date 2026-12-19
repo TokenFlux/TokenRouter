@@ -27,21 +27,6 @@ import (
 // signed, emit unsigned ahead of tool_use under passback dialects, or drop with
 // LossReasoningTextDropped before a final same-role merge enforces alternating turns.
 
-const (
-	// customToolInputSchemaJSON defines the {"input": "..."} wrapper schema used
-	// when a standalone Messages request encodes an unlowered custom tool.
-	customToolInputSchemaJSON = `{"type":"object","properties":{"input":{"type":"string","description":"The raw input for this tool, passed through verbatim."}},"required":["input"]}`
-
-	// toolSearchProxyName and toolSearchProxySchemaJSON define the function proxy
-	// used when a standalone Messages request encodes an unlowered tool_search tool.
-	toolSearchProxyName       = "tool_search"
-	toolSearchProxySchemaJSON = `{"type":"object","properties":{"query":{"type":"string","description":"Search query for tools or connectors to load."},"limit":{"type":"integer","description":"Maximum number of tool groups to return."}},"required":["query"]}`
-
-	// defaultMessagesToolNameMaxBytes bounds flattened namespace tool names to
-	// Anthropic Messages' 128-byte tool name limit when Dialect leaves it unset.
-	defaultMessagesToolNameMaxBytes = 128
-)
-
 // trackedReqPart pairs one source ir.Part with its original IR path coordinate.
 type trackedReqPart struct {
 	part      ir.Part // source IR part value
@@ -495,7 +480,7 @@ func prepareMessagesToolCall(
 		lowered = true
 
 	case ir.ToolClientSearch:
-		name = toolSearchProxyName
+		name = ir.ToolSearchProxyName
 		if strings.TrimSpace(args) == "" {
 			args = "{}"
 		}
@@ -1479,7 +1464,7 @@ func needsActiveToolLoopThinkingDowngrade(messages []wireOutMessage) bool {
 // character set and maxBytes ceiling. Nonpositive maxBytes defaults to 128.
 func flattenMessagesToolName(namespace, name string, maxBytes int) string {
 	if maxBytes <= 0 {
-		maxBytes = defaultMessagesToolNameMaxBytes
+		maxBytes = ir.DefaultMessagesToolNameMaxBytes
 	}
 	flattened := ir.FlattenNamespaceToolName(namespace, name, maxBytes)
 	sanitized := sanitizeMessagesToolChars(flattened)

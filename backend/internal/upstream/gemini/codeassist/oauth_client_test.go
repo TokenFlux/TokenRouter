@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	wire "github.com/TokenFlux/TokenRouter/internal/protocol/google"
 )
 
 // oauth_client_test.go verifies HTTP client pooling and client-credential
@@ -37,7 +39,7 @@ func TestOAuthClient_ExchangeAndRefreshClientSelection(t *testing.T) {
 		require.NoError(t, r.ParseForm())
 		seenClientIDs = append(seenClientIDs, r.FormValue("client_id"))
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(TokenResponse{
+		_ = json.NewEncoder(w).Encode(wire.TokenResponse{
 			AccessToken:  "at",
 			RefreshToken: "rt",
 			ExpiresIn:    3600,
@@ -48,8 +50,8 @@ func TestOAuthClient_ExchangeAndRefreshClientSelection(t *testing.T) {
 
 	client := &OAuthClient{
 		TokenURL: srv.URL,
-		Config: func() OAuthConfig {
-			return OAuthConfig{
+		Config: func() wire.OAuthConfig {
+			return wire.OAuthConfig{
 				ClientID:     "custom-ai-studio-id",
 				ClientSecret: "custom-ai-studio-secret",
 			}

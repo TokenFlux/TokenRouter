@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 )
 
 // test_payload.go builds streaming Anthropic probe payloads with CLI-style
@@ -26,7 +28,7 @@ func testSessionString() (string, error) {
 	}
 	hex64 := hex.EncodeToString(b)
 	sessionUUID := uuid.New().String()
-	uaVersion := ExtractCLIVersion(DefaultHeaders["User-Agent"])
+	uaVersion := clientmeta.ExtractClaudeCLIVersion(DefaultHeaders["User-Agent"])
 	return FormatMetadataUserID(hex64, "", sessionUUID, uaVersion), nil
 }
 

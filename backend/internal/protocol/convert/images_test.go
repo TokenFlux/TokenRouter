@@ -26,7 +26,7 @@ func TestImageExchangeHistory(t *testing.T) {
 	require.Equal(t, "edit", req.Image.Operation)
 	require.Equal(t, "1K", req.Image.Size)
 	require.Equal(t, "1:1", req.Image.AspectRatio)
-	raw, _, err := encodeRequest(protocol.ProtocolGeminiGenerateContent, req, Dialect{})
+	raw, _, err := encodeRequest(protocol.ProtocolGeminiGenerateContent, req, ir.Dialect{})
 	require.NoError(t, err)
 	require.Contains(t, string(raw), `"future":9007199254740993`)
 	body, typ, losses, err := EncodeImageRequest(req, Route{Client: protocol.ProtocolGeminiGenerateContent, Upstream: protocol.ProtocolImagesEdits})
@@ -63,7 +63,7 @@ func TestImageExchangeBothDirections(t *testing.T) {
 	response, err := DecodeResponse(geminiID, []byte(`{"candidates":[{"content":{"role":"model","parts":[{"inlineData":{"mimeType":"image/png","data":"b2s="}}]},"finishReason":"STOP"}]}`))
 	require.NoError(t, err)
 	for _, id := range []protocol.ProtocolID{imagesID, geminiID} {
-		result, _, err := ImageOutput(id, response, ClientView{Runtime: ir.DefaultRuntime()})
+		result, _, err := ImageOutput(id, response, ir.ClientView{Runtime: ir.DefaultRuntime()})
 		require.NoError(t, err)
 		raw := string(result[0].Data)
 		require.NotContains(t, raw, "![image]")
@@ -79,7 +79,7 @@ func TestImageExchangeBothDirections(t *testing.T) {
 func TestImageOutputStream(t *testing.T) {
 	response := &ir.Response{Parts: []ir.Part{{Kind: ir.PartMedia, Media: &ir.Media{Type: ir.MediaImage, Source: ir.MediaSourceBytes, MIME: "image/png", Bytes: []byte("ok")}}}, Usage: &ir.Usage{Input: 11, Output: 9, ImageOutput: 9}, Finish: ir.Finish{Reason: ir.FinishStop}}
 	for _, id := range []protocol.ProtocolID{protocol.ProtocolImagesEdits, protocol.ProtocolImagesGenerations, protocol.ProtocolGeminiGenerateContent} {
-		view := ClientView{Request: &ir.Request{Image: &ir.ImageOptions{Operation: "generate"}, Stream: true}}
+		view := ir.ClientView{Request: &ir.Request{Image: &ir.ImageOptions{Operation: "generate"}, Stream: true}}
 		frames, _, err := ImageOutput(id, response, view)
 		require.NoError(t, err)
 		require.True(t, frames[len(frames)-1].Terminal)
@@ -113,7 +113,7 @@ func TestImageOutputStream(t *testing.T) {
 		require.Equal(t, response.Usage, acc.Usage)
 	}
 	response.Parts[0].Media.Stage = ir.ImageThought
-	_, _, err := ImageOutput(protocol.ProtocolGeminiGenerateContent, response, ClientView{})
+	_, _, err := ImageOutput(protocol.ProtocolGeminiGenerateContent, response, ir.ClientView{})
 	require.Error(t, err)
 }
 
@@ -127,7 +127,7 @@ func BenchmarkImageOutput(b *testing.B) {
 			b.ReportAllocs()
 			b.SetBytes(int64(len(image)))
 			for b.Loop() {
-				if _, _, err := ImageOutput(id, resp, ClientView{}); err != nil {
+				if _, _, err := ImageOutput(id, resp, ir.ClientView{}); err != nil {
 					b.Fatal(err)
 				}
 			}

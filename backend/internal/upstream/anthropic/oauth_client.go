@@ -14,6 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	logger "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	wire "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic/oauth"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/internal/responsebody"
 )
@@ -233,7 +234,7 @@ func (s *OAuthClient) GetAuthorizationCode(ctx context.Context, sessionKey, orgU
 // expires_in request value. Factory, transport, decoding, and non-success
 // responses return errors; credential persistence and validation of the
 // authorization session remain with higher-level callers.
-func (s *OAuthClient) ExchangeCodeForToken(ctx context.Context, code, codeVerifier, state, proxyURL string, isSetupToken bool) (*oauth.TokenResponse, error) {
+func (s *OAuthClient) ExchangeCodeForToken(ctx context.Context, code, codeVerifier, state, proxyURL string, isSetupToken bool) (*wire.OAuthTokenResponse, error) {
 	client, err := s.ClientFactory(proxyURL)
 	if err != nil {
 		return nil, fmt.Errorf("create HTTP client: %w", err)
@@ -267,7 +268,7 @@ func (s *OAuthClient) ExchangeCodeForToken(ctx context.Context, code, codeVerifi
 	reqBodyJSON, _ := json.Marshal(logredact.RedactMap(reqBody))
 	logger.LegacyPrintf("repository.claude_oauth", "[OAuth] Step 3 Request Body: %s", string(reqBodyJSON))
 
-	var tokenResp oauth.TokenResponse
+	var tokenResp wire.OAuthTokenResponse
 
 	resp, err := client.R().
 		SetContext(ctx).
@@ -296,7 +297,7 @@ func (s *OAuthClient) ExchangeCodeForToken(ctx context.Context, code, codeVerifi
 // under ctx. It returns client, request, decoding, and unsuccessful-status
 // errors; callers decide how returned credentials are persisted and coordinate
 // competing refreshes.
-func (s *OAuthClient) RefreshToken(ctx context.Context, refreshToken, proxyURL string) (*oauth.TokenResponse, error) {
+func (s *OAuthClient) RefreshToken(ctx context.Context, refreshToken, proxyURL string) (*wire.OAuthTokenResponse, error) {
 	client, err := s.ClientFactory(proxyURL)
 	if err != nil {
 		return nil, fmt.Errorf("create HTTP client: %w", err)
@@ -308,7 +309,7 @@ func (s *OAuthClient) RefreshToken(ctx context.Context, refreshToken, proxyURL s
 		"client_id":     oauth.ClientID,
 	}
 
-	var tokenResp oauth.TokenResponse
+	var tokenResp wire.OAuthTokenResponse
 
 	resp, err := client.R().
 		SetContext(ctx).

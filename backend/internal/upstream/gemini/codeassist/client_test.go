@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	wire "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 )
 
 // client_test.go verifies Code Assist discovery, onboarding, and long-running
@@ -19,8 +21,8 @@ import (
 // path prefixes. Requests must carry IDE_UNSPECIFIED, legacy-tier, and the
 // GeminiCLI User-Agent, while GetOperation must reject path traversal names.
 func TestClient_DefaultMetadataAndGetOperation(t *testing.T) {
-	var seenLoad LoadCodeAssistRequest
-	var seenOnboard OnboardUserRequest
+	var seenLoad wire.LoadCodeAssistRequest
+	var seenOnboard wire.OnboardUserRequest
 	var seenUA string
 	var seenGetPath string
 

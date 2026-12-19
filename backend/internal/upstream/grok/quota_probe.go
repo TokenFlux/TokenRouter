@@ -8,6 +8,7 @@ import (
 	"time"
 
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // quota_probe.go sends an active Grok quota probe and records response
@@ -37,7 +38,7 @@ type ActiveQuotaOptions struct {
 	// response-body closure, so it can retain headerless outcomes as evidence.
 	ApplyHeaders func(http.Header)                           // probe header override callback
 	Do           func(*http.Request) (*http.Response, error) // quota request transport callback
-	Observe      func(*QuotaSnapshot, int)                   // quota observation sink callback
+	Observe      func(*usageview.QuotaSnapshot, int)         // quota observation sink callback
 	// MapStatus and Warn are required for HTTP errors other than 429. They
 	// receive status diagnostics while response consumption remains bounded by
 	// the probe.

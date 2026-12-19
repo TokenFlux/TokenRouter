@@ -39,10 +39,10 @@ var (
 			route: Route{
 				Client:   protocol.ProtocolAnthropicMessages,
 				Upstream: protocol.ProtocolOpenAIResponses,
-				Dialect: Dialect{
+				Dialect: ir.Dialect{
 					Name:         "openai",
 					ProviderID:   101,
-					Tools:        ToolSupportAllResponses,
+					Tools:        ir.ToolSupportAllResponses,
 					ReplayScheme: ir.SchemeOpenAI,
 				},
 			},
@@ -54,10 +54,10 @@ var (
 			route: Route{
 				Client:   protocol.ProtocolAnthropicMessages,
 				Upstream: protocol.ProtocolOpenAIChatCompletions,
-				Dialect: Dialect{
+				Dialect: ir.Dialect{
 					Name:             "deepseek",
-					Tools:            ToolSupportFunction,
-					ReasoningHistory: HistoryToolTurns,
+					Tools:            ir.ToolSupportFunction,
+					ReasoningHistory: ir.HistoryToolTurns,
 				},
 			},
 			clientMdl: "claude-sonnet-4-5",
@@ -70,9 +70,9 @@ var (
 			route: Route{
 				Client:   protocol.ProtocolOpenAIResponses,
 				Upstream: protocol.ProtocolAnthropicMessages,
-				Dialect: Dialect{
+				Dialect: ir.Dialect{
 					Name:         "anthropic",
-					Tools:        ToolSupportFunction | ToolSupportHostedWebSearch,
+					Tools:        ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch,
 					ReplayScheme: ir.SchemeAnthropic,
 				},
 			},
@@ -86,10 +86,10 @@ var (
 			route: Route{
 				Client:   protocol.ProtocolOpenAIResponses,
 				Upstream: protocol.ProtocolOpenAIChatCompletions,
-				Dialect: Dialect{
+				Dialect: ir.Dialect{
 					Name:             "deepseek",
-					Tools:            ToolSupportFunction,
-					ReasoningHistory: HistoryToolTurns,
+					Tools:            ir.ToolSupportFunction,
+					ReasoningHistory: ir.HistoryToolTurns,
 				},
 			},
 			clientMdl: "gpt-5",
@@ -102,10 +102,10 @@ var (
 			route: Route{
 				Client:   protocol.ProtocolOpenAIChatCompletions,
 				Upstream: protocol.ProtocolOpenAIResponses,
-				Dialect: Dialect{
+				Dialect: ir.Dialect{
 					Name:         "openai",
 					ProviderID:   101,
-					Tools:        ToolSupportAllResponses,
+					Tools:        ir.ToolSupportAllResponses,
 					ReplayScheme: ir.SchemeOpenAI,
 				},
 			},
@@ -117,9 +117,9 @@ var (
 			route: Route{
 				Client:   protocol.ProtocolOpenAIChatCompletions,
 				Upstream: protocol.ProtocolAnthropicMessages,
-				Dialect: Dialect{
+				Dialect: ir.Dialect{
 					Name:         "anthropic",
-					Tools:        ToolSupportFunction | ToolSupportHostedWebSearch,
+					Tools:        ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch,
 					ReplayScheme: ir.SchemeAnthropic,
 				},
 			},
@@ -139,11 +139,11 @@ var (
 			route: Route{
 				Client:   protocol.ProtocolAnthropicMessages,
 				Upstream: protocol.ProtocolGeminiGenerateContent,
-				Dialect: Dialect{
+				Dialect: ir.Dialect{
 					Name:             "gemini",
-					Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+					Tools:            ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch,
 					ReplayScheme:     ir.SchemeGemini,
-					SchemaDialect:    SchemaGemini,
+					SchemaDialect:    ir.SchemaGemini,
 					PlaceholderToken: geminiPlaceholderSignature,
 				},
 			},
@@ -157,11 +157,11 @@ var (
 			route: Route{
 				Client:   protocol.ProtocolOpenAIResponses,
 				Upstream: protocol.ProtocolGeminiGenerateContent,
-				Dialect: Dialect{
+				Dialect: ir.Dialect{
 					Name:             "gemini",
-					Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+					Tools:            ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch,
 					ReplayScheme:     ir.SchemeGemini,
-					SchemaDialect:    SchemaGemini,
+					SchemaDialect:    ir.SchemaGemini,
 					PlaceholderToken: geminiPlaceholderSignature,
 				},
 			},
@@ -175,11 +175,11 @@ var (
 			route: Route{
 				Client:   protocol.ProtocolOpenAIChatCompletions,
 				Upstream: protocol.ProtocolGeminiGenerateContent,
-				Dialect: Dialect{
+				Dialect: ir.Dialect{
 					Name:             "gemini",
-					Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+					Tools:            ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch,
 					ReplayScheme:     ir.SchemeGemini,
-					SchemaDialect:    SchemaGemini,
+					SchemaDialect:    ir.SchemaGemini,
 					PlaceholderToken: geminiPlaceholderSignature,
 				},
 			},
@@ -199,9 +199,9 @@ var (
 			route: Route{
 				Client:   protocol.ProtocolAnthropicMessages,
 				Upstream: protocol.ProtocolQoderChat,
-				Dialect: Dialect{
+				Dialect: ir.Dialect{
 					Name:               "qoder",
-					Tools:              ToolSupportFunction,
+					Tools:              ir.ToolSupportFunction,
 					AllowBillingHeader: true,
 				},
 			},
@@ -213,9 +213,9 @@ var (
 			route: Route{
 				Client:   protocol.ProtocolOpenAIResponses,
 				Upstream: protocol.ProtocolQoderChat,
-				Dialect: Dialect{
+				Dialect: ir.Dialect{
 					Name:               "qoder",
-					Tools:              ToolSupportFunction,
+					Tools:              ir.ToolSupportFunction,
 					AllowBillingHeader: true,
 					StatelessResponses: true,
 				},
@@ -228,9 +228,9 @@ var (
 			route: Route{
 				Client:   protocol.ProtocolOpenAIChatCompletions,
 				Upstream: protocol.ProtocolQoderChat,
-				Dialect: Dialect{
+				Dialect: ir.Dialect{
 					Name:               "qoder",
-					Tools:              ToolSupportFunction,
+					Tools:              ir.ToolSupportFunction,
 					AllowBillingHeader: true,
 				},
 			},
@@ -248,9 +248,9 @@ var (
 			route: Route{
 				Client:   protocol.ProtocolGeminiGenerateContent,
 				Upstream: protocol.ProtocolAnthropicMessages,
-				Dialect: Dialect{
+				Dialect: ir.Dialect{
 					Name:         "anthropic",
-					Tools:        ToolSupportFunction | ToolSupportHostedWebSearch,
+					Tools:        ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch,
 					ReplayScheme: ir.SchemeAnthropic,
 				},
 			},
@@ -264,10 +264,10 @@ var (
 			route: Route{
 				Client:   protocol.ProtocolGeminiGenerateContent,
 				Upstream: protocol.ProtocolOpenAIResponses,
-				Dialect: Dialect{
+				Dialect: ir.Dialect{
 					Name:         "openai",
 					ProviderID:   101,
-					Tools:        ToolSupportAllResponses,
+					Tools:        ir.ToolSupportAllResponses,
 					ReplayScheme: ir.SchemeOpenAI,
 				},
 			},
@@ -279,10 +279,10 @@ var (
 			route: Route{
 				Client:   protocol.ProtocolGeminiGenerateContent,
 				Upstream: protocol.ProtocolOpenAIChatCompletions,
-				Dialect: Dialect{
+				Dialect: ir.Dialect{
 					Name:             "deepseek",
-					Tools:            ToolSupportFunction,
-					ReasoningHistory: HistoryToolTurns,
+					Tools:            ir.ToolSupportFunction,
+					ReasoningHistory: ir.HistoryToolTurns,
 				},
 			},
 			clientMdl: "gemini-2.5-pro",
@@ -295,9 +295,9 @@ var (
 			route: Route{
 				Client:   protocol.ProtocolGeminiGenerateContent,
 				Upstream: protocol.ProtocolQoderChat,
-				Dialect: Dialect{
+				Dialect: ir.Dialect{
 					Name:               "qoder",
-					Tools:              ToolSupportFunction,
+					Tools:              ir.ToolSupportFunction,
 					AllowBillingHeader: true,
 				},
 			},
@@ -370,9 +370,9 @@ func (m *memCallMemory) Recall(clientCallID string) (CallBinding, bool) {
 
 // newDeterministicRuntime returns a repeatable Runtime fixed at 2025-10-09 UTC
 // with sequentially numbered identifiers for golden and parity assertions.
-func newDeterministicRuntime() Runtime {
+func newDeterministicRuntime() ir.Runtime {
 	seq := 0
-	return Runtime{
+	return ir.Runtime{
 		Now: func() time.Time {
 			return time.Unix(1760000000, 0).UTC()
 		},
@@ -512,7 +512,7 @@ func validateUpstreamRequestInvariants(
 	seenTools := make(map[string]bool, len(payload.Tools))
 	for i, tool := range payload.Tools {
 		fnName := tool.Function.Name
-		if fnName == "" || len(fnName) > defaultOpenAIToolNameMaxBytes || !isValidQoderIdentifier(fnName) {
+		if fnName == "" || len(fnName) > ir.DefaultToolNameMaxBytes || !isValidQoderIdentifier(fnName) {
 			violations = append(violations, testkit.RuleViolation{
 				RuleID:  "REQ-QODER-TOOL-NAME",
 				Path:    fmt.Sprintf("$.tools[%d].function.name", i),
@@ -898,7 +898,7 @@ func responseHasSemanticContent(resp *ir.Response) bool {
 	return false
 }
 
-func encodeRequest(proto protocol.ProtocolID, req *ir.Request, dialect Dialect) ([]byte, []ir.Loss, error) {
+func encodeRequest(proto protocol.ProtocolID, req *ir.Request, dialect ir.Dialect) ([]byte, []ir.Loss, error) {
 	u, err := lookupUpstreamCodec(proto)
 	if err != nil {
 		return nil, nil, err

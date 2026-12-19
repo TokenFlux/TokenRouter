@@ -32,12 +32,6 @@ import (
 // passback thinking retention, active tool-loop thinking downgrades, Gemini
 // step-first functionCall placeholder injection, and Responses summary-only retention.
 
-const (
-	// removedAssistantPlaceholderText fills an assistant or model turn emptied
-	// after foreign thinking blocks are removed on Messages or Gemini GenerateContent.
-	removedAssistantPlaceholderText = "(assistant content removed)" // non-empty fallback text preventing 400 errors
-)
-
 // PrepareNativeReplayWithStatus opens matching trc1 continuity envelopes or
 // removes incompatible envelopes inside a native Messages, Responses
 // HTTP/WebSocket, or Gemini GenerateContent request body, reporting via applied
@@ -325,7 +319,7 @@ func scanGeminiContentsForCarrier(rawContents jsontext.Value) (bool, error) {
 // lose a foreign carrier or lack a signature in a rewritten turn receive
 // dialect.PlaceholderToken when non-empty so strict Gemini signature checks
 // succeed without float64 re-encoding.
-func rewriteNativeGeminiBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, error) {
+func rewriteNativeGeminiBody(body []byte, dialect ir.Dialect) ([]byte, []ir.Loss, error) {
 	rootMembers, err := wirejson.ParseOrderedObject(body)
 	if err != nil {
 		return nil, nil, err
@@ -574,7 +568,7 @@ func rewriteNativeGeminiBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, e
 			// Supply a non-empty fallback text part when carrier removal empties a
 			// model turn so Gemini endpoints never reject an empty parts array.
 			placeholder, encErr := wirejson.OrderedObject{
-				{Name: "text", Value: wirejson.MarshalString(removedAssistantPlaceholderText)},
+				{Name: "text", Value: wirejson.MarshalString(protocol.RemovedAssistantPlaceholderText)},
 			}.Encode()
 			if encErr != nil {
 				return nil, nil, encErr
@@ -659,7 +653,7 @@ func stripGeminiThinkingConfigMembers(rootMembers wirejson.OrderedObject) (wirej
 
 // rewriteNativeMessagesBody unpacks or removes trc1 carriers in a native
 // Anthropic Messages request body while preserving member order and raw numbers.
-func rewriteNativeMessagesBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, error) {
+func rewriteNativeMessagesBody(body []byte, dialect ir.Dialect) ([]byte, []ir.Loss, error) {
 	rootMembers, err := wirejson.ParseOrderedObject(body)
 	if err != nil {
 		return nil, nil, err
@@ -673,7 +667,7 @@ func rewriteNativeMessagesBody(body []byte, dialect Dialect) ([]byte, []ir.Loss,
 		return nil, nil, err
 	}
 
-	passback := dialect.ReasoningHistory == HistoryToolTurns
+	passback := dialect.ReasoningHistory == ir.HistoryToolTurns
 	var losses []ir.Loss
 	rebuiltMsgs := make([]jsontext.Value, len(msgElems))
 
@@ -810,7 +804,7 @@ func rewriteNativeMessagesBody(body []byte, dialect Dialect) ([]byte, []ir.Loss,
 		if len(keptBlocks) == 0 {
 			// Supply a non-empty placeholder text block when carrier deletion empties
 			// an assistant turn so Anthropic endpoints do not reject content:[].
-			placeholder, err := marshalTextPlaceholderBlock(removedAssistantPlaceholderText)
+			placeholder, err := marshalTextPlaceholderBlock(protocol.RemovedAssistantPlaceholderText)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -1019,7 +1013,7 @@ func downgradeRemainingMessagesThinking(msgs []jsontext.Value, losses *[]ir.Loss
 			continue
 		}
 		if len(newBlocks) == 0 {
-			placeholder, err := marshalTextPlaceholderBlock(removedAssistantPlaceholderText)
+			placeholder, err := marshalTextPlaceholderBlock(protocol.RemovedAssistantPlaceholderText)
 			if err != nil {
 				return nil, err
 			}
@@ -1041,7 +1035,7 @@ func downgradeRemainingMessagesThinking(msgs []jsontext.Value, losses *[]ir.Loss
 
 // rewriteNativeResponsesBody unpacks matching trc1 carriers and strips
 // mismatched carriers inside HTTP Responses or WS response.create payloads.
-func rewriteNativeResponsesBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, error) {
+func rewriteNativeResponsesBody(body []byte, dialect ir.Dialect) ([]byte, []ir.Loss, error) {
 	rootMembers, err := wirejson.ParseOrderedObject(body)
 	if err != nil {
 		return nil, nil, err
@@ -1104,7 +1098,7 @@ func rewriteNativeResponsesBody(body []byte, dialect Dialect) ([]byte, []ir.Loss
 // when storeFalse is true), while empty or dangling items are omitted.
 func rewriteNativeResponsesInputArray(
 	rawInput jsontext.Value,
-	dialect Dialect,
+	dialect ir.Dialect,
 	storeFalse bool,
 ) (jsontext.Value, bool, []ir.Loss, error) {
 	items, err := wirejson.ParseRawArray(rawInput)

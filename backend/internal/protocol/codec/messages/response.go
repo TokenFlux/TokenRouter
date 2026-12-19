@@ -474,14 +474,14 @@ func resolveClientModel(view ir.ClientView, responseModel string) string {
 func resolveResponseCallName(ref ir.ToolRef, path string, losses *[]ir.Loss) string {
 	name := ref.Name
 	if ref.Kind == ir.ToolClientSearch && name == "" {
-		name = toolSearchProxyName
+		name = ir.ToolSearchProxyName
 	}
 	if ref.Namespace != "" {
-		name = flattenMessagesToolName(ref.Namespace, name, defaultMessagesToolNameMaxBytes)
+		name = flattenMessagesToolName(ref.Namespace, name, ir.DefaultMessagesToolNameMaxBytes)
 	}
 	name = sanitizeMessagesToolChars(name)
-	if len(name) > defaultMessagesToolNameMaxBytes {
-		name = flattenMessagesToolName(ref.Namespace, name, defaultMessagesToolNameMaxBytes)
+	if len(name) > ir.DefaultMessagesToolNameMaxBytes {
+		name = flattenMessagesToolName(ref.Namespace, name, ir.DefaultMessagesToolNameMaxBytes)
 	}
 	if isLoweredToolRef(ref) {
 		*losses = append(*losses, ir.Loss{

@@ -11,7 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/TokenFlux/TokenRouter/internal/upstream"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
 // stream_conversion.go merges observed Qoder prompt and completion usage,
@@ -26,10 +26,6 @@ const (
 	QoderDefaultMaxTokens = 32768
 	QoderStreamTimeout    = 15 * time.Minute
 	QoderConversationTTL  = 2 * time.Hour
-
-	// defaultMaxLineSize supplies qoderFrameScanner with the upstream package's
-	// shared SSE line cap in bytes.
-	defaultMaxLineSize = upstream.DefaultSSELineLimit
 )
 
 // QoderModelInfo carries the selected Gateway model key and request source.
@@ -172,7 +168,7 @@ func CloseQoderResponse(resp *http.Response) {
 // prompt input, clear cache reads, and retain existing cache creation; completion
 // replaces output. Observed prompt/output categories replace prior counts rather
 // than adding repeated upstream observations.
-func MergeQoderUsageEvent(usage *upstream.TokenUsage, event SSEEvent) {
+func MergeQoderUsageEvent(usage *protocol.TokenUsage, event SSEEvent) {
 	if usage == nil || !event.HasUsage {
 		return
 	}

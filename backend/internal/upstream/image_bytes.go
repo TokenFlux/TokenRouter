@@ -25,8 +25,18 @@ import (
 // Base64 decoding detects a candidate MIME from file signatures. Final image
 // delivery additionally verifies dimensions and container boundaries.
 
-// Stable result failures occur after an accepted exchange. Never retry generation.
 const (
+	// Semantic and transport image error codes shared across upstream image
+	// platforms, gateway/image classification, and Creative Studio.
+	ImageContentPolicyBlocked = "CONTENT_POLICY_BLOCKED"          // upstream safety, moderation, or prohibited-content block
+	ImageCopyrightBlocked     = "COPYRIGHT_OR_RECITATION_BLOCKED" // recitation, copyright, brand, or likeness restriction
+	ImageModelNoImageReturned = "MODEL_NO_IMAGE_RETURNED"         // model returned text or NO_IMAGE without image bytes
+	ImageUnsupportedInput     = "UNSUPPORTED_IMAGE_INPUT"         // reference image or mask MIME, dimensions, or format rejected
+	ImageInvalidRequestParams = "INVALID_REQUEST_PARAMS"          // unsupported parameter combination rejected by upstream
+	ImageRateLimited          = "RATE_LIMITED"                    // all eligible providers exhausted by 429 rate limits
+	ImageUpstreamUnavailable  = "UPSTREAM_UNAVAILABLE"            // all eligible providers exhausted by 5xx or transport failures
+
+	// Stable result failures occur after an accepted exchange. Never retry generation.
 	ImageResponseTooLarge    = "IMAGE_RESPONSE_TOO_LARGE"
 	ImageOutputTooLarge      = "IMAGE_OUTPUT_TOO_LARGE"
 	ImageDownloadFailed      = "IMAGE_DOWNLOAD_FAILED"

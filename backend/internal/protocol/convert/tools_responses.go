@@ -53,7 +53,7 @@ type rawToolOrigin struct {
 // still supply the lowered list upstream.
 func AdaptResponsesTools(
 	clientBody []byte,
-	dialect Dialect,
+	dialect ir.Dialect,
 	inherited *ToolMap,
 ) ([]byte, *ToolMap, []ir.Loss, error) {
 	eff := resolveEffectiveDialect(Route{
@@ -61,9 +61,9 @@ func AdaptResponsesTools(
 		Upstream: protocol.ProtocolOpenAIResponses,
 		Dialect:  dialect,
 	})
-	needCustom := !eff.Tools.Has(ToolSupportCustom)
-	needNamespace := !eff.Tools.Has(ToolSupportNamespace)
-	needSearch := !eff.Tools.Has(ToolSupportClientSearch)
+	needCustom := !eff.Tools.Has(ir.ToolSupportCustom)
+	needNamespace := !eff.Tools.Has(ir.ToolSupportNamespace)
+	needSearch := !eff.Tools.Has(ir.ToolSupportClientSearch)
 	if !needCustom && !needNamespace && !needSearch {
 		return clientBody, inherited.Clone(), nil, nil
 	}
@@ -193,13 +193,13 @@ func selectResponsesAdaptationScope(root wirejson.OrderedObject) (wirejson.Order
 // lower historical calls in input[].
 func adaptResponsesScopeMembers(
 	scope wirejson.OrderedObject,
-	dialect Dialect,
+	dialect ir.Dialect,
 	needCustom, needNamespace, needSearch bool,
 	inherited *ToolMap,
 ) (wirejson.OrderedObject, *ToolMap, []ir.Loss, bool, error) {
 	maxBytes := dialect.ToolNameMaxBytes
 	if maxBytes <= 0 {
-		maxBytes = defaultOpenAIToolNameMaxBytes
+		maxBytes = ir.DefaultToolNameMaxBytes
 	}
 
 	rawToolsVal, toolsPresent := scope.Find("tools")
@@ -1341,7 +1341,7 @@ func renderOriginBackedTool(
 	case origType == "custom" && needCustom && lt.Kind == ir.ToolFunction:
 		m = m.SetString("type", "function")
 		m = m.SetString("name", lt.Name)
-		m = m.Set("parameters", jsontext.Value(customToolInputSchema))
+		m = m.Set("parameters", jsontext.Value(ir.CustomToolInputSchemaJSON))
 		m = m.Delete("format")
 		if needStripDefer {
 			m = m.Delete("defer_loading")

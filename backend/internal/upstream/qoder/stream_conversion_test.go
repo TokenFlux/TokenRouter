@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -36,7 +37,7 @@ var qoderCachedUsageEventForTest = SSEEvent{
 // cached-token detail and completion usage. It checks uncached input, cache
 // reads, output, and zero cache creation independently.
 func TestQoderGatewayUsageSplitsCachedPromptTokens(t *testing.T) {
-	var usage upstream.TokenUsage
+	var usage protocol.TokenUsage
 	MergeQoderUsageEvent(&usage, qoderCachedUsageEventForTest)
 	require.Equal(t, 25, usage.InputTokens)
 	require.Equal(t, 66612, usage.CacheReadInputTokens)
@@ -55,7 +56,7 @@ func TestQoderGatewayUsageClampsCachedPromptTokens(t *testing.T) {
 	promptDetails := *event.UsageDetails.PromptTokensDetails
 	event.UsageDetails.PromptTokensDetails = &promptDetails
 	event.UsageDetails.PromptTokensDetails.CachedTokens = 70000
-	var usage upstream.TokenUsage
+	var usage protocol.TokenUsage
 	MergeQoderUsageEvent(&usage, event)
 	require.Equal(t, 0, usage.InputTokens)
 	require.Equal(t, 70000, usage.CacheReadInputTokens)
@@ -66,7 +67,7 @@ func TestQoderGatewayUsageClampsCachedPromptTokens(t *testing.T) {
 // and retained output usage.
 func TestQoderGatewayUsageKeepsOldBehaviorWhenDetailsMissing(t *testing.T) {
 	event := SSEEvent{Type: "usage", PromptTokens: 12, CompletionTokens: 34, TotalTokens: 46, HasUsage: true}
-	var usage upstream.TokenUsage
+	var usage protocol.TokenUsage
 	MergeQoderUsageEvent(&usage, event)
 	require.Equal(t, 12, usage.InputTokens)
 	require.Equal(t, 0, usage.CacheReadInputTokens)
@@ -77,7 +78,7 @@ func TestQoderGatewayUsageKeepsOldBehaviorWhenDetailsMissing(t *testing.T) {
 // sse.NewReaderLimit and ParseSSELine for stream-parsing tests.
 func readQoderSSEEventsForTest(resp *http.Response) ([]SSEEvent, error) {
 	defer func() { _ = resp.Body.Close() }()
-	reader := sse.NewReaderLimit(resp.Body, defaultMaxLineSize)
+	reader := sse.NewReaderLimit(resp.Body, upstream.DefaultSSELineLimit)
 	events := make([]SSEEvent, 0)
 	for reader.Scan() {
 		parsed, err := ParseSSELine("data: " + string(reader.Frame().Data))

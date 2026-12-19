@@ -211,7 +211,7 @@ func (Executor) Execute(ctx context.Context, input upstream.AttemptInput, sink u
 	// paths can report final merged usage after payload processing.
 
 	adapter := ResponseAdapter{Options: response}
-	var usage *upstream.TokenUsage
+	var usage *protocol.TokenUsage
 	switch target.Mode {
 	case NativeResponse:
 		usage, err = adapter.CompleteNative(output, resp, started, input.Stream, target.UpstreamStream, target.OAuth)

@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	wire "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 )
 
 // TestFullClaudeCodeMimicryBetas_DoesNotDefaultRedactThinking reads the
@@ -13,7 +15,7 @@ func TestFullClaudeCodeMimicryBetas_DoesNotDefaultRedactThinking(t *testing.T) {
 	required := FullClaudeCodeMimicryBetas()
 
 	require.NotContains(t, required, "redact-thinking-2026-02-12")
-	require.Contains(t, required, BetaClaudeCode)
-	require.Contains(t, required, BetaOAuth)
-	require.Contains(t, required, BetaInterleavedThinking)
+	require.Contains(t, required, wire.BetaClaudeCode)
+	require.Contains(t, required, wire.BetaOAuth)
+	require.Contains(t, required, wire.BetaInterleavedThinking)
 }

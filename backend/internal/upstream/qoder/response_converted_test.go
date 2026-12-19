@@ -99,7 +99,7 @@ func TestReadConvertedStreamingAndBuffered_AllProtocolsToolMapperAndCarriers(t *
 				require.Equal(t, "qwen-vendor-internal", res.UpstreamResponseModel)
 				// prompt_tokens=100 with cached_tokens=40 splits to Input=60, CacheRead=40,
 				// CacheWrite=0, and trailing message_delta updates Output to 30 while preserving Input/CacheRead.
-				require.Equal(t, upstream.TokenUsage{
+				require.Equal(t, protocol.TokenUsage{
 					InputTokens:              60,
 					OutputTokens:             30,
 					CacheCreationInputTokens: 0,
@@ -168,7 +168,7 @@ func TestReadConvertedStreamingAndBuffered_AllProtocolsToolMapperAndCarriers(t *
 				require.NoError(t, err)
 				require.True(t, res.Served)
 				require.Empty(t, res.UpstreamResponseModel)
-				require.Equal(t, upstream.TokenUsage{InputTokens: 20, OutputTokens: 8}, res.Usage)
+				require.Equal(t, protocol.TokenUsage{InputTokens: 20, OutputTokens: 8}, res.Usage)
 
 				out := sink.String()
 				require.Contains(t, out, `"name":"todo_write"`)

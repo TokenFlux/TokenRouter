@@ -57,9 +57,9 @@ var (
 		{
 			name:     "anthropic_strict",
 			upstream: protocol.ProtocolAnthropicMessages,
-			dialect: Dialect{
+			dialect: ir.Dialect{
 				Name:         "anthropic",
-				Tools:        ToolSupportFunction | ToolSupportHostedWebSearch,
+				Tools:        ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch,
 				ReplayScheme: ir.SchemeAnthropic,
 			},
 			validation: testkit.RequestValidationOptions{StrictTopLevel: true},
@@ -67,10 +67,10 @@ var (
 		{
 			name:     "anthropic_passback",
 			upstream: protocol.ProtocolAnthropicMessages,
-			dialect: Dialect{
+			dialect: ir.Dialect{
 				Name:             "deepseek-messages",
-				Tools:            ToolSupportFunction,
-				ReasoningHistory: HistoryToolTurns,
+				Tools:            ir.ToolSupportFunction,
+				ReasoningHistory: ir.HistoryToolTurns,
 			},
 			validation: testkit.RequestValidationOptions{
 				StrictTopLevel: true,
@@ -80,10 +80,10 @@ var (
 		{
 			name:     "responses_openai_acct101",
 			upstream: protocol.ProtocolOpenAIResponses,
-			dialect: Dialect{
+			dialect: ir.Dialect{
 				Name:         "openai-101",
 				ProviderID:   101,
-				Tools:        ToolSupportAllResponses,
+				Tools:        ir.ToolSupportAllResponses,
 				ReplayScheme: ir.SchemeOpenAI,
 			},
 			validation: testkit.RequestValidationOptions{},
@@ -91,10 +91,10 @@ var (
 		{
 			name:     "responses_openai_acct202_switch",
 			upstream: protocol.ProtocolOpenAIResponses,
-			dialect: Dialect{
+			dialect: ir.Dialect{
 				Name:         "openai-202",
 				ProviderID:   202,
-				Tools:        ToolSupportAllResponses,
+				Tools:        ir.ToolSupportAllResponses,
 				ReplayScheme: ir.SchemeOpenAI,
 			},
 			validation: testkit.RequestValidationOptions{},
@@ -102,10 +102,10 @@ var (
 		{
 			name:     "responses_xai_fn_only",
 			upstream: protocol.ProtocolOpenAIResponses,
-			dialect: Dialect{
+			dialect: ir.Dialect{
 				Name:                "xai-grok",
 				ProviderID:          303,
-				Tools:               ToolSupportFunction,
+				Tools:               ir.ToolSupportFunction,
 				ReplayScheme:        ir.SchemeXAI,
 				OmitStoreAndInclude: true,
 			},
@@ -116,10 +116,10 @@ var (
 		{
 			name:     "chat_deepseek_thinking",
 			upstream: protocol.ProtocolOpenAIChatCompletions,
-			dialect: Dialect{
+			dialect: ir.Dialect{
 				Name:             "deepseek-chat",
-				Tools:            ToolSupportFunction,
-				ReasoningHistory: HistoryToolTurns,
+				Tools:            ir.ToolSupportFunction,
+				ReasoningHistory: ir.HistoryToolTurns,
 			},
 			validation: testkit.RequestValidationOptions{
 				DialectRules: []string{"deepseek-thinking"},
@@ -128,11 +128,11 @@ var (
 		{
 			name:     "gemini_strict_signature",
 			upstream: protocol.ProtocolGeminiGenerateContent,
-			dialect: Dialect{
+			dialect: ir.Dialect{
 				Name:             "gemini",
-				Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+				Tools:            ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch,
 				ReplayScheme:     ir.SchemeGemini,
-				SchemaDialect:    SchemaGemini,
+				SchemaDialect:    ir.SchemaGemini,
 				PlaceholderToken: geminiPlaceholderSignature,
 			},
 			validation: testkit.RequestValidationOptions{
@@ -142,11 +142,11 @@ var (
 		{
 			name:     "antigravity_claude",
 			upstream: protocol.ProtocolGeminiGenerateContent,
-			dialect: Dialect{
+			dialect: ir.Dialect{
 				Name:             "antigravity",
-				Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+				Tools:            ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch,
 				ReplayScheme:     ir.SchemeAntigravityClaude,
-				SchemaDialect:    SchemaAntigravity,
+				SchemaDialect:    ir.SchemaAntigravity,
 				PlaceholderToken: "",
 			},
 			validation: testkit.RequestValidationOptions{
@@ -156,11 +156,11 @@ var (
 		{
 			name:     "antigravity_gemini",
 			upstream: protocol.ProtocolGeminiGenerateContent,
-			dialect: Dialect{
+			dialect: ir.Dialect{
 				Name:             "antigravity",
-				Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+				Tools:            ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch,
 				ReplayScheme:     ir.SchemeGemini,
-				SchemaDialect:    SchemaAntigravity,
+				SchemaDialect:    ir.SchemaAntigravity,
 				PlaceholderToken: geminiPlaceholderSignature,
 			},
 			validation: testkit.RequestValidationOptions{
@@ -170,9 +170,9 @@ var (
 		{
 			name:     "qoder_stateless",
 			upstream: protocol.ProtocolQoderChat,
-			dialect: Dialect{
+			dialect: ir.Dialect{
 				Name:               "qoder",
-				Tools:              ToolSupportFunction,
+				Tools:              ir.ToolSupportFunction,
 				AllowBillingHeader: true,
 			},
 			validation: testkit.RequestValidationOptions{},
@@ -184,7 +184,7 @@ var (
 type turn2Target struct {
 	name       string                           // diagnostic target name
 	upstream   protocol.ProtocolID              // Turn 2 upstream protocol
-	dialect    Dialect                          // Turn 2 upstream Dialect
+	dialect    ir.Dialect                       // Turn 2 upstream Dialect
 	validation testkit.RequestValidationOptions // strict request validator options
 }
 
@@ -431,7 +431,7 @@ func verifyTurn2NativePath(
 	}
 
 	if target.upstream == protocol.ProtocolOpenAIResponses &&
-		!target.dialect.Tools.Has(ToolSupportCustom) &&
+		!target.dialect.Tools.Has(ir.ToolSupportCustom) &&
 		NeedsResponsesToolAdaptation(target.dialect, nativeBody, nil) {
 		nativeBody, _, _, err = AdaptResponsesTools(nativeBody, target.dialect, nil)
 		require.NoError(t, err)
@@ -455,7 +455,7 @@ func verifyTurn2NativePath(
 	// bare signature in turn 0 that only passback or cross-protocol conversion repairs.
 	if scenario == "legacy_history" &&
 		clientProto == protocol.ProtocolAnthropicMessages &&
-		target.dialect.ReasoningHistory != HistoryToolTurns {
+		target.dialect.ReasoningHistory != ir.HistoryToolTurns {
 		return
 	}
 
@@ -465,7 +465,7 @@ func verifyTurn2NativePath(
 	// so strict Anthropic rejects it while passback and cross-protocol routes succeed.
 	if clientProto == protocol.ProtocolAnthropicMessages &&
 		variant == testkit.SimVariantMessagesDropThinking &&
-		target.dialect.ReasoningHistory != HistoryToolTurns {
+		target.dialect.ReasoningHistory != ir.HistoryToolTurns {
 		return
 	}
 
@@ -505,7 +505,7 @@ func verifyTurn2NativePath(
 // PlaceholderToken on unsigned step-first functionCall parts and migrating
 // functionDeclarations schemas under SchemaAntigravity. Unchanged payloads
 // return (body, nil), while malformed JSON objects or invalid schemas return an error.
-func adaptNativeGeminiReplayForTest(body []byte, dialect Dialect) ([]byte, error) {
+func adaptNativeGeminiReplayForTest(body []byte, dialect ir.Dialect) ([]byte, error) {
 	rootMembers, err := wirejson.ParseOrderedObject(body)
 	if err != nil {
 		return nil, err
@@ -588,7 +588,7 @@ func adaptNativeGeminiReplayForTest(body []byte, dialect Dialect) ([]byte, error
 		}
 	}
 
-	if dialect.SchemaDialect == SchemaAntigravity {
+	if dialect.SchemaDialect == ir.SchemaAntigravity {
 		if rawTools, ok := rootMembers.Find("tools"); ok && rawTools.Kind() == '[' {
 			toolsArr, tErr := wirejson.ParseRawArray(rawTools)
 			if tErr != nil {
@@ -1040,13 +1040,13 @@ func TestLawM1_AntigravityClaudeAndGeminiContinuityAndCrossFamilyIsolation(t *te
 	yes := true
 	agClaudeOutLimit := 64000
 	agGeminiOutLimit := 65000
-	agClaudeDialect := Dialect{
+	agClaudeDialect := ir.Dialect{
 		Name:             "antigravity",
-		Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+		Tools:            ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch,
 		ReplayScheme:     ir.SchemeAntigravityClaude,
-		SchemaDialect:    SchemaAntigravity,
+		SchemaDialect:    ir.SchemaAntigravity,
 		PlaceholderToken: "",
-		Reasoning: ReasoningCapabilities{
+		Reasoning: ir.ReasoningCapabilities{
 			ControlsKnown:  true,
 			Supported:      &yes,
 			Toggle:         true,
@@ -1060,13 +1060,13 @@ func TestLawM1_AntigravityClaudeAndGeminiContinuityAndCrossFamilyIsolation(t *te
 			BudgetPadding:  1000,
 		},
 	}
-	agGeminiDialect := Dialect{
+	agGeminiDialect := ir.Dialect{
 		Name:             "antigravity",
-		Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+		Tools:            ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch,
 		ReplayScheme:     ir.SchemeGemini,
-		SchemaDialect:    SchemaAntigravity,
+		SchemaDialect:    ir.SchemaAntigravity,
 		PlaceholderToken: geminiPlaceholderSignature,
-		Reasoning: ReasoningCapabilities{
+		Reasoning: ir.ReasoningCapabilities{
 			ControlsKnown: true,
 			Supported:     &yes,
 			Toggle:        true,
@@ -1345,7 +1345,7 @@ func TestLawM1_AntigravityClaudeAndGeminiContinuityAndCrossFamilyIsolation(t *te
 		} {
 			for _, schemeCase := range []struct {
 				name    string
-				dialect Dialect
+				dialect ir.Dialect
 				wantSig string
 				rules   []string
 			}{
@@ -1415,7 +1415,7 @@ func TestLawM1_AntigravityClaudeAndGeminiContinuityAndCrossFamilyIsolation(t *te
 					nativePrepared, nativeLosses, err := prepareNativeReplay(Route{
 						Client:   cl.proto,
 						Upstream: cl.proto,
-						Dialect:  Dialect{ReplayScheme: ir.SchemeAnthropic},
+						Dialect:  ir.Dialect{ReplayScheme: ir.SchemeAnthropic},
 					}, turn2ClientReq)
 					require.NoError(t, err)
 					require.NotContains(t, string(nativePrepared), "trc1:")
@@ -1731,9 +1731,9 @@ func TestMultiTurnMessagesToolReferenceDiscoveryAndLongNameRestoration(t *testin
 	gptRoute := Route{
 		Client:   protocol.ProtocolAnthropicMessages,
 		Upstream: protocol.ProtocolOpenAIResponses,
-		Dialect: Dialect{
+		Dialect: ir.Dialect{
 			Name:             "openai",
-			Tools:            ToolSupportAllResponses,
+			Tools:            ir.ToolSupportAllResponses,
 			ToolNameMaxBytes: 64,
 			ReplayScheme:     ir.SchemeOpenAI,
 		},

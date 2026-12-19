@@ -51,7 +51,7 @@ func TestNonStreamingReconcile_KimiResponse(t *testing.T) {
 
 	// Exercise the nonstream cache-read reconciliation.
 	var response struct {
-		Usage upstream.TokenUsage `json:"usage"` // serialized response token usage
+		Usage protocol.TokenUsage `json:"usage"` // serialized response token usage
 	}
 	require.NoError(t, json.Unmarshal(body, &response))
 
@@ -92,7 +92,7 @@ func TestNonStreamingReconcile_NativeClaude(t *testing.T) {
 	}`)
 
 	var response struct {
-		Usage upstream.TokenUsage `json:"usage"` // serialized response token usage
+		Usage protocol.TokenUsage `json:"usage"` // serialized response token usage
 	}
 	require.NoError(t, json.Unmarshal(body, &response))
 
@@ -118,7 +118,7 @@ func TestNonStreamingReconcile_NoCachedTokens(t *testing.T) {
 	}`)
 
 	var response struct {
-		Usage upstream.TokenUsage `json:"usage"` // serialized response token usage
+		Usage protocol.TokenUsage `json:"usage"` // serialized response token usage
 	}
 	require.NoError(t, json.Unmarshal(body, &response))
 

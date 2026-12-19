@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	protocolqoder "github.com/TokenFlux/TokenRouter/internal/protocol/qoder"
 )
 
 // client.go sends signed Qoder Gateway requests and normalizes wrapped JSON,
@@ -44,11 +45,9 @@ const (
 // Error patterns redact credentials and identity fields while recognizing
 // numeric vendor codes that retry and cooldown policy still needs.
 var (
-	// Bearer, cookie, and inline-secret patterns remove recognized credential text
-	// before and after the shared redactor. Parsed vendor code and reset fields
-	// remain separate retry observations.
-	qoderBearerTokenPattern  = regexp.MustCompile(`(?i)\b(authorization\s*[:=]\s*bearer\s+|bearer\s+)([^\s"',;]+)`)
-	qoderCookiePattern       = regexp.MustCompile(`(?i)\b(cookie|set-cookie)(\s*[:=]\s*)([^\r\n"]+)`)
+	// Inline-secret pattern removes recognized credential text before and after
+	// the shared redactor. Parsed vendor code and reset fields remain separate
+	// retry observations.
 	qoderInlineSecretPattern = regexp.MustCompile(`(?i)\b(securityOauthToken|security_oauth_token|refreshToken|refresh_token|personalToken|personal_token|cosy-key|cosyKey)(\s*[:=]\s*)([^,\s"']+)`)
 	// Original-code patterns and redacted-code patterns recognize the accepted
 	// numeric code forms before and after generic redaction, allowing
@@ -769,8 +768,8 @@ func RedactSensitiveText(input string) string {
 // redactQoderInlineSecrets replaces recognized inline bearer, cookie, and
 // credential values with markers.
 func redactQoderInlineSecrets(input string) string {
-	redacted := qoderBearerTokenPattern.ReplaceAllString(input, `${1}***`)
-	redacted = qoderCookiePattern.ReplaceAllString(redacted, `${1}${2}***`)
+	redacted := protocolqoder.BearerSecretPattern.ReplaceAllString(input, `${1}***`)
+	redacted = protocolqoder.CookieSecretPattern.ReplaceAllString(redacted, `${1}${2}***`)
 	redacted = qoderInlineSecretPattern.ReplaceAllString(redacted, `${1}${2}***`)
 	return redacted
 }

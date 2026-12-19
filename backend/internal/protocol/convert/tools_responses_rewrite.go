@@ -167,7 +167,7 @@ func mergeRawHistoryIdentityEvidence(tm *ToolMap, inputElems []jsontext.Value, m
 					case "function":
 						up := ir.FlattenNamespaceToolName(htName, cName, maxBytes)
 						canon := NamespacedName{Namespace: htName, Name: cName}
-						if canon.Namespace == defaultFunctionsNamespace {
+						if canon.Namespace == ir.DefaultFunctionsNamespace {
 							canon.Namespace = ""
 						}
 						owner := fmt.Sprintf("function:%q:%q", canon.Namespace, canon.Name)
@@ -184,7 +184,7 @@ func mergeRawHistoryIdentityEvidence(tm *ToolMap, inputElems []jsontext.Value, m
 					case "custom":
 						up, _ := sanitizeExecutableToolName(ir.FlattenNamespaceToolName(htName, cName, maxBytes), maxBytes)
 						canon := NamespacedName{Namespace: htName, Name: cName}
-						if canon.Namespace == defaultFunctionsNamespace {
+						if canon.Namespace == ir.DefaultFunctionsNamespace {
 							canon.Namespace = ""
 						}
 						owner := fmt.Sprintf("custom:%q:%q", canon.Namespace, canon.Name)
@@ -205,7 +205,7 @@ func mergeRawHistoryIdentityEvidence(tm *ToolMap, inputElems []jsontext.Value, m
 				}
 				owners[htName] = owner
 				tm.CallNames[NamespacedName{Name: htName}] = htName
-				tm.CallNames[NamespacedName{Namespace: defaultFunctionsNamespace, Name: htName}] = htName
+				tm.CallNames[NamespacedName{Namespace: ir.DefaultFunctionsNamespace, Name: htName}] = htName
 				tm.FunctionTools[htName] = true
 				discoveredFunctions[htName] = true
 
@@ -220,7 +220,7 @@ func mergeRawHistoryIdentityEvidence(tm *ToolMap, inputElems []jsontext.Value, m
 				}
 				owners[sanitized] = owner
 				tm.CallNames[NamespacedName{Name: htName}] = sanitized
-				tm.CallNames[NamespacedName{Namespace: defaultFunctionsNamespace, Name: htName}] = sanitized
+				tm.CallNames[NamespacedName{Namespace: ir.DefaultFunctionsNamespace, Name: htName}] = sanitized
 			}
 		}
 	}
@@ -229,7 +229,7 @@ func mergeRawHistoryIdentityEvidence(tm *ToolMap, inputElems []jsontext.Value, m
 	// additional_tools place the function's bare name in namespace; register that
 	// self-qualified alias unless it collides with a declared namespace tool.
 	for fnName := range discoveredFunctions {
-		if !tm.FunctionTools[fnName] || fnName == defaultFunctionsNamespace {
+		if !tm.FunctionTools[fnName] || fnName == ir.DefaultFunctionsNamespace {
 			continue
 		}
 		ident := NamespacedName{Namespace: fnName, Name: fnName}
@@ -366,7 +366,7 @@ func rewriteResponsesRawInputItems(
 					}
 					out[idx] = enc
 					changed = true
-					if trimmedNS != "" && trimmedNS != defaultFunctionsNamespace {
+					if trimmedNS != "" && trimmedNS != ir.DefaultFunctionsNamespace {
 						losses = append(losses, ir.Loss{Kind: ir.LossToolLowered, Path: iPath})
 					}
 					continue
@@ -394,7 +394,7 @@ func rewriteResponsesRawInputItems(
 			if needSearch {
 				argsStr := extractRawArgumentsAsString(m)
 				m = m.SetString("type", "function_call")
-				m = m.SetString("name", toolSearchProxyName)
+				m = m.SetString("name", ir.ToolSearchProxyName)
 				m = m.SetString("arguments", argsStr)
 				m = m.Delete("execution")
 				m = normalizeRawItemIDMember(m)
@@ -449,7 +449,7 @@ func rewriteResponsesRawInputItems(
 					// Codex treats "functions" as the implicit bare-function scope; strip
 					// that default namespace without renaming or recording LossToolLowered.
 					resolved := name
-					if ns != "" && ns != defaultFunctionsNamespace {
+					if ns != "" && ns != ir.DefaultFunctionsNamespace {
 						var ok bool
 						resolved, ok = historyNames[NamespacedName{Namespace: ns, Name: name}]
 						if !ok {
@@ -472,7 +472,7 @@ func rewriteResponsesRawInputItems(
 						}
 						out[idx] = enc
 						changed = true
-						if ns != "" && ns != defaultFunctionsNamespace {
+						if ns != "" && ns != ir.DefaultFunctionsNamespace {
 							losses = append(losses, ir.Loss{Kind: ir.LossToolLowered, Path: iPath})
 						}
 						continue
@@ -785,7 +785,7 @@ func rewriteSingleRawToolSelector(
 	} else if needSearch && typ == "tool_search" && tm != nil && tm.ToolSearch {
 		m = wirejson.OrderedObject{
 			{Name: "type", Value: wirejson.MarshalString("function")},
-			{Name: "name", Value: wirejson.MarshalString(toolSearchProxyName)},
+			{Name: "name", Value: wirejson.MarshalString(ir.ToolSearchProxyName)},
 		}
 		tcChanged = true
 	}
@@ -922,7 +922,7 @@ func restoreResponsesOutputArray(rawOutput jsontext.Value, tools *ToolMap) (json
 
 		default:
 			trimmedNS := strings.TrimSpace(ns)
-			if trimmedNS == "" || trimmedNS == defaultFunctionsNamespace {
+			if trimmedNS == "" || trimmedNS == ir.DefaultFunctionsNamespace {
 				if pair, found := tools.LookupNamespaceTool(trimmedName); found {
 					updatedItem, itemChanged := applyRestoredNamespaceMembers(m, name, pair)
 					if itemChanged {
@@ -1118,7 +1118,7 @@ func collectNamespaceExecutableNames(
 		return nil
 	}
 	candidates := make(map[string]bool)
-	if nsName == defaultFunctionsNamespace {
+	if nsName == ir.DefaultFunctionsNamespace {
 		for up, ident := range tm.NamespaceTools {
 			if ident.Namespace == "" && tm.FunctionTools[up] {
 				candidates[up] = true

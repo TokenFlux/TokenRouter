@@ -21,17 +21,6 @@ import (
 // the wire bytes and select their own URL and authentication headers. Response
 // decoding uses the shared image limits and skips private thought images.
 
-// These semantic failure categories classify HTTP 200 Gemini image responses
-// that return no decodable inline image due to safety blocks, recitation
-// blocks, text-only replies, or transient empty generation outcomes.
-const (
-	ImageSemanticContentPolicy  = "CONTENT_POLICY_BLOCKED"          // safety, prohibited content, blocklist, or SPII rejection
-	ImageSemanticRecitation     = "COPYRIGHT_OR_RECITATION_BLOCKED" // recitation or copyright/likeness restriction
-	ImageSemanticNoImage        = "MODEL_NO_IMAGE_RETURNED"         // NO_IMAGE finish reason or text-only model reply
-	ImageSemanticInvalidRequest = "INVALID_REQUEST_PARAMS"          // MAX_TOKENS, LANGUAGE, or malformed invocation finish reason
-	ImageSemanticTransient      = "UPSTREAM_UNAVAILABLE"            // transient IMAGE_OTHER failure eligible for provider failover
-)
-
 // ImageSemanticError describes a structured HTTP 200 Gemini generation outcome
 // that produced no decodable image.
 type ImageSemanticError struct {
@@ -48,7 +37,7 @@ type ImageSemanticError struct {
 // upstream response metadata from one Gemini image attempt.
 type ImageExchangeResult struct {
 	Outputs      []upstream.ImageOutput // selected zero-indexed decoded image result
-	Usage        *upstream.TokenUsage   // extracted six-bucket Gemini usageMetadata counters
+	Usage        *protocol.TokenUsage   // extracted six-bucket Gemini usageMetadata counters
 	ModelVersion string                 // upstream modelVersion string when present
 	RequestID    string                 // upstream correlation header value when present
 	TargetURL    string                 // resolved outbound generation endpoint URL
@@ -187,7 +176,7 @@ func classifyMissingImageSemanticError(body []byte, textParts []string) *ImageSe
 	}
 	if joinedText != "" {
 		return &ImageSemanticError{
-			Category:  ImageSemanticNoImage,
+			Category:  upstream.ImageModelNoImageReturned,
 			Reason:    finishReason,
 			Message:   joinedText,
 			Retryable: false,
@@ -202,28 +191,28 @@ func semanticErrorForReason(reason, message string) *ImageSemanticError {
 	switch reason {
 	case "SAFETY", "IMAGE_SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "IMAGE_PROHIBITED_CONTENT":
 		return &ImageSemanticError{
-			Category:  ImageSemanticContentPolicy,
+			Category:  upstream.ImageContentPolicyBlocked,
 			Reason:    reason,
 			Message:   message,
 			Retryable: false,
 		}
 	case "RECITATION", "IMAGE_RECITATION":
 		return &ImageSemanticError{
-			Category:  ImageSemanticRecitation,
+			Category:  upstream.ImageCopyrightBlocked,
 			Reason:    reason,
 			Message:   message,
 			Retryable: false,
 		}
 	case "NO_IMAGE":
 		return &ImageSemanticError{
-			Category:  ImageSemanticNoImage,
+			Category:  upstream.ImageModelNoImageReturned,
 			Reason:    reason,
 			Message:   message,
 			Retryable: false,
 		}
 	case "MAX_TOKENS", "LANGUAGE", "MALFORMED_FUNCTION_CALL":
 		return &ImageSemanticError{
-			Category:  ImageSemanticInvalidRequest,
+			Category:  upstream.ImageInvalidRequestParams,
 			Reason:    reason,
 			Message:   message,
 			Retryable: false,
@@ -234,21 +223,21 @@ func semanticErrorForReason(reason, message string) *ImageSemanticError {
 		// text remains retryable across sibling providers.
 		if message != "" && reason == "OTHER" {
 			return &ImageSemanticError{
-				Category:  ImageSemanticNoImage,
+				Category:  upstream.ImageModelNoImageReturned,
 				Reason:    reason,
 				Message:   message,
 				Retryable: false,
 			}
 		}
 		return &ImageSemanticError{
-			Category:  ImageSemanticTransient,
+			Category:  upstream.ImageUpstreamUnavailable,
 			Reason:    reason,
 			Message:   message,
 			Retryable: true,
 		}
 	default:
 		return &ImageSemanticError{
-			Category:  ImageSemanticContentPolicy,
+			Category:  upstream.ImageContentPolicyBlocked,
 			Reason:    reason,
 			Message:   message,
 			Retryable: false,

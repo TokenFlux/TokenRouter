@@ -9,7 +9,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/requestcontext"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -77,7 +77,7 @@ type Target struct {
 	// Dialect resolves the protocol/convert Dialect for a validated request model
 	// and client wire protocol. Nil uses default ProtocolQoderChat dialect
 	// capabilities.
-	Dialect func(context.Context, string, protocol.ProtocolID) (convert.Dialect, error)
+	Dialect func(context.Context, string, protocol.ProtocolID) (ir.Dialect, error)
 	// CommittedSSE reports whether HTTP 200 text/event-stream headers were already
 	// committed before semantic output began, such as by a waiting keepalive beat.
 	CommittedSSE func() bool

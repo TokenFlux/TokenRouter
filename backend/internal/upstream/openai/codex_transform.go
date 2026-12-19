@@ -1585,7 +1585,7 @@ func CodexItemReferenceIDMappings(input []any, preserveCallIDs bool) map[string]
 			continue
 		}
 		itemType := strings.TrimSpace(FirstNonEmptyString(item["type"]))
-		if !IsCodexToolCallItemType(itemType) {
+		if !protocolopenai.IsCodexToolCallItemType(itemType) {
 			continue
 		}
 		rawCallID := strings.TrimSpace(FirstNonEmptyString(item["call_id"]))
@@ -1635,7 +1635,7 @@ func CodexInputCallIDs(input []any) map[string]struct{} {
 	callIDs := make(map[string]struct{})
 	for _, rawItem := range input {
 		item, ok := rawItem.(map[string]any)
-		if !ok || !IsCodexToolCallItemType(strings.TrimSpace(FirstNonEmptyString(item["type"]))) {
+		if !ok || !protocolopenai.IsCodexToolCallItemType(strings.TrimSpace(FirstNonEmptyString(item["type"]))) {
 			continue
 		}
 		if callID := strings.TrimSpace(FirstNonEmptyString(item["call_id"])); callID != "" {
@@ -1746,7 +1746,7 @@ func FilterCodexInputWithOptions(input []any, opts CodexInputFilterOptions) []an
 			copied = true
 		}
 
-		if IsCodexToolCallItemType(typ) {
+		if protocolopenai.IsCodexToolCallItemType(typ) {
 			callID, ok := m["call_id"].(string)
 			if !ok || strings.TrimSpace(callID) == "" {
 				if id, ok := m["id"].(string); ok && strings.TrimSpace(id) != "" {
@@ -1765,7 +1765,7 @@ func FilterCodexInputWithOptions(input []any, opts CodexInputFilterOptions) []an
 			}
 		}
 
-		if !IsCodexToolCallItemType(typ) {
+		if !protocolopenai.IsCodexToolCallItemType(typ) {
 			ensureCopy()
 			delete(newItem, "call_id")
 		}

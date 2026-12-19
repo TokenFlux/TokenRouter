@@ -11,6 +11,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolgemini "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -57,7 +58,7 @@ type (
 		// Usage references collected adapter observations; streaming paths can
 		// return this shared state after disconnect, while Executor separately
 		// observes raw usage.
-		Usage *upstream.TokenUsage
+		Usage *protocol.TokenUsage
 
 		// ClientDisconnect reports a failed client write or a handled
 		// cancelled/read-failure path according to the selected response adapter.
@@ -82,7 +83,7 @@ func (s *ResponseAdapter) HandleGeminiStreamingResponse(c *upstream.OutputContex
 	c.Header("Cache-Control", "no-cache")
 	c.Header("Connection", "keep-alive")
 	c.Header("X-Accel-Buffering", "no")
-	result := &StreamResult{Usage: &upstream.TokenUsage{}}
+	result := &StreamResult{Usage: &protocol.TokenUsage{}}
 	observed, err := s.readGeminiStream(resp, s.UnwrapV1InternalResponse, func(event upstream.GeminiStreamEvent) error {
 		if len(event.Data) == 0 {
 			if event.Terminal {
@@ -136,7 +137,7 @@ func (s *ResponseAdapter) HandleGeminiStreamToNonStreaming(c *upstream.OutputCon
 	}, s.observeRaw)
 	usage := protocolgemini.NativeUsageProjection(protocolgemini.NativeExtractGeminiUsage(observed.UsageJSON))
 	if usage == nil {
-		usage = &upstream.TokenUsage{}
+		usage = &protocol.TokenUsage{}
 	}
 	result := &StreamResult{Usage: usage}
 	if err != nil {

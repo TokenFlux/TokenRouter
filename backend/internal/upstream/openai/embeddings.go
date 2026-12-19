@@ -182,7 +182,7 @@ func (EmbeddingsExecutor) Execute(ctx context.Context, input upstream.AttemptInp
 	result.UpstreamHeaders = resp.Header
 	result.Model = input.ResponseModel
 	result.UpstreamModel = t.Model
-	result.Usage = upstream.TokenUsage{
+	result.Usage = protocol.TokenUsage{
 		InputTokens:              usage.InputTokens,
 		OutputTokens:             usage.OutputTokens,
 		CacheReadInputTokens:     usage.CacheReadInputTokens,

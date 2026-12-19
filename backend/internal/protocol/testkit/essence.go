@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 )
 
@@ -33,14 +34,6 @@ const (
 	approximatedHashSentinel = "<approximated_schema>"
 	loweredToolSentinel      = "<lowered_tool>"
 	loweredArgsSentinel      = "<lowered_arguments>"
-
-	// relocatedToolMediaMarker matches the synthetic placeholder written onto Chat
-	// role="tool" messages when tool-result media moves to a following user message.
-	relocatedToolMediaMarker = "[Tool output media moved to the following user message]"
-
-	// geminiPlaceholderThoughtSignature matches the compatibility thoughtSignature
-	// injected onto unsigned cross-protocol Gemini functionCall parts when required.
-	geminiPlaceholderThoughtSignature = "skip_thought_signature_validator"
 )
 
 // lossDispatch maps each supported ir.LossKind constant to the phase-one
@@ -2245,7 +2238,7 @@ func alignCarrierAndBareTokens(srcPart, dstPart *ir.EssencePart) {
 
 	if srcPart.Call != nil && dstPart.Call != nil {
 		if srcPart.Call.Token == nil && dstPart.Call.Token != nil &&
-			dstPart.Call.Token.Data == geminiPlaceholderThoughtSignature {
+			dstPart.Call.Token.Data == protocol.DummyThoughtSignature {
 			// Cross-protocol Gemini requests inject Dialect.PlaceholderToken onto
 			// step-initial unsigned calls that carried no source wire signature.
 			dstPart.Call.Token = nil
@@ -2349,7 +2342,7 @@ func rewriteCallIDAcrossDoc(doc *ir.EssenceDoc, startMsg int, oldID, newID strin
 
 // stripRelocatedMediaAttributionOnDst removes synthetic "[Tool output media...]"
 // attribution text parts adjacent to relocated media hashes on dst user turns
-// and strips relocatedToolMediaMarker from correlated dst RoleTool results.
+// and strips ir.RelocatedToolMediaMarker from correlated dst RoleTool results.
 func stripRelocatedMediaAttributionOnDst(dst *ir.EssenceDoc, moved []ir.EssencePart, relocatedCallIDs []string) {
 	hashes := make(map[string]bool, len(moved))
 	for _, m := range moved {
@@ -2396,17 +2389,17 @@ func stripRelocatedMediaAttributionOnDst(dst *ir.EssenceDoc, moved []ir.EssenceP
 }
 
 // stripRelocatedMediaMarkerOnResult removes standalone or newline-appended
-// relocatedToolMediaMarker strings from res.Content so relocated tool results
+// ir.RelocatedToolMediaMarker strings from res.Content so relocated tool results
 // reconcile against source ToolResult text parts.
 func stripRelocatedMediaMarkerOnResult(res *ir.EssenceToolResult) {
 	if res == nil || len(res.Content) == 0 {
 		return
 	}
-	suffix := "\n" + relocatedToolMediaMarker
+	suffix := "\n" + ir.RelocatedToolMediaMarker
 	filtered := make([]ir.EssencePart, 0, len(res.Content))
 	for _, p := range res.Content {
 		if p.Kind == ir.PartText {
-			if p.Text == relocatedToolMediaMarker {
+			if p.Text == ir.RelocatedToolMediaMarker {
 				continue
 			}
 			if after, ok := strings.CutSuffix(p.Text, suffix); ok {

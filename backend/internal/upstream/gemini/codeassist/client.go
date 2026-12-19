@@ -13,6 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/google"
 )
 
 // client.go sends Code Assist account discovery, onboarding, and long-running
@@ -40,9 +41,6 @@ type (
 	// LoadCodeAssistRequest carries project hints and client metadata for account
 	// discovery.
 	LoadCodeAssistRequest = wire.LoadCodeAssistRequest
-	// LoadCodeAssistMetadata describes the IDE, platform, plugin, and project
-	// hint used for account discovery.
-	LoadCodeAssistMetadata = wire.LoadCodeAssistMetadata
 	// LoadCodeAssistResponse describes account tiers, ineligible tiers, and the
 	// discovered companion project.
 	LoadCodeAssistResponse = wire.LoadCodeAssistResponse
@@ -58,13 +56,13 @@ type (
 )
 
 // NewClient creates a Code Assist client using the Gemini CLI API endpoint.
-func NewClient() *Client { return &Client{BaseURL: GeminiCliBaseURL} }
+func NewClient() *Client { return &Client{BaseURL: google.CodeAssistBaseURL} }
 
 // LoadCodeAssist returns decoded tier and project observations for a bearer
 // token. A nil reqBody selects default Gemini CLI metadata; disabled-service
 // failures return activation guidance, while other failed HTTP statuses
 // include bounded log-body text.
-func (c *Client) LoadCodeAssist(ctx context.Context, accessToken, proxyURL string, reqBody *LoadCodeAssistRequest) (*LoadCodeAssistResponse, error) {
+func (c *Client) LoadCodeAssist(ctx context.Context, accessToken, proxyURL string, reqBody *wire.LoadCodeAssistRequest) (*wire.LoadCodeAssistResponse, error) {
 	if reqBody == nil {
 		reqBody = defaultLoadCodeAssistRequest()
 	}
@@ -78,7 +76,7 @@ func (c *Client) LoadCodeAssist(ctx context.Context, accessToken, proxyURL strin
 		return nil, formatCodeAssistHTTPError("loadCodeAssist", statusCode, bodyBytes)
 	}
 
-	var out LoadCodeAssistResponse
+	var out wire.LoadCodeAssistResponse
 	if err := json.Unmarshal(bodyBytes, &out); err != nil {
 		return nil, fmt.Errorf("decode loadCodeAssist response: %w", err)
 	}
@@ -89,7 +87,7 @@ func (c *Client) LoadCodeAssist(ctx context.Context, accessToken, proxyURL strin
 // OnboardUser posts one enrollment request using the bearer token and CLI
 // identity. A nil reqBody selects default legacy-tier metadata; callers inspect
 // Done and Name and poll GetOperation until completion.
-func (c *Client) OnboardUser(ctx context.Context, accessToken, proxyURL string, reqBody *OnboardUserRequest) (*OnboardUserResponse, error) {
+func (c *Client) OnboardUser(ctx context.Context, accessToken, proxyURL string, reqBody *wire.OnboardUserRequest) (*wire.OnboardUserResponse, error) {
 	if reqBody == nil {
 		reqBody = defaultOnboardUserRequest()
 	}
@@ -103,7 +101,7 @@ func (c *Client) OnboardUser(ctx context.Context, accessToken, proxyURL string, 
 		return nil, formatCodeAssistHTTPError("onboardUser", statusCode, bodyBytes)
 	}
 
-	var out OnboardUserResponse
+	var out wire.OnboardUserResponse
 	if err := json.Unmarshal(bodyBytes, &out); err != nil {
 		return nil, fmt.Errorf("decode onboardUser response: %w", err)
 	}
@@ -115,7 +113,7 @@ func (c *Client) OnboardUser(ctx context.Context, accessToken, proxyURL string, 
 // GET /v1internal/{operationName}. Leading slashes and a redundant v1internal/
 // prefix are normalized, while malformed or traversal operation names return an
 // error before issuing a network request.
-func (c *Client) GetOperation(ctx context.Context, accessToken, proxyURL, operationName string) (*OnboardUserResponse, error) {
+func (c *Client) GetOperation(ctx context.Context, accessToken, proxyURL, operationName string) (*wire.OnboardUserResponse, error) {
 	normalized, err := normalizeOperationName(operationName)
 	if err != nil {
 		return nil, err
@@ -130,7 +128,7 @@ func (c *Client) GetOperation(ctx context.Context, accessToken, proxyURL, operat
 		return nil, formatCodeAssistHTTPError("getOperation", statusCode, bodyBytes)
 	}
 
-	var out OnboardUserResponse
+	var out wire.OnboardUserResponse
 	if err := json.Unmarshal(bodyBytes, &out); err != nil {
 		return nil, fmt.Errorf("decode getOperation response: %w", err)
 	}
@@ -226,9 +224,9 @@ func createGeminiCliHTTPClient(proxyURL string) (*http.Client, error) {
 
 // defaultLoadCodeAssistRequest returns fresh Gemini CLI metadata for Code
 // Assist discovery.
-func defaultLoadCodeAssistRequest() *LoadCodeAssistRequest {
-	return &LoadCodeAssistRequest{
-		Metadata: LoadCodeAssistMetadata{
+func defaultLoadCodeAssistRequest() *wire.LoadCodeAssistRequest {
+	return &wire.LoadCodeAssistRequest{
+		Metadata: wire.LoadCodeAssistMetadata{
 			IDEType:    DefaultIDEType,
 			Platform:   DefaultPlatform,
 			PluginType: DefaultPluginType,
@@ -238,10 +236,10 @@ func defaultLoadCodeAssistRequest() *LoadCodeAssistRequest {
 
 // defaultOnboardUserRequest returns fresh legacy-tier enrollment metadata for
 // the Gemini CLI plugin.
-func defaultOnboardUserRequest() *OnboardUserRequest {
-	return &OnboardUserRequest{
+func defaultOnboardUserRequest() *wire.OnboardUserRequest {
+	return &wire.OnboardUserRequest{
 		TierID: DefaultOnboardTierID,
-		Metadata: LoadCodeAssistMetadata{
+		Metadata: wire.LoadCodeAssistMetadata{
 			IDEType:    DefaultIDEType,
 			Platform:   DefaultPlatform,
 			PluginType: DefaultPluginType,

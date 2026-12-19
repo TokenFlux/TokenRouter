@@ -133,7 +133,7 @@ func singleImagePrompt(parts []ir.Part) bool {
 // ImageOutput prepares a complete delivery before HTTP commitment. Both modes
 // use the registered client codec, and streaming preserves a separate usage
 // tail on clients whose grammar requires one.
-func ImageOutput(client protocol.ProtocolID, resp *ir.Response, view ClientView) ([]sse.Frame, []ir.Loss, error) {
+func ImageOutput(client protocol.ProtocolID, resp *ir.Response, view ir.ClientView) ([]sse.Frame, []ir.Loss, error) {
 	if err := ir.ValidateResponse(resp); err != nil {
 		return nil, nil, err
 	}

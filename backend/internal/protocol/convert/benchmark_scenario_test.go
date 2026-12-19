@@ -57,10 +57,10 @@ type benchRouteAssets struct {
 // upstream Responses SSE stream, and lowered ToolMap for Stage 5 same-protocol
 // Responses client-tool adaptation benchmarks.
 type benchStage5Assets struct {
-	dialect      Dialect  // function-only target Responses dialect
-	requestBody  []byte   // >= 2 MiB Responses request mixing client tools and non-tool items
-	rawStreamSSE []byte   // 5,000-frame lowered upstream Responses SSE stream
-	newToolMap   *ToolMap // precomputed convert ToolMap for stream restoration
+	dialect      ir.Dialect // function-only target Responses dialect
+	requestBody  []byte     // >= 2 MiB Responses request mixing client tools and non-tool items
+	rawStreamSSE []byte     // 5,000-frame lowered upstream Responses SSE stream
+	newToolMap   *ToolMap   // precomputed convert ToolMap for stream restoration
 }
 
 // TestBenchmarkPayloadsValid builds the 2 MiB request payloads and 5,000-frame
@@ -411,10 +411,10 @@ func buildAllBenchRouteAssets(tb testing.TB) []benchRouteAssets {
 // Stage 5 same-protocol Responses client-tool benchmarks. Any setup error aborts tb.
 func buildStage5BenchAssets(tb testing.TB) benchStage5Assets {
 	tb.Helper()
-	dialect := Dialect{
+	dialect := ir.Dialect{
 		Name:             "openai-apikey",
-		Tools:            ToolSupportFunction,
-		ToolNameMaxBytes: defaultOpenAIToolNameMaxBytes,
+		Tools:            ir.ToolSupportFunction,
+		ToolNameMaxBytes: ir.DefaultToolNameMaxBytes,
 	}
 	reqBody := buildBenchStage5ResponsesToolsRequest2MB(tb)
 	_, newTM, _, err := AdaptResponsesTools(reqBody, dialect, nil)

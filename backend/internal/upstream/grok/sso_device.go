@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	wiregrok "github.com/TokenFlux/TokenRouter/internal/protocol/grok"
 )
 
 // sso_device.go converts a Grok Web SSO token into a Build OAuth grant through
@@ -115,7 +117,7 @@ func (e SSOHTTPError) Error() string { return fmt.Sprintf("xAI OAuth HTTP %d", e
 // seeds both account and issuer cookies in its own jar, keeping its cookie
 // changes separate from other conversions. Successful returned token fields
 // remain exchange data that the caller validates and persists as appropriate.
-func ConvertSSOToBuild(ctx context.Context, ssoToken string, opts *SSODeviceOptions) (*TokenResponse, error) {
+func ConvertSSOToBuild(ctx context.Context, ssoToken string, opts *SSODeviceOptions) (*wiregrok.TokenResponse, error) {
 	ssoToken = NormalizeSSOToken(ssoToken)
 	if ssoToken == "" {
 		return nil, ErrSSOUnauthorized
@@ -166,7 +168,7 @@ func ConvertSSOToBuild(ctx context.Context, ssoToken string, opts *SSODeviceOpti
 // the request helper owns cookie capture and redirect checks. The sequence
 // retains its user code through approval and its distinct device code through
 // token polling, preventing these grant identifiers from being interchanged.
-func (f *ssoDeviceFlow) convert(ctx context.Context) (*TokenResponse, error) {
+func (f *ssoDeviceFlow) convert(ctx context.Context) (*wiregrok.TokenResponse, error) {
 	status, finalURL, _, err := f.do(ctx, http.MethodGet, SSOAccountsURL, nil)
 	if err != nil {
 		return nil, err
@@ -268,7 +270,7 @@ func (f *ssoDeviceFlow) convert(ctx context.Context) (*TokenResponse, error) {
 // local defaults for nonpositive lifetime or empty token type. ctx and
 // transport bound an in-flight exchange, while loop exhaustion returns an
 // ordinary polling-timeout error.
-func (f *ssoDeviceFlow) pollToken(ctx context.Context, deviceCode string, interval, expiresIn time.Duration) (*TokenResponse, error) {
+func (f *ssoDeviceFlow) pollToken(ctx context.Context, deviceCode string, interval, expiresIn time.Duration) (*wiregrok.TokenResponse, error) {
 	// sleepContext uses this minimum to space request starts. Injected sleeps
 	// still control whether the interval delays the next token request.
 	if interval < time.Second {
@@ -320,7 +322,7 @@ func (f *ssoDeviceFlow) pollToken(ctx context.Context, deviceCode string, interv
 			if payload.TokenType == "" {
 				payload.TokenType = "Bearer"
 			}
-			return &TokenResponse{
+			return &wiregrok.TokenResponse{
 				AccessToken: payload.AccessToken,
 
 				RefreshToken: payload.RefreshToken,

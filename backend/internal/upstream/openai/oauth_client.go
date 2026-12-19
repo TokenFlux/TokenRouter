@@ -12,6 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/internal/responsebody"
 )
@@ -69,7 +70,7 @@ func NewOAuthClient(httpUpstream OAuthHTTPUpstream) *OAuthClient {
 // ExchangeCode submits an authorization code and PKCE verifier for token
 // exchange. Empty redirect and trimmed-empty client ID use compiled defaults;
 // only the first options value is used, and ctx controls the request.
-func (s *OAuthClient) ExchangeCode(ctx context.Context, code, codeVerifier, redirectURI, proxyURL, clientID string, options ...OAuthTokenRequestOptions) (*TokenResponse, error) {
+func (s *OAuthClient) ExchangeCode(ctx context.Context, code, codeVerifier, redirectURI, proxyURL, clientID string, options ...OAuthTokenRequestOptions) (*wire.OAuthTokenResponse, error) {
 	if redirectURI == "" {
 		redirectURI = DefaultRedirectURI
 	}
@@ -92,14 +93,14 @@ func (s *OAuthClient) ExchangeCode(ctx context.Context, code, codeVerifier, redi
 // delegates request construction and accepts the same optional identity/TLS
 // settings; callers persist returned credentials through their provider use
 // case.
-func (s *OAuthClient) RefreshToken(ctx context.Context, refreshToken, proxyURL string, options ...OAuthTokenRequestOptions) (*TokenResponse, error) {
+func (s *OAuthClient) RefreshToken(ctx context.Context, refreshToken, proxyURL string, options ...OAuthTokenRequestOptions) (*wire.OAuthTokenResponse, error) {
 	return s.RefreshTokenWithClientID(ctx, refreshToken, proxyURL, "", options...)
 }
 
 // RefreshTokenWithClientID submits a refresh using the trimmed supplied client
 // ID. Blank IDs use ClientID, and the first optional request setting controls
 // identity and whether the provider-aware TLS path is selected.
-func (s *OAuthClient) RefreshTokenWithClientID(ctx context.Context, refreshToken, proxyURL string, clientID string, options ...OAuthTokenRequestOptions) (*TokenResponse, error) {
+func (s *OAuthClient) RefreshTokenWithClientID(ctx context.Context, refreshToken, proxyURL string, clientID string, options ...OAuthTokenRequestOptions) (*wire.OAuthTokenResponse, error) {
 	// Use the supplied client ID; legacy records without one use the OpenAI default.
 	clientID = strings.TrimSpace(clientID)
 	if clientID == "" {
@@ -111,7 +112,7 @@ func (s *OAuthClient) RefreshTokenWithClientID(ctx context.Context, refreshToken
 // refreshTokenWithClientID builds the refresh grant with RefreshScopes and
 // delegates sending. The caller resolves clientID first; scope excludes
 // offline_access while the response remains the token endpoint response value.
-func (s *OAuthClient) refreshTokenWithClientID(ctx context.Context, refreshToken, proxyURL, clientID string, options ...OAuthTokenRequestOptions) (*TokenResponse, error) {
+func (s *OAuthClient) refreshTokenWithClientID(ctx context.Context, refreshToken, proxyURL, clientID string, options ...OAuthTokenRequestOptions) (*wire.OAuthTokenResponse, error) {
 	formData := url.Values{}
 	formData.Set("grant_type", "refresh_token")
 	formData.Set("refresh_token", refreshToken)
@@ -125,7 +126,7 @@ func (s *OAuthClient) refreshTokenWithClientID(ctx context.Context, refreshToken
 // shared HTTP client. It returns decoded success credentials; status failures
 // redact and truncate the response body with the supplied reason/message, and
 // eligible direct transport failures receive the proxy hint.
-func (s *OAuthClient) postTokenForm(ctx context.Context, formData url.Values, proxyURL, failureReason, failureMessage string, options ...OAuthTokenRequestOptions) (*TokenResponse, error) {
+func (s *OAuthClient) postTokenForm(ctx context.Context, formData url.Values, proxyURL, failureReason, failureMessage string, options ...OAuthTokenRequestOptions) (*wire.OAuthTokenResponse, error) {
 	option := firstOpenAIOAuthTokenRequestOption(options)
 	req, err := s.newTokenFormRequest(ctx, formData, option)
 	if err != nil {
@@ -170,7 +171,7 @@ func (s *OAuthClient) postTokenForm(ctx context.Context, formData url.Values, pr
 		return nil, infraerrors.Newf(http.StatusBadGateway, "OPENAI_OAUTH_REQUEST_FAILED", "read response: %v", err)
 	}
 
-	var tokenResp TokenResponse
+	var tokenResp wire.OAuthTokenResponse
 	if err := json.Unmarshal(bodyBytes, &tokenResp); err != nil {
 		return nil, infraerrors.Newf(http.StatusBadGateway, "OPENAI_OAUTH_REQUEST_FAILED", "decode token response: %v", err)
 	}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 )
 
@@ -184,7 +185,7 @@ func TestHandlerModeProxyRecordAndCorpusImport(t *testing.T) {
 	proxyHandler.AssertNoViolations(t)
 	reqs := proxyHandler.Requests()
 	require.Len(t, reqs, 1)
-	require.Equal(t, protocolOpenAIResponses, reqs[0].Protocol)
+	require.Equal(t, string(protocol.ProtocolOpenAIResponses), reqs[0].Protocol)
 	require.Equal(t, "gpt-5.4", reqs[0].Summary.Model)
 	require.Equal(t, upstreamStream, string(reqs[0].ResponseBody))
 

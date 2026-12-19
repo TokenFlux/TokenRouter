@@ -63,9 +63,9 @@ const (
 )
 
 var (
-	// claudeBillingCCHPattern matches five-hex cch checksums inside Anthropic
+	// ClaudeBillingCCHPattern matches five-hex cch checksums inside Anthropic
 	// billing headers so session fingerprinting ignores per-turn checksum churn.
-	claudeBillingCCHPattern = regexp.MustCompile(`(x-anthropic-billing-header:[^\n\r;]*?(?:;[^\n\r;]*?)*\bcch=)[0-9a-fA-F]{5}(;)`)
+	ClaudeBillingCCHPattern = regexp.MustCompile(`(x-anthropic-billing-header:[^\n\r;]*?(?:;[^\n\r;]*?)*\bcch=)[0-9a-fA-F]{5}(;)`)
 
 	// sensitiveErrorKeys holds the case-folded union of shared OAuth/credential keys
 	// and Qoder session or account keys masked during structured JSON error redaction.
@@ -100,8 +100,8 @@ var (
 	// keeping one-to-eight-digit decimal vendor error codes intact.
 	gocspSecretPattern  = regexp.MustCompile(`GOCSPX-[0-9A-Za-z_-]{24,}`)
 	aizaSecretPattern   = regexp.MustCompile(`AIza[0-9A-Za-z_-]{35}`)
-	bearerSecretPattern = regexp.MustCompile(`(?i)\b(authorization\s*[:=]\s*bearer\s+|bearer\s+)([^\s"',;]+)`)
-	cookieSecretPattern = regexp.MustCompile(`(?i)\b(cookie|set-cookie)(\s*[:=]\s*)([^\r\n"]+)`)
+	BearerSecretPattern = regexp.MustCompile(`(?i)\b(authorization\s*[:=]\s*bearer\s+|bearer\s+)([^\s"',;]+)`)
+	CookieSecretPattern = regexp.MustCompile(`(?i)\b(cookie|set-cookie)(\s*[:=]\s*)([^\r\n"]+)`)
 	jsonStringSecretPat = regexp.MustCompile(`(?i)("(` + nonCodeSensitiveKeyAlt + `)"\s*:\s*)"((?:\\.|[^"\\])*)"`)
 	jsonScalarSecretPat = regexp.MustCompile(`(?i)("(` + nonCodeSensitiveKeyAlt + `)"\s*:\s*)(-?[0-9]+(?:\.[0-9]+)?|true|false)`)
 	querySecretPattern  = regexp.MustCompile(`(?i)\b((?:` + nonCodeSensitiveKeyAlt + `))=([^&\s"',;]+)`)
@@ -475,7 +475,7 @@ func NormalizeBillingHeader(system string) string {
 	if !strings.Contains(system, "x-anthropic-billing-header") || !strings.Contains(system, "cch=") {
 		return system
 	}
-	return claudeBillingCCHPattern.ReplaceAllString(system, "${1}<cch>${2}")
+	return ClaudeBillingCCHPattern.ReplaceAllString(system, "${1}<cch>${2}")
 }
 
 // DeriveThinkingDirective resolves Qoder thinking intent from IR reasoning
@@ -764,8 +764,8 @@ func redactJSONValue(dec *jsontext.Decoder, enc *jsontext.Encoder, depth int) er
 func redactPlainErrorText(input string) string {
 	out := gocspSecretPattern.ReplaceAllString(input, "GOCSPX-***")
 	out = aizaSecretPattern.ReplaceAllString(out, "AIza***")
-	out = bearerSecretPattern.ReplaceAllString(out, "${1}***")
-	out = cookieSecretPattern.ReplaceAllString(out, "${1}${2}***")
+	out = BearerSecretPattern.ReplaceAllString(out, "${1}***")
+	out = CookieSecretPattern.ReplaceAllString(out, "${1}${2}***")
 	out = jsonStringSecretPat.ReplaceAllString(out, `${1}"***"`)
 	out = jsonScalarSecretPat.ReplaceAllString(out, `${1}"***"`)
 	out = querySecretPattern.ReplaceAllString(out, "${1}=***")

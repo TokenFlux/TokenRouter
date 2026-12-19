@@ -52,7 +52,7 @@ func TestFinishRecordsUntimedMediaOutcome(t *testing.T) {
 		first := telemetry.BeginRequestAttempt(ctx, 0)
 		ref := telemetry.RequestAttemptFromContext(first)
 		telemetry.ObserveRequestHeaders(ctx, ref, http.Header{"X-Custom": {"known"}}, 200)
-		result := AttemptResult{RequestAttempt: ref, HasUsage: true, Usage: TokenUsage{InputTokens: 12, OutputTokens: 3}, Served: true}
+		result := AttemptResult{RequestAttempt: ref, HasUsage: true, Usage: protocol.TokenUsage{InputTokens: 12, OutputTokens: 3}, Served: true}
 		telemetry.BeginRequestAttempt(ctx, 0)
 		result.Finish(ctx, failure)
 		expected := "completed"
@@ -84,7 +84,7 @@ func TestProtocolConversionHelpers_ObserveFinalizeAndZeroFalsePositives(t *testi
 		ctx,
 		protocol.ProtocolResponsesWebSocket,
 		protocol.ProtocolOpenAIResponses,
-		convert.Dialect{Name: "openai", ReplayScheme: ir.SchemeOpenAI},
+		ir.Dialect{Name: "openai", ReplayScheme: ir.SchemeOpenAI},
 		plainMap,
 		nil,
 	))
@@ -93,7 +93,7 @@ func TestProtocolConversionHelpers_ObserveFinalizeAndZeroFalsePositives(t *testi
 		convert.Route{
 			Client:   protocol.ProtocolOpenAIResponses,
 			Upstream: protocol.ProtocolOpenAIResponses,
-			Dialect:  convert.Dialect{Name: "openai", ReplayScheme: ir.SchemeOpenAI},
+			Dialect:  ir.Dialect{Name: "openai", ReplayScheme: ir.SchemeOpenAI},
 		},
 		nil,
 		false,
@@ -106,14 +106,14 @@ func TestProtocolConversionHelpers_ObserveFinalizeAndZeroFalsePositives(t *testi
 		convert.Route{
 			Client:   protocol.ProtocolOpenAIResponses,
 			Upstream: protocol.ProtocolOpenAIResponses,
-			Dialect:  convert.Dialect{Name: "openai", ReplayScheme: ir.SchemeOpenAI},
+			Dialect:  ir.Dialect{Name: "openai", ReplayScheme: ir.SchemeOpenAI},
 		},
 		[]ir.Loss{{Kind: ir.LossReplayTokenDropped}},
 		true,
 	)
 	_, customMap, adaptLosses, err := convert.AdaptResponsesTools(
 		[]byte(`{"model":"gpt-5.4","tools":[{"type":"custom","name":"apply_patch","format":{"type":"text"}}],"input":"hi"}`),
-		convert.Dialect{Name: "openai", ReplayScheme: ir.SchemeOpenAI, Tools: ir.ToolSupportFunction},
+		ir.Dialect{Name: "openai", ReplayScheme: ir.SchemeOpenAI, Tools: ir.ToolSupportFunction},
 		nil,
 	)
 	require.NoError(t, err)
@@ -121,7 +121,7 @@ func TestProtocolConversionHelpers_ObserveFinalizeAndZeroFalsePositives(t *testi
 		ctx,
 		protocol.ProtocolOpenAIResponses,
 		protocol.ProtocolOpenAIResponses,
-		convert.Dialect{Name: "openai", ReplayScheme: ir.SchemeOpenAI},
+		ir.Dialect{Name: "openai", ReplayScheme: ir.SchemeOpenAI},
 		customMap,
 		adaptLosses,
 	)

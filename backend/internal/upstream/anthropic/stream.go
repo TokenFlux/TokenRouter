@@ -15,6 +15,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	logger "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -49,7 +50,7 @@ type StreamResult struct {
 	// Usage points to the counters accumulated by the selected reader.
 	// ObserveState receives the same mutable value during processing, and the
 	// returned result can retain partial counts after failure.
-	Usage *upstream.TokenUsage
+	Usage *protocol.TokenUsage
 
 	// ClientDisconnect records ordinary stream write failure, or
 	// a context-cancelled read before terminal completion. Synthesized error
@@ -70,7 +71,7 @@ type StreamOptions struct {
 	// after a payload follows the selected reader's usage-processing path.
 	// Standard named error frames return before this callback. Consumers copy
 	// retained counters while later events can still update the shared usage.
-	ObserveState func(*upstream.TokenUsage)
+	ObserveState func(*protocol.TokenUsage)
 	ProviderID   int64 // selected provider record ID
 	// MaxLineSize selects Scanner's buffer-growth limit in bytes; nonpositive
 	// values use upstream.DefaultSSELineLimit. The initial pooled buffer is
@@ -172,7 +173,7 @@ func StreamResponse(ctx context.Context, resp *http.Response, c *upstream.Output
 		return nil, errors.New("streaming not supported")
 	}
 
-	usage := &upstream.TokenUsage{}
+	usage := &protocol.TokenUsage{}
 
 	maxLineSize := options.MaxLineSize
 	if maxLineSize <= 0 {

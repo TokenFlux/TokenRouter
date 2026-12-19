@@ -33,7 +33,7 @@ import (
 type Route struct {
 	Client   protocol.ProtocolID // client ingress wire protocol
 	Upstream protocol.ProtocolID // target upstream wire protocol
-	Dialect  Dialect             // upstream endpoint capabilities and parameter rules
+	Dialect  ir.Dialect          // upstream endpoint capabilities and parameter rules
 }
 
 // Options configures client model echoing, optional out-of-band client stream
@@ -46,7 +46,7 @@ type Options struct {
 	// non-nil so URL-dispatched protocols such as gemini_generate_content supply
 	// stream intent without mutating raw client JSON bytes.
 	ClientStream *bool
-	Runtime      Runtime    // wall-clock and response-side ID callbacks
+	Runtime      ir.Runtime // wall-clock and response-side ID callbacks
 	Calls        CallMemory // optional stateful upstream call identity memory
 	Tools        *ToolMap   // optional inherited tool map from an earlier WS turn
 	// MapUpstreamToolName optionally rewrites decoded upstream non-hosted tool
@@ -71,7 +71,7 @@ type Exchange struct {
 	clientCodec         clientCodec         // registered client codec for response/stream encoding
 	upCodec             upstreamCodec       // registered upstream codec for request/response handling
 	clientModel         string              // model name echoed to the client
-	runtime             Runtime             // response-side clock and ID callbacks
+	runtime             ir.Runtime          // response-side clock and ID callbacks
 	calls               CallMemory          // optional upstream tool-call binding memory
 	inheritedMap        *ToolMap            // cloned inherited ToolMap from Options.Tools
 	mapUpstreamToolName func(string) string // optional pre-raise upstream tool-name reverse mapper
@@ -315,7 +315,7 @@ func (x *Exchange) UpstreamRequest() ([]byte, error) {
 // Callers mutating message part slices should update them through
 // edit.SetMessageParts after calling edit.RecordPartLoss so post-mutation
 // encoder losses remap to their original client part indices.
-func (x *Exchange) ReencodeUpstreamLosses(mutate func(req *ir.Request, dialect *Dialect, edit *ReencodeEditor) (bool, error)) ([]byte, []ir.Loss, bool, error) {
+func (x *Exchange) ReencodeUpstreamLosses(mutate func(req *ir.Request, dialect *ir.Dialect, edit *ReencodeEditor) (bool, error)) ([]byte, []ir.Loss, bool, error) {
 	if x == nil {
 		return nil, nil, false, errors.New("convert: nil Exchange")
 	}
@@ -618,8 +618,8 @@ func (x *Exchange) appendLosses(extra []ir.Loss) {
 }
 
 // clientView constructs the ClientView passed to response and stream encoders.
-func (x *Exchange) clientView() ClientView {
-	return ClientView{
+func (x *Exchange) clientView() ir.ClientView {
+	return ir.ClientView{
 		Model:   x.clientModel,
 		Request: x.origReq,
 		Runtime: x.runtime,

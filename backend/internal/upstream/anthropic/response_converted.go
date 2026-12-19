@@ -607,7 +607,7 @@ func (m *anthropicAttemptMeta) result(summary convert.Summary, clientDisconnect 
 // declaration observed prior to buffered failure. Absent observations return nil.
 func (m *anthropicAttemptMeta) partialResult(summary convert.Summary) *upstream.AttemptResult {
 	out := m.result(summary, false)
-	if out.UsageState != protocol.UsageValid && out.Usage == (upstream.TokenUsage{}) && out.UpstreamResponseModel == "" {
+	if out.UsageState != protocol.UsageValid && out.Usage == (protocol.TokenUsage{}) && out.UpstreamResponseModel == "" {
 		return nil
 	}
 	return out

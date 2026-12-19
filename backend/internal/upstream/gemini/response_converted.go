@@ -14,6 +14,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	geminiwire "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
@@ -110,7 +111,7 @@ func (s *ResponseAdapter) ReadConvertedBuffered(
 	conv ConvertedOptions,
 	useUpstreamStream bool,
 	isOAuth bool,
-) (*upstream.TokenUsage, error) {
+) (*protocol.TokenUsage, error) {
 	if resp == nil || resp.Body == nil {
 		return nil, errors.New("gemini upstream response body is nil")
 	}
@@ -138,7 +139,7 @@ func (s *ResponseAdapter) readConvertedBufferedSSE(
 	resp *http.Response,
 	conv ConvertedOptions,
 	isOAuth bool,
-) (usage *upstream.TokenUsage, err error) {
+) (usage *protocol.TokenUsage, err error) {
 	buf := conv.Exchange.Buffer()
 	defer func() {
 		upstream.FinalizeExchangeConversion(ctx, conv.Exchange)
@@ -170,7 +171,7 @@ func (s *ResponseAdapter) readConvertedBufferedSSE(
 
 	billingUsage := ExtractGeminiUsage(observed.UsageJSON)
 	if billingUsage == nil {
-		billingUsage = &upstream.TokenUsage{}
+		billingUsage = &protocol.TokenUsage{}
 	}
 	if readErr != nil {
 		return billingUsage, s.handleBufferedStreamFailure(ctx, c, conv, readErr)
@@ -204,7 +205,7 @@ func (s *ResponseAdapter) readConvertedBufferedJSON(
 	resp *http.Response,
 	conv ConvertedOptions,
 	isOAuth bool,
-) (*upstream.TokenUsage, error) {
+) (*protocol.TokenUsage, error) {
 	defer func() {
 		upstream.FinalizeExchangeConversion(ctx, conv.Exchange)
 	}()
@@ -251,7 +252,7 @@ func (s *ResponseAdapter) readConvertedBufferedJSON(
 	if u := ExtractGeminiUsage(respBody); u != nil {
 		return u, nil
 	}
-	return &upstream.TokenUsage{}, nil
+	return &protocol.TokenUsage{}, nil
 }
 
 // ReadConvertedStreaming consumes an upstream Gemini SSE body through
@@ -272,7 +273,7 @@ func (s *ResponseAdapter) ReadConvertedStreaming(
 	resp *http.Response,
 	conv ConvertedOptions,
 	isOAuth bool,
-) (usage *upstream.TokenUsage, readFinalErr error) {
+) (usage *protocol.TokenUsage, readFinalErr error) {
 	if resp == nil || resp.Body == nil {
 		return nil, errors.New("gemini upstream response body is nil")
 	}
@@ -354,7 +355,7 @@ func (s *ResponseAdapter) ReadConvertedStreaming(
 
 	billingUsage := ExtractGeminiUsage(observed.UsageJSON)
 	if billingUsage == nil {
-		billingUsage = &upstream.TokenUsage{}
+		billingUsage = &protocol.TokenUsage{}
 	}
 
 	if d.Disconnected() || c.Err() != nil {

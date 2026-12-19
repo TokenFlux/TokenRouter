@@ -154,7 +154,7 @@ func (entry catalogModel) normalize() (qodermodel.Model, error) {
 		DefaultContext:  entry.DefaultContext,
 	}
 	m.Alias = qodermodel.DisplayAlias(m.Name)
-	m.Identity = qoderPublicIdentity(m.Alias)
+	m.Identity = modelcatalog.QualifyPublicModelIdentity(m.Alias)
 	if m.InputLimit < 0 || m.OutputLimit < 0 {
 		return m, errors.New("negative token limit")
 	}
@@ -281,12 +281,4 @@ func parseCatalogEfforts(raw json.RawMessage) ([]string, string, error) {
 		}
 	}
 	return result, defaultEffort, nil
-}
-
-// qoderPublicIdentity qualifies explicit model names through the shared
-// modelcatalog author-family registry. Dynamic product tiers and opaque brand
-// names retain no catalog identity; their backing model and monetary price
-// cannot be inferred from a route key.
-func qoderPublicIdentity(alias string) string {
-	return modelcatalog.QualifyPublicModelIdentity(alias)
 }

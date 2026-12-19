@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 )
 
@@ -122,7 +123,7 @@ func (h *Handler) serveProxyRecord(w http.ResponseWriter, r *http.Request, endpo
 	rec.Summary = summary
 	errProtocol := endpoint.Protocol
 	if errProtocol == "" {
-		errProtocol = protocolOpenAIResponses
+		errProtocol = string(protocol.ProtocolOpenAIResponses)
 	}
 
 	targetURL, err := buildProxyTargetURL(h.cfg.TargetURL, r.URL)

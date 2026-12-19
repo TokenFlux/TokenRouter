@@ -13,6 +13,7 @@ import (
 
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/oauthpkce"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/google"
 )
 
 // oauth.go builds OAuth authorization values and selects Antigravity Hub
@@ -34,12 +35,6 @@ const (
 	// configuration does not provide an explicit OAuth application secret override.
 	bundledOAuthClientSecret = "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"
 
-	// AuthorizeURL selects the Google consent destination used with the
-	// configured scopes and S256 challenge.
-	AuthorizeURL = "https://accounts.google.com/o/oauth2/v2/auth"
-	// TokenURL selects the OAuth endpoint used for authorization-code exchange
-	// and refresh-token requests by Client.
-	TokenURL = "https://oauth2.googleapis.com/token"
 	// UserInfoURL selects the OAuth account endpoint queried with a bearer access
 	// token by Client.
 	UserInfoURL = "https://www.googleapis.com/oauth2/v2/userinfo"
@@ -77,9 +72,6 @@ const (
 	// default endpoint tracker available to account and forwarding callers.
 	URLAvailabilityTTL = 5 * time.Minute
 
-	// antigravityProdBaseURL names the first default account-management endpoint
-	// and the ordinary free-tier forwarding route.
-	antigravityProdBaseURL = "https://cloudcode-pa.googleapis.com"
 	// antigravityDailyBaseURL names the alternate account endpoint also selected
 	// by paid or daily forwarding modes.
 	antigravityDailyBaseURL = "https://daily-cloudcode-pa.googleapis.com"
@@ -126,8 +118,8 @@ var (
 	// BaseURLs supplies account-management endpoint order and is read by
 	// forwarding selection; callers serialize any replacement with readers.
 	BaseURLs = []string{
-		antigravityProdBaseURL,  // preferred
-		antigravityDailyBaseURL, // alternate
+		google.CodeAssistBaseURL, // preferred
+		antigravityDailyBaseURL,  // alternate
 	}
 
 	// DefaultURLAvailability shares failure deadlines and last-success
@@ -411,7 +403,7 @@ func BuildAuthorizationURL(state, codeChallenge string) string {
 	params.Set("prompt", "consent")
 	params.Set("include_granted_scopes", "true")
 
-	return fmt.Sprintf("%s?%s", AuthorizeURL, params.Encode())
+	return fmt.Sprintf("%s?%s", google.OAuthAuthorizeURL, params.Encode())
 }
 
 // ConfigureIdentity selects the OAuth secret and default User-Agent version.

@@ -28,7 +28,7 @@ import (
 func ValidatePersonalAccessToken(ctx context.Context, accessToken, proxyURL, endpoint string) (*wire.PATWhoamiResponse, error) {
 	accessToken = strings.TrimSpace(accessToken)
 	if accessToken == "" {
-		return nil, infraerrors.New(http.StatusBadRequest, "OPENAI_CODEX_PAT_REQUIRED", "access token is required")
+		return nil, infraerrors.New(http.StatusBadRequest, wire.ErrCodeOpenAICodexPATRequired, "access token is required")
 	}
 	if !strings.HasPrefix(accessToken, "at-") {
 		return nil, infraerrors.New(http.StatusBadRequest, "OPENAI_CODEX_PAT_INVALID_PREFIX", "Codex personal access token must start with at-")

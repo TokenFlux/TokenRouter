@@ -36,14 +36,6 @@ const (
 	// responsesObjectTag identifies the canonical object discriminator written on
 	// buffered and streaming OpenAI Responses envelopes.
 	responsesObjectTag = "response" // canonical response envelope object value
-
-	// defaultResponseSchemaName supplies a valid schema identifier when a
-	// cross-protocol json_schema OutputFormat arrives without an explicit Name.
-	defaultResponseSchemaName = "response_schema" // fallback json_schema name
-
-	// defaultResponsesToolNameMaxBytes caps function and custom tool names when a
-	// target Dialect leaves ToolNameMaxBytes unset or zero.
-	defaultResponsesToolNameMaxBytes = 64 // standard OpenAI 64-byte tool name limit
 )
 
 var (
@@ -727,7 +719,7 @@ func deriveDeterministicID(prefix, seed string) string {
 // never collide after flattening or character replacement.
 func sanitizeResponsesToolName(raw string, maxBytes int) (string, bool) {
 	if maxBytes <= 0 {
-		maxBytes = defaultResponsesToolNameMaxBytes
+		maxBytes = ir.DefaultToolNameMaxBytes
 	}
 	if raw != "" && len(raw) <= maxBytes && validResponsesToolNamePattern.MatchString(raw) {
 		return raw, false

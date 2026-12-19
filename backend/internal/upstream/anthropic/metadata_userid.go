@@ -26,17 +26,6 @@ import (
 // writing device, account, and session identity into metadata.user_id.
 const NewMetadataFormatMinVersion = "2.1.78"
 
-// Protocol aliases keep incoming identity parsing and outgoing JSON metadata
-// encoding on the same device, account, and session representation.
-type (
-	// ParsedUserID aliases the protocol parser's device, account, and session
-	// result.
-	ParsedUserID = wire.ParsedMetadataUserID
-	// jsonUserID aliases the object encoded inside JSON-formatted metadata.user_id
-	// text.
-	jsonUserID = wire.MetadataUserID
-)
-
 // FormatMetadataUserID selects the encoded identity representation from the
 // supplied CLI version. Versions at or above the metadata threshold receive a
 // JSON object encoded as text; lower or empty versions receive the legacy
@@ -53,7 +42,7 @@ func FormatMetadataUserID(deviceID, providerUUID, sessionID, uaVersion string) s
 	// can be written in the format that request fingerprint consumers select for
 	// that client.
 	if IsNewMetadataFormatVersion(uaVersion) {
-		b, _ := json.Marshal(jsonUserID{
+		b, _ := json.Marshal(wire.MetadataUserID{
 			DeviceID:    deviceID,
 			AccountUUID: providerUUID,
 			SessionID:   sessionID,
@@ -78,8 +67,3 @@ func IsNewMetadataFormatVersion(version string) bool {
 // Claude CLI User-Agent. A trailing suffix can remain after the matched
 // components, and unmatched input returns an empty string.
 func ExtractCLIVersion(ua string) string { return clientmeta.ExtractClaudeCLIVersion(ua) }
-
-// ParseMetadataUserID delegates incoming identity parsing to the protocol
-// representation. It trims outer whitespace and returns nil when the selected
-// JSON or legacy form lacks the parser's required components.
-func ParseMetadataUserID(raw string) *ParsedUserID { return wire.ParseMetadataUserID(raw) }

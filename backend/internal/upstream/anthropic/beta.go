@@ -6,6 +6,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
+
+	wire "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 )
 
 // beta.go selects Anthropic beta headers and applies authentication-specific
@@ -31,7 +33,7 @@ var DefaultDroppedBetasSet = BuildBetaTokenSet(DroppedBetas)
 // otherwise OAuth follows Claude Code when that exact token is present.
 func GetBetaHeader(modelID string, clientBetaHeader string) string {
 	if clientBetaHeader != "" {
-		if strings.Contains(clientBetaHeader, BetaOAuth) {
+		if strings.Contains(clientBetaHeader, wire.BetaOAuth) {
 			return clientBetaHeader
 		}
 
@@ -45,7 +47,7 @@ func GetBetaHeader(modelID string, clientBetaHeader string) string {
 		// capabilities in their client order.
 		claudeCodeIdx := -1
 		for i, p := range parts {
-			if p == BetaClaudeCode {
+			if p == wire.BetaClaudeCode {
 				claudeCodeIdx = i
 				break
 			}
@@ -54,12 +56,12 @@ func GetBetaHeader(modelID string, clientBetaHeader string) string {
 		if claudeCodeIdx >= 0 {
 			newParts := make([]string, 0, len(parts)+1)
 			newParts = append(newParts, parts[:claudeCodeIdx+1]...)
-			newParts = append(newParts, BetaOAuth)
+			newParts = append(newParts, wire.BetaOAuth)
 			newParts = append(newParts, parts[claudeCodeIdx+1:]...)
 			return strings.Join(newParts, ",")
 		}
 
-		return BetaOAuth + "," + clientBetaHeader
+		return wire.BetaOAuth + "," + clientBetaHeader
 	}
 
 	// The absent-client Haiku path selects its reduced passthrough set here;
@@ -244,15 +246,15 @@ func ComputeFinalCountTokensAnthropicBeta(
 		if mimicClaudeCode {
 			// Counting combines required capabilities with client tokens before drops apply,
 			// allowing the final body sanitizer to see the same merged set sent upstream.
-			requiredBetas := append(FullClaudeCodeMimicryBetas(), BetaTokenCounting)
+			requiredBetas := append(FullClaudeCodeMimicryBetas(), wire.BetaTokenCounting)
 			return MergeAnthropicBetaDropping(requiredBetas, clientBeta, effectiveDropSet), true
 		}
 		if clientBeta == "" {
 			return CountTokensBetaHeader, true
 		}
 		beta := GetBetaHeader(modelID, clientBeta)
-		if !strings.Contains(beta, BetaTokenCounting) {
-			beta = beta + "," + BetaTokenCounting
+		if !strings.Contains(beta, wire.BetaTokenCounting) {
+			beta = beta + "," + wire.BetaTokenCounting
 		}
 		return StripBetaTokensWithSet(beta, effectiveDropSet), true
 	}

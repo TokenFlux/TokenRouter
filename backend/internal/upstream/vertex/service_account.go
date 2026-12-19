@@ -23,10 +23,10 @@ import (
 // date syntax, and body version requirements.
 
 const (
-	// DefaultLocation selects blank locations, DefaultTokenURL pins token
-	// exchange, and AnthropicVersion chooses the Claude request body dialect.
-	DefaultLocation  = "us-central1"
-	DefaultTokenURL  = "https://oauth2.googleapis.com/token"
+	// DefaultTokenURL aliases google.OAuthTokenURL for external callers
+	// migrating from upstream/vertex to protocol/google.
+	DefaultTokenURL = google.OAuthTokenURL
+	// AnthropicVersion chooses the Claude request body dialect on Vertex.
 	AnthropicVersion = "vertex-2023-10-16"
 )
 
@@ -58,7 +58,7 @@ func ParseVertexServiceAccountJSON(raw []byte) (*google.ServiceAccountKey, error
 	}
 	// Use the fixed token endpoint for every parsed credential so a supplied
 	// token_uri cannot redirect the signed assertion to another service.
-	key.TokenURI = DefaultTokenURL
+	key.TokenURI = google.OAuthTokenURL
 	return &key, nil
 }
 
@@ -86,7 +86,7 @@ func BuildVertexGeminiURL(projectID, location, model, action string, stream bool
 		return "", errors.New("vertex project_id is required")
 	}
 	if location == "" {
-		location = DefaultLocation
+		location = google.VertexDefaultLocation
 	}
 	if !vertexLocationPattern.MatchString(location) {
 		return "", fmt.Errorf("invalid vertex location: %s", location)
@@ -131,7 +131,7 @@ func BuildVertexAnthropicURL(projectID, location, model string, stream bool) (st
 		return "", errors.New("vertex project_id is required")
 	}
 	if location == "" {
-		location = DefaultLocation
+		location = google.VertexDefaultLocation
 	}
 	if !vertexLocationPattern.MatchString(location) {
 		return "", fmt.Errorf("invalid vertex location: %s", location)

@@ -23,21 +23,6 @@ import (
 // attributed following user turns, while empty ReasoningHistory preserves
 // consecutive Chat assistant messages verbatim for single-protocol Law Q2 fixed points.
 
-const (
-	// customToolInputSchemaJSON defines the {"input": "..."} wrapper schema used
-	// when a standalone Chat request encodes an unlowered custom tool.
-	customToolInputSchemaJSON = `{"type":"object","properties":{"input":{"type":"string","description":"The raw input for this tool, passed through verbatim."}},"required":["input"]}`
-
-	// toolSearchProxyName and toolSearchProxySchemaJSON define the function proxy
-	// used when a standalone Chat request encodes an unlowered tool_search tool.
-	toolSearchProxyName       = "tool_search"
-	toolSearchProxySchemaJSON = `{"type":"object","properties":{"query":{"type":"string","description":"Search query for tools or connectors to load."},"limit":{"type":"integer","description":"Maximum number of tool groups to return."}},"required":["query"]}`
-
-	// defaultChatToolNameMaxBytes bounds flattened namespace function names to
-	// OpenAI Chat Completions' 64-byte function identifier limit.
-	defaultChatToolNameMaxBytes = ir.DefaultToolNameMaxBytes
-)
-
 // partGroupOrder records a surviving part's original slice index and its wire
 // serialization group rank (0=reasoning, 1=content, 2=refusal, 3=tool_calls).
 type partGroupOrder struct {
@@ -108,7 +93,7 @@ type stageTurn struct {
 // duplicate CallIDs, and orphan tool replies report exact source paths before
 // pairAndEncodeStages resolves turn-level pairing and media relocation.
 func legalizeMessages(req *ir.Request, dialect ir.Dialect, losses *[]ir.Loss) ([]wireOutMessage, error) {
-	maxNameBytes := defaultChatToolNameMaxBytes
+	maxNameBytes := ir.DefaultToolNameMaxBytes
 	if dialect.ToolNameMaxBytes > 0 {
 		maxNameBytes = dialect.ToolNameMaxBytes
 	}
@@ -292,7 +277,7 @@ func prepareAssistantToolCall(
 		lowered = true
 
 	case ir.ToolClientSearch:
-		name = toolSearchProxyName
+		name = ir.ToolSearchProxyName
 		if strings.TrimSpace(args) == "" {
 			args = "{}"
 		}
@@ -1040,7 +1025,7 @@ func encodeAssistantStageTurn(
 // Chat role="tool" messages accept only text content, so nested tool_reference
 // items lower into text with LossToolLowered and supported image, audio, or
 // document attachments inside result.Content move into a following user message
-// with "[Tool output media for call <id>]" while leaving toolOutputMediaMarker
+// with "[Tool output media for call <id>]" while leaving ir.RelocatedToolMediaMarker
 // inside the role="tool" content and recording LossMediaRelocated. Error results
 // wrap joined text inside {"error": "...", "is_error": true}.
 func encodePairedToolReply(slot *trackedToolResultSlot, losses *[]ir.Loss) (wireOutMessage, []jsontext.Value, error) {
@@ -1132,7 +1117,7 @@ func encodePairedToolReply(slot *trackedToolResultSlot, losses *[]ir.Loss) (wire
 }
 
 // encodeToolResultContent serializes surviving tool_result text parts, adding
-// toolOutputMediaMarker when media was relocated and wrapping structured errors
+// ir.RelocatedToolMediaMarker when media was relocated and wrapping structured errors
 // inside the two-key {"error": "...", "is_error": true} envelope.
 func encodeToolResultContent(
 	textParts []trackedReqPart,
@@ -1150,9 +1135,9 @@ func encodeToolResultContent(
 		errMsg := strings.Join(errTexts, "\n")
 		if sawSupportedMedia {
 			if len(errTexts) == 0 {
-				errMsg = toolOutputMediaMarker
+				errMsg = ir.RelocatedToolMediaMarker
 			} else {
-				errMsg = errMsg + "\n" + toolOutputMediaMarker
+				errMsg = errMsg + "\n" + ir.RelocatedToolMediaMarker
 			}
 		}
 		envJSON, err := marshalDeterministic(struct {
@@ -1181,16 +1166,16 @@ func encodeToolResultContent(
 		return nil, err
 	}
 	if len(serialized) == 0 {
-		rawMarker, err := marshalDeterministic(toolOutputMediaMarker)
+		rawMarker, err := marshalDeterministic(ir.RelocatedToolMediaMarker)
 		return jsontext.Value(rawMarker), err
 	}
 	if len(serialized) == 1 && singlePlainText != nil {
-		rawJoined, err := marshalDeterministic(*singlePlainText + "\n" + toolOutputMediaMarker)
+		rawJoined, err := marshalDeterministic(*singlePlainText + "\n" + ir.RelocatedToolMediaMarker)
 		return jsontext.Value(rawJoined), err
 	}
 	markerPart, err := marshalDeterministic(wireContentPart{
 		Type: "text",
-		Text: toolOutputMediaMarker,
+		Text: ir.RelocatedToolMediaMarker,
 	})
 	if err != nil {
 		return nil, err

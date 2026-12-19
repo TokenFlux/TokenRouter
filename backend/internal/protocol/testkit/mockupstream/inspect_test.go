@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 )
 
@@ -13,10 +14,10 @@ import (
 // sets aligned prevents Endpoint.Protocol from drifting away from validator keys.
 func TestProtocolConstantsMatchTestkit(t *testing.T) {
 	for _, raw := range []string{
-		protocolAnthropicMessages,
-		protocolOpenAIResponses,
-		protocolOpenAIChatCompletions,
-		protocolGeminiGenerateContent,
+		string(protocol.ProtocolAnthropicMessages),
+		string(protocol.ProtocolOpenAIResponses),
+		string(protocol.ProtocolOpenAIChatCompletions),
+		string(protocol.ProtocolGeminiGenerateContent),
 	} {
 		parsed, ok := testkit.ParseProtocolDirName(raw)
 		require.True(t, ok, "protocol %q must be recognized by testkit", raw)
@@ -43,37 +44,37 @@ func TestIdentifyEndpoint(t *testing.T) {
 			path:      "/v1/messages",
 			query:     "beta=true",
 			wantOK:    true,
-			wantProto: protocolAnthropicMessages,
+			wantProto: string(protocol.ProtocolAnthropicMessages),
 		},
 		{
 			name:      "anthropic prefixed base",
 			path:      "/anthropic/v1/messages/",
 			wantOK:    true,
-			wantProto: protocolAnthropicMessages,
+			wantProto: string(protocol.ProtocolAnthropicMessages),
 		},
 		{
 			name:      "responses standard",
 			path:      "/v1/responses",
 			wantOK:    true,
-			wantProto: protocolOpenAIResponses,
+			wantProto: string(protocol.ProtocolOpenAIResponses),
 		},
 		{
 			name:      "responses codex alias",
 			path:      "/backend-api/codex/responses",
 			wantOK:    true,
-			wantProto: protocolOpenAIResponses,
+			wantProto: string(protocol.ProtocolOpenAIResponses),
 		},
 		{
 			name:      "chat completions",
 			path:      "/v1/chat/completions",
 			wantOK:    true,
-			wantProto: protocolOpenAIChatCompletions,
+			wantProto: string(protocol.ProtocolOpenAIChatCompletions),
 		},
 		{
 			name:       "gemini buffered",
 			path:       "/v1beta/models/gemini-2.5-flash:generateContent",
 			wantOK:     true,
-			wantProto:  protocolGeminiGenerateContent,
+			wantProto:  string(protocol.ProtocolGeminiGenerateContent),
 			wantModel:  "gemini-2.5-flash",
 			wantStream: false,
 		},
@@ -82,7 +83,7 @@ func TestIdentifyEndpoint(t *testing.T) {
 			path:       "/v1beta/models/gemini-2.5-flash:generateContent",
 			query:      "alt=sse",
 			wantOK:     true,
-			wantProto:  protocolGeminiGenerateContent,
+			wantProto:  string(protocol.ProtocolGeminiGenerateContent),
 			wantModel:  "gemini-2.5-flash",
 			wantStream: true,
 		},
@@ -90,7 +91,7 @@ func TestIdentifyEndpoint(t *testing.T) {
 			name:       "gemini streamGenerateContent",
 			path:       "/v1beta/models/gemini-2.5-pro:streamGenerateContent",
 			wantOK:     true,
-			wantProto:  protocolGeminiGenerateContent,
+			wantProto:  string(protocol.ProtocolGeminiGenerateContent),
 			wantModel:  "gemini-2.5-pro",
 			wantStream: true,
 		},
@@ -98,7 +99,7 @@ func TestIdentifyEndpoint(t *testing.T) {
 			name:       "vertex gemini stream path",
 			path:       "/v1/projects/demo/locations/us-central1/publishers/google/models/gemini-2.5-flash:streamGenerateContent",
 			wantOK:     true,
-			wantProto:  protocolGeminiGenerateContent,
+			wantProto:  string(protocol.ProtocolGeminiGenerateContent),
 			wantModel:  "gemini-2.5-flash",
 			wantStream: true,
 		},
@@ -155,28 +156,28 @@ func TestIdentifyEndpoint(t *testing.T) {
 func TestInspectRequestAcrossProtocols(t *testing.T) {
 	t.Run("turn 1 simple text without tools", func(t *testing.T) {
 		msgSummary, err := InspectRequest(
-			Endpoint{Protocol: protocolAnthropicMessages},
+			Endpoint{Protocol: string(protocol.ProtocolAnthropicMessages)},
 			[]byte(`{"model":"claude-sonnet-4-5","max_tokens":64,"messages":[{"role":"user","content":"hello"}]}`),
 		)
 		require.NoError(t, err)
 		require.Equal(t, RequestSummary{Model: "claude-sonnet-4-5", Stream: false, HasTools: false, AssistantMessages: 0, ToolResults: 0}, msgSummary)
 
 		rspSummary, err := InspectRequest(
-			Endpoint{Protocol: protocolOpenAIResponses},
+			Endpoint{Protocol: string(protocol.ProtocolOpenAIResponses)},
 			[]byte(`{"model":"gpt-5.4","input":"hello","stream":true}`),
 		)
 		require.NoError(t, err)
 		require.Equal(t, RequestSummary{Model: "gpt-5.4", Stream: true, HasTools: false, AssistantMessages: 0, ToolResults: 0}, rspSummary)
 
 		chatSummary, err := InspectRequest(
-			Endpoint{Protocol: protocolOpenAIChatCompletions},
+			Endpoint{Protocol: string(protocol.ProtocolOpenAIChatCompletions)},
 			[]byte(`{"model":"gpt-5.4","stream":true,"messages":[{"role":"system","content":"sys"},{"role":"user","content":"hello"}]}`),
 		)
 		require.NoError(t, err)
 		require.Equal(t, RequestSummary{Model: "gpt-5.4", Stream: true, HasTools: false, AssistantMessages: 0, ToolResults: 0}, chatSummary)
 
 		gemSummary, err := InspectRequest(
-			Endpoint{Protocol: protocolGeminiGenerateContent, PathModel: "gemini-2.5-flash", StreamFromPath: false},
+			Endpoint{Protocol: string(protocol.ProtocolGeminiGenerateContent), PathModel: "gemini-2.5-flash", StreamFromPath: false},
 			[]byte(`{"tools":[{"functionDeclarations":[]}],"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`),
 		)
 		require.NoError(t, err)
@@ -203,7 +204,7 @@ func TestInspectRequestAcrossProtocols(t *testing.T) {
 				]}
 			]
 		}`)
-		msgSummary, err := InspectRequest(Endpoint{Protocol: protocolAnthropicMessages}, msgBody)
+		msgSummary, err := InspectRequest(Endpoint{Protocol: string(protocol.ProtocolAnthropicMessages)}, msgBody)
 		require.NoError(t, err)
 		require.Equal(t, RequestSummary{Model: "claude-sonnet-4-5", Stream: true, HasTools: true, AssistantMessages: 1, ToolResults: 2}, msgSummary)
 
@@ -220,7 +221,7 @@ func TestInspectRequestAcrossProtocols(t *testing.T) {
 				{"type":"custom_tool_call_output","call_id":"call_2","output":"ok-b"}
 			]
 		}`)
-		rspSummary, err := InspectRequest(Endpoint{Protocol: protocolOpenAIResponses}, rspBody)
+		rspSummary, err := InspectRequest(Endpoint{Protocol: string(protocol.ProtocolOpenAIResponses)}, rspBody)
 		require.NoError(t, err)
 		require.Equal(t, RequestSummary{Model: "gpt-5.4", Stream: true, HasTools: true, AssistantMessages: 1, ToolResults: 2}, rspSummary)
 
@@ -238,7 +239,7 @@ func TestInspectRequestAcrossProtocols(t *testing.T) {
 				{"role":"function","name":"read_file","content":"ok-b"}
 			]
 		}`)
-		chatSummary, err := InspectRequest(Endpoint{Protocol: protocolOpenAIChatCompletions}, chatBody)
+		chatSummary, err := InspectRequest(Endpoint{Protocol: string(protocol.ProtocolOpenAIChatCompletions)}, chatBody)
 		require.NoError(t, err)
 		require.Equal(t, RequestSummary{Model: "deepseek-reasoner", Stream: true, HasTools: true, AssistantMessages: 1, ToolResults: 2}, chatSummary)
 
@@ -258,7 +259,7 @@ func TestInspectRequestAcrossProtocols(t *testing.T) {
 			]
 		}`)
 		gemSummary, err := InspectRequest(
-			Endpoint{Protocol: protocolGeminiGenerateContent, PathModel: "gemini-2.5-pro", StreamFromPath: true},
+			Endpoint{Protocol: string(protocol.ProtocolGeminiGenerateContent), PathModel: "gemini-2.5-pro", StreamFromPath: true},
 			gemBody,
 		)
 		require.NoError(t, err)
@@ -272,12 +273,12 @@ func TestInspectRequestAcrossProtocols(t *testing.T) {
 // keys and unrecognized protocols return descriptive errors.
 func TestInspectRequestToleratesInvalidUTF8AndRejectsDuplicateKeys(t *testing.T) {
 	invalidUTF8Body := append([]byte(`{"model":"gpt-5.4","messages":[{"role":"user","content":"bad-`), 0xff, '"', '}', ']', '}')
-	summary, err := InspectRequest(Endpoint{Protocol: protocolOpenAIChatCompletions}, invalidUTF8Body)
+	summary, err := InspectRequest(Endpoint{Protocol: string(protocol.ProtocolOpenAIChatCompletions)}, invalidUTF8Body)
 	require.NoError(t, err)
 	require.Equal(t, "gpt-5.4", summary.Model)
 
 	_, err = InspectRequest(
-		Endpoint{Protocol: protocolOpenAIChatCompletions},
+		Endpoint{Protocol: string(protocol.ProtocolOpenAIChatCompletions)},
 		[]byte(`{"model":"gpt-5.4","model":"gpt-5.4-dup","messages":[{"role":"user","content":"hi"}]}`),
 	)
 	require.Error(t, err)
@@ -306,7 +307,7 @@ func TestInspectResponsesShellAndMCPToolOutputs(t *testing.T) {
 			{"type":"mcp_tool_call_output","call_id":"mcp_1","output":"ok"}
 		]
 	}`)
-	summary, err := InspectRequest(Endpoint{Protocol: protocolOpenAIResponses}, body)
+	summary, err := InspectRequest(Endpoint{Protocol: string(protocol.ProtocolOpenAIResponses)}, body)
 	require.NoError(t, err)
 	require.Equal(t, RequestSummary{
 		Model:             "grok-4.7-fast",

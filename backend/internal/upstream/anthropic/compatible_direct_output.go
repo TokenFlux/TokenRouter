@@ -139,7 +139,7 @@ func NativeAnthropicStreaming(ctx context.Context, resp *http.Response, c *upstr
 		return NativeOutput{}, errors.New("streaming not supported")
 	}
 
-	usage := &upstream.TokenUsage{}
+	usage := &protocol.TokenUsage{}
 	var state protocol.UsageState
 
 	clientDisconnected := false

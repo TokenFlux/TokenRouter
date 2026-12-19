@@ -49,7 +49,7 @@ type CallBinding struct {
 type streamCarrierSealer struct {
 	route             Route          // active client-to-upstream conversion route
 	calls             CallMemory     // optional stateful call binding store
-	runtime           Runtime        // response-side identifier generator
+	runtime           ir.Runtime     // response-side identifier generator
 	callIDs           map[int]string // source part index -> synthesized client CallID
 	sealedCallIDs     map[int]string // closed source part index -> emitted client CallID
 	sealedUpstreamIDs map[int]string // closed source part index -> original upstream ID
@@ -68,7 +68,7 @@ type streamCarrierSealer struct {
 }
 
 // newStreamCarrierSealer constructs a per-stream sealer for route, calls, and runtime.
-func newStreamCarrierSealer(route Route, calls CallMemory, runtime Runtime) *streamCarrierSealer {
+func newStreamCarrierSealer(route Route, calls CallMemory, runtime ir.Runtime) *streamCarrierSealer {
 	return &streamCarrierSealer{
 		route:             route,
 		calls:             calls,
@@ -218,7 +218,7 @@ func openCarriers(
 // dialect. Routes with an empty ReplayScheme ignore CallMemory state for
 // count_tokens and compatibility retries, and signed bindings must match
 // dialect's ReplayScheme and account-bound ProviderID rules.
-func callBindingMatchesRoute(binding CallBinding, dialect Dialect) bool {
+func callBindingMatchesRoute(binding CallBinding, dialect ir.Dialect) bool {
 	if dialect.ReplayScheme == "" {
 		return false
 	}
@@ -510,7 +510,7 @@ func isRecalledSlot(recalledSlots map[int]map[int]bool, m, p int) bool {
 
 // tokenMatchesRoute reports whether tok may be written back as a bare wire
 // token under dialect and sameProtocol.
-func tokenMatchesRoute(tok ir.ReplayToken, dialect Dialect, sameProtocol bool) bool {
+func tokenMatchesRoute(tok ir.ReplayToken, dialect ir.Dialect, sameProtocol bool) bool {
 	if tok.Scheme == ir.SchemeUnknown {
 		return sameProtocol
 	}
@@ -519,7 +519,7 @@ func tokenMatchesRoute(tok ir.ReplayToken, dialect Dialect, sameProtocol bool) b
 
 // schemeAndProviderMatch reports whether scheme and providerID match dialect's
 // ReplayScheme and account-bound ProviderID rules.
-func schemeAndProviderMatch(scheme string, providerID int64, dialect Dialect) bool {
+func schemeAndProviderMatch(scheme string, providerID int64, dialect ir.Dialect) bool {
 	if scheme == "" || dialect.ReplayScheme == "" || scheme != dialect.ReplayScheme {
 		return false
 	}
@@ -531,7 +531,7 @@ func schemeAndProviderMatch(scheme string, providerID int64, dialect Dialect) bo
 
 // tagUpstreamResponseTokens stamps dialect.ReplayScheme and account-bound
 // ProviderID onto bare upstream reasoning, text, and tool-call tokens in resp.
-func tagUpstreamResponseTokens(resp *ir.Response, dialect Dialect) {
+func tagUpstreamResponseTokens(resp *ir.Response, dialect ir.Dialect) {
 	if resp == nil {
 		return
 	}
@@ -542,7 +542,7 @@ func tagUpstreamResponseTokens(resp *ir.Response, dialect Dialect) {
 
 // tagUpstreamEventTokens stamps dialect.ReplayScheme and account-bound
 // ProviderID onto bare upstream tokens inside events.
-func tagUpstreamEventTokens(events []ir.Event, dialect Dialect) {
+func tagUpstreamEventTokens(events []ir.Event, dialect ir.Dialect) {
 	for i := range events {
 		if events[i].Part != nil {
 			tagPartUpstreamTokens(events[i].Part, dialect)
@@ -551,7 +551,7 @@ func tagUpstreamEventTokens(events []ir.Event, dialect Dialect) {
 }
 
 // tagPartUpstreamTokens stamps dialect.ReplayScheme and ProviderID onto p's tokens.
-func tagPartUpstreamTokens(p *ir.Part, dialect Dialect) {
+func tagPartUpstreamTokens(p *ir.Part, dialect ir.Dialect) {
 	pid := int64(0)
 	if ir.IsAccountBoundScheme(dialect.ReplayScheme) && dialect.ProviderID > 0 {
 		pid = dialect.ProviderID
@@ -627,7 +627,7 @@ func sealResponseCarriers(
 	resp *ir.Response,
 	route Route,
 	calls CallMemory,
-	runtime Runtime,
+	runtime ir.Runtime,
 	losses *[]ir.Loss,
 ) ([]int, error) {
 	if resp == nil {
@@ -1093,7 +1093,7 @@ func rememberResponseCall(
 	call *ir.ToolCall,
 	route Route,
 	calls CallMemory,
-	runtime Runtime,
+	runtime ir.Runtime,
 	seq int,
 	pPath string,
 	losses *[]ir.Loss,
@@ -1114,7 +1114,7 @@ func rememberResponseCall(
 }
 
 // recordCallBinding stores call's upstream ID and optional call-bound token in calls.
-func recordCallBinding(calls CallMemory, call *ir.ToolCall, origUpstreamID string, dialect Dialect) {
+func recordCallBinding(calls CallMemory, call *ir.ToolCall, origUpstreamID string, dialect ir.Dialect) {
 	var tokCopy *ir.ReplayToken
 	if call.Token != nil && call.Token.Data != "" && ir.IsCarrierScheme(dialect.ReplayScheme) {
 		pid := int64(0)

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
+	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
@@ -168,7 +169,7 @@ func NewWSConn(id string, _ int64, ws openai.WSClientConn, handshakeHeaders http
 
 		ws: ws,
 
-		handshakeHeaders: cloneHeader(handshakeHeaders),
+		handshakeHeaders: upstream.CloneHeader(handshakeHeaders),
 
 		compatibility: wsConnCompatibility{tlsProfileKey: openAIWSTLSProfileKey(profile, profileKey)},
 
@@ -199,7 +200,7 @@ func openAIWSTLSProfileKey(profile *tlsfingerprint.Profile, profileKey string) s
 // stable while acquisition/prewarm consumes the clone.
 func CloneWSAcquireRequest(req WSAcquireRequest) WSAcquireRequest {
 	copied := req
-	copied.Headers = cloneHeader(req.Headers)
+	copied.Headers = upstream.CloneHeader(req.Headers)
 	copied.WSURL = stringsTrim(req.WSURL)
 	copied.ProxyURL = stringsTrim(req.ProxyURL)
 	copied.PreferredConnID = stringsTrim(req.PreferredConnID)
@@ -263,11 +264,11 @@ func normalizeOpenAIWSHandshakeCompatibility(provider *WSPoolProvider, headers h
 		betaFeatures: normalizeOpenAIWSBetaFeatures(headers),
 	}
 	mode := activeCodexFingerprintMode(provider)
-	if mode == codexFingerprintOff {
+	if mode == protocolopenai.CodexFingerprintOff {
 		return key
 	}
 	key.codexInstallationID = normalizeOpenAIWSStableIdentityHeader(headers, "x-codex-installation-id")
-	if mode == codexFingerprintDevice {
+	if mode == protocolopenai.CodexFingerprintDevice {
 		return key
 	}
 	key.sessionIDHyphen = normalizeOpenAIWSStableIdentityHeader(headers, "session-id")
@@ -300,7 +301,7 @@ func normalizeOpenAIWSStableIdentityHeader(headers http.Header, name string) str
 // identity or force prewarm result disposal. Actual hard compatibility is
 // represented by wsCompatibilityForRequest separately.
 func normalizeOpenAIWSRoutingAffinity(headers http.Header) string {
-	canonicalName := http.CanonicalHeaderKey(openAICodexRoutingHintHeader)
+	canonicalName := http.CanonicalHeaderKey(protocolopenai.CodexRoutingHintHeader)
 	if values, ok := headers[canonicalName]; ok {
 		for _, value := range values {
 			if value = strings.TrimSpace(value); value != "" {
@@ -311,7 +312,7 @@ func normalizeOpenAIWSRoutingAffinity(headers http.Header) string {
 
 	variantNames := make([]string, 0)
 	for name := range headers {
-		if name != canonicalName && strings.EqualFold(strings.TrimSpace(name), openAICodexRoutingHintHeader) {
+		if name != canonicalName && strings.EqualFold(strings.TrimSpace(name), protocolopenai.CodexRoutingHintHeader) {
 			variantNames = append(variantNames, name)
 		}
 	}
@@ -325,12 +326,6 @@ func normalizeOpenAIWSRoutingAffinity(headers http.Header) string {
 	}
 	return ""
 }
-
-// cloneHeader delegates independent header map/value-slice copying, returning
-// nil for nil input and writable empty storage for an empty nonnil map. Empty
-// supplied value slices remain as keys with nil values. The upstream helper
-// defines those representation details for handshake and request snapshots.
-func cloneHeader(src http.Header) http.Header { return upstream.CloneHeader(src) }
 
 // closeOpenAIWSConns closes each nonnil connection after callers release
 // provider locking. Empty lists are ignored. Connection close-once latches
@@ -360,7 +355,7 @@ func stringsTrim(value string) string {
 // fuller identity tuple.
 func activeCodexFingerprintMode(provider *WSPoolProvider) codexFingerprintMode {
 	if provider == nil || provider.FingerprintMode == "" {
-		return codexFingerprintOff
+		return protocolopenai.CodexFingerprintOff
 	}
 	return provider.FingerprintMode
 }

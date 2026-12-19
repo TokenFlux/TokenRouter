@@ -16,6 +16,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -113,13 +114,13 @@ func newTestGeminiExchange(t *testing.T, clientProto protocol.ProtocolID, stream
 		Route: convert.Route{
 			Client:   clientProto,
 			Upstream: protocol.ProtocolGeminiGenerateContent,
-			Dialect: convert.Dialect{
+			Dialect: ir.Dialect{
 				ReplayScheme:     "gemini",
-				SchemaDialect:    convert.SchemaGemini,
-				PlaceholderToken: "skip_thought_signature_validator",
+				SchemaDialect:    ir.SchemaGemini,
+				PlaceholderToken: protocol.DummyThoughtSignature,
 			},
 		},
-		Runtime: convert.DefaultRuntime(),
+		Runtime: ir.DefaultRuntime(),
 	})
 	require.NoError(t, err)
 	return ex

@@ -157,8 +157,8 @@ func RecoverClaudeIR(
 		// Try thinking-only removal ahead of tool-block downgrading so structured
 		// functionCall and functionResponse turns survive whenever possible.
 		stages := []struct {
-			name   string                                                                     // diagnostic recovery stage label
-			mutate func(*ir.Request, *convert.Dialect, *convert.ReencodeEditor) (bool, error) // detached IR mutation stage
+			name   string                                                                // diagnostic recovery stage label
+			mutate func(*ir.Request, *ir.Dialect, *convert.ReencodeEditor) (bool, error) // detached IR mutation stage
 		}{
 			{name: "thinking-only", mutate: stripIRThinkingForClaudeRecovery},
 			{name: "thinking+tools", mutate: stripIRThinkingAndToolsForClaudeRecovery},
@@ -281,7 +281,7 @@ func RecoverClaudeIR(
 				})
 			}
 
-			reencodedBudget, budgetLosses, changed, txErr := input.Exchange.ReencodeUpstreamLosses(func(req *ir.Request, dialect *convert.Dialect, _ *convert.ReencodeEditor) (bool, error) {
+			reencodedBudget, budgetLosses, changed, txErr := input.Exchange.ReencodeUpstreamLosses(func(req *ir.Request, dialect *ir.Dialect, _ *convert.ReencodeEditor) (bool, error) {
 				return applyIRBudgetRectification(req, dialect, options.BudgetTokens, options.MinMaxTokens, options.MaxTokens), nil
 			})
 			if txErr == nil && changed && options.Retry != nil && upstream.TakeRepair(ctx, upstream.RepairThinkingBudget) {
@@ -338,7 +338,7 @@ func RecoverClaudeIR(
 // ir.Loss entries while keeping source part coordinates aligned through edit.
 // Messages emptied by reasoning removal receive a synthetic "(content removed)"
 // placeholder part.
-func stripIRThinkingForClaudeRecovery(req *ir.Request, _ *convert.Dialect, edit *convert.ReencodeEditor) (bool, error) {
+func stripIRThinkingForClaudeRecovery(req *ir.Request, _ *ir.Dialect, edit *convert.ReencodeEditor) (bool, error) {
 	if req == nil {
 		return false, nil
 	}
@@ -430,7 +430,7 @@ func stripIRThinkingForClaudeRecovery(req *ir.Request, _ *convert.Dialect, edit 
 // recovery-stage ir.Loss entries while keeping source part coordinates aligned
 // through edit. Dedicated RoleTool messages convert to RoleUser while retaining
 // embedded media attachments.
-func stripIRThinkingAndToolsForClaudeRecovery(req *ir.Request, _ *convert.Dialect, edit *convert.ReencodeEditor) (bool, error) {
+func stripIRThinkingAndToolsForClaudeRecovery(req *ir.Request, _ *ir.Dialect, edit *convert.ReencodeEditor) (bool, error) {
 	if req == nil {
 		return false, nil
 	}
@@ -630,7 +630,7 @@ func formatDowngradedIRToolResult(res *ir.ToolResult) string {
 // budgets, and adaptive thinking requests return false without mutating req or dialect.
 func applyIRBudgetRectification(
 	req *ir.Request,
-	dialect *convert.Dialect,
+	dialect *ir.Dialect,
 	budgetTokens, minMaxTokens, maxTokens int,
 ) bool {
 	if req == nil || dialect == nil || budgetTokens <= 0 {

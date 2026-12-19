@@ -101,14 +101,14 @@ func newTestResponsesToAnthropicExchange(t testing.TB, clientBody []byte) *conve
 		Route: convert.Route{
 			Client:   protocol.ProtocolOpenAIResponses,
 			Upstream: protocol.ProtocolAnthropicMessages,
-			Dialect: convert.Dialect{
-				Tools:            convert.ToolSupportFunction,
+			Dialect: ir.Dialect{
+				Tools:            ir.ToolSupportFunction,
 				ToolNameMaxBytes: 128,
 				ReplayScheme:     "anthropic",
 			},
 		},
 		ClientModel: "gpt-5",
-		Runtime:     convert.DefaultRuntime(),
+		Runtime:     ir.DefaultRuntime(),
 	})
 	require.NoError(t, err)
 	_, err = ex.UpstreamRequest()
@@ -478,13 +478,13 @@ func TestReadConvertedStreaming_ClientDisconnectThenUpstreamReadErrorPreservesRe
 			Route: convert.Route{
 				Client:   protocol.ProtocolOpenAIChatCompletions,
 				Upstream: protocol.ProtocolAnthropicMessages,
-				Dialect: convert.Dialect{
+				Dialect: ir.Dialect{
 					Name:         "anthropic",
 					ReplayScheme: ir.SchemeAnthropic,
 				},
 			},
 			ClientModel: "gpt-5",
-			Runtime:     convert.DefaultRuntime(),
+			Runtime:     ir.DefaultRuntime(),
 		})
 		require.NoError(t, err)
 		_, err = ex.UpstreamRequest()

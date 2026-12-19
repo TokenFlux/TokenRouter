@@ -21,11 +21,20 @@ import (
 // nonzero Chat counts so stream accumulators, buffered readers, and prompt-cache
 // helpers share consistent typed observations.
 
-// Text protocol values select the wire format expected by text exchange adapters
-// and keep endpoint labels consistent across their shared protocol request types.
+// Text protocol values, Codex headers, and fingerprint modes stay consistent
+// across protocol exchange adapters, gateway routing, and WebSocket pools.
 const (
 	TextProtocolChatCompletions TextProtocol = "chat_completions" // Chat-compatible text endpoint
 	TextProtocolResponses       TextProtocol = "responses"        // Responses text endpoint
+
+	// Codex routing and continuation headers exchanged on HTTP and WebSocket turns.
+	CodexTurnStateHeader   = "x-codex-turn-state"   // opaque continuation state header
+	CodexRoutingHintHeader = "x-codex-routing-hint" // advisory model/tier routing hint header
+
+	// Codex fingerprint modes shared between provider configuration and WebSocket
+	// pool identity preparation.
+	CodexFingerprintOff    = "off"    // disable stable installation identity
+	CodexFingerprintDevice = "device" // bind installation device identity
 )
 
 // ResponsesContentPart represents supported text, image, and file parts in

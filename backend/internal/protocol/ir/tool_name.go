@@ -21,6 +21,34 @@ const (
 	// when a caller omits a positive maxBytes limit.
 	DefaultToolNameMaxBytes = 64
 
+	// DefaultMessagesToolNameMaxBytes is the 128-byte tool identifier ceiling
+	// enforced by Anthropic Messages endpoints when Dialect leaves it unset.
+	DefaultMessagesToolNameMaxBytes = 128
+
+	// ToolSearchProxyName is the reserved synthetic function name emitted when
+	// lowering client tool_search declarations onto function-only upstreams.
+	ToolSearchProxyName = "tool_search"
+
+	// CustomToolInputSchemaJSON is the {"input": "..."} wrapper schema attached
+	// to lowered freeform custom tools across codecs and conversion passes.
+	CustomToolInputSchemaJSON = `{"type":"object","properties":{"input":{"type":"string","description":"The raw input for this tool, passed through verbatim."}},"required":["input"]}`
+
+	// ToolSearchProxySchemaJSON is the JSON Schema parameter object attached to
+	// lowered client tool_search proxy functions across codecs and conversion passes.
+	ToolSearchProxySchemaJSON = `{"type":"object","properties":{"query":{"type":"string","description":"Search query for tools or connectors to load."},"limit":{"type":"integer","description":"Maximum number of tool groups to return."}},"required":["query"]}`
+
+	// EmptyObjectSchemaJSON is the default JSON Schema object emitted when a
+	// cross-protocol function tool omits input parameters.
+	EmptyObjectSchemaJSON = `{"type":"object","properties":{}}`
+
+	// DefaultResponseSchemaName supplies a valid schema identifier when a
+	// cross-protocol json_schema output format omits an explicit name.
+	DefaultResponseSchemaName = "response_schema"
+
+	// RelocatedToolMediaMarker is the synthetic placeholder written inside
+	// role="tool" results when media attachments relocate to a following user turn.
+	RelocatedToolMediaMarker = "[Tool output media moved to the following user message]"
+
 	// toolNameNamespaceSeparator joins non-default namespaces with child tool
 	// names and precedes the deterministic eight-hex truncation digest.
 	toolNameNamespaceSeparator = "__"

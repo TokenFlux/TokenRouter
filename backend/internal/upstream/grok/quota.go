@@ -90,7 +90,7 @@ func IsGrokFreeRolling24hTokenLimit(limit int64) bool {
 // headers. Nil or headerless input returns nil, even for status 429; use
 // ObserveQuotaHeaders or ParseQuotaObservation when a status-only observation
 // needs to be retained.
-func ParseQuotaHeaders(headers http.Header, statusCode int) *QuotaSnapshot {
+func ParseQuotaHeaders(headers http.Header, statusCode int) *usageview.QuotaSnapshot {
 	return parseQuotaHeaders(headers, statusCode, "", false)
 }
 
@@ -98,7 +98,7 @@ func ParseQuotaHeaders(headers http.Header, statusCode int) *QuotaSnapshot {
 // are absent. A trimmed active_probe source stamps LastProbeAt; header
 // evidence separately stamps LastHeadersSeenAt, allowing consumers to
 // distinguish a probe attempt from usable quota data.
-func ObserveQuotaHeaders(headers http.Header, statusCode int, source string) *QuotaSnapshot {
+func ObserveQuotaHeaders(headers http.Header, statusCode int, source string) *usageview.QuotaSnapshot {
 	return parseQuotaHeaders(headers, statusCode, source, true)
 }
 
@@ -113,12 +113,12 @@ func ObserveQuotaHeaders(headers http.Header, statusCode int, source string) *Qu
 // still record header presence. UpdatedAt is the current UTC time,
 // LastProbeAt depends on the active_probe source, and LastHeadersSeenAt is
 // set only when this evidence check succeeds.
-func parseQuotaHeaders(headers http.Header, statusCode int, source string, keepEmpty bool) *QuotaSnapshot {
+func parseQuotaHeaders(headers http.Header, statusCode int, source string, keepEmpty bool) *usageview.QuotaSnapshot {
 	if headers == nil && !keepEmpty {
 		return nil
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	snapshot := &QuotaSnapshot{
+	snapshot := &usageview.QuotaSnapshot{
 		Requests: parseQuotaWindow(headers, "requests"),
 
 		Tokens: parseQuotaWindow(headers, "tokens"),
@@ -188,7 +188,7 @@ func parseQuotaHeaders(headers http.Header, statusCode int, source string, keepE
 // reset receives Unix seconds and UTC RFC3339 text. parseQuotaHeaders can
 // still retain unparsable source text in its raw header map when this helper
 // returns no window.
-func parseQuotaWindow(headers http.Header, dimension string) *QuotaWindow {
+func parseQuotaWindow(headers http.Header, dimension string) *usageview.QuotaWindow {
 	limitHeader := firstHeader(headers,
 		"x-ratelimit-limit-"+dimension,
 		"x-rate-limit-limit-"+dimension,
@@ -201,7 +201,7 @@ func parseQuotaWindow(headers http.Header, dimension string) *QuotaWindow {
 		"x-ratelimit-reset-"+dimension,
 		"x-rate-limit-reset-"+dimension,
 	)
-	window := &QuotaWindow{
+	window := &usageview.QuotaWindow{
 		Limit:     parseInt64Ptr(limitHeader),
 		Remaining: parseInt64Ptr(remainingHeader),
 	}
@@ -316,12 +316,12 @@ func firstHeader(headers http.Header, names ...string) string {
 // a headerless 429. The supplied now stamps that special snapshot only;
 // recognized-header parsing uses its own wall clock, and other headerless
 // statuses return nil.
-func ParseQuotaObservation(headers http.Header, status int, now time.Time) *QuotaSnapshot {
+func ParseQuotaObservation(headers http.Header, status int, now time.Time) *usageview.QuotaSnapshot {
 	snapshot := ParseQuotaHeaders(headers, status)
 	// A headerless 429 still records exhaustion status at the caller's observation
 	// time, allowing health consumers to process throttling when window headers are absent.
 	if snapshot == nil && status == http.StatusTooManyRequests {
-		return &QuotaSnapshot{StatusCode: status, UpdatedAt: now.UTC().Format(time.RFC3339)}
+		return &usageview.QuotaSnapshot{StatusCode: status, UpdatedAt: now.UTC().Format(time.RFC3339)}
 	}
 	return snapshot
 }

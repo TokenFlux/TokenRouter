@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
@@ -374,7 +375,7 @@ func (d *openAIWSFirstDialBlockingCaptureDialer) Dial(
 	d.mu.Lock()
 	d.dialCount++
 	dialNumber := d.dialCount
-	d.headers = append(d.headers, cloneHeader(headers))
+	d.headers = append(d.headers, upstream.CloneHeader(headers))
 	d.mu.Unlock()
 	if dialNumber == 1 {
 		close(d.firstStarted)

@@ -415,8 +415,8 @@ func cleanAntigravitySchemaField(container map[string]any, targetKey string, can
 		return removedAlias
 	}
 
-	DeepCleanUndefined(selected)
-	cleaned := CleanJSONSchema(selected)
+	gemini.DeepCleanUndefined(selected)
+	cleaned := gemini.CleanJSONSchema(selected)
 	// Remove every candidate alias before writing targetKey so v1internal
 	// never receives both parameters and parametersJsonSchema simultaneously.
 	for _, key := range candidateKeys {
@@ -425,15 +425,3 @@ func cleanAntigravitySchemaField(container map[string]any, targetKey string, can
 	container[targetKey] = cleaned
 	return true
 }
-
-// CleanJSONSchema delegates recursive schema adaptation to protocol/gemini and
-// returns the mutated schema map. Schema and nested maps can be mutated, so
-// callers copy mutable schema data shared with other requests before cleanup.
-func CleanJSONSchema(schema map[string]any) map[string]any { return gemini.CleanJSONSchema(schema) }
-
-// DeepCleanUndefined delegates recursive undefined-field removal to
-// protocol/gemini. Object maps within value can be mutated, so callers isolate
-// mutable schema data they share with other requests before applying cleanup.
-// The input needs acyclic ordinary maps and arrays because recursive traversal
-// has no cycle guard.
-func DeepCleanUndefined(value any) { gemini.DeepCleanUndefined(value) }

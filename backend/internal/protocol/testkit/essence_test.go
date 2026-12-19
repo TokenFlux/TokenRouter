@@ -375,7 +375,7 @@ func TestVerifyEssenceRelocatedToolMediaMarkerAndOutputDescription(t *testing.T)
 					Result: &ir.EssenceToolResult{
 						CallID: "c1",
 						Content: []ir.EssencePart{
-							{Kind: ir.PartText, Text: "Captured chart.\n" + relocatedToolMediaMarker},
+							{Kind: ir.PartText, Text: "Captured chart.\n" + ir.RelocatedToolMediaMarker},
 						},
 					},
 				}},
@@ -394,7 +394,7 @@ func TestVerifyEssenceRelocatedToolMediaMarkerAndOutputDescription(t *testing.T)
 					Result: &ir.EssenceToolResult{
 						CallID: "c2",
 						Content: []ir.EssencePart{
-							{Kind: ir.PartText, Text: relocatedToolMediaMarker},
+							{Kind: ir.PartText, Text: ir.RelocatedToolMediaMarker},
 						},
 					},
 				}},

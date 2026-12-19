@@ -17,6 +17,7 @@ import (
 
 	logger "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -64,7 +65,7 @@ type StreamOptions struct {
 // StreamResult retains normalized usage and
 // downstream disconnect state.
 type StreamResult struct {
-	Usage *upstream.TokenUsage // collected normalized token counters
+	Usage *protocol.TokenUsage // collected normalized token counters
 
 	ClientDisconnect bool // observed downstream write failure
 }
@@ -105,7 +106,7 @@ func StreamResponse(
 		c.Header("x-request-id", v)
 	}
 
-	usage := &upstream.TokenUsage{}
+	usage := &protocol.TokenUsage{}
 
 	clientDisconnected := false
 

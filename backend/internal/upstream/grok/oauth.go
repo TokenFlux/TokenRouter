@@ -91,10 +91,6 @@ type RuntimeSanityReport struct {
 	ProxyPolicy           string             `json:"proxy_policy"`            // fixed proxy diagnostic description
 }
 
-// AuthorizationInput aliases parsed authorization code and state information
-// used by provider authorization.
-type AuthorizationInput = wiregrok.AuthorizationInput
-
 // TokenResponse aliases the xAI OAuth token fields used by credential
 // exchange callers.
 type TokenResponse = wiregrok.TokenResponse
@@ -512,16 +508,16 @@ func BuildAuthorizationURL(state, codeChallenge, redirectURI, nonce string) (str
 // than silently treating a missing state as an ordinary bare code. Parsing
 // itself verifies no state, code validity, redirect destination, or session
 // ownership.
-func ParseAuthorizationInput(raw string) AuthorizationInput {
+func ParseAuthorizationInput(raw string) wiregrok.AuthorizationInput {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return AuthorizationInput{}
+		return wiregrok.AuthorizationInput{}
 	}
 
 	if parsed, err := url.Parse(trimmed); err == nil && parsed != nil {
 		values := parsed.Query()
 		if code := strings.TrimSpace(values.Get("code")); code != "" {
-			return AuthorizationInput{
+			return wiregrok.AuthorizationInput{
 				Code:          code,
 				State:         strings.TrimSpace(values.Get("state")),
 				RequiresState: true,
@@ -533,7 +529,7 @@ func ParseAuthorizationInput(raw string) AuthorizationInput {
 	if strings.Contains(queryCandidate, "=") {
 		if values, err := url.ParseQuery(queryCandidate); err == nil {
 			if code := strings.TrimSpace(values.Get("code")); code != "" {
-				return AuthorizationInput{
+				return wiregrok.AuthorizationInput{
 					Code:          code,
 					State:         strings.TrimSpace(values.Get("state")),
 					RequiresState: true,
@@ -542,7 +538,7 @@ func ParseAuthorizationInput(raw string) AuthorizationInput {
 		}
 	}
 
-	return AuthorizationInput{Code: trimmed}
+	return wiregrok.AuthorizationInput{Code: trimmed}
 }
 
 // BuildResponsesURLWithValidator appends /responses after selecting and

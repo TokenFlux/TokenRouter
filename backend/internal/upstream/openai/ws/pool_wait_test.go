@@ -195,7 +195,7 @@ func TestWSPoolCloseWakesEveryWaiter(t *testing.T) {
 		pool.Close()
 		synctest.Wait()
 		for _, result := range []<-chan wsAcquireTestResult{ordinary, required, incompatible} {
-			require.ErrorIs(t, (<-result).err, errOpenAIWSConnClosed)
+			require.ErrorIs(t, (<-result).err, openai.ErrWSConnClosed)
 		}
 		_, waiters, _ := pool.ProviderPoolLoad(req.Provider.ID)
 		require.Zero(t, waiters)

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // TestMapJWTSubscriptionTierNumber enumerates the locally mapped numeric
@@ -82,55 +84,55 @@ func TestCanonicalGrokPlanUsesOnlyGrok45ResponsesWindow(t *testing.T) {
 	require.Empty(t, CanonicalGrokPlan(&zero, "", nil))
 	require.Equal(t, "free", CanonicalGrokPlan(&zero, "free", nil))
 
-	require.Equal(t, "supergrok_heavy", CanonicalGrokPlan(&zero, "SuperGrokPro", &QuotaSnapshot{
+	require.Equal(t, "supergrok_heavy", CanonicalGrokPlan(&zero, "SuperGrokPro", &usageview.QuotaSnapshot{
 		Model: "grok-4.5",
 
-		Requests: &QuotaWindow{Limit: &heavyReq},
+		Requests: &usageview.QuotaWindow{Limit: &heavyReq},
 
-		Tokens: &QuotaWindow{Limit: &heavyTok},
+		Tokens: &usageview.QuotaWindow{Limit: &heavyTok},
 
 		LastHeadersSeenAt: fresh,
 	}))
-	require.Equal(t, "supergrok", CanonicalGrokPlan(&zero, "SuperGrokPro", &QuotaSnapshot{
+	require.Equal(t, "supergrok", CanonicalGrokPlan(&zero, "SuperGrokPro", &usageview.QuotaSnapshot{
 		Model: "grok-4.6",
 
-		Requests: &QuotaWindow{Limit: &heavyReq},
+		Requests: &usageview.QuotaWindow{Limit: &heavyReq},
 
-		Tokens: &QuotaWindow{Limit: &heavyTok},
+		Tokens: &usageview.QuotaWindow{Limit: &heavyTok},
 
 		LastHeadersSeenAt: fresh,
 	}))
-	require.Equal(t, "supergrok", CanonicalGrokPlan(&zero, "SuperGrokPro", &QuotaSnapshot{
-		Requests:          &QuotaWindow{Limit: &heavyReq},
-		Tokens:            &QuotaWindow{Limit: &heavyTok},
+	require.Equal(t, "supergrok", CanonicalGrokPlan(&zero, "SuperGrokPro", &usageview.QuotaSnapshot{
+		Requests:          &usageview.QuotaWindow{Limit: &heavyReq},
+		Tokens:            &usageview.QuotaWindow{Limit: &heavyTok},
 		LastHeadersSeenAt: fresh,
 	}))
-	require.Equal(t, "supergrok", CanonicalGrokPlan(&zero, "SuperGrokPro", &QuotaSnapshot{
+	require.Equal(t, "supergrok", CanonicalGrokPlan(&zero, "SuperGrokPro", &usageview.QuotaSnapshot{
 		Model: "grok-4.5",
 
-		Requests: &QuotaWindow{Limit: &superReq},
+		Requests: &usageview.QuotaWindow{Limit: &superReq},
 
-		Tokens: &QuotaWindow{Limit: &superTok},
+		Tokens: &usageview.QuotaWindow{Limit: &superTok},
 
 		LastHeadersSeenAt: fresh,
 	}))
-	require.Equal(t, "supergrok", CanonicalGrokPlan(&zero, "SuperGrokPro", &QuotaSnapshot{
+	require.Equal(t, "supergrok", CanonicalGrokPlan(&zero, "SuperGrokPro", &usageview.QuotaSnapshot{
 		Model:             "grok-4.5",
-		Requests:          &QuotaWindow{Limit: &heavyReq},
+		Requests:          &usageview.QuotaWindow{Limit: &heavyReq},
 		LastHeadersSeenAt: stale,
 	}))
-	require.Equal(t, "supergrok_heavy", CanonicalGrokPlan(&zero, "SuperGrokPro", &QuotaSnapshot{
+	require.Equal(t, "supergrok_heavy", CanonicalGrokPlan(&zero, "SuperGrokPro", &usageview.QuotaSnapshot{
 		Model: "grok-4.6",
 
-		Requests: &QuotaWindow{Limit: &superReq},
+		Requests: &usageview.QuotaWindow{Limit: &superReq},
 
 		PlanFrom45Responses: "supergrok_heavy",
 
 		PlanFrom45ResponsesAt: fresh,
 	}))
-	require.Equal(t, "free", CanonicalGrokPlan(&zero, "free", &QuotaSnapshot{
+	require.Equal(t, "free", CanonicalGrokPlan(&zero, "free", &usageview.QuotaSnapshot{
 		Model:             "grok-4.5",
-		Requests:          &QuotaWindow{Limit: &heavyReq},
+		Requests:          &usageview.QuotaWindow{Limit: &heavyReq},
 		LastHeadersSeenAt: fresh,
 	}))
 	heavyCents := float64(SuperGrokHeavyLimitCents)
@@ -145,17 +147,17 @@ func TestApplyGrok45ResponsesPlanSignalCarriesHint(t *testing.T) {
 
 	heavyReq := int64(8300)
 	fresh := time.Now().UTC().Format(time.RFC3339)
-	prev := &QuotaSnapshot{
+	prev := &usageview.QuotaSnapshot{
 		Model:             "grok-4.5",
-		Requests:          &QuotaWindow{Limit: &heavyReq},
+		Requests:          &usageview.QuotaWindow{Limit: &heavyReq},
 		LastHeadersSeenAt: fresh,
 	}
 	ApplyGrok45ResponsesPlanSignal(prev, nil)
 	require.Equal(t, "supergrok_heavy", prev.PlanFrom45Responses)
 
-	next := &QuotaSnapshot{
+	next := &usageview.QuotaSnapshot{
 		Model:             "grok-4.6",
-		Requests:          &QuotaWindow{Limit: int64Ptr(100)},
+		Requests:          &usageview.QuotaWindow{Limit: int64Ptr(100)},
 		LastHeadersSeenAt: fresh,
 	}
 	ApplyGrok45ResponsesPlanSignal(next, prev)

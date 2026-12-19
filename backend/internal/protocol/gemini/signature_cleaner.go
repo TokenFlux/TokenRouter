@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
 // signature_cleaner.go repairs missing functionCall thought signatures and
@@ -31,14 +33,9 @@ import (
 // These fallback literals supply compatibility placeholders when repairing
 // unsigned tool calls or stripping bare foreign thought blocks on replay.
 const (
-	// DummyThoughtSignature is the Gemini compatibility sentinel used to bypass
-	// upstream thoughtSignature validation when replaying unsigned or cross-account
-	// history parts.
-	DummyThoughtSignature = "skip_thought_signature_validator"
-
-	// bareRemovedThoughtPlaceholder fills a model turn whose parts array becomes
-	// empty after stripping bare foreign thought blocks for Antigravity Claude.
-	bareRemovedThoughtPlaceholder = "(assistant content removed)" // fallback model text preventing empty parts arrays
+	// DummyThoughtSignature aliases protocol.DummyThoughtSignature for callers
+	// migrating from protocol/gemini to protocol.
+	DummyThoughtSignature = protocol.DummyThoughtSignature
 )
 
 // CleanNativeThoughtSignatures replaces every exact thoughtSignature field
@@ -338,7 +335,7 @@ func cleanBareThoughtSignaturesInRequestMap(reqMap map[string]any, placeholder, 
 // cleanBareThoughtSignaturesInContents rewrites bare part signatures across
 // contents in place and reports whether any part changed or any bare thought
 // block was downgraded under an empty placeholder. Emptied signature-only parts
-// drop from their turn, and emptied model turns receive bareRemovedThoughtPlaceholder.
+// drop from their turn, and emptied model turns receive protocol.RemovedAssistantPlaceholderText.
 func cleanBareThoughtSignaturesInContents(contents []any, placeholder, skipPrefix string) (bool, bool) {
 	changed := false
 	downgradedThinking := false
@@ -397,7 +394,7 @@ func cleanBareThoughtSignaturesInContents(contents []any, placeholder, skipPrefi
 		}
 		changed = true
 		if len(kept) == 0 && role == "model" {
-			kept = []any{map[string]any{"text": bareRemovedThoughtPlaceholder}}
+			kept = []any{map[string]any{"text": protocol.RemovedAssistantPlaceholderText}}
 		}
 		turnMap["parts"] = kept
 	}

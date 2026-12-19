@@ -355,7 +355,7 @@ func (m BodyCodec) PatchGrokResponsesBody(body []byte, upstreamModel string) ([]
 func (m BodyCodec) PatchGrokResponsesBodyWithToolMap(
 	body []byte,
 	upstreamModel string,
-	dialect convert.Dialect,
+	dialect ir.Dialect,
 ) ([]byte, *convert.ToolMap, []ir.Loss, error) {
 	if !json.Valid(body) {
 		return nil, nil, nil, fmt.Errorf("invalid json request body")

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
@@ -312,7 +313,7 @@ func (s *ResponsesToolStream) handleOutputItemAdded(
 
 	default:
 		trimmedNS := strings.TrimSpace(ns)
-		if trimmedNS == "" || trimmedNS == defaultFunctionsNamespace {
+		if trimmedNS == "" || trimmedNS == ir.DefaultFunctionsNamespace {
 			if pair, ok := s.tools.LookupNamespaceTool(name); ok {
 				updatedItem, itemChanged := applyRestoredNamespaceMembers(iMembers, name, pair)
 				if itemChanged {
@@ -483,7 +484,7 @@ func (s *ResponsesToolStream) handleOutputItemDone(
 	}
 
 	trimmedNS := strings.TrimSpace(ns)
-	if trimmedNS == "" || trimmedNS == defaultFunctionsNamespace {
+	if trimmedNS == "" || trimmedNS == ir.DefaultFunctionsNamespace {
 		if pair, found := s.tools.LookupNamespaceTool(name); found {
 			updatedItem, itemChanged := applyRestoredNamespaceMembers(iMembers, name, pair)
 			if itemChanged {

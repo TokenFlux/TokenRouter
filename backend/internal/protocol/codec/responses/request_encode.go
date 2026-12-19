@@ -63,7 +63,7 @@ func EncodeRequest(req *ir.Request, dialect ir.Dialect) ([]byte, []ir.Loss, erro
 		return nil, nil, err
 	}
 
-	maxNameBytes := defaultResponsesToolNameMaxBytes
+	maxNameBytes := ir.DefaultToolNameMaxBytes
 	if dialect.ToolNameMaxBytes > 0 {
 		maxNameBytes = dialect.ToolNameMaxBytes
 	}
@@ -219,7 +219,7 @@ func encodeResponsesReasoningAndInclude(rc *ir.ReasoningConfig, dialect ir.Diale
 }
 
 // encodeResponsesTextConfig converts req.Output into outgoing text and
-// text.format structs. Missing json_schema names default to defaultResponseSchemaName
+// text.format structs. Missing json_schema names default to ir.DefaultResponseSchemaName
 // with LossOutputFormatApproximated, while empty text configs return (nil, nil).
 func encodeResponsesTextConfig(out *ir.OutputFormat, losses *[]ir.Loss) (*wireTextConfig, *wireTextFormat) {
 	var fmtOut *wireTextFormat
@@ -232,7 +232,7 @@ func encodeResponsesTextConfig(out *ir.OutputFormat, losses *[]ir.Loss) (*wireTe
 	case "json_schema":
 		name := out.Name
 		if strings.TrimSpace(name) == "" {
-			name = defaultResponseSchemaName
+			name = ir.DefaultResponseSchemaName
 			*losses = append(*losses, ir.Loss{
 				Kind:   ir.LossOutputFormatApproximated,
 				Path:   "output",

@@ -7,6 +7,8 @@ import (
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
+
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 )
 
 // billing_header.go synchronizes Claude billing version markers with the
@@ -57,7 +59,7 @@ func EffectiveBillingUserAgent(tokenType string, mimicClaudeCode bool, fingerpri
 // failed JSON writes leaving that item's text unchanged and successful writes
 // carried into the returned body.
 func SyncBillingHeaderVersion(body []byte, userAgent string) []byte {
-	version := ExtractCLIVersion(userAgent)
+	version := clientmeta.ExtractClaudeCLIVersion(userAgent)
 	if version == "" {
 		return body
 	}

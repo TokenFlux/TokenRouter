@@ -11,6 +11,7 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -59,7 +60,7 @@ type ResponseOptions struct {
 // model path. Header policy and PreserveContentType choose the output metadata.
 // OutputContext.Data retains sink failures in that context; this function
 // returns the read or parse result alongside the accumulated usage.
-func NonStreamResponse(ctx context.Context, resp *http.Response, c *upstream.OutputContext, options ResponseOptions, originalModel, mappedModel string) (*upstream.TokenUsage, error) {
+func NonStreamResponse(ctx context.Context, resp *http.Response, c *upstream.OutputContext, options ResponseOptions, originalModel, mappedModel string) (*protocol.TokenUsage, error) {
 	if options.UpdateWindow != nil {
 		options.UpdateWindow(ctx, resp.Header)
 	}
@@ -70,7 +71,7 @@ func NonStreamResponse(ctx context.Context, resp *http.Response, c *upstream.Out
 	}
 
 	var response struct {
-		Usage upstream.TokenUsage `json:"usage"` // decoded upstream token usage
+		Usage protocol.TokenUsage `json:"usage"` // decoded upstream token usage
 	}
 	if err := json.Unmarshal(body, &response); err != nil {
 		if resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices {
@@ -154,7 +155,7 @@ func NonStreamResponsePassthrough(
 	resp *http.Response,
 	c *upstream.OutputContext,
 	options ResponseOptions,
-) (*upstream.TokenUsage, error) {
+) (*protocol.TokenUsage, error) {
 	if options.UpdateWindow != nil {
 		options.UpdateWindow(ctx, resp.Header)
 	}

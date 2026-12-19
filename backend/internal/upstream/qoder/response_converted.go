@@ -62,7 +62,7 @@ type ConvertedResponseOptions struct {
 // pre-conversion model declarations, and client disconnect evidence from one
 // converted Qoder response read.
 type QoderConvertedResult struct {
-	Usage                 upstream.TokenUsage           // normalized native billing token buckets
+	Usage                 protocol.TokenUsage           // normalized native billing token buckets
 	HasUsage              bool                          // true when at least one usage envelope arrived
 	Served                bool                          // true when semantic output or buffered completion succeeded
 	UpstreamResponseModel string                        // first non-empty raw model declared by Qoder before conversion
@@ -355,7 +355,7 @@ func ReadConvertedBuffered(
 }
 
 // newQoderFrameScanner starts a background step-driven SSE frame reader over
-// body using defaultMaxLineSize. Callers own shutting down the goroutine and
+// body using upstream.DefaultSSELineLimit. Callers own shutting down the goroutine and
 // closing the response body through close when reading finishes.
 func newQoderFrameScanner(body io.Reader) *qoderFrameScanner {
 	s := &qoderFrameScanner{
@@ -368,7 +368,7 @@ func newQoderFrameScanner(body io.Reader) *qoderFrameScanner {
 	// and [DONE] markers halt reads before close invokes resp.Body.Close.
 	go func() {
 		defer close(s.done)
-		reader := sse.NewReaderLimit(body, defaultMaxLineSize)
+		reader := sse.NewReaderLimit(body, upstream.DefaultSSELineLimit)
 		for {
 			select {
 			case <-s.stop:
@@ -394,7 +394,7 @@ func newQoderFrameScanner(body io.Reader) *qoderFrameScanner {
 			var scanErr error
 			if err := reader.Err(); err != nil {
 				if errors.Is(err, sse.ErrFrameTooLarge) {
-					scanErr = fmt.Errorf("SSE event exceeds max line size (%d bytes): %w", defaultMaxLineSize, err)
+					scanErr = fmt.Errorf("SSE event exceeds max line size (%d bytes): %w", upstream.DefaultSSELineLimit, err)
 				} else {
 					scanErr = err
 				}

@@ -64,61 +64,17 @@ type Client struct {
 	onboardPollInterval time.Duration // wait between pending onboarding checks
 }
 
-// FetchAvailableModelsRequest represents the shared project-scoped Antigravity
-// model-query request envelope.
-type FetchAvailableModelsRequest = googlewire.AntigravityFetchAvailableModelsRequest
-
 // FetchAvailableModelsResponse represents shared Antigravity models, quota
 // observations, and account-level response metadata.
 type FetchAvailableModelsResponse = googlewire.AntigravityFetchAvailableModelsResponse
-
-// RetrieveUserQuotaSummaryRequest represents the project-scoped Antigravity
-// quota-summary request envelope.
-type RetrieveUserQuotaSummaryRequest = googlewire.AntigravityRetrieveUserQuotaSummaryRequest
 
 // RetrieveUserQuotaSummaryResponse represents family-grouped Antigravity weekly
 // and 5-hour quota buckets returned by v1internal:retrieveUserQuotaSummary.
 type RetrieveUserQuotaSummaryResponse = googlewire.AntigravityRetrieveUserQuotaSummaryResponse
 
-// FetchUserInfoRequest represents the shared project-scoped request used to
-// fetch Antigravity user settings.
-type FetchUserInfoRequest = googlewire.AntigravityFetchUserInfoRequest
-
-// FetchUserInfoResponse represents shared user-settings observations returned
-// by the daily Antigravity endpoint.
-type FetchUserInfoResponse = googlewire.AntigravityFetchUserInfoResponse
-
-// LoadCodeAssistRequest represents shared IDE metadata sent during Antigravity
-// account and project discovery.
-type LoadCodeAssistRequest = googlewire.AntigravityLoadCodeAssistRequest
-
 // LoadCodeAssistResponse represents shared project, tier, and credit
 // observations returned by account discovery.
 type LoadCodeAssistResponse = googlewire.AntigravityLoadCodeAssistResponse
-
-// OnboardUserRequest represents shared tier and client metadata sent to
-// Antigravity account onboarding.
-type OnboardUserRequest = googlewire.AntigravityOnboardUserRequest
-
-// OnboardUserResponse represents shared onboarding operation completion and
-// its project-response data.
-type OnboardUserResponse = googlewire.AntigravityOnboardUserResponse
-
-// SetUserSettingsRequest represents the shared user-settings object sent to
-// the daily endpoint.
-type SetUserSettingsRequest = googlewire.AntigravitySetUserSettingsRequest
-
-// SetUserSettingsResponse represents shared supplier observations returned
-// after a user-settings request.
-type SetUserSettingsResponse = googlewire.AntigravitySetUserSettingsResponse
-
-// TokenResponse represents shared OAuth access, refresh, expiry, scope, and
-// token-type observations.
-type TokenResponse = googlewire.AntigravityTokenResponse
-
-// UserInfo represents shared Google account identity observations returned by
-// the OAuth user endpoint.
-type UserInfo = googlewire.AntigravityUserInfo
 
 // ClientOptions holds an optional HTTPClient and onboarding poll delay.
 // Configure HTTPClient before use and keep its settings stable during account
@@ -248,7 +204,7 @@ func NewClientWithOptions(proxyURL string, options ClientOptions) (*Client, erro
 // ExchangeCode submits the supplied code and PKCE verifier with cached OAuth
 // client credentials. It consumes and closes the full response, requires
 // status 200, and decodes token fields without validating their presence.
-func (c *Client) ExchangeCode(ctx context.Context, code, codeVerifier string) (*TokenResponse, error) {
+func (c *Client) ExchangeCode(ctx context.Context, code, codeVerifier string) (*googlewire.AntigravityTokenResponse, error) {
 	clientSecret, err := getClientSecret()
 	if err != nil {
 		return nil, err
@@ -262,7 +218,7 @@ func (c *Client) ExchangeCode(ctx context.Context, code, codeVerifier string) (*
 	params.Set("grant_type", "authorization_code")
 	params.Set("code_verifier", codeVerifier)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, TokenURL, strings.NewReader(params.Encode()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, googlewire.OAuthTokenURL, strings.NewReader(params.Encode()))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
@@ -283,7 +239,7 @@ func (c *Client) ExchangeCode(ctx context.Context, code, codeVerifier string) (*
 		return nil, fmt.Errorf("token exchange failed (HTTP %d): %s", resp.StatusCode, string(bodyBytes))
 	}
 
-	var tokenResp TokenResponse
+	var tokenResp googlewire.AntigravityTokenResponse
 	if err := json.Unmarshal(bodyBytes, &tokenResp); err != nil {
 		return nil, fmt.Errorf("parse token response: %w", err)
 	}
@@ -294,7 +250,7 @@ func (c *Client) ExchangeCode(ctx context.Context, code, codeVerifier string) (*
 // RefreshToken submits the supplied refresh token with cached OAuth client
 // credentials. It consumes and closes the full response, requires status 200,
 // and leaves token-field validation and credential storage to the caller.
-func (c *Client) RefreshToken(ctx context.Context, refreshToken string) (*TokenResponse, error) {
+func (c *Client) RefreshToken(ctx context.Context, refreshToken string) (*googlewire.AntigravityTokenResponse, error) {
 	clientSecret, err := getClientSecret()
 	if err != nil {
 		return nil, err
@@ -306,7 +262,7 @@ func (c *Client) RefreshToken(ctx context.Context, refreshToken string) (*TokenR
 	params.Set("refresh_token", refreshToken)
 	params.Set("grant_type", "refresh_token")
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, TokenURL, strings.NewReader(params.Encode()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, googlewire.OAuthTokenURL, strings.NewReader(params.Encode()))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
@@ -327,7 +283,7 @@ func (c *Client) RefreshToken(ctx context.Context, refreshToken string) (*TokenR
 		return nil, fmt.Errorf("token refresh failed (HTTP %d): %s", resp.StatusCode, string(bodyBytes))
 	}
 
-	var tokenResp TokenResponse
+	var tokenResp googlewire.AntigravityTokenResponse
 	if err := json.Unmarshal(bodyBytes, &tokenResp); err != nil {
 		return nil, fmt.Errorf("parse token response: %w", err)
 	}
@@ -338,7 +294,7 @@ func (c *Client) RefreshToken(ctx context.Context, refreshToken string) (*TokenR
 // GetUserInfo retrieves Google account identity using the supplied bearer
 // access token. It consumes and closes the full response, requires status 200,
 // and returns decoded observations without deciding account authorization.
-func (c *Client) GetUserInfo(ctx context.Context, accessToken string) (*UserInfo, error) {
+func (c *Client) GetUserInfo(ctx context.Context, accessToken string) (*googlewire.AntigravityUserInfo, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, UserInfoURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -360,7 +316,7 @@ func (c *Client) GetUserInfo(ctx context.Context, accessToken string) (*UserInfo
 		return nil, fmt.Errorf("fetch user info failed (HTTP %d): %s", resp.StatusCode, string(bodyBytes))
 	}
 
-	var userInfo UserInfo
+	var userInfo googlewire.AntigravityUserInfo
 	if err := json.Unmarshal(bodyBytes, &userInfo); err != nil {
 		return nil, fmt.Errorf("parse user info: %w", err)
 	}
@@ -370,7 +326,7 @@ func (c *Client) GetUserInfo(ctx context.Context, accessToken string) (*UserInfo
 
 // LoadCodeAssist queries account tiers and project identity without an explicit
 // project hint, delegating to LoadCodeAssistWithProject.
-func (c *Client) LoadCodeAssist(ctx context.Context, accessToken string) (*LoadCodeAssistResponse, map[string]any, error) {
+func (c *Client) LoadCodeAssist(ctx context.Context, accessToken string) (*googlewire.AntigravityLoadCodeAssistResponse, map[string]any, error) {
 	return c.LoadCodeAssistWithProject(ctx, accessToken, "")
 }
 
@@ -384,9 +340,9 @@ func (c *Client) LoadCodeAssist(ctx context.Context, accessToken string) (*LoadC
 // or decoding errors stop the operation. Each received body closes before
 // another attempt, while status 200 and typed decoding precede success
 // recording.
-func (c *Client) LoadCodeAssistWithProject(ctx context.Context, accessToken, projectID string) (*LoadCodeAssistResponse, map[string]any, error) {
+func (c *Client) LoadCodeAssistWithProject(ctx context.Context, accessToken, projectID string) (*googlewire.AntigravityLoadCodeAssistResponse, map[string]any, error) {
 	trimmedProject := strings.TrimSpace(projectID)
-	reqBody := LoadCodeAssistRequest{
+	reqBody := googlewire.AntigravityLoadCodeAssistRequest{
 		CloudAICompanionProject: trimmedProject,
 	}
 	reqBody.Metadata.IDEType = "ANTIGRAVITY"
@@ -448,7 +404,7 @@ func (c *Client) LoadCodeAssistWithProject(ctx context.Context, accessToken, pro
 			return nil, nil, fmt.Errorf("loadCodeAssist failed (HTTP %d): %s", resp.StatusCode, string(respBodyBytes))
 		}
 
-		var loadResp LoadCodeAssistResponse
+		var loadResp googlewire.AntigravityLoadCodeAssistResponse
 		if err := json.Unmarshal(respBodyBytes, &loadResp); err != nil {
 			return nil, nil, fmt.Errorf("parse response: %w", err)
 		}
@@ -491,7 +447,7 @@ func (c *Client) OnboardUserWithProject(ctx context.Context, accessToken, tierID
 	}
 	trimmedProject := strings.TrimSpace(projectID)
 
-	reqBody := OnboardUserRequest{TierID: tierID}
+	reqBody := googlewire.AntigravityOnboardUserRequest{TierID: tierID}
 	if trimmedProject != "" && !strings.EqualFold(tierID, "free-tier") {
 		reqBody.CloudAICompanionProject = trimmedProject
 	}
@@ -570,7 +526,7 @@ func (c *Client) OnboardUserWithProject(ctx context.Context, accessToken, tierID
 				return "", lastErr
 			}
 
-			var onboardResp OnboardUserResponse
+			var onboardResp googlewire.AntigravityOnboardUserResponse
 			if err := json.Unmarshal(respBodyBytes, &onboardResp); err != nil {
 				lastErr = fmt.Errorf("onboardUser response parsing failed: %w", err)
 				return "", lastErr
@@ -654,7 +610,7 @@ func extractProjectIDFromOnboardResponse(resp map[string]any) string {
 
 // FetchAvailableModels queries configured endpoints in BaseURLs order using
 // bodyLimit, delegating to FetchAvailableModelsWithOptions.
-func (c *Client) FetchAvailableModels(ctx context.Context, accessToken, projectID string, bodyLimit int64) (*FetchAvailableModelsResponse, map[string]any, error) {
+func (c *Client) FetchAvailableModels(ctx context.Context, accessToken, projectID string, bodyLimit int64) (*googlewire.AntigravityFetchAvailableModelsResponse, map[string]any, error) {
 	return c.FetchAvailableModelsWithOptions(ctx, accessToken, projectID, FetchAvailableModelsOptions{
 		BodyLimit: bodyLimit,
 	})
@@ -670,7 +626,7 @@ func (c *Client) FetchAvailableModels(ctx context.Context, accessToken, projectI
 // recovery or decoding. A 403 becomes ForbiddenError with captured text, while
 // status 200 and typed decoding precede success recording. A shallow client
 // copy replaces redirect policy with configured-hostname checks.
-func (c *Client) FetchAvailableModelsWithOptions(ctx context.Context, accessToken, projectID string, options FetchAvailableModelsOptions) (*FetchAvailableModelsResponse, map[string]any, error) {
+func (c *Client) FetchAvailableModelsWithOptions(ctx context.Context, accessToken, projectID string, options FetchAvailableModelsOptions) (*googlewire.AntigravityFetchAvailableModelsResponse, map[string]any, error) {
 	if c == nil || c.httpClient == nil {
 		return nil, nil, errors.New("antigravity client is not configured")
 	}
@@ -678,7 +634,7 @@ func (c *Client) FetchAvailableModelsWithOptions(ctx context.Context, accessToke
 		return nil, nil, errors.New("fetchAvailableModels body limit must be positive")
 	}
 
-	reqBody := FetchAvailableModelsRequest{Project: projectID}
+	reqBody := googlewire.AntigravityFetchAvailableModelsRequest{Project: projectID}
 	bodyBytes, err := json.Marshal(reqBody)
 	if err != nil {
 		return nil, nil, fmt.Errorf("encode request: %w", err)
@@ -749,7 +705,7 @@ func (c *Client) FetchAvailableModelsWithOptions(ctx context.Context, accessToke
 			return nil, nil, fmt.Errorf("fetchAvailableModels failed (HTTP %d): %s", resp.StatusCode, string(respBodyBytes))
 		}
 
-		var modelsResp FetchAvailableModelsResponse
+		var modelsResp googlewire.AntigravityFetchAvailableModelsResponse
 		if err := json.Unmarshal(respBodyBytes, &modelsResp); err != nil {
 			return nil, nil, fmt.Errorf("parse response: %w", err)
 		}
@@ -774,7 +730,7 @@ func (c *Client) FetchAvailableModelsWithOptions(ctx context.Context, accessToke
 // Daily is preferred by default because v1internal:retrieveUserQuotaSummary
 // tracks sliding windows on daily-cloudcode-pa, falling back to prod on
 // connection errors or HTTP 401/404/408/429/5xx.
-func (c *Client) RetrieveUserQuotaSummary(ctx context.Context, accessToken, projectID string, bodyLimit int64) (*RetrieveUserQuotaSummaryResponse, map[string]any, error) {
+func (c *Client) RetrieveUserQuotaSummary(ctx context.Context, accessToken, projectID string, bodyLimit int64) (*googlewire.AntigravityRetrieveUserQuotaSummaryResponse, map[string]any, error) {
 	return c.RetrieveUserQuotaSummaryWithOptions(ctx, accessToken, projectID, FetchAvailableModelsOptions{
 		BodyLimit:   bodyLimit,
 		PreferDaily: true,
@@ -786,7 +742,7 @@ func (c *Client) RetrieveUserQuotaSummary(ctx context.Context, accessToken, proj
 // Placeholder "aicode-consumers" or blank project IDs omit the project field;
 // HTTP 403 returns ForbiddenError, and typed JSON decoding precedes success
 // publication.
-func (c *Client) RetrieveUserQuotaSummaryWithOptions(ctx context.Context, accessToken, projectID string, options FetchAvailableModelsOptions) (*RetrieveUserQuotaSummaryResponse, map[string]any, error) {
+func (c *Client) RetrieveUserQuotaSummaryWithOptions(ctx context.Context, accessToken, projectID string, options FetchAvailableModelsOptions) (*googlewire.AntigravityRetrieveUserQuotaSummaryResponse, map[string]any, error) {
 	if c == nil || c.httpClient == nil {
 		return nil, nil, errors.New("antigravity client is not configured")
 	}
@@ -798,7 +754,7 @@ func (c *Client) RetrieveUserQuotaSummaryWithOptions(ctx context.Context, access
 	if strings.EqualFold(trimmedProject, "aicode-consumers") {
 		trimmedProject = ""
 	}
-	reqBody := RetrieveUserQuotaSummaryRequest{Project: trimmedProject}
+	reqBody := googlewire.AntigravityRetrieveUserQuotaSummaryRequest{Project: trimmedProject}
 	bodyBytes, err := json.Marshal(reqBody)
 	if err != nil {
 		return nil, nil, fmt.Errorf("encode request: %w", err)
@@ -862,7 +818,7 @@ func (c *Client) RetrieveUserQuotaSummaryWithOptions(ctx context.Context, access
 			return nil, nil, fmt.Errorf("retrieveUserQuotaSummary failed (HTTP %d): %s", resp.StatusCode, string(respBodyBytes))
 		}
 
-		var summaryResp RetrieveUserQuotaSummaryResponse
+		var summaryResp googlewire.AntigravityRetrieveUserQuotaSummaryResponse
 		if err := json.Unmarshal(respBodyBytes, &summaryResp); err != nil {
 			return nil, nil, fmt.Errorf("parse response: %w", err)
 		}
@@ -931,11 +887,11 @@ func isAllowedFetchAvailableModelsRedirectHost(host string) bool {
 // endpoint with its client headers. It consumes and closes the full response
 // and requires status 200; provider orchestration interprets returned privacy
 // observations.
-func (c *Client) SetUserSettings(ctx context.Context, accessToken string) (*SetUserSettingsResponse, error) {
+func (c *Client) SetUserSettings(ctx context.Context, accessToken string) (*googlewire.AntigravitySetUserSettingsResponse, error) {
 	// Send the configured empty settings object to the daily endpoint; returned
 	// observations are interpreted by provider privacy orchestration rather than
 	// this HTTP client.
-	payload := SetUserSettingsRequest{UserSettings: map[string]any{}}
+	payload := googlewire.AntigravitySetUserSettingsRequest{UserSettings: map[string]any{}}
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
 		return nil, fmt.Errorf("encode request: %w", err)
@@ -968,7 +924,7 @@ func (c *Client) SetUserSettings(ctx context.Context, accessToken string) (*SetU
 		return nil, fmt.Errorf("setUserSettings failed (HTTP %d): %s", resp.StatusCode, string(respBody))
 	}
 
-	var result SetUserSettingsResponse
+	var result googlewire.AntigravitySetUserSettingsResponse
 	if err := json.Unmarshal(respBody, &result); err != nil {
 		return nil, fmt.Errorf("parse response: %w", err)
 	}
@@ -980,8 +936,8 @@ func (c *Client) SetUserSettings(ctx context.Context, accessToken string) (*SetU
 // endpoint with its client headers. It consumes and closes the full response
 // and requires status 200; callers decide how settings affect provider privacy
 // state.
-func (c *Client) FetchUserInfo(ctx context.Context, accessToken, projectID string) (*FetchUserInfoResponse, error) {
-	reqBody := FetchUserInfoRequest{Project: projectID}
+func (c *Client) FetchUserInfo(ctx context.Context, accessToken, projectID string) (*googlewire.AntigravityFetchUserInfoResponse, error) {
+	reqBody := googlewire.AntigravityFetchUserInfoRequest{Project: projectID}
 	bodyBytes, err := json.Marshal(reqBody)
 	if err != nil {
 		return nil, fmt.Errorf("encode request: %w", err)
@@ -1014,7 +970,7 @@ func (c *Client) FetchUserInfo(ctx context.Context, accessToken, projectID strin
 		return nil, fmt.Errorf("fetchUserInfo failed (HTTP %d): %s", resp.StatusCode, string(respBody))
 	}
 
-	var result FetchUserInfoResponse
+	var result googlewire.AntigravityFetchUserInfoResponse
 	if err := json.Unmarshal(respBody, &result); err != nil {
 		return nil, fmt.Errorf("parse response: %w", err)
 	}

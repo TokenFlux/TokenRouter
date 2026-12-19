@@ -141,7 +141,7 @@ func (r *toolStreamRaiser) raisePartStart(ev ir.Event) ir.Event {
 		return cp
 	}
 	trimmedNS := strings.TrimSpace(ns)
-	if ev.Part.Call.Tool.Kind == ir.ToolFunction && (trimmedNS == "" || trimmedNS == defaultFunctionsNamespace) {
+	if ev.Part.Call.Tool.Kind == ir.ToolFunction && (trimmedNS == "" || trimmedNS == ir.DefaultFunctionsNamespace) {
 		if pair, ok := r.tools.LookupNamespaceTool(name); ok {
 			cp := ev.Clone()
 			r.mode = raiseModeNamespace
@@ -253,7 +253,7 @@ func raiseSingleToolCallPart(p *ir.Part, tools *ToolMap) {
 		return
 	}
 	trimmedNS := strings.TrimSpace(ns)
-	if p.Call.Tool.Kind == ir.ToolFunction && (trimmedNS == "" || trimmedNS == defaultFunctionsNamespace) {
+	if p.Call.Tool.Kind == ir.ToolFunction && (trimmedNS == "" || trimmedNS == ir.DefaultFunctionsNamespace) {
 		if pair, ok := tools.LookupNamespaceTool(name); ok {
 			p.Call.Tool = ir.ToolRef{
 				Kind:      ir.ToolFunction,

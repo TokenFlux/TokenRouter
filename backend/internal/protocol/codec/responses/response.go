@@ -958,13 +958,13 @@ func buildResponseEchoFields(req *ir.Request) responseEchoFields {
 	if req.Output != nil {
 		textCfg, _ = encodeResponsesTextConfig(req.Output, &ignoreLosses)
 	}
-	toolsEcho, err := encodeResponsesTools(req.Tools, req.Namespaces, ir.Dialect{}, defaultResponsesToolNameMaxBytes, &ignoreLosses)
+	toolsEcho, err := encodeResponsesTools(req.Tools, req.Namespaces, ir.Dialect{}, ir.DefaultToolNameMaxBytes, &ignoreLosses)
 	// Unserializable synthetic tool definitions in partial ClientView.Request values
 	// omit the optional tools echo field rather than aborting response encoding.
 	if err != nil {
 		toolsEcho = nil
 	}
-	toolChoiceEcho, _, err := encodeResponsesToolChoice(req.ToolChoice, ir.Dialect{}, defaultResponsesToolNameMaxBytes, nil, &ignoreLosses)
+	toolChoiceEcho, _, err := encodeResponsesToolChoice(req.ToolChoice, ir.Dialect{}, ir.DefaultToolNameMaxBytes, nil, &ignoreLosses)
 	// Unsupported synthetic ToolChoice modes in partial ClientView.Request values
 	// omit the optional tool_choice echo field rather than aborting response encoding.
 	if err != nil {

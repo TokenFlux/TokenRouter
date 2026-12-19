@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
+	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
@@ -105,7 +106,7 @@ func BenchmarkOpenAIWSPoolAcquire(b *testing.B) {
 				if acquireErr == nil {
 					break
 				}
-				if !errors.Is(acquireErr, errOpenAIWSConnClosed) {
+				if !errors.Is(acquireErr, openai.ErrWSConnClosed) {
 					break
 				}
 			}
@@ -389,7 +390,7 @@ func TestWSPoolShutdownCloseDoesNotBlockWaiterExit(t *testing.T) {
 		}
 		select {
 		case got := <-result:
-			require.ErrorIs(t, got.err, errOpenAIWSConnClosed)
+			require.ErrorIs(t, got.err, openai.ErrWSConnClosed)
 		default:
 			t.Fatal("等待者退出被池关闭握手阻塞")
 		}
@@ -822,7 +823,7 @@ func TestOpenAIWSConnPool_DialSuccessWakesTopologyWaiterAndCanceledWaiterDoesNot
 	waitCtx, cancelWait := context.WithCancel(context.Background())
 	secondCh := make(chan result, 1)
 	waitReq := req
-	waitReq.Headers = http.Header{openAICodexRoutingHintHeader: {"model=gpt-5.6-codex;tier=priority"}}
+	waitReq.Headers = http.Header{protocolopenai.CodexRoutingHintHeader: {"model=gpt-5.6-codex;tier=priority"}}
 	go func() {
 		lease, err := pool.Acquire(waitCtx, waitReq)
 		secondCh <- result{lease: lease, err: err}

@@ -31,21 +31,6 @@ import (
 // antigravity_claude replay scheme, and step-initial unsigned functionCall parts
 // receive Dialect.PlaceholderToken when required (4b05d79a5).
 
-const (
-	// customToolWrapperSchemaJSON defines the {"input": "..."} wrapper schema
-	// used when a standalone Gemini request encodes an unlowered custom tool.
-	customToolWrapperSchemaJSON = `{"type":"object","properties":{"input":{"type":"string","description":"The raw input for this tool, passed through verbatim."}},"required":["input"]}`
-
-	// clientSearchProxyName and clientSearchProxySchemaJSON define the function
-	// proxy used when a standalone Gemini request encodes an unlowered tool_search tool.
-	clientSearchProxyName       = "tool_search"
-	clientSearchProxySchemaJSON = `{"type":"object","properties":{"query":{"type":"string","description":"Search query for tools or connectors to load."},"limit":{"type":"integer","description":"Maximum number of tool groups to return."}},"required":["query"]}`
-
-	// defaultGeminiToolNameMaxBytes bounds Gemini FunctionDeclaration names to
-	// Google's 64-byte identifier limit when Dialect leaves ToolNameMaxBytes unset.
-	defaultGeminiToolNameMaxBytes = 64
-)
-
 // geminiIdentPattern matches legal Gemini FunctionDeclaration names
 // (ASCII letter or underscore start followed by up to 63 identifier bytes).
 var geminiIdentPattern = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_.:-]*$`)
@@ -1440,7 +1425,7 @@ func resolveGeminiCallableName(ref ir.ToolRef, maxNameBytes int, path string, lo
 	case ir.ToolClientSearch:
 		lowered = true
 		if strings.TrimSpace(rawName) == "" {
-			rawName = clientSearchProxyName
+			rawName = ir.ToolSearchProxyName
 		}
 	case ir.ToolCustom:
 		lowered = true
@@ -1468,8 +1453,8 @@ func resolveGeminiCallableName(ref ir.ToolRef, maxNameBytes int, path string, lo
 // names become "tool", and names exceeding maxBytes truncate with a deterministic
 // eight-hex SHA-256 suffix.
 func sanitizeGeminiToolName(name string, maxBytes int) string {
-	if maxBytes <= 0 || maxBytes > defaultGeminiToolNameMaxBytes {
-		maxBytes = defaultGeminiToolNameMaxBytes
+	if maxBytes <= 0 || maxBytes > ir.DefaultToolNameMaxBytes {
+		maxBytes = ir.DefaultToolNameMaxBytes
 	}
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {

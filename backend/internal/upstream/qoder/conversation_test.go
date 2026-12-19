@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/upstream"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
 // Conversation fixtures cover expiry and accepted-state rollback using explicit
@@ -213,7 +213,7 @@ func TestQoderConversationRollbackAcceptedRestoresPreviousState(t *testing.T) {
 	system := "system"
 	firstMessages := []QoderMessage{{Role: "user", Text: "first"}}
 	initialPlan := store.Plan(key, system, nil, firstMessages)
-	initialPlan.Commit(upstream.TokenUsage{InputTokens: 10, OutputTokens: 2})
+	initialPlan.Commit(protocol.TokenUsage{InputTokens: 10, OutputTokens: 2})
 
 	store.Mu.Lock()
 	previous := CloneQoderConversationState(store.Items[key])

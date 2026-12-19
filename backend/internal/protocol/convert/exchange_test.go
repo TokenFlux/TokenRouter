@@ -40,7 +40,7 @@ func TestExchangeCursorChatInputStripEffortAndCallMemory(t *testing.T) {
 			Route: Route{
 				Client:   protocol.ProtocolOpenAIChatCompletions,
 				Upstream: protocol.ProtocolAnthropicMessages,
-				Dialect: Dialect{
+				Dialect: ir.Dialect{
 					Name:              "anthropic",
 					ReplayScheme:      ir.SchemeAnthropic,
 					StripEffort:       true,
@@ -90,7 +90,7 @@ func TestExchangeCursorChatInputStripEffortAndCallMemory(t *testing.T) {
 			Route: Route{
 				Client:   protocol.ProtocolOpenAIChatCompletions,
 				Upstream: protocol.ProtocolAnthropicMessages,
-				Dialect: Dialect{
+				Dialect: ir.Dialect{
 					Name:         "anthropic",
 					ReplayScheme: ir.SchemeAnthropic,
 				},
@@ -118,7 +118,7 @@ func TestExchangeCursorChatInputStripEffortAndCallMemory(t *testing.T) {
 			Route: Route{
 				Client:   protocol.ProtocolOpenAIChatCompletions,
 				Upstream: protocol.ProtocolOpenAIResponses,
-				Dialect: Dialect{
+				Dialect: ir.Dialect{
 					Name:         "openai",
 					ReplayScheme: ir.SchemeOpenAI,
 				},
@@ -175,7 +175,7 @@ func TestExchangeCursorChatInputStripEffortAndCallMemory(t *testing.T) {
 			Route: Route{
 				Client:   protocol.ProtocolAnthropicMessages,
 				Upstream: protocol.ProtocolOpenAIChatCompletions,
-				Dialect:  Dialect{ReplayScheme: ir.SchemeGemini},
+				Dialect:  ir.Dialect{ReplayScheme: ir.SchemeGemini},
 			},
 			Runtime: newDeterministicRuntime(),
 			Calls:   mem,
@@ -251,7 +251,7 @@ func TestExchangeCursorChatInputStripEffortAndCallMemory(t *testing.T) {
 		_, recalled := openCarriers(turn2Req, coords, Route{
 			Client:   protocol.ProtocolAnthropicMessages,
 			Upstream: protocol.ProtocolGeminiGenerateContent,
-			Dialect:  Dialect{ReplayScheme: ir.SchemeGemini},
+			Dialect:  ir.Dialect{ReplayScheme: ir.SchemeGemini},
 		}, mem)
 		require.NotNil(t, turn2Req.Messages[1].Parts[0].Call.Token)
 		require.True(t, turn2Req.Messages[1].Parts[1].Call.Unsigned)
@@ -306,7 +306,7 @@ func TestExchangeCursorChatInputStripEffortAndCallMemory(t *testing.T) {
 			Route: Route{
 				Client:   protocol.ProtocolAnthropicMessages,
 				Upstream: protocol.ProtocolOpenAIResponses,
-				Dialect:  Dialect{OmitStoreAndInclude: true},
+				Dialect:  ir.Dialect{OmitStoreAndInclude: true},
 			},
 		})
 		require.NoError(t, err)
@@ -321,9 +321,9 @@ func TestExchangeCursorChatInputStripEffortAndCallMemory(t *testing.T) {
 			Route: Route{
 				Client:   protocol.ProtocolAnthropicMessages,
 				Upstream: protocol.ProtocolOpenAIResponses,
-				Dialect: Dialect{
+				Dialect: ir.Dialect{
 					OmitStoreAndInclude: true,
-					Reasoning: ReasoningCapabilities{
+					Reasoning: ir.ReasoningCapabilities{
 						ControlsKnown: true,
 						Efforts:       []string{"none", "low", "medium", "high", "xhigh"},
 					},
@@ -361,7 +361,7 @@ func TestExchangeCrossProtocolToolSanitizationAndOrphanDeferLoading(t *testing.T
 	t.Run("oversized Messages function name round-trips through Responses OAuth ToolSupportAllResponses", func(t *testing.T) {
 		longName := "enterprise_observability_cluster_diagnostics_fetch_regional_latency_histogram_v2"
 		require.Equal(t, 80, len(longName))
-		expectedUp, changed := sanitizeExecutableToolName(longName, defaultOpenAIToolNameMaxBytes)
+		expectedUp, changed := sanitizeExecutableToolName(longName, ir.DefaultToolNameMaxBytes)
 		require.True(t, changed)
 		require.Equal(t, 64, len(expectedUp))
 
@@ -381,9 +381,9 @@ func TestExchangeCrossProtocolToolSanitizationAndOrphanDeferLoading(t *testing.T
 			Route: Route{
 				Client:   protocol.ProtocolAnthropicMessages,
 				Upstream: protocol.ProtocolOpenAIResponses,
-				Dialect: Dialect{
-					Tools:            ToolSupportAllResponses,
-					ToolNameMaxBytes: defaultOpenAIToolNameMaxBytes,
+				Dialect: ir.Dialect{
+					Tools:            ir.ToolSupportAllResponses,
+					ToolNameMaxBytes: ir.DefaultToolNameMaxBytes,
 				},
 			},
 			Runtime: newDeterministicRuntime(),
@@ -444,12 +444,12 @@ func TestExchangeCrossProtocolToolSanitizationAndOrphanDeferLoading(t *testing.T
 			{
 				Client:   protocol.ProtocolAnthropicMessages,
 				Upstream: protocol.ProtocolOpenAIChatCompletions,
-				Dialect:  Dialect{Tools: ToolSupportFunction, ToolNameMaxBytes: defaultOpenAIToolNameMaxBytes},
+				Dialect:  ir.Dialect{Tools: ir.ToolSupportFunction, ToolNameMaxBytes: ir.DefaultToolNameMaxBytes},
 			},
 			{
 				Client:   protocol.ProtocolAnthropicMessages,
 				Upstream: protocol.ProtocolOpenAIResponses,
-				Dialect:  Dialect{Tools: ToolSupportAllResponses, ToolNameMaxBytes: defaultOpenAIToolNameMaxBytes},
+				Dialect:  ir.Dialect{Tools: ir.ToolSupportAllResponses, ToolNameMaxBytes: ir.DefaultToolNameMaxBytes},
 			},
 		} {
 			work := req.Clone()
@@ -473,9 +473,9 @@ func TestExchangeCrossProtocolToolSanitizationAndOrphanDeferLoading(t *testing.T
 			Route: Route{
 				Client:   protocol.ProtocolAnthropicMessages,
 				Upstream: protocol.ProtocolOpenAIResponses,
-				Dialect: Dialect{
-					Tools:            ToolSupportAllResponses,
-					ToolNameMaxBytes: defaultOpenAIToolNameMaxBytes,
+				Dialect: ir.Dialect{
+					Tools:            ir.ToolSupportAllResponses,
+					ToolNameMaxBytes: ir.DefaultToolNameMaxBytes,
 				},
 			},
 		})
@@ -500,7 +500,7 @@ func TestExchangeCrossProtocolToolSanitizationAndOrphanDeferLoading(t *testing.T
 			Route: Route{
 				Client:   protocol.ProtocolAnthropicMessages,
 				Upstream: protocol.ProtocolGeminiGenerateContent,
-				Dialect:  Dialect{ReplayScheme: ir.SchemeGemini},
+				Dialect:  ir.Dialect{ReplayScheme: ir.SchemeGemini},
 			},
 			Runtime: newDeterministicRuntime(),
 			Calls:   streamMem,
@@ -538,7 +538,7 @@ func TestExchangeCrossProtocolToolSanitizationAndOrphanDeferLoading(t *testing.T
 			Route: Route{
 				Client:   protocol.ProtocolAnthropicMessages,
 				Upstream: protocol.ProtocolGeminiGenerateContent,
-				Dialect:  Dialect{ReplayScheme: ir.SchemeGemini},
+				Dialect:  ir.Dialect{ReplayScheme: ir.SchemeGemini},
 			},
 			Runtime: newDeterministicRuntime(),
 			Calls:   bufMem,
@@ -619,10 +619,10 @@ func TestExchange_AntigravitySchemaCallMemoryIDAndSchemeRules(t *testing.T) {
 			Route: Route{
 				Client:   protocol.ProtocolAnthropicMessages,
 				Upstream: protocol.ProtocolGeminiGenerateContent,
-				Dialect: Dialect{
+				Dialect: ir.Dialect{
 					Name:             "antigravity",
 					ReplayScheme:     ir.SchemeAntigravityClaude,
-					SchemaDialect:    SchemaAntigravity,
+					SchemaDialect:    ir.SchemaAntigravity,
 					PlaceholderToken: "",
 				},
 			},
@@ -647,10 +647,10 @@ func TestExchange_AntigravitySchemaCallMemoryIDAndSchemeRules(t *testing.T) {
 			Route: Route{
 				Client:   protocol.ProtocolAnthropicMessages,
 				Upstream: protocol.ProtocolGeminiGenerateContent,
-				Dialect: Dialect{
+				Dialect: ir.Dialect{
 					Name:             "antigravity",
 					ReplayScheme:     ir.SchemeGemini,
-					SchemaDialect:    SchemaAntigravity,
+					SchemaDialect:    ir.SchemaAntigravity,
 					PlaceholderToken: "skip_thought_signature_validator",
 				},
 			},
@@ -686,10 +686,10 @@ func TestExchange_AntigravitySchemaCallMemoryIDAndSchemeRules(t *testing.T) {
 			Route: Route{
 				Client:   protocol.ProtocolAnthropicMessages,
 				Upstream: protocol.ProtocolGeminiGenerateContent,
-				Dialect: Dialect{
+				Dialect: ir.Dialect{
 					Name:             "antigravity",
 					ReplayScheme:     ir.SchemeGemini,
-					SchemaDialect:    SchemaAntigravity,
+					SchemaDialect:    ir.SchemaAntigravity,
 					PlaceholderToken: "skip_thought_signature_validator",
 				},
 			},
@@ -721,10 +721,10 @@ func TestExchange_AntigravitySchemaCallMemoryIDAndSchemeRules(t *testing.T) {
 			Route: Route{
 				Client:   protocol.ProtocolAnthropicMessages,
 				Upstream: protocol.ProtocolGeminiGenerateContent,
-				Dialect: Dialect{
+				Dialect: ir.Dialect{
 					Name:             "antigravity",
 					ReplayScheme:     ir.SchemeAntigravityClaude,
-					SchemaDialect:    SchemaAntigravity,
+					SchemaDialect:    ir.SchemaAntigravity,
 					PlaceholderToken: "",
 				},
 			},
@@ -747,10 +747,10 @@ func TestExchange_AntigravitySchemaCallMemoryIDAndSchemeRules(t *testing.T) {
 			Route: Route{
 				Client:   protocol.ProtocolAnthropicMessages,
 				Upstream: protocol.ProtocolGeminiGenerateContent,
-				Dialect: Dialect{
+				Dialect: ir.Dialect{
 					Name:             "antigravity",
 					ReplayScheme:     "",
-					SchemaDialect:    SchemaAntigravity,
+					SchemaDialect:    ir.SchemaAntigravity,
 					PlaceholderToken: "skip_thought_signature_validator",
 				},
 			},
@@ -798,11 +798,11 @@ func TestExchange_ReencodeUpstreamPreservesOriginalExchangeState(t *testing.T) {
 		Route: Route{
 			Client:   protocol.ProtocolOpenAIResponses,
 			Upstream: protocol.ProtocolGeminiGenerateContent,
-			Dialect: Dialect{
+			Dialect: ir.Dialect{
 				Name:          "antigravity",
 				ReplayScheme:  ir.SchemeAntigravityClaude,
-				SchemaDialect: SchemaAntigravity,
-				Reasoning: ReasoningCapabilities{
+				SchemaDialect: ir.SchemaAntigravity,
+				Reasoning: ir.ReasoningCapabilities{
 					ForceBudget: true,
 				},
 			},
@@ -821,7 +821,7 @@ func TestExchange_ReencodeUpstreamPreservesOriginalExchangeState(t *testing.T) {
 	require.Contains(t, string(origBytes), `"thoughtSignature":"sig_claude_orig"`)
 
 	// Unchanged callback short-circuits without encoding.
-	noopBytes, _, changed, err := ex.ReencodeUpstreamLosses(func(_ *ir.Request, _ *Dialect, _ *ReencodeEditor) (bool, error) {
+	noopBytes, _, changed, err := ex.ReencodeUpstreamLosses(func(_ *ir.Request, _ *ir.Dialect, _ *ReencodeEditor) (bool, error) {
 		return false, nil
 	})
 	require.NoError(t, err)
@@ -830,7 +830,7 @@ func TestExchange_ReencodeUpstreamPreservesOriginalExchangeState(t *testing.T) {
 
 	// Stripping reasoning on the detached copy unpacks trc1 text into PartText and
 	// omits thinkingConfig without altering ex's cached UpstreamRequest or ToolMap.
-	reencoded, _, changed, err := ex.ReencodeUpstreamLosses(func(req *ir.Request, _ *Dialect, _ *ReencodeEditor) (bool, error) {
+	reencoded, _, changed, err := ex.ReencodeUpstreamLosses(func(req *ir.Request, _ *ir.Dialect, _ *ReencodeEditor) (bool, error) {
 		req.Reasoning = nil
 		for m := range req.Messages {
 			for p := range req.Messages[m].Parts {
@@ -889,33 +889,33 @@ func TestExchangeInlineBase64ImageAndSignedNonThoughtTextParity(t *testing.T) {
 	dialects := []struct {
 		name   string
 		scheme string
-		d      Dialect
+		d      ir.Dialect
 	}{
 		{
 			name:   "antigravity_claude",
 			scheme: ir.SchemeAntigravityClaude,
-			d: Dialect{
+			d: ir.Dialect{
 				Name:             "antigravity",
-				Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+				Tools:            ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch,
 				ToolNameMaxBytes: 64,
 				ReplayScheme:     ir.SchemeAntigravityClaude,
-				ReasoningHistory: HistoryNone,
-				SchemaDialect:    SchemaAntigravity,
-				Reasoning:        ReasoningCapabilities{ControlsKnown: true, Supported: &yes, Toggle: true, Budget: true, ForceBudget: true},
+				ReasoningHistory: ir.HistoryNone,
+				SchemaDialect:    ir.SchemaAntigravity,
+				Reasoning:        ir.ReasoningCapabilities{ControlsKnown: true, Supported: &yes, Toggle: true, Budget: true, ForceBudget: true},
 			},
 		},
 		{
 			name:   "antigravity_gemini",
 			scheme: ir.SchemeGemini,
-			d: Dialect{
+			d: ir.Dialect{
 				Name:             "antigravity",
-				Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+				Tools:            ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch,
 				ToolNameMaxBytes: 64,
 				ReplayScheme:     ir.SchemeGemini,
-				ReasoningHistory: HistoryNone,
-				SchemaDialect:    SchemaAntigravity,
+				ReasoningHistory: ir.HistoryNone,
+				SchemaDialect:    ir.SchemaAntigravity,
 				PlaceholderToken: geminiPlaceholderSignature,
-				Reasoning:        ReasoningCapabilities{ControlsKnown: true, Supported: &yes, Toggle: true, Budget: true},
+				Reasoning:        ir.ReasoningCapabilities{ControlsKnown: true, Supported: &yes, Toggle: true, Budget: true},
 			},
 		},
 	}
@@ -1029,45 +1029,45 @@ func TestExchangeEmptySignedNonThoughtTextSuppressionAndReplay(t *testing.T) {
 	dialects := []struct {
 		name   string
 		scheme string
-		d      Dialect
+		d      ir.Dialect
 	}{
 		{
 			name:   "antigravity_claude",
 			scheme: ir.SchemeAntigravityClaude,
-			d: Dialect{
+			d: ir.Dialect{
 				Name:             "antigravity",
-				Tools:            ToolSupportFunction,
+				Tools:            ir.ToolSupportFunction,
 				ToolNameMaxBytes: 64,
 				ReplayScheme:     ir.SchemeAntigravityClaude,
-				ReasoningHistory: HistoryNone,
-				SchemaDialect:    SchemaAntigravity,
-				Reasoning:        ReasoningCapabilities{ControlsKnown: true, Supported: &yes, Toggle: true, Budget: true, ForceBudget: true},
+				ReasoningHistory: ir.HistoryNone,
+				SchemaDialect:    ir.SchemaAntigravity,
+				Reasoning:        ir.ReasoningCapabilities{ControlsKnown: true, Supported: &yes, Toggle: true, Budget: true, ForceBudget: true},
 			},
 		},
 		{
 			name:   "gemini",
 			scheme: ir.SchemeGemini,
-			d: Dialect{
+			d: ir.Dialect{
 				Name:             "gemini",
-				Tools:            ToolSupportFunction,
+				Tools:            ir.ToolSupportFunction,
 				ToolNameMaxBytes: 64,
 				ReplayScheme:     ir.SchemeGemini,
-				ReasoningHistory: HistoryNone,
-				SchemaDialect:    SchemaGemini,
+				ReasoningHistory: ir.HistoryNone,
+				SchemaDialect:    ir.SchemaGemini,
 				PlaceholderToken: geminiPlaceholderSignature,
-				Reasoning:        ReasoningCapabilities{ControlsKnown: true, Supported: &yes, Toggle: true, Budget: true},
+				Reasoning:        ir.ReasoningCapabilities{ControlsKnown: true, Supported: &yes, Toggle: true, Budget: true},
 			},
 		},
 		{
 			name:   "unschemed",
 			scheme: "",
-			d: Dialect{
+			d: ir.Dialect{
 				Name:             "unschemed_gemini_proxy",
-				Tools:            ToolSupportFunction,
+				Tools:            ir.ToolSupportFunction,
 				ToolNameMaxBytes: 64,
 				ReplayScheme:     "",
-				ReasoningHistory: HistoryNone,
-				SchemaDialect:    SchemaGemini,
+				ReasoningHistory: ir.HistoryNone,
+				SchemaDialect:    ir.SchemaGemini,
 			},
 		},
 	}
@@ -1335,7 +1335,7 @@ func TestDirectForeignCodecsReportPartTextReplayTokenLoss(t *testing.T) {
 					}
 					require.NoError(t, ir.Validate(req))
 
-					wireBytes, losses, err := encodeRequest(proto, req.Clone(), Dialect{Tools: ToolSupportFunction})
+					wireBytes, losses, err := encodeRequest(proto, req.Clone(), ir.Dialect{Tools: ir.ToolSupportFunction})
 					require.NoError(t, err)
 					require.Contains(t, losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: "messages[1].parts[0]"})
 
@@ -1370,7 +1370,7 @@ func TestDirectForeignCodecsReportPartTextReplayTokenLoss(t *testing.T) {
 					srcResp := newSrcResp()
 					require.NoError(t, ir.ValidateResponse(srcResp))
 
-					view := ClientView{Model: "test-model", Runtime: newDeterministicRuntime()}
+					view := ir.ClientView{Model: "test-model", Runtime: newDeterministicRuntime()}
 					respBytes, respLosses, err := EncodeResponse(proto, newSrcResp(), view)
 					require.NoError(t, err)
 					require.Contains(t, respLosses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: "parts[0]"})
@@ -1398,7 +1398,7 @@ func TestDirectForeignCodecsReportPartTextReplayTokenLoss(t *testing.T) {
 					)
 					require.NoError(t, ir.ValidateStream(events))
 
-					enc, err := NewStreamEncoder(proto, ClientView{Model: "test-model", Runtime: newDeterministicRuntime()})
+					enc, err := NewStreamEncoder(proto, ir.ClientView{Model: "test-model", Runtime: newDeterministicRuntime()})
 					require.NoError(t, err)
 					var frames []sse.Frame
 					var streamLosses []ir.Loss
@@ -1455,7 +1455,7 @@ func TestExchangeQoderChatUpstreamRegistrationErrorsStreamAndBuffer(t *testing.T
 			Route: Route{
 				Client:   protocol.ProtocolAnthropicMessages,
 				Upstream: protocol.ProtocolQoderChat,
-				Dialect:  Dialect{AllowBillingHeader: true},
+				Dialect:  ir.Dialect{AllowBillingHeader: true},
 			},
 			Runtime: newDeterministicRuntime(),
 		})
@@ -1472,7 +1472,7 @@ func TestExchangeQoderChatUpstreamRegistrationErrorsStreamAndBuffer(t *testing.T
 			Route: Route{
 				Client:   protocol.ProtocolAnthropicMessages,
 				Upstream: protocol.ProtocolQoderChat,
-				Dialect:  Dialect{AllowBillingHeader: false},
+				Dialect:  ir.Dialect{AllowBillingHeader: false},
 			},
 			Runtime: newDeterministicRuntime(),
 		})
@@ -1528,7 +1528,7 @@ func TestExchangeQoderChatUpstreamRegistrationErrorsStreamAndBuffer(t *testing.T
 					Route: Route{
 						Client:   protocol.ProtocolOpenAIResponses,
 						Upstream: protocol.ProtocolQoderChat,
-						Dialect:  Dialect{AllowBillingHeader: true},
+						Dialect:  ir.Dialect{AllowBillingHeader: true},
 					},
 				})
 				require.NoError(t, err)
@@ -1714,7 +1714,7 @@ func TestExchangeQoderChatUpstreamRegistrationErrorsStreamAndBuffer(t *testing.T
 			Route: Route{
 				Client:   protocol.ProtocolOpenAIResponses,
 				Upstream: protocol.ProtocolQoderChat,
-				Dialect:  Dialect{AllowBillingHeader: true},
+				Dialect:  ir.Dialect{AllowBillingHeader: true},
 			},
 			ClientModel: "gpt-5-codex",
 			Runtime:     newDeterministicRuntime(),
@@ -1756,7 +1756,7 @@ func TestExchangeQoderChatUpstreamRegistrationErrorsStreamAndBuffer(t *testing.T
 			Route: Route{
 				Client:   protocol.ProtocolOpenAIResponses,
 				Upstream: protocol.ProtocolQoderChat,
-				Dialect:  Dialect{AllowBillingHeader: true},
+				Dialect:  ir.Dialect{AllowBillingHeader: true},
 			},
 			ClientModel: "gpt-5-codex",
 			Runtime:     newDeterministicRuntime(),
@@ -1794,7 +1794,7 @@ func TestExchangeQoderChatLawsQ4AndQ5AcrossWireAndClientCorpus(t *testing.T) {
 						Route: Route{
 							Client:   clientProto,
 							Upstream: protocol.ProtocolQoderChat,
-							Dialect: Dialect{
+							Dialect: ir.Dialect{
 								Name:               "qoder",
 								AllowBillingHeader: true,
 							},
@@ -1978,7 +1978,7 @@ func TestExchange_DiagnosticRouteLossCountsAndAbnormalClose(t *testing.T) {
 		Route: Route{
 			Client:   protocol.ProtocolAnthropicMessages,
 			Upstream: protocol.ProtocolOpenAIChatCompletions,
-			Dialect: Dialect{
+			Dialect: ir.Dialect{
 				Name:            "openai",
 				DropTemperature: true,
 			},
@@ -2011,7 +2011,7 @@ func TestExchange_DiagnosticRouteLossCountsAndAbnormalClose(t *testing.T) {
 		Route: Route{
 			Client:   protocol.ProtocolOpenAIChatCompletions,
 			Upstream: protocol.ProtocolGeminiGenerateContent,
-			Dialect: Dialect{
+			Dialect: ir.Dialect{
 				Name:         "gemini",
 				ReplayScheme: ir.SchemeGemini,
 			},
@@ -2044,7 +2044,7 @@ func TestExchange_DiagnosticRouteLossCountsAndAbnormalClose(t *testing.T) {
 		Route: Route{
 			Client:   protocol.ProtocolOpenAIChatCompletions,
 			Upstream: protocol.ProtocolGeminiGenerateContent,
-			Dialect: Dialect{
+			Dialect: ir.Dialect{
 				Name:         "gemini",
 				ReplayScheme: ir.SchemeGemini,
 			},
@@ -2062,7 +2062,7 @@ func TestExchange_DiagnosticRouteLossCountsAndAbnormalClose(t *testing.T) {
 
 	// ReencodeUpstreamLosses remaps recovery losses via ReencodeEditor and
 	// updates source coordinates when parts are removed or replaced before encoding.
-	reBytes, reLosses, changed, reErr := chatToGemBuf.ReencodeUpstreamLosses(func(req *ir.Request, _ *Dialect, edit *ReencodeEditor) (bool, error) {
+	reBytes, reLosses, changed, reErr := chatToGemBuf.ReencodeUpstreamLosses(func(req *ir.Request, _ *ir.Dialect, edit *ReencodeEditor) (bool, error) {
 		req.Messages[0].Parts[0].Cache = &ir.CacheMark{}
 		edit.RecordPartLoss(0, 0, ir.LossReplayTokenDropped)
 		return true, nil
@@ -2097,16 +2097,16 @@ func TestExchange_DiagnosticRouteLossCountsAndAbnormalClose(t *testing.T) {
 		Route: Route{
 			Client:   protocol.ProtocolAnthropicMessages,
 			Upstream: protocol.ProtocolGeminiGenerateContent,
-			Dialect: Dialect{
+			Dialect: ir.Dialect{
 				Name:          "antigravity",
 				ReplayScheme:  ir.SchemeAntigravityClaude,
-				SchemaDialect: SchemaAntigravity,
+				SchemaDialect: ir.SchemaAntigravity,
 			},
 		},
 		Runtime: newDeterministicRuntime(),
 	})
 	require.NoError(t, err)
-	shiftedBytes, shiftedLosses, shiftedChanged, shiftedErr := shiftedEx.ReencodeUpstreamLosses(func(req *ir.Request, _ *Dialect, edit *ReencodeEditor) (bool, error) {
+	shiftedBytes, shiftedLosses, shiftedChanged, shiftedErr := shiftedEx.ReencodeUpstreamLosses(func(req *ir.Request, _ *ir.Dialect, edit *ReencodeEditor) (bool, error) {
 		edit.RecordPartLoss(1, 0, ir.LossReplayTokenDropped)
 		edit.SetMessageParts(1, []ir.Part{req.Messages[1].Parts[1]}, []ReencodePartSource{{Part: 1}})
 		return true, nil
@@ -2126,7 +2126,7 @@ func TestExchange_DiagnosticRouteLossCountsAndAbnormalClose(t *testing.T) {
 
 	// Synthetic replacement parts tagged with source index -1 must suppress
 	// encoder losses rather than emitting negative indices.
-	synthBytes, synthLosses, synthChanged, synthErr := shiftedEx.ReencodeUpstreamLosses(func(_ *ir.Request, _ *Dialect, edit *ReencodeEditor) (bool, error) {
+	synthBytes, synthLosses, synthChanged, synthErr := shiftedEx.ReencodeUpstreamLosses(func(_ *ir.Request, _ *ir.Dialect, edit *ReencodeEditor) (bool, error) {
 		edit.RecordPartLoss(1, 0, ir.LossReplayTokenDropped)
 		edit.SetMessageParts(1, []ir.Part{{Kind: ir.PartText, Text: "(content removed)", Cache: &ir.CacheMark{}}}, []ReencodePartSource{{Part: -1}})
 		return true, nil
@@ -2255,9 +2255,9 @@ func TestExchangeMessagesToolReferenceCrossProtocolAndHistory(t *testing.T) {
 		Route: Route{
 			Client:   protocol.ProtocolAnthropicMessages,
 			Upstream: protocol.ProtocolOpenAIResponses,
-			Dialect: Dialect{
+			Dialect: ir.Dialect{
 				Name:             "openai",
-				Tools:            ToolSupportAllResponses,
+				Tools:            ir.ToolSupportAllResponses,
 				ToolNameMaxBytes: 64,
 				ReplayScheme:     ir.SchemeOpenAI,
 			},
@@ -2287,22 +2287,22 @@ func TestExchangeMessagesToolReferenceCrossProtocolAndHistory(t *testing.T) {
 	type targetSpec struct {
 		name     string                           // subtest target route label
 		upstream protocol.ProtocolID              // target upstream protocol identifier
-		dialect  Dialect                          // target endpoint capability descriptor
+		dialect  ir.Dialect                       // target endpoint capability descriptor
 		vOpts    testkit.RequestValidationOptions // wire request validation options
 	}
 	targets := []targetSpec{
 		{
 			name:     "messages_same_protocol",
 			upstream: protocol.ProtocolAnthropicMessages,
-			dialect:  Dialect{Name: "anthropic", ReplayScheme: ir.SchemeAnthropic},
+			dialect:  ir.Dialect{Name: "anthropic", ReplayScheme: ir.SchemeAnthropic},
 			vOpts:    testkit.RequestValidationOptions{StrictTopLevel: true},
 		},
 		{
 			name:     "responses_function_only",
 			upstream: protocol.ProtocolOpenAIResponses,
-			dialect: Dialect{
+			dialect: ir.Dialect{
 				Name:             "openai_oauth",
-				Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+				Tools:            ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch,
 				ToolNameMaxBytes: 64,
 				ReplayScheme:     ir.SchemeOpenAI,
 			},
@@ -2311,9 +2311,9 @@ func TestExchangeMessagesToolReferenceCrossProtocolAndHistory(t *testing.T) {
 		{
 			name:     "chat_completions",
 			upstream: protocol.ProtocolOpenAIChatCompletions,
-			dialect: Dialect{
+			dialect: ir.Dialect{
 				Name:             "openai_chat",
-				Tools:            ToolSupportFunction,
+				Tools:            ir.ToolSupportFunction,
 				ToolNameMaxBytes: 64,
 			},
 			vOpts: testkit.RequestValidationOptions{ToolNameMaxBytes: 64},
@@ -2321,11 +2321,11 @@ func TestExchangeMessagesToolReferenceCrossProtocolAndHistory(t *testing.T) {
 		{
 			name:     "gemini_generate_content",
 			upstream: protocol.ProtocolGeminiGenerateContent,
-			dialect: Dialect{
+			dialect: ir.Dialect{
 				Name:             "gemini",
-				Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+				Tools:            ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch,
 				ToolNameMaxBytes: 64,
-				SchemaDialect:    SchemaGemini,
+				SchemaDialect:    ir.SchemaGemini,
 				ReplayScheme:     ir.SchemeGemini,
 				PlaceholderToken: "skip_thought_signature_validator",
 			},
@@ -2334,9 +2334,9 @@ func TestExchangeMessagesToolReferenceCrossProtocolAndHistory(t *testing.T) {
 		{
 			name:     "qoder_chat",
 			upstream: protocol.ProtocolQoderChat,
-			dialect: Dialect{
+			dialect: ir.Dialect{
 				Name:             "qoder",
-				Tools:            ToolSupportFunction,
+				Tools:            ir.ToolSupportFunction,
 				ToolNameMaxBytes: 64,
 			},
 		},
@@ -2568,7 +2568,7 @@ func TestExchange_GeminiClientOutOfBandModelAndStream(t *testing.T) {
 	require.Contains(t, string(upChatStream), `"include_usage":true`)
 	require.Empty(t, exStreamChat.Losses())
 
-	reencoded, reLosses, changed, err := exStreamChat.ReencodeUpstreamLosses(func(req *ir.Request, _ *Dialect, _ *ReencodeEditor) (bool, error) {
+	reencoded, reLosses, changed, err := exStreamChat.ReencodeUpstreamLosses(func(req *ir.Request, _ *ir.Dialect, _ *ReencodeEditor) (bool, error) {
 		require.Equal(t, "gemini-2.5-pro", req.Model)
 		floor := int64(256)
 		req.MaxOutputTokens = &floor

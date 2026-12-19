@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // TestBuildBillingURL exercises the default CLI billing target for both
@@ -176,7 +178,7 @@ func TestBuildBillingSummaryWeeklyDoesNotInheritMonthlyPeriodEnd(t *testing.T) {
 // the previous list intact.
 func TestMergeBillingProbeResultRetainsFailedWindow(t *testing.T) {
 	t.Parallel()
-	previous := &BillingSummary{
+	previous := &usageview.BillingSummary{
 		PeriodType: "weekly",
 
 		UsagePercent: floatPointer(100),
@@ -195,7 +197,7 @@ func TestMergeBillingProbeResultRetainsFailedWindow(t *testing.T) {
 
 		FailedWindows: []string{"monthly"},
 	}
-	monthly := &BillingSummary{
+	monthly := &usageview.BillingSummary{
 		PeriodType: "monthly",
 
 		MonthlyLimitCents: floatPointer(15000),

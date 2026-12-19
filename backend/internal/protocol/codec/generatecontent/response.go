@@ -607,7 +607,7 @@ func encodeSingleResponsePart(
 			})
 			return nil, false, nil
 		}
-		fnName := resolveGeminiCallableName(p.Call.Tool, defaultGeminiToolNameMaxBytes, pPath, losses)
+		fnName := resolveGeminiCallableName(p.Call.Tool, ir.DefaultToolNameMaxBytes, pPath, losses)
 		if p.ID != "" {
 			*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: pPath + ".id"})
 		}

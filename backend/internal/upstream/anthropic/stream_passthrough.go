@@ -13,6 +13,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	logger "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -92,7 +93,7 @@ func StreamResponsePassthrough(
 		return nil, errors.New("streaming not supported")
 	}
 
-	usage := &upstream.TokenUsage{}
+	usage := &protocol.TokenUsage{}
 
 	clientDisconnected := false
 	sawTerminalEvent := false

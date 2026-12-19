@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolgemini "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 )
 
@@ -40,7 +41,7 @@ func TestCleanGeminiNativeThoughtSignatures_ReplacesNestedThoughtSignatures(t *t
 		"signature": "keep_me"
 	}`)
 
-	cleaned := protocolgemini.CleanNativeThoughtSignatures(input, protocolgemini.DummyThoughtSignature)
+	cleaned := protocolgemini.CleanNativeThoughtSignatures(input, protocol.DummyThoughtSignature)
 
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(cleaned, &got))
@@ -48,7 +49,7 @@ func TestCleanGeminiNativeThoughtSignatures_ReplacesNestedThoughtSignatures(t *t
 	require.NotContains(t, string(cleaned), `"thoughtSignature":"sig_1"`)
 	require.NotContains(t, string(cleaned), `"thoughtSignature":"sig_2"`)
 	require.NotContains(t, string(cleaned), `"thoughtSignature":"sig_3"`)
-	require.Contains(t, string(cleaned), `"thoughtSignature":"`+protocolgemini.DummyThoughtSignature+`"`)
+	require.Contains(t, string(cleaned), `"thoughtSignature":"`+protocol.DummyThoughtSignature+`"`)
 	require.Contains(t, string(cleaned), `"signature":"keep_me"`)
 }
 
@@ -58,7 +59,7 @@ func TestCleanGeminiNativeThoughtSignatures_ReplacesNestedThoughtSignatures(t *t
 func TestCleanGeminiNativeThoughtSignatures_InvalidJSONReturnsOriginal(t *testing.T) {
 	input := []byte(`{"contents":[invalid-json]}`)
 
-	cleaned := protocolgemini.CleanNativeThoughtSignatures(input, protocolgemini.DummyThoughtSignature)
+	cleaned := protocolgemini.CleanNativeThoughtSignatures(input, protocol.DummyThoughtSignature)
 
 	require.Equal(t, input, cleaned)
 }

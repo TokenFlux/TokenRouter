@@ -27,19 +27,9 @@ import (
 // losing client tool identity.
 
 const (
-	// defaultFunctionsNamespace names Codex's default function scope whose
-	// children keep bare upstream identifiers and omit namespace on restoration.
-	defaultFunctionsNamespace = ir.DefaultFunctionsNamespace // implicit Codex bare-function namespace
-
-	// toolSearchProxyName and toolSearchProxyDescription define the synthetic
-	// function declaration emitted when lowering client tool_search declarations.
-	toolSearchProxyName        = "tool_search"                                                                                // reserved proxy function name for client search
+	// toolSearchProxyDescription defines the synthetic function description
+	// emitted when lowering client tool_search declarations.
 	toolSearchProxyDescription = "Search and load Codex tools, plugins, connectors, and MCP namespaces for the current task." // proxy function description
-
-	// customToolInputSchema and toolSearchProxySchema supply the JSON Schema
-	// parameter objects attached to lowered custom and tool_search functions.
-	customToolInputSchema = `{"type":"object","properties":{"input":{"type":"string","description":"The raw input for this tool, passed through verbatim."}},"required":["input"]}`
-	toolSearchProxySchema = `{"type":"object","properties":{"query":{"type":"string","description":"Search query for tools or connectors to load."},"limit":{"type":"integer","description":"Maximum number of tool groups to return."}},"required":["query"]}`
 )
 
 // toolCallItemPrefixes lists the reversible Responses output-item ID prefixes
@@ -191,7 +181,7 @@ func (m *ToolMap) LookupCustomCall(namespace, upstreamName string) (NamespacedNa
 		if orig, ok := m.ScopedCustom[NamespacedName{Namespace: trimmedNS, Name: trimmedName}]; ok {
 			return orig, true
 		}
-		if trimmedNS == defaultFunctionsNamespace {
+		if trimmedNS == ir.DefaultFunctionsNamespace {
 			if orig, ok := m.ScopedCustom[NamespacedName{Namespace: "", Name: trimmedName}]; ok {
 				return orig, true
 			}
@@ -211,7 +201,7 @@ func (m *ToolMap) IsToolSearchProxy(upstreamName string) bool {
 		return false
 	}
 	trimmed := strings.TrimSpace(upstreamName)
-	return trimmed == toolSearchProxyName && !m.CustomTools[trimmed]
+	return trimmed == ir.ToolSearchProxyName && !m.CustomTools[trimmed]
 }
 
 // IsToolSearchProxyCall reports whether a function call in namespace invokes the
@@ -219,7 +209,7 @@ func (m *ToolMap) IsToolSearchProxy(upstreamName string) bool {
 // so scoped functions named tool_search keep their namespace function identity.
 func (m *ToolMap) IsToolSearchProxyCall(namespace, upstreamName string) bool {
 	trimmedNS := strings.TrimSpace(namespace)
-	if trimmedNS != "" && trimmedNS != defaultFunctionsNamespace {
+	if trimmedNS != "" && trimmedNS != ir.DefaultFunctionsNamespace {
 		return false
 	}
 	return m.IsToolSearchProxy(upstreamName)
@@ -251,7 +241,7 @@ func (m *ToolMap) ResolveCallName(namespace, name string) (string, error) {
 			}
 		}
 	}
-	if namespace == "" || namespace == defaultFunctionsNamespace {
+	if namespace == "" || namespace == ir.DefaultFunctionsNamespace {
 		return name, nil
 	}
 	return "", fmt.Errorf("cannot convert tool call %q in namespace %q without declaration or inherited mapping", name, namespace)
@@ -270,7 +260,7 @@ func sanitizeExecutableToolName(name string, maxBytes int) (string, bool) {
 // start with an ASCII letter or underscore and register inside ToolMap.
 func sanitizeTargetToolName(name string, maxBytes int, requireAlphaUnderscoreStart bool) (string, bool) {
 	if maxBytes <= 0 {
-		maxBytes = defaultOpenAIToolNameMaxBytes
+		maxBytes = ir.DefaultToolNameMaxBytes
 	}
 	changed := false
 	mapped := strings.Map(func(r rune) rune {
@@ -301,12 +291,6 @@ func sanitizeTargetToolName(name string, maxBytes int, requireAlphaUnderscoreSta
 		return suffix[len(suffix)-maxBytes:], true
 	}
 	return mapped[:maxBytes-len(suffix)] + suffix, true
-}
-
-// customToolAlias returns the namespace-prefixed custom spelling reserved when
-// allocating replay names for historical undeclared calls.
-func customToolAlias(namespace, name string, maxBytes int) string {
-	return ir.FlattenNamespaceToolName(namespace, name, maxBytes)
 }
 
 // retypeToolCallItemID swaps known fc_, ctc_, and tsc_ prefixes on id to match

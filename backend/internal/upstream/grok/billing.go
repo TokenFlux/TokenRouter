@@ -120,10 +120,6 @@ type BillingPayload struct {
 	Config *BillingConfig `json:"config,omitempty"` // optional upstream billing configuration
 }
 
-// BillingProductSummary aliases the product display value shared with
-// provider usage consumers.
-type BillingProductSummary = usageview.BillingProductSummary
-
 // BillingSummary aliases the billing display value shared with provider usage
 // consumers.
 type BillingSummary = usageview.BillingSummary
@@ -190,11 +186,11 @@ func ParseBillingPayload(body []byte) (*BillingPayload, error) {
 // remain separate from those primary dates. Credit balances retain reported
 // dollars, and monthly cent amounts receive dollar display fields. A
 // recognized monthly limit supplies the display plan.
-func BuildBillingSummary(config *BillingConfig) *BillingSummary {
+func BuildBillingSummary(config *BillingConfig) *usageview.BillingSummary {
 	if config == nil {
 		return nil
 	}
-	summary := &BillingSummary{}
+	summary := &usageview.BillingSummary{}
 	period := config.CurrentPeriod
 	periodType := resolvePeriodType(period)
 	creditUsage := cloneFloat(config.CreditUsagePercent)
@@ -208,13 +204,13 @@ func BuildBillingSummary(config *BillingConfig) *BillingSummary {
 		periodEnd = strings.TrimSpace(period.End)
 	}
 
-	products := make([]BillingProductSummary, 0, len(config.ProductUsage))
+	products := make([]usageview.BillingProductSummary, 0, len(config.ProductUsage))
 	for _, item := range config.ProductUsage {
 		product := strings.TrimSpace(item.Product)
 		if product == "" {
 			continue
 		}
-		products = append(products, BillingProductSummary{
+		products = append(products, usageview.BillingProductSummary{
 			Product:      product,
 			UsagePercent: cloneFloat(item.UsagePercent),
 		})
@@ -317,8 +313,8 @@ func BuildBillingSummary(config *BillingConfig) *BillingSummary {
 // copied separately. Weekly credit amounts update when present; monthly on-
 // demand values fill empty fields. FailedWindows is rebuilt for this attempt
 // so its slice does not overwrite the previous summary's failure list.
-func MergeBillingProbeResult(previous, weekly, monthly *BillingSummary, weeklyOK, monthlyOK bool) *BillingSummary {
-	var out BillingSummary
+func MergeBillingProbeResult(previous, weekly, monthly *usageview.BillingSummary, weeklyOK, monthlyOK bool) *usageview.BillingSummary {
+	var out usageview.BillingSummary
 	if previous != nil {
 		out = *previous
 		// A supplied summary can lack per-window timestamps. Reuse its retained
@@ -404,7 +400,7 @@ func MergeBillingProbeResult(previous, weekly, monthly *BillingSummary, weeklyOK
 // UpdatedAt using the current UTC RFC3339 time. Nil input returns nil;
 // callers serialize mutation of shared summaries and retain independently
 // tracked window timestamps.
-func StampBillingSummary(summary *BillingSummary, statusCode int, source string) *BillingSummary {
+func StampBillingSummary(summary *usageview.BillingSummary, statusCode int, source string) *usageview.BillingSummary {
 	if summary == nil {
 		return nil
 	}

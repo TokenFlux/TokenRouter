@@ -93,7 +93,7 @@ func TestGeminiClientCacheUsageMatrix(t *testing.T) {
 				convOpts := ConvertedOptions{
 					Exchange: newGeminiCacheExchangeForTest(t, clientKind, true),
 				}
-				var usage *upstream.TokenUsage
+				var usage *protocol.TokenUsage
 				var err error
 				if stream {
 					usage, err = adapter.ReadConvertedStreaming(output, response, convOpts, false)

@@ -5,6 +5,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+
+	wire "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 )
 
 // TestAnthropicBetaTokensContains_EmptyInputs supplies an empty Header and an
@@ -197,9 +199,9 @@ func TestSanitizeAnthropicBodyForBetaTokens_FallbackCreditTokenKeptWithAnyAccept
 	body := []byte(`{"model":"claude-haiku-4-5","fallback_credit_token":"tok_123","messages":[]}`)
 	// Any one of the three accepted betas keeps the credit field.
 	for _, beta := range []string{
-		BetaServerSideFallback,
-		BetaFallbackCredit,
-		BetaFallbackCreditLegacy,
+		wire.BetaServerSideFallback,
+		wire.BetaFallbackCredit,
+		wire.BetaFallbackCreditLegacy,
 	} {
 		out, changed := SanitizeAnthropicBodyForBetaTokens(body, "oauth-2025-04-20,"+beta)
 		require.Falsef(t, changed, "header 含 %s 时 fallback_credit_token 必须保留", beta)

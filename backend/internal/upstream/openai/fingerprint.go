@@ -10,6 +10,8 @@ import (
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
+
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 )
 
 // fingerprint.go derives Codex fingerprint identities and applies them
@@ -185,7 +187,7 @@ func ApplyCodexFingerprintHeaders(h http.Header, ids *FingerprintIDs) {
 // retains the previous header, allowing the caller to keep response
 // construction moving when optional metadata rewriting cannot be published.
 func RewriteCodexTurnMetadataFields(h http.Header, fields map[string]any) {
-	raw := strings.TrimSpace(h.Get("x-codex-turn-metadata"))
+	raw := strings.TrimSpace(h.Get(clientmeta.CodexTurnMetadataHeader))
 	if raw == "" {
 		return
 	}
@@ -202,7 +204,7 @@ func RewriteCodexTurnMetadataFields(h http.Header, fields map[string]any) {
 	if err != nil {
 		return
 	}
-	h.Set("x-codex-turn-metadata", string(rebuilt))
+	h.Set(clientmeta.CodexTurnMetadataHeader, string(rebuilt))
 }
 
 // ApplyCodexFingerprintClientMetadata rewrites decoded body metadata and
@@ -412,7 +414,7 @@ func ApplyCodexFingerprintClientMetadataRaw(body []byte, ids *FingerprintIDs) ([
 // unrelated decoded members remain, and encoding failure leaves the existing
 // string in the caller-owned metadata map.
 func RewriteClientMetadataEmbeddedTurnMetadata(clientMetadata map[string]any, fields map[string]any) {
-	raw, ok := clientMetadata["x-codex-turn-metadata"].(string)
+	raw, ok := clientMetadata[clientmeta.CodexTurnMetadataHeader].(string)
 	if !ok || raw == "" {
 		return
 	}
@@ -426,6 +428,6 @@ func RewriteClientMetadataEmbeddedTurnMetadata(clientMetadata map[string]any, fi
 	// Publish complete embedded JSON only after encoding succeeds, so a failed
 	// optional rewrite leaves the existing metadata string available to the request builder.
 	if rebuilt, err := json.Marshal(metadata); err == nil {
-		clientMetadata["x-codex-turn-metadata"] = string(rebuilt)
+		clientMetadata[clientmeta.CodexTurnMetadataHeader] = string(rebuilt)
 	}
 }

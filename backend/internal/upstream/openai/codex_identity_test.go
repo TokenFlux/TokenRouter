@@ -21,8 +21,8 @@ func TestEnsureCodexIdentityHeaders(t *testing.T) {
 		EnforceCodexIdentityHeaders(h)
 
 		require.Equal(t, clientmeta.CodexDefaultOriginator, h.Get("originator"))
-		require.Equal(t, CodexCLIUserAgent, h.Get("user-agent"))
-		require.Equal(t, CodexCLIVersion, h.Get("version"))
+		require.Equal(t, clientmeta.CodexCLIUserAgent, h.Get("user-agent"))
+		require.Equal(t, clientmeta.CodexCLIVersion, h.Get("version"))
 		require.Equal(t, "responses=experimental", h.Get("OpenAI-Beta"))
 	})
 
@@ -78,13 +78,13 @@ func TestEnforceCodexIdentityHeaders(t *testing.T) {
 			originator:     "opencode",
 			userAgent:      "luna/1.0.0",
 			wantOriginator: clientmeta.CodexDefaultOriginator,
-			wantUA:         CodexCLIUserAgent,
+			wantUA:         clientmeta.CodexCLIUserAgent,
 		},
 		{
 			name:           "UA 缺失回退默认身份",
 			originator:     "codex_vscode",
 			wantOriginator: clientmeta.CodexDefaultOriginator,
-			wantUA:         CodexCLIUserAgent,
+			wantUA:         clientmeta.CodexCLIUserAgent,
 		},
 		{
 			name:           "originator override UA 首段被尾部真实身份重写",
@@ -100,7 +100,7 @@ func TestEnforceCodexIdentityHeaders(t *testing.T) {
 			version:        "0.125.0",
 			wantOriginator: "codex_cli_rs",
 			wantUA:         "codex_cli_rs/0.125.0",
-			wantVersion:    CodexCLIVersion,
+			wantVersion:    clientmeta.CodexCLIVersion,
 		},
 		{
 			name:           "达标 version 原样保留",
@@ -188,6 +188,6 @@ func TestCodexCanonicalIdentityFallsBackForInvalidResolverValue(t *testing.T) {
 	// the compiled identity rather than depending on this temporary settings source.
 	t.Cleanup(func() { SetCodexCanonicalUserAgentResolver(nil) })
 
-	require.Equal(t, CodexCLIUserAgent, CodexCanonicalUserAgent())
-	require.Equal(t, CodexCLIVersion, CodexCanonicalClientVersion())
+	require.Equal(t, clientmeta.CodexCLIUserAgent, CodexCanonicalUserAgent())
+	require.Equal(t, clientmeta.CodexCLIVersion, CodexCanonicalClientVersion())
 }

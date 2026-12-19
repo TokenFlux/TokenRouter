@@ -42,7 +42,7 @@ func EncodeRequest(req *ir.Request, dialect ir.Dialect) ([]byte, []ir.Loss, erro
 	}
 
 	var losses []ir.Loss
-	maxNameBytes := defaultGeminiToolNameMaxBytes
+	maxNameBytes := ir.DefaultToolNameMaxBytes
 	if dialect.ToolNameMaxBytes > 0 && dialect.ToolNameMaxBytes < maxNameBytes {
 		maxNameBytes = dialect.ToolNameMaxBytes
 	}
@@ -360,16 +360,16 @@ func encodeSingleFunctionTool(
 	switch t.Kind {
 	case ir.ToolCustom:
 		lowered = true
-		schema = jsontext.Value(customToolWrapperSchemaJSON)
+		schema = jsontext.Value(ir.CustomToolInputSchemaJSON)
 	case ir.ToolClientSearch:
 		lowered = true
 		if strings.TrimSpace(rawName) == "" {
-			rawName = clientSearchProxyName
+			rawName = ir.ToolSearchProxyName
 		}
 		if desc == "" {
 			desc = "Search deferred tools and namespaces."
 		}
-		schema = jsontext.Value(clientSearchProxySchemaJSON)
+		schema = jsontext.Value(ir.ToolSearchProxySchemaJSON)
 	}
 
 	if t.Namespace != "" {
@@ -605,7 +605,7 @@ func encodeAllowedToolNames(refs []ir.ToolRef, maxNameBytes int) ([]string, bool
 		}
 		if r.Kind == ir.ToolClientSearch && strings.TrimSpace(name) == "" {
 			approximated = true
-			name = clientSearchProxyName
+			name = ir.ToolSearchProxyName
 		}
 		sanitized := sanitizeGeminiToolName(name, maxNameBytes)
 		if sanitized != r.Name || r.Kind != ir.ToolFunction {

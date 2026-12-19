@@ -38,13 +38,13 @@ func TestPrepareNativeReplay_ByteIdenticalWithoutTokenPathCarriers(t *testing.T)
 				route := Route{
 					Client:   proto,
 					Upstream: proto,
-					Dialect:  Dialect{ReplayScheme: ir.SchemeAnthropic},
+					Dialect:  ir.Dialect{ReplayScheme: ir.SchemeAnthropic},
 				}
 				switch proto {
 				case protocol.ProtocolOpenAIResponses:
-					route.Dialect = Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 101}
+					route.Dialect = ir.Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 101}
 				case protocol.ProtocolGeminiGenerateContent:
-					route.Dialect = Dialect{ReplayScheme: ir.SchemeGemini, PlaceholderToken: geminiPlaceholderSignature}
+					route.Dialect = ir.Dialect{ReplayScheme: ir.SchemeGemini, PlaceholderToken: geminiPlaceholderSignature}
 				}
 				got, losses, err := prepareNativeReplay(route, fix.Data)
 				require.NoError(t, err)
@@ -62,7 +62,7 @@ func TestPrepareNativeReplay_ByteIdenticalWithoutTokenPathCarriers(t *testing.T)
 		got, losses, err := prepareNativeReplay(Route{
 			Client:   protocol.ProtocolAnthropicMessages,
 			Upstream: protocol.ProtocolAnthropicMessages,
-			Dialect:  Dialect{ReplayScheme: ir.SchemeAnthropic},
+			Dialect:  ir.Dialect{ReplayScheme: ir.SchemeAnthropic},
 		}, msgRaw)
 		require.NoError(t, err)
 		require.Empty(t, losses)
@@ -72,7 +72,7 @@ func TestPrepareNativeReplay_ByteIdenticalWithoutTokenPathCarriers(t *testing.T)
 		gotRsp, lossesRsp, err := prepareNativeReplay(Route{
 			Client:   protocol.ProtocolOpenAIResponses,
 			Upstream: protocol.ProtocolOpenAIResponses,
-			Dialect:  Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 101},
+			Dialect:  ir.Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 101},
 		}, rspRaw)
 		require.NoError(t, err)
 		require.Empty(t, lossesRsp)
@@ -86,7 +86,7 @@ func TestPrepareNativeReplay_ByteIdenticalWithoutTokenPathCarriers(t *testing.T)
 		got, losses, err := prepareNativeReplay(Route{
 			Client:   protocol.ProtocolAnthropicMessages,
 			Upstream: protocol.ProtocolAnthropicMessages,
-			Dialect:  Dialect{ReplayScheme: ir.SchemeAnthropic},
+			Dialect:  ir.Dialect{ReplayScheme: ir.SchemeAnthropic},
 		}, rawInvalidUTF8)
 		require.NoError(t, err)
 		require.Empty(t, losses)
@@ -97,7 +97,7 @@ func TestPrepareNativeReplay_ByteIdenticalWithoutTokenPathCarriers(t *testing.T)
 		gotRsp, lossesRsp, err := prepareNativeReplay(Route{
 			Client:   protocol.ProtocolOpenAIResponses,
 			Upstream: protocol.ProtocolOpenAIResponses,
-			Dialect:  Dialect{ReplayScheme: ir.SchemeOpenAI},
+			Dialect:  ir.Dialect{ReplayScheme: ir.SchemeOpenAI},
 		}, rspInvalidUTF8)
 		require.NoError(t, err)
 		require.Empty(t, lossesRsp)
@@ -109,7 +109,7 @@ func TestPrepareNativeReplay_ByteIdenticalWithoutTokenPathCarriers(t *testing.T)
 		got, losses, err := prepareNativeReplay(Route{
 			Client:   protocol.ProtocolResponsesWebSocket,
 			Upstream: protocol.ProtocolResponsesWebSocket,
-			Dialect:  Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 101},
+			Dialect:  ir.Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 101},
 		}, wsSessionUpdate)
 		require.NoError(t, err)
 		require.Empty(t, losses)
@@ -130,7 +130,7 @@ func TestPrepareNativeReplay_MessagesSubScenarios(t *testing.T) {
 		out, losses, err := prepareNativeReplay(Route{
 			Client:   protocol.ProtocolAnthropicMessages,
 			Upstream: protocol.ProtocolAnthropicMessages,
-			Dialect:  Dialect{ReplayScheme: ir.SchemeAnthropic},
+			Dialect:  ir.Dialect{ReplayScheme: ir.SchemeAnthropic},
 		}, fix)
 		require.NoError(t, err)
 		require.NotEmpty(t, losses)
@@ -151,11 +151,11 @@ func TestPrepareNativeReplay_MessagesSubScenarios(t *testing.T) {
 		out, losses, err := prepareNativeReplay(Route{
 			Client:   protocol.ProtocolAnthropicMessages,
 			Upstream: protocol.ProtocolAnthropicMessages,
-			Dialect:  Dialect{ReplayScheme: ir.SchemeGemini},
+			Dialect:  ir.Dialect{ReplayScheme: ir.SchemeGemini},
 		}, fix)
 		require.NoError(t, err)
 		require.NotEmpty(t, losses)
-		require.Contains(t, string(out), removedAssistantPlaceholderText)
+		require.Contains(t, string(out), protocol.RemovedAssistantPlaceholderText)
 		require.Contains(t, string(out), "trc1:plain:example")
 		require.NotContains(t, string(out), `"trc1:`)
 
@@ -189,7 +189,7 @@ func TestPrepareNativeReplay_MessagesSubScenarios(t *testing.T) {
 		out, losses, err := prepareNativeReplay(Route{
 			Client:   protocol.ProtocolAnthropicMessages,
 			Upstream: protocol.ProtocolAnthropicMessages,
-			Dialect:  Dialect{ReplayScheme: ir.SchemeAnthropic},
+			Dialect:  ir.Dialect{ReplayScheme: ir.SchemeAnthropic},
 		}, reqJSON)
 		require.NoError(t, err)
 		require.Empty(t, losses)
@@ -204,9 +204,9 @@ func TestPrepareNativeReplay_MessagesSubScenarios(t *testing.T) {
 		out, losses, err := prepareNativeReplay(Route{
 			Client:   protocol.ProtocolAnthropicMessages,
 			Upstream: protocol.ProtocolAnthropicMessages,
-			Dialect: Dialect{
+			Dialect: ir.Dialect{
 				Name:             "deepseek",
-				ReasoningHistory: HistoryToolTurns,
+				ReasoningHistory: ir.HistoryToolTurns,
 			},
 		}, fix)
 		require.NoError(t, err)
@@ -231,7 +231,7 @@ func TestPrepareNativeReplay_MessagesSubScenarios(t *testing.T) {
 		route := Route{
 			Client:   protocol.ProtocolAnthropicMessages,
 			Upstream: protocol.ProtocolAnthropicMessages,
-			Dialect:  Dialect{ReplayScheme: ir.SchemeAnthropic},
+			Dialect:  ir.Dialect{ReplayScheme: ir.SchemeAnthropic},
 		}
 
 		// Sole clear_thinking_20251015 edit removes context_management completely, even when ordered before thinking.
@@ -295,7 +295,7 @@ func TestPrepareNativeReplay_ResponsesAndWSSubScenarios(t *testing.T) {
 		out, losses, err := prepareNativeReplay(Route{
 			Client:   protocol.ProtocolOpenAIResponses,
 			Upstream: protocol.ProtocolOpenAIResponses,
-			Dialect:  Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 101},
+			Dialect:  ir.Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 101},
 		}, fix)
 		require.NoError(t, err)
 		require.Equal(t, []ir.Loss{{Kind: ir.LossReplayTokenDropped, Path: "input[4]"}}, losses)
@@ -313,7 +313,7 @@ func TestPrepareNativeReplay_ResponsesAndWSSubScenarios(t *testing.T) {
 		out, losses, err := prepareNativeReplay(Route{
 			Client:   protocol.ProtocolOpenAIResponses,
 			Upstream: protocol.ProtocolOpenAIResponses,
-			Dialect:  Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 999},
+			Dialect:  ir.Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 999},
 		}, fix)
 		require.NoError(t, err)
 		require.Len(t, losses, 2)
@@ -358,7 +358,7 @@ func TestPrepareNativeReplay_ResponsesAndWSSubScenarios(t *testing.T) {
 		outSame, lossesSame, err := prepareNativeReplay(Route{
 			Client:   protocol.ProtocolResponsesWebSocket,
 			Upstream: protocol.ProtocolResponsesWebSocket,
-			Dialect:  Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 42},
+			Dialect:  ir.Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 42},
 		}, wsCreate)
 		require.NoError(t, err)
 		require.Equal(t, []ir.Loss{{Kind: ir.LossReasoningTextDropped, Path: "input[1]"}}, lossesSame)
@@ -369,7 +369,7 @@ func TestPrepareNativeReplay_ResponsesAndWSSubScenarios(t *testing.T) {
 		outOther, lossesOther, err := prepareNativeReplay(Route{
 			Client:   protocol.ProtocolResponsesWebSocket,
 			Upstream: protocol.ProtocolResponsesWebSocket,
-			Dialect:  Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 77},
+			Dialect:  ir.Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 77},
 		}, wsCreate)
 		require.NoError(t, err)
 		require.Len(t, lossesOther, 2)
@@ -401,7 +401,7 @@ func TestPrepareNativeReplay_ResponsesAndWSSubScenarios(t *testing.T) {
 		out, losses, err := prepareNativeReplay(Route{
 			Client:   protocol.ProtocolOpenAIResponses,
 			Upstream: protocol.ProtocolOpenAIResponses,
-			Dialect:  Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 999},
+			Dialect:  ir.Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 999},
 		}, reqJSON)
 		require.NoError(t, err)
 		require.Len(t, losses, 2)
@@ -432,7 +432,7 @@ func TestPrepareNativeReplayWithStatus_DistinguishesMatchedCarriersFromLiterals(
 	outLit, lossesLit, appliedLit, err := PrepareNativeReplayWithStatus(Route{
 		Client:   protocol.ProtocolAnthropicMessages,
 		Upstream: protocol.ProtocolAnthropicMessages,
-		Dialect:  Dialect{ReplayScheme: ir.SchemeAnthropic},
+		Dialect:  ir.Dialect{ReplayScheme: ir.SchemeAnthropic},
 	}, literalOnly)
 	require.NoError(t, err)
 	require.False(t, appliedLit)
@@ -444,7 +444,7 @@ func TestPrepareNativeReplayWithStatus_DistinguishesMatchedCarriersFromLiterals(
 	outMatch, lossesMatch, appliedMatch, err := PrepareNativeReplayWithStatus(Route{
 		Client:   protocol.ProtocolAnthropicMessages,
 		Upstream: protocol.ProtocolAnthropicMessages,
-		Dialect:  Dialect{ReplayScheme: ir.SchemeAnthropic},
+		Dialect:  ir.Dialect{ReplayScheme: ir.SchemeAnthropic},
 	}, withMatchingCarrier)
 	require.NoError(t, err)
 	require.True(t, appliedMatch)
@@ -455,7 +455,7 @@ func TestPrepareNativeReplayWithStatus_DistinguishesMatchedCarriersFromLiterals(
 	outForeign, lossesForeign, appliedForeign, err := PrepareNativeReplayWithStatus(Route{
 		Client:   protocol.ProtocolAnthropicMessages,
 		Upstream: protocol.ProtocolAnthropicMessages,
-		Dialect:  Dialect{ReplayScheme: ir.SchemeGemini},
+		Dialect:  ir.Dialect{ReplayScheme: ir.SchemeGemini},
 	}, withMatchingCarrier)
 	require.NoError(t, err)
 	require.True(t, appliedForeign)
@@ -492,7 +492,7 @@ func TestPrepareNativeReplay_GeminiSubScenarios(t *testing.T) {
 		got, losses, applied, err := PrepareNativeReplayWithStatus(Route{
 			Client:   protocol.ProtocolGeminiGenerateContent,
 			Upstream: protocol.ProtocolGeminiGenerateContent,
-			Dialect:  Dialect{ReplayScheme: ir.SchemeGemini, PlaceholderToken: geminiPlaceholderSignature},
+			Dialect:  ir.Dialect{ReplayScheme: ir.SchemeGemini, PlaceholderToken: geminiPlaceholderSignature},
 		}, rawLit)
 		require.NoError(t, err)
 		require.False(t, applied)
@@ -515,7 +515,7 @@ func TestPrepareNativeReplay_GeminiSubScenarios(t *testing.T) {
 		out, losses, applied, err := PrepareNativeReplayWithStatus(Route{
 			Client:   protocol.ProtocolGeminiGenerateContent,
 			Upstream: protocol.ProtocolGeminiGenerateContent,
-			Dialect:  Dialect{ReplayScheme: ir.SchemeGemini, PlaceholderToken: geminiPlaceholderSignature},
+			Dialect:  ir.Dialect{ReplayScheme: ir.SchemeGemini, PlaceholderToken: geminiPlaceholderSignature},
 		}, body)
 		require.NoError(t, err)
 		require.True(t, applied)
@@ -536,7 +536,7 @@ func TestPrepareNativeReplay_GeminiSubScenarios(t *testing.T) {
 		out, losses, applied, err := PrepareNativeReplayWithStatus(Route{
 			Client:   protocol.ProtocolGeminiGenerateContent,
 			Upstream: protocol.ProtocolGeminiGenerateContent,
-			Dialect:  Dialect{ReplayScheme: ir.SchemeGemini, PlaceholderToken: geminiPlaceholderSignature},
+			Dialect:  ir.Dialect{ReplayScheme: ir.SchemeGemini, PlaceholderToken: geminiPlaceholderSignature},
 		}, fix)
 		require.NoError(t, err)
 		require.True(t, applied)
@@ -563,7 +563,7 @@ func TestPrepareNativeReplay_GeminiSubScenarios(t *testing.T) {
 		out, losses, applied, err := PrepareNativeReplayWithStatus(Route{
 			Client:   protocol.ProtocolGeminiGenerateContent,
 			Upstream: protocol.ProtocolGeminiGenerateContent,
-			Dialect:  Dialect{ReplayScheme: ir.SchemeAntigravityClaude},
+			Dialect:  ir.Dialect{ReplayScheme: ir.SchemeAntigravityClaude},
 		}, body)
 		require.NoError(t, err)
 		require.True(t, applied)
@@ -587,12 +587,12 @@ func TestPrepareNativeReplay_GeminiSubScenarios(t *testing.T) {
 		out, losses, applied, err := PrepareNativeReplayWithStatus(Route{
 			Client:   protocol.ProtocolGeminiGenerateContent,
 			Upstream: protocol.ProtocolGeminiGenerateContent,
-			Dialect:  Dialect{ReplayScheme: ir.SchemeGemini},
+			Dialect:  ir.Dialect{ReplayScheme: ir.SchemeGemini},
 		}, body)
 		require.NoError(t, err)
 		require.True(t, applied)
 		require.NotEmpty(t, losses)
-		require.Contains(t, string(out), removedAssistantPlaceholderText)
+		require.Contains(t, string(out), protocol.RemovedAssistantPlaceholderText)
 		require.Empty(t, testkit.ValidateGeminiRequest(out, testkit.RequestValidationOptions{}))
 	})
 
@@ -610,7 +610,7 @@ func TestPrepareNativeReplay_GeminiSubScenarios(t *testing.T) {
 		out, losses, applied, err := PrepareNativeReplayWithStatus(Route{
 			Client:   protocol.ProtocolGeminiGenerateContent,
 			Upstream: protocol.ProtocolGeminiGenerateContent,
-			Dialect:  Dialect{ReplayScheme: ir.SchemeGemini},
+			Dialect:  ir.Dialect{ReplayScheme: ir.SchemeGemini},
 		}, wrapped)
 		require.NoError(t, err)
 		require.True(t, applied)
@@ -637,7 +637,7 @@ func TestPrepareNativeReplay_GeminiSubScenarios(t *testing.T) {
 		out, losses, applied, err := PrepareNativeReplayWithStatus(Route{
 			Client:   protocol.ProtocolGeminiGenerateContent,
 			Upstream: protocol.ProtocolGeminiGenerateContent,
-			Dialect:  Dialect{ReplayScheme: ir.SchemeGemini, PlaceholderToken: "skip_thought_signature_validator"},
+			Dialect:  ir.Dialect{ReplayScheme: ir.SchemeGemini, PlaceholderToken: "skip_thought_signature_validator"},
 		}, snakeWrapped)
 		require.NoError(t, err)
 		require.True(t, applied)
@@ -652,7 +652,7 @@ func TestPrepareNativeReplay_GeminiSubScenarios(t *testing.T) {
 		outTail, _, appliedTail, tailErr := PrepareNativeReplayWithStatus(Route{
 			Client:   protocol.ProtocolGeminiGenerateContent,
 			Upstream: protocol.ProtocolGeminiGenerateContent,
-			Dialect:  Dialect{ReplayScheme: ir.SchemeGemini},
+			Dialect:  ir.Dialect{ReplayScheme: ir.SchemeGemini},
 		}, sigOnlyTail)
 		require.NoError(t, tailErr)
 		require.True(t, appliedTail)

@@ -7,6 +7,12 @@ package google
 // Google's fixed endpoint, while the lower-level exchange reads the resulting
 // URI as both assertion audience and token request destination.
 
+const (
+	// VertexDefaultLocation selects the default regional Vertex AI endpoint
+	// when neither model overrides nor provider credentials supply a location.
+	VertexDefaultLocation = "us-central1"
+)
+
 // ServiceAccountKey holds project identity and signing material for Google token exchange.
 type ServiceAccountKey struct {
 	Type      string `json:"type"`       // credential format label

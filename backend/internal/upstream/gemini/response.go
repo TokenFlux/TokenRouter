@@ -12,6 +12,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	logger "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	geminiwire "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -61,7 +62,7 @@ type ResponseAdapter struct {
 
 // NativeStreamResult holds normalized usage collected from Gemini stream payloads.
 type NativeStreamResult struct {
-	Usage *upstream.TokenUsage // observed normalized token usage
+	Usage *protocol.TokenUsage // observed normalized token usage
 }
 
 // CompleteNative selects native streaming, buffered SSE collection, or
@@ -74,8 +75,8 @@ type NativeStreamResult struct {
 // whereas collection emits a successful combined response. Stream adapters
 // supply parsed usage for the execution owner.
 // Read and conversion failures return before a completed result is supplied.
-func (s *ResponseAdapter) CompleteNative(c *upstream.OutputContext, resp *http.Response, startTime time.Time, stream, useUpstreamStream, isOAuth bool) (*upstream.TokenUsage, error) {
-	var usage *upstream.TokenUsage
+func (s *ResponseAdapter) CompleteNative(c *upstream.OutputContext, resp *http.Response, startTime time.Time, stream, useUpstreamStream, isOAuth bool) (*protocol.TokenUsage, error) {
+	var usage *protocol.TokenUsage
 
 	if stream {
 		streamRes, err := s.HandleNativeStreamingResponse(c, resp, startTime, isOAuth)
@@ -107,7 +108,7 @@ func (s *ResponseAdapter) CompleteNative(c *upstream.OutputContext, resp *http.R
 	}
 
 	if usage == nil {
-		usage = &upstream.TokenUsage{}
+		usage = &protocol.TokenUsage{}
 	}
 
 	return usage, nil
@@ -130,7 +131,7 @@ func UnwrapIfNeeded(isOAuth bool, raw []byte) []byte {
 // collectSSE delegates candidate-preserving collection for a buffered client response.
 // Shared consumption enforces cancellation, framing, completion, and idle limits.
 // Partial content and accumulated usage remain available beside failures for diagnostics.
-func (s *ResponseAdapter) collectSSE(resp *http.Response, isOAuth bool) (map[string]any, *upstream.TokenUsage, error) {
+func (s *ResponseAdapter) collectSSE(resp *http.Response, isOAuth bool) (map[string]any, *protocol.TokenUsage, error) {
 	options := s.Options.Stream
 	if isOAuth {
 		options.Unwrap = UnwrapGeminiResponse
@@ -138,7 +139,7 @@ func (s *ResponseAdapter) collectSSE(resp *http.Response, isOAuth bool) (map[str
 	collected, observed, err := upstream.CollectGeminiStream(s.Options.Context, resp, options, s.observeRaw)
 	usage := ExtractGeminiUsage(observed.UsageJSON)
 	if usage == nil {
-		usage = &upstream.TokenUsage{}
+		usage = &protocol.TokenUsage{}
 	}
 	return collected, usage, err
 }
@@ -158,7 +159,7 @@ func (s *ResponseAdapter) readStream(resp *http.Response, wrapped bool, consume 
 // optionally unwraps OAuth data, and forwards status, content type, and
 // filtered headers. It observes raw/image data before output; absent usage
 // returns zero counters, and callers inspect output errors separately.
-func (s *ResponseAdapter) HandleNativeNonStreamingResponse(c *upstream.OutputContext, resp *http.Response, isOAuth bool) (*upstream.TokenUsage, error) {
+func (s *ResponseAdapter) HandleNativeNonStreamingResponse(c *upstream.OutputContext, resp *http.Response, isOAuth bool) (*protocol.TokenUsage, error) {
 	if s.Options.DebugHeaders {
 		logger.LegacyPrintf("service.gemini_messages_compat", "[GeminiAPI] ========== Response Headers ==========")
 		for key, values := range resp.Header {
@@ -195,7 +196,7 @@ func (s *ResponseAdapter) HandleNativeNonStreamingResponse(c *upstream.OutputCon
 	if u := ExtractGeminiUsage(respBody); u != nil {
 		return u, nil
 	}
-	return &upstream.TokenUsage{}, nil
+	return &protocol.TokenUsage{}, nil
 }
 
 // HandleNativeStreamingResponse delivers complete Gemini JSON events and partial usage.
@@ -222,7 +223,7 @@ func (s *ResponseAdapter) HandleNativeStreamingResponse(c *upstream.OutputContex
 	c.Header("Cache-Control", "no-cache")
 	c.Header("Connection", "keep-alive")
 	c.Header("X-Accel-Buffering", "no")
-	result := &NativeStreamResult{Usage: &upstream.TokenUsage{}}
+	result := &NativeStreamResult{Usage: &protocol.TokenUsage{}}
 	observed, err := s.readStream(resp, isOAuth, func(event upstream.GeminiStreamEvent) error {
 		if len(event.Data) == 0 {
 			if event.Terminal {
@@ -270,15 +271,8 @@ func UnwrapGeminiResponse(raw []byte) ([]byte, error) {
 // returning nil for absent metadata. Explicit null or zero metadata yields
 // zero counters; cached input is separated from prompt input and thinking
 // joins candidate output.
-func ExtractGeminiUsage(data []byte) *upstream.TokenUsage {
-	return LegacyNativeGeminiUsage(geminiwire.NativeExtractGeminiUsage(data))
-}
-
-// LegacyNativeGeminiUsage copies native Gemini token counters into a fresh
-// upstream usage value. Nil input returns nil, and the four integer buckets
-// retain their supplied accounting values.
-func LegacyNativeGeminiUsage(usage *geminiwire.NativeGeminiUsage) *upstream.TokenUsage {
-	return geminiwire.NativeUsageProjection(usage)
+func ExtractGeminiUsage(data []byte) *protocol.TokenUsage {
+	return geminiwire.NativeUsageProjection(geminiwire.NativeExtractGeminiUsage(data))
 }
 
 // observeRaw synchronously invokes the optional raw observer with the supplied

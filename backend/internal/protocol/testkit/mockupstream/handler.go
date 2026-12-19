@@ -260,7 +260,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		baseRec.CheckErrors = []string{fmt.Sprintf("read request body: %v", readErr)}
 		errProtocol := endpoint.Protocol
 		if errProtocol == "" {
-			errProtocol = protocolOpenAIResponses
+			errProtocol = string(protocol.ProtocolOpenAIResponses)
 		}
 		respHeaders, respBody := prepareProviderError(errProtocol, http.StatusBadRequest, "$", baseRec.CheckErrors[0])
 		baseRec.ResponseStatus = http.StatusBadRequest
@@ -285,7 +285,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !hasEndpoint {
-		respHeaders, respBody := prepareProviderError(protocolAnthropicMessages, http.StatusNotFound, "", fmt.Sprintf("unrecognized upstream path %q", r.URL.Path))
+		respHeaders, respBody := prepareProviderError(string(protocol.ProtocolAnthropicMessages), http.StatusNotFound, "", fmt.Sprintf("unrecognized upstream path %q", r.URL.Path))
 		baseRec.ResponseStatus = http.StatusNotFound
 		baseRec.ResponseHeaders = respHeaders.Clone()
 		baseRec.ResponseBody = bytes.Clone(respBody)
@@ -620,7 +620,7 @@ func (h *Handler) resolveReply(
 		)
 	}
 
-	view := convert.ClientView{
+	view := ir.ClientView{
 		Model:   summary.Model,
 		Request: decodedReq.Clone(),
 		Runtime: h.newSyntheticRuntime(),
@@ -693,14 +693,14 @@ func (h *Handler) resolveReply(
 }
 
 // newSyntheticRuntime builds a deterministic Runtime for one synthesized reply.
-func (h *Handler) newSyntheticRuntime() convert.Runtime {
+func (h *Handler) newSyntheticRuntime() ir.Runtime {
 	h.mu.Lock()
 	h.synthSeq++
 	base := h.synthSeq
 	h.mu.Unlock()
 
 	sub := 0
-	return convert.Runtime{
+	return ir.Runtime{
 		Now: func() time.Time { return time.Unix(defaultSyntheticUnix, 0).UTC() },
 		NewID: func(prefix string) string {
 			sub++
@@ -716,7 +716,7 @@ func (h *Handler) newSyntheticRuntime() convert.Runtime {
 }
 
 // encodeEventsToSSE encodes events through proto's StreamEncoder and formats wire SSE bytes.
-func encodeEventsToSSE(proto protocol.ProtocolID, view convert.ClientView, events []ir.Event) ([]byte, error) {
+func encodeEventsToSSE(proto protocol.ProtocolID, view ir.ClientView, events []ir.Event) ([]byte, error) {
 	enc, err := convert.NewStreamEncoder(proto, view)
 	if err != nil {
 		return nil, err
@@ -1143,7 +1143,7 @@ func prepareProviderError(protocolID string, status int, param, message string) 
 // identifiers fall back to the OpenAI error envelope shape.
 func formatProviderErrorBody(protocolID string, status int, param, message string) []byte {
 	switch protocolID {
-	case protocolAnthropicMessages:
+	case string(protocol.ProtocolAnthropicMessages):
 		errType := "invalid_request_error"
 		switch {
 		case status == http.StatusUnauthorized:
@@ -1167,7 +1167,7 @@ func formatProviderErrorBody(protocolID string, status int, param, message strin
 			return raw
 		}
 
-	case protocolGeminiGenerateContent:
+	case string(protocol.ProtocolGeminiGenerateContent):
 		grpcStatus := "INVALID_ARGUMENT"
 		switch {
 		case status == http.StatusUnauthorized:

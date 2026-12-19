@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 )
 
 // tools_responses_scan.go implements zero-IR fast-path scanning to detect
@@ -23,15 +24,15 @@ import (
 // Requests carrying non-empty inherited mappings always return true so WS
 // continuation, explicit tools: [] reset, and tool-replacement turns update
 // session state cleanly.
-func NeedsResponsesToolAdaptation(dialect Dialect, clientBody []byte, inherited *ToolMap) bool {
+func NeedsResponsesToolAdaptation(dialect ir.Dialect, clientBody []byte, inherited *ToolMap) bool {
 	eff := resolveEffectiveDialect(Route{
 		Client:   protocol.ProtocolOpenAIResponses,
 		Upstream: protocol.ProtocolOpenAIResponses,
 		Dialect:  dialect,
 	})
-	needCustom := !eff.Tools.Has(ToolSupportCustom)
-	needNamespace := !eff.Tools.Has(ToolSupportNamespace)
-	needSearch := !eff.Tools.Has(ToolSupportClientSearch)
+	needCustom := !eff.Tools.Has(ir.ToolSupportCustom)
+	needNamespace := !eff.Tools.Has(ir.ToolSupportNamespace)
+	needSearch := !eff.Tools.Has(ir.ToolSupportClientSearch)
 	if !needCustom && !needNamespace && !needSearch {
 		return false
 	}

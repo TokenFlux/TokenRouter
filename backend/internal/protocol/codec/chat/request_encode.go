@@ -72,7 +72,7 @@ func EncodeRequest(req *ir.Request, dialect ir.Dialect) ([]byte, []ir.Loss, erro
 		messages = []wireOutMessage{}
 	}
 
-	maxNameBytes := defaultChatToolNameMaxBytes
+	maxNameBytes := ir.DefaultToolNameMaxBytes
 	if dialect.ToolNameMaxBytes > 0 {
 		maxNameBytes = dialect.ToolNameMaxBytes
 	}
@@ -197,7 +197,7 @@ func resolveChatReasoningEffort(rc *ir.ReasoningConfig, dialect ir.Dialect) (str
 
 // encodeResponseFormat converts out into a Chat wireResponseFormat. When a
 // cross-protocol json_schema format omits Name or sets Verbosity, the encoder
-// synthesizes defaultResponseSchemaName and records output_format_approximated.
+// synthesizes ir.DefaultResponseSchemaName and records output_format_approximated.
 func encodeResponseFormat(out *ir.OutputFormat, losses *[]ir.Loss) *wireResponseFormat {
 	if out.Verbosity != "" {
 		*losses = append(*losses, ir.Loss{
@@ -216,7 +216,7 @@ func encodeResponseFormat(out *ir.OutputFormat, losses *[]ir.Loss) *wireResponse
 	case "json_schema":
 		name := out.Name
 		if strings.TrimSpace(name) == "" {
-			name = defaultResponseSchemaName
+			name = ir.DefaultResponseSchemaName
 			*losses = append(*losses, ir.Loss{
 				Kind:   ir.LossOutputFormatApproximated,
 				Path:   "output",
@@ -336,7 +336,7 @@ func encodeChatTools(tools []ir.Tool, maxNameBytes int, losses *[]ir.Loss) ([]js
 				Function: &wireFunction{
 					Name:        name,
 					Description: t.Description,
-					Parameters:  jsontext.Value(customToolInputSchemaJSON),
+					Parameters:  jsontext.Value(ir.CustomToolInputSchemaJSON),
 				},
 				Unknown: unknown,
 			})
@@ -356,15 +356,15 @@ func encodeChatTools(tools []ir.Tool, maxNameBytes int, losses *[]ir.Loss) ([]js
 			rawTool, err := marshalDeterministic(wireTool{
 				Type: "function",
 				Function: &wireFunction{
-					Name:        toolSearchProxyName,
+					Name:        ir.ToolSearchProxyName,
 					Description: "Search and load tools, plugins, connectors, and MCP namespaces for the current task.",
-					Parameters:  jsontext.Value(toolSearchProxySchemaJSON),
+					Parameters:  jsontext.Value(ir.ToolSearchProxySchemaJSON),
 				},
 			})
 			if err != nil {
 				return nil, nil, err
 			}
-			declared[toolSearchProxyName] = true
+			declared[ir.ToolSearchProxyName] = true
 			out = append(out, jsontext.Value(rawTool))
 		}
 	}
@@ -478,11 +478,11 @@ func encodeChatToolChoice(
 }
 
 // resolveChoiceToolName maps an ir.ToolRef in ToolChoice onto its Chat function
-// name. Client-search references resolve to toolSearchProxyName, and scoped
+// name. Client-search references resolve to ir.ToolSearchProxyName, and scoped
 // namespaces flatten within maxNameBytes.
 func resolveChoiceToolName(ref ir.ToolRef, maxNameBytes int) string {
 	if ref.Kind == ir.ToolClientSearch {
-		return toolSearchProxyName
+		return ir.ToolSearchProxyName
 	}
 	if ref.Namespace != "" {
 		return ir.FlattenNamespaceToolName(ref.Namespace, ref.Name, maxNameBytes)

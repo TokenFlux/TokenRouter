@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
+	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
@@ -24,10 +26,6 @@ import (
 // identity transformations. This ordering lets the pool compare the handshake
 // features and fingerprint identity actually sent when deciding whether an
 // existing connection can be reused.
-
-// WSTurnStateHeader names the opaque continuation state written into a prepared
-// handshake after the gateway has selected its valid source for this turn.
-const WSTurnStateHeader = "x-codex-turn-state"
 
 // WSHeaderOptions supplies selected WebSocket authentication, session, and
 // handshake identity sources.
@@ -112,10 +110,10 @@ func BuildWSHeaders(ctx context.Context, options WSHeaderOptions) (http.Header, 
 		}
 	}
 	if state := strings.TrimSpace(options.TurnState); state != "" {
-		headers.Set(WSTurnStateHeader, state)
+		headers.Set(protocolopenai.CodexTurnStateHeader, state)
 	}
 	if metadata := strings.TrimSpace(options.TurnMetadata); metadata != "" {
-		headers.Set(openai.WSTurnMetadataHeader, metadata)
+		headers.Set(clientmeta.CodexTurnMetadataHeader, metadata)
 	}
 	options.ApplyProviderIdentity(headers)
 	options.ApplyFingerprint(headers)

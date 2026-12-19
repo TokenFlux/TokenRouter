@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // subscription_tier.go resolves Grok plan labels from billing amounts,
@@ -152,7 +154,7 @@ func SubscriptionTierFromJWT(jwt string) string {
 // hints or Grok 4.5 model observations; a zero time passed to that helper
 // uses the current wall clock. Callers select which credential tier reaches
 // this resolver.
-func CanonicalGrokPlan(monthlyLimitCents *float64, subscriptionTier string, quota *QuotaSnapshot) string {
+func CanonicalGrokPlan(monthlyLimitCents *float64, subscriptionTier string, quota *usageview.QuotaSnapshot) string {
 	// Recognized monthly included amounts outrank reported tier and quota hints,
 	// giving callers one consistent plan when those independent observations disagree.
 	if plan := resolvePlan(monthlyLimitCents); plan != "" {
@@ -210,7 +212,7 @@ func IsGrok45ResponsesQuotaModel(model string) bool {
 // time; a Heavy-sized request or token limit then yields supergrok_heavy.
 // Smaller windows return no direct hint in this path. Nil snapshots or
 // unusable times return empty, and zero now selects the current wall clock.
-func Grok45ResponsesPlanHint(quota *QuotaSnapshot, now time.Time) string {
+func Grok45ResponsesPlanHint(quota *usageview.QuotaSnapshot, now time.Time) string {
 	if quota == nil {
 		return ""
 	}
@@ -240,7 +242,7 @@ func Grok45ResponsesPlanHint(quota *QuotaSnapshot, now time.Time) string {
 // validate the carried hint's age; readers apply freshness later. Nil target
 // snapshots are ignored, and callers serialize mutation when snapshots are
 // shared.
-func ApplyGrok45ResponsesPlanSignal(s, prev *QuotaSnapshot) {
+func ApplyGrok45ResponsesPlanSignal(s, prev *usageview.QuotaSnapshot) {
 	if s == nil {
 		return
 	}
@@ -272,7 +274,7 @@ func ApplyGrok45ResponsesPlanSignal(s, prev *QuotaSnapshot) {
 // header observation. The parsed time can still be stale, and readers apply
 // freshness separately. Source selection precedes parsing, so a malformed
 // header time does not fall through to an otherwise valid update timestamp.
-func QuotaSnapshotObservedAt(snapshot *QuotaSnapshot) (time.Time, bool) {
+func QuotaSnapshotObservedAt(snapshot *usageview.QuotaSnapshot) (time.Time, bool) {
 	if snapshot == nil {
 		return time.Time{}, false
 	}
@@ -283,7 +285,7 @@ func QuotaSnapshotObservedAt(snapshot *QuotaSnapshot) (time.Time, bool) {
 // within GrokQuotaSignalMaxAge and at most five minutes ahead of now. Missing
 // or invalid observation times return false; zero now uses the current wall
 // clock.
-func IsQuotaSnapshotFresh(snapshot *QuotaSnapshot, now time.Time) bool {
+func IsQuotaSnapshotFresh(snapshot *usageview.QuotaSnapshot, now time.Time) bool {
 	observedAt, ok := QuotaSnapshotObservedAt(snapshot)
 	if !ok {
 		return false
@@ -335,7 +337,7 @@ func isTimeFresh(observedAt, now time.Time) bool {
 // quotaHasLimitWindow reports whether request or token limit pointers are
 // present. Nil snapshots or missing limits return false; a pointed zero still
 // counts as observed limit evidence for plan-signal recording.
-func quotaHasLimitWindow(quota *QuotaSnapshot) bool {
+func quotaHasLimitWindow(quota *usageview.QuotaSnapshot) bool {
 	if quota == nil {
 		return false
 	}
@@ -354,7 +356,7 @@ func quotaHasLimitWindow(quota *QuotaSnapshot) bool {
 // Model eligibility and observation age belong to Grok45ResponsesPlanHint
 // and ApplyGrok45ResponsesPlanSignal. This helper evaluates the numeric
 // windows supplied by those callers.
-func quotaLooksLikeGrokHeavy(quota *QuotaSnapshot) bool {
+func quotaLooksLikeGrokHeavy(quota *usageview.QuotaSnapshot) bool {
 	if quota == nil {
 		return false
 	}

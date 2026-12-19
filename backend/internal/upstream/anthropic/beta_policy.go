@@ -4,6 +4,8 @@ import (
 	"strings"
 
 	"github.com/tidwall/gjson"
+
+	wire "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 )
 
 // beta_policy.go evaluates group-level Anthropic Fast Mode and 1M Context
@@ -68,20 +70,20 @@ func EvaluateGroupBetaPolicy(policy GroupBetaPolicy, betaHeader string, fastBody
 
 	switch strings.ToLower(strings.TrimSpace(policy.FastPolicy)) {
 	case "block":
-		if fastBodyRequested || (betaHeader != "" && ContainsBetaToken(betaHeader, BetaFastMode)) {
-			result.BlockErr = &BetaBlockedError{Message: "beta feature " + BetaFastMode + " is not allowed"}
+		if fastBodyRequested || (betaHeader != "" && ContainsBetaToken(betaHeader, wire.BetaFastMode)) {
+			result.BlockErr = &BetaBlockedError{Message: "beta feature " + wire.BetaFastMode + " is not allowed"}
 		}
 	case "filter":
-		addFilter(BetaFastMode)
+		addFilter(wire.BetaFastMode)
 	}
 
 	switch strings.ToLower(strings.TrimSpace(policy.Context1MPolicy)) {
 	case "block":
-		if result.BlockErr == nil && betaHeader != "" && ContainsBetaToken(betaHeader, BetaContext1M) {
-			result.BlockErr = &BetaBlockedError{Message: "beta feature " + BetaContext1M + " is not allowed"}
+		if result.BlockErr == nil && betaHeader != "" && ContainsBetaToken(betaHeader, wire.BetaContext1M) {
+			result.BlockErr = &BetaBlockedError{Message: "beta feature " + wire.BetaContext1M + " is not allowed"}
 		}
 	case "filter":
-		addFilter(BetaContext1M)
+		addFilter(wire.BetaContext1M)
 	}
 
 	return result
@@ -97,13 +99,13 @@ func CheckGroupBetaPolicyBlockForTokens(policy GroupBetaPolicy, tokens []string)
 	}
 	tokenSet := BuildBetaTokenSet(tokens)
 	if strings.EqualFold(strings.TrimSpace(policy.FastPolicy), "block") {
-		if _, present := tokenSet[BetaFastMode]; present {
-			return &BetaBlockedError{Message: "beta feature " + BetaFastMode + " is not allowed"}
+		if _, present := tokenSet[wire.BetaFastMode]; present {
+			return &BetaBlockedError{Message: "beta feature " + wire.BetaFastMode + " is not allowed"}
 		}
 	}
 	if strings.EqualFold(strings.TrimSpace(policy.Context1MPolicy), "block") {
-		if _, present := tokenSet[BetaContext1M]; present {
-			return &BetaBlockedError{Message: "beta feature " + BetaContext1M + " is not allowed"}
+		if _, present := tokenSet[wire.BetaContext1M]; present {
+			return &BetaBlockedError{Message: "beta feature " + wire.BetaContext1M + " is not allowed"}
 		}
 	}
 	return nil

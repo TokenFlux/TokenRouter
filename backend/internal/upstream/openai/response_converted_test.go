@@ -13,6 +13,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -76,7 +77,7 @@ func newTestMessagesToResponsesExchange(t *testing.T) *convert.Exchange {
 			Route: convert.Route{
 				Client:   protocol.ProtocolAnthropicMessages,
 				Upstream: protocol.ProtocolOpenAIResponses,
-				Dialect: convert.Dialect{
+				Dialect: ir.Dialect{
 					ReplayScheme: "openai",
 					ProviderID:   42,
 				},

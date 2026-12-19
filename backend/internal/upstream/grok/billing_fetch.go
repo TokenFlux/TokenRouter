@@ -8,6 +8,7 @@ import (
 	"time"
 
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // billing_fetch.go fetches Grok billing summaries with bounded attempts and
@@ -55,7 +56,7 @@ type BillingFetchOptions struct {
 // A 429 returns its status with nil summary and nil error. Other error
 // statuses are mapped and logged through callbacks; valid success JSON can
 // still yield a nil summary when billing config supplies no usable evidence.
-func FetchBilling(ctx context.Context, options BillingFetchOptions) (*BillingSummary, int, error) {
+func FetchBilling(ctx context.Context, options BillingFetchOptions) (*usageview.BillingSummary, int, error) {
 	billingURL := options.URL
 	token := options.Token
 

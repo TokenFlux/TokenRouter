@@ -58,9 +58,9 @@ var qoderBenchRoutes = []qoderBenchRouteSpec{
 		route: convert.Route{
 			Client:   protocol.ProtocolAnthropicMessages,
 			Upstream: protocol.ProtocolQoderChat,
-			Dialect: convert.Dialect{
+			Dialect: ir.Dialect{
 				Name:               "qoder",
-				Tools:              convert.ToolSupportFunction,
+				Tools:              ir.ToolSupportFunction,
 				AllowBillingHeader: true,
 			},
 		},
@@ -71,9 +71,9 @@ var qoderBenchRoutes = []qoderBenchRouteSpec{
 		route: convert.Route{
 			Client:   protocol.ProtocolOpenAIResponses,
 			Upstream: protocol.ProtocolQoderChat,
-			Dialect: convert.Dialect{
+			Dialect: ir.Dialect{
 				Name:               "qoder",
-				Tools:              convert.ToolSupportFunction,
+				Tools:              ir.ToolSupportFunction,
 				AllowBillingHeader: true,
 				StatelessResponses: true,
 			},
@@ -85,9 +85,9 @@ var qoderBenchRoutes = []qoderBenchRouteSpec{
 		route: convert.Route{
 			Client:   protocol.ProtocolOpenAIChatCompletions,
 			Upstream: protocol.ProtocolQoderChat,
-			Dialect: convert.Dialect{
+			Dialect: ir.Dialect{
 				Name:               "qoder",
-				Tools:              convert.ToolSupportFunction,
+				Tools:              ir.ToolSupportFunction,
 				AllowBillingHeader: true,
 			},
 		},
@@ -354,13 +354,13 @@ func buildAllQoderBenchAssets(tb testing.TB) []qoderBenchAssets {
 	return out
 }
 
-// newQoderBenchDeterministicRuntime returns a deterministic convert.Runtime
+// newQoderBenchDeterministicRuntime returns a deterministic ir.Runtime
 // with a fixed UTC clock and monotonic SHA-256 identifier generator for Qoder
 // benchmarks. Supplying a non-empty responseID returns that exact value on the
 // initial "resp_" identifier request before advancing the sequence counter.
-func newQoderBenchDeterministicRuntime(responseID string) convert.Runtime {
+func newQoderBenchDeterministicRuntime(responseID string) ir.Runtime {
 	var seq uint64
-	return convert.Runtime{
+	return ir.Runtime{
 		Now: func() time.Time { return time.Unix(1760000000, 0).UTC() },
 		NewID: func(prefix string) string {
 			if prefix == "resp_" && responseID != "" && seq == 0 {

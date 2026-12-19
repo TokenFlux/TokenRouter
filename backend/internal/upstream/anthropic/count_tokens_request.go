@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/tidwall/gjson"
+
+	wire "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 )
 
 // count_tokens_request.go builds ordinary and passthrough token-counting
@@ -291,7 +293,7 @@ func BuildCountTokensRequest(ctx context.Context, body []byte, token, tokenType,
 	// apply their final values.
 	if sessionHeader := GetHeaderRaw(req.Header, "X-Claude-Code-Session-Id"); sessionHeader != "" {
 		if uid := gjson.GetBytes(body, "metadata.user_id").String(); uid != "" {
-			if parsed := ParseMetadataUserID(uid); parsed != nil {
+			if parsed := wire.ParseMetadataUserID(uid); parsed != nil {
 				SetHeaderRaw(req.Header, "X-Claude-Code-Session-Id", parsed.SessionID)
 			}
 		}

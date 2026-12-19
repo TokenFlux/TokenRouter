@@ -361,7 +361,7 @@ func verifyDialectVariantsQ3Q4(t *testing.T, spec routeSpec, fix testkit.Fixture
 	case protocol.ProtocolOpenAIResponses:
 		fnRoute := spec.route
 		fnRoute.Dialect.Name = "openai-apikey"
-		fnRoute.Dialect.Tools = ToolSupportFunction
+		fnRoute.Dialect.Tools = ir.ToolSupportFunction
 		exFn, err := NewExchange(fix.Data, Options{
 			Route:       fnRoute,
 			ClientModel: spec.clientMdl,
@@ -387,7 +387,7 @@ func verifyDialectVariantsQ3Q4(t *testing.T, spec routeSpec, fix testkit.Fixture
 		pbRoute := spec.route
 		pbRoute.Dialect.Name = "passback-messages"
 		pbRoute.Dialect.ReplayScheme = ""
-		pbRoute.Dialect.ReasoningHistory = HistoryToolTurns
+		pbRoute.Dialect.ReasoningHistory = ir.HistoryToolTurns
 		exPB, err := NewExchange(fix.Data, Options{
 			Route:       pbRoute,
 			ClientModel: spec.clientMdl,
@@ -415,7 +415,7 @@ func verifyDialectVariantsQ3Q4(t *testing.T, spec routeSpec, fix testkit.Fixture
 		gemBudgetRoute := spec.route
 		gemBudgetRoute.Dialect.Name = "gemini-2.5-pro-budget"
 		gemBudgetRoute.Dialect.GoogleSearchStandaloneOnly = true
-		gemBudgetRoute.Dialect.Reasoning = ReasoningCapabilities{
+		gemBudgetRoute.Dialect.Reasoning = ir.ReasoningCapabilities{
 			ControlsKnown: true,
 			Supported:     &yes,
 			Toggle:        true,
@@ -453,22 +453,22 @@ func verifyDialectVariantsQ3Q4(t *testing.T, spec routeSpec, fix testkit.Fixture
 		}
 		// agDialectCase pairs an Antigravity model-family dialect with its strict request validator rules.
 		type agDialectCase struct {
-			name         string   // diagnostic variant label
-			dialect      Dialect  // target Antigravity model-family dialect
-			dialectRules []string // strict Gemini validator dialect rules
+			name         string     // diagnostic variant label
+			dialect      ir.Dialect // target Antigravity model-family dialect
+			dialectRules []string   // strict Gemini validator dialect rules
 		}
 		agCases := []agDialectCase{
 			{
 				name: "antigravity-claude",
-				dialect: Dialect{
+				dialect: ir.Dialect{
 					Name:             "antigravity",
-					Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+					Tools:            ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch,
 					ToolNameMaxBytes: 64,
 					ReplayScheme:     ir.SchemeAntigravityClaude,
-					ReasoningHistory: HistoryNone,
-					SchemaDialect:    SchemaAntigravity,
+					ReasoningHistory: ir.HistoryNone,
+					SchemaDialect:    ir.SchemaAntigravity,
 					PlaceholderToken: "",
-					Reasoning: ReasoningCapabilities{
+					Reasoning: ir.ReasoningCapabilities{
 						ControlsKnown:  true,
 						Supported:      &yes,
 						Toggle:         true,
@@ -486,15 +486,15 @@ func verifyDialectVariantsQ3Q4(t *testing.T, spec routeSpec, fix testkit.Fixture
 			},
 			{
 				name: "antigravity-gemini",
-				dialect: Dialect{
+				dialect: ir.Dialect{
 					Name:             "antigravity",
-					Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+					Tools:            ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch,
 					ToolNameMaxBytes: 64,
 					ReplayScheme:     ir.SchemeGemini,
-					ReasoningHistory: HistoryNone,
-					SchemaDialect:    SchemaAntigravity,
+					ReasoningHistory: ir.HistoryNone,
+					SchemaDialect:    ir.SchemaAntigravity,
 					PlaceholderToken: geminiPlaceholderSignature,
-					Reasoning: ReasoningCapabilities{
+					Reasoning: ir.ReasoningCapabilities{
 						ControlsKnown: true,
 						Supported:     &yes,
 						Toggle:        true,
@@ -1266,12 +1266,12 @@ func TestQoderStatelessAndCursorRequestInvariants(t *testing.T) {
 // and remain byte-deterministic across repeated conversions.
 func TestStage7OffTableAndDialectLaws(t *testing.T) {
 	t.Run("grok_xai_omit_store_and_include_responses_dialect", func(t *testing.T) {
-		grokDialect := Dialect{
+		grokDialect := ir.Dialect{
 			Name:                "grok-xai",
-			Tools:               ToolSupportFunction,
+			Tools:               ir.ToolSupportFunction,
 			ToolNameMaxBytes:    64,
 			ReplayScheme:        ir.SchemeXAI,
-			ReasoningHistory:    HistoryNone,
+			ReasoningHistory:    ir.HistoryNone,
 			OmitStoreAndInclude: true,
 		}
 		for _, srcProto := range []protocol.ProtocolID{
@@ -1332,12 +1332,12 @@ func TestStage7OffTableAndDialectLaws(t *testing.T) {
 	})
 
 	t.Run("deepseek_history_tool_turns_chat_dialect", func(t *testing.T) {
-		deepseekDialect := Dialect{
+		deepseekDialect := ir.Dialect{
 			Name:             "deepseek-reasoner",
-			Tools:            ToolSupportFunction,
+			Tools:            ir.ToolSupportFunction,
 			ToolNameMaxBytes: 64,
 			ReplayScheme:     ir.SchemePlain,
-			ReasoningHistory: HistoryToolTurns,
+			ReasoningHistory: ir.HistoryToolTurns,
 		}
 		sawCodexSplitCommentary := false
 		for _, srcProto := range []protocol.ProtocolID{
@@ -1394,11 +1394,11 @@ func TestStage7OffTableAndDialectLaws(t *testing.T) {
 							liveCanaryRoute := Route{
 								Client:   protocol.ProtocolOpenAIResponses,
 								Upstream: protocol.ProtocolOpenAIChatCompletions,
-								Dialect: Dialect{
+								Dialect: ir.Dialect{
 									Name:             "deepseek",
-									Tools:            ToolSupportFunction,
+									Tools:            ir.ToolSupportFunction,
 									ToolNameMaxBytes: 64,
-									ReasoningHistory: HistoryToolTurns,
+									ReasoningHistory: ir.HistoryToolTurns,
 								},
 							}
 							exCanary, cErr := NewExchange(fix.Data, Options{
@@ -1437,7 +1437,7 @@ func TestStage7OffTableAndDialectLaws(t *testing.T) {
 		type targetCase struct {
 			name       string                           // subtest case display name
 			upstream   protocol.ProtocolID              // target upstream protocol
-			dialect    Dialect                          // target dialect capabilities
+			dialect    ir.Dialect                       // target dialect capabilities
 			validation testkit.RequestValidationOptions // strict validator options
 			streamSSE  string                           // sample upstream SSE stream for S3 check
 		}
@@ -1445,9 +1445,9 @@ func TestStage7OffTableAndDialectLaws(t *testing.T) {
 			{
 				name:     "to_openai_responses",
 				upstream: protocol.ProtocolOpenAIResponses,
-				dialect: Dialect{
+				dialect: ir.Dialect{
 					Name:             "openai-responses",
-					Tools:            ToolSupportAllResponses,
+					Tools:            ir.ToolSupportAllResponses,
 					ToolNameMaxBytes: 64,
 					ReplayScheme:     ir.SchemeOpenAI,
 				},
@@ -1483,9 +1483,9 @@ func TestStage7OffTableAndDialectLaws(t *testing.T) {
 			{
 				name:     "to_openai_chat_completions",
 				upstream: protocol.ProtocolOpenAIChatCompletions,
-				dialect: Dialect{
+				dialect: ir.Dialect{
 					Name:             "openai-chat",
-					Tools:            ToolSupportFunction,
+					Tools:            ir.ToolSupportFunction,
 					ToolNameMaxBytes: 64,
 					ReplayScheme:     ir.SchemePlain,
 				},
@@ -1503,9 +1503,9 @@ func TestStage7OffTableAndDialectLaws(t *testing.T) {
 			{
 				name:     "to_anthropic_messages",
 				upstream: protocol.ProtocolAnthropicMessages,
-				dialect: Dialect{
+				dialect: ir.Dialect{
 					Name:             "anthropic-messages",
-					Tools:            ToolSupportFunction,
+					Tools:            ir.ToolSupportFunction,
 					ToolNameMaxBytes: 64,
 					ReplayScheme:     ir.SchemeAnthropic,
 				},
@@ -1535,12 +1535,12 @@ func TestStage7OffTableAndDialectLaws(t *testing.T) {
 			{
 				name:     "to_gemini_generate_content",
 				upstream: protocol.ProtocolGeminiGenerateContent,
-				dialect: Dialect{
+				dialect: ir.Dialect{
 					Name:             "gemini",
-					Tools:            ToolSupportFunction,
+					Tools:            ir.ToolSupportFunction,
 					ToolNameMaxBytes: 64,
 					ReplayScheme:     ir.SchemeGemini,
-					SchemaDialect:    SchemaGemini,
+					SchemaDialect:    ir.SchemaGemini,
 					PlaceholderToken: geminiPlaceholderSignature,
 				},
 				validation: testkit.RequestValidationOptions{
@@ -1606,13 +1606,13 @@ func TestStage7OffTableAndDialectLaws(t *testing.T) {
 	})
 
 	t.Run("gemini_count_tokens_preflight_dialect_suppresses_signatures", func(t *testing.T) {
-		countDialect := Dialect{
+		countDialect := ir.Dialect{
 			Name:             "gemini-count-tokens",
-			Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+			Tools:            ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch,
 			ToolNameMaxBytes: 64,
 			ReplayScheme:     "",
 			PlaceholderToken: "",
-			SchemaDialect:    SchemaGemini,
+			SchemaDialect:    ir.SchemaGemini,
 		}
 		reqs := allProtocolRequestFixtures(t, protocol.ProtocolAnthropicMessages)
 		for _, fix := range reqs {
@@ -2079,7 +2079,7 @@ func TestGeminiSearchPolicy(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := []byte(fmt.Sprintf(`{"model":"gpt-5","input":"hi","tools":[%s],"tool_choice":%s}`, tc.tools, tc.choice))
-			opts := Options{Route: Route{Client: protocol.ProtocolOpenAIResponses, Upstream: protocol.ProtocolGeminiGenerateContent, Dialect: Dialect{GoogleSearchStandaloneOnly: tc.standalone}}}
+			opts := Options{Route: Route{Client: protocol.ProtocolOpenAIResponses, Upstream: protocol.ProtocolGeminiGenerateContent, Dialect: ir.Dialect{GoogleSearchStandaloneOnly: tc.standalone}}}
 			ex, err := NewExchange(body, opts)
 			require.NoError(t, err)
 			wire, err := ex.UpstreamRequest()
@@ -2131,7 +2131,7 @@ func TestGeminiStandaloneSearchClients(t *testing.T) {
 		{protocol.ProtocolAnthropicMessages, []byte(`{"model":"claude","max_tokens":128,"messages":[{"role":"user","content":"hi"}],"tools":[{"type":"web_search_20250305","name":"web_search"},{"name":"read","input_schema":{"type":"object"}}]}`), 1},
 		{protocol.ProtocolOpenAIChatCompletions, []byte(`{"model":"gpt-5","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"read","parameters":{"type":"object"}}},{"type":"web_search"}]}`), 1},
 	} {
-		ex, err := NewExchange(tc.body, Options{Route: Route{Client: tc.client, Upstream: protocol.ProtocolGeminiGenerateContent, Dialect: Dialect{GoogleSearchStandaloneOnly: true}}})
+		ex, err := NewExchange(tc.body, Options{Route: Route{Client: tc.client, Upstream: protocol.ProtocolGeminiGenerateContent, Dialect: ir.Dialect{GoogleSearchStandaloneOnly: true}}})
 		require.NoError(t, err)
 		wire, err := ex.UpstreamRequest()
 		require.NoError(t, err)

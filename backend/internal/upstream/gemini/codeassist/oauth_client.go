@@ -27,7 +27,7 @@ type OAuthClient struct {
 	TokenURL string // Google token exchange endpoint
 	// Config is required and called once per exchange or refresh. Its current
 	// credentials are cleared for Code Assist before effective configuration is resolved.
-	Config func() OAuthConfig // current OAuth configuration callback
+	Config func() wire.OAuthConfig // current OAuth configuration callback
 }
 
 // TokenResponse represents Google access, refresh, expiry, and granted-scope
@@ -37,14 +37,14 @@ type TokenResponse = wire.TokenResponse
 // NewOAuthClient retains config and the fixed Google token URL for later
 // requests. Callers supply a nonnil callback; each exchange or refresh reads
 // current configuration through that callback.
-func NewOAuthClient(config func() OAuthConfig) *OAuthClient {
-	return &OAuthClient{TokenURL: TokenURL, Config: config}
+func NewOAuthClient(config func() wire.OAuthConfig) *OAuthClient {
+	return &OAuthClient{TokenURL: wire.OAuthTokenURL, Config: config}
 }
 
 // ExchangeCode exchanges the supplied code, verifier, and redirect URI for
 // token fields. Code Assist replaces configured credentials with the built-in
 // client; HTTP, proxy, configuration, and decode errors return to the caller.
-func (c *OAuthClient) ExchangeCode(ctx context.Context, oauthType, code, codeVerifier, redirectURI, proxyURL string) (*TokenResponse, error) {
+func (c *OAuthClient) ExchangeCode(ctx context.Context, oauthType, code, codeVerifier, redirectURI, proxyURL string) (*wire.TokenResponse, error) {
 	// Resolve each request from current configuration, then clear configured
 	// credentials for Code Assist so EffectiveOAuthConfig selects the built-in
 	// Gemini CLI OAuth identity.
@@ -74,7 +74,7 @@ func (c *OAuthClient) ExchangeCode(ctx context.Context, oauthType, code, codeVer
 // configuration. Code Assist selects built-in credentials before resolving
 // scopes; the returned fields are server observations and do not validate
 // access-token presence here.
-func (c *OAuthClient) RefreshToken(ctx context.Context, oauthType, refreshToken, proxyURL string) (*TokenResponse, error) {
+func (c *OAuthClient) RefreshToken(ctx context.Context, oauthType, refreshToken, proxyURL string) (*wire.TokenResponse, error) {
 	oauthCfgInput := c.Config()
 	if oauthType == "code_assist" {
 		// Refresh with the same built-in client identity used during Code Assist
@@ -99,7 +99,7 @@ func (c *OAuthClient) RefreshToken(ctx context.Context, oauthType, refreshToken,
 
 // postTokenForm posts formData to TokenURL through the shared HTTP client pool
 // and decodes a successful TokenResponse.
-func (c *OAuthClient) postTokenForm(ctx context.Context, proxyURL string, formData url.Values, errPrefix string) (*TokenResponse, error) {
+func (c *OAuthClient) postTokenForm(ctx context.Context, proxyURL string, formData url.Values, errPrefix string) (*wire.TokenResponse, error) {
 	client, err := CreateOAuthHTTPClient(proxyURL)
 	if err != nil {
 		return nil, fmt.Errorf("create HTTP client: %w", err)
@@ -124,7 +124,7 @@ func (c *OAuthClient) postTokenForm(ctx context.Context, proxyURL string, formDa
 	if err != nil {
 		return nil, fmt.Errorf("request failed: %w", err)
 	}
-	var tokenResp TokenResponse
+	var tokenResp wire.TokenResponse
 	if err := json.Unmarshal(bodyBytes, &tokenResp); err != nil {
 		return nil, fmt.Errorf("decode token response: %w", err)
 	}

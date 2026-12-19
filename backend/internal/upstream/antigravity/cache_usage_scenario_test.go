@@ -12,6 +12,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -61,9 +62,9 @@ func newAntigravityCacheExchangeForTest(t *testing.T, clientKind string, include
 		Route: convert.Route{
 			Client:   proto,
 			Upstream: protocol.ProtocolGeminiGenerateContent,
-			Dialect: convert.Dialect{
+			Dialect: ir.Dialect{
 				Name:          "antigravity",
-				SchemaDialect: convert.SchemaAntigravity,
+				SchemaDialect: ir.SchemaAntigravity,
 			},
 		},
 		ClientModel: "model",
