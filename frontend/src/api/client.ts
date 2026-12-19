@@ -8,6 +8,12 @@ import {
   shouldMarkAdminUIRequest,
   shouldMarkUserUIRequest,
 } from './adminUIRequest'
+import {
+  clearAuthSessionStorage,
+  readAuthToken,
+  readAuthUserRaw,
+  readRefreshToken,
+} from './authSessionStorage'
 import { refreshAuthTokens } from './tokenRefresh'
 import { getAPIBaseURL } from './url'
 import { isPluginApiPath } from './pluginPaths'
@@ -68,10 +74,7 @@ function clearStoredAuthSession(): void {
     authSessionClearedHandler()
     return
   }
-  localStorage.removeItem('auth_token')
-  localStorage.removeItem('refresh_token')
-  localStorage.removeItem('auth_user')
-  localStorage.removeItem('token_expires_at')
+  clearAuthSessionStorage()
 }
 
 /**
@@ -127,8 +130,8 @@ const getUserTimezone = (): string => {
  */
 apiClient.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
-    // Attach token from localStorage
-    const token = localStorage.getItem('auth_token')
+    // Attach token from session storage
+    const token = readAuthToken()
     if (token && config.headers) {
       config.headers.Authorization = `Bearer ${token}`
     }
@@ -230,9 +233,9 @@ apiClient.interceptors.response.use(
       const pluginResponse =
         isPluginApiPath(url) && error.response.headers?.['x-tokenrouter-plugin-response'] === '1'
 
-      // Ops monitoring disabled: treat as feature-flagged 404, and proactively redirect away
-      // from ops pages to avoid broken UI states.
-      if (!pluginResponse && status === 404 && apiData.message === 'Ops monitoring is disabled') {
+      // Ops monitoring disabled: match the structured backend reason instead of
+      // English message prose, and proactively redirect away from /admin/ops.
+      if (!pluginResponse && status === 404 && apiData.reason === 'OPS_DISABLED') {
         try {
           /**
            * Cache the disabled flag before notifying listeners so operations
@@ -248,7 +251,8 @@ apiClient.interceptors.response.use(
           // Event dispatch failure must not prevent the disabled-feature response from rejecting or the operations page from redirecting.
         }
 
-        if (window.location.pathname.startsWith('/admin/ops')) {
+        const pathname = window.location.pathname
+        if (pathname === '/admin/ops' || pathname.startsWith('/admin/ops/')) {
           window.location.href = '/admin/settings'
         }
 
@@ -270,11 +274,11 @@ apiClient.interceptors.response.use(
         !originalRequest.skipAuthRefresh &&
         isSessionInvalidResponse(apiData)
       ) {
-        const refreshToken = localStorage.getItem('refresh_token')
+        const refreshToken = readRefreshToken()
 
         // If we have a refresh token, attempt a single rotation and replay.
         if (refreshToken) {
-          const refreshSessionUser = localStorage.getItem('auth_user')
+          const refreshSessionUser = readAuthUserRaw()
           /**
            * Mark this request before awaiting refresh so a second unauthorized
            * result cannot enter another refresh loop for the same request.
@@ -304,8 +308,7 @@ apiClient.interceptors.response.use(
              * refresh token and serialized user before cleanup.
              */
             const sessionChanged =
-              localStorage.getItem('refresh_token') !== refreshToken ||
-              localStorage.getItem('auth_user') !== refreshSessionUser
+              readRefreshToken() !== refreshToken || readAuthUserRaw() !== refreshSessionUser
             if (sessionChanged) {
               return Promise.reject({
                 status: 401,
@@ -331,7 +334,7 @@ apiClient.interceptors.response.use(
         }
 
         // Without a refresh attempt, record whether credentials were present before cleanup so anonymous requests do not show a session-expired notice.
-        const hasToken = !!localStorage.getItem('auth_token')
+        const hasToken = !!readAuthToken()
         const headers = error.config?.headers as Record<string, unknown> | undefined
         const authHeader = headers?.Authorization ?? headers?.authorization
         const sentAuth =

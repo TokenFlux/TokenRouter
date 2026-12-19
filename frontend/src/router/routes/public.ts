@@ -12,6 +12,7 @@ export const publicRoutes: RouteRecordRaw[] = [
     component: () => import('@/views/setup/SetupWizardView.vue'),
     meta: {
       requiresAuth: false,
+      allowedInBackendMode: true,
       title: 'Setup',
     },
   },
@@ -31,6 +32,7 @@ export const publicRoutes: RouteRecordRaw[] = [
     component: () => import('@/views/ModelMarketplaceView.vue'),
     meta: {
       requiresAuth: false,
+      allowedInBackendMode: true,
       title: 'Model Marketplace',
       titleKey: 'marketplace.title',
       descriptionKey: 'marketplace.subtitle',
@@ -42,6 +44,7 @@ export const publicRoutes: RouteRecordRaw[] = [
     component: () => import('@/views/auth/LoginView.vue'),
     meta: {
       requiresAuth: false,
+      allowedInBackendMode: true,
       title: 'Login',
       titleKey: 'common.login',
     },
@@ -52,6 +55,7 @@ export const publicRoutes: RouteRecordRaw[] = [
     component: () => import('@/views/auth/RegisterView.vue'),
     meta: {
       requiresAuth: false,
+      allowedInBackendMode: 'pending',
       title: 'Register',
       titleKey: 'auth.createAccount',
     },
@@ -62,6 +66,7 @@ export const publicRoutes: RouteRecordRaw[] = [
     component: () => import('@/views/auth/EmailVerifyView.vue'),
     meta: {
       requiresAuth: false,
+      allowedInBackendMode: 'pending',
       title: 'Verify Email',
     },
   },
@@ -71,6 +76,7 @@ export const publicRoutes: RouteRecordRaw[] = [
     component: () => import('@/views/auth/OAuthCallbackView.vue'),
     meta: {
       requiresAuth: false,
+      allowedInBackendMode: 'exact',
       title: 'OAuth Callback',
       titleKey: 'auth.oauthCallbackPageTitle',
     },
@@ -81,6 +87,7 @@ export const publicRoutes: RouteRecordRaw[] = [
     component: () => import('@/views/auth/OAuthCallbackView.vue'),
     meta: {
       requiresAuth: false,
+      allowedInBackendMode: 'exact',
       title: 'Email OAuth Callback',
       titleKey: 'auth.oauthCallbackPageTitle',
     },
@@ -91,6 +98,7 @@ export const publicRoutes: RouteRecordRaw[] = [
     component: () => import('@/views/auth/LinuxDoCallbackView.vue'),
     meta: {
       requiresAuth: false,
+      allowedInBackendMode: 'exact',
       title: 'LinuxDo OAuth Callback',
       titleKey: 'auth.linuxdoCallbackPageTitle',
     },
@@ -101,6 +109,7 @@ export const publicRoutes: RouteRecordRaw[] = [
     component: () => import('@/views/auth/WechatCallbackView.vue'),
     meta: {
       requiresAuth: false,
+      allowedInBackendMode: 'exact',
       title: 'WeChat OAuth Callback',
       titleKey: 'auth.wechatCallbackPageTitle',
     },
@@ -111,6 +120,7 @@ export const publicRoutes: RouteRecordRaw[] = [
     component: () => import('@/views/auth/WechatPaymentCallbackView.vue'),
     meta: {
       requiresAuth: false,
+      allowedInBackendMode: 'exact',
       title: 'WeChat Payment Callback',
       titleKey: 'auth.wechatPaymentCallbackPageTitle',
     },
@@ -121,6 +131,7 @@ export const publicRoutes: RouteRecordRaw[] = [
     component: () => import('@/views/auth/DingTalkCallbackView.vue'),
     meta: {
       requiresAuth: false,
+      allowedInBackendMode: 'exact',
       title: 'DingTalk OAuth Callback',
       titleKey: 'auth.dingtalkCallbackPageTitle',
     },
@@ -131,6 +142,7 @@ export const publicRoutes: RouteRecordRaw[] = [
     component: () => import('@/views/auth/DingTalkEmailCompletionView.vue'),
     meta: {
       requiresAuth: false,
+      allowedInBackendMode: 'exact',
       title: 'DingTalk Email Completion',
     },
   },
@@ -140,6 +152,7 @@ export const publicRoutes: RouteRecordRaw[] = [
     component: () => import('@/views/auth/OidcCallbackView.vue'),
     meta: {
       requiresAuth: false,
+      allowedInBackendMode: 'exact',
       title: 'OIDC OAuth Callback',
       titleKey: 'auth.oidcCallbackPageTitle',
     },
@@ -169,6 +182,7 @@ export const publicRoutes: RouteRecordRaw[] = [
     component: () => import('@/views/KeyUsageView.vue'),
     meta: {
       requiresAuth: false,
+      allowedInBackendMode: true,
       title: 'Key Usage',
     },
   },
@@ -178,6 +192,7 @@ export const publicRoutes: RouteRecordRaw[] = [
     component: () => import('@/views/public/LegalDocumentView.vue'),
     meta: {
       requiresAuth: false,
+      allowedInBackendMode: true,
       title: 'Legal Document',
     },
   },

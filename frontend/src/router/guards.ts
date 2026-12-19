@@ -1,11 +1,11 @@
 import type { Router } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
-import { useAdminSettingsStore } from '@/stores/adminSettings'
 import { useRoutePrefetch } from '@/composables/useRoutePrefetch'
 import { getSetupStatus } from '@/api/setup'
+import { resolveFeatureEnabled } from './featureFlags'
 import { resolveCompletedSetupRedirectPath } from './setupRedirect'
-import { resolveRouteDocumentTitle } from './title'
+import { applyDocumentTitle } from './title'
 
 // guards.ts installs access checks, successful-navigation prefetching, and chunk-load
 // recovery on an application router. Session restoration runs once per installation
@@ -13,12 +13,11 @@ import { resolveRouteDocumentTitle } from './title'
 // feature routes when their availability is still unknown.
 //
 // Loaded false feature flags redirect to the appropriate dashboard or settings page,
-// while failed settings reads leave those features accessible. Affiliate access
-// separately requires a true cached flag. Backend mode limits public destinations and
-// blocks non-administrator protected navigation, with a login exception that prevents
-// redirect loops. A per-installation prefetch handle is created after the first
-// successful navigation. Chunk failures use a session timestamp to limit reload
-// attempts.
+// while failed settings reads leave fail-open features accessible. Affiliate access
+// also triggers public-settings preloading and remains fail-close until explicitly true.
+// Backend mode derives its allowed paths from route meta.allowedInBackendMode, matching
+// general destinations with a slash boundary, callbacks exactly, and pending routes only
+// when an incomplete authentication session is active.
 
 // installRouteGuards attaches access, prefetch, and error handlers once to the supplied
 // router. Call it after navigation-progress installation and before starting navigation.
@@ -27,55 +26,60 @@ import { resolveRouteDocumentTitle } from './title'
 // apply public-route, role, feature, and backend-mode rules in order. Successful
 // navigation schedules prefetching, while chunk failures may reload the browser using a
 // session-scoped retry timestamp.
+// matchesPathBoundary matches an exact path or a nested subpath delimited by '/'.
+// Requiring the slash prevents sibling paths such as /models-x from matching /models.
+function matchesPathBoundary(path: string, allowedPath: string): boolean {
+  return path === allowedPath || path.startsWith(`${allowedPath}/`)
+}
+
+// normalizeBackendModePrefix strips dynamic parameter suffixes (for example
+// /legal/:documentId -> /legal) and trailing slashes from a route pattern.
+function normalizeBackendModePrefix(routePath: string): string {
+  const staticPrefix = routePath.replace(/\/:[^/]+.*$/, '')
+  return staticPrefix.length > 1 ? staticPrefix.replace(/\/+$/, '') : staticPrefix
+}
+
 export function installRouteGuards(router: Router): void {
   // The installation owns one authentication-restoration marker and one lazy prefetch
   // controller, preventing repeated startup work during subsequent navigation.
   let authInitialized = false
   let routePrefetch: ReturnType<typeof useRoutePrefetch> | null = null
-  // Backend-mode general destinations use prefix matching, callbacks use exact matching,
-  // and pending registration destinations additionally require an incomplete
-  // authentication session.
-  const BACKEND_MODE_ALLOWED_PATHS = [
-    '/login',
-    '/key-usage',
-    '/setup',
-    '/models',
-    '/payment/result',
-    '/payment/airwallex',
-    '/legal',
-  ]
-  const BACKEND_MODE_CALLBACK_PATHS = [
-    '/auth/callback',
-    '/auth/oauth/callback',
-    '/auth/linuxdo/callback',
-    '/auth/dingtalk/callback',
-    '/auth/dingtalk/email-completion',
-    '/auth/oidc/callback',
-    '/auth/wechat/callback',
-    '/auth/wechat/payment/callback',
-  ]
-  const BACKEND_MODE_PENDING_AUTH_PATHS = ['/register', '/email-verify']
 
-  // isBackendModePublicRouteAllowed reports whether backend mode admits a destination.
-  // General allowed paths use prefix matching, callback paths require exact matching,
-  // and registration or verification additionally require pending authentication.
+  // deriveBackendModePaths reads route meta.allowedInBackendMode directly from the
+  // registered router records so route definitions stay the single source of truth.
+  function deriveBackendModePaths() {
+    const allowedPrefixes: string[] = []
+    const exactPaths: string[] = []
+    const pendingAuthPaths: string[] = []
+    for (const record of router.getRoutes()) {
+      const mode = record.meta.allowedInBackendMode
+      if (mode === true) {
+        const prefix = normalizeBackendModePrefix(record.path)
+        if (prefix && !allowedPrefixes.includes(prefix)) {
+          allowedPrefixes.push(prefix)
+        }
+      } else if (mode === 'exact') {
+        exactPaths.push(record.path)
+      } else if (mode === 'pending') {
+        pendingAuthPaths.push(record.path)
+      }
+    }
+    return { allowedPrefixes, exactPaths, pendingAuthPaths }
+  }
+
+  // isBackendModePublicRouteAllowed reports whether backend mode admits a destination
+  // using paths derived from route metadata.
   function isBackendModePublicRouteAllowed(path: string, hasPendingAuthSession: boolean): boolean {
-    if (
-      BACKEND_MODE_ALLOWED_PATHS.some(
-        (allowedPath) => path === allowedPath || path.startsWith(allowedPath),
-      )
-    ) {
+    const { allowedPrefixes, exactPaths, pendingAuthPaths } = deriveBackendModePaths()
+    if (allowedPrefixes.some((allowedPath) => matchesPathBoundary(path, allowedPath))) {
       return true
     }
 
-    if (BACKEND_MODE_CALLBACK_PATHS.some((callbackPath) => path === callbackPath)) {
+    if (exactPaths.includes(path)) {
       return true
     }
 
-    if (
-      hasPendingAuthSession &&
-      BACKEND_MODE_PENDING_AUTH_PATHS.some((allowedPath) => path === allowedPath)
-    ) {
+    if (hasPendingAuthSession && pendingAuthPaths.includes(path)) {
       return true
     }
 
@@ -91,12 +95,7 @@ export function installRouteGuards(router: Router): void {
       authInitialized = true
     }
     const appStore = useAppStore()
-    const adminSettingsStore = useAdminSettingsStore()
-    const customMenuItems = [
-      ...(appStore.cachedPublicSettings?.custom_menu_items ?? []),
-      ...(authStore.isAdmin ? adminSettingsStore.customMenuItems : []),
-    ]
-    document.title = resolveRouteDocumentTitle(to, appStore.siteName, customMenuItems)
+    applyDocumentTitle(to)
     const requiresAuth = to.meta.requiresAuth !== false // Default to true
     const requiresAdmin = to.meta.requiresAdmin === true
 
@@ -145,13 +144,14 @@ export function installRouteGuards(router: Router): void {
       return
     }
     // Initial navigation can precede the shell settings read, so feature routes await
-    // settings before interpreting loaded false as disabled.
+    // settings before evaluating availability.
     const requiresPublicFeature =
       to.meta.requiresPayment ||
       to.meta.requiresRiskControl ||
       to.meta.requiresTeam ||
       to.meta.requiresUsageRanking ||
-      to.meta.requiresCreative
+      to.meta.requiresCreative ||
+      to.meta.requiresAffiliate
     if (requiresPublicFeature && !appStore.publicSettingsLoaded) {
       try {
         await appStore.fetchPublicSettings()
@@ -159,59 +159,46 @@ export function installRouteGuards(router: Router): void {
         console.warn('Failed to load public settings in route guard', error)
       }
     }
-    // Unknown settings leave these feature routes accessible; redirects require a
-    // successfully loaded configuration with an explicitly false feature value.
-    if (
-      to.meta.requiresPayment &&
-      appStore.publicSettingsLoaded &&
-      appStore.cachedPublicSettings?.payment_enabled === false
-    ) {
+    const settings = appStore.cachedPublicSettings
+    const failOpen = { loaded: appStore.publicSettingsLoaded, defaultWhenUnloaded: true }
+    const failClose = { loaded: appStore.publicSettingsLoaded, defaultWhenUnloaded: false }
+    if (to.meta.requiresPayment && !resolveFeatureEnabled(settings?.payment_enabled, failOpen)) {
       next(authStore.isAdmin ? '/admin/dashboard' : '/dashboard')
       return
     }
 
     if (
       to.meta.requiresRiskControl &&
-      appStore.publicSettingsLoaded &&
-      appStore.cachedPublicSettings?.risk_control_enabled === false
+      !resolveFeatureEnabled(settings?.risk_control_enabled, failOpen)
     ) {
       next(authStore.isAdmin ? '/admin/settings' : '/dashboard')
       return
     }
 
-    if (
-      to.meta.requiresTeam &&
-      appStore.publicSettingsLoaded &&
-      appStore.cachedPublicSettings?.team_enabled === false
-    ) {
+    if (to.meta.requiresTeam && !resolveFeatureEnabled(settings?.team_enabled, failOpen)) {
       next(authStore.isAdmin ? '/admin/settings' : '/dashboard')
       return
     }
 
     if (
       to.meta.requiresUsageRanking &&
-      appStore.publicSettingsLoaded &&
-      appStore.cachedPublicSettings?.usage_ranking_enabled === false
+      !resolveFeatureEnabled(settings?.usage_ranking_enabled, failOpen)
     ) {
+      next(authStore.isAdmin ? '/admin/settings' : '/dashboard')
+      return
+    }
+
+    if (to.meta.requiresCreative && !resolveFeatureEnabled(settings?.creative_enabled, failOpen)) {
       next(authStore.isAdmin ? '/admin/settings' : '/dashboard')
       return
     }
 
     if (
-      to.meta.requiresCreative &&
-      appStore.publicSettingsLoaded &&
-      appStore.cachedPublicSettings?.creative_enabled === false
+      to.meta.requiresAffiliate &&
+      !resolveFeatureEnabled(settings?.affiliate_enabled, failClose)
     ) {
       next(authStore.isAdmin ? '/admin/settings' : '/dashboard')
       return
-    }
-
-    if (to.meta.requiresAffiliate) {
-      const affiliateEnabled = appStore.cachedPublicSettings?.affiliate_enabled === true
-      if (!affiliateEnabled) {
-        next(authStore.isAdmin ? '/admin/settings' : '/dashboard')
-        return
-      }
     }
     if (appStore.backendModeEnabled) {
       if (authStore.isAuthenticated && authStore.isAdmin) {

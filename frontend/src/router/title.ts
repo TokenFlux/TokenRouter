@@ -2,6 +2,10 @@ import { i18n } from '@/i18n'
 import type { RouteLocationNormalizedLoaded } from 'vue-router'
 import type { CustomMenuItem } from '@/api/settings.types'
 import type { PluginUI } from '@/api/plugins.types'
+import { useAppStore } from '@/stores/app'
+import { useAuthStore } from '@/stores/auth'
+import { useAdminSettingsStore } from '@/stores/adminSettings'
+import { usePluginsStore } from '@/stores/plugins'
 
 // title.ts resolves browser tab titles from route metadata, translated keys, and
 // configured site branding. Custom pages supply menu labels and plugin pages supply
@@ -63,4 +67,29 @@ export function resolveRouteDocumentTitle(
     siteName,
     menuTitle ? undefined : (route.meta.titleKey as string),
   )
+}
+
+// applyDocumentTitle collects site branding, visible custom menus, and discovered
+// plugin page metadata from the active stores, assigns document.title, and returns it.
+export function applyDocumentTitle(
+  route: Pick<RouteLocationNormalizedLoaded, 'name' | 'params' | 'meta'>,
+): string {
+  const appStore = useAppStore()
+  const authStore = useAuthStore()
+  const adminSettingsStore = useAdminSettingsStore()
+  const pluginsStore = usePluginsStore()
+  const customMenuItems = [
+    ...(appStore.cachedPublicSettings?.custom_menu_items ?? []),
+    ...(authStore.isAdmin ? adminSettingsStore.customMenuItems : []),
+  ]
+  const title = resolveRouteDocumentTitle(
+    route,
+    appStore.siteName,
+    customMenuItems,
+    pluginsStore.plugins,
+  )
+  if (typeof document !== 'undefined') {
+    document.title = title
+  }
+  return title
 }

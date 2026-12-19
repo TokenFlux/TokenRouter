@@ -3,6 +3,7 @@ import {
   appStore,
   authStore,
   getRouter,
+  pluginsStore,
   resetRouterHarness,
   runGuard,
   setupStatus,
@@ -100,6 +101,27 @@ describe('application authentication guard', () => {
     await navigation
     expect(document.title).toBe('404 Not Found - Example Site')
   })
+
+  // Guard-level title resolution forwards pluginsStore.plugins so navigating to a
+  // plugin page sets the plugin's accepted title immediately without a generic flash.
+  it('passes discovered plugins when resolving plugin route document title', async () => {
+    authStore.isAuthenticated = true
+    appStore.siteName = 'Example Site'
+    pluginsStore.plugins = [
+      {
+        id: 'acme.demo',
+        version: '1.0.0',
+        name: 'Demo',
+        script: { url: '/a.js', integrity: 'sha256-x' },
+        styles: [],
+        menus: [],
+        pages: [{ id: 'home', path: '', audience: 'user', title: 'Demo Home' }],
+      },
+    ]
+    const { navigation } = runGuard('/ext/acme.demo')
+    await navigation
+    expect(document.title).toBe('Demo Home - Example Site')
+  })
 })
 
 describe('setup route access', () => {
@@ -152,6 +174,8 @@ describe('backend mode public access', () => {
     '/legal/privacy',
     '/payment/result',
     '/payment/airwallex',
+    '/payment/stripe',
+    '/payment/stripe-popup',
     '/auth/callback',
     '/auth/oauth/callback',
     '/auth/linuxdo/callback',
@@ -170,18 +194,25 @@ describe('backend mode public access', () => {
   // Other registered public destinations remain closed to guests in backend
   // mode. These redirects protect the mode restriction independently of each
   // route's public authentication metadata.
-  it.each([
-    '/home',
-    '/forgot-password',
-    '/reset-password',
-    '/payment/stripe',
-    '/payment/stripe-popup',
-  ])('blocks %s', async (path) => {
+  it.each(['/home', '/forgot-password', '/reset-password'])('blocks %s', async (path) => {
     expect(getRouter().resolve(path).meta.requiresAuth).toBe(false)
     const { navigation, next } = runGuard(path)
     await navigation
     expect(next).toHaveBeenCalledExactlyOnceWith('/login')
   })
+
+  // Prefix matching in backend mode requires a slash boundary so sibling paths like
+  // /models-x or /legal-x and callback subpaths are rejected.
+  it.each(['/models-x', '/legal-x', '/login-x', '/payment/result-x', '/auth/callback/extra'])(
+    'rejects non-boundary or extra-subpath %s for signed-in non-admin',
+    async (path) => {
+      authStore.isAuthenticated = true
+      authStore.isAdmin = false
+      const { navigation, next } = runGuard(path)
+      await navigation
+      expect(next).toHaveBeenCalledExactlyOnceWith('/login')
+    },
+  )
 
   // Registration and verification can continue an incomplete external
   // authentication session. Guests lacking that pending session are redirected

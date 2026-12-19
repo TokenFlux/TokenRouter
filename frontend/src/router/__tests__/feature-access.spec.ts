@@ -164,9 +164,8 @@ describe('feature route guard', () => {
     },
   )
 
-  // Affiliate pages require a positive cached flag for user and administrator
-  // routes. Unknown and false settings redirect immediately, and this feature
-  // does not request public settings itself.
+  // Affiliate pages require a positive loaded flag for user and administrator
+  // routes. When settings are already loaded, cached values decide without fetching.
   it.each([
     ['/affiliate', false, undefined, '/dashboard'],
     ['/affiliate', false, false, '/dashboard'],
@@ -174,14 +173,39 @@ describe('feature route guard', () => {
     ['/admin/affiliates/invites', true, undefined, '/admin/settings'],
     ['/admin/affiliates/invites', true, false, '/admin/settings'],
     ['/admin/affiliates/invites', true, true, undefined],
-  ])('checks affiliate %s administrator=%s enabled=%s', async (path, isAdmin, enabled, target) => {
-    authStore.isAdmin = isAdmin
-    appStore.cachedPublicSettings = { affiliate_enabled: enabled }
-    const { navigation, next } = runGuard(path)
-    await navigation
-    expect(appStore.fetchPublicSettings).not.toHaveBeenCalled()
-    expect(next.mock.calls).toEqual(target ? [[target]] : [[]])
-  })
+  ])(
+    'checks loaded affiliate %s administrator=%s enabled=%s',
+    async (path, isAdmin, enabled, target) => {
+      authStore.isAdmin = isAdmin
+      appStore.publicSettingsLoaded = true
+      appStore.cachedPublicSettings = { affiliate_enabled: enabled }
+      const { navigation, next } = runGuard(path)
+      await navigation
+      expect(appStore.fetchPublicSettings).not.toHaveBeenCalled()
+      expect(next.mock.calls).toEqual(target ? [[target]] : [[]])
+    },
+  )
+
+  // Affiliate routes preload public settings when unloaded; access succeeds when the
+  // loaded flag is true and fails closed when settings remain unavailable.
+  it.each([
+    [true, true, undefined],
+    [true, false, '/dashboard'],
+    [false, undefined, '/dashboard'],
+  ])(
+    'preloads affiliate settings loadedAfter=%s enabled=%s',
+    async (loadedAfter, enabled, target) => {
+      appStore.fetchPublicSettings.mockImplementation(async () => {
+        appStore.publicSettingsLoaded = loadedAfter
+        appStore.cachedPublicSettings = loadedAfter ? { affiliate_enabled: enabled } : null
+        return appStore.cachedPublicSettings
+      })
+      const { navigation, next } = runGuard('/affiliate')
+      await navigation
+      expect(appStore.fetchPublicSettings).toHaveBeenCalledTimes(1)
+      expect(next.mock.calls).toEqual(target ? [[target]] : [[]])
+    },
+  )
 
   // Authentication and administrator checks precede optional-feature loading
   // for restricted pages. Rejected visitors receive their permission redirect

@@ -92,7 +92,10 @@ describe('API Client', () => {
           message: 'HTTP failed',
           response: {
             status,
-            data: { code: 'PLUGIN_REJECTED', message },
+            data:
+              status === 404
+                ? { code: 'PLUGIN_REJECTED', reason: 'OPS_DISABLED', message }
+                : { code: 'PLUGIN_REJECTED', message },
             headers: { 'x-tokenrouter-plugin-response': '1' },
           },
         }
@@ -499,6 +502,65 @@ describe('API Client', () => {
           message: '参数错误',
         }),
       )
+    })
+
+    /**
+     * Ops-disabled 404 handling keys off the structured reason OPS_DISABLED rather
+     * than English message prose. A matching reason caches the disabled flag and
+     * redirects away from /admin/ops regardless of localized text, while prose alone
+     * leaves ops state untouched.
+     */
+    it('detects OPS_DISABLED by structured reason instead of message text', async () => {
+      const originalLocation = window.location
+      Object.defineProperty(window, 'location', {
+        value: { ...originalLocation, pathname: '/admin/ops', href: '/admin/ops' },
+        writable: true,
+      })
+      const eventSpy = vi.fn()
+      window.addEventListener('ops-monitoring-disabled', eventSpy)
+
+      try {
+        apiClient.defaults.adapter = vi.fn(async (config) => {
+          throw {
+            config,
+            code: 'ERR_BAD_REQUEST',
+            response: {
+              status: 404,
+              data: { code: 404, reason: 'OTHER', message: 'Ops monitoring is disabled' },
+              headers: {},
+            },
+          }
+        })
+        await expect(apiClient.get('/admin/ops/dashboard')).rejects.toMatchObject({ status: 404 })
+        expect(localStorage.getItem('ops_monitoring_enabled_cached')).toBeNull()
+        expect(eventSpy).not.toHaveBeenCalled()
+        expect(window.location.href).toBe('/admin/ops')
+
+        apiClient.defaults.adapter = vi.fn(async (config) => {
+          throw {
+            config,
+            code: 'ERR_BAD_REQUEST',
+            response: {
+              status: 404,
+              data: { code: 404, reason: 'OPS_DISABLED', message: 'Localized disabled notice' },
+              headers: {},
+            },
+          }
+        })
+        await expect(apiClient.get('/admin/ops/dashboard')).rejects.toMatchObject({
+          status: 404,
+          code: 'OPS_DISABLED',
+        })
+        expect(localStorage.getItem('ops_monitoring_enabled_cached')).toBe('false')
+        expect(eventSpy).toHaveBeenCalledTimes(1)
+        expect(window.location.href).toBe('/admin/settings')
+      } finally {
+        window.removeEventListener('ops-monitoring-disabled', eventSpy)
+        Object.defineProperty(window, 'location', {
+          value: originalLocation,
+          writable: true,
+        })
+      }
     })
   })
 

@@ -187,6 +187,7 @@ export const userRoutes: RouteRecordRaw[] = [
     meta: {
       requiresAuth: false,
       requiresAdmin: false,
+      allowedInBackendMode: true,
       title: 'Payment Result',
       titleKey: 'payment.result.success',
       requiresPayment: false,
@@ -199,6 +200,7 @@ export const userRoutes: RouteRecordRaw[] = [
     meta: {
       requiresAuth: false,
       requiresAdmin: false,
+      allowedInBackendMode: true,
       title: 'Stripe Payment',
       titleKey: 'payment.stripePay',
       requiresPayment: false,
@@ -211,6 +213,7 @@ export const userRoutes: RouteRecordRaw[] = [
     meta: {
       requiresAuth: false,
       requiresAdmin: false,
+      allowedInBackendMode: true,
       title: 'Airwallex Payment',
       titleKey: 'payment.airwallexPay',
       requiresPayment: false,
@@ -223,6 +226,7 @@ export const userRoutes: RouteRecordRaw[] = [
     meta: {
       requiresAuth: false,
       requiresAdmin: false,
+      allowedInBackendMode: true,
       title: 'Payment',
       requiresPayment: false,
     },

@@ -46,6 +46,7 @@ vi.mock('@/composables/useRoutePrefetch', () => ({
 }))
 vi.mock('@/router/title', () => ({
   resolveRouteDocumentTitle: () => 'TokenRouter',
+  applyDocumentTitle: vi.fn(() => 'TokenRouter'),
 }))
 
 // activeRouter retains the router whose web-history listeners must be released

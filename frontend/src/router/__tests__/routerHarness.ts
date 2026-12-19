@@ -1,5 +1,6 @@
 import { vi } from 'vitest'
 import type { NavigationGuard, Router, RouterOptions } from 'vue-router'
+import type { PluginUI } from '@/api/plugins.types'
 
 // routerHarness.ts loads the application's route records and captures its
 // installed authentication guard for focused navigation assertions. Tests use
@@ -33,6 +34,11 @@ const appStore = vi.hoisted(() => ({
   fetchPublicSettings: vi.fn(), // Public settings request spy.
 }))
 
+// pluginsStore exposes discovered plugin UI descriptions for title resolution.
+const pluginsStore = vi.hoisted(() => ({
+  plugins: [] as PluginUI[],
+}))
+
 // setupStatus controls installation status requests independently of store
 // restoration, including rejected requests that still allow the installation
 // page.
@@ -59,6 +65,9 @@ vi.mock('@/stores/auth', () => ({ useAuthStore: () => authStore }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => appStore }))
 vi.mock('@/stores/adminSettings', () => ({
   useAdminSettingsStore: () => ({ customMenuItems: [] }),
+}))
+vi.mock('@/stores/plugins', () => ({
+  usePluginsStore: () => pluginsStore,
 }))
 vi.mock('@/api/setup', () => ({ getSetupStatus: setupStatus }))
 vi.mock('@/router/navigationLoading', () => ({ installNavigationLoading: vi.fn() }))
@@ -88,6 +97,7 @@ export async function resetRouterHarness(): Promise<void> {
   appStore.publicSettingsLoaded = false
   appStore.cachedPublicSettings = null
   appStore.fetchPublicSettings.mockReset().mockResolvedValue(null)
+  pluginsStore.plugins = []
   setupStatus.mockReset().mockResolvedValue({ needs_setup: true })
   await import('@/router')
 }
@@ -118,4 +128,4 @@ export function runGuard(path: string) {
   return { navigation, next }
 }
 
-export { authStore, appStore, setupStatus }
+export { authStore, appStore, pluginsStore, setupStatus }

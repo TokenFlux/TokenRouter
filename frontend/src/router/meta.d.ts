@@ -50,9 +50,15 @@ declare module 'vue-router' {
     // availability accessible after authentication checks.
     requiresCreative?: boolean // Creative workspace availability check.
 
-    // requiresAffiliate requires an explicitly true cached affiliate flag and does not
-    // initiate the public-settings read itself.
+    // requiresAffiliate waits for public settings when needed and requires an
+    // explicitly true affiliate flag once loaded (fail-close when unavailable).
     requiresAffiliate?: boolean // Positive affiliate availability requirement.
+
+    // allowedInBackendMode controls whether backend mode admits a public route without
+    // an administrator session: true allows exact or /-bounded subpaths, 'exact' allows
+    // only the exact path (used for OAuth callbacks), and 'pending' requires an active
+    // pending external authentication session.
+    allowedInBackendMode?: boolean | 'exact' | 'pending'
 
     titleKey?: string // Translated page title key.
 
