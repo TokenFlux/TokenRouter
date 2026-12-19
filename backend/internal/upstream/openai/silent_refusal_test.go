@@ -17,8 +17,7 @@ func TestOpenAIChatReasoningAliasForkConsumers(t *testing.T) {
 	payload := `{"id":"chatcmpl-alias","model":"reasoning-model","choices":[{"index":0,"delta":{"reasoning":"fork reasoning"},"finish_reason":"stop"}]}`
 	var chunk protocolopenai.ChatCompletionsChunk
 	require.NoError(t, json.Unmarshal([]byte(payload), &chunk))
-
-	require.True(t, protocolopenai.ChatChunkStartsResponsesOutput(&chunk))
+	require.NotNil(t, chunk.Choices[0].Delta.ReasoningText())
 
 	detector := NewChatSilentRefusalDetector(SilentRefusalMinRequestBodyBytes)
 	detector.ObserveChatChunk(chunk)

@@ -18,7 +18,7 @@ import (
 // summaries or reasoning content that can still inform the model.
 //
 // TrimEncryptedReasoningItems mutates decoded Go maps for legacy callers,
-// whereas StripResponsesEncryptedReasoningBytes rewrites raw JSON bytes through
+// whereas StripResponsesEncryptedReasoningWithCount rewrites raw JSON bytes through
 // ordered jsontext members with invalid UTF-8 tolerated so untouched Extra
 // fields, member order, and 64-bit integer literals survive verbatim. Summary-
 // free reasoning skeletons emptied by ciphertext removal are omitted from the
@@ -184,27 +184,13 @@ func SanitizeEncryptedReasoningInputItem(item any) (next any, changed bool, keep
 	return inputItem, true, true
 }
 
-// StripResponsesEncryptedReasoningBytes removes rejected encrypted_content
+// StripResponsesEncryptedReasoningWithCount removes rejected encrypted_content
 // fields and encrypted compaction entries from a Responses JSON request body
-// using ordered jsontext members and reports whether body changed. Empty,
-// malformed, or already unencrypted payloads return body unchanged and false.
-//
-// Reasoning items that still carry non-empty plaintext summary or content AND
-// are followed by an associated assistant message or tool call (skipping
-// intervening reasoning items) drop encrypted_content and literal null content
-// (plus synthetic id fields when top-level store is false). Empty or dangling
-// reasoning items are removed from input[] completely via the shared rule in
-// protocol.StripResponsesReasoningReplayState. Emptying input[] retains an
-// empty JSON array rather than deleting the required input field, and untouched
-// sibling members and 64-bit integer literals survive verbatim.
-func StripResponsesEncryptedReasoningBytes(body []byte) ([]byte, bool) {
-	rewritten, changed, _ := StripResponsesEncryptedReasoningWithCount(body)
-	return rewritten, changed
-}
-
-// StripResponsesEncryptedReasoningWithCount returns the number of nonempty
-// ciphertexts removed from the encoded retry. A change that only cleans a null
-// field can yield zero. Parse or encoding failure discards all partial counts.
+// using ordered jsontext members and returns the number of nonempty
+// ciphertexts removed from the encoded retry. Empty, malformed, or already
+// unencrypted payloads return body unchanged, false, and zero. A change that
+// only cleans a null field can yield zero; parse or encoding failure discards
+// all partial counts.
 func StripResponsesEncryptedReasoningWithCount(body []byte) ([]byte, bool, int) {
 	if len(body) == 0 || (!bytes.Contains(body, []byte("encrypted_content")) && !bytes.Contains(body, []byte(`\u`))) {
 		return body, false, 0

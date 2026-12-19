@@ -1691,3 +1691,11 @@ func writeConvertedRawChatUnstartedError(
 		},
 	})
 }
+
+// LogCCStreamMissingDoneSentinel records a missing Chat DONE marker with
+// request diagnostics.
+func LogCCStreamMissingDoneSentinel(logPrefix, requestID string) {
+	logger.L().Debug(logPrefix+": upstream stream ended without done sentinel",
+		zap.String("request_id", requestID),
+	)
+}

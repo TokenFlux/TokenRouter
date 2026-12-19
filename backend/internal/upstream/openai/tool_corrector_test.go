@@ -235,7 +235,8 @@ func TestCorrectToolCallsInSSEData(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result, corrected := corrector.CorrectToolCallsInSSEData(tt.input)
+			resultBytes, corrected := corrector.CorrectToolCallsInSSEBytes([]byte(tt.input))
+			result := string(resultBytes)
 
 			if corrected != tt.expectCorrected {
 				t.Errorf("Expected corrected=%v, got %v", tt.expectCorrected, corrected)
@@ -247,53 +248,6 @@ func TestCorrectToolCallsInSSEData(t *testing.T) {
 
 			if tt.checkFunc != nil {
 				tt.checkFunc(t, result)
-			}
-		})
-	}
-}
-
-// TestCorrectToolName compares registered underscore/camel-case aliases with
-// unknown and canonical names. It checks exact mapped values and the boolean
-// distinguishing a mapping from unchanged direct lookup.
-func TestCorrectToolName(t *testing.T) {
-	tests := []struct {
-		input     string // supplied tool response fixture
-		expected  string // expected mapped or unchanged tool name
-		corrected bool   // expected alias lookup result
-	}{
-		{"apply_patch", "edit", true},
-		{"applyPatch", "edit", true},
-		{"update_plan", "todowrite", true},
-		{"updatePlan", "todowrite", true},
-		{"read_plan", "todoread", true},
-		{"readPlan", "todoread", true},
-		{"search_files", "grep", true},
-		{"searchFiles", "grep", true},
-		{"list_files", "glob", true},
-		{"listFiles", "glob", true},
-		{"read_file", "read", true},
-		{"readFile", "read", true},
-		{"write_file", "write", true},
-		{"writeFile", "write", true},
-		{"execute_bash", "bash", true},
-		{"executeBash", "bash", true},
-		{"exec_bash", "bash", true},
-		{"execBash", "bash", true},
-		{"unknown_tool", "unknown_tool", false},
-		{"read", "read", false},
-		{"edit", "edit", false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.input, func(t *testing.T) {
-			result, corrected := CorrectToolName(tt.input)
-
-			if corrected != tt.corrected {
-				t.Errorf("Expected corrected=%v, got %v", tt.corrected, corrected)
-			}
-
-			if result != tt.expected {
-				t.Errorf("Expected '%s', got '%s'", tt.expected, result)
 			}
 		})
 	}
@@ -323,47 +277,6 @@ func TestGetToolNameMapping(t *testing.T) {
 	newMapping := GetToolNameMapping()
 	if _, exists := newMapping["test_tool"]; exists {
 		t.Error("Modifications to returned mapping should not affect original")
-	}
-}
-
-// TestCorrectorStats records repeated apply_patch and update_plan rewrites
-// after checking initial counters. It asserts total and per-name counts, then
-// verifies the test-only reset clears both collections.
-func TestCorrectorStats(t *testing.T) {
-	corrector := NewCodexToolCorrector()
-
-	stats := corrector.GetStats()
-	if stats.TotalCorrected != 0 {
-		t.Errorf("Expected TotalCorrected=0, got %d", stats.TotalCorrected)
-	}
-	if len(stats.CorrectionsByTool) != 0 {
-		t.Errorf("Expected empty CorrectionsByTool, got length %d", len(stats.CorrectionsByTool))
-	}
-
-	corrector.CorrectToolCallsInSSEData(`{"tool_calls":[{"function":{"name":"apply_patch"}}]}`)
-	corrector.CorrectToolCallsInSSEData(`{"tool_calls":[{"function":{"name":"apply_patch"}}]}`)
-	corrector.CorrectToolCallsInSSEData(`{"tool_calls":[{"function":{"name":"update_plan"}}]}`)
-
-	stats = corrector.GetStats()
-	if stats.TotalCorrected != 3 {
-		t.Errorf("Expected TotalCorrected=3, got %d", stats.TotalCorrected)
-	}
-
-	if stats.CorrectionsByTool["apply_patch->edit"] != 2 {
-		t.Errorf("Expected apply_patch->edit count=2, got %d", stats.CorrectionsByTool["apply_patch->edit"])
-	}
-
-	if stats.CorrectionsByTool["update_plan->todowrite"] != 1 {
-		t.Errorf("Expected update_plan->todowrite count=1, got %d", stats.CorrectionsByTool["update_plan->todowrite"])
-	}
-
-	corrector.ResetStats()
-	stats = corrector.GetStats()
-	if stats.TotalCorrected != 0 {
-		t.Errorf("Expected TotalCorrected=0 after reset, got %d", stats.TotalCorrected)
-	}
-	if len(stats.CorrectionsByTool) != 0 {
-		t.Errorf("Expected empty CorrectionsByTool after reset, got length %d", len(stats.CorrectionsByTool))
 	}
 }
 
@@ -397,7 +310,8 @@ func TestComplexSSEData(t *testing.T) {
 		]
 	}`
 
-	result, corrected := corrector.CorrectToolCallsInSSEData(input)
+	resultBytes, corrected := corrector.CorrectToolCallsInSSEBytes([]byte(input))
+	result := string(resultBytes)
 
 	if !corrected {
 		t.Error("Expected data to be corrected")
@@ -488,7 +402,8 @@ func TestCorrectToolParameters(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			corrected, changed := corrector.CorrectToolCallsInSSEData(tt.input)
+			correctedBytes, changed := corrector.CorrectToolCallsInSSEBytes([]byte(tt.input))
+			corrected := string(correctedBytes)
 			if !changed {
 				t.Error("expected data to be corrected")
 			}
@@ -534,17 +449,6 @@ func TestCorrectToolParameters(t *testing.T) {
 			}
 		})
 	}
-}
-
-// ResetStats clears test-visible rename totals and replaces the count map under
-// the statistics lock. Subsequent snapshots start empty and can record further
-// initialized rename observations.
-func (c *CodexToolCorrector) ResetStats() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	c.stats.TotalCorrected = 0
-	c.stats.CorrectionsByTool = make(map[string]int)
 }
 
 // GetToolNameMapping returns a fresh map containing the static alias table for
@@ -635,7 +539,8 @@ func TestOpenAIGatewayService_ToolCorrectorInitialization(t *testing.T) {
 	}
 
 	data := `{"tool_calls":[{"function":{"name":"apply_patch"}}]}`
-	corrected, changed := corrector.CorrectToolCallsInSSEData(data)
+	correctedBytes, changed := corrector.CorrectToolCallsInSSEBytes([]byte(data))
+	corrected := string(correctedBytes)
 
 	if !changed {
 		t.Error("expected tool call to be corrected")
@@ -643,36 +548,5 @@ func TestOpenAIGatewayService_ToolCorrectorInitialization(t *testing.T) {
 
 	if !strings.Contains(corrected, "edit") {
 		t.Errorf("expected corrected data to contain 'edit', got %q", corrected)
-	}
-}
-
-// TestToolCorrectionStats feeds three calls with one repeated source name into
-// a fresh corrector. It checks total three and the expected two/one
-// original-to-final rename counts.
-func TestToolCorrectionStats(t *testing.T) {
-	corrector := NewCodexToolCorrector()
-
-	testData := []string{
-		`{"tool_calls":[{"function":{"name":"apply_patch"}}]}`,
-		`{"tool_calls":[{"function":{"name":"update_plan"}}]}`,
-		`{"tool_calls":[{"function":{"name":"apply_patch"}}]}`,
-	}
-
-	for _, data := range testData {
-		corrector.CorrectToolCallsInSSEData(data)
-	}
-
-	stats := corrector.GetStats()
-
-	if stats.TotalCorrected != 3 {
-		t.Errorf("expected 3 corrections, got %d", stats.TotalCorrected)
-	}
-
-	if stats.CorrectionsByTool["apply_patch->edit"] != 2 {
-		t.Errorf("expected 2 apply_patch->edit corrections, got %d", stats.CorrectionsByTool["apply_patch->edit"])
-	}
-
-	if stats.CorrectionsByTool["update_plan->todowrite"] != 1 {
-		t.Errorf("expected 1 update_plan->todowrite correction, got %d", stats.CorrectionsByTool["update_plan->todowrite"])
 	}
 }

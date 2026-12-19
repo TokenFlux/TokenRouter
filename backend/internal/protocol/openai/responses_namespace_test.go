@@ -17,9 +17,10 @@ func TestFlattenResponsesNamespacesDefaultScopeRoundTrip(t *testing.T) {
 		"tools": []any{map[string]any{"type": "namespace", "name": "functions", "tools": []any{map[string]any{"type": "function", "name": "wait"}}}},
 		"input": []any{map[string]any{"type": "function_call", "name": "wait", "namespace": "functions", "call_id": "call_1", "arguments": "{}"}},
 	}
-	names, changed, err := FlattenResponsesNamespaces(request)
+	report, err := FlattenResponsesNamespacesWithReport(request, nil)
 	require.NoError(t, err)
-	require.True(t, changed)
+	require.NotEmpty(t, report.Names)
+	names := report.Names
 	require.Equal(t, ResponsesNamespaceName{Name: "wait"}, names["wait"])
 	restored, _, err := RestoreResponsesNamespaceCalls([]byte(`{"output":[{"type":"function_call","name":"wait","namespace":"functions","call_id":"call_2","arguments":"{}"}]}`), names)
 	require.NoError(t, err)
@@ -97,7 +98,7 @@ func TestFlattenResponsesNamespaces_RejectsFlatNameCollision(t *testing.T) {
 		}},
 	}}
 
-	_, _, err := FlattenResponsesNamespaces(req)
+	_, err := FlattenResponsesNamespacesWithReport(req, nil)
 	require.ErrorContains(t, err, "conflicts with a top-level tool")
 }
 
@@ -115,9 +116,9 @@ func TestFlattenResponsesNamespaces_NamespaceGroupChoiceFallsBackToAuto(t *testi
 		"tool_choice": map[string]any{"type": "namespace", "name": "collaboration"},
 	}
 
-	_, changed, err := FlattenResponsesNamespaces(req)
+	report, err := FlattenResponsesNamespacesWithReport(req, nil)
 	require.NoError(t, err)
-	require.True(t, changed)
+	require.NotEmpty(t, report.Names)
 	require.Equal(t, "auto", req["tool_choice"])
 }
 
@@ -138,9 +139,10 @@ func TestFlattenResponsesNamespacesExcept_PreservesBuiltInNamespaceAndChoice(t *
 		"tool_choice": map[string]any{"type": "namespace", "name": "image_gen"},
 	}
 
-	names, changed, err := FlattenResponsesNamespacesExcept(req, map[string]bool{"image_gen": true})
+	report, err := FlattenResponsesNamespacesWithReport(req, map[string]bool{"image_gen": true})
 	require.NoError(t, err)
-	require.True(t, changed)
+	require.NotEmpty(t, report.Names)
+	names := report.Names
 	require.Contains(t, names, "collaboration__spawn_agent")
 	tools, ok := req["tools"].([]any)
 	require.True(t, ok)
@@ -169,7 +171,7 @@ func TestFlattenResponsesNamespaces_RejectsNamespaceCollision(t *testing.T) {
 		}},
 	}}
 
-	_, _, err := FlattenResponsesNamespaces(req)
+	_, err := FlattenResponsesNamespacesWithReport(req, nil)
 	require.ErrorContains(t, err, "both flatten")
 }
 
@@ -188,9 +190,10 @@ func TestFlattenResponsesNamespaces_TruncatesOverlongNameWithHashSuffix(t *testi
 		}},
 	}
 
-	names, changed, err := FlattenResponsesNamespaces(req)
+	report, err := FlattenResponsesNamespacesWithReport(req, nil)
 	require.NoError(t, err)
-	require.True(t, changed)
+	require.NotEmpty(t, report.Names)
+	names := report.Names
 	require.Len(t, names, 1)
 
 	var flat string

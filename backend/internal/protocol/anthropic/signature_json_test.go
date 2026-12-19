@@ -29,7 +29,7 @@ func TestStripMessagesSignatureBlocksForRetryBytes_StandardClaudeToolLoopAndPlac
 	// Fresh trailing user text turns retain top-level thinking on the new turn
 	// while stripping rejected historical signatures from prior assistant turns.
 	freshTurn := []byte(`{"model":"claude-opus-4-6","max_tokens":4096,"thinking":{"type":"adaptive"},"messages":[{"role":"user","content":"q1"},{"role":"assistant","content":[{"type":"thinking","thinking":"prior","signature":"EqQBOld"},{"type":"text","text":"a1"}]},{"role":"user","content":"q2"}]}`)
-	patchedFresh, changedFresh := StripMessagesSignatureBlocksForRetryBytes(freshTurn, false)
+	patchedFresh, changedFresh, _ := StripMessagesSignatureBlocksWithLosses(freshTurn, false)
 	require.True(t, changedFresh)
 	require.Equal(t, "adaptive", gjson.GetBytes(patchedFresh, "thinking.type").String())
 	require.Equal(t, 1, len(gjson.GetBytes(patchedFresh, "messages.1.content").Array()))
@@ -54,7 +54,7 @@ func TestStripMessagesSignatureBlocksForRetryBytes_PassbackAndNoop(t *testing.T)
 	require.Equal(t, "tool_use", gjson.GetBytes(patched, "messages.1.content.1.type").String())
 
 	cleanBody := []byte(`{"model":"claude-opus-4-6","max_tokens":1024,"messages":[{"role":"user","content":"hello"}]}`)
-	unchanged, didChange := StripMessagesSignatureBlocksForRetryBytes(cleanBody, false)
+	unchanged, didChange, _ := StripMessagesSignatureBlocksWithLosses(cleanBody, false)
 	require.False(t, didChange)
 	require.Equal(t, cleanBody, unchanged)
 }

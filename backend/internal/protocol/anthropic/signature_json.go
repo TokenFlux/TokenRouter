@@ -100,22 +100,6 @@ func ParseSignatureErrorMessageIndex(errBody []byte) (int, bool) {
 	}
 }
 
-// StripMessagesSignatureBlocksForRetryBytes removes rejected historical
-// thinking signatures or reasoning blocks from an Anthropic Messages request
-// body via ordered jsontext members and reports whether body changed. Empty,
-// malformed, or already signature-free payloads return body unchanged and false.
-//
-// Standard Claude routes (passback false) drop assistant thinking and
-// redacted_thinking blocks, insert a text placeholder when removal empties a
-// turn, and delete top-level thinking plus dependent clear-thinking context
-// edits when a trailing prefill or active tool loop loses its leading reasoning
-// block. Passback routes (passback true) strip signature fields from non-empty
-// thinking blocks while dropping empty thinking and redacted_thinking blocks.
-func StripMessagesSignatureBlocksForRetryBytes(body []byte, passback bool) ([]byte, bool) {
-	rewritten, changed, _ := StripMessagesSignatureBlocksWithLosses(body, passback)
-	return rewritten, changed
-}
-
 // CompleteErrorObject checks the bytes captured before a response read failed.
 // A trailing transport error can follow a complete object. Never classify a
 // truncated prefix, malformed UTF-8, duplicate keys or a second JSON document

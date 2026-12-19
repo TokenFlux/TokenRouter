@@ -3,7 +3,6 @@ package anthropic
 import (
 	"bytes"
 	"encoding/json"
-	"maps"
 	"strings"
 	"unsafe"
 
@@ -53,72 +52,6 @@ func SliceRawFromBody(body []byte, r gjson.Result) []byte {
 	// A missing or unusable offset cannot borrow the requested bytes from body.
 	// Copy Result.Raw so callers still receive the parsed subtree in that case.
 	return []byte(r.Raw)
-}
-
-// StripEmptyTextBlocksFromSlice removes text blocks with empty or nonstring
-// text, including blocks nested inside tool_result content arrays. The boolean
-// reports whether a removal or nested repair occurred; unchanged input returns
-// the supplied slice.
-//
-// A changed result uses a new slice and shallow copies each tool_result map
-// whose nested content changed. Other blocks and their mutable values remain
-// shared with the input. Callers needing independent mutable history copy those
-// retained objects separately; this helper changes content membership, not every
-// block's ownership.
-func StripEmptyTextBlocksFromSlice(blocks []any) ([]any, bool) {
-	var result []any
-	changed := false
-	for i, block := range blocks {
-		blockMap, ok := block.(map[string]any)
-		if !ok {
-			if result != nil {
-				result = append(result, block)
-			}
-			continue
-		}
-		blockType, _ := blockMap["type"].(string)
-
-		// This cleanup treats text as readable only when its field is a nonempty
-		// string. Missing and nonstring values therefore disappear with empty text,
-		// allowing callers to detect content arrays emptied by repair.
-		if blockType == "text" {
-			if txt, _ := blockMap["text"].(string); txt == "" {
-				if result == nil {
-					result = make([]any, 0, len(blocks))
-					result = append(result, blocks[:i]...)
-				}
-				changed = true
-				continue
-			}
-		}
-
-		// Tool results can contain further block arrays. Repair nested empty
-		// text with a shallow map copy so the supplied parent map retains its content value.
-		if blockType == "tool_result" {
-			if nestedContent, ok := blockMap["content"].([]any); ok {
-				if cleaned, nestedChanged := StripEmptyTextBlocksFromSlice(nestedContent); nestedChanged {
-					if result == nil {
-						result = make([]any, 0, len(blocks))
-						result = append(result, blocks[:i]...)
-					}
-					changed = true
-					blockCopy := make(map[string]any, len(blockMap))
-					maps.Copy(blockCopy, blockMap)
-					blockCopy["content"] = cleaned
-					result = append(result, blockCopy)
-					continue
-				}
-			}
-		}
-
-		if result != nil {
-			result = append(result, block)
-		}
-	}
-	if !changed {
-		return blocks, false
-	}
-	return result, true
 }
 
 // StripEmptyTextBlocks removes empty text blocks from message content and

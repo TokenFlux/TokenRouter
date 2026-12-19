@@ -79,22 +79,6 @@ func ReadChatUsage(payload string) (*ForwardUsage, protocol.UsageState) {
 	return &usage, protocol.InspectUsage(value)
 }
 
-// ChatChunkStartsResponsesOutput reports content/reasoning pointer presence or
-// any tool-call records in a choice. Empty pointed-to text still qualifies,
-// and a nil chunk returns false; this signal identifies structural output for
-// Responses conversion.
-func ChatChunkStartsResponsesOutput(chunk *ChatCompletionsChunk) bool {
-	if chunk == nil {
-		return false
-	}
-	for _, choice := range chunk.Choices {
-		if choice.Delta.Content != nil || choice.Delta.ReasoningText() != nil || len(choice.Delta.ToolCalls) > 0 {
-			return true
-		}
-	}
-	return false
-}
-
 // OpenAIChatCompletionServiceTierEventType returns response.completed for
 // usage-only payloads or choices with a nonblank gjson finish-reason string.
 // Other payloads return empty text; this classification supplies metadata

@@ -190,7 +190,7 @@ func TestStripResponsesEncryptedReasoningBytes_LosslessCleanup(t *testing.T) {
 			"{\"type\":\"function_call_output\",\"call_id\":\"call_1\",\"output\":\"ok\"}" +
 			"]}")
 
-		stripped, changed := StripResponsesEncryptedReasoningBytes(raw)
+		stripped, changed, _ := StripResponsesEncryptedReasoningWithCount(raw)
 		require.True(t, changed)
 		assert.NotContains(t, string(stripped), "xai_cipher_1")
 		assert.NotContains(t, string(stripped), "rs_empty")
@@ -209,7 +209,7 @@ func TestStripResponsesEncryptedReasoningBytes_LosslessCleanup(t *testing.T) {
 			`]` +
 			`}`)
 
-		stripped, changed := StripResponsesEncryptedReasoningBytes(raw)
+		stripped, changed, _ := StripResponsesEncryptedReasoningWithCount(raw)
 		require.True(t, changed)
 		assert.NotContains(t, string(stripped), "xai_cipher_2")
 		assert.NotContains(t, string(stripped), `"rs_vis"`)
@@ -258,7 +258,7 @@ func TestStripResponsesEncryptedReasoningBytes_LosslessCleanup(t *testing.T) {
 
 	t.Run("returns original slice unchanged when no encrypted reasoning exists", func(t *testing.T) {
 		raw := []byte(`{"model":"grok-4.5","input":[{"type":"message","role":"user","content":"literal encrypted_content mention"}]}`)
-		stripped, changed := StripResponsesEncryptedReasoningBytes(raw)
+		stripped, changed, _ := StripResponsesEncryptedReasoningWithCount(raw)
 		assert.False(t, changed)
 		assert.Equal(t, string(raw), string(stripped))
 	})

@@ -71,33 +71,13 @@ type NamespaceFlattening struct {
 	ApproximatedChoice bool                              // original choice adapted to the flattened declarations
 }
 
-// FlattenResponsesNamespaces flattens all namespace function declarations in
-// req without preserving any exempt namespace groups. The request map and its
-// nested history maps may be mutated in place; callers retain the returned map
-// to restore response function calls and treat conflicts as 400-class errors.
-func FlattenResponsesNamespaces(req map[string]any) (map[string]ResponsesNamespaceName, bool, error) {
-	return FlattenResponsesNamespacesExcept(req, nil)
-}
-
-// FlattenResponsesNamespacesExcept replaces namespace function declarations in
-// req with flat top-level function declarations except for namespace names
-// enabled in preserved. Nil requests, absent tools, or requests without
-// eligible namespace functions return nil, false, and nil without mutation.
-//
-// Every candidate flat name is checked for collisions against top-level
-// function or custom declarations and other flattened namespace children before
-// req is modified. Emitted child tool maps are shallow copies, while matching
-// input function_call items and tool_choice maps are rewritten in place, and a
-// flattened namespace-level tool_choice falls back to "auto".
-func FlattenResponsesNamespacesExcept(req map[string]any, preserved map[string]bool) (map[string]ResponsesNamespaceName, bool, error) {
-	report, err := FlattenResponsesNamespacesWithReport(req, preserved)
-	return report.Names, len(report.Names) != 0, err
-}
-
 // FlattenResponsesNamespacesWithReport rewrites eligible tool declarations
-// and matching historical references in one pass after collision validation.
-// Its counts describe actual edits to this request, excluding preserved groups
-// and top-level functions that do not change during namespace flattening.
+// and matching historical references in one pass after collision validation,
+// except for namespace names enabled in preserved. Nil requests, absent tools,
+// or requests without eligible namespace functions return an empty report and
+// nil error without mutation. Its counts describe actual edits to this request,
+// excluding preserved groups and top-level functions that do not change during
+// namespace flattening.
 func FlattenResponsesNamespacesWithReport(req map[string]any, preserved map[string]bool) (NamespaceFlattening, error) {
 	if req == nil {
 		return NamespaceFlattening{}, nil

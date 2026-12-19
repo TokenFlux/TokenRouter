@@ -2,11 +2,9 @@ package openai
 
 import (
 	"bytes"
-	"fmt"
-	"maps"
 	"strconv"
 	"strings"
-	"sync"
+	"sync/atomic"
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -59,50 +57,15 @@ var codexToolNameMapping = map[string]string{
 	"webFetch":  "webfetch",
 }
 
-// ToolCorrectionStats counts successful tool-name rewrites for corrector
-// snapshots and JSON output.
-type ToolCorrectionStats struct {
-	// TotalCorrected counts every successful rename, and CorrectionsByTool groups
-	// those same operations by original-to-final name. Argument-only repairs do
-	// not enter either counter; GetStats copies the map before returning it.
-	TotalCorrected    int            `json:"total_corrected"`     // successful tool-name rewrite count
-	CorrectionsByTool map[string]int `json:"corrections_by_tool"` // rewrites by original-to-final name
-}
-
-// CodexToolCorrector repairs known Chat tool calls and synchronizes their
-// rename statistics.
+// CodexToolCorrector repairs known Chat tool calls and counts successful
+// rewrites for diagnostic logging.
 type CodexToolCorrector struct {
-	// mu protects stats during successful name recording and snapshot creation.
-	// Payload repairs use caller input and static mappings independently of the
-	// counters, which require initialized map storage before the first rename.
-	stats ToolCorrectionStats // recorded successful rename counts
-	mu    sync.RWMutex        // rename statistics synchronization mutex
+	totalCorrected atomic.Int64 // recorded successful tool-name rewrite count
 }
 
-// NewCodexToolCorrector creates a corrector with zero totals and initialized
-// per-rename storage. Use this constructor before a mapped name is corrected;
-// direct zero-value correctors lack the map required by rename recording.
+// NewCodexToolCorrector creates a corrector ready to repair tool calls.
 func NewCodexToolCorrector() *CodexToolCorrector {
-	return &CodexToolCorrector{
-		stats: ToolCorrectionStats{
-			CorrectionsByTool: make(map[string]int),
-		},
-	}
-}
-
-// CorrectToolCallsInSSEData repairs one JSON data payload and reports whether
-// any supported field changed. Empty, newline-only, invalid, and unchanged
-// inputs retain the supplied string; pass payload text after removing SSE
-// framing.
-func (c *CodexToolCorrector) CorrectToolCallsInSSEData(data string) (string, bool) {
-	if data == "" || data == "\n" {
-		return data, false
-	}
-	correctedBytes, corrected := c.CorrectToolCallsInSSEBytes([]byte(data))
-	if !corrected {
-		return data, false
-	}
-	return string(correctedBytes), true
+	return &CodexToolCorrector{}
 }
 
 // CorrectToolCallsInSSEBytes repairs supported Chat function locations and
@@ -424,47 +387,11 @@ func deleteJSONField(input, path string) (string, bool) {
 	return next, true
 }
 
-// recordCorrection increments total and original-to-final name counts under the
-// statistics mutex. Use initialized map storage from NewCodexToolCorrector;
-// logging runs under the same lock after both counters reflect the successful
-// name patch.
+// recordCorrection increments the total rename count and logs the rewrite.
 func (c *CodexToolCorrector) recordCorrection(from, to string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	c.stats.TotalCorrected++
-	key := fmt.Sprintf("%s->%s", from, to)
-	c.stats.CorrectionsByTool[key]++
-
+	total := c.totalCorrected.Add(1)
 	logger.LegacyPrintf("service.openai_tool_corrector", "[CodexToolCorrector] Corrected tool call: %s -> %s (total: %d)",
-		from, to, c.stats.TotalCorrected)
-}
-
-// GetStats copies both rename counters under a read lock and returns
-// independently mutable map storage. Counts describe successful name rewrites
-// only, and subsequent corrections update later snapshots rather than this
-// returned map.
-func (c *CodexToolCorrector) GetStats() ToolCorrectionStats {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-
-	statsCopy := ToolCorrectionStats{
-		TotalCorrected:    c.stats.TotalCorrected,
-		CorrectionsByTool: make(map[string]int, len(c.stats.CorrectionsByTool)),
-	}
-	maps.Copy(statsCopy.CorrectionsByTool, c.stats.CorrectionsByTool)
-
-	return statsCopy
-}
-
-// CorrectToolName returns the exact mapped OpenCode name and true for a
-// registered alias. Unregistered names are returned unchanged with false; this
-// direct lookup does not trim or case-fold input.
-func CorrectToolName(name string) (string, bool) {
-	if correctName, found := codexToolNameMapping[name]; found {
-		return correctName, true
-	}
-	return name, false
+		from, to, total)
 }
 
 // CorrectResponseBody applies optional corrector changes and normalizes
