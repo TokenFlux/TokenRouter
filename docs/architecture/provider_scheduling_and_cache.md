@@ -20,7 +20,7 @@
 文本选号将已准入的路由与本轮排除集交给最终分组的调度器。调度接收请求的分组、强制平台、客户端模型、映射后模型、endpoint 与媒体意图、协议 transport、OAuth 与 privacy 要求，以及可选的 session 标识。
 
 - 优先级唯一来源：`providers.priority`。`provider_groups` 仅记录成员关系，没有分组内独立优先级。
-- 候选桶划分：平台为空的 `single` bucket 包含 11 类平台的全部组内提供商，供普通请求读取平台无关快照；指定平台的 bucket 用于专用入口或明确能力选择。
+- 候选桶划分：每个 `(groupID, platform)` 仅物化单一 `single` 桶（普通与强制平台请求共享，跳过 `groupID=0` 空桶）；平台为空的桶包含 12 类平台的全部组内提供商，供普通请求读取平台无关快照；指定平台的桶用于专用入口或明确能力选择。
 - 强制平台过滤：`/antigravity/*` 等专用入口叠加平台过滤，分组成员、模型和协议门禁照常执行。
 - 分组范围边界：所有请求均限定在当前分组内，未关联分组的提供商不进入候选池。
 - 多分组归属：同一提供商可属于多个分组，各 bucket 独立计算资格和模型范围，全局优先级保持一致；分组查询按 `providers.priority` 和 `provider_id` 稳定排序。
@@ -53,7 +53,7 @@
 - EWMA 与逃逸配置：错误率和 TTFT 两个 EWMA alpha 范围均为 `0 < alpha <= 1`。sticky escape 的开关、TTFT 阈值和错误率阈值按三层优先级合并。启用逃逸且错误率阈值在 `(0, 0.5]` 内时，连续 2 次失败即可触发健康逃逸。
 - 时间衰减与反馈清洗：空闲超过 15 秒后错误率按 180 秒半衰期指数衰减，空闲满 5 分钟重置连续失败计数，TTFT 新鲜度则在空闲 30 秒后按 600 秒半衰期回归中性。客户端校验或策略拒绝（如非故障转移 `400`、`413`、`422`）不计入失败样本，同提供商池重试在同一请求内最多记 1 次失败样本。
 - 模型维度延迟：请求完成时按最终分组 alpha 回写统计，并按客户端模型、分组映射模型和提供商映射模型记录有界 TTFT EWMA（最多 4096 项），优先读同模型延迟、缺失时回退提供商级延迟。
-- 运行时统计刷盘：脏统计经单协程节流写入 Redis 散列 `sched:v7:runtime_feedback`（15 分钟 TTL），启动时按时间戳合并恢复，停机时排空并收尾刷盘。
+- 运行时统计刷盘：脏统计经单协程节流写入 Redis 散列 `sched:v8:runtime_feedback`（15 分钟 TTL），启动时按时间戳合并恢复，停机时排空并收尾刷盘。
 - 全零权重与溢出保护：7 项基础权重全为 0 仍合法，粘性加成继续生效，并列候选按 `providers.priority` 和 `provider_id` 稳定排序。管理端保存与实时分流预览均校验合并权重之和有限；基础分组在线上选路时忽略 `advanced_scheduler_overrides`，但可在管理端模拟预览草稿参数。
 
 ### 高级调度流程
@@ -149,7 +149,7 @@ Codex 自动审查请求与父线程的关联，仅在同时满足三项条件�
 
 | 缓存对象 | 命名空间 / 版本 | 关键说明 |
 | --- | --- | --- |
-| 调度快照与状态 | `sched:v7:` | 包含 buckets、outbox watermark、provider、meta、last_used、active、ready、ver、epoch、retired、group lifecycle lock、runtime_feedback（异步检查点预热） |
+| 调度快照与状态 | `sched:v8:` | 合并原 `single`/`forced` 为单一 `(groupID, platform)` `single` 桶并跳过 `groupID=0` 空桶；包含 buckets、outbox watermark、provider、meta、last_used、active、ready、ver、epoch、retired、group lifecycle lock、runtime_feedback（异步检查点预热） |
 | Bucket 重建锁 | `sched:v4:lock:` | 随机 owner token 校验释放，防止旧持有者误删继任者锁；key、类型和 TTL 跨版本不变 |
 | API Key 认证缓存 | 版本 `58`（`KeyApiKeyAuthSnapshotVersion`） | 含 Key 属性、归属身份、模型映射、分组路由、Claude Code 允许客户端形态列表、OpenAI 加速策略与允许档位，以及 Anthropic Fast Mode、1M 上下文与提示词缓存策略（分组价卡独立缓存），见[认证快照](#认证快照) |
 

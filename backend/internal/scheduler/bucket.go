@@ -9,18 +9,14 @@ import (
 
 // bucket.go defines scheduler bucket identities and validates publication
 // tokens and lifecycle leases.
-// A scheduler bucket identifies one group, platform filter, and selection
-// mode. Redis keys and outbox rebuilds use the same colon-separated identity,
-// while write tokens and lifecycle leases carry the epoch or owner needed to
-// reject stale publication.
+// A scheduler bucket identifies one group, platform filter, and canonical mode.
+// Redis keys and outbox rebuilds use the same colon-separated identity, while
+// write tokens and lifecycle leases carry the epoch or owner needed to reject
+// stale publication.
 
-// Scheduler mode values distinguish ordinary, mixed-platform, and forced-
-// platform buckets in snapshot keys and rebuild decisions.
-const (
-	SchedulerModeSingle = "single" // ordinary platform filter
-	SchedulerModeMixed  = "mixed"  // combined platform pool
-	SchedulerModeForced = "forced" // explicitly forced platform
-)
+// SchedulerModeSingle identifies the canonical unified bucket shared by both
+// ordinary and forced-platform reads for a (group, platform) pair.
+const SchedulerModeSingle = "single"
 
 // Snapshot lifecycle errors let rebuild callers distinguish retired buckets,
 // stale writers, malformed group leases, and lost ownership.

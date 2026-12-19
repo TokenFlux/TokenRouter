@@ -83,32 +83,18 @@ type schedulerBucketWriteTask struct {
 	token  SchedulerBucketWriteToken // captured lifecycle publication token
 }
 
-// schedulerProviderQueryKey identifies equivalent provider queries for one
-// group and platform across reusable modes.
-type schedulerProviderQueryKey struct {
-	groupID  int64  // queried scheduling group ID
-	platform string // queried provider platform identity
-}
-
-// schedulerProviderQueryCache retains successful records and encoded IDs for
-// serial single/forced batch queries. Executed tasks release counted
-// consumers; the final consumer removes both representations, while an
-// early-aborting caller discards its remaining batch cache.
+// schedulerProviderQueryCache retains successful per-group provider lists and
+// encoded membership IDs across a serial rebuild batch. When multiple canonical
+// platforms are rebuilt for the same positive group, one all-platform database
+// query is executed and partitioned in memory by platform instead of querying
+// each platform separately. Each executed task releases its consumer count on
+// exit; the final consumer for a group drops all retained data for that group.
 type schedulerProviderQueryCache struct {
-	// remaining, providers, and snapshotProviderIDs belong to one prepared batch.
-	// Every executed reusable task releases its remaining count on exit,
-	// including busy or failed tasks; the final consumer removes both retained
-	// slices.
-	remaining map[schedulerProviderQueryKey]int // unfinished consumers per query
-	// providers retains successfully returned objects, including an empty result,
-	// for equivalent single/forced queries. Consumers keep those source objects
-	// stable during publication.
-	// successful query provider slices
-	providers map[schedulerProviderQueryKey][]SnapshotProvider
-	// snapshotProviderIDs is keyed only after a successful full writer result;
-	// map presence distinguishes a valid empty encoding result from IDs that have
-	// not been established.
-	snapshotProviderIDs map[schedulerProviderQueryKey][]int64 // successfully encoded membership IDs
+	remaining         map[int64]int                           // unfinished canonical consumers per group
+	remainingPlatform map[int64]map[string]int                // unfinished canonical consumers per group and platform
+	providers         map[int64][]SnapshotProvider            // all canonical-platform providers per group
+	byPlatform        map[int64]map[string][]SnapshotProvider // in-memory platform slices per group
+	encodedIDs        map[int64]map[string][]int64            // encoded membership IDs per group and platform
 }
 
 // schedulerSnapshotProviderIDWriter publishes subsequent bucket membership
@@ -241,71 +227,74 @@ type fallbackLimiter struct {
 }
 
 // newSchedulerProviderQueryCache allocates serial batch caches and counts
-// every reusable task across the supplied task sets. Single and forced buckets
-// share one group/platform key; unsupported modes are absent from all counts.
-// Callers include every task that may consume the shared query.
-//
-// Successful provider slices and encoded ID slices can then be reused while
-// remaining consumers exist. Each executed task releases its count even on
-// skipped or failed work. A final consumer removes both slices; an
-// early-aborting lifecycle caller discards its remaining batch cache when the
-// call ends.
+// every reusable canonical task across the supplied task sets, keyed by group
+// ID so all canonical platforms for one group share a single database query.
 func newSchedulerProviderQueryCache(taskSets ...[]schedulerBucketWriteTask) *schedulerProviderQueryCache {
 	queries := &schedulerProviderQueryCache{
-		remaining:           make(map[schedulerProviderQueryKey]int),
-		providers:           make(map[schedulerProviderQueryKey][]SnapshotProvider),
-		snapshotProviderIDs: make(map[schedulerProviderQueryKey][]int64),
+		remaining:         make(map[int64]int),
+		remainingPlatform: make(map[int64]map[string]int),
+		providers:         make(map[int64][]SnapshotProvider),
+		byPlatform:        make(map[int64]map[string][]SnapshotProvider),
+		encodedIDs:        make(map[int64]map[string][]int64),
 	}
 	for _, tasks := range taskSets {
 		for _, task := range tasks {
-			if key, ok := schedulerProviderQueryKeyForBucket(task.bucket); ok {
-				queries.remaining[key]++
+			if groupID, ok := schedulerProviderQueryGroupForBucket(task.bucket); ok {
+				queries.remaining[groupID]++
+				platforms := queries.remainingPlatform[groupID]
+				if platforms == nil {
+					platforms = make(map[string]int)
+					queries.remainingPlatform[groupID] = platforms
+				}
+				platforms[task.bucket.Platform]++
 			}
 		}
 	}
 	return queries
 }
 
-// schedulerProviderQueryKeyForBucket returns a reusable group/platform key for
-// single or forced mode. Other modes return ok=false and their rebuild queries
-// run outside the batch cache. Eligible keys retain the group ID and platform
-// exactly while omitting mode.
-func schedulerProviderQueryKeyForBucket(bucket SchedulerBucket) (schedulerProviderQueryKey, bool) {
-	if bucket.Mode != SchedulerModeSingle && bucket.Mode != SchedulerModeForced {
-		return schedulerProviderQueryKey{}, false
+// schedulerProviderQueryGroupForBucket returns the positive group ID when
+// bucket is a canonical unified bucket eligible for per-group batch caching.
+// Nonpositive groups, non-canonical modes, and unrecognized platforms return
+// false and run outside the batch cache.
+func schedulerProviderQueryGroupForBucket(bucket SchedulerBucket) (int64, bool) {
+	if bucket.Mode != SchedulerModeSingle || bucket.GroupID <= 0 {
+		return 0, false
 	}
-	return schedulerProviderQueryKey{groupID: bucket.GroupID, platform: bucket.Platform}, true
+	if bucket.Platform != "" && !slices.Contains(capability.ProviderPlatforms(), bucket.Platform) {
+		return 0, false
+	}
+	return bucket.GroupID, true
 }
 
-// release ends one executed task's use of this serial batch query. Nil caches
-// and unsupported modes do nothing. Callers release exactly once per executed
-// reusable task, including a task skipped for bucket contention or rejected
-// publication.
-//
-// The remaining count tracks scheduled consumers rather than successful
-// writes. On the final consumer, records and encoded IDs are deleted together
-// so later query pairs need not retain finished data. Decrementing an absent
-// count also removes its entries; callers prevent unintended duplicate release
-// by attaching cleanup at task entry.
+// release ends one executed task's use of this serial batch query. When the
+// final consumer for a group finishes, all cached provider slices and encoded
+// IDs for that group are removed immediately.
 func (c *schedulerProviderQueryCache) release(bucket SchedulerBucket) {
 	if c == nil {
 		return
 	}
-	key, ok := schedulerProviderQueryKeyForBucket(bucket)
+	groupID, ok := schedulerProviderQueryGroupForBucket(bucket)
 	if !ok {
 		return
 	}
-	remaining := c.remaining[key] - 1
-	// Other group/platform pairs may still be rebuilding. Remove this finished
-	// pair's provider and ID slices together so the live batch stops retaining
-	// objects whose consumers ended.
+	if platforms := c.remainingPlatform[groupID]; platforms != nil {
+		if platforms[bucket.Platform] <= 1 {
+			delete(platforms, bucket.Platform)
+		} else {
+			platforms[bucket.Platform]--
+		}
+	}
+	remaining := c.remaining[groupID] - 1
 	if remaining <= 0 {
-		delete(c.remaining, key)
-		delete(c.providers, key)
-		delete(c.snapshotProviderIDs, key)
+		delete(c.remaining, groupID)
+		delete(c.remainingPlatform, groupID)
+		delete(c.providers, groupID)
+		delete(c.byPlatform, groupID)
+		delete(c.encodedIDs, groupID)
 		return
 	}
-	c.remaining[key] = remaining
+	c.remaining[groupID] = remaining
 }
 
 // NewSnapshotService retains snapshot adapters, options, and the first
@@ -400,16 +389,14 @@ func (s *SnapshotService) StopContext(ctx context.Context) error {
 // cache's membership fencing does not undo earlier shared provider record
 // writes.
 // @project-doc docs/architecture/provider_scheduling_and_cache.md#scheduler_snapshot_consistency
-func (s *SnapshotService) ListSchedulableProviders(ctx context.Context, groupID *int64, platform string, hasForcePlatform bool) ([]SnapshotProvider, bool, error) {
-	useMixed := false
+func (s *SnapshotService) ListSchedulableProviders(ctx context.Context, groupID *int64, platform string, _ bool) ([]SnapshotProvider, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
 	if groupID == nil || *groupID <= 0 {
 		return nil, false, nil
 	}
-	mode := s.resolveMode(platform, hasForcePlatform)
-	bucket := s.bucketFor(groupID, platform, mode)
+	bucket := s.bucketFor(groupID, platform, SchedulerModeSingle)
 	var writeToken SchedulerBucketWriteToken
 	canPublish := false
 
@@ -419,11 +406,11 @@ func (s *SnapshotService) ListSchedulableProviders(ctx context.Context, groupID 
 		cached, hit, err := s.cache.GetSnapshot(ctx, bucket)
 		if err != nil {
 			if isContextDoneError(ctx, err) {
-				return nil, useMixed, contextDoneError(ctx, err)
+				return nil, false, contextDoneError(ctx, err)
 			}
 			s.diagnostics().printf("service.scheduler_snapshot", "[Scheduler] cache read failed: bucket=%s err=%v", bucket.String(), err)
 		} else if hit {
-			return derefProviders(cached), useMixed, nil
+			return derefProviders(cached), false, nil
 		}
 		// Capture the bucket generation before the fallback query. Failed capture
 		// prevents publishing that result, while admitted database recovery can
@@ -442,15 +429,15 @@ func (s *SnapshotService) ListSchedulableProviders(ctx context.Context, groupID 
 	}
 
 	if err := s.guardFallback(ctx); err != nil {
-		return nil, useMixed, err
+		return nil, false, err
 	}
 
 	fallbackCtx, cancel := s.withFallbackTimeout(ctx)
 	defer cancel()
 
-	providers, err := s.loadProvidersFromDB(fallbackCtx, bucket, useMixed)
+	providers, err := s.loadProvidersFromDB(fallbackCtx, bucket)
 	if err != nil {
-		return nil, useMixed, err
+		return nil, false, err
 	}
 
 	if s.cache != nil && canPublish {
@@ -466,7 +453,7 @@ func (s *SnapshotService) ListSchedulableProviders(ctx context.Context, groupID 
 		}
 	}
 
-	return providers, useMixed, nil
+	return providers, false, nil
 }
 
 // GetProvider returns cached provider data or performs admitted database
@@ -880,10 +867,8 @@ func (s *SnapshotService) handleBulkProviderEvent(ctx context.Context, payload m
 
 	bucketCapacity := 0
 	for _, groupSet := range platformGroupSets {
-		bucketCapacity += len(groupSet) * 3
+		bucketCapacity += len(groupSet)
 	}
-	// Capacity includes extra room; generated canonical modes remain single and
-	// forced.
 	buckets := make([]SchedulerBucket, 0, bucketCapacity)
 	for _, platform := range schedulerSnapshotPlatforms() {
 		groupSet, ok := platformGroupSets[platform]
@@ -1137,68 +1122,57 @@ func schedulerSnapshotPlatforms() []string {
 	return append([]string{""}, capability.ProviderPlatforms()...)
 }
 
-// schedulerBucketsForGroup returns canonical single/forced buckets for a
-// positive group ID. Nonpositive IDs return nil; full rebuild explicitly calls
-// schedulerCanonicalBuckets for group zero to maintain its empty canonical
-// buckets.
+// schedulerBucketsForGroup returns canonical unified buckets for a positive
+// group ID. Nonpositive IDs return nil.
 func schedulerBucketsForGroup(groupID int64) []SchedulerBucket {
-	if groupID <= 0 {
-		return nil
-	}
 	return schedulerCanonicalBuckets(groupID)
 }
 
-// schedulerCanonicalBuckets allocates single and forced buckets for the shared
-// and every canonical provider platform. The supplied ID is used unchanged,
-// including group zero in full rebuilding; no mixed-mode buckets are added.
+// schedulerCanonicalBuckets allocates one canonical bucket for the shared empty
+// platform and every canonical provider platform. Nonpositive group IDs return
+// nil so empty group-zero buckets are never materialized.
 func schedulerCanonicalBuckets(groupID int64) []SchedulerBucket {
-	// Capacity includes extra room; generated canonical modes remain single and
-	// forced.
-	buckets := make([]SchedulerBucket, 0, len(schedulerSnapshotPlatforms())*3)
-	for _, platform := range schedulerSnapshotPlatforms() {
-		buckets = append(buckets,
-			SchedulerBucket{GroupID: groupID, Platform: platform, Mode: SchedulerModeSingle},
-			SchedulerBucket{GroupID: groupID, Platform: platform, Mode: SchedulerModeForced},
-		)
+	if groupID <= 0 {
+		return nil
+	}
+	platforms := schedulerSnapshotPlatforms()
+	buckets := make([]SchedulerBucket, 0, len(platforms))
+	for _, platform := range platforms {
+		buckets = append(buckets, SchedulerBucket{GroupID: groupID, Platform: platform, Mode: SchedulerModeSingle})
 	}
 	return buckets
 }
 
-// rebuildByGroupIDs normalizes memberships and prepares every platform's
-// single/forced buckets not already scheduled in this batch. Empty or entirely
-// nonpositive membership input normalizes to group zero, whose database
-// provider query returns no records.
+// rebuildByGroupIDs normalizes positive memberships and prepares every
+// platform's canonical bucket not already scheduled in this batch, ordered per
+// group with the shared empty platform first so each group executes one
+// database query and shares encoded provider payloads across its platforms.
+// Empty or wholly nonpositive membership input is skipped.
 func (s *SnapshotService) rebuildByGroupIDs(ctx context.Context, groupIDs []int64, reason string, seen map[batchSeenKey]struct{}) error {
 	groupIDs = s.normalizeGroupIDs(groupIDs)
 	if len(groupIDs) == 0 {
 		return nil
 	}
-	// Capacity includes extra room; generated canonical modes remain single and
-	// forced.
-	buckets := make([]SchedulerBucket, 0, len(groupIDs)*len(schedulerSnapshotPlatforms())*3)
-	for _, platform := range schedulerSnapshotPlatforms() {
-		buckets = append(buckets, s.bucketsForPlatform(platform, groupIDs, seen)...)
+	platforms := schedulerSnapshotPlatforms()
+	buckets := make([]SchedulerBucket, 0, len(groupIDs)*len(platforms))
+	for _, gid := range groupIDs {
+		for _, platform := range platforms {
+			buckets = append(buckets, s.bucketsForPlatform(platform, []int64{gid}, seen)...)
+		}
 	}
 	return s.rebuildBuckets(ctx, buckets, reason)
 }
 
-// bucketsForPlatform creates single and forced tasks for unscheduled
+// bucketsForPlatform creates canonical bucket tasks for unscheduled positive
 // group/platform pairs. A supplied seen map is updated before rebuilding,
 // preventing repeated ordinary queries for later same-pair events in this
-// batch. Nil maps allow every supplied pair.
-//
-// This marker records scheduling rather than completed publication. A handler
-// failure aborts the poll and retains its watermark, so the next poll has a
-// new marker map and can retry. Lifecycle completion uses its separate key and
-// is not authorized by an ordinary pair marker.
+// batch. Nonpositive group IDs are skipped.
 func (s *SnapshotService) bucketsForPlatform(platform string, groupIDs []int64, seen map[batchSeenKey]struct{}) []SchedulerBucket {
-	// Capacity includes extra room; generated canonical modes remain single and
-	// forced.
-	buckets := make([]SchedulerBucket, 0, len(groupIDs)*3)
+	buckets := make([]SchedulerBucket, 0, len(groupIDs))
 	for _, gid := range groupIDs {
-		// Pair scheduling happens before publication and covers later ordinary
-		// same-pair events in this poll. A handling failure aborts the batch, whose
-		// next poll rebuilds a fresh seen map.
+		if gid <= 0 {
+			continue
+		}
 		if seen != nil {
 			key := batchSeenKey{groupID: gid, platform: platform}
 			if _, exists := seen[key]; exists {
@@ -1207,7 +1181,6 @@ func (s *SnapshotService) bucketsForPlatform(platform string, groupIDs []int64, 
 			seen[key] = struct{}{}
 		}
 		buckets = append(buckets, SchedulerBucket{GroupID: gid, Platform: platform, Mode: SchedulerModeSingle})
-		buckets = append(buckets, SchedulerBucket{GroupID: gid, Platform: platform, Mode: SchedulerModeForced})
 	}
 	return buckets
 }
@@ -1363,19 +1336,11 @@ func (s *SnapshotService) rebuildBucketWithTokenPolicyAndQueryCache(
 	return nil
 }
 
-// setRebuildSnapshot publishes one bucket and can reuse earlier successfully
-// encoded IDs for its equivalent batch query. Caches lacking the optional
-// writer, unsupported modes, or absent query caches use SetSnapshot. A final
-// consumer also uses the ordinary writer when no reusable IDs have been
-// established.
-//
-// With remaining consumers, the first successful full writer supplies its
-// actual ordered encoding result, including a valid empty slice. An error
-// leaves IDs uncached even if payload writes occurred. Subsequent consumers
-// publish membership from those IDs under their own tokens, so encoding
-// omissions stay consistent across single and forced buckets. A non-error
-// older-version activation may keep newer membership while still supplying its
-// encoded ID result.
+// setRebuildSnapshot publishes one bucket and reuses earlier successfully
+// encoded IDs for the same group when available. Publishing the shared empty
+// platform with SetSnapshotAndReturnProviderIDs partitions its actually-encoded
+// IDs across all canonical platforms so encoding omissions stay consistent and
+// subsequent per-platform buckets write only membership sets.
 func (s *SnapshotService) setRebuildSnapshot(
 	ctx context.Context,
 	task schedulerBucketWriteTask,
@@ -1383,15 +1348,18 @@ func (s *SnapshotService) setRebuildSnapshot(
 	queries *schedulerProviderQueryCache,
 ) error {
 	writer, ok := s.cache.(schedulerSnapshotProviderIDWriter)
-	key, reusable := schedulerProviderQueryKeyForBucket(task.bucket)
+	groupID, reusable := schedulerProviderQueryGroupForBucket(task.bucket)
 	if !ok || queries == nil || !reusable {
 		return s.cache.SetSnapshot(ctx, task.bucket, task.token, providers)
 	}
 
-	if providerIDs, exists := queries.snapshotProviderIDs[key]; exists {
-		return writer.SetSnapshotByProviderIDs(ctx, task.bucket, task.token, providerIDs)
+	if byPlatform := queries.encodedIDs[groupID]; byPlatform != nil {
+		if providerIDs, exists := byPlatform[task.bucket.Platform]; exists {
+			return writer.SetSnapshotByProviderIDs(ctx, task.bucket, task.token, providerIDs)
+		}
 	}
-	if queries.remaining[key] <= 1 {
+	wantReuse := (task.bucket.Platform == "" && queries.remaining[groupID] > 1) || queries.remainingPlatform[groupID][task.bucket.Platform] > 1
+	if !wantReuse {
 		return s.cache.SetSnapshot(ctx, task.bucket, task.token, providers)
 	}
 
@@ -1399,12 +1367,37 @@ func (s *SnapshotService) setRebuildSnapshot(
 	if err != nil {
 		return err
 	}
-	if queries.remaining[key] > 1 {
-		// Reuse the writer's actual successful encoding result, including an empty
-		// slice. Deriving IDs from input metadata would revive encoding omissions in
-		// later bucket membership.
-		queries.snapshotProviderIDs[key] = providerIDs
+	byPlatform := queries.encodedIDs[groupID]
+	if byPlatform == nil {
+		byPlatform = make(map[string][]int64)
+		queries.encodedIDs[groupID] = byPlatform
 	}
+	if task.bucket.Platform == "" {
+		// Retain the writer's actual encoded ID list and partition it across every
+		// canonical platform (including empty slices) so omitted records stay absent
+		// from per-platform membership writes.
+		byPlatform[""] = providerIDs
+		for _, platform := range capability.ProviderPlatforms() {
+			byPlatform[platform] = []int64{}
+		}
+		idToPlatform := make(map[int64]string, len(providers))
+		for _, provider := range providers {
+			if provider == nil {
+				continue
+			}
+			meta := provider.SnapshotMetadata()
+			idToPlatform[meta.ID] = meta.Platform
+		}
+		for _, id := range providerIDs {
+			if platform, found := idToPlatform[id]; found {
+				if _, canonical := byPlatform[platform]; canonical {
+					byPlatform[platform] = append(byPlatform[platform], id)
+				}
+			}
+		}
+		return nil
+	}
+	byPlatform[task.bucket.Platform] = providerIDs
 	return nil
 }
 
@@ -1466,16 +1459,17 @@ func (s *SnapshotService) rebuildFullSnapshot(ctx context.Context, reason string
 		registeredByGroup[bucket.GroupID] = append(registeredByGroup[bucket.GroupID], bucket)
 	}
 
-	groupZeroCanonical := schedulerCanonicalBuckets(0)
-	capturedTasks, err := s.captureFullRebuildCanonicalTasks(ctx, groupZeroCanonical)
-	if err != nil {
-		return err
-	}
-	ordinaryBuckets := appendBucketsExcept(nil, registeredByGroup[0], groupZeroCanonical)
-	for groupID, buckets := range registeredByGroup {
+	capturedTasks := make([]schedulerBucketWriteTask, 0)
+	ordinaryBuckets := append([]SchedulerBucket(nil), registeredByGroup[0]...)
+	var negativeGroupIDs []int64
+	for groupID := range registeredByGroup {
 		if groupID < 0 {
-			ordinaryBuckets = append(ordinaryBuckets, buckets...)
+			negativeGroupIDs = append(negativeGroupIDs, groupID)
 		}
+	}
+	slices.Sort(negativeGroupIDs)
+	for _, groupID := range negativeGroupIDs {
+		ordinaryBuckets = append(ordinaryBuckets, registeredByGroup[groupID]...)
 	}
 
 	reopenedTasks := make([]schedulerBucketWriteTask, 0)
@@ -1982,9 +1976,8 @@ func (s *SnapshotService) shouldLogOutboxLagWarning(active bool) bool {
 // loadProvidersFromDB reads eligible records for a positive group and its
 // bucket platform. Missing source returns ErrSchedulerCacheNotReady before
 // checking the group ID. With a source present, nonpositive groups return no
-// records and an empty platform queries all canonical platforms. useMixed does
-// not change this query implementation.
-func (s *SnapshotService) loadProvidersFromDB(ctx context.Context, bucket SchedulerBucket, useMixed bool) ([]SnapshotProvider, error) {
+// records and an empty platform queries all canonical platforms.
+func (s *SnapshotService) loadProvidersFromDB(ctx context.Context, bucket SchedulerBucket) ([]SnapshotProvider, error) {
 	if s.providerRepo == nil {
 		return nil, ErrSchedulerCacheNotReady
 	}
@@ -1997,43 +1990,68 @@ func (s *SnapshotService) loadProvidersFromDB(ctx context.Context, bucket Schedu
 	return s.providerRepo.ListSchedulableByGroupIDAndPlatform(ctx, bucket.GroupID, bucket.Platform)
 }
 
-// loadProvidersForRebuild reuses successful single/forced group-platform
-// queries within the supplied serial batch cache. Unsupported modes or absent
-// caches query independently, and a last uncached consumer reads directly
-// rather than retaining data for nobody.
-//
-// Successful records, including an empty result, are retained only when
-// another consumer remains. Query errors are not cached, allowing a later
-// same-key task to retry; a later publication failure does not invalidate a
-// successful source result. Provider objects stay stable while multiple bucket
-// encodings consume them.
+// loadProvidersForRebuild reuses one all-platform database query per positive
+// group across all canonical platform buckets in the same serial batch,
+// partitioning providers in memory by platform while preserving source order.
+// When only a single non-empty platform remains uncached for a group, it reads
+// that platform directly to avoid over-fetching. Query errors are never cached.
 func (s *SnapshotService) loadProvidersForRebuild(
 	ctx context.Context,
 	bucket SchedulerBucket,
 	queries *schedulerProviderQueryCache,
 ) ([]SnapshotProvider, error) {
-	key, cacheable := schedulerProviderQueryKeyForBucket(bucket)
+	groupID, cacheable := schedulerProviderQueryGroupForBucket(bucket)
 	if queries == nil || !cacheable {
-		return s.loadProvidersFromDB(ctx, bucket, bucket.Mode == SchedulerModeMixed)
+		return s.loadProvidersFromDB(ctx, bucket)
 	}
-
-	// A successful empty query is still reusable, and publication failures do not
-	// invalidate its provider objects. Map presence distinguishes that result
-	// from a query never completed.
-	if providers, ok := queries.providers[key]; ok {
+	if bucket.Platform == "" {
+		if all, ok := queries.providers[groupID]; ok {
+			return all, nil
+		}
+	} else if grouped := queries.byPlatform[groupID]; grouped != nil {
+		if cached, ok := grouped[bucket.Platform]; ok {
+			return cached, nil
+		}
+	}
+	if len(queries.remainingPlatform[groupID]) == 1 && bucket.Platform != "" {
+		providers, err := s.loadProvidersFromDB(ctx, bucket)
+		if err != nil {
+			return nil, err
+		}
+		if queries.remainingPlatform[groupID][bucket.Platform] > 1 {
+			grouped := queries.byPlatform[groupID]
+			if grouped == nil {
+				grouped = make(map[string][]SnapshotProvider, 1)
+				queries.byPlatform[groupID] = grouped
+			}
+			grouped[bucket.Platform] = providers
+		}
 		return providers, nil
 	}
-	if queries.remaining[key] <= 1 {
-		return s.loadProvidersFromDB(ctx, bucket, false)
-	}
-	providers, err := s.loadProvidersFromDB(ctx, bucket, false)
+	all, err := s.loadProvidersFromDB(ctx, SchedulerBucket{GroupID: groupID, Platform: "", Mode: SchedulerModeSingle})
 	if err != nil {
 		return nil, err
 	}
-	// Retain only successful source results for another consumer. A query error
-	// leaves the key absent so a following equivalent bucket can retry it.
-	queries.providers[key] = providers
-	return providers, nil
+	platforms := capability.ProviderPlatforms()
+	grouped := make(map[string][]SnapshotProvider, len(platforms))
+	for _, platform := range platforms {
+		grouped[platform] = nil
+	}
+	for _, provider := range all {
+		if provider == nil {
+			continue
+		}
+		platform := provider.SnapshotMetadata().Platform
+		grouped[platform] = append(grouped[platform], provider)
+	}
+	if queries.remaining[groupID] > 1 {
+		queries.providers[groupID] = all
+		queries.byPlatform[groupID] = grouped
+	}
+	if bucket.Platform == "" {
+		return all, nil
+	}
+	return grouped[bucket.Platform], nil
 }
 
 // bucketFor builds a bucket using normalized group identity and supplied
@@ -2058,11 +2076,11 @@ func (s *SnapshotService) normalizeGroupID(groupID *int64) int64 {
 }
 
 // normalizeGroupIDs returns positive unique memberships in input order. Empty
-// input or input containing no positive IDs returns an allocated group-zero
-// list so cache reconciliation can publish canonical empty-group buckets.
+// input or input containing no positive IDs returns nil so ungrouped changes
+// do not materialize empty group-zero buckets.
 func (s *SnapshotService) normalizeGroupIDs(groupIDs []int64) []int64 {
 	if len(groupIDs) == 0 {
-		return []int64{0}
+		return nil
 	}
 	seen := make(map[int64]struct{}, len(groupIDs))
 	out := make([]int64, 0, len(groupIDs))
@@ -2077,19 +2095,9 @@ func (s *SnapshotService) normalizeGroupIDs(groupIDs []int64) []int64 {
 		out = append(out, id)
 	}
 	if len(out) == 0 {
-		return []int64{0}
+		return nil
 	}
 	return out
-}
-
-// resolveMode chooses forced mode when the request marks a forced platform,
-// otherwise single mode. The platform value does not affect this decision, and
-// mixed mode is not selected here.
-func (s *SnapshotService) resolveMode(platform string, hasForcePlatform bool) string {
-	if hasForcePlatform {
-		return SchedulerModeForced
-	}
-	return SchedulerModeSingle
 }
 
 // guardFallback admits recovery when configuration is absent or

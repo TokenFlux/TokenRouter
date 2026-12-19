@@ -407,7 +407,7 @@ func TestSchedulerCacheSnapshotProviderIDReusePreservesPayloadAndMembers(t *test
 	invalid := providercore.Record{ID: 799, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, ExpiresAt: &invalidTime}
 	providers := []providercore.Record{validOne, invalid, validTwo, validOne}
 
-	single := scheduler.SchedulerBucket{GroupID: 17, Platform: capability.PlatformOpenAI, Mode: scheduler.SchedulerModeSingle}
+	single := scheduler.SchedulerBucket{GroupID: 17, Platform: "", Mode: scheduler.SchedulerModeSingle}
 	singleToken, err := cache.CaptureBucketWriteToken(ctx, single)
 	require.NoError(t, err)
 	providerIDs, err := cache.SetSnapshotAndReturnProviderIDs(ctx, single, singleToken, providers)
@@ -423,7 +423,7 @@ func TestSchedulerCacheSnapshotProviderIDReusePreservesPayloadAndMembers(t *test
 	require.Equal(t, wantFull, fullBefore)
 	require.Equal(t, wantMeta, metaBefore)
 
-	forced := scheduler.SchedulerBucket{GroupID: 17, Platform: capability.PlatformOpenAI, Mode: scheduler.SchedulerModeForced}
+	forced := scheduler.SchedulerBucket{GroupID: 17, Platform: capability.PlatformOpenAI, Mode: scheduler.SchedulerModeSingle}
 	forcedToken, err := cache.CaptureBucketWriteToken(ctx, forced)
 	require.NoError(t, err)
 	require.NoError(t, cache.SetSnapshotByProviderIDs(ctx, forced, forcedToken, providerIDs))
@@ -479,7 +479,7 @@ func TestSchedulerCacheSetSnapshotMatchesIDPublishing(t *testing.T) {
 	metaBefore, err := cache.rdb.Get(ctx, schedulerProviderMetaKey("721")).Bytes()
 	require.NoError(t, err)
 
-	idOnly := scheduler.SchedulerBucket{GroupID: 21, Platform: capability.PlatformOpenAI, Mode: scheduler.SchedulerModeForced}
+	idOnly := scheduler.SchedulerBucket{GroupID: 21, Platform: "", Mode: scheduler.SchedulerModeSingle}
 	idOnlyToken, err := cache.CaptureBucketWriteToken(ctx, idOnly)
 	require.NoError(t, err)
 	providerIDs, err := cache.SetSnapshotAndReturnProviderIDs(ctx, idOnly, idOnlyToken, providers)
@@ -520,7 +520,7 @@ func TestSchedulerCacheSnapshotProviderIDReuseKeepsEmptySnapshotSemantics(t *tes
 	require.NoError(t, err)
 	require.Empty(t, providerIDs)
 
-	forced := scheduler.SchedulerBucket{GroupID: 18, Platform: capability.PlatformOpenAI, Mode: scheduler.SchedulerModeForced}
+	forced := scheduler.SchedulerBucket{GroupID: 18, Platform: "", Mode: scheduler.SchedulerModeSingle}
 	forcedToken, err := cache.CaptureBucketWriteToken(ctx, forced)
 	require.NoError(t, err)
 	require.NoError(t, cache.SetSnapshotByProviderIDs(ctx, forced, forcedToken, providerIDs))
@@ -542,7 +542,7 @@ func TestSchedulerCacheSnapshotProviderIDReuseKeepsEmptySnapshotSemantics(t *tes
 func TestSchedulerCacheSetSnapshotByProviderIDsKeepsFencing(t *testing.T) {
 	ctx := context.Background()
 	cache := newSchedulerCacheUnit(t)
-	bucket := scheduler.SchedulerBucket{GroupID: 19, Platform: capability.PlatformOpenAI, Mode: scheduler.SchedulerModeForced}
+	bucket := scheduler.SchedulerBucket{GroupID: 19, Platform: capability.PlatformOpenAI, Mode: scheduler.SchedulerModeSingle}
 
 	err := cache.SetSnapshotByProviderIDs(ctx, bucket, scheduler.SchedulerBucketWriteToken{}, []int64{901})
 	require.ErrorIs(t, err, scheduler.ErrSchedulerBucketWriteFenced)
@@ -575,7 +575,7 @@ func TestSchedulerCacheSetSnapshotByProviderIDsDoesNotResurrectDeletedProvider(t
 	// deleted provider.
 	require.NoError(t, cache.DeleteProvider(ctx, provider.ID))
 
-	forced := scheduler.SchedulerBucket{GroupID: 20, Platform: capability.PlatformOpenAI, Mode: scheduler.SchedulerModeForced}
+	forced := scheduler.SchedulerBucket{GroupID: 20, Platform: "", Mode: scheduler.SchedulerModeSingle}
 	forcedToken, err := cache.CaptureBucketWriteToken(ctx, forced)
 	require.NoError(t, err)
 	require.NoError(t, cache.SetSnapshotByProviderIDs(ctx, forced, forcedToken, providerIDs))
@@ -828,7 +828,7 @@ func TestSchedulerCacheBucketRetirementFencesWritersAndReopen(t *testing.T) {
 func TestSchedulerCacheActivationIsFencedAfterRetire(t *testing.T) {
 	ctx := context.Background()
 	cache := newSchedulerCacheUnit(t)
-	bucket := scheduler.SchedulerBucket{GroupID: 51, Platform: capability.PlatformAnthropic, Mode: scheduler.SchedulerModeMixed}
+	bucket := scheduler.SchedulerBucket{GroupID: 51, Platform: capability.PlatformAnthropic, Mode: scheduler.SchedulerModeSingle}
 	provider := providercore.Record{ID: 5101, Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeAPIKey}
 
 	token, err := cache.CaptureBucketWriteToken(ctx, bucket)
@@ -869,7 +869,7 @@ func TestSchedulerCacheActivationIsFencedAfterRetire(t *testing.T) {
 func TestSchedulerCacheConcurrentReopenReturnsSameToken(t *testing.T) {
 	ctx := context.Background()
 	cache := newSchedulerCacheUnit(t)
-	bucket := scheduler.SchedulerBucket{GroupID: 53, Platform: capability.PlatformOpenAI, Mode: scheduler.SchedulerModeForced}
+	bucket := scheduler.SchedulerBucket{GroupID: 53, Platform: capability.PlatformOpenAI, Mode: scheduler.SchedulerModeSingle}
 	provider := providercore.Record{ID: 5301, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}
 
 	oldToken, err := cache.CaptureBucketWriteToken(ctx, bucket)
@@ -916,7 +916,7 @@ func TestSchedulerCacheConcurrentReopenReturnsSameToken(t *testing.T) {
 func TestSchedulerCacheReopenExpiresPreviousActiveSnapshot(t *testing.T) {
 	ctx := context.Background()
 	cache, mr := newSchedulerCacheUnitWithRedis(t)
-	bucket := scheduler.SchedulerBucket{GroupID: 52, Platform: capability.PlatformGemini, Mode: scheduler.SchedulerModeForced}
+	bucket := scheduler.SchedulerBucket{GroupID: 52, Platform: capability.PlatformGemini, Mode: scheduler.SchedulerModeSingle}
 	provider := providercore.Record{ID: 5201, Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey}
 
 	oldToken, err := cache.CaptureBucketWriteToken(ctx, bucket)

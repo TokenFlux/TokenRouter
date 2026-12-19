@@ -167,7 +167,7 @@ func TestSchedulerCacheRetireAndReopenFencesOldEpochIntegration(t *testing.T) {
 	ctx := context.Background()
 	rdb := testRedis(t)
 	cache := NewSchedulerCache(rdb)
-	bucket := scheduler.SchedulerBucket{GroupID: 77, Platform: capability.PlatformAntigravity, Mode: scheduler.SchedulerModeForced}
+	bucket := scheduler.SchedulerBucket{GroupID: 77, Platform: capability.PlatformAntigravity, Mode: scheduler.SchedulerModeSingle}
 	provider := providercore.Record{ID: 7701, Platform: capability.PlatformAntigravity, Type: capability.ProviderTypeOAuth}
 
 	oldToken, err := cache.CaptureBucketWriteToken(ctx, bucket)

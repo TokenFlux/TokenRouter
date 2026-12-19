@@ -375,13 +375,12 @@ type groupLifecycleTestProviderRepo struct {
 	// provider methods remain unsupported through the nil embedding.
 	SnapshotProviderSource // unimplemented provider source methods
 
-	// mu protects calls, callsByPlatform and captures err, started, and release
-	// before barrier work. beforeLoad is configured before asynchronous use and
-	// executes outside this mutex.
-	mu              sync.Mutex     // protects source call observations
-	calls           int            // all lifecycle provider read counts
-	callsByPlatform map[string]int // source calls by representative platform
-	err             error          // source error after barrier work
+	// mu protects calls and captures err, started, and release before barrier
+	// work. beforeLoad is configured before asynchronous use and executes
+	// outside this mutex.
+	mu    sync.Mutex // protects source call observations
+	calls int        // all lifecycle provider read counts
+	err   error      // source error after barrier work
 	// started, release, and once expose query progress: once closes started at
 	// most once, then a nonnil release blocks each read until opened or its
 	// context is selected.
@@ -586,30 +585,35 @@ type updateSnapshotCache struct {
 	err    error              // configured cache update error
 }
 
+// allPlatformsBatchQueryKey returns the batchProviderQueryRepo key recorded by
+// ListSchedulableByGroupIDAndPlatforms for canonical platform lists.
+func allPlatformsBatchQueryKey(groupID int64) batchProviderQueryKey {
+	return batchProviderQueryKey{groupID: groupID, platform: capability.ProviderPlatforms()[0], mixed: true}
+}
+
 // TestSchedulerRebuildBatchReusesSingleForcedQueryAndKeepsSnapshotsIndependent
-// rebuilds the two reusable modes in two separate batches. It checks one query
-// per batch, token capture before reads, and distinct per-bucket epochs with
-// independent lock, write, and version observations.
+// rebuilds the shared and single-platform buckets for one group across two
+// batches. It checks one all-platform query per batch, token capture before
+// reads, and distinct per-bucket epochs with independent lock, write, and
+// version observations.
 func TestSchedulerRebuildBatchReusesSingleForcedQueryAndKeepsSnapshotsIndependent(t *testing.T) {
 	const groupID int64 = 201
-	single := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
-	forced := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeForced}
+	primaryPlatform := capability.ProviderPlatforms()[0]
+	shared := SchedulerBucket{GroupID: groupID, Platform: "", Mode: SchedulerModeSingle}
+	scoped := SchedulerBucket{GroupID: groupID, Platform: primaryPlatform, Mode: SchedulerModeSingle}
 	cache := newBatchSnapshotCache()
 	repo := newBatchProviderQueryRepo()
 	wantCaptures := 2
-	// Observe the capture count when the source is entered, including the next
-	// batch. Each round must prepare both bucket tokens before its shared query
-	// begins.
 	repo.beforeRun = func(batchProviderQueryKey) {
 		require.Equal(t, wantCaptures, cache.captureCount(), "all tokens must be prepared before the first DB query")
 		wantCaptures += 2
 	}
 	svc := newBatchQueryTestService(cache, repo)
 
-	require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "first"))
-	queryKey := batchProviderQueryKey{groupID: groupID, platform: PlatformOpenAI}
+	require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{shared, scoped}, "first"))
+	queryKey := allPlatformsBatchQueryKey(groupID)
 	require.Equal(t, 1, repo.callCount(queryKey))
-	for _, bucket := range []SchedulerBucket{single, forced} {
+	for _, bucket := range []SchedulerBucket{shared, scoped} {
 		locks, attempts, version, writes := cache.bucketState(bucket)
 		require.Equal(t, 1, locks, bucket.String())
 		require.Equal(t, 1, attempts, bucket.String())
@@ -618,13 +622,13 @@ func TestSchedulerRebuildBatchReusesSingleForcedQueryAndKeepsSnapshotsIndependen
 		require.Equal(t, "source", snapshotTestData(writes[0].providers[0]).Name, bucket.String())
 		require.Equal(t, bucket, writes[0].token.Bucket)
 	}
-	_, _, _, singleWrites := cache.bucketState(single)
-	_, _, _, forcedWrites := cache.bucketState(forced)
-	require.NotEqual(t, singleWrites[0].token.Epoch, forcedWrites[0].token.Epoch)
+	_, _, _, sharedWrites := cache.bucketState(shared)
+	_, _, _, scopedWrites := cache.bucketState(scoped)
+	require.NotEqual(t, sharedWrites[0].token.Epoch, scopedWrites[0].token.Epoch)
 
-	require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "second"))
+	require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{shared, scoped}, "second"))
 	require.Equal(t, 2, repo.callCount(queryKey), "successful results must not be cached across rebuild batches")
-	for _, bucket := range []SchedulerBucket{single, forced} {
+	for _, bucket := range []SchedulerBucket{shared, scoped} {
 		locks, attempts, version, writes := cache.bucketState(bucket)
 		require.Equal(t, 2, locks, bucket.String())
 		require.Equal(t, 2, attempts, bucket.String())
@@ -635,136 +639,136 @@ func TestSchedulerRebuildBatchReusesSingleForcedQueryAndKeepsSnapshotsIndependen
 }
 
 // TestSchedulerRebuildBatchReusesProviderPayloadForSingleForced runs two
-// reusable bucket batches. It checks that each batch uses a full writer for
-// single mode and an ID-only writer for forced mode, with a fresh source query
-// in each batch.
+// canonical bucket batches for one group. It checks that each batch uses a full
+// writer for the shared bucket and an ID-only writer for the platform bucket,
+// with a single fresh all-platform source query per batch.
 func TestSchedulerRebuildBatchReusesProviderPayloadForSingleForced(t *testing.T) {
 	const groupID int64 = 211
-	single := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
-	forced := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeForced}
+	shared := SchedulerBucket{GroupID: groupID, Platform: "", Mode: SchedulerModeSingle}
+	scoped := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
 	cache := newBatchSnapshotProviderIDCache()
 	repo := newBatchProviderQueryRepo()
 	svc := newBatchQueryTestService(cache, repo)
 
 	for run := 1; run <= 2; run++ {
-		require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "reuse"))
-		full, idOnly := cache.reuseCounts(single)
+		require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{shared, scoped}, "reuse"))
+		full, idOnly := cache.reuseCounts(shared)
 		require.Equal(t, run, full)
 		require.Zero(t, idOnly)
-		full, idOnly = cache.reuseCounts(forced)
+		full, idOnly = cache.reuseCounts(scoped)
 		require.Zero(t, full)
 		require.Equal(t, run, idOnly)
 	}
-	require.Equal(t, 2, repo.callCount(batchProviderQueryKey{groupID: groupID, platform: PlatformOpenAI}), "提供商载荷不得跨重建批次复用")
+	require.Equal(t, 2, repo.callCount(allPlatformsBatchQueryKey(groupID)), "provider payloads must not be reused across rebuild batches")
 }
 
 // TestSchedulerRebuildBatchDoesNotReuseProviderPayloadAfterFirstWriterFailure
 // injects the first full publication failure. The original error must return
-// while the following forced bucket still uses ordinary SetSnapshot and
+// while the following platform bucket still uses ordinary SetSnapshot and
 // records no ID-only reuse.
 func TestSchedulerRebuildBatchDoesNotReuseProviderPayloadAfterFirstWriterFailure(t *testing.T) {
 	const groupID int64 = 212
-	single := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
-	forced := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeForced}
+	shared := SchedulerBucket{GroupID: groupID, Platform: "", Mode: SchedulerModeSingle}
+	scoped := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
 	wantErr := errors.New("snapshot write failed")
 	cache := newBatchSnapshotProviderIDCache()
-	cache.setErrors[single] = wantErr
+	cache.setErrors[shared] = wantErr
 	svc := newBatchQueryTestService(cache, newBatchProviderQueryRepo())
 
-	err := svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "failure")
+	err := svc.rebuildBuckets(context.Background(), []SchedulerBucket{shared, scoped}, "failure")
 	require.ErrorIs(t, err, wantErr)
-	full, idOnly := cache.reuseCounts(single)
+	full, idOnly := cache.reuseCounts(shared)
 	require.Equal(t, 1, full)
 	require.Zero(t, idOnly)
-	full, idOnly = cache.reuseCounts(forced)
+	full, idOnly = cache.reuseCounts(scoped)
 	require.Zero(t, full)
 	require.Zero(t, idOnly)
-	_, attempts, _, writes := cache.bucketState(forced)
-	require.Equal(t, 1, attempts, "首次完整写失败后，后续桶必须走原 SetSnapshot")
+	_, attempts, _, writes := cache.bucketState(scoped)
+	require.Equal(t, 1, attempts)
 	require.Len(t, writes, 1)
 }
 
 // TestSchedulerRebuildBatchDoesNotReuseProviderPayloadAfterLateFirstWriterFailure
 // returns an error after the first base write succeeded. It checks that this
 // incomplete full writer result cannot establish reusable IDs for the
-// following forced bucket.
+// following platform bucket.
 func TestSchedulerRebuildBatchDoesNotReuseProviderPayloadAfterLateFirstWriterFailure(t *testing.T) {
 	const groupID int64 = 216
-	single := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
-	forced := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeForced}
+	shared := SchedulerBucket{GroupID: groupID, Platform: "", Mode: SchedulerModeSingle}
+	scoped := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
 	wantErr := errors.New("snapshot activation failed")
 	cache := newBatchSnapshotProviderIDCache()
-	cache.fullLateErr[single] = wantErr
+	cache.fullLateErr[shared] = wantErr
 	svc := newBatchQueryTestService(cache, newBatchProviderQueryRepo())
 
-	err := svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "late-failure")
+	err := svc.rebuildBuckets(context.Background(), []SchedulerBucket{shared, scoped}, "late-failure")
 	require.ErrorIs(t, err, wantErr)
-	full, idOnly := cache.reuseCounts(single)
+	full, idOnly := cache.reuseCounts(shared)
 	require.Equal(t, 1, full)
 	require.Zero(t, idOnly)
-	full, idOnly = cache.reuseCounts(forced)
+	full, idOnly = cache.reuseCounts(scoped)
 	require.Zero(t, full)
 	require.Zero(t, idOnly)
-	_, attempts, _, writes := cache.bucketState(forced)
-	require.Equal(t, 1, attempts, "首次激活失败后不得登记可复用 ID")
+	_, attempts, _, writes := cache.bucketState(scoped)
+	require.Equal(t, 1, attempts)
 	require.Len(t, writes, 1)
 }
 
 // TestSchedulerRebuildBatchDoesNotReuseProviderPayloadAfterLockBusy skips the
-// first bucket before encoding because its lock is busy. The following forced
+// first bucket before encoding because its lock is busy. The following platform
 // bucket must perform an ordinary full snapshot write with no reusable-writer
 // calls.
 func TestSchedulerRebuildBatchDoesNotReuseProviderPayloadAfterLockBusy(t *testing.T) {
 	const groupID int64 = 213
-	single := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
-	forced := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeForced}
+	shared := SchedulerBucket{GroupID: groupID, Platform: "", Mode: SchedulerModeSingle}
+	scoped := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
 	cache := newBatchSnapshotProviderIDCache()
-	cache.lockBusy[single] = true
+	cache.lockBusy[shared] = true
 	svc := newBatchQueryTestService(cache, newBatchProviderQueryRepo())
 
-	require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "busy"))
-	full, idOnly := cache.reuseCounts(single)
+	require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{shared, scoped}, "busy"))
+	full, idOnly := cache.reuseCounts(shared)
 	require.Zero(t, full)
 	require.Zero(t, idOnly)
-	full, idOnly = cache.reuseCounts(forced)
+	full, idOnly = cache.reuseCounts(scoped)
 	require.Zero(t, full)
 	require.Zero(t, idOnly)
-	_, attempts, _, writes := cache.bucketState(forced)
+	_, attempts, _, writes := cache.bucketState(scoped)
 	require.Equal(t, 1, attempts)
 	require.Len(t, writes, 1)
 }
 
 // TestSchedulerRebuildBatchKeepsMixedAndDifferentQueriesOnFullWrites mixes
-// reusable OpenAI modes with another platform and mixed mode. Only the
-// equivalent OpenAI pair uses ID reuse; the other buckets retain ordinary
-// complete snapshot writes.
+// canonical buckets sharing one group (shared + OpenAI) with a separate group
+// and a legacy non-canonical mode. Only the shared-group pair uses ID reuse;
+// the other group and legacy mode stay on ordinary complete snapshot writes.
 func TestSchedulerRebuildBatchKeepsMixedAndDifferentQueriesOnFullWrites(t *testing.T) {
 	const groupID int64 = 214
+	shared := SchedulerBucket{GroupID: groupID, Platform: "", Mode: SchedulerModeSingle}
 	openAISingle := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
-	openAIForced := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeForced}
-	anthropicSingle := SchedulerBucket{GroupID: groupID, Platform: PlatformAnthropic, Mode: SchedulerModeSingle}
-	anthropicMixed := SchedulerBucket{GroupID: groupID, Platform: PlatformAnthropic, Mode: SchedulerModeMixed}
+	otherGroup := SchedulerBucket{GroupID: groupID + 1, Platform: PlatformAnthropic, Mode: SchedulerModeSingle}
+	legacyMode := SchedulerBucket{GroupID: groupID, Platform: PlatformAnthropic, Mode: "mixed"}
 	cache := newBatchSnapshotProviderIDCache()
 	svc := newBatchQueryTestService(cache, newBatchProviderQueryRepo())
 
-	require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{openAISingle, openAIForced, anthropicSingle, anthropicMixed}, "scope"))
-	full, idOnly := cache.reuseCounts(openAISingle)
+	require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{shared, openAISingle, otherGroup, legacyMode}, "scope"))
+	full, idOnly := cache.reuseCounts(shared)
 	require.Equal(t, 1, full)
 	require.Zero(t, idOnly)
-	full, idOnly = cache.reuseCounts(openAIForced)
+	full, idOnly = cache.reuseCounts(openAISingle)
 	require.Zero(t, full)
 	require.Equal(t, 1, idOnly)
-	full, idOnly = cache.reuseCounts(anthropicSingle)
+	full, idOnly = cache.reuseCounts(otherGroup)
 	require.Zero(t, full)
 	require.Zero(t, idOnly)
-	_, attempts, _, writes := cache.bucketState(anthropicSingle)
+	_, attempts, _, writes := cache.bucketState(otherGroup)
 	require.Equal(t, 1, attempts)
 	require.Len(t, writes, 1)
-	full, idOnly = cache.reuseCounts(anthropicMixed)
+	full, idOnly = cache.reuseCounts(legacyMode)
 	require.Zero(t, full)
 	require.Zero(t, idOnly)
-	_, attempts, _, _ = cache.bucketState(anthropicMixed)
-	require.Equal(t, 1, attempts, "mixed 桶必须继续走原 SetSnapshot")
+	_, attempts, _, _ = cache.bucketState(legacyMode)
+	require.Equal(t, 1, attempts)
 }
 
 // TestSchedulerRebuildBatchPropagatesProviderIDOnlyWriteFailure injects an
@@ -772,108 +776,102 @@ func TestSchedulerRebuildBatchKeepsMixedAndDifferentQueriesOnFullWrites(t *testi
 // cause and one ID-only call, with no silent full-writer retry.
 func TestSchedulerRebuildBatchPropagatesProviderIDOnlyWriteFailure(t *testing.T) {
 	const groupID int64 = 215
-	single := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
-	forced := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeForced}
+	shared := SchedulerBucket{GroupID: groupID, Platform: "", Mode: SchedulerModeSingle}
+	scoped := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
 	wantErr := errors.New("id-only write failed")
 	cache := newBatchSnapshotProviderIDCache()
-	cache.idOnlyError[forced] = wantErr
+	cache.idOnlyError[scoped] = wantErr
 	svc := newBatchQueryTestService(cache, newBatchProviderQueryRepo())
 
-	err := svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "id-error")
+	err := svc.rebuildBuckets(context.Background(), []SchedulerBucket{shared, scoped}, "id-error")
 	require.ErrorIs(t, err, wantErr)
-	full, idOnly := cache.reuseCounts(forced)
-	require.Zero(t, full, "ID-only 失败不得静默回退为完整写")
+	full, idOnly := cache.reuseCounts(scoped)
+	require.Zero(t, full)
 	require.Equal(t, 1, idOnly)
 }
 
 // TestSchedulerRebuildBatchReusesSuccessfulEmptyProviderIDs supplies a
-// successful empty encoding result from the first writer. It checks that map
-// presence still sends the forced bucket through ID-only publication and
+// successful empty encoding result from the shared writer. It checks that map
+// presence still sends the platform bucket through ID-only publication and
 // records an empty provider argument slice.
 func TestSchedulerRebuildBatchReusesSuccessfulEmptyProviderIDs(t *testing.T) {
 	const groupID int64 = 217
-	single := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
-	forced := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeForced}
+	shared := SchedulerBucket{GroupID: groupID, Platform: "", Mode: SchedulerModeSingle}
+	scoped := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
 	cache := newBatchSnapshotProviderIDCache()
 	cache.returnEmpty = true
 	svc := newBatchQueryTestService(cache, newBatchProviderQueryRepo())
 
-	require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "empty"))
-	full, idOnly := cache.reuseCounts(single)
+	require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{shared, scoped}, "empty"))
+	full, idOnly := cache.reuseCounts(shared)
 	require.Equal(t, 1, full)
 	require.Zero(t, idOnly)
-	full, idOnly = cache.reuseCounts(forced)
+	full, idOnly = cache.reuseCounts(scoped)
 	require.Zero(t, full)
-	require.Equal(t, 1, idOnly, "已成功缓存的空 ID 集也必须通过 map presence 复用")
-	_, _, _, writes := cache.bucketState(forced)
+	require.Equal(t, 1, idOnly)
+	_, _, _, writes := cache.bucketState(scoped)
 	require.Len(t, writes, 1)
 	require.Empty(t, writes[0].providers)
 }
 
-// TestSchedulerRebuildBatchReusesProviderPayloadForSimpleGroupZero rebuilds
-// single and forced buckets for group zero. Successful completion must still
-// use one full encoding path followed by the ID-only path for that equivalent
-// query key.
-func TestSchedulerRebuildBatchReusesProviderPayloadForSimpleGroupZero(t *testing.T) {
-	single := SchedulerBucket{GroupID: 0, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
-	forced := SchedulerBucket{GroupID: 0, Platform: PlatformOpenAI, Mode: SchedulerModeForced}
+// TestSchedulerRebuildBatchSkipsGroupZeroQueryCache verifies that group-zero
+// buckets are excluded from the per-group query cache and trigger no DB reads.
+func TestSchedulerRebuildBatchSkipsGroupZeroQueryCache(t *testing.T) {
+	zeroShared := SchedulerBucket{GroupID: 0, Platform: "", Mode: SchedulerModeSingle}
+	zeroOpenAI := SchedulerBucket{GroupID: 0, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
 	cache := newBatchSnapshotProviderIDCache()
-	svc := newBatchQueryTestService(cache, newBatchProviderQueryRepo())
+	repo := newBatchProviderQueryRepo()
+	svc := newBatchQueryTestService(cache, repo)
 
-	require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "test"))
-	full, idOnly := cache.reuseCounts(single)
-	require.Equal(t, 1, full)
-	require.Zero(t, idOnly)
-	full, idOnly = cache.reuseCounts(forced)
-	require.Zero(t, full)
-	require.Equal(t, 1, idOnly)
+	require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{zeroShared, zeroOpenAI}, "test"))
+	require.Empty(t, repo.calls)
 }
 
 // TestSchedulerProviderQueryCacheReleasesSnapshotProviderIDs manually retains
 // encoded IDs for two consumers. The first release keeps those IDs, while the
 // final release removes them and leaves all query-cache maps empty.
 func TestSchedulerProviderQueryCacheReleasesSnapshotProviderIDs(t *testing.T) {
-	single := schedulerBucketWriteTask{bucket: SchedulerBucket{GroupID: 218, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}}
-	forced := schedulerBucketWriteTask{bucket: SchedulerBucket{GroupID: 218, Platform: PlatformOpenAI, Mode: SchedulerModeForced}}
-	queries := newSchedulerProviderQueryCache([]schedulerBucketWriteTask{single, forced})
-	key, ok := schedulerProviderQueryKeyForBucket(single.bucket)
+	shared := schedulerBucketWriteTask{bucket: SchedulerBucket{GroupID: 218, Platform: "", Mode: SchedulerModeSingle}}
+	scoped := schedulerBucketWriteTask{bucket: SchedulerBucket{GroupID: 218, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}}
+	queries := newSchedulerProviderQueryCache([]schedulerBucketWriteTask{shared, scoped})
+	groupID, ok := schedulerProviderQueryGroupForBucket(shared.bucket)
 	require.True(t, ok)
-	queries.snapshotProviderIDs[key] = []int64{1, 2}
+	queries.encodedIDs[groupID] = map[string][]int64{"": {1, 2}, PlatformOpenAI: {1}}
 
-	queries.release(single.bucket)
-	require.Contains(t, queries.snapshotProviderIDs, key)
-	queries.release(forced.bucket)
-	require.NotContains(t, queries.snapshotProviderIDs, key)
+	queries.release(shared.bucket)
+	require.Contains(t, queries.encodedIDs, groupID)
+	queries.release(scoped.bucket)
+	require.NotContains(t, queries.encodedIDs, groupID)
 	require.Empty(t, queries.remaining)
 	require.Empty(t, queries.providers)
+	require.Empty(t, queries.byPlatform)
 }
 
 // TestSchedulerRebuildBatchKeepsMixedAndDifferentKeysIndependent combines
-// modes, platforms, and positive/nonpositive group IDs. It checks separate
-// positive queries, uncached mixed-mode reads through the ordinary platform
-// source, and no source reads for nonpositive groups while each bucket records
-// publication.
+// canonical platforms, legacy modes, and positive/nonpositive group IDs. It
+// verifies one all-platform query for the multi-platform group, one single-
+// platform query for the single-platform group, uncached reads for legacy
+// modes, and zero reads for nonpositive groups.
 func TestSchedulerRebuildBatchKeepsMixedAndDifferentKeysIndependent(t *testing.T) {
 	const groupID int64 = 202
 	buckets := []SchedulerBucket{
 		{GroupID: groupID, Platform: PlatformAnthropic, Mode: SchedulerModeSingle},
-		{GroupID: groupID, Platform: PlatformAnthropic, Mode: SchedulerModeForced},
-		{GroupID: groupID, Platform: PlatformAnthropic, Mode: SchedulerModeMixed},
+		{GroupID: groupID, Platform: PlatformGemini, Mode: SchedulerModeSingle},
+		{GroupID: groupID, Platform: PlatformAnthropic, Mode: "mixed"},
 		{GroupID: groupID + 1, Platform: PlatformAnthropic, Mode: SchedulerModeSingle},
-		{GroupID: groupID, Platform: PlatformGemini, Mode: SchedulerModeForced},
 		{GroupID: 0, Platform: PlatformOpenAI, Mode: SchedulerModeSingle},
-		{GroupID: -1, Platform: PlatformOpenAI, Mode: SchedulerModeForced},
+		{GroupID: -1, Platform: PlatformOpenAI, Mode: SchedulerModeSingle},
 	}
 	cache := newBatchSnapshotCache()
 	repo := newBatchProviderQueryRepo()
 	svc := newBatchQueryTestService(cache, repo)
 
 	require.NoError(t, svc.rebuildBuckets(context.Background(), buckets, "test"))
-	require.Equal(t, 2, repo.callCount(batchProviderQueryKey{groupID: groupID, platform: PlatformAnthropic}))
-	require.Zero(t, repo.callCount(batchProviderQueryKey{groupID: groupID, platform: PlatformAnthropic, mixed: true}))
+	require.Equal(t, 1, repo.callCount(allPlatformsBatchQueryKey(groupID)))
+	require.Equal(t, 1, repo.callCount(batchProviderQueryKey{groupID: groupID, platform: PlatformAnthropic}))
 	require.Equal(t, 1, repo.callCount(batchProviderQueryKey{groupID: groupID + 1, platform: PlatformAnthropic}))
-	require.Equal(t, 1, repo.callCount(batchProviderQueryKey{groupID: groupID, platform: PlatformGemini}))
-	require.Zero(t, repo.callCount(batchProviderQueryKey{platform: PlatformOpenAI}), "没有有效分组时不查询提供商")
+	require.Zero(t, repo.callCount(batchProviderQueryKey{groupID: groupID, platform: PlatformGemini}))
+	require.Zero(t, repo.callCount(batchProviderQueryKey{platform: PlatformOpenAI}))
 	for _, bucket := range buckets {
 		locks, attempts, version, _ := cache.bucketState(bucket)
 		require.Equal(t, 1, locks, bucket.String())
@@ -883,23 +881,22 @@ func TestSchedulerRebuildBatchKeepsMixedAndDifferentKeysIndependent(t *testing.T
 }
 
 // TestSchedulerRebuildBatchKeepsBucketGroupsIndependent places a positive
-// group's single bucket beside a group-zero forced bucket. It checks that the
-// positive query executes once while group zero causes no ungrouped source
-// read.
+// group's bucket beside a group-zero bucket. It checks that the positive query
+// executes once while group zero causes no ungrouped source read.
 func TestSchedulerRebuildBatchKeepsBucketGroupsIndependent(t *testing.T) {
-	single := SchedulerBucket{GroupID: 204, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
-	forced := SchedulerBucket{GroupID: 0, Platform: PlatformOpenAI, Mode: SchedulerModeForced}
+	positive := SchedulerBucket{GroupID: 204, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
+	zero := SchedulerBucket{GroupID: 0, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
 	cache := newBatchSnapshotCache()
 	repo := newBatchProviderQueryRepo()
 	svc := newBatchQueryTestService(cache, repo)
 
-	require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "test"))
+	require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{positive, zero}, "test"))
 	require.Equal(t, 1, repo.callCount(batchProviderQueryKey{groupID: 204, platform: PlatformOpenAI}))
 	require.Zero(t, repo.callCount(batchProviderQueryKey{platform: PlatformOpenAI}))
 }
 
 // TestSchedulerRebuildBatchDoesNotCacheMixedOrHistoricalQueries repeats a
-// mixed or unknown-mode task under one captured token. It checks two
+// legacy or unknown-mode task under one captured token. It checks two
 // independent source reads and publications with no retained provider-query
 // cache entry.
 func TestSchedulerRebuildBatchDoesNotCacheMixedOrHistoricalQueries(t *testing.T) {
@@ -910,7 +907,7 @@ func TestSchedulerRebuildBatchDoesNotCacheMixedOrHistoricalQueries(t *testing.T)
 	}{
 		{
 			name:   "mixed",
-			bucket: SchedulerBucket{GroupID: 204, Platform: PlatformAnthropic, Mode: SchedulerModeMixed},
+			bucket: SchedulerBucket{GroupID: 204, Platform: PlatformAnthropic, Mode: "mixed"},
 			key:    batchProviderQueryKey{groupID: 204, platform: PlatformAnthropic},
 		},
 		{
@@ -943,33 +940,32 @@ func TestSchedulerRebuildBatchDoesNotCacheMixedOrHistoricalQueries(t *testing.T)
 }
 
 // TestSchedulerRebuildBatchRetriesQueryFailureForFollowingBucket scripts a
-// failed source read followed by a valid result. The first cause remains
-// returned, and the equivalent forced bucket must retry the query and publish
-// the later provider.
+// failed all-platform source read followed by a single-platform retry. The
+// first cause remains returned, and the following bucket retries and publishes.
 func TestSchedulerRebuildBatchRetriesQueryFailureForFollowingBucket(t *testing.T) {
 	const groupID int64 = 205
-	single := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
-	forced := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeForced}
+	shared := SchedulerBucket{GroupID: groupID, Platform: "", Mode: SchedulerModeSingle}
+	scoped := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
 	wantErr := errors.New("first query failed")
-	key := batchProviderQueryKey{groupID: groupID, platform: PlatformOpenAI}
+	allKey := allPlatformsBatchQueryKey(groupID)
+	openAIKey := batchProviderQueryKey{groupID: groupID, platform: PlatformOpenAI}
 	repo := newBatchProviderQueryRepo()
-	repo.results[key] = []batchProviderQueryResult{
-		{err: wantErr},
-		{providers: []SnapshotProvider{snapshotTestProvider{ID: 2051, Name: "retry", Platform: PlatformOpenAI}}},
-	}
+	repo.results[allKey] = []batchProviderQueryResult{{err: wantErr}}
+	repo.results[openAIKey] = []batchProviderQueryResult{{providers: []SnapshotProvider{snapshotTestProvider{ID: 2051, Name: "retry", Platform: PlatformOpenAI}}}}
 	cache := newBatchSnapshotCache()
 	svc := newBatchQueryTestService(cache, repo)
 
-	err := svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "test")
+	err := svc.rebuildBuckets(context.Background(), []SchedulerBucket{shared, scoped}, "test")
 	require.ErrorIs(t, err, wantErr)
-	require.Equal(t, 2, repo.callCount(key), "failed queries must not enter the batch cache")
-	_, singleAttempts, singleVersion, _ := cache.bucketState(single)
-	_, forcedAttempts, forcedVersion, forcedWrites := cache.bucketState(forced)
-	require.Zero(t, singleAttempts)
-	require.Zero(t, singleVersion)
-	require.Equal(t, 1, forcedAttempts)
-	require.Equal(t, 1, forcedVersion)
-	require.Equal(t, "retry", snapshotTestData(forcedWrites[0].providers[0]).Name)
+	require.Equal(t, 1, repo.callCount(allKey), "failed queries must not enter the batch cache")
+	require.Equal(t, 1, repo.callCount(openAIKey))
+	_, sharedAttempts, sharedVersion, _ := cache.bucketState(shared)
+	_, scopedAttempts, scopedVersion, scopedWrites := cache.bucketState(scoped)
+	require.Zero(t, sharedAttempts)
+	require.Zero(t, sharedVersion)
+	require.Equal(t, 1, scopedAttempts)
+	require.Equal(t, 1, scopedVersion)
+	require.Equal(t, "retry", snapshotTestData(scopedWrites[0].providers[0]).Name)
 }
 
 // TestSchedulerFullRebuildSharesSuccessfulQueryAcrossStrictAndOrdinarySegments
@@ -978,32 +974,32 @@ func TestSchedulerRebuildBatchRetriesQueryFailureForFollowingBucket(t *testing.T
 // strict error remains returned.
 func TestSchedulerFullRebuildSharesSuccessfulQueryAcrossStrictAndOrdinarySegments(t *testing.T) {
 	const groupID int64 = 206
-	single := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
-	forced := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeForced}
+	shared := SchedulerBucket{GroupID: groupID, Platform: "", Mode: SchedulerModeSingle}
+	scoped := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
 	cache := newBatchSnapshotCache()
-	cache.setErrors[single] = ErrSchedulerBucketWriteFenced
-	singleToken, err := cache.CaptureBucketWriteToken(context.Background(), single)
+	cache.setErrors[shared] = ErrSchedulerBucketWriteFenced
+	sharedToken, err := cache.CaptureBucketWriteToken(context.Background(), shared)
 	require.NoError(t, err)
-	forcedToken, err := cache.CaptureBucketWriteToken(context.Background(), forced)
+	scopedToken, err := cache.CaptureBucketWriteToken(context.Background(), scoped)
 	require.NoError(t, err)
 	repo := newBatchProviderQueryRepo()
 	svc := newBatchQueryTestService(cache, repo)
 
 	err = svc.prepareAndRebuildFullSnapshot(
 		context.Background(),
-		[]schedulerBucketWriteTask{{bucket: forced, token: forcedToken}},
-		[]schedulerBucketWriteTask{{bucket: single, token: singleToken}},
+		[]schedulerBucketWriteTask{{bucket: scoped, token: scopedToken}},
+		[]schedulerBucketWriteTask{{bucket: shared, token: sharedToken}},
 		nil,
 		"test",
 	)
 	require.ErrorIs(t, err, ErrSchedulerBucketWriteFenced)
-	require.Equal(t, 1, repo.callCount(batchProviderQueryKey{groupID: groupID, platform: PlatformOpenAI}), "SetSnapshot failure must not discard a successful query")
-	_, singleAttempts, singleVersion, _ := cache.bucketState(single)
-	_, forcedAttempts, forcedVersion, _ := cache.bucketState(forced)
-	require.Equal(t, 1, singleAttempts)
-	require.Zero(t, singleVersion)
-	require.Equal(t, 1, forcedAttempts)
-	require.Equal(t, 1, forcedVersion)
+	require.Equal(t, 1, repo.callCount(allPlatformsBatchQueryKey(groupID)), "SetSnapshot failure must not discard a successful query")
+	_, sharedAttempts, sharedVersion, _ := cache.bucketState(shared)
+	_, scopedAttempts, scopedVersion, _ := cache.bucketState(scoped)
+	require.Equal(t, 1, sharedAttempts)
+	require.Zero(t, sharedVersion)
+	require.Equal(t, 1, scopedAttempts)
+	require.Equal(t, 1, scopedVersion)
 }
 
 // TestSchedulerRebuildBatchPreservesLockBusyAndFencingPolicy injects ordinary
@@ -1012,73 +1008,70 @@ func TestSchedulerFullRebuildSharesSuccessfulQueryAcrossStrictAndOrdinarySegment
 // bucket continues with one eligible source query.
 func TestSchedulerRebuildBatchPreservesLockBusyAndFencingPolicy(t *testing.T) {
 	const groupID int64 = 207
-	single := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
-	forced := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeForced}
+	shared := SchedulerBucket{GroupID: groupID, Platform: "", Mode: SchedulerModeSingle}
+	scoped := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
 
 	t.Run("ordinary lock busy skips only that bucket", func(t *testing.T) {
 		cache := newBatchSnapshotCache()
-		cache.lockBusy[single] = true
+		cache.lockBusy[shared] = true
 		repo := newBatchProviderQueryRepo()
 		svc := newBatchQueryTestService(cache, repo)
 
-		require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "test"))
+		require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{shared, scoped}, "test"))
 		require.Equal(t, 1, repo.callCount(batchProviderQueryKey{groupID: groupID, platform: PlatformOpenAI}))
-		_, singleAttempts, _, _ := cache.bucketState(single)
-		_, forcedAttempts, forcedVersion, _ := cache.bucketState(forced)
-		require.Zero(t, singleAttempts)
-		require.Equal(t, 1, forcedAttempts)
-		require.Equal(t, 1, forcedVersion)
+		_, sharedAttempts, _, _ := cache.bucketState(shared)
+		_, scopedAttempts, scopedVersion, _ := cache.bucketState(scoped)
+		require.Zero(t, sharedAttempts)
+		require.Equal(t, 1, scopedAttempts)
+		require.Equal(t, 1, scopedVersion)
 	})
 
 	t.Run("strict lock busy is returned while ordinary work continues", func(t *testing.T) {
 		cache := newBatchSnapshotCache()
-		cache.lockBusy[single] = true
-		singleToken, err := cache.CaptureBucketWriteToken(context.Background(), single)
+		cache.lockBusy[shared] = true
+		sharedToken, err := cache.CaptureBucketWriteToken(context.Background(), shared)
 		require.NoError(t, err)
-		forcedToken, err := cache.CaptureBucketWriteToken(context.Background(), forced)
+		scopedToken, err := cache.CaptureBucketWriteToken(context.Background(), scoped)
 		require.NoError(t, err)
 		repo := newBatchProviderQueryRepo()
 		svc := newBatchQueryTestService(cache, repo)
 
 		err = svc.prepareAndRebuildFullSnapshot(
 			context.Background(),
-			[]schedulerBucketWriteTask{{bucket: forced, token: forcedToken}},
-			[]schedulerBucketWriteTask{{bucket: single, token: singleToken}},
+			[]schedulerBucketWriteTask{{bucket: scoped, token: scopedToken}},
+			[]schedulerBucketWriteTask{{bucket: shared, token: sharedToken}},
 			nil,
 			"test",
 		)
 		require.ErrorIs(t, err, ErrSchedulerBucketRebuildBusy)
 		require.Equal(t, 1, repo.callCount(batchProviderQueryKey{groupID: groupID, platform: PlatformOpenAI}))
-		_, forcedAttempts, forcedVersion, _ := cache.bucketState(forced)
-		require.Equal(t, 1, forcedAttempts)
-		require.Equal(t, 1, forcedVersion)
+		_, scopedAttempts, scopedVersion, _ := cache.bucketState(scoped)
+		require.Equal(t, 1, scopedAttempts)
+		require.Equal(t, 1, scopedVersion)
 	})
 
 	t.Run("ordinary fencing stays non-fatal", func(t *testing.T) {
 		cache := newBatchSnapshotCache()
-		cache.setErrors[single] = ErrSchedulerBucketWriteFenced
+		cache.setErrors[shared] = ErrSchedulerBucketWriteFenced
 		repo := newBatchProviderQueryRepo()
 		svc := newBatchQueryTestService(cache, repo)
 
-		require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{single, forced}, "test"))
-		require.Equal(t, 1, repo.callCount(batchProviderQueryKey{groupID: groupID, platform: PlatformOpenAI}))
-		_, singleAttempts, singleVersion, _ := cache.bucketState(single)
-		_, forcedAttempts, forcedVersion, _ := cache.bucketState(forced)
-		require.Equal(t, 1, singleAttempts)
-		require.Zero(t, singleVersion)
-		require.Equal(t, 1, forcedAttempts)
-		require.Equal(t, 1, forcedVersion)
+		require.NoError(t, svc.rebuildBuckets(context.Background(), []SchedulerBucket{shared, scoped}, "test"))
+		require.Equal(t, 1, repo.callCount(allPlatformsBatchQueryKey(groupID)))
+		_, sharedAttempts, sharedVersion, _ := cache.bucketState(shared)
+		_, scopedAttempts, scopedVersion, _ := cache.bucketState(scoped)
+		require.Equal(t, 1, sharedAttempts)
+		require.Zero(t, sharedVersion)
+		require.Equal(t, 1, scopedAttempts)
+		require.Equal(t, 1, scopedVersion)
 	})
 }
 
 // TestSchedulerRebuildBatchReleasesResultsAfterLastConsumer processes 128
 // adjacent reusable pairs, including busy and failed locks. It checks at most
-// one resident provider result, one source read per pair, empty cache maps
+// one resident provider result, one source read per group, empty cache maps
 // afterward, and the retained lock error.
 func TestSchedulerRebuildBatchReleasesResultsAfterLastConsumer(t *testing.T) {
-	// Many adjacent pairs expose retained results from earlier groups. The first
-	// two pairs also end through busy/error paths, so consumer cleanup must
-	// include those exits.
 	const groups = 128
 	cache := newBatchSnapshotCache()
 	repo := newBatchProviderQueryRepo()
@@ -1086,15 +1079,15 @@ func TestSchedulerRebuildBatchReleasesResultsAfterLastConsumer(t *testing.T) {
 	wantLockErr := errors.New("lock failed")
 	for i := 1; i <= groups; i++ {
 		groupID := int64(300 + i)
-		single := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
-		forced := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeForced}
+		shared := SchedulerBucket{GroupID: groupID, Platform: "", Mode: SchedulerModeSingle}
+		scoped := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
 		if i == 1 {
-			cache.lockBusy[single] = true
+			cache.lockBusy[shared] = true
 		}
 		if i == 2 {
-			cache.lockErrors[single] = wantLockErr
+			cache.lockErrors[shared] = wantLockErr
 		}
-		for _, bucket := range []SchedulerBucket{single, forced} {
+		for _, bucket := range []SchedulerBucket{shared, scoped} {
 			token, err := cache.CaptureBucketWriteToken(context.Background(), bucket)
 			require.NoError(t, err)
 			tasks = append(tasks, schedulerBucketWriteTask{bucket: bucket, token: token})
@@ -1102,9 +1095,6 @@ func TestSchedulerRebuildBatchReleasesResultsAfterLastConsumer(t *testing.T) {
 	}
 	queries := newSchedulerProviderQueryCache(tasks)
 	maxResident := 0
-	// Sample resident query entries at publication boundaries. Adjacent
-	// single/forced pairs let the next write expose whether the previous pair's
-	// final consumer released its retained result.
 	cache.beforeSet = func() {
 		if resident := len(queries.providers); resident > maxResident {
 			maxResident = resident
@@ -1114,24 +1104,24 @@ func TestSchedulerRebuildBatchReleasesResultsAfterLastConsumer(t *testing.T) {
 
 	err := svc.rebuildPreparedBucketTasks(context.Background(), tasks, "test", false, queries)
 	require.ErrorIs(t, err, wantLockErr)
-	require.LessOrEqual(t, maxResident, 1, "adjacent single/forced pairs must not accumulate full-batch results")
+	require.LessOrEqual(t, maxResident, 1)
 	require.Empty(t, queries.providers)
 	require.Empty(t, queries.remaining)
+	require.Empty(t, queries.byPlatform)
 	for i := 1; i <= groups; i++ {
-		key := batchProviderQueryKey{groupID: int64(300 + i), platform: PlatformOpenAI}
-		require.Equal(t, 1, repo.callCount(key), key)
+		groupID := int64(300 + i)
+		total := repo.callCount(allPlatformsBatchQueryKey(groupID)) + repo.callCount(batchProviderQueryKey{groupID: groupID, platform: PlatformOpenAI})
+		require.Equal(t, 1, total, groupID)
 	}
 }
 
 // BenchmarkSchedulerRebuildBatchQueryReuse measures local two-bucket
-// rebuilding with one or ten thousand synthetic slice entries. It reports
-// allocation/timing work through count-only fixture writers; the entries are
-// nil and no Redis encoding or network latency is measured.
+// rebuilding with one or ten thousand synthetic slice entries.
 func BenchmarkSchedulerRebuildBatchQueryReuse(b *testing.B) {
 	const groupID int64 = 208
 	buckets := []SchedulerBucket{
+		{GroupID: groupID, Platform: "", Mode: SchedulerModeSingle},
 		{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeSingle},
-		{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeForced},
 	}
 	for _, tc := range []struct {
 		name string // benchmark workload display label
@@ -1192,11 +1182,10 @@ func TestSchedulerBulkProviderEventScopesQoderRebuildToFreshPlatform(t *testing.
 	require.ElementsMatch(t, schedulerBucketsForTest([]int64{81, 82}, PlatformQoder), cache.capturedBuckets())
 }
 
-// TestSchedulerBulkProviderEventRebuildsOpenAIUngroupedBucket supplies an
-// OpenAI provider with no group memberships. It checks normalization to
-// group-zero OpenAI/shared single and forced buckets rather than a positive
-// group query.
-func TestSchedulerBulkProviderEventRebuildsOpenAIUngroupedBucket(t *testing.T) {
+// TestSchedulerBulkProviderEventSkipsOpenAIUngroupedBucket supplies an OpenAI
+// provider with no group memberships. It checks that empty group-zero buckets
+// are skipped rather than materialized.
+func TestSchedulerBulkProviderEventSkipsOpenAIUngroupedBucket(t *testing.T) {
 	cache := newBulkEventSnapshotCache()
 	repo := newBulkEventProviderRepo(&snapshotTestProvider{ID: 6, Platform: PlatformOpenAI})
 	svc := newBulkEventTestService(cache, repo)
@@ -1204,14 +1193,14 @@ func TestSchedulerBulkProviderEventRebuildsOpenAIUngroupedBucket(t *testing.T) {
 	err := svc.handleBulkProviderEvent(context.Background(), bulkEventPayload([]int64{6}, nil), make(map[batchSeenKey]struct{}))
 
 	require.NoError(t, err)
-	require.ElementsMatch(t, schedulerBucketsForTest([]int64{0}, PlatformOpenAI), cache.capturedBuckets())
+	require.Empty(t, cache.capturedBuckets())
 }
 
-// TestSchedulerBulkProviderEventKeepsGroupedAndUngroupedBuckets combines
-// grouped and ungrouped OpenAI fixtures in one event. It checks that both the
-// positive membership and canonical group-zero OpenAI/shared buckets remain in
-// the captured rebuild set.
-func TestSchedulerBulkProviderEventKeepsGroupedAndUngroupedBuckets(t *testing.T) {
+// TestSchedulerBulkProviderEventKeepsGroupedAndSkipsUngroupedBuckets combines
+// grouped and ungrouped OpenAI fixtures in one event. It checks that only the
+// positive membership OpenAI/shared single buckets remain in the captured
+// rebuild set.
+func TestSchedulerBulkProviderEventKeepsGroupedAndSkipsUngroupedBuckets(t *testing.T) {
 	cache := newBulkEventSnapshotCache()
 	repo := newBulkEventProviderRepo(
 		&snapshotTestProvider{ID: 7, Platform: PlatformOpenAI, GroupIDs: []int64{51}},
@@ -1222,7 +1211,7 @@ func TestSchedulerBulkProviderEventKeepsGroupedAndUngroupedBuckets(t *testing.T)
 	err := svc.handleBulkProviderEvent(context.Background(), bulkEventPayload([]int64{7, 8}, nil), make(map[batchSeenKey]struct{}))
 
 	require.NoError(t, err)
-	require.ElementsMatch(t, schedulerBucketsForTest([]int64{0, 51}, PlatformOpenAI), cache.capturedBuckets())
+	require.ElementsMatch(t, schedulerBucketsForTest([]int64{51}, PlatformOpenAI), cache.capturedBuckets())
 }
 
 // TestSchedulerBulkProviderEventDoesNotCrossCurrentGroupsBetweenPlatforms
@@ -1486,8 +1475,8 @@ func TestSchedulerFullRebuildPreservesGroupZeroActiveHistoricalAndInvalidRegistr
 	const groupID int64 = 103
 	groupZeroHistorical := SchedulerBucket{GroupID: 0, Platform: "legacy-zero", Mode: "unknown"}
 	activeHistorical := SchedulerBucket{GroupID: groupID, Platform: "legacy-active", Mode: "unknown"}
-	activeForced := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: SchedulerModeForced}
-	activeMixed := SchedulerBucket{GroupID: groupID, Platform: PlatformAnthropic, Mode: SchedulerModeMixed}
+	activeForced := SchedulerBucket{GroupID: groupID, Platform: PlatformOpenAI, Mode: "forced"}
+	activeMixed := SchedulerBucket{GroupID: groupID, Platform: PlatformAnthropic, Mode: "mixed"}
 	invalidHistorical := SchedulerBucket{GroupID: -7, Platform: "legacy-invalid", Mode: "unknown"}
 	cache := newFullRebuildLifecycleCache(groupZeroHistorical, activeHistorical, activeForced, activeMixed, invalidHistorical)
 	groups := &fullRebuildFallbackGroupRepo{groups: []SnapshotGroup{{ID: groupID, Status: StatusActive}}}
@@ -1495,8 +1484,8 @@ func TestSchedulerFullRebuildPreservesGroupZeroActiveHistoricalAndInvalidRegistr
 	svc := newFullRebuildLifecycleService(cache, nil, providers, groups)
 
 	require.NoError(t, svc.rebuildFullSnapshot(context.Background(), "test"))
-	require.Equal(t, len(schedulerCanonicalBuckets(0))*2+4, cache.captureAttemptCount())
-	require.Equal(t, expectedCanonicalProviderQueryCount()+2, providers.callCount())
+	require.Equal(t, len(schedulerCanonicalBuckets(groupID))+5, cache.captureAttemptCount())
+	require.Equal(t, expectedCanonicalProviderQueryCount()+3, providers.callCount())
 	groups.mu.Lock()
 	require.Equal(t, 1, groups.listCalls)
 	groups.mu.Unlock()
@@ -1726,8 +1715,8 @@ func TestSchedulerFullRebuildFreshReopenLockBusyRetriesWithoutBlockingOrdinaryTa
 
 	svc.pollOutbox()
 	require.Zero(t, cache.currentWatermark())
-	_, groupZeroPublished := cache.counts(schedulerCanonicalBuckets(0)[0])
-	require.Equal(t, 1, groupZeroPublished, "ordinary tasks must still run when one strict Reopen task is busy")
+	_, secondPublished := cache.counts(canonical[1])
+	require.Equal(t, 1, secondPublished, "remaining tasks must still run when one strict Reopen task is busy")
 	require.Equal(t, expectedCanonicalProviderQueryCount(), providers.callCount())
 
 	svc.pollOutbox()
@@ -1746,8 +1735,8 @@ func TestSchedulerFullRebuildFreshReopenLockBusyRetriesWithoutBlockingOrdinaryTa
 // succeed while that bucket records no publication and the provider source
 // remains unread.
 func TestSchedulerFullRebuildOrdinaryLockBusyKeepsExistingSkipSemantics(t *testing.T) {
-	busyBucket := schedulerCanonicalBuckets(0)[0]
-	cache := newFullRebuildLifecycleCache()
+	busyBucket := SchedulerBucket{GroupID: 0, Platform: "legacy-zero", Mode: "unknown"}
+	cache := newFullRebuildLifecycleCache(busyBucket)
 	cache.lockBusyOnce[busyBucket.String()] = true
 	groups := &fullRebuildLifecycleGroupRepo{fresh: make(map[int64]*SnapshotGroup), freshErr: make(map[int64]error)}
 	providers := &fullRebuildProviderRepo{}
@@ -1912,8 +1901,8 @@ func TestSchedulerGroupLifecycleInactiveAndMissingRetireAllHistoricalBucketsWith
 			const groupID int64 = 81
 			current := expectedGroupLifecycleBuckets(groupID)
 			historical := SchedulerBucket{GroupID: groupID, Platform: "legacy", Mode: "obsolete"}
-			other := SchedulerBucket{GroupID: groupID + 1, Platform: PlatformOpenAI, Mode: SchedulerModeForced}
-			groupZero := SchedulerBucket{GroupID: 0, Platform: PlatformOpenAI, Mode: SchedulerModeForced}
+			other := SchedulerBucket{GroupID: groupID + 1, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
+			groupZero := SchedulerBucket{GroupID: 0, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
 			cache := newGroupLifecycleTestCache(current[0], historical, other, groupZero)
 			groups := &groupLifecycleTestGroupRepo{group: tc.group, err: tc.err}
 			providers := &groupLifecycleTestProviderRepo{}
@@ -1999,14 +1988,12 @@ func TestSchedulerGroupLifecycleActiveReopensAndRebuildsAllCurrentBuckets(t *tes
 	require.Contains(t, bucketStrings(registered), historical.String())
 	require.Len(t, cache.tokens(), len(current))
 	require.Equal(t, expectedCanonicalProviderQueryCount(), providers.callCount())
-	require.Equal(t, 1, providers.platformCallCount(PlatformOpenAI))
 	for _, bucket := range current {
 		_, published := cache.counts(bucket)
 		require.Equal(t, 1, published, bucket.String())
 	}
-	require.Contains(t, bucketStrings(current), SchedulerBucket{GroupID: groupID, Platform: PlatformAntigravity, Mode: SchedulerModeForced}.String())
+	require.Contains(t, bucketStrings(current), SchedulerBucket{GroupID: groupID, Platform: PlatformAntigravity, Mode: SchedulerModeSingle}.String())
 	require.Contains(t, bucketStrings(current), SchedulerBucket{GroupID: groupID, Platform: "", Mode: SchedulerModeSingle}.String())
-	require.Contains(t, bucketStrings(current), SchedulerBucket{GroupID: groupID, Platform: "", Mode: SchedulerModeForced}.String())
 	acquires, releases, listCalls := cache.lifecycleCounts()
 	require.Equal(t, 1, acquires)
 	require.Equal(t, 1, releases)
@@ -3131,8 +3118,8 @@ func TestSchedulerSnapshotServiceCleanupSkipsNonPositiveWatermark(t *testing.T) 
 // bucket, then checks its old token attempts publication without adopting the
 // new epoch while the first bucket publishes.
 func TestSchedulerFullRebuildCapturesAllRegistryTokensBeforeDBLoad(t *testing.T) {
-	first := SchedulerBucket{GroupID: 61, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
-	queued := SchedulerBucket{GroupID: 61, Platform: PlatformOpenAI, Mode: SchedulerModeForced}
+	first := SchedulerBucket{GroupID: 61, Platform: "", Mode: SchedulerModeSingle}
+	queued := SchedulerBucket{GroupID: 61, Platform: PlatformOpenAI, Mode: SchedulerModeSingle}
 	cache := newRetirementRaceCache(first, queued)
 	dbStarted := make(chan struct{})
 	releaseDB := make(chan struct{})
@@ -3160,7 +3147,7 @@ func TestSchedulerFullRebuildCapturesAllRegistryTokensBeforeDBLoad(t *testing.T)
 	}
 
 	captures, reopens := cache.captureAndReopenCounts()
-	require.Equal(t, len(schedulerCanonicalBuckets(0))*2, captures, "group0 and active-group canonical tokens must be captured before the first DB load")
+	require.Equal(t, len(schedulerCanonicalBuckets(61)), captures, "active-group canonical tokens must be captured before the first DB load")
 	require.Zero(t, reopens)
 	require.NoError(t, cache.RetireBucket(context.Background(), queued))
 	_, err := cache.ReopenBucket(context.Background(), queued)
@@ -3285,11 +3272,10 @@ func TestSchedulerSnapshotPlatformsIncludesQoder(t *testing.T) {
 // canonical buckets for group zero. It checks Qoder has both single and forced
 // identities while a Qoder mixed-mode identity is absent.
 func TestSchedulerSnapshotServiceCanonicalBucketsIncludesQoder(t *testing.T) {
-	buckets := schedulerCanonicalBuckets(0)
-
-	require.Contains(t, buckets, SchedulerBucket{GroupID: 0, Platform: capability.PlatformQoder, Mode: SchedulerModeSingle})
-	require.Contains(t, buckets, SchedulerBucket{GroupID: 0, Platform: capability.PlatformQoder, Mode: SchedulerModeForced})
-	require.NotContains(t, buckets, SchedulerBucket{GroupID: 0, Platform: capability.PlatformQoder, Mode: SchedulerModeMixed})
+	require.Empty(t, schedulerCanonicalBuckets(0))
+	buckets := schedulerCanonicalBuckets(42)
+	require.Len(t, buckets, len(schedulerSnapshotPlatforms()))
+	require.Contains(t, buckets, SchedulerBucket{GroupID: 42, Platform: capability.PlatformQoder, Mode: SchedulerModeSingle})
 }
 
 // TestSnapshotStartAfterStop stops a service before attempting worker startup
@@ -3706,6 +3692,12 @@ func (r *batchQueryBenchmarkRepo) ListSchedulableByGroupIDAndPlatform(context.Co
 	return r.providers, nil
 }
 
+// ListSchedulableByGroupIDAndPlatforms returns the benchmark's borrowed
+// provider slice directly and no error.
+func (r *batchQueryBenchmarkRepo) ListSchedulableByGroupIDAndPlatforms(context.Context, int64, []string) ([]SnapshotProvider, error) {
+	return r.providers, nil
+}
+
 // CaptureBucketWriteToken supplies the requested bucket with constant fixture
 // epoch one. Repeated calls reuse that epoch, allowing the benchmark to
 // measure local query-cache machinery rather than lifecycle storage
@@ -3872,13 +3864,10 @@ func schedulerBucketsForTest(groupIDs []int64, platforms ...string) []SchedulerB
 	if !slices.Contains(platforms, "") {
 		platforms = append([]string{""}, platforms...)
 	}
-	buckets := make([]SchedulerBucket, 0, len(groupIDs)*len(platforms)*2)
+	buckets := make([]SchedulerBucket, 0, len(groupIDs)*len(platforms))
 	for _, platform := range platforms {
 		for _, groupID := range groupIDs {
-			buckets = append(buckets,
-				SchedulerBucket{GroupID: groupID, Platform: platform, Mode: SchedulerModeSingle},
-				SchedulerBucket{GroupID: groupID, Platform: platform, Mode: SchedulerModeForced},
-			)
+			buckets = append(buckets, SchedulerBucket{GroupID: groupID, Platform: platform, Mode: SchedulerModeSingle})
 		}
 	}
 	return buckets
@@ -4568,10 +4557,6 @@ func (r *groupLifecycleTestGroupRepo) callCount() int {
 func (r *groupLifecycleTestProviderRepo) load(ctx context.Context, platform string) ([]SnapshotProvider, error) {
 	r.mu.Lock()
 	r.calls++
-	if r.callsByPlatform == nil {
-		r.callsByPlatform = make(map[string]int)
-	}
-	r.callsByPlatform[platform]++
 	err := r.err
 	started := r.started
 	release := r.release
@@ -4628,14 +4613,6 @@ func (r *groupLifecycleTestProviderRepo) callCount() int {
 	return r.calls
 }
 
-// platformCallCount returns recorded source reads for the representative
-// fixture platform.
-func (r *groupLifecycleTestProviderRepo) platformCallCount(platform string) int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.callsByPlatform[platform]
-}
-
 // newGroupLifecycleTestService binds cache, provider, and authoritative group
 // fixtures with empty options. Tests invoke lifecycle work directly without
 // outbox polling, and the supplied reader determines active, inactive,
@@ -4644,26 +4621,23 @@ func newGroupLifecycleTestService(cache SnapshotCache, providers SnapshotProvide
 	return NewSnapshotService(cache, nil, providers, groups, &SnapshotOptions{})
 }
 
-// expectedGroupLifecycleBuckets enumerates expected single/forced identities
+// expectedGroupLifecycleBuckets enumerates expected single-mode identities
 // for the supplied group across canonical/shared platforms. It keeps the ID as
 // provided and serves as an assertion oracle for the current lifecycle bucket
 // set.
 func expectedGroupLifecycleBuckets(groupID int64) []SchedulerBucket {
-	// The expected set has two modes; reserved capacity includes extra room.
-	buckets := make([]SchedulerBucket, 0, len(schedulerSnapshotPlatforms())*3)
-	for _, platform := range schedulerSnapshotPlatforms() {
-		buckets = append(buckets,
-			SchedulerBucket{GroupID: groupID, Platform: platform, Mode: SchedulerModeSingle},
-			SchedulerBucket{GroupID: groupID, Platform: platform, Mode: SchedulerModeForced},
-		)
+	platforms := schedulerSnapshotPlatforms()
+	buckets := make([]SchedulerBucket, 0, len(platforms))
+	for _, platform := range platforms {
+		buckets = append(buckets, SchedulerBucket{GroupID: groupID, Platform: platform, Mode: SchedulerModeSingle})
 	}
 	return buckets
 }
 
-// expectedCanonicalProviderQueryCount returns one reusable provider query for
-// each canonical/shared platform.
+// expectedCanonicalProviderQueryCount returns one all-platform provider query
+// per positive group, partitioned in memory across canonical platforms.
 func expectedCanonicalProviderQueryCount() int {
-	return len(schedulerSnapshotPlatforms())
+	return 1
 }
 
 // bucketStrings returns a set of serialized bucket identities for unordered
@@ -5302,6 +5276,9 @@ func (r *retirementProviderSource) ListSchedulableByPlatforms(ctx context.Contex
 // single-platform hook, so tests supply membership-appropriate data before
 // invoking this path.
 func (r *retirementProviderSource) ListSchedulableByGroupIDAndPlatforms(ctx context.Context, _ int64, platforms []string) ([]SnapshotProvider, error) {
+	if r.listPlatformFunc != nil {
+		return r.listPlatformFunc(ctx, "")
+	}
 	return r.ListSchedulableByPlatforms(ctx, platforms)
 }
 

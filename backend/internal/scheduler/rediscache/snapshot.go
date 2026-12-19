@@ -46,7 +46,7 @@ const (
 	schedulerVersionPrefix          = schedulerSnapshotPrefix + "ver:"                // bucket version allocation namespace
 	schedulerEpochPrefix            = schedulerSnapshotPrefix + "epoch:"              // bucket writer generation namespace
 	schedulerRetiredPrefix          = schedulerSnapshotPrefix + "retired:"            // persistent bucket retirement namespace
-	schedulerSnapshotPrefix         = "sched:v7:"                                     // versioned bucket membership namespace
+	schedulerSnapshotPrefix         = "sched:v8:"                                     // versioned bucket membership namespace
 
 	defaultSchedulerSnapshotMGetChunkSize  = 128 // default keys per batch read
 	defaultSchedulerSnapshotWriteChunkSize = 256 // default provider or member chunk
