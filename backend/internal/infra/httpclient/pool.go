@@ -2,11 +2,14 @@ package httpclient
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/imroc/req/v3"
@@ -18,34 +21,39 @@ import (
 
 // pool.go constructs and caches HTTP clients with optional host validation and
 // request timing.
-// Shared HTTP clients cache supplied construction options, including proxy
-// text and timing or connection settings, and callers keep the published
-// client immutable. Optional host validation checks DNS before sending a
-// request and caches successful host checks for thirty seconds; that lookup
-// does not pin the address later selected by the transport or proxy.
+// Shared HTTP clients are cached in a bounded, idle-expiring map keyed by a
+// SHA-256 digest of the trimmed proxy URL (so plaintext proxy credentials do
+// not remain in cache keys) plus the supplied timing and connection settings.
+// Callers keep the published client immutable. Optional host validation checks
+// DNS before sending a request and caches successful host checks for thirty
+// seconds; that lookup does not pin the address later selected by the transport
+// or proxy.
 //
 // The validation cache is independent of connection reuse. Concurrent misses
 // can validate the same host more than once, and lazy deletion removes
 // expired or unusable entries on a later read. All clients are wrapped for
-// request-context dependency timing before publication. Idle-close requests
-// can reach req clients through their concrete transport, while the ordinary
-// timing wrapper has no CloseIdleConnections forwarding method.
+// request-context dependency timing before publication. Eviction and
+// CloseSharedIdleConnections forward CloseIdleConnections through both the
+// timing and host-validation wrappers to the underlying transport.
 
 // Shared-client defaults bound retained idle connections, direct network/TLS
 // phase durations, and the short lifetime of successful DNS host validation.
 const (
-	defaultMaxIdleConns        = 100              // Maximum idle connections across hosts
-	defaultMaxIdleConnsPerHost = 10               // Maximum idle connections per host
-	defaultIdleConnTimeout     = 90 * time.Second // Idle connection lifetime for this shared transport
-	defaultDialTimeout         = 5 * time.Second  // TCP dial timeout for the default transport dialer
-	defaultTLSHandshakeTimeout = 5 * time.Second  // TLS handshake timeout
-	validatedHostTTL           = 30 * time.Second // Lifetime of cached DNS validation results
+	defaultMaxIdleConns           = 100              // Maximum idle connections across hosts
+	defaultMaxIdleConnsPerHost    = 10               // Maximum idle connections per host
+	defaultIdleConnTimeout        = 90 * time.Second // Idle connection lifetime for this shared transport
+	defaultDialTimeout            = 5 * time.Second  // TCP dial timeout for the default transport dialer
+	defaultTLSHandshakeTimeout    = 5 * time.Second  // TLS handshake timeout
+	validatedHostTTL              = 30 * time.Second // Lifetime of cached DNS validation results
+	defaultSharedClientMaxEntries = 256              // Maximum cached shared HTTP clients
+	defaultSharedClientIdleTTL    = 10 * time.Minute // Idle lifetime before a shared client entry expires
 )
 
 var (
-	// sharedClients caches constructed HTTP clients so requests with matching supplied
-	// options can share one transport and its existing connection pool.
-	sharedClients sync.Map
+	// sharedClients caches constructed HTTP clients in a bounded idle-expiring
+	// pool so requests with matching supplied options share one transport without
+	// retaining unbounded proxy configurations or credentials in map keys.
+	sharedClients = newSharedClientCache(defaultSharedClientMaxEntries, defaultSharedClientIdleTTL)
 
 	// validateResolvedIP uses production DNS checks; serial tests replace it
 	// while no concurrent request may read this package-level function value.
@@ -78,6 +86,23 @@ type Options struct {
 	MaxConnsPerHost     int // Maximum connections per host; zero means unlimited
 }
 
+// sharedClientCache stores constructed shared HTTP clients with a capacity cap
+// and idle TTL, closing idle connections on evicted clients outside its lock.
+type sharedClientCache struct {
+	mu         sync.RWMutex
+	entries    map[string]*sharedClientEntry
+	maxEntries int
+	idleTTL    time.Duration
+	now        func() time.Time
+	build      func(Options) (*http.Client, error)
+}
+
+// sharedClientEntry pairs one cached HTTP client with its last-access timestamp.
+type sharedClientEntry struct {
+	client   *http.Client // cached HTTP client
+	lastUsed int64        // last access Unix nanoseconds
+}
+
 // validatedTransport caches successful host checks before delegating outbound HTTP requests.
 type validatedTransport struct {
 	// base supplies request execution and response cleanup after the separate
@@ -89,32 +114,14 @@ type validatedTransport struct {
 	now func() time.Time
 }
 
-// GetClient returns a cached HTTP client keyed by supplied options. Callers
-// keep the client and its shared transport configuration immutable;
-// construction errors such as invalid proxy input or disabled certificate
-// verification must be handled before sending requests. If a key contains an
-// unexpected value type, it stays stored and this call returns its new candidate.
+// GetClient returns a cached HTTP client keyed by supplied options (with any
+// proxy URL hashed via SHA-256). Callers keep the client and its shared
+// transport configuration immutable; construction errors such as invalid proxy
+// input or disabled certificate verification must be handled before sending
+// requests. Expired or least-recently-used entries are evicted when the cache
+// grows and their idle connections are closed.
 func GetClient(opts Options) (*http.Client, error) {
-	key := buildClientKey(opts)
-	if cached, ok := sharedClients.Load(key); ok {
-		if client, ok := cached.(*http.Client); ok {
-			return client, nil
-		}
-	}
-
-	client, err := buildClient(opts)
-	if err != nil {
-		return nil, err
-	}
-
-	// Publish the constructed candidate before reuse. A competing *http.Client
-	// is returned on type match; an unexpected stored type remains and leaves
-	// this candidate uncached.
-	actual, _ := sharedClients.LoadOrStore(key, client)
-	if c, ok := actual.(*http.Client); ok {
-		return c, nil
-	}
-	return client, nil
+	return sharedClients.get(opts)
 }
 
 // buildClient constructs the transport, optionally adding DNS host validation
@@ -187,13 +194,14 @@ func buildTransport(opts Options) (*http.Transport, error) {
 	return transport, nil
 }
 
-// buildClientKey encodes trimmed supplied proxy text and every construction
-// option into the shared-client identity. Raw nonpositive limits remain in
+// buildClientKey encodes a SHA-256 digest of the trimmed proxy URL and every
+// construction option into the shared-client identity. Hashing avoids keeping
+// plaintext proxy credentials in cache keys. Raw nonpositive limits remain in
 // the key even when construction selects equal defaults, so effective
 // equivalence does not merge entries.
 func buildClientKey(opts Options) string {
 	return fmt.Sprintf("%s|%s|%s|%t|%t|%t|%d|%d|%d",
-		strings.TrimSpace(opts.ProxyURL),
+		hashProxyURL(opts.ProxyURL),
 		opts.Timeout.String(),
 		opts.ResponseHeaderTimeout.String(),
 		opts.InsecureSkipVerify,
@@ -203,6 +211,156 @@ func buildClientKey(opts Options) string {
 		opts.MaxIdleConnsPerHost,
 		opts.MaxConnsPerHost,
 	)
+}
+
+// hashProxyURL returns an empty string for blank proxy input and a lowercase
+// hex SHA-256 digest prefixed with "sha256:" otherwise.
+func hashProxyURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(trimmed))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// newSharedClientCache constructs a bounded idle-expiring client cache using
+// wall-clock time and buildClient by default.
+func newSharedClientCache(maxEntries int, idleTTL time.Duration) *sharedClientCache {
+	return &sharedClientCache{
+		entries:    make(map[string]*sharedClientEntry),
+		maxEntries: maxEntries,
+		idleTTL:    idleTTL,
+		now:        time.Now,
+		build:      buildClient,
+	}
+}
+
+func (c *sharedClientCache) currentTime() time.Time {
+	if c != nil && c.now != nil {
+		return c.now()
+	}
+	return time.Now()
+}
+
+func (c *sharedClientCache) buildEntry(opts Options) (*http.Client, error) {
+	if c != nil && c.build != nil {
+		return c.build(opts)
+	}
+	return buildClient(opts)
+}
+
+func (c *sharedClientCache) get(opts Options) (*http.Client, error) {
+	key := buildClientKey(opts)
+	now := c.currentTime()
+	nowUnix := now.UnixNano()
+
+	c.mu.RLock()
+	if entry, ok := c.entries[key]; ok {
+		if c.idleTTL <= 0 || atomic.LoadInt64(&entry.lastUsed) > now.Add(-c.idleTTL).UnixNano() {
+			atomic.StoreInt64(&entry.lastUsed, nowUnix)
+			client := entry.client
+			c.mu.RUnlock()
+			return client, nil
+		}
+	}
+	c.mu.RUnlock()
+
+	var evicted []*http.Client
+	c.mu.Lock()
+	now = c.currentTime()
+	nowUnix = now.UnixNano()
+	evicted = c.evictExpiredLocked(now, evicted)
+	if entry, ok := c.entries[key]; ok {
+		atomic.StoreInt64(&entry.lastUsed, nowUnix)
+		client := entry.client
+		c.mu.Unlock()
+		closeIdleClients(evicted)
+		return client, nil
+	}
+
+	client, err := c.buildEntry(opts)
+	if err != nil {
+		c.mu.Unlock()
+		closeIdleClients(evicted)
+		return nil, err
+	}
+
+	if c.maxEntries > 0 {
+		for len(c.entries) >= c.maxEntries {
+			evicted = c.evictOldestLocked(evicted)
+		}
+	}
+	c.entries[key] = &sharedClientEntry{
+		client:   client,
+		lastUsed: nowUnix,
+	}
+	c.mu.Unlock()
+	closeIdleClients(evicted)
+	return client, nil
+}
+
+func (c *sharedClientCache) evictExpiredLocked(now time.Time, evicted []*http.Client) []*http.Client {
+	if c.idleTTL <= 0 {
+		return evicted
+	}
+	cutoff := now.Add(-c.idleTTL).UnixNano()
+	for key, entry := range c.entries {
+		if entry == nil || atomic.LoadInt64(&entry.lastUsed) <= cutoff {
+			delete(c.entries, key)
+			if entry != nil && entry.client != nil {
+				evicted = append(evicted, entry.client)
+			}
+		}
+	}
+	return evicted
+}
+
+func (c *sharedClientCache) evictOldestLocked(evicted []*http.Client) []*http.Client {
+	var (
+		oldestKey   string
+		oldestEntry *sharedClientEntry
+		oldestTime  int64
+	)
+	for key, entry := range c.entries {
+		var lastUsed int64
+		if entry != nil {
+			lastUsed = atomic.LoadInt64(&entry.lastUsed)
+		}
+		if oldestKey == "" || lastUsed < oldestTime {
+			oldestKey = key
+			oldestEntry = entry
+			oldestTime = lastUsed
+		}
+	}
+	if oldestKey == "" {
+		return evicted
+	}
+	delete(c.entries, oldestKey)
+	if oldestEntry != nil && oldestEntry.client != nil {
+		evicted = append(evicted, oldestEntry.client)
+	}
+	return evicted
+}
+
+func (c *sharedClientCache) closeIdle() {
+	c.mu.RLock()
+	clients := make([]*http.Client, 0, len(c.entries))
+	for _, entry := range c.entries {
+		if entry != nil && entry.client != nil {
+			clients = append(clients, entry.client)
+		}
+	}
+	c.mu.RUnlock()
+	closeIdleClients(clients)
+}
+
+func closeIdleClients(clients []*http.Client) {
+	for _, client := range clients {
+		if client != nil {
+			client.CloseIdleConnections()
+		}
+	}
 }
 
 // newValidatedTransport wraps base with an empty successful-host validation
@@ -272,6 +430,18 @@ func (t *validatedTransport) RoundTrip(req *http.Request) (*http.Response, error
 	return t.base.RoundTrip(req)
 }
 
+// CloseIdleConnections forwards idle-connection cleanup to the wrapped
+// transport when it implements CloseIdleConnections. Nil receivers and bases
+// without that method are no-ops.
+func (t *validatedTransport) CloseIdleConnections() {
+	if t == nil {
+		return
+	}
+	if closer, ok := t.base.(interface{ CloseIdleConnections() }); ok {
+		closer.CloseIdleConnections()
+	}
+}
+
 // DefaultBatchHTTPClient returns a shared batch client with phase budgets and
 // a sixty-second response-header limit. Its zero overall timeout permits long
 // uploads or streams; an unexpected construction error returns
@@ -289,17 +459,11 @@ func DefaultBatchHTTPClient() *http.Client {
 }
 
 // CloseSharedIdleConnections asks cached HTTP and req clients to close idle
-// connections while retaining cache entries. Ordinary clients constructed
-// here have a timing wrapper lacking idle-close forwarding; req clients
-// expose that operation through their concrete transport. Active response
-// bodies remain caller-owned.
+// connections while retaining cache entries. Both the timing and host-validation
+// wrappers forward CloseIdleConnections to the underlying transport. Active
+// response bodies remain caller-owned.
 func CloseSharedIdleConnections() {
-	sharedClients.Range(func(_, value any) bool {
-		if client, ok := value.(*http.Client); ok {
-			client.CloseIdleConnections()
-		}
-		return true
-	})
+	sharedClients.closeIdle()
 	sharedReqClients.Range(func(_, value any) bool {
 		if client, ok := value.(*req.Client); ok {
 			client.GetClient().CloseIdleConnections()

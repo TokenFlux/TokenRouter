@@ -27,7 +27,8 @@ type dependencyModuleKey struct{}
 // timingRoundTripper records a transport call's elapsed interval through response return.
 type timingRoundTripper struct {
 	// base retains the caller's transport and response-body ownership rules;
-	// this wrapper delegates each request without closing that transport's resources.
+	// RoundTrip delegates each request without closing resources, while
+	// CloseIdleConnections forwards idle-connection cleanup when supported.
 	base http.RoundTripper
 }
 
@@ -132,6 +133,18 @@ func (t *timingRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 	response, err := t.base.RoundTrip(req)
 	RecordDependency(req.Context(), dependencyModule(req), startedAt, time.Now())
 	return response, err
+}
+
+// CloseIdleConnections forwards idle-connection cleanup to the wrapped
+// transport when it implements CloseIdleConnections. Nil receivers and bases
+// without that method are no-ops.
+func (t *timingRoundTripper) CloseIdleConnections() {
+	if t == nil {
+		return
+	}
+	if closer, ok := t.base.(interface{ CloseIdleConnections() }); ok {
+		closer.CloseIdleConnections()
+	}
 }
 
 // dependencyModule returns a context override or a fixed label chosen by
