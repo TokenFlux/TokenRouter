@@ -15,7 +15,9 @@ import {
   clearAll,
   clearKind,
   deleteAsset,
+  getCreativeDatabaseName,
   getCreativeWorkspaceId,
+  getCreativeWorkspaceStorageKey,
   listAssets,
   loadAsset,
   loadSceneJson,
@@ -28,6 +30,7 @@ import {
   saveRunParams,
   saveSceneJson,
   saveSetting,
+  setCreativeStoreUserId,
   type LocalAsset,
   type LocalRunParams,
 } from '@/utils/creativeLocalStore'
@@ -335,5 +338,48 @@ describe('creativeLocalStore', () => {
     const attempt = saveAsset(makeAsset({ key: localAssetKey('source', 'quota'), kind: 'source' }))
     await expect(attempt).rejects.toBeInstanceOf(LocalStoreQuotaError)
     await expect(attempt).rejects.toMatchObject({ type: 'quota' })
+  })
+
+  /**
+   * Two authenticated accounts share the same browser origin. Each account must
+   * receive an isolated IndexedDB database and workspace localStorage key, and
+   * switching accounts must close the previous database connection handle.
+   */
+  it('isolates IndexedDB and workspace keys by userId and closes prior handles on switch', async () => {
+    const closeSpy = vi.spyOn(IDBDatabase.prototype, 'close')
+    setCreativeStoreUserId(101)
+    await Promise.resolve()
+    expect(closeSpy).toHaveBeenCalledTimes(1)
+    expect(getCreativeDatabaseName()).toBe('tokenrouter-creative-studio:u101')
+    expect(getCreativeWorkspaceStorageKey()).toBe(`${CREATIVE_WORKSPACE_STORAGE_KEY}:u101`)
+    await clearAll()
+
+    const ws1 = getCreativeWorkspaceId()
+    await saveSetting('creative:selection', { prompt: 'secret-a' })
+    await saveSceneJson('creative:canvas', '{"user":101}')
+
+    setCreativeStoreUserId(202)
+    await Promise.resolve()
+    expect(closeSpy).toHaveBeenCalledTimes(2)
+    expect(getCreativeDatabaseName()).toBe('tokenrouter-creative-studio:u202')
+    expect(getCreativeWorkspaceStorageKey()).toBe(`${CREATIVE_WORKSPACE_STORAGE_KEY}:u202`)
+    await clearAll()
+
+    const ws2 = getCreativeWorkspaceId()
+    expect(ws2).not.toBe(ws1)
+    expect(await loadSetting('creative:selection')).toBeNull()
+    expect(await loadSceneJson('creative:canvas')).toBeNull()
+
+    await saveSetting('creative:selection', { prompt: 'secret-b' })
+    await clearAll()
+
+    setCreativeStoreUserId(101)
+    expect(await loadSetting('creative:selection')).toEqual({ prompt: 'secret-a' })
+
+    // Switching via auth_user in localStorage after clearing explicit binding also isolates data.
+    setCreativeStoreUserId(undefined)
+    localStorage.setItem('auth_user', JSON.stringify({ id: 303 }))
+    expect(getCreativeDatabaseName()).toBe('tokenrouter-creative-studio:u303')
+    expect(await loadSetting('creative:selection')).toBeNull()
   })
 })

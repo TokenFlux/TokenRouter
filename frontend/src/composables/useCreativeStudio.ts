@@ -28,17 +28,19 @@ import {
 import {
   LocalStoreError,
   LocalStoreQuotaError,
-  CREATIVE_WORKSPACE_STORAGE_KEY,
   clearAll,
   getCreativeWorkspaceId,
+  getCreativeWorkspaceStorageKey,
   listAssets,
   loadRunParamsMap,
   loadSetting,
   outputAssetKey,
+  resetCreativeStoreConnection,
   rotateCreativeWorkspaceId,
   saveAsset,
   saveRunParams,
   saveSetting,
+  setCreativeStoreUserId,
   type LocalAsset,
   type LocalRunParams,
 } from '@/utils/creativeLocalStore'
@@ -226,6 +228,9 @@ export function useCreativeStudio() {
    */
   const { t } = useI18n()
   const authStore = useAuthStore()
+  if ('user' in authStore) {
+    setCreativeStoreUserId(authStore.user?.id ?? null)
+  }
 
   /**
    * models, capabilities, and loadingModels hold the available catalog and limits
@@ -1047,13 +1052,30 @@ export function useCreativeStudio() {
   }
 
   /**
-   * onWorkspaceStorage reacts to another tab replacing or clearing the browser
-   * workspace identity. Changed identities trigger history refresh, and
-   * unavailable local storage clears visible state before presenting the
-   * workspace error.
+   * resetAccountScope resets the IndexedDB namespace handle and invalidates
+   * visible workspace state when the authenticated user changes.
+   */
+  function resetAccountScope(userId: number | string | null | undefined): void {
+    setCreativeStoreUserId(userId)
+    resetCreativeStoreConnection()
+    workspaceGeneration++
+    historyRefreshGeneration++
+    workspaceId = null
+    resetWorkspaceState()
+  }
+
+  /**
+   * onWorkspaceStorage reacts to another tab replacing or clearing the active
+   * account or its browser workspace identity. Changed identities trigger
+   * history refresh, and unavailable local storage clears visible state before
+   * presenting the workspace error.
    */
   function onWorkspaceStorage(event: StorageEvent): void {
-    if (event.key !== CREATIVE_WORKSPACE_STORAGE_KEY && event.key !== null) return
+    if (event.key === 'auth_user') {
+      resetAccountScope(undefined)
+      return
+    }
+    if (event.key !== getCreativeWorkspaceStorageKey() && event.key !== null) return
     const previous = workspaceId
     try {
       const next = readWorkspaceId()
@@ -1066,6 +1088,18 @@ export function useCreativeStudio() {
       }
       error.value = creativeErrorMessage(cause, 'creative.error.historyFailed')
     }
+  }
+
+  if ('user' in authStore) {
+    watch(
+      () => authStore.user?.id ?? null,
+      (nextUserId, previousUserId) => {
+        if (nextUserId !== previousUserId) {
+          resetAccountScope(nextUserId)
+        }
+      },
+      { flush: 'sync' },
+    )
   }
 
   if (typeof window !== 'undefined') {
@@ -2065,6 +2099,7 @@ export function useCreativeStudio() {
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
     flushSelectionSettingsSave()
+    setCreativeStoreUserId(undefined)
   })
 
   return {

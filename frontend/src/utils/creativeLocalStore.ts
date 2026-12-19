@@ -1,26 +1,33 @@
 /**
  * creativeLocalStore.ts stores creative images, scene snapshots, settings, and
- * submitted parameters in IndexedDB. Asset keys connect canvas image metadata
- * to Blob records, while run parameter keys share the settings store so local
- * clearing removes prompts with the other creative data. The workspace UUID
- * lives separately in localStorage and identifies this browser to history
- * requests.
+ * submitted parameters in IndexedDB. Databases and workspace UUID storage keys
+ * are namespaced by authenticated user identifier so switching accounts in a
+ * shared browser isolates local assets, prompts, and workspace history. The
+ * workspace UUID lives separately in localStorage and identifies this browser
+ * to history requests.
  *
- * Database opening is shared through one cached promise, with request errors
- * normalized for quota and unavailable-storage messages. Run parameter writes
- * precede retention pruning in the same object store transaction. Public
- * operations await request success rather than transaction completion;
- * multi-store clearing uses separate transactions. Callers coordinate scene
- * snapshots, output acknowledgements, and workspace rotation around these local
- * operations.
+ * Database opening is shared through one cached promise per resolved database
+ * name, resetting and closing the prior handle whenever the active account
+ * changes, and request errors are normalized for quota and unavailable-storage
+ * messages. Run parameter writes precede retention pruning in the same object
+ * store transaction. Public operations await request success rather than
+ * transaction completion; multi-store clearing uses separate transactions.
+ * Callers coordinate scene snapshots, output acknowledgements, and workspace
+ * rotation around these local operations.
  */
 
 /**
- * DB_NAME and DB_VERSION identify the origin-local creative database opened and
- * upgraded by this module.
+ * DB_NAME and DB_VERSION identify the base creative database name and schema
+ * version opened and upgraded by this module.
  */
 const DB_NAME = 'tokenrouter-creative-studio'
 const DB_VERSION = 1
+
+/**
+ * AUTH_USER_STORAGE_KEY identifies the serialized authenticated user record
+ * read from localStorage when no explicit account scope is supplied.
+ */
+const AUTH_USER_STORAGE_KEY = 'auth_user'
 
 /**
  * STORE_ASSETS, STORE_SCENES, and STORE_SETTINGS separate image bytes, canvas
@@ -31,10 +38,89 @@ const STORE_SCENES = 'scenes'
 const STORE_SETTINGS = 'settings'
 
 /**
- * CREATIVE_WORKSPACE_STORAGE_KEY names the origin-shared browser identity used
- * for server history requests across tabs.
+ * CREATIVE_WORKSPACE_STORAGE_KEY names the base browser workspace storage key,
+ * suffixed with the active user namespace when an account identifier is known.
  */
 export const CREATIVE_WORKSPACE_STORAGE_KEY = 'creative:workspaceId'
+
+/**
+ * CreativeUserId identifies an authenticated account scope or indicates the
+ * absence of one.
+ */
+export type CreativeUserId = string | number | null | undefined
+
+/**
+ * explicitUserId and hasExplicitUserId track an account scope supplied directly
+ * by the active studio controller, overriding the fallback localStorage lookup.
+ */
+let explicitUserId: CreativeUserId = undefined
+let hasExplicitUserId = false
+
+/**
+ * normalizeUserNamespace formats a non-empty user identifier into the storage
+ * namespace suffix used for IndexedDB databases and localStorage keys.
+ */
+function normalizeUserNamespace(userId: CreativeUserId): string | null {
+  if (typeof userId === 'number') {
+    return Number.isFinite(userId) ? `u${Math.trunc(userId)}` : null
+  }
+  if (typeof userId === 'string') {
+    const trimmed = userId.trim()
+    return trimmed ? `u${trimmed}` : null
+  }
+  return null
+}
+
+/**
+ * readStoredAuthUserId reads the persisted user identifier from localStorage.
+ * Missing, malformed, or inaccessible storage returns null so callers can fall
+ * back safely or surface storage failures at the owning workspace boundary.
+ */
+function readStoredAuthUserId(): string | number | null {
+  if (typeof window === 'undefined') return null
+  try {
+    const raw = window.localStorage.getItem(AUTH_USER_STORAGE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as { id?: unknown } | null
+    if (!parsed || typeof parsed !== 'object') return null
+    if (typeof parsed.id === 'number' || typeof parsed.id === 'string') {
+      return parsed.id
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * resolveCreativeUserNamespace determines the namespace suffix from an explicit
+ * argument, a bound studio account scope, or the persisted auth_user record.
+ */
+function resolveCreativeUserNamespace(userId?: CreativeUserId): string | null {
+  if (userId !== undefined) return normalizeUserNamespace(userId)
+  if (hasExplicitUserId) return normalizeUserNamespace(explicitUserId)
+  return normalizeUserNamespace(readStoredAuthUserId())
+}
+
+/**
+ * getCreativeDatabaseName returns the IndexedDB database name for the supplied
+ * or active account scope.
+ */
+export function getCreativeDatabaseName(userId?: CreativeUserId): string {
+  const namespace = resolveCreativeUserNamespace(userId)
+  return namespace ? `${DB_NAME}:${namespace}` : DB_NAME
+}
+
+/**
+ * getCreativeWorkspaceStorageKey returns the localStorage key holding the
+ * workspace UUID for the supplied or active account scope.
+ */
+export function getCreativeWorkspaceStorageKey(userId?: CreativeUserId): string {
+  const namespace = resolveCreativeUserNamespace(userId)
+  return namespace
+    ? `${CREATIVE_WORKSPACE_STORAGE_KEY}:${namespace}`
+    : CREATIVE_WORKSPACE_STORAGE_KEY
+}
 /**
  * CREATIVE_WORKSPACE_UUID_RE validates stored identifiers before they can be
  * reused in creative workspace requests.
@@ -210,22 +296,23 @@ function generateCreativeWorkspaceId(): string {
 }
 
 /**
- * getCreativeWorkspaceId returns this browser origin's persisted creative
+ * getCreativeWorkspaceId returns the active account's persisted creative
  * workspace identifier. An absent or invalid stored value is replaced with a
  * generated UUID before returning. Storage and randomness failures raise
  * LocalStoreError so callers stop workspace requests rather than using a shared
  * identity.
  */
-export function getCreativeWorkspaceId(): string {
+export function getCreativeWorkspaceId(userId?: CreativeUserId): string {
   if (typeof window === 'undefined') {
     throw new LocalStoreError('unavailable', 'Browser local storage is unavailable')
   }
   try {
     const storage = window.localStorage
-    const current = normalizeCreativeWorkspaceId(storage.getItem(CREATIVE_WORKSPACE_STORAGE_KEY))
+    const storageKey = getCreativeWorkspaceStorageKey(userId)
+    const current = normalizeCreativeWorkspaceId(storage.getItem(storageKey))
     if (current) return current
     const generated = generateCreativeWorkspaceId()
-    storage.setItem(CREATIVE_WORKSPACE_STORAGE_KEY, generated)
+    storage.setItem(storageKey, generated)
     return generated
   } catch (error) {
     if (error instanceof LocalStoreError) throw error
@@ -235,17 +322,17 @@ export function getCreativeWorkspaceId(): string {
 
 /**
  * rotateCreativeWorkspaceId stores and returns a newly generated browser
- * workspace identifier. Callers use it after clearing local creative records;
- * unavailable storage or randomness raises LocalStoreError and leaves success
- * reporting to the caller.
+ * workspace identifier for the active account. Callers use it after clearing
+ * local creative records; unavailable storage or randomness raises
+ * LocalStoreError and leaves success reporting to the caller.
  */
-export function rotateCreativeWorkspaceId(): string {
+export function rotateCreativeWorkspaceId(userId?: CreativeUserId): string {
   if (typeof window === 'undefined') {
     throw new LocalStoreError('unavailable', 'Browser local storage is unavailable')
   }
   try {
     const generated = generateCreativeWorkspaceId()
-    window.localStorage.setItem(CREATIVE_WORKSPACE_STORAGE_KEY, generated)
+    window.localStorage.setItem(getCreativeWorkspaceStorageKey(userId), generated)
     return generated
   } catch (error) {
     if (error instanceof LocalStoreError) throw error
@@ -289,27 +376,66 @@ function toLocalStoreError(error: unknown): LocalStoreError {
 }
 
 /**
- * dbPromise shares the open connection across operations and resets after
- * request errors or blocked opening.
+ * dbPromise and dbPromiseName share the open connection for the current account
+ * database and reset after account switches, request errors, or blocked opens.
  */
 let dbPromise: Promise<IDBDatabase> | null = null
+let dbPromiseName: string | null = null
 
 /**
- * openStore opens the creative database and shares the pending result across
- * callers. An upgrade creates missing asset, scene, and settings stores, with a
- * kind index for assets. Request errors and blocked opens reset the cached
- * promise so a later call can retry. The missing-indexedDB rejection remains
- * cached until the test reset helper clears it, and successful connections stay
- * cached for this module lifetime.
+ * resetCreativeStoreConnection clears the cached database-open promise and
+ * closes any open IndexedDB handle once resolved.
+ */
+export function resetCreativeStoreConnection(): void {
+  const previous = dbPromise
+  dbPromise = null
+  dbPromiseName = null
+  if (previous) {
+    void previous
+      .then((db) => {
+        db.close()
+      })
+      .catch(() => {})
+  }
+}
+
+/**
+ * setCreativeStoreUserId binds the active account scope for subsequent storage
+ * operations and resets the cached database handle when the resolved database
+ * name changes. Passing undefined reverts to reading auth_user from storage.
+ */
+export function setCreativeStoreUserId(userId: CreativeUserId): void {
+  const previousName = getCreativeDatabaseName()
+  if (userId === undefined) {
+    hasExplicitUserId = false
+    explicitUserId = undefined
+  } else {
+    hasExplicitUserId = true
+    explicitUserId = userId
+  }
+  const nextName = getCreativeDatabaseName()
+  if (dbPromise && (previousName !== nextName || dbPromiseName !== nextName)) {
+    resetCreativeStoreConnection()
+  }
+}
+
+/**
+ * openStore opens the active account's creative database and shares the pending
+ * result across callers. Switching accounts closes the previous handle before
+ * opening the new database. An upgrade creates missing asset, scene, and
+ * settings stores, with a kind index for assets. Request errors and blocked
+ * opens reset the cached promise so a later call can retry.
  */
 function openStore(): Promise<IDBDatabase> {
-  if (dbPromise) return dbPromise
-  dbPromise = new Promise((resolve, reject) => {
+  const targetName = getCreativeDatabaseName()
+  if (dbPromise && dbPromiseName === targetName) return dbPromise
+  if (dbPromise) resetCreativeStoreConnection()
+  const pending = new Promise<IDBDatabase>((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
       reject(new LocalStoreError('unavailable', 'IndexedDB is not supported in this environment'))
       return
     }
-    const request = indexedDB.open(DB_NAME, DB_VERSION)
+    const request = indexedDB.open(targetName, DB_VERSION)
     request.onupgradeneeded = () => {
       const db = request.result
       if (!db.objectStoreNames.contains(STORE_ASSETS)) {
@@ -323,17 +449,33 @@ function openStore(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_SETTINGS, { keyPath: 'key' })
       }
     }
-    request.onsuccess = () => resolve(request.result)
+    request.onsuccess = () => {
+      // Close superseded handles when the active account changed mid-open.
+      if (dbPromise !== pending) {
+        request.result.close()
+        reject(new LocalStoreError('unavailable', 'Local storage account scope changed'))
+        return
+      }
+      resolve(request.result)
+    }
     request.onerror = () => {
-      dbPromise = null
+      if (dbPromise === pending) {
+        dbPromise = null
+        dbPromiseName = null
+      }
       reject(toLocalStoreError(request.error))
     }
     request.onblocked = () => {
-      dbPromise = null
+      if (dbPromise === pending) {
+        dbPromise = null
+        dbPromiseName = null
+      }
       reject(new LocalStoreError('unavailable', 'Local storage is blocked by another session'))
     }
   })
-  return dbPromise
+  dbPromise = pending
+  dbPromiseName = targetName
+  return pending
 }
 
 /**
@@ -578,10 +720,12 @@ export async function clearAll(): Promise<void> {
 }
 
 /**
- * __resetCreativeStoreForTest drops the cached database-open promise between
- * isolated test environments. It does not close an existing connection or
- * delete records, so tests own database cleanup separately.
+ * __resetCreativeStoreForTest clears the explicit account scope and drops the
+ * cached database-open promise between isolated test environments. Callers own
+ * database record deletion separately.
  */
 export function __resetCreativeStoreForTest(): void {
-  dbPromise = null
+  hasExplicitUserId = false
+  explicitUserId = undefined
+  resetCreativeStoreConnection()
 }
