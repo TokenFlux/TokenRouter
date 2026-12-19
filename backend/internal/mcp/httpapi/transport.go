@@ -19,6 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/audit"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	identityhttp "github.com/TokenFlux/TokenRouter/internal/identity/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/identity/provider"
 	control "github.com/TokenFlux/TokenRouter/internal/mcp"
 	"github.com/TokenFlux/TokenRouter/internal/server/adminapi"
@@ -56,6 +57,8 @@ type requestIdentity struct {
 	Source     string // credential authorization source discriminator
 	Credential string // request-local OAuth access credential
 	RemoteAddr string // original transport peer address
+	ClientIP   string // resolved security client address when captured
+	RequestID  string // original logical request identifier when captured
 	UserAgent  string // original client user agent
 }
 
@@ -144,12 +147,13 @@ func toolSchema[T any]() *jsonschema.Schema {
 }
 
 // Mount adds MCP and administrator management routes, then seals their catalogue.
-// Call after existing administrative routes are registered. Missing operation
-// descriptions are startup errors, preventing a partially exposed management surface.
-func (h *Handler) Mount(router *gin.Engine, admin, auditLog gin.HandlerFunc) error {
+// Optional extra middleware (such as panel admission or terminology normalization)
+// is appended to the administrator route group when non-nil. Call after existing
+// administrative routes are registered. Missing operation descriptions are startup
+// errors, preventing a partially exposed management surface.
+func (h *Handler) Mount(router *gin.Engine, admin, auditLog gin.HandlerFunc, extra ...gin.HandlerFunc) error {
 	h.router = router
-	h.registerManagement(router.Group("/api/v1/admin/mcp", admin, auditLog))
-	h.mountOAuth(router, router.Group("/api/v1/admin/mcp", admin, auditLog))
+	h.registerAdminRoutes(router, admin, auditLog, extra...)
 	catalog, err := adminapi.FromRoutes(router.Routes())
 	if err != nil {
 		return err
@@ -157,6 +161,33 @@ func (h *Handler) Mount(router *gin.Engine, admin, auditLog gin.HandlerFunc) err
 	h.catalog = catalog
 	router.Any("/mcp", gin.WrapH(http.HandlerFunc(h.serveMCP)))
 	return nil
+}
+
+// ValidateCatalog registers the handler's administrative and OAuth routes onto a
+// caller-supplied probe engine and checks that every mounted route carries
+// catalogue metadata, without mutating the handler's live router or catalogue.
+func (h *Handler) ValidateCatalog(router *gin.Engine, admin, auditLog gin.HandlerFunc, extra ...gin.HandlerFunc) error {
+	h.registerAdminRoutes(router, admin, auditLog, extra...)
+	_, err := adminapi.FromRoutes(router.Routes())
+	return err
+}
+
+// registerAdminRoutes mounts management and OAuth endpoints onto the supplied engine.
+func (h *Handler) registerAdminRoutes(router *gin.Engine, admin, auditLog gin.HandlerFunc, extra ...gin.HandlerFunc) {
+	middlewares := make([]gin.HandlerFunc, 0, 2+len(extra))
+	middlewares = append(middlewares, admin, auditLog)
+	for _, mw := range extra {
+		if mw != nil {
+			middlewares = append(middlewares, mw)
+		}
+	}
+	h.registerManagement(router.Group("/api/v1/admin/mcp", middlewares...))
+	h.mountOAuth(router, router.Group("/api/v1/admin/mcp", middlewares...))
+}
+
+// retryAfterSeconds formats a retry delay as a whole-second ceiling clamped to one second.
+func retryAfterSeconds(retry time.Duration) string {
+	return strconv.Itoa(max(1, int((retry+time.Second-1)/time.Second)))
 }
 
 // serveMCP validates Origin and a dedicated Bearer credential before SDK dispatch.
@@ -182,20 +213,35 @@ func (h *Handler) serveMCP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "MCP access token is invalid or expired", http.StatusUnauthorized)
 		return
 	}
-	ctx := context.WithValue(r.Context(), requestIdentityKey{}, requestIdentity{TokenID: token.ID, Source: token.Source, Credential: token.Credential, RemoteAddr: r.RemoteAddr, UserAgent: r.UserAgent()})
-	if h.options.Limiter != nil {
-		// Dedicated credentials remain bounded even when ordinary administrator panel
-		// requests are exempt from panel limits. Counting failure rejects further tool admission.
-		allowed, _, retry, err := h.options.Limiter.Allow(ctx, token.Source+":"+strconv.FormatInt(token.ID, 10), 300, time.Minute)
-		if err != nil {
-			http.Error(w, "MCP admission is unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		if !allowed {
-			w.Header().Set("Retry-After", strconv.Itoa(max(1, int(retry.Seconds())+1)))
-			http.Error(w, "MCP request limit exceeded", http.StatusTooManyRequests)
-			return
-		}
+	var clientIP string
+	if binding := identity.SessionBindingFromContext(r.Context()); binding != nil {
+		clientIP = strings.TrimSpace(binding.IP)
+	}
+	ctx := context.WithValue(r.Context(), requestIdentityKey{}, requestIdentity{
+		TokenID:    token.ID,
+		Source:     token.Source,
+		Credential: token.Credential,
+		RemoteAddr: r.RemoteAddr,
+		ClientIP:   clientIP,
+		RequestID:  authctx.RequestIDFromContext(r.Context()),
+		UserAgent:  r.UserAgent(),
+	})
+	// Dedicated credentials remain bounded even when ordinary administrator panel
+	// requests are exempt from panel limits. Missing or failed limiters reject
+	// admission rather than failing open.
+	if h.options.Limiter == nil {
+		http.Error(w, "MCP admission is unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	allowed, _, retry, err := h.options.Limiter.Allow(ctx, token.Source+":"+strconv.FormatInt(token.ID, 10), 300, time.Minute)
+	if err != nil {
+		http.Error(w, "MCP admission is unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if !allowed {
+		w.Header().Set("Retry-After", retryAfterSeconds(retry))
+		http.Error(w, "MCP request limit exceeded", http.StatusTooManyRequests)
+		return
 	}
 	r = r.WithContext(ctx)
 	// Finite response capture can retain sizable payloads. Bound simultaneous

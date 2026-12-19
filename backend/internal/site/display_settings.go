@@ -2,9 +2,11 @@ package site
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // display_settings.go reads localized site names, frontend links, and
@@ -64,6 +66,27 @@ func (s *DisplaySettings) GetCustomMenuItemsRaw(ctx context.Context) string {
 	return value
 }
 
+// ReadFrontendURLStrict returns a trimmed nonblank frontend_url from the
+// settings reader, or falls back to the deployment callback when the setting is
+// absent or whitespace-only. Unexpected storage errors are returned so callers
+// such as OAuth discovery do not silently switch origins during outages.
+func ReadFrontendURLStrict(ctx context.Context, store interface {
+	// GetValue reads frontend_url before the deployment callback is considered.
+	GetValue(context.Context, string) (string, error)
+}, fallback func() string,
+) (string, error) {
+	val, err := store.GetValue(ctx, SettingKeyFrontendURL)
+	if err != nil && !errors.Is(err, settings.ErrSettingNotFound) {
+		return "", err
+	}
+	if trimmed := strings.TrimSpace(val); trimmed != "" {
+		return trimmed, nil
+	}
+	// A missing usable stored link leaves the deployment callback authoritative;
+	// invoke it here so consumers can observe deployment values changed after construction.
+	return fallback(), nil
+}
+
 // ReadFrontendURL returns a trimmed nonblank frontend_url from the settings reader.
 // A failed read or whitespace-only value calls fallback lazily and returns its
 // result unchanged, so the deployment source controls its own normalization.
@@ -72,11 +95,9 @@ func ReadFrontendURL(ctx context.Context, store interface {
 	GetValue(context.Context, string) (string, error)
 }, fallback func() string,
 ) string {
-	val, err := store.GetValue(ctx, SettingKeyFrontendURL)
-	if err == nil && strings.TrimSpace(val) != "" {
-		return strings.TrimSpace(val)
+	val, err := ReadFrontendURLStrict(ctx, store, fallback)
+	if err != nil {
+		return fallback()
 	}
-	// A missing usable stored link leaves the deployment callback authoritative;
-	// invoke it here so consumers can observe deployment values changed after construction.
-	return fallback()
+	return val
 }

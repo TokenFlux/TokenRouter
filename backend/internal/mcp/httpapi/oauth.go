@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	identityhttp "github.com/TokenFlux/TokenRouter/internal/identity/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/identity/provider"
 	"github.com/TokenFlux/TokenRouter/internal/server/adminapi"
@@ -191,7 +192,7 @@ func (h *Handler) oauthLimit(operation string, limit int) gin.HandlerFunc {
 			}
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32768)
-		digest := sha256.Sum256([]byte(c.ClientIP()))
+		digest := sha256.Sum256([]byte(identityhttp.SecurityClientIP(c)))
 		if h.options.Limiter == nil {
 			provider.WriteOAuthJSON(c.Writer, 503, gin.H{"error": "temporarily_unavailable"})
 			c.Abort()
@@ -204,7 +205,7 @@ func (h *Handler) oauthLimit(operation string, limit int) gin.HandlerFunc {
 			return
 		}
 		if !allowed {
-			c.Header("Retry-After", strconv.Itoa(max(1, int(retry.Seconds())+1)))
+			c.Header("Retry-After", retryAfterSeconds(retry))
 			provider.WriteOAuthJSON(c.Writer, 429, gin.H{"error": "temporarily_unavailable"})
 			c.Abort()
 			return

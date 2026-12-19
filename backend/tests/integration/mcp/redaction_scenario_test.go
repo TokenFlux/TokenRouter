@@ -87,6 +87,14 @@ type tokenRepository struct {
 // userReader supplies the active administrator owning the fixture token.
 type userReader struct{}
 
+// allowAllLimiter admits every MCP request during redaction integration tests.
+type allowAllLimiter struct{}
+
+// Allow always admits the request with the configured limit remaining.
+func (allowAllLimiter) Allow(_ context.Context, _ string, limit int, _ time.Duration) (bool, int64, time.Duration, error) {
+	return true, int64(limit), 0, nil
+}
+
 // GetByID returns the fixture configuration without changing its stored values.
 func (r pricingRepository) GetByID(context.Context, int64) (*routing.PricingConfig, error) {
 	return r.config, nil
@@ -169,7 +177,7 @@ func TestMCPMetadataAcrossHandlers(t *testing.T) {
 		digest: identity.MCPTokenDigest(credential),
 	}
 	tokens := identity.NewMCPTokenService(repository, userReader{}, nil)
-	handler := mcphttp.NewHandler(tokens, nil, nil, userReader{}, nil, mcphttp.Options{})
+	handler := mcphttp.NewHandler(tokens, nil, nil, userReader{}, nil, mcphttp.Options{Limiter: allowAllLimiter{}})
 	router := gin.New()
 	admin := identityhttp.MCPAdminAuth(tokens, func(c *gin.Context) { c.AbortWithStatus(http.StatusUnauthorized) })
 	group := router.Group("/api/v1/admin", admin)
@@ -394,7 +402,7 @@ func TestMCPResponseDTOSensitiveKeysClassified(t *testing.T) {
 		digest: identity.MCPTokenDigest(credential),
 	}
 	tokens := identity.NewMCPTokenService(repository, userReader{}, nil)
-	handler := mcphttp.NewHandler(tokens, nil, nil, userReader{}, nil, mcphttp.Options{})
+	handler := mcphttp.NewHandler(tokens, nil, nil, userReader{}, nil, mcphttp.Options{Limiter: allowAllLimiter{}})
 	router := gin.New()
 	admin := identityhttp.MCPAdminAuth(tokens, func(c *gin.Context) { c.AbortWithStatus(http.StatusUnauthorized) })
 	group := router.Group("/api/v1/admin", admin)

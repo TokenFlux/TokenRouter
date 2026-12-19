@@ -2,9 +2,11 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -15,6 +17,12 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/crypto"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
+
+// countingMCPSettingsFixture counts GetValue calls forwarded to mcpSettingsFixture.
+type countingMCPSettingsFixture struct {
+	*mcpSettingsFixture
+	reads atomic.Int64 // number of GetValue invocations
+}
 
 // mcp_test.go verifies browser-origin admission and durable MCP artifact encryption.
 // The tests check that backend restarts can decrypt surviving files and configured
@@ -70,4 +78,44 @@ func TestMCPBrowserOriginUsesFrontendURL(t *testing.T) {
 	router.ServeHTTP(response, request)
 	require.Equal(t, http.StatusUnauthorized, response.Code)
 	require.Contains(t, response.Header().Get("WWW-Authenticate"), "https://frontend.example/.well-known/oauth-protected-resource/mcp")
+}
+
+// GetValue increments the read counter and delegates to the embedded fixture.
+func (s *countingMCPSettingsFixture) GetValue(ctx context.Context, key string) (string, error) {
+	s.reads.Add(1)
+	return s.mcpSettingsFixture.GetValue(ctx, key)
+}
+
+// TestMCPBrowserOriginCachesAndInvalidatesOnUpdate verifies that repeated
+// browser-origin checks reuse the short-TTL cache and invalidate immediately
+// when the settings store publishes an update.
+func TestMCPBrowserOriginCachesAndInvalidatesOnUpdate(t *testing.T) {
+	base := &mcpSettingsFixture{values: map[string]string{"frontend_url": "https://first.example"}}
+	repo := &countingMCPSettingsFixture{mcpSettingsFixture: base}
+	store := settings.New(repo)
+	cfg := &config.Config{MCPOAuthSigningSecret: strings.Repeat("ab", 32)}
+	oauth := identityprovider.NewMCPOAuthServer(nil, nil, &mcpOAuthFrontend{store: store}, bytes.Repeat([]byte{4}, 32))
+	handler, err := provideMCPHTTP(oauth, nil, nil, nil, nil, nil, nil, store, cfg)
+	require.NoError(t, err)
+	router := gin.New()
+	require.NoError(t, handler.Mount(router, func(c *gin.Context) { c.Next() }, func(c *gin.Context) { c.Next() }))
+
+	send := func(origin string) int {
+		req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+		req.Header.Set("Origin", origin)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	require.Equal(t, http.StatusForbidden, send("https://unknown.example"))
+	readsAfterFirst := repo.reads.Load()
+	require.Positive(t, readsAfterFirst)
+	require.Equal(t, http.StatusForbidden, send("https://unknown.example"))
+	require.Equal(t, readsAfterFirst, repo.reads.Load(), "second origin check should hit TTL cache")
+
+	base.values["frontend_url"] = "https://second.example"
+	store.NotifyUpdated()
+	require.Equal(t, http.StatusUnauthorized, send("https://second.example"))
+	require.Greater(t, repo.reads.Load(), readsAfterFirst, "store update should invalidate origin cache")
 }

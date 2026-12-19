@@ -6,10 +6,12 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 
@@ -21,6 +23,7 @@ import (
 	redisinfra "github.com/TokenFlux/TokenRouter/internal/infra/redis"
 	mcphttp "github.com/TokenFlux/TokenRouter/internal/mcp/httpapi"
 	mcpredis "github.com/TokenFlux/TokenRouter/internal/mcp/rediscache"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/querycache"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 	"github.com/TokenFlux/TokenRouter/internal/site"
 )
@@ -52,22 +55,55 @@ func provideMCPHTTP(oauth *identityprovider.MCPOAuthServer, tokens *identity.MCP
 	if err != nil {
 		return nil, err
 	}
-	origins := func(ctx context.Context) []string {
-		allowed := slices.Clone(cfg.Security.CORS.AllowedOrigins)
-		if status, err := oauth.Status(ctx); err == nil && status.Issuer != "" {
-			allowed = append(allowed, status.Issuer)
+	const (
+		originCacheKey = "origins"
+		originCacheTTL = 15 * time.Second
+	)
+	originCache := querycache.NewTTLMap[[]string](originCacheTTL)
+	if store != nil {
+		store.Subscribe(func() { originCache.Delete(originCacheKey) })
+	}
+	appendOrigin := func(allowed []string, raw string) []string {
+		parsed, parseErr := url.Parse(strings.TrimSpace(raw))
+		if parseErr != nil || parsed.Host == "" || parsed.User != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") {
+			return allowed
 		}
-		for _, key := range []string{"api_base_url", "frontend_url"} {
-			value, err := store.GetValue(ctx, key)
-			if err != nil {
+		origin := parsed.Scheme + "://" + parsed.Host
+		if slices.Contains(allowed, origin) {
+			return allowed
+		}
+		return append(allowed, origin)
+	}
+	origins := func(ctx context.Context) []string {
+		if cached, ok := originCache.Get(originCacheKey); ok {
+			return slices.Clone(cached)
+		}
+		allowed := slices.Clone(cfg.Security.CORS.AllowedOrigins)
+		cacheable := true
+		if oauth != nil {
+			status, statusErr := oauth.Status(ctx)
+			if statusErr == nil && status.Issuer != "" {
+				allowed = appendOrigin(allowed, status.Issuer)
+			} else if statusErr != nil {
+				cacheable = false
+			}
+		}
+		if store != nil {
+			if value, readErr := store.GetValue(ctx, "api_base_url"); readErr == nil {
+				allowed = appendOrigin(allowed, value)
+			} else if !errors.Is(readErr, settings.ErrSettingNotFound) {
 				// Missing public URL configuration grants no extra browser origin;
-				// native MCP clients without Origin still authenticate normally with their dedicated token.
-				continue
+				// skip caching on transient storage errors so recovery is immediate.
+				cacheable = false
 			}
-			parsed, err := url.Parse(strings.TrimSpace(value))
-			if err == nil && parsed.Host != "" && parsed.User == nil && (parsed.Scheme == "https" || parsed.Scheme == "http") {
-				allowed = append(allowed, parsed.Scheme+"://"+parsed.Host)
+			if frontendURL, readErr := site.ReadFrontendURLStrict(ctx, store, func() string { return cfg.Site.FrontendURL }); readErr == nil {
+				allowed = appendOrigin(allowed, frontendURL)
+			} else {
+				cacheable = false
 			}
+		}
+		if cacheable {
+			originCache.SetDefault(originCacheKey, slices.Clone(allowed))
 		}
 		return allowed
 	}

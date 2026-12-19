@@ -278,7 +278,8 @@ func (h *Handler) request(ctx context.Context, token *identity.MCPToken, operati
 	for name, value := range input.Query {
 		query.Set(name, value)
 	}
-	dispatch := authctx.MCPDispatch{TokenID: token.ID, Source: token.Source, Credential: token.Credential, OperationID: operation.ID, Method: target.Method, Route: target.Path}
+	caller, hasCaller := ctx.Value(requestIdentityKey{}).(requestIdentity)
+	dispatch := authctx.MCPDispatch{TokenID: token.ID, Source: token.Source, Credential: token.Credential, OperationID: operation.ID, Method: target.Method, Route: target.Path, ClientIP: caller.ClientIP}
 	dispatch.ConfirmationSkipped = operation.Sensitive && token.SkipBrowserConfirmation && approval == nil
 	if dispatch.ConfirmationSkipped {
 		// Bind direct execution to the opt-in version just observed, so disabling
@@ -289,6 +290,13 @@ func (h *Handler) request(ctx context.Context, token *identity.MCPToken, operati
 		dispatch.SessionID = approval.SessionID
 		dispatch.TokenVersion = approval.TokenVersion
 	}
+	if hasCaller && caller.ClientIP != "" {
+		if existing := identity.SessionBindingFromContext(ctx); existing == nil || strings.TrimSpace(existing.IP) == "" {
+			// Leave UserAgent empty so SessionBindingContext on the inner dispatch
+			// normalizes the forwarded header without bypassing the byte cap.
+			ctx = identity.WithSessionBinding(ctx, &identity.SessionBinding{IP: caller.ClientIP})
+		}
+	}
 	ctx = authctx.WithMCPDispatch(ctx, dispatch)
 	request, err := http.NewRequestWithContext(ctx, target.Method, strings.Join(segments, "/")+"?"+query.Encode(), bytes.NewReader(input.Body))
 	if err != nil {
@@ -298,9 +306,12 @@ func (h *Handler) request(ctx context.Context, token *identity.MCPToken, operati
 	if input.IdempotencyKey != "" {
 		request.Header.Set("Idempotency-Key", input.IdempotencyKey)
 	}
-	if caller, ok := ctx.Value(requestIdentityKey{}).(requestIdentity); ok {
+	if hasCaller {
 		request.RemoteAddr = caller.RemoteAddr
 		request.Header.Set("User-Agent", caller.UserAgent)
+		if caller.RequestID != "" {
+			request.Header.Set("X-Request-ID", caller.RequestID)
+		}
 	}
 	return request, nil
 }

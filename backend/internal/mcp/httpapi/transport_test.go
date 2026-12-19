@@ -86,6 +86,22 @@ type conditionalUsers struct {
 	writes                          *atomic.Int64 // borrowed successful mutation counter
 }
 
+// recordingLimiter admits every request and optionally records the last key passed.
+type recordingLimiter struct {
+	mu      sync.Mutex // guards lastKey
+	lastKey string     // most recent admission bucket key
+}
+
+// Allow always permits the request and records key for assertions.
+func (l *recordingLimiter) Allow(_ context.Context, key string, limit int, _ time.Duration) (bool, int64, time.Duration, error) {
+	if l != nil {
+		l.mu.Lock()
+		l.lastKey = key
+		l.mu.Unlock()
+	}
+	return true, int64(limit), 0, nil
+}
+
 // Create stores the issued digest and fills the fixture's generated identity.
 func (f *tokenFixture) Create(_ context.Context, token *identity.MCPToken, digest, sealed string) error {
 	f.mu.Lock()
@@ -175,7 +191,7 @@ func newMCPFixture(t *testing.T) *mcpFixture {
 	cipher, err := crypto.NewAESEncryptor(bytes.Repeat([]byte{1}, 32))
 	require.NoError(t, err)
 	tokens := identity.NewMCPTokenService(fixture.repo, fixture.accounts, cipher)
-	fixture.handler = NewHandler(tokens, mcpredis.NewState(redisClient, cipher), fixture.grants, fixture.accounts, fixture.grants, Options{Origins: func(context.Context) []string { return []string{"https://management.example"} }})
+	fixture.handler = NewHandler(tokens, mcpredis.NewState(redisClient, cipher), fixture.grants, fixture.accounts, fixture.grants, Options{Origins: func(context.Context) []string { return []string{"https://management.example"} }, Limiter: &recordingLimiter{}})
 	router := gin.New()
 	normal := func(c *gin.Context) {
 		id := int64(1)
@@ -885,4 +901,41 @@ func TestResultParsingRequiresOneCompleteJSONValue(t *testing.T) {
 	result = f.handler.streamResult(f.token, &adminapi.Operation{TerminalEvent: "done"}, []byte("data: {\"type\":\"done\",\"success\":true}{}\n\n"), "fixture")
 	require.True(t, result.IsError)
 	require.Equal(t, "outcome_unknown", jsonTestValue[map[string]any](t, result.StructuredContent)["status"])
+}
+
+// TestServeMCPFailsClosedWhenLimiterNil checks that authenticated /mcp requests
+// return 503 Service Unavailable when no RequestLimiter is configured.
+func TestServeMCPFailsClosedWhenLimiterNil(t *testing.T) {
+	f := newMCPFixture(t)
+	f.handler.options.Limiter = nil
+	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{}`))
+	req.Header.Set("Authorization", "Bearer "+f.credential)
+	rec := httptest.NewRecorder()
+	f.handler.serveMCP(rec, req)
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+}
+
+// TestInternalRequestPropagatesClientIPAndRequestID verifies that internal MCP
+// dispatch preserves the caller's resolved security client IP (both in
+// MCPDispatch and SessionBinding) and forwards X-Request-ID.
+func TestInternalRequestPropagatesClientIPAndRequestID(t *testing.T) {
+	f := newMCPFixture(t)
+	ctx := context.WithValue(t.Context(), requestIdentityKey{}, requestIdentity{
+		TokenID:    f.token.ID,
+		Source:     f.token.Source,
+		RemoteAddr: "10.0.0.1:1234",
+		ClientIP:   "203.0.113.42",
+		RequestID:  "req-parent-123",
+		UserAgent:  "mcp-client/1.0",
+	})
+	op := &adminapi.Operation{ID: "fixture.get", Method: http.MethodGet, Path: "/api/v1/admin/fixture/:id", ReadOnly: true}
+	req, err := f.handler.request(ctx, f.token, op, op, control.Call{Path: map[string]string{"id": "1"}}, nil)
+	require.NoError(t, err)
+	require.Equal(t, "req-parent-123", req.Header.Get("X-Request-ID"))
+	dispatch, ok := authctx.GetMCPDispatch(req.Context())
+	require.True(t, ok)
+	require.Equal(t, "203.0.113.42", dispatch.ClientIP)
+	binding := identity.SessionBindingFromContext(req.Context())
+	require.NotNil(t, binding)
+	require.Equal(t, "203.0.113.42", binding.IP)
 }

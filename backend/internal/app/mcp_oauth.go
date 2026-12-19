@@ -4,10 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/app/lifecycle"
@@ -16,6 +14,7 @@ import (
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
 	identityprovider "github.com/TokenFlux/TokenRouter/internal/identity/provider"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
+	"github.com/TokenFlux/TokenRouter/internal/site"
 )
 
 // mcp_oauth.go assembles the OAuth protocol service and expired-state cleanup.
@@ -98,12 +97,5 @@ func provideMCPOAuth(db *sql.DB, users *identity.UserService, cfg *config.Config
 // A missing or blank setting uses the deployment frontend URL. Storage failures
 // remain errors so OAuth cannot switch origins during a transient database failure.
 func (s *mcpOAuthFrontend) FrontendURL(ctx context.Context) (string, error) {
-	value, err := s.store.GetValue(ctx, "frontend_url")
-	if err != nil && !errors.Is(err, settings.ErrSettingNotFound) {
-		return "", err
-	}
-	if value = strings.TrimSpace(value); value != "" {
-		return value, nil
-	}
-	return s.frontendURL, nil
+	return site.ReadFrontendURLStrict(ctx, s.store, func() string { return s.frontendURL })
 }
