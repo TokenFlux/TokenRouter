@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -624,4 +625,53 @@ func TestEvaluateProviderSchedulingThreshold_GrokUsesOnlyHeaderQuotaWindow(t *te
 	require.Equal(t, "quota", decision.Window)
 	require.NotNil(t, decision.Until)
 	require.True(t, headerUntil.Equal(*decision.Until))
+}
+
+// TestParseSchedulingRatioAndPercent_ConsistentAcrossTypes verifies that ratio
+// parsing always treats 1 as 100% and percent parsing always treats 1 as 1%,
+// regardless of whether the value arrives as float, int, json.Number, or string.
+func TestParseSchedulingRatioAndPercent_ConsistentAcrossTypes(t *testing.T) {
+	t.Parallel()
+
+	for _, raw := range []any{float64(1), float32(1), int(1), int64(1), json.Number("1"), json.Number("1.0"), "1", " 1.0 "} {
+		require.InDelta(t, 100.0, parseSchedulingRatioAsPercent(raw), 1e-9, "ratio raw=%T(%v)", raw, raw)
+		require.InDelta(t, 1.0, parseSchedulingPercent(raw), 1e-9, "percent raw=%T(%v)", raw, raw)
+	}
+	for _, raw := range []any{float64(0.92), json.Number("0.92"), "0.92"} {
+		require.InDelta(t, 92.0, parseSchedulingRatioAsPercent(raw), 1e-9, "ratio raw=%T(%v)", raw, raw)
+	}
+	for _, raw := range []any{nil, "", "not-a-number", true} {
+		require.Zero(t, parseSchedulingRatioAsPercent(raw), "ratio raw=%T(%v)", raw, raw)
+		require.Zero(t, parseSchedulingPercent(raw), "percent raw=%T(%v)", raw, raw)
+	}
+}
+
+// TestEvaluateProviderSchedulingThreshold_OpenAIUsesResetAfterSecondsFallback
+// verifies that openAIThresholdCandidate derives a reset deadline from
+// codex_<window>_reset_after_seconds anchored to codex_usage_updated_at when
+// codex_<window>_reset_at is absent.
+func TestEvaluateProviderSchedulingThreshold_OpenAIUsesResetAfterSecondsFallback(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 6, 3, 12, 0, 0, 0, time.UTC)
+	updatedAt := now.Add(-10 * time.Minute)
+	wantUntil := updatedAt.Add(3600 * time.Second)
+	provider := &Record{
+		Platform: PlatformOpenAI,
+		Extra: map[string]any{
+			"codex_usage_updated_at":       updatedAt.Format(time.RFC3339),
+			"codex_5h_used_percent":        95,
+			"codex_5h_reset_after_seconds": 3600,
+		},
+	}
+
+	decision := EvaluateProviderSchedulingThreshold(provider, map[string]int{PlatformOpenAI: 90}, now)
+	require.True(t, decision.ShouldPause)
+	require.Equal(t, "5h", decision.Window)
+	require.NotNil(t, decision.Until)
+	require.True(t, wantUntil.Equal(*decision.Until))
+
+	provider.Extra["codex_5h_reset_after_seconds"] = 300
+	decision = EvaluateProviderSchedulingThreshold(provider, map[string]int{PlatformOpenAI: 90}, now)
+	require.False(t, decision.ShouldPause)
 }

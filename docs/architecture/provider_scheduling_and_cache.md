@@ -206,7 +206,7 @@ Codex 自动审查请求与父线程的关联，仅在同时满足三项条件�
 | `openai` | 100 | 读身份匹配、未重置、未超陈旧期限的 Codex 5h 和 7d 窗口；`codex_*_used_percent` 按 0-100 百分数解释（`1.0` = 1%）；历史快照缺 `codex_usage_updated_at` 或无法解析时按 fail-closed 生效 |
 | `anthropic` | 100 | `utilization` 字段（0-1 比例）换算成百分比 |
 | `grok` | 100 | 仅读响应头滚动 quota 窗口，官方 7d/30d 账单周期不参与 |
-| `kimi`、`zhipu` | 省略且无提供商覆盖时跳过 | 读 Coding Plan 统一用量快照 `limits` 中的百分比与重置时间 |
+| `kimi`、`zhipu`、`minimax` | 省略且无提供商覆盖时跳过 | 读 Coding Plan 统一用量快照 `limits` 中的百分比与重置时间 |
 | `gemini`、`kiro`、`antigravity` | 不参与 | 即使存在观测字段也不执行此门禁 |
 
 触发与缓存行为：

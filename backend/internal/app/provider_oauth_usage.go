@@ -119,7 +119,7 @@ func provideOAuthUsageCore(store *providerpostgres.ProviderStore, usageStore *us
 		},
 		OpenAIQuotaPause: func(ctx context.Context, value *provider.Record, info *provider.UsageInfo) {
 			if value != nil && info != nil && value.IsOpenAI() {
-				info.QuotaAutoPaused, _ = provider.EvaluateQuotaAutoPause(value.Platform, value.Extra, settings.GetOpenAIQuotaAutoPauseSettings(ctx), time.Now())
+				info.QuotaAutoPaused, _ = provider.EvaluateQuotaAutoPauseForRecord(value, settings.GetOpenAIQuotaAutoPauseSettings(ctx), time.Now())
 			}
 		},
 		Antigravity: provider.AntigravityUsageOptions{

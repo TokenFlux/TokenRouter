@@ -142,6 +142,6 @@ func (s *RuntimeStatusReader) applyQuotaAutoPauseState(ctx context.Context, v *R
 		if s.options.QuotaSettings != nil {
 			settings = s.options.QuotaSettings(ctx)
 		}
-		v.QuotaAutoPaused, _ = EvaluateQuotaAutoPause(v.Platform, v.Extra, settings, s.options.Now())
+		v.QuotaAutoPaused, _ = EvaluateQuotaAutoPauseForRecord(v, settings, s.options.Now())
 	}
 }

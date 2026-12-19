@@ -2,7 +2,6 @@ package provider
 
 import (
 	"encoding/json"
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -11,18 +10,20 @@ import (
 // quota_auto_pause.go evaluates OpenAI quota pauses from configured thresholds
 // and observed Codex windows.
 // OpenAI quota pauses compare Codex window percentages with provider-specific
-// ratios or inherited defaults. Each window can be disabled independently,
-// and a positive five-hour match takes precedence over a seven-day match. A
-// reached reset or an observation at least two hours old removes that window
-// from the pause decision.
+// ratios or inherited defaults using the same window candidate, reset,
+// staleness, and OAuth snapshot-identity helpers as
+// EvaluateProviderSchedulingThreshold. Each window can be disabled
+// independently, and a positive five-hour match takes precedence over a
+// seven-day match. A reached reset or an observation at least two hours old
+// removes that window from the pause decision.
 //
 // Stored Extra values can arrive as native numbers, JSON numbers, or strings.
-// These readers retain the supported numeric value before applying scale and
-// threshold rules. Ordered clamping bounds ordinary values but leaves NaN
-// unchanged, so callers cannot treat parsing success as finite-value
-// validation. Missing or malformed observation times do not establish
-// staleness; absolute reset times take precedence over relative seconds
-// anchored to the observation time.
+// parseProviderExtraNumber parses the supported numeric value without guessing
+// scale so callers apply explicit ratio or percentage semantics. Ordered
+// clamping bounds ordinary values but leaves NaN unchanged, so callers cannot
+// treat parsing success as finite-value validation. Missing or malformed
+// observation times do not establish staleness; absolute reset times take
+// precedence over relative seconds anchored to the observation time.
 
 // CodexAutoPauseStaleAfter sets the observation-age cutoff beyond which quota
 // usage no longer contributes to automatic provider pauses.
@@ -102,6 +103,33 @@ func ResolveProviderExtraBool(extra map[string]any, key string) bool {
 	return false
 }
 
+// parseProviderExtraNumber parses a single supported Extra numeric value
+// without applying scale or finite-value validation. Supported strings are
+// trimmed; nil, unsupported, and unparseable values return false.
+func parseProviderExtraNumber(value any) (float64, bool) {
+	switch v := value.(type) {
+	case float64:
+		return v, true
+	case float32:
+		return float64(v), true
+	case int:
+		return float64(v), true
+	case int64:
+		return float64(v), true
+	case json.Number:
+		parsed, err := v.Float64()
+		if err == nil {
+			return parsed, true
+		}
+	case string:
+		parsed, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+		if err == nil {
+			return parsed, true
+		}
+	}
+	return 0, false
+}
+
 // ResolveProviderExtraNumber returns the first successfully read numeric
 // value in key order. Missing, nil, unsupported, and unparseable entries
 // leave later keys eligible; supported strings are trimmed, and parsing
@@ -115,59 +143,26 @@ func ResolveProviderExtraNumber(extra map[string]any, keys ...string) (float64, 
 		if !ok || value == nil {
 			continue
 		}
-		switch v := value.(type) {
-		case float64:
-			return v, true
-		case float32:
-			return float64(v), true
-		case int:
-			return float64(v), true
-		case int64:
-			return float64(v), true
-		case json.Number:
-			// Parsing failure leaves later aliases eligible, so one unusable numeric
-			// representation does not hide another supplied threshold.
-			parsed, err := v.Float64()
-			if err == nil {
-				return parsed, true
-			}
-		case string:
-			// A malformed string leaves subsequent aliases eligible under the same
-			// first-usable-value rule used for the other numeric inputs.
-			parsed, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
-			if err == nil {
-				return parsed, true
-			}
+		// Unusable representations leave subsequent alias keys eligible under one
+		// first-usable-value rule across native numbers, json.Number, and strings.
+		if parsed, ok := parseProviderExtraNumber(value); ok {
+			return parsed, true
 		}
 	}
 	return 0, false
 }
 
 // ResolveOpenAIQuotaUtilization returns a Codex window ratio when its
-// percentage survives the reset and observation-age checks. Missing or
-// nonpositive percentages return false, as do reached resets and observations
-// classified as stale by the shared helpers.
-//
-// The same positive usage can therefore stop contributing after its reset or
-// the staleness cutoff. Missing observation times leave the age check
-// undecided, so reset handling still determines eligibility. Parsing retains
-// nonfinite values; EvaluateQuotaAutoPause's later ratio comparison decides
-// whether the returned value reaches a positive threshold.
+// percentage survives the shared candidate, reset, and observation-age checks.
+// Missing or nonpositive percentages return false, as do reached resets and
+// observations classified as stale by the shared helpers.
 func ResolveOpenAIQuotaUtilization(extra map[string]any, window string, now time.Time) (float64, bool) {
-	usedPercent := ReadOpenAIQuotaUsedPercent(extra, window)
-	if usedPercent <= 0 {
-		return 0, false
-	}
-	if OpenAIQuotaWindowReset(extra, window, now) {
-		return 0, false
-	}
-	// Ignore a known-old observation so the threshold cannot exclude a provider
-	// using usage sampled at least two hours before this check.
-	if OpenAICodexSnapshotStaleForPause(extra, now) {
+	candidate := openAIThresholdCandidate(extra, window, now)
+	if candidate == nil || candidate.UsedPercent <= 0 {
 		return 0, false
 	}
 	// Codex stores percentage points; pause thresholds use fractional ratios.
-	return usedPercent / 100, true
+	return candidate.UsedPercent / 100, true
 }
 
 // OpenAICodexSnapshotStaleForPause reports whether a parsed observation time
@@ -183,48 +178,48 @@ func OpenAICodexSnapshotStaleForPause(extra map[string]any, now time.Time) bool 
 	}
 	// An unparseable observation supplies no age evidence, so this helper leaves
 	// quota enforcement eligible instead of classifying the snapshot stale.
-	updatedAt, err := ParseUsageTime(fmt.Sprint(updatedRaw))
-	if err != nil {
+	updatedAt := parseSchedulingResetAt(updatedRaw)
+	if updatedAt == nil {
 		return false
 	}
-	return now.Sub(updatedAt) >= CodexAutoPauseStaleAfter
+	return now.Sub(*updatedAt) >= CodexAutoPauseStaleAfter
 }
 
-// OpenAIQuotaWindowReset reports whether the selected window's reset has been
-// reached. A parsable absolute reset wins immediately, including a future
-// reset; otherwise positive relative seconds are added to a parsed
-// observation time or to now when that time is unavailable.
-//
-// Callers supply seconds whose duration conversion fits. With a representable
-// positive duration, the fallback to now keeps relative-only data future for
-// this check. Nonpositive relative seconds provide no reset. This precedence
-// lets an available absolute representation decide before a relative one is
-// considered.
-func OpenAIQuotaWindowReset(extra map[string]any, window string, now time.Time) bool {
+// resolveOpenAIQuotaResetAt returns the selected Codex window's reset deadline.
+// A parseable absolute codex_<window>_reset_at timestamp wins over positive
+// relative codex_<window>_reset_after_seconds, which are anchored to a parsed
+// codex_usage_updated_at timestamp or to now when unavailable.
+func resolveOpenAIQuotaResetAt(extra map[string]any, window string, now time.Time) *time.Time {
 	if len(extra) == 0 {
-		return false
+		return nil
 	}
 	if resetAtRaw, ok := extra["codex_"+window+"_reset_at"]; ok {
-		// A usable absolute deadline decides this check immediately. Failed parsing
-		// leaves relative seconds available to describe the same window.
-		if resetAt, err := ParseUsageTime(fmt.Sprint(resetAtRaw)); err == nil {
-			return !now.Before(resetAt)
+		// A usable absolute deadline decides immediately; failed parsing leaves
+		// relative seconds available to describe the same window.
+		if resetAt := parseSchedulingResetAt(resetAtRaw); resetAt != nil {
+			return resetAt
 		}
 	}
 	resetAfter := ParseExtraInt(extra["codex_"+window+"_reset_after_seconds"])
 	if resetAfter <= 0 {
-		return false
+		return nil
 	}
 	base := now
 	if updatedRaw, ok := extra["codex_usage_updated_at"]; ok {
-		if updatedAt, err := ParseUsageTime(fmt.Sprint(updatedRaw)); err == nil {
-			base = updatedAt
+		if updatedAt := parseSchedulingResetAt(updatedRaw); updatedAt != nil {
+			base = *updatedAt
 		}
 	}
-	// Relative seconds need an observation anchor to become an elapsed deadline.
-	// A representable positive duration stays future when based on now.
 	resetAt := base.Add(time.Duration(resetAfter) * time.Second)
-	return !now.Before(resetAt)
+	return &resetAt
+}
+
+// OpenAIQuotaWindowReset reports whether the selected window's reset has been
+// reached. Absolute reset timestamps take precedence over positive relative
+// seconds anchored to the observation time or to now when absent.
+func OpenAIQuotaWindowReset(extra map[string]any, window string, now time.Time) bool {
+	resetAt := resolveOpenAIQuotaResetAt(extra, window, now)
+	return resetAt != nil && !now.Before(*resetAt)
 }
 
 // ReadOpenAIQuotaUsedPercent reads the selected Codex window in percentage
@@ -268,10 +263,23 @@ func ResolveQuotaAutoPauseThresholds(extra map[string]any, settings QuotaAutoPau
 	return threshold5h, threshold7d
 }
 
+// EvaluateQuotaAutoPauseForRecord verifies OpenAI OAuth Codex snapshot
+// identity before delegating to EvaluateQuotaAutoPause. Callers holding a
+// Record should prefer this entry point so stale Codex usage left behind after
+// rebinding an OAuth account cannot pause the newly authorized account.
+func EvaluateQuotaAutoPauseForRecord(provider *Record, settings QuotaAutoPauseSettings, now time.Time) (bool, QuotaAutoPauseDecision) {
+	if provider == nil || !openAICodexSnapshotIdentityTrusted(provider) {
+		return false, QuotaAutoPauseDecision{}
+	}
+	return EvaluateQuotaAutoPause(provider.Platform, provider.Extra, settings, now)
+}
+
 // EvaluateQuotaAutoPause returns the first enabled OpenAI window whose usable
 // ratio reaches its effective threshold. Other platforms return no decision,
 // and each window's disable flag overrides both its provider ratio and
-// inherited default.
+// inherited default. Callers without provider credentials use this helper;
+// callers with a Record should use EvaluateQuotaAutoPauseForRecord so OAuth
+// snapshot identity is checked first.
 //
 // The five-hour window is checked before the seven-day window; their ordering
 // determines the reported decision when both qualify. Nonpositive thresholds

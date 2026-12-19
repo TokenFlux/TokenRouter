@@ -160,7 +160,7 @@ func evaluateOpenAIQuotaPause(ctx context.Context, v *ExecutionProvider, now tim
 	if v == nil {
 		return false, providercore.QuotaAutoPauseDecision{}
 	}
-	return providercore.EvaluateQuotaAutoPause(v.Record.Platform, v.Record.Extra, QuotaAutoPauseSettings(ctx), now)
+	return providercore.EvaluateQuotaAutoPauseForRecord(&v.Record, QuotaAutoPauseSettings(ctx), now)
 }
 
 // WithQuotaAutoPauseSettings stores global five-hour and seven-day thresholds
