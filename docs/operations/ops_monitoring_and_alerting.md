@@ -5,7 +5,7 @@
 ## 章节导航
 
 - [信号流水线](#ops_signal_pipeline)：指标、错误与系统日志的采集与退避规则。
-- [实时与历史查询](#实时与历史查询)：dashboard、错误详情与 QPS WebSocket 的查询口径。
+- [实时与历史查询](#实时与历史查询)：dashboard、错误详情与实时流量接口的查询口径。
 - [流量速率](#traffic_rates)：QPS/TPS 的窗口、峰值、趋势与降级规则。
 - [告警评估](#告警评估)：告警规则、静默与通知投递边界。
 - [计划报告](#计划报告)：日报、周报、Cron 防重与生命周期。
@@ -26,7 +26,7 @@
 
 - 时间窗口：概览、错误列表和请求明细弹窗共用当前时间范围；自定义范围使用半开区间 `[start_time, end_time)`，缺任一端时回退 `1h`（不向后端传字面量 `custom`）。
 - 错误详情口径：摘要优先取上游错误消息，HTML 或无消息 JSON 仅标明格式；相同原始响应合并并保留来源标签；关联上游尝试按时间升序分页返回，支持单页独立重试。
-- QPS WebSocket：仅作短窗口实时展示（需管理员鉴权，非长期审计数据源），按需采样并在空闲 30 秒后停止；HTTP 适配层校验 Origin、可信代理、关闭码与写超时。
+- 实时流量查询：仅作短窗口实时展示（需管理员鉴权，非长期审计数据源），经 `GET /api/v1/admin/ops/realtime-traffic` 提供；原 `GET /api/v1/admin/ops/ws/qps` WebSocket 端点已下线。
 - 平台与历史口径：实时分组指标汇总组内符合筛选的提供商（单提供商可计入多分组），不返回分组平台；历史记录读取保存时的平台快照，未选定提供商归为 `unknown`。历史 dashboard 按配置走预聚合或原始表，覆盖不足自动回退原始表，详见[使用记录与运维预聚合](pre_aggregation.md)。
 - 面板为空排查：依次区分 monitoring 关闭、筛选条件、采集丢弃、聚合覆盖不足、查询超时与真实无流量。
 
@@ -67,7 +67,7 @@
 - 调度与防重：支持日报、周报、错误摘要与提供商健康报告，使用应用配置时区的 5 字段分钟级 Cron，通过 Redis 任务锁与 last-run key 防重发。
 - 配置校验：收件人、启用项与阈值存数据库运行设置，严格校验结构字段（旧 `report.account_health_*` 返回 400，须使用 `report.provider_health_*`）。
 - 边界与职责：Ops 负责业务触发与变量组装，模板与 SMTP 投递归[通知与邮件投递](../domains/notification_delivery.md)（投递失败不回滚业务）；报告仅作观测摘要，不作计费、赔付或自动恢复依据。
-- 停机排空：停止时等待在途采样、聚合与 cron（含 Reload 遗留任务）结束，受总关闭预算约束（见[启动与关闭](../architecture/system_architecture.md#startup_and_shutdown)）。
+- 停机排空：Ops 周期服务统一通过 `Start(ctx)`/`Stop(ctx)` 传播取消，停止时先取消在途任务再受停机上下文上限等待退出（见[启动与关闭](../architecture/system_architecture.md#startup_and_shutdown)）。
 
 ## 健康与失效
 

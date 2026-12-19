@@ -443,6 +443,4 @@ transport http {
 curl --http2-prior-knowledge -I http://localhost:8080/health
 # HTTP/1.1 回退
 curl --http1.1 -I http://localhost:8080/health
-# WebSocket 回退验证（需要管理员 token）
-websocat -H="Sec-WebSocket-Protocol: tokenrouter-admin, jwt.<ADMIN_TOKEN>" ws://localhost:8080/api/v1/admin/ops/ws/qps
 ```
