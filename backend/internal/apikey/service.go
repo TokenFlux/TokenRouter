@@ -21,7 +21,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/ipmatch"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
-	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
@@ -68,34 +67,33 @@ const (
 // service callers to map validation, authorization, conflict and temporary
 // authentication failure.
 var (
-	ErrGroupNotAllowed                   = infraerrors.Forbidden("GROUP_NOT_ALLOWED", "user is not allowed to bind this group")
-	ErrGroupDisabledForUser              = infraerrors.Forbidden("GROUP_DISABLED_FOR_USER", "user is not allowed to use this public group")
-	ErrAPIKeyExists                      = infraerrors.Conflict("API_KEY_EXISTS", "api key already exists")
-	ErrAPIKeyRotationConflict            = infraerrors.Conflict("API_KEY_ROTATION_CONFLICT", "API key has changed; refresh and try again")
-	ErrAPIKeyLimitReached                = infraerrors.Conflict("API_KEY_LIMIT_REACHED", "api key limit reached")
-	ErrAPIKeyTooShort                    = infraerrors.BadRequest("API_KEY_TOO_SHORT", "api key must be at least 16 characters")
-	ErrAPIKeyInvalidChars                = infraerrors.BadRequest("API_KEY_INVALID_CHARS", "api key can only contain letters, numbers, underscores, and hyphens")
-	ErrAPIKeyLimitInvalid                = infraerrors.BadRequest("API_KEY_LIMIT_INVALID", "api key limits must be finite, non-negative, and less than 1000000000000")
-	ErrAPIKeyExpiryInvalid               = infraerrors.BadRequest("API_KEY_EXPIRY_INVALID", "expires_in_days must be greater than zero")
-	ErrAPIKeyRateLimited                 = infraerrors.TooManyRequests("API_KEY_RATE_LIMITED", "too many failed attempts, please try again later")
-	ErrAPIKeyAuthOverloaded              = infraerrors.ServiceUnavailable("API_KEY_AUTH_OVERLOADED", "api key authentication is temporarily overloaded")
-	ErrInvalidIPPattern                  = infraerrors.BadRequest("INVALID_IP_PATTERN", "invalid IP or CIDR pattern")
-	ErrInvalidAPIKeyFastModePolicy       = infraerrors.BadRequest("INVALID_API_KEY_FAST_MODE_POLICY", "invalid API key fast mode policy")
-	ErrInvalidAPIKeyBillingMode          = infraerrors.BadRequest("INVALID_API_KEY_BILLING_MODE", "invalid API key billing mode")
-	ErrPreferredSubscriptionRequired     = infraerrors.BadRequest("PREFERRED_SUBSCRIPTION_REQUIRED", "subscription billing mode requires a subscription")
-	ErrPreferredSubscriptionInvalid      = billing.ErrPreferredSubscriptionInvalid
-	ErrPreferredSubscriptionGroup        = billing.ErrPreferredSubscriptionGroup
-	ErrPreferredSubscriptionInsufficient = billing.ErrPreferredSubscriptionInsufficient
-	ErrCompositeKeyGroupsRequired        = infraerrors.BadRequest("COMPOSITE_KEY_GROUPS_REQUIRED", "composite api key requires at least one group")
-	ErrCompositeKeyTooManyGroups         = infraerrors.BadRequest("COMPOSITE_KEY_TOO_MANY_GROUPS", "composite api key supports at most 20 groups")
-	ErrCompositeKeyPrefixInvalid         = infraerrors.BadRequest("COMPOSITE_KEY_PREFIX_INVALID", "composite api key prefix is invalid")
-	ErrCompositeKeyPrefixDuplicate       = infraerrors.BadRequest("COMPOSITE_KEY_PREFIX_DUPLICATE", "composite api key prefixes must be unique")
-	ErrCompositeKeyGroupDuplicate        = infraerrors.BadRequest("COMPOSITE_KEY_GROUP_DUPLICATE", "composite api key groups must be unique")
-	ErrCompositeKeyGroupConflict         = infraerrors.BadRequest("COMPOSITE_KEY_GROUP_CONFLICT", "composite api key cannot use group_id")
-	ErrCompositeKeyTargetRequired        = infraerrors.BadRequest("COMPOSITE_KEY_TARGET_GROUP_REQUIRED", "converting a composite api key requires a target group")
-	ErrCompositeKeyPrefixRequired        = infraerrors.BadRequest("COMPOSITE_KEY_MODEL_PREFIX_REQUIRED", "composite api key model must use prefix/model_id")
-	ErrCompositeKeyPrefixNotFound        = infraerrors.BadRequest("COMPOSITE_KEY_PREFIX_NOT_FOUND", "composite api key model prefix was not found")
-	ErrCompositeKeyUnsupported           = infraerrors.BadRequest("COMPOSITE_KEY_ENDPOINT_UNSUPPORTED", "composite api key is not supported for this endpoint")
+	ErrGroupNotAllowed               = infraerrors.Forbidden("GROUP_NOT_ALLOWED", "user is not allowed to bind this group")
+	ErrGroupDisabledForUser          = infraerrors.Forbidden("GROUP_DISABLED_FOR_USER", "user is not allowed to use this public group")
+	ErrAPIKeyExists                  = infraerrors.Conflict("API_KEY_EXISTS", "api key already exists")
+	ErrAPIKeyRotationConflict        = infraerrors.Conflict("API_KEY_ROTATION_CONFLICT", "API key has changed; refresh and try again")
+	ErrAPIKeyLimitReached            = infraerrors.Conflict("API_KEY_LIMIT_REACHED", "api key limit reached")
+	ErrAPIKeyTooShort                = infraerrors.BadRequest("API_KEY_TOO_SHORT", "api key must be at least 16 characters")
+	ErrAPIKeyInvalidChars            = infraerrors.BadRequest("API_KEY_INVALID_CHARS", "api key can only contain letters, numbers, underscores, and hyphens")
+	ErrAPIKeyLimitInvalid            = infraerrors.BadRequest("API_KEY_LIMIT_INVALID", "api key limits must be finite, non-negative, and less than 1000000000000")
+	ErrAPIKeyExpiryInvalid           = infraerrors.BadRequest("API_KEY_EXPIRY_INVALID", "expires_in_days must be greater than zero")
+	ErrAPIKeyRateLimited             = infraerrors.TooManyRequests("API_KEY_RATE_LIMITED", "too many failed attempts, please try again later")
+	ErrAPIKeyAuthOverloaded          = infraerrors.ServiceUnavailable("API_KEY_AUTH_OVERLOADED", "api key authentication is temporarily overloaded")
+	ErrInvalidIPPattern              = infraerrors.BadRequest("INVALID_IP_PATTERN", "invalid IP or CIDR pattern")
+	ErrInvalidAPIKeyFastModePolicy   = infraerrors.BadRequest("INVALID_API_KEY_FAST_MODE_POLICY", "invalid API key fast mode policy")
+	ErrInvalidAPIKeyBillingMode      = infraerrors.BadRequest("INVALID_API_KEY_BILLING_MODE", "invalid API key billing mode")
+	ErrPreferredSubscriptionRequired = infraerrors.BadRequest("PREFERRED_SUBSCRIPTION_REQUIRED", "subscription billing mode requires a subscription")
+	ErrPreferredSubscriptionInvalid  = billing.ErrPreferredSubscriptionInvalid
+	ErrPreferredSubscriptionGroup    = billing.ErrPreferredSubscriptionGroup
+	ErrCompositeKeyGroupsRequired    = infraerrors.BadRequest("COMPOSITE_KEY_GROUPS_REQUIRED", "composite api key requires at least one group")
+	ErrCompositeKeyTooManyGroups     = infraerrors.BadRequest("COMPOSITE_KEY_TOO_MANY_GROUPS", "composite api key supports at most 20 groups")
+	ErrCompositeKeyPrefixInvalid     = infraerrors.BadRequest("COMPOSITE_KEY_PREFIX_INVALID", "composite api key prefix is invalid")
+	ErrCompositeKeyPrefixDuplicate   = infraerrors.BadRequest("COMPOSITE_KEY_PREFIX_DUPLICATE", "composite api key prefixes must be unique")
+	ErrCompositeKeyGroupDuplicate    = infraerrors.BadRequest("COMPOSITE_KEY_GROUP_DUPLICATE", "composite api key groups must be unique")
+	ErrCompositeKeyGroupConflict     = infraerrors.BadRequest("COMPOSITE_KEY_GROUP_CONFLICT", "composite api key cannot use group_id")
+	ErrCompositeKeyTargetRequired    = infraerrors.BadRequest("COMPOSITE_KEY_TARGET_GROUP_REQUIRED", "converting a composite api key requires a target group")
+	ErrCompositeKeyPrefixRequired    = infraerrors.BadRequest("COMPOSITE_KEY_MODEL_PREFIX_REQUIRED", "composite api key model must use prefix/model_id")
+	ErrCompositeKeyPrefixNotFound    = infraerrors.BadRequest("COMPOSITE_KEY_PREFIX_NOT_FOUND", "composite api key model prefix was not found")
+	ErrCompositeKeyUnsupported       = infraerrors.BadRequest("COMPOSITE_KEY_ENDPOINT_UNSUPPORTED", "composite api key is not supported for this endpoint")
 	// ErrAPIKeyExpired reports current timestamp expiration to spending admission
 	// callers before total-quota evaluation selects its separate rejection
 	// identity.
@@ -104,11 +102,6 @@ var (
 	// positive allowance checked during spending admission.
 	ErrAPIKeyQuotaExhausted = infraerrors.TooManyRequests("API_KEY_QUOTA_EXHAUSTED", "The API key quota has been exhausted.")
 
-	// Spending-window errors reuse billing identities so authentication and later
-	// funding admission can map the same exhausted-window response.
-	ErrAPIKeyRateLimit5hExceeded = billing.ErrAPIKeyRateLimit5hExceeded
-	ErrAPIKeyRateLimit1dExceeded = billing.ErrAPIKeyRateLimit1dExceeded
-	ErrAPIKeyRateLimit7dExceeded = billing.ErrAPIKeyRateLimit7dExceeded
 	// Team lifecycle errors distinguish the assigned member from the paying owner
 	// so authentication identifies which active-user requirement failed.
 	ErrTeamActorInactive        = infraerrors.Forbidden("TEAM_ACTOR_INACTIVE", "The member assigned to this team API key is inactive")
@@ -258,10 +251,6 @@ type APIKeyRepository interface {
 	// repository errors let it choose normal debounce versus failure backoff.
 	UpdateLastUsed(ctx context.Context, id int64, usedAt time.Time) error
 }
-
-// APIKeyRateLimitData is billing's stored spending counters and associated
-// window-start view.
-type APIKeyRateLimitData = billing.APIKeyRateLimitData
 
 // APIKeyCache stores optional creation counters, usage observations and shared
 // authentication entries.
@@ -468,11 +457,6 @@ type RateLimitCacheInvalidator interface {
 // APIKeyService validates Key configuration and coordinates authentication data
 // and runtime observations.
 type APIKeyService struct {
-	calendar timezone.Calendar // captured daily-counter calendar choice
-	// groupFastPolicy is installed during assembly and read during Key policy
-	// resolution. Callers finish callback configuration before concurrent requests
-	// use the service.
-	groupFastPolicy func(string, bool) string // optional group acceleration callback
 	// compileIPRules overrides ipmatch.CompileIPRules in package tests verifying
 	// single-pass per-request compilation; nil selects ipmatch.CompileIPRules.
 	compileIPRules func([]string) *ipmatch.CompiledIPRules // optional IP compiler hook
@@ -503,7 +487,7 @@ type APIKeyService struct {
 	rateLimitCacheInvalid RateLimitCacheInvalidator  // optional spending-cache reset dependency
 	concurrencyService    ConcurrencyReader          // optional live Key-count observation reader
 	teamRepo              TeamRepository             // optional current team context reader
-	// cfg is retained, while authCfg, calendar, lookup capacity and
+	// cfg is retained, while authCfg, lookup capacity and
 	// invalidAuthAbuse capture startup choices. Later clock, generation, team and
 	// group callback calls can still read cfg, whose mutation is unsynchronized.
 	cfg *Options // retained startup and callback Options
@@ -684,12 +668,7 @@ func NewAPIKeyService(
 	cache APIKeyCache,
 	cfg *Options,
 ) *APIKeyService {
-	calendar := timezone.NewCalendar(time.Local)
-	if cfg != nil {
-		calendar = timezone.NewCalendar(cfg.Calendar.Location())
-	}
 	svc := &APIKeyService{
-		calendar:          calendar,
 		apiKeyRepo:        apiKeyRepo,
 		userRepo:          userRepo,
 		groupRepo:         groupRepo,
@@ -2056,25 +2035,6 @@ func (s *APIKeyService) TouchLastUsed(ctx context.Context, keyID int64) error {
 		return nil, nil
 	})
 	return err
-}
-
-// IncrementUsage increments an optional date-named daily Key counter using the
-// captured calendar. Missing cache succeeds; a failed increment is returned,
-// while expiry refresh failure is suppressed and leaves the completed increment
-// accepted.
-func (s *APIKeyService) IncrementUsage(ctx context.Context, keyID int64) error {
-	// Bucket the Redis counter by the configured calendar date.
-	if s.cache != nil {
-		cacheKey := fmt.Sprintf("apikey:usage:%d:%s", keyID, s.calendar.Now().Format("2006-01-02"))
-		if err := s.cache.IncrementDailyUsage(ctx, cacheKey); err != nil {
-			return fmt.Errorf("increment usage: %w", err)
-		}
-		// Refresh retention after the increment succeeds; expiry failure leaves that
-		// observation accepted, although this attempt cannot establish its cleanup
-		// deadline.
-		_ = s.cache.SetDailyUsageExpiry(ctx, cacheKey, 24*time.Hour)
-	}
-	return nil
 }
 
 // GetAvailableGroups loads current user permissions and filters active groups

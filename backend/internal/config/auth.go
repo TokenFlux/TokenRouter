@@ -26,17 +26,6 @@ const (
 	defaultWeChatConnectFrontendRedirect = "/auth/wechat/callback"
 )
 
-var (
-	// ErrDingTalkV1AppTypeMismatch shares identity validation's sentinel for an
-	// app type conflicting with its configured enterprise restriction in enabled
-	// process login settings.
-	ErrDingTalkV1AppTypeMismatch = authconfig.ErrDingTalkV1AppTypeMismatch
-
-	// ErrDingTalkV4InvalidAppKind shares identity validation's sentinel for an
-	// unsupported application kind, allowing facade callers to retain errors.Is identity.
-	ErrDingTalkV4InvalidAppKind = authconfig.ErrDingTalkV4InvalidAppKind
-)
-
 // AuthConfig groups token, passkey, captcha, and OAuth process inputs for identity construction.
 type AuthConfig struct {
 	JWT            JWTConfig            `yaml:"jwt"`             // auth jwt settings
@@ -52,7 +41,7 @@ type JWTConfig struct {
 	// loading selects thirty days, and validation requires a positive lifetime
 	// while warning when the supplied value exceeds ninety days.
 	RefreshTokenTTLDays int `yaml:"refresh_token_ttl_days"`
-	// Secret is signing input validated during ordinary Load. LoadForBootstrap can
+	// Secret is signing input required during full validation. LoadForBootstrap can
 	// return it empty until database bootstrap selects the persisted key, then
 	// performs full validation before identity construction.
 	Secret string `yaml:"secret"`

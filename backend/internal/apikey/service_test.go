@@ -3,7 +3,6 @@ package apikey
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -13,7 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
-	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
@@ -91,14 +89,6 @@ type touchSingleflightRepo struct {
 	mu      sync.Mutex    // touch counter serialization lock
 	calls   int           // captured touch write attempts
 	blockCh chan struct{} // test-owned touch completion barrier
-}
-
-// dailyUsageCalendarCache retains the date-based counter identity and requested
-// expiry observation.
-type dailyUsageCalendarCache struct {
-	APIKeyCache               // unused cache methods require setup
-	key         string        // captured date-based counter identity
-	ttl         time.Duration // captured daily-counter expiry duration
 }
 
 // authPreparationGroupRepo records target reads for authentication preparation
@@ -611,27 +601,6 @@ func TestAPIKeyService_TouchLastUsed_ConcurrentFirstTouchDeduplicated(t *testing
 	require.Equal(t, 1, repo.calls, "并发首次 touch 只应写库一次")
 }
 
-// TestDailyUsageCacheUsesInjectedCalendar uses east and west fixed-zone
-// calendars to increment one daily Key observation. It checks the recorded date
-// name matches a before-or-after local sample and the expiry request remains
-// twenty-four hours.
-func TestDailyUsageCacheUsesInjectedCalendar(t *testing.T) {
-	// Fixed-zone offsets use seconds; distant dates distinguish captured service
-	// calendar naming from the machine's local date.
-	for _, location := range []*time.Location{time.FixedZone("east", 14*3600), time.FixedZone("west", -12*3600)} {
-		t.Run(location.String(), func(t *testing.T) {
-			calendar := timezone.NewCalendar(location)
-			cache := &dailyUsageCalendarCache{}
-			service := NewAPIKeyService(nil, nil, nil, nil, nil, cache, &Options{Calendar: calendar})
-			before := calendar.Now().Format("2006-01-02")
-			require.NoError(t, service.IncrementUsage(context.Background(), 17))
-			after := calendar.Now().Format("2006-01-02")
-			require.Contains(t, []string{"apikey:usage:17:" + before, "apikey:usage:17:" + after}, cache.key)
-			require.Equal(t, 24*time.Hour, cache.ttl)
-		})
-	}
-}
-
 // Create panics when the service repository fixture receives an unsupported
 // Create call.
 func (s *authRepoStub) Create(ctx context.Context, key *APIKey) error {
@@ -1088,24 +1057,6 @@ func (r *touchSingleflightRepo) UpdateLastUsed(ctx context.Context, id int64, us
 	// Hold completion outside the counter mutex so other same-Key callers
 	// can overlap while the test reads calls and later releases this writer.
 	<-r.blockCh
-	return nil
-}
-
-// IncrementDailyUsage records the exact service-generated counter name for
-// calendar assertions.
-func (c *dailyUsageCalendarCache) IncrementDailyUsage(_ context.Context, key string) error {
-	c.key = key
-	return nil
-}
-
-// SetDailyUsageExpiry captures ttl when key matches the prior increment
-// identity. A different name returns an error; the fixture retains only this
-// observation and implements no actual expiry.
-func (c *dailyUsageCalendarCache) SetDailyUsageExpiry(_ context.Context, key string, ttl time.Duration) error {
-	if c.key != key {
-		return fmt.Errorf("expiry key differs from counter key")
-	}
-	c.ttl = ttl
 	return nil
 }
 

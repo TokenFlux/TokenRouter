@@ -100,7 +100,8 @@ func TestSettingService_GetTencentCaptchaConfig(t *testing.T) {
 	}}
 	svc := settingskit.NewComposite(repo, &config.Config{})
 
-	got := svc.Identity.GetTencentCaptchaConfig(context.Background())
+	got, err := svc.Identity.GetCaptchaProviderConfig(context.Background())
+	require.NoError(t, err)
 
 	require.Equal(t, identity.TencentCaptchaConfig{
 		Enabled:        true,
@@ -110,7 +111,7 @@ func TestSettingService_GetTencentCaptchaConfig(t *testing.T) {
 		CloudSecretKey: "cloud-secret-key",
 		// An unspecified region defaults to the China site.
 		Region: identity.TencentCaptchaRegionCN,
-	}, got)
+	}, got.Tencent)
 }
 
 // Get panics when a public CAPTCHA fixture unexpectedly requests this

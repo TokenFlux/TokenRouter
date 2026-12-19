@@ -23,29 +23,32 @@ type groupSource struct {
 
 // NewService constructs a Key service from supplied test dependencies and
 // copied deployment values. Nil groups leave the group reader absent, and nil
-// configuration leaves Options absent. Callers bind additional dependencies,
-// start the service when resources are needed, and stop it after use; the
-// constructor binds routing's Fast policy resolver before return.
+// configuration keeps team features enabled with default zero cache settings.
+// Callers bind additional dependencies, start the service when resources are
+// needed, and stop it after use; Options always includes routing's Fast policy
+// normalizer.
 func NewService(keys apikey.APIKeyRepository, users identity.UserRepository, groups routing.GroupRepository, subs billing.UserSubscriptionRepository, rates billing.UserGroupRateRepository, cache apikey.APIKeyCache, cfg *config.Config) *apikey.APIKeyService {
 	var groupReader apikey.GroupRepository
 	if groups != nil {
 		groupReader = groupSource{groups}
 	}
-	var options *apikey.Options
+	options := &apikey.Options{
+		GroupFastPolicy: func(raw string, force bool) string {
+			return (&routing.Group{OpenAIFastPolicy: raw, ForceOpenAIFast: force}).EffectiveOpenAIFastPolicy()
+		},
+	}
 	if cfg != nil {
-		options = &apikey.Options{APIKeyAuth: apikey.APIKeyAuthCacheConfig{
+		options.APIKeyAuth = apikey.APIKeyAuthCacheConfig{
 			L1Size: cfg.APIKey.AuthCache.L1Size, L1TTLSeconds: cfg.APIKey.AuthCache.L1TTLSeconds,
 			L2TTLSeconds: cfg.APIKey.AuthCache.L2TTLSeconds, NegativeTTLSeconds: cfg.APIKey.AuthCache.NegativeTTLSeconds,
 			JitterPercent: cfg.APIKey.AuthCache.JitterPercent, Singleflight: cfg.APIKey.AuthCache.Singleflight,
 			LookupConcurrency: cfg.APIKey.LookupConcurrency,
 			InvalidAbuse:      apikey.InvalidAuthAbuseConfig(cfg.APIKey.InvalidKeyAbuse),
-		}}
+		}
 		options.Default.APIKeyPrefix = cfg.APIKey.Prefix
 		options.Team.Enabled = cfg.Team.Enabled
+	} else {
+		options.Team.Enabled = true
 	}
-	core := apikey.NewAPIKeyService(keys, users, groupReader, subs, rates, cache, options)
-	core.SetGroupFastPolicy(func(raw string, force bool) string {
-		return (&routing.Group{OpenAIFastPolicy: raw, ForceOpenAIFast: force}).EffectiveOpenAIFastPolicy()
-	})
-	return core
+	return apikey.NewAPIKeyService(keys, users, groupReader, subs, rates, cache, options)
 }

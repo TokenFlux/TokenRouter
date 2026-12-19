@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 )
 
 // TestIsWindowExpired supplies absent, active, elapsed, and near-boundary
@@ -189,15 +190,15 @@ func TestAPIKeyRateLimitData_EffectiveUsage(t *testing.T) {
 	now := time.Now()
 
 	tests := []struct {
-		name   string                     // usage display scenario label
-		data   apikey.APIKeyRateLimitData // billing counters and window starts
-		want5h float64                    // expected five-hour USD usage
-		want1d float64                    // expected one-day USD usage
-		want7d float64                    // expected seven-day USD usage
+		name   string                      // usage display scenario label
+		data   billing.APIKeyRateLimitData // billing counters and window starts
+		want5h float64                     // expected five-hour USD usage
+		want1d float64                     // expected one-day USD usage
+		want7d float64                     // expected seven-day USD usage
 	}{
 		{
 			name: "all windows active",
-			data: apikey.APIKeyRateLimitData{
+			data: billing.APIKeyRateLimitData{
 				Usage5h:       3.0,
 				Usage1d:       8.0,
 				Usage7d:       40.0,
@@ -211,7 +212,7 @@ func TestAPIKeyRateLimitData_EffectiveUsage(t *testing.T) {
 		},
 		{
 			name: "all windows expired",
-			data: apikey.APIKeyRateLimitData{
+			data: billing.APIKeyRateLimitData{
 				Usage5h:       3.0,
 				Usage1d:       8.0,
 				Usage7d:       40.0,
@@ -225,7 +226,7 @@ func TestAPIKeyRateLimitData_EffectiveUsage(t *testing.T) {
 		},
 		{
 			name: "nil window starts return 0 (stale usage reset)",
-			data: apikey.APIKeyRateLimitData{
+			data: billing.APIKeyRateLimitData{
 				Usage5h:       3.0,
 				Usage1d:       8.0,
 				Usage7d:       40.0,

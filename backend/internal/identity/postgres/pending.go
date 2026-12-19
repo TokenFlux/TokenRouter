@@ -55,7 +55,6 @@ var (
 	ErrPendingAuthCodeInvalid     = identity.ErrPendingAuthCodeInvalid
 	ErrPendingAuthCodeExpired     = identity.ErrPendingAuthCodeExpired
 	ErrPendingAuthCodeConsumed    = identity.ErrPendingAuthCodeConsumed
-	ErrPendingAuthBrowserMismatch = identity.ErrPendingAuthBrowserMismatch
 )
 
 // AuthPendingIdentityService stores browser pending lifecycle state and
@@ -86,9 +85,6 @@ type authPendingIdentityScopedKeyLockEntry struct {
 }
 
 type (
-	// PendingAuthIdentityKey aliases the provider tuple retained in pending
-	// authentication state.
-	PendingAuthIdentityKey = identity.PendingAuthIdentityKey
 	// CreatePendingAuthSessionInput aliases prepared browser proof, provider
 	// claims, and session state.
 	CreatePendingAuthSessionInput = identity.CreatePendingAuthSessionInput

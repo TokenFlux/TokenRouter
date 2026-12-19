@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	ippolicy "github.com/TokenFlux/TokenRouter/internal/server/clientip/policy"
 )
 
 // TestLoadServerTimingConfig loads the default server settings and then
@@ -70,8 +72,8 @@ func TestNormalizeForwardedClientIPHeaders(t *testing.T) {
 // name than the configured maximum. Normalization must report the unique-header
 // limit instead of accepting an unbounded discovery list.
 func TestNormalizeForwardedClientIPHeadersLimit(t *testing.T) {
-	headers := make([]string, 0, MaxForwardedClientIPHeaders+1)
-	for i := 0; i <= MaxForwardedClientIPHeaders; i++ {
+	headers := make([]string, 0, ippolicy.MaxForwardedClientIPHeaders+1)
+	for i := 0; i <= ippolicy.MaxForwardedClientIPHeaders; i++ {
 		headers = append(headers, fmt.Sprintf("X-CDN-IP-%d", i))
 	}
 

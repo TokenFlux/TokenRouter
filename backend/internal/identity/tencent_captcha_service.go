@@ -12,10 +12,9 @@ import (
 // tencent_captcha_service.go validates Tencent CAPTCHA configuration and
 // browser proofs before interpreting the verifier result.
 // Tencent challenge verification couples the application credentials, browser
-// proof and regional server endpoint. VerifyTicket reads one settings batch
-// before dispatch, while AuthService can supply its own selected snapshot to
-// VerifyTicketWithConfig so provider selection and verification use the same
-// credential values.
+// proof and regional server endpoint. AuthService supplies its selected
+// snapshot to VerifyTicketWithConfig so provider selection and verification
+// use the same credential values.
 
 const (
 	// TencentCaptchaRegionCN selects cloud.tencent.com; TencentCaptchaRegionINTL selects tencentcloud.com.
@@ -99,25 +98,6 @@ func NormalizeTencentCaptchaRegion(value string) string {
 // NewTencentCaptchaService retains the settings reader and external Tencent verifier.
 func NewTencentCaptchaService(settingService CaptchaSettings, verifier TencentCaptchaVerifier) *TencentCaptchaService {
 	return &TencentCaptchaService{settingService: settingService, verifier: verifier}
-}
-
-// VerifyTicket reads current Tencent settings and checks a browser challenge.
-// Disabled Tencent verification succeeds immediately; an absent settings reader
-// or failed batch read rejects the action before the external verifier is called.
-func (s *TencentCaptchaService) VerifyTicket(ctx context.Context, ticket, randstr, remoteIP string) error {
-	if s == nil || s.settingService == nil {
-		return ErrTencentCaptchaNotConfigured
-	}
-	providerConfig, err := s.settingService.GetCaptchaProviderConfig(ctx)
-	if err != nil {
-		s.observer.Printf("service.tencent_captcha", "%s", "[TencentCaptcha] failed to read captcha provider settings")
-		return ErrServiceUnavailable
-	}
-	config := providerConfig.Tencent
-	if !config.Enabled {
-		return nil
-	}
-	return s.VerifyTicketWithConfig(ctx, config, ticket, randstr, remoteIP)
 }
 
 // VerifyTicketWithConfig verifies a browser proof using the selected Tencent

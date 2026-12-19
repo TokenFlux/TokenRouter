@@ -192,7 +192,7 @@ func TestNeedsSetupFallsBackToFileDetectionWhenSkipSetupIsDisabled(t *testing.T)
 			name:         "config file exists",
 			skipSetupSet: true,
 			skipSetup:    "false",
-			markerFile:   ConfigFileName,
+			markerFile:   "config.yaml",
 			want:         false,
 		},
 		{
@@ -271,8 +271,9 @@ func TestWriteConfigFileUsesRuntimeDefaults(t *testing.T) {
 	cfg := &SetupConfig{Server: ServerConfig{Host: "127.0.0.1", Port: 8080, Mode: "release"}, Database: DatabaseConfig{SSLMode: "prefer"}, JWT: JWTConfig{Secret: strings.Repeat("x", 32), ExpireHour: 24}}
 	require.NoError(t, writeConfigFile(cfg))
 	t.Setenv("CONFIG_FILE", GetConfigFilePath())
-	loaded, err := config.Load()
+	loaded, err := config.LoadForBootstrap()
 	require.NoError(t, err)
+	require.NoError(t, loaded.Validate())
 	require.Equal(t, config.CurrentConfigVersion, loaded.ConfigVersion)
 	require.Equal(t, 5, loaded.UserDefaults.Concurrency)
 	require.Equal(t, cfg.SecretEncryptionKey, loaded.Security.SecretEncryptionKey)
@@ -297,8 +298,9 @@ func TestWriteConfigFileEnvironmentReferences(t *testing.T) {
 		require.NotContains(t, string(raw), value)
 	}
 	t.Setenv("CONFIG_FILE", GetConfigFilePath())
-	loaded, err := config.Load()
+	loaded, err := config.LoadForBootstrap()
 	require.NoError(t, err)
+	require.NoError(t, loaded.Validate())
 	require.Equal(t, values["DATABASE_PASSWORD"], loaded.Database.Password)
 	require.Equal(t, values["JWT_SECRET"], loaded.Auth.JWT.Secret)
 }
@@ -429,7 +431,7 @@ func TestAutoSetupFromEnvValidatesBeforeProbingOrWriting(t *testing.T) {
 			err := AutoSetupFromEnv()
 			require.Error(t, err)
 			require.Contains(t, err.Error(), tc.want)
-			require.NoFileExists(t, filepath.Join(dir, ConfigFileName))
+			require.NoFileExists(t, filepath.Join(dir, "config.yaml"))
 			require.NoFileExists(t, filepath.Join(dir, InstallLockFile))
 		})
 	}

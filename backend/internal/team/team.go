@@ -1461,18 +1461,6 @@ func (s *TeamService) Dissolve(ctx context.Context, ownerUserID int64) error {
 	return nil
 }
 
-// AdminUpdateName normalizes the requested name before an
-// administrator-authorized repository correction. It performs no
-// current-membership or feature check; route/caller authorization is
-// required, and the repository owns the write result.
-func (s *TeamService) AdminUpdateName(ctx context.Context, teamID int64, name string) error {
-	name, err := NormalizeTeamName(name)
-	if err != nil {
-		return err
-	}
-	return s.repo.UpdateName(ctx, teamID, name)
-}
-
 // AdminUpdate validates all selected name/status/member-ceiling inputs before
 // a single administrator repository update. Nil pointers omit fields, an
 // entirely empty update returns readback, and negative ceilings or

@@ -42,7 +42,6 @@ const (
 	// balance, or automatic allocation using the Key's selected subscription ID.
 	APIKeyBillingModeAuto         = "auto"         // subscription then wallet
 	APIKeyBillingModeSubscription = "subscription" // selected subscription funding
-	APIKeyBillingModeBalance      = "balance"      // wallet balance funding
 
 	// Spending window durations define how long each saved start and cost
 	// remain current for admission and the displayed reset time.

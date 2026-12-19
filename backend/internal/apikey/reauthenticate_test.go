@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
@@ -79,7 +80,7 @@ func TestReauthenticate(t *testing.T) {
 				current.Quota = 1
 				current.QuotaUsed = 1
 			case "billing_changed":
-				current.BillingMode = APIKeyBillingModeBalance
+				current.BillingMode = billing.APIKeyBillingModeBalance
 			case "ip_denied":
 				current.IPWhitelist = []string{"192.0.2.1"}
 			case "team_removed":

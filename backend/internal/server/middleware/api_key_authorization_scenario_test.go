@@ -1139,9 +1139,9 @@ func TestTeamAPIKeyErrorsHaveStableGatewayStatus(t *testing.T) {
 		{name: "membership_missing", err: team.ErrTeamMembershipRequired, wantStatus: http.StatusForbidden, wantCode: "TEAM_MEMBERSHIP_REQUIRED"},
 		{name: "actor_inactive", err: apikey.ErrTeamActorInactive, wantStatus: http.StatusForbidden, wantCode: "TEAM_ACTOR_INACTIVE"},
 		{name: "owner_inactive", err: apikey.ErrTeamBillingOwnerInactive, wantStatus: http.StatusForbidden, wantCode: "TEAM_BILLING_OWNER_INACTIVE"},
-		{name: "daily_limit", err: team.ErrTeamMemberDailyExceeded, wantStatus: http.StatusTooManyRequests, wantCode: "TEAM_MEMBER_DAILY_LIMIT_EXCEEDED"},
-		{name: "weekly_limit", err: team.ErrTeamMemberWeeklyExceeded, wantStatus: http.StatusTooManyRequests, wantCode: "TEAM_MEMBER_WEEKLY_LIMIT_EXCEEDED"},
-		{name: "monthly_limit", err: team.ErrTeamMemberMonthlyExceeded, wantStatus: http.StatusTooManyRequests, wantCode: "TEAM_MEMBER_MONTHLY_LIMIT_EXCEEDED"},
+		{name: "daily_limit", err: billingcore.ErrTeamMemberDailyExceeded, wantStatus: http.StatusTooManyRequests, wantCode: "TEAM_MEMBER_DAILY_LIMIT_EXCEEDED"},
+		{name: "weekly_limit", err: billingcore.ErrTeamMemberWeeklyExceeded, wantStatus: http.StatusTooManyRequests, wantCode: "TEAM_MEMBER_WEEKLY_LIMIT_EXCEEDED"},
+		{name: "monthly_limit", err: billingcore.ErrTeamMemberMonthlyExceeded, wantStatus: http.StatusTooManyRequests, wantCode: "TEAM_MEMBER_MONTHLY_LIMIT_EXCEEDED"},
 	}
 
 	for _, test := range tests {
@@ -1389,7 +1389,7 @@ func TestAPIKeyAuthEnforcesQuotaAndCredentials(t *testing.T) {
 		// after selecting balance so subscription fixtures in later cases keep their
 		// own intended funding choice.
 		originalBillingMode := apiKey.BillingMode
-		apiKey.BillingMode = apikey.APIKeyBillingModeBalance
+		apiKey.BillingMode = billingcore.APIKeyBillingModeBalance
 		defer func() { apiKey.BillingMode = originalBillingMode }()
 		cfg := &config.Config{}
 		apiKeyService := testkit.NewService(apiKeyRepo, nil, nil, nil, nil, nil, cfg)
@@ -1410,7 +1410,7 @@ func TestAPIKeyAuthEnforcesQuotaAndCredentials(t *testing.T) {
 		// after selecting balance so subscription fixtures in later cases keep their
 		// own intended funding choice.
 		originalBillingMode := apiKey.BillingMode
-		apiKey.BillingMode = apikey.APIKeyBillingModeBalance
+		apiKey.BillingMode = billingcore.APIKeyBillingModeBalance
 		defer func() { apiKey.BillingMode = originalBillingMode }()
 		cfg := &config.Config{}
 		apiKeyService := testkit.NewService(apiKeyRepo, nil, nil, nil, nil, nil, cfg)
@@ -2681,7 +2681,7 @@ func TestAPIKeyAuthIPRestrictionUsesTrustedPathWhenSwitchDisabled(t *testing.T) 
 	}
 
 	cfg := &config.Config{}
-	cfg.SetTrustForwardedHeaders(false)
+	cfg.SetForwardedClientIPSettings(false, cfg.ForwardedClientIPSettings().Headers)
 	apiKeyService := testkit.NewService(apiKeyRepo, nil, nil, nil, nil, nil, cfg)
 	apiKeyService.Start()
 	router := gin.New()
@@ -2797,7 +2797,7 @@ func TestAPIKeyAuthIPRestrictionUsesConfiguredTrustedProxy(t *testing.T) {
 	}
 
 	cfg := &config.Config{}
-	cfg.SetTrustForwardedHeaders(false)
+	cfg.SetForwardedClientIPSettings(false, cfg.ForwardedClientIPSettings().Headers)
 	apiKeyService := testkit.NewService(apiKeyRepo, nil, nil, nil, nil, nil, cfg)
 	apiKeyService.Start()
 	router := gin.New()
@@ -2850,7 +2850,7 @@ func TestAPIKeyAuthIPRestrictionUsesForwardedClientIPInDenialWhenTrusted(t *test
 	}
 
 	cfg := &config.Config{}
-	cfg.SetTrustForwardedHeaders(false)
+	cfg.SetForwardedClientIPSettings(false, cfg.ForwardedClientIPSettings().Headers)
 	apiKeyService := testkit.NewService(apiKeyRepo, nil, nil, nil, nil, nil, cfg)
 	apiKeyService.Start()
 	router := gin.New()

@@ -26,10 +26,6 @@ const (
 	// DefaultCSPPolicy is the default Content-Security-Policy.
 	// SecurityHeaders replaces __CSP_NONCE__ with a per-request nonce.
 	DefaultCSPPolicy = httpconfig.DefaultCSPPolicy
-
-	// MaxForwardedClientIPHeaders shares the discovery-source limit with the policy
-	// normalizer used by both process configuration and persisted runtime settings.
-	MaxForwardedClientIPHeaders = ippolicy.MaxForwardedClientIPHeaders
 )
 
 // ServerConfig holds listener, ingress, trusted-proxy, and optional collector
@@ -331,25 +327,6 @@ func (c *Config) SetForwardedClientIPSettings(enabled bool, headers []string) {
 		TrustForwardedIP: enabled,
 		Headers:          headers,
 	})
-}
-
-// SetTrustForwardedHeaders republishes enabled with the headers read
-// from the current policy, accepting nil configuration as a no-op. It delegates
-// copied whole-policy storage to SetForwardedClientIPSettings.
-//
-// Reading the headers and storing the replacement are separate operations. A
-// publisher can install a new header list between them, after which this method
-// can replace that list with its earlier observation. Callers serialize coupled
-// policy edits when retaining the latest headers matters and initialize live
-// storage before concurrent use.
-func (c *Config) SetTrustForwardedHeaders(enabled bool) {
-	if c == nil {
-		return
-	}
-	// Header retention uses a separate read before publication. Serialize coupled
-	// edits when another publisher could otherwise replace headers between this
-	// read and the store.
-	c.SetForwardedClientIPSettings(enabled, c.ForwardedClientIPSettings().Headers)
 }
 
 // normalizeProxyProbeURLs returns trimmed HTTP(S) endpoints and normalized

@@ -40,13 +40,11 @@ import (
 // through provider navigation.
 const (
 	LinuxDoOAuthCookiePath         = "/api/v1/auth/oauth/linuxdo"
-	OauthBindAccessTokenCookiePath = "/api/v1/auth/oauth"
 	LinuxDoOAuthStateCookieName    = "linuxdo_oauth_state"     // LinuxDo authorization state cookie
 	LinuxDoOAuthVerifierCookie     = "linuxdo_oauth_verifier"  // LinuxDo PKCE verifier cookie
 	LinuxDoOAuthRedirectCookie     = "linuxdo_oauth_redirect"  // LinuxDo local return cookie
 	LinuxDoOAuthIntentCookieName   = "linuxdo_oauth_intent"    // LinuxDo account intent cookie
 	LinuxDoOAuthBindUserCookieName = "linuxdo_oauth_bind_user" // signed target account cookie
-	OauthBindAccessTokenCookieName = "oauth_bind_access_token" // shared bind credential cookie
 	LinuxDoOAuthCookieMaxAgeSec    = 10 * 60                   // seconds
 	LinuxDoOAuthDefaultRedirectTo  = "/dashboard"
 	LinuxDoOAuthDefaultFrontendCB  = "/auth/linuxdo/callback"
@@ -64,19 +62,6 @@ type LinuxDoHandler struct {
 	binding         *OAuthBindHandler                                           // signed current-account binding helper
 	client          identity.LinuxDoOAuthClient                                 // LinuxDo authorization and profile client
 	loadConfig      func(context.Context) (identity.LinuxDoOAuthOptions, error) // current LinuxDo configuration callback
-}
-
-// CompleteLinuxDoOAuthRequest carries invitation and profile choices for
-// legacy pending signup completion.
-type CompleteLinuxDoOAuthRequest struct {
-	InvitationCode string `json:"invitation_code" binding:"required"` // required registration invitation code
-	AffCode        string `json:"aff_code,omitempty"`                 // optional signup affiliate code
-	// AdoptDisplayName and AdoptAvatar keep omitted choices as nil and supplied
-	// false values as refusals. The helper retains saved values for omitted
-	// flags and otherwise defaults those flags to false before applying supplied
-	// choices.
-	AdoptDisplayName *bool `json:"adopt_display_name,omitempty"` // optional provider-name adoption choice
-	AdoptAvatar      *bool `json:"adopt_avatar,omitempty"`       // optional provider-avatar adoption choice
 }
 
 // NewLinuxDoHandler retains shared pending and binding handlers, provider

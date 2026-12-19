@@ -418,18 +418,6 @@ func TestTeamServiceAdminUsageKeepsMemberFilter(t *testing.T) {
 	require.Equal(t, targetUserID, *repo.usageQuery.ActorUserID)
 }
 
-// TestTeamServiceAdminUpdatesName requests an administrator rename with
-// surrounding spaces. The recorded repository value contains the trimmed
-// Unicode team name and the operation returns success.
-func TestTeamServiceAdminUpdatesName(t *testing.T) {
-	repo := &fakeTeamRepository{teamContext: teamServiceTestContext(1, TeamRoleOwner)}
-	svc := NewTeamService(repo, nil, nil, nil, nil, nil, nil)
-
-	err := svc.AdminUpdateName(context.Background(), 11, "  新团队名称  ")
-	require.NoError(t, err)
-	require.Equal(t, "新团队名称", repo.name)
-}
-
 // TestTeamServiceAdminUpdateValidatesBeforeWriting combines a usable name
 // with a negative member ceiling. Validation returns an error and the
 // repository records no administrator update or name mutation.

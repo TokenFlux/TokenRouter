@@ -104,7 +104,6 @@ const (
 	OAuthDefaultGoogleOAuthToken                    = "https://oauth2.googleapis.com/token"
 	OAuthDefaultGoogleOAuthUserInfo                 = "https://openidconnect.googleapis.com/v1/userinfo"
 	OAuthDefaultWeChatConnectFrontend               = "/auth/wechat/callback"
-	OAuthDefaultWeChatConnectScopes                 = authconfig.DefaultWeChatConnectScopes
 )
 
 // OAuthSettingsDefaults carries the startup provider values snapshotted for

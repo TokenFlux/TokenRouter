@@ -774,7 +774,7 @@ func TestUnbindUserAuthProviderRejectsLastRemainingLoginMethod(t *testing.T) {
 	}
 	svc := identity.NewUserService(repo, nil, nil, nil, runProfileBackground)
 
-	_, err := svc.UnbindUserAuthProvider(context.Background(), 9, "linuxdo")
+	_, _, err := svc.UnbindUserAuthProviderWithResult(context.Background(), 9, "linuxdo")
 
 	require.ErrorIs(t, err, identity.ErrIdentityUnbindLastMethod)
 	require.Empty(t, repo.unboundProviders)
@@ -806,7 +806,7 @@ func TestGetProfileIdentitySummaries_DoesNotTreatOAuthOnlyCompatEmailAsAlternati
 	require.NoError(t, err)
 	require.False(t, summaries.OIDC.CanUnbind)
 
-	_, err = svc.UnbindUserAuthProvider(context.Background(), 10, "oidc")
+	_, _, err = svc.UnbindUserAuthProviderWithResult(context.Background(), 10, "oidc")
 	require.ErrorIs(t, err, identity.ErrIdentityUnbindLastMethod)
 	require.Empty(t, repo.unboundProviders)
 }
@@ -847,7 +847,7 @@ func TestGetProfileIdentitySummaries_DoesNotTreatCompatBackfilledEmailIdentityAs
 	require.True(t, summaries.Email.Bound)
 	require.False(t, summaries.WeChat.CanUnbind)
 
-	_, err = svc.UnbindUserAuthProvider(context.Background(), 11, "wechat")
+	_, _, err = svc.UnbindUserAuthProviderWithResult(context.Background(), 11, "wechat")
 	require.ErrorIs(t, err, identity.ErrIdentityUnbindLastMethod)
 	require.Empty(t, repo.unboundProviders)
 }
@@ -878,7 +878,7 @@ func TestUnbindUserAuthProviderRemovesProviderAndReturnsUpdatedProfile(t *testin
 	invalidator := &mockAuthCacheInvalidator{}
 	svc := identity.NewUserService(repo, nil, invalidator, nil, runProfileBackground)
 
-	user, err := svc.UnbindUserAuthProvider(context.Background(), 12, "linuxdo")
+	user, _, err := svc.UnbindUserAuthProviderWithResult(context.Background(), 12, "linuxdo")
 
 	require.NoError(t, err)
 	require.Equal(t, []string{"linuxdo"}, repo.unboundProviders)
@@ -976,7 +976,7 @@ func TestTouchLastActive_UpdatesWhenStale(t *testing.T) {
 	}
 	svc := identity.NewUserService(repo, nil, nil, nil, runProfileBackground)
 
-	svc.TouchLastActive(context.Background(), 42)
+	svc.TouchLastActiveForUser(context.Background(), repo.getByIDUser)
 
 	require.Equal(t, []int64{42}, repo.updateLastActiveUserIDs)
 	require.Len(t, repo.updateLastActiveAt, 1)
@@ -997,7 +997,7 @@ func TestTouchLastActive_SkipsWhenRecent(t *testing.T) {
 	}
 	svc := identity.NewUserService(repo, nil, nil, nil, runProfileBackground)
 
-	svc.TouchLastActive(context.Background(), 42)
+	svc.TouchLastActiveForUser(context.Background(), repo.getByIDUser)
 
 	require.Empty(t, repo.updateLastActiveUserIDs)
 	require.Empty(t, repo.updateLastActiveAt)
@@ -1336,17 +1336,6 @@ func TestChangePassword_OnlyDeclaresPasswordHash(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, []identity.UserUpdateFields{{PasswordHash: true}}, repo.updateFields)
-}
-
-// TestUpdateStatus_OnlyDeclaresStatus changes an active account to disabled
-// through the status operation. The fixture records only the Status field
-// mask, protecting the service's selected account columns.
-func TestUpdateStatus_OnlyDeclaresStatus(t *testing.T) {
-	repo := &mockUserRepo{getByIDUser: &identity.User{ID: 7, Balance: 0.30, Status: identity.StatusActive}}
-	svc := identity.NewUserService(repo, nil, nil, nil, runProfileBackground)
-
-	require.NoError(t, svc.UpdateStatus(context.Background(), 7, "disabled"))
-	require.Equal(t, []identity.UserUpdateFields{{Status: true}}, repo.updateFields)
 }
 
 // TestUpdateProfileLanguagePreference varies locale alias, clearing, omission

@@ -315,21 +315,6 @@ func (s *RuntimeSettings) GetCaptchaProviderConfig(ctx context.Context) (Captcha
 	}, nil
 }
 
-// GetTencentCaptchaConfig extracts Tencent settings from the shared CAPTCHA
-// batch.
-// A batch read failure becomes a zero configuration with verification disabled
-// and empty credentials, while a successful read retains the normalized region.
-func (s *RuntimeSettings) GetTencentCaptchaConfig(ctx context.Context) TencentCaptchaConfig {
-	config, err := s.GetCaptchaProviderConfig(ctx)
-	if err != nil {
-		// This compatibility getter has no error result, so a failed batch read
-		// supplies disabled Tencent settings for callers that consume only this
-		// value.
-		return TencentCaptchaConfig{}
-	}
-	return config.Tencent
-}
-
 // IsRegistrationEmailNormalizationEnabled reads the current registration
 // mailbox normalization switch.
 // Only the exact stored text true enables it. The getter returns false when

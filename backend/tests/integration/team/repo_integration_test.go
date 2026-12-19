@@ -56,7 +56,7 @@ import (
 func TestTeamInvitationConcurrentAcceptanceEnforcesMemberLimit(t *testing.T) {
 	integrationEntClient, integrationDB := teamDatabase(t)
 	ctx := context.Background()
-	repo := teampostgres.NewTeamRepository(integrationDB, keypostgres.NewTeamKeys(integrationDB), billingpostgres.NewMemberUsageStore(integrationDB, nil))
+	repo := teampostgres.NewTeamRepositoryWithReports(integrationDB, keypostgres.NewTeamKeys(integrationDB), billingpostgres.NewMemberUsageStore(integrationDB, nil), timezone.NewCalendar(time.Local), nil)
 	owner := mustCreateUser(t, integrationEntClient, &identity.User{Email: uniqueTeamTestEmail("owner"), Balance: 10})
 	first := mustCreateUser(t, integrationEntClient, &identity.User{Email: uniqueTeamTestEmail("first")})
 	second := mustCreateUser(t, integrationEntClient, &identity.User{Email: uniqueTeamTestEmail("second")})
@@ -118,7 +118,7 @@ func TestTeamInvitationConcurrentAcceptanceEnforcesMemberLimit(t *testing.T) {
 func TestTeamInvitationMemberLimitZeroRejectsMembers(t *testing.T) {
 	integrationEntClient, integrationDB := teamDatabase(t)
 	ctx := context.Background()
-	repo := teampostgres.NewTeamRepository(integrationDB, keypostgres.NewTeamKeys(integrationDB), billingpostgres.NewMemberUsageStore(integrationDB, nil))
+	repo := teampostgres.NewTeamRepositoryWithReports(integrationDB, keypostgres.NewTeamKeys(integrationDB), billingpostgres.NewMemberUsageStore(integrationDB, nil), timezone.NewCalendar(time.Local), nil)
 	owner := mustCreateUser(t, integrationEntClient, &identity.User{Email: uniqueTeamTestEmail("zero-owner")})
 	member := mustCreateUser(t, integrationEntClient, &identity.User{Email: uniqueTeamTestEmail("zero-member")})
 	teamCtx, err := repo.Create(ctx, "零成员容量团队", owner.ID, 0)
@@ -137,7 +137,7 @@ func TestTeamInvitationMemberLimitZeroRejectsMembers(t *testing.T) {
 func TestTeamMembershipAndBillingAreIdempotent(t *testing.T) {
 	integrationEntClient, integrationDB := teamDatabase(t)
 	ctx := context.Background()
-	teamRepo := teampostgres.NewTeamRepository(integrationDB, keypostgres.NewTeamKeys(integrationDB), billingpostgres.NewMemberUsageStore(integrationDB, nil))
+	teamRepo := teampostgres.NewTeamRepositoryWithReports(integrationDB, keypostgres.NewTeamKeys(integrationDB), billingpostgres.NewMemberUsageStore(integrationDB, nil), timezone.NewCalendar(time.Local), nil)
 	owner := mustCreateUser(t, integrationEntClient, &identity.User{Email: uniqueTeamTestEmail("billing-owner"), Balance: 10})
 	member := mustCreateUser(t, integrationEntClient, &identity.User{Email: uniqueTeamTestEmail("billing-member")})
 	teamCtx, err := teamRepo.Create(ctx, "计费团队", owner.ID, 10)
@@ -234,7 +234,7 @@ func TestTeamMembershipAndBillingAreIdempotent(t *testing.T) {
 func TestActiveTeamOwnerCannotBeDeleted(t *testing.T) {
 	integrationEntClient, integrationDB := teamDatabase(t)
 	ctx := context.Background()
-	repo := teampostgres.NewTeamRepository(integrationDB, keypostgres.NewTeamKeys(integrationDB), billingpostgres.NewMemberUsageStore(integrationDB, nil))
+	repo := teampostgres.NewTeamRepositoryWithReports(integrationDB, keypostgres.NewTeamKeys(integrationDB), billingpostgres.NewMemberUsageStore(integrationDB, nil), timezone.NewCalendar(time.Local), nil)
 	userRepo := postgres.NewUserStore(integrationEntClient, integrationDB)
 	owner := mustCreateUser(t, integrationEntClient, &identity.User{Email: uniqueTeamTestEmail("protected-owner")})
 	teamCtx, err := repo.Create(ctx, "删除保护团队", owner.ID, 10)
@@ -264,7 +264,7 @@ func TestActiveTeamOwnerCannotBeDeleted(t *testing.T) {
 func TestSoftDeletedTeamMemberIsRemovedAndKeysDisabled(t *testing.T) {
 	integrationEntClient, integrationDB := teamDatabase(t)
 	ctx := context.Background()
-	repo := teampostgres.NewTeamRepository(integrationDB, keypostgres.NewTeamKeys(integrationDB), billingpostgres.NewMemberUsageStore(integrationDB, nil))
+	repo := teampostgres.NewTeamRepositoryWithReports(integrationDB, keypostgres.NewTeamKeys(integrationDB), billingpostgres.NewMemberUsageStore(integrationDB, nil), timezone.NewCalendar(time.Local), nil)
 	owner := mustCreateUser(t, integrationEntClient, &identity.User{Email: uniqueTeamTestEmail("delete-owner")})
 	member := mustCreateUser(t, integrationEntClient, &identity.User{Email: uniqueTeamTestEmail("delete-member")})
 	teamCtx, err := repo.Create(ctx, "成员删除清理团队", owner.ID, 5)
@@ -299,7 +299,7 @@ func TestSoftDeletedTeamMemberIsRemovedAndKeysDisabled(t *testing.T) {
 func TestTeamOwnerKeyLockRequiresExplicitOwnerEnable(t *testing.T) {
 	integrationEntClient, integrationDB := teamDatabase(t)
 	ctx := context.Background()
-	repo := teampostgres.NewTeamRepository(integrationDB, keypostgres.NewTeamKeys(integrationDB), billingpostgres.NewMemberUsageStore(integrationDB, nil))
+	repo := teampostgres.NewTeamRepositoryWithReports(integrationDB, keypostgres.NewTeamKeys(integrationDB), billingpostgres.NewMemberUsageStore(integrationDB, nil), timezone.NewCalendar(time.Local), nil)
 	owner := mustCreateUser(t, integrationEntClient, &identity.User{Email: uniqueTeamTestEmail("key-owner")})
 	member := mustCreateUser(t, integrationEntClient, &identity.User{Email: uniqueTeamTestEmail("key-member")})
 	teamCtx, err := repo.Create(ctx, "团队密钥锁定测试", owner.ID, 5)
@@ -348,7 +348,7 @@ func TestTeamOwnerKeyLockRequiresExplicitOwnerEnable(t *testing.T) {
 func TestTeamInvitationCopiesCurrentDefaultMemberLimits(t *testing.T) {
 	integrationEntClient, integrationDB := teamDatabase(t)
 	ctx := context.Background()
-	repo := teampostgres.NewTeamRepository(integrationDB, keypostgres.NewTeamKeys(integrationDB), billingpostgres.NewMemberUsageStore(integrationDB, nil))
+	repo := teampostgres.NewTeamRepositoryWithReports(integrationDB, keypostgres.NewTeamKeys(integrationDB), billingpostgres.NewMemberUsageStore(integrationDB, nil), timezone.NewCalendar(time.Local), nil)
 	owner := mustCreateUser(t, integrationEntClient, &identity.User{Email: uniqueTeamTestEmail("default-limit-owner")})
 	member := mustCreateUser(t, integrationEntClient, &identity.User{Email: uniqueTeamTestEmail("default-limit-member")})
 	teamCtx, err := repo.Create(ctx, "默认限额团队", owner.ID, 10)
@@ -382,7 +382,7 @@ func TestTeamInvitationCopiesCurrentDefaultMemberLimits(t *testing.T) {
 func TestTeamMemberUsageSeriesKeepsDepartedMemberHistory(t *testing.T) {
 	integrationEntClient, integrationDB := teamDatabase(t)
 	ctx := context.Background()
-	teamRepo := teampostgres.NewTeamRepository(integrationDB, keypostgres.NewTeamKeys(integrationDB), billingpostgres.NewMemberUsageStore(integrationDB, nil))
+	teamRepo := teampostgres.NewTeamRepositoryWithReports(integrationDB, keypostgres.NewTeamKeys(integrationDB), billingpostgres.NewMemberUsageStore(integrationDB, nil), timezone.NewCalendar(time.Local), nil)
 	usageRepo := usagepostgres.NewUsageLogRepositoryWithSQL(integrationEntClient, integrationDB, timezone.NewCalendar(time.Local))
 	owner := mustCreateUser(t, integrationEntClient, &identity.User{Email: uniqueTeamTestEmail("usage-owner")})
 	member := mustCreateUser(t, integrationEntClient, &identity.User{Email: uniqueTeamTestEmail("usage-member")})

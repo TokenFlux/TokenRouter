@@ -70,10 +70,6 @@ type DingTalkDepartmentReader interface {
 	ResolveDepartmentPath(context.Context, int64) (string, error)
 }
 
-// DingTalkDepartmentFunc adapts one directory lookup function to the department
-// reader.
-type DingTalkDepartmentFunc func(context.Context, int64) (string, error)
-
 type (
 	// ProfileSyncObserver sends profile-sync diagnostics to the logger selected by
 	// app.
@@ -93,13 +89,6 @@ type (
 		Observe ProfileSyncObserver
 	}
 )
-
-// ResolveDepartmentPath forwards the directory lookup to the supplied function.
-// Callers configure a non-nil function and pass the operation context; its
-// display path and error are returned for synchronization to interpret.
-func (f DingTalkDepartmentFunc) ResolveDepartmentPath(ctx context.Context, id int64) (string, error) {
-	return f(ctx, id)
-}
 
 // log forwards synchronization diagnostics to the optional observer callback.
 // An unset observer discards the message, letting profile updates and skip

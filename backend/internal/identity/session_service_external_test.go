@@ -53,38 +53,6 @@ func TestAuthService_ValidateToken_ExpiredReturnsClaimsWithError(t *testing.T) {
 	require.Equal(t, "test@test.com", claims.Email)
 }
 
-// TestAuthService_RefreshToken_ExpiredTokenNoPanic issues an expired access
-// token for a current active account. It requires the legacy renewal path to
-// return a nonempty replacement successfully while accessing expiration-path
-// claims.
-func TestAuthService_RefreshToken_ExpiredTokenNoPanic(t *testing.T) {
-	user := &identity.User{
-		ID:           1,
-		Email:        "test@test.com",
-		Role:         identity.RoleUser,
-		Status:       billing.StatusActive,
-		TokenVersion: 1,
-	}
-	repo := &userRepoStub{user: user}
-	service := newAuthService(repo, nil, nil)
-
-	// Sign against an earlier clock, then restore current time so renewal reads
-	// claims from an actually expired token with the normal positive lifetime.
-	service.Options.JWT.Now = func() time.Time { return time.Now().Add(-2 * time.Hour) }
-	rebuildSessionForTest(service)
-	expiredToken, err := service.GenerateToken(context.Background(), user)
-	require.NoError(t, err)
-	service.Options.JWT.Now = time.Now
-	rebuildSessionForTest(service)
-
-	// Renewal must handle expired-token claims without panicking.
-	require.NotPanics(t, func() {
-		newToken, err := service.RefreshToken(context.Background(), expiredToken)
-		require.NoError(t, err)
-		require.NotEmpty(t, newToken)
-	})
-}
-
 // TestAuthService_GetAccessTokenExpiresIn_FallbackToExpireHour disables the
 // minute lifetime and sets twenty-four legacy hours. It requires the client
 // lifetime accessor to report the matching number of seconds after rebuilding

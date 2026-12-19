@@ -143,13 +143,13 @@ func TestUsageUnrestrictedBalanceModeDoesNotExposeSubscription(t *testing.T) {
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodGet, "/v1/usage", nil)
 	c.Set(string(gatewayhttp.ContextKeyAPIKeyBilling), &billingcore.APIKeyBillingContext{
-		Mode: apikey.APIKeyBillingModeBalance, Source: "balance", Available: true,
+		Mode: billingcore.APIKeyBillingModeBalance, Source: "balance", Available: true,
 	})
 
 	publicUsageContractHandler().UsageUnrestricted(
 		c,
 		context.Background(),
-		&apikey.APIKey{BillingMode: apikey.APIKeyBillingModeBalance, User: &identity.User{Balance: 12.5}},
+		&apikey.APIKey{BillingMode: billingcore.APIKeyBillingModeBalance, User: &identity.User{Balance: 12.5}},
 		authctx.AuthSubject{},
 		nil,
 		nil,

@@ -8,7 +8,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -59,7 +58,7 @@ func TestBillingErrorDetails_MapsUserRPMExceededToTooManyRequests(t *testing.T) 
 // 429 status used for client retry handling.
 func TestBillingErrorDetails_APIKeyRateLimitStillMaps(t *testing.T) {
 	// API key window limits use the same rate-limit classification as RPM limits.
-	for _, err := range []error{apikey.ErrAPIKeyRateLimit5hExceeded, apikey.ErrAPIKeyRateLimit1dExceeded, apikey.ErrAPIKeyRateLimit7dExceeded} {
+	for _, err := range []error{billing.ErrAPIKeyRateLimit5hExceeded, billing.ErrAPIKeyRateLimit1dExceeded, billing.ErrAPIKeyRateLimit7dExceeded} {
 		status, code, _, _ := BillingErrorDetails(err)
 		require.Equal(t, http.StatusTooManyRequests, status, "status for %v", err)
 		require.Equal(t, "rate_limit_exceeded", code)

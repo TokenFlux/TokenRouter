@@ -30,7 +30,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity/authconfig"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
-	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
 )
 
 // user_service.go manages account profiles, provider identity summaries,
@@ -344,15 +343,6 @@ func (s *UserService) PrepareIdentityBindingStart(_ context.Context, req StartUs
 		Method:             "GET",
 		UseBrowserRedirect: true,
 	}, nil
-}
-
-// UnbindUserAuthProvider forwards an unbind request and returns the refreshed
-// account. It discards the changed boolean from
-// UnbindUserAuthProviderWithResult; callers that need to distinguish an absent
-// binding invoke that result-bearing method directly.
-func (s *UserService) UnbindUserAuthProvider(ctx context.Context, userID int64, provider string) (*User, error) {
-	user, _, err := s.UnbindUserAuthProviderWithResult(ctx, userID, provider)
-	return user, err
 }
 
 // UnbindUserAuthProviderWithResult removes a supported third-party binding
@@ -1224,25 +1214,6 @@ func ProfileNormalizeLoadedUserTokenVersion(user *User) {
 	user.TokenVersionResolved = true
 }
 
-// TouchLastActive loads an account and requests a throttled activity update.
-// Invalid IDs or unavailable dependencies are skipped, and load/write failures
-// are diagnosed rather than returned so authentication can finish independently
-// of this optional activity observation.
-func (s *UserService) TouchLastActive(ctx context.Context, userID int64) {
-	if s == nil || s.userRepo == nil || userID <= 0 {
-		return
-	}
-
-	user, err := s.userRepo.GetByID(ctx, userID)
-	if err != nil {
-		// A failed optional activity read supplies no writable account observation;
-		// diagnose it and allow authentication to finish without propagating that failure.
-		slog.Debug("skip touch user last active after load failure", "user_id", userID, "error", err)
-		return
-	}
-	s.TouchLastActiveForUser(ctx, user)
-}
-
 // TouchLastActiveForUser throttles activity writes for an already loaded
 // account using its timestamp, a process-local next-allowed time and user-keyed
 // singleflight. Invalid inputs and fresh observations skip work before joining
@@ -1325,58 +1296,6 @@ func (s *UserService) ProfileHydrateUserAvatar(ctx context.Context, user *User) 
 		return err
 	}
 	ProfileApplyUserAvatar(user, avatar)
-	return nil
-}
-
-// List returns the repository's requested administrative account page and
-// pagination metadata. Read failures are wrapped for the caller; this method
-// retains the repository's loading and ordering choices and adds no avatar
-// hydration pass.
-func (s *UserService) List(ctx context.Context, params pagination.PaginationParams) ([]User, *pagination.PaginationResult, error) {
-	users, pagination, err := s.userRepo.List(ctx, params)
-	if err != nil {
-		return nil, nil, fmt.Errorf("list users: %w", err)
-	}
-	return users, pagination, nil
-}
-
-// UpdateConcurrency applies the supplied concurrency increment and then
-// invalidates authentication snapshots. The PostgreSQL writer adds this value to
-// the current limit; write errors stop invalidation, and this method performs no
-// range validation or absolute-value replacement.
-func (s *UserService) UpdateConcurrency(ctx context.Context, userID int64, concurrency int) error {
-	if err := s.userRepo.UpdateConcurrency(ctx, userID, concurrency); err != nil {
-		return fmt.Errorf("update concurrency: %w", err)
-	}
-	// Publish only after the increment succeeds, so cached admission limits can
-	// reload the changed stored concurrency without reporting a failed write as complete.
-	if s.authCacheInvalidator != nil {
-		s.authCacheInvalidator.InvalidateAuthCacheByUserID(ctx, userID)
-	}
-	return nil
-}
-
-// UpdateStatus loads the account, selects only its status column for
-// persistence and then invalidates authentication snapshots. A read or write
-// error stops later effects; the status string reaches the repository as
-// supplied by the operation caller.
-func (s *UserService) UpdateStatus(ctx context.Context, userID int64, status string) error {
-	user, err := s.userRepo.GetByID(ctx, userID)
-	if err != nil {
-		return fmt.Errorf("get user: %w", err)
-	}
-
-	user.Status = status
-
-	if err := s.userRepo.Update(ctx, user, UserUpdateFields{Status: true}); err != nil {
-		return fmt.Errorf("update user: %w", err)
-	}
-	// Publish after the selected status write succeeds, so later authentication
-	// snapshots can reload account admission state without invalidating on persistence failure.
-	if s.authCacheInvalidator != nil {
-		s.authCacheInvalidator.InvalidateAuthCacheByUserID(ctx, userID)
-	}
-
 	return nil
 }
 

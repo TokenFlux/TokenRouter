@@ -46,7 +46,7 @@ func TestSessionBindingContextFollowsForwardedIPSwitch(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := &config.Config{}
-			cfg.SetTrustForwardedHeaders(tc.trustForwarded)
+			cfg.SetForwardedClientIPSettings(tc.trustForwarded, cfg.ForwardedClientIPSettings().Headers)
 
 			r := gin.New()
 			require.NoError(t, r.SetTrustedProxies(tc.trustedProxies))
@@ -164,7 +164,7 @@ func TestSecurityClientIPFallsBackWithoutInjectedBinding(t *testing.T) {
 // hash matching those middleware-captured request values.
 func TestRequestSessionBindingPrefersInjectedBinding(t *testing.T) {
 	cfg := &config.Config{}
-	cfg.SetTrustForwardedHeaders(true)
+	cfg.SetForwardedClientIPSettings(true, cfg.ForwardedClientIPSettings().Headers)
 
 	r := gin.New()
 	require.NoError(t, r.SetTrustedProxies([]string{"127.0.0.1"}))

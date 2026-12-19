@@ -217,7 +217,7 @@ func TestCodexCatalogComposite(t *testing.T) {
 		require.False(t, gjson.Get(w.Body.String(), "models").Exists())
 		require.NotContains(t, w.Body.String(), "on/m")
 	}
-	key.BillingMode = apikey.APIKeyBillingModeBalance
+	key.BillingMode = billing.APIKeyBillingModeBalance
 	second.RoutingPolicy.FeaturesConfig = first.RoutingPolicy.FeaturesConfig
 	require.Equal(t, http.StatusForbidden, explicit().Code)
 	require.False(t, gjson.Get(auto().Body.String(), "models").Exists())

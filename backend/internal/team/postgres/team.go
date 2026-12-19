@@ -43,9 +43,8 @@ var _ team.TeamRepository = (*TeamRepository)(nil)
 // normalization and retained Key/usage/report participants.
 type TeamRepository struct {
 	// calendar supplies retained calendar location rules for member views/raw
-	// reports. NewTeamRepository keeps its first pointer;
-	// NewTeamRepositoryWithReports owns a value copy retaining location/clock
-	// references.
+	// reports. NewTeamRepositoryWithReports owns a value copy retaining
+	// location/clock references.
 	calendar *timezone.Calendar
 	// keys is retained for standalone credential calls and transaction
 	// participation. Its InTx methods use the supplied SQL transaction and leave
@@ -150,18 +149,6 @@ type MemberUsage interface {
 // and assembly closes shared resources after callers stop.
 func NewTeamRepositoryWithReports(db *sql.DB, keys TeamKeys, usage MemberUsage, calendar timezone.Calendar, reports UsageReports) team.TeamRepository {
 	return &TeamRepository{db: db, keys: keys, usage: usage, calendar: &calendar, reports: reports}
-}
-
-// NewTeamRepository retains the caller-owned database and Key/usage
-// participants for SQL team operations. Only the first optional calendar
-// pointer is used and remains shared; absent/nil calendar selects time.Local,
-// and reports use raw-query helpers.
-func NewTeamRepository(db *sql.DB, keys TeamKeys, usage MemberUsage, calendar ...*timezone.Calendar) team.TeamRepository {
-	repo := &TeamRepository{db: db, keys: keys, usage: usage}
-	if len(calendar) > 0 {
-		repo.calendar = calendar[0]
-	}
-	return repo
 }
 
 // Create stores a new active team and owner membership, then returns owner

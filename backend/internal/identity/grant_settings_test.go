@@ -54,7 +54,7 @@ func TestSettingService_UpdateAuthSourceDefaultSettings_PersistsAllKeys(t *testi
 	repo := &authSourceDefaultsRepoStub{}
 	svc := identity.NewGrantSettings(repo, identity.GrantSettingsOptions{})
 
-	err := svc.UpdateAuthSourceDefaultSettings(context.Background(), &identity.AuthSourceDefaultSettings{
+	updates, err := svc.PrepareAuthSourceDefaults(context.Background(), &identity.AuthSourceDefaultSettings{
 		Email: identity.ProviderDefaultGrantSettings{
 			Balance:          1.25,
 			Concurrency:      3,
@@ -86,13 +86,13 @@ func TestSettingService_UpdateAuthSourceDefaultSettings_PersistsAllKeys(t *testi
 		ForceEmailOnThirdPartySignup: true,
 	})
 	require.NoError(t, err)
-	require.Equal(t, "1.25000000", repo.updates[identity.SettingKeyAuthSourceDefaultEmailBalance])
-	require.Equal(t, "3", repo.updates[identity.SettingKeyAuthSourceDefaultEmailConcurrency])
-	require.Equal(t, "false", repo.updates[identity.SettingKeyAuthSourceDefaultEmailGrantOnSignup])
-	require.Equal(t, "true", repo.updates[identity.SettingKeyAuthSourceDefaultEmailGrantOnFirstBind])
-	require.Equal(t, "true", repo.updates[identity.SettingKeyForceEmailOnThirdPartySignup])
+	require.Equal(t, "1.25000000", updates[identity.SettingKeyAuthSourceDefaultEmailBalance])
+	require.Equal(t, "3", updates[identity.SettingKeyAuthSourceDefaultEmailConcurrency])
+	require.Equal(t, "false", updates[identity.SettingKeyAuthSourceDefaultEmailGrantOnSignup])
+	require.Equal(t, "true", updates[identity.SettingKeyAuthSourceDefaultEmailGrantOnFirstBind])
+	require.Equal(t, "true", updates[identity.SettingKeyForceEmailOnThirdPartySignup])
 
 	var got []identity.DefaultSubscriptionSetting
-	require.NoError(t, json.Unmarshal([]byte(repo.updates[identity.SettingKeyAuthSourceDefaultWeChatSubscriptions]), &got))
+	require.NoError(t, json.Unmarshal([]byte(updates[identity.SettingKeyAuthSourceDefaultWeChatSubscriptions]), &got))
 	require.Equal(t, []identity.DefaultSubscriptionSetting{{PlanID: 24}}, got)
 }

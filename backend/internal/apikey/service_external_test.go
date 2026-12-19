@@ -304,12 +304,12 @@ func TestAPIKeyService_UpdateBillingModeClearsPreferredSubscription(t *testing.T
 		nil,
 	)
 	svc.Start()
-	billingMode := apikey.APIKeyBillingModeBalance
+	billingMode := billing.APIKeyBillingModeBalance
 
 	updated, err := svc.Update(context.Background(), repo.apiKey.ID, userID, apikey.UpdateAPIKeyRequest{BillingMode: &billingMode})
 
 	require.NoError(t, err)
-	require.Equal(t, apikey.APIKeyBillingModeBalance, updated.BillingMode)
+	require.Equal(t, billing.APIKeyBillingModeBalance, updated.BillingMode)
 	require.Nil(t, updated.PreferredSubscriptionID)
 	require.Len(t, repo.updated, 1)
 	require.Nil(t, repo.updated[0].PreferredSubscriptionID)

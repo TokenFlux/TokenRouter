@@ -51,9 +51,6 @@ type limitedReadCloser struct {
 // GoogleIDTokenClaims aliases the identity fields extracted from a verified Google credential.
 type GoogleIDTokenClaims = identity.GoogleIDTokenClaims
 
-// GoogleIDTokenVerifier aliases the identity credential-verification interface used by HTTP login.
-type GoogleIDTokenVerifier = identity.GoogleIDTokenVerifier
-
 // GoogleAPIIDTokenVerifier validates signed credentials through Google's ID-token library.
 type GoogleAPIIDTokenVerifier struct{}
 

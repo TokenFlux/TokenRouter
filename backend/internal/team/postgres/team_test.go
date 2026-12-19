@@ -14,6 +14,7 @@ import (
 
 	keypostgres "github.com/TokenFlux/TokenRouter/internal/apikey/postgres"
 	billingpostgres "github.com/TokenFlux/TokenRouter/internal/billing/postgres"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	"github.com/TokenFlux/TokenRouter/internal/team"
 )
 
@@ -28,7 +29,7 @@ func TestTeamRepositoryPreviewInvitationReturnsVerifiedSummary(t *testing.T) {
 	// the preview result and query expectations remain the test's reported
 	// observations.
 	t.Cleanup(func() { _ = db.Close() })
-	repo := NewTeamRepository(db, keypostgres.NewTeamKeys(db), billingpostgres.NewMemberUsageStore(db, nil))
+	repo := NewTeamRepositoryWithReports(db, keypostgres.NewTeamKeys(db), billingpostgres.NewMemberUsageStore(db, nil), timezone.NewCalendar(time.Local), nil)
 	now := time.Date(2026, 7, 28, 1, 0, 0, 0, time.UTC)
 	expiresAt := now.Add(time.Hour)
 	mock.ExpectQuery("SELECT ti.id, ti.email, ti.status, ti.expires_at, t.name").
@@ -55,7 +56,7 @@ func TestTeamRepositoryPreviewInvitationRejectsDifferentEmail(t *testing.T) {
 	// the preview result and query expectations remain the test's reported
 	// observations.
 	t.Cleanup(func() { _ = db.Close() })
-	repo := NewTeamRepository(db, keypostgres.NewTeamKeys(db), billingpostgres.NewMemberUsageStore(db, nil))
+	repo := NewTeamRepositoryWithReports(db, keypostgres.NewTeamKeys(db), billingpostgres.NewMemberUsageStore(db, nil), timezone.NewCalendar(time.Local), nil)
 	now := time.Date(2026, 7, 28, 1, 0, 0, 0, time.UTC)
 	mock.ExpectQuery("SELECT ti.id, ti.email, ti.status, ti.expires_at, t.name").
 		WithArgs("token-hash").
@@ -78,7 +79,7 @@ func TestTeamRepositoryPreviewInvitationMarksExpiredInvitation(t *testing.T) {
 	// the preview result and query expectations remain the test's reported
 	// observations.
 	t.Cleanup(func() { _ = db.Close() })
-	repo := NewTeamRepository(db, keypostgres.NewTeamKeys(db), billingpostgres.NewMemberUsageStore(db, nil))
+	repo := NewTeamRepositoryWithReports(db, keypostgres.NewTeamKeys(db), billingpostgres.NewMemberUsageStore(db, nil), timezone.NewCalendar(time.Local), nil)
 	now := time.Date(2026, 7, 28, 1, 0, 0, 0, time.UTC)
 	mock.ExpectQuery("SELECT ti.id, ti.email, ti.status, ti.expires_at, t.name").
 		WithArgs("token-hash").

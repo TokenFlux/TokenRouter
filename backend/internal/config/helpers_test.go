@@ -68,3 +68,8 @@ func (fixture *configFixture) load(allowMissingJWTSecret bool) (*Config, error) 
 	_, err := os.Stat(path)
 	return loadFrom(path, err == nil, upgradeEnvironment{LookupEnv: func(name string) (string, bool) { value, ok := fixture.values[name]; return value, ok }}, allowMissingJWTSecret)
 }
+
+// loadFrom loads one explicitly selected configuration file with disk upgrades enabled.
+func loadFrom(path string, exists bool, env upgradeEnvironment, allowMissingJWTSecret bool) (*Config, error) {
+	return loadFromWithOptions(path, exists, env, loadOptions{allowMissingJWTSecret: allowMissingJWTSecret})
+}

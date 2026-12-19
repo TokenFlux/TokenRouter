@@ -68,19 +68,6 @@ type DingTalkHandler struct {
 	dingTalkOptions DingTalkHTTPOptions           // retained DingTalk HTTP configuration
 }
 
-// CompleteDingTalkOAuthRequest carries invitation and profile choices for
-// legacy DingTalk pending signup.
-type CompleteDingTalkOAuthRequest struct {
-	InvitationCode string `json:"invitation_code" binding:"required"` // required registration invitation code
-	AffCode        string `json:"aff_code,omitempty"`                 // optional signup affiliate code
-	// AdoptDisplayName and AdoptAvatar keep omitted choices as nil and supplied
-	// false values as refusals. The helper retains saved values for omitted
-	// flags and otherwise defaults those flags to false before applying supplied
-	// choices.
-	AdoptDisplayName *bool `json:"adopt_display_name,omitempty"` // optional provider-name adoption choice
-	AdoptAvatar      *bool `json:"adopt_avatar,omitempty"`       // optional provider-avatar adoption choice
-}
-
 // NewDingTalkHandler retains pending and binding handlers, synchronization
 // runtime, and HTTP callbacks. Initialize the configuration reader and
 // provider synchronization capability before serving exposed authorization and

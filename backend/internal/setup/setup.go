@@ -39,10 +39,10 @@ import (
 // configuration.
 
 const (
-	// ConfigFileName and InstallLockFile identify separate persisted evidence of
-	// installation; NeedsSetup requires both to be absent before allowing ordinary setup.
-	ConfigFileName  = "config.yaml" // generated runtime configuration filename
-	InstallLockFile = ".installed"  // separate installation marker filename
+	// InstallLockFile identifies persisted installation completion alongside the
+	// runtime configuration file; NeedsSetup requires both to be absent before
+	// allowing ordinary setup.
+	InstallLockFile = ".installed" // separate installation marker filename
 
 	// These defaults give a new administrator five concurrent requests and bound
 	// setup migrations to one minute when no positive custom budget is supplied.

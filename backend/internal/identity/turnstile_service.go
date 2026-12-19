@@ -92,13 +92,6 @@ func (s *TurnstileService) VerifyTokenWithSecret(ctx context.Context, secretKey,
 	return nil
 }
 
-// IsEnabled reads the current Turnstile switch through the settings reader.
-// The service requires that reader to be configured; RuntimeSettings reports
-// disabled when its stored switch is missing or cannot be read.
-func (s *TurnstileService) IsEnabled(ctx context.Context) bool {
-	return s.settingService.IsTurnstileEnabled(ctx)
-}
-
 // ValidateSecretKey probes whether the supplied secret is rejected by Turnstile.
 // A configured verifier and non-nil response on nil error are required; the
 // method rejects invalid-input-secret and accepts other decoded response codes

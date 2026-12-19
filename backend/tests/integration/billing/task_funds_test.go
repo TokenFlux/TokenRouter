@@ -23,7 +23,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
-	"github.com/TokenFlux/TokenRouter/internal/team"
 	teampostgres "github.com/TokenFlux/TokenRouter/internal/team/postgres"
 )
 
@@ -535,7 +534,7 @@ func TestUsageBillingRepositoryBatchImageUnlimitedKeyReleaseKeepsExistingUsage(t
 func TestUsageBillingRepositoryBatchImageMemberAllowanceSerializesConcurrentReserve(t *testing.T) {
 	ctx := context.Background()
 	client := testEntClient(t)
-	teamRepo := teampostgres.NewTeamRepository(integrationDB, keypostgres.NewTeamKeys(integrationDB), billingpostgres.NewMemberUsageStore(integrationDB, nil))
+	teamRepo := teampostgres.NewTeamRepositoryWithReports(integrationDB, keypostgres.NewTeamKeys(integrationDB), billingpostgres.NewMemberUsageStore(integrationDB, nil), timezone.NewCalendar(time.Local), nil)
 	repo := newTaskFundsFixture(integrationDB)
 	owner := mustCreateUser(t, client, &identity.User{Email: uniqueTeamTestEmail("batch-owner"), Balance: 10})
 	member := mustCreateUser(t, client, &identity.User{Email: uniqueTeamTestEmail("batch-member")})
@@ -599,7 +598,7 @@ func TestUsageBillingRepositoryBatchImageMemberAllowanceSerializesConcurrentRese
 		switch {
 		case result == nil:
 			accepted++
-		case errors.Is(result, team.ErrTeamMemberDailyExceeded):
+		case errors.Is(result, billing.ErrTeamMemberDailyExceeded):
 			limited++
 		default:
 			require.NoError(t, result)
@@ -677,7 +676,7 @@ func TestUsageBillingRepositoryBatchImageLegacyJobChargesActualAmount(t *testing
 func TestUsageBillingRepositoryBatchImageReleaseAfterKeyDeletedAndMemberLeft(t *testing.T) {
 	ctx := context.Background()
 	client := testEntClient(t)
-	teamRepo := teampostgres.NewTeamRepository(integrationDB, keypostgres.NewTeamKeys(integrationDB), billingpostgres.NewMemberUsageStore(integrationDB, nil))
+	teamRepo := teampostgres.NewTeamRepositoryWithReports(integrationDB, keypostgres.NewTeamKeys(integrationDB), billingpostgres.NewMemberUsageStore(integrationDB, nil), timezone.NewCalendar(time.Local), nil)
 	repo := newTaskFundsFixture(integrationDB)
 	owner := mustCreateUser(t, client, &identity.User{Email: uniqueTeamTestEmail("release-owner"), Balance: 10})
 	member := mustCreateUser(t, client, &identity.User{Email: uniqueTeamTestEmail("release-member")})
@@ -747,7 +746,7 @@ func TestUsageBillingRepositoryBatchImageReleaseAfterKeyDeletedAndMemberLeft(t *
 func TestUsageBillingRepositoryBatchImageReleaseOnlyUpdatesReservedMembership(t *testing.T) {
 	ctx := context.Background()
 	client := testEntClient(t)
-	teamRepo := teampostgres.NewTeamRepository(integrationDB, keypostgres.NewTeamKeys(integrationDB), billingpostgres.NewMemberUsageStore(integrationDB, nil))
+	teamRepo := teampostgres.NewTeamRepositoryWithReports(integrationDB, keypostgres.NewTeamKeys(integrationDB), billingpostgres.NewMemberUsageStore(integrationDB, nil), timezone.NewCalendar(time.Local), nil)
 	repo := newTaskFundsFixture(integrationDB)
 	owner := mustCreateUser(t, client, &identity.User{Email: uniqueTeamTestEmail("release-cycle-owner"), Balance: 10})
 	member := mustCreateUser(t, client, &identity.User{Email: uniqueTeamTestEmail("release-cycle-member")})

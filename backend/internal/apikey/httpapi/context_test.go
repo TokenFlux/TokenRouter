@@ -19,7 +19,6 @@ func TestForcePlatform_SetsContextAndGinValue(t *testing.T) {
 	r := gin.New()
 	r.Use(ForcePlatform("anthropic"))
 	r.GET("/t", func(c *gin.Context) {
-		require.True(t, HasForcePlatform(c))
 		v, ok := GetForcePlatformFromContext(c)
 		require.True(t, ok)
 		require.Equal(t, "anthropic", v)

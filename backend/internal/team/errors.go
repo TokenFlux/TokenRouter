@@ -5,16 +5,15 @@ import (
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
 
-// errors.go defines team rejection errors and shares membership and
-// spending-limit identities with billing.
+// errors.go defines team rejection errors and shares the missing-membership
+// sentinel with billing.
 // Team rejection reasons distinguish process availability, acting membership,
-// ownership and invitation/transfer state. Spending-limit and membership
-// errors share billing's sentinel values, allowing gateway quota checks and
-// team use cases to report the same domain identity.
+// ownership and invitation/transfer state. Missing-membership errors share
+// billing's sentinel value, allowing gateway checks and team use cases to
+// report the same domain identity.
 
 // These application errors carry stable team reasons/statuses for service and
-// HTTP callers, including shared billing identities for membership and
-// exhausted member allowances.
+// HTTP callers, including billing's shared sentinel for missing membership.
 var (
 	// ErrTeamFeatureDisabled rejects team operations when the process team
 	// switch is disabled.
@@ -69,13 +68,4 @@ var (
 	// ErrTeamSuspended rejects operations that require an active team membership
 	// context.
 	ErrTeamSuspended = infraerrors.Forbidden("TEAM_SUSPENDED", "The team is suspended")
-	// ErrTeamMemberDailyExceeded shares billing's sentinel for an exhausted
-	// positive daily member allowance.
-	ErrTeamMemberDailyExceeded = billing.ErrTeamMemberDailyExceeded
-	// ErrTeamMemberWeeklyExceeded shares billing's sentinel for an exhausted
-	// positive weekly member allowance.
-	ErrTeamMemberWeeklyExceeded = billing.ErrTeamMemberWeeklyExceeded
-	// ErrTeamMemberMonthlyExceeded shares billing's sentinel for an exhausted
-	// positive monthly member allowance.
-	ErrTeamMemberMonthlyExceeded = billing.ErrTeamMemberMonthlyExceeded
 )

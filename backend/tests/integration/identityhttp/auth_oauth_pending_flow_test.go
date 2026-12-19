@@ -1029,7 +1029,7 @@ func TestExchangePendingOAuthCompletionChoiceStateDoesNotBindIdentity(t *testing
 		}).
 		SetLocalFlowState(map[string]any{
 			identityhttp.OauthCompletionResponseKey: map[string]any{
-				"step":                      identityhttp.OauthPendingChoiceStep,
+				"step":                      identitycore.OAuthPendingChoiceStep,
 				"adoption_required":         true,
 				"force_email_on_signup":     true,
 				"email_binding_required":    true,
@@ -1058,7 +1058,7 @@ func TestExchangePendingOAuthCompletionChoiceStateDoesNotBindIdentity(t *testing
 	require.Equal(t, http.StatusOK, recorder.Code)
 	data := decodeJSONResponseData(t, recorder)
 	require.NotContains(t, data, "access_token")
-	require.Equal(t, identityhttp.OauthPendingChoiceStep, data["step"])
+	require.Equal(t, identitycore.OAuthPendingChoiceStep, data["step"])
 
 	identityCount, err := client.AuthIdentity.Query().
 		Where(
@@ -1288,7 +1288,7 @@ func TestCreateOIDCOAuthAccountExistingEmailReturnsChoicePendingSessionState(t *
 	require.Equal(t, "oidc", payload["provider"])
 	require.Equal(t, "/dashboard", payload["redirect"])
 	require.Equal(t, true, payload["adoption_required"])
-	require.Equal(t, identityhttp.OauthPendingChoiceStep, payload["step"])
+	require.Equal(t, identitycore.OAuthPendingChoiceStep, payload["step"])
 	require.Equal(t, "owner@example.com", payload["email"])
 	require.Equal(t, "Existing OIDC User", payload["suggested_display_name"])
 	require.Equal(t, "https://cdn.example/existing.png", payload["suggested_avatar_url"])
@@ -1363,7 +1363,7 @@ func TestCreateOIDCOAuthAccountExistingEmailNormalizesLegacySpacingAndCase(t *te
 	var payload map[string]any
 	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &payload))
 	require.Equal(t, identityhttp.OauthIntentLogin, payload["intent"])
-	require.Equal(t, identityhttp.OauthPendingChoiceStep, payload["step"])
+	require.Equal(t, identitycore.OAuthPendingChoiceStep, payload["step"])
 
 	storedSession, err := client.PendingAuthSession.Get(ctx, session.ID)
 	require.NoError(t, err)
@@ -1482,7 +1482,7 @@ func TestSendPendingOAuthVerifyCodeExistingEmailReturnsBindLoginState(t *testing
 	var payload map[string]any
 	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &payload))
 	require.Equal(t, "pending_session", payload["auth_result"])
-	require.Equal(t, identityhttp.OauthPendingChoiceStep, payload["step"])
+	require.Equal(t, identitycore.OAuthPendingChoiceStep, payload["step"])
 	require.Equal(t, "owner@example.com", payload["email"])
 
 	storedSession, err := client.PendingAuthSession.Get(ctx, session.ID)

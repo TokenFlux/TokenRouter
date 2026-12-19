@@ -237,45 +237,7 @@ func (s *AuthService) RegisterWithVerification(ctx context.Context, email, passw
 	return token, user, nil
 }
 
-// SendVerifyCode sends a registration mailbox challenge synchronously after
-// current registration, reserved-address, occupancy and domain quota checks.
-// Missing mail service is a configuration error; selected locale/site text
-// goes to delivery and its failures remain errors before any account
-// creation.
-func (s *AuthService) SendVerifyCode(ctx context.Context, email string, locale ...string) error {
-	if s.Settings == nil || !s.Settings.IsRegistrationEnabled(ctx) {
-		return ErrRegDisabled
-	}
-
-	if IsReservedEmail(email) {
-		return ErrEmailReserved
-	}
-
-	existsEmail, err := s.AuthRegistrationEmailExists(ctx, email)
-	if err != nil {
-		s.Observer.Printf("service.auth", "[Auth] Database error checking email exists: %v", err)
-		return ErrServiceUnavailable
-	}
-	if existsEmail {
-		return ErrEmailExists
-	}
-	if err := s.AuthValidateRegistrationEmailQuota(ctx, email); err != nil {
-		return err
-	}
-
-	if s.Email == nil {
-		return errors.New("email service not configured")
-	}
-
-	siteName := "TokenRouter"
-	if s.Settings != nil {
-		siteName = s.Settings.GetSiteName(ctx)
-	}
-
-	return s.Email.SendVerifyCode(ctx, email, siteName, FirstEmailLocale(locale))
-}
-
-// SendVerifyCodeAsync queues a registration challenge after the same current
+// SendVerifyCodeAsync queues a registration challenge after current
 // policy/occupancy/domain preflight. Missing queue returns a configuration
 // error and enqueue failure is wrapped; success returns a fixed sixty-second
 // display countdown, while actual code preparation/delivery happens later in
@@ -475,28 +437,6 @@ func (s *AuthService) VerifyActionCaptchaIfEnabled(ctx context.Context, proof Ca
 	)
 }
 
-// IsTurnstileEnabled reports the configured Turnstile service's runtime
-// enablement when present. A missing verifier returns false; generic/action
-// CAPTCHA admission additionally checks current provider conflicts and the
-// dependencies needed for the selected proof.
-func (s *AuthService) IsTurnstileEnabled(ctx context.Context) bool {
-	if s.Turnstile == nil {
-		return false
-	}
-	return s.Turnstile.IsEnabled(ctx)
-}
-
-// IsRegistrationEnabled reports the current ordinary-registration switch from
-// assembled settings. Missing settings returns false, allowing entry points
-// to reject creation before user writes; provider-specific bypass selection
-// belongs to its separate predicate.
-func (s *AuthService) IsRegistrationEnabled(ctx context.Context) bool {
-	if s.Settings == nil {
-		return false // Missing settings disable registration.
-	}
-	return s.Settings.IsRegistrationEnabled(ctx)
-}
-
 // IsEmailVerifyEnabled reports whether ordinary registration requests a local
 // mailbox challenge. Missing settings returns false; pending OAuth email
 // completion and verified email binding request their own proof independently
@@ -566,14 +506,6 @@ func (s *AuthService) AuthCanBypassRegistrationDisabledForOAuth(ctx context.Cont
 		return false
 	}
 	return cfg.CorpRestrictionPolicy == "internal_only"
-}
-
-// LoginOrRegisterOAuthWithTokenPair delegates OAuth email-based login or
-// creation without a promotion code. The caller supplies verified provider
-// context; current registration/invitation policy controls missing accounts,
-// and signupSource selects grant defaults and the DingTalk exception.
-func (s *AuthService) LoginOrRegisterOAuthWithTokenPair(ctx context.Context, email, username, invitationCode, affiliateCode, signupSource string) (*TokenPair, *User, error) {
-	return s.AuthLoginOrRegisterOAuthWithTokenPair(ctx, email, username, invitationCode, affiliateCode, "", signupSource)
 }
 
 // LoginOrRegisterOAuthWithTokenPairAndPromoCode delegates OAuth email-based

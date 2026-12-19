@@ -283,9 +283,7 @@ type (
 		// this dependency from assembly before use.
 		Transactions AdminTransactions
 		Observer     Observer // administrator diagnostic event callbacks
-		// Background selects the callback runner when configured. RunBackground
-		// otherwise invokes the function synchronously; a configured runner's false
-		// result supplies no automatic fallback.
+		// Background selects the callback runner when configured.
 		Background func(string, func()) bool
 	}
 )
@@ -524,18 +522,3 @@ type PreparedAdminIdentityBinding struct {
 // callers assemble the dependencies required by their selected creation,
 // mutation, display or background path before invoking it.
 func NewUserAdmin(d AdminDependencies) *UserAdmin { return &UserAdmin{d} }
-
-// RunBackground delegates to the configured runner and returns its admission
-// result, including false without a synchronous retry. A nil runner invokes
-// the required callback immediately and returns true; callback panic handling
-// belongs to that chosen execution path.
-func (s *UserAdmin) RunBackground(name string, fn func()) bool {
-	if s.Background != nil {
-		return s.Background(name, fn)
-	}
-	// With no configured runner, execute cleanup synchronously so callers still
-	// request the post-write effect; a rejected configured runner returns
-	// earlier with its own outcome.
-	fn()
-	return true
-}

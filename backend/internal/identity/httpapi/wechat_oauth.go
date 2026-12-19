@@ -46,7 +46,6 @@ const (
 	WechatOAuthDefaultRedirectTo  = "/dashboard"                // default local login destination
 	WechatOAuthDefaultFrontendCB  = "/auth/wechat/callback"     // default WeChat browser callback
 	WechatOAuthProviderKey        = "wechat-main"               // canonical WeChat identity namespace
-	WechatOAuthLegacyProviderKey  = "wechat"                    // historical WeChat identity namespace
 
 	WechatOAuthIntentLogin      = "login"                        // external account login intent
 	WechatOAuthIntentBind       = "bind_current_user"            // authenticated account binding intent
@@ -69,19 +68,6 @@ type WeChatHandler struct {
 	binding         *OAuthBindHandler          // signed current-account binding helper
 	client          identity.WeChatOAuthClient // WeChat token and identity client
 	wechatOptions   WeChatHTTPOptions          // retained WeChat HTTP configuration
-}
-
-// CompleteWeChatOAuthRequest supplies invitation and profile choices for
-// legacy WeChat signup completion.
-type CompleteWeChatOAuthRequest struct {
-	InvitationCode string `json:"invitation_code" binding:"required"` // required registration invitation code
-	AffCode        string `json:"aff_code,omitempty"`                 // optional signup affiliate code
-	// AdoptDisplayName and AdoptAvatar keep omitted choices as nil and supplied
-	// false values as refusals. The helper retains saved values for omitted
-	// flags and otherwise defaults those flags to false before applying supplied
-	// choices.
-	AdoptDisplayName *bool `json:"adopt_display_name,omitempty"` // optional provider-name adoption choice
-	AdoptAvatar      *bool `json:"adopt_avatar,omitempty"`       // optional provider-avatar adoption choice
 }
 
 // NewWeChatHandler retains shared pending and binding handlers, provider

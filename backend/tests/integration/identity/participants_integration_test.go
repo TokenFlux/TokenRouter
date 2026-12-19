@@ -19,6 +19,7 @@ import (
 	billingpostgres "github.com/TokenFlux/TokenRouter/internal/billing/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	teampostgres "github.com/TokenFlux/TokenRouter/internal/team/postgres"
 )
 
@@ -60,7 +61,7 @@ func TestMemberRemovalRollsBackKeyParticipant(t *testing.T) {
 	ctx := context.Background()
 	owner := mustCreateUser(t, integrationEntClient, &identity.User{Email: "test-owner-" + uuid.NewString() + "@example.com"})
 	member := mustCreateUser(t, integrationEntClient, &identity.User{Email: "test-member-" + uuid.NewString() + "@example.com"})
-	repo := teampostgres.NewTeamRepository(integrationDB, keypostgres.NewTeamKeys(integrationDB), billingpostgres.NewMemberUsageStore(integrationDB, nil))
+	repo := teampostgres.NewTeamRepositoryWithReports(integrationDB, keypostgres.NewTeamKeys(integrationDB), billingpostgres.NewMemberUsageStore(integrationDB, nil), timezone.NewCalendar(time.Local), nil)
 	current, err := repo.Create(ctx, "事务参与验证", owner.ID, 10)
 	require.NoError(t, err)
 	token := uuid.NewString()
@@ -72,9 +73,9 @@ func TestMemberRemovalRollsBackKeyParticipant(t *testing.T) {
 		SetKey("test-" + uuid.NewString()).SetName("参与者验证").SetStatus("active").Save(ctx)
 	require.NoError(t, err)
 	failure := errors.New("test key participant failed after write")
-	broken := teampostgres.NewTeamRepository(integrationDB,
+	broken := teampostgres.NewTeamRepositoryWithReports(integrationDB,
 		failingMemberKeys{TeamKeys: keypostgres.NewTeamKeys(integrationDB), err: failure},
-		billingpostgres.NewMemberUsageStore(integrationDB, nil))
+		billingpostgres.NewMemberUsageStore(integrationDB, nil), timezone.NewCalendar(time.Local), nil)
 	// Fail after the key participant writes so outside membership and key reads
 	// can detect a component that committed independently of the enclosing removal
 	// transaction.

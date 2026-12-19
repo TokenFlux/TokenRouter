@@ -71,14 +71,6 @@ type GroupGrantMutations interface {
 	GrantGroupAndUpdateFields(context.Context, *APIKey, APIKeyUpdateFields, int64) error
 }
 
-// AdminUpdateAPIKeyGroupID changes an ordinary Key binding and reports an
-// exclusive grant when selected. Nil gid returns the loaded record unchanged,
-// zero unbinds, and a positive target requires active state; composite Keys
-// reject this path.
-func (s *Admin) AdminUpdateAPIKeyGroupID(ctx context.Context, id int64, gid *int64) (*AdminUpdateAPIKeyGroupIDResult, error) {
-	return s.updateManagedFields(ctx, id, gid, false, true)
-}
-
 // UpdateManagedFields selects ordinary Key group changes and an optional
 // spending-window reset in one use case. Composite Keys reject even a
 // reset-only request; the mutation dependency owns transaction consistency when
@@ -91,7 +83,7 @@ func (s *Admin) UpdateManagedFields(ctx context.Context, id int64, gid *int64, r
 // spending-window reset masks. Negative targets reject, positive targets
 // require active state, and public groups require creator binding permission.
 // When checkComposite is true, composite records reject before reset or target
-// validation; both public mutation methods enable that check.
+// validation; UpdateManagedFields enables that check.
 //
 // Exclusive targets select a permission grant using the mutation dependency
 // before the configuration result is accepted. A reset selects all three usage

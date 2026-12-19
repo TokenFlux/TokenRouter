@@ -367,7 +367,7 @@ func TestWeChatOAuthCallbackFallsBackToOpenIDWhenUnionIDMissingInSingleChannelMo
 	require.Equal(t, identitycore.WeChatSyntheticEmail("openid-123"), session.ResolvedEmail)
 
 	completion := testassert.MustType[map[string]any](session.LocalFlowState[identityhttp.OauthCompletionResponseKey])
-	require.Equal(t, identityhttp.OauthPendingChoiceStep, completion["step"])
+	require.Equal(t, identitycore.OAuthPendingChoiceStep, completion["step"])
 	require.Equal(t, "third_party_signup", completion["choice_reason"])
 }
 
@@ -1043,7 +1043,7 @@ func TestWeChatOAuthCallbackBindRejectsLegacyProviderKeyOwnershipConflict(t *tes
 	_, err = client.AuthIdentity.Create().
 		SetUserID(owner.ID).
 		SetProviderType("wechat").
-		SetProviderKey(identityhttp.WechatOAuthLegacyProviderKey).
+		SetProviderKey(identitycore.WeChatOAuthLegacyProviderKey).
 		SetProviderSubject("union-456").
 		SetMetadata(map[string]any{"unionid": "union-456"}).
 		Save(ctx)
@@ -1140,7 +1140,7 @@ func TestCompleteWeChatOAuthRegistrationAfterInvitationPendingSessionReturnsPend
 		Where(pendingauthsession.SessionTokenEQ(sessionToken)).
 		Only(ctx)
 	require.NoError(t, err)
-	require.Equal(t, identityhttp.OauthPendingChoiceStep, testassert.MustType[map[string]any](pendingSession.LocalFlowState[identityhttp.OauthCompletionResponseKey])["step"])
+	require.Equal(t, identitycore.OAuthPendingChoiceStep, testassert.MustType[map[string]any](pendingSession.LocalFlowState[identityhttp.OauthCompletionResponseKey])["step"])
 
 	body := bytes.NewBufferString(`{"invitation_code":"invite-1","adopt_display_name":true,"adopt_avatar":true}`)
 	completeRecorder := httptest.NewRecorder()
@@ -1156,7 +1156,7 @@ func TestCompleteWeChatOAuthRegistrationAfterInvitationPendingSessionReturnsPend
 	require.Equal(t, http.StatusOK, completeRecorder.Code)
 	responseData := decodeJSONBody(t, completeRecorder)
 	require.Equal(t, "pending_session", responseData["auth_result"])
-	require.Equal(t, identityhttp.OauthPendingChoiceStep, responseData["step"])
+	require.Equal(t, identitycore.OAuthPendingChoiceStep, responseData["step"])
 	require.Equal(t, true, responseData["adoption_required"])
 	require.Empty(t, responseData["access_token"])
 
@@ -1471,7 +1471,7 @@ func TestCompleteWeChatOAuthRegistrationReturnsPendingSessionWhenChoiceStillRequ
 		}).
 		SetLocalFlowState(map[string]any{
 			identityhttp.OauthCompletionResponseKey: map[string]any{
-				"step":                  identityhttp.OauthPendingChoiceStep,
+				"step":                  identitycore.OAuthPendingChoiceStep,
 				"redirect":              "/dashboard",
 				"email":                 "fresh@example.com",
 				"resolved_email":        "fresh@example.com",
@@ -1497,7 +1497,7 @@ func TestCompleteWeChatOAuthRegistrationReturnsPendingSessionWhenChoiceStillRequ
 	require.Equal(t, http.StatusOK, recorder.Code)
 	responseData := decodeJSONBody(t, recorder)
 	require.Equal(t, "pending_session", responseData["auth_result"])
-	require.Equal(t, identityhttp.OauthPendingChoiceStep, responseData["step"])
+	require.Equal(t, identitycore.OAuthPendingChoiceStep, responseData["step"])
 	require.Equal(t, true, responseData["force_email_on_signup"])
 	require.Empty(t, responseData["access_token"])
 
@@ -1560,7 +1560,7 @@ func TestWeChatOAuthCallbackRepairsLegacyProviderKeyCanonicalIdentity(t *testing
 	legacyIdentity, err := client.AuthIdentity.Create().
 		SetUserID(legacyUser.ID).
 		SetProviderType("wechat").
-		SetProviderKey(identityhttp.WechatOAuthLegacyProviderKey).
+		SetProviderKey(identitycore.WeChatOAuthLegacyProviderKey).
 		SetProviderSubject("union-456").
 		SetMetadata(map[string]any{"unionid": "union-456"}).
 		Save(ctx)
@@ -1606,7 +1606,7 @@ func TestWeChatOAuthCallbackRepairsLegacyProviderKeyCanonicalIdentity(t *testing
 	legacyIdentityCount, err := client.AuthIdentity.Query().
 		Where(
 			authidentity.ProviderTypeEQ("wechat"),
-			authidentity.ProviderKeyEQ(identityhttp.WechatOAuthLegacyProviderKey),
+			authidentity.ProviderKeyEQ(identitycore.WeChatOAuthLegacyProviderKey),
 			authidentity.ProviderSubjectEQ("union-456"),
 		).
 		Count(ctx)

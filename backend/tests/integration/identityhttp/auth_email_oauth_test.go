@@ -92,7 +92,7 @@ func TestEmailOAuthCallbackRequiresPendingRegistrationWhenInvitationEnabled(t *t
 
 	completion, ok := identityhttp.ReadCompletionResponse(session.LocalFlowState)
 	require.True(t, ok)
-	require.Equal(t, identityhttp.OauthPendingChoiceStep, completion["step"])
+	require.Equal(t, identity.OAuthPendingChoiceStep, completion["step"])
 	require.Equal(t, "invitation_required", completion["error"])
 	require.Equal(t, true, completion["invitation_required"])
 	require.Equal(t, "fresh@example.com", completion["email"])
@@ -196,7 +196,7 @@ func TestEmailOAuthCallbackCreatesPasswordRegistrationSessionWithAffiliateCode(t
 
 	completion, ok := identityhttp.ReadCompletionResponse(session.LocalFlowState)
 	require.True(t, ok)
-	require.Equal(t, identityhttp.OauthPendingChoiceStep, completion["step"])
+	require.Equal(t, identity.OAuthPendingChoiceStep, completion["step"])
 	require.Equal(t, "registration_completion_required", completion["error"])
 	require.Equal(t, false, completion["invitation_required"])
 	require.Equal(t, true, completion["create_account_allowed"])
@@ -331,7 +331,7 @@ func TestCompleteEmailOAuthRegistrationUsesAffiliateCodeFromPendingSession(t *te
 			"aff_code":         "AFF456",
 		}).
 		SetLocalFlowState(map[string]any{
-			"step":  identityhttp.OauthPendingChoiceStep,
+			"step":  identity.OAuthPendingChoiceStep,
 			"error": "invitation_required",
 		}).
 		// Seed a future expiry for the following authentication-state request.
@@ -390,7 +390,7 @@ func TestCompleteEmailOAuthRegistrationRequiresPassword(t *testing.T) {
 			"provider_subject": "github-password-user",
 		}).
 		SetLocalFlowState(map[string]any{
-			"step":  identityhttp.OauthPendingChoiceStep,
+			"step":  identity.OAuthPendingChoiceStep,
 			"error": "registration_completion_required",
 		}).
 		// Seed a future expiry for the following authentication-state request.

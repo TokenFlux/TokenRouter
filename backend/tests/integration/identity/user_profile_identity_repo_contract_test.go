@@ -5,7 +5,6 @@ package identity_test
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -13,18 +12,13 @@ import (
 	"github.com/stretchr/testify/suite"
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
-	"github.com/TokenFlux/TokenRouter/ent/authidentity"
-	"github.com/TokenFlux/TokenRouter/ent/authidentitychannel"
 	identitycore "github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/postgres"
 )
 
-// Canonical provider subjects and channel-specific subjects locate the same
-// persisted identity owner, while profile adoption decisions can move their
-// identity reference between pending sessions. PostgreSQL suite cases check
-// binding reuse, ownership conflicts, legacy WeChat aliases, first-binding
-// grant records, avatars, and dedicated login and activity timestamps through a
-// shared cloned database.
+// Profile-repository PostgreSQL suite cases verify transactional avatar-only
+// profile updates, avatar CRUD persistence, and dedicated last-activity
+// timestamp writes through a shared cloned database.
 
 // UserProfileIdentityRepoSuite retains a cloned PostgreSQL database for
 // identity and profile storage cases.
@@ -48,10 +42,9 @@ type sqlNullTime struct {
 	Valid bool      // whether a timestamp was scanned
 }
 
-// TestUserProfileIdentityRepoSuite runs canonical identity and profile
-// persistence cases against PostgreSQL. Its fixtures inspect binding ownership,
-// channel records, adoption links, grant deduplication, avatar values, and
-// timestamp writes.
+// TestUserProfileIdentityRepoSuite runs profile persistence cases against
+// PostgreSQL. Its fixtures inspect transactional avatar updates, avatar CRUD,
+// and last-activity timestamp writes.
 func TestUserProfileIdentityRepoSuite(t *testing.T) {
 	suite.Run(t, new(UserProfileIdentityRepoSuite))
 }
@@ -107,455 +100,6 @@ func (s *UserProfileIdentityRepoSuite) mustCreateUser(label string) *dbent.User 
 		Save(s.ctx)
 	s.Require().NoError(err)
 	return user
-}
-
-// mustCreatePendingAuthSession inserts a bind-current-user session for the
-// supplied provider tuple with a fifteen-minute expiry. Fixture claims and
-// local state identify its subject and pending step; save errors fail the case.
-func (s *UserProfileIdentityRepoSuite) mustCreatePendingAuthSession(key postgres.AuthIdentityKey) *dbent.PendingAuthSession {
-	s.T().Helper()
-
-	session, err := s.client.PendingAuthSession.Create().
-		SetSessionToken(fmt.Sprintf("pending-%d", time.Now().UnixNano())).
-		SetIntent("bind_current_user").
-		SetProviderType(key.ProviderType).
-		SetProviderKey(key.ProviderKey).
-		SetProviderSubject(key.ProviderSubject).
-		SetExpiresAt(time.Now().UTC().Add(15 * time.Minute)).
-		SetUpstreamIdentityClaims(map[string]any{"provider_subject": key.ProviderSubject}).
-		SetLocalFlowState(map[string]any{"step": "pending"}).
-		Save(s.ctx)
-	s.Require().NoError(err)
-	return session
-}
-
-// TestCreateAndLookupCanonicalAndChannelIdentity creates a WeChat union subject
-// with an MP channel subject. Canonical and channel lookups return the same
-// owner and their expected persisted identity and channel IDs.
-func (s *UserProfileIdentityRepoSuite) TestCreateAndLookupCanonicalAndChannelIdentity() {
-	user := s.mustCreateUser("canonical-channel")
-
-	// Round verification time to whole seconds for the stored identity fixture.
-	verifiedAt := time.Now().UTC().Truncate(time.Second)
-	created, err := s.repo.CreateAuthIdentity(s.ctx, postgres.CreateAuthIdentityInput{
-		UserID: user.ID,
-		Canonical: postgres.AuthIdentityKey{
-			ProviderType:    "wechat",
-			ProviderKey:     "wechat-open",
-			ProviderSubject: "union-123",
-		},
-		Channel: &postgres.AuthIdentityChannelKey{
-			ProviderType:   "wechat",
-			ProviderKey:    "wechat-open",
-			Channel:        "mp",
-			ChannelAppID:   "wx-app",
-			ChannelSubject: "openid-123",
-		},
-		Issuer:          stringPtr("https://issuer.example"),
-		VerifiedAt:      &verifiedAt,
-		Metadata:        map[string]any{"unionid": "union-123"},
-		ChannelMetadata: map[string]any{"openid": "openid-123"},
-	})
-	s.Require().NoError(err)
-	s.Require().NotNil(created.Identity)
-	s.Require().NotNil(created.Channel)
-
-	canonical, err := s.repo.GetUserByCanonicalIdentity(s.ctx, created.IdentityRef())
-	s.Require().NoError(err)
-	s.Require().Equal(user.ID, canonical.User.ID)
-	s.Require().Equal(created.Identity.ID, canonical.Identity.ID)
-	s.Require().Equal("union-123", canonical.Identity.ProviderSubject)
-
-	channel, err := s.repo.GetUserByChannelIdentity(s.ctx, *created.ChannelRef())
-	s.Require().NoError(err)
-	s.Require().Equal(user.ID, channel.User.ID)
-	s.Require().Equal(created.Identity.ID, channel.Identity.ID)
-	s.Require().Equal(created.Channel.ID, channel.Channel.ID)
-}
-
-// TestBindAuthIdentityToUser_IsIdempotentAndRejectsOtherOwners binds one
-// LinuxDo subject twice for its owner with changed metadata. IDs are reused,
-// metadata updates, and another owner receives canonical or channel ownership
-// conflicts.
-func (s *UserProfileIdentityRepoSuite) TestBindAuthIdentityToUser_IsIdempotentAndRejectsOtherOwners() {
-	owner := s.mustCreateUser("owner")
-	other := s.mustCreateUser("other")
-
-	first, err := s.repo.BindAuthIdentityToUser(s.ctx, postgres.BindAuthIdentityInput{
-		UserID: owner.ID,
-		Canonical: postgres.AuthIdentityKey{
-			ProviderType:    "linuxdo",
-			ProviderKey:     "linuxdo-main",
-			ProviderSubject: "subject-1",
-		},
-		Channel: &postgres.AuthIdentityChannelKey{
-			ProviderType:   "linuxdo",
-			ProviderKey:    "linuxdo-main",
-			Channel:        "oauth",
-			ChannelAppID:   "linuxdo-web",
-			ChannelSubject: "subject-1",
-		},
-		Metadata:        map[string]any{"username": "first"},
-		ChannelMetadata: map[string]any{"scope": "read"},
-	})
-	s.Require().NoError(err)
-
-	second, err := s.repo.BindAuthIdentityToUser(s.ctx, postgres.BindAuthIdentityInput{
-		UserID: owner.ID,
-		Canonical: postgres.AuthIdentityKey{
-			ProviderType:    "linuxdo",
-			ProviderKey:     "linuxdo-main",
-			ProviderSubject: "subject-1",
-		},
-		Channel: &postgres.AuthIdentityChannelKey{
-			ProviderType:   "linuxdo",
-			ProviderKey:    "linuxdo-main",
-			Channel:        "oauth",
-			ChannelAppID:   "linuxdo-web",
-			ChannelSubject: "subject-1",
-		},
-		Metadata:        map[string]any{"username": "second"},
-		ChannelMetadata: map[string]any{"scope": "write"},
-	})
-	s.Require().NoError(err)
-	s.Require().Equal(first.Identity.ID, second.Identity.ID)
-	s.Require().Equal(first.Channel.ID, second.Channel.ID)
-	s.Require().Equal("second", second.Identity.Metadata["username"])
-	s.Require().Equal("write", second.Channel.Metadata["scope"])
-
-	_, err = s.repo.BindAuthIdentityToUser(s.ctx, postgres.BindAuthIdentityInput{
-		UserID: other.ID,
-		Canonical: postgres.AuthIdentityKey{
-			ProviderType:    "linuxdo",
-			ProviderKey:     "linuxdo-main",
-			ProviderSubject: "subject-1",
-		},
-	})
-	s.Require().ErrorIs(err, postgres.ErrAuthIdentityOwnershipConflict)
-
-	_, err = s.repo.BindAuthIdentityToUser(s.ctx, postgres.BindAuthIdentityInput{
-		UserID: other.ID,
-		Canonical: postgres.AuthIdentityKey{
-			ProviderType:    "linuxdo",
-			ProviderKey:     "linuxdo-main",
-			ProviderSubject: "subject-2",
-		},
-		Channel: &postgres.AuthIdentityChannelKey{
-			ProviderType:   "linuxdo",
-			ProviderKey:    "linuxdo-main",
-			Channel:        "oauth",
-			ChannelAppID:   "linuxdo-web",
-			ChannelSubject: "subject-1",
-		},
-	})
-	s.Require().ErrorIs(err, postgres.ErrAuthIdentityChannelOwnershipConflict)
-}
-
-// TestBindAuthIdentityToUser_ReusesLegacyWeChatAliasRecords seeds WeChat
-// identities under the legacy provider key then binds its canonical key.
-// Identity and channel IDs are retained, keys and metadata update, and row
-// counts stay one.
-func (s *UserProfileIdentityRepoSuite) TestBindAuthIdentityToUser_ReusesLegacyWeChatAliasRecords() {
-	user := s.mustCreateUser("wechat-legacy-alias")
-
-	legacyIdentity, err := s.client.AuthIdentity.Create().
-		SetUserID(user.ID).
-		SetProviderType("wechat").
-		SetProviderKey("wechat").
-		SetProviderSubject("union-legacy-123").
-		SetMetadata(map[string]any{"source": "legacy-alias"}).
-		Save(s.ctx)
-	s.Require().NoError(err)
-
-	legacyChannel, err := s.client.AuthIdentityChannel.Create().
-		SetIdentityID(legacyIdentity.ID).
-		SetProviderType("wechat").
-		SetProviderKey("wechat").
-		SetChannel("oa").
-		SetChannelAppID("wx-app-legacy").
-		SetChannelSubject("openid-legacy-123").
-		SetMetadata(map[string]any{"scene": "legacy-alias"}).
-		Save(s.ctx)
-	s.Require().NoError(err)
-
-	bound, err := s.repo.BindAuthIdentityToUser(s.ctx, postgres.BindAuthIdentityInput{
-		UserID: user.ID,
-		Canonical: postgres.AuthIdentityKey{
-			ProviderType:    "wechat",
-			ProviderKey:     "wechat-main",
-			ProviderSubject: "union-legacy-123",
-		},
-		Channel: &postgres.AuthIdentityChannelKey{
-			ProviderType:   "wechat",
-			ProviderKey:    "wechat-main",
-			Channel:        "oa",
-			ChannelAppID:   "wx-app-legacy",
-			ChannelSubject: "openid-legacy-123",
-		},
-		Metadata:        map[string]any{"source": "canonical-bind"},
-		ChannelMetadata: map[string]any{"scene": "canonical-bind"},
-	})
-	s.Require().NoError(err)
-	s.Require().NotNil(bound)
-	s.Require().NotNil(bound.Identity)
-	s.Require().NotNil(bound.Channel)
-	s.Require().Equal(legacyIdentity.ID, bound.Identity.ID)
-	s.Require().Equal(legacyChannel.ID, bound.Channel.ID)
-	s.Require().Equal("wechat-main", bound.Identity.ProviderKey)
-	s.Require().Equal("wechat-main", bound.Channel.ProviderKey)
-	s.Require().Equal("canonical-bind", bound.Identity.Metadata["source"])
-	s.Require().Equal("canonical-bind", bound.Channel.Metadata["scene"])
-
-	identityCount, err := s.client.AuthIdentity.Query().
-		Where(
-			authidentity.UserIDEQ(user.ID),
-			authidentity.ProviderTypeEQ("wechat"),
-			authidentity.ProviderSubjectEQ("union-legacy-123"),
-		).
-		Count(s.ctx)
-	s.Require().NoError(err)
-	s.Require().Equal(1, identityCount)
-
-	channelCount, err := s.client.AuthIdentityChannel.Query().
-		Where(
-			authidentitychannel.ProviderTypeEQ("wechat"),
-			authidentitychannel.ChannelEQ("oa"),
-			authidentitychannel.ChannelAppIDEQ("wx-app-legacy"),
-			authidentitychannel.ChannelSubjectEQ("openid-legacy-123"),
-		).
-		Count(s.ctx)
-	s.Require().NoError(err)
-	s.Require().Equal(1, channelCount)
-}
-
-// TestCreateAuthIdentity_RejectsChannelProviderMismatch combines a WeChat
-// canonical identity with a LinuxDo channel in one create input. The repository
-// returns AuthIdentityChannelProviderMismatch for that mismatched provider
-// tuple.
-func (s *UserProfileIdentityRepoSuite) TestCreateAuthIdentity_RejectsChannelProviderMismatch() {
-	user := s.mustCreateUser("provider-mismatch-create")
-
-	_, err := s.repo.CreateAuthIdentity(s.ctx, postgres.CreateAuthIdentityInput{
-		UserID: user.ID,
-		Canonical: postgres.AuthIdentityKey{
-			ProviderType:    "wechat",
-			ProviderKey:     "wechat-main",
-			ProviderSubject: "union-create-mismatch",
-		},
-		Channel: &postgres.AuthIdentityChannelKey{
-			ProviderType:   "linuxdo",
-			ProviderKey:    "linuxdo-main",
-			Channel:        "oauth",
-			ChannelAppID:   "app-mismatch",
-			ChannelSubject: "openid-create-mismatch",
-		},
-	})
-	s.Require().ErrorIs(err, postgres.ErrAuthIdentityChannelProviderMismatch)
-}
-
-// TestBindAuthIdentityToUser_RejectsChannelProviderMismatch supplies matching
-// WeChat types with different canonical and channel provider keys. Binding
-// returns AuthIdentityChannelProviderMismatch for that attempted pairing in the
-// fixture.
-func (s *UserProfileIdentityRepoSuite) TestBindAuthIdentityToUser_RejectsChannelProviderMismatch() {
-	user := s.mustCreateUser("provider-mismatch-bind")
-
-	_, err := s.repo.BindAuthIdentityToUser(s.ctx, postgres.BindAuthIdentityInput{
-		UserID: user.ID,
-		Canonical: postgres.AuthIdentityKey{
-			ProviderType:    "wechat",
-			ProviderKey:     "wechat-main",
-			ProviderSubject: "union-bind-mismatch",
-		},
-		Channel: &postgres.AuthIdentityChannelKey{
-			ProviderType:   "wechat",
-			ProviderKey:    "wechat-legacy",
-			Channel:        "oa",
-			ChannelAppID:   "wx-app-bind-mismatch",
-			ChannelSubject: "openid-bind-mismatch",
-		},
-	})
-	s.Require().ErrorIs(err, postgres.ErrAuthIdentityChannelProviderMismatch)
-}
-
-// TestWithUserProfileIdentityTx_RollsBackIdentityAndGrantOnError inserts a
-// canonical identity and provider grant before returning a callback failure.
-// Outside reads find neither identity ownership nor a retained grant row.
-func (s *UserProfileIdentityRepoSuite) TestWithUserProfileIdentityTx_RollsBackIdentityAndGrantOnError() {
-	user := s.mustCreateUser("tx-rollback")
-	expectedErr := errors.New("rollback")
-
-	// Create both the identity and its first-binding grant on the selected
-	// transaction context before injecting failure, exposing either write if
-	// rollback is missed.
-	err := s.repo.WithUserProfileIdentityTx(s.ctx, func(txCtx context.Context) error {
-		_, err := s.repo.CreateAuthIdentity(txCtx, postgres.CreateAuthIdentityInput{
-			UserID: user.ID,
-			Canonical: postgres.AuthIdentityKey{
-				ProviderType:    "oidc",
-				ProviderKey:     "https://issuer.example",
-				ProviderSubject: "subject-rollback",
-			},
-		})
-		s.Require().NoError(err)
-
-		inserted, err := s.repo.RecordProviderGrant(txCtx, postgres.ProviderGrantRecordInput{
-			UserID:       user.ID,
-			ProviderType: "oidc",
-			GrantReason:  postgres.ProviderGrantReasonFirstBind,
-		})
-		s.Require().NoError(err)
-		s.Require().True(inserted)
-		return expectedErr
-	})
-	s.Require().ErrorIs(err, expectedErr)
-
-	_, err = s.repo.GetUserByCanonicalIdentity(s.ctx, postgres.AuthIdentityKey{
-		ProviderType:    "oidc",
-		ProviderKey:     "https://issuer.example",
-		ProviderSubject: "subject-rollback",
-	})
-	s.Require().True(dbent.IsNotFound(err))
-
-	var count int
-	s.Require().NoError(s.db.QueryRowContext(s.ctx, `
-SELECT COUNT(*)
-FROM user_provider_default_grants
-WHERE user_id = $1 AND provider_type = $2 AND grant_reason = $3`,
-		user.ID,
-		"oidc",
-		string(postgres.ProviderGrantReasonFirstBind),
-	).Scan(&count))
-	s.Require().Zero(count)
-}
-
-// TestRecordProviderGrant_IsIdempotentPerReason records a first-bind grant
-// twice and a signup grant once for one provider and user. The duplicate is
-// unapplied while two distinct reason rows remain.
-func (s *UserProfileIdentityRepoSuite) TestRecordProviderGrant_IsIdempotentPerReason() {
-	user := s.mustCreateUser("grant")
-
-	inserted, err := s.repo.RecordProviderGrant(s.ctx, postgres.ProviderGrantRecordInput{
-		UserID:       user.ID,
-		ProviderType: "wechat",
-		GrantReason:  postgres.ProviderGrantReasonFirstBind,
-	})
-	s.Require().NoError(err)
-	s.Require().True(inserted)
-
-	inserted, err = s.repo.RecordProviderGrant(s.ctx, postgres.ProviderGrantRecordInput{
-		UserID:       user.ID,
-		ProviderType: "wechat",
-		GrantReason:  postgres.ProviderGrantReasonFirstBind,
-	})
-	s.Require().NoError(err)
-	s.Require().False(inserted)
-
-	inserted, err = s.repo.RecordProviderGrant(s.ctx, postgres.ProviderGrantRecordInput{
-		UserID:       user.ID,
-		ProviderType: "wechat",
-		GrantReason:  postgres.ProviderGrantReasonSignup,
-	})
-	s.Require().NoError(err)
-	s.Require().True(inserted)
-
-	var count int
-	s.Require().NoError(s.db.QueryRowContext(s.ctx, `
-SELECT COUNT(*)
-FROM user_provider_default_grants
-WHERE user_id = $1 AND provider_type = $2`,
-		user.ID,
-		"wechat",
-	).Scan(&count))
-	s.Require().Equal(2, count)
-}
-
-// TestUpsertIdentityAdoptionDecision_PersistsAndLinksIdentity updates one
-// pending-session decision to adopt an avatar and link its identity. The
-// decision ID is reused and reloading returns the selected identity reference.
-func (s *UserProfileIdentityRepoSuite) TestUpsertIdentityAdoptionDecision_PersistsAndLinksIdentity() {
-	user := s.mustCreateUser("adoption")
-	identity, err := s.repo.CreateAuthIdentity(s.ctx, postgres.CreateAuthIdentityInput{
-		UserID: user.ID,
-		Canonical: postgres.AuthIdentityKey{
-			ProviderType:    "wechat",
-			ProviderKey:     "wechat-open",
-			ProviderSubject: "union-adoption",
-		},
-	})
-	s.Require().NoError(err)
-
-	session := s.mustCreatePendingAuthSession(identity.IdentityRef())
-
-	first, err := s.repo.UpsertIdentityAdoptionDecision(s.ctx, postgres.IdentityAdoptionDecisionInput{
-		PendingAuthSessionID: session.ID,
-		AdoptDisplayName:     true,
-		AdoptAvatar:          false,
-	})
-	s.Require().NoError(err)
-	s.Require().True(first.AdoptDisplayName)
-	s.Require().False(first.AdoptAvatar)
-	s.Require().Nil(first.IdentityID)
-
-	second, err := s.repo.UpsertIdentityAdoptionDecision(s.ctx, postgres.IdentityAdoptionDecisionInput{
-		PendingAuthSessionID: session.ID,
-		IdentityID:           &identity.Identity.ID,
-		AdoptDisplayName:     true,
-		AdoptAvatar:          true,
-	})
-	s.Require().NoError(err)
-	s.Require().Equal(first.ID, second.ID)
-	s.Require().NotNil(second.IdentityID)
-	s.Require().Equal(identity.Identity.ID, *second.IdentityID)
-	s.Require().True(second.AdoptAvatar)
-
-	loaded, err := s.repo.GetIdentityAdoptionDecisionByPendingAuthSessionID(s.ctx, session.ID)
-	s.Require().NoError(err)
-	s.Require().Equal(second.ID, loaded.ID)
-	s.Require().Equal(identity.Identity.ID, *loaded.IdentityID)
-}
-
-// TestUpsertIdentityAdoptionDecision_ReassignsExistingIdentityReference links
-// two successive pending-session decisions to the same identity. The second
-// retains that identity reference and reloading the first shows its reference
-// cleared.
-func (s *UserProfileIdentityRepoSuite) TestUpsertIdentityAdoptionDecision_ReassignsExistingIdentityReference() {
-	user := s.mustCreateUser("adoption-reassign")
-	identity, err := s.repo.CreateAuthIdentity(s.ctx, postgres.CreateAuthIdentityInput{
-		UserID: user.ID,
-		Canonical: postgres.AuthIdentityKey{
-			ProviderType:    "wechat",
-			ProviderKey:     "wechat-open",
-			ProviderSubject: "union-adoption-reassign",
-		},
-	})
-	s.Require().NoError(err)
-
-	firstSession := s.mustCreatePendingAuthSession(identity.IdentityRef())
-	firstDecision, err := s.repo.UpsertIdentityAdoptionDecision(s.ctx, postgres.IdentityAdoptionDecisionInput{
-		PendingAuthSessionID: firstSession.ID,
-		IdentityID:           &identity.Identity.ID,
-		AdoptDisplayName:     true,
-		AdoptAvatar:          false,
-	})
-	s.Require().NoError(err)
-	s.Require().NotNil(firstDecision.IdentityID)
-	s.Require().Equal(identity.Identity.ID, *firstDecision.IdentityID)
-
-	secondSession := s.mustCreatePendingAuthSession(identity.IdentityRef())
-	secondDecision, err := s.repo.UpsertIdentityAdoptionDecision(s.ctx, postgres.IdentityAdoptionDecisionInput{
-		PendingAuthSessionID: secondSession.ID,
-		IdentityID:           &identity.Identity.ID,
-		AdoptDisplayName:     false,
-		AdoptAvatar:          true,
-	})
-	s.Require().NoError(err)
-	s.Require().NotNil(secondDecision.IdentityID)
-	s.Require().Equal(identity.Identity.ID, *secondDecision.IdentityID)
-
-	reloadedFirst, err := s.repo.GetIdentityAdoptionDecisionByPendingAuthSessionID(s.ctx, firstSession.ID)
-	s.Require().NoError(err)
-	s.Require().Nil(reloadedFirst.IdentityID)
 }
 
 // TestWithUserProfileIdentityTx_AllowsAvatarOnlyProfileUpdate writes an avatar
@@ -631,28 +175,23 @@ func (s *UserProfileIdentityRepoSuite) TestUserAvatarCRUDAndUserLookup() {
 	s.Require().Nil(loadedAvatar)
 }
 
-// TestUpdateUserLastLoginAndActiveAt_UsesDedicatedColumns writes distinct login
-// and activity times through dedicated repository methods. A raw PostgreSQL
-// read scans both nonnull columns and returns the expected values exactly.
-func (s *UserProfileIdentityRepoSuite) TestUpdateUserLastLoginAndActiveAt_UsesDedicatedColumns() {
+// TestUpdateUserLastActiveAt_UsesDedicatedColumn writes an activity timestamp
+// through the dedicated repository method. A raw PostgreSQL read scans the
+// nonnull column and returns the expected value exactly.
+func (s *UserProfileIdentityRepoSuite) TestUpdateUserLastActiveAt_UsesDedicatedColumn() {
 	user := s.mustCreateUser("activity")
-	loginAt := time.Date(2026, 4, 20, 8, 0, 0, 0, time.UTC)
-	activeAt := loginAt.Add(5 * time.Minute)
+	activeAt := time.Date(2026, 4, 20, 8, 5, 0, 0, time.UTC)
 
-	s.Require().NoError(s.repo.UpdateUserLastLoginAt(s.ctx, user.ID, loginAt))
 	s.Require().NoError(s.repo.UpdateUserLastActiveAt(s.ctx, user.ID, activeAt))
 
-	var storedLoginAt sqlNullTime
 	var storedActiveAt sqlNullTime
 	s.Require().NoError(s.db.QueryRowContext(s.ctx, `
-SELECT last_login_at, last_active_at
+SELECT last_active_at
 FROM users
 WHERE id = $1`,
 		user.ID,
-	).Scan(&storedLoginAt, &storedActiveAt))
-	s.Require().True(storedLoginAt.Valid)
+	).Scan(&storedActiveAt))
 	s.Require().True(storedActiveAt.Valid)
-	s.Require().True(storedLoginAt.Time.Equal(loginAt))
 	s.Require().True(storedActiveAt.Time.Equal(activeAt))
 }
 
@@ -672,10 +211,4 @@ func (t *sqlNullTime) Scan(value any) error {
 	default:
 		return fmt.Errorf("unsupported scan type %T", value)
 	}
-}
-
-// stringPtr returns a pointer to a distinct copy of the supplied string fixture
-// value.
-func stringPtr(v string) *string {
-	return &v
 }

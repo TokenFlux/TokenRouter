@@ -59,19 +59,6 @@ type OIDCHandler struct {
 	loadConfig      func(context.Context) (identity.OIDCOAuthOptions, error) // current issuer configuration callback
 }
 
-// CompleteOIDCOAuthRequest carries invitation and profile choices for legacy
-// OIDC pending signup.
-type CompleteOIDCOAuthRequest struct {
-	InvitationCode string `json:"invitation_code" binding:"required"` // required registration invitation code
-	AffCode        string `json:"aff_code,omitempty"`                 // optional signup affiliate code
-	// AdoptDisplayName and AdoptAvatar keep omitted choices as nil and supplied
-	// false values as refusals. The helper retains saved values for omitted
-	// flags and otherwise defaults those flags to false before applying supplied
-	// choices.
-	AdoptDisplayName *bool `json:"adopt_display_name,omitempty"` // optional provider-name adoption choice
-	AdoptAvatar      *bool `json:"adopt_avatar,omitempty"`       // optional provider-avatar adoption choice
-}
-
 // NewOIDCHandler retains shared pending and binding handlers, OIDC client, and
 // configuration reader. Initialize dependencies for the exposed issuer login
 // and current-user binding paths before serving requests.

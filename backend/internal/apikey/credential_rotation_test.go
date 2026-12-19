@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 )
 
 // rotationRepository stores a replaceable credential and exposes a post-write
@@ -128,7 +130,7 @@ func TestRotateCredentialPreservesKeyAndInvalidatesCredentials(t *testing.T) {
 		IsComposite:     true,
 		CompositeGroups: []APIKeyCompositeGroup{{GroupID: 9, Prefix: "GPT", NormalizedPrefix: "gpt"}},
 		ModelMapping:    map[string]string{"model-a": "model-b"},
-		IPWhitelist:     []string{"127.0.0.1"}, BillingMode: APIKeyBillingModeBalance,
+		IPWhitelist:     []string{"127.0.0.1"}, BillingMode: billing.APIKeyBillingModeBalance,
 		User: &User{ID: 3},
 	}
 	original := *key

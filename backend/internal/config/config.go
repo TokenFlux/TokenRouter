@@ -22,8 +22,9 @@ import (
 // persistent storage before calling Validate again.
 
 // Config holds process startup settings decoded from YAML and supplied to
-// application construction. Load normalizes and validates these values, while
-// the forwarded-IP accessors separately publish copied live policy snapshots.
+// application construction. Bootstrap loading normalizes and validates these
+// values, while the forwarded-IP accessors separately publish copied live
+// policy snapshots.
 type Config struct {
 	APIKey        APIKeyConfig        `yaml:"api_key"`        // api key settings
 	Auth          AuthConfig          `yaml:"auth"`           // process auth settings
@@ -81,13 +82,6 @@ func firstNonEmptyString(values ...string) string {
 	return ""
 }
 
-// Load decodes normalized process configuration and requires a nonempty,
-// sufficiently long JWT secret during validation. Callers handle its
-// configuration-source, decoding, template-read, or validation errors.
-func Load() (*Config, error) {
-	return load(loadOptions{})
-}
-
 // LoadForBootstrap decodes normalized process configuration while allowing a
 // missing JWT secret in the returned value. Database bootstrap must supply the
 // persisted secret and run full validation again before identity consumers use
@@ -113,12 +107,6 @@ func load(opts loadOptions) (*Config, error) {
 		return nil, err
 	}
 	return loadFromWithOptions(path, exists, processUpgradeEnvironment(), opts)
-}
-
-// loadFrom upgrades, persists when needed, and validates one explicitly selected
-// configuration file. It delegates to loadFromWithOptions with disk upgrades enabled.
-func loadFrom(path string, exists bool, env upgradeEnvironment, allowMissingJWTSecret bool) (*Config, error) {
-	return loadFromWithOptions(path, exists, env, loadOptions{allowMissingJWTSecret: allowMissingJWTSecret})
 }
 
 // loadFromWithOptions upgrades and validates one explicitly selected configuration file.

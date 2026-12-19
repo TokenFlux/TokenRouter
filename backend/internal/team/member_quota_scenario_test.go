@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/team"
 )
 
@@ -32,9 +33,9 @@ func TestCheckTeamMemberLimitSnapshot(t *testing.T) {
 	}{
 		{name: "unlimited", member: &team.TeamMembership{Role: team.TeamRoleMember}},
 		{name: "owner_ignores_limits", member: &team.TeamMembership{Role: team.TeamRoleOwner, DailyLimitUSD: 1, DailyUsageUSD: 1}},
-		{name: "daily", member: &team.TeamMembership{Role: team.TeamRoleMember, DailyLimitUSD: 1, DailyUsageUSD: 1}, want: team.ErrTeamMemberDailyExceeded},
-		{name: "weekly", member: &team.TeamMembership{Role: team.TeamRoleMember, WeeklyLimitUSD: 2, WeeklyUsageUSD: 3}, want: team.ErrTeamMemberWeeklyExceeded},
-		{name: "monthly", member: &team.TeamMembership{Role: team.TeamRoleMember, MonthlyLimitUSD: 4, MonthlyUsageUSD: 4}, want: team.ErrTeamMemberMonthlyExceeded},
+		{name: "daily", member: &team.TeamMembership{Role: team.TeamRoleMember, DailyLimitUSD: 1, DailyUsageUSD: 1}, want: billing.ErrTeamMemberDailyExceeded},
+		{name: "weekly", member: &team.TeamMembership{Role: team.TeamRoleMember, WeeklyLimitUSD: 2, WeeklyUsageUSD: 3}, want: billing.ErrTeamMemberWeeklyExceeded},
+		{name: "monthly", member: &team.TeamMembership{Role: team.TeamRoleMember, MonthlyLimitUSD: 4, MonthlyUsageUSD: 4}, want: billing.ErrTeamMemberMonthlyExceeded},
 		{name: "below_limits", member: &team.TeamMembership{Role: team.TeamRoleMember, DailyLimitUSD: 2, DailyUsageUSD: 1, WeeklyLimitUSD: 5, WeeklyUsageUSD: 4, MonthlyLimitUSD: 10, MonthlyUsageUSD: 9}},
 	}
 

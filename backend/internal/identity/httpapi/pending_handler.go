@@ -50,7 +50,6 @@ const (
 	OauthPendingSessionCookieName = "oauth_pending_session"         // pending credential cookie name
 	OauthPromoCodeCookieName      = "oauth_promo_code"              // signup promotion cookie name
 	OauthPendingCookieMaxAgeSec   = 10 * 60                         // seconds
-	OauthPendingChoiceStep        = identity.OAuthPendingChoiceStep // account-choice frontend step
 
 	OauthCompletionResponseKey = identity.OAuthCompletionResponseKey // stored completion payload key
 	OauthPromoCodeStateKey     = identity.OAuthPromoCodeStateKey     // stored signup promotion key

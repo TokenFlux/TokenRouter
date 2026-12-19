@@ -174,13 +174,14 @@ func TestAPIKeyAuthSnapshotGroupFastPolicyByKeyType(t *testing.T) {
 				key.IsComposite = true
 				key.CompositeGroups = []apikey.APIKeyCompositeGroup{{GroupID: group.ID, Group: group}}
 			}
-			svc := newAPIKeyTestService(apiKeyTestDependencies{})
 			calls := 0
-			svc.SetGroupFastPolicy(func(raw string, force bool) string {
-				calls++
-				require.Equal(t, "force_off", raw)
-				require.True(t, force)
-				return "force_ultrafast"
+			svc := apikey.NewAPIKeyService(nil, nil, nil, nil, nil, nil, &apikey.Options{
+				GroupFastPolicy: func(raw string, force bool) string {
+					calls++
+					require.Equal(t, "force_off", raw)
+					require.True(t, force)
+					return "force_ultrafast"
+				},
 			})
 
 			snapshot := svc.KeySnapshotFromAPIKey(context.Background(), key)

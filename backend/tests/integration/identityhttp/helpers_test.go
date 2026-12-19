@@ -254,7 +254,7 @@ type authHTTPFixture struct {
 	// googleIDTokenVerifier is read through googleVerifierFixture on each call. A
 	// nil interface selects GoogleAPIIDTokenVerifier; tests can install an
 	// override after construction and before request dispatch.
-	googleIDTokenVerifier provider.GoogleIDTokenVerifier
+	googleIDTokenVerifier identitycore.GoogleIDTokenVerifier
 }
 
 // googleVerifierFixture resolves the fixture's current Google verifier at each

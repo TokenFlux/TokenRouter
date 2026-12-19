@@ -141,7 +141,7 @@ func TestAuthService_AllOAuthSourcesSnapshotDefaultUserAPIKeyLimit(t *testing.T)
 			svc.RefreshTokens = &refreshTokenCacheStub{}
 			rebuildSessionForTest(svc)
 
-			_, user, err := svc.LoginOrRegisterOAuthWithTokenPair(context.Background(), fmt.Sprintf("api-limit-oauth-%d@example.com", index), "OAuth User", "", "", signupSource)
+			_, user, err := svc.AuthLoginOrRegisterOAuthWithTokenPair(context.Background(), fmt.Sprintf("api-limit-oauth-%d@example.com", index), "OAuth User", "", "", "", signupSource)
 			require.NoError(t, err)
 			require.Equal(t, 29, user.APIKeyLimit)
 			require.Equal(t, 29, repo.created[0].APIKeyLimit)
@@ -746,25 +746,10 @@ func TestAuthService_SendVerifyCode_EmailDomainRegistrationLimit(t *testing.T) {
 		identity.SettingKeyRegistrationEmailDomainQuotaEnabled: "true",
 	}, nil)
 
-	err := service.SendVerifyCode(context.Background(), "user@other.com")
+	_, err := service.SendVerifyCodeAsync(context.Background(), "user@other.com")
 	require.ErrorIs(t, err, identity.ErrEmailDomainRegistrationLimit)
 	appErr := apperror.FromError(err)
 	require.Equal(t, "EMAIL_DOMAIN_REGISTRATION_LIMIT", appErr.Reason)
-}
-
-// TestAuthService_SendVerifyCode_NonWhitelistDomainRejectedWhenQuotaDisabled
-// requests synchronous verification delivery for an excluded suffix while
-// quotas are omitted. The service returns suffix-not-allowed before
-// attempting the unavailable email capability.
-func TestAuthService_SendVerifyCode_NonWhitelistDomainRejectedWhenQuotaDisabled(t *testing.T) {
-	repo := &userRepoStub{domainCounts: map[string]int{"custom.example": 0}}
-	service := newAuthService(repo, map[string]string{
-		identity.SettingKeyRegistrationEnabled:              "true",
-		identity.SettingKeyRegistrationEmailSuffixWhitelist: `["@example.com"]`,
-	}, nil)
-
-	err := service.SendVerifyCode(context.Background(), "user@custom.example")
-	require.ErrorIs(t, err, identity.ErrEmailSuffixNotAllowed)
 }
 
 // TestAuthService_SendVerifyCodeAsync_NonWhitelistDomainRejectedWhenQuotaDisabled
@@ -954,7 +939,7 @@ func TestAuthService_LoginOrRegisterOAuthWithTokenPair_UsesLinuxDoAuthSourceDefa
 	service.RefreshTokens = &refreshTokenCacheStub{}
 	rebuildSessionForTest(service)
 
-	tokenPair, user, err := service.LoginOrRegisterOAuthWithTokenPair(context.Background(), "linuxdo-123@linuxdo-connect.invalid", "linuxdo_user", "", "", "linuxdo")
+	tokenPair, user, err := service.AuthLoginOrRegisterOAuthWithTokenPair(context.Background(), "linuxdo-123@linuxdo-connect.invalid", "linuxdo_user", "", "", "", "linuxdo")
 	require.NoError(t, err)
 	require.NotNil(t, tokenPair)
 	require.NotNil(t, user)
@@ -994,7 +979,7 @@ func TestAuthService_LoginOrRegisterOAuthWithTokenPair_ExistingUserDoesNotGrantA
 	service.RefreshTokens = &refreshTokenCacheStub{}
 	rebuildSessionForTest(service)
 
-	tokenPair, user, err := service.LoginOrRegisterOAuthWithTokenPair(context.Background(), existing.Email, "linuxdo_user", "", "", "linuxdo")
+	tokenPair, user, err := service.AuthLoginOrRegisterOAuthWithTokenPair(context.Background(), existing.Email, "linuxdo_user", "", "", "", "linuxdo")
 	require.NoError(t, err)
 	require.NotNil(t, tokenPair)
 	require.Equal(t, existing.ID, user.ID)

@@ -855,7 +855,7 @@ func TestSettingService_ParseSettings_APIKeyACLTrustForwardedIPFallsBackToConfig
 // parsing reports disabled trust for the supplied stored setting value.
 func TestSettingService_ParseSettings_APIKeyACLTrustForwardedIPUsesStoredValue(t *testing.T) {
 	cfg := &config.Config{}
-	cfg.SetTrustForwardedHeaders(true)
+	cfg.SetForwardedClientIPSettings(true, cfg.ForwardedClientIPSettings().Headers)
 	svc := settingskit.NewComposite(&settingUpdateRepoStub{}, cfg)
 
 	got := composite.Parse(map[string]string{runtimeconfig.SettingKeyAPIKeyACLTrustForwardedIP: "false"}, svc.Read)
@@ -1057,7 +1057,7 @@ func TestSettingService_LoadForwardedClientIPSettingsReadFailureFailsClosed(t *t
 		getMultipleErr: errors.New("database unavailable"),
 	}
 	cfg := &config.Config{}
-	cfg.SetTrustForwardedHeaders(true)
+	cfg.SetForwardedClientIPSettings(true, cfg.ForwardedClientIPSettings().Headers)
 	svc := settingskit.NewComposite(repo, cfg)
 
 	err := svc.Forwarded.LoadForwardedClientIPSettings(context.Background())

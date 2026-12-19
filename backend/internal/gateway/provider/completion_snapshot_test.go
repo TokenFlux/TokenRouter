@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -18,10 +19,10 @@ import (
 // mode and rate-limit presence.
 func TestCompletionKeySnapshotPreservesSourceGroup(t *testing.T) {
 	group := &routing.Group{ID: 100, RateMultiplier: 2}
-	key := &apikey.APIKey{Group: group, BillingMode: apikey.APIKeyBillingModeBalance, RateLimit5h: 1}
+	key := &apikey.APIKey{Group: group, BillingMode: billing.APIKeyBillingModeBalance, RateLimit5h: 1}
 	first := ProjectCompletionKey(key)
 	require.Same(t, group, key.Group)
-	require.Equal(t, apikey.APIKeyBillingModeBalance, first.BillingMode)
+	require.Equal(t, billing.APIKeyBillingModeBalance, first.BillingMode)
 	require.True(t, first.HasRateLimits)
 	group.RateMultiplier = 3
 	second := ProjectCompletionKey(key)

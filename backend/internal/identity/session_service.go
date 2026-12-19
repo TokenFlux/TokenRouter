@@ -280,59 +280,6 @@ func (s *SessionService) CheckPassword(password, hashedPassword string) bool {
 	return err == nil
 }
 
-// RefreshToken renews an access-only JWT after reloading its current account.
-// It accepts ValidateToken's expiration result, then requires active status and
-// the current resolved credential fingerprint before signing a replacement.
-//
-// Present stored and current bindings are compared when the binding feature is
-// enabled; a mismatch attempts family cleanup and rejects renewal even if
-// cleanup fails. The replacement uses GenerateToken, so it receives a new sid
-// and the current context fingerprint rather than continuing a cached refresh
-// family. This legacy renewal path does not consume refresh-token cache state.
-func (s *SessionService) RefreshToken(ctx context.Context, oldTokenString string) (string, error) {
-	// Accept expired access tokens for this renewal path.
-	claims, err := s.ValidateToken(oldTokenString)
-	if err != nil && !errors.Is(err, ErrTokenExpired) {
-		return "", err
-	}
-
-	// Reload the user so renewal uses current credentials and status.
-	user, err := s.userRepo.GetByID(ctx, claims.UserID)
-	if err != nil {
-		if errors.Is(err, ErrUserNotFound) {
-			// Without a current account, these claims cannot authorize renewal, so
-			// report the common invalid-token result for that missing user identity.
-			return "", ErrInvalidToken
-		}
-		// This read failure prevents account validation. Report temporary
-		// unavailability while leaving the supplied access credential itself
-		// untouched.
-		s.observer.Printf("service.auth", "[Auth] Database error refreshing token: %v", err)
-		return "", ErrServiceUnavailable
-	}
-
-	if !user.IsActive() {
-		return "", ErrUserNotActive
-	}
-
-	// Reject tokens issued against a different credential fingerprint.
-	if claims.TokenVersion != ResolvedTokenVersion(user) {
-		return "", ErrTokenRevoked
-	}
-
-	// Compare only when both fingerprints are available for this enabled check. A
-	// mismatch rejects renewal after attempting family cleanup, whose failure
-	// cannot turn the mismatched credential into an accepted session.
-	if s.settingService != nil && s.settingService.IsSessionBindingEnabled(ctx) && claims.BindingHash != "" {
-		if current := SessionBindingHashFromContext(ctx); current != "" && current != claims.BindingHash {
-			_ = s.RevokeSessionFamily(ctx, claims.SessionID)
-			return "", ErrSessionBindingMismatch
-		}
-	}
-
-	return s.GenerateToken(ctx, user)
-}
-
 // GenerateTokenPair signs an access credential and stores a matching refresh
 // credential for a non-nil user. A configured cache is required; empty familyID
 // generates a new family, while supplied family text continues that session.

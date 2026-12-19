@@ -76,15 +76,6 @@ func ForcePlatform(platform string) gin.HandlerFunc {
 	}
 }
 
-// HasForcePlatform reports whether Gin contains the forced-platform entry,
-// including empty or differently typed values. Callers needing its string value
-// use GetForcePlatformFromContext, which checks stored type separately from
-// entry presence.
-func HasForcePlatform(c *gin.Context) bool {
-	_, exists := c.Get(string(ContextKeyForcePlatform))
-	return exists
-}
-
 // GetForcePlatformFromContext reads the string platform entry and reports
 // whether its type matches. Missing or differently typed values return false;
 // empty stored text can return true, retaining presence separately from the

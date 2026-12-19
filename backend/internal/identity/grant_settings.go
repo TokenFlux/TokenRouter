@@ -299,25 +299,6 @@ func (s *GrantSettings) ResolveAuthSourceGrantSettings(ctx context.Context, sign
 	return mergeProviderDefaultGrantSettings(result, providerDefaults), true, nil
 }
 
-// UpdateAuthSourceDefaultSettings validates every provider subscription list
-// and saves the encoded flat values. Nil input returns success without a
-// write; persistence errors remain wrapped errors, and the supplied store
-// owns batch completion.
-func (s *GrantSettings) UpdateAuthSourceDefaultSettings(ctx context.Context, settings *AuthSourceDefaultSettings) error {
-	updates, err := s.PrepareAuthSourceDefaults(ctx, settings)
-	if err != nil {
-		return err
-	}
-	if len(updates) == 0 {
-		return nil
-	}
-
-	if err := s.settingRepo.SetMultiple(ctx, updates); err != nil {
-		return fmt.Errorf("update auth source default settings: %w", err)
-	}
-	return nil
-}
-
 // ParseDefaultSubscriptions delegates stored plan-selection JSON to billing.
 // Empty or malformed input returns nil; positive IDs retain order and
 // duplicates, while nonpositive IDs are removed before signup consumers

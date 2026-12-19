@@ -30,8 +30,8 @@ import (
 // Binding-cookie values define the temporary credential name, OAuth path, and
 // browser lifetime used to bridge panel requests to navigation starts.
 const (
-	oauthBindAccessTokenCookieName = "oauth_bind_access_token" // temporary access credential cookie
-	oauthBindAccessTokenCookiePath = "/api/v1/auth/oauth"      // shared OAuth cookie path
+	OauthBindAccessTokenCookieName = "oauth_bind_access_token" // temporary access credential cookie
+	OauthBindAccessTokenCookiePath = "/api/v1/auth/oauth"      // shared OAuth cookie path
 	oauthBindAccessTokenCookieTTL  = 10 * 60                   // seconds
 )
 
@@ -100,7 +100,7 @@ func (h *OAuthBindHandler) ResolveOAuthBindTargetUserID(c *gin.Context) (*int64,
 		return nil, identity.ErrInvalidToken
 	}
 
-	ck, err := c.Request.Cookie(oauthBindAccessTokenCookieName)
+	ck, err := c.Request.Cookie(OauthBindAccessTokenCookieName)
 	// Clear the temporary browser credential before validating its contents, so a
 	// rejected cookie-based binding start also consumes the value used for
 	// navigation.
@@ -150,9 +150,9 @@ func (h *OAuthBindHandler) ReadOAuthBindUserIDFromCookie(c *gin.Context, cookieN
 // match the temporary credential cookie used by binding starts.
 func ClearOAuthBindAccessTokenCookie(c *gin.Context, secure bool) {
 	http.SetCookie(c.Writer, &http.Cookie{
-		Name:     oauthBindAccessTokenCookieName,
+		Name:     OauthBindAccessTokenCookieName,
 		Value:    "",
-		Path:     oauthBindAccessTokenCookiePath,
+		Path:     OauthBindAccessTokenCookiePath,
 		MaxAge:   -1,
 		HttpOnly: true,
 		Secure:   secure,
@@ -166,9 +166,9 @@ func ClearOAuthBindAccessTokenCookie(c *gin.Context, secure bool) {
 // navigation-based starts.
 func SetOAuthBindAccessTokenCookie(c *gin.Context, token string, secure bool) {
 	http.SetCookie(c.Writer, &http.Cookie{
-		Name:     oauthBindAccessTokenCookieName,
+		Name:     OauthBindAccessTokenCookieName,
 		Value:    url.QueryEscape(strings.TrimSpace(token)),
-		Path:     oauthBindAccessTokenCookiePath,
+		Path:     OauthBindAccessTokenCookiePath,
 		MaxAge:   oauthBindAccessTokenCookieTTL,
 		HttpOnly: true,
 		Secure:   secure,
