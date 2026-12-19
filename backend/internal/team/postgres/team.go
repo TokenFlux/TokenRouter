@@ -1047,76 +1047,86 @@ func (r *TeamRepository) UpdateAdmin(ctx context.Context, teamID int64, update t
 // fail commit. Commit precedes team-context readback, so read errors can
 // follow saved ownership; serialization failure returns without retry and
 // other exits attempt deferred rollback.
+// ForceTransfer moves team ownership to toUserID inside a serializable
+// transaction, retrying up to three times on PostgreSQL serialization failure
+// (SQLSTATE 40001).
 func (r *TeamRepository) ForceTransfer(ctx context.Context, teamID, toUserID int64, now time.Time) (*team.TeamContext, error) {
-	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
-	if err != nil {
-		return nil, err
-	}
-	// Attempt rollback when target validation, owner swap or commit fails,
-	// leaving changed owner roles and attempted review cancellation inside this
-	// serializable transaction.
-	defer func() { _ = tx.Rollback() }()
-	var fromUserID int64
-	// Lock the current owner before validating the distinct undeleted target and
-	// swapping roles, retaining that owner observation through the serializable
-	// transaction without a retry loop.
-	if err = tx.QueryRowContext(ctx, `SELECT user_id FROM team_memberships WHERE team_id = $1 AND left_at IS NULL AND role = 'owner' FOR UPDATE`, teamID).Scan(&fromUserID); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, team.ErrTeamNotFound
+	const maxAttempts = 3
+	var err error
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		err = r.forceTransferOnce(ctx, teamID, toUserID, now)
+		if err == nil {
+			return r.GetContextByTeamID(ctx, teamID)
 		}
-		return nil, err
+		if !isSerializationFailure(err) || attempt == maxAttempts {
+			return nil, err
+		}
+		timer := time.NewTimer(time.Duration(attempt) * 10 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
 	}
-	if fromUserID == toUserID {
-		return nil, team.ErrTeamTransferInvalid
-	}
-	var targetAvailable bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id = $1 AND deleted_at IS NULL)`, toUserID).Scan(&targetAvailable); err != nil {
-		return nil, err
-	}
-	if !targetAvailable {
-		return nil, team.ErrTeamTransferInvalid
-	}
-	if err = transferTeamOwnership(ctx, tx, teamID, fromUserID, toUserID, now); err != nil {
-		return nil, err
-	}
-	// Attempt cancellation of pending ownership reviews after the forced role
-	// swap, discarding that statement error while leaving any resulting
-	// transaction abort visible at commit.
-	_, _ = tx.ExecContext(ctx, `UPDATE team_ownership_transfers SET status = 'cancelled', resolved_at = $2, updated_at = $2 WHERE team_id = $1 AND status = 'pending'`, teamID, now)
-	// Commit the owner swap and attempted review cancellation before
-	// team-context readback; a later read error can prevent service publication
-	// despite saved ownership changes.
-	if err = tx.Commit(); err != nil {
-		return nil, err
-	}
-	return r.GetContextByTeamID(ctx, teamID)
+	return nil, err
 }
 
-// transferTeamOwnership demotes a matched current owner before promoting a
-// distinct current ordinary member within the caller-owned transaction. Each
-// statement must report exactly one affected row; RowsAffected errors are
-// discarded and any other companion count returns transfer-invalid.
-//
-// Demotion first releases the partial unique-owner slot before promotion,
-// keeping statement-level uniqueness from observing two current owners. Both
-// limit triples become zero while usage, window starts and join times remain
-// with their memberships. A failed promotion can follow a successful demotion
-// within tx, so callers roll back failure and commit success themselves.
-// ResolveOwnershipTransfer and ForceTransfer attempt deferred rollback and
-// own completion.
-func transferTeamOwnership(ctx context.Context, tx *sql.Tx, teamID, fromUserID, toUserID int64, now time.Time) error {
-	// Demote the old owner before promoting the target so the partial unique
-	// current-owner index releases its slot between statements; zero both limit
-	// triples while retaining recorded usage/windows.
-	demoted, err := tx.ExecContext(ctx, `
-		UPDATE team_memberships SET role = 'member', daily_limit_usd = 0, weekly_limit_usd = 0, monthly_limit_usd = 0, updated_at = $4
-		WHERE team_id = $1 AND user_id = $2 AND user_id <> $3 AND left_at IS NULL AND role = 'owner'`, teamID, fromUserID, toUserID, now)
+func (r *TeamRepository) forceTransferOnce(ctx context.Context, teamID, toUserID int64, now time.Time) error {
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
 	if err != nil {
 		return err
 	}
-	// Require exactly one old-owner row before promotion; an affected-count
-	// error is discarded but any companion count other than one rejects this
-	// swap before completion.
+	defer func() { _ = tx.Rollback() }()
+	var fromUserID int64
+	if err = tx.QueryRowContext(ctx, `SELECT user_id FROM team_memberships WHERE team_id = $1 AND left_at IS NULL AND role = 'owner' FOR UPDATE`, teamID).Scan(&fromUserID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return team.ErrTeamNotFound
+		}
+		return err
+	}
+	if fromUserID == toUserID {
+		return team.ErrTeamTransferInvalid
+	}
+	var targetAvailable bool
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id = $1 AND deleted_at IS NULL)`, toUserID).Scan(&targetAvailable); err != nil {
+		return err
+	}
+	if !targetAvailable {
+		return team.ErrTeamTransferInvalid
+	}
+	if err = transferTeamOwnership(ctx, tx, teamID, fromUserID, toUserID, now); err != nil {
+		return err
+	}
+	_, _ = tx.ExecContext(ctx, `UPDATE team_ownership_transfers SET status = 'cancelled', resolved_at = $2, updated_at = $2 WHERE team_id = $1 AND status = 'pending'`, teamID, now)
+	return tx.Commit()
+}
+
+func isSerializationFailure(err error) bool {
+	var pqErr *pq.Error
+	return errors.As(err, &pqErr) && pqErr.Code == "40001"
+}
+
+// transferTeamOwnership demotes the matched current owner (inheriting the
+// team's default_*_limit_usd quotas instead of clearing to unlimited 0),
+// promotes the distinct target ordinary member, and resets team API keys pinned
+// to the previous owner's subscriptions.
+func transferTeamOwnership(ctx context.Context, tx *sql.Tx, teamID, fromUserID, toUserID int64, now time.Time) error {
+	// Demote the old owner before promoting the target so the partial unique
+	// current-owner index releases its slot between statements.
+	demoted, err := tx.ExecContext(ctx, `
+		UPDATE team_memberships AS tm
+		SET role = 'member',
+			daily_limit_usd = t.default_daily_limit_usd,
+			weekly_limit_usd = t.default_weekly_limit_usd,
+			monthly_limit_usd = t.default_monthly_limit_usd,
+			updated_at = $4
+		FROM teams AS t
+		WHERE t.id = tm.team_id
+		  AND tm.team_id = $1 AND tm.user_id = $2 AND tm.user_id <> $3 AND tm.left_at IS NULL AND tm.role = 'owner'`, teamID, fromUserID, toUserID, now)
+	if err != nil {
+		return err
+	}
 	if affected, _ := demoted.RowsAffected(); affected != 1 {
 		return team.ErrTeamTransferInvalid
 	}
@@ -1126,11 +1136,21 @@ func transferTeamOwnership(ctx context.Context, tx *sql.Tx, teamID, fromUserID, 
 	if err != nil {
 		return err
 	}
-	// Require exactly one current ordinary target after demotion; mismatched
-	// affected count returns transfer-invalid and the owning transaction caller
-	// attempts rollback of the earlier role write.
 	if affected, _ := promoted.RowsAffected(); affected != 1 {
 		return team.ErrTeamTransferInvalid
+	}
+	// Reset team API keys referencing the old owner's subscriptions (or
+	// subscription-only mode) back to auto billing so they do not fail or stay
+	// pinned to a subscription the new owner does not hold.
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE api_keys
+		SET billing_mode = 'auto', preferred_subscription_id = NULL, updated_at = $3
+		WHERE team_id = $1 AND deleted_at IS NULL
+		  AND (
+			preferred_subscription_id IN (SELECT id FROM user_subscriptions WHERE user_id = $2)
+			OR (billing_mode = 'subscription' AND preferred_subscription_id IS NULL)
+		  )`, teamID, fromUserID, now); err != nil {
+		return err
 	}
 	return nil
 }

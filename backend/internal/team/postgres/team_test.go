@@ -2,11 +2,14 @@ package postgres
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"regexp"
 	"testing"
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/lib/pq"
 	"github.com/stretchr/testify/require"
 
 	keypostgres "github.com/TokenFlux/TokenRouter/internal/apikey/postgres"
@@ -113,12 +116,15 @@ func TestTransferTeamOwnershipUsesTwoOrderedUpdates(t *testing.T) {
 	// Expect demotion before promotion because the partial owner index
 	// constrains each statement; a single multirow role swap can encounter the
 	// still-existing owner.
-	mock.ExpectExec(regexp.QuoteMeta("UPDATE team_memberships SET role = 'member'")).
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE team_memberships AS tm")).
 		WithArgs(int64(7), int64(11), int64(22), now).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(regexp.QuoteMeta("UPDATE team_memberships SET role = 'owner'")).
 		WithArgs(int64(7), int64(11), int64(22), now).
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE api_keys")).
+		WithArgs(int64(7), int64(11), now).
+		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectCommit()
 
 	require.NoError(t, transferTeamOwnership(context.Background(), tx, 7, 11, 22, now))
@@ -127,6 +133,14 @@ func TestTransferTeamOwnershipUsesTwoOrderedUpdates(t *testing.T) {
 	// its caller.
 	require.NoError(t, tx.Commit())
 	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+// TestIsSerializationFailure checks that PostgreSQL SQLSTATE 40001 errors are
+// recognized for retry while unrelated errors are not.
+func TestIsSerializationFailure(t *testing.T) {
+	require.True(t, isSerializationFailure(fmt.Errorf("wrap: %w", &pq.Error{Code: "40001"})))
+	require.False(t, isSerializationFailure(&pq.Error{Code: "23505"}))
+	require.False(t, isSerializationFailure(errors.New("other")))
 }
 
 // invitationPreviewRows creates fresh mock rows with a pending invitation and
