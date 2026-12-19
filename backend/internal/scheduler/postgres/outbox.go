@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
 
 	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
@@ -127,19 +126,8 @@ func (r *schedulerOutboxRepository) ListAfterAndReleaseDedup(ctx context.Context
 			if err := json.Unmarshal(payloadRaw, &payload); err != nil {
 				return nil, err
 			}
-			// Older rows use account_ids; rename that payload member for current event
-			// handlers while retaining provider_ids when both names are supplied.
-			if ids, ok := payload["account_ids"]; ok {
-				if _, exists := payload["provider_ids"]; !exists {
-					payload["provider_ids"] = ids
-				}
-				delete(payload, "account_ids")
-			}
 			event.Payload = payload
 		}
-		// Translate the first legacy account_ event-name occurrence so persisted
-		// events reach the provider handlers used by current snapshot rebuilding.
-		event.EventType = strings.Replace(event.EventType, "account_", "provider_", 1)
 		events = append(events, event)
 	}
 	if err := rows.Err(); err != nil {

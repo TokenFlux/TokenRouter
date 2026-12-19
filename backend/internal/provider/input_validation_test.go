@@ -35,7 +35,8 @@ func TestKimiZhipuDeepSeekProviderModeAndCredentialValidation(t *testing.T) {
 	}
 	require.NoError(t, NormalizeTextEndpointCredentials(created, true))
 	require.Equal(t, ProviderModePayG, created.Credentials["provider_mode"])
-	require.Equal(t, APIProtocolChatCompletions, created.Credentials["api_protocol"])
+	require.NotContains(t, created.Credentials, "api_protocol")
+	require.Equal(t, []capability.ProtocolID{capability.ProtocolOpenAIChatCompletions}, created.Credentials[UpstreamProtocolsKey])
 
 	invalidResponses := &Record{
 		Platform: capability.PlatformZhipu, Type: capability.ProviderTypeAPIKey,

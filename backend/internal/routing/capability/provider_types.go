@@ -23,7 +23,7 @@ const (
 
 	// OpenAIAuthModePersonalAccessToken and OpenAIAuthModeAgentIdentity
 	// distinguish OAuth credential modes. NativeProtocolOptions uses them to limit
-	// Alpha Search and Live support within an OAuth provider type.
+	// Alpha Search support within an OAuth provider type.
 	//
 	// OpenAIAuthModePersonalAccessToken: personal-access-token authentication
 	// mode.

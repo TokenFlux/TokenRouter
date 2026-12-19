@@ -199,9 +199,6 @@ type sourceModel struct {
 	Cost struct {
 		Cost             // catalog base token prices
 		Tiers []CostTier `json:"tiers"` // explicit context price tiers
-		// Over200K supplies a compatibility tier at 200,000 tokens when Tiers
-		// is empty. Explicit tiers take precedence over this historical field.
-		Over200K *Cost `json:"context_over_200k"`
 	} `json:"cost"` // source catalog pricing object
 	// Experimental carries optional mode pricing as raw JSON. entry reads Fast
 	// prices from object values and leaves other representations unconsumed.
@@ -285,6 +282,8 @@ func Offline() ([]byte, error) {
 // Public metadata can resolve attributes for that bare name when all provider
 // records agree on one canonical identity. Callers apply supplements to the
 // returned mutable catalog before sharing its maps through views or indexes.
+// New callers should use ParseV2; this v1 wrapper remains temporarily until
+// remaining v1 test fixtures in other packages migrate.
 func Parse(body []byte) (*Catalog, error) {
 	var source sourceCatalog
 	if err := json.Unmarshal(body, &source); err != nil {
@@ -493,8 +492,6 @@ func (c *Catalog) FirstPartyAliases(model string) []string {
 // source-unit price values. Zero limits become unknown attributes, while
 // negative limits and invalid capabilities or prices reject the record.
 //
-// Explicit context tiers take precedence over the historical context_over_200k
-// field, which supplies a 200,000-token tier when explicit tiers are absent.
 // Tiers are sorted and validated for positive, distinct thresholds so pricing
 // consumers receive ordered values. Optional Fast prices are decoded from an
 // experimental object and remain absent when that mode is unspecified.
@@ -537,15 +534,6 @@ func (m sourceModel) entry(id, provider string) (Entry, error) {
 		return Entry{}, err
 	}
 	e := Entry{Model: id, Provider: provider, Canonical: m.Canonical, Source: "models.dev", Attributes: attrs, Cost: m.Cost.Cost, Tiers: m.Cost.Tiers, ServicePrices: m.ServicePrices, VideoPrices: m.VideoPrices, ImagePrices: m.ImagePrices, ImagePricesByQuality: m.ImagePricesByQuality, InputPricePerImage: m.InputPricePerImage, ExplicitCacheTTL: slices.Clone(m.ExplicitCacheTTL)}
-	// The compatibility field names a fixed context threshold. Materialize that
-	// threshold for tier consumers when the catalog has supplied no explicit
-	// tier list.
-	if len(e.Tiers) == 0 && m.Cost.Over200K != nil {
-		tier := CostTier{Cost: *m.Cost.Over200K}
-		tier.Tier.Type = "context"
-		tier.Tier.Size = 200000
-		e.Tiers = []CostTier{tier}
-	}
 	var experimental struct {
 		Modes map[string]struct {
 			Cost *Cost `json:"cost"` // optional mode token prices

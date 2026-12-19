@@ -23,7 +23,7 @@ var OfflineView = sync.OnceValue(func() modelrules.View {
 	if err != nil {
 		panic(err)
 	}
-	catalog, err := modelcatalog.Parse(body)
+	catalog, err := modelcatalog.ParseV2(body)
 	if err != nil {
 		panic(err)
 	}

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // input_validation.go validates platform credential choices and normalizes Grok
@@ -36,10 +37,11 @@ func NormalizeProviderConcurrency(platform, providerType string, concurrency int
 
 // NormalizeTextEndpointCredentials validates declared text endpoint modes and
 // legacy protocol selections. Nil records and platforms without declarations
-// are skipped. Creation stores missing mode defaults and stores a legacy
-// protocol default only when the unified selection key is absent; editing
-// validates missing defaults without persisting them. An absent credentials
-// map is initialized for both operations.
+// are skipped. Creation stores missing mode defaults and seeds the default
+// unified upstream_protocols selection when both api_protocol and
+// upstream_protocols are absent (without writing the deprecated api_protocol
+// key); editing validates missing defaults without persisting them. An absent
+// credentials map is initialized for both operations.
 //
 // The selected platform owns its recognized modes and mode rejection
 // diagnostics. Protocol validation precedes a mode-specific rejection,
@@ -71,14 +73,14 @@ func NormalizeTextEndpointCredentials(provider *Record, isCreate bool) error {
 	if !knownMode {
 		return infraerrors.BadRequest("CN_PROVIDER_PROVIDER_MODE_INVALID", "provider_mode must be payg or coding")
 	}
-	// Interpret historical missing protocol keys for validation. Creation persists
-	// that legacy default only when a unified protocol set has not been supplied.
+	// Validate any caller-supplied legacy protocol key. Creation seeds the
+	// unified upstream_protocols default instead of writing legacy api_protocol.
 	protocol, _ := provider.Credentials["api_protocol"].(string)
 	protocol = strings.TrimSpace(protocol)
 	if protocol == "" {
 		protocol = APIProtocolChatCompletions
 		if _, unified := provider.Credentials[UpstreamProtocolsKey]; isCreate && !unified {
-			provider.Credentials["api_protocol"] = protocol
+			provider.Credentials[UpstreamProtocolsKey] = []capability.ProtocolID{capability.ProtocolOpenAIChatCompletions}
 		}
 	}
 	switch protocol {

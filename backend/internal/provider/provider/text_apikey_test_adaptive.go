@@ -196,7 +196,7 @@ func messagesBaseURLMisconfigHint(baseURL string) string {
 		return ""
 	}
 	return fmt.Sprintf(
-		"API protocol is anthropic but base_url (%s) looks like an OpenAI-compatible endpoint; set base_url to the provider's Anthropic endpoint (for example https://open.bigmodel.cn/api/anthropic) or switch api_protocol.",
+		"API protocol is anthropic but base_url (%s) looks like an OpenAI-compatible endpoint; set base_url to the provider's Anthropic endpoint (for example https://open.bigmodel.cn/api/anthropic) or update upstream_protocols.",
 		baseURL,
 	)
 }
