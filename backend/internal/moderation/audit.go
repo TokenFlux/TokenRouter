@@ -139,27 +139,38 @@ type moderationAPIResult struct {
 // scheduled unfrozen key, while explicit credentials or a health-only request
 // probe their whole selected list.
 //
-// Individual call failures update process-local key health and are returned as
-// item statuses, rather than failing the overall probe. The first successful
-// result supplies the optional displayed audit evaluation. Validation and
-// configuration read errors still fail the operation before probing, and input
+// When input.BaseURL is nonempty and differs from the saved base URL, callers
+// must supply explicit APIKeys so saved production credentials are never sent
+// to an alternate endpoint. Probes using explicit keys or temporary endpoint,
+// proxy, or model overrides return their status without mutating shared
+// keyHealth. The effective base URL is validated via validateBaseURL, and input
 // overrides are not persisted.
 func (s *ContentModerationService) TestAPIKeys(ctx context.Context, input TestContentModerationAPIKeysInput) (*TestContentModerationAPIKeysResult, error) {
 	cfg, err := s.loadConfig(ctx)
 	if err != nil {
 		return nil, err
 	}
+	cfg.normalize()
+	savedBaseURL := cfg.BaseURL
+	savedModel := cfg.Model
+	savedProxyID := cloneInt64Ptr(cfg.ProxyID)
+	baseURLChanged := false
+	if trimmedBaseURL := strings.TrimSpace(input.BaseURL); trimmedBaseURL != "" {
+		normalizedInput := strings.TrimRight(trimmedBaseURL, "/")
+		baseURLChanged = normalizedInput != savedBaseURL
+		cfg.BaseURL = normalizedInput
+	}
 	keys := normalizeModerationAPIKeys(input.APIKeys)
 	configured := false
 	if len(keys) == 0 {
+		if baseURLChanged {
+			return nil, infraerrors.BadRequest("MODERATION_TEST_API_KEYS_REQUIRED", "Explicit API keys are required when testing a different base URL")
+		}
 		keys = cfg.apiKeys()
 		configured = true
 	}
-	if strings.TrimSpace(input.BaseURL) != "" {
-		cfg.BaseURL = input.BaseURL
-	}
 	if strings.TrimSpace(input.Model) != "" {
-		cfg.Model = input.Model
+		cfg.Model = strings.TrimSpace(input.Model)
 	}
 	if input.TimeoutMS > 0 {
 		cfg.TimeoutMS = input.TimeoutMS
@@ -173,6 +184,14 @@ func (s *ContentModerationService) TestAPIKeys(ctx context.Context, input TestCo
 		}
 	}
 	cfg.normalize()
+	normalizedBaseURL, err := s.validateBaseURL(cfg.BaseURL)
+	if err != nil {
+		return nil, infraerrors.BadRequest("INVALID_CONTENT_MODERATION_BASE_URL", fmt.Sprintf("Invalid OpenAI base URL: %v", err))
+	}
+	cfg.BaseURL = normalizedBaseURL
+	proxyChanged := !equalOptionalInt64(savedProxyID, cfg.ProxyID)
+	modelChanged := cfg.Model != savedModel
+	temporaryProbe := !configured || baseURLChanged || proxyChanged || modelChanged
 	testInput, imageCount, err := buildModerationTestInput(input.Prompt, input.Images)
 	if err != nil {
 		return nil, err
@@ -200,14 +219,6 @@ func (s *ContentModerationService) TestAPIKeys(ctx context.Context, input TestCo
 		// Truncate elapsed duration to the integer milliseconds used by key health.
 		latency := int(time.Since(start).Milliseconds())
 		keyHash := moderationAPIKeyHash(key)
-		if err != nil {
-			s.markAPIKeyError(key, err.Error(), latency, httpStatus)
-		} else {
-			s.markAPIKeySuccess(key, latency, httpStatus)
-			if auditResult == nil && len(result) > 0 {
-				auditResult = buildContentModerationTestAuditResult(&result[0], cfg.Thresholds)
-			}
-		}
 		priority := defaultContentModerationAPIKeyPriority
 		note := ""
 		if configured {
@@ -215,11 +226,65 @@ func (s *ContentModerationService) TestAPIKeys(ctx context.Context, input TestCo
 			priority = metadata.Priority
 			note = metadata.Note
 		}
+		if err == nil && auditResult == nil && len(result) > 0 {
+			auditResult = buildContentModerationTestAuditResult(&result[0], cfg.Thresholds)
+		}
+		if temporaryProbe {
+			items = append(items, buildEphemeralAPIKeyTestStatus(idx, keyHash, maskSecretTail(key), configured, priority, note, latency, httpStatus, err))
+			continue
+		}
+		if err != nil {
+			s.markAPIKeyError(key, err.Error(), latency, httpStatus)
+		} else {
+			s.markAPIKeySuccess(key, latency, httpStatus)
+		}
 		status := s.apiKeyStatusForHash(idx, keyHash, maskSecretTail(key), configured, priority, note)
 		status.LastTested = true
 		items = append(items, status)
 	}
 	return &TestContentModerationAPIKeysResult{Items: items, AuditResult: auditResult, ImageCount: imageCount}, nil
+}
+
+// buildEphemeralAPIKeyTestStatus formats a single probe result without writing
+// to shared keyHealth so unsaved credentials or temporary endpoint/proxy/model
+// overrides cannot contaminate production scheduling state.
+func buildEphemeralAPIKeyTestStatus(idx int, keyHash, masked string, configured bool, priority int, note string, latency, httpStatus int, probeErr error) ContentModerationAPIKeyStatus {
+	checkedAt := time.Now()
+	status := ContentModerationAPIKeyStatus{
+		Index:          idx,
+		KeyHash:        keyHash,
+		Masked:         masked,
+		Status:         "ok",
+		Configured:     configured,
+		Priority:       normalizeContentModerationAPIKeyPriority(priority),
+		Note:           note,
+		LastCheckedAt:  &checkedAt,
+		LastLatencyMS:  latency,
+		LastHTTPStatus: httpStatus,
+		LastTested:     true,
+	}
+	if probeErr != nil {
+		status.Status = "error"
+		status.LastError = trimRunes(probeErr.Error(), 180)
+		if freezeDuration := contentModerationFreezeDurationForHTTPStatus(httpStatus); freezeDuration > 0 {
+			status.FailureCount = 1
+			frozenUntil := checkedAt.Add(freezeDuration)
+			status.FrozenUntil = &frozenUntil
+			status.Status = "frozen"
+		}
+		return status
+	}
+	status.SuccessCount = 1
+	return status
+}
+
+// equalOptionalInt64 reports whether two optional int64 pointers are both nil
+// or point to identical values.
+func equalOptionalInt64(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // ErrorText joins failed-unit kind, index, and public error text for storage
@@ -714,10 +779,9 @@ func (s *ContentModerationService) callModerationOnceWithInput(ctx context.Conte
 }
 
 // resolveModerationProxyURL returns the selected stored proxy URL, reusing its
-// matching unexpired cache entry. Missing lookup capability or lookup errors
-// stop the audit attempt. Inactive or expired records generate diagnostics and
-// still provide their URL; this method does not replace them with a direct
-// connection.
+// matching unexpired cache entry. Missing lookup capability, lookup errors,
+// inactive or expired records, and blank URLs return an error without caching
+// so callers never fall back to direct egress or continue using disabled proxies.
 //
 // Successful resolutions publish one ID/URL entry expiring one minute after
 // lookup starts. Lookups are not coalesced, so concurrent misses can each read
@@ -743,8 +807,12 @@ func (s *ContentModerationService) resolveModerationProxyURL(ctx context.Context
 			"proxy_name", proxy.Name,
 			"status", proxy.Status,
 			"expired", proxy.Expired)
+		return "", fmt.Errorf("moderation proxy %d is unavailable (status=%s, expired=%t)", proxyID, proxy.Status, proxy.Expired)
 	}
-	proxyURL := proxy.URL
+	proxyURL := strings.TrimSpace(proxy.URL)
+	if proxyURL == "" {
+		return "", fmt.Errorf("moderation proxy %d has an empty URL", proxyID)
+	}
 	if previous == nil || previous.proxyID != proxyID || previous.url != proxyURL {
 		// Log the adapter-provided address label because the dial URL can include
 		// authentication; the display label is constructed separately

@@ -201,9 +201,9 @@ internal/usage/postgres/query`, Tests: `internal/infra/crypto internal/apikey in
 internal/notification/smtp internal/routing internal/routing/capability internal/routing/httpapi/dto
 internal/scheduler internal/testutil/rediscontainer internal/testutil/postgrescontainer migrations`},
 		"internal/infra": {Production: "internal/infra/... internal/pkg/", Tests: "internal/testutil/rediscontainer migrations"},
-		"internal/moderation": {Production: `internal/server/adminapi internal/infra/httpclient/... internal/infra/telemetry/... internal/moderation/...
+		"internal/moderation": {Production: `internal/server/adminapi internal/egress internal/infra/httpclient/... internal/infra/telemetry/... internal/moderation/...
 internal/notification/contract internal/pkg/ internal/server/httpx internal/settings
-internal/upstream`, Tests: `internal/egress internal/identity/postgres internal/notification
+internal/upstream`, Tests: `internal/identity/postgres internal/notification
 internal/upstream/openai`},
 		"internal/notification": {Production: `internal/server/adminapi internal/infra/telemetry/... internal/notification/... internal/pkg/ internal/server/httpx
 internal/settings`, Tests: "internal/testutil/assertion"},

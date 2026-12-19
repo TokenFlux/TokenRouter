@@ -11,23 +11,27 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/moderation/contract"
 )
 
 // media.go retrieves moderation image snapshots under per-image and batch
 // limits.
 // Retained review images can come from inline data or untrusted HTTP locations,
-// and failed retrievals still need their reference and input position. Remote
-// downloads validate the host before requesting, validate redirect targets, and
-// resolve checked addresses again at direct dial time. Image-like MIME and byte
-// prefixes are accepted within the size cap; those checks do not decode
-// complete image structures.
+// and failed retrievals still need their reference and input position. When a
+// proxy resolver is supplied, remote downloads route exclusively through the
+// shared httpclient.GetClient pool for that proxy and fail closed if proxy
+// resolution or client construction fails, never falling back to direct egress.
+// Direct downloads reject localhost and nonpublic IPv4/IPv6 ranges and pin
+// DNS-resolved addresses at dial time.
 //
 // A batch copies entries and gives up to four workers one shared deadline. Each
 // worker owns one entry, and atomic byte reservations decide which completed
@@ -43,6 +47,49 @@ const (
 	contentModerationSnapshotTimeout       = 15 * time.Second
 	contentModerationSnapshotTotalTimeout  = 15 * time.Second
 	contentModerationSnapshotConcurrency   = 4
+	contentModerationSnapshotMaxRedirects  = 5
+)
+
+var (
+	// directSnapshotTransportOnce initializes the shared direct-snapshot
+	// RoundTripper that disables environment proxies and pins validated public
+	// IP addresses at dial time.
+	directSnapshotTransportOnce sync.Once
+	directSnapshotTransport     http.RoundTripper
+
+	// nonPublicSnapshotPrefixes lists IANA-reserved IPv4 and IPv6 blocks rejected
+	// by snapshot fetches in addition to netip.Addr predicates. IPv4-mapped IPv6
+	// addresses are unmapped before matching, so ::ffff:100.64.0.1 and similar
+	// forms are rejected here. Wave 2 will converge this list into pkg/ipmatch.
+	nonPublicSnapshotPrefixes = []netip.Prefix{
+		netip.MustParsePrefix("0.0.0.0/8"),       // "This network" (RFC 1122)
+		netip.MustParsePrefix("10.0.0.0/8"),      // Private-use (RFC 1918)
+		netip.MustParsePrefix("100.64.0.0/10"),   // Shared address space / CGNAT (RFC 6598)
+		netip.MustParsePrefix("127.0.0.0/8"),     // Loopback (RFC 1122)
+		netip.MustParsePrefix("169.254.0.0/16"),  // Link-local (RFC 3927)
+		netip.MustParsePrefix("172.16.0.0/12"),   // Private-use (RFC 1918)
+		netip.MustParsePrefix("192.0.0.0/24"),    // IETF protocol assignments (RFC 6890)
+		netip.MustParsePrefix("192.0.2.0/24"),    // TEST-NET-1 (RFC 5737)
+		netip.MustParsePrefix("192.88.99.0/24"),  // Deprecated 6to4 relay anycast (RFC 7526)
+		netip.MustParsePrefix("192.168.0.0/16"),  // Private-use (RFC 1918)
+		netip.MustParsePrefix("198.18.0.0/15"),   // Benchmarking (RFC 2544)
+		netip.MustParsePrefix("198.51.100.0/24"), // TEST-NET-2 (RFC 5737)
+		netip.MustParsePrefix("203.0.113.0/24"),  // TEST-NET-3 (RFC 5737)
+		netip.MustParsePrefix("224.0.0.0/4"),     // Multicast (RFC 5771)
+		netip.MustParsePrefix("240.0.0.0/4"),     // Reserved and broadcast (RFC 1112)
+		netip.MustParsePrefix("::/96"),           // Unspecified, loopback, deprecated IPv4-compatible
+		netip.MustParsePrefix("64:ff9b::/96"),    // NAT64 well-known prefix (RFC 6052)
+		netip.MustParsePrefix("64:ff9b:1::/48"),  // NAT64 local-use prefix (RFC 8215)
+		netip.MustParsePrefix("100::/64"),        // Discard-only (RFC 6666)
+		netip.MustParsePrefix("2001::/32"),       // Teredo tunneling (RFC 4380)
+		netip.MustParsePrefix("2001:2::/48"),     // Benchmarking (RFC 5180)
+		netip.MustParsePrefix("2001:db8::/32"),   // Documentation (RFC 3849)
+		netip.MustParsePrefix("2002::/16"),       // 6to4 (RFC 3056)
+		netip.MustParsePrefix("fc00::/7"),        // Unique-local (RFC 4193)
+		netip.MustParsePrefix("fe80::/10"),       // Link-local unicast (RFC 4291)
+		netip.MustParsePrefix("fec0::/10"),       // Deprecated site-local (RFC 3879)
+		netip.MustParsePrefix("ff00::/8"),        // Multicast (RFC 4291)
+	}
 )
 
 // SnapshotMedia fetches images into copied slice entries and returns those
@@ -57,9 +104,26 @@ const (
 // fetches; inline decoding already underway completes locally, and the function
 // joins all workers before returning.
 func SnapshotMedia(ctx context.Context, media []contract.ContentModerationMedia) []contract.ContentModerationMedia {
+	return SnapshotMediaWithProxy(ctx, media, nil)
+}
+
+// SnapshotMediaWithProxy fetches images into copied slice entries using
+// resolveProxy for remote HTTP(S) URLs when nonnil. Proxy resolution runs once
+// per batch containing at least one remote URL; an error marks every remote
+// entry failed without falling back to direct egress, while inline data
+// references continue decoding locally.
+func SnapshotMediaWithProxy(ctx context.Context, media []contract.ContentModerationMedia, resolveProxy func() (string, error)) []contract.ContentModerationMedia {
 	out := append([]contract.ContentModerationMedia(nil), media...)
 	if len(out) == 0 {
 		return out
+	}
+	var proxyURL string
+	var proxyErr error
+	if resolveProxy != nil && ctx.Err() == nil && hasRemoteContentModerationMedia(out) {
+		proxyURL, proxyErr = resolveProxy()
+		if proxyErr == nil {
+			proxyURL = strings.TrimSpace(proxyURL)
+		}
 	}
 	// Give all workers the same batch context so later images use the remaining
 	// time budget while each individual HTTP fetch also applies its own limit.
@@ -76,7 +140,7 @@ func SnapshotMedia(ctx context.Context, media []contract.ContentModerationMedia)
 	for range workerCount {
 		wg.Go(func() {
 			for index := range jobs {
-				data, mimeType, err := fetchContentModerationImage(snapshotCtx, out[index].OriginalRef)
+				data, mimeType, err := fetchContentModerationImageWithProxy(snapshotCtx, out[index].OriginalRef, proxyURL, proxyErr)
 				// Failed fetches retain the reference and position for review, but clear
 				// binary content so an error entry cannot be served as a ready snapshot.
 				if err != nil {
@@ -162,18 +226,38 @@ func reserveContentModerationSnapshotBytes(retained *atomic.Int64, size int64) b
 	}
 }
 
+// hasRemoteContentModerationMedia reports whether at least one entry references
+// a non-data location requiring network egress.
+func hasRemoteContentModerationMedia(media []contract.ContentModerationMedia) bool {
+	for i := range media {
+		if !strings.HasPrefix(strings.TrimSpace(media[i].OriginalRef), "data:") {
+			return true
+		}
+	}
+	return false
+}
+
 // fetchContentModerationImage returns bytes and a normalized image MIME label
-// for a trimmed reference. It checks cancellation before local data decoding or
-// URL validation, and accepts HTTP(S) or data references. Remote fetches
-// enforce individual byte and time limits, check image-like headers and bytes,
-// and close response and idle transport resources before returning.
+// for a trimmed reference using direct egress with public-IP DNS pinning.
 func fetchContentModerationImage(ctx context.Context, reference string) ([]byte, string, error) {
+	return fetchContentModerationImageWithProxy(ctx, reference, "", nil)
+}
+
+// fetchContentModerationImageWithProxy returns bytes and a normalized image
+// MIME label for a trimmed reference. Inline data URLs decode locally. When
+// proxyErr is nonnil, remote references fail closed without dialing directly.
+// When proxyURL is nonempty, remote references route through the shared
+// httpclient.GetClient pool for that proxy.
+func fetchContentModerationImageWithProxy(ctx context.Context, reference, proxyURL string, proxyErr error) ([]byte, string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, "", err
 	}
 	reference = strings.TrimSpace(reference)
 	if strings.HasPrefix(reference, "data:") {
 		return decodeContentModerationDataImage(reference)
+	}
+	if proxyErr != nil {
+		return nil, "", fmt.Errorf("resolve moderation snapshot proxy: %w", proxyErr)
 	}
 	parsed, err := url.Parse(reference)
 	if err != nil {
@@ -182,8 +266,20 @@ func fetchContentModerationImage(ctx context.Context, reference string) ([]byte,
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
 		return nil, "", errors.New("only HTTP(S) or data image references are supported")
 	}
-	if err := validateContentModerationRemoteURL(ctx, parsed); err != nil {
-		return nil, "", err
+	var client *http.Client
+	if proxyURL != "" {
+		if err := validateContentModerationProxiedURL(parsed); err != nil {
+			return nil, "", err
+		}
+		client, err = getContentModerationProxiedSnapshotClient(proxyURL)
+		if err != nil {
+			return nil, "", fmt.Errorf("build moderation snapshot proxy client: %w", err)
+		}
+	} else {
+		if err := validateContentModerationRemoteURL(ctx, parsed); err != nil {
+			return nil, "", err
+		}
+		client = newContentModerationSnapshotClient()
 	}
 	requestCtx, cancel := context.WithTimeout(ctx, contentModerationSnapshotTimeout)
 	// Cancel releases the fetch deadline timer after validation or reading returns,
@@ -193,10 +289,6 @@ func fetchContentModerationImage(ctx context.Context, reference string) ([]byte,
 	if err != nil {
 		return nil, "", err
 	}
-	client := newContentModerationSnapshotClient()
-	// This fetch owns its transport; discard reusable idle connections after the
-	// response finishes so retained review images do not retain a client per download.
-	defer client.CloseIdleConnections()
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to download image: %w", err)
@@ -324,50 +416,78 @@ func validateContentModerationImageBytes(data []byte, declaredMIME string) error
 	return errors.New("image content does not match its MIME type")
 }
 
-// newContentModerationSnapshotClient constructs a direct HTTP client for
-// untrusted image references. Its dial callback resolves the target again and
-// dials the resulting IP literal, so an intervening host lookup cannot redirect
-// that connection through an unchecked address or an environment proxy.
-//
-// Every returned DNS address must pass the listed private/local address checks
-// before any is dialed. Failed dials try the remaining accepted addresses;
-// redirects repeat URL checks and stop when five previous requests are
-// recorded. Request contexts and the fifteen-second client budget control each
-// exchange, and fetchContentModerationImage owns idle-connection cleanup.
-func newContentModerationSnapshotClient() *http.Client {
-	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
-	transport := &http.Transport{
-		// Dial validated IP literals directly because an environment proxy can resolve
-		// the hostname independently and reach an address that this transport has not checked.
-		Proxy: nil,
-		DialContext: func(ctx context.Context, network string, address string) (net.Conn, error) {
-			host, port, err := net.SplitHostPort(address)
-			if err != nil {
-				return nil, err
-			}
-			ips, err := resolveContentModerationPublicIPs(ctx, host)
-			if err != nil {
-				return nil, err
-			}
-			var lastErr error
-			// Try remaining checked DNS addresses after a dial failure, keeping every
-			// attempt tied to the request context and the dialer timeout policy.
-			for _, ip := range ips {
-				conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
-				if err == nil {
-					return conn, nil
-				}
-				lastErr = err
-			}
-			return nil, lastErr
-		},
+// getContentModerationProxiedSnapshotClient clones a cached shared client from
+// httpclient.GetClient so callers can attach request-scoped redirect validation
+// without mutating the pooled client or its transport.
+func getContentModerationProxiedSnapshotClient(proxyURL string) (*http.Client, error) {
+	baseClient, err := httpclient.GetClient(httpclient.Options{
+		ProxyURL: proxyURL,
+		Timeout:  contentModerationSnapshotTimeout,
+	})
+	if err != nil {
+		return nil, err
 	}
+	cloned := *baseClient
+	cloned.Timeout = contentModerationSnapshotTimeout
+	cloned.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= contentModerationSnapshotMaxRedirects {
+			return errors.New("too many image redirects")
+		}
+		return validateContentModerationProxiedURL(req.URL)
+	}
+	return &cloned, nil
+}
+
+// sharedDirectSnapshotTransport returns the singleton direct transport with
+// environment proxies disabled and DNS-pinned public IP dialing.
+func sharedDirectSnapshotTransport() http.RoundTripper {
+	directSnapshotTransportOnce.Do(func() {
+		dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+		transport := &http.Transport{
+			// Ignore environment proxies on direct fetches because an unchecked proxy
+			// resolves hostnames independently. Configured cfg.ProxyID traffic uses
+			// getContentModerationProxiedSnapshotClient instead.
+			Proxy:               nil,
+			TLSHandshakeTimeout: 5 * time.Second,
+			MaxIdleConns:        100,
+			MaxIdleConnsPerHost: 10,
+			IdleConnTimeout:     90 * time.Second,
+			DialContext: func(ctx context.Context, network string, address string) (net.Conn, error) {
+				host, port, err := net.SplitHostPort(address)
+				if err != nil {
+					return nil, err
+				}
+				ips, err := resolveContentModerationPublicIPs(ctx, host)
+				if err != nil {
+					return nil, err
+				}
+				var lastErr error
+				// Try remaining checked DNS addresses after a dial failure, keeping every
+				// attempt tied to the request context and the dialer timeout policy.
+				for _, ip := range ips {
+					conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+					if err == nil {
+						return conn, nil
+					}
+					lastErr = err
+				}
+				return nil, lastErr
+			},
+		}
+		directSnapshotTransport = timing.WrapRoundTripper(transport)
+	})
+	return directSnapshotTransport
+}
+
+// newContentModerationSnapshotClient returns a direct HTTP client backed by the
+// shared DNS-pinned public-IP transport and per-client redirect validation.
+func newContentModerationSnapshotClient() *http.Client {
 	return &http.Client{
-		Transport: transport,
+		Transport: sharedDirectSnapshotTransport(),
 		Timeout:   contentModerationSnapshotTimeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			// Limit successive image locations before another redirect request.
-			if len(via) >= 5 {
+			if len(via) >= contentModerationSnapshotMaxRedirects {
 				return errors.New("too many image redirects")
 			}
 			return validateContentModerationRemoteURL(req.Context(), req.URL)
@@ -375,23 +495,49 @@ func newContentModerationSnapshotClient() *http.Client {
 	}
 }
 
-// validateContentModerationRemoteURL accepts an HTTP(S) URL with a nonblank
-// hostname after checking every resolved address. Nil URLs, other schemes,
-// missing hosts, and any address rejected by resolveContentModerationPublicIPs
-// produce an error.
-func validateContentModerationRemoteURL(ctx context.Context, value *url.URL) error {
-	if value == nil || (value.Scheme != "http" && value.Scheme != "https") || strings.TrimSpace(value.Hostname()) == "" {
+// validateContentModerationProxiedURL checks scheme, host presence, localhost
+// names, and literal nonpublic IP addresses without issuing local DNS lookups,
+// avoiding origin-side DNS leaks when egress is routed through a proxy.
+func validateContentModerationProxiedURL(value *url.URL) error {
+	if value == nil || (value.Scheme != "http" && value.Scheme != "https") {
 		return errors.New("invalid remote image URL")
+	}
+	host := strings.ToLower(strings.TrimSpace(value.Hostname()))
+	if host == "" {
+		return errors.New("invalid remote image URL")
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return errors.New("private or local image addresses are not allowed")
+	}
+	if addr, err := netip.ParseAddr(host); err == nil && !isContentModerationPublicAddr(addr) {
+		return errors.New("private or local image addresses are not allowed")
+	}
+	return nil
+}
+
+// validateContentModerationRemoteURL accepts an HTTP(S) URL with a nonblank,
+// non-localhost hostname after checking every resolved address. Nil URLs, other
+// schemes, missing hosts, and any address rejected by
+// resolveContentModerationPublicIPs produce an error.
+func validateContentModerationRemoteURL(ctx context.Context, value *url.URL) error {
+	if err := validateContentModerationProxiedURL(value); err != nil {
+		return err
 	}
 	_, err := resolveContentModerationPublicIPs(ctx, value.Hostname())
 	return err
 }
 
 // resolveContentModerationPublicIPs resolves a host using the supplied context
-// and retains the resolver order. Empty replies and any address rejected by
-// isContentModerationPublicIP fail the entire lookup, including mixed allowed
-// and rejected address replies.
+// and retains the resolver order. Literal IPs are checked directly without DNS.
+// Empty replies, zoned addresses, and any address rejected by
+// isContentModerationPublicAddr fail the entire lookup.
 func resolveContentModerationPublicIPs(ctx context.Context, host string) ([]net.IP, error) {
+	if addr, err := netip.ParseAddr(strings.TrimSpace(host)); err == nil {
+		if !isContentModerationPublicAddr(addr) {
+			return nil, errors.New("private or local image addresses are not allowed")
+		}
+		return []net.IP{net.IP(addr.Unmap().AsSlice())}, nil
+	}
 	addresses, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve image host: %w", err)
@@ -401,22 +547,46 @@ func resolveContentModerationPublicIPs(ctx context.Context, host string) ([]net.
 	}
 	ips := make([]net.IP, 0, len(addresses))
 	for _, address := range addresses {
-		ip := address.IP
-		if !isContentModerationPublicIP(ip) {
+		if address.Zone != "" {
 			return nil, errors.New("private or local image addresses are not allowed")
 		}
-		ips = append(ips, ip)
+		addr, ok := netip.AddrFromSlice(address.IP)
+		if !ok || !isContentModerationPublicAddr(addr) {
+			return nil, errors.New("private or local image addresses are not allowed")
+		}
+		ips = append(ips, net.IP(addr.Unmap().AsSlice()))
 	}
 	return ips, nil
 }
 
-// isContentModerationPublicIP reports whether an address passes the snapshot
-// transport exclusion list. It rejects nil, private, loopback, link-local,
-// unspecified, and multicast addresses; other address classes pass this
-// predicate.
+// isContentModerationPublicIP reports whether ip is a globally routable public
+// unicast address, delegating to isContentModerationPublicAddr.
 func isContentModerationPublicIP(ip net.IP) bool {
-	if ip == nil || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
 		return false
+	}
+	return isContentModerationPublicAddr(addr)
+}
+
+// isContentModerationPublicAddr reports whether addr is an unzoned globally
+// routable unicast address outside nonPublicSnapshotPrefixes. IPv4-mapped IPv6
+// addresses are unmapped first so mapped private/reserved IPv4 literals are
+// classified identically to their IPv4 form.
+func isContentModerationPublicAddr(addr netip.Addr) bool {
+	if !addr.IsValid() || addr.Zone() != "" {
+		return false
+	}
+	addr = addr.Unmap()
+	if !addr.IsGlobalUnicast() || addr.IsPrivate() || addr.IsLoopback() ||
+		addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() ||
+		addr.IsInterfaceLocalMulticast() || addr.IsUnspecified() || addr.IsMulticast() {
+		return false
+	}
+	for _, prefix := range nonPublicSnapshotPrefixes {
+		if prefix.Contains(addr) {
+			return false
+		}
 	}
 	return true
 }

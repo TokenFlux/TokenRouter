@@ -13,33 +13,42 @@ import (
 )
 
 // audit.go executes external moderation requests through the selected proxy
-// and decodes successful responses.
+// and decodes bounded successful responses.
 // Moderation HTTP exchanges return response status separately from transport
-// and decoding failures. Proxy resolution precedes the request, failed
-// responses contribute a bounded diagnostic prefix, and successful bodies
-// decode into the core response shape supplied by the caller.
+// and decoding failures. Proxy resolution precedes the request, both direct and
+// proxied traffic share httpclient.GetClient pooling, failed responses contribute
+// a bounded diagnostic prefix, and successful bodies are capped before decoding.
+
+// maxModerationAuditResponseBytes caps accepted 2xx moderation response bodies
+// so an oversized upstream payload cannot exhaust server memory during decode.
+const maxModerationAuditResponseBytes = 4 * 1024 * 1024 // 4 MiB
 
 // AuditClient posts JSON input to a moderation endpoint through direct or
 // selected proxy transport.
 type AuditClient struct {
-	client *http.Client // instrumented direct HTTP client
+	client *http.Client // shared instrumented direct HTTP client
 }
 
-// NewAuditClient constructs the request executor with an instrumented
-// http.DefaultTransport and no client timeout. It performs no request or
-// readiness check; callers supply the request context that limits each direct
-// HTTP exchange.
-func NewAuditClient() *AuditClient { return &AuditClient{client: timing.InstrumentClient(nil)} }
+// NewAuditClient constructs the request executor backed by httpclient.GetClient
+// for direct traffic, falling back to an instrumented default transport only if
+// shared client construction fails. Callers supply the request context that
+// bounds each exchange.
+func NewAuditClient() *AuditClient {
+	client, err := httpclient.GetClient(httpclient.Options{})
+	if err != nil {
+		return &AuditClient{client: timing.InstrumentClient(nil)}
+	}
+	return &AuditClient{client: client}
+}
 
 // Execute posts raw JSON using key as a bearer credential and calls the
 // required proxy resolver before choosing a client. An empty proxy URL uses the
-// bound direct client, with http.DefaultClient when that pointer is nil;
-// resolver or proxy-client errors stop the request.
+// shared direct httpclient.GetClient pool; resolver or client-construction
+// errors stop the request without falling back to direct egress.
 //
 // The response body is closed on every received reply. Non-2xx replies return
-// status and at most 512 body bytes even if reading fails; 2xx replies decode
-// output and return its decode error. The supplied context controls the HTTP
-// request, while the resolver applies its own captured context.
+// status and at most 512 body bytes even if reading fails; 2xx replies read at
+// most maxModerationAuditResponseBytes and decode into output.
 func (s *AuditClient) Execute(ctx context.Context, endpoint, key string, raw []byte, proxy func() (string, error), output any) (int, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
 	if err != nil {
@@ -47,21 +56,19 @@ func (s *AuditClient) Execute(ctx context.Context, endpoint, key string, raw []b
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
-	url, err := proxy()
+	proxyURL, err := proxy()
 	if err != nil {
 		return 0, nil, err
 	}
-	client := s.client
-	if url != "" {
-		client, err = httpclient.GetClient(httpclient.Options{ProxyURL: url})
+	var client *http.Client
+	if s != nil {
+		client = s.client
+	}
+	if proxyURL != "" || client == nil {
+		client, err = httpclient.GetClient(httpclient.Options{ProxyURL: proxyURL})
 		if err != nil {
 			return 0, nil, fmt.Errorf("build moderation proxy client: %w", err)
 		}
-	}
-	// A manually constructed executor can lack the instrumented client; use the
-	// standard default so direct requests still have an HTTP transport to execute.
-	if client == nil {
-		client = http.DefaultClient
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -76,6 +83,15 @@ func (s *AuditClient) Execute(ctx context.Context, endpoint, key string, raw []b
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return resp.StatusCode, body, nil
 	}
-	err = json.NewDecoder(resp.Body).Decode(output)
-	return resp.StatusCode, nil, err
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxModerationAuditResponseBytes+1))
+	if err != nil {
+		return resp.StatusCode, nil, err
+	}
+	if len(body) > maxModerationAuditResponseBytes {
+		return resp.StatusCode, nil, fmt.Errorf("moderation api response exceeds %d bytes", maxModerationAuditResponseBytes)
+	}
+	if err := json.Unmarshal(body, output); err != nil {
+		return resp.StatusCode, nil, err
+	}
+	return resp.StatusCode, nil, nil
 }

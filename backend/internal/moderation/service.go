@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
@@ -481,6 +483,10 @@ type ContentModerationService struct {
 	// begins. Cache entry publication is atomic, but assignment of this repository
 	// field has no separate synchronization.
 	proxyRepo ProxyRepository // stored outbound proxy reader
+	// urlPolicy validates operator-supplied moderation base URLs in UpdateConfig
+	// and TestAPIKeys. The zero value requires HTTPS and rejects private literal
+	// hosts until SetURLPolicy installs application config.
+	urlPolicy egress.OperatorURLPolicy
 	// account authentication invalidation capability
 	authCacheInvalidator APIKeyAuthCacheInvalidator
 	emailService         RiskSender // risk notice delivery capability
@@ -585,6 +591,87 @@ func (s *ContentModerationService) SetProxyRepository(proxyRepo ProxyRepository)
 		// misses reload that selection through the newly supplied repository.
 		s.moderationProxyCache.Store(nil)
 	}
+}
+
+// SetURLPolicy configures operator base-URL validation for UpdateConfig and
+// TestAPIKeys. Bind it before concurrent requests begin; UpstreamHosts is
+// cloned so later caller slice mutations cannot alter the active policy.
+func (s *ContentModerationService) SetURLPolicy(policy egress.OperatorURLPolicy) {
+	if s == nil {
+		return
+	}
+	policy.UpstreamHosts = slices.Clone(policy.UpstreamHosts)
+	s.urlPolicy = policy
+}
+
+// validateBaseURL checks raw against the configured OperatorURLPolicy. When the
+// host allowlist is disabled and AllowPrivateHosts is false, it still blocks
+// localhost names and nonpublic literal IPs via egress.ValidateHTTPURL instead
+// of relying on syntax-only validation.
+func (s *ContentModerationService) validateBaseURL(raw string) (string, error) {
+	policy := s.urlPolicy
+	if !policy.Enabled && !policy.AllowPrivateHosts {
+		return egress.ValidateHTTPURL(raw, policy.AllowInsecureHTTP, egress.ValidationOptions{AllowPrivate: false})
+	}
+	return policy.Validate(raw)
+}
+
+// snapshotMedia retrieves review media using cfg.ProxyID when configured.
+// Proxy lookup or transport failures fail remote entries closed without falling
+// back to direct egress; inline data references remain local.
+func (s *ContentModerationService) snapshotMedia(ctx context.Context, cfg *ContentModerationConfig, media []ContentModerationMedia) []ContentModerationMedia {
+	if len(media) == 0 {
+		return append([]ContentModerationMedia(nil), media...)
+	}
+	var resolveProxy func() (string, error)
+	if cfg == nil && s.settingRepo != nil {
+		loaded, err := s.loadConfig(ctx)
+		if err != nil {
+			resolveProxy = func() (string, error) { return "", err }
+		} else {
+			cfg = loaded
+		}
+	}
+	if resolveProxy == nil && cfg != nil && cfg.ProxyID != nil {
+		proxyID := *cfg.ProxyID
+		resolveProxy = func() (string, error) {
+			return s.resolveModerationProxyURL(ctx, proxyID)
+		}
+	}
+	if s.runtime.SnapshotMediaWithProxy != nil {
+		return s.runtime.SnapshotMediaWithProxy(ctx, media, resolveProxy)
+	}
+	if resolveProxy != nil {
+		snapshotErr := errors.New("moderation media snapshot proxy transport is unavailable")
+		if _, err := resolveProxy(); err != nil {
+			snapshotErr = err
+		}
+		return failRemoteSnapshotMedia(ctx, media, snapshotErr, s.runtime.SnapshotMedia)
+	}
+	if s.runtime.SnapshotMedia != nil {
+		return s.runtime.SnapshotMedia(ctx, media)
+	}
+	return append([]ContentModerationMedia(nil), media...)
+}
+
+// failRemoteSnapshotMedia marks non-data media entries as failed with cause
+// while delegating inline data references to directSnapshot when present.
+func failRemoteSnapshotMedia(ctx context.Context, media []ContentModerationMedia, cause error, directSnapshot func(context.Context, []ContentModerationMedia) []ContentModerationMedia) []ContentModerationMedia {
+	out := append([]ContentModerationMedia(nil), media...)
+	for i := range out {
+		if strings.HasPrefix(strings.TrimSpace(out[i].OriginalRef), "data:") {
+			if directSnapshot != nil {
+				if decoded := directSnapshot(ctx, out[i:i+1]); len(decoded) == 1 {
+					out[i] = decoded[0]
+				}
+			}
+			continue
+		}
+		out[i].SnapshotStatus = "error"
+		out[i].SnapshotError = cause.Error()
+		out[i].Content = nil
+	}
+	return out
 }
 
 // Check returns a request-admission decision after risk enablement, ordinary
@@ -1291,7 +1378,7 @@ func (s *ContentModerationService) persistContentModerationLog(ctx context.Conte
 		s.sendFlaggedNotificationSideEffects(ctx, cfg, log, autoBanJustApplied)
 	}
 	if len(log.Media) > 0 {
-		log.Media = s.runtime.SnapshotMedia(ctx, log.Media)
+		log.Media = s.snapshotMedia(ctx, cfg, log.Media)
 	}
 	if s.repo != nil {
 		if err := s.repo.CreateLog(ctx, log); err != nil {

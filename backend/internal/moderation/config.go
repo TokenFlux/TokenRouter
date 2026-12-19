@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -980,15 +979,24 @@ func (s *ContentModerationService) validateConfig(ctx context.Context, cfg *Cont
 	default:
 		return infraerrors.BadRequest("INVALID_CONTENT_MODERATION_MODE", "Invalid content moderation mode")
 	}
-	if _, err := url.ParseRequestURI(cfg.BaseURL); err != nil {
-		return infraerrors.BadRequest("INVALID_CONTENT_MODERATION_BASE_URL", "Invalid OpenAI base URL")
+	normalizedBaseURL, err := s.validateBaseURL(cfg.BaseURL)
+	if err != nil {
+		return infraerrors.BadRequest("INVALID_CONTENT_MODERATION_BASE_URL", fmt.Sprintf("Invalid OpenAI base URL: %v", err))
 	}
+	cfg.BaseURL = normalizedBaseURL
 	if cfg.ProxyID != nil {
 		if s.proxyRepo == nil {
 			return infraerrors.BadRequest("INVALID_CONTENT_MODERATION_PROXY", "Proxy repository is unavailable")
 		}
-		if _, err := s.proxyRepo.Lookup(ctx, *cfg.ProxyID, time.Now()); err != nil {
+		proxy, err := s.proxyRepo.Lookup(ctx, *cfg.ProxyID, time.Now())
+		if err != nil {
 			return infraerrors.BadRequest("INVALID_CONTENT_MODERATION_PROXY", fmt.Sprintf("Proxy server not found: %d", *cfg.ProxyID))
+		}
+		if !proxy.Active || proxy.Expired {
+			return infraerrors.BadRequest("INVALID_CONTENT_MODERATION_PROXY", fmt.Sprintf("Proxy server is unavailable: %d", *cfg.ProxyID))
+		}
+		if strings.TrimSpace(proxy.URL) == "" {
+			return infraerrors.BadRequest("INVALID_CONTENT_MODERATION_PROXY", fmt.Sprintf("Proxy server URL is empty: %d", *cfg.ProxyID))
 		}
 	}
 	// Require an error response class for locally rejected requests.

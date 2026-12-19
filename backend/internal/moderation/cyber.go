@@ -258,7 +258,7 @@ func (s *ContentModerationService) RecordCyberWarning(ctx context.Context, input
 	}
 	warning := s.buildCyberWarning(input, warningText)
 	if len(warning.Media) > 0 {
-		warning.Media = s.runtime.SnapshotMedia(ctx, warning.Media)
+		warning.Media = s.snapshotMedia(ctx, cfg, warning.Media)
 	}
 	autoBanJustApplied, err := s.repo.CreateCyberWarningAndApplyUserBan(ctx, warning, ContentModerationCyberWarningPolicy{
 		AutoBanEnabled: cfg.CyberAutoBanEnabled,

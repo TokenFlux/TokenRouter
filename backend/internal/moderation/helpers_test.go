@@ -148,7 +148,7 @@ type (
 // goroutine; tests that observe refresh results provide their own gates or
 // polling instead of an application task owner.
 func testModerationRuntime() Runtime {
-	return Runtime{Audit: moderationadapter.NewAuditClient(), SnapshotMedia: moderationadapter.SnapshotMedia, Background: func(_ string, fn func()) bool {
+	return Runtime{Audit: moderationadapter.NewAuditClient(), SnapshotMedia: moderationadapter.SnapshotMedia, SnapshotMediaWithProxy: moderationadapter.SnapshotMediaWithProxy, Background: func(_ string, fn func()) bool {
 		// Run the reload separately so the stale-snapshot Check can return while
 		// GetMultiple waits on the testcase gate; inline execution would block that
 		// release path.
