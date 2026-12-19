@@ -1,4 +1,10 @@
 import { apiClient } from './client'
+import {
+  executeIdempotent,
+  fingerprintIdempotencyPayload,
+  generateIdempotencyKey,
+  IDEMPOTENCY_KEY_HEADER,
+} from './idempotency'
 import { buildApiUrl, buildGatewayUrl } from './url'
 import type {
   UsageLog,
@@ -376,9 +382,7 @@ export async function getMyErrorDetail(id: number): Promise<UserErrorRequestDeta
  * export task creation requests when the caller omits an explicit replay key.
  */
 export function buildExportIdempotencyKey(prefix = 'usage-export'): string {
-  const token =
-    globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`
-  return `${prefix}-${token}`
+  return generateIdempotencyKey(prefix)
 }
 
 /**
@@ -412,11 +416,20 @@ export async function createExportTask(
     idempotencyKey?: string // Optional caller-managed idempotency replay token.
   },
 ): Promise<UsageExportTask> {
-  const idempotencyKey = options?.idempotencyKey || buildExportIdempotencyKey('user-usage-export')
-  const { data } = await apiClient.post<UsageExportTask>('/usage/export-tasks', payload, {
-    headers: { 'Idempotency-Key': idempotencyKey },
-  })
-  return data
+  return executeIdempotent(
+    {
+      scope: 'user:usage-export-create',
+      keyPrefix: 'user-usage-export',
+      operationKey: fingerprintIdempotencyPayload(payload),
+      idempotencyKey: options?.idempotencyKey,
+    },
+    async (idempotencyKey) => {
+      const { data } = await apiClient.post<UsageExportTask>('/usage/export-tasks', payload, {
+        headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
+      })
+      return data
+    },
+  )
 }
 
 /**

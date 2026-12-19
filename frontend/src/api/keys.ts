@@ -1,4 +1,9 @@
 import { apiClient } from './client'
+import {
+  executeIdempotent,
+  fingerprintIdempotencyPayload,
+  IDEMPOTENCY_KEY_HEADER,
+} from './idempotency'
 import type {
   ApiKey,
   ApiKeyBillingSubscriptionOption,
@@ -60,8 +65,19 @@ export async function getBillingOptions(
  * returns the created key.
  */
 export async function createWithPayload(payload: CreateApiKeyRequest): Promise<ApiKey> {
-  const { data } = await apiClient.post<ApiKey>('/keys', payload)
-  return data
+  return executeIdempotent(
+    {
+      scope: 'user:api-key-create',
+      keyPrefix: 'api-key-create',
+      operationKey: fingerprintIdempotencyPayload(payload),
+    },
+    async (idempotencyKey) => {
+      const { data } = await apiClient.post<ApiKey>('/keys', payload, {
+        headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
+      })
+      return data
+    },
+  )
 }
 
 /**

@@ -1,4 +1,9 @@
 import { apiClient } from '../client'
+import {
+  executeIdempotent,
+  fingerprintIdempotencyPayload,
+  IDEMPOTENCY_KEY_HEADER,
+} from '../idempotency'
 import type { AdminUser, UpdateUserRequest } from '@/api/admin/users.types'
 import type { PaginatedResponse } from '@/api/common.types'
 import type { ApiKey } from '@/api/keys.types'
@@ -213,12 +218,24 @@ export async function updateBalance(
   operation: 'set' | 'add' | 'subtract' = 'set',
   notes?: string,
 ): Promise<AdminUser> {
-  const { data } = await apiClient.post<AdminUser>(`/admin/users/${id}/balance`, {
+  const body = {
     balance,
     operation,
     notes: notes || '',
-  })
-  return data
+  }
+  return executeIdempotent(
+    {
+      scope: 'admin:user-balance-update',
+      keyPrefix: 'user-balance',
+      operationKey: `${id}-${fingerprintIdempotencyPayload(body)}`,
+    },
+    async (idempotencyKey) => {
+      const { data } = await apiClient.post<AdminUser>(`/admin/users/${id}/balance`, body, {
+        headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
+      })
+      return data
+    },
+  )
 }
 
 /**

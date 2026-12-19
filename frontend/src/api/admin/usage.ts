@@ -1,5 +1,9 @@
 import { apiClient } from '../client'
-import { buildExportIdempotencyKey } from '../usage'
+import {
+  executeIdempotent,
+  fingerprintIdempotencyPayload,
+  IDEMPOTENCY_KEY_HEADER,
+} from '../idempotency'
 import type {
   AdminUsageLog,
   CreateAdminUsageExportTaskRequest,
@@ -279,8 +283,21 @@ export async function listCleanupTasks(
 export async function createCleanupTask(
   payload: CreateUsageCleanupTaskRequest,
 ): Promise<UsageCleanupTask> {
-  const { data } = await apiClient.post<UsageCleanupTask>('/admin/usage/cleanup-tasks', payload)
-  return data
+  return executeIdempotent(
+    {
+      scope: 'admin:usage-cleanup-create',
+      keyPrefix: 'usage-cleanup',
+      operationKey: fingerprintIdempotencyPayload(payload),
+    },
+    async (idempotencyKey) => {
+      const { data } = await apiClient.post<UsageCleanupTask>(
+        '/admin/usage/cleanup-tasks',
+        payload,
+        { headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey } },
+      )
+      return data
+    },
+  )
 }
 
 /**
@@ -329,11 +346,20 @@ export async function createExportTask(
     idempotencyKey?: string // Optional caller-managed idempotency replay token.
   },
 ): Promise<UsageExportTask> {
-  const idempotencyKey = options?.idempotencyKey || buildExportIdempotencyKey('admin-usage-export')
-  const { data } = await apiClient.post<UsageExportTask>('/admin/usage/export-tasks', payload, {
-    headers: { 'Idempotency-Key': idempotencyKey },
-  })
-  return data
+  return executeIdempotent(
+    {
+      scope: 'admin:usage-export-create',
+      keyPrefix: 'admin-usage-export',
+      operationKey: fingerprintIdempotencyPayload(payload),
+      idempotencyKey: options?.idempotencyKey,
+    },
+    async (idempotencyKey) => {
+      const { data } = await apiClient.post<UsageExportTask>('/admin/usage/export-tasks', payload, {
+        headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
+      })
+      return data
+    },
+  )
 }
 
 /**

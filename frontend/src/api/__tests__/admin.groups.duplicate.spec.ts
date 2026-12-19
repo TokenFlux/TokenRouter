@@ -137,4 +137,45 @@ describe('admin group duplicate API', () => {
     expect(post.mock.calls[1][2].headers).not.toEqual(firstHeaders)
     expect(sessionStorage.length).toBe(0)
   })
+
+  /**
+   * Deterministic 4xx rejections clear the pending key from memory and
+   * sessionStorage so a later retry generates a fresh operation key.
+   */
+  it('clears the operation key after deterministic 4xx client rejections', async () => {
+    post.mockRejectedValueOnce({ status: 422, message: 'group cannot be duplicated' })
+    await expect(duplicate(120)).rejects.toMatchObject({ status: 422 })
+    expect(sessionStorage.getItem('tokenrouter:admin:group-duplicate:7:120')).toBeNull()
+
+    vi.mocked(globalThis.crypto.randomUUID).mockReturnValueOnce(
+      '44444444-4444-4444-8444-444444444444',
+    )
+    post.mockResolvedValueOnce({ data: { id: 121, name: 'fresh (Copy)' } })
+    await duplicate(120)
+
+    expect(post.mock.calls[1][2].headers['Idempotency-Key']).toBe(
+      'group-duplicate-7-120-44444444-4444-4444-8444-444444444444',
+    )
+  })
+
+  /**
+   * Conflict (409), rate-limit (429), and server (503) responses retain the
+   * pending key for the same administrator and group.
+   */
+  it.each([408, 409, 429, 503])(
+    'retains the operation key after retryable status %i',
+    async (status) => {
+      post.mockRejectedValueOnce({ status, message: 'retryable' })
+      await expect(duplicate(130)).rejects.toMatchObject({ status })
+      const firstKey = post.mock.calls[0][2].headers['Idempotency-Key']
+
+      vi.mocked(globalThis.crypto.randomUUID).mockReturnValueOnce(
+        '55555555-5555-4555-8555-555555555555',
+      )
+      post.mockResolvedValueOnce({ data: { id: 131, name: 'retried (Copy)' } })
+      await duplicate(130)
+
+      expect(post.mock.calls[1][2].headers['Idempotency-Key']).toBe(firstKey)
+    },
+  )
 })

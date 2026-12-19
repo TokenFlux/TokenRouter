@@ -1,4 +1,9 @@
 import { apiClient } from '../client'
+import {
+  executeIdempotent,
+  fingerprintIdempotencyPayload,
+  IDEMPOTENCY_KEY_HEADER,
+} from '../idempotency'
 
 /**
  * system.ts requests server version checks, updates and rollback operations.
@@ -89,10 +94,20 @@ const UPDATE_REQUEST_TIMEOUT_MS = 15 * 60 * 1000
  * message with the server's restart requirement.
  */
 export async function performUpdate(): Promise<UpdateResult> {
-  const { data } = await apiClient.post<UpdateResult>('/admin/system/update', undefined, {
-    timeout: UPDATE_REQUEST_TIMEOUT_MS,
-  })
-  return data
+  return executeIdempotent(
+    {
+      scope: 'admin:system-update',
+      keyPrefix: 'system-update',
+      operationKey: 'latest',
+    },
+    async (idempotencyKey) => {
+      const { data } = await apiClient.post<UpdateResult>('/admin/system/update', undefined, {
+        timeout: UPDATE_REQUEST_TIMEOUT_MS,
+        headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
+      })
+      return data
+    },
+  )
 }
 
 /**
@@ -101,12 +116,24 @@ export async function performUpdate(): Promise<UpdateResult> {
  * the request uses the fifteen-minute update download timeout.
  */
 export async function rollback(version?: string): Promise<UpdateResult> {
-  const { data } = await apiClient.post<UpdateResult>(
-    '/admin/system/rollback',
-    version ? { version } : undefined,
-    { timeout: UPDATE_REQUEST_TIMEOUT_MS },
+  return executeIdempotent(
+    {
+      scope: 'admin:system-rollback',
+      keyPrefix: 'system-rollback',
+      operationKey: version ? fingerprintIdempotencyPayload(version) : 'backup',
+    },
+    async (idempotencyKey) => {
+      const { data } = await apiClient.post<UpdateResult>(
+        '/admin/system/rollback',
+        version ? { version } : undefined,
+        {
+          timeout: UPDATE_REQUEST_TIMEOUT_MS,
+          headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
+        },
+      )
+      return data
+    },
   )
-  return data
 }
 
 /**
@@ -115,10 +142,21 @@ export async function rollback(version?: string): Promise<UpdateResult> {
 export async function restartService(): Promise<{
   message: string // Server-provided result message.
 }> {
-  const { data } = await apiClient.post<{
-    message: string // Server-provided result message.
-  }>('/admin/system/restart')
-  return data
+  return executeIdempotent(
+    {
+      scope: 'admin:system-restart',
+      keyPrefix: 'system-restart',
+      operationKey: 'service',
+    },
+    async (idempotencyKey) => {
+      const { data } = await apiClient.post<{
+        message: string // Server-provided result message.
+      }>('/admin/system/restart', undefined, {
+        headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
+      })
+      return data
+    },
+  )
 }
 
 /**

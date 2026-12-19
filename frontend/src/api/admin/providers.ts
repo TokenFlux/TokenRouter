@@ -1,5 +1,10 @@
 import { ADMIN_UI_REQUEST_HEADER } from '../adminUIRequest'
 import { apiClient, buildApiUrl } from '../client'
+import {
+  executeIdempotent,
+  fingerprintIdempotencyPayload,
+  IDEMPOTENCY_KEY_HEADER,
+} from '../idempotency'
 import { refreshAuthTokens } from '../tokenRefresh'
 import type {
   AdminDataImportResult,
@@ -44,11 +49,12 @@ import type { ClaudeModel } from '@/api/models.types'
  * 304 response, while long upstream queries, imports and synchronization
  * operations supply request budgets beyond the shared client default.
  *
- * Provider duplication retains an operation key by source provider ID in memory
- * and sessionStorage before posting. Ambiguous failures (network timeouts,
- * HTTP 408, 409, 429, or 5xx responses) preserve that key for safe retry,
- * whereas deterministic client rejections (other 4xx responses) clear both
- * caches so subsequent attempts are not pinned to a permanently rejected key.
+ * Provider creation, duplication, and import operations obtain an operation key
+ * scoped by administrator identity and resource or payload fingerprint through
+ * the shared idempotency module before posting. Ambiguous failures (network
+ * timeouts, HTTP 408, 409, 429, or 5xx responses) preserve that key for safe
+ * retry, whereas success and deterministic client rejections (other 4xx
+ * responses) clear both caches so subsequent attempts generate a fresh key.
  */
 
 export type * from '@/api/admin/providers.types'
@@ -169,122 +175,45 @@ export async function previewAdvancedSchedulerScore(
  * create creates new provider and returns the server result.
  */
 export async function create(providerData: CreateProviderRequest): Promise<Provider> {
-  const { data } = await apiClient.post<Provider>('/admin/providers', providerData)
-  return data
+  return executeIdempotent(
+    {
+      scope: 'admin:provider-create',
+      keyPrefix: 'provider-create',
+      operationKey: fingerprintIdempotencyPayload(providerData),
+    },
+    async (idempotencyKey) => {
+      const { data } = await apiClient.post<Provider>('/admin/providers', providerData, {
+        headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
+      })
+      return data
+    },
+  )
 }
 
 /**
- * duplicateOperationKeys retains unresolved provider-copy keys by source
- * provider ID for reuse by retries in this document.
- */
-const duplicateOperationKeys = new Map<number, string>()
-
-/**
- * duplicateOperationStorageKey names the sessionStorage entry for one source
- * provider's pending copy.
- */
-function duplicateOperationStorageKey(id: number): string {
-  return `tokenrouter:admin:provider-duplicate:${id}`
-}
-
-/**
- * getStoredDuplicateOperationKey reads the source provider's pending copy key
- * from sessionStorage. Missing or inaccessible storage returns null, leaving the
- * memory cache and fresh-key path available to duplicate.
- */
-function getStoredDuplicateOperationKey(id: number): string | null {
-  try {
-    return globalThis.sessionStorage?.getItem(duplicateOperationStorageKey(id)) ?? null
-  } catch {
-    // Blocked tab storage leaves recovery to the in-memory key, allowing this
-    // document to retry pending work even when reload recovery is unavailable.
-    return null
-  }
-}
-
-/**
- * storeDuplicateOperationKey saves or removes the source provider's pending copy
- * key. A failed save leaves the pending key in memory. A failed removal after
- * success can leave a stale storage key after the memory entry is cleared.
- */
-function storeDuplicateOperationKey(id: number, key: string | null): void {
-  try {
-    if (key) globalThis.sessionStorage?.setItem(duplicateOperationStorageKey(id), key)
-    else globalThis.sessionStorage?.removeItem(duplicateOperationStorageKey(id))
-  } catch {
-    // Save failures retain retry identity in memory. Removal failures leave any
-    // stored key behind because duplicate has already cleared the memory entry.
-  }
-}
-
-/**
- * extractDuplicateErrorStatus reads an HTTP status code from either an unwrapped
- * apiClient rejection object or an Axios-style response rejection.
- */
-function extractDuplicateErrorStatus(error: unknown): number | null {
-  if (!error || typeof error !== 'object') return null
-  const directStatus = (error as { status?: unknown }).status
-  if (typeof directStatus === 'number' && Number.isFinite(directStatus)) {
-    return directStatus
-  }
-  const responseStatus = (error as { response?: { status?: unknown } }).response?.status
-  if (typeof responseStatus === 'number' && Number.isFinite(responseStatus)) {
-    return responseStatus
-  }
-  return null
-}
-
-/**
- * isDeterministicClientDuplicateError reports whether a duplicate rejection
- * proves the server definitively refused the operation (4xx excluding 408, 409,
- * and 429) so the cached idempotency key should be discarded instead of pinning
- * future attempts to a failed request identity.
- */
-function isDeterministicClientDuplicateError(error: unknown): boolean {
-  const status = extractDuplicateErrorStatus(error)
-  if (status === null || status < 400 || status >= 500) return false
-  return status !== 408 && status !== 409 && status !== 429
-}
-
-/**
- * duplicate requests a server-side provider copy with a reusable operation key.
- * It checks the memory cache before sessionStorage, stores the selected key
- * before posting, and clears both caches after success or deterministic 4xx
- * client rejections. Ambiguous network, timeout (408), conflict (409),
- * rate-limit (429), and 5xx errors retain the key so a retry reattaches to any
- * server-side completion.
+ * duplicate requests a server-side provider copy with an actor-scoped,
+ * retryable operation key via the shared idempotency module. Success and
+ * deterministic 4xx rejections clear the cached key, while ambiguous failures
+ * retain it so retries reattach to any server-side completion.
  */
 export async function duplicate(id: number): Promise<Provider> {
-  let idempotencyKey = duplicateOperationKeys.get(id) ?? getStoredDuplicateOperationKey(id)
-  if (!idempotencyKey) {
-    // Create a fresh identifier only when neither retry cache contains this
-    // provider, preserving operation identity after an unknown server outcome.
-    const requestID =
-      globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`
-    idempotencyKey = `provider-duplicate-${id}-${requestID}`
-  }
-  // Save the key before posting so a request that times out after server
-  // completion can retry the same duplication operation.
-  duplicateOperationKeys.set(id, idempotencyKey)
-  storeDuplicateOperationKey(id, idempotencyKey)
-  try {
-    const { data } = await apiClient.post<Provider>(`/admin/providers/${id}/duplicate`, undefined, {
-      headers: { 'Idempotency-Key': idempotencyKey },
-    })
-    // A confirmed response completes the pending operation; clear memory before
-    // attempting storage removal.
-    duplicateOperationKeys.delete(id)
-    storeDuplicateOperationKey(id, null)
-    return data
-  } catch (error) {
-    if (isDeterministicClientDuplicateError(error)) {
-      // Clear definitively rejected 4xx operation keys so later attempts after
-      // permissions, state, or step-up changes generate a fresh request identity.
-      duplicateOperationKeys.delete(id)
-      storeDuplicateOperationKey(id, null)
-    }
-    throw error
-  }
+  return executeIdempotent(
+    {
+      scope: 'admin:provider-duplicate',
+      keyPrefix: 'provider-duplicate',
+      operationKey: id,
+    },
+    async (idempotencyKey) => {
+      const { data } = await apiClient.post<Provider>(
+        `/admin/providers/${id}/duplicate`,
+        undefined,
+        {
+          headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
+        },
+      )
+      return data
+    },
+  )
 }
 
 /**
@@ -712,10 +641,21 @@ export async function exportData(options?: {
 export async function importData(payload: {
   data: AdminDataPayload // Submitted provider import document.
 }): Promise<AdminDataImportResult> {
-  const { data } = await apiClient.post<AdminDataImportResult>('/admin/providers/data', {
-    data: payload.data,
-  })
-  return data
+  return executeIdempotent(
+    {
+      scope: 'admin:provider-import-data',
+      keyPrefix: 'provider-import',
+      operationKey: fingerprintIdempotencyPayload(payload.data),
+    },
+    async (idempotencyKey) => {
+      const { data } = await apiClient.post<AdminDataImportResult>(
+        '/admin/providers/data',
+        { data: payload.data },
+        { headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey } },
+      )
+      return data
+    },
+  )
 }
 
 /**
@@ -726,14 +666,24 @@ export async function importData(payload: {
 export async function importCodexSession(
   payload: CodexSessionImportRequest,
 ): Promise<CodexSessionImportResult> {
-  const { data } = await apiClient.post<CodexSessionImportResult>(
-    '/admin/providers/import/codex-session',
-    payload,
+  return executeIdempotent(
     {
-      timeout: 120000, // Allow larger session import batches to finish.
+      scope: 'admin:provider-import-codex',
+      keyPrefix: 'provider-codex-import',
+      operationKey: fingerprintIdempotencyPayload(payload),
+    },
+    async (idempotencyKey) => {
+      const { data } = await apiClient.post<CodexSessionImportResult>(
+        '/admin/providers/import/codex-session',
+        payload,
+        {
+          timeout: 120000, // Allow larger session import batches to finish.
+          headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
+        },
+      )
+      return data
     },
   )
-  return data
 }
 
 /**

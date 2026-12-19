@@ -1,4 +1,9 @@
 import { apiClient } from '../client'
+import {
+  executeIdempotent,
+  fingerprintIdempotencyPayload,
+  IDEMPOTENCY_KEY_HEADER,
+} from '../idempotency'
 import type {
   UserSubscription,
   AssignSubscriptionRequest,
@@ -62,11 +67,21 @@ export async function extend(
   id: number,
   request: ExtendSubscriptionRequest,
 ): Promise<UserSubscription> {
-  const { data } = await apiClient.post<UserSubscription>(
-    `/admin/subscriptions/${id}/extend`,
-    request,
+  return executeIdempotent(
+    {
+      scope: 'admin:subscription-extend',
+      keyPrefix: 'subscription-extend',
+      operationKey: `${id}-${fingerprintIdempotencyPayload(request)}`,
+    },
+    async (idempotencyKey) => {
+      const { data } = await apiClient.post<UserSubscription>(
+        `/admin/subscriptions/${id}/extend`,
+        request,
+        { headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey } },
+      )
+      return data
+    },
   )
-  return data
 }
 
 /**

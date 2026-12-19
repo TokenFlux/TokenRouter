@@ -1,4 +1,9 @@
 import { apiClient } from '../client'
+import {
+  executeIdempotent,
+  fingerprintIdempotencyPayload,
+  IDEMPOTENCY_KEY_HEADER,
+} from '../idempotency'
 import type {
   RedeemCode,
   GenerateRedeemCodesRequest,
@@ -95,8 +100,19 @@ export async function generate(
     payload.plan_id = planId
   }
 
-  const { data } = await apiClient.post<RedeemCode[]>('/admin/redeem-codes/generate', payload)
-  return data
+  return executeIdempotent(
+    {
+      scope: 'admin:redeem-generate',
+      keyPrefix: 'redeem-generate',
+      operationKey: fingerprintIdempotencyPayload(payload),
+    },
+    async (idempotencyKey) => {
+      const { data } = await apiClient.post<RedeemCode[]>('/admin/redeem-codes/generate', payload, {
+        headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
+      })
+      return data
+    },
+  )
 }
 
 /**

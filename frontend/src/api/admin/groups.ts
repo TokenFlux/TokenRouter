@@ -1,4 +1,5 @@
 import { apiClient } from '../client'
+import { executeIdempotent, IDEMPOTENCY_KEY_HEADER } from '../idempotency'
 import type { AdminGroup, CreateGroupRequest, UpdateGroupRequest } from '@/api/groups.types'
 import type { PaginatedResponse } from '@/api/common.types'
 
@@ -10,12 +11,12 @@ import type { PaginatedResponse } from '@/api/common.types'
  * configuration absent from list rows participates in the copy.
  *
  * An unresolved duplicate operation retains its key in memory and, when
- * available, sessionStorage. The cache key includes both administrator identity
- * and source group, preventing retries from borrowing another administrator's
- * pending operation. Success clears memory and attempts storage removal; a
- * failed removal can leave a stale stored key. Rejection retains the pending key
- * because the server may already have completed the copy. When identity cannot
- * be read, each call uses an uncached operation key.
+ * available, sessionStorage through the shared idempotency module. The cache
+ * key includes both administrator identity and source group, preventing retries
+ * from borrowing another administrator's pending operation. Success and
+ * deterministic 4xx rejections (excluding 408, 409, and 429) clear the pending
+ * key; ambiguous failures retain it so retries reattach to any completed copy.
+ * When identity cannot be read, each call uses an uncached operation key.
  */
 
 /**
@@ -91,137 +92,29 @@ export async function create(groupData: CreateGroupRequest): Promise<AdminGroup>
 }
 
 /**
- * duplicateOperationKeys retains unresolved group-copy operation keys by
- * administrator and source group, allowing retries to reuse the same server
- * operation.
- */
-const duplicateOperationKeys = new Map<string, string>()
-
-/**
- * DuplicateOperationScope ties one retry-storage key to the administrator
- * identity used in its namespace.
- */
-interface DuplicateOperationScope {
-  adminID: string // Current administrator identifier.
-  key: string // Stable entry key.
-}
-
-/**
- * getCurrentAdminID reads a positive safe-integer administrator identifier from
- * browser storage. Missing storage, malformed JSON and invalid IDs return null,
- * disabling persistent reuse when the current identity cannot be established.
- */
-function getCurrentAdminID(): string | null {
-  try {
-    const rawUser = globalThis.localStorage?.getItem('auth_user')
-    if (!rawUser) return null
-
-    const user: unknown = JSON.parse(rawUser)
-    if (typeof user !== 'object' || user === null) return null
-
-    const id = (
-      user as {
-        id?: unknown // Record identifier value.
-      }
-    ).id
-    if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) return null
-    return String(id)
-  } catch {
-    // Unreadable identity data cannot establish an administrator namespace, so
-    // duplication uses an uncached operation key instead of sharing pending work.
-    return null
-  }
-}
-
-/**
- * duplicateOperationScope combines the current administrator and source group
- * into a retry-storage key. It returns null when identity is unavailable so a
- * retry key is never cached under an ambiguous administrator.
- */
-function duplicateOperationScope(id: number): DuplicateOperationScope | null {
-  const adminID = getCurrentAdminID()
-  if (!adminID) return null
-
-  return {
-    adminID,
-    key: `tokenrouter:admin:group-duplicate:${adminID}:${id}`,
-  }
-}
-
-/**
- * getStoredDuplicateOperationKey reads a pending group-copy key from
- * sessionStorage. Storage absence or access failure yields null; duplicate can
- * still use its in-memory key or create a fresh operation.
- */
-function getStoredDuplicateOperationKey(storageKey: string): string | null {
-  try {
-    return globalThis.sessionStorage?.getItem(storageKey) ?? null
-  } catch {
-    // Blocked tab storage leaves recovery to the in-memory key, allowing this
-    // document to retry pending work even when reload recovery is unavailable.
-    return null
-  }
-}
-
-/**
- * storeDuplicateOperationKey saves a pending group-copy key or removes it when
- * null. A failed save leaves the pending key in memory. A failed removal after
- * success can leave a stale storage key after the memory entry is cleared.
- */
-function storeDuplicateOperationKey(storageKey: string, key: string | null): void {
-  try {
-    if (key) globalThis.sessionStorage?.setItem(storageKey, key)
-    else globalThis.sessionStorage?.removeItem(storageKey)
-  } catch {
-    // Save failures retain retry identity in memory. Removal failures leave any
-    // stored key behind because duplicate has already cleared the memory entry.
-  }
-}
-
-/**
  * duplicate requests a server-side group copy and returns the resulting group.
- * It retains the operation key before sending, under the current administrator
- * and source group, so a rejected or interrupted request can retry an operation
- * whose server outcome is unknown. Success clears memory and attempts storage
- * removal; a failed removal can leave a stale stored key. If administrator identity
- * is unavailable, the call creates a fresh uncached key.
+ * Operation keys are scoped to the current administrator and source group via
+ * the shared idempotency module so retries reuse the same key after ambiguous
+ * failures while success and deterministic 4xx rejections clear it.
  */
 export async function duplicate(id: number): Promise<AdminGroup> {
-  const scope = duplicateOperationScope(id)
-  let idempotencyKey = scope
-    ? (duplicateOperationKeys.get(scope.key) ?? getStoredDuplicateOperationKey(scope.key))
-    : null
-  if (!idempotencyKey) {
-    /**
-     * Create a fresh identifier only when this administrator and source group
-     * have no pending key, so ambiguous retries keep their identity.
-     */
-    const requestID =
-      globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`
-    idempotencyKey = `group-duplicate-${scope?.adminID ?? 'unknown-admin'}-${id}-${requestID}`
-  }
-  if (scope) {
-    /**
-     * Retain the operation key before the network call because a timeout can
-     * occur after the server has already created the copy.
-     */
-    duplicateOperationKeys.set(scope.key, idempotencyKey)
-    storeDuplicateOperationKey(scope.key, idempotencyKey)
-  }
-
-  const { data } = await apiClient.post<AdminGroup>(`/admin/groups/${id}/duplicate`, undefined, {
-    headers: { 'Idempotency-Key': idempotencyKey },
-  })
-
-  if (scope) {
-    /**
-     * A confirmed response ends the pending operation. Clear memory before
-     * attempting storage removal; a failed removal can expose a stale key later.
-     */
-    duplicateOperationKeys.delete(scope.key)
-    storeDuplicateOperationKey(scope.key, null)
-  }
-  return data
+  return executeIdempotent(
+    {
+      scope: 'admin:group-duplicate',
+      keyPrefix: 'group-duplicate',
+      operationKey: id,
+    },
+    async (idempotencyKey) => {
+      const { data } = await apiClient.post<AdminGroup>(
+        `/admin/groups/${id}/duplicate`,
+        undefined,
+        {
+          headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
+        },
+      )
+      return data
+    },
+  )
 }
 
 /**
