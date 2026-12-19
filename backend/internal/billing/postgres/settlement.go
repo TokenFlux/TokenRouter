@@ -434,14 +434,32 @@ func (r *SettlementStore) claimUsageBillingRequest(ctx context.Context, tx *sql.
 	`, requestID, apiKeyID, requestFingerprint).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		var existingFingerprint string
-		if err := tx.QueryRowContext(ctx, `
+		err := tx.QueryRowContext(ctx, `
 			SELECT request_fingerprint
 			FROM usage_billing_dedup
 			WHERE request_id = $1 AND api_key_id = $2
-		`, requestID, apiKeyID).Scan(&existingFingerprint); err != nil {
+		`, requestID, apiKeyID).Scan(&existingFingerprint)
+		if err == nil {
+			if strings.TrimSpace(existingFingerprint) != strings.TrimSpace(requestFingerprint) {
+				return false, billing.ErrUsageBillingRequestConflict
+			}
+			return false, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
 			return false, err
 		}
-		if strings.TrimSpace(existingFingerprint) != strings.TrimSpace(requestFingerprint) {
+		// The live row may have been archived between INSERT ... ON CONFLICT and
+		// SELECT. Consult usage_billing_dedup_archive before returning an error;
+		// never proceed with funding when the live insert did not succeed.
+		var archivedFingerprint string
+		if err := tx.QueryRowContext(ctx, `
+			SELECT request_fingerprint
+			FROM usage_billing_dedup_archive
+			WHERE request_id = $1 AND api_key_id = $2
+		`, requestID, apiKeyID).Scan(&archivedFingerprint); err != nil {
+			return false, err
+		}
+		if strings.TrimSpace(archivedFingerprint) != strings.TrimSpace(requestFingerprint) {
 			return false, billing.ErrUsageBillingRequestConflict
 		}
 		return false, nil
@@ -797,6 +815,7 @@ func taskHoldClaimRequestID(cmd *billing.TaskFundsCommand) string {
 // error can reflect a later window. Other SQL errors propagate to the
 // transaction owner.
 func reserveTaskAPIKeyAllowance(ctx context.Context, tx *sql.Tx, apiKeyID int64, amount float64, anchors billing.APIKeyRateLimitWindowAnchors) error {
+	amount = billing.QuantizeUsageBillingAmount(amount)
 	var id int64
 	// Use the supplied reservation anchors for rolling-limit guards and
 	// replacement starts so PostgreSQL and Redis align on identical boundaries.
@@ -1154,6 +1173,7 @@ func (r *SettlementStore) applyUsageBillingEffects(ctx context.Context, tx *sql.
 // active members receive each daily, weekly and monthly increment using starts
 // derived from the store calendar.
 func (r *SettlementStore) incrementUsageBillingTeamMember(ctx context.Context, tx *sql.Tx, teamID, actorUserID int64, amount float64, now time.Time) error {
+	amount = billing.QuantizeUsageBillingAmount(amount)
 	if amount <= 0 {
 		return nil
 	}
@@ -1627,10 +1647,9 @@ func reserveUsageBillingTaskBilling(ctx context.Context, tx *sql.Tx, projection 
 	if usageBillingUsesBaseAmount(allocationCommand) {
 		balanceAmount = remainingBase * usageBillingNonNegativeRate(cmd.BalanceRateMultiplier)
 	}
-	// Normalize the wallet portion at its eight-place storage precision before
-	// freezing it, so the saved funding split uses the same amount as the guarded
-	// balance update.
-	balanceAmount = normalizeTaskBalanceAmount(balanceAmount)
+	// Quantize the wallet portion using billing's unified decimal quantizer
+	// before freezing it, so the saved funding split matches the guarded update.
+	balanceAmount = billing.QuantizeUsageBillingAmount(balanceAmount)
 
 	balanceCommand := *cmd
 	balanceCommand.HoldAmount = balanceAmount
@@ -1917,7 +1936,8 @@ func taskBillingResultForCommand(cmd *billing.TaskFundsCommand, operation taskAl
 // after subscription updates, so the owner rolls back the surrounding
 // reservation on either failure.
 func reserveUsageBillingTaskBalance(ctx context.Context, tx *sql.Tx, cmd *billing.TaskFundsCommand) (*billing.TaskFundsResult, error) {
-	if cmd.HoldAmount <= 0 {
+	holdAmount := billing.QuantizeUsageBillingAmount(cmd.HoldAmount)
+	if holdAmount <= 0 {
 		return &billing.TaskFundsResult{}, nil
 	}
 	var balance, frozen float64
@@ -1928,7 +1948,7 @@ func reserveUsageBillingTaskBalance(ctx context.Context, tx *sql.Tx, cmd *billin
 			updated_at = NOW()
 		WHERE id = $2 AND deleted_at IS NULL AND balance >= $1
 		RETURNING balance, frozen_balance
-	`, cmd.HoldAmount, cmd.UserID).Scan(&balance, &frozen)
+	`, holdAmount, cmd.UserID).Scan(&balance, &frozen)
 	if err == nil {
 		return &billing.TaskFundsResult{NewBalance: &balance, FrozenBalance: &frozen}, nil
 	}
@@ -1962,8 +1982,8 @@ func captureUsageBillingTaskBalance(ctx context.Context, tx *sql.Tx, cmd *billin
 	// Round both task wallet operands before the excess check and frozen-balance
 	// adjustment. The comparison therefore uses the same eight-place amounts sent
 	// to wallet SQL.
-	holdAmount := normalizeTaskBalanceAmount(cmd.HoldAmount)
-	actualAmount := normalizeTaskBalanceAmount(cmd.ActualAmount)
+	holdAmount := billing.QuantizeUsageBillingAmount(cmd.HoldAmount)
+	actualAmount := billing.QuantizeUsageBillingAmount(cmd.ActualAmount)
 	if holdAmount <= 0 && actualAmount <= 0 {
 		return &billing.TaskFundsResult{}, nil
 	}
@@ -2014,7 +2034,7 @@ func captureUsageBillingTaskBalance(ctx context.Context, tx *sql.Tx, cmd *billin
 func releaseUsageBillingTaskFrozenBalance(ctx context.Context, tx *sql.Tx, userID int64, amount float64) (*billing.TaskFundsResult, error) {
 	// Round the task refund to eight fractional dollars before its frozen-fund
 	// guard; saved wallet amounts use that precision.
-	amount = normalizeTaskBalanceAmount(amount)
+	amount = billing.QuantizeUsageBillingAmount(amount)
 	if amount <= 0 {
 		return &billing.TaskFundsResult{}, nil
 	}
@@ -2042,16 +2062,6 @@ func releaseUsageBillingTaskFrozenBalance(ctx context.Context, tx *sql.Tx, userI
 		return nil, billing.ErrUserNotFound
 	}
 	return nil, errors.New("batch image frozen balance is insufficient")
-}
-
-// normalizeTaskBalanceAmount rounds a task wallet amount to eight decimal
-// places after binary floating-point scaling. Capture and release use it
-// before frozen-balance comparisons; ordinary request amounts instead use
-// billing's decimal quantizer, and callers validate finiteness separately.
-func normalizeTaskBalanceAmount(amount float64) float64 {
-	// Eight fractional dollar places match users.balance and users.frozen_balance
-	// storage used by guarded task wallet comparisons.
-	return math.Round(amount*1e8) / 1e8
 }
 
 // taskHoldClaimExists reports whether the original reserve-key/API-Key pair is

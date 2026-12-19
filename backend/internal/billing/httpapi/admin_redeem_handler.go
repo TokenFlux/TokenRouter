@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/csv"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -431,95 +430,20 @@ func (h *AdminRedeemHandler) CreateAndRedeem(c *gin.Context) {
 	}
 
 	h.ExecuteAdminIdempotentJSON(c, "admin.redeem_codes.create_and_redeem", req, h.DefaultWriteIdempotencyTTL(), func(ctx context.Context) (any, error) {
-		// Resolve an existing record before creation so a repeated fixed-code
-		// request can continue from persisted creation or a completed recipient
-		// summary.
-		existing, err := h.redeemService.GetByCode(ctx, req.Code)
-		if err == nil {
-			return h.resolveCreateAndRedeemExisting(ctx, existing, req.UserID)
-		}
-		if !errors.Is(err, billing.ErrRedeemCodeNotFound) {
-			return nil, err
-		}
-
-		// Persist the credential before redemption starts. If grant processing later
-		// fails, this created record remains available to the existing-code recovery
-		// path.
-		createErr := h.redeemService.CreateCode(ctx, &billing.RedeemCode{
+		redeemed, err := h.redeemService.IssueAndRedeem(ctx, billing.IssueAndRedeemInput{
+			UserID:    req.UserID,
 			Code:      req.Code,
 			Type:      req.Type,
 			Value:     req.Value,
-			Status:    billing.StatusUnused,
-			MaxUses:   1,
 			Notes:     req.Notes,
 			PlanID:    req.PlanID,
 			ExpiresAt: expiresAt,
 		})
-		if createErr != nil {
-			// Reread after any create error to resolve a record another creator may
-			// have supplied; if rereading fails, keep the original creation error.
-			existingAfterCreateErr, getErr := h.redeemService.GetByCode(ctx, req.Code)
-			if getErr == nil {
-				return h.resolveCreateAndRedeemExisting(ctx, existingAfterCreateErr, req.UserID)
-			}
-			return nil, createErr
-		}
-
-		redeemed, redeemErr := h.redeemService.Redeem(ctx, req.UserID, req.Code)
-		if redeemErr != nil {
-			return nil, redeemErr
+		if err != nil {
+			return nil, err
 		}
 		return gin.H{"redeem_code": RedeemCodeFromServiceAdmin(redeemed)}, nil
 	})
-}
-
-// resolveCreateAndRedeemExisting returns a credential already attributed to
-// this recipient or attempts a still-usable credential's redemption. A nil
-// record conflicts; a matching latest UsedBy succeeds before expiry or status
-// checks, using stored grant terms. This summary comparison does not establish
-// all historical recipient usage for a multi-use credential.
-//
-// Otherwise expiry rejects, and CanUse controls whether redemption can resume.
-// Used, exhausted-capacity and already-used service errors trigger a
-// latest-record read; success requires that latest UsedBy match this
-// recipient. Other service errors propagate, while an unsuccessful reread or
-// unmatched summary yields the existing conflict response.
-func (h *AdminRedeemHandler) resolveCreateAndRedeemExisting(ctx context.Context, existing *billing.RedeemCode, userID int64) (any, error) {
-	if existing == nil {
-		return nil, apperror.Conflict("REDEEM_CODE_CONFLICT", "redeem code conflict")
-	}
-
-	if existing.UsedBy != nil && *existing.UsedBy == userID {
-		return gin.H{"redeem_code": RedeemCodeFromServiceAdmin(existing)}, nil
-	}
-
-	// A nonmatching recipient summary can still describe an incomplete creation.
-	// Expiry and CanUse decide whether attempting its grant can continue that
-	// request.
-	if existing.IsExpired() {
-		return nil, billing.ErrRedeemCodeExpired
-	}
-	if existing.CanUse() {
-		redeemed, err := h.redeemService.Redeem(ctx, userID, existing.Code)
-		if err == nil {
-			return gin.H{"redeem_code": RedeemCodeFromServiceAdmin(redeemed)}, nil
-		}
-		if !errors.Is(err, billing.ErrRedeemCodeUsed) &&
-			!errors.Is(err, billing.ErrRedeemCodeMaxUsed) &&
-			!errors.Is(err, billing.ErrRedeemCodeAlreadyUsed) {
-			return nil, err
-		}
-		// Usage-related failures can follow another completed attempt. Inspect the
-		// latest recipient summary; a failed reread stays a conflict instead of
-		// replacing it with a lookup error.
-		if latest, getErr := h.redeemService.GetByCode(ctx, existing.Code); getErr == nil && latest != nil {
-			if latest.UsedBy != nil && *latest.UsedBy == userID {
-				return gin.H{"redeem_code": RedeemCodeFromServiceAdmin(latest)}, nil
-			}
-		}
-	}
-
-	return nil, apperror.Conflict("REDEEM_CODE_CONFLICT", "redeem code already used by another user")
 }
 
 // Delete parses a signed record ID and delegates eligible credential deletion

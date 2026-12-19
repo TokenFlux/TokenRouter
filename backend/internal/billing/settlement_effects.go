@@ -149,10 +149,12 @@ func (e SettlementEffects) SyncBalance(ctx context.Context, id int64, result *Us
 	// reloads current storage rather than retaining a stale eligible cached
 	// amount.
 	if result.NewBalance != nil && e.Cache.BalanceBelowEligibilityThreshold(*result.NewBalance) {
-		// Invalidation is best effort after durable billing. Report its error when
-		// configured, but do not queue a deduction or replace the completed charge's
-		// outcome.
-		if err := e.Cache.InvalidateUserBalance(ctx, id); err != nil && e.BalanceWarning != nil {
+		// Invalidation is best effort after durable billing. Use a bounded timeout
+		// detached from cancellation so post-commit eviction cannot block forever
+		// or be skipped by an already-expired caller context.
+		invCtx, invCancel := context.WithTimeout(context.WithoutCancel(ctx), cacheWriteTimeout)
+		defer invCancel()
+		if err := e.Cache.InvalidateUserBalance(invCtx, id); err != nil && e.BalanceWarning != nil {
 			e.BalanceWarning(id, *result.NewBalance, err)
 		}
 		return
@@ -163,7 +165,11 @@ func (e SettlementEffects) SyncBalance(ctx context.Context, id int64, result *Us
 	deductCtx, cancel := context.WithTimeout(ctx, cacheWriteTimeout)
 	defer cancel()
 	if err := e.Cache.DeductBalanceCache(deductCtx, id, result.BalanceAmountUSD); err != nil {
-		if invErr := e.Cache.InvalidateUserBalance(deductCtx, id); invErr != nil && e.BalanceWarning != nil {
+		// Use a fresh detached timeout instead of the potentially expired deductCtx
+		// so a timed-out deduction can still evict the stale balance cache entry.
+		invCtx, invCancel := context.WithTimeout(context.WithoutCancel(ctx), cacheWriteTimeout)
+		defer invCancel()
+		if invErr := e.Cache.InvalidateUserBalance(invCtx, id); invErr != nil && e.BalanceWarning != nil {
 			var newBal float64
 			if result.NewBalance != nil {
 				newBal = *result.NewBalance

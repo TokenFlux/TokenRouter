@@ -69,17 +69,11 @@ func (m *RedeemAdministrationMutations) Mutation(ctx context.Context, fn func(co
 	return nil
 }
 
-// Adjustment invokes fn in an adjustment-history transaction opened through
-// the configured client, or directly when that client is nil. An incoming
-// context transaction does not select this owned transaction; its callback
-// receives the newly created transaction context.
-//
-// Successful callback writes precede commit, keeping their credential history
-// in the same owned unit of work. Callback or commit failure returns while
-// deferred rollback attempts cleanup and discards its own error. Direct
-// nil-client callbacks rely on the caller's chosen persistence and recovery.
+// Adjustment invokes fn in the context-carried Ent transaction when present,
+// or directly when the configured client is nil; otherwise it opens and commits
+// a dedicated adjustment-history transaction.
 func (m *RedeemAdministrationMutations) Adjustment(ctx context.Context, fn func(context.Context) error) error {
-	if m.client == nil {
+	if dbent.TxFromContext(ctx) != nil || m.client == nil {
 		return fn(ctx)
 	}
 	tx, err := m.client.Tx(ctx)

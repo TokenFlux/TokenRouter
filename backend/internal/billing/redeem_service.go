@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -66,6 +67,20 @@ var (
 // ctxKeySkipRedeemAffiliate identifies payment workflow ownership of the
 // redemption rebate step.
 type ctxKeySkipRedeemAffiliate struct{}
+
+// IssueAndRedeemInput describes a single-use server-issued redeem code to be
+// created when absent and redeemed atomically within one transaction.
+type IssueAndRedeemInput struct {
+	UserID        int64
+	Code          string
+	Type          string
+	Value         float64
+	Notes         string
+	PlanID        *int64
+	ValidityDays  *int
+	ExpiresAt     *time.Time
+	SkipAffiliate bool
+}
 
 // RedeemTransactions combines transaction execution and entitlement writes
 // used by complete redemption.
@@ -419,15 +434,22 @@ func (s *RedeemService) Redeem(ctx context.Context, userID int64, code string) (
 	err := s.transactions.Within(ctx, func(txCtx context.Context) error {
 		var e error
 		redeemCode, e = s.redeemInTx(ctx, txCtx, userID, code)
-		return e
+		if e != nil {
+			return e
+		}
+		updated, getErr := s.redeemRepo.GetByID(txCtx, redeemCode.ID)
+		if getErr != nil {
+			return fmt.Errorf("get updated redeem code: %w", getErr)
+		}
+		redeemCode = updated
+		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 
 	// Transaction completion has succeeded, so request entitlement cache
-	// refreshes before optional rebate work and the response's independent
-	// persistence reread.
+	// refreshes before optional rebate work.
 	s.invalidateRedeemCaches(ctx, userID, redeemCode)
 
 	// Positive balance grants may accrue an affiliate rebate after completion; a
@@ -437,14 +459,133 @@ func (s *RedeemService) Redeem(ctx context.Context, userID int64, code string) (
 		s.tryAccrueAffiliateRebateForRedeem(ctx, userID, redeemCode.Value)
 	}
 
-	// Read the stored grant summary for the response after completion; a failure
-	// here returns an error while the earlier grant may remain committed.
-	redeemCode, err = s.redeemRepo.GetByID(ctx, redeemCode.ID)
-	if err != nil {
-		return nil, fmt.Errorf("get updated redeem code: %w", err)
+	return redeemCode, nil
+}
+
+// IssueAndRedeem atomically creates a single-use credential (when absent) and
+// redeems it for input.UserID inside one transaction, bypassing self-service
+// failure rate limits and advisory Redis locks. If a code already exists, its
+// Type, Value, PlanID, and MaxUses must match strictly; an already-consumed
+// matching code belonging to input.UserID returns idempotently without
+// re-granting.
+func (s *RedeemService) IssueAndRedeem(ctx context.Context, input IssueAndRedeemInput) (*RedeemCode, error) {
+	if input.UserID <= 0 {
+		return nil, apperror.BadRequest("REDEEM_USER_INVALID", "user_id must be positive")
+	}
+	code := strings.TrimSpace(input.Code)
+	if code == "" {
+		return nil, apperror.BadRequest("REDEEM_CODE_REQUIRED", "code is required")
+	}
+	codeType := input.Type
+	if codeType == "" {
+		codeType = RedeemTypeBalance
+	}
+	switch codeType {
+	case RedeemTypeBalance, RedeemTypeConcurrency:
+		if math.IsNaN(input.Value) || math.IsInf(input.Value, 0) || input.Value == 0 {
+			return nil, apperror.BadRequest("REDEEM_VALUE_INVALID", "value must be finite and non-zero")
+		}
+	case RedeemTypeSubscription:
+		if input.PlanID == nil || *input.PlanID <= 0 {
+			return nil, apperror.BadRequest("REDEEM_CODE_INVALID", "subscription plan_id is required")
+		}
+	default:
+		return nil, unsupportedRedeemTypeError(codeType)
+	}
+	if input.ValidityDays != nil && (codeType != RedeemTypeSubscription || *input.ValidityDays < 1 || *input.ValidityDays > MaxValidityDays) {
+		return nil, apperror.BadRequest("REDEEM_VALIDITY_INVALID", "subscription validity_days is outside the supported range")
 	}
 
-	return redeemCode, nil
+	var (
+		result          *RedeemCode
+		alreadyRedeemed bool
+		err             error
+	)
+	for attempt := range 2 {
+		alreadyRedeemed = false
+		result = nil
+		err = s.transactions.Within(ctx, func(txCtx context.Context) error {
+			existing, getErr := s.redeemRepo.GetByCodeForUpdate(txCtx, code)
+			if getErr != nil && !errors.Is(getErr, ErrRedeemCodeNotFound) {
+				return fmt.Errorf("get redeem code: %w", getErr)
+			}
+			var target *RedeemCode
+			if errors.Is(getErr, ErrRedeemCodeNotFound) {
+				rc := &RedeemCode{
+					Code:         code,
+					Type:         codeType,
+					Value:        input.Value,
+					Status:       StatusUnused,
+					MaxUses:      1,
+					Notes:        input.Notes,
+					PlanID:       input.PlanID,
+					ValidityDays: input.ValidityDays,
+					ExpiresAt:    input.ExpiresAt,
+				}
+				rc.Status = rc.PersistedStatus()
+				if createErr := s.redeemRepo.Create(txCtx, rc); createErr != nil {
+					if errors.Is(createErr, ErrRedeemCodeExists) {
+						return ErrRedeemCodeExists
+					}
+					return fmt.Errorf("create redeem code: %w", createErr)
+				}
+				target = rc
+			} else {
+				if existing == nil ||
+					existing.Type != codeType ||
+					math.Abs(existing.Value-input.Value) > 1e-9 ||
+					!equalRedeemInt64Ptr(existing.PlanID, input.PlanID) ||
+					existing.MaxUsesOrDefault() != 1 {
+					return apperror.Conflict("REDEEM_CODE_CONFLICT", "redeem code already exists with different terms")
+				}
+				if existing.UsedBy != nil && *existing.UsedBy == input.UserID && existing.HasBeenUsed() {
+					result = existing
+					alreadyRedeemed = true
+					return nil
+				}
+				if existing.UsedBy != nil && *existing.UsedBy != input.UserID {
+					return apperror.Conflict("REDEEM_CODE_CONFLICT", "redeem code already used by another user")
+				}
+				if valErr := s.validateRedeemCodeForUser(txCtx, existing, input.UserID); valErr != nil {
+					if errors.Is(valErr, ErrRedeemCodeAlreadyUsed) && existing.UsedBy != nil && *existing.UsedBy == input.UserID {
+						result = existing
+						alreadyRedeemed = true
+						return nil
+					}
+					if errors.Is(valErr, ErrRedeemCodeUsed) || errors.Is(valErr, ErrRedeemCodeMaxUsed) || errors.Is(valErr, ErrRedeemCodeAlreadyUsed) {
+						return apperror.Conflict("REDEEM_CODE_CONFLICT", "redeem code already used by another user")
+					}
+					return valErr
+				}
+				target = existing
+			}
+
+			redeemed, applyErr := s.applyRedeemInTx(txCtx, target, input.UserID)
+			if applyErr != nil {
+				return applyErr
+			}
+			if redeemed.ID > 0 {
+				if updated, reloadErr := s.redeemRepo.GetByID(txCtx, redeemed.ID); reloadErr == nil && updated != nil {
+					redeemed = updated
+				}
+			}
+			result = redeemed
+			return nil
+		})
+		if err == nil || !errors.Is(err, ErrRedeemCodeExists) || attempt == 1 {
+			break
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !alreadyRedeemed && result != nil {
+		s.invalidateRedeemCaches(ctx, input.UserID, result)
+		if !input.SkipAffiliate && result.Type == RedeemTypeBalance && result.Value > 0 {
+			s.tryAccrueAffiliateRebateForRedeem(ctx, input.UserID, result.Value)
+		}
+	}
+	return result, nil
 }
 
 // redeemInTx reads the locked code and applies its supported entitlement,
@@ -473,6 +614,10 @@ func (s *RedeemService) redeemInTx(ctx, txCtx context.Context, userID int64, cod
 		return nil, err
 	}
 
+	return s.applyRedeemInTx(txCtx, redeemCode, userID)
+}
+
+func (s *RedeemService) applyRedeemInTx(txCtx context.Context, redeemCode *RedeemCode, userID int64) (*RedeemCode, error) {
 	// Select supported direct grant types before issuance; invitation credentials
 	// use the separate registration path, and subscription grants need a positive
 	// plan identifier.
@@ -502,8 +647,7 @@ func (s *RedeemService) redeemInTx(ctx, txCtx context.Context, userID int64, cod
 		}
 	}
 
-	_, err = s.userRepo.GetByID(ctx, userID)
-	if err != nil {
+	if _, err := s.userRepo.GetByID(txCtx, userID); err != nil {
 		return nil, fmt.Errorf("get user: %w", err)
 	}
 
@@ -569,6 +713,16 @@ func (s *RedeemService) redeemInTx(ctx, txCtx context.Context, userID int64, cod
 	}
 
 	return redeemCode, nil
+}
+
+func equalRedeemInt64Ptr(a, b *int64) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return *a == *b
 }
 
 // invalidateRedeemCaches applies the successful grant's optional

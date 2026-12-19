@@ -208,3 +208,74 @@ func TestRedeemService_InvalidateRedeemCaches_AuthCache(t *testing.T) {
 func (s *redeemAuthInvalidatorStub) InvalidateAuthCacheByUserID(_ context.Context, id int64) {
 	s.userIDs = append(s.userIDs, id)
 }
+
+// TestRedeemService_IssueAndRedeem_TermMismatchAndIdempotent verifies that
+// IssueAndRedeem rejects an existing code with mismatched Value/Type/PlanID or
+// MaxUses != 1, and returns idempotently without re-granting when the same user
+// already consumed a matching code.
+func TestRedeemService_IssueAndRedeem_TermMismatchAndIdempotent(t *testing.T) {
+	owner := int64(7)
+	other := int64(8)
+	planA := int64(1)
+	planB := int64(2)
+
+	t.Run("idempotent for same user", func(t *testing.T) {
+		repo := &redeemValidationRepoStub{code: &RedeemCode{
+			ID: 1, Code: "ORD-1", Type: RedeemTypeBalance, Value: 50,
+			MaxUses: 1, UsedCount: 1, UsedBy: &owner, Status: StatusUsed,
+		}}
+		tx := &redeemValidationTxStub{}
+		svc := NewRedeemService(repo, nil, nil, nil, nil, tx, nil, nil, RedeemRuntime{})
+
+		got, err := svc.IssueAndRedeem(context.Background(), IssueAndRedeemInput{
+			UserID: owner, Code: "ORD-1", Type: RedeemTypeBalance, Value: 50,
+		})
+		require.NoError(t, err)
+		require.Equal(t, int64(1), got.ID)
+		require.Zero(t, tx.balanceCalls)
+	})
+
+	for _, tc := range []struct {
+		name     string
+		existing *RedeemCode
+		input    IssueAndRedeemInput
+	}{
+		{
+			name:     "value mismatch",
+			existing: &RedeemCode{ID: 1, Code: "C1", Type: RedeemTypeBalance, Value: 50, MaxUses: 1, Status: StatusUnused},
+			input:    IssueAndRedeemInput{UserID: owner, Code: "C1", Type: RedeemTypeBalance, Value: 100},
+		},
+		{
+			name:     "type mismatch",
+			existing: &RedeemCode{ID: 1, Code: "C2", Type: RedeemTypeConcurrency, Value: 1, MaxUses: 1, Status: StatusUnused},
+			input:    IssueAndRedeemInput{UserID: owner, Code: "C2", Type: RedeemTypeBalance, Value: 1},
+		},
+		{
+			name:     "plan mismatch",
+			existing: &RedeemCode{ID: 1, Code: "C3", Type: RedeemTypeSubscription, PlanID: &planA, MaxUses: 1, Status: StatusUnused},
+			input:    IssueAndRedeemInput{UserID: owner, Code: "C3", Type: RedeemTypeSubscription, PlanID: &planB},
+		},
+		{
+			name:     "unlimited max uses rejected",
+			existing: &RedeemCode{ID: 1, Code: "C4", Type: RedeemTypeBalance, Value: 50, MaxUses: 0, Status: StatusUnused},
+			input:    IssueAndRedeemInput{UserID: owner, Code: "C4", Type: RedeemTypeBalance, Value: 50},
+		},
+		{
+			name:     "used by another user",
+			existing: &RedeemCode{ID: 1, Code: "C5", Type: RedeemTypeBalance, Value: 50, MaxUses: 1, UsedCount: 1, UsedBy: &other, Status: StatusUsed},
+			input:    IssueAndRedeemInput{UserID: owner, Code: "C5", Type: RedeemTypeBalance, Value: 50},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &redeemValidationRepoStub{code: tc.existing}
+			tx := &redeemValidationTxStub{}
+			svc := NewRedeemService(repo, nil, nil, nil, nil, tx, nil, nil, RedeemRuntime{})
+
+			got, err := svc.IssueAndRedeem(context.Background(), tc.input)
+			require.Nil(t, got)
+			require.Error(t, err)
+			require.Equal(t, "REDEEM_CODE_CONFLICT", apperror.Reason(err))
+			require.Zero(t, tx.balanceCalls)
+		})
+	}
+}

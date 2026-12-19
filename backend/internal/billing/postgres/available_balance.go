@@ -33,13 +33,14 @@ import (
 // selected before column rounding, frozen balance is not an input, and the
 // caller owns any surrounding transaction.
 func DeductAvailableBalance(ctx context.Context, q postgresinfra.Queryer, userID int64, amount float64) (float64, float64, error) {
+	amount = billing.QuantizeUsageBillingAmount(amount)
 	const query = `
 		WITH locked_user AS (
 			SELECT id, balance
 			FROM users
 			WHERE id = $2
 				AND deleted_at IS NULL
-			FOR UPDATE
+			FOR NO KEY UPDATE
 		), updated AS (
 			UPDATE users
 			SET balance = CASE

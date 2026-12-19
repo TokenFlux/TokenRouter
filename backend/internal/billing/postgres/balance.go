@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"fmt"
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
 	dbuser "github.com/TokenFlux/TokenRouter/ent/user"
@@ -37,13 +38,33 @@ type BalanceStore struct {
 // to the caller.
 func NewBalanceStore(client *dbent.Client) *BalanceStore { return &BalanceStore{client: client} }
 
-// UpdateBalance adds amount to the matched user balance and adds positive
-// amounts to total recharges. It uses the context transaction when present and
-// returns ErrUserNotFound for no matched row; the ordinary Ent update supplies
-// no explicit deleted-user predicate.
+// Within executes fn inside the context-carried Ent transaction when present,
+// or starts and commits a new transaction through the bound client. A nil
+// client runs fn directly without opening a transaction.
+func (r *BalanceStore) Within(ctx context.Context, fn func(context.Context) error) error {
+	if dbent.TxFromContext(ctx) != nil || r == nil || r.client == nil {
+		return fn(ctx)
+	}
+	tx, err := r.client.Tx(ctx)
+	if err != nil {
+		return fmt.Errorf("begin balance transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := fn(dbent.NewTxContext(ctx, tx)); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit balance transaction: %w", err)
+	}
+	return nil
+}
+
+// UpdateBalance adds amount to the matched non-deleted user balance and adds
+// positive amounts to total recharges. It uses the context transaction when
+// present and returns ErrUserNotFound when no active row matches.
 func (r *BalanceStore) UpdateBalance(ctx context.Context, id int64, amount float64) error {
 	client := clientFromContext(ctx, r.client)
-	update := client.User.Update().Where(dbuser.IDEQ(id)).AddBalance(amount)
+	update := client.User.Update().Where(dbuser.IDEQ(id), dbuser.DeletedAtIsNil()).AddBalance(amount)
 	// Positive credits increase the recharge base used by percentage balance
 	// alerts; negative adjustments change funds while retaining that cumulative
 	// credited amount.
@@ -70,7 +91,7 @@ func (r *BalanceStore) AddBalance(ctx context.Context, id int64, amount float64)
 	}
 	client := clientFromContext(ctx, r.client)
 	n, err := client.User.Update().
-		Where(dbuser.IDEQ(id)).
+		Where(dbuser.IDEQ(id), dbuser.DeletedAtIsNil()).
 		AddBalance(amount).
 		Save(ctx)
 	if err != nil {

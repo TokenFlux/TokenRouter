@@ -70,3 +70,32 @@ func ArchiveUsageDedup(ctx context.Context, exec infra.Executor, cutoff time.Tim
 		}
 	}
 }
+
+// PurgeUsageDedupArchive deletes archived billing deduplication rows older than
+// cutoff in bounded batches and returns the total number of deleted rows.
+func PurgeUsageDedupArchive(ctx context.Context, exec infra.Executor, cutoff time.Time) (int64, error) {
+	var total int64
+	for {
+		res, err := exec.ExecContext(ctx, `
+			WITH victims AS (
+				SELECT ctid
+				FROM usage_billing_dedup_archive
+				WHERE created_at < $1
+				LIMIT $2
+			)
+			DELETE FROM usage_billing_dedup_archive
+			WHERE ctid IN (SELECT ctid FROM victims)
+		`, cutoff.UTC(), usageBillingDedupCleanupBatchSize)
+		if err != nil {
+			return total, err
+		}
+		affected, err := res.RowsAffected()
+		if err != nil {
+			return total, err
+		}
+		total += affected
+		if affected < usageBillingDedupCleanupBatchSize {
+			return total, nil
+		}
+	}
+}

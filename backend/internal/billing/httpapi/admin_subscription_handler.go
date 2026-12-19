@@ -209,20 +209,19 @@ func (h *AdminSubscriptionHandler) Assign(c *gin.Context) {
 	}
 
 	adminID := adminID(c)
-
-	subscription, err := h.subscriptionService.AssignSubscription(c.Request.Context(), &billing.AssignSubscriptionInput{
-		UserID:       req.UserID,
-		PlanID:       req.PlanID,
-		ValidityDays: req.ValidityDays,
-		AssignedBy:   adminID,
-		Notes:        req.Notes,
+	h.ExecuteAdminIdempotentJSON(c, "admin.subscriptions.assign", req, h.DefaultWriteIdempotencyTTL(), func(ctx context.Context) (any, error) {
+		subscription, err := h.subscriptionService.AssignSubscription(ctx, &billing.AssignSubscriptionInput{
+			UserID:       req.UserID,
+			PlanID:       req.PlanID,
+			ValidityDays: req.ValidityDays,
+			AssignedBy:   adminID,
+			Notes:        req.Notes,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return UserSubscriptionFromServiceAdmin(subscription), nil
 	})
-	if err != nil {
-		response.ErrorFrom(c, err)
-		return
-	}
-
-	response.Success(c, UserSubscriptionFromServiceAdmin(subscription))
 }
 
 // BulkAssign binds the recipient sequence and common grant terms, then returns
@@ -238,20 +237,19 @@ func (h *AdminSubscriptionHandler) BulkAssign(c *gin.Context) {
 	}
 
 	adminID := adminID(c)
-
-	result, err := h.subscriptionService.BulkAssignSubscription(c.Request.Context(), &billing.BulkAssignSubscriptionInput{
-		UserIDs:      req.UserIDs,
-		PlanID:       req.PlanID,
-		ValidityDays: req.ValidityDays,
-		AssignedBy:   adminID,
-		Notes:        req.Notes,
+	h.ExecuteAdminIdempotentJSON(c, "admin.subscriptions.bulk_assign", req, h.DefaultWriteIdempotencyTTL(), func(ctx context.Context) (any, error) {
+		result, err := h.subscriptionService.BulkAssignSubscription(ctx, &billing.BulkAssignSubscriptionInput{
+			UserIDs:      req.UserIDs,
+			PlanID:       req.PlanID,
+			ValidityDays: req.ValidityDays,
+			AssignedBy:   adminID,
+			Notes:        req.Notes,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return BulkAssignResultFromService(result), nil
 	})
-	if err != nil {
-		response.ErrorFrom(c, err)
-		return
-	}
-
-	response.Success(c, BulkAssignResultFromService(result))
 }
 
 // Extend binds a positive target-day count and invokes

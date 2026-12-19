@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
@@ -51,43 +52,45 @@ func (r *SettlementStore) ApplySystemUsage(ctx context.Context, cmd billing.Syst
 	}
 	hash := sha256.Sum256(encoded)
 	fingerprint := hex.EncodeToString(hash[:])
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	// Every exit before Commit discards the claim and all transaction participants.
-	// Rollback after a successful commit is harmless and cannot undo that commit.
-	defer func() { _ = tx.Rollback() }()
-	result, err := tx.ExecContext(ctx, `INSERT INTO billing_system_usage_entries (request_id, provider_id, fingerprint, cost_usd, evidence) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (request_id) DO NOTHING`, cmd.RequestID, cmd.ProviderID, fingerprint, cmd.CostUSD, []byte(cmd.Evidence))
-	if err != nil {
-		return nil, err
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return nil, err
-	}
-	if count == 0 {
-		var existing string
-		if err := tx.QueryRowContext(ctx, `SELECT fingerprint FROM billing_system_usage_entries WHERE request_id=$1`, cmd.RequestID).Scan(&existing); err != nil {
-			return nil, err
-		}
-		if existing != fingerprint {
-			return nil, fmt.Errorf("system usage evidence conflict for %s", cmd.RequestID)
-		}
-		return &billing.SystemUsageResult{}, nil
-	}
-	var quotaState *billing.ProviderQuotaState
-	if cmd.CostUSD != nil && *cmd.CostUSD > 0 && (cmd.ProviderType == capability.ProviderTypeAPIKey || cmd.ProviderType == capability.ProviderTypeBedrock) {
-		quotaState, err = incrementUsageBillingProviderQuota(ctx, tx, cmd.ProviderID, billing.QuantizeUsageBillingAmount(*cmd.CostUSD), r.providerOutbox)
+	return postgresinfra.RetryDeadlock(ctx, "usage_billing_system_apply", 0, func() (*billing.SystemUsageResult, error) {
+		tx, err := r.db.BeginTx(ctx, nil)
 		if err != nil {
 			return nil, err
 		}
-	}
-	if err := project(ctx, tx); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return &billing.SystemUsageResult{Applied: true, QuotaState: quotaState}, nil
+		// Every exit before Commit discards the claim and all transaction participants.
+		// Rollback after a successful commit is harmless and cannot undo that commit.
+		defer func() { _ = tx.Rollback() }()
+		result, err := tx.ExecContext(ctx, `INSERT INTO billing_system_usage_entries (request_id, provider_id, fingerprint, cost_usd, evidence) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (request_id) DO NOTHING`, cmd.RequestID, cmd.ProviderID, fingerprint, cmd.CostUSD, []byte(cmd.Evidence))
+		if err != nil {
+			return nil, err
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return nil, err
+		}
+		if count == 0 {
+			var existing string
+			if err := tx.QueryRowContext(ctx, `SELECT fingerprint FROM billing_system_usage_entries WHERE request_id=$1`, cmd.RequestID).Scan(&existing); err != nil {
+				return nil, err
+			}
+			if existing != fingerprint {
+				return nil, fmt.Errorf("system usage evidence conflict for %s", cmd.RequestID)
+			}
+			return &billing.SystemUsageResult{}, nil
+		}
+		var quotaState *billing.ProviderQuotaState
+		if cmd.CostUSD != nil && *cmd.CostUSD > 0 && (cmd.ProviderType == capability.ProviderTypeAPIKey || cmd.ProviderType == capability.ProviderTypeBedrock) {
+			quotaState, err = incrementUsageBillingProviderQuota(ctx, tx, cmd.ProviderID, billing.QuantizeUsageBillingAmount(*cmd.CostUSD), r.providerOutbox)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if err := project(ctx, tx); err != nil {
+			return nil, err
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, err
+		}
+		return &billing.SystemUsageResult{Applied: true, QuotaState: quotaState}, nil
+	})
 }
