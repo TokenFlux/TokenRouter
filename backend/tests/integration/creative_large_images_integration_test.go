@@ -109,7 +109,7 @@ func BenchmarkCreative8K(b *testing.B) {
 			for _, n := range []int{1, 2, 4, 8} {
 				b.Run(strconv.Itoa(n), func(b *testing.B) {
 					ctx := b.Context()
-					container, err := rediscontainer.Run(ctx, "redis:8.4-alpine")
+					container, err := rediscontainer.Run(ctx, rediscontainer.DefaultImage)
 					require.NoError(b, err)
 					defer func() { require.NoError(b, container.Terminate(context.Background())) }()
 					addr, err := container.ConnectionString(ctx)

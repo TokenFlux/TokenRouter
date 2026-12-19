@@ -15,6 +15,7 @@ import (
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/querycache"
+	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
@@ -116,7 +117,7 @@ type OpsService struct {
 	// quotaAutoPauseSink publishes accepted defaults to the scheduler after
 	// persistence and snapshot publication. Bind it before concurrent updates;
 	// assignment has no separate mutex.
-	quotaAutoPauseSink func(OpsOpenAIProviderQuotaAutoPauseSettings)
+	quotaAutoPauseSink func(providercore.QuotaAutoPauseSettings)
 
 	// published immutable preference entry
 	// runtimeSettings publishes the completed monitoring/advanced entry
@@ -199,7 +200,7 @@ func (s *OpsService) SetCleanupReloader(r CleanupReloader) {
 // scheduler-preference callback and accepts nil to clear it. Bind before
 // concurrent settings writes; the callback runs after successful advanced
 // persistence and snapshot publication, outside the settings transaction.
-func (s *OpsService) SetOpenAIQuotaAutoPauseSettingsSink(sink func(OpsOpenAIProviderQuotaAutoPauseSettings)) {
+func (s *OpsService) SetOpenAIQuotaAutoPauseSettingsSink(sink func(providercore.QuotaAutoPauseSettings)) {
 	if s == nil {
 		return
 	}
@@ -752,7 +753,7 @@ func (s *OpsService) prepareErrorLogInput(ctx context.Context, entry *OpsInsertE
 		msg := strings.TrimSpace(*entry.UpstreamErrorMessage)
 		msg = logredact.SanitizeUpstreamQueries(msg)
 		// Keep the selected message within its UTF-8 byte budget after query redaction.
-		msg = truncateString(msg, 2048)
+		msg = logredact.TruncateUTF8(msg, 2048)
 		if strings.TrimSpace(msg) == "" {
 			entry.UpstreamErrorMessage = nil
 		} else {
@@ -818,19 +819,19 @@ func sanitizeOpsUpstreamErrors(entry *OpsInsertErrorLogInput) error {
 
 		// Bound attribution and endpoint labels by UTF-8 bytes before serialization.
 		// Endpoint text is shortened here without redacting credentials inside it.
-		out.Platform = truncateString(strings.TrimSpace(out.Platform), 32)
-		out.ProviderName = truncateString(strings.TrimSpace(out.ProviderName), 128)
-		out.UpstreamRequestID = truncateString(strings.TrimSpace(out.UpstreamRequestID), 128)
-		out.UpstreamURL = truncateString(strings.TrimSpace(out.UpstreamURL), 2048)
+		out.Platform = logredact.TruncateUTF8(strings.TrimSpace(out.Platform), 32)
+		out.ProviderName = logredact.TruncateUTF8(strings.TrimSpace(out.ProviderName), 128)
+		out.UpstreamRequestID = logredact.TruncateUTF8(strings.TrimSpace(out.UpstreamRequestID), 128)
+		out.UpstreamURL = logredact.TruncateUTF8(strings.TrimSpace(out.UpstreamURL), 2048)
 		if body := strings.TrimSpace(out.UpstreamResponseBody); body != "" {
 			out.UpstreamResponseBody, _ = sanitizeErrorBodyForStorage(body, OpsErrorLogQueueBodyMaxBytes)
 		} else {
 			out.UpstreamResponseBody = ""
 		}
-		out.Kind = truncateString(strings.TrimSpace(out.Kind), 64)
-		out.Stage = truncateString(strings.TrimSpace(out.Stage), 64)
-		out.Scope = truncateString(strings.TrimSpace(out.Scope), 64)
-		out.Reason = truncateString(strings.TrimSpace(out.Reason), 128)
+		out.Kind = logredact.TruncateUTF8(strings.TrimSpace(out.Kind), 64)
+		out.Stage = logredact.TruncateUTF8(strings.TrimSpace(out.Stage), 64)
+		out.Scope = logredact.TruncateUTF8(strings.TrimSpace(out.Scope), 64)
+		out.Reason = logredact.TruncateUTF8(strings.TrimSpace(out.Reason), 128)
 
 		if out.ProviderID < 0 {
 			out.ProviderID = 0
@@ -844,7 +845,7 @@ func sanitizeOpsUpstreamErrors(entry *OpsInsertErrorLogInput) error {
 
 		// Attempt messages keep a separate UTF-8 byte budget after query redaction.
 		msg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(out.Message))
-		msg = truncateString(msg, 2048)
+		msg = logredact.TruncateUTF8(msg, 2048)
 		out.Message = msg
 
 		detail := strings.TrimSpace(out.Detail)
@@ -1455,7 +1456,7 @@ func sanitizeErrorBodyForStorage(raw string, maxBytes int) (sanitized string, tr
 	// path retains fitting content, so producer redaction remains necessary for
 	// plain credentials.
 	if maxBytes > 0 && len(raw) > maxBytes {
-		return truncateString(raw, maxBytes), true
+		return logredact.TruncateUTF8(raw, maxBytes), true
 	}
 	return raw, false
 }
@@ -1477,9 +1478,3 @@ func isContextDoneError(ctx context.Context, err error) bool {
 	// context remains live.
 	return errors.Is(ctxErr, context.Canceled) || errors.Is(ctxErr, context.DeadlineExceeded)
 }
-
-// truncateString delegates a byte prefix to logredact.TruncateUTF8, returning
-// empty for nonpositive limits. Fitting input stays supplied even with invalid
-// UTF-8; the shortened path removes trailing bytes until the whole prefix is
-// valid.
-func truncateString(s string, max int) string { return logredact.TruncateUTF8(s, max) }

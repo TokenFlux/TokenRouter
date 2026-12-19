@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
 // error_response_parse.go parses HTTP and SSE error payloads, sanitizes
@@ -411,7 +412,7 @@ func ShouldSkipOpsErrorLog(settings OpsAdvancedSettings, message, body, requestP
 		return true
 	}
 	if settings.IgnoreNoAvailableProviders &&
-		(strings.Contains(msgLower, opsErrNoAvailableProviders) || strings.Contains(bodyLower, opsErrNoAvailableProviders)) {
+		(strings.Contains(msgLower, scheduler.ErrNoAvailableProviders.Error()) || strings.Contains(bodyLower, scheduler.ErrNoAvailableProviders.Error())) {
 		return true
 	}
 	if settings.IgnoreInvalidApiKeyErrors &&

@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/lease"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/settings/preaggregation"
 )
 
@@ -378,7 +379,7 @@ func (s *OpsAggregationService) aggregateHourly() {
 		// Keep a UTF-8-safe 2048-byte diagnostic prefix for the heartbeat. Report the
 		// first chunk error with an independent budget, suppressing heartbeat
 		// persistence failure.
-		msg := truncateString(aggErr.Error(), 2048)
+		msg := logredact.TruncateUTF8(aggErr.Error(), 2048)
 		errAt := finishedAt
 		hbCtx, hbCancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer hbCancel()
@@ -398,7 +399,7 @@ func (s *OpsAggregationService) aggregateHourly() {
 	successAt := finishedAt
 	hbCtx, hbCancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer hbCancel()
-	result := truncateString(fmt.Sprintf("window=%s..%s", start.Format(time.RFC3339), end.Format(time.RFC3339)), 2048)
+	result := logredact.TruncateUTF8(fmt.Sprintf("window=%s..%s", start.Format(time.RFC3339), end.Format(time.RFC3339)), 2048)
 	_ = s.opsRepo.UpsertJobHeartbeat(hbCtx, &OpsUpsertJobHeartbeatInput{
 		JobName:        opsAggHourlyJobName,
 		LastRunAt:      &runAt,

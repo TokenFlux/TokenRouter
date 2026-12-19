@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	urlvalidator "github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/egress/urlpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/provider/transfer"
 )
@@ -96,7 +96,7 @@ func (s *CRSClient) Fetch(ctx context.Context, baseURL, username, password strin
 		}
 		normalizedURL = normalized
 	} else {
-		normalized, err := urlvalidator.ValidateURLFormat(normalizedURL, s.options.AllowInsecureHTTP)
+		normalized, err := urlpolicy.ValidateURLFormat(normalizedURL, s.options.AllowInsecureHTTP)
 		if err != nil {
 			return nil, fmt.Errorf("invalid base_url: %w", err)
 		}
@@ -131,7 +131,7 @@ func NormalizeCRSBaseURL(raw string, allowlist []string, allowPrivate bool) (str
 	// Requiring a list match only for configured entries avoids rejecting every
 	// otherwise valid CRS root.
 	requireAllowlist := len(allowlist) > 0
-	normalized, err := urlvalidator.ValidateHTTPSURL(raw, urlvalidator.ValidationOptions{
+	normalized, err := urlpolicy.ValidateHTTPSURL(raw, urlpolicy.ValidationOptions{
 		AllowedHosts:     allowlist,
 		RequireAllowlist: requireAllowlist,
 		AllowPrivate:     allowPrivate,

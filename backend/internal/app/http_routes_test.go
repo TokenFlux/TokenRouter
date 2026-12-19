@@ -13,6 +13,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
+	audithttp "github.com/TokenFlux/TokenRouter/internal/audit/httpapi"
 	billinghttp "github.com/TokenFlux/TokenRouter/internal/billing/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	creativehttp "github.com/TokenFlux/TokenRouter/internal/creative/httpapi"
@@ -35,29 +36,14 @@ import (
 // processing, covering method and path admission separately from retired paths
 // and generation endpoints.
 
-// Protocol error aliases select the expected Anthropic, OpenAI, and Google
-// envelopes in group-admission denial scenarios.
-const (
-	groupClientProtocolErrorAnthropic = gatewayhttp.GroupClientProtocolErrorAnthropic // Messages denial envelope
-	groupClientProtocolErrorOpenAI    = gatewayhttp.GroupClientProtocolErrorOpenAI    // OpenAI denial envelope
-	groupClientProtocolErrorGoogle    = gatewayhttp.GroupClientProtocolErrorGoogle    // Google denial envelope
-)
-
-// Route classification aliases and request-reading guard callbacks connect
-// protocol admission scenarios to the production gateway adapters.
+// Request-reading guard callbacks connect protocol admission scenarios to the
+// production gateway adapters.
 var (
-	routeProtocol = gatewayhttp.RouteProtocol
-
 	// Protocol checks use stateless adapters that read the current request.
 	testRouteGuards                      = gatewayhttp.NewRouteGuards(legacyRouteMiddleware(nil, nil, nil, nil, &config.Config{}))
 	requireGroupClientProtocol           = testRouteGuards.RequireGroupClientProtocol
-	extendedRouteProtocol                = gatewayhttp.ExtendedRouteProtocol
 	requireGeminiGenerateContentProtocol = testRouteGuards.RequireGeminiGenerateContentProtocol
 )
-
-// groupClientProtocolErrorFormat aliases the production error-envelope choice
-// for route guards.
-type groupClientProtocolErrorFormat = gatewayhttp.GroupClientProtocolErrorFormat
 
 // TestAuthRoutesRateLimitFailCloseWhenRedisUnavailable points Redis at an
 // unavailable local port and requests eight public authentication paths. Every
@@ -252,14 +238,14 @@ func TestGatewayRoutesResponsesSubpathGuardRunsBeforeProtocolGate(t *testing.T) 
 // guard finishes.
 func TestRequireGroupClientProtocolUsesNativeErrorEnvelopes(t *testing.T) {
 	tests := []struct {
-		name     string                         // client envelope scenario
-		protocol protocolcore.ProtocolID        // denied group protocol
-		format   groupClientProtocolErrorFormat // selected client envelope
-		contains []string                       // expected message fragments
+		name     string                                     // client envelope scenario
+		protocol protocolcore.ProtocolID                    // denied group protocol
+		format   gatewayhttp.GroupClientProtocolErrorFormat // selected client envelope
+		contains []string                                   // expected message fragments
 	}{
-		{"anthropic", protocolcore.ProtocolAnthropicMessages, groupClientProtocolErrorAnthropic, []string{"permission_error", "Anthropic Messages"}},
-		{"openai", protocolcore.ProtocolOpenAIResponses, groupClientProtocolErrorOpenAI, []string{"protocol_not_allowed", "OpenAI Responses"}},
-		{"google", protocolcore.ProtocolGeminiGenerateContent, groupClientProtocolErrorGoogle, []string{"PERMISSION_DENIED", "Gemini GenerateContent"}},
+		{"anthropic", protocolcore.ProtocolAnthropicMessages, gatewayhttp.GroupClientProtocolErrorAnthropic, []string{"permission_error", "Anthropic Messages"}},
+		{"openai", protocolcore.ProtocolOpenAIResponses, gatewayhttp.GroupClientProtocolErrorOpenAI, []string{"protocol_not_allowed", "OpenAI Responses"}},
+		{"google", protocolcore.ProtocolGeminiGenerateContent, gatewayhttp.GroupClientProtocolErrorGoogle, []string{"PERMISSION_DENIED", "Gemini GenerateContent"}},
 	}
 
 	for _, tt := range tests {
@@ -761,7 +747,7 @@ func RegisterUserRoutes(
 	v1 *gin.RouterGroup,
 	h *routeTestHandlers,
 	jwtAuth identityhttp.JWTAuthMiddleware,
-	auditLog servermiddleware.AuditLogMiddleware,
+	auditLog audithttp.AuditLogMiddleware,
 	stepUpAuth identityhttp.StepUpAuthMiddleware,
 	settingService *admission.BackendMode,
 	panelRateLimiter *servermiddleware.PanelRateLimiter,
@@ -864,10 +850,10 @@ func TestProtocolAllPublicRoutesDeniedBeforeUpstream(t *testing.T) {
 // protocol, while custom-voice deletion retains its dedicated protocol identity.
 func TestProtocolAuxiliaryAndExistingJobs(t *testing.T) {
 	for _, path := range []string{"/v1/videos/id", "/v1/videos/id/content", "/v1/images/batches/id", "/models", "/v1/usage"} {
-		require.Empty(t, extendedRouteProtocol(http.MethodGet, path), path)
+		require.Empty(t, gatewayhttp.ExtendedRouteProtocol(http.MethodGet, path), path)
 	}
-	require.Empty(t, extendedRouteProtocol(http.MethodPost, "/v1/images/batches"))
-	require.Equal(t, protocolcore.ProtocolCustomVoices, extendedRouteProtocol(http.MethodDelete, "/v1/custom-voices/id"))
+	require.Empty(t, gatewayhttp.ExtendedRouteProtocol(http.MethodPost, "/v1/images/batches"))
+	require.Equal(t, protocolcore.ProtocolCustomVoices, gatewayhttp.ExtendedRouteProtocol(http.MethodDelete, "/v1/custom-voices/id"))
 }
 
 // TestProtocolRouteAliases compares protocol identities across bare, versioned,
@@ -897,16 +883,16 @@ func TestProtocolRouteAliases(t *testing.T) {
 	} {
 		for _, prefix := range []string{"", "/v1", "/backend-api/codex"} {
 			t.Run(tc.method+prefix+tc.path, func(t *testing.T) {
-				require.Equal(t, tc.want, routeProtocol(tc.method, prefix+tc.path))
+				require.Equal(t, tc.want, gatewayhttp.RouteProtocol(tc.method, prefix+tc.path))
 			})
 		}
 	}
 	for _, path := range []string{"/v10/responses", "/v1responses", "/backend-api/codexresponses"} {
-		require.Empty(t, routeProtocol(http.MethodGet, path), path)
+		require.Empty(t, gatewayhttp.RouteProtocol(http.MethodGet, path), path)
 	}
-	require.Empty(t, routeProtocol(http.MethodGet, "/v1/embeddings"))
+	require.Empty(t, gatewayhttp.RouteProtocol(http.MethodGet, "/v1/embeddings"))
 	// Compact validates its complete path before Responses admission.
-	require.Empty(t, extendedRouteProtocol(http.MethodPost, "/v1/responses/compact"))
+	require.Empty(t, gatewayhttp.ExtendedRouteProtocol(http.MethodPost, "/v1/responses/compact"))
 }
 
 // TestRemovedFeatureRoutesReturnNotFound mounts user and administrator fixtures
@@ -921,7 +907,7 @@ func TestRemovedFeatureRoutesReturnNotFound(t *testing.T) {
 		router.Group("/api/v1"),
 		allHandlers,
 		identityhttp.JWTAuthMiddleware(func(c *gin.Context) { c.Next() }),
-		servermiddleware.AuditLogMiddleware(func(c *gin.Context) { c.Next() }),
+		audithttp.AuditLogMiddleware(func(c *gin.Context) { c.Next() }),
 		identityhttp.StepUpAuthMiddleware(func(c *gin.Context) { c.Next() }),
 		nil,
 		nil,
@@ -930,7 +916,7 @@ func TestRemovedFeatureRoutesReturnNotFound(t *testing.T) {
 		router.Group("/api/v1"),
 		allHandlers,
 		identityhttp.AdminAuthMiddleware(func(c *gin.Context) { c.Next() }),
-		servermiddleware.AuditLogMiddleware(func(c *gin.Context) { c.Next() }),
+		audithttp.AuditLogMiddleware(func(c *gin.Context) { c.Next() }),
 		identityhttp.StepUpAuthMiddleware(func(c *gin.Context) { c.Next() }),
 		nil, func(c *gin.Context) { c.Status(http.StatusOK) })
 

@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
+	audithttp "github.com/TokenFlux/TokenRouter/internal/audit/httpapi"
 	backuphttp "github.com/TokenFlux/TokenRouter/internal/backup/httpapi"
 	egresshttp "github.com/TokenFlux/TokenRouter/internal/egress/httpapi"
 	identityhttp "github.com/TokenFlux/TokenRouter/internal/identity/httpapi"
@@ -28,10 +29,6 @@ import (
 // order, catalogue input isolation, retained diagnostics routes, canonical
 // backup IDs, and the different HTTP outcomes of removed fixed paths versus
 // surviving wildcard routes.
-
-// requireCanonicalBackupID aliases production backup ID validation for route
-// compatibility scenarios using canonical and removed path values.
-var requireCanonicalBackupID = backuphttp.RequireCanonicalBackupID
 
 // TestProtocolCatalogHTTPContract mutates injected endpoint data after
 // constructing the protocol handler. It checks unauthorized/forbidden requests
@@ -55,7 +52,7 @@ func TestProtocolCatalogHTTPContract(t *testing.T) {
 			c.AbortWithStatus(http.StatusUnauthorized)
 		}
 	})
-	audit := servermiddleware.AuditLogMiddleware(func(c *gin.Context) {
+	audit := audithttp.AuditLogMiddleware(func(c *gin.Context) {
 		calls = append(calls, "audit")
 		c.Next()
 	})
@@ -214,7 +211,7 @@ func TestAdminAdvancedSchedulerScoreRoutesAreRegistered(t *testing.T) {
 // reaches NoContent while invalid wildcard values return NotFound.
 func TestCanonicalBackupIDRouteGuard(t *testing.T) {
 	router := gin.New()
-	router.GET("/backups/:id", requireCanonicalBackupID, func(c *gin.Context) {
+	router.GET("/backups/:id", backuphttp.RequireCanonicalBackupID, func(c *gin.Context) {
 		c.Status(http.StatusNoContent)
 	})
 
@@ -300,7 +297,7 @@ func TestOpsAdminRoutesRequireAdminAuthentication(t *testing.T) {
 		}
 		httpx.AbortWithError(c, http.StatusForbidden, "FORBIDDEN", "Admin access required")
 	})
-	auditLog := servermiddleware.AuditLogMiddleware(func(c *gin.Context) { c.Next() })
+	auditLog := audithttp.AuditLogMiddleware(func(c *gin.Context) { c.Next() })
 	stepUp := identityhttp.StepUpAuthMiddleware(func(c *gin.Context) { c.Next() })
 	RegisterAdminRoutes(router.Group("/api/v1"), handlers, adminAuth, auditLog, stepUp, nil, func(c *gin.Context) { c.Status(http.StatusOK) })
 

@@ -12,6 +12,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/infra/lease"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
@@ -97,7 +98,7 @@ type UsageMonitorOptions struct {
 	// Leader optionally supplies the first lease backend; contention skips
 	// the
 	// round and errors permit the Advisory backend to run.
-	Leader LeaderLocker
+	Leader lease.LeaderLocker
 	// Advisory optionally acquires database ownership after absent or
 	// failed
 	// Leader acquisition; its release function is called when the admitted
@@ -245,9 +246,16 @@ func (s *UsageMonitor) StopContext(ctx context.Context) error {
 // after their round finishes.
 func (s *UsageMonitor) acquireLease(ctx context.Context) (func(), bool) {
 	// Keep the lease thirty seconds beyond the round budget so ordinary
-	// timeout
-	// cleanup can complete before lease expiry.
-	return AcquireSingletonLease(ctx, s.options.Leader, s.options.Advisory, usageMonitorLeaderLockKey, s.options.InstanceID, s.roundTimeout+30*time.Second)
+	// timeout cleanup can complete before lease expiry.
+	policy := lease.FailOpen
+	if s.options.Advisory != nil {
+		policy = lease.FallbackAdvisory
+	}
+	return lease.AcquireSingletonLease(ctx, usageMonitorLeaderLockKey, s.options.InstanceID, s.roundTimeout+30*time.Second, lease.Options{
+		Leader:   s.options.Leader,
+		Advisory: s.options.Advisory,
+		Policy:   policy,
+	})
 }
 
 // RunOnce performs a tracked round with its configured timeout context, using

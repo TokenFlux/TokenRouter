@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	billingpricing "github.com/TokenFlux/TokenRouter/internal/billing/pricing"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logevent"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	xai "github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 )
@@ -52,8 +53,8 @@ type inMemoryLogSink struct {
 	// mu guards events while writers append and assertion helpers scan them.
 	// Stored records own their top-level Fields maps, while referenced values
 	// inside those maps remain shared with the logging producer.
-	mu     sync.Mutex          // captured event access lock
-	events []*logging.LogEvent // retained log message records
+	mu     sync.Mutex           // captured event access lock
+	events []*logevent.LogEvent // retained log message records
 }
 
 // stubCatalogRemoteClient supplies configured catalog JSON for forced download
@@ -1578,7 +1579,7 @@ func setPricingFixtureRemote(service *Service, remote RemoteClient) {
 // WriteLogEvent records a shallow event copy and a copied top-level Fields map
 // under the sink mutex. Nested field values remain shared; nil events are
 // ignored, and callers keep referenced nested values read-only.
-func (s *inMemoryLogSink) WriteLogEvent(event *logging.LogEvent) {
+func (s *inMemoryLogSink) WriteLogEvent(event *logevent.LogEvent) {
 	if event == nil {
 		return
 	}

@@ -87,9 +87,9 @@ func (h *OpsHandler) GetDashboardSnapshotV2(c *gin.Context) {
 		}
 	}
 	if hit {
-		c.Header("X-Snapshot-Cache", "hit")
+		c.Header(response.HeaderSnapshotCache, "hit")
 	} else {
-		c.Header("X-Snapshot-Cache", "miss")
+		c.Header(response.HeaderSnapshotCache, "miss")
 	}
 	response.Success(c, resp)
 }

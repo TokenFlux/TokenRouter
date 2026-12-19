@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // log_runtime.go reads and changes effective logging configuration while
@@ -149,7 +151,7 @@ func (s *OpsService) GetRuntimeLogConfig(ctx context.Context) (*OpsRuntimeLogCon
 		// An absent override uses the deployment baseline. Attempt its persistence
 		// for later reads, but retain the successful baseline result if that backfill
 		// write fails.
-		if errors.Is(err, ErrSettingNotFound) {
+		if errors.Is(err, settings.ErrSettingNotFound) {
 			b, _ := json.Marshal(defaultCfg)
 			_ = s.settingRepo.Set(ctx, SettingKeyOpsRuntimeLogConfig, string(b))
 			return defaultCfg, nil
@@ -288,7 +290,7 @@ func (s *OpsService) ResetRuntimeLogConfig(ctx context.Context, operatorID int64
 	// Deleting the override leaves later reads to choose deployment settings.
 	// Recognized key absence already meets that goal; another deletion error
 	// triggers best-effort live restoration.
-	if err := s.settingRepo.Delete(ctx, SettingKeyOpsRuntimeLogConfig); err != nil && !errors.Is(err, ErrSettingNotFound) {
+	if err := s.settingRepo.Delete(ctx, SettingKeyOpsRuntimeLogConfig); err != nil && !errors.Is(err, settings.ErrSettingNotFound) {
 		// The baseline was already applied before this deletion failed. Try restoring
 		// old effective settings, but return the deletion error even if restoration
 		// also fails.

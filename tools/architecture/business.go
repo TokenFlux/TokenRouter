@@ -88,7 +88,7 @@ var (
 		"backup":                {Tests: "infra/postgres"},
 		"backup/httpapi":        {Tests: "identity"},
 		"billing":               {Tests: "gateway/provider/modelidentity modelcatalog/provider routing routing/testkit server/httpx testutil/sqlite upstream/grok"},
-		"billing/httpapi":       {Production: "idempotency/httpapi server/middleware"},
+		"billing/httpapi":       {Production: "audit/httpapi idempotency/httpapi"},
 		"billing/postgres":      {Tests: "testutil/sqlite"},
 		"billing/testkit":       {Production: "gateway/provider gateway/provider/modelidentity modelcatalog/provider routing routing/testkit"},
 		"creative":              {Production: "gateway/image protocol protocol/codec/images upstream", Tests: "apikey billing/testkit config gateway/completion gateway/provider/modelidentity identity modelcatalog/testkit moderation provider provider/provider"},
@@ -103,7 +103,7 @@ var (
 		"identity/postgres":     {Production: "billing team"},
 		"identity/testkit":      {Production: "config gateway/admission promotion settings site"},
 		"mcp/httpapi":           {Production: "audit identity identity/httpapi identity/provider", Tests: "infra/crypto testutil/postgrescontainer"},
-		"modelcatalog/provider": {Production: "egress", Tests: "billing gateway/provider/modelidentity upstream/grok"},
+		"modelcatalog/provider": {Tests: "billing gateway/provider/modelidentity upstream/grok"},
 		"moderation":            {Production: "upstream", Tests: "upstream/openai"},
 		"moderation/postgres":   {Tests: "identity/postgres"},
 		"notification/testkit":  {Production: "settings"},
@@ -134,7 +134,7 @@ var (
 			protocol/qoder protocol/sse protocol/systemone routing scheduler upstream upstream/anthropic upstream/anthropic/oauth upstream/antigravity
 			upstream/bedrock upstream/deepseek upstream/gemini upstream/gemini/codeassist upstream/grok upstream/jev upstream/kimi upstream/minimax
 			upstream/ollama upstream/openai upstream/opencode upstream/qoder upstream/usagecontract upstream/usageprovider upstream/vertex upstream/zhipu usage`,
-			Tests: "gateway gateway/failover gateway/requeststate gateway/session modelcatalog/testkit server/httpx settings",
+			Tests: "gateway gateway/failover gateway/requeststate gateway/session infra/lease modelcatalog/testkit server/httpx settings",
 		},
 		"routing":                 {Production: "protocol", Tests: "apikey billing billing/testkit gateway/provider gateway/provider/modelidentity modelcatalog/provider modelcatalog/testkit protocol/openai provider/provider scheduler server/httpx"},
 		"routing/httpapi":         {Production: "apikey/httpapi/dto billing idempotency idempotency/httpapi modelcatalog protocol provider", Tests: "apikey idempotency/testkit"},

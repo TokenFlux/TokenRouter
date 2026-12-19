@@ -110,15 +110,6 @@ type BatchCreateRequest struct {
 	Proxies []BatchCreateProxyItem `json:"proxies" binding:"required,min=1"`
 }
 
-// AdminProxy is the proxy response used by administrator endpoints.
-type AdminProxy = proxydto.AdminProxy
-
-// AdminProxyWithProviderCount includes proxy details and the number of bound providers.
-type AdminProxyWithProviderCount = proxydto.AdminProxyWithProviderCount
-
-// ProxyProviderSummary describes a provider bound to a proxy.
-type ProxyProviderSummary = proxydto.ProxyProviderSummary
-
 // NewProxyHandler constructs administration using the first optional transfer
 // coordinator. Missing or nil first transfer selects a coordinator without
 // background tasks; the application separately binds idempotency before serving
@@ -160,9 +151,9 @@ func (h *ProxyHandler) List(c *gin.Context) {
 		return
 	}
 
-	out := make([]AdminProxyWithProviderCount, 0, len(proxies))
+	out := make([]proxydto.AdminProxyWithProviderCount, 0, len(proxies))
 	for i := range proxies {
-		out = append(out, *ProxyWithProviderCountFromServiceAdmin(&proxies[i]))
+		out = append(out, *proxydto.ProxyWithProviderCountFromEgressAdmin(&proxies[i]))
 	}
 	response.Paginated(c, out, total, page, pageSize)
 }
@@ -180,9 +171,9 @@ func (h *ProxyHandler) GetAll(c *gin.Context) {
 			response.ErrorFrom(c, err)
 			return
 		}
-		out := make([]AdminProxyWithProviderCount, 0, len(proxies))
+		out := make([]proxydto.AdminProxyWithProviderCount, 0, len(proxies))
 		for i := range proxies {
-			out = append(out, *ProxyWithProviderCountFromServiceAdmin(&proxies[i]))
+			out = append(out, *proxydto.ProxyWithProviderCountFromEgressAdmin(&proxies[i]))
 		}
 		response.Success(c, out)
 		return
@@ -194,9 +185,9 @@ func (h *ProxyHandler) GetAll(c *gin.Context) {
 		return
 	}
 
-	out := make([]AdminProxy, 0, len(proxies))
+	out := make([]proxydto.AdminProxy, 0, len(proxies))
 	for i := range proxies {
-		out = append(out, *ProxyFromServiceAdmin(&proxies[i]))
+		out = append(out, *proxydto.ProxyFromEgressAdmin(&proxies[i]))
 	}
 	response.Success(c, out)
 }
@@ -218,7 +209,7 @@ func (h *ProxyHandler) GetByID(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, ProxyFromServiceAdmin(proxy))
+	response.Success(c, proxydto.ProxyFromEgressAdmin(proxy))
 }
 
 // Create validates JSON and runs proxy creation through the bound administrator
@@ -259,7 +250,7 @@ func (h *ProxyHandler) Create(c *gin.Context) {
 		if err != nil {
 			return nil, err
 		}
-		return ProxyFromServiceAdmin(proxy), nil
+		return proxydto.ProxyFromEgressAdmin(proxy), nil
 	})
 }
 
@@ -303,7 +294,7 @@ func (h *ProxyHandler) Update(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, ProxyFromServiceAdmin(proxy))
+	response.Success(c, proxydto.ProxyFromEgressAdmin(proxy))
 }
 
 // Delete parses a signed decimal ID and delegates provider-count rejection and
@@ -422,9 +413,9 @@ func (h *ProxyHandler) GetProxyProviders(c *gin.Context) {
 		return
 	}
 
-	out := make([]ProxyProviderSummary, 0, len(providers))
+	out := make([]proxydto.ProxyProviderSummary, 0, len(providers))
 	for i := range providers {
-		out = append(out, *ProxyProviderSummaryFromService(&providers[i]))
+		out = append(out, *proxydto.ProxyProviderSummaryFromEgress(&providers[i]))
 	}
 	response.Success(c, out)
 }
@@ -491,25 +482,4 @@ func (h *ProxyHandler) BatchCreate(c *gin.Context) {
 		"created": created,
 		"skipped": skipped,
 	})
-}
-
-// ProxyFromServiceAdmin maps a stored proxy into a password-bearing
-// administrator DTO. Nil input returns nil, and source expiration/backup
-// pointers remain shared through the underlying mapper; callers protect access
-// before returning the response.
-func ProxyFromServiceAdmin(p *egress.Proxy) *AdminProxy { return proxydto.ProxyFromEgressAdmin(p) }
-
-// ProxyWithProviderCountFromServiceAdmin maps administrator connection data,
-// provider counts, and optional cached probe values. Nil input returns nil, and
-// mapped optional pointers remain shared with the source through response
-// serialization.
-func ProxyWithProviderCountFromServiceAdmin(p *egress.ProxyWithProviderCount) *AdminProxyWithProviderCount {
-	return proxydto.ProxyWithProviderCountFromEgressAdmin(p)
-}
-
-// ProxyProviderSummaryFromService maps bound-provider summary data into
-// administrator response values. Nil input returns nil, and optional Notes
-// remains shared with the source until the response encoder consumes it.
-func ProxyProviderSummaryFromService(a *egress.ProxyProviderSummary) *ProxyProviderSummary {
-	return proxydto.ProxyProviderSummaryFromEgress(a)
 }

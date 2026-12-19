@@ -23,13 +23,13 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
+	"github.com/TokenFlux/TokenRouter/internal/infra/lease"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	catalogprovider "github.com/TokenFlux/TokenRouter/internal/modelcatalog/provider"
 	notificationcore "github.com/TokenFlux/TokenRouter/internal/notification"
 	paymentpostgres "github.com/TokenFlux/TokenRouter/internal/payment/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	"github.com/TokenFlux/TokenRouter/internal/promotion"
-	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	routingpostgres "github.com/TokenFlux/TokenRouter/internal/routing/postgres"
 	schedulerpostgres "github.com/TokenFlux/TokenRouter/internal/scheduler/postgres"
@@ -130,9 +130,10 @@ func provideBillingPlans(client *dbent.Client, orders *paymentpostgres.InstanceS
 // settings and singleton leases. The generated owner identifies this instance;
 // the lease helper receives Redis and database acquisition capabilities, and
 // lifecycle startup begins the reminder loop.
-func provideSubscriptionExpiry(repo billing.UserSubscriptionRepository, settings settingscore.Repository, notification *notificationcore.NotificationEmailService, lock provider.LeaderLocker, db *sql.DB) *billing.SubscriptionExpiryService {
+func provideSubscriptionExpiry(repo billing.UserSubscriptionRepository, settings settingscore.Repository, notification *notificationcore.NotificationEmailService, lock lease.LeaderLocker, db *sql.DB) *billing.SubscriptionExpiryService {
+	leaseOpts := singletonLeaseOptions(lock, db)
 	return billing.NewSubscriptionExpiryService(repo, billing.ExpiryOptions{Interval: time.Minute, Owner: uuid.NewString(), Now: time.Now, Observe: func(format string, args ...any) { logging.LegacyPrintf("service.subscription_expiry", format, args...) }, Settings: settings, Notifier: expiryNotifications{Service: notification}, Lease: func(ctx context.Context, key, owner string, ttl time.Duration) (func(), bool) {
-		return provider.AcquireSingletonLease(ctx, lock, databaseAdvisoryLease(db), key, owner, ttl)
+		return lease.AcquireSingletonLease(ctx, key, owner, ttl, leaseOpts)
 	}})
 }
 

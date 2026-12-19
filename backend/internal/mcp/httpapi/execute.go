@@ -20,6 +20,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	control "github.com/TokenFlux/TokenRouter/internal/mcp"
 	"github.com/TokenFlux/TokenRouter/internal/server/adminapi"
+	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
 
 // execute.go validates discovered operations and dispatches them through the
@@ -304,7 +305,7 @@ func (h *Handler) request(ctx context.Context, token *identity.MCPToken, operati
 	}
 	request.Header.Set("Content-Type", "application/json")
 	if input.IdempotencyKey != "" {
-		request.Header.Set("Idempotency-Key", input.IdempotencyKey)
+		request.Header.Set(httpx.HeaderIdempotencyKey, input.IdempotencyKey)
 	}
 	if hasCaller {
 		request.RemoteAddr = caller.RemoteAddr

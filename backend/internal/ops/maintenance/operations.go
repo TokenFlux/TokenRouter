@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/idempotency"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
@@ -161,7 +162,7 @@ func (s *Operations) acquire(ctx context.Context, id string) (*SystemOperationLo
 	s.mu.Unlock()
 	if s.lock == nil {
 		s.wg.Done()
-		return nil, nil, ErrIdempotencyStoreUnavail
+		return nil, nil, idempotency.ErrIdempotencyStoreUnavail
 	}
 	acquisition, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(s.ctx, cancel)

@@ -14,6 +14,7 @@ import (
 
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logevent"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -28,8 +29,8 @@ type inMemoryLogSink struct {
 	// mu protects events during append and message scanning. WriteLogEvent
 	// copies the outer event and field map before publication; mutable
 	// values within that map remain shared.
-	mu     sync.Mutex          // event collection access mutex
-	events []*logging.LogEvent // captured structured event pointers
+	mu     sync.Mutex           // event collection access mutex
+	events []*logevent.LogEvent // captured structured event pointers
 }
 
 // TestHandleNativeNonStreamingResponse_FeedsImageCounter reads a native
@@ -96,7 +97,7 @@ func TestGeminiHandleNativeNonStreamingResponse_DebugDisabledDoesNotEmitHeaderLo
 // WriteLogEvent copies a nonnil event and its outer field map before appending
 // under the mutex. Callers keep the source stable during copying; nested
 // mutable field values remain shared.
-func (s *inMemoryLogSink) WriteLogEvent(event *logging.LogEvent) {
+func (s *inMemoryLogSink) WriteLogEvent(event *logevent.LogEvent) {
 	if event == nil {
 		return
 	}

@@ -511,7 +511,7 @@ func (h *UsageHandler) Stats(c *gin.Context) {
 			return
 		}
 		stats = s
-		c.Header("X-Usage-Stats-Cache", "bypass")
+		c.Header(response.HeaderUsageStatsCache, "bypass")
 	} else {
 		s, hit, err := h.getStatsCached(c.Request.Context(), filters)
 		if err != nil {
@@ -519,7 +519,7 @@ func (h *UsageHandler) Stats(c *gin.Context) {
 			return
 		}
 		stats = s
-		c.Header("X-Usage-Stats-Cache", cacheStatusValue(hit))
+		c.Header(response.HeaderUsageStatsCache, cacheStatusValue(hit))
 	}
 
 	response.Success(c, stats)

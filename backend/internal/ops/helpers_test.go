@@ -48,9 +48,6 @@ type opsRepoMock struct {
 	InsertSystemLogCleanupAuditFn func(ctx context.Context, input *OpsSystemLogCleanupAudit) error
 }
 
-// Setting aliases the persisted settings row type used by these Ops fixtures.
-type Setting = settings.Setting
-
 // runtimeSettingRepoStub stores test settings and records reads and successful
 // single-key writes.
 type runtimeSettingRepoStub struct {
@@ -346,12 +343,12 @@ func newRuntimeSettingRepoStub() *runtimeSettingRepoStub {
 // Get builds a new Setting from GetValue's result, forwarding any read error.
 // The returned row has the requested key and stored string, while GetValue
 // performs hook selection and read accounting.
-func (s *runtimeSettingRepoStub) Get(ctx context.Context, key string) (*Setting, error) {
+func (s *runtimeSettingRepoStub) Get(ctx context.Context, key string) (*settings.Setting, error) {
 	value, err := s.GetValue(ctx, key)
 	if err != nil {
 		return nil, err
 	}
-	return &Setting{Key: key, Value: value}, nil
+	return &settings.Setting{Key: key, Value: value}, nil
 }
 
 // GetValue increments its attempt counter before invoking the optional hook or
@@ -364,7 +361,7 @@ func (s *runtimeSettingRepoStub) GetValue(_ context.Context, key string) (string
 	}
 	value, ok := s.values[key]
 	if !ok {
-		return "", ErrSettingNotFound
+		return "", settings.ErrSettingNotFound
 	}
 	return value, nil
 }
@@ -424,7 +421,7 @@ func (s *runtimeSettingRepoStub) Delete(_ context.Context, key string) error {
 		}
 	}
 	if _, ok := s.values[key]; !ok {
-		return ErrSettingNotFound
+		return settings.ErrSettingNotFound
 	}
 	delete(s.values, key)
 	s.deleted[key] = true

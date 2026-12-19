@@ -4,6 +4,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // http2_policy.go selects outbound transport modes and tracks temporary OpenAI
@@ -26,9 +28,9 @@ import (
 // selection; transport mode values distinguish the constructed clients in pool
 // identity.
 const (
-	defaultOpenAIHTTP2FallbackErrorThreshold = 2
-	defaultOpenAIHTTP2FallbackWindow         = 60 * time.Second
-	defaultOpenAIHTTP2FallbackTTL            = 10 * time.Minute
+	DefaultOpenAIHTTP2FallbackErrorThreshold = 2
+	DefaultOpenAIHTTP2FallbackWindow         = 60 * time.Second
+	DefaultOpenAIHTTP2FallbackTTL            = 10 * time.Minute
 	TransportDefault                         = "default"            // ordinary default transport mode
 	TransportOpenAIH1                        = "openai_h1"          // OpenAI HTTP/1 selected mode
 	TransportOpenAIH2                        = "openai_h2"          // OpenAI HTTP/2 selected mode
@@ -101,10 +103,10 @@ type TransportRequest struct {
 // an expired deadline is cleared during that lookup. The result names a
 // transport mode for later construction and pool isolation.
 func (p *TransportPolicy) Resolve(profile, proxyKey, proxyScheme string, options HTTP2Options, now time.Time) string {
-	if profile == "grok" {
+	if profile == capability.PlatformGrok {
 		return TransportGrok
 	}
-	if profile != "openai" {
+	if profile != capability.PlatformOpenAI {
 		return TransportDefault
 	}
 	if !options.Enabled {
@@ -139,7 +141,7 @@ func (p *TransportPolicy) Active(key string, now time.Time) bool {
 // an eligible observation reports whether it activated fallback and any
 // retained active deadline.
 func (p *TransportPolicy) ObserveFailure(profile, mode, key string, compatibilityFailure bool, options HTTP2Options, now time.Time) (bool, time.Time) {
-	if profile != "openai" || mode != TransportOpenAIH2 || !options.Enabled || !options.AllowProxyFallbackToHTTP1 || !httpProxyKey(key) || !compatibilityFailure {
+	if profile != capability.PlatformOpenAI || mode != TransportOpenAIH2 || !options.Enabled || !options.AllowProxyFallbackToHTTP1 || !httpProxyKey(key) || !compatibilityFailure {
 		return false, time.Time{}
 	}
 	// Publish one state object per proxy key before recording, so concurrent
@@ -156,7 +158,7 @@ func (p *TransportPolicy) ObserveFailure(profile, mode, key string, compatibilit
 // stored HTTP proxy key. It leaves any active fallback deadline intact, so
 // success does not immediately reverse a timed HTTP/1 selection.
 func (p *TransportPolicy) ObserveSuccess(profile, mode, key string) {
-	if profile != "openai" || mode != TransportOpenAIH2 || !httpProxyKey(key) {
+	if profile != capability.PlatformOpenAI || mode != TransportOpenAIH2 || !httpProxyKey(key) {
 		return
 	}
 	value, ok := p.fallbacks.Load(key)
@@ -216,13 +218,13 @@ func (s *openAIHTTP2FallbackState) resetErrorWindow() {
 // HTTP/1 mode.
 func (s *openAIHTTP2FallbackState) recordFailure(now time.Time, threshold int, window, ttl time.Duration) (bool, time.Time) {
 	if threshold <= 0 {
-		threshold = defaultOpenAIHTTP2FallbackErrorThreshold
+		threshold = DefaultOpenAIHTTP2FallbackErrorThreshold
 	}
 	if window <= 0 {
-		window = defaultOpenAIHTTP2FallbackWindow
+		window = DefaultOpenAIHTTP2FallbackWindow
 	}
 	if ttl <= 0 {
-		ttl = defaultOpenAIHTTP2FallbackTTL
+		ttl = DefaultOpenAIHTTP2FallbackTTL
 	}
 
 	s.mu.Lock()

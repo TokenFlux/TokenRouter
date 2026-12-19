@@ -258,7 +258,7 @@ func TestProcessModes(t *testing.T) {
 	})
 	fixture := newDatabaseFixture(t)
 	ctx := context.Background()
-	rdb, err := rediscontainer.Run(ctx, "redis:8.4-alpine")
+	rdb, err := rediscontainer.Run(ctx, rediscontainer.DefaultImage)
 	// Register Redis even when startup fails. Child processes finish subtest
 	// cleanup before this parent fixture is removed, keeping their cache available.
 	if rdb != nil {

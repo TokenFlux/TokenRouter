@@ -253,7 +253,7 @@ func (h *CreativeHandler) CreateRun(c *gin.Context) {
 		Style:             req.Style,
 		InputFidelity:     req.InputFidelity,
 		ThinkingLevel:     req.ThinkingLevel,
-	}, c.GetHeader("Idempotency-Key"))
+	}, c.GetHeader(response.HeaderIdempotencyKey))
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return

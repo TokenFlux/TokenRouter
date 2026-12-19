@@ -244,11 +244,11 @@ func TestResolveCompositeAPIKeyRequestSpecialEndpoints(t *testing.T) {
 	_, err = resolveCompositeAPIKeyRequest(realtimeContext, apiKeyService, compositeMiddlewareTestKey())
 	require.ErrorIs(t, err, apikey.ErrCompositeKeyUnsupported)
 
-	require.True(t, isCompositeKeyUnsupportedEndpoint(
+	require.True(t, gatewayhttp.IsCompositeKeyUnsupportedEndpoint(
 		http.MethodGet,
 		"/backend-api/codex/responses",
 	))
-	require.False(t, isCompositeKeyUnsupportedEndpoint(
+	require.False(t, gatewayhttp.IsCompositeKeyUnsupportedEndpoint(
 		http.MethodPost,
 		"/backend-api/codex/responses",
 	))
@@ -264,7 +264,7 @@ func TestReplaceCompositeResponseModel(t *testing.T) {
 	// The same target appears in metadata and generated text. Restore recognized
 	// protocol fields so returning the client's alias does not rewrite that
 	// content text.
-	rewritten := replaceCompositeResponseModel(response, "gpt-5", "GPT/gpt-5")
+	rewritten := modeltrace.ReplaceModelMetadata(response, "gpt-5", "GPT/gpt-5")
 	require.Contains(t, string(rewritten), `"id":"GPT/gpt-5"`)
 	require.Contains(t, string(rewritten), `"model":"GPT/gpt-5"`)
 	require.Contains(t, string(rewritten), `"modelVersion":"GPT/gpt-5"`)
@@ -275,7 +275,7 @@ func TestReplaceCompositeResponseModel(t *testing.T) {
 	// Include a quote inside the client alias. The restored metadata needs JSON
 	// escaping so the complete output remains decodable while content text stays
 	// unchanged.
-	escaped := replaceCompositeResponseModel([]byte(`{"model":"safe-target","text":"safe-target"}`), "safe-target", `review"alias`)
+	escaped := modeltrace.ReplaceModelMetadata([]byte(`{"model":"safe-target","text":"safe-target"}`), "safe-target", `review"alias`)
 	require.JSONEq(t, `{"model":"review\"alias","text":"safe-target"}`, string(escaped))
 }
 
@@ -287,14 +287,14 @@ func TestAbortCompositeKeyErrorPreservesProtocolShape(t *testing.T) {
 	openAIRecorder := httptest.NewRecorder()
 	openAIContext, _ := gin.CreateTestContext(openAIRecorder)
 	openAIContext.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
-	abortCompositeKeyError(openAIContext, apikey.ErrCompositeKeyUnsupported)
+	gatewayhttp.AbortCompositeKeyError(openAIContext, apikey.ErrCompositeKeyUnsupported)
 	require.Equal(t, http.StatusBadRequest, openAIRecorder.Code)
 	require.Equal(t, "COMPOSITE_KEY_ENDPOINT_UNSUPPORTED", gjson.Get(openAIRecorder.Body.String(), "error.code").String())
 
 	anthropicRecorder := httptest.NewRecorder()
 	anthropicContext, _ := gin.CreateTestContext(anthropicRecorder)
 	anthropicContext.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
-	abortCompositeKeyError(anthropicContext, apikey.ErrCompositeKeyPrefixRequired)
+	gatewayhttp.AbortCompositeKeyError(anthropicContext, apikey.ErrCompositeKeyPrefixRequired)
 	require.Equal(t, http.StatusBadRequest, anthropicRecorder.Code)
 	require.Equal(t, "error", gjson.Get(anthropicRecorder.Body.String(), "type").String())
 	require.Equal(t, "COMPOSITE_KEY_MODEL_PREFIX_REQUIRED", gjson.Get(anthropicRecorder.Body.String(), "error.code").String())
@@ -454,14 +454,6 @@ func resolveCompositeAPIKeyRequest(c *gin.Context, keys *apikey.APIKeyService, k
 	return apikey.CopyAPIKey(value), err
 }
 
-// replaceCompositeResponseModel delegates known model-metadata byte replacement
-// to the gateway implementation. Callers supply complete recognized patterns in
-// the chunk and use the returned bytes; arbitrary content text is outside those
-// supported metadata patterns.
-func replaceCompositeResponseModel(data []byte, actualModel, clientModel string) []byte {
-	return modeltrace.ReplaceModelMetadata(data, actualModel, clientModel)
-}
-
 // isCompositeKeyBillingBypassEndpoint delegates consumption-bypass
 // classification for the supplied method and path. Existing usage,
 // batch-management, and video reads may qualify, while model-list selection
@@ -469,17 +461,6 @@ func replaceCompositeResponseModel(data []byte, actualModel, clientModel string)
 func isCompositeKeyBillingBypassEndpoint(method, path string) bool {
 	return gatewayhttp.IsAPIKeyUsageRequest(method, path) || gatewayhttp.IsGrokVideoTaskRead(method, path)
 }
-
-// isCompositeKeyUnsupportedEndpoint delegates composite realtime and model-less
-// tool endpoint classification to the gateway.
-func isCompositeKeyUnsupportedEndpoint(method, path string) bool {
-	return gatewayhttp.IsCompositeKeyUnsupportedEndpoint(method, path)
-}
-
-// abortCompositeKeyError delegates status, code, and protocol-envelope writing
-// for a composite error. Supply the request path for protocol selection; the
-// gateway helper writes its response and aborts Gin's handler chain.
-func abortCompositeKeyError(c *gin.Context, err error) { gatewayhttp.AbortCompositeKeyError(c, err) }
 
 // compositeMiddlewareTestKey constructs a fresh composite key with one active
 // exclusive OpenAI group. Its GPT prefix and allowed Responses/Chat protocols

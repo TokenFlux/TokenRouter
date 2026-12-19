@@ -20,9 +20,9 @@ type opsMetricsProjectionRepo struct {
 	providers []ProviderObservation // schedulable provider observation fixture
 	// providerLoads is returned directly by the dedicated listing. Queue sampling
 	// passes these fixture limits onward without cloning them here.
-	providerLoads   []ProviderWithConcurrency // dedicated provider load fixture
-	listCalls       int                       // observation listing call count
-	projectionCalls int                       // dedicated listing call count
+	providerLoads   []scheduler.ProviderWithConcurrency // dedicated provider load fixture
+	listCalls       int                                 // observation listing call count
+	projectionCalls int                                 // dedicated listing call count
 }
 
 // opsMetricsFallbackRepo exposes observation listing without implementing the
@@ -45,10 +45,10 @@ type opsMetricsLoadCache struct {
 	scheduler.ConcurrencyCache // unused cache methods placeholder
 	// loads and its pointed-to observations are returned directly. The test keeps
 	// the map unchanged while the scheduler reads it.
-	loads map[int64]*ProviderLoadInfo // provider load response fixture
+	loads map[int64]*scheduler.ProviderLoadInfo // provider load response fixture
 	// got retains the most recently supplied slice for assertions.
 	// GetProvidersLoadBatch performs no defensive copy of provider limits.
-	got []ProviderWithConcurrency // last forwarded provider limits
+	got []scheduler.ProviderWithConcurrency // last forwarded provider limits
 }
 
 // ListSchedulable records an observation-list call and returns the stored
@@ -62,7 +62,7 @@ func (r *opsMetricsProjectionRepo) ListSchedulable(context.Context) ([]ProviderO
 // ListSchedulableProviderLoads records a dedicated-list call and returns the
 // stored limit slice directly. It ignores context and succeeds; the test
 // compares those forwarded limits with the observation-based result.
-func (r *opsMetricsProjectionRepo) ListSchedulableProviderLoads(context.Context) ([]ProviderWithConcurrency, error) {
+func (r *opsMetricsProjectionRepo) ListSchedulableProviderLoads(context.Context) ([]scheduler.ProviderWithConcurrency, error) {
 	r.projectionCalls++
 	return r.providerLoads, nil
 }
@@ -78,7 +78,7 @@ func (r *opsMetricsFallbackRepo) ListSchedulable(context.Context) ([]ProviderObs
 // GetProvidersLoadBatch retains the supplied provider slice for assertions and
 // returns the stored load map directly. It ignores context and succeeds,
 // allowing the real scheduler reader to exercise collector forwarding.
-func (c *opsMetricsLoadCache) GetProvidersLoadBatch(_ context.Context, providers []ProviderWithConcurrency) (map[int64]*ProviderLoadInfo, error) {
+func (c *opsMetricsLoadCache) GetProvidersLoadBatch(_ context.Context, providers []scheduler.ProviderWithConcurrency) (map[int64]*scheduler.ProviderLoadInfo, error) {
 	c.got = providers
 	return c.loads, nil
 }
@@ -94,12 +94,12 @@ func TestCollectConcurrencyQueueDepthUsesProjectionAndPreservesFallbackResult(t 
 		{ID: 12, Concurrency: 3, LoadFactor: 3},
 		{ID: 13, LoadFactor: 1},
 	}
-	providerLoads := []ProviderWithConcurrency{
+	providerLoads := []scheduler.ProviderWithConcurrency{
 		{ID: 11, MaxConcurrency: 7},
 		{ID: 12, MaxConcurrency: 3},
 		{ID: 13, MaxConcurrency: 1},
 	}
-	loads := map[int64]*ProviderLoadInfo{
+	loads := map[int64]*scheduler.ProviderLoadInfo{
 		11: {ProviderID: 11, WaitingCount: 2},
 		12: {ProviderID: 12, WaitingCount: 3},
 		13: {ProviderID: 13, WaitingCount: 0},
@@ -150,7 +150,7 @@ func BenchmarkOpsMetricsCollectorCollectConcurrencyQueueDepth(b *testing.B) {
 	const providerCount = 1000
 	loadFactor := 8
 	providers := make([]ProviderObservation, providerCount)
-	providerLoads := make([]ProviderWithConcurrency, providerCount)
+	providerLoads := make([]scheduler.ProviderWithConcurrency, providerCount)
 	for i := range providerCount {
 		id := int64(i + 1)
 		providers[i] = ProviderObservation{
@@ -158,11 +158,11 @@ func BenchmarkOpsMetricsCollectorCollectConcurrencyQueueDepth(b *testing.B) {
 			Concurrency: 4,
 			LoadFactor:  loadFactor,
 		}
-		providerLoads[i] = ProviderWithConcurrency{ID: id, MaxConcurrency: loadFactor}
+		providerLoads[i] = scheduler.ProviderWithConcurrency{ID: id, MaxConcurrency: loadFactor}
 	}
 
 	repo := &opsMetricsProjectionRepo{providers: providers, providerLoads: providerLoads}
-	cache := &opsMetricsLoadCache{loads: map[int64]*ProviderLoadInfo{}}
+	cache := &opsMetricsLoadCache{loads: map[int64]*scheduler.ProviderLoadInfo{}}
 	concurrency := scheduler.NewConcurrencyService(cache)
 	// Disable scheduler result reuse so each timed iteration reads the fixture's
 	// load map rather than reusing an earlier result.

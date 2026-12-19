@@ -46,10 +46,8 @@ const (
 // Maintenance errors distinguish a live shared lease, unavailable claim storage,
 // and a completion attempt whose captured owner no longer matches the processing row.
 var (
-	ErrSystemOperationBusy = infraerrors.Conflict("SYSTEM_OPERATION_BUSY", "another system operation is in progress")
-
-	ErrIdempotencyStoreUnavail = idempotency.ErrIdempotencyStoreUnavail
-	ErrOperationOwnershipLost  = infraerrors.Conflict("SYSTEM_OPERATION_OWNERSHIP_LOST", "system operation ownership lost")
+	ErrSystemOperationBusy    = infraerrors.Conflict("SYSTEM_OPERATION_BUSY", "another system operation is in progress")
+	ErrOperationOwnershipLost = infraerrors.Conflict("SYSTEM_OPERATION_OWNERSHIP_LOST", "system operation ownership lost")
 )
 
 // SystemOperationLock represents one captured maintenance lease and its accepted-work lifetime.
@@ -164,7 +162,7 @@ func NewSystemOperationLockService(repo idempotency.OperationLeaseStore, cfg Opt
 // starts renewal, so callers release the returned lock after their maintenance action finishes.
 func (s *SystemOperationLockService) Acquire(ctx context.Context, operationID string) (*SystemOperationLock, error) {
 	if s == nil || s.repo == nil {
-		return nil, ErrIdempotencyStoreUnavail
+		return nil, idempotency.ErrIdempotencyStoreUnavail
 	}
 	if operationID == "" {
 		return nil, infraerrors.BadRequest("SYSTEM_OPERATION_ID_REQUIRED", "operation id is required")
@@ -177,7 +175,7 @@ func (s *SystemOperationLockService) Acquire(ctx context.Context, operationID st
 		// the claim, while matching the advisory-first lock order used by callers.
 		rel, acquired, err := s.acquireMaintenanceLock(ctx)
 		if err != nil {
-			return nil, ErrIdempotencyStoreUnavail.WithCause(err)
+			return nil, idempotency.ErrIdempotencyStoreUnavail.WithCause(err)
 		}
 		if !acquired {
 			return nil, s.busyError(DatabaseHeavyLockName, nil, time.Now())
@@ -208,17 +206,17 @@ func (s *SystemOperationLockService) Acquire(ctx context.Context, operationID st
 	ownership := string(metadata)
 	record, owner, err := s.repo.ClaimOperation(ctx, idempotency.OperationClaim{Scope: SystemOperationLockScope, KeyHash: keyHash, OperationID: operationID, Ownership: ownership, Now: now, LockedUntil: lockedUntil, ExpiresAt: expiresAt})
 	if err != nil {
-		return nil, ErrIdempotencyStoreUnavail.WithCause(err)
+		return nil, idempotency.ErrIdempotencyStoreUnavail.WithCause(err)
 	}
 	if !owner {
 		if record == nil {
-			return nil, ErrIdempotencyStoreUnavail
+			return nil, idempotency.ErrIdempotencyStoreUnavail
 		}
 		return nil, s.busyError(record.RequestFingerprint, record.LockedUntil, now)
 	}
 
 	if record.ID == 0 {
-		return nil, ErrIdempotencyStoreUnavail
+		return nil, idempotency.ErrIdempotencyStoreUnavail
 	}
 
 	// Preserve request values while removing its cancellation and deadline, allowing

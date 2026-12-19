@@ -34,129 +34,12 @@ import (
 // can apply its fallback policy.
 
 const (
-	// Nonce identifiers and integration source tokens connect request context,
-	// frontend rendering, and the CSP directives supplemented by this middleware.
 	// CSPNonceKey names the Gin entry used to share the request nonce with
 	// frontend rendering.
 	CSPNonceKey = "csp_nonce"
 	// cspStateKey stores the per-request lazy nonce and policy state in Gin context.
 	cspStateKey = "csp_state"
-	// NonceTemplate marks positions replaced by the current request's nonce in CSP
-	// policy text.
-	NonceTemplate = "__CSP_NONCE__"
-	// CloudflareInsightsDomain is the analytics script source granted by runtime
-	// CSP supplementation.
-	CloudflareInsightsDomain = "https://static.cloudflareinsights.com"
-	// GoogleIdentityScriptURL is the identity script source granted by runtime CSP
-	// supplementation.
-	GoogleIdentityScriptURL = "https://accounts.google.com/gsi/client"
-	// GoogleIdentityResourceURL is the identity source granted to frame and
-	// connection directives.
-	GoogleIdentityResourceURL = "https://accounts.google.com/gsi/"
-	// GoogleIdentityStyleURL is the identity stylesheet source granted by runtime
-	// CSP supplementation.
-	GoogleIdentityStyleURL = "https://accounts.google.com/gsi/style"
-	// TencentCaptchaDomain is the CAPTCHA source granted to script, frame, and
-	// connection directives.
-	TencentCaptchaDomain = "https://turing.captcha.qcloud.com"
-	// TencentCaptchaStaticDomain is the wildcard CAPTCHA stylesheet source granted
-	// by policy supplementation.
-	TencentCaptchaStaticDomain = "https://*.captcha.gtimg.com"
-	// TencentCaptchaCDNDomain is a CAPTCHA script source granted by runtime CSP
-	// supplementation.
-	TencentCaptchaCDNDomain = "https://turing.captcha.gtimg.com"
-	// TencentCaptchaGlobalDomain is the global CAPTCHA source granted to script
-	// and frame directives.
-	TencentCaptchaGlobalDomain = "https://ca.turing.captcha.qcloud.com"
-	// TencentCaptchaGlobalCDNDomain is a global CAPTCHA script source granted by
-	// policy supplementation.
-	TencentCaptchaGlobalCDNDomain = "https://global.turing.captcha.gtimg.com"
-	// TencentCaptchaPrehandleDomain is the CAPTCHA source granted to script,
-	// connection, and frame directives.
-	TencentCaptchaPrehandleDomain = "https://www.tycaptcha.com"
-	// TencentCaptchaJQueryDomain is a CAPTCHA dependency script source granted by
-	// policy supplementation.
-	TencentCaptchaJQueryDomain = "https://cloudcache.tencentcs.com"
-	// TencentCaptchaRceDomain is the CAPTCHA risk-check connection source granted
-	// by policy supplementation.
-	TencentCaptchaRceDomain = "https://rce.tencentrio.com"
-	// TencentCaptchaWorkerSource grants the blob scheme to the supplemented
-	// CAPTCHA worker directive.
-	TencentCaptchaWorkerSource = "blob:"
-	// AliyunCaptchaStaticDomain is the wildcard CAPTCHA source granted to script
-	// and style directives.
-	AliyunCaptchaStaticDomain = "https://*.alicdn.com"
-	// StripeDomain is the wildcard Stripe source granted to script and frame
-	// directives.
-	StripeDomain = "https://*.stripe.com"
-	// AirwallexStaticDomain is the production payment SDK source granted to script
-	// and style directives.
-	AirwallexStaticDomain = "https://static.airwallex.com"
-	// AirwallexCheckoutDomain is the production checkout source granted to script,
-	// style, and frame directives.
-	AirwallexCheckoutDomain = "https://checkout.airwallex.com"
-	// AirwallexDemoStaticDomain is the sandbox payment SDK source granted to
-	// script and style directives.
-	AirwallexDemoStaticDomain = "https://static-demo.airwallex.com"
-	// AirwallexDemoCheckoutDomain is the sandbox checkout source granted to
-	// script, style, and frame directives.
-	AirwallexDemoCheckoutDomain = "https://checkout-demo.airwallex.com"
 )
-
-// requiredCSPDirectiveValues lists the directive/source pairs granted by
-// runtime policy supplementation for application frontend integrations.
-var requiredCSPDirectiveValues = []struct {
-	// directive and value identify one required source permission together.
-	// enhanceCSPPolicy checks the pair against the first matching directive before
-	// inserting missing values into that policy.
-	directive string // exact CSP directive name
-	value     string // required source token
-}{
-	{"script-src", CloudflareInsightsDomain},
-	{"script-src", GoogleIdentityScriptURL},
-	{"frame-src", GoogleIdentityResourceURL},
-	{"connect-src", GoogleIdentityResourceURL},
-	{"style-src", GoogleIdentityStyleURL},
-	{"script-src", TencentCaptchaDomain},
-	{"frame-src", TencentCaptchaDomain},
-	{"style-src", TencentCaptchaStaticDomain},
-	{"script-src", TencentCaptchaCDNDomain},
-	{"script-src", TencentCaptchaGlobalDomain},
-	{"script-src", TencentCaptchaGlobalCDNDomain},
-	{"script-src", TencentCaptchaPrehandleDomain},
-	{"script-src", TencentCaptchaJQueryDomain},
-	{"connect-src", TencentCaptchaDomain},
-	{"connect-src", TencentCaptchaPrehandleDomain},
-	{"connect-src", TencentCaptchaRceDomain},
-	{"frame-src", TencentCaptchaGlobalDomain},
-	{"frame-src", TencentCaptchaPrehandleDomain},
-	{"worker-src", TencentCaptchaWorkerSource},
-	{"script-src", AliyunCaptchaStaticDomain},
-	{"style-src", AliyunCaptchaStaticDomain},
-	{"script-src", StripeDomain},
-	{"frame-src", StripeDomain},
-	{"script-src", AirwallexStaticDomain},
-	{"script-src", AirwallexCheckoutDomain},
-	{"style-src", AirwallexStaticDomain},
-	{"style-src", AirwallexCheckoutDomain},
-	{"frame-src", AirwallexCheckoutDomain},
-	{"script-src", AirwallexDemoStaticDomain},
-	{"script-src", AirwallexDemoCheckoutDomain},
-	{"style-src", AirwallexDemoStaticDomain},
-	{"style-src", AirwallexDemoCheckoutDomain},
-	{"frame-src", AirwallexDemoCheckoutDomain},
-	// @project-doc docs/interfaces/tf_cli_web_import.md#browser_security_headers
-	{"connect-src", "http://127.0.0.1:43110"},
-	{"connect-src", "http://127.0.0.1:43111"},
-	{"connect-src", "http://127.0.0.1:43112"},
-	{"connect-src", "http://127.0.0.1:43113"},
-	{"connect-src", "http://127.0.0.1:43114"},
-	{"connect-src", "http://127.0.0.1:43115"},
-	{"connect-src", "http://127.0.0.1:43116"},
-	{"connect-src", "http://127.0.0.1:43117"},
-	{"connect-src", "http://127.0.0.1:43118"},
-	{"connect-src", "http://127.0.0.1:43119"},
-}
 
 // cspRequestState defers nonce generation and policy assembly until either a
 // handler requests the nonce or an HTML/SVG response commits its headers.
@@ -353,10 +236,10 @@ func (w *cspResponseWriter) finalize(body []byte) {
 		nonce, err := w.state.ensureNonce(w.context)
 		if err != nil {
 			logging.LegacyPrintf("middleware.security_headers", "[SecurityHeaders] %v; using CSP without a nonce", err)
-			headers.Set("Content-Security-Policy", strings.ReplaceAll(finalPolicy, NonceTemplate, "'unsafe-inline'"))
+			headers.Set("Content-Security-Policy", strings.ReplaceAll(finalPolicy, httpconfig.NonceTemplate, "'unsafe-inline'"))
 			return
 		}
-		headers.Set("Content-Security-Policy", strings.ReplaceAll(finalPolicy, NonceTemplate, "'nonce-"+nonce+"'"))
+		headers.Set("Content-Security-Policy", strings.ReplaceAll(finalPolicy, httpconfig.NonceTemplate, "'nonce-"+nonce+"'"))
 	})
 }
 
@@ -381,16 +264,16 @@ func enhanceCSPPolicy(policy string) string {
 	// A policy already containing placeholder or nonce text supplies its own
 	// nonce-bearing syntax. Add the script placeholder only when both forms are
 	// absent.
-	if !strings.Contains(policy, NonceTemplate) && !strings.Contains(policy, "'nonce-") {
-		policy = addToDirective(policy, "script-src", NonceTemplate)
+	if !strings.Contains(policy, httpconfig.NonceTemplate) && !strings.Contains(policy, "'nonce-") {
+		policy = addToDirective(policy, "script-src", httpconfig.NonceTemplate)
 	}
 
 	// Custom policies can omit configured integration sources. Add each missing
 	// pair so default and supplemented policies advertise the same listed
 	// permissions.
-	for _, required := range requiredCSPDirectiveValues {
-		if !directiveHasValue(policy, required.directive, required.value) {
-			policy = addToDirective(policy, required.directive, required.value)
+	for _, required := range httpconfig.RequiredCSPDirectiveValues {
+		if !directiveHasValue(policy, required.Directive, required.Value) {
+			policy = addToDirective(policy, required.Directive, required.Value)
 		}
 	}
 

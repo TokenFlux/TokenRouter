@@ -202,7 +202,7 @@ func persistSecuritySecretCandidate(ctx context.Context, client *ent.Client, key
 		Exec(ctx); err != nil {
 		// Conflict-compatible execution can surface a no-row result. Continue to
 		// readback for that result while propagating other insertion failures immediately.
-		if !isSQLNoRowsError(err) {
+		if !postgresinfra.IsNoRows(err) {
 			return "", err
 		}
 	}
@@ -265,12 +265,8 @@ func isSecretNotFoundError(err error) bool {
 	if err == nil {
 		return false
 	}
-	return ent.IsNotFound(err) || isSQLNoRowsError(err)
+	return ent.IsNotFound(err) || postgresinfra.IsNoRows(err)
 }
-
-// isSQLNoRowsError delegates wrapped SQL and textual no-row recognition to
-// PostgreSQL compatibility handling.
-func isSQLNoRowsError(err error) bool { return postgresinfra.IsNoRows(err) }
 
 // generateHexSecret encodes a requested raw-byte buffer as lowercase
 // hexadecimal after calling the random reader. Nonpositive lengths select

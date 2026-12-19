@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	settingvalues "github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
@@ -17,7 +18,7 @@ import (
 // AdminReadSettings is the Ops portion of an administrator settings response.
 type AdminReadSettings struct {
 	// OpenAIQuotaAutoPauseSettings contains normalized provider quota thresholds.
-	OpenAIQuotaAutoPauseSettings OpsOpenAIProviderQuotaAutoPauseSettings
+	OpenAIQuotaAutoPauseSettings providercore.QuotaAutoPauseSettings
 	// OpsMetricsIntervalSeconds is the interval between metrics samples, in
 	// seconds.
 	OpsMetricsIntervalSeconds int

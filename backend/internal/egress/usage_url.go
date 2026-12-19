@@ -4,6 +4,8 @@ import (
 	"errors"
 	"net/url"
 	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/egress/urlpolicy"
 )
 
 // usage_url.go validates usage endpoint base URLs and selects their configured
@@ -47,12 +49,12 @@ func (p UsageURLPolicy) Validate(raw string) (string, error) {
 		return "", err
 	}
 	if !p.Configured {
-		return ValidateHTTPSURL(raw, ValidationOptions{AllowPrivate: false})
+		return urlpolicy.ValidateHTTPSURL(raw, urlpolicy.ValidationOptions{AllowPrivate: false})
 	}
 	if !p.Enabled {
-		return ValidateURLFormat(raw, p.AllowInsecureHTTP)
+		return urlpolicy.ValidateURLFormat(raw, p.AllowInsecureHTTP)
 	}
-	return ValidateHTTPSURL(raw, ValidationOptions{AllowedHosts: p.UpstreamHosts, RequireAllowlist: true, AllowPrivate: p.AllowPrivateHosts})
+	return urlpolicy.ValidateHTTPSURL(raw, urlpolicy.ValidationOptions{AllowedHosts: p.UpstreamHosts, RequireAllowlist: true, AllowPrivate: p.AllowPrivateHosts})
 }
 
 // ValidateUsageBaseURLFormat checks HTTP/HTTPS base URL structure and rejects

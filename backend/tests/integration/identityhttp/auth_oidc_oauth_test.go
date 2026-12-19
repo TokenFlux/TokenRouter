@@ -27,6 +27,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	identitycore "github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/identity/authconfig"
 	identityhttp "github.com/TokenFlux/TokenRouter/internal/identity/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
@@ -82,7 +83,7 @@ func buildRSAJWK(kid string, pub *rsa.PublicKey) provider.OidcJWK {
 // target, nonce and verifier cookies, browser state, bind intent and signed
 // user identity.
 func TestOIDCOAuthBindStartRedirectsAndSetsBindCookies(t *testing.T) {
-	handler := newOIDCOAuthTestHandler(t, false, config.OIDCConnectConfig{
+	handler := newOIDCOAuthTestHandler(t, false, authconfig.OIDCConnectConfig{
 		Enabled:              true,
 		ClientID:             "oidc-client",
 		ClientSecret:         "oidc-secret",
@@ -138,7 +139,7 @@ func TestOIDCOAuthBindStartRedirectsAndSetsBindCookies(t *testing.T) {
 // mechanisms before start. Its authorize redirect and cookies omit the PKCE
 // challenge/verifier and nonce while still returning HTTP 302.
 func TestOIDCOAuthStartOmitsPKCEAndNonceWhenDisabled(t *testing.T) {
-	handler := newOIDCOAuthTestHandler(t, false, config.OIDCConnectConfig{
+	handler := newOIDCOAuthTestHandler(t, false, authconfig.OIDCConnectConfig{
 		Enabled:              true,
 		ClientID:             "oidc-client",
 		ClientSecret:         "oidc-secret",
@@ -193,7 +194,7 @@ func TestOIDCOAuthCallbackAllowsOptionalPKCEAndIDTokenValidation(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	handler, client := newOIDCOauthHTTPFixtureAndClient(t, false, config.OIDCConnectConfig{
+	handler, client := newOIDCOauthHTTPFixtureAndClient(t, false, authconfig.OIDCConnectConfig{
 		Enabled:              true,
 		ClientID:             "oidc-client",
 		ClientSecret:         "oidc-secret",
@@ -1216,7 +1217,7 @@ func TestTryOIDCVerifiedEmailFastPathSkippedWhenForceEmailEnabled(t *testing.T) 
 // newOIDCOAuthTestHandler returns the OIDC handler built with oauthCfg from a
 // shared SQLite fixture. Static handler configuration is selected by clearing
 // settingSvc; the underlying pool cleanup is registered on t.
-func newOIDCOAuthTestHandler(t *testing.T, invitationEnabled bool, oauthCfg config.OIDCConnectConfig) *authHTTPFixture {
+func newOIDCOAuthTestHandler(t *testing.T, invitationEnabled bool, oauthCfg authconfig.OIDCConnectConfig) *authHTTPFixture {
 	t.Helper()
 	handler, _ := newOIDCOauthHTTPFixtureAndClient(t, invitationEnabled, oauthCfg)
 	return handler
@@ -1226,7 +1227,7 @@ func newOIDCOAuthTestHandler(t *testing.T, invitationEnabled bool, oauthCfg conf
 // handler config with oauthCfg and the test JWT values, and rebuilds handlers.
 // The authentication service retains its construction dependencies; callers
 // receive the shared SQLite client for assertions.
-func newOIDCOauthHTTPFixtureAndClient(t *testing.T, invitationEnabled bool, oauthCfg config.OIDCConnectConfig) (*authHTTPFixture, *dbent.Client) {
+func newOIDCOauthHTTPFixtureAndClient(t *testing.T, invitationEnabled bool, oauthCfg authconfig.OIDCConnectConfig) (*authHTTPFixture, *dbent.Client) {
 	t.Helper()
 	handler, client := newOAuthPendingFlowTestHandler(t, invitationEnabled)
 	handler.settingSvc = nil
@@ -1249,7 +1250,7 @@ func newOIDCOauthHTTPFixtureAndClient(t *testing.T, invitationEnabled bool, oaut
 func newOIDCOauthHTTPFixtureAndClientWithSettings(
 	t *testing.T,
 	invitationEnabled bool,
-	oauthCfg config.OIDCConnectConfig,
+	oauthCfg authconfig.OIDCConnectConfig,
 	settingValues map[string]string,
 ) (*authHTTPFixture, *dbent.Client) {
 	t.Helper()
@@ -1300,7 +1301,7 @@ func newOIDCOauthHTTPFixtureAndClientWithSettings(
 // stores it in the token response, and returns the endpoint configuration.
 // Callers send requests after return so token and key discovery describe the
 // same completed fixture.
-func newOIDCTestProvider(t *testing.T, fixture oidcProviderFixture) (config.OIDCConnectConfig, func()) {
+func newOIDCTestProvider(t *testing.T, fixture oidcProviderFixture) (authconfig.OIDCConnectConfig, func()) {
 	t.Helper()
 
 	// Generate a 2048-bit signing key for local RS256 validation.
@@ -1364,7 +1365,7 @@ func newOIDCTestProvider(t *testing.T, fixture oidcProviderFixture) (config.OIDC
 	tokenResponse.IDToken, err = token.SignedString(privateKey)
 	require.NoError(t, err)
 
-	cfg := config.OIDCConnectConfig{
+	cfg := authconfig.OIDCConnectConfig{
 		Enabled:              true,
 		ProviderName:         "Test OIDC",
 		ClientID:             "oidc-client",

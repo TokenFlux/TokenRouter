@@ -57,10 +57,3 @@ func RequestOrigin(trusted []string) gin.HandlerFunc {
 		c.Next()
 	}
 }
-
-// GetRequestOrigin returns the captured origin or the direct request origin.
-// The fallback never consumes forwarded headers, allowing isolated handlers and
-// tests to operate safely without the router's origin-capturing middleware.
-func GetRequestOrigin(c *gin.Context) string {
-	return httpx.GetRequestOrigin(c)
-}

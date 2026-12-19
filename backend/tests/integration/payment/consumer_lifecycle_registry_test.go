@@ -11,10 +11,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
+	"github.com/TokenFlux/TokenRouter/internal/infra/lease"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 	paymentpostgres "github.com/TokenFlux/TokenRouter/internal/payment/postgres"
 	paymenttestkit "github.com/TokenFlux/TokenRouter/internal/payment/testkit"
-	"github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
 // Payment expiry admits one managed run and needs cancellation to reach a
@@ -106,7 +106,10 @@ func (l *paymentLeader) ReleaseLeaderLock(context.Context, string, string) error
 func TestPaymentExpiryRepeatedStart(t *testing.T) {
 	l := &paymentLeader{entered: make(chan struct{}, 4)}
 	s := payment.NewOrderExpiry(paymenttestkit.Lifecycle(nil, nil, nil, nil, nil, false), time.Hour, payment.ExpiryRuntime{Acquire: func(ctx context.Context) (func(), bool) {
-		return provider.AcquireSingletonLease(ctx, l, nil, payment.OrderExpiryLeaderKey, "fixture", payment.OrderExpiryLeaderTTL)
+		return lease.AcquireSingletonLease(ctx, payment.OrderExpiryLeaderKey, "fixture", payment.OrderExpiryLeaderTTL, lease.Options{
+			Leader: l,
+			Policy: lease.FailOpen,
+		})
 	}})
 	s.Start(context.Background())
 	<-l.entered
@@ -125,7 +128,10 @@ func TestPaymentExpiryRepeatedStart(t *testing.T) {
 func TestPaymentExpiryStartAfterStop(t *testing.T) {
 	l := &paymentLeader{entered: make(chan struct{}, 4)}
 	s := payment.NewOrderExpiry(paymenttestkit.Lifecycle(nil, nil, nil, nil, nil, false), time.Hour, payment.ExpiryRuntime{Acquire: func(ctx context.Context) (func(), bool) {
-		return provider.AcquireSingletonLease(ctx, l, nil, payment.OrderExpiryLeaderKey, "fixture", payment.OrderExpiryLeaderTTL)
+		return lease.AcquireSingletonLease(ctx, payment.OrderExpiryLeaderKey, "fixture", payment.OrderExpiryLeaderTTL, lease.Options{
+			Leader: l,
+			Policy: lease.FailOpen,
+		})
 	}})
 	require.NoError(t, s.StopContext(context.Background()))
 	s.Start(context.Background())

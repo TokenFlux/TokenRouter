@@ -14,6 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/lease"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/notification/contract"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 )
 
 // scheduled_report_service.go schedules operational email reports and builds
@@ -316,7 +317,7 @@ func (s *OpsScheduledReportService) runOnce() {
 
 	// Bound the scheduler status with the job's UTF-8 byte cap; its
 	// attempts count can include suppressed delivery failures.
-	result := truncateString(fmt.Sprintf("reports=%d due=%d send_attempts=%d", reportsTotal, reportsDue, sentAttempts), 2048)
+	result := logredact.TruncateUTF8(fmt.Sprintf("reports=%d due=%d send_attempts=%d", reportsTotal, reportsDue, sentAttempts), 2048)
 	s.recordHeartbeatSuccess(runAt, time.Since(startedAt), result)
 }
 
@@ -979,7 +980,7 @@ func buildOpsErrorDigestEmailHTML(title string, start, end time.Time, list *OpsE
 			htmlEscape(item.CreatedAt.UTC().Format(time.RFC3339)),
 			htmlEscape(item.Platform),
 			item.StatusCode,
-			htmlEscape(truncateString(item.Message, 180)),
+			htmlEscape(logredact.TruncateUTF8(item.Message, 180)),
 		)
 	}
 	if rows == "" {
@@ -1141,7 +1142,7 @@ func (s *OpsScheduledReportService) recordHeartbeatSuccess(runAt time.Time, dura
 		msg = "ok"
 	}
 	// Keep job diagnostics within the scheduler's byte cap.
-	msg = truncateString(msg, 2048)
+	msg = logredact.TruncateUTF8(msg, 2048)
 	// Write job status under the detached timeout and ignore storage
 	// failure, so heartbeat persistence cannot undo prior report markers or
 	// mail attempts.
@@ -1167,7 +1168,7 @@ func (s *OpsScheduledReportService) recordHeartbeatError(runAt time.Time, durati
 	// column; submillisecond information is discarded.
 	durMs := duration.Milliseconds()
 	// Keep job diagnostics within the scheduler's byte cap.
-	msg := truncateString(err.Error(), 2048)
+	msg := logredact.TruncateUTF8(err.Error(), 2048)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	// Write job status under the detached timeout and ignore storage

@@ -217,7 +217,7 @@ type OpsAdvancedSettings struct {
 	// operational data cleanup settings
 	DataRetention OpsDataRetentionSettings `json:"data_retention"`
 	// provider quota threshold defaults
-	OpenAIProviderQuotaAutoPause OpsOpenAIProviderQuotaAutoPauseSettings `json:"openai_provider_quota_auto_pause"`
+	OpenAIProviderQuotaAutoPause providercore.QuotaAutoPauseSettings `json:"openai_provider_quota_auto_pause"`
 	// IgnoreCountTokensErrors suppresses capture when the request path contains
 	// /count_tokens. The gateway capture helper applies this flag to every
 	// matching error path, including errors beyond the expected probe responses.
@@ -252,10 +252,6 @@ type OpsAdvancedSettings struct {
 	// seconds between dashboard refreshes
 	AutoRefreshIntervalSec int `json:"auto_refresh_interval_seconds"`
 }
-
-// OpsOpenAIProviderQuotaAutoPauseSettings aliases the provider-owned default
-// thresholds for quota auto-pause.
-type OpsOpenAIProviderQuotaAutoPauseSettings = providercore.QuotaAutoPauseSettings
 
 // OpsDataRetentionSettings supplies stored cleanup scheduling, pacing, and
 // retention overrides.

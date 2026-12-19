@@ -30,13 +30,8 @@ import (
 // operations; the adapter borrows the SQL pool for both cleanup statements and
 // advisory locking.
 
-// These cleanup defaults govern per-statement context budgets and nonpositive
-// batch settings delegated from the domain retention plan.
-const (
-	opsCleanupBatchTimeout      = 15 * time.Second                // per-statement context lifetime
-	opsCleanupDefaultBatchSize  = ops.OpsCleanupDefaultBatchSize  // domain default row batch limit
-	opsCleanupDefaultBatchPause = ops.OpsCleanupDefaultBatchPause // domain default full-batch delay
-)
+// opsCleanupBatchTimeout governs the per-statement context budget for cleanup deletes.
+const opsCleanupBatchTimeout = 15 * time.Second
 
 // CleanupStore borrows SQL storage for independently committed retention work
 // and maintenance locking.
@@ -99,10 +94,10 @@ func deleteOldRowsByCTID(
 		return result, nil
 	}
 	if batchSize <= 0 {
-		batchSize = opsCleanupDefaultBatchSize
+		batchSize = ops.OpsCleanupDefaultBatchSize
 	}
 	if batchPause <= 0 {
-		batchPause = opsCleanupDefaultBatchPause
+		batchPause = ops.OpsCleanupDefaultBatchPause
 	}
 
 	// Build the cutoff comparison from trusted identifiers, casting the bound

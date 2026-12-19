@@ -1,4 +1,4 @@
-package egress
+package urlpolicy
 
 import "testing"
 
@@ -55,7 +55,7 @@ func TestValidateURLFormat(t *testing.T) {
 
 // TestValidateHTTPURL combines scheme permission, empty required allowlists,
 // exact/wildcard host patterns, and localhost input. It checks the observed
-// acceptance and rejection decisions through the egress forwarding helper.
+// acceptance and rejection decisions of ValidateHTTPURL.
 func TestValidateHTTPURL(t *testing.T) {
 	if _, err := ValidateHTTPURL("http://example.com", false, ValidationOptions{}); err == nil {
 		t.Fatalf("expected http to fail when allow_insecure_http is false")

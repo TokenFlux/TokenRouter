@@ -22,10 +22,6 @@ import (
 // configuration or path existence before startup; local absence skips the
 // test, while CI or strict verification treats it as failure.
 
-// redisImageTag pins the Redis container image used by these integration
-// fixtures so their rate-limit script checks run against the selected server.
-const redisImageTag = "redis:8.4-alpine"
-
 // startRedis launches the selected Redis container, resolves its address, and
 // returns a pinged client. Test cleanup closes the client before terminating
 // any created container with a fresh thirty-second context. The supplied
@@ -34,7 +30,7 @@ func startRedis(t *testing.T, ctx context.Context) *redis.Client {
 	t.Helper()
 	ensureDockerAvailable(t)
 
-	redisContainer, err := rediscontainer.Run(ctx, redisImageTag)
+	redisContainer, err := rediscontainer.Run(ctx, rediscontainer.DefaultImage)
 	// Register any created container before startup errors can stop this test.
 	// Later client cleanups run first because testing reverses registration order.
 	if redisContainer != nil {

@@ -294,7 +294,7 @@ func (h *DashboardHandler) GetUsageTrend(c *gin.Context) {
 		response.Error(c, 500, "Failed to get usage trend")
 		return
 	}
-	c.Header("X-Snapshot-Cache", cacheStatusValue(hit))
+	c.Header(response.HeaderSnapshotCache, cacheStatusValue(hit))
 
 	response.Success(c, gin.H{
 		"trend":      trend,
@@ -399,7 +399,7 @@ func (h *DashboardHandler) GetModelStats(c *gin.Context) {
 		response.Error(c, 500, "Failed to get model statistics")
 		return
 	}
-	c.Header("X-Snapshot-Cache", cacheStatusValue(hit))
+	c.Header(response.HeaderSnapshotCache, cacheStatusValue(hit))
 
 	response.Success(c, gin.H{
 		"models":     stats,
@@ -494,7 +494,7 @@ func (h *DashboardHandler) GetGroupStats(c *gin.Context) {
 		response.Error(c, 500, "Failed to get group statistics")
 		return
 	}
-	c.Header("X-Snapshot-Cache", cacheStatusValue(hit))
+	c.Header(response.HeaderSnapshotCache, cacheStatusValue(hit))
 
 	response.Success(c, gin.H{
 		"groups":     stats,
@@ -523,7 +523,7 @@ func (h *DashboardHandler) GetAPIKeyUsageTrend(c *gin.Context) {
 		response.Error(c, 500, "Failed to get API key usage trend")
 		return
 	}
-	c.Header("X-Snapshot-Cache", cacheStatusValue(hit))
+	c.Header(response.HeaderSnapshotCache, cacheStatusValue(hit))
 
 	response.Success(c, gin.H{
 		"trend":      trend,
@@ -553,7 +553,7 @@ func (h *DashboardHandler) GetUserUsageTrend(c *gin.Context) {
 		response.Error(c, 500, "Failed to get user usage trend")
 		return
 	}
-	c.Header("X-Snapshot-Cache", cacheStatusValue(hit))
+	c.Header(response.HeaderSnapshotCache, cacheStatusValue(hit))
 
 	response.Success(c, gin.H{
 		"trend":      trend,
@@ -603,7 +603,7 @@ func (h *DashboardHandler) GetUserSpendingRanking(c *gin.Context) {
 		// DST shifts can move this label away from the final included calendar date.
 		"end_date": endTime.Add(-24 * time.Hour).Format("2006-01-02"),
 	}
-	c.Header("X-Snapshot-Cache", cacheStatusValue(hit))
+	c.Header(response.HeaderSnapshotCache, cacheStatusValue(hit))
 	response.Success(c, payload)
 }
 
@@ -632,7 +632,7 @@ func (h *DashboardHandler) GetBatchUsersUsage(c *gin.Context) {
 	}
 
 	payload := gin.H{"stats": stats}
-	c.Header("X-Snapshot-Cache", cacheStatusValue(hit))
+	c.Header(response.HeaderSnapshotCache, cacheStatusValue(hit))
 	response.Success(c, payload)
 }
 
@@ -659,7 +659,7 @@ func (h *DashboardHandler) GetBatchAPIKeysUsage(c *gin.Context) {
 	}
 
 	payload := gin.H{"stats": stats}
-	c.Header("X-Snapshot-Cache", cacheStatusValue(hit))
+	c.Header(response.HeaderSnapshotCache, cacheStatusValue(hit))
 	response.Success(c, payload)
 }
 

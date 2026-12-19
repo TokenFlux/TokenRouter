@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/egress/urlpolicy"
 )
 
 // monitor_hosts.go validates periodic monitor endpoints against official-host
@@ -67,7 +69,7 @@ func (p MonitorHostPolicy) Validate(raw string, official func(string) bool) erro
 	if !p.Enabled {
 		return errors.New("CN_USAGE_MONITOR_CUSTOM_HOST_NOT_ALLOWLISTED")
 	}
-	_, err = ValidateHTTPURL(raw, p.AllowInsecureHTTP, ValidationOptions{AllowedHosts: p.AllowedHosts, RequireAllowlist: true, AllowPrivate: p.AllowPrivate})
+	_, err = urlpolicy.ValidateHTTPURL(raw, p.AllowInsecureHTTP, urlpolicy.ValidationOptions{AllowedHosts: p.AllowedHosts, RequireAllowlist: true, AllowPrivate: p.AllowPrivate})
 	if err != nil {
 		return fmt.Errorf("CN_USAGE_MONITOR_CUSTOM_HOST_NOT_ALLOWLISTED: %w", err)
 	}

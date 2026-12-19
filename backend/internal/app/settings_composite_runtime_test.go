@@ -27,6 +27,7 @@ import (
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/identity/authconfig"
 	"github.com/TokenFlux/TokenRouter/internal/identity/contact"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/notification"
@@ -980,7 +981,7 @@ func TestSettingHandler_UpdateSettings_DoesNotSolidifyImplicitOIDCSecurityDefaul
 	}
 	options, _ := newCompositeSettingsHTTPFixture(repo, &config.Config{
 		UserDefaults: config.UserDefaultsConfig{Concurrency: 5},
-		Auth: config.AuthConfig{OAuth: config.OAuthProvidersConfig{OIDC: config.OIDCConnectConfig{
+		Auth: config.AuthConfig{OAuth: config.OAuthProvidersConfig{OIDC: authconfig.OIDCConnectConfig{
 			Enabled:             true,
 			ProviderName:        "OIDC",
 			ClientID:            "oidc-client",

@@ -88,7 +88,7 @@ func ValidateTransferProxy(item TransferProxy) error {
 	}
 	if item.Status != "" {
 		normalizedStatus := NormalizeTransferProxyStatus(item.Status)
-		if normalizedStatus != StatusActive && normalizedStatus != "inactive" {
+		if normalizedStatus != StatusActive && normalizedStatus != StatusInactive {
 			return fmt.Errorf("proxy status is invalid: %s", item.Status)
 		}
 	}
@@ -116,12 +116,12 @@ func NormalizeTransferProxyStatus(status string) string {
 		return ""
 	case StatusActive:
 		return StatusActive
-	case "inactive", "disabled":
-		return "inactive"
-	case "expired":
+	case StatusInactive, "disabled":
+		return StatusInactive
+	case StatusExpired:
 		// Import expired records as inactive. The expiry sweep selects active
 		// records only, so restored expired items do not immediately trigger provider reassignment.
-		return "inactive"
+		return StatusInactive
 	default:
 		return normalized
 	}

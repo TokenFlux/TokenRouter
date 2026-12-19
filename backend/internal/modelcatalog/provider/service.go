@@ -15,7 +15,7 @@ import (
 	"time"
 
 	purepricing "github.com/TokenFlux/TokenRouter/internal/billing/pricing"
-	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/egress/urlpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 )
@@ -460,13 +460,13 @@ func warnDroppedLongContextLadders(old, next map[string]*purepricing.CatalogMode
 // pricing URL context.
 func (s *Service) validateCatalogURL(raw string) (string, error) {
 	if (s.options != nil) && !s.currentOptions().URLAllowlistEnabled {
-		normalized, err := egress.ValidateURLFormat(raw, s.currentOptions().AllowInsecureHTTP)
+		normalized, err := urlpolicy.ValidateURLFormat(raw, s.currentOptions().AllowInsecureHTTP)
 		if err != nil {
 			return "", fmt.Errorf("invalid pricing url: %w", err)
 		}
 		return normalized, nil
 	}
-	normalized, err := egress.ValidateHTTPSURL(raw, egress.ValidationOptions{
+	normalized, err := urlpolicy.ValidateHTTPSURL(raw, urlpolicy.ValidationOptions{
 		AllowedHosts:     s.currentOptions().PricingHosts,
 		RequireAllowlist: true,
 		AllowPrivate:     s.currentOptions().AllowPrivateHosts,

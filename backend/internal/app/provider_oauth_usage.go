@@ -17,7 +17,7 @@ import (
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
-	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
+	"github.com/TokenFlux/TokenRouter/internal/infra/lease"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
@@ -44,7 +44,7 @@ import (
 // instance-specific singleton coordination. Nil cfg starts from its half-unit
 // balance threshold input; configured intervals and budgets are converted to
 // durations, and SQL advisory acquisition is attached only when db is present.
-func provideUsageMonitor(store *providerpostgres.ProviderStore, queries *provider.UpstreamUsageService, cfg *config.Config, leader provider.LeaderLocker, db *sql.DB) *provider.UsageMonitor {
+func provideUsageMonitor(store *providerpostgres.ProviderStore, queries *provider.UpstreamUsageService, cfg *config.Config, leader lease.LeaderLocker, db *sql.DB) *provider.UsageMonitor {
 	// The default reported-balance cutoff gates usage monitor temporary provider pauses.
 	options := provider.UsageMonitorOptions{Now: time.Now, InstanceID: uuid.NewString(), BalanceThreshold: 0.5, Leader: leader, Warn: slog.Warn, Debug: slog.Debug}
 	if cfg != nil {
@@ -60,11 +60,7 @@ func provideUsageMonitor(store *providerpostgres.ProviderStore, queries *provide
 		h := cfg.Security.URLAllowlist
 		options.HostPolicy = egress.MonitorHostPolicy{Enabled: h.Enabled, AllowInsecureHTTP: h.AllowInsecureHTTP, AllowPrivate: h.AllowPrivateHosts, AllowedHosts: h.UpstreamHosts}
 	}
-	if db != nil {
-		options.Advisory = func(ctx context.Context, key string) (func(), bool) {
-			return postgresinfra.TryAcquireDBAdvisoryLock(ctx, db, postgresinfra.HashAdvisoryLockID(key))
-		}
-	}
+	options.Advisory = databaseAdvisoryLease(db)
 	return provider.NewUsageMonitor(store, queries, options)
 }
 
@@ -203,21 +199,16 @@ func geminiQuotaLocation() *time.Location {
 // and optional upstream execution. It supplies one instance identity and
 // singleton lease callback, adding SQL advisory capability when available; the
 // service owns its query and periodic lifetime.
-func provideOllamaUsage(store *providerpostgres.ProviderStore, upstream httpclient.UpstreamTransport, settings *provider.RuntimeSettings, cipher identity.SecretEncryptor, cfg *config.Config, leader provider.LeaderLocker, db *sql.DB) *provider.OllamaCloudUsageService {
+func provideOllamaUsage(store *providerpostgres.ProviderStore, upstream httpclient.UpstreamTransport, settings *provider.RuntimeSettings, cipher identity.SecretEncryptor, cfg *config.Config, leader lease.LeaderLocker, db *sql.DB) *provider.OllamaCloudUsageService {
 	var do func(*http.Request, string, int64, int) (*http.Response, error)
 	if upstream != nil {
 		do = upstream.Do
 	}
-	var advisory func(context.Context, string) (func(), bool)
-	if db != nil {
-		advisory = func(ctx context.Context, key string) (func(), bool) {
-			return postgresinfra.TryAcquireDBAdvisoryLock(ctx, db, postgresinfra.HashAdvisoryLockID(key))
-		}
-	}
+	leaseOpts := singletonLeaseOptions(leader, db)
 	options := provider.OllamaUsageOptions{EncryptionKeyConfigured: cfg != nil && cfg.Security.SecretEncryptionKeyConfigured, Now: time.Now, Jitter: rand.Int64N, InstanceID: uuid.NewString(), Fetch: provideradapter.OllamaUsageFetcher(do), Log: func(format string, args ...any) {
 		logging.LegacyPrintf("service.ollama_cloud_usage", format, args...)
 	}, Lease: func(ctx context.Context, key, owner string, ttl time.Duration) (func(), bool) {
-		return provider.AcquireSingletonLease(ctx, leader, advisory, key, owner, ttl)
+		return lease.AcquireSingletonLease(ctx, key, owner, ttl, leaseOpts)
 	}}
 	return provider.NewOllamaCloudUsageService(store, settings, cipher, options)
 }

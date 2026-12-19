@@ -8,9 +8,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	identitydto "github.com/TokenFlux/TokenRouter/internal/identity/httpapi/dto"
-	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
+	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/site/content"
 )
 
@@ -262,40 +262,40 @@ type SystemSettings struct {
 	// AdvancedScheduler fields expose configured text beside the separate
 	// AdvancedSchedulerEffective values returned by the scheduler reader. These
 	// values describe parameter selection; groups choose their own scheduler type.
-	AdvancedSchedulerPriorityMode                    string                                      `json:"advanced_scheduler_priority_mode"`                      // configured priority pool strategy
-	AdvancedSchedulerStickyWeightedEnabled           bool                                        `json:"advanced_scheduler_sticky_weighted_enabled"`            // sticky result weighting switch
-	AdvancedSchedulerSubscriptionPriorityEnabled     bool                                        `json:"advanced_scheduler_subscription_priority_enabled"`      // subscription priority preference switch
-	AdvancedSchedulerEWMAErrorRateAlpha              string                                      `json:"advanced_scheduler_ewma_error_rate_alpha"`              // configured error-rate smoothing coefficient
-	AdvancedSchedulerEWMATTFTAlpha                   string                                      `json:"advanced_scheduler_ewma_ttft_alpha"`                    // configured TTFT smoothing coefficient
-	AdvancedSchedulerStickyEscapeEnabled             bool                                        `json:"advanced_scheduler_sticky_escape_enabled"`              // configured sticky escape enablement
-	AdvancedSchedulerStickyEscapeTTFTMs              string                                      `json:"advanced_scheduler_sticky_escape_ttft_ms"`              // configured TTFT escape milliseconds
-	AdvancedSchedulerStickyEscapeErrorRate           string                                      `json:"advanced_scheduler_sticky_escape_error_rate"`           // configured error-rate escape threshold
-	AdvancedSchedulerLBTopK                          string                                      `json:"advanced_scheduler_lb_top_k"`                           // configured load-balanced candidate count
-	AdvancedSchedulerWeightPriority                  string                                      `json:"advanced_scheduler_weight_priority"`                    // configured provider priority score weight
-	AdvancedSchedulerWeightLoad                      string                                      `json:"advanced_scheduler_weight_load"`                        // configured provider load score weight
-	AdvancedSchedulerWeightQueue                     string                                      `json:"advanced_scheduler_weight_queue"`                       // configured wait queue score weight
-	AdvancedSchedulerWeightErrorRate                 string                                      `json:"advanced_scheduler_weight_error_rate"`                  // configured observed error rate score weight
-	AdvancedSchedulerWeightTTFT                      string                                      `json:"advanced_scheduler_weight_ttft"`                        // configured observed first-token time score weight
-	AdvancedSchedulerWeightReset                     string                                      `json:"advanced_scheduler_weight_reset"`                       // configured quota reset score weight
-	AdvancedSchedulerWeightQuotaHeadroom             string                                      `json:"advanced_scheduler_weight_quota_headroom"`              // configured remaining quota score weight
-	AdvancedSchedulerWeightPreviousResponse          string                                      `json:"advanced_scheduler_weight_previous_response"`           // configured previous response affinity score weight
-	AdvancedSchedulerWeightSessionSticky             string                                      `json:"advanced_scheduler_weight_session_sticky"`              // configured session affinity score weight
-	AdvancedSchedulerEffectiveLBTopK                 string                                      `json:"advanced_scheduler_effective_lb_top_k"`                 // resolved load-balanced candidate count
-	AdvancedSchedulerEffectiveWeightPriority         string                                      `json:"advanced_scheduler_effective_weight_priority"`          // resolved provider priority score weight
-	AdvancedSchedulerEffectiveWeightLoad             string                                      `json:"advanced_scheduler_effective_weight_load"`              // resolved provider load score weight
-	AdvancedSchedulerEffectiveWeightQueue            string                                      `json:"advanced_scheduler_effective_weight_queue"`             // resolved wait queue score weight
-	AdvancedSchedulerEffectiveWeightErrorRate        string                                      `json:"advanced_scheduler_effective_weight_error_rate"`        // resolved observed error rate score weight
-	AdvancedSchedulerEffectiveWeightTTFT             string                                      `json:"advanced_scheduler_effective_weight_ttft"`              // resolved observed first-token time score weight
-	AdvancedSchedulerEffectiveWeightReset            string                                      `json:"advanced_scheduler_effective_weight_reset"`             // resolved quota reset score weight
-	AdvancedSchedulerEffectiveWeightQuotaHeadroom    string                                      `json:"advanced_scheduler_effective_weight_quota_headroom"`    // resolved remaining quota score weight
-	AdvancedSchedulerEffectiveWeightPreviousResponse string                                      `json:"advanced_scheduler_effective_weight_previous_response"` // resolved previous response affinity score weight
-	AdvancedSchedulerEffectiveWeightSessionSticky    string                                      `json:"advanced_scheduler_effective_weight_session_sticky"`    // resolved session affinity score weight
-	AdvancedSchedulerEffectiveEWMAErrorRateAlpha     string                                      `json:"advanced_scheduler_effective_ewma_error_rate_alpha"`    // resolved error-rate smoothing coefficient
-	AdvancedSchedulerEffectiveEWMATTFTAlpha          string                                      `json:"advanced_scheduler_effective_ewma_ttft_alpha"`          // resolved TTFT smoothing coefficient
-	AdvancedSchedulerEffectiveStickyEscapeEnabled    bool                                        `json:"advanced_scheduler_effective_sticky_escape_enabled"`    // resolved sticky escape enablement
-	AdvancedSchedulerEffectiveStickyEscapeTTFTMs     string                                      `json:"advanced_scheduler_effective_sticky_escape_ttft_ms"`    // resolved TTFT escape milliseconds
-	AdvancedSchedulerEffectiveStickyEscapeErrorRate  string                                      `json:"advanced_scheduler_effective_sticky_escape_error_rate"` // resolved error-rate escape threshold
-	OpenAIQuotaAutoPauseSettings                     ops.OpsOpenAIProviderQuotaAutoPauseSettings `json:"openai_provider_quota_auto_pause"`                      // global OpenAI quota pause thresholds
+	AdvancedSchedulerPriorityMode                    string                              `json:"advanced_scheduler_priority_mode"`                      // configured priority pool strategy
+	AdvancedSchedulerStickyWeightedEnabled           bool                                `json:"advanced_scheduler_sticky_weighted_enabled"`            // sticky result weighting switch
+	AdvancedSchedulerSubscriptionPriorityEnabled     bool                                `json:"advanced_scheduler_subscription_priority_enabled"`      // subscription priority preference switch
+	AdvancedSchedulerEWMAErrorRateAlpha              string                              `json:"advanced_scheduler_ewma_error_rate_alpha"`              // configured error-rate smoothing coefficient
+	AdvancedSchedulerEWMATTFTAlpha                   string                              `json:"advanced_scheduler_ewma_ttft_alpha"`                    // configured TTFT smoothing coefficient
+	AdvancedSchedulerStickyEscapeEnabled             bool                                `json:"advanced_scheduler_sticky_escape_enabled"`              // configured sticky escape enablement
+	AdvancedSchedulerStickyEscapeTTFTMs              string                              `json:"advanced_scheduler_sticky_escape_ttft_ms"`              // configured TTFT escape milliseconds
+	AdvancedSchedulerStickyEscapeErrorRate           string                              `json:"advanced_scheduler_sticky_escape_error_rate"`           // configured error-rate escape threshold
+	AdvancedSchedulerLBTopK                          string                              `json:"advanced_scheduler_lb_top_k"`                           // configured load-balanced candidate count
+	AdvancedSchedulerWeightPriority                  string                              `json:"advanced_scheduler_weight_priority"`                    // configured provider priority score weight
+	AdvancedSchedulerWeightLoad                      string                              `json:"advanced_scheduler_weight_load"`                        // configured provider load score weight
+	AdvancedSchedulerWeightQueue                     string                              `json:"advanced_scheduler_weight_queue"`                       // configured wait queue score weight
+	AdvancedSchedulerWeightErrorRate                 string                              `json:"advanced_scheduler_weight_error_rate"`                  // configured observed error rate score weight
+	AdvancedSchedulerWeightTTFT                      string                              `json:"advanced_scheduler_weight_ttft"`                        // configured observed first-token time score weight
+	AdvancedSchedulerWeightReset                     string                              `json:"advanced_scheduler_weight_reset"`                       // configured quota reset score weight
+	AdvancedSchedulerWeightQuotaHeadroom             string                              `json:"advanced_scheduler_weight_quota_headroom"`              // configured remaining quota score weight
+	AdvancedSchedulerWeightPreviousResponse          string                              `json:"advanced_scheduler_weight_previous_response"`           // configured previous response affinity score weight
+	AdvancedSchedulerWeightSessionSticky             string                              `json:"advanced_scheduler_weight_session_sticky"`              // configured session affinity score weight
+	AdvancedSchedulerEffectiveLBTopK                 string                              `json:"advanced_scheduler_effective_lb_top_k"`                 // resolved load-balanced candidate count
+	AdvancedSchedulerEffectiveWeightPriority         string                              `json:"advanced_scheduler_effective_weight_priority"`          // resolved provider priority score weight
+	AdvancedSchedulerEffectiveWeightLoad             string                              `json:"advanced_scheduler_effective_weight_load"`              // resolved provider load score weight
+	AdvancedSchedulerEffectiveWeightQueue            string                              `json:"advanced_scheduler_effective_weight_queue"`             // resolved wait queue score weight
+	AdvancedSchedulerEffectiveWeightErrorRate        string                              `json:"advanced_scheduler_effective_weight_error_rate"`        // resolved observed error rate score weight
+	AdvancedSchedulerEffectiveWeightTTFT             string                              `json:"advanced_scheduler_effective_weight_ttft"`              // resolved observed first-token time score weight
+	AdvancedSchedulerEffectiveWeightReset            string                              `json:"advanced_scheduler_effective_weight_reset"`             // resolved quota reset score weight
+	AdvancedSchedulerEffectiveWeightQuotaHeadroom    string                              `json:"advanced_scheduler_effective_weight_quota_headroom"`    // resolved remaining quota score weight
+	AdvancedSchedulerEffectiveWeightPreviousResponse string                              `json:"advanced_scheduler_effective_weight_previous_response"` // resolved previous response affinity score weight
+	AdvancedSchedulerEffectiveWeightSessionSticky    string                              `json:"advanced_scheduler_effective_weight_session_sticky"`    // resolved session affinity score weight
+	AdvancedSchedulerEffectiveEWMAErrorRateAlpha     string                              `json:"advanced_scheduler_effective_ewma_error_rate_alpha"`    // resolved error-rate smoothing coefficient
+	AdvancedSchedulerEffectiveEWMATTFTAlpha          string                              `json:"advanced_scheduler_effective_ewma_ttft_alpha"`          // resolved TTFT smoothing coefficient
+	AdvancedSchedulerEffectiveStickyEscapeEnabled    bool                                `json:"advanced_scheduler_effective_sticky_escape_enabled"`    // resolved sticky escape enablement
+	AdvancedSchedulerEffectiveStickyEscapeTTFTMs     string                              `json:"advanced_scheduler_effective_sticky_escape_ttft_ms"`    // resolved TTFT escape milliseconds
+	AdvancedSchedulerEffectiveStickyEscapeErrorRate  string                              `json:"advanced_scheduler_effective_sticky_escape_error_rate"` // resolved error-rate escape threshold
+	OpenAIQuotaAutoPauseSettings                     providercore.QuotaAutoPauseSettings `json:"openai_provider_quota_auto_pause"`                      // global OpenAI quota pause thresholds
 
 	PaymentEnabled                   bool                         `json:"payment_enabled"`                      // payment system availability switch
 	PaymentMinAmount                 float64                      `json:"payment_min_amount"`                   // minimum recharge payment amount

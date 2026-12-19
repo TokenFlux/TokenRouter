@@ -1148,11 +1148,11 @@ func TestTeamAPIKeyErrorsHaveStableGatewayStatus(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			recorder := httptest.NewRecorder()
 			ctx, _ := gin.CreateTestContext(recorder)
-			require.True(t, abortTeamAPIKeyError(ctx, test.err))
+			require.True(t, keyhttp.AbortTeamError(ctx, test.err))
 			require.Equal(t, test.wantStatus, recorder.Code)
 			require.Contains(t, recorder.Body.String(), test.wantCode)
 
-			googleStatus, _, ok := googleTeamAPIKeyError(test.err)
+			googleStatus, _, ok := keyhttp.GoogleTeamError(test.err)
 			require.True(t, ok)
 			require.Equal(t, test.wantStatus, googleStatus)
 		})
@@ -1175,11 +1175,11 @@ func TestTeamMemberLimitsSkipNonConsumingRequests(t *testing.T) {
 		{method: http.MethodPost, path: "/v1/messages/count_tokens"},
 	}
 	for _, test := range tests {
-		require.True(t, isAPIKeyNonConsumingRequest(test.method, test.path), "%s %s", test.method, test.path)
+		require.True(t, gatewayhttp.IsAPIKeyNonConsumingRequest(test.method, test.path), "%s %s", test.method, test.path)
 	}
-	require.False(t, isAPIKeyNonConsumingRequest(http.MethodGet, "/v1/sub2api/billing"))
-	require.False(t, isAPIKeyNonConsumingRequest(http.MethodPost, "/v1/messages"))
-	require.False(t, isAPIKeyNonConsumingRequest(http.MethodPost, "/v1/images/batches"))
+	require.False(t, gatewayhttp.IsAPIKeyNonConsumingRequest(http.MethodGet, "/v1/sub2api/billing"))
+	require.False(t, gatewayhttp.IsAPIKeyNonConsumingRequest(http.MethodPost, "/v1/messages"))
+	require.False(t, gatewayhttp.IsAPIKeyNonConsumingRequest(http.MethodPost, "/v1/images/batches"))
 }
 
 // TestAPIKeyAuthRejectsOversizedCredentialsBeforeLookup exceeds key and
@@ -3452,12 +3452,6 @@ func APIKeyAuthWithSubscriptionGoogle(apiKeyService *apikey.APIKeyService, subsc
 	return newGatewayAuthorization(apiKeyService, subscriptionService, cfg, true)
 }
 
-// googleTeamAPIKeyError delegates team-error mapping to the Google
-// authentication adapter. The success flag identifies a recognized team error;
-// callers inspect that flag before using the returned status and public
-// message.
-func googleTeamAPIKeyError(err error) (int, string, bool) { return keyhttp.GoogleTeamError(err) }
-
 // FilterByGroup returns the supplied subscription slice for every group ID. Its
 // backing records remain shared, and this fixture performs no group filtering;
 // scenarios configure candidate group eligibility in their input records.
@@ -4280,20 +4274,6 @@ func bindAuthTestGroup(key *apikey.APIKey) *apikey.APIKey {
 	key.Group = group
 	return key
 }
-
-// isAPIKeyNonConsumingRequest delegates the supplied method and path's
-// non-consuming classification to gateway HTTP rules. Callers use the result
-// for member-budget checks, while other key quota and funding rules retain
-// their own admission scope.
-func isAPIKeyNonConsumingRequest(method, path string) bool {
-	return gatewayhttp.IsAPIKeyNonConsumingRequest(method, path)
-}
-
-// abortTeamAPIKeyError delegates team-error response handling to the
-// authentication adapter and reports whether it handled err. Recognized errors
-// write and abort; callers continue their own error handling when the flag is
-// false.
-func abortTeamAPIKeyError(c *gin.Context, err error) bool { return keyhttp.AbortTeamError(c, err) }
 
 // RequireGroupAssignment adapts legacy fixture key context to the gateway group
 // guard. Loaded ordinary keys require GroupID; a composite no-group marker

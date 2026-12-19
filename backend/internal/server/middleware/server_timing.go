@@ -8,8 +8,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
+	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
 
 // server_timing.go collects UI request timings and gates their disclosure in
@@ -26,13 +28,6 @@ import (
 // role and cache outcome. A once guard prevents later wrapper calls from
 // rebuilding that snapshot, so observations after a stream begins do not update
 // the header.
-
-const (
-	// Cache outcome header names let timing rendering read handler observations,
-	// preferring a recognized snapshot status before the usage-statistics status.
-	snapshotCacheHeader = "X-Snapshot-Cache"
-	usageCacheHeader    = "X-Usage-Stats-Cache"
-)
 
 // serverTimingResponseWriter adds one timing snapshot before ordinary Gin
 // commitment operations. It retains the active request context; callers use it
@@ -166,7 +161,7 @@ func ServerTimingHeaderValue(c *gin.Context) string {
 	if !ok || role == "" {
 		return ""
 	}
-	if role != "admin" && !isUserTimingPath(c.Request.URL.Path) {
+	if role != identity.RoleAdmin && !isUserTimingPath(c.Request.URL.Path) {
 		return ""
 	}
 	return timing.HeaderValue(c.Request.Context(), time.Now(), responseCacheStatus(c.Writer.Header()))
@@ -272,7 +267,7 @@ func isUserTimingPath(path string) bool {
 // miss, and bypass qualify, while absent or invalid observations default to
 // bypass.
 func responseCacheStatus(header http.Header) string {
-	for _, name := range []string{snapshotCacheHeader, usageCacheHeader} {
+	for _, name := range []string{httpx.HeaderSnapshotCache, httpx.HeaderUsageStatsCache} {
 		switch strings.ToLower(strings.TrimSpace(header.Get(name))) {
 		case "hit":
 			return "hit"

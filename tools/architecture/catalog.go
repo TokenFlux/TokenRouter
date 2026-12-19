@@ -119,7 +119,7 @@ internal/settings`, Tests: `internal/provider internal/provider/httpapi internal
 internal/apikey/testkit internal/billing internal/billing/httpapi internal/billing/postgres
 internal/config internal/egress internal/gateway internal/gateway/clientmeta internal/gateway/httpapi internal/gateway/modeltrace internal/gateway/provider
 internal/gateway/provider/selection internal/gateway/requeststate internal/gateway/session
-internal/gateway/testkit internal/gateway/tierpolicy internal/identity/contact internal/identity/testkit
+internal/gateway/testkit internal/gateway/tierpolicy internal/identity/authconfig internal/identity/contact internal/identity/testkit
 internal/infra/httpclient/... internal/notification internal/ops internal/payment internal/promotion
 internal/protocol internal/protocol/openai internal/routing internal/routing/accessview internal/routing/capability
 internal/routing/httpapi/dto internal/scheduler internal/settings/httpapi internal/settings/testkit
@@ -129,7 +129,7 @@ internal/usage/httpapi internal/usage/httpapi/ports`},
 internal/server/httpx internal/setup/...`},
 		"internal/testutil": {Production: `ent/... internal/billing internal/gateway/rediscache internal/gateway/session
 internal/infra/postgres/... internal/scheduler internal/testutil/... migrations`},
-		"internal/web": {Production: "internal/pkg/locale internal/server/middleware internal/web/..."},
+		"internal/web": {Production: "internal/pkg/locale internal/server/httpx internal/server/middleware internal/web/..."},
 		"migrations":   {Production: "migrations/...", Tests: "internal/pkg/locale"},
 		"internal/upstream": {Production: `internal/infra/httpclient/... internal/infra/telemetry/... internal/pkg/ internal/protocol
 internal/protocol/codec/images internal/protocol/convert internal/protocol/gemini internal/protocol/google internal/protocol/ir
@@ -214,7 +214,7 @@ internal/routing/httpapi/dto internal/scheduler/policy`, Tests: "internal/billin
 		"internal/server/httpapi/dto":     {Production: "internal/server/httpapi/dto"},
 		"internal/server/httpconfig":      {Production: "internal/server/httpconfig"},
 		"internal/settings/httpapi/dto": {Production: `internal/gateway/ws internal/pkg/locale internal/provider internal/billing/httpapi internal/creative internal/gateway/httpapi/dto
-internal/gateway/promptpolicy internal/identity internal/identity/httpapi/dto internal/ops
+internal/gateway/promptpolicy internal/identity internal/identity/httpapi/dto
 internal/payment internal/settings/httpapi/dto internal/site/content`},
 		"internal/site/httpapi/dto":               {Production: "internal/pkg/locale internal/site/content internal/site/httpapi/dto"},
 		"internal/upstream/internal/delivery":     {Production: "internal/protocol/convert internal/protocol/ir internal/protocol/sse internal/upstream internal/upstream/internal/delivery", Tests: "internal/protocol"},

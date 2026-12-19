@@ -14,6 +14,7 @@ import (
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	schedulercore "github.com/TokenFlux/TokenRouter/internal/scheduler"
+	schedulerpolicy "github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
 	schedulerredis "github.com/TokenFlux/TokenRouter/internal/scheduler/rediscache"
 )
 
@@ -44,7 +45,7 @@ func (s *compatiblePicker) buildOpenAIProviderLoadPlan(ctx context.Context, req 
 // supplied reset weight.
 func openAIResetTestScheduler(reset float64) *compatiblePicker {
 	cfg := &config.Config{}
-	cfg.Scheduling.Advanced.ScoreWeights = config.GatewayAdvancedSchedulerScoreWeights{
+	cfg.Scheduling.Advanced.ScoreWeights = schedulerpolicy.ConfigScoreWeights{
 		Priority:      1.0,
 		Load:          1.0,
 		Queue:         0.7,
@@ -60,7 +61,7 @@ func openAIResetTestScheduler(reset float64) *compatiblePicker {
 // exclusively by observed quota headroom.
 func openAIQuotaHeadroomTestScheduler(quotaHeadroom float64) *compatiblePicker {
 	cfg := &config.Config{}
-	cfg.Scheduling.Advanced.ScoreWeights = config.GatewayAdvancedSchedulerScoreWeights{QuotaHeadroom: quotaHeadroom}
+	cfg.Scheduling.Advanced.ScoreWeights = schedulerpolicy.ConfigScoreWeights{QuotaHeadroom: quotaHeadroom}
 	return &compatiblePicker{service: newCompatibleSelectionForTest(CompatibleDependencies{Reads: Reads{}, Shared: Shared{}}, cfg)}
 }
 

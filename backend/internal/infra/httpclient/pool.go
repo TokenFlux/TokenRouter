@@ -43,7 +43,7 @@ import (
 const (
 	defaultMaxIdleConns           = 100              // Maximum idle connections across hosts
 	defaultMaxIdleConnsPerHost    = 10               // Maximum idle connections per host
-	defaultIdleConnTimeout        = 90 * time.Second // Idle connection lifetime for this shared transport
+	DefaultIdleConnTimeout        = 90 * time.Second // Idle connection lifetime for shared and upstream transports
 	defaultDialTimeout            = 5 * time.Second  // TCP dial timeout for the default transport dialer
 	defaultTLSHandshakeTimeout    = 5 * time.Second  // TLS handshake timeout
 	validatedHostTTL              = 30 * time.Second // Lifetime of cached DNS validation results
@@ -187,7 +187,7 @@ func buildTransport(opts Options) (*http.Transport, error) {
 		MaxIdleConns:          maxIdleConns,
 		MaxIdleConnsPerHost:   maxIdleConnsPerHost,
 		MaxConnsPerHost:       opts.MaxConnsPerHost, // Zero means unlimited
-		IdleConnTimeout:       defaultIdleConnTimeout,
+		IdleConnTimeout:       DefaultIdleConnTimeout,
 		ResponseHeaderTimeout: opts.ResponseHeaderTimeout,
 		DisableCompression:    opts.DisableCompression,
 	}

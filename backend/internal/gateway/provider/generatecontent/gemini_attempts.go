@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
-	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egressadapter "github.com/TokenFlux/TokenRouter/internal/egress/provider"
+	"github.com/TokenFlux/TokenRouter/internal/egress/urlpolicy"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -93,13 +93,13 @@ func (s *Gemini) readUpstreamErrorBody(resp *http.Response) []byte {
 // errors.
 func (s *Gemini) validateUpstreamBaseURL(raw string) (string, error) {
 	if s.Options.Configured && !s.Options.URLAllowlistEnabled {
-		normalized, err := egress.ValidateURLFormat(raw, s.Options.AllowInsecureHTTP)
+		normalized, err := urlpolicy.ValidateURLFormat(raw, s.Options.AllowInsecureHTTP)
 		if err != nil {
 			return "", fmt.Errorf("invalid base_url: %w", err)
 		}
 		return normalized, nil
 	}
-	normalized, err := egress.ValidateHTTPSURL(raw, egress.ValidationOptions{
+	normalized, err := urlpolicy.ValidateHTTPSURL(raw, urlpolicy.ValidationOptions{
 		AllowedHosts: s.Options.AllowedHosts,
 
 		RequireAllowlist: true,

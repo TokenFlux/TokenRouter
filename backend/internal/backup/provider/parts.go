@@ -34,9 +34,6 @@ import (
 // NewArchive when its caller does not configure a positive archive segment size.
 const defaultBackupPartSizeBytes int64 = 4 * 1024 * 1024 * 1024
 
-// BackupPart describes a gzip archive segment; StorageKey is current and S3Key supports legacy clients.
-type BackupPart = backup.BackupPart
-
 // localBackupPart describes closed temporary segment bytes ready for object upload.
 type localBackupPart struct {
 	Index int // one-based stream segment number
@@ -156,7 +153,7 @@ func buildBackupPartKey(baseKey, backupID string, index int) string {
 // failure attempts to remove the assembled archive, so the restore caller receives
 // success only after every supplied segment and the temporary archive close have
 // completed, rather than starting database restoration with an unverified partial stream.
-func downloadBackupParts(ctx context.Context, objectStore BackupObjectStore, parts []BackupPart) (archivePath string, err error) {
+func downloadBackupParts(ctx context.Context, objectStore backup.BackupObjectStore, parts []backup.BackupPart) (archivePath string, err error) {
 	ordered, err := backup.OrderedBackupParts(parts)
 	if err != nil {
 		return "", err

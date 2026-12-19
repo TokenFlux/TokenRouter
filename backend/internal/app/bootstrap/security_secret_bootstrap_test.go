@@ -19,6 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/ent/enttest"
 	"github.com/TokenFlux/TokenRouter/ent/securitysecret"
 	"github.com/TokenFlux/TokenRouter/internal/config"
+	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 )
 
 // Persisted JWT values must survive configured mismatches and simultaneous
@@ -381,11 +382,11 @@ func TestQuerySecuritySecretWithRetryNonNotFoundError(t *testing.T) {
 // failures.
 func TestSecretNotFoundHelpers(t *testing.T) {
 	require.False(t, isSecretNotFoundError(nil))
-	require.False(t, isSQLNoRowsError(nil))
+	require.False(t, postgresinfra.IsNoRows(nil))
 
-	require.True(t, isSQLNoRowsError(sql.ErrNoRows))
-	require.True(t, isSQLNoRowsError(fmt.Errorf("wrapped: %w", sql.ErrNoRows)))
-	require.True(t, isSQLNoRowsError(errors.New("sql: no rows in result set")))
+	require.True(t, postgresinfra.IsNoRows(sql.ErrNoRows))
+	require.True(t, postgresinfra.IsNoRows(fmt.Errorf("wrapped: %w", sql.ErrNoRows)))
+	require.True(t, postgresinfra.IsNoRows(errors.New("sql: no rows in result set")))
 
 	require.True(t, isSecretNotFoundError(sql.ErrNoRows))
 	require.True(t, isSecretNotFoundError(errors.New("sql: no rows in result set")))

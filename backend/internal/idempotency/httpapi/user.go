@@ -57,7 +57,7 @@ func (e *Executor) ExecuteUserIdempotentJSON(
 		ActorScope:     actorScope,
 		Method:         method,
 		Route:          route,
-		IdempotencyKey: c.GetHeader("Idempotency-Key"),
+		IdempotencyKey: c.GetHeader(response.HeaderIdempotencyKey),
 		Payload:        payload,
 		RequireKey:     true,
 		TTL:            ttl,

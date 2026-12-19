@@ -8,7 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 
-	"github.com/TokenFlux/TokenRouter/internal/config"
+	"github.com/TokenFlux/TokenRouter/internal/server/httpconfig"
 )
 
 // cors_test.go checks browser permission headers that depend on the request origin, wildcard policy, and
@@ -20,7 +20,7 @@ import (
 // origins for preflight and ordinary methods. None of these responses receive
 // the headers that would grant a browser cross-origin access.
 func TestCORS_DisallowedOrigin_NoAllowHeaders(t *testing.T) {
-	cfg := config.CORSConfig{
+	cfg := httpconfig.CORSConfig{
 		AllowedOrigins:   []string{"https://allowed.example.com"},
 		AllowCredentials: false,
 	}
@@ -82,7 +82,7 @@ func TestCORS_DisallowedOrigin_NoAllowHeaders(t *testing.T) {
 // application request headers, exposed timing header, methods, and one-day
 // cache duration.
 func TestCORS_AllowedOrigin_HasAllowHeaders(t *testing.T) {
-	cfg := config.CORSConfig{
+	cfg := httpconfig.CORSConfig{
 		AllowedOrigins:   []string{"https://allowed.example.com"},
 		AllowCredentials: false,
 	}
@@ -133,7 +133,7 @@ func TestCORS_AllowedOrigin_HasAllowHeaders(t *testing.T) {
 // origin outside the configured list. The isolated middleware context receives
 // a 403 response for that preflight request.
 func TestCORS_PreflightDisallowedOrigin_ReturnsForbidden(t *testing.T) {
-	cfg := config.CORSConfig{
+	cfg := httpconfig.CORSConfig{
 		AllowedOrigins:   []string{"https://allowed.example.com"},
 		AllowCredentials: false,
 	}
@@ -154,7 +154,7 @@ func TestCORS_PreflightDisallowedOrigin_ReturnsForbidden(t *testing.T) {
 // configured exact origin. The isolated middleware context receives a 204
 // response for that permitted preflight request.
 func TestCORS_PreflightAllowedOrigin_ReturnsNoContent(t *testing.T) {
-	cfg := config.CORSConfig{
+	cfg := httpconfig.CORSConfig{
 		AllowedOrigins:   []string{"https://allowed.example.com"},
 		AllowCredentials: false,
 	}
@@ -175,7 +175,7 @@ func TestCORS_PreflightAllowedOrigin_ReturnsNoContent(t *testing.T) {
 // browser origin. The response advertises the wildcard together with
 // request-header and method permissions.
 func TestCORS_WildcardOrigin_AllowsAny(t *testing.T) {
-	cfg := config.CORSConfig{
+	cfg := httpconfig.CORSConfig{
 		AllowedOrigins:   []string{"*"},
 		AllowCredentials: false,
 	}
@@ -200,7 +200,7 @@ func TestCORS_WildcardOrigin_AllowsAny(t *testing.T) {
 // origin and also sends a disallowed origin. Credential permission appears for
 // the allowed request and is absent from the denied origin's response.
 func TestCORS_AllowCredentials_SetCorrectly(t *testing.T) {
-	cfg := config.CORSConfig{
+	cfg := httpconfig.CORSConfig{
 		AllowedOrigins:   []string{"https://allowed.example.com"},
 		AllowCredentials: true,
 	}
@@ -235,7 +235,7 @@ func TestCORS_AllowCredentials_SetCorrectly(t *testing.T) {
 // origins and credential permission. The middleware suppresses the credentials
 // header so its wildcard response remains usable by browsers.
 func TestCORS_WildcardWithCredentials_DisablesCredentials(t *testing.T) {
-	cfg := config.CORSConfig{
+	cfg := httpconfig.CORSConfig{
 		AllowedOrigins:   []string{"*"},
 		AllowCredentials: true,
 	}
@@ -259,7 +259,7 @@ func TestCORS_WildcardWithCredentials_DisablesCredentials(t *testing.T) {
 // each plus an unlisted origin. Each configured origin is echoed, while the
 // unlisted request receives no origin or request-header permission.
 func TestCORS_MultipleAllowedOrigins(t *testing.T) {
-	cfg := config.CORSConfig{
+	cfg := httpconfig.CORSConfig{
 		AllowedOrigins: []string{
 			"https://app1.example.com",
 			"https://app2.example.com",
@@ -309,7 +309,7 @@ func TestCORS_MultipleAllowedOrigins(t *testing.T) {
 // allowed origin. The response includes Vary: Origin so caches can distinguish
 // permissions for different browser origins.
 func TestCORS_VaryHeader_SetForSpecificOrigin(t *testing.T) {
-	cfg := config.CORSConfig{
+	cfg := httpconfig.CORSConfig{
 		AllowedOrigins:   []string{"https://allowed.example.com"},
 		AllowCredentials: false,
 	}

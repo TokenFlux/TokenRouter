@@ -25,6 +25,9 @@ import (
 // obtains a UTC connection, and registers cleanup so the SQL pool closes before
 // container termination at test completion.
 
+// DefaultImage selects the default PostgreSQL container image for integration tests.
+const DefaultImage = "postgres:18.1-alpine3.23"
+
 // New returns a pool for a dedicated migrated PostgreSQL fixture or fails the
 // calling test. Container startup, connection-string discovery, and migrations
 // share a two-minute context; TOKENROUTER_TEST_POSTGRES_IMAGE can replace the
@@ -36,7 +39,7 @@ func New(t *testing.T) *sql.DB {
 	defer cancel()
 	image := strings.TrimSpace(os.Getenv("TOKENROUTER_TEST_POSTGRES_IMAGE"))
 	if image == "" {
-		image = "postgres:18.1-alpine3.23"
+		image = DefaultImage
 	}
 	container, err := tcpostgres.Run(ctx, image,
 		tcpostgres.WithDatabase("storage_contracts"),

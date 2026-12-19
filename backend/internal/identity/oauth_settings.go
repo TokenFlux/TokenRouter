@@ -353,14 +353,6 @@ func (s *OAuthSettings) EffectiveWeChatConnectOAuthConfig(settings map[string]st
 	}
 }
 
-// SettingsDefaultWeChatConnectScopesForMode delegates the normalized
-// channel's default scope choice. Official-account, mobile and open-platform
-// retain their separate text rules; callers check capability and credentials
-// independently before using that scope in authorization.
-func SettingsDefaultWeChatConnectScopesForMode(mode string) string {
-	return authconfig.DefaultWeChatConnectScopesForMode(mode)
-}
-
 // ParseWeChatConnectOAuthConfig validates an effective browser WeChat
 // configuration. Global disablement or absence of both browser capability
 // flags returns OAuth-disabled, so a mobile-only configuration cannot enable

@@ -14,6 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logevent"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/server/clientip"
@@ -31,8 +32,8 @@ type testLogSink struct {
 	// mu protects events during sink writes and list snapshots. The slice is
 	// copied for readers, while retained event pointers and their fields remain
 	// shared.
-	mu     sync.Mutex          // event collection mutex
-	events []*logging.LogEvent // accepted logging event pointers
+	mu     sync.Mutex           // event collection mutex
+	events []*logevent.LogEvent // accepted logging event pointers
 }
 
 // init performs no package setup; TestMain selects Gin test mode before the
@@ -132,7 +133,7 @@ func invalidAuthClientKey(c *gin.Context) string { return InvalidAuthClientKey(c
 // WriteLogEvent appends the supplied event pointer while excluding list
 // snapshots with the same mutex. The event and its Fields remain shared, so
 // tests inspect retained events without mutating logger-owned values.
-func (s *testLogSink) WriteLogEvent(event *logging.LogEvent) {
+func (s *testLogSink) WriteLogEvent(event *logevent.LogEvent) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// Logger writes can arrive during an assertion snapshot. Append under the
@@ -144,10 +145,10 @@ func (s *testLogSink) WriteLogEvent(event *logging.LogEvent) {
 // list returns a new slice of the captured event pointers under the fixture
 // mutex. Readers may change the returned slice; the pointed-to events and their
 // Fields remain shared with the sink.
-func (s *testLogSink) list() []*logging.LogEvent {
+func (s *testLogSink) list() []*logevent.LogEvent {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := make([]*logging.LogEvent, len(s.events))
+	out := make([]*logevent.LogEvent, len(s.events))
 	copy(out, s.events)
 	return out
 }

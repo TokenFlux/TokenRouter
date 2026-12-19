@@ -84,7 +84,7 @@ func (s *Suite) initialize(ctx context.Context, migrationFS fs.FS) error {
 	}
 	image := strings.TrimSpace(os.Getenv("TOKENROUTER_TEST_POSTGRES_IMAGE"))
 	if image == "" {
-		image = "postgres:18.1-alpine3.23"
+		image = DefaultImage
 	}
 	container, err := tcpostgres.Run(ctx, image,
 		tcpostgres.WithDatabase("postgres"), tcpostgres.WithUsername("postgres"),

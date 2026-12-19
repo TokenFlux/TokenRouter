@@ -30,34 +30,13 @@ import (
 // body closure to assist cancellation. Temporary removal and progress persistence
 // have their own best-effort paths, distinct from mandatory multipart-plan saves.
 
-// Archive storage labels select the spooled S3 path, while the cleanup timeout
-// is passed to the service's budget-aware cleanup context factory after write failure.
-const (
-	BackupStorageTypeS3          = backup.BackupStorageTypeS3          // remote S3 archive storage
-	BackupS3UploadModeSpooledPut = backup.BackupS3UploadModeSpooledPut // known-length spooled S3 upload
-	backupObjectCleanupTimeout   = 2 * time.Minute
-)
-
-type (
-	// BackupRecord names the backup module's persisted archive and operation metadata.
-	BackupRecord = backup.BackupRecord
-	// BackupS3Config supplies the backup module's storage connection and upload settings.
-	BackupS3Config = backup.BackupS3Config
-	// BackupDumpOptions supplies table-data exclusions for the database export operation.
-	BackupDumpOptions = backup.BackupDumpOptions
-	// BackupObjectStore names archive storage operations provided to the backup executor.
-	BackupObjectStore = backup.BackupObjectStore
-	// BackupObjectStoreSizedUploader identifies stores accepting already measured archive segment uploads.
-	BackupObjectStoreSizedUploader = backup.BackupObjectStoreSizedUploader
-)
-
 // Archive streams backups and keeps each Write call's persistence callback in a separate copy.
 type Archive struct {
 	dumper        backup.DBDumper // shared database archive executor
 	partSizeBytes int64           // maximum spooled segment bytes
 	// save belongs to the shallow Archive copy made for each Write invocation.
 	// Its callback persists that call's mutable record without rebinding another Write's callback.
-	save func(context.Context, *BackupRecord) error
+	save func(context.Context, *backup.BackupRecord) error
 }
 
 // NewArchive binds the supplied database dumper and archive segment budget.
@@ -82,7 +61,7 @@ func NewArchive(dumper backup.DBDumper, partSize int64) *Archive {
 // Initial uploading-progress save errors are ignored, but multipart-plan saves
 // precede each upload and can stop execution. Failure cleanup uses the caller's
 // context factory and joins object-removal errors with the transfer failures.
-func (s *Archive) Write(ctx context.Context, record *BackupRecord, objectStore BackupObjectStore, s3Cfg *BackupS3Config, dumpOptions BackupDumpOptions, save func(context.Context, *BackupRecord) error, cleanup func(time.Duration) (context.Context, context.CancelFunc)) (int64, error) {
+func (s *Archive) Write(ctx context.Context, record *backup.BackupRecord, objectStore backup.BackupObjectStore, s3Cfg *backup.BackupS3Config, dumpOptions backup.BackupDumpOptions, save func(context.Context, *backup.BackupRecord) error, cleanup func(time.Duration) (context.Context, context.CancelFunc)) (int64, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	// Bind this operation's saver to a shallow copy so concurrent calls cannot
@@ -166,7 +145,7 @@ func (s *Archive) Write(ctx context.Context, record *BackupRecord, objectStore B
 
 	// A failed attempt can leave objects despite its error. Use the caller's cleanup
 	// budget to remove all recorded keys and retain deletion failures in the returned diagnostic.
-	cleanupCtx, cleanupCancel := cleanup(backupObjectCleanupTimeout)
+	cleanupCtx, cleanupCancel := cleanup(backup.ObjectCleanupTimeout)
 	cleanupErr := backup.DeleteBackupObjectKeys(cleanupCtx, objectStore, record)
 	cleanupCancel()
 	return sizeBytes, errors.Join(err, cleanupErr)
@@ -181,7 +160,7 @@ func (s *Archive) Write(ctx context.Context, record *BackupRecord, objectStore B
 // result sums recorded sizes of successful parts; the failed part's partial transfer
 // count is not included. Temporary removal is attempted after consumption with
 // errors suppressed, allowing the next segment to use another bounded spool.
-func (s *Archive) uploadBackupParts(ctx context.Context, record *BackupRecord, objectStore BackupObjectStore, src io.Reader) (int64, error) {
+func (s *Archive) uploadBackupParts(ctx context.Context, record *backup.BackupRecord, objectStore backup.BackupObjectStore, src io.Reader) (int64, error) {
 	partSize := s.partSizeBytes
 	if partSize <= 0 {
 		partSize = defaultBackupPartSizeBytes
@@ -218,7 +197,7 @@ func (s *Archive) uploadBackupParts(ctx context.Context, record *BackupRecord, o
 		key := buildBackupPartKey(baseKey, record.ID, part.Index)
 		// Register and persist the candidate object before uploading it, retaining its
 		// address for cleanup even when storage reports an error after accepting some or all bytes.
-		record.Parts = append(record.Parts, BackupPart{
+		record.Parts = append(record.Parts, backup.BackupPart{
 			Index:      part.Index,
 			StorageKey: key,
 			S3Key:      key,
@@ -258,7 +237,7 @@ func (s *Archive) uploadBackupParts(ctx context.Context, record *BackupRecord, o
 // uploadBackupPart opens a closed spool and uploads its bytes, closing the reader
 // on return. Stores implementing sized upload receive its measured length directly;
 // other stores use UploadFile, which chooses its own transfer preparation.
-func uploadBackupPart(ctx context.Context, objectStore BackupObjectStore, key string, part localBackupPart, contentType string) (int64, error) {
+func uploadBackupPart(ctx context.Context, objectStore backup.BackupObjectStore, key string, part localBackupPart, contentType string) (int64, error) {
 	file, err := os.Open(part.Path)
 	if err != nil {
 		return 0, fmt.Errorf("open backup part %d: %w", part.Index, err)
@@ -266,7 +245,7 @@ func uploadBackupPart(ctx context.Context, objectStore BackupObjectStore, key st
 	// The upload result is selected before deferred spool-reader closure. Discard
 	// a closing error here so the returned diagnostic continues to describe that object transfer.
 	defer func() { _ = file.Close() }()
-	if uploader, ok := objectStore.(BackupObjectStoreSizedUploader); ok {
+	if uploader, ok := objectStore.(backup.BackupObjectStoreSizedUploader); ok {
 		return uploader.UploadSized(ctx, key, file, contentType, part.SizeBytes)
 	}
 	// Compatibility stores without a sized entry point still consume the same spool
@@ -277,10 +256,10 @@ func uploadBackupPart(ctx context.Context, objectStore BackupObjectStore, key st
 // shouldUseBackupParts reports whether an effective S3 record selects spooled
 // PutObject upload with supplied S3 settings. Local storage, missing settings, and
 // multipart stream mode keep the ordinary single-object streaming path.
-func shouldUseBackupParts(record *BackupRecord, s3Cfg *BackupS3Config) bool {
-	return backup.RecordEffectiveStorageType(record) == BackupStorageTypeS3 &&
+func shouldUseBackupParts(record *backup.BackupRecord, s3Cfg *backup.BackupS3Config) bool {
+	return backup.RecordEffectiveStorageType(record) == backup.BackupStorageTypeS3 &&
 		s3Cfg != nil &&
-		backup.NormalizeBackupS3UploadMode(s3Cfg.UploadMode) == BackupS3UploadModeSpooledPut
+		backup.NormalizeBackupS3UploadMode(s3Cfg.UploadMode) == backup.BackupS3UploadModeSpooledPut
 }
 
 // restoreBackupArchive opens the assembled archive, decompresses it, and delegates
@@ -318,7 +297,7 @@ func (s *Archive) restoreBackupArchive(ctx context.Context, archivePath string) 
 // which can overlap deferred closure, so store bodies support those closing calls.
 // Restore and input errors are returned, while temporary and reader cleanup errors
 // on these deferred paths are suppressed.
-func (s *Archive) Restore(ctx context.Context, record *BackupRecord, objectStore BackupObjectStore) error {
+func (s *Archive) Restore(ctx context.Context, record *backup.BackupRecord, objectStore backup.BackupObjectStore) error {
 	if len(record.Parts) > 0 {
 		archivePath, err := downloadBackupParts(ctx, objectStore, record.Parts)
 		if err != nil {

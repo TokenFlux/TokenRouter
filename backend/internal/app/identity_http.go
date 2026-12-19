@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/app/lifecycle"
+	audithttp "github.com/TokenFlux/TokenRouter/internal/audit/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
@@ -23,7 +24,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/promotion"
 	promotionhttp "github.com/TokenFlux/TokenRouter/internal/promotion/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
-	"github.com/TokenFlux/TokenRouter/internal/server/middleware"
 	"github.com/TokenFlux/TokenRouter/internal/site"
 )
 
@@ -180,7 +180,7 @@ func provideAuthenticationHTTP(
 	flow := &identity.PendingFlow{Store: identitypostgres.NewPendingRepository(g.Client, time.Now), Database: &identitypostgres.PendingFlowDatabase{Client: g.Client, Auth: g.Core, Profiles: users}, Auth: g.Core, Profiles: users}
 	var pending *identityhttp.PendingHandler
 	session := identityhttp.NewSessionHandler(g.Core, users, runtime, redeems, totp, flow, identityhttp.SessionHTTPOptions{
-		BackendMode: runtime.ReadBackendMode, AuditActor: middleware.SetAuditActor,
+		BackendMode: runtime.ReadBackendMode, AuditActor: audithttp.SetAuditActor,
 		ClearPendingCookies: func(c *gin.Context) {
 			secure := httpx.IsRequestHTTPS(c)
 			identityhttp.ClearOAuthPendingSessionCookie(c, secure)

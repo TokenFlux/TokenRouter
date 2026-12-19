@@ -826,9 +826,9 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 		// account enablement selects mp defaults; otherwise the resolved mode supplies that choice.
 		if req.WeChatConnectScopes == "" {
 			if req.WeChatConnectMPEnabled {
-				req.WeChatConnectScopes = identity.SettingsDefaultWeChatConnectScopesForMode("mp")
+				req.WeChatConnectScopes = authconfig.DefaultWeChatConnectScopesForMode("mp")
 			} else {
-				req.WeChatConnectScopes = identity.SettingsDefaultWeChatConnectScopesForMode(req.WeChatConnectMode)
+				req.WeChatConnectScopes = authconfig.DefaultWeChatConnectScopesForMode(req.WeChatConnectMode)
 			}
 		}
 		if req.WeChatConnectOpenEnabled || req.WeChatConnectMPEnabled {

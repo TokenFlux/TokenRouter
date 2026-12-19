@@ -22,12 +22,6 @@ import (
 // so concurrent request middleware observes a consistent trust flag and header
 // slice when runtime settings update forwarded-IP policy after startup.
 
-const (
-	// DefaultCSPPolicy is the default Content-Security-Policy.
-	// SecurityHeaders replaces __CSP_NONCE__ with a per-request nonce.
-	DefaultCSPPolicy = httpconfig.DefaultCSPPolicy
-)
-
 // ServerConfig holds listener, ingress, trusted-proxy, and optional collector
 // settings for server construction.
 type ServerConfig struct {
@@ -86,19 +80,11 @@ type H2CConfig struct {
 	MaxUploadBufferPerStreamBytes     int    `yaml:"max_upload_buffer_per_stream_bytes"`     // Upload buffer per stream, in bytes.
 }
 
-// CORSConfig aliases the HTTP configuration values consumed by server CORS
-// middleware.
-type CORSConfig = httpconfig.CORSConfig
-
-// CSPConfig aliases the HTTP content-security-policy values used by server
-// response middleware.
-type CSPConfig = httpconfig.CSPConfig
-
 // SecurityConfig supplies browser security, outbound URL admission, and persistent
 // credential encryption inputs used during application construction.
 type SecurityConfig struct {
-	CORS CORSConfig `yaml:"cors"` // browser cross-origin response settings
-	CSP  CSPConfig  `yaml:"csp"`  // security csp settings
+	CORS httpconfig.CORSConfig `yaml:"cors"` // browser cross-origin response settings
+	CSP  httpconfig.CSPConfig  `yaml:"csp"`  // security csp settings
 	// SecretEncryptionKey is the hex-encoded 32-byte AES-256 key used to encrypt TOTP secrets.
 	// Empty generates a random development key at startup.
 	SecretEncryptionKey string             `yaml:"secret_encryption_key"`
@@ -245,14 +231,6 @@ type OutboundProxyConfig struct {
 	URL string `yaml:"url"`
 }
 
-// NormalizeForwardedClientIPHeaders delegates ordered HTTP field-name
-// normalization to the client-IP policy owner. It trims and canonicalizes
-// names, removes case aliases, rejects invalid or excess unique names, and
-// returns an allocated empty slice for empty input.
-func NormalizeForwardedClientIPHeaders(headers []string) ([]string, error) {
-	return ippolicy.NormalizeForwardedClientIPHeaders(headers)
-}
-
 // cloneForwardedClientIPHeaders returns an independently allocated list of the
 // supplied header names. Empty and nil input both return a nonnil empty slice,
 // supporting policy JSON arrays and independent snapshot editing.
@@ -380,7 +358,7 @@ func (c *Config) normalizeServer() {
 	c.Site.FrontendURL = strings.TrimSpace(c.Site.FrontendURL)
 	c.Security.CORS.AllowedOrigins = normalizeStringSlice(c.Security.CORS.AllowedOrigins)
 	c.Security.CSP.Policy = strings.TrimSpace(c.Security.CSP.Policy)
-	if forwardedClientIPHeaders, err := NormalizeForwardedClientIPHeaders(c.Server.ClientIP.ForwardedHeaders); err == nil {
+	if forwardedClientIPHeaders, err := ippolicy.NormalizeForwardedClientIPHeaders(c.Server.ClientIP.ForwardedHeaders); err == nil {
 		c.Server.ClientIP.ForwardedHeaders = forwardedClientIPHeaders
 		c.SetForwardedClientIPSettings(c.Server.ClientIP.TrustForwardedHeaders, forwardedClientIPHeaders)
 	}
@@ -406,7 +384,7 @@ func (c *Config) validateServerMode() error {
 // validateServerIngress checks forwarded-IP headers, proxy-probe URLs, HTTP
 // listener timeouts and body limits, and enabled H2C protocol bounds.
 func (c *Config) validateServerIngress() error {
-	if _, err := NormalizeForwardedClientIPHeaders(c.Server.ClientIP.ForwardedHeaders); err != nil {
+	if _, err := ippolicy.NormalizeForwardedClientIPHeaders(c.Server.ClientIP.ForwardedHeaders); err != nil {
 		return fmt.Errorf("server.client_ip.forwarded_headers: %w", err)
 	}
 	if _, err := normalizeProxyProbeURLs(c.Egress.ProxyProbe.URLs); err != nil {
@@ -455,7 +433,7 @@ func (c *Config) validateServerIngress() error {
 // an absolute HTTP(S) URL without query parameters or userinfo.
 func (c *Config) validateFrontendURL() error {
 	if strings.TrimSpace(c.Site.FrontendURL) != "" {
-		if err := ValidateAbsoluteHTTPURL(c.Site.FrontendURL); err != nil {
+		if err := authconfig.ValidateAbsoluteHTTPURL(c.Site.FrontendURL); err != nil {
 			return fmt.Errorf("site.frontend_url invalid: %w", err)
 		}
 		u, err := url.Parse(strings.TrimSpace(c.Site.FrontendURL))
@@ -535,20 +513,6 @@ func (c *Config) validateLog() error {
 		}
 	}
 	return nil
-}
-
-// ValidateAbsoluteHTTPURL delegates trimmed HTTP(S) endpoint-shape checking to
-// identity authconfig. It requires an absolute URL with a host and no fragment;
-// callers retain input and separately decide allowed userinfo, ports, paths, or
-// reachability.
-func ValidateAbsoluteHTTPURL(raw string) error { return authconfig.ValidateAbsoluteHTTPURL(raw) }
-
-// ValidateFrontendRedirectURL delegates callback-shape checking to identity
-// authconfig. It accepts a trimmed single-slash path or absolute HTTP(S)
-// endpoint, rejects remaining line breaks and protocol-relative prefixes, and
-// leaves the caller's input unchanged.
-func ValidateFrontendRedirectURL(raw string) error {
-	return authconfig.ValidateFrontendRedirectURL(raw)
 }
 
 // warnIfInsecureURL logs a field-name warning for parsed HTTP URLs, ignoring

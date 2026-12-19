@@ -10,6 +10,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
+	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
 
 // A timing collector can be selected by a UI path or marker while disclosure
@@ -260,9 +261,9 @@ func TestServerTimingCacheOutcome(t *testing.T) {
 		value      string // handler cache observation value
 		want       string // expected rendered cache label
 	}{
-		{name: "snapshot hit", headerName: snapshotCacheHeader, value: "hit", want: "hit"},
-		{name: "usage miss", headerName: usageCacheHeader, value: "MISS", want: "miss"},
-		{name: "invalid", headerName: snapshotCacheHeader, value: "stale", want: "bypass"},
+		{name: "snapshot hit", headerName: httpx.HeaderSnapshotCache, value: "hit", want: "hit"},
+		{name: "usage miss", headerName: httpx.HeaderUsageStatsCache, value: "MISS", want: "miss"},
+		{name: "invalid", headerName: httpx.HeaderSnapshotCache, value: "stale", want: "bypass"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

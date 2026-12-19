@@ -80,7 +80,7 @@ func TestGetOpenAIQuotaAutoPauseSettings_ColdCacheNonBlocking(t *testing.T) {
 func TestSetOpenAIQuotaAutoPauseSettings_VisibleImmediately(t *testing.T) {
 	svc := provider.NewQuotaSettingsCache(newQuotaReadFixture(), settings.ErrSettingNotFound, ops.ParseRuntimeQuotaAutoPauseSettings)
 
-	svc.SetOpenAIQuotaAutoPauseSettings(ops.OpsOpenAIProviderQuotaAutoPauseSettings{
+	svc.SetOpenAIQuotaAutoPauseSettings(provider.QuotaAutoPauseSettings{
 		DefaultThreshold5h: 0.88,
 		DefaultThreshold7d: 0.77,
 	})

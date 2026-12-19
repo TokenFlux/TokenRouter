@@ -859,8 +859,8 @@ func buildBaseOpsErrorLogInput(c *gin.Context, access OpsObservationAccess, forc
 			requestPath = c.Request.URL.Path
 		}
 		if c.Request.Context() != nil {
-			clientRequestID, _ = c.Request.Context().Value(telemetry.ClientRequestID).(string)
 			requestID, _ = c.Request.Context().Value(telemetry.RequestID).(string)
+			clientRequestID = requestID
 		}
 	}
 	requestID = strings.TrimSpace(requestID)

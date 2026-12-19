@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
@@ -58,7 +59,7 @@ func SettingsParticipant() settings.Participant {
 			}
 		}
 		if encoded, ok := input["openai_provider_quota_auto_pause"]; ok && string(encoded) != "null" {
-			var quota OpsOpenAIProviderQuotaAutoPauseSettings
+			var quota providercore.QuotaAutoPauseSettings
 			if err = json.Unmarshal(encoded, &quota); err != nil {
 				return settings.PreparedChange{}, err
 			}

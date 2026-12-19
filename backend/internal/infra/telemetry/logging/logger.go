@@ -36,17 +36,14 @@ import (
 // sink. Rotating file writers remain process-owned across logger changes
 // until CloseFiles runs after producers stop.
 
-// Level aliases and context/event keys let callers use zap severities and
-// shared telemetry values without owning logger construction or sink implementation.
+// Level aliases and context keys let callers use zap severities without
+// owning logger construction or sink implementation.
 const (
 	LevelDebug = zapcore.DebugLevel // debug log severity
 	LevelInfo  = zapcore.InfoLevel  // information log severity
 	LevelWarn  = zapcore.WarnLevel  // warning log severity
 	LevelError = zapcore.ErrorLevel // error log severity
 	LevelFatal = zapcore.FatalLevel // fatal log severity
-
-	// OpsSystemLogSkipField marks events that the Ops database sink should skip indexing.
-	OpsSystemLogSkipField = logevent.OpsSystemLogSkipField
 
 	loggerContextKey contextKey = "ctx_logger"
 )
@@ -74,11 +71,8 @@ type Sink interface {
 	// WriteLogEvent accepts a published event and may retain it for processing.
 	// Implementations support concurrent writes and own their queue, startup, flushing,
 	// and shutdown behavior; published mutable values remain stable for readers.
-	WriteLogEvent(event *LogEvent)
+	WriteLogEvent(event *logevent.LogEvent)
 }
-
-// LogEvent aliases the shared structured event representation consumed by application sinks.
-type LogEvent = logevent.LogEvent
 
 // sinkState provides one atomic.Value publication type even when its sink is nil.
 type sinkState struct {
@@ -476,7 +470,7 @@ func (s *sinkCore) Write(entry zapcore.Entry, fields []zapcore.Field) error {
 		f.AddTo(enc)
 	}
 
-	event := &LogEvent{
+	event := &logevent.LogEvent{
 		Time:       entry.Time,
 		Level:      strings.ToLower(entry.Level.String()),
 		Component:  entry.LoggerName,

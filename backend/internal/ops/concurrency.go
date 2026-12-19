@@ -7,6 +7,7 @@ import (
 
 	logger "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
+	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
 // concurrency.go builds provider, group, platform, and user concurrency views
@@ -107,12 +108,12 @@ func (s *OpsService) listAllProvidersForOps(ctx context.Context, platformFilter 
 // and allowing later returned keys to replace earlier values.
 // GetConcurrencyStats keeps missing-load provider rows with zero activity and
 // their configured capacity.
-func (s *OpsService) getProvidersLoadMapBestEffort(ctx context.Context, providers []ProviderObservation) map[int64]*ProviderLoadInfo {
+func (s *OpsService) getProvidersLoadMapBestEffort(ctx context.Context, providers []ProviderObservation) map[int64]*scheduler.ProviderLoadInfo {
 	if s == nil || s.concurrencyService == nil {
-		return map[int64]*ProviderLoadInfo{}
+		return map[int64]*scheduler.ProviderLoadInfo{}
 	}
 	if len(providers) == 0 {
-		return map[int64]*ProviderLoadInfo{}
+		return map[int64]*scheduler.ProviderLoadInfo{}
 	}
 
 	// Provider observations can repeat an identity. Request one load value using
@@ -129,15 +130,15 @@ func (s *OpsService) getProvidersLoadMapBestEffort(ctx context.Context, provider
 		}
 	}
 
-	batch := make([]ProviderWithConcurrency, 0, len(unique))
+	batch := make([]scheduler.ProviderWithConcurrency, 0, len(unique))
 	for id, maxConc := range unique {
-		batch = append(batch, ProviderWithConcurrency{
+		batch = append(batch, scheduler.ProviderWithConcurrency{
 			ID:             id,
 			MaxConcurrency: maxConc,
 		})
 	}
 
-	out := make(map[int64]*ProviderLoadInfo, len(batch))
+	out := make(map[int64]*scheduler.ProviderLoadInfo, len(batch))
 	for i := 0; i < len(batch); i += opsConcurrencyBatchChunkSize {
 		end := min(i+opsConcurrencyBatchChunkSize, len(batch))
 		part, err := s.concurrencyService.GetProvidersLoadBatch(ctx, batch[i:end])
@@ -376,12 +377,12 @@ func (s *OpsService) listAllActiveUsersForOps(ctx context.Context) ([]UserObserv
 // after logging. Successful maps retain their load pointers, and later returned
 // values overwrite repeated keys. GetUserConcurrencyStats converts missing
 // entries to zero activity, which can omit users whose load was unavailable.
-func (s *OpsService) getUsersLoadMapBestEffort(ctx context.Context, users []UserObservation) map[int64]*UserLoadInfo {
+func (s *OpsService) getUsersLoadMapBestEffort(ctx context.Context, users []UserObservation) map[int64]*scheduler.UserLoadInfo {
 	if s == nil || s.concurrencyService == nil {
-		return map[int64]*UserLoadInfo{}
+		return map[int64]*scheduler.UserLoadInfo{}
 	}
 	if len(users) == 0 {
-		return map[int64]*UserLoadInfo{}
+		return map[int64]*scheduler.UserLoadInfo{}
 	}
 
 	// User observations can repeat an identity across pages. Request that identity
@@ -397,15 +398,15 @@ func (s *OpsService) getUsersLoadMapBestEffort(ctx context.Context, users []User
 		}
 	}
 
-	batch := make([]UserWithConcurrency, 0, len(unique))
+	batch := make([]scheduler.UserWithConcurrency, 0, len(unique))
 	for id, maxConc := range unique {
-		batch = append(batch, UserWithConcurrency{
+		batch = append(batch, scheduler.UserWithConcurrency{
 			ID:             id,
 			MaxConcurrency: maxConc,
 		})
 	}
 
-	out := make(map[int64]*UserLoadInfo, len(batch))
+	out := make(map[int64]*scheduler.UserLoadInfo, len(batch))
 	for i := 0; i < len(batch); i += opsConcurrencyBatchChunkSize {
 		end := min(i+opsConcurrencyBatchChunkSize, len(batch))
 		part, err := s.concurrencyService.GetUsersLoadBatch(ctx, batch[i:end])

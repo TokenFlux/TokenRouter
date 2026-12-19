@@ -10,6 +10,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/querycache"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	providerpostgres "github.com/TokenFlux/TokenRouter/internal/provider/postgres"
+	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
 // ops_projections.go adapts provider and user records into the views consumed
@@ -53,14 +54,14 @@ func (a opsProviderReader) ListSchedulable(ctx context.Context) ([]ops.ProviderO
 
 // ListSchedulableProviderLoads adapts provider IDs and capacity limits for Ops
 // concurrency reads.
-func (a opsProviderReader) ListSchedulableProviderLoads(ctx context.Context) ([]ops.ProviderWithConcurrency, error) {
+func (a opsProviderReader) ListSchedulableProviderLoads(ctx context.Context) ([]scheduler.ProviderWithConcurrency, error) {
 	v, e := a.store.ListSchedulableProviderLoads(ctx)
 	if e != nil {
 		return nil, e
 	}
-	out := make([]ops.ProviderWithConcurrency, len(v))
+	out := make([]scheduler.ProviderWithConcurrency, len(v))
 	for i, a := range v {
-		out[i] = ops.ProviderWithConcurrency{ID: a.ID, MaxConcurrency: a.MaxConcurrency}
+		out[i] = scheduler.ProviderWithConcurrency{ID: a.ID, MaxConcurrency: a.MaxConcurrency}
 	}
 	return out, nil
 }

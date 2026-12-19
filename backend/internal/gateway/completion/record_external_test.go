@@ -1743,16 +1743,15 @@ func TestGatewayServiceRecordUsage_UsesFallbackRequestIDForUsageLog(t *testing.T
 }
 
 // TestGatewayServiceRecordUsage_PrefersClientRequestIDOverUpstreamRequestID
-// writes a compatibility ID then an internal ID to their shared context key. It
-// checks the later value drives the prefixed financial key and the separate
-// unprefixed diagnostic column.
+// attaches a local request ID to the request context alongside an upstream ID.
+// It checks the context value drives the prefixed financial key and the
+// separate unprefixed diagnostic column.
 func TestGatewayServiceRecordUsage_PrefersClientRequestIDOverUpstreamRequestID(t *testing.T) {
 	usageRepo := &completiontestkit.UsageLogStore{}
 	billingRepo := &completiontestkit.SettlementStore{Result: &billing.UsageBillingApplyResult{Applied: true}}
 	svc := newGatewayRecordUsageServiceWithBillingRepoForTest(usageRepo, billingRepo, &completiontestkit.UserStore{}, &completiontestkit.SubscriptionStore{})
 
-	ctx := context.WithValue(context.Background(), telemetry.ClientRequestID, "client-stable-123")
-	ctx = context.WithValue(ctx, telemetry.RequestID, "req-local-ignored")
+	ctx := context.WithValue(context.Background(), telemetry.RequestID, "req-local-ignored")
 	err := svc.RecordMessages(ctx, &gatewaycapture.MessagesCapture{
 		Result: &gatewayexecution.NativeResult{
 			RequestID: "upstream-volatile-456",
@@ -2685,7 +2684,7 @@ func TestOpenAIGatewayServiceRecordUsage_PrefersClientRequestIDOverUpstreamReque
 	subRepo := &completiontestkit.SubscriptionStore{}
 	svc := newOpenAIRecordUsageServiceWithBillingRepoForTest(usageRepo, billingRepo, userRepo, subRepo, nil)
 
-	ctx := context.WithValue(context.Background(), telemetry.ClientRequestID, "openai-client-stable-123")
+	ctx := context.WithValue(context.Background(), telemetry.RequestID, "openai-client-stable-123")
 	err := svc.RecordOpenAI(ctx, &gatewaycapture.OpenAICapture{
 		Result: &gatewayexecution.Observation{
 			RequestID: "upstream-openai-volatile-456",
@@ -2719,7 +2718,7 @@ func TestOpenAIGatewayServiceRecordUsage_WSModeSeparatesTurnAndBillingIDs(t *tes
 	subRepo := &completiontestkit.SubscriptionStore{}
 	svc := newOpenAIRecordUsageServiceWithBillingRepoForTest(usageRepo, billingRepo, userRepo, subRepo, nil)
 
-	ctx := context.WithValue(context.Background(), telemetry.ClientRequestID, "openai-ws-turn-123")
+	ctx := context.WithValue(context.Background(), telemetry.RequestID, "openai-ws-turn-123")
 	err := svc.RecordOpenAI(ctx, &gatewaycapture.OpenAICapture{
 		Result: &gatewayexecution.Observation{
 			RequestID:          "resp_openai_ws_turn_456",

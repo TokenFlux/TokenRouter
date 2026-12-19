@@ -105,7 +105,7 @@ func TestRequestOrigin(t *testing.T) {
 			var gotOrigin string
 			var gotHTTPS bool
 			router.GET("/", func(c *gin.Context) {
-				gotOrigin = GetRequestOrigin(c)
+				gotOrigin = httpx.GetRequestOrigin(c)
 				gotHTTPS = httpx.IsRequestHTTPS(c)
 				c.Status(http.StatusOK)
 			})

@@ -18,6 +18,9 @@ import (
 // a container and returns its client, with reverse cleanup order releasing the
 // client before server termination.
 
+// DefaultImage selects the default Redis container image for integration tests.
+const DefaultImage = "redis:8.4-alpine"
+
 // New returns a client connected to a dedicated Redis integration container or
 // fails the test. Startup and connection-string discovery use a one-minute
 // context. Cleanup closes the client before terminating any created container
@@ -27,7 +30,7 @@ func New(t *testing.T) *redis.Client {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	container, err := Run(ctx, "redis:8.4-alpine")
+	container, err := Run(ctx, DefaultImage)
 	// Register any created container before startup errors can stop this test.
 	// Later client cleanups run first because testing reverses registration order.
 	if container != nil {

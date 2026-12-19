@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/config"
+	cryptoinfra "github.com/TokenFlux/TokenRouter/internal/infra/crypto"
 )
 
 // TOTP configuration accepts a hexadecimal AES-256 key and produces
@@ -34,7 +35,7 @@ func aesTestCfg(keyHex string) *config.Config {
 // aesEncryptor constructs an encryptor with the fixed valid fixture key.
 // Constructor errors or a nil result fail the calling test before its
 // encryption or decryption assertions run.
-func aesEncryptor(t *testing.T) *AESEncryptor {
+func aesEncryptor(t *testing.T) *cryptoinfra.AESEncryptor {
 	t.Helper()
 	enc, err := NewAESEncryptor(aesTestCfg(aesHexKey(32, 0x42)))
 	require.NoError(t, err)

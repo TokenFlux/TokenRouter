@@ -12,10 +12,6 @@ import (
 // and values before a new request map is returned, keeping administrator
 // configuration separate from outgoing headers.
 
-// credKeyHeaderOverrideEnabled selects the saved boolean flag checked after
-// platform and credential-type eligibility before outgoing overrides are resolved.
-const credKeyHeaderOverrideEnabled = "header_override_enabled"
-
 // IsHeaderOverrideEligible reports whether the platform declares Header overrides
 // for the record's credential type. API-key and OAuth choices are independent;
 // nil records, undeclared platforms, and other credential types return false.
@@ -35,7 +31,7 @@ func (r *Record) IsHeaderOverrideEnabled() bool {
 	if !r.IsHeaderOverrideEligible() || r.Credentials == nil {
 		return false
 	}
-	enabled, ok := r.Credentials[credKeyHeaderOverrideEnabled].(bool)
+	enabled, ok := r.Credentials[egress.CredKeyHeaderOverrideEnabled].(bool)
 	return ok && enabled
 }
 
@@ -47,5 +43,5 @@ func (r *Record) HeaderOverridesWithVars(vars egress.HeaderTemplateVars) map[str
 	if !r.IsHeaderOverrideEnabled() {
 		return nil
 	}
-	return egress.ResolveHeaderOverridesWithVars(StringMappingFromRaw(r.Credentials["header_overrides"]), vars)
+	return egress.ResolveHeaderOverridesWithVars(StringMappingFromRaw(r.Credentials[egress.CredKeyHeaderOverrides]), vars)
 }

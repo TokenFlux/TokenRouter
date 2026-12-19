@@ -32,6 +32,7 @@ import (
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logevent"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
@@ -196,8 +197,8 @@ type handlerInMemoryLogSink struct {
 	// mu protects events while the active process-wide sink is written and
 	// queried. WriteLogEvent copies each event and its Fields map, but nested
 	// field values remain shared with the supplied event.
-	mu     sync.Mutex          // fixture state access mutex
-	events []*logging.LogEvent // retained structured log event copies
+	mu     sync.Mutex           // fixture state access mutex
+	events []*logevent.LogEvent // retained structured log event copies
 }
 
 // grokFixtureProviders returns configured execution providers and counts
@@ -795,7 +796,7 @@ func (s *wsExecutionFixture) releaseOpenAIWSSessionPreemptOwner(ctx context.Cont
 // ignored and Fields map storage is copied before publication; nested values
 // stay shared, so callers keep them stable while fixture assertions inspect the
 // stored event.
-func (s *handlerInMemoryLogSink) WriteLogEvent(event *logging.LogEvent) {
+func (s *handlerInMemoryLogSink) WriteLogEvent(event *logevent.LogEvent) {
 	if event == nil {
 		return
 	}

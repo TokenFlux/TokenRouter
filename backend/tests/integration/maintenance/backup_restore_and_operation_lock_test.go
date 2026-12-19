@@ -21,6 +21,7 @@ import (
 	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/ops/maintenance"
+	"github.com/TokenFlux/TokenRouter/internal/testutil/postgrescontainer"
 	"github.com/TokenFlux/TokenRouter/migrations"
 )
 
@@ -140,7 +141,7 @@ func TestRestoreSQLFailure(t *testing.T) {
 	// process calls below share this bounded context while fixture cleanup
 	// uses separate contexts.
 	defer cancel()
-	pg, err := tcpostgres.Run(ctx, "postgres:18.1-alpine3.23", tcpostgres.WithDatabase("test_restore"), tcpostgres.WithUsername("postgres"), tcpostgres.WithPassword("postgres"), tcpostgres.BasicWaitStrategies())
+	pg, err := tcpostgres.Run(ctx, postgrescontainer.DefaultImage, tcpostgres.WithDatabase("test_restore"), tcpostgres.WithUsername("postgres"), tcpostgres.WithPassword("postgres"), tcpostgres.BasicWaitStrategies())
 	// Run may return a container alongside a startup error. Register cleanup
 	// before checking the error, and give termination its own deadline so test
 	// cancellation still allows Docker to remove the partially started instance.
@@ -315,7 +316,7 @@ func maintenanceDatabase(t *testing.T) *sql.DB {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	pg, err := tcpostgres.Run(ctx, "postgres:18.1-alpine3.23", tcpostgres.WithDatabase("test_maintenance"), tcpostgres.WithUsername("postgres"), tcpostgres.WithPassword("postgres"), tcpostgres.BasicWaitStrategies())
+	pg, err := tcpostgres.Run(ctx, postgrescontainer.DefaultImage, tcpostgres.WithDatabase("test_maintenance"), tcpostgres.WithUsername("postgres"), tcpostgres.WithPassword("postgres"), tcpostgres.BasicWaitStrategies())
 	// Run may return a container alongside a startup error. Register cleanup
 	// before checking the error, and give termination its own deadline so test
 	// cancellation still allows Docker to remove the partially started instance.

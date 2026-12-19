@@ -25,6 +25,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	appserver "github.com/TokenFlux/TokenRouter/internal/server"
+	"github.com/TokenFlux/TokenRouter/internal/server/httpconfig"
 	"github.com/TokenFlux/TokenRouter/internal/server/middleware"
 	"github.com/TokenFlux/TokenRouter/internal/setup"
 	"github.com/TokenFlux/TokenRouter/internal/web"
@@ -167,8 +168,8 @@ func runSetupServer(ctx context.Context, restarter *lifecycle.Restarter) (err er
 	}()
 	r := gin.New()
 	r.Use(middleware.Recovery())
-	r.Use(middleware.CORS(config.CORSConfig{}))
-	r.Use(middleware.SecurityHeaders(config.CSPConfig{Enabled: true, Policy: config.DefaultCSPPolicy}, nil))
+	r.Use(middleware.CORS(httpconfig.CORSConfig{}))
+	r.Use(middleware.SecurityHeaders(httpconfig.CSPConfig{Enabled: true, Policy: httpconfig.DefaultCSPPolicy}, nil))
 
 	setup.RegisterRoutes(r, restarter)
 

@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/identity/authconfig"
 	ippolicy "github.com/TokenFlux/TokenRouter/internal/server/clientip/policy"
 )
 
@@ -56,7 +57,7 @@ func TestLoadHTTPIngressSafetyDefaults(t *testing.T) {
 // names plus an invalid field spelling. Normalization must retain ordered
 // canonical unique names and return the expected error for malformed syntax.
 func TestNormalizeForwardedClientIPHeaders(t *testing.T) {
-	headers, err := NormalizeForwardedClientIPHeaders([]string{
+	headers, err := ippolicy.NormalizeForwardedClientIPHeaders([]string{
 		" x-cdn-client-ip ",
 		"X-CDN-CLIENT-IP",
 		"true-client-ip",
@@ -64,7 +65,7 @@ func TestNormalizeForwardedClientIPHeaders(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"X-Cdn-Client-Ip", "True-Client-Ip"}, headers)
 
-	_, err = NormalizeForwardedClientIPHeaders([]string{"X Invalid"})
+	_, err = ippolicy.NormalizeForwardedClientIPHeaders([]string{"X Invalid"})
 	require.ErrorContains(t, err, "invalid HTTP header field name")
 }
 
@@ -77,7 +78,7 @@ func TestNormalizeForwardedClientIPHeadersLimit(t *testing.T) {
 		headers = append(headers, fmt.Sprintf("X-CDN-IP-%d", i))
 	}
 
-	_, err := NormalizeForwardedClientIPHeaders(headers)
+	_, err := ippolicy.NormalizeForwardedClientIPHeaders(headers)
 	require.ErrorContains(t, err, "at most 16 unique names")
 }
 
@@ -266,19 +267,19 @@ func TestLoadDefaultServerMode(t *testing.T) {
 // relative text, another scheme, and a fragment. The valid endpoint must pass,
 // while the tested invalid forms must return errors.
 func TestValidateAbsoluteHTTPURL(t *testing.T) {
-	if err := ValidateAbsoluteHTTPURL("https://example.com/path"); err != nil {
+	if err := authconfig.ValidateAbsoluteHTTPURL("https://example.com/path"); err != nil {
 		t.Fatalf("ValidateAbsoluteHTTPURL valid url error: %v", err)
 	}
-	if err := ValidateAbsoluteHTTPURL(""); err == nil {
+	if err := authconfig.ValidateAbsoluteHTTPURL(""); err == nil {
 		t.Fatalf("ValidateAbsoluteHTTPURL should reject empty url")
 	}
-	if err := ValidateAbsoluteHTTPURL("/relative"); err == nil {
+	if err := authconfig.ValidateAbsoluteHTTPURL("/relative"); err == nil {
 		t.Fatalf("ValidateAbsoluteHTTPURL should reject relative url")
 	}
-	if err := ValidateAbsoluteHTTPURL("ftp://example.com"); err == nil {
+	if err := authconfig.ValidateAbsoluteHTTPURL("ftp://example.com"); err == nil {
 		t.Fatalf("ValidateAbsoluteHTTPURL should reject ftp scheme")
 	}
-	if err := ValidateAbsoluteHTTPURL("https://example.com/#frag"); err == nil {
+	if err := authconfig.ValidateAbsoluteHTTPURL("https://example.com/#frag"); err == nil {
 		t.Fatalf("ValidateAbsoluteHTTPURL should reject fragment")
 	}
 }
@@ -324,19 +325,19 @@ func TestValidateServerFrontendURL(t *testing.T) {
 // HTTPS callback, and malformed or unsupported alternatives. The accepted forms
 // must pass, while protocol-relative and JavaScript forms must fail.
 func TestValidateFrontendRedirectURL(t *testing.T) {
-	if err := ValidateFrontendRedirectURL("/auth/callback"); err != nil {
+	if err := authconfig.ValidateFrontendRedirectURL("/auth/callback"); err != nil {
 		t.Fatalf("ValidateFrontendRedirectURL relative error: %v", err)
 	}
-	if err := ValidateFrontendRedirectURL("https://example.com/auth"); err != nil {
+	if err := authconfig.ValidateFrontendRedirectURL("https://example.com/auth"); err != nil {
 		t.Fatalf("ValidateFrontendRedirectURL absolute error: %v", err)
 	}
-	if err := ValidateFrontendRedirectURL("example.com/path"); err == nil {
+	if err := authconfig.ValidateFrontendRedirectURL("example.com/path"); err == nil {
 		t.Fatalf("ValidateFrontendRedirectURL should reject non-absolute url")
 	}
-	if err := ValidateFrontendRedirectURL("//evil.com"); err == nil {
+	if err := authconfig.ValidateFrontendRedirectURL("//evil.com"); err == nil {
 		t.Fatalf("ValidateFrontendRedirectURL should reject // prefix")
 	}
-	if err := ValidateFrontendRedirectURL("javascript:alert(1)"); err == nil {
+	if err := authconfig.ValidateFrontendRedirectURL("javascript:alert(1)"); err == nil {
 		t.Fatalf("ValidateFrontendRedirectURL should reject javascript scheme")
 	}
 }
@@ -354,7 +355,7 @@ func TestWarnIfInsecureURL(t *testing.T) {
 // absent. Validation must return an error so a scheme alone cannot be accepted
 // as a usable absolute endpoint shape.
 func TestValidateAbsoluteHTTPURLMissingHost(t *testing.T) {
-	if err := ValidateAbsoluteHTTPURL("https://"); err == nil {
+	if err := authconfig.ValidateAbsoluteHTTPURL("https://"); err == nil {
 		t.Fatalf("ValidateAbsoluteHTTPURL should reject missing host")
 	}
 }
@@ -363,13 +364,13 @@ func TestValidateAbsoluteHTTPURLMissingHost(t *testing.T) {
 // an HTTP scheme with no host, and a mailto value. Every tested form must fail
 // callback validation.
 func TestValidateFrontendRedirectURLInvalidChars(t *testing.T) {
-	if err := ValidateFrontendRedirectURL("/auth/\ncallback"); err == nil {
+	if err := authconfig.ValidateFrontendRedirectURL("/auth/\ncallback"); err == nil {
 		t.Fatalf("ValidateFrontendRedirectURL should reject invalid chars")
 	}
-	if err := ValidateFrontendRedirectURL("http://"); err == nil {
+	if err := authconfig.ValidateFrontendRedirectURL("http://"); err == nil {
 		t.Fatalf("ValidateFrontendRedirectURL should reject missing host")
 	}
-	if err := ValidateFrontendRedirectURL("mailto:user@example.com"); err == nil {
+	if err := authconfig.ValidateFrontendRedirectURL("mailto:user@example.com"); err == nil {
 		t.Fatalf("ValidateFrontendRedirectURL should reject mailto")
 	}
 }

@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	ippolicy "github.com/TokenFlux/TokenRouter/internal/server/clientip/policy"
 )
 
 // config.go decodes, normalizes, and validates versioned process configuration.
@@ -156,7 +158,7 @@ func loadFromWithOptions(path string, exists bool, env upgradeEnvironment, opts 
 	cfg.Auth.OAuth.OIDC.ValidateIDTokenExplicit = present["auth.oauth.oidc.validate_id_token"]
 	cfg.Normalize()
 
-	if _, err := NormalizeForwardedClientIPHeaders(cfg.Server.ClientIP.ForwardedHeaders); err != nil {
+	if _, err := ippolicy.NormalizeForwardedClientIPHeaders(cfg.Server.ClientIP.ForwardedHeaders); err != nil {
 		return nil, fmt.Errorf("server.client_ip.forwarded_headers: %w", err)
 	}
 	if cfg.Gateway.OpenAI.Codex.ForcedInstructionsTemplateFile != "" {

@@ -5,8 +5,8 @@ package app
 import (
 	"github.com/google/wire"
 
+	"github.com/TokenFlux/TokenRouter/internal/infra/lease"
 	redisinfra "github.com/TokenFlux/TokenRouter/internal/infra/redis"
-	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/rediscache"
 )
 
@@ -22,5 +22,5 @@ import (
 var cacheProviders = wire.NewSet(
 	rediscache.NewInternal500CounterCache,
 	redisinfra.NewLeaderLockCache,
-	wire.Bind(new(provider.LeaderLocker), new(*redisinfra.LeaderLock)),
+	wire.Bind(new(lease.LeaderLocker), new(*redisinfra.LeaderLock)),
 )

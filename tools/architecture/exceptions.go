@@ -12,7 +12,7 @@ var (
 		"internal/mcp/httpapi": `database/sql ent ent/runtime entgo.io/ent/dialect entgo.io/ent/dialect/sql
 			github.com/modelcontextprotocol/go-sdk/auth github.com/modelcontextprotocol/go-sdk/oauthex internal/identity/postgres golang.org/x/oauth2`,
 		"internal/usage/postgres": "internal/audit/postgres internal/ops/postgres",
-		"migrations":              "internal/infra/postgres github.com/lib/pq github.com/testcontainers/testcontainers-go/modules/postgres",
+		"migrations":              "internal/infra/postgres internal/testutil/postgrescontainer github.com/lib/pq github.com/testcontainers/testcontainers-go/modules/postgres",
 	}
 
 	// Keep these grants local to the test package; helper subpackages may have

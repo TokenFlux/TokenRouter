@@ -26,7 +26,7 @@ import (
 // duration evidence is missing.
 func TestVideoTasksRedisOwnershipAndCompletion(t *testing.T) {
 	ctx := context.Background()
-	container, err := rediscontainer.Run(ctx, "redis:8.4-alpine")
+	container, err := rediscontainer.Run(ctx, rediscontainer.DefaultImage)
 	// Register any created container before startup errors can stop this test.
 	// Later client cleanups run first because testing reverses registration order.
 	if container != nil {

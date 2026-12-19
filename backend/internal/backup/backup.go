@@ -58,8 +58,8 @@ const (
 
 	// Record retention caps the persisted metadata list, while object compensation
 	// gets a separate time budget that can also observe application shutdown.
-	maxBackupRecords           = 100             // metadata entries retained on save
-	backupObjectCleanupTimeout = 2 * time.Minute // stale object cleanup budget
+	maxBackupRecords     = 100             // metadata entries retained on save
+	ObjectCleanupTimeout = 2 * time.Minute // stale object cleanup budget
 )
 
 var (
@@ -497,7 +497,7 @@ func (s *BackupService) cleanupStaleBackupObjects(record *BackupRecord) error {
 	}
 	// Use the independent compensation budget so service-work cancellation can
 	// still leave time to remove stale artifacts, subject to the adopted shutdown deadline.
-	ctx, cancel := s.cleanupContext(backupObjectCleanupTimeout)
+	ctx, cancel := s.cleanupContext(ObjectCleanupTimeout)
 	defer cancel()
 	return s.deleteBackupObjects(ctx, record)
 }

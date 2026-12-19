@@ -14,7 +14,7 @@
 //   - tls*.go: TLS profiles, routing rules, caches, copying, and request selection.
 //   - collector*.go: TLS capture records, short-lived sessions, and record limits.
 //   - request_policy.go, http2_policy.go, openai_ws_policy.go: request policies and HTTP/2 and WebSocket selection.
-//   - url_policy.go, operator_url.go, usage_url.go, monitor_hosts.go: URL, host allowlist, and usage monitor validation.
+//   - operator_url.go, usage_url.go, monitor_hosts.go: URL, host allowlist, and usage monitor validation.
 //   - ollama*.go, crs_proxy.go: Ollama cloud URLs and session cookies, and CRS proxy matching and creation.
 //   - header_overrides.go, header_templates.go, response_headers.go, cloudflare.go: request overrides, templates, response headers, and Cloudflare detection.
 //   - diagnostics.go: caller-supplied logging.

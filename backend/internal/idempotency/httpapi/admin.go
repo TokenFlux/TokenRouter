@@ -48,7 +48,7 @@ func (e *Executor) ExecuteAdminIdempotent(
 		ActorScope:     AdminActorScope(c),
 		Method:         requestMethod(c),
 		Route:          requestRoute(c),
-		IdempotencyKey: c.GetHeader("Idempotency-Key"),
+		IdempotencyKey: c.GetHeader(response.HeaderIdempotencyKey),
 		Payload:        payload,
 		RequireKey:     true,
 		TTL:            ttl,

@@ -5,12 +5,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	audithttp "github.com/TokenFlux/TokenRouter/internal/audit/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	billingdto "github.com/TokenFlux/TokenRouter/internal/billing/httpapi/dto"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
 	response "github.com/TokenFlux/TokenRouter/internal/server/httpx"
-	middleware2 "github.com/TokenFlux/TokenRouter/internal/server/middleware"
 )
 
 // subscription_handler.go serves current-user subscription lists, progress,
@@ -286,7 +286,7 @@ func (h *SubscriptionHandler) Revoke(c *gin.Context) {
 		response.BadRequest(c, "Invalid subscription ID")
 		return
 	}
-	middleware2.SetAuditAction(c, "user.subscriptions.revoke")
+	audithttp.SetAuditAction(c, "user.subscriptions.revoke")
 
 	result, err := h.subscriptionService.RevokeOwnSubscription(
 		c.Request.Context(),

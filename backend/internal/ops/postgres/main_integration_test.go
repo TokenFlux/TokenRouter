@@ -22,6 +22,7 @@ import (
 	dbent "github.com/TokenFlux/TokenRouter/ent"
 	_ "github.com/TokenFlux/TokenRouter/ent/runtime"
 	infra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
+	"github.com/TokenFlux/TokenRouter/internal/testutil/postgrescontainer"
 	"github.com/TokenFlux/TokenRouter/internal/testutil/rediscontainer"
 	"github.com/TokenFlux/TokenRouter/migrations"
 )
@@ -37,14 +38,6 @@ import (
 // after wrapping, and clients close before their containers. Independent
 // container deadlines allow teardown after failed setup. Cleanup errors are
 // logged and make an otherwise successful run fail.
-
-// These image tags select default PostgreSQL and Redis fixture containers;
-// selectDockerImage can override the PostgreSQL tag for version-compatibility
-// runs.
-const (
-	redisImageTag    = "redis:8.4-alpine"         // default Redis fixture image
-	postgresImageTag = "postgres:18.1-alpine3.23" // default PostgreSQL fixture image
-)
 
 // These package-level clients share migrated integration storage. TestMain
 // publishes them before m.Run and closes the wrappers after tests return.
@@ -89,7 +82,7 @@ func runIntegrationTests(m *testing.M) (exitCode int) {
 		return 0
 	}
 
-	postgresImage := selectDockerImage(ctx, postgresImageTag)
+	postgresImage := selectDockerImage(ctx, postgrescontainer.DefaultImage)
 	pgContainer, err := tcpostgres.Run(
 		ctx,
 		postgresImage,
@@ -120,7 +113,7 @@ func runIntegrationTests(m *testing.M) (exitCode int) {
 
 	redisContainer, err := rediscontainer.Run(
 		ctx,
-		redisImageTag,
+		rediscontainer.DefaultImage,
 	)
 	// Redis can also return an allocated container on startup failure. Its
 	// later defer runs before PostgreSQL teardown and receives a separate budget.

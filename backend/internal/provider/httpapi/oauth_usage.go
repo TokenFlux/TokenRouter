@@ -162,7 +162,7 @@ func (h *OAuthUsageHandler) GetBatchTodayStats(c *gin.Context) {
 				return
 			}
 		}
-		c.Header("X-Snapshot-Cache", "hit")
+		c.Header(response.HeaderSnapshotCache, "hit")
 		response.Success(c, cached.Payload)
 		return
 	}
@@ -179,7 +179,7 @@ func (h *OAuthUsageHandler) GetBatchTodayStats(c *gin.Context) {
 		c.Header("ETag", cached.ETag)
 		c.Header("Vary", "If-None-Match")
 	}
-	c.Header("X-Snapshot-Cache", "miss")
+	c.Header(response.HeaderSnapshotCache, "miss")
 	response.Success(c, payload)
 }
 

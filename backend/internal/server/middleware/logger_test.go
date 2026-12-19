@@ -10,7 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
-	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logevent"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 )
 
@@ -195,8 +195,8 @@ func TestLogger_IngressRejectRemainsInStandardAccessLog(t *testing.T) {
 	if got := events[0].Fields["ingress_reject_reason"]; got != string(IngressRejectInvalidAPIKey) {
 		t.Fatalf("ingress_reject_reason=%v", got)
 	}
-	if got, _ := events[0].Fields[logging.OpsSystemLogSkipField].(bool); !got {
-		t.Fatalf("%s must be true", logging.OpsSystemLogSkipField)
+	if got, _ := events[0].Fields[logevent.OpsSystemLogSkipField].(bool); !got {
+		t.Fatalf("%s must be true", logevent.OpsSystemLogSkipField)
 	}
 }
 

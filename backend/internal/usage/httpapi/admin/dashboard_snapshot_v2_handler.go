@@ -212,7 +212,7 @@ func (h *DashboardHandler) GetSnapshotV2(c *gin.Context) {
 			return
 		}
 	}
-	c.Header("X-Snapshot-Cache", cacheStatusValue(hit))
+	c.Header(response.HeaderSnapshotCache, cacheStatusValue(hit))
 	response.Success(c, cached.Payload)
 }
 

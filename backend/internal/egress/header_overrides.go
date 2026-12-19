@@ -28,8 +28,12 @@ import (
 // Header override credential keys and size limits govern write validation and
 // request-time filtering of stored administrator values.
 const (
-	credKeyHeaderOverrideEnabled = "header_override_enabled"
-	credKeyHeaderOverrides       = "header_overrides"
+	// CredKeyHeaderOverrideEnabled names the boolean credential flag enabling
+	// provider header overrides.
+	CredKeyHeaderOverrideEnabled = "header_override_enabled"
+	// CredKeyHeaderOverrides names the credential map storing configured header
+	// overrides.
+	CredKeyHeaderOverrides = "header_overrides"
 
 	maxHeaderOverrideEntries     = 64
 	maxHeaderOverrideNameLength  = 200
@@ -158,13 +162,13 @@ func NormalizeHeaderOverrideCredentials(credentials map[string]any) error {
 	if credentials == nil {
 		return nil
 	}
-	if raw, ok := credentials[credKeyHeaderOverrideEnabled]; ok && raw != nil {
+	if raw, ok := credentials[CredKeyHeaderOverrideEnabled]; ok && raw != nil {
 		if _, isBool := raw.(bool); !isBool {
 			return infraerrors.New(infraerrors.Category(400), "INVALID_HEADER_OVERRIDE",
 				"header_override_enabled must be a boolean")
 		}
 	}
-	raw, ok := credentials[credKeyHeaderOverrides]
+	raw, ok := credentials[CredKeyHeaderOverrides]
 	if !ok || raw == nil {
 		return nil
 	}
@@ -210,7 +214,7 @@ func NormalizeHeaderOverrideCredentials(credentials map[string]any) error {
 		}
 		normalized[lowerName] = value
 	}
-	credentials[credKeyHeaderOverrides] = normalized
+	credentials[CredKeyHeaderOverrides] = normalized
 	return nil
 }
 

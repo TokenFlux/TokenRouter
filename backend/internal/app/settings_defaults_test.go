@@ -11,6 +11,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/identity/authconfig"
 	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
@@ -101,7 +102,7 @@ func TestGetOIDCConnectOAuthConfig_ResolvesEndpointsFromIssuerDiscovery(t *testi
 	defer srv.Close()
 	baseURL = srv.URL
 
-	cfg := &config.Config{Auth: config.AuthConfig{OAuth: config.OAuthProvidersConfig{OIDC: config.OIDCConnectConfig{
+	cfg := &config.Config{Auth: config.AuthConfig{OAuth: config.OAuthProvidersConfig{OIDC: authconfig.OIDCConnectConfig{
 		Enabled:             true,
 		ProviderName:        "OIDC",
 		ClientID:            "oidc-client",
@@ -152,7 +153,7 @@ func TestSettingService_ParseSettings_PreservesOptionalOIDCCompatibilityFlags(t 
 // startup values.
 func TestSettingService_ParseSettings_DefaultsOIDCSecurityFlagsToSafeConfigValues(t *testing.T) {
 	svc := newOAuthSettingsFixture(&settingOIDCRepoStub{values: map[string]string{}}, &config.Config{
-		Auth: config.AuthConfig{OAuth: config.OAuthProvidersConfig{OIDC: config.OIDCConnectConfig{
+		Auth: config.AuthConfig{OAuth: config.OAuthProvidersConfig{OIDC: authconfig.OIDCConnectConfig{
 			UsePKCE:                 true,
 			UsePKCEExplicit:         true,
 			ValidateIDToken:         true,
@@ -173,7 +174,7 @@ func TestSettingService_ParseSettings_DefaultsOIDCSecurityFlagsToSafeConfigValue
 // administrator view still resolves enabled PKCE and ID-token validation for
 // this fixture.
 func TestSettingService_ParseSettings_DefaultsOIDCCompatibilityFlagsToSafeDefaultsWhenSettingsMissing(t *testing.T) {
-	svc := newOAuthSettingsFixture(&settingOIDCRepoStub{values: map[string]string{}}, &config.Config{Auth: config.AuthConfig{OAuth: config.OAuthProvidersConfig{OIDC: config.OIDCConnectConfig{
+	svc := newOAuthSettingsFixture(&settingOIDCRepoStub{values: map[string]string{}}, &config.Config{Auth: config.AuthConfig{OAuth: config.OAuthProvidersConfig{OIDC: authconfig.OIDCConnectConfig{
 		UsePKCE:         true,
 		ValidateIDToken: true,
 	}}}})
@@ -191,7 +192,7 @@ func TestSettingService_ParseSettings_DefaultsOIDCCompatibilityFlagsToSafeDefaul
 // the request-time reader returns both disabled values without a configuration
 // error.
 func TestGetOIDCConnectOAuthConfig_AllowsCompatibilityFlagsToDisablePKCEAndIDTokenValidation(t *testing.T) {
-	cfg := &config.Config{Auth: config.AuthConfig{OAuth: config.OAuthProvidersConfig{OIDC: config.OIDCConnectConfig{
+	cfg := &config.Config{Auth: config.AuthConfig{OAuth: config.OAuthProvidersConfig{OIDC: authconfig.OIDCConnectConfig{
 		Enabled:             true,
 		ProviderName:        "OIDC",
 		ClientID:            "oidc-client",
@@ -225,7 +226,7 @@ func TestGetOIDCConnectOAuthConfig_AllowsCompatibilityFlagsToDisablePKCEAndIDTok
 // the request-time reader.
 func TestGetOIDCConnectOAuthConfig_DefaultsToSecureFlagsWhenSettingsMissing(t *testing.T) {
 	cfg := &config.Config{
-		Auth: config.AuthConfig{OAuth: config.OAuthProvidersConfig{OIDC: config.OIDCConnectConfig{
+		Auth: config.AuthConfig{OAuth: config.OAuthProvidersConfig{OIDC: authconfig.OIDCConnectConfig{
 			Enabled:                 true,
 			ProviderName:            "OIDC",
 			ClientID:                "oidc-client",
@@ -263,7 +264,7 @@ func TestGetOIDCConnectOAuthConfig_DefaultsToSecureFlagsWhenSettingsMissing(t *t
 // supplies enabled flags without their explicitness markers. It checks missing
 // stored values resolve both PKCE and ID-token validation to true.
 func TestGetOIDCConnectOAuthConfig_DefaultsCompatibilityFlagsToSafeValuesWhenSettingsMissing(t *testing.T) {
-	cfg := &config.Config{Auth: config.AuthConfig{OAuth: config.OAuthProvidersConfig{OIDC: config.OIDCConnectConfig{
+	cfg := &config.Config{Auth: config.AuthConfig{OAuth: config.OAuthProvidersConfig{OIDC: authconfig.OIDCConnectConfig{
 		Enabled:             true,
 		ProviderName:        "OIDC",
 		ClientID:            "oidc-client",

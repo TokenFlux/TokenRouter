@@ -121,7 +121,7 @@ func TestCompletionCyberInputFreezesLegacyProjection(t *testing.T) {
 // identity selects the recognized operation key for that completion.
 func TestResolveUsageBillingRequestID_ForcedWebSearchBeatsClientID(t *testing.T) {
 	t.Parallel()
-	ctx := context.WithValue(context.Background(), telemetry.ClientRequestID, "client-shared-id")
+	ctx := context.WithValue(context.Background(), telemetry.RequestID, "client-shared-id")
 	got := CompletionBillingKey(ctx, "web_search:uuid-1")
 	require.Equal(t, "web_search:uuid-1", got)
 }
@@ -132,7 +132,7 @@ func TestResolveUsageBillingRequestID_ForcedWebSearchBeatsClientID(t *testing.T)
 // value.
 func TestResolveUsageBillingRequestID_ClientWinsOverPlainUpstream(t *testing.T) {
 	t.Parallel()
-	ctx := context.WithValue(context.Background(), telemetry.ClientRequestID, "client-shared-id")
+	ctx := context.WithValue(context.Background(), telemetry.RequestID, "client-shared-id")
 	got := CompletionBillingKey(ctx, "resp_abc")
 	require.Equal(t, "client:client-shared-id", got)
 }
@@ -178,7 +178,7 @@ func TestStableGrokRealtimeBillingRequestID(t *testing.T) {
 // identity.
 func TestResolveUsageBillingRequestID_ForcedGrokAudioBeatsClientID(t *testing.T) {
 	t.Parallel()
-	ctx := context.WithValue(context.Background(), telemetry.ClientRequestID, "client-shared-id")
+	ctx := context.WithValue(context.Background(), telemetry.RequestID, "client-shared-id")
 	got := CompletionBillingKey(ctx, StableAudioBillingRequestID("up-9"))
 	require.Equal(t, "grok_audio:up-9", got)
 }

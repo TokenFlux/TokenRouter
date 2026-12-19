@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
+	"github.com/TokenFlux/TokenRouter/internal/egress/urlpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/searchtools"
@@ -203,11 +203,11 @@ func (r *Runtime) validateBaseURL(raw string) (string, error) {
 	var normalized string
 	var err error
 	if r.options.Configured && !r.options.URLAllowlistEnabled {
-		normalized, err = egress.ValidateURLFormat(raw, r.options.AllowInsecureHTTP)
+		normalized, err = urlpolicy.ValidateURLFormat(raw, r.options.AllowInsecureHTTP)
 	} else {
 		policy := r.options.URLValidation
 		policy.RequireAllowlist = true
-		normalized, err = egress.ValidateHTTPSURL(raw, policy)
+		normalized, err = urlpolicy.ValidateHTTPSURL(raw, policy)
 	}
 	if err != nil {
 		return "", fmt.Errorf("invalid base_url: %w", err)

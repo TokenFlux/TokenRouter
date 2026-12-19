@@ -32,7 +32,7 @@ func TestMain(m *testing.M) { os.Exit(runRedisTests(m)) }
 // whose failure turns a successful suite status into one.
 func runRedisTests(m *testing.M) (exitCode int) {
 	ctx := context.Background()
-	c, err := rediscontainer.Run(ctx, "redis:8.4-alpine")
+	c, err := rediscontainer.Run(ctx, rediscontainer.DefaultImage)
 	// Startup can return a created container with an error. Register removal
 	// before handling that error so every return path releases the fixture.
 	if c != nil {

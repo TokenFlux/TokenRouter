@@ -30,7 +30,7 @@ func TestMain(m *testing.M) { os.Exit(runRedisTests(m)) }
 // removal failure turns a successful suite status into one.
 func runRedisTests(m *testing.M) (exitCode int) {
 	ctx := context.Background()
-	container, err := rediscontainer.Run(ctx, "redis:8.4-alpine")
+	container, err := rediscontainer.Run(ctx, rediscontainer.DefaultImage)
 	// Startup can return a created container with an error. Register removal
 	// before handling that error so endpoint failures also release the fixture.
 	if container != nil {

@@ -21,8 +21,8 @@ const videoBillingPrefix = "grok-video:"
 // RequestIdentity contains correlation identifiers captured before the HTTP request ends.
 type RequestIdentity struct {
 	// Client and Local can be supplied independently. gateway/provider.RequestIdentity
-	// reads them from telemetry.ClientRequestID and RequestID, which share one
-	// compatibility context key, so production capture supplies the same internal ID.
+	// populates both from telemetry.RequestID so production capture supplies the
+	// same internal ID for the client-prefixed billing key and diagnostic column.
 	// Upstream and PayloadHash retain separate operation and fingerprint evidence.
 	// Client: compatibility request seed. Local: local diagnostic identifier.
 	// Upstream: upstream or operation identifier. PayloadHash: semantic payload digest.

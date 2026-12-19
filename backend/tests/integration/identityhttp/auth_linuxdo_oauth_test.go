@@ -21,6 +21,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	identitycore "github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/identity/authconfig"
 	identityhttp "github.com/TokenFlux/TokenRouter/internal/identity/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
@@ -38,7 +39,7 @@ import (
 // authenticated user with PKCE enabled. It checks the authorize target,
 // verifier and browser cookies, bind intent, and signed user ID.
 func TestLinuxDoOAuthBindStartRedirectsAndSetsBindCookies(t *testing.T) {
-	handler := newLinuxDoOAuthTestHandler(t, false, config.LinuxDoConnectConfig{
+	handler := newLinuxDoOAuthTestHandler(t, false, authconfig.LinuxDoConnectConfig{
 		Enabled:             true,
 		ClientID:            "linuxdo-client",
 		ClientSecret:        "linuxdo-secret",
@@ -87,7 +88,7 @@ func TestLinuxDoOAuthBindStartRedirectsAndSetsBindCookies(t *testing.T) {
 // disabled. The authorize redirect omits code_challenge, and the response sets
 // no browser verifier cookie.
 func TestLinuxDoOAuthStartOmitsPKCEWhenDisabled(t *testing.T) {
-	handler := newLinuxDoOAuthTestHandler(t, false, config.LinuxDoConnectConfig{
+	handler := newLinuxDoOAuthTestHandler(t, false, authconfig.LinuxDoConnectConfig{
 		Enabled:             true,
 		ClientID:            "linuxdo-client",
 		ClientSecret:        "linuxdo-secret",
@@ -136,7 +137,7 @@ func TestLinuxDoOAuthCallbackAllowsMissingVerifierWhenPKCEDisabled(t *testing.T)
 	}))
 	defer upstream.Close()
 
-	handler, client := newLinuxDoOauthHTTPFixtureAndClient(t, false, config.LinuxDoConnectConfig{
+	handler, client := newLinuxDoOauthHTTPFixtureAndClient(t, false, authconfig.LinuxDoConnectConfig{
 		Enabled:             true,
 		ClientID:            "linuxdo-client",
 		ClientSecret:        "linuxdo-secret",
@@ -189,7 +190,7 @@ func TestLinuxDoOAuthCallbackAllowsMissingVerifierWhenPKCEDisabled(t *testing.T)
 // token through the temporary bind cookie. Start selects that token's user for
 // its signed bind-user cookie and clears the temporary access-token cookie.
 func TestLinuxDoOAuthBindStartAcceptsAccessTokenCookie(t *testing.T) {
-	handler, client := newLinuxDoOauthHTTPFixtureAndClient(t, false, config.LinuxDoConnectConfig{
+	handler, client := newLinuxDoOauthHTTPFixtureAndClient(t, false, authconfig.LinuxDoConnectConfig{
 		Enabled:             true,
 		ClientID:            "linuxdo-client",
 		ClientSecret:        "linuxdo-secret",
@@ -251,7 +252,7 @@ func TestLinuxDoOAuthBindStartAcceptsAccessTokenCookie(t *testing.T) {
 // header into the bind-token handler. Its HTTP 204 response records the escaped
 // token in an HttpOnly cookie with the configured path and lifetime.
 func TestPrepareOAuthBindAccessTokenCookieSetsHttpOnlyCookie(t *testing.T) {
-	handler, client := newLinuxDoOauthHTTPFixtureAndClient(t, false, config.LinuxDoConnectConfig{})
+	handler, client := newLinuxDoOauthHTTPFixtureAndClient(t, false, authconfig.LinuxDoConnectConfig{})
 	// This later registration closes the client before fixture task-stop
 	// callbacks. Close errors are discarded after the case has inspected its
 	// handler results.
@@ -296,7 +297,7 @@ func TestLinuxDoOAuthCallbackCreatesLoginPendingSessionForExistingIdentityUser(t
 	}))
 	defer upstream.Close()
 
-	handler, client := newLinuxDoOauthHTTPFixtureAndClient(t, false, config.LinuxDoConnectConfig{
+	handler, client := newLinuxDoOauthHTTPFixtureAndClient(t, false, authconfig.LinuxDoConnectConfig{
 		Enabled:             true,
 		ClientID:            "linuxdo-client",
 		ClientSecret:        "linuxdo-secret",
@@ -392,7 +393,7 @@ func TestLinuxDoOAuthCallbackRejectsDisabledExistingIdentityUser(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	handler, client := newLinuxDoOauthHTTPFixtureAndClient(t, false, config.LinuxDoConnectConfig{
+	handler, client := newLinuxDoOauthHTTPFixtureAndClient(t, false, authconfig.LinuxDoConnectConfig{
 		Enabled:             true,
 		ClientID:            "linuxdo-client",
 		ClientSecret:        "linuxdo-secret",
@@ -470,7 +471,7 @@ func TestLinuxDoOAuthCallbackCreatesBindPendingSessionForCompatEmailUser(t *test
 	}))
 	defer upstream.Close()
 
-	handler, client := newLinuxDoOauthHTTPFixtureAndClient(t, false, config.LinuxDoConnectConfig{
+	handler, client := newLinuxDoOauthHTTPFixtureAndClient(t, false, authconfig.LinuxDoConnectConfig{
 		Enabled:             true,
 		ClientID:            "linuxdo-client",
 		ClientSecret:        "linuxdo-secret",
@@ -560,7 +561,7 @@ func TestLinuxDoOAuthCallbackCreatesChoicePendingSessionWhenSignupRequiresInvite
 	}))
 	defer upstream.Close()
 
-	handler, client := newLinuxDoOauthHTTPFixtureAndClient(t, true, config.LinuxDoConnectConfig{
+	handler, client := newLinuxDoOauthHTTPFixtureAndClient(t, true, authconfig.LinuxDoConnectConfig{
 		Enabled:             true,
 		ClientID:            "linuxdo-client",
 		ClientSecret:        "linuxdo-secret",
@@ -633,7 +634,7 @@ func TestLinuxDoOAuthCallbackEmailVerificationCompletesWithBoundEmail(t *testing
 	}))
 	defer upstream.Close()
 
-	handler, client := newLinuxDoOauthHTTPFixtureAndClientWithEmailVerification(t, false, "fresh@example.com", "246810", config.LinuxDoConnectConfig{
+	handler, client := newLinuxDoOauthHTTPFixtureAndClientWithEmailVerification(t, false, "fresh@example.com", "246810", authconfig.LinuxDoConnectConfig{
 		Enabled:             true,
 		ClientID:            "linuxdo-client",
 		ClientSecret:        "linuxdo-secret",
@@ -745,7 +746,7 @@ func TestLinuxDoOAuthCallbackDirectlyLogsInNewUserWhenEmailVerificationDisabled(
 	}))
 	defer upstream.Close()
 
-	handler, client := newLinuxDoOauthHTTPFixtureAndClient(t, false, config.LinuxDoConnectConfig{
+	handler, client := newLinuxDoOauthHTTPFixtureAndClient(t, false, authconfig.LinuxDoConnectConfig{
 		Enabled:             true,
 		ClientID:            "linuxdo-client",
 		ClientSecret:        "linuxdo-secret",
@@ -834,7 +835,7 @@ func TestLinuxDoOAuthCallbackCreatesBindPendingSessionForCurrentUser(t *testing.
 	}))
 	defer upstream.Close()
 
-	handler, client := newLinuxDoOauthHTTPFixtureAndClient(t, false, config.LinuxDoConnectConfig{
+	handler, client := newLinuxDoOauthHTTPFixtureAndClient(t, false, authconfig.LinuxDoConnectConfig{
 		Enabled:             true,
 		ClientID:            "linuxdo-client",
 		ClientSecret:        "linuxdo-secret",
@@ -1237,7 +1238,7 @@ func TestCompleteLinuxDoOAuthRegistrationRejectsIdentityOwnershipConflictBeforeU
 // newLinuxDoOAuthTestHandler returns the configured LinuxDo handler from a
 // shared SQLite fixture. Its underlying pool cleanup belongs to t, and static
 // OAuth configuration is installed through configureLinuxDoOAuthTestHandler.
-func newLinuxDoOAuthTestHandler(t *testing.T, invitationEnabled bool, oauthCfg config.LinuxDoConnectConfig) *authHTTPFixture {
+func newLinuxDoOAuthTestHandler(t *testing.T, invitationEnabled bool, oauthCfg authconfig.LinuxDoConnectConfig) *authHTTPFixture {
 	t.Helper()
 	handler, _ := newLinuxDoOauthHTTPFixtureAndClient(t, invitationEnabled, oauthCfg)
 	return handler
@@ -1247,7 +1248,7 @@ func newLinuxDoOAuthTestHandler(t *testing.T, invitationEnabled bool, oauthCfg c
 // returns their client with a statically configured LinuxDo handler. The helper
 // registers pool and task cleanup; callers can register client closure after
 // construction.
-func newLinuxDoOauthHTTPFixtureAndClient(t *testing.T, invitationEnabled bool, oauthCfg config.LinuxDoConnectConfig) (*authHTTPFixture, *dbent.Client) {
+func newLinuxDoOauthHTTPFixtureAndClient(t *testing.T, invitationEnabled bool, oauthCfg authconfig.LinuxDoConnectConfig) (*authHTTPFixture, *dbent.Client) {
 	t.Helper()
 	handler, client := newOAuthPendingFlowTestHandler(t, invitationEnabled)
 	configureLinuxDoOAuthTestHandler(t, handler, oauthCfg)
@@ -1263,7 +1264,7 @@ func newLinuxDoOauthHTTPFixtureAndClientWithEmailVerification(
 	invitationEnabled bool,
 	email string,
 	code string,
-	oauthCfg config.LinuxDoConnectConfig,
+	oauthCfg authconfig.LinuxDoConnectConfig,
 ) (*authHTTPFixture, *dbent.Client) {
 	t.Helper()
 	handler, client := newOAuthPendingFlowTestHandlerWithEmailVerification(t, invitationEnabled, email, code)
@@ -1275,7 +1276,7 @@ func newLinuxDoOauthHTTPFixtureAndClientWithEmailVerification(
 // oauthCfg and the test JWT configuration, then rebuilds HTTP handlers. The
 // already constructed authentication service retains its original dependencies,
 // so this change selects static configuration for handler callbacks.
-func configureLinuxDoOAuthTestHandler(t *testing.T, handler *authHTTPFixture, oauthCfg config.LinuxDoConnectConfig) {
+func configureLinuxDoOAuthTestHandler(t *testing.T, handler *authHTTPFixture, oauthCfg authconfig.LinuxDoConnectConfig) {
 	handler.settingSvc = nil
 	handler.cfg = &config.Config{Auth: config.AuthConfig{
 		JWT: config.JWTConfig{

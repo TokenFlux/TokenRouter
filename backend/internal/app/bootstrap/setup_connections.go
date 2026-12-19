@@ -3,7 +3,6 @@ package bootstrap
 import (
 	"context"
 	"crypto/tls"
-	"database/sql"
 	"fmt"
 	"time"
 
@@ -251,15 +250,5 @@ func InitializeSetupAdmin(ctx context.Context, cfg *SetupDatabaseConfig, input i
 	defer func() { _ = db.Close() }()
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	return CreateInitialAdmin(ctx, db, input, password)
-}
-
-// CreateInitialAdmin delegates to identity storage using the supplied pool,
-// which remains caller-owned. The result reports whether an administrator was
-// created and the decision reason. When creation proceeds, input.Now must be
-// callable; an empty or whitespace-only password also requires a callable
-// password generator. Existing-user decisions return before invoking either
-// callback.
-func CreateInitialAdmin(ctx context.Context, db *sql.DB, input identity.InitialAdminInput, password func() (string, error)) (bool, string, error) {
 	return ip.CreateInitialAdmin(ctx, db, input, password)
 }

@@ -2,6 +2,8 @@ package ops
 
 import (
 	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
 // error_classification.go classifies request failures by phase, SLA
@@ -28,7 +30,6 @@ const (
 	// ErrorPhaseProviderAuth identifies upstream provider credential failures.
 	ErrorPhaseProviderAuth = "provider_auth"
 
-	opsErrNoAvailableProviders   = "no available providers"      // generic provider-capacity message fragment
 	opsErrInsufficientBalance    = "insufficient balance"        // client funding-limit message fragment
 	opsCodeInsufficientBalance   = "INSUFFICIENT_BALANCE"        // client balance rejection code
 	opsCodeUsageLimitExceeded    = "USAGE_LIMIT_EXCEEDED"        // subscription usage-limit rejection code
@@ -406,7 +407,7 @@ func isOpsLocalBusinessLimitError(code string, msg string) bool {
 // marker to force capacity-related SLA exclusion.
 func IsNoAvailableProviderMessage(message string) bool {
 	msg := strings.ToLower(message)
-	return strings.Contains(msg, opsErrNoAvailableProviders) ||
+	return strings.Contains(msg, scheduler.ErrNoAvailableProviders.Error()) ||
 		strings.Contains(msg, "no available provider") ||
 		strings.Contains(msg, "no available gemini providers") ||
 		strings.Contains(msg, "no available openai providers") ||

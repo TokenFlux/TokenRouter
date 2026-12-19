@@ -38,7 +38,7 @@ var (
 	ErrUsageExportDisabled = infraerrors.ServiceUnavailable("USAGE_EXPORT_DISABLED", "usage export is disabled")
 	// ErrDatabaseMaintenanceBusy marks contention with another holder of the
 	// shared database-heavy maintenance lock.
-	ErrDatabaseMaintenanceBusy = errors.New("database maintenance task is running")
+	ErrDatabaseMaintenanceBusy = infraerrors.Conflict("MAINTENANCE_BUSY", "another database maintenance task is running")
 )
 
 // Options carries application-owned dependencies and deployment settings for

@@ -9,6 +9,7 @@ import (
 	"entgo.io/ent/schema/index"
 
 	"github.com/TokenFlux/TokenRouter/ent/schema/mixins"
+	"github.com/TokenFlux/TokenRouter/internal/egress"
 )
 
 // proxy.go defines reusable outbound proxy endpoints referenced by providers.
@@ -70,7 +71,7 @@ func (Proxy) Fields() []ent.Field {
 		// Stored availability status.
 		field.String("status").
 			MaxLen(20).
-			Default("active"),
+			Default(egress.StatusActive),
 		// expires_at is optional. Egress treats a missing timestamp as having no
 		// scheduled expiration, while status still determines the proxy's availability.
 		field.Time("expires_at").
@@ -81,7 +82,7 @@ func (Proxy) Fields() []ent.Field {
 		// configured backup chain until it finds an unexpired target or stops.
 		// Expired endpoint action.
 		field.String("fallback_mode").
-			MaxLen(20).Default("none").
+			MaxLen(20).Default(egress.FallbackModeNone).
 			Comment("Fallback target on expiry: none | proxy | direct."),
 		// Backup endpoint identity.
 		field.Int64("backup_proxy_id").

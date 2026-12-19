@@ -28,6 +28,17 @@ import (
 // pagination results pass through to the response while calculated results use
 // floating-point ceiling division with at least one page.
 
+// HTTP header names shared by panel handlers and server middleware for cache
+// diagnostics and write idempotency.
+const (
+	// HeaderSnapshotCache reports snapshot cache hit/miss outcomes on admin responses.
+	HeaderSnapshotCache = "X-Snapshot-Cache"
+	// HeaderUsageStatsCache reports usage-statistics cache hit/miss/bypass outcomes.
+	HeaderUsageStatsCache = "X-Usage-Stats-Cache"
+	// HeaderIdempotencyKey carries caller-supplied write idempotency tokens.
+	HeaderIdempotencyKey = "Idempotency-Key"
+)
+
 // Response is the numeric-code envelope written by panel API handlers.
 type Response struct {
 	Code    int    `json:"code"`             // zero success or HTTP error status

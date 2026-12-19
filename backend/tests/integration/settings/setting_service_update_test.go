@@ -20,7 +20,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/promotion"
+	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
+	schedulerpolicy "github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
 	"github.com/TokenFlux/TokenRouter/internal/server/runtimeconfig"
 	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 	"github.com/TokenFlux/TokenRouter/internal/settings/composite"
@@ -649,7 +651,7 @@ func TestSettingService_UpdateSettings_AdvancedSchedulerWeightSums(t *testing.T)
 func TestSettingService_GetAllSettings_AdvancedSchedulerEffectiveValuesUseConfig(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Scheduling.Advanced.LBTopK = 13
-	cfg.Scheduling.Advanced.ScoreWeights = config.GatewayAdvancedSchedulerScoreWeights{
+	cfg.Scheduling.Advanced.ScoreWeights = schedulerpolicy.ConfigScoreWeights{
 		Priority:         2,
 		Load:             3,
 		Queue:            4,
@@ -691,7 +693,7 @@ func TestSettingService_UpdateSettings_OpenAIQuotaAutoPauseMergesOpsAdvancedSett
 
 	err := svc.Save(context.Background(), &composite.Snapshot{
 		OpenAIQuotaAutoPauseSettingsSet: true,
-		OpenAIQuotaAutoPauseSettings: ops.OpsOpenAIProviderQuotaAutoPauseSettings{
+		OpenAIQuotaAutoPauseSettings: provider.QuotaAutoPauseSettings{
 			DefaultThreshold5h: 0.95,
 			DefaultThreshold7d: 1.2,
 		},

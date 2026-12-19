@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -45,19 +44,12 @@ const (
 	defaultMaxIdleConnsPerHost = 120
 	// defaultMaxConnsPerHost includes active connections; new requests wait at the limit.
 	defaultMaxConnsPerHost = 240
-	// defaultIdleConnTimeout bounds how long unused connections remain open.
-	defaultIdleConnTimeout = 90 * time.Second
 	// defaultResponseHeaderTimeout bounds the generic wait for upstream response headers.
 	defaultResponseHeaderTimeout = 300 * time.Second
 	// defaultMaxUpstreamClients limits the cached upstream clients.
 	defaultMaxUpstreamClients = 5000
 	// defaultClientIdleTTLSeconds is the client eviction idle threshold in seconds.
 	defaultClientIdleTTLSeconds = 900
-	// HTTP/2 recovery defaults bound failure accumulation and the lifetime of
-	// proxy-specific HTTP/1 selection maintained by the egress transport policy.
-	defaultOpenAIHTTP2FallbackErrorThreshold = 2
-	defaultOpenAIHTTP2FallbackWindow         = 60 * time.Second
-	defaultOpenAIHTTP2FallbackTTL            = 10 * time.Minute
 )
 
 // openAIHTTP2Settings is the normalized policy sent to egress transport planning.
@@ -68,9 +60,6 @@ type openAIHTTP2Settings struct {
 	fallbackWindow            time.Duration // failure counting interval
 	fallbackTTL               time.Duration // recovery mode lifetime
 }
-
-// poolSettings contains connection pool settings supplied by the application.
-type poolSettings = httpclient.UpstreamSettings
 
 // upstreamPool lets tests substitute the transport used for upstream requests.
 type upstreamPool interface {
@@ -124,16 +113,6 @@ func httpClientForEgressPolicy(s *Client, client *http.Client, policy egress.Egr
 		return client
 	}
 }
-
-// httpClientWithGrokAccessDeniedFallback delegates Grok compatibility replay
-// wrapping to the platform implementation.
-func httpClientWithGrokAccessDeniedFallback(client *http.Client) *http.Client {
-	return xai.ClientWithAccessDeniedFallback(client)
-}
-
-// applyGrokCLIProxyHeaders adds platform identity headers for eligible Grok CLI
-// requests.
-func applyGrokCLIProxyHeaders(req *http.Request) { xai.ApplyTransportCLIHeaders(req) }
 
 // shouldValidateResolvedIP reports whether the options source enables resolved-
 // IP validation. Missing options disable that global check; per-request public-
@@ -222,7 +201,7 @@ func (s *Client) clientIdleTTL() time.Duration {
 // concurrency to provider-isolated pools. Both provider and provider_proxy
 // modes replace all three connection counts; proxy isolation keeps the
 // configured global counts.
-func (s *Client) resolvePoolSettings(isolation string, providerConcurrency int) poolSettings {
+func (s *Client) resolvePoolSettings(isolation string, providerConcurrency int) httpclient.UpstreamSettings {
 	settings := defaultPoolSettings(s.options())
 	if (isolation == "provider" || isolation == "provider_proxy") && providerConcurrency > 0 {
 		settings.MaxIdleConns = providerConcurrency
@@ -236,7 +215,7 @@ func (s *Client) resolvePoolSettings(isolation string, providerConcurrency int) 
 // OpenAI and Grok requests. OpenAI uses positive platform seconds or zero; Grok
 // uses 120 seconds without options and the supplied platform seconds whenever
 // options exist.
-func (s *Client) applyProfilePoolSettings(settings poolSettings, profile upstream.HTTPUpstreamProfile) poolSettings {
+func (s *Client) applyProfilePoolSettings(settings httpclient.UpstreamSettings, profile upstream.HTTPUpstreamProfile) httpclient.UpstreamSettings {
 	switch profile {
 	case upstream.HTTPUpstreamProfileOpenAI:
 		settings.ResponseHeaderTimeout = 0
@@ -262,9 +241,9 @@ func (s *Client) resolveOpenAIHTTP2Settings() openAIHTTP2Settings {
 	settings := openAIHTTP2Settings{
 		enabled:                   false,
 		allowProxyFallbackToHTTP1: true,
-		fallbackErrorThreshold:    defaultOpenAIHTTP2FallbackErrorThreshold,
-		fallbackWindow:            defaultOpenAIHTTP2FallbackWindow,
-		fallbackTTL:               defaultOpenAIHTTP2FallbackTTL,
+		fallbackErrorThreshold:    egress.DefaultOpenAIHTTP2FallbackErrorThreshold,
+		fallbackWindow:            egress.DefaultOpenAIHTTP2FallbackWindow,
+		fallbackTTL:               egress.DefaultOpenAIHTTP2FallbackTTL,
 	}
 	if s == nil || s.options() == nil {
 		return settings
@@ -380,22 +359,15 @@ func (s *Client) recordOpenAIHTTP2Success(profile upstream.HTTPUpstreamProfile, 
 	s.transportPolicy.ObserveSuccess(string(profile), protocolMode, proxyKey)
 }
 
-// normalizeProxyURL returns the proxy pool key and parsed URL from the
-// technical normalizer. Empty input selects direct transport, and malformed
-// nonempty input returns an error before pool options are created.
-func normalizeProxyURL(raw string) (string, *url.URL, error) {
-	return proxyinfra.NormalizePoolKey(raw)
-}
-
 // defaultPoolSettings applies each generic numeric option over built-in pool
 // limits. Positive values override idle limits and idle lifetime; zero
 // connection cap and zero header wait disable those constraints, while their
 // negative values retain defaults.
-func defaultPoolSettings(cfg *Options) poolSettings {
+func defaultPoolSettings(cfg *Options) httpclient.UpstreamSettings {
 	maxIdleConns := defaultMaxIdleConns
 	maxIdleConnsPerHost := defaultMaxIdleConnsPerHost
 	maxConnsPerHost := defaultMaxConnsPerHost
-	idleConnTimeout := defaultIdleConnTimeout
+	idleConnTimeout := httpclient.DefaultIdleConnTimeout
 	responseHeaderTimeout := defaultResponseHeaderTimeout
 
 	if cfg != nil {
@@ -416,7 +388,7 @@ func defaultPoolSettings(cfg *Options) poolSettings {
 		}
 	}
 
-	return poolSettings{
+	return httpclient.UpstreamSettings{
 		MaxIdleConns:          maxIdleConns,
 		MaxIdleConnsPerHost:   maxIdleConnsPerHost,
 		MaxConnsPerHost:       maxConnsPerHost,
@@ -450,7 +422,7 @@ func (s *Client) options() *Options {
 // apply per-request client wrappers and report exchange success or failure back
 // to egress using the resolved mode and proxy key.
 func (s *Client) transportOptions(req *http.Request, proxyURL string, providerID int64, concurrency int, tlsProfile *tlsfingerprint.Profile) (httpclient.UpstreamRequestOptions, error) {
-	proxyKey, parsedProxy, err := normalizeProxyURL(proxyURL)
+	proxyKey, parsedProxy, err := proxyinfra.NormalizePoolKey(proxyURL)
 	if err != nil {
 		return httpclient.UpstreamRequestOptions{}, err
 	}
@@ -490,7 +462,7 @@ func (s *Client) transportOptions(req *http.Request, proxyURL string, providerID
 		opts.CheckRedirect = s.redirectChecker
 	}
 	opts.PrepareClient = func(client *http.Client) *http.Client {
-		return httpClientWithGrokAccessDeniedFallback(httpClientForEgressPolicy(s, client, policy))
+		return xai.ClientWithAccessDeniedFallback(httpClientForEgressPolicy(s, client, policy))
 	}
 	opts.ObserveResult = func(err error) {
 		if err != nil {
@@ -507,7 +479,7 @@ func (s *Client) transportOptions(req *http.Request, proxyURL string, providerID
 // closing their bodies releases pool accounting after the caller finishes
 // reading.
 func (s *Client) Do(req *http.Request, proxyURL string, providerID int64, concurrency int) (*http.Response, error) {
-	applyGrokCLIProxyHeaders(req)
+	xai.ApplyTransportCLIHeaders(req)
 	if err := s.validateRequestHost(req); err != nil {
 		return nil, err
 	}
@@ -528,7 +500,7 @@ func (s *Client) DoWithTLS(req *http.Request, proxyURL string, providerID int64,
 	if profile == nil || (req != nil && req.URL != nil && strings.EqualFold(req.URL.Scheme, "http")) {
 		return s.Do(req, proxyURL, providerID, concurrency)
 	}
-	applyGrokCLIProxyHeaders(req)
+	xai.ApplyTransportCLIHeaders(req)
 	if err := s.validateRequestHost(req); err != nil {
 		return nil, err
 	}

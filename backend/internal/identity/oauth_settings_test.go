@@ -29,7 +29,6 @@ func TestWeChatScopeDefaults(t *testing.T) {
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			require.Equal(t, tc.want, authconfig.DefaultWeChatConnectScopesForMode(tc.mode))
-			require.Equal(t, tc.want, identity.SettingsDefaultWeChatConnectScopesForMode(tc.mode))
 		})
 	}
 }

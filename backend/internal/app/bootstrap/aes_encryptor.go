@@ -15,13 +15,10 @@ import (
 // infrastructure implementation, so malformed configuration fails when the
 // encryptor is constructed.
 
-// AESEncryptor names the infrastructure AES-GCM implementation used by bootstrap consumers.
-type AESEncryptor = cryptoinfra.AESEncryptor
-
 // NewAESEncryptor constructs secret encryption from cfg's hexadecimal TOTP key.
 // Malformed hex and decoded keys other than 32 bytes return configuration
 // errors before the infrastructure encryptor is created.
-func NewAESEncryptor(cfg *config.Config) (*AESEncryptor, error) {
+func NewAESEncryptor(cfg *config.Config) (*cryptoinfra.AESEncryptor, error) {
 	key, err := hex.DecodeString(cfg.Security.SecretEncryptionKey)
 	if err != nil {
 		return nil, fmt.Errorf("invalid totp encryption key: %w", err)

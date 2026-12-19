@@ -75,6 +75,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	redisinfra "github.com/TokenFlux/TokenRouter/internal/infra/redis"
 	infratelemetry "github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logevent"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	catalogtest "github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
@@ -378,8 +379,8 @@ type handlerInMemoryLogSink struct {
 	// mu protects events append and inspection. Stored events and their
 	// Fields maps are copied before publication, while values nested within
 	// Fields remain shared and need stable producer inputs.
-	mu     sync.Mutex          // Event observation access lock.
-	events []*logging.LogEvent // Captured structured event records.
+	mu     sync.Mutex           // Event observation access lock.
+	events []*logevent.LogEvent // Captured structured event records.
 }
 
 // grokCredentialHandlerRepo records credential and health mutations while
@@ -1936,7 +1937,7 @@ func newOpenAIExecutionCredentialsForTest(grok *providercore.GrokTokenSource) *p
 // WriteLogEvent stores an outer event copy and a separate Fields map before
 // appending under the sink mutex. Nil events are ignored; mutable values nested
 // inside Fields remain shared with the caller.
-func (s *handlerInMemoryLogSink) WriteLogEvent(event *logging.LogEvent) {
+func (s *handlerInMemoryLogSink) WriteLogEvent(event *logevent.LogEvent) {
 	if event == nil {
 		return
 	}
@@ -3408,7 +3409,7 @@ func newAuthRoutesTestRouter(redisClient *redis.Client) *gin.Engine {
 		routeidentity.JWTAuthMiddleware(func(c *gin.Context) {
 			c.Next()
 		}),
-		servermiddleware.AuditLogMiddleware(func(c *gin.Context) {
+		routeaudit.AuditLogMiddleware(func(c *gin.Context) {
 			c.Next()
 		}),
 		servermiddleware.NewRateLimiter(redisinfra.NewFixedWindowLimiter(redisClient, "rate_limit:")),
@@ -3572,7 +3573,7 @@ func RegisterAdminRoutes(
 	v1 *gin.RouterGroup,
 	h *routeTestHandlers,
 	adminAuth routeidentity.AdminAuthMiddleware,
-	auditLog servermiddleware.AuditLogMiddleware,
+	auditLog routeaudit.AuditLogMiddleware,
 	stepUpAuth routeidentity.StepUpAuthMiddleware,
 	panelRateLimiter *servermiddleware.PanelRateLimiter,
 	protocolCatalog gin.HandlerFunc,
@@ -3872,7 +3873,7 @@ func RegisterAuthRoutes(
 	v1 *gin.RouterGroup,
 	h *routeTestHandlers,
 	jwtAuth routeidentity.JWTAuthMiddleware,
-	auditLog servermiddleware.AuditLogMiddleware,
+	auditLog routeaudit.AuditLogMiddleware,
 	rateLimiter *servermiddleware.RateLimiter,
 	settingService *admission.BackendMode,
 	panelRateLimiter *servermiddleware.PanelRateLimiter,

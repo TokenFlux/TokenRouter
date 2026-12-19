@@ -14,7 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/TokenFlux/TokenRouter/internal/server/middleware"
+	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
 
 // social_metadata.go renders social cards from cached language settings and the
@@ -55,7 +55,7 @@ func renderSocialMetadata(c *gin.Context, snapshot CachedHTML) ([]byte, string) 
 	if json.Unmarshal(snapshot.SettingsJSON, &settings) == nil {
 		base := strings.TrimSpace(settings.FrontendURL)
 		if base == "" {
-			base = middleware.GetRequestOrigin(c)
+			base = httpx.GetRequestOrigin(c)
 		}
 		tags := settings.tags(base, c.Request.URL.EscapedPath())
 		content = bytes.Replace(content, []byte("</head>"), []byte(tags+"</head>"), 1)

@@ -40,7 +40,7 @@ const (
 
 // ClientRequestID binds a local diagnostic ID and a validated caller parent ID
 // to each gateway request. Install it after RequestLogger to reuse that entry
-// point's ID, or supply a valid telemetry.ClientRequestID context value for an
+// point's ID, or supply a valid telemetry.RequestID context value for an
 // internal caller. Missing and invalid context values produce a new UUID.
 //
 // The middleware removes incoming current and legacy internal headers, then
@@ -64,14 +64,14 @@ func ClientRequestID() gin.HandlerFunc {
 
 		// RequestLogger and gateway middleware share the same telemetry key. Reuse
 		// that internal value so retries and downstream diagnostics keep one identity.
-		internalID, valid := normalizeCorrelationIDFromContext(ctx, telemetry.ClientRequestID)
+		internalID, valid := normalizeCorrelationIDFromContext(ctx, telemetry.RequestID)
 		if !valid {
 			// An unusable context value cannot identify the stored request. Generate a
 			// local UUID before associating the caller's separate parent header.
 			internalID = telemetry.NewRequestID()
 		}
 		parentID, _ := normalizeCorrelationID(c.GetHeader(clientRequestIDHeader))
-		ctx = context.WithValue(ctx, telemetry.ClientRequestID, internalID)
+		ctx = context.WithValue(ctx, telemetry.RequestID, internalID)
 		if parentID != "" {
 			ctx = context.WithValue(ctx, telemetry.ParentClientRequestID, parentID)
 		}

@@ -7,7 +7,6 @@ import (
 	audithttp "github.com/TokenFlux/TokenRouter/internal/audit/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	identityhttp "github.com/TokenFlux/TokenRouter/internal/identity/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/server/middleware"
 )
 
 // identity_middleware.go constructs authentication, step-up, and audit
@@ -47,6 +46,6 @@ func provideStepUpAuth(totp *identity.TotpService, users *identity.UserService, 
 
 // provideAuditMiddleware constructs management audit logging with the shared
 // recorder and redactor.
-func provideAuditMiddleware(recorder *audit.AuditLogService, redactor *audit.Redactor) middleware.AuditLogMiddleware {
+func provideAuditMiddleware(recorder *audit.AuditLogService, redactor *audit.Redactor) audithttp.AuditLogMiddleware {
 	return audithttp.NewAuditLogMiddleware(recorder, redactor)
 }

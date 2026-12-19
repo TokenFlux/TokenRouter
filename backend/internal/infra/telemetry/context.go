@@ -4,15 +4,12 @@ package telemetry
 // observations.
 // Request identity and transport-stage observations travel with the request
 // context so middleware and detached completion work can read the same
-// values. The compatibility ClientRequestID constant shares RequestID's key;
-// the caller's external ID has its own parent-client key.
+// values. The caller's external ID has its own parent-client key.
 
 // Telemetry context keys connect request middleware, gateway observation, and
 // completion readers while keeping internal identity separate from external caller IDs.
 const (
-	RequestID ContextKey = "ctx_request_id" // internal request ID string
-	// ClientRequestID is a compatibility alias for the internal RequestID key.
-	ClientRequestID       ContextKey = RequestID
+	RequestID             ContextKey = "ctx_request_id"               // internal request ID string
 	ParentRequestID       ContextKey = "ctx_parent_request_id"        // parent logical request ID string
 	ParentClientRequestID ContextKey = "ctx_parent_client_request_id" // external caller ID string
 	RequestStartedAt      ContextKey = "ctx_request_started_at"       // request start time.Time

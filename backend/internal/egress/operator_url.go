@@ -1,5 +1,7 @@
 package egress
 
+import "github.com/TokenFlux/TokenRouter/internal/egress/urlpolicy"
+
 // operator_url.go validates operator-supplied upstream URLs using the
 // configured host and scheme policy.
 // Operator-supplied base URLs have different validation when the host allowlist
@@ -24,7 +26,7 @@ type OperatorURLPolicy struct {
 // AllowInsecureHTTP.
 func (p OperatorURLPolicy) Validate(raw string) (string, error) {
 	if !p.Enabled {
-		return ValidateURLFormat(raw, p.AllowInsecureHTTP)
+		return urlpolicy.ValidateURLFormat(raw, p.AllowInsecureHTTP)
 	}
-	return ValidateHTTPSURL(raw, ValidationOptions{AllowedHosts: p.UpstreamHosts, RequireAllowlist: true, AllowPrivate: p.AllowPrivateHosts})
+	return urlpolicy.ValidateHTTPSURL(raw, urlpolicy.ValidationOptions{AllowedHosts: p.UpstreamHosts, RequireAllowlist: true, AllowPrivate: p.AllowPrivateHosts})
 }

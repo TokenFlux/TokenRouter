@@ -569,9 +569,6 @@ type SchedulingConfig struct {
 	StickyProviderWait         ProviderWaitConfig       `yaml:"sticky_provider_wait"` // scheduling sticky provider wait settings
 }
 
-// GatewayAdvancedSchedulerScoreWeights weights provider scores in the advanced scheduler.
-type GatewayAdvancedSchedulerScoreWeights = schedulerpolicy.ConfigScoreWeights
-
 // GatewayAdvancedSchedulerConfig supplies cross-platform candidate scoring and
 // affinity-escape defaults.
 type GatewayAdvancedSchedulerConfig struct {
@@ -579,7 +576,7 @@ type GatewayAdvancedSchedulerConfig struct {
 	// selection.
 	LBTopK int `yaml:"lb_top_k"`
 	// ScoreWeights weights candidate scores in the advanced scheduler.
-	ScoreWeights GatewayAdvancedSchedulerScoreWeights `yaml:"score_weights"`
+	ScoreWeights schedulerpolicy.ConfigScoreWeights `yaml:"score_weights"`
 	// EWMAErrorRateAlpha and EWMATTFTAlpha weight the latest error or first-token
 	// latency observation against retained history. Startup requires finite
 	// coefficients in (0,1], and larger coefficients give recent observations more

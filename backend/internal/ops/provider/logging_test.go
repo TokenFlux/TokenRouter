@@ -12,14 +12,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
-// SettingKeyOpsRuntimeLogConfig identifies the shared setting read, backfilled,
-// updated, and deleted by these runtime logging fixtures.
-const SettingKeyOpsRuntimeLogConfig = ops.SettingKeyOpsRuntimeLogConfig
-
-// ErrSettingNotFound supplies the recognized absent-key result used by baseline
-// backfill and reset-deletion scenarios in these fixtures.
-var ErrSettingNotFound = settings.ErrSettingNotFound
-
 // runtimeSettingRepoStub records settings operations with configured single-key
 // hooks and mutable fixture maps.
 type runtimeSettingRepoStub struct {
@@ -45,17 +37,6 @@ type runtimeSettingRepoStub struct {
 	deleteFn func(key string) error // optional pre-delete failure hook
 }
 
-type (
-	// OpsService names the core Ops service instantiated by the logging fixtures.
-	OpsService = ops.OpsService
-	// OpsRuntimeLogConfig names the core runtime settings object supplied to
-	// logging operations.
-	OpsRuntimeLogConfig = ops.OpsRuntimeLogConfig
-	// Setting names the shared stored key/value object returned by the fixture
-	// repository.
-	Setting = settings.Setting
-)
-
 // testServiceInputs supplies repository and deployment options to a
 // logging-bound Ops fixture.
 type testServiceInputs struct {
@@ -80,12 +61,12 @@ func newRuntimeSettingRepoStub() *runtimeSettingRepoStub {
 // Get wraps GetValue text in a new Setting object when the read succeeds and
 // propagates its error otherwise. Its single-key read counter and override
 // behavior come from GetValue.
-func (s *runtimeSettingRepoStub) Get(ctx context.Context, key string) (*Setting, error) {
+func (s *runtimeSettingRepoStub) Get(ctx context.Context, key string) (*settings.Setting, error) {
 	value, err := s.GetValue(ctx, key)
 	if err != nil {
 		return nil, err
 	}
-	return &Setting{Key: key, Value: value}, nil
+	return &settings.Setting{Key: key, Value: value}, nil
 }
 
 // GetValue counts each single-key read before invoking its override when
@@ -98,7 +79,7 @@ func (s *runtimeSettingRepoStub) GetValue(_ context.Context, key string) (string
 	}
 	value, ok := s.values[key]
 	if !ok {
-		return "", ErrSettingNotFound
+		return "", settings.ErrSettingNotFound
 	}
 	return value, nil
 }
@@ -158,7 +139,7 @@ func (s *runtimeSettingRepoStub) Delete(_ context.Context, key string) error {
 		}
 	}
 	if _, ok := s.values[key]; !ok {
-		return ErrSettingNotFound
+		return settings.ErrSettingNotFound
 	}
 	delete(s.values, key)
 	s.deleted[key] = true
@@ -199,7 +180,7 @@ func TestUpdateRuntimeLogConfig_InvalidConfigShouldNotApply(t *testing.T) {
 		t.Fatalf("init logger: %v", err)
 	}
 
-	_, err := svc.UpdateRuntimeLogConfig(context.Background(), &OpsRuntimeLogConfig{
+	_, err := svc.UpdateRuntimeLogConfig(context.Background(), &ops.OpsRuntimeLogConfig{
 		Level:           "trace",
 		EnableSampling:  true,
 		SamplingInitial: 100,
@@ -228,7 +209,7 @@ func TestUpdateRuntimeLogConfig_InvalidConfigShouldNotApply(t *testing.T) {
 // system-log retention.
 func TestResetRuntimeLogConfig_ShouldFallbackToBaseline(t *testing.T) {
 	repo := newRuntimeSettingRepoStub()
-	existing := &OpsRuntimeLogConfig{
+	existing := &ops.OpsRuntimeLogConfig{
 		Level:           "debug",
 		EnableSampling:  true,
 		SamplingInitial: 50,
@@ -242,7 +223,7 @@ func TestResetRuntimeLogConfig_ShouldFallbackToBaseline(t *testing.T) {
 	// encoding error so the scenario can prepare a stored override before
 	// observing reset behavior.
 	raw, _ := json.Marshal(existing)
-	repo.values[SettingKeyOpsRuntimeLogConfig] = string(raw)
+	repo.values[ops.SettingKeyOpsRuntimeLogConfig] = string(raw)
 
 	svc := newTestService(testServiceInputs{
 		settingRepo: repo,
@@ -295,7 +276,7 @@ func TestResetRuntimeLogConfig_ShouldFallbackToBaseline(t *testing.T) {
 	if logging.CurrentLevel() != "warn" {
 		t.Fatalf("logger level = %q, want warn", logging.CurrentLevel())
 	}
-	if !repo.deleted[SettingKeyOpsRuntimeLogConfig] {
+	if !repo.deleted[ops.SettingKeyOpsRuntimeLogConfig] {
 		t.Fatalf("runtime setting key should be deleted")
 	}
 }
@@ -319,7 +300,7 @@ func TestResetRuntimeLogConfig_InvalidOperator(t *testing.T) {
 // warn level with nil error for that malformed override.
 func TestGetRuntimeLogConfig_InvalidJSONFallback(t *testing.T) {
 	repo := newRuntimeSettingRepoStub()
-	repo.values[SettingKeyOpsRuntimeLogConfig] = `{invalid-json}`
+	repo.values[ops.SettingKeyOpsRuntimeLogConfig] = `{invalid-json}`
 
 	svc := newTestService(testServiceInputs{
 		settingRepo: repo,
@@ -352,7 +333,7 @@ func TestGetRuntimeLogConfig_InvalidJSONFallback(t *testing.T) {
 // restores the live info level.
 func TestUpdateRuntimeLogConfig_PersistFailureRollback(t *testing.T) {
 	repo := newRuntimeSettingRepoStub()
-	oldCfg := &OpsRuntimeLogConfig{
+	oldCfg := &ops.OpsRuntimeLogConfig{
 		Level:           "info",
 		EnableSampling:  false,
 		SamplingInitial: 100,
@@ -365,9 +346,9 @@ func TestUpdateRuntimeLogConfig_PersistFailureRollback(t *testing.T) {
 	// JSON encoding error when preparing the saved value used by the rollback
 	// scenario.
 	raw, _ := json.Marshal(oldCfg)
-	repo.values[SettingKeyOpsRuntimeLogConfig] = string(raw)
+	repo.values[ops.SettingKeyOpsRuntimeLogConfig] = string(raw)
 	repo.setFn = func(key, value string) error {
-		if key == SettingKeyOpsRuntimeLogConfig {
+		if key == ops.SettingKeyOpsRuntimeLogConfig {
 			return errors.New("db down")
 		}
 		return nil
@@ -402,7 +383,7 @@ func TestUpdateRuntimeLogConfig_PersistFailureRollback(t *testing.T) {
 		t.Fatalf("init logger: %v", err)
 	}
 
-	_, err := svc.UpdateRuntimeLogConfig(context.Background(), &OpsRuntimeLogConfig{
+	_, err := svc.UpdateRuntimeLogConfig(context.Background(), &ops.OpsRuntimeLogConfig{
 		Level:           "debug",
 		EnableSampling:  false,
 		SamplingInitial: 100,
@@ -428,7 +409,7 @@ func TestUpdateRuntimeLogConfig_PersistFailureRollback(t *testing.T) {
 func TestApplyRuntimeLogConfigOnStartup(t *testing.T) {
 	repo := newRuntimeSettingRepoStub()
 	cfgRaw := `{"level":"debug","enable_sampling":false,"sampling_initial":100,"sampling_thereafter":100,"caller":true,"stacktrace_level":"error","retention_days":30}`
-	repo.values[SettingKeyOpsRuntimeLogConfig] = cfgRaw
+	repo.values[ops.SettingKeyOpsRuntimeLogConfig] = cfgRaw
 
 	svc := newTestService(testServiceInputs{
 		settingRepo: repo,
@@ -469,7 +450,7 @@ func TestApplyRuntimeLogConfigOnStartup(t *testing.T) {
 // injects a generic repository failure. It checks the nil-service info default
 // and propagation of an unrecognized read error.
 func TestGetRuntimeLogConfigFallbackAndErrors(t *testing.T) {
-	var nilSvc *OpsService
+	var nilSvc *ops.OpsService
 	cfg, err := nilSvc.GetRuntimeLogConfig(context.Background())
 	if err != nil {
 		t.Fatalf("nil svc should fallback default: %v", err)
@@ -507,7 +488,7 @@ func TestGetRuntimeLogConfigFallbackAndErrors(t *testing.T) {
 // violation returns an error from the runtime update entry point.
 func TestUpdateRuntimeLogConfig_PreconditionErrors(t *testing.T) {
 	svc := newTestService(testServiceInputs{})
-	if _, err := svc.UpdateRuntimeLogConfig(context.Background(), &OpsRuntimeLogConfig{}, 1); err == nil {
+	if _, err := svc.UpdateRuntimeLogConfig(context.Background(), &ops.OpsRuntimeLogConfig{}, 1); err == nil {
 		t.Fatalf("expected setting repo not initialized")
 	}
 
@@ -515,7 +496,7 @@ func TestUpdateRuntimeLogConfig_PreconditionErrors(t *testing.T) {
 	if _, err := svc.UpdateRuntimeLogConfig(context.Background(), nil, 1); err == nil {
 		t.Fatalf("expected invalid config")
 	}
-	if _, err := svc.UpdateRuntimeLogConfig(context.Background(), &OpsRuntimeLogConfig{
+	if _, err := svc.UpdateRuntimeLogConfig(context.Background(), &ops.OpsRuntimeLogConfig{
 		Level:           "info",
 		StacktraceLevel: "error",
 		SamplingInitial: 1,
@@ -560,7 +541,7 @@ func TestUpdateRuntimeLogConfig_Success(t *testing.T) {
 		t.Fatalf("init logger: %v", err)
 	}
 
-	next, err := svc.UpdateRuntimeLogConfig(context.Background(), &OpsRuntimeLogConfig{
+	next, err := svc.UpdateRuntimeLogConfig(context.Background(), &ops.OpsRuntimeLogConfig{
 		Level:           "debug",
 		EnableSampling:  false,
 		SamplingInitial: 100,
@@ -585,7 +566,7 @@ func TestUpdateRuntimeLogConfig_Success(t *testing.T) {
 // key absence as success rather than a persistence failure.
 func TestResetRuntimeLogConfig_IgnoreNotFoundDelete(t *testing.T) {
 	repo := newRuntimeSettingRepoStub()
-	repo.deleteFn = func(key string) error { return ErrSettingNotFound }
+	repo.deleteFn = func(key string) error { return settings.ErrSettingNotFound }
 	svc := newTestService(testServiceInputs{
 		settingRepo: repo,
 		cfg: &ops.Options{
@@ -614,7 +595,7 @@ func TestApplyRuntimeLogConfigHelpers(t *testing.T) {
 		t.Fatalf("expected nil config error")
 	}
 
-	var nilSvc *OpsService
+	var nilSvc *ops.OpsService
 	nilSvc.ApplyRuntimeLogConfigOnStartup(context.Background())
 }
 
@@ -622,6 +603,6 @@ func TestApplyRuntimeLogConfigHelpers(t *testing.T) {
 // options plus the real LogControl adapter. BuildOpsService does not apply
 // startup settings. Tests invoke logging operations themselves and stay
 // sequential because they reconfigure the process logger.
-func newTestService(v testServiceInputs) *OpsService {
+func newTestService(v testServiceInputs) *ops.OpsService {
 	return ops.BuildOpsService(nil, v.settingRepo, v.cfg, nil, nil, nil, nil, LogControl{})
 }

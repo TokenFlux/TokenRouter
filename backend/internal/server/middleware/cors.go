@@ -9,7 +9,9 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/server/httpconfig"
+	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
 
 // cors.go applies configured browser cross-origin permissions and answers
@@ -80,9 +82,9 @@ func CORS(cfg httpconfig.CORSConfig) gin.HandlerFunc {
 		allowedSet[origin] = struct{}{}
 	}
 	allowHeaders := []string{
-		"Content-Type", "Content-Length", "Accept-Encoding", "X-CSRF-Token", "Authorization", "X-Creative-Workspace-ID", "Idempotency-Key", "MCP-Protocol-Version", "Mcp-Session-Id", "Last-Event-ID",
-		"accept", "origin", "Cache-Control", "X-Requested-With", "X-API-Key", "X-Admin-UI-Request", "X-User-UI-Request",
-		"X-Request-ID", "X-Client-Request-ID",
+		"Content-Type", "Content-Length", "Accept-Encoding", "X-CSRF-Token", "Authorization", "X-Creative-Workspace-ID", httpx.HeaderIdempotencyKey, "MCP-Protocol-Version", "Mcp-Session-Id", "Last-Event-ID",
+		"accept", "origin", "Cache-Control", "X-Requested-With", "X-API-Key", timing.AdminUIHeader, timing.UserUIHeader,
+		requestIDHeader, clientRequestIDHeader,
 		"TypeSafe-Danger-Zone-Images",
 	}
 	// Include the SDK metadata names in preflight permissions so browser clients
@@ -96,6 +98,11 @@ func CORS(cfg httpconfig.CORSConfig) gin.HandlerFunc {
 	}
 	allowHeadersValue := strings.Join(allowHeaders, ", ")
 
+	exposeHeadersValue := strings.Join([]string{
+		"Content-Disposition", "WWW-Authenticate", "Mcp-Session-Id", "ETag",
+		timing.HeaderName, requestIDHeader, internalRequestIDHeader, legacyInternalRequestIDHeader, clientRequestIDHeader,
+		"X-TokenRouter-Plugin-Response",
+	}, ", ")
 	return func(c *gin.Context) {
 		origin := strings.TrimSpace(c.GetHeader("Origin"))
 		originAllowed := allowAll
@@ -115,7 +122,7 @@ func CORS(cfg httpconfig.CORSConfig) gin.HandlerFunc {
 			}
 			c.Writer.Header().Set("Access-Control-Allow-Headers", allowHeadersValue)
 			c.Writer.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS, GET, PUT, DELETE, PATCH")
-			c.Writer.Header().Set("Access-Control-Expose-Headers", "Content-Disposition, WWW-Authenticate, Mcp-Session-Id, ETag, Server-Timing, X-Request-ID, X-TokenRouter-Request-ID, X-Sub2API-Request-ID, X-Client-Request-ID, X-TokenRouter-Plugin-Response")
+			c.Writer.Header().Set("Access-Control-Expose-Headers", exposeHeadersValue)
 			// Cache approved browser preflight permissions for one day.
 			c.Writer.Header().Set("Access-Control-Max-Age", "86400")
 		}

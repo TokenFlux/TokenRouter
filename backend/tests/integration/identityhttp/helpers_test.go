@@ -28,6 +28,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/ent/redeemcodeusage"
 	dbuser "github.com/TokenFlux/TokenRouter/ent/user"
 	"github.com/TokenFlux/TokenRouter/internal/app/lifecycle"
+	audithttp "github.com/TokenFlux/TokenRouter/internal/audit/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	billingpostgres "github.com/TokenFlux/TokenRouter/internal/billing/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/config"
@@ -49,7 +50,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/promotion"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
-	"github.com/TokenFlux/TokenRouter/internal/server/middleware"
 	"github.com/TokenFlux/TokenRouter/internal/server/runtimeconfig"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 	"github.com/TokenFlux/TokenRouter/internal/settings/composite"
@@ -1929,7 +1929,7 @@ func wechatOAuthTestSettings(mode, appID, secret, frontendRedirect string) map[s
 		identitycore.SettingKeyWeChatConnectAppID:               appID,
 		identitycore.SettingKeyWeChatConnectAppSecret:           secret,
 		identitycore.SettingKeyWeChatConnectMode:                mode,
-		identitycore.SettingKeyWeChatConnectScopes:              identitycore.SettingsDefaultWeChatConnectScopesForMode(mode),
+		identitycore.SettingKeyWeChatConnectScopes:              authconfig.DefaultWeChatConnectScopesForMode(mode),
 		identitycore.SettingKeyWeChatConnectRedirectURL:         "https://api.example.com/api/v1/auth/oauth/wechat/callback",
 		identitycore.SettingKeyWeChatConnectFrontendRedirectURL: frontendRedirect,
 	}
@@ -2199,7 +2199,7 @@ func bindAuthHTTPFixture(t *testing.T, h *authHTTPFixture) {
 	// pending variable so the later NewPendingHandler assignment supplies the
 	// handler used when logout eventually dispatches.
 	var pending *identityhttp.PendingHandler
-	session := identityhttp.NewSessionHandler(h.authService, h.userService, sessionSettings, h.redeemService, h.totpService, flow, identityhttp.SessionHTTPOptions{AuditActor: middleware.SetAuditActor, BackendMode: func(ctx context.Context) bool {
+	session := identityhttp.NewSessionHandler(h.authService, h.userService, sessionSettings, h.redeemService, h.totpService, flow, identityhttp.SessionHTTPOptions{AuditActor: audithttp.SetAuditActor, BackendMode: func(ctx context.Context) bool {
 		if h.settingSvc == nil {
 			return false
 		}

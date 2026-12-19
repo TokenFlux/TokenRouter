@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/egress/urlpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/moderation/contract"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
@@ -638,12 +639,12 @@ func (s *ContentModerationService) SetURLPolicy(policy egress.OperatorURLPolicy)
 
 // validateBaseURL checks raw against the configured OperatorURLPolicy. When the
 // host allowlist is disabled and AllowPrivateHosts is false, it still blocks
-// localhost names and nonpublic literal IPs via egress.ValidateHTTPURL instead
+// localhost names and nonpublic literal IPs via urlpolicy.ValidateHTTPURL instead
 // of relying on syntax-only validation.
 func (s *ContentModerationService) validateBaseURL(raw string) (string, error) {
 	policy := s.urlPolicy
 	if !policy.Enabled && !policy.AllowPrivateHosts {
-		return egress.ValidateHTTPURL(raw, policy.AllowInsecureHTTP, egress.ValidationOptions{AllowPrivate: false})
+		return urlpolicy.ValidateHTTPURL(raw, policy.AllowInsecureHTTP, urlpolicy.ValidationOptions{AllowPrivate: false})
 	}
 	return policy.Validate(raw)
 }

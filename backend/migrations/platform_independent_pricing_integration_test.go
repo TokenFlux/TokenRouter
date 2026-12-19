@@ -15,6 +15,7 @@ import (
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/postgres"
+	"github.com/TokenFlux/TokenRouter/internal/testutil/postgrescontainer"
 	"github.com/TokenFlux/TokenRouter/migrations"
 )
 
@@ -26,7 +27,7 @@ import (
 // interval rows, retain the platform column, and remove the archive table.
 func TestPlatformIndependentPricingMigration(t *testing.T) {
 	ctx := context.Background()
-	container, err := tcpostgres.Run(ctx, "postgres:18.1-alpine3.23", tcpostgres.WithDatabase("pricing_migration"), tcpostgres.WithUsername("postgres"), tcpostgres.WithPassword("postgres"), tcpostgres.BasicWaitStrategies())
+	container, err := tcpostgres.Run(ctx, postgrescontainer.DefaultImage, tcpostgres.WithDatabase("pricing_migration"), tcpostgres.WithUsername("postgres"), tcpostgres.WithPassword("postgres"), tcpostgres.BasicWaitStrategies())
 	// Run may return a container alongside a startup error. Register cleanup
 	// before checking the error, and give termination its own deadline so test
 	// cancellation still allows Docker to remove the partially started instance.

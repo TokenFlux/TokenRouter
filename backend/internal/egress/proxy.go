@@ -23,10 +23,12 @@ const (
 	FallbackModeProxy  = "proxy"  // follow configured backup proxies
 	FallbackModeDirect = "direct" // clear the provider binding
 
-	// StatusActive selects active repository listings, and StatusExpired marks
-	// stored expiration so backup resolution rejects a candidate with that value.
-	StatusActive  = "active"
-	StatusExpired = "expired"
+	// StatusActive selects active repository listings, StatusInactive marks disabled
+	// proxies, and StatusExpired marks stored expiration so backup resolution
+	// rejects a candidate with that value.
+	StatusActive   = "active"
+	StatusInactive = "inactive"
+	StatusExpired  = "expired"
 )
 
 // Proxy holds persisted connection values and provider fallback policy for an

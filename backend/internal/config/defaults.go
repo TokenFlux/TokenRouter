@@ -3,6 +3,7 @@ package config
 import (
 	"github.com/TokenFlux/TokenRouter/internal/identity/authconfig"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/server/httpconfig"
 )
 
 // defaults.go initializes startup defaults on a fresh Config value
@@ -107,7 +108,7 @@ func defaultConfig() Config {
 	cfg.Gateway.ResponseHeaders.AdditionalAllowed = []string{}
 	cfg.Gateway.ResponseHeaders.ForceRemove = []string{}
 	cfg.Security.CSP.Enabled = true
-	cfg.Security.CSP.Policy = DefaultCSPPolicy
+	cfg.Security.CSP.Policy = httpconfig.DefaultCSPPolicy
 	cfg.Server.ClientIP.TrustForwardedHeaders = true
 
 	// Security - disable direct fallback on proxy error
@@ -540,8 +541,8 @@ func defaultConfig() Config {
 
 	// Register OAuth client secrets and login defaults for sparse files.
 	// Explicit references resolve before this instance decodes the selected document.
-	cfg.Auth.OAuth.GitHub = EmailOAuthProviderConfig{}
-	cfg.Auth.OAuth.Google = EmailOAuthProviderConfig{}
+	cfg.Auth.OAuth.GitHub = authconfig.EmailOAuthProviderConfig{}
+	cfg.Auth.OAuth.Google = authconfig.EmailOAuthProviderConfig{}
 
 	cfg.Auth.OAuth.DingTalk.ClientID = ""
 	cfg.Auth.OAuth.DingTalk.ClientSecret = ""

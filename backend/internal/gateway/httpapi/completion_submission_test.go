@@ -333,8 +333,8 @@ func TestOpenAIGatewayHandlerSubmitOpenAIUsageRecordTask_ImageResultUsesMandator
 }
 
 // TestOpenAIGatewayHandlerSubmitUsageRecordTask_PreservesRequestIDs installs the
-// shared request-ID key through both compatibility names on an OpenAI request.
-// The pool task must report the source value through both aliased lookups.
+// shared request-ID key on an OpenAI request. The pool task must report the
+// source value from its detached context.
 func TestOpenAIGatewayHandlerSubmitUsageRecordTask_PreservesRequestIDs(t *testing.T) {
 	pool := newUsageRecordTestPool(t)
 	h := NewCompletionSubmission(pool, true)
@@ -343,29 +343,27 @@ func TestOpenAIGatewayHandlerSubmitUsageRecordTask_PreservesRequestIDs(t *testin
 	c, _ := gin.CreateTestContext(rec)
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	ctx := context.WithValue(req.Context(), telemetry.RequestID, "req-123")
-	ctx = context.WithValue(ctx, telemetry.ClientRequestID, "req-123")
 	c.Request = req.WithContext(ctx)
 
-	got := make(chan [2]string, 1)
-	// Buffer the observed lookups so the worker can finish before this test
+	got := make(chan string, 1)
+	// Buffer the observed lookup so the worker can finish before this test
 	// starts receiving, while the receive deadline bounds the wait for missing execution.
 	h.Submit(c, func(ctx context.Context) {
 		requestID, _ := ctx.Value(telemetry.RequestID).(string)
-		clientRequestID, _ := ctx.Value(telemetry.ClientRequestID).(string)
-		got <- [2]string{requestID, clientRequestID}
+		got <- requestID
 	})
 
 	select {
-	case ids := <-got:
-		require.Equal(t, [2]string{"req-123", "req-123"}, ids)
+	case id := <-got:
+		require.Equal(t, "req-123", id)
 	case <-time.After(time.Second):
 		t.Fatal("task not executed")
 	}
 }
 
 // TestGatewayHandlerSubmitUsageRecordTask_PreservesRequestIDs submits Messages
-// completion with RequestID and its compatibility alias naming the same key.
-// Both task lookups must return the source value in the observed pair.
+// completion with RequestID on the request context. The detached task lookup
+// must return the source value.
 func TestGatewayHandlerSubmitUsageRecordTask_PreservesRequestIDs(t *testing.T) {
 	pool := newUsageRecordTestPool(t)
 	h := NewCompletionSubmission(pool, false)
@@ -374,21 +372,19 @@ func TestGatewayHandlerSubmitUsageRecordTask_PreservesRequestIDs(t *testing.T) {
 	c, _ := gin.CreateTestContext(rec)
 	req := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
 	ctx := context.WithValue(req.Context(), telemetry.RequestID, "req-gateway")
-	ctx = context.WithValue(ctx, telemetry.ClientRequestID, "req-gateway")
 	c.Request = req.WithContext(ctx)
 
-	got := make(chan [2]string, 1)
-	// Buffer the observed lookups so the worker can finish before this test
+	got := make(chan string, 1)
+	// Buffer the observed lookup so the worker can finish before this test
 	// starts receiving, while the receive deadline bounds the wait for missing execution.
 	h.Submit(c, func(ctx context.Context) {
 		requestID, _ := ctx.Value(telemetry.RequestID).(string)
-		clientRequestID, _ := ctx.Value(telemetry.ClientRequestID).(string)
-		got <- [2]string{requestID, clientRequestID}
+		got <- requestID
 	})
 
 	select {
-	case ids := <-got:
-		require.Equal(t, [2]string{"req-gateway", "req-gateway"}, ids)
+	case id := <-got:
+		require.Equal(t, "req-gateway", id)
 	case <-time.After(time.Second):
 		t.Fatal("task not executed")
 	}

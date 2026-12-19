@@ -8,9 +8,8 @@ import (
 
 	"github.com/google/uuid"
 
-	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
+	"github.com/TokenFlux/TokenRouter/internal/infra/lease"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
-	"github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
 // payment_expiry.go binds scheduled order maintenance to singleton leasing and
@@ -24,16 +23,11 @@ import (
 // assembled order lifecycle. A generated owner identifies lease attempts; the
 // Redis leader capability and optional SQL advisory callback are supplied to
 // the common singleton helper before each cycle.
-func providePaymentExpiry(runtime *payment.Runtime, cache provider.LeaderLocker, db *sql.DB) *payment.OrderExpiry {
+func providePaymentExpiry(runtime *payment.Runtime, cache lease.LeaderLocker, db *sql.DB) *payment.OrderExpiry {
 	owner := uuid.NewString()
-	var advisory func(context.Context, string) (func(), bool)
-	if db != nil {
-		advisory = func(ctx context.Context, key string) (func(), bool) {
-			return postgresinfra.TryAcquireDBAdvisoryLock(ctx, db, postgresinfra.HashAdvisoryLockID(key))
-		}
-	}
+	opts := singletonLeaseOptions(cache, db)
 	runner := payment.NewOrderExpiry(runtime.OrderLifecycle, time.Minute, payment.ExpiryRuntime{Acquire: func(ctx context.Context) (func(), bool) {
-		return provider.AcquireSingletonLease(ctx, cache, advisory, payment.OrderExpiryLeaderKey, owner, payment.OrderExpiryLeaderTTL)
+		return lease.AcquireSingletonLease(ctx, payment.OrderExpiryLeaderKey, owner, payment.OrderExpiryLeaderTTL, opts)
 	}, Observe: observePaymentExpiryRuntime})
 	return runner
 }

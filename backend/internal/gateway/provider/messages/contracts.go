@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/egress/urlpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/searchtools"
@@ -48,7 +48,7 @@ type Options struct {
 	// clones AllowedHosts while retaining the other supplied option values.
 	//
 	// upstream URL allowlist policy
-	URLValidation egress.ValidationOptions
+	URLValidation urlpolicy.ValidationOptions
 }
 
 // AttemptState keeps beta policy and response restoration data for one attempt.

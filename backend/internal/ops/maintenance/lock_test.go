@@ -14,12 +14,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
 
-// The failure-state alias lets controlled fixture records enter the same retryable
-// status used by persisted maintenance claims during busy and recovery branch assertions.
-const (
-	IdempotencyStatusFailedRetryable = idempotency.IdempotencyStatusFailedRetryable
-)
-
 // flakySystemLockRenewRepo fails its first renewal before delegating later lease updates.
 type flakySystemLockRenewRepo struct {
 	// inMemoryIdempotencyRepo supplies captured ownership and deadline state for the
@@ -36,7 +30,7 @@ type systemLockRepoStub struct {
 	createErr   error // injected initial acquisition error
 	// existing supplies the cloned busy record when no acquisition error is selected.
 	// Tests replace it between calls instead of modelling a concurrently changing database row.
-	existing   *IdempotencyRecord
+	existing   *idempotency.IdempotencyRecord
 	getErr     error // injected existing-record read error
 	reclaimOK  bool  // canned acquisition ownership result
 	reclaimErr error // injected reclaim comparison error
@@ -46,16 +40,13 @@ type systemLockRepoStub struct {
 	markFailErr error // injected failed completion error
 }
 
-// IdempotencyRecord names the shared persisted record shape used by maintenance fixtures.
-type IdempotencyRecord = idempotency.IdempotencyRecord
-
 // inMemoryIdempotencyRepo models synchronized maintenance claim identity and deadline changes.
 type inMemoryIdempotencyRepo struct {
 	// mu protects nextID and data during fixture lookups and updates. Claim results
 	// copy the record shallowly; lookup helpers clone nullable fields for assertions under the lock.
-	mu     sync.Mutex                    // stored maintenance fixture lock
-	nextID int64                         // next generated lease identifier
-	data   map[string]*IdempotencyRecord // scope/key-indexed maintenance fixture records
+	mu     sync.Mutex                                // stored maintenance fixture lock
+	nextID int64                                     // next generated lease identifier
+	data   map[string]*idempotency.IdempotencyRecord // scope/key-indexed maintenance fixture records
 }
 
 // TestSystemOperationLockService_AcquireBusyAndRelease competes two operation labels
@@ -106,7 +97,7 @@ func TestSystemOperationLockService_RenewLease(t *testing.T) {
 		_ = svc.Release(context.Background(), lock, true, "")
 	}()
 
-	keyHash := HashIdempotencyKey(SystemOperationLockKey)
+	keyHash := idempotency.HashIdempotencyKey(SystemOperationLockKey)
 	// Fixture lookups produce no storage error; inspect their returned record and
 	// deadline directly so these renewal assertions remain focused on held-lock state changes.
 	initial, _ := repo.GetByScopeAndKeyHash(context.Background(), SystemOperationLockScope, keyHash)
@@ -145,7 +136,7 @@ func TestSystemOperationLockService_RenewLeaseContinuesAfterTransientFailure(t *
 		_ = svc.Release(context.Background(), lock, true, "")
 	}()
 
-	keyHash := HashIdempotencyKey(SystemOperationLockKey)
+	keyHash := idempotency.HashIdempotencyKey(SystemOperationLockKey)
 	// Fixture lookups produce no storage error; inspect their returned record and
 	// deadline directly so these renewal assertions remain focused on held-lock state changes.
 	initial, _ := repo.GetByScopeAndKeyHash(context.Background(), SystemOperationLockScope, keyHash)
@@ -231,12 +222,12 @@ func TestSystemOperationLockService_InputAndStoreErrorBranches(t *testing.T) {
 	var nilSvc *SystemOperationLockService
 	_, err := nilSvc.Acquire(context.Background(), "x")
 	require.Error(t, err)
-	require.Equal(t, errorCode(ErrIdempotencyStoreUnavail), errorCode(err))
+	require.Equal(t, errorCode(idempotency.ErrIdempotencyStoreUnavail), errorCode(err))
 
 	svc := &SystemOperationLockService{repo: nil}
 	_, err = svc.Acquire(context.Background(), "x")
 	require.Error(t, err)
-	require.Equal(t, errorCode(ErrIdempotencyStoreUnavail), errorCode(err))
+	require.Equal(t, errorCode(idempotency.ErrIdempotencyStoreUnavail), errorCode(err))
 
 	svc = NewSystemOperationLockService(newInMemoryIdempotencyRepo(), Options{
 		SystemOperationTTL: 10 * time.Second,
@@ -253,7 +244,7 @@ func TestSystemOperationLockService_InputAndStoreErrorBranches(t *testing.T) {
 	})
 	_, err = svc.Acquire(context.Background(), "x")
 	require.Error(t, err)
-	require.Equal(t, errorCode(ErrIdempotencyStoreUnavail), errorCode(err))
+	require.Equal(t, errorCode(idempotency.ErrIdempotencyStoreUnavail), errorCode(err))
 }
 
 // TestSystemOperationLockService_ExistingNilAndReclaimBranches selects a missing
@@ -271,21 +262,21 @@ func TestSystemOperationLockService_ExistingNilAndReclaimBranches(t *testing.T) 
 
 	_, err := svc.Acquire(context.Background(), "op")
 	require.Error(t, err)
-	require.Equal(t, errorCode(ErrIdempotencyStoreUnavail), errorCode(err))
+	require.Equal(t, errorCode(idempotency.ErrIdempotencyStoreUnavail), errorCode(err))
 
-	repo.existing = &IdempotencyRecord{
+	repo.existing = &idempotency.IdempotencyRecord{
 		ID:                 1,
 		Scope:              SystemOperationLockScope,
-		IdempotencyKeyHash: HashIdempotencyKey(SystemOperationLockKey),
+		IdempotencyKeyHash: idempotency.HashIdempotencyKey(SystemOperationLockKey),
 		RequestFingerprint: "other-op",
-		Status:             IdempotencyStatusFailedRetryable,
+		Status:             idempotency.IdempotencyStatusFailedRetryable,
 		LockedUntil:        ptrTime(now.Add(-time.Second)),
 		ExpiresAt:          now.Add(time.Hour),
 	}
 	repo.reclaimErr = errors.New("reclaim failed")
 	_, err = svc.Acquire(context.Background(), "op")
 	require.Error(t, err)
-	require.Equal(t, errorCode(ErrIdempotencyStoreUnavail), errorCode(err))
+	require.Equal(t, errorCode(idempotency.ErrIdempotencyStoreUnavail), errorCode(err))
 
 	repo.reclaimErr = nil
 	repo.reclaimOK = false
@@ -366,9 +357,6 @@ func (r *flakySystemLockRenewRepo) RenewOperation(ctx context.Context, id int64,
 	}
 	return r.inMemoryIdempotencyRepo.RenewOperation(ctx, id, requestFingerprint, ownership, newLockedUntil, newExpiresAt)
 }
-
-// HashIdempotencyKey delegates fixture lock-key hashing to the shared idempotency implementation.
-func HashIdempotencyKey(s string) string { return idempotency.HashIdempotencyKey(s) }
 
 // ptrTime returns a pointer holding the supplied fixture lease timestamp.
 func ptrTime(t time.Time) *time.Time { return &t }
@@ -503,7 +491,7 @@ func (s *systemLockRepoStub) FinishOperation(ctx context.Context, id int64, op, 
 func newInMemoryIdempotencyRepo() *inMemoryIdempotencyRepo {
 	return &inMemoryIdempotencyRepo{
 		nextID: 1,
-		data:   make(map[string]*IdempotencyRecord),
+		data:   make(map[string]*idempotency.IdempotencyRecord),
 	}
 }
 
@@ -517,7 +505,7 @@ func (r *inMemoryIdempotencyRepo) key(scope, hash string) string {
 // cloneRecord copies fixture record values and independently allocates its nullable
 // pointer fields, returning nil for absent input. Shared memory-store callers hold
 // their mutex while cloning; branch fixtures access their configured record sequentially.
-func cloneRecord(in *IdempotencyRecord) *IdempotencyRecord {
+func cloneRecord(in *idempotency.IdempotencyRecord) *idempotency.IdempotencyRecord {
 	if in == nil {
 		return nil
 	}
@@ -544,7 +532,7 @@ func cloneRecord(in *IdempotencyRecord) *IdempotencyRecord {
 // GetByScopeAndKeyHash returns a cloned matching fixture record or nil when absent.
 // Nullable fields are copied under the record lock for assertion reads; the
 // helper ignores context and produces no external storage error.
-func (r *inMemoryIdempotencyRepo) GetByScopeAndKeyHash(_ context.Context, scope, keyHash string) (*IdempotencyRecord, error) {
+func (r *inMemoryIdempotencyRepo) GetByScopeAndKeyHash(_ context.Context, scope, keyHash string) (*idempotency.IdempotencyRecord, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return cloneRecord(r.data[r.key(scope, keyHash)]), nil
@@ -575,7 +563,7 @@ func TestSystemOperationLockService_MaintenanceLockMutualExclusion(t *testing.T)
 			},
 		})
 		_, err := svc.Acquire(context.Background(), "update-1")
-		require.ErrorIs(t, err, ErrIdempotencyStoreUnavail)
+		require.ErrorIs(t, err, idempotency.ErrIdempotencyStoreUnavail)
 	})
 
 	t.Run("failed claim releases maintenance lock", func(t *testing.T) {
@@ -586,7 +574,7 @@ func TestSystemOperationLockService_MaintenanceLockMutualExclusion(t *testing.T)
 			},
 		})
 		_, err := svc.Acquire(context.Background(), "update-1")
-		require.ErrorIs(t, err, ErrIdempotencyStoreUnavail)
+		require.ErrorIs(t, err, idempotency.ErrIdempotencyStoreUnavail)
 		require.Equal(t, int32(1), released.Load())
 	})
 

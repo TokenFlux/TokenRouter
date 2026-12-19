@@ -54,6 +54,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logevent"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	catalogtestkit "github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
@@ -134,7 +135,7 @@ type handlerInMemoryLogSink struct {
 	// events retains copied event structs and outer Fields maps. Values
 	// within those maps remain shared, requiring stable caller input during
 	// later log assertions.
-	events []*logging.LogEvent
+	events []*logevent.LogEvent
 }
 
 // countHTTPContract records count route, funding and failover behavior around
@@ -757,7 +758,7 @@ func stripKeepaliveComments(body string) string {
 // list, not arbitrary objects stored in copied any values. This distinction
 // lets log checks use concurrent emission without claiming a deep snapshot of
 // every field.
-func (s *handlerInMemoryLogSink) WriteLogEvent(event *logging.LogEvent) {
+func (s *handlerInMemoryLogSink) WriteLogEvent(event *logevent.LogEvent) {
 	if event == nil {
 		return
 	}

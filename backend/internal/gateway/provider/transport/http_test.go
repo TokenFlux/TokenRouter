@@ -20,6 +20,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
+	proxyinfra "github.com/TokenFlux/TokenRouter/internal/infra/httpclient/proxy"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	upstreamcore "github.com/TokenFlux/TokenRouter/internal/upstream"
 	xai "github.com/TokenFlux/TokenRouter/internal/upstream/grok"
@@ -509,7 +510,7 @@ func TestApplyGrokCLIProxyHeaders(t *testing.T) {
 		require.NoError(t, err)
 		req.Header.Set("User-Agent", "tokenrouter-grok/1.0")
 
-		applyGrokCLIProxyHeaders(req)
+		xai.ApplyTransportCLIHeaders(req)
 
 		require.Equal(t, xai.CLIClientVersion, req.Header.Get("x-grok-client-version"))
 		require.Equal(t, "xai-grok-cli", req.Header.Get("X-XAI-Token-Auth"))
@@ -522,7 +523,7 @@ func TestApplyGrokCLIProxyHeaders(t *testing.T) {
 		req, err := http.NewRequest(http.MethodPost, "https://cli-chat-proxy.grok.com/v1/chat/completions", nil)
 		require.NoError(t, err)
 
-		applyGrokCLIProxyHeaders(req)
+		xai.ApplyTransportCLIHeaders(req)
 
 		require.Equal(t, "1.0.68-alpha.1", req.Header.Get("x-grok-client-version"))
 		require.Equal(t, xai.CLIUserAgent("1.0.68-alpha.1"), req.Header.Get("User-Agent"))
@@ -534,7 +535,7 @@ func TestApplyGrokCLIProxyHeaders(t *testing.T) {
 		req, err := http.NewRequest(http.MethodPost, "https://cli-chat-proxy.grok.com/v1/responses", nil)
 		require.NoError(t, err)
 
-		applyGrokCLIProxyHeaders(req)
+		xai.ApplyTransportCLIHeaders(req)
 
 		require.Equal(t, xai.CLIClientVersion, req.Header.Get("x-grok-client-version"))
 		require.Empty(t, req.Header.Get("X-Injected"))
@@ -546,7 +547,7 @@ func TestApplyGrokCLIProxyHeaders(t *testing.T) {
 		req, err := http.NewRequest(http.MethodPost, "https://cli-chat-proxy.grok.com/v1/responses", nil)
 		require.NoError(t, err)
 
-		applyGrokCLIProxyHeaders(req)
+		xai.ApplyTransportCLIHeaders(req)
 
 		require.Equal(t, xai.CLIClientVersion, req.Header.Get("x-grok-client-version"))
 		require.Equal(t, xai.CLIUserAgent(xai.CLIClientVersion), req.Header.Get("User-Agent"))
@@ -558,7 +559,7 @@ func TestApplyGrokCLIProxyHeaders(t *testing.T) {
 		req, err := http.NewRequest(http.MethodPost, "https://cli-chat-proxy.grok.com/v1/responses", nil)
 		require.NoError(t, err)
 
-		applyGrokCLIProxyHeaders(req)
+		xai.ApplyTransportCLIHeaders(req)
 
 		require.Equal(t, xai.CLIClientVersion, req.Header.Get("x-grok-client-version"))
 		require.Equal(t, xai.CLIUserAgent(xai.CLIClientVersion), req.Header.Get("User-Agent"))
@@ -580,7 +581,7 @@ func TestApplyGrokCLIProxyHeaders(t *testing.T) {
 			req, err := http.NewRequest(http.MethodPost, "https://cli-chat-proxy.grok.com/v1/responses", nil)
 			require.NoError(t, err)
 
-			applyGrokCLIProxyHeaders(req)
+			xai.ApplyTransportCLIHeaders(req)
 
 			require.Equal(t, xai.CLIClientVersion, req.Header.Get("x-grok-client-version"))
 			require.Equal(t, xai.CLIUserAgent(xai.CLIClientVersion), req.Header.Get("User-Agent"))
@@ -594,7 +595,7 @@ func TestApplyGrokCLIProxyHeaders(t *testing.T) {
 		require.NoError(t, err)
 		req.Header.Set("User-Agent", "tokenrouter-grok/1.0")
 
-		applyGrokCLIProxyHeaders(req)
+		xai.ApplyTransportCLIHeaders(req)
 
 		require.Empty(t, req.Header.Get("x-grok-client-version"))
 		require.Empty(t, req.Header.Get("X-XAI-Token-Auth"))
@@ -911,9 +912,9 @@ func (s *HTTPUpstreamSuite) TestOpenAIHTTP2ProxyCompatibilityErrorActivatesFallb
 // trailing slash. Both accepted values must return the same key for later
 // client-pool selection.
 func (s *HTTPUpstreamSuite) TestNormalizeProxyURL_Canonicalizes() {
-	key1, _, err1 := normalizeProxyURL("http://proxy.local:8080")
+	key1, _, err1 := proxyinfra.NormalizePoolKey("http://proxy.local:8080")
 	require.NoError(s.T(), err1)
-	key2, _, err2 := normalizeProxyURL("http://proxy.local:8080/")
+	key2, _, err2 := proxyinfra.NormalizePoolKey("http://proxy.local:8080/")
 	require.NoError(s.T(), err2)
 	require.Equal(s.T(), key1, key2, "expected normalized proxy keys to match")
 }
@@ -1255,7 +1256,7 @@ func (s *Client) inspectClient(
 	if err != nil {
 		return nil, err
 	}
-	key, _, err := normalizeProxyURL(proxyURL)
+	key, _, err := proxyinfra.NormalizePoolKey(proxyURL)
 	if err != nil {
 		return nil, err
 	}

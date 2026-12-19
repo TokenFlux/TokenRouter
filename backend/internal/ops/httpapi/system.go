@@ -208,7 +208,7 @@ func (h *SystemHandler) RestartService(c *gin.Context) {
 // shortening remain part of this representation; the helper supplies a stable
 // input-derived label rather than an injective identity encoding.
 func buildSystemOperationID(c *gin.Context, operation string) string {
-	key := strings.TrimSpace(c.GetHeader("Idempotency-Key"))
+	key := strings.TrimSpace(c.GetHeader(response.HeaderIdempotencyKey))
 	if key == "" {
 		// Use the current wall-clock nanosecond value when no key is supplied;
 		// repeated calls have no uniqueness barrier beyond that timestamp.

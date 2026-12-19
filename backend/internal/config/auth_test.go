@@ -536,7 +536,7 @@ func TestValidateOIDCFirstErrorOrder(t *testing.T) {
 	fixture := newConfigFixture(t)
 	cfg, err := fixture.Load()
 	require.NoError(t, err)
-	cfg.Auth.OAuth.OIDC = OIDCConnectConfig{
+	cfg.Auth.OAuth.OIDC = authconfig.OIDCConnectConfig{
 		Enabled:             true,
 		IssuerURL:           "https://issuer.example.com",
 		RedirectURL:         "https://example.com/callback",
@@ -611,7 +611,7 @@ func TestValidateOIDCWarningOrder(t *testing.T) {
 	require.NoError(t, err)
 	cfg.Site.FrontendURL = "http://example.com"
 	cfg.Auth.JWT.AccessTokenTTLMinutes = 1500
-	cfg.Auth.OAuth.OIDC = OIDCConnectConfig{
+	cfg.Auth.OAuth.OIDC = authconfig.OIDCConnectConfig{
 		Enabled:             true,
 		ClientID:            "client",
 		TokenAuthMethod:     "none",

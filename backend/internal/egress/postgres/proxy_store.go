@@ -87,10 +87,6 @@ type ProxyStore struct {
 	sql     postgresinfra.Executor // borrowed raw SQL executor
 }
 
-// ProxyConnectionIdentity aliases the egress connection/status value compared
-// during stored proxy updates.
-type ProxyConnectionIdentity = egress.ProxyConnectionIdentity
-
 // NewProxyStore constructs persistence with an Ent client, SQL executor, and
 // provider/outbox bindings. The caller keeps handles available for repository
 // operations and supplies a transaction-matching executor when using a
@@ -212,12 +208,6 @@ func (r *ProxyStore) Update(ctx context.Context, proxyIn *egress.Proxy) error {
 	return nil
 }
 
-// ProxyConnectionIdentityFromProxy extracts the egress connection/status
-// comparison value for stored proxy updates.
-func ProxyConnectionIdentityFromProxy(proxyIn *egress.Proxy) ProxyConnectionIdentity {
-	return egress.ProxyConnectionIdentityFromProxy(proxyIn)
-}
-
 // updateProxyAndInvalidateOllamaSnapshot locks prior connection values,
 // replaces the proxy, and invalidates eligible Ollama observations when
 // identity changed. It receives the selected client and context from the
@@ -273,7 +263,7 @@ func (r *ProxyStore) updateProxyAndInvalidateOllamaSnapshot(ctx context.Context,
 	// Compare the locked connection tuple after persistence. Changes outside
 	// that tuple retain stored snapshot values in this operation rather than
 	// triggering its connection-dependent invalidation and event phase.
-	if currentIdentity == ProxyConnectionIdentityFromProxy(proxyIn) {
+	if currentIdentity == egress.ProxyConnectionIdentityFromProxy(proxyIn) {
 		return updated, nil
 	}
 	providerIDs, err := r.changes.Providers(client).InvalidateSnapshots(ctx, proxyIn.ID)
@@ -290,7 +280,7 @@ func (r *ProxyStore) updateProxyAndInvalidateOllamaSnapshot(ctx context.Context,
 // FOR NO KEY UPDATE and normalized null credentials. The caller keeps its
 // transaction active through subsequent update/comparison; the row lock then
 // coordinates competing stored connection changes.
-func lockProxyConnectionIdentity(ctx context.Context, client *dbent.Client, proxyID int64) (ProxyConnectionIdentity, error) {
+func lockProxyConnectionIdentity(ctx context.Context, client *dbent.Client, proxyID int64) (egress.ProxyConnectionIdentity, error) {
 	rows, err := client.QueryContext(ctx, `
 		SELECT protocol, host, port, COALESCE(username, ''), COALESCE(password, ''), status
 		FROM proxies
@@ -298,18 +288,18 @@ func lockProxyConnectionIdentity(ctx context.Context, client *dbent.Client, prox
 		FOR NO KEY UPDATE
 	`, proxyID)
 	if err != nil {
-		return ProxyConnectionIdentity{}, err
+		return egress.ProxyConnectionIdentity{}, err
 	}
 	defer func() { _ = rows.Close() }()
 	if !rows.Next() {
 		if err := rows.Err(); err != nil {
-			return ProxyConnectionIdentity{}, err
+			return egress.ProxyConnectionIdentity{}, err
 		}
-		return ProxyConnectionIdentity{}, egress.ErrProxyNotFound
+		return egress.ProxyConnectionIdentity{}, egress.ErrProxyNotFound
 	}
-	var identity ProxyConnectionIdentity
+	var identity egress.ProxyConnectionIdentity
 	if err := rows.Scan(&identity.Protocol, &identity.Host, &identity.Port, &identity.Username, &identity.Password, &identity.Status); err != nil {
-		return ProxyConnectionIdentity{}, err
+		return egress.ProxyConnectionIdentity{}, err
 	}
 	return identity, rows.Err()
 }

@@ -26,10 +26,6 @@ import (
 // discovery determines whether the container-backed test can run or must fail
 // under strict verification.
 
-// authRouteRedisImageTag selects the Redis container version used to exercise
-// persistent authentication rate counters in this integration fixture.
-const authRouteRedisImageTag = "redis:8.4-alpine"
-
 // TestAuthRegisterRateLimitThresholdHitReturns429 sends six invalid
 // registration requests from one client IP. The first five must reach
 // BadRequest business validation, and the sixth must return TooManyRequests
@@ -68,7 +64,7 @@ func startAuthRouteRedis(t *testing.T, ctx context.Context) *redis.Client {
 	t.Helper()
 	ensureAuthRouteDockerAvailable(t)
 
-	redisContainer, err := rediscontainer.Run(ctx, authRouteRedisImageTag)
+	redisContainer, err := rediscontainer.Run(ctx, rediscontainer.DefaultImage)
 	// Register any created container before startup errors can stop this test.
 	// Later client cleanups run first because testing reverses registration order.
 	if redisContainer != nil {

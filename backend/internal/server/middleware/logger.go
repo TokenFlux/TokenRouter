@@ -7,6 +7,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logevent"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/server/clientip"
 )
@@ -66,7 +67,7 @@ func Logger() gin.HandlerFunc {
 				logging.FromContext(c.Request.Context()).Info("ingress rejection access logs dropped",
 					zap.String("component", "http.access"),
 					zap.Uint64("dropped_count", droppedSummary),
-					zap.Bool(logging.OpsSystemLogSkipField, true),
+					zap.Bool(logevent.OpsSystemLogSkipField, true),
 				)
 			}
 			if !allowed {
@@ -88,7 +89,7 @@ func Logger() gin.HandlerFunc {
 		if rejected {
 			fields = append(fields,
 				zap.String("ingress_reject_reason", string(reason)),
-				zap.Bool(logging.OpsSystemLogSkipField, true),
+				zap.Bool(logevent.OpsSystemLogSkipField, true),
 			)
 		}
 		if hasProviderID && providerID > 0 {

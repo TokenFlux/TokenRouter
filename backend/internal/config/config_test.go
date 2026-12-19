@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/identity/authconfig"
 )
 
 // TestLoadTimezonePrecedence combines a file zone with TIMEZONE, TZ, and absent
@@ -144,14 +146,14 @@ func TestValidateDomainFirstErrorOrder(t *testing.T) {
 			configure: func(c *Config) {
 				c.Auth.OAuth.LinuxDo.Enabled = true
 				c.Auth.OAuth.LinuxDo.ClientID = ""
-				c.Auth.OAuth.OIDC = OIDCConnectConfig{Enabled: true}
+				c.Auth.OAuth.OIDC = authconfig.OIDCConnectConfig{Enabled: true}
 			},
 			wantError: "auth.oauth.linuxdo.client_id is required when auth.oauth.linuxdo.enabled=true",
 		},
 		{
 			name: "OIDC before billing",
 			configure: func(c *Config) {
-				c.Auth.OAuth.OIDC = OIDCConnectConfig{Enabled: true}
+				c.Auth.OAuth.OIDC = authconfig.OIDCConnectConfig{Enabled: true}
 				c.Billing.MinimumBalanceReserve = -1
 			},
 			wantError: "auth.oauth.oidc.client_id is required when auth.oauth.oidc.enabled=true",

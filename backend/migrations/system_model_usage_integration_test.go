@@ -15,6 +15,7 @@ import (
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/postgres"
+	"github.com/TokenFlux/TokenRouter/internal/testutil/postgrescontainer"
 	"github.com/TokenFlux/TokenRouter/migrations"
 )
 
@@ -28,7 +29,7 @@ import (
 // partial lookup indexes while source-aware rollup keys preserve old totals.
 func TestSystemModelUsageMigration(t *testing.T) {
 	ctx := t.Context()
-	pg, err := tcpostgres.Run(ctx, "postgres:18.1-alpine3.23", tcpostgres.WithDatabase("system_usage"), tcpostgres.WithUsername("postgres"), tcpostgres.WithPassword("fixture"), tcpostgres.BasicWaitStrategies())
+	pg, err := tcpostgres.Run(ctx, postgrescontainer.DefaultImage, tcpostgres.WithDatabase("system_usage"), tcpostgres.WithUsername("postgres"), tcpostgres.WithPassword("fixture"), tcpostgres.BasicWaitStrategies())
 	// Register cleanup even after partial startup; cancellation of assertions
 	// must not leave a Docker database running beyond this migration test.
 	if pg != nil {

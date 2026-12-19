@@ -5,6 +5,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
+	"github.com/TokenFlux/TokenRouter/internal/egress/urlpolicy"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -71,7 +72,7 @@ func (s *OpenAIRequests) AllowTimeoutHeaders() bool { return s != nil && s.Optio
 // allowlist or format validation through their URLPolicy.
 func (s *OpenAIRequests) ValidateURL(raw string) (string, error) {
 	if s == nil {
-		return egress.ValidateURLFormat(raw, false)
+		return urlpolicy.ValidateURLFormat(raw, false)
 	}
 	return s.Options.URLPolicy.Validate(raw)
 }

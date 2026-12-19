@@ -6,6 +6,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 )
 
 // error_queue.go queues request-error observations and coordinates bounded
@@ -361,7 +363,7 @@ func (q *ErrorLogQueue) Stop() bool {
 // remain valid.
 func normalizeOpsPersistentUserAgent(value string) string {
 	// Remove invalid bytes before trimming and UTF-8 prefix truncation.
-	return truncateString(strings.TrimSpace(strings.ToValidUTF8(value, "")), opsErrorLogMaxUserAgentBytes)
+	return logredact.TruncateUTF8(strings.TrimSpace(strings.ToValidUTF8(value, "")), opsErrorLogMaxUserAgentBytes)
 }
 
 // Enqueue prepares and attempts a nonblocking submission of a service

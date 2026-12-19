@@ -298,7 +298,7 @@ func TestAdvancedSchedulerScoreDiagnosticService_UsesProcessConfigBeforeFallback
 	}
 	cfg := &config.Config{Scheduling: config.SchedulingConfig{Advanced: config.GatewayAdvancedSchedulerConfig{
 		LBTopK:       1,
-		ScoreWeights: config.GatewayAdvancedSchedulerScoreWeights{Priority: 4},
+		ScoreWeights: policy.ConfigScoreWeights{Priority: 4},
 	}}}
 
 	diagnostics := withDiagnosticParameters(newDiagnosticsForTest(source, nil), cfg)

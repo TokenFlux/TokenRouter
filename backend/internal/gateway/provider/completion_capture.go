@@ -281,14 +281,15 @@ func CaptureOpenAI(ctx context.Context, in *OpenAICapture) *completion.Input {
 }
 
 // RequestIdentity captures context request seeds plus the supplied upstream ID
-// and payload digest. Nil context leaves context seeds empty;
-// telemetry.ClientRequestID and RequestID currently use the same compatibility
-// context key, while upstream/payload stay separate.
+// and payload digest. Nil context leaves context seeds empty; production
+// capture populates both Client and Local from telemetry.RequestID while
+// upstream/payload stay separate.
 func RequestIdentity(ctx context.Context, upstream, payload string) completion.RequestIdentity {
 	out := completion.RequestIdentity{Upstream: upstream, PayloadHash: payload}
 	if ctx != nil {
-		out.Client, _ = ctx.Value(telemetry.ClientRequestID).(string)
-		out.Local, _ = ctx.Value(telemetry.RequestID).(string)
+		requestID, _ := ctx.Value(telemetry.RequestID).(string)
+		out.Client = requestID
+		out.Local = requestID
 	}
 	return out
 }

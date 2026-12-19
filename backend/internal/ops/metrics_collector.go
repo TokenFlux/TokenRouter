@@ -13,6 +13,8 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/lease"
 	logger "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
 // metrics_collector.go collects and persists periodic system metrics under
@@ -52,7 +54,7 @@ type opsSchedulableProviderLoadRepository interface {
 	// ListSchedulableProviderLoads returns schedulable provider IDs and their load
 	// limits. The collector prefers this method when available and forwards its
 	// result to the concurrency reader; errors omit the queue-depth observation.
-	ListSchedulableProviderLoads(ctx context.Context) ([]ProviderWithConcurrency, error)
+	ListSchedulableProviderLoads(ctx context.Context) ([]scheduler.ProviderWithConcurrency, error)
 }
 
 // OpsMetricsCollector owns periodic system-metric collection and its permanent
@@ -297,7 +299,7 @@ func (c *OpsMetricsCollector) collectOnce() {
 	if err != nil {
 		// Bound the persisted diagnostic to 2048 bytes with UTF-8 prefix truncation;
 		// the log still receives the complete collection error.
-		msg := truncateString(err.Error(), 2048)
+		msg := logredact.TruncateUTF8(err.Error(), 2048)
 		errAt := finishedAt
 		// Record the failed attempt using an independent context after collection
 		// ends. A heartbeat error is suppressed and leaves prior job state possible.
@@ -543,7 +545,7 @@ func (c *OpsMetricsCollector) collectConcurrencyQueueDepth(parentCtx context.Con
 // ProviderObservation. The dedicated path forwards its rows as supplied. This
 // distinction lets the collector use a smaller listing while retaining the load
 // limits consumed by the concurrency reader.
-func (c *OpsMetricsCollector) listSchedulableProviderLoads(ctx context.Context) ([]ProviderWithConcurrency, error) {
+func (c *OpsMetricsCollector) listSchedulableProviderLoads(ctx context.Context) ([]scheduler.ProviderWithConcurrency, error) {
 	if repo, ok := c.providerRepo.(opsSchedulableProviderLoadRepository); ok {
 		return repo.ListSchedulableProviderLoads(ctx)
 	}
@@ -555,12 +557,12 @@ func (c *OpsMetricsCollector) listSchedulableProviderLoads(ctx context.Context) 
 	if err != nil {
 		return nil, err
 	}
-	loads := make([]ProviderWithConcurrency, 0, len(providers))
+	loads := make([]scheduler.ProviderWithConcurrency, 0, len(providers))
 	for _, provider := range providers {
 		if provider.ID <= 0 {
 			continue
 		}
-		loads = append(loads, ProviderWithConcurrency{
+		loads = append(loads, scheduler.ProviderWithConcurrency{
 			ID:             provider.ID,
 			MaxConcurrency: provider.EffectiveLoadFactor(),
 		})

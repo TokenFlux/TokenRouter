@@ -618,7 +618,7 @@ func (h *GroupHandler) Duplicate(c *gin.Context) {
 		}{GroupID: groupID},
 		h.DefaultWriteIdempotencyTTL(),
 		func(ctx context.Context) (any, error) {
-			group, execErr := h.adminService.DuplicateGroup(ctx, groupID, actorScope, c.GetHeader("Idempotency-Key"))
+			group, execErr := h.adminService.DuplicateGroup(ctx, groupID, actorScope, c.GetHeader(httpx.HeaderIdempotencyKey))
 			if execErr != nil {
 				return nil, execErr
 			}
@@ -631,7 +631,7 @@ func (h *GroupHandler) Duplicate(c *gin.Context) {
 		// completion; use its persisted source/actor/key identity before returning
 		// the executor error.
 		if reason == infraerrors.Reason(idempotency.ErrIdempotencyInProgress) || reason == infraerrors.Reason(idempotency.ErrIdempotencyStoreUnavail) {
-			recovered, recoverErr := h.adminService.RecoverDuplicateGroup(c.Request.Context(), groupID, actorScope, c.GetHeader("Idempotency-Key"))
+			recovered, recoverErr := h.adminService.RecoverDuplicateGroup(c.Request.Context(), groupID, actorScope, c.GetHeader(httpx.HeaderIdempotencyKey))
 			if recoverErr != nil {
 				// A failed recovery read cannot confirm completion. Keep the executor's
 				// original error so the client sees the unresolved idempotency state.

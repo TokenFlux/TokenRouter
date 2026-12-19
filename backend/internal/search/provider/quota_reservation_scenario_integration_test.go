@@ -66,7 +66,7 @@ func (e *countingExecutor) IsProxyError(err error) bool {
 func TestSearchRedisReservations(t *testing.T) {
 	setup, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	container, err := rediscontainer.Run(setup, "redis:8.4-alpine")
+	container, err := rediscontainer.Run(setup, rediscontainer.DefaultImage)
 	// Run may return a container on startup failure. Register removal before the
 	// error assertion; the client defer below runs before test cleanup.
 	if container != nil {

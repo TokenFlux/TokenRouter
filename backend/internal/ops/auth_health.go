@@ -1,6 +1,10 @@
 package ops
 
-import "context"
+import (
+	"context"
+
+	"github.com/TokenFlux/TokenRouter/internal/apikey"
+)
 
 // auth_health.go collects authentication cache and invalid-credential
 // diagnostics for administrator health responses.
@@ -13,11 +17,11 @@ import "context"
 // service diagnostics. A nil service or missing observer leaves its section
 // zero-valued; the supplied context governs the outbox health read, while the
 // other readers receive no context argument.
-func (s *OpsService) GetAuthCacheInvalidationHealth(ctx context.Context) OpsAuthCacheInvalidationHealth {
+func (s *OpsService) GetAuthCacheInvalidationHealth(ctx context.Context) apikey.OpsAuthCacheInvalidationHealth {
 	if s == nil {
-		return OpsAuthCacheInvalidationHealth{}
+		return apikey.OpsAuthCacheInvalidationHealth{}
 	}
-	health := OpsAuthCacheInvalidationHealth{}
+	health := apikey.OpsAuthCacheInvalidationHealth{}
 	if s.authCacheInvalidationWorker != nil {
 		health.Outbox = s.authCacheInvalidationWorker.Health(ctx)
 	}

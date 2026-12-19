@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/lease"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 )
 
 // alert_evaluator_service.go evaluates alert thresholds, maintains firing
@@ -482,7 +483,7 @@ func (s *OpsAlertEvaluatorService) evaluateOnce(interval time.Duration) {
 
 	// Bound the summary under the job's UTF-8 byte cap; individual rule
 	// failures already skipped can coexist with this success status.
-	result := truncateString(fmt.Sprintf("rules=%d enabled=%d evaluated=%d created=%d resolved=%d emails_sent=%d", rulesTotal, rulesEnabled, rulesEvaluated, eventsCreated, eventsResolved, emailsSent), 2048)
+	result := logredact.TruncateUTF8(fmt.Sprintf("rules=%d enabled=%d evaluated=%d created=%d resolved=%d emails_sent=%d", rulesTotal, rulesEnabled, rulesEvaluated, eventsCreated, eventsResolved, emailsSent), 2048)
 	s.recordHeartbeatSuccess(runAt, time.Since(startedAt), result)
 }
 
@@ -1276,7 +1277,7 @@ func (s *OpsAlertEvaluatorService) recordHeartbeatSuccess(runAt time.Time, durat
 		msg = "ok"
 	}
 	// Cap the job diagnostic by UTF-8 byte length.
-	msg = truncateString(msg, 2048)
+	msg = logredact.TruncateUTF8(msg, 2048)
 	// Record status with a detached budget after cycle work, so
 	// query-context expiry need not prevent diagnostics. Ignored write
 	// failure cannot undo earlier event changes; a zero duration is omitted
@@ -1302,7 +1303,7 @@ func (s *OpsAlertEvaluatorService) recordHeartbeatError(runAt time.Time, duratio
 	// diagnostics.
 	durMs := duration.Milliseconds()
 	// Cap the job diagnostic by UTF-8 byte length.
-	msg := truncateString(err.Error(), 2048)
+	msg := logredact.TruncateUTF8(err.Error(), 2048)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	// Use detached status persistence after a rule-snapshot failure;

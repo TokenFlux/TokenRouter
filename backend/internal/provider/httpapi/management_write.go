@@ -237,7 +237,7 @@ func (h *ManagementHandler) Duplicate(c *gin.Context) {
 		}{ProviderID: providerID},
 		h.DefaultWriteIdempotencyTTL(),
 		func(ctx context.Context) (any, error) {
-			provider, execErr := h.adminService.DuplicateProvider(ctx, providerID, actorScope, c.GetHeader("Idempotency-Key"))
+			provider, execErr := h.adminService.DuplicateProvider(ctx, providerID, actorScope, c.GetHeader(response.HeaderIdempotencyKey))
 			if execErr != nil {
 				return nil, execErr
 			}
@@ -247,7 +247,7 @@ func (h *ManagementHandler) Duplicate(c *gin.Context) {
 	if err != nil {
 		reason := infraerrors.Reason(err)
 		if reason == infraerrors.Reason(idempotency.ErrIdempotencyInProgress) || reason == infraerrors.Reason(idempotency.ErrIdempotencyStoreUnavail) {
-			recovered, recoverErr := h.adminService.RecoverDuplicateProvider(c.Request.Context(), providerID, actorScope, c.GetHeader("Idempotency-Key"))
+			recovered, recoverErr := h.adminService.RecoverDuplicateProvider(c.Request.Context(), providerID, actorScope, c.GetHeader(response.HeaderIdempotencyKey))
 			if recoverErr != nil {
 				slog.Warn("provider_duplicate_recovery_failed", "provider_id", providerID, "actor_scope", actorScope, "reason", reason, "error", recoverErr)
 			} else if recovered != nil {

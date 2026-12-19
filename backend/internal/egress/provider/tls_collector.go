@@ -51,18 +51,6 @@ const (
 	tlsFingerprintCollectorClientHelloBufferSize = 64*1024 + 5
 )
 
-type (
-	// TLSFingerprintCollectorStatus exposes the egress listener-status value
-	// through this network adapter package.
-	TLSFingerprintCollectorStatus = egress.TLSFingerprintCollectorStatus
-	// TLSFingerprintCollectorSession exposes the egress temporary capture-session
-	// value through this adapter package.
-	TLSFingerprintCollectorSession = egress.TLSFingerprintCollectorSession
-	// TLSFingerprintCaptureRecord exposes the egress captured handshake/request
-	// value retained by session storage.
-	TLSFingerprintCaptureRecord = egress.TLSFingerprintCaptureRecord
-)
-
 // CollectorOptions supplies listener identity, session retention, certificate
 // inputs, and timing for collector construction.
 //
@@ -203,7 +191,7 @@ func (s *TLSFingerprintCollectorService) collectorConfigLocked() CollectorOption
 // the service lock. StartedAt remains a shared pointer and callers leave it
 // immutable; status can show retained LastError even while the listener is
 // stopped.
-func (s *TLSFingerprintCollectorService) Status() TLSFingerprintCollectorStatus {
+func (s *TLSFingerprintCollectorService) Status() egress.TLSFingerprintCollectorStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.statusLocked()
@@ -220,7 +208,7 @@ func (s *TLSFingerprintCollectorService) Status() TLSFingerprintCollectorStatus 
 // cannot overwrite a replacement because identity is checked before updating
 // state. The caller later uses Stop for restartable shutdown or Shutdown for
 // terminal application shutdown.
-func (s *TLSFingerprintCollectorService) Start(ctx context.Context) (TLSFingerprintCollectorStatus, error) {
+func (s *TLSFingerprintCollectorService) Start(ctx context.Context) (egress.TLSFingerprintCollectorStatus, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -366,7 +354,7 @@ func (s *TLSFingerprintCollectorService) Shutdown(ctx context.Context) error {
 // CreateSession allocates a temporary capture session when a listener is
 // running. It supplies effective advertised URL, certificate authority, and
 // duration under the service lock; a stopped collector returns an error.
-func (s *TLSFingerprintCollectorService) CreateSession() (*TLSFingerprintCollectorSession, error) {
+func (s *TLSFingerprintCollectorService) CreateSession() (*egress.TLSFingerprintCollectorSession, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.running {
@@ -379,7 +367,7 @@ func (s *TLSFingerprintCollectorService) CreateSession() (*TLSFingerprintCollect
 // the service/session locks. Records and nested lists remain shared, so callers
 // treat returned captures as immutable; expired or missing sessions return an
 // error.
-func (s *TLSFingerprintCollectorService) ListCaptures(token string) ([]*TLSFingerprintCaptureRecord, error) {
+func (s *TLSFingerprintCollectorService) ListCaptures(token string) ([]*egress.TLSFingerprintCaptureRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.sessions.List(token)
@@ -438,7 +426,7 @@ func (s *TLSFingerprintCollectorService) handleCaptureRequest(w http.ResponseWri
 // registry with the effective cap. The service lock prevents concurrent
 // registry replacement during insertion, while record ownership remains with
 // immutable capture consumers.
-func (s *TLSFingerprintCollectorService) appendCapture(token string, record *TLSFingerprintCaptureRecord) error {
+func (s *TLSFingerprintCollectorService) appendCapture(token string, record *egress.TLSFingerprintCaptureRecord) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.sessions.Append(token, record, s.maxRecordsLocked())
@@ -453,7 +441,7 @@ func (s *TLSFingerprintCollectorService) appendCapture(token string, record *TLS
 // rather than a random identifier, and the configured session clock does not
 // determine these times. Consumers leave the retained record and captured lists
 // immutable after session insertion.
-func (s *TLSFingerprintCollectorService) buildCaptureRecord(r *http.Request, captureCtx *tlsFingerprintCaptureContext) *TLSFingerprintCaptureRecord {
+func (s *TLSFingerprintCollectorService) buildCaptureRecord(r *http.Request, captureCtx *tlsFingerprintCaptureContext) *egress.TLSFingerprintCaptureRecord {
 	now := time.Now()
 	ch := captureCtx.clientHello
 	clientKind := detectTLSFingerprintClientKind(r)
@@ -471,7 +459,7 @@ func (s *TLSFingerprintCollectorService) buildCaptureRecord(r *http.Request, cap
 		PSKModes:            ch.PSKModes,
 		Extensions:          ch.Extensions,
 	}
-	record := &TLSFingerprintCaptureRecord{
+	record := &egress.TLSFingerprintCaptureRecord{
 		ID:                fmt.Sprintf("%d", now.UnixNano()),
 		CapturedAt:        now,
 		ClientKind:        clientKind,
@@ -494,8 +482,8 @@ func (s *TLSFingerprintCollectorService) buildCaptureRecord(r *http.Request, cap
 // statusLocked combines effective configuration with the listener state for
 // admin responses. The caller holds mu; StartedAt retains the service pointer,
 // while other returned fields copy their current scalar values.
-func (s *TLSFingerprintCollectorService) statusLocked() TLSFingerprintCollectorStatus {
-	return TLSFingerprintCollectorStatus{
+func (s *TLSFingerprintCollectorService) statusLocked() egress.TLSFingerprintCollectorStatus {
+	return egress.TLSFingerprintCollectorStatus{
 		Running:              s.running,
 		ListenAddress:        s.listenAddressLocked(),
 		PublicBaseURL:        s.publicBaseURLLocked(),

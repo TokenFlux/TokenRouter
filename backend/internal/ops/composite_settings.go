@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
 // composite_settings.go prepares monitoring settings and merges or reads quota
@@ -51,7 +53,7 @@ func PrepareMonitoringSettings(v CompositeMonitoringSettings) map[string]string 
 // MergeQuotaAutoPauseSettings replaces quota thresholds within decoded advanced
 // settings and normalizes the combined value. Blank input starts from defaults,
 // while decoding failures return an error before producing a replacement.
-func MergeQuotaAutoPauseSettings(raw string, quota OpsOpenAIProviderQuotaAutoPauseSettings) (*OpsAdvancedSettings, error) {
+func MergeQuotaAutoPauseSettings(raw string, quota providercore.QuotaAutoPauseSettings) (*OpsAdvancedSettings, error) {
 	value := defaultOpsAdvancedSettings()
 	if strings.TrimSpace(raw) != "" {
 		if err := json.Unmarshal([]byte(raw), value); err != nil {
@@ -67,13 +69,13 @@ func MergeQuotaAutoPauseSettings(raw string, quota OpsOpenAIProviderQuotaAutoPau
 // advanced-settings JSON. Blank input uses defaults; a decoding error discards
 // the partially decoded value and returns zero thresholds for the administrator
 // settings view.
-func ParseQuotaAutoPauseSettings(raw string) OpsOpenAIProviderQuotaAutoPauseSettings {
+func ParseQuotaAutoPauseSettings(raw string) providercore.QuotaAutoPauseSettings {
 	cfg := defaultOpsAdvancedSettings()
 	if strings.TrimSpace(raw) != "" {
 		// Administrator reads treat failed decoding as unusable configuration, even
 		// when the decoder assigned some fields before returning its error.
 		if err := json.Unmarshal([]byte(raw), cfg); err != nil {
-			return OpsOpenAIProviderQuotaAutoPauseSettings{}
+			return providercore.QuotaAutoPauseSettings{}
 		}
 	}
 	normalizeOpsAdvancedSettings(cfg)
@@ -89,7 +91,7 @@ func ParseQuotaAutoPauseSettings(raw string) OpsOpenAIProviderQuotaAutoPauseSett
 // incompatible value. Those assignments remain in the returned quota structure
 // and bypass normalization, so this path can differ from the administrator
 // parser's zero result for invalid input.
-func ParseRuntimeQuotaAutoPauseSettings(raw string) OpsOpenAIProviderQuotaAutoPauseSettings {
+func ParseRuntimeQuotaAutoPauseSettings(raw string) providercore.QuotaAutoPauseSettings {
 	cfg := defaultOpsAdvancedSettings()
 	if strings.TrimSpace(raw) != "" {
 		// Runtime quota consumers receive the decoder output on failure; threshold

@@ -13,6 +13,7 @@ import (
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/postgres"
+	"github.com/TokenFlux/TokenRouter/internal/testutil/postgrescontainer"
 	"github.com/TokenFlux/TokenRouter/migrations"
 )
 
@@ -23,7 +24,7 @@ import (
 // provider-change outbox events after replay.
 func TestAntigravityRetirementMigration(t *testing.T) {
 	ctx := context.Background()
-	pg, err := tcpostgres.Run(ctx, "postgres:18.1-alpine3.23",
+	pg, err := tcpostgres.Run(ctx, postgrescontainer.DefaultImage,
 		tcpostgres.WithDatabase("retirement"),
 		tcpostgres.WithUsername("postgres"),
 		tcpostgres.WithPassword("postgres"),

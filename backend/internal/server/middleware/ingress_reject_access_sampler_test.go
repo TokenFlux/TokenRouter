@@ -11,7 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logevent"
 )
 
 // Rejection access sampling shares a budget across callers and reports skipped
@@ -68,7 +68,7 @@ func TestLoggerIngressRejectSamplingIsBoundedAndSummarySkipsOpsSink(t *testing.T
 			accessEvents++
 		case "ingress rejection access logs dropped":
 			summaries++
-			if skipped, _ := event.Fields[logging.OpsSystemLogSkipField].(bool); !skipped {
+			if skipped, _ := event.Fields[logevent.OpsSystemLogSkipField].(bool); !skipped {
 				t.Fatalf("dropped summary must skip ops system log sink")
 			}
 		}

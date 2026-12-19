@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
@@ -72,7 +73,7 @@ func (s *OpsService) IsRealtimeMonitoringEnabled(ctx context.Context) bool {
 		// Treat missing or failed realtime reads as enabled after overall monitoring
 		// passes, so transient storage failure does not disable the live query
 		// surface.
-		if errors.Is(err, ErrSettingNotFound) {
+		if errors.Is(err, settings.ErrSettingNotFound) {
 			return true
 		}
 		return true
@@ -111,7 +112,7 @@ func (s *OpsService) GetEmailNotificationConfig(ctx context.Context) (*OpsEmailN
 		// A missing setting attempts one default write with the read context.
 		// Encoding or persistence failure is ignored, and the caller still receives
 		// defaults.
-		if errors.Is(err, ErrSettingNotFound) {
+		if errors.Is(err, settings.ErrSettingNotFound) {
 			if b, mErr := json.Marshal(defaultCfg); mErr == nil {
 				_ = s.settingRepo.Set(ctx, SettingKeyOpsEmailNotificationConfig, string(b))
 			}
@@ -432,7 +433,7 @@ func (s *OpsService) GetOpsAlertRuntimeSettings(ctx context.Context) (*OpsAlertR
 		// A missing setting attempts one default write with the read context.
 		// Encoding or persistence failure is ignored, and the caller still receives
 		// defaults.
-		if errors.Is(err, ErrSettingNotFound) {
+		if errors.Is(err, settings.ErrSettingNotFound) {
 			if b, mErr := json.Marshal(defaultCfg); mErr == nil {
 				_ = s.settingRepo.Set(ctx, SettingKeyOpsAlertRuntimeSettings, string(b))
 			}
@@ -530,7 +531,7 @@ func defaultOpsAdvancedSettings() *OpsAdvancedSettings {
 			MinuteMetricsRetentionDays: 30,
 			HourlyMetricsRetentionDays: 30,
 		},
-		OpenAIProviderQuotaAutoPause:    OpsOpenAIProviderQuotaAutoPauseSettings{},
+		OpenAIProviderQuotaAutoPause:    providercore.QuotaAutoPauseSettings{},
 		IgnoreCountTokensErrors:         true,  // suppress captured count-token paths
 		IgnoreContextCanceled:           true,  // suppress matching cancellation markers
 		IgnoreNoAvailableProviders:      false, // retain provider-unavailable diagnostics
@@ -802,7 +803,7 @@ func (s *OpsService) GetMetricThresholds(ctx context.Context) (*OpsMetricThresho
 		// A missing setting attempts one default write with the read context.
 		// Encoding or persistence failure is ignored, and the caller still receives
 		// defaults.
-		if errors.Is(err, ErrSettingNotFound) {
+		if errors.Is(err, settings.ErrSettingNotFound) {
 			if b, mErr := json.Marshal(defaultCfg); mErr == nil {
 				_ = s.settingRepo.Set(ctx, SettingKeyOpsMetricThresholds, string(b))
 			}

@@ -20,6 +20,7 @@ import (
 	dbent "github.com/TokenFlux/TokenRouter/ent"
 	_ "github.com/TokenFlux/TokenRouter/ent/runtime"
 	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
+	"github.com/TokenFlux/TokenRouter/internal/testutil/postgrescontainer"
 	"github.com/TokenFlux/TokenRouter/migrations"
 )
 
@@ -72,7 +73,7 @@ func runPostgresTests(m *testing.M) (exitCode int) {
 	defer cancel()
 	image := strings.TrimSpace(os.Getenv("TOKENROUTER_TEST_POSTGRES_IMAGE"))
 	if image == "" {
-		image = "postgres:18.1-alpine3.23"
+		image = postgrescontainer.DefaultImage
 	}
 	container, err := tcpostgres.Run(
 		ctx,

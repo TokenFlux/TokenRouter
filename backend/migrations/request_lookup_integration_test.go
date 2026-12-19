@@ -15,6 +15,7 @@ import (
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/postgres"
+	"github.com/TokenFlux/TokenRouter/internal/testutil/postgrescontainer"
 	"github.com/TokenFlux/TokenRouter/migrations"
 )
 
@@ -26,7 +27,7 @@ func TestApplyMigrationsRequestLookupUpgrade(t *testing.T) {
 	ctx := t.Context()
 	image := strings.TrimSpace(os.Getenv("TOKENROUTER_TEST_POSTGRES_IMAGE"))
 	if image == "" {
-		image = "postgres:18.1-alpine3.23"
+		image = postgrescontainer.DefaultImage
 	}
 	container, err := tcpostgres.Run(ctx, image,
 		tcpostgres.WithDatabase("migration_upgrade"),

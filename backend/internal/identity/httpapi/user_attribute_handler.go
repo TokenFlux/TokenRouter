@@ -396,7 +396,7 @@ func (h *UserAttributeHandler) GetBatchUserAttributes(c *gin.Context) {
 	})
 	cacheKey := string(keyRaw)
 	if cached, ok := UserAttributesBatchCache.Get(cacheKey); ok {
-		c.Header("X-Snapshot-Cache", "hit")
+		c.Header(response.HeaderSnapshotCache, "hit")
 		response.Success(c, cached.Payload)
 		return
 	}
@@ -412,6 +412,6 @@ func (h *UserAttributeHandler) GetBatchUserAttributes(c *gin.Context) {
 	// remains keyed to the account selection until expiry even when a later
 	// mutation changes attribute values.
 	UserAttributesBatchCache.SetNoReturn(cacheKey, payload)
-	c.Header("X-Snapshot-Cache", "miss")
+	c.Header(response.HeaderSnapshotCache, "miss")
 	response.Success(c, payload)
 }
