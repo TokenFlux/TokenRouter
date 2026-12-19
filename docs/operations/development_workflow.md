@@ -81,7 +81,7 @@ docker compose -f deploy/docker-compose.dev.yml up --build
 | 能力 | 默认实现 | 受限例外与门禁 |
 | --- | --- | --- |
 | JSON 解析与改写 | `encoding/json`（纯包同时允许 `encoding/json/v2` 与 `jsontext`），安全敏感与计费用量载荷先经 `protocol/wirejson` 校验重复键与大小写冲突 | `tidwall/gjson` 与 `sjson` 仅限 `gateway`、`protocol`、`upstream` 报文层及已登记的单文件许可 |
-| 出站 HTTP 客户端 | `infra/httpclient` 共享标准库连接池 | `imroc/req/v3` 仅限共享浏览器指纹池与已登记的 Cloudflare 站点客户端，详见[上游出站传输安全](upstream_transport_security.md) |
+| 出站 HTTP 客户端 | `infra/httpclient` 共享标准库连接池 | `forbidigo` 禁止直接构造 `http.Client`/`Transport` 或使用 `http.Default*`；`imroc/req/v3` 仅限共享浏览器指纹池与已登记的 Cloudflare 站点客户端，详见[上游出站传输安全](upstream_transport_security.md) |
 | WebSocket 与配置解码 | `coder/websocket`、`gopkg.in/yaml.v3` | 架构门禁拒绝引入同类替代库 |
 | 后端生产日志 | `infra/telemetry/logging`（Zap）与 `log/slog` | `internal/` 非测试文件禁止直接导入标准库 `log`（`telemetry/logging/logger.go` 桥接除外） |
 | 进程内缓存与非加密哈希 | 固定小集合用 `pkg/querycache.TTLMap`，高基数限容缓存用 `dgraph-io/ristretto` | 大载荷消息摘要用 `cespare/xxhash/v2`，确定性短键种子与 PostgreSQL 咨询锁保留标准库 `hash/fnv` |
@@ -334,7 +334,7 @@ Q3、M1 与脚本化上游共用[严格请求规则](../../backend/internal/prot
 
 - CI 缓存：`setup-go` 分 `lint`、`test`、`build` 三组（键含组名、`go.sum`、`.golangci-version` 与 SHA），`main` push 保存，`go-integration` 与 `protocol-lab` 复用 `test` 组；Node 缓存归 `setup-node`。
 - 协议实验室 CI：`protocol-lab.yml` 在 `protocol`、`gateway`、`upstream`、`app/*lab*` 或 `tools/clientlab` 改动的 PR、每晚定时和手动触发时运行：`pinned` 跑锁文件版本，`latest` 仅在定时与手动时跑最新或指定版本且不阻塞合并。
-- 本地全量：`make verify` 串行跑 lint、test-tools、test、test-integration、build、test-embed、test-scripts、test-installer（遇错即停；需 Docker、PG 18、`golangci-lint`、Python 3.10+，macOS 走容器）。
+- 本地全量：`make verify` 串行跑 lint、plugin-proto-check、test-tools、test、test-integration、build、test-embed、test-scripts、test-installer（遇错即停；需 Docker、PG 18、`golangci-lint`、Python 3.10+，macOS 走容器）。
 
 常用局部验证命令：
 
@@ -424,7 +424,7 @@ make security
 - 格式化规则：启用 gofumpt 默认规则、gci 分组（标准库、第三方、本仓库）及 gofmt 重写（`interface{}` -> `any`、`a[b:len(a)]` -> `a[b:]`）。
 - 筛选范围：处理后端和工具模块下暂存、未暂存与未跟踪的完整 Go 文件；跳过已删文件、软链、`vendor`、`node_modules` 及 `// Code generated ... DO NOT EDIT.` 生成文件（Ent schema 照常格式化）。不改暂存区，部分暂存文件须核对后重暂存。
 - 已提交检查：`make fmt-go-check BASE=<基准提交>` 按 `BASE..HEAD` 检查（干净工作区亦生效）。CI PR 取目标分支与源提交共同祖先；普通 push 比较推送前后；新分支首推比较默认分支共同祖先；默认分支首推比较空树；基准无效时直接失败。
-- 静态检查：`make lint-go`（含 `integration`）查手写文件，`make test-embed` 查 embed；启 `errcheck`、`gosec`、`govet`、`staticcheck`、`whitespace`、`unconvert`、`copyloopvar`、`usestdlibvars`、`intrange`、`nolintlint`（注原因）。
+- 静态检查：`make lint-go`（含 `integration`）查手写文件，`make test-embed` 查 embed；启 `errcheck`、`forbidigo`、`gosec`、`govet`、`staticcheck`、`whitespace`、`unconvert`、`copyloopvar`、`usestdlibvars`、`intrange`、`nolintlint`（注原因）。
 - 注释与风格：`godot` 要求顶层注释以 `.` 或 `。` 结尾（`@project-doc` 与 `// GET /api/...` 除外）；`revive` 查接收者名、多余别名、`TestMain` `os.Exit` 与冗余分支；`gocritic` 启 `assignOp`、`captLocal`、`emptyStringTest` 等。
 - 现代写法检查：`modernize` 要求使用 `min`、`max`、`slices.Contains`、`maps.Copy`、`sync.WaitGroup.Go` 和 `errors.AsType`；会改 JSON/字段类型/测试 context 行为的规则以及 Go 1.26+ 新语法已关闭。
 - 具名指针错误：被调函数返回具体指针（如 `*BetaBlockedError`）而外层返回 `error` 时，勿将 `if err := f(); err != nil { return err }; return nil` 简化为 `return f()`，加 `//nolint:revive` 说明防 typed-nil。
