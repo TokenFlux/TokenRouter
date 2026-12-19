@@ -7,6 +7,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/querycache"
 )
 
@@ -19,13 +20,16 @@ import (
 // query error cancels peer contexts and prevents publication after the
 // remaining calls finish.
 //
-// The service cache holds generations for thirty seconds and uses supplied
-// time/platform/group/bucket selections, with exact UTC time endpoints.
-// Query-mode and ignored-status policy are resolved inside component
-// calls and are absent from the key. Concurrent cache misses are independent
-// loads. Cache insertion and reads copy supported snapshot fields through
-// querycache.Clone, whose internal or unsupported references retain their
-// copying restrictions.
+// The service cache holds generations for thirty seconds and coalesces
+// concurrent misses through querycache.GetOrLoadContext. Preset windows
+// (5m, 30m, 1h, 6h, 24h, 7d, 30d) align their cache-key endpoints down to the
+// requested bucket width in UTC so rolling preset refreshes share cache entries
+// and conditional ETags, while explicit ranges retain subsecond UTC endpoints.
+// Cache keys include resolved QueryMode and normalized IgnoredStatusCodes.
+
+const dashboardSnapshotCacheTTL = 30 * time.Second
+
+type explicitDashboardSnapshotRangeKey struct{}
 
 // DashboardSnapshot carries the three completed dashboard query results and
 // their assembly timestamp.
@@ -47,67 +51,81 @@ type DashboardSnapshot struct {
 	ErrorTrend *OpsErrorTrendResponse `json:"error_trend"`
 }
 
-// opsDashboardSnapshotV2CacheKey encodes the supplied selections used to reuse
-// dashboard snapshots.
+// opsDashboardSnapshotV2CacheKey encodes the supplied selections and resolved
+// query policy used to reuse dashboard snapshots.
 type opsDashboardSnapshotV2CacheKey struct {
-	// Keep fractional bounds distinct while equivalent instants share a key.
-	StartTime string `json:"start_time"` // UTC RFC3339 start key
-	EndTime   string `json:"end_time"`   // UTC RFC3339 end key
-	Platform  string `json:"platform"`   // supplied platform filter text
-	// GroupID is JSON-encoded by value when supplied and as null when nil. Key
-	// construction does not validate whether that identity is positive.
-	GroupID *int64 `json:"group_id"` // supplied group identity pointer
-	// BucketSecond retains the requested width without normalization. Trend
-	// repositories can normalize an unsupported width while the cache key still
-	// uses the supplied value.
-	BucketSecond int `json:"bucket_second"` // requested bucket width seconds
+	// StartTime and EndTime are bucket-aligned RFC3339 timestamps for preset
+	// windows and exact UTC RFC3339Nano timestamps for explicit ranges.
+	StartTime string `json:"start_time"`
+	EndTime   string `json:"end_time"`
+	Platform  string `json:"platform"`
+	// GroupID is JSON-encoded by value when supplied and as null when nil.
+	GroupID            *int64       `json:"group_id"`
+	BucketSecond       int          `json:"bucket_second"`
+	QueryMode          OpsQueryMode `json:"query_mode"`
+	IgnoredStatusCodes []int        `json:"ignored_status_codes"`
+}
+
+// WithExplicitDashboardSnapshotRange marks ctx as carrying caller-supplied
+// start_time/end_time bounds so CachedDashboardSnapshot preserves subsecond UTC
+// cache-key precision even when the elapsed span matches a preset duration.
+func WithExplicitDashboardSnapshotRange(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, explicitDashboardSnapshotRangeKey{}, true)
 }
 
 // CachedDashboardSnapshot returns a dashboard snapshot and whether a cached
 // payload of that type was read. Completed generations are cached for thirty
-// seconds. Callers supply a nonnil service, context, and filter, keeping filter
-// fields and their referenced values stable until return. Cache hits bypass
-// query validation and policy resolution; the HTTP caller checks monitoring
-// before this call.
+// seconds and concurrent misses for the same key are coalesced via
+// querycache.GetOrLoadContext.
 //
-// On a miss, independent shallow filter copies feed three concurrent service
-// queries. An error cancels the errgroup context, and Wait joins all queries
-// before returning the error without publication. Concurrent misses each
-// perform their own queries. Keys omit QueryMode and IgnoredStatusCodes and use
-// nanosecond-resolution endpoints. Get and Set clone supported snapshot fields
-// under querycache.Clone rules; time.Time retains internal location data, and
-// unsupported shared references stay immutable.
+// QueryMode and IgnoredStatusCodes are resolved onto an isolated filter copy
+// before cache-key construction so policy toggles and custom exclusion lists
+// never collide in cache. Preset windows align cache-key endpoints to
+// bucketSeconds in UTC while executing queries with the caller's original
+// window; explicit ranges (or ranges marked with
+// WithExplicitDashboardSnapshotRange) retain RFC3339Nano UTC endpoints.
 func (s *OpsService) CachedDashboardSnapshot(ctx context.Context, filter *OpsDashboardFilter, bucketSeconds int) (*DashboardSnapshot, bool, error) {
-	// Initialize this service cache once; each successful insertion receives a
-	// fixed thirty-second lifetime checked during subsequent cache reads.
-	s.snapshotOnce.Do(func() { s.snapshotCache = querycache.NewCache(30 * time.Second) })
-	// The key schema contains strings, an integer, and an optional integer
-	// pointer, so its JSON encoding has no unsupported payload kind. Query policy
-	// is resolved later.
-	keyRaw, _ := json.Marshal(opsDashboardSnapshotV2CacheKey{
-		StartTime:    filter.StartTime.UTC().Format(time.RFC3339Nano),
-		EndTime:      filter.EndTime.UTC().Format(time.RFC3339Nano),
-		Platform:     filter.Platform,
-		GroupID:      filter.GroupID,
-		BucketSecond: bucketSeconds,
-	})
-	cacheKey := string(keyRaw)
-
-	// Cache.Get supplies a cloned entry. Accept the expected payload type here;
-	// any other cached type falls through to fresh query assembly.
-	if entry, ok := s.snapshotCache.Get(cacheKey); ok {
-		if snapshot, valid := entry.Payload.(*DashboardSnapshot); valid {
-			return snapshot, true, nil
-		}
+	if filter == nil {
+		return nil, false, infraerrors.BadRequest("OPS_FILTER_REQUIRED", "filter is required")
 	}
+	s.snapshotOnce.Do(func() { s.snapshotCache = querycache.NewCache(dashboardSnapshotCacheTTL) })
+
+	// Isolate pointer/slice references before resolving policy and entering a
+	// shared singleflight load so a departing caller cannot mutate them.
+	resolved := *filter
+	if filter.GroupID != nil {
+		groupID := *filter.GroupID
+		resolved.GroupID = &groupID
+	}
+	s.resolveOpsQueryModeWithIgnoredStatusCodes(ctx, &resolved)
+
+	cacheKey := buildDashboardSnapshotCacheKey(ctx, &resolved, bucketSeconds)
+	entry, hit, err := s.snapshotCache.GetOrLoadContext(ctx, cacheKey, func(loadCtx context.Context) (any, error) {
+		return s.loadDashboardSnapshot(loadCtx, &resolved, bucketSeconds)
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	if snapshot, valid := entry.Payload.(*DashboardSnapshot); valid {
+		return snapshot, hit, nil
+	}
+	snapshot, err := s.loadDashboardSnapshot(ctx, &resolved, bucketSeconds)
+	if err != nil {
+		return nil, false, err
+	}
+	s.snapshotCache.SetNoReturn(cacheKey, snapshot)
+	return snapshot, false, nil
+}
+
+func (s *OpsService) loadDashboardSnapshot(ctx context.Context, filter *OpsDashboardFilter, bucketSeconds int) (*DashboardSnapshot, error) {
 	var (
 		overview *OpsDashboardOverview
 		trend    *OpsThroughputTrendResponse
 		errTrend *OpsErrorTrendResponse
 	)
-	// Each goroutine owns its filter value copy while pointer fields remain
-	// shared. The errgroup context cancels peer query work after a reported error,
-	// and Wait joins all three.
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error {
 		f := *filter
@@ -136,21 +154,56 @@ func (s *OpsService) CachedDashboardSnapshot(ctx context.Context, filter *OpsDas
 		errTrend = result
 		return nil
 	})
-	// Publication follows the joined result: a required query error discards the
-	// assembled generation even if another query already produced its response.
 	if err := g.Wait(); err != nil {
-		return nil, false, err
+		return nil, err
 	}
-
-	resp := &DashboardSnapshot{
+	return &DashboardSnapshot{
 		GeneratedAt:     time.Now().UTC().Format(time.RFC3339),
 		Overview:        overview,
 		ThroughputTrend: trend,
 		ErrorTrend:      errTrend,
+	}, nil
+}
+
+func buildDashboardSnapshotCacheKey(ctx context.Context, filter *OpsDashboardFilter, bucketSeconds int) string {
+	startUTC := filter.StartTime.UTC()
+	endUTC := filter.EndTime.UTC()
+	window := endUTC.Sub(startUTC)
+
+	startKey := startUTC.Format(time.RFC3339Nano)
+	endKey := endUTC.Format(time.RFC3339Nano)
+	if !isExplicitDashboardSnapshotRange(ctx) && bucketSeconds > 0 && isPresetOpsSnapshotWindow(window) {
+		align := time.Duration(bucketSeconds) * time.Second
+		alignedEnd := endUTC.Truncate(align)
+		startKey = alignedEnd.Add(-window).Format(time.RFC3339)
+		endKey = alignedEnd.Format(time.RFC3339)
 	}
 
-	// SetNoReturn stores a cloned generation without allocating a discarded
-	// return-value clone before returning this assembled response.
-	s.snapshotCache.SetNoReturn(cacheKey, resp)
-	return resp, false, nil
+	keyRaw, _ := json.Marshal(opsDashboardSnapshotV2CacheKey{
+		StartTime:          startKey,
+		EndTime:            endKey,
+		Platform:           filter.Platform,
+		GroupID:            filter.GroupID,
+		BucketSecond:       bucketSeconds,
+		QueryMode:          filter.QueryMode,
+		IgnoredStatusCodes: filter.IgnoredStatusCodes,
+	})
+	return string(keyRaw)
+}
+
+func isExplicitDashboardSnapshotRange(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	explicit, _ := ctx.Value(explicitDashboardSnapshotRangeKey{}).(bool)
+	return explicit
+}
+
+func isPresetOpsSnapshotWindow(window time.Duration) bool {
+	switch window {
+	case 5 * time.Minute, 30 * time.Minute, time.Hour, 6 * time.Hour, 24 * time.Hour, 7 * 24 * time.Hour, 30 * 24 * time.Hour:
+		return true
+	default:
+		return false
+	}
 }

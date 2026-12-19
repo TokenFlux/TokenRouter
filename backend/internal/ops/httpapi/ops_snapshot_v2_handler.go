@@ -65,8 +65,12 @@ func (h *OpsHandler) GetDashboardSnapshotV2(c *gin.Context) {
 		filter.GroupID = &id
 	}
 	bucketSeconds := pickThroughputBucketSeconds(endTime.Sub(startTime))
+	reqCtx := c.Request.Context()
+	if strings.TrimSpace(c.Query("start_time")) != "" || strings.TrimSpace(c.Query("end_time")) != "" {
+		reqCtx = ops.WithExplicitDashboardSnapshotRange(reqCtx)
+	}
 
-	resp, hit, err := h.opsService.CachedDashboardSnapshot(c.Request.Context(), filter, bucketSeconds)
+	resp, hit, err := h.opsService.CachedDashboardSnapshot(reqCtx, filter, bucketSeconds)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
