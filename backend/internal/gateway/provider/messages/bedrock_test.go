@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -164,7 +165,7 @@ func TestResolveBedrockBetaTokensForRequest_PassesUnrelatedBetas(t *testing.T) {
 // and older Claude 3.5 routes. It checks Claude 4.6 retains 1h on top-level,
 // system, tool, and message markers while Claude 3.5 strips unsupported TTLs.
 func TestBedrockAttempt_ForceClaude1hCacheByModelCapability(t *testing.T) {
-	ctx := gatewayprovider.WithAPIKeyForceClaude1hCache(context.Background(), true)
+	ctx := apikey.WithForceClaude1hCache(context.Background(), true)
 	transport := &bedrockCaptureTransport{}
 	svc := NewRuntime(Dependencies{Transport: transport}, Options{ResponseReadLimit: 1 << 20})
 	provider := &gatewayprovider.ExecutionProvider{

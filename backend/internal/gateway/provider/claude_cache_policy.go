@@ -74,30 +74,6 @@ func APIKeyForceClaude1hCache(ctx context.Context) bool {
 	return access.ForceClaude1hCache()
 }
 
-// WithAPIKeyForceClaude1hCache binds enabled to a copied access snapshot in a
-// derived context. A nil context becomes context.Background before storing the
-// per-Key Claude cache-lifetime choice for downstream forwarding.
-func WithAPIKeyForceClaude1hCache(ctx context.Context, enabled bool) context.Context {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	return apikey.WithForceClaude1hCache(ctx, enabled)
-}
-
-// IsClaudeCachePolicyEligible reports whether target and the ordered model
-// candidates qualify for Claude prompt-cache breakpoint injection and TTL
-// rewriting. Callers pass the final mapped upstream model first so alias
-// redirects toward non-Claude models are evaluated against the destination model.
-//
-// Only Anthropic, OpenAI, and OpenCode provider platforms can carry Claude
-// Messages traffic; Kimi, Zhipu, DeepSeek, and other platforms return false.
-// Passback-required model families always return false even on Anthropic API
-// Key relays, while strict Anthropic models, Claude-named deployments, and
-// native Anthropic OAuth, Setup Token, Bedrock, or Vertex credentials qualify.
-func IsClaudeCachePolicyEligible(target *ExecutionProvider, models ...string) bool {
-	return IsClaudeCachePolicyEligibleWithResolution(context.Background(), target, nil, models...)
-}
-
 // IsClaudeCachePolicyEligibleWithResolution reports whether target, an optional
 // resolved route, and ordered model candidates qualify for Claude prompt-cache
 // breakpoint injection and TTL rewriting. When res is nil, cached capabilities
@@ -188,12 +164,6 @@ func resolveEligibleAnthropicCacheTTLAction(ctx context.Context) string {
 		}
 		return ""
 	}
-}
-
-// ShouldForceClaude1hCache reports whether ctx, target, and models resolve to
-// a forced one-hour ephemeral cache lifetime under group and API Key policy.
-func ShouldForceClaude1hCache(ctx context.Context, target *ExecutionProvider, models ...string) bool {
-	return ResolveAnthropicCacheTTLAction(ctx, target, models...) == routing.GroupAnthropicCacheTTLPolicy1h
 }
 
 // ApplyAnthropicCachePolicy executes group prompt-cache breakpoint placement,

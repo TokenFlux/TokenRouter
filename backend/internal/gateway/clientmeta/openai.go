@@ -96,17 +96,6 @@ func IsBrowserUserAgent(userAgent string) bool {
 	return strings.HasPrefix(strings.ToLower(ua), "mozilla/")
 }
 
-// IsCodexCLIRequest recognizes historical Codex CLI User-Agent markers.
-// Matching trims whitespace and folds case, accepting a configured prefix
-// anywhere in a composite header. Empty or unmatched headers return false.
-func IsCodexCLIRequest(userAgent string) bool {
-	ua := NormalizeCodexClientHeader(userAgent)
-	if ua == "" {
-		return false
-	}
-	return matchCodexClientHeaderPrefixes(ua, CodexCLIUserAgentPrefixes)
-}
-
 // IsCodexOfficialClientRequest recognizes Codex markers in a composite User-Agent
 // for passthrough compatibility. It accepts embedded known prefixes, a leading
 // Codex family name, or a recognized name in the final parenthesized trailer.

@@ -1,11 +1,6 @@
 package modeldisplay
 
-import (
-	"strings"
-)
-
-// catalog.go defines protocol model-list representations and merges
-// requestable model IDs in stable order.
+// catalog.go defines protocol model-list representations.
 // Model-list entries retain the identifier a client can request even when
 // catalogue metadata supplies another display label or owner. Protocol
 // response shapes choose their own names and optional fields; merging
@@ -66,26 +61,4 @@ type GeminiModel struct {
 // GeminiModelsList is the Google protocol envelope for a model collection.
 type GeminiModelsList struct {
 	Models []GeminiModel `json:"models"` // formatted model resource entries
-}
-
-// MergeModelIDs returns trimmed, nonblank identifiers in first-seen order
-// across primary then secondary. It removes exact duplicates after trimming
-// and allocates new result storage; empty input produces an empty slice.
-func MergeModelIDs(primary, secondary []string) []string {
-	seen := make(map[string]struct{}, len(primary)+len(secondary))
-	merged := make([]string, 0, len(primary)+len(secondary))
-	for _, models := range [][]string{primary, secondary} {
-		for _, model := range models {
-			model = strings.TrimSpace(model)
-			if model == "" {
-				continue
-			}
-			if _, ok := seen[model]; ok {
-				continue
-			}
-			seen[model] = struct{}{}
-			merged = append(merged, model)
-		}
-	}
-	return merged
 }

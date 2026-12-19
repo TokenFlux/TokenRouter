@@ -102,13 +102,6 @@ func BindExecutionHeadersWithModel(ctx context.Context, value *ExecutionProvider
 	}
 }
 
-// BindExecutionHeaderValue returns a callback that renders and looks up one
-// lowercase header override name in the target's current configuration using
-// ctx. Nil or disabled targets and entries with missing variables return false.
-func BindExecutionHeaderValue(ctx context.Context, value *ExecutionProvider) func(string) (string, bool) {
-	return BindExecutionHeaderValueWithModel(ctx, value, "")
-}
-
 // BindExecutionHeaderValueWithModel returns a callback that renders and looks
 // up one lowercase header override name using ctx and upstreamModel. Nil or
 // disabled targets and entries with unavailable placeholders return false.

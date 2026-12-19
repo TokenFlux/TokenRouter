@@ -29,8 +29,8 @@ OpenAI、DeepSeek、Kimi 等平台可共用部分执行能力。一个兼容平�
 | --- | --- | --- |
 | 请求 | 对话、图片、语音、向量、OCR、搜索、决策、压缩 | 尝试持有上游资源。重试沿用调用方请求身份，结果和错误可同时返回 |
 | 任务 | 视频生成、编辑、扩展，创作台 | 视频提交保留归属与计费快照，查询或下载可认领一次结算。创作台使用独立队列和资金事务 |
-| 会话 | Responses WS、Realtime、Live | WS 按轮次准入和计费。实时语音按会话持槽。Live 管理独立租约、旁路与观察者 |
-| 资源 | 视频状态与内容、声音子资源、Live 旁路 | 依据原任务、资源或会话鉴权。视频绑定创建提供商。模型列表和用量查询仍由本地接口负责 |
+| 会话 | Responses WS、Realtime | WS 按轮次准入和计费。实时语音按会话持槽 |
+| 资源 | 视频状态与内容、声音子资源 | 依据原任务、资源或会话鉴权。视频绑定创建提供商。模型列表和用量查询仍由本地接口负责 |
 
 计数复用原协议准入和适用的原生计数或本地估算，独立于生成完成。创作台、分组探针、手动与定时测试按需要复用路线、采样约束、请求与交换能力，同时保留各自的[任务状态机](../domains/creative_studio.md#creative_task_lifecycle)和[探针参数及系统成本](../operations/provider_maintenance.md#provider_probe_parameters)。
 
@@ -48,9 +48,9 @@ OpenAI、DeepSeek、Kimi 等平台可共用部分执行能力。一个兼容平�
 | `provider/grokforward` | `provider/responses` 内的 Grok 组合请求和图片描述，Grok 媒体仍有独立执行入口 |
 | `provider/imageforward` | `image` 还原创作台 IR，`provider/images` 负责能力适配和执行，`generation` 负责生成尝试 |
 | `media` | `generation`、`image`、`video`、`audio`、`realtime`、`embedding`、`search`，模型提取归 `requeststate` |
-| HTTP 中的工具重试、文件策略与视频完成 | `failover`、`document`、`video`。HTTP 层继续管理输出头、上传读取、同步写出和终态呈现 |
+| HTTP 中的工具重试与视频完成 | `failover`、`video`。HTTP 层继续管理输出头、上传读取与边界、同步写出和终态呈现 |
 | 提供商认证和观测 | `provider/credentials`、`provider/health` 与已有 `provider/transport`，凭据存储仍归 `internal/provider` |
-| 其余独立生命周期 | `ws`、`live`、`compact`、`systemone`、`session`、`completion` 保留专用规则并使用共享执行证据 |
+| 其余独立生命周期 | `ws`、`compact`、`systemone`、`session`、`completion` 保留专用规则并使用共享执行证据 |
 
 <a id="decision_log"></a>
 ## 行为差异裁决

@@ -26,20 +26,6 @@ func FirstHealthModel(values []string) string {
 	return strings.TrimSpace(values[0])
 }
 
-// WithHealthModel stores a nonempty first model in a derived execution-hint
-// snapshot. Empty first-model evidence returns ctx unchanged; a nonempty model
-// with nil ctx uses Background before storing the hint.
-func WithHealthModel(ctx context.Context, models []string) context.Context {
-	model := FirstHealthModel(models)
-	if model == "" {
-		return ctx
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	return updateHints(ctx, func(value *ExecutionHints) { value.HealthModel = model })
-}
-
 // HealthModel returns the nonblank first explicit model or the trimmed attempt
 // hint. A missing context produces empty when explicit evidence is absent, and
 // later models in the slice are ignored.

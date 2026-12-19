@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -158,17 +157,6 @@ func (s *Generic) ReportAdvancedProviderScheduleResult(selection *gatewayprovide
 	}
 }
 
-// RecordAdvancedProviderSwitch increments switch feedback for an advanced
-// selection result. Nil selectors, missing results, and basic selections are
-// ignored so basic requests do not contribute to advanced scheduling
-// observations.
-func (s *Generic) RecordAdvancedProviderSwitch(selection *gatewayprovider.SelectionResult) {
-	if s == nil || selection == nil || !selection.AdvancedScheduler {
-		return
-	}
-	s.advancedSchedulerStats().ReportSwitch()
-}
-
 // advancedSchedulerStats returns the bound feedback store, creating a local
 // store when absent. A nil selector returns nil; callers using this lazy path
 // arrange initialization before concurrent access because publication here is
@@ -277,34 +265,6 @@ func (s *Generic) resolveGatewayGroup(ctx context.Context, groupID *int64) (*rou
 	return group, groupID, nil
 }
 
-// checkClaudeCodeRestriction delegates client validation for the admitted group
-// and returns its unchanged ID. Nil group input passes through, while
-// restriction or identity errors prevent selection from reading the group's
-// pool.
-func (s *Generic) checkClaudeCodeRestriction(ctx context.Context, groupID *int64) (*routing.Group, *int64, error) {
-	if groupID == nil {
-		return nil, groupID, nil
-	}
-
-	group, resolvedID, err := s.resolveGatewayGroup(ctx, groupID)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	return group, resolvedID, nil
-}
-
-// resolvePlatform returns a nonempty forced platform from authenticated request
-// context when available. Otherwise it returns no platform filter; group and
-// groupID are compatibility inputs and do not introduce another platform
-// preference.
-func (s *Generic) resolvePlatform(ctx context.Context, groupID *int64, group *routing.Group) (string, bool, error) {
-	if platform, forced := apikey.ForcePlatformFromContext(ctx); forced && platform != "" {
-		return platform, true, nil
-	}
-	return "", false, nil
-}
-
 // listSchedulableProviders reads candidates for a positive group through
 // snapshots or the configured repository. Empty platform selects the known
 // platform set, then threshold and Grok quota gates filter results; the mixed
@@ -331,9 +291,8 @@ func (s *Generic) listSchedulableProviders(ctx context.Context, groupID *int64, 
 }
 
 // isProviderAllowedForPlatform reports a nonnil target matching the optional
-// forced platform. An empty platform admits every platform, and useMixed is
-// retained as a compatibility input without changing this check.
-func (s *Generic) isProviderAllowedForPlatform(provider *gatewayprovider.ExecutionProvider, platform string, useMixed bool) bool {
+// forced platform. An empty platform admits every platform.
+func isProviderAllowedForPlatform(provider *gatewayprovider.ExecutionProvider, platform string) bool {
 	return provider != nil && (platform == "" || provider.Record.Platform == platform)
 }
 
@@ -379,7 +338,7 @@ func (s *Generic) isProviderStaticallyEligibleForModelSupport(ctx context.Contex
 	if provider == nil {
 		return false
 	}
-	if !provider.View().IsConfiguredSchedulable() || !s.isProviderAllowedForPlatform(provider, platform, useMixed) {
+	if !provider.View().IsConfiguredSchedulable() || !isProviderAllowedForPlatform(provider, platform) {
 		return false
 	}
 	if !gatewayprovider.ExecutionModelPolicy(provider).AllowsProtocol(ctx, "") {

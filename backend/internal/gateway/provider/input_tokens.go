@@ -83,24 +83,6 @@ func (p *InputTokensPrepared) EstimateLocal() (int, error) {
 	return tokenestimate.Responses(p.Request)
 }
 
-// PrepareAnthropicInputTokens converts an Anthropic Messages count_tokens
-// request into the five official /v1/responses/input_tokens fields {model,
-// instructions, input, tools, tool_choice} via protocol/convert and jsontext
-// using provider metadata rules. Matching OpenAI trc1 continuity envelopes
-// inside input unpack to raw encrypted_content while cross-account and foreign
-// envelopes are stripped.
-//
-// OriginalModel and NormalizedModel preserve the untrimmed Anthropic model
-// string, BillingModel records provider mapping, and UpstreamModel records
-// OpenAI wire normalization. Both Payload and Request receive UpstreamModel.
-func PrepareAnthropicInputTokens(
-	body []byte,
-	provider *ExecutionProvider,
-	defaultMappedModel string,
-) (*InputTokensPrepared, error) {
-	return PrepareAnthropicInputTokensWithAttributes(context.Background(), body, provider, defaultMappedModel, nil)
-}
-
 // PrepareAnthropicInputTokensWithAttributes converts an Anthropic Messages
 // count_tokens request into the five official /v1/responses/input_tokens fields
 // {model, instructions, input, tools, tool_choice} using optional catalog

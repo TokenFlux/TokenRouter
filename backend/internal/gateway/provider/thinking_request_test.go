@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	testassert "github.com/TokenFlux/TokenRouter/internal/testutil/assertion"
 )
@@ -926,7 +927,7 @@ func TestThinkingHelpersWithResolutionHonorReferenceModels(t *testing.T) {
 		Rules:  modelrules.ExecutionRules{SignatureMode: "passback"},
 	}
 	require.True(t, bytes.Equal(in, FilterThinkingBlocksWithResolution(in, dsRes, "relay-ds")))
-	require.Nil(t, DefaultEffortForThinkingEnabledWithResolution(dsRes, "relay-ds"))
+	require.Nil(t, ApplyThinkingEnabledFallbackWithResolution(nil, []byte(`{"thinking":{"type":"enabled"}}`), dsRes, "relay-ds"))
 
 	minimaxRes := &modelrules.Resolution{
 		Target: modelrules.Target{Model: "relay-mm", AttributeModel: "minimax/MiniMax-M3.1-Flash"},
@@ -939,7 +940,7 @@ func TestThinkingHelpersWithResolutionHonorReferenceModels(t *testing.T) {
 	)
 	require.True(t, changedMM)
 	require.Equal(t, "adaptive", gjson.GetBytes(normalizedMM, "thinking.type").String())
-	defaultMMEffort := DefaultEffortForThinkingEnabledWithResolution(minimaxRes, "relay-mm")
+	defaultMMEffort := ApplyThinkingEnabledFallbackWithResolution(nil, []byte(`{"thinking":{"type":"enabled"}}`), minimaxRes, "relay-mm")
 	require.NotNil(t, defaultMMEffort)
 	require.Equal(t, "high", *defaultMMEffort)
 
@@ -948,14 +949,13 @@ func TestThinkingHelpersWithResolutionHonorReferenceModels(t *testing.T) {
 		Rules:  modelrules.ExecutionRules{SignatureMode: "passback", ThinkingMode: "glm53"},
 	}
 	glmLowInput := `{"model":"relay-glm53","reasoning_effort":"low","messages":[]}`
-	gotGLM, appliedGLM := NormalizeGLMOpenAIReasoningEffortWithResolution([]byte(glmLowInput), glm53Res, "relay-glm53")
+	gotGLM, appliedGLM := requeststate.NormalizeGLMOpenAIReasoningEffort([]byte(glmLowInput), thinkingRequestOptionsForResolution(glm53Res, "relay-glm53"))
 	require.False(t, appliedGLM)
 	require.Equal(t, glmLowInput, string(gotGLM))
 
-	gotGLMXHigh, appliedGLMXHigh := NormalizeGLMOpenAIReasoningEffortWithResolution(
+	gotGLMXHigh, appliedGLMXHigh := requeststate.NormalizeGLMOpenAIReasoningEffort(
 		[]byte(`{"model":"relay-glm53","reasoning_effort":"xhigh","messages":[]}`),
-		glm53Res,
-		"relay-glm53",
+		thinkingRequestOptionsForResolution(glm53Res, "relay-glm53"),
 	)
 	require.True(t, appliedGLMXHigh)
 	require.Equal(t, "max", gjson.GetBytes(gotGLMXHigh, "reasoning_effort").String())

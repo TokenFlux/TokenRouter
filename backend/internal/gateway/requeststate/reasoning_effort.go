@@ -137,21 +137,6 @@ func canonicalEffort(raw string) *string {
 	return &value
 }
 
-// ExtractOpenAIServiceTier normalizes a string service_tier from a decoded
-// request, mapping fast to priority. Nil maps, nonstring values, blanks and
-// unknown labels return nil; recognized tier evidence does not establish
-// provider capability.
-func ExtractOpenAIServiceTier(reqBody map[string]any) *string {
-	if reqBody == nil {
-		return nil
-	}
-	raw, ok := reqBody["service_tier"].(string)
-	if !ok {
-		return nil
-	}
-	return openai.NormalizeServiceTier(raw)
-}
-
 // ExtractOpenAIServiceTierFromBody normalizes service_tier read from request
 // bytes, mapping fast to priority. Empty bodies and unrecognized or blank
 // spellings return nil; full request validation remains with the owning parser.
@@ -160,59 +145,6 @@ func ExtractOpenAIServiceTierFromBody(body []byte) *string {
 		return nil
 	}
 	return openai.NormalizeServiceTier(gjson.GetBytes(body, "service_tier").String())
-}
-
-// ExtractOpenAIReasoningEffort returns the normalized reporting value selected
-// by the decoded-object dependency. A supplied nested string takes precedence
-// even when blank, none, minimal or unknown normalization yields nil; only
-// missing or nonstring nested evidence permits the flat field.
-func ExtractOpenAIReasoningEffort(reqBody map[string]any) *string {
-	// The decoded dependency retains nested string presence even when reporting
-	// drops its label; do not substitute a conflicting flat effort after that decision.
-	if value, present := openai.GetOpenAIReasoningEffortFromReqBody(reqBody); present {
-		if value == "" {
-			return nil
-		}
-		return &value
-	}
-
-	return nil
-}
-
-// CanonicalRequestedReasoningEffortFromReqBody captures a recognized pre-policy
-// choice from a decoded request, including none and minimal. The first nonblank
-// string among OpenAI, Anthropic output_config, and Gemini thinkingLevel fields
-// wins; missing and unrecognized choices return nil, and request-model spelling
-// does not supply a choice.
-func CanonicalRequestedReasoningEffortFromReqBody(reqBody map[string]any) *string {
-	if reqBody == nil {
-		return nil
-	}
-	raw := nestedMapString(reqBody, "reasoning", "effort")
-	// A missing or blank nested string leaves the flat client spelling available
-	// for requested-choice capture, whose precedence differs from effective map reporting.
-	if raw == "" {
-		raw = nestedMapString(reqBody, "reasoning_effort")
-	}
-	// Anthropic output effort and Gemini thinkingLevel spellings follow OpenAI
-	// fields so every inbound protocol shares one pre-policy capture path.
-	if raw == "" {
-		raw = nestedMapString(reqBody, "output_config", "effort")
-	}
-	if raw == "" {
-		raw = nestedMapString(reqBody, "generationConfig", "thinkingConfig", "thinkingLevel")
-	}
-	if raw == "" {
-		raw = nestedMapString(reqBody, "generation_config", "thinking_config", "thinking_level")
-	}
-	if raw != "" {
-		canonical := protocol.NormalizeReasoningEffort(raw)
-		if canonical == "" {
-			return nil
-		}
-		return &canonical
-	}
-	return nil
 }
 
 // ValidateOpenAIReasoningEffort rejects case-insensitive trimmed ultra values
@@ -386,27 +318,4 @@ func firstNonBlankStringField(body []byte, paths ...string) string {
 		}
 	}
 	return ""
-}
-
-// nestedMapString traverses nested JSON-object maps along keys and returns the
-// trimmed leaf string value. Nil maps, empty key lists, missing entries,
-// non-map intermediate values, or non-string leaves return empty without
-// mutating root.
-func nestedMapString(root map[string]any, keys ...string) string {
-	if root == nil || len(keys) == 0 {
-		return ""
-	}
-	current := root
-	for _, key := range keys[:len(keys)-1] {
-		next, ok := current[key].(map[string]any)
-		if !ok {
-			return ""
-		}
-		current = next
-	}
-	leaf, ok := current[keys[len(keys)-1]].(string)
-	if !ok {
-		return ""
-	}
-	return strings.TrimSpace(leaf)
 }

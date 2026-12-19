@@ -81,7 +81,7 @@ func TestGatewayClientDatelineNormalization_Scope(t *testing.T) {
 	// Invalidate the settings snapshot after changing the fixture value so
 	// the next eligibility check reads the updated flag during the same
 	// test.
-	svc.dependencies.Settings.InvalidateForwarding()
+	svc.dependencies.Settings = newBetaRuntime(repo.values)
 	require.False(t, svc.shouldNormalizeDateline(ctx, &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeOAuth}}))
 	require.False(t, svc.shouldNormalizeDateline(ctx, &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeSetupToken}}))
 
@@ -90,7 +90,7 @@ func TestGatewayClientDatelineNormalization_Scope(t *testing.T) {
 	// Invalidate the settings snapshot after changing the fixture value so
 	// the next eligibility check reads the updated flag during the same
 	// test.
-	svc.dependencies.Settings.InvalidateForwarding()
+	svc.dependencies.Settings = newBetaRuntime(repo.values)
 	require.True(t, svc.shouldNormalizeDateline(ctx, &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeOAuth}}))
 }
 
@@ -141,7 +141,7 @@ func TestGatewayClientDatelineNormalization_HelperNoRewrite(t *testing.T) {
 	// Invalidate the settings snapshot after changing the fixture value so
 	// the next eligibility check reads the updated flag during the same
 	// test.
-	svc.dependencies.Settings.InvalidateForwarding()
+	svc.dependencies.Settings = newBetaRuntime(repo.values)
 	next, ok = svc.normalizeDateline(ctx, &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeOAuth}}, dirty)
 	require.False(t, ok)
 	require.Nil(t, next)

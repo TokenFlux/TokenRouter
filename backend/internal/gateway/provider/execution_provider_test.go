@@ -47,7 +47,6 @@ func TestExecutionProviderValueCopyAndBoundReader(t *testing.T) {
 	require.Nil(t, absent.View())
 	require.Nil(t, ExecutionRecord(absent))
 	require.Nil(t, ExecutionProviders(nil))
-	require.Nil(t, ExecutionRecords(nil))
 }
 
 // TestFinalizeRequestHeadersSessionTrustBoundary varies target origin, provider

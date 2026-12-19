@@ -106,21 +106,6 @@ func (r *QoderRuntime) Executor() *qoder.Executor {
 	return r.executor
 }
 
-// PrepareQoderTarget returns the shared executor and one attempt input with
-// legacy Responses ingress normalized, provider model mapped, stream flag
-// extracted, and cached attribute and ConversionDialect resolvers bound onto
-// Target. Normalization failures stay recorded on Target.IngressError so
-// Executor.Execute surfaces them as local RequestError rejections.
-func (r *QoderRuntime) PrepareQoderTarget(
-	metadata qoder.RequestMetadata,
-	value *provider.Record,
-	body []byte,
-	wire protocol.ProtocolID,
-	responseModel string,
-) (upstream.Executor, upstream.AttemptInput) {
-	return r.PrepareQoderTargetWithContext(context.Background(), metadata, value, body, wire, responseModel)
-}
-
 // PrepareQoderTargetWithContext prepares one Qoder attempt while reading
 // out-of-band client model, group-mapped model, and streaming hints from ctx
 // when the raw client JSON omits top-level model or stream fields. Payloads

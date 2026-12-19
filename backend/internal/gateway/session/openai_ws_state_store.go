@@ -472,25 +472,6 @@ func (s *OpenAIWSStateStore) GetResponseConn(responseID string) (string, bool) {
 	return binding.connID, true
 }
 
-// DeleteResponseConn removes local response-to-connection affinity for a
-// trimmed response ID. Nil receivers, blank IDs, and absent entries are
-// harmless; removal affects the remembered preference while the connection pool
-// owns the socket lifetime.
-func (s *OpenAIWSStateStore) DeleteResponseConn(responseID string) {
-	if s == nil {
-		return
-	}
-	id := normalizeOpenAIWSResponseID(responseID)
-	if id == "" {
-		return
-	}
-	// Remove the remembered response socket under the map lock; an overlapping
-	// lookup can still return a snapshot read before this preference was deleted.
-	s.responseToConnMu.Lock()
-	delete(s.responseToConn, id)
-	s.responseToConnMu.Unlock()
-}
-
 // BindSessionTurnState stores trimmed opaque state for a group and session
 // hash. Nil receivers, blank hashes, or blank state are ignored; nonpositive
 // TTL selects one hour and retains this state on the current instance.

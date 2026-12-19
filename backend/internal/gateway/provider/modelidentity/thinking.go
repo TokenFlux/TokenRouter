@@ -95,34 +95,10 @@ func ResolveThinkingProtocol(modelID string) ThinkingProtocol {
 	}
 }
 
-// ShouldPreFilterThinkingBlocks reports whether the resolved family uses strict
-// Anthropic signature validation.
-func ShouldPreFilterThinkingBlocks(modelID string) bool {
-	return ResolveThinkingProtocol(modelID) == ThinkingProtocolAnthropicStrict
-}
-
-// ShouldPreFilterThinkingBlocksForResolution reports whether res or fallbackModels
-// select strict Anthropic signature validation before forwarding.
-func ShouldPreFilterThinkingBlocksForResolution(res *modelrules.Resolution, fallbackModels ...string) bool {
-	return ThinkingProtocolForResolution(res, fallbackModels...) == ThinkingProtocolAnthropicStrict
-}
-
-// ShouldRectifyThinkingSignatureError reports whether strict Anthropic rules
-// permit signature-error repair on retry.
-func ShouldRectifyThinkingSignatureError(modelID string) bool {
-	return ResolveThinkingProtocol(modelID) == ThinkingProtocolAnthropicStrict
-}
-
 // ShouldRectifyThinkingSignatureErrorForResolution reports whether res or
 // fallbackModels permit Anthropic signature-error rectification on retry.
 func ShouldRectifyThinkingSignatureErrorForResolution(res *modelrules.Resolution, fallbackModels ...string) bool {
 	return ThinkingProtocolForResolution(res, fallbackModels...) == ThinkingProtocolAnthropicStrict
-}
-
-// ShouldApplyRetryFilters reports whether strict Anthropic rules permit
-// rewriting retry-sensitive thinking and tool blocks.
-func ShouldApplyRetryFilters(modelID string) bool {
-	return ResolveThinkingProtocol(modelID) == ThinkingProtocolAnthropicStrict
 }
 
 // ShouldApplyRetryFiltersForResolution reports whether res or fallbackModels

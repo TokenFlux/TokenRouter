@@ -2,6 +2,7 @@ package provider
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"slices"
@@ -90,7 +91,7 @@ func TestPrepareAnthropicInputTokens_FiveFieldProjectionAndCarrierUnpacking(t *t
 		},
 	}
 
-	prepared, err := PrepareAnthropicInputTokens(body, prov, "gpt-5.4")
+	prepared, err := PrepareAnthropicInputTokensWithAttributes(context.Background(), body, prov, "gpt-5.4", nil)
 	require.NoError(t, err)
 	require.Equal(t, "  claude-sonnet-4-5  ", prepared.OriginalModel)
 	require.Equal(t, "  claude-sonnet-4-5  ", prepared.NormalizedModel)
@@ -220,7 +221,7 @@ func TestPrepareNativeInputTokensAndEstimateLocally(t *testing.T) {
 	require.Positive(t, estRichUTF8)
 
 	anthInvalidUTF8 := append([]byte(`{"model":"claude-sonnet-4-5","messages":[{"role":"user","content":"anth `), 0xff, '"', '}', ']', '}')
-	prepAnthUTF8, err := PrepareAnthropicInputTokens(anthInvalidUTF8, sameProv, "gpt-5.4")
+	prepAnthUTF8, err := PrepareAnthropicInputTokensWithAttributes(context.Background(), anthInvalidUTF8, sameProv, "gpt-5.4", nil)
 	require.NoError(t, err)
 	anthUTF8Bytes, err := prepAnthUTF8.MarshalBody()
 	require.NoError(t, err)
@@ -274,7 +275,7 @@ func TestPrepareInputTokens_CorpusAndWireValidation(t *testing.T) {
 
 		for _, f := range fixtures {
 			t.Run(f.Path, func(t *testing.T) {
-				prep, err := PrepareAnthropicInputTokens(f.Data, openAIProv, "gpt-5.4")
+				prep, err := PrepareAnthropicInputTokensWithAttributes(context.Background(), f.Data, openAIProv, "gpt-5.4", nil)
 				require.NoError(t, err)
 				require.Equal(t, "gpt-5.4", prep.UpstreamModel)
 

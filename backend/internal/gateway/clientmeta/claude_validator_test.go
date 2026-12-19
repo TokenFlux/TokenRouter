@@ -1,6 +1,7 @@
 package clientmeta
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,13 +10,14 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 )
 
 // claudeCodeMetadataUserIDJSON supplies a valid JSON identity for monitor and
 // billing-attribution fixtures that omit the ordinary identity prompt.
 const claudeCodeMetadataUserIDJSON = `{"device_id":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","account_uuid":"","session_id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"}`
+
+type testHaikuProbeKey struct{}
 
 // TestSystemPromptSimilarity supplies identity and auxiliary templates
 // alongside unrelated or empty text. Whitespace variants and supported
@@ -310,7 +312,7 @@ func TestValidate_MaxTokensOneHaikuBypass(t *testing.T) {
 	req.Header.Set("User-Agent", "claude-cli/1.0.0")
 	// Mark the reduced probe form before fixture extraction. Omitting ordinary
 	// Messages headers makes acceptance depend on the contextual bypass and valid CLI header.
-	ctx := requeststate.WithIsMaxTokensOneHaikuRequest(req.Context(), true)
+	ctx := context.WithValue(req.Context(), testHaikuProbeKey{}, true)
 	req = req.WithContext(ctx)
 
 	// The probe bypass accepts a body without a system prompt.
@@ -421,7 +423,7 @@ func TestClaudeCodeValidator_ProbeBypass(t *testing.T) {
 	validator := NewClaudeCodeValidator()
 	req := httptest.NewRequest(http.MethodPost, "http://example.com/v1/messages", nil)
 	req.Header.Set("User-Agent", "claude-cli/1.2.3 (darwin; arm64)")
-	req = req.WithContext(requeststate.WithIsMaxTokensOneHaikuRequest(req.Context(), true))
+	req = req.WithContext(context.WithValue(req.Context(), testHaikuProbeKey{}, true))
 
 	ok := validator.Validate(claudeCodeInputFixture(req), map[string]any{
 		"model":      "claude-haiku-4-5",
@@ -437,7 +439,7 @@ func TestClaudeCodeValidator_ProbeBypassRequiresUA(t *testing.T) {
 	validator := NewClaudeCodeValidator()
 	req := httptest.NewRequest(http.MethodPost, "http://example.com/v1/messages", nil)
 	req.Header.Set("User-Agent", "curl/8.0.0")
-	req = req.WithContext(requeststate.WithIsMaxTokensOneHaikuRequest(req.Context(), true))
+	req = req.WithContext(context.WithValue(req.Context(), testHaikuProbeKey{}, true))
 
 	ok := validator.Validate(claudeCodeInputFixture(req), map[string]any{
 		"model":      "claude-haiku-4-5",
@@ -966,7 +968,7 @@ func TestClaudeCodeValidator_NonMessagesPathUAOnly(t *testing.T) {
 // probe flag from a nonnil HTTP request. An absent flag becomes false, matching
 // ordinary Messages validation before a caller identifies a probe.
 func claudeCodeInputFixture(r *http.Request) ClaudeCodeValidationInput {
-	bypass, _ := requeststate.IsMaxTokensOneHaikuRequestFromContext(r.Context())
+	bypass, _ := r.Context().Value(testHaikuProbeKey{}).(bool)
 	return ClaudeCodeValidationInput{Path: r.URL.Path, UserAgent: r.Header.Get("User-Agent"), XApp: r.Header.Get("X-App"), AnthropicBeta: r.Header.Get("anthropic-beta"), AnthropicVersion: r.Header.Get("anthropic-version"), MaxTokensOneHaiku: bypass}
 }
 

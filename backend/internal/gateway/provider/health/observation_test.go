@@ -15,7 +15,7 @@ import (
 // input presence and raw text, resolves its effective model, and carries
 // image-endpoint and false thinking signals.
 func TestHealthObservationKeepsRawAndEffectiveModel(t *testing.T) {
-	ctx := requeststate.WithHealthModel(context.Background(), []string{"stored-model"})
+	ctx := requeststate.WithExecutionHints(context.Background(), requeststate.ExecutionHints{HealthModel: "stored-model"})
 	ctx = requeststate.WithOpenAIImagesEndpoint(requeststate.WithThinkingEnabled(ctx, false))
 	for _, models := range [][]string{nil, {""}, {" mapped-model "}} {
 		input := FromContext(ctx, http.StatusNotFound, nil, []byte("failure"), models)

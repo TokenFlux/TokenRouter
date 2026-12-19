@@ -79,42 +79,6 @@ func CodexToolNameReverseFromContext(c *gin.Context) map[string]string {
 	return responseTools(c, false).CodexNames(false)
 }
 
-// UpdateCodexToolNameReverseForWSFrame updates future-session or active-turn
-// restoration according to the root frame type. Nil context skips updates, and
-// tools are expected in the normalized root/input forms examined by the
-// explicit-declaration helper.
-//
-// A session.update with a present session.tools field replaces session names
-// while leaving active output unchanged. A response.create or untyped frame
-// replaces active names; absent explicit declarations inherit session names
-// before the supplied reverse map is merged. Explicit tools, including present
-// empty or null declarations, suppress that inheritance so client literal names
-// do not acquire stale session aliases.
-func UpdateCodexToolNameReverseForWSFrame(c *gin.Context, frame []byte, reverse map[string]string) {
-	if c == nil {
-		return
-	}
-	eventType := strings.TrimSpace(gjson.GetBytes(frame, "type").String())
-	switch eventType {
-	case "session.update":
-		if gjson.GetBytes(frame, "session.tools").Exists() {
-			responseTools(c, true).SetCodexNames(true, reverse)
-		}
-	case "response.create", "":
-		active := reverse
-		// Inherit session aliases only for undeclared tools; explicit client
-		// declarations can intentionally use literal reserved-looking names and must
-		// avoid stale alias restoration.
-		if !OpenAIWSFrameHasExplicitToolDeclarations(frame) {
-			active = openai.MergeCodexToolNameReverseMaps(
-				responseTools(c, false).CodexNames(true),
-				reverse,
-			)
-		}
-		responseTools(c, true).SetCodexNames(false, active)
-	}
-}
-
 // OpenAIWSFrameHasExplicitToolDeclarations reports present root tools or input
 // additional_tools declarations. Presence includes empty or null tools fields,
 // and additional_tools labels are trimmed and compared case-insensitively;

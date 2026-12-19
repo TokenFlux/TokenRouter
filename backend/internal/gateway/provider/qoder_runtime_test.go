@@ -97,7 +97,7 @@ func TestQoderRuntime_PrepareQoderTarget(t *testing.T) {
 			"input":"hello"
 		}`)
 
-		exec, input := runtime.PrepareQoderTarget(qoder.RequestMetadata{}, &row, body, protocol.ProtocolOpenAIResponses, "gpt-5")
+		exec, input := runtime.PrepareQoderTargetWithContext(t.Context(), qoder.RequestMetadata{}, &row, body, protocol.ProtocolOpenAIResponses, "gpt-5")
 		target, ok := input.Target.(*qoder.Target)
 		require.True(t, ok)
 		require.NotNil(t, target.Dialect)
@@ -145,7 +145,7 @@ func TestQoderRuntime_PrepareQoderTarget(t *testing.T) {
 		})
 
 		legacyBody := []byte(`{"model":"auto","messages":[{"role":"user","content":"legacy responses chat"}],"commands":["noop"]}`)
-		exec, input := runtime.PrepareQoderTarget(qoder.RequestMetadata{}, &row, legacyBody, protocol.ProtocolOpenAIResponses, "auto")
+		exec, input := runtime.PrepareQoderTargetWithContext(t.Context(), qoder.RequestMetadata{}, &row, legacyBody, protocol.ProtocolOpenAIResponses, "auto")
 		res, err := exec.Execute(t.Context(), input, qoderNoopOutputSink{})
 		require.NoError(t, err)
 		require.True(t, res.Served)
@@ -153,7 +153,7 @@ func TestQoderRuntime_PrepareQoderTarget(t *testing.T) {
 		require.Equal(t, "legacy responses chat", chatCtx["text"])
 
 		badLegacy := []byte(`{"model":"auto","messages":"not-an-array"}`)
-		execBad, inputBad := runtime.PrepareQoderTarget(qoder.RequestMetadata{}, &row, badLegacy, protocol.ProtocolOpenAIResponses, "auto")
+		execBad, inputBad := runtime.PrepareQoderTargetWithContext(t.Context(), qoder.RequestMetadata{}, &row, badLegacy, protocol.ProtocolOpenAIResponses, "auto")
 		_, badErr := execBad.Execute(t.Context(), inputBad, qoderNoopOutputSink{})
 		var reqErr *qoder.RequestError
 		require.ErrorAs(t, badErr, &reqErr)

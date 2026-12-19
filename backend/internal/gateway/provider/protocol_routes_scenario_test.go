@@ -42,7 +42,7 @@ func TestProtocolImagePolicyNormalization(t *testing.T) {
 // edits retain creative operations despite a Responses image block.
 func TestProtocolAuxiliaryModelURLAndIndependentTransports(t *testing.T) {
 	provider := &ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformKimi, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{"api_protocol": "anthropic", "base_url": "https://relay.example/custom/anthropic", "api_key": "test"}}}
-	require.NoError(t, NormalizeExecutionProtocols(provider))
+	require.NoError(t, providercore.NormalizeProviderProtocols(&provider.Record))
 	require.Equal(t, "https://relay.example/custom", ExecutionProtocolTarget(provider).GetOpenAIFormatBaseURL())
 	for _, protocol := range []protocolcore.ProtocolID{protocolcore.ProtocolResponsesWebSocket, protocolcore.ProtocolResponsesCompact} {
 		a := &ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{providercore.UpstreamProtocolsKey: []protocolcore.ProtocolID{protocol}}}}

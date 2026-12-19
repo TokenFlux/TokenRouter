@@ -78,13 +78,12 @@ func TestIdentityPatchSettingsOriginalReadSemantics(t *testing.T) {
 			store := &identityPatchStore{values: map[string]string{SettingKeyEnableIdentityPatch: tc.value, SettingKeyIdentityPatchPrompt: "原提示词"}, err: tc.err}
 			runtime := NewRuntimeSettings(store, nil)
 			require.Empty(t, store.reads)
-			require.Equal(t, tc.enabled, runtime.IsIdentityPatchEnabled(context.Background()))
 			expected := "原提示词"
 			if tc.err != nil {
 				expected = ""
 			}
 			require.Equal(t, expected, runtime.GetIdentityPatchPrompt(context.Background()))
-			require.Equal(t, []string{SettingKeyEnableIdentityPatch, SettingKeyIdentityPatchPrompt}, store.reads)
+			require.Equal(t, []string{SettingKeyIdentityPatchPrompt}, store.reads)
 		})
 	}
 }

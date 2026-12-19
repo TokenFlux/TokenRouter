@@ -39,9 +39,6 @@ const (
 	GroupClientProtocolErrorGoogle    GroupClientProtocolErrorFormat = "google"    // Google client error envelope
 )
 
-// GatewayErrorWriter writes an error in a client protocol's format.
-type GatewayErrorWriter func(c *gin.Context, status int, message string)
-
 // RouteAccess holds authenticated request data used by route admission.
 type RouteAccess struct {
 	HasGroup         bool                      // authenticated selected group present

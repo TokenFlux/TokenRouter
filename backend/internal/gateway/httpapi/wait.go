@@ -211,35 +211,6 @@ func (h *ConcurrencyHelper) withAPIKeySlot(ctx context.Context, apiKeyID int64, 
 	}
 }
 
-// AcquireProviderSlotWithWait first attempts provider admission, then delegates
-// waiting with the default budget when busy. Accepted callers own the release
-// callback; streaming heartbeats update streamStarted so later errors can use
-// the committed response format.
-func (h *ConcurrencyHelper) AcquireProviderSlotWithWait(c *gin.Context, providerID int64, maxConcurrency int, isStream bool, streamStarted *bool) (func(), error) {
-	ctx := c.Request.Context()
-
-	releaseFunc, acquired, err := h.TryAcquireProviderSlot(ctx, providerID, maxConcurrency)
-	if err != nil {
-		return nil, err
-	}
-
-	if acquired {
-		return releaseFunc, nil
-	}
-
-	// Immediate provider admission found no capacity, so use the scheduler wait
-	// budget while carrying any heartbeat commitment into subsequent error output.
-	return h.waitForSlotWithPing(c, "provider", providerID, maxConcurrency, isStream, streamStarted)
-}
-
-// waitForSlotWithPing delegates waiting using the default thirty-second
-// concurrency budget. It skips an immediate acquisition attempt because its
-// caller has already tried, and the observer tracks keepalive output during the
-// remaining wait.
-func (h *ConcurrencyHelper) waitForSlotWithPing(c *gin.Context, slotType string, id int64, maxConcurrency int, isStream bool, streamStarted *bool) (func(), error) {
-	return h.WaitForSlotWithPingTimeout(c, slotType, id, maxConcurrency, maxConcurrencyWait, isStream, streamStarted, false)
-}
-
 // WaitForSlotWithPingTimeout delegates bounded slot waiting and optional
 // immediate admission to the scheduler. Slot type user selects user capacity;
 // other values use provider capacity. Accepted callers release ownership, and

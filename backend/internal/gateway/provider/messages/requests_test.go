@@ -598,7 +598,7 @@ func TestBuildUpstreamRequestAnthropicAPIKeyPassthrough_PreservesContextManageme
 // Claude caching enabled. It checks Claude models rewrite 5m and default
 // ephemeral markers to 1h while non-Claude passthrough models keep 5m.
 func TestBuildRequests_ForceClaude1hCacheAcrossAnthropicPaths(t *testing.T) {
-	ctx := gatewayprovider.WithAPIKeyForceClaude1hCache(context.Background(), true)
+	ctx := apikey.WithForceClaude1hCache(context.Background(), true)
 	c := &requestBoundaryFixture{Request: httptest.NewRequest(http.MethodPost, "/v1/messages", nil)}
 	svc := NewRuntime(Dependencies{}, Options{Configured: true})
 	claudeBody := []byte(`{

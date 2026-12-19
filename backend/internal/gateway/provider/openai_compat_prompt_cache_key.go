@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
-	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -70,29 +69,6 @@ func isGPT6CompatModel(model string) bool {
 	return digits == len(afterDot) || (afterDot[digits] == '-' && digits+1 < len(afterDot))
 }
 
-// DeriveCompatPromptCacheKey adapts typed Chat input to the same seed as the
-// wire path. A declaration that cannot be encoded contributes no seed part.
-func DeriveCompatPromptCacheKey(req *protocolopenai.ChatCompletionsRequest, mappedModel string) string {
-	if req == nil {
-		return ""
-	}
-
-	var tools, functions []byte
-	if len(req.Tools) > 0 {
-		tools, _ = json.Marshal(req.Tools)
-	}
-	if len(req.Functions) > 0 {
-		functions, _ = json.Marshal(req.Functions)
-	}
-	seed := newChatCacheKeySeed(req.Model, mappedModel, req.ReasoningEffort, req.ToolChoice, tools, functions)
-	for _, msg := range req.Messages {
-		if seed.addMessage(msg.Role, msg.Content) {
-			break
-		}
-	}
-	return seed.key()
-}
-
 // newChatCacheKeySeed preserves the configuration order used by existing Chat keys.
 func newChatCacheKeySeed(model, mappedModel, effort string, toolChoice, tools, functions []byte) chatCacheKeySeed {
 	normalizedModel := strings.TrimSpace(mappedModel)
@@ -136,61 +112,6 @@ func (s *chatCacheKeySeed) addMessage(role string, content []byte) bool {
 // key retains the compatibility namespace and digest format for both paths.
 func (s *chatCacheKeySeed) key() string {
 	return compatPromptCacheKeyPrefix + upstream.HashSensitiveValueForLog(strings.Join(s.parts, "|"))
-}
-
-// DeriveAnthropicCompatPromptCacheKey prefers an ephemeral-text anchor key
-// before deriving a configuration/opening-content key. Nil requests return
-// empty, and nonempty anchor output is returned without adding the model or
-// other configuration seed fields.
-//
-// The ordinary seed uses mapped model or request model, explicit effort, tool
-// choice, serializable tools, system content, and the first user message.
-// Later history is excluded from that path. Anchor selection uses its own
-// role/text rules, so callers distinguish the resulting anthropic-cache prefix
-// from the compat_cc prefix when identifying bridge requests.
-func DeriveAnthropicCompatPromptCacheKey(req *protocolanthropic.AnthropicRequest, mappedModel string) string {
-	if req == nil {
-		return ""
-	}
-	// Explicit text anchors select their own content-only namespace before model
-	// and configuration seeds are assembled for the ordinary compatibility key.
-	if anchorKey := DeriveAnthropicCacheControlPromptCacheKey(req); anchorKey != "" {
-		return anchorKey
-	}
-
-	normalizedModel := strings.TrimSpace(mappedModel)
-	if normalizedModel == "" {
-		normalizedModel = strings.TrimSpace(req.Model)
-	}
-
-	seedParts := []string{"model=" + normalizedModel}
-	if req.OutputConfig != nil && strings.TrimSpace(req.OutputConfig.Effort) != "" {
-		seedParts = append(seedParts, "effort="+strings.TrimSpace(req.OutputConfig.Effort))
-	}
-	if len(req.ToolChoice) > 0 {
-		seedParts = append(seedParts, "tool_choice="+protocolopenai.NormalizeCompatSeedJSON(req.ToolChoice))
-	}
-	// Tool declarations participate when serializable; a failed JSON encoding leaves
-	// the remaining opening-content seed usable, with no declaration component added.
-	if len(req.Tools) > 0 {
-		if raw, err := json.Marshal(req.Tools); err == nil {
-			seedParts = append(seedParts, "tools="+protocolopenai.NormalizeCompatSeedJSON(raw))
-		}
-	}
-	if len(req.System) > 0 {
-		seedParts = append(seedParts, "system="+protocolopenai.NormalizeCompatSeedJSON(req.System))
-	}
-
-	firstUserCaptured := false
-	for _, msg := range req.Messages {
-		if strings.TrimSpace(msg.Role) != "user" || firstUserCaptured {
-			continue
-		}
-		seedParts = append(seedParts, "first_user="+protocolopenai.NormalizeCompatSeedJSON(msg.Content))
-		firstUserCaptured = true
-	}
-
-	return compatPromptCacheKeyPrefix + upstream.HashSensitiveValueForLog(strings.Join(seedParts, "|"))
 }
 
 // DeriveAnthropicCacheControlPromptCacheKey hashes selected nonblank ephemeral
@@ -323,96 +244,6 @@ func DeriveCompatPromptCacheKeyBytes(body []byte, mappedModel string) string {
 		}
 	}
 	return seed.key()
-}
-
-// DeriveAnthropicCompatPromptCacheKeyBytes derives an Anthropic compatibility
-// cache key from raw JSON bytes without unmarshaling into subset structs.
-// Explicit ephemeral text anchors take precedence over opening-content seeds,
-// while empty or non-object bodies return an empty string.
-func DeriveAnthropicCompatPromptCacheKeyBytes(body []byte, mappedModel string) string {
-	if len(body) == 0 {
-		return ""
-	}
-	if anchorKey := DeriveAnthropicCacheControlPromptCacheKeyBytes(body); anchorKey != "" {
-		return anchorKey
-	}
-
-	dec := jsontext.NewDecoder(bytes.NewReader(body), jsontext.AllowInvalidUTF8(true))
-	tok, err := dec.ReadToken()
-	if err != nil || tok.Kind() != '{' {
-		return ""
-	}
-
-	var (
-		reqModel      string
-		toolChoiceRaw jsontext.Value
-		toolsRaw      jsontext.Value
-		systemRaw     jsontext.Value
-		messagesRaw   jsontext.Value
-	)
-	for dec.PeekKind() != '}' {
-		keyTok, err := dec.ReadToken()
-		if err != nil {
-			return ""
-		}
-		key := keyTok.String()
-		val, err := dec.ReadValue()
-		if err != nil {
-			return ""
-		}
-		switch key {
-		case "model":
-			_ = jsonv2.Unmarshal(val, &reqModel, jsontext.AllowInvalidUTF8(true))
-		case "tool_choice":
-			toolChoiceRaw = bytes.Clone(val)
-		case "tools":
-			toolsRaw = bytes.Clone(val)
-		case "system":
-			systemRaw = bytes.Clone(val)
-		case "messages":
-			messagesRaw = bytes.Clone(val)
-		}
-	}
-
-	normalizedModel := strings.TrimSpace(mappedModel)
-	if normalizedModel == "" {
-		normalizedModel = strings.TrimSpace(reqModel)
-	}
-
-	seedParts := []string{"model=" + normalizedModel}
-	if effort := strings.TrimSpace(ExtractAnthropicOutputEffortBytes(body)); effort != "" {
-		seedParts = append(seedParts, "effort="+effort)
-	}
-	if len(toolChoiceRaw) > 0 {
-		seedParts = append(seedParts, "tool_choice="+canonicalCompatSeedValue(toolChoiceRaw))
-	}
-	if compatRawArrayNonEmpty(toolsRaw) {
-		seedParts = append(seedParts, "tools="+canonicalCompatSeedValue(toolsRaw))
-	}
-	if len(systemRaw) > 0 {
-		seedParts = append(seedParts, "system="+canonicalCompatSeedValue(systemRaw))
-	}
-
-	if len(messagesRaw) > 0 {
-		msgDec := jsontext.NewDecoder(bytes.NewReader(messagesRaw), jsontext.AllowInvalidUTF8(true))
-		if arrTok, err := msgDec.ReadToken(); err == nil && arrTok.Kind() == '[' {
-			firstUserCaptured := false
-			for msgDec.PeekKind() != ']' {
-				msgVal, err := msgDec.ReadValue()
-				if err != nil {
-					break
-				}
-				role, contentVal := extractCompatMessageRoleAndContent(msgVal)
-				if strings.TrimSpace(role) != "user" || firstUserCaptured {
-					continue
-				}
-				seedParts = append(seedParts, "first_user="+canonicalCompatSeedValue(contentVal))
-				firstUserCaptured = true
-			}
-		}
-	}
-
-	return compatPromptCacheKeyPrefix + upstream.HashSensitiveValueForLog(strings.Join(seedParts, "|"))
 }
 
 // DeriveAnthropicCacheControlPromptCacheKeyBytes hashes non-blank ephemeral text

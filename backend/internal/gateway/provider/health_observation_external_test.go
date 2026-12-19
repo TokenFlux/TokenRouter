@@ -1068,7 +1068,7 @@ func TestRateLimitService_TempUnschedulableContextPreservesModelForPoolDependenc
 
 	provider := gatewaytestkit.ModelNotFoundProvider()
 	provider.Record.Credentials["pool_mode"] = true
-	ctx := requeststate.WithHealthModel(context.Background(), []string{"gpt-5.4"})
+	ctx := requeststate.WithExecutionHints(context.Background(), requeststate.ExecutionHints{HealthModel: "gpt-5.4"})
 
 	// With no model argument, pool health observation uses the contextual
 	// canonical model for cooldown scope.

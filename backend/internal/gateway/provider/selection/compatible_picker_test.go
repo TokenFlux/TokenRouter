@@ -281,7 +281,11 @@ func TestMixedGroupRespectsAnthropicSessionLimit(t *testing.T) {
 // nonmixed snapshot. It ignores requested group and platform filters, leaving
 // the selector's fresh/database membership checks observable in the scenario.
 func (s mixedSnapshot) ListProviders(_ context.Context, _ *int64, _ string, _ bool) ([]providercore.Record, bool, error) {
-	return gatewayprovider.ExecutionRecords(s.values), false, nil
+	out := make([]providercore.Record, len(s.values))
+	for i := range s.values {
+		out[i] = *gatewayprovider.ExecutionRecord(&s.values[i])
+	}
+	return out, false, nil
 }
 
 // GetProvider returns a converted fixture record for the matching target ID.

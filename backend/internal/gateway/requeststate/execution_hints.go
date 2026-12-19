@@ -21,7 +21,7 @@ import (
 type agentTaskRecoveryKey struct{}
 
 // Hint stores a scalar execution value with a separate presence flag.
-type Hint[T bool | int | int64] struct {
+type Hint[T bool | int64] struct {
 	// Value and Set form one observation: Set records whether Value was supplied,
 	// including an explicit false or zero. Consumers retain both when missing
 	// input changes their decision.
@@ -55,10 +55,8 @@ type ExecutionHints struct {
 	ClaudeCode                  bool                          // entry Claude Code classification
 	ClaudeCodeClientType        protocol.ClaudeCodeClientType // classified Claude Code launch surface
 	BypassClaudeCodeRestriction bool                          // internal probe or static diagnostic bypass flag
-	ClaudeCodeVersion           string                        // captured Claude Code version
 	OpenAIImageGenerationIntent bool                          // entry image-generation intent flag
 	OpenAIImagesEndpoint        bool                          // dedicated Images entry flag
-	IsMaxTokensOneHaikuRequest  Hint[bool]                    // explicit Haiku probe classification
 	ThinkingEnabled             Hint[bool]                    // explicit thinking enabled observation
 	// RoutingReasoningEffort and RoutingReasoningEffortSet capture the normalized
 	// effective reasoning effort used for provider effort_model_mapping selection.
@@ -71,7 +69,6 @@ type ExecutionHints struct {
 	// consumers compare the saved group before reusing the provider.
 	PrefetchedStickyProviderID Hint[int64] // prefetched sticky provider identifier
 	PrefetchedStickyGroupID    Hint[int64] // group owning prefetched stickiness
-	ProviderSwitchCount        Hint[int]   // explicit provider-switch count
 	// ClientModel and MappedModel carry URL-routed logical and group-mapped model
 	// names when the inbound wire body omits a top-level model field.
 	ClientModel  string     // out-of-band requested client model name
@@ -167,20 +164,6 @@ func IsClaudeCodeRestrictionBypassed(ctx context.Context) bool {
 	return ExecutionHintsFromContext(ctx).BypassClaudeCodeRestriction
 }
 
-// SetClaudeCodeVersion stores the supplied version spelling in a derived hint
-// snapshot. It performs no trimming or validation and preserves other fields;
-// nil ctx yields nil through the common update path.
-func SetClaudeCodeVersion(ctx context.Context, value string) context.Context {
-	return updateHints(ctx, func(h *ExecutionHints) { h.ClaudeCodeVersion = value })
-}
-
-// GetClaudeCodeVersion returns the captured Claude Code version or empty when
-// absent. Nil contexts are tolerated through ExecutionHintsFromContext, and
-// this read does not validate the stored client classification or version.
-func GetClaudeCodeVersion(ctx context.Context) string {
-	return ExecutionHintsFromContext(ctx).ClaudeCodeVersion
-}
-
 // WithOpenAIImageGenerationIntent marks image intent in a derived execution
 // snapshot. A nil parent becomes Background, so this entry helper can create
 // usable state while retaining existing hints on an ordinary parent.
@@ -245,13 +228,6 @@ func updateHints(ctx context.Context, update func(*ExecutionHints)) context.Cont
 	return WithExecutionHints(ctx, hints)
 }
 
-// WithIsMaxTokensOneHaikuRequest stores the probe decision with its presence
-// bit set in derived hints. Explicit false remains distinguishable from
-// omission, and a nil parent yields nil through the common updater.
-func WithIsMaxTokensOneHaikuRequest(ctx context.Context, value bool) context.Context {
-	return updateHints(ctx, func(h *ExecutionHints) { h.IsMaxTokensOneHaikuRequest = Hint[bool]{value, true} })
-}
-
 // WithThinkingEnabled stores thinking evidence with its presence bit set in
 // derived hints. Explicit false remains a supplied observation for health
 // consumers; nil ctx yields nil through the common update path.
@@ -283,21 +259,6 @@ func WithPrefetchedStickySession(ctx context.Context, providerID, groupID int64)
 		h.PrefetchedStickyProviderID = Hint[int64]{providerID, true}
 		h.PrefetchedStickyGroupID = Hint[int64]{groupID, true}
 	})
-}
-
-// WithProviderSwitchCount stores the supplied switch count with its presence
-// bit set in derived hints. Zero is an explicit count; validation or clamping
-// remains with callers, and nil ctx yields nil.
-func WithProviderSwitchCount(ctx context.Context, value int) context.Context {
-	return updateHints(ctx, func(h *ExecutionHints) { h.ProviderSwitchCount = Hint[int]{value, true} })
-}
-
-// IsMaxTokensOneHaikuRequestFromContext returns the stored probe decision and
-// presence flag. Missing or nil context produces false, false, while an
-// explicitly stored false retains true presence for its consumer.
-func IsMaxTokensOneHaikuRequestFromContext(ctx context.Context) (bool, bool) {
-	h := ExecutionHintsFromContext(ctx).IsMaxTokensOneHaikuRequest
-	return h.Value, h.Set
 }
 
 // ThinkingEnabledFromContext returns the thinking bool and its separate
@@ -339,14 +300,6 @@ func PrefetchedStickyProviderIDFromContext(ctx context.Context) (int64, bool) {
 // result.
 func PrefetchedStickyGroupIDFromContext(ctx context.Context) (int64, bool) {
 	h := ExecutionHintsFromContext(ctx).PrefetchedStickyGroupID
-	return h.Value, h.Set
-}
-
-// ProviderSwitchCountFromContext returns switch-count evidence and its presence
-// flag. Missing or nil context gives zero, false, while an explicitly stored
-// zero remains present for diagnostics and execution adapters.
-func ProviderSwitchCountFromContext(ctx context.Context) (int, bool) {
-	h := ExecutionHintsFromContext(ctx).ProviderSwitchCount
 	return h.Value, h.Set
 }
 

@@ -665,6 +665,17 @@ func TestMarkOpsStreamError_FirstWins(t *testing.T) {
 	require.Equal(t, http.StatusTooManyRequests, se.IntendedStatus)
 }
 
+func beginOpsStreamTurnForTest(c *gin.Context, turn int) {
+	state := getOrCreateOpsRequestState(c)
+	state.streamTurn = turn
+	c.Set(OpsSkipPassthroughKey, false)
+	c.Set(OpsSkipSLAPassthroughKey, false)
+	c.Set(OpsUpstreamErrorsKey, []*opscore.OpsUpstreamErrorEvent{})
+	c.Set(OpsUpstreamStatusCodeKey, 0)
+	c.Set(OpsUpstreamErrorMessageKey, "")
+	c.Set(OpsUpstreamErrorDetailKey, "")
+}
+
 // TestLogOpsStreamError_RecordsOneFailurePerWebSocketTurn records repeated
 // observations across two ordered WebSocket turns. Logging must queue one
 // retained failure per turn with its corresponding message and intended status.
@@ -674,10 +685,10 @@ func TestLogOpsStreamError_RecordsOneFailurePerWebSocketTurn(t *testing.T) {
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
 	SetOpenAIClientTransport(c, OpenAIClientTransportWS)
-	BeginOpsStreamTurn(c, 1)
+	beginOpsStreamTurnForTest(c, 1)
 	MarkOpsStreamFailure(c, "rate_limit_error", "rate_limit_exceeded", "turn one failed", http.StatusTooManyRequests)
 	MarkOpsStreamError(c, "upstream_error", "generic duplicate for turn one", http.StatusBadGateway)
-	BeginOpsStreamTurn(c, 2)
+	beginOpsStreamTurnForTest(c, 2)
 	MarkOpsStreamFailure(c, "permission_error", "permission_denied", "turn two failed", http.StatusForbidden)
 
 	streamErrors := GetOpsStreamErrors(c)
@@ -2649,12 +2660,12 @@ func TestLogOpsStreamError_SkipSLAAndWebSocketTurns(t *testing.T) {
 		c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
 		SetOpenAIClientTransport(c, OpenAIClientTransportWS)
 
-		BeginOpsStreamTurn(c, 1)
+		beginOpsStreamTurnForTest(c, 1)
 		SetOpsUpstreamError(c, http.StatusBadRequest, "turn 1 skip sla", "")
 		MarkOpsSkipSLA(c)
 		MarkOpsStreamFailure(c, "upstream_error", "upstream_error", "turn 1 skip sla", http.StatusBadRequest)
 
-		BeginOpsStreamTurn(c, 2)
+		beginOpsStreamTurnForTest(c, 2)
 		SetOpsUpstreamError(c, http.StatusServiceUnavailable, "turn 2 real failure", "")
 		MarkOpsStreamFailure(c, "upstream_error", "upstream_error", "turn 2 real failure", http.StatusServiceUnavailable)
 

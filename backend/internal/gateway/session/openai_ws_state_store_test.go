@@ -591,7 +591,6 @@ func TestOpenAIWSStateStore_NilReceiver(t *testing.T) {
 	connID, ok := store.GetResponseConn("resp_1")
 	require.False(t, ok)
 	require.Empty(t, connID)
-	store.DeleteResponseConn("resp_1")
 
 	store.BindSessionTurnState(1, "sess_1", "turn_1", time.Minute)
 	turnState, ok := store.GetSessionTurnState(1, "sess_1")

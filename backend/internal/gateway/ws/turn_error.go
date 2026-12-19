@@ -78,13 +78,6 @@ func (e *FallbackError) Unwrap() error {
 	return e.Err
 }
 
-// WrapFallback retains err with a trimmed fallback reason for later transport
-// classification. It creates a wrapper even when err is nil, so reason-based
-// preemption recognition can still inspect the label.
-func WrapFallback(reason string, err error) error {
-	return &FallbackError{Reason: strings.TrimSpace(reason), Err: err}
-}
-
 // Error returns the underlying current-turn cause text for entry diagnostics. A
 // nil receiver or absent cause returns the generic failover label; replay bytes
 // remain available through CurrentTurnRetryPayload.

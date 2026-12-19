@@ -130,9 +130,6 @@ type TextBackend interface {
 	// ExplicitImageIntent detects client-declared image generation for
 	// permission, slot and capability admission.
 	ExplicitImageIntent(string, string, []byte) bool
-	// ImageContext derives a selection context carrying the admitted
-	// image-generation marker.
-	ImageContext(context.Context) context.Context
 	// AllowsImages reports whether the admitted key group permits explicit
 	// Responses image generation.
 	AllowsImages(*apikey.APIKey) bool

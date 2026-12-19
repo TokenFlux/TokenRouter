@@ -90,14 +90,3 @@ func ApplyOllamaCloudRawChatCompletionsSSELine(provider *ExecutionProvider, line
 	}
 	return ollama.NormalizeOllamaCloudChatCompletionsSSELine(line)
 }
-
-// OllamaCloudMaxTokensCap resolves the provider output cap through Ollama's
-// numeric policy. Nil targets and absent or invalid values use its default;
-// nonpositive configured caps disable clamping.
-func OllamaCloudMaxTokensCap(provider *ExecutionProvider) int64 {
-	if provider == nil {
-		return ollama.MaxTokensCap(nil, false)
-	}
-	value, ok := provider.Record.Extra[ollama.MaxTokensCapExtraKey]
-	return ollama.MaxTokensCap(value, ok)
-}

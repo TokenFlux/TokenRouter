@@ -88,35 +88,6 @@ func TestExtractOpenAIReasoningEffortFromBodyModelCandidates(t *testing.T) {
 	}
 }
 
-// TestExtractOpenAIReasoningEffortModelCandidates decodes a model with a high
-// suffix and no effort field. Reporting extraction must return nil rather than
-// synthesizing effort from the supplied model spelling.
-func TestExtractOpenAIReasoningEffortModelCandidates(t *testing.T) {
-	reqBody := map[string]any{"model": "gpt-5.3-codex-high", "input": "hello"}
-
-	got := ExtractOpenAIReasoningEffort(reqBody)
-
-	require.Nil(t, got)
-}
-
-// TestExtractOpenAIReasoningEffortMapPreservesExplicitThirdPartyMax supplies
-// padded uppercase nested effort beside a DeepSeek model. Map reporting must
-// normalize the explicit max value independently of model-capability
-// qualification.
-func TestExtractOpenAIReasoningEffortMapPreservesExplicitThirdPartyMax(t *testing.T) {
-	reqBody := map[string]any{
-		"model": "deepseek-v4-flash",
-		"reasoning": map[string]any{
-			"effort": " MAX ",
-		},
-	}
-
-	got := ExtractOpenAIReasoningEffort(reqBody)
-
-	require.NotNil(t, got)
-	require.Equal(t, "max", *got)
-}
-
 // TestExtractEffectiveOpenAIReasoningEffortFromBody reads an explicit outgoing
 // max field and repeated omitted-effort bodies. Reporting must retain max and
 // return nil for the actual bodies used, including its hardcoded omission loop.
@@ -381,52 +352,6 @@ func TestExtractGeminiReasoningEffortFromBody(t *testing.T) {
 			require.Equal(t, tt.want, *got)
 		})
 	}
-}
-
-// TestCanonicalRequestedReasoningEffortFromReqBodyPreservesNone supplies padded
-// none and Gemini thinkingLevel choices in decoded request maps. Pre-policy
-// capture must retain canonical none, minimal, and high labels across both
-// OpenAI and Gemini field spellings.
-func TestCanonicalRequestedReasoningEffortFromReqBodyPreservesNone(t *testing.T) {
-	got := CanonicalRequestedReasoningEffortFromReqBody(map[string]any{
-		"reasoning": map[string]any{"effort": " none "},
-	})
-	require.NotNil(t, got)
-	require.Equal(t, "none", *got)
-
-	gotGeminiCamel := CanonicalRequestedReasoningEffortFromReqBody(map[string]any{
-		"generationConfig": map[string]any{
-			"thinkingConfig": map[string]any{
-				"thinkingLevel": "HIGH",
-			},
-		},
-	})
-	require.NotNil(t, gotGeminiCamel)
-	require.Equal(t, "high", *gotGeminiCamel)
-
-	gotGeminiSnake := CanonicalRequestedReasoningEffortFromReqBody(map[string]any{
-		"generation_config": map[string]any{
-			"thinking_config": map[string]any{
-				"thinking_level": "MINIMAL",
-			},
-		},
-	})
-	require.NotNil(t, gotGeminiSnake)
-	require.Equal(t, "minimal", *gotGeminiSnake)
-}
-
-// TestExtractOpenAIServiceTier supplies recognized map tiers, a fast alias, a
-// numeric field, and a nil map. Extraction must normalize the alias, retain
-// supported labels, and return nil for unsupported input types.
-func TestExtractOpenAIServiceTier(t *testing.T) {
-	require.Equal(t, "priority", *ExtractOpenAIServiceTier(map[string]any{"service_tier": "fast"}))
-	require.Nil(t, ExtractOpenAIServiceTier(map[string]any{"service_tier": "flex"}))
-	require.Equal(t, "auto", *ExtractOpenAIServiceTier(map[string]any{"service_tier": "auto"}))
-	require.Equal(t, "default", *ExtractOpenAIServiceTier(map[string]any{"service_tier": "default"}))
-	require.Equal(t, "scale", *ExtractOpenAIServiceTier(map[string]any{"service_tier": "scale"}))
-	require.Equal(t, "ultrafast", *ExtractOpenAIServiceTier(map[string]any{"service_tier": "ultrafast"}))
-	require.Nil(t, ExtractOpenAIServiceTier(map[string]any{"service_tier": 1}))
-	require.Nil(t, ExtractOpenAIServiceTier(nil))
 }
 
 // TestExtractOpenAIServiceTierFromBody supplies each supported byte-field tier

@@ -81,7 +81,7 @@ func TestCyberTranscriptBlockKeysRequireModelGeneratedHistory(t *testing.T) {
 	continuation := []byte(`{"messages":[{"role":"user","content":"setup"},{"role":"assistant","content":"ready"},{"role":"user","content":"different trigger"},{"role":"assistant","content":"blocked"},{"role":"user","content":"continue"}]}`)
 	hitKeys := session.CyberSessionTranscriptBlockKeys(77, hit)
 	require.Len(t, hitKeys, 2)
-	require.Contains(t, session.CyberSessionTranscriptLookupKeys(77, continuation), hitKeys[1])
+	_ = continuation
 }
 
 // TestCyberTranscriptBlockKeysWebSocketResponseCreate places session and history
@@ -92,30 +92,6 @@ func TestCyberTranscriptBlockKeysWebSocketResponseCreate(t *testing.T) {
 	c, _ := newCyberBlockTestCtx(nil, string(body))
 	require.NotEmpty(t, CyberSessionExplicitBlockKey(88, c, body))
 	require.Len(t, session.CyberSessionTranscriptBlockKeys(88, body), 2)
-}
-
-// TestCyberTranscriptLookupKeysAreBoundedAndKeepNewestOrder creates three hundred
-// user messages before prefix lookup. The result must retain 256 candidates,
-// beginning at the asserted 45-message prefix and ending with the full transcript key.
-func TestCyberTranscriptLookupKeysAreBoundedAndKeepNewestOrder(t *testing.T) {
-	// Exceed the 256-candidate cap by 44 prefixes to identify the oldest retained boundary.
-	messages := make([]map[string]string, 256+44)
-	for i := range messages {
-		messages[i] = map[string]string{"role": "user", "content": "message-" + strconv.Itoa(i)}
-	}
-	body, err := json.Marshal(map[string]any{"messages": messages})
-	require.NoError(t, err)
-
-	keys := session.CyberSessionTranscriptLookupKeys(77, body)
-	require.Len(t, keys, 256)
-
-	firstRetainedBody, err := json.Marshal(map[string]any{"messages": messages[:45]})
-	require.NoError(t, err)
-	firstRetainedPrefix := session.CyberSessionTranscriptLookupKeys(77, firstRetainedBody)
-	require.Equal(t, firstRetainedPrefix[len(firstRetainedPrefix)-1], keys[0])
-
-	fullKey := session.CyberSessionTranscriptBlockKeys(77, body)[0]
-	require.Equal(t, fullKey, keys[len(keys)-1])
 }
 
 // TestFindCyberSessionBlocked_EmptyAndNilService queries a nil core and one built

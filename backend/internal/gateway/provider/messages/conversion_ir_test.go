@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -455,7 +456,7 @@ func TestRuntimeConverted_BedrockPreSemanticExceptionFailover(t *testing.T) {
 // Bedrock models. Claude 4.6 must retain ttl:"1h" on ephemeral markers while
 // older Claude 3.5 routes strip unsupported ttl fields during Bedrock sanitization.
 func TestRuntimeConverted_BedrockForce1hCacheByCapability(t *testing.T) {
-	ctx := gatewayprovider.WithAPIKeyForceClaude1hCache(context.Background(), true)
+	ctx := apikey.WithForceClaude1hCache(context.Background(), true)
 	svc := NewRuntime(Dependencies{}, Options{})
 	provider := buildTestSigV4BedrockProvider("us-east-1")
 
@@ -609,7 +610,7 @@ func TestRuntimeConverted_VertexAndOAuthToolRestoration(t *testing.T) {
 		// Use a Responses custom tool named "session_exec" (which StaticToolNameRewrites
 		// aliases to "cc_ses_exec" on the wire) alongside forced 1h Claude caching to
 		// verify Mimic -> CacheLimit -> InjectAnthropicCacheControlTTL1h and RestoreToolNames + IR ToolMap.
-		ctx := gatewayprovider.WithAPIKeyForceClaude1hCache(context.Background(), true)
+		ctx := apikey.WithForceClaude1hCache(context.Background(), true)
 		reqBody := []byte(`{
 			"model":"claude-sonnet-4-6",
 			"stream":false,

@@ -80,12 +80,6 @@ func DefaultEffortForThinkingEnabled(mappedModel string) *string {
 	return requeststate.DefaultEffortForThinkingEnabled(thinkingRequestOptions(mappedModel))
 }
 
-// DefaultEffortForThinkingEnabledWithResolution returns the display-effort
-// pointer derived from res or mappedModel for enabled thinking requests.
-func DefaultEffortForThinkingEnabledWithResolution(res *modelrules.Resolution, mappedModel string) *string {
-	return requeststate.DefaultEffortForThinkingEnabled(thinkingRequestOptionsForResolution(res, mappedModel))
-}
-
 // ApplyThinkingEnabledFallback retains a supplied effort pointer, including
 // empty text, before examining body thinking state. With no pointer, enabled
 // or adaptive thinking can select the mapped family's display default.
@@ -105,12 +99,6 @@ func ApplyThinkingEnabledFallbackWithResolution(effort *string, body []byte, res
 // false.
 func NormalizeGLMOpenAIReasoningEffort(body []byte, mappedModel string) ([]byte, bool) {
 	return requeststate.NormalizeGLMOpenAIReasoningEffort(body, thinkingRequestOptions(mappedModel))
-}
-
-// NormalizeGLMOpenAIReasoningEffortWithResolution applies GLM OpenAI effort
-// normalization using res and mappedModel so profile references inherit GLM 5.3 rules.
-func NormalizeGLMOpenAIReasoningEffortWithResolution(body []byte, res *modelrules.Resolution, mappedModel string) ([]byte, bool) {
-	return requeststate.NormalizeGLMOpenAIReasoningEffort(body, thinkingRequestOptionsForResolution(res, mappedModel))
 }
 
 // NormalizeChineseLLMThinking converts exact enabled thinking.type to adaptive

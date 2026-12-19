@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
@@ -1764,7 +1765,7 @@ func TestGatewayService_ForceClaude1hCache_ConversionRewritesOAuthMimicOnly(t *t
 					Deferred:  &providercore.DeferredService{},
 				}, nil)
 
-				ctx := gatewayprovider.WithAPIKeyForceClaude1hCache(context.Background(), force1h)
+				ctx := apikey.WithForceClaude1hCache(context.Background(), force1h)
 				recorder := httptest.NewRecorder()
 				c, _ := gin.CreateTestContext(recorder)
 				c.Request = httptest.NewRequestWithContext(ctx, http.MethodPost, proto.path, nil)
@@ -1834,7 +1835,7 @@ func TestGatewayService_ForceClaude1hCache_ConversionRewritesOAuthMimicOnly(t *t
 					Deferred:  &providercore.DeferredService{},
 				}, nil)
 
-				ctx := gatewayprovider.WithAPIKeyForceClaude1hCache(context.Background(), force1h)
+				ctx := apikey.WithForceClaude1hCache(context.Background(), force1h)
 				ctx = requeststate.WithGroup(ctx, group)
 				recorder := httptest.NewRecorder()
 				c, _ := gin.CreateTestContext(recorder)

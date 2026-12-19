@@ -416,31 +416,6 @@ func (s *RuntimeSettings) PublishForwarding(minVersion, maxVersion string, value
 	})
 }
 
-// InvalidateForwarding expires this instance's forwarding snapshot so a later
-// reader queries the store. It forgets future shared work but leaves an already-running
-// refresh able to store its result; the separate version-bounds cache is unaffected.
-func (s *RuntimeSettings) InvalidateForwarding() {
-	// Store an expired zero snapshot to force a later reader through refresh.
-	// Forgetting the key permits new shared work without cancelling callbacks
-	// already reading a prior settings value.
-	s.gatewayForwardingSF.Forget("gateway_forwarding")
-	s.gatewayForwardingCache.Store(&cachedGatewayForwardingSettings{})
-}
-
-// IsIdentityPatchEnabled reads the switch per request and returns true on read failure.
-// A successful read enables it only for the literal "true", including false
-// for an empty value. The caller supplies the request context directly to
-// storage, and this setting is not cached.
-func (s *RuntimeSettings) IsIdentityPatchEnabled(ctx context.Context) bool {
-	value, err := s.settingRepo.GetValue(ctx, SettingKeyEnableIdentityPatch)
-	if err != nil {
-		// A missing or failed read keeps identity patching enabled for this
-		// request, while a successful empty value remains the explicit disabled result.
-		return true
-	}
-	return value == "true"
-}
-
 // GetIdentityPatchPrompt reads the identity patch prompt and returns empty on read failure.
 // A successful read returns the stored text unchanged. It uses the request's
 // context directly and performs a new storage lookup on every call.

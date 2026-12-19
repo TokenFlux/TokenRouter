@@ -4275,7 +4275,7 @@ func abortTeamAPIKeyError(c *gin.Context, err error) bool { return keyhttp.Abort
 // guard. Loaded ordinary keys require GroupID; a composite no-group marker
 // enables the represented exception. The supplied writer produces the protocol
 // response, and rejections attach admission and business-limit markers.
-func RequireGroupAssignment(writeError gatewayhttp.GatewayErrorWriter) gin.HandlerFunc {
+func RequireGroupAssignment(writeError func(c *gin.Context, status int, message string)) gin.HandlerFunc {
 	return gatewayhttp.RequireGroupAssignment(gatewayhttp.GroupAssignmentOptions{Access: func(c *gin.Context) gatewayhttp.GroupAssignmentAccess {
 		key, ok := keyhttp.GetAPIKeyFromContext(c)
 		if !ok || key == nil {

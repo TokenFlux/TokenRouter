@@ -391,17 +391,6 @@ func Gemini(body []byte, model string) (int, error) {
 	return estimated, nil
 }
 
-// ResponsesBytes projects the Responses counting fields from a raw JSON
-// request body via jsontext and returns their local token estimate. Malformed
-// JSON, duplicate object keys, or tokenizer failures return an error.
-func ResponsesBytes(body []byte) (int, error) {
-	payload, err := ProjectCountingPayload(body)
-	if err != nil {
-		return 0, err
-	}
-	return EstimateCountingPayload(payload)
-}
-
 // EstimateCountingPayload sums estimated tokens for instructions, input, raw
 // tool declarations, and raw tool_choice using the model-selected tokenizer
 // codec. Tools and tool_choice retain lossless jsontext representations without

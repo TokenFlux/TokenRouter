@@ -1,13 +1,11 @@
 package httpapi
 
 import (
-	"errors"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
-	coderws "github.com/coder/websocket"
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
@@ -21,15 +19,6 @@ import (
 // policy to select different recovery actions. These scenarios retain
 // diagnostic body and headers while checking that OAuth rate-limit retries
 // receive a deadline and bounded delay, unlike ordinary API Key 429 behavior.
-
-// TestClassifyOpenAIWSReadFallbackReason compares policy-violation,
-// message-too-big and generic read errors. The shared classifier returns their
-// distinct fallback reason labels for pool reconnect diagnostics.
-func TestClassifyOpenAIWSReadFallbackReason(t *testing.T) {
-	require.Equal(t, "policy_violation", gatewayprovider.ClassifyOpenAIWSReadFallbackReason(coderws.CloseError{Code: coderws.StatusPolicyViolation}))
-	require.Equal(t, "message_too_big", gatewayprovider.ClassifyOpenAIWSReadFallbackReason(coderws.CloseError{Code: coderws.StatusMessageTooBig}))
-	require.Equal(t, "read_event", gatewayprovider.ClassifyOpenAIWSReadFallbackReason(errors.New("io")))
-}
 
 // TestShouldForceNewConnOnStoreDisabled compares strict, off and adaptive
 // policies after several read outcomes. Strict always selects a new

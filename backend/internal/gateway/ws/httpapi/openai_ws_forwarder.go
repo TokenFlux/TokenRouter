@@ -22,7 +22,6 @@ import (
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
-	openaiws "github.com/TokenFlux/TokenRouter/internal/upstream/openai/ws"
 )
 
 // openai_ws_forwarder.go resolves WebSocket turn models, transport budgets,
@@ -103,17 +102,6 @@ func resolveOpenAIWSTurnModels(provider *gatewayprovider.ExecutionProvider, hook
 		upstreamModel = routingModel
 	}
 	return routingModel, upstreamModel, nil
-}
-
-// SnapshotOpenAIWSPoolMetrics returns current counters from the shared
-// connection pool. An unavailable pool returns a zero snapshot; this accessor
-// asks Connections for the pool and may trigger its lazy creation.
-func (s *OpenAIWebSocketExecutor) SnapshotOpenAIWSPoolMetrics() openaiws.WSPoolMetricsSnapshot {
-	pool := s.Connections.Pool()
-	if pool == nil {
-		return openaiws.WSPoolMetricsSnapshot{}
-	}
-	return pool.SnapshotMetrics()
 }
 
 // OpenAIHTTPResponseStickyTTL returns response-ID affinity lifetime for the

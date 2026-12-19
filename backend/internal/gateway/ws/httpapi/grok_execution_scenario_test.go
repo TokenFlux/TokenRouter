@@ -211,10 +211,12 @@ func TestGrokCountTokensUsesCanonicalModel(t *testing.T) {
 			},
 		},
 	}
-	prepared, err := gatewayprovider.PrepareAnthropicInputTokens(
+	prepared, err := gatewayprovider.PrepareAnthropicInputTokensWithAttributes(
+		t.Context(),
 		[]byte(`{"model":"claude-sonnet-4-5","messages":[{"role":"user","content":"hello"}]}`),
 		provider,
 		"",
+		nil,
 	)
 	require.NoError(t, err)
 	require.Equal(t, "grok-latest", prepared.BillingModel)

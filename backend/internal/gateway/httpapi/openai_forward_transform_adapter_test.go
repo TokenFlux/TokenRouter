@@ -101,7 +101,7 @@ func TestApplyCodexOAuthTransform_ReservedPythonNameIsOAuthOnly(t *testing.T) {
 		"tools": []any{map[string]any{"type": "function", "name": "PYTHON"}},
 	}
 
-	result := gatewayprovider.ApplyCodexOAuthTransform(reqBody, true, false)
+	result := gatewayprovider.ApplyCodexOAuthTransformWithOptions(reqBody, openai.CodexOAuthTransformOptions{IsCodexCLI: true})
 	require.NoError(t, result.Error)
 	require.Equal(t, "PYTHON", result.ToolNameReverse[openai.CodexPythonToolAlias])
 	tools, ok := reqBody["tools"].([]any)
@@ -145,7 +145,7 @@ func TestAliasOpenAIOAuthReservedToolNames_PromptCompatibilityRunsFirst(t *testi
 	body := []byte(`{"model":"gpt-5.5","prompt":[{"type":"function_call","name":"python","call_id":"fc_1"}],"functions":[{"name":"python"}],"function_call":{"name":"python"},"sequence":900719925474099312345}`)
 	reqBody, err := requeststate.DecodeOpenAIRequestBody(body)
 	require.NoError(t, err)
-	result := gatewayprovider.ApplyCodexOAuthTransform(reqBody, true, false)
+	result := gatewayprovider.ApplyCodexOAuthTransformWithOptions(reqBody, openai.CodexOAuthTransformOptions{IsCodexCLI: true})
 	require.NoError(t, result.Error)
 	input, ok := reqBody["input"].([]any)
 	require.True(t, ok)
@@ -371,7 +371,7 @@ func TestApplyCodexOAuthTransform_PreservesLiteNamespaceToolChoice(t *testing.T)
 		"tool_choice": map[string]any{"type": "namespace", "name": "collaboration"},
 	}
 
-	gatewayprovider.ApplyCodexOAuthTransform(reqBody, true, false)
+	gatewayprovider.ApplyCodexOAuthTransformWithOptions(reqBody, openai.CodexOAuthTransformOptions{IsCodexCLI: true})
 
 	require.Equal(t, map[string]any{"type": "namespace", "name": "collaboration"}, reqBody["tool_choice"])
 }

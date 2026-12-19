@@ -237,14 +237,6 @@ func (c *clientFrameConn) Close() error {
 	return nil
 }
 
-// NewPolicyFrames wraps synchronous inbound and outbound filters around inner
-// for relay adapters. Callers provide closeError when inbound filtering can
-// block; the wrapper retains supplied connection and callback references for
-// its lifetime.
-func NewPolicyFrames(inner FrameConn, filter func(int, []byte) ([]byte, *PolicyBlocked, error), writeFilter func(int, []byte) ([]byte, error), onBlock func(*PolicyBlocked), closeError func(int, string, error) error, closedError error) FrameConn {
-	return &policyFrameConn{inner: inner, filter: filter, writeFilter: writeFilter, onBlock: onBlock, closeError: closeError, closedError: closedError}
-}
-
 // MarkStarted clears the required atomic Waiting flag when a turn is accepted.
 // The lifecycle caller serializes this change with terminal delivery so idle
 // reads do not start counting active generation time.

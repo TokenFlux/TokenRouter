@@ -185,7 +185,7 @@ func TestOpenAIGatewayService_ForwardCountTokensAsAnthropic_OAuthFallsBackWhenPl
 		},
 	}
 
-	prepared, err := gatewayprovider.PrepareAnthropicInputTokens(body, provider, "gpt-5.4")
+	prepared, err := gatewayprovider.PrepareAnthropicInputTokensWithAttributes(context.Background(), body, provider, "gpt-5.4", nil)
 	require.NoError(t, err)
 	expectedEstimate, err := tokenestimate.Responses(prepared.Request)
 	require.NoError(t, err)
@@ -313,7 +313,7 @@ func TestEstimateOpenAIInputTokens_CompareWithOpenAIAPI(t *testing.T) {
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			prepared, err := gatewayprovider.PrepareAnthropicInputTokens(tc.anthropicBody, provider, tc.defaultOpenAIModel)
+			prepared, err := gatewayprovider.PrepareAnthropicInputTokensWithAttributes(context.Background(), tc.anthropicBody, provider, tc.defaultOpenAIModel, nil)
 			require.NoError(t, err)
 
 			estimated, err := tokenestimate.Responses(prepared.Request)

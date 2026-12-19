@@ -24,29 +24,13 @@ func TestIsClaudeCodeClient_Context(t *testing.T) {
 	require.False(t, IsClaudeCodeClient(ctx))
 }
 
-// TestSetGetClaudeCodeVersion reads a missing version and then stores a
-// supplied version string. The getter must return empty initially and the exact
-// captured spelling after derivation.
-func TestSetGetClaudeCodeVersion(t *testing.T) {
-	ctx := context.Background()
-	require.Equal(t, "", GetClaudeCodeVersion(ctx), "empty context should return empty string")
-
-	ctx = SetClaudeCodeVersion(ctx, "2.1.63")
-	require.Equal(t, "2.1.63", GetClaudeCodeVersion(ctx))
-}
-
-// TestRequestMetadataWriteAndRead_NoBridge records probe, thinking, sticky,
-// retry and switch observations through context helpers. Each reader must
-// return the matching value and true presence from the stored snapshot.
+// TestRequestMetadataWriteAndRead_NoBridge records thinking and sticky
+// observations through context helpers. Each reader must return the matching
+// value and true presence from the stored snapshot.
 func TestRequestMetadataWriteAndRead_NoBridge(t *testing.T) {
-	ctx := WithIsMaxTokensOneHaikuRequest(context.Background(), true)
-	ctx = WithThinkingEnabled(ctx, true)
+	ctx := WithThinkingEnabled(context.Background(), true)
 	ctx = WithPrefetchedStickySession(ctx, 123, 456)
-	ctx = WithProviderSwitchCount(ctx, 2)
-	value, present := IsMaxTokensOneHaikuRequestFromContext(ctx)
-	require.True(t, value)
-	require.True(t, present)
-	value, present = ThinkingEnabledFromContext(ctx)
+	value, present := ThinkingEnabledFromContext(ctx)
 	require.True(t, value)
 	require.True(t, present)
 	id, present := PrefetchedStickyProviderIDFromContext(ctx)
@@ -54,9 +38,6 @@ func TestRequestMetadataWriteAndRead_NoBridge(t *testing.T) {
 	require.True(t, present)
 	id, present = PrefetchedStickyGroupIDFromContext(ctx)
 	require.Equal(t, int64(456), id)
-	require.True(t, present)
-	count, present := ProviderSwitchCountFromContext(ctx)
-	require.Equal(t, 2, count)
 	require.True(t, present)
 }
 
@@ -82,17 +63,13 @@ func TestExecutionHintsSnapshotIsolation(t *testing.T) {
 }
 
 // TestExecutionHintsMissingAndExplicitZero compares absent evidence with stored
-// zero switch/sticky identifiers and nil contexts. Presence must survive
-// explicit zero, while unsupported nil derivation remains nil.
+// zero sticky identifiers and nil contexts. Presence must survive explicit
+// zero, while unsupported nil derivation remains nil.
 func TestExecutionHintsMissingAndExplicitZero(t *testing.T) {
 	value, present := ThinkingEnabledFromContext(context.Background())
 	require.False(t, value)
 	require.False(t, present)
-	ctx := WithProviderSwitchCount(context.Background(), 0)
-	count, present := ProviderSwitchCountFromContext(ctx)
-	require.Zero(t, count)
-	require.True(t, present)
-	ctx = WithPrefetchedStickySession(ctx, 0, 0)
+	ctx := WithPrefetchedStickySession(context.Background(), 0, 0)
 	id, present := PrefetchedStickyGroupIDFromContext(ctx)
 	require.Zero(t, id)
 	require.True(t, present)

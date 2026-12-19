@@ -178,7 +178,7 @@ func TestCountingPayloadAndResponsesBytes_LosslessProjectionAndExactParity(t *te
 
 	for _, tc := range rawSamples {
 		t.Run(tc.name, func(t *testing.T) {
-			gotIR, err := ResponsesBytes([]byte(tc.body))
+			gotIR, err := responsesBytesForTest([]byte(tc.body))
 			require.NoError(t, err)
 			require.Equal(t, tc.want, gotIR)
 
@@ -212,7 +212,7 @@ func TestCountingPayloadAndResponsesBytes_LosslessProjectionAndExactParity(t *te
 
 	t.Run("tolerates_invalid_utf8_and_rejects_duplicate_keys", func(t *testing.T) {
 		invalidUTF8 := append([]byte(`{"model":"gpt-5","input":"prefix `), 0xff, '"', '}')
-		cnt, err := ResponsesBytes(invalidUTF8)
+		cnt, err := responsesBytesForTest(invalidUTF8)
 		require.NoError(t, err)
 		require.Positive(t, cnt)
 
@@ -275,13 +275,13 @@ func TestAnthropicAndResponsesBytes_CorpusValidation(t *testing.T) {
 
 		for _, f := range allFixtures {
 			t.Run(f.Path, func(t *testing.T) {
-				gotIR, err := ResponsesBytes(f.Data)
+				gotIR, err := responsesBytesForTest(f.Data)
 				require.NoError(t, err)
 				require.GreaterOrEqual(t, gotIR, 0)
 
 				compactedInput, err := compactCountingRawValue(f.Data)
 				require.NoError(t, err)
-				gotIRCompacted, err := ResponsesBytes(compactedInput)
+				gotIRCompacted, err := responsesBytesForTest(compactedInput)
 				require.NoError(t, err)
 				require.Equal(t, gotIRCompacted, gotIR, "ResponsesBytes must be invariant to insignificant JSON whitespace on %s", f.Path)
 
@@ -548,7 +548,7 @@ func TestAudioContextDuration(t *testing.T) {
 	estimate := func(minutes int) int {
 		// Two bytes per sample expand to four base64 characters per three bytes.
 		data := strings.Repeat("A", minutes*16000*2*60/3*4)
-		n, err := ResponsesBytes([]byte(`{"model":"gpt-6.3-astra","input":[{"role":"user","content":[{"type":"input_audio","audio_url":"data:audio/pcm;base64,` + data + `","format":{"type":"audio/pcm","sample_rate":16000}}]}]}`))
+		n, err := responsesBytesForTest([]byte(`{"model":"gpt-6.3-astra","input":[{"role":"user","content":[{"type":"input_audio","audio_url":"data:audio/pcm;base64,` + data + `","format":{"type":"audio/pcm","sample_rate":16000}}]}]}`))
 		require.NoError(t, err)
 		return n
 	}
@@ -562,11 +562,11 @@ func TestAudioInToolResults(t *testing.T) {
 	// Mono PCM at 8000 Hz uses 16000 bytes per second.
 	data := strings.Repeat("abcd", 5333) + "AA=="
 	audio := `{"type":"input_audio","format":{"type":"audio/pcm","sample_rate":8000},"audio_url":"data:audio/pcm;base64,` + data + `"}`
-	userCount, err := ResponsesBytes([]byte(`{"model":"gpt-6.3-astra","input":[{"role":"user","content":[` + audio + `]}]}`))
+	userCount, err := responsesBytesForTest([]byte(`{"model":"gpt-6.3-astra","input":[{"role":"user","content":[` + audio + `]}]}`))
 	require.NoError(t, err)
 	for _, kind := range []string{"function_call_output", "custom_tool_call_output"} {
 		count := func(parts string) int {
-			n, err := ResponsesBytes([]byte(`{"model":"gpt-6.3-astra","input":[{"type":"` + kind + `","call_id":"call_one","output":[` + parts + `]}]}`))
+			n, err := responsesBytesForTest([]byte(`{"model":"gpt-6.3-astra","input":[{"type":"` + kind + `","call_id":"call_one","output":[` + parts + `]}]}`))
 			require.NoError(t, err)
 			return n
 		}
@@ -583,4 +583,12 @@ func TestAudioInToolResults(t *testing.T) {
 		largeImg := count(`{"type":"input_image","image_url":"data:image/png;base64,` + strings.Repeat("abcd", 4096) + `"}`)
 		require.Equal(t, smallImg, largeImg)
 	}
+}
+
+func responsesBytesForTest(body []byte) (int, error) {
+	payload, err := ProjectCountingPayload(body)
+	if err != nil {
+		return 0, err
+	}
+	return EstimateCountingPayload(payload)
 }

@@ -40,25 +40,6 @@ func TestResolveThinkingProtocol(t *testing.T) {
 	}
 }
 
-// TestThinkingProtocolGuards compares strict Anthropic prefiltering with
-// passback and unknown model families. Strict prefiltering activates, passback
-// prefiltering and signature repair stay disabled, and unknown-model retry
-// filtering stays disabled.
-func TestThinkingProtocolGuards(t *testing.T) {
-	if !ShouldPreFilterThinkingBlocks("claude-sonnet-4-5") {
-		t.Fatal("Anthropic strict 模型应执行预过滤")
-	}
-	if ShouldPreFilterThinkingBlocks("deepseek-v4-pro") {
-		t.Fatal("passback-required 上游不应执行预过滤")
-	}
-	if ShouldRectifyThinkingSignatureError("kimi-k2.6") {
-		t.Fatal("passback-required 上游不应执行签名整流 retry")
-	}
-	if ShouldApplyRetryFilters("gpt-5.5") {
-		t.Fatal("unknown 上游不应执行 retry 变形")
-	}
-}
-
 // TestThinkingProtocolForResolutionHonorsReferenceModels resolves custom relay
 // aliases whose resolved execution rules or attribute models point to strict
 // Anthropic or passback-required families. Signature guards must follow the
@@ -70,9 +51,6 @@ func TestThinkingProtocolForResolutionHonorsReferenceModels(t *testing.T) {
 	}
 	if got := ThinkingProtocolForResolution(claudeRef, "relay-claude"); got != ThinkingProtocolAnthropicStrict {
 		t.Fatalf("ThinkingProtocolForResolution(claudeRef) = %v, want %v", got, ThinkingProtocolAnthropicStrict)
-	}
-	if !ShouldPreFilterThinkingBlocksForResolution(claudeRef, "relay-claude") {
-		t.Fatal("strict reference resolution should pre-filter unsigned thinking blocks")
 	}
 	if !ShouldRectifyThinkingSignatureErrorForResolution(claudeRef, "relay-claude") {
 		t.Fatal("strict reference resolution should allow signature rectification retry")
@@ -90,9 +68,6 @@ func TestThinkingProtocolForResolutionHonorsReferenceModels(t *testing.T) {
 	}
 	if got := ThinkingProtocolForResolution(passbackRef, "relay-ds"); got != ThinkingProtocolPassbackRequired {
 		t.Fatalf("ThinkingProtocolForResolution(passbackRef) = %v, want %v", got, ThinkingProtocolPassbackRequired)
-	}
-	if ShouldPreFilterThinkingBlocksForResolution(passbackRef, "relay-ds") {
-		t.Fatal("passback reference resolution must not pre-filter thinking blocks")
 	}
 	if ShouldRectifyThinkingSignatureErrorForResolution(passbackRef, "relay-ds") {
 		t.Fatal("passback reference resolution must not rectify thinking signatures")

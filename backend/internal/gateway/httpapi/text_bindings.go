@@ -242,12 +242,6 @@ func (p textHTTPBackend) ExplicitImageIntent(path, model string, body []byte) bo
 	return gatewayprovider.ImageIntent().IsExplicitImageGenerationIntent(path, model, body)
 }
 
-// ImageContext derives a context carrying the admitted Responses image-intent
-// marker.
-func (p textHTTPBackend) ImageContext(ctx context.Context) context.Context {
-	return requeststate.WithOpenAIImageGenerationIntent(ctx)
-}
-
 // AllowsImages evaluates Responses image permission from a copied admitted key
 // group. Callers supply a nonnil key, because this binding dereferences the
 // copy; the routing helper owns group inheritance and default behavior.

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	billingcore "github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -31,10 +32,10 @@ func TestAPIKeyForceClaude1hCacheContextHelpers(t *testing.T) {
 	require.False(t, APIKeyForceClaude1hCache(nilCtx))
 	require.False(t, APIKeyForceClaude1hCache(context.Background()))
 
-	enabledFromNil := WithAPIKeyForceClaude1hCache(nilCtx, true)
+	enabledFromNil := apikey.WithForceClaude1hCache(context.Background(), true)
 	require.True(t, APIKeyForceClaude1hCache(enabledFromNil))
 
-	disabled := WithAPIKeyForceClaude1hCache(enabledFromNil, false)
+	disabled := apikey.WithForceClaude1hCache(enabledFromNil, false)
 	require.True(t, APIKeyForceClaude1hCache(enabledFromNil))
 	require.False(t, APIKeyForceClaude1hCache(disabled))
 }
@@ -54,7 +55,7 @@ func TestIsClaudeCachePolicyEligible(t *testing.T) {
 		}
 	}
 
-	require.False(t, IsClaudeCachePolicyEligible(nil, "claude-sonnet-4-6"))
+	require.False(t, IsClaudeCachePolicyEligibleWithResolution(context.Background(), nil, nil, "claude-sonnet-4-6"))
 
 	tests := []struct {
 		name         string   // cache eligibility scenario label
@@ -86,7 +87,7 @@ func TestIsClaudeCachePolicyEligible(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := IsClaudeCachePolicyEligible(newTarget(tt.platform, tt.providerType), tt.models...)
+			got := IsClaudeCachePolicyEligibleWithResolution(context.Background(), newTarget(tt.platform, tt.providerType), nil, tt.models...)
 			require.Equal(t, tt.want, got)
 		})
 	}
@@ -112,7 +113,7 @@ func TestResolveAnthropicCacheTTLAction_GroupPrecedence(t *testing.T) {
 			Hydrated:                true,
 			AnthropicCacheTTLPolicy: groupTTL,
 		})
-		return WithAPIKeyForceClaude1hCache(ctx, key1h)
+		return apikey.WithForceClaude1hCache(ctx, key1h)
 	}
 
 	require.Equal(t, "", ResolveAnthropicCacheTTLAction(makeCtx(routing.GroupAnthropicCacheTTLPolicyFollowRequest, false), target, "claude-sonnet-4-6"))
@@ -148,7 +149,7 @@ func TestApplyAnthropicCachePolicy_Matrix(t *testing.T) {
 			AnthropicCacheBreakpointMode:   bpMode,
 			AnthropicCacheTTLPolicy:        ttlPolicy,
 		})
-		return WithAPIKeyForceClaude1hCache(ctx, key1h)
+		return apikey.WithForceClaude1hCache(ctx, key1h)
 	}
 
 	t.Run("converted_only explicit skips native and injects converted", func(t *testing.T) {

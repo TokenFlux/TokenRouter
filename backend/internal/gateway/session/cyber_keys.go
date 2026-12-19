@@ -46,13 +46,6 @@ func CyberSessionTranscriptBlockKeys(apiKeyID int64, body []byte) []string {
 	return keys
 }
 
-// CyberSessionTranscriptLookupKeys returns cumulative transcript prefixes in
-// oldest-to-newest retained order. The list keeps at most 256 newest prefixes;
-// CyberBlocks uses the internal truncation flag to reject overflow in an active scope.
-func CyberSessionTranscriptLookupKeys(apiKeyID int64, body []byte) []string {
-	return deriveOpenAICyberTranscriptBlockKeys(apiKeyID, body).lookupKeys
-}
-
 // CyberSessionScopeKey hashes an API Key, trimmed IP, and normalized User-Agent
 // into a source scope. Nonpositive API Key IDs return empty. User-Agent
 // normalization removes supported version noise, allowing the same client product

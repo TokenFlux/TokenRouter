@@ -17,16 +17,16 @@ func TestHealthHintsPreserveAttemptAndExplicitInputs(t *testing.T) {
 		ctx context.Context /* context supplied to health helpers */
 	}{{ctx: nil}}
 	for _, item := range cases {
-		require.Nil(t, WithHealthModel(item.ctx, nil))
 		require.Empty(t, HealthModel(item.ctx, nil))
 	}
 	parent := WithThinkingEnabled(context.Background(), false)
-	child := WithHealthModel(parent, []string{" upstream-a ", "ignored"})
+	hints := ExecutionHintsFromContext(parent)
+	hints.HealthModel = "upstream-a"
+	child := WithExecutionHints(parent, hints)
 	require.Empty(t, HealthModel(parent, nil))
 	require.Equal(t, "upstream-a", HealthModel(child, nil))
 	require.Equal(t, "explicit", HealthModel(child, []string{" explicit "}))
 	require.Equal(t, "upstream-a", HealthModel(child, []string{" ", "ignored"}))
-	require.Equal(t, "upstream-a", HealthModel(WithHealthModel(child, nil), nil))
 	require.Nil(t, HealthThinking(context.Background()))
 	value := HealthThinking(child)
 	require.NotNil(t, value)
