@@ -171,8 +171,8 @@ import {
   type PendingOAuthSendVerifyCodeResponse,
   sendPendingOAuthVerifyCode,
   sendVerifyCode,
+  submitPendingOAuthCreateAccount,
 } from '@/api/auth'
-import { apiClient } from '@/api/client'
 import { buildAuthErrorMessage } from '@/utils/authError'
 import { extractApiErrorCode } from '@/utils/apiError'
 import {
@@ -884,11 +884,7 @@ async function handleVerify(): Promise<void> {
         payload.adopt_avatar = pendingAdoptionDecision.value.adoptAvatar
       }
 
-      const { data } = await apiClient.post<PendingOAuthCreateAccountResponse>(
-        '/auth/oauth/pending/create-account',
-        payload,
-        { skipAuthRefresh: true },
-      )
+      const data = await submitPendingOAuthCreateAccount<PendingOAuthCreateAccountResponse>(payload)
       // Account creation can still require binding. Retain the returned
       // continuation before navigation and leave token installation for a later
       // authenticated response.

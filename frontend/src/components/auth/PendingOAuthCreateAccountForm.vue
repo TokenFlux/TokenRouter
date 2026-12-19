@@ -117,6 +117,7 @@ import { useI18n } from 'vue-i18n'
 import TurnstileWidget from '@/components/auth/CaptchaChallenge.vue'
 import { getPublicSettings, sendPendingOAuthVerifyCode } from '@/api/auth'
 import { useAppStore } from '@/stores'
+import { extractApiErrorMessage } from '@/utils/apiError'
 
 // PendingOAuthCreateAccountForm.vue collects credentials, invitation information,
 // and verification proof for an unfinished OAuth account creation. The parent
@@ -310,23 +311,6 @@ function startCountdown(seconds: number) {
   }, 1000)
 }
 
-// getRequestErrorMessage selects server detail, server message, or the error
-// message in that order. It returns the caller fallback when those fields are
-// empty, keeping endpoint-specific text available to toast callers.
-function getRequestErrorMessage(error: unknown, fallback: string): string {
-  const err = error as {
-    message?: string // reported failure message
-
-    response?: {
-      data?: {
-        detail?: string // server detailed failure message
-        message?: string // reported failure message
-      } // HTTP response payload
-    } // optional HTTP error response
-  }
-  return err.response?.data?.detail || err.response?.data?.message || err.message || fallback
-}
-
 // resetTurnstile clears both local proof fields and resets the challenge widget.
 // Call it after a consumed request or a server submission error so later actions
 // cannot reuse that proof.
@@ -412,7 +396,7 @@ async function handleSendCode() {
     sendCodeSuccess.value = true
     startCountdown(response.countdown)
   } catch (error: unknown) {
-    sendCodeError.value = getRequestErrorMessage(error, t('auth.sendCodeFailed'))
+    sendCodeError.value = extractApiErrorMessage(error, t('auth.sendCodeFailed'))
   } finally {
     // A submitted request or reported server error can consume this proof. Reset
     // the widget and local values before the user retries the action.

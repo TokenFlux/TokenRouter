@@ -79,6 +79,7 @@ vi.mock('@/api/client', () => ({
     // mock.
     post: (...args: any[]) => apiClientPost(...args),
   },
+  buildApiUrl: (path: string) => `/api/v1${path.startsWith('/') ? path : `/${path}`}`,
 }))
 
 vi.mock('@/api/auth', async () => {

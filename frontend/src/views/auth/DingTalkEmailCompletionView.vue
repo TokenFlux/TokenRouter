@@ -30,10 +30,11 @@ import { AuthLayout } from '@/components/layout'
 import PendingOAuthCreateAccountForm, {
   type PendingOAuthCreateAccountPayload,
 } from '@/components/auth/PendingOAuthCreateAccountForm.vue'
-import { apiClient } from '@/api/client'
 import { useAuthStore, useAppStore } from '@/stores'
-import { persistOAuthTokenContext, type PendingOAuthExchangeResponse } from '@/api/auth'
+import { persistOAuthTokenContext, submitPendingOAuthCreateAccount } from '@/api/auth'
+import { extractApiErrorMessage } from '@/utils/apiError'
 import { clearAllAffiliateCodes } from '@/utils/oauthAffiliate'
+import { sanitizeRedirectPath } from '@/utils/redirect'
 
 // DingTalkEmailCompletionView.vue collects the email and password needed to finish
 // a DingTalk signup. The shared form owns verification and captcha acquisition,
@@ -65,36 +66,6 @@ const accountActionError = ref('') // account-action failure toast source
 
 const initialEmail = (route.query.email as string | undefined) || '' // route-provided creation email suggestion
 
-// sanitizeRedirectPath accepts an application-relative destination for callback
-// navigation. Missing values, protocol-relative addresses, protocol separators,
-// and line breaks select /dashboard so callers can use the result as a local
-// continuation.
-function sanitizeRedirectPath(path: string | null | undefined): string {
-  if (!path) return '/dashboard'
-  if (!path.startsWith('/')) return '/dashboard'
-  if (path.startsWith('//')) return '/dashboard'
-  if (path.includes('://')) return '/dashboard'
-  if (path.includes('\n') || path.includes('\r')) return '/dashboard'
-  return path
-}
-
-// getRequestErrorMessage selects server detail, server message, or the error
-// message in that order. It returns the caller fallback when those fields are
-// empty, keeping endpoint-specific text available to toast callers.
-function getRequestErrorMessage(error: unknown, fallback: string): string {
-  const err = error as {
-    message?: string // reported failure message
-
-    response?: {
-      data?: {
-        detail?: string // server detailed failure message
-        message?: string // reported failure message
-      } // HTTP response payload
-    } // optional HTTP error response
-  }
-  return err.response?.data?.detail || err.response?.data?.message || err.message || fallback
-}
-
 // handleCreateAccount submits the email-completion draft and resolves its returned
 // account state. A token response persists refresh context before installing the
 // access token and completing navigation. An existing-account choice reopens
@@ -108,31 +79,19 @@ async function handleCreateAccount(payload: PendingOAuthCreateAccountPayload) {
 
   isSubmitting.value = true
   try {
-    const { data } = await apiClient.post<
-      PendingOAuthExchangeResponse & {
-        step?: string // server continuation step
-
-        redirect?: string // post-authentication destination path
-
-        existing_account_bindable?: boolean // existing-account binding availability
-      }
-    >(
-      '/auth/oauth/pending/create-account',
-      {
-        email: payload.email,
-        password: payload.password,
-        verify_code: payload.verifyCode || undefined,
-        ...(payload.turnstileToken ? { turnstile_token: payload.turnstileToken } : {}),
-        ...(payload.tencentCaptchaTicket
-          ? {
-              tencent_captcha_ticket: payload.tencentCaptchaTicket,
-              tencent_captcha_randstr: payload.tencentCaptchaRandstr,
-            }
-          : {}),
-        invitation_code: payload.invitationCode || undefined,
-      },
-      { skipAuthRefresh: true },
-    )
+    const data = await submitPendingOAuthCreateAccount({
+      email: payload.email,
+      password: payload.password,
+      verify_code: payload.verifyCode || undefined,
+      ...(payload.turnstileToken ? { turnstile_token: payload.turnstileToken } : {}),
+      ...(payload.tencentCaptchaTicket
+        ? {
+            tencent_captcha_ticket: payload.tencentCaptchaTicket,
+            tencent_captcha_randstr: payload.tencentCaptchaRandstr,
+          }
+        : {}),
+      invitation_code: payload.invitationCode || undefined,
+    })
 
     const redirect = sanitizeRedirectPath(
       data.redirect || (route.query.redirect as string | undefined),
@@ -177,7 +136,7 @@ async function handleCreateAccount(payload: PendingOAuthCreateAccountPayload) {
       navigateToBindLogin(payload.email)
       return
     }
-    accountActionError.value = getRequestErrorMessage(e, t('auth.loginFailed'))
+    accountActionError.value = extractApiErrorMessage(e, t('auth.loginFailed'))
   } finally {
     isSubmitting.value = false
   }

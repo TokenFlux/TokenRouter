@@ -8,6 +8,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { exchangeGoogleOneTap, persistOAuthTokenContext } from '@/api/auth'
 import { useAppStore, useAuthStore } from '@/stores'
+import { sanitizeRedirectPath } from '@/utils/redirect'
 import {
   cancelGoogleOneTap,
   isGoogleOneTapOriginSupported,
@@ -68,22 +69,6 @@ const canPrompt = computed(
     !authStore.isAuthenticated &&
     isGoogleOneTapOriginSupported(),
 ) // current Google prompt eligibility
-
-// sanitizeRedirectPath accepts only a scalar application-relative redirect for One
-// Tap completion. Non-string values, protocol-relative addresses, protocol
-// separators, and line breaks use /dashboard so query arrays cannot become
-// navigation destinations.
-function sanitizeRedirectPath(value: unknown): string {
-  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) {
-    return '/dashboard'
-  }
-  // Reject embedded protocols and line breaks before returning the local
-  // destination, keeping malformed callback values away from navigation.
-  if (value.includes('://') || value.includes('\n') || value.includes('\r')) {
-    return '/dashboard'
-  }
-  return value
-}
 
 // routeQueryValue trims a scalar query value or the first array element.
 // Non-string values become empty, allowing optional promotion parameters to be

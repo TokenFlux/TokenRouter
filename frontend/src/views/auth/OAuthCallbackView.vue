@@ -147,17 +147,24 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { useClipboard } from '@/composables/useClipboard'
 import { useAppStore, useAuthStore } from '@/stores'
-import { apiClient, buildApiUrl } from '@/api/client'
+import { buildApiUrl } from '@/api/client'
 import {
+  completeProviderOAuthRegistration,
   exchangePendingOAuthCompletion,
   persistOAuthTokenContext,
   type OAuthTokenResponse,
 } from '@/api/auth'
+import { extractApiErrorMessage } from '@/utils/apiError'
 import {
   clearAllAffiliateCodes,
   loadOAuthAffiliateCode,
   oauthAffiliatePayload,
 } from '@/utils/oauthAffiliate'
+import { sanitizeRedirectPath } from '@/utils/redirect'
+import {
+  parseOAuthFragmentParams as parseFragmentParams,
+  readOAuthFragmentTokenResponse as readTokenResponse,
+} from './oauthFragment'
 
 // OAuthCallbackView.vue handles email-provider authentication and displays generic
 // callback values for manual consumers. The email-provider route can forward code
@@ -242,48 +249,6 @@ const canSubmitRegistration = computed(() => {
   if (invitationRequired.value && !invitationCode.value.trim()) return false
   return true
 }) // email-provider form readiness gate
-
-// parseFragmentParams reads callback parameters from the current browser fragment.
-// It removes the leading hash marker and returns an empty parameter collection
-// when no browser location is available.
-function parseFragmentParams(): URLSearchParams {
-  const raw = typeof window !== 'undefined' ? window.location.hash : ''
-  const hash = raw.startsWith('#') ? raw.slice(1) : raw
-  return new URLSearchParams(hash)
-}
-
-// readTokenResponse reconstructs a token response from legacy callback fragment
-// fields. A missing access token returns null; optional refresh and token-type
-// fields are trimmed, and expiry is included only when it parses as a positive
-// finite integer.
-function readTokenResponse(params: URLSearchParams): OAuthTokenResponse | null {
-  const accessToken = params.get('access_token')?.trim() || ''
-  if (!accessToken) return null
-
-  const response: OAuthTokenResponse = { access_token: accessToken }
-  const refreshToken = params.get('refresh_token')?.trim() || ''
-  if (refreshToken) response.refresh_token = refreshToken
-  // Legacy expiry arrives as text. Accept a finite positive integer before adding
-  // it to the typed token response used for session expiry.
-  const expiresIn = Number.parseInt(params.get('expires_in')?.trim() || '', 10)
-  if (Number.isFinite(expiresIn) && expiresIn > 0) response.expires_in = expiresIn
-  const tokenType = params.get('token_type')?.trim() || ''
-  if (tokenType) response.token_type = tokenType
-  return response
-}
-
-// sanitizeRedirectPath accepts an application-relative destination for callback
-// navigation. Missing values, protocol-relative addresses, protocol separators,
-// and line breaks select /dashboard so callers can use the result as a local
-// continuation.
-function sanitizeRedirectPath(path: string | null | undefined): string {
-  if (!path) return '/dashboard'
-  if (!path.startsWith('/')) return '/dashboard'
-  if (path.startsWith('//')) return '/dashboard'
-  if (path.includes('://')) return '/dashboard'
-  if (path.includes('\n') || path.includes('\r')) return '/dashboard'
-  return path
-}
 
 // readPendingEmailOAuthProvider restores the session marker for GitHub or Google
 // login. Other stored values and environments without window return null, so
@@ -381,16 +346,7 @@ async function resumePendingEmailOAuth() {
     appStore.showError(completion.error || t('auth.loginFailed'))
     invalidCallback.value = true
   } catch (e: unknown) {
-    const err = e as {
-      message?: string // reported failure message
-      response?: {
-        data?: {
-          message?: string // reported failure message
-        } // HTTP response payload
-      } // optional HTTP error response
-    }
-    const message = err.response?.data?.message || err.message || t('auth.loginFailed')
-    appStore.showError(message)
+    appStore.showError(extractApiErrorMessage(e, t('auth.loginFailed')))
     invalidCallback.value = true
   } finally {
     if (!needsRegistrationCompletion.value) {
@@ -434,23 +390,13 @@ async function handleSubmitRegistration() {
     if (invitationRequired.value) {
       payload.invitation_code = code
     }
-    const { data } = await apiClient.post<OAuthTokenResponse>(
-      `/auth/oauth/${pendingProvider.value}/complete-registration`,
+    const data = await completeProviderOAuthRegistration<OAuthTokenResponse>(
+      pendingProvider.value,
       payload,
-      { skipAuthRefresh: true },
     )
     await finalizeTokenResponse(data, redirectTo.value)
   } catch (e: unknown) {
-    const err = e as {
-      message?: string // reported failure message
-      response?: {
-        data?: {
-          message?: string // reported failure message
-        } // HTTP response payload
-      } // optional HTTP error response
-    }
-    registrationError.value =
-      err.response?.data?.message || err.message || t('auth.oidc.completeRegistrationFailed')
+    registrationError.value = extractApiErrorMessage(e, t('auth.oidc.completeRegistrationFailed'))
   } finally {
     isSubmitting.value = false
   }
