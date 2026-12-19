@@ -49,7 +49,7 @@ func TestExchangePATPostsSignedCenterRequest(t *testing.T) {
 		MachineID:    "machine-1",
 		MachineToken: "machine-token",
 		MachineType:  "5",
-	}, server.URL, nil)
+	}, server.URL, server.Client().Do)
 	if err != nil {
 		t.Fatalf("ExchangePAT: %v", err)
 	}
@@ -149,7 +149,7 @@ func TestRefreshSessionPostsRefreshPayload(t *testing.T) {
 		MachineID:    "machine-1",
 		MachineToken: "machine-token",
 		MachineType:  "5",
-	}, server.URL, nil)
+	}, server.URL, server.Client().Do)
 	if err != nil {
 		t.Fatalf("RefreshSession: %v", err)
 	}
@@ -257,5 +257,30 @@ func TestRefreshSessionContextPropagatesCanceledContextToDoer(t *testing.T) {
 	}
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("RefreshSessionContext error = %v, want context.Canceled", err)
+	}
+}
+
+// TestExchangePATContextRejectsNilDoer ensures Center auth helpers fail closed
+// rather than constructing a bare HTTP client when no RequestDoer is supplied.
+func TestExchangePATContextRejectsNilDoer(t *testing.T) {
+	_, err := ExchangePATContext(context.Background(), "pat-1", nil, "https://center.example", nil)
+	if err == nil || !strings.Contains(err.Error(), "request doer is required") {
+		t.Fatalf("ExchangePATContext error = %v, want request doer is required", err)
+	}
+	_, err = RefreshSessionContext(context.Background(), "r", "t", nil, "https://center.example", nil)
+	if err == nil || !strings.Contains(err.Error(), "request doer is required") {
+		t.Fatalf("RefreshSessionContext error = %v, want request doer is required", err)
+	}
+	client := NewClientForProfile(MustProfileForSite(SiteGlobal))
+	if _, err := client.StreamRequestContextWithDoer(context.Background(), &SessionContext{}, "", nil, nil, nil); err == nil {
+		t.Fatal("StreamRequestContextWithDoer should fail when HTTPClient and doer are nil")
+	}
+	oauth := NewOAuthClientForProfile(MustProfileForSite(SiteGlobal), nil)
+	if _, err := oauth.GetUserInfo(context.Background(), "tok"); err == nil {
+		t.Fatal("OAuthClient.GetUserInfo should fail when HTTPClient and Doer are nil")
+	}
+	var nilOAuth *OAuthClient
+	if _, err := nilOAuth.GetUserInfo(context.Background(), "tok"); err == nil {
+		t.Fatal("nil OAuthClient.GetUserInfo should fail closed")
 	}
 }

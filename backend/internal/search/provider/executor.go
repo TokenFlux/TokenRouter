@@ -2,18 +2,13 @@ package provider
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
-	"log/slog"
-	"net"
 	"net/http"
-	"net/url"
 	"strings"
-	"sync"
 	"time"
 
-	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/proxy"
+	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/search/contract"
 )
 
@@ -30,15 +25,11 @@ import (
 // close. Retirement closes idle connections reachable through the current map,
 // and searches finishing after retirement close them again.
 
-// These defaults bound supplier exchanges and client-cache growth; SOCKS
-// routing delegates connection dialing to the shared proxy helper.
+// These defaults bound supplier exchanges via the shared httpclient pool.
 const (
-	defaultMaxResults    = contract.DefaultMaxResults           // default requested result count
-	proxyDialTimeout     = 3 * time.Second                      // direct and HTTP-proxy dial timeout
-	proxyTLSTimeout      = 3 * time.Second                      // supplier TLS handshake timeout
-	searchDataTimeout    = 60 * time.Second                     // response-header wait after request writing
-	searchRequestTimeout = searchDataTimeout + proxyDialTimeout // whole HTTP request timeout
-	maxCachedClients     = 100                                  // retained client count threshold
+	defaultMaxResults    = contract.DefaultMaxResults // default requested result count
+	searchDataTimeout    = 60 * time.Second           // response-header wait after request writing
+	searchRequestTimeout = 63 * time.Second           // whole HTTP request timeout
 )
 
 type (
@@ -56,155 +47,90 @@ type (
 	ProviderConfig = contract.ProviderConfig
 )
 
-// Executor shares supplier HTTP clients and connectivity classification across
-// Manager calls.
-type Executor struct {
-	// clientMu protects clientCache lookup, creation, replacement, and idle
-	// closing. Search releases the lock before HTTP execution so different calls
-	// can exchange concurrently.
-	clientMu    sync.Mutex              // client cache operation lock
-	clientCache map[string]*http.Client // clients keyed by selected proxy URL
-}
+// Executor dispatches supplier searches through the shared httpclient pool and
+// provides proxy-error classification across Manager calls.
+type Executor struct{}
 
-// NewExecutor constructs an empty HTTP client cache for supplier search calls.
-func NewExecutor() *Executor { return &Executor{clientCache: make(map[string]*http.Client)} }
+// NewExecutor constructs a stateless search executor backed by httpclient.GetClient.
+func NewExecutor() *Executor { return &Executor{} }
 
-// CloseIdle asks clients in the current cache to close idle connections. It
-// holds the cache lock during those calls; active exchanges finish through
-// their already selected clients.
+// CloseIdle asks the shared HTTP client pool to close idle connections while
+// keeping active exchanges intact.
 func (m *Executor) CloseIdle() {
-	m.clientMu.Lock()
-	defer m.clientMu.Unlock()
-	for _, c := range m.clientCache {
-		c.CloseIdleConnections()
-	}
+	httpclient.CloseSharedIdleConnections()
 }
 
 // Search executes one supplier with the request's selected proxy and normalizes
 // its response. Nonempty req.ProxyURL overrides cfg.ProxyURL, invalid proxy
-// setup returns an error, and cfg.Type chooses the HTTP adapter.
+// setup returns an error, and unknown cfg.Type values are rejected.
 func (m *Executor) Search(ctx context.Context, cfg ProviderConfig, req SearchRequest) (*SearchResponse, error) {
-	proxyURL := cfg.ProxyURL
+	proxyURL := strings.TrimSpace(cfg.ProxyURL)
 	// Honor the request-level provider proxy across every supplier attempt;
 	// Manager uses this shared choice to decide whether supplier failover is
 	// useful.
-	if req.ProxyURL != "" {
-		proxyURL = req.ProxyURL
+	if trimmed := strings.TrimSpace(req.ProxyURL); trimmed != "" {
+		proxyURL = trimmed
 	}
-	client, err := m.getOrCreateHTTPClient(proxyURL)
+	client, err := getSearchHTTPClient(proxyURL)
 	if err != nil {
 		return nil, fmt.Errorf("websearch: %w", err)
 	}
-	provider := m.buildProvider(cfg, client)
+	provider, err := m.buildProvider(cfg, client)
+	if err != nil {
+		return nil, fmt.Errorf("websearch: %w", err)
+	}
 	return provider.Search(ctx, req)
 }
 
-// getOrCreateHTTPClient returns the shared client for a literal proxy URL or
-// constructs and caches one. Callers use an Executor from NewExecutor, leave
-// returned client configuration stable, and execute HTTP calls after this
-// helper releases its mutex.
-//
-// The lock serializes lookup and construction, preventing simultaneous misses
-// from publishing different clients for the same key. When the map reaches its
-// limit, replacement drops all remembered clients before construction; setup
-// failure leaves that replacement empty. Existing client holders retain their
-// exchanges, and discarded idle connections are not closed by replacement.
-func (m *Executor) getOrCreateHTTPClient(proxyURL string) (*http.Client, error) {
-	m.clientMu.Lock()
-	defer m.clientMu.Unlock()
-
-	if c, ok := m.clientCache[proxyURL]; ok {
-		return c, nil
-	}
-	// Drop remembered clients before admitting another proxy key; existing holders
-	// retain their clients, and this map replacement performs no idle-connection
-	// cleanup.
-	if len(m.clientCache) >= maxCachedClients {
-		m.clientCache = make(map[string]*http.Client)
-	}
-	c, err := newHTTPClient(proxyURL)
+// getSearchHTTPClient obtains a pooled client for proxyURL with the search
+// timeout settings. Proxy setup failures return a message without echoing raw
+// proxy credentials.
+func getSearchHTTPClient(proxyURL string) (*http.Client, error) {
+	client, err := httpclient.GetClient(httpclient.Options{
+		ProxyURL:              proxyURL,
+		Timeout:               searchRequestTimeout,
+		ResponseHeaderTimeout: searchDataTimeout,
+	})
 	if err != nil {
+		if strings.TrimSpace(proxyURL) != "" {
+			return nil, fmt.Errorf("invalid proxy URL: %w", err)
+		}
 		return nil, err
 	}
-	m.clientCache[proxyURL] = c
-	return c, nil
-}
-
-// newHTTPClient constructs a supplier client with a sixty-three-second
-// whole-request timeout. Direct and HTTP proxy dialing use three seconds, TLS
-// handshakes use three seconds, and response-header waits use sixty seconds.
-// SOCKS configuration replaces dialing with the shared helper's ten-second
-// forward dialer; invalid proxy setup returns before supplier execution.
-func newHTTPClient(proxyURL string) (*http.Client, error) {
-	// TLS peers below version 1.2 fail negotiation before supplier credentials are
-	// transmitted.
-	transport := &http.Transport{
-		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12},
-		DialContext:           (&net.Dialer{Timeout: proxyDialTimeout}).DialContext,
-		TLSHandshakeTimeout:   proxyTLSTimeout,
-		ResponseHeaderTimeout: searchDataTimeout,
-	}
-	if proxyURL != "" {
-		parsed, err := url.Parse(proxyURL)
-		if err != nil {
-			return nil, fmt.Errorf("invalid proxy URL %q: %w", proxyURL, err)
-		}
-		if err := proxy.ConfigureTransportProxy(transport, parsed); err != nil {
-			return nil, fmt.Errorf("configure proxy: %w", err)
-		}
-	}
-	return &http.Client{Transport: transport, Timeout: searchRequestTimeout}, nil
+	return client, nil
 }
 
 // buildProvider constructs the adapter selected by cfg.Type using the supplied
-// client. Unknown types log a warning and use Brave; Manager can still report
-// the configured type for that attempt.
-func (m *Executor) buildProvider(cfg ProviderConfig, client *http.Client) Provider {
+// client, rejecting unknown types instead of silently falling back to Brave.
+func (m *Executor) buildProvider(cfg ProviderConfig, client *http.Client) (Provider, error) {
 	switch cfg.Type {
 	case braveProviderName:
-		return NewBraveProvider(cfg.APIKey, client)
+		return NewBraveProvider(cfg.APIKey, client), nil
 	case tavilyProviderName:
-		return NewTavilyProvider(cfg.APIKey, client)
+		return NewTavilyProvider(cfg.APIKey, client), nil
 	default:
-		// Use Brave for an unrecognized runtime type so a directly constructed
-		// Manager still has an executable adapter for its candidate.
-		slog.Warn("websearch: unknown provider type, falling back to brave",
-			"type", cfg.Type)
-		return NewBraveProvider(cfg.APIKey, client)
+		return nil, fmt.Errorf("unknown provider type %q", cfg.Type)
 	}
 }
 
-// isProxyError identifies connectivity failures through wrapped network types
-// and lowercase message fragments. Nil returns false; the heuristic can also
-// classify failures from direct connections, so Manager's proxy policy depends
-// on request configuration.
+// isProxyError reports whether err represents a proxy-layer connectivity,
+// authentication, or configuration failure. Ordinary upstream timeouts, TLS
+// errors, DNS errors, and cancellation return false so failover can continue.
 func isProxyError(err error) bool {
-	if err == nil {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
-	// Accept wrapped network error types before message matching so transport and
-	// DNS failures keep their classification through supplier error wrappers.
-	if _, ok := errors.AsType[net.Error](err); ok {
-		return true
-	}
-	if _, ok := errors.AsType[*net.OpError](err); ok {
-		return true
-	}
-	// Treat a TLS record-header failure as connectivity-related because
-	// negotiation failed before a supplier API response could be decoded.
-	if _, ok := errors.AsType[*tls.RecordHeaderError](err); ok {
-		return true
-	}
-	// Inspect text when wrappers expose no recognized network type; these
-	// fragments also match direct transport failures and are heuristic evidence.
 	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "proxy") ||
-		strings.Contains(msg, "socks") ||
-		strings.Contains(msg, "connection refused") ||
-		strings.Contains(msg, "no such host") ||
-		strings.Contains(msg, "i/o timeout") ||
-		strings.Contains(msg, "tls handshake") ||
-		strings.Contains(msg, "certificate")
+	return strings.Contains(msg, "proxyconnect") ||
+		strings.Contains(msg, "proxy authentication required") ||
+		strings.Contains(msg, "error connecting to proxy") ||
+		strings.Contains(msg, "connecting to proxy") ||
+		strings.Contains(msg, "socks connect") ||
+		strings.Contains(msg, "socks5") ||
+		strings.Contains(msg, "invalid proxy url") ||
+		strings.Contains(msg, "unsupported proxy scheme") ||
+		strings.Contains(msg, "configure proxy") ||
+		strings.Contains(msg, "proxy:")
 }
 
 // IsProxyError applies the connectivity heuristic used by Manager after failed

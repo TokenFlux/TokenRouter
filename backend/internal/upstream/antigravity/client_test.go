@@ -364,9 +364,9 @@ func TestNewClient_无代理(t *testing.T) {
 	if client.httpClient.Timeout != clientTimeout {
 		t.Errorf("Timeout 不匹配: got %v, want %v", client.httpClient.Timeout, clientTimeout)
 	}
-	// A nil Transport uses http.DefaultTransport.
-	if client.httpClient.Transport != nil {
-		t.Error("无代理时 Transport 应为 nil")
+	// Direct clients come from the shared httpclient pool and carry a non-nil transport.
+	if client.httpClient.Transport == nil {
+		t.Error("expected non-nil pooled transport when proxy is empty")
 	}
 }
 
@@ -397,8 +397,15 @@ func TestNewClient_空格代理(t *testing.T) {
 	if client == nil {
 		t.Fatal("NewClient 返回 nil")
 	}
-	if client.httpClient.Transport != nil {
-		t.Error("空格代理 Transport 应为 nil")
+	if client.httpClient.Transport == nil {
+		t.Error("expected non-nil pooled transport for whitespace proxy")
+	}
+	direct, err := NewClient("")
+	if err != nil {
+		t.Fatalf("NewClient(\"\") error: %v", err)
+	}
+	if client.httpClient != direct.httpClient {
+		t.Error("expected whitespace proxy to share the same pooled http.Client as empty proxy")
 	}
 }
 

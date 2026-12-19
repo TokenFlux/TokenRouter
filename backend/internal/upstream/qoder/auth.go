@@ -6,12 +6,15 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/upstream/internal/responsebody"
 )
 
 // auth.go exchanges Qoder Center credentials and prepares machine identities
@@ -210,8 +213,7 @@ func exchangeJobToken(ctx context.Context, inner map[string]any, machine *Machin
 	req = req.WithContext(ctx)
 
 	if doer == nil {
-		client := &http.Client{Timeout: 15 * time.Second}
-		doer = client.Do
+		return nil, errors.New("qoder: request doer is required")
 	}
 	resp, err := doer(req)
 	if err != nil {
@@ -228,7 +230,7 @@ func exchangeJobToken(ctx context.Context, inner map[string]any, machine *Machin
 	}
 
 	var data map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
+	if err := responsebody.DecodeJSONLimited(resp.Body, responsebody.DefaultMaxBytes, &data); err != nil {
 		return nil, fmt.Errorf("qoder: parse %s response: %w", operation, err)
 	}
 

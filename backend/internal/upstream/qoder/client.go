@@ -382,7 +382,6 @@ func NewClientForProfile(profile Profile) *Client {
 		Site:          normalized.Site,
 		MachineOS:     MachineOS(),
 		ClientIP:      MachineIP(),
-		HTTPClient:    &http.Client{},
 	}
 }
 
@@ -399,6 +398,12 @@ func (c *Client) StreamRequestContext(ctx context.Context, session *SessionConte
 // complete session, extra headers override generated headers, and successful
 // response bodies belong to the reader.
 func (c *Client) StreamRequestContextWithDoer(ctx context.Context, session *SessionContext, path string, bodyJSON []byte, extraHeaders map[string]string, doer RequestDoer) (*http.Response, error) {
+	if doer == nil {
+		if c == nil || c.HTTPClient == nil {
+			return nil, errors.New("qoder: request doer or http client is required")
+		}
+		doer = c.HTTPClient.Do
+	}
 	if path == "" {
 		path = GenerationPath
 	}
@@ -425,13 +430,6 @@ func (c *Client) StreamRequestContextWithDoer(ctx context.Context, session *Sess
 		req.Header.Set(k, v)
 	}
 
-	if doer == nil {
-		httpClient := c.HTTPClient
-		if httpClient == nil {
-			httpClient = http.DefaultClient
-		}
-		doer = httpClient.Do
-	}
 	resp, err := doer(req)
 	if err != nil {
 		return nil, fmt.Errorf("qoder: request failed: %w", err)
@@ -588,11 +586,10 @@ func (c *Client) jsonRequestContextWithDoer(
 		req.Header.Set(key, value)
 	}
 	if doer == nil {
-		httpClient := c.HTTPClient
-		if httpClient == nil {
-			httpClient = http.DefaultClient
+		if c == nil || c.HTTPClient == nil {
+			return errors.New("qoder: request doer or http client is required")
 		}
-		doer = httpClient.Do
+		doer = c.HTTPClient.Do
 	}
 	resp, err := doer(req)
 	if err != nil {

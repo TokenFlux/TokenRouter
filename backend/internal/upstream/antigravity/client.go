@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	proxyurl "github.com/TokenFlux/TokenRouter/internal/infra/httpclient/proxy"
+	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	servertiming "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	googlewire "github.com/TokenFlux/TokenRouter/internal/protocol/google"
@@ -35,13 +35,6 @@ import (
 // redirect policy on a shallow HTTP-client copy, accepting only configured hostnames.
 
 const (
-	// proxyDialTimeout bounds proxy connection establishment within the
-	// constructed account client overall HTTP time budget, which also includes
-	// response-body reading.
-	proxyDialTimeout = 5 * time.Second
-	// proxyTLSHandshakeTimeout bounds TLS negotiation in the explicit proxy
-	// transport, separately from its dial and whole-request timeouts.
-	proxyTLSHandshakeTimeout = 5 * time.Second
 	// clientTimeout supplies the constructed account-client deadline across
 	// dispatch and response-body reading unless a caller-supplied client replaces
 	// it.
@@ -214,30 +207,15 @@ func NewAPIRequest(ctx context.Context, action, accessToken string, body []byte)
 	return NewAPIRequestWithURL(ctx, BaseURL, action, accessToken, body)
 }
 
-// NewClient constructs a ten-second account client and validates the supplied
-// proxy URL. A configured proxy adds explicit dial/TLS limits; an absent proxy
-// retains nil Transport and the standard default transport/environment
-// behavior.
+// NewClient constructs a ten-second account client backed by the shared
+// httpclient pool for the supplied optional proxy URL.
 func NewClient(proxyURL string) (*Client, error) {
-	client := &http.Client{
-		Timeout: clientTimeout,
-	}
-
-	_, parsed, err := proxyurl.Parse(proxyURL)
+	client, err := httpclient.GetClient(httpclient.Options{
+		ProxyURL: proxyURL,
+		Timeout:  clientTimeout,
+	})
 	if err != nil {
 		return nil, err
-	}
-	if parsed != nil {
-		transport := &http.Transport{
-			DialContext: (&net.Dialer{
-				Timeout: proxyDialTimeout,
-			}).DialContext,
-			TLSHandshakeTimeout: proxyTLSHandshakeTimeout,
-		}
-		if err := proxyurl.ConfigureTransportProxy(transport, parsed); err != nil {
-			return nil, fmt.Errorf("configure proxy: %w", err)
-		}
-		client.Transport = transport
 	}
 	return &Client{
 		httpClient:          client,

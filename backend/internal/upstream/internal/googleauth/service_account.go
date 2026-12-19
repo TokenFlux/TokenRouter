@@ -14,8 +14,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
-	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/proxy"
-	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
+	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/google"
 )
 
@@ -33,32 +32,13 @@ const (
 	ServiceAccountCacheSkew = 5 * time.Minute
 )
 
-// NewServiceAccountHTTPClient builds a timed token-exchange client with a
-// fifteen-second request timeout. A blank proxy uses the default transport; a
-// supplied proxy configures a cloned HTTP transport and returns configuration
-// errors.
+// NewServiceAccountHTTPClient returns a timed token-exchange client with a
+// fifteen-second request timeout from the shared httpclient pool.
 func NewServiceAccountHTTPClient(proxyURL string) (*http.Client, error) {
-	proxyURL = strings.TrimSpace(proxyURL)
-	if proxyURL == "" {
-		return timing.InstrumentClient(&http.Client{Timeout: 15 * time.Second}), nil
-	}
-
-	_, parsedProxy, err := proxy.Parse(proxyURL)
-	if err != nil {
-		return nil, err
-	}
-	defaultTransport, ok := http.DefaultTransport.(*http.Transport)
-	if !ok {
-		return nil, fmt.Errorf("unexpected default transport type %T", http.DefaultTransport)
-	}
-	// Clone before replacing proxy behavior so this exchange cannot rewrite the
-	// process-wide default transport used by unrelated HTTP clients.
-	transport := defaultTransport.Clone()
-	transport.Proxy = nil
-	if err := proxy.ConfigureTransportProxy(transport, parsedProxy); err != nil {
-		return nil, err
-	}
-	return timing.InstrumentClient(&http.Client{Timeout: 15 * time.Second, Transport: transport}), nil
+	return httpclient.GetClient(httpclient.Options{
+		ProxyURL: strings.TrimSpace(proxyURL),
+		Timeout:  15 * time.Second,
+	})
 }
 
 // ExchangeServiceAccountToken signs a one-hour RS256 assertion from a nonnil

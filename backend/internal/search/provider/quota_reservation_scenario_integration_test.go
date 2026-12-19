@@ -121,10 +121,6 @@ func TestSearchRedisReservations(t *testing.T) {
 			*braveSearchURL = *request.URL
 			defer func() { *braveSearchURL = old }()
 			executor := &countingExecutor{Executor: NewExecutor()}
-			// Inject the fixture client before the search goroutine starts, bypassing
-			// live supplier transport while retaining executor request construction and
-			// response handling.
-			executor.clientCache[""] = server.Client()
 			configs := []ProviderConfig{{Type: "brave", APIKey: "fixture", QuotaLimit: 10}}
 			if kind == "cancel" {
 				configs = append(configs, ProviderConfig{Type: "tavily", APIKey: "fixture"})

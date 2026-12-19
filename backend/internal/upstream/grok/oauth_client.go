@@ -298,26 +298,25 @@ func grokOAuthHasExplicitEntitlementDenial(body string) bool {
 		strings.Contains(lower, "no active grok subscription")
 }
 
-// createGrokHTTPClient constructs a fresh HTTP client with a parsed optional
-// proxy and a 120-second request timeout. noRedirect exposes redirect
-// responses to the caller; when false, normal client redirect handling
-// remains enabled for that client.
+// createGrokHTTPClient returns a pooled HTTP client with an optional proxy and
+// a 120-second request timeout. When noRedirect is true, it returns a shallow
+// copy whose CheckRedirect exposes redirect responses without mutating the pool.
 func createGrokHTTPClient(proxyURL string, noRedirect bool) (*http.Client, error) {
-	transport := &http.Transport{}
-	if strings.TrimSpace(proxyURL) != "" {
-		parsed, err := url.Parse(proxyURL)
-		if err != nil {
-			return nil, err
-		}
-		transport.Proxy = http.ProxyURL(parsed)
+	baseClient, err := sharedhttp.GetClient(sharedhttp.Options{
+		ProxyURL: proxyURL,
+		Timeout:  120 * time.Second,
+	})
+	if err != nil {
+		return nil, err
 	}
-	client := &http.Client{Timeout: 120 * time.Second, Transport: transport}
-	if noRedirect {
-		client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
-			return http.ErrUseLastResponse
-		}
+	if !noRedirect {
+		return baseClient, nil
 	}
-	return client, nil
+	cloned := *baseClient
+	cloned.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return &cloned, nil
 }
 
 // solveTurnstile creates a proxyless CAPTCHA task using the first nonblank
@@ -352,8 +351,12 @@ func solveTurnstile(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", infraerrors.Newf(infraerrors.Category(http.StatusBadGateway), "GROK_OAUTH_CAPTCHA_FAILED", "build captcha create request failed: %v", err)
 	}
+	httpClient, err := sharedhttp.GetClient(sharedhttp.Options{Timeout: 30 * time.Second})
+	if err != nil {
+		return "", infraerrors.Newf(infraerrors.Category(http.StatusBadGateway), "GROK_OAUTH_CAPTCHA_FAILED", "create captcha http client failed: %v", err)
+	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return "", infraerrors.Newf(infraerrors.Category(http.StatusBadGateway), "GROK_OAUTH_CAPTCHA_FAILED", "create captcha task failed: %v", err)
 	}
@@ -391,7 +394,7 @@ func solveTurnstile(ctx context.Context) (string, error) {
 			continue
 		}
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := httpClient.Do(req)
 		if err != nil {
 			// A transient poll exchange supplies no task outcome. Keep polling until
 			// readiness, explicit task error, caller cancellation, or the local deadline decides completion.

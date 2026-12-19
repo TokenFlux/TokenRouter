@@ -201,13 +201,13 @@ func TestExtractValidationURL(t *testing.T) {
 // the first identity's cached result.
 func TestAntigravityUsageCacheDoesNotCrossCredentialIdentity(t *testing.T) {
 	transport := &agUsageIdentityTransport{}
-	old := http.DefaultTransport
-	http.DefaultTransport = transport
-	// The platform client uses the process-wide default transport. Restore it after
-	// both credential identities have been observed so later clients use their
-	// own transport.
-	t.Cleanup(func() { http.DefaultTransport = old })
-	quota := &providercore.AntigravityQuota{Options: AntigravityQuotaOptions(8*1024*1024, nil)}
+	opts := AntigravityQuotaOptions(8*1024*1024, nil)
+	opts.NewClient = func(proxy string) (providercore.AntigravityQuotaClient, error) {
+		return antigravity.NewClientWithOptions(proxy, antigravity.ClientOptions{
+			HTTPClient: &http.Client{Transport: transport},
+		})
+	}
+	quota := &providercore.AntigravityQuota{Options: opts}
 	svc := providercore.NewOAuthUsageService(nil, providercore.NewOAuthUsageCache(), nil, providercore.OAuthUsageOptions{Antigravity: providercore.AntigravityUsageOptions{
 		CanFetch: quota.CanFetch,
 		Fetch: func(ctx context.Context, value *providercore.Record) (*providercore.UsageInfo, error) {

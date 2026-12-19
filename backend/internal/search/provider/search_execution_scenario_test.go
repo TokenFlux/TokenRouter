@@ -54,11 +54,6 @@ func TestManager_SearchWithBestProvider_UsesFirstAvailable(t *testing.T) {
 		{Type: "brave", APIKey: "k1"},
 		{Type: "tavily", APIKey: "k2"},
 	}, nil)
-	// Populate both fixture entries before execution; this request selects the
-	// empty direct-proxy key while the server-URL key remains additional cache
-	// setup.
-	m.clientCache[srvBrave.URL] = srvBrave.Client()
-	m.clientCache[""] = srvBrave.Client()
 
 	resp, providerName, err := m.SearchWithBestProvider(context.Background(), SearchRequest{Query: "test"})
 	require.NoError(t, err)
@@ -92,9 +87,6 @@ func TestManager_SearchWithBestProvider_NilRedis(t *testing.T) {
 	m := NewManager([]ProviderConfig{
 		{Type: "brave", APIKey: "k", QuotaLimit: 100},
 	}, nil)
-	// Install the local server client before executing the Manager so its
-	// direct-proxy cache lookup uses the fixture exchange transport.
-	m.clientCache[""] = srv.Client()
 
 	resp, _, err := m.SearchWithBestProvider(context.Background(), SearchRequest{Query: "test"})
 	require.NoError(t, err)

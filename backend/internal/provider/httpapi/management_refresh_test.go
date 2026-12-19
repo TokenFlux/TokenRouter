@@ -17,6 +17,7 @@ import (
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/antigravity"
 )
 
 // Manual refresh results can arrive after an administrator changes provider
@@ -67,12 +68,13 @@ type applyOAuthTokenInvalidator struct {
 func TestAntigravityManualRecoveryDoesNotClearNewAdministratorState(t *testing.T) {
 	admin := &agRecoveryIdentityAdmin{current: providercore.Record{ID: 82, Platform: capability.PlatformAntigravity, Type: capability.ProviderTypeOAuth, Status: providercore.StatusError, ErrorMessage: "missing_project_id: original", Credentials: map[string]any{"access_token": "old", "refresh_token": "old"}}}
 	observed := admin.current
-	transport := http.DefaultTransport
-	http.DefaultTransport = agRecoveryIdentityTransport{admin}
-	// The serial fixture temporarily redirects default HTTP requests to its
-	// controlled transport. Restore that process-wide dependency after the recovery assertions.
-	t.Cleanup(func() { http.DefaultTransport = transport })
-	h := newManagedRefreshFixture(admin, &providercore.ManualCredentialExchange{Antigravity: providercore.NewAntigravityAuthorization(provideradapter.AntigravityAuthorizationOptions(nil))})
+	authOpts := provideradapter.AntigravityAuthorizationOptions(nil)
+	authOpts.NewClient = func(proxy string) (providercore.AntigravityAuthorizationClient, error) {
+		return antigravity.NewClientWithOptions(proxy, antigravity.ClientOptions{
+			HTTPClient: &http.Client{Transport: agRecoveryIdentityTransport{admin}},
+		})
+	}
+	h := newManagedRefreshFixture(admin, &providercore.ManualCredentialExchange{Antigravity: providercore.NewAntigravityAuthorization(authOpts)})
 	_, _, err := h.Refresh(context.Background(), &observed)
 	require.NoError(t, err)
 	require.Equal(t, billing.StatusDisabled, admin.current.Status)

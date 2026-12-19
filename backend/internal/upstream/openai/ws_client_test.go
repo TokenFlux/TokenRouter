@@ -2,7 +2,6 @@ package openai
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +11,7 @@ import (
 	coderws "github.com/coder/websocket"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 )
 
@@ -67,124 +67,33 @@ func TestCoderOpenAIWSClientDialer_TransportMetricsSnapshot(t *testing.T) {
 	require.InDelta(t, 1.0/3.0, snapshot.TransportReuseRatio, 0.0001)
 }
 
-// TestCoderOpenAIWSClientDialer_ProxyClientCacheCapacity creates more proxy
-// clients than the configured entry budget. It reads cache size under its mutex
-// and checks capacity enforcement leaves at most the allowed number.
-func TestCoderOpenAIWSClientDialer_ProxyClientCacheCapacity(t *testing.T) {
+// TestCoderOpenAIWSClientDialer_DelegatesToSharedHTTP1Pool verifies that
+// ProxyHTTPClient uses the shared httpclient pool with HTTP1Only enabled,
+// stays distinct from non-HTTP1Only entries, and shares one entry for a TLS
+// profile and its stripped HTTP/1-only counterpart.
+func TestCoderOpenAIWSClientDialer_DelegatesToSharedHTTP1Pool(t *testing.T) {
 	dialer := NewDefaultWSClientDialer()
 	impl, ok := dialer.(*CoderWSClientDialer)
 	require.True(t, ok)
 
-	total := openAIWSProxyClientCacheMaxEntries + 32
-	for i := range total {
-		_, err := impl.ProxyHTTPClient(fmt.Sprintf("http://127.0.0.1:%d", 20000+i), nil)
-		require.NoError(t, err)
-	}
-
-	impl.proxyMu.Lock()
-	cacheSize := len(impl.proxyClients)
-	impl.proxyMu.Unlock()
-
-	require.LessOrEqual(t, cacheSize, openAIWSProxyClientCacheMaxEntries, "代理客户端缓存应受容量上限约束")
-}
-
-// TestCoderOpenAIWSClientDialer_ProxyClientCacheIdleTTL ages a cached entry
-// past idle TTL, then performs a different-key lookup. The cache miss must
-// trigger cleanup and remove the aged entry.
-func TestCoderOpenAIWSClientDialer_ProxyClientCacheIdleTTL(t *testing.T) {
-	dialer := NewDefaultWSClientDialer()
-	impl, ok := dialer.(*CoderWSClientDialer)
-	require.True(t, ok)
-
-	oldProxy := "http://127.0.0.1:28080"
-	_, err := impl.ProxyHTTPClient(oldProxy, nil)
+	proxyAddr := "http://127.0.0.1:48080"
+	wsClient, err := impl.ProxyHTTPClient(proxyAddr, nil)
 	require.NoError(t, err)
-	oldCacheKey := oldProxy + "|tls:none"
+	require.NotNil(t, wsClient)
 
-	impl.proxyMu.Lock()
-	oldEntry := impl.proxyClients[oldCacheKey]
-	require.NotNil(t, oldEntry)
-	oldEntry.lastUsedUnixNano = time.Now().Add(-openAIWSProxyClientCacheIdleTTL - time.Minute).UnixNano()
-	impl.proxyMu.Unlock()
-
-	// Look up another key to trigger the miss cleanup path; a hit only updates
-	// its own timestamp and would not sweep this deliberately aged cached client.
-	_, err = impl.ProxyHTTPClient("http://127.0.0.1:28081", nil)
+	nonHTTP1Opts := openAIWSClientOptions(proxyAddr, nil)
+	nonHTTP1Opts.HTTP1Only = false
+	nonHTTP1Client, err := httpclient.GetClient(nonHTTP1Opts)
 	require.NoError(t, err)
-
-	impl.proxyMu.Lock()
-	_, exists := impl.proxyClients[oldCacheKey]
-	impl.proxyMu.Unlock()
-
-	require.False(t, exists, "超过空闲 TTL 的代理客户端应被回收")
-}
-
-// TestCoderOpenAIWSClientDialer_ProxyTransportTLSHandshakeTimeout obtains a
-// proxy handshake client and inspects its concrete transport. It checks the
-// ten-second TLS handshake timeout configured for Upgrade transport.
-func TestCoderOpenAIWSClientDialer_ProxyTransportTLSHandshakeTimeout(t *testing.T) {
-	dialer := NewDefaultWSClientDialer()
-	impl, ok := dialer.(*CoderWSClientDialer)
-	require.True(t, ok)
-
-	client, err := impl.ProxyHTTPClient("http://127.0.0.1:38080", nil)
-	require.NoError(t, err)
-	require.NotNil(t, client)
-
-	transport, ok := client.Transport.(*http.Transport)
-	require.True(t, ok)
-	require.NotNil(t, transport)
-	require.Equal(t, 10*time.Second, transport.TLSHandshakeTimeout)
-}
-
-// TestBuildOpenAIWSHTTPTransport_TLSProfileForcesHTTP1 builds transports for
-// profiles with and without advertised HTTP/2. It checks automatic HTTP/2 stays
-// disabled and the effective WS profile removes HTTP/2 support.
-func TestBuildOpenAIWSHTTPTransport_TLSProfileForcesHTTP1(t *testing.T) {
-	t.Run("without h2", func(t *testing.T) {
-		transport, err := buildOpenAIWSHTTPTransport("", nil, &tlsfingerprint.Profile{Name: "h1"})
-		require.NoError(t, err)
-		require.False(t, transport.ForceAttemptHTTP2)
-		require.NotNil(t, transport.TLSNextProto)
-	})
-
-	t.Run("with h2", func(t *testing.T) {
-		profile := &tlsfingerprint.Profile{
-			Name:          "h2",
-			ALPNProtocols: []string{"h2", "http/1.1"},
-		}
-		transport, err := buildOpenAIWSHTTPTransport("", nil, profile)
-		require.NoError(t, err)
-		require.False(t, transport.ForceAttemptHTTP2)
-		require.NotNil(t, transport.TLSNextProto)
-		require.False(t, tlsfingerprint.SupportsHTTP2(tlsfingerprint.HTTP1OnlyProfile(profile)))
-	})
-}
-
-// TestCoderOpenAIWSClientDialer_ProxyHTTPClientCacheUsesHTTP1TLSProfile starts
-// with a profile advertising HTTP/2. It checks cache insertion uses the
-// HTTP/1-only profile key and rejects reuse under the unmodified profile key.
-func TestCoderOpenAIWSClientDialer_ProxyHTTPClientCacheUsesHTTP1TLSProfile(t *testing.T) {
-	dialer := NewDefaultWSClientDialer()
-	impl, ok := dialer.(*CoderWSClientDialer)
-	require.True(t, ok)
+	require.NotSame(t, wsClient, nonHTTP1Client)
 
 	profile := &tlsfingerprint.Profile{Name: "h2", ALPNProtocols: []string{"h2", "http/1.1"}}
-	client, err := impl.ProxyHTTPClient("http://127.0.0.1:48080", profile)
+	h2Client, err := impl.ProxyHTTPClient(proxyAddr, profile)
 	require.NoError(t, err)
-	require.NotNil(t, client)
-
-	wsProfileKey := tlsfingerprint.CacheKey(tlsfingerprint.HTTP1OnlyProfile(profile))
-	rawProfileKey := tlsfingerprint.CacheKey(profile)
-	require.NotEqual(t, rawProfileKey, wsProfileKey)
-
-	impl.proxyMu.Lock()
-	_, hasWSKey := impl.proxyClients["http://127.0.0.1:48080|tls:"+wsProfileKey]
-	_, hasRawKey := impl.proxyClients["http://127.0.0.1:48080|tls:"+rawProfileKey]
-	impl.proxyMu.Unlock()
-
-	require.True(t, hasWSKey, "WS 缓存键应使用剥离 h2 后的 TLS 模板")
-	require.False(t, hasRawKey, "WS 缓存键不应使用仍声明 h2 的 TLS 模板")
+	h1Client, err := impl.ProxyHTTPClient(proxyAddr, tlsfingerprint.HTTP1OnlyProfile(profile))
+	require.NoError(t, err)
+	require.Same(t, h2Client, h1Client)
+	require.NotSame(t, wsClient, h2Client)
 }
 
 // TestCoderOpenAIWSClientConn_DoesNotSupportIdlePingWithoutReader inspects the
