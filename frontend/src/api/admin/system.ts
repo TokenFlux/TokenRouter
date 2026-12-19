@@ -170,18 +170,3 @@ export async function probeServiceHealth(): Promise<boolean> {
   })
   return response.ok
 }
-
-/**
- * systemAPI groups server update and rollback requests for callers using the
- * module's named or default API object.
- */
-export const systemAPI = {
-  checkUpdates,
-  performUpdate,
-  getRollbackVersions,
-  rollback,
-  restartService,
-  probeServiceHealth,
-}
-
-export default systemAPI

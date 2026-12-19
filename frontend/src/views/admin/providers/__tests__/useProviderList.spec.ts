@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
-import type { BasePaginationResponse, FetchOptions } from '@/api/common.types'
+import type { BasePaginationResponse } from '@/api/common.types'
 import type { Provider } from '@/api/admin/providers.types'
 import { useProviderList } from '../useProviderList'
 
@@ -325,7 +325,7 @@ describe('useProviderList', () => {
     const second = deferred<BasePaginationResponse<Provider>>()
     let callIndex = 0
     listProviders.mockImplementation(
-      (_page: number, _size: number, _params: unknown, options?: FetchOptions) => {
+      (_page: number, _size: number, _params: unknown, options?: { signal?: AbortSignal }) => {
         callIndex += 1
         if (options?.signal) signals.push(options.signal)
         if (callIndex === 1) {
@@ -394,7 +394,7 @@ describe('useProviderList', () => {
     const pending = deferred<BasePaginationResponse<Provider>>()
     let capturedSignal: AbortSignal | undefined
     listProviders.mockImplementationOnce(
-      (_page: number, _size: number, _params: unknown, options?: FetchOptions) => {
+      (_page: number, _size: number, _params: unknown, options?: { signal?: AbortSignal }) => {
         capturedSignal = options?.signal
         return pending.promise
       },
@@ -479,7 +479,7 @@ describe('useProviderList', () => {
     const pending = deferred<BasePaginationResponse<Provider>>()
     let capturedSignal: AbortSignal | undefined
     listProviders.mockImplementationOnce(
-      (_page: number, _size: number, _params: unknown, options?: FetchOptions) => {
+      (_page: number, _size: number, _params: unknown, options?: { signal?: AbortSignal }) => {
         capturedSignal = options?.signal
         return pending.promise
       },
@@ -503,7 +503,7 @@ describe('useProviderList', () => {
   // initial-only lite query flag once that full page has been accepted.
   it('clears isFirstLoad after an initial lite load is preempted by reload', async () => {
     listProviders.mockImplementationOnce(
-      (_page: number, _size: number, _params: unknown, options?: FetchOptions) =>
+      (_page: number, _size: number, _params: unknown, options?: { signal?: AbortSignal }) =>
         new Promise<BasePaginationResponse<Provider>>((_resolve, reject) => {
           options?.signal?.addEventListener('abort', () => {
             reject({ name: 'AbortError' })

@@ -145,19 +145,6 @@ export type AuthSourceDefaultFields = {
 }
 
 /**
- * PaymentVisibleMethod identifies Alipay or WeChat Pay as a visible checkout
- * method.
- */
-export type PaymentVisibleMethod = 'alipay' | 'wxpay'
-
-/**
- * PaymentVisibleMethodSource identifies the selected direct or EasyPay source,
- * with empty string representing no selection.
- */
-export type PaymentVisibleMethodSource =
-  '' | 'official_alipay' | 'easypay_alipay' | 'official_wxpay' | 'easypay_wxpay'
-
-/**
  * WeChatConnectMode selects open-platform, public-account or mobile
  * authorization settings for WeChat Connect.
  */

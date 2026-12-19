@@ -548,33 +548,6 @@ export async function listAssets(kind: LocalAssetKind): Promise<LocalAsset[]> {
 }
 
 /**
- * deleteAsset removes a single stored asset by its exact key. Missing keys are
- * successful no-ops, and callers handle any classified storage failure before
- * treating removal as successful.
- */
-export async function deleteAsset(key: string): Promise<void> {
-  await withStore(STORE_ASSETS, 'readwrite', (store) => store.delete(key))
-}
-
-/**
- * clearKind lists one asset kind and deletes those records through a readwrite
- * transaction. Enumeration precedes deletion, so records created after the
- * initial list are outside this operation's selected set.
- */
-export async function clearKind(kind: LocalAssetKind): Promise<void> {
-  const assets = await listAssets(kind)
-  const db = await openStore()
-  try {
-    const store = db.transaction(STORE_ASSETS, 'readwrite').objectStore(STORE_ASSETS)
-    for (const asset of assets) {
-      await idbRequest(store.delete(asset.key))
-    }
-  } catch (error) {
-    throw toLocalStoreError(error)
-  }
-}
-
-/**
  * saveSceneJson replaces a named scene snapshot with the supplied JSON text. It
  * adds a browser millisecond timestamp and delegates storage errors to the
  * caller; scene serialization remains the canvas owner's responsibility.

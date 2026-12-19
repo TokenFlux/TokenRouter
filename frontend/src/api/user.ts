@@ -236,8 +236,8 @@ export async function transferAffiliateQuota(): Promise<AffiliateTransferRespons
 }
 
 /**
- * userAPI groups user profiles, notification addresses and identity binding for
- * callers using the module's named or default API object.
+ * userAPI groups user profiles, notification addresses and affiliate operations
+ * for callers using the module's named or default API object.
  */
 export const userAPI = {
   getProfile,
@@ -247,11 +247,6 @@ export const userAPI = {
   verifyNotifyEmail,
   removeNotifyEmail,
   toggleNotifyEmail,
-  sendEmailBindingCode,
-  bindEmailIdentity,
-  unbindAuthIdentity,
-  buildOAuthBindingStartURL,
-  startOAuthBinding,
   getAffiliateDetail,
   transferAffiliateQuota,
 }

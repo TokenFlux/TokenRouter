@@ -63,11 +63,11 @@ describe('useAdminSettingsStore', () => {
     expect(store.opsMonitoringEnabled).toBe(true)
   })
 
-  // Local setters must not mark loaded=true before fetch completes, otherwise custom
-  // menus would never be fetched automatically.
-  it('does not mark loaded when local switch setters run before fetch', async () => {
+  // Local switch updates must not mark loaded=true before fetch completes, otherwise
+  // custom menus would never be fetched automatically.
+  it('does not mark loaded when local switch updates run before fetch', async () => {
     const store = useAdminSettingsStore()
-    store.setOpsMonitoringEnabledLocal(false)
+    window.dispatchEvent(new Event('ops-monitoring-disabled'))
     expect(store.opsMonitoringEnabled).toBe(false)
     expect(store.loaded).toBe(false)
 

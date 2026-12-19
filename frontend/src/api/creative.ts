@@ -436,17 +436,6 @@ export async function getCreativeActiveRuns(
 }
 
 /**
- * getCreativeRun retrieves one workspace-owned run including its output
- * metadata.
- */
-export async function getCreativeRun(id: string, workspaceId: string): Promise<CreativeRun> {
-  const { data } = await apiClient.get<CreativeRun>(`/creative/runs/${encodeURIComponent(id)}`, {
-    headers: { 'X-Creative-Workspace-ID': workspaceId },
-  })
-  return data
-}
-
-/**
  * getCreativeRunOutputContent downloads a transient image and optionally reports
  * received bytes. The response length may be unavailable to the browser.
  */

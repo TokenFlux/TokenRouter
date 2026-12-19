@@ -234,15 +234,6 @@ export async function list(
 }
 
 /**
- * getById retrieves one administrator pricing configuration by its numeric
- * identifier.
- */
-export async function getById(id: number): Promise<PricingConfig> {
-  const { data } = await apiClient.get<PricingConfig>(`/admin/pricing/configs/${id}`)
-  return data
-}
-
-/**
  * create submits a pricing configuration and returns the created record.
  */
 export async function create(req: CreatePricingConfigRequest): Promise<PricingConfig> {
@@ -299,7 +290,7 @@ export async function getModelDefaultPricing(model: string): Promise<ModelDefaul
  * pricingAPI groups shared pricing configurations and default price queries for
  * callers using the module's named or default API object.
  */
-const pricingAPI = { list, getById, create, update, remove, getModelDefaultPricing }
+const pricingAPI = { list, create, update, remove, getModelDefaultPricing }
 export default pricingAPI
 
 /**

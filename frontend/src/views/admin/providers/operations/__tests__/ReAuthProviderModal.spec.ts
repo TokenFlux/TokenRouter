@@ -7,16 +7,15 @@ import ReAuthProviderModal from '../ReAuthProviderModal.vue'
 // ReAuthProviderModal.spec.ts verifies OAuth reauthorization across OpenAI,
 // Gemini, Antigravity, and Anthropic code and cookie flows. The authorization
 // stub exposes manual inputs while spies distinguish applyOAuthCredentials
-// merges from full provider updates and separate clearError requests.
+// merges from full provider updates.
 
 // Authorization spies separate code exchange, credential building, credential
-// merging, full provider updates, and error clearing so each test can detect
-// regressions back to non-atomic two-step writes.
+// merging, and full provider updates so each test can detect regressions back
+// to non-atomic writes.
 const {
   showSuccessMock,
   showErrorMock,
   updateProviderMock,
-  clearErrorMock,
   applyOAuthCredentialsMock,
   exchangeCodeEndpointMock,
   exchangeAuthCodeMock,
@@ -32,7 +31,6 @@ const {
   showSuccessMock: vi.fn(),
   showErrorMock: vi.fn(),
   updateProviderMock: vi.fn(),
-  clearErrorMock: vi.fn(),
   applyOAuthCredentialsMock: vi.fn(),
   exchangeCodeEndpointMock: vi.fn(),
   exchangeAuthCodeMock: vi.fn(),
@@ -67,7 +65,6 @@ vi.mock('@/api/admin', () => ({
   adminAPI: {
     providers: {
       update: updateProviderMock,
-      clearError: clearErrorMock,
       applyOAuthCredentials: applyOAuthCredentialsMock,
       exchangeCode: exchangeCodeEndpointMock,
     },
@@ -211,7 +208,6 @@ describe('admin/provider/ReAuthProviderModal', () => {
     showSuccessMock.mockReset()
     showErrorMock.mockReset()
     updateProviderMock.mockReset()
-    clearErrorMock.mockReset()
     applyOAuthCredentialsMock.mockReset()
     exchangeCodeEndpointMock.mockReset()
     exchangeAuthCodeMock.mockReset()
@@ -305,7 +301,6 @@ describe('admin/provider/ReAuthProviderModal', () => {
       },
     })
     expect(updateProviderMock).not.toHaveBeenCalled()
-    expect(clearErrorMock).not.toHaveBeenCalled()
     expect(wrapper.emitted('reauthorized')?.[0]?.[0]).toMatchObject({
       id: 101,
       status: 'active',
@@ -315,7 +310,7 @@ describe('admin/provider/ReAuthProviderModal', () => {
 
   // Gemini OAuth code reauthorization exchanges the entered code and applies
   // credentials plus extra metadata through applyOAuthCredentials without
-  // issuing a partial update or separate clearError call.
+  // issuing a partial update.
   it('Gemini 代码重新授权调用 applyOAuthCredentials 合并凭据与扩展信息', async () => {
     const wrapper = mount(ReAuthProviderModal, {
       props: {
@@ -346,7 +341,6 @@ describe('admin/provider/ReAuthProviderModal', () => {
       },
     })
     expect(updateProviderMock).not.toHaveBeenCalled()
-    expect(clearErrorMock).not.toHaveBeenCalled()
   })
 
   // Antigravity OAuth code reauthorization merges exchanged credentials through
@@ -378,7 +372,6 @@ describe('admin/provider/ReAuthProviderModal', () => {
       },
     })
     expect(updateProviderMock).not.toHaveBeenCalled()
-    expect(clearErrorMock).not.toHaveBeenCalled()
   })
 
   // Anthropic OAuth code and cookie reauthorization both persist through
@@ -414,7 +407,6 @@ describe('admin/provider/ReAuthProviderModal', () => {
       },
     })
     expect(updateProviderMock).not.toHaveBeenCalled()
-    expect(clearErrorMock).not.toHaveBeenCalled()
 
     applyOAuthCredentialsMock.mockClear()
     wrapper.findComponent(OAuthAuthorizationFlowStub).vm.$emit('cookie-auth', 'sk-ant-sid01-cookie')
@@ -431,6 +423,5 @@ describe('admin/provider/ReAuthProviderModal', () => {
       },
     })
     expect(updateProviderMock).not.toHaveBeenCalled()
-    expect(clearErrorMock).not.toHaveBeenCalled()
   })
 })

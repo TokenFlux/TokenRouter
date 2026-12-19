@@ -2,7 +2,6 @@ import { apiClient } from '../client'
 import type {
   DashboardStats,
   PaymentOrder,
-  PaymentChannel,
   SubscriptionPlan,
   ProviderInstance,
   PaymentDocument,
@@ -39,31 +38,6 @@ export interface AdminPaymentConfig {
   product_name_suffix: string // Product name suffix.
   help_image_url: string // Help image URL.
   help_text: string // Configured help text.
-}
-
-/**
- * UpdatePaymentConfigRequest contains selected payment-setting edits; omitted
- * properties stay outside the submitted update payload.
- */
-export interface UpdatePaymentConfigRequest {
-  enabled?: boolean // Feature activation flag.
-  base_currency?: string // Pricing base currency code.
-  exchange_rates?: Record<string, number> // Foreign-to-base exchange rates.
-  min_amount?: number // Minimum payment amount.
-  max_amount?: number // Maximum payment amount.
-  daily_limit?: number // Requested daily limit.
-  order_timeout_minutes?: number // Order timeout minutes.
-  max_pending_orders?: number // Max pending orders.
-  enabled_payment_types?: string[] // Enabled payment types.
-  balance_disabled?: boolean // Requested balance disabled.
-  balance_recharge_multiplier?: number // Balance recharge multiplier.
-  subscription_usd_to_cny_rate?: number // Subscription USD to cny rate.
-  recharge_fee_rate?: number // Recharge fee rate.
-  load_balance_strategy?: string // Load balance strategy.
-  product_name_prefix?: string // Product name prefix.
-  product_name_suffix?: string // Product name suffix.
-  help_image_url?: string // Help image URL.
-  help_text?: string // Requested help text.
 }
 
 /**
@@ -118,13 +92,6 @@ export const adminPaymentAPI = {
    */
   getConfig() {
     return apiClient.get<AdminPaymentConfig>('/admin/payment/config')
-  },
-
-  /**
-   * updateConfig updates payment configuration and returns the server result.
-   */
-  updateConfig(data: UpdatePaymentConfigRequest) {
-    return apiClient.put('/admin/payment/config', data)
   },
 
   /**
@@ -233,35 +200,6 @@ export const adminPaymentAPI = {
       `/admin/payment/orders/${id}/refund/query`,
       refundID ? { refund_id: refundID } : undefined,
     )
-  },
-
-  /**
-   * getChannels retrieves payment channel records in the shared client response
-   * object.
-   */
-  getChannels() {
-    return apiClient.get<PaymentChannel[]>('/admin/payment/channels')
-  },
-
-  /**
-   * createChannel creates a payment channel and returns the server result.
-   */
-  createChannel(data: Partial<PaymentChannel>) {
-    return apiClient.post<PaymentChannel>('/admin/payment/channels', data)
-  },
-
-  /**
-   * updateChannel updates a payment channel and returns the server result.
-   */
-  updateChannel(id: number, data: Partial<PaymentChannel>) {
-    return apiClient.put<PaymentChannel>(`/admin/payment/channels/${id}`, data)
-  },
-
-  /**
-   * deleteChannel deletes a payment channel and returns the server result.
-   */
-  deleteChannel(id: number) {
-    return apiClient.delete(`/admin/payment/channels/${id}`)
   },
 
   /**

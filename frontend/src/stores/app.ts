@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import type { Toast, ToastType } from '@/types/ui'
 import type { PublicSettings } from '@/api/settings.types'
-import { getLocale, i18n } from '@/i18n'
+import { getLocale } from '@/i18n'
 import {
   checkUpdates as checkUpdatesAPI,
   type VersionInfo,
@@ -11,9 +11,8 @@ import {
 import { getPublicSettings as fetchPublicSettingsAPI } from '@/api/auth'
 
 // app.ts manages shared layout state, toast notifications, release information, and
-// public site settings. Loading uses a reference count so overlapping operations can
-// release their own contribution. Toast identifiers increase across resets, letting
-// delayed dismissals address the notification that created them.
+// public site settings. Toast identifiers increase monotonically, letting delayed
+// dismissals address the notification that created them.
 //
 // Public settings requests share one active promise, including forced refreshes.
 // Completed settings are cached by locale and copied into the browser's injected
@@ -25,12 +24,11 @@ import { getPublicSettings as fetchPublicSettingsAPI } from '@/api/auth'
 // consumers. Install Pinia before requesting the store; settings initialization and
 // remote loading remain separate actions controlled by application startup.
 export const useAppStore = defineStore('app', () => {
-  // Layout refs belong to the application shell and retain shared sidebar, loading, and
+  // Layout refs belong to the application shell and retain shared sidebar and
   // notification state across route component changes.
   const sidebarCollapsed = ref<boolean>(false)
   const mobileOpen = ref<boolean>(false)
   const sidebarScrollTop = ref<number>(0)
-  const loading = ref<boolean>(false)
   const toasts = ref<Toast[]>([])
 
   // Public settings refs hold branding and locale-tagged configuration;
@@ -42,7 +40,6 @@ export const useAppStore = defineStore('app', () => {
   const siteLogo = ref<string>('')
   const siteVersion = ref<string>('')
   const contactInfo = ref<string>('')
-  const apiBaseUrl = ref<string>('')
   const docUrl = ref<string>('')
   const cachedPublicSettings = ref<PublicSettings | null>(null)
   let publicSettingsRequest: Promise<PublicSettings | null> | null = null
@@ -59,35 +56,18 @@ export const useAppStore = defineStore('app', () => {
   const releaseInfo = ref<ReleaseInfo | null>(null)
   let versionGeneration = 0
 
-  // toastIdCounter increases across resets so a delayed toast dismissal cannot
+  // toastIdCounter increases monotonically so a delayed toast dismissal cannot
   // accidentally address a later notification.
   let toastIdCounter = 0
 
-  // Presentation selectors derive notification visibility, backend restrictions, and
-  // site branding from the current shared settings and notification records.
-  const hasActiveToasts = computed(() => toasts.value.length > 0)
+  // Presentation selectors derive backend restrictions and site branding from
+  // the current shared settings.
   const backendModeEnabled = computed(
     () => cachedPublicSettings.value?.backend_mode_enabled ?? false,
   )
   const siteName = computed(
     () => cachedPublicSettings.value?.site_name || defaultSiteName.value || 'TokenRouter',
   )
-
-  // loadingCount records outstanding loading contributions; reset clears it and ordinary
-  // releases clamp at zero to keep excess cleanup harmless.
-  const loadingCount = ref<number>(0)
-
-  // toggleSidebar toggles the shared desktop sidebar between collapsed and expanded
-  // states.
-  function toggleSidebar(): void {
-    sidebarCollapsed.value = !sidebarCollapsed.value
-  }
-
-  // setSidebarCollapsed assigns the shared desktop sidebar collapse state from the
-  // supplied flag.
-  function setSidebarCollapsed(collapsed: boolean): void {
-    sidebarCollapsed.value = collapsed
-  }
 
   // toggleMobileSidebar toggles the shared mobile sidebar between open and closed
   // states.
@@ -100,21 +80,9 @@ export const useAppStore = defineStore('app', () => {
     mobileOpen.value = open
   }
 
-  // setLoading acquires or releases one contribution to the shared loading indicator.
-  // Callers pair true with false for each operation; excess releases clamp the counter
-  // to zero and cannot make it negative.
-  function setLoading(isLoading: boolean): void {
-    if (isLoading) {
-      loadingCount.value++
-    } else {
-      loadingCount.value = Math.max(0, loadingCount.value - 1)
-    }
-    loading.value = loadingCount.value > 0
-  }
-
   // showToast appends a notification and returns its identifier for manual dismissal. A
   // supplied duration schedules removal in milliseconds, while undefined keeps the
-  // notification until callers dismiss or clear it.
+  // notification until callers dismiss it.
   function showToast(type: ToastType, message: string, duration?: number): string {
     const id = `toast-${++toastIdCounter}`
     const toast: Toast = {
@@ -127,7 +95,7 @@ export const useAppStore = defineStore('app', () => {
     toasts.value.push(toast)
     if (duration !== undefined) {
       // Each timeout retains its own notification identifier, so later removal is
-      // harmless when manual dismissal or reset has already cleared that notification.
+      // harmless when manual dismissal has already cleared that notification.
       setTimeout(() => {
         hideToast(id)
       }, duration)
@@ -170,58 +138,6 @@ export const useAppStore = defineStore('app', () => {
     if (index !== -1) {
       toasts.value.splice(index, 1)
     }
-  }
-
-  // clearAllToasts removes every active notification from the shared toast list.
-  function clearAllToasts(): void {
-    toasts.value = []
-  }
-
-  // withLoading runs an asynchronous operation while contributing to the shared loading
-  // indicator. It returns the operation result or propagates its error, releasing its
-  // loading contribution in either case.
-  async function withLoading<T>(operation: () => Promise<T>): Promise<T> {
-    setLoading(true)
-    try {
-      return await operation()
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  // withLoadingAndError runs an asynchronous operation and reports failures through an
-  // error toast. It returns null after failure, preferring an explicit message, then the
-  // error message, then the translated unknown-error text; loading is released
-  // afterward.
-  async function withLoadingAndError<T>(
-    operation: () => Promise<T>,
-    errorMessage?: string,
-  ): Promise<T | null> {
-    setLoading(true)
-    try {
-      return await operation()
-    } catch (error) {
-      // Convert a rejected operation to a toast and null result, preferring caller text
-      // before server detail and the translated unknown-error message.
-      const message =
-        errorMessage ||
-        (error as { message?: string }).message ||
-        i18n.global.t('common.unknownError')
-      showError(message)
-      return null
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  // reset restores sidebar collapse, loading count, and toast state to initial values.
-  // Public settings, version information, mobile visibility, and sidebar scroll position
-  // are retained for their separate consumers.
-  function reset(): void {
-    sidebarCollapsed.value = false
-    loading.value = false
-    loadingCount.value = 0
-    toasts.value = []
   }
 
   // fetchVersion returns cached release data for an ordinary read after a successful
@@ -313,7 +229,6 @@ export const useAppStore = defineStore('app', () => {
     siteLogo.value = config.site_logo || ''
     siteVersion.value = config.version || ''
     contactInfo.value = config.contact_info || ''
-    apiBaseUrl.value = config.api_base_url || ''
     docUrl.value = config.doc_url || ''
     publicSettingsLoaded.value = true
   }
@@ -398,7 +313,6 @@ export const useAppStore = defineStore('app', () => {
     sidebarCollapsed,
     mobileOpen,
     sidebarScrollTop,
-    loading,
     toasts,
     publicSettingsLoaded,
     publicSettingsLoading,
@@ -406,7 +320,6 @@ export const useAppStore = defineStore('app', () => {
     siteLogo,
     siteVersion,
     contactInfo,
-    apiBaseUrl,
     docUrl,
     cachedPublicSettings,
     versionLoaded,
@@ -416,23 +329,14 @@ export const useAppStore = defineStore('app', () => {
     hasUpdate,
     buildType,
     releaseInfo,
-    hasActiveToasts,
     backendModeEnabled,
-    toggleSidebar,
-    setSidebarCollapsed,
     toggleMobileSidebar,
     setMobileOpen,
-    setLoading,
-    showToast,
     showSuccess,
     showError,
     showInfo,
     showWarning,
     hideToast,
-    clearAllToasts,
-    withLoading,
-    withLoadingAndError,
-    reset,
     fetchVersion,
     clearVersionCache,
     resetVersionState,

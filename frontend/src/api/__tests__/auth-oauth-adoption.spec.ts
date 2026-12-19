@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 /**
  * auth-oauth-adoption.spec.ts checks profile-adoption decisions across pending
  * OAuth completion paths. Explicit false values remain visible in submitted
- * payloads, while classification helpers distinguish login, binding, invitation
- * requirements and suggested profile data before cookie preparation.
+ * payloads, while completion classification distinguishes login from binding
+ * results before cookie preparation.
  */
 
 /**
@@ -56,9 +56,9 @@ describe('oauth adoption auth api', () => {
    * protecting a rejected avatar choice from being omitted.
    */
   it('posts bind-login decisions when finalizing pending oauth bind flow', async () => {
-    const { completePendingOAuthBindLogin } = await import('@/api/auth')
+    const { exchangePendingOAuthCompletion } = await import('@/api/auth')
 
-    await completePendingOAuthBindLogin({
+    await exchangePendingOAuthCompletion({
       adoptDisplayName: true,
       adoptAvatar: false,
     })
@@ -103,9 +103,9 @@ describe('oauth adoption auth api', () => {
    * alongside the invitation code.
    */
   it('posts linuxdo create-account completion with adoption decisions', async () => {
-    const { createPendingLinuxDoOAuthAccount } = await import('@/api/auth')
+    const { completeLinuxDoOAuthRegistration } = await import('@/api/auth')
 
-    await createPendingLinuxDoOAuthAccount('invite-code', {
+    await completeLinuxDoOAuthRegistration('invite-code', {
       adoptDisplayName: false,
       adoptAvatar: true,
     })
@@ -151,9 +151,9 @@ describe('oauth adoption auth api', () => {
    * completion endpoint.
    */
   it('posts oidc create-account completion with adoption decisions', async () => {
-    const { createPendingOIDCOAuthAccount } = await import('@/api/auth')
+    const { completeOIDCOAuthRegistration } = await import('@/api/auth')
 
-    await createPendingOIDCOAuthAccount('invite-code', {
+    await completeOIDCOAuthRegistration('invite-code', {
       adoptDisplayName: true,
       adoptAvatar: false,
     })
@@ -199,9 +199,9 @@ describe('oauth adoption auth api', () => {
    * from an omitted decision.
    */
   it('posts wechat create-account completion with adoption decisions', async () => {
-    const { createPendingWeChatOAuthAccount } = await import('@/api/auth')
+    const { completeWeChatOAuthRegistration } = await import('@/api/auth')
 
-    await createPendingWeChatOAuthAccount('invite-code', {
+    await completeWeChatOAuthRegistration('invite-code', {
       adoptDisplayName: false,
       adoptAvatar: false,
     })
@@ -227,43 +227,6 @@ describe('oauth adoption auth api', () => {
 
     expect(getOAuthCompletionKind({ access_token: 'access-token' })).toBe('login')
     expect(getOAuthCompletionKind({ redirect: '/profile' })).toBe('bind')
-  })
-
-  /**
-   * Pending binding responses contain invitation errors and optional suggested
-   * profile fields. The predicates distinguish invitation-required state and
-   * detect either profile suggestion while rejecting empty suggestion data.
-   */
-  it('provides bind-login utility helpers for invitation and suggested profile states', async () => {
-    const {
-      getPendingOAuthBindLoginKind,
-      hasPendingOAuthSuggestedProfile,
-      isPendingOAuthCreateAccountRequired,
-    } = await import('@/api/auth')
-
-    expect(getPendingOAuthBindLoginKind({ access_token: 'access-token' })).toBe('login')
-    expect(getPendingOAuthBindLoginKind({ redirect: '/profile' })).toBe('bind')
-    expect(
-      isPendingOAuthCreateAccountRequired({
-        error: 'invitation_required',
-      }),
-    ).toBe(true)
-    expect(
-      isPendingOAuthCreateAccountRequired({
-        error: 'other',
-      }),
-    ).toBe(false)
-    expect(
-      hasPendingOAuthSuggestedProfile({
-        suggested_display_name: 'OAuth Nick',
-      }),
-    ).toBe(true)
-    expect(
-      hasPendingOAuthSuggestedProfile({
-        suggested_avatar_url: 'https://cdn.example/avatar.png',
-      }),
-    ).toBe(true)
-    expect(hasPendingOAuthSuggestedProfile({})).toBe(false)
   })
 
   /**

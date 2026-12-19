@@ -37,7 +37,7 @@ export const useSubscriptionStore = defineStore('subscriptions', () => {
   let activePromise: Promise<UserSubscription[]> | null = null
 
   // pollerInterval owns the single periodic refresh timer, released when authentication
-  // clears the store or the caller stops polling.
+  // clears the store.
   let pollerInterval: ReturnType<typeof setInterval> | null = null
 
   // initialLoading keeps a successful empty list distinguishable from the
@@ -100,7 +100,7 @@ export const useSubscriptionStore = defineStore('subscriptions', () => {
 
   // startPolling starts one five-minute subscription refresh interval when none is
   // active. Each tick forces a refresh and logs failures; the authentication owner calls
-  // stopPolling or clear to release it.
+  // clear to release it.
   function startPolling() {
     if (pollerInterval) return
 
@@ -141,13 +141,6 @@ export const useSubscriptionStore = defineStore('subscriptions', () => {
     stopPolling()
   }
 
-  // invalidateCache removes the freshness timestamp so the next idle read requests data.
-  // Existing subscription records remain visible, and an active request can still be
-  // joined by an ordinary caller.
-  function invalidateCache() {
-    lastFetchedAt.value = null
-  }
-
   return {
     activeSubscriptions,
     loading,
@@ -155,8 +148,6 @@ export const useSubscriptionStore = defineStore('subscriptions', () => {
     hasActiveSubscriptions,
     fetchActiveSubscriptions,
     startPolling,
-    stopPolling,
     clear,
-    invalidateCache,
   }
 })

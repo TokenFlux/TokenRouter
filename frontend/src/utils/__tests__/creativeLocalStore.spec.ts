@@ -13,8 +13,6 @@ import {
   LocalStoreError,
   __resetCreativeStoreForTest,
   clearAll,
-  clearKind,
-  deleteAsset,
   getCreativeDatabaseName,
   getCreativeWorkspaceId,
   getCreativeWorkspaceStorageKey,
@@ -143,19 +141,6 @@ describe('creativeLocalStore', () => {
   })
 
   /**
-   * A stored source asset is deleted twice through the public helper. Both
-   * deletions must succeed, and a subsequent read must report the key as missing.
-   */
-  it('deleteAsset 幂等：重复删除不报错，删除后读取为 null', async () => {
-    const asset = makeAsset({ key: localAssetKey('source', 'del'), kind: 'source' })
-    await saveAsset(asset)
-
-    await deleteAsset(asset.key)
-    await deleteAsset(asset.key)
-    expect(await loadAsset(asset.key)).toBeNull()
-  })
-
-  /**
    * The named scene snapshot starts absent and is then saved as JSON. Reading
    * must first return null and later return the exact serialized text.
    */
@@ -275,23 +260,6 @@ describe('creativeLocalStore', () => {
     expect(await loadSceneJson('creative:canvas')).toBeNull()
     expect(await loadSetting('creative:selection')).toBeNull()
     expect((await loadRunParamsMap()).size).toBe(0)
-  })
-
-  /**
-   * The asset store contains both source and output images when one kind is
-   * cleared. Source records must disappear while the unrelated output remains
-   * available for lookup.
-   */
-  it('clearKind 只清空指定种类的素材', async () => {
-    const source = makeAsset({ key: localAssetKey('source', 'k1'), kind: 'source' })
-    const output = makeAsset({ key: outputAssetKey('run-1', 0), kind: 'output' })
-    await saveAsset(source)
-    await saveAsset(output)
-
-    await clearKind('source')
-
-    expect(await listAssets('source')).toEqual([])
-    expect((await listAssets('output')).map((a) => a.key)).toEqual([output.key])
   })
 
   /**

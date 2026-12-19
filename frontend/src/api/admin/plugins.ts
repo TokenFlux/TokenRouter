@@ -24,11 +24,6 @@ export async function list(signal?: AbortSignal): Promise<PluginInstallation[]> 
   return (await apiClient.get<PluginInstallation[]>('/admin/plugins', { signal })).data
 }
 
-/** get retrieves one installation without returning configuration secrets or local paths. */
-export async function get(id: string): Promise<PluginInstallation> {
-  return (await apiClient.get<PluginInstallation>(`/admin/plugins/${encodeURIComponent(id)}`)).data
-}
-
 /** upload validates one package without executing its code or persisting an installation.
  * The caller retains the selected file while step-up may retry this request.
  * Successful validation returns a temporary token for the later reviewed installation.

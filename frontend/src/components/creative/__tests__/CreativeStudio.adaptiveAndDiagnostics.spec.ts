@@ -56,7 +56,6 @@ vi.mock('@/api/creative', () => ({
   getCreativeActiveRuns: vi.fn(),
   createCreativeRun: vi.fn(),
   getCreativeRuns: vi.fn(),
-  getCreativeRun: vi.fn(),
   getCreativeRunOutputContent: vi.fn(),
   ackCreativeRunOutput: vi.fn(),
 }))
@@ -66,7 +65,6 @@ vi.mock('@/utils/creativeLocalStore', async (importOriginal) => {
   return {
     ...actual,
     saveAsset: vi.fn().mockResolvedValue({}),
-    deleteAsset: vi.fn().mockResolvedValue(undefined),
     listAssets: vi.fn().mockResolvedValue([]),
     loadAsset: vi.fn().mockResolvedValue(null),
     loadSetting: vi.fn().mockResolvedValue(null),

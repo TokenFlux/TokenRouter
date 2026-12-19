@@ -91,14 +91,6 @@ export interface MethodLimit {
   available: boolean // Current payment availability.
 }
 
-// MethodLimitsResponse combines checkout method limits with their widest shared amount
-// bounds.
-export interface MethodLimitsResponse {
-  methods: Record<string, MethodLimit> // Available payment method limits.
-  global_min: number // widest min across all methods; 0 = no minimum
-  global_max: number // widest max across all methods; 0 = no maximum
-}
-
 // CheckoutInfoResponse supplies method limits, plan offerings, and public payment page
 // settings.
 export interface CheckoutInfoResponse {
@@ -216,19 +208,6 @@ export interface SubscriptionPlan {
   features: string[] // Plan feature descriptions.
   for_sale: boolean // Plan purchase availability.
   sort_order: number // Display sorting position.
-}
-
-// PaymentChannel advertises a payment channel and the models or features it supports.
-export interface PaymentChannel {
-  id: number // Record numeric identifier.
-  group_id?: number // Routing group identifier.
-  name: string // Record display name.
-  platform: string // Payment channel platform.
-  rate_multiplier: number // Applied billing multiplier.
-  description: string // Human-readable record description.
-  models: string[] // Requestable model identifiers.
-  features: string[] // Channel feature descriptions.
-  enabled: boolean // Feature activation switch.
 }
 
 // ProviderInstance describes an administrator-configured payment integration and its

@@ -3,8 +3,6 @@ import type {
   AuthSourceDefaultsValue,
   AuthSourceType,
   DefaultSubscriptionSetting,
-  PaymentVisibleMethod,
-  PaymentVisibleMethodSource,
   ProviderSchedulingThresholdsMap,
   SchedulingThresholdPlatformType,
   SystemSettings,
@@ -22,8 +20,7 @@ import type {
  * WeChat capability normalization distinguishes explicit boolean flags from the
  * older single-mode setting, while stored-mode derivation chooses one
  * representative mode when several are enabled. Scheduling thresholds clamp to
- * whole percentages on supported platforms, and payment visible-method options
- * reference locale keys rather than embedding UI strings in code.
+ * whole percentages on supported platforms.
  */
 
 /**
@@ -32,15 +29,6 @@ import type {
  */
 type DefaultSubscriptionInput = Partial<DefaultSubscriptionSetting> & {
   group_id?: number | null // Group record identifier.
-}
-
-/**
- * PaymentVisibleMethodSourceOption pairs a canonical payment-source value with
- * the i18n locale key used to render its display label.
- */
-export interface PaymentVisibleMethodSourceOption {
-  value: PaymentVisibleMethodSource // Represented entry value.
-  labelKey: string // Locale key for option display text.
 }
 
 /**
@@ -94,65 +82,6 @@ const DEFAULT_AUTH_SOURCE_DEFAULTS: AuthSourceDefaultsValue = {
   subscriptions: [],
   grant_on_signup: false,
   grant_on_first_bind: false,
-}
-
-/**
- * PAYMENT_VISIBLE_METHOD_SOURCE_OPTIONS owns the method-specific selection
- * arrays returned by the option helper for settings controls to read.
- */
-const PAYMENT_VISIBLE_METHOD_SOURCE_OPTIONS: Record<
-  PaymentVisibleMethod,
-  PaymentVisibleMethodSourceOption[]
-> = {
-  alipay: [
-    { value: '', labelKey: 'admin.settings.paymentVisibleMethods.sources.unconfigured' },
-    {
-      value: 'official_alipay',
-      labelKey: 'admin.settings.paymentVisibleMethods.sources.officialAlipay',
-    },
-    {
-      value: 'easypay_alipay',
-      labelKey: 'admin.settings.paymentVisibleMethods.sources.easypayAlipay',
-    },
-  ],
-  wxpay: [
-    { value: '', labelKey: 'admin.settings.paymentVisibleMethods.sources.unconfigured' },
-    {
-      value: 'official_wxpay',
-      labelKey: 'admin.settings.paymentVisibleMethods.sources.officialWxpay',
-    },
-    {
-      value: 'easypay_wxpay',
-      labelKey: 'admin.settings.paymentVisibleMethods.sources.easypayWxpay',
-    },
-  ],
-}
-
-/**
- * PAYMENT_VISIBLE_METHOD_SOURCE_ALIASES maps accepted historical source names
- * within each payment method to its canonical selectable source.
- */
-const PAYMENT_VISIBLE_METHOD_SOURCE_ALIASES: Record<
-  PaymentVisibleMethod,
-  Record<string, PaymentVisibleMethodSource>
-> = {
-  alipay: {
-    official_alipay: 'official_alipay',
-    alipay: 'official_alipay',
-    alipay_direct: 'official_alipay',
-    official: 'official_alipay',
-    easypay_alipay: 'easypay_alipay',
-    easypay: 'easypay_alipay',
-  },
-  wxpay: {
-    official_wxpay: 'official_wxpay',
-    wxpay: 'official_wxpay',
-    wxpay_direct: 'official_wxpay',
-    wechat: 'official_wxpay',
-    official: 'official_wxpay',
-    easypay_wxpay: 'easypay_wxpay',
-    easypay: 'easypay_wxpay',
-  },
 }
 
 /**
@@ -294,36 +223,6 @@ export function appendAuthSourceDefaultsToUpdateRequest(
   }
 
   return payload
-}
-
-/**
- * getPaymentVisibleMethodSourceOptions returns the shared option array for the
- * selected payment method. Callers translate option.labelKey via i18n and treat
- * the returned array as read-only display data.
- */
-export function getPaymentVisibleMethodSourceOptions(
-  method: PaymentVisibleMethod,
-): PaymentVisibleMethodSourceOption[] {
-  return PAYMENT_VISIBLE_METHOD_SOURCE_OPTIONS[method]
-}
-
-/**
- * normalizePaymentVisibleMethodSource resolves stored payment-source aliases for
- * the selected method. Strings are trimmed and lowercased; missing, non-string
- * and unknown values return the empty selection used by unconfigured controls.
- */
-export function normalizePaymentVisibleMethodSource(
-  method: PaymentVisibleMethod,
-  source: unknown,
-): PaymentVisibleMethodSource {
-  if (typeof source !== 'string') return ''
-
-  const normalized = source.trim().toLowerCase()
-  if (!normalized) return ''
-
-  // Resolve aliases within the chosen payment method so a source belonging to
-  // the other method becomes an unconfigured selection.
-  return PAYMENT_VISIBLE_METHOD_SOURCE_ALIASES[method][normalized] ?? ''
 }
 
 /**

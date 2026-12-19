@@ -27,15 +27,13 @@ const REFRESH_INTERVAL = 5 * 60 * 1000
  * Request generations combine the authenticated account, role, and current locale.
  * Responses publish only while their captured generation remains current, so a
  * late administrator response cannot populate a later user's menu. The same
- * ownership check protects loading cleanup and active-promise replacement after cancellation.
+ * ownership check protects active-promise replacement after cancellation.
  */
 export const usePluginsStore = defineStore('plugins', () => {
   // Public state describes only the active authentication scope; request ownership
-  // below determines which completion may replace these observations and busy flags.
+  // below determines which completion may replace these observations.
   const auth = useAuthStore()
   const plugins = shallowRef<PluginUI[]>([])
-  const loading = ref(false)
-  const error = shallowRef<unknown>(null)
   const loadedAt = ref(0)
   const disabled = ref(false)
   const scope = computed(() =>
@@ -65,8 +63,6 @@ export const usePluginsStore = defineStore('plugins', () => {
     controller?.abort()
     controller = new AbortController()
     const current = ++generation
-    loading.value = true
-    error.value = null
     const request = getPluginUI(controller.signal)
       .then((response) => {
         if (current !== generation) throw new DOMException('Plugin scope changed', 'AbortError')
@@ -89,15 +85,13 @@ export const usePluginsStore = defineStore('plugins', () => {
           loadedAt.value = Date.now()
           return []
         }
-        error.value = failure
         loadedAt.value = 0
         throw failure
       })
       .finally(() => {
-        // Only the current owner can release busy state; an aborted older request
+        // Only the current owner can release active state; an aborted older request
         // must not erase the promise or cancellation handle of its replacement.
         if (current === generation) {
-          loading.value = false
           pending = null
           controller = null
         }
@@ -120,7 +114,7 @@ export const usePluginsStore = defineStore('plugins', () => {
 
   /** resetScope clears obsolete menu ownership and starts the new authenticated read.
    * Old requests are canceled before state resets. One periodic timer is replaced
-   * with the scope, and background failures remain in error without unhandled rejections.
+   * with the scope, and background rejections are consumed without unhandled errors.
    */
   function resetScope(): void {
     generation++
@@ -129,14 +123,12 @@ export const usePluginsStore = defineStore('plugins', () => {
     pending = null
     plugins.value = []
     loadedAt.value = 0
-    loading.value = false
-    error.value = null
     disabled.value = false
     if (interval) clearInterval(interval)
     interval = null
     if (scope.value) {
-      // Background reads publish their failure into store state; consume rejection
-      // here because a timer has no page caller to receive the rejected promise.
+      // Consume background rejections here because a timer has no page caller to
+      // receive the rejected promise.
       void ensureUi().catch(() => undefined)
       interval = setInterval(() => {
         void refreshUi().catch(() => undefined)
@@ -153,5 +145,5 @@ export const usePluginsStore = defineStore('plugins', () => {
     if (interval) clearInterval(interval)
   })
 
-  return { plugins, loading, error, disabled, ensureUi, refreshUi }
+  return { plugins, disabled, ensureUi, refreshUi }
 })

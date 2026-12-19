@@ -5,10 +5,10 @@ import { adminAPI } from '@/api/admin'
 import type { GrokTokenInfo } from '@/api/admin/grok'
 import { extractApiErrorMessage, extractI18nErrorMessage } from '@/utils/apiError'
 
-// useGrokOAuth.ts supports Grok code exchange, refresh validation, SSO
-// authentication, and password authorization. Each flow exposes request
-// status and translated failures, and credential construction selects token
-// and account fields suitable for saving a provider.
+// useGrokOAuth.ts supports Grok code exchange, refresh validation, and SSO
+// authentication. Each flow exposes request status and translated failures,
+// and credential construction selects token and account fields suitable for
+// saving a provider.
 
 // useGrokOAuth exposes reactive authorization fields and request helpers for
 // the provider form. Call it during component setup with an active
@@ -217,41 +217,6 @@ export function useGrokOAuth() {
     }
   }
 
-  // authorizePassword submits the supplied email-and-password input to Grok
-  // authentication. Whitespace-only input is rejected locally; other input is
-  // sent as supplied, and request failures show a toast and return null.
-  const authorizePassword = async (
-    emailAndPassword: string,
-    proxyId?: number | null,
-  ): Promise<GrokTokenInfo | null> => {
-    if (!emailAndPassword.trim()) {
-      error.value = t(
-        'admin.providers.oauth.grok.pleaseEnterPassword',
-        'Please enter email----password',
-      )
-      return null
-    }
-    loading.value = true
-    error.value = ''
-    try {
-      return await adminAPI.grok.authorizePassword(emailAndPassword, proxyId)
-    } catch (err: any) {
-      // Password authentication errors use the Grok reason namespace for
-      // recovery text. Publish the selected message so the administrator can
-      // correct the submitted credentials.
-      error.value = extractI18nErrorMessage(
-        err,
-        t,
-        'admin.providers.oauth.grok.errors',
-        t('admin.providers.oauth.grok.failedToAuthorizePassword', 'Password authorization failed'),
-      )
-      appStore.showError(error.value)
-      return null
-    } finally {
-      loading.value = false
-    }
-  }
-
   return {
     authUrl,
     sessionId,
@@ -263,7 +228,6 @@ export function useGrokOAuth() {
     exchangeAuthCode,
     validateRefreshToken,
     validateSSOToken,
-    authorizePassword,
     buildCredentials,
     buildExtraInfo,
   }

@@ -18,15 +18,14 @@ import {
   getLatencyHistogram,
   getMetricThresholds,
   getRealtimeTrafficSummary,
-  getTokenStats,
   updateMetricThresholds,
 } from '@/api/admin/ops'
 
 /**
  * admin.ops.dashboard.spec.ts checks operations dashboard request serialization
  * and cancellation forwarding. Histogram boundaries join into comma-separated
- * query strings, token statistics retain scope filters, realtime traffic
- * forwards AbortSignal instances, and metric threshold helpers are exported.
+ * query strings, realtime traffic forwards AbortSignal instances, and metric
+ * threshold helpers are exported.
  */
 
 describe('admin ops dashboard API', () => {
@@ -54,25 +53,6 @@ describe('admin ops dashboard API', () => {
         time_range: '1h',
         group_id: 7,
         bucket_boundaries_ms: '1000,2000,5000,10000,20000',
-      },
-      signal: undefined,
-    })
-  })
-
-  /**
-   * Token statistics include time range, platform, group and ranking size
-   * filters. The wrapper sends them to the common token-statistics route with
-   * its cancellation option slot.
-   */
-  it('Token 统计使用新的通用路由', async () => {
-    await getTokenStats({ time_range: '30d', platform: 'anthropic', group_id: 7, top_n: 20 })
-
-    expect(get).toHaveBeenCalledWith('/admin/ops/dashboard/token-stats', {
-      params: {
-        time_range: '30d',
-        platform: 'anthropic',
-        group_id: 7,
-        top_n: 20,
       },
       signal: undefined,
     })

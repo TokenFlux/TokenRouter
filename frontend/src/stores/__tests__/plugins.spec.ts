@@ -114,12 +114,11 @@ describe('plugin UI discovery scope', () => {
   })
 
   // Emergency disable is a successful empty feature state for surrounding pages.
-  // It removes plugin menus without keeping a generic API error in shared presentation state.
+  // It removes plugin menus without throwing a generic API error to callers.
   it('clears contributions on the host emergency switch', async () => {
     fixture.getUI.mockRejectedValue({ reason: 'PLUGINS_DISABLED' })
     store = usePluginsStore()
     expect(await store.ensureUi()).toEqual([])
     expect(store.disabled).toBe(true)
-    expect(store.error).toBeNull()
   })
 })

@@ -280,14 +280,6 @@ export async function getStats(id: number, days: number = 30): Promise<ProviderU
 }
 
 /**
- * clearError clears provider error and returns the server result.
- */
-export async function clearError(id: number): Promise<Provider> {
-  const { data } = await apiClient.post<Provider>(`/admin/providers/${id}/clear-error`)
-  return data
-}
-
-/**
  * getUsage retrieves a provider's upstream usage windows. The source selects the
  * requested usage source, and force asks the server to refresh its upstream
  * snapshot before returning.
@@ -1026,7 +1018,6 @@ export const providersAPI = {
   refreshCredentials,
   applyOAuthCredentials,
   getStats,
-  clearError,
   getUsage,
   getBatchUsage,
   queryUpstreamUsage,

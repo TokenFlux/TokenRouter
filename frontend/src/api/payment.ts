@@ -1,8 +1,6 @@
 import { apiClient } from './client'
 import type {
   PaymentConfig,
-  SubscriptionPlan,
-  MethodLimitsResponse,
   CheckoutInfoResponse,
   CreateOrderRequest,
   CreateOrderResult,
@@ -45,25 +43,10 @@ export const paymentAPI = {
   },
 
   /**
-   * getPlans retrieves available subscription plans and returns the server
-   * result.
-   */
-  getPlans() {
-    return apiClient.get<SubscriptionPlan[]>('/payment/plans')
-  },
-
-  /**
    * getCheckoutInfo retrieves all checkout page data in a single call.
    */
   getCheckoutInfo() {
     return apiClient.get<CheckoutInfoResponse>('/payment/checkout-info')
-  },
-
-  /**
-   * getLimits retrieves payment method limits and fee rates.
-   */
-  getLimits() {
-    return apiClient.get<MethodLimitsResponse>('/payment/limits')
   },
 
   /**

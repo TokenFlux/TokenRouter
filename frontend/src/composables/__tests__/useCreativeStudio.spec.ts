@@ -31,7 +31,6 @@ vi.mock('@/api/creative', () => ({
   getCreativeActiveRuns: vi.fn(),
   createCreativeRun: vi.fn(),
   getCreativeRuns: vi.fn(),
-  getCreativeRun: vi.fn(),
   getCreativeRunOutputContent: vi.fn(),
   ackCreativeRunOutput: vi.fn(),
 }))
@@ -46,7 +45,6 @@ vi.mock('@/utils/creativeLocalStore', async (importOriginal) => {
   return {
     ...actual,
     saveAsset: vi.fn(),
-    deleteAsset: vi.fn(),
     listAssets: vi.fn(),
     loadAsset: vi.fn(),
     loadSetting: vi.fn(),
@@ -172,13 +170,11 @@ describe('useCreativeStudio', () => {
     })
     mockedApi.createCreativeRun.mockResolvedValue(makeRun({ id: 'run-1', status: 'queued' }))
     mockedApi.getCreativeRuns.mockResolvedValue({ items: [], total: 0 })
-    mockedApi.getCreativeRun.mockResolvedValue(makeRun({ id: 'run-1', status: 'succeeded' }))
     mockedApi.getCreativeRunOutputContent.mockResolvedValue(
       new Blob(['img'], { type: 'image/png' }),
     )
     mockedApi.ackCreativeRunOutput.mockResolvedValue(undefined)
     mockedStore.saveAsset.mockResolvedValue({} as localStore.LocalAsset)
-    mockedStore.deleteAsset.mockResolvedValue(undefined)
     mockedStore.loadAsset.mockResolvedValue(null)
     mockedStore.loadSetting.mockResolvedValue(null)
     mockedStore.saveSetting.mockResolvedValue(undefined)
@@ -582,7 +578,6 @@ describe('useCreativeStudio', () => {
       expect(studio.polling.value).toBe(true)
       await vi.advanceTimersByTimeAsync(3000)
       expect(mockedApi.getCreativeRuns).toHaveBeenCalledTimes(1)
-      expect(mockedApi.getCreativeRun).not.toHaveBeenCalled()
     })
 
     /**
@@ -823,7 +818,6 @@ describe('useCreativeStudio', () => {
       await vi.advanceTimersByTimeAsync(3000)
 
       expect(mockedApi.getCreativeRuns).toHaveBeenCalledTimes(1)
-      expect(mockedApi.getCreativeRun).not.toHaveBeenCalled()
       await vi.advanceTimersByTimeAsync(3000)
 
       expect(mockedApi.getCreativeRuns).toHaveBeenCalledTimes(2)
@@ -911,7 +905,6 @@ describe('useCreativeStudio', () => {
       const countAfterTerminal = mockedApi.getCreativeRuns.mock.calls.length
       await vi.advanceTimersByTimeAsync(10000)
       expect(mockedApi.getCreativeRuns).toHaveBeenCalledTimes(countAfterTerminal)
-      expect(mockedApi.getCreativeRun).not.toHaveBeenCalled()
     })
 
     /**

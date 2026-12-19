@@ -13,7 +13,6 @@ import { apiClient } from '@/api/client'
 import {
   ackCreativeRunOutput,
   createCreativeRun,
-  getCreativeRun,
   getCreativeRunOutputContent,
   getCreativeModels,
   getCreativeRuns,
@@ -249,24 +248,7 @@ describe('creative API', () => {
     })
   })
 
-  describe('getCreativeRun / ackCreativeRunOutput', () => {
-    /**
-     * A run detail is requested within a browser workspace. The adapter receives
-     * the run-specific GET path and workspace header, and the returned run
-     * identifier is retained.
-     */
-    it('查询单个 run 详情', async () => {
-      adapter.mockResolvedValue(jsonResponse({ id: 'run-4', status: 'running' }))
-
-      const run = await getCreativeRun('run-4', WORKSPACE_ID)
-
-      expect(run.id).toBe('run-4')
-      const config = adapter.mock.calls[0][0] as InternalAxiosRequestConfig
-      expect(config.method).toBe('get')
-      expect(config.url).toBe('/creative/runs/run-4')
-      expect(config.headers.get('X-Creative-Workspace-ID')).toBe(WORKSPACE_ID)
-    })
-
+  describe('ackCreativeRunOutput', () => {
     /**
      * A locally persisted output is acknowledged by run and output index. The
      * request uses the output-specific POST path and carries the owning

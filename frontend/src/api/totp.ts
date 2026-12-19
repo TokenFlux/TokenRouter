@@ -95,7 +95,7 @@ export async function stepUp(code: string): Promise<TotpStepUpResponse> {
 
 /**
  * totpAPI groups TOTP enrollment, verification and step-up requests for callers
- * using the module's named or default API object.
+ * using the module's named API object.
  */
 export const totpAPI = {
   getStatus,
@@ -106,5 +106,3 @@ export const totpAPI = {
   disable,
   stepUp,
 }
-
-export default totpAPI

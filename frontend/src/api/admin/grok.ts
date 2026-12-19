@@ -3,19 +3,14 @@ import type { GrokBillingSummary, GrokQuotaWindow, WindowStats } from '@/api/adm
 
 /**
  * grok.ts sends administrator xAI authorization, SSO import and quota requests.
- * Authorization URL and code-exchange functions retain their session fields,
- * while password authorization accepts a combined email and password string from
- * the form. That string can contain the separator inside the password, so the
- * split uses its first occurrence and trims only the email.
+ * Authorization URL and code-exchange functions retain their session fields.
  *
  * SSO import request budgets grow with groups of three submitted tokens plus
- * fixed overhead, whereas individual password and SSO conversion requests use a
- * two-minute budget. Quota responses keep upstream observations, local usage,
- * persistence state and reset support separate so callers can display what each
- * probe actually returned.
+ * fixed overhead, whereas individual SSO conversion requests use a two-minute
+ * budget. Quota responses keep upstream observations, local usage, persistence
+ * state and reset support separate so callers can display what each probe
+ * actually returned.
  */
-
-export type { GrokBillingSummary, GrokQuotaWindow } from '@/api/admin/providers.types'
 
 /**
  * GrokAuthUrlResponse pairs the xAI authorization URL with its session and
@@ -37,26 +32,10 @@ export interface GrokAuthUrlRequest {
 }
 
 /**
- * GrokOAuthCapabilities reports whether the server permits the xAI password
- * authorization flow.
- */
-export interface GrokOAuthCapabilities {
-  password_auth_enabled: boolean // Password auth enabled.
-}
-
-/**
- * GROK_AUTHORIZATION_TIMEOUT_MS gives SSO conversion and password authorization
- * two minutes before the browser request times out.
+ * GROK_AUTHORIZATION_TIMEOUT_MS gives SSO conversion two minutes before the
+ * browser request times out.
  */
 const GROK_AUTHORIZATION_TIMEOUT_MS = 120_000
-
-/**
- * getCapabilities retrieves capabilities and returns the server response data.
- */
-export async function getCapabilities(): Promise<GrokOAuthCapabilities> {
-  const { data } = await apiClient.get<GrokOAuthCapabilities>('/admin/grok/oauth/capabilities')
-  return data
-}
 
 /**
  * GrokExchangeCodeRequest submits an xAI authorization code with its matching
@@ -200,16 +179,6 @@ export interface GrokQuotaProbeResult {
 }
 
 /**
- * GrokQuotaResetResult reports whether the requested quota reset is supported
- * and returns its result code and message.
- */
-export interface GrokQuotaResetResult {
-  supported: boolean // Capability support flag.
-  code: string // Server result code.
-  message: string // Server-provided result message.
-}
-
-/**
  * generateAuthUrl submits generate auth url and returns the server response
  * data.
  */
@@ -251,16 +220,6 @@ export async function queryQuota(id: number): Promise<GrokQuotaProbeResult> {
 }
 
 /**
- * resetQuota submits quota and returns the server response data.
- */
-export async function resetQuota(id: number): Promise<GrokQuotaResetResult> {
-  const { data } = await apiClient.post<GrokQuotaResetResult>(
-    `/admin/grok/providers/${id}/reset-quota`,
-  )
-  return data
-}
-
-/**
  * createFromSSO submits from sso and returns the server response data. The
  * request uses the getGrokSSOImportTimeout timeout budget. The function returns
  * the data portion of the completed response.
@@ -294,42 +253,11 @@ export async function validateSSOToken(
   return data
 }
 
-/**
- * authorizePassword extracts email and password for administrator xAI
- * authorization. It splits at the first four-hyphen separator so later separator
- * characters remain in the password, and trims only the email portion. When the
- * separator is absent, the entire input becomes email and the password is empty.
- * The request includes a truthy proxy ID and uses the two-minute authorization
- * budget before returning credential data.
- */
-export async function authorizePassword(
-  emailAndPassword: string,
-  proxyId?: number | null,
-): Promise<GrokTokenInfo> {
-  /**
-   * Split at the first email----password separator because a password may itself
-   * contain the separator, and trimming applies only to email.
-   */
-  const sep = '----'
-  const idx = emailAndPassword.indexOf(sep)
-  const email = (idx >= 0 ? emailAndPassword.slice(0, idx) : emailAndPassword).trim()
-  const password = idx >= 0 ? emailAndPassword.slice(idx + sep.length) : ''
-  const payload: Record<string, unknown> = { email, password }
-  if (proxyId) payload.proxy_id = proxyId
-  const { data } = await apiClient.post<GrokTokenInfo>('/admin/grok/oauth/password', payload, {
-    timeout: GROK_AUTHORIZATION_TIMEOUT_MS,
-  })
-  return data
-}
-
 export default {
   generateAuthUrl,
-  getCapabilities,
   exchangeCode,
   refreshGrokToken,
   queryQuota,
-  resetQuota,
   createFromSSO,
   validateSSOToken,
-  authorizePassword,
 }

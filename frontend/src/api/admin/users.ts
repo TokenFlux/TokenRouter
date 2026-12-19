@@ -9,65 +9,11 @@ import type { PaginatedResponse } from '@/api/common.types'
 import type { ApiKey } from '@/api/keys.types'
 
 /**
- * users.ts sends administrator user maintenance and identity-binding requests.
- * List construction expands nonempty custom attributes into bracketed query
- * keys, while balance, limits, group replacement and identity binding use
- * dedicated payloads and return their endpoint-specific results.
+ * users.ts sends administrator user maintenance requests. List construction
+ * expands nonempty custom attributes into bracketed query keys, while balance,
+ * limits, and group replacement use dedicated payloads and return their
+ * endpoint-specific results.
  */
-
-/**
- * AdminBindAuthIdentityChannelRequest supplies a channel identity and optional
- * metadata for an administrator identity binding.
- */
-export interface AdminBindAuthIdentityChannelRequest {
-  channel: string // Authentication channel details.
-  channel_app_id: string // Channel application identifier.
-  channel_subject: string // Channel-scoped subject identifier.
-  metadata?: Record<string, unknown> | null // Additional structured metadata.
-}
-
-/**
- * AdminBindAuthIdentityRequest supplies provider identity and optional channel
- * data for binding an administrator-selected user.
- */
-export interface AdminBindAuthIdentityRequest {
-  provider_type: string // Provider credential type.
-  provider_key: string // Configured identity-provider key.
-  provider_subject: string // Provider-scoped subject identifier.
-  issuer?: string | null // Authentication issuer identity.
-  metadata?: Record<string, unknown> | null // Additional structured metadata.
-  channel?: AdminBindAuthIdentityChannelRequest // Authentication channel details.
-}
-
-/**
- * AdminBoundAuthIdentityChannel describes a stored channel identity with
- * metadata and its creation or update timestamps.
- */
-export interface AdminBoundAuthIdentityChannel {
-  channel: string // Authentication channel details.
-  channel_app_id: string // Channel application identifier.
-  channel_subject: string // Channel-scoped subject identifier.
-  metadata: Record<string, unknown> | null // Additional structured metadata.
-  created_at: string // Record creation timestamp.
-  updated_at: string // Last modification timestamp.
-}
-
-/**
- * AdminBoundAuthIdentity describes a user's stored provider identity,
- * verification state and optional channel record.
- */
-export interface AdminBoundAuthIdentity {
-  user_id: number // Owning user identifier.
-  provider_type: string // Provider credential type.
-  provider_key: string // Configured identity-provider key.
-  provider_subject: string // Provider-scoped subject identifier.
-  verified_at?: string | null // Recorded verified at.
-  issuer?: string | null // Authentication issuer identity.
-  metadata: Record<string, unknown> | null // Additional structured metadata.
-  created_at: string // Record creation timestamp.
-  updated_at: string // Last modification timestamp.
-  channel?: AdminBoundAuthIdentityChannel | null // Authentication channel details.
-}
 
 /**
  * BatchUpdateUserLimitsRequest selects users and the limit fields to change. A
@@ -338,23 +284,8 @@ export async function replaceGroup(
 }
 
 /**
- * bindUserAuthIdentity submits bind user auth identity and returns the server
- * response data.
- */
-export async function bindUserAuthIdentity(
-  userId: number,
-  input: AdminBindAuthIdentityRequest,
-): Promise<AdminBoundAuthIdentity> {
-  const { data } = await apiClient.post<AdminBoundAuthIdentity>(
-    `/admin/users/${userId}/auth-identities`,
-    input,
-  )
-  return data
-}
-
-/**
- * usersAPI groups administrator user records and identity bindings for callers
- * using the module's named or default API object.
+ * usersAPI groups administrator user records for callers using the module's
+ * named or default API object.
  */
 export const usersAPI = {
   list,
@@ -368,7 +299,6 @@ export const usersAPI = {
   getUserApiKeys,
   getUserBalanceHistory,
   replaceGroup,
-  bindUserAuthIdentity,
 }
 
 export default usersAPI

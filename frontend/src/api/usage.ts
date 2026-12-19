@@ -2,7 +2,6 @@ import { apiClient } from './client'
 import {
   executeIdempotent,
   fingerprintIdempotencyPayload,
-  generateIdempotencyKey,
   IDEMPOTENCY_KEY_HEADER,
 } from './idempotency'
 import { buildApiUrl, buildGatewayUrl } from './url'
@@ -378,14 +377,6 @@ export async function getMyErrorDetail(id: number): Promise<UserErrorRequestDeta
 }
 
 /**
- * buildExportIdempotencyKey generates a unique Idempotency-Key header value for
- * export task creation requests when the caller omits an explicit replay key.
- */
-export function buildExportIdempotencyKey(prefix = 'usage-export'): string {
-  return generateIdempotencyKey(prefix)
-}
-
-/**
  * listExportTasks retrieves paginated background CSV export tasks owned by the
  * authenticated user. Callers may cancel in-flight polls via AbortSignal.
  */
@@ -521,13 +512,9 @@ export const usageAPI = {
   getDashboardSnapshotV2,
   getDashboardApiKeysUsage,
   listMyErrorRequests,
-  getMyErrorDetail,
   listExportTasks,
   createExportTask,
   cancelExportTask,
   createExportDownloadTicket,
   triggerExportDownloadUrl,
-  fetchGatewayKeyUsage,
 }
-
-export default usageAPI

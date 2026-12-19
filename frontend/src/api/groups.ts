@@ -71,11 +71,9 @@ export async function getUserGroupRates(
 
 /**
  * userGroupsAPI groups personal and team group choices with user-specific rate
- * lookups for callers using the module's named or default API object.
+ * lookups for callers using the module's named API object.
  */
 export const userGroupsAPI = {
   getAvailable,
   getUserGroupRates,
 }
-
-export default userGroupsAPI

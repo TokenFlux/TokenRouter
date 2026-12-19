@@ -304,56 +304,6 @@ export interface OpsDashboardSnapshotV2Response {
 }
 
 /**
- * OpsTokenStatsTimeRange enumerates supported windows for the operations model
- * token-statistics query.
- */
-export type OpsTokenStatsTimeRange = '30m' | '1h' | '1d' | '15d' | '30d'
-
-/**
- * OpsTokenStatsItem reports a model's requests, output tokens and observed
- * duration or first-token rates.
- */
-export interface OpsTokenStatsItem {
-  model: string // Model identifier value.
-  request_count: number // Recorded request count.
-  avg_tokens_per_sec?: number | null // Avg tokens per sec.
-  avg_ttft_ms?: number | null // Avg TTFT milliseconds.
-  total_output_tokens: number // Total output tokens.
-  avg_duration_ms: number // Avg duration milliseconds.
-  requests_with_first_token: number // Requests with first token.
-}
-
-/**
- * OpsTokenStatsResponse contains model token-statistics rows with interval,
- * scope and pagination metadata.
- */
-export interface OpsTokenStatsResponse {
-  time_range: OpsTokenStatsTimeRange // Recorded time range.
-  start_time: string // Requested interval start.
-  end_time: string // Requested interval end.
-  platform?: string // Provider platform identifier.
-  group_id?: number | null // Group record identifier.
-  items: OpsTokenStatsItem[] // Returned collection entries.
-  total: number // Total matching records.
-  page?: number // Requested page number.
-  page_size?: number // Requested page size.
-  top_n?: number | null // Ranking result limit.
-}
-
-/**
- * OpsTokenStatsParams selects the token-statistics interval, platform, group and
- * ranking or page limits.
- */
-export interface OpsTokenStatsParams {
-  time_range?: OpsTokenStatsTimeRange // Requested time range.
-  platform?: string // Provider platform identifier.
-  group_id?: number | null // Group record identifier.
-  page?: number // Requested page number.
-  page_size?: number // Requested page size.
-  top_n?: number // Ranking result limit.
-}
-
-/**
  * OpsSystemMetricsSnapshot contains optional process, storage and connection
  * observations collected in one monitoring window.
  */

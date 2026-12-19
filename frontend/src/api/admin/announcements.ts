@@ -43,14 +43,6 @@ export async function list(
 }
 
 /**
- * getById retrieves by id and returns the server response data.
- */
-export async function getById(id: number): Promise<Announcement> {
-  const { data } = await apiClient.get<Announcement>(`/admin/announcements/${id}`)
-  return data
-}
-
-/**
  * create submits administrator announcements and returns the server response
  * data.
  */
@@ -117,7 +109,6 @@ export async function getReadStatus(
  */
 const announcementsAPI = {
   list,
-  getById,
   create,
   update,
   delete: deleteAnnouncement,

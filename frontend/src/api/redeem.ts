@@ -43,11 +43,9 @@ export async function getHistory(
 
 /**
  * redeemAPI groups redemption code records and operations for callers using the
- * module's named or default API object.
+ * module's named API object.
  */
 export const redeemAPI = {
   redeem,
   getHistory,
 }
-
-export default redeemAPI

@@ -40,14 +40,6 @@ export async function list(
 }
 
 /**
- * getById retrieves by id and returns the server response data.
- */
-export async function getById(id: number): Promise<PromoCode> {
-  const { data } = await apiClient.get<PromoCode>(`/admin/promo-codes/${id}`)
-  return data
-}
-
-/**
  * create submits administrator promo codes and returns the server response data.
  */
 export async function create(request: CreatePromoCodeRequest): Promise<PromoCode> {
@@ -98,7 +90,6 @@ export async function getUsages(
  */
 const promoAPI = {
   list,
-  getById,
   create,
   update,
   delete: deleteCode,

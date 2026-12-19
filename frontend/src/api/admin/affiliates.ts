@@ -181,7 +181,7 @@ export async function getUserOverview(userId: number): Promise<AffiliateUserOver
 
 /**
  * affiliatesAPI groups administrator referral records and rebate summaries for
- * callers using the module's named or default API object.
+ * callers using the module's named API object.
  */
 export const affiliatesAPI = {
   listInviteRecords,
@@ -189,5 +189,3 @@ export const affiliatesAPI = {
   listTransferRecords,
   getUserOverview,
 }
-
-export default affiliatesAPI

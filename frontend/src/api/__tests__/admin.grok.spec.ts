@@ -12,13 +12,12 @@ vi.mock('@/api/client', () => ({
   apiClient: { post },
 }))
 
-import { authorizePassword, createFromSSO, getGrokSSOImportTimeout } from '@/api/admin/grok'
+import { createFromSSO, getGrokSSOImportTimeout } from '@/api/admin/grok'
 
 /**
- * admin.grok.spec.ts checks xAI SSO timeout sizing and password parsing.
- * Parameterized batches protect the import budget, and the password case
- * verifies trimmed email with password whitespace retained in the submitted
- * authorization payload.
+ * admin.grok.spec.ts checks xAI SSO timeout sizing. Parameterized batches
+ * protect the import budget and verify that createFromSSO forwards that
+ * timeout to the request.
  */
 
 describe('admin Grok SSO import API', () => {
@@ -48,27 +47,6 @@ describe('admin Grok SSO import API', () => {
       '/admin/grok/sso-to-oauth',
       expect.objectContaining({ sso_tokens: expect.any(Array) }),
       { timeout: expectedTimeout },
-    )
-  })
-
-  /**
-   * A password submission contains surrounding email and password whitespace.
-   * The email is trimmed while password spaces remain intact, and authorization
-   * uses its two-minute request budget.
-   */
-  it('preserves password whitespace and applies the authorization timeout', async () => {
-    post.mockResolvedValueOnce({ data: { access_token: 'access-token' } })
-
-    await authorizePassword(' user@example.com ----  password with spaces  ', 7)
-
-    expect(post).toHaveBeenCalledWith(
-      '/admin/grok/oauth/password',
-      {
-        email: 'user@example.com',
-        password: '  password with spaces  ',
-        proxy_id: 7,
-      },
-      { timeout: 120_000 },
     )
   })
 })

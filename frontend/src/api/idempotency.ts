@@ -67,22 +67,6 @@ export function getCurrentActorID(): string | null {
 }
 
 /**
- * generateIdempotencyKey produces a printable ASCII Idempotency-Key within the
- * backend's 128-byte limit while preserving the random suffix if the prefix is
- * truncated.
- */
-export function generateIdempotencyKey(prefix = 'idempotency'): string {
-  const token = createRandomToken()
-  const cleanPrefix = sanitizeKeySegment(prefix)
-  const candidate = `${cleanPrefix}-${token}`
-  if (candidate.length <= MAX_IDEMPOTENCY_KEY_LENGTH) {
-    return candidate
-  }
-  const maxPrefixLength = Math.max(1, MAX_IDEMPOTENCY_KEY_LENGTH - token.length - 1)
-  return `${cleanPrefix.slice(0, maxPrefixLength)}-${token}`.slice(0, MAX_IDEMPOTENCY_KEY_LENGTH)
-}
-
-/**
  * fingerprintIdempotencyPayload returns a deterministic 16-character hexadecimal
  * digest for a JSON-like payload using canonical object-key order. Hashing keeps
  * cache keys compact and avoids persisting request payloads or credentials in

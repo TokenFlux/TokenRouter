@@ -112,19 +112,19 @@ export function removeAuthUser(): void {
 }
 
 /** writeTokenExpiresAt persists an absolute epoch millisecond expiry timestamp. */
-export function writeTokenExpiresAt(expiresAtMs: number): void {
+function writeTokenExpiresAt(expiresAtMs: number): void {
   localStorage.setItem(TOKEN_EXPIRES_AT_KEY, String(expiresAtMs))
 }
 
 /** writeTokenExpiresIn converts seconds to epoch milliseconds, stores it, and returns it. */
-export function writeTokenExpiresIn(expiresInSeconds: number): number {
+function writeTokenExpiresIn(expiresInSeconds: number): number {
   const expiresAtMs = Date.now() + expiresInSeconds * 1000
   writeTokenExpiresAt(expiresAtMs)
   return expiresAtMs
 }
 
 /** writeRefreshToken persists the rotation token entry. */
-export function writeRefreshToken(token: string): void {
+function writeRefreshToken(token: string): void {
   localStorage.setItem(REFRESH_TOKEN_KEY, token)
 }
 

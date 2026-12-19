@@ -30,7 +30,6 @@ import {
   clearPendingIdempotencyKey,
   executeIdempotent,
   fingerprintIdempotencyPayload,
-  generateIdempotencyKey,
   getCurrentActorID,
   isDeterministicIdempotencyError,
 } from '@/api/idempotency'
@@ -227,7 +226,6 @@ describe('idempotency module', () => {
    * contract even when prefixes or operation keys are long or contain spaces.
    */
   it('bounds generated keys to 128 printable ASCII characters', async () => {
-    assertValidIdempotencyKey(generateIdempotencyKey('a'.repeat(200)))
     let header = ''
     await executeIdempotent(
       {

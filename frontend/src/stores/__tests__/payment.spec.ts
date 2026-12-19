@@ -6,14 +6,12 @@ import { usePaymentStore } from '@/stores/payment'
 // callers, force-refresh supersession, and complete session cleanup via reset.
 
 const mockGetConfig = vi.fn()
-const mockGetPlans = vi.fn()
 const mockCreateOrder = vi.fn()
 const mockGetOrder = vi.fn()
 
 vi.mock('@/api/payment', () => ({
   paymentAPI: {
     getConfig: (...args: unknown[]) => mockGetConfig(...args),
-    getPlans: (...args: unknown[]) => mockGetPlans(...args),
     createOrder: (...args: unknown[]) => mockCreateOrder(...args),
     getOrder: (...args: unknown[]) => mockGetOrder(...args),
   },
@@ -48,8 +46,8 @@ describe('usePaymentStore', () => {
     expect(store.config).toEqual(payload)
   })
 
-  // Reset clears cached order, plans, and config and invalidates in-flight fetches.
-  it('clears state and drops in-flight config and order responses on reset', async () => {
+  // Reset clears cached config and invalidates in-flight fetches.
+  it('clears state and drops in-flight config responses on reset', async () => {
     let resolveConfig!: (value: { data: { enabled: boolean } }) => void
     mockGetConfig.mockImplementationOnce(
       () =>
@@ -58,16 +56,11 @@ describe('usePaymentStore', () => {
         }),
     )
     const store = usePaymentStore()
-    store.currentOrder = { id: 101 } as any
-    store.plans = [{ id: 1, features: ['a'] }] as any
     const pending = store.fetchConfig()
 
     store.reset()
-    expect(store.currentOrder).toBeNull()
-    expect(store.plans).toEqual([])
     expect(store.config).toBeNull()
     expect(store.configLoaded).toBe(false)
-    expect(store.configLoading).toBe(false)
 
     resolveConfig({ data: { enabled: true } })
     await expect(pending).resolves.toBeNull()

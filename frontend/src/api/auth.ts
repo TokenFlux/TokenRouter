@@ -6,12 +6,8 @@ import {
   readAuthToken,
   readRefreshToken,
   removeAuthUser,
-  writeAuthToken,
-  writeRefreshToken,
-  writeTokenExpiresIn,
 } from './authSessionStorage'
 import { refreshAuthTokens, type RefreshTokenResponse } from './tokenRefresh'
-export type { RefreshTokenResponse } from './tokenRefresh'
 import type {
   LoginRequest,
   RegisterRequest,
@@ -141,32 +137,6 @@ export async function exchangeGoogleOneTap(
  */
 export function isTotp2FARequired(response: LoginResponse): response is TotpLoginResponse {
   return 'requires_2fa' in response && response.requires_2fa === true
-}
-
-/**
- * setAuthToken stores the access token used by subsequent shared-client
- * requests. Callers publishing a full session should prefer persistAuthSession
- * so refresh_token is written last.
- */
-export function setAuthToken(token: string): void {
-  writeAuthToken(token)
-}
-
-/**
- * setRefreshToken stores the refresh token used for later session rotation.
- * Callers publishing a full session should prefer persistAuthSession so
- * refresh_token is written last as the cross-tab publication marker.
- */
-export function setRefreshToken(token: string): void {
-  writeRefreshToken(token)
-}
-
-/**
- * setTokenExpiresAt converts a relative lifetime in seconds to a millisecond
- * expiration timestamp and stores it.
- */
-export function setTokenExpiresAt(expiresIn: number): void {
-  writeTokenExpiresIn(expiresIn)
 }
 
 /**
@@ -406,39 +376,6 @@ export function getOAuthCompletionKind(
   completion: Partial<OAuthTokenResponse>,
 ): OAuthCompletionKind {
   return isOAuthLoginCompletion(completion) ? 'login' : 'bind'
-}
-
-/**
- * getPendingOAuthBindLoginKind classifies pending binding completion through the
- * shared OAuth completion helper.
- */
-export function getPendingOAuthBindLoginKind(
-  completion: PendingOAuthBindLoginResponse,
-): OAuthCompletionKind {
-  return getOAuthCompletionKind(completion)
-}
-
-/**
- * isPendingOAuthCreateAccountRequired reports whether completion requires an
- * invitation to create an account.
- */
-export function isPendingOAuthCreateAccountRequired(
-  completion: Pick<PendingOAuthBindLoginResponse, 'error'>,
-): boolean {
-  return completion.error === 'invitation_required'
-}
-
-/**
- * hasPendingOAuthSuggestedProfile reports whether completion supplies a truthy
- * display-name or avatar suggestion.
- */
-export function hasPendingOAuthSuggestedProfile(
-  completion: Pick<
-    PendingOAuthBindLoginResponse,
-    'suggested_display_name' | 'suggested_avatar_url'
-  >,
-): boolean {
-  return Boolean(completion.suggested_display_name || completion.suggested_avatar_url)
 }
 
 /**
@@ -846,7 +783,7 @@ export async function completeLinuxDoOAuthRegistration(
   decision?: OAuthAdoptionDecision,
   affiliateCode?: string,
 ): Promise<OAuthTokenResponse> {
-  return createPendingLinuxDoOAuthAccount(invitationCode, decision, affiliateCode)
+  return createPendingOAuthAccount('linuxdo', invitationCode, decision, affiliateCode)
 }
 
 /**
@@ -858,19 +795,19 @@ export async function completeOIDCOAuthRegistration(
   decision?: OAuthAdoptionDecision,
   affiliateCode?: string,
 ): Promise<OAuthTokenResponse> {
-  return createPendingOIDCOAuthAccount(invitationCode, decision, affiliateCode)
+  return createPendingOAuthAccount('oidc', invitationCode, decision, affiliateCode)
 }
 
 /**
- * completeWeChatOAuthRegistration delegates complete we chat o auth registration
- * to createPendingWeChatOAuthAccount and returns its result.
+ * completeWeChatOAuthRegistration completes WeChat OAuth registration by
+ * supplying an invitation code.
  */
 export async function completeWeChatOAuthRegistration(
   invitationCode: string,
   decision?: OAuthAdoptionDecision,
   affiliateCode?: string,
 ): Promise<OAuthTokenResponse> {
-  return createPendingWeChatOAuthAccount(invitationCode, decision, affiliateCode)
+  return createPendingOAuthAccount('wechat', invitationCode, decision, affiliateCode)
 }
 
 /**
@@ -955,49 +892,13 @@ export async function submitPendingOAuthBindLogin<T = PendingOAuthActionResponse
 }
 
 /**
- * createPendingLinuxDoOAuthAccount delegates pending linux do o auth account to
- * createPendingOAuthAccount and returns its result.
+ * exchangePendingOAuthCompletion exchanges pending OAuth completion decisions
+ * and returns the server completion payload.
  */
-export async function createPendingLinuxDoOAuthAccount(
-  invitationCode: string,
+export async function exchangePendingOAuthCompletion(
   decision?: OAuthAdoptionDecision,
-  affiliateCode?: string,
-): Promise<PendingOAuthCreateAccountResponse> {
-  return createPendingOAuthAccount('linuxdo', invitationCode, decision, affiliateCode)
-}
-
-/**
- * createPendingOIDCOAuthAccount delegates pending oidco auth account to
- * createPendingOAuthAccount and returns its result.
- */
-export async function createPendingOIDCOAuthAccount(
-  invitationCode: string,
-  decision?: OAuthAdoptionDecision,
-  affiliateCode?: string,
-): Promise<PendingOAuthCreateAccountResponse> {
-  return createPendingOAuthAccount('oidc', invitationCode, decision, affiliateCode)
-}
-
-/**
- * createPendingWeChatOAuthAccount delegates pending we chat o auth account to
- * createPendingOAuthAccount and returns its result.
- */
-export async function createPendingWeChatOAuthAccount(
-  invitationCode: string,
-  decision?: OAuthAdoptionDecision,
-  affiliateCode?: string,
-): Promise<PendingOAuthCreateAccountResponse> {
-  return createPendingOAuthAccount('wechat', invitationCode, decision, affiliateCode)
-}
-
-/**
- * completePendingOAuthBindLogin submits complete pending o auth bind login and
- * returns the server response data.
- */
-export async function completePendingOAuthBindLogin(
-  decision?: OAuthAdoptionDecision,
-): Promise<PendingOAuthBindLoginResponse> {
-  const { data } = await apiClient.post<PendingOAuthBindLoginResponse>(
+): Promise<PendingOAuthExchangeResponse> {
+  const { data } = await apiClient.post<PendingOAuthExchangeResponse>(
     '/auth/oauth/pending/exchange',
     serializeOAuthAdoptionDecision(decision),
     { skipAuthRefresh: true },
@@ -1006,55 +907,15 @@ export async function completePendingOAuthBindLogin(
 }
 
 /**
- * exchangePendingOAuthCompletion delegates exchange pending o auth completion to
- * completePendingOAuthBindLogin and returns its result.
- */
-export async function exchangePendingOAuthCompletion(
-  decision?: OAuthAdoptionDecision,
-): Promise<PendingOAuthExchangeResponse> {
-  return completePendingOAuthBindLogin(decision)
-}
-
-/**
- * authAPI groups this module's HTTP operations for callers using the module's
- * named or default API object.
+ * authAPI groups core authentication HTTP operations for callers using the
+ * module's named API object.
  */
 export const authAPI = {
   login,
   login2FA,
-  isTotp2FARequired,
   register,
   getCurrentUser,
   logout,
-  setAuthToken,
-  setRefreshToken,
-  setTokenExpiresAt,
-  getAuthToken,
-  getRefreshToken,
-  clearAuthToken,
   getPublicSettings,
-  sendVerifyCode,
-  sendPendingOAuthVerifyCode,
-  validatePromoCode,
-  validateInvitationCode,
-  forgotPassword,
-  resetPassword,
   refreshToken,
-  getPendingOAuthBindLoginKind,
-  isPendingOAuthCreateAccountRequired,
-  hasPendingOAuthSuggestedProfile,
-  completePendingOAuthBindLogin,
-  createPendingLinuxDoOAuthAccount,
-  createPendingOIDCOAuthAccount,
-  createPendingWeChatOAuthAccount,
-  exchangePendingOAuthCompletion,
-  completeLinuxDoOAuthRegistration,
-  completeOIDCOAuthRegistration,
-  completeWeChatOAuthRegistration,
-  completeDingTalkOAuthRegistration,
-  completeProviderOAuthRegistration,
-  submitPendingOAuthCreateAccount,
-  submitPendingOAuthBindLogin,
 }
-
-export default authAPI

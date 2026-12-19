@@ -118,7 +118,7 @@ export async function toggleStatus(id: number, status: 'active' | 'inactive'): P
 
 /**
  * keysAPI groups personal and team API-key operations for callers using the
- * module's named or default API object.
+ * module's named API object.
  */
 export const keysAPI = {
   list,
@@ -129,5 +129,3 @@ export const keysAPI = {
   delete: deleteKey,
   toggleStatus,
 }
-
-export default keysAPI

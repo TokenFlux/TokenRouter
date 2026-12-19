@@ -140,35 +140,6 @@ export interface TeamMemberUsageSeries {
 }
 
 /**
- * TeamUsageLog records one team request's acting member, key, model and deducted
- * usage.
- */
-export interface TeamUsageLog {
-  id: number // Record identifier value.
-  actor_user_id: number // Actor user ID.
-  actor_email: string // Recorded actor email.
-  api_key_id: number // API-key record identifier.
-  api_key_name: string // API key name.
-  request_id: string // Unified request identifier.
-  model: string // Model identifier value.
-  actual_cost: number // Actual deducted cost.
-  input_tokens: number // Consumed input tokens.
-  output_tokens: number // Generated output tokens.
-  created_at: string // Record creation timestamp.
-}
-
-/**
- * TeamUsagePage pairs team usage rows with total count, limit and offset
- * pagination metadata.
- */
-export interface TeamUsagePage {
-  items: TeamUsageLog[] // Returned collection entries.
-  total: number // Total matching records.
-  limit: number // Maximum returned entries.
-  offset: number // Skipped entry count.
-}
-
-/**
  * TeamUsageQuery selects a reporting interval, member, key and pagination for
  * team usage requests.
  */
@@ -354,16 +325,6 @@ export const teamAPI = {
   },
 
   /**
-   * usage retrieves aggregate team spending and token usage using optional query
-   * filters. An omitted query sends an empty object, allowing the team endpoint
-   * to select its default reporting interval.
-   */
-  async usage(query: TeamUsageQuery = {}): Promise<TeamUsageSummary> {
-    const { data } = await apiClient.get<TeamUsageSummary>('/team/usage', { params: query })
-    return data
-  },
-
-  /**
    * memberUsage retrieves per-member team usage for an optional start and end
    * interval. Missing interval fields remain absent from the query, leaving
    * interval selection to the team member-usage endpoint.
@@ -377,15 +338,6 @@ export const teamAPI = {
     return data
   },
 
-  /**
-   * usageLogs retrieves team usage records using optional interval, member, key
-   * and pagination filters. An omitted query sends an empty object, allowing the
-   * endpoint to use its default list selection.
-   */
-  async usageLogs(query: TeamUsageQuery = {}): Promise<TeamUsagePage> {
-    const { data } = await apiClient.get<TeamUsagePage>('/team/usage/logs', { params: query })
-    return data
-  },
   /**
    * keys retrieves keys and returns the server response data.
    */
@@ -412,5 +364,3 @@ export const teamAPI = {
     await apiClient.delete(`/team/keys/${id}`)
   },
 }
-
-export default teamAPI

@@ -23,7 +23,6 @@ export const useAdminSettingsStore = defineStore('adminSettings', () => {
   // loaded tracks whether both settings and payment config have completed cleanly;
   // generation and activePromise coordinate deduplication, force refresh, and reset.
   const loaded = ref(false)
-  const loading = ref(false)
   let generation = 0
   let activePromise: Promise<void> | null = null
 
@@ -80,7 +79,6 @@ export const useAdminSettingsStore = defineStore('adminSettings', () => {
     if (activePromise && !force) return activePromise
 
     const currentGeneration = ++generation
-    loading.value = true
     const requestPromise = Promise.allSettled([
       adminAPI.settings.getSettings(),
       adminAPI.payment.getConfig(),
@@ -116,7 +114,6 @@ export const useAdminSettingsStore = defineStore('adminSettings', () => {
       })
       .finally(() => {
         if (currentGeneration === generation) {
-          loading.value = false
           activePromise = null
         }
       })
@@ -145,7 +142,6 @@ export const useAdminSettingsStore = defineStore('adminSettings', () => {
     generation++
     activePromise = null
     loaded.value = false
-    loading.value = false
     opsMonitoringEnabled.value = true
     opsRealtimeMonitoringEnabled.value = true
     paymentEnabled.value = false
@@ -191,14 +187,12 @@ export const useAdminSettingsStore = defineStore('adminSettings', () => {
 
   return {
     loaded,
-    loading,
     opsMonitoringEnabled,
     opsRealtimeMonitoringEnabled,
     paymentEnabled,
     customMenuItems,
     fetch,
     reset,
-    setOpsMonitoringEnabledLocal,
     setOpsRealtimeMonitoringEnabledLocal,
   }
 })
