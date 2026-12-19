@@ -83,7 +83,6 @@ export default {
       'audit-logs': 'Audit logs',
       backups: 'Backups',
       dashboard: 'Dashboard',
-      'data-management': 'Data management',
       'error-passthrough-rules': 'Error rules',
       gemini: 'Gemini authorization',
       grok: 'Grok authorization',

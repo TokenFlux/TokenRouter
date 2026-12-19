@@ -75,7 +75,6 @@ export default {
       'audit-logs': '操作日志',
       backups: '备份',
       dashboard: '仪表盘',
-      'data-management': '数据维护',
       'error-passthrough-rules': '错误规则',
       gemini: 'Gemini 授权',
       grok: 'Grok 授权',

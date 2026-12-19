@@ -123,7 +123,7 @@ export default {
       auditLogs: {
         title: 'Audit and Risk History',
         description:
-          'Includes payment audits, moderation logs, announcement read history, and migration reports.',
+          'Includes system audit logs, moderation logs and media, announcement read history, and migration archives. Payment audit logs are always backed up as core data.',
       },
       runtimeData: {
         title: 'Runtime Jobs and Temporary Data',

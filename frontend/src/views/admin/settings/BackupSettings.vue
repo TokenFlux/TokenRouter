@@ -665,12 +665,13 @@ type BackupContentOptionKey = keyof Pick<
   'include_usage_records' | 'include_ops_logs' | 'include_audit_logs' | 'include_runtime_data'
 >
 // Content labels and pattern counts translate the four inclusion switches
-// into the displayed number of excluded table patterns.
+// into the displayed number of excluded table patterns, mirroring
+// backupContentTableDataGroups in backend/internal/backup/backup.go (51 total).
 const contentTablePatternCounts: Record<BackupContentOptionKey, number> = {
-  include_usage_records: 10,
-  include_ops_logs: 9,
-  include_audit_logs: 5,
-  include_runtime_data: 6,
+  include_usage_records: 16,
+  include_ops_logs: 12,
+  include_audit_logs: 14,
+  include_runtime_data: 9,
 }
 const contentOptions = computed<
   Array<{
