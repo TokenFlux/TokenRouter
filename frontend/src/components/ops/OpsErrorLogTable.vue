@@ -159,7 +159,7 @@
               >{{ row.severity }}</span
             >
             <span
-              v-if="row.request_type != null && row.request_type > 0"
+              v-if="formatRequestType(row.request_type)"
               class="inline-flex items-center rounded-compact bg-surface-badge px-2 py-0.5 text-xs font-medium text-gray-800 dark:text-gray-200"
               >{{ formatRequestType(row.request_type) }}</span
             >
@@ -252,6 +252,7 @@ import type { Column } from '@/components/common/table/types'
 import { getSeverityClass, formatDateTime } from './opsErrorFormatting'
 import { mapErrorCategory } from '@/utils/errorCategory'
 import { mapErrorSortKey, showsLegacyStreamStatus, statusCodeBadgeClass } from '@/utils/errorBadges'
+import { fromNumericRequestType } from '@/utils/usageRequestType'
 
 // OpsErrorLogTable.vue renders error rows with request identities, routing
 // context, separate client and upstream HTTP statuses, and diagnostic messages.
@@ -322,19 +323,21 @@ function displayModel(log: OpsErrorLog): string {
   return String(log.model || '').trim()
 }
 
-// formatRequestType translates the supported synchronous, streaming, WebSocket,
-// and cyber request codes. Missing or unknown codes return an empty label
-// because this table has no matching request-type classification.
+// formatRequestType translates the canonical numeric request type via
+// usageRequestType. Missing or unknown codes return an empty label so the
+// table omits the badge instead of rendering an empty pill.
 function formatRequestType(type: number | null | undefined): string {
-  switch (type) {
-    case 1:
+  switch (fromNumericRequestType(type)) {
+    case 'sync':
       return t('admin.ops.errorLog.requestTypeSync')
-    case 2:
+    case 'stream':
       return t('admin.ops.errorLog.requestTypeStream')
-    case 3:
+    case 'ws_v2':
       return t('admin.ops.errorLog.requestTypeWs')
-    case 4:
+    case 'cyber':
       return t('admin.ops.errorLog.requestTypeCyber')
+    case 'live':
+      return t('admin.ops.errorLog.requestTypeLive')
     default:
       return ''
   }

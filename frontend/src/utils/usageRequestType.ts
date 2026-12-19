@@ -41,10 +41,54 @@ const VALID_REQUEST_TYPES = new Set<UsageRequestType>([
 ])
 
 /**
+ * NUMERIC_REQUEST_TYPES maps backend integer request_type codes to canonical
+ * UsageRequestType values (0=unknown, 1=sync, 2=stream, 3=ws_v2, 4=cyber, 5=live).
+ */
+const NUMERIC_REQUEST_TYPES: Record<number, UsageRequestType> = {
+  0: 'unknown',
+  1: 'sync',
+  2: 'stream',
+  3: 'ws_v2',
+  4: 'cyber',
+  5: 'live',
+}
+
+/**
  * isUsageRequestType recognizes exact string members of the accepted category set.
  */
 export const isUsageRequestType = (value: unknown): value is UsageRequestType => {
   return typeof value === 'string' && VALID_REQUEST_TYPES.has(value as UsageRequestType)
+}
+
+/**
+ * fromNumericRequestType converts a stored numeric request_type code into its
+ * canonical UsageRequestType, returning null for missing or unrecognized codes.
+ */
+export const fromNumericRequestType = (
+  value: number | null | undefined,
+): UsageRequestType | null => {
+  if (typeof value !== 'number') return null
+  return Object.prototype.hasOwnProperty.call(NUMERIC_REQUEST_TYPES, value)
+    ? NUMERIC_REQUEST_TYPES[value]!
+    : null
+}
+
+/**
+ * resolveNumericRequestType converts a stored numeric request_type code into a
+ * non-unknown UsageRequestType, falling back to the legacy stream flag only when
+ * the numeric code is absent. Explicit zero or unsupported numeric values return
+ * null so callers distinguish missing metadata from unrecognized stored codes.
+ */
+export const resolveNumericRequestType = (
+  requestType?: number | null,
+  stream?: boolean | null,
+): UsageRequestType | null => {
+  if (requestType == null) {
+    if (stream == null) return null
+    return stream ? 'stream' : 'sync'
+  }
+  const mapped = fromNumericRequestType(requestType)
+  return mapped && mapped !== 'unknown' ? mapped : null
 }
 
 /**

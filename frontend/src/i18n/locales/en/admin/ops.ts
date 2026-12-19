@@ -245,6 +245,7 @@ export default {
       requestTypeStream: 'Stream',
       requestTypeWs: 'WS',
       requestTypeCyber: 'Cyber',
+      requestTypeLive: 'Live',
     },
     // Error Details Modal
     errorDetails: {
@@ -362,6 +363,7 @@ export default {
       requestTypeStream: 'Stream',
       requestTypeWs: 'WebSocket',
       requestTypeCyber: 'Cyber Blocked',
+      requestTypeLive: 'Live',
       modelMapping: 'Model Mapping',
       timings: 'Timings',
       auth: 'Auth',

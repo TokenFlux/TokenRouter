@@ -1,4 +1,5 @@
 import type { UsageRequestType, UserErrorRequest } from '@/api/usage.types'
+import { resolveNumericRequestType } from './usageRequestType'
 
 /**
  * errorBadges.ts maps request failures to badge classes, translation keys, and
@@ -87,16 +88,7 @@ export function numericRequestTypeKind(
   requestType?: number | null,
   stream?: boolean | null,
 ): UsageRequestKind | null {
-  /**
-   * An absent numeric type permits the legacy stream flag to classify the request; an
-   * explicit unsupported number stays unknown.
-   */
-  const rt = requestType ?? (stream == null ? 0 : stream ? 2 : 1)
-  if (rt === 3) return 'ws_v2'
-  if (rt === 5) return 'live'
-  if (rt === 2) return 'stream'
-  if (rt === 1) return 'sync'
-  return null
+  return resolveNumericRequestType(requestType, stream)
 }
 
 /**

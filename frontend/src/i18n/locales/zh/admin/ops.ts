@@ -241,6 +241,7 @@ export default {
       requestTypeStream: '流式',
       requestTypeWs: 'WS',
       requestTypeCyber: 'Cyber',
+      requestTypeLive: 'Live',
     },
     // Error Details Modal
     errorDetails: {
@@ -358,6 +359,7 @@ export default {
       requestTypeStream: '流式',
       requestTypeWs: 'WebSocket',
       requestTypeCyber: 'Cyber 阻断',
+      requestTypeLive: 'Live',
       modelMapping: '模型映射',
       timings: '时序信息',
       auth: '认证',

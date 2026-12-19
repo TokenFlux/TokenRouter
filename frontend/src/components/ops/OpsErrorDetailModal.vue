@@ -370,6 +370,7 @@ import Icon from '@/components/icons/Icon.vue'
 import { opsAPI, type OpsErrorDetail } from '@/api/admin/ops'
 import { useClipboard } from '@/composables/useClipboard'
 import { showsLegacyStreamStatus } from '@/utils/errorBadges'
+import { fromNumericRequestType } from '@/utils/usageRequestType'
 import { formatDateTime } from '@/utils/format'
 import {
   formatErrorPayload,
@@ -506,15 +507,17 @@ function summaryText(value: ErrorSummary): string {
  * record supplies no supported request-mode classification for either case.
  */
 function formatRequestType(value: number | null | undefined): string {
-  switch (value) {
-    case 1:
+  switch (fromNumericRequestType(value)) {
+    case 'sync':
       return t('admin.ops.errorDetail.requestTypeSync')
-    case 2:
+    case 'stream':
       return t('admin.ops.errorDetail.requestTypeStream')
-    case 3:
+    case 'ws_v2':
       return t('admin.ops.errorDetail.requestTypeWs')
-    case 4:
+    case 'cyber':
       return t('admin.ops.errorDetail.requestTypeCyber')
+    case 'live':
+      return t('admin.ops.errorDetail.requestTypeLive')
     default:
       return t('admin.ops.errorDetail.requestTypeUnknown')
   }
