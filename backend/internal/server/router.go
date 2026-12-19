@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -10,28 +11,44 @@ import (
 // Public health and setup-status endpoints remain available alongside module
 // routes. App supplies one ordered middleware chain and an optional frontend
 // handler, then module registration callbacks add their endpoints to the same
-// Gin engine after the common routes.
+// Gin engine after the common routes. Embedded frontend serving runs on
+// NoRoute so registered API routes always take precedence, with a single
+// negotiation hook on /models for the shared browser model marketplace page.
 
 // RouterRuntime holds app's ordered middleware and module registrations for one engine.
 type RouterRuntime struct {
 	Middleware []gin.HandlerFunc // global middleware in execution order
-	// Frontend is installed after Middleware when nonnil, so SPA serving sees
-	// the same request context before common and module routes run.
+	// Frontend serves the embedded SPA and static assets via NoRoute when
+	// nonnil, plus content negotiation on the shared /models route.
 	Frontend gin.HandlerFunc
 	Register []func(*gin.Engine) // module route registration callbacks
 }
 
-// SetupRouter installs middleware, optional frontend serving, and all routes.
+// SetupRouter installs middleware, all routes, and optional frontend serving.
 // Callers provide a nonnil runtime and engine before serving requests; registration
 // callbacks run in slice order after the common endpoints have been registered.
 func SetupRouter(r *gin.Engine, runtime *RouterRuntime) *gin.Engine {
 	r.Use(runtime.Middleware...)
 	if runtime.Frontend != nil {
-		r.Use(runtime.Frontend)
+		// /models serves both the gateway model list API and the public HTML
+		// model marketplace page. Intercept only that matched route so every
+		// other registered endpoint bypasses the embedded frontend directly.
+		r.Use(func(c *gin.Context) {
+			if c.Request != nil && c.Request.URL != nil &&
+				c.FullPath() == "/models" &&
+				strings.TrimSpace(c.Request.URL.Path) == "/models" {
+				runtime.Frontend(c)
+				return
+			}
+			c.Next()
+		})
 	}
 	RegisterCommonRoutes(r)
 	for _, register := range runtime.Register {
 		register(r)
+	}
+	if runtime.Frontend != nil {
+		r.NoRoute(runtime.Frontend)
 	}
 	return r
 }

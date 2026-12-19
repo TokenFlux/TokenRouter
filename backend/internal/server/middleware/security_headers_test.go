@@ -124,13 +124,14 @@ func TestSecurityHeaders(t *testing.T) {
 			Enabled: true,
 			Policy:  "default-src 'self'",
 		}
-		middleware := SecurityHeaders(cfg, nil)
+		router := gin.New()
+		router.Use(SecurityHeaders(cfg, nil))
+		router.GET("/", func(c *gin.Context) {
+			c.Data(http.StatusOK, "text/html; charset=utf-8", []byte("<html></html>"))
+		})
 
 		w := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(w)
-		c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
-
-		middleware(c)
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
 
 		csp := w.Header().Get("Content-Security-Policy")
 		assert.NotEmpty(t, csp)
@@ -141,24 +142,76 @@ func TestSecurityHeaders(t *testing.T) {
 		assert.Equal(t, 1, countDirectiveValue(csp, "worker-src", TencentCaptchaWorkerSource))
 	})
 
+	t.Run("csp_enabled_sets_csp_header_for_svg", func(t *testing.T) {
+		cfg := config.CSPConfig{
+			Enabled: true,
+			Policy:  "default-src 'self'",
+		}
+		router := gin.New()
+		router.Use(SecurityHeaders(cfg, nil))
+		router.GET("/logo.svg", func(c *gin.Context) {
+			c.Data(http.StatusOK, "image/svg+xml", []byte("<svg></svg>"))
+		})
+
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/logo.svg", nil))
+
+		csp := w.Header().Get("Content-Security-Policy")
+		assert.Contains(t, csp, "default-src 'self'")
+		assert.Contains(t, csp, "'nonce-")
+	})
+
+	t.Run("preserves_handler_supplied_csp_header", func(t *testing.T) {
+		cfg := config.CSPConfig{
+			Enabled: true,
+			Policy:  "default-src 'self'",
+		}
+		router := gin.New()
+		router.Use(SecurityHeaders(cfg, nil))
+		router.GET("/plugin.html", func(c *gin.Context) {
+			c.Header("Content-Security-Policy", "sandbox")
+			c.Data(http.StatusOK, "text/html; charset=utf-8", []byte("<html></html>"))
+		})
+
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/plugin.html", nil))
+
+		assert.Equal(t, "sandbox", w.Header().Get("Content-Security-Policy"))
+	})
+
 	t.Run("api_route_skips_csp_nonce_generation", func(t *testing.T) {
 		cfg := config.CSPConfig{
 			Enabled: true,
 			Policy:  "default-src 'self'; script-src 'self' __CSP_NONCE__",
 		}
-		middleware := SecurityHeaders(cfg, nil)
+		router := gin.New()
+		router.Use(SecurityHeaders(cfg, nil))
+		router.POST("/v1/messages", func(c *gin.Context) {
+			c.JSON(http.StatusOK, gin.H{"ok": true})
+		})
+		router.GET("/api/v1/users", func(c *gin.Context) {
+			c.JSON(http.StatusOK, gin.H{"items": []any{}})
+		})
+		router.GET("/v1/stream", func(c *gin.Context) {
+			c.Data(http.StatusOK, "text/event-stream", []byte("data: {}\n\n"))
+		})
 
-		w := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(w)
-		c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+		for _, tc := range []struct {
+			method string // request HTTP verb
+			path   string // request URL path
+		}{
+			{http.MethodPost, "/v1/messages"},
+			{http.MethodGet, "/api/v1/users"},
+			{http.MethodGet, "/v1/stream"},
+		} {
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, nil))
 
-		middleware(c)
-
-		assert.Equal(t, "nosniff", w.Header().Get("X-Content-Type-Options"))
-		assert.Equal(t, "DENY", w.Header().Get("X-Frame-Options"))
-		assert.Equal(t, "strict-origin-when-cross-origin", w.Header().Get("Referrer-Policy"))
-		assert.Empty(t, w.Header().Get("Content-Security-Policy"))
-		assert.Empty(t, GetNonceFromContext(c))
+			assert.Equal(t, "nosniff", w.Header().Get("X-Content-Type-Options"), tc.path)
+			assert.Equal(t, "DENY", w.Header().Get("X-Frame-Options"), tc.path)
+			assert.Equal(t, "strict-origin-when-cross-origin", w.Header().Get("Referrer-Policy"), tc.path)
+			assert.Empty(t, w.Header().Get("Content-Security-Policy"), tc.path)
+		}
 	})
 
 	t.Run("csp_enabled_with_nonce_placeholder", func(t *testing.T) {
@@ -166,20 +219,21 @@ func TestSecurityHeaders(t *testing.T) {
 			Enabled: true,
 			Policy:  "script-src 'self' __CSP_NONCE__",
 		}
-		middleware := SecurityHeaders(cfg, nil)
+		var nonce string
+		router := gin.New()
+		router.Use(SecurityHeaders(cfg, nil))
+		router.GET("/", func(c *gin.Context) {
+			nonce = GetNonceFromContext(c)
+			c.Data(http.StatusOK, "text/html; charset=utf-8", []byte("<script nonce=\""+nonce+"\"></script>"))
+		})
 
 		w := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(w)
-		c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
-
-		middleware(c)
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
 
 		csp := w.Header().Get("Content-Security-Policy")
 		assert.NotEmpty(t, csp)
 		assert.NotContains(t, csp, "__CSP_NONCE__", "placeholder should be replaced")
 		assert.Contains(t, csp, "'nonce-", "should contain nonce directive")
-
-		nonce := GetNonceFromContext(c)
 		assert.NotEmpty(t, nonce)
 		assert.Contains(t, csp, "'nonce-"+nonce+"'")
 	})
@@ -189,17 +243,17 @@ func TestSecurityHeaders(t *testing.T) {
 			Enabled: true,
 			Policy:  "",
 		}
-		middleware := SecurityHeaders(cfg, nil)
+		router := gin.New()
+		router.Use(SecurityHeaders(cfg, nil))
+		router.GET("/", func(c *gin.Context) {
+			c.Data(http.StatusOK, "text/html; charset=utf-8", []byte("<html></html>"))
+		})
 
 		w := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(w)
-		c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
-
-		middleware(c)
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
 
 		csp := w.Header().Get("Content-Security-Policy")
 		assert.NotEmpty(t, csp)
-
 		assert.Contains(t, csp, "default-src 'self'")
 		assert.Contains(t, csp, TencentCaptchaDomain)
 	})
@@ -209,13 +263,14 @@ func TestSecurityHeaders(t *testing.T) {
 			Enabled: true,
 			Policy:  "   \t\n  ",
 		}
-		middleware := SecurityHeaders(cfg, nil)
+		router := gin.New()
+		router.Use(SecurityHeaders(cfg, nil))
+		router.GET("/", func(c *gin.Context) {
+			c.Data(http.StatusOK, "text/html; charset=utf-8", []byte("<html></html>"))
+		})
 
 		w := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(w)
-		c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
-
-		middleware(c)
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
 
 		csp := w.Header().Get("Content-Security-Policy")
 		assert.NotEmpty(t, csp)
@@ -227,17 +282,18 @@ func TestSecurityHeaders(t *testing.T) {
 			Enabled: true,
 			Policy:  "script-src __CSP_NONCE__; style-src __CSP_NONCE__",
 		}
-		middleware := SecurityHeaders(cfg, nil)
+		var nonce string
+		router := gin.New()
+		router.Use(SecurityHeaders(cfg, nil))
+		router.GET("/", func(c *gin.Context) {
+			nonce = GetNonceFromContext(c)
+			c.Data(http.StatusOK, "text/html; charset=utf-8", []byte("<html></html>"))
+		})
 
 		w := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(w)
-		c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
-
-		middleware(c)
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
 
 		csp := w.Header().Get("Content-Security-Policy")
-		nonce := GetNonceFromContext(c)
-
 		count := strings.Count(csp, "'nonce-"+nonce+"'")
 		assert.Equal(t, 2, count, "both placeholders should be replaced with same nonce")
 	})
@@ -570,42 +626,98 @@ func TestSecurityHeadersSkipsFrameReaderOnGatewayRoutesAndDisabledCSP(t *testing
 		Policy:  "default-src 'self'; script-src 'self' __CSP_NONCE__; frame-src 'self'",
 	}, frameReader)
 
-	for _, path := range []string{
-		"/v1/responses",
-		"/v1/messages",
-		"/v1/chat/completions",
-		"/v1beta/models/gemini-2.5-pro:generateContent",
-		"/antigravity/v1/messages",
-		"/responses",
-		"/images/generations",
+	router := gin.New()
+	router.Use(enabled)
+	router.Any("/*path", func(c *gin.Context) {
+		if c.Request.URL.Path == "/" || c.Request.URL.Path == "/logo.svg" {
+			if c.Request.URL.Path == "/logo.svg" {
+				c.Data(http.StatusOK, "image/svg+xml", []byte("<svg></svg>"))
+				return
+			}
+			c.Data(http.StatusOK, "text/html; charset=utf-8", []byte("<html></html>"))
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+	})
+
+	for _, tc := range []struct {
+		method string // request HTTP verb
+		path   string // non-HTML API path
+	}{
+		{http.MethodPost, "/v1/responses"},
+		{http.MethodPost, "/v1/messages"},
+		{http.MethodPost, "/v1/chat/completions"},
+		{http.MethodPost, "/chat/completions"},
+		{http.MethodPost, "/v1beta/models/gemini-2.5-pro:generateContent"},
+		{http.MethodPost, "/antigravity/v1/messages"},
+		{http.MethodPost, "/responses"},
+		{http.MethodPost, "/images/generations"},
+		{http.MethodGet, "/api/v1/users"},
+		{http.MethodGet, "/v1/models"},
+		{http.MethodGet, "/mcp"},
 	} {
 		w := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(w)
-		c.Request = httptest.NewRequest(http.MethodPost, path, nil)
-		enabled(c)
-		require.Zero(t, frameCalls, path)
-		require.Empty(t, w.Header().Get("Content-Security-Policy"), path)
-		require.Equal(t, "nosniff", w.Header().Get("X-Content-Type-Options"), path)
-		require.Equal(t, "DENY", w.Header().Get("X-Frame-Options"), path)
-		require.Equal(t, "strict-origin-when-cross-origin", w.Header().Get("Referrer-Policy"), path)
+		router.ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, nil))
+		require.Zero(t, frameCalls, tc.path)
+		require.Empty(t, w.Header().Get("Content-Security-Policy"), tc.path)
+		require.Equal(t, "nosniff", w.Header().Get("X-Content-Type-Options"), tc.path)
+		require.Equal(t, "DENY", w.Header().Get("X-Frame-Options"), tc.path)
+		require.Equal(t, "strict-origin-when-cross-origin", w.Header().Get("Referrer-Policy"), tc.path)
 	}
 
-	disabled := SecurityHeaders(config.CSPConfig{
+	disabledRouter := gin.New()
+	disabledRouter.Use(SecurityHeaders(config.CSPConfig{
 		Enabled: false,
 		Policy:  "default-src 'self'; frame-src 'self'",
-	}, frameReader)
+	}, frameReader))
+	disabledRouter.GET("/", func(c *gin.Context) {
+		c.Data(http.StatusOK, "text/html; charset=utf-8", []byte("<html></html>"))
+	})
 	wDisabled := httptest.NewRecorder()
-	cDisabled, _ := gin.CreateTestContext(wDisabled)
-	cDisabled.Request = httptest.NewRequest(http.MethodGet, "/", nil)
-	disabled(cDisabled)
+	disabledRouter.ServeHTTP(wDisabled, httptest.NewRequest(http.MethodGet, "/", nil))
 	require.Zero(t, frameCalls)
 	require.Empty(t, wDisabled.Header().Get("Content-Security-Policy"))
 	require.Equal(t, "nosniff", wDisabled.Header().Get("X-Content-Type-Options"))
 
 	wBrowser := httptest.NewRecorder()
-	cBrowser, _ := gin.CreateTestContext(wBrowser)
-	cBrowser.Request = httptest.NewRequest(http.MethodGet, "/", nil)
-	enabled(cBrowser)
+	router.ServeHTTP(wBrowser, httptest.NewRequest(http.MethodGet, "/", nil))
 	require.Equal(t, 1, frameCalls)
 	require.Contains(t, wBrowser.Header().Get("Content-Security-Policy"), "https://embed.example.com")
+
+	wSVG := httptest.NewRecorder()
+	router.ServeHTTP(wSVG, httptest.NewRequest(http.MethodGet, "/logo.svg", nil))
+	require.Equal(t, 2, frameCalls)
+	require.Contains(t, wSVG.Header().Get("Content-Security-Policy"), "https://embed.example.com")
+
+	statusRouter := gin.New()
+	statusRouter.Use(enabled)
+	statusRouter.GET("/cached", func(c *gin.Context) {
+		c.Status(http.StatusNotModified)
+	})
+	statusRouter.HEAD("/logo.svg", func(c *gin.Context) {
+		c.Header("Content-Type", "image/svg+xml")
+		c.Status(http.StatusOK)
+	})
+	statusRouter.GET("/ws", func(c *gin.Context) {
+		c.Data(http.StatusOK, "text/html; charset=utf-8", []byte("<html></html>"))
+	})
+
+	w304 := httptest.NewRecorder()
+	statusRouter.ServeHTTP(w304, httptest.NewRequest(http.MethodGet, "/cached", nil))
+	require.Equal(t, http.StatusNotModified, w304.Code)
+	require.Equal(t, 2, frameCalls)
+	require.Empty(t, w304.Header().Get("Content-Security-Policy"))
+
+	wWS := httptest.NewRecorder()
+	wsReq := httptest.NewRequest(http.MethodGet, "/ws", nil)
+	wsReq.Header.Set("Connection", "Upgrade")
+	wsReq.Header.Set("Upgrade", "websocket")
+	statusRouter.ServeHTTP(wWS, wsReq)
+	require.Equal(t, 2, frameCalls)
+	require.Empty(t, wWS.Header().Get("Content-Security-Policy"))
+
+	wHeadSVG := httptest.NewRecorder()
+	statusRouter.ServeHTTP(wHeadSVG, httptest.NewRequest(http.MethodHead, "/logo.svg", nil))
+	require.Equal(t, 3, frameCalls)
+	require.Contains(t, wHeadSVG.Header().Get("Content-Security-Policy"), "https://embed.example.com")
 }

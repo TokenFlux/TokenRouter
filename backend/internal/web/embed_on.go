@@ -28,11 +28,11 @@ import (
 
 // embed_on.go serves embedded frontend assets and injects public settings into
 // language-specific HTML pages.
-// The embedded SPA shares HTTP entry paths with gateway APIs, including the
-// browser model marketplace at /models. Request negotiation checks methods,
-// credential hints, and Accept preferences before the frontend serves a page.
-// Embedded asset existence controls local override checks, while other non-API
-// paths resolve to the SPA entry.
+// The embedded SPA runs on unmatched GET and HEAD routes so registered API
+// routes take precedence without a hardcoded prefix list, plus single-point
+// content negotiation on /models for the public browser model marketplace page.
+// Embedded asset existence controls local override checks, while other unmatched
+// GET and HEAD paths resolve to the SPA entry and other methods return 404.
 //
 // Injected HTML is cached by language with a reusable nonce placeholder, and
 // rendered 200 responses substitute the nonce supplied by SecurityHeaders. Settings
@@ -138,28 +138,23 @@ func (s *FrontendServer) InvalidateCache() {
 	}
 }
 
-// Middleware serves injected SPA pages and embedded assets while passing
-// reserved API requests onward. Use a server created by NewFrontendServer and
-// install the nonce and locale middleware before this handler when those values
-// are needed.
+// Middleware serves injected SPA pages and embedded assets for unmatched GET
+// and HEAD requests, and negotiates the shared /models route. Use a server
+// created by NewFrontendServer and install the nonce and locale middleware
+// before this handler when those values are needed.
 //
-// Index requests and paths that cannot be opened in the bundle render the SPA
-// entry first. For other existing bundle paths, an accepted disk override is
-// served before immutable-cache headers are considered. Remaining assets use
-// the embedded file server and abort Gin processing. /models receives Vary:
-// Accept before either API forwarding or browser-page rendering so negotiation
-// remains visible to caches.
+// Matched routes other than /models always proceed to their registered Gin
+// handler without maintaining a hardcoded API prefix list. Unmatched requests
+// using methods other than GET or HEAD receive HTTP 404. /models receives
+// Vary: Accept before either API forwarding or browser-page rendering so
+// negotiation remains visible to caches.
 func (s *FrontendServer) Middleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		path := c.Request.URL.Path
-		addEmbeddedFrontendNegotiationHeaders(c)
-
-		if shouldBypassEmbeddedFrontend(c.Request) {
-			c.Next()
+		if dispatchEmbeddedFrontend(c, s.serveIndexHTML) {
 			return
 		}
 
-		cleanPath := strings.TrimPrefix(path, "/")
+		cleanPath := strings.TrimPrefix(c.Request.URL.Path, "/")
 		if cleanPath == "" {
 			cleanPath = "index.html"
 		}
@@ -214,16 +209,12 @@ func (s *FrontendServer) fileExists(path string) bool {
 // include the completed social metadata, template, language, and settings bytes,
 // and exclude the substituted per-request nonce.
 func (s *FrontendServer) serveIndexHTML(c *gin.Context) {
-	// Retrieve this request's trusted nonce before rendering. Cached pages keep
-	// the placeholder so response substitution uses this value rather than a prior request's nonce.
-	nonce := middleware.GetNonceFromContext(c)
-
 	language := locale.FromContext(c.Request.Context())
 	c.Writer.Header().Add("Vary", "Accept-Language, Cookie")
 	c.Header("Content-Language", language)
 	cached, version := s.cache.Snapshot(language)
 	if cached != nil {
-		s.writeIndexHTML(c, *cached, nonce)
+		s.writeIndexHTML(c, *cached)
 		return
 	}
 
@@ -256,13 +247,13 @@ func (s *FrontendServer) serveIndexHTML(c *gin.Context) {
 	// can reject cache storage while this initiating request still receives its completed render.
 	snapshot := s.cache.Publish(language, version, rendered, settingsJSON)
 
-	s.writeIndexHTML(c, snapshot, nonce)
+	s.writeIndexHTML(c, snapshot)
 }
 
 // writeIndexHTML completes request-specific metadata before conditional response handling.
 // The validator excludes the CSP nonce, but includes the destination URL and
 // language snapshot. Both successful and not-modified responses carry cache headers.
-func (s *FrontendServer) writeIndexHTML(c *gin.Context, snapshot CachedHTML, nonce string) {
+func (s *FrontendServer) writeIndexHTML(c *gin.Context, snapshot CachedHTML) {
 	content, etag := renderSocialMetadata(c, snapshot)
 	c.Header("ETag", etag)
 	c.Header("Cache-Control", "no-cache")
@@ -271,8 +262,9 @@ func (s *FrontendServer) writeIndexHTML(c *gin.Context, snapshot CachedHTML, non
 		c.Abort()
 		return
 	}
-	// Keep nonce replacement after metadata hashing so random per-request CSP
-	// values do not prevent conditional requests from reusing otherwise identical HTML.
+	// Retrieve the request nonce only after the 304 check so conditional hits
+	// skip lazy nonce generation and random per-request values stay out of ETags.
+	nonce := middleware.GetNonceFromContext(c)
 	content = replaceNoncePlaceholder(content, nonce)
 	c.Data(http.StatusOK, "text/html; charset=utf-8", content)
 	c.Abort()
@@ -420,14 +412,15 @@ func replaceNoncePlaceholder(html []byte, nonce string) []byte {
 	return bytes.ReplaceAll(html, []byte(NonceHTMLPlaceholder), []byte(nonce))
 }
 
-// ServeEmbeddedFrontend constructs direct bundle middleware with SPA fallback
-// and optional existing-asset overrides. Failure to obtain the embedded dist
-// filesystem panics during construction, and the returned handler owns file
+// ServeEmbeddedFrontend constructs direct bundle handling for unmatched GET and
+// HEAD requests plus shared /models negotiation. Failure to obtain the embedded
+// dist filesystem panics during construction, and the returned handler owns file
 // probes while the HTTP file server owns its serving handles.
 //
-// Reserved APIs are forwarded before file lookup. Existing bundle paths can
-// select a disk override, then receive fingerprint-based caching when the
-// embedded copy is served; absent paths read the raw entry page. This entry
+// Matched routes other than /models proceed directly to their registered Gin
+// handler; unmatched non-GET/HEAD requests receive HTTP 404. Existing bundle
+// paths can select a disk override, then receive fingerprint-based caching when
+// the embedded copy is served; absent paths read the raw entry page. This entry
 // does not inject settings or per-response nonces. /models uses the shared
 // negotiation rule and appends Vary: Accept in either route outcome.
 func ServeEmbeddedFrontend() gin.HandlerFunc {
@@ -437,17 +430,16 @@ func ServeEmbeddedFrontend() gin.HandlerFunc {
 	}
 	fileServer := http.FileServer(http.FS(distFS))
 	overrideDir := filepath.Join("data", "public")
+	serveRawIndex := func(c *gin.Context) {
+		serveIndexHTML(c, distFS)
+	}
 
 	return func(c *gin.Context) {
-		path := c.Request.URL.Path
-		addEmbeddedFrontendNegotiationHeaders(c)
-
-		if shouldBypassEmbeddedFrontend(c.Request) {
-			c.Next()
+		if dispatchEmbeddedFrontend(c, serveRawIndex) {
 			return
 		}
 
-		cleanPath := strings.TrimPrefix(path, "/")
+		cleanPath := strings.TrimPrefix(c.Request.URL.Path, "/")
 		if cleanPath == "" {
 			cleanPath = "index.html"
 		}
@@ -470,6 +462,46 @@ func ServeEmbeddedFrontend() gin.HandlerFunc {
 		// page so the SPA router can interpret that path after browser startup.
 		serveIndexHTML(c, distFS)
 	}
+}
+
+// dispatchEmbeddedFrontend resolves shared /models negotiation, lets every
+// other matched Gin route proceed, and rejects unmatched non-GET/HEAD requests
+// with HTTP 404. A false return means the caller should serve an embedded
+// static asset or SPA index page.
+func dispatchEmbeddedFrontend(c *gin.Context, serveIndex func(*gin.Context)) bool {
+	if c == nil || c.Request == nil || c.Request.URL == nil {
+		if c != nil {
+			c.Next()
+		}
+		return true
+	}
+
+	trimmed := strings.TrimSpace(c.Request.URL.Path)
+	addEmbeddedFrontendNegotiationHeaders(c)
+	if trimmed == "/models" {
+		if shouldServeModelMarketplace(c.Request) {
+			serveIndex(c)
+			return true
+		}
+		if c.FullPath() != "" {
+			c.Next()
+			return true
+		}
+		c.String(http.StatusNotFound, "404 page not found")
+		c.Abort()
+		return true
+	}
+
+	if c.FullPath() != "" {
+		c.Next()
+		return true
+	}
+	if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
+		c.String(http.StatusNotFound, "404 page not found")
+		c.Abort()
+		return true
+	}
+	return false
 }
 
 // addEmbeddedFrontendNegotiationHeaders appends Vary: Accept when the trimmed
@@ -498,65 +530,25 @@ func tryServeOverrideFile(c *gin.Context, overrideDir, cleanPath string) bool {
 	return true
 }
 
-// shouldBypassEmbeddedFrontend reports whether a request path should continue
-// to registered API handlers. Nil request or URL returns false; other paths are
-// trimmed before reserved prefix and exact-path comparisons.
-//
-// The shared /models path first permits browser marketplace navigation through
-// shouldServeModelMarketplace. Other /models requests bypass the frontend. API,
-// versioned, backend, setup, Antigravity, response, image, and video path
-// families are forwarded, along with MCP, health, and AlphaSearch entry paths.
-// Unrecognized paths stay available for the frontend's SPA fallback.
-func shouldBypassEmbeddedFrontend(request *http.Request) bool {
-	if request == nil || request.URL == nil {
-		return false
-	}
-
-	trimmed := strings.TrimSpace(request.URL.Path)
-	// The model marketplace page and Codex model API share /models.
-	if trimmed == "/models" && shouldServeModelMarketplace(request) {
-		return false
-	}
-
-	return strings.HasPrefix(trimmed, "/api/") ||
-		strings.HasPrefix(trimmed, "/.well-known/oauth-") ||
-		trimmed == "/mcp" ||
-		strings.HasPrefix(trimmed, "/mcp/") ||
-		strings.HasPrefix(trimmed, "/v1/") ||
-		strings.HasPrefix(trimmed, "/v1beta/") ||
-		strings.HasPrefix(trimmed, "/backend-api/") ||
-		strings.HasPrefix(trimmed, "/antigravity/") ||
-		strings.HasPrefix(trimmed, "/setup/") ||
-		trimmed == "/health" ||
-		trimmed == "/models" ||
-		trimmed == "/responses" ||
-		strings.HasPrefix(trimmed, "/responses/") ||
-		trimmed == "/alpha/search" ||
-		trimmed == "/tools/search" ||
-		trimmed == "/tools/fetch" ||
-		trimmed == "/tools/ocr" ||
-		trimmed == "/tools/tts" ||
-		trimmed == "/tools/asr" ||
-		strings.HasPrefix(trimmed, "/images/") ||
-		strings.HasPrefix(trimmed, "/videos/")
-}
-
 // shouldServeModelMarketplace reports whether /models can be rendered as
 // browser navigation. The caller supplies a nonnil request and URL; GET and
-// HEAD are eligible, while nonblank version or API-key query hints and
+// HEAD are eligible, while nonblank version, format, or API-key query hints and
 // credential headers select API handling.
 //
 // Eligible requests then use requestPrefersHTML to compare accepted media
 // types. This ordering keeps a credential-bearing model query on the API path
-// even when its client also advertises HTML. Blank hints are treated as absent,
-// and the helper leaves path matching to shouldBypassEmbeddedFrontend.
+// even when its client also advertises HTML. Blank hints are treated as absent.
 func shouldServeModelMarketplace(request *http.Request) bool {
+	if request == nil || request.URL == nil {
+		return false
+	}
 	if request.Method != http.MethodGet && request.Method != http.MethodHead {
 		return false
 	}
 
 	query := request.URL.Query()
 	if strings.TrimSpace(query.Get("client_version")) != "" ||
+		strings.TrimSpace(query.Get("format")) != "" ||
 		strings.TrimSpace(query.Get("key")) != "" ||
 		strings.TrimSpace(query.Get("api_key")) != "" {
 		return false

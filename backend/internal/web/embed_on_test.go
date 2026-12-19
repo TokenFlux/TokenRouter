@@ -566,8 +566,7 @@ func TestOverrideFilesNeverReceiveImmutableCacheHeaders(t *testing.T) {
 						c.Next()
 						aborted = c.IsAborted()
 					})
-					router.Use(entryPoint.middleware)
-					router.GET("/"+cleanPath, func(c *gin.Context) {
+					router.NoRoute(entryPoint.middleware, func(c *gin.Context) {
 						nextCalled = true
 						c.String(http.StatusTeapot, "next handler")
 					})
@@ -794,77 +793,215 @@ func TestFrontendServer_Middleware(t *testing.T) {
 	})
 }
 
-// TestEmbeddedFrontendBypassesBareVideoAPIRoutes supplies generation, edit,
-// extension, and request-specific paths under the bare video API prefix. Every
-// path must bypass frontend handling so a registered video handler can receive
-// it.
-func TestEmbeddedFrontendBypassesBareVideoAPIRoutes(t *testing.T) {
-	for _, path := range []string{
-		"/videos/generations",
-		"/videos/edits",
-		"/videos/extensions",
-		"/videos/request-123",
+// TestEmbeddedFrontendNoRoutePreservesUnprefixedGatewayRoutes verifies that
+// all 15 previously swallowed unprefixed gateway routes reach their registered
+// Gin handlers (even with an HTML Accept header), while unmatched GET/HEAD
+// paths serve the SPA and unmatched non-GET/HEAD methods return HTTP 404.
+func TestEmbeddedFrontendNoRoutePreservesUnprefixedGatewayRoutes(t *testing.T) {
+	server, err := NewFrontendServer(&mockSettingsProvider{settings: map[string]string{"site_name": "TokenRouter"}})
+	require.NoError(t, err)
+
+	routes := []struct {
+		method      string // registered HTTP method
+		pattern     string // registered Gin pattern
+		requestPath string // concrete request path
+	}{
+		{http.MethodPost, "/messages/count_tokens", "/messages/count_tokens"},
+		{http.MethodPost, "/chat/completions", "/chat/completions"},
+		{http.MethodPost, "/embeddings", "/embeddings"},
+		{http.MethodPost, "/videos", "/videos"},
+		{http.MethodPost, "/tts", "/tts"},
+		{http.MethodPost, "/stt", "/stt"},
+		{http.MethodPost, "/custom-voices", "/custom-voices"},
+		{http.MethodGet, "/custom-voices", "/custom-voices"},
+		{http.MethodGet, "/custom-voices/:voice_id/audio", "/custom-voices/voice-1/audio"},
+		{http.MethodGet, "/custom-voices/:voice_id", "/custom-voices/voice-1"},
+		{http.MethodPatch, "/custom-voices/:voice_id", "/custom-voices/voice-1"},
+		{http.MethodDelete, "/custom-voices/:voice_id", "/custom-voices/voice-1"},
+		{http.MethodGet, "/realtime", "/realtime"},
+		{http.MethodPost, "/web_search", "/web_search"},
+		{http.MethodPost, "/x_search", "/x_search"},
+	}
+
+	for name, mount := range map[string]func(*gin.Engine, gin.HandlerFunc){
+		"noroute_and_models_hook": func(r *gin.Engine, frontend gin.HandlerFunc) {
+			r.Use(func(c *gin.Context) {
+				if c.FullPath() == "/models" && strings.TrimSpace(c.Request.URL.Path) == "/models" {
+					frontend(c)
+					return
+				}
+				c.Next()
+			})
+		},
+		"use_middleware": func(r *gin.Engine, frontend gin.HandlerFunc) {
+			r.Use(frontend)
+		},
 	} {
-		request := httptest.NewRequest(http.MethodGet, path, nil)
-		require.True(t, shouldBypassEmbeddedFrontend(request), "path=%s", path)
+		for mode, frontend := range map[string]gin.HandlerFunc{
+			"injected": server.Middleware(),
+			"static":   ServeEmbeddedFrontend(),
+		} {
+			t.Run(name+"/"+mode, func(t *testing.T) {
+				router := gin.New()
+				mount(router, frontend)
+				for _, rt := range routes {
+					expected := rt.method + " " + rt.pattern
+					router.Handle(rt.method, rt.pattern, func(c *gin.Context) {
+						c.JSON(http.StatusOK, gin.H{"route": expected})
+					})
+				}
+				router.GET("/models", func(c *gin.Context) {
+					c.JSON(http.StatusOK, gin.H{"route": "GET /models", "format": c.Query("format")})
+				})
+				if name == "noroute_and_models_hook" {
+					router.NoRoute(frontend)
+				}
+
+				for _, rt := range routes {
+					rec := httptest.NewRecorder()
+					req := httptest.NewRequest(rt.method, rt.requestPath, nil)
+					req.Header.Set("Accept", "text/html,application/json;q=0.9")
+					router.ServeHTTP(rec, req)
+					require.Equal(t, http.StatusOK, rec.Code, "%s %s", rt.method, rt.requestPath)
+					require.Contains(t, rec.Header().Get("Content-Type"), "application/json", "%s %s", rt.method, rt.requestPath)
+					require.JSONEq(t, `{"route":"`+rt.method+` `+rt.pattern+`"}`, rec.Body.String())
+				}
+
+				// GET /models?format=codex must reach the gateway even when Accept prefers HTML.
+				codexRec := httptest.NewRecorder()
+				codexReq := httptest.NewRequest(http.MethodGet, "/models?format=codex", nil)
+				codexReq.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+				router.ServeHTTP(codexRec, codexReq)
+				require.Equal(t, http.StatusOK, codexRec.Code)
+				require.Contains(t, codexRec.Header().Values("Vary"), "Accept")
+				require.Contains(t, codexRec.Header().Get("Content-Type"), "application/json")
+				require.JSONEq(t, `{"route":"GET /models","format":"codex"}`, codexRec.Body.String())
+
+				// GET /models without query/credential hints and with HTML Accept serves the SPA marketplace.
+				pageRec := httptest.NewRecorder()
+				pageReq := httptest.NewRequest(http.MethodGet, "/models", nil)
+				pageReq.Header.Set("Accept", "text/html,application/xhtml+xml")
+				router.ServeHTTP(pageRec, pageReq)
+				require.Equal(t, http.StatusOK, pageRec.Code)
+				require.Contains(t, pageRec.Header().Values("Vary"), "Accept")
+				require.Contains(t, pageRec.Header().Get("Content-Type"), "text/html")
+
+				// Unmatched HEAD /models serves the marketplace only for HTML navigation.
+				headPageRec := httptest.NewRecorder()
+				headPageReq := httptest.NewRequest(http.MethodHead, "/models", nil)
+				headPageReq.Header.Set("Accept", "text/html")
+				router.ServeHTTP(headPageRec, headPageReq)
+				require.Equal(t, http.StatusOK, headPageRec.Code)
+
+				headCodexRec := httptest.NewRecorder()
+				headCodexReq := httptest.NewRequest(http.MethodHead, "/models?format=codex", nil)
+				headCodexReq.Header.Set("Accept", "text/html")
+				router.ServeHTTP(headCodexRec, headCodexReq)
+				require.Equal(t, http.StatusNotFound, headCodexRec.Code)
+
+				// Unmatched non-GET/HEAD methods return 404 instead of 200 HTML.
+				for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
+					rec := httptest.NewRecorder()
+					req := httptest.NewRequest(method, "/unknown-endpoint", nil)
+					req.Header.Set("Accept", "text/html")
+					router.ServeHTTP(rec, req)
+					require.Equal(t, http.StatusNotFound, rec.Code, method)
+					require.NotContains(t, rec.Header().Get("Content-Type"), "text/html", method)
+				}
+			})
+		}
 	}
 }
 
 // TestEmbeddedFrontendModelsRouteNegotiation combines browser Accept text with
-// model API version, credential, and JSON-preference hints. Each fixture must
-// choose its expected frontend-bypass result for the shared /models route.
+// model API version, format, credential, and JSON-preference hints. Each
+// fixture must choose its expected SPA-marketplace result for /models.
 func TestEmbeddedFrontendModelsRouteNegotiation(t *testing.T) {
 	tests := []struct {
-		name       string            // subtest display name
-		path       string            // supplied request path and query
-		accept     string            // supplied media preference header
-		headers    map[string]string // supplied credential header values
-		wantBypass bool              // expected API forwarding choice
+		name      string            // subtest display name
+		method    string            // supplied HTTP method (defaults to GET)
+		path      string            // supplied request path and query
+		accept    string            // supplied media preference header
+		headers   map[string]string // supplied credential header values
+		wantServe bool              // expected SPA marketplace selection
 	}{
 		{
-			name:       "浏览器页面导航",
-			path:       "/models",
-			accept:     "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-			wantBypass: false,
+			name:      "browser_navigation",
+			path:      "/models",
+			accept:    "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+			wantServe: true,
 		},
 		{
-			name:       "Codex 模型请求",
-			path:       "/models?client_version=0.144.0",
-			accept:     "text/html,application/json;q=0.9",
-			wantBypass: true,
+			name:      "browser_head_navigation",
+			method:    http.MethodHead,
+			path:      "/models",
+			accept:    "text/html",
+			wantServe: true,
 		},
 		{
-			name:       "JSON API 请求",
-			path:       "/models",
-			accept:     "application/json",
-			wantBypass: true,
+			name:      "post_rejected",
+			method:    http.MethodPost,
+			path:      "/models",
+			accept:    "text/html",
+			wantServe: false,
 		},
 		{
-			name:   "带 API Key 的请求",
+			name:      "codex_client_version",
+			path:      "/models?client_version=0.144.0",
+			accept:    "text/html,application/json;q=0.9",
+			wantServe: false,
+		},
+		{
+			name:      "codex_format_query",
+			path:      "/models?format=codex",
+			accept:    "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+			wantServe: false,
+		},
+		{
+			name:      "json_api_request",
+			path:      "/models",
+			accept:    "application/json",
+			wantServe: false,
+		},
+		{
+			name:   "bearer_credential",
 			path:   "/models",
 			accept: "text/html",
 			headers: map[string]string{
 				"Authorization": "Bearer sk-test",
 			},
-			wantBypass: true,
+			wantServe: false,
 		},
 		{
-			name:       "JSON 优先的混合请求",
-			path:       "/models",
-			accept:     "application/json,text/html,*/*",
-			wantBypass: true,
+			name:   "x_api_key_credential",
+			path:   "/models",
+			accept: "text/html",
+			headers: map[string]string{
+				"x-api-key": "sk-test",
+			},
+			wantServe: false,
+		},
+		{
+			name:      "json_preferred_mixed_accept",
+			path:      "/models",
+			accept:    "application/json,text/html,*/*",
+			wantServe: false,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			request := httptest.NewRequest(http.MethodGet, tt.path, nil)
+			method := tt.method
+			if method == "" {
+				method = http.MethodGet
+			}
+			request := httptest.NewRequest(method, tt.path, nil)
 			request.Header.Set("Accept", tt.accept)
 			for name, value := range tt.headers {
 				request.Header.Set(name, value)
 			}
 
-			require.Equal(t, tt.wantBypass, shouldBypassEmbeddedFrontend(request))
+			require.Equal(t, tt.wantServe, shouldServeModelMarketplace(request))
 		})
 	}
 }
