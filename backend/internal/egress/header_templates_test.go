@@ -90,7 +90,7 @@ func TestResolveHeaderOverridesWithVarsRendersAndSkipsMissingContext(t *testing.
 	}
 
 	// Background probes supply nil variables; only static headers may be emitted.
-	probeHeaders := ResolveHeaderOverrides(configured)
+	probeHeaders := ResolveHeaderOverridesWithVars(configured, nil)
 	require.Equal(t, map[string]string{
 		"user-agent": "custom-gateway/1.0",
 		"x-json":     `{"meta":{"v":1}}`,

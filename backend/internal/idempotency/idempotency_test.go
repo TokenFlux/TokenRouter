@@ -304,9 +304,8 @@ func TestIdempotencyCoordinator_ReplaySucceededResult(t *testing.T) {
 	require.True(t, second.Replayed)
 	require.Equal(t, 1, execCount, "second request should replay without executing business logic")
 
-	metrics := GetIdempotencyMetricsSnapshot()
-	require.Equal(t, uint64(1), metrics.ClaimTotal)
-	require.Equal(t, uint64(1), metrics.ReplayTotal)
+	require.Equal(t, uint64(1), defaultIdempotencyMetrics.claimTotal.Load())
+	require.Equal(t, uint64(1), defaultIdempotencyMetrics.replayTotal.Load())
 }
 
 // TestIdempotencyCoordinator_ReclaimExpiredSucceededRecord expires a completed
@@ -362,9 +361,8 @@ func TestIdempotencyCoordinator_ReclaimExpiredSucceededRecord(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, float64(2), payload["count"])
 
-	metrics := GetIdempotencyMetricsSnapshot()
-	require.GreaterOrEqual(t, metrics.ClaimTotal, uint64(2))
-	require.GreaterOrEqual(t, metrics.ReplayTotal, uint64(1))
+	require.GreaterOrEqual(t, defaultIdempotencyMetrics.claimTotal.Load(), uint64(2))
+	require.GreaterOrEqual(t, defaultIdempotencyMetrics.replayTotal.Load(), uint64(1))
 }
 
 // TestIdempotencyCoordinator_SameKeyDifferentPayloadConflict reuses a recorded key
@@ -403,8 +401,7 @@ func TestIdempotencyCoordinator_SameKeyDifferentPayloadConflict(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, infraerrors.CategoryOf(err), infraerrors.CategoryOf(ErrIdempotencyKeyConflict))
 
-	metrics := GetIdempotencyMetricsSnapshot()
-	require.Equal(t, uint64(1), metrics.ConflictTotal)
+	require.Equal(t, uint64(1), defaultIdempotencyMetrics.conflictTotal.Load())
 }
 
 // TestIdempotencyCoordinator_BackoffAfterRetryableFailure retries immediately after
@@ -439,10 +436,9 @@ func TestIdempotencyCoordinator_BackoffAfterRetryableFailure(t *testing.T) {
 	require.Equal(t, infraerrors.CategoryOf(err), infraerrors.CategoryOf(ErrIdempotencyRetryBackoff))
 	require.Greater(t, RetryAfterSecondsFromError(err), 0)
 
-	metrics := GetIdempotencyMetricsSnapshot()
-	require.GreaterOrEqual(t, metrics.RetryBackoffTotal, uint64(2))
-	require.GreaterOrEqual(t, metrics.ConflictTotal, uint64(1))
-	require.GreaterOrEqual(t, metrics.ProcessingDurationCount, uint64(1))
+	require.GreaterOrEqual(t, defaultIdempotencyMetrics.retryBackoffTotal.Load(), uint64(2))
+	require.GreaterOrEqual(t, defaultIdempotencyMetrics.conflictTotal.Load(), uint64(1))
+	require.GreaterOrEqual(t, defaultIdempotencyMetrics.processingDurationCount.Load(), uint64(1))
 }
 
 // TestIdempotencyCoordinator_ConcurrentSameKeySingleSideEffect launches eight
@@ -492,10 +488,9 @@ func TestIdempotencyCoordinator_ConcurrentSameKeySingleSideEffect(t *testing.T) 
 	require.True(t, replayed.Replayed)
 	require.Equal(t, int32(1), atomic.LoadInt32(&execCount), "concurrent same-key requests should execute business side-effect once")
 
-	metrics := GetIdempotencyMetricsSnapshot()
-	require.Equal(t, uint64(1), metrics.ClaimTotal)
-	require.Equal(t, uint64(1), metrics.ReplayTotal)
-	require.GreaterOrEqual(t, metrics.ConflictTotal, uint64(1))
+	require.Equal(t, uint64(1), defaultIdempotencyMetrics.claimTotal.Load())
+	require.Equal(t, uint64(1), defaultIdempotencyMetrics.replayTotal.Load())
+	require.GreaterOrEqual(t, defaultIdempotencyMetrics.conflictTotal.Load(), uint64(1))
 }
 
 // CreateProcessing fails claim persistence to exercise initial storage unavailability handling.
@@ -548,7 +543,7 @@ func TestIdempotencyCoordinator_StoreUnavailableMetrics(t *testing.T) {
 	})
 	require.Error(t, err)
 	require.Equal(t, infraerrors.CategoryOf(ErrIdempotencyStoreUnavail), infraerrors.CategoryOf(err))
-	require.GreaterOrEqual(t, GetIdempotencyMetricsSnapshot().StoreUnavailableTotal, uint64(1))
+	require.GreaterOrEqual(t, defaultIdempotencyMetrics.storeUnavailableTotal.Load(), uint64(1))
 }
 
 // newUTF8RejectingIdempotencyRepo creates a synchronized fixture that validates response text encoding.

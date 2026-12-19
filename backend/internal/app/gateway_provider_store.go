@@ -4,7 +4,6 @@ import (
 	"context"
 
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	providerpostgres "github.com/TokenFlux/TokenRouter/internal/provider/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
@@ -80,12 +79,6 @@ func (r *executionProviderStore) ListSchedulableProviderLoads(ctx context.Contex
 func (r *executionProviderStore) ListSchedulableByGroupID(ctx context.Context, groupID int64) ([]gatewayprovider.ExecutionProvider, error) {
 	v, err := r.data.ListSchedulableByGroupID(ctx, groupID)
 	return gatewayprovider.ExecutionProviders(v), err
-}
-
-// ListSchedulableCapacityByGroupIDs delegates lightweight provider capacity
-// reads for the requested groups.
-func (r *executionProviderStore) ListSchedulableCapacityByGroupIDs(ctx context.Context, groupIDs []int64) ([]providercore.GroupProviderCapacityRow, error) {
-	return r.data.ListSchedulableCapacityByGroupIDs(ctx, groupIDs)
 }
 
 // ListSchedulableByPlatform converts eligible platform providers into gateway

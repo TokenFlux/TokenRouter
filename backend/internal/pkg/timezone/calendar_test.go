@@ -17,9 +17,9 @@ func TestCalendarKeepsExplicitLocation(t *testing.T) {
 	calendar := NewCalendar(loc)
 	day := time.Date(2026, 3, 8, 12, 0, 0, 0, loc)
 	start := calendar.StartOfDay(day)
-	end := calendar.EndOfDay(day)
-	if end.Add(time.Nanosecond).Sub(start) != 23*time.Hour {
-		t.Fatalf("DST day bounds: %s %s", start, end)
+	nextStart := calendar.StartOfDay(day.AddDate(0, 0, 1))
+	if nextStart.Sub(start) != 23*time.Hour {
+		t.Fatalf("DST day bounds: %s %s", start, nextStart)
 	}
 	if NewCalendar(time.UTC).StartOfDay(day).Equal(start) {
 		t.Fatal("independent calendars must keep different day boundaries")

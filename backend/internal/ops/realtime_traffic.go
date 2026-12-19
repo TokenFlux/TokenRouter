@@ -61,23 +61,3 @@ func (s *OpsService) GetRealtimeTrafficSummary(ctx context.Context, filter *OpsD
 
 	return s.opsRepo.GetRealtimeTrafficSummary(ctx, filter)
 }
-
-// GetWindowStats returns request and token observation counts used by realtime
-// and WebSocket sampling after monitoring and repository checks. It builds a
-// fresh filter carrying the runtime status policy; the returned error total
-// includes SLA-excluded client failures. PostgreSQL requires ordered nonzero
-// times, accepts equality, and rejects ranges wider than twenty-four hours.
-func (s *OpsService) GetWindowStats(ctx context.Context, startTime, endTime time.Time) (*OpsWindowStats, error) {
-	if err := s.RequireMonitoringEnabled(ctx); err != nil {
-		return nil, err
-	}
-	if s.opsRepo == nil {
-		return nil, infraerrors.ServiceUnavailable("OPS_REPO_UNAVAILABLE", "Ops repository not available")
-	}
-	filter := &OpsDashboardFilter{
-		StartTime: startTime,
-		EndTime:   endTime,
-	}
-	s.applyOpsIgnoredStatusCodes(ctx, filter)
-	return s.opsRepo.GetWindowStats(ctx, filter)
-}

@@ -42,7 +42,7 @@ func TestRedeemRejectsInvitationCodeBeforeGrantingBenefits(t *testing.T) {
 
 	require.Nil(t, got)
 	require.Error(t, err)
-	require.True(t, apperror.IsBadRequest(err))
+	require.Equal(t, apperror.CategoryBadRequest, apperror.CategoryOf(err))
 	require.Equal(t, "REDEEM_CODE_UNSUPPORTED_TYPE", apperror.Reason(err))
 	require.Equal(t, "invitation codes can only be used during registration", apperror.Message(err))
 	require.Empty(t, redeemRepo.useCalls)

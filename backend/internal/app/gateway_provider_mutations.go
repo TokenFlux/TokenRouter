@@ -216,19 +216,6 @@ func (r *executionProviderStore) UpdateExtra(ctx context.Context, id int64, upda
 	return r.data.UpdateExtra(ctx, id, updates)
 }
 
-// UpdateUsageMonitorSnapshotCAS delegates usage snapshot persistence using the
-// observed updated_at value. Nil snapshots or mismatched rows return false; a
-// nonblank clearExtraKey requests removal during the same snapshot patch.
-func (r *executionProviderStore) UpdateUsageMonitorSnapshotCAS(
-	ctx context.Context,
-	providerID int64,
-	expectedUpdatedAt time.Time,
-	snapshot *providercore.UsageMonitorSnapshot,
-	clearExtraKey string,
-) (bool, error) {
-	return r.data.UpdateUsageMonitorSnapshotCAS(ctx, providerID, expectedUpdatedAt, snapshot, clearExtraKey)
-}
-
 // BulkUpdate delegates shared fields and protocol patches for selected provider
 // IDs. It returns the affected count; empty IDs or an effective empty patch
 // produce zero through the store.

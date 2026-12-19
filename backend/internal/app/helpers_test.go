@@ -547,6 +547,12 @@ type opsErrorLogJob struct {
 	entry *opscore.OpsInsertErrorLogInput // sanitized error-log input
 }
 
+// opsErrorLogQueueHealth records serial submission counters for
+// captureOpsErrorQueue fixtures.
+type opsErrorLogQueueHealth struct {
+	Length, Enqueued, Dropped, Sanitized int64
+}
+
 // captureOpsErrorQueue captures sanitized Ops submissions and admission
 // counters for serial test assertions.
 type captureOpsErrorQueue struct {
@@ -554,7 +560,7 @@ type captureOpsErrorQueue struct {
 	// sanitized inputs. Reading jobs does not decrement health.Length, and
 	// tests submit and inspect this unsynchronized fixture serially.
 	// Accumulated queue admission counters.
-	health opscore.ErrorLogQueueHealth
+	health opsErrorLogQueueHealth
 	// jobs carries sanitized input pointers with their Ops service; Enqueue
 	// uses nonblocking sends and the fixture leaves this channel open for
 	// assertions.
@@ -1911,7 +1917,7 @@ func newHTTPModeration(t *testing.T, settings moderation.SettingRepository, repo
 		MissingUser:            func(err error) bool { return errors.Is(err, identity.ErrUserNotFound) },
 	})
 	t.Cleanup(func() {
-		if err := core.Stop(); err != nil {
+		if err := core.StopContext(context.Background()); err != nil {
 			t.Errorf("停止审核运行时: %v", err)
 		}
 	})

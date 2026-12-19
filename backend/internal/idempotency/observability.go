@@ -20,20 +20,6 @@ import (
 // process-level diagnostics; constructing another coordinator does not reset observations already recorded.
 var defaultIdempotencyMetrics idempotencyMetrics
 
-// IdempotencyMetricsSnapshot reports cumulative independently sampled process-wide idempotency counters.
-type IdempotencyMetricsSnapshot struct {
-	ClaimTotal        uint64 `json:"claim_total"`         // new and reclaimed executions
-	ReplayTotal       uint64 `json:"replay_total"`        // stored responses returned
-	ConflictTotal     uint64 `json:"conflict_total"`      // requests denied by existing records
-	RetryBackoffTotal uint64 `json:"retry_backoff_total"` // failure and backoff observations
-	// ProcessingDurationCount and ProcessingDurationTotalMs describe measured execution
-	// attempts, including outcome storage after the callback. They are loaded separately,
-	// so a concurrent observation can appear in one field before the other.
-	ProcessingDurationCount   uint64  `json:"processing_duration_count"`    // timed idempotent execution attempts
-	ProcessingDurationTotalMs float64 `json:"processing_duration_total_ms"` // milliseconds
-	StoreUnavailableTotal     uint64  `json:"store_unavailable_total"`      // observed idempotency storage failures
-}
-
 // idempotencyMetrics accumulates atomic event counts shared by all process coordinators.
 type idempotencyMetrics struct {
 	// claimTotal, replayTotal, conflictTotal, retryBackoffTotal, processingDurationCount,
@@ -59,23 +45,6 @@ type Observer interface {
 
 // ObserverFunc adapts a callback to the idempotency event observer interface.
 type ObserverFunc func(component, message string)
-
-// GetIdempotencyMetricsSnapshot reads process-wide counters and converts accumulated
-// processing microseconds to milliseconds. Each counter is loaded atomically but
-// separately, so the result is a diagnostic sample rather than one transactionally consistent instant.
-func GetIdempotencyMetricsSnapshot() IdempotencyMetricsSnapshot {
-	totalMicros := defaultIdempotencyMetrics.processingDurationMicros.Load()
-	return IdempotencyMetricsSnapshot{
-		ClaimTotal:              defaultIdempotencyMetrics.claimTotal.Load(),
-		ReplayTotal:             defaultIdempotencyMetrics.replayTotal.Load(),
-		ConflictTotal:           defaultIdempotencyMetrics.conflictTotal.Load(),
-		RetryBackoffTotal:       defaultIdempotencyMetrics.retryBackoffTotal.Load(),
-		ProcessingDurationCount: defaultIdempotencyMetrics.processingDurationCount.Load(),
-		// Export milliseconds while retaining microsecond precision in the accumulator.
-		ProcessingDurationTotalMs: float64(totalMicros) / 1000.0,
-		StoreUnavailableTotal:     defaultIdempotencyMetrics.storeUnavailableTotal.Load(),
-	}
-}
 
 // recordIdempotencyClaim counts an accepted execution claim and emits its context.
 func (c *IdempotencyCoordinator) recordIdempotencyClaim(endpoint, scope string, attrs map[string]string) {

@@ -97,14 +97,6 @@ type AuditLogFilter struct {
 	Query   string // path, action, email, or credential-prefix substring
 }
 
-// AuditLogStats reports cumulative atomic admission and persistence counters.
-// Fields are loaded independently and do not form a single atomic snapshot.
-type AuditLogStats struct {
-	WrittenCount uint64 // successfully inserted audit records
-	DroppedCount uint64 // observations rejected when the bounded queue was full
-	WriteFailed  uint64 // records that failed both batch and fallback insertion
-}
-
 // AuditLogList is a page of audit records and its pagination metadata.
 type AuditLogList struct {
 	Logs     []*AuditLog // records in this page

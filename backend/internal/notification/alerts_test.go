@@ -1,85 +1,15 @@
 package notification
 
 import (
-	"context"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
-
-	mailtest "github.com/TokenFlux/TokenRouter/internal/notification/testkit"
 )
 
-// alerts_test.go checks balance and provider alert bodies with captured business
-// values. Default currency, configurable account units, escaped links, and quota
-// calculations remain observable in rendered text, including the direct body
-// builder used by standalone callers.
-
-// TestBuildBalanceLowEmailBody_CustomUnit supplies a configured symbol containing
-// HTML-sensitive text. Both balance and threshold use escaped account units while
-// the standalone builder continues to format numeric values to two decimals.
-func TestBuildBalanceLowEmailBody_CustomUnit(t *testing.T) {
-	repo := mailtest.NewMemorySettings()
-	require.NoError(t, repo.Set(context.Background(), "balance_unit_symbol", "<C>%"))
-	s := NewAlertDelivery(nil, NewNotificationEmailService(repo, nil))
-	body := s.BuildBalanceLowEmailBody("Alice", 3.14, 10, "Site", "")
-	require.Contains(t, body, "&lt;C&gt;%3.14")
-	require.Contains(t, body, "&lt;C&gt;%10.00")
-	require.NotContains(t, body, "$3.14")
-}
-
-// TestBuildBalanceLowEmailBody_ContainsRequiredFields renders supplied branding, recipient, balance, and threshold values.
-// It verifies required values are present and the formatting output contains
-// no missing, extra, or argument-type error markers.
-func TestBuildBalanceLowEmailBody_ContainsRequiredFields(t *testing.T) {
-	s := &AlertDelivery{}
-	body := s.BuildBalanceLowEmailBody("Alice", 3.14, 10.0, "MySite", "")
-
-	require.Contains(t, body, "MySite")
-	require.Contains(t, body, "Alice")
-	require.Contains(t, body, "$3.14")
-	require.Contains(t, body, "$10.00")
-
-	// An argument-count mismatch leaves formatting error markers in the output.
-	require.NotContains(t, body, "%!")
-	require.NotContains(t, body, "MISSING")
-	require.NotContains(t, body, "EXTRA")
-}
-
-// TestBuildBalanceLowEmailBody_WithRechargeURL supplies a recharge URL alongside ordinary balance data.
-// It verifies the rendered anchor and recharge text are present and formatting
-// introduces no argument error marker in the built-in body.
-func TestBuildBalanceLowEmailBody_WithRechargeURL(t *testing.T) {
-	s := &AlertDelivery{}
-	body := s.BuildBalanceLowEmailBody("Bob", 5.0, 20.0, "Site", "https://example.com/pay")
-
-	require.Contains(t, body, `href="https://example.com/pay"`)
-	require.Contains(t, body, "立即充值")
-	require.NotContains(t, body, "%!")
-}
-
-// TestBuildBalanceLowEmailBody_RechargeURLEscaped supplies ampersands and tag-like text inside the recharge destination.
-// It verifies HTML entity escaping retains that link content and the raw
-// script tag spelling does not appear in the rendered body.
-func TestBuildBalanceLowEmailBody_RechargeURLEscaped(t *testing.T) {
-	s := &AlertDelivery{}
-	// The URL contains characters that require HTML escaping.
-	body := s.BuildBalanceLowEmailBody("u", 1.0, 5.0, "Site", `https://example.com/?a=1&b=<script>`)
-
-	require.Contains(t, body, "&amp;")
-	require.Contains(t, body, "&lt;script&gt;")
-	require.NotContains(t, body, "<script>")
-}
-
-// TestBuildBalanceLowEmailBody_NoRechargeURLOmitsButton renders a low-balance body with an empty recharge destination.
-// It verifies the optional anchor and recharge caption are absent, leaving
-// ordinary balance information available without a blank button.
-func TestBuildBalanceLowEmailBody_NoRechargeURLOmitsButton(t *testing.T) {
-	s := &AlertDelivery{}
-	body := s.BuildBalanceLowEmailBody("u", 1.0, 5.0, "Site", "")
-	require.NotContains(t, body, `<a href`)
-	require.NotContains(t, body, "立即充值")
-}
+// alerts_test.go checks provider quota alert bodies with captured business
+// values, including unlimited display, percentage thresholds, and CSS gradient
+// formatting.
 
 // TestBuildQuotaAlertEmailBody_AllFieldsPresent renders provider identity and all supplied quota display values.
 // It verifies branding, IDs, labels, amounts, and remainder appear, and no
@@ -154,18 +84,6 @@ func TestBuildQuotaAlertEmailBody_RemainingClampedAtZero(t *testing.T) {
 		"$100.00", "Site",
 	)
 	require.Contains(t, body, "$0.00")
-}
-
-// TestBuildBalanceLowEmailBody_NoCSSFormatError renders the built-in balance body containing escaped gradient percentages.
-// It verifies both zero and one-hundred percent text survive formatting as
-// literal CSS percentages for the provided fixture values.
-func TestBuildBalanceLowEmailBody_NoCSSFormatError(t *testing.T) {
-	s := &AlertDelivery{}
-	body := s.BuildBalanceLowEmailBody("u", 1.0, 5.0, "Site", "")
-	// Template %% escapes must render as literal percentages in CSS gradients.
-	require.True(t,
-		strings.Contains(body, "0%") && strings.Contains(body, "100%"),
-		"CSS gradient percentages not rendered; got: %s", body)
 }
 
 // TestBuildQuotaAlertEmailBody_NoCSSFormatError renders the quota body containing escaped CSS gradient percentages.

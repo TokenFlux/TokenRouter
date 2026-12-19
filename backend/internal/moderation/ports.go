@@ -39,9 +39,6 @@ type (
 	// SettingRepository is the settings storage capability used by moderation
 	// configuration reads, batch runtime loads, and dedicated configuration writes.
 	SettingRepository = settings.Repository
-	// Setting is the shared stored key and value representation returned by the
-	// settings repository and its moderation test fixtures.
-	Setting = settings.Setting
 )
 
 // UserSnapshot contains identity data consulted by ordinary ban and

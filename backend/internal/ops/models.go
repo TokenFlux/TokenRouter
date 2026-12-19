@@ -132,9 +132,8 @@ type OpsErrorLogDetail struct {
 	UpstreamErrorMessage string `json:"upstream_error_message,omitempty"`
 	// stored upstream diagnostic text
 	UpstreamErrorDetail string `json:"upstream_error_detail,omitempty"`
-	// UpstreamErrors contains saved attempt JSON text for display and
-	// ParseOpsUpstreamErrors. PostgreSQL trims the text and converts serialized
-	// JSON null to an empty string.
+	// UpstreamErrors contains saved attempt JSON text for display. PostgreSQL
+	// trims the text and converts serialized JSON null to an empty string.
 	UpstreamErrors string `json:"upstream_errors,omitempty"` // serialized attempt JSON array
 
 	// AuthLatencyMs, RoutingLatencyMs, UpstreamLatencyMs, ResponseLatencyMs, and

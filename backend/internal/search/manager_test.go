@@ -67,8 +67,8 @@ func TestNewManager_PreservesOrder(t *testing.T) {
 		{Type: "tavily", APIKey: "k1"},
 	}
 	m := newTestManager(configs, nil)
-	require.Equal(t, "brave", m.ProviderConfigs()[0].Type)
-	require.Equal(t, "tavily", m.ProviderConfigs()[1].Type)
+	require.Equal(t, "brave", m.configs[0].Type)
+	require.Equal(t, "tavily", m.configs[1].Type)
 }
 
 // TestManager_SearchWithBestProvider_EmptyQuery submits empty and

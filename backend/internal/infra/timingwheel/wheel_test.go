@@ -11,8 +11,8 @@ import (
 )
 
 // Wheel fixtures verify startup failure recovery, pre-Start task queueing,
-// one-shot and recurring execution, cancellation waiting without rearming, and
-// bounded shutdown timeouts followed by subsequent completion waits.
+// recurring execution, cancellation waiting without rearming, and bounded
+// shutdown timeouts followed by subsequent completion waits.
 
 // TestNewTimingWheelService_InitFail_NoPanicAndReturnError replaces startup
 // validation with an error before Start. It requires an error and a normal
@@ -57,8 +57,13 @@ func TestNewTimingWheelService_Success(t *testing.T) {
 func TestTimingWheelService_ScheduleBeforeStart_ArmsOnStart(t *testing.T) {
 	svc := New()
 	ch := make(chan struct{}, 1)
-	svc.Schedule("queued", 15*time.Millisecond, func() { ch <- struct{}{} })
-	svc.Schedule("invalid-delay", 0, func() { t.Error("nonpositive delay should not execute") })
+	svc.ScheduleRecurring("queued", 15*time.Millisecond, func() {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	})
+	svc.ScheduleRecurring("invalid-delay", 0, func() { t.Error("nonpositive delay should not execute") })
 
 	require.NoError(t, svc.Start())
 	defer svc.Stop()
@@ -70,41 +75,17 @@ func TestTimingWheelService_ScheduleBeforeStart_ArmsOnStart(t *testing.T) {
 	}
 }
 
-// TestTimingWheelService_Schedule_ExecutesOnce schedules a short-delay
-// one-shot callback with a buffered notification. It requires one execution
-// within the observation budget and no second notification afterward.
-func TestTimingWheelService_Schedule_ExecutesOnce(t *testing.T) {
-	svc := New()
-	require.NoError(t, svc.Start())
-	defer svc.Stop()
-
-	ch := make(chan struct{}, 1)
-	svc.Schedule("once", 20*time.Millisecond, func() { ch <- struct{}{} })
-
-	select {
-	case <-ch:
-	case <-time.After(500 * time.Millisecond):
-		t.Fatalf("timed out waiting for one-shot task")
-	}
-
-	select {
-	case <-ch:
-		t.Fatalf("one-shot task must not execute twice")
-	case <-time.After(80 * time.Millisecond):
-	}
-}
-
 // TestTimingWheelService_Cancel_PreventsExecution registers a delayed
-// one-shot and cancels it immediately. It requires no callback notification
-// during a bounded observation window, protecting cancellation before
-// admission.
+// recurring task and cancels it immediately. It requires no callback
+// notification during a bounded observation window, protecting cancellation
+// before admission.
 func TestTimingWheelService_Cancel_PreventsExecution(t *testing.T) {
 	svc := New()
 	require.NoError(t, svc.Start())
 	defer svc.Stop()
 
 	ch := make(chan struct{}, 1)
-	svc.Schedule("cancel", 80*time.Millisecond, func() { ch <- struct{}{} })
+	svc.ScheduleRecurring("cancel", 80*time.Millisecond, func() { ch <- struct{}{} })
 	svc.Cancel("cancel")
 
 	select {
@@ -112,19 +93,6 @@ func TestTimingWheelService_Cancel_PreventsExecution(t *testing.T) {
 		t.Fatalf("canceled task must not execute")
 	case <-time.After(160 * time.Millisecond):
 	}
-}
-
-// TestTimingWheelService_Schedule_AfterStop_LogsError stops the wheel before
-// registering a one-shot callback that would fail the test. It requires the
-// scheduling call to return normally and leave that callback unexecuted.
-func TestTimingWheelService_Schedule_AfterStop_LogsError(t *testing.T) {
-	svc := New()
-	require.NoError(t, svc.Start())
-	svc.Stop()
-
-	svc.Schedule("after-stop", 50*time.Millisecond, func() {
-		t.Fatal("stopped wheel must not execute scheduled callback")
-	})
 }
 
 // TestTimingWheelService_ScheduleRecurring_AfterStop_LogsError stops the
@@ -216,12 +184,12 @@ func TestWheelShutdownTimeoutReportsIncompleteCallback(t *testing.T) {
 	require.NoError(t, wheel.Start())
 	entered := make(chan struct{})
 	release := make(chan struct{})
-	wheel.Schedule("busy", time.Millisecond, func() { close(entered); <-release })
+	wheel.ScheduleRecurring("busy", time.Millisecond, func() { close(entered); <-release })
 	<-entered
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
 	require.ErrorIs(t, wheel.Shutdown(ctx), context.DeadlineExceeded)
-	wheel.Schedule("late", time.Millisecond, func() { t.Error("scheduled callback executed after Shutdown") })
+	wheel.ScheduleRecurring("late", time.Millisecond, func() { t.Error("scheduled callback executed after Shutdown") })
 	close(release)
 	require.NoError(t, wheel.Shutdown(context.Background()))
 }

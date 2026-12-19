@@ -88,13 +88,8 @@ func (r *fallbackAuditRepo) Insert(_ context.Context, entry *AuditLog) error {
 
 // TestAuditBatchFallbackToSingleInsert verifies that a batch write failure falls
 // back to per-record insertion so valid records succeed while only the poison
-// record increments WriteFailed.
+// record increments writeFailed.
 func TestAuditBatchFallbackToSingleInsert(t *testing.T) {
-	var nilSvc *AuditLogService
-	if got := nilSvc.Stats(); got != (AuditLogStats{}) {
-		t.Fatalf("nil Stats() = %+v, want zero", got)
-	}
-
 	repo := &fallbackAuditRepo{poisonID: "req-bad"}
 	svc := NewAuditLogService(repo, nil)
 	svc.Start()
@@ -103,9 +98,11 @@ func TestAuditBatchFallbackToSingleInsert(t *testing.T) {
 	svc.Record(&AuditLog{RequestID: "req-2", Action: "c"})
 	svc.Stop()
 
-	stats := svc.Stats()
-	if stats.WrittenCount != 2 || stats.WriteFailed != 1 || stats.DroppedCount != 0 {
-		t.Fatalf("Stats() = %+v, want written=2 failed=1 dropped=0", stats)
+	written := atomic.LoadUint64(&svc.writtenCount)
+	failed := atomic.LoadUint64(&svc.writeFailed)
+	dropped := atomic.LoadUint64(&svc.droppedCount)
+	if written != 2 || failed != 1 || dropped != 0 {
+		t.Fatalf("counters = (written=%d failed=%d dropped=%d), want written=2 failed=1 dropped=0", written, failed, dropped)
 	}
 	if len(repo.inserted) != 2 || repo.inserted[0] != "req-1" || repo.inserted[1] != "req-2" {
 		t.Fatalf("inserted = %v, want [req-1 req-2]", repo.inserted)
@@ -113,14 +110,14 @@ func TestAuditBatchFallbackToSingleInsert(t *testing.T) {
 }
 
 // TestAuditStatsCountsDroppedWhenQueueFull confirms excess records submitted to
-// an unstarted full queue increment DroppedCount without blocking.
+// an unstarted full queue increment droppedCount without blocking.
 func TestAuditStatsCountsDroppedWhenQueueFull(t *testing.T) {
 	svc := NewAuditLogService(nil, nil)
 	for range auditLogQueueCapacity + 3 {
 		svc.Record(&AuditLog{})
 	}
-	if got := svc.Stats().DroppedCount; got != 3 {
-		t.Fatalf("DroppedCount = %d, want 3", got)
+	if got := atomic.LoadUint64(&svc.droppedCount); got != 3 {
+		t.Fatalf("droppedCount = %d, want 3", got)
 	}
 	svc.Stop()
 }

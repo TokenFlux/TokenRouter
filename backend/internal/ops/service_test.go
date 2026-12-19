@@ -97,8 +97,8 @@ func TestSanitizeOpsUpstreamErrorsForQueueBoundsAndRedacts(t *testing.T) {
 	if entry.UpstreamErrorsJSON == nil {
 		t.Fatal("sanitized upstream event JSON is missing")
 	}
-	events, err := ParseOpsUpstreamErrors(*entry.UpstreamErrorsJSON)
-	if err != nil {
+	var events []*OpsUpstreamErrorEvent
+	if err := json.Unmarshal([]byte(*entry.UpstreamErrorsJSON), &events); err != nil {
 		t.Fatal(err)
 	}
 	if len(events) != 16 {
@@ -480,7 +480,7 @@ func TestOpsServiceRecordErrorPersistsExplicitProviderAuthStatusZero(t *testing.
 	staleMessage := "stale inference message"
 	staleDetail := "stale inference detail"
 
-	err := svc.RecordError(context.Background(), &OpsInsertErrorLogInput{
+	err := svc.RecordErrorBatch(context.Background(), []*OpsInsertErrorLogInput{{
 		ErrorPhase:           "upstream",
 		ErrorType:            "upstream_error",
 		ErrorOwner:           "provider",
@@ -495,7 +495,7 @@ func TestOpsServiceRecordErrorPersistsExplicitProviderAuthStatusZero(t *testing.
 				Reason: "grok_oauth_credential_revoked", Message: "Grok OAuth credentials require provider action",
 			},
 		},
-	})
+	}})
 
 	require.NoError(t, err)
 	require.NotNil(t, captured)

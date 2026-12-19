@@ -159,12 +159,9 @@ const (
 	ContentModerationSourceTool  = "tool"  // returned tool content source
 	ContentModerationSourceMixed = "mixed" // aggregate user and tool input
 
-	// Unit labels distinguish retained text and images from request-level failures
-	// used when observe queue admission cannot proceed.
+	// Unit labels distinguish retained text and images.
 	ContentModerationItemTypeText  = "text"  // retained text unit kind
 	ContentModerationItemTypeImage = "image" // retained image unit kind
-	// whole-request audit failure kind.
-	ContentModerationItemTypeRequest = "request"
 
 	// Resolved audit proxy entries expire after this process-local lifetime,
 	// causing later misses to read the selected stored proxy again.

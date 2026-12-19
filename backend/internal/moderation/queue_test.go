@@ -330,5 +330,5 @@ func TestStopContextSealsAdmissionSynchronouslyOnExpiredContext(t *testing.T) {
 	require.False(t, svc.enqueueAsync(ContentModerationCheckInput{UserID: 1, Endpoint: "/v1/responses"}, cfg, content, content.Hash()))
 
 	close(gate)
-	require.NoError(t, svc.Stop())
+	require.NoError(t, svc.StopContext(context.Background()))
 }

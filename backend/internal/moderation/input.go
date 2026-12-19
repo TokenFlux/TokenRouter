@@ -166,26 +166,6 @@ func (in ContentModerationInput) IsEmpty() bool {
 	return strings.TrimSpace(in.Text) == "" && len(in.Images) == 0
 }
 
-// ModerationInput returns aggregate text alone or text/image parts when Images
-// is nonempty. Blank aggregate text is omitted from parts; it retains supplied
-// reference strings and relies on earlier normalization for image filtering.
-func (in ContentModerationInput) ModerationInput() any {
-	if len(in.Images) == 0 {
-		return in.Text
-	}
-	parts := make([]moderationAPIInputPart, 0, len(in.Images)+1)
-	if strings.TrimSpace(in.Text) != "" {
-		parts = append(parts, moderationAPIInputPart{Type: "text", Text: in.Text})
-	}
-	for _, image := range in.Images {
-		parts = append(parts, moderationAPIInputPart{
-			Type:     "image_url",
-			ImageURL: &moderationAPIImageURLRef{URL: image},
-		})
-	}
-	return parts
-}
-
 // normalizeContentModerationSource returns tool for its trimmed
 // case-insensitive spelling and user for every other value. Mixed is an
 // aggregate label, so individual unrecognized source values follow the user

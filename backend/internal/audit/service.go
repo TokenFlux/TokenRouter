@@ -185,20 +185,6 @@ func (s *AuditLogService) Record(entry *AuditLog) {
 	}
 }
 
-// Stats returns the current cumulative atomic admission and persistence counts.
-// A nil receiver returns zero counts; counters are loaded independently and do
-// not represent an instantaneous snapshot across concurrent writes.
-func (s *AuditLogService) Stats() AuditLogStats {
-	if s == nil {
-		return AuditLogStats{}
-	}
-	return AuditLogStats{
-		WrittenCount: atomic.LoadUint64(&s.writtenCount),
-		DroppedCount: atomic.LoadUint64(&s.droppedCount),
-		WriteFailed:  atomic.LoadUint64(&s.writeFailed),
-	}
-}
-
 // List returns the repository's filtered page of management audit records.
 // A nil filter uses repository pagination defaults, and bodies are omitted from
 // list results so callers fetch a record's details separately.

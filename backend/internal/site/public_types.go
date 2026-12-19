@@ -119,13 +119,9 @@ type (
 		// One Tap is enabled with an available Google OAuth configuration.
 		GoogleOneTapEnabled bool   // One Tap availability
 		GoogleOAuthClientID string // browser Google identifier
-		// Version remains empty in GetPublicSettings. The HTTP handler supplies its
-		// own response label, and HTML injection calls PublicSource.PublicVersion for
-		// its separately assembled response.
-		Version           string // service build label field
-		BalanceUnitName   string // localized balance unit
-		BalanceUnitSymbol string // displayed unit symbol
-		BalanceIconSVG    string // configured balance icon
+		BalanceUnitName     string // localized balance unit
+		BalanceUnitSymbol   string // displayed unit symbol
+		BalanceIconSVG      string // configured balance icon
 
 		BalanceLowNotifyEnabled    bool // low-balance email switch
 		ProviderQuotaNotifyEnabled bool // provider quota email switch

@@ -5,7 +5,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -15,8 +14,8 @@ import (
 
 // A timing collector can be selected by a UI path or marker while disclosure
 // still depends on role and user-path scope. The fixture sets role before
-// output and exercises status-only, early-commit, flush, cache-outcome, and
-// explicit WebSocket header paths.
+// output and exercises status-only, early-commit, flush, and cache-outcome
+// paths.
 
 // runServerTimingRequest serves a chosen path with optional UI markers and a
 // role injected before handler output. It returns the recorder after timing
@@ -276,27 +275,5 @@ func TestServerTimingCacheOutcome(t *testing.T) {
 				t.Fatalf("timing header %q does not contain %q", got, want)
 			}
 		})
-	}
-}
-
-// TestServerTimingResponseHeaderForWebSocket renders an explicit upgrade-header
-// map from an active administrator collector. Changing the role to user on that
-// administrator path suppresses the returned map.
-func TestServerTimingResponseHeaderForWebSocket(t *testing.T) {
-	recorder := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(recorder)
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/admin/ops/ws/qps", nil)
-	collector := timing.New(time.Now())
-	c.Request = c.Request.WithContext(timing.WithCollector(c.Request.Context(), collector))
-	c.Set(string(authctx.ContextKeyUserRole), "admin")
-
-	header := ServerTimingResponseHeader(c)
-	if header.Get(timing.HeaderName) == "" {
-		t.Fatal("WebSocket response header missing timing value")
-	}
-
-	c.Set(string(authctx.ContextKeyUserRole), "user")
-	if got := ServerTimingResponseHeader(c); got != nil {
-		t.Fatalf("non-admin WebSocket received timing header: %#v", got)
 	}
 }

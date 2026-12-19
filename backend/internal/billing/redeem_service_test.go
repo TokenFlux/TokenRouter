@@ -142,7 +142,7 @@ func TestRedeemService_RedeemRejectsDisabledAndUnavailableStatuses(t *testing.T)
 			require.ErrorIs(t, err, tt.wantErr)
 			require.Equal(t, tt.wantReason, apperror.Reason(err))
 			if tt.wantErr == ErrRedeemCodeDisabled {
-				require.True(t, apperror.IsBadRequest(err))
+				require.Equal(t, apperror.CategoryBadRequest, apperror.CategoryOf(err))
 			}
 			require.Equal(t, tt.wantUsageReads, repo.usageReads)
 			require.Zero(t, repo.createCalls)

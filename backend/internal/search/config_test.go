@@ -171,77 +171,6 @@ func TestParseWebSearchConfigJSON_BackwardCompatibility(t *testing.T) {
 	require.Equal(t, int64(1000), *cfg.Providers[0].QuotaLimit)
 }
 
-// TestSanitizeWebSearchConfig_MaskAPIKey decorates a configuration containing a
-// supplier secret with an empty registry. The result clears the key and reports
-// its configured-presence flag as true.
-func TestSanitizeWebSearchConfig_MaskAPIKey(t *testing.T) {
-	registry := NewRegistry()
-
-	cfg := &WebSearchEmulationConfig{
-		Enabled: true,
-		Providers: []WebSearchProviderConfig{
-			{Type: "brave", APIKey: "sk-secret-xxx"},
-		},
-	}
-	out := SanitizeWebSearchConfig(context.Background(), cfg, registry)
-	require.Equal(t, "", out.Providers[0].APIKey)
-	require.True(t, out.Providers[0].APIKeyConfigured)
-}
-
-// TestSanitizeWebSearchConfig_NoAPIKey decorates an entry whose key starts
-// empty. The sanitized response keeps that empty key and reports false for key
-// presence in the administrator view.
-func TestSanitizeWebSearchConfig_NoAPIKey(t *testing.T) {
-	registry := NewRegistry()
-
-	cfg := &WebSearchEmulationConfig{
-		Providers: []WebSearchProviderConfig{{Type: "brave", APIKey: ""}},
-	}
-	out := SanitizeWebSearchConfig(context.Background(), cfg, registry)
-	require.Equal(t, "", out.Providers[0].APIKey)
-	require.False(t, out.Providers[0].APIKeyConfigured)
-}
-
-// TestSanitizeWebSearchConfig_Nil passes absent configuration through the
-// sanitizer with a valid registry. It expects nil back rather than creating a
-// configuration that could imply stored settings exist.
-func TestSanitizeWebSearchConfig_Nil(t *testing.T) {
-	registry := NewRegistry()
-
-	require.Nil(t, SanitizeWebSearchConfig(context.Background(), nil, registry))
-}
-
-// TestSanitizeWebSearchConfig_PreservesOtherFields sanitizes enabled
-// configuration carrying a positive quota pointer. The assertions retain
-// enablement and the configured limit while the secret-clearing operation
-// decorates the copied view.
-func TestSanitizeWebSearchConfig_PreservesOtherFields(t *testing.T) {
-	registry := NewRegistry()
-
-	cfg := &WebSearchEmulationConfig{
-		Enabled: true,
-		Providers: []WebSearchProviderConfig{
-			{Type: "brave", APIKey: "secret", QuotaLimit: searchQuotaFixture(1000)},
-		},
-	}
-	out := SanitizeWebSearchConfig(context.Background(), cfg, registry)
-	require.True(t, out.Enabled)
-	require.Equal(t, int64(1000), *out.Providers[0].QuotaLimit)
-}
-
-// TestSanitizeWebSearchConfig_DoesNotMutateOriginal sanitizes a caller-owned
-// entry containing a secret. The caller's key stays intact after the response
-// copy has been prepared for sanitized consumers.
-func TestSanitizeWebSearchConfig_DoesNotMutateOriginal(t *testing.T) {
-	registry := NewRegistry()
-
-	cfg := &WebSearchEmulationConfig{
-		Providers: []WebSearchProviderConfig{{Type: "brave", APIKey: "secret"}},
-	}
-	_ = SanitizeWebSearchConfig(context.Background(), cfg, registry)
-	require.Equal(t, "secret", cfg.Providers[0].APIKey)
-}
-
 // TestPopulateWebSearchUsage_NilInput passes absent configuration to usage
 // decoration with a valid registry. It expects nil back so a missing
 // configuration stays distinguishable from an empty configured value.
@@ -444,8 +373,7 @@ func TestConfigCopiesAndWriteFailure(t *testing.T) {
 	require.Equal(t, int64(20), *value.Providers[0].SubscribedAt)
 	require.Equal(t, int64(30), *value.Providers[0].ProxyID)
 	require.Equal(t, int64(40), *value.Providers[0].ExpiresAt)
-	view := SanitizeWebSearchConfig(context.Background(), value, service.Registry())
-	require.Empty(t, view.Providers[0].APIKey)
+	view := PopulateWebSearchUsage(context.Background(), value, service.Registry())
 	*view.Providers[0].QuotaLimit = 99
 	*value.Providers[0].ExpiresAt = 99
 	current, err := service.GetWebSearchEmulationConfig(context.Background())
@@ -479,7 +407,7 @@ func TestOldManagerBuildCannotOverwriteSavedGeneration(t *testing.T) {
 	require.NoError(t, service.SaveWebSearchEmulationConfig(context.Background(), &WebSearchEmulationConfig{Enabled: true, Providers: []WebSearchProviderConfig{{Type: ProviderTypeBrave, APIKey: "new", ProxyID: &id}}}))
 	close(proxy.release)
 	require.NoError(t, <-done)
-	require.Equal(t, "new", service.Registry().Get().ProviderConfigs()[0].APIKey)
+	require.Equal(t, "new", service.Registry().Get().configs[0].APIKey)
 	require.NoError(t, service.StopContext(context.Background()))
 	require.Error(t, service.Initialize(context.Background()))
 }
@@ -498,7 +426,7 @@ func TestLoadedConfigurationThenSavedReplacement(t *testing.T) {
 	current, err := service.GetWebSearchEmulationConfig(context.Background())
 	require.NoError(t, err)
 	require.True(t, current.Enabled)
-	require.Equal(t, "replacement", service.Registry().Get().ProviderConfigs()[0].APIKey)
+	require.Equal(t, "replacement", service.Registry().Get().configs[0].APIKey)
 }
 
 // TestConsecutiveSavesKeepLastPublication holds the first save in proxy
@@ -523,7 +451,7 @@ func TestConsecutiveSavesKeepLastPublication(t *testing.T) {
 	close(proxies.release)
 	require.NoError(t, <-first)
 	require.NoError(t, <-second)
-	require.Equal(t, "second", service.Registry().Get().ProviderConfigs()[0].APIKey)
+	require.Equal(t, "second", service.Registry().Get().configs[0].APIKey)
 }
 
 // TestConfigService_InitializePropagatesReadErrorAndNormalizesProxyID verifies
@@ -552,7 +480,7 @@ func TestConfigService_InitializePropagatesReadErrorAndNormalizesProxyID(t *test
 	require.NoError(t, err)
 	require.Nil(t, saved.Providers[0].ProxyID)
 	require.NotNil(t, svc.Registry().Get())
-	require.Len(t, svc.Registry().Get().ProviderConfigs(), 1)
+	require.Len(t, svc.Registry().Get().configs, 1)
 
 	missingProxy := int64(99)
 	require.NoError(t, svc.SaveWebSearchEmulationConfig(context.Background(), &WebSearchEmulationConfig{

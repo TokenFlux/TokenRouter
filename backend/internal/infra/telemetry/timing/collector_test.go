@@ -54,19 +54,10 @@ func TestRecordIntervalDoesNotIncrementCount(t *testing.T) {
 	}
 }
 
-// TestCollectorCacheStatusFallback stores a normalized hit status and
-// supplies an invalid header argument. It requires the stored hit to win,
-// while another collector with no recognized status selects bypass.
+// TestCollectorCacheStatusFallback supplies an invalid header argument and
+// requires the collector to select bypass.
 func TestCollectorCacheStatusFallback(t *testing.T) {
 	startedAt := time.Unix(300, 0)
-	collector := New(startedAt)
-	ctx := WithCollector(context.Background(), collector)
-
-	SetCacheStatus(ctx, " HIT ")
-	if got := HeaderValue(ctx, startedAt.Add(time.Millisecond), "invalid"); !strings.Contains(got, `cache;desc="hit"`) {
-		t.Fatalf("HeaderValue() = %q, want stored cache hit", got)
-	}
-
 	other := New(startedAt)
 	if got := other.HeaderValue(startedAt.Add(time.Millisecond), "invalid"); !strings.Contains(got, `cache;desc="bypass"`) {
 		t.Fatalf("HeaderValue() = %q, want cache bypass", got)

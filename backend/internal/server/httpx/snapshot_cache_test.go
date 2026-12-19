@@ -141,7 +141,7 @@ func TestSnapshotCache_GetOrLoad_MissThenHit(t *testing.T) {
 
 	// Both callbacks share the invocation count, so a later cache miss would
 	// increase the same total. Assertions detect a second callback execution.
-	entry, hit, err := c.GetOrLoad("key1", func() (any, error) {
+	entry, hit, err := c.GetOrLoadContext(context.Background(), "key1", func(context.Context) (any, error) {
 		loads.Add(1)
 		return map[string]string{"hello": "world"}, nil
 	})
@@ -150,7 +150,7 @@ func TestSnapshotCache_GetOrLoad_MissThenHit(t *testing.T) {
 	require.NotEmpty(t, entry.ETag)
 	require.Equal(t, int32(1), loads.Load())
 
-	entry2, hit, err := c.GetOrLoad("key1", func() (any, error) {
+	entry2, hit, err := c.GetOrLoadContext(context.Background(), "key1", func(context.Context) (any, error) {
 		loads.Add(1)
 		return map[string]string{"unexpected": "value"}, nil
 	})
@@ -183,7 +183,7 @@ func TestSnapshotCache_GetOrLoad_ConcurrentSingleflight(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			_, _, err := c.GetOrLoad("shared", func() (any, error) {
+			_, _, err := c.GetOrLoadContext(context.Background(), "shared", func(context.Context) (any, error) {
 				// Count atomically so the asserted total remains observable if a
 				// coalescing defect admits callbacks concurrently instead of sharing one load.
 				loads.Add(1)

@@ -135,14 +135,3 @@ func (r *Registry) Prepare(ctx context.Context, input Fields, current map[string
 	}
 	return changes, nil
 }
-
-// OwnedKeys returns a new slice containing all declared storage keys in
-// registration order. A registry with no keys returns nil, and the caller can
-// modify the slice without changing registration ownership.
-func (r *Registry) OwnedKeys() []string {
-	var keys []string
-	for _, p := range r.participants {
-		keys = append(keys, p.Keys...)
-	}
-	return keys
-}

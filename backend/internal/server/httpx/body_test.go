@@ -29,7 +29,7 @@ type zeroReader struct{}
 // raw-body path used when clients supply ordinary JSON bytes.
 func TestReadRequestBodyWithPrealloc_PassesThroughIdentity(t *testing.T) {
 	req := newRequestWithBody(t, []byte(samplePayload), "")
-	got, err := ReadRequestBodyWithPrealloc(req)
+	got, _, err := ReadRequestBodyWithMaxPrealloc(req, 0)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -52,7 +52,7 @@ func TestReadRequestBodyWithPrealloc_DecodesZstd(t *testing.T) {
 	_ = enc.Close()
 
 	req := newRequestWithBody(t, compressed, "zstd")
-	got, err := ReadRequestBodyWithPrealloc(req)
+	got, _, err := ReadRequestBodyWithMaxPrealloc(req, 0)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -84,7 +84,7 @@ func TestReadRequestBodyWithPrealloc_DecodesGzip(t *testing.T) {
 	}
 
 	req := newRequestWithBody(t, buf.Bytes(), "gzip")
-	got, err := ReadRequestBodyWithPrealloc(req)
+	got, _, err := ReadRequestBodyWithMaxPrealloc(req, 0)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -110,7 +110,7 @@ func TestReadRequestBodyWithPrealloc_DecodesDeflate(t *testing.T) {
 	}
 
 	req := newRequestWithBody(t, buf.Bytes(), "deflate")
-	got, err := ReadRequestBodyWithPrealloc(req)
+	got, _, err := ReadRequestBodyWithMaxPrealloc(req, 0)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -125,7 +125,7 @@ func TestReadRequestBodyWithPrealloc_DecodesDeflate(t *testing.T) {
 // unsupported-format diagnostic exposed to handlers before they consume decoded JSON.
 func TestReadRequestBodyWithPrealloc_RejectsUnsupportedEncoding(t *testing.T) {
 	req := newRequestWithBody(t, []byte(samplePayload), "br")
-	_, err := ReadRequestBodyWithPrealloc(req)
+	_, _, err := ReadRequestBodyWithMaxPrealloc(req, 0)
 	if err == nil {
 		t.Fatal("expected error for unsupported encoding, got nil")
 	}
@@ -140,7 +140,7 @@ func TestReadRequestBodyWithPrealloc_RejectsUnsupportedEncoding(t *testing.T) {
 // that malformed compressed input rather than returning ordinary payload bytes.
 func TestReadRequestBodyWithPrealloc_RejectsCorruptZstd(t *testing.T) {
 	req := newRequestWithBody(t, []byte("not actually zstd"), "zstd")
-	_, err := ReadRequestBodyWithPrealloc(req)
+	_, _, err := ReadRequestBodyWithMaxPrealloc(req, 0)
 	if err == nil {
 		t.Fatal("expected error for corrupt zstd body, got nil")
 	}
@@ -154,7 +154,7 @@ func TestReadRequestBodyWithPrealloc_NilBody(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRequest: %v", err)
 	}
-	got, err := ReadRequestBodyWithPrealloc(req)
+	got, _, err := ReadRequestBodyWithMaxPrealloc(req, 0)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -169,7 +169,7 @@ func TestReadRequestBodyWithPrealloc_NilBody(t *testing.T) {
 // pass-through behavior for an otherwise ordinary JSON request.
 func TestReadRequestBodyWithPrealloc_RespectsIdentityEncoding(t *testing.T) {
 	req := newRequestWithBody(t, []byte(samplePayload), "identity")
-	got, err := ReadRequestBodyWithPrealloc(req)
+	got, _, err := ReadRequestBodyWithMaxPrealloc(req, 0)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -198,7 +198,7 @@ func TestCompressedRequestRetainsReadBoundary(t *testing.T) {
 	request := httptest.NewRequest(http.MethodPost, "/", &compressed)
 	request.Header.Set("Content-Encoding", "gzip")
 	request.Header.Set("Content-Length", "123")
-	body, err := ReadRequestBodyWithPrealloc(request)
+	body, _, err := ReadRequestBodyWithMaxPrealloc(request, 0)
 	if err != nil || len(body) != maxDecompressedBodySize {
 		t.Fatalf("boundary changed: length=%d err=%v", len(body), err)
 	}
@@ -213,7 +213,7 @@ func TestCompressedRequestRetainsReadBoundary(t *testing.T) {
 func TestRequestBodyPreservesOuterLimit(t *testing.T) {
 	request := httptest.NewRequest(http.MethodPost, "/", bytes.NewBufferString("oversize"))
 	request.Body = http.MaxBytesReader(httptest.NewRecorder(), request.Body, 3)
-	_, err := ReadRequestBodyWithPrealloc(request)
+	_, _, err := ReadRequestBodyWithMaxPrealloc(request, 0)
 	var limit *http.MaxBytesError
 	if !errors.As(err, &limit) || limit.Limit != 3 {
 		t.Fatalf("expected original MaxBytesError, got %v", err)
@@ -228,7 +228,7 @@ func TestReadRequestBodyWithPrealloc(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(payload))
 	req.ContentLength = int64(len(payload))
 
-	body, err := ReadRequestBodyWithPrealloc(req)
+	body, _, err := ReadRequestBodyWithMaxPrealloc(req, 0)
 	require.NoError(t, err)
 	require.Equal(t, payload, string(body))
 }
@@ -242,7 +242,7 @@ func TestReadRequestBodyWithPrealloc_MaxBytesError(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(strings.Repeat("x", 8)))
 	req.Body = http.MaxBytesReader(rec, req.Body, 4)
 
-	_, err := ReadRequestBodyWithPrealloc(req)
+	_, _, err := ReadRequestBodyWithMaxPrealloc(req, 0)
 	require.Error(t, err)
 	var maxErr *http.MaxBytesError
 	require.ErrorAs(t, err, &maxErr)

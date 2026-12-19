@@ -62,7 +62,7 @@ func TestRedeemService_BatchUpdate_RejectsInvalidID(t *testing.T) {
 
 	require.Nil(t, result)
 	require.Error(t, err)
-	require.True(t, apperror.IsBadRequest(err))
+	require.Equal(t, apperror.CategoryBadRequest, apperror.CategoryOf(err))
 	require.False(t, repo.batchUpdateCalled)
 }
 
@@ -83,6 +83,6 @@ func TestRedeemService_BatchUpdate_RejectsCoreFields(t *testing.T) {
 
 	require.Nil(t, result)
 	require.Error(t, err)
-	require.True(t, apperror.IsBadRequest(err))
+	require.Equal(t, apperror.CategoryBadRequest, apperror.CategoryOf(err))
 	require.False(t, repo.batchUpdateCalled)
 }

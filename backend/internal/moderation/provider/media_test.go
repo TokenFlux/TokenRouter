@@ -7,7 +7,6 @@ import (
 	"errors"
 	"image"
 	"image/png"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -83,7 +82,7 @@ func TestContentModerationSnapshotRejectsWrongMIMEAndPrivateRedirect(t *testing.
 // HTTP image URL. It checks that fetching returns a private-address error
 // during initial host validation before the download transport can connect.
 func TestContentModerationRemoteSnapshotRejectsPrivateAddress(t *testing.T) {
-	_, _, err := fetchContentModerationImage(context.Background(), "http://127.0.0.1/private.png")
+	_, _, err := fetchContentModerationImageWithProxy(context.Background(), "http://127.0.0.1/private.png", "", nil)
 
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "private or local image addresses")
@@ -137,9 +136,6 @@ func TestContentModerationSnapshotBlocksNonPublicRanges(t *testing.T) {
 		addr, err := netip.ParseAddr(raw)
 		require.NoError(t, err, raw)
 		require.False(t, isContentModerationPublicAddr(addr), "expected %s blocked", raw)
-		if ip := net.ParseIP(raw); ip != nil {
-			require.False(t, isContentModerationPublicIP(ip), "expected net.IP %s blocked", raw)
-		}
 	}
 
 	allowed := []string{
@@ -151,12 +147,10 @@ func TestContentModerationSnapshotBlocksNonPublicRanges(t *testing.T) {
 		addr, err := netip.ParseAddr(raw)
 		require.NoError(t, err, raw)
 		require.True(t, isContentModerationPublicAddr(addr), "expected %s allowed", raw)
-		require.True(t, isContentModerationPublicIP(net.ParseIP(raw)), "expected net.IP %s allowed", raw)
 	}
-	require.False(t, isContentModerationPublicIP(nil))
 
 	for _, u := range []string{"http://100.64.0.1/x.png", "http://[::ffff:127.0.0.1]/x.png", "http://localhost/x.png"} {
-		_, _, err := fetchContentModerationImage(context.Background(), u)
+		_, _, err := fetchContentModerationImageWithProxy(context.Background(), u, "", nil)
 		require.Error(t, err, u)
 		require.Contains(t, err.Error(), "private or local image addresses", u)
 	}

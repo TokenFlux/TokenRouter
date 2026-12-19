@@ -200,16 +200,6 @@ type BackupObjectStore interface {
 	HeadBucket(ctx context.Context) error
 }
 
-// BackupObjectStoreProgressUploader adds cumulative observations to remote file uploads.
-type BackupObjectStoreProgressUploader interface {
-	// UploadFileWithProgress uploads the reader and optionally invokes onProgress
-	// with cumulative byte observations. Remote callbacks can overlap and arrive out
-	// of order, so callers synchronize captured state and keep it alive until return.
-	// Callbacks return before the enclosing upload can finish, so they avoid
-	// waiting for completion of that same upload from inside the callback.
-	UploadFileWithProgress(ctx context.Context, key string, body io.Reader, contentType string, onProgress func(uploadedBytes int64)) (sizeBytes int64, err error)
-}
-
 // BackupObjectStoreSizedUploader accepts archive segments with previously measured lengths.
 type BackupObjectStoreSizedUploader interface {
 	// UploadSized uploads a caller-measured archive segment and reports its
@@ -510,13 +500,6 @@ func (s *BackupService) cleanupStaleBackupObjects(record *BackupRecord) error {
 	ctx, cancel := s.cleanupContext(backupObjectCleanupTimeout)
 	defer cancel()
 	return s.deleteBackupObjects(ctx, record)
-}
-
-// EncryptionKeyConfigured reports whether this service was constructed with a
-// persistent deployment key. A nil service reports false; callers use the result
-// to explain why newly supplied S3 secrets cannot be saved.
-func (s *BackupService) EncryptionKeyConfigured() bool {
-	return s != nil && s.encryptionKeyConfigured
 }
 
 // GetStorageConfig returns loaded destination settings with the service's local
@@ -1139,56 +1122,6 @@ func (s *BackupService) executeBackup(record *BackupRecord, objectStore BackupOb
 	if err := s.saveFinal(record); err != nil {
 		s.log("service.backup", "[INFO] [Backup] Failed to save backup record: %v", err)
 	}
-}
-
-// restoreBackup synchronously restores a completed record using its effective
-// storage type and object keys. Callers provide an admitted operation context;
-// the maintenance claim is released after archive restoration returns, and a local
-// restoring flag rejects a second restore until the synchronous work exits.
-//
-// Record lookup and completed-status validation happen before database input starts.
-// The selected store uses current remote connection settings when the record is
-// S3-backed. This synchronous path returns the archive executor's result directly;
-// it does not publish the separate restore progress or completion fields used by
-// StartRestore, so those fields cannot establish this call's database outcome.
-func (s *BackupService) restoreBackup(ctx context.Context, backupID string) error {
-	releaseMaintenance, acquired, err := s.maintenance(ctx)
-	if err != nil {
-		return fmt.Errorf("acquire database maintenance lock: %w", err)
-	}
-	if !acquired {
-		return ErrDatabaseMaintenanceBusy
-	}
-	defer releaseMaintenance()
-
-	// Hold the local restoration reservation until synchronous work exits, so
-	// another restore cannot reuse this service while archive input is being applied.
-	s.opMu.Lock()
-	if s.restoring {
-		s.opMu.Unlock()
-		return ErrRestoreInProgress
-	}
-	s.restoring = true
-	s.opMu.Unlock()
-	defer func() {
-		s.opMu.Lock()
-		s.restoring = false
-		s.opMu.Unlock()
-	}()
-
-	record, err := s.GetBackupRecord(ctx, backupID)
-	if err != nil {
-		return err
-	}
-	if record.Status != "completed" {
-		return infraerrors.BadRequest("BACKUP_NOT_COMPLETED", "can only restore from a completed backup")
-	}
-
-	objectStore, err := s.getStoreForRecord(ctx, record)
-	if err != nil {
-		return fmt.Errorf("init object store: %w", err)
-	}
-	return s.archive.Restore(ctx, record, objectStore)
 }
 
 // StartRestore registers background restoration of a completed archive and

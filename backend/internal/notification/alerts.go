@@ -6,7 +6,6 @@ import (
 	"html"
 	"log/slog"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/notification/contract"
@@ -30,46 +29,6 @@ const (
 	// threshold kind selects percentage display for caller-supplied remaining-quota alert limits.
 	emailSendTimeout        = 30 * time.Second
 	thresholdTypePercentage = "percentage"
-
-	// balanceLowEmailTemplate is the HTML template for balance low notifications.
-	// Format args: siteName, userName, userName, formattedBalance,
-	// formattedThreshold, formattedThreshold, rechargeBlock.
-	// The recharge button is appended dynamically when rechargeURL is set.
-	balanceLowEmailTemplate = `<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="UTF-8">
-    <style>
-        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background-color: #f5f5f5; margin: 0; padding: 20px; }
-        .container { max-width: 600px; margin: 0 auto; background-color: #fff; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 8px rgba(0,0,0,0.1); }
-        .header { background: linear-gradient(135deg, #f59e0b 0%%, #d97706 100%%); color: white; padding: 30px; text-align: center; }
-        .header h1 { margin: 0; font-size: 24px; }
-        .content { padding: 40px 30px; text-align: center; }
-        .balance { font-size: 36px; font-weight: bold; color: #dc2626; margin: 20px 0; }
-        .info { color: #666; font-size: 14px; line-height: 1.6; margin-top: 20px; }
-        .recharge-btn { display: inline-block; margin-top: 24px; padding: 12px 32px; background: linear-gradient(135deg, #f59e0b 0%%, #d97706 100%%); color: #fff; text-decoration: none; border-radius: 6px; font-size: 16px; font-weight: bold; }
-        .footer { background-color: #f8f9fa; padding: 20px; text-align: center; color: #999; font-size: 12px; }
-    </style>
-</head>
-<body>
-    <div class="container">
-        <div class="header"><h1>%s</h1></div>
-        <div class="content">
-            <p style="font-size: 18px; color: #333;">%s，您的余额不足</p>
-            <p style="color: #666;">Dear %s, your balance is running low</p>
-            <div class="balance">%s</div>
-            <div class="info">
-                <p>您的账户余额已低于提醒阈值 <strong>%s</strong>。</p>
-                <p>Your account balance has fallen below the alert threshold of <strong>%s</strong>.</p>
-                <p>请及时充值以免服务中断。</p>
-                <p>Please top up to avoid service interruption.</p>
-            </div>
-            %s
-        </div>
-        <div class="footer"><p>此邮件由系统自动发送，请勿回复。</p></div>
-    </div>
-</body>
-</html>`
 
 	// quotaAlertEmailTemplate is the HTML template for provider quota alert notifications.
 	// Format args: siteName, providerID, providerName, platform, dimLabel, used, limitStr, remaining,
@@ -311,31 +270,6 @@ func (s *AlertDelivery) SendQuotaAlertEmails(adminEmails []string, providerID in
 	subject := fmt.Sprintf("[%s] 提供商限额告警 / Provider Quota Alert - %s", SanitizeEmailHeader(siteName), SanitizeEmailHeader(providerName))
 	body := s.BuildQuotaAlertEmailBody(providerID, html.EscapeString(providerName), html.EscapeString(platform), html.EscapeString(dimLabel), used, dim.Limit, remaining, thresholdDisplay, html.EscapeString(siteName))
 	s.sendEmails(adminEmails, subject, body, "provider", providerName, "dimension", dim.Name)
-}
-
-// BuildBalanceLowEmailBody formats supplied balance values and an optional recharge button into built-in HTML.
-// Callers escape userName and siteName before this direct formatting helper.
-// The recharge URL is HTML-escaped here but not scheme-validated, and numeric
-// amounts are rendered at two decimal places. The shared notification settings
-// supply the balance symbol when available; standalone rendering uses dollars.
-func (s *AlertDelivery) BuildBalanceLowEmailBody(userName string, balance, threshold float64, siteName, rechargeURL string) string {
-	rechargeBlock := ""
-	// A supplied recharge destination adds the optional button after HTML
-	// escaping. This legacy body helper leaves destination-scheme validation to its caller.
-	if rechargeURL != "" {
-		rechargeBlock = fmt.Sprintf(`<a href="%s" class="recharge-btn">立即充值 / Top Up Now</a>`, html.EscapeString(rechargeURL))
-	}
-	symbol := "$"
-	if s.notificationEmailService != nil {
-		variables := s.notificationEmailService.sampleVariables(context.Background(), NotificationEmailEventBalanceLow, notificationEmailDefaultLocale)
-		if configured := strings.TrimSpace(variables["balance_unit_symbol"]); configured != "" {
-			symbol = configured
-		}
-	}
-	// Account amounts share the same two-decimal display precision.
-	formattedBalance := fmt.Sprintf("%s%.2f", html.EscapeString(symbol), balance)
-	formattedThreshold := fmt.Sprintf("%s%.2f", html.EscapeString(symbol), threshold)
-	return fmt.Sprintf(balanceLowEmailTemplate, siteName, userName, userName, formattedBalance, formattedThreshold, formattedThreshold, rechargeBlock)
 }
 
 // BuildQuotaAlertEmailBody formats provider identity, quota values, and threshold display into built-in HTML.

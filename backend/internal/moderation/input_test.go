@@ -493,8 +493,7 @@ func TestContentModerationNormalizePreservesFullOriginalText(t *testing.T) {
 
 // TestContentModerationInput_NormalizeKeepsAndBuildsAllImages normalizes
 // aggregate text with two inline image references and no review items. It
-// checks retained image order and the text-plus-two-image parts produced for
-// API input.
+// checks retained image order after normalization.
 func TestContentModerationInput_NormalizeKeepsAndBuildsAllImages(t *testing.T) {
 	images := []string{
 		"data:image/png;base64,Zmlyc3Q=",
@@ -507,13 +506,4 @@ func TestContentModerationInput_NormalizeKeepsAndBuildsAllImages(t *testing.T) {
 	input.Normalize()
 
 	require.Equal(t, images, input.Images)
-
-	parts, ok := input.ModerationInput().([]moderationAPIInputPart)
-	require.True(t, ok)
-	require.Len(t, parts, 3)
-	require.Equal(t, "text", parts[0].Type)
-	require.Equal(t, "image_url", parts[1].Type)
-	require.NotNil(t, parts[1].ImageURL)
-	require.Equal(t, images[0], parts[1].ImageURL.URL)
-	require.Equal(t, images[1], parts[2].ImageURL.URL)
 }

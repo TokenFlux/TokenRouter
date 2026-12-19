@@ -112,14 +112,6 @@ func (s *Pages) visibility(ctx context.Context, slug string) (string, bool) {
 	return "", false
 }
 
-// ReadMarkdown returns the body selected for a menu-visible page and caller role.
-// It uses the context language through ReadLocalizedMarkdown and discards the
-// selected-language result when the caller needs the body alone.
-func (s *Pages) ReadMarkdown(ctx context.Context, slug string, admin bool) ([]byte, error) {
-	content, _, err := s.ReadLocalizedMarkdown(ctx, slug, admin)
-	return content, err
-}
-
 // ReadLocalizedMarkdown returns an authorized page body and its selected language.
 // Slugs accept one alphanumeric-led component of at most 64 bytes. Hidden pages
 // and admin-only pages requested by ordinary users return ErrPageNotFound.

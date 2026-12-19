@@ -163,15 +163,6 @@ func (h *Handler) Mount(router *gin.Engine, admin, auditLog gin.HandlerFunc, ext
 	return nil
 }
 
-// ValidateCatalog registers the handler's administrative and OAuth routes onto a
-// caller-supplied probe engine and checks that every mounted route carries
-// catalogue metadata, without mutating the handler's live router or catalogue.
-func (h *Handler) ValidateCatalog(router *gin.Engine, admin, auditLog gin.HandlerFunc, extra ...gin.HandlerFunc) error {
-	h.registerAdminRoutes(router, admin, auditLog, extra...)
-	_, err := adminapi.FromRoutes(router.Routes())
-	return err
-}
-
 // registerAdminRoutes mounts management and OAuth endpoints onto the supplied engine.
 func (h *Handler) registerAdminRoutes(router *gin.Engine, admin, auditLog gin.HandlerFunc, extra ...gin.HandlerFunc) {
 	middlewares := make([]gin.HandlerFunc, 0, 2+len(extra))

@@ -16,7 +16,7 @@ import (
 
 // runtime_settings.go caches Cyber session blocking settings, guards TTL
 // conversion against int64 duration overflow, and coordinates versioned reloads
-// and invalidation with settings.Store or an attached ContentModerationService.
+// and invalidation with settings.Store.
 
 // Cyber runtime reads use separate successful-cache, failed-enable-read, and
 // database budgets to control reload frequency and detached storage work.
@@ -42,12 +42,10 @@ type settingBatchReader interface {
 }
 
 // RuntimeSettings publishes cached Cyber session enablement and lifetime for
-// gateway session-block reads. When bound to a ContentModerationService via
-// BindService, reads delegate directly to its unified versioned runtimeSnapshot.
+// gateway session-block reads.
 type RuntimeSettings struct {
-	settingRepo            RuntimeSettingsStore                     // runtime setting value reader
-	notFound               error                                    // recognized missing setting error
-	service                atomic.Pointer[ContentModerationService] // optional unified snapshot owner
+	settingRepo            RuntimeSettingsStore // runtime setting value reader
+	notFound               error                // recognized missing setting error
 	cyberSessionBlockCache atomic.Pointer[cachedCyberSessionBlockRuntime]
 	version                atomic.Uint64
 	cyberSessionBlockSF    singleflight.Group // shared storage read group
@@ -105,16 +103,6 @@ func NewRuntimeSettings(repo RuntimeSettingsStore, notFound error) *RuntimeSetti
 	return rs
 }
 
-// BindService attaches svc so GetCyberSessionBlockRuntime reads directly from
-// svc's unified versioned runtime snapshot.
-func (s *RuntimeSettings) BindService(svc *ContentModerationService) {
-	if s == nil {
-		return
-	}
-	s.service.Store(svc)
-	s.Invalidate()
-}
-
 // Invalidate increments the cache version and drops the cached entry so an
 // in-flight reload from an earlier revision cannot overwrite the invalidation.
 func (s *RuntimeSettings) Invalidate() {
@@ -144,9 +132,6 @@ func (s *RuntimeSettings) Close() {
 func (s *RuntimeSettings) GetCyberSessionBlockRuntime(ctx context.Context) (bool, time.Duration) {
 	if s == nil {
 		return false, defaultCyberSessionBlockTTL
-	}
-	if svc := s.service.Load(); svc != nil {
-		return svc.GetCyberSessionBlockRuntime(ctx)
 	}
 	if s.settingRepo == nil {
 		return false, defaultCyberSessionBlockTTL

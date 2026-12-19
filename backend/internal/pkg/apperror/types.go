@@ -17,7 +17,6 @@ const (
 	CategoryNotFound           Category = 404 // missing resource category
 	CategoryConflict           Category = 409 // conflicting state category
 	CategoryTooManyRequests    Category = 429 // request throttling category
-	CategoryClientClosed       Category = 499 // client cancellation category
 	CategoryInternalServer     Category = 500 // internal failure category
 	CategoryBadGateway         Category = 502 // upstream failure category
 	CategoryServiceUnavailable Category = 503 // temporary unavailability category
@@ -31,13 +30,6 @@ type Category int32
 // message.
 func BadRequest(reason, message string) *ApplicationError {
 	return New(CategoryBadRequest, reason, message)
-}
-
-// IsBadRequest resolves wrappers and reports whether err has the
-// invalid-request category. Nil errors resolve to success, and unknown errors
-// resolve to an internal failure category.
-func IsBadRequest(err error) bool {
-	return CategoryOf(err) == CategoryBadRequest
 }
 
 // TooManyRequests creates a throttling error with the supplied reason and

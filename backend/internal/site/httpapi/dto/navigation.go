@@ -16,9 +16,6 @@ import (
 // FooterLinkGroup contains one column of localized home page footer links.
 type FooterLinkGroup = content.FooterLinkGroup
 
-// FooterLink contains one localized home page footer label and destination.
-type FooterLink = content.FooterLink
-
 // CustomEndpoint represents an admin-configured API endpoint for quick copy.
 type CustomEndpoint = content.CustomEndpoint
 

@@ -42,7 +42,6 @@ const (
 	// Branding values identify current site copy and link bases used by
 	// rendering and unsubscribe URLs, with a built-in site name for missing copy.
 	defaultSiteName       = "TokenRouter"
-	SettingKeySiteName    = "site_name"
 	SettingKeyFrontendURL = "frontend_url"
 
 	// Event identifiers select templates, placeholder rules, preference
@@ -806,14 +805,6 @@ func ShouldFallbackNotificationEmail(err error) bool {
 	}
 	var configErr notificationEmailConfigError
 	return errors.As(err, &configErr)
-}
-
-// IsNotificationEmailDeliveryError reports whether a classified send failure occurs in err's chain.
-// It recognizes wrapped delivery failures and returns false for nil or an error
-// chain containing only other classifications, supporting caller delivery-outcome handling.
-func IsNotificationEmailDeliveryError(err error) bool {
-	var deliveryErr notificationEmailDeliveryError
-	return errors.As(err, &deliveryErr)
 }
 
 // indexNotificationEmailEvents indexes event metadata by its configured event identifier.

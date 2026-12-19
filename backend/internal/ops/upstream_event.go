@@ -1,6 +1,8 @@
 package ops
 
-// upstream_event.go defines the diagnostic fields serialized for individual
+import "encoding/json"
+
+// upstream_event.go defines and serializes diagnostic fields for individual
 // upstream attempts.
 // One gateway request can fail several upstream attempts before succeeding or
 // returning its final error. Attempt records keep provider identity, upstream
@@ -62,4 +64,21 @@ type OpsUpstreamErrorEvent struct {
 	// request override wins, and recovered telemetry excludes SLA when every
 	// remaining visible attempt carries this flag.
 	SkipSLA bool `json:"-"`
+}
+
+// marshalOpsUpstreamErrors encodes a nonempty attempt list for optional
+// error-log storage. Empty lists or an encoding failure return nil, and event
+// JSON tags omit request-local SkipMonitoring from the stored value.
+func marshalOpsUpstreamErrors(events []*OpsUpstreamErrorEvent) *string {
+	if len(events) == 0 {
+		return nil
+	}
+	// Error-log preparation consumes an optional JSON pointer. If encoding fails,
+	// omit the attempt payload so callers do not persist malformed JSON text.
+	raw, err := json.Marshal(events)
+	if err != nil || len(raw) == 0 {
+		return nil
+	}
+	s := string(raw)
+	return &s
 }

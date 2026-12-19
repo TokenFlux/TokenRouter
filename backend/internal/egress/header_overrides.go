@@ -86,14 +86,6 @@ func IsHeaderOverrideBlockedName(lowerName string) bool {
 	return blocked
 }
 
-// ResolveHeaderOverrides returns a new map of normalized static header
-// overrides, or nil when none survive. Entries containing dynamic {{...}}
-// placeholders are skipped because no request variables are supplied; callers
-// with request context use ResolveHeaderOverridesWithVars instead.
-func ResolveHeaderOverrides(raw map[string]string) map[string]string {
-	return ResolveHeaderOverridesWithVars(raw, nil)
-}
-
 // ResolveHeaderOverridesWithVars evaluates configured overrides against vars
 // and returns a new map of permitted nonempty wire headers, or nil when none
 // survive. Invalid, blocked, empty, and unresolvable template entries are

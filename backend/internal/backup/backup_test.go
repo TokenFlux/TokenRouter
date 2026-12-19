@@ -296,6 +296,11 @@ func AccessBackingUp(s *BackupService) { s.opMu.Lock(); s.backingUp = true; s.op
 // operation calls use that same executor, so mutation is completed before workers read it.
 func AccessArchive(s *BackupService) ArchiveExecutor { return s.archive }
 
+// AccessSetMaintenanceLock replaces the maintenance claimant before external
+// test operations begin. Callers avoid concurrent rebinding because this field
+// is unsynchronized after construction.
+func AccessSetMaintenanceLock(s *BackupService, lock MaintenanceLock) { s.maintenance = lock }
+
 // TestPluginBusinessTablesRemainInEveryBackup disables every optional data group and checks its exclusion patterns.
 // Plugin installation intent, retained KV, and ledger replay evidence must remain included under the default backup policy.
 func TestPluginBusinessTablesRemainInEveryBackup(t *testing.T) {

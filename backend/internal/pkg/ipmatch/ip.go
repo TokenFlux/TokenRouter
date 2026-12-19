@@ -16,7 +16,7 @@ import (
 // invalid configured allowlist.
 //
 // Compiled matching reuses parsed values and compares addresses using net.IP
-// equality. Single-pattern matching and validation parse their inputs as
+// equality. Pattern validation parses its input as
 // supplied, while CompileIPRules trims each pattern. NormalizeIP separately
 // handles whitespace and a removable host:port suffix; callers choose that
 // normalization before checking restrictions.
@@ -109,32 +109,6 @@ func MatchesCompiledRules(parsedIP net.IP, rules *CompiledIPRules) bool {
 		}
 	}
 	return slices.ContainsFunc(rules.IPs, parsedIP.Equal)
-}
-
-// MatchesPattern reports whether clientIP matches an exact address or CIDR
-// pattern. Both inputs are parsed as supplied, so surrounding whitespace or an
-// invalid address or pattern produces false.
-func MatchesPattern(clientIP, pattern string) bool {
-	ip := net.ParseIP(clientIP)
-	if ip == nil {
-		return false
-	}
-
-	if strings.Contains(pattern, "/") {
-		// Invalid CIDR text cannot establish a match. Return false so restriction
-		// callers decide admission using their allowlist or denylist policy.
-		_, cidr, err := net.ParseCIDR(pattern)
-		if err != nil {
-			return false
-		}
-		return cidr.Contains(ip)
-	}
-
-	patternIP := net.ParseIP(pattern)
-	if patternIP == nil {
-		return false
-	}
-	return ip.Equal(patternIP)
 }
 
 // ValidateIPPattern reports whether the supplied text parses as an address or

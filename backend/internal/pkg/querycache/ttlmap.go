@@ -111,15 +111,3 @@ func (m *TTLMap[V]) DeleteExpired() {
 	}
 	m.mu.Unlock()
 }
-
-// ItemCount returns the physical entry count currently held in the map,
-// including expired entries that have not yet been read or swept.
-func (m *TTLMap[V]) ItemCount() int {
-	if m == nil {
-		return 0
-	}
-	m.mu.RLock()
-	count := len(m.items)
-	m.mu.RUnlock()
-	return count
-}

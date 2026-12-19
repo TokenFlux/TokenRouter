@@ -189,12 +189,6 @@ func hasRemoteContentModerationMedia(media []contract.ContentModerationMedia) bo
 	return false
 }
 
-// fetchContentModerationImage returns bytes and a normalized image MIME label
-// for a trimmed reference using direct egress with public-IP DNS pinning.
-func fetchContentModerationImage(ctx context.Context, reference string) ([]byte, string, error) {
-	return fetchContentModerationImageWithProxy(ctx, reference, "", nil)
-}
-
 // fetchContentModerationImageWithProxy returns bytes and a normalized image
 // MIME label for a trimmed reference. Inline data URLs decode locally. When
 // proxyErr is nonnil, remote references fail closed without dialing directly.
@@ -509,16 +503,6 @@ func resolveContentModerationPublicIPs(ctx context.Context, host string) ([]net.
 		ips = append(ips, net.IP(addr.Unmap().AsSlice()))
 	}
 	return ips, nil
-}
-
-// isContentModerationPublicIP reports whether ip is a globally routable public
-// unicast address, delegating to isContentModerationPublicAddr.
-func isContentModerationPublicIP(ip net.IP) bool {
-	addr, ok := netip.AddrFromSlice(ip)
-	if !ok {
-		return false
-	}
-	return isContentModerationPublicAddr(addr)
 }
 
 // isContentModerationPublicAddr reports whether addr is an unzoned globally

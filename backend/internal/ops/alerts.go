@@ -139,22 +139,6 @@ func (s *OpsService) GetAlertEventByID(ctx context.Context, eventID int64) (*Ops
 	return ev, nil
 }
 
-// GetActiveAlertEvent returns the active event for a positive rule identity
-// after monitoring and storage checks. The repository may return nil when none
-// is firing, allowing the evaluator to consider a new event.
-func (s *OpsService) GetActiveAlertEvent(ctx context.Context, ruleID int64) (*OpsAlertEvent, error) {
-	if err := s.RequireMonitoringEnabled(ctx); err != nil {
-		return nil, err
-	}
-	if s.opsRepo == nil {
-		return nil, infraerrors.ServiceUnavailable("OPS_REPO_UNAVAILABLE", "Ops repository not available")
-	}
-	if ruleID <= 0 {
-		return nil, infraerrors.BadRequest("INVALID_RULE_ID", "invalid rule id")
-	}
-	return s.opsRepo.GetActiveAlertEvent(ctx, ruleID)
-}
-
 // CreateAlertSilence persists an exact alert scope after monitoring and storage
 // checks. Input requires a positive rule identity, nonblank platform, and
 // nonzero deadline; this wrapper passes the supplied scope and deadline through
@@ -205,44 +189,6 @@ func (s *OpsService) IsAlertSilenced(ctx context.Context, ruleID int64, platform
 	return s.opsRepo.IsAlertSilenced(ctx, ruleID, platform, groupID, region, now)
 }
 
-// GetLatestAlertEvent returns the latest stored event for a positive rule
-// identity after monitoring and storage checks. The evaluator uses its FiredAt
-// timestamp for cooldown; an absent history can be returned as nil.
-func (s *OpsService) GetLatestAlertEvent(ctx context.Context, ruleID int64) (*OpsAlertEvent, error) {
-	if err := s.RequireMonitoringEnabled(ctx); err != nil {
-		return nil, err
-	}
-	if s.opsRepo == nil {
-		return nil, infraerrors.ServiceUnavailable("OPS_REPO_UNAVAILABLE", "Ops repository not available")
-	}
-	if ruleID <= 0 {
-		return nil, infraerrors.BadRequest("INVALID_RULE_ID", "invalid rule id")
-	}
-	return s.opsRepo.GetLatestAlertEvent(ctx, ruleID)
-}
-
-// CreateAlertEvent persists a supplied firing observation after monitoring and
-// repository checks. A nil event is rejected; the observation, comparison
-// values, and mail marker are passed to storage and its successful insert
-// returns the saved row.
-func (s *OpsService) CreateAlertEvent(ctx context.Context, event *OpsAlertEvent) (*OpsAlertEvent, error) {
-	if err := s.RequireMonitoringEnabled(ctx); err != nil {
-		return nil, err
-	}
-	if s.opsRepo == nil {
-		return nil, infraerrors.ServiceUnavailable("OPS_REPO_UNAVAILABLE", "Ops repository not available")
-	}
-	if event == nil {
-		return nil, infraerrors.BadRequest("INVALID_EVENT", "invalid event")
-	}
-
-	created, err := s.opsRepo.CreateAlertEvent(ctx, event)
-	if err != nil {
-		return nil, err
-	}
-	return created, nil
-}
-
 // UpdateAlertEventStatus persists a resolution state for a positive event
 // identity after monitoring and storage checks. Trimmed status must be resolved
 // or manual_resolved; resolvedAt is passed through, and PostgreSQL stores SQL
@@ -268,23 +214,4 @@ func (s *OpsService) UpdateAlertEventStatus(ctx context.Context, eventID int64, 
 	// call records the administrator action and does not update evaluation breach
 	// counters.
 	return s.opsRepo.UpdateAlertEventStatus(ctx, eventID, status, resolvedAt)
-}
-
-// UpdateAlertEventEmailSent writes the stored mail-attempt marker for a
-// positive event identity after monitoring and repository checks. The update is
-// separate from mail callback execution, so its error reports marker
-// persistence rather than SMTP delivery.
-func (s *OpsService) UpdateAlertEventEmailSent(ctx context.Context, eventID int64, emailSent bool) error {
-	if err := s.RequireMonitoringEnabled(ctx); err != nil {
-		return err
-	}
-	if s.opsRepo == nil {
-		return infraerrors.ServiceUnavailable("OPS_REPO_UNAVAILABLE", "Ops repository not available")
-	}
-	if eventID <= 0 {
-		return infraerrors.BadRequest("INVALID_EVENT_ID", "invalid event id")
-	}
-	// Store the marker in its own update after callback handling; a storage
-	// failure can follow a callback that already accepted the email request.
-	return s.opsRepo.UpdateAlertEventEmailSent(ctx, eventID, emailSent)
 }

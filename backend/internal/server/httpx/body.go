@@ -42,31 +42,18 @@ const (
 	maxDecompressedBodySize = 64 << 20
 )
 
-// ReadRequestBodyWithPrealloc returns consumed body bytes, decoding supported encodings.
-// Nil requests or bodies return nil without error. Empty and identity encodings
-// return raw bytes; zstd, gzip, x-gzip, and zlib-wrapped deflate are decoded.
-// Owners supply any raw-body limit, close the original body, and reinstall a
-// reader if another consumer needs to read the returned data.
-//
-// Compressed output may be truncated at sixty-four MiB with no size error, so
-// callers validate completeness. After successful decoding, encoding and length
-// headers are removed and ContentLength describes the returned decoded bytes.
-// Read or decode failure leaves those metadata fields as supplied, although the
-// original body may already have been consumed.
-func ReadRequestBodyWithPrealloc(req *http.Request) ([]byte, error) {
-	body, _, err := ReadRequestBodyWithMaxPrealloc(req, requestBodyReadMaxInitCap)
-	return body, err
-}
-
 // ReadRequestBodyWithMaxPrealloc reads and decompresses the request body using
 // maxInitCap as the upper bound on ContentLength-guided buffer preallocation,
 // reporting whether transport decompression ran. Nonpositive maxInitCap values
-// fall back to the one-MiB public default.
+// fall back to the one-MiB public default. Nil requests or bodies return nil
+// without error; empty and identity encodings return raw bytes, while zstd,
+// gzip, x-gzip, and zlib-wrapped deflate are decoded.
 //
 // Authenticated gateway routes pass a larger bounded hint for multi-megabyte
-// JSON uploads while public routes keep the conservative default. Header
-// cleanup, sixty-four-MiB decompression truncation, and error semantics match
-// ReadRequestBodyWithPrealloc.
+// JSON uploads while public routes keep the conservative default. Compressed
+// output may be truncated at sixty-four MiB with no size error, so callers
+// validate completeness; after successful decoding, Content-Encoding and
+// Content-Length headers are cleared and ContentLength describes decoded bytes.
 func ReadRequestBodyWithMaxPrealloc(req *http.Request, maxInitCap int) ([]byte, bool, error) {
 	if req == nil || req.Body == nil {
 		return nil, false, nil

@@ -196,7 +196,7 @@ func TestModerationRuntimeCacheUnifiedInvalidation(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, inScope)
 
-	require.NoError(t, svc.Stop())
+	require.NoError(t, svc.StopContext(context.Background()))
 	require.Equal(t, 1, store.unsubscribed)
 }
 
@@ -244,7 +244,7 @@ func TestModerationLazyQueueAndWorkersNotAllocatedWhenDisabled(t *testing.T) {
 	)
 	require.Nil(t, svc.asyncQueue)
 	svc.Start()
-	defer func() { require.NoError(t, svc.Stop()) }()
+	defer func() { require.NoError(t, svc.StopContext(context.Background())) }()
 
 	decision, err := svc.Check(context.Background(), ContentModerationCheckInput{
 		Protocol: ContentModerationProtocolOpenAIChat,
@@ -282,7 +282,7 @@ func TestModerationPartialFailureWithoutHitRecordsIncomplete(t *testing.T) {
 	}}})
 	require.NoError(t, err)
 	svc, repo := newExpandedModerationTestService(t, server.URL, false)
-	defer func() { require.NoError(t, svc.Stop()) }()
+	defer func() { require.NoError(t, svc.StopContext(context.Background())) }()
 
 	decision, err := svc.Check(context.Background(), ContentModerationCheckInput{Protocol: ContentModerationProtocolOpenAIChat, Body: body})
 	require.NoError(t, err)

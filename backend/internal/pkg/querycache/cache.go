@@ -3,8 +3,6 @@ package querycache
 import (
 	"sync"
 	"time"
-
-	"golang.org/x/sync/singleflight"
 )
 
 // cache.go stores expiring query snapshots and coordinates reads with
@@ -15,13 +13,12 @@ import (
 // lock after checking that a newer insertion has not replaced the expired
 // value. Supported payload references are copied on insertion and return.
 //
-// Same-key synchronous loads share singleflight results, while context-aware
-// loads use a separate waiter registry described in context_load.go. The two
-// entry points can load independently. Both paths store successful results
-// using Set, while fire-and-forget writers use SetNoReturn to avoid a second
-// return-value clone. Writes also sweep expired entries under the write lock
-// with bounded amortized work; callers choose stable keys and payloads accepted
-// by Clone, whose unsupported references remain shared.
+// Context-aware loads share in-flight work through the waiter registry
+// described in context_load.go and store successful results using Set, while
+// fire-and-forget writers use SetNoReturn to avoid a second return-value clone.
+// Writes also sweep expired entries under the write lock with bounded amortized
+// work; callers choose stable keys and payloads accepted by Clone, whose
+// unsupported references remain shared.
 
 // expiredSweepBudget bounds expired nodes unlinked per write, while
 // mapCompactMinPeak sets the minimum historical peak before shrinking a sparse
@@ -63,21 +60,11 @@ type Cache struct {
 	head      *cacheNode            // oldest snapshot in monotonic expiry order
 	tail      *cacheNode            // newest snapshot in monotonic expiry order
 	peakItems int                   // maximum items count since last compaction
-	// sf merges synchronous GetOrLoad calls by key. Context-aware calls use loads
-	// separately, so the two loading APIs can run concurrently for the same key.
-	sf singleflight.Group
 	// loadMu protects loads and each flight's waiter count and publication state.
 	// A final departing waiter removes its unfinished flight before cancelling it,
 	// allowing a later caller to register a replacement for the same key.
 	loadMu sync.Mutex              // context-load registry access lock
 	loads  map[string]*contextLoad // active context loads by key
-}
-
-// LoadResult transports a synchronous load result and its cache-hit observation
-// through singleflight.
-type LoadResult struct {
-	Entry Entry // cached or newly loaded snapshot
-	Hit   bool  // cache hit observed inside flight
 }
 
 // NewCache constructs empty snapshot storage using ttl as each insertion's
@@ -176,8 +163,8 @@ func (c *Cache) SetNoReturn(key string, payload any) {
 
 // storeClonedPayload samples insertion time after cloning, publishes
 // clonedPayload at the tail of the expiration list, and sweeps expired head
-// nodes under c.mu. Active singleflight and context-load registries remain
-// untouched while sparse map storage is compacted when needed.
+// nodes under c.mu. The active context-load registry remains untouched while
+// sparse map storage is compacted when needed.
 func (c *Cache) storeClonedPayload(key string, clonedPayload any) Entry {
 	c.mu.Lock()
 	// Sample insertion time after Clone completes and under c.mu so deep-copy
@@ -264,52 +251,4 @@ func (c *Cache) compactItemsLocked() {
 	}
 	c.items = rebuilt
 	c.peakItems = len(rebuilt)
-}
-
-// GetOrLoad returns a cached or synchronously loaded snapshot, with the bool
-// identifying a cache observation. A nil loader returns an empty success result
-// before checking the cache; loader errors remain uncached.
-//
-// Same-key calls share singleflight work and receive clones of its result. The
-// flight checks the cache again before loading, so a value published during
-// initial lookup can produce a hit. Nil caches or empty keys run load directly;
-// the nil-cache Set path returns an empty entry. Loaders and Clone execute in
-// the caller's synchronous path, and their panics can propagate.
-func (c *Cache) GetOrLoad(key string, load func() (any, error)) (Entry, bool, error) {
-	if load == nil {
-		return Entry{}, false, nil
-	}
-	if entry, ok := c.Get(key); ok {
-		return entry, true, nil
-	}
-	if c == nil || key == "" {
-		payload, err := load()
-		if err != nil {
-			return Entry{}, false, err
-		}
-		return c.Set(key, payload), false, nil
-	}
-
-	// A peer can finish loading after the initial miss. Recheck inside singleflight
-	// before querying so this shared flight can return that newly published snapshot.
-	value, err, _ := c.sf.Do(key, func() (any, error) {
-		if entry, ok := c.Get(key); ok {
-			return LoadResult{Entry: entry, Hit: true}, nil
-		}
-		payload, err := load()
-		if err != nil {
-			return nil, err
-		}
-		return LoadResult{Entry: c.Set(key, payload), Hit: false}, nil
-	})
-	if err != nil {
-		return Entry{}, false, err
-	}
-	result, ok := value.(LoadResult)
-	if !ok {
-		// An unexpected flight result cannot supply snapshot metadata. Return an
-		// empty success value rather than asserting a payload type for the caller.
-		return Entry{}, false, nil
-	}
-	return Clone(result.Entry), result.Hit, nil
 }

@@ -64,9 +64,6 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 	usageLogsUpstreamRequestIDIndex                    = "idx_usage_logs_upstream_request_id"
 	auditLogsRequestIDIndexMigration                   = "296_audit_request_id_index_notx.sql"
 	auditLogsRequestIDIndex                            = "idx_audit_logs_request_id_created_at"
-	// frozenMigrationChecksumCompatibilityCount locks the legacy allowlist to its
-	// 14 historical entries so released migrations cannot silently gain exceptions.
-	frozenMigrationChecksumCompatibilityCount = 14
 )
 
 var (

@@ -25,8 +25,7 @@ import (
 // response. Selecting Gin's status alone leaves time for handlers to supply
 // role and cache outcome. A once guard prevents later wrapper calls from
 // rebuilding that snapshot, so observations after a stream begins do not update
-// the header. WebSocket handlers obtain an explicit header map for their own
-// handshake serialization.
+// the header.
 
 const (
 	// Cache outcome header names let timing rendering read handler observations,
@@ -171,18 +170,6 @@ func ServerTimingHeaderValue(c *gin.Context) string {
 		return ""
 	}
 	return timing.HeaderValue(c.Request.Context(), time.Now(), responseCacheStatus(c.Writer.Header()))
-}
-
-// ServerTimingResponseHeader returns a newly allocated authorized timing header
-// map, or nil for an empty rendered value. Pass it to an upgrader's explicit
-// responseHeader parameter because hijacked WebSocket handshakes serialize
-// their own headers.
-func ServerTimingResponseHeader(c *gin.Context) http.Header {
-	value := ServerTimingHeaderValue(c)
-	if value == "" {
-		return nil
-	}
-	return http.Header{timing.HeaderName: []string{value}}
 }
 
 // shouldCollectServerTiming reports whether administrator or user UI scope

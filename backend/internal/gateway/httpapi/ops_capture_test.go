@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -264,8 +265,8 @@ func TestOpsErrorLoggerMiddleware_RecordsRecoveredUpstreamTelemetryOutsideFailur
 	job := <-opsErrorLogQueue
 	require.Nil(t, job.entry.UpstreamErrors, "raw attempts must be released before async queueing")
 	require.NotNil(t, job.entry.UpstreamErrorsJSON)
-	queuedEvents, err := opscore.ParseOpsUpstreamErrors(*job.entry.UpstreamErrorsJSON)
-	require.NoError(t, err)
+	var queuedEvents []*opscore.OpsUpstreamErrorEvent
+	require.NoError(t, json.Unmarshal([]byte(*job.entry.UpstreamErrorsJSON), &queuedEvents))
 	require.Len(t, queuedEvents, 1)
 	require.Equal(t, http.StatusTooManyRequests, queuedEvents[0].UpstreamStatusCode)
 
@@ -278,8 +279,8 @@ func TestOpsErrorLoggerMiddleware_RecordsRecoveredUpstreamTelemetryOutsideFailur
 	require.Equal(t, "upstream_error", persisted.ErrorType)
 	require.Equal(t, "Recovered upstream error 429: earlier attempt was rate limited", persisted.ErrorMessage)
 	require.NotNil(t, persisted.UpstreamErrorsJSON)
-	persistedEvents, err := opscore.ParseOpsUpstreamErrors(*persisted.UpstreamErrorsJSON)
-	require.NoError(t, err)
+	var persistedEvents []*opscore.OpsUpstreamErrorEvent
+	require.NoError(t, json.Unmarshal([]byte(*persisted.UpstreamErrorsJSON), &persistedEvents))
 	require.Len(t, persistedEvents, 1)
 	require.Equal(t, http.StatusTooManyRequests, persistedEvents[0].UpstreamStatusCode)
 }
@@ -309,8 +310,8 @@ func TestOpsErrorLoggerMiddleware_RecoveredTelemetryFiltersSkipMonitoringAttempt
 	job := <-opsErrorLogQueue
 	require.Equal(t, "Recovered upstream error 429: visible retry", job.entry.ErrorMessage)
 	require.NotNil(t, job.entry.UpstreamErrorsJSON)
-	events, err := opscore.ParseOpsUpstreamErrors(*job.entry.UpstreamErrorsJSON)
-	require.NoError(t, err)
+	var events []*opscore.OpsUpstreamErrorEvent
+	require.NoError(t, json.Unmarshal([]byte(*job.entry.UpstreamErrorsJSON), &events))
 	require.Len(t, events, 1)
 	require.Equal(t, "visible retry", events[0].Message)
 }

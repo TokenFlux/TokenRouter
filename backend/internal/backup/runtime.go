@@ -326,23 +326,6 @@ func (s *BackupService) CreateBackup(ctx context.Context, triggeredBy string, ex
 	return s.createBackup(ctx, triggeredBy, expireDays)
 }
 
-// RestoreBackup admits and tracks a synchronous restore of the selected completed
-// record. Request and service cancellation reach the operation context, and the
-// underlying restore chooses storage from recorded metadata before releasing its maintenance claim.
-func (s *BackupService) RestoreBackup(ctx context.Context, id string) error {
-	ctx, done, err := s.begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer done()
-	return s.restoreBackup(ctx, id)
-}
-
-// SetMaintenanceLock assigns the maintenance claimant before startup and operation
-// execution. Callers supply a nonnil function and avoid concurrent rebinding because
-// this setter is unsynchronized; New alone provides the nil-maintenance no-op default.
-func (s *BackupService) SetMaintenanceLock(lock MaintenanceLock) { s.maintenance = lock }
-
 // cleanupContext returns an independently timed cleanup context and its completion
 // function. Callers invoke completion after cleanup to cancel it and remove its
 // service registry entry; ordinary operation cancellation does not stop this context.

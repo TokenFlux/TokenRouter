@@ -70,10 +70,6 @@ type RuntimeOptions struct {
 	Enabled     bool
 	Cleanup     CleanupOptions     // deployment cleanup scheduling defaults
 	Aggregation AggregationOptions // deployment aggregation availability settings
-	// MetricsCollectorCache is copied from deployment configuration by
-	// provideOpsOptions. Current sampling uses MetricsQueries and has no reader of
-	// this accepted cache setting.
-	MetricsCollectorCache MetricsCollectorCacheOptions
 }
 
 // CleanupOptions describes deployment cleanup scheduling, batch pacing, and
@@ -90,25 +86,15 @@ type CleanupOptions struct {
 	// target when it reaches opsCleanupPlan.
 	BatchSize, BatchPauseMS, ErrorLogRetentionDays, SystemLogRetentionDays, MinuteMetricsRetentionDays, HourlyMetricsRetentionDays int
 }
-type (
-	// AggregationOptions carries deployment availability for the Ops hour and day
-	// aggregators.
-	AggregationOptions struct {
-		// Enabled permits Ops aggregation under deployment configuration. The shared
-		// runtime switch and overall monitoring switch can further disable an
-		// otherwise available job.
-		Enabled bool
-	}
-	// MetricsCollectorCacheOptions carries accepted deployment cache settings
-	// copied into Ops runtime options.
-	MetricsCollectorCacheOptions struct {
-		// Enabled and TTL retain the deployment values supplied by app.
-		// MetricsQueries currently reads SQL directly, so these fields do not
-		// determine its query reuse or expiration.
-		Enabled bool          // accepted metrics-cache availability preference
-		TTL     time.Duration // accepted metrics-cache reuse duration
-	}
-)
+
+// AggregationOptions carries deployment availability for the Ops hour and day
+// aggregators.
+type AggregationOptions struct {
+	// Enabled permits Ops aggregation under deployment configuration. The shared
+	// runtime switch and overall monitoring switch can further disable an
+	// otherwise available job.
+	Enabled bool
+}
 
 // LogOptions supplies the deployment baseline used to construct runtime logging
 // settings.

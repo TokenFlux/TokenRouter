@@ -158,7 +158,7 @@ type WebSearchProviderConfig struct {
 	// persisted settings by Type; enabled entries need a key after merging.
 	APIKey string `json:"api_key,omitempty"`
 	// APIKeyConfigured reports whether the supplied APIKey is nonempty in
-	// decorated views. PopulateWebSearchUsage and SanitizeWebSearchConfig
+	// decorated views. PopulateWebSearchUsage clones cfg and populates QuotaUsed
 	// recompute it before returning their copies.
 	APIKeyConfigured bool `json:"api_key_configured"`
 	// QuotaLimit sets the Manager's call limit. Nil or zero becomes unlimited, and
@@ -624,20 +624,6 @@ func (s *ConfigService) getWebSearchEmulationConfigRaw(ctx context.Context) (*We
 // Copied pointer fields remain independent, and usage can describe another
 // published generation than the supplied configuration.
 func PopulateWebSearchUsage(ctx context.Context, cfg *WebSearchEmulationConfig, registry *Registry) *WebSearchEmulationConfig {
-	return decorateWebSearchConfig(ctx, cfg, registry, false)
-}
-
-// SanitizeWebSearchConfig returns a copied configuration with API keys cleared
-// and presence flags derived from the input secrets. Nil input returns nil;
-// other calls require a nonnil registry. Provider slices and optional integer
-// pointers are copied before decoration.
-func SanitizeWebSearchConfig(ctx context.Context, cfg *WebSearchEmulationConfig, registry *Registry) *WebSearchEmulationConfig {
-	return decorateWebSearchConfig(ctx, cfg, registry, true)
-}
-
-// decorateWebSearchConfig clones cfg once, recomputes APIKeyConfigured,
-// optionally clears APIKey, and populates QuotaUsed from the active Manager.
-func decorateWebSearchConfig(ctx context.Context, cfg *WebSearchEmulationConfig, registry *Registry, clearAPIKeys bool) *WebSearchEmulationConfig {
 	if cfg == nil {
 		return nil
 	}
@@ -649,9 +635,6 @@ func decorateWebSearchConfig(ctx context.Context, cfg *WebSearchEmulationConfig,
 	for i := range out.Providers {
 		p := &out.Providers[i]
 		p.APIKeyConfigured = p.APIKey != ""
-		if clearAPIKeys {
-			p.APIKey = ""
-		}
 		if mgr != nil {
 			used, _ := mgr.GetUsage(ctx, p.Type)
 			p.QuotaUsed = used

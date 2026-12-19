@@ -12,7 +12,7 @@ import (
 
 // HTTP timing tests use callbacks returning controlled responses so
 // instrumentation can be checked without remote requests. The body tracks
-// whether it was read, context labels protect hostname privacy, and
+// whether it was read, hostname classification selects fixed labels, and
 // pointer/type assertions establish shallow client copying and wrapper reuse.
 
 // roundTripFunc adapts a test-owned callback to the outbound HTTP transport surface.
@@ -92,32 +92,6 @@ func TestWrapRoundTripperRecordsResponseHeaderLatency(t *testing.T) {
 	header := collector.HeaderValue(time.Now(), "bypass")
 	if !strings.Contains(header, `dep_github;dur=`) || !strings.Contains(header, `deps;dur=`) {
 		t.Fatalf("dependency metrics missing from header: %q", header)
-	}
-}
-
-// TestWrapRoundTripperUsesContextModuleOverride supplies a context module for
-// a private-host request. It requires the sanitized override metric and
-// absence of the raw hostname in the header text.
-func TestWrapRoundTripperUsesContextModuleOverride(t *testing.T) {
-	collector := New(time.Now())
-	ctx := WithDependencyModule(WithCollector(context.Background(), collector), "data-managementd")
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://private.example.test/path", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	base := roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
-	})
-
-	if _, err := WrapRoundTripper(base).RoundTrip(req); err != nil {
-		t.Fatal(err)
-	}
-	header := collector.HeaderValue(time.Now(), "bypass")
-	if !strings.Contains(header, "dep_data_managementd") {
-		t.Fatalf("module override missing from header: %q", header)
-	}
-	if strings.Contains(header, "private.example") {
-		t.Fatalf("raw host leaked into header: %q", header)
 	}
 }
 

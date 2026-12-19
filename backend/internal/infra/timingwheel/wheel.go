@@ -41,9 +41,8 @@ type timerHandle interface {
 
 // task identifies one named callback registration, its armed timer, and its admitted execution count.
 type task struct {
-	name      string        // registered timer lookup name
-	delay     time.Duration // delay after registration or completion
-	recurring bool          // rearm after callback completion
+	name  string        // registered timer lookup name
+	delay time.Duration // delay after registration or completion
 	// timer holds the latest armed timer handle under Wheel.mu so replacement,
 	// cancellation, and shutdown can stop pending callbacks promptly.
 	timer timerHandle
@@ -96,32 +95,12 @@ func (w *Wheel) Start() error {
 	return nil
 }
 
-// Schedule registers a one-shot fn under name, replacing the current
-// registration with that name. Before Start it queues the task; after
-// shutdown it logs rejection. Replacement does not wait for any already
-// active old callback.
-func (w *Wheel) Schedule(name string, delay time.Duration, fn func()) {
-	w.schedule(name, delay, fn, false)
-}
-
 // ScheduleRecurring registers fn to run again after each completed callback
-// and delay. It replaces the current named registration, queues before Start,
-// and logs rejection after shutdown; already active replaced work can still
-// finish.
+// and delay. It replaces the current named registration, stops any prior
+// pending timer, queues before Start, and logs rejection after shutdown;
+// already active replaced work can still finish. Nonpositive delays or timer
+// errors are logged while the task remains registered.
 func (w *Wheel) ScheduleRecurring(name string, delay time.Duration, fn func()) {
-	w.schedule(name, delay, fn, true)
-}
-
-// schedule replaces the named task registration under the wheel mutex and
-// arms it when started. Each replacement stops the prior task's pending timer
-// and receives a distinct task pointer, so previously dispatched or active
-// callbacks cannot remove or rearm the replacement.
-//
-// A stopped wheel logs rejection and keeps terminal state. Nonpositive delays
-// or timer errors are logged while the task remains registered. Replacing a
-// task does not stop an already running function, and callers use cancellation
-// or shutdown waiting when they need completion.
-func (w *Wheel) schedule(name string, delay time.Duration, fn func(), recurring bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.stopped {
@@ -134,7 +113,7 @@ func (w *Wheel) schedule(name string, delay time.Duration, fn func(), recurring 
 	}
 	// Publish a fresh registration pointer before arming its timer, so a
 	// previously dispatched callback fails the identity check even when it shares this name.
-	t := &task{name: name, delay: delay, fn: fn, recurring: recurring}
+	t := &task{name: name, delay: delay, fn: fn}
 	w.tasks[name] = t
 	if w.started {
 		w.arm(t)
@@ -165,10 +144,9 @@ func (w *Wheel) arm(t *task) {
 // invoking fn outside that mutex; nil functions simply complete.
 //
 // After execution, a second identity and shutdown check decides whether to
-// rearm recurring work or remove the one-shot registration. Cancellation or
-// replacement during fn therefore prevents this old task from changing a
-// successor's timer. Deferred wait-count releases still run when fn panics,
-// but normal rearming and removal are skipped.
+// rearm recurring work. Cancellation or replacement during fn therefore
+// prevents this old task from changing a successor's timer. Deferred
+// wait-count releases still run when fn panics, but normal rearming is skipped.
 func (w *Wheel) execute(t *task) {
 	w.mu.Lock()
 	if w.stopped || w.tasks[t.name] != t {
@@ -192,12 +170,8 @@ func (w *Wheel) execute(t *task) {
 		return
 	}
 	// The callback can cancel or replace its registration while running. The
-	// preceding identity check keeps rearming or deletion tied to this same task.
-	if t.recurring {
-		w.arm(t)
-	} else {
-		delete(w.tasks, t.name)
-	}
+	// preceding identity check keeps rearming tied to this same task.
+	w.arm(t)
 }
 
 // Cancel removes the current registration for name and prevents it from

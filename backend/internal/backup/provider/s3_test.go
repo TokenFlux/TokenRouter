@@ -101,7 +101,7 @@ func TestS3BackupStoreUploadFileWithProgressUsesConcurrentMultipart(t *testing.T
 		UploadPartSizeMB:  5,
 	})
 	require.NoError(t, err)
-	uploader, ok := store.(backup.BackupObjectStoreProgressUploader)
+	uploader, ok := store.(*S3BackupStore)
 	require.True(t, ok)
 
 	payload := bytes.Repeat([]byte("a"), 11*1024*1024)
@@ -261,7 +261,7 @@ func TestS3BackupStoreUploadFileWithProgressReturnsPartialProgressOnCancel(t *te
 		UploadPartSizeMB:  5,
 	})
 	require.NoError(t, err)
-	uploader, ok := store.(backup.BackupObjectStoreProgressUploader)
+	uploader, ok := store.(*S3BackupStore)
 	require.True(t, ok)
 
 	ctx, cancel := context.WithCancel(context.Background())

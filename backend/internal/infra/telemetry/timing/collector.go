@@ -20,7 +20,7 @@ import (
 // construction clips these intervals to the request window and subtracts
 // their union from total time.
 //
-// Recording and cache-status updates share a mutex with snapshot copying.
+// Recording shares a mutex with snapshot copying.
 // Header calculation sorts and merges the copied observations after
 // unlocking, allowing later work to be recorded for a subsequent header. Each
 // metric caps stored intervals while its count continues increasing; fixed
@@ -66,11 +66,10 @@ type metric struct {
 type Collector struct {
 	startedAt time.Time // fixed request window start
 
-	// mu protects metrics and cacheStatus during updates and snapshot copying.
+	// mu protects metrics during updates and snapshot copying.
 	// HeaderValue releases it before sorting and merging the copied intervals.
-	mu          sync.Mutex         // observation state mutex
-	metrics     map[string]*metric // normalized name observations
-	cacheStatus string             // last recognized cache status
+	mu      sync.Mutex         // observation state mutex
+	metrics map[string]*metric // normalized name observations
 }
 
 // New creates an empty collector whose request window starts at startedAt,
@@ -216,24 +215,6 @@ func RecordDependency(ctx context.Context, module string, startedAt, endedAt tim
 	Record(ctx, dependencyMetricName(module), startedAt, endedAt, 1)
 }
 
-// SetCacheStatus stores a recognized hit, miss, or bypass value in ctx's
-// collector. Missing collectors and unrecognized values leave stored status
-// intact; concurrent accepted writes are serialized with metric recording and
-// snapshots.
-func SetCacheStatus(ctx context.Context, status string) {
-	collector, ok := FromContext(ctx)
-	if !ok {
-		return
-	}
-	status = normalizeCacheStatus(status)
-	if status == "" {
-		return
-	}
-	collector.mu.Lock()
-	collector.cacheStatus = status
-	collector.mu.Unlock()
-}
-
 // HeaderValue returns ctx's collector header or empty text when timing is
 // absent. The collector applies request-window clipping, cache-status
 // selection, and bounded dependency details to the supplied end time.
@@ -250,8 +231,8 @@ func HeaderValue(ctx context.Context, endedAt time.Time, cacheStatus string) str
 // selects now and an end before the request start is clamped to that start.
 //
 // Blocked time uses the clipped interval union, while operation counts remain
-// additive. A recognized argument cache status wins over the sampled stored
-// status, then bypass. Fixed metrics and aggregate dependencies survive when
+// additive. A recognized argument cache status is emitted; unrecognized values
+// fall back to bypass. Fixed metrics and aggregate dependencies survive when
 // the detail budget omits later sorted dependency names; subsequent
 // observations belong to later snapshots.
 func (c *Collector) HeaderValue(endedAt time.Time, cacheStatus string) string {
@@ -265,7 +246,7 @@ func (c *Collector) HeaderValue(endedAt time.Time, cacheStatus string) string {
 		endedAt = c.startedAt
 	}
 
-	// Copy counts, intervals, and cache status together while writers are
+	// Copy counts and intervals together while writers are
 	// excluded, then release the lock before sorting the consistent header inputs.
 	c.mu.Lock()
 	metrics := make(map[string]metric, len(c.metrics))
@@ -281,19 +262,15 @@ func (c *Collector) HeaderValue(endedAt time.Time, cacheStatus string) string {
 			dependencyCount += copied.count
 		}
 	}
-	storedCacheStatus := c.cacheStatus
 	c.mu.Unlock()
 
 	total := endedAt.Sub(c.startedAt)
 	blocked := unionDuration(allIntervals, c.startedAt, endedAt)
 	app := max(total-blocked, 0)
 
-	// Prefer a recognized argument, then the sampled stored status, then bypass
-	// so invalid status text cannot enter the emitted Server-Timing description.
+	// Normalize recognized status text, falling back to bypass so invalid text
+	// cannot enter the emitted Server-Timing description.
 	cacheStatus = normalizeCacheStatus(cacheStatus)
-	if cacheStatus == "" {
-		cacheStatus = normalizeCacheStatus(storedCacheStatus)
-	}
 	if cacheStatus == "" {
 		cacheStatus = "bypass"
 	}
@@ -373,7 +350,7 @@ func normalizeMetricName(name string) string {
 
 // normalizeCacheStatus returns recognized cache state text after case and
 // whitespace normalization. Other values return empty text so callers can
-// retain a stored value or select their bypass default.
+// select their bypass default.
 func normalizeCacheStatus(status string) string {
 	switch strings.ToLower(strings.TrimSpace(status)) {
 	case "hit":

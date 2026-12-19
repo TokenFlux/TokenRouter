@@ -170,14 +170,6 @@ func (s *Stages) BeginAttempt() int64 {
 // Attempt returns the current exchange ordinal for a response observer binding.
 func (s *Stages) Attempt() int64 { s.mu.Lock(); defer s.mu.Unlock(); return s.attempt }
 
-// ObserveEvent records a decoded upstream event before downstream conversion begins.
-// Metadata establishes first-event timing; useful deltas advance the content interval.
-// Terminal snapshots cannot extend an interval already established by streamed content,
-// and final usage evidence remains independent of successful stream termination.
-func (s *Stages) ObserveEvent(attempt int64, data, event string) {
-	s.ObserveEventAt(attempt, data, event, time.Now())
-}
-
 // ObserveEventAt records a decoded event using its underlying read completion time.
 // Events coalesced in one read share an arrival time, preventing parser CPU time
 // from manufacturing a positive output interval for an otherwise single delivery.

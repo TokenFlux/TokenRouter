@@ -32,8 +32,6 @@ type (
 	// ProviderConfig is the shared supplier credential, quota, and proxy
 	// configuration.
 	ProviderConfig = contract.ProviderConfig
-	// Provider is the supplier search interface implemented by HTTP adapters.
-	Provider = contract.Provider
 )
 
 // QuotaState stores supplier call counters and temporary configured-proxy

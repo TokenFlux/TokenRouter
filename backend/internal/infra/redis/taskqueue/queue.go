@@ -52,17 +52,6 @@ end
 return #jobs
 `)
 
-	// recoverStaleActiveScript moves stale active sorted-set members back to the
-	// ready list while leaving separate inflight and lock keys untouched.
-	recoverStaleActiveScript = redis.NewScript(`
-local jobs = redis.call("ZRANGEBYSCORE", KEYS[1], "-inf", ARGV[1], "LIMIT", 0, ARGV[2])
-for _, job in ipairs(jobs) do
-  redis.call("ZREM", KEYS[1], job)
-  redis.call("LPUSH", KEYS[2], job)
-end
-return #jobs
-`)
-
 	// recoverStaleActiveResetInflightScript moves stale active sorted-set members
 	// back to ready and resets each inflight key to the job ID with fresh TTL so
 	// old worker lease tokens are fenced while duplicate Enqueue calls stay blocked.
@@ -459,16 +448,6 @@ func MoveDueDelayedToReady(ctx context.Context, rdb *redis.Client, delayedKey, r
 		limit = 100
 	}
 	return moveDueDelayedScript.Run(ctx, rdb, []string{delayedKey, readyKey}, nowUnixMilli, limit).Int()
-}
-
-// RecoverStaleActive moves up to limit active members scored at or below
-// cutoffUnixMilli back to readyKey without modifying inflight or lock keys.
-// Nonpositive limits default to 100.
-func RecoverStaleActive(ctx context.Context, rdb *redis.Client, activeKey, readyKey string, cutoffUnixMilli int64, limit int) (int, error) {
-	if limit <= 0 {
-		limit = 100
-	}
-	return recoverStaleActiveScript.Run(ctx, rdb, []string{activeKey, readyKey}, cutoffUnixMilli, limit).Int()
 }
 
 // RecoverStaleActiveResetInflight moves up to limit active members scored at or

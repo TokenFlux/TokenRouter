@@ -106,15 +106,6 @@ func (c Calendar) Today() time.Time {
 	return c.StartOfDay(c.Now())
 }
 
-// EndOfDay constructs the final nanosecond of t's local calendar date. It uses
-// the location's date rules at 23:59:59.999999999 rather than adding a fixed
-// duration to StartOfDay.
-func (c Calendar) EndOfDay(t time.Time) time.Time {
-	loc := c.Location()
-	t = t.In(loc)
-	return time.Date(t.Year(), t.Month(), t.Day(), 23, 59, 59, 999999999, loc)
-}
-
 // StartOfWeek returns Monday midnight for the local week containing t. Sunday
 // is treated as day seven, and time.Date resolves the selected date even when
 // subtraction crosses a month or year.

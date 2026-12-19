@@ -16,7 +16,6 @@ var (
 	ErrPackageInvalid         = apperror.BadRequest("PLUGIN_PACKAGE_INVALID", "Plugin package is invalid")
 	ErrDownloadFailed         = apperror.New(apperror.CategoryBadGateway, "PLUGIN_DOWNLOAD_FAILED", "Plugin download failed")
 	ErrChecksumMismatch       = apperror.BadRequest("PLUGIN_CHECKSUM_MISMATCH", "Plugin package checksum does not match")
-	ErrStartFailed            = apperror.New(apperror.CategoryServiceUnavailable, "PLUGIN_START_FAILED", "Plugin failed to start")
 	ErrUpdateFailed           = apperror.New(apperror.CategoryServiceUnavailable, "PLUGIN_UPDATE_FAILED", "Plugin update failed")
 	ErrPluginUnavailable      = apperror.New(apperror.CategoryServiceUnavailable, "PLUGIN_UNAVAILABLE", "Plugin is unavailable")
 	ErrPluginBusy             = apperror.New(apperror.CategoryServiceUnavailable, "PLUGIN_BUSY", "Plugin request capacity is full")

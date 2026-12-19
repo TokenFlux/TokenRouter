@@ -1114,8 +1114,8 @@ func TestOpsRecoveredCredentialFailoverDoesNotCreateRequestError(t *testing.T) {
 	require.Equal(t, http.StatusOK, job.entry.StatusCode)
 	require.Equal(t, string(failover.GatewayFailureStageProviderAuth), job.entry.ErrorPhase)
 	require.NotNil(t, job.entry.UpstreamErrorsJSON)
-	events, err := opscore.ParseOpsUpstreamErrors(*job.entry.UpstreamErrorsJSON)
-	require.NoError(t, err)
+	var events []*opscore.OpsUpstreamErrorEvent
+	require.NoError(t, json.Unmarshal([]byte(*job.entry.UpstreamErrorsJSON), &events))
 	require.Len(t, events, 2)
 	require.Equal(t, string(failover.GatewayFailureStageProviderAuth), events[1].Stage)
 }

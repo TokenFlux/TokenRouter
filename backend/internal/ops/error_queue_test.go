@@ -36,10 +36,10 @@ func TestOpsErrorLogQueueByteBudget(t *testing.T) {
 	if testErrorQueue.reserveOpsErrorLogQueueBytes(2) {
 		t.Fatal("reservation beyond byte budget should be rejected")
 	}
-	if got := testErrorQueue.OpsErrorLogQueueBytes(); got != opsErrorLogMaxQueueBytes-1 {
+	if got := testErrorQueue.opsErrorLogQueueBytes.Load(); got != opsErrorLogMaxQueueBytes-1 {
 		t.Fatalf("queued bytes = %d, want %d", got, opsErrorLogMaxQueueBytes-1)
 	}
-	if got := testErrorQueue.OpsErrorLogQueueLength(); got != 1 {
+	if got := testErrorQueue.opsErrorLogQueueLen.Load(); got != 1 {
 		t.Fatalf("queue length = %d, want 1", got)
 	}
 }
@@ -88,9 +88,9 @@ func TestEnqueueOpsErrorLog_QueueFullDrop(t *testing.T) {
 	testErrorQueue.Enqueue(ops, entry)
 	testErrorQueue.Enqueue(ops, entry)
 
-	require.Equal(t, int64(1), testErrorQueue.OpsErrorLogEnqueuedTotal())
-	require.Equal(t, int64(1), testErrorQueue.OpsErrorLogDroppedTotal())
-	require.Equal(t, int64(1), testErrorQueue.OpsErrorLogQueueLength())
+	require.Equal(t, int64(1), testErrorQueue.opsErrorLogEnqueued.Load())
+	require.Equal(t, int64(1), testErrorQueue.opsErrorLogDropped.Load())
+	require.Equal(t, int64(1), testErrorQueue.opsErrorLogQueueLen.Load())
 }
 
 // TestEnqueueOpsErrorLog_EarlyReturnBranches submits nil inputs and fixtures
@@ -104,13 +104,13 @@ func TestEnqueueOpsErrorLog_EarlyReturnBranches(t *testing.T) {
 
 	testErrorQueue.Enqueue(nil, entry)
 	testErrorQueue.Enqueue(ops, nil)
-	require.Equal(t, int64(0), testErrorQueue.OpsErrorLogEnqueuedTotal())
+	require.Equal(t, int64(0), testErrorQueue.opsErrorLogEnqueued.Load())
 
 	// Close the early shutdown signal alone to reach its guard without starting
 	// workers or changing the fixture's stopping state.
 	testErrorQueue.opsErrorLogShutdownOnce.Do(func() { close(testErrorQueue.opsErrorLogShutdownCh) })
 	testErrorQueue.Enqueue(ops, entry)
-	require.Equal(t, int64(0), testErrorQueue.OpsErrorLogEnqueuedTotal())
+	require.Equal(t, int64(0), testErrorQueue.opsErrorLogEnqueued.Load())
 
 	resetOpsErrorLoggerStateForTest(t)
 	// Publish stopping under the lifecycle mutex so this fixture exercises the
@@ -119,7 +119,7 @@ func TestEnqueueOpsErrorLog_EarlyReturnBranches(t *testing.T) {
 	testErrorQueue.opsErrorLogStopping = true
 	testErrorQueue.opsErrorLogMu.Unlock()
 	testErrorQueue.Enqueue(ops, entry)
-	require.Equal(t, int64(0), testErrorQueue.OpsErrorLogEnqueuedTotal())
+	require.Equal(t, int64(0), testErrorQueue.opsErrorLogEnqueued.Load())
 
 	// Use a fresh queue with its setup barrier consumed, leaving the channel nil
 	// so the locked post-start guard omits this submission.
@@ -129,7 +129,7 @@ func TestEnqueueOpsErrorLog_EarlyReturnBranches(t *testing.T) {
 	testErrorQueue.opsErrorLogQueue = nil
 	testErrorQueue.opsErrorLogMu.Unlock()
 	testErrorQueue.Enqueue(ops, entry)
-	require.Equal(t, int64(0), testErrorQueue.OpsErrorLogEnqueuedTotal())
+	require.Equal(t, int64(0), testErrorQueue.opsErrorLogEnqueued.Load())
 }
 
 // TestEnqueueOpsErrorLog_SanitizesAndBoundsBodyBeforeQueue submits a JSON body
@@ -150,7 +150,7 @@ func TestEnqueueOpsErrorLog_SanitizesAndBoundsBodyBeforeQueue(t *testing.T) {
 	job := <-testErrorQueue.opsErrorLogQueue
 	require.LessOrEqual(t, len(job.entry.ErrorBody), OpsErrorLogQueueBodyMaxBytes)
 	require.NotContains(t, job.entry.ErrorBody, secret)
-	require.Equal(t, int64(1), testErrorQueue.OpsErrorLogSanitizedTotal())
+	require.Equal(t, int64(1), testErrorQueue.opsErrorLogSanitized.Load())
 }
 
 // TestNormalizeOpsPersistentUserAgentBoundsAndPreservesUTF8 places a multibyte
@@ -189,7 +189,7 @@ func TestOpsErrorLogShutdownDrainsCapturedQueue(t *testing.T) {
 	defer cancel()
 	require.NoError(t, testErrorQueue.Shutdown(ctx))
 	require.NoError(t, testErrorQueue.Shutdown(ctx))
-	require.Zero(t, testErrorQueue.OpsErrorLogQueueLength())
+	require.Zero(t, testErrorQueue.opsErrorLogQueueLen.Load())
 	require.True(t, testErrorQueue.opsErrorLogDrained.Load())
 }
 
@@ -225,9 +225,9 @@ func TestErrorQueueConstructAndStopDoNotStartWorkers(t *testing.T) {
 	starts := 0
 	q := NewErrorLogQueue(ErrorLogQueueOptions{Processors: func() int { starts++; return 2 }})
 	require.Zero(t, starts)
-	require.Zero(t, q.Health().Capacity)
+	require.Zero(t, q.OpsErrorLogQueueCapacity())
 	require.NoError(t, q.Shutdown(context.Background()))
 	q.Enqueue(NewOpsService(nil, nil, nil, nil, nil, nil, nil, nil), &OpsInsertErrorLogInput{ErrorMessage: "after stop"})
 	require.Zero(t, starts)
-	require.Zero(t, q.Health().Enqueued)
+	require.Zero(t, q.opsErrorLogEnqueued.Load())
 }

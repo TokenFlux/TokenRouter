@@ -687,13 +687,6 @@ func (s *ContentModerationService) sealAdmission() {
 	}
 }
 
-// Stop seals queue admission synchronously and waits without a caller deadline
-// for registered workers and cleanup to finish. It returns an error when queued
-// tasks remain undrained after workers exit.
-func (s *ContentModerationService) Stop() error {
-	return s.StopContext(context.Background())
-}
-
 // StopContext seals queue admission synchronously under runtimeMu before
 // waiting on one shared worker-drain goroutine or ctx cancellation.
 //

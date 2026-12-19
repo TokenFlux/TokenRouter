@@ -790,8 +790,8 @@ LIMIT 1`
 	out.APIKeyDeleted = detailAPIKeyDeletedAt.Valid
 
 	// Translate the legacy credential phase for current readers before normalizing
-	// attempt JSON. A stored JSON null becomes empty so ParseOpsUpstreamErrors
-	// sees no attempts.
+	// attempt JSON. A stored JSON null becomes empty so downstream readers see no
+	// attempts.
 	if out.Phase == "account_auth" {
 		out.Phase = "provider_auth"
 	}

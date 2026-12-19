@@ -83,8 +83,8 @@ type ErrorLogQueue struct {
 	// channel with exclusive access.
 	opsErrorLogMu       sync.RWMutex // queue lifecycle access mutex
 	opsErrorLogStopping bool         // permanent queue admission closure
-	// These atomic observations are updated independently, so Health need not
-	// describe one instant. Reservation counters exclude jobs after worker
+	// These atomic observations are updated independently, so diagnostic snapshots
+	// need not describe one instant. Reservation counters exclude jobs after worker
 	// receipt, while cumulative counters can include attempts that never reach
 	// storage. opsErrorLogQueueLen counts reserved waiting jobs.
 	// opsErrorLogQueueBytes counts estimated waiting bytes. opsErrorLogEnqueued
@@ -102,23 +102,6 @@ type ErrorLogQueue struct {
 	// opsErrorLogDrained becomes true after every worker has exited and queue
 	// accounting is reset. It does not assert that persistence succeeded.
 	opsErrorLogDrained atomic.Bool // published worker join completion
-}
-
-// ErrorLogQueueHealth combines independently sampled waiting capacity and
-// cumulative queue counters.
-type ErrorLogQueueHealth struct {
-	// Length and Bytes sample outstanding reservations, while BytesCapacity is the
-	// fixed byte budget. Worker-local batches have already released these
-	// reservations and are excluded. Length is reserved waiting jobs. Bytes is
-	// estimated waiting bytes. BytesCapacity is estimated waiting-byte limit.
-	Length, Bytes, BytesCapacity int64
-	Capacity                     int // current shared channel slot count
-	// Dropped, Enqueued, Processed, and Sanitized are independent cumulative
-	// counters; processed attempts can fail storage, and sanitization occurs
-	// before checking whether enqueue admission remains open. Dropped is rejected
-	// attempt count. Enqueued is successful send count. Processed is
-	// batch-attempted entry count. Sanitized is changed ErrorBody count.
-	Dropped, Enqueued, Processed, Sanitized int64
 }
 
 // opsErrorLogJob couples a mutable observation with its service and
@@ -166,14 +149,6 @@ func (q *ErrorLogQueue) processors() int {
 		return q.options.Processors()
 	}
 	return 1
-}
-
-// Health returns separate samples of channel capacity, waiting reservations,
-// and cumulative counters. Workers release reservations before persistence, and
-// a shutdown-cleared channel reports zero capacity while captured workers may
-// still be finishing.
-func (q *ErrorLogQueue) Health() ErrorLogQueueHealth {
-	return ErrorLogQueueHealth{q.OpsErrorLogQueueLength(), q.OpsErrorLogQueueBytes(), q.OpsErrorLogQueueBytesCapacity(), q.OpsErrorLogQueueCapacity(), q.OpsErrorLogDroppedTotal(), q.OpsErrorLogEnqueuedTotal(), q.OpsErrorLogProcessedTotal(), q.OpsErrorLogSanitizedTotal()}
 }
 
 // PrepareErrorLogInput mutates a nonnil observation to normalize UserAgent,
@@ -246,7 +221,7 @@ func estimateOpsErrorLogJobBytes(entry *OpsInsertErrorLogInput) int64 {
 //
 // Compare-and-swap retries when another reservation or worker receipt changes
 // the byte total. The byte and length counters are separate atomic updates, so
-// health can see transitional combinations. Jobs release their reservation when
+// diagnostic reads can see transitional combinations. Jobs release their reservation when
 // taken into a worker batch, allowing more waiting jobs while earlier entries
 // are still being written.
 func (q *ErrorLogQueue) reserveOpsErrorLogQueueBytes(size int64) bool {
@@ -312,30 +287,6 @@ func (q *ErrorLogQueue) maybeLogOpsErrorLogDrop() {
 	)
 }
 
-// OpsErrorLogSanitizedTotal returns the cumulative number of ErrorBody
-// sanitization changes.
-func (q *ErrorLogQueue) OpsErrorLogSanitizedTotal() int64 {
-	return q.opsErrorLogSanitized.Load()
-}
-
-// OpsErrorLogProcessedTotal returns entries counted after batch processing
-// calls finish.
-func (q *ErrorLogQueue) OpsErrorLogProcessedTotal() int64 {
-	return q.opsErrorLogProcessed.Load()
-}
-
-// OpsErrorLogEnqueuedTotal returns the cumulative number of successful channel
-// sends.
-func (q *ErrorLogQueue) OpsErrorLogEnqueuedTotal() int64 {
-	return q.opsErrorLogEnqueued.Load()
-}
-
-// OpsErrorLogDroppedTotal returns attempts rejected during payload preparation
-// or capacity admission.
-func (q *ErrorLogQueue) OpsErrorLogDroppedTotal() int64 {
-	return q.opsErrorLogDropped.Load()
-}
-
 // OpsErrorLogQueueCapacity returns the shared channel's current slot capacity
 // under its lifecycle lock. An unstarted or shutdown-cleared channel reports
 // zero, even when workers still hold a captured channel. A nested call from a
@@ -348,24 +299,6 @@ func (q *ErrorLogQueue) OpsErrorLogQueueCapacity() int {
 		return 0
 	}
 	return cap(ch)
-}
-
-// OpsErrorLogQueueBytesCapacity returns the fixed estimated waiting-payload
-// byte budget.
-func (q *ErrorLogQueue) OpsErrorLogQueueBytesCapacity() int64 {
-	return opsErrorLogMaxQueueBytes
-}
-
-// OpsErrorLogQueueBytes returns the independently sampled estimated
-// waiting-payload byte total.
-func (q *ErrorLogQueue) OpsErrorLogQueueBytes() int64 {
-	return q.opsErrorLogQueueBytes.Load()
-}
-
-// OpsErrorLogQueueLength returns the independently sampled count of waiting job
-// reservations.
-func (q *ErrorLogQueue) OpsErrorLogQueueLength() int64 {
-	return q.opsErrorLogQueueLen.Load()
 }
 
 // Shutdown closes enqueue admission once and waits for the captured workers to

@@ -572,11 +572,6 @@ func addMonthsClamped(t time.Time, months int) time.Time {
 	return time.Date(targetYear, targetMonth, d, 0, 0, 0, 0, time.UTC)
 }
 
-// ProviderConfigs returns a slice with copied optional timestamps from the
-// retained Manager snapshot. Callers can mutate copied elements and pointed-to
-// dates independently of the active configuration.
-func (m *Manager) ProviderConfigs() []ProviderConfig { return CloneProviderConfigs(m.configs) }
-
 // Retire marks the Manager for repeated idle-client closing and immediately
 // asks its executor to close current idle connections. WorkGroup retains
 // admission control; holders can still search before shutdown.

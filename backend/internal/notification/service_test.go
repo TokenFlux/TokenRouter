@@ -691,8 +691,8 @@ func TestNotificationEmailRawHTMLVariablesAreTrustedOnlyForHTMLPlaceholders(t *t
 }
 
 // TestNotificationEmailFallbackClassification constructs template, configuration, and delivery wrappers around ordinary failures.
-// It verifies the first two select fallback, the delivery wrapper is recognized
-// as a send failure, and nil selects no fallback.
+// It verifies template and configuration errors select fallback, whereas delivery
+// failures and nil do not.
 func TestNotificationEmailFallbackClassification(t *testing.T) {
 	templateErr := NotificationEmailTemplateErr(errors.New("bad template"))
 	configErr := NotificationEmailConfigErr(errors.New("missing email service"))
@@ -701,8 +701,6 @@ func TestNotificationEmailFallbackClassification(t *testing.T) {
 	require.True(t, ShouldFallbackNotificationEmail(templateErr))
 	require.True(t, ShouldFallbackNotificationEmail(configErr))
 	require.False(t, ShouldFallbackNotificationEmail(deliveryErr))
-	require.True(t, IsNotificationEmailDeliveryError(deliveryErr))
-	require.False(t, IsNotificationEmailDeliveryError(templateErr))
 	require.False(t, ShouldFallbackNotificationEmail(nil))
 }
 

@@ -602,30 +602,6 @@ func SanitizeOpsUpstreamErrorsForQueue(entry *OpsInsertErrorLogInput) error {
 	return sanitizeOpsUpstreamErrors(entry)
 }
 
-// RecordError prepares and persists the supplied mutable entry synchronously
-// with ctx. Nil input, disabled monitoring, or missing repository skips
-// recording successfully. Preparation can change timestamps, classification,
-// and diagnostics in place; write failures are logged and returned.
-func (s *OpsService) RecordError(ctx context.Context, entry *OpsInsertErrorLogInput) error {
-	prepared, ok, err := s.prepareErrorLogInput(ctx, entry)
-	if err != nil {
-		logger.LegacyPrintf("service.ops", "[Ops] RecordError prepare failed: %v", err)
-		return err
-	}
-	if !ok {
-		return nil
-	}
-
-	if _, err := s.opsRepo.InsertErrorLog(ctx, prepared); err != nil {
-		// A synchronous write failure remains visible to the caller after preparation
-		// has changed the input. Log it once here and return the same repository
-		// error.
-		logger.LegacyPrintf("service.ops", "[Ops] RecordError failed: %v", err)
-		return err
-	}
-	return nil
-}
-
 // RecordErrorBatch prepares each supplied mutable entry and writes eligible
 // observations once, using single insertion for one survivor and batch
 // insertion for more. Empty input or no survivors returns nil. Preparation

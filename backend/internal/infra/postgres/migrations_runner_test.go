@@ -269,6 +269,7 @@ func TestMigrationChecksumCompatibilityRules_CoverEditedUpgradeCompatibilityMigr
 // TestMigrationChecksumCompatibilityRules_Frozen ensures the legacy checksum
 // compatibility allowlist stays locked at its 14 historical entries.
 func TestMigrationChecksumCompatibilityRules_Frozen(t *testing.T) {
+	const frozenMigrationChecksumCompatibilityCount = 14
 	require.Len(t, migrationChecksumCompatibilityRules, frozenMigrationChecksumCompatibilityCount)
 }
 

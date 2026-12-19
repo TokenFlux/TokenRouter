@@ -24,6 +24,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	moderationadapter "github.com/TokenFlux/TokenRouter/internal/moderation/provider"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
@@ -259,14 +260,14 @@ func moderationProxyIDPtr(v int64) *int64 { return &v }
 // Get returns a new Setting for a stored fixture value under its mutex. Missing
 // keys return ErrSettingNotFound, context is ignored, and this method does not
 // contribute to the GetValue read counter.
-func (r *contentModerationRuntimeSettingRepo) Get(_ context.Context, key string) (*Setting, error) {
+func (r *contentModerationRuntimeSettingRepo) Get(_ context.Context, key string) (*settings.Setting, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	value, ok := r.values[key]
 	if !ok {
 		return nil, ErrSettingNotFound
 	}
-	return &Setting{Key: key, Value: value}, nil
+	return &settings.Setting{Key: key, Value: value}, nil
 }
 
 // GetValue records and returns an individual fixture setting read under its
@@ -443,9 +444,9 @@ func runtimeCacheTestInput(text string) ContentModerationCheckInput {
 // Get returns a new Setting value from the simple fixture map or
 // ErrSettingNotFound. It ignores context and has no synchronization; cases
 // serialize mutation or keep the map stable while readers run.
-func (r *contentModerationTestSettingRepo) Get(ctx context.Context, key string) (*Setting, error) {
+func (r *contentModerationTestSettingRepo) Get(ctx context.Context, key string) (*settings.Setting, error) {
 	if value, ok := r.values[key]; ok {
-		return &Setting{Key: key, Value: value}, nil
+		return &settings.Setting{Key: key, Value: value}, nil
 	}
 	return nil, ErrSettingNotFound
 }
@@ -951,7 +952,7 @@ func newCreativeNoMediaRetentionModerationService(t *testing.T) (*ContentModerat
 	// Register stop after server cleanup so LIFO teardown joins accepted service
 	// work while its HTTP fixture remains available, then closes the server resource.
 	svc.Start()
-	t.Cleanup(func() { require.NoError(t, svc.Stop()) })
+	t.Cleanup(func() { require.NoError(t, svc.StopContext(context.Background())) })
 	return svc, repo, hashCache, imageDataURL
 }
 

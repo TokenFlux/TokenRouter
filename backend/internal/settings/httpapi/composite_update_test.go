@@ -15,6 +15,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 	"github.com/TokenFlux/TokenRouter/internal/settings/composite"
+	"github.com/TokenFlux/TokenRouter/internal/site"
 	sitedto "github.com/TokenFlux/TokenRouter/internal/site/httpapi/dto"
 )
 
@@ -246,7 +247,7 @@ func TestUpdateSettingsNavigationPreparedValues(t *testing.T) {
 				payload = map[string]any{
 					"custom_menu_items": []sitedto.CustomMenuItem{{ID: "menu", Label: " Docs ", URL: " md:docs ", Visibility: "user"}, {Label: "API", URL: "https://example.com", Visibility: "admin"}},
 					"custom_endpoints":  []sitedto.CustomEndpoint{{Name: " API ", Endpoint: " https://example.com ", Description: " Description "}},
-					"footer_links":      []sitedto.FooterLinkGroup{{Title: " Links ", Links: []sitedto.FooterLink{{Label: " Docs ", URL: " //example.com/docs "}, {Label: "API", URL: "https://example.com" + strings.Repeat(" ", 2048)}}}},
+					"footer_links":      []sitedto.FooterLinkGroup{{Title: " Links ", Links: []site.FooterLink{{Label: " Docs ", URL: " //example.com/docs "}, {Label: "API", URL: "https://example.com" + strings.Repeat(" ", 2048)}}}},
 				}
 			}
 			response, source := runNavigationSettingsUpdate(t, payload)

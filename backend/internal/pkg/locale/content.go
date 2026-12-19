@@ -81,10 +81,6 @@ type Resolution struct {
 // localization updates.
 type TextUpdates map[string]Update[string]
 
-// TextContent names string content for schema generation and API type
-// references.
-type TextContent Content[string]
-
 // Original wraps a legacy source value with unknown language and an empty
 // translation map. The value is retained as supplied, including its referenced
 // data, and both revisions begin at zero.

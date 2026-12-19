@@ -12,11 +12,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Request-record tests exercise storage-safe text, exact capture identity,
-// and related request completion across lifecycle states. Assertions check
-// normalized bytes and retained caller inputs separately, then require child
-// records to inherit parent identity and receive terminal finish times when
-// appropriate.
+// Request-record tests exercise storage-safe text and related request
+// completion across lifecycle states. Assertions check normalized bytes and
+// retained caller inputs separately, then require child records to inherit
+// parent identity and receive terminal finish times when appropriate.
 
 // TestNormalizeRequestRecordRemovesUnstorableText supplies NULs, invalid
 // UTF-8, oversized multibyte text, and invalid external IDs. It requires
@@ -43,20 +42,6 @@ func TestNormalizeRequestRecordRemovesUnstorableText(t *testing.T) {
 	require.NotContains(t, string(body), `\u0000`)
 	require.Equal(t, "/invalid\x00path", input.Path)
 	require.Equal(t, "fail\x00ed", input.Attempts[0].Outcome)
-}
-
-// TestUpdateRequestForIDChecksCaptureIdentity attempts updates without a
-// capture and with mismatched and matching IDs. It requires false results and
-// an untouched callback until the exact parent identity matches.
-func TestUpdateRequestForIDChecksCaptureIdentity(t *testing.T) {
-	ctx := WithRequestCapture(t.Context(), RequestRecord{RequestID: "parent"}, nil)
-	called := false
-	update := func(*RequestRecord) { called = true }
-	require.False(t, UpdateRequestForID(context.Background(), "parent", update))
-	require.False(t, UpdateRequestForID(ctx, "child", update))
-	require.False(t, called)
-	require.True(t, UpdateRequestForID(ctx, "parent", update))
-	require.True(t, called)
 }
 
 // TestRecordRelatedRequestFinishesTerminalStates publishes running,

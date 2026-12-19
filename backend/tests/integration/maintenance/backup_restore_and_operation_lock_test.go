@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -37,12 +38,10 @@ type brokenSQLReader struct {
 	sent bool // first read already attempted
 }
 
-// backupSettings stores backup metadata settings in a caller-owned in-memory
-// map.
+// backupSettings stores backup metadata settings in a synchronized in-memory
+// map shared across async restore persistence and polling checks.
 type backupSettings struct {
-	// values is initialized by the restore test and shared with backup
-	// metadata readers and writers during its sequential service
-	// operations.
+	mu     sync.Mutex
 	values map[string]string // stored backup metadata settings
 }
 
@@ -252,8 +251,25 @@ func TestRestoreSQLFailure(t *testing.T) {
 	if _, err = db.ExecContext(ctx, "UPDATE fixture SET id=9"); err != nil {
 		t.Fatal(err)
 	}
-	if err = core.RestoreBackup(ctx, record.ID); err != nil {
+	if _, err = core.StartRestore(ctx, record.ID); err != nil {
 		t.Fatal(err)
+	}
+	for {
+		restored, recErr := core.GetBackupRecord(ctx, record.ID)
+		if recErr != nil {
+			t.Fatal(recErr)
+		}
+		if restored.RestoreStatus == "completed" {
+			break
+		}
+		if restored.RestoreStatus == "failed" {
+			t.Fatalf("归档恢复失败: %s", restored.RestoreError)
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("等待归档恢复完成超时: %v", ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
 	if err = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM fixture WHERE id=2").Scan(&count); err != nil || count != 1 {
 		t.Fatalf("归档恢复内容错误: count=%d error=%v", count, err)
@@ -278,13 +294,16 @@ func (r *brokenSQLReader) Read(p []byte) (int, error) {
 // missing key. Absence succeeds here, letting backup metadata readers apply
 // their empty-value behavior.
 func (s *backupSettings) GetValue(_ context.Context, key string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.values[key], nil
 }
 
 // Set stores backup metadata in the fixture map and reports success. The caller
-// initializes the map before backup operations; access follows this test's
-// sequential service calls.
+// initializes the map before backup operations.
 func (s *backupSettings) Set(_ context.Context, key, value string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.values[key] = value
 	return nil
 }

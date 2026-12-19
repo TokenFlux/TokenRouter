@@ -55,7 +55,7 @@ func TestQueryCacheConcurrentLoadReturnsIndependentValues(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			e, _, err := c.GetOrLoad("key", func() (any, error) {
+			e, _, err := c.GetOrLoadContext(context.Background(), "key", func(context.Context) (any, error) {
 				once.Do(func() { close(start) })
 				<-release
 				return map[string][]int{"values": {1, 2}}, nil

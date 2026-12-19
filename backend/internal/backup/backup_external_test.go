@@ -593,15 +593,6 @@ func TestBackupService_EphemeralKeyAllowsExistingSecretReuse(t *testing.T) {
 	require.Contains(t, raw, "ENC:secret123")
 }
 
-// TestBackupService_EncryptionKeyConfigured constructs fixtures with enabled and
-// disabled persistent key flags. It requires each service to report its supplied
-// availability flag, independently of the shared prefix encryptor used by both.
-func TestBackupService_EncryptionKeyConfigured(t *testing.T) {
-	repo := newMockSettingRepo()
-	require.True(t, newTestBackupService(t, repo, &mockDumper{}, newMockObjectStore()).EncryptionKeyConfigured())
-	require.False(t, newTestBackupServiceWithEncryptionKey(t, repo, &mockDumper{}, newMockObjectStore(), false).EncryptionKeyConfigured())
-}
-
 // TestBackupService_SaveRecordConcurrency launches twenty record saves with
 // distinct identifiers. After joining the writers, it requires a decodable list
 // with twenty entries, checking the count after concurrent record-list updates.
@@ -1064,8 +1055,12 @@ func TestBackupService_RestoreBackup_Streaming(t *testing.T) {
 	record, err := svc.CreateBackup(context.Background(), "manual", 14)
 	require.NoError(t, err)
 
-	err = svc.RestoreBackup(context.Background(), record.ID)
+	_, err = svc.StartRestore(context.Background(), record.ID)
 	require.NoError(t, err)
+	backup.AccessWait(svc)
+	restored, err := svc.GetBackupRecord(context.Background(), record.ID)
+	require.NoError(t, err)
+	require.Equal(t, "completed", restored.RestoreStatus)
 
 	// Compare captured database input after gzip restoration, so successful method
 	// return alone cannot hide changed SQL bytes in this in-memory export/restore round trip.
@@ -1107,7 +1102,12 @@ func TestBackupService_RestoreBackup_SplitPartsWithLegacyS3Keys(t *testing.T) {
 	require.NoError(t, backup.AccessSaveRecord(svc, context.Background(), record))
 
 	require.Equal(t, backup.BackupStorageTypeS3, backup.RecordEffectiveStorageType(record))
-	require.NoError(t, svc.RestoreBackup(context.Background(), record.ID))
+	_, err := svc.StartRestore(context.Background(), record.ID)
+	require.NoError(t, err)
+	backup.AccessWait(svc)
+	restored, err := svc.GetBackupRecord(context.Background(), record.ID)
+	require.NoError(t, err)
+	require.Equal(t, "completed", restored.RestoreStatus)
 	require.Equal(t, dumpContent, dumper.restored)
 }
 
@@ -1145,8 +1145,13 @@ func TestBackupService_RestoreBackup_InvalidSplitPartDoesNotTouchDatabase(t *tes
 			}
 			require.NoError(t, backup.AccessSaveRecord(svc, context.Background(), record))
 
-			err := svc.RestoreBackup(context.Background(), record.ID)
-			require.ErrorContains(t, err, tt.wantErr)
+			_, err := svc.StartRestore(context.Background(), record.ID)
+			require.NoError(t, err)
+			backup.AccessWait(svc)
+			restored, err := svc.GetBackupRecord(context.Background(), record.ID)
+			require.NoError(t, err)
+			require.Equal(t, "failed", restored.RestoreStatus)
+			require.Contains(t, restored.RestoreError, tt.wantErr)
 			require.Empty(t, dumper.restored)
 		})
 	}
@@ -1198,51 +1203,29 @@ func TestBackupService_RestoreBackup_NotCompleted(t *testing.T) {
 		Status: "failed",
 	})
 
-	err := svc.RestoreBackup(context.Background(), "fail-1")
+	_, err := svc.StartRestore(context.Background(), "fail-1")
 	require.Error(t, err)
 }
 
 // TestBackupService_RestoreMaintenanceBusy injects an advisory-lock query that
-// reports contention for each restore entry path. It requires the shared maintenance
-// busy error and verifies the expected query and hashed lock identifier.
+// reports contention for asynchronous restoration. It requires the shared
+// maintenance busy error and verifies the expected query and hashed lock identifier.
 func TestBackupService_RestoreMaintenanceBusy(t *testing.T) {
-	tests := []struct {
-		name string                            // restore entry path label
-		run  func(*backup.BackupService) error // selected restore invocation function
-	}{
-		{
-			name: "synchronous restore",
-			run: func(svc *backup.BackupService) error {
-				return svc.RestoreBackup(context.Background(), "backup-id")
-			},
-		},
-		{
-			name: "asynchronous restore",
-			run: func(svc *backup.BackupService) error {
-				_, err := svc.StartRestore(context.Background(), "backup-id")
-				return err
-			},
-		},
-	}
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	// Close this SQL fixture after its query assertions. Suppress fixture-close
+	// errors so they do not replace the acquisition outcome checked in this test.
+	defer func() { _ = db.Close() }()
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			db, mock, err := sqlmock.New()
-			require.NoError(t, err)
-			// Close this SQL fixture after its query assertions. Suppress fixture-close
-			// errors so they do not replace the acquisition outcome checked in this subtest.
-			defer func() { _ = db.Close() }()
+	mock.ExpectQuery("SELECT pg_try_advisory_lock").
+		WithArgs(databaseHeavyMaintenanceLockID).
+		WillReturnRows(sqlmock.NewRows([]string{"pg_try_advisory_lock"}).AddRow(false))
 
-			mock.ExpectQuery("SELECT pg_try_advisory_lock").
-				WithArgs(databaseHeavyMaintenanceLockID).
-				WillReturnRows(sqlmock.NewRows([]string{"pg_try_advisory_lock"}).AddRow(false))
-
-			svc := newTestBackupService(t, newMockSettingRepo(), &mockDumper{}, newMockObjectStore())
-			setTestMaintenance(svc, db)
-			require.ErrorIs(t, tt.run(svc), backup.ErrDatabaseMaintenanceBusy)
-			require.NoError(t, mock.ExpectationsWereMet())
-		})
-	}
+	svc := newTestBackupService(t, newMockSettingRepo(), &mockDumper{}, newMockObjectStore())
+	setTestMaintenance(svc, db)
+	_, err = svc.StartRestore(context.Background(), "backup-id")
+	require.ErrorIs(t, err, backup.ErrDatabaseMaintenanceBusy)
+	require.NoError(t, mock.ExpectationsWereMet())
 }
 
 // TestBackupService_DeleteBackup creates one remote archive and then deletes it.
@@ -1380,8 +1363,12 @@ func TestBackupService_RestoreS3BackupAfterSwitchToLocal(t *testing.T) {
 	_, err = svc.UpdateStorageConfig(context.Background(), backup.BackupStorageConfig{Type: backup.BackupStorageTypeLocal})
 	require.NoError(t, err)
 
-	err = svc.RestoreBackup(context.Background(), record.ID)
+	_, err = svc.StartRestore(context.Background(), record.ID)
 	require.NoError(t, err)
+	backup.AccessWait(svc)
+	restored, err := svc.GetBackupRecord(context.Background(), record.ID)
+	require.NoError(t, err)
+	require.Equal(t, "completed", restored.RestoreStatus)
 	require.Equal(t, dumpContent, string(dumper.restored))
 }
 
@@ -1837,7 +1824,7 @@ func (a *testArchive) Restore(ctx context.Context, r *backup.BackupRecord, store
 // uses the acquired connection, allowing assertions of acquisition, contention,
 // and unlock ordering in these fixtures.
 func setTestMaintenance(s *backup.BackupService, db *sql.DB) {
-	s.SetMaintenanceLock(func(ctx context.Context) (func(), bool, error) {
+	backup.AccessSetMaintenanceLock(s, func(ctx context.Context) (func(), bool, error) {
 		return pg.TryAcquireDBAdvisoryLockWithError(ctx, db, pg.HashAdvisoryLockID("maintenance:database-heavy"))
 	})
 }

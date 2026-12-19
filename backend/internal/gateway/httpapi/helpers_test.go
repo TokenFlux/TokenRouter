@@ -572,13 +572,19 @@ type opsErrorLogJob struct {
 	entry *ops.OpsInsertErrorLogInput
 }
 
+// opsErrorLogQueueHealth records serial submission counters for
+// captureOpsErrorQueue fixtures.
+type opsErrorLogQueueHealth struct {
+	Length, Enqueued, Dropped, Sanitized int64
+}
+
 // captureOpsErrorQueue prepares synchronous fixture inputs and counts
 // nonblocking channel submissions.
 type captureOpsErrorQueue struct {
 	// health changes during synchronous Enqueue and remains a plain value.
 	// Tests serialize those submissions with Health reads and inspect
 	// returned copies.
-	health ops.ErrorLogQueueHealth // serial submission health counters
+	health opsErrorLogQueueHealth // serial submission health counters
 }
 
 // searchHTTPStub records standalone-search phases and enforces completion
@@ -2856,7 +2862,7 @@ func (q *captureOpsErrorQueue) Shutdown(context.Context) error { return nil }
 // Health returns current fixture health counters by value. Callers serialize
 // this read with Enqueue because its plain fields change during submission;
 // the returned copy can be inspected independently afterward.
-func (q *captureOpsErrorQueue) Health() ops.ErrorLogQueueHealth { return q.health }
+func (q *captureOpsErrorQueue) Health() opsErrorLogQueueHealth { return q.health }
 
 // opsAccessFixture supplies read-only Key and ingress-marker callbacks for Ops
 // tests. Effective loaded Key evidence wins before the fallback fixture Key;

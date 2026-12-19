@@ -93,31 +93,6 @@ func (c *SnapshotCache) SetNoReturn(key string, payload any) {
 	c.cache.SetNoReturn(key, payload)
 }
 
-// GetOrLoad returns a cached or loaded snapshot with its JSON-derived tag.
-// The bool reports a cache hit; callers sharing a new load receive false.
-// Initialized storage coalesces loads and leaves loader errors uncached.
-//
-// Nil loaders produce an empty result. Nil receivers invoke load, discard its
-// payload, and return its error. A nonnil facade with a nil backing cache also
-// discards a successful payload, but tags its empty query entry as JSON null
-// with zero expiry. Loader failures return an empty entry and their error.
-func (c *SnapshotCache) GetOrLoad(key string, load func() (any, error)) (SnapshotCacheEntry, bool, error) {
-	if load == nil {
-		return SnapshotCacheEntry{}, false, nil
-	}
-	if c == nil {
-		// Preserve the loader's effect and error when no facade receiver exists.
-		// Its successful payload is discarded because this path produces no snapshot entry.
-		_, e := load()
-		return SnapshotCacheEntry{}, false, e
-	}
-	entry, hit, e := c.cache.GetOrLoad(key, load)
-	if e != nil {
-		return SnapshotCacheEntry{}, hit, e
-	}
-	return snapshotEntry(entry), hit, nil
-}
-
 // BuildETagFromAny hashes this call's JSON encoding into a quoted hexadecimal SHA-256 tag.
 // Encoding failures return an empty string. Callers keep the payload and any
 // custom marshaler output stable while pairing the returned tag with a response.
