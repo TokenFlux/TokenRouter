@@ -11,8 +11,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
@@ -23,9 +25,14 @@ import (
 func (b *textSession) Select(excluded map[int64]struct{}, pin int64) (failover.Selection, error) {
 	b.reqLog.Debug("openai.provider_selecting", zap.Int("excluded_provider_count", len(excluded)))
 	selectStart := time.Now()
-	ctx := b.selectionCtx
-	if ctx == nil {
-		ctx = b.Context()
+	ctx := b.Context()
+	if b.source == protocol.ProtocolOpenAIResponses {
+		ctx = gatewayimage.WithResponsesImageSelection(ctx, b.forwardBody, b.responsesCodexClient)
+		if b.responsesImageIntent {
+			// Apply the explicit image-family concurrency marker only to the
+			// derived selection context so request-wide forwarding stays unchanged.
+			ctx = requeststate.WithOpenAIImageGenerationIntent(ctx)
+		}
 	}
 	selectionResult, scheduleDecision, err := b.bindings.Selection.SelectText(ctx, selection.TextRequest{
 		RetryProviderID: pin, GroupID: b.apiKey.GroupID, RequestedModel: b.reqModel, RoutingModel: b.forwardModel,

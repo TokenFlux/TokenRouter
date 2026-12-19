@@ -187,11 +187,6 @@ func (h *TextHandler) dispatchText(c *gin.Context, in *textIngress, key *apikey.
 	if !ok {
 		return
 	}
-	if call.Text.SelectionContext != nil {
-		if lease := scheduler.RequestLease(c.Request.Context()); lease != nil {
-			call.Text.SelectionContext = scheduler.WithRequestLease(call.Text.SelectionContext, lease)
-		}
-	}
 	body := call.Body
 	if call.Text.SessionHashBody != nil {
 		body = call.Text.SessionHashBody

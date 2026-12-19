@@ -149,6 +149,7 @@ func TestOpenAITextHTTPWaitAndSnapshot(t *testing.T) {
 		require.Equal(t, []byte(original), p.call.Text.SessionHashBody)
 		require.Equal(t, []byte(original), p.call.Body)
 		require.Contains(t, string(p.call.AttemptBody), `"effort":"low"`)
-		require.NotNil(t, p.call.Text.SelectionContext)
+		require.False(t, p.call.Text.ResponsesCodexClient)
+		require.False(t, p.call.Text.ResponsesImageIntent)
 	})
 }

@@ -31,8 +31,6 @@ type Executor interface {
 
 // TextState retains adapter-prepared text inputs for a single request.
 type TextState struct {
-	SelectionContext context.Context // adapter-provided provider selection context
-
 	Action          string                            // Gemini native request action name
 	SignatureState  requeststate.GeminiSignatureState // Gemini thought-signature routing state
 	SessionHashBody []byte                            // payload used for session hashing
@@ -52,9 +50,14 @@ type TextState struct {
 	// NativeCompactionV2 selects the native compaction request form.
 	// RequireCompact requests a compact-capable provider target.
 	NativeCompactionV2, RequireCompact bool
-	RequiredCapability                 provider.OpenAIEndpointCapability // required OpenAI endpoint capability
-	RoutingStart                       time.Time                         // routing phase start wall-clock time
-	Mapping                            routing.GroupMappingResult        // resolved group model mapping result
+	// ResponsesCodexClient and ResponsesImageIntent carry immutable Responses
+	// selection markers so attempt selection derives selection-only image context
+	// directly from the active request context instead of maintaining a forked
+	// selection context tree.
+	ResponsesCodexClient, ResponsesImageIntent bool
+	RequiredCapability                         provider.OpenAIEndpointCapability // required OpenAI endpoint capability
+	RoutingStart                               time.Time                         // routing phase start wall-clock time
+	Mapping                                    routing.GroupMappingResult        // resolved group model mapping result
 
 	Protocol protocol.ProtocolID // inbound wire protocol, independent of the selected provider
 

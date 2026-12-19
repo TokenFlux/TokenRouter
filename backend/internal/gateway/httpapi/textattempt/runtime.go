@@ -56,10 +56,10 @@ type textSession struct {
 	reqStream, nativeCompactionV2, requireCompact bool
 	streamStarted                                 *bool
 
-	selectionCtx       context.Context
-	groupMapping       routing.GroupMappingResult
-	routingStart       time.Time
-	requiredCapability providercore.OpenAIEndpointCapability
+	responsesCodexClient, responsesImageIntent bool
+	groupMapping                               routing.GroupMappingResult
+	routingStart                               time.Time
+	requiredCapability                         providercore.OpenAIEndpointCapability
 
 	selection           *gatewaycapture.SelectionResult
 	provider            *gatewaycapture.ExecutionProvider
@@ -103,24 +103,25 @@ func (r *Runtime) Open(ctx context.Context, in execution.Request, sink upstream.
 			UserID:      in.UserID,
 			Concurrency: in.Concurrency,
 		},
-		subscription:       in.Funding.Subscription,
-		reqLog:             output.Log,
-		body:               in.Body,
-		forwardBody:        in.AttemptBody,
-		sessionHashBody:    in.Text.SessionHashBody,
-		reqModel:           in.Model,
-		forwardModel:       in.Text.ForwardModel,
-		sessionHash:        in.SessionHash,
-		previousResponseID: in.Text.PreviousResponseID,
-		requestPlatform:    in.Text.Platform,
-		reqStream:          in.Stream,
-		nativeCompactionV2: in.Text.NativeCompactionV2,
-		requireCompact:     in.Text.RequireCompact,
-		streamStarted:      output.StreamStarted,
-		selectionCtx:       in.Text.SelectionContext,
-		groupMapping:       in.Text.Mapping,
-		routingStart:       in.Text.RoutingStart,
-		requiredCapability: in.Text.RequiredCapability,
+		subscription:         in.Funding.Subscription,
+		reqLog:               output.Log,
+		body:                 in.Body,
+		forwardBody:          in.AttemptBody,
+		sessionHashBody:      in.Text.SessionHashBody,
+		reqModel:             in.Model,
+		forwardModel:         in.Text.ForwardModel,
+		sessionHash:          in.SessionHash,
+		previousResponseID:   in.Text.PreviousResponseID,
+		requestPlatform:      in.Text.Platform,
+		reqStream:            in.Stream,
+		nativeCompactionV2:   in.Text.NativeCompactionV2,
+		requireCompact:       in.Text.RequireCompact,
+		streamStarted:        output.StreamStarted,
+		responsesCodexClient: in.Text.ResponsesCodexClient,
+		responsesImageIntent: in.Text.ResponsesImageIntent,
+		groupMapping:         in.Text.Mapping,
+		routingStart:         in.Text.RoutingStart,
+		requiredCapability:   in.Text.RequiredCapability,
 	}
 	base.acquireImage = output.AcquireImage
 	base.source = in.Text.Protocol

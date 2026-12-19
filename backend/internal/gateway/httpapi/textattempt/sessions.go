@@ -39,16 +39,13 @@ type SessionPorts struct {
 
 // Begin initializes sticky-prefetch and optional session tracking for this
 // request. A configured sticky reader uses the current group and session;
-// group-bound results are published to request and selection contexts before
-// the optional SessionAttempts object is constructed.
+// group-bound results are published to the request context before the optional
+// SessionAttempts object is constructed.
 func (b *textSession) Begin() {
 	if b.bindings.Sessions.StickyProviderID != nil && b.source != protocol.ProtocolGeminiGenerateContent {
 		id := b.bindings.Sessions.StickyProviderID(b.Context(), b.apiKey.GroupID, b.sessionHash)
 		if b.apiKey.GroupID != nil {
 			b.c.Request = b.c.Request.WithContext(requeststate.WithPrefetchedStickySession(b.Context(), id, *b.apiKey.GroupID))
-			if b.selectionCtx != nil {
-				b.selectionCtx = requeststate.WithPrefetchedStickySession(b.selectionCtx, id, *b.apiKey.GroupID)
-			}
 		}
 	}
 	if b.bindings.Sessions.New != nil {

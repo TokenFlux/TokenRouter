@@ -11,7 +11,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
-	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -30,11 +29,11 @@ import (
 // Continuation ownership is checked in the effective group before moderation
 // and selection. Explicit image intent chooses permission, image admission and
 // capability requirements, while broad intent supplies transformation hints.
-// User-slot acquisition can change request context and output state, so its
-// lease is copied into the earlier selection context and eligibility is
-// checked after waiting. The admitted client model, mapped attempt model and
-// prepared route then reach synchronous execution with image, user and request
-// cleanup held until handler return.
+// User-slot acquisition can change request context and output state; eligibility
+// is checked after waiting, and attempt selection attaches image-selection
+// markers directly on top of the single active request context. The admitted
+// client model, mapped attempt model and prepared route then reach synchronous
+// execution with image, user and request cleanup held until handler return.
 
 // Responses admits HTTP input, continuation ownership and image/capability
 // requirements before text execution. Authentication and dependencies precede
@@ -47,9 +46,10 @@ import (
 // mapped body/model drives explicit image admission while client identity
 // remains available for observations. Image and user resources are held
 // through the configured post-wait eligibility call, cyber/session handling
-// and Execute. The selection context receives the acquired lease, and later
-// request-context hints reach execution separately. All acquired cleanup
-// remains deferred until the handler exits.
+// and Execute. Selection derives image-selection markers on demand from the
+// single active request context so leases, Guardian affinity, execution hints,
+// and routing state all reach provider selection. All acquired cleanup remains
+// deferred until the handler exits.
 // @project-doc docs/interfaces/openai_upstream.md#openai_protocol_dispatch
 func (h *TextHandler) Responses(c *gin.Context) {
 	h.serveText(c, protocol.ProtocolOpenAIResponses)
@@ -220,11 +220,6 @@ func (h *TextHandler) prepareResponses(c *gin.Context, in *textIngress) {
 	// Client-declared image intent controls permissions, concurrency, and provider capability; broader intent
 	// guides tools and billing.
 	imageIntent := h.backend.ExplicitImageIntent("/v1/responses", routingModel, forwardBody)
-	selectionCtx := gatewayimage.WithResponsesImageSelection(c.Request.Context(), forwardBody, isCodexClient)
-	if imageIntent {
-		// Use group-mapped client image intent for the image-family concurrency marker.
-		selectionCtx = h.backend.ImageContext(selectionCtx)
-	}
 	if imageIntent && !h.backend.AllowsImages(apiKey) {
 		h.backend.FeatureDenied(c)
 		h.errorResponse(c, http.StatusForbidden, "permission_error", h.backend.ImagePermissionMessage())
@@ -266,8 +261,8 @@ func (h *TextHandler) prepareResponses(c *gin.Context, in *textIngress) {
 		AttemptBody: forwardBody, Text: execution.TextState{
 			SessionHashBody: sessionHashBody, ForwardModel: forwardModel,
 			PreviousResponseID: previousResponseID, NativeCompactionV2: nativeCompactionV2,
-			RequireCompact:   legacyCompact,
-			SelectionContext: selectionCtx, RequiredCapability: capability,
+			RequireCompact: legacyCompact, ResponsesCodexClient: isCodexClient,
+			ResponsesImageIntent: imageIntent, RequiredCapability: capability,
 		},
 	})
 }
