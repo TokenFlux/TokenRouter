@@ -17,7 +17,7 @@ import (
 //
 // Normalize canonicalizes trimmed strings, slices, enabled WebAuthn origins,
 // valid forwarded-IP header snapshots, and valid proxy-probe URLs upfront
-// proxy-probe URLs upfront before Validate runs read-only domain checks in
+// before Validate runs read-only domain checks in
 // deterministic startup order. Bootstrap may defer JWT signing-key selection to
 // persistent storage before calling Validate again.
 
@@ -60,9 +60,13 @@ type Config struct {
 	UserDefaults UserDefaultsConfig `yaml:"user_defaults"` // user defaults settings
 	// MCPOAuthSigningSecret is loaded from persistent security storage during
 	// bootstrap. File decoding never accepts or overwrites this signing material.
-	// MCPOAuthSigningSecret is loaded from persistent security storage during
-	// bootstrap. File decoding never accepts or overwrites this signing material.
 	MCPOAuthSigningSecret string `json:"-" yaml:"-"`
+}
+
+// loadOptions configures JWT-secret deferral and read-only file upgrade behavior.
+type loadOptions struct {
+	allowMissingJWTSecret bool // permit empty auth.jwt.secret until database bootstrap supplies it
+	readOnly              bool // apply schema upgrades in memory without modifying or backing up disk files
 }
 
 // firstNonEmptyString returns the first trimmed nonblank value in supplied
@@ -81,7 +85,7 @@ func firstNonEmptyString(values ...string) string {
 // sufficiently long JWT secret during validation. Callers handle its
 // configuration-source, decoding, template-read, or validation errors.
 func Load() (*Config, error) {
-	return load(false)
+	return load(loadOptions{})
 }
 
 // LoadForBootstrap decodes normalized process configuration while allowing a
@@ -89,26 +93,40 @@ func Load() (*Config, error) {
 // persisted secret and run full validation again before identity consumers use
 // that configuration.
 func LoadForBootstrap() (*Config, error) {
-	return load(true)
+	return load(loadOptions{allowMissingJWTSecret: true})
+}
+
+// LoadReadOnlyForBootstrap decodes and validates normalized process
+// configuration without writing upgraded files or backups to disk, while
+// allowing a missing JWT secret for read-only maintenance commands.
+func LoadReadOnlyForBootstrap() (*Config, error) {
+	return load(loadOptions{allowMissingJWTSecret: true, readOnly: true})
 }
 
 // load resolves the process configuration path and delegates versioned loading.
 // Path failures stop startup before installation or application construction can
 // consume ambiguous input. Bootstrap callers may defer only the JWT secret.
 // @project-doc docs/interfaces/configuration.md#configuration_sources
-func load(allowMissingJWTSecret bool) (*Config, error) {
+func load(opts loadOptions) (*Config, error) {
 	path, exists, err := ResolveConfigFile()
 	if err != nil {
 		return nil, err
 	}
-	return loadFrom(path, exists, processUpgradeEnvironment(), allowMissingJWTSecret)
+	return loadFromWithOptions(path, exists, processUpgradeEnvironment(), opts)
 }
 
-// loadFrom upgrades and validates one explicitly selected configuration file.
+// loadFrom upgrades, persists when needed, and validates one explicitly selected
+// configuration file. It delegates to loadFromWithOptions with disk upgrades enabled.
+func loadFrom(path string, exists bool, env upgradeEnvironment, allowMissingJWTSecret bool) (*Config, error) {
+	return loadFromWithOptions(path, exists, env, loadOptions{allowMissingJWTSecret: allowMissingJWTSecret})
+}
+
+// loadFromWithOptions upgrades and validates one explicitly selected configuration file.
 // The supplied environment is consulted only for version 1 imports and explicit
 // references. Defaults initialize a fresh Config value before decoding, so
 // independent loads share no mutable state. Bootstrap loading can defer JWT
-// secret selection until persistent storage is available.
+// secret selection until persistent storage is available; readOnly keeps schema
+// upgrades in memory without creating backups or writing to disk.
 //
 // Unknown keys fail before interpolation after retired top-level sections are
 // stripped in memory, and interpolation uses a copied YAML graph so disk
@@ -116,9 +134,15 @@ func load(allowMissingJWTSecret bool) (*Config, error) {
 // file itself, including explicitly empty lists and false OAuth choices.
 // Validation completes before ignored-environment diagnostics describe residual
 // deployment variables, and secret values never enter those diagnostics.
-func loadFrom(path string, exists bool, env upgradeEnvironment, allowMissingJWTSecret bool) (*Config, error) {
+func loadFromWithOptions(path string, exists bool, env upgradeEnvironment, opts loadOptions) (*Config, error) {
 	env = completeUpgradeEnvironment(env)
-	doc, err := upgradeConfigFile(path, exists, env)
+	var doc *yaml.Node
+	var err error
+	if opts.readOnly {
+		_, doc, _, _, err = prepareConfigUpgrade(path, exists, env)
+	} else {
+		doc, err = upgradeConfigFile(path, exists, env)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +160,8 @@ func loadFrom(path string, exists bool, env upgradeEnvironment, allowMissingJWTS
 	cfg := defaultConfig()
 	present, err := decodeConfigNode(decoded, &cfg)
 	if err != nil {
-		return nil, fmt.Errorf("configuration %s contains an invalid value type", path)
+		// decodeConfigNode reports only field paths and expected shapes without scalar values.
+		return nil, fmt.Errorf("configuration %s contains an invalid value type: %w", path, err)
 	}
 	cfg.Server.ClientIP.TrustedProxiesConfigured = present["server.client_ip.trusted_proxies"]
 	cfg.Auth.OAuth.OIDC.UsePKCEExplicit = present["auth.oauth.oidc.use_pkce"]
@@ -171,7 +196,7 @@ func loadFrom(path string, exists bool, env upgradeEnvironment, allowMissingJWTS
 	}
 
 	originalJWTSecret := cfg.Auth.JWT.Secret
-	if allowMissingJWTSecret && originalJWTSecret == "" {
+	if opts.allowMissingJWTSecret && originalJWTSecret == "" {
 		// Supply temporary length-valid text for the missing JWT input so other
 		// startup fields can undergo full Validate. Restore absence after success,
 		// leaving persistent secret selection to database bootstrap.
@@ -182,7 +207,7 @@ func loadFrom(path string, exists bool, env upgradeEnvironment, allowMissingJWTS
 		return nil, fmt.Errorf("validate config error: %w", err)
 	}
 
-	if allowMissingJWTSecret && originalJWTSecret == "" {
+	if opts.allowMissingJWTSecret && originalJWTSecret == "" {
 		cfg.Auth.JWT.Secret = ""
 	}
 
@@ -193,9 +218,6 @@ func loadFrom(path string, exists bool, env upgradeEnvironment, allowMissingJWTS
 		slog.Warn("gateway.upstream_response_headers.enabled=false; configurable header filtering disabled (default allowlist only).")
 	}
 
-	if cfg.Auth.JWT.Secret != "" && isWeakJWTSecret(cfg.Auth.JWT.Secret) {
-		slog.Warn("JWT secret appears weak; use a 32+ character random secret in production.")
-	}
 	if len(cfg.Gateway.ResponseHeaders.AdditionalAllowed) > 0 || len(cfg.Gateway.ResponseHeaders.ForceRemove) > 0 {
 		slog.Info("response header policy configured",
 			"additional_allowed", cfg.Gateway.ResponseHeaders.AdditionalAllowed,

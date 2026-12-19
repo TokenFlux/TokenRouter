@@ -2403,7 +2403,7 @@ func newAuthSettingsFixture(repo settings.Repository, cfg *config.Config) *authS
 		cfg = &config.Config{}
 	}
 	store := settings.New(repo)
-	oauth := identitycore.NewOAuthSettings(store, &identitycore.OAuthSettingsDefaults{LinuxDo: cfg.Auth.OAuth.LinuxDo, DingTalk: cfg.Auth.OAuth.DingTalk.IdentityDefaults(), OIDC: cfg.Auth.OAuth.OIDC, WeChat: cfg.Auth.OAuth.WeChat.IdentityDefaults(), GitHubOAuth: cfg.Auth.OAuth.GitHub, GoogleOAuth: cfg.Auth.OAuth.Google}, provider.ResolveSettingsOIDCMetadata)
+	oauth := identitycore.NewOAuthSettings(store, &identitycore.OAuthSettingsDefaults{LinuxDo: cfg.Auth.OAuth.LinuxDo, DingTalk: cfg.Auth.OAuth.DingTalk.IdentityDefaults(), OIDC: cfg.Auth.OAuth.OIDC, WeChat: cfg.Auth.OAuth.WeChat.IdentityDefaults(), GitHubOAuth: cfg.Auth.OAuth.GitHub, GoogleOAuth: cfg.Auth.OAuth.Google}, provider.NewSettingsOIDCMetadataResolver(false, true))
 	grants := identitycore.NewGrantSettings(store, identitycore.GrantSettingsOptions{DefaultBalance: cfg.UserDefaults.Balance, DefaultConcurrency: cfg.UserDefaults.Concurrency})
 	value := &authSettingsFixture{RuntimeSettings: identitycore.NewRuntimeSettings(store), GrantSettings: grants, DisplaySettings: site.NewDisplaySettings(store, func() string { return cfg.Site.FrontendURL }), oauth: oauth, promotion: promotion.NewRuntimeSettings(store), backend: admission.NewBackendMode(store, nil)}
 	value.public = site.NewPublicService(site.NewInputSource(store, site.PublicInputOptions{Auth: func(raw map[string]string) site.PublicAuth {

@@ -249,18 +249,6 @@ func TestValidateConfigWithLinuxDoEnabled(t *testing.T) {
 	}
 }
 
-// TestValidateJWTSecretStrength supplies one known weak-secret spelling and one
-// string absent from the warning list. The predicate must recognize the known
-// spelling and leave the other string unflagged.
-func TestValidateJWTSecretStrength(t *testing.T) {
-	if !isWeakJWTSecret("change-me-in-production") {
-		t.Fatalf("isWeakJWTSecret should detect weak secret")
-	}
-	if isWeakJWTSecret("StrongSecretValue") {
-		t.Fatalf("isWeakJWTSecret should accept strong secret")
-	}
-}
-
 // TestGenerateJWTSecretWithLength requests generation from sixteen random bytes
 // through the private helper. The call must return no error and nonempty text;
 // this fixture does not compare the encoded length.

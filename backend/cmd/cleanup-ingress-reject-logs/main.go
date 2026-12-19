@@ -19,9 +19,10 @@ import (
 )
 
 // main.go runs historical ingress-log cleanup with an operator-supplied
-// RFC3339 cutoff. The command defaults to scanning and reporting matches,
-// requires an execute flag for deletion, and prints a classifier digest with
-// the result counts.
+// RFC3339 cutoff. The command uses read-only configuration and database
+// initialization (no config writes, SQL migrations, or secret creation),
+// defaults to scanning and reporting matches, requires an execute flag for
+// deletion, and prints a classifier digest with the result counts.
 
 // main runs historical ingress cleanup and logs any returned failure.
 // A failed run exits with status one after run releases its database resources,
@@ -55,11 +56,11 @@ func run() error {
 		return fmt.Errorf("--batch-size must be between 1 and 5000")
 	}
 
-	cfg, err := config.LoadForBootstrap()
+	cfg, err := config.LoadReadOnlyForBootstrap()
 	if err != nil {
 		return fmt.Errorf("load config: %v", err)
 	}
-	client, db, err := bootstrap.InitEnt(context.Background(), cfg)
+	client, db, err := bootstrap.OpenDatabaseReadOnlyInit(context.Background(), cfg)
 	if err != nil {
 		return fmt.Errorf("initialize database: %v", err)
 	}

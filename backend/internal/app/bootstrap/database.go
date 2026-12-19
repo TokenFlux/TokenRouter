@@ -39,14 +39,7 @@ import (
 // pool used by direct SQL consumers. Failure closes an acquired pool before
 // returning and retains cleanup errors in the returned error chain.
 func InitEnt(ctx context.Context, cfg *config.Config) (_ *ent.Client, _ *sql.DB, resultErr error) {
-	if err := InitTimezone(cfg.Timezone); err != nil {
-		return nil, nil, err
-	}
-
-	// Pass the configured timezone to PostgreSQL through the DSN.
-	dsn := cfg.Database.DSNWithTimezone(cfg.Timezone)
-
-	db, err := postgresinfra.Open(dsn, cfg.Server.EnableServerTiming)
+	client, db, err := openEntDatabase(cfg)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -55,23 +48,19 @@ func InitEnt(ctx context.Context, cfg *config.Config) (_ *ent.Client, _ *sql.DB,
 	// observable through the returned error chain.
 	defer func() {
 		if resultErr != nil {
-			resultErr = errors.Join(resultErr, db.Close())
+			resultErr = errors.Join(resultErr, client.Close())
 		}
 	}()
-	drv := entsql.OpenDB(dialect.Postgres, db)
-	applyDBPoolSettings(drv.DB(), cfg)
 
 	// Bound retries and secret initialization together so repeated migration
 	// failures cannot consume a fresh full deadline before secret loading starts.
 	migrationCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	if err := postgresinfra.InitializeWithRetry(migrationCtx, func(ctx context.Context) error {
-		return postgresinfra.ApplyMigrations(ctx, drv.DB(), migrations.FS)
+		return postgresinfra.ApplyMigrations(ctx, db, migrations.FS)
 	}); err != nil {
 		return nil, nil, err
 	}
-
-	client := ent.NewClient(ent.Driver(drv))
 
 	// Persistent secrets use tables installed by migrations, so resolve them
 	// after schema initialization and before validation requires the JWT secret.
@@ -85,7 +74,48 @@ func InitEnt(ctx context.Context, cfg *config.Config) (_ *ent.Client, _ *sql.DB,
 		return nil, nil, fmt.Errorf("validate config after secret bootstrap: %w", err)
 	}
 
-	return client, drv.DB(), nil
+	return client, db, nil
+}
+
+// OpenDatabaseReadOnlyInit initializes the process timezone, opens the shared
+// PostgreSQL pool, applies configured pool limits, and verifies connectivity
+// without running SQL migrations or writing persisted security secrets.
+// Maintenance and dry-run commands use this entry point so invocation causes no
+// schema or secret-table side effects.
+func OpenDatabaseReadOnlyInit(ctx context.Context, cfg *config.Config) (_ *ent.Client, _ *sql.DB, resultErr error) {
+	client, db, err := openEntDatabase(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() {
+		if resultErr != nil {
+			resultErr = errors.Join(resultErr, client.Close())
+		}
+	}()
+	if err := db.PingContext(ctx); err != nil {
+		return nil, nil, fmt.Errorf("ping database: %w", err)
+	}
+	return client, db, nil
+}
+
+// openEntDatabase configures the process timezone and returns an Ent client
+// backed by the shared PostgreSQL pool without executing migrations or queries.
+func openEntDatabase(cfg *config.Config) (*ent.Client, *sql.DB, error) {
+	if cfg == nil {
+		return nil, nil, fmt.Errorf("nil config")
+	}
+	if err := InitTimezone(cfg.Timezone); err != nil {
+		return nil, nil, err
+	}
+	// Pass the configured timezone to PostgreSQL through the DSN.
+	dsn := cfg.Database.DSNWithTimezone(cfg.Timezone)
+	db, err := postgresinfra.Open(dsn, cfg.Server.EnableServerTiming)
+	if err != nil {
+		return nil, nil, err
+	}
+	drv := entsql.OpenDB(dialect.Postgres, db)
+	applyDBPoolSettings(drv.DB(), cfg)
+	return ent.NewClient(ent.Driver(drv)), drv.DB(), nil
 }
 
 // postgresPoolOptions converts deployment database configuration to pool settings.

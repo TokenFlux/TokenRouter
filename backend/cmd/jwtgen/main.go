@@ -14,11 +14,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 )
 
-// main.go issues a maintenance JWT for a selected database user using the
-// persisted application signing secret. The command
-// bootstraps the database, selects a user by email or the first active
-// administrator, and prints the user's identity with the generated JWT after
-// successful signing.
+// main.go issues a maintenance JWT for an active administrator using the
+// persisted application signing secret without writing config files, running
+// SQL migrations, or creating secrets in the database.
 
 // main executes token generation and reports failures through the logger.
 // A failed run exits with status one after run has attempted database cleanup,
@@ -30,20 +28,25 @@ func main() {
 	}
 }
 
-// run prints an access token for the selected user after bootstrap. A supplied
-// email selects that user; otherwise it selects the first active administrator.
-// It defers closing the Ent-owned SQL pool after successful bootstrap and logs
+// run prints an access token for the selected active administrator after
+// read-only configuration and database initialization. A supplied email selects
+// that user and verifies both IsAdmin and IsActive; otherwise it selects the
+// first active administrator. It defers closing the Ent-owned SQL pool and logs
 // close failures.
 func run() error {
 	email := flag.String("email", "", "Admin email to issue a JWT for (defaults to first active admin)")
 	flag.Parse()
 
-	cfg, err := config.LoadForBootstrap()
+	cfg, err := config.LoadReadOnlyForBootstrap()
 	if err != nil {
 		return fmt.Errorf("failed to load config: %v", err)
 	}
 
-	client, sqlDB, err := bootstrap.InitEnt(context.Background(), cfg)
+	// Open, secret read, user lookup, and token generation share one bounded timeout.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	client, sqlDB, err := bootstrap.OpenDatabaseReadOnlyInit(ctx, cfg)
 	if err != nil {
 		return fmt.Errorf("failed to init db: %v", err)
 	}
@@ -55,12 +58,14 @@ func run() error {
 		}
 	}()
 
-	access := bootstrap.NewJWTIdentity(client, sqlDB, cfg)
+	if err := bootstrap.LoadPersistedJWTSecret(ctx, client, cfg); err != nil {
+		return fmt.Errorf("failed to load jwt secret: %v", err)
+	}
+	if err := cfg.Validate(); err != nil {
+		return fmt.Errorf("validate config after loading jwt secret: %v", err)
+	}
 
-	// User queries consume this deadline; GenerateToken uses ctx to read session
-	// binding data, so the timeout is a lookup budget.
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	access := bootstrap.NewJWTIdentity(client, sqlDB, cfg)
 
 	var user *identity.User
 	if *email != "" {
@@ -71,6 +76,9 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("failed to resolve admin user: %v", err)
 	}
+	if err := validateAdminUser(user); err != nil {
+		return err
+	}
 
 	token, err := access.Tokens.GenerateToken(ctx, user)
 	if err != nil {
@@ -78,5 +86,20 @@ func run() error {
 	}
 
 	fmt.Printf("ADMIN_EMAIL=%s\nADMIN_USER_ID=%d\nJWT=%s\n", user.Email, user.ID, token)
+	return nil
+}
+
+// validateAdminUser ensures the selected account exists, is an administrator,
+// and is active before signing an administrative maintenance JWT.
+func validateAdminUser(user *identity.User) error {
+	if user == nil {
+		return fmt.Errorf("admin user not found")
+	}
+	if !user.IsAdmin() {
+		return fmt.Errorf("user %q (id=%d) is not an administrator", user.Email, user.ID)
+	}
+	if !user.IsActive() {
+		return fmt.Errorf("user %q (id=%d) is not active (status=%s)", user.Email, user.ID, user.Status)
+	}
 	return nil
 }

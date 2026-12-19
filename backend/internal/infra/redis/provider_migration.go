@@ -56,7 +56,7 @@ func MigrateProviderNames(ctx context.Context, client *redis.Client) error {
 		return nil
 	}
 	prefixes := []string{
-		"concurrency:account:", "concurrency:live:account:", "wait:account:",
+		"concurrency:account:", "wait:account:",
 		"session_limit:account:", "window_cost:account:", "temp_unsched:account:",
 		"timeout_count:account:", "openai_403_count:account:", "internal500_count:account:",
 		"oauth:token:", "oauth:refresh_lock:",

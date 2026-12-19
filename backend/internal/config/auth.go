@@ -569,28 +569,6 @@ func (c *Config) validateOIDC() error {
 	return nil
 }
 
-// isWeakJWTSecret reports blank or known weak-secret spellings after trimming
-// and lowercasing. It is a warning-list comparison rather than an entropy or
-// cryptographic strength measurement; other text returns false.
-func isWeakJWTSecret(secret string) bool {
-	lower := strings.ToLower(strings.TrimSpace(secret))
-	if lower == "" {
-		return true
-	}
-	weak := map[string]struct{}{
-		"change-me-in-production": {},
-		"changeme":                {},
-		"secret":                  {},
-		"password":                {},
-		"123456":                  {},
-		"12345678":                {},
-		"admin":                   {},
-		"jwt-secret":              {},
-	}
-	_, exists := weak[lower]
-	return exists
-}
-
 // generateJWTSecret returns lowercase hexadecimal text from byteLength random
 // bytes, selecting thirty-two bytes for nonpositive input. Encoded text
 // contains twice the selected byte count and returns with nil error.

@@ -442,22 +442,6 @@ func (t *validatedTransport) CloseIdleConnections() {
 	}
 }
 
-// DefaultBatchHTTPClient returns a shared batch client with phase budgets and
-// a sixty-second response-header limit. Its zero overall timeout permits long
-// uploads or streams; an unexpected construction error returns
-// http.DefaultClient as the recovery choice.
-func DefaultBatchHTTPClient() *http.Client {
-	client, err := GetClient(Options{
-		ResponseHeaderTimeout: 60 * time.Second,
-	})
-	if err != nil {
-		// Batch callers have no error result from this accessor. Supply the
-		// standard default client if shared construction unexpectedly fails for these fixed options.
-		return http.DefaultClient
-	}
-	return client
-}
-
 // CloseSharedIdleConnections asks cached HTTP and req clients to close idle
 // connections while retaining cache entries. Both the timing and host-validation
 // wrappers forward CloseIdleConnections to the underlying transport. Active

@@ -206,3 +206,37 @@ func TestValidateAfterBootstrapNormalizesAgain(t *testing.T) {
 		require.Equal(t, forwarding, cfg.ForwardedClientIPSettings())
 	}
 }
+
+// TestLoadFromWithOptionsReadOnlyDoesNotModifyLegacyFile loads a legacy v1 file
+// in read-only bootstrap mode and confirms it decodes in memory without altering
+// the source file or creating a backup file.
+func TestLoadFromWithOptionsReadOnlyDoesNotModifyLegacyFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	original := []byte("server:\n  port: 8199\n")
+	require.NoError(t, os.WriteFile(path, original, 0o444))
+
+	cfg, err := loadFromWithOptions(path, true, upgradeEnvironment{}, loadOptions{allowMissingJWTSecret: true, readOnly: true})
+	require.NoError(t, err)
+	require.Equal(t, 8199, cfg.Server.Port)
+	require.Empty(t, cfg.Auth.JWT.Secret)
+
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, original, after)
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+}
+
+// TestLoadFromWrapsDecodeErrorWithoutLeakingValue verifies that loadFrom preserves
+// the offending field path returned by decodeConfigNode without echoing the scalar.
+func TestLoadFromWrapsDecodeErrorWithoutLeakingValue(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("config_version: 4\nserver:\n  port: top-secret-bad-port\n"), 0o600))
+
+	_, err := loadFromWithOptions(path, true, upgradeEnvironment{}, loadOptions{allowMissingJWTSecret: true, readOnly: true})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "server.port")
+	require.NotContains(t, err.Error(), "top-secret-bad-port")
+}

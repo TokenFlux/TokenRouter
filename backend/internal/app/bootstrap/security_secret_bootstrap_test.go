@@ -443,3 +443,25 @@ func TestEnsureBootstrapSecretsOAuthPersistsIndependentKey(t *testing.T) {
 	require.NoError(t, ensureBootstrapSecrets(t.Context(), client, second))
 	require.Equal(t, first.MCPOAuthSigningSecret, second.MCPOAuthSigningSecret)
 }
+
+// TestLoadPersistedJWTSecretReadOnly verifies that LoadPersistedJWTSecret fails
+// without inserting a row when missing, rejects undersized values, and populates
+// cfg with the persisted secret when valid.
+func TestLoadPersistedJWTSecretReadOnly(t *testing.T) {
+	client := newSecuritySecretTestClient(t)
+	cfg := &config.Config{}
+	err := LoadPersistedJWTSecret(t.Context(), client, cfg)
+	require.ErrorContains(t, err, "not found")
+	count, countErr := client.SecuritySecret.Query().Count(t.Context())
+	require.NoError(t, countErr)
+	require.Zero(t, count)
+
+	require.NoError(t, client.SecuritySecret.Create().SetKey(securitySecretKeyJWT).SetValue("too-short").Exec(t.Context()))
+	require.ErrorContains(t, LoadPersistedJWTSecret(t.Context(), client, cfg), "at least 32 bytes")
+
+	validSecret := strings.Repeat("s", 64)
+	require.NoError(t, client.SecuritySecret.Update().Where(securitysecret.KeyEQ(securitySecretKeyJWT)).SetValue(validSecret).Exec(t.Context()))
+	cfg = &config.Config{}
+	require.NoError(t, LoadPersistedJWTSecret(t.Context(), client, cfg))
+	require.Equal(t, validSecret, cfg.Auth.JWT.Secret)
+}

@@ -52,9 +52,10 @@ TokenRouter 支持长时间运行的 SSE 和 WebSocket 请求，因此不能用�
 
 ```yaml
 server:
-  trusted_proxies:
-    - 127.0.0.1/32
-    - ::1/128
+  client_ip:
+    trusted_proxies:
+      - 127.0.0.1/32
+      - ::1/128
 ```
 
 ## Nginx 基线

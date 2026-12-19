@@ -43,6 +43,35 @@ const (
 // test cases inject failures before restoring the process-wide function.
 var readRandomBytes = rand.Read
 
+// LoadPersistedJWTSecret reads the persisted JWT signing secret into cfg without
+// inserting or generating any row in security_secrets. Maintenance commands call
+// it after OpenDatabaseReadOnlyInit; missing or undersized rows return an error.
+func LoadPersistedJWTSecret(ctx context.Context, client *ent.Client, cfg *config.Config) error {
+	if client == nil {
+		return fmt.Errorf("nil ent client")
+	}
+	if cfg == nil {
+		return fmt.Errorf("nil config")
+	}
+	existing, err := client.SecuritySecret.Query().Where(securitysecret.KeyEQ(securitySecretKeyJWT)).Only(ctx)
+	if err != nil {
+		if isSecretNotFoundError(err) {
+			return fmt.Errorf("persisted secret %q not found; start the server first to initialize secrets", securitySecretKeyJWT)
+		}
+		return fmt.Errorf("read persisted jwt secret: %w", err)
+	}
+	value := strings.TrimSpace(existing.Value)
+	if len([]byte(value)) < 32 {
+		return fmt.Errorf("stored secret %q must be at least 32 bytes", securitySecretKeyJWT)
+	}
+	configured := strings.TrimSpace(cfg.Auth.JWT.Secret)
+	if configured != "" && configured != value {
+		logging.LegacyPrintf("bootstrap.security_secret", "%s", "Warning: configured JWT secret mismatches persisted value; using persisted secret for cross-instance consistency.")
+	}
+	cfg.Auth.JWT.Secret = value
+	return nil
+}
+
 // ensureBootstrapSecrets resolves independent JWT and OAuth signing keys into
 // cfg. Nil client or cfg returns an error, and cfg.JWT.Secret is trimmed
 // before lookup or persistence, so a later failure can leave that trimmed

@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"context"
 	"database/sql"
 	"testing"
 	"time"
@@ -104,4 +105,14 @@ func TestApplyDBPoolSettings(t *testing.T) {
 	applyDBPoolSettings(db, cfg)
 	stats := db.Stats()
 	require.Equal(t, 40, stats.MaxOpenConnections)
+}
+
+// TestOpenDatabaseReadOnlyInitRejectsInvalidInputs verifies nil config and
+// invalid timezone fail before attempting database connectivity.
+func TestOpenDatabaseReadOnlyInitRejectsInvalidInputs(t *testing.T) {
+	_, _, err := OpenDatabaseReadOnlyInit(context.Background(), nil)
+	require.ErrorContains(t, err, "nil config")
+
+	_, _, err = OpenDatabaseReadOnlyInit(context.Background(), &config.Config{Timezone: "Invalid/Zone"})
+	require.Error(t, err)
 }

@@ -1439,7 +1439,7 @@ func newAuthSettingsFixture(repo settingscore.Repository, cfg *config.Config) *a
 	return &authSettingsFixture{
 		RuntimeSettings: identity.NewRuntimeSettings(repo),
 		GrantSettings:   identity.NewGrantSettings(repo, grants),
-		OAuthSettings:   identity.NewOAuthSettings(repo, defaults, identityprovider.ResolveSettingsOIDCMetadata),
+		OAuthSettings:   identity.NewOAuthSettings(repo, defaults, identityprovider.NewSettingsOIDCMetadataResolver(false, true)),
 		DisplaySettings: site.NewDisplaySettings(repo, nil),
 		promotion:       promotion.NewRuntimeSettings(repo),
 	}

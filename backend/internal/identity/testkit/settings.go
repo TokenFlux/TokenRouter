@@ -52,7 +52,7 @@ func Settings(repo settings.Repository, cfg *config.Config) *SettingsReaders {
 		BackendMode:     admission.NewBackendMode(repo, nil),
 		RuntimeSettings: identity.NewRuntimeSettings(repo),
 		GrantSettings:   identity.NewGrantSettings(repo, grants),
-		OAuthSettings:   identity.NewOAuthSettings(repo, defaults, identityprovider.ResolveSettingsOIDCMetadata),
+		OAuthSettings:   identity.NewOAuthSettings(repo, defaults, identityprovider.NewSettingsOIDCMetadataResolver(false, true)),
 		DisplaySettings: site.NewDisplaySettings(repo, func() string {
 			if cfg == nil {
 				return ""

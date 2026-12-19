@@ -32,14 +32,6 @@ func NewSettingsOIDCMetadataResolver(validateResolvedIP, allowPrivateHosts bool)
 	}
 }
 
-// ResolveSettingsOIDCMetadata fetches and decodes endpoints from a trimmed,
-// nonempty discovery URL using a fifteen-second request budget. Non-success HTTP
-// responses and malformed JSON fail; the identity settings reader validates the
-// returned endpoint values.
-func ResolveSettingsOIDCMetadata(ctx context.Context, discoveryURL string) (*identity.OAuthProviderMetadata, error) {
-	return resolveSettingsOIDCMetadataWithPolicy(ctx, discoveryURL, false, true)
-}
-
 // resolveSettingsOIDCMetadataWithPolicy executes the discovery GET through the
 // shared HTTP client pool configured with the supplied DNS validation flags.
 func resolveSettingsOIDCMetadataWithPolicy(ctx context.Context, discoveryURL string, validateResolvedIP, allowPrivateHosts bool) (*identity.OAuthProviderMetadata, error) {
