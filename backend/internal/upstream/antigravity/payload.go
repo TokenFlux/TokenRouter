@@ -1,19 +1,18 @@
 package antigravity
 
 import (
-	"bytes"
 	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
 
 	"github.com/google/uuid"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	googlewire "github.com/TokenFlux/TokenRouter/internal/protocol/google"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
 // payload.go prepares Antigravity request envelopes, identity instructions,
@@ -139,112 +138,42 @@ func InjectIdentityPatchToGeminiRequest(body []byte) ([]byte, error) {
 // "You are Antigravity" marker return body unchanged, while non-object inputs
 // or malformed JSON return a parse error.
 func InjectIdentityPatchToGeminiRequestWithPrompt(body []byte, customPrompt string) ([]byte, error) {
-	// rawObjectMember preserves exact JSON member order and borrowed raw value bytes during patching.
-	type rawObjectMember struct {
-		name  string // decoded object member key
-		value []byte // validated raw JSON member slice
-	}
 	// textPartPayload encodes a single Gemini text part inside systemInstruction.parts.
 	type textPartPayload struct {
 		Text string `json:"text"` // injected identity instruction text
 	}
 
-	readObjectMembers := func(raw []byte) ([]rawObjectMember, bool) {
-		dec := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowInvalidUTF8(true))
-		tok, err := dec.ReadToken()
-		if err != nil || tok.Kind() != '{' {
-			return nil, false
-		}
-		var members []rawObjectMember
-		for dec.PeekKind() != '}' {
-			kTok, kErr := dec.ReadToken()
-			if kErr != nil {
-				return nil, false
-			}
-			keyName := kTok.String()
-			vStart := int(dec.InputOffset())
-			if vErr := dec.SkipValue(); vErr != nil {
-				return nil, false
-			}
-			vEnd := int(dec.InputOffset())
-			span := bytes.TrimSpace(raw[vStart:vEnd])
-			if len(span) > 0 && span[0] == ':' {
-				span = bytes.TrimSpace(span[1:])
-			}
-			members = append(members, rawObjectMember{
-				name:  keyName,
-				value: span,
-			})
-		}
-		if _, err := dec.ReadToken(); err != nil {
-			return nil, false
-		}
-		if _, err := dec.ReadToken(); err != io.EOF {
-			return nil, false
-		}
-		return members, true
-	}
-
-	topMembers, ok := readObjectMembers(body)
-	if !ok {
+	topMembers, err := wirejson.ParseOrderedObject(body)
+	if err != nil {
 		return nil, fmt.Errorf("parse Gemini request: invalid JSON object")
 	}
 
-	sysIdx := -1
-	for i, m := range topMembers {
-		if m.name == "systemInstruction" {
-			sysIdx = i
-		}
-	}
-
-	var sysMembers []rawObjectMember
-	var existingParts [][]byte
+	sysIdx := topMembers.IndexLast("systemInstruction")
+	var sysMembers wirejson.OrderedObject
+	var existingParts []jsontext.Value
 	hasSysObject := false
 	partsIdx := -1
 	if sysIdx >= 0 {
-		if parsedSys, sysOK := readObjectMembers(topMembers[sysIdx].value); sysOK {
+		if parsedSys, sysErr := wirejson.ParseOrderedObject(topMembers[sysIdx].Value); sysErr == nil {
 			hasSysObject = true
 			sysMembers = parsedSys
-			for i, sm := range sysMembers {
-				if sm.name == "parts" {
-					partsIdx = i
-				}
-			}
+			partsIdx = sysMembers.IndexLast("parts")
 			if partsIdx >= 0 {
-				partsRaw := sysMembers[partsIdx].value
-				pDec := jsontext.NewDecoder(bytes.NewReader(partsRaw), jsontext.AllowInvalidUTF8(true))
-				if pTok, pErr := pDec.ReadToken(); pErr == nil && pTok.Kind() == '[' {
-					var elems [][]byte
-					validArr := true
-					for pDec.PeekKind() != ']' {
-						eStart := int(pDec.InputOffset())
-						if eErr := pDec.SkipValue(); eErr != nil {
-							validArr = false
-							break
-						}
-						eEnd := int(pDec.InputOffset())
-						elemSlice := bytes.TrimSpace(partsRaw[eStart:eEnd])
-						if len(elemSlice) > 0 && elemSlice[0] == ',' {
-							elemSlice = bytes.TrimSpace(elemSlice[1:])
-						}
-						if partMembers, pOK := readObjectMembers(elemSlice); pOK {
+				if elems, arrErr := wirejson.ParseRawArray(sysMembers[partsIdx].Value); arrErr == nil {
+					for _, elem := range elems {
+						if partMembers, pErr := wirejson.ParseOrderedObject(elem); pErr == nil {
 							for _, pm := range partMembers {
-								if pm.name == "text" {
+								if pm.Name == "text" {
 									var txt string
-									if jsonv2.Unmarshal(pm.value, &txt, jsontext.AllowInvalidUTF8(true)) == nil &&
+									if jsonv2.Unmarshal(pm.Value, &txt, jsontext.AllowInvalidUTF8(true)) == nil &&
 										strings.Contains(txt, "You are Antigravity") {
 										return body, nil
 									}
 								}
 							}
 						}
-						elems = append(elems, elemSlice)
 					}
-					if validArr {
-						if _, endErr := pDec.ReadToken(); endErr == nil {
-							existingParts = elems
-						}
-					}
+					existingParts = elems
 				}
 			}
 		}
@@ -259,53 +188,33 @@ func InjectIdentityPatchToGeminiRequestWithPrompt(body []byte, customPrompt stri
 		return nil, fmt.Errorf("marshal identity patch part: %w", err)
 	}
 
-	newPartsValue := make([]byte, 0, len(newPartBytes)+64)
-	newPartsValue = append(newPartsValue, '[')
-	newPartsValue = append(newPartsValue, newPartBytes...)
-	for _, ep := range existingParts {
-		newPartsValue = append(newPartsValue, ',')
-		newPartsValue = append(newPartsValue, ep...)
-	}
-	newPartsValue = append(newPartsValue, ']')
-
-	encodeObject := func(members []rawObjectMember, sizeHint int) ([]byte, error) {
-		out := make([]byte, 0, max(sizeHint, 2))
-		out = append(out, '{')
-		for i, m := range members {
-			if i > 0 {
-				out = append(out, ',')
-			}
-			keyBytes, kErr := jsonv2.Marshal(m.name, jsontext.AllowInvalidUTF8(true))
-			if kErr != nil {
-				return nil, kErr
-			}
-			out = append(out, keyBytes...)
-			out = append(out, ':')
-			out = append(out, m.value...)
-		}
-		out = append(out, '}')
-		return out, nil
+	allParts := make([]jsontext.Value, 0, 1+len(existingParts))
+	allParts = append(allParts, jsontext.Value(newPartBytes))
+	allParts = append(allParts, existingParts...)
+	newPartsValue, err := wirejson.EncodeRawArray(allParts)
+	if err != nil {
+		return nil, err
 	}
 
 	if hasSysObject {
 		if partsIdx >= 0 {
-			sysMembers[partsIdx].value = newPartsValue
+			sysMembers[partsIdx].Value = newPartsValue
 		} else {
-			sysMembers = append(sysMembers, rawObjectMember{name: "parts", value: newPartsValue})
+			sysMembers = append(sysMembers, wirejson.Member{Name: "parts", Value: newPartsValue})
 		}
 	} else {
-		sysMembers = []rawObjectMember{{name: "parts", value: newPartsValue}}
+		sysMembers = wirejson.OrderedObject{{Name: "parts", Value: newPartsValue}}
 	}
-	sysBytes, err := encodeObject(sysMembers, len(newPartsValue)+32)
+	sysBytes, err := sysMembers.Encode()
 	if err != nil {
 		return nil, err
 	}
 	if sysIdx >= 0 {
-		topMembers[sysIdx].value = sysBytes
+		topMembers[sysIdx].Value = sysBytes
 	} else {
-		topMembers = append(topMembers, rawObjectMember{name: "systemInstruction", value: sysBytes})
+		topMembers = append(topMembers, wirejson.Member{Name: "systemInstruction", Value: sysBytes})
 	}
-	return encodeObject(topMembers, len(body)+len(newPartBytes)+64)
+	return topMembers.Encode()
 }
 
 // WrapV1InternalRequest adds project/model routing and a fresh agent ID around

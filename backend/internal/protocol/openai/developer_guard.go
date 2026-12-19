@@ -4,8 +4,9 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
-	"io"
 	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
 // developer_guard.go inserts leading developer guard messages into raw
@@ -20,13 +21,6 @@ import (
 // ResponsesInputItem round trips would discard or coerce. Duplicate injection
 // is prevented by checking raw and decoded string tokens against caller-supplied
 // guard markers before mutating the input array.
-
-// rawResponsesObjectMember holds one top-level JSON object member's decoded
-// name and raw value slice for lossless reassembly.
-type rawResponsesObjectMember struct {
-	name  string         // decoded member name for key lookup and emission
-	value jsontext.Value // original raw JSON member value bytes
-}
 
 // responsesGuardItemHeader captures the string discriminators and raw content
 // bytes needed to detect leading developer messages and existing guard markers.
@@ -65,13 +59,17 @@ func InsertResponsesLeadingDeveloperGuardBytes(body []byte, guardText string, ma
 		return body, false
 	}
 
-	members, inputIdx, ok := readResponsesTopLevelMembers(body)
-	if !ok || inputIdx < 0 {
+	members, err := wirejson.ParseOrderedObject(body)
+	if err != nil {
+		return body, false
+	}
+	inputIdx := members.IndexLast("input")
+	if inputIdx < 0 {
 		return body, false
 	}
 
-	items, ok := readResponsesRawJSONArray(members[inputIdx].value)
-	if !ok || len(items) == 0 {
+	items, err := wirejson.ParseRawArray(members[inputIdx].Value)
+	if err != nil || len(items) == 0 {
 		return body, false
 	}
 
@@ -114,83 +112,20 @@ func InsertResponsesLeadingDeveloperGuardBytes(body []byte, guardText string, ma
 	nextItems = append(nextItems, jsontext.Value(guardRaw))
 	nextItems = append(nextItems, items[insertAt:]...)
 
-	encodedInput, err := encodeResponsesRawJSONArray(nextItems)
+	encodedInput, err := wirejson.EncodeRawArray(nextItems)
 	if err != nil {
 		// Preserve the untouched input document if array assembly fails so the
 		// caller can still forward the unguarded request safely.
 		return body, false
 	}
-	members[inputIdx].value = encodedInput
-	updated, err := encodeResponsesTopLevelMembers(members)
+	members[inputIdx].Value = encodedInput
+	updated, err := members.Encode()
 	if err != nil {
 		// Return the original byte slice if top-level object re-encoding fails so
 		// downstream stages never observe a half-written payload.
 		return body, false
 	}
 	return updated, true
-}
-
-// readResponsesTopLevelMembers parses a root JSON object into ordered raw
-// members and records the last top-level input member index when present.
-// Non-object payloads, syntax errors, or trailing tokens after the root object
-// return nil, -1, and false.
-func readResponsesTopLevelMembers(body []byte) ([]rawResponsesObjectMember, int, bool) {
-	dec := jsontext.NewDecoder(bytes.NewReader(body), jsontext.AllowInvalidUTF8(true))
-	tok, err := dec.ReadToken()
-	if err != nil || tok.Kind() != '{' {
-		return nil, -1, false
-	}
-
-	var members []rawResponsesObjectMember
-	inputIdx := -1
-	for dec.PeekKind() != '}' {
-		nameTok, err := dec.ReadToken()
-		if err != nil || nameTok.Kind() != '"' {
-			return nil, -1, false
-		}
-		name := nameTok.String()
-		val, err := dec.ReadValue()
-		if err != nil {
-			return nil, -1, false
-		}
-		if name == "input" {
-			inputIdx = len(members)
-		}
-		members = append(members, rawResponsesObjectMember{
-			name:  name,
-			value: bytes.Clone(val),
-		})
-	}
-	if _, err := dec.ReadToken(); err != nil {
-		return nil, -1, false
-	}
-	if _, err := dec.ReadToken(); err != io.EOF {
-		return nil, -1, false
-	}
-	return members, inputIdx, true
-}
-
-// readResponsesRawJSONArray splits a raw JSON array value into independent
-// cloned element slices while permitting invalid UTF-8 bytes. Non-array JSON
-// values or malformed elements return nil and false.
-func readResponsesRawJSONArray(raw jsontext.Value) ([]jsontext.Value, bool) {
-	dec := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowInvalidUTF8(true))
-	tok, err := dec.ReadToken()
-	if err != nil || tok.Kind() != '[' {
-		return nil, false
-	}
-	var items []jsontext.Value
-	for dec.PeekKind() != ']' {
-		val, err := dec.ReadValue()
-		if err != nil {
-			return nil, false
-		}
-		items = append(items, bytes.Clone(val))
-	}
-	if _, err := dec.ReadToken(); err != nil {
-		return nil, false
-	}
-	return items, true
 }
 
 // inspectResponsesGuardItem reads top-level type, role, and cloned raw content
@@ -246,47 +181,4 @@ func rawContentContainsNeedle(rawContent jsontext.Value, needle string) bool {
 			return true
 		}
 	}
-}
-
-// encodeResponsesRawJSONArray writes cloned raw JSON element values into a
-// compact JSON array while preserving invalid UTF-8 sequences. Write errors
-// return nil alongside the failing jsontext error.
-func encodeResponsesRawJSONArray(items []jsontext.Value) (jsontext.Value, error) {
-	var buf bytes.Buffer
-	enc := jsontext.NewEncoder(&buf, jsontext.AllowInvalidUTF8(true))
-	if err := enc.WriteToken(jsontext.BeginArray); err != nil {
-		return nil, err
-	}
-	for _, item := range items {
-		if err := enc.WriteValue(item); err != nil {
-			return nil, err
-		}
-	}
-	if err := enc.WriteToken(jsontext.EndArray); err != nil {
-		return nil, err
-	}
-	return bytes.TrimRight(buf.Bytes(), "\n"), nil
-}
-
-// encodeResponsesTopLevelMembers writes ordered raw JSON object members into
-// compact root object bytes without re-decoding member values. Write errors
-// return nil alongside the failing jsontext error.
-func encodeResponsesTopLevelMembers(members []rawResponsesObjectMember) ([]byte, error) {
-	var buf bytes.Buffer
-	enc := jsontext.NewEncoder(&buf, jsontext.AllowInvalidUTF8(true))
-	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
-		return nil, err
-	}
-	for _, m := range members {
-		if err := enc.WriteToken(jsontext.String(m.name)); err != nil {
-			return nil, err
-		}
-		if err := enc.WriteValue(m.value); err != nil {
-			return nil, err
-		}
-	}
-	if err := enc.WriteToken(jsontext.EndObject); err != nil {
-		return nil, err
-	}
-	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }

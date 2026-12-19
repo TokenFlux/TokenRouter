@@ -412,7 +412,7 @@ internal/protocol/openai internal/protocol/qoder internal/protocol/sse internal/
 internal/upstream/internal/responsebody internal/upstream/qoder/...`, Tests: "internal/protocol/testkit"},
 		"internal/upstream/usageprovider": {Production: `internal/protocol/wirejson internal/upstream/internal/usageclient internal/upstream/usagecontract
 internal/upstream/usageprovider/... internal/upstream/usageview`, Tests: "internal/infra/httpclient/..."},
-		"internal/upstream/vertex": {Production: `internal/infra/httpclient/... internal/protocol/anthropic internal/protocol/google
+		"internal/upstream/vertex": {Production: `internal/infra/httpclient/... internal/protocol/anthropic internal/protocol/google internal/protocol/wirejson
 internal/upstream/internal/googleauth internal/upstream/vertex/...`, Tests: "internal/infra/telemetry/..."},
 		"internal/upstream/zhipu": {Production: `internal/upstream/internal/usageclient internal/upstream/usagecontract internal/upstream/usageview
 internal/upstream/zhipu/...`, Tests: ""},

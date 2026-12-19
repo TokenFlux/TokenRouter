@@ -11,6 +11,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
 // exchange.go coordinates one client-to-upstream protocol conversion attempt,
@@ -693,7 +694,7 @@ func isResponsesShapedChatBody(body []byte) bool {
 // JSON objects fall back to returning clientBody untouched so DecodeRequest
 // surfaces its standard syntax or duplicate-key error.
 func extractAndStripCursorChatControls(clientBody []byte) ([]byte, cursorChatControls, error) {
-	members, err := parseOrderedObject(clientBody)
+	members, err := wirejson.ParseOrderedObject(clientBody)
 	if err != nil {
 		return clientBody, cursorChatControls{}, nil
 	}
@@ -701,27 +702,27 @@ func extractAndStripCursorChatControls(clientBody []byte) ([]byte, cursorChatCon
 	var out cursorChatControls
 	changed := false
 
-	if rawSO, ok := findRawMember(members, "stream_options"); ok {
+	if rawSO, ok := members.Find("stream_options"); ok {
 		trimmedSO := bytes.TrimSpace(rawSO)
 		switch {
 		case bytes.Equal(trimmedSO, []byte("null")):
-			members = deleteRawMember(members, "stream_options")
+			members = members.Delete("stream_options")
 			changed = true
 		case len(trimmedSO) > 0 && trimmedSO[0] == '{':
-			if soMembers, soErr := parseOrderedObject(trimmedSO); soErr == nil {
+			if soMembers, soErr := wirejson.ParseOrderedObject(trimmedSO); soErr == nil {
 				if inc := readMemberBoolPtr(soMembers, "include_usage"); inc != nil {
 					out.includeUsage = inc
 				}
-				if _, hasInc := findRawMember(soMembers, "include_usage"); hasInc {
-					soMembers = deleteRawMember(soMembers, "include_usage")
+				if _, hasInc := soMembers.Find("include_usage"); hasInc {
+					soMembers = soMembers.Delete("include_usage")
 					if len(soMembers) == 0 {
-						members = deleteRawMember(members, "stream_options")
+						members = members.Delete("stream_options")
 					} else {
-						rebuiltSO, encErr := encodeOrderedObject(soMembers)
+						rebuiltSO, encErr := soMembers.Encode()
 						if encErr != nil {
 							return nil, cursorChatControls{}, encErr
 						}
-						members = setRawMember(members, "stream_options", rebuiltSO)
+						members = members.Set("stream_options", rebuiltSO)
 					}
 					changed = true
 				}
@@ -729,11 +730,11 @@ func extractAndStripCursorChatControls(clientBody []byte) ([]byte, cursorChatCon
 		}
 	}
 
-	if rawEff, ok := findRawMember(members, "reasoning_effort"); ok {
+	if rawEff, ok := members.Find("reasoning_effort"); ok {
 		trimmedEff := bytes.TrimSpace(rawEff)
 		switch {
 		case bytes.Equal(trimmedEff, []byte("null")):
-			members = deleteRawMember(members, "reasoning_effort")
+			members = members.Delete("reasoning_effort")
 			changed = true
 		case len(trimmedEff) > 0 && trimmedEff[0] == '"':
 			var effStr string
@@ -745,25 +746,25 @@ func extractAndStripCursorChatControls(clientBody []byte) ([]byte, cursorChatCon
 				effStr = norm
 			}
 			out.reasoningEffort = effStr
-			members = deleteRawMember(members, "reasoning_effort")
+			members = members.Delete("reasoning_effort")
 			changed = true
 		}
 	}
 
-	if rawStop, ok := findRawMember(members, "stop"); ok {
+	if rawStop, ok := members.Find("stop"); ok {
 		stops, stopErr := parseCursorChatStop(rawStop)
 		if stopErr != nil {
 			return nil, cursorChatControls{}, stopErr
 		}
 		out.stop = stops
-		members = deleteRawMember(members, "stop")
+		members = members.Delete("stop")
 		changed = true
 	}
 
 	if !changed {
 		return clientBody, out, nil
 	}
-	rebuilt, err := encodeOrderedObject(members)
+	rebuilt, err := members.Encode()
 	if err != nil {
 		return nil, cursorChatControls{}, err
 	}

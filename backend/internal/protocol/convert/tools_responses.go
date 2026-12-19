@@ -12,6 +12,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
 // tools_responses.go implements same-protocol OpenAI Responses client-tool
@@ -67,7 +68,7 @@ func AdaptResponsesTools(
 		return clientBody, inherited.Clone(), nil, nil
 	}
 
-	root, err := parseOrderedObject(clientBody)
+	root, err := wirejson.ParseOrderedObject(clientBody)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("adapt responses tools: %w", err)
 	}
@@ -96,15 +97,15 @@ func AdaptResponsesTools(
 	}
 
 	if nestedScope {
-		encNested, err := encodeOrderedObject(rebuiltScope)
+		encNested, err := rebuiltScope.Encode()
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		root = setRawMember(root, "response", encNested)
+		root = root.Set("response", encNested)
 	} else {
 		root = rebuiltScope
 	}
-	outBytes, err := encodeOrderedObject(root)
+	outBytes, err := root.Encode()
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -131,7 +132,7 @@ func RestoreResponsesTools(upstreamBody []byte, tools *ToolMap) ([]byte, error) 
 	if len(bytes.TrimSpace(upstreamBody)) == 0 || !tools.HasRestorations() {
 		return upstreamBody, nil
 	}
-	root, err := parseOrderedObject(upstreamBody)
+	root, err := wirejson.ParseOrderedObject(upstreamBody)
 	if err != nil {
 		return nil, fmt.Errorf("restore responses tools: %w", err)
 	}
@@ -142,7 +143,7 @@ func RestoreResponsesTools(upstreamBody []byte, tools *ToolMap) ([]byte, error) 
 	if !changed {
 		return upstreamBody, nil
 	}
-	out, err := encodeOrderedObject(restored)
+	out, err := restored.Encode()
 	if err != nil {
 		return nil, err
 	}
@@ -153,8 +154,8 @@ func RestoreResponsesTools(upstreamBody []byte, tools *ToolMap) ([]byte, error) 
 // (skip=true), a nested WS response.create envelope (nested=true), or a
 // top-level Responses request object. Top-level tools, input, or tool_choice
 // fields take precedence so unrelated root response fields never shadow HTTP payloads.
-func selectResponsesAdaptationScope(root []rawMember) ([]rawMember, bool, bool, error) {
-	if rawType, hasType := findRawMember(root, "type"); hasType {
+func selectResponsesAdaptationScope(root wirejson.OrderedObject) (wirejson.OrderedObject, bool, bool, error) {
+	if rawType, hasType := root.Find("type"); hasType {
 		var frameType string
 		if err := unmarshalPermissive(rawType, &frameType); err == nil {
 			trimmed := strings.TrimSpace(frameType)
@@ -163,14 +164,14 @@ func selectResponsesAdaptationScope(root []rawMember) ([]rawMember, bool, bool, 
 			}
 		}
 	}
-	_, hasTools := findRawMember(root, "tools")
-	_, hasInput := findRawMember(root, "input")
-	_, hasToolChoice := findRawMember(root, "tool_choice")
+	_, hasTools := root.Find("tools")
+	_, hasInput := root.Find("input")
+	_, hasToolChoice := root.Find("tool_choice")
 	// Enter a nested response object only when root omits all request tool and
 	// input fields, matching nested WebSocket response.create envelopes safely.
 	if !hasTools && !hasInput && !hasToolChoice {
-		if rawResp, hasResp := findRawMember(root, "response"); hasResp && rawResp.Kind() == '{' {
-			nested, err := parseOrderedObject(rawResp)
+		if rawResp, hasResp := root.Find("response"); hasResp && rawResp.Kind() == '{' {
+			nested, err := wirejson.ParseOrderedObject(rawResp)
 			if err != nil {
 				return nil, false, false, err
 			}
@@ -191,24 +192,24 @@ func selectResponsesAdaptationScope(root []rawMember) ([]rawMember, bool, bool, 
 // session restorations while consulting non-conflicting inherited mappings to
 // lower historical calls in input[].
 func adaptResponsesScopeMembers(
-	scope []rawMember,
+	scope wirejson.OrderedObject,
 	dialect Dialect,
 	needCustom, needNamespace, needSearch bool,
 	inherited *ToolMap,
-) ([]rawMember, *ToolMap, []ir.Loss, bool, error) {
+) (wirejson.OrderedObject, *ToolMap, []ir.Loss, bool, error) {
 	maxBytes := dialect.ToolNameMaxBytes
 	if maxBytes <= 0 {
 		maxBytes = defaultOpenAIToolNameMaxBytes
 	}
 
-	rawToolsVal, toolsPresent := findRawMember(scope, "tools")
+	rawToolsVal, toolsPresent := scope.Find("tools")
 	var toolElems []jsontext.Value
 	toolsReset := false
 	injectedFromInherited := false
 
 	if toolsPresent {
 		if rawToolsVal.Kind() == '[' {
-			parsed, err := parseRawArray(rawToolsVal)
+			parsed, err := wirejson.ParseRawArray(rawToolsVal)
 			if err != nil {
 				return nil, nil, nil, false, err
 			}
@@ -232,10 +233,10 @@ func adaptResponsesScopeMembers(
 	var origInputIndices []int
 	hasInputItems := false
 	singleObjectInput := false
-	if rawInputVal, ok := findRawMember(scope, "input"); ok {
+	if rawInputVal, ok := scope.Find("input"); ok {
 		switch rawInputVal.Kind() {
 		case '[':
-			parsed, err := parseRawArray(rawInputVal)
+			parsed, err := wirejson.ParseRawArray(rawInputVal)
 			if err != nil {
 				return nil, nil, nil, false, err
 			}
@@ -266,13 +267,13 @@ func adaptResponsesScopeMembers(
 		filteredIndices := make([]int, 0, len(inputElems))
 		for i, item := range inputElems {
 			if item.Kind() == '{' {
-				if m, err := parseOrderedObject(item); err == nil {
-					if typ, _ := readMemberString(m, "type"); strings.TrimSpace(typ) == "additional_tools" {
-						addToolsRaw, ok := findRawMember(m, "tools")
+				if m, err := wirejson.ParseOrderedObject(item); err == nil {
+					if typ, _ := m.String("type"); strings.TrimSpace(typ) == "additional_tools" {
+						addToolsRaw, ok := m.Find("tools")
 						if !ok || addToolsRaw.Kind() != '[' {
 							return nil, nil, nil, false, fmt.Errorf("additional_tools tools must be an array")
 						}
-						addElems, err := parseRawArray(addToolsRaw)
+						addElems, err := wirejson.ParseRawArray(addToolsRaw)
 						if err != nil {
 							return nil, nil, nil, false, err
 						}
@@ -314,7 +315,7 @@ func adaptResponsesScopeMembers(
 			return nil, nil, nil, false, err
 		}
 		if liftedAdditionalTools && !toolsReset {
-			scope = setRawMember(scope, "tools", jsontext.Value("[]"))
+			scope = scope.Set("tools", jsontext.Value("[]"))
 			changed = true
 		}
 		if hasInputItems {
@@ -414,11 +415,11 @@ func adaptResponsesScopeMembers(
 		return nil, nil, nil, false, err
 	}
 	if toolsRewritten || injectedFromInherited || liftedAdditionalTools {
-		encTools, err := encodeRawArray(rebuiltTools)
+		encTools, err := wirejson.EncodeRawArray(rebuiltTools)
 		if err != nil {
 			return nil, nil, nil, false, err
 		}
-		scope = setRawMember(scope, "tools", encTools)
+		scope = scope.Set("tools", encTools)
 		changed = true
 	}
 
@@ -551,10 +552,10 @@ func appendInheritedAdditionalTools(base, added []jsontext.Value) []jsontext.Val
 			out = append(out, el)
 			continue
 		}
-		if m, mErr := parseOrderedObject(el); mErr == nil {
-			if encArr, aErr := encodeRawArray(keptChildren); aErr == nil {
-				m = setRawMember(m, topEntries[0].childKey, encArr)
-				if rebuiltEl, rErr := encodeOrderedObject(m); rErr == nil {
+		if m, mErr := wirejson.ParseOrderedObject(el); mErr == nil {
+			if encArr, aErr := wirejson.EncodeRawArray(keptChildren); aErr == nil {
+				m = m.Set(topEntries[0].childKey, encArr)
+				if rebuiltEl, rErr := m.Encode(); rErr == nil {
 					out = append(out, rebuiltEl)
 					continue
 				}
@@ -604,18 +605,18 @@ func inheritedToolFingerprint(t ir.Tool) string {
 // single JSON object when singleObject is true with one element, or a compact
 // JSON array otherwise. Any encoding failure returns a non-nil error.
 func writeRebuiltInputOnScope(
-	scope []rawMember,
+	scope wirejson.OrderedObject,
 	rebuiltIn []jsontext.Value,
 	singleObject bool,
-) ([]rawMember, error) {
+) (wirejson.OrderedObject, error) {
 	if singleObject && len(rebuiltIn) == 1 {
-		return setRawMember(scope, "input", rebuiltIn[0]), nil
+		return scope.Set("input", rebuiltIn[0]), nil
 	}
-	encIn, err := encodeRawArray(rebuiltIn)
+	encIn, err := wirejson.EncodeRawArray(rebuiltIn)
 	if err != nil {
 		return nil, err
 	}
-	return setRawMember(scope, "input", encIn), nil
+	return scope.Set("input", encIn), nil
 }
 
 // mergeInheritedForHistoryRewrite returns a detached ToolMap combining active
@@ -689,13 +690,13 @@ func rebuildClientToolsFromInherited(lowered []jsontext.Value, inherited *ToolMa
 			out = append(out, jsontext.Value(bytes.Clone(raw)))
 			continue
 		}
-		m, err := parseOrderedObject(raw)
+		m, err := wirejson.ParseOrderedObject(raw)
 		if err != nil {
 			return nil, err
 		}
-		typ, _ := readMemberString(m, "type")
+		typ, _ := m.String("type")
 		typ = strings.TrimSpace(typ)
-		name, _ := readMemberString(m, "name")
+		name, _ := m.String("name")
 		name = strings.TrimSpace(name)
 
 		if typ == "namespace" {
@@ -709,11 +710,11 @@ func rebuildClientToolsFromInherited(lowered []jsontext.Value, inherited *ToolMa
 
 		switch {
 		case inherited.IsToolSearchProxy(name):
-			tsMembers := []rawMember{{name: "type", value: mustMarshalString("tool_search")}}
-			if rawDesc, hasDesc := findRawMember(m, "description"); hasDesc {
-				tsMembers = append(tsMembers, rawMember{name: "description", value: rawDesc})
+			tsMembers := wirejson.OrderedObject{{Name: "type", Value: wirejson.MarshalString("tool_search")}}
+			if rawDesc, hasDesc := m.Find("description"); hasDesc {
+				tsMembers = append(tsMembers, wirejson.Member{Name: "description", Value: rawDesc})
 			}
-			ts, err := encodeOrderedObject(tsMembers)
+			ts, err := tsMembers.Encode()
 			if err != nil {
 				return nil, err
 			}
@@ -721,12 +722,12 @@ func rebuildClientToolsFromInherited(lowered []jsontext.Value, inherited *ToolMa
 
 		case inherited.IsCustomTool(name):
 			orig, _ := inherited.LookupCustomTool(name)
-			m = setStringMember(m, "type", "custom")
+			m = m.SetString("type", "custom")
 			if orig.Name != "" {
-				m = setStringMember(m, "name", orig.Name)
+				m = m.SetString("name", orig.Name)
 			}
-			m = deleteRawMember(m, "parameters")
-			childEnc, err := encodeOrderedObject(m)
+			m = m.Delete("parameters")
+			childEnc, err := m.Encode()
 			if err != nil {
 				return nil, err
 			}
@@ -734,15 +735,15 @@ func rebuildClientToolsFromInherited(lowered []jsontext.Value, inherited *ToolMa
 				out = append(out, childEnc)
 				continue
 			}
-			childArr, err := encodeRawArray([]jsontext.Value{childEnc})
+			childArr, err := wirejson.EncodeRawArray([]jsontext.Value{childEnc})
 			if err != nil {
 				return nil, err
 			}
-			nsObj, err := encodeOrderedObject([]rawMember{
-				{name: "type", value: mustMarshalString("namespace")},
-				{name: "name", value: mustMarshalString(orig.Namespace)},
-				{name: "tools", value: childArr},
-			})
+			nsObj, err := wirejson.OrderedObject{
+				{Name: "type", Value: wirejson.MarshalString("namespace")},
+				{Name: "name", Value: wirejson.MarshalString(orig.Namespace)},
+				{Name: "tools", Value: childArr},
+			}.Encode()
 			if err != nil {
 				return nil, err
 			}
@@ -750,21 +751,21 @@ func rebuildClientToolsFromInherited(lowered []jsontext.Value, inherited *ToolMa
 
 		case inherited.NamespaceTools[name].Namespace != "" && !inherited.FunctionTools[name]:
 			ident := inherited.NamespaceTools[name]
-			m = setStringMember(m, "type", "function")
-			m = setStringMember(m, "name", ident.Name)
-			childEnc, err := encodeOrderedObject(m)
+			m = m.SetString("type", "function")
+			m = m.SetString("name", ident.Name)
+			childEnc, err := m.Encode()
 			if err != nil {
 				return nil, err
 			}
-			childArr, err := encodeRawArray([]jsontext.Value{childEnc})
+			childArr, err := wirejson.EncodeRawArray([]jsontext.Value{childEnc})
 			if err != nil {
 				return nil, err
 			}
-			nsObj, err := encodeOrderedObject([]rawMember{
-				{name: "type", value: mustMarshalString("namespace")},
-				{name: "name", value: mustMarshalString(ident.Namespace)},
-				{name: "tools", value: childArr},
-			})
+			nsObj, err := wirejson.OrderedObject{
+				{Name: "type", Value: wirejson.MarshalString("namespace")},
+				{Name: "name", Value: wirejson.MarshalString(ident.Namespace)},
+				{Name: "tools", Value: childArr},
+			}.Encode()
 			if err != nil {
 				return nil, err
 			}
@@ -782,7 +783,7 @@ func rebuildClientToolsFromInherited(lowered []jsontext.Value, inherited *ToolMa
 // Namespaces with no lowered custom children return a detached clone of raw.
 func rebuildInheritedNamespaceEntry(
 	raw jsontext.Value,
-	m []rawMember,
+	m wirejson.OrderedObject,
 	nsName string,
 	inherited *ToolMap,
 ) (jsontext.Value, error) {
@@ -790,15 +791,15 @@ func rebuildInheritedNamespaceEntry(
 		return jsontext.Value(bytes.Clone(raw)), nil
 	}
 	childKey := "tools"
-	childrenRaw, hasTools := findRawMember(m, "tools")
+	childrenRaw, hasTools := m.Find("tools")
 	if !hasTools || childrenRaw.Kind() != '[' {
 		childKey = "children"
-		childrenRaw, _ = findRawMember(m, "children")
+		childrenRaw, _ = m.Find("children")
 	}
 	if len(childrenRaw) == 0 || childrenRaw.Kind() != '[' {
 		return jsontext.Value(bytes.Clone(raw)), nil
 	}
-	chElems, err := parseRawArray(childrenRaw)
+	chElems, err := wirejson.ParseRawArray(childrenRaw)
 	if err != nil {
 		return nil, err
 	}
@@ -809,22 +810,22 @@ func rebuildInheritedNamespaceEntry(
 			rebuiltChildren[i] = ch
 			continue
 		}
-		cm, cErr := parseOrderedObject(ch)
+		cm, cErr := wirejson.ParseOrderedObject(ch)
 		if cErr != nil {
 			return nil, cErr
 		}
-		cName, _ := readMemberString(cm, "name")
+		cName, _ := cm.String("name")
 		orig, isScopedCustom := inherited.LookupCustomCall(nsName, strings.TrimSpace(cName))
 		if !isScopedCustom {
 			rebuiltChildren[i] = ch
 			continue
 		}
-		cm = setStringMember(cm, "type", "custom")
+		cm = cm.SetString("type", "custom")
 		if orig.Name != "" {
-			cm = setStringMember(cm, "name", orig.Name)
+			cm = cm.SetString("name", orig.Name)
 		}
-		cm = deleteRawMember(cm, "parameters")
-		encCh, cErr := encodeOrderedObject(cm)
+		cm = cm.Delete("parameters")
+		encCh, cErr := cm.Encode()
 		if cErr != nil {
 			return nil, cErr
 		}
@@ -834,12 +835,12 @@ func rebuildInheritedNamespaceEntry(
 	if !anyChanged {
 		return jsontext.Value(bytes.Clone(raw)), nil
 	}
-	encArr, err := encodeRawArray(rebuiltChildren)
+	encArr, err := wirejson.EncodeRawArray(rebuiltChildren)
 	if err != nil {
 		return nil, err
 	}
-	m = setRawMember(m, childKey, encArr)
-	return encodeOrderedObject(m)
+	m = m.Set(childKey, encArr)
+	return m.Encode()
 }
 
 // parseRawResponsesToolsForLowering extracts IR Tool and Namespace slices from
@@ -865,21 +866,21 @@ func parseRawResponsesToolsForLowering(
 			})
 			continue
 		}
-		m, err := parseOrderedObject(raw)
+		m, err := wirejson.ParseOrderedObject(raw)
 		if err != nil {
 			return nil, nil, nil, nil, err
 		}
-		typ, _ := readMemberString(m, "type")
+		typ, _ := m.String("type")
 		typ = strings.TrimSpace(typ)
-		name, _ := readMemberString(m, "name")
+		name, _ := m.String("name")
 		name = strings.TrimSpace(name)
-		desc, _ := readMemberString(m, "description")
+		desc, _ := m.String("description")
 		deferPtr := readMemberBoolPtr(m, "defer_loading")
 		strictPtr := readMemberBoolPtr(m, "strict")
 
 		switch typ {
 		case "function":
-			params, _ := findRawMember(m, "parameters")
+			params, _ := m.Find("parameters")
 			origins = append(origins, rawToolOrigin{raw: raw, topIndex: topIdx})
 			tools = append(tools, ir.Tool{
 				Kind:         ir.ToolFunction,
@@ -890,7 +891,7 @@ func parseRawResponsesToolsForLowering(
 				DeferLoading: deferPtr,
 			})
 		case "custom":
-			format, _ := findRawMember(m, "format")
+			format, _ := m.Find("format")
 			origins = append(origins, rawToolOrigin{raw: raw, topIndex: topIdx})
 			tools = append(tools, ir.Tool{
 				Kind:         ir.ToolCustom,
@@ -919,16 +920,16 @@ func parseRawResponsesToolsForLowering(
 				})
 			}
 			childKey := "tools"
-			childrenRaw, hasTools := findRawMember(m, "tools")
+			childrenRaw, hasTools := m.Find("tools")
 			if !hasTools || childrenRaw.Kind() != '[' {
-				if altRaw, hasAlt := findRawMember(m, "children"); hasAlt && altRaw.Kind() == '[' {
+				if altRaw, hasAlt := m.Find("children"); hasAlt && altRaw.Kind() == '[' {
 					childKey = "children"
 					childrenRaw = altRaw
 				}
 			}
 			topEntries[topIdx].childKey = childKey
 			if len(childrenRaw) > 0 && childrenRaw.Kind() == '[' {
-				chElems, err := parseRawArray(childrenRaw)
+				chElems, err := wirejson.ParseRawArray(childrenRaw)
 				if err != nil {
 					return nil, nil, nil, nil, err
 				}
@@ -937,19 +938,19 @@ func parseRawResponsesToolsForLowering(
 					if ch.Kind() != '{' {
 						continue
 					}
-					cm, err := parseOrderedObject(ch)
+					cm, err := wirejson.ParseOrderedObject(ch)
 					if err != nil {
 						return nil, nil, nil, nil, err
 					}
-					cType, _ := readMemberString(cm, "type")
-					cName, _ := readMemberString(cm, "name")
+					cType, _ := cm.String("type")
+					cName, _ := cm.String("name")
 					cName = strings.TrimSpace(cName)
-					cDesc, _ := readMemberString(cm, "description")
+					cDesc, _ := cm.String("description")
 					cDefer := readMemberBoolPtr(cm, "defer_loading")
 					cStrict := readMemberBoolPtr(cm, "strict")
 					switch strings.TrimSpace(cType) {
 					case "function":
-						cParams, _ := findRawMember(cm, "parameters")
+						cParams, _ := cm.Find("parameters")
 						origins = append(origins, rawToolOrigin{
 							raw:           ch,
 							fromNamespace: true,
@@ -966,7 +967,7 @@ func parseRawResponsesToolsForLowering(
 							DeferLoading: cDefer,
 						})
 					case "custom":
-						cFmt, _ := findRawMember(cm, "format")
+						cFmt, _ := cm.Find("format")
 						origins = append(origins, rawToolOrigin{
 							raw:           ch,
 							fromNamespace: true,
@@ -1007,25 +1008,25 @@ func extractToolSearchMessagesFromRawInput(inputElems []jsontext.Value) []ir.Mes
 		if item.Kind() != '{' {
 			continue
 		}
-		m, err := parseOrderedObject(item)
+		m, err := wirejson.ParseOrderedObject(item)
 		if err != nil {
 			continue
 		}
-		typ, _ := readMemberString(m, "type")
+		typ, _ := m.String("type")
 		if strings.TrimSpace(typ) != "tool_search_output" {
 			continue
 		}
-		if _, hasStatus := findRawMember(m, "status"); hasStatus {
-			statusStr, ok := readMemberString(m, "status")
+		if _, hasStatus := m.Find("status"); hasStatus {
+			statusStr, ok := m.String("status")
 			if !ok || strings.TrimSpace(statusStr) != "completed" {
 				continue
 			}
 		}
-		rawDisc, ok := findRawMember(m, "tools")
+		rawDisc, ok := m.Find("tools")
 		if !ok || rawDisc.Kind() != '[' {
 			continue
 		}
-		callID, _ := readMemberString(m, "call_id")
+		callID, _ := m.String("call_id")
 		msgs = append(msgs, ir.Message{
 			Role: ir.RoleTool,
 			Parts: []ir.Part{{
@@ -1224,11 +1225,11 @@ func serializeNamespacePreservingTools(
 			delete(promotedByNS, top.nsName)
 		}
 
-		outerM, mErr := parseOrderedObject(top.raw)
+		outerM, mErr := wirejson.ParseOrderedObject(top.raw)
 		if mErr != nil {
 			return nil, false, mErr
 		}
-		_, hasOuterDefer := findRawMember(outerM, "defer_loading")
+		_, hasOuterDefer := outerM.Find("defer_loading")
 		stripOuterDefer := needStripDefer && hasOuterDefer
 		if !nsChanged[g] && !stripOuterDefer {
 			out = append(out, top.raw)
@@ -1236,7 +1237,7 @@ func serializeNamespacePreservingTools(
 		}
 
 		if nsChanged[g] {
-			encChildren, cErr := encodeRawArray(childrenSlice)
+			encChildren, cErr := wirejson.EncodeRawArray(childrenSlice)
 			if cErr != nil {
 				return nil, false, cErr
 			}
@@ -1244,12 +1245,12 @@ func serializeNamespacePreservingTools(
 			if key == "" {
 				key = "tools"
 			}
-			outerM = setRawMember(outerM, key, encChildren)
+			outerM = outerM.Set(key, encChildren)
 		}
 		if stripOuterDefer {
-			outerM = deleteRawMember(outerM, "defer_loading")
+			outerM = outerM.Delete("defer_loading")
 		}
-		encNS, encErr := encodeOrderedObject(outerM)
+		encNS, encErr := outerM.Encode()
 		if encErr != nil {
 			return nil, false, encErr
 		}
@@ -1263,15 +1264,15 @@ func serializeNamespacePreservingTools(
 		if len(rem) == 0 {
 			continue
 		}
-		encArr, err := encodeRawArray(rem)
+		encArr, err := wirejson.EncodeRawArray(rem)
 		if err != nil {
 			return nil, false, err
 		}
-		encNS, err := encodeOrderedObject([]rawMember{
-			{name: "type", value: mustMarshalString("namespace")},
-			{name: "name", value: mustMarshalString(nsName)},
-			{name: "tools", value: encArr},
-		})
+		encNS, err := wirejson.OrderedObject{
+			{Name: "type", Value: wirejson.MarshalString("namespace")},
+			{Name: "name", Value: wirejson.MarshalString(nsName)},
+			{Name: "tools", Value: encArr},
+		}.Encode()
 		if err != nil {
 			return nil, false, err
 		}
@@ -1290,10 +1291,10 @@ func renderOriginBackedTool(
 ) (jsontext.Value, bool, bool, error) {
 	if lt.Kind == ir.ToolHosted {
 		if needStripDefer && origRaw.Kind() == '{' {
-			if m, err := parseOrderedObject(origRaw); err == nil {
-				if _, hasD := findRawMember(m, "defer_loading"); hasD {
-					m = deleteRawMember(m, "defer_loading")
-					enc, encErr := encodeOrderedObject(m)
+			if m, err := wirejson.ParseOrderedObject(origRaw); err == nil {
+				if _, hasD := m.Find("defer_loading"); hasD {
+					m = m.Delete("defer_loading")
+					enc, encErr := m.Encode()
 					if encErr != nil {
 						return nil, false, false, encErr
 					}
@@ -1306,46 +1307,46 @@ func renderOriginBackedTool(
 	if origRaw.Kind() != '{' {
 		return nil, false, false, nil
 	}
-	m, err := parseOrderedObject(origRaw)
+	m, err := wirejson.ParseOrderedObject(origRaw)
 	if err != nil {
 		return nil, false, false, nil
 	}
-	origType, _ := readMemberString(m, "type")
+	origType, _ := m.String("type")
 	origType = strings.TrimSpace(origType)
-	origName, _ := readMemberString(m, "name")
+	origName, _ := m.String("name")
 	origName = strings.TrimSpace(origName)
 
 	switch {
 	case origType == "function" && lt.Kind == ir.ToolFunction:
 		itemChanged := false
 		if lt.Name != origName {
-			m = setStringMember(m, "name", lt.Name)
+			m = m.SetString("name", lt.Name)
 			itemChanged = true
 		}
 		if needStripDefer {
-			if _, hasD := findRawMember(m, "defer_loading"); hasD {
-				m = deleteRawMember(m, "defer_loading")
+			if _, hasD := m.Find("defer_loading"); hasD {
+				m = m.Delete("defer_loading")
 				itemChanged = true
 			}
 		}
 		if !itemChanged {
 			return origRaw, false, true, nil
 		}
-		enc, encErr := encodeOrderedObject(m)
+		enc, encErr := m.Encode()
 		if encErr != nil {
 			return nil, false, false, encErr
 		}
 		return enc, true, true, nil
 
 	case origType == "custom" && needCustom && lt.Kind == ir.ToolFunction:
-		m = setStringMember(m, "type", "function")
-		m = setStringMember(m, "name", lt.Name)
-		m = setRawMember(m, "parameters", jsontext.Value(customToolInputSchema))
-		m = deleteRawMember(m, "format")
+		m = m.SetString("type", "function")
+		m = m.SetString("name", lt.Name)
+		m = m.Set("parameters", jsontext.Value(customToolInputSchema))
+		m = m.Delete("format")
 		if needStripDefer {
-			m = deleteRawMember(m, "defer_loading")
+			m = m.Delete("defer_loading")
 		}
-		enc, encErr := encodeOrderedObject(m)
+		enc, encErr := m.Encode()
 		if encErr != nil {
 			return nil, false, false, encErr
 		}
@@ -1354,19 +1355,19 @@ func renderOriginBackedTool(
 	case origType == "custom" && !needCustom && lt.Kind == ir.ToolCustom:
 		itemChanged := false
 		if lt.Name != origName {
-			m = setStringMember(m, "name", lt.Name)
+			m = m.SetString("name", lt.Name)
 			itemChanged = true
 		}
 		if needStripDefer {
-			if _, hasD := findRawMember(m, "defer_loading"); hasD {
-				m = deleteRawMember(m, "defer_loading")
+			if _, hasD := m.Find("defer_loading"); hasD {
+				m = m.Delete("defer_loading")
 				itemChanged = true
 			}
 		}
 		if !itemChanged {
 			return origRaw, false, true, nil
 		}
-		enc, encErr := encodeOrderedObject(m)
+		enc, encErr := m.Encode()
 		if encErr != nil {
 			return nil, false, false, encErr
 		}
@@ -1392,69 +1393,69 @@ func marshalIRToolAsResponsesWire(t ir.Tool, maxBytes int, flattenNamespace bool
 	}
 	switch t.Kind {
 	case ir.ToolCustom:
-		members := []rawMember{
-			{name: "type", value: mustMarshalString("custom")},
-			{name: "name", value: mustMarshalString(name)},
+		members := wirejson.OrderedObject{
+			{Name: "type", Value: wirejson.MarshalString("custom")},
+			{Name: "name", Value: wirejson.MarshalString(name)},
 		}
 		if t.Description != "" {
-			members = append(members, rawMember{name: "description", value: mustMarshalString(t.Description)})
+			members = append(members, wirejson.Member{Name: "description", Value: wirejson.MarshalString(t.Description)})
 		}
 		if len(t.Format) > 0 {
-			members = append(members, rawMember{name: "format", value: t.Format})
+			members = append(members, wirejson.Member{Name: "format", Value: t.Format})
 		}
 		if t.DeferLoading != nil {
-			members = append(members, rawMember{name: "defer_loading", value: marshalBoolRaw(*t.DeferLoading)})
+			members = append(members, wirejson.Member{Name: "defer_loading", Value: marshalBoolRaw(*t.DeferLoading)})
 		}
 		members = appendSortedExtraMembers(members, t.Extra)
-		return encodeOrderedObject(members)
+		return members.Encode()
 
 	case ir.ToolClientSearch:
-		members := []rawMember{
-			{name: "type", value: mustMarshalString("tool_search")},
+		members := wirejson.OrderedObject{
+			{Name: "type", Value: wirejson.MarshalString("tool_search")},
 		}
 		if t.Description != "" {
-			members = append(members, rawMember{name: "description", value: mustMarshalString(t.Description)})
+			members = append(members, wirejson.Member{Name: "description", Value: wirejson.MarshalString(t.Description)})
 		}
 		members = appendSortedExtraMembers(members, t.Extra)
-		return encodeOrderedObject(members)
+		return members.Encode()
 
 	default:
-		members := []rawMember{
-			{name: "type", value: mustMarshalString("function")},
-			{name: "name", value: mustMarshalString(name)},
+		members := wirejson.OrderedObject{
+			{Name: "type", Value: wirejson.MarshalString("function")},
+			{Name: "name", Value: wirejson.MarshalString(name)},
 		}
 		if t.Description != "" {
-			members = append(members, rawMember{name: "description", value: mustMarshalString(t.Description)})
+			members = append(members, wirejson.Member{Name: "description", Value: wirejson.MarshalString(t.Description)})
 		}
 		if len(t.InputSchema) > 0 {
-			members = append(members, rawMember{name: "parameters", value: t.InputSchema})
+			members = append(members, wirejson.Member{Name: "parameters", Value: t.InputSchema})
 		}
 		if t.Strict != nil {
-			members = append(members, rawMember{name: "strict", value: marshalBoolRaw(*t.Strict)})
+			members = append(members, wirejson.Member{Name: "strict", Value: marshalBoolRaw(*t.Strict)})
 		}
 		if t.DeferLoading != nil {
-			members = append(members, rawMember{name: "defer_loading", value: marshalBoolRaw(*t.DeferLoading)})
+			members = append(members, wirejson.Member{Name: "defer_loading", Value: marshalBoolRaw(*t.DeferLoading)})
 		}
 		members = appendSortedExtraMembers(members, t.Extra)
-		return encodeOrderedObject(members)
+		return members.Encode()
 	}
 }
 
 // appendSortedExtraMembers appends non-colliding extension entries from extra
 // onto members in deterministic lexical key order without direct map indexing.
 // Zero Extra values or keys already present on members are skipped.
-func appendSortedExtraMembers(members []rawMember, extra ir.Extra) []rawMember {
+func appendSortedExtraMembers(members wirejson.OrderedObject, extra ir.Extra) wirejson.OrderedObject {
 	if extra.IsZero() {
 		return members
 	}
-	var pairs []rawMember
+	var pairs wirejson.OrderedObject
 	for k, v := range extra.Members {
-		if _, exists := findRawMember(members, k); !exists {
-			pairs = append(pairs, rawMember{name: k, value: v})
+		if _, exists := members.Find(k); !exists {
+			pairs = append(pairs, wirejson.Member{Name: k, Value: v})
 		}
 	}
-	slices.SortFunc(pairs, func(a, b rawMember) int {
-		return strings.Compare(a.name, b.name)
+	slices.SortFunc(pairs, func(a, b wirejson.Member) int {
+		return strings.Compare(a.Name, b.Name)
 	})
 	return append(members, pairs...)
 }
@@ -1462,7 +1463,7 @@ func appendSortedExtraMembers(members []rawMember, extra ir.Extra) []rawMember {
 // isPermissiveJSONObject reports whether trimmed is a single syntactically
 // complete JSON object under jsontext.AllowInvalidUTF8(true) and
 // jsontext.AllowDuplicateNames(true). Non-object scalars, arrays, or raw SSE
-// keepalives return false, while duplicate-key objects enter parseOrderedObject
+// keepalives return false, while duplicate-key objects enter wirejson.ParseOrderedObject
 // to surface a structured duplicate-key error.
 func isPermissiveJSONObject(trimmed []byte) bool {
 	if len(trimmed) == 0 || trimmed[0] != '{' {
@@ -1479,8 +1480,8 @@ func isPermissiveJSONObject(trimmed []byte) bool {
 // readMemberInt64 decodes a signed 64-bit integer JSON member named key from
 // members. Missing keys, non-numeric JSON tokens, fractional literals, or
 // values outside int64 range return (0, false).
-func readMemberInt64(members []rawMember, key string) (int64, bool) {
-	raw, ok := findRawMember(members, key)
+func readMemberInt64(members wirejson.OrderedObject, key string) (int64, bool) {
+	raw, ok := members.Find(key)
 	if !ok || len(raw) == 0 || raw.Kind() != '0' {
 		return 0, false
 	}
@@ -1494,8 +1495,8 @@ func readMemberInt64(members []rawMember, key string) (int64, bool) {
 // readMemberBoolPtr decodes an optional boolean JSON member named key from
 // members into a newly allocated boolean pointer. Missing keys, null values, or
 // non-boolean JSON tokens return nil.
-func readMemberBoolPtr(members []rawMember, key string) *bool {
-	raw, ok := findRawMember(members, key)
+func readMemberBoolPtr(members wirejson.OrderedObject, key string) *bool {
+	raw, ok := members.Find(key)
 	if !ok || len(raw) == 0 {
 		return nil
 	}

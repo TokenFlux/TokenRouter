@@ -4,11 +4,10 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
-	"io"
-	"slices"
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
 // encrypted_replay.go removes rejected encrypted reasoning and compaction state
@@ -23,12 +22,6 @@ import (
 // fields, member order, and 64-bit integer literals survive verbatim. Summary-
 // free reasoning skeletons emptied by ciphertext removal are omitted from the
 // rebuilt input array instead of forwarding orphan identifiers upstream.
-
-// rawEncryptedReplayMember pairs one JSON object key with its verbatim raw value bytes.
-type rawEncryptedReplayMember struct {
-	name  string         // decoded JSON object key
-	value jsontext.Value // cloned raw JSON value slice
-}
 
 // TrimEncryptedReasoningItems sanitizes the request's input for an encrypted-state
 // recovery attempt and reports whether any supported item changed. Input may be
@@ -195,19 +188,19 @@ func StripResponsesEncryptedReasoningWithCount(body []byte) ([]byte, bool, int) 
 	if len(body) == 0 || (!bytes.Contains(body, []byte("encrypted_content")) && !bytes.Contains(body, []byte(`\u`))) {
 		return body, false, 0
 	}
-	rootMembers, err := parseEncryptedReplayObject(body)
+	rootMembers, err := wirejson.ParseOrderedObject(body)
 	if err != nil {
 		// Malformed or non-object request payloads cannot be rewritten safely;
 		// keep the caller's original slice intact for standard error handling.
 		return body, false, 0
 	}
-	rawInput, hasInput := findEncryptedReplayMember(rootMembers, "input")
+	rawInput, hasInput := rootMembers.FindLast("input")
 	if !hasInput || len(rawInput) == 0 {
 		return body, false, 0
 	}
 
 	storeFalse := false
-	if rawStore, hasStore := findEncryptedReplayMember(rootMembers, "store"); hasStore {
+	if rawStore, hasStore := rootMembers.FindLast("store"); hasStore {
 		var storeVal bool
 		if jsonv2.Unmarshal(rawStore, &storeVal, jsontext.AllowInvalidUTF8(true)) == nil && !storeVal {
 			storeFalse = true
@@ -217,7 +210,7 @@ func StripResponsesEncryptedReasoningWithCount(body []byte) ([]byte, bool, int) 
 	var items []jsontext.Value
 	switch rawInput.Kind() {
 	case '[':
-		items, err = parseEncryptedReplayArray(rawInput)
+		items, err = wirejson.ParseRawArray(rawInput)
 		if err != nil {
 			return body, false, 0
 		}
@@ -248,12 +241,12 @@ func StripResponsesEncryptedReasoningWithCount(body []byte) ([]byte, bool, int) 
 		return body, false, 0
 	}
 
-	encodedInput, err := encodeEncryptedReplayArray(kept)
+	encodedInput, err := wirejson.EncodeRawArray(kept)
 	if err != nil {
 		return body, false, 0
 	}
-	rootMembers = setEncryptedReplayMember(rootMembers, "input", encodedInput)
-	rebuiltRoot, err := encodeEncryptedReplayObject(rootMembers)
+	rootMembers = rootMembers.Set("input", encodedInput)
+	rebuiltRoot, err := rootMembers.Encode()
 	if err != nil {
 		return body, false, 0
 	}
@@ -267,17 +260,19 @@ func stripEncryptedReplayInputItemBytes(items []jsontext.Value, idx int, elem js
 	if len(elem) == 0 || elem.Kind() != '{' {
 		return elem, false, true, nil
 	}
-	members, err := parseEncryptedReplayObject(elem)
+	members, err := wirejson.ParseOrderedObject(elem)
 	if err != nil {
 		return elem, false, false, err
 	}
-	itemType := strings.TrimSpace(readEncryptedReplayMemberString(members, "type"))
-	if (itemType == "reasoning" || IsCompactionItemType(itemType)) && readEncryptedReplayMemberString(members, "encrypted_content") != "" {
+	rawType, _ := members.LastString("type")
+	itemType := strings.TrimSpace(rawType)
+	rawEnc, _ := members.LastString("encrypted_content")
+	if (itemType == "reasoning" || IsCompactionItemType(itemType)) && rawEnc != "" {
 		*dropped++
 	}
 	switch {
 	case IsCompactionItemType(itemType):
-		if _, hasEnc := findEncryptedReplayMember(members, "encrypted_content"); hasEnc {
+		if _, hasEnc := members.FindLast("encrypted_content"); hasEnc {
 			// Encrypted compaction items hold opaque server state that cannot be
 			// replayed without ciphertext, so discard the entire compaction object.
 			return nil, true, false, nil
@@ -294,158 +289,4 @@ func stripEncryptedReplayInputItemBytes(items []jsontext.Value, idx int, elem js
 	default:
 		return elem, false, true, nil
 	}
-}
-
-// parseEncryptedReplayObject decodes one top-level JSON object into ordered raw
-// members with invalid UTF-8 tolerated. Non-object roots, truncated members, or
-// trailing tokens after the closing brace return an error.
-func parseEncryptedReplayObject(raw []byte) ([]rawEncryptedReplayMember, error) {
-	dec := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowInvalidUTF8(true))
-	tok, err := dec.ReadToken()
-	if err != nil {
-		return nil, err
-	}
-	if tok.Kind() != '{' {
-		return nil, io.ErrUnexpectedEOF
-	}
-	var members []rawEncryptedReplayMember
-	for dec.PeekKind() != '}' {
-		kTok, kErr := dec.ReadToken()
-		if kErr != nil {
-			return nil, kErr
-		}
-		key := kTok.String()
-		val, vErr := dec.ReadValue()
-		if vErr != nil {
-			return nil, vErr
-		}
-		members = append(members, rawEncryptedReplayMember{
-			name:  key,
-			value: val.Clone(),
-		})
-	}
-	if _, err := dec.ReadToken(); err != nil {
-		return nil, err
-	}
-	if _, err := dec.ReadToken(); err != io.EOF {
-		return nil, io.ErrUnexpectedEOF
-	}
-	return members, nil
-}
-
-// encodeEncryptedReplayObject serializes ordered raw JSON object members into a
-// single compact JSON object slice while accepting invalid UTF-8 strings.
-// Token or value write failures abort serialization and return nil with the encoder error.
-func encodeEncryptedReplayObject(members []rawEncryptedReplayMember) (jsontext.Value, error) {
-	var buf bytes.Buffer
-	enc := jsontext.NewEncoder(&buf, jsontext.AllowInvalidUTF8(true))
-	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
-		return nil, err
-	}
-	for _, m := range members {
-		if err := enc.WriteToken(jsontext.String(m.name)); err != nil {
-			return nil, err
-		}
-		if err := enc.WriteValue(m.value); err != nil {
-			return nil, err
-		}
-	}
-	if err := enc.WriteToken(jsontext.EndObject); err != nil {
-		return nil, err
-	}
-	return jsontext.Value(bytes.TrimRight(buf.Bytes(), "\n")), nil
-}
-
-// parseEncryptedReplayArray decodes a JSON array slice into cloned element
-// values with invalid UTF-8 permitted. Non-array roots or malformed elements
-// return an error before mutating caller slices.
-func parseEncryptedReplayArray(raw jsontext.Value) ([]jsontext.Value, error) {
-	dec := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowInvalidUTF8(true))
-	tok, err := dec.ReadToken()
-	if err != nil {
-		return nil, err
-	}
-	if tok.Kind() != '[' {
-		return nil, io.ErrUnexpectedEOF
-	}
-	var elems []jsontext.Value
-	for dec.PeekKind() != ']' {
-		val, vErr := dec.ReadValue()
-		if vErr != nil {
-			return nil, vErr
-		}
-		elems = append(elems, val.Clone())
-	}
-	if _, err := dec.ReadToken(); err != nil {
-		return nil, err
-	}
-	return elems, nil
-}
-
-// encodeEncryptedReplayArray serializes raw JSON element values into a compact
-// JSON array slice, emitting [] when elems is empty. Element write failures
-// return nil alongside the underlying jsontext encoder error.
-func encodeEncryptedReplayArray(elems []jsontext.Value) (jsontext.Value, error) {
-	var buf bytes.Buffer
-	enc := jsontext.NewEncoder(&buf, jsontext.AllowInvalidUTF8(true))
-	if err := enc.WriteToken(jsontext.BeginArray); err != nil {
-		return nil, err
-	}
-	for _, el := range elems {
-		if err := enc.WriteValue(el); err != nil {
-			return nil, err
-		}
-	}
-	if err := enc.WriteToken(jsontext.EndArray); err != nil {
-		return nil, err
-	}
-	return jsontext.Value(bytes.TrimRight(buf.Bytes(), "\n")), nil
-}
-
-// findEncryptedReplayMember scans members from back to front and returns the
-// last raw JSON value matching name under last-wins duplicate-key semantics.
-// Absent keys return nil and false without copying slice storage.
-func findEncryptedReplayMember(members []rawEncryptedReplayMember, name string) (jsontext.Value, bool) {
-	for _, m := range slices.Backward(members) {
-		if m.name == name {
-			return m.value, true
-		}
-	}
-	return nil, false
-}
-
-// readEncryptedReplayMemberString decodes the last string member named name
-// from members with invalid UTF-8 tolerated. Absent or non-string values return "".
-func readEncryptedReplayMemberString(members []rawEncryptedReplayMember, name string) string {
-	raw, ok := findEncryptedReplayMember(members, name)
-	if !ok || len(raw) == 0 || raw.Kind() != '"' {
-		return ""
-	}
-	var s string
-	if jsonv2.Unmarshal(raw, &s, jsontext.AllowInvalidUTF8(true)) != nil {
-		return ""
-	}
-	return s
-}
-
-// setEncryptedReplayMember returns a newly allocated slice where the first
-// member named name receives val in place and any later duplicates are dropped.
-// When name is absent, the new member is appended at the end of the returned slice.
-func setEncryptedReplayMember(members []rawEncryptedReplayMember, name string, val jsontext.Value) []rawEncryptedReplayMember {
-	out := make([]rawEncryptedReplayMember, 0, len(members)+1)
-	replaced := false
-	for _, m := range members {
-		if m.name == name {
-			if !replaced {
-				out = append(out, rawEncryptedReplayMember{name: name, value: val})
-				replaced = true
-			}
-			continue
-		}
-		out = append(out, m)
-	}
-	if !replaced {
-		out = append(out, rawEncryptedReplayMember{name: name, value: val})
-	}
-	return out
 }

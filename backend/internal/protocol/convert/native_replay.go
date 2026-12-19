@@ -6,12 +6,12 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
 // native_replay.go unpacks matching gateway trc1 continuity envelopes and
@@ -37,12 +37,6 @@ const (
 	// after foreign thinking blocks are removed on Messages or Gemini GenerateContent.
 	removedAssistantPlaceholderText = "(assistant content removed)" // non-empty fallback text preventing 400 errors
 )
-
-// rawMember stores one JSON object member in wire encounter order without float64 decoding.
-type rawMember struct {
-	name  string         // unescaped JSON object key
-	value jsontext.Value // verbatim raw JSON value bytes
-}
 
 // PrepareNativeReplay opens matching trc1 continuity envelopes or removes
 // incompatible envelopes inside a native Messages, Responses HTTP/WebSocket, or
@@ -120,13 +114,13 @@ func PrepareNativeReplayWithStatus(route Route, body []byte) ([]byte, []ir.Loss,
 // Non-token frames and missing message arrays return (false, nil), while
 // malformed JSON envelopes return a wrapped decode error.
 func scanNativeTokenPaths(target protocol.ProtocolID, body []byte) (bool, error) {
-	members, err := parseOrderedObject(body)
+	members, err := wirejson.ParseOrderedObject(body)
 	if err != nil {
 		return false, fmt.Errorf("prepare native replay: %w", err)
 	}
 
 	if target == protocol.ProtocolAnthropicMessages {
-		rawMsgs, ok := findRawMember(members, "messages")
+		rawMsgs, ok := members.Find("messages")
 		if !ok {
 			return false, nil
 		}
@@ -134,19 +128,19 @@ func scanNativeTokenPaths(target protocol.ProtocolID, body []byte) (bool, error)
 	}
 
 	if target == protocol.ProtocolGeminiGenerateContent {
-		if rawContents, ok := findRawMember(members, "contents"); ok {
+		if rawContents, ok := members.Find("contents"); ok {
 			found, err := scanGeminiContentsForCarrier(rawContents)
 			if err != nil || found {
 				return found, err
 			}
 		}
 		for _, reqKey := range []string{"generateContentRequest", "generate_content_request"} {
-			if rawReq, ok := findRawMember(members, reqKey); ok && rawReq.Kind() == '{' {
-				reqMembers, err := parseOrderedObject(rawReq)
+			if rawReq, ok := members.Find(reqKey); ok && rawReq.Kind() == '{' {
+				reqMembers, err := wirejson.ParseOrderedObject(rawReq)
 				if err != nil {
 					return false, fmt.Errorf("prepare native replay %s envelope: %w", reqKey, err)
 				}
-				if nestedContents, ok := findRawMember(reqMembers, "contents"); ok {
+				if nestedContents, ok := reqMembers.Find("contents"); ok {
 					found, err := scanGeminiContentsForCarrier(nestedContents)
 					if err != nil || found {
 						return found, err
@@ -157,7 +151,7 @@ func scanNativeTokenPaths(target protocol.ProtocolID, body []byte) (bool, error)
 		return false, nil
 	}
 
-	if rawType, hasType := findRawMember(members, "type"); hasType {
+	if rawType, hasType := members.Find("type"); hasType {
 		var frameType string
 		if err := unmarshalPermissive(rawType, &frameType); err == nil {
 			trimmed := strings.TrimSpace(frameType)
@@ -167,18 +161,18 @@ func scanNativeTokenPaths(target protocol.ProtocolID, body []byte) (bool, error)
 		}
 	}
 
-	if rawInput, ok := findRawMember(members, "input"); ok {
+	if rawInput, ok := members.Find("input"); ok {
 		found, err := scanResponsesInputForCarrier(rawInput)
 		if err != nil || found {
 			return found, err
 		}
 	}
-	if rawResp, ok := findRawMember(members, "response"); ok && rawResp.Kind() == '{' {
-		respMembers, err := parseOrderedObject(rawResp)
+	if rawResp, ok := members.Find("response"); ok && rawResp.Kind() == '{' {
+		respMembers, err := wirejson.ParseOrderedObject(rawResp)
 		if err != nil {
 			return false, fmt.Errorf("prepare native replay response envelope: %w", err)
 		}
-		if nestedInput, ok := findRawMember(respMembers, "input"); ok {
+		if nestedInput, ok := respMembers.Find("input"); ok {
 			return scanResponsesInputForCarrier(nestedInput)
 		}
 	}
@@ -191,7 +185,7 @@ func scanMessagesArrayForCarrier(rawMsgs jsontext.Value) (bool, error) {
 	if len(rawMsgs) == 0 || rawMsgs.Kind() != '[' {
 		return false, nil
 	}
-	elems, err := parseRawArray(rawMsgs)
+	elems, err := wirejson.ParseRawArray(rawMsgs)
 	if err != nil {
 		return false, err
 	}
@@ -199,19 +193,19 @@ func scanMessagesArrayForCarrier(rawMsgs jsontext.Value) (bool, error) {
 		if elem.Kind() != '{' {
 			continue
 		}
-		mMembers, err := parseOrderedObject(elem)
+		mMembers, err := wirejson.ParseOrderedObject(elem)
 		if err != nil {
 			return false, err
 		}
-		role, _ := readMemberString(mMembers, "role")
+		role, _ := mMembers.String("role")
 		if role != "assistant" {
 			continue
 		}
-		rawContent, ok := findRawMember(mMembers, "content")
+		rawContent, ok := mMembers.Find("content")
 		if !ok || rawContent.Kind() != '[' {
 			continue
 		}
-		blocks, err := parseRawArray(rawContent)
+		blocks, err := wirejson.ParseRawArray(rawContent)
 		if err != nil {
 			return false, err
 		}
@@ -219,20 +213,20 @@ func scanMessagesArrayForCarrier(rawMsgs jsontext.Value) (bool, error) {
 			if blk.Kind() != '{' {
 				continue
 			}
-			bMembers, err := parseOrderedObject(blk)
+			bMembers, err := wirejson.ParseOrderedObject(blk)
 			if err != nil {
 				return false, err
 			}
-			bType, _ := readMemberString(bMembers, "type")
+			bType, _ := bMembers.String("type")
 			switch bType {
 			case "thinking":
-				if sig, ok := readMemberString(bMembers, "signature"); ok {
+				if sig, ok := bMembers.String("signature"); ok {
 					if _, valid := ir.ParseCarrier(sig); valid {
 						return true, nil
 					}
 				}
 			case "redacted_thinking":
-				if data, ok := readMemberString(bMembers, "data"); ok {
+				if data, ok := bMembers.String("data"); ok {
 					if _, valid := ir.ParseCarrier(data); valid {
 						return true, nil
 					}
@@ -249,7 +243,7 @@ func scanResponsesInputForCarrier(rawInput jsontext.Value) (bool, error) {
 	if len(rawInput) == 0 || rawInput.Kind() != '[' {
 		return false, nil
 	}
-	items, err := parseRawArray(rawInput)
+	items, err := wirejson.ParseRawArray(rawInput)
 	if err != nil {
 		return false, err
 	}
@@ -257,15 +251,15 @@ func scanResponsesInputForCarrier(rawInput jsontext.Value) (bool, error) {
 		if item.Kind() != '{' {
 			continue
 		}
-		iMembers, err := parseOrderedObject(item)
+		iMembers, err := wirejson.ParseOrderedObject(item)
 		if err != nil {
 			return false, err
 		}
-		iType, _ := readMemberString(iMembers, "type")
+		iType, _ := iMembers.String("type")
 		if iType != "reasoning" {
 			continue
 		}
-		if enc, ok := readMemberString(iMembers, "encrypted_content"); ok {
+		if enc, ok := iMembers.String("encrypted_content"); ok {
 			if _, valid := ir.ParseCarrier(enc); valid {
 				return true, nil
 			}
@@ -282,7 +276,7 @@ func scanGeminiContentsForCarrier(rawContents jsontext.Value) (bool, error) {
 	if len(rawContents) == 0 || rawContents.Kind() != '[' {
 		return false, nil
 	}
-	turns, err := parseRawArray(rawContents)
+	turns, err := wirejson.ParseRawArray(rawContents)
 	if err != nil {
 		return false, err
 	}
@@ -290,19 +284,19 @@ func scanGeminiContentsForCarrier(rawContents jsontext.Value) (bool, error) {
 		if turn.Kind() != '{' {
 			continue
 		}
-		tMembers, err := parseOrderedObject(turn)
+		tMembers, err := wirejson.ParseOrderedObject(turn)
 		if err != nil {
 			return false, err
 		}
-		role, _ := readMemberString(tMembers, "role")
+		role, _ := tMembers.String("role")
 		if role != "model" {
 			continue
 		}
-		rawParts, ok := findRawMember(tMembers, "parts")
+		rawParts, ok := tMembers.Find("parts")
 		if !ok || rawParts.Kind() != '[' {
 			continue
 		}
-		parts, err := parseRawArray(rawParts)
+		parts, err := wirejson.ParseRawArray(rawParts)
 		if err != nil {
 			return false, err
 		}
@@ -310,12 +304,12 @@ func scanGeminiContentsForCarrier(rawContents jsontext.Value) (bool, error) {
 			if part.Kind() != '{' {
 				continue
 			}
-			pMembers, err := parseOrderedObject(part)
+			pMembers, err := wirejson.ParseOrderedObject(part)
 			if err != nil {
 				return false, err
 			}
 			for _, sigKey := range []string{"thoughtSignature", "thought_signature"} {
-				if sig, ok := readMemberString(pMembers, sigKey); ok {
+				if sig, ok := pMembers.String(sigKey); ok {
 					if _, valid := ir.ParseCarrier(sig); valid {
 						return true, nil
 					}
@@ -339,7 +333,7 @@ func scanGeminiContentsForCarrier(rawContents jsontext.Value) (bool, error) {
 // dialect.PlaceholderToken when non-empty so strict Gemini signature checks
 // succeed without float64 re-encoding.
 func rewriteNativeGeminiBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, error) {
-	rootMembers, err := parseOrderedObject(body)
+	rootMembers, err := wirejson.ParseOrderedObject(body)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -347,7 +341,7 @@ func rewriteNativeGeminiBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, e
 	var losses []ir.Loss
 	anyWrapperChanged := false
 	for _, reqKey := range []string{"generateContentRequest", "generate_content_request"} {
-		if rawReq, hasReq := findRawMember(rootMembers, reqKey); hasReq && rawReq.Kind() == '{' {
+		if rawReq, hasReq := rootMembers.Find(reqKey); hasReq && rawReq.Kind() == '{' {
 			// Rewrite nested countTokens request envelopes (even when Protobuf default
 			// serialization also emitted an empty outer contents array) while keeping
 			// outer countTokens members intact.
@@ -357,24 +351,24 @@ func rewriteNativeGeminiBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, e
 			}
 			losses = append(losses, innerLosses...)
 			if !bytes.Equal(rewrittenInner, rawReq) {
-				rootMembers = setRawMember(rootMembers, reqKey, jsontext.Value(rewrittenInner))
+				rootMembers = rootMembers.Set(reqKey, jsontext.Value(rewrittenInner))
 				anyWrapperChanged = true
 			}
 		}
 	}
 
-	rawContents, ok := findRawMember(rootMembers, "contents")
+	rawContents, ok := rootMembers.Find("contents")
 	if !ok || rawContents.Kind() != '[' {
 		if !anyWrapperChanged {
 			return body, nil, nil
 		}
-		outBytes, encErr := encodeOrderedObject(rootMembers)
+		outBytes, encErr := rootMembers.Encode()
 		if encErr != nil {
 			return nil, nil, encErr
 		}
 		return outBytes, losses, nil
 	}
-	turns, err := parseRawArray(rawContents)
+	turns, err := wirejson.ParseRawArray(rawContents)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -388,18 +382,18 @@ func rewriteNativeGeminiBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, e
 			rebuiltTurns[mIdx] = turn
 			continue
 		}
-		tMembers, err := parseOrderedObject(turn)
+		tMembers, err := wirejson.ParseOrderedObject(turn)
 		if err != nil {
 			return nil, nil, err
 		}
-		role, _ := readMemberString(tMembers, "role")
-		rawParts, hasParts := findRawMember(tMembers, "parts")
+		role, _ := tMembers.String("role")
+		rawParts, hasParts := tMembers.Find("parts")
 		if role != "model" || !hasParts || rawParts.Kind() != '[' {
 			rebuiltTurns[mIdx] = turn
 			continue
 		}
 
-		parts, err := parseRawArray(rawParts)
+		parts, err := wirejson.ParseRawArray(rawParts)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -413,20 +407,20 @@ func rewriteNativeGeminiBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, e
 				keptParts = append(keptParts, part)
 				continue
 			}
-			pMembers, err := parseOrderedObject(part)
+			pMembers, err := wirejson.ParseOrderedObject(part)
 			if err != nil {
 				return nil, nil, err
 			}
 			pPath := fmt.Sprintf("contents[%d].parts[%d]", mIdx, pIdx)
-			_, hasCamelFC := findRawMember(pMembers, "functionCall")
-			_, hasSnakeFC := findRawMember(pMembers, "function_call")
+			_, hasCamelFC := pMembers.Find("functionCall")
+			_, hasSnakeFC := pMembers.Find("function_call")
 			hasFC := hasCamelFC || hasSnakeFC
 			thPtr := readMemberBoolPtr(pMembers, "thought")
 			isThought := thPtr != nil && *thPtr
 			sigKey := "thoughtSignature"
-			sig, hasSig := readMemberString(pMembers, "thoughtSignature")
+			sig, hasSig := pMembers.String("thoughtSignature")
 			if !hasSig {
-				if snakeSig, okSnake := readMemberString(pMembers, "thought_signature"); okSnake {
+				if snakeSig, okSnake := pMembers.String("thought_signature"); okSnake {
 					sig = snakeSig
 					hasSig = true
 					sigKey = "thought_signature"
@@ -439,9 +433,9 @@ func rewriteNativeGeminiBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, e
 					if sig == "" && !inFunctionStep && dialect.PlaceholderToken != "" {
 						// Inject the step-leading placeholder token onto unsigned
 						// functionCall parts emitted by converted non-Gemini turns.
-						pMembers = deleteRawMember(pMembers, "thought_signature")
-						pMembers = setStringMember(pMembers, "thoughtSignature", dialect.PlaceholderToken)
-						rebuiltPart, encErr := encodeOrderedObject(pMembers)
+						pMembers = pMembers.Delete("thought_signature")
+						pMembers = pMembers.SetString("thoughtSignature", dialect.PlaceholderToken)
+						rebuiltPart, encErr := pMembers.Encode()
 						if encErr != nil {
 							return nil, nil, encErr
 						}
@@ -458,19 +452,19 @@ func rewriteNativeGeminiBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, e
 				if carrier.Scheme != ir.SchemePlain &&
 					carrier.Data != "" &&
 					schemeAndProviderMatch(carrier.Scheme, carrier.ProviderID, dialect) {
-					pMembers = setStringMember(pMembers, sigKey, carrier.Data)
+					pMembers = pMembers.SetString(sigKey, carrier.Data)
 				} else {
 					if carrier.Scheme != ir.SchemePlain {
 						losses = append(losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: pPath})
 					}
 					if !inFunctionStep && dialect.PlaceholderToken != "" {
-						pMembers = setStringMember(pMembers, sigKey, dialect.PlaceholderToken)
+						pMembers = pMembers.SetString(sigKey, dialect.PlaceholderToken)
 					} else {
-						pMembers = deleteRawMember(pMembers, "thoughtSignature")
-						pMembers = deleteRawMember(pMembers, "thought_signature")
+						pMembers = pMembers.Delete("thoughtSignature")
+						pMembers = pMembers.Delete("thought_signature")
 					}
 				}
-				rebuiltPart, encErr := encodeOrderedObject(pMembers)
+				rebuiltPart, encErr := pMembers.Encode()
 				if encErr != nil {
 					return nil, nil, encErr
 				}
@@ -490,13 +484,13 @@ func rewriteNativeGeminiBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, e
 				if carrier.Scheme != ir.SchemePlain &&
 					carrier.Data != "" &&
 					schemeAndProviderMatch(carrier.Scheme, carrier.ProviderID, dialect) {
-					pMembers = setStringMember(pMembers, sigKey, carrier.Data)
+					pMembers = pMembers.SetString(sigKey, carrier.Data)
 					if carrier.Redacted {
-						pMembers = setStringMember(pMembers, "text", "")
+						pMembers = pMembers.SetString("text", "")
 					} else if carrier.Text != "" {
-						pMembers = setStringMember(pMembers, "text", carrier.Text)
+						pMembers = pMembers.SetString("text", carrier.Text)
 					}
-					rebuiltPart, encErr := encodeOrderedObject(pMembers)
+					rebuiltPart, encErr := pMembers.Encode()
 					if encErr != nil {
 						return nil, nil, encErr
 					}
@@ -507,7 +501,7 @@ func rewriteNativeGeminiBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, e
 				if carrier.Scheme != ir.SchemePlain {
 					losses = append(losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: pPath})
 				}
-				origText, _ := readMemberString(pMembers, "text")
+				origText, _ := pMembers.String("text")
 				visibleText := origText
 				if !carrier.Redacted && carrier.Text != "" {
 					visibleText = carrier.Text
@@ -524,11 +518,11 @@ func rewriteNativeGeminiBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, e
 						}
 						continue
 					}
-					pMembers = deleteRawMember(pMembers, "thought")
-					pMembers = deleteRawMember(pMembers, "thoughtSignature")
-					pMembers = deleteRawMember(pMembers, "thought_signature")
-					pMembers = setStringMember(pMembers, "text", visibleText)
-					rebuiltPart, encErr := encodeOrderedObject(pMembers)
+					pMembers = pMembers.Delete("thought")
+					pMembers = pMembers.Delete("thoughtSignature")
+					pMembers = pMembers.Delete("thought_signature")
+					pMembers = pMembers.SetString("text", visibleText)
+					rebuiltPart, encErr := pMembers.Encode()
 					if encErr != nil {
 						return nil, nil, encErr
 					}
@@ -551,8 +545,8 @@ func rewriteNativeGeminiBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, e
 			if carrier.Scheme != ir.SchemePlain &&
 				carrier.Data != "" &&
 				schemeAndProviderMatch(carrier.Scheme, carrier.ProviderID, dialect) {
-				pMembers = setStringMember(pMembers, sigKey, carrier.Data)
-				rebuiltPart, encErr := encodeOrderedObject(pMembers)
+				pMembers = pMembers.SetString(sigKey, carrier.Data)
+				rebuiltPart, encErr := pMembers.Encode()
 				if encErr != nil {
 					return nil, nil, encErr
 				}
@@ -563,15 +557,15 @@ func rewriteNativeGeminiBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, e
 			if carrier.Scheme != ir.SchemePlain {
 				losses = append(losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: pPath})
 			}
-			pMembers = deleteRawMember(pMembers, "thoughtSignature")
-			pMembers = deleteRawMember(pMembers, "thought_signature")
+			pMembers = pMembers.Delete("thoughtSignature")
+			pMembers = pMembers.Delete("thought_signature")
 			if len(pMembers) == 0 {
 				continue
 			}
-			if txt, hasTxt := readMemberString(pMembers, "text"); hasTxt && txt == "" && len(pMembers) == 1 {
+			if txt, hasTxt := pMembers.String("text"); hasTxt && txt == "" && len(pMembers) == 1 {
 				continue
 			}
-			rebuiltPart, encErr := encodeOrderedObject(pMembers)
+			rebuiltPart, encErr := pMembers.Encode()
 			if encErr != nil {
 				return nil, nil, encErr
 			}
@@ -586,20 +580,20 @@ func rewriteNativeGeminiBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, e
 		if len(keptParts) == 0 {
 			// Supply a non-empty fallback text part when carrier removal empties a
 			// model turn so Gemini endpoints never reject an empty parts array.
-			placeholder, encErr := encodeOrderedObject([]rawMember{
-				{name: "text", value: mustMarshalString(removedAssistantPlaceholderText)},
-			})
+			placeholder, encErr := wirejson.OrderedObject{
+				{Name: "text", Value: wirejson.MarshalString(removedAssistantPlaceholderText)},
+			}.Encode()
 			if encErr != nil {
 				return nil, nil, encErr
 			}
 			keptParts = []jsontext.Value{placeholder}
 		}
-		encParts, err := encodeRawArray(keptParts)
+		encParts, err := wirejson.EncodeRawArray(keptParts)
 		if err != nil {
 			return nil, nil, err
 		}
-		tMembers = setRawMember(tMembers, "parts", encParts)
-		rebuiltTurn, err := encodeOrderedObject(tMembers)
+		tMembers = tMembers.Set("parts", encParts)
+		rebuiltTurn, err := tMembers.Encode()
 		if err != nil {
 			return nil, nil, err
 		}
@@ -610,7 +604,7 @@ func rewriteNativeGeminiBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, e
 		if !anyWrapperChanged {
 			return body, nil, nil
 		}
-		outBytes, encErr := encodeOrderedObject(rootMembers)
+		outBytes, encErr := rootMembers.Encode()
 		if encErr != nil {
 			return nil, nil, encErr
 		}
@@ -625,12 +619,12 @@ func rewriteNativeGeminiBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, e
 		}
 	}
 
-	encContents, err := encodeRawArray(rebuiltTurns)
+	encContents, err := wirejson.EncodeRawArray(rebuiltTurns)
 	if err != nil {
 		return nil, nil, err
 	}
-	rootMembers = setRawMember(rootMembers, "contents", encContents)
-	outBytes, err := encodeOrderedObject(rootMembers)
+	rootMembers = rootMembers.Set("contents", encContents)
+	outBytes, err := rootMembers.Encode()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -641,31 +635,31 @@ func rewriteNativeGeminiBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, e
 // from generationConfig or generation_config inside rootMembers. Empty outer
 // generation config objects are deleted when no sibling settings remain, and
 // malformed nested generationConfig objects return a parse error.
-func stripGeminiThinkingConfigMembers(rootMembers []rawMember) ([]rawMember, error) {
+func stripGeminiThinkingConfigMembers(rootMembers wirejson.OrderedObject) (wirejson.OrderedObject, error) {
 	for _, gcKey := range []string{"generationConfig", "generation_config"} {
-		rawGC, ok := findRawMember(rootMembers, gcKey)
+		rawGC, ok := rootMembers.Find(gcKey)
 		if !ok || rawGC.Kind() != '{' {
 			continue
 		}
-		gcMembers, err := parseOrderedObject(rawGC)
+		gcMembers, err := wirejson.ParseOrderedObject(rawGC)
 		if err != nil {
 			return nil, err
 		}
 		prevLen := len(gcMembers)
-		gcMembers = deleteRawMember(gcMembers, "thinkingConfig")
-		gcMembers = deleteRawMember(gcMembers, "thinking_config")
+		gcMembers = gcMembers.Delete("thinkingConfig")
+		gcMembers = gcMembers.Delete("thinking_config")
 		if len(gcMembers) == prevLen {
 			continue
 		}
 		if len(gcMembers) == 0 {
-			rootMembers = deleteRawMember(rootMembers, gcKey)
+			rootMembers = rootMembers.Delete(gcKey)
 			continue
 		}
-		encGC, err := encodeOrderedObject(gcMembers)
+		encGC, err := gcMembers.Encode()
 		if err != nil {
 			return nil, err
 		}
-		rootMembers = setRawMember(rootMembers, gcKey, encGC)
+		rootMembers = rootMembers.Set(gcKey, encGC)
 	}
 	return rootMembers, nil
 }
@@ -673,15 +667,15 @@ func stripGeminiThinkingConfigMembers(rootMembers []rawMember) ([]rawMember, err
 // rewriteNativeMessagesBody unpacks or removes trc1 carriers in a native
 // Anthropic Messages request body while preserving member order and raw numbers.
 func rewriteNativeMessagesBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, error) {
-	rootMembers, err := parseOrderedObject(body)
+	rootMembers, err := wirejson.ParseOrderedObject(body)
 	if err != nil {
 		return nil, nil, err
 	}
-	rawMsgs, ok := findRawMember(rootMembers, "messages")
+	rawMsgs, ok := rootMembers.Find("messages")
 	if !ok || rawMsgs.Kind() != '[' {
 		return body, nil, nil
 	}
-	msgElems, err := parseRawArray(rawMsgs)
+	msgElems, err := wirejson.ParseRawArray(rawMsgs)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -695,18 +689,18 @@ func rewriteNativeMessagesBody(body []byte, dialect Dialect) ([]byte, []ir.Loss,
 			rebuiltMsgs[mIdx] = elem
 			continue
 		}
-		mMembers, err := parseOrderedObject(elem)
+		mMembers, err := wirejson.ParseOrderedObject(elem)
 		if err != nil {
 			return nil, nil, err
 		}
-		role, _ := readMemberString(mMembers, "role")
-		rawContent, hasContent := findRawMember(mMembers, "content")
+		role, _ := mMembers.String("role")
+		rawContent, hasContent := mMembers.Find("content")
 		if role != "assistant" || !hasContent || rawContent.Kind() != '[' {
 			rebuiltMsgs[mIdx] = elem
 			continue
 		}
 
-		blocks, err := parseRawArray(rawContent)
+		blocks, err := wirejson.ParseRawArray(rawContent)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -718,16 +712,16 @@ func rewriteNativeMessagesBody(body []byte, dialect Dialect) ([]byte, []ir.Loss,
 				keptBlocks = append(keptBlocks, blk)
 				continue
 			}
-			bMembers, err := parseOrderedObject(blk)
+			bMembers, err := wirejson.ParseOrderedObject(blk)
 			if err != nil {
 				return nil, nil, err
 			}
-			bType, _ := readMemberString(bMembers, "type")
+			bType, _ := bMembers.String("type")
 			pPath := fmt.Sprintf("messages[%d].parts[%d]", mIdx, bIdx)
 
 			switch bType {
 			case "thinking":
-				sig, hasSig := readMemberString(bMembers, "signature")
+				sig, hasSig := bMembers.String("signature")
 				carrier, valid := ir.ParseCarrier(sig)
 				if !hasSig || !valid {
 					keptBlocks = append(keptBlocks, blk)
@@ -742,11 +736,11 @@ func rewriteNativeMessagesBody(body []byte, dialect Dialect) ([]byte, []ir.Loss,
 						}
 						keptBlocks = append(keptBlocks, rebuiltBlk)
 					} else {
-						bMembers = setStringMember(bMembers, "signature", carrier.Data)
+						bMembers = bMembers.SetString("signature", carrier.Data)
 						if carrier.Text != "" {
-							bMembers = setStringMember(bMembers, "thinking", carrier.Text)
+							bMembers = bMembers.SetString("thinking", carrier.Text)
 						}
-						rebuiltBlk, err := encodeOrderedObject(bMembers)
+						rebuiltBlk, err := bMembers.Encode()
 						if err != nil {
 							return nil, nil, err
 						}
@@ -759,22 +753,22 @@ func rewriteNativeMessagesBody(body []byte, dialect Dialect) ([]byte, []ir.Loss,
 					losses = append(losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: pPath})
 				}
 				if passback && carrier.Text != "" {
-					bMembers = setStringMember(bMembers, "thinking", carrier.Text)
-					bMembers = deleteRawMember(bMembers, "signature")
-					rebuiltBlk, err := encodeOrderedObject(bMembers)
+					bMembers = bMembers.SetString("thinking", carrier.Text)
+					bMembers = bMembers.Delete("signature")
+					rebuiltBlk, err := bMembers.Encode()
 					if err != nil {
 						return nil, nil, err
 					}
 					keptBlocks = append(keptBlocks, rebuiltBlk)
 					continue
 				}
-				origThinking, _ := readMemberString(bMembers, "thinking")
+				origThinking, _ := bMembers.String("thinking")
 				if origThinking != "" || carrier.Text != "" {
 					losses = append(losses, ir.Loss{Kind: ir.LossReasoningTextDropped, Path: pPath})
 				}
 
 			case "redacted_thinking":
-				dataStr, hasData := readMemberString(bMembers, "data")
+				dataStr, hasData := bMembers.String("data")
 				carrier, valid := ir.ParseCarrier(dataStr)
 				if !hasData || !valid {
 					keptBlocks = append(keptBlocks, blk)
@@ -789,8 +783,8 @@ func rewriteNativeMessagesBody(body []byte, dialect Dialect) ([]byte, []ir.Loss,
 						}
 						keptBlocks = append(keptBlocks, rebuiltBlk)
 					} else {
-						bMembers = setStringMember(bMembers, "data", carrier.Data)
-						rebuiltBlk, err := encodeOrderedObject(bMembers)
+						bMembers = bMembers.SetString("data", carrier.Data)
+						rebuiltBlk, err := bMembers.Encode()
 						if err != nil {
 							return nil, nil, err
 						}
@@ -829,12 +823,12 @@ func rewriteNativeMessagesBody(body []byte, dialect Dialect) ([]byte, []ir.Loss,
 			}
 			keptBlocks = []jsontext.Value{placeholder}
 		}
-		encodedContent, err := encodeRawArray(keptBlocks)
+		encodedContent, err := wirejson.EncodeRawArray(keptBlocks)
 		if err != nil {
 			return nil, nil, err
 		}
-		mMembers = setRawMember(mMembers, "content", encodedContent)
-		rebuiltMsg, err := encodeOrderedObject(mMembers)
+		mMembers = mMembers.Set("content", encodedContent)
+		rebuiltMsg, err := mMembers.Encode()
 		if err != nil {
 			return nil, nil, err
 		}
@@ -859,12 +853,12 @@ func rewriteNativeMessagesBody(body []byte, dialect Dialect) ([]byte, []ir.Loss,
 		}
 	}
 
-	encodedMsgs, err := encodeRawArray(rebuiltMsgs)
+	encodedMsgs, err := wirejson.EncodeRawArray(rebuiltMsgs)
 	if err != nil {
 		return nil, nil, err
 	}
-	rootMembers = setRawMember(rootMembers, "messages", encodedMsgs)
-	outBytes, err := encodeOrderedObject(rootMembers)
+	rootMembers = rootMembers.Set("messages", encodedMsgs)
+	outBytes, err := rootMembers.Encode()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -879,16 +873,16 @@ func rewriteNativeMessagesBody(body []byte, dialect Dialect) ([]byte, []ir.Loss,
 }
 
 // isMessagesThinkingEnabled reports whether rootMembers sets thinking.type to "enabled" or "adaptive".
-func isMessagesThinkingEnabled(rootMembers []rawMember) bool {
-	rawTh, ok := findRawMember(rootMembers, "thinking")
+func isMessagesThinkingEnabled(rootMembers wirejson.OrderedObject) bool {
+	rawTh, ok := rootMembers.Find("thinking")
 	if !ok || rawTh.Kind() != '{' {
 		return false
 	}
-	thMembers, err := parseOrderedObject(rawTh)
+	thMembers, err := wirejson.ParseOrderedObject(rawTh)
 	if err != nil {
 		return false
 	}
-	thType, _ := readMemberString(thMembers, "type")
+	thType, _ := thMembers.String("type")
 	return thType == "enabled" || thType == "adaptive"
 }
 
@@ -905,11 +899,11 @@ func nativeToolLoopLacksLeadingThinking(msgs []jsontext.Value) (bool, error) {
 		return false, nil
 	}
 
-	uMembers, err := parseOrderedObject(lastUser)
+	uMembers, err := wirejson.ParseOrderedObject(lastUser)
 	if err != nil {
 		return false, err
 	}
-	if role, _ := readMemberString(uMembers, "role"); role != "user" {
+	if role, _ := uMembers.String("role"); role != "user" {
 		return false, nil
 	}
 	hasToolResult, _, _, err := inspectNativeMessageBlocks(uMembers)
@@ -917,11 +911,11 @@ func nativeToolLoopLacksLeadingThinking(msgs []jsontext.Value) (bool, error) {
 		return false, err
 	}
 
-	aMembers, err := parseOrderedObject(lastAsst)
+	aMembers, err := wirejson.ParseOrderedObject(lastAsst)
 	if err != nil {
 		return false, err
 	}
-	if role, _ := readMemberString(aMembers, "role"); role != "assistant" {
+	if role, _ := aMembers.String("role"); role != "assistant" {
 		return false, nil
 	}
 	_, hasToolUse, startsWithThinking, err := inspectNativeMessageBlocks(aMembers)
@@ -933,12 +927,12 @@ func nativeToolLoopLacksLeadingThinking(msgs []jsontext.Value) (bool, error) {
 
 // inspectNativeMessageBlocks inspects content[] inside msgMembers for tool_result,
 // tool_use, and leading thinking/redacted_thinking blocks.
-func inspectNativeMessageBlocks(msgMembers []rawMember) (bool, bool, bool, error) {
-	rawContent, ok := findRawMember(msgMembers, "content")
+func inspectNativeMessageBlocks(msgMembers wirejson.OrderedObject) (bool, bool, bool, error) {
+	rawContent, ok := msgMembers.Find("content")
 	if !ok || rawContent.Kind() != '[' {
 		return false, false, false, nil
 	}
-	blocks, err := parseRawArray(rawContent)
+	blocks, err := wirejson.ParseRawArray(rawContent)
 	if err != nil {
 		return false, false, false, err
 	}
@@ -949,11 +943,11 @@ func inspectNativeMessageBlocks(msgMembers []rawMember) (bool, bool, bool, error
 		if blk.Kind() != '{' {
 			continue
 		}
-		bMembers, err := parseOrderedObject(blk)
+		bMembers, err := wirejson.ParseOrderedObject(blk)
 		if err != nil {
 			return false, false, false, err
 		}
-		bType, _ := readMemberString(bMembers, "type")
+		bType, _ := bMembers.String("type")
 		if idx == 0 && (bType == "thinking" || bType == "redacted_thinking") {
 			startsWithThinking = true
 		}
@@ -977,18 +971,18 @@ func downgradeRemainingMessagesThinking(msgs []jsontext.Value, losses *[]ir.Loss
 			out[mIdx] = elem
 			continue
 		}
-		mMembers, err := parseOrderedObject(elem)
+		mMembers, err := wirejson.ParseOrderedObject(elem)
 		if err != nil {
 			return nil, err
 		}
-		role, _ := readMemberString(mMembers, "role")
-		rawContent, hasContent := findRawMember(mMembers, "content")
+		role, _ := mMembers.String("role")
+		rawContent, hasContent := mMembers.Find("content")
 		if role != "assistant" || !hasContent || rawContent.Kind() != '[' {
 			out[mIdx] = elem
 			continue
 		}
 
-		blocks, err := parseRawArray(rawContent)
+		blocks, err := wirejson.ParseRawArray(rawContent)
 		if err != nil {
 			return nil, err
 		}
@@ -999,16 +993,16 @@ func downgradeRemainingMessagesThinking(msgs []jsontext.Value, losses *[]ir.Loss
 				newBlocks = append(newBlocks, blk)
 				continue
 			}
-			bMembers, err := parseOrderedObject(blk)
+			bMembers, err := wirejson.ParseOrderedObject(blk)
 			if err != nil {
 				return nil, err
 			}
-			bType, _ := readMemberString(bMembers, "type")
+			bType, _ := bMembers.String("type")
 			pPath := fmt.Sprintf("messages[%d].parts[%d]", mIdx, bIdx)
 			switch bType {
 			case "thinking":
 				changed = true
-				thinkText, _ := readMemberString(bMembers, "thinking")
+				thinkText, _ := bMembers.String("thinking")
 				if thinkText != "" {
 					txtBlk, err := buildTextBlockFromThinking(bMembers, thinkText)
 					if err != nil {
@@ -1038,12 +1032,12 @@ func downgradeRemainingMessagesThinking(msgs []jsontext.Value, losses *[]ir.Loss
 			}
 			newBlocks = []jsontext.Value{placeholder}
 		}
-		encContent, err := encodeRawArray(newBlocks)
+		encContent, err := wirejson.EncodeRawArray(newBlocks)
 		if err != nil {
 			return nil, err
 		}
-		mMembers = setRawMember(mMembers, "content", encContent)
-		rebuilt, err := encodeOrderedObject(mMembers)
+		mMembers = mMembers.Set("content", encContent)
+		rebuilt, err := mMembers.Encode()
 		if err != nil {
 			return nil, err
 		}
@@ -1055,7 +1049,7 @@ func downgradeRemainingMessagesThinking(msgs []jsontext.Value, losses *[]ir.Loss
 // rewriteNativeResponsesBody unpacks matching trc1 carriers and strips
 // mismatched carriers inside HTTP Responses or WS response.create payloads.
 func rewriteNativeResponsesBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, error) {
-	rootMembers, err := parseOrderedObject(body)
+	rootMembers, err := wirejson.ParseOrderedObject(body)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1064,36 +1058,36 @@ func rewriteNativeResponsesBody(body []byte, dialect Dialect) ([]byte, []ir.Loss
 	changed := false
 	topStoreFalse := isStoreExplicitlyFalse(rootMembers)
 
-	if rawInput, ok := findRawMember(rootMembers, "input"); ok && rawInput.Kind() == '[' {
+	if rawInput, ok := rootMembers.Find("input"); ok && rawInput.Kind() == '[' {
 		rebuiltInput, inChanged, inLosses, err := rewriteNativeResponsesInputArray(rawInput, dialect, topStoreFalse)
 		if err != nil {
 			return nil, nil, err
 		}
 		if inChanged {
-			rootMembers = setRawMember(rootMembers, "input", rebuiltInput)
+			rootMembers = rootMembers.Set("input", rebuiltInput)
 			changed = true
 			losses = append(losses, inLosses...)
 		}
 	}
 
-	if rawResp, ok := findRawMember(rootMembers, "response"); ok && rawResp.Kind() == '{' {
-		respMembers, err := parseOrderedObject(rawResp)
+	if rawResp, ok := rootMembers.Find("response"); ok && rawResp.Kind() == '{' {
+		respMembers, err := wirejson.ParseOrderedObject(rawResp)
 		if err != nil {
 			return nil, nil, err
 		}
 		nestedStoreFalse := topStoreFalse || isStoreExplicitlyFalse(respMembers)
-		if nestedInput, hasIn := findRawMember(respMembers, "input"); hasIn && nestedInput.Kind() == '[' {
+		if nestedInput, hasIn := respMembers.Find("input"); hasIn && nestedInput.Kind() == '[' {
 			rebuiltNested, nChanged, nLosses, err := rewriteNativeResponsesInputArray(nestedInput, dialect, nestedStoreFalse)
 			if err != nil {
 				return nil, nil, err
 			}
 			if nChanged {
-				respMembers = setRawMember(respMembers, "input", rebuiltNested)
-				encodedResp, err := encodeOrderedObject(respMembers)
+				respMembers = respMembers.Set("input", rebuiltNested)
+				encodedResp, err := respMembers.Encode()
 				if err != nil {
 					return nil, nil, err
 				}
-				rootMembers = setRawMember(rootMembers, "response", encodedResp)
+				rootMembers = rootMembers.Set("response", encodedResp)
 				changed = true
 				losses = append(losses, nLosses...)
 			}
@@ -1103,7 +1097,7 @@ func rewriteNativeResponsesBody(body []byte, dialect Dialect) ([]byte, []ir.Loss
 	if !changed {
 		return body, nil, nil
 	}
-	outBytes, err := encodeOrderedObject(rootMembers)
+	outBytes, err := rootMembers.Encode()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1120,7 +1114,7 @@ func rewriteNativeResponsesInputArray(
 	dialect Dialect,
 	storeFalse bool,
 ) (jsontext.Value, bool, []ir.Loss, error) {
-	items, err := parseRawArray(rawInput)
+	items, err := wirejson.ParseRawArray(rawInput)
 	if err != nil {
 		return nil, false, nil, err
 	}
@@ -1134,16 +1128,16 @@ func rewriteNativeResponsesInputArray(
 			kept = append(kept, item)
 			continue
 		}
-		iMembers, err := parseOrderedObject(item)
+		iMembers, err := wirejson.ParseOrderedObject(item)
 		if err != nil {
 			return nil, false, nil, err
 		}
-		iType, _ := readMemberString(iMembers, "type")
+		iType, _ := iMembers.String("type")
 		if iType != "reasoning" {
 			kept = append(kept, item)
 			continue
 		}
-		encStr, hasEnc := readMemberString(iMembers, "encrypted_content")
+		encStr, hasEnc := iMembers.String("encrypted_content")
 		carrier, valid := ir.ParseCarrier(encStr)
 		if !hasEnc || !valid {
 			kept = append(kept, item)
@@ -1153,8 +1147,8 @@ func rewriteNativeResponsesInputArray(
 		changed = true
 		iPath := fmt.Sprintf("input[%d]", idx)
 		if schemeAndProviderMatch(carrier.Scheme, carrier.ProviderID, dialect) {
-			iMembers = setStringMember(iMembers, "encrypted_content", carrier.Data)
-			rebuilt, err := encodeOrderedObject(iMembers)
+			iMembers = iMembers.SetString("encrypted_content", carrier.Data)
+			rebuilt, err := iMembers.Encode()
 			if err != nil {
 				return nil, false, nil, err
 			}
@@ -1182,7 +1176,7 @@ func rewriteNativeResponsesInputArray(
 	if !changed {
 		return rawInput, false, nil, nil
 	}
-	encoded, err := encodeRawArray(kept)
+	encoded, err := wirejson.EncodeRawArray(kept)
 	if err != nil {
 		return nil, false, nil, err
 	}
@@ -1190,56 +1184,56 @@ func rewriteNativeResponsesInputArray(
 }
 
 // isStoreExplicitlyFalse reports whether members contains a boolean false value under "store".
-func isStoreExplicitlyFalse(members []rawMember) bool {
-	rawStore, ok := findRawMember(members, "store")
+func isStoreExplicitlyFalse(members wirejson.OrderedObject) bool {
+	rawStore, ok := members.Find("store")
 	return ok && rawStore.Kind() == 'f'
 }
 
 // buildRedactedBlockFromThinking constructs a redacted_thinking block preserving optional cache_control.
-func buildRedactedBlockFromThinking(src []rawMember, data string) (jsontext.Value, error) {
-	out := []rawMember{
-		{name: "type", value: mustMarshalString("redacted_thinking")},
-		{name: "data", value: mustMarshalString(data)},
+func buildRedactedBlockFromThinking(src wirejson.OrderedObject, data string) (jsontext.Value, error) {
+	out := wirejson.OrderedObject{
+		{Name: "type", Value: wirejson.MarshalString("redacted_thinking")},
+		{Name: "data", Value: wirejson.MarshalString(data)},
 	}
-	if cc, ok := findRawMember(src, "cache_control"); ok {
-		out = append(out, rawMember{name: "cache_control", value: cc})
+	if cc, ok := src.Find("cache_control"); ok {
+		out = append(out, wirejson.Member{Name: "cache_control", Value: cc})
 	}
-	return encodeOrderedObject(out)
+	return out.Encode()
 }
 
 // buildThinkingBlockFromRedacted constructs a thinking block from a redacted_thinking carrier.
-func buildThinkingBlockFromRedacted(src []rawMember, thinkingText, signature string) (jsontext.Value, error) {
-	out := []rawMember{
-		{name: "type", value: mustMarshalString("thinking")},
-		{name: "thinking", value: mustMarshalString(thinkingText)},
+func buildThinkingBlockFromRedacted(src wirejson.OrderedObject, thinkingText, signature string) (jsontext.Value, error) {
+	out := wirejson.OrderedObject{
+		{Name: "type", Value: wirejson.MarshalString("thinking")},
+		{Name: "thinking", Value: wirejson.MarshalString(thinkingText)},
 	}
 	if signature != "" {
-		out = append(out, rawMember{name: "signature", value: mustMarshalString(signature)})
+		out = append(out, wirejson.Member{Name: "signature", Value: wirejson.MarshalString(signature)})
 	}
-	if cc, ok := findRawMember(src, "cache_control"); ok {
-		out = append(out, rawMember{name: "cache_control", value: cc})
+	if cc, ok := src.Find("cache_control"); ok {
+		out = append(out, wirejson.Member{Name: "cache_control", Value: cc})
 	}
-	return encodeOrderedObject(out)
+	return out.Encode()
 }
 
 // buildTextBlockFromThinking downgrades a thinking block into a plain text block preserving cache_control.
-func buildTextBlockFromThinking(src []rawMember, text string) (jsontext.Value, error) {
-	out := []rawMember{
-		{name: "type", value: mustMarshalString("text")},
-		{name: "text", value: mustMarshalString(text)},
+func buildTextBlockFromThinking(src wirejson.OrderedObject, text string) (jsontext.Value, error) {
+	out := wirejson.OrderedObject{
+		{Name: "type", Value: wirejson.MarshalString("text")},
+		{Name: "text", Value: wirejson.MarshalString(text)},
 	}
-	if cc, ok := findRawMember(src, "cache_control"); ok {
-		out = append(out, rawMember{name: "cache_control", value: cc})
+	if cc, ok := src.Find("cache_control"); ok {
+		out = append(out, wirejson.Member{Name: "cache_control", Value: cc})
 	}
-	return encodeOrderedObject(out)
+	return out.Encode()
 }
 
 // marshalTextPlaceholderBlock serializes a Messages text content block containing placeholder.
 func marshalTextPlaceholderBlock(placeholder string) (jsontext.Value, error) {
-	return encodeOrderedObject([]rawMember{
-		{name: "type", value: mustMarshalString("text")},
-		{name: "text", value: mustMarshalString(placeholder)},
-	})
+	return wirejson.OrderedObject{
+		{Name: "type", Value: wirejson.MarshalString("text")},
+		{Name: "text", Value: wirejson.MarshalString(placeholder)},
+	}.Encode()
 }
 
 // newZeroCopyDecoder constructs a jsontext.Decoder backed directly by a
@@ -1249,174 +1243,6 @@ func marshalTextPlaceholderBlock(placeholder string) (jsontext.Value, error) {
 // keep raw unchanged for the decoder's lifetime.
 func newZeroCopyDecoder(raw []byte) *jsontext.Decoder {
 	return jsontext.NewDecoder(bytes.NewBuffer(slices.Clip(raw)), jsontext.AllowInvalidUTF8(true))
-}
-
-// parseOrderedObject parses raw as a single JSON object with unique keys in encounter order.
-func parseOrderedObject(raw []byte) ([]rawMember, error) {
-	dec := newZeroCopyDecoder(raw)
-	tok, err := dec.ReadToken()
-	if err != nil {
-		return nil, err
-	}
-	if tok.Kind() != '{' {
-		return nil, errors.New("expected JSON object")
-	}
-	seen := make(map[string]bool)
-	var members []rawMember
-	for dec.PeekKind() != '}' {
-		kTok, err := dec.ReadToken()
-		if err != nil {
-			return nil, err
-		}
-		key := kTok.String()
-		if seen[key] {
-			return nil, fmt.Errorf("duplicate JSON object key %q", key)
-		}
-		seen[key] = true
-		val, err := dec.ReadValue()
-		if err != nil {
-			return nil, err
-		}
-		members = append(members, rawMember{
-			name:  key,
-			value: jsontext.Value(bytes.Clone(val)),
-		})
-	}
-	if _, err := dec.ReadToken(); err != nil {
-		return nil, err
-	}
-	if _, err := dec.ReadToken(); err != io.EOF {
-		if err == nil {
-			return nil, errors.New("unexpected trailing JSON data")
-		}
-		return nil, err
-	}
-	return members, nil
-}
-
-// parseRawArray parses raw as a JSON array of raw jsontext.Value elements.
-func parseRawArray(raw []byte) ([]jsontext.Value, error) {
-	dec := newZeroCopyDecoder(raw)
-	tok, err := dec.ReadToken()
-	if err != nil {
-		return nil, err
-	}
-	if tok.Kind() != '[' {
-		return nil, errors.New("expected JSON array")
-	}
-	var items []jsontext.Value
-	for dec.PeekKind() != ']' {
-		val, err := dec.ReadValue()
-		if err != nil {
-			return nil, err
-		}
-		items = append(items, jsontext.Value(bytes.Clone(val)))
-	}
-	if _, err := dec.ReadToken(); err != nil {
-		return nil, err
-	}
-	if _, err := dec.ReadToken(); err != io.EOF {
-		if err == nil {
-			return nil, errors.New("unexpected trailing JSON data")
-		}
-		return nil, err
-	}
-	return items, nil
-}
-
-// encodeOrderedObject serializes members in exact slice order without re-parsing raw values.
-func encodeOrderedObject(members []rawMember) (jsontext.Value, error) {
-	var buf bytes.Buffer
-	enc := jsontext.NewEncoder(&buf, jsontext.AllowInvalidUTF8(true))
-	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
-		return nil, err
-	}
-	for _, m := range members {
-		if err := enc.WriteToken(jsontext.String(m.name)); err != nil {
-			return nil, err
-		}
-		if err := enc.WriteValue(m.value); err != nil {
-			return nil, err
-		}
-	}
-	if err := enc.WriteToken(jsontext.EndObject); err != nil {
-		return nil, err
-	}
-	return jsontext.Value(bytes.TrimRight(buf.Bytes(), "\n")), nil
-}
-
-// encodeRawArray serializes items into a compact JSON array preserving each element's raw bytes.
-func encodeRawArray(items []jsontext.Value) (jsontext.Value, error) {
-	var buf bytes.Buffer
-	enc := jsontext.NewEncoder(&buf, jsontext.AllowInvalidUTF8(true))
-	if err := enc.WriteToken(jsontext.BeginArray); err != nil {
-		return nil, err
-	}
-	for _, item := range items {
-		if err := enc.WriteValue(item); err != nil {
-			return nil, err
-		}
-	}
-	if err := enc.WriteToken(jsontext.EndArray); err != nil {
-		return nil, err
-	}
-	return jsontext.Value(bytes.TrimRight(buf.Bytes(), "\n")), nil
-}
-
-// findRawMember returns the value of key inside members and whether it was present.
-func findRawMember(members []rawMember, key string) (jsontext.Value, bool) {
-	for _, m := range members {
-		if m.name == key {
-			return m.value, true
-		}
-	}
-	return nil, false
-}
-
-// readMemberString decodes key inside members when present and string-typed.
-func readMemberString(members []rawMember, key string) (string, bool) {
-	raw, ok := findRawMember(members, key)
-	if !ok || len(raw) == 0 || raw.Kind() != '"' {
-		return "", false
-	}
-	var s string
-	if err := unmarshalPermissive(raw, &s); err != nil {
-		return "", false
-	}
-	return s, true
-}
-
-// setRawMember replaces key in place inside members or appends it when absent.
-func setRawMember(members []rawMember, key string, val jsontext.Value) []rawMember {
-	for i := range members {
-		if members[i].name == key {
-			members[i].value = val
-			return members
-		}
-	}
-	return append(members, rawMember{name: key, value: val})
-}
-
-// setStringMember marshals s into a JSON string token and sets key on members.
-func setStringMember(members []rawMember, key, s string) []rawMember {
-	return setRawMember(members, key, mustMarshalString(s))
-}
-
-// deleteRawMember removes key from members while keeping remaining keys in order.
-func deleteRawMember(members []rawMember, key string) []rawMember {
-	out := make([]rawMember, 0, len(members))
-	for _, m := range members {
-		if m.name != key {
-			out = append(out, m)
-		}
-	}
-	return out
-}
-
-// mustMarshalString encodes s into a valid JSON string literal with invalid UTF-8 tolerated.
-func mustMarshalString(s string) jsontext.Value {
-	raw, _ := json.Marshal(s, jsontext.AllowInvalidUTF8(true))
-	return jsontext.Value(raw)
 }
 
 // unmarshalPermissive decodes raw into dst with invalid UTF-8 tolerated and duplicate keys rejected.

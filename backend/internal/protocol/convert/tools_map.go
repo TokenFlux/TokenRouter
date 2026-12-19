@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
 // tools_map.go defines the serializable ToolMap state and deterministic naming,
@@ -364,11 +365,11 @@ func unwrapCustomToolInput(arguments string) string {
 	if trimmed == "" {
 		return ""
 	}
-	members, err := parseOrderedObject([]byte(trimmed))
+	members, err := wirejson.ParseOrderedObject([]byte(trimmed))
 	if err != nil {
 		return trimmed
 	}
-	if rawInput, ok := findRawMember(members, "input"); ok {
+	if rawInput, ok := members.Find("input"); ok {
 		if rawInput.Kind() == 'n' {
 			return ""
 		}

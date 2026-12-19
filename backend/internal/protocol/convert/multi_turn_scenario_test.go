@@ -13,6 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
 // multi_turn_scenario_test.go verifies Law M1 (two-turn conversion and replay
@@ -505,15 +506,15 @@ func verifyTurn2NativePath(
 // functionDeclarations schemas under SchemaAntigravity. Unchanged payloads
 // return (body, nil), while malformed JSON objects or invalid schemas return an error.
 func adaptNativeGeminiReplayForTest(body []byte, dialect Dialect) ([]byte, error) {
-	rootMembers, err := parseOrderedObject(body)
+	rootMembers, err := wirejson.ParseOrderedObject(body)
 	if err != nil {
 		return nil, err
 	}
 	changed := false
 
 	if dialect.PlaceholderToken != "" {
-		if rawContents, ok := findRawMember(rootMembers, "contents"); ok && rawContents.Kind() == '[' {
-			turns, tErr := parseRawArray(rawContents)
+		if rawContents, ok := rootMembers.Find("contents"); ok && rawContents.Kind() == '[' {
+			turns, tErr := wirejson.ParseRawArray(rawContents)
 			if tErr != nil {
 				return nil, tErr
 			}
@@ -522,16 +523,16 @@ func adaptNativeGeminiReplayForTest(body []byte, dialect Dialect) ([]byte, error
 				if turn.Kind() != '{' {
 					continue
 				}
-				tMembers, mErr := parseOrderedObject(turn)
+				tMembers, mErr := wirejson.ParseOrderedObject(turn)
 				if mErr != nil {
 					return nil, mErr
 				}
-				role, _ := readMemberString(tMembers, "role")
-				rawParts, hasParts := findRawMember(tMembers, "parts")
+				role, _ := tMembers.String("role")
+				rawParts, hasParts := tMembers.Find("parts")
 				if role != "model" || !hasParts || rawParts.Kind() != '[' {
 					continue
 				}
-				parts, pErr := parseRawArray(rawParts)
+				parts, pErr := wirejson.ParseRawArray(rawParts)
 				if pErr != nil {
 					return nil, pErr
 				}
@@ -542,15 +543,15 @@ func adaptNativeGeminiReplayForTest(body []byte, dialect Dialect) ([]byte, error
 						inStep = false
 						continue
 					}
-					pMembers, pmErr := parseOrderedObject(part)
+					pMembers, pmErr := wirejson.ParseOrderedObject(part)
 					if pmErr != nil {
 						return nil, pmErr
 					}
-					if _, hasFC := findRawMember(pMembers, "functionCall"); hasFC {
-						sig, _ := readMemberString(pMembers, "thoughtSignature")
+					if _, hasFC := pMembers.Find("functionCall"); hasFC {
+						sig, _ := pMembers.String("thoughtSignature")
 						if !inStep && strings.TrimSpace(sig) == "" {
-							pMembers = setStringMember(pMembers, "thoughtSignature", dialect.PlaceholderToken)
-							encPart, encErr := encodeOrderedObject(pMembers)
+							pMembers = pMembers.SetString("thoughtSignature", dialect.PlaceholderToken)
+							encPart, encErr := pMembers.Encode()
 							if encErr != nil {
 								return nil, encErr
 							}
@@ -563,12 +564,12 @@ func adaptNativeGeminiReplayForTest(body []byte, dialect Dialect) ([]byte, error
 					inStep = false
 				}
 				if turnChanged {
-					encParts, encErr := encodeRawArray(parts)
+					encParts, encErr := wirejson.EncodeRawArray(parts)
 					if encErr != nil {
 						return nil, encErr
 					}
-					tMembers = setRawMember(tMembers, "parts", encParts)
-					encTurn, encErr := encodeOrderedObject(tMembers)
+					tMembers = tMembers.Set("parts", encParts)
+					encTurn, encErr := tMembers.Encode()
 					if encErr != nil {
 						return nil, encErr
 					}
@@ -577,19 +578,19 @@ func adaptNativeGeminiReplayForTest(body []byte, dialect Dialect) ([]byte, error
 				}
 			}
 			if contentsChanged {
-				encContents, encErr := encodeRawArray(turns)
+				encContents, encErr := wirejson.EncodeRawArray(turns)
 				if encErr != nil {
 					return nil, encErr
 				}
-				rootMembers = setRawMember(rootMembers, "contents", encContents)
+				rootMembers = rootMembers.Set("contents", encContents)
 				changed = true
 			}
 		}
 	}
 
 	if dialect.SchemaDialect == SchemaAntigravity {
-		if rawTools, ok := findRawMember(rootMembers, "tools"); ok && rawTools.Kind() == '[' {
-			toolsArr, tErr := parseRawArray(rawTools)
+		if rawTools, ok := rootMembers.Find("tools"); ok && rawTools.Kind() == '[' {
+			toolsArr, tErr := wirejson.ParseRawArray(rawTools)
 			if tErr != nil {
 				return nil, tErr
 			}
@@ -598,15 +599,15 @@ func adaptNativeGeminiReplayForTest(body []byte, dialect Dialect) ([]byte, error
 				if toolElem.Kind() != '{' {
 					continue
 				}
-				tMembers, tmErr := parseOrderedObject(toolElem)
+				tMembers, tmErr := wirejson.ParseOrderedObject(toolElem)
 				if tmErr != nil {
 					return nil, tmErr
 				}
-				rawDecls, hasDecls := findRawMember(tMembers, "functionDeclarations")
+				rawDecls, hasDecls := tMembers.Find("functionDeclarations")
 				if !hasDecls || rawDecls.Kind() != '[' {
 					continue
 				}
-				decls, dErr := parseRawArray(rawDecls)
+				decls, dErr := wirejson.ParseRawArray(rawDecls)
 				if dErr != nil {
 					return nil, dErr
 				}
@@ -615,27 +616,27 @@ func adaptNativeGeminiReplayForTest(body []byte, dialect Dialect) ([]byte, error
 					if declElem.Kind() != '{' {
 						continue
 					}
-					dMembers, dmErr := parseOrderedObject(declElem)
+					dMembers, dmErr := wirejson.ParseOrderedObject(declElem)
 					if dmErr != nil {
 						return nil, dmErr
 					}
 					var rawSchema jsontext.Value
 					for _, alias := range []string{"parametersJsonSchema", "parameters_json_schema", "parameters"} {
-						if candidate, found := findRawMember(dMembers, alias); found && len(candidate) > 0 && candidate.Kind() != 'n' {
+						if candidate, found := dMembers.Find(alias); found && len(candidate) > 0 && candidate.Kind() != 'n' {
 							rawSchema = candidate
 							break
 						}
 					}
-					dMembers = deleteRawMember(dMembers, "parametersJsonSchema")
-					dMembers = deleteRawMember(dMembers, "parameters_json_schema")
+					dMembers = dMembers.Delete("parametersJsonSchema")
+					dMembers = dMembers.Delete("parameters_json_schema")
 					if len(rawSchema) > 0 {
 						cleaned, _, cErr := generatecontent.CleanAntigravitySchema(rawSchema)
 						if cErr != nil {
 							return nil, cErr
 						}
-						dMembers = setRawMember(dMembers, "parameters", cleaned)
+						dMembers = dMembers.Set("parameters", cleaned)
 					}
-					encDecl, encErr := encodeOrderedObject(dMembers)
+					encDecl, encErr := dMembers.Encode()
 					if encErr != nil {
 						return nil, encErr
 					}
@@ -643,12 +644,12 @@ func adaptNativeGeminiReplayForTest(body []byte, dialect Dialect) ([]byte, error
 					declsChanged = true
 				}
 				if declsChanged {
-					encDecls, encErr := encodeRawArray(decls)
+					encDecls, encErr := wirejson.EncodeRawArray(decls)
 					if encErr != nil {
 						return nil, encErr
 					}
-					tMembers = setRawMember(tMembers, "functionDeclarations", encDecls)
-					encTool, encErr := encodeOrderedObject(tMembers)
+					tMembers = tMembers.Set("functionDeclarations", encDecls)
+					encTool, encErr := tMembers.Encode()
 					if encErr != nil {
 						return nil, encErr
 					}
@@ -657,11 +658,11 @@ func adaptNativeGeminiReplayForTest(body []byte, dialect Dialect) ([]byte, error
 				}
 			}
 			if toolsChanged {
-				encTools, encErr := encodeRawArray(toolsArr)
+				encTools, encErr := wirejson.EncodeRawArray(toolsArr)
 				if encErr != nil {
 					return nil, encErr
 				}
-				rootMembers = setRawMember(rootMembers, "tools", encTools)
+				rootMembers = rootMembers.Set("tools", encTools)
 				changed = true
 			}
 		}
@@ -670,7 +671,7 @@ func adaptNativeGeminiReplayForTest(body []byte, dialect Dialect) ([]byte, error
 	if !changed {
 		return body, nil
 	}
-	outBytes, err := encodeOrderedObject(rootMembers)
+	outBytes, err := rootMembers.Encode()
 	if err != nil {
 		return nil, err
 	}

@@ -73,6 +73,16 @@ func TestBuildVertexAnthropicRequestBody(t *testing.T) {
 	require.Equal(t, AnthropicVersion, gjson.GetBytes(got, "anthropic_version").String())
 	require.Equal(t, int64(64), gjson.GetBytes(got, "max_tokens").Int())
 	require.Equal(t, "hi", gjson.GetBytes(got, "messages.0.content").String())
+	require.Equal(t, `{"anthropic_version":"`+AnthropicVersion+`","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}`, string(got))
+
+	ordered, err := BuildVertexAnthropicRequestBody([]byte(`{"z":9007199254740993,"model":"claude-sonnet-4-5","html":"<a>&b</a>","a":1}`))
+	require.NoError(t, err)
+	require.Equal(t, `{"z":9007199254740993,"html":"<a>&b</a>","a":1,"anthropic_version":"`+AnthropicVersion+`"}`, string(ordered))
+
+	for _, bad := range []string{"", "null", "[]", `{bad}`, `{"model":"a","model":"b"}`} {
+		_, err = BuildVertexAnthropicRequestBody([]byte(bad))
+		require.Error(t, err, "input %q", bad)
+	}
 }
 
 // TestBuildVertexGeminiURLRejectsInvalidLocation supplies a location

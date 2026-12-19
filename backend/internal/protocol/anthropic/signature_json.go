@@ -4,9 +4,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json/jsontext"
-	jsonv2 "encoding/json/v2"
-	"io"
-	"slices"
 	"strconv"
 	"strings"
 	"unsafe"
@@ -14,6 +11,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
 // signature_json.go strips rejected historical thinking signatures and blocks
@@ -38,13 +36,6 @@ const (
 	signatureRetryAssistantPlaceholder = `{"type":"text","text":"(assistant content removed)"}` // placeholder for emptied assistant turns
 	signatureRetryUserPlaceholder      = `{"type":"text","text":"(content removed)"}`           // placeholder for emptied non-assistant turns
 )
-
-// rawSignatureMember holds one JSON object key and its cloned raw value bytes in
-// wire encounter order during lossless signature-retry rewriting.
-type rawSignatureMember struct {
-	name  string         // decoded JSON member key
-	value jsontext.Value // verbatim raw JSON value slice
-}
 
 // SignatureRetryLosses counts nonempty replay tokens and visible reasoning
 // text actually removed from a successfully encoded Messages recovery payload.
@@ -198,17 +189,17 @@ func rewriteMessagesSignaturePayload(
 		!bytes.Contains(body, []byte(`\u`)) {
 		return body, false, nil, SignatureRetryLosses{}
 	}
-	rootMembers, err := parseOrderedSignatureObject(body)
+	rootMembers, err := wirejson.ParseOrderedObject(body)
 	if err != nil {
 		// Malformed or non-object request payloads cannot be repaired safely; keep
 		// the caller's original byte slice intact for standard HTTP 400 presentation.
 		return body, false, nil, SignatureRetryLosses{}
 	}
-	rawMsgs, ok := findSignatureMember(rootMembers, "messages")
+	rawMsgs, ok := rootMembers.FindLast("messages")
 	if !ok || len(rawMsgs) == 0 || rawMsgs.Kind() != '[' {
 		return body, false, nil, SignatureRetryLosses{}
 	}
-	msgElems, err := parseSignatureArray(rawMsgs)
+	msgElems, err := wirejson.ParseRawArray(rawMsgs)
 	if err != nil || len(msgElems) == 0 {
 		return body, false, nil, SignatureRetryLosses{}
 	}
@@ -271,12 +262,12 @@ func rewriteMessagesSignaturePayload(
 		}
 		return out, true, removed, losses
 	}
-	encodedMsgs, encErr := encodeSignatureArray(rebuiltMsgs)
+	encodedMsgs, encErr := wirejson.EncodeRawArray(rebuiltMsgs)
 	if encErr != nil {
 		return body, false, nil, SignatureRetryLosses{}
 	}
-	rootMembers = setSignatureMember(rootMembers, "messages", encodedMsgs)
-	out, err := encodeOrderedSignatureObject(rootMembers)
+	rootMembers = rootMembers.Set("messages", encodedMsgs)
+	out, err := rootMembers.Encode()
 	if err != nil {
 		return body, false, nil, SignatureRetryLosses{}
 	}
@@ -298,29 +289,29 @@ func fillEmptySignatureMessagePlaceholder(elem jsontext.Value) (jsontext.Value, 
 	if len(elem) == 0 || elem.Kind() != '{' {
 		return elem, false, nil
 	}
-	mMembers, err := parseOrderedSignatureObject(elem)
+	mMembers, err := wirejson.ParseOrderedObject(elem)
 	if err != nil {
 		return elem, false, err
 	}
-	rawContent, hasContent := findSignatureMember(mMembers, "content")
+	rawContent, hasContent := mMembers.FindLast("content")
 	if !hasContent || len(rawContent) == 0 || rawContent.Kind() != '[' {
 		return elem, false, nil
 	}
-	blocks, err := parseSignatureArray(rawContent)
+	blocks, err := wirejson.ParseRawArray(rawContent)
 	if err != nil || len(blocks) > 0 {
 		return elem, false, err
 	}
-	role, _ := readSignatureMemberString(mMembers, "role")
+	role, _ := mMembers.LastString("role")
 	placeholder := signatureRetryUserPlaceholder
 	if role == "assistant" {
 		placeholder = signatureRetryAssistantPlaceholder
 	}
-	encodedPlaceholder, err := encodeSignatureArray([]jsontext.Value{jsontext.Value(placeholder)})
+	encodedPlaceholder, err := wirejson.EncodeRawArray([]jsontext.Value{jsontext.Value(placeholder)})
 	if err != nil {
 		return elem, false, err
 	}
-	mMembers = setSignatureMember(mMembers, "content", encodedPlaceholder)
-	rebuilt, err := encodeOrderedSignatureObject(mMembers)
+	mMembers = mMembers.Set("content", encodedPlaceholder)
+	rebuilt, err := mMembers.Encode()
 	if err != nil {
 		return elem, false, err
 	}
@@ -332,17 +323,17 @@ func fillEmptySignatureMessagePlaceholder(elem jsontext.Value) (jsontext.Value, 
 // messages, key order, and 64-bit integer literals stay intact, while malformed
 // payloads or unchanged histories return body and false.
 func stripEmptyTextBlocksInMessagesBytes(body []byte) ([]byte, bool) {
-	rootMembers, err := parseOrderedSignatureObject(body)
+	rootMembers, err := wirejson.ParseOrderedObject(body)
 	if err != nil {
 		// Retain the original slice when top-level JSON fails decoding so later
 		// validation reports the caller's unmodified request payload.
 		return body, false
 	}
-	rawMsgs, ok := findSignatureMember(rootMembers, "messages")
+	rawMsgs, ok := rootMembers.FindLast("messages")
 	if !ok || len(rawMsgs) == 0 || rawMsgs.Kind() != '[' {
 		return body, false
 	}
-	msgElems, err := parseSignatureArray(rawMsgs)
+	msgElems, err := wirejson.ParseRawArray(rawMsgs)
 	if err != nil || len(msgElems) == 0 {
 		return body, false
 	}
@@ -354,13 +345,13 @@ func stripEmptyTextBlocksInMessagesBytes(body []byte) ([]byte, bool) {
 			rebuiltMsgs[i] = elem
 			continue
 		}
-		mMembers, mErr := parseOrderedSignatureObject(elem)
+		mMembers, mErr := wirejson.ParseOrderedObject(elem)
 		if mErr != nil {
 			// Abort the subtree edit if any matched message object is malformed so
 			// partial empty-text edits cannot escape to the caller.
 			return body, false
 		}
-		rawContent, hasContent := findSignatureMember(mMembers, "content")
+		rawContent, hasContent := mMembers.FindLast("content")
 		if !hasContent || len(rawContent) == 0 || rawContent.Kind() != '[' {
 			rebuiltMsgs[i] = elem
 			continue
@@ -375,8 +366,8 @@ func stripEmptyTextBlocksInMessagesBytes(body []byte) ([]byte, bool) {
 			rebuiltMsgs[i] = elem
 			continue
 		}
-		mMembers = setSignatureMember(mMembers, "content", cleanedContent)
-		rebuiltMsg, encErr := encodeOrderedSignatureObject(mMembers)
+		mMembers = mMembers.Set("content", cleanedContent)
+		rebuiltMsg, encErr := mMembers.Encode()
 		if encErr != nil {
 			return body, false
 		}
@@ -386,12 +377,12 @@ func stripEmptyTextBlocksInMessagesBytes(body []byte) ([]byte, bool) {
 	if !anyChanged {
 		return body, false
 	}
-	encodedMsgs, err := encodeSignatureArray(rebuiltMsgs)
+	encodedMsgs, err := wirejson.EncodeRawArray(rebuiltMsgs)
 	if err != nil {
 		return body, false
 	}
-	rootMembers = setSignatureMember(rootMembers, "messages", encodedMsgs)
-	out, err := encodeOrderedSignatureObject(rootMembers)
+	rootMembers = rootMembers.Set("messages", encodedMsgs)
+	out, err := rootMembers.Encode()
 	if err != nil {
 		return body, false
 	}
@@ -403,7 +394,7 @@ func stripEmptyTextBlocksInMessagesBytes(body []byte) ([]byte, bool) {
 // Surviving sibling blocks remain byte-for-byte intact, and malformed elements
 // return an error before mutating caller slices.
 func stripEmptyTextInSignatureBlockArray(rawArr jsontext.Value) (jsontext.Value, bool, error) {
-	blocks, err := parseSignatureArray(rawArr)
+	blocks, err := wirejson.ParseRawArray(rawArr)
 	if err != nil {
 		return rawArr, false, err
 	}
@@ -416,13 +407,13 @@ func stripEmptyTextInSignatureBlockArray(rawArr jsontext.Value) (jsontext.Value,
 			}
 			continue
 		}
-		bMembers, bErr := parseOrderedSignatureObject(blk)
+		bMembers, bErr := wirejson.ParseOrderedObject(blk)
 		if bErr != nil {
 			return rawArr, false, bErr
 		}
-		bType, _ := readSignatureMemberString(bMembers, "type")
+		bType, _ := bMembers.LastString("type")
 		if bType == "text" {
-			if txt, hasTxt := readSignatureMemberString(bMembers, "text"); !hasTxt || txt == "" {
+			if txt, hasTxt := bMembers.LastString("text"); !hasTxt || txt == "" {
 				if kept == nil {
 					kept = make([]jsontext.Value, 0, len(blocks))
 					kept = append(kept, blocks[:idx]...)
@@ -432,7 +423,7 @@ func stripEmptyTextInSignatureBlockArray(rawArr jsontext.Value) (jsontext.Value,
 			}
 		}
 		if bType == "tool_result" {
-			if nestedRaw, hasNested := findSignatureMember(bMembers, "content"); hasNested && len(nestedRaw) > 0 && nestedRaw.Kind() == '[' {
+			if nestedRaw, hasNested := bMembers.FindLast("content"); hasNested && len(nestedRaw) > 0 && nestedRaw.Kind() == '[' {
 				cleanedNested, nestedChanged, nErr := stripEmptyTextInSignatureBlockArray(nestedRaw)
 				if nErr != nil {
 					return rawArr, false, nErr
@@ -442,8 +433,8 @@ func stripEmptyTextInSignatureBlockArray(rawArr jsontext.Value) (jsontext.Value,
 						kept = make([]jsontext.Value, 0, len(blocks))
 						kept = append(kept, blocks[:idx]...)
 					}
-					bMembers = setSignatureMember(bMembers, "content", cleanedNested)
-					rebuiltBlk, encErr := encodeOrderedSignatureObject(bMembers)
+					bMembers = bMembers.Set("content", cleanedNested)
+					rebuiltBlk, encErr := bMembers.Encode()
 					if encErr != nil {
 						return rawArr, false, encErr
 					}
@@ -460,7 +451,7 @@ func stripEmptyTextInSignatureBlockArray(rawArr jsontext.Value) (jsontext.Value,
 	if !changed {
 		return rawArr, false, nil
 	}
-	encoded, err := encodeSignatureArray(kept)
+	encoded, err := wirejson.EncodeRawArray(kept)
 	if err != nil {
 		return rawArr, false, err
 	}
@@ -518,17 +509,17 @@ func stripSignatureBlocksInMessage(
 	if len(elem) == 0 || elem.Kind() != '{' {
 		return elem, false, nil
 	}
-	mMembers, err := parseOrderedSignatureObject(elem)
+	mMembers, err := wirejson.ParseOrderedObject(elem)
 	if err != nil {
 		return elem, false, err
 	}
-	role, _ := readSignatureMemberString(mMembers, "role")
-	rawContent, hasContent := findSignatureMember(mMembers, "content")
+	role, _ := mMembers.LastString("role")
+	rawContent, hasContent := mMembers.FindLast("content")
 	if !hasContent || len(rawContent) == 0 || rawContent.Kind() != '[' {
 		return elem, false, nil
 	}
 
-	blocks, err := parseSignatureArray(rawContent)
+	blocks, err := wirejson.ParseRawArray(rawContent)
 	if err != nil {
 		return elem, false, err
 	}
@@ -536,12 +527,12 @@ func stripSignatureBlocksInMessage(
 		if matchRejected == nil && len(blocks) == 0 {
 			// Supply non-empty placeholder text when empty-text cleanup emptied a
 			// user message so Anthropic does not reject content:[] on retry.
-			encodedPlaceholder, encErr := encodeSignatureArray([]jsontext.Value{jsontext.Value(signatureRetryUserPlaceholder)})
+			encodedPlaceholder, encErr := wirejson.EncodeRawArray([]jsontext.Value{jsontext.Value(signatureRetryUserPlaceholder)})
 			if encErr != nil {
 				return elem, false, encErr
 			}
-			mMembers = setSignatureMember(mMembers, "content", encodedPlaceholder)
-			rebuiltUser, encErr := encodeOrderedSignatureObject(mMembers)
+			mMembers = mMembers.Set("content", encodedPlaceholder)
+			rebuiltUser, encErr := mMembers.Encode()
 			if encErr != nil {
 				return elem, false, encErr
 			}
@@ -557,14 +548,14 @@ func stripSignatureBlocksInMessage(
 			kept = append(kept, blk)
 			continue
 		}
-		bMembers, bErr := parseOrderedSignatureObject(blk)
+		bMembers, bErr := wirejson.ParseOrderedObject(blk)
 		if bErr != nil {
 			return elem, false, bErr
 		}
-		bType, _ := readSignatureMemberString(bMembers, "type")
+		bType, _ := bMembers.LastString("type")
 		switch bType {
 		case "thinking":
-			signature, _ := readSignatureMemberString(bMembers, "signature")
+			signature, _ := bMembers.LastString("signature")
 			if matchRejected != nil {
 				if signature == "" || !matchRejected(SignatureTokenDigest("thinking", signature)) {
 					kept = append(kept, blk)
@@ -577,7 +568,7 @@ func stripSignatureBlocksInMessage(
 					*removed = append(*removed, SignatureTokenDigest("thinking", signature))
 				}
 			}
-			thinkText, _ := readSignatureMemberString(bMembers, "thinking")
+			thinkText, _ := bMembers.LastString("thinking")
 			if passback {
 				if thinkText == "" {
 					// Empty passback thinking blocks carry no reasoning context and fail
@@ -585,9 +576,9 @@ func stripSignatureBlocksInMessage(
 					changed = true
 					continue
 				}
-				if _, hasSig := findSignatureMember(bMembers, "signature"); hasSig {
-					bMembers = deleteSignatureMember(bMembers, "signature")
-					rebuiltBlk, encErr := encodeOrderedSignatureObject(bMembers)
+				if _, hasSig := bMembers.FindLast("signature"); hasSig {
+					bMembers = bMembers.Delete("signature")
+					rebuiltBlk, encErr := bMembers.Encode()
 					if encErr != nil {
 						return elem, false, encErr
 					}
@@ -603,7 +594,7 @@ func stripSignatureBlocksInMessage(
 				losses.Reasoning++
 			}
 		case "redacted_thinking":
-			data, _ := readSignatureMemberString(bMembers, "data")
+			data, _ := bMembers.LastString("data")
 			if matchRejected != nil {
 				if data == "" || !matchRejected(SignatureTokenDigest("redacted_thinking", data)) {
 					kept = append(kept, blk)
@@ -619,7 +610,7 @@ func stripSignatureBlocksInMessage(
 			changed = true
 		case "":
 			if matchRejected == nil {
-				if _, hasThinking := findSignatureMember(bMembers, "thinking"); hasThinking {
+				if _, hasThinking := bMembers.FindLast("thinking"); hasThinking {
 					// Untyped compatibility blocks carrying a thinking field fail strict
 					// Anthropic block validation on retry; drop them alongside typed blocks.
 					changed = true
@@ -640,12 +631,12 @@ func stripSignatureBlocksInMessage(
 		// assistant turn so Anthropic does not reject content:[] with HTTP 400.
 		kept = []jsontext.Value{jsontext.Value(signatureRetryAssistantPlaceholder)}
 	}
-	encodedContent, err := encodeSignatureArray(kept)
+	encodedContent, err := wirejson.EncodeRawArray(kept)
 	if err != nil {
 		return elem, false, err
 	}
-	mMembers = setSignatureMember(mMembers, "content", encodedContent)
-	rebuiltMsg, err := encodeOrderedSignatureObject(mMembers)
+	mMembers = mMembers.Set("content", encodedContent)
+	rebuiltMsg, err := mMembers.Encode()
 	if err != nil {
 		return elem, false, err
 	}
@@ -764,16 +755,16 @@ func hasRejectedSignatureBlock(body []byte, isRejected func([32]byte) bool) bool
 
 // isSignatureTopThinkingEnabled reports whether rootMembers configures top-level
 // thinking.type as "enabled" or "adaptive".
-func isSignatureTopThinkingEnabled(rootMembers []rawSignatureMember) bool {
-	rawTh, ok := findSignatureMember(rootMembers, "thinking")
+func isSignatureTopThinkingEnabled(rootMembers wirejson.OrderedObject) bool {
+	rawTh, ok := rootMembers.FindLast("thinking")
 	if !ok || len(rawTh) == 0 || rawTh.Kind() != '{' {
 		return false
 	}
-	thMembers, err := parseOrderedSignatureObject(rawTh)
+	thMembers, err := wirejson.ParseOrderedObject(rawTh)
 	if err != nil {
 		return false
 	}
-	thType, _ := readSignatureMemberString(thMembers, "type")
+	thType, _ := thMembers.LastString("type")
 	return thType == "enabled" || thType == "adaptive"
 }
 
@@ -789,11 +780,11 @@ func signatureTrailingTurnLacksLeadingThinking(msgs []jsontext.Value) (bool, err
 	if len(lastElem) == 0 || lastElem.Kind() != '{' {
 		return false, nil
 	}
-	lastMembers, err := parseOrderedSignatureObject(lastElem)
+	lastMembers, err := wirejson.ParseOrderedObject(lastElem)
 	if err != nil {
 		return false, err
 	}
-	lastRole, _ := readSignatureMemberString(lastMembers, "role")
+	lastRole, _ := lastMembers.LastString("role")
 	if lastRole == "assistant" {
 		_, _, startsWithThinking, inspectErr := inspectSignatureMessageBlocks(lastMembers)
 		if inspectErr != nil {
@@ -813,11 +804,11 @@ func signatureTrailingTurnLacksLeadingThinking(msgs []jsontext.Value) (bool, err
 	if len(prevAsst) == 0 || prevAsst.Kind() != '{' {
 		return false, nil
 	}
-	aMembers, err := parseOrderedSignatureObject(prevAsst)
+	aMembers, err := wirejson.ParseOrderedObject(prevAsst)
 	if err != nil {
 		return false, err
 	}
-	if role, _ := readSignatureMemberString(aMembers, "role"); role != "assistant" {
+	if role, _ := aMembers.LastString("role"); role != "assistant" {
 		return false, nil
 	}
 	_, hasToolUse, startsWithThinking, err := inspectSignatureMessageBlocks(aMembers)
@@ -831,12 +822,12 @@ func signatureTrailingTurnLacksLeadingThinking(msgs []jsontext.Value) (bool, err
 // whether it contains tool_result blocks, tool_use blocks, and a leading
 // thinking or redacted_thinking block at index zero. String or absent content
 // fields return all-false flags with a nil error.
-func inspectSignatureMessageBlocks(msgMembers []rawSignatureMember) (bool, bool, bool, error) {
-	rawContent, ok := findSignatureMember(msgMembers, "content")
+func inspectSignatureMessageBlocks(msgMembers wirejson.OrderedObject) (bool, bool, bool, error) {
+	rawContent, ok := msgMembers.FindLast("content")
 	if !ok || len(rawContent) == 0 || rawContent.Kind() != '[' {
 		return false, false, false, nil
 	}
-	blocks, err := parseSignatureArray(rawContent)
+	blocks, err := wirejson.ParseRawArray(rawContent)
 	if err != nil {
 		return false, false, false, err
 	}
@@ -847,11 +838,11 @@ func inspectSignatureMessageBlocks(msgMembers []rawSignatureMember) (bool, bool,
 		if len(blk) == 0 || blk.Kind() != '{' {
 			continue
 		}
-		bMembers, bErr := parseOrderedSignatureObject(blk)
+		bMembers, bErr := wirejson.ParseOrderedObject(blk)
 		if bErr != nil {
 			return false, false, false, bErr
 		}
-		bType, _ := readSignatureMemberString(bMembers, "type")
+		bType, _ := bMembers.LastString("type")
 		if idx == 0 && (bType == "thinking" || bType == "redacted_thinking") {
 			startsWithThinking = true
 		}
@@ -863,167 +854,4 @@ func inspectSignatureMessageBlocks(msgMembers []rawSignatureMember) (bool, bool,
 		}
 	}
 	return hasToolResult, hasToolUse, startsWithThinking, nil
-}
-
-// parseOrderedSignatureObject decodes one top-level JSON object into ordered raw
-// members with invalid UTF-8 permitted. Non-object roots, truncated members, or
-// trailing tokens after the closing brace return an error.
-func parseOrderedSignatureObject(raw []byte) ([]rawSignatureMember, error) {
-	dec := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowInvalidUTF8(true))
-	tok, err := dec.ReadToken()
-	if err != nil {
-		return nil, err
-	}
-	if tok.Kind() != '{' {
-		return nil, io.ErrUnexpectedEOF
-	}
-	var members []rawSignatureMember
-	for dec.PeekKind() != '}' {
-		kTok, kErr := dec.ReadToken()
-		if kErr != nil {
-			return nil, kErr
-		}
-		key := kTok.String()
-		val, vErr := dec.ReadValue()
-		if vErr != nil {
-			return nil, vErr
-		}
-		members = append(members, rawSignatureMember{
-			name:  key,
-			value: val.Clone(),
-		})
-	}
-	if _, err := dec.ReadToken(); err != nil {
-		return nil, err
-	}
-	if _, err := dec.ReadToken(); err != io.EOF {
-		return nil, io.ErrUnexpectedEOF
-	}
-	return members, nil
-}
-
-// encodeOrderedSignatureObject serializes ordered raw JSON object members into a
-// single compact JSON object with invalid UTF-8 bytes preserved.
-func encodeOrderedSignatureObject(members []rawSignatureMember) (jsontext.Value, error) {
-	var buf bytes.Buffer
-	enc := jsontext.NewEncoder(&buf, jsontext.AllowInvalidUTF8(true))
-	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
-		return nil, err
-	}
-	for _, m := range members {
-		if err := enc.WriteToken(jsontext.String(m.name)); err != nil {
-			return nil, err
-		}
-		if err := enc.WriteValue(m.value); err != nil {
-			return nil, err
-		}
-	}
-	if err := enc.WriteToken(jsontext.EndObject); err != nil {
-		return nil, err
-	}
-	return jsontext.Value(bytes.TrimRight(buf.Bytes(), "\n")), nil
-}
-
-// parseSignatureArray decodes a JSON array slice into cloned element values with
-// invalid UTF-8 permitted. Non-array roots or malformed elements return an
-// error before modifying caller slices.
-func parseSignatureArray(raw jsontext.Value) ([]jsontext.Value, error) {
-	dec := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowInvalidUTF8(true))
-	tok, err := dec.ReadToken()
-	if err != nil {
-		return nil, err
-	}
-	if tok.Kind() != '[' {
-		return nil, io.ErrUnexpectedEOF
-	}
-	var elems []jsontext.Value
-	for dec.PeekKind() != ']' {
-		val, vErr := dec.ReadValue()
-		if vErr != nil {
-			return nil, vErr
-		}
-		elems = append(elems, val.Clone())
-	}
-	if _, err := dec.ReadToken(); err != nil {
-		return nil, err
-	}
-	return elems, nil
-}
-
-// encodeSignatureArray serializes raw JSON values into a compact JSON array slice.
-func encodeSignatureArray(elems []jsontext.Value) (jsontext.Value, error) {
-	var buf bytes.Buffer
-	enc := jsontext.NewEncoder(&buf, jsontext.AllowInvalidUTF8(true))
-	if err := enc.WriteToken(jsontext.BeginArray); err != nil {
-		return nil, err
-	}
-	for _, el := range elems {
-		if err := enc.WriteValue(el); err != nil {
-			return nil, err
-		}
-	}
-	if err := enc.WriteToken(jsontext.EndArray); err != nil {
-		return nil, err
-	}
-	return jsontext.Value(bytes.TrimRight(buf.Bytes(), "\n")), nil
-}
-
-// findSignatureMember scans members from back to front and returns the last raw
-// JSON value matching name. Missing keys return nil and false without copying bytes.
-func findSignatureMember(members []rawSignatureMember, name string) (jsontext.Value, bool) {
-	for _, m := range slices.Backward(members) {
-		if m.name == name {
-			return m.value, true
-		}
-	}
-	return nil, false
-}
-
-// readSignatureMemberString decodes the last string member named name from
-// members with invalid UTF-8 tolerated. Absent keys or non-string values return
-// an empty string and false.
-func readSignatureMemberString(members []rawSignatureMember, name string) (string, bool) {
-	raw, ok := findSignatureMember(members, name)
-	if !ok || len(raw) == 0 || raw.Kind() != '"' {
-		return "", false
-	}
-	var s string
-	if err := jsonv2.Unmarshal(raw, &s, jsontext.AllowInvalidUTF8(true)); err != nil {
-		return "", false
-	}
-	return s, true
-}
-
-// setSignatureMember replaces the first member named name in place while
-// dropping later duplicates, or appends it at the end of members when absent.
-// Unchanged sibling values keep their existing raw slices.
-func setSignatureMember(members []rawSignatureMember, name string, val jsontext.Value) []rawSignatureMember {
-	out := make([]rawSignatureMember, 0, len(members)+1)
-	replaced := false
-	for _, m := range members {
-		if m.name == name {
-			if !replaced {
-				out = append(out, rawSignatureMember{name: name, value: val})
-				replaced = true
-			}
-			continue
-		}
-		out = append(out, m)
-	}
-	if !replaced {
-		out = append(out, rawSignatureMember{name: name, value: val})
-	}
-	return out
-}
-
-// deleteSignatureMember removes all members matching name while preserving the
-// relative order of remaining members.
-func deleteSignatureMember(members []rawSignatureMember, name string) []rawSignatureMember {
-	out := make([]rawSignatureMember, 0, len(members))
-	for _, m := range members {
-		if m.name != name {
-			out = append(out, m)
-		}
-	}
-	return out
 }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol/google"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/internal/googleauth"
 )
 
@@ -179,19 +180,19 @@ func NormalizeVertexAnthropicModelID(model string) string {
 }
 
 // BuildVertexAnthropicRequestBody reencodes an Anthropic object for Vertex by
-// removing model and setting AnthropicVersion. Callers supply a nonnull JSON
-// object; ordinary map decoding gives numeric values float64 representation,
-// and decoding or encoding errors return to the caller.
+// removing model and setting AnthropicVersion while preserving original key
+// ordering, unescaped HTML characters, and exact 64-bit numeric literals.
+// Non-object roots, duplicate keys, malformed JSON, or encoding errors return
+// an error to the caller.
 func BuildVertexAnthropicRequestBody(body []byte) ([]byte, error) {
-	var payload map[string]any
-	if err := json.Unmarshal(body, &payload); err != nil {
+	payload, err := wirejson.ParseOrderedObject(body)
+	if err != nil {
 		return nil, fmt.Errorf("parse anthropic vertex request body: %w", err)
 	}
 	// The model is already carried by the Vertex resource URL. Remove the
 	// duplicate body field and select its required Anthropic version together.
-	delete(payload, "model")
-	payload["anthropic_version"] = AnthropicVersion
-	return json.Marshal(payload)
+	updated := payload.Delete("model").SetString("anthropic_version", AnthropicVersion)
+	return updated.Encode()
 }
 
 // ExchangeServiceAccountToken delegates RSA assertion signing and exchange to

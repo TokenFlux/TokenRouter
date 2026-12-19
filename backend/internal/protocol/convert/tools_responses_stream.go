@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
 // tools_responses_stream.go restores lowered custom, search, and namespaced
@@ -196,12 +197,12 @@ func (s *ResponsesToolStream) restorePayloadWithEvent(
 		return [][]byte{bytes.Clone(payload)}, false, nil
 	}
 
-	members, err := parseOrderedObject(payload)
+	members, err := wirejson.ParseOrderedObject(payload)
 	if err != nil {
 		return nil, false, fmt.Errorf("restore responses stream event: %w", err)
 	}
 
-	evType, _ := readMemberString(members, "type")
+	evType, _ := members.String("type")
 	evType = strings.TrimSpace(evType)
 	if evType == "" && strings.TrimSpace(fallbackEvent) != "" {
 		evType = strings.TrimSpace(fallbackEvent)
@@ -213,7 +214,7 @@ func (s *ResponsesToolStream) restorePayloadWithEvent(
 		s.nextSeq = inSeq
 	}
 
-	objTag, _ := readMemberString(members, "object")
+	objTag, _ := members.String("object")
 	// Compatible upstreams occasionally emit a bare response envelope on SSE
 	// without a top-level event type; restore its embedded output[] items too.
 	if isResponsesTerminalStreamType(evType) || (evType == "" && strings.TrimSpace(objTag) == "response") {
@@ -224,7 +225,7 @@ func (s *ResponsesToolStream) restorePayloadWithEvent(
 		if !changed {
 			return s.emitRawOrResequence(payload, members, inSeq, hasInSeq, false)
 		}
-		rebuilt, err := encodeOrderedObject(restored)
+		rebuilt, err := restored.Encode()
 		if err != nil {
 			return nil, false, err
 		}
@@ -251,27 +252,27 @@ func (s *ResponsesToolStream) restorePayloadWithEvent(
 // items pass through unchanged aside from optional sequence renumbering.
 func (s *ResponsesToolStream) handleOutputItemAdded(
 	origPayload []byte,
-	members []rawMember,
+	members wirejson.OrderedObject,
 	inSeq int64,
 	hasInSeq bool,
 ) ([][]byte, bool, error) {
-	rawItem, ok := findRawMember(members, "item")
+	rawItem, ok := members.Find("item")
 	if !ok || rawItem.Kind() != '{' {
 		return s.emitRawOrResequence(origPayload, members, inSeq, hasInSeq, false)
 	}
-	iMembers, err := parseOrderedObject(rawItem)
+	iMembers, err := wirejson.ParseOrderedObject(rawItem)
 	if err != nil {
 		return nil, false, err
 	}
-	iType, _ := readMemberString(iMembers, "type")
+	iType, _ := iMembers.String("type")
 	if iType != "function_call" {
 		return s.emitRawOrResequence(origPayload, members, inSeq, hasInSeq, false)
 	}
 
-	name, _ := readMemberString(iMembers, "name")
-	ns, _ := readMemberString(iMembers, "namespace")
-	itemID, _ := readMemberString(iMembers, "id")
-	callID, _ := readMemberString(iMembers, "call_id")
+	name, _ := iMembers.String("name")
+	ns, _ := iMembers.String("namespace")
+	itemID, _ := iMembers.String("id")
+	callID, _ := iMembers.String("call_id")
 	outIdx64, hasOutIdx := readMemberInt64(members, "output_index")
 	outIdx := int(outIdx64)
 
@@ -280,41 +281,41 @@ func (s *ResponsesToolStream) handleOutputItemAdded(
 	case isCustom:
 		call := s.registerProxyCall("custom", name, origCustom.Name, origCustom.Namespace, itemID, callID, outIdx, hasOutIdx, iMembers)
 		call.sawAdded = true
-		iMembers = setStringMember(iMembers, "type", "custom_tool_call")
+		iMembers = iMembers.SetString("type", "custom_tool_call")
 		if call.clientItemID != "" {
-			iMembers = setStringMember(iMembers, "id", call.clientItemID)
+			iMembers = iMembers.SetString("id", call.clientItemID)
 		}
-		iMembers = setStringMember(iMembers, "name", origCustom.Name)
-		iMembers = setStringMember(iMembers, "input", "")
-		iMembers = deleteRawMember(iMembers, "arguments")
+		iMembers = iMembers.SetString("name", origCustom.Name)
+		iMembers = iMembers.SetString("input", "")
+		iMembers = iMembers.Delete("arguments")
 		if origCustom.Namespace == "" {
-			iMembers = deleteRawMember(iMembers, "namespace")
+			iMembers = iMembers.Delete("namespace")
 		} else {
-			iMembers = setStringMember(iMembers, "namespace", origCustom.Namespace)
+			iMembers = iMembers.SetString("namespace", origCustom.Namespace)
 		}
-		encItem, err := encodeOrderedObject(iMembers)
+		encItem, err := iMembers.Encode()
 		if err != nil {
 			return nil, false, err
 		}
-		members = setRawMember(members, "item", encItem)
+		members = members.Set("item", encItem)
 		return s.emitModifiedEvent(members, hasInSeq)
 
 	case s.tools.IsToolSearchProxyCall(ns, name):
 		call := s.registerProxyCall("tool_search", name, "", "", itemID, callID, outIdx, hasOutIdx, iMembers)
 		call.sawAdded = true
-		iMembers = setStringMember(iMembers, "type", "tool_search_call")
+		iMembers = iMembers.SetString("type", "tool_search_call")
 		if call.clientItemID != "" {
-			iMembers = setStringMember(iMembers, "id", call.clientItemID)
+			iMembers = iMembers.SetString("id", call.clientItemID)
 		}
-		iMembers = setStringMember(iMembers, "execution", "client")
-		iMembers = setRawMember(iMembers, "arguments", jsontext.Value("{}"))
-		iMembers = deleteRawMember(iMembers, "name")
-		iMembers = deleteRawMember(iMembers, "namespace")
-		encItem, err := encodeOrderedObject(iMembers)
+		iMembers = iMembers.SetString("execution", "client")
+		iMembers = iMembers.Set("arguments", jsontext.Value("{}"))
+		iMembers = iMembers.Delete("name")
+		iMembers = iMembers.Delete("namespace")
+		encItem, err := iMembers.Encode()
 		if err != nil {
 			return nil, false, err
 		}
-		members = setRawMember(members, "item", encItem)
+		members = members.Set("item", encItem)
 		return s.emitModifiedEvent(members, hasInSeq)
 
 	default:
@@ -323,11 +324,11 @@ func (s *ResponsesToolStream) handleOutputItemAdded(
 			if pair, ok := s.tools.LookupNamespaceTool(name); ok {
 				updatedItem, itemChanged := applyRestoredNamespaceMembers(iMembers, name, pair)
 				if itemChanged {
-					encItem, err := encodeOrderedObject(updatedItem)
+					encItem, err := updatedItem.Encode()
 					if err != nil {
 						return nil, false, err
 					}
-					members = setRawMember(members, "item", encItem)
+					members = members.Set("item", encItem)
 					return s.emitModifiedEvent(members, hasInSeq)
 				}
 			}
@@ -341,20 +342,20 @@ func (s *ResponsesToolStream) handleOutputItemAdded(
 // restores bare function names on namespaced calls. Unmapped calls pass through.
 func (s *ResponsesToolStream) handleFunctionArgsDelta(
 	origPayload []byte,
-	members []rawMember,
+	members wirejson.OrderedObject,
 	inSeq int64,
 	hasInSeq bool,
 ) ([][]byte, bool, error) {
 	if call := s.lookupActiveProxyCall(members); call != nil {
-		delta, _ := readMemberString(members, "delta")
+		delta, _ := members.String("delta")
 		_, _ = call.argBuf.WriteString(delta)
 		// Suppress proxy function argument deltas without advancing nextSeq so
 		// custom JSON wrappers can be unwrapped atomically once complete.
 		return nil, true, nil
 	}
-	if name, ok := readMemberString(members, "name"); ok {
+	if name, ok := members.String("name"); ok {
 		if pair, found := s.tools.LookupNamespaceTool(name); found && name != pair.Name {
-			members = setStringMember(members, "name", pair.Name)
+			members = members.SetString("name", pair.Name)
 			return s.emitModifiedEvent(members, hasInSeq)
 		}
 	}
@@ -367,12 +368,12 @@ func (s *ResponsesToolStream) handleFunctionArgsDelta(
 // unmapped function calls emit their restored or original completion event.
 func (s *ResponsesToolStream) handleFunctionArgsDone(
 	origPayload []byte,
-	members []rawMember,
+	members wirejson.OrderedObject,
 	inSeq int64,
 	hasInSeq bool,
 ) ([][]byte, bool, error) {
 	if call := s.lookupActiveProxyCall(members); call != nil {
-		if args, ok := readMemberString(members, "arguments"); ok && args != "" {
+		if args, ok := members.String("arguments"); ok && args != "" {
 			call.argBuf.Reset()
 			_, _ = call.argBuf.WriteString(args)
 		}
@@ -386,9 +387,9 @@ func (s *ResponsesToolStream) handleFunctionArgsDone(
 		}
 		return batch, true, nil
 	}
-	if name, ok := readMemberString(members, "name"); ok {
+	if name, ok := members.String("name"); ok {
 		if pair, found := s.tools.LookupNamespaceTool(name); found && name != pair.Name {
-			members = setStringMember(members, "name", pair.Name)
+			members = members.SetString("name", pair.Name)
 			return s.emitModifiedEvent(members, hasInSeq)
 		}
 	}
@@ -406,27 +407,27 @@ func (s *ResponsesToolStream) handleFunctionArgsDone(
 // synthesized custom_tool_call_input.delta and done frames ahead of item closure.
 func (s *ResponsesToolStream) handleOutputItemDone(
 	origPayload []byte,
-	members []rawMember,
+	members wirejson.OrderedObject,
 	inSeq int64,
 	hasInSeq bool,
 ) ([][]byte, bool, error) {
-	rawItem, ok := findRawMember(members, "item")
+	rawItem, ok := members.Find("item")
 	if !ok || rawItem.Kind() != '{' {
 		return s.emitRawOrResequence(origPayload, members, inSeq, hasInSeq, false)
 	}
-	iMembers, err := parseOrderedObject(rawItem)
+	iMembers, err := wirejson.ParseOrderedObject(rawItem)
 	if err != nil {
 		return nil, false, err
 	}
-	iType, _ := readMemberString(iMembers, "type")
+	iType, _ := iMembers.String("type")
 	if iType != "function_call" {
 		return s.emitRawOrResequence(origPayload, members, inSeq, hasInSeq, false)
 	}
 
-	name, _ := readMemberString(iMembers, "name")
-	ns, _ := readMemberString(iMembers, "namespace")
-	itemID, _ := readMemberString(iMembers, "id")
-	callID, _ := readMemberString(iMembers, "call_id")
+	name, _ := iMembers.String("name")
+	ns, _ := iMembers.String("namespace")
+	itemID, _ := iMembers.String("id")
+	callID, _ := iMembers.String("call_id")
 	outIdx64, hasOutIdx := readMemberInt64(members, "output_index")
 	outIdx := int(outIdx64)
 
@@ -454,33 +455,33 @@ func (s *ResponsesToolStream) handleOutputItemDone(
 				}
 				outBatch = append(outBatch, synth...)
 			}
-			iMembers = setStringMember(iMembers, "type", "custom_tool_call")
+			iMembers = iMembers.SetString("type", "custom_tool_call")
 			if call.clientItemID != "" {
-				iMembers = setStringMember(iMembers, "id", call.clientItemID)
+				iMembers = iMembers.SetString("id", call.clientItemID)
 			}
-			iMembers = setStringMember(iMembers, "name", call.clientName)
-			iMembers = setStringMember(iMembers, "input", unwrapped)
-			iMembers = deleteRawMember(iMembers, "arguments")
+			iMembers = iMembers.SetString("name", call.clientName)
+			iMembers = iMembers.SetString("input", unwrapped)
+			iMembers = iMembers.Delete("arguments")
 			if call.clientNamespace == "" {
-				iMembers = deleteRawMember(iMembers, "namespace")
+				iMembers = iMembers.Delete("namespace")
 			} else {
-				iMembers = setStringMember(iMembers, "namespace", call.clientNamespace)
+				iMembers = iMembers.SetString("namespace", call.clientNamespace)
 			}
 		} else {
-			iMembers = setStringMember(iMembers, "type", "tool_search_call")
+			iMembers = iMembers.SetString("type", "tool_search_call")
 			if call.clientItemID != "" {
-				iMembers = setStringMember(iMembers, "id", call.clientItemID)
+				iMembers = iMembers.SetString("id", call.clientItemID)
 			}
-			iMembers = setStringMember(iMembers, "execution", "client")
-			iMembers = setRawMember(iMembers, "arguments", normalizeSearchArgumentsRaw(call.argBuf.String()))
-			iMembers = deleteRawMember(iMembers, "name")
-			iMembers = deleteRawMember(iMembers, "namespace")
+			iMembers = iMembers.SetString("execution", "client")
+			iMembers = iMembers.Set("arguments", normalizeSearchArgumentsRaw(call.argBuf.String()))
+			iMembers = iMembers.Delete("name")
+			iMembers = iMembers.Delete("namespace")
 		}
-		encItem, err := encodeOrderedObject(iMembers)
+		encItem, err := iMembers.Encode()
 		if err != nil {
 			return nil, false, err
 		}
-		members = setRawMember(members, "item", encItem)
+		members = members.Set("item", encItem)
 		donePayloads, _, err := s.emitModifiedEvent(members, hasInSeq)
 		if err != nil {
 			return nil, false, err
@@ -494,11 +495,11 @@ func (s *ResponsesToolStream) handleOutputItemDone(
 		if pair, found := s.tools.LookupNamespaceTool(name); found {
 			updatedItem, itemChanged := applyRestoredNamespaceMembers(iMembers, name, pair)
 			if itemChanged {
-				encItem, err := encodeOrderedObject(updatedItem)
+				encItem, err := updatedItem.Encode()
 				if err != nil {
 					return nil, false, err
 				}
-				members = setRawMember(members, "item", encItem)
+				members = members.Set("item", encItem)
 				return s.emitModifiedEvent(members, hasInSeq)
 			}
 		}
@@ -518,14 +519,14 @@ func (s *ResponsesToolStream) emitCustomInputEvents(
 	var batch [][]byte
 	if unwrapped != "" {
 		deltaMembers := buildCustomInputDeltaMembers(call, unwrapped, s.claimSeq(hasInSeq))
-		rawDelta, err := encodeOrderedObject(deltaMembers)
+		rawDelta, err := deltaMembers.Encode()
 		if err != nil {
 			return nil, err
 		}
 		batch = append(batch, rawDelta)
 	}
 	doneMembers := buildCustomInputDoneMembers(call, unwrapped, s.claimSeq(hasInSeq))
-	rawDone, err := encodeOrderedObject(doneMembers)
+	rawDone, err := doneMembers.Encode()
 	if err != nil {
 		return nil, err
 	}
@@ -541,7 +542,7 @@ func (s *ResponsesToolStream) registerProxyCall(
 	kind, upstreamName, clientName, clientNamespace, itemID, callID string,
 	outIdx int,
 	hasOutIdx bool,
-	iMembers []rawMember,
+	iMembers wirejson.OrderedObject,
 ) *responsesActiveProxyCall {
 	var call *responsesActiveProxyCall
 	if itemID != "" {
@@ -583,7 +584,7 @@ func (s *ResponsesToolStream) registerProxyCall(
 		}
 		s.active = append(s.active, call)
 	}
-	if args, ok := readMemberString(iMembers, "arguments"); ok && args != "" {
+	if args, ok := iMembers.String("arguments"); ok && args != "" {
 		call.argBuf.Reset()
 		_, _ = call.argBuf.WriteString(args)
 	}
@@ -615,8 +616,8 @@ func (s *ResponsesToolStream) removeProxyCall(call *responsesActiveProxyCall) {
 // output_index, or call_id, returning nil when no open custom or tool_search
 // call matches. When item_id is omitted, it falls back to scanning open proxy
 // calls in deterministic registration order by upstream function name.
-func (s *ResponsesToolStream) lookupActiveProxyCall(members []rawMember) *responsesActiveProxyCall {
-	itemID, _ := readMemberString(members, "item_id")
+func (s *ResponsesToolStream) lookupActiveProxyCall(members wirejson.OrderedObject) *responsesActiveProxyCall {
+	itemID, _ := members.String("item_id")
 	if itemID != "" {
 		if call := s.calls[itemID]; call != nil {
 			return call
@@ -627,7 +628,7 @@ func (s *ResponsesToolStream) lookupActiveProxyCall(members []rawMember) *respon
 			return call
 		}
 	}
-	callID, _ := readMemberString(members, "call_id")
+	callID, _ := members.String("call_id")
 	if callID != "" {
 		if call := s.calls[callID]; call != nil {
 			return call
@@ -636,7 +637,7 @@ func (s *ResponsesToolStream) lookupActiveProxyCall(members []rawMember) *respon
 	if itemID == "" {
 		// Compatible upstreams may omit item_id, output_index, and call_id on
 		// argument deltas; match the earliest open proxy call sharing name.
-		if name, _ := readMemberString(members, "name"); name != "" {
+		if name, _ := members.String("name"); name != "" {
 			for _, call := range s.active {
 				if call.upstreamName == name {
 					return call
@@ -663,14 +664,14 @@ func (s *ResponsesToolStream) claimSeq(hasInSeq bool) *int64 {
 // emitModifiedEvent encodes members into a single event payload, updating
 // sequence_number only when the incoming upstream event carried hasInSeq.
 // Unnumbered upstream events omit sequence_number without advancing nextSeq.
-func (s *ResponsesToolStream) emitModifiedEvent(members []rawMember, hasInSeq bool) ([][]byte, bool, error) {
+func (s *ResponsesToolStream) emitModifiedEvent(members wirejson.OrderedObject, hasInSeq bool) ([][]byte, bool, error) {
 	if hasInSeq {
 		s.hasSeq = true
 		want := s.nextSeq
 		s.nextSeq++
-		members = setRawMember(members, "sequence_number", jsontext.Value(strconv.FormatInt(want, 10)))
+		members = members.Set("sequence_number", jsontext.Value(strconv.FormatInt(want, 10)))
 	}
-	encoded, err := encodeOrderedObject(members)
+	encoded, err := members.Encode()
 	if err != nil {
 		return nil, false, err
 	}
@@ -683,7 +684,7 @@ func (s *ResponsesToolStream) emitModifiedEvent(members []rawMember, hasInSeq bo
 // sequence_number pass through untouched without advancing s.nextSeq.
 func (s *ResponsesToolStream) emitRawOrResequence(
 	payload []byte,
-	members []rawMember,
+	members wirejson.OrderedObject,
 	inSeq int64,
 	hasInSeq bool,
 	alreadyChanged bool,
@@ -700,8 +701,8 @@ func (s *ResponsesToolStream) emitRawOrResequence(
 	if inSeq == want && !alreadyChanged {
 		return [][]byte{bytes.Clone(payload)}, false, nil
 	}
-	members = setRawMember(members, "sequence_number", jsontext.Value(strconv.FormatInt(want, 10)))
-	encoded, err := encodeOrderedObject(members)
+	members = members.Set("sequence_number", jsontext.Value(strconv.FormatInt(want, 10)))
+	encoded, err := members.Encode()
 	if err != nil {
 		return nil, false, err
 	}
@@ -713,24 +714,24 @@ func (s *ResponsesToolStream) emitRawOrResequence(
 // default-scope functions that already omit namespace return changed=false so
 // callers preserve original raw bytes.
 func applyRestoredNamespaceMembers(
-	iMembers []rawMember,
+	iMembers wirejson.OrderedObject,
 	curName string,
 	pair NamespacedName,
-) ([]rawMember, bool) {
+) (wirejson.OrderedObject, bool) {
 	changed := false
 	if curName != pair.Name {
-		iMembers = setStringMember(iMembers, "name", pair.Name)
+		iMembers = iMembers.SetString("name", pair.Name)
 		changed = true
 	}
 	if pair.Namespace == "" {
-		if _, hasNS := findRawMember(iMembers, "namespace"); hasNS {
-			iMembers = deleteRawMember(iMembers, "namespace")
+		if _, hasNS := iMembers.Find("namespace"); hasNS {
+			iMembers = iMembers.Delete("namespace")
 			changed = true
 		}
 	} else {
-		curNS, hasNS := readMemberString(iMembers, "namespace")
+		curNS, hasNS := iMembers.String("namespace")
 		if !hasNS || curNS != pair.Namespace {
-			iMembers = setStringMember(iMembers, "namespace", pair.Namespace)
+			iMembers = iMembers.SetString("namespace", pair.Namespace)
 			changed = true
 		}
 	}
@@ -740,17 +741,17 @@ func applyRestoredNamespaceMembers(
 // buildCustomInputDeltaMembers constructs ordered JSON object members for a
 // response.custom_tool_call_input.delta event on call. Non-nil seq pointers
 // insert sequence_number immediately after the event type discriminator.
-func buildCustomInputDeltaMembers(call *responsesActiveProxyCall, delta string, seq *int64) []rawMember {
-	out := []rawMember{
-		{name: "type", value: mustMarshalString("response.custom_tool_call_input.delta")},
+func buildCustomInputDeltaMembers(call *responsesActiveProxyCall, delta string, seq *int64) wirejson.OrderedObject {
+	out := wirejson.OrderedObject{
+		{Name: "type", Value: wirejson.MarshalString("response.custom_tool_call_input.delta")},
 	}
 	if seq != nil {
-		out = append(out, rawMember{name: "sequence_number", value: jsontext.Value(strconv.FormatInt(*seq, 10))})
+		out = append(out, wirejson.Member{Name: "sequence_number", Value: jsontext.Value(strconv.FormatInt(*seq, 10))})
 	}
 	out = append(out,
-		rawMember{name: "output_index", value: jsontext.Value(strconv.Itoa(call.outputIdx))},
-		rawMember{name: "item_id", value: mustMarshalString(call.clientItemID)},
-		rawMember{name: "delta", value: mustMarshalString(delta)},
+		wirejson.Member{Name: "output_index", Value: jsontext.Value(strconv.Itoa(call.outputIdx))},
+		wirejson.Member{Name: "item_id", Value: wirejson.MarshalString(call.clientItemID)},
+		wirejson.Member{Name: "delta", Value: wirejson.MarshalString(delta)},
 	)
 	return out
 }
@@ -758,24 +759,24 @@ func buildCustomInputDeltaMembers(call *responsesActiveProxyCall, delta string, 
 // buildCustomInputDoneMembers constructs ordered JSON object members for a
 // response.custom_tool_call_input.done event carrying the restored client tool
 // name. Optional sequence_number, call_id, and name fields are omitted when absent on call.
-func buildCustomInputDoneMembers(call *responsesActiveProxyCall, input string, seq *int64) []rawMember {
-	out := []rawMember{
-		{name: "type", value: mustMarshalString("response.custom_tool_call_input.done")},
+func buildCustomInputDoneMembers(call *responsesActiveProxyCall, input string, seq *int64) wirejson.OrderedObject {
+	out := wirejson.OrderedObject{
+		{Name: "type", Value: wirejson.MarshalString("response.custom_tool_call_input.done")},
 	}
 	if seq != nil {
-		out = append(out, rawMember{name: "sequence_number", value: jsontext.Value(strconv.FormatInt(*seq, 10))})
+		out = append(out, wirejson.Member{Name: "sequence_number", Value: jsontext.Value(strconv.FormatInt(*seq, 10))})
 	}
 	out = append(out,
-		rawMember{name: "output_index", value: jsontext.Value(strconv.Itoa(call.outputIdx))},
-		rawMember{name: "item_id", value: mustMarshalString(call.clientItemID)},
+		wirejson.Member{Name: "output_index", Value: jsontext.Value(strconv.Itoa(call.outputIdx))},
+		wirejson.Member{Name: "item_id", Value: wirejson.MarshalString(call.clientItemID)},
 	)
 	if call.callID != "" {
-		out = append(out, rawMember{name: "call_id", value: mustMarshalString(call.callID)})
+		out = append(out, wirejson.Member{Name: "call_id", Value: wirejson.MarshalString(call.callID)})
 	}
 	if call.clientName != "" {
-		out = append(out, rawMember{name: "name", value: mustMarshalString(call.clientName)})
+		out = append(out, wirejson.Member{Name: "name", Value: wirejson.MarshalString(call.clientName)})
 	}
-	out = append(out, rawMember{name: "input", value: mustMarshalString(input)})
+	out = append(out, wirejson.Member{Name: "input", Value: wirejson.MarshalString(input)})
 	return out
 }
 

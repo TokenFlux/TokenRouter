@@ -16,6 +16,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
 // toolCallNameRecord captures one historical tool invocation's call_id and
@@ -1091,49 +1092,49 @@ func TestRecordedResponsesCorpus_LosslessPrecheckAndFieldPreservation(t *testing
 // reordered member key, or altered numeric literal fails t immediately.
 func assertOnlyToolsAdaptedInCorpusRequest(t *testing.T, orig, adapted []byte) {
 	t.Helper()
-	origMembers, err := parseOrderedObject(orig)
+	origMembers, err := wirejson.ParseOrderedObject(orig)
 	require.NoError(t, err)
-	adaptedMembers, err := parseOrderedObject(adapted)
+	adaptedMembers, err := wirejson.ParseOrderedObject(adapted)
 	require.NoError(t, err)
 	require.Equal(t, len(origMembers), len(adaptedMembers))
 
 	for i := range origMembers {
-		name := origMembers[i].name
-		require.Equal(t, name, adaptedMembers[i].name)
+		name := origMembers[i].Name
+		require.Equal(t, name, adaptedMembers[i].Name)
 		switch name {
 		case "tools":
-			assertNonLoweredToolElementsUnchanged(t, origMembers[i].value, adaptedMembers[i].value)
+			assertNonLoweredToolElementsUnchanged(t, origMembers[i].Value, adaptedMembers[i].Value)
 		case "tool_choice":
 			// Scalar tool_choice values (such as "auto") and function choices targeting
 			// non-lowered tools must remain byte-for-byte identical.
-			if origMembers[i].value.Kind() != '{' {
+			if origMembers[i].Value.Kind() != '{' {
 				require.Equal(t,
-					compactRawJSONString(origMembers[i].value),
-					compactRawJSONString(adaptedMembers[i].value),
+					compactRawJSONString(origMembers[i].Value),
+					compactRawJSONString(adaptedMembers[i].Value),
 				)
 			} else {
-				tcObj, tcErr := parseOrderedObject(origMembers[i].value)
+				tcObj, tcErr := wirejson.ParseOrderedObject(origMembers[i].Value)
 				require.NoError(t, tcErr)
-				tcType, _ := readMemberString(tcObj, "type")
+				tcType, _ := tcObj.String("type")
 				if tcType != "custom" && tcType != "namespace" && tcType != "allowed_tools" {
 					require.Equal(t,
-						compactRawJSONString(origMembers[i].value),
-						compactRawJSONString(adaptedMembers[i].value),
+						compactRawJSONString(origMembers[i].Value),
+						compactRawJSONString(adaptedMembers[i].Value),
 					)
 				}
 			}
 		case "input":
-			assertNonLoweredInputItemsUnchanged(t, origMembers[i].value, adaptedMembers[i].value)
+			assertNonLoweredInputItemsUnchanged(t, origMembers[i].Value, adaptedMembers[i].Value)
 		default:
 			// Corpus fixtures on disk are pretty-printed with 2-space indentation while
 			// jsontext.Encoder emits compact JSON; compacting insignificant whitespace
 			// verifies exact member order, string values, and numeric token literals.
 			require.Equal(t,
-				compactRawJSONString(origMembers[i].value),
-				compactRawJSONString(adaptedMembers[i].value),
+				compactRawJSONString(origMembers[i].Value),
+				compactRawJSONString(adaptedMembers[i].Value),
 				"unrelated top-level member %q changed content or key order", name,
 			)
-			diffs, diffErr := testkit.JSONDiff(origMembers[i].value, adaptedMembers[i].value)
+			diffs, diffErr := testkit.JSONDiff(origMembers[i].Value, adaptedMembers[i].Value)
 			require.NoError(t, diffErr)
 			require.Empty(t, diffs)
 		}
@@ -1147,24 +1148,24 @@ func assertOnlyToolsAdaptedInCorpusRequest(t *testing.T, orig, adapted []byte) {
 // append after the original prefix.
 func assertNonLoweredToolElementsUnchanged(t *testing.T, origRaw, adaptedRaw jsontext.Value) {
 	t.Helper()
-	origTools, err := parseRawArray(origRaw)
+	origTools, err := wirejson.ParseRawArray(origRaw)
 	require.NoError(t, err)
-	adaptedTools, err := parseRawArray(adaptedRaw)
+	adaptedTools, err := wirejson.ParseRawArray(adaptedRaw)
 	require.NoError(t, err)
 	// Promoted additional_tools or tool_search discoveries append after top-level tools.
 	require.GreaterOrEqual(t, len(adaptedTools), len(origTools))
 
 	adaptedIdx := 0
 	for j := range origTools {
-		tm, err := parseOrderedObject(origTools[j])
+		tm, err := wirejson.ParseOrderedObject(origTools[j])
 		require.NoError(t, err)
-		typ, _ := readMemberString(tm, "type")
+		typ, _ := tm.String("type")
 		if typ == "namespace" {
-			children, hasCh := findRawMember(tm, "tools")
+			children, hasCh := tm.Find("tools")
 			if !hasCh {
-				children, _ = findRawMember(tm, "children")
+				children, _ = tm.Find("children")
 			}
-			childElems, chErr := parseRawArray(children)
+			childElems, chErr := wirejson.ParseRawArray(children)
 			require.NoError(t, chErr)
 			adaptedIdx += len(childElems)
 			continue
@@ -1194,16 +1195,16 @@ func assertNonLoweredInputItemsUnchanged(t *testing.T, origRaw, adaptedRaw jsont
 		require.Equal(t, compactRawJSONString(origRaw), compactRawJSONString(adaptedRaw))
 		return
 	}
-	origItems, err := parseRawArray(origRaw)
+	origItems, err := wirejson.ParseRawArray(origRaw)
 	require.NoError(t, err)
-	adaptedItems, err := parseRawArray(adaptedRaw)
+	adaptedItems, err := wirejson.ParseRawArray(adaptedRaw)
 	require.NoError(t, err)
 
 	adaptedIdx := 0
 	for idx, origItem := range origItems {
-		m, err := parseOrderedObject(origItem)
+		m, err := wirejson.ParseOrderedObject(origItem)
 		require.NoError(t, err)
-		typ, _ := readMemberString(m, "type")
+		typ, _ := m.String("type")
 		if typ == "additional_tools" {
 			// additional_tools declarations are lifted into top-level tools[] and removed from input[].
 			continue
@@ -1212,7 +1213,7 @@ func assertNonLoweredInputItemsUnchanged(t *testing.T, origRaw, adaptedRaw jsont
 		adaptedItem := adaptedItems[adaptedIdx]
 		adaptedIdx++
 
-		ns, hasNS := readMemberString(m, "namespace")
+		ns, hasNS := m.String("namespace")
 		isLoweredItem := typ == "custom_tool_call" ||
 			typ == "custom_tool_call_output" ||
 			typ == "tool_search_call" ||
@@ -1231,20 +1232,20 @@ func assertNonLoweredInputItemsUnchanged(t *testing.T, origRaw, adaptedRaw jsont
 			continue
 		}
 
-		adaptedObj, err := parseOrderedObject(adaptedItem)
+		adaptedObj, err := wirejson.ParseOrderedObject(adaptedItem)
 		require.NoError(t, err)
-		origCallID, _ := readMemberString(m, "call_id")
-		gotCallID, _ := readMemberString(adaptedObj, "call_id")
+		origCallID, _ := m.String("call_id")
+		gotCallID, _ := adaptedObj.String("call_id")
 		require.Equal(t, origCallID, gotCallID, "lowered input[%d] must preserve call_id", idx)
 
 		for _, member := range m {
-			switch member.name {
+			switch member.Name {
 			case "type", "id", "name", "namespace", "input", "arguments", "tools", "execution", "output":
 				continue
 			default:
-				gotVal, ok := findRawMember(adaptedObj, member.name)
-				require.True(t, ok, "lowered input[%d] lost unrelated member %q", idx, member.name)
-				require.Equal(t, compactRawJSONString(member.value), compactRawJSONString(gotVal))
+				gotVal, ok := adaptedObj.Find(member.Name)
+				require.True(t, ok, "lowered input[%d] lost unrelated member %q", idx, member.Name)
+				require.Equal(t, compactRawJSONString(member.Value), compactRawJSONString(gotVal))
 			}
 		}
 	}
@@ -1258,25 +1259,25 @@ func assertNonLoweredInputItemsUnchanged(t *testing.T, origRaw, adaptedRaw jsont
 // Callers require orig to contain a non-empty array-shaped input[] field.
 func enrichRecordedCodexWithNativeExtensions(t *testing.T, orig []byte) []byte {
 	t.Helper()
-	members, err := parseOrderedObject(orig)
+	members, err := wirejson.ParseOrderedObject(orig)
 	require.NoError(t, err)
 
-	members = setRawMember(members, "x_vendor_trace_int64", jsontext.Value(`9007199254740993`))
-	members = setRawMember(members, "prompt_cache_options", jsontext.Value(`{"ttl":"5m","slot":9007199254740995}`))
-	members = setRawMember(members, "tool_choice", jsontext.Value(`{"type":"custom","name":"apply_patch"}`))
+	members = members.Set("x_vendor_trace_int64", jsontext.Value(`9007199254740993`))
+	members = members.Set("prompt_cache_options", jsontext.Value(`{"ttl":"5m","slot":9007199254740995}`))
+	members = members.Set("tool_choice", jsontext.Value(`{"type":"custom","name":"apply_patch"}`))
 
-	rawInput, ok := findRawMember(members, "input")
+	rawInput, ok := members.Find("input")
 	require.True(t, ok)
-	items, err := parseRawArray(rawInput)
+	items, err := wirejson.ParseRawArray(rawInput)
 	require.NoError(t, err)
 	require.NotEmpty(t, items)
 
 	// Attach prompt_cache_breakpoint and an unknown 64-bit token onto input[0].
-	firstObj, err := parseOrderedObject(items[0])
+	firstObj, err := wirejson.ParseOrderedObject(items[0])
 	require.NoError(t, err)
-	firstObj = setRawMember(firstObj, "prompt_cache_breakpoint", jsontext.Value(`true`))
-	firstObj = setRawMember(firstObj, "x_item_seq", jsontext.Value(`9007199254740997`))
-	items[0], err = encodeOrderedObject(firstObj)
+	firstObj = firstObj.Set("prompt_cache_breakpoint", jsontext.Value(`true`))
+	firstObj = firstObj.Set("x_item_seq", jsontext.Value(`9007199254740997`))
+	items[0], err = firstObj.Encode()
 	require.NoError(t, err)
 
 	extraItems := []jsontext.Value{
@@ -1286,11 +1287,11 @@ func enrichRecordedCodexWithNativeExtensions(t *testing.T, orig []byte) []byte {
 		jsontext.Value(`{"type":"message","id":"msg_after_bare","role":"assistant","content":[{"type":"output_text","text":"checked"}],"prompt_cache_breakpoint":true}`),
 	}
 	items = slices.Insert(items, 1, extraItems...)
-	encInput, err := encodeRawArray(items)
+	encInput, err := wirejson.EncodeRawArray(items)
 	require.NoError(t, err)
-	members = setRawMember(members, "input", encInput)
+	members = members.Set("input", encInput)
 
-	out, err := encodeOrderedObject(members)
+	out, err := members.Encode()
 	require.NoError(t, err)
 	return out
 }
@@ -1347,53 +1348,53 @@ func TestRestoreResponsesTools_IdempotentAfterStreamRestoration(t *testing.T) {
 // lowering. Payloads without tools[] or input[] arrays leave absent members unchanged.
 func stripLowerableToolsFromRawRequest(t *testing.T, orig []byte) []byte {
 	t.Helper()
-	members, err := parseOrderedObject(orig)
+	members, err := wirejson.ParseOrderedObject(orig)
 	require.NoError(t, err)
-	if rawTools, ok := findRawMember(members, "tools"); ok && rawTools.Kind() == '[' {
-		elems, parseErr := parseRawArray(rawTools)
+	if rawTools, ok := members.Find("tools"); ok && rawTools.Kind() == '[' {
+		elems, parseErr := wirejson.ParseRawArray(rawTools)
 		require.NoError(t, parseErr)
 		kept := slices.DeleteFunc(elems, func(el jsontext.Value) bool {
 			if el.Kind() != '{' {
 				return false
 			}
-			m, objErr := parseOrderedObject(el)
+			m, objErr := wirejson.ParseOrderedObject(el)
 			require.NoError(t, objErr)
-			typ, _ := readMemberString(m, "type")
+			typ, _ := m.String("type")
 			if typ == "custom" || typ == "tool_search" || typ == "namespace" {
 				return true
 			}
 			return readMemberBoolPtr(m, "defer_loading") != nil
 		})
-		encTools, encErr := encodeRawArray(kept)
+		encTools, encErr := wirejson.EncodeRawArray(kept)
 		require.NoError(t, encErr)
-		members = setRawMember(members, "tools", encTools)
+		members = members.Set("tools", encTools)
 	}
-	if rawInput, ok := findRawMember(members, "input"); ok && rawInput.Kind() == '[' {
-		items, parseErr := parseRawArray(rawInput)
+	if rawInput, ok := members.Find("input"); ok && rawInput.Kind() == '[' {
+		items, parseErr := wirejson.ParseRawArray(rawInput)
 		require.NoError(t, parseErr)
 		keptItems := slices.DeleteFunc(items, func(el jsontext.Value) bool {
 			if el.Kind() != '{' {
 				return false
 			}
-			m, objErr := parseOrderedObject(el)
+			m, objErr := wirejson.ParseOrderedObject(el)
 			require.NoError(t, objErr)
-			typ, _ := readMemberString(m, "type")
+			typ, _ := m.String("type")
 			switch typ {
 			case "additional_tools", "custom_tool_call", "custom_tool_call_output",
 				"tool_search_call", "tool_search_output":
 				return true
 			case "function_call":
-				ns, hasNS := readMemberString(m, "namespace")
+				ns, hasNS := m.String("namespace")
 				return hasNS && ns != ""
 			default:
 				return false
 			}
 		})
-		encInput, encErr := encodeRawArray(keptItems)
+		encInput, encErr := wirejson.EncodeRawArray(keptItems)
 		require.NoError(t, encErr)
-		members = setRawMember(members, "input", encInput)
+		members = members.Set("input", encInput)
 	}
-	out, err := encodeOrderedObject(members)
+	out, err := members.Encode()
 	require.NoError(t, err)
 	return out
 }

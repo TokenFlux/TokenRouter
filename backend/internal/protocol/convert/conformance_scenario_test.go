@@ -18,6 +18,7 @@ import (
 	protocolqoder "github.com/TokenFlux/TokenRouter/internal/protocol/qoder"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
 // conformance_scenario_test.go verifies T3 cross-protocol conversion laws and
@@ -667,10 +668,10 @@ func selectClientRequestForStream(
 		if clientProto == protocol.ProtocolOpenAIChatCompletions {
 			// Ensure include_usage is true when testing response stream laws so Chat
 			// emits its usage tail chunk consistently across S4, S6, and S8.
-			if members, err := parseOrderedObject(raw); err == nil {
-				if _, hasSO := findRawMember(members, "stream_options"); !hasSO {
-					members = setRawMember(members, "stream_options", jsontext.Value(`{"include_usage":true}`))
-					if enc, encErr := encodeOrderedObject(members); encErr == nil {
+			if members, err := wirejson.ParseOrderedObject(raw); err == nil {
+				if _, hasSO := members.Find("stream_options"); !hasSO {
+					members = members.Set("stream_options", jsontext.Value(`{"include_usage":true}`))
+					if enc, encErr := members.Encode(); encErr == nil {
 						return enc
 					}
 				}
@@ -1129,9 +1130,9 @@ func appendExtraKeys(paths *[]string, basePath string, extra ir.Extra) {
 	for key, rawVal := range extra.Members {
 		full := basePath + "." + key
 		if basePath == "$" && len(rawVal) > 0 && rawVal.Kind() == '{' {
-			if subMembers, err := parseOrderedObject(rawVal); err == nil && len(subMembers) > 0 {
+			if subMembers, err := wirejson.ParseOrderedObject(rawVal); err == nil && len(subMembers) > 0 {
 				for _, sm := range subMembers {
-					*paths = append(*paths, fmt.Sprintf("extra\t%s.%s", full, sm.name))
+					*paths = append(*paths, fmt.Sprintf("extra\t%s.%s", full, sm.Name))
 				}
 				continue
 			}

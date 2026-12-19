@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
 // tools_responses_rewrite.go rewrites Responses raw input history items and
@@ -115,24 +116,24 @@ func mergeRawHistoryIdentityEvidence(tm *ToolMap, inputElems []jsontext.Value, m
 		if item.Kind() != '{' {
 			continue
 		}
-		m, err := parseOrderedObject(item)
+		m, err := wirejson.ParseOrderedObject(item)
 		if err != nil {
 			continue
 		}
-		typ, _ := readMemberString(m, "type")
+		typ, _ := m.String("type")
 		typ = strings.TrimSpace(typ)
 		if typ != "tool_search_output" && typ != "additional_tools" {
 			continue
 		}
 		if typ == "tool_search_output" {
-			if _, hasStatus := findRawMember(m, "status"); hasStatus {
-				st, ok := readMemberString(m, "status")
+			if _, hasStatus := m.Find("status"); hasStatus {
+				st, ok := m.String("status")
 				if !ok || strings.TrimSpace(st) != "completed" {
 					continue
 				}
 			}
 		}
-		rawTools, ok := findRawMember(m, "tools")
+		rawTools, ok := m.Find("tools")
 		if !ok || rawTools.Kind() == 'n' {
 			continue
 		}
@@ -262,15 +263,15 @@ func rewriteResponsesRawInputItems(
 		if item.Kind() != '{' {
 			continue
 		}
-		m, err := parseOrderedObject(item)
+		m, err := wirejson.ParseOrderedObject(item)
 		if err != nil {
 			continue
 		}
-		typ, _ := readMemberString(m, "type")
+		typ, _ := m.String("type")
 		switch strings.TrimSpace(typ) {
 		case "function_call":
-			ns, _ := readMemberString(m, "namespace")
-			name, _ := readMemberString(m, "name")
+			ns, _ := m.String("namespace")
+			name, _ := m.String("name")
 			syntheticMsgs = append(syntheticMsgs, ir.Message{
 				Role: ir.RoleAssistant,
 				Parts: []ir.Part{{
@@ -279,8 +280,8 @@ func rewriteResponsesRawInputItems(
 				}},
 			})
 		case "custom_tool_call":
-			ns, _ := readMemberString(m, "namespace")
-			name, _ := readMemberString(m, "name")
+			ns, _ := m.String("namespace")
+			name, _ := m.String("name")
 			syntheticMsgs = append(syntheticMsgs, ir.Message{
 				Role: ir.RoleAssistant,
 				Parts: []ir.Part{{
@@ -304,11 +305,11 @@ func rewriteResponsesRawInputItems(
 			out[idx] = item
 			continue
 		}
-		m, err := parseOrderedObject(item)
+		m, err := wirejson.ParseOrderedObject(item)
 		if err != nil {
 			return nil, false, nil, err
 		}
-		typ, _ := readMemberString(m, "type")
+		typ, _ := m.String("type")
 		typ = strings.TrimSpace(typ)
 		origIdx := idx
 		if idx < len(origIndices) {
@@ -319,25 +320,25 @@ func rewriteResponsesRawInputItems(
 		switch typ {
 		case "custom_tool_call":
 			if needCustom {
-				name, _ := readMemberString(m, "name")
+				name, _ := m.String("name")
 				trimmedName := strings.TrimSpace(name)
-				ns, _ := readMemberString(m, "namespace")
+				ns, _ := m.String("namespace")
 				trimmedNS := strings.TrimSpace(ns)
 				targetName := trimmedName
 				if needNamespace {
 					if trimmedNS != "" {
 						targetName = ir.FlattenNamespaceToolName(trimmedNS, targetName, maxBytes)
 					}
-					m = deleteRawMember(m, "namespace")
+					m = m.Delete("namespace")
 				}
 				sanitized, _ := sanitizeExecutableToolName(targetName, maxBytes)
-				inStr, _ := readMemberString(m, "input")
-				m = setStringMember(m, "type", "function_call")
-				m = setStringMember(m, "name", sanitized)
-				m = setStringMember(m, "arguments", wrapCustomToolInput(inStr))
-				m = deleteRawMember(m, "input")
+				inStr, _ := m.String("input")
+				m = m.SetString("type", "function_call")
+				m = m.SetString("name", sanitized)
+				m = m.SetString("arguments", wrapCustomToolInput(inStr))
+				m = m.Delete("input")
 				m = normalizeRawItemIDMember(m)
-				enc, err := encodeOrderedObject(m)
+				enc, err := m.Encode()
 				if err != nil {
 					return nil, false, nil, err
 				}
@@ -347,19 +348,19 @@ func rewriteResponsesRawInputItems(
 				continue
 			}
 			if needNamespace {
-				if _, hasNS := findRawMember(m, "namespace"); hasNS {
-					ns, _ := readMemberString(m, "namespace")
+				if _, hasNS := m.Find("namespace"); hasNS {
+					ns, _ := m.String("namespace")
 					trimmedNS := strings.TrimSpace(ns)
-					name, _ := readMemberString(m, "name")
+					name, _ := m.String("name")
 					trimmedName := strings.TrimSpace(name)
 					if trimmedNS != "" {
 						flat := ir.FlattenNamespaceToolName(trimmedNS, trimmedName, maxBytes)
 						if flat != name {
-							m = setStringMember(m, "name", flat)
+							m = m.SetString("name", flat)
 						}
 					}
-					m = deleteRawMember(m, "namespace")
-					enc, err := encodeOrderedObject(m)
+					m = m.Delete("namespace")
+					enc, err := m.Encode()
 					if err != nil {
 						return nil, false, nil, err
 					}
@@ -375,10 +376,10 @@ func rewriteResponsesRawInputItems(
 
 		case "custom_tool_call_output":
 			if needCustom {
-				m = setStringMember(m, "type", "function_call_output")
+				m = m.SetString("type", "function_call_output")
 				m = normalizeRawItemIDMember(m)
 				m = normalizeRawToolOutputMember(m)
-				enc, err := encodeOrderedObject(m)
+				enc, err := m.Encode()
 				if err != nil {
 					return nil, false, nil, err
 				}
@@ -392,12 +393,12 @@ func rewriteResponsesRawInputItems(
 		case "tool_search_call":
 			if needSearch {
 				argsStr := extractRawArgumentsAsString(m)
-				m = setStringMember(m, "type", "function_call")
-				m = setStringMember(m, "name", toolSearchProxyName)
-				m = setStringMember(m, "arguments", argsStr)
-				m = deleteRawMember(m, "execution")
+				m = m.SetString("type", "function_call")
+				m = m.SetString("name", toolSearchProxyName)
+				m = m.SetString("arguments", argsStr)
+				m = m.Delete("execution")
 				m = normalizeRawItemIDMember(m)
-				enc, err := encodeOrderedObject(m)
+				enc, err := m.Encode()
 				if err != nil {
 					return nil, false, nil, err
 				}
@@ -410,25 +411,25 @@ func rewriteResponsesRawInputItems(
 
 		case "tool_search_output":
 			if needSearch {
-				callID, _ := readMemberString(m, "call_id")
+				callID, _ := m.String("call_id")
 				if strings.TrimSpace(callID) == "" {
 					return nil, false, nil, fmt.Errorf("tool_search_output requires non-empty string call_id")
 				}
-				m = setStringMember(m, "type", "function_call_output")
+				m = m.SetString("type", "function_call_output")
 				m = normalizeRawItemIDMember(m)
-				_, hasOut := findRawMember(m, "output")
-				rawDisc, hasDisc := findRawMember(m, "tools")
+				_, hasOut := m.Find("output")
+				rawDisc, hasDisc := m.Find("tools")
 				if !hasOut && hasDisc {
-					m = setRawMember(m, "output", rawDisc)
+					m = m.Set("output", rawDisc)
 					hasOut = true
 				}
 				if hasOut {
 					m = normalizeRawToolOutputMember(m)
-					m = deleteRawMember(m, "tools")
-					m = deleteRawMember(m, "status")
-					m = deleteRawMember(m, "execution")
+					m = m.Delete("tools")
+					m = m.Delete("status")
+					m = m.Delete("execution")
 				}
-				enc, err := encodeOrderedObject(m)
+				enc, err := m.Encode()
 				if err != nil {
 					return nil, false, nil, err
 				}
@@ -441,9 +442,9 @@ func rewriteResponsesRawInputItems(
 
 		case "function_call":
 			if needNamespace {
-				_, hasNSField := findRawMember(m, "namespace")
-				ns, _ := readMemberString(m, "namespace")
-				name, _ := readMemberString(m, "name")
+				_, hasNSField := m.Find("namespace")
+				ns, _ := m.String("namespace")
+				name, _ := m.String("name")
 				if hasNSField || ns != "" {
 					// Codex treats "functions" as the implicit bare-function scope; strip
 					// that default namespace without renaming or recording LossToolLowered.
@@ -457,15 +458,15 @@ func rewriteResponsesRawInputItems(
 					}
 					itemChanged := false
 					if resolved != name {
-						m = setStringMember(m, "name", resolved)
+						m = m.SetString("name", resolved)
 						itemChanged = true
 					}
 					if hasNSField {
-						m = deleteRawMember(m, "namespace")
+						m = m.Delete("namespace")
 						itemChanged = true
 					}
 					if itemChanged {
-						enc, err := encodeOrderedObject(m)
+						enc, err := m.Encode()
 						if err != nil {
 							return nil, false, nil, err
 						}
@@ -492,31 +493,31 @@ func rewriteResponsesRawInputItems(
 // LossToolChoiceApproximated entry when any selector changes. Undeclared
 // namespace groups or unresolved qualified selectors return an error.
 func rewriteResponsesRawToolChoice(
-	scope []rawMember,
+	scope wirejson.OrderedObject,
 	tm *ToolMap,
 	rebuiltTools []jsontext.Value,
 	maxBytes int,
 	needCustom, needNamespace, needSearch bool,
 	losses *[]ir.Loss,
-) ([]rawMember, bool, error) {
-	rawTC, ok := findRawMember(scope, "tool_choice")
+) (wirejson.OrderedObject, bool, error) {
+	rawTC, ok := scope.Find("tool_choice")
 	if !ok || rawTC.Kind() != '{' {
 		return scope, false, nil
 	}
-	m, err := parseOrderedObject(rawTC)
+	m, err := wirejson.ParseOrderedObject(rawTC)
 	if err != nil {
 		return nil, false, err
 	}
-	typ, _ := readMemberString(m, "type")
+	typ, _ := m.String("type")
 	typ = strings.TrimSpace(typ)
-	name, _ := readMemberString(m, "name")
+	name, _ := m.String("name")
 	name = strings.TrimSpace(name)
 
 	if needNamespace && typ == "namespace" {
 		if isDeclaredNamespaceInMap(tm, name) {
 			// Function-only Responses endpoints cannot restrict selection to a
 			// flattened multi-tool namespace group; approximate group choice to "auto".
-			scope = setRawMember(scope, "tool_choice", jsontext.Value(`"auto"`))
+			scope = scope.Set("tool_choice", jsontext.Value(`"auto"`))
 			*losses = append(*losses, ir.Loss{Kind: ir.LossToolChoiceApproximated, Path: "tool_choice"})
 			return scope, true, nil
 		}
@@ -534,15 +535,15 @@ func rewriteResponsesRawToolChoice(
 		if degradeAuto {
 			// Empty declared namespaces inside allowed_tools leave zero callable
 			// functions when no sibling entries survive; degrade choice to "auto".
-			scope = setRawMember(scope, "tool_choice", jsontext.Value(`"auto"`))
+			scope = scope.Set("tool_choice", jsontext.Value(`"auto"`))
 			*losses = append(*losses, ir.Loss{Kind: ir.LossToolChoiceApproximated, Path: "tool_choice"})
 			return scope, true, nil
 		}
-		encTC, err := encodeOrderedObject(updatedM)
+		encTC, err := updatedM.Encode()
 		if err != nil {
 			return nil, false, err
 		}
-		scope = setRawMember(scope, "tool_choice", encTC)
+		scope = scope.Set("tool_choice", encTC)
 		*losses = append(*losses, ir.Loss{Kind: ir.LossToolChoiceApproximated, Path: "tool_choice"})
 		return scope, true, nil
 	}
@@ -554,11 +555,11 @@ func rewriteResponsesRawToolChoice(
 	if !tcChanged {
 		return scope, false, nil
 	}
-	encTC, err := encodeOrderedObject(updatedM)
+	encTC, err := updatedM.Encode()
 	if err != nil {
 		return nil, false, err
 	}
-	scope = setRawMember(scope, "tool_choice", encTC)
+	scope = scope.Set("tool_choice", encTC)
 	*losses = append(*losses, ir.Loss{Kind: ir.LossToolChoiceApproximated, Path: "tool_choice"})
 	return scope, true, nil
 }
@@ -568,44 +569,44 @@ func rewriteResponsesRawToolChoice(
 // on an allowed_tools selector. When namespace expansion leaves zero callable
 // entries overall, degradeAuto signals the caller to replace tool_choice with "auto".
 func rewriteRawAllowedToolsChoice(
-	m []rawMember,
+	m wirejson.OrderedObject,
 	tm *ToolMap,
 	rebuiltTools []jsontext.Value,
 	maxBytes int,
 	needCustom, needNamespace, needSearch bool,
-) ([]rawMember, bool, bool, error) {
+) (wirejson.OrderedObject, bool, bool, error) {
 	changed := false
 	degradeAuto := false
-	if rawList, ok := findRawMember(m, "tools"); ok && rawList.Kind() == '[' {
+	if rawList, ok := m.Find("tools"); ok && rawList.Kind() == '[' {
 		rebuilt, listChanged, emptyAfterNS, err := rewriteRawAllowedToolArray(rawList, tm, rebuiltTools, maxBytes, needCustom, needNamespace, needSearch)
 		if err != nil {
 			return nil, false, false, err
 		}
 		if listChanged {
-			m = setRawMember(m, "tools", rebuilt)
+			m = m.Set("tools", rebuilt)
 			changed = true
 			if emptyAfterNS {
 				degradeAuto = true
 			}
 		}
 	}
-	if rawWrap, ok := findRawMember(m, "allowed_tools"); ok && rawWrap.Kind() == '{' {
-		wm, err := parseOrderedObject(rawWrap)
+	if rawWrap, ok := m.Find("allowed_tools"); ok && rawWrap.Kind() == '{' {
+		wm, err := wirejson.ParseOrderedObject(rawWrap)
 		if err != nil {
 			return nil, false, false, err
 		}
-		if rawList, ok := findRawMember(wm, "tools"); ok && rawList.Kind() == '[' {
+		if rawList, ok := wm.Find("tools"); ok && rawList.Kind() == '[' {
 			rebuilt, listChanged, emptyAfterNS, err := rewriteRawAllowedToolArray(rawList, tm, rebuiltTools, maxBytes, needCustom, needNamespace, needSearch)
 			if err != nil {
 				return nil, false, false, err
 			}
 			if listChanged {
-				wm = setRawMember(wm, "tools", rebuilt)
-				encWrap, err := encodeOrderedObject(wm)
+				wm = wm.Set("tools", rebuilt)
+				encWrap, err := wm.Encode()
 				if err != nil {
 					return nil, false, false, err
 				}
-				m = setRawMember(m, "allowed_tools", encWrap)
+				m = m.Set("allowed_tools", encWrap)
 				changed = true
 				if emptyAfterNS {
 					degradeAuto = true
@@ -627,7 +628,7 @@ func rewriteRawAllowedToolArray(
 	maxBytes int,
 	needCustom, needNamespace, needSearch bool,
 ) (jsontext.Value, bool, bool, error) {
-	elems, err := parseRawArray(rawList)
+	elems, err := wirejson.ParseRawArray(rawList)
 	if err != nil {
 		return nil, false, false, err
 	}
@@ -638,10 +639,10 @@ func rewriteRawAllowedToolArray(
 
 	appendUniqueAllowed := func(raw jsontext.Value) {
 		if raw.Kind() == '{' {
-			if pm, pErr := parseOrderedObject(raw); pErr == nil {
-				pType, _ := readMemberString(pm, "type")
-				pName, _ := readMemberString(pm, "name")
-				_, hasPNS := findRawMember(pm, "namespace")
+			if pm, pErr := wirejson.ParseOrderedObject(raw); pErr == nil {
+				pType, _ := pm.String("type")
+				pName, _ := pm.String("name")
+				_, hasPNS := pm.Find("namespace")
 				if strings.TrimSpace(pType) == "function" && !hasPNS && strings.TrimSpace(pName) != "" {
 					key := strings.TrimSpace(pName)
 					if seenFn[key] {
@@ -660,14 +661,14 @@ func rewriteRawAllowedToolArray(
 			out = append(out, el)
 			continue
 		}
-		em, err := parseOrderedObject(el)
+		em, err := wirejson.ParseOrderedObject(el)
 		if err != nil {
 			return nil, false, false, err
 		}
-		eType, _ := readMemberString(em, "type")
+		eType, _ := em.String("type")
 		eType = strings.TrimSpace(eType)
 		if needNamespace && eType == "namespace" {
-			nsName, _ := readMemberString(em, "name")
+			nsName, _ := em.String("name")
 			nsName = strings.TrimSpace(nsName)
 			if !isDeclaredNamespaceInMap(tm, nsName) {
 				return nil, false, false, fmt.Errorf("cannot convert namespace choice %q without a declared group", nsName)
@@ -677,10 +678,10 @@ func rewriteRawAllowedToolArray(
 				sawEmptyNS = true
 			}
 			for _, fnName := range expanded {
-				encFn, fErr := encodeOrderedObject([]rawMember{
-					{name: "type", value: mustMarshalString("function")},
-					{name: "name", value: mustMarshalString(fnName)},
-				})
+				encFn, fErr := wirejson.OrderedObject{
+					{Name: "type", Value: wirejson.MarshalString("function")},
+					{Name: "name", Value: wirejson.MarshalString(fnName)},
+				}.Encode()
 				if fErr != nil {
 					return nil, false, false, fErr
 				}
@@ -698,7 +699,7 @@ func rewriteRawAllowedToolArray(
 			appendUniqueAllowed(el)
 			continue
 		}
-		enc, err := encodeOrderedObject(updated)
+		enc, err := updated.Encode()
 		if err != nil {
 			return nil, false, false, err
 		}
@@ -708,7 +709,7 @@ func rewriteRawAllowedToolArray(
 	if !changed {
 		return rawList, false, false, nil
 	}
-	encArr, err := encodeRawArray(out)
+	encArr, err := wirejson.EncodeRawArray(out)
 	if err != nil {
 		return nil, false, false, err
 	}
@@ -719,26 +720,26 @@ func rewriteRawAllowedToolArray(
 // tool_search selector object in place across flat name and nested function.name
 // shapes. Unresolved namespace qualifications propagate an error from tm.ResolveCallName.
 func rewriteSingleRawToolSelector(
-	m []rawMember,
+	m wirejson.OrderedObject,
 	tm *ToolMap,
 	maxBytes int,
 	needCustom, needNamespace, needSearch bool,
-) ([]rawMember, bool, error) {
-	typ, _ := readMemberString(m, "type")
+) (wirejson.OrderedObject, bool, error) {
+	typ, _ := m.String("type")
 	typ = strings.TrimSpace(typ)
-	name, _ := readMemberString(m, "name")
+	name, _ := m.String("name")
 	name = strings.TrimSpace(name)
-	_, hasNSField := findRawMember(m, "namespace")
-	ns, _ := readMemberString(m, "namespace")
+	_, hasNSField := m.Find("namespace")
+	ns, _ := m.String("namespace")
 
 	tcChanged := false
 	if needNamespace && (hasNSField || ns != "") {
 		targetName := name
 		useNestedFn := false
 		if targetName == "" {
-			if rawFn, hasFn := findRawMember(m, "function"); hasFn && rawFn.Kind() == '{' {
-				if fnMembers, err := parseOrderedObject(rawFn); err == nil {
-					targetName, _ = readMemberString(fnMembers, "name")
+			if rawFn, hasFn := m.Find("function"); hasFn && rawFn.Kind() == '{' {
+				if fnMembers, err := wirejson.ParseOrderedObject(rawFn); err == nil {
+					targetName, _ = fnMembers.String("name")
 					useNestedFn = true
 				}
 			}
@@ -753,19 +754,19 @@ func rewriteSingleRawToolSelector(
 		}
 		if useNestedFn {
 			if resolved != targetName {
-				rawFn, _ := findRawMember(m, "function")
-				fnMembers, _ := parseOrderedObject(rawFn)
-				fnMembers = setStringMember(fnMembers, "name", resolved)
-				encFn, err := encodeOrderedObject(fnMembers)
+				rawFn, _ := m.Find("function")
+				fnMembers, _ := wirejson.ParseOrderedObject(rawFn)
+				fnMembers = fnMembers.SetString("name", resolved)
+				encFn, err := fnMembers.Encode()
 				if err != nil {
 					return nil, false, err
 				}
-				m = setRawMember(m, "function", encFn)
+				m = m.Set("function", encFn)
 			}
 		} else if resolved != name {
-			m = setStringMember(m, "name", resolved)
+			m = m.SetString("name", resolved)
 		}
-		m = deleteRawMember(m, "namespace")
+		m = m.Delete("namespace")
 		name = resolved
 		ns = ""
 		tcChanged = true
@@ -775,16 +776,16 @@ func rewriteSingleRawToolSelector(
 		sanitized, _ := sanitizeExecutableToolName(name, maxBytes)
 		_, isScopedCustom := tm.LookupCustomCall(ns, sanitized)
 		if isScopedCustom || tm.IsCustomTool(sanitized) {
-			m = setStringMember(m, "type", "function")
+			m = m.SetString("type", "function")
 			if sanitized != name {
-				m = setStringMember(m, "name", sanitized)
+				m = m.SetString("name", sanitized)
 			}
 			tcChanged = true
 		}
 	} else if needSearch && typ == "tool_search" && tm != nil && tm.ToolSearch {
-		m = []rawMember{
-			{name: "type", value: mustMarshalString("function")},
-			{name: "name", value: mustMarshalString(toolSearchProxyName)},
+		m = wirejson.OrderedObject{
+			{Name: "type", Value: wirejson.MarshalString("function")},
+			{Name: "name", Value: wirejson.MarshalString(toolSearchProxyName)},
 		}
 		tcChanged = true
 	}
@@ -795,41 +796,41 @@ func rewriteSingleRawToolSelector(
 // output[], response.output[], data.output[], and data.response.output[]
 // envelopes recursively. Unchanged arrays and unrelated envelope fields keep
 // their original raw JSON bytes without re-encoding.
-func restoreResponsesEnvelopeMembers(members []rawMember, tools *ToolMap) ([]rawMember, bool, error) {
+func restoreResponsesEnvelopeMembers(members wirejson.OrderedObject, tools *ToolMap) (wirejson.OrderedObject, bool, error) {
 	changed := false
-	if rawOut, ok := findRawMember(members, "output"); ok && rawOut.Kind() == '[' {
+	if rawOut, ok := members.Find("output"); ok && rawOut.Kind() == '[' {
 		rebuilt, outChanged, err := restoreResponsesOutputArray(rawOut, tools)
 		if err != nil {
 			return nil, false, err
 		}
 		if outChanged {
-			members = setRawMember(members, "output", rebuilt)
+			members = members.Set("output", rebuilt)
 			changed = true
 		}
 	}
-	if rawResp, ok := findRawMember(members, "response"); ok && rawResp.Kind() == '{' {
-		rMembers, err := parseOrderedObject(rawResp)
+	if rawResp, ok := members.Find("response"); ok && rawResp.Kind() == '{' {
+		rMembers, err := wirejson.ParseOrderedObject(rawResp)
 		if err != nil {
 			return nil, false, err
 		}
-		if nestedOut, hasOut := findRawMember(rMembers, "output"); hasOut && nestedOut.Kind() == '[' {
+		if nestedOut, hasOut := rMembers.Find("output"); hasOut && nestedOut.Kind() == '[' {
 			rebuilt, nChanged, err := restoreResponsesOutputArray(nestedOut, tools)
 			if err != nil {
 				return nil, false, err
 			}
 			if nChanged {
-				rMembers = setRawMember(rMembers, "output", rebuilt)
-				encResp, err := encodeOrderedObject(rMembers)
+				rMembers = rMembers.Set("output", rebuilt)
+				encResp, err := rMembers.Encode()
 				if err != nil {
 					return nil, false, err
 				}
-				members = setRawMember(members, "response", encResp)
+				members = members.Set("response", encResp)
 				changed = true
 			}
 		}
 	}
-	if rawData, ok := findRawMember(members, "data"); ok && rawData.Kind() == '{' {
-		dMembers, err := parseOrderedObject(rawData)
+	if rawData, ok := members.Find("data"); ok && rawData.Kind() == '{' {
+		dMembers, err := wirejson.ParseOrderedObject(rawData)
 		if err != nil {
 			return nil, false, err
 		}
@@ -838,11 +839,11 @@ func restoreResponsesEnvelopeMembers(members []rawMember, tools *ToolMap) ([]raw
 			return nil, false, err
 		}
 		if dChanged {
-			encData, err := encodeOrderedObject(dRestored)
+			encData, err := dRestored.Encode()
 			if err != nil {
 				return nil, false, err
 			}
-			members = setRawMember(members, "data", encData)
+			members = members.Set("data", encData)
 			changed = true
 		}
 	}
@@ -854,7 +855,7 @@ func restoreResponsesEnvelopeMembers(members []rawMember, tools *ToolMap) ([]raw
 // function_call items using tools. Unmapped function calls, hosted tool items,
 // and message or reasoning items remain byte-for-byte untouched.
 func restoreResponsesOutputArray(rawOutput jsontext.Value, tools *ToolMap) (jsontext.Value, bool, error) {
-	items, err := parseRawArray(rawOutput)
+	items, err := wirejson.ParseRawArray(rawOutput)
 	if err != nil {
 		return nil, false, err
 	}
@@ -865,37 +866,37 @@ func restoreResponsesOutputArray(rawOutput jsontext.Value, tools *ToolMap) (json
 			out[i] = item
 			continue
 		}
-		m, err := parseOrderedObject(item)
+		m, err := wirejson.ParseOrderedObject(item)
 		if err != nil {
 			return nil, false, err
 		}
-		typ, _ := readMemberString(m, "type")
+		typ, _ := m.String("type")
 		if strings.TrimSpace(typ) != "function_call" {
 			out[i] = item
 			continue
 		}
-		name, _ := readMemberString(m, "name")
+		name, _ := m.String("name")
 		trimmedName := strings.TrimSpace(name)
-		ns, _ := readMemberString(m, "namespace")
-		itemID, _ := readMemberString(m, "id")
+		ns, _ := m.String("namespace")
+		itemID, _ := m.String("id")
 
 		origCustom, isCustom := tools.LookupCustomCall(ns, trimmedName)
 		switch {
 		case isCustom:
 			args := extractRawArgumentsAsString(m)
-			m = setStringMember(m, "type", "custom_tool_call")
+			m = m.SetString("type", "custom_tool_call")
 			if retyped := retypeToolCallItemID(strings.TrimSpace(itemID), "custom_tool_call"); retyped != itemID && itemID != "" {
-				m = setStringMember(m, "id", retyped)
+				m = m.SetString("id", retyped)
 			}
-			m = setStringMember(m, "name", origCustom.Name)
-			m = setStringMember(m, "input", unwrapCustomToolInput(args))
-			m = deleteRawMember(m, "arguments")
+			m = m.SetString("name", origCustom.Name)
+			m = m.SetString("input", unwrapCustomToolInput(args))
+			m = m.Delete("arguments")
 			if origCustom.Namespace == "" {
-				m = deleteRawMember(m, "namespace")
+				m = m.Delete("namespace")
 			} else {
-				m = setStringMember(m, "namespace", origCustom.Namespace)
+				m = m.SetString("namespace", origCustom.Namespace)
 			}
-			enc, err := encodeOrderedObject(m)
+			enc, err := m.Encode()
 			if err != nil {
 				return nil, false, err
 			}
@@ -904,15 +905,15 @@ func restoreResponsesOutputArray(rawOutput jsontext.Value, tools *ToolMap) (json
 
 		case tools.IsToolSearchProxyCall(ns, trimmedName):
 			args := extractRawArgumentsAsString(m)
-			m = setStringMember(m, "type", "tool_search_call")
+			m = m.SetString("type", "tool_search_call")
 			if retyped := retypeToolCallItemID(strings.TrimSpace(itemID), "tool_search_call"); retyped != itemID && itemID != "" {
-				m = setStringMember(m, "id", retyped)
+				m = m.SetString("id", retyped)
 			}
-			m = setStringMember(m, "execution", "client")
-			m = setRawMember(m, "arguments", normalizeSearchArgumentsRaw(args))
-			m = deleteRawMember(m, "name")
-			m = deleteRawMember(m, "namespace")
-			enc, err := encodeOrderedObject(m)
+			m = m.SetString("execution", "client")
+			m = m.Set("arguments", normalizeSearchArgumentsRaw(args))
+			m = m.Delete("name")
+			m = m.Delete("namespace")
+			enc, err := m.Encode()
 			if err != nil {
 				return nil, false, err
 			}
@@ -925,7 +926,7 @@ func restoreResponsesOutputArray(rawOutput jsontext.Value, tools *ToolMap) (json
 				if pair, found := tools.LookupNamespaceTool(trimmedName); found {
 					updatedItem, itemChanged := applyRestoredNamespaceMembers(m, name, pair)
 					if itemChanged {
-						enc, err := encodeOrderedObject(updatedItem)
+						enc, err := updatedItem.Encode()
 						if err != nil {
 							return nil, false, err
 						}
@@ -941,7 +942,7 @@ func restoreResponsesOutputArray(rawOutput jsontext.Value, tools *ToolMap) (json
 	if !changed {
 		return rawOutput, false, nil
 	}
-	enc, err := encodeRawArray(out)
+	enc, err := wirejson.EncodeRawArray(out)
 	if err != nil {
 		return nil, false, err
 	}
@@ -951,8 +952,8 @@ func restoreResponsesOutputArray(rawOutput jsontext.Value, tools *ToolMap) (json
 // normalizeRawItemIDMember retypes ctc_ and tsc_ item IDs to fc_ prefixes on
 // lowered function items. Unrecognized non-empty IDs that would violate
 // Responses function item prefix rules are removed, while valid fc_ IDs remain unchanged.
-func normalizeRawItemIDMember(members []rawMember) []rawMember {
-	id, ok := readMemberString(members, "id")
+func normalizeRawItemIDMember(members wirejson.OrderedObject) wirejson.OrderedObject {
+	id, ok := members.String("id")
 	if !ok {
 		return members
 	}
@@ -961,34 +962,34 @@ func normalizeRawItemIDMember(members []rawMember) []rawMember {
 		return members
 	}
 	if norm == "" {
-		return deleteRawMember(members, "id")
+		return members.Delete("id")
 	}
-	return setStringMember(members, "id", norm)
+	return members.SetString("id", norm)
 }
 
 // normalizeRawToolOutputMember normalizes the output field on a lowered
 // function_call_output item. String values and supported content-block arrays
 // remain untouched, JSON null converts to "", and other JSON values compact into
 // single-line JSON strings.
-func normalizeRawToolOutputMember(members []rawMember) []rawMember {
-	rawOut, ok := findRawMember(members, "output")
+func normalizeRawToolOutputMember(members wirejson.OrderedObject) wirejson.OrderedObject {
+	rawOut, ok := members.Find("output")
 	if !ok || rawOut.Kind() == '"' {
 		return members
 	}
 	if rawOut.Kind() == 'n' {
-		return setStringMember(members, "output", "")
+		return members.SetString("output", "")
 	}
 	if rawOut.Kind() == '[' && isSupportedResponsesOutputPartArray(rawOut) {
 		return members
 	}
-	return setStringMember(members, "output", compactRawJSONString(rawOut))
+	return members.SetString("output", compactRawJSONString(rawOut))
 }
 
 // isSupportedResponsesOutputPartArray reports whether rawArr is a non-empty
 // JSON array containing only input_text, input_image, or input_file objects.
 // Empty arrays, malformed JSON, or unsupported block types return false.
 func isSupportedResponsesOutputPartArray(rawArr jsontext.Value) bool {
-	elems, err := parseRawArray(rawArr)
+	elems, err := wirejson.ParseRawArray(rawArr)
 	if err != nil || len(elems) == 0 {
 		return false
 	}
@@ -996,11 +997,11 @@ func isSupportedResponsesOutputPartArray(rawArr jsontext.Value) bool {
 		if el.Kind() != '{' {
 			return false
 		}
-		m, err := parseOrderedObject(el)
+		m, err := wirejson.ParseOrderedObject(el)
 		if err != nil {
 			return false
 		}
-		typ, _ := readMemberString(m, "type")
+		typ, _ := m.String("type")
 		switch typ {
 		case "input_text", "input_image", "input_file":
 		default:
@@ -1013,8 +1014,8 @@ func isSupportedResponsesOutputPartArray(rawArr jsontext.Value) bool {
 // extractRawArgumentsAsString extracts the arguments member from members as a
 // JSON string for function_call compatibility. Missing or empty values fall
 // back to "{}", while non-string JSON values compact into a single-line string.
-func extractRawArgumentsAsString(members []rawMember) string {
-	rawArgs, ok := findRawMember(members, "arguments")
+func extractRawArgumentsAsString(members wirejson.OrderedObject) string {
+	rawArgs, ok := members.Find("arguments")
 	if !ok || len(rawArgs) == 0 {
 		return "{}"
 	}
@@ -1056,7 +1057,7 @@ func normalizeSearchArgumentsRaw(args string) jsontext.Value {
 			return jsontext.Value(cloned)
 		}
 	}
-	return mustMarshalString(args)
+	return wirejson.MarshalString(args)
 }
 
 // isDeclaredNamespaceInMap reports whether nsName is a non-empty namespace
@@ -1155,15 +1156,15 @@ func collectNamespaceExecutableNames(
 		if raw.Kind() != '{' {
 			continue
 		}
-		m, err := parseOrderedObject(raw)
+		m, err := wirejson.ParseOrderedObject(raw)
 		if err != nil {
 			continue
 		}
-		typ, _ := readMemberString(m, "type")
+		typ, _ := m.String("type")
 		if strings.TrimSpace(typ) != "function" {
 			continue
 		}
-		fnName, _ := readMemberString(m, "name")
+		fnName, _ := m.String("name")
 		fnName = strings.TrimSpace(fnName)
 		if candidates[fnName] && !seen[fnName] {
 			out = append(out, fnName)
