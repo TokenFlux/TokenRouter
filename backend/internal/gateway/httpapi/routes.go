@@ -303,7 +303,7 @@ func RegisterGatewayRoutes(engine *gin.Engine, endpoints RouteEndpoints, options
 		searchHTTP.XSearch(c)
 	})
 
-	r.GET("/antigravity/models", options.ForceAntigravity, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, modelsHTTP.AntigravityModels)
+	r.GET("/antigravity/models", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.ForceAntigravity, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, modelsHTTP.AntigravityModels)
 
 	// Antigravity-specific routes restrict selection to Antigravity providers.
 	antigravityV1 := r.Group("/antigravity/v1")

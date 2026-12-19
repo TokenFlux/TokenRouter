@@ -304,7 +304,7 @@ func AbortAPIKeyQuotaError(c *gin.Context) {
 
 // IsOpenAICompatibleAPIKeyRequest reports whether quota errors use the Responses shape.
 // Nil request data returns false. Recognized Responses roots and their subpaths
-// match after trailing slashes are removed, including the Codex and OpenAI aliases.
+// match after trailing slashes are removed, including the bare and Codex aliases.
 func IsOpenAICompatibleAPIKeyRequest(c *gin.Context) bool {
 	if c == nil || c.Request == nil || c.Request.URL == nil {
 		return false
@@ -312,8 +312,7 @@ func IsOpenAICompatibleAPIKeyRequest(c *gin.Context) bool {
 
 	path := strings.TrimRight(c.Request.URL.Path, "/")
 	for _, root := range []string{
-		"/v1/responses",
-		"/openai/v1/responses",
+		EndpointResponses,
 		"/responses",
 		"/backend-api/codex/responses",
 	} {

@@ -41,18 +41,41 @@ func TestNormalizeInboundEndpoint(t *testing.T) {
 		{"/v1/videos/req_123", EndpointVideos},
 		{"/v1beta/models", EndpointGeminiModels},
 
-		// Platform-prefixed Responses root paths.
+		// Platform-prefixed paths; retired /openai/v1 prefix stays unchanged.
 		{"/antigravity/v1/messages", EndpointMessages},
-		{"/openai/v1/responses", EndpointResponses},
-		{"/openai/v1/images/generations", EndpointImagesGenerations},
-		{"/openai/v1/images/edits", EndpointImagesEdits},
+		{"/openai/v1/responses", "/openai/v1/responses"},
+		{"/openai/v1/images/generations", "/openai/v1/images/generations"},
+		{"/openai/v1/images/edits", "/openai/v1/images/edits"},
 		{"/antigravity/v1beta/models/gemini:generateContent", EndpointGeminiModels},
 
-		// Platform-prefixed compact paths have a separate inbound endpoint.
-		{"/openai/v1/responses/compact", EndpointResponsesCompact},
-		{"/openai/v1/responses/compact/detail", EndpointResponsesCompact},
+		// Retired /openai/v1 compact paths stay unchanged.
+		{"/openai/v1/responses/compact", "/openai/v1/responses/compact"},
+		{"/openai/v1/responses/compact/detail", "/openai/v1/responses/compact/detail"},
 
-		// Bare aliases distinguish the root from compact endpoints.
+		// Bare aliases distinguish the root from compact endpoints and cover core/extended routes.
+		{"/messages", EndpointMessages},
+		{"/messages/count_tokens", EndpointMessages},
+		{"/v1/messages/count_tokens", EndpointMessages},
+		{"/chat/completions", EndpointChatCompletions},
+		{"/embeddings", EndpointEmbeddings},
+		{"/systemone", EndpointSystemOne},
+		{"/videos", EndpointVideos},
+		{"/videos/req_123", EndpointVideos},
+		{"/videos/generations", EndpointVideosGenerations},
+		{"/images/generations", EndpointImagesGenerations},
+		{"/tts", EndpointTTS},
+		{"/v1/tts", EndpointTTS},
+		{"/stt", EndpointSTT},
+		{"/v1/stt", EndpointSTT},
+		{"/custom-voices", EndpointCustomVoices},
+		{"/custom-voices/voice_1/audio", EndpointCustomVoices},
+		{"/v1/custom-voices/voice_1", EndpointCustomVoices},
+		{"/realtime", EndpointRealtime},
+		{"/v1/realtime", EndpointRealtime},
+		{"/web_search", EndpointWebSearch},
+		{"/v1/web_search", EndpointWebSearch},
+		{"/x_search", EndpointXSearch},
+		{"/v1/x_search", EndpointXSearch},
 		{"/responses", EndpointResponses},
 		{"/responses/input_tokens", EndpointResponsesInputTokens},
 		{"/responses/compact", EndpointResponsesCompact},
@@ -104,8 +127,8 @@ func TestDeriveUpstreamEndpoint(t *testing.T) {
 		{"openai responses input tokens", EndpointResponsesInputTokens, "/v1/responses/input_tokens", capability.PlatformOpenAI, EndpointResponsesInputTokens},
 
 		// Keep compact subresource suffixes from the raw path in the upstream endpoint.
-		{"openai responses compact", EndpointResponsesCompact, "/openai/v1/responses/compact", capability.PlatformOpenAI, "/v1/responses/compact"},
-		{"openai responses nested", EndpointResponsesCompact, "/openai/v1/responses/compact/detail", capability.PlatformOpenAI, "/v1/responses/compact/detail"},
+		{"openai responses compact", EndpointResponsesCompact, "/v1/responses/compact", capability.PlatformOpenAI, "/v1/responses/compact"},
+		{"openai responses nested", EndpointResponsesCompact, "/v1/responses/compact/detail", capability.PlatformOpenAI, "/v1/responses/compact/detail"},
 		{"openai bare responses compact", EndpointResponsesCompact, "/responses/compact", capability.PlatformOpenAI, "/v1/responses/compact"},
 		{"openai bare responses compact detail", EndpointResponsesCompact, "/responses/compact/detail", capability.PlatformOpenAI, "/v1/responses/compact/detail"},
 		{"openai codex direct responses compact", EndpointResponsesCompact, "/backend-api/codex/responses/compact", capability.PlatformOpenAI, "/v1/responses/compact"},
@@ -123,13 +146,19 @@ func TestDeriveUpstreamEndpoint(t *testing.T) {
 		{"openai embeddings", EndpointEmbeddings, "/v1/embeddings", capability.PlatformOpenAI, EndpointEmbeddings},
 		{"openai alpha search", EndpointAlphaSearch, "/backend-api/codex/alpha/search", capability.PlatformOpenAI, EndpointAlphaSearch},
 		{"openai image generations", EndpointImagesGenerations, "/v1/images/generations", capability.PlatformOpenAI, EndpointImagesGenerations},
-		{"openai image edits", EndpointImagesEdits, "/openai/v1/images/edits", capability.PlatformOpenAI, EndpointImagesEdits},
+		{"openai image edits", EndpointImagesEdits, "/v1/images/edits", capability.PlatformOpenAI, EndpointImagesEdits},
 		{"grok chat defaults to responses without runtime result", EndpointChatCompletions, "/v1/chat/completions", capability.PlatformGrok, EndpointResponses},
 		{"grok responses", EndpointResponses, "/v1/responses", capability.PlatformGrok, EndpointResponses},
 		{"grok video generations", EndpointVideosGenerations, "/v1/videos/generations", capability.PlatformGrok, EndpointVideosGenerations},
 		{"grok video edits", EndpointVideosEdits, "/videos/edits", capability.PlatformGrok, EndpointVideosEdits},
 		{"grok video extensions", EndpointVideosExtensions, "/videos/extensions", capability.PlatformGrok, EndpointVideosExtensions},
 		{"grok video status", EndpointVideos, "/videos/req_123", capability.PlatformGrok, EndpointVideos},
+		{"grok tts", EndpointTTS, "/tts", capability.PlatformGrok, EndpointTTS},
+		{"grok stt", EndpointSTT, "/stt", capability.PlatformGrok, EndpointSTT},
+		{"grok custom voices", EndpointCustomVoices, "/custom-voices/v1", capability.PlatformGrok, EndpointCustomVoices},
+		{"grok realtime", EndpointRealtime, "/realtime", capability.PlatformGrok, EndpointRealtime},
+		{"grok web search", EndpointWebSearch, "/web_search", capability.PlatformGrok, EndpointWebSearch},
+		{"grok x search", EndpointXSearch, "/x_search", capability.PlatformGrok, EndpointXSearch},
 
 		// Antigravity chooses Claude or Gemini from the inbound endpoint.
 		{"antigravity claude", EndpointMessages, "/antigravity/v1/messages", capability.PlatformAntigravity, EndpointMessages},
@@ -184,7 +213,7 @@ func TestResponsesSubpathSuffix(t *testing.T) {
 		{"/v1/responses", ""},
 		{"/v1/responses/", ""},
 		{"/v1/responses/compact", "/compact"},
-		{"/openai/v1/responses/compact/detail", "/compact/detail"},
+		{"/v1/responses/compact/detail", "/compact/detail"},
 		{"/responses", ""},
 		{"/responses/compact", "/compact"},
 		{"/responses/compact/detail", "/compact/detail"},
@@ -354,7 +383,7 @@ func TestGetInboundEndpoint_FallbackWildcardRouteWithoutMiddleware(t *testing.T)
 func TestGetUpstreamEndpoint_FullFlow(t *testing.T) {
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
-	c.Request = httptest.NewRequest(http.MethodPost, "/openai/v1/responses/compact", nil)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses/compact", nil)
 
 	// Simulate middleware.
 	c.Set(ctxKeyInboundEndpoint, NormalizeInboundEndpoint(c.Request.URL.Path))
@@ -380,12 +409,12 @@ func TestOpenAIUpstreamEndpoint_ViaGetUpstreamEndpoint(t *testing.T) {
 		},
 		{
 			name: "responses compact keeps compact suffix",
-			path: "/openai/v1/responses/compact",
+			path: "/v1/responses/compact",
 			want: "/v1/responses/compact",
 		},
 		{
 			name: "responses nested suffix preserved",
-			path: "/openai/v1/responses/compact/detail",
+			path: "/v1/responses/compact/detail",
 			want: "/v1/responses/compact/detail",
 		},
 		{

@@ -247,13 +247,12 @@ func groupClientProtocolDeniedMessage(protocol wireprotocol.ProtocolID) string {
 // action validation; this middleware extracts the final colon or slash
 // component.
 func (g *RouteGuards) RequireGeminiGenerateContentProtocol(c *gin.Context) {
-	rest := strings.TrimSpace(strings.TrimPrefix(c.Param("modelAction"), "/"))
-	separator := strings.LastIndexAny(rest, ":/")
-	if separator <= 0 || separator == len(rest)-1 {
+	_, action, err := ParseGeminiModelAction(strings.TrimPrefix(c.Param("modelAction"), "/"))
+	if err != nil {
 		c.Next()
 		return
 	}
-	switch rest[separator+1:] {
+	switch action {
 	case "generateContent", "streamGenerateContent", "countTokens":
 		g.RequireGroupClientProtocol(wireprotocol.ProtocolGeminiGenerateContent, GroupClientProtocolErrorGoogle)(c)
 	default:
@@ -280,12 +279,7 @@ func ExtendedRouteProtocol(method, path string) wireprotocol.ProtocolID {
 // spelling otherwise stays as supplied; dedicated protocol handlers handle
 // routes without extended metadata.
 func RouteProtocol(method, path string) wireprotocol.ProtocolID {
-	for _, prefix := range []string{"/backend-api/codex", "/v1"} {
-		if strings.HasPrefix(path, prefix+"/") {
-			path = strings.TrimPrefix(path, prefix)
-		}
-	}
-	protocol, _ := ProtocolForRoute(method, path)
+	protocol, _ := ProtocolForRoute(method, stripGatewayRoutePrefix(path, false))
 	return protocol
 }
 

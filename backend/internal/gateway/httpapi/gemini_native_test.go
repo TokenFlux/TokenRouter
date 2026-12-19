@@ -327,3 +327,58 @@ func TestGeminiNativeCountTokensSkipsUserSlotAndPreservesPingInterval(t *testing
 	require.Equal(t, 7*time.Second, p.output.Concurrency.PingInterval())
 	require.Equal(t, SSEPingFormatGemini, p.output.Concurrency.pingFormat)
 }
+
+// TestParseGeminiModelActionAndCompositeRewrite verifies unified colon and
+// slash parsing, composite prefix preservation, separator retention during
+// rewriting, and rejection of malformed paths.
+func TestParseGeminiModelActionAndCompositeRewrite(t *testing.T) {
+	for _, tc := range []struct {
+		input      string
+		wantModel  string
+		wantAction string
+		wantErr    bool
+	}{
+		{"gemini-2.5-pro:generateContent", "gemini-2.5-pro", "generateContent", false},
+		{"gemini-2.5-pro/generateContent", "gemini-2.5-pro", "generateContent", false},
+		{"grp/gemini-2.5-pro:streamGenerateContent", "grp/gemini-2.5-pro", "streamGenerateContent", false},
+		{"grp/gemini-2.5-pro/generateContent", "grp/gemini-2.5-pro", "generateContent", false},
+		{"grp/models:v1:countTokens", "grp/models:v1", "countTokens", false},
+		{"", "", "", true},
+		{"gemini-2.5-pro", "", "", true},
+		{"gemini-2.5-pro:", "", "", true},
+		{":generateContent", "", "", true},
+		{"gemini-2.5-pro/", "", "", true},
+	} {
+		model, action, err := ParseGeminiModelAction(tc.input)
+		if tc.wantErr {
+			require.Error(t, err, tc.input)
+			continue
+		}
+		require.NoError(t, err, tc.input)
+		require.Equal(t, tc.wantModel, model, tc.input)
+		require.Equal(t, tc.wantAction, action, tc.input)
+	}
+
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/grp/gemini-2.5-pro/generateContent", nil)
+	c.Params = gin.Params{{Key: "modelAction", Value: "/grp/gemini-2.5-pro/generateContent"}}
+	got, err := CompositeGeminiModelFromParams(c)
+	require.NoError(t, err)
+	require.Equal(t, "grp/gemini-2.5-pro", got)
+	RewriteCompositeGeminiParams(c, "gemini-2.5-pro")
+	require.Equal(t, "/gemini-2.5-pro/generateContent", c.Param("modelAction"))
+
+	c.Params = gin.Params{{Key: "modelAction", Value: "/grp/gemini-2.5-pro:streamGenerateContent"}}
+	RewriteCompositeGeminiParams(c, "gemini-2.5-pro")
+	require.Equal(t, "/gemini-2.5-pro:streamGenerateContent", c.Param("modelAction"))
+
+	// Dead prefix param is no longer read when modelAction is absent.
+	c.Params = gin.Params{{Key: "prefix", Value: "grp"}, {Key: "model", Value: "gemini-2.5-pro"}}
+	_, err = CompositeGeminiModelFromParams(c)
+	require.ErrorIs(t, err, apikey.ErrCompositeKeyPrefixRequired)
+
+	require.True(t, IsCompositeKeyUnsupportedEndpoint(http.MethodGet, "/v1/realtime"))
+	require.True(t, IsCompositeKeyUnsupportedEndpoint(http.MethodGet, "/realtime"))
+	require.True(t, IsCompositeKeyUnsupportedEndpoint(http.MethodGet, "/v1/realtime/"))
+	require.False(t, IsCompositeKeyUnsupportedEndpoint(http.MethodPost, "/v1/realtime"))
+}

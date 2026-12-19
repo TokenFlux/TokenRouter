@@ -261,27 +261,36 @@ func (h *TextHandler) prepareGemini(c *gin.Context, in *textIngress) {
 }
 
 // ParseGeminiModelAction separates the model from its action after trimming
-// the path. Colon syntax wins over the compatible slash form; missing or
-// malformed separators return a path error, while action validity is left to
-// downstream execution.
+// the path. The final colon wins over the final slash so composite prefixes and
+// nested model IDs remain intact; missing or malformed separators return a path
+// error, while action validity is left to downstream execution.
 func ParseGeminiModelAction(rest string) (model string, action string, err error) {
+	model, _, action, err = parseGeminiModelAction(rest)
+	return model, action, err
+}
+
+// parseGeminiModelAction splits rest into model, delimiter, and action while
+// preserving whether the client used colon or slash syntax for later rewriting.
+func parseGeminiModelAction(rest string) (model, sep, action string, err error) {
 	rest = strings.TrimSpace(rest)
 	if rest == "" {
-		return "", "", &GeminiPathParseError{"missing path"}
+		return "", "", "", &GeminiPathParseError{"missing path"}
 	}
 
-	// Standard syntax: {model}:{action}.
-	if i := strings.Index(rest, ":"); i > 0 && i < len(rest)-1 {
-		return rest[:i], rest[i+1:], nil
+	// Standard syntax: {model}:{action}. Splitting at the last colon preserves
+	// colons or slashes embedded in composite prefixes and model identifiers.
+	if i := strings.LastIndex(rest, ":"); i > 0 && i < len(rest)-1 {
+		return rest[:i], ":", rest[i+1:], nil
 	}
 
 	// Slash syntax accepts clients using a path action. Keep it after the colon
-	// branch so an input containing both separators follows the native delimiter.
-	if i := strings.Index(rest, "/"); i > 0 && i < len(rest)-1 {
-		return rest[:i], rest[i+1:], nil
+	// branch so an input containing both separators follows the native delimiter,
+	// and split at the last slash to preserve composite prefixes or nested IDs.
+	if i := strings.LastIndex(rest, "/"); i > 0 && i < len(rest)-1 {
+		return rest[:i], "/", rest[i+1:], nil
 	}
 
-	return "", "", &GeminiPathParseError{"invalid model action path"}
+	return "", "", "", &GeminiPathParseError{"invalid model action path"}
 }
 
 // ExtractGeminiCLISessionHash extracts a session seed from the first Gemini

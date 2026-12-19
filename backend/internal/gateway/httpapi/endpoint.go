@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"cmp"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -48,6 +50,12 @@ const (
 	EndpointVideosEdits          = "/v1/videos/edits"           // video editing endpoint
 	EndpointVideosExtensions     = "/v1/videos/extensions"      // video extension endpoint
 	EndpointVideos               = "/v1/videos"                 // video resource operations
+	EndpointTTS                  = "/v1/tts"                    // speech synthesis endpoint
+	EndpointSTT                  = "/v1/stt"                    // speech transcription endpoint
+	EndpointCustomVoices         = "/v1/custom-voices"          // custom voice resource endpoint
+	EndpointRealtime             = "/v1/realtime"               // realtime voice WebSocket endpoint
+	EndpointWebSearch            = "/v1/web_search"             // Web search endpoint
+	EndpointXSearch              = "/v1/x_search"               // X search endpoint
 	EndpointGeminiModels         = "/v1beta/models"             // Gemini model family
 
 	// EndpointAntigravityGenerateContent is Antigravity's native streaming generation endpoint.
@@ -59,119 +67,103 @@ const (
 	ctxKeyActualUpstreamEndpoint = "_gateway_actual_upstream_endpoint" // actual attempt endpoint
 )
 
+// inboundEndpointRules orders core and protocol_routes.go entries by descending
+// root length so specific subpaths (such as /responses/compact and
+// /videos/generations) match before their parent roots.
+var inboundEndpointRules = buildInboundEndpointRules()
+
+// inboundEndpointRule maps a prefix-stripped route root to its canonical label.
+type inboundEndpointRule struct {
+	root      string
+	canonical string
+}
+
+// buildInboundEndpointRules merges core gateway roots with extended routes from
+// protocolEndpoints, deduplicating by root and sorting longest-first.
+func buildInboundEndpointRules() []inboundEndpointRule {
+	rules := []inboundEndpointRule{
+		{root: "/messages", canonical: EndpointMessages},
+		{root: "/chat/completions", canonical: EndpointChatCompletions},
+		{root: "/responses/input_tokens", canonical: EndpointResponsesInputTokens},
+		{root: "/responses/compact", canonical: EndpointResponsesCompact},
+		{root: "/responses", canonical: EndpointResponses},
+		{root: "/v1beta/models", canonical: EndpointGeminiModels},
+		{root: "/videos", canonical: EndpointVideos},
+	}
+	seen := make(map[string]struct{}, len(rules)+len(protocolEndpoints))
+	for _, rule := range rules {
+		seen[rule.root] = struct{}{}
+	}
+	for _, entry := range protocolEndpoints {
+		for _, route := range entry.Routes {
+			if _, exists := seen[route.Path]; exists {
+				continue
+			}
+			seen[route.Path] = struct{}{}
+			rules = append(rules, inboundEndpointRule{
+				root:      route.Path,
+				canonical: "/v1" + route.Path,
+			})
+		}
+	}
+	slices.SortFunc(rules, func(a, b inboundEndpointRule) int {
+		if d := cmp.Compare(len(b.root), len(a.root)); d != 0 {
+			return d
+		}
+		return cmp.Compare(a.root, b.root)
+	})
+	return rules
+}
+
+// stripGatewayRoutePrefix removes leading /antigravity (when enabled),
+// /backend-api/codex, and /v1 segments when followed by a slash.
+func stripGatewayRoutePrefix(path string, stripAntigravity bool) string {
+	if stripAntigravity && strings.HasPrefix(path, "/antigravity/") {
+		path = strings.TrimPrefix(path, "/antigravity")
+	}
+	for _, prefix := range []string{"/backend-api/codex", "/v1"} {
+		if strings.HasPrefix(path, prefix+"/") {
+			path = strings.TrimPrefix(path, prefix)
+		}
+	}
+	return path
+}
+
+// IsRealtimeEndpoint reports whether path matches the Grok Realtime endpoint
+// (/v1/realtime or /realtime) after trimming whitespace and trailing slashes.
+func IsRealtimeEndpoint(path string) bool {
+	trimmed := strings.TrimRight(strings.TrimSpace(path), "/")
+	return trimmed == EndpointRealtime || trimmed == "/realtime"
+}
+
 // NormalizeInboundEndpoint maps a raw request path (which may carry
-// prefixes like /antigravity, /openai) to its canonical form.
+// /antigravity, /backend-api/codex, or /v1 prefixes, or omit the /v1 prefix)
+// to its canonical form using core endpoints and protocolEndpoints.
 //
-//	"/antigravity/v1/messages"   → "/v1/messages"
-//	"/v1/chat/completions"       → "/v1/chat/completions"
-//	"/openai/v1/responses/foo"   → "/v1/responses"
-//	"/v1beta/models/gemini:gen"  → "/v1beta/models"
+//	"/antigravity/v1/messages"                     → "/v1/messages"
+//	"/chat/completions"                            → "/v1/chat/completions"
+//	"/embeddings"                                  → "/v1/embeddings"
+//	"/videos"                                      → "/v1/videos"
+//	"/v1/responses/compact/detail"                 → "/v1/responses/compact"
+//	"/backend-api/codex/responses/input_tokens"    → "/v1/responses/input_tokens"
+//	"/v1beta/models/gemini:generateContent"        → "/v1beta/models"
 //
-// Responses also has bare and Codex aliases. Their /compact paths and subpaths
-// normalize to EndpointResponsesCompact so logs distinguish compact requests
-// from the Responses root. Input-token endpoints likewise have their own constant.
-// Other Responses subpaths normalize to the root endpoint.
-// Examples:
-//
-//	"/v1/responses/compact"                         → EndpointResponsesCompact
-//	"/v1/responses/compact/detail"                  → EndpointResponsesCompact
-//	"/openai/v1/responses/compact"                  → EndpointResponsesCompact
-//	"/openai/v1/responses/compact/detail"           → EndpointResponsesCompact
-//	"/responses/compact"                            → EndpointResponsesCompact
-//	"/responses/compact/detail"                     → EndpointResponsesCompact
-//	"/backend-api/codex/responses/compact"          → EndpointResponsesCompact
-//	"/backend-api/codex/responses/compact/detail"   → EndpointResponsesCompact
-//	"/v1/responses"                                 → EndpointResponses
-//	"/openai/v1/responses"                          → EndpointResponses
-//	"/responses"                                    → EndpointResponses
-//	"/backend-api/codex/responses"                  → EndpointResponses
-//
-// Check compact paths before Responses roots because their prefixes overlap.
-// Unknown results return path after surrounding whitespace is trimmed. Versioned
-// families use the branch's substring or suffix tests, while bare Responses
-// aliases use root-anchored helpers; this labels observations rather than validating a routed request.
+// Matching is root-anchored after prefix stripping and longest-first, so
+// specific subpaths retain their own label while unknown prefixes (such as
+// /foo/responses) return the whitespace-trimmed input unchanged.
 func NormalizeInboundEndpoint(path string) string {
 	path = strings.TrimSpace(path)
-	switch {
-	case strings.HasSuffix(path, EndpointSystemOne):
-		return EndpointSystemOne
-	case strings.Contains(path, EndpointEmbeddings):
-		return EndpointEmbeddings
-	case strings.Contains(path, EndpointAlphaSearch) || isBareOrSubpathOf(strings.TrimRight(path, "/"), "/alpha/search") || isBareOrSubpathOf(strings.TrimRight(path, "/"), "/backend-api/codex/alpha/search"):
-		return EndpointAlphaSearch
-	case strings.Contains(path, EndpointDeepSeekSearch) || isBareOrSubpathOf(strings.TrimRight(path, "/"), "/tools/search"):
-		return EndpointDeepSeekSearch
-	case strings.Contains(path, EndpointDeepSeekFetch) || isBareOrSubpathOf(strings.TrimRight(path, "/"), "/tools/fetch"):
-		return EndpointDeepSeekFetch
-	case strings.Contains(path, EndpointDeepSeekOCR) || isBareOrSubpathOf(strings.TrimRight(path, "/"), "/tools/ocr"):
-		return EndpointDeepSeekOCR
-	case strings.Contains(path, EndpointDeepSeekTTS) || isBareOrSubpathOf(strings.TrimRight(path, "/"), "/tools/tts"):
-		return EndpointDeepSeekTTS
-	case strings.Contains(path, EndpointDeepSeekASR) || isBareOrSubpathOf(strings.TrimRight(path, "/"), "/tools/asr"):
-		return EndpointDeepSeekASR
-	case strings.Contains(path, EndpointChatCompletions):
-		return EndpointChatCompletions
-	case strings.Contains(path, EndpointMessages):
-		return EndpointMessages
-	case strings.Contains(path, EndpointImagesGenerations) || strings.Contains(path, "/images/generations"):
-		return EndpointImagesGenerations
-	case strings.Contains(path, EndpointImagesEdits) || strings.Contains(path, "/images/edits"):
-		return EndpointImagesEdits
-	case strings.Contains(path, EndpointVideosGenerations) || strings.Contains(path, "/videos/generations"):
-		return EndpointVideosGenerations
-	case strings.Contains(path, EndpointVideosEdits) || strings.Contains(path, "/videos/edits"):
-		return EndpointVideosEdits
-	case strings.Contains(path, EndpointVideosExtensions) || strings.Contains(path, "/videos/extensions"):
-		return EndpointVideosExtensions
-	case strings.Contains(path, EndpointVideos) || strings.Contains(path, "/videos/"):
-		return EndpointVideos
-	case strings.Contains(path, EndpointResponsesInputTokens) || isResponsesInputTokensAliasPath(path):
-		return EndpointResponsesInputTokens
-	case strings.Contains(path, EndpointResponsesCompact) || isResponsesCompactAliasPath(path):
-		return EndpointResponsesCompact
-	case strings.Contains(path, EndpointResponses) || isResponsesRootAliasPath(path):
-		return EndpointResponses
-	case strings.Contains(path, EndpointGeminiModels):
-		return EndpointGeminiModels
-	default:
+	trimmed := strings.TrimRight(path, "/")
+	if trimmed == "" {
 		return path
 	}
-}
-
-// isResponsesInputTokensAliasPath matches bare and Codex input-token paths or descendants.
-// It trims whitespace and trailing slashes before root-anchored comparison.
-// Matching precedes Responses-root classification so auxiliary counting keeps its
-// own observation label on those aliases.
-func isResponsesInputTokensAliasPath(path string) bool {
-	trimmed := strings.TrimRight(strings.TrimSpace(path), "/")
-	if trimmed == "" {
-		return false
+	stripped := stripGatewayRoutePrefix(trimmed, true)
+	for _, rule := range inboundEndpointRules {
+		if isBareOrSubpathOf(stripped, rule.root) {
+			return rule.canonical
+		}
 	}
-	return isBareOrSubpathOf(trimmed, "/responses/input_tokens") ||
-		isBareOrSubpathOf(trimmed, "/backend-api/codex/responses/input_tokens")
-}
-
-// isResponsesCompactAliasPath matches bare and Codex compact aliases, including subpaths.
-// Call it before isResponsesRootAliasPath, which also matches compact subpaths.
-// Surrounding whitespace and trailing slashes are trimmed, while unknown prefixes
-// remain outside this alias match even when they contain a Responses suffix.
-func isResponsesCompactAliasPath(path string) bool {
-	trimmed := strings.TrimRight(strings.TrimSpace(path), "/")
-	if trimmed == "" {
-		return false
-	}
-	return isBareOrSubpathOf(trimmed, "/responses/compact") || isBareOrSubpathOf(trimmed, "/backend-api/codex/responses/compact")
-}
-
-// isResponsesRootAliasPath matches /responses and /backend-api/codex/responses, including all subpaths.
-// Matching starts at the path root, so unrelated prefixes such as /foo/responses are rejected.
-// It trims surrounding whitespace and trailing slashes before comparing the supported roots.
-func isResponsesRootAliasPath(path string) bool {
-	trimmed := strings.TrimRight(strings.TrimSpace(path), "/")
-	if trimmed == "" {
-		return false
-	}
-	return isBareOrSubpathOf(trimmed, "/responses") || isBareOrSubpathOf(trimmed, "/backend-api/codex/responses")
+	return path
 }
 
 // isBareOrSubpathOf reports whether path equals root or lies below root.
@@ -199,7 +191,14 @@ func DeriveUpstreamEndpoint(inbound, rawRequestPath, platform string) string {
 
 	switch platform {
 	case capability.PlatformOpenAI, capability.PlatformGrok:
-		if inbound == EndpointSystemOne || inbound == EndpointEmbeddings || inbound == EndpointAlphaSearch || inbound == EndpointDeepSeekSearch || inbound == EndpointDeepSeekFetch || inbound == EndpointDeepSeekOCR || inbound == EndpointDeepSeekTTS || inbound == EndpointDeepSeekASR || inbound == EndpointResponsesInputTokens || inbound == EndpointImagesGenerations || inbound == EndpointImagesEdits || inbound == EndpointVideosGenerations || inbound == EndpointVideosEdits || inbound == EndpointVideosExtensions || inbound == EndpointVideos {
+		switch inbound {
+		case EndpointSystemOne, EndpointEmbeddings, EndpointAlphaSearch,
+			EndpointDeepSeekSearch, EndpointDeepSeekFetch, EndpointDeepSeekOCR,
+			EndpointDeepSeekTTS, EndpointDeepSeekASR, EndpointResponsesInputTokens,
+			EndpointImagesGenerations, EndpointImagesEdits,
+			EndpointVideosGenerations, EndpointVideosEdits, EndpointVideosExtensions, EndpointVideos,
+			EndpointTTS, EndpointSTT, EndpointCustomVoices, EndpointRealtime,
+			EndpointWebSearch, EndpointXSearch:
 			return inbound
 		}
 		// Other OpenAI and Grok requests default to the Responses observation.
@@ -238,7 +237,7 @@ func DeriveUpstreamEndpoint(inbound, rawRequestPath, platform string) string {
 }
 
 // responsesSubpathSuffix extracts the part after "/responses" in a raw
-// request path, e.g. "/openai/v1/responses/compact" → "/compact".
+// request path, e.g. "/v1/responses/compact" → "/compact".
 // Returns "" when there is no meaningful suffix. Extraction trims surrounding
 // whitespace and trailing slashes and uses the last Responses fragment; callers
 // validate forwarding paths elsewhere before using any suffix for an actual request.

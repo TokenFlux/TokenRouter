@@ -75,14 +75,14 @@ func ResolveOpenAICompactSessionID(c *gin.Context) string {
 // IsBareOpenAIResponsesPath matches Responses endpoints without subpaths such as /compact.
 // Body-triggered compact promotion applies here; /responses/{id}/... subpaths keep their own handling.
 // Nil request data returns false. Surrounding whitespace and trailing slashes
-// are removed before matching the supported versioned, unversioned, OpenAI, and Codex aliases.
+// are removed before matching the supported versioned, unversioned, and Codex aliases.
 func IsBareOpenAIResponsesPath(c *gin.Context) bool {
 	if c == nil || c.Request == nil || c.Request.URL == nil {
 		return false
 	}
 	normalizedPath := strings.TrimRight(strings.TrimSpace(c.Request.URL.Path), "/")
 	switch normalizedPath {
-	case EndpointResponses, "/openai/v1/responses", "/responses", "/backend-api/codex/responses":
+	case EndpointResponses, "/responses", "/backend-api/codex/responses":
 		return true
 	default:
 		return false

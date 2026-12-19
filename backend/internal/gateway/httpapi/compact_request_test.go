@@ -110,7 +110,7 @@ func TestNormalizeOpenAIResponsesCompactRequest_RemoteV2DoesNotRequireBetaHeader
 func TestNormalizeOpenAIResponsesCompactRequest_RemoteV2PathAliasesStayOnResponses(t *testing.T) {
 	h := &TextHandler{}
 	body := []byte(`{"model":"gpt-5.6-sol","stream":true,"input":[{"type":"compaction_trigger"}]}`)
-	for _, path := range []string{"/v1/responses/", "/openai/v1/responses", "/responses", "/backend-api/codex/responses"} {
+	for _, path := range []string{"/v1/responses/", "/responses", "/backend-api/codex/responses"} {
 		t.Run(path, func(t *testing.T) {
 			c := newCompactBodySignalTestContext(t, path, body)
 
@@ -133,7 +133,7 @@ func TestIsBareOpenAIResponsesPath(t *testing.T) {
 		want bool   // expected bare-path recognition
 	}{
 		{path: "/v1/responses", want: true},
-		{path: "/openai/v1/responses", want: true},
+		{path: "/openai/v1/responses", want: false},
 		{path: "/responses", want: true},
 		{path: "/backend-api/codex/responses", want: true},
 		{path: "/v1/responses/resp_123/responses", want: false},
