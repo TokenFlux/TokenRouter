@@ -242,31 +242,6 @@ func modelCacheWriteRates(pricing *ModelPricing, fallbackDefault float64) CacheW
 	}
 }
 
-// statsCacheWriteRates extracts provider-statistics cache-write rates from a
-// statistics card entry, using the configured short-TTL rate as default when no
-// uniform CacheWritePrice is supplied.
-func statsCacheWriteRates(p *ModelPricingEntry) CacheWriteRates {
-	if p == nil {
-		return CacheWriteRates{}
-	}
-	var def float64
-	switch {
-	case p.CacheWritePrice != nil:
-		def = *p.CacheWritePrice
-	case p.CacheWrite5mPrice != nil:
-		def = *p.CacheWrite5mPrice
-	case p.CacheWrite30mPrice != nil:
-		def = *p.CacheWrite30mPrice
-	}
-	return CacheWriteRates{
-		Default: def,
-		TTL5m:   p.CacheWrite5mPrice,
-		TTL1h:   p.CacheWrite1hPrice,
-		TTL30m:  p.CacheWrite30mPrice,
-		TTL12h:  p.CacheWrite12hPrice,
-	}
-}
-
 // selectCacheWriteFamily chooses between 5m/1h and 30m/12h lifetimes using
 // reported counters first, configured TTL rates second, and protocol fallback last.
 func selectCacheWriteFamily(rates CacheWriteRates, tokens UsageTokens, defaultFamily CacheWriteFamily) CacheWriteFamily {

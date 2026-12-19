@@ -248,7 +248,7 @@ func (s *Calculator) CalculateCostUnified(input CostInput) (*CostBreakdown, erro
 	// Image charging needs one selected size amount, so update a shallow result
 	// copy and remove its request tiers; per-request selection retains those
 	// tiers.
-	if input.ImageUsage != nil && (resolved.ConfigPricing == nil || resolved.Mode == purepricing.BillingModeImage) {
+	if input.ImageUsage != nil && purepricing.AllowsCatalogCompositeImageFallback(resolved) {
 		if _, custom := purepricing.ConfiguredImageUnitPrice(resolved, input.SizeTier); !custom {
 			model := input.Model
 			if resolved.LookupModel != nil {
@@ -256,7 +256,11 @@ func (s *Calculator) CalculateCostUnified(input CostInput) (*CostBreakdown, erro
 			}
 			raw := s.RawModelPricing(model)
 			if raw != nil && (len(raw.ImagePricesByQuality) > 0 || raw.InputPricePerImage != nil) {
-				return purepricing.CatalogImageCost(raw, *input.ImageUsage, input.RequestCount, input.RateMultiplier)
+				count := input.RequestCount
+				if input.UsageUnits > 0 {
+					count = int(math.Round(input.UsageUnits))
+				}
+				return purepricing.CatalogImageCost(raw, *input.ImageUsage, count, input.RateMultiplier)
 			}
 		}
 	}
@@ -500,7 +504,7 @@ func (s *Calculator) imageDisplayPricingWithResolved(model string, rateMultiplie
 	result := buildImageDisplayPricing(prices[0], prices[1], prices[2])
 	result.ImagePrice8K = prices[3]
 	result.ImagePriceSizes = sizes
-	if resolved == nil || resolved.ConfigPricing == nil {
+	if purepricing.AllowsCatalogCompositeImageFallback(resolved) {
 		result.ImagePricesByQuality, result.InputPricePerImage = purepricing.ImageRateTable(raw, rateMultiplier)
 		found = found || len(result.ImagePricesByQuality) > 0
 	}

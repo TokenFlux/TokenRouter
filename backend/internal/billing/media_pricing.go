@@ -43,13 +43,11 @@ func (r *PriceResolver) ImageRateTable(resolved *ResolvedPricing, model string) 
 	if r == nil || r.calculator == nil {
 		return nil, nil
 	}
-	if resolved != nil {
-		if resolved.ConfigPricing != nil {
-			return nil, nil
-		}
-		if resolved.LookupModel != nil {
-			model = *resolved.LookupModel
-		}
+	if !pricing.AllowsCatalogCompositeImageFallback(resolved) {
+		return nil, nil
+	}
+	if resolved != nil && resolved.LookupModel != nil {
+		model = *resolved.LookupModel
 	}
 	return pricing.ImageRateTable(r.calculator.RawModelPricing(model), 1)
 }

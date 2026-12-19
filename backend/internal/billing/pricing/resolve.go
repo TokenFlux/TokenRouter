@@ -139,6 +139,9 @@ func ApplyPricingModifiers(resolved *ResolvedPricing, config *ModelPricingEntry)
 	}
 	if config.TimePricing != nil && len(config.TimePricing.Periods) > 0 {
 		merged.TimePricing = config.Clone().TimePricing
+		// Replace any built-in catalog schedule on the shallow base copy so only
+		// one time-pricing layer applies during settlement and display.
+		pricing.TimePricing = nil
 	}
 	resolved.ConfigPricing = &merged
 	ApplyResolvedFastModeMultiplier(resolved, &merged)
@@ -434,6 +437,20 @@ func MultiplyModelPricing(pricing *ModelPricing, multiplier float64) *ModelPrici
 	scaled.CacheCreation30mPrice = MultiplyPricePointer(scaled.CacheCreation30mPrice, multiplier)
 	scaled.CacheCreation12hPrice = MultiplyPricePointer(scaled.CacheCreation12hPrice, multiplier)
 	scaled.ImageOutputPricePerToken *= multiplier
+	if len(pricing.ServiceTierPrices) > 0 {
+		rules := slices.Clone(pricing.ServiceTierPrices)
+		for i, rule := range rules {
+			if len(rule.Amounts) == 0 {
+				continue
+			}
+			amounts := make(map[string]float64, len(rule.Amounts))
+			for key, amount := range rule.Amounts {
+				amounts[key] = amount * multiplier
+			}
+			rules[i].Amounts = amounts
+		}
+		scaled.ServiceTierPrices = rules
+	}
 	return &scaled
 }
 

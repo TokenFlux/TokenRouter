@@ -270,22 +270,23 @@ func TestProviderStatsImageInputPricing(t *testing.T) {
 		CacheReadPrice:   contractFloat(1),
 		ImageOutputPrice: contractFloat(5),
 	}
-	require.Equal(t, contractFloat(17), CalculateTokenStatsCost(&card, tokens))
+	require.Equal(t, contractFloat(17), CalculateStatsCost(&card, tokens, 1))
 	card.Intervals = []PricingInterval{{
 		MinTokens:      5,
 		InputPrice:     contractFloat(2),
 		CacheReadPrice: contractFloat(1),
 	}}
-	require.Equal(t, contractFloat(27), CalculateTokenStatsCost(&card, tokens))
+	require.Equal(t, contractFloat(27), CalculateStatsCost(&card, tokens, 1))
 	card.ImageInputPrice = contractFloat(0)
-	require.Equal(t, contractFloat(15), CalculateTokenStatsCost(&card, tokens))
+	require.Equal(t, contractFloat(15), CalculateStatsCost(&card, tokens, 1))
 	card.ImageInputPrice = contractFloat(3)
-	require.Equal(t, contractFloat(33), CalculateTokenStatsCost(&card, tokens))
+	require.Equal(t, contractFloat(33), CalculateStatsCost(&card, tokens, 1))
 }
 
-// TestCalculateStatsCost_TokenBilling_WithImageOutput supplies text output and
-// image-output counts with separate rates. Statistics must charge both supplied
-// counts additively and produce the expected total.
+// TestCalculateStatsCost_TokenBilling_WithImageOutput supplies total output
+// tokens alongside the image-output subset and separate rates. Statistics must
+// subtract ImageOutputTokens from OutputTokens so image output tokens are not
+// double-charged, matching CalculateCost.
 func TestCalculateStatsCost_TokenBilling_WithImageOutput(t *testing.T) {
 	pricing := &ModelPricingEntry{
 		BillingMode:      BillingModeToken,
@@ -300,9 +301,8 @@ func TestCalculateStatsCost_TokenBilling_WithImageOutput(t *testing.T) {
 	}
 	result := CalculateStatsCost(pricing, tokens, 1)
 	require.NotNil(t, result)
-	// The supplied text and image-output counts contribute independent decimal USD
-	// amounts; tolerate binary rounding in their additive total.
-	require.InDelta(t, 0.3, *result, 1e-12)
+	// 100 input * 0.001 + (50 - 10) text output * 0.002 + 10 image output * 0.01 = 0.28.
+	require.InDelta(t, 0.28, *result, 1e-12)
 }
 
 // TestCalculateStatsCost_TokenBilling_PartialPricesNil supplies only an input
@@ -705,13 +705,19 @@ func TestCalculateStatsCostAt_TimePricing(t *testing.T) {
 			require.InDelta(t, 0.10, *got, 1e-12)
 		}
 		videoCard := &ModelPricingEntry{
-			BillingMode: BillingModeVideo,
-			InputPrice:  contractFloat(0.01),
-			TimePricing: schedule,
+			BillingMode:     BillingModeVideo,
+			PerRequestPrice: contractFloat(0.25),
+			TimePricing:     schedule,
 		}
-		gotVideo := CalculateStatsCostAt(videoCard, UsageTokens{InputTokens: 100}, 1, inWindowWeekday, time.LoadLocation)
+		gotVideo := CalculateStatsCostAt(videoCard, UsageTokens{}, 4, inWindowWeekday, time.LoadLocation)
 		require.NotNil(t, gotVideo)
 		require.InDelta(t, 1.0, *gotVideo, 1e-12)
+
+		videoTokenOnly := &ModelPricingEntry{
+			BillingMode: BillingModeVideo,
+			InputPrice:  contractFloat(0.01),
+		}
+		require.Nil(t, CalculateStatsCostAt(videoTokenOnly, UsageTokens{InputTokens: 100}, 1, inWindowWeekday, time.LoadLocation))
 	})
 }
 
@@ -874,6 +880,79 @@ func TestResolveProviderStatsOverrideWithMode_TimePricingOnlyCard(t *testing.T) 
 	})
 	require.Nil(t, gotBelowInterval)
 	require.Empty(t, mode)
+}
+
+// TestCalculateStatsCost_AlignsWithCalculateCost verifies that provider-stats
+// token intervals exclude OutputTokens, inherit omitted flat buckets, and
+// forward DefaultCacheWriteFamily, SizeTier, and UsageUnits through
+// ResolvePriceCards and CalculateCost without service-tier or effort scaling.
+func TestCalculateStatsCost_AlignsWithCalculateCost(t *testing.T) {
+	maxLow := 1000
+	card := &ModelPricingEntry{
+		BillingMode:    BillingModeToken,
+		InputPrice:     contractFloat(0.001),
+		CacheReadPrice: contractFloat(0.0005),
+		Intervals: []PricingInterval{
+			{MinTokens: 0, MaxTokens: &maxLow, InputPrice: contractFloat(0.001)},
+			{MinTokens: maxLow, InputPrice: contractFloat(0.005)},
+		},
+	}
+	// OutputTokens must not push context length past 1000; CacheReadPrice inherits 0.0005.
+	got := CalculateStatsCost(card, UsageTokens{InputTokens: 500, OutputTokens: 2000, CacheReadTokens: 200}, 1)
+	require.NotNil(t, got)
+	require.InDelta(t, 500*0.001+200*0.0005, *got, 1e-12)
+
+	// DefaultCacheWriteFamily selects the OpenAI (30m/12h) vs Claude (5m/1h) TTL family.
+	cacheRules := []ProviderStatsPricingRule{{
+		GroupIDs: []int64{10},
+		Pricing: []ModelPricingEntry{{
+			Models:             []string{"gpt-cache"},
+			BillingMode:        BillingModeToken,
+			CacheWrite5mPrice:  contractFloat(0.02),
+			CacheWrite30mPrice: contractFloat(0.05),
+		}},
+	}}
+	openaiCost, openaiMode := ResolveProviderStatsOverrideWithMode(ProviderStatsInput{
+		Rules:                   cacheRules,
+		GroupID:                 10,
+		Models:                  []string{"gpt-cache"},
+		Tokens:                  UsageTokens{CacheCreationTokens: 100},
+		DefaultCacheWriteFamily: CacheWriteFamilyOpenAI,
+	})
+	require.Equal(t, BillingModeToken, openaiMode)
+	require.NotNil(t, openaiCost)
+	require.InDelta(t, 5.0, *openaiCost, 1e-12)
+
+	claudeCost, claudeMode := ResolveProviderStatsOverrideWithMode(ProviderStatsInput{
+		Rules:                   cacheRules,
+		GroupID:                 10,
+		Models:                  []string{"gpt-cache"},
+		Tokens:                  UsageTokens{CacheCreationTokens: 100},
+		DefaultCacheWriteFamily: CacheWriteFamilyClaude,
+	})
+	require.Equal(t, BillingModeToken, claudeMode)
+	require.NotNil(t, claudeCost)
+	require.InDelta(t, 2.0, *claudeCost, 1e-12)
+
+	// Image size tier and UsageUnits flow into CalculateCost.
+	imageRules := []ProviderStatsPricingRule{{
+		GroupIDs: []int64{10},
+		Pricing: []ModelPricingEntry{{
+			Models:      []string{"img-pro"},
+			BillingMode: BillingModeImage,
+			Intervals:   []PricingInterval{{TierLabel: "4K", PerRequestPrice: contractFloat(0.2)}},
+		}},
+	}}
+	imgCost, imgMode := ResolveProviderStatsOverrideWithMode(ProviderStatsInput{
+		Rules:      imageRules,
+		GroupID:    10,
+		Models:     []string{"img-pro"},
+		SizeTier:   "4K",
+		UsageUnits: 3,
+	})
+	require.Equal(t, BillingModeImage, imgMode)
+	require.NotNil(t, imgCost)
+	require.InDelta(t, 0.6, *imgCost, 1e-12)
 }
 
 // contractFloat returns separately allocated storage for the supplied test-card

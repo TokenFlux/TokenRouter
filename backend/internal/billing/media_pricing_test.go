@@ -26,3 +26,13 @@ func TestMediaExplicitFreeCardWins(t *testing.T) {
 	require.Equal(t, "priced", quote.PriceStatus)
 	require.Zero(t, quote.ImagePrice1K)
 }
+
+// TestAllowsCatalogCompositeImageFallback_DisablesOnCustomCard checks that any
+// config-level pricing card disables catalog composite image fallback uniformly.
+func TestAllowsCatalogCompositeImageFallback_DisablesOnCustomCard(t *testing.T) {
+	require.True(t, pricing.AllowsCatalogCompositeImageFallback(nil))
+	require.True(t, pricing.AllowsCatalogCompositeImageFallback(&pricing.ResolvedPricing{}))
+	require.False(t, pricing.AllowsCatalogCompositeImageFallback(&pricing.ResolvedPricing{
+		ConfigPricing: &ModelPricingEntry{BillingMode: pricing.BillingModeImage},
+	}))
+}

@@ -18,6 +18,14 @@ import (
 // data. Per-request mode keeps missing prices unavailable, and a found invalid
 // price produces an error instead of restarting source selection.
 
+// AllowsCatalogCompositeImageFallback reports whether settlement and display
+// may fall back to the catalog's composite quality-matrix and per-input-image
+// rate table. Configured image cards (including partial per-size cards) return
+// false so quoted and settled rates stay aligned via flat per-size fallback.
+func AllowsCatalogCompositeImageFallback(resolved *ResolvedPricing) bool {
+	return resolved == nil || resolved.ConfigPricing == nil
+}
+
 // ConfiguredImageUnitPrice returns a fixed card price and its presence for
 // size. Image and per-request modes are eligible; nil or other modes return
 // false. Empty image-mode size hints normalize to the shared 2K tier before

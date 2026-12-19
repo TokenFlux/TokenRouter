@@ -90,6 +90,7 @@ func Calculator(catalog *catalogprovider.Service, prices map[string]*pricing.Mod
 				continue
 			}
 			data[name] = &pricing.CatalogModelPricing{
+				Source:            price.CatalogSource,
 				InputCostPerToken: price.InputPricePerToken, OutputCostPerToken: price.OutputPricePerToken,
 				CacheReadInputTokenCost: price.CacheReadPricePerToken, CacheCreationInputTokenCost: price.CacheCreationPricePerToken,
 				InputCostPerTokenPriority: price.InputPricePerTokenPriority, OutputCostPerTokenPriority: price.OutputPricePerTokenPriority,

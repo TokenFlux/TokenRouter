@@ -122,3 +122,23 @@ func TestBuildTokenDisplayPricingAt_FastMultiplierAppliesAfterFixedCalendarAmoun
 		require.InDelta(t, display.FastOutputPricePerToken*1_000_000, breakdown.OutputCost, 1e-9)
 	})
 }
+
+// TestRetainFixedCalendarRates_DropsConfiguredAmountsWithoutMutatingSource
+// verifies that configured token buckets are removed from cloned Amounts maps
+// so they do not override the card's explicit rates or mutate the catalog slice.
+func TestRetainFixedCalendarRates_DropsConfiguredAmountsWithoutMutatingSource(t *testing.T) {
+	sourceAmounts := map[string]float64{"input": 3e-6, "output": 15e-6}
+	pricing := &ModelPricing{
+		ServiceTierPrices: []CatalogServicePrice{{
+			After:   "2026-01-01",
+			Zone:    "UTC",
+			Amounts: sourceAmounts,
+		}},
+	}
+	customInput := 1e-6
+	retainFixedCalendarRates(pricing, &ModelPricingEntry{InputPrice: &customInput})
+	require.Len(t, pricing.ServiceTierPrices, 1)
+	require.NotContains(t, pricing.ServiceTierPrices[0].Amounts, "input")
+	require.InDelta(t, 15e-6, pricing.ServiceTierPrices[0].Amounts["output"], 1e-12)
+	require.Contains(t, sourceAmounts, "input", "source catalog Amounts must remain intact")
+}

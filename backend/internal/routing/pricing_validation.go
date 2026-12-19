@@ -239,6 +239,14 @@ func checkPricesNotNegative(p ModelPricingEntry) error {
 // provider statistics rules.
 func (v PricingConfigValidation) ProviderStatsPricing(pricing []ModelPricingEntry) error {
 	for _, p := range pricing {
+		switch p.BillingMode {
+		case "", BillingModeToken, BillingModePerRequest, BillingModeImage, BillingModeVideo:
+		default:
+			return infraerrors.BadRequest(
+				"PROVIDER_STATS_UNSUPPORTED_BILLING_MODE",
+				fmt.Sprintf("billing mode %q is not supported for provider stats pricing", p.BillingMode),
+			)
+		}
 		if p.ReferenceModel != "" {
 			return infraerrors.BadRequest("INVALID_PRICE_REFERENCE", "provider cost rules do not support model references")
 		}

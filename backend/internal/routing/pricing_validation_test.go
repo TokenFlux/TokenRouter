@@ -539,4 +539,14 @@ func TestValidateProviderStatsPricingEntries_TimePricing(t *testing.T) {
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "INVALID_TIME_PRICING")
 	})
+
+	t.Run("rejects unsupported billing mode in provider stats pricing", func(t *testing.T) {
+		err := validator.ProviderStatsPricing([]ModelPricingEntry{{
+			Models:          []string{"audio-model"},
+			BillingMode:     BillingMode("audio"),
+			PerRequestPrice: testPtrFloat64(0.05),
+		}})
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "PROVIDER_STATS_UNSUPPORTED_BILLING_MODE")
+	})
 }

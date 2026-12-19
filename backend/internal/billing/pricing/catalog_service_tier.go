@@ -161,12 +161,18 @@ func retainFixedCalendarRates(pricing *ModelPricing, card *ModelPricingEntry) {
 		}
 		factors := make(map[string]float64, len(rules[i].Factors)+len(fixed))
 		maps.Copy(factors, rules[i].Factors)
+		var amounts map[string]float64
+		if len(rules[i].Amounts) > 0 {
+			amounts = maps.Clone(rules[i].Amounts)
+		}
 		for key, configured := range fixed {
 			if configured {
 				factors[key] = 1
+				delete(amounts, key)
 			}
 		}
 		rules[i].Factors = factors
+		rules[i].Amounts = amounts
 	}
 	pricing.ServiceTierPrices = rules
 }
@@ -207,7 +213,7 @@ func (r CatalogServicePrice) appliesAt(at time.Time) bool {
 	if at.IsZero() {
 		return false
 	}
-	location, err := time.LoadLocation(r.Zone)
+	location, err := LoadPricingLocation(r.Zone)
 	if err != nil {
 		return false
 	}
