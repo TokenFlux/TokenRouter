@@ -280,8 +280,8 @@ func TransformRequest(ctx context.Context, prepared *Prelude, profile gatewaypro
 		}
 	}
 
-	imageIntent = imageIntent || gatewayprovider.ImageIntent().IsImageGenerationIntent("/v1/responses", reqModel, nil) || attributes.Attributes.OutputOnly("image")
-	explicitImageIntent = explicitImageIntent || gatewayprovider.ImageIntent().IsExplicitImageGenerationIntent("/v1/responses", reqModel, nil) || attributes.Attributes.OutputOnly("image")
+	imageIntent = imageIntent || attributes.Attributes.OutputOnly("image")
+	explicitImageIntent = explicitImageIntent || attributes.Attributes.OutputOnly("image")
 	if explicitImageIntent && !imageGenerationAllowed {
 		p.Reject(Rejection{Status: 403, Type: "permission_error", Message: gatewayimage.ImageGenerationPermissionMessage, FeatureDenied: true})
 		return nil, errors.New("image generation disabled for group")

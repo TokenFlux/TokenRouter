@@ -387,7 +387,6 @@ func BuildContentModerationInput(endpoints ModerationEndpoints, c *gin.Context, 
 		BillingUserID: identity.BillingUserID,
 		TeamID:        identity.TeamID,
 		Endpoint:      endpoints.Inbound(c),
-		Provider:      ContentModerationProvider(apiKey),
 		Model:         strings.TrimSpace(model),
 		Protocol:      protocol,
 		Body:          body,
@@ -445,15 +444,6 @@ func CloneContentModerationID(value *int64) *int64 {
 	}
 	cloned := *value
 	return &cloned
-}
-
-// ContentModerationProvider returns an unspecified provider for ordinary API
-// Key metadata.
-func ContentModerationProvider(apiKey *apikey.APIKey) string {
-	if apiKey == nil || apiKey.Group == nil {
-		return ""
-	}
-	return ""
 }
 
 // ContentModerationRequestID returns the trimmed telemetry request correlation
