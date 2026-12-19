@@ -2,6 +2,7 @@ package moderationflow
 
 import (
 	"context"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -208,7 +209,7 @@ func (r Runtime) Dispatch(ctx context.Context, in PolicyCompletion) {
 	in.Usage = completion.Snapshot(in.Usage)
 	in.Meta.GroupID = cloneID(in.Meta.GroupID)
 	source := completion.SnapshotContext(ctx)
-	r.Tasks.Go("handler/openai_gateway_handler.go:recordCyberPolicyIfMarked", func() {
+	run := func() {
 		// Use a detached thirty-second context for recorder and block calls, then
 		// cancel it when this task returns; enqueue receives no context through
 		// OpsWriter.
@@ -223,7 +224,15 @@ func (r Runtime) Dispatch(ctx context.Context, in PolicyCompletion) {
 		if r.Ops != nil {
 			r.Ops.Enqueue(BuildPolicyOpsEntry(in.Meta, &in.Mark))
 		}
-	})
+	}
+	if r.Tasks == nil || !r.Tasks.Go("gateway/moderationflow/cyber.go:Dispatch", run) {
+		slog.Warn("moderationflow.cyber_dispatch_rejected",
+			"request_id", in.Meta.RequestID,
+			"platform", in.Meta.Platform,
+			"model", in.Meta.Model,
+			"has_block_key", in.BlockKey != "",
+			"forward_errored", in.ForwardErrored)
+	}
 }
 
 // SnapshotContent copies Images, Items and ImageItems slice storage for an

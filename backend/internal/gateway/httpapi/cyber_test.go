@@ -1,14 +1,26 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 )
+
+type recordingCyberBlockCall struct {
+	scope string
+	keys  []string
+}
+
+type recordingCyberBlocks struct {
+	calls []recordingCyberBlockCall
+	next  *cyberTestPorts
+}
 
 // Cyber handling separates early session writes, warning scope, and deduplicated
 // completion dispatch. The recording fixture exposes callback order and delayed
@@ -20,42 +32,66 @@ func newCyberTest(p *cyberTestPorts) *CyberHandler {
 	return NewCyberHandler(p, p, p, moderationflow.Runtime{Tasks: p, Blocks: p, Ops: p})
 }
 
+func (r *recordingCyberBlocks) MarkCyberSessionBlocked(ctx context.Context, scope string, keys []string) {
+	r.calls = append(r.calls, recordingCyberBlockCall{scope: scope, keys: append([]string(nil), keys...)})
+	if r.next != nil {
+		r.next.MarkCyberSessionBlocked(ctx, scope, keys)
+	}
+}
+
 // TestCyberPolicyScopeDedupAndBackgroundOrder records in-scope evidence twice
-// before executing its captured task. Immediate callback order must include
-// repeated early block work while warning and dispatch remain deduplicated;
-// delayed Ops output must retain the first model and body observations.
+// before executing its captured task. Scope admission precedes session blocking,
+// repeated calls deduplicate before scope/block/warning/dispatch, and a plan's
+// ScopeKey is never passed as an exact BlockKey to Dispatch.
 func TestCyberPolicyScopeDedupAndBackgroundOrder(t *testing.T) {
 	p := &cyberTestPorts{scope: true, mark: moderationflow.Mark{Message: "warning", Body: "original", UpstreamStatus: 403}}
-	h := newCyberTest(p)
+	blocks := &recordingCyberBlocks{next: p}
+	h := NewCyberHandler(p, p, p, moderationflow.Runtime{Tasks: p, Blocks: blocks, Ops: p})
 	c, _ := prefaceContext("body")
 	call := CyberPolicyCall{Key: prefaceKey(), Model: "model", Plan: moderationflow.BlockPlan{ScopeKey: "scope", Keys: []string{"key"}}, HasPlan: true}
 	require.True(t, h.RecordPolicy(c, call))
-	require.Equal(t, []string{"block", "scope", "warning", "submit"}, p.events)
+	require.Equal(t, []string{"scope", "block", "warning", "submit"}, p.events)
 	require.True(t, c.GetBool(CyberPolicyRecordedKey))
 	require.True(t, c.GetBool(CyberWarningRecordedKey))
+	require.Equal(t, []recordingCyberBlockCall{{scope: "scope", keys: []string{"key"}}}, blocks.calls)
 	p.mark.Body = "changed"
 	call.Model = "changed"
 	require.True(t, h.RecordPolicy(c, call))
-	require.Equal(t, []string{"block", "scope", "warning", "submit", "block"}, p.events)
+	require.Equal(t, []string{"scope", "block", "warning", "submit"}, p.events)
+	require.Len(t, blocks.calls, 1)
 	p.task()
 	require.Equal(t, "original", p.entry.ErrorBody)
 	require.Equal(t, "model", p.entry.Model)
-	require.Equal(t, []string{"block", "ops"}, p.events[len(p.events)-2:])
+	require.Equal(t, []string{"submit", "ops"}, p.events[len(p.events)-2:])
+	require.Len(t, blocks.calls, 1, "Dispatch must not write Plan.ScopeKey as an exact BlockKey")
 }
 
-// TestCyberPolicyOutOfScopeRetainsOnlyEarlySessionWrite supplies absent scope
-// or a scope-read error after a block plan. Both cases must retain the
-// early block and scope callbacks, leave the handled flag false, and submit no task.
-func TestCyberPolicyOutOfScopeRetainsOnlyEarlySessionWrite(t *testing.T) {
+// TestCyberPolicyOutOfScopeSkipsSessionWrite supplies absent scope or a
+// scope-read error with a block plan. Both cases must skip MarkBeforeScope,
+// leave the handled flag false, and submit no task.
+func TestCyberPolicyOutOfScopeSkipsSessionWrite(t *testing.T) {
 	for _, scopeErr := range []error{nil, errors.New("scope unavailable")} {
 		p := &cyberTestPorts{scopeErr: scopeErr}
 		h := newCyberTest(p)
 		c, _ := prefaceContext("body")
-		require.False(t, h.RecordPolicy(c, CyberPolicyCall{Key: prefaceKey(), HasPlan: true, Plan: moderationflow.BlockPlan{Keys: []string{"key"}}}))
-		require.Equal(t, []string{"block", "scope"}, p.events)
+		require.False(t, h.RecordPolicy(c, CyberPolicyCall{Key: prefaceKey(), HasPlan: true, Plan: moderationflow.BlockPlan{ScopeKey: "scope", Keys: []string{"key"}}}))
+		require.Equal(t, []string{"scope"}, p.events)
 		require.False(t, c.GetBool(CyberPolicyRecordedKey))
 		require.Nil(t, p.task)
 	}
+}
+
+// TestCyberMetaUsesResolvedActorIdentity verifies Meta resolves team-key actor
+// identity via ResolveContentModerationIdentity rather than key.UserID.
+func TestCyberMetaUsesResolvedActorIdentity(t *testing.T) {
+	p := &cyberTestPorts{}
+	h := newCyberTest(p)
+	c, _ := prefaceContext("body")
+	key := prefaceKey()
+	key.UserID = 10
+	key.ActorUser = &apikey.User{ID: 77, Email: "actor@example.com"}
+	meta := h.Meta(c, key, nil, "gpt-5", "openai", false, "blk")
+	require.Equal(t, int64(77), meta.UserID)
 }
 
 // TestCyberSessionBlockPreservesScopeAndDedicatedOps finds a blocked session

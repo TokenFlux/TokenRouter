@@ -42,6 +42,12 @@ type cyberEffects struct {
 	keys []string // shared submitted block key slice
 }
 
+type namedCyberTasks struct {
+	name   string
+	accept bool
+	calls  int
+}
+
 // Go retains the submitted closure and reports admission without executing
 // it. A later submission replaces saved work; tests invoke it manually
 // after request mutation and cancellation to inspect earlier captures.
@@ -169,4 +175,26 @@ func TestBuildPolicyOpsEntryPopulatesUpstreamAndCommittedClientStatus(t *testing
 	wsEntry := BuildSessionBlockedOpsEntry(OpsMeta{SessionBlockKey: "blocked"})
 	require.Equal(t, 403, wsEntry.StatusCode)
 	require.Nil(t, wsEntry.ClientStatusCode)
+}
+
+func (n *namedCyberTasks) Go(name string, _ func()) bool {
+	n.name = name
+	n.calls++
+	return n.accept
+}
+
+// TestPolicyDispatchHandlesRejectedAndNilTasks checks the updated task name and
+// ensures Dispatch returns cleanly when Tasks is nil or rejects submission.
+func TestPolicyDispatchHandlesRejectedAndNilTasks(t *testing.T) {
+	tasks := &namedCyberTasks{accept: false}
+	rt := Runtime{Tasks: tasks}
+	require.NotPanics(t, func() {
+		rt.Dispatch(context.Background(), PolicyCompletion{Meta: OpsMeta{Model: "gpt-5"}, BlockKey: "k1"})
+	})
+	require.Equal(t, 1, tasks.calls)
+	require.Equal(t, "gateway/moderationflow/cyber.go:Dispatch", tasks.name)
+
+	require.NotPanics(t, func() {
+		(Runtime{}).Dispatch(context.Background(), PolicyCompletion{Meta: OpsMeta{Model: "gpt-5"}})
+	})
 }

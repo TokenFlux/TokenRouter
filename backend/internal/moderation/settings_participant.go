@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strconv"
-	"strings"
+	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
@@ -52,7 +52,8 @@ func PrepareAdminSettings(value AdminSettings) (AdminSettings, map[string]string
 	values[SettingKeyRiskControlEnabled] = strconv.FormatBool(value.RiskControlEnabled)
 	values[SettingKeyCyberSessionBlockEnabled] = strconv.FormatBool(value.CyberSessionBlockEnabled)
 	if value.CyberSessionBlockTTLSeconds > 0 {
-		values[SettingKeyCyberSessionBlockTTLSeconds] = strconv.Itoa(value.CyberSessionBlockTTLSeconds)
+		seconds := min(int64(value.CyberSessionBlockTTLSeconds), maxCyberSessionBlockTTLSeconds)
+		values[SettingKeyCyberSessionBlockTTLSeconds] = strconv.FormatInt(seconds, 10)
 	}
 
 	return value, values, nil
@@ -66,7 +67,7 @@ func PrepareAdminSettings(value AdminSettings) (AdminSettings, map[string]string
 // A present false switch survives that presence check and is stored as "false".
 // A nonpositive TTL contributes no write even when present. JSON conversion
 // errors stop preparation before the coordinator persists the returned values.
-func SettingsParticipant() settings.Participant {
+func SettingsParticipant(onApplied ...func()) settings.Participant {
 	fields := []string{"risk_control_enabled", "cyber_session_block_enabled", "cyber_session_block_ttl_seconds"}
 	keys := []string{SettingKeyRiskControlEnabled, SettingKeyCyberSessionBlockEnabled, SettingKeyCyberSessionBlockTTLSeconds}
 	return settings.Participant{Module: "moderation", Fields: fields, Keys: keys, Prepare: func(_ context.Context, input settings.Fields, _ map[string]string) (settings.PreparedChange, error) {
@@ -92,24 +93,29 @@ func SettingsParticipant() settings.Participant {
 				delete(values, keys[i])
 			}
 		}
-		return settings.PreparedChange{Values: values}, nil
+		change := settings.PreparedChange{Values: values}
+		if len(values) > 0 && len(onApplied) > 0 {
+			change.Apply = func(context.Context) error {
+				for _, fn := range onApplied {
+					if fn != nil {
+						fn()
+					}
+				}
+				return nil
+			}
+		}
+		return change, nil
 	}}
 }
 
 // ReadAdminSettings interprets a supplied settings snapshot for administrator
 // display. Both switches require the exact string "true"; the TTL accepts
-// trimmed positive decimal seconds and otherwise displays one hour, including
-// when the key is absent.
+// trimmed positive decimal seconds (clamped to prevent duration overflow) and
+// otherwise displays one hour, including when the key is absent.
 func ReadAdminSettings(values map[string]string) *AdminSettings {
 	result := &AdminSettings{}
 	result.RiskControlEnabled = values[SettingKeyRiskControlEnabled] == "true"
 	result.CyberSessionBlockEnabled = values[SettingKeyCyberSessionBlockEnabled] == "true"
-	// Treat an invalid saved lifetime as a display default so combined settings
-	// do not expose a zero-second TTL from a failed decimal conversion.
-	if seconds, err := strconv.Atoi(strings.TrimSpace(values[SettingKeyCyberSessionBlockTTLSeconds])); err == nil && seconds > 0 {
-		result.CyberSessionBlockTTLSeconds = seconds
-	} else {
-		result.CyberSessionBlockTTLSeconds = 3600
-	}
+	result.CyberSessionBlockTTLSeconds = int(parseCyberSessionBlockTTL(values[SettingKeyCyberSessionBlockTTLSeconds]) / time.Second)
 	return result
 }

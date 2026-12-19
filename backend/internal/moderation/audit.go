@@ -783,52 +783,68 @@ func (s *ContentModerationService) callModerationOnceWithInput(ctx context.Conte
 // inactive or expired records, and blank URLs return an error without caching
 // so callers never fall back to direct egress or continue using disabled proxies.
 //
-// Successful resolutions publish one ID/URL entry expiring one minute after
-// lookup starts. Lookups are not coalesced, so concurrent misses can each read
-// and publish. Cache clearing during configuration or repository changes cannot
-// prevent an already running lookup from publishing afterward, and callers
-// bind repository ownership before concurrent requests begin.
+// Concurrent misses at the same cache revision coalesce through singleflight,
+// and publications check proxyCacheVersion so a lookup started before
+// InvalidateProxyCache cannot overwrite the invalidation.
 func (s *ContentModerationService) resolveModerationProxyURL(ctx context.Context, proxyID int64) (string, error) {
 	now := time.Now()
-	previous := s.moderationProxyCache.Load()
-	if previous != nil && previous.proxyID == proxyID && now.Before(previous.expiresAt) {
+	if previous := s.moderationProxyCache.Load(); previous != nil && previous.proxyID == proxyID && now.Before(previous.expiresAt) {
 		return previous.url, nil
 	}
 	if s.proxyRepo == nil {
 		return "", errors.New("moderation proxy repository unavailable")
 	}
-	proxy, err := s.proxyRepo.Lookup(ctx, proxyID, now)
-	if err != nil {
-		return "", fmt.Errorf("resolve moderation proxy %d: %w", proxyID, err)
+	rev := s.proxyCacheVersion.Load()
+	sfKey := fmt.Sprintf("%d:%d", proxyID, rev)
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	if !proxy.Active || proxy.Expired {
-		slog.Warn("content_moderation.proxy_not_active",
-			"proxy_id", proxyID,
-			"proxy_name", proxy.Name,
-			"status", proxy.Status,
-			"expired", proxy.Expired)
-		return "", fmt.Errorf("moderation proxy %d is unavailable (status=%s, expired=%t)", proxyID, proxy.Status, proxy.Expired)
-	}
-	proxyURL := strings.TrimSpace(proxy.URL)
-	if proxyURL == "" {
-		return "", fmt.Errorf("moderation proxy %d has an empty URL", proxyID)
-	}
-	if previous == nil || previous.proxyID != proxyID || previous.url != proxyURL {
-		// Log the adapter-provided address label because the dial URL can include
-		// authentication; the display label is constructed separately
-		// by app proxy lookup.
-		slog.Info("content_moderation.proxy_enabled",
-			"proxy_id", proxyID,
-			"proxy_name", proxy.Name,
-			"proxy_addr", proxy.Address)
-	}
-	// Publish ID, URL, and expiry together so a hit matches one resolved
-	// selection; lookup latency consumes the minute measured from its start.
-	s.moderationProxyCache.Store(&moderationProxyURLCacheEntry{
-		proxyID:   proxyID,
-		url:       proxyURL,
-		expiresAt: now.Add(contentModerationProxyURLCacheTTL),
+	res, err, _ := s.proxyLookupSF.Do(sfKey, func() (any, error) {
+		lookupNow := time.Now()
+		previous := s.moderationProxyCache.Load()
+		if previous != nil && previous.proxyID == proxyID && lookupNow.Before(previous.expiresAt) && s.proxyCacheVersion.Load() == rev {
+			return previous.url, nil
+		}
+		if s.proxyRepo == nil {
+			return "", errors.New("moderation proxy repository unavailable")
+		}
+		lookupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), contentModerationRuntimeRefreshTimeout)
+		defer cancel()
+		proxy, lookupErr := s.proxyRepo.Lookup(lookupCtx, proxyID, lookupNow)
+		if lookupErr != nil {
+			return "", fmt.Errorf("resolve moderation proxy %d: %w", proxyID, lookupErr)
+		}
+		if !proxy.Active || proxy.Expired {
+			slog.Warn("content_moderation.proxy_not_active",
+				"proxy_id", proxyID,
+				"proxy_name", proxy.Name,
+				"status", proxy.Status,
+				"expired", proxy.Expired)
+			return "", fmt.Errorf("moderation proxy %d is unavailable (status=%s, expired=%t)", proxyID, proxy.Status, proxy.Expired)
+		}
+		proxyURL := strings.TrimSpace(proxy.URL)
+		if proxyURL == "" {
+			return "", fmt.Errorf("moderation proxy %d has an empty URL", proxyID)
+		}
+		if previous == nil || previous.proxyID != proxyID || previous.url != proxyURL {
+			slog.Info("content_moderation.proxy_enabled",
+				"proxy_id", proxyID,
+				"proxy_name", proxy.Name,
+				"proxy_addr", proxy.Address)
+		}
+		if s.proxyCacheVersion.Load() == rev {
+			s.moderationProxyCache.Store(&moderationProxyURLCacheEntry{
+				proxyID:   proxyID,
+				url:       proxyURL,
+				expiresAt: lookupNow.Add(contentModerationProxyURLCacheTTL),
+			})
+		}
+		return proxyURL, nil
 	})
+	if err != nil {
+		return "", err
+	}
+	proxyURL, _ := res.(string)
 	return proxyURL, nil
 }
 

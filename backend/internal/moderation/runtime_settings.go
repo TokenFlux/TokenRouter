@@ -4,27 +4,19 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/singleflight"
 )
 
-// runtime_settings.go caches Cyber session blocking settings and coordinates
-// shared reloads.
-// Gateway Cyber session blocking reads enablement and lifetime together from a
-// published entry, while each reload fetches the two database keys separately.
-// A valid entry is reused for sixty seconds; an uncertain enablement read
-// disables blocking for five seconds, and a TTL read or parse failure selects
-// one hour.
-//
-// Concurrent cache misses share one singleflight callback. That callback
-// retains the first caller context values and detaches its cancellation before
-// applying a database deadline. Waiting callers therefore share completion of
-// the reload, and their individual cancellation does not interrupt Do. Atomic
-// publication keeps readers from observing a partially assembled cache entry.
+// runtime_settings.go caches Cyber session blocking settings, guards TTL
+// conversion against int64 duration overflow, and coordinates versioned reloads
+// and invalidation with settings.Store or an attached ContentModerationService.
 
 // Cyber runtime reads use separate successful-cache, failed-enable-read, and
 // database budgets to control reload frequency and detached storage work.
@@ -32,130 +24,207 @@ const (
 	cyberSessionBlockRuntimeCacheTTL  = 60 * time.Second
 	cyberSessionBlockRuntimeErrorTTL  = 5 * time.Second
 	cyberSessionBlockRuntimeDBTimeout = 5 * time.Second
+
+	defaultCyberSessionBlockTTL    = time.Hour
+	maxCyberSessionBlockTTLSeconds = math.MaxInt64 / int64(time.Second)
 )
 
+// settingUpdateSubscriber matches settings.Store.Subscribe without coupling the
+// repository interface to a concrete settings store.
+type settingUpdateSubscriber interface {
+	Subscribe(func()) func()
+}
+
+// settingBatchReader matches settings.Store.GetMultiple so RuntimeSettings can
+// fetch enablement and TTL in a single read when supported.
+type settingBatchReader interface {
+	GetMultiple(context.Context, []string) (map[string]string, error)
+}
+
 // RuntimeSettings publishes cached Cyber session enablement and lifetime for
-// gateway session-block reads.
+// gateway session-block reads. When bound to a ContentModerationService via
+// BindService, reads delegate directly to its unified versioned runtimeSnapshot.
 type RuntimeSettings struct {
-	settingRepo RuntimeSettingsStore // runtime setting value reader
-	notFound    error                // recognized missing setting error
-	// cyberSessionBlockCache and cyberSessionBlockSF coordinate publication and
-	// reload. Entries stay immutable after atomic publication; singleflight
-	// waiters share the first loader result and wait until its callback returns.
-	cyberSessionBlockCache atomic.Value       // immutable published runtime entry
+	settingRepo            RuntimeSettingsStore                     // runtime setting value reader
+	notFound               error                                    // recognized missing setting error
+	service                atomic.Pointer[ContentModerationService] // optional unified snapshot owner
+	cyberSessionBlockCache atomic.Pointer[cachedCyberSessionBlockRuntime]
+	version                atomic.Uint64
 	cyberSessionBlockSF    singleflight.Group // shared storage read group
+	unsubMu                sync.Mutex
+	unsubscribe            func()
 }
 
 // RuntimeSettingsStore reads individual settings for the cached Cyber
 // session-block gateway configuration.
 type RuntimeSettingsStore interface {
-	// GetValue returns a stored value or a read error for one key. The reader
-	// compares enablement failures with its configured missing-setting error and
-	// supplies a detached context with a database deadline.
 	GetValue(context.Context, string) (string, error)
 }
 
 // cachedCyberSessionBlockRuntime is one immutable enablement and lifetime entry
 // published to gateway readers.
 type cachedCyberSessionBlockRuntime struct {
-	// enabled, ttl, and expiresAt enter one immutable cache entry. ttl supplies
-	// the session-block store lifetime, while expiresAt controls how long this
-	// settings pair is reused.
 	enabled   bool          // session blocking effective switch
 	ttl       time.Duration // converted session entry lifetime
 	expiresAt int64         // Unix nanoseconds
 }
 
+// parseCyberSessionBlockTTL parses positive decimal seconds into a duration,
+// clamping values above maxCyberSessionBlockTTLSeconds so multiplying by
+// time.Second cannot overflow int64 nanoseconds. Blank, malformed, or
+// nonpositive values return defaultCyberSessionBlockTTL.
+func parseCyberSessionBlockTTL(raw string) time.Duration {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return defaultCyberSessionBlockTTL
+	}
+	seconds, err := strconv.ParseInt(trimmed, 10, 64)
+	if err != nil {
+		if errors.Is(err, strconv.ErrRange) && seconds > 0 {
+			return time.Duration(maxCyberSessionBlockTTLSeconds) * time.Second
+		}
+		return defaultCyberSessionBlockTTL
+	}
+	if seconds <= 0 {
+		return defaultCyberSessionBlockTTL
+	}
+	if seconds > maxCyberSessionBlockTTLSeconds {
+		seconds = maxCyberSessionBlockTTLSeconds
+	}
+	return time.Duration(seconds) * time.Second
+}
+
 // NewRuntimeSettings binds the setting reader and its missing-key error for
-// lazy Cyber configuration reads. Construction performs no storage work; a nil
-// reader later returns disabled with a one-hour session lifetime.
+// lazy Cyber configuration reads. When repo implements Subscribe, updates
+// automatically invalidate the cached entry.
 func NewRuntimeSettings(repo RuntimeSettingsStore, notFound error) *RuntimeSettings {
-	return &RuntimeSettings{settingRepo: repo, notFound: notFound}
+	rs := &RuntimeSettings{settingRepo: repo, notFound: notFound}
+	if sub, ok := repo.(settingUpdateSubscriber); ok && repo != nil {
+		rs.unsubscribe = sub.Subscribe(rs.Invalidate)
+	}
+	return rs
+}
+
+// BindService attaches svc so GetCyberSessionBlockRuntime reads directly from
+// svc's unified versioned runtime snapshot.
+func (s *RuntimeSettings) BindService(svc *ContentModerationService) {
+	if s == nil {
+		return
+	}
+	s.service.Store(svc)
+	s.Invalidate()
+}
+
+// Invalidate increments the cache version and drops the cached entry so an
+// in-flight reload from an earlier revision cannot overwrite the invalidation.
+func (s *RuntimeSettings) Invalidate() {
+	if s == nil {
+		return
+	}
+	s.version.Add(1)
+	s.cyberSessionBlockCache.Store(nil)
+}
+
+// Close unsubscribes from setting update notifications when registered.
+func (s *RuntimeSettings) Close() {
+	if s == nil {
+		return
+	}
+	s.unsubMu.Lock()
+	fn := s.unsubscribe
+	s.unsubscribe = nil
+	s.unsubMu.Unlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 // GetCyberSessionBlockRuntime returns cached session enablement and lifetime,
-// using disabled and one hour when no reader is available. Nil context selects
-// Background. The first uncached caller supplies context values to a detached
-// five-second storage context; singleflight.Do waiters stay blocked until that
-// read completes even if their own contexts cancel.
-//
-// An enablement read error other than the configured missing-key error
-// publishes disabled for five seconds. Missing enablement is disabled, while a
-// failed TTL read, malformed integer, or nonpositive stored seconds uses one
-// hour in the ordinary sixty-second entry. The two keys are read separately and
-// can observe different stored update moments.
-//
-// Positive stored seconds are multiplied into time.Duration without an
-// upper-range check. Overflow can yield a nonpositive duration that is cached
-// as supplied; gateway session.CyberBlocks.Runtime forwards that value to its
-// caller.
+// using disabled and one hour when no reader is available.
 func (s *RuntimeSettings) GetCyberSessionBlockRuntime(ctx context.Context) (bool, time.Duration) {
-	if s == nil || s.settingRepo == nil {
-		return false, time.Hour
+	if s == nil {
+		return false, defaultCyberSessionBlockTTL
+	}
+	if svc := s.service.Load(); svc != nil {
+		return svc.GetCyberSessionBlockRuntime(ctx)
+	}
+	if s.settingRepo == nil {
+		return false, defaultCyberSessionBlockTTL
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if cached, ok := s.cyberSessionBlockCache.Load().(*cachedCyberSessionBlockRuntime); ok && cached != nil {
+	if cached := s.cyberSessionBlockCache.Load(); cached != nil {
 		if time.Now().UnixNano() < cached.expiresAt {
 			return cached.enabled, cached.ttl
 		}
 	}
-	// Recheck inside the shared load because another caller may publish between
-	// the outer test and singleflight admission. Every callback path returns nil
-	// error; storage failures are handled within its entry selection, so the
-	// discarded Do error does not contain them.
-	result, _, _ := s.cyberSessionBlockSF.Do("cyber_session_block_runtime", func() (any, error) {
-		if cached, ok := s.cyberSessionBlockCache.Load().(*cachedCyberSessionBlockRuntime); ok && cached != nil {
-			if time.Now().UnixNano() < cached.expiresAt {
+	rev := s.version.Load()
+	sfKey := "cyber_session_block_runtime:" + strconv.FormatUint(rev, 10)
+	result, _, _ := s.cyberSessionBlockSF.Do(sfKey, func() (any, error) {
+		if cached := s.cyberSessionBlockCache.Load(); cached != nil {
+			if time.Now().UnixNano() < cached.expiresAt && s.version.Load() == rev {
 				return cached, nil
 			}
 		}
-		// Detach cancellation from the first request so a canceled caller does not
-		// abandon the shared reload that other gateway requests are still awaiting.
 		dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cyberSessionBlockRuntimeDBTimeout)
 		defer cancel()
 
-		enabledVal, enabledErr := s.settingRepo.GetValue(dbCtx, SettingKeyCyberSessionBlockEnabled)
-		ttlVal, ttlErr := s.settingRepo.GetValue(dbCtx, SettingKeyCyberSessionBlockTTLSeconds)
+		var enabledVal, ttlVal string
+		var enabledErr, ttlErr error
+		// Use GetMultiple only when the store also advertises Subscribe (e.g.
+		// settings.Store), avoiding panicking test stubs that only satisfy
+		// RuntimeSettingsStore.GetValue.
+		if _, isSub := s.settingRepo.(settingUpdateSubscriber); isSub {
+			if batch, ok := s.settingRepo.(settingBatchReader); ok {
+				values, err := batch.GetMultiple(dbCtx, []string{
+					SettingKeyCyberSessionBlockEnabled,
+					SettingKeyCyberSessionBlockTTLSeconds,
+				})
+				if err != nil {
+					enabledErr = err
+					ttlErr = err
+				} else {
+					enabledVal = values[SettingKeyCyberSessionBlockEnabled]
+					ttlVal = values[SettingKeyCyberSessionBlockTTLSeconds]
+				}
+			} else {
+				enabledVal, enabledErr = s.settingRepo.GetValue(dbCtx, SettingKeyCyberSessionBlockEnabled)
+				ttlVal, ttlErr = s.settingRepo.GetValue(dbCtx, SettingKeyCyberSessionBlockTTLSeconds)
+			}
+		} else {
+			enabledVal, enabledErr = s.settingRepo.GetValue(dbCtx, SettingKeyCyberSessionBlockEnabled)
+			ttlVal, ttlErr = s.settingRepo.GetValue(dbCtx, SettingKeyCyberSessionBlockTTLSeconds)
+		}
 		if enabledErr != nil && !errors.Is(enabledErr, s.notFound) {
-			// Disable session blocking after an uncertain enablement read, and publish
-			// a short retry entry so that database recovery can be observed sooner.
 			slog.Warn("failed to get cyber session block setting", "error", enabledErr)
 			entry := &cachedCyberSessionBlockRuntime{
 				enabled:   false,
-				ttl:       time.Hour,
+				ttl:       defaultCyberSessionBlockTTL,
 				expiresAt: time.Now().Add(cyberSessionBlockRuntimeErrorTTL).UnixNano(),
 			}
-			s.cyberSessionBlockCache.Store(entry)
+			if s.version.Load() == rev {
+				s.cyberSessionBlockCache.Store(entry)
+			}
 			return entry, nil
 		}
 
-		// A TTL read or parse failure keeps the default session lifetime while
-		// enablement still follows its separate setting read in this reload.
-		ttl := time.Hour
+		ttl := defaultCyberSessionBlockTTL
 		if ttlErr == nil {
-			if seconds, err := strconv.Atoi(strings.TrimSpace(ttlVal)); err == nil && seconds > 0 {
-				// Multiply accepted whole seconds into nanoseconds using signed duration
-				// arithmetic; no upper-range check occurs before the converted value enters
-				// the published settings entry.
-				ttl = time.Duration(seconds) * time.Second
-			}
+			ttl = parseCyberSessionBlockTTL(ttlVal)
 		}
 		entry := &cachedCyberSessionBlockRuntime{
 			enabled:   enabledErr == nil && strings.TrimSpace(enabledVal) == "true",
 			ttl:       ttl,
 			expiresAt: time.Now().Add(cyberSessionBlockRuntimeCacheTTL).UnixNano(),
 		}
-		// Publish the complete immutable pair after both reads so cache-hit callers
-		// see one entry, including its matching expiry, through the atomic value.
-		s.cyberSessionBlockCache.Store(entry)
+		if s.version.Load() == rev {
+			s.cyberSessionBlockCache.Store(entry)
+		}
 		return entry, nil
 	})
 	if entry, ok := result.(*cachedCyberSessionBlockRuntime); ok && entry != nil {
 		return entry.enabled, entry.ttl
 	}
-	// An unexpected shared-load result uses the same disabled default as an absent
-	// reader; the public return shape has no error channel for this condition.
-	return false, time.Hour
+	return false, defaultCyberSessionBlockTTL
 }

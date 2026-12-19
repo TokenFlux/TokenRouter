@@ -12,6 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
+	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/server/clientip"
 )
@@ -208,28 +209,26 @@ func (h *CyberHandler) RecordPolicy(c *gin.Context, in CyberPolicyCall) bool {
 	if mark == nil || c == nil {
 		return false
 	}
-	blockKey := strings.TrimSpace(in.BlockKey)
-	// The supplied plan carries immediate block keys as well as scope identity.
-	// Apply it before warning scope and deduplication so those later decisions do not erase this earlier block action.
-	if in.HasPlan {
-		blockKey = in.Plan.ScopeKey
-		h.runtime.MarkBeforeScope(in.Plan)
-	}
+	// Deduplicate before evaluating scope or writing session blocks so repeated
+	// callbacks for the same request cannot re-trigger session writes.
 	if c.GetBool(CyberPolicyRecordedKey) {
 		return true
+	}
+	explicitBlockKey := strings.TrimSpace(in.BlockKey)
+	metaBlockKey := explicitBlockKey
+	if in.HasPlan && strings.TrimSpace(in.Plan.ScopeKey) != "" {
+		metaBlockKey = strings.TrimSpace(in.Plan.ScopeKey)
 	}
 	platform := "openai"
 	if in.Provider != nil && strings.TrimSpace(in.Provider.Platform) != "" {
 		platform = in.Provider.Platform
 	}
-	meta := h.Meta(c, in.Key, in.Provider, in.Model, platform, GetOpsStream(c), blockKey)
+	meta := h.Meta(c, in.Key, in.Provider, in.Model, platform, GetOpsStream(c), metaBlockKey)
 	excerpt := CurrentOpenAICyberWarningPromptExcerpt(c)
 	warning := BuildOpenAICyberWarningInput(h.endpoints, c, in.Key, in.Provider, in.Model, mark.UpstreamStatus, []byte(mark.Body), mark.Message, excerpt)
 	if h.moderator != nil {
 		scope, err := h.moderator.CyberWarningInScope(c.Request.Context(), warning)
 		if err != nil {
-			// Earlier block processing has already run. A failed warning-scope read
-			// leaves that work intact and returns unhandled before setting deduplication or submitting completion.
 			RequestLogger(c, "handler.openai_gateway.cyber_policy").Warn("content_moderation.cyber_policy_scope_check_failed", zap.Error(err))
 			return false
 		}
@@ -237,21 +236,25 @@ func (h *CyberHandler) RecordPolicy(c *gin.Context, in CyberPolicyCall) bool {
 			return false
 		}
 	}
-	// Set request deduplication before warning persistence and task submission.
-	// Those dependencies may fail independently; later callbacks still see this request's handling decision.
+	// Set request deduplication after scope admission and before writing session
+	// blocks, warning persistence, or background completion dispatch.
 	c.Set(CyberPolicyRecordedKey, true)
+	dispatchBlockKey := explicitBlockKey
+	if in.HasPlan {
+		// Write the structured plan with its distinct ScopeKey and Keys; do not
+		// pass Plan.ScopeKey as an exact BlockKey into Dispatch.
+		h.runtime.MarkBeforeScope(in.Plan)
+		dispatchBlockKey = ""
+	}
 	RecordOpenAICyberWarningWithSnapshot(h.endpoints, h.moderator, c, RequestLogger(c, "handler.openai_gateway.cyber_policy"), in.Key, in.Provider, in.Model, mark.UpstreamStatus, []byte(mark.Body), mark.Message, excerpt, CurrentOpenAICyberWarningSnapshot(c))
-	// Runtime captures Usage, GroupID, and selected correlation context before task
-	// creation. The task receives Meta and Mark values without closing over this Gin context.
-	h.runtime.Dispatch(c.Request.Context(), moderationflow.PolicyCompletion{Usage: in.Usage, Meta: meta, Mark: *mark, ForwardErrored: in.ForwardErrored, BlockKey: blockKey})
+	h.runtime.Dispatch(c.Request.Context(), moderationflow.PolicyCompletion{Usage: in.Usage, Meta: meta, Mark: *mark, ForwardErrored: in.ForwardErrored, BlockKey: dispatchBlockKey})
 	return true
 }
 
 // Meta captures scalar request, committed HTTP status, and provider
-// observations for cyber Ops work. Callers supply a request-bearing context.
-// ClientStatus is recorded only for non-WebSocket HTTP writers that have
-// committed headers. The current API-key user ID is recorded as provided,
-// and GroupID receives a copied pointer.
+// observations for cyber Ops work. The resolved risk actor identity comes from
+// ResolveContentModerationIdentity so team keys attribute the acting member
+// rather than the billing owner.
 func (h *CyberHandler) Meta(c *gin.Context, key *apikey.APIKey, provider *moderationflow.Provider, model, platform string, stream bool, blockKey string) moderationflow.OpsMeta {
 	meta := moderationflow.OpsMeta{RequestID: telemetry.RequestIDValue(c.Request.Context()), ClientRequestID: telemetry.RequestIDValue(c.Request.Context()), Platform: platform, Model: strings.TrimSpace(model), Stream: stream, InboundEndpoint: h.endpoints.Inbound(c), UpstreamEndpoint: h.backend.UpstreamEndpoint(c, platform), UserAgent: c.GetHeader("User-Agent"), ClientIP: clientip.GetClientIP(c), CreatedAt: time.Now(), SessionBlockKey: blockKey}
 	if c.Writer != nil && GetOpenAIClientTransport(c) != OpenAIClientTransportWS && c.Writer.Written() {
@@ -262,6 +265,9 @@ func (h *CyberHandler) Meta(c *gin.Context, key *apikey.APIKey, provider *modera
 	if c.Request != nil && c.Request.URL != nil {
 		meta.RequestPath = c.Request.URL.Path
 	}
+	subject, _ := authctx.GetAuthSubjectFromContext(c)
+	identity := ResolveContentModerationIdentity(key, subject)
+	meta.UserID = identity.UserID
 	if key != nil {
 		meta.APIKeyID = key.ID
 		meta.APIKeyPrefix = key.Key
@@ -269,7 +275,6 @@ func (h *CyberHandler) Meta(c *gin.Context, key *apikey.APIKey, provider *modera
 		if len(meta.APIKeyPrefix) > 8 {
 			meta.APIKeyPrefix = meta.APIKeyPrefix[:8]
 		}
-		meta.UserID = key.UserID
 		meta.GroupID = CloneContentModerationID(key.GroupID)
 	}
 	if provider != nil {

@@ -465,19 +465,92 @@ type ContentModerationModelFilter struct {
 	Models []string `json:"models"` // exact requested-model name list
 }
 
-// contentModerationRuntimeSnapshot is an immutable policy and keyword index
-// published for hot-path request checks.
+// contentModerationRuntimeSnapshot is an immutable, versioned policy and
+// precompiled index published for hot-path request checks.
 type contentModerationRuntimeSnapshot struct {
-	riskControlEnabled bool // snapshot master-switch observation
-	// config, keywordMatcher, configDigest, and loadedAt are published in one
-	// immutable entry. An unchanged digest reuses config and matcher storage while
-	// a new entry refreshes risk enablement and load time.
-	// immutable normalized policy storage
-	config *ContentModerationConfig
-	// immutable configured keyword index
-	keywordMatcher *contentModerationKeywordMatcher
-	configDigest   [sha256.Size]byte // SHA-256 of stored JSON bytes
-	loadedAt       time.Time         // successful snapshot load time
+	version                  uint64 // monotonic snapshot revision for invalidation
+	riskControlEnabled       bool   // snapshot master-switch observation
+	cyberSessionBlockEnabled bool   // snapshot cyber session-block switch
+	cyberSessionBlockTTL     time.Duration
+	// config, keywordMatcher, precompiled scope sets, apiKeyEntries,
+	// configDigest, and loadedAt are published in one immutable entry.
+	config          *ContentModerationConfig
+	keywordMatcher  *contentModerationKeywordMatcher
+	groupIDSet      map[int64]struct{}
+	modelFilterType string
+	modelFilterSet  map[string]struct{}
+	apiKeyEntries   []contentModerationAPIKeyRuntimeEntry
+	configDigest    [sha256.Size]byte // SHA-256 of stored JSON bytes
+	loadedAt        time.Time         // successful snapshot load time
+}
+
+func compileRuntimeSnapshotFields(cfg *ContentModerationConfig) (
+	*contentModerationKeywordMatcher,
+	map[int64]struct{},
+	string,
+	map[string]struct{},
+	[]contentModerationAPIKeyRuntimeEntry,
+) {
+	if cfg == nil {
+		return nil, nil, ContentModerationModelFilterAll, nil, nil
+	}
+	var groupSet map[int64]struct{}
+	if !cfg.AllGroups && len(cfg.GroupIDs) > 0 {
+		groupSet = make(map[int64]struct{}, len(cfg.GroupIDs))
+		for _, id := range cfg.GroupIDs {
+			groupSet[id] = struct{}{}
+		}
+	}
+	filter := normalizeContentModerationModelFilter(cfg.ModelFilter)
+	var modelSet map[string]struct{}
+	if filter.Type != ContentModerationModelFilterAll && len(filter.Models) > 0 {
+		modelSet = make(map[string]struct{}, len(filter.Models))
+		for _, m := range filter.Models {
+			if norm := strings.ToLower(strings.TrimSpace(m)); norm != "" {
+				modelSet[norm] = struct{}{}
+			}
+		}
+	}
+	return newContentModerationKeywordMatcher(cfg.BlockedKeywords), groupSet, filter.Type, modelSet, cfg.apiKeyEntries()
+}
+
+func (s *contentModerationRuntimeSnapshot) includesGroup(groupID *int64) bool {
+	if s == nil || s.config == nil || s.config.AllGroups {
+		return true
+	}
+	if groupID == nil {
+		return false
+	}
+	if s.groupIDSet != nil {
+		_, ok := s.groupIDSet[*groupID]
+		return ok
+	}
+	return s.config.includesGroup(groupID)
+}
+
+func (s *contentModerationRuntimeSnapshot) includesModel(model string) bool {
+	if s == nil || s.config == nil {
+		return true
+	}
+	filterType := s.modelFilterType
+	if filterType == "" {
+		return s.config.includesModel(model)
+	}
+	if filterType == ContentModerationModelFilterAll {
+		return true
+	}
+	norm := strings.ToLower(strings.TrimSpace(model))
+	var matched bool
+	if norm != "" && s.modelFilterSet != nil {
+		_, matched = s.modelFilterSet[norm]
+	}
+	if filterType == ContentModerationModelFilterInclude {
+		return matched
+	}
+	if filterType == ContentModerationModelFilterExclude {
+		return !matched
+	}
+	return true
 }
 
 // ContentModerationDefaultThresholds returns a new known-category threshold map
@@ -704,10 +777,9 @@ func (s *ContentModerationService) UpdateConfig(ctx context.Context, input Updat
 		return nil, fmt.Errorf("save content moderation config: %w", err)
 	}
 	s.replaceRuntimeConfig(cfg, raw)
-	// Clear the resolved proxy entry after saving policy so later audit misses
-	// reload the selected proxy; an already running lookup can still publish
-	// after this clear.
-	s.moderationProxyCache.Store(nil)
+	// Invalidate the resolved proxy entry and bump its revision after saving
+	// policy so an already running lookup cannot overwrite the invalidation.
+	s.InvalidateProxyCache()
 	return s.configView(cfg), nil
 }
 
@@ -847,45 +919,65 @@ func (s *ContentModerationService) runtimeRefreshDeferred() bool {
 // semantically identical JSON with different spelling can rebuild the matcher
 // even when its rule meanings match.
 func (s *ContentModerationService) refreshRuntimeSnapshot(ctx context.Context) (*contentModerationRuntimeSnapshot, error) {
+	rev := s.runtimeVersion.Load()
 	values, err := s.settingRepo.GetMultiple(ctx, []string{
 		SettingKeyRiskControlEnabled,
 		SettingKeyContentModerationConfig,
+		SettingKeyCyberSessionBlockEnabled,
+		SettingKeyCyberSessionBlockTTLSeconds,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("get content moderation runtime settings: %w", err)
 	}
 	rawConfig := values[SettingKeyContentModerationConfig]
 	configDigest := sha256.Sum256([]byte(rawConfig))
-	// Reuse immutable config and matcher storage when raw JSON matches, while
-	// publishing refreshed risk enablement and load time as a separate complete entry.
+	riskEnabled := strings.TrimSpace(values[SettingKeyRiskControlEnabled]) == "true"
+	cyberEnabled := strings.TrimSpace(values[SettingKeyCyberSessionBlockEnabled]) == "true"
+	cyberTTL := parseCyberSessionBlockTTL(values[SettingKeyCyberSessionBlockTTLSeconds])
+	var snapshot *contentModerationRuntimeSnapshot
+	// Reuse immutable config and precompiled structures when raw JSON matches,
+	// while publishing refreshed switches, TTL, and load time.
 	if current := s.runtimeSnapshot.Load(); current != nil && current.configDigest == configDigest {
-		snapshot := &contentModerationRuntimeSnapshot{
-			riskControlEnabled: values[SettingKeyRiskControlEnabled] == "true",
-			config:             current.config,
-			keywordMatcher:     current.keywordMatcher,
-			configDigest:       configDigest,
-			loadedAt:           time.Now(),
+		snapshot = &contentModerationRuntimeSnapshot{
+			version:                  rev,
+			riskControlEnabled:       riskEnabled,
+			cyberSessionBlockEnabled: cyberEnabled,
+			cyberSessionBlockTTL:     cyberTTL,
+			config:                   current.config,
+			keywordMatcher:           current.keywordMatcher,
+			groupIDSet:               current.groupIDSet,
+			modelFilterType:          current.modelFilterType,
+			modelFilterSet:           current.modelFilterSet,
+			apiKeyEntries:            current.apiKeyEntries,
+			configDigest:             configDigest,
+			loadedAt:                 time.Now(),
 		}
+	} else {
+		cfg, err := parseContentModerationConfig(rawConfig)
+		if err != nil {
+			return nil, err
+		}
+		matcher, groupSet, filterType, modelSet, apiKeyEntries := compileRuntimeSnapshotFields(cfg)
+		snapshot = &contentModerationRuntimeSnapshot{
+			version:                  rev,
+			riskControlEnabled:       riskEnabled,
+			cyberSessionBlockEnabled: cyberEnabled,
+			cyberSessionBlockTTL:     cyberTTL,
+			config:                   cfg,
+			keywordMatcher:           matcher,
+			groupIDSet:               groupSet,
+			modelFilterType:          filterType,
+			modelFilterSet:           modelSet,
+			apiKeyEntries:            apiKeyEntries,
+			configDigest:             configDigest,
+			loadedAt:                 time.Now(),
+		}
+	}
+	// Publish only if no invalidation occurred while GetMultiple was in flight.
+	if s.runtimeVersion.Load() == rev {
 		s.runtimeSnapshot.Store(snapshot)
 		s.runtimeRefreshRetryAt.Store(0)
-		return snapshot, nil
 	}
-	cfg, err := parseContentModerationConfig(rawConfig)
-	if err != nil {
-		return nil, err
-	}
-	snapshot := &contentModerationRuntimeSnapshot{
-		riskControlEnabled: values[SettingKeyRiskControlEnabled] == "true",
-		config:             cfg,
-		keywordMatcher:     newContentModerationKeywordMatcher(cfg.BlockedKeywords),
-		configDigest:       configDigest,
-		loadedAt:           time.Now(),
-	}
-	// Publish only after parsing and matcher construction complete; failed loads
-	// leave any earlier immutable entry available to request checks during
-	// retry deferral.
-	s.runtimeSnapshot.Store(snapshot)
-	s.runtimeRefreshRetryAt.Store(0)
 	return snapshot, nil
 }
 
@@ -913,7 +1005,7 @@ func (s *ContentModerationService) replaceRuntimeConfig(cfg *ContentModerationCo
 		return
 	}
 	config := cloneContentModerationConfig(cfg)
-	keywordMatcher := newContentModerationKeywordMatcher(cfg.BlockedKeywords)
+	keywordMatcher, groupSet, filterType, modelSet, apiKeyEntries := compileRuntimeSnapshotFields(config)
 	configDigest := sha256.Sum256(raw)
 
 	s.runtimeRefreshMu.Lock()
@@ -922,16 +1014,42 @@ func (s *ContentModerationService) replaceRuntimeConfig(cfg *ContentModerationCo
 	if current == nil {
 		return
 	}
-	// Replace saved policy under the refresh lock, retaining the latest published
-	// master switch so a dedicated config update does not overwrite that
-	// separate observation.
+	// Replace saved policy under the refresh lock, bumping runtimeVersion and
+	// retaining the latest published switches so a dedicated config update does
+	// not overwrite separate observations.
+	nextRev := s.runtimeVersion.Add(1)
 	s.runtimeSnapshot.Store(&contentModerationRuntimeSnapshot{
-		riskControlEnabled: current.riskControlEnabled,
-		config:             config,
-		keywordMatcher:     keywordMatcher,
-		configDigest:       configDigest,
-		loadedAt:           time.Now(),
+		version:                  nextRev,
+		riskControlEnabled:       current.riskControlEnabled,
+		cyberSessionBlockEnabled: current.cyberSessionBlockEnabled,
+		cyberSessionBlockTTL:     current.cyberSessionBlockTTL,
+		config:                   config,
+		keywordMatcher:           keywordMatcher,
+		groupIDSet:               groupSet,
+		modelFilterType:          filterType,
+		modelFilterSet:           modelSet,
+		apiKeyEntries:            apiKeyEntries,
+		configDigest:             configDigest,
+		loadedAt:                 time.Now(),
 	})
+}
+
+// GetCyberSessionBlockRuntime returns Cyber session-block enablement and TTL
+// from the unified versioned runtime snapshot. Missing services or snapshot
+// load errors fail closed to disabled with a one-hour default lifetime.
+func (s *ContentModerationService) GetCyberSessionBlockRuntime(ctx context.Context) (bool, time.Duration) {
+	if s == nil || s.settingRepo == nil {
+		return false, defaultCyberSessionBlockTTL
+	}
+	snapshot, err := s.loadRuntimeSnapshot(ctx)
+	if err != nil || snapshot == nil {
+		return false, defaultCyberSessionBlockTTL
+	}
+	ttl := snapshot.cyberSessionBlockTTL
+	if ttl <= 0 {
+		ttl = defaultCyberSessionBlockTTL
+	}
+	return snapshot.cyberSessionBlockEnabled, ttl
 }
 
 // matchBlockedKeyword returns the configured-order match from the snapshot's

@@ -73,8 +73,16 @@ type contentModerationAPIKeyRuntimeEntry struct {
 // configuration changes; the method selects availability but does not itself
 // begin an active-call counter.
 func (s *ContentModerationService) nextUsableAPIKey(cfg *ContentModerationConfig) (string, bool) {
-	entries := cfg.apiKeyEntries()
-	if len(entries) == 0 || s == nil {
+	if s == nil {
+		return "", false
+	}
+	var entries []contentModerationAPIKeyRuntimeEntry
+	if snapshot := s.runtimeSnapshot.Load(); snapshot != nil && snapshot.config == cfg {
+		entries = snapshot.apiKeyEntries
+	} else {
+		entries = cfg.apiKeyEntries()
+	}
+	if len(entries) == 0 {
 		return "", false
 	}
 	now := time.Now()
@@ -297,21 +305,36 @@ func (cfg *ContentModerationConfig) apiKeyEntries() []contentModerationAPIKeyRun
 		return nil
 	}
 	keys := cfg.apiKeys()
+	if len(keys) == 0 {
+		return nil
+	}
 	metadata := make(map[string]ContentModerationAPIKeyMetadata, len(cfg.APIKeyMetadata))
-	for _, item := range normalizeContentModerationAPIKeyMetadata(keys, cfg.APIKeyMetadata) {
-		metadata[item.KeyHash] = item
+	for _, item := range cfg.APIKeyMetadata {
+		hash := normalizeContentModerationHash(item.KeyHash)
+		if hash == "" {
+			continue
+		}
+		metadata[hash] = ContentModerationAPIKeyMetadata{
+			KeyHash:  hash,
+			Priority: normalizeContentModerationAPIKeyPriority(item.Priority),
+			Note:     trimRunes(strings.TrimSpace(item.Note), maxContentModerationAPIKeyNoteRunes),
+		}
 	}
 	entries := make([]contentModerationAPIKeyRuntimeEntry, 0, len(keys))
 	for _, key := range keys {
 		hash := moderationAPIKeyHash(key)
-		item := metadata[hash]
+		item, ok := metadata[hash]
+		priority := defaultContentModerationAPIKeyPriority
+		note := ""
+		if ok {
+			priority = item.Priority
+			note = item.Note
+		}
 		entries = append(entries, contentModerationAPIKeyRuntimeEntry{
 			Key:      key,
 			KeyHash:  hash,
-			Priority: normalizeContentModerationAPIKeyPriority(item.Priority),
-			// Retain only the supported note prefix for hash-addressed administrator
-			// display.
-			Note: trimRunes(strings.TrimSpace(item.Note), maxContentModerationAPIKeyNoteRunes),
+			Priority: priority,
+			Note:     note,
 		})
 	}
 	return entries

@@ -137,8 +137,21 @@ type contentModerationTask struct {
 // capacity and byte CAS remain enforced. A rejected send returns its byte
 // reservation and increments dropped; stopped or unavailable queues simply
 // reject.
+func (s *ContentModerationService) queueLen() int {
+	if s == nil {
+		return 0
+	}
+	s.runtimeMu.RLock()
+	q := s.asyncQueue
+	s.runtimeMu.RUnlock()
+	if q == nil {
+		return 0
+	}
+	return len(q)
+}
+
 func (s *ContentModerationService) enqueueAsync(input ContentModerationCheckInput, cfg *ContentModerationConfig, content ContentModerationInput, hashText string) bool {
-	if s == nil || s.asyncQueue == nil {
+	if s == nil {
 		return false
 	}
 	input.Body = nil
@@ -163,7 +176,7 @@ func (s *ContentModerationService) enqueueAsync(input ContentModerationCheckInpu
 // Rejection after reservation compensates the byte count; the decision caller
 // then persists the same log synchronously.
 func (s *ContentModerationService) enqueueRecord(input ContentModerationCheckInput, cfg *ContentModerationConfig, log *ContentModerationLog, inputHash string, recordHash bool, applySideEffects bool) bool {
-	if s == nil || s.asyncQueue == nil || log == nil {
+	if s == nil || log == nil {
 		return false
 	}
 	input.Body = nil
@@ -179,23 +192,49 @@ func (s *ContentModerationService) enqueueRecord(input ContentModerationCheckInp
 	return s.enqueueTask(task, cfg, "record", log.Action)
 }
 
-// enqueueTask coordinates shared queue admission, configured queue-size checks,
-// atomic byte-budget reservations, and rollback on nonblocking channel send
-// failure for observe and record tasks.
-//
-// Holding runtimeMu.RLock across the channel send prevents sealAdmission from
-// closing asyncQueue mid-send. When a concurrent sender fills the channel after
-// the queue-size check, enqueueTask returns its reserved bytes and increments
-// asyncDropped before reporting false.
+func (s *ContentModerationService) startWorkersLocked() {
+	if s.workersStarted {
+		return
+	}
+	count := s.workerCount
+	if count <= 0 {
+		count = maxContentModerationWorkerCount
+	}
+	s.workersStarted = true
+	for i := range count {
+		s.runtimeWG.Go(func() { s.worker(i) })
+	}
+}
+
 func (s *ContentModerationService) enqueueTask(task contentModerationTask, cfg *ContentModerationConfig, kind, action string) bool {
 	// Hold runtimeMu.RLock across the nonblocking send so sealAdmission cannot
-	// close asyncQueue while a sender is admitting a task.
+	// close asyncQueue while a sender is admitting a task. Lazily allocate the
+	// queue and launch workers under the write lock on the first enqueue.
 	s.runtimeMu.RLock()
-	defer s.runtimeMu.RUnlock()
 	if s.runtimeStopped {
+		s.runtimeMu.RUnlock()
 		return false
 	}
+	if s.asyncQueue == nil || (s.runtimeStarted && !s.workersStarted) {
+		s.runtimeMu.RUnlock()
+		s.runtimeMu.Lock()
+		defer s.runtimeMu.Unlock()
+		if s.runtimeStopped {
+			return false
+		}
+		if s.asyncQueue == nil {
+			s.asyncQueue = make(chan contentModerationTask, maxContentModerationQueueSize)
+		}
+		if s.runtimeStarted && !s.workersStarted {
+			s.startWorkersLocked()
+		}
+		return s.sendTaskLocked(task, cfg, kind, action)
+	}
+	defer s.runtimeMu.RUnlock()
+	return s.sendTaskLocked(task, cfg, kind, action)
+}
 
+func (s *ContentModerationService) sendTaskLocked(task contentModerationTask, cfg *ContentModerationConfig, kind, action string) bool {
 	queueSize := defaultContentModerationQueueSize
 	if cfg != nil && cfg.QueueSize > 0 {
 		queueSize = cfg.QueueSize
@@ -316,10 +355,10 @@ func (s *ContentModerationService) worker(id int) {
 			if !cfg.Enabled || cfg.Mode == ContentModerationModeOff {
 				return
 			}
-			if !cfg.includesGroup(task.input.GroupID) {
+			if !runtimeSnapshot.includesGroup(task.input.GroupID) {
 				return
 			}
-			if !cfg.includesModel(task.input.Model) {
+			if !runtimeSnapshot.includesModel(task.input.Model) {
 				return
 			}
 			task.content.Text = contentModerationTextFromItems(task.content.Items)
@@ -465,10 +504,7 @@ func (s *ContentModerationService) GetStatus(ctx context.Context) (*ContentModer
 	if preBlockChecked > 0 {
 		preBlockAvgLatency = s.preBlockLatencyTotalMS.Load() / preBlockChecked
 	}
-	queueLength := 0
-	if s.asyncQueue != nil {
-		queueLength = len(s.asyncQueue)
-	}
+	queueLength := s.queueLen()
 	queueUsage := 0.0
 	// Current configured size determines the diagnostic percentage of queued
 	// tasks.
@@ -610,14 +646,16 @@ func (s *ContentModerationService) Start() {
 	if s.runtimeStarted || s.runtimeStopped || s.settingRepo == nil || s.repo == nil {
 		return
 	}
-	// Publish startup and register work while Stop cannot acquire the lifecycle
-	// lock, ensuring its wait includes every worker accepted by this startup.
+	// Publish startup and register periodic cleanup while Stop cannot acquire
+	// runtimeMu. The worker pool and buffered queue remain unallocated until the
+	// first task is actually enqueued (or launched immediately if tasks were
+	// queued prior to Start).
 	s.runtimeStarted = true
 	s.runtimeDone = make(chan struct{})
-	for i := range s.workerCount {
-		s.runtimeWG.Go(func() { ; s.worker(i) })
+	if s.asyncQueue != nil {
+		s.startWorkersLocked()
 	}
-	s.runtimeWG.Go(func() { ; s.cleanupWorker() })
+	s.runtimeWG.Go(func() { s.cleanupWorker() })
 }
 
 // sealAdmission marks the runtime stopped and closes runtimeDone and asyncQueue
@@ -629,7 +667,7 @@ func (s *ContentModerationService) sealAdmission() {
 		return
 	}
 	s.runtimeMu.Lock()
-	defer s.runtimeMu.Unlock()
+	var unsubscribe func()
 	// Exclude senders under the write lock before closing queue and stop signals;
 	// a sender holding the read lock finishes before either channel can close.
 	if !s.runtimeStopped {
@@ -640,6 +678,12 @@ func (s *ContentModerationService) sealAdmission() {
 		if s.asyncQueue != nil {
 			close(s.asyncQueue)
 		}
+		unsubscribe = s.unsubscribeSettings
+		s.unsubscribeSettings = nil
+	}
+	s.runtimeMu.Unlock()
+	if unsubscribe != nil {
+		unsubscribe()
 	}
 }
 
@@ -669,7 +713,7 @@ func (s *ContentModerationService) StopContext(ctx context.Context) error {
 		s.stopWaitDone = make(chan struct{})
 		go func() {
 			s.runtimeWG.Wait()
-			if n := len(s.asyncQueue); n > 0 {
+			if n := s.queueLen(); n > 0 {
 				s.stopWaitErr = fmt.Errorf("content moderation drain incomplete: %d tasks", n)
 			}
 			close(s.stopWaitDone)
@@ -679,6 +723,6 @@ func (s *ContentModerationService) StopContext(ctx context.Context) error {
 	case <-s.stopWaitDone:
 		return s.stopWaitErr
 	case <-ctx.Done():
-		return fmt.Errorf("content moderation drain incomplete: %d tasks: %w", int64(len(s.asyncQueue))+s.asyncActive.Load(), ctx.Err())
+		return fmt.Errorf("content moderation drain incomplete: %d tasks: %w", int64(s.queueLen())+s.asyncActive.Load(), ctx.Err())
 	}
 }

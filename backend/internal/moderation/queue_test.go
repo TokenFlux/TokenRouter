@@ -87,7 +87,11 @@ func TestContentModerationAsyncQueueRejectsTaskBeyondByteBudget(t *testing.T) {
 // one-task observe queue before submitting current-turn text. It checks allowed
 // admission plus an inline error log with incomplete audit status,
 // request-level failure, and retained input text.
-func TestContentModerationObserveQueueOverflowRecordsIncompleteAudit(t *testing.T) {
+// TestContentModerationObserveQueueOverflowDropsWithoutInlinePersist fills a
+// one-task observe queue before submitting current-turn text. It checks allowed
+// admission, zero synchronous repository writes on the request goroutine, and
+// incremented dropped and error counters.
+func TestContentModerationObserveQueueOverflowDropsWithoutInlinePersist(t *testing.T) {
 	cfg := defaultContentModerationConfig()
 	cfg.Enabled = true
 	cfg.Mode = ContentModerationModeObserve
@@ -104,9 +108,7 @@ func TestContentModerationObserveQueueOverflowRecordsIncompleteAudit(t *testing.
 		repo:       repo,
 		asyncQueue: make(chan contentModerationTask, 1),
 	}
-	// Preload a placeholder while no worker is running, so a consumer cannot free
-	// this slot before Check samples queue length and chooses inline error
-	// recording.
+	// Preload a placeholder while no worker is running so Check rejects enqueue.
 	svc.asyncQueue <- contentModerationTask{}
 
 	decision, err := svc.Check(context.Background(), ContentModerationCheckInput{
@@ -116,11 +118,9 @@ func TestContentModerationObserveQueueOverflowRecordsIncompleteAudit(t *testing.
 
 	require.NoError(t, err)
 	require.True(t, decision.Allowed)
-	logs := requireContentModerationLogCount(t, repo, 1)
-	require.Equal(t, ContentModerationActionError, logs[0].Action)
-	require.False(t, logs[0].AuditComplete)
-	require.Equal(t, ContentModerationItemTypeRequest, logs[0].FailedUnits[0].Type)
-	require.Equal(t, "audit me", logs[0].InputItems[0].Text)
+	require.Empty(t, repo.snapshotLogs())
+	require.Equal(t, int64(1), svc.asyncDropped.Load())
+	require.Equal(t, int64(1), svc.asyncErrors.Load())
 }
 
 // TestContentModerationStatusTracksPreBlockSyncMetrics sends one flagged and
