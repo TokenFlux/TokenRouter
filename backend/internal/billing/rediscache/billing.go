@@ -12,6 +12,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 )
 
 // billing.go caches user balances and API-key spending windows in Redis.
@@ -22,11 +23,11 @@ import (
 // refreshes a whole-second lease.
 //
 // The spending hash stores amounts and Unix-second starts for three windows.
-// Lua resets missing/expired starts to the supplied current second and cost;
-// postgres.KeyUsageStore.IncrementRateLimitUsage instead adds cost to prior
-// usage at a missing start and aligns daily/seven-day starts to database-session
-// midnight. These cache updates are calculated and written in one Lua execution,
-// while initial hash writes pipeline the value and expiry commands separately.
+// Lua receives caller-supplied calendar anchors from billing so missing or
+// expired starts reset to the same cost and aligned timestamps used by
+// PostgreSQL (now for five-hour, calendar midnight for one-day and seven-day).
+// These cache updates are calculated and written in one Lua execution, while
+// initial hash writes pipeline the value and expiry commands separately.
 
 const (
 	// Billing key prefixes separate user balance strings from API Key spending
@@ -74,14 +75,14 @@ var (
 		return 1
 	`)
 
-	// updateRateLimitUsageScript updates existing hash windows from cost and
-	// Unix-second arguments. Zero or expired starts reset to the supplied second
-	// and cost; active windows add cost, and the hash expiry is refreshed.
+	// updateRateLimitUsageScript updates existing hash windows from cost, TTL,
+	// observation Unix seconds, window durations, and aligned replacement anchor
+	// timestamps. Zero or expired starts reset to cost and the supplied anchor;
+	// active windows add cost, and the hash expiry is refreshed.
 	//
-	// Its six arguments are cost, TTL seconds, now Unix seconds, then the three
-	// window durations in seconds. Missing hashes stay absent. Compared with
-	// postgres.KeyUsageStore.IncrementRateLimitUsage, Lua resets usage at missing
-	// starts and uses current seconds for daily/seven-day anchors.
+	// Its eight arguments are cost, TTL seconds, now Unix seconds, the three
+	// window durations in seconds, dayStart Unix seconds, and weekStart Unix
+	// seconds. Missing hashes stay absent.
 	updateRateLimitUsageScript = redis.NewScript(`
 		local exists = redis.call('EXISTS', KEYS[1])
 		if exists == 0 then
@@ -92,24 +93,26 @@ var (
 		local win5h = tonumber(ARGV[4])
 		local win1d = tonumber(ARGV[5])
 		local win7d = tonumber(ARGV[6])
+		local day_start = tonumber(ARGV[7])
+		local week_start = tonumber(ARGV[8])
 
-		-- Helper: check if window is expired and update usage + window accordingly
+		-- Helper: check if window is expired and update usage + window accordingly.
 		-- Returns nothing, modifies the hash in-place.
-		local function update_window(usage_field, window_field, window_duration)
+		local function update_window(usage_field, window_field, window_duration, new_start)
 			local w = tonumber(redis.call('HGET', KEYS[1], window_field) or 0)
 			if w == 0 or (now - w) >= window_duration then
 				-- Window expired or never started: reset usage to cost, start new window
 				redis.call('HSET', KEYS[1], usage_field, tostring(cost))
-				redis.call('HSET', KEYS[1], window_field, tostring(now))
+				redis.call('HSET', KEYS[1], window_field, tostring(new_start))
 			else
 				-- Window still valid: accumulate
 				redis.call('HINCRBYFLOAT', KEYS[1], usage_field, cost)
 			end
 		end
 
-		update_window('usage_5h', 'window_5h', win5h)
-		update_window('usage_1d', 'window_1d', win1d)
-		update_window('usage_7d', 'window_7d', win7d)
+		update_window('usage_5h', 'window_5h', win5h, now)
+		update_window('usage_1d', 'window_1d', win1d, day_start)
+		update_window('usage_7d', 'window_7d', win7d, week_start)
 		redis.call('EXPIRE', KEYS[1], ARGV[2])
 		return 1
 	`)
@@ -270,28 +273,31 @@ func (c *Cache) SetAPIKeyRateLimit(ctx context.Context, keyID int64, data *billi
 	return err
 }
 
-// UpdateAPIKeyRateLimitUsage updates three spending windows using current Unix
-// seconds in one Lua execution. The caller supplies a finite cost; a missing
-// hash remains absent, redis.Nil is suppressed, and other errors are logged
-// and returned.
-//
-// A zero or elapsed start resets that window to this cost and records the
-// current second; other windows add to their previous usage. Successful
-// existing-hash updates refresh the seven-day expiry. Daily/seven-day cache starts
-// remain the supplied second, so this path does not implement PostgreSQL
-// midnight alignment.
+// UpdateAPIKeyRateLimitUsage updates three spending windows using the current
+// time and process-local calendar anchors in one Lua execution. A missing hash
+// remains absent, redis.Nil is suppressed, and other errors are logged and
+// returned.
 func (c *Cache) UpdateAPIKeyRateLimitUsage(ctx context.Context, keyID int64, cost float64) error {
+	return c.UpdateAPIKeyRateLimitUsageAt(ctx, keyID, cost, billing.APIKeyRateLimitAnchors(time.Now(), timezone.NewCalendar(time.Local)))
+}
+
+// UpdateAPIKeyRateLimitUsageAt updates three spending windows using the
+// supplied billing window anchors in one Lua execution. Zero or elapsed starts
+// reset that window to cost and record the corresponding anchor (Now for 5h,
+// DayStart for 1d, WeekStart for 7d); active windows add to previous usage.
+func (c *Cache) UpdateAPIKeyRateLimitUsageAt(ctx context.Context, keyID int64, cost float64, anchors billing.APIKeyRateLimitWindowAnchors) error {
 	key := billingRateLimitKey(keyID)
-	// The script stores seconds so this observation and all duration arguments
-	// use the same unit for its missing/elapsed start decisions.
-	now := time.Now().Unix()
+	// The script stores seconds so observation, durations, and aligned anchors
+	// all share the same unit for missing/elapsed start decisions.
 	_, err := updateRateLimitUsageScript.Run(ctx, c.rdb, []string{key},
 		cost,
 		int(rateLimitCacheTTL.Seconds()),
-		now,
+		anchors.Now.Unix(),
 		int(rateLimitWindow5h.Seconds()),
 		int(rateLimitWindow1d.Seconds()),
 		int(rateLimitWindow7d.Seconds()),
+		anchors.DayStart.Unix(),
+		anchors.WeekStart.Unix(),
 	).Result()
 	// Missing-hash results leave refill responsibility with eligibility; report
 	// other command failures because this spending-cache update may not have completed.

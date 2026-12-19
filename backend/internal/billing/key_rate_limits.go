@@ -2,6 +2,8 @@ package billing
 
 import (
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 )
 
 // key_rate_limits.go defines API-key spending windows and computes their
@@ -30,6 +32,17 @@ type APIKeyQuotaUsageState struct {
 	Quota  float64
 	Key    string // stored API key credential
 	Status string // stored key activation state
+}
+
+// APIKeyRateLimitWindowAnchors holds the observation instant and aligned
+// replacement start timestamps for an API Key's three spending windows.
+// Five-hour windows anchor at Now; one-day and seven-day windows both align to
+// the calendar's midnight for Now so PostgreSQL and Redis share identical
+// rolling 24-hour and 7-day rollover boundaries.
+type APIKeyRateLimitWindowAnchors struct {
+	Now       time.Time // observation instant and five-hour replacement anchor
+	DayStart  time.Time // calendar midnight anchor for one-day replacement
+	WeekStart time.Time // calendar midnight anchor for seven-day replacement
 }
 
 // APIKeyRateLimitData retains USD usage and timestamp starts for each rolling spending period.
@@ -87,10 +100,29 @@ func (d *APIKeyRateLimitData) EffectiveUsage7d() float64 {
 	return d.Usage7d
 }
 
+// APIKeyRateLimitAnchors computes unified replacement anchors for now under
+// calendar. Five-hour windows start at now, while one-day and seven-day
+// windows start at calendar midnight for now to match the rolling 24-hour and
+// 7-day PostgreSQL rollover contract.
+func APIKeyRateLimitAnchors(now time.Time, calendar timezone.Calendar) APIKeyRateLimitWindowAnchors {
+	dayStart := calendar.StartOfDay(now)
+	return APIKeyRateLimitWindowAnchors{
+		Now:       now,
+		DayStart:  dayStart,
+		WeekStart: dayStart,
+	}
+}
+
 // IsWindowExpired reports whether the start is absent or its elapsed
-// time reaches duration. The comparison uses time.Since at the call;
+// time reaches duration. The comparison uses time.Now at the call;
 // a present future start with a positive duration remains unexpired
 // until that duration has elapsed.
 func IsWindowExpired(windowStart *time.Time, duration time.Duration) bool {
-	return windowStart == nil || time.Since(*windowStart) >= duration
+	return IsWindowExpiredAt(windowStart, duration, time.Now())
+}
+
+// IsWindowExpiredAt reports whether windowStart is absent or has elapsed by at
+// least duration relative to now.
+func IsWindowExpiredAt(windowStart *time.Time, duration time.Duration, now time.Time) bool {
+	return windowStart == nil || now.Sub(*windowStart) >= duration
 }

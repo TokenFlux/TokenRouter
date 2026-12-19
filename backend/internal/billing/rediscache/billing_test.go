@@ -13,6 +13,9 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 )
 
 // redisRoundTripHook counts single-command vs pipelined Redis executions.
@@ -306,4 +309,56 @@ func TestWindowCostCacheSetWindowCostBatchContinuesAfterChunkError(t *testing.T)
 	cancel()
 	require.ErrorIs(t, cache.SetWindowCostBatch(canceledCtx, costs), context.Canceled)
 	require.Equal(t, int64(2), hook.pipelineCalls.Load())
+}
+
+// TestUpdateAPIKeyRateLimitUsageAt_AlignsDailyAndWeeklyAnchorsToMidnight verifies
+// that hitting the daily limit at 14:00 yesterday anchors 1d/7d windows at
+// yesterday's calendar midnight (while keeping 5h at 14:00), resets stale usage
+// when a window start is zero, and resets 1d usage at 00:05 the next day while
+// preserving the active 7d total.
+func TestUpdateAPIKeyRateLimitUsageAt_AlignsDailyAndWeeklyAnchorsToMidnight(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+
+	shanghai, err := time.LoadLocation("Asia/Shanghai")
+	require.NoError(t, err)
+	cal := timezone.NewCalendar(shanghai)
+	cache := NewBillingCache(rdb)
+	ctx := context.Background()
+
+	// Seed an existing hash with zero window starts and stale non-zero usage.
+	require.NoError(t, cache.SetAPIKeyRateLimit(ctx, 42, &billing.APIKeyRateLimitCacheData{
+		Usage5h: 99,
+		Usage1d: 99,
+		Usage7d: 99,
+	}))
+
+	yesterday1400 := time.Date(2026, 6, 1, 14, 0, 0, 0, shanghai)
+	yesterdayMidnight := time.Date(2026, 6, 1, 0, 0, 0, 0, shanghai)
+	require.NoError(t, cache.UpdateAPIKeyRateLimitUsageAt(ctx, 42, 10, billing.APIKeyRateLimitAnchors(yesterday1400, cal)))
+
+	got, err := cache.GetAPIKeyRateLimit(ctx, 42)
+	require.NoError(t, err)
+	require.Equal(t, 10.0, got.Usage5h)
+	require.Equal(t, 10.0, got.Usage1d)
+	require.Equal(t, 10.0, got.Usage7d)
+	require.Equal(t, yesterday1400.Unix(), got.Window5h)
+	require.Equal(t, yesterdayMidnight.Unix(), got.Window1d)
+	require.Equal(t, yesterdayMidnight.Unix(), got.Window7d)
+
+	// Next day at 00:05: only 10h05m elapsed since 14:00, yet 24h05m elapsed
+	// since yesterday midnight, so 5h and 1d reset while 7d accumulates.
+	today0005 := time.Date(2026, 6, 2, 0, 5, 0, 0, shanghai)
+	todayMidnight := time.Date(2026, 6, 2, 0, 0, 0, 0, shanghai)
+	require.NoError(t, cache.UpdateAPIKeyRateLimitUsageAt(ctx, 42, 1.5, billing.APIKeyRateLimitAnchors(today0005, cal)))
+
+	got, err = cache.GetAPIKeyRateLimit(ctx, 42)
+	require.NoError(t, err)
+	require.Equal(t, 1.5, got.Usage5h)
+	require.Equal(t, 1.5, got.Usage1d)
+	require.Equal(t, 11.5, got.Usage7d)
+	require.Equal(t, today0005.Unix(), got.Window5h)
+	require.Equal(t, todayMidnight.Unix(), got.Window1d)
+	require.Equal(t, yesterdayMidnight.Unix(), got.Window7d)
 }

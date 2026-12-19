@@ -3,11 +3,13 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"time"
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
 	"github.com/TokenFlux/TokenRouter/ent/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 )
 
 // key_usage.go persists API-key quota consumption and spending-window usage.
@@ -16,23 +18,26 @@ import (
 // ceiling exhausted as usage reaches it, while window updates replace
 // expired-period usage with the current cost and retain unexpired totals.
 //
-// PostgreSQL transaction time drives these window writes. A missing start
-// initializes its timestamp while adding to existing usage, and one/seven-day
-// starts use the connection's midnight through date_trunc. Separate reset
+// Caller-supplied calendar anchors drive these window writes so PostgreSQL and
+// Redis share identical replacement timestamps. A missing or expired start
+// resets usage to the supplied cost (or zero on reset) and installs its anchor;
+// five-hour starts use anchors.Now while one-day and seven-day starts use the
+// calendar-aligned anchors.DayStart and anchors.WeekStart. Separate reset
 // statements clear only present expired windows. Ent and SQL connections are
 // supplied independently, so these methods use their bound connections and do
 // not select a transaction from context themselves.
 
 const (
-	// apiKeyRateLimitUsageSetSQL adds the supplied cost using stored start times
-	// and PostgreSQL transaction time. Present expired starts reset usage, while
-	// missing starts initialize timestamps and retain previous usage.
-	apiKeyRateLimitUsageSetSQL = `			usage_5h = CASE WHEN window_5h_start IS NOT NULL AND window_5h_start + INTERVAL '5 hours' <= NOW() THEN $1 ELSE usage_5h + $1 END,
-			usage_1d = CASE WHEN window_1d_start IS NOT NULL AND window_1d_start + INTERVAL '24 hours' <= NOW() THEN $1 ELSE usage_1d + $1 END,
-			usage_7d = CASE WHEN window_7d_start IS NOT NULL AND window_7d_start + INTERVAL '7 days' <= NOW() THEN $1 ELSE usage_7d + $1 END,
-			window_5h_start = CASE WHEN window_5h_start IS NULL OR window_5h_start + INTERVAL '5 hours' <= NOW() THEN NOW() ELSE window_5h_start END,
-			window_1d_start = CASE WHEN window_1d_start IS NULL OR window_1d_start + INTERVAL '24 hours' <= NOW() THEN date_trunc('day', NOW()) ELSE window_1d_start END,
-			window_7d_start = CASE WHEN window_7d_start IS NULL OR window_7d_start + INTERVAL '7 days' <= NOW() THEN date_trunc('day', NOW()) ELSE window_7d_start END,
+	// apiKeyRateLimitUsageSetSQL adds the supplied cost ($1) using stored start
+	// times and caller-supplied anchors ($3=now, $4=dayStart, $5=weekStart).
+	// Missing or expired starts reset usage to $1 and install the replacement
+	// anchor; active windows accumulate into existing usage.
+	apiKeyRateLimitUsageSetSQL = `			usage_5h = CASE WHEN window_5h_start IS NULL OR window_5h_start + INTERVAL '5 hours' <= $3 THEN $1 ELSE usage_5h + $1 END,
+			usage_1d = CASE WHEN window_1d_start IS NULL OR window_1d_start + INTERVAL '24 hours' <= $3 THEN $1 ELSE usage_1d + $1 END,
+			usage_7d = CASE WHEN window_7d_start IS NULL OR window_7d_start + INTERVAL '7 days' <= $3 THEN $1 ELSE usage_7d + $1 END,
+			window_5h_start = CASE WHEN window_5h_start IS NULL OR window_5h_start + INTERVAL '5 hours' <= $3 THEN $3 ELSE window_5h_start END,
+			window_1d_start = CASE WHEN window_1d_start IS NULL OR window_1d_start + INTERVAL '24 hours' <= $3 THEN $4 ELSE window_1d_start END,
+			window_7d_start = CASE WHEN window_7d_start IS NULL OR window_7d_start + INTERVAL '7 days' <= $3 THEN $5 ELSE window_7d_start END,
 			updated_at = NOW()`
 )
 
@@ -119,45 +124,46 @@ func (r *KeyUsageStore) IncrementQuotaUsedAndGetState(ctx context.Context, id in
 }
 
 // IncrementRateLimitUsage adds cost to each non-deleted key spending window
-// through the bound SQL connection. The caller supplies a finite cost and owns
-// any transaction. A missing row can return success because affected counts
-// are not inspected.
-//
-// Present expired starts reset usage to this cost, while a missing start
-// initializes its timestamp and retains old usage plus cost. Five-hour
-// replacement starts use transaction NOW; one/seven-day starts use its
-// connection-local midnight. The shared SQL updates each amount/start pair
-// together, retaining unexpired periods from the stored row.
+// using the current time and process-local calendar anchors. A missing row can
+// return success because affected counts are not inspected.
 func (r *KeyUsageStore) IncrementRateLimitUsage(ctx context.Context, id int64, cost float64) error {
+	return r.IncrementRateLimitUsageAt(ctx, id, cost, billing.APIKeyRateLimitAnchors(time.Now(), timezone.NewCalendar(time.Local)))
+}
+
+// IncrementRateLimitUsageAt adds cost to each non-deleted key spending window
+// using the supplied window anchors. Missing or expired starts reset usage to
+// cost and install the corresponding anchor; active windows accumulate.
+func (r *KeyUsageStore) IncrementRateLimitUsageAt(ctx context.Context, id int64, cost float64, anchors billing.APIKeyRateLimitWindowAnchors) error {
 	_, err := r.sql.ExecContext(ctx, `
 		UPDATE api_keys SET
 `+apiKeyRateLimitUsageSetSQL+`
 		WHERE id = $2 AND deleted_at IS NULL`,
-		cost, id)
+		cost, id, anchors.Now, anchors.DayStart, anchors.WeekStart)
 	return err
 }
 
-// ResetRateLimitWindows clears usage for present expired starts through the
-// bound SQL connection. The caller owns any transaction, and a missing
-// non-deleted row returns success because affected counts are not inspected.
-//
-// Missing starts and unexpired windows retain their data. A five-hour
-// replacement starts at transaction NOW, while one/seven-day replacements use
-// connection-local midnight through date_trunc. All three amount/start pairs
-// are updated in one statement, so the reset decisions share PostgreSQL
-// transaction time instead of separate application clock observations.
+// ResetRateLimitWindows clears usage for present expired starts using the
+// current time and process-local calendar anchors. A missing non-deleted row
+// returns success because affected counts are not inspected.
 func (r *KeyUsageStore) ResetRateLimitWindows(ctx context.Context, id int64) error {
+	return r.ResetRateLimitWindowsAt(ctx, id, billing.APIKeyRateLimitAnchors(time.Now(), timezone.NewCalendar(time.Local)))
+}
+
+// ResetRateLimitWindowsAt clears usage for present expired starts using the
+// supplied window anchors. Missing starts and unexpired windows retain their
+// stored values, while expired starts install the corresponding anchor.
+func (r *KeyUsageStore) ResetRateLimitWindowsAt(ctx context.Context, id int64, anchors billing.APIKeyRateLimitWindowAnchors) error {
 	_, err := r.sql.ExecContext(ctx, `
 		UPDATE api_keys SET
-			usage_5h = CASE WHEN window_5h_start IS NOT NULL AND window_5h_start + INTERVAL '5 hours' <= NOW() THEN 0 ELSE usage_5h END,
-			window_5h_start = CASE WHEN window_5h_start IS NOT NULL AND window_5h_start + INTERVAL '5 hours' <= NOW() THEN NOW() ELSE window_5h_start END,
-			usage_1d = CASE WHEN window_1d_start IS NOT NULL AND window_1d_start + INTERVAL '24 hours' <= NOW() THEN 0 ELSE usage_1d END,
-			window_1d_start = CASE WHEN window_1d_start IS NOT NULL AND window_1d_start + INTERVAL '24 hours' <= NOW() THEN date_trunc('day', NOW()) ELSE window_1d_start END,
-			usage_7d = CASE WHEN window_7d_start IS NOT NULL AND window_7d_start + INTERVAL '7 days' <= NOW() THEN 0 ELSE usage_7d END,
-			window_7d_start = CASE WHEN window_7d_start IS NOT NULL AND window_7d_start + INTERVAL '7 days' <= NOW() THEN date_trunc('day', NOW()) ELSE window_7d_start END,
+			usage_5h = CASE WHEN window_5h_start IS NOT NULL AND window_5h_start + INTERVAL '5 hours' <= $2 THEN 0 ELSE usage_5h END,
+			window_5h_start = CASE WHEN window_5h_start IS NOT NULL AND window_5h_start + INTERVAL '5 hours' <= $2 THEN $2 ELSE window_5h_start END,
+			usage_1d = CASE WHEN window_1d_start IS NOT NULL AND window_1d_start + INTERVAL '24 hours' <= $2 THEN 0 ELSE usage_1d END,
+			window_1d_start = CASE WHEN window_1d_start IS NOT NULL AND window_1d_start + INTERVAL '24 hours' <= $2 THEN $3 ELSE window_1d_start END,
+			usage_7d = CASE WHEN window_7d_start IS NOT NULL AND window_7d_start + INTERVAL '7 days' <= $2 THEN 0 ELSE usage_7d END,
+			window_7d_start = CASE WHEN window_7d_start IS NOT NULL AND window_7d_start + INTERVAL '7 days' <= $2 THEN $4 ELSE window_7d_start END,
 			updated_at = NOW()
 		WHERE id = $1 AND deleted_at IS NULL`,
-		id)
+		id, anchors.Now, anchors.DayStart, anchors.WeekStart)
 	return err
 }
 

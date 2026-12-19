@@ -674,12 +674,13 @@ func (r *SettlementStore) applyTaskAllowance(ctx context.Context, tx *sql.Tx, cm
 	case taskAllowanceReserve:
 		reservedAt := cmd.ReservedAt
 		if reservedAt.IsZero() {
-			reservedAt = time.Now()
+			reservedAt = r.calendar.Now()
 		}
+		anchors := billing.APIKeyRateLimitAnchors(reservedAt, r.calendar)
 		// Reserve Key usage before member usage and the stored allowance flag. These
 		// writes follow funding within the same transaction, so any later error
 		// reaches whole-attempt recovery.
-		if err := reserveTaskAPIKeyAllowance(ctx, tx, cmd.APIKeyID, cmd.HoldAmount, reservedAt); err != nil {
+		if err := reserveTaskAPIKeyAllowance(ctx, tx, cmd.APIKeyID, cmd.HoldAmount, anchors); err != nil {
 			return err
 		}
 		if err := r.reserveTaskMemberAllowance(ctx, tx, cmd, cmd.HoldAmount); err != nil {
@@ -708,7 +709,8 @@ func (r *SettlementStore) applyTaskAllowance(ctx context.Context, tx *sql.Tx, cm
 		if chargeAmount > 0 {
 			// Count accepted excess, or the full legacy charge, only after funding
 			// succeeds. These writes share its transaction and cannot double-count a replay.
-			if err := chargeTaskAPIKey(ctx, tx, cmd.APIKeyID, chargeAmount); err != nil {
+			chargeAnchors := billing.APIKeyRateLimitAnchors(r.calendar.Now(), r.calendar)
+			if err := chargeTaskAPIKey(ctx, tx, cmd.APIKeyID, chargeAmount, chargeAnchors); err != nil {
 				return err
 			}
 			if cmd.TeamID != nil && cmd.ActorUserID > 0 && cmd.ActorUserID != cmd.UserID {
@@ -788,33 +790,27 @@ func taskHoldClaimRequestID(cmd *billing.TaskFundsCommand) string {
 // quota_exhausted. The caller supplies the reservation timestamp and a
 // validated monetary amount.
 //
-// Missing or expired rolling anchors select new usage; the five-hour anchor
-// uses reservedAt, while day and week anchors use database-session midnight.
-// No matching update triggers a diagnostic reread with its own current-time
-// observation, so the reported error can reflect a later window. Other SQL
-// errors propagate to the transaction owner.
-func reserveTaskAPIKeyAllowance(ctx context.Context, tx *sql.Tx, apiKeyID int64, amount float64, reservedAt time.Time) error {
+// Missing or expired rolling anchors reset usage to amount and install the
+// caller-supplied anchors (anchors.Now for five-hour, anchors.DayStart for
+// one-day and anchors.WeekStart for seven-day). No matching update triggers a
+// diagnostic reread with its own current-time observation, so the reported
+// error can reflect a later window. Other SQL errors propagate to the
+// transaction owner.
+func reserveTaskAPIKeyAllowance(ctx context.Context, tx *sql.Tx, apiKeyID int64, amount float64, anchors billing.APIKeyRateLimitWindowAnchors) error {
 	var id int64
-	// Use the supplied reservation time for rolling-limit guards and replacement
-	// anchors. Later refunds test that original time against current windows,
-	// keeping newer window usage attributable to its own reservations.
+	// Use the supplied reservation anchors for rolling-limit guards and
+	// replacement starts so PostgreSQL and Redis align on identical boundaries.
 	err := tx.QueryRowContext(ctx, `
 		UPDATE api_keys SET
 			quota_used = quota_used + $1,
-			usage_5h = CASE WHEN window_5h_start IS NULL OR window_5h_start + INTERVAL '5 hours' <= $5 THEN $1 ELSE usage_5h + $1 END,
-			usage_1d = CASE WHEN window_1d_start IS NULL OR window_1d_start + INTERVAL '24 hours' <= $5 THEN $1 ELSE usage_1d + $1 END,
-			usage_7d = CASE WHEN window_7d_start IS NULL OR window_7d_start + INTERVAL '7 days' <= $5 THEN $1 ELSE usage_7d + $1 END,
-			window_5h_start = CASE WHEN window_5h_start IS NULL OR window_5h_start + INTERVAL '5 hours' <= $5 THEN $5 ELSE window_5h_start END,
-			window_1d_start = CASE WHEN window_1d_start IS NULL OR window_1d_start + INTERVAL '24 hours' <= $5 THEN date_trunc('day', $5::timestamptz) ELSE window_1d_start END,
-			window_7d_start = CASE WHEN window_7d_start IS NULL OR window_7d_start + INTERVAL '7 days' <= $5 THEN date_trunc('day', $5::timestamptz) ELSE window_7d_start END,
-			status = CASE WHEN quota > 0 AND quota_used + $1 >= quota THEN $3 ELSE status END,
-			updated_at = NOW()
-		WHERE id = $2 AND deleted_at IS NULL AND status = $4 AND team_owner_disabled = FALSE
+`+apiKeyRateLimitUsageSetSQL+`,
+			status = CASE WHEN quota > 0 AND quota_used + $1 >= quota THEN $6 ELSE status END
+		WHERE id = $2 AND deleted_at IS NULL AND status = $7 AND team_owner_disabled = FALSE
 		  AND (quota <= 0 OR quota_used + $1 <= quota)
-		  AND (rate_limit_5h <= 0 OR (CASE WHEN window_5h_start IS NULL OR window_5h_start + INTERVAL '5 hours' <= $5 THEN 0 ELSE usage_5h END) + $1 <= rate_limit_5h)
-		  AND (rate_limit_1d <= 0 OR (CASE WHEN window_1d_start IS NULL OR window_1d_start + INTERVAL '24 hours' <= $5 THEN 0 ELSE usage_1d END) + $1 <= rate_limit_1d)
-		  AND (rate_limit_7d <= 0 OR (CASE WHEN window_7d_start IS NULL OR window_7d_start + INTERVAL '7 days' <= $5 THEN 0 ELSE usage_7d END) + $1 <= rate_limit_7d)
-		RETURNING id`, amount, apiKeyID, "quota_exhausted", "active", reservedAt).Scan(&id)
+		  AND (rate_limit_5h <= 0 OR (CASE WHEN window_5h_start IS NULL OR window_5h_start + INTERVAL '5 hours' <= $3 THEN 0 ELSE usage_5h END) + $1 <= rate_limit_5h)
+		  AND (rate_limit_1d <= 0 OR (CASE WHEN window_1d_start IS NULL OR window_1d_start + INTERVAL '24 hours' <= $3 THEN 0 ELSE usage_1d END) + $1 <= rate_limit_1d)
+		  AND (rate_limit_7d <= 0 OR (CASE WHEN window_7d_start IS NULL OR window_7d_start + INTERVAL '7 days' <= $3 THEN 0 ELSE usage_7d END) + $1 <= rate_limit_7d)
+		RETURNING id`, amount, apiKeyID, anchors.Now, anchors.DayStart, anchors.WeekStart, "quota_exhausted", "active").Scan(&id)
 	if err == nil {
 		return nil
 	}
@@ -1043,26 +1039,20 @@ func releaseTaskMemberAllowance(ctx context.Context, tx *sql.Tx, cmd *billing.Ta
 // Legacy captures supply the entire actual charge; captures above a recorded
 // hold supply only the excess. It updates the original Key ID without admission
 // or deletion filters, and a missing row is a successful no-op. Rolling windows
-// use database NOW for their expiration and replacement anchors.
+// share apiKeyRateLimitUsageSetSQL with the caller-supplied anchors.
 //
 // Reaching a positive total quota stores quota_exhausted when the stored
 // team_owner_disabled flag is false, including a row with another status. This differs from
 // ordinary request quota transitions, which require an active undeleted row
 // for status changes. The caller executes this compatibility charge in the
 // same transaction as capture and member accounting.
-func chargeTaskAPIKey(ctx context.Context, tx *sql.Tx, apiKeyID int64, amount float64) error {
+func chargeTaskAPIKey(ctx context.Context, tx *sql.Tx, apiKeyID int64, amount float64, anchors billing.APIKeyRateLimitWindowAnchors) error {
 	_, err := tx.ExecContext(ctx, `
 		UPDATE api_keys SET
 			quota_used = quota_used + $1,
-			usage_5h = CASE WHEN window_5h_start IS NULL OR window_5h_start + INTERVAL '5 hours' <= NOW() THEN $1 ELSE usage_5h + $1 END,
-			usage_1d = CASE WHEN window_1d_start IS NULL OR window_1d_start + INTERVAL '24 hours' <= NOW() THEN $1 ELSE usage_1d + $1 END,
-			usage_7d = CASE WHEN window_7d_start IS NULL OR window_7d_start + INTERVAL '7 days' <= NOW() THEN $1 ELSE usage_7d + $1 END,
-			window_5h_start = CASE WHEN window_5h_start IS NULL OR window_5h_start + INTERVAL '5 hours' <= NOW() THEN NOW() ELSE window_5h_start END,
-			window_1d_start = CASE WHEN window_1d_start IS NULL OR window_1d_start + INTERVAL '24 hours' <= NOW() THEN date_trunc('day', NOW()) ELSE window_1d_start END,
-			window_7d_start = CASE WHEN window_7d_start IS NULL OR window_7d_start + INTERVAL '7 days' <= NOW() THEN date_trunc('day', NOW()) ELSE window_7d_start END,
-			status = CASE WHEN quota > 0 AND quota_used + $1 >= quota AND team_owner_disabled = FALSE THEN $3 ELSE status END,
-			updated_at = NOW()
-		WHERE id = $2`, amount, apiKeyID, "quota_exhausted")
+`+apiKeyRateLimitUsageSetSQL+`,
+			status = CASE WHEN quota > 0 AND quota_used + $1 >= quota AND team_owner_disabled = FALSE THEN $6 ELSE status END
+		WHERE id = $2`, amount, apiKeyID, anchors.Now, anchors.DayStart, anchors.WeekStart, "quota_exhausted")
 	return err
 }
 
@@ -1136,7 +1126,8 @@ func (r *SettlementStore) applyUsageBillingEffects(ctx context.Context, tx *sql.
 		if usageBillingUsesBaseAmount(cmd) {
 			rateLimitCost = billableAmount
 		}
-		if err := incrementUsageBillingAPIKeyRateLimit(ctx, tx, cmd.APIKeyID, rateLimitCost); err != nil {
+		anchors := billing.APIKeyRateLimitAnchors(r.calendar.Now(), r.calendar)
+		if err := incrementUsageBillingAPIKeyRateLimit(ctx, tx, cmd.APIKeyID, rateLimitCost, anchors); err != nil {
 			return err
 		}
 	}
@@ -2161,9 +2152,10 @@ func incrementUsageBillingAPIKeyQuota(ctx context.Context, tx *sql.Tx, apiKeyID 
 
 // incrementUsageBillingAPIKeyRateLimit adds decimal-quantized completed usage
 // to the original Key's rolling counters, including soft-deleted records. It
-// uses the shared SQL window rules and reports ErrAPIKeyNotFound for zero
-// affected rows; the caller owns the charging transaction and its recovery.
-func incrementUsageBillingAPIKeyRateLimit(ctx context.Context, tx *sql.Tx, apiKeyID int64, cost float64) error {
+// uses the shared SQL window rules with caller-supplied calendar anchors and
+// reports ErrAPIKeyNotFound for zero affected rows; the caller owns the
+// charging transaction and its recovery.
+func incrementUsageBillingAPIKeyRateLimit(ctx context.Context, tx *sql.Tx, apiKeyID int64, cost float64, anchors billing.APIKeyRateLimitWindowAnchors) error {
 	// Use the same decimal eight-place amount as wallet and total-quota
 	// arithmetic, preventing opposite rounding directions from splitting the
 	// recorded financial effect across counters.
@@ -2172,7 +2164,7 @@ func incrementUsageBillingAPIKeyRateLimit(ctx context.Context, tx *sql.Tx, apiKe
 		UPDATE api_keys SET
 `+apiKeyRateLimitUsageSetSQL+`
 		WHERE id = $2
-	`, cost, apiKeyID)
+	`, cost, apiKeyID, anchors.Now, anchors.DayStart, anchors.WeekStart)
 	if err != nil {
 		return err
 	}

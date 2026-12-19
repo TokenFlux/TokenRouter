@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 )
 
 // billingCacheMissStub forces every balance read to miss and counts successful
@@ -18,6 +20,24 @@ type billingCacheMissStub struct {
 	// after queue execution. Population does not change this fixture's
 	// always-missing subsequent balance reads.
 	setBalanceCalls atomic.Int64 // observed balance population call count
+}
+
+// rateLimitResetLoaderStub records ResetRateLimitWindowsAt calls and their
+// supplied anchors for evaluateRateLimits scenarios.
+type rateLimitResetLoaderStub struct {
+	data        *APIKeyRateLimitData         // returned rate limit observation
+	resetCalls  atomic.Int64                 // recorded ResetRateLimitWindowsAt calls
+	lastAnchors APIKeyRateLimitWindowAnchors // most recent anchors passed to reset
+}
+
+// rateLimitInvalidateCacheStub embeds billingCacheMissStub and counts
+// InvalidateAPIKeyRateLimit calls.
+type rateLimitInvalidateCacheStub struct {
+	billingCacheMissStub
+	invalidateKeyCalls atomic.Int64                 // recorded InvalidateAPIKeyRateLimit calls
+	updateKeyCalls     atomic.Int64                 // recorded UpdateAPIKeyRateLimitUsageAt calls
+	lastUpdateMu       sync.Mutex                   // guards lastUpdateAnchors
+	lastUpdateAnchors  APIKeyRateLimitWindowAnchors // most recent anchors passed to update
 }
 
 // TestCheckBillingEligibilityRejectsBalanceBelowMinimumReserve provides half a
@@ -354,6 +374,158 @@ func (s *billingCacheMissStub) UpdateAPIKeyRateLimitUsage(ctx context.Context, k
 // changing instrumentation. Spending reads already miss for all Keys in this
 // fixture, so invalidation introduces no additional persisted observation.
 func (s *billingCacheMissStub) InvalidateAPIKeyRateLimit(ctx context.Context, keyID int64) error {
+	return nil
+}
+
+// TestQueueUpdateAPIKeyRateLimitUsage_ForwardsCalendarAnchors verifies that
+// Eligibility passes calendar-aligned 1d/7d anchors to caches implementing
+// UpdateAPIKeyRateLimitUsageAt.
+func TestQueueUpdateAPIKeyRateLimitUsage_ForwardsCalendarAnchors(t *testing.T) {
+	shanghai, err := time.LoadLocation("Asia/Shanghai")
+	require.NoError(t, err)
+	yesterday1400 := time.Date(2026, 6, 1, 14, 0, 0, 0, shanghai)
+	yesterdayMidnight := time.Date(2026, 6, 1, 0, 0, 0, 0, shanghai)
+	cal := timezone.NewCalendar(shanghai)
+	cache := &rateLimitInvalidateCacheStub{}
+	svc := NewEligibility(cache, nil, nil, func() EligibilityOptions {
+		return EligibilityOptions{
+			Dates: DateRuntime{
+				Now:      func() time.Time { return yesterday1400 },
+				Calendar: &cal,
+			},
+		}
+	}, nil)
+	svc.Start()
+	svc.QueueUpdateAPIKeyRateLimitUsage(77, 10)
+	svc.Stop()
+
+	require.Equal(t, int64(1), cache.updateKeyCalls.Load())
+	cache.lastUpdateMu.Lock()
+	got := cache.lastUpdateAnchors
+	cache.lastUpdateMu.Unlock()
+	require.True(t, yesterday1400.Equal(got.Now))
+	require.True(t, yesterdayMidnight.Equal(got.DayStart))
+	require.True(t, yesterdayMidnight.Equal(got.WeekStart))
+}
+
+// TestEvaluateRateLimits_SkipsResetForDisabledAndNilWindows checks that
+// evaluateRateLimits only schedules ResetRateLimitWindowsAt and cache
+// invalidation when an enabled dimension (limit > 0) has a non-nil expired
+// anchor, so configuring only RateLimit1d does not trigger empty resets for
+// nil 5h/7d windows.
+func TestEvaluateRateLimits_SkipsResetForDisabledAndNilWindows(t *testing.T) {
+	shanghai, err := time.LoadLocation("Asia/Shanghai")
+	require.NoError(t, err)
+	now := time.Date(2026, 6, 2, 0, 5, 0, 0, shanghai)
+	todayMidnight := time.Date(2026, 6, 2, 0, 0, 0, 0, shanghai)
+	yesterdayMidnight := time.Date(2026, 6, 1, 0, 0, 0, 0, shanghai)
+	expired5h := now.Add(-6 * time.Hour)
+	cal := timezone.NewCalendar(shanghai)
+
+	tests := []struct {
+		name            string
+		key             *KeySnapshot
+		usage1d         float64
+		w5h, w1d, w7d   *time.Time
+		wantErr         error
+		wantResetCalls  int64
+		wantInvalidates int64
+	}{
+		{
+			name:            "only 1d enabled and active with nil 5h/7d skips reset",
+			key:             &KeySnapshot{ID: 1, RateLimit1d: 10},
+			usage1d:         4,
+			w1d:             &todayMidnight,
+			wantResetCalls:  0,
+			wantInvalidates: 0,
+		},
+		{
+			name:            "only 1d enabled and all nil windows skips reset",
+			key:             &KeySnapshot{ID: 2, RateLimit1d: 10},
+			usage1d:         99,
+			wantResetCalls:  0,
+			wantInvalidates: 0,
+		},
+		{
+			name:            "only 1d enabled and disabled 5h expired skips reset",
+			key:             &KeySnapshot{ID: 3, RateLimit1d: 10},
+			usage1d:         4,
+			w5h:             &expired5h,
+			w1d:             &todayMidnight,
+			wantResetCalls:  0,
+			wantInvalidates: 0,
+		},
+		{
+			name:            "only 1d enabled and 1d expired resets with aligned midnight",
+			key:             &KeySnapshot{ID: 4, RateLimit1d: 10},
+			usage1d:         10,
+			w1d:             &yesterdayMidnight,
+			wantResetCalls:  1,
+			wantInvalidates: 1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			loader := &rateLimitResetLoaderStub{
+				data: &APIKeyRateLimitData{
+					Usage1d:       tt.usage1d,
+					Window5hStart: tt.w5h,
+					Window1dStart: tt.w1d,
+					Window7dStart: tt.w7d,
+				},
+			}
+			cache := &rateLimitInvalidateCacheStub{}
+			svc := NewEligibility(cache, nil, loader, func() EligibilityOptions {
+				return EligibilityOptions{
+					Dates: DateRuntime{
+						Now:      func() time.Time { return now },
+						Calendar: &cal,
+					},
+				}
+			}, nil)
+
+			err := svc.evaluateRateLimits(context.Background(), tt.key, 0, tt.usage1d, 0, tt.w5h, tt.w1d, tt.w7d)
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tt.wantResetCalls, loader.resetCalls.Load())
+			require.Equal(t, tt.wantInvalidates, cache.invalidateKeyCalls.Load())
+			if tt.wantResetCalls > 0 {
+				require.True(t, now.Equal(loader.lastAnchors.Now))
+				require.True(t, todayMidnight.Equal(loader.lastAnchors.DayStart))
+				require.True(t, todayMidnight.Equal(loader.lastAnchors.WeekStart))
+			}
+		})
+	}
+}
+
+// GetRateLimitData returns the programmed key spending snapshot.
+func (s *rateLimitResetLoaderStub) GetRateLimitData(_ context.Context, _ int64) (*APIKeyRateLimitData, error) {
+	return s.data, nil
+}
+
+// ResetRateLimitWindowsAt records the reset call and captured anchors.
+func (s *rateLimitResetLoaderStub) ResetRateLimitWindowsAt(_ context.Context, _ int64, anchors APIKeyRateLimitWindowAnchors) error {
+	s.resetCalls.Add(1)
+	s.lastAnchors = anchors
+	return nil
+}
+
+// InvalidateAPIKeyRateLimit records cache invalidation calls.
+func (s *rateLimitInvalidateCacheStub) InvalidateAPIKeyRateLimit(_ context.Context, _ int64) error {
+	s.invalidateKeyCalls.Add(1)
+	return nil
+}
+
+// UpdateAPIKeyRateLimitUsageAt records anchored key usage cache updates.
+func (s *rateLimitInvalidateCacheStub) UpdateAPIKeyRateLimitUsageAt(_ context.Context, _ int64, _ float64, anchors APIKeyRateLimitWindowAnchors) error {
+	s.lastUpdateMu.Lock()
+	s.lastUpdateAnchors = anchors
+	s.lastUpdateMu.Unlock()
+	s.updateKeyCalls.Add(1)
 	return nil
 }
 
