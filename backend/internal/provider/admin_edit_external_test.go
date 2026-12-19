@@ -111,6 +111,15 @@ type updateProviderOveragesRepoStub struct {
 	updateCalls             int                  // recorded overages update count
 }
 
+type configGroupWriterRepoStub struct {
+	*editorRepoStub
+	atomicCalls    int
+	atomicGroupIDs []int64
+	atomicErr      error
+	updateCalls    int
+	bindCalls      int
+}
+
 // BulkUpdate records a copied target-ID slice and the submitted patch before
 // returning its injected failure. Successful calls report the requested ID
 // count while leaving fixture records unchanged.
@@ -1577,4 +1586,76 @@ func TestAdminGeminiMixedToolsEdits(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, repo.bulkUpdates, 1)
 	require.Equal(t, false, repo.bulkUpdates[0].Extra[key])
+}
+
+func (s *configGroupWriterRepoStub) Update(ctx context.Context, record *providercore.Record) error {
+	s.updateCalls++
+	return s.editorRepoStub.Update(ctx, record)
+}
+
+func (s *configGroupWriterRepoStub) BindGroups(ctx context.Context, providerID int64, groupIDs []int64) error {
+	s.bindCalls++
+	return s.editorRepoStub.BindGroups(ctx, providerID, groupIDs)
+}
+
+func (s *configGroupWriterRepoStub) UpdateConfigurationWithGroups(_ context.Context, record *providercore.Record, _ providercore.ConfigurationChange, groupIDs []int64) error {
+	s.atomicCalls++
+	s.atomicGroupIDs = append([]int64(nil), groupIDs...)
+	if s.atomicErr != nil {
+		return s.atomicErr
+	}
+	cp := *providercore.CloneRecord(record)
+	cp.GroupIDs = append([]int64(nil), groupIDs...)
+	s.providers[record.ID] = &cp
+	s.providersByID[record.ID] = &cp
+	return nil
+}
+
+// TestUpdateProviderUsesConfigurationGroupWriterForEmptyGroupIDs verifies that
+// clearing GroupIDs via UpdateProvider delegates both configuration and group
+// replacement to UpdateConfigurationWithGroups instead of splitting them into
+// two separate store calls.
+func TestUpdateProviderUsesConfigurationGroupWriterForEmptyGroupIDs(t *testing.T) {
+	base := newEditorRepoStub()
+	base.providers[1] = &providercore.Record{
+		ID:       1,
+		Name:     "before",
+		Platform: capability.PlatformOpenAI,
+		Type:     capability.ProviderTypeAPIKey,
+		Status:   billingcore.StatusActive,
+		GroupIDs: []int64{10, 20},
+	}
+	base.providersByID[1] = base.providers[1]
+	repo := &configGroupWriterRepoStub{editorRepoStub: base}
+	svc := newProviderEditorForTest(repo)
+
+	empty := []int64{}
+	updated, err := svc.UpdateProvider(context.Background(), 1, &providercore.UpdateProviderInput{
+		Name:     "after",
+		GroupIDs: &empty,
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, repo.atomicCalls)
+	require.Empty(t, repo.atomicGroupIDs)
+	require.Zero(t, repo.updateCalls)
+	require.Zero(t, repo.bindCalls)
+	require.Equal(t, "after", updated.Name)
+	require.Empty(t, updated.GroupIDs)
+}
+
+// TestBulkUpdateProvidersForwardsEmptyGroupIDsToBindGroups verifies that bulk
+// editing with GroupIDs: &[]int64{} invokes BindGroups for every targeted
+// provider so membership clearing triggers outbox publication.
+func TestBulkUpdateProvidersForwardsEmptyGroupIDsToBindGroups(t *testing.T) {
+	repo := &providerRepoStubForBulkUpdate{}
+	svc := newProviderEditorForTest(repo)
+
+	empty := []int64{}
+	res, err := svc.BulkUpdateProviders(context.Background(), &providercore.BulkUpdateProvidersInput{
+		ProviderIDs: []int64{4, 5},
+		GroupIDs:    &empty,
+	})
+	require.NoError(t, err)
+	require.Equal(t, 2, res.Success)
+	require.Equal(t, []int64{4, 5}, repo.bindGroupsCalls)
 }

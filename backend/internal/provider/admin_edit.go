@@ -23,12 +23,23 @@ import (
 // latest locked record. Internal credential and Extra patches retain their raw
 // key sets for that merge.
 //
-// Configuration and group replacement are separate writes. A later error can leave earlier
-// changes committed. Bulk editing validates protocol changes for each target
-// before submitting shared scalar and JSON updates, then reports membership
-// failures per requested ID. Service-managed snapshots and quota counters
-// remain controlled by their dedicated writers during configuration
-// replacement.
+// When the store implements ConfigurationGroupWriter, UpdateProvider writes
+// configuration and replacement group memberships inside one transaction;
+// plain AdminStore adapters execute those two writes separately, so a later
+// error can leave earlier changes committed. Bulk editing validates protocol
+// changes for each target before submitting shared scalar and JSON updates,
+// then reports membership failures per requested ID. Service-managed snapshots
+// and quota counters remain controlled by their dedicated writers during
+// configuration replacement.
+
+// ConfigurationGroupWriter merges declared configuration fields and replaces a
+// provider's group memberships within a single transaction.
+type ConfigurationGroupWriter interface {
+	// UpdateConfigurationWithGroups applies change against the locked provider
+	// record and replaces its group memberships together with their scheduler
+	// outbox events in one transaction.
+	UpdateConfigurationWithGroups(context.Context, *Record, ConfigurationChange, []int64) error
+}
 
 // UpdateProvider validates an edit and saves its selected configuration fields.
 // Callers supply a nonnil input. In ordinary edits, empty credential maps skip
@@ -39,8 +50,10 @@ import (
 // Configuration-aware stores merge selected fields and omitted secrets against
 // their latest locked record. ExpectedCredentials and nonnil raw maintenance
 // patches require that writer capability. A plain Update adapter receives the
-// prospective configuration record. Group binding follows separately; a later error can leave prior writes applied, with
-// transaction completion controlled by the supplied store or its outer owner.
+// prospective configuration record. When GroupIDs is nonnil, stores
+// implementing ConfigurationGroupWriter persist configuration and group
+// replacement in one transaction; other stores run WriteConfiguration followed
+// by BindGroups, where a later error can leave prior writes applied.
 func (s *Admin) UpdateProvider(ctx context.Context, id int64, input *UpdateProviderInput) (*Record, error) {
 	provider, err := s.providerRepo.GetByID(ctx, id)
 	if err != nil {
@@ -386,19 +399,12 @@ func (s *Admin) UpdateProvider(ctx context.Context, id int64, input *UpdateProvi
 			change.PreserveExtraKeys = append(change.PreserveExtraKeys, ExtraKeyResponsesContinuationSupported)
 		}
 	}
-	// Submit configuration before replacing memberships.
-	// A configured ConfigurationWriter merges against the latest row; storage's
-	// transaction owner determines whether the completed call has committed.
-	if err := WriteConfiguration(ctx, s.providerRepo, provider, change); err != nil {
-		return nil, err
-	}
-
-	// Replace memberships after configuration. A binding error stops this method without compensating earlier calls;
-	// storage's transaction owner still controls their commit or rollback.
 	if input.GroupIDs != nil {
-		if err := s.providerRepo.BindGroups(ctx, provider.ID, *input.GroupIDs); err != nil {
+		if err := writeConfigurationWithGroups(ctx, s.providerRepo, provider, change, *input.GroupIDs); err != nil {
 			return nil, err
 		}
+	} else if err := WriteConfiguration(ctx, s.providerRepo, provider, change); err != nil {
+		return nil, err
 	}
 
 	updated, err := s.providerRepo.GetByID(ctx, id)
@@ -805,6 +811,19 @@ func (s *Admin) resolveBulkUpdateTargetIDs(ctx context.Context, filters *BulkUpd
 		}
 		page++
 	}
+}
+
+// writeConfigurationWithGroups commits configuration and membership replacement
+// together when store implements ConfigurationGroupWriter, falling back to
+// sequential WriteConfiguration and BindGroups for compatibility stores.
+func writeConfigurationWithGroups(ctx context.Context, store AdminStore, value *Record, change ConfigurationChange, groupIDs []int64) error {
+	if writer, ok := store.(ConfigurationGroupWriter); ok {
+		return writer.UpdateConfigurationWithGroups(ctx, value, change, groupIDs)
+	}
+	if err := WriteConfiguration(ctx, store, value, change); err != nil {
+		return err
+	}
+	return store.BindGroups(ctx, value.ID, groupIDs)
 }
 
 // ValidateGroupIDs delegates a nonempty selection to the configured group
