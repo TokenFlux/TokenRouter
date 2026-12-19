@@ -175,6 +175,7 @@ jobs:
           mkdir -p ../prebuilt
           go build \
             -tags=embed \
+            -trimpath \
             -ldflags="-s -w -X main.Commit=${RELEASE_COMMIT} -X main.Date=${RELEASE_DATE} -X main.BuildType=release" \
             -o "../prebuilt/${OUTPUT_NAME}" \
             ./cmd/server

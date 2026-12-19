@@ -20,7 +20,6 @@ LABEL org.opencontainers.image.source="https://github.com/TokenFlux/TokenRouter"
 RUN apk add --no-cache \
     ca-certificates \
     tzdata \
-    curl \
     su-exec \
     libpq \
     zstd-libs \
@@ -42,11 +41,11 @@ RUN addgroup -g 1000 tokenrouter && \
 
 WORKDIR /app
 
-# 从 GoReleaser 构建上下文复制已内嵌默认价格补充的二进制。
-COPY tokenrouter /app/tokenrouter
+# Copy the pre-built binary with embedded default pricing supplement from GoReleaser context.
+COPY --chown=tokenrouter:tokenrouter tokenrouter /app/tokenrouter
 
 # Create data directory
-RUN mkdir -p /app/data && chown -R tokenrouter:tokenrouter /app
+RUN mkdir -p /app/data && chown tokenrouter:tokenrouter /app/data
 
 # Copy entrypoint script (fixes volume permissions then drops to tokenrouter)
 COPY deploy/docker-entrypoint.sh /app/docker-entrypoint.sh
@@ -54,8 +53,8 @@ RUN chmod +x /app/docker-entrypoint.sh
 
 EXPOSE 8080
 
-HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
-    CMD curl -f http://localhost:${SERVER_PORT:-8080}/health || exit 1
+HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \
+    CMD wget -q -T 5 -O /dev/null http://localhost:${SERVER_PORT:-8080}/health || exit 1
 
 # Run the application (entrypoint fixes /app/data ownership then execs as tokenrouter)
 ENTRYPOINT ["/app/docker-entrypoint.sh"]

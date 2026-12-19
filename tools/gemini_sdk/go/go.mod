@@ -1,6 +1,6 @@
 module github.com/TokenFlux/TokenRouter/tools/gemini-sdk
 
-go 1.27.3
+go 1.27.5
 
 require google.golang.org/genai v1.76.0
 

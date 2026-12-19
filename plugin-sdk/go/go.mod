@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 module github.com/TokenFlux/TokenRouter/plugin-sdk/go
 
-go 1.27.3
+go 1.27.5
 
 require (
 	github.com/hashicorp/go-hclog v1.6.3
