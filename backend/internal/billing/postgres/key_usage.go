@@ -21,9 +21,9 @@ import (
 // resets usage to the supplied cost (or zero on reset) and installs its anchor;
 // five-hour starts use anchors.Now while one-day and seven-day starts use the
 // calendar-aligned anchors.DayStart and anchors.WeekStart. Separate reset
-// statements clear only present expired windows. Ent and SQL connections are
-// supplied independently, so these methods use their bound connections and do
-// not select a transaction from context themselves.
+// statements clear only present expired windows. KeyUsageStore uses its bound
+// SQL connection and does not select a transaction from context itself, while
+// ApplyKeyUsageReset stages resets onto a caller-owned Ent update builder.
 
 const (
 	// apiKeyRateLimitUsageSetSQL adds the supplied cost ($1) using stored start
@@ -61,7 +61,7 @@ type KeyUsageSQL interface {
 // NewKeyUsageStore binds the caller-owned SQL connection for key rate-limit
 // operations. The caller owns any surrounding transaction, since this store
 // does not select one from ctx.
-func NewKeyUsageStore(_ *dbent.Client, db KeyUsageSQL) *KeyUsageStore {
+func NewKeyUsageStore(db KeyUsageSQL) *KeyUsageStore {
 	return &KeyUsageStore{sql: db}
 }
 

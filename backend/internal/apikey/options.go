@@ -10,7 +10,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/contact"
-	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/team"
@@ -90,10 +89,7 @@ type InvalidAuthAbuseConfig struct {
 type Options struct {
 	// Now is read at each expiry or outbox scheduling decision when supplied.
 	// Install a concurrency-safe callback before concurrent use of the retained Options.
-	Now func() time.Time
-	// Calendar supplies the location captured by NewAPIKeyService for daily
-	// counter names. The constructed service calendar reads the wall clock in that location.
-	Calendar   timezone.Calendar     // calendar for daily usage dates
+	Now        func() time.Time
 	APIKeyAuth APIKeyAuthCacheConfig // captured authentication cache configuration
 	// Default is retained for later credential generation. An empty or
 	// whitespace-only prefix selects sk-; otherwise generation uses the supplied text.

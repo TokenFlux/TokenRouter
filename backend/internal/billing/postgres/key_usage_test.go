@@ -48,7 +48,7 @@ func TestAPIKeyRateLimitSQL_UsesUnifiedCalendarAnchors(t *testing.T) {
 	}()
 
 	ctx := context.Background()
-	store := NewKeyUsageStore(nil, db)
+	store := NewKeyUsageStore(db)
 
 	mock.ExpectExec("UPDATE api_keys SET").
 		WithArgs(int64(42), anchorsToday.Now, anchorsToday.DayStart, anchorsToday.WeekStart).

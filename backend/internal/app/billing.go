@@ -51,9 +51,9 @@ func billingEligibilityOptions(c *config.Config, calendar timezone.Calendar) bil
 }
 
 // provideKeyUsageStore constructs PostgreSQL API-key quota and spending-window
-// storage over the shared Ent client and SQL pool.
-func provideKeyUsageStore(client *dbent.Client, db *sql.DB) *billingpostgres.KeyUsageStore {
-	return billingpostgres.NewKeyUsageStore(client, db)
+// storage over the shared SQL pool.
+func provideKeyUsageStore(db *sql.DB) *billingpostgres.KeyUsageStore {
+	return billingpostgres.NewKeyUsageStore(db)
 }
 
 // provideBillingEligibility constructs admission using shared balance and Key

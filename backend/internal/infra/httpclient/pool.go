@@ -134,13 +134,6 @@ type validatedTransport struct {
 // requests. Expired or least-recently-used entries are evicted when the cache
 // grows and their idle connections are closed.
 func GetClient(opts Options) (*http.Client, error) {
-	client, _, err := sharedClients.get(opts)
-	return client, err
-}
-
-// GetClientWithHit behaves like GetClient and additionally reports whether the
-// returned client was served from an existing cache entry.
-func GetClientWithHit(opts Options) (*http.Client, bool, error) {
 	return sharedClients.get(opts)
 }
 
@@ -311,7 +304,7 @@ func (c *sharedClientCache) buildEntry(opts Options) (*http.Client, error) {
 	return buildClient(opts)
 }
 
-func (c *sharedClientCache) get(opts Options) (*http.Client, bool, error) {
+func (c *sharedClientCache) get(opts Options) (*http.Client, error) {
 	key := buildClientKey(opts)
 	now := c.currentTime()
 	nowUnix := now.UnixNano()
@@ -322,7 +315,7 @@ func (c *sharedClientCache) get(opts Options) (*http.Client, bool, error) {
 			atomic.StoreInt64(&entry.lastUsed, nowUnix)
 			client := entry.client
 			c.mu.RUnlock()
-			return client, true, nil
+			return client, nil
 		}
 	}
 	c.mu.RUnlock()
@@ -337,14 +330,14 @@ func (c *sharedClientCache) get(opts Options) (*http.Client, bool, error) {
 		client := entry.client
 		c.mu.Unlock()
 		closeIdleClients(evicted)
-		return client, true, nil
+		return client, nil
 	}
 
 	client, err := c.buildEntry(opts)
 	if err != nil {
 		c.mu.Unlock()
 		closeIdleClients(evicted)
-		return nil, false, err
+		return nil, err
 	}
 
 	if c.maxEntries > 0 {
@@ -358,7 +351,7 @@ func (c *sharedClientCache) get(opts Options) (*http.Client, bool, error) {
 	}
 	c.mu.Unlock()
 	closeIdleClients(evicted)
-	return client, false, nil
+	return client, nil
 }
 
 func (c *sharedClientCache) evictExpiredLocked(now time.Time, evicted []*http.Client) []*http.Client {

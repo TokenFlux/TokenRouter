@@ -215,7 +215,7 @@ type AdminQueryRefundRequest struct {
 // NewAdminHandler retains runtime, configuration, and calendar dependencies
 // for administrator payment routes. Callers supply their access middleware and
 // usable services; custom date-range handling uses the given calendar parser.
-func NewAdminHandler(paymentService *payment.Runtime, configService *payment.ConfigService, _ *billing.Plans, calendar timezone.Calendar) *AdminHandler {
+func NewAdminHandler(paymentService *payment.Runtime, configService *payment.ConfigService, calendar timezone.Calendar) *AdminHandler {
 	return &AdminHandler{
 		paymentService: paymentService,
 		configService:  configService,

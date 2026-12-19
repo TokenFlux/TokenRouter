@@ -11,7 +11,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
-	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	routingpostgres "github.com/TokenFlux/TokenRouter/internal/routing/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/settings/preaggregation"
@@ -38,9 +37,9 @@ func provideKeyStore(client *dbent.Client, db *sql.DB, settings *preaggregation.
 	return store
 }
 
-// provideKeys constructs the key service with process cache settings and the
-// application calendar. It connects billing invalidation, live concurrency, and
-// team reads before the service starts its authentication cache lifecycle.
+// provideKeys constructs the key service with process cache settings. It
+// connects billing invalidation, live concurrency, and team reads before the
+// service starts its authentication cache lifecycle.
 func provideKeys(
 	keys *keypostgres.KeyStore,
 	users *identitypostgres.UserStore,
@@ -52,11 +51,9 @@ func provideKeys(
 	billingCache *billing.Eligibility,
 	concurrency *scheduler.ConcurrencyService,
 	teams team.TeamRepository,
-	calendar timezone.Calendar,
 ) *apikey.APIKeyService {
 	options := &apikey.Options{
-		Now:      time.Now,
-		Calendar: calendar,
+		Now: time.Now,
 		APIKeyAuth: apikey.APIKeyAuthCacheConfig{
 			L1Size:             cfg.APIKey.AuthCache.L1Size,
 			L1TTLSeconds:       cfg.APIKey.AuthCache.L1TTLSeconds,

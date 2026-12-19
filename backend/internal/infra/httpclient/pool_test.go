@@ -231,29 +231,29 @@ func TestSharedClientCache_BoundedEvictionAndIdleTTL(t *testing.T) {
 		return &http.Client{Transport: servertiming.WrapRoundTripper(base)}, nil
 	}
 
-	c1, hit, err := cache.get(Options{ProxyURL: "http://proxy-1:8080"})
+	c1, err := cache.get(Options{ProxyURL: "http://proxy-1:8080"})
 	require.NoError(t, err)
-	require.False(t, hit)
+	require.Equal(t, 1, buildCount)
 	base1 := transports["http://proxy-1:8080"]
 
 	now = now.Add(time.Minute)
-	_, hit, err = cache.get(Options{ProxyURL: "http://proxy-2:8080"})
+	_, err = cache.get(Options{ProxyURL: "http://proxy-2:8080"})
 	require.NoError(t, err)
-	require.False(t, hit)
+	require.Equal(t, 2, buildCount)
 	base2 := transports["http://proxy-2:8080"]
 
 	// Touch proxy-1 so proxy-2 becomes the least-recently-used entry.
 	now = now.Add(time.Minute)
-	c1Again, hit, err := cache.get(Options{ProxyURL: "http://proxy-1:8080"})
+	c1Again, err := cache.get(Options{ProxyURL: "http://proxy-1:8080"})
 	require.NoError(t, err)
-	require.True(t, hit)
+	require.Equal(t, 2, buildCount)
 	require.Same(t, c1, c1Again)
 
 	// Inserting proxy-3 must evict proxy-2 and close its idle connections.
 	now = now.Add(time.Minute)
-	_, hit, err = cache.get(Options{ProxyURL: "http://proxy-3:8080"})
+	_, err = cache.get(Options{ProxyURL: "http://proxy-3:8080"})
 	require.NoError(t, err)
-	require.False(t, hit)
+	require.Equal(t, 3, buildCount)
 	base3 := transports["http://proxy-3:8080"]
 	require.Len(t, cache.entries, 2)
 	require.Equal(t, int32(0), base1.closed.Load())
@@ -262,9 +262,8 @@ func TestSharedClientCache_BoundedEvictionAndIdleTTL(t *testing.T) {
 
 	// Advance past idleTTL and confirm remaining stale entries are evicted and rebuilt.
 	now = now.Add(6 * time.Minute)
-	c1Rebuilt, hit, err := cache.get(Options{ProxyURL: "http://proxy-1:8080"})
+	c1Rebuilt, err := cache.get(Options{ProxyURL: "http://proxy-1:8080"})
 	require.NoError(t, err)
-	require.False(t, hit)
 	require.NotSame(t, c1, c1Rebuilt)
 	require.Equal(t, int32(1), base1.closed.Load())
 	require.Equal(t, int32(1), base3.closed.Load())

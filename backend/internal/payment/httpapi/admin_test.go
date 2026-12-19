@@ -134,7 +134,7 @@ func TestSanitizeAdminPaymentOrderForResponseAddsCurrencyAndKeepsForkFields(t *t
 // administrator-visible recovery decision.
 func TestRefundRecoveryErrorIsVisibleToAdministrator(t *testing.T) {
 	runtime := &payment.Runtime{RefundWorkflow: payment.NewRefundWorkflow(missingRefundRecovery{}, payment.RefundRuntime{})}
-	handler := NewAdminHandler(runtime, nil, nil, timezone.NewCalendar(time.Local))
+	handler := NewAdminHandler(runtime, nil, timezone.NewCalendar(time.Local))
 	router := gin.New()
 	router.POST("/orders/:id/refund/query", handler.QueryAndFinalizeRefund)
 	recorder := httptest.NewRecorder()

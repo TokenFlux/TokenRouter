@@ -27,8 +27,8 @@ func providePaymentHTTP(runtime *payment.Runtime, cfg *payment.ConfigService, pl
 
 // providePaymentAdminHTTP binds payment administration with the shared
 // application calendar.
-func providePaymentAdminHTTP(runtime *payment.Runtime, cfg *payment.ConfigService, plans *billing.Plans, calendar timezone.Calendar) *paymenthttp.AdminHandler {
-	return paymenthttp.NewAdminHandler(runtime, cfg, plans, calendar)
+func providePaymentAdminHTTP(runtime *payment.Runtime, cfg *payment.ConfigService, calendar timezone.Calendar) *paymenthttp.AdminHandler {
+	return paymenthttp.NewAdminHandler(runtime, cfg, calendar)
 }
 
 // providePaymentWebhookHTTP binds the shared runtime for callback verification
