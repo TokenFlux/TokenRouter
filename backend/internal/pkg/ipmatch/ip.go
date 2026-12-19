@@ -21,6 +21,26 @@ import (
 // handles whitespace and a removable host:port suffix; callers choose that
 // normalization before checking restrictions.
 
+// nonPublicUnicastCIDRs lists shared, reserved, documentation, benchmark,
+// discard, broadcast, and transition prefixes that are not globally routable
+// public unicast space even though net.IP.IsPrivate does not reject them.
+var nonPublicUnicastCIDRs = mustParseCIDRs(
+	"0.0.0.0/8",
+	"100.64.0.0/10",
+	"192.0.0.0/24",
+	"192.0.2.0/24",
+	"198.18.0.0/15",
+	"198.51.100.0/24",
+	"203.0.113.0/24",
+	"240.0.0.0/4",
+	"255.255.255.255/32",
+	"100::/64",
+	"2001:db8::/32",
+	"2002::/16",
+	"64:ff9b::/96",
+	"64:ff9b:1::/48",
+)
+
 // CompiledIPRules stores parsed IP and CIDR rules. PatternCount distinguishes
 // an empty rule set from one whose input patterns were all invalid.
 type CompiledIPRules struct {
@@ -148,9 +168,52 @@ func NormalizeIP(ip string) string {
 	return ip
 }
 
-// IsNonPublic reports whether ip is loopback, private, link-local, or
-// unspecified. Other reserved ranges and nil addresses return false under these
-// net.IP predicates, so this is a limited classification.
+// IsPublicUnicast reports whether ip is a valid, globally routable public
+// unicast address. IPv4-mapped IPv6 addresses are unmapped via To4 before
+// checking. Nil or malformed slices, private, loopback, link-local, multicast,
+// unspecified, broadcast, CGNAT, documentation, benchmarking, discard,
+// transition (6to4/NAT64), and reserved ranges return false.
+func IsPublicUnicast(ip net.IP) bool {
+	if len(ip) != net.IPv4len && len(ip) != net.IPv6len {
+		return false
+	}
+	if v4 := ip.To4(); v4 != nil {
+		ip = v4
+	}
+	if !ip.IsGlobalUnicast() ||
+		ip.IsPrivate() ||
+		ip.IsLoopback() ||
+		ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() ||
+		ip.IsInterfaceLocalMulticast() ||
+		ip.IsMulticast() ||
+		ip.IsUnspecified() {
+		return false
+	}
+	for _, cidr := range nonPublicUnicastCIDRs {
+		if cidr.Contains(ip) {
+			return false
+		}
+	}
+	return true
+}
+
+// IsNonPublic reports whether ip is nil, invalid, or outside the public unicast
+// address space defined by IsPublicUnicast.
 func IsNonPublic(ip net.IP) bool {
-	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()
+	return !IsPublicUnicast(ip)
+}
+
+// mustParseCIDRs parses fixed package CIDR literals at initialization and
+// panics if any literal is malformed.
+func mustParseCIDRs(patterns ...string) []*net.IPNet {
+	out := make([]*net.IPNet, 0, len(patterns))
+	for _, pattern := range patterns {
+		_, cidr, err := net.ParseCIDR(pattern)
+		if err != nil {
+			panic("invalid ipmatch CIDR literal " + pattern + ": " + err.Error())
+		}
+		out = append(out, cidr)
+	}
+	return out
 }
