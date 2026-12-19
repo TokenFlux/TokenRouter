@@ -28,10 +28,9 @@ export interface PluginBuildOptions {
 export function tokenrouterPlugin(options: PluginBuildOptions): UserConfig {
   return {
     define: {
-      'process.env.NODE_ENV': '"production"',
       __TR_PLUGIN_DEV_ID__: JSON.stringify(options.pluginId),
     },
-    plugins: [mockSdk()],
+    plugins: [mockSdk(), productionEnv()],
     css: { postcss: { plugins: [scopeSelectors(options.pluginId)] } },
     build: {
       outDir: options.outDir ?? '../dist/frontend',
@@ -53,6 +52,24 @@ export function tokenrouterPlugin(options: PluginBuildOptions): UserConfig {
           },
         },
       },
+    },
+  }
+}
+
+/** productionEnv injects NODE_ENV=production only for build commands so dev
+ * servers retain Vue runtime development warnings and checks.
+ */
+function productionEnv(): Plugin {
+  return {
+    name: 'tokenrouter-production-env',
+    apply: 'build',
+    /** config adds the production NODE_ENV define for bundled IIFE output. */
+    config() {
+      return {
+        define: {
+          'process.env.NODE_ENV': '"production"',
+        },
+      }
     },
   }
 }

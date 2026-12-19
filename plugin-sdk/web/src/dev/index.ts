@@ -20,15 +20,16 @@ import type {
 } from '../types.js'
 
 // index.ts mounts plugin pages in a local mock host during Vite development.
-// It provides account context, navigation, language selection, and a small
-// in-memory check-in response fixture. Production bundles externalize the SDK
-// and therefore never contain this mount path or its simulated business state.
+// It provides account context, navigation, and language selection without
+// bundling plugin-specific fixtures. Production bundles externalize the SDK and
+// therefore never contain this mount path.
 //
 // One app owns the registered definition and current page selection. Request
-// fixtures are explicitly replaceable by authors, and unknown endpoints fail
-// rather than producing a fabricated successful response. Page components use
-// the same injected HostApi shape as production, keeping their integration
-// independent of the mock's native-element component implementations.
+// fixtures are explicitly supplied by authors via configureMock, and
+// unconfigured endpoints fail with HostRequestError (501 MOCK_NOT_CONFIGURED)
+// rather than producing fabricated responses. Page components use the same
+// injected HostApi shape as production, keeping their integration independent of
+// the mock's native-element component implementations.
 
 export * from '../types.js'
 export * from './components.js'
@@ -49,8 +50,6 @@ const locale = ref('en')
 const theme = ref<'light' | 'dark'>('light')
 const route = ref<HostRoute>({ pageId: 'home', path: '', query: {} })
 const notification = ref('')
-const balance = ref(1)
-let checkedIn = false
 let requestHandler: MockRequestHandler = defaultRequest
 let mounted = false
 
@@ -59,40 +58,24 @@ export function configureMock(handler: MockRequestHandler): void {
   requestHandler = handler
 }
 
-/** defaultRequest implements only the example's explicit local check-in fixtures.
- * Unknown routes return an error. All state is confined to this development
- * page, so successful responses cannot be mistaken for a persisted host operation.
+/** defaultRequest rejects unconfigured development endpoints with a structured
+ * HostRequestError so plugin authors provide explicit fixtures via configureMock.
  */
-async function defaultRequest(method: string, path: string): Promise<unknown> {
-  if (method === 'GET' && path === '/status')
-    return { checked_in: checkedIn, reward: '0.1', notice: '' }
-  if (method === 'POST' && path === '/checkin') {
-    if (checkedIn) throw new HostRequestError('Already checked in', 409, 'ALREADY_CHECKED_IN')
-    checkedIn = true
-    balance.value += 0.1
-    return { reward: '0.1' }
-  }
-  if (method === 'GET' && path === '/admin/history') {
-    return {
-      rows: checkedIn
-        ? [
-            {
-              user_id: 1,
-              day: new Date().toISOString().slice(0, 10),
-              amount: '0.1',
-              completed: true,
-              at: Math.floor(Date.now() / 1000),
-            },
-          ]
-        : [],
-      next_cursor: '',
-    }
-  }
+async function defaultRequest(): Promise<unknown> {
   throw new HostRequestError(
     'Configure a mock response for this endpoint',
     501,
     'MOCK_NOT_CONFIGURED',
   )
+}
+
+/** throwIfAborted converts an aborted caller signal into the same
+ * HostRequestError code produced by the production plugin host.
+ */
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new HostRequestError('Request canceled', 0, 'ERR_CANCELED')
+  }
 }
 
 /** createHost creates a mock that satisfies the production frontend contract. */
@@ -105,20 +88,29 @@ function createHost(): HostApi {
     locale: readonly(locale),
     theme: readonly(theme),
     route: readonly(route),
-    site: {
+    site: Object.freeze({
       name: 'TokenRouter',
       balanceUnitName: 'USD',
       balanceUnitSymbol: '$',
       timezone: 'UTC',
-    },
+    }),
     /** request invokes the selected local fixture while honoring caller cancellation.
-     * Cancellation is checked before dispatch and before returning its result.
-     * It does not undo fixture state already changed by a dispatched request.
+     * Cancellation throws HostRequestError with code ERR_CANCELED to match the
+     * production host runtime, checked before dispatch, on rejection, and before
+     * returning. It does not undo fixture state already changed by a dispatched call.
      */
     async request<T>(method: string, path: string, options?: RequestOptions): Promise<T> {
-      options?.signal?.throwIfAborted()
-      const result = await requestHandler(method, path, options)
-      options?.signal?.throwIfAborted()
+      throwIfAborted(options?.signal)
+      let result: unknown
+      try {
+        result = await requestHandler(method, path, options)
+      } catch (error) {
+        if (options?.signal?.aborted) {
+          throw new HostRequestError('Request canceled', 0, 'ERR_CANCELED')
+        }
+        throw error
+      }
+      throwIfAborted(options?.signal)
       return result as T
     },
     /** navigate selects a registered mock page using its local page identifier.
@@ -128,9 +120,9 @@ function createHost(): HostApi {
     navigate(path: string, query = {}) {
       route.value = { pageId: path || 'home', path, query }
     },
-    /** refreshAccount resolves after fixture requests have updated the shared balance.
-     * The mock has no remote account service to reload. Production implementations
-     * replace this behavior with the authenticated host account refresh operation.
+    /** refreshAccount is a no-op in the standalone mock host because there is no
+     * remote account service to reload. Production replaces this with the
+     * authenticated host account refresh operation.
      */
     async refreshAccount() {},
     toast: {
@@ -204,7 +196,10 @@ export function definePlugin(definition: PluginDefinition): void {
                     locale.value = (event.target as HTMLSelectElement).value
                   },
                 },
-                [h('option', { value: 'en' }, 'English'), h('option', { value: 'zh' }, '中文')],
+                [
+                  h('option', { value: 'en' }, 'English'),
+                  h('option', { value: 'zh-Hans' }, '中文'),
+                ],
               ),
               h(
                 'button',
@@ -216,7 +211,6 @@ export function definePlugin(definition: PluginDefinition): void {
                 },
                 theme.value === 'light' ? 'Dark theme' : 'Light theme',
               ),
-              h('span', `$${balance.value.toFixed(2)}`),
             ]),
             h(
               'main',
@@ -251,8 +245,11 @@ export function useMessages(messages: Messages): Translator {
   const host = useHost()
   return (key, params = {}) => {
     const tag = host.locale.value
-    const text = (messages[tag] ?? messages[tag.split('-')[0]!] ?? messages.en ?? {})[key] ?? key
-    return text.replace(/\{([^{}]+)\}/g, (match, name: string) => String(params[name] ?? match))
+    const dictionary = messages[tag] ?? messages[tag.split('-')[0] ?? 'en'] ?? messages.en ?? {}
+    const text = Object.prototype.hasOwnProperty.call(dictionary, key) ? dictionary[key]! : key
+    return text.replace(/\{(\w+)\}/g, (match, name: string) =>
+      Object.prototype.hasOwnProperty.call(params, name) ? String(params[name]) : match,
+    )
   }
 }
 

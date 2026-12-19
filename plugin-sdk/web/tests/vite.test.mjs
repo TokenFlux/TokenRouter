@@ -122,6 +122,7 @@ test('shares the development mock between root and dev imports in an installed p
     assert.equal(imports[0], imports[1])
     assert.match(imports[0], /\/dist\/dev\/index\.js$/)
     assert.doesNotMatch(imports[0], /\.vite\/deps/)
+    assert.notEqual(server.config.define?.['process.env.NODE_ENV'], '"production"')
   } finally {
     // Stop dependency scanning and file watchers before removing this installed
     // consumer tree, including when Vite transformation or an assertion fails.
@@ -168,6 +169,27 @@ test('builds Vue SFC consumers with generated SDK declarations', async () => {
   } finally {
     // Keep emitted consumer assets outside the repository and remove only this
     // test's directory after success or failure, leaving source fixtures untouched.
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+// Production builds must inject NODE_ENV=production while the base preset config
+// leaves it unset so Vite development servers preserve runtime warnings.
+test('injects NODE_ENV=production only during build', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'trplugin-env-'))
+  try {
+    const preset = tokenrouterPlugin({
+      pluginId: 'test.env',
+      entry: path.join(root, 'entry.ts'),
+      outDir: path.join(root, 'dist'),
+    })
+    assert.equal(preset.define?.['process.env.NODE_ENV'], undefined)
+    await writeFile(path.join(root, 'entry.ts'), `console.log(process.env.NODE_ENV)`)
+    await build(mergeConfig(preset, { root, configFile: false, logLevel: 'silent' }))
+    const script = await readFile(path.join(root, 'dist/index.js'), 'utf8')
+    assert.match(script, /["'`]production["'`]/)
+    assert.doesNotMatch(script, /process\.env\.NODE_ENV/)
+  } finally {
     await rm(root, { recursive: true, force: true })
   }
 })
