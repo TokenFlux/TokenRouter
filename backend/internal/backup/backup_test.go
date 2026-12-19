@@ -85,6 +85,8 @@ type backupRecordArchive struct {
 	events *[]string
 }
 
+type backupTestSettingStub struct{}
+
 // TestBackupInitialRecord advances the fixture clock across midnight for both
 // backup entry paths. It checks initial metadata, the asynchronous response copy,
 // and exact setting-read, clock-sample, record-save, and archive event ordering.
@@ -265,6 +267,12 @@ func AccessLoadRecords(s *BackupService, c context.Context) ([]BackupRecord, err
 // compatibility separately from public getter redaction.
 func AccessLoadS3(s *BackupService, c context.Context) (*BackupS3Config, error) {
 	return s.loadS3Config(c)
+}
+
+// AccessLoadStorage exposes the unified configuration reader, including its
+// decrypted S3 secret, for external assertions.
+func AccessLoadStorage(s *BackupService, c context.Context) (*BackupStorageConfig, error) {
+	return s.loadStorageConfig(c)
 }
 
 // AccessRecover runs stale-record recovery synchronously for external fixtures.
@@ -720,6 +728,26 @@ func extractParenBody(s string) (string, bool) {
 	}
 	return "", false
 }
+
+// TestBackupService_CompleteRestoreResetsCachedS3Store verifies completeRestore
+// clears the cached remote store and config pointers before returning.
+func TestBackupService_CompleteRestoreResetsCachedS3Store(t *testing.T) {
+	svc := &BackupService{
+		settingRepo: &backupTestSettingStub{},
+		now:         time.Now,
+		log:         func(string, string, ...any) {},
+		bgCtx:       context.Background(),
+		s3Cfg:       &BackupS3Config{Bucket: "before-restore"},
+	}
+	svc.completeRestore(&BackupRecord{ID: "deadbeef", RestoreStatus: "running"})
+	svc.storeMu.Lock()
+	defer svc.storeMu.Unlock()
+	require.Nil(t, svc.store)
+	require.Nil(t, svc.s3Cfg)
+}
+
+func (backupTestSettingStub) GetValue(context.Context, string) (string, error) { return "", nil }
+func (backupTestSettingStub) Set(context.Context, string, string) error        { return nil }
 
 // matchesAnyBackupPattern reports whether table matches any pg_dump glob pattern in patterns.
 func matchesAnyBackupPattern(patterns []string, table string) (bool, error) {

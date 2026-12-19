@@ -536,14 +536,13 @@ func (s *BackupService) GetStorageConfig(ctx context.Context) (*BackupStorageCon
 	return cfg, nil
 }
 
-// UpdateStorageConfig saves a local or S3 destination and returns its public
-// settings with the secret cleared. Empty types select local; unrecognized types
-// fail validation. S3 updates prepare encrypted credentials and require the three
-// connection fields, while selecting local retains stored remote configuration.
+// UpdateStorageConfig saves a local or S3 destination to backup_storage_config
+// and returns its public settings with the secret cleared. Empty types select
+// local; unrecognized types fail validation. S3 updates prepare encrypted
+// credentials and require the three connection fields, while selecting local
+// retains stored remote configuration.
 //
-// The unified setting is saved before the legacy S3 setting. A legacy-write error
-// therefore returns after the unified change has persisted and before cache reset.
-// On full success the remote cache is invalidated for subsequent store lookup;
+// On success the remote cache is invalidated for subsequent store lookup;
 // already captured stores remain available to their ongoing operations.
 func (s *BackupService) UpdateStorageConfig(ctx context.Context, cfg BackupStorageConfig) (*BackupStorageConfig, error) {
 	normalizedType := normalizeBackupStorageType(cfg.Type)
@@ -572,26 +571,12 @@ func (s *BackupService) UpdateStorageConfig(ctx context.Context, cfg BackupStora
 	if err != nil {
 		return nil, fmt.Errorf("marshal storage config: %w", err)
 	}
-	// Persist the unified destination first because subsequent backup lookup reads
-	// it before legacy settings; a later legacy-write failure leaves this primary change in place.
 	if err := s.settingRepo.Set(ctx, settingKeyBackupStorageConfig, string(data)); err != nil {
 		return nil, fmt.Errorf("save storage config: %w", err)
 	}
 
-	if cfg.Type == BackupStorageTypeS3 {
-		// Mirror remote settings for legacy readers after the unified write. If
-		// this write fails, return the error before invalidating the currently cached store.
-		s3Data, err := json.Marshal(cfg.S3)
-		if err != nil {
-			return nil, fmt.Errorf("marshal s3 config: %w", err)
-		}
-		if err := s.settingRepo.Set(ctx, settingKeyBackupS3Config, string(s3Data)); err != nil {
-			return nil, fmt.Errorf("save s3 config: %w", err)
-		}
-	}
-
-	// Discard the cached pair only after required settings writes finish, so the
-	// next remote lookup reconstructs it while already captured worker stores remain usable.
+	// Discard the cached pair after the settings write finishes, so the next
+	// remote lookup reconstructs it while already captured worker stores remain usable.
 	s.resetCachedS3Store()
 
 	cfg.S3.SecretAccessKey = ""
@@ -599,13 +584,12 @@ func (s *BackupService) UpdateStorageConfig(ctx context.Context, cfg BackupStora
 }
 
 // TestStorageConnection probes the selected destination using its supplied
-// settings. Empty or unrecognized normalized types probe the injected local store;
-// S3 delegates to its bucket-access test and can reuse a saved omitted secret.
+// settings. Empty types normalize to local and unrecognized types fail
+// validation; S3 delegates to its bucket-access test and can reuse a saved
+// omitted secret.
 func (s *BackupService) TestStorageConnection(ctx context.Context, cfg BackupStorageConfig) error {
-	// Unknown labels normalize to empty and reach the local probe here. UpdateStorageConfig
-	// rejects that same result, so probe success does not establish update eligibility.
 	switch normalizeBackupStorageType(cfg.Type) {
-	case BackupStorageTypeLocal, "":
+	case BackupStorageTypeLocal:
 		return s.localStore.HeadBucket(ctx)
 	case BackupStorageTypeS3:
 		return s.TestS3Connection(ctx, cfg.S3)
@@ -642,45 +626,29 @@ func (s *BackupService) UpdateContentConfig(ctx context.Context, cfg BackupConte
 	return &normalized, nil
 }
 
-// GetS3Config returns remote settings for the legacy API with the secret cleared
-// and upload mode normalized. It first reads the legacy setting; a present malformed
-// value returns its configuration error, while an absent value permits unified
-// storage settings to supply a configured remote destination.
-//
-// Errors from that secondary storage lookup are suppressed. When neither lookup
-// supplies settings, the result contains the default spooled upload mode. A present
-// legacy object, even if incomplete, takes precedence over unified settings, so
-// public reads can differ from the destination used by a subsequent backup.
+// GetS3Config returns remote settings from unified storage configuration with
+// the secret cleared and upload mode normalized. When unified settings omit S3
+// values, loadStorageConfig falls back to the legacy backup_s3_config key.
 func (s *BackupService) GetS3Config(ctx context.Context) (*BackupS3Config, error) {
-	cfg, err := s.loadS3Config(ctx)
+	storageCfg, err := s.loadStorageConfig(ctx)
 	if err != nil {
 		return nil, err
 	}
-	// With no legacy object, try configured unified settings. Secondary read or
-	// decode failure is suppressed so this public legacy lookup can still return default settings.
-	if cfg == nil {
-		if storageCfg, err := s.loadStorageConfig(ctx); err == nil && storageCfg != nil && storageCfg.S3.IsConfigured() {
-			cfg = &storageCfg.S3
-		}
-	}
-	if cfg == nil {
-		return &BackupS3Config{UploadMode: BackupS3UploadModeSpooledPut}, nil
+	cfg := BackupS3Config{UploadMode: BackupS3UploadModeSpooledPut}
+	if storageCfg != nil && backupS3ConfigHasValue(storageCfg.S3) {
+		cfg = storageCfg.S3
 	}
 
 	cfg.UploadMode = NormalizeBackupS3UploadMode(cfg.UploadMode)
 	cfg.SecretAccessKey = ""
-	return cfg, nil
+	return &cfg, nil
 }
 
-// UpdateS3Config saves prepared remote settings through the legacy API and returns
-// them with the secret cleared. Omitted secrets reuse stored credential text;
-// new secrets require a persistent encryption key before the legacy write.
-//
-// After that required write, the method tries to mirror S3 settings into the
-// loaded unified configuration while retaining its selected storage type. Loading,
-// encoding, or saving that mirror can fail without failing the method. Remote
-// cache invalidation still follows, so a successful legacy response does not prove
-// that both persisted settings contain the same remote configuration.
+// UpdateS3Config saves prepared remote settings into the unified
+// backup_storage_config key while retaining its selected storage type, and
+// returns them with the secret cleared. Omitted secrets reuse stored credential
+// text; new secrets require a persistent encryption key. It no longer dual-writes
+// the legacy backup_s3_config key.
 func (s *BackupService) UpdateS3Config(ctx context.Context, cfg BackupS3Config) (*BackupS3Config, error) {
 	prepared, err := s.prepareS3ConfigForSave(ctx, cfg)
 	if err != nil {
@@ -688,27 +656,24 @@ func (s *BackupService) UpdateS3Config(ctx context.Context, cfg BackupS3Config) 
 	}
 	cfg = *prepared
 
-	data, err := json.Marshal(cfg)
+	storageCfg, err := s.loadStorageConfig(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("marshal s3 config: %w", err)
+		return nil, err
 	}
-	if err := s.settingRepo.Set(ctx, settingKeyBackupS3Config, string(data)); err != nil {
-		return nil, fmt.Errorf("save s3 config: %w", err)
+	if storageCfg == nil {
+		storageCfg = &BackupStorageConfig{Type: BackupStorageTypeLocal}
+	}
+	storageCfg.LocalPath = s.localPath
+	storageCfg.S3 = cfg
+
+	data, err := json.Marshal(storageCfg)
+	if err != nil {
+		return nil, fmt.Errorf("marshal storage config: %w", err)
+	}
+	if err := s.settingRepo.Set(ctx, settingKeyBackupStorageConfig, string(data)); err != nil {
+		return nil, fmt.Errorf("save storage config: %w", err)
 	}
 
-	// The legacy save already succeeded. Try mirroring into unified settings
-	// while retaining its selected destination; secondary loading or saving can
-	// fail without failing this method.
-	storageCfg, _ := s.loadStorageConfig(ctx)
-	if storageCfg != nil {
-		storageCfg.S3 = cfg
-		if storageData, err := json.Marshal(storageCfg); err == nil {
-			_ = s.settingRepo.Set(ctx, settingKeyBackupStorageConfig, string(storageData))
-		}
-	}
-
-	// Invalidate after the required legacy save even if its unified mirror failed;
-	// the next lookup reloads whichever configuration source it uses for the destination.
 	s.resetCachedS3Store()
 
 	cfg.SecretAccessKey = ""
@@ -716,16 +681,13 @@ func (s *BackupService) UpdateS3Config(ctx context.Context, cfg BackupS3Config) 
 }
 
 // TestS3Connection constructs a temporary remote store and probes bucket access.
-// An omitted secret reuses the legacy saved value when readable; incomplete
-// credentials fail before construction. Bucket-access success does not establish
-// archive upload permission.
+// An omitted secret reuses the saved value from unified storage configuration
+// (which includes legacy backup_s3_config fallback); incomplete credentials
+// fail before construction.
 func (s *BackupService) TestS3Connection(ctx context.Context, cfg BackupS3Config) error {
-	// Omitted secrets reuse legacy credentials when readable; read or decode
-	// failure leaves the omission intact and the required-field check then reports incomplete configuration.
 	if cfg.SecretAccessKey == "" {
-		old, _ := s.loadS3Config(ctx)
-		if old != nil {
-			cfg.SecretAccessKey = old.SecretAccessKey
+		if storageCfg, err := s.loadStorageConfig(ctx); err == nil && storageCfg != nil {
+			cfg.SecretAccessKey = storageCfg.S3.SecretAccessKey
 		}
 	}
 
@@ -1361,9 +1323,15 @@ func (s *BackupService) executeRestore(record *BackupRecord, objectStore BackupO
 }
 
 // completeRestore marks the record's restoration completed, clears its restore
-// diagnostic, and timestamps that outcome. Final persistence uses the separate
-// service finalization budget; failure is logged after restoration returns success.
+// diagnostic, timestamps that outcome, and invalidates the cached S3 store
+// because the restored database may contain updated backup settings. Final
+// persistence uses the separate service finalization budget; failure is logged
+// after restoration returns success.
 func (s *BackupService) completeRestore(record *BackupRecord) {
+	// Invalidate the cached remote store before metadata finalization so even a
+	// final-record save failure cannot leave subsequent backups pointing at a
+	// pre-restore S3 bucket or credentials.
+	s.resetCachedS3Store()
 	record.RestoreStatus = "completed"
 	record.RestoreError = ""
 	record.RestoredAt = s.now().Format(time.RFC3339)
@@ -1415,8 +1383,8 @@ func (s *BackupService) GetBackupRecord(ctx context.Context, backupID string) (*
 // Deletion attempts every deduplicated key. Any object error keeps the metadata
 // available for retry even if other objects were removed. If all object deletions
 // succeed but the final settings write fails, the old metadata can remain after
-// its artifacts are gone. RestoreStatus does not participate in the running-backup
-// check, so callers coordinate deletion against an active restoration separately.
+// its artifacts are gone. An active restoration (RestoreStatus == "running") is
+// likewise rejected with ErrRestoreInProgress before object deletion.
 func (s *BackupService) DeleteBackup(ctx context.Context, backupID string) error {
 	s.recordsMu.Lock()
 	defer s.recordsMu.Unlock()
@@ -1442,6 +1410,11 @@ func (s *BackupService) DeleteBackup(ctx context.Context, backupID string) error
 		// An active upload can still use recorded objects; rejecting deletion keeps
 		// its current or future archive segments available until backup production ends.
 		return ErrBackupInProgress
+	}
+	if found.RestoreStatus == "running" {
+		// An active restoration is reading this archive; rejecting deletion keeps
+		// its objects intact until restoration ends.
+		return ErrRestoreInProgress
 	}
 
 	// Delete objects before persisting the filtered list. If any deletion fails,

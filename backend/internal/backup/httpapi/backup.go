@@ -301,7 +301,7 @@ func (h *BackupHandler) GetDownloadURL(c *gin.Context) {
 		response.ErrorFrom(c, err)
 		return
 	}
-	if len(record.Parts) == 0 && (record.StorageType == backup.BackupStorageTypeLocal || (record.StorageType == "" && record.S3Key == "")) {
+	if len(record.Parts) == 0 && backup.RecordEffectiveStorageType(record) == backup.BackupStorageTypeLocal {
 		// A local file needs the protected application stream endpoint instead of an
 		// object-store presigner, including legacy single-file records with no remote key or storage type.
 		response.Success(c, gin.H{"url": fmt.Sprintf("/api/v1/admin/backups/%s/download", backupID)})
