@@ -37,7 +37,7 @@ func TestResolveMappedModelPreservesMatchOrder(t *testing.T) {
 		matched   bool              // expected mapping match flag
 	}{
 		{name: "原始精确值优先", mapping: map[string]string{" model ": "raw", "model": "trimmed", "*": "wildcard"}, requested: " model ", want: "raw", matched: true},
-		{name: "原始通配符优先", mapping: map[string]string{"model": "trimmed", "*": "wildcard"}, requested: " model ", want: "wildcard", matched: true},
+		{name: "去空白精确值优先于通配符", mapping: map[string]string{"model": "trimmed", "*": "wildcard"}, requested: " model ", want: "trimmed", matched: true},
 		{name: "去空白后匹配", mapping: map[string]string{"model": "trimmed"}, requested: " model ", want: "trimmed", matched: true},
 		{name: "未命中保留输入", mapping: map[string]string{"other": "target"}, requested: " model ", want: " model "},
 		{name: "映射执行一次", mapping: map[string]string{"first": "second", "second": "third"}, requested: "first", want: "second", matched: true},

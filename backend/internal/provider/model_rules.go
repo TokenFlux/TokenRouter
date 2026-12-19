@@ -1,13 +1,13 @@
 package provider
 
 import (
-	"maps"
 	"slices"
 	"sort"
 	"strings"
 	"unicode"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
 )
 
 // model_rules.go prepares indexed provider model rules for repeated mapping,
@@ -26,14 +26,10 @@ import (
 // Returned maps and candidate slices are copied so editing a query result does
 // not change the prepared mapping or candidate names.
 
-// compiledModelMapping indexes one source-to-target alias map into exact
-// lookups and specificity-ordered terminal wildcard patterns.
-type compiledModelMapping struct {
-	// exact and patterns share case-sensitive source keys. resolve checks exact
-	// keys first, then patterns ordered by descending length and lexical ties.
-	exact    map[string]string // captured one-hop mapping targets
-	patterns []string          // sorted terminal wildcard sources
-}
+// compiledModelMapping aliases the shared indexed matcher in routing/modelmap
+// so prepared provider lookups share exact-first, longest-wildcard precedence
+// with ResolveMappedModel.
+type compiledModelMapping = modelmap.Compiled
 
 // ModelRulesSnapshot holds captured model configuration and matching indexes
 // together with the provider and eligibility callbacks used by a query.
@@ -80,12 +76,12 @@ func PrepareModelRules(record *Record, defaults ModelMappingDefaults, rules Mode
 		return result
 	}
 	mapping := ResolveModelMapping(record, defaults)
-	result.base = compileModelMapping(mapping)
+	result.base = modelmap.Compile(mapping)
 	result.effortMapping = ResolveEffortModelMapping(record)
 	if grouped := groupEffortMappingByEffort(result.effortMapping); len(grouped) > 0 {
 		result.byEffort = make(map[string]compiledModelMapping, len(grouped))
 		for effort, subset := range grouped {
-			result.byEffort[effort] = compileModelMapping(subset)
+			result.byEffort[effort] = modelmap.Compile(subset)
 		}
 	}
 	var platformModels []string
@@ -110,65 +106,10 @@ func PrepareModelRules(record *Record, defaults ModelMappingDefaults, rules Mode
 	return result
 }
 
-// compileModelMapping captures one alias map and builds its specificity-ordered
-// terminal wildcard list so repeated matches avoid re-scanning the source map.
-func compileModelMapping(mapping map[string]string) compiledModelMapping {
-	compiled := compiledModelMapping{exact: mapping}
-	for pattern := range mapping {
-		if strings.HasSuffix(pattern, "*") {
-			compiled.patterns = append(compiled.patterns, pattern)
-		}
-	}
-	// Match the per-call modelmap ordering: longer terminal patterns win, and
-	// lexical ties keep selection independent of the source map's iteration order.
-	sort.Slice(compiled.patterns, func(i, j int) bool {
-		left, right := compiled.patterns[i], compiled.patterns[j]
-		if len(left) != len(right) {
-			return len(left) > len(right)
-		}
-		return left < right
-	})
-	return compiled
-}
-
-// resolveRawOrTrimmed runs exact and terminal-wildcard matching on the raw
-// model spelling before retrying the trimmed spelling.
-func (c compiledModelMapping) resolveRawOrTrimmed(model string) (string, bool) {
-	if mapped, found := c.resolve(model); found {
-		return mapped, true
-	}
-	// Retry trimming only after raw exact and wildcard checks miss. This retains
-	// the supplied spelling's precedence when whitespace affects a configured key.
-	if trimmed := strings.TrimSpace(model); trimmed != model {
-		if mapped, found := c.resolve(trimmed); found {
-			return mapped, true
-		}
-	}
-	return model, false
-}
-
-// resolve checks a raw model against exact keys and ordered terminal wildcards.
-// Empty input returns false even with an empty key; stored targets are returned
-// unchanged with true, including empty targets.
-func (c compiledModelMapping) resolve(model string) (string, bool) {
-	if model == "" || len(c.exact) == 0 {
-		return "", false
-	}
-	if mapped, found := c.exact[model]; found {
-		return mapped, true
-	}
-	for _, pattern := range c.patterns {
-		if strings.HasPrefix(model, strings.TrimSuffix(pattern, "*")) {
-			return c.exact[pattern], true
-		}
-	}
-	return model, false
-}
-
 // Mapping returns a caller-owned copy of the captured ordinary string mapping.
 // A nonnil snapshot is required. Nil mappings remain nil, and changes to the
 // returned map do not change subsequent snapshot matches.
-func (s *ModelRulesSnapshot) Mapping() map[string]string { return maps.Clone(s.base.exact) }
+func (s *ModelRulesSnapshot) Mapping() map[string]string { return s.base.Mapping() }
 
 // EffortMapping returns a caller-owned deep copy of the captured effort-scoped
 // model overrides. Nil or empty effort configuration returns nil.
@@ -179,7 +120,7 @@ func (s *ModelRulesSnapshot) EffortMapping() EffortModelMapping {
 // RoutingSnapshot constructs a detached ModelRoutingSnapshot combining this
 // snapshot's captured ordinary and effort-scoped mappings.
 func (s *ModelRulesSnapshot) RoutingSnapshot() ModelRoutingSnapshot {
-	return NewModelRoutingSnapshotWithEffort(s.base.exact, s.effortMapping)
+	return NewModelRoutingSnapshotWithEffort(s.base.Mapping(), s.effortMapping)
 }
 
 // ConfiguredModels returns a copied slice of sorted configured candidate names.
@@ -204,12 +145,12 @@ func (s *ModelRulesSnapshot) ResolveMappedModel(model string) (string, bool) {
 func (s *ModelRulesSnapshot) ResolveMappedModelForEffort(model, effort string) (string, bool, bool) {
 	if normalized := protocol.NormalizeReasoningEffort(effort); normalized != "" && len(s.byEffort) > 0 {
 		if compiled, ok := s.byEffort[normalized]; ok {
-			if mapped, found := compiled.resolveRawOrTrimmed(model); found {
+			if mapped, found := compiled.ResolveTrimmedFallback(model); found {
 				return mapped, true, true
 			}
 		}
 	}
-	mapped, found := s.base.resolveRawOrTrimmed(model)
+	mapped, found := s.base.ResolveTrimmedFallback(model)
 	return mapped, found, false
 }
 
@@ -241,7 +182,7 @@ func (s *ModelRulesSnapshot) MatchedEfforts(model string) []string {
 		if !ok {
 			continue
 		}
-		if _, found := compiled.resolveRawOrTrimmed(model); found {
+		if _, found := compiled.ResolveTrimmedFallback(model); found {
 			matched = append(matched, effort)
 		}
 	}

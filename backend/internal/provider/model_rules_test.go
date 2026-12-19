@@ -116,3 +116,23 @@ func TestPreparedModelRulesEffortMapping(t *testing.T) {
 	require.Equal(t, record.GetConfiguredRequestModels(ModelMappingDefaults{}), snapshot.ConfiguredModels())
 	require.ElementsMatch(t, []string{"claude-opus-5-5", "claude-opus-5-5-high", "claude-opus-5-5-low"}, snapshot.ConfiguredModels())
 }
+
+// TestPreparedModelRules_ExactBeatsUntrimmedWildcard verifies that both
+// ResolveMappedModel and ModelRulesSnapshot prefer a trimmed exact key over a
+// leading-space wildcard.
+func TestPreparedModelRules_ExactBeatsUntrimmedWildcard(t *testing.T) {
+	mapping := map[string]string{" *": "wild", "gpt-4": "exact"}
+	record := &Record{
+		Platform: PlatformOpenAI,
+		Credentials: map[string]any{
+			"model_mapping": map[string]any{" *": "wild", "gpt-4": "exact"},
+		},
+	}
+	snapshot := PrepareModelRules(record, ModelMappingDefaults{}, ModelPlatformRules{})
+	got, ok := ResolveMappedModel(mapping, " gpt-4")
+	require.True(t, ok)
+	require.Equal(t, "exact", got)
+	sgot, sok := snapshot.ResolveMappedModel(" gpt-4")
+	require.Equal(t, ok, sok)
+	require.Equal(t, got, sgot)
+}

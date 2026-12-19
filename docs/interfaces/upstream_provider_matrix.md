@@ -99,7 +99,7 @@ API Key 上游用量查询摘要（详情见 [API Key 上游用量查询](upstre
 
 补充规则：
 
-- 白名单为空时使用平台与认证类型默认目录；`*` 仍受认证、协议与端点硬能力约束。未关联分组的提供商不参与调度。
+- `model_whitelist` 缺失或为空时默认放行任意模型（`*`），仍受认证、协议与端点硬能力约束（见[目录解析](model_catalog_and_marketplace.md#model_catalog_resolution)）。未关联分组的提供商不参与调度。
 - 混合分组无需 `mixed_scheduling` 开关，但同一会话内的签名、上游响应 ID 与 WS 状态不可跨提供商复用。
 
 ## 已移除的接入方式

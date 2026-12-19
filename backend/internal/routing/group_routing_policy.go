@@ -9,6 +9,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
 )
 
 // group_routing_policy.go prepares group policy views and resolves model
@@ -18,8 +19,9 @@ import (
 // protocols, fallback routes, and enabled custom-list candidates before
 // requestable catalog and billing metadata consumers use them.
 //
-// Model mapping selects one configured target, with exact case-insensitive
-// names preceding sorted trailing-wildcard sources. Allowlist checks use the
+// Model mapping selects one configured target via modelmap.ResolveFold, with
+// exact case-insensitive names preceding the longest matching trailing-wildcard
+// prefix (breaking ties lexically). Allowlist checks use the
 // selected request stage and the shared price-name normalization, while an
 // upstream-stage restriction is deferred until each provider supplies its final
 // model. Malformed saved policy JSON produces an enabled empty allowlist
@@ -210,31 +212,15 @@ func (p *GroupPolicyView) RestrictionSource() string {
 
 // ResolveModel applies one group mapping and returns its configured target
 // verbatim. A nil view or unmatched name retains the input, and exact
-// case-insensitive matches are tested before wildcard prefixes.
-//
-// Mapping sources are sorted case-insensitively with their original spelling as
-// a tie breaker. The first matching prefix in that order wins, rather than a
-// longest-prefix rule. Targets are returned directly, so chained mappings
-// require another deliberate caller action and are not expanded by this method.
+// case-insensitive matches precede the longest matching trailing-wildcard
+// prefix (resolved in a single deterministic pass via modelmap.ResolveFold).
+// Targets are returned directly without chaining.
 func (p *GroupPolicyView) ResolveModel(model string) string {
 	if p == nil {
 		return model
 	}
-	rules := p.ModelMapping
-	for _, source := range sortedModelMappingSources(rules) {
-		if strings.EqualFold(source, model) {
-			return rules[source]
-		}
-	}
-	// An unmatched exact source permits the sorted wildcard pass. Keeping the
-	// same source order makes overlapping patterns resolve independently of Go's
-	// map iteration.
-	for _, source := range sortedModelMappingSources(rules) {
-		if strings.HasSuffix(source, "*") && strings.HasPrefix(strings.ToLower(model), strings.ToLower(strings.TrimSuffix(source, "*"))) {
-			return rules[source]
-		}
-	}
-	return model
+	mapped, _ := modelmap.ResolveFold(p.ModelMapping, model)
+	return mapped
 }
 
 // IsModelRestricted reports whether the supplied model fails the group's
@@ -252,9 +238,11 @@ func (p *GroupPolicyView) IsModelRestricted(model string) bool {
 	}
 	model = pricing.NormalizePriceModelName(model)
 	for _, pattern := range p.AllowedModels {
-		wildcard := strings.HasSuffix(pattern, "*")
-		prefix := pricing.NormalizePriceModelName(strings.TrimSuffix(pattern, "*"))
-		if model == prefix || (wildcard && strings.HasPrefix(model, prefix)) {
+		normalized := pricing.NormalizePriceModelName(strings.TrimSuffix(pattern, "*"))
+		if strings.HasSuffix(pattern, "*") {
+			normalized += "*"
+		}
+		if modelmap.Matches(normalized, model) {
 			return false
 		}
 	}

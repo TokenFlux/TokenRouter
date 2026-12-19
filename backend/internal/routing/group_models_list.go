@@ -2,6 +2,8 @@ package routing
 
 import (
 	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
 )
 
 // group_models_list.go normalizes ordered custom model lists and filters
@@ -90,16 +92,9 @@ func FilterModelsListCandidates(candidates []string, selectedModels []string) []
 }
 
 // ModelsListCandidateAllowsModel reports whether an exact or trailing-wildcard
-// candidate admits the selected ID. Matching is case-sensitive and inputs are
-// used as supplied; a bare asterisk accepts every model.
+// candidate admits the selected ID via modelmap.MatchesAny. Matching is
+// case-sensitive and inputs are used as supplied; a bare asterisk accepts
+// every model.
 func ModelsListCandidateAllowsModel(availablePatterns []string, model string) bool {
-	for _, pattern := range availablePatterns {
-		if pattern == model {
-			return true
-		}
-		if strings.HasSuffix(pattern, "*") && strings.HasPrefix(model, strings.TrimSuffix(pattern, "*")) {
-			return true
-		}
-	}
-	return false
+	return modelmap.MatchesAny(model, availablePatterns)
 }
