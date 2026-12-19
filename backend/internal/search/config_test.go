@@ -31,9 +31,10 @@ import (
 type configFixture struct {
 	// mu protects raw and fail while reads and saves overlap. GetValue snapshots
 	// raw before its gate so the held response can represent an older generation.
-	mu   sync.Mutex // stored fixture value lock
-	raw  string     // serialized fixture search setting
-	fail error      // injected settings write failure
+	mu       sync.Mutex // stored fixture value lock
+	raw      string     // serialized fixture search setting
+	readFail error      // injected settings read failure
+	fail     error      // injected settings write failure
 	// firstRead selects the single read that closes entered and waits for release.
 	// Set both gate channels before starting concurrent test operations.
 	firstRead atomic.Bool   // first gated read claim
@@ -525,6 +526,42 @@ func TestConsecutiveSavesKeepLastPublication(t *testing.T) {
 	require.Equal(t, "second", service.Registry().Get().ProviderConfigs()[0].APIKey)
 }
 
+// TestConfigService_InitializePropagatesReadErrorAndNormalizesProxyID verifies
+// Initialize surfaces repository errors instead of installing a nil Manager
+// silently, &0 ProxyID values normalize to nil, and an enabled config with zero
+// publishable providers leaves the registry empty.
+func TestConfigService_InitializePropagatesReadErrorAndNormalizesProxyID(t *testing.T) {
+	readErr := errors.New("db unavailable")
+	failingSvc := NewConfigService(&configFixture{readFail: readErr}, nil, nil, nil)
+	require.ErrorIs(t, failingSvc.Initialize(context.Background()), readErr)
+
+	parsed := ParseConfig(`{"enabled":true,"providers":[{"type":"brave","api_key":"k","proxy_id":0}]}`)
+	require.Len(t, parsed.Providers, 1)
+	require.Nil(t, parsed.Providers[0].ProxyID)
+
+	zero := int64(0)
+	repo := &configFixture{}
+	svc := NewConfigService(repo, nil, func(c []ProviderConfig, g *WorkGroup) *Manager {
+		return NewManager(c, nil, noSearchExecutor{}, g)
+	}, nil)
+	require.NoError(t, svc.SaveWebSearchEmulationConfig(context.Background(), &WebSearchEmulationConfig{
+		Enabled:   true,
+		Providers: []WebSearchProviderConfig{{Type: ProviderTypeBrave, APIKey: "k", ProxyID: &zero}},
+	}))
+	saved, err := svc.GetWebSearchEmulationConfig(context.Background())
+	require.NoError(t, err)
+	require.Nil(t, saved.Providers[0].ProxyID)
+	require.NotNil(t, svc.Registry().Get())
+	require.Len(t, svc.Registry().Get().ProviderConfigs(), 1)
+
+	missingProxy := int64(99)
+	require.NoError(t, svc.SaveWebSearchEmulationConfig(context.Background(), &WebSearchEmulationConfig{
+		Enabled:   true,
+		Providers: []WebSearchProviderConfig{{Type: ProviderTypeBrave, APIKey: "k", ProxyID: &missingProxy}},
+	}))
+	require.Nil(t, svc.Registry().Get())
+}
+
 // searchQuotaFixture returns a new quota pointer for an optional configuration
 // field.
 func searchQuotaFixture(v int64) *int64 { return &v }
@@ -541,12 +578,16 @@ func searchQuotaFixture(v int64) *int64 { return &v }
 func (r *configFixture) GetValue(_ context.Context, _ string) (string, error) {
 	r.mu.Lock()
 	raw := r.raw
+	readFail := r.readFail
 	r.mu.Unlock()
 	// Gate only the first captured read so a save can perform its own credential
 	// read while this older snapshot remains blocked.
 	if r.entered != nil && r.firstRead.CompareAndSwap(false, true) {
 		close(r.entered)
 		<-r.release
+	}
+	if readFail != nil {
+		return "", readFail
 	}
 	if raw == "" {
 		return "", settings.ErrSettingNotFound

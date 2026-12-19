@@ -2,12 +2,20 @@ package search
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 )
+
+// proxyErrExecutor fails every search with err and marks it as a proxy error when isProxy is true.
+type proxyErrExecutor struct {
+	err     error
+	isProxy bool
+	calls   int
+}
 
 // Manager tests separate supplier eligibility and quota ordering from actual
 // HTTP execution. An inert quota fixture records confirmed and uncertain
@@ -216,7 +224,14 @@ func TestAddMonthsClamped_NormalDay(t *testing.T) {
 // presence independently of quota or proxy filtering.
 func TestIsProviderAvailable_EmptyAPIKey(t *testing.T) {
 	m := newTestManager(nil, nil)
-	require.False(t, m.isProviderAvailable(ProviderConfig{APIKey: ""}))
+	require.False(t, m.isProviderAvailable(ProviderConfig{Type: ProviderTypeBrave, APIKey: ""}))
+}
+
+// TestIsProviderAvailable_UnknownType rejects unsupported provider types even
+// when an API key is configured.
+func TestIsProviderAvailable_UnknownType(t *testing.T) {
+	m := newTestManager(nil, nil)
+	require.False(t, m.isProviderAvailable(ProviderConfig{Type: "unknown", APIKey: "k"}))
 }
 
 // TestIsProviderAvailable_Expired checks a keyed entry whose expiration is one
@@ -225,7 +240,7 @@ func TestIsProviderAvailable_EmptyAPIKey(t *testing.T) {
 func TestIsProviderAvailable_Expired(t *testing.T) {
 	m := newTestManager(nil, nil)
 	past := time.Now().Add(-1 * time.Hour).Unix()
-	require.False(t, m.isProviderAvailable(ProviderConfig{APIKey: "k", ExpiresAt: &past}))
+	require.False(t, m.isProviderAvailable(ProviderConfig{Type: ProviderTypeBrave, APIKey: "k", ExpiresAt: &past}))
 }
 
 // TestIsProviderAvailable_Valid checks both a future expiration and an omitted
@@ -234,8 +249,8 @@ func TestIsProviderAvailable_Expired(t *testing.T) {
 func TestIsProviderAvailable_Valid(t *testing.T) {
 	m := newTestManager(nil, nil)
 	future := time.Now().Add(1 * time.Hour).Unix()
-	require.True(t, m.isProviderAvailable(ProviderConfig{APIKey: "k", ExpiresAt: &future}))
-	require.True(t, m.isProviderAvailable(ProviderConfig{APIKey: "k"})) // No expiration is configured.
+	require.True(t, m.isProviderAvailable(ProviderConfig{Type: ProviderTypeBrave, APIKey: "k", ExpiresAt: &future}))
+	require.True(t, m.isProviderAvailable(ProviderConfig{Type: ProviderTypeBrave, APIKey: "k"})) // No expiration is configured.
 }
 
 // TestResolveProxyID_ProviderProxyOverrides uses a configured proxy ID with and
@@ -307,6 +322,36 @@ func TestManager_ResetUsage_NilRedis(t *testing.T) {
 	m := newTestManager(nil, nil)
 	err := m.ResetUsage(context.Background(), "brave")
 	require.NoError(t, err)
+}
+
+func (e *proxyErrExecutor) Search(context.Context, ProviderConfig, SearchRequest) (*SearchResponse, error) {
+	e.calls++
+	return nil, e.err
+}
+
+func (e *proxyErrExecutor) IsProxyError(error) bool { return e.isProxy }
+func (e *proxyErrExecutor) CloseIdle()              {}
+
+// TestManager_TestSearchPropagatesProxyError verifies TestSearch stops and
+// returns ErrProxyUnavailable on proxy failure while preserving lastErr for
+// non-proxy errors.
+func TestManager_TestSearchPropagatesProxyError(t *testing.T) {
+	exec := &proxyErrExecutor{err: errors.New("proxyconnect tcp: refused"), isProxy: true}
+	m := NewManager([]ProviderConfig{
+		{Type: ProviderTypeBrave, APIKey: "k1", ProxyID: 7, ProxyURL: "http://proxy.invalid:8080"},
+		{Type: ProviderTypeTavily, APIKey: "k2"},
+	}, nil, exec, nil)
+	_, _, err := m.TestSearch(context.Background(), SearchRequest{Query: "golang"})
+	require.ErrorIs(t, err, ErrProxyUnavailable)
+	require.Equal(t, 1, exec.calls)
+
+	nonProxy := &proxyErrExecutor{err: errors.New("upstream 503"), isProxy: false}
+	m2 := NewManager([]ProviderConfig{
+		{Type: ProviderTypeBrave, APIKey: "k1"},
+	}, nil, nonProxy, nil)
+	_, _, err = m2.TestSearch(context.Background(), SearchRequest{Query: "golang"})
+	require.ErrorContains(t, err, "websearch: no available provider")
+	require.ErrorContains(t, err, "upstream 503")
 }
 
 // newTestManager copies configs into a Manager with nil state and executor. Its

@@ -156,7 +156,8 @@ func (m *Manager) SearchWithBestProvider(ctx context.Context, req SearchRequest)
 			if ctx.Err() != nil {
 				return nil, "", ctx.Err()
 			}
-			if m.executor.IsProxyError(err) {
+			hasProxy := strings.TrimSpace(req.ProxyURL) != "" || cfg.ProxyID > 0 || strings.TrimSpace(cfg.ProxyURL) != ""
+			if hasProxy && m.executor.IsProxyError(err) {
 				m.markProxyUnavailable(ctx, cfg, req.ProxyURL)
 				if req.ProxyURL != "" {
 					// Every candidate would reuse the request proxy override, so return the
@@ -314,10 +315,14 @@ func mergeWeightedResults(withQuota, withoutQuota []weighted, capacity int) []Pr
 	return result
 }
 
-// isProviderAvailable requires a nonempty key and optional expiration that has
-// not been exceeded. Expiration uses current Unix seconds and a strict
-// greater-than comparison, so equality remains eligible.
+// isProviderAvailable requires a supported provider type, a nonempty key, and
+// an optional expiration that has not been exceeded. Expiration uses current
+// Unix seconds and a strict greater-than comparison, so equality remains eligible.
 func (m *Manager) isProviderAvailable(cfg ProviderConfig) bool {
+	if !validProviderTypes[cfg.Type] {
+		slog.Warn("websearch: unknown provider type, skipping", "provider", cfg.Type)
+		return false
+	}
 	if cfg.APIKey == "" {
 		return false
 	}
@@ -435,10 +440,9 @@ func (m *Manager) rollbackQuota(ctx context.Context, cfg ProviderConfig) {
 // admission and each candidate, and whitespace-only queries are rejected.
 //
 // Administrator testing skips quota reservation and configured proxy markers.
-// Every executor error continues, including connectivity errors; failure on the
-// last candidate yields the generic unavailable error even when that call
-// caused cancellation. The executor still applies request proxy overrides, and
-// retired-client cleanup completes before shared operation accounting ends.
+// Context cancellation and proxy errors abort immediately and propagate to the
+// caller without marking production proxy failure state; ordinary provider
+// errors continue to the next candidate.
 func (m *Manager) TestSearch(ctx context.Context, req SearchRequest) (*SearchResponse, string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, "", err
@@ -454,6 +458,7 @@ func (m *Manager) TestSearch(ctx context.Context, req SearchRequest) (*SearchRes
 	if strings.TrimSpace(req.Query) == "" {
 		return nil, "", fmt.Errorf("websearch: empty search query")
 	}
+	var lastErr error
 	for _, cfg := range m.configs {
 		if err := ctx.Err(); err != nil {
 			return nil, "", err
@@ -463,11 +468,20 @@ func (m *Manager) TestSearch(ctx context.Context, req SearchRequest) (*SearchRes
 		}
 		resp, err := m.executor.Search(ctx, cfg, req)
 		if err != nil {
-			// Administrator tests continue on every executor error, including proxy
-			// faults; only the next iteration's context check reports cancellation here.
+			if ctx.Err() != nil {
+				return nil, "", ctx.Err()
+			}
+			hasProxy := strings.TrimSpace(req.ProxyURL) != "" || cfg.ProxyID > 0 || strings.TrimSpace(cfg.ProxyURL) != ""
+			if hasProxy && m.executor.IsProxyError(err) {
+				return nil, "", fmt.Errorf("%w: %s", ErrProxyUnavailable, err.Error())
+			}
+			lastErr = err
 			continue
 		}
 		return resp, cfg.Type, nil
+	}
+	if lastErr != nil {
+		return nil, "", fmt.Errorf("websearch: no available provider: %w", lastErr)
 	}
 	return nil, "", fmt.Errorf("websearch: no available provider")
 }
