@@ -3,6 +3,7 @@ import { useIntervalFn } from '@vueuse/core'
 import { adminAPI } from '@/api/admin'
 import type { Provider } from '@/api/admin/providers.types'
 import { SEARCH_DEBOUNCE_MS } from '@/constants/ui'
+import { isAbortError } from '@/utils/abortError'
 import { buildGrokUsageRefreshKey, buildOpenAIUsageRefreshKey } from '@/utils/providerUsageRefresh'
 import { normalizeTablePageSize } from '@/utils/tablePreferences'
 import { supportsUpstreamUsageQuery } from '@/utils/upstreamUsage'
@@ -278,21 +279,6 @@ export function useProviderList(options: ProviderListOptions) {
   // isFirstLoad requests lightweight rows on the initial load and clears once
   // that first full-page response is accepted.
   const isFirstLoad = ref(true)
-
-  // isAbortError reports whether a thrown value represents DOM or Axios request
-  // cancellation.
-  const isAbortError = (error: unknown): boolean => {
-    if (!error || typeof error !== 'object') return false
-    const candidate = error as {
-      name?: unknown // Error or DOMException name.
-      code?: unknown // Transport cancellation code.
-    }
-    return (
-      candidate.name === 'AbortError' ||
-      candidate.code === 'ERR_CANCELED' ||
-      candidate.name === 'CanceledError'
-    )
-  }
 
   // syncProviderListDerivedParams updates scheduler-score inclusion from current
   // column visibility. Every list-loading path calls it before requesting rows so

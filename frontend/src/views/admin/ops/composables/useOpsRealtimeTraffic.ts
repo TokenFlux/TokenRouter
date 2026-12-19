@@ -1,6 +1,7 @@
 import { onBeforeUnmount, ref, type Ref } from 'vue'
 import { opsAPI } from '@/api/admin/ops'
 import type { OpsRealtimeTrafficSummary } from '@/api/admin/ops.types'
+import { isAbortError } from '@/utils/abortError'
 
 /**
  * useOpsRealtimeTraffic.ts coordinates short-window realtime QPS/TPS queries for
@@ -19,20 +20,6 @@ export interface UseOpsRealtimeTrafficOptions {
   getGroupId: () => number | null // Current group filter reader.
   isMonitoringEnabled: () => boolean // Realtime monitoring switch reader.
   onServerDisabled: () => void // Invoked when server reports enabled === false.
-}
-
-/**
- * isAbortRejection detects cancellation errors produced by AbortController across
- * Axios and Fetch adapters so superseded requests settle silently.
- */
-function isAbortRejection(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false
-  const record = error as { name?: unknown; code?: unknown }
-  return (
-    record.name === 'AbortError' ||
-    record.name === 'CanceledError' ||
-    record.code === 'ERR_CANCELED'
-  )
 }
 
 /**
@@ -106,7 +93,7 @@ export function useOpsRealtimeTraffic(options: UseOpsRealtimeTrafficOptions) {
       }
       realtimeTrafficSummary.value = res?.summary ?? null
     } catch (err) {
-      if (disposed || seq !== requestSeq || isAbortRejection(err)) return
+      if (disposed || seq !== requestSeq || isAbortError(err)) return
       // Clear stale measurements on genuine transport failure while ignoring cancellations.
       console.error('[OpsDashboardHeader] Failed to load realtime traffic summary', err)
       realtimeTrafficSummary.value = null

@@ -296,6 +296,7 @@ import { adminAPI } from '@/api/admin'
 import { useAnchoredPanel } from '@/composables/useAnchoredPanel'
 import { normalizeTablePageSize } from '@/utils/tablePreferences'
 import { useUsageExportIndicator } from '@/composables/useUsageExportIndicator'
+import { isAbortError } from '@/utils/abortError'
 import { requestTypeToLegacyStream } from '@/utils/usageRequestType'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import Pagination from '@/components/common/Pagination.vue'
@@ -689,7 +690,7 @@ const loadLogs = async () => {
   } catch (error: any) {
     // Canceled list work stays quiet, while other failures are logged and the previous
     // records remain available for inspection.
-    if (error?.name !== 'AbortError') console.error('Failed to load usage logs:', error)
+    if (!isAbortError(error)) console.error('Failed to load usage logs:', error)
   } finally {
     if (abortController === c) loading.value = false
   }

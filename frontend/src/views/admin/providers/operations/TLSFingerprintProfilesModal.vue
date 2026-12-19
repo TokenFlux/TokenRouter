@@ -446,13 +446,9 @@
             </button>
             <p class="text-xs text-gray-500 dark:text-gray-400">
               {{ t('admin.tlsFingerprintProfiles.form.pasteYamlHint') }}
-              <a
-                href="https://tls.sub2api.org"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="text-link"
-                >{{ t('admin.tlsFingerprintProfiles.form.openCollector') }}</a
-              >
+              <button type="button" class="text-link" @click="closeFormModal">
+                {{ t('admin.tlsFingerprintProfiles.form.openCollector') }}
+              </button>
             </p>
           </div>
         </div>

@@ -381,6 +381,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { keysAPI, usageAPI, userGroupsAPI } from '@/api'
+import { isAbortError } from '@/utils/abortError'
 import {
   teamAPI,
   type TeamAPIKey,
@@ -828,7 +829,7 @@ const loadLogs = async () => {
   } catch (error: any) {
     // AbortError and client cancellation codes identify superseded work; other failures
     // notify the user while retaining the previously displayed usage records.
-    if (error?.name !== 'AbortError' && error?.code !== 'ERR_CANCELED') {
+    if (!isAbortError(error)) {
       appStore.showError(t('usage.failedToLoad'))
     }
   } finally {

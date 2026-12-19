@@ -874,6 +874,7 @@ import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
+import { isAbortError } from '@/utils/abortError'
 import type {
   Proxy,
   ProxyProviderSummary,
@@ -1193,16 +1194,6 @@ const backupProxyOptions = (excludeId?: number) =>
 // abortController owns the active list read and lets the next query cancel work for the
 // previous selection.
 let abortController: AbortController | null = null
-
-// isAbortError recognizes browser and HTTP-client cancellation errors by their marker fields.
-const isAbortError = (error: unknown) => {
-  if (!error || typeof error !== 'object') return false
-  const maybeError = error as {
-    name?: string // transport exception name
-    code?: string // HTTP-client error code
-  }
-  return maybeError.name === 'AbortError' || maybeError.code === 'ERR_CANCELED'
-}
 
 // toggleSelectRow forwards the checkbox state into the table selection store.
 const toggleSelectRow = (id: number, event: Event) => {

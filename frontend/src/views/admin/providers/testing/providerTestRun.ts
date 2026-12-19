@@ -1,5 +1,6 @@
 import { reactive } from 'vue'
 import { openProviderTestStream } from '@/api/admin/providers'
+import { isAbortError } from '@/utils/abortError'
 import type {
   SystemOneTestPayload,
   SystemOneTestPreview,
@@ -386,7 +387,7 @@ export async function executeProviderTest(options: {
     finish('error', t('admin.providers.testDialog.streamEnded'))
     return true
   } catch (error: unknown) {
-    if (error instanceof DOMException && error.name === 'AbortError') {
+    if (isAbortError(error)) {
       // Cancellation keeps collected output available while returning a nonterminal status for
       // the caller to classify the stopped row.
       run.status = 'idle'
