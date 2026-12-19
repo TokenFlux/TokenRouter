@@ -28,6 +28,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // text_pricing_test.go checks preflight selection and protocol-specific cost failures.
@@ -814,4 +815,75 @@ func TestChatCostRejectionProtocols(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestCheckChatCostGuardResolvesServiceTierViaPolicy verifies that cost guard
+// resolves the effective service tier through tierpolicy.Resolve (and Anthropic
+// Fast Mode policy) rather than trusting raw JSON service_tier or speed fields.
+func TestCheckChatCostGuardResolvesServiceTierViaPolicy(t *testing.T) {
+	fastMult := 2.0
+	ultraMult := 6.0
+	resolved := &pricing.ResolvedPricing{
+		Mode: pricing.BillingModeToken,
+		BasePricing: &pricing.ModelPricing{
+			InputPricePerToken:  1.0,
+			OutputPricePerToken: 0,
+			SupportsServiceTier: true,
+			FastMultiplier:      &fastMult,
+			UltrafastMultiplier: &ultraMult,
+		},
+		SupportsServiceTier: true,
+	}
+	openAITarget := &gatewayprovider.ExecutionProvider{
+		Record: provider.Record{Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey},
+	}
+	anthropicTarget := &gatewayprovider.ExecutionProvider{
+		Record: provider.Record{Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeAPIKey},
+	}
+
+	t.Run("force_priority upgrades body without service_tier", func(t *testing.T) {
+		group := &routing.Group{ID: 1, Status: routing.StatusActive, Hydrated: true, OpenAIFastPolicy: routing.GroupOpenAIFastPolicyForcePriority}
+		ctx := requeststate.WithGroup(t.Context(), group)
+		tier := resolveEstimatedServiceTier(ctx, &apikey.APIKey{Group: group}, openAITarget, protocol.ProtocolOpenAIResponses, "", resolved, "gpt-5", []byte(`{}`))
+		require.Equal(t, "priority", tier)
+	})
+
+	t.Run("force_off strips raw priority service_tier", func(t *testing.T) {
+		group := &routing.Group{ID: 2, Status: routing.StatusActive, Hydrated: true, OpenAIFastPolicy: routing.GroupOpenAIFastPolicyForceOff}
+		ctx := requeststate.WithGroup(t.Context(), group)
+		tier := resolveEstimatedServiceTier(ctx, &apikey.APIKey{Group: group}, openAITarget, protocol.ProtocolOpenAIResponses, "", resolved, "gpt-5", []byte(`{"service_tier":"priority"}`))
+		require.Empty(t, tier)
+	})
+
+	t.Run("downgrade clamps disallowed ultrafast to priority", func(t *testing.T) {
+		allowed := []string{"priority"}
+		group := &routing.Group{
+			ID:                         3,
+			Status:                     routing.StatusActive,
+			Hydrated:                   true,
+			OpenAIFastPolicy:           routing.GroupOpenAIFastPolicyFollowRequest,
+			OpenAIFastAllowedTiers:     allowed,
+			OpenAIFastDisallowedAction: routing.GroupOpenAIFastDisallowedActionDowngrade,
+		}
+		ctx := requeststate.WithGroup(t.Context(), group)
+		tier := resolveEstimatedServiceTier(ctx, &apikey.APIKey{Group: group}, openAITarget, protocol.ProtocolOpenAIResponses, "", resolved, "gpt-5", []byte(`{"service_tier":"ultrafast"}`))
+		require.Equal(t, "priority", tier)
+	})
+
+	t.Run("key force_ultrafast enables ultrafast when supported", func(t *testing.T) {
+		group := &routing.Group{ID: 4, Status: routing.StatusActive, Hydrated: true, OpenAIFastPolicy: routing.GroupOpenAIFastPolicyFollowRequest, OpenAIFastAllowedTiers: []string{"priority", "ultrafast"}}
+		ctx := apikey.WithFastModePolicy(requeststate.WithGroup(t.Context(), group), apikey.APIKeyFastModePolicyForceUltrafast)
+		tier := resolveEstimatedServiceTier(ctx, &apikey.APIKey{Group: group, FastModePolicy: apikey.APIKeyFastModePolicyForceUltrafast}, openAITarget, protocol.ProtocolOpenAIResponses, "", resolved, "gpt-5", []byte(`{}`))
+		require.Equal(t, "ultrafast", tier)
+	})
+
+	t.Run("anthropic filter strips raw speed and force_fast enables fast", func(t *testing.T) {
+		filterGroup := &routing.Group{ID: 5, Status: routing.StatusActive, Hydrated: true, AnthropicFastPolicy: routing.GroupAnthropicFastPolicyFilter}
+		ctx := requeststate.WithGroup(t.Context(), filterGroup)
+		require.Empty(t, resolveEstimatedServiceTier(ctx, &apikey.APIKey{Group: filterGroup}, anthropicTarget, protocol.ProtocolAnthropicMessages, "", resolved, "claude-opus-4-8", []byte(`{"speed":"fast"}`)))
+
+		forceGroup := &routing.Group{ID: 6, Status: routing.StatusActive, Hydrated: true, AnthropicFastPolicy: routing.GroupAnthropicFastPolicyForceFast}
+		ctx = requeststate.WithGroup(t.Context(), forceGroup)
+		require.Equal(t, "fast", resolveEstimatedServiceTier(ctx, &apikey.APIKey{Group: forceGroup}, anthropicTarget, protocol.ProtocolAnthropicMessages, "", resolved, "claude-opus-4-8", []byte(`{}`)))
+	})
 }

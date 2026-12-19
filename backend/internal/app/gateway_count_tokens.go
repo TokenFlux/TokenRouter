@@ -16,6 +16,7 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
@@ -24,9 +25,9 @@ import (
 // selected providers for platform counting.
 // Token counting selects an execution provider using the requested model and
 // excluded-provider set. The selected target routes auxiliary counting to
-// Messages, OpenAI, or Gemini while retaining its session-release capability,
-// and HTTP assembly shares funding, prompt replacement, and failure
-// presentation.
+// Messages, OpenAI, or Gemini using slot-free SelectOnly selection without
+// releasing shared provider sessions on failure, and HTTP assembly shares
+// funding, prompt replacement, and unified failure presentation.
 
 // countExecution binds route planning and provider selection to token-count
 // forwarding.
@@ -42,23 +43,22 @@ type countExecution struct {
 // countTarget carries one selected provider and its auxiliary counting
 // dependencies.
 type countTarget struct {
-	choices   *selection.Generic                 // generic provider selection
 	gateway   *gatewayhttp.MessagesExecutor      // Messages count execution
 	auxiliary *gatewayhttp.OpenAIAuxiliary       // OpenAI auxiliary execution
 	gemini    *gatewayhttp.GeminiExecutor        // Gemini count execution
 	provider  *gatewayprovider.ExecutionProvider // selected execution provider
 }
 
-// SelectCountTarget chooses a model-compatible provider and returns its
-// counting adapter. Selection errors end preparation; the adapter retains the
-// same choices service so failed forwarding can release the selected provider
-// session.
+// SelectCountTarget chooses a model-compatible provider in slot-free SelectOnly
+// mode and returns its counting adapter. Selection errors end preparation; the
+// adapter does not retain session-release access because SelectOnly never
+// registers a provider session.
 func (p countExecution) SelectCountTarget(ctx context.Context, id *int64, hash, model string, excluded map[int64]struct{}) (gatewayhttp.CountTarget, error) {
 	value, err := p.choices.SelectProviderForModelWithExclusions(ctx, id, hash, model, excluded)
 	if err != nil {
 		return nil, err
 	}
-	return countTarget{gateway: p.messages, auxiliary: p.auxiliary, gemini: p.gemini, provider: value, choices: p.choices}, nil
+	return countTarget{gateway: p.messages, auxiliary: p.auxiliary, gemini: p.gemini, provider: value}, nil
 }
 
 // PlanCountRoute delegates Key and model routing to the shared planner.
@@ -83,13 +83,6 @@ func (t countTarget) ForwardCountTokens(ctx context.Context, c *gin.Context, par
 	return gatewayhttp.ForwardSelectedCountTokens(ctx, c, t.provider, parsed, t.gateway, t.auxiliary, t.gemini)
 }
 
-// ReleaseSession delegates release of this provider's reservation for hash.
-// Failed-attempt cleanup supplies an independent context through countAttempt
-// so request cancellation does not suppress the session-release operation.
-func (t countTarget) ReleaseSession(ctx context.Context, hash string) {
-	t.choices.ReleaseProviderSession(ctx, t.provider, hash)
-}
-
 // provideCountTokensHTTP binds counting preparation to shared admission and
 // execution services. With nil cfg it supplies a zero body-limit input and ten
 // provider switches; optional availability, client fallback, error rules, and
@@ -103,17 +96,13 @@ func provideCountTokensHTTP(planner *gatewayprovider.RoutePlanner, messages *gat
 			switches = cfg.Gateway.Failover.MaxProviderSwitches
 		}
 	}
-	var matcher gatewayhttp.ErrorRuleMatcher
-	if rules != nil {
-		matcher = rules
-	}
 	ports := gatewayhttp.CountHTTPPorts{
 		Executor: countExecution{planner: planner, choices: choices, messages: messages, auxiliary: auxiliary, gemini: gemini, cooldown: messageRetryCooldown(cooldown)}, Funding: funding, ReadAccess: keyhttp.GetAPIKeyFromContext,
 		BusinessError: func(c *gin.Context, err error, started bool, write func(int, string, string, bool)) bool {
 			return gatewayhttp.WriteGroupSelectionBusinessError(c, err, started, keyhttp.GetAPIKeyFromContext, gatewayprovider.ModelDisplayCatalogue{}, write)
 		},
 		Failure: func(c *gin.Context, failure *failover.UpstreamFailoverError, platform string, started bool) {
-			gatewayhttp.WriteAnthropicFailover(c, failure, platform, started, matcher, failover.IsOpenAISilentRefusalErrorBody, failover.OpenAISilentRefusalClientMessage())
+			writeCountTokensFailure(c, rules, failure, platform, started)
 		},
 	}
 	ports.ClientGroupFallback = clientFallback
@@ -125,6 +114,18 @@ func provideCountTokensHTTP(planner *gatewayprovider.RoutePlanner, messages *gat
 		result.BindRequestActivity(activity.Enter)
 	}
 	return result
+}
+
+// writeCountTokensFailure delegates exhausted token-count upstream failures to
+// the unified WriteTextFailure pipeline, filling Platform when the caller
+// supplies it outside the failover error snapshot.
+func writeCountTokensFailure(c *gin.Context, rules *errorpolicy.ErrorPassthroughService, failure *failover.UpstreamFailoverError, platform string, started bool) {
+	if failure != nil && failure.Platform == "" && platform != "" {
+		copied := *failure
+		copied.Platform = platform
+		failure = &copied
+	}
+	gatewayhttp.WriteTextFailure(c, protocol.ProtocolAnthropicMessages, rules, failure, started)
 }
 
 // TempUnscheduleRetryableError passes the selected failure to the provider

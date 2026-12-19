@@ -1,10 +1,8 @@
 package httpapi
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -29,47 +27,24 @@ import (
 // WriteAnthropicStreamError writes a protocol error using streamStarted and
 // live SSE commitment to choose SSE or JSON. Started Responses paths receive a
 // terminal response.failed event; other started or heartbeat-committed streams
-// emit Anthropic error data through the terminal SSE barrier when Flush is
-// available. The optional observer records intended error status before output,
-// and callers end processing after the helper returns.
+// delegate to OpenAIErrorOutput.writeAnthropicStreamingErrorWithCode so
+// model-attribute overrides and the canonical "event: error\ndata: ...\n\n"
+// frame format are applied consistently. The optional observer records the
+// intended error status once before output.
 func WriteAnthropicStreamError(c *gin.Context, status int, errType, code, message string, streamStarted bool, observe func(*gin.Context, string, string, int)) {
-	if streamStarted || CommittedSSE(c) {
-		// A flushed keepalive or data frame commits the status, so subsequent errors use SSE.
-		// Record stream errors so Ops can account for failures whose HTTP status is below 400.
+	if (streamStarted || CommittedSSE(c)) && InboundIsResponses(c) {
+		status, message = modelAttributeError(c, status, message)
 		if observe != nil {
 			observe(c, errType, message, status)
 		}
-
-		// Responses clients recognize stream completion through terminal response
-		// events, so select that envelope even when this caller uses Anthropic output.
-		if InboundIsResponses(c) {
-			if WriteResponsesFailedSSE(c, errType, code, message, ErrorRequestID(c), ErrorRequestModel(c)) {
-				return
-			}
+		if WriteResponsesFailedSSE(c, errType, code, message, ErrorRequestID(c), ErrorRequestModel(c)) {
+			return
 		}
-		// Quote variable strings when constructing the fixed SSE error schema.
-		errorEvent := `data: {"type":"error","error":{"type":` + strconv.Quote(errType) + `,"message":` + strconv.Quote(message) + `}}` + "\n\n"
-		if code != "" {
-			errorObject := gin.H{"type": errType, "code": code, "message": message}
-			payload, err := json.Marshal(gin.H{"type": "error", "error": errorObject})
-			// Keep the quoted fixed error event if structured encoding fails, so
-			// variable text still has escaped JSON in the started SSE response.
-			if err == nil {
-				errorEvent = "data: " + string(payload) + "\n\n"
-			}
-		}
-		// Anthropic error data also requires http.Flusher inside emitLocalTerminalSSE,
-		// so a Responses failure rejected for missing Flush emits nothing here.
-		emitLocalTerminalSSE(c, []byte(errorEvent))
-		return
+		// Avoid invoking observe a second time when falling through to the
+		// Anthropic terminal SSE writer.
+		observe = nil
 	}
-
-	// Before streaming starts, return JSON with the requested error status.
-	if code == "" {
-		WriteAnthropicError(c, status, errType, "", message)
-	} else {
-		WriteAnthropicError(c, status, errType, code, message)
-	}
+	OpenAIErrorOutput{markStream: observe}.writeAnthropicStreamingErrorWithCode(c, status, errType, code, message, streamStarted)
 }
 
 // WriteAnthropicError writes an Anthropic JSON error with the supplied status.

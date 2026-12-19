@@ -39,7 +39,7 @@ func TestConvertedOptions_PreCommittedSSEEmitsUntimedProtocolTerminalError(t *te
 			name:     "messages client receives event error",
 			path:     "/v1/messages",
 			source:   protocol.ProtocolAnthropicMessages,
-			expected: "event: error\ndata: {\"error\":{\"message\":\"upstream boom\",\"type\":\"api_error\"},\"type\":\"error\"}",
+			expected: "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"upstream boom\"}}",
 		},
 		{
 			name:     "responses client receives synthetic response.failed",

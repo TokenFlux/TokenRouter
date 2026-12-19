@@ -75,7 +75,7 @@ func (b *textSession) Exhausted(failure *failover.AttemptFailure) {
 }
 
 func (b *textSession) OtherFailure(err error) {
-	if gatewayhttp.MarkClientDisconnect(b.c, b.result != nil && b.result.ClientDisconnect || b.nativeResult != nil && b.nativeResult.ClientDisconnect) {
+	if gatewayhttp.MarkClientDisconnect(b.c, b.result != nil && b.result.ClientDisconnect || b.nativeClientDisconnect) {
 		return
 	}
 	if msg, ok := gatewayhttp.AnthropicBetaBlockedMessage(err); ok {

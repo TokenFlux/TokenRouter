@@ -161,6 +161,18 @@ func EstimateChatRequestCost(resolved *pricing.ResolvedPricing, model string, bo
 	if now.IsZero() {
 		now = time.Now()
 	}
+	// Resolve configured and catalog schedule timezones from the pricing card's
+	// IANA zone names instead of the host's local timezone, matching
+	// billing.Calculator.ProjectCostInput. Missing or invalid zones remain nil
+	// so the schedule evaluates at the unit multiplier.
+	var location *time.Location
+	if resolved.ConfigPricing != nil && resolved.ConfigPricing.TimePricing != nil {
+		location, _ = pricing.LoadPricingLocation(resolved.ConfigPricing.TimePricing.Timezone)
+	}
+	var modelLocation *time.Location
+	if resolved.BasePricing != nil && resolved.BasePricing.TimePricing != nil {
+		modelLocation, _ = pricing.LoadPricingLocation(resolved.BasePricing.TimePricing.Timezone)
+	}
 	breakdown, err := pricing.CalculateCost(resolved, pricing.CostInput{
 		Model:               model,
 		Tokens:              tokens,
@@ -170,8 +182,8 @@ func EstimateChatRequestCost(resolved *pricing.ResolvedPricing, model string, bo
 		ReasoningEffort:     reasoningEffort,
 		PricingAt:           now,
 		ModelPricingAt:      now,
-		TimePricingLocation: now.Location(),
-		ModelTimeLocation:   now.Location(),
+		TimePricingLocation: location,
+		ModelTimeLocation:   modelLocation,
 	})
 	if err != nil || breakdown == nil || math.IsNaN(breakdown.ActualCost) || math.IsInf(breakdown.ActualCost, 0) || breakdown.ActualCost <= 0 {
 		return 0

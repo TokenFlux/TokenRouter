@@ -13,6 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
+	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
@@ -20,7 +21,8 @@ import (
 
 // Forward retires provider capacity before recovery, feedback and capture.
 func (b *textSession) Forward() conversation.Outcome {
-	b.nativeResult, b.result = nil, nil
+	b.result = nil
+	b.nativeClientDisconnect = false
 	b.cyberPolicyHandled = false
 	if b.forwardBody == nil {
 		b.forwardBody = b.body
@@ -74,6 +76,15 @@ func (b *textSession) Forward() conversation.Outcome {
 // forwardConversation applies client constraints before dispatch. Only
 // Responses can carry passthrough-dependent encrypted reasoning.
 func (b *textSession) forwardConversation(ctx context.Context) conversation.Outcome {
+	if b.acquireImage != nil {
+		attemptProvider := b.provider
+		if resolved, err := gatewaycapture.ProviderForProtocolAttempt(ctx, attemptProvider); err == nil && resolved != nil {
+			attemptProvider = resolved
+		}
+		if attemptProvider != nil && attemptProvider.Route.Operation().IsImage() && !b.acquireImage() {
+			return conversation.Outcome{Stop: true, Err: errors.New("image generation concurrency limit exceeded")}
+		}
+	}
 	f := b.bindings.Forward
 	in := gatewayhttp.TextExchange{Source: b.source, Body: b.forwardBody, CacheKey: b.promptCacheKey, ClientModel: b.reqModel, Stream: b.reqStream}
 	switch b.source {

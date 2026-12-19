@@ -170,7 +170,7 @@ func TestGatewayErrorsUseEnglish(t *testing.T) {
 			c, _ := gin.CreateTestContext(recorder)
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil).WithContext(locale.WithLanguage(context.Background(), language))
 			c.Request.Header.Set("Accept-Language", language)
-			WriteAnthropicFailover(c, &failover.UpstreamFailoverError{StatusCode: 529}, "anthropic", stream, nil, func([]byte) bool { return false }, "")
+			WriteTextFailure(c, protocol.ProtocolAnthropicMessages, nil, &failover.UpstreamFailoverError{Platform: "anthropic", StatusCode: 529}, stream)
 			require.Contains(t, recorder.Body.String(), `"type":"overloaded_error"`)
 			require.Contains(t, recorder.Body.String(), "Upstream service overloaded")
 		}

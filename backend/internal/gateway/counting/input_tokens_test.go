@@ -9,6 +9,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
 // inputTokenFixture supplies input-count outcomes and records selection,
@@ -25,6 +26,14 @@ type inputTokenFixture struct {
 	selected, forwarded int                        // selection callback invocations and count execution calls
 	excluded            []bool                     // provider-one exclusion observations by selection
 	failed, exhausted   bool                       // terminal failure recorded and exhaustion callback ran
+}
+
+type observableInputTokenFixture struct {
+	inputTokenFixture
+	selectIDs    []int64
+	lastErr      error
+	unscheduled  []int64
+	observedPins []int64
 }
 
 // Context returns the fixture context used during same-provider count waiting.
@@ -102,3 +111,63 @@ func TestInputTokensRetryBoundaries(t *testing.T) {
 }
 
 func (p *inputTokenFixture) Release() { p.released++ }
+
+func (p *observableInputTokenFixture) Select(_ map[int64]struct{}, pin int64) (failover.Selection, bool, error) {
+	p.observedPins = append(p.observedPins, pin)
+	id := p.selectIDs[0]
+	p.selectIDs = p.selectIDs[1:]
+	return failover.Selection{Provider: provider.ProviderSnapshot{ID: id}, RetryLimit: 1}, true, nil
+}
+
+func (p *observableInputTokenFixture) SelectionFailed(err error, _ *failover.AttemptFailure, _ bool) {
+	p.failed = true
+	p.lastErr = err
+}
+
+func (p *observableInputTokenFixture) TempUnscheduleRetryableError(_ context.Context, id int64, _ *failover.AttemptFailure) {
+	p.unscheduled = append(p.unscheduled, id)
+}
+
+// TestRunInputTokensEnforcesPinTempUnschedulerAndObserve verifies that the
+// unified counting.Run loop rejects a mismatched pinned provider (releasing it)
+// and forwards TempUnscheduler and Observe callbacks.
+func TestRunInputTokensEnforcesPinTempUnschedulerAndObserve(t *testing.T) {
+	t.Run("rejects mismatched pinned provider and releases it", func(t *testing.T) {
+		p := &observableInputTokenFixture{
+			inputTokenFixture: inputTokenFixture{
+				ctx: context.Background(),
+				results: []*failover.AttemptFailure{
+					{Cause: errors.New("retry"), Policy: &failover.FailureInfo{RetryableOnSameProvider: true, RetryNext: true}},
+				},
+			},
+			selectIDs: []int64{1, 2},
+		}
+		var observed int
+		RunInputTokens(p, 2, func(context.Context, string, map[string]any) { observed++ })
+		require.True(t, p.failed)
+		require.ErrorIs(t, p.lastErr, scheduler.ErrNoAvailableProviders)
+		require.Equal(t, 1, p.released)
+		require.Equal(t, 1, p.forwarded)
+		require.Equal(t, []int64{0, 1}, p.observedPins)
+		require.GreaterOrEqual(t, observed, 1)
+	})
+
+	t.Run("invokes TempUnscheduler and Observe via Run", func(t *testing.T) {
+		p := &observableInputTokenFixture{
+			inputTokenFixture: inputTokenFixture{
+				ctx: context.Background(),
+				results: []*failover.AttemptFailure{
+					{Cause: errors.New("switch"), Policy: &failover.FailureInfo{RetryNext: true, StatusCode: 503}},
+					nil,
+				},
+			},
+			selectIDs: []int64{1, 2},
+		}
+		var events int
+		RunInputTokens(p, 2, func(context.Context, string, map[string]any) { events++ })
+		require.False(t, p.failed)
+		require.False(t, p.exhausted)
+		require.Equal(t, 2, p.forwarded)
+		require.GreaterOrEqual(t, events, 1)
+	})
+}

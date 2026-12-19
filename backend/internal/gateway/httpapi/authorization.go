@@ -16,13 +16,34 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 )
 
+var (
+	standardAuthorizationErrors = authorizationErrorRenderer{
+		composite:             AbortCompositeKeyError,
+		abort:                 keyhttp.AbortWithError,
+		quotaExceeded:         AbortAPIKeyQuotaError,
+		preferredGroupMessage: func(err error) string { return err.Error() },
+		preferredInvalidMsg:   func(err error) string { return err.Error() },
+	}
+	googleAuthorizationErrors = authorizationErrorRenderer{
+		composite: AbortCompositeKeyGoogleError,
+		abort: func(c *gin.Context, status int, _, message string) {
+			keyhttp.AbortGoogleError(c, status, message)
+		},
+		quotaExceeded: func(c *gin.Context) {
+			keyhttp.AbortGoogleError(c, http.StatusTooManyRequests, "The API key quota has been exhausted.")
+		},
+		preferredGroupMessage: func(error) string { return "Preferred subscription does not allow this group" },
+		preferredInvalidMsg:   func(error) string { return "Preferred subscription is unavailable" },
+	}
+)
+
 // authorization.go authenticates gateway requests, resolves their group and
 // funding, and reserves API-key request capacity. Gateway identity
 // authentication precedes model-prefix selection and funding admission. The
 // selected key view supplies the payer and group used by handlers, while
 // authenticated actor data remains available for ownership reporting. Standard
-// and Google endpoints share these checks but write different error shapes and
-// bind funding details at their respective points in the flow.
+// and Google endpoints share these checks through one middleware implementation
+// and inject only their protocol-specific error renderer.
 //
 // Consumption eligibility and request-capacity reservation are separate decisions.
 // Usage and existing-task operations can skip funding enforcement, while model
@@ -46,6 +67,27 @@ type APIKeyAuthorizationOptions struct {
 	// BindLegacyKey optionally publishes the final key to application consumers
 	// after funding admission; the application callback decides whether to copy it.
 	BindLegacyKey func(*gin.Context, *apikey.APIKey)
+}
+
+// NewAPIKeyAuthorization constructs standard gateway authentication and admission.
+// The returned middleware resolves composite groups before key model aliases,
+// checks group permissions and funding, then publishes the selected key for
+// downstream handlers. Rejections abort with the standard endpoint's error shape.
+//
+// After final group authorization it binds a request snapshot using the selected
+// payer, Fast policy, and Claude cache-lifetime override. Actor principal
+// publication follows funding admission, and key request capacity is reserved
+// immediately before downstream processing.
+// The release callback runs after c.Next returns, covering waiting and streaming
+// performed by later handlers. Observation callbacks can run before admission succeeds.
+// authorizationErrorRenderer formats terminal admission rejections for a
+// gateway endpoint family without duplicating authentication or funding logic.
+type authorizationErrorRenderer struct {
+	composite             func(*gin.Context, error)
+	abort                 func(*gin.Context, int, string, string)
+	quotaExceeded         func(*gin.Context)
+	preferredGroupMessage func(error) string
+	preferredInvalidMsg   func(error) string
 }
 
 // APIKeyIDFromContext returns the authenticated key ID, or zero for a missing or unexpected value.
@@ -117,19 +159,28 @@ func EffectiveAPIKey(c *gin.Context) (*apikey.APIKey, bool) {
 	return key, ok
 }
 
-// NewAPIKeyAuthorization constructs standard gateway authentication and admission.
-// The returned middleware resolves composite groups before key model aliases,
-// checks group permissions and funding, then publishes the selected key for
-// downstream handlers. Rejections abort with the standard endpoint's error shape.
-//
-// After final group authorization it binds a request snapshot using the selected
-// payer, Fast policy, and Claude cache-lifetime override. Actor principal
-// publication follows funding admission, and key request capacity is reserved
-// immediately before downstream processing.
-// The release callback runs after c.Next returns, covering waiting and streaming
-// performed by later handlers. Observation callbacks can run before admission succeeds.
+// isAPIKeyBillingBypassRequest reports whether an endpoint can read existing
+// usage or video task results without passing consumption admission, matching
+// the non-consuming exception for both ordinary and composite API keys.
+func isAPIKeyBillingBypassRequest(method, path string) bool {
+	return IsAPIKeyUsageRequest(method, path) || IsGrokVideoTaskRead(method, path)
+}
+
 func NewAPIKeyAuthorization(apiKeyService *apikey.APIKeyService, subscriptionService AuthorizationSubscriptions, options APIKeyAuthorizationOptions) gin.HandlerFunc {
 	options.Authentication.Google = false
+	return newAPIKeyAuthorization(apiKeyService, subscriptionService, options, standardAuthorizationErrors)
+}
+
+// NewGoogleAPIKeyAuthorization authenticates Google endpoints and reports failures in Google format.
+// It shares the same composite resolution, group checks, funding admission,
+// principal publication, and key capacity reservation as NewAPIKeyAuthorization,
+// differing only in Google credential extraction and error rendering.
+func NewGoogleAPIKeyAuthorization(apiKeyService *apikey.APIKeyService, subscriptionService AuthorizationSubscriptions, options APIKeyAuthorizationOptions) gin.HandlerFunc {
+	options.Authentication.Google = true
+	return newAPIKeyAuthorization(apiKeyService, subscriptionService, options, googleAuthorizationErrors)
+}
+
+func newAPIKeyAuthorization(apiKeyService *apikey.APIKeyService, subscriptionService AuthorizationSubscriptions, options APIKeyAuthorizationOptions, renderer authorizationErrorRenderer) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		access, ok := keyhttp.Authenticate(c, apiKeyService, options.Authentication)
 		if !ok {
@@ -141,14 +192,14 @@ func NewAPIKeyAuthorization(apiKeyService *apikey.APIKeyService, subscriptionSer
 		ensureRequestValidationMemo(c)
 		apiKey, err = ResolveCompositeAPIKeyRequest(c, apiKeyService, apiKey)
 		if err != nil {
-			AbortCompositeKeyError(c, err)
+			renderer.composite(c, err)
 			return
 		}
 		options.loaded(c, apiKey)
-		if abortAuthorizationGroupUnavailable(c, apiKey, options) {
+		if abortAuthorizationGroupUnavailable(c, apiKey, options, renderer.abort) {
 			return
 		}
-		if abortAuthorizationGroupNotAllowed(c, apiKey, options) {
+		if abortAuthorizationGroupNotAllowed(c, apiKey, options, renderer.abort) {
 			return
 		}
 		// Composite selection can replace the group-specific key view. Publish its
@@ -161,19 +212,19 @@ func NewAPIKeyAuthorization(apiKeyService *apikey.APIKeyService, subscriptionSer
 		c.Request = c.Request.WithContext(apikey.WithForceClaude1hCache(ctx, apiKey.ForceClaude1hCache))
 		ApplyAPIKeyModelRedirect(c, apiKey)
 		// Existing results and usage remain accessible after consumption eligibility
-		// ends; identity checks still apply before these operations bypass funding enforcement.
-		skipBilling := IsAPIKeyUsageRequest(c.Request.Method, c.Request.URL.Path) ||
-			(apiKey.IsComposite && IsGrokVideoTaskRead(c.Request.Method, c.Request.URL.Path))
+		// ends for both ordinary and composite keys; identity checks still apply
+		// before these operations bypass funding enforcement.
+		skipBilling := isAPIKeyBillingBypassRequest(c.Request.Method, c.Request.URL.Path)
 
 		billingContext, billingErr := admission.ResolveFundingFromKey(c.Request.Context(), apiKey, subscriptionService, !skipBilling)
 		if billingErr != nil {
 			switch {
 			case errors.Is(billingErr, billing.ErrPreferredSubscriptionGroup):
-				keyhttp.AbortWithError(c, 403, "PREFERRED_SUBSCRIPTION_GROUP_NOT_ALLOWED", billingErr.Error())
+				renderer.abort(c, http.StatusForbidden, "PREFERRED_SUBSCRIPTION_GROUP_NOT_ALLOWED", renderer.preferredGroupMessage(billingErr))
 			case errors.Is(billingErr, billing.ErrPreferredSubscriptionInvalid):
-				keyhttp.AbortWithError(c, 403, "PREFERRED_SUBSCRIPTION_INVALID", billingErr.Error())
+				renderer.abort(c, http.StatusForbidden, "PREFERRED_SUBSCRIPTION_INVALID", renderer.preferredInvalidMsg(billingErr))
 			default:
-				keyhttp.AbortWithError(c, 500, "INTERNAL_ERROR", "Failed to validate subscription")
+				renderer.abort(c, http.StatusInternalServerError, "INTERNAL_ERROR", "Failed to validate subscription")
 			}
 			return
 		}
@@ -189,17 +240,17 @@ func NewAPIKeyAuthorization(apiKeyService *apikey.APIKeyService, subscriptionSer
 			if failure != nil {
 				switch failure.Kind {
 				case admission.KeyQuotaExceeded:
-					AbortAPIKeyQuotaError(c)
+					renderer.quotaExceeded(c)
 				case admission.KeyExpired:
-					keyhttp.AbortWithError(c, 403, "API_KEY_EXPIRED", "The API key has expired.")
+					renderer.abort(c, http.StatusForbidden, "API_KEY_EXPIRED", "The API key has expired.")
 				case admission.MaintenanceFailed:
-					keyhttp.AbortWithError(c, 500, "SUBSCRIPTION_MAINTENANCE_FAILED", "Failed to maintain subscription usage windows")
+					renderer.abort(c, http.StatusInternalServerError, "SUBSCRIPTION_MAINTENANCE_FAILED", "Failed to maintain subscription usage windows")
 				case admission.SubscriptionLimitExceeded:
-					keyhttp.AbortWithError(c, 429, "USAGE_LIMIT_EXCEEDED", failure.Error())
+					renderer.abort(c, http.StatusTooManyRequests, "USAGE_LIMIT_EXCEEDED", failure.Error())
 				case admission.SubscriptionInvalid:
-					keyhttp.AbortWithError(c, 403, "SUBSCRIPTION_INVALID", failure.Error())
+					renderer.abort(c, http.StatusForbidden, "SUBSCRIPTION_INVALID", failure.Error())
 				case admission.InsufficientBalance:
-					keyhttp.AbortWithError(c, 403, "INSUFFICIENT_BALANCE", "Insufficient account balance")
+					renderer.abort(c, http.StatusForbidden, "INSUFFICIENT_BALANCE", "Insufficient account balance")
 				}
 				return
 			}
@@ -227,140 +278,6 @@ func NewAPIKeyAuthorization(apiKeyService *apikey.APIKeyService, subscriptionSer
 		// this already authenticated request eligible to reserve capacity and continue processing.
 		_ = apiKeyService.TouchLastUsed(c.Request.Context(), apiKey.ID)
 
-		keyhttp.SetAccessPrincipal(c, access)
-		release, ok := acquireKeyRequest(c, apiKeyService, apiKey, options)
-		if !ok {
-			return
-		}
-		// Hold the key lease while downstream handlers wait or stream. Returning
-		// from their chain releases admission capacity even when they finish with an error.
-		defer release()
-		c.Next()
-	}
-}
-
-// NewGoogleAPIKeyAuthorization authenticates Google endpoints and reports failures in Google format.
-// The middleware resolves composite route parameters before key aliases, checks
-// the selected group and funding source, then binds the effective key for handlers.
-// Usage and existing-task operations retain the funding source even when it is unavailable.
-//
-// Funding context is published before Google's consumption check, which can
-// replace its subscription after usage-window maintenance. Principal publication
-// and key capacity reservation follow successful admission; the lease is released
-// after downstream handlers return. Google credential and error handling are
-// selected on a copy of Authentication options supplied by the caller.
-func NewGoogleAPIKeyAuthorization(apiKeyService *apikey.APIKeyService, subscriptionService AuthorizationSubscriptions, options APIKeyAuthorizationOptions) gin.HandlerFunc {
-	options.Authentication.Google = true
-	return func(c *gin.Context) {
-		access, ok := keyhttp.Authenticate(c, apiKeyService, options.Authentication)
-		if !ok {
-			return
-		}
-		apiKey := access.KeyView()
-		var err error
-
-		ensureRequestValidationMemo(c)
-		apiKey, err = ResolveCompositeAPIKeyRequest(c, apiKeyService, apiKey)
-		if err != nil {
-			AbortCompositeKeyGoogleError(c, err)
-			return
-		}
-		options.loaded(c, apiKey)
-		if code, message, ok := admission.GroupAvailable(apiKey); !ok {
-			options.business(c)
-			if code == "GROUP_DELETED" {
-				options.reject(c, "group_deleted")
-			} else {
-				options.reject(c, "group_disabled")
-			}
-			keyhttp.AbortGoogleError(c, 403, message)
-			return
-		}
-		// The selected group can differ from the key's initial view. Recheck its
-		// exclusive-group access before resolving funding so revoked membership stops this request.
-		if !admission.GroupAllowed(apiKey) {
-			options.business(c)
-			options.reject(c, "group_not_allowed")
-			keyhttp.AbortGoogleError(c, 403, "You do not have access to the selected group.")
-			return
-		}
-		// Publish the admitted payer and per-key request policies so protocol
-		// fallback routes leaving Google ingress still observe the key's settings.
-		requestAccess := *access
-		requestAccess.PayerUserID = apiKey.User.ID
-		ctx := apikey.WithAccessSnapshot(c.Request.Context(), requestAccess)
-		ctx = apikey.WithRuntimeAPIKey(ctx, apiKey)
-		ctx = apikey.WithFastModePolicy(ctx, apiKey.FastModePolicy)
-		c.Request = c.Request.WithContext(apikey.WithForceClaude1hCache(ctx, apiKey.ForceClaude1hCache))
-		ApplyAPIKeyModelRedirect(c, apiKey)
-		skipBilling := IsAPIKeyUsageRequest(c.Request.Method, c.Request.URL.Path) ||
-			(apiKey.IsComposite && IsGrokVideoTaskRead(c.Request.Method, c.Request.URL.Path))
-
-		// Non-consuming requests can read or manage existing data even when their
-		// configured funding source is invalid, leaving consumption enforcement to consuming endpoints.
-		billingContext, billingErr := admission.ResolveFundingFromKey(c.Request.Context(), apiKey, subscriptionService, !skipBilling)
-		if billingErr != nil {
-			switch {
-			case errors.Is(billingErr, billing.ErrPreferredSubscriptionGroup):
-				keyhttp.AbortGoogleError(c, 403, "Preferred subscription does not allow this group")
-			case errors.Is(billingErr, billing.ErrPreferredSubscriptionInvalid):
-				keyhttp.AbortGoogleError(c, 403, "Preferred subscription is unavailable")
-			default:
-				keyhttp.AbortGoogleError(c, 500, "Failed to validate subscription")
-			}
-			return
-		}
-		var subscription *billing.UserSubscription
-		if billingContext != nil {
-			subscription = billingContext.Subscription
-		}
-		if billingContext != nil {
-			c.Set("api_key_billing", billingContext)
-		}
-		if !skipBilling {
-			checked, failure := admission.CheckConsumption(c.Request.Context(), admission.ConsumptionInput{Status: apiKey.Status, Limits: apiKey, Balance: apiKey.User.Balance, Subscription: subscription}, subscriptionService)
-			if failure != nil {
-				status := 403
-				message := ""
-				switch failure.Kind {
-				case admission.KeyQuotaExceeded:
-					status = 429
-					message = "The API key quota has been exhausted."
-				case admission.KeyExpired:
-					message = "The API key has expired."
-				case admission.MaintenanceFailed:
-					status = 500
-					message = "Failed to maintain subscription usage windows"
-				case admission.SubscriptionLimitExceeded:
-					status = 429
-					message = failure.Error()
-				case admission.SubscriptionInvalid:
-					message = failure.Error()
-				case admission.InsufficientBalance:
-					message = "Insufficient account balance"
-				}
-				keyhttp.AbortGoogleError(c, status, message)
-				return
-			}
-			subscription = checked
-			if subscription != nil {
-				billingContext.Subscription = subscription
-			}
-		}
-		if subscription != nil {
-			c.Set("subscription", subscription)
-		}
-
-		c.Set("api_key", apiKey)
-		c.Set("user", authctx.AuthSubject{
-			UserID:      apiKey.User.ID,
-			Concurrency: apiKey.User.Concurrency,
-		})
-		c.Set("user_role", apiKey.User.Role)
-		options.bind(c, apiKey)
-		// Last-used persistence is diagnostic bookkeeping. A failed touch leaves
-		// this already authenticated request eligible to reserve capacity and continue processing.
-		_ = apiKeyService.TouchLastUsed(c.Request.Context(), apiKey.ID)
 		keyhttp.SetAccessPrincipal(c, access)
 		release, ok := acquireKeyRequest(c, apiKeyService, apiKey, options)
 		if !ok {
@@ -426,12 +343,12 @@ func AbortOpenAIQuotaError(c *gin.Context, statusCode int, message string) {
 // Unbound ordinary keys can still access usage and existing-task operations.
 // A true result means observation callbacks ran and a terminal protocol response
 // was written, so the caller stops before funding admission.
-func abortAuthorizationGroupUnavailable(c *gin.Context, key *apikey.APIKey, o APIKeyAuthorizationOptions) bool {
+func abortAuthorizationGroupUnavailable(c *gin.Context, key *apikey.APIKey, o APIKeyAuthorizationOptions, abort func(*gin.Context, int, string, string)) bool {
 	// Reject an unbound ordinary key before funding checks, while allowing existing-task and local usage access.
-	if key != nil && !key.IsComposite && key.GroupID == nil && !IsAPIKeyUsageRequest(c.Request.Method, c.Request.URL.Path) && !IsGrokVideoTaskRead(c.Request.Method, c.Request.URL.Path) {
+	if key != nil && !key.IsComposite && key.GroupID == nil && !isAPIKeyBillingBypassRequest(c.Request.Method, c.Request.URL.Path) {
 		o.business(c)
 		o.reject(c, "group_unassigned")
-		keyhttp.AbortWithError(c, http.StatusForbidden, "GROUP_REQUIRED", "Select a group for this API key in the console")
+		abort(c, http.StatusForbidden, "GROUP_REQUIRED", "Select a group for this API key in the console")
 		return true
 	}
 
@@ -445,20 +362,20 @@ func abortAuthorizationGroupUnavailable(c *gin.Context, key *apikey.APIKey, o AP
 	} else {
 		o.reject(c, "group_disabled")
 	}
-	keyhttp.AbortWithError(c, 403, code, message)
+	abort(c, http.StatusForbidden, code, message)
 	return true
 }
 
 // abortAuthorizationGroupNotAllowed rejects access to the selected exclusive group.
 // It reports both business-limit and ingress observations before writing the
-// standard forbidden response. A true result tells the admission caller to stop processing.
-func abortAuthorizationGroupNotAllowed(c *gin.Context, key *apikey.APIKey, o APIKeyAuthorizationOptions) bool {
+// forbidden response through abort. A true result tells the admission caller to stop processing.
+func abortAuthorizationGroupNotAllowed(c *gin.Context, key *apikey.APIKey, o APIKeyAuthorizationOptions, abort func(*gin.Context, int, string, string)) bool {
 	if admission.GroupAllowed(key) {
 		return false
 	}
 	o.business(c)
 	o.reject(c, "group_not_allowed")
-	keyhttp.AbortWithError(c, 403, "GROUP_NOT_ALLOWED", "You do not have access to the selected group.")
+	abort(c, http.StatusForbidden, "GROUP_NOT_ALLOWED", "You do not have access to the selected group.")
 	return true
 }
 

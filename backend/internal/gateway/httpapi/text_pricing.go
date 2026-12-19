@@ -17,11 +17,14 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	claude "github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
 // text_pricing.go checks each text attempt's effective billing model before
@@ -120,7 +123,18 @@ func priceSelectedTextModel(ctx context.Context, prices *admission.ModelPricing,
 
 // CheckChatCostGuard evaluates single-request cost caps and acquires a
 // per-request soft hold using the already-resolved pricing record and request body.
+// The effective service tier is resolved through tierpolicy.Resolve (or the
+// Anthropic Fast Mode policy) rather than trusting raw request JSON fields.
 func CheckChatCostGuard(ctx context.Context, guard *admission.ChatCostGuard, requestID string, key *apikey.APIKey, subscription *billing.UserSubscription, resolved *pricing.ResolvedPricing, billingModel string, body []byte) error {
+	if guard == nil || resolved == nil || key == nil {
+		return nil
+	}
+	source, _ := requeststate.ClientProtocolFromContext(ctx)
+	serviceTier := resolveEstimatedServiceTier(ctx, key, nil, source, "", resolved, billingModel, body)
+	return checkChatCostGuardWithTier(ctx, guard, requestID, key, subscription, resolved, billingModel, body, serviceTier)
+}
+
+func checkChatCostGuardWithTier(ctx context.Context, guard *admission.ChatCostGuard, requestID string, key *apikey.APIKey, subscription *billing.UserSubscription, resolved *pricing.ResolvedPricing, billingModel string, body []byte, serviceTier string) error {
 	if guard == nil || resolved == nil || key == nil {
 		return nil
 	}
@@ -131,7 +145,7 @@ func CheckChatCostGuard(ctx context.Context, guard *admission.ChatCostGuard, req
 		ResolvedPricing: resolved,
 		BillingModel:    billingModel,
 		Body:            body,
-		ServiceTier:     extractEstimatedServiceTier(body),
+		ServiceTier:     serviceTier,
 		ReasoningEffort: requeststate.RoutingReasoningEffortFromContext(ctx),
 	})
 }
@@ -185,7 +199,8 @@ func (e *UnifiedTextExecutor) checkPricing(c *gin.Context, target *gatewayprovid
 	}
 	if e.CostGuard != nil && resolved != nil {
 		sub, _ := SubscriptionFromContext(c)
-		if err = CheckChatCostGuard(reqCtx, e.CostGuard, ErrorRequestID(c), key, sub, resolved, billingModel, body); err != nil {
+		serviceTier := resolveEstimatedServiceTier(reqCtx, key, target, source, c.GetHeader("anthropic-beta"), resolved, billingModel, body)
+		if err = checkChatCostGuardWithTier(reqCtx, e.CostGuard, ErrorRequestID(c), key, sub, resolved, billingModel, body, serviceTier); err != nil {
 			if admission.IsChatCostRejected(err) {
 				WriteChatCostRejectedError(c, source, err)
 			}
@@ -251,16 +266,104 @@ func chatCostErrorType(status int) string {
 	}
 }
 
-// extractEstimatedServiceTier reads an optional Fast/Ultrafast service-tier
-// hint from raw OpenAI or Anthropic chat request JSON.
-func extractEstimatedServiceTier(body []byte) string {
-	if tier := strings.TrimSpace(gjson.GetBytes(body, "service_tier").String()); tier != "" {
-		return tier
+// resolveEstimatedServiceTier resolves the effective billing service tier for
+// ChatCostGuard through the shared group and API Key policies so pre-flight
+// cost estimates reflect forced, filtered, blocked, or downgraded tiers instead
+// of raw JSON hints.
+func resolveEstimatedServiceTier(
+	ctx context.Context,
+	key *apikey.APIKey,
+	target *gatewayprovider.ExecutionProvider,
+	source protocol.ProtocolID,
+	betaHeader string,
+	resolved *pricing.ResolvedPricing,
+	billingModel string,
+	body []byte,
+) string {
+	group, _ := requeststate.GroupFromContext(ctx)
+	if !routing.IsGroupContextValid(group) && key != nil && key.Group != nil {
+		group = key.Group
 	}
-	if strings.EqualFold(strings.TrimSpace(gjson.GetBytes(body, "speed").String()), "fast") {
-		return "fast"
+	keyPolicy := func() string {
+		if ctx != nil {
+			if access, ok := apikey.AccessSnapshotFromContext(ctx); ok {
+				if raw := strings.TrimSpace(access.FastModePolicy()); raw != "" {
+					if normalized, valid := apikey.NormalizeAPIKeyFastModePolicy(raw); valid {
+						return normalized
+					}
+				}
+			}
+		}
+		if key != nil {
+			if normalized, valid := apikey.NormalizeAPIKeyFastModePolicy(strings.TrimSpace(key.FastModePolicy)); valid {
+				return normalized
+			}
+		}
+		return apikey.APIKeyFastModePolicyFollowRequest
 	}
-	return ""
+	tierResult := gjson.GetBytes(body, "service_tier")
+	isAnthropicRoute := (target != nil && (target.View().IsAnthropic() || target.Route.Protocol() == protocol.ProtocolAnthropicMessages)) ||
+		(target == nil && (source == protocol.ProtocolAnthropicMessages || (!tierResult.Exists() && strings.TrimSpace(gjson.GetBytes(body, "speed").String()) != "")))
+	if isAnthropicRoute {
+		settings := gatewayprovider.GroupAnthropicSettings(ctx)
+		if routing.IsGroupContextValid(group) {
+			settings = group.EffectiveAnthropicPolicySettings()
+		}
+		if settings.FastPolicy == routing.GroupAnthropicFastPolicyBlock ||
+			settings.FastPolicy == routing.GroupAnthropicFastPolicyFilter ||
+			keyPolicy() == apikey.APIKeyFastModePolicyForceOff {
+			return ""
+		}
+		if resolved == nil || !resolved.SupportsServiceTier {
+			return ""
+		}
+		if claude.HasFastSpeed(body) || claude.ContainsBetaToken(betaHeader, claude.BetaFastMode) {
+			return "fast"
+		}
+		canForceAnthropic := target == nil || (target.View().IsAnthropic() && target.Record.Type == capability.ProviderTypeAPIKey)
+		if canForceAnthropic && (settings.FastPolicy == routing.GroupAnthropicFastPolicyForceFast || keyPolicy() == apikey.APIKeyFastModePolicyForceOn) {
+			return "fast"
+		}
+		return ""
+	}
+	isOpenAI := (target != nil && target.View().IsOpenAI()) ||
+		(target == nil && (source == "" ||
+			source == protocol.ProtocolOpenAIResponses ||
+			source == protocol.ProtocolOpenAIChatCompletions ||
+			source == protocol.ProtocolResponsesCompact ||
+			source == protocol.ProtocolResponsesWebSocket))
+	groupSettings := routing.GroupOpenAIFastSettings{Policy: routing.GroupOpenAIFastPolicyFollowRequest}
+	if isOpenAI && routing.IsGroupContextValid(group) {
+		groupSettings = group.EffectiveOpenAIFastSettings()
+	}
+	var serviceTiers *[]string
+	if target != nil && target.Capabilities != nil {
+		serviceTiers = target.Capabilities.Attributes.ServiceTiers
+	}
+	decision := tierpolicy.Resolve(tierpolicy.DecisionInput{
+		ServiceTiers: serviceTiers,
+		Model:        billingModel,
+		Group:        groupSettings,
+		OpenAI:       isOpenAI,
+		KeyPolicy:    keyPolicy,
+		CanForceTier: func(tier string) bool {
+			if !isOpenAI || resolved == nil {
+				return false
+			}
+			switch tier {
+			case tierpolicy.OpenAIFastTierPriority:
+				return resolved.SupportsServiceTier
+			case tierpolicy.OpenAIFastTierUltrafast:
+				return resolved.SupportsUltrafast()
+			default:
+				return false
+			}
+		},
+	}, tierResult.String(), tierResult.Exists())
+	if decision.Blocked != nil || decision.DeleteField {
+		return ""
+	}
+	return decision.Tier
 }
 
 // writeLocalTextError reports pre-dispatch validation once in the client protocol.

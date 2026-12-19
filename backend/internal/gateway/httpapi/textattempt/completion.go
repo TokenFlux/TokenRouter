@@ -18,29 +18,16 @@ import (
 
 // Complete captures billing and identity synchronously before queue submission.
 func (b *textSession) Complete() {
-	if b.action == "countTokens" || b.result == nil && b.nativeResult == nil {
+	if b.action == "countTokens" || b.result == nil {
 		return
 	}
-	var input *completion.Input
 	recorder := b.bindings.Recorder
-	compatible := b.result != nil
-	if compatible {
-		hash := ""
-		if b.source != protocol.ProtocolOpenAIChatCompletions {
-			hash = b.payloadHash()
-		}
-		input = b.captureCompletion(gatewaycapture.OpenAICapture{Result: b.result, RequestPayloadHash: hash, PricingUsageFields: b.groupMapping.ToUsageFields(b.reqModel, b.result.UpstreamModel), NativeCompactionV2: b.source == protocol.ProtocolOpenAIResponses && b.nativeCompactionV2})
-	} else {
-		recorder = b.bindings.NativeRecorder
-		gatewayhttp.StampForwardRequestedReasoningEffort(b.nativeResult, b.c)
-		input = gatewaycapture.CaptureMessages(gatewayhttp.CompletionContext(b.c), &gatewaycapture.MessagesCapture{
-			Result: b.nativeResult, APIKey: b.apiKey, User: b.apiKey.User, Provider: gatewaycapture.ExecutionCompletionRecord(b.provider),
-			Subscription: b.subscription, InboundEndpoint: gatewayhttp.GetInboundEndpoint(b.c), UpstreamEndpoint: gatewayhttp.GetUpstreamEndpoint(b.c, b.provider.Record.Platform),
-			UserAgent: b.c.GetHeader("User-Agent"), IPAddress: clientip.GetClientIP(b.c), RequestPayloadHash: b.payloadHash(), RequestBody: b.body,
-			APIKeyService: b.support().Quota, ClientSessionID: gatewayhttp.ExtractClientSessionID(b.c),
-			PricingUsageFields: b.groupMapping.ToUsageFields(b.reqModel, b.nativeResult.UpstreamModel),
-		})
-	}
+	input := b.captureCompletion(gatewaycapture.OpenAICapture{
+		Result:             b.result,
+		RequestPayloadHash: b.payloadHash(),
+		PricingUsageFields: b.groupMapping.ToUsageFields(b.reqModel, b.result.UpstreamModel),
+		NativeCompactionV2: b.source == protocol.ProtocolOpenAIResponses && b.nativeCompactionV2,
+	})
 	if recorder == nil || input == nil {
 		return
 	}
@@ -50,13 +37,9 @@ func (b *textSession) Complete() {
 			logging.L().Error("gateway.record_usage_failed", zap.Int64("user_id", user), zap.Int64("api_key_id", input.APIKey.ID), zap.Int64("provider_id", input.Provider.ID), zap.String("model", model), zap.Error(err))
 		}
 	}
-	images := 0
-	if compatible {
-		images = b.result.ImageCount
-	}
 	// Pass the live request context so completion.SubmitTask can hand off any
 	// CostHoldHandle before snapshotting correlation values onto a detached context.
-	b.support().Submission.SubmitImages(b.c.Request.Context(), images, task)
+	b.support().Submission.SubmitImages(b.c.Request.Context(), b.result.ImageCount, task)
 }
 
 func (b *textSession) captureCompletion(capture gatewaycapture.OpenAICapture) *completion.Input {

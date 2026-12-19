@@ -16,6 +16,7 @@ import (
 	httptestkit "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
@@ -446,4 +447,26 @@ func TestAcquireProviderSlotWithWaitTimeout_ImmediateAttemptBeforeBackoff(t *tes
 	require.ErrorAs(t, err, &cErr)
 	require.True(t, cErr.IsTimeout)
 	require.GreaterOrEqual(t, cache.ProviderAcquireCalls, 1)
+}
+
+// TestConcurrencyHelper_ProtocolPingFormatsAndInterval verifies protocol ping
+// mapping, canonical Claude "event: ping" formatting, and preservation of the
+// configured ping interval across WithPingFormat and ForProtocol.
+func TestConcurrencyHelper_ProtocolPingFormatsAndInterval(t *testing.T) {
+	require.Equal(t, SSEPingFormat("event: ping\ndata: {\"type\": \"ping\"}\n\n"), SSEPingFormatClaude)
+	require.Equal(t, SSEPingFormatClaude, SSEPingFormatForProtocol(protocol.ProtocolAnthropicMessages))
+	require.Equal(t, SSEPingFormatGemini, SSEPingFormatForProtocol(protocol.ProtocolGeminiGenerateContent))
+	require.Equal(t, SSEPingFormatComment, SSEPingFormatForProtocol(protocol.ProtocolOpenAIResponses))
+
+	base := NewConcurrencyHelper(nil, SSEPingFormatComment, 7*time.Second)
+	gemini := base.WithPingFormat(SSEPingFormatGemini)
+	require.Equal(t, 7*time.Second, gemini.PingInterval())
+	require.Equal(t, SSEPingFormatGemini, gemini.pingFormat)
+
+	claude := base.ForProtocol(protocol.ProtocolAnthropicMessages)
+	require.Equal(t, 7*time.Second, claude.PingInterval())
+	require.Equal(t, SSEPingFormatClaude, claude.pingFormat)
+
+	disabled := NewConcurrencyHelper(nil, SSEPingFormatNone, 7*time.Second)
+	require.Equal(t, SSEPingFormatNone, disabled.ForProtocol(protocol.ProtocolAnthropicMessages).pingFormat)
 }

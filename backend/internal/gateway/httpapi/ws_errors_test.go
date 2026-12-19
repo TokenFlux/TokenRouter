@@ -4,10 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	coderws "github.com/coder/websocket"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
+	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 )
 
 // TestOpenAIWSIngressEndedByClient_BareNormalClosureIsNotProviderFailure
@@ -60,4 +66,56 @@ func TestOpenAIWSIngressEndedByClient_GatewayNormalClosureStillRecognised(t *tes
 		coderws.StatusNormalClosure, "websocket idle timeout", context.DeadlineExceeded)
 
 	require.True(t, ResponsesWSEndedByClient(err, ResponsesWSCloseInfo(err)))
+}
+
+// TestCloseResponsesWSFailureAppliesErrorPolicy verifies that
+// CloseResponsesWSFailure resolves matching administrator rules via
+// errorpolicy.ResolveResponse (from either failoverErr.Rules or the bound Gin
+// context), sets skip_monitoring/skip_sla flags, and still lets ProviderAuth
+// take precedence over rules.
+func TestCloseResponsesWSFailureAppliesErrorPolicy(t *testing.T) {
+	rule := gatewaytestkit.NonFailoverRule(http.StatusBadGateway, "upstream_custom", http.StatusTooManyRequests, "custom ws rate limit")
+	rule.SkipMonitoring = true
+	rule.SkipSLA = true
+	rules := gatewaytestkit.ErrorRules([]*errorpolicy.ErrorPassthroughRule{rule})
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
+	BindErrorPassthroughService(c, rules)
+
+	var gotType, gotCode, gotMsg string
+	var gotStatus int
+	CloseResponsesWSFailure(c, nil, &ResponsesWSFailure{
+		Platform:     "openai",
+		StatusCode:   http.StatusBadGateway,
+		ResponseBody: []byte(`{"error":{"message":"upstream_custom"}}`),
+	}, func(_ *gin.Context, errType, code, msg string, status int) {
+		gotType, gotCode, gotMsg, gotStatus = errType, code, msg, status
+	})
+	require.Equal(t, http.StatusTooManyRequests, gotStatus)
+	require.Equal(t, "upstream_error", gotType)
+	require.Equal(t, "upstream_ws_failover_exhausted", gotCode)
+	require.Equal(t, "custom ws rate limit", gotMsg)
+	require.True(t, c.GetBool(OpsSkipPassthroughKey))
+	require.True(t, c.GetBool(OpsSkipSLAPassthroughKey))
+
+	// ProviderAuth must override error-passthrough rules.
+	authRec := httptest.NewRecorder()
+	authCtx, _ := gin.CreateTestContext(authRec)
+	authCtx.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
+	CloseResponsesWSFailure(authCtx, nil, &ResponsesWSFailure{
+		Platform:          "openai",
+		StatusCode:        http.StatusBadGateway,
+		ResponseBody:      []byte(`{"error":{"message":"upstream_custom"}}`),
+		ProviderAuth:      true,
+		CredentialMessage: "credential unavailable",
+		Rules:             rules,
+	}, func(_ *gin.Context, errType, _, msg string, status int) {
+		gotType, gotMsg, gotStatus = errType, msg, status
+	})
+	require.Equal(t, http.StatusServiceUnavailable, gotStatus)
+	require.Equal(t, "api_error", gotType)
+	require.Equal(t, "credential unavailable", gotMsg)
+	require.False(t, authCtx.GetBool(OpsSkipPassthroughKey))
 }

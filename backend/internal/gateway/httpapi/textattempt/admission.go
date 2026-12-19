@@ -13,9 +13,18 @@ import (
 // admission.go binds attempt capacity and checks replay safety against delivered output.
 
 func (b *textSession) Acquire() bool {
+	if b.isCountTokens() {
+		if b.selection != nil {
+			b.providerReleaseFunc = b.selection.ReleaseFunc
+			b.selection.ReleaseFunc = nil
+		}
+		return true
+	}
 	resources := *b.support()
 	if b.geminiConcurrency != nil {
 		resources.Concurrency = b.geminiConcurrency
+	} else if resources.Concurrency != nil {
+		resources.Concurrency = resources.Concurrency.ForProtocol(b.source)
 	}
 	var acquired bool
 	b.providerReleaseFunc, acquired = resources.AcquireOpenAIProviderSlot(b.c, b.apiKey.GroupID, b.sessionHash, b.selection, b.reqStream, b.streamStarted, b.reqLog, func(status int, kind, code, message string) {

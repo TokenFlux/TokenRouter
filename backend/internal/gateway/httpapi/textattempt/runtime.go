@@ -32,7 +32,7 @@ type textSession struct {
 	promptCacheKey string
 	switchCount    int
 
-	nativeResult *execution.NativeResult
+	nativeClientDisconnect bool
 
 	action            string
 	geminiConcurrency *gatewayhttp.ConcurrencyHelper

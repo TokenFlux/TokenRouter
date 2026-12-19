@@ -139,6 +139,11 @@ func (h *TextHandler) serveText(c *gin.Context, source protocol.ProtocolID) {
 // defers the returned release even on rejection after a successful wait.
 func (h *TextHandler) admitUser(c *gin.Context, in *textIngress, key *apikey.APIKey, stream bool, log *zap.Logger, concurrency *ConcurrencyHelper) (func(), bool) {
 	h.backend.BindErrors(c)
+	if c != nil && c.Request != nil {
+		if current, _ := requeststate.ClientProtocolFromContext(c.Request.Context()); current == "" && in.source != "" {
+			c.Request = c.Request.WithContext(requeststate.WithClientProtocol(c.Request.Context(), in.source))
+		}
+	}
 	var release func()
 	if in.source == protocol.ProtocolGeminiGenerateContent {
 		var err error
@@ -155,6 +160,13 @@ func (h *TextHandler) admitUser(c *gin.Context, in *textIngress, key *apikey.API
 			return nil, false
 		}
 	}
+	if !h.checkUserEligibility(c, in, key, log) {
+		return release, false
+	}
+	return release, true
+}
+
+func (h *TextHandler) checkUserEligibility(c *gin.Context, in *textIngress, key *apikey.APIKey, log *zap.Logger) bool {
 	sub, _ := SubscriptionFromContext(c)
 	if err := h.backend.Eligibility(c.Request.Context(), key, sub); err != nil {
 		log.Info("gateway.billing_eligibility_check_failed", zap.Error(err))
@@ -170,9 +182,9 @@ func (h *TextHandler) admitUser(c *gin.Context, in *textIngress, key *apikey.API
 		default:
 			h.handleStreamingAwareError(c, status, code, message, in.started)
 		}
-		return release, false
+		return false
 	}
-	return release, true
+	return true
 }
 
 // dispatchText derives routing affinity separately from explicit isolation.

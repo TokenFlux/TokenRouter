@@ -85,7 +85,7 @@ func TestCountTokensAttemptBoundaries(t *testing.T) {
 		RunCountTokens(p, 2, nil)
 		require.Equal(t, 2, p.selected)
 		require.Equal(t, 2, p.prepared)
-		require.Equal(t, 1, p.released)
+		require.Zero(t, p.released)
 		require.Equal(t, []bool{false, true}, p.excluded)
 		require.False(t, p.exhausted)
 	})
@@ -103,6 +103,6 @@ func TestCountTokensAttemptBoundaries(t *testing.T) {
 		RunCountTokens(p, 2, nil)
 		require.True(t, p.failed)
 		require.Equal(t, 1, p.selected)
-		require.Equal(t, 1, p.released)
+		require.Zero(t, p.released)
 	})
 }

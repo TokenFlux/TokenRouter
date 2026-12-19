@@ -183,14 +183,26 @@ func (h *TextHandler) prepareGemini(c *gin.Context, in *textIngress) {
 	}
 
 	// Native Google SDKs reject comment lines as JSON. Empty SSE events keep
-	// admission waits active without inventing model output or closing retry eligibility.
-	geminiConcurrency := NewConcurrencyHelper(h.Gemini.Concurrency.Service(), SSEPingFormatGemini, 0)
-	release, ok := h.admitUser(c, in, apiKey, stream, reqLog, geminiConcurrency)
-	if release != nil {
-		defer release()
-	}
-	if !ok {
-		return
+	// admission waits active without inventing model output or closing retry
+	// eligibility, while preserving the injected helper's ping interval.
+	geminiConcurrency := h.Gemini.Concurrency.WithPingFormat(SSEPingFormatGemini)
+	if action == "countTokens" {
+		// Counting is a slot-free preflight entry: keep error-rule binding and
+		// funding eligibility checks, skip user concurrency slots, and mark
+		// selection as select-only so provider slots and sessions are skipped.
+		h.backend.BindErrors(c)
+		if !h.checkUserEligibility(c, in, apiKey, reqLog) {
+			return
+		}
+		c.Request = c.Request.WithContext(scheduler.WithSelectOnly(c.Request.Context()))
+	} else {
+		release, ok := h.admitUser(c, in, apiKey, stream, reqLog, geminiConcurrency)
+		if release != nil {
+			defer release()
+		}
+		if !ok {
+			return
+		}
 	}
 
 	sessionHash := ExtractGeminiCLISessionHash(c, body)

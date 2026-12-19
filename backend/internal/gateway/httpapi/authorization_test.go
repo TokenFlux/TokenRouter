@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -10,6 +11,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
 // authorization_test.go verifies key request admission HTTP status mapping,
@@ -26,6 +31,18 @@ type gatewayLimitCache struct {
 	// store failures can require cleanup despite failed admission, unlike known limit rejections.
 	calls    int // reservation call count
 	released int // lease release count
+}
+
+type authTestKeyRepo struct {
+	apikey.APIKeyRepository
+	key          *apikey.APIKey
+	lastUsedHits int
+}
+
+type authTestSubscriptions struct {
+	calls     int
+	sub       *billing.UserSubscription
+	refreshed *billing.UserSubscription
 }
 
 // ReserveRequest records admission and returns the configured reservation result.
@@ -158,5 +175,162 @@ func TestGetAPIKeyIDFromContext(t *testing.T) {
 		c, _ := gin.CreateTestContext(rec)
 		c.Set("api_key", &apikey.APIKey{ID: 12345})
 		require.Equal(t, int64(12345), APIKeyIDFromContext(c))
+	})
+}
+
+func (r *authTestKeyRepo) GetByKeyForAuth(context.Context, string) (*apikey.APIKey, error) {
+	return apikey.CopyAPIKey(r.key), nil
+}
+
+func (r *authTestKeyRepo) UpdateLastUsed(context.Context, int64, time.Time) error {
+	r.lastUsedHits++
+	return nil
+}
+
+func (s *authTestSubscriptions) GetUsableSubscription(context.Context, int64, ...int64) (*billing.UserSubscription, bool, error) {
+	s.calls++
+	return s.sub, false, nil
+}
+
+func (s *authTestSubscriptions) GetSubscriptionForAPIKey(context.Context, int64, int64) (*billing.UserSubscription, error) {
+	s.calls++
+	return s.sub, nil
+}
+
+func (s *authTestSubscriptions) ValidateAndCheckLimits(sub *billing.UserSubscription) (bool, error) {
+	if s.refreshed != nil && sub == s.sub {
+		return true, billing.ErrDailyLimitExceeded
+	}
+	return false, nil
+}
+
+func (s *authTestSubscriptions) EnsureWindowMaintenance(_ context.Context, sub *billing.UserSubscription) (*billing.UserSubscription, error) {
+	if s.refreshed != nil && sub == s.sub {
+		return s.refreshed, nil
+	}
+	return sub, nil
+}
+
+// TestAPIKeyAuthorizationParityAndVideoReadBypass verifies that standard and
+// Google authorization share unbound-group rejection, mark
+// billingContext.Available after subscription checks, and allow exhausted or
+// expired ordinary keys to read existing GET /v1/videos/:id tasks.
+func TestAPIKeyAuthorizationParityAndVideoReadBypass(t *testing.T) {
+	t.Run("google rejects unbound ordinary key before funding or RPM", func(t *testing.T) {
+		repo := &authTestKeyRepo{key: &apikey.APIKey{
+			ID:     1,
+			Key:    "sk-unbound",
+			Status: apikey.StatusActive,
+			UserID: 10,
+			User:   &identity.User{ID: 10, Status: identity.StatusActive, Balance: 100, Role: "user"},
+		}}
+		subs := &authTestSubscriptions{}
+		cache := &gatewayLimitCache{}
+		keys := apikey.NewAPIKeyService(repo, nil, nil, nil, nil, cache, nil)
+		defer keys.Stop()
+
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-flash:generateContent", nil)
+		c.Request.Header.Set("x-goog-api-key", "sk-unbound")
+
+		var rejectedReason string
+		mw := NewGoogleAPIKeyAuthorization(keys, subs, APIKeyAuthorizationOptions{
+			Authentication: keyhttp.AuthenticationOptions{
+				Rejected: func(_ *gin.Context, reason string) { rejectedReason = reason },
+			},
+		})
+		mw(c)
+
+		require.True(t, c.IsAborted())
+		require.Equal(t, http.StatusForbidden, rec.Code)
+		require.Equal(t, "group_unassigned", rejectedReason)
+		require.Zero(t, subs.calls)
+		require.Zero(t, cache.calls)
+		require.Zero(t, repo.lastUsedHits)
+	})
+
+	t.Run("google marks billingContext.Available after consumption check", func(t *testing.T) {
+		groupID := int64(5)
+		subID := int64(9)
+		now := time.Now()
+		repo := &authTestKeyRepo{key: &apikey.APIKey{
+			ID:                      2,
+			Key:                     "sk-sub",
+			Status:                  apikey.StatusActive,
+			UserID:                  11,
+			GroupID:                 &groupID,
+			Group:                   &routing.Group{ID: groupID, Status: routing.StatusActive, Hydrated: true},
+			BillingMode:             billing.APIKeyBillingModeSubscription,
+			PreferredSubscriptionID: &subID,
+			User:                    &identity.User{ID: 11, Status: identity.StatusActive, Role: "user"},
+		}}
+		staleSub := &billing.UserSubscription{
+			ID:        subID,
+			UserID:    11,
+			PlanID:    groupID,
+			Status:    billing.SubscriptionStatusActive,
+			StartsAt:  now.Add(-time.Hour),
+			ExpiresAt: now.Add(time.Hour),
+		}
+		refreshedSub := &billing.UserSubscription{
+			ID:        subID,
+			UserID:    11,
+			PlanID:    groupID,
+			Status:    billing.SubscriptionStatusActive,
+			StartsAt:  now.Add(-time.Hour),
+			ExpiresAt: now.Add(time.Hour),
+		}
+		subs := &authTestSubscriptions{sub: staleSub, refreshed: refreshedSub}
+		keys := apikey.NewAPIKeyService(repo, nil, nil, nil, nil, &gatewayLimitCache{}, nil)
+		defer keys.Stop()
+
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-flash:generateContent", nil)
+		c.Request.Header.Set("x-goog-api-key", "sk-sub")
+
+		NewGoogleAPIKeyAuthorization(keys, subs, APIKeyAuthorizationOptions{})(c)
+		require.False(t, c.IsAborted(), rec.Body.String())
+		raw, ok := c.Get("api_key_billing")
+		require.True(t, ok)
+		bc, ok := raw.(*billing.APIKeyBillingContext)
+		require.True(t, ok)
+		require.True(t, bc.Available)
+	})
+
+	t.Run("ordinary exhausted expired key may read existing video task", func(t *testing.T) {
+		for _, google := range []bool{false, true} {
+			groupID := int64(6)
+			past := time.Now().Add(-time.Hour)
+			repo := &authTestKeyRepo{key: &apikey.APIKey{
+				ID:        3,
+				Key:       "sk-expired",
+				Status:    apikey.StatusActive,
+				UserID:    12,
+				GroupID:   &groupID,
+				Group:     &routing.Group{ID: groupID, Status: routing.StatusActive, Hydrated: true},
+				Quota:     10,
+				QuotaUsed: 10,
+				ExpiresAt: &past,
+				User:      &identity.User{ID: 12, Status: identity.StatusActive, Balance: 0, Role: "user"},
+			}}
+			keys := apikey.NewAPIKeyService(repo, nil, nil, nil, nil, &gatewayLimitCache{}, nil)
+			defer keys.Stop()
+
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodGet, "/v1/videos/vid_123", nil)
+			c.Request.Header.Set("Authorization", "Bearer sk-expired")
+
+			var mw gin.HandlerFunc
+			if google {
+				mw = NewGoogleAPIKeyAuthorization(keys, &authTestSubscriptions{}, APIKeyAuthorizationOptions{})
+			} else {
+				mw = NewAPIKeyAuthorization(keys, &authTestSubscriptions{}, APIKeyAuthorizationOptions{})
+			}
+			mw(c)
+			require.False(t, c.IsAborted(), "google=%v body=%s", google, rec.Body.String())
+		}
 	})
 }

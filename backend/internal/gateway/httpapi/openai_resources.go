@@ -8,6 +8,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
@@ -46,22 +48,58 @@ type OpenAIHTTPResources struct {
 }
 
 // AcquireUser waits for a user slot and returns its release callback on
-// success. Callers provide a request, started flag, logger, and configured
-// concurrency helper. Failure writes the appropriate streaming error;
-// cancellation also releases the slot.
+// success. It derives the inbound client protocol from the request context to
+// choose the matching SSE heartbeat format and error envelope, delegating to
+// AcquireUserForProtocol. Cancellation also releases the slot.
 func (r *OpenAIHTTPResources) AcquireUser(c *gin.Context, userID int64, limit int, stream bool, started *bool, log *zap.Logger) (func(), bool) {
+	source, _ := requeststate.ClientProtocolFromContext(c.Request.Context())
+	return r.AcquireUserForProtocol(c, source, userID, limit, stream, started, log, nil)
+}
+
+// AcquireUserForProtocol waits for a user slot using the SSE heartbeat format
+// and error writer for source. When writeError is nil, failures are formatted
+// using source's protocol envelope (Anthropic Messages, Google Gemini, or
+// OpenAI). Cancellation releases the acquired slot.
+func (r *OpenAIHTTPResources) AcquireUserForProtocol(
+	c *gin.Context,
+	source protocol.ProtocolID,
+	userID int64,
+	limit int,
+	stream bool,
+	started *bool,
+	log *zap.Logger,
+	writeError func(status int, kind, code, message string),
+) (func(), bool) {
 	ctx := c.Request.Context()
-	release, err := r.Concurrency.AcquireUserSlotWithWait(c, userID, limit, stream, started)
+	helper := r.Concurrency.ForProtocol(source)
+	release, err := helper.AcquireUserSlotWithWait(c, userID, limit, stream, started)
 	if err != nil {
-		log.Warn("openai.user_slot_acquire_failed", zap.Error(err))
+		if log != nil {
+			log.Warn("openai.user_slot_acquire_failed", zap.String("protocol", string(source)), zap.Error(err))
+		}
 		status, kind, code, message := ConcurrencyErrorResponse(err, "user")
-		DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, status, kind, code, message, *started, false)
+		if writeError != nil {
+			writeError(status, kind, code, message)
+		} else {
+			writeUserSlotError(c, source, status, kind, code, started != nil && *started, message)
+		}
 		return nil, false
 	}
 	// Bind cleanup to the context captured before waiting, so disconnects
 	// can release user capacity while repeated completion cleanup remains
 	// harmless.
 	return scheduler.WrapRelease(ctx, scheduler.ReleaseOnCancel, release), true
+}
+
+func writeUserSlotError(c *gin.Context, source protocol.ProtocolID, status int, kind, code string, started bool, message string) {
+	switch source {
+	case protocol.ProtocolAnthropicMessages:
+		DefaultOpenAIErrorOutput().writeAnthropicStreamingErrorWithCode(c, status, kind, code, message, started)
+	case protocol.ProtocolGeminiGenerateContent:
+		WriteGoogleError(c, status, message)
+	default:
+		DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, status, kind, code, message, started, false)
+	}
 }
 
 // AcquireImage obtains an image slot using the request context and startup

@@ -13,6 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
@@ -54,7 +55,8 @@ func TestStreamWrittenGuard_MessagesPath_AbortFailoverOnSSEContentWritten(t *tes
 
 	// Pass the committed-output decision to the terminal writer. This exercises
 	// appended error framing after partial delivery, with the retry decision already made.
-	WriteAnthropicFailover(c, failoverErr, capability.PlatformAnthropic, true, nil, func([]byte) bool { return false }, "")
+	failoverErr.Platform = capability.PlatformAnthropic
+	WriteTextFailure(c, protocol.ProtocolAnthropicMessages, nil, failoverErr, true)
 
 	body := w.Body.String()
 
@@ -94,7 +96,8 @@ func TestStreamWrittenGuard_GeminiPath_AbortFailoverOnSSEContentWritten(t *testi
 
 	// The provider failure is Gemini-shaped, while existing output uses Messages.
 	// Keep terminal output in that client framing so a provider label cannot add another start.
-	WriteAnthropicFailover(c, failoverErr, capability.PlatformGemini, true, nil, func([]byte) bool { return false }, "")
+	failoverErr.Platform = capability.PlatformGemini
+	WriteTextFailure(c, protocol.ProtocolAnthropicMessages, nil, failoverErr, true)
 
 	body := w.Body.String()
 
@@ -139,7 +142,8 @@ func TestWriteAnthropicFailover_SkipSLASetsContextKey(t *testing.T) {
 		ResponseBody: []byte(`{"error":{"message":"prompt too long"}}`),
 	}
 
-	WriteAnthropicFailover(c, failoverErr, capability.PlatformAnthropic, false, rules, func([]byte) bool { return false }, "")
+	failoverErr.Platform = capability.PlatformAnthropic
+	WriteTextFailure(c, protocol.ProtocolAnthropicMessages, rules, failoverErr, false)
 
 	require.Equal(t, http.StatusBadRequest, w.Code)
 	require.True(t, c.GetBool(OpsSkipSLAPassthroughKey))

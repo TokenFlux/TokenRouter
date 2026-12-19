@@ -12,9 +12,11 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // ws_errors.go presents Responses WebSocket failures as error events or close
@@ -40,8 +42,13 @@ type ResponsesWSFailure struct {
 	// ProviderAuth selects CredentialMessage and the retry close instruction;
 	// otherwise StatusCode selects the rate, service or authentication presentation.
 	StatusCode        int    // observed upstream HTTP status
+	Platform          string // failed upstream platform for error-policy matching
+	ResponseBody      []byte // observed upstream response body for error-policy matching
 	ProviderAuth      bool   // credential failure classification
 	CredentialMessage string // safe credential client message
+	// Rules optionally overrides the error-passthrough service bound on the
+	// Gin request context when resolving non-credential upstream failures.
+	Rules *errorpolicy.ErrorPassthroughService
 }
 
 // CloseResponsesWSFailure records exhausted upstream failure details and closes
@@ -82,6 +89,25 @@ func CloseResponsesWSFailure(c *gin.Context, conn *coderws.Conn, failoverErr *Re
 				message = "upstream websocket authentication failed"
 				closeStatus = coderws.StatusPolicyViolation
 			}
+			rules := failoverErr.Rules
+			if rules == nil {
+				rules = BoundErrorPassthroughService(c)
+			}
+			if resolvedStatus, resolvedType, resolvedMsg, rule, matched := rules.ResolveResponse(
+				failoverErr.Platform,
+				failoverErr.StatusCode,
+				failoverErr.ResponseBody,
+				intendedStatus,
+				errorType,
+				message,
+				upstream.ExtractErrorMessage,
+			); matched {
+				intendedStatus = resolvedStatus
+				errorType = resolvedType
+				message = resolvedMsg
+				closeStatus = responsesWSCloseStatus(intendedStatus, closeStatus)
+				ApplyOpsErrorRuleObservation(c, rule)
+			}
 		}
 	}
 
@@ -89,6 +115,22 @@ func CloseResponsesWSFailure(c *gin.Context, conn *coderws.Conn, failoverErr *Re
 	// upgraded response retains its earlier switching-protocols status line.
 	mark(c, errorType, errorCode, message, intendedStatus)
 	CloseResponsesWS(conn, closeStatus, message)
+}
+
+// responsesWSCloseStatus maps a resolved HTTP status to a WebSocket close code,
+// preserving fallback for statuses without a specific mapping.
+func responsesWSCloseStatus(status int, fallback coderws.StatusCode) coderws.StatusCode {
+	switch status {
+	case http.StatusTooManyRequests, 529,
+		http.StatusInternalServerError, http.StatusBadGateway,
+		http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return coderws.StatusTryAgainLater
+	default:
+		if status >= http.StatusBadRequest && status < http.StatusInternalServerError {
+			return coderws.StatusPolicyViolation
+		}
+		return fallback
+	}
 }
 
 // WriteResponsesWSCostRejection sends the full explanation for this turn

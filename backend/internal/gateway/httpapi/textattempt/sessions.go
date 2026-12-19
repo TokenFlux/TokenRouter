@@ -48,7 +48,7 @@ func (b *textSession) Begin() {
 			b.c.Request = b.c.Request.WithContext(requeststate.WithPrefetchedStickySession(b.Context(), id, *b.apiKey.GroupID))
 		}
 	}
-	if b.bindings.Sessions.New != nil {
+	if b.bindings.Sessions.New != nil && !b.isCountTokens() {
 		b.sessionAttempts = b.bindings.Sessions.New()
 	}
 }

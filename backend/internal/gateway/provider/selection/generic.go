@@ -79,7 +79,8 @@ func (s *Generic) SelectProviderForModelWithExclusions(ctx context.Context, grou
 	ctx = withSelectionRequest(ctx, groupID, requestedModel)
 	ctx, capabilities := withCapabilitySelection(ctx)
 	core, scope := s.genericSelector()
-	selected, err := core.SelectOnly(ctx, schedulercore.SelectionInput{GroupID: groupID, SessionHash: sessionHash, RequestedModel: requestedModel, ExcludedIDs: excludedIDs})
+	plan, _ := requeststate.RoutePlanFromContext(ctx)
+	selected, err := core.SelectOnly(ctx, schedulercore.SelectionInput{RoutePlan: plan, GroupID: groupID, SessionHash: sessionHash, RequestedModel: requestedModel, ExcludedIDs: excludedIDs})
 	if err != nil {
 		if local := capabilities.failure(); local != nil {
 			err = local

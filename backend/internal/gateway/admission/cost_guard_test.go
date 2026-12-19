@@ -544,3 +544,45 @@ func TestChatCostGuardClientDenials(t *testing.T) {
 		})
 	}
 }
+
+// TestEstimateChatRequestCostUsesCardIANATimezone checks that time-of-day
+// pricing evaluates the instant in the pricing card's IANA timezone rather than
+// the location attached to now, and ignores disallowed/invalid zone names.
+func TestEstimateChatRequestCostUsesCardIANATimezone(t *testing.T) {
+	// 2026-01-05 14:00:00 UTC is 09:00:00 in America/New_York (inside 08:00-10:00)
+	// and 22:00:00 in Asia/Shanghai (outside 08:00-10:00).
+	utc := time.Date(2026, 1, 5, 14, 0, 0, 0, time.UTC)
+	shanghai, err := time.LoadLocation("Asia/Shanghai")
+	require.NoError(t, err)
+	body := []byte(`{"max_tokens":10,"messages":[{"role":"user","content":"hi"}]}`)
+
+	baseModel := &pricing.ModelPricing{
+		InputPricePerToken:  0.001,
+		OutputPricePerToken: 0.001,
+	}
+	plainCard := pricing.ResolvePriceCards(nil, baseModel, pricing.PricingSourceCatalog, true)
+	baseCost := EstimateChatRequestCost(plainCard, "token-model", body, 1, "", "", utc)
+	require.Positive(t, baseCost)
+
+	card := pricing.ResolvePriceCards(&pricing.ModelPricingEntry{
+		TimePricing: &pricing.TimePricingConfig{
+			Timezone: "America/New_York",
+			Periods:  []pricing.TimePricingPeriod{{StartTime: "08:00", EndTime: "10:00", Multiplier: 2}},
+		},
+	}, baseModel, pricing.PricingSourceCatalog, true)
+	costUTC := EstimateChatRequestCost(card, "token-model", body, 1, "", "", utc)
+	costShanghai := EstimateChatRequestCost(card, "token-model", body, 1, "", "", utc.In(shanghai))
+	require.InDelta(t, baseCost*2, costUTC, 1e-12)
+	require.InDelta(t, baseCost*2, costShanghai, 1e-12)
+
+	// Disallowed "Local" and invalid zone names must not fall back to host location.
+	for _, badZone := range []string{"Local", "Invalid/Zone", ""} {
+		badCard := pricing.ResolvePriceCards(&pricing.ModelPricingEntry{
+			TimePricing: &pricing.TimePricingConfig{
+				Timezone: badZone,
+				Periods:  []pricing.TimePricingPeriod{{StartTime: "00:00", EndTime: "23:59", Multiplier: 3}},
+			},
+		}, baseModel, pricing.PricingSourceCatalog, true)
+		require.InDelta(t, baseCost, EstimateChatRequestCost(badCard, "token-model", body, 1, "", "", utc), 1e-12, "zone=%q", badZone)
+	}
+}

@@ -26,6 +26,9 @@ func (b *textSession) Select(excluded map[int64]struct{}, pin int64) (failover.S
 	b.reqLog.Debug("openai.provider_selecting", zap.Int("excluded_provider_count", len(excluded)))
 	selectStart := time.Now()
 	ctx := b.Context()
+	if b.isCountTokens() {
+		ctx = scheduler.WithSelectOnly(ctx)
+	}
 	if b.source == protocol.ProtocolOpenAIResponses {
 		ctx = gatewayimage.WithResponsesImageSelection(ctx, b.forwardBody, b.responsesCodexClient)
 		if b.responsesImageIntent {

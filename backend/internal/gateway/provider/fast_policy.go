@@ -13,7 +13,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
-	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	claude "github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
@@ -29,12 +28,13 @@ import (
 // Anthropic Messages channel, and eligible direct API Key traffic can gain
 // speed and its beta token together.
 //
-// The ingress model retained in telemetry supplies pricing identity before a
-// fallback model is considered, keeping capability checks tied to the group's
-// price lookup. Rewritten header maps are cloned, and body mutation errors
-// return the supplied body with the current header value. Downstream group
-// beta checks still run afterward so synthesized headers or provider overrides
-// cannot bypass a block.
+// The admitted RoutePlan supplies pricing model identity according to its
+// billing-model source before a fallback model is considered, keeping
+// capability checks decoupled from observability telemetry and tied to the
+// group's price lookup. Rewritten header maps are cloned, and body mutation
+// errors return the supplied body with the current header value. Downstream
+// group beta checks still run afterward so synthesized headers or provider
+// overrides cannot bypass a block.
 
 // AnthropicOutboundPolicyResult carries the rewritten body, headers, and beta
 // filter set produced by enforcing Anthropic Fast Mode and 1M Context policies.
@@ -79,18 +79,50 @@ func WithAPIKeyFastModePolicy(ctx context.Context, policy string) context.Contex
 	return apikey.WithFastModePolicy(ctx, normalized)
 }
 
-// FastModePricingModel prefers a nonblank ingress model from telemetry before
-// the supplied fallback. Both returned names are trimmed, so pricing
-// capability lookup can use the request's existing model identity.
+// FastModePricingModel resolves the billing model used for Fast Mode pricing
+// capability checks from the admitted RoutePlan in ctx, falling back to the
+// trimmed caller-supplied model when no route plan is present. It never reads
+// observability telemetry values from ctx.
 func FastModePricingModel(ctx context.Context, fallback string) string {
 	if ctx != nil {
-		if model, ok := ctx.Value(telemetry.Model).(string); ok && strings.TrimSpace(model) != "" {
-			return strings.TrimSpace(model)
+		if plan, ok := requeststate.RoutePlanFromContext(ctx); ok {
+			if model := routePlanBillingModel(plan, fallback); model != "" {
+				return model
+			}
 		}
 	}
-	// Missing ingress identity leaves the caller's resolved model available as the
-	// price lookup key; trim it using the same treatment as telemetry model text.
 	return strings.TrimSpace(fallback)
+}
+
+// routePlanBillingModel extracts the pricing lookup model from plan according to
+// its configured BillingModelSource.
+func routePlanBillingModel(plan routing.RoutePlan, fallback string) string {
+	models := plan.Models()
+	switch models.BillingModelSource {
+	case routing.BillingModelSourceUpstream:
+		if model := strings.TrimSpace(models.ProviderMappedModel); model != "" {
+			return model
+		}
+		if model := strings.TrimSpace(fallback); model != "" {
+			return model
+		}
+	case routing.BillingModelSourceRequested:
+		if model := strings.TrimSpace(models.RequestedModel); model != "" {
+			return model
+		}
+	case routing.BillingModelSourceGroupMapped:
+		if model := strings.TrimSpace(models.GroupMappedModel); model != "" {
+			return model
+		}
+	default:
+		if model := strings.TrimSpace(models.GroupMappedModel); model != "" {
+			return model
+		}
+		if model := strings.TrimSpace(models.RequestedModel); model != "" {
+			return model
+		}
+	}
+	return strings.TrimSpace(models.GroupMappedModel)
 }
 
 // SupportsFastMode checks service-tier pricing capability for the context's

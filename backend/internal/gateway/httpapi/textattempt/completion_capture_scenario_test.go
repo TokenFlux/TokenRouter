@@ -151,9 +151,6 @@ func TestCompletionCaptureBeforeSubmission(t *testing.T) {
 					}
 					active := newCompletionAttempt(entry.name, base)
 					wantHash := billing.HashUsageRequestPayload(active.body)
-					if entry.name == "chat" {
-						wantHash = "client:local-before"
-					}
 					active.Complete()
 					require.Equal(t, uint64(1), pool.Stats().WaitingTasks)
 					require.Equal(t, 1, result.ImageCount)
@@ -314,7 +311,8 @@ func TestAttemptForwardSkipsAndSharesCyberPayloadHash(t *testing.T) {
 				require.Zero(t, cyberTasks.calls)
 				require.False(t, attempt.hasRequestPayloadHash)
 				attempt.Complete()
-				require.False(t, attempt.hasRequestPayloadHash)
+				require.True(t, attempt.hasRequestPayloadHash)
+				require.Equal(t, wantHash, attempt.requestPayloadHash)
 			case "messages":
 				attempt := newCompletionAttempt("messages", base)
 				_ = attempt.Forward()

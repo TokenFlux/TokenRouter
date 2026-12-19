@@ -65,7 +65,7 @@ func TestConvertedRawOptions_PreCommittedSSEAndTruncationFailover(t *testing.T) 
 			name:     "messages client receives anthropic event error",
 			path:     "/v1/messages",
 			source:   protocol.ProtocolAnthropicMessages,
-			expected: "event: error\ndata: {\"error\":{\"message\":\"chat upstream failed\",\"type\":\"api_error\"},\"type\":\"error\"}",
+			expected: "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"chat upstream failed\"}}",
 		},
 		{
 			name:     "responses client receives synthetic response.failed",

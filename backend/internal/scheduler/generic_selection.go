@@ -310,6 +310,8 @@ type GenericSelector struct {
 // eligibility check, with genericCandidateAccepted representing no rejection.
 type genericCandidateRejection uint8
 
+type selectionRoutePlanKey struct{}
+
 // IsPrivacySet reports the provider metadata's resolved privacy qualification
 // flag.
 func (a *FlowProvider) IsPrivacySet() bool { return a.PrivacySet }
@@ -1465,10 +1467,29 @@ func shortFlowSessionHash(sessionHash string) string {
 	return sessionHash[:8]
 }
 
+// SelectionRoutePlanFromContext returns the route plan carried through ctx by
+// SelectOnly when SelectionInput supplied a non-empty plan.
+func SelectionRoutePlanFromContext(ctx context.Context) (routing.RoutePlan, bool) {
+	if ctx == nil {
+		return routing.RoutePlan{}, false
+	}
+	plan, ok := ctx.Value(selectionRoutePlanKey{}).(routing.RoutePlan)
+	return plan, ok
+}
+
 // SelectOnly returns a provider after routing, eligibility, and execution
-// hydration with select-only context. The production adapter skips capacity
-// and session registration under that context; selection can still read or
-// write session bindings.
+// hydration with select-only context. It preserves any non-empty RoutePlan from
+// input on the context passed to route selection. The production adapter skips
+// capacity and session registration under select-only context; selection can
+// still read or write session bindings.
 func (s *GenericSelector) SelectOnly(ctx context.Context, input SelectionInput) (*FlowProvider, error) {
-	return s.selectRoutes(WithSelectOnly(ctx), input.GroupID, input.SessionHash, input.RequestedModel, input.ExcludedIDs)
+	ctx = WithSelectOnly(ctx)
+	if input.RoutePlan.GroupID() != 0 ||
+		input.RoutePlan.ClientProtocol() != "" ||
+		input.RoutePlan.ReasoningEffort() != "" ||
+		input.RoutePlan.Models() != (routing.ModelChain{}) ||
+		len(input.RoutePlan.AllowedProtocols()) > 0 {
+		ctx = context.WithValue(ctx, selectionRoutePlanKey{}, input.RoutePlan)
+	}
+	return s.selectRoutes(ctx, input.GroupID, input.SessionHash, input.RequestedModel, input.ExcludedIDs)
 }

@@ -67,11 +67,12 @@ func TestFailoverClientGone(t *testing.T) {
 	})
 }
 
-// TestCountTokensNativeHTTPAttemptContract checks funding preflight, a single admitted mapping, and failed-session release
-// for slot-free counts.
-// Its callback trace must put funding before planning and selection, release
-// the first failed target before reselection, and reuse the admitted model and
-// effort before returning the asserted count and synchronous request type.
+// TestCountTokensNativeHTTPAttemptContract checks funding preflight, a single admitted mapping, and slot-free failover
+// without session release on SelectOnly count attempts.
+// Its callback trace must put funding before planning and selection, skip
+// session release after the failed target before reselection, and reuse the
+// admitted model and effort before returning the asserted count and synchronous
+// request type.
 func TestCountTokensNativeHTTPAttemptContract(t *testing.T) {
 	fixture := &countHTTPContract{t: t, group: 42}
 	key := &apikey.APIKey{ID: 7, GroupID: &fixture.group, Group: &routing.Group{ID: fixture.group, ReasoningEffortMappings: []routing.ReasoningEffortMapping{{From: "max", To: "medium", Model: "attempt-0"}, {From: "medium", To: "low"}}}}
@@ -93,7 +94,7 @@ func TestCountTokensNativeHTTPAttemptContract(t *testing.T) {
 	handler.CountTokens(c)
 	require.Equal(t, http.StatusOK, response.Code)
 	require.JSONEq(t, `{"input_tokens":17}`, response.Body.String())
-	require.Equal(t, []string{"funding", "plan", "select", "forward", "release", "select", "forward"}, fixture.events)
+	require.Equal(t, []string{"funding", "plan", "select", "forward", "select", "forward"}, fixture.events)
 	require.Empty(t, fixture.platform)
 	require.Len(t, fixture.bodies, 2)
 	for _, body := range fixture.bodies {

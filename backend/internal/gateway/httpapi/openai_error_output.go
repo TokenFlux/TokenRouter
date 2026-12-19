@@ -65,11 +65,18 @@ func (h OpenAIErrorOutput) writeAnthropicStreamingErrorWithCode(c *gin.Context, 
 	if h.markStream != nil {
 		h.markStream(c, kind, message, status)
 	}
-	detail := gin.H{"type": kind, "message": message}
-	if code != "" {
-		detail["code"] = code
+	type anthropicSSEErrorDetail struct {
+		Type    string `json:"type"`
+		Message string `json:"message"`
+		Code    string `json:"code,omitempty"`
 	}
-	payload, err := json.Marshal(gin.H{"type": "error", "error": detail})
+	payload, err := json.Marshal(struct {
+		Type  string                  `json:"type"`
+		Error anthropicSSEErrorDetail `json:"error"`
+	}{
+		Type:  "error",
+		Error: anthropicSSEErrorDetail{Type: kind, Message: message, Code: code},
+	})
 	// Retain a valid Anthropic error payload if marshaling fails so the active
 	// event stream still terminates with a parseable protocol error frame.
 	if err != nil {

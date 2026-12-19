@@ -14,6 +14,7 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -259,4 +260,48 @@ func TestApplyAnthropicOutboundPolicy_CompatiblePlatformsAndCapabilityGating(t *
 		require.Empty(t, claude.GetHeaderRaw(offRes.Headers, "anthropic-beta"))
 		require.Contains(t, offRes.FilterSet, claude.BetaFastMode)
 	})
+}
+
+// TestFastModePricingModelReadsRoutePlanNotTelemetry verifies that
+// FastModePricingModel ignores observability telemetry.Model and resolves the
+// billing model from the admitted RoutePlan according to BillingModelSource.
+func TestFastModePricingModelReadsRoutePlanNotTelemetry(t *testing.T) {
+	baseCtx := context.WithValue(t.Context(), telemetry.Model, "stale-telemetry-model")
+
+	// Without a RoutePlan, ignore telemetry.Model and use the trimmed fallback.
+	require.Equal(t, "caller-fallback", gatewayprovider.FastModePricingModel(baseCtx, " caller-fallback "))
+
+	// Group-mapped billing source picks GroupMappedModel.
+	groupMappedPlan := routing.Plan(routing.PlanInput{
+		RequestedModel: "client-alias",
+		GroupMapping: routing.GroupMappingResult{
+			Mapped:             true,
+			MappedModel:        "group-mapped-model",
+			BillingModelSource: routing.BillingModelSourceGroupMapped,
+		},
+	})
+	require.Equal(t, "group-mapped-model", gatewayprovider.FastModePricingModel(requeststate.WithRoutePlan(baseCtx, groupMappedPlan), "upstream-model"))
+
+	// Requested billing source picks RequestedModel.
+	requestedPlan := routing.Plan(routing.PlanInput{
+		RequestedModel: "client-alias",
+		GroupMapping: routing.GroupMappingResult{
+			Mapped:             true,
+			MappedModel:        "group-mapped-model",
+			BillingModelSource: routing.BillingModelSourceRequested,
+		},
+	})
+	require.Equal(t, "client-alias", gatewayprovider.FastModePricingModel(requeststate.WithRoutePlan(baseCtx, requestedPlan), "upstream-model"))
+
+	// Upstream billing source falls back to caller's resolved upstream model when
+	// ProviderMappedModel is not yet attached on the plan.
+	upstreamPlan := routing.Plan(routing.PlanInput{
+		RequestedModel: "client-alias",
+		GroupMapping: routing.GroupMappingResult{
+			Mapped:             true,
+			MappedModel:        "group-mapped-model",
+			BillingModelSource: routing.BillingModelSourceUpstream,
+		},
+	})
+	require.Equal(t, "upstream-model", gatewayprovider.FastModePricingModel(requeststate.WithRoutePlan(baseCtx, upstreamPlan), "upstream-model"))
 }

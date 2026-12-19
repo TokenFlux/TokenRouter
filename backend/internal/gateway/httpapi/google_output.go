@@ -11,6 +11,7 @@ import (
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -101,11 +102,22 @@ func (o GoogleOutput) GeminiErrorBody(status int, content string, body []byte) {
 	writeGoogleErrorBody(o.Context, status, body)
 }
 
-// ReadBody performs a bounded upstream read with OpenAI-format oversize
-// output. The reader remains caller-owned, and the returned error determines
+// ReadBody performs a bounded upstream read using the inbound client protocol's
+// oversize error writer, defaulting to GoogleResponseTooLarge for native Google
+// callers. The reader remains caller-owned, and the returned error determines
 // whether preparation or outer orchestration can continue.
 func (o GoogleOutput) ReadBody(body io.Reader, limit int64) ([]byte, error) {
-	return ReadUpstreamResponseBody(body, limit, o.Context, OpenAIResponseTooLarge)
+	tooLarge := GoogleResponseTooLarge
+	if o.Context != nil && o.Context.Request != nil {
+		source, _ := requeststate.ClientProtocolFromContext(o.Context.Request.Context())
+		switch source {
+		case protocol.ProtocolAnthropicMessages:
+			tooLarge = AnthropicResponseTooLarge
+		case protocol.ProtocolOpenAIChatCompletions, protocol.ProtocolOpenAIResponses, protocol.ProtocolResponsesCompact:
+			tooLarge = OpenAIResponseTooLarge
+		}
+	}
+	return ReadUpstreamResponseBody(body, limit, o.Context, tooLarge)
 }
 
 // Observe appends one platform error observation to this HTTP request.

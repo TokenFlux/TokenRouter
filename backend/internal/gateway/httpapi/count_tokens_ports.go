@@ -32,10 +32,10 @@ import (
 // Each preparation begins from the entry's parsed body so an earlier provider's
 // mapped model cannot become the next attempt's input model. Parsed structures
 // are copied with fresh body references, while unchanged bytes and session
-// metadata can remain shared. Failed forwarding releases the selected session
-// through a background context before the count loop reselects or finishes.
+// metadata can remain shared. SelectOnly counting never registers a provider
+// session, so failed forwarding does not release shared sessions.
 
-// CountTarget represents a selected token-count provider and exposes its execution and session cleanup.
+// CountTarget represents a selected token-count provider and exposes its execution metadata.
 type CountTarget interface {
 	// Snapshot returns provider facts used by selection observations and retry decisions.
 	Snapshot() provider.ProviderSnapshot
@@ -43,12 +43,8 @@ type CountTarget interface {
 	RetryLimit() int
 	// ForwardCountTokens handles one prepared request using this selected target.
 	// Nil error ends the count loop, including a locally written unsupported
-	// response. Typed failover errors permit policy handling; other errors terminate after observation and cleanup.
+	// response. Typed failover errors permit policy handling; other errors terminate after observation.
 	ForwardCountTokens(context.Context, *gin.Context, *requeststate.ParsedRequest) error
-	// ReleaseSession relinquishes the selected provider's reservation for the supplied session hash.
-	// The count loop calls this after failed forwarding before reselection or
-	// terminal handling, and supplies a context independent of request cancellation.
-	ReleaseSession(context.Context, string)
 }
 
 // CountExecutor selects count providers without slots, plans group routes, and temporarily excludes retryable failures.
@@ -101,7 +97,7 @@ type countAttempt struct {
 	hash            string                      // selection session hash
 	log             *zap.Logger                 // count request diagnostics
 	// target is replaced after successful Select and retained on selection error.
-	// Forward and ReleaseSession operate on this target under the count loop's serial call order.
+	// Forward operates on this target under the count loop's serial call order.
 	target CountTarget
 }
 
@@ -342,15 +338,6 @@ func (b *countAttempt) ForwardFailed(selected failover.Selection, err error) {
 		return
 	}
 	b.log.Error("gateway.count_tokens_forward_failed", zap.Int64("provider_id", selected.Provider.ID), zap.Error(err))
-}
-
-// ReleaseSession releases the stored count target's reservation using the original hash.
-// A background context makes this cleanup independent of request cancellation.
-// The loop calls it after failed forwarding and before reselection or terminal handling.
-func (b *countAttempt) ReleaseSession(_ failover.Selection) {
-	// Failed forwarding can coincide with client cancellation. Release the target's
-	// session through an independent context so canceled request work does not suppress that cleanup.
-	b.target.ReleaseSession(context.Background(), b.hash)
 }
 
 // Canceled applies the HTTP cancellation status policy after the count loop stops.

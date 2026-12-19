@@ -23,6 +23,12 @@ import (
 
 // gemini.go prepares native signature replay and dispatches model actions.
 
+// isCountTokens reports whether this session handles the slot-free Gemini
+// :countTokens action.
+func (b *textSession) isCountTokens() bool {
+	return b.source == protocol.ProtocolGeminiGenerateContent && b.action == "countTokens"
+}
+
 // observeGeminiTarget latches bare-signature invalidation across retries.
 func (b *textSession) observeGeminiTarget() {
 	var bareSigBody []byte
@@ -187,15 +193,14 @@ func (b *textSession) forwardGemini(requestCtx context.Context) conversation.Out
 		in.NativeGemini = b.sendNativeGemini
 	}
 	result, err := b.bindings.Forward.Exchange(requestCtx, b.c, attemptProvider, in)
-	if !nativeRoute {
-		return b.observeResult(result, err)
+	if nativeRoute && err != nil {
+		// Native streaming interruptions expose usage for diagnostics only.
+		// Retain disconnect detection while leaving b.result nil so failed
+		// native Gemini attempts are not billed.
+		b.nativeClientDisconnect = result != nil && result.ClientDisconnect
+		return conversation.Outcome{Attempt: observedAttempt(result, err), Err: err}
 	}
-	// Native streaming interruptions expose usage for diagnostics only. A
-	// converted result, in contrast, carries a billable provider snapshot.
-	if err != nil {
-		b.nativeResult = nil
-	}
-	return conversation.Outcome{Attempt: observedAttempt(result, err), Err: err, HasResult: b.nativeResult != nil}
+	return b.observeResult(result, err)
 }
 
 // sendNativeGemini replays signatures only after the route passes pricing.
@@ -207,11 +212,9 @@ func (b *textSession) sendNativeGemini(ctx context.Context, target *gatewaycaptu
 		return nil, &gatewayhttp.TextPreparationError{Cause: err}
 	}
 	if target.Record.Platform == capability.PlatformAntigravity {
-		b.nativeResult, err = b.bindings.Forward.ForwardAntigravityGemini(ctx, b.c, target, b.forwardModel, b.action, b.reqStream, body, conversation.WithGeminiSession(derefGroupID(b.apiKey.GroupID), b.sessionHash))
-	} else {
-		b.nativeResult, err = b.bindings.Forward.ForwardGeminiNative(ctx, b.c, target, b.forwardModel, b.action, b.reqStream, body)
+		return b.bindings.Forward.ForwardAntigravityGemini(ctx, b.c, target, b.forwardModel, b.action, b.reqStream, body, conversation.WithGeminiSession(derefGroupID(b.apiKey.GroupID), b.sessionHash))
 	}
-	return b.nativeResult, err
+	return b.bindings.Forward.ForwardGeminiNative(ctx, b.c, target, b.forwardModel, b.action, b.reqStream, body)
 }
 
 // derefGroupID returns the pointed-to group identifier or zero for absence.

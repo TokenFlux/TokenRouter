@@ -143,15 +143,15 @@ func TestGatewayHandleStreamingAwareError_ResponsesStreamingEmitsResponseFailed(
 	assert.Equal(t, "upstream gone", errObj["message"])
 }
 
-// TestGatewayHandleStreamingAwareError_MessagesStreamingKeepsLegacy invokes the
-// Anthropic adapter on a started Messages request. It requires the Messages
-// data-line error object used by that client protocol.
-func TestGatewayHandleStreamingAwareError_MessagesStreamingKeepsLegacy(t *testing.T) {
+// TestGatewayHandleStreamingAwareError_MessagesStreamingEmitsEventError invokes
+// the Anthropic adapter on a started Messages request. It requires the
+// canonical "event: error" line followed by the Anthropic JSON error object.
+func TestGatewayHandleStreamingAwareError_MessagesStreamingEmitsEventError(t *testing.T) {
 	c, w := newGinContextForEndpoint(t, EndpointMessages)
 	WriteAnthropicStreamError(c, http.StatusBadGateway, "upstream_error", "", "boom", true, MarkOpsStreamError)
 
 	body := w.Body.String()
-	assert.True(t, strings.HasPrefix(body, `data: {"type":"error"`), "got: %q", body)
+	assert.True(t, strings.HasPrefix(body, "event: error\ndata: {\"type\":\"error\""), "got: %q", body)
 }
 
 // TestGatewayAdmissionErrorPreservesGatewayCode emits a pre-stream queue denial

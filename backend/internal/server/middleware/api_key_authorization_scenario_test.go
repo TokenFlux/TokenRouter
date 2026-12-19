@@ -456,13 +456,16 @@ func TestApiKeyAuthWithSubscriptionGoogleSetsGroupContext(t *testing.T) {
 // authenticated request reaches the successful v1beta endpoint and returns HTTP
 // 200.
 func TestApiKeyAuthWithSubscriptionGoogle_QueryKeyAllowedOnV1Beta(t *testing.T) {
+	groupID := int64(1)
 	r := gin.New()
 	apiKeyService := newTestAPIKeyService(fakeAPIKeyRepo{
 		getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 			return &apikey.APIKey{
-				ID:     1,
-				Key:    key,
-				Status: billingcore.StatusActive,
+				ID:      1,
+				Key:     key,
+				Status:  billingcore.StatusActive,
+				GroupID: &groupID,
+				Group:   &routing.Group{ID: groupID, Status: billingcore.StatusActive, Hydrated: true},
 				User: &identity.User{
 					ID:      123,
 					Balance: 10,
@@ -680,10 +683,13 @@ func TestApiKeyAuthWithSubscriptionGoogle_RejectsRuntimeKeyRestrictions(t *testi
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			groupID := int64(1)
 			apiKey := &apikey.APIKey{
-				ID:     1,
-				Key:    "runtime-restricted",
-				Status: billingcore.StatusActive,
+				ID:      1,
+				Key:     "runtime-restricted",
+				Status:  billingcore.StatusActive,
+				GroupID: &groupID,
+				Group:   &routing.Group{ID: groupID, Status: billingcore.StatusActive, Hydrated: true},
 				User: &identity.User{
 					ID:      123,
 					Status:  billingcore.StatusActive,
@@ -773,13 +779,16 @@ func TestApiKeyAuthWithSubscriptionGoogle_IPRestrictionDoesNotTrustForwardedClie
 // active user with zero balance and no eligible subscription. Its Google
 // response is forbidden with the insufficient-balance message.
 func TestApiKeyAuthWithSubscriptionGoogle_InsufficientBalance(t *testing.T) {
+	groupID := int64(1)
 	r := gin.New()
 	apiKeyService := newTestAPIKeyService(fakeAPIKeyRepo{
 		getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 			return &apikey.APIKey{
-				ID:     1,
-				Key:    key,
-				Status: billingcore.StatusActive,
+				ID:      1,
+				Key:     key,
+				Status:  billingcore.StatusActive,
+				GroupID: &groupID,
+				Group:   &routing.Group{ID: groupID, Status: billingcore.StatusActive, Hydrated: true},
 				User: &identity.User{
 					ID:      123,
 					Status:  billingcore.StatusActive,
@@ -811,13 +820,16 @@ func TestApiKeyAuthWithSubscriptionGoogle_InsufficientBalance(t *testing.T) {
 func TestApiKeyAuthWithSubscriptionGoogle_BalanceBelowMinimumReserve(t *testing.T) {
 	// MinimumBalanceReserve applies to billing-cache prechecks; authentication
 	// accepts a positive balance.
+	groupID := int64(1)
 	r := gin.New()
 	apiKeyService := newTestAPIKeyService(fakeAPIKeyRepo{
 		getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 			return &apikey.APIKey{
-				ID:     1,
-				Key:    key,
-				Status: billingcore.StatusActive,
+				ID:      1,
+				Key:     key,
+				Status:  billingcore.StatusActive,
+				GroupID: &groupID,
+				Group:   &routing.Group{ID: groupID, Status: billingcore.StatusActive, Hydrated: true},
 				User: &identity.User{
 					ID:      123,
 					Status:  billingcore.StatusActive,
@@ -844,13 +856,16 @@ func TestApiKeyAuthWithSubscriptionGoogle_BalanceBelowMinimumReserve(t *testing.
 // forbidden insufficient-balance response before the successful endpoint can
 // run.
 func TestApiKeyAuthWithSubscriptionGoogle_RejectsExhaustedBalance(t *testing.T) {
+	groupID := int64(1)
 	r := gin.New()
 	apiKeyService := newTestAPIKeyService(fakeAPIKeyRepo{
 		getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 			return &apikey.APIKey{
-				ID:     1,
-				Key:    key,
-				Status: billingcore.StatusActive,
+				ID:      1,
+				Key:     key,
+				Status:  billingcore.StatusActive,
+				GroupID: &groupID,
+				Group:   &routing.Group{ID: groupID, Status: billingcore.StatusActive, Hydrated: true},
 				User: &identity.User{
 					ID:      123,
 					Status:  billingcore.StatusActive,
@@ -887,12 +902,15 @@ func TestApiKeyAuthWithSubscriptionGoogle_TouchesLastUsedOnSuccess(t *testing.T)
 		Balance:     10,
 		Concurrency: 3,
 	}
+	groupID := int64(1)
 	apiKey := &apikey.APIKey{
-		ID:     201,
-		UserID: user.ID,
-		Key:    "google-touch-ok",
-		Status: billingcore.StatusActive,
-		User:   user,
+		ID:      201,
+		UserID:  user.ID,
+		GroupID: &groupID,
+		Group:   &routing.Group{ID: groupID, Status: billingcore.StatusActive, Hydrated: true},
+		Key:     "google-touch-ok",
+		Status:  billingcore.StatusActive,
+		User:    user,
 	}
 
 	var touchedID int64
@@ -937,12 +955,15 @@ func TestApiKeyAuthWithSubscriptionGoogle_TouchFailureDoesNotBlock(t *testing.T)
 		Balance:     10,
 		Concurrency: 3,
 	}
+	groupID := int64(1)
 	apiKey := &apikey.APIKey{
-		ID:     202,
-		UserID: user.ID,
-		Key:    "google-touch-fail",
-		Status: billingcore.StatusActive,
-		User:   user,
+		ID:      202,
+		UserID:  user.ID,
+		GroupID: &groupID,
+		Group:   &routing.Group{ID: groupID, Status: billingcore.StatusActive, Hydrated: true},
+		Key:     "google-touch-fail",
+		Status:  billingcore.StatusActive,
+		User:    user,
 	}
 
 	touchCalls := 0
@@ -985,12 +1006,15 @@ func TestApiKeyAuthWithSubscriptionGoogle_TouchesLastUsedInStandardMode(t *testi
 		Balance:     10,
 		Concurrency: 3,
 	}
+	groupID := int64(1)
 	apiKey := &apikey.APIKey{
-		ID:     203,
-		UserID: user.ID,
-		Key:    "google-touch-standard",
-		Status: billingcore.StatusActive,
-		User:   user,
+		ID:      203,
+		UserID:  user.ID,
+		GroupID: &groupID,
+		Group:   &routing.Group{ID: groupID, Status: billingcore.StatusActive, Hydrated: true},
+		Key:     "google-touch-standard",
+		Status:  billingcore.StatusActive,
+		User:    user,
 	}
 
 	touchCalls := 0
