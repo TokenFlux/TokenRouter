@@ -189,7 +189,7 @@ type ModelAttributeService struct {
 	// draft require a configured repository.
 	Repo        ModelAttributeRepository // profile and association repository
 	Catalog     ModelAttributeCatalog    // catalogue resolution and refresh callbacks
-	Invalidator GroupAuthInvalidator     // optional group authentication invalidator
+	Invalidator GroupAuthInvalidator     // retained for caller compatibility; auth snapshots exclude model attributes
 }
 
 // Save validates and normalizes a mutable profile, retains supplied rule
@@ -249,7 +249,6 @@ func (s *ModelAttributeService) Save(ctx context.Context, config *ModelAttribute
 		}
 		seenGroups[id] = true
 	}
-	var oldGroups []int64
 	oldRules := map[string]ModelAttributeRule{}
 	if config.ID != 0 {
 		old, err := s.Repo.Get(ctx, config.ID)
@@ -266,7 +265,6 @@ func (s *ModelAttributeService) Save(ctx context.Context, config *ModelAttribute
 		for _, rule := range old.Rules {
 			oldRules[rule.ID] = rule
 		}
-		oldGroups = old.GroupIDs
 	}
 	EnsureModelRuleIDs(config)
 	seenRuleIDs := map[string]bool{}
@@ -311,55 +309,17 @@ func (s *ModelAttributeService) Save(ctx context.Context, config *ModelAttribute
 	if config.GroupIDs == nil {
 		config.GroupIDs = []int64{}
 	}
-	if err := s.Repo.Save(ctx, config); err != nil {
-		return err
-	}
-	// Publish cache invalidation after persistence succeeds, including removed
-	// memberships so their next authentication read restores inherited attributes.
-	s.invalidate(ctx, append(oldGroups, config.GroupIDs...))
-	return nil
+	return s.Repo.Save(ctx, config)
 }
 
-// Delete reads a profile's group associations, deletes its persisted record,
-// and then invalidates affected group authentication caches. Read and deletion
-// failures return before invalidation so those groups retain their existing
-// snapshot state.
-//
-// The pre-deletion read supplies the associated identifiers needed after the
-// repository removes the profile and its associations. Invalidation is optional
-// and deduplicated by the service helper; a successful delete returns after
-// invoking the configured invalidator for those captured groups.
+// Delete removes a persisted profile after confirming it exists. Read and
+// deletion failures are returned directly; APIKeyAuthSnapshot does not store
+// model attributes, so deletion does not invalidate group auth caches.
 func (s *ModelAttributeService) Delete(ctx context.Context, id int64) error {
-	old, err := s.Repo.Get(ctx, id)
-	if err != nil {
+	if _, err := s.Repo.Get(ctx, id); err != nil {
 		return err
 	}
-	if err := s.Repo.Delete(ctx, id); err != nil {
-		return err
-	}
-	// The deleted profile's captured associations identify which group snapshots
-	// need rereading after its stored rules and membership links have been
-	// removed.
-	s.invalidate(ctx, old.GroupIDs)
-	return nil
-}
-
-// invalidate invokes the optional authentication cache invalidator once per
-// distinct group identifier. A missing invalidator performs no work; repository
-// mutation callers invoke this helper after successful persistence.
-func (s *ModelAttributeService) invalidate(ctx context.Context, groups []int64) {
-	if s.Invalidator == nil {
-		return
-	}
-	seen := map[int64]bool{}
-	for _, id := range groups {
-		if !seen[id] {
-			// Multiple membership lists can mention the same group; invalidate it once
-			// so old and new associations share one cache refresh notification.
-			s.Invalidator.InvalidateAuthCacheByGroupID(ctx, id)
-			seen[id] = true
-		}
-	}
+	return s.Repo.Delete(ctx, id)
 }
 
 // ResolveModels aggregates common capabilities using the current snapshot.

@@ -70,15 +70,16 @@ func TestUsageMonitorDecisionCAS(t *testing.T) {
 	require.False(t, wrote)
 	_, err = integrationDB.ExecContext(ctx, "UPDATE providers SET temp_unschedulable_reason=$2 WHERE id=$1", row.ID, reason)
 	require.NoError(t, err)
-	// Inject notification failure after the health statement's autocommit write;
-	// the following read checks recovery even though no new event is accepted.
+	// Inject notification failure inside the shared transaction; both the
+	// recovery write and the outbox insert must roll back together.
 	store.SetEvents(failConfigurationOutbox{})
 	wrote, err = store.SetUsageMonitorDecisionCAS(ctx, row.ID, current.UpdatedAt, time.Time{}, reason, true)
-	require.NoError(t, err)
-	require.True(t, wrote)
+	require.Error(t, err)
+	require.False(t, wrote)
 	current, err = client.Provider.Get(ctx, row.ID)
 	require.NoError(t, err)
-	require.Nil(t, current.TempUnschedulableUntil)
+	require.NotNil(t, current.TempUnschedulableUntil)
+	require.True(t, until.Equal(*current.TempUnschedulableUntil))
 	require.Equal(t, "new-fixture", current.Credentials["api_key"])
 	require.Equal(t, before+1, count())
 }

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 
+	dbent "github.com/TokenFlux/TokenRouter/ent"
+	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
@@ -45,54 +47,45 @@ func (r *ProviderStore) ApplyOAuthRefreshFailure(ctx context.Context, version pr
 	var update string
 	switch failure.Kind {
 	case provider.RefreshFailurePermanent:
-		update = `UPDATE providers SET status='error',error_message=$8,schedulable=false,updated_at=$9 WHERE id IN (SELECT id FROM candidate) RETURNING id`
+		update = `UPDATE providers SET status='error',error_message=$8,schedulable=false,version=version+1,updated_at=$9 WHERE id IN (SELECT id FROM candidate) RETURNING id`
 		args = append(args, r.options.Now())
 	case provider.RefreshFailureCooldown:
-		update = `UPDATE providers SET temp_unschedulable_until=$9,temp_unschedulable_reason=$8,updated_at=NOW() WHERE id IN (SELECT id FROM candidate) AND (temp_unschedulable_until IS NULL OR temp_unschedulable_until<$9) RETURNING id`
+		update = `UPDATE providers SET temp_unschedulable_until=$9,temp_unschedulable_reason=$8,version=version+1,updated_at=NOW() WHERE id IN (SELECT id FROM candidate) AND (temp_unschedulable_until IS NULL OR temp_unschedulable_until<$9) RETURNING id`
 		args = append(args, failure.Until)
 	default:
 		return false, errors.New("unknown OAuth refresh failure action")
 	}
-	// Lock and update the candidate in one statement so an administrator change
-	// cannot occur between identity comparison and health mutation. Keep a longer
-	// existing cooldown while still reporting that the attempted identity
-	// matched.
-	rows, err := r.sql.QueryContext(ctx, `WITH candidate AS (
- SELECT id FROM providers WHERE id=$1 AND deleted_at IS NULL AND platform=$2 AND type=$3 AND status=$4
- AND credentials=$5::jsonb AND proxy_id IS NOT DISTINCT FROM $6 AND schedulable=$7 FOR UPDATE
- ), updated AS (`+update+`) SELECT EXISTS(SELECT 1 FROM candidate),EXISTS(SELECT 1 FROM updated)`, args...)
-	if err != nil {
-		return false, err
-	}
-	var matched, changed bool
-	if rows.Next() {
-		err = rows.Scan(&matched, &changed)
-	} else {
-		err = rows.Err()
-		if err == nil {
-			err = errors.New("missing OAuth refresh failure outcome")
+	candidateWhere := `id=$1 AND deleted_at IS NULL AND platform=$2 AND type=$3 AND status=$4 AND credentials=$5::jsonb AND proxy_id IS NOT DISTINCT FROM $6 AND schedulable=$7`
+	candidateWhere, args = appendExpectedVersionClause(candidateWhere, args, "version", version.Version)
+	query := `WITH candidate AS (SELECT id FROM providers WHERE ` + candidateWhere + ` FOR UPDATE), updated AS (` + update + `) SELECT EXISTS(SELECT 1 FROM candidate),EXISTS(SELECT 1 FROM updated)`
+	var matched bool
+	if _, err := r.runStateUpdateWithOutbox(ctx, version.ID, stateSyncAfterCommit, func(txCtx context.Context, _ *dbent.Client, exec postgresinfra.Executor) (bool, error) {
+		rows, queryErr := exec.QueryContext(txCtx, query, args...)
+		if queryErr != nil {
+			return false, queryErr
 		}
-	}
-	if err == nil {
-		err = rows.Err()
-	}
-	// Finish reading and close the result before sending notifications; the
-	// match and change flags must be available before outbox work begins.
-	closeErr := rows.Close()
-	if err != nil {
-		return false, err
-	}
-	if closeErr != nil {
-		return false, closeErr
-	}
-	// A retained longer cooldown needs no fresh notification. When health changed,
-	// attempt the outbox write and snapshot sync even if enqueueing reports
-	// failure.
-	if changed {
-		if err := r.enqueue(ctx, r.sql, ProviderChanged, &version.ID, nil, nil); err != nil {
-			r.observe("[SchedulerOutbox] enqueue OAuth refresh failure failed: provider=%d err=%v", version.ID, err)
+		var changed bool
+		if rows.Next() {
+			queryErr = rows.Scan(&matched, &changed)
+		} else {
+			queryErr = rows.Err()
+			if queryErr == nil {
+				queryErr = errors.New("missing OAuth refresh failure outcome")
+			}
 		}
-		r.afterChange(ctx, version.ID)
+		if queryErr == nil {
+			queryErr = rows.Err()
+		}
+		closeErr := rows.Close()
+		if queryErr != nil {
+			return false, queryErr
+		}
+		if closeErr != nil {
+			return false, closeErr
+		}
+		return changed, nil
+	}); err != nil {
+		return false, err
 	}
 	return matched, nil
 }

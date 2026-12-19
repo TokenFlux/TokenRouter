@@ -391,6 +391,20 @@ func (_c *ProviderCreate) SetNillableSessionWindowStatus(v *string) *ProviderCre
 	return _c
 }
 
+// SetVersion sets the "version" field.
+func (_c *ProviderCreate) SetVersion(v int64) *ProviderCreate {
+	_c.mutation.SetVersion(v)
+	return _c
+}
+
+// SetNillableVersion sets the "version" field if the given value is not nil.
+func (_c *ProviderCreate) SetNillableVersion(v *int64) *ProviderCreate {
+	if v != nil {
+		_c.SetVersion(*v)
+	}
+	return _c
+}
+
 // AddGroupIDs adds the "groups" edge to the Group entity by IDs.
 func (_c *ProviderCreate) AddGroupIDs(ids ...int64) *ProviderCreate {
 	_c.mutation.AddGroupIDs(ids...)
@@ -515,6 +529,10 @@ func (_c *ProviderCreate) defaults() error {
 		v := provider.DefaultSchedulable
 		_c.mutation.SetSchedulable(v)
 	}
+	if _, ok := _c.mutation.Version(); !ok {
+		v := provider.DefaultVersion
+		_c.mutation.SetVersion(v)
+	}
 	return nil
 }
 
@@ -583,6 +601,9 @@ func (_c *ProviderCreate) check() error {
 		if err := provider.SessionWindowStatusValidator(v); err != nil {
 			return &ValidationError{Name: "session_window_status", err: fmt.Errorf(`ent: validator failed for field "Provider.session_window_status": %w`, err)}
 		}
+	}
+	if _, ok := _c.mutation.Version(); !ok {
+		return &ValidationError{Name: "version", err: errors.New(`ent: missing required field "Provider.version"`)}
 	}
 	return nil
 }
@@ -722,6 +743,10 @@ func (_c *ProviderCreate) createSpec() (*Provider, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.SessionWindowStatus(); ok {
 		_spec.SetField(provider.FieldSessionWindowStatus, field.TypeString, value)
 		_node.SessionWindowStatus = &value
+	}
+	if value, ok := _c.mutation.Version(); ok {
+		_spec.SetField(provider.FieldVersion, field.TypeInt64, value)
+		_node.Version = value
 	}
 	if nodes := _c.mutation.GroupsIDs(); len(nodes) > 0 {
 		edge := &sqlgraph.EdgeSpec{
@@ -1287,6 +1312,24 @@ func (u *ProviderUpsert) UpdateSessionWindowStatus() *ProviderUpsert {
 // ClearSessionWindowStatus clears the value of the "session_window_status" field.
 func (u *ProviderUpsert) ClearSessionWindowStatus() *ProviderUpsert {
 	u.SetNull(provider.FieldSessionWindowStatus)
+	return u
+}
+
+// SetVersion sets the "version" field.
+func (u *ProviderUpsert) SetVersion(v int64) *ProviderUpsert {
+	u.Set(provider.FieldVersion, v)
+	return u
+}
+
+// UpdateVersion sets the "version" field to the value that was provided on create.
+func (u *ProviderUpsert) UpdateVersion() *ProviderUpsert {
+	u.SetExcluded(provider.FieldVersion)
+	return u
+}
+
+// AddVersion adds v to the "version" field.
+func (u *ProviderUpsert) AddVersion(v int64) *ProviderUpsert {
+	u.Add(provider.FieldVersion, v)
 	return u
 }
 
@@ -1871,6 +1914,27 @@ func (u *ProviderUpsertOne) UpdateSessionWindowStatus() *ProviderUpsertOne {
 func (u *ProviderUpsertOne) ClearSessionWindowStatus() *ProviderUpsertOne {
 	return u.Update(func(s *ProviderUpsert) {
 		s.ClearSessionWindowStatus()
+	})
+}
+
+// SetVersion sets the "version" field.
+func (u *ProviderUpsertOne) SetVersion(v int64) *ProviderUpsertOne {
+	return u.Update(func(s *ProviderUpsert) {
+		s.SetVersion(v)
+	})
+}
+
+// AddVersion adds v to the "version" field.
+func (u *ProviderUpsertOne) AddVersion(v int64) *ProviderUpsertOne {
+	return u.Update(func(s *ProviderUpsert) {
+		s.AddVersion(v)
+	})
+}
+
+// UpdateVersion sets the "version" field to the value that was provided on create.
+func (u *ProviderUpsertOne) UpdateVersion() *ProviderUpsertOne {
+	return u.Update(func(s *ProviderUpsert) {
+		s.UpdateVersion()
 	})
 }
 
@@ -2621,6 +2685,27 @@ func (u *ProviderUpsertBulk) UpdateSessionWindowStatus() *ProviderUpsertBulk {
 func (u *ProviderUpsertBulk) ClearSessionWindowStatus() *ProviderUpsertBulk {
 	return u.Update(func(s *ProviderUpsert) {
 		s.ClearSessionWindowStatus()
+	})
+}
+
+// SetVersion sets the "version" field.
+func (u *ProviderUpsertBulk) SetVersion(v int64) *ProviderUpsertBulk {
+	return u.Update(func(s *ProviderUpsert) {
+		s.SetVersion(v)
+	})
+}
+
+// AddVersion adds v to the "version" field.
+func (u *ProviderUpsertBulk) AddVersion(v int64) *ProviderUpsertBulk {
+	return u.Update(func(s *ProviderUpsert) {
+		s.AddVersion(v)
+	})
+}
+
+// UpdateVersion sets the "version" field to the value that was provided on create.
+func (u *ProviderUpsertBulk) UpdateVersion() *ProviderUpsertBulk {
+	return u.Update(func(s *ProviderUpsert) {
+		s.UpdateVersion()
 	})
 }
 

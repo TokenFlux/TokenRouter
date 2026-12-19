@@ -79,12 +79,13 @@ func (s CredentialRefreshStore) Apply(ctx context.Context, version provider.Cred
 			client = owned.Client()
 		}
 	}
-	// Match the complete expected row identity and hold its row lock through
-	// Persist so a concurrent authorization cannot interleave between comparison
-	// and the transaction's credential or Extra update.
-	rows, err := client.QueryContext(ctx, `SELECT id FROM providers WHERE id=$1 AND deleted_at IS NULL
- AND platform=$2 AND type=$3 AND status=$4 AND credentials=$5::jsonb
- AND proxy_id IS NOT DISTINCT FROM $6 FOR UPDATE`, version.ID, version.Platform, version.Type, version.Status, string(payload), version.ProxyID)
+	// Match the complete expected row identity (and providers.version when
+	// supplied) and hold its row lock through Persist so a concurrent update
+	// cannot interleave between comparison and the credential or Extra update.
+	where := `id=$1 AND deleted_at IS NULL AND platform=$2 AND type=$3 AND status=$4 AND credentials=$5::jsonb AND proxy_id IS NOT DISTINCT FROM $6`
+	args := []any{version.ID, version.Platform, version.Type, version.Status, string(payload), version.ProxyID}
+	where, args = appendExpectedVersionClause(where, args, "version", version.Version)
+	rows, err := client.QueryContext(ctx, `SELECT id FROM providers WHERE `+where+` FOR UPDATE`, args...)
 	if err != nil {
 		return false, false, err
 	}

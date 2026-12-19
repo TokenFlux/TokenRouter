@@ -191,6 +191,12 @@ type ProviderBulkUpdate struct {
 	// SQL merges these values after the common credential patch within the same
 	// statement.
 	ProtocolUpdates map[int64]map[string]any // validated provider protocol patches
+	// ExtraUpdates contains per-provider normalized Extra patches (such as
+	// resolved responses_ws_connection_mode) merged after the shared Extra map.
+	ExtraUpdates map[int64]map[string]any
+	// ConcurrencyUpdates supplies per-provider normalized concurrency values
+	// when a batch mixes platforms with different minimums (for example Grok OAuth).
+	ConcurrencyUpdates map[int64]int
 
 	// Name, ProxyID, Concurrency, Priority, RateMultiplier, LoadFactor, Status,
 	// and Schedulable are scalar selections: nil omits each column. Credentials

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 
+	dbent "github.com/TokenFlux/TokenRouter/ent"
+	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
@@ -43,26 +45,10 @@ func (r *ProviderStore) ClearUsageErrorIfUnchanged(ctx context.Context, v provid
 	if err != nil {
 		return false, err
 	}
-	// Match the original error text along with credentials so a successful usage
-	// result cannot erase a different failure installed while that query was running.
-	result, err := r.sql.ExecContext(ctx, `UPDATE providers SET status=$8,error_message='',updated_at=$9
- WHERE id=$1 AND deleted_at IS NULL AND platform=$2 AND type=$3 AND status=$4
- AND credentials=$5::jsonb AND proxy_id IS NOT DISTINCT FROM $6 AND error_message=$7`, v.ID, v.Platform, v.Type, v.Status, string(payload), v.ProxyID, v.ErrorMessage, provider.StatusActive, r.options.Now())
-	if err != nil {
-		return false, err
-	}
-	rows, err := result.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	if rows == 0 {
-		return false, nil
-	}
-	// Attempt snapshot reload even when notification fails; callers using an outer
-	// SQL transaction still account for its state before completing that transaction.
-	if err := r.enqueue(ctx, r.sql, ProviderChanged, &v.ID, nil, nil); err != nil {
-		r.observe("[SchedulerOutbox] enqueue clear error failed: provider=%d err=%v", v.ID, err)
-	}
-	r.afterChange(ctx, v.ID)
-	return true, nil
+	where := `id=$1 AND deleted_at IS NULL AND platform=$2 AND type=$3 AND status=$4 AND credentials=$5::jsonb AND proxy_id IS NOT DISTINCT FROM $6 AND error_message=$7`
+	args := []any{v.ID, v.Platform, v.Type, v.Status, string(payload), v.ProxyID, v.ErrorMessage, provider.StatusActive, r.options.Now()}
+	where, args = appendExpectedVersionClause(where, args, "version", v.Version)
+	return r.runStateUpdateWithOutbox(ctx, v.ID, stateSyncAfterCommit, func(txCtx context.Context, _ *dbent.Client, exec postgresinfra.Executor) (bool, error) {
+		return execAffectsRow(txCtx, exec, `UPDATE providers SET status=$8,error_message='',version=version+1,updated_at=$9 WHERE `+where, args...)
+	})
 }

@@ -77,6 +77,8 @@ type Provider struct {
 	SessionWindowEnd *time.Time `json:"session_window_end,omitempty"`
 	// SessionWindowStatus holds the value of the "session_window_status" field.
 	SessionWindowStatus *string `json:"session_window_status,omitempty"`
+	// Version holds the value of the "version" field.
+	Version int64 `json:"version,omitempty"`
 	// Edges holds the relations/edges for other nodes in the graph.
 	// The values are being populated by the ProviderQuery when eager-loading is set.
 	Edges        ProviderEdges `json:"edges"`
@@ -147,7 +149,7 @@ func (*Provider) scanValues(columns []string) ([]any, error) {
 			values[i] = new(sql.NullBool)
 		case provider.FieldRateMultiplier:
 			values[i] = new(sql.NullFloat64)
-		case provider.FieldID, provider.FieldProxyID, provider.FieldProxyFallbackOriginID, provider.FieldConcurrency, provider.FieldLoadFactor, provider.FieldPriority:
+		case provider.FieldID, provider.FieldProxyID, provider.FieldProxyFallbackOriginID, provider.FieldConcurrency, provider.FieldLoadFactor, provider.FieldPriority, provider.FieldVersion:
 			values[i] = new(sql.NullInt64)
 		case provider.FieldName, provider.FieldNotes, provider.FieldPlatform, provider.FieldType, provider.FieldStatus, provider.FieldErrorMessage, provider.FieldTempUnschedulableReason, provider.FieldSessionWindowStatus:
 			values[i] = new(sql.NullString)
@@ -368,6 +370,12 @@ func (_m *Provider) assignValues(columns []string, values []any) error {
 				_m.SessionWindowStatus = new(string)
 				*_m.SessionWindowStatus = value.String
 			}
+		case provider.FieldVersion:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field version", values[i])
+			} else if value.Valid {
+				_m.Version = value.Int64
+			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -542,6 +550,9 @@ func (_m *Provider) String() string {
 		builder.WriteString("session_window_status=")
 		builder.WriteString(*v)
 	}
+	builder.WriteString(", ")
+	builder.WriteString("version=")
+	builder.WriteString(fmt.Sprintf("%v", _m.Version))
 	builder.WriteByte(')')
 	return builder.String()
 }

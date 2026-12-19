@@ -1530,6 +1530,10 @@ func init() {
 	providerDescSessionWindowStatus := providerFields[25].Descriptor()
 	// provider.SessionWindowStatusValidator is a validator for the "session_window_status" field. It is called by the builders before save.
 	provider.SessionWindowStatusValidator = providerDescSessionWindowStatus.Validators[0].(func(string) error)
+	// providerDescVersion is the schema descriptor for version field.
+	providerDescVersion := providerFields[26].Descriptor()
+	// provider.DefaultVersion holds the default value on creation for the version field.
+	provider.DefaultVersion = providerDescVersion.Default.(int64)
 	providergroupFields := schema.ProviderGroup{}.Fields()
 	_ = providergroupFields
 	// providergroupDescCreatedAt is the schema descriptor for created_at field.

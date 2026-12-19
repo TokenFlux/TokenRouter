@@ -8,104 +8,66 @@ import (
 	acctcore "github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
-// Usage display observations and route configuration have different
-// scheduling-event requirements. These cases cover provider_patches.go's key
-// classification: billing, reset credits, monitored and Qoder usage remain neutral,
-// while OpenAI compaction and text-route settings request the durable
-// scheduler notification.
+// provider_patches_test.go checks Extra key scheduler propagation (delegated
+// to provider's three-state SchedulerSyncMode policy) and the usage-monitor
+// platform SQL predicate.
 
-// TestGrokBillingSnapshotIsSchedulerNeutral classifies a Grok billing display
-// snapshot through the exact-key and patch helpers. Both identify it as
-// neutral, so that observation alone does not request a scheduler outbox
-// event.
-func TestGrokBillingSnapshotIsSchedulerNeutral(t *testing.T) {
+// TestMetaOnlySnapshotsEnqueueSchedulerOutbox verifies that Extra keys marked
+// IncludeInSchedulerMeta=true (including Grok billing, Qoder quota, Codex
+// windows, and cn_usage_monitor_snapshot) are classified as MetaOnly and
+// enqueue durable scheduler outbox updates rather than being skipped.
+func TestMetaOnlySnapshotsEnqueueSchedulerOutbox(t *testing.T) {
 	t.Parallel()
 
-	require.True(t, IsSchedulerNeutralExtraKey("grok_billing_snapshot"))
-	require.False(t, ShouldEnqueueSchedulerOutboxForExtraUpdates(map[string]any{
-		"grok_billing_snapshot": map[string]any{"usage_percent": 50},
-	}))
+	for _, key := range []string{
+		"grok_billing_snapshot",
+		"qoder_quota_snapshot",
+		"qoder_quota_updated_at",
+		"codex_5h_used_percent",
+		"codex_usage_updated_at",
+		"session_window_utilization",
+		acctcore.UsageMonitorSnapshotExtraKey,
+	} {
+		require.Equalf(t, acctcore.SchedulerSyncMetaOnly, acctcore.LookupExtraSchedulerSyncMode(key), "key=%s", key)
+		require.Falsef(t, IsSchedulerNeutralExtraKey(key), "key=%s", key)
+		require.Truef(t, ShouldEnqueueSchedulerOutboxForExtraUpdates(map[string]any{key: "v"}), "key=%s", key)
+	}
 }
 
-// TestOpenAIResetCreditSnapshotIsSchedulerNeutral supplies an OpenAI
-// reset-credit display snapshot to both classification helpers. The key is
-// neutral and its isolated patch leaves scheduler event selection false.
-func TestOpenAIResetCreditSnapshotIsSchedulerNeutral(t *testing.T) {
+// TestDisplayOnlyKeysRemainSchedulerNeutral verifies that keys absent from
+// slim scheduler metadata (such as codex_reset_credit_* and
+// ollama_cloud_usage_*) remain SchedulerSyncNone and skip outbox insertion.
+func TestDisplayOnlyKeysRemainSchedulerNeutral(t *testing.T) {
 	t.Parallel()
 
-	require.True(t, IsSchedulerNeutralExtraKey("codex_reset_credit_snapshot"))
-	require.False(t, ShouldEnqueueSchedulerOutboxForExtraUpdates(map[string]any{
-		"codex_reset_credit_snapshot": map[string]any{"available_count": 1},
-	}))
+	for _, key := range []string{
+		"codex_reset_credit_snapshot",
+		acctcore.OllamaCloudUsageSnapshotExtraKey,
+	} {
+		require.Equalf(t, acctcore.SchedulerSyncNone, acctcore.LookupExtraSchedulerSyncMode(key), "key=%s", key)
+		require.Truef(t, IsSchedulerNeutralExtraKey(key), "key=%s", key)
+		require.Falsef(t, ShouldEnqueueSchedulerOutboxForExtraUpdates(map[string]any{key: map[string]any{}}), "key=%s", key)
+	}
 }
 
-// TestUsageMonitorSnapshotIsSchedulerNeutralForGenericUpdates classifies a
-// monitor snapshot through generic Extra updates. Its key remains neutral
-// there, while the dedicated version-checked monitor write owns scheduling
-// notification elsewhere.
-func TestUsageMonitorSnapshotIsSchedulerNeutralForGenericUpdates(t *testing.T) {
+// TestShouldEnqueueSchedulerOutboxForExtraUpdates_BucketKeysAreRelevant checks
+// that compaction and text-route configuration keys remain SchedulerSyncBucket.
+func TestShouldEnqueueSchedulerOutboxForExtraUpdates_BucketKeysAreRelevant(t *testing.T) {
 	t.Parallel()
-	require.True(t, IsSchedulerNeutralExtraKey("cn_usage_monitor_snapshot"))
-	require.False(t, ShouldEnqueueSchedulerOutboxForExtraUpdates(map[string]any{
-		"cn_usage_monitor_snapshot": map[string]any{"version": 1},
-	}))
-}
 
-// TestShouldEnqueueSchedulerOutboxForExtraUpdates_CompactConfigurationKeysAreRelevant
-// supplies the legacy and native compaction mode keys together. The patch
-// requests a scheduler event so routing capability configuration is
-// refreshed.
-func TestShouldEnqueueSchedulerOutboxForExtraUpdates_CompactConfigurationKeysAreRelevant(t *testing.T) {
-	updates := map[string]any{
-		"openai_compact_mode":              "force_off",
-		"openai_native_compaction_v2_mode": "force_on",
-	}
-
-	if !ShouldEnqueueSchedulerOutboxForExtraUpdates(updates) {
-		t.Fatalf("expected compact capability updates to enqueue scheduler outbox")
-	}
-}
-
-// TestShouldEnqueueSchedulerOutboxForExtraUpdates_OpenAITextRouteIsRelevant
-// changes the configured OpenAI text route to Chat Completions.
-// Classification requests a scheduler event rather than treating that route
-// setting as display-only usage.
-func TestShouldEnqueueSchedulerOutboxForExtraUpdates_OpenAITextRouteIsRelevant(t *testing.T) {
-	updates := map[string]any{
-		"openai_text_route_mode": "force_chat_completions",
-	}
-
-	if !ShouldEnqueueSchedulerOutboxForExtraUpdates(updates) {
-		t.Fatalf("expected responses capability updates to enqueue scheduler outbox")
-	}
-}
-
-// TestShouldEnqueueSchedulerOutboxForExtraUpdates_QoderQuotaSnapshotIsNeutral
-// supplies Qoder quota details and their observation timestamp together. The
-// patch stays neutral, protecting the distinction between display
-// observations and scheduler configuration.
-func TestShouldEnqueueSchedulerOutboxForExtraUpdates_QoderQuotaSnapshotIsNeutral(t *testing.T) {
-	updates := map[string]any{
-		"qoder_quota_snapshot": map[string]any{
-			"user_type": "teams",
-			"user_quota": map[string]any{
-				"total":     2940,
-				"used":      2,
-				"remaining": 2938,
-			},
-		},
-		"qoder_quota_updated_at": "2026-07-05T10:00:00Z",
-	}
-
-	if ShouldEnqueueSchedulerOutboxForExtraUpdates(updates) {
-		t.Fatalf("expected qoder quota snapshot updates to skip scheduler outbox")
+	for _, key := range []string{
+		"openai_compact_mode",
+		"openai_native_compaction_v2_mode",
+		"openai_text_route_mode",
+		"unknown_custom_key",
+	} {
+		require.Equalf(t, acctcore.SchedulerSyncBucket, acctcore.LookupExtraSchedulerSyncMode(key), "key=%s", key)
+		require.Truef(t, ShouldEnqueueSchedulerOutboxForExtraUpdates(map[string]any{key: "v"}), "key=%s", key)
 	}
 }
 
 // TestUsageMonitorPlatformsSQLPredicateCoversRegisteredPlatforms compares the
 // generated SQL platform predicate against acctcore.UsageMonitorPlatforms.
-// Every monitored API-key platform, including MiniMax, must participate in
-// credential and bulk-patch snapshot invalidation.
 func TestUsageMonitorPlatformsSQLPredicateCoversRegisteredPlatforms(t *testing.T) {
 	t.Parallel()
 
@@ -114,4 +76,18 @@ func TestUsageMonitorPlatformsSQLPredicateCoversRegisteredPlatforms(t *testing.T
 	for _, platform := range acctcore.UsageMonitorPlatforms() {
 		require.Contains(t, predicate, "'"+platform+"'")
 	}
+}
+
+// TestStripDeprecatedAndProxyScopedExtraKeysSQLIncludesAllCanonicalKeys verifies
+// that the shared proxy cleanup SQL strips every retired Extra key and both
+// Ollama Cloud and cn_usage_monitor_snapshot.
+func TestStripDeprecatedAndProxyScopedExtraKeysSQLIncludesAllCanonicalKeys(t *testing.T) {
+	t.Parallel()
+
+	expr := stripDeprecatedAndProxyScopedExtraKeysSQL("COALESCE(extra, '{}'::jsonb)")
+	for _, key := range acctcore.DeprecatedExtraKeys {
+		require.Contains(t, expr, "'"+key+"'")
+	}
+	require.Contains(t, expr, "'"+acctcore.OllamaCloudUsageSnapshotExtraKey+"'")
+	require.Contains(t, expr, "'"+acctcore.UsageMonitorSnapshotExtraKey+"'")
 }

@@ -1,6 +1,9 @@
 package provider
 
-import "maps"
+import (
+	"maps"
+	"strings"
+)
 
 // field_policy.go defines per-key ownership, redaction, duplication, and
 // scheduler-metadata rules for provider Credentials and Extra maps.
@@ -16,9 +19,46 @@ import "maps"
 // only api_key enters scheduler metadata for pre-hydration identity checks;
 // OAuth, session, password, and cloud signing secrets stay excluded.
 
+// SchedulerSyncMode classifies how changes to a provider Extra key must be
+// propagated to the scheduler snapshot cache and outbox.
+const (
+	// SchedulerSyncNone marks display-only or internal keys absent from slim
+	// scheduler metadata that do not require an outbox event.
+	SchedulerSyncNone SchedulerSyncMode = iota
+	// SchedulerSyncMetaOnly marks quota, billing, and utilization observations
+	// carried in slim scheduler metadata (sched:*:meta:<id>) that require
+	// durable outbox propagation rather than best-effort-only sync.
+	SchedulerSyncMetaOnly
+	// SchedulerSyncBucket marks configuration or routing keys that can change
+	// candidate eligibility or bucket membership and require a durable outbox
+	// event. Unregistered keys fail safe to SchedulerSyncBucket.
+	SchedulerSyncBucket
+)
+
 // Derived policy tables and slices are initialized once from ordered entries so
 // hot-path lookups avoid allocations while preserving deterministic iteration.
 var (
+	// DeprecatedExtraKeys lists retired billing-probe, long-context, and
+	// cache-TTL override keys stripped on every Extra write and proxy change.
+	DeprecatedExtraKeys = []string{
+		"upstream_billing_probe",
+		"upstream_billing_probe_enabled",
+		"openai_long_context_billing_enabled",
+		"cache_ttl_override_enabled",
+		"cache_ttl_override_target",
+	}
+	// extraSchedulerSyncPrefixes maps observation-family prefixes to their
+	// SchedulerSyncMode when a dynamic key is not explicitly registered.
+	extraSchedulerSyncPrefixes = []extraSchedulerSyncPrefix{
+		{prefix: "codex_primary_", mode: SchedulerSyncMetaOnly},
+		{prefix: "codex_secondary_", mode: SchedulerSyncMetaOnly},
+		{prefix: "codex_5h_", mode: SchedulerSyncMetaOnly},
+		{prefix: "codex_7d_", mode: SchedulerSyncMetaOnly},
+		{prefix: "passive_usage_", mode: SchedulerSyncMetaOnly},
+		{prefix: "cn_usage_monitor", mode: SchedulerSyncMetaOnly},
+		{prefix: "ollama_cloud_usage", mode: SchedulerSyncNone},
+		{prefix: "codex_reset_credit_", mode: SchedulerSyncNone},
+	}
 	credentialFieldPolicyEntries = buildCredentialFieldPolicyEntries()
 	credentialFieldPolicies      = indexCredentialFieldPolicies(credentialFieldPolicyEntries)
 	// SensitiveCredentialKeys lists secrets omitted by UI DTOs and inherited
@@ -33,10 +73,18 @@ var (
 	extraFieldPolicyEntries            = buildExtraFieldPolicyEntries()
 	extraFieldPolicies                 = indexExtraFieldPolicies(extraFieldPolicyEntries)
 	managedConfigurationExtraKeys      = collectExtraKeys(extraFieldPolicyEntries, func(p ExtraFieldPolicy) bool { return p.ManagedConfiguration })
-	discardedAdminPatchExtraKeys       = collectExtraKeys(extraFieldPolicyEntries, func(p ExtraFieldPolicy) bool { return p.DiscardOnAdminPatch })
+	discardedAdminPatchExtraKeys       = collectExtraKeys(extraFieldPolicyEntries, func(p ExtraFieldPolicy) bool { return p.ManagedConfiguration || p.DiscardOnAdminPatch })
 	duplicateProviderDiscardedExtraSet = buildKeyLookupSet(collectExtraKeys(extraFieldPolicyEntries, func(p ExtraFieldPolicy) bool { return p.DiscardOnDuplicate }))
 	schedulerMetadataExtraKeys         = collectExtraKeys(extraFieldPolicyEntries, func(p ExtraFieldPolicy) bool { return p.IncludeInSchedulerMeta })
 )
+
+// SchedulerSyncMode identifies the propagation level required when an Extra key changes.
+type SchedulerSyncMode uint8
+
+type extraSchedulerSyncPrefix struct {
+	prefix string
+	mode   SchedulerSyncMode
+}
 
 // CredentialFieldPolicy classifies how one Credentials map key behaves across
 // redaction, replacement edits, login sanitization, and scheduler snapshots.
@@ -50,10 +98,11 @@ type CredentialFieldPolicy struct {
 // ExtraFieldPolicy classifies how one Extra map key behaves across conditional
 // configuration writes, patches, duplication, and scheduler snapshots.
 type ExtraFieldPolicy struct {
-	ManagedConfiguration   bool // owned by billing or maintenance writers and restored under storage lock
-	DiscardOnAdminPatch    bool // stripped from administrative Extra patches so clients cannot forge snapshots
-	DiscardOnDuplicate     bool // removed when cloning a static-credential provider into a fresh copy
-	IncludeInSchedulerMeta bool // copied into slim scheduler metadata for pre-hydration candidate checks
+	ManagedConfiguration   bool              // owned by billing or maintenance writers; stripped from external admin inputs by default
+	DiscardOnAdminPatch    bool              // additionally stripped from administrative Extra patches even when not managed
+	DiscardOnDuplicate     bool              // removed when cloning a static-credential provider into a fresh copy
+	IncludeInSchedulerMeta bool              // copied into slim scheduler metadata for pre-hydration candidate checks
+	SchedulerSync          SchedulerSyncMode // scheduler propagation level (None, MetaOnly, or Bucket)
 }
 
 // credentialFieldPolicyEntry pairs a credential key with its policy in
@@ -151,126 +200,127 @@ func buildCredentialFieldPolicyEntries() []credentialFieldPolicyEntry {
 func buildExtraFieldPolicyEntries() []extraFieldPolicyEntry {
 	return []extraFieldPolicyEntry{
 		// Billing-maintained quota counters and active window starts.
-		{key: "quota_used", policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "quota_daily_used", policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "quota_daily_start", policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "quota_weekly_used", policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "quota_weekly_start", policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "quota_monthly_used", policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "quota_monthly_start", policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "quota_daily_reset_at", policy: ExtraFieldPolicy{DiscardOnDuplicate: true}},
-		{key: "quota_weekly_reset_at", policy: ExtraFieldPolicy{DiscardOnDuplicate: true}},
-		{key: "quota_monthly_reset_at", policy: ExtraFieldPolicy{DiscardOnDuplicate: true}},
+		{key: "quota_used", policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "quota_daily_used", policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "quota_daily_start", policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "quota_weekly_used", policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "quota_weekly_start", policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "quota_monthly_used", policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "quota_monthly_start", policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "quota_daily_reset_at", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, SchedulerSync: SchedulerSyncNone}},
+		{key: "quota_weekly_reset_at", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, SchedulerSync: SchedulerSyncNone}},
+		{key: "quota_monthly_reset_at", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, SchedulerSync: SchedulerSyncNone}},
 		// Administrator quota limits, reset schedules, window-cost, session, and RPM controls.
-		{key: "quota_limit", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "quota_daily_limit", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "quota_daily_reset_mode", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "quota_daily_reset_hour", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "quota_weekly_limit", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "quota_monthly_limit", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "quota_weekly_reset_mode", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "quota_monthly_reset_mode", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "quota_weekly_reset_day", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "quota_monthly_reset_day", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "quota_weekly_reset_hour", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "quota_monthly_reset_hour", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "quota_reset_timezone", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "window_cost_limit", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "window_cost_sticky_reserve", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "max_sessions", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "session_idle_timeout_minutes", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "base_rpm", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "rpm_strategy", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "rpm_sticky_buffer", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
+		{key: "quota_limit", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "quota_daily_limit", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "quota_daily_reset_mode", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "quota_daily_reset_hour", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "quota_weekly_limit", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "quota_monthly_limit", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "quota_weekly_reset_mode", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "quota_monthly_reset_mode", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "quota_weekly_reset_day", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "quota_monthly_reset_day", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "quota_weekly_reset_hour", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "quota_monthly_reset_hour", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "quota_reset_timezone", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "window_cost_limit", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "window_cost_sticky_reserve", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "max_sessions", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "session_idle_timeout_minutes", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "base_rpm", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "rpm_strategy", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "rpm_sticky_buffer", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
 		// Privacy, overages, user isolation, protocol, transport, client surface, and image policy switches.
-		{key: "privacy_mode", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: ClaudeCodeOnlyExtraKey, policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: ClaudeCodeAllowedClientsExtraKey, policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "allow_overages", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "images_gif_enabled", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: GeminiMixedToolsEnabledExtraKey, policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: DeepSeekUserIDEnabledExtraKey, policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: ResponsesWSConnectionModeKey, policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: ExtraKeyTextRouteMode, policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "openai_compact_mode", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: OpenAINativeCompactionV2ModeExtraKey, policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: ExtraKeyResponsesContinuationSupported, policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "openai_passthrough", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "openai_oauth_passthrough", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "openai", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "codex_fingerprint_mode", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: CodexFingerprintSeedExtraKey, policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "codex_image_generation_explicit_tool_policy", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: UpstreamUsageQueryExtraKey, policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
+		{key: "privacy_mode", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: ClaudeCodeOnlyExtraKey, policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: ClaudeCodeAllowedClientsExtraKey, policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "allow_overages", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "images_gif_enabled", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: GeminiMixedToolsEnabledExtraKey, policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: DeepSeekUserIDEnabledExtraKey, policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: ResponsesWSConnectionModeKey, policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: ExtraKeyTextRouteMode, policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "openai_compact_mode", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: OpenAINativeCompactionV2ModeExtraKey, policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: ExtraKeyResponsesContinuationSupported, policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "openai_passthrough", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "openai_oauth_passthrough", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "openai", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "codex_fingerprint_mode", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: CodexFingerprintSeedExtraKey, policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "codex_image_generation_explicit_tool_policy", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: UpstreamUsageQueryExtraKey, policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
 		// Provider-specific alerts, operation recovery, and CRS synchronization markers.
-		{key: UpstreamBalanceAlertExtraKey, policy: ExtraFieldPolicy{DiscardOnDuplicate: true}},
-		{key: duplicateProviderOperationIDExtraKey, policy: ExtraFieldPolicy{DiscardOnDuplicate: true}},
-		{key: "crs_account_id", policy: ExtraFieldPolicy{DiscardOnDuplicate: true}},
-		{key: "crs_kind", policy: ExtraFieldPolicy{DiscardOnDuplicate: true}},
-		{key: "crs_synced_at", policy: ExtraFieldPolicy{DiscardOnDuplicate: true}},
+		{key: UpstreamBalanceAlertExtraKey, policy: ExtraFieldPolicy{DiscardOnDuplicate: true, SchedulerSync: SchedulerSyncNone}},
+		{key: duplicateProviderOperationIDExtraKey, policy: ExtraFieldPolicy{DiscardOnDuplicate: true, SchedulerSync: SchedulerSyncNone}},
+		{key: "crs_account_id", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, SchedulerSync: SchedulerSyncNone}},
+		{key: "crs_kind", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, SchedulerSync: SchedulerSyncNone}},
+		{key: "crs_synced_at", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, SchedulerSync: SchedulerSyncNone}},
 		// Identity hints and tier labels read by quota, threshold, and affinity evaluators.
-		{key: "subscription_tier", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "plan_type", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "email", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "crs_email", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "chatgpt_account_id", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "account_id", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "workspace_id", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "chatgpt_workspace_id", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "organization_id", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "org_id", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
+		{key: "subscription_tier", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "plan_type", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "email", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "crs_email", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "chatgpt_account_id", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "account_id", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "workspace_id", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "chatgpt_workspace_id", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "organization_id", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "org_id", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
 		// Managed runtime observations, cooldowns, and platform quota snapshots.
-		{key: "model_rate_limits", policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "grok_billing_snapshot", policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "grok_usage_snapshot", policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "grok_observed_models", policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "grok_sched_utilization", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "grok_sched_reset_at", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: GrokMediaEligibleExtraKey, policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "qoder_quota_snapshot", policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "qoder_quota_updated_at", policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: QoderCatalogExtraKey, policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: OllamaCloudUsageSessionExtraKey, policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnAdminPatch: true, DiscardOnDuplicate: true}},
-		{key: OllamaCloudUsageAutoRefreshExtraKey, policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnAdminPatch: true, DiscardOnDuplicate: true}},
-		{key: OllamaCloudUsageSnapshotExtraKey, policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnAdminPatch: true, DiscardOnDuplicate: true}},
-		{key: UsageMonitorSnapshotExtraKey, policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnAdminPatch: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "antigravity_quota_scopes", policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "antigravity_credits_overages", policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "antigravity_force_token_refresh", policy: ExtraFieldPolicy{DiscardOnDuplicate: true}},
-		{key: "antigravity_force_token_refresh_at", policy: ExtraFieldPolicy{DiscardOnDuplicate: true}},
-		{key: "antigravity_force_token_refresh_reason", policy: ExtraFieldPolicy{DiscardOnDuplicate: true}},
+		{key: "model_rate_limits", policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "grok_billing_snapshot", policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "grok_usage_snapshot", policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "grok_observed_models", policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "grok_sched_utilization", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "grok_sched_reset_at", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: GrokMediaEligibleExtraKey, policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "qoder_quota_snapshot", policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "qoder_quota_updated_at", policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: QoderCatalogExtraKey, policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: OllamaCloudUsageSessionExtraKey, policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnAdminPatch: true, DiscardOnDuplicate: true, SchedulerSync: SchedulerSyncNone}},
+		{key: OllamaCloudUsageAutoRefreshExtraKey, policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnAdminPatch: true, DiscardOnDuplicate: true, SchedulerSync: SchedulerSyncNone}},
+		{key: OllamaCloudUsageSnapshotExtraKey, policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnAdminPatch: true, DiscardOnDuplicate: true, SchedulerSync: SchedulerSyncNone}},
+		{key: UsageMonitorSnapshotExtraKey, policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnAdminPatch: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "antigravity_quota_scopes", policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "antigravity_credits_overages", policy: ExtraFieldPolicy{ManagedConfiguration: true, DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "antigravity_force_token_refresh", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "antigravity_force_token_refresh_at", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "antigravity_force_token_refresh_reason", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, SchedulerSync: SchedulerSyncBucket}},
 		// Anthropic passive usage and OpenAI Codex usage/threshold windows.
-		{key: "session_window_utilization", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "passive_usage_7d_utilization", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "passive_usage_7d_reset", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "passive_usage_7d_oi_utilization", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "passive_usage_7d_oi_reset", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "passive_usage_sampled_at", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "codex_primary_used_percent", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "codex_primary_reset_after_seconds", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "codex_primary_window_minutes", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "codex_secondary_used_percent", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "codex_secondary_reset_after_seconds", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "codex_secondary_window_minutes", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "codex_primary_over_secondary_percent", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "codex_usage_updated_at", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "codex_5h_used_percent", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "codex_5h_reset_after_seconds", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "codex_5h_window_minutes", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "codex_5h_reset_at", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "codex_7d_used_percent", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "codex_7d_reset_after_seconds", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "codex_7d_window_minutes", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "codex_7d_reset_at", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true}},
-		{key: "auto_pause_5h_threshold", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "auto_pause_7d_threshold", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "auto_pause_5h_disabled", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		{key: "auto_pause_7d_disabled", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
+		{key: "session_window_utilization", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "passive_usage_7d_utilization", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "passive_usage_7d_reset", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "passive_usage_7d_oi_utilization", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "passive_usage_7d_oi_reset", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "passive_usage_sampled_at", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "codex_primary_used_percent", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "codex_primary_reset_after_seconds", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "codex_primary_window_minutes", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "codex_secondary_used_percent", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "codex_secondary_reset_after_seconds", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "codex_secondary_window_minutes", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "codex_primary_over_secondary_percent", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "codex_usage_updated_at", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "codex_5h_used_percent", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "codex_5h_reset_after_seconds", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "codex_5h_window_minutes", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "codex_5h_reset_at", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "codex_7d_used_percent", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "codex_7d_reset_after_seconds", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "codex_7d_window_minutes", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "codex_7d_reset_at", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncMetaOnly}},
+		{key: "auto_pause_5h_threshold", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "auto_pause_7d_threshold", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "auto_pause_5h_disabled", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
+		{key: "auto_pause_7d_disabled", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true, SchedulerSync: SchedulerSyncBucket}},
 		// Retired keys dropped during duplication alongside deprecated-extra cleanup.
-		{key: "upstream_billing_probe", policy: ExtraFieldPolicy{DiscardOnDuplicate: true}},
-		{key: "upstream_billing_probe_enabled", policy: ExtraFieldPolicy{DiscardOnDuplicate: true}},
-		{key: "cache_ttl_override_enabled", policy: ExtraFieldPolicy{DiscardOnDuplicate: true}},
-		{key: "cache_ttl_override_target", policy: ExtraFieldPolicy{DiscardOnDuplicate: true}},
+		{key: "upstream_billing_probe", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, SchedulerSync: SchedulerSyncNone}},
+		{key: "upstream_billing_probe_enabled", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, SchedulerSync: SchedulerSyncNone}},
+		{key: "openai_long_context_billing_enabled", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, SchedulerSync: SchedulerSyncNone}},
+		{key: "cache_ttl_override_enabled", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, SchedulerSync: SchedulerSyncNone}},
+		{key: "cache_ttl_override_target", policy: ExtraFieldPolicy{DiscardOnDuplicate: true, SchedulerSync: SchedulerSyncNone}},
 	}
 }
 
@@ -351,6 +401,53 @@ func CredentialFieldPolicies() map[string]CredentialFieldPolicy {
 // map for callers and tests.
 func ExtraFieldPolicies() map[string]ExtraFieldPolicy {
 	return maps.Clone(extraFieldPolicies)
+}
+
+// LookupExtraSchedulerSyncMode returns the scheduler propagation level for
+// an Extra key after trimming whitespace. Exact policy entries take precedence,
+// followed by registered observation-family prefixes. Blank or unregistered keys
+// fail safe to SchedulerSyncBucket so novel routing flags never skip outbox.
+func LookupExtraSchedulerSyncMode(key string) SchedulerSyncMode {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return SchedulerSyncBucket
+	}
+	if policy, ok := extraFieldPolicies[key]; ok {
+		return policy.SchedulerSync
+	}
+	for _, entry := range extraSchedulerSyncPrefixes {
+		if strings.HasPrefix(key, entry.prefix) {
+			return entry.mode
+		}
+	}
+	return SchedulerSyncBucket
+}
+
+// SchedulerSyncModeForExtraUpdates returns the highest SchedulerSyncMode
+// required across all keys in updates. Empty input returns SchedulerSyncNone.
+func SchedulerSyncModeForExtraUpdates(updates map[string]any) SchedulerSyncMode {
+	mode := SchedulerSyncNone
+	for key := range updates {
+		if current := LookupExtraSchedulerSyncMode(key); current > mode {
+			mode = current
+			if mode == SchedulerSyncBucket {
+				return SchedulerSyncBucket
+			}
+		}
+	}
+	return mode
+}
+
+// DiscardManagedConfigurationExtra deletes every managed or admin-patch-blocked
+// Extra key from dst in place so external administrative requests cannot inject
+// or overwrite billing counters, cooldowns, or maintenance snapshots.
+func DiscardManagedConfigurationExtra(dst map[string]any) {
+	if dst == nil {
+		return
+	}
+	for _, key := range discardedAdminPatchExtraKeys {
+		delete(dst, key)
+	}
 }
 
 // RestoreManagedConfigurationExtra replaces managed billing and maintenance

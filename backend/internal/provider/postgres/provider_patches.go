@@ -11,6 +11,7 @@ import (
 	"github.com/lib/pq"
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
+	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	acctcore "github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
@@ -33,32 +34,6 @@ import (
 const (
 	codexFingerprintSeedCanonicalPattern = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 	codexFingerprintNilSeed              = "00000000-0000-0000-0000-000000000000"
-)
-
-var (
-	// These prefixes classify related display observations together, allowing new
-	// window fields to skip bucket events while still refreshing provider snapshots.
-	schedulerNeutralExtraKeyPrefixes = []string{
-		"codex_primary_",
-		"codex_secondary_",
-		"codex_5h_",
-		"codex_7d_",
-		"codex_reset_credit_",
-		"passive_usage_",
-		"ollama_cloud_usage",
-		"cn_usage_monitor",
-	}
-
-	// These exact keys identify remaining usage display observations whose values
-	// do not change candidate routing; dedicated monitor writes may publish separately.
-	schedulerNeutralExtraKeys = map[string]struct{}{
-		"codex_usage_updated_at":              {},
-		"grok_billing_snapshot":               {},
-		"qoder_quota_snapshot":                {},
-		"qoder_quota_updated_at":              {},
-		"session_window_utilization":          {},
-		acctcore.UsageMonitorSnapshotExtraKey: {},
-	}
 )
 
 // UpdateExtra merges supplied Extra keys through the shared patch path.
@@ -94,26 +69,8 @@ func (r *ProviderStore) updateExtra(ctx context.Context, id int64, updates map[s
 		return err
 	}
 
-	durableSchedulerChange := ShouldEnqueueSchedulerOutboxForExtraUpdates(updates)
-	baseCtx := ctx
-	contextTx := dbent.TxFromContext(ctx)
-	client := clientFromContext(ctx, r.client)
-	var tx *dbent.Tx
-	if durableSchedulerChange && contextTx == nil {
-		var txErr error
-		tx, txErr = r.client.Tx(ctx)
-		if txErr != nil && !errors.Is(txErr, dbent.ErrTxStarted) {
-			return txErr
-		}
-		if tx != nil {
-			// Roll back this scheduler-relevant merge if its subsequent event fails;
-			// a neutral observation skips opening this local transaction and its event.
-			defer func() { _ = tx.Rollback() }()
-			ctx = dbent.NewTxContext(ctx, tx)
-			client = tx.Client()
-		}
-	}
-	extraExpression := "(COALESCE(extra, '{}'::jsonb) - 'upstream_billing_probe' - 'upstream_billing_probe_enabled' - 'openai_long_context_billing_enabled' - 'cache_ttl_override_enabled' - 'cache_ttl_override_target') || $1::jsonb"
+	syncMode := acctcore.SchedulerSyncModeForExtraUpdates(updates)
+	extraExpression := "(" + stripDeprecatedExtraKeysSQL("COALESCE(extra, '{}'::jsonb)") + ") || $1::jsonb"
 	if usageMonitorIdentityExtraPatch(updates) {
 		extraExpression = "(" + extraExpression + ") - '" + acctcore.UsageMonitorSnapshotExtraKey + "'"
 	}
@@ -123,62 +80,64 @@ func (r *ProviderStore) updateExtra(ctx context.Context, id int64, updates map[s
 	where := "id = $2 AND deleted_at IS NULL"
 	args := []any{string(payload), id}
 	if version != nil {
-		condition, values, err := usageObservationPredicate(*version, 3, false)
-		if err != nil {
-			return err
+		condition, values, predErr := usageObservationPredicate(*version, 3, false)
+		if predErr != nil {
+			return predErr
 		}
 		where += " AND " + condition
 		args = append(args, values...)
 	}
-	result, err := client.ExecContext(ctx, "UPDATE providers SET extra = "+extraExpression+", updated_at = NOW() WHERE "+where, args...)
-	if err != nil {
+	setClause := "extra = " + extraExpression + ", updated_at = NOW()"
+	if syncMode == acctcore.SchedulerSyncBucket {
+		setClause = "extra = " + extraExpression + ", version = version + 1, updated_at = NOW()"
+	}
+	query := "UPDATE providers SET " + setClause + " WHERE " + where
+	var notFoundErr error = acctcore.ErrProviderNotFound
+	if version != nil {
+		notFoundErr = acctcore.ErrUsageObservationChanged
+	}
+
+	// Both MetaOnly and Bucket Extra updates enqueue a deduplicated
+	// ProviderChanged outbox row in the same transaction so scheduler metadata
+	// is never lost on caller cancellation or inside an outer transaction.
+	if syncMode != acctcore.SchedulerSyncNone {
+		postSync := stateSyncAfterCommit
+		if syncMode == acctcore.SchedulerSyncMetaOnly {
+			postSync = stateSyncDetachedAfterCommit
+		}
+		_, err = r.runStateUpdateWithOutbox(ctx, id, postSync, func(txCtx context.Context, _ *dbent.Client, exec postgresinfra.Executor) (bool, error) {
+			changed, execErr := execAffectsRow(txCtx, exec, query, args...)
+			if execErr != nil {
+				return false, execErr
+			}
+			if !changed {
+				return false, notFoundErr
+			}
+			return true, nil
+		})
 		return err
 	}
 
-	affected, err := result.RowsAffected()
+	// SchedulerSyncNone keys do not enter scheduler metadata or buckets; skip
+	// outbox insertion and perform a detached best-effort snapshot reload
+	// outside a caller-owned context transaction.
+	client := clientFromContext(ctx, r.client)
+	changed, err := execAffectsRow(ctx, client, query, args...)
 	if err != nil {
 		return err
 	}
-	if affected == 0 {
-		if version != nil {
-			return acctcore.ErrUsageObservationChanged
-		}
-		return acctcore.ErrProviderNotFound
+	if !changed {
+		return notFoundErr
 	}
-	if durableSchedulerChange {
-		if err := r.enqueue(ctx, client, ProviderChanged, &id, nil, nil); err != nil {
-			return err
-		}
-		if tx != nil {
-			if err := tx.Commit(); err != nil {
-				return err
-			}
-		}
-		if contextTx == nil {
-			r.afterChange(baseCtx, id)
-		}
-	} else {
-		// Reload neutral observations from the database after this write so sticky
-		// sessions see current fields together with concurrent credential
-		// or configuration changes.
-		// A context transaction waits for its owner to finish before publication.
-		if dbent.TxFromContext(ctx) == nil {
-			r.afterChange(ctx, id)
-		}
+	if dbent.TxFromContext(ctx) == nil {
+		r.afterChangeDetached(ctx, id)
 	}
 	return nil
 }
 
 // UpdateUsageMonitorSnapshotCAS stores a nonnil usage observation while
-// updated_at still equals the observed version. Nil snapshot or no matching row
-// returns false; clearExtraKey is trimmed and removes that key after the
-// snapshot merge when nonempty.
-//
-// The modifying CTE inserts its scheduler event from the same matching update,
-// so a statement failure rejects both effects. The selected Ent transaction is
-// committed when locally owned and remains caller-owned when supplied through
-// ctx. Immediate synchronization follows a local commit or the noncontext path,
-// and direct SQL event naming requires a configured Events adapter.
+// updated_at still equals expectedUpdatedAt, incrementing version and writing
+// a deduplicated ProviderChanged outbox row in the same transaction.
 func (r *ProviderStore) UpdateUsageMonitorSnapshotCAS(
 	ctx context.Context,
 	providerID int64,
@@ -193,61 +152,20 @@ func (r *ProviderStore) UpdateUsageMonitorSnapshotCAS(
 	if err != nil {
 		return false, err
 	}
-
-	baseCtx := ctx
-	contextTx := dbent.TxFromContext(ctx)
-	client := clientFromContext(ctx, r.client)
-	var tx *dbent.Tx
-	if contextTx == nil {
-		tx, err = r.client.Tx(ctx)
-		if err != nil && !errors.Is(err, dbent.ErrTxStarted) {
-			return false, err
-		}
-		if tx != nil {
-			// The CAS statement already couples snapshot and event; this local
-			// rollback also releases its transaction after a mismatch or
-			// failed statement.
-			defer func() { _ = tx.Rollback() }()
-			ctx = dbent.NewTxContext(ctx, tx)
-			client = tx.Client()
-		}
-	}
-	result, err := client.ExecContext(ctx, `
-		WITH updated AS (
+	return r.runStateUpdateWithOutbox(ctx, providerID, stateSyncAfterCommit, func(txCtx context.Context, _ *dbent.Client, exec postgresinfra.Executor) (bool, error) {
+		return execAffectsRow(txCtx, exec, `
 			UPDATE providers
 			SET extra = CASE
 					WHEN $1 = '' THEN COALESCE(extra, '{}'::jsonb) || jsonb_build_object($2, $3::jsonb)
 					ELSE (COALESCE(extra, '{}'::jsonb) || jsonb_build_object($2, $3::jsonb)) - $1
 				END,
+				version = version + 1,
 				updated_at = NOW()
 			WHERE id = $4
 				AND deleted_at IS NULL
 				AND updated_at = $5
-			RETURNING id
-		)
-		INSERT INTO scheduler_outbox (event_type, provider_id, group_id, payload)
-		SELECT $6, updated.id, NULL, NULL FROM updated
-	`, strings.TrimSpace(clearExtraKey), acctcore.UsageMonitorSnapshotExtraKey, string(payload),
-		providerID, expectedUpdatedAt, r.eventName(ProviderChanged))
-	if err != nil {
-		return false, err
-	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	if affected == 0 {
-		return false, nil
-	}
-	if tx != nil {
-		if err := tx.Commit(); err != nil {
-			return false, err
-		}
-	}
-	if contextTx == nil {
-		r.afterChange(baseCtx, providerID)
-	}
-	return true, nil
+		`, strings.TrimSpace(clearExtraKey), acctcore.UsageMonitorSnapshotExtraKey, string(payload), providerID, expectedUpdatedAt)
+	})
 }
 
 // BulkUpdate applies supplied common fields and per-provider protocol patches
@@ -299,8 +217,18 @@ func (r *ProviderStore) BulkUpdate(ctx context.Context, ids []int64, updates acc
 			idx++
 		}
 	}
-	if updates.Concurrency != nil {
-		setClauses = append(setClauses, "concurrency = $"+strconv.Itoa(idx))
+	if len(updates.ConcurrencyUpdates) > 0 {
+		encoded, err := json.Marshal(updates.ConcurrencyUpdates)
+		if err != nil {
+			return 0, err
+		}
+		placeholder := "$" + strconv.Itoa(idx)
+		setClauses = append(setClauses, "concurrency = COALESCE(("+placeholder+"::jsonb ->> id::text)::integer, concurrency)")
+		args = append(args, encoded)
+		idx++
+	} else if updates.Concurrency != nil {
+		placeholder := "$" + strconv.Itoa(idx)
+		setClauses = append(setClauses, "concurrency = CASE WHEN platform = 'grok' AND type = 'oauth' AND "+placeholder+" <= 0 THEN 1 ELSE "+placeholder+" END")
 		args = append(args, *updates.Concurrency)
 		idx++
 	}
@@ -381,19 +309,28 @@ func (r *ProviderStore) BulkUpdate(ctx context.Context, ids []int64, updates acc
 	// Usage observations depend on credentials, proxy and query/TLS settings; mentioning
 	// those fields invalidates the snapshot even when the supplied value is unchanged.
 	usageIdentityChanged := len(updates.Credentials) > 0 || updates.ProxyID != nil || usageMonitorIdentityExtraPatch(updates.Extra)
-	if len(updates.Extra) > 0 || len(ollamaGroupIdentityChanges) > 0 || ollamaProxyIdentityChanged != "" || usageIdentityChanged || updates.EnsureCodexFingerprintSeed {
-		extraExpression := "COALESCE(extra, '{}'::jsonb) - 'upstream_billing_probe' - 'upstream_billing_probe_enabled' - 'openai_long_context_billing_enabled' - 'cache_ttl_override_enabled' - 'cache_ttl_override_target'"
+	if len(updates.Extra) > 0 || len(updates.ExtraUpdates) > 0 || len(updates.ProtocolUpdates) > 0 || len(ollamaGroupIdentityChanges) > 0 || ollamaProxyIdentityChanged != "" || usageIdentityChanged || updates.EnsureCodexFingerprintSeed {
+		extraExpression := stripDeprecatedExtraKeysSQL("COALESCE(extra, '{}'::jsonb)")
 		if len(updates.Extra) > 0 {
 			payload, err := json.Marshal(updates.Extra)
 			if err != nil {
 				return 0, err
 			}
-			extraExpression += " || $" + strconv.Itoa(idx) + "::jsonb"
+			extraExpression = "(" + extraExpression + ") || $" + strconv.Itoa(idx) + "::jsonb"
 			args = append(args, payload)
 			idx++
 			if ollamaCloudUsageSnapshotClearRequested(updates.Extra) {
 				extraExpression = "(" + extraExpression + ") - 'ollama_cloud_usage_snapshot'"
 			}
+		}
+		if len(updates.ExtraUpdates) > 0 {
+			encoded, err := json.Marshal(updates.ExtraUpdates)
+			if err != nil {
+				return 0, err
+			}
+			extraExpression = "(" + extraExpression + ") || COALESCE($" + strconv.Itoa(idx) + "::jsonb -> id::text, '{}'::jsonb)"
+			args = append(args, encoded)
+			idx++
 		}
 		eligibleProvider := "platform IN ('openai', 'anthropic') AND type = 'apikey'"
 		groupIdentityChanged := ""
@@ -424,8 +361,8 @@ func (r *ProviderStore) BulkUpdate(ctx context.Context, ids []int64, updates acc
 		if updates.EnsureCodexFingerprintSeed {
 			extraExpression = ensureCodexFingerprintSeedSQL(extraExpression)
 		}
-		if len(updates.ProtocolUpdates) > 0 {
-			extraExpression = "(" + extraExpression + ") - 'openai_text_route_mode' - 'openai_responses_mode'"
+		if len(updates.ProtocolUpdates) > 0 || len(updates.ExtraUpdates) > 0 {
+			extraExpression = stripLegacyResponsesWSExtraKeysSQL("(" + extraExpression + ") - 'openai_text_route_mode' - 'openai_responses_mode'")
 		}
 		setClauses = append(setClauses, "extra = "+extraExpression)
 	}
@@ -434,7 +371,7 @@ func (r *ProviderStore) BulkUpdate(ctx context.Context, ids []int64, updates acc
 		return 0, nil
 	}
 
-	setClauses = append(setClauses, "updated_at = NOW()")
+	setClauses = append(setClauses, "version = version + 1", "updated_at = NOW()")
 
 	whereClause := " WHERE id = ANY($" + strconv.Itoa(idx) + ") AND deleted_at IS NULL"
 	args = append(args, pq.Array(ids))
@@ -557,41 +494,18 @@ func stripCodexFingerprintSeedFromExtraUpdate(extra map[string]any) map[string]a
 	return stripped
 }
 
-// ShouldEnqueueSchedulerOutboxForExtraUpdates reports whether any supplied
-// key affects scheduling configuration. Empty input or wholly neutral keys
-// return false; values are not inspected, so a null value still participates
-// through its key's classification.
+// ShouldEnqueueSchedulerOutboxForExtraUpdates reports whether any supplied key
+// requires durable scheduler propagation (SchedulerSyncMetaOnly or
+// SchedulerSyncBucket) according to provider's three-state field policy.
 func ShouldEnqueueSchedulerOutboxForExtraUpdates(updates map[string]any) bool {
-	if len(updates) == 0 {
-		return false
-	}
-	for key := range updates {
-		if IsSchedulerNeutralExtraKey(key) {
-			continue
-		}
-		return true
-	}
-	return false
+	return acctcore.SchedulerSyncModeForExtraUpdates(updates) != acctcore.SchedulerSyncNone
 }
 
-// IsSchedulerNeutralExtraKey recognizes display-observation keys after
-// trimming their surrounding whitespace. Empty names are relevant rather than
-// neutral; exact known keys and the configured observation prefixes are
-// neutral, and values do not affect this classification.
+// IsSchedulerNeutralExtraKey reports whether key has SchedulerSyncNone in
+// provider's three-state field policy (absent from slim scheduler metadata and
+// requiring no outbox event).
 func IsSchedulerNeutralExtraKey(key string) bool {
-	key = strings.TrimSpace(key)
-	if key == "" {
-		return false
-	}
-	if _, ok := schedulerNeutralExtraKeys[key]; ok {
-		return true
-	}
-	for _, prefix := range schedulerNeutralExtraKeyPrefixes {
-		if strings.HasPrefix(key, prefix) {
-			return true
-		}
-	}
-	return false
+	return acctcore.LookupExtraSchedulerSyncMode(key) == acctcore.SchedulerSyncNone
 }
 
 // usageMonitorIdentityExtraPatch reports whether the patch mentions

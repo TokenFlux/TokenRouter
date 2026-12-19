@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -216,10 +217,10 @@ func (r *schedulerOutboxRepository) TryAcquireCleanupLock(ctx context.Context) (
 
 	var acquired bool
 	if err := conn.QueryRowContext(ctx, "SELECT pg_try_advisory_lock(hashtext('scheduler_outbox_cleanup'))").Scan(&acquired); err != nil {
-		// Return the pinned connection when the advisory-lock query fails so a
-		// failed attempt releases its pool capacity before reporting the query
-		// error.
-		_ = conn.Close()
+		// Discard the underlying connection when the advisory-lock query fails
+		// (for example on client timeout) because PostgreSQL may have already
+		// granted the session-scoped lock before the error was observed.
+		discardSQLConn(conn)
 		return nil, false, err
 	}
 	if !acquired {
@@ -232,21 +233,34 @@ func (r *schedulerOutboxRepository) TryAcquireCleanupLock(ctx context.Context) (
 }
 
 // Release asks the driver to unlock with a detached two-second context, then
-// returns the pinned connection to the pool. The deadline requests query
-// cancellation; completion follows the driver's response or failure. Calls
-// after sequential release are harmless, and callers serialize lease access.
+// returns the pinned connection to the pool when unlock succeeds. If unlock
+// fails, the underlying driver connection is marked bad and discarded so a
+// session that may still hold the PostgreSQL advisory lock is never returned
+// to the pool. Calls after sequential release are harmless, and callers
+// serialize lease access.
 func (l *schedulerOutboxCleanupLease) Release() {
 	if l == nil || l.conn == nil {
 		return
 	}
+	conn := l.conn
+	l.conn = nil
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	// Attempt unlock before pool return because PostgreSQL advisory locks belong
-	// to the session. Unlock and close errors are discarded, leaving a failed
-	// ownership release unconfirmed.
-	_, _ = l.conn.ExecContext(ctx, "SELECT pg_advisory_unlock(hashtext('scheduler_outbox_cleanup'))")
-	_ = l.conn.Close()
-	l.conn = nil
+	// to the session. On any unlock error, discard the connection instead of
+	// returning a potentially lock-holding session to the pool.
+	if _, err := conn.ExecContext(ctx, "SELECT pg_advisory_unlock(hashtext('scheduler_outbox_cleanup'))"); err != nil {
+		discardSQLConn(conn)
+		return
+	}
+	_ = conn.Close()
+}
+
+// discardSQLConn forces database/sql to close and drop the underlying driver
+// connection rather than returning it to the idle pool.
+func discardSQLConn(conn *sql.Conn) {
+	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+	_ = conn.Close()
 }
 
 // enqueueSchedulerOutbox encodes payload and inserts a scheduling event

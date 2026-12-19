@@ -8,6 +8,7 @@ import (
 	dbgroup "github.com/TokenFlux/TokenRouter/ent/group"
 	dbprovider "github.com/TokenFlux/TokenRouter/ent/provider"
 	dbprovidergroup "github.com/TokenFlux/TokenRouter/ent/providergroup"
+	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	acctcore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
@@ -75,68 +76,49 @@ func (r *ProviderStore) Delete(ctx context.Context, id int64) error {
 	if _, err := txClient.Provider.Delete().Where(dbprovider.IDEQ(id)).Exec(ctx); err != nil {
 		return err
 	}
+	if err := r.enqueue(ctx, txClient, ProviderChanged, &id, nil, r.groupPayload(groupIDs)); err != nil {
+		return err
+	}
 
 	if tx != nil {
 		if err := tx.Commit(); err != nil {
 			return err
 		}
 	}
-	// Snapshot removal follows a locally owned commit; an outer transactional
-	// store still reaches this callback before its caller decides
-	// transaction completion.
 	r.dropSnapshot(ctx, id)
-	// Notify former groups after deletion so their buckets can remove the provider;
-	// event errors are observed after the deletion operations have already succeeded.
-	if err := r.enqueue(ctx, r.sql, ProviderChanged, &id, nil, r.groupPayload(groupIDs)); err != nil {
-		r.observe("[SchedulerOutbox] enqueue provider delete failed: provider=%d err=%v", id, err)
-	}
 	return nil
 }
 
-// AddToGroup saves one provider/group membership and then attempts its
-// affected-group event. Existing-pair or other save errors are returned
-// directly; event failures are observed after the association save, and this
-// method performs no immediate snapshot callback. The supplied store handles
-// determine transaction completion and durability.
+// AddToGroup saves one provider/group membership and its affected-group event
+// inside one transaction.
 func (r *ProviderStore) AddToGroup(ctx context.Context, providerID, groupID int64) error {
-	_, err := r.client.ProviderGroup.Create().
-		SetProviderID(providerID).
-		SetGroupID(groupID).
-		Save(ctx)
-	if err != nil {
-		return err
-	}
-	payload := r.groupPayload([]int64{groupID})
-	// Notify the affected group after its association save so the scheduler can
-	// rebuild that bucket; event errors are observed while the handles
-	// retain transaction ownership.
-	if err := r.enqueue(ctx, r.sql, ProviderGroupsChanged, &providerID, nil, payload); err != nil {
-		r.observe("[SchedulerOutbox] enqueue add to group failed: provider=%d group=%d err=%v", providerID, groupID, err)
-	}
-	return nil
+	_, err := r.runInProviderTx(ctx, func(txCtx context.Context, client *dbent.Client, exec postgresinfra.Executor) error {
+		if _, err := client.ProviderGroup.Create().
+			SetProviderID(providerID).
+			SetGroupID(groupID).
+			Save(txCtx); err != nil {
+			return err
+		}
+		return r.enqueue(txCtx, exec, ProviderGroupsChanged, &providerID, nil, r.groupPayload([]int64{groupID}))
+	})
+	return err
 }
 
-// RemoveFromGroup deletes the matching membership pair and then attempts an
-// affected-group event. A missing pair succeeds, event failures are logged
-// after the delete, and the supplied store connections determine transaction
-// ownership.
+// RemoveFromGroup deletes the matching membership pair and writes its
+// affected-group event inside one transaction.
 func (r *ProviderStore) RemoveFromGroup(ctx context.Context, providerID, groupID int64) error {
-	_, err := r.client.ProviderGroup.Delete().
-		Where(
-			dbprovidergroup.ProviderIDEQ(providerID),
-			dbprovidergroup.GroupIDEQ(groupID),
-		).
-		Exec(ctx)
-	if err != nil {
-		return err
-	}
-	payload := r.groupPayload([]int64{groupID})
-	// Removing a pair can also match nothing; still notify its group so the
-	// scheduler can reconcile a cached membership, observing event errors separately.
-	if err := r.enqueue(ctx, r.sql, ProviderGroupsChanged, &providerID, nil, payload); err != nil {
-		r.observe("[SchedulerOutbox] enqueue remove from group failed: provider=%d group=%d err=%v", providerID, groupID, err)
-	}
-	return nil
+	_, err := r.runInProviderTx(ctx, func(txCtx context.Context, client *dbent.Client, exec postgresinfra.Executor) error {
+		if _, err := client.ProviderGroup.Delete().
+			Where(
+				dbprovidergroup.ProviderIDEQ(providerID),
+				dbprovidergroup.GroupIDEQ(groupID),
+			).
+			Exec(txCtx); err != nil {
+			return err
+		}
+		return r.enqueue(txCtx, exec, ProviderGroupsChanged, &providerID, nil, r.groupPayload([]int64{groupID}))
+	})
+	return err
 }
 
 // GetGroups returns converted groups currently linked to the requested

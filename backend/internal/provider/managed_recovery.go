@@ -132,6 +132,11 @@ func (v *ManagedRecoveryVersion) Advance(step ManagedRecoveryStep) {
 		delete(v.Extra, "model_rate_limits")
 	case ManagedRecoveryTemporary:
 		v.Until, v.Reason = nil, ""
+	default:
+		return
+	}
+	if v.Version > 0 {
+		v.Version++
 	}
 }
 

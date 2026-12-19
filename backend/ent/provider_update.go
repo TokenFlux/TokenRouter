@@ -530,6 +530,27 @@ func (_u *ProviderUpdate) ClearSessionWindowStatus() *ProviderUpdate {
 	return _u
 }
 
+// SetVersion sets the "version" field.
+func (_u *ProviderUpdate) SetVersion(v int64) *ProviderUpdate {
+	_u.mutation.ResetVersion()
+	_u.mutation.SetVersion(v)
+	return _u
+}
+
+// SetNillableVersion sets the "version" field if the given value is not nil.
+func (_u *ProviderUpdate) SetNillableVersion(v *int64) *ProviderUpdate {
+	if v != nil {
+		_u.SetVersion(*v)
+	}
+	return _u
+}
+
+// AddVersion adds value to the "version" field.
+func (_u *ProviderUpdate) AddVersion(v int64) *ProviderUpdate {
+	_u.mutation.AddVersion(v)
+	return _u
+}
+
 // AddGroupIDs adds the "groups" edge to the Group entity by IDs.
 func (_u *ProviderUpdate) AddGroupIDs(ids ...int64) *ProviderUpdate {
 	_u.mutation.AddGroupIDs(ids...)
@@ -842,6 +863,12 @@ func (_u *ProviderUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if _u.mutation.SessionWindowStatusCleared() {
 		_spec.ClearField(provider.FieldSessionWindowStatus, field.TypeString)
+	}
+	if value, ok := _u.mutation.Version(); ok {
+		_spec.SetField(provider.FieldVersion, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedVersion(); ok {
+		_spec.AddField(provider.FieldVersion, field.TypeInt64, value)
 	}
 	if _u.mutation.GroupsCleared() {
 		edge := &sqlgraph.EdgeSpec{
@@ -1493,6 +1520,27 @@ func (_u *ProviderUpdateOne) ClearSessionWindowStatus() *ProviderUpdateOne {
 	return _u
 }
 
+// SetVersion sets the "version" field.
+func (_u *ProviderUpdateOne) SetVersion(v int64) *ProviderUpdateOne {
+	_u.mutation.ResetVersion()
+	_u.mutation.SetVersion(v)
+	return _u
+}
+
+// SetNillableVersion sets the "version" field if the given value is not nil.
+func (_u *ProviderUpdateOne) SetNillableVersion(v *int64) *ProviderUpdateOne {
+	if v != nil {
+		_u.SetVersion(*v)
+	}
+	return _u
+}
+
+// AddVersion adds value to the "version" field.
+func (_u *ProviderUpdateOne) AddVersion(v int64) *ProviderUpdateOne {
+	_u.mutation.AddVersion(v)
+	return _u
+}
+
 // AddGroupIDs adds the "groups" edge to the Group entity by IDs.
 func (_u *ProviderUpdateOne) AddGroupIDs(ids ...int64) *ProviderUpdateOne {
 	_u.mutation.AddGroupIDs(ids...)
@@ -1835,6 +1883,12 @@ func (_u *ProviderUpdateOne) sqlSave(ctx context.Context) (_node *Provider, err 
 	}
 	if _u.mutation.SessionWindowStatusCleared() {
 		_spec.ClearField(provider.FieldSessionWindowStatus, field.TypeString)
+	}
+	if value, ok := _u.mutation.Version(); ok {
+		_spec.SetField(provider.FieldVersion, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedVersion(); ok {
+		_spec.AddField(provider.FieldVersion, field.TypeInt64, value)
 	}
 	if _u.mutation.GroupsCleared() {
 		edge := &sqlgraph.EdgeSpec{

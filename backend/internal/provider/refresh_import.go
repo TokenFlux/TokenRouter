@@ -88,7 +88,7 @@ func (api *OAuthRefreshAPI) RefreshImported(ctx context.Context, value *Record, 
 	if !ok {
 		return fmt.Errorf("%w: conditional credential writer is not configured", ErrRefreshCredentialPersist)
 	}
-	applied, err := writer.UpdateOAuthCredentialsIfUnchanged(ctx, CredentialVersion{ID: attempted.ID, Platform: attempted.Platform, Type: attempted.Type, Status: attempted.Status, ProxyID: attempted.ProxyID, Credentials: attempted.Credentials}, CloneValues(credentials))
+	applied, err := writer.UpdateOAuthCredentialsIfUnchanged(ctx, CredentialVersion{ID: attempted.ID, Version: attempted.Version, Platform: attempted.Platform, Type: attempted.Type, Status: attempted.Status, ProxyID: attempted.ProxyID, Credentials: attempted.Credentials}, CloneValues(credentials))
 	if err != nil {
 		return err
 	}

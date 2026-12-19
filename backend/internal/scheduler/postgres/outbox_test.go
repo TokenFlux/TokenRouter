@@ -2,7 +2,13 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"io"
 	"regexp"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -11,6 +17,25 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
+
+// lockTrackingConnector opens stub driver connections that track open/close
+// counts and optionally fail pg_advisory_unlock queries.
+type lockTrackingConnector struct {
+	unlockErr error
+	opened    atomic.Int64
+	closed    atomic.Int64
+}
+
+type lockTrackingDriver struct{}
+
+type lockTrackingConn struct {
+	connector *lockTrackingConnector
+}
+
+type singleBoolRows struct {
+	val  bool
+	done bool
+}
 
 // Pending-event queries distinguish a missing row from a database failure,
 // and cleanup combines a watermark with an age-limited batch. SQL mocks check
@@ -205,4 +230,101 @@ func TestEnqueueSchedulerOutbox_UngroupedProviderDedupesWithLiteralNilPayload(t 
 
 	require.Equal(t, keyLiteralNil, keyEmptyGroups,
 		"ungrouped-provider provider_changed must share dedup_key with other nil-payload variants")
+}
+
+func (c *lockTrackingConnector) Connect(context.Context) (driver.Conn, error) {
+	c.opened.Add(1)
+	return &lockTrackingConn{connector: c}, nil
+}
+
+func (c *lockTrackingConnector) Driver() driver.Driver { return lockTrackingDriver{} }
+
+func (lockTrackingDriver) Open(string) (driver.Conn, error) { return nil, errors.New("unused") }
+
+func (c *lockTrackingConn) Prepare(string) (driver.Stmt, error) { return nil, errors.New("unused") }
+func (c *lockTrackingConn) Begin() (driver.Tx, error)           { return nil, errors.New("unused") }
+func (c *lockTrackingConn) Close() error {
+	c.connector.closed.Add(1)
+	return nil
+}
+
+func (c *lockTrackingConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
+	if strings.Contains(query, "pg_try_advisory_lock") {
+		return &singleBoolRows{val: true}, nil
+	}
+	return nil, errors.New("unexpected query: " + query)
+}
+
+func (c *lockTrackingConn) ExecContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
+	if strings.Contains(query, "pg_advisory_unlock") {
+		if c.connector.unlockErr != nil {
+			return nil, c.connector.unlockErr
+		}
+		return driver.RowsAffected(1), nil
+	}
+	return nil, errors.New("unexpected exec: " + query)
+}
+
+func (r *singleBoolRows) Columns() []string { return []string{"ok"} }
+func (r *singleBoolRows) Close() error      { return nil }
+func (r *singleBoolRows) Next(dest []driver.Value) error {
+	if r.done {
+		return io.EOF
+	}
+	r.done = true
+	dest[0] = r.val
+	return nil
+}
+
+// TestSchedulerOutboxCleanupLeaseReleaseDiscardsConnOnUnlockFailure verifies
+// that a failed pg_advisory_unlock discards the underlying driver connection
+// instead of returning a potentially lock-holding session to the pool.
+func TestSchedulerOutboxCleanupLeaseReleaseDiscardsConnOnUnlockFailure(t *testing.T) {
+	t.Parallel()
+
+	t.Run("unlock error discards connection", func(t *testing.T) {
+		t.Parallel()
+		connector := &lockTrackingConnector{unlockErr: errors.New("unlock timed out")}
+		db := sql.OpenDB(connector)
+		db.SetMaxIdleConns(2)
+		defer func() { _ = db.Close() }()
+
+		repo := &schedulerOutboxRepository{db: db}
+		lease, acquired, err := repo.TryAcquireCleanupLock(context.Background())
+		require.NoError(t, err)
+		require.True(t, acquired)
+		require.EqualValues(t, 1, connector.opened.Load())
+
+		lease.Release()
+		require.EqualValues(t, 1, connector.closed.Load(), "failed unlock must close and discard the underlying connection")
+
+		// A second acquire must open a brand-new connection rather than reusing the discarded one.
+		lease2, acquired2, err := repo.TryAcquireCleanupLock(context.Background())
+		require.NoError(t, err)
+		require.True(t, acquired2)
+		require.EqualValues(t, 2, connector.opened.Load())
+		connector.unlockErr = nil
+		lease2.Release()
+	})
+
+	t.Run("unlock success returns connection to pool", func(t *testing.T) {
+		t.Parallel()
+		connector := &lockTrackingConnector{}
+		db := sql.OpenDB(connector)
+		db.SetMaxIdleConns(2)
+		defer func() { _ = db.Close() }()
+
+		repo := &schedulerOutboxRepository{db: db}
+		lease, acquired, err := repo.TryAcquireCleanupLock(context.Background())
+		require.NoError(t, err)
+		require.True(t, acquired)
+		lease.Release()
+		require.EqualValues(t, 0, connector.closed.Load(), "successful unlock must return the connection to the idle pool")
+
+		lease2, acquired2, err := repo.TryAcquireCleanupLock(context.Background())
+		require.NoError(t, err)
+		require.True(t, acquired2)
+		require.EqualValues(t, 1, connector.opened.Load(), "subsequent acquire should reuse the unlocked pooled connection")
+		lease2.Release()
+	})
 }

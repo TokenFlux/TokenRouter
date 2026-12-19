@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 
+	dbent "github.com/TokenFlux/TokenRouter/ent"
+	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
@@ -50,9 +52,9 @@ func (r *ProviderStore) ApplyManagedRecoveryStep(ctx context.Context, step provi
 			return false, nil
 		}
 		args = append(args, provider.StatusActive, r.options.Now())
-		set = fmt.Sprintf("status=$%d,error_message='',updated_at=$%d", len(args)-1, len(args))
+		set = fmt.Sprintf("status=$%d,error_message='',version=version+1,updated_at=$%d", len(args)-1, len(args))
 	case provider.ManagedRecoveryRateLimit:
-		set = "rate_limited_at=NULL,rate_limit_reset_at=NULL,overload_until=NULL,updated_at=NOW()"
+		set = "rate_limited_at=NULL,rate_limit_reset_at=NULL,overload_until=NULL,version=version+1,updated_at=NOW()"
 	case provider.ManagedRecoveryQuotaScopes, provider.ManagedRecoveryModelLimits:
 		key := "antigravity_quota_scopes"
 		if step == provider.ManagedRecoveryModelLimits {
@@ -68,33 +70,15 @@ func (r *ProviderStore) ApplyManagedRecoveryStep(ctx context.Context, step provi
 		}
 		args = append(args, payload)
 		where += fmt.Sprintf(" AND extra -> '%s' IS NOT DISTINCT FROM $%d::jsonb", key, len(args))
-		set = fmt.Sprintf("extra=COALESCE(extra,'{}'::jsonb)-'%s',updated_at=NOW()", key)
+		set = fmt.Sprintf("extra=COALESCE(extra,'{}'::jsonb)-'%s',version=version+1,updated_at=NOW()", key)
 	case provider.ManagedRecoveryTemporary:
 		args = append(args, v.Until, v.Reason)
 		where += fmt.Sprintf(" AND temp_unschedulable_until IS NOT DISTINCT FROM $%d AND COALESCE(temp_unschedulable_reason,'')=$%d", len(args)-1, len(args))
-		set = "temp_unschedulable_until=NULL,temp_unschedulable_reason=NULL,updated_at=NOW()"
+		set = "temp_unschedulable_until=NULL,temp_unschedulable_reason=NULL,version=version+1,updated_at=NOW()"
 	default:
 		return false, fmt.Errorf("unknown managed recovery step: %d", step)
 	}
-	// Each statement compares the identity and this step's observed state; the core
-	// advances that observation only after this independently applied cleanup succeeds.
-	result, err := r.sql.ExecContext(ctx, "UPDATE providers SET "+set+" WHERE id=$1 AND deleted_at IS NULL AND COALESCE(error_message,'')=$2 AND "+where, args...)
-	if err != nil {
-		return false, err
-	}
-	rows, err := result.RowsAffected()
-	if err != nil || rows == 0 {
-		return false, err
-	}
-	// Observe event errors without returning them as step errors; transaction owners
-	// still account for database failures before accepting these updates as committed.
-	if err := r.enqueue(ctx, r.sql, ProviderChanged, &v.ID, nil, nil); err != nil {
-		r.observe("[SchedulerOutbox] enqueue managed recovery failed: provider=%d step=%d err=%v", v.ID, step, err)
-	}
-	// Quota-scope cleanup relies on the event path, matching the dedicated scope
-	// writer; other cleanup steps also synchronize the current provider snapshot here.
-	if step != provider.ManagedRecoveryQuotaScopes {
-		r.afterChange(ctx, v.ID)
-	}
-	return true, nil
+	return r.runStateUpdateWithOutbox(ctx, v.ID, stateSyncAfterCommit, func(txCtx context.Context, _ *dbent.Client, exec postgresinfra.Executor) (bool, error) {
+		return execAffectsRow(txCtx, exec, "UPDATE providers SET "+set+" WHERE id=$1 AND deleted_at IS NULL AND COALESCE(error_message,'')=$2 AND "+where, args...)
+	})
 }

@@ -57,12 +57,15 @@ func TestRefreshCooldownDatabaseIdentity(t *testing.T) {
 			var eventsBefore int
 			require.NoError(t, integrationDB.QueryRow("SELECT COUNT(*) FROM scheduler_outbox WHERE provider_id=$1", row.ID).Scan(&eventsBefore))
 			applied, err := store.ClearRefreshCooldownIfUnchanged(ctx, provider.ObserveRefreshCooldown(observed))
-			if change == "cancelled" {
+			switch change {
+			case "cancelled":
 				require.ErrorIs(t, err, context.Canceled)
-			} else {
+			case "outbox_failure":
+				require.Error(t, err)
+			default:
 				require.NoError(t, err)
 			}
-			want := change == "none" || change == "name" || change == "outbox_failure"
+			want := change == "none" || change == "name"
 			require.Equal(t, want, applied)
 			after, err := client.Provider.Get(context.Background(), row.ID)
 			require.NoError(t, err)

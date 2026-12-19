@@ -98,6 +98,7 @@ func GrokCredentialMutationSnapshot(provider *Record) CredentialMutationSnapshot
 		RefreshToken: strings.TrimSpace(provider.GetGrokRefreshToken()),
 
 		TokenVersion: provider.GetCredentialAsInt64("_token_version"),
+		Version:      provider.Version,
 	}
 	if provider.ProxyID != nil {
 		proxyID := *provider.ProxyID

@@ -87,6 +87,7 @@ func (r *ProviderStore) updateProvider(ctx context.Context, provider *acctcore.R
 		}
 	}
 
+	provider.Version = updated.Version
 	provider.UpdatedAt = updated.UpdatedAt
 	// Context transaction owners publish after completion. The remaining branch also
 	// includes transaction-bound stores without that context, whose callers
@@ -146,7 +147,8 @@ func (r *ProviderStore) updateLockedProvider(ctx context.Context, client *dbent.
 		SetStatus(provider.Status).
 		SetErrorMessage(provider.ErrorMessage).
 		SetSchedulable(schedulable).
-		SetAutoPauseOnExpired(provider.AutoPauseOnExpired)
+		SetAutoPauseOnExpired(provider.AutoPauseOnExpired).
+		AddVersion(1)
 
 	if provider.RateMultiplier != nil {
 		builder.SetRateMultiplier(*provider.RateMultiplier)
@@ -384,6 +386,7 @@ func (r *ProviderStore) UpdateCredentials(ctx context.Context, id int64, credent
 						- 'cache_ttl_override_target'
 				END
 			END,
+			version = version + 1,
 			updated_at = NOW()
 		WHERE id = $2 AND deleted_at IS NULL
 	`, string(payload), id)

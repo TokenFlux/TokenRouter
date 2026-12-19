@@ -206,6 +206,12 @@ func (Provider) Fields() []ent.Field {
 			Optional().
 			Nillable().
 			MaxLen(20),
+
+		// version increments monotonically on conditional provider configuration
+		// and state updates (excluding activity-only timestamp writes) to fence
+		// stale concurrent mutations.
+		field.Int64("version").
+			Default(1),
 	}
 }
 

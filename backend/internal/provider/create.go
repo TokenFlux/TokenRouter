@@ -3,17 +3,15 @@ package provider
 import (
 	"context"
 	"maps"
-
-	"github.com/TokenFlux/TokenRouter/internal/egress"
 )
 
 // create.go validates and persists new providers, binds their groups, and
 // registers OAuth privacy setup.
-// Provider creation validates configuration before saving a record, then binds
-// requested groups after the record has its database ID. These are separate
-// storage operations: a membership failure returns an error while the
-// successfully created provider can remain available for inspection. Platform
-// credential hooks run before that first write.
+// Provider creation validates configuration before saving a record and binding
+// requested groups. When storage implements DuplicateStore, record creation,
+// initial memberships, and the scheduler outbox row commit in one transaction;
+// plain compatibility stores fall back to sequential Create and BindGroups.
+// Platform credential hooks run before that write.
 //
 // OpenAI and Antigravity OAuth creation also registers privacy work through the
 // application's background task tracker. That task receives a record copy so
@@ -27,45 +25,35 @@ import (
 // copy, while credential normalization can modify or replace input.Credentials
 // before storage is called.
 //
-// Record creation and group binding are separate storage calls. A binding error
-// prevents postcreation privacy scheduling and can leave the created record
-// saved; transaction completion belongs to the supplied store. Successful
-// OpenAI or Antigravity OAuth creation submits a copied record to the required
-// background callback after those calls return.
+// When groupIDs is nonempty and the store implements DuplicateStore, record
+// creation and group binding execute in a single transaction via
+// CreateWithProviderGroups; otherwise Create and BindGroups run sequentially.
+// Successful OpenAI or Antigravity OAuth creation submits a copied record to
+// the required background callback after those calls return.
 func (s *Admin) CreateProvider(ctx context.Context, input *CreateProviderInput) (*Record, error) {
 	providerExtra := maps.Clone(input.Extra)
-	DiscardDeprecatedProviderExtra(providerExtra)
-	if err := NormalizeUpstreamUsageExtra(providerExtra); err != nil {
-		return nil, err
-	}
-	providerExtra, err := NormalizeGrokMediaEligibilityExtra(input.Platform, providerExtra)
+	prepared, err := prepareProviderWrite(providerWriteInput{
+		mode:         providerWriteCreate,
+		platform:     input.Platform,
+		credentials:  input.Credentials,
+		extra:        providerExtra,
+		loadLocation: s.options.Creation.LoadLocation,
+	})
 	if err != nil {
 		return nil, err
 	}
-	if err := ValidateUpstreamRequestIDHeaderExtra(providerExtra); err != nil {
-		return nil, err
-	}
-	if err := NormalizeClaudeCodeClientRestrictionExtra(providerExtra); err != nil {
+	input.Credentials = prepared.credentials
+	providerExtra, err = NormalizeGrokMediaEligibilityExtra(input.Platform, prepared.extra)
+	if err != nil {
 		return nil, err
 	}
 
 	groupIDs := input.GroupIDs
-
-	// Normalize submitted header spellings before platform validation so case
-	// variants cannot create distinct stored override keys for the same
-	// upstream header.
-	if err := egress.NormalizeHeaderOverrideCredentials(input.Credentials); err != nil {
-		return nil, err
+	if len(groupIDs) > 0 && s.options.Groups != nil {
+		if err := s.ValidateGroupIDs(ctx, groupIDs); err != nil {
+			return nil, err
+		}
 	}
-	// Validate and canonicalize effort-scoped model overrides before storing
-	// credentials so unknown effort labels or malformed wildcards fail fast.
-	if err := NormalizeEffortModelMappingCredentials(input.Credentials); err != nil {
-		return nil, err
-	}
-	// Strip exchange-only passwords and SSO values before storing OAuth
-	// credentials, preventing temporary login material from surviving alongside
-	// the resulting tokens.
-	input.Credentials = SanitizeStoredCredentials(input.Platform, input.Credentials)
 
 	provider, err := BuildProviderForCreate(input, providerExtra, s.options.Creation)
 	if err != nil {
@@ -80,17 +68,12 @@ func (s *Admin) CreateProvider(ctx context.Context, input *CreateProviderInput) 
 	if err := s.options.Credentials.Validate(ctx, provider); err != nil {
 		return nil, err
 	}
-	if err := s.providerRepo.Create(ctx, provider); err != nil {
-		return nil, err
-	}
-
-	// Membership writes use the assigned provider ID after creation returns.
-	// A binding error stops this method, leaving any completed creation governed
-	// by the supplied store's transaction ownership.
 	if len(groupIDs) > 0 {
-		if err := s.providerRepo.BindGroups(ctx, provider.ID, groupIDs); err != nil {
+		if err := createProviderWithGroups(ctx, s.providerRepo, provider, groupIDs); err != nil {
 			return nil, err
 		}
+	} else if err := s.providerRepo.Create(ctx, provider); err != nil {
+		return nil, err
 	}
 
 	// Privacy writes may run after the HTTP response. Copy supported mutable record
@@ -135,4 +118,21 @@ func (s *Admin) attachProxyForValidation(ctx context.Context, value *Record) {
 	if proxy, err := s.options.Proxies.GetByID(ctx, *value.ProxyID); err == nil && proxy != nil {
 		value.Proxy = proxy
 	}
+}
+
+// createProviderWithGroups persists a new provider and its initial group
+// memberships in one transaction when store implements DuplicateStore, falling
+// back to sequential Create and BindGroups for compatibility test stores.
+func createProviderWithGroups(ctx context.Context, store AdminStore, value *Record, groupIDs []int64) error {
+	if creator, ok := store.(DuplicateStore); ok {
+		memberships := make([]GroupMembership, len(groupIDs))
+		for i, groupID := range groupIDs {
+			memberships[i] = GroupMembership{GroupID: groupID}
+		}
+		return creator.CreateWithProviderGroups(ctx, value, memberships)
+	}
+	if err := store.Create(ctx, value); err != nil {
+		return err
+	}
+	return store.BindGroups(ctx, value.ID, groupIDs)
 }

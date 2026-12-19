@@ -382,10 +382,12 @@ func (s RefreshAttempts) Run(
 					}
 				}
 			} else if persistentlyBlocked {
-				// Matched permanent persistence authorizes
-				// request-flag cleanup and runtime
-				// publication; conflicts and write failures
-				// cannot install this credential block.
+				// Matched permanent persistence incremented providers.version and
+				// authorizes request-flag cleanup and runtime publication; conflicts
+				// and write failures cannot install this credential block.
+				if !isGrokOAuth && failureProvider != nil && failureProvider.Version > 0 {
+					failureProvider.Version++
+				}
 				s.ClearRefreshRequest(ctx, failureProvider, "non_retryable")
 				publishFailure(time.Time{}, "token_refresh_non_retryable")
 			}

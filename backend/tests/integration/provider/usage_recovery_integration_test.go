@@ -60,14 +60,17 @@ func TestUsageRecoveryDatabaseIdentity(t *testing.T) {
 			var outboxBefore int
 			require.NoError(t, integrationDB.QueryRow("SELECT COUNT(*) FROM scheduler_outbox WHERE provider_id=$1", row.ID).Scan(&outboxBefore))
 			applied, err := provider.RecoverUsageProviderError(ctx, observed, store)
-			if change == "cancelled" {
+			switch change {
+			case "cancelled":
 				require.ErrorIs(t, err, context.Canceled)
-			} else {
+			case "outbox_failure":
+				require.Error(t, err)
+			default:
 				require.NoError(t, err)
 			}
 			current, readErr := client.Provider.Get(context.Background(), row.ID)
 			require.NoError(t, readErr)
-			want := change == "none" || change == "name" || change == "outbox_failure"
+			want := change == "none" || change == "name"
 			require.Equal(t, want, applied)
 			require.False(t, current.Schedulable, "恢复错误不等同于显式重新启用调度")
 			var outboxAfter int

@@ -131,12 +131,12 @@ func TestRefreshFailureLongerCooldownAndOutboxFailure(t *testing.T) {
 	require.Equal(t, before.UpdatedAt, current.UpdatedAt)
 	store.SetEvents(failConfigurationOutbox{})
 	matched, err = store.ApplyOAuthRefreshFailure(ctx, version, provider.RefreshFailure{Kind: provider.RefreshFailurePermanent, Message: "fixture auth rejected"})
-	require.NoError(t, err)
-	require.True(t, matched)
+	require.Error(t, err)
+	require.False(t, matched)
 	current, err = client.Provider.Get(ctx, row.ID)
 	require.NoError(t, err)
-	require.Equal(t, provider.StatusError, current.Status)
-	require.False(t, current.Schedulable)
+	require.Equal(t, provider.StatusActive, current.Status)
+	require.True(t, current.Schedulable)
 }
 
 // TestAntigravityRefreshRequestClearCAS observes credentials before clearing

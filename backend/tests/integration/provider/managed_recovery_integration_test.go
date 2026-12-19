@@ -63,9 +63,6 @@ func TestManagedRecoveryIndependentCommitsAndIdentity(t *testing.T) {
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, client.Provider.DeleteOneID(row.ID).Exec(context.Background())) })
 				store := newProviderStoreContract(client, integrationDB, nil)
-				if scenario == "outbox_failure" {
-					store.SetEvents(failConfigurationOutbox{})
-				}
 				observed, err := store.GetByID(ctx, row.ID)
 				require.NoError(t, err)
 				var before int
@@ -98,6 +95,8 @@ func TestManagedRecoveryIndependentCommitsAndIdentity(t *testing.T) {
 						}
 					case "write_failure":
 						return errors.New("fixture step failed")
+					case "outbox_failure":
+						store.SetEvents(failConfigurationOutbox{})
 					case "cancel":
 						cancel()
 					case "unchanged":
@@ -106,12 +105,12 @@ func TestManagedRecoveryIndependentCommitsAndIdentity(t *testing.T) {
 					return nil
 				}}
 				_, applied, err := provider.NewAdmin(writer, provider.AdminOptions{}).ClearManagedRefreshError(operation, observed)
-				if scenario == "write_failure" || scenario == "cancel" {
+				if scenario == "write_failure" || scenario == "outbox_failure" || scenario == "cancel" {
 					require.Error(t, err)
 				} else {
 					require.NoError(t, err)
 				}
-				success := scenario == "unchanged" || scenario == "outbox_failure"
+				success := scenario == "unchanged"
 				require.Equal(t, success, applied)
 				current, err := store.GetByID(ctx, row.ID)
 				require.NoError(t, err)
@@ -128,9 +127,6 @@ func TestManagedRecoveryIndependentCommitsAndIdentity(t *testing.T) {
 				if expectedEvents > 0 {
 					expectedEvents = 1
 				}
-				if scenario == "outbox_failure" {
-					expectedEvents = 0
-				}
 				require.Equal(t, before+expectedEvents, after)
 				if success {
 					require.Equal(t, provider.StatusActive, current.Status)
@@ -146,7 +142,7 @@ func TestManagedRecoveryIndependentCommitsAndIdentity(t *testing.T) {
 					require.Equal(t, "administrator", current.GetCredential("access_token"))
 				} else if scenario == "error" {
 					require.Equal(t, "administrator error", current.ErrorMessage)
-				} else if scenario == "write_failure" || scenario == "cancel" {
+				} else if scenario == "write_failure" || scenario == "outbox_failure" || scenario == "cancel" {
 					// The configured executor autocommits each earlier step; inspect
 					// error and rate-limit state to locate where the injected failure stopped recovery.
 					if step > provider.ManagedRecoveryError {

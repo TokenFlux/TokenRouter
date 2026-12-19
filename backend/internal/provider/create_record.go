@@ -48,17 +48,21 @@ type CreationOptions struct {
 // load factors use integer input and remain unset when nonpositive. No persistence
 // occurs in this constructor.
 func BuildProviderForCreate(input *CreateProviderInput, providerExtra map[string]any, options CreationOptions) (*Record, error) {
-	// Discard deprecated configuration before interpreting usage settings, then
-	// remove system-managed monitor and session observations so creation starts
-	// without imported runtime state.
-	DiscardDeprecatedProviderExtra(providerExtra)
-	if err := NormalizeUpstreamUsageExtra(providerExtra); err != nil {
+	// Run the shared write pipeline so direct creation and duplication both
+	// discard deprecated/managed Extra keys, validate headers and quota rules,
+	// and sanitize credentials before building the prospective record.
+	prepared, err := prepareProviderWrite(providerWriteInput{
+		mode:         providerWriteCreate,
+		platform:     input.Platform,
+		credentials:  input.Credentials,
+		extra:        providerExtra,
+		loadLocation: options.LoadLocation,
+	})
+	if err != nil {
 		return nil, err
 	}
-	delete(providerExtra, OllamaCloudUsageSessionExtraKey)
-	delete(providerExtra, OllamaCloudUsageAutoRefreshExtraKey)
-	delete(providerExtra, OllamaCloudUsageSnapshotExtraKey)
-	delete(providerExtra, UsageMonitorSnapshotExtraKey)
+	input.Credentials = prepared.credentials
+	providerExtra = prepared.extra
 	// Fingerprint preparation strips caller-supplied seeds and creates a seed only
 	// for modes requiring one, so its value comes from the creation factory rather
 	// than an imported seed entry.

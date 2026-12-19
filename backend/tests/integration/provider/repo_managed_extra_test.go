@@ -40,9 +40,12 @@ func TestUpdateUsageMonitorSnapshotCASWritesSnapshotAndOutboxAtomically(t *testi
 
 	expectedUpdatedAt := time.Date(2026, 8, 23, 2, 0, 0, 0, time.UTC)
 	mock.ExpectBegin()
-	mock.ExpectExec(`(?s)WITH updated AS \(.*updated_at = \$5.*INSERT INTO scheduler_outbox`).
-		WithArgs("", providercore.UsageMonitorSnapshotExtraKey, sqlmock.AnyArg(), int64(27), expectedUpdatedAt, scheduler.SchedulerOutboxEventProviderChanged).
+	mock.ExpectExec(`(?s)UPDATE providers.*version = version \+ 1.*updated_at = \$5`).
+		WithArgs("", providercore.UsageMonitorSnapshotExtraKey, sqlmock.AnyArg(), int64(27), expectedUpdatedAt).
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO scheduler_outbox (event_type, provider_id, group_id, payload, dedup_key)")).
+		WithArgs(scheduler.SchedulerOutboxEventProviderChanged, int64(27), nil, nil, sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectCommit()
 
 	repo := newProviderStoreContract(client, db, nil)
@@ -69,10 +72,10 @@ func TestUpdateUsageMonitorSnapshotCASRejectsStaleUpdatedAt(t *testing.T) {
 
 	expectedUpdatedAt := time.Date(2026, 8, 23, 2, 0, 0, 0, time.UTC)
 	mock.ExpectBegin()
-	mock.ExpectExec(`(?s)WITH updated AS \(.*updated_at = \$5.*INSERT INTO scheduler_outbox`).
-		WithArgs("", providercore.UsageMonitorSnapshotExtraKey, sqlmock.AnyArg(), int64(27), expectedUpdatedAt, scheduler.SchedulerOutboxEventProviderChanged).
+	mock.ExpectExec(`(?s)UPDATE providers.*version = version \+ 1.*updated_at = \$5`).
+		WithArgs("", providercore.UsageMonitorSnapshotExtraKey, sqlmock.AnyArg(), int64(27), expectedUpdatedAt).
 		WillReturnResult(sqlmock.NewResult(0, 0))
-	mock.ExpectRollback()
+	mock.ExpectCommit()
 
 	repo := newProviderStoreContract(client, db, nil)
 	written, err := repo.UpdateUsageMonitorSnapshotCAS(context.Background(), 27, expectedUpdatedAt, &providercore.UsageMonitorSnapshot{

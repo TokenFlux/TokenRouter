@@ -14,8 +14,8 @@
 //     merge declared configuration and JSONB patches.
 //   - credential_refresh.go, grok_credentials.go, and refresh_*.go compare
 //     refresh identities before writing credentials or health.
-//   - provider_states.go, managed_recovery.go, and usage_*.go maintain activity,
-//     windows, and conditional recovery.
+//   - provider_states.go, provider_state_tx.go, managed_recovery.go, and usage_*.go maintain activity,
+//     windows, transactional outbox writes, and conditional recovery.
 //   - ollama_usage.go and usage_monitor_decision.go persist platform observations
 //     and monitor decisions.
 //   - events.go and ops_projection.go connect storage changes to scheduling

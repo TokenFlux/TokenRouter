@@ -76,7 +76,8 @@ func TestProviderRepository_GrokCredentialConditionalMutationsAreEligibleAndAtom
 		require.False(t, updated)
 		require.Len(t, exec.execQueries, 1)
 		normalized := normalizeSQLWhitespace(exec.execQueries[0])
-		require.Contains(t, normalized, "WITH updated AS ( UPDATE providers AS a")
+		require.Contains(t, normalized, "UPDATE providers AS a")
+		require.Contains(t, normalized, "version = a.version + 1")
 		require.Contains(t, normalized, "a.schedulable IS TRUE")
 		require.Contains(t, normalized, "a.temp_unschedulable_until IS NULL OR a.temp_unschedulable_until <= NOW()")
 		require.Contains(t, normalized, "a.rate_limit_reset_at IS NULL OR a.rate_limit_reset_at <= NOW()")
@@ -84,12 +85,10 @@ func TestProviderRepository_GrokCredentialConditionalMutationsAreEligibleAndAtom
 		require.Contains(t, normalized, "a.credentials = $7::jsonb")
 		require.Contains(t, normalized, "a.proxy_id IS NOT DISTINCT FROM $8")
 		require.Contains(t, normalized, "NOT EXISTS ( SELECT 1 FROM proxies p")
-		require.Contains(t, normalized, "INSERT INTO scheduler_outbox")
-		require.Len(t, exec.execArgs[0], 10)
+		require.Len(t, exec.execArgs[0], 9)
 		require.Equal(t, snapshot.CredentialsJSON, exec.execArgs[0][6])
 		require.Equal(t, &proxyID, exec.execArgs[0][7])
 		require.Equal(t, string(failover.GrokCredentialReasonProxyInvalid), exec.execArgs[0][8])
-		require.Equal(t, scheduler.SchedulerOutboxEventProviderChanged, exec.execArgs[0][9])
 	})
 
 	t.Run("transient", func(t *testing.T) {
@@ -104,25 +103,24 @@ func TestProviderRepository_GrokCredentialConditionalMutationsAreEligibleAndAtom
 		require.False(t, updated)
 		require.Len(t, exec.execQueries, 1)
 		normalized := normalizeSQLWhitespace(exec.execQueries[0])
-		require.Contains(t, normalized, "WITH updated AS ( UPDATE providers AS a")
+		require.Contains(t, normalized, "UPDATE providers AS a")
+		require.Contains(t, normalized, "version = a.version + 1")
 		require.Contains(t, normalized, "a.schedulable IS TRUE")
 		require.Contains(t, normalized, "a.temp_unschedulable_until IS NULL OR a.temp_unschedulable_until <= NOW()")
 		require.Contains(t, normalized, "a.rate_limit_reset_at IS NULL OR a.rate_limit_reset_at <= NOW()")
 		require.Contains(t, normalized, "a.overload_until IS NULL OR a.overload_until <= NOW()")
 		require.Contains(t, normalized, "a.credentials = $7::jsonb")
 		require.Contains(t, normalized, "a.proxy_id IS NOT DISTINCT FROM $8")
-		require.Contains(t, normalized, "INSERT INTO scheduler_outbox")
-		require.Len(t, exec.execArgs[0], 9)
+		require.Len(t, exec.execArgs[0], 8)
 		require.Equal(t, snapshot.CredentialsJSON, exec.execArgs[0][6])
 		require.Equal(t, &proxyID, exec.execArgs[0][7])
-		require.Equal(t, scheduler.SchedulerOutboxEventProviderChanged, exec.execArgs[0][8])
 	})
 }
 
 // TestProviderRepository_GrokCredentialCommitCarriesOutboxAcrossCallerCancellation
-// cancels the context inside the recorder's success callback before ExecContext
-// returns its configured result. Each path reports applied and includes the
-// event insert in the same recorded statement.
+// verifies that each conditional Grok mutation writes the update and its
+// deduplicated outbox event in one transaction, and rolls back when caller
+// cancellation aborts the outbox insert so neither row is orphaned.
 func TestProviderRepository_GrokCredentialCommitCarriesOutboxAcrossCallerCancellation(t *testing.T) {
 	snapshot := provider.CredentialMutationSnapshot{CredentialsJSON: `{"access_token":"access","refresh_token":"refresh"}`}
 	tests := []struct {
@@ -146,20 +144,23 @@ func TestProviderRepository_GrokCredentialCommitCarriesOutboxAcrossCallerCancell
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.Background())
-			// Cancel within the successful recorder callback before ExecContext returns;
-			// this places caller cancellation before the mutation consumes the configured
-			// result, while its SQL text still contains the combined event write.
-			exec := &recordingSQLExecutor{result: rowsAffectedResult(1), afterExec: cancel}
-			repo := newProviderStoreContract(nil, exec, nil)
-
-			updated, err := tt.mutate(ctx, repo)
-
+			db, mock, err := sqlmock.New()
 			require.NoError(t, err)
-			require.True(t, updated)
-			require.ErrorIs(t, ctx.Err(), context.Canceled)
-			require.Len(t, exec.execQueries, 1, "state update and scheduler outbox must share one atomic SQL statement")
-			require.Contains(t, normalizeSQLWhitespace(exec.execQueries[0]), "INSERT INTO scheduler_outbox")
+			t.Cleanup(func() { _ = db.Close() })
+
+			mock.ExpectBegin()
+			mock.ExpectExec(`(?s)UPDATE providers AS a.*version = a\.version \+ 1`).
+				WillReturnResult(sqlmock.NewResult(0, 1))
+			mock.ExpectExec(`(?s)INSERT INTO scheduler_outbox \(event_type, provider_id, group_id, payload, dedup_key\)`).
+				WithArgs(scheduler.SchedulerOutboxEventProviderChanged, int64(42), nil, nil, sqlmock.AnyArg()).
+				WillReturnError(context.Canceled)
+			mock.ExpectRollback()
+
+			repo := newProviderStoreContract(nil, db, nil)
+			updated, err := tt.mutate(context.Background(), repo)
+			require.ErrorIs(t, err, context.Canceled)
+			require.False(t, updated)
+			require.NoError(t, mock.ExpectationsWereMet())
 		})
 	}
 }
@@ -181,11 +182,10 @@ func TestProviderRepository_SetGrokOAuthErrorIfCredentialsUnchanged_RequiresActi
 
 	require.NoError(t, err)
 	require.False(t, applied)
-	require.Len(t, exec.execQueries, 1, "the provider mutation and conditional outbox insert must be one statement")
+	require.Len(t, exec.execQueries, 1, "zero-row provider mutation must skip the outbox insert")
 	normalized := normalizeSQLWhitespace(exec.execQueries[0])
-	require.Contains(t, normalized, "WITH updated AS")
-	require.Contains(t, normalized, "INSERT INTO scheduler_outbox")
-	require.Contains(t, normalized, "FROM updated")
+	require.Contains(t, normalized, "UPDATE providers AS a")
+	require.Contains(t, normalized, "version = a.version + 1")
 	require.Contains(t, normalized, "platform = $4")
 	require.Contains(t, normalized, "type = $5")
 	require.Contains(t, normalized, "status = $6")
@@ -213,11 +213,13 @@ func TestProviderRepository_SetGrokOAuthErrorIfCredentialsUnchanged_AppliedWrite
 
 	require.NoError(t, err)
 	require.True(t, applied)
-	require.Len(t, exec.execQueries, 1)
-	normalized := normalizeSQLWhitespace(exec.execQueries[0])
-	require.Contains(t, normalized, "WITH updated AS")
-	require.Contains(t, normalized, "INSERT INTO scheduler_outbox")
-	require.Contains(t, normalized, "SELECT $8, updated.id, NULL, NULL FROM updated")
+	require.Len(t, exec.execQueries, 2)
+	normalizedUpdate := normalizeSQLWhitespace(exec.execQueries[0])
+	normalizedOutbox := normalizeSQLWhitespace(exec.execQueries[1])
+	require.Contains(t, normalizedUpdate, "UPDATE providers AS a")
+	require.Contains(t, normalizedUpdate, "version = a.version + 1")
+	require.Contains(t, normalizedOutbox, "INSERT INTO scheduler_outbox (event_type, provider_id, group_id, payload, dedup_key)")
+	require.Contains(t, normalizedOutbox, "ON CONFLICT (dedup_key)")
 }
 
 // TestProviderRepository_SetGrokOAuthRefreshErrorIfCredentialsUnchanged_UsesAttemptCredentialsAndProxy
@@ -246,8 +248,8 @@ func TestProviderRepository_SetGrokOAuthRefreshErrorIfCredentialsUnchanged_UsesA
 	require.NotContains(t, normalized, "credentials->>'refresh_token'",
 		"background invalid_grant CAS must accept the attempted refresh token; only reconciliation requires it missing")
 	require.Equal(t, &proxyID, exec.execArgs[0][7])
-	require.Contains(t, normalized, "INSERT INTO scheduler_outbox")
-	require.Len(t, exec.execArgs[0], 9)
+	require.Contains(t, normalized, "version = a.version + 1")
+	require.Len(t, exec.execArgs[0], 8)
 }
 
 // TestProviderRepository_SetGrokOAuthRefreshTempUnschedulableIfCredentialsUnchanged_UsesAttemptCredentialsAndProxy
@@ -275,9 +277,9 @@ func TestProviderRepository_SetGrokOAuthRefreshTempUnschedulableIfCredentialsUnc
 	require.Contains(t, normalized, "credentials = $7::jsonb")
 	require.Contains(t, normalized, "proxy_id IS NOT DISTINCT FROM $8")
 	require.Contains(t, normalized, "a.temp_unschedulable_until IS NULL OR a.temp_unschedulable_until < $1")
-	require.Len(t, exec.execArgs[0], 9)
+	require.Contains(t, normalized, "version = a.version + 1")
+	require.Len(t, exec.execArgs[0], 8)
 	require.Equal(t, &proxyID, exec.execArgs[0][7])
-	require.Contains(t, normalized, "INSERT INTO scheduler_outbox")
 }
 
 // TestProviderRepository_UpdateGrokOAuthCredentialsIfUnchanged_UsesExactAttemptStateAndAtomicOutbox
@@ -299,14 +301,16 @@ func TestProviderRepository_UpdateGrokOAuthCredentialsIfUnchanged_UsesExactAttem
 
 	require.NoError(t, err)
 	require.True(t, applied)
-	require.Len(t, exec.execQueries, 1)
-	normalized := normalizeSQLWhitespace(exec.execQueries[0])
-	require.Contains(t, normalized, "WITH updated AS")
-	require.Contains(t, normalized, "credentials = $1::jsonb")
-	require.Contains(t, normalized, "credentials = $5::jsonb")
-	require.Contains(t, normalized, "proxy_id IS NOT DISTINCT FROM $6")
-	require.Contains(t, normalized, "INSERT INTO scheduler_outbox")
-	require.Len(t, exec.execArgs[0], 7)
+	require.Len(t, exec.execQueries, 2)
+	normalizedUpdate := normalizeSQLWhitespace(exec.execQueries[0])
+	normalizedOutbox := normalizeSQLWhitespace(exec.execQueries[1])
+	require.Contains(t, normalizedUpdate, "UPDATE providers AS a")
+	require.Contains(t, normalizedUpdate, "version = a.version + 1")
+	require.Contains(t, normalizedUpdate, "credentials = $1::jsonb")
+	require.Contains(t, normalizedUpdate, "credentials = $5::jsonb")
+	require.Contains(t, normalizedUpdate, "proxy_id IS NOT DISTINCT FROM $6")
+	require.Contains(t, normalizedOutbox, "INSERT INTO scheduler_outbox (event_type, provider_id, group_id, payload, dedup_key)")
+	require.Len(t, exec.execArgs[0], 6)
 	require.Equal(t, &proxyID, exec.execArgs[0][5])
 }
 

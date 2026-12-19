@@ -96,6 +96,9 @@ func (s *RefreshPostActions) Run(ctx context.Context, provider *Record) {
 		} else if applied {
 			provider.Status = StatusActive
 			provider.ErrorMessage = ""
+			if provider.Version > 0 {
+				provider.Version++
+			}
 			s.Info("token_refresh.cleared_missing_project_id_error", "provider_id", provider.ID)
 			s.ClearBlock(provider.ID)
 		} else {
@@ -112,6 +115,9 @@ func (s *RefreshPostActions) Run(ctx context.Context, provider *Record) {
 		} else if applied {
 			provider.TempUnschedulableUntil = nil
 			provider.TempUnschedulableReason = ""
+			if provider.Version > 0 {
+				provider.Version++
+			}
 			s.Info("token_refresh.cleared_temp_unschedulable", "provider_id", provider.ID)
 			s.ClearBlock(provider.ID)
 		} else {
@@ -245,6 +251,9 @@ func (s *RefreshPostActions) ClearRefreshRequest(ctx context.Context, provider *
 	// storage.
 	if provider.Extra != nil {
 		maps.Copy(provider.Extra, updates)
+	}
+	if provider.Version > 0 {
+		provider.Version++
 	}
 	s.Info("token_refresh.cleared_antigravity_force_refresh",
 		"provider_id", provider.ID,

@@ -30020,6 +30020,8 @@ type ProviderMutation struct {
 	session_window_start        *time.Time
 	session_window_end          *time.Time
 	session_window_status       *string
+	version                     *int64
+	addversion                  *int64
 	clearedFields               map[string]struct{}
 	groups                      map[int64]struct{}
 	removedgroups               map[int64]struct{}
@@ -31486,6 +31488,62 @@ func (m *ProviderMutation) ResetSessionWindowStatus() {
 	delete(m.clearedFields, provider.FieldSessionWindowStatus)
 }
 
+// SetVersion sets the "version" field.
+func (m *ProviderMutation) SetVersion(i int64) {
+	m.version = &i
+	m.addversion = nil
+}
+
+// Version returns the value of the "version" field in the mutation.
+func (m *ProviderMutation) Version() (r int64, exists bool) {
+	v := m.version
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldVersion returns the old "version" field's value of the Provider entity.
+// If the Provider object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ProviderMutation) OldVersion(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldVersion is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldVersion requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldVersion: %w", err)
+	}
+	return oldValue.Version, nil
+}
+
+// AddVersion adds i to the "version" field.
+func (m *ProviderMutation) AddVersion(i int64) {
+	if m.addversion != nil {
+		*m.addversion += i
+	} else {
+		m.addversion = &i
+	}
+}
+
+// AddedVersion returns the value that was added to the "version" field in this mutation.
+func (m *ProviderMutation) AddedVersion() (r int64, exists bool) {
+	v := m.addversion
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetVersion resets all changes to the "version" field.
+func (m *ProviderMutation) ResetVersion() {
+	m.version = nil
+	m.addversion = nil
+}
+
 // AddGroupIDs adds the "groups" edge to the Group entity by ids.
 func (m *ProviderMutation) AddGroupIDs(ids ...int64) {
 	if m.groups == nil {
@@ -31655,7 +31713,7 @@ func (m *ProviderMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *ProviderMutation) Fields() []string {
-	fields := make([]string, 0, 29)
+	fields := make([]string, 0, 30)
 	if m.created_at != nil {
 		fields = append(fields, provider.FieldCreatedAt)
 	}
@@ -31743,6 +31801,9 @@ func (m *ProviderMutation) Fields() []string {
 	if m.session_window_status != nil {
 		fields = append(fields, provider.FieldSessionWindowStatus)
 	}
+	if m.version != nil {
+		fields = append(fields, provider.FieldVersion)
+	}
 	return fields
 }
 
@@ -31809,6 +31870,8 @@ func (m *ProviderMutation) Field(name string) (ent.Value, bool) {
 		return m.SessionWindowEnd()
 	case provider.FieldSessionWindowStatus:
 		return m.SessionWindowStatus()
+	case provider.FieldVersion:
+		return m.Version()
 	}
 	return nil, false
 }
@@ -31876,6 +31939,8 @@ func (m *ProviderMutation) OldField(ctx context.Context, name string) (ent.Value
 		return m.OldSessionWindowEnd(ctx)
 	case provider.FieldSessionWindowStatus:
 		return m.OldSessionWindowStatus(ctx)
+	case provider.FieldVersion:
+		return m.OldVersion(ctx)
 	}
 	return nil, fmt.Errorf("unknown Provider field %s", name)
 }
@@ -32088,6 +32153,13 @@ func (m *ProviderMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetSessionWindowStatus(v)
 		return nil
+	case provider.FieldVersion:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetVersion(v)
+		return nil
 	}
 	return fmt.Errorf("unknown Provider field %s", name)
 }
@@ -32111,6 +32183,9 @@ func (m *ProviderMutation) AddedFields() []string {
 	if m.addrate_multiplier != nil {
 		fields = append(fields, provider.FieldRateMultiplier)
 	}
+	if m.addversion != nil {
+		fields = append(fields, provider.FieldVersion)
+	}
 	return fields
 }
 
@@ -32129,6 +32204,8 @@ func (m *ProviderMutation) AddedField(name string) (ent.Value, bool) {
 		return m.AddedPriority()
 	case provider.FieldRateMultiplier:
 		return m.AddedRateMultiplier()
+	case provider.FieldVersion:
+		return m.AddedVersion()
 	}
 	return nil, false
 }
@@ -32172,6 +32249,13 @@ func (m *ProviderMutation) AddField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.AddRateMultiplier(v)
+		return nil
+	case provider.FieldVersion:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddVersion(v)
 		return nil
 	}
 	return fmt.Errorf("unknown Provider numeric field %s", name)
@@ -32385,6 +32469,9 @@ func (m *ProviderMutation) ResetField(name string) error {
 		return nil
 	case provider.FieldSessionWindowStatus:
 		m.ResetSessionWindowStatus()
+		return nil
+	case provider.FieldVersion:
+		m.ResetVersion()
 		return nil
 	}
 	return fmt.Errorf("unknown Provider field %s", name)

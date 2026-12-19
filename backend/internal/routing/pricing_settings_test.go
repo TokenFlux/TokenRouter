@@ -45,7 +45,7 @@ func TestSharedBillingSettingsCRUDAndCache(t *testing.T) {
 	created, err := svc.Create(ctx, &CreatePricingConfigInput{Name: "shared", GroupIDs: []int64{7, 8}})
 	require.NoError(t, err)
 	require.Equal(t, pricing.DefaultBillingSettings(), created.BillingSettings)
-	require.ElementsMatch(t, []int64{7, 8}, invalidator.groups)
+	require.Empty(t, invalidator.groups)
 	// Apply settings to a configuration with no model cards so the following
 	// reads demonstrate that card matching is independent of shared billing
 	// switches and explicitly supplied free operation prices.
@@ -73,7 +73,7 @@ func TestSharedBillingSettingsCRUDAndCache(t *testing.T) {
 	members := []int64{8, 9}
 	_, err = svc.Update(ctx, created.ID, &UpdatePricingConfigInput{GroupIDs: &members})
 	require.NoError(t, err)
-	require.ElementsMatch(t, []int64{7, 8, 9}, invalidator.groups)
+	require.Empty(t, invalidator.groups)
 	require.Equal(t, pricing.DefaultBillingSettings(), svc.GetEffectiveBillingSettings(ctx, 7))
 	require.False(t, svc.GetEffectiveBillingSettings(ctx, 9).LongContextPricingEnabled)
 	_, err = svc.Update(ctx, created.ID, &UpdatePricingConfigInput{Status: StatusDisabled})

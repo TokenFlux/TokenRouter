@@ -698,6 +698,8 @@ func (s *OAuthUsageService) SyncActiveToPassive(ctx context.Context, observed *R
 			s.options.Warn("sync_active_to_passive_failed", "provider_id", providerID, "error", err)
 		} else if !applied {
 			return
+		} else if version.Version > 0 && SchedulerSyncModeForExtraUpdates(extraUpdates) == SchedulerSyncBucket {
+			version.Version++
 		}
 	}
 

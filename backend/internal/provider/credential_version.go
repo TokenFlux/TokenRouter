@@ -29,6 +29,7 @@ type CredentialMutationSnapshot struct {
 	AccessToken     string `json:"-"` // trimmed captured access token
 	RefreshToken    string `json:"-"` // trimmed captured refresh token
 	TokenVersion    int64  `json:"-"` // captured token version stamp
+	Version         int64  `json:"-"` // captured providers.version row version (0 skips version predicate)
 	// ProxyID holds a detached captured proxy value; nil represents a provider
 	// observed without a selected proxy at credential capture time.
 	ProxyID *int64 `json:"-"`
@@ -41,6 +42,7 @@ type CredentialVersion struct {
 	// row. Conditional credential writers compare all six values before applying
 	// an exchange so a concurrent administrator update takes precedence.
 	ID       int64  // observed provider row
+	Version  int64  // observed providers.version row version (0 skips version predicate)
 	Platform string // observed upstream platform
 	Type     string // observed credential kind
 	Status   string // observed persistent health status
@@ -98,6 +100,7 @@ func ObserveCredentialVersion(value *Record) CredentialVersion {
 	}
 	return CredentialVersion{
 		ID:          value.ID,
+		Version:     value.Version,
 		Platform:    value.Platform,
 		Type:        value.Type,
 		Status:      value.Status,
@@ -122,6 +125,9 @@ func CloneCredentialVersion(value CredentialVersion) CredentialVersion {
 // identity fails comparison.
 func MatchesCredentialVersion(value *Record, expected CredentialVersion) bool {
 	if value == nil || value.ID != expected.ID || value.Status != expected.Status {
+		return false
+	}
+	if expected.Version > 0 && value.Version > 0 && value.Version != expected.Version {
 		return false
 	}
 	identity := RefreshCredentialIdentity(value)

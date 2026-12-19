@@ -1083,6 +1083,7 @@ var (
 		{Name: "session_window_start", Type: field.TypeTime, Nullable: true, SchemaType: map[string]string{"postgres": "timestamptz"}},
 		{Name: "session_window_end", Type: field.TypeTime, Nullable: true, SchemaType: map[string]string{"postgres": "timestamptz"}},
 		{Name: "session_window_status", Type: field.TypeString, Nullable: true, Size: 20},
+		{Name: "version", Type: field.TypeInt64, Default: 1},
 		{Name: "proxy_id", Type: field.TypeInt64, Nullable: true},
 	}
 	// ProvidersTable holds the schema information for the "providers" table.
@@ -1093,7 +1094,7 @@ var (
 		ForeignKeys: []*schema.ForeignKey{
 			{
 				Symbol:     "providers_proxies_proxy",
-				Columns:    []*schema.Column{ProvidersColumns[29]},
+				Columns:    []*schema.Column{ProvidersColumns[30]},
 				RefColumns: []*schema.Column{ProxiesColumns[0]},
 				OnDelete:   schema.SetNull,
 			},
@@ -1117,7 +1118,7 @@ var (
 			{
 				Name:    "provider_proxy_id",
 				Unique:  false,
-				Columns: []*schema.Column{ProvidersColumns[29]},
+				Columns: []*schema.Column{ProvidersColumns[30]},
 			},
 			{
 				Name:    "provider_priority",

@@ -56,12 +56,14 @@ func TestAutoPauseExpiredProvidersEnqueuesAffectedProviders(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 
 	now := time.Now()
-	mock.ExpectQuery(`(?s)UPDATE providers.*RETURNING id`).
+	mock.ExpectBegin()
+	mock.ExpectQuery(`(?s)UPDATE providers.*version = version \+ 1.*RETURNING id`).
 		WithArgs(now).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(11)).AddRow(int64(29)))
 	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO scheduler_outbox (event_type, provider_id, group_id, payload)")).
 		WithArgs(scheduler.SchedulerOutboxEventProviderBulkChanged, nil, nil, providerIDsPayloadMatcher{want: []int64{11, 29}}).
 		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
 
 	repo := newProviderStoreContract(nil, db, nil)
 	updated, err := repo.AutoPauseExpiredProviders(context.Background(), now)
@@ -80,9 +82,11 @@ func TestAutoPauseExpiredProvidersSkipsOutboxWithoutChanges(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 
 	now := time.Now()
-	mock.ExpectQuery(`(?s)UPDATE providers.*RETURNING id`).
+	mock.ExpectBegin()
+	mock.ExpectQuery(`(?s)UPDATE providers.*version = version \+ 1.*RETURNING id`).
 		WithArgs(now).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	mock.ExpectCommit()
 
 	repo := newProviderStoreContract(nil, db, nil)
 	updated, err := repo.AutoPauseExpiredProviders(context.Background(), now)

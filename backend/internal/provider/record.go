@@ -132,6 +132,7 @@ type Record struct {
 	Groups         []*accessview.GroupConfig // hydrated provider routing groups
 	ProviderGroups []GroupMembership         // hydrated provider-group association records
 	ID             int64                     // persisted provider record identity
+	Version        int64                     // monotonically incremented optimistic-concurrency version (0 when unset)
 	Name           string                    // administrator provider display name
 	// Notes contains optional administrator text. Configuration writes use nil
 	// to clear the note, and NormalizeProviderNotes removes blank submitted text.

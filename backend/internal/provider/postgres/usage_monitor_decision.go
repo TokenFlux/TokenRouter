@@ -3,6 +3,9 @@ package postgres
 import (
 	"context"
 	"time"
+
+	dbent "github.com/TokenFlux/TokenRouter/ent"
+	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 )
 
 // usage_monitor_decision.go conditionally applies upstream usage-monitor pause
@@ -32,34 +35,18 @@ import (
 // aborted by an outbox database error; true reports the matched statement,
 // rather than a committed transaction or delivered snapshot.
 func (r *ProviderStore) SetUsageMonitorDecisionCAS(ctx context.Context, id int64, expected time.Time, until time.Time, reason string, clear bool) (bool, error) {
-	query := `UPDATE providers SET temp_unschedulable_until=$1,temp_unschedulable_reason=$2,updated_at=NOW()
+	query := `UPDATE providers SET temp_unschedulable_until=$1,temp_unschedulable_reason=$2,version=version+1,updated_at=NOW()
  WHERE id=$3 AND deleted_at IS NULL AND updated_at=$4
  AND (temp_unschedulable_until IS NULL OR temp_unschedulable_until<$1)`
 	args := []any{until, reason, id, expected}
 	if clear {
-		query = `UPDATE providers SET temp_unschedulable_until=NULL,temp_unschedulable_reason=NULL,updated_at=NOW()
+		query = `UPDATE providers SET temp_unschedulable_until=NULL,temp_unschedulable_reason=NULL,version=version+1,updated_at=NOW()
  WHERE id=$1 AND deleted_at IS NULL AND updated_at=$2 AND temp_unschedulable_reason=$3`
 		args = []any{id, expected, reason}
 	}
 	// The clear predicate also compares the cause, keeping a different health rule's
 	// pause intact even when the monitor observes the current provider version.
-	result, err := r.sql.ExecContext(ctx, query, args...)
-	if err != nil {
-		return false, err
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	if count == 0 {
-		return false, nil
-	}
-	// Report the separate event failure while keeping synchronization reachable;
-	// a transactional executor's owner still resolves any database error before
-	// committing.
-	if err := r.enqueue(ctx, r.sql, ProviderChanged, &id, nil, nil); err != nil {
-		r.observe("[SchedulerOutbox] enqueue usage monitor health failed: provider=%d err=%v", id, err)
-	}
-	r.afterChange(ctx, id)
-	return true, nil
+	return r.runStateUpdateWithOutbox(ctx, id, stateSyncAfterCommit, func(txCtx context.Context, _ *dbent.Client, exec postgresinfra.Executor) (bool, error) {
+		return execAffectsRow(txCtx, exec, query, args...)
+	})
 }

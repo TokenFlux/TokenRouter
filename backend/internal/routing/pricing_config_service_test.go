@@ -1815,7 +1815,7 @@ func TestUpdate_InvalidatesAuthCache(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, result)
 
-	require.ElementsMatch(t, []int64{10, 20}, auth.invalidatedGroupIDs)
+	require.Empty(t, auth.invalidatedGroupIDs)
 }
 
 // TestPricingConfigDelete_Success supplies a successful deletion callback
@@ -1871,7 +1871,7 @@ func TestPricingConfigDelete_InvalidatesCaches(t *testing.T) {
 	err := svc.Delete(context.Background(), 1)
 	require.NoError(t, err)
 
-	require.ElementsMatch(t, []int64{10, 20}, auth.invalidatedGroupIDs)
+	require.Empty(t, auth.invalidatedGroupIDs)
 
 	_, _ = svc.GetPricingConfigForGroup(context.Background(), 10)
 	require.Equal(t, 2, loadCount)

@@ -87,11 +87,6 @@ func (r *ProviderStore) groupPayload(ids []int64) any {
 	return r.options.Events.GroupPayload(ids)
 }
 
-// eventName obtains the application's scheduler outbox name for a provider
-// event. Events must be configured before direct SQL paths call it; those
-// paths use the returned name in their update-and-insert statement.
-func (r *ProviderStore) eventName(event ProviderEvent) string { return r.options.Events.Name(event) }
-
 // afterChanges asks the configured adapter to synchronize the latest records
 // for the supplied IDs. An absent adapter is ignored; the callback has no
 // error result, and the mutation caller determines its commit and

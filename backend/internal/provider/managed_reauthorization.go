@@ -63,14 +63,17 @@ func (s *ManagedRefreshService) Reauthorize(ctx context.Context, existing *Recor
 	if !existing.IsOAuth() {
 		return nil, apperror.BadRequest("NOT_OAUTH", "cannot apply oauth credentials to non-OAuth provider")
 	}
-	if err := ValidateUpstreamRequestIDHeaderExtra(req.Extra); err != nil {
+	prepared, err := prepareProviderWrite(providerWriteInput{
+		mode:        providerWriteReauthorize,
+		platform:    existing.Platform,
+		credentials: req.Credentials,
+		extra:       req.Extra,
+	})
+	if err != nil {
 		return nil, err
 	}
-
-	// Remove temporary authentication inputs before patching credentials so
-	// passwords, SSO and cookie material cannot become saved credentials while
-	// unselected routing and error-rule settings remain intact.
-	req.Credentials = SanitizeStoredCredentials(existing.Platform, req.Credentials)
+	req.Credentials = prepared.credentials
+	req.Extra = prepared.extra
 	updatedProvider, err := s.options.Store.UpdateProvider(ctx, providerID, &UpdateProviderInput{
 		Type:             req.Type,
 		Credentials:      req.Credentials,

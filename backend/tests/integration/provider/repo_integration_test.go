@@ -4,8 +4,6 @@ package provider_test
 
 import (
 	"context"
-	"database/sql"
-	"strings"
 	"testing"
 	"time"
 
@@ -68,18 +66,11 @@ type schedulerCacheRecorder struct {
 	setCtxErr    error                          // latest publication context error
 }
 
-// failAtomicSchedulerOutboxSQLExecutor injects a PostgreSQL constraint
-// violation into combined mutation/event statements.
-type failAtomicSchedulerOutboxSQLExecutor struct {
-	postgres.Executor // delegated fixture SQL executor
-}
-
-// cancelAfterAtomicMutationSQLExecutor cancels a caller after a combined
-// database mutation/event statement succeeds.
-type cancelAfterAtomicMutationSQLExecutor struct {
-	postgres.Executor // delegated fixture SQL executor
-	// cancel ends the caller context after a successful combined mutation/event
-	// statement; the fixture provides it before executing the selected SQL path.
+// cancelAfterOutboxWriteEvents cancels the caller context immediately after a
+// delegated outbox Write succeeds so tests can verify detached post-commit sync.
+type cancelAfterOutboxWriteEvents struct {
+	providerpostgres.ProviderEvents // delegated production publication events
+	// cancel terminates the caller context once Write finishes without error.
 	cancel context.CancelFunc
 }
 
@@ -103,30 +94,14 @@ func (s *schedulerCacheRecorder) SetProvider(ctx context.Context, value schedule
 	return nil
 }
 
-// ExecContext delegates SQL after replacing the final argument of an atomic
-// mutation/event statement with nil. That argument is event_type in the
-// exercised statement, whose NOT NULL violation lets PostgreSQL prove that the
-// earlier mutation also fails.
-func (e *failAtomicSchedulerOutboxSQLExecutor) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	if strings.Contains(query, "WITH updated AS") && strings.Contains(query, "INSERT INTO scheduler_outbox") && len(args) > 0 {
-		args = append([]any(nil), args...)
-		// Replace the event argument on a copied slice so the caller keeps its
-		// arguments while the combined statement fails its NOT NULL constraint.
-		args[len(args)-1] = nil
-	}
-	return e.Executor.ExecContext(ctx, query, args...)
-}
-
-// ExecContext executes SQL, then cancels after a successful combined
-// mutation/event statement. It returns the original result and error, allowing
-// the test to observe publication's context after the caller context has been
-// canceled.
-func (e *cancelAfterAtomicMutationSQLExecutor) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	result, err := e.Executor.ExecContext(ctx, query, args...)
-	if err == nil && strings.Contains(query, "WITH updated AS") && strings.Contains(query, "INSERT INTO scheduler_outbox") {
+// Write delegates outbox persistence and cancels the caller context on success
+// so subsequent post-commit snapshot sync must detach from the caller context.
+func (e *cancelAfterOutboxWriteEvents) Write(ctx context.Context, exec postgres.Executor, event providerpostgres.ProviderEvent, providerID, groupID *int64, payload any) error {
+	err := e.ProviderEvents.Write(ctx, exec, event, providerID, groupID, payload)
+	if err == nil {
 		e.cancel()
 	}
-	return result, err
+	return err
 }
 
 // DeleteProvider records the removal ID and deletes any fixture-map entry. It
@@ -1574,10 +1549,11 @@ func (s *ProviderRepoSuite) TestGrokOAuthConditionalMutation_DetachesBoundedSnap
 	s.Require().NoError(err)
 	ctx, cancel := context.WithCancel(context.Background())
 	cacheRecorder := &schedulerCacheRecorder{}
-	repo := newProviderStoreContract(s.client, &cancelAfterAtomicMutationSQLExecutor{
-		Executor: s.sql,
-		cancel:   cancel,
-	}, cacheRecorder)
+	repo := newProviderStoreContract(s.client, s.sql, cacheRecorder)
+	repo.SetEvents(&cancelAfterOutboxWriteEvents{
+		ProviderEvents: providerPublicationEvents(repo, cacheRecorder),
+		cancel:         cancel,
+	})
 
 	applied, err := repo.SetGrokOAuthErrorIfCredentialsUnchanged(
 		ctx,
@@ -1614,7 +1590,8 @@ func TestGrokOAuthConditionalMutationRollsBackWhenOutboxInsertFails(t *testing.T
 		_, _ = integrationDB.ExecContext(context.Background(), "DELETE FROM scheduler_outbox WHERE provider_id = $1", provider.ID)
 		_ = client.Provider.DeleteOneID(provider.ID).Exec(context.Background())
 	})
-	repo := newProviderStoreContract(client, &failAtomicSchedulerOutboxSQLExecutor{Executor: integrationDB}, nil)
+	repo := newProviderStoreContract(client, integrationDB, nil)
+	repo.SetEvents(failConfigurationOutbox{})
 
 	applied, err := repo.SetGrokOAuthErrorIfCredentialsUnchanged(
 		context.Background(),
@@ -1774,11 +1751,21 @@ func (s *ProviderRepoSuite) TestUpdateExtra_SchedulerNeutralSkipsOutboxAndSyncsF
 
 	var outboxCount int
 	s.Require().NoError(postgres.ScanSingleRow(s.ctx, s.sql, "SELECT COUNT(*) FROM scheduler_outbox WHERE provider_id = $1", []any{provider.ID}, &outboxCount))
-	s.Require().Zero(outboxCount)
+	s.Require().Equal(1, outboxCount, "MetaOnly usage keys must enqueue a scheduler outbox row")
+	s.Require().Equal(int64(1), got.Version, "MetaOnly Extra updates must not bump provider version from its initial value")
 	s.Require().Len(cacheRecorder.setProviders, 1)
 	s.Require().NotNil(cacheRecorder.providers[provider.ID])
 	s.Require().Equal(billing.StatusActive, cacheRecorder.providers[provider.ID].Status)
 	s.Require().Equal("2026-03-11T10:00:00Z", cacheRecorder.providers[provider.ID].Extra["codex_usage_updated_at"])
+
+	// Display-only SchedulerSyncNone keys continue skipping outbox insertion.
+	_, err = s.sql.ExecContext(s.ctx, "DELETE FROM scheduler_outbox WHERE provider_id = $1", provider.ID)
+	s.Require().NoError(err)
+	s.Require().NoError(s.repo.UpdateExtra(s.ctx, provider.ID, map[string]any{
+		providercore.OllamaCloudUsageSnapshotExtraKey: map[string]any{"status": "ok"},
+	}))
+	s.Require().NoError(postgres.ScanSingleRow(s.ctx, s.sql, "SELECT COUNT(*) FROM scheduler_outbox WHERE provider_id = $1", []any{provider.ID}, &outboxCount))
+	s.Require().Zero(outboxCount)
 }
 
 // TestUpdateExtra_ExhaustedCodexSnapshotSyncsSchedulerCache writes a fully used
@@ -1808,7 +1795,7 @@ func (s *ProviderRepoSuite) TestUpdateExtra_ExhaustedCodexSnapshotSyncsScheduler
 	var count int
 	err = postgres.ScanSingleRow(s.ctx, s.sql, "SELECT COUNT(*) FROM scheduler_outbox", nil, &count)
 	s.Require().NoError(err)
-	s.Require().Equal(0, count)
+	s.Require().Equal(1, count)
 	s.Require().Len(cacheRecorder.setProviders, 1)
 	s.Require().Equal(provider.ID, cacheRecorder.setProviders[0].ID)
 	s.Require().Equal(billing.StatusActive, cacheRecorder.setProviders[0].Status)

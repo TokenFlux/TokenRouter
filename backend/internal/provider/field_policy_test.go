@@ -78,3 +78,56 @@ func TestFieldPolicyIncludesEffortModelMappingInSchedulerMeta(t *testing.T) {
 	require.Contains(t, filtered, EffortModelMappingStripEffortCredentialKey)
 	require.NotContains(t, filtered, "refresh_token")
 }
+
+// TestFieldPolicySchedulerSyncAndManagedDiscardInvariants verifies that every
+// Extra key included in slim scheduler metadata requires durable sync (never
+// SchedulerSyncNone), that ManagedConfiguration keys are discarded from
+// external admin patches by default, and that DeprecatedExtraKeys aligns with
+// DiscardDeprecatedExtra.
+func TestFieldPolicySchedulerSyncAndManagedDiscardInvariants(t *testing.T) {
+	t.Parallel()
+
+	policies := ExtraFieldPolicies()
+	for key, policy := range policies {
+		if policy.IncludeInSchedulerMeta {
+			require.NotEqualf(t, SchedulerSyncNone, policy.SchedulerSync,
+				"scheduler metadata key %q must be MetaOnly or Bucket, never None", key)
+		}
+		if policy.ManagedConfiguration {
+			patch := map[string]any{key: "forged", "custom_keep": true}
+			DiscardManagedConfigurationExtra(patch)
+			require.NotContainsf(t, patch, key, "managed key %q must be discarded from external admin input", key)
+			require.Equal(t, true, patch["custom_keep"])
+		}
+	}
+
+	// Spot-check three-state classification and prefix fallbacks.
+	require.Equal(t, SchedulerSyncNone, LookupExtraSchedulerSyncMode("ollama_cloud_usage_snapshot"))
+	require.Equal(t, SchedulerSyncNone, LookupExtraSchedulerSyncMode("codex_reset_credit_snapshot"))
+	require.Equal(t, SchedulerSyncMetaOnly, LookupExtraSchedulerSyncMode("codex_5h_used_percent"))
+	require.Equal(t, SchedulerSyncMetaOnly, LookupExtraSchedulerSyncMode("grok_billing_snapshot"))
+	require.Equal(t, SchedulerSyncMetaOnly, LookupExtraSchedulerSyncMode(UsageMonitorSnapshotExtraKey))
+	require.Equal(t, SchedulerSyncBucket, LookupExtraSchedulerSyncMode("openai_compact_mode"))
+	require.Equal(t, SchedulerSyncBucket, LookupExtraSchedulerSyncMode("unknown_future_flag"))
+	require.Equal(t, SchedulerSyncBucket, LookupExtraSchedulerSyncMode(""))
+	require.Equal(t, SchedulerSyncNone, SchedulerSyncModeForExtraUpdates(nil))
+	require.Equal(t, SchedulerSyncMetaOnly, SchedulerSyncModeForExtraUpdates(map[string]any{
+		"codex_reset_credit_snapshot": map[string]any{},
+		"codex_5h_used_percent":       50,
+	}))
+	require.Equal(t, SchedulerSyncBucket, SchedulerSyncModeForExtraUpdates(map[string]any{
+		"codex_5h_used_percent": 50,
+		"privacy_mode":          "blocked",
+	}))
+
+	// Verify DeprecatedExtraKeys is stripped by DiscardDeprecatedExtra and registered.
+	sample := make(map[string]any, len(DeprecatedExtraKeys))
+	for _, key := range DeprecatedExtraKeys {
+		sample[key] = true
+		p, ok := LookupExtraFieldPolicy(key)
+		require.Truef(t, ok, "deprecated key %q should be registered in extraFieldPolicies", key)
+		require.Truef(t, p.DiscardOnDuplicate, "deprecated key %q should have DiscardOnDuplicate", key)
+	}
+	DiscardDeprecatedExtra(sample)
+	require.Empty(t, sample)
+}

@@ -3,6 +3,8 @@ package postgres
 import (
 	"context"
 
+	dbent "github.com/TokenFlux/TokenRouter/ent"
+	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
@@ -31,23 +33,8 @@ func (r *ProviderStore) ClearRefreshCooldownIfUnchanged(ctx context.Context, v p
 	}
 	values := []any{v.ID, v.Until, v.Reason}
 	values = append(values, args...)
-	result, err := r.sql.ExecContext(ctx, `UPDATE providers SET temp_unschedulable_until=NULL,temp_unschedulable_reason=NULL,updated_at=NOW()
+	return r.runStateUpdateWithOutbox(ctx, v.ID, stateSyncAfterCommit, func(txCtx context.Context, _ *dbent.Client, exec postgresinfra.Executor) (bool, error) {
+		return execAffectsRow(txCtx, exec, `UPDATE providers SET temp_unschedulable_until=NULL,temp_unschedulable_reason=NULL,version=version+1,updated_at=NOW()
  WHERE id=$1 AND deleted_at IS NULL AND temp_unschedulable_until IS NOT DISTINCT FROM $2 AND COALESCE(temp_unschedulable_reason,'')=$3 AND `+where, values...)
-	if err != nil {
-		return false, err
-	}
-	rows, err := result.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	if rows == 0 {
-		return false, nil
-	}
-	// The matching health update already succeeded. Attempt its outbox notice
-	// and synchronize the current snapshot even when enqueueing fails.
-	if err := r.enqueue(ctx, r.sql, ProviderChanged, &v.ID, nil, nil); err != nil {
-		r.observe("[SchedulerOutbox] enqueue clear temp unschedulable failed: provider=%d err=%v", v.ID, err)
-	}
-	r.afterChange(ctx, v.ID)
-	return true, nil
+	})
 }

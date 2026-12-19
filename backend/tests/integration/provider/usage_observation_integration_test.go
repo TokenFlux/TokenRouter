@@ -78,12 +78,15 @@ func TestUsageObservationDatabaseIdentity(t *testing.T) {
 					case "clear":
 						applied, err = store.ClearUsageRateLimitIfUnchanged(ctx, version)
 					}
-					if change == "cancelled" {
+					switch change {
+					case "cancelled":
 						require.ErrorIs(t, err, context.Canceled)
-					} else {
+					case "outbox_failure":
+						require.Error(t, err)
+					default:
 						require.NoError(t, err)
 					}
-					want := change == "none" || change == "name" || change == "outbox_failure" || (action != "clear" && (change == "window" || change == "overload"))
+					want := change == "none" || change == "name" || (action != "clear" && (change == "window" || change == "overload"))
 					require.Equal(t, want, applied)
 					after, err := client.Provider.Get(context.Background(), row.ID)
 					require.NoError(t, err)
@@ -102,7 +105,7 @@ func TestUsageObservationDatabaseIdentity(t *testing.T) {
 						case "extra":
 							require.Contains(t, after.Extra, provider.QoderUsageQuotaSnapshotExtraKey)
 							require.Equal(t, before.RateLimitResetAt, after.RateLimitResetAt)
-							require.Equal(t, eventsBefore, eventsAfter, "观测型 Extra 仍不新增 outbox")
+							require.Equal(t, eventsBefore+1, eventsAfter, "MetaOnly Extra updates must enqueue a scheduler outbox row")
 						case "limit":
 							// Compare the extended persisted deadline at this fixture's millisecond tolerance.
 							require.WithinDuration(t, until.Add(2*time.Hour), *after.RateLimitResetAt, time.Millisecond)

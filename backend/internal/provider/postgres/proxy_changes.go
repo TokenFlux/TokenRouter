@@ -4,6 +4,7 @@ import (
 	"context"
 
 	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
+	acctcore "github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
 // proxy_changes.go invalidates proxy-dependent observations and reassigns
@@ -34,21 +35,32 @@ type ProxyChanges struct {
 // affected IDs are read.
 func ProxyChangesInTx(exec postgresinfra.Executor) ProxyChanges { return ProxyChanges{exec: exec} }
 
-// InvalidateSnapshots removes nonnull Ollama usage snapshots from nondeleted
-// API Key providers on openai or anthropic that reference proxyID. It returns
-// the affected IDs after consuming the result set; the caller owns commit and
-// publishing those provider changes.
+// InvalidateSnapshots removes nonnull proxy-scoped usage snapshots (Ollama
+// Cloud for openai/anthropic API keys and cn_usage_monitor_snapshot for
+// usage-monitored API-key platforms) from nondeleted providers referencing
+// proxyID. It returns the affected IDs after consuming the result set; the
+// caller owns commit and publishing those provider changes.
 func (p ProxyChanges) InvalidateSnapshots(ctx context.Context, proxyID int64) ([]int64, error) {
 	rows, err := p.exec.QueryContext(ctx, `
 		UPDATE providers
-		SET extra = COALESCE(extra, '{}'::jsonb) - 'ollama_cloud_usage_snapshot',
+		SET extra = `+stripProxyScopedSnapshotExtraKeysSQL("COALESCE(extra, '{}'::jsonb)")+`,
+			version = version + 1,
 			updated_at = NOW()
 		WHERE proxy_id = $1
 			AND type = 'apikey'
-			AND platform IN ('openai', 'anthropic')
-			AND extra ? 'ollama_cloud_usage_snapshot'
-			AND extra -> 'ollama_cloud_usage_snapshot' <> 'null'::jsonb
 			AND deleted_at IS NULL
+			AND (
+				(
+					platform IN ('openai', 'anthropic')
+					AND extra ? '`+acctcore.OllamaCloudUsageSnapshotExtraKey+`'
+					AND extra -> '`+acctcore.OllamaCloudUsageSnapshotExtraKey+`' <> 'null'::jsonb
+				)
+				OR (
+					`+usageMonitorPlatformsSQLPredicate()+`
+					AND extra ? '`+acctcore.UsageMonitorSnapshotExtraKey+`'
+					AND extra -> '`+acctcore.UsageMonitorSnapshotExtraKey+`' <> 'null'::jsonb
+				)
+			)
 		RETURNING id
 	`, proxyID)
 	if err != nil {
@@ -77,11 +89,12 @@ func (p ProxyChanges) InvalidateSnapshots(ctx context.Context, proxyID int64) ([
 // already carrying an origin are excluded so a later expiration cannot
 // replace their restoration target.
 //
-// The same SQL operation removes Ollama usage snapshots for supported API Key
-// platforms and strips the two retired billing-probe keys. All RETURNING rows
-// are consumed and explicitly closed before the affected IDs are returned,
-// allowing the caller's transaction connection to finish its remaining work.
-// The caller owns commit, scheduler events, and cache synchronization.
+// The same SQL operation removes proxy-scoped usage snapshots (Ollama Cloud
+// and cn_usage_monitor_snapshot) and strips all retired Extra keys using the
+// shared cleanup helper. All RETURNING rows are consumed and explicitly closed
+// before the affected IDs are returned, allowing the caller's transaction
+// connection to finish its remaining work. The caller owns commit, scheduler
+// events, and cache synchronization.
 func (p ProxyChanges) Reassign(ctx context.Context, proxyID int64, target *int64) ([]int64, error) {
 	var targetID any
 	if target != nil {
@@ -91,11 +104,8 @@ func (p ProxyChanges) Reassign(ctx context.Context, proxyID int64, target *int64
 	// binds SQL NULL while snapshot cleanup follows the same rules for either destination.
 	rows, err := p.exec.QueryContext(ctx, `
 		UPDATE providers SET proxy_id=$2, proxy_fallback_origin_id=$1,
-			extra=(CASE
-				WHEN platform IN ('openai', 'anthropic') AND type='apikey'
-				THEN COALESCE(extra, '{}'::jsonb) - 'ollama_cloud_usage_snapshot'
-				ELSE COALESCE(extra, '{}'::jsonb)
-			END) - 'upstream_billing_probe' - 'upstream_billing_probe_enabled',
+			extra=`+stripDeprecatedAndProxyScopedExtraKeysSQL("COALESCE(extra, '{}'::jsonb)")+`,
+			version=version+1,
 			updated_at=NOW()
 		WHERE proxy_id=$1 AND proxy_fallback_origin_id IS NULL AND deleted_at IS NULL
 		RETURNING id`, proxyID, targetID)
