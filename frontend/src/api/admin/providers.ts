@@ -1,5 +1,6 @@
 import { ADMIN_UI_REQUEST_HEADER } from '../adminUIRequest'
 import { apiClient, buildApiUrl } from '../client'
+import { getLocale } from '@/i18n'
 import {
   executeIdempotent,
   fingerprintIdempotencyPayload,
@@ -955,10 +956,11 @@ export async function refreshOllamaCloudUsage(id: number): Promise<OllamaCloudUs
 
 /**
  * openProviderTestStream posts a streaming administrator provider connection
- * test using fetch so the caller can read SSE lines incrementally. When the
- * initial handshake returns HTTP 401 and a refresh token is stored, it rotates
- * the browser session once through refreshAuthTokens and retries with the
- * replacement access token before returning the final HTTP Response.
+ * test using fetch so the caller can read SSE lines incrementally. Authorization
+ * is attached only when an access token is stored, alongside Accept-Language and
+ * cookie credentials matching apiClient. When the initial handshake returns HTTP
+ * 401 and a refresh token is stored, it rotates the browser session once through
+ * refreshAuthTokens and retries; refresh failures propagate to the caller.
  */
 export async function openProviderTestStream(
   providerId: number,
@@ -969,12 +971,18 @@ export async function openProviderTestStream(
   } = {},
 ): Promise<Response> {
   const serializedBody = JSON.stringify(requestBody)
-  const buildHeaders = (accessToken: string | null): Record<string, string> => ({
-    Authorization: `Bearer ${accessToken}`,
-    'Content-Type': 'application/json',
-    [ADMIN_UI_REQUEST_HEADER]: '1',
-    ...(options.usesImages ? { 'TypeSafe-Danger-Zone-Images': 'true' } : {}),
-  })
+  const buildHeaders = (accessToken: string | null): Record<string, string> => {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'Accept-Language': getLocale(),
+      [ADMIN_UI_REQUEST_HEADER]: '1',
+      ...(options.usesImages ? { 'TypeSafe-Danger-Zone-Images': 'true' } : {}),
+    }
+    if (accessToken) {
+      headers.Authorization = `Bearer ${accessToken}`
+    }
+    return headers
+  }
 
   const sentToken = localStorage.getItem('auth_token')
   const url = buildApiUrl(`/admin/providers/${providerId}/test`)
@@ -982,23 +990,21 @@ export async function openProviderTestStream(
     method: 'POST',
     headers: buildHeaders(sentToken),
     body: serializedBody,
+    credentials: 'include',
     signal: options.signal,
   })
 
   if (response.status === 401 && localStorage.getItem('refresh_token')) {
-    try {
-      // Rotate expired administrator tokens once before surfacing an SSE 401 failure,
-      // falling back to the original 401 response when token rotation fails.
-      const tokens = await refreshAuthTokens({ failedAccessToken: sentToken })
-      return await fetch(url, {
-        method: 'POST',
-        headers: buildHeaders(tokens.access_token),
-        body: serializedBody,
-        signal: options.signal,
-      })
-    } catch {
-      return response
-    }
+    // Rotate expired administrator tokens once before retrying the SSE handshake;
+    // allow refresh errors to propagate instead of masking them as the stale 401.
+    const tokens = await refreshAuthTokens({ failedAccessToken: sentToken })
+    return await fetch(url, {
+      method: 'POST',
+      headers: buildHeaders(tokens.access_token),
+      body: serializedBody,
+      credentials: 'include',
+      signal: options.signal,
+    })
   }
   return response
 }

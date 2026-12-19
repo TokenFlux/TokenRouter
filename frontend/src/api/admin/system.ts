@@ -1,4 +1,4 @@
-import { apiClient } from '../client'
+import { apiClient, buildGatewayUrl } from '../client'
 import {
   executeIdempotent,
   fingerprintIdempotencyPayload,
@@ -164,7 +164,7 @@ export async function restartService(): Promise<{
  * or post-restart readiness polling, returning true only on a 2xx response.
  */
 export async function probeServiceHealth(): Promise<boolean> {
-  const response = await fetch('/health', {
+  const response = await fetch(buildGatewayUrl('/health'), {
     method: 'GET',
     cache: 'no-cache',
   })

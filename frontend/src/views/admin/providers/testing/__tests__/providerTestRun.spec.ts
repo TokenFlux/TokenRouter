@@ -132,6 +132,36 @@ describe('decision image submission', () => {
     expect(fetch).toHaveBeenCalledTimes(2)
     expect(fetch.mock.calls[0][1].headers.Authorization).toBe('Bearer expired-token')
     expect(fetch.mock.calls[1][1].headers.Authorization).toBe('Bearer rotated-token')
+    expect(fetch.mock.calls[0][1].headers['Accept-Language']).toBeTruthy()
+    expect(fetch.mock.calls[0][1].credentials).toBe('include')
+    expect(fetch.mock.calls[1][1].credentials).toBe('include')
+    localStorage.clear()
+    postSpy.mockRestore()
+  })
+
+  // Missing access tokens must omit the Authorization header rather than sending "Bearer null",
+  // and failed 401 refresh attempts must propagate instead of silently returning the stale 401.
+  it('omits Authorization when token is absent and propagates 401 refresh failures', async () => {
+    localStorage.clear()
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('data: {"type":"test_complete","success":true}\n'))
+    vi.stubGlobal('fetch', fetch)
+
+    const { openProviderTestStream } = await import('@/api/admin/providers')
+    await openProviderTestStream(3, { model_id: 'gpt-5' })
+    expect(fetch.mock.calls[0][1].headers).not.toHaveProperty('Authorization')
+    expect(fetch.mock.calls[0][1].headers['Accept-Language']).toBeTruthy()
+    expect(fetch.mock.calls[0][1].credentials).toBe('include')
+
+    localStorage.setItem('auth_token', 'expired-token')
+    localStorage.setItem('refresh_token', 'bad-refresh')
+    const axiosMod = await import('axios')
+    const refreshFailure = new Error('refresh rejected')
+    const postSpy = vi.spyOn(axiosMod.default, 'post').mockRejectedValueOnce(refreshFailure)
+    fetch.mockResolvedValueOnce(new Response('Unauthorized', { status: 401 }))
+
+    await expect(openProviderTestStream(3, { model_id: 'gpt-5' })).rejects.toBe(refreshFailure)
     localStorage.clear()
     postSpy.mockRestore()
   })
