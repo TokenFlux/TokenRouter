@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/identity"
@@ -30,6 +31,19 @@ import (
 // whitespace inside the credential. A missing userinfo email uses a subject-derived
 // synthetic address; callers decide account binding and registration from the
 // resulting subject and profile.
+
+// identityOAuthMaxResponseBytes bounds identity OAuth HTTP response reads to 4 MiB.
+const identityOAuthMaxResponseBytes int64 = 4 << 20
+
+// defaultIdentityOAuthTransportPolicy stores the resolved-IP transport policy
+// shared by identity OAuth, WeChat, and DingTalk clients.
+var defaultIdentityOAuthTransportPolicy atomic.Pointer[identityOAuthTransportPolicy]
+
+// identityOAuthTransportPolicy controls resolved-IP validation for identity HTTP clients.
+type identityOAuthTransportPolicy struct {
+	validateResolvedIP bool // validate resolved host IPs via httpclient
+	allowPrivateHosts  bool // permit private/loopback hosts when validating IPs
+}
 
 type (
 	// LinuxDoTokenResponse aliases token fields consumed by the identity OAuth flow.
@@ -481,8 +495,39 @@ func BuildBearerAuthorization(tokenType, accessToken string) (string, error) {
 	return "Bearer " + accessToken, nil
 }
 
+// SetIdentityOAuthTransportPolicy updates the process-wide resolved-IP policy
+// used by identity OAuth, WeChat, and DingTalk HTTP clients so token exchange
+// and profile fetches match OIDC discovery enforcement.
+func SetIdentityOAuthTransportPolicy(validateResolvedIP, allowPrivateHosts bool) {
+	defaultIdentityOAuthTransportPolicy.Store(&identityOAuthTransportPolicy{
+		validateResolvedIP: validateResolvedIP,
+		allowPrivateHosts:  allowPrivateHosts,
+	})
+}
+
+// currentIdentityOAuthTransportPolicy returns the configured identity transport
+// policy, defaulting to private-host compatibility matching config defaults.
+func currentIdentityOAuthTransportPolicy() identityOAuthTransportPolicy {
+	if policy := defaultIdentityOAuthTransportPolicy.Load(); policy != nil {
+		return *policy
+	}
+	return identityOAuthTransportPolicy{allowPrivateHosts: true}
+}
+
+// getIdentityOAuthHTTPClient retrieves a shared pooled HTTP client configured
+// with timeout and the active identity resolved-IP transport policy.
+func getIdentityOAuthHTTPClient(timeout time.Duration) (*http.Client, error) {
+	policy := currentIdentityOAuthTransportPolicy()
+	return httpclient.GetClient(httpclient.Options{
+		Timeout:            timeout,
+		ValidateResolvedIP: policy.validateResolvedIP,
+		AllowPrivateHosts:  policy.allowPrivateHosts,
+	})
+}
+
 // doIdentityOAuthRequest executes one OAuth exchange, userinfo, or JWKS HTTP
-// request through the shared thirty-second HTTP client pool with a 4 MiB body cap.
+// request through the shared thirty-second HTTP client pool with the active
+// resolved-IP policy and a 4 MiB body cap.
 func doIdentityOAuthRequest(
 	ctx context.Context,
 	method string,
@@ -491,7 +536,7 @@ func doIdentityOAuthRequest(
 	basicAuth *[2]string,
 	form url.Values,
 ) (int, []byte, error) {
-	client, err := httpclient.GetClient(httpclient.Options{Timeout: 30 * time.Second})
+	client, err := getIdentityOAuthHTTPClient(30 * time.Second)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -518,8 +563,7 @@ func doIdentityOAuthRequest(
 		return 0, nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	// Cap identity OAuth response reads at 4 MiB to bound memory per login exchange.
-	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	bodyBytes, err := httpclient.ReadResponseBodyLimited(resp.Body, identityOAuthMaxResponseBytes)
 	if err != nil {
 		return 0, nil, err
 	}

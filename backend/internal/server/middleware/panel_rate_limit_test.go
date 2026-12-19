@@ -337,7 +337,7 @@ func TestPanelRateLimiterFailOpenOnRedisError(t *testing.T) {
 
 	publicRouter := newPanelTestRouter(p.PublicIP(), nil)
 	for range 3 {
-		require.Equal(t, http.StatusOK, performPanelRequest(publicRouter, "203.0.113.9:1000").Code)
+		require.Equal(t, http.StatusOK, performPanelRequest(publicRouter, "1.1.1.1:1000").Code)
 	}
 }
 
@@ -354,10 +354,10 @@ func TestPanelRateLimiterPublicIP(t *testing.T) {
 	router := newPanelTestRouter(p.PublicIP(), nil)
 
 	// The second request from this public IP exceeds the limit.
-	require.Equal(t, http.StatusOK, performPanelRequest(router, "203.0.113.9:1000").Code)
-	require.Equal(t, http.StatusTooManyRequests, performPanelRequest(router, "203.0.113.9:1000").Code)
+	require.Equal(t, http.StatusOK, performPanelRequest(router, "1.1.1.1:1000").Code)
+	require.Equal(t, http.StatusTooManyRequests, performPanelRequest(router, "1.1.1.1:1000").Code)
 	// A different public IP has a separate bucket.
-	require.Equal(t, http.StatusOK, performPanelRequest(router, "198.51.100.7:1000").Code)
+	require.Equal(t, http.StatusOK, performPanelRequest(router, "8.8.8.8:1000").Code)
 
 	// Loopback and private proxy addresses bypass counting.
 	for range 5 {
@@ -369,8 +369,8 @@ func TestPanelRateLimiterPublicIP(t *testing.T) {
 
 	allower.mu.Lock()
 	defer allower.mu.Unlock()
-	require.Contains(t, allower.counts, "panel:public:ip:203.0.113.9")
-	require.Contains(t, allower.counts, "panel:public:ip:198.51.100.7")
+	require.Contains(t, allower.counts, "panel:public:ip:1.1.1.1")
+	require.Contains(t, allower.counts, "panel:public:ip:8.8.8.8")
 	for key := range allower.counts {
 		require.NotContains(t, key, "127.0.0.1")
 		require.NotContains(t, key, "10.0.0.8")
@@ -383,8 +383,11 @@ func TestPanelRateLimiterPublicIP(t *testing.T) {
 // invalid, and unspecified addresses. The predicate protects the public-bucket
 // classification used by panel limiting, including IPv6 cases.
 func TestIsPubliclyRoutableClientIP(t *testing.T) {
-	require.True(t, isPubliclyRoutableClientIP("203.0.113.9"))
-	require.True(t, isPubliclyRoutableClientIP("2001:db8::1"))
+	require.True(t, isPubliclyRoutableClientIP("1.1.1.1"))
+	require.True(t, isPubliclyRoutableClientIP("2606:2800:220:1:248:1893:25c8:1946"))
+	require.False(t, isPubliclyRoutableClientIP("100.64.0.1"))
+	require.False(t, isPubliclyRoutableClientIP("203.0.113.9"))
+	require.False(t, isPubliclyRoutableClientIP("2001:db8::1"))
 	require.False(t, isPubliclyRoutableClientIP("127.0.0.1"))
 	require.False(t, isPubliclyRoutableClientIP("::1"))
 	require.False(t, isPubliclyRoutableClientIP("10.1.2.3"))

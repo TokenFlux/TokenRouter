@@ -18,6 +18,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/ipmatch"
 )
 
 // mcp_oauth_clients.go validates registrations, HTTPS client metadata documents,
@@ -33,12 +34,6 @@ import (
 // are disabled to prevent routing public document URLs to private services.
 // Response size, request duration, and cache freshness are bounded independently;
 // stale documents and failed storage reads never authorize a client.
-
-// These ranges exclude shared, reserved, documentation, benchmark, and transition
-// networks that the standard library's private-address predicate does not reject.
-var cimdBlockedPrefixes = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("192.0.2.0/24"), netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("203.0.113.0/24"), netip.MustParsePrefix("240.0.0.0/4"), netip.MustParsePrefix("2001:db8::/32"), netip.MustParsePrefix("2002::/16"), netip.MustParsePrefix("64:ff9b::/96"), netip.MustParsePrefix("64:ff9b:1::/48"),
-}
 
 // oauthClientMetadata contains supported public client registration and response metadata.
 type oauthClientMetadata struct {
@@ -83,18 +78,13 @@ func newCIMDHTTPClient() *http.Client {
 	return &http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
-// publicCIMDAddress accepts public unicast addresses outside reserved and private networks.
+// publicCIMDAddress accepts unzoned public unicast addresses outside reserved
+// and private networks using the shared ipmatch classification.
 func publicCIMDAddress(ip netip.Addr) bool {
-	ip = ip.Unmap()
-	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+	if !ip.IsValid() || ip.Zone() != "" {
 		return false
 	}
-	for _, prefix := range cimdBlockedPrefixes {
-		if prefix.Contains(ip) {
-			return false
-		}
-	}
-	return true
+	return ipmatch.IsPublicUnicast(net.IP(ip.Unmap().AsSlice()))
 }
 
 // client resolves a registered client or a currently valid HTTPS metadata document.

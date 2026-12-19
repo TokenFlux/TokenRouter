@@ -13,6 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	identityhttp "github.com/TokenFlux/TokenRouter/internal/identity/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/ipmatch"
 	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 	"github.com/TokenFlux/TokenRouter/internal/server/runtimeconfig"
 )
@@ -198,19 +199,11 @@ func (p *PanelRateLimiter) PublicIP() gin.HandlerFunc {
 }
 
 // isPubliclyRoutableClientIP reports whether a parsed literal is eligible for
-// public panel counting. It requires Go's global-unicast classification and
-// excludes loopback, private, link-local, and unspecified addresses; this is
-// not an Internet reachability probe.
+// public panel counting using the shared ipmatch public-unicast classification.
+// This excludes private, loopback, link-local, shared-address, documentation,
+// and other reserved ranges; it is not an Internet reachability probe.
 func isPubliclyRoutableClientIP(clientIP string) bool {
-	ip := net.ParseIP(clientIP)
-	if ip == nil {
-		return false
-	}
-	if ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() ||
-		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
-		return false
-	}
-	return ip.IsGlobalUnicast()
+	return ipmatch.IsPublicUnicast(net.ParseIP(clientIP))
 }
 
 // abortPanelRateLimited emits the panel 429 envelope and aborts downstream

@@ -25,8 +25,10 @@ import (
 const oidcDiscoveryMaxResponseBytes = 2 << 20
 
 // NewSettingsOIDCMetadataResolver returns a metadata resolver bound to the
-// deployment's resolved-IP and private-host transport policy.
+// deployment's resolved-IP and private-host transport policy, and aligns the
+// shared identity OAuth HTTP client policy with those flags.
 func NewSettingsOIDCMetadataResolver(validateResolvedIP, allowPrivateHosts bool) func(context.Context, string) (*identity.OAuthProviderMetadata, error) {
+	SetIdentityOAuthTransportPolicy(validateResolvedIP, allowPrivateHosts)
 	return func(ctx context.Context, discoveryURL string) (*identity.OAuthProviderMetadata, error) {
 		return resolveSettingsOIDCMetadataWithPolicy(ctx, discoveryURL, validateResolvedIP, allowPrivateHosts)
 	}

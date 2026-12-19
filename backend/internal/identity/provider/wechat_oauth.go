@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 )
 
 // wechat_oauth.go exchanges WeChat authorization codes and retrieves
@@ -90,14 +90,17 @@ func ExchangeWeChatOAuthCode(ctx context.Context, cfg WeChatOptions, code string
 		return nil, fmt.Errorf("build wechat access token request: %w", err)
 	}
 
-	client := &http.Client{Timeout: 30 * time.Second}
+	client, err := getIdentityOAuthHTTPClient(30 * time.Second)
+	if err != nil {
+		return nil, fmt.Errorf("create wechat access token http client: %w", err)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("request wechat access token: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := httpclient.ReadResponseBodyLimited(resp.Body, identityOAuthMaxResponseBytes)
 	if err != nil {
 		return nil, fmt.Errorf("read wechat access token response: %w", err)
 	}
@@ -141,14 +144,17 @@ func FetchWeChatUserInfo(ctx context.Context, userInfoURL string, tokenResp *Wec
 		return nil, fmt.Errorf("build wechat userinfo request: %w", err)
 	}
 
-	client := &http.Client{Timeout: 30 * time.Second}
+	client, err := getIdentityOAuthHTTPClient(30 * time.Second)
+	if err != nil {
+		return nil, fmt.Errorf("create wechat userinfo http client: %w", err)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("request wechat userinfo: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := httpclient.ReadResponseBodyLimited(resp.Body, identityOAuthMaxResponseBytes)
 	if err != nil {
 		return nil, fmt.Errorf("read wechat userinfo response: %w", err)
 	}

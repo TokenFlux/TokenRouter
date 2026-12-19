@@ -47,12 +47,12 @@ func TestGetClientIPPreservesLegacyDockerForwardedHeaders(t *testing.T) {
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/t", nil)
 	req.RemoteAddr = "192.168.32.1:12345"
-	req.Header.Set("X-Forwarded-For", "10.0.0.2, 203.0.113.42")
+	req.Header.Set("X-Forwarded-For", "10.0.0.2, 1.1.1.42")
 	req.Header.Set("X-Real-IP", "192.168.32.1")
 	r.ServeHTTP(w, req)
 
 	require.Equal(t, 200, w.Code)
-	require.Equal(t, "203.0.113.42", w.Body.String())
+	require.Equal(t, "1.1.1.42", w.Body.String())
 }
 
 // TestGetSecurityClientIPSwitchEnabledUsesLegacyHeaders
@@ -93,21 +93,21 @@ func TestGetSecurityClientIPCustomHeaderPrecedenceAndFallback(t *testing.T) {
 			trustForward: true,
 			headers:      []string{"X-CDN-First", "X-CDN-Second"},
 			requestHeaders: map[string]string{
-				"X-CDN-First":      "198.51.100.10",
-				"X-CDN-Second":     "203.0.113.20",
+				"X-CDN-First":      "1.1.1.1",
+				"X-CDN-Second":     "4.4.4.4",
 				"CF-Connecting-IP": "8.8.8.8",
 			},
-			want: "198.51.100.10",
+			want: "1.1.1.1",
 		},
 		{
-			name:         "comma candidates skip invalid and private values",
+			name:         "comma candidates skip invalid and non-public values",
 			trustForward: true,
 			headers:      []string{"X-CDN-First", "X-CDN-Second"},
 			requestHeaders: map[string]string{
-				"X-CDN-First":  "not-an-ip, 10.0.0.8",
-				"X-CDN-Second": "also-bad, 203.0.113.9",
+				"X-CDN-First":  "not-an-ip, 10.0.0.8, 100.64.0.1, 203.0.113.9, 169.254.1.1",
+				"X-CDN-Second": "also-bad, 2001:db8::1, 8.8.8.8",
 			},
-			want: "203.0.113.9",
+			want: "8.8.8.8",
 		},
 		{
 			name:         "legacy public header wins over custom private fallback",
@@ -145,9 +145,9 @@ func TestGetSecurityClientIPCustomHeaderPrecedenceAndFallback(t *testing.T) {
 			requestHeaders: map[string]string{
 				"CF-Connecting-IP": "unknown",
 				"X-Real-IP":        "proxy.internal",
-				"X-Forwarded-For":  "also-invalid, 203.0.113.50",
+				"X-Forwarded-For":  "also-invalid, 8.8.4.4",
 			},
-			want: "203.0.113.50",
+			want: "8.8.4.4",
 		},
 		{
 			name:         "all invalid legacy values fall back to the connection address",

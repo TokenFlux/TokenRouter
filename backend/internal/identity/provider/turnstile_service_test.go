@@ -219,3 +219,27 @@ func newInProcessTransport(handler http.HandlerFunc, capture func(r *http.Reques
 		return rec.Result(), nil
 	})
 }
+
+// TestTurnstileVerifier_FailClosedAndBodyLimit checks that a nil-client verifier
+// fails closed with its retained initErr and that responses exceeding
+// turnstileMaxResponseBytes are rejected.
+func TestTurnstileVerifier_FailClosedAndBodyLimit(t *testing.T) {
+	uninit := &turnstileVerifier{initErr: errors.New("pool unavailable"), verifyURL: turnstileVerifyURL}
+	_, err := uninit.VerifyToken(context.Background(), "sk", "tok", "")
+	require.ErrorContains(t, err, "pool unavailable")
+
+	oversized := &turnstileVerifier{
+		verifyURL: "http://in-process/turnstile",
+		httpClient: &http.Client{
+			Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(strings.NewReader(strings.Repeat("a", int(turnstileMaxResponseBytes)+1))),
+				}, nil
+			}),
+		},
+	}
+	_, err = oversized.VerifyToken(context.Background(), "sk", "tok", "")
+	require.Error(t, err)
+}

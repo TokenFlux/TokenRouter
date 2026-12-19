@@ -17,19 +17,14 @@ import (
 // ingress that controls those headers. A captured request policy keeps identity
 // and logging consumers on the same mode and ordered custom names.
 //
-// Compatibility selection delays private bridge addresses while looking for a
-// candidate outside privateNets. Custom candidates take precedence over built-in
-// candidates in that preferred class; private-only chains retain a custom then
-// built-in fallback. privateNets covers RFC1918, loopback, and ULA ranges, so this
-// preference follows those ranges rather than a general routability test.
+// Compatibility selection delays non-public bridge and reserved addresses while
+// looking for a public unicast candidate via ipmatch. Custom candidates take
+// precedence over built-in candidates in that preferred class; chains containing
+// only non-public addresses retain a custom then built-in fallback.
 
 // forwardedIPSettingsKey identifies the Gin value that pins forwarding mode
 // and custom-header order for subsequent client-address readers in one request.
 const forwardedIPSettingsKey = "tokenrouter.forwarded_ip_settings"
-
-// privateNets holds fallback-address ranges compiled before requests and read
-// unchanged by custom and built-in header preference checks during resolution.
-var privateNets []*net.IPNet
 
 // forwardedIPSettings is the copied forwarding policy shared by one request's readers.
 type forwardedIPSettings struct {
@@ -40,26 +35,6 @@ type forwardedIPSettings struct {
 	// headers uses copied slice storage so changing the caller's names later
 	// cannot redirect readers of this already captured request policy.
 	headers []string // ordered custom header names
-}
-
-// init compiles private fallback ranges before client-address resolution can run.
-// The entries cover RFC1918, IPv4/IPv6 loopback, and ULA; invalid fixed CIDRs panic
-// so a parsing failure cannot silently omit a configured preference range.
-func init() {
-	for _, cidr := range []string{
-		"10.0.0.0/8",
-		"172.16.0.0/12",
-		"192.168.0.0/16",
-		"127.0.0.0/8",
-		"::1/128",
-		"fc00::/7",
-	} {
-		_, block, err := net.ParseCIDR(cidr)
-		if err != nil {
-			panic("invalid CIDR: " + cidr)
-		}
-		privateNets = append(privateNets, block)
-	}
 }
 
 // SetForwardedIPSettings pins forwarding mode and header order to a request.
@@ -104,8 +79,8 @@ func requestUsesLegacyForwardedIPTrust(c *gin.Context) bool {
 // A nil context returns an empty string; a captured false mode delegates to Gin's
 // trusted-proxy resolver. An absent snapshot selects raw-header compatibility.
 //
-// Compatibility first selects a custom candidate outside privateNets, then a
-// built-in candidate outside those ranges. If neither source provides one, the
+// Compatibility first selects a custom public candidate, then a built-in public
+// candidate. If neither source provides one, the
 // custom private fallback precedes the built-in fallback, followed by Gin's
 // normalized address. This ordering lets an external forwarded address take
 // precedence over a private bridge while retaining a value for private-only
@@ -146,8 +121,8 @@ func GetClientIP(c *gin.Context) string {
 // in that order. Nil contexts return two empty strings, and invalid literals are
 // skipped so later names remain eligible.
 //
-// The first address outside privateNets ends the scan. The first address within
-// those ranges remains available as a fallback, but later private candidates
+// The first public unicast address ends the scan. The first non-public address
+// remains available as a fallback, but later non-public candidates
 // cannot displace it; GetClientIP checks built-in nonprivate candidates before
 // choosing that saved custom address.
 func resolveCustomForwardedClientIP(c *gin.Context, headers []string) (string, string) {
@@ -181,7 +156,7 @@ func resolveCustomForwardedClientIP(c *gin.Context, headers []string) (string, s
 }
 
 // resolveLegacyForwardedHeaderIP resolves built-in forwarding sources for a nonnil context.
-// It prefers the first address outside privateNets from CF-Connecting-IP, X-Real-IP,
+// It prefers the first public unicast address from CF-Connecting-IP, X-Real-IP,
 // then X-Forwarded-For. normalizeValidIP also accepts literal addresses with ports
 // that NormalizeIP can separate.
 //
@@ -267,18 +242,13 @@ func normalizeValidIP(value string) string {
 	return parsed.String()
 }
 
-// isPrivateIP reports whether a parsed address lies in the compiled privateNets ranges.
-// Invalid text returns false. Header resolvers validate literals before calling
-// this helper, so invalid input cannot win their nonprivate-address preference.
+// isPrivateIP reports whether a parsed address is non-public according to
+// ipmatch. Invalid text returns false. Header resolvers validate literals before
+// calling this helper, so invalid input cannot win their public-address preference.
 func isPrivateIP(ipStr string) bool {
 	ip := net.ParseIP(ipStr)
 	if ip == nil {
 		return false
 	}
-	for _, block := range privateNets {
-		if block.Contains(ip) {
-			return true
-		}
-	}
-	return false
+	return ipmatch.IsNonPublic(ip)
 }
