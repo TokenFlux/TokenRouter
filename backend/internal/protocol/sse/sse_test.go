@@ -462,3 +462,41 @@ func FuzzReaderArbitrarySplits(f *testing.F) {
 		require.Equal(t, expectedRoundTrip, roundTripFrames)
 	})
 }
+
+// TestNewReaderWithOptions verifies bare error-event dispatch, strict blank-line
+// termination at EOF, and dropping unterminated frames on non-EOF read errors.
+func TestNewReaderWithOptions(t *testing.T) {
+	// Default reader suppresses bare event: error; EmitEmptyErrorEvent emits it.
+	rawBareErr := "event: error\n\nevent: ping\n\ndata: {\"ok\":true}\n\n"
+	defaultFrames, err := collectFrames(t, NewReader(strings.NewReader(rawBareErr)))
+	require.NoError(t, err)
+	require.Equal(t, []Frame{{Data: []byte(`{"ok":true}`)}}, defaultFrames)
+
+	errFrames, err := collectFrames(t, NewReaderWithOptions(strings.NewReader(rawBareErr), ReaderOptions{EmitEmptyErrorEvent: true}))
+	require.NoError(t, err)
+	require.Equal(t, []Frame{{Event: "error"}, {Data: []byte(`{"ok":true}`)}}, errFrames)
+
+	// RequireBlankLine drops an unterminated trailing frame at normal EOF.
+	unterminated := "data: {\"a\":1}\n\ndata: {\"tail\":2}"
+	strictFrames, err := collectFrames(t, NewReaderWithOptions(strings.NewReader(unterminated), ReaderOptions{RequireBlankLine: true}))
+	require.NoError(t, err)
+	require.Equal(t, []Frame{{Data: []byte(`{"a":1}`)}}, strictFrames)
+
+	// DropUnterminatedOnError drops a complete JSON trailing frame when a non-EOF
+	// read error arrives before its blank delimiter.
+	boom := errors.New("stream reset")
+	sr := &errTailReader{prefix: []byte("data: {\"a\":1}\n\ndata: {\"tail\":2}"), err: boom}
+	keptFrames, keptErr := collectFrames(t, NewReader(sr))
+	require.ErrorIs(t, keptErr, boom)
+	require.Len(t, keptFrames, 2)
+
+	srDrop := &errTailReader{prefix: []byte("data: {\"a\":1}\n\ndata: {\"tail\":2}"), err: boom}
+	droppedFrames, droppedErr := collectFrames(t, NewReaderWithOptions(srDrop, ReaderOptions{DropUnterminatedOnError: true}))
+	require.ErrorIs(t, droppedErr, boom)
+	require.Equal(t, []Frame{{Data: []byte(`{"a":1}`)}}, droppedFrames)
+
+	// Nil reader with options returns exhausted immediately.
+	nilReader := NewReaderWithOptions(nil, ReaderOptions{EmitEmptyErrorEvent: true})
+	require.False(t, nilReader.Scan())
+	require.NoError(t, nilReader.Err())
+}

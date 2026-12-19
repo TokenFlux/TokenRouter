@@ -63,15 +63,37 @@ type Frame struct {
 	Terminal bool // whether the frame ends the client-facing protocol stream
 }
 
+// ReaderOptions configures optional SSE framing policies for NewReaderWithOptions.
+type ReaderOptions struct {
+	// MaxFrameBytes bounds accumulated bytes in one SSE frame. Nonpositive
+	// values select DefaultMaxFrameBytes.
+	MaxFrameBytes int
+
+	// EmitEmptyErrorEvent dispatches a Frame whose trimmed Event is "error" even
+	// when no data field was received, instead of suppressing empty-data frames.
+	EmitEmptyErrorEvent bool
+
+	// DropUnterminatedOnError discards an unterminated trailing frame when a
+	// non-EOF read error interrupts the stream, even when its joined Data is valid JSON.
+	DropUnterminatedOnError bool
+
+	// RequireBlankLine suppresses an unterminated trailing frame at normal EOF
+	// when no terminating blank line was received.
+	RequireBlankLine bool
+}
+
 // Reader incrementally scans bounded SSE frames from an io.Reader on a single
 // goroutine. Its zero value is exhausted and returns false from Scan and nil
 // from Err.
 type Reader struct {
-	// br and maxBytes hold the buffered source stream and per-frame byte limit.
-	// Termination clears br so completed or failed readers release buffer memory
-	// and never read from the underlying stream again.
-	br       *bufio.Reader // buffered source byte stream
-	maxBytes int           // maximum accumulated bytes per frame
+	// br, maxBytes, and framing flags hold the buffered source stream, per-frame
+	// byte limit, and optional termination policies. Termination clears br so
+	// completed or failed readers release buffer memory and never read again.
+	br                      *bufio.Reader // buffered source byte stream
+	maxBytes                int           // maximum accumulated bytes per frame
+	emitEmptyErrorEvent     bool          // dispatch bare event: error frames with empty data
+	dropUnterminatedOnError bool          // skip unterminated frames on non-EOF read errors
+	requireBlankLine        bool          // ignore unterminated frames lacking a blank line at EOF
 
 	// started, line, event, data, hasData, and frameBytes track the pending frame
 	// across chunk boundaries. Blank delimiters reset event, data, hasData, and
@@ -198,11 +220,25 @@ func NewReader(r io.Reader) *Reader {
 // values select DefaultMaxFrameBytes, and a nil r yields an exhausted Reader;
 // callers serialize access and close r when done.
 func NewReaderLimit(r io.Reader, maxFrameBytes int) *Reader {
+	return NewReaderWithOptions(r, ReaderOptions{MaxFrameBytes: maxFrameBytes})
+}
+
+// NewReaderWithOptions constructs a Reader over r configured by opts.
+// Nonpositive MaxFrameBytes values select DefaultMaxFrameBytes, and a nil r
+// yields an exhausted Reader; callers serialize access and close r when done.
+func NewReaderWithOptions(r io.Reader, opts ReaderOptions) *Reader {
+	maxFrameBytes := opts.MaxFrameBytes
 	if maxFrameBytes <= 0 {
 		maxFrameBytes = DefaultMaxFrameBytes
 	}
 	if r == nil {
-		return &Reader{maxBytes: maxFrameBytes, finished: true}
+		return &Reader{
+			maxBytes:                maxFrameBytes,
+			emitEmptyErrorEvent:     opts.EmitEmptyErrorEvent,
+			dropUnterminatedOnError: opts.DropUnterminatedOnError,
+			requireBlankLine:        opts.RequireBlankLine,
+			finished:                true,
+		}
 	}
 	// Cap the read buffer near small frame limits so tests and tight bounds do
 	// not prefetch far past an overflowing frame while keeping bufio's minimum.
@@ -211,8 +247,11 @@ func NewReaderLimit(r io.Reader, maxFrameBytes int) *Reader {
 		bufSize = max(maxFrameBytes+2, minReaderBufferSize)
 	}
 	return &Reader{
-		br:       bufio.NewReaderSize(r, bufSize),
-		maxBytes: maxFrameBytes,
+		br:                      bufio.NewReaderSize(r, bufSize),
+		maxBytes:                maxFrameBytes,
+		emitEmptyErrorEvent:     opts.EmitEmptyErrorEvent,
+		dropUnterminatedOnError: opts.DropUnterminatedOnError,
+		requireBlankLine:        opts.RequireBlankLine,
 	}
 }
 
@@ -358,8 +397,11 @@ func (r *Reader) finishAtReadEnd(rawLine []byte, readErr error) bool {
 		r.err = readErr
 	}
 	// Connection drops can arrive after a complete final JSON event before its
-	// blank line; deliver valid JSON for usage/stop capture and drop truncated data.
-	if !ok || (r.err != nil && !json.Valid(frame.Data)) {
+	// blank line; by default deliver valid JSON for usage/stop capture and drop
+	// truncated data unless caller options require strict termination.
+	if !ok ||
+		(r.err == nil && r.requireBlankLine) ||
+		(r.err != nil && (r.dropUnterminatedOnError || !json.Valid(frame.Data))) {
 		r.current = Frame{}
 		return false
 	}
@@ -412,7 +454,7 @@ func (r *Reader) consumeField(line []byte) {
 // the next frame.
 func (r *Reader) dispatch() (Frame, bool) {
 	var frame Frame
-	ok := len(r.data) > 0
+	ok := len(r.data) > 0 || (r.emitEmptyErrorEvent && strings.TrimSpace(r.event) == "error")
 	if ok {
 		frame = Frame{
 			Event: r.event,

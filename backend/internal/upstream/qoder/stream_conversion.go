@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -162,14 +163,13 @@ func ReadQoderSSEEventsContext(ctx context.Context, resp *http.Response) ([]SSEE
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 0, 64*1024), defaultMaxLineSize)
+	reader := sse.NewReaderLimit(resp.Body, defaultMaxLineSize)
 	events := make([]SSEEvent, 0)
-	for scanner.Scan() {
+	for reader.Scan() {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		parsed, err := ParseSSELine(scanner.Text())
+		parsed, err := ParseSSELine("data: " + string(reader.Frame().Data))
 		if err != nil {
 			return nil, err
 		}
@@ -180,9 +180,9 @@ func ReadQoderSSEEventsContext(ctx context.Context, resp *http.Response) ([]SSEE
 			}
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		if errors.Is(err, bufio.ErrTooLong) {
-			return nil, fmt.Errorf("SSE event exceeds max line size (%d bytes, buffer limit %d): %w", defaultMaxLineSize, 64*1024, err)
+	if err := reader.Err(); err != nil {
+		if errors.Is(err, sse.ErrFrameTooLarge) {
+			return nil, fmt.Errorf("SSE event exceeds max line size (%d bytes): %w", defaultMaxLineSize, bufio.ErrTooLong)
 		}
 		return nil, err
 	}

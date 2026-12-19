@@ -12,7 +12,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -153,50 +152,12 @@ func NativeAnthropicStreaming(ctx context.Context, resp *http.Response, c *upstr
 	}
 	sawTerminalEvent := false
 
-	scanner := bufio.NewScanner(resp.Body)
 	maxLineSize := o.MaxLineSize()
-	scanBuf := httpclient.GetSSEScannerBuf64K()
-	// The 64 KiB starting capacity remains usable when the configured maximum
-	// is smaller; that maximum bounds subsequent scanner growth for this
-	// native stream.
-	scanner.Buffer(scanBuf[:0], maxLineSize)
-
-	// scanEvent carries a scanned native SSE line or scanner failure to the consumer.
-	type scanEvent struct {
-		line string // scanned native SSE line
-		err  error  // scanner failure evidence
-	}
-	events := make(chan scanEvent, 16)
-	done := make(chan struct{})
-	sendEvent := func(ev scanEvent) bool {
-		select {
-		case events <- ev:
-			return true
-		case <-done:
-			return false
-		}
-	}
-	var lastReadAt int64
-	atomic.StoreInt64(&lastReadAt, time.Now().UnixNano())
-	// Keep pooled scanner storage with the reader goroutine until Scan ends; a
-	// returning consumer may still need the caller's body closure to unblock that
-	// reader.
-	go func(scanBuf *httpclient.SSEScannerBuf64K) {
-		defer httpclient.PutSSEScannerBuf64K(scanBuf)
-		defer close(events)
-		for scanner.Scan() {
-			atomic.StoreInt64(&lastReadAt, time.Now().UnixNano())
-			if !sendEvent(scanEvent{line: scanner.Text()}) {
-				return
-			}
-		}
-		if err := scanner.Err(); err != nil {
-			_ = sendEvent(scanEvent{err: err})
-		}
-	}(scanBuf)
+	var lastReadAt atomic.Int64
+	events, stopScanner := startSSELineScanner(resp.Body, maxLineSize, &lastReadAt)
 	// Signal abandoned channel publication on return; this releases sends but not
 	// a blocked Scan, which remains tied to the execution caller's body cleanup.
-	defer close(done)
+	defer stopScanner()
 
 	streamInterval := o.StreamInterval()
 	var intervalTicker *time.Ticker
@@ -287,7 +248,7 @@ func NativeAnthropicStreaming(ctx context.Context, resp *http.Response, c *upstr
 		// timestamp; queued consumer work alone does not reset the vendor read
 		// interval.
 		case <-intervalCh:
-			lastRead := time.Unix(0, atomic.LoadInt64(&lastReadAt))
+			lastRead := time.Unix(0, lastReadAt.Load())
 			if time.Since(lastRead) < streamInterval {
 				continue
 			}

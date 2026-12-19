@@ -1,7 +1,6 @@
 package upstream
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -20,6 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	geminiwire "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 )
 
 // gemini_stream.go consumes bounded Gemini SSE frames and distinguishes model
@@ -41,9 +41,6 @@ const (
 	// geminiStreamTailLimit bounds trailing usage collection after completion,
 	// preventing an upstream that never closes from delaying client EOF indefinitely.
 	geminiStreamTailLimit = 5 * time.Second
-	// geminiStreamReadBuffer bounds ordinary I/O chunks independently of the
-	// configured whole-frame limit, so partial lines continue renewing activity.
-	geminiStreamReadBuffer = 32 * 1024
 )
 
 // GeminiStreamOptions supplies framing limits and platform envelope extraction.
@@ -400,19 +397,20 @@ func (b *geminiStreamBody) Close() error {
 	return b.err
 }
 
-// readGeminiFrames splits bounded SSE events without buffering the complete response.
-// It is the only frame producer and always sends a final error, including EOF.
-// The stop channel interrupts delivery; the owner closes body to interrupt reads.
+// readGeminiFrames splits bounded SSE events through protocol/sse.Reader without
+// buffering the complete response. It is the only frame producer and always sends
+// a final error, including EOF. The stop channel interrupts delivery; the owner
+// closes body to interrupt reads.
 //
-// Framing includes ignored fields and comments in the byte limit, while partial
-// lines are accumulated only up to that same bound. Data fields join with newline
-// separators before JSON validation. EOF can complete a valid final event without
-// an empty line; a non-EOF read failure never forwards its unfinished frame.
+// Framing includes ignored fields and comments in the byte limit, joins data
+// fields with LF, emits bare event: error frames, and allows EOF to complete an
+// unterminated final event while discarding unfinished frames on read failures.
 func readGeminiFrames(body io.Reader, limit int, frames chan<- geminiStreamFrame, stop <-chan struct{}) {
-	reader := bufio.NewReaderSize(body, geminiStreamReadBuffer)
-	var line, data []byte
-	event := ""
-	frameBytes := 0
+	reader := sse.NewReaderWithOptions(body, sse.ReaderOptions{
+		MaxFrameBytes:           limit,
+		EmitEmptyErrorEvent:     true,
+		DropUnterminatedOnError: true,
+	})
 	send := func(frame geminiStreamFrame) bool {
 		select {
 		case frames <- frame:
@@ -421,55 +419,18 @@ func readGeminiFrames(body io.Reader, limit int, frames chan<- geminiStreamFrame
 			return false
 		}
 	}
-	emit := func() bool {
-		if len(data) == 0 && event != "error" {
-			return true
-		}
-		return send(geminiStreamFrame{event: event, data: bytes.Clone(data)})
-	}
-	for {
-		fragment, err := reader.ReadSlice('\n')
-		frameBytes += len(fragment)
-		if frameBytes > limit {
-			send(geminiStreamFrame{err: newGeminiStreamError("stream_frame_too_large", "Upstream SSE frame exceeds the configured limit", nil)})
-			return
-		}
-		line = append(line, fragment...)
-		if errors.Is(err, bufio.ErrBufferFull) {
-			continue
-		}
-		if err != nil && !errors.Is(err, io.EOF) {
-			send(geminiStreamFrame{err: err})
-			return
-		}
-		value := bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
-		if len(value) == 0 {
-			if !emit() {
-				return
-			}
-			data = data[:0]
-			event = ""
-			frameBytes = 0
-		} else if value[0] != ':' {
-			field, content, _ := bytes.Cut(value, []byte(":"))
-			content = bytes.TrimPrefix(content, []byte(" "))
-			switch string(field) {
-			case "data":
-				if len(data) > 0 {
-					data = append(data, '\n')
-				}
-				data = append(data, content...)
-			case "event":
-				event = string(content)
-			}
-		}
-		line = line[:0]
-		if errors.Is(err, io.EOF) {
-			if !emit() {
-				return
-			}
-			send(geminiStreamFrame{err: io.EOF})
+	for reader.Scan() {
+		frame := reader.Frame()
+		if !send(geminiStreamFrame{event: frame.Event, data: frame.Data}) {
 			return
 		}
 	}
+	if err := reader.Err(); err != nil {
+		if errors.Is(err, sse.ErrFrameTooLarge) {
+			err = newGeminiStreamError("stream_frame_too_large", "Upstream SSE frame exceeds the configured limit", nil)
+		}
+		send(geminiStreamFrame{err: err})
+		return
+	}
+	send(geminiStreamFrame{err: io.EOF})
 }

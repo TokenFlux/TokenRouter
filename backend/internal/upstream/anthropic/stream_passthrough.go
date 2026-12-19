@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -32,6 +33,13 @@ import (
 // before that evidence returns accumulated state with an error. The reader
 // signals the scanner to stop delivering on return, and its caller closes the
 // body to unblock any remaining transport read.
+
+// sseLineScanEvent carries one verbatim SSE line or read error from the
+// pooled passthrough line scanner to a native Anthropic streaming loop.
+type sseLineScanEvent struct {
+	line string // upstream scanner line text without trailing newline
+	err  error  // upstream scanner read failure
+}
 
 // StreamResponsePassthrough forwards API-key SSE lines and returns parsed
 // usage and client-disconnect state. Callers provide a
@@ -89,57 +97,16 @@ func StreamResponsePassthrough(
 	clientDisconnected := false
 	sawTerminalEvent := false
 
-	scanner := bufio.NewScanner(resp.Body)
 	maxLineSize := options.MaxLineSize
 	if maxLineSize <= 0 {
 		maxLineSize = upstream.DefaultSSELineLimit
 	}
-	// The pooled initial buffer keeps its 64 KiB capacity even when the
-	// configured growth limit is smaller, so that setting cannot shrink the
-	// already available scanner storage.
-	scanBuf := httpclient.GetSSEScannerBuf64K()
-	scanner.Buffer(scanBuf[:0], maxLineSize)
-
-	// scanEvent carries one scanner line or read error to the passthrough loop.
-	type scanEvent struct {
-		line string // upstream scanner line text
-		err  error  // upstream scanner read failure
-	}
-	// Scanner reads advance separately from synchronous client writes and timer
-	// handling. The bounded event channel carries lines and read failure, while
-	// done lets delivery stop once the response loop returns.
-	events := make(chan scanEvent, 16)
-	done := make(chan struct{})
-	sendEvent := func(ev scanEvent) bool {
-		select {
-		case events <- ev:
-			return true
-		case <-done:
-			return false
-		}
-	}
-	// The scanner publishes successful read time atomically, even when client
-	// writes delay event processing. Idle decisions read that timestamp rather
-	// than using downstream progress as upstream activity.
-	var lastReadAt int64
-	atomic.StoreInt64(&lastReadAt, time.Now().UnixNano())
-	go func(scanBuf *httpclient.SSEScannerBuf64K) {
-		defer httpclient.PutSSEScannerBuf64K(scanBuf)
-		defer close(events)
-		for scanner.Scan() {
-			atomic.StoreInt64(&lastReadAt, time.Now().UnixNano())
-			if !sendEvent(scanEvent{line: scanner.Text()}) {
-				return
-			}
-		}
-		if err := scanner.Err(); err != nil {
-			_ = sendEvent(scanEvent{err: err})
-		}
-	}(scanBuf)
+	var lastReadAt atomic.Int64
+	events, stopScanner := startSSELineScanner(resp.Body, maxLineSize, &lastReadAt)
 	// Signal the scanner to stop channel delivery when processing returns. A
 	// blocked body read still relies on caller-owned closure, and buffer return
 	// waits for that goroutine's exit.
-	defer close(done)
+	defer stopScanner()
 
 	streamInterval := options.Interval
 	var intervalTimer *time.Timer
@@ -200,7 +167,7 @@ func StreamResponsePassthrough(
 				// disconnected timeout case.
 				if !sawTerminalEvent {
 					if clientDisconnected && streamInterval > 0 {
-						lastRead := time.Unix(0, atomic.LoadInt64(&lastReadAt))
+						lastRead := time.Unix(0, lastReadAt.Load())
 						if time.Since(lastRead) >= streamInterval {
 							return &StreamResult{Usage: usage, ClientDisconnect: true}, fmt.Errorf("stream usage incomplete after timeout")
 						}
@@ -280,7 +247,7 @@ func StreamResponsePassthrough(
 			writeFilteredLines(heartbeatFilter.Push([]byte(line + "\n")))
 
 		case <-intervalCh:
-			lastRead := time.Unix(0, atomic.LoadInt64(&lastReadAt))
+			lastRead := time.Unix(0, lastReadAt.Load())
 			if elapsed := time.Since(lastRead); elapsed < streamInterval {
 				// The scanner can read after the interval timer was scheduled
 				// but before its tick is handled. Wait the remaining idle
@@ -298,6 +265,43 @@ func StreamResponsePassthrough(
 			return &StreamResult{Usage: usage}, fmt.Errorf("stream data interval timeout")
 		}
 	}
+}
+
+// startSSELineScanner reads verbatim lines from body using a pooled 64 KiB
+// initial buffer (with growth capped at maxLineSize) so native passthrough
+// streams preserve unknown fields and exact data spacing while feeding
+// upstream.SSEHeartbeatLineFilter. It stores each completed scan timestamp in
+// lastReadAt and returns the event channel plus a stop function; callers still
+// close body to unblock any pending Read and return the pooled buffer.
+func startSSELineScanner(body io.Reader, maxLineSize int, lastReadAt *atomic.Int64) (<-chan sseLineScanEvent, func()) {
+	scanner := bufio.NewScanner(body)
+	// The pooled initial buffer keeps its 64 KiB capacity even when maxLineSize
+	// is smaller; maxLineSize bounds subsequent scanner growth.
+	scanBuf := httpclient.GetSSEScannerBuf64K()
+	scanner.Buffer(scanBuf[:0], maxLineSize)
+
+	events := make(chan sseLineScanEvent, 16)
+	done := make(chan struct{})
+	lastReadAt.Store(time.Now().UnixNano())
+	go func(buf *httpclient.SSEScannerBuf64K) {
+		defer httpclient.PutSSEScannerBuf64K(buf)
+		defer close(events)
+		for scanner.Scan() {
+			lastReadAt.Store(time.Now().UnixNano())
+			select {
+			case events <- sseLineScanEvent{line: scanner.Text()}:
+			case <-done:
+				return
+			}
+		}
+		if err := scanner.Err(); err != nil {
+			select {
+			case events <- sseLineScanEvent{err: err}:
+			case <-done:
+			}
+		}
+	}(scanBuf)
+	return events, func() { close(done) }
 }
 
 // ExtractSSEDataLine returns the payload after an exact leading data: prefix.

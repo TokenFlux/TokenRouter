@@ -469,8 +469,9 @@ internal/upstream/zhipu/...`, Tests: ""},
 		{Scope: "internal/app", Imports: "github.com/imroc/req/v3", Files: "provider_management.go"},
 		{Scope: "internal/infra", Imports: "github.com/imroc/req/v3", Files: "httpclient/pool.go httpclient/req_pool.go httpclient/req_pool_test.go"},
 		{Scope: "internal/upstream/openai", Imports: "github.com/imroc/req/v3", Files: "privacy_client.go"},
-		// Only converted Messages readers need the IR exchange and stream parser.
-		{Scope: "internal/upstream/anthropic", Imports: "internal/protocol/convert internal/protocol/ir internal/protocol/sse", Files: "response_converted.go response_converted_test.go"},
+		// Only converted Messages readers need the IR exchange; stream.go also shares protocol/sse.
+		{Scope: "internal/upstream/anthropic", Imports: "internal/protocol/convert internal/protocol/ir", Files: "response_converted.go response_converted_test.go"},
+		{Scope: "internal/upstream/anthropic", Imports: "internal/protocol/sse", Files: "response_converted.go response_converted_test.go stream.go"},
 		{Scope: "internal/upstream/anthropic", Imports: "internal/protocol/wirejson", Files: "response_converted.go"},
 		{Scope: "internal/upstream/anthropic", Imports: "github.com/imroc/req/v3", Files: "oauth_client.go oauth_client_test.go"},
 		{Scope: "internal/provider/provider", Imports: "github.com/imroc/req/v3", Files: "crs_client_test.go openai_authorization_test.go privacy_test.go refresh_errors_test.go"},

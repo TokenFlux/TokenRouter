@@ -2,9 +2,12 @@ package openai
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"strings"
+	"sync"
 
+	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 )
 
@@ -17,14 +20,38 @@ type CompatBufferedReadError struct {
 	cause error // underlying response read failure
 }
 
-// NewCompatSSEScanner returns a line scanner with a sixty-four-KiB initial
-// buffer and maxLineSize growth limit. The initial buffer can already admit
-// larger lines than a smaller supplied maximum; callers own the reader
-// lifetime.
+// NewCompatSSEScanner returns a line scanner backed by a pooled 64 KiB initial
+// buffer from httpclient.SSEScannerBuf64KPool and bounded by maxLineSize. The
+// initial buffer can already admit larger lines than a smaller supplied maximum;
+// callers own the reader lifetime.
+//
+// Scanning to EOF or a non-EOF read error returns the pooled buffer once via a
+// wrapped bufio.ScanLines split function. Callers that stop scanning early or
+// trigger bufio.ErrTooLong leave the buffer to garbage collection without risking
+// use-after-return on retained scanner tokens.
 func NewCompatSSEScanner(r io.Reader, maxLineSize int) *bufio.Scanner {
 	scanner := bufio.NewScanner(r)
-	// Start with storage sized for ordinary SSE lines before scanner growth.
-	scanner.Buffer(make([]byte, 0, 64*1024), maxLineSize)
+	scanBuf := httpclient.GetSSEScannerBuf64K()
+	// Start with pooled 64 KiB storage for ordinary SSE lines before scanner growth.
+	scanner.Buffer(scanBuf[:0], maxLineSize)
+	var releaseOnce sync.Once
+	release := func() {
+		releaseOnce.Do(func() {
+			httpclient.PutSSEScannerBuf64K(scanBuf)
+		})
+	}
+	scanner.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+		advance, token, err := bufio.ScanLines(data, atEOF)
+		if (atEOF && token == nil && err == nil) || (err != nil && !errors.Is(err, bufio.ErrFinalToken)) {
+			release()
+			if err == nil {
+				// ErrFinalToken with nil token stops future Scan calls without clearing
+				// any retained underlying read error or leaving scanner.Bytes aliasing buf.
+				return 0, nil, bufio.ErrFinalToken
+			}
+		}
+		return advance, token, err
+	})
 	return scanner
 }
 
