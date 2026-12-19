@@ -239,6 +239,7 @@ MCP OAuth 公开地址沿用 `frontend_url`（数据库非空优先，其次 `si
 | 高级调度旧进程键、`openai_advanced_scheduler_*`、`advanced_scheduler_enabled` | 进程默认迁至 `scheduling.advanced`，运行时改用 `advanced_scheduler_*`；旧管理字段返回已弃用错误，无全局高级调度开关 |
 | Responses WS 旧总开关、认证类型开关、强制 HTTP、新旧模式选择、协议版本开关，以及 HTTP 转 WS 预热/重试退避/批量刷新/存储恢复/日志采样 | v1 升级删除，v2 起出现即拒绝；客户端 WS 准入改由分组协议控制，连接池在线参数归 `responses_ws` / `gateway.openai.responses_ws` |
 | `batch_image` 整段配置与 `BATCH_IMAGE_*` 环境变量 | 已下线；v1 升级时丢弃旧键，v4 配置文件保留顶层 `batch_image` 时启动阶段在内存忽略并输出告警（不改写磁盘文件），`BATCH_IMAGE_*` 环境变量按已退役变量输出告警 |
+| `gateway.live`、`gateway.openai.live` 与 `GATEWAY_LIVE_MAX_SESSION_DURATION_SECONDS` | 已下线；v1 升级丢弃 `gateway.live`，v2/v3 升至 v4 丢弃 `gateway.openai.live`，v4 保留 `gateway.openai.live` 时启动阶段在内存忽略并告警（不改写磁盘），环境变量按已退役变量告警 |
 | `grok_cross_client_model_map_enabled` | 已移除，管理设置传入返回 400（改用手动模型映射） |
 | 站点名称、标题和副标题的 `_zh`、`_en` 字段 | 已移除，管理接口写入返回 `REMOVED_SETTING_FIELD`（改用 `site_texts`） |
 

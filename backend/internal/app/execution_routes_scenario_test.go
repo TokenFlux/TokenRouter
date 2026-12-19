@@ -33,8 +33,6 @@ func (r executionRoute) execute(t *testing.T) {
 		runStage7RouteTableGatewayCell(t, conversionRouteEntry{ClientProtocol: r.ClientProtocol, Platform: r.platform, ProviderType: r.kind, UpstreamProtocol: r.UpstreamProtocol}, r.mode)
 	case capability.ResponsesSession, capability.RealtimeVoice:
 		r.executeSocket(t)
-	case capability.LiveSession:
-		r.executeLive(t)
 	default:
 		r.executeHTTP(t)
 	}

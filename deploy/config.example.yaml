@@ -471,9 +471,6 @@ gateway:
       fallback_error_threshold: 2
       fallback_window_seconds: 60
       fallback_ttl_seconds: 600
-    # Hard duration limit for each ChatGPT Frameless Live session (seconds).
-    live:
-      max_session_duration_seconds: 3600
   images:
     # Per decoded image (264 MiB) and shared JSON/SSE response budget (356 MiB).
     # The latter must accommodate one Base64 file plus 4 MiB of metadata.

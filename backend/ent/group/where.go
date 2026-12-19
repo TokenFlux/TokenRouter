@@ -160,11 +160,6 @@ func DefaultImageModel(v string) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldDefaultImageModel, v))
 }
 
-// AllowLive applies equality check predicate on the "allow_live" field. It's identical to AllowLiveEQ.
-func AllowLive(v bool) predicate.Group {
-	return predicate.Group(sql.FieldEQ(FieldAllowLive, v))
-}
-
 // OpenaiFastPolicy applies equality check predicate on the "openai_fast_policy" field. It's identical to OpenaiFastPolicyEQ.
 func OpenaiFastPolicy(v string) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldOpenaiFastPolicy, v))
@@ -1183,16 +1178,6 @@ func DefaultImageModelEqualFold(v string) predicate.Group {
 // DefaultImageModelContainsFold applies the ContainsFold predicate on the "default_image_model" field.
 func DefaultImageModelContainsFold(v string) predicate.Group {
 	return predicate.Group(sql.FieldContainsFold(FieldDefaultImageModel, v))
-}
-
-// AllowLiveEQ applies the EQ predicate on the "allow_live" field.
-func AllowLiveEQ(v bool) predicate.Group {
-	return predicate.Group(sql.FieldEQ(FieldAllowLive, v))
-}
-
-// AllowLiveNEQ applies the NEQ predicate on the "allow_live" field.
-func AllowLiveNEQ(v bool) predicate.Group {
-	return predicate.Group(sql.FieldNEQ(FieldAllowLive, v))
 }
 
 // OpenaiFastPolicyEQ applies the EQ predicate on the "openai_fast_policy" field.

@@ -34,7 +34,7 @@ func TestRoutePlanCandidateRecalculationAndIsolation(t *testing.T) {
 	_, ok = plan.ResolveCandidate(chat)
 	require.False(t, ok)
 	group.ProtocolFallbacks[capability.ProtocolAnthropicMessages][0] = capability.ProtocolOpenAIChatCompletions
-	plan.AllowedProtocols()[0] = capability.ProtocolLive
+	plan.AllowedProtocols()[0] = capability.ProtocolResponsesCompact
 	again, ok := plan.ResolveCandidate(responses)
 	require.True(t, ok)
 	require.Equal(t, first, again)

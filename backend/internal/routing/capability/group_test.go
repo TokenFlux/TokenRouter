@@ -15,7 +15,7 @@ import (
 // retain their original catalogue order.
 func TestGroupClientProtocolMatrix(t *testing.T) {
 	supported := SupportedGroupClientProtocols("")
-	require.Len(t, supported, 26)
+	require.Len(t, supported, 25)
 	require.Contains(t, supported, ProtocolDeepSeekSearch)
 	require.Contains(t, supported, ProtocolDeepSeekFetch)
 	require.Contains(t, supported, ProtocolDeepSeekOCR)
@@ -25,7 +25,7 @@ func TestGroupClientProtocolMatrix(t *testing.T) {
 	require.NotContains(t, supported, ProtocolQoderChat)
 	require.Equal(t, []ProtocolID{ProtocolAnthropicMessages, ProtocolOpenAIResponses, ProtocolOpenAIChatCompletions}, DefaultGroupClientProtocols(""))
 	require.Empty(t, DefaultProtocolFallbacks(""))
-	supported[0] = ProtocolLive
+	supported[0] = ProtocolResponsesCompact
 	require.Equal(t, ProtocolAnthropicMessages, SupportedGroupClientProtocols("")[0])
 }
 

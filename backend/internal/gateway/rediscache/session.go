@@ -2,12 +2,8 @@ package rediscache
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -18,28 +14,21 @@ import (
 )
 
 // session.go stores gateway session state in Redis and arbitrates
-// response-window ownership and Live controller transitions.
+// response-window ownership.
 // Gateway session keys coordinate response-window owners, deferred video
-// billing, transcript blocks, and saved Live calls through one Redis client.
-// Atomic scripts replace or compare an owner before changing its window, while
-// Live scripts qualify stored controller transitions and deduplicate closure
-// claims.
+// billing, and transcript blocks through one Redis client. Atomic scripts
+// replace or compare an owner before changing its window.
 //
 // Transcript blocking publishes bounded exact-key batches before a coarse
 // scope marker, so a fresh marker does not advertise work that has not
-// completed. Earlier successful batches survive a later error. Live hashes
-// retain the adapter's serialized field subset, with creation and expiry
-// encoded in milliseconds and model mappings as JSON; ActorUserID and TeamID
-// are omitted. Logical call expiry remains separate from the Redis TTL and
-// closure-marker retention. Billing claim deletion uses its key alone, leaving
-// persistent settlement deduplication to the billing layer.
+// completed. Earlier successful batches survive a later error. Billing claim
+// deletion uses its key alone, leaving persistent settlement deduplication to
+// the billing layer.
 
 const (
-	// Response-window and Live-call prefixes partition their stored controller
-	// state; callers supply the group/session identity or precomputed call hash
-	// used inside that namespace.
+	// Response-window prefix partitions stored controller state; callers supply
+	// the group/session identity used inside that namespace.
 	openAIResponsesSessionWindowPrefix = "openai_responses_session_window:" // response-window owner key namespace
-	liveCallPrefix                     = "live:call:"                       // saved Live-call hash namespace
 
 	// Video snapshot and claim prefixes keep creation-time billing evidence
 	// separate from a temporary claimant marker, which guards polling while
@@ -84,76 +73,24 @@ return 1
 `)
 
 	// These assertions keep the combined adapter discoverable through
-	// response-window, video, transcript-block, and Live-store interfaces
-	// consumed by the gateway's independent session components.
+	// response-window, video, and transcript-block interfaces consumed by the
+	// gateway's independent session components.
 	_ session.OpenAIWSSessionPreemptionCache = (*gatewayCache)(nil)
 	_ session.GrokVideoBillingCache          = (*gatewayCache)(nil)
 	_ session.CyberSessionBlockStore         = (*gatewayCache)(nil)
-	_ session.LiveCallStore                  = (*gatewayCache)(nil)
-
-	// claimLiveControllerScript compares controller state before claiming
-	// observer or proxy ownership; callers use the defined labels, and the script
-	// records the supplied owner with that controller.
-	claimLiveControllerScript = redis.NewScript(`
-	local key = KEYS[1]
-	local target = ARGV[1]
-	local owner = ARGV[2]
-	local current = redis.call('HGET', key, 'controller')
-	if current == false or current == 'closed' then
-		return 0
-	end
-	if target == 'observer' and current ~= 'pending' then
-		return 0
-	end
-	if target == 'proxy' and current ~= 'pending' and current ~= 'observer' and
-		(current ~= 'proxy' or redis.call('HGET', key, 'controller_owner') ~= owner) then
-		return 0
-	end
-	redis.call('HSET', key, 'controller', target, 'controller_owner', owner)
-	return 1
-`)
-
-	// markLiveCallClosedScript changes an existing nonclosed call to closed and
-	// resets retention; its first acknowledged success permits the runtime's
-	// separate cleanup and recording attempts.
-	markLiveCallClosedScript = redis.NewScript(`
-	local key = KEYS[1]
-	if redis.call('EXISTS', key) == 0 then
-		return 0
-	end
-	if redis.call('HGET', key, 'controller') == 'closed' then
-		return 0
-	end
-	redis.call('HSET', key, 'controller', 'closed', 'controller_owner', '')
-	redis.call('EXPIRE', key, ARGV[1])
-	return 1
-`)
-
-	// releaseLiveControllerScript returns proxy control to pending only for the
-	// matching owner, preventing a stale proxy cleanup from relinquishing another
-	// owner's current claim.
-	releaseLiveControllerScript = redis.NewScript(`
-	local key = KEYS[1]
-	if redis.call('HGET', key, 'controller') ~= 'proxy' or
-		redis.call('HGET', key, 'controller_owner') ~= ARGV[1] then
-		return 0
-	end
-	redis.call('HSET', key, 'controller', 'pending', 'controller_owner', '')
-	return 1
-`)
 )
 
-// gatewayCache combines scheduler sticky bindings with gateway protocol and
-// Live state on Redis.
+// gatewayCache combines scheduler sticky bindings with gateway protocol state
+// on Redis.
 type gatewayCache struct {
 	*schedulerredis.StickyCache               // inherited scheduler sticky binding operations
 	rdb                         *redis.Client // shared application Redis command client
 }
 
 // NewGatewayCache binds the supplied client to sticky and protocol session
-// operations. Callers provide a usable client for direct transcript and Live
-// methods; guarded response-window and video methods report unavailable when
-// the client is nil.
+// operations. Callers provide a usable client for direct transcript methods;
+// guarded response-window and video methods report unavailable when the client
+// is nil.
 func NewGatewayCache(rdb *redis.Client) session.GatewayCache {
 	return &gatewayCache{rdb: rdb, StickyCache: schedulerredis.NewStickyCache(rdb)}
 }
@@ -425,179 +362,4 @@ func (c *gatewayCache) FindCyberSessionBlocked(ctx context.Context, keys []strin
 		}
 	}
 	return "", nil
-}
-
-// liveCallKey prefixes the supplied call hash for saved Live state lookup.
-func liveCallKey(callHash string) string {
-	return liveCallPrefix + callHash
-}
-
-// HashLiveCallID returns lowercase hexadecimal SHA-256 bytes for the supplied
-// call identifier.
-func HashLiveCallID(callID string) string {
-	sum := sha256.Sum256([]byte(callID))
-	return hex.EncodeToString(sum[:])
-}
-
-// SaveLiveCall stores the adapter's call-field subset with its supplied
-// physical TTL. The record needs nonempty CallHash and CallID, and callers
-// provide a usable Redis client; hash consistency and other field validity
-// remain caller preparation.
-//
-// Model mapping is encoded as JSON before HSET and EXPIRE enter one
-// transaction pipeline. Controller fields are written from the supplied
-// record, and times lose submillisecond precision through UnixMilli.
-// ActorUserID and TeamID are omitted. Transaction execution errors are
-// returned without an application rollback, and repeated saves can overwrite
-// controller fields; logical ExpiresAt is not the datastore retention
-// argument.
-func (c *gatewayCache) SaveLiveCall(ctx context.Context, record *session.LiveCallRecord, ttl time.Duration) error {
-	if record == nil || record.CallHash == "" || record.CallID == "" {
-		return fmt.Errorf("invalid live call record")
-	}
-	modelMapping, err := json.Marshal(record.APIKeyModelMapping)
-	if err != nil {
-		return fmt.Errorf("marshal live API key model mapping: %w", err)
-	}
-	// Serialize CreatedAt and ExpiresAt at whole-millisecond precision in this
-	// field subset; their logical call lifetime remains distinct from the
-	// physical expiry applied to the hash.
-	values := map[string]any{
-		"call_id":          record.CallID,
-		"provider_id":      record.ProviderID,
-		"api_key_id":       record.APIKeyID,
-		"user_id":          record.UserID,
-		"group_id":         record.GroupID,
-		"subscription_id":  record.SubscriptionID,
-		"lease_id":         record.LeaseID,
-		"model":            record.Model,
-		"requested_model":  record.RequestedModel,
-		"upstream_model":   record.UpstreamModel,
-		"mapping_chain":    record.ModelMappingChain,
-		"api_key_mapping":  string(modelMapping),
-		"created_at":       record.CreatedAt.UnixMilli(),
-		"expires_at":       record.ExpiresAt.UnixMilli(),
-		"controller":       record.Controller,
-		"controller_owner": record.ControllerOwner,
-		"user_agent":       record.UserAgent,
-		"ip_address":       record.IPAddress,
-		"inbound_endpoint": record.InboundEndpoint,
-		"attestation":      record.AttestationCiphertext,
-	}
-	key := liveCallKey(record.CallHash)
-	// Write the hash fields and physical expiry in one transaction pipeline
-	// before another controller observes this record; command errors return
-	// directly and no compensating delete runs here.
-	pipe := c.rdb.TxPipeline()
-	pipe.HSet(ctx, key, values)
-	pipe.Expire(ctx, key, ttl)
-	_, err = pipe.Exec(ctx)
-	return err
-}
-
-// GetLiveCall decodes the persisted call subset or returns ErrLiveCallNotFound
-// when its hash is absent. It requires a usable Redis client; malformed
-// model-map JSON is an error, while numeric parsing errors are discarded.
-//
-// The record uses the supplied hash and decoded IDs, controller fields,
-// metadata and Unix-millisecond times. Missing or invalid decimal fields use
-// ParseInt's result, including zero for syntax errors and saturated values for
-// range errors. APIKeyModelMapping is freshly decoded, ActorUserID and TeamID
-// remain zero, and this read does not enforce logical expiry or validate the
-// reconstructed identity.
-func (c *gatewayCache) GetLiveCall(ctx context.Context, callHash string) (*session.LiveCallRecord, error) {
-	values, err := c.rdb.HGetAll(ctx, liveCallKey(callHash)).Result()
-	if err != nil {
-		return nil, err
-	}
-	if len(values) == 0 {
-		return nil, session.ErrLiveCallNotFound
-	}
-	// Use ParseInt's returned value even when it reports an error; syntax
-	// failures become zero and range failures retain saturation, so callers
-	// validate identity separately.
-	parseInt := func(field string) int64 {
-		value, _ := strconv.ParseInt(values[field], 10, 64)
-		return value
-	}
-	// Decode both stored epoch values using their millisecond unit.
-	createdAt := time.UnixMilli(parseInt("created_at"))
-	expiresAt := time.UnixMilli(parseInt("expires_at"))
-	modelMapping := make(map[string]string)
-	if rawMapping := values["api_key_mapping"]; rawMapping != "" {
-		if err := json.Unmarshal([]byte(rawMapping), &modelMapping); err != nil {
-			return nil, fmt.Errorf("decode live API key model mapping: %w", err)
-		}
-	}
-	return &session.LiveCallRecord{
-		CallID:                values["call_id"],
-		CallHash:              callHash,
-		ProviderID:            parseInt("provider_id"),
-		APIKeyID:              parseInt("api_key_id"),
-		UserID:                parseInt("user_id"),
-		GroupID:               parseInt("group_id"),
-		SubscriptionID:        parseInt("subscription_id"),
-		LeaseID:               values["lease_id"],
-		Model:                 values["model"],
-		RequestedModel:        values["requested_model"],
-		UpstreamModel:         values["upstream_model"],
-		ModelMappingChain:     values["mapping_chain"],
-		APIKeyModelMapping:    modelMapping,
-		CreatedAt:             createdAt,
-		ExpiresAt:             expiresAt,
-		Controller:            values["controller"],
-		ControllerOwner:       values["controller_owner"],
-		UserAgent:             values["user_agent"],
-		IPAddress:             values["ip_address"],
-		InboundEndpoint:       values["inbound_endpoint"],
-		AttestationCiphertext: values["attestation"],
-	}, nil
-}
-
-// ClaimLiveController atomically applies the requested observer or proxy
-// transition with its owner. Callers use defined controller labels; missing or
-// closed calls refuse claims, and a proxy can reassert only its own current
-// proxy ownership.
-func (c *gatewayCache) ClaimLiveController(ctx context.Context, callHash, controller, owner string) (bool, error) {
-	// Compare the stored controller before writing this owner, allowing observer
-	// takeover from pending and proxy takeover from pending or observer while
-	// refusing another active proxy owner.
-	result, err := claimLiveControllerScript.Run(ctx, c.rdb, []string{liveCallKey(callHash)}, controller, owner).Int()
-	return result == 1, err
-}
-
-// GetLiveController reads the stored controller label for this exact call
-// hash. Missing controller data becomes ErrLiveCallNotFound; other Redis
-// errors return unchanged and callers decide whether to reconnect or finalize.
-func (c *gatewayCache) GetLiveController(ctx context.Context, callHash string) (string, error) {
-	value, err := c.rdb.HGet(ctx, liveCallKey(callHash), "controller").Result()
-	if err == redis.Nil {
-		return "", session.ErrLiveCallNotFound
-	}
-	return value, err
-}
-
-// ReleaseLiveController returns matching proxy ownership to pending for later
-// observation. A missing call, another controller label, or another owner
-// returns false; callers keep the supplied owner associated with the proxy
-// they acquired.
-func (c *gatewayCache) ReleaseLiveController(ctx context.Context, callHash, owner string) (bool, error) {
-	// Release only matching stored proxy ownership before an observer can reclaim
-	// pending control; late cleanup from another owner leaves the current
-	// controller pair intact.
-	result, err := releaseLiveControllerScript.Run(ctx, c.rdb, []string{liveCallKey(callHash)}, owner).Int()
-	return result == 1, err
-}
-
-// MarkLiveCallClosed marks an existing nonclosed call and clears its owner
-// atomically, returning whether it won closure. TTL is truncated to whole
-// seconds; values below one second can immediately remove the record and its
-// deduplication marker.
-func (c *gatewayCache) MarkLiveCallClosed(ctx context.Context, callHash string, ttl time.Duration) (bool, error) {
-	// Mark closure and clear the controller owner together before selecting the
-	// winning finalizer; the runtime performs lease release and usage recording
-	// only after this acknowledged result.
-	// Redis EXPIRE receives whole seconds, so tiny retention removes the marker.
-	result, err := markLiveCallClosedScript.Run(ctx, c.rdb, []string{liveCallKey(callHash)}, int64(ttl.Seconds())).Int()
-	return result == 1, err
 }

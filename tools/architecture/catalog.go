@@ -185,7 +185,7 @@ internal/search internal/search/contract internal/server/clientip internal/serve
 internal/settings internal/upstream internal/upstream/anthropic internal/upstream/antigravity
 internal/upstream/bedrock internal/upstream/deepseek internal/upstream/gemini internal/upstream/gemini/codeassist
 internal/upstream/grok internal/upstream/jev internal/upstream/ollama internal/upstream/opencode internal/upstream/openai
-internal/upstream/openai/liveattestation internal/upstream/openai/ws/... internal/upstream/qoder
+internal/upstream/openai/ws/... internal/upstream/qoder
 internal/upstream/vertex internal/usage`, Tests: `internal/modelcatalog/testkit internal/config internal/moderation/provider internal/protocol/testkit internal/routing/testkit
 internal/scheduler/rediscache/codec internal/search/provider internal/server/middleware
 internal/settings/testkit internal/team internal/testutil/assertion internal/testutil/rediscontainer
@@ -438,7 +438,6 @@ internal/upstream/zhipu/...`, Tests: ""},
 	ioFileExceptions = map[string]string{
 		"internal/mcp/httpapi/oauth_integration_test.go":     "database/sql",
 		"internal/backup/backup_external_test.go":            "database/sql",
-		"internal/gateway/httpapi/live_test.go":              "database/sql",
 		"internal/moderation/helpers_test.go":                "database/sql",
 		"internal/usage/httpapi/admin/usage_handler_test.go": "database/sql",
 	}

@@ -239,18 +239,16 @@ func TestResolveCompositeAPIKeyRequestSpecialEndpoints(t *testing.T) {
 	require.Nil(t, selected.GroupID)
 
 	realtimeContext, _ := gin.CreateTestContext(httptest.NewRecorder())
-	realtimeContext.Request = httptest.NewRequest(http.MethodPost, "/v1/live", nil)
+	realtimeContext.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
 	_, err = resolveCompositeAPIKeyRequest(realtimeContext, apiKeyService, compositeMiddlewareTestKey())
 	require.ErrorIs(t, err, apikey.ErrCompositeKeyUnsupported)
 
 	require.True(t, isCompositeKeyUnsupportedEndpoint(
 		http.MethodGet,
-		"/backend-api/codex/call_123",
-		"/backend-api/codex/:call_id",
+		"/backend-api/codex/responses",
 	))
 	require.False(t, isCompositeKeyUnsupportedEndpoint(
 		http.MethodPost,
-		"/backend-api/codex/responses",
 		"/backend-api/codex/responses",
 	))
 }
@@ -287,7 +285,7 @@ func TestReplaceCompositeResponseModel(t *testing.T) {
 func TestAbortCompositeKeyErrorPreservesProtocolShape(t *testing.T) {
 	openAIRecorder := httptest.NewRecorder()
 	openAIContext, _ := gin.CreateTestContext(openAIRecorder)
-	openAIContext.Request = httptest.NewRequest(http.MethodPost, "/v1/live", nil)
+	openAIContext.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
 	abortCompositeKeyError(openAIContext, apikey.ErrCompositeKeyUnsupported)
 	require.Equal(t, http.StatusBadRequest, openAIRecorder.Code)
 	require.Equal(t, "COMPOSITE_KEY_ENDPOINT_UNSUPPORTED", gjson.Get(openAIRecorder.Body.String(), "error.code").String())
@@ -471,12 +469,10 @@ func isCompositeKeyBillingBypassEndpoint(method, path string) bool {
 	return gatewayhttp.IsCompositeKeyBillingBypassEndpoint(method, path)
 }
 
-// isCompositeKeyUnsupportedEndpoint delegates composite realtime-path
-// classification to the gateway. The matched route template accompanies method
-// and path so sideband GET can be distinguished from ordinary endpoints sharing
-// the Codex prefix.
-func isCompositeKeyUnsupportedEndpoint(method, path, routePath string) bool {
-	return gatewayhttp.IsCompositeKeyUnsupportedEndpoint(method, path, routePath)
+// isCompositeKeyUnsupportedEndpoint delegates composite realtime and model-less
+// tool endpoint classification to the gateway.
+func isCompositeKeyUnsupportedEndpoint(method, path string) bool {
+	return gatewayhttp.IsCompositeKeyUnsupportedEndpoint(method, path)
 }
 
 // abortCompositeKeyError delegates status, code, and protocol-envelope writing

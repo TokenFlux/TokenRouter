@@ -216,7 +216,6 @@ func TestDuplicateGroupCopiesConfigurationDeeplyAndResetsRuntimeState(t *testing
 			protocol.ProtocolOpenAIChatCompletions,
 		},
 		AllowMessagesDispatch:       true,
-		AllowLive:                   true,
 		ForceOpenAIFast:             true,
 		OpenAIFastAllowedTiers:      []string{routing.GroupOpenAIFastTierPriority},
 		OpenAIFastDisallowedAction:  routing.GroupOpenAIFastDisallowedActionDowngrade,

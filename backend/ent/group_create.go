@@ -381,20 +381,6 @@ func (_c *GroupCreate) SetNillableDefaultImageModel(v *string) *GroupCreate {
 	return _c
 }
 
-// SetAllowLive sets the "allow_live" field.
-func (_c *GroupCreate) SetAllowLive(v bool) *GroupCreate {
-	_c.mutation.SetAllowLive(v)
-	return _c
-}
-
-// SetNillableAllowLive sets the "allow_live" field if the given value is not nil.
-func (_c *GroupCreate) SetNillableAllowLive(v *bool) *GroupCreate {
-	if v != nil {
-		_c.SetAllowLive(*v)
-	}
-	return _c
-}
-
 // SetOpenaiFastPolicy sets the "openai_fast_policy" field.
 func (_c *GroupCreate) SetOpenaiFastPolicy(v string) *GroupCreate {
 	_c.mutation.SetOpenaiFastPolicy(v)
@@ -872,10 +858,6 @@ func (_c *GroupCreate) defaults() error {
 		v := group.DefaultDefaultImageModel
 		_c.mutation.SetDefaultImageModel(v)
 	}
-	if _, ok := _c.mutation.AllowLive(); !ok {
-		v := group.DefaultAllowLive
-		_c.mutation.SetAllowLive(v)
-	}
 	if _, ok := _c.mutation.OpenaiFastPolicy(); !ok {
 		v := group.DefaultOpenaiFastPolicy
 		_c.mutation.SetOpenaiFastPolicy(v)
@@ -1048,9 +1030,6 @@ func (_c *GroupCreate) check() error {
 	}
 	if _, ok := _c.mutation.DefaultImageModel(); !ok {
 		return &ValidationError{Name: "default_image_model", err: errors.New(`ent: missing required field "Group.default_image_model"`)}
-	}
-	if _, ok := _c.mutation.AllowLive(); !ok {
-		return &ValidationError{Name: "allow_live", err: errors.New(`ent: missing required field "Group.allow_live"`)}
 	}
 	if _, ok := _c.mutation.OpenaiFastPolicy(); !ok {
 		return &ValidationError{Name: "openai_fast_policy", err: errors.New(`ent: missing required field "Group.openai_fast_policy"`)}
@@ -1299,10 +1278,6 @@ func (_c *GroupCreate) createSpec() (*Group, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.DefaultImageModel(); ok {
 		_spec.SetField(group.FieldDefaultImageModel, field.TypeString, value)
 		_node.DefaultImageModel = value
-	}
-	if value, ok := _c.mutation.AllowLive(); ok {
-		_spec.SetField(group.FieldAllowLive, field.TypeBool, value)
-		_node.AllowLive = value
 	}
 	if value, ok := _c.mutation.OpenaiFastPolicy(); ok {
 		_spec.SetField(group.FieldOpenaiFastPolicy, field.TypeString, value)
@@ -1931,18 +1906,6 @@ func (u *GroupUpsert) SetDefaultImageModel(v string) *GroupUpsert {
 // UpdateDefaultImageModel sets the "default_image_model" field to the value that was provided on create.
 func (u *GroupUpsert) UpdateDefaultImageModel() *GroupUpsert {
 	u.SetExcluded(group.FieldDefaultImageModel)
-	return u
-}
-
-// SetAllowLive sets the "allow_live" field.
-func (u *GroupUpsert) SetAllowLive(v bool) *GroupUpsert {
-	u.Set(group.FieldAllowLive, v)
-	return u
-}
-
-// UpdateAllowLive sets the "allow_live" field to the value that was provided on create.
-func (u *GroupUpsert) UpdateAllowLive() *GroupUpsert {
-	u.SetExcluded(group.FieldAllowLive)
 	return u
 }
 
@@ -2692,20 +2655,6 @@ func (u *GroupUpsertOne) SetDefaultImageModel(v string) *GroupUpsertOne {
 func (u *GroupUpsertOne) UpdateDefaultImageModel() *GroupUpsertOne {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateDefaultImageModel()
-	})
-}
-
-// SetAllowLive sets the "allow_live" field.
-func (u *GroupUpsertOne) SetAllowLive(v bool) *GroupUpsertOne {
-	return u.Update(func(s *GroupUpsert) {
-		s.SetAllowLive(v)
-	})
-}
-
-// UpdateAllowLive sets the "allow_live" field to the value that was provided on create.
-func (u *GroupUpsertOne) UpdateAllowLive() *GroupUpsertOne {
-	return u.Update(func(s *GroupUpsert) {
-		s.UpdateAllowLive()
 	})
 }
 
@@ -3662,20 +3611,6 @@ func (u *GroupUpsertBulk) SetDefaultImageModel(v string) *GroupUpsertBulk {
 func (u *GroupUpsertBulk) UpdateDefaultImageModel() *GroupUpsertBulk {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateDefaultImageModel()
-	})
-}
-
-// SetAllowLive sets the "allow_live" field.
-func (u *GroupUpsertBulk) SetAllowLive(v bool) *GroupUpsertBulk {
-	return u.Update(func(s *GroupUpsert) {
-		s.SetAllowLive(v)
-	})
-}
-
-// UpdateAllowLive sets the "allow_live" field to the value that was provided on create.
-func (u *GroupUpsertBulk) UpdateAllowLive() *GroupUpsertBulk {
-	return u.Update(func(s *GroupUpsert) {
-		s.UpdateAllowLive()
 	})
 }
 

@@ -34,7 +34,6 @@ const (
 	ProtocolCustomVoices          = protocol.ProtocolCustomVoices          // custom voice resource protocol
 	ProtocolVoiceRealtime         = protocol.ProtocolVoiceRealtime         // realtime voice WebSocket protocol
 	ProtocolResponsesWebSocket    = protocol.ProtocolResponsesWebSocket    // Responses WebSocket client protocol
-	ProtocolLive                  = protocol.ProtocolLive                  // Live session creation protocol
 	ProtocolResponsesCompact      = protocol.ProtocolResponsesCompact      // Responses compact request protocol
 	ProtocolAlphaSearch           = protocol.ProtocolAlphaSearch           // Alpha search request protocol
 	ProtocolDeepSeekSearch        = protocol.ProtocolDeepSeekSearch        // DeepSeek standalone search protocol
@@ -66,7 +65,6 @@ var protocolEndpoints = []ProtocolEndpoint{
 	httpProtocol(ProtocolCustomVoices, ProtocolRoute{Path: "/custom-voices", Prefix: true}),
 	httpProtocol(ProtocolVoiceRealtime, ProtocolRoute{Method: http.MethodGet, Path: "/realtime", WebSocket: true}),
 	httpProtocol(ProtocolResponsesWebSocket, ProtocolRoute{Method: http.MethodGet, Path: "/responses", WebSocket: true}),
-	httpProtocol(ProtocolLive, ProtocolRoute{Method: http.MethodPost, Path: "/live"}, ProtocolRoute{Method: http.MethodPost, Path: "/realtime/calls"}),
 	httpProtocol(ProtocolResponsesCompact, ProtocolRoute{Method: http.MethodPost, Path: "/responses/compact"}),
 	httpProtocol(ProtocolAlphaSearch, ProtocolRoute{Method: http.MethodPost, Path: "/alpha/search"}),
 	httpProtocol(ProtocolDeepSeekSearch, ProtocolRoute{Method: http.MethodPost, Path: "/tools/search"}),

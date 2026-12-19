@@ -211,7 +211,6 @@ type APIKeyAuthGroupSnapshot struct {
 	// Responses image handling choice.
 	ResponsesImagePolicy string `json:"responses_image_policy"`
 	DefaultImageModel    string `json:"default_image_model"` // Empty inherits the default image model.
-	AllowLive            bool   `json:"allow_live"`          // group Live admission flag
 	ForceOpenAIFast      bool   `json:"force_openai_fast"`   // saved legacy acceleration flag
 	// OpenAIFastPolicy keeps the saved group choice for gateway processing.
 	// Ordinary Key snapshot construction applies the bound policy normalizer;

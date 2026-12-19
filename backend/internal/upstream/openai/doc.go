@@ -19,7 +19,7 @@
 //   - codex_identity.go, provider_identity.go, fingerprint.go and allowed_client.go handle client identity and session isolation.
 //   - request*.go, responses_lite_tools.go and encrypted_content.go prepare requests and replay data.
 //   - response*.go, first_output_stage.go and silent_refusal.go read responses and classify first output.
-//   - ws*.go and live*.go handle WebSocket connections, replay and Live authentication.
+//   - ws*.go handles WebSocket connections and replay.
 //   - images*.go, image*.go, embeddings.go and alpha_search*.go handle media and auxiliary requests.
 //   - privacy_client.go, quota_client.go and codex_usage_headers.go query account settings and quota.
 //   - tool_corrector.go and codex_tool_names.go correct tool names, arguments and responses.

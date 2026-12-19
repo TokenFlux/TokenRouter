@@ -115,13 +115,12 @@ func provideGatewayRouteMount(eCountTokensHTTP *gatewayhttp.CountTokensHandler,
 	eModelsHTTP *gatewayhttp.ModelsHandler,
 	eMediaHTTP *gatewayhttp.MediaHandler,
 	eAuxiliaryHTTP *gatewayhttp.AuxiliaryHandler,
-	eLiveHTTP *gatewayhttp.LiveHandler,
 	eSearchHTTP *gatewayhttp.SearchHandler,
 	ePublicUsage *usagehttp.PublicUsageHandler,
 	options gatewayhttp.RouteMiddleware,
 ) gatewayRouteMount {
 	return func(r *gin.Engine) {
-		gatewayhttp.RegisterGatewayRoutes(r, gatewayhttp.RouteEndpoints{CountTokens: eCountTokensHTTP, Text: textHTTP, OpenAITokens: eOpenAITokensHTTP, ResponsesWS: eResponsesWSHTTP.ResponsesWebSocket, Models: eModelsHTTP, Media: eMediaHTTP, Auxiliary: eAuxiliaryHTTP, Live: eLiveHTTP, Search: eSearchHTTP, PublicUsage: ePublicUsage.Usage}, options)
+		gatewayhttp.RegisterGatewayRoutes(r, gatewayhttp.RouteEndpoints{CountTokens: eCountTokensHTTP, Text: textHTTP, OpenAITokens: eOpenAITokensHTTP, ResponsesWS: eResponsesWSHTTP.ResponsesWebSocket, Models: eModelsHTTP, Media: eMediaHTTP, Auxiliary: eAuxiliaryHTTP, Search: eSearchHTTP, PublicUsage: ePublicUsage.Usage}, options)
 	}
 }
 

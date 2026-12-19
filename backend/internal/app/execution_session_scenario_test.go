@@ -15,29 +15,18 @@ import (
 	"github.com/coder/websocket"
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
-	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
 // execution_session_scenario_test.go terminates the actual gateway transports
-// at local HTTP and WebSocket peers. Live captures the observer handoff after
-// the session and lease have been durably associated by the creation path.
+// at local HTTP and WebSocket peers.
 
 type matrixDialer struct {
 	local    string
 	endpoint string
-}
-
-type matrixLive struct {
-	session.LiveCallStore
-	scheduler.LiveConcurrencyCache
-	saved     *session.LiveCallRecord
-	lease     string
-	scheduled bool
 }
 
 func (d matrixDialer) Dial(ctx context.Context, target string, headers http.Header, proxy string, _ *tlsfingerprint.Profile) (openai.WSClientConn, int, http.Header, error) {
@@ -127,56 +116,4 @@ func (r executionRoute) executeSocket(t *testing.T) {
 		require.Equal(t, 3, lab.UsageLogs()[0].OutputTokens)
 	}
 	require.EqualValues(t, 1, calls.Load())
-}
-
-func (r executionRoute) executeLive(t *testing.T) {
-	var calls atomic.Int32
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		calls.Add(1)
-		if req.Header.Get("Authorization") == "" || req.Header.Get(openai.LiveAttestationHeader) != "fixture" {
-			t.Error("missing live credentials")
-		}
-		w.Header().Set("Location", "/calls/rtc_matrix")
-		w.Header().Set("Content-Type", "application/sdp")
-		_, _ = io.WriteString(w, "v=0\r\ns=matrix-proof\r\n")
-	}))
-	defer up.Close()
-	state := &matrixLive{}
-	lab := newProtocolLabRouter(t, labOptions{Live: state, LocalTarget: up.URL, AllowedProtocols: []protocol.ProtocolID{r.ClientProtocol}, Providers: []labProvider{{ID: 701, Platform: r.platform, Type: r.kind, BaseURL: up.URL, Model: "gpt-live", EnabledProtocols: []protocol.ProtocolID{r.UpstreamProtocol}}}})
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/live", strings.NewReader(`{"sdp":"v=0","session":{"model":"gpt-live"}}`))
-	req.Header.Set("Authorization", "Bearer "+lab.APIKey)
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	lab.ServeHTTP(rec, req)
-	require.Equal(t, 200, rec.Code, rec.Body.String())
-	require.EqualValues(t, 1, calls.Load())
-	require.Contains(t, rec.Body.String(), "matrix-proof")
-	require.Contains(t, rec.Header().Get("Location"), "rtc_matrix")
-	require.NotNil(t, state.saved)
-	require.NotEmpty(t, state.lease)
-	require.Equal(t, state.lease, state.saved.LeaseID)
-	require.True(t, state.scheduled)
-	require.Empty(t, lab.UsageLogs())
-}
-
-func (*matrixLive) Check(context.Context) error              { return nil }
-func (*matrixLive) Generate(context.Context) (string, error) { return "fixture", nil }
-func (m *matrixLive) AcquireLiveLease(_ context.Context, _ int64, _ int, _ int64, _ int, _ int64, id string, _ bool) (bool, error) {
-	m.lease = id
-	return true, nil
-}
-
-func (m *matrixLive) ReleaseLiveLease(context.Context, int64, int64, int64, string) error {
-	m.lease = ""
-	return nil
-}
-
-func (m *matrixLive) SaveLiveCall(_ context.Context, record *session.LiveCallRecord, _ time.Duration) error {
-	m.saved = record
-	return nil
-}
-
-func (m *matrixLive) schedule(string, func()) bool {
-	m.scheduled = m.saved != nil
-	return true
 }

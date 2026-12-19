@@ -29,8 +29,6 @@ func TestProtocolRouteMethodAndResourceBoundaries(t *testing.T) {
 		{http.MethodPost, "/videos", ProtocolVideosGenerations},
 		{http.MethodGet, "/videos/id/content", ""},
 		{http.MethodPost, "/images/batches", ""},
-		{http.MethodPost, "/live", ProtocolLive},
-		{http.MethodGet, "/live/id", ""},
 		{http.MethodGet, "/custom-voices", ProtocolCustomVoices},
 		{http.MethodDelete, "/custom-voices/id", ProtocolCustomVoices},
 		{http.MethodPatch, "/custom-voices/id", ProtocolCustomVoices},

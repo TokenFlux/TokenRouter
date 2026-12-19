@@ -70,7 +70,7 @@ func ResolveCompositeAPIKeyRequest(c *gin.Context, apiKeyService *apikey.APIKeyS
 	if apiKey == nil || !apiKey.IsComposite {
 		return apiKey, nil
 	}
-	if IsCompositeKeyUnsupportedEndpoint(c.Request.Method, c.Request.URL.Path, c.FullPath()) {
+	if IsCompositeKeyUnsupportedEndpoint(c.Request.Method, c.Request.URL.Path) {
 		return nil, apikey.ErrCompositeKeyUnsupported
 	}
 	if IsCompositeKeyNoModelEndpoint(c.Request.Method, c.Request.URL.Path) {
@@ -228,24 +228,16 @@ func IsGrokVideoTaskRead(method, path string) bool {
 
 // IsCompositeKeyUnsupportedEndpoint identifies realtime or model-less tool
 // endpoints that cannot select a single composite group from a prefixed model.
-// Callers supply the matched route template as well as the request path so a
-// Codex sideband GET can be distinguished from ordinary requests sharing its prefix.
-func IsCompositeKeyUnsupportedEndpoint(method, path, routePath string) bool {
+func IsCompositeKeyUnsupportedEndpoint(method, path string) bool {
 	cleanPath := strings.TrimSuffix(path, "/")
-	if cleanPath == "/v1/live" || cleanPath == "/backend-api/codex/realtime/calls" ||
-		cleanPath == "/v1/tools/search" || cleanPath == "/tools/search" ||
+	if cleanPath == "/v1/tools/search" || cleanPath == "/tools/search" ||
 		cleanPath == "/v1/tools/fetch" || cleanPath == "/tools/fetch" ||
 		cleanPath == "/v1/tools/ocr" || cleanPath == "/tools/ocr" ||
 		cleanPath == "/v1/tools/tts" || cleanPath == "/tools/tts" ||
 		cleanPath == "/v1/tools/asr" || cleanPath == "/tools/asr" {
 		return true
 	}
-	// Codex Live sideband shares its prefix with ordinary HTTP endpoints. The
-	// matched route template identifies that connection before any model-based group selection.
-	if method == http.MethodGet && routePath == "/backend-api/codex/:call_id" {
-		return true
-	}
-	if method == http.MethodGet && (strings.HasPrefix(cleanPath, "/v1/live/") || cleanPath == "/v1/responses" || cleanPath == "/responses" || cleanPath == "/backend-api/codex/responses") {
+	if method == http.MethodGet && (cleanPath == "/v1/responses" || cleanPath == "/responses" || cleanPath == "/backend-api/codex/responses") {
 		return true
 	}
 	return false
@@ -683,7 +675,6 @@ func IsOpenAICompositeEndpoint(path string) bool {
 		strings.Contains(path, "/tools/search") || strings.Contains(path, "/tools/fetch") ||
 		strings.Contains(path, "/tools/ocr") || strings.Contains(path, "/tools/tts") ||
 		strings.Contains(path, "/tools/asr") ||
-		strings.Contains(path, "/live") || strings.Contains(path, "/realtime/") ||
 		strings.HasPrefix(path, "/backend-api/codex/")
 }
 

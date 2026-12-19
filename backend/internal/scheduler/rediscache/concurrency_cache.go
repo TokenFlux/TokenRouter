@@ -16,10 +16,9 @@ import (
 // concurrency_cache.go defines shared Redis concurrency state, key builders,
 // pipeline execution checks, active-index discovery, startup slot cleanup, and
 // warm-restart runtime feedback checkpoints.
-// Ordinary provider and user slots share capacity with short-lived Live leases
-// across separate sorted sets, while wait counters add queue pressure to load
-// observations. Redis TIME supplies score cutoffs so instances prune members
-// against one clock.
+// Ordinary provider and user slots share capacity through sorted sets, while
+// wait counters add queue pressure to load observations. Redis TIME supplies
+// score cutoffs so instances prune members against one clock.
 //
 // Lua scripts commit primary slot or wait writes before Go updates discovery
 // indexes used by periodic and startup maintenance. Index updates log failures
@@ -33,9 +32,8 @@ import (
 // observations; TTLs and index batch limits control expiry pruning and
 // discovery maintenance work.
 const (
-	// providerSlotKeyPrefix names ordinary provider request sets, whose
-	// Redis-time scores are counted together with the corresponding Live lease
-	// set.
+	// providerSlotKeyPrefix names ordinary provider request sets, scored by
+	// Redis time for request admission.
 	providerSlotKeyPrefix = "concurrency:provider:"
 	// userSlotKeyPrefix names ordinary user request sets, separating user-wide
 	// admission from provider capacity and API-key statistics.
@@ -43,24 +41,12 @@ const (
 	// apiKeySlotKeyPrefix names ordinary API-key statistics sets, recorded
 	// independently of the dedicated ingress-connection admission keys.
 	apiKeySlotKeyPrefix = "concurrency:api_key:"
-	// liveProviderSlotKeyPrefix names renewable provider lease sets counted with
-	// ordinary provider slots during request admission.
-	liveProviderSlotKeyPrefix = "concurrency:live:provider:"
-	// liveUserSlotKeyPrefix names renewable user lease sets counted with
-	// ordinary user slots during request admission.
-	liveUserSlotKeyPrefix = "concurrency:live:user:"
-	// liveAPIKeySlotKeyPrefix names renewable API-key lease sets included in
-	// batch concurrency statistics for long-lived Live sessions.
-	liveAPIKeySlotKeyPrefix = "concurrency:live:api_key:"
 	// openAIWSIngressLeaseKeyPrefix names API-key connection admission sets,
 	// separating client WebSocket ingress lifetime from ordinary request turns.
 	openAIWSIngressLeaseKeyPrefix = "concurrency:openai_ws_ingress:api_key:"
 	// openAIWSIngressLeaseTTLSeconds is the sixty-second inactivity window used
 	// when acquiring, pruning and renewing ingress connection members.
 	openAIWSIngressLeaseTTLSeconds = 60
-	// liveLeaseTTLSeconds is the sixty-second inactivity window used to prune
-	// and renew provider, user and API-key Live memberships.
-	liveLeaseTTLSeconds = 60
 	// waitQueueKeyPrefix names user queue counters, indexed with ordinary user
 	// load so maintenance can discover waiting activity.
 	waitQueueKeyPrefix = "concurrency:wait:"
@@ -184,8 +170,7 @@ type activeIndexLoad struct {
 	id     int64  // parsed numeric entity identity
 	member string // stored discovery member text
 	// slotCount and waitCount describe ordinary slots and positive wait activity
-	// used by activeIndexTTL; Live members use their own short-lived sets
-	// outside this discovery calculation.
+	// used by activeIndexTTL.
 	slotCount int // remaining ordinary slot count
 	waitCount int // positive parsed waiter count
 }
@@ -224,23 +209,6 @@ func userSlotKey(userID int64) string {
 // key.
 func apiKeySlotKey(apiKeyID int64) string {
 	return fmt.Sprintf("%s%d", apiKeySlotKeyPrefix, apiKeyID)
-}
-
-// liveProviderSlotKey returns the renewable Live-member set key for one
-// provider.
-func liveProviderSlotKey(providerID int64) string {
-	return fmt.Sprintf("%s%d", liveProviderSlotKeyPrefix, providerID)
-}
-
-// liveUserSlotKey returns the renewable Live-member set key for one user.
-func liveUserSlotKey(userID int64) string {
-	return fmt.Sprintf("%s%d", liveUserSlotKeyPrefix, userID)
-}
-
-// liveAPIKeySlotKey returns the renewable Live-member statistics key for one
-// API key.
-func liveAPIKeySlotKey(apiKeyID int64) string {
-	return fmt.Sprintf("%s%d", liveAPIKeySlotKeyPrefix, apiKeyID)
 }
 
 // openAIWSIngressLeaseKey returns the client-connection lease set key for one
@@ -618,8 +586,7 @@ func (c *concurrencyCache) reconcileExpiredIndexCandidates(ctx context.Context, 
 
 // CleanupStaleProcessSlots removes indexed ordinary members outside
 // activeRequestPrefix and resets their wait counters. Empty prefixes skip
-// startup cleanup; API-key statistics and Live sets are outside this
-// operation.
+// startup cleanup; API-key statistics are outside this operation.
 //
 // A successful first-startup prefix sweep writes a persistent marker before
 // indexed provider and user cleanup. Every index member is considered,

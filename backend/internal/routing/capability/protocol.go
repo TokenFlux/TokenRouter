@@ -56,7 +56,6 @@ const (
 	ProtocolVoiceRealtime = protocol.ProtocolVoiceRealtime
 	// Responses WebSocket entry identity.
 	ProtocolResponsesWebSocket = protocol.ProtocolResponsesWebSocket
-	ProtocolLive               = protocol.ProtocolLive // OpenAI Live entry identity
 	// Responses Compact entry identity.
 	ProtocolResponsesCompact = protocol.ProtocolResponsesCompact
 	// Alpha Search entry identity.
@@ -124,7 +123,6 @@ func buildProtocolCatalog() []Protocol {
 		{ID: ProtocolCustomVoices, Name: "Custom Voices", Platforms: grok},
 		{ID: ProtocolVoiceRealtime, Name: "Voice Realtime", Platforms: grok},
 		{ID: ProtocolResponsesWebSocket, Name: "Responses WebSocket", Platforms: both},
-		{ID: ProtocolLive, Name: "OpenAI Live", Platforms: openai},
 		{ID: ProtocolResponsesCompact, Name: "Responses Compact", Platforms: both},
 		{ID: ProtocolAlphaSearch, Name: "Alpha Search", Platforms: []string{PlatformOpenAI, PlatformDeepseek}},
 		{ID: ProtocolDeepSeekSearch, Name: "DeepSeek Search", Platforms: []string{PlatformDeepseek}},
@@ -165,9 +163,6 @@ func NativeProtocolOptions(platform, providerType, authMode string) []ProtocolID
 			selected = []ProtocolID{ProtocolOpenAIResponses, ProtocolResponsesWebSocket, ProtocolResponsesCompact}
 			if authMode != "personalAccessToken" {
 				selected = append(selected, ProtocolAlphaSearch)
-			}
-			if authMode != "personalAccessToken" && authMode != "agentIdentity" {
-				selected = append(selected, ProtocolLive)
 			}
 		}
 	case PlatformKimi, PlatformMinimax:

@@ -239,9 +239,6 @@ gateway:
       fallback_error_threshold: 2
       fallback_window_seconds: 60
       fallback_ttl_seconds: 600
-    # Hard duration limit for each ChatGPT Frameless Live session (seconds).
-    live:
-      max_session_duration_seconds: 3600
   images:
     # Keepalive interval for non-streaming image JSON responses (seconds); zero
     # disables it. The first heartbeat commits HTTP status 200.

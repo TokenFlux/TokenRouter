@@ -154,7 +154,6 @@ func CloneGroupForDuplicate(source *Group, operationID string) *Group {
 		ResponsesImagePolicy:           source.ResponsesImagePolicy,
 		DefaultImageModel:              source.DefaultImageModel,
 		AllowMessagesDispatch:          source.AllowsClientProtocol(protocol.ProtocolAnthropicMessages),
-		AllowLive:                      source.AllowLive,
 		ForceOpenAIFast:                source.ForceOpenAIFast,
 		OpenAIFastPolicy:               source.EffectiveOpenAIFastPolicy(),
 		OpenAIFastAllowedTiers:         source.EffectiveOpenAIFastAllowedTiers(),

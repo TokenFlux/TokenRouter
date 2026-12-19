@@ -43,7 +43,6 @@ func GroupFromRoutingBase(g *routing.Group) Group {
 		ProtocolFallbacks:           g.ProtocolFallbacks,
 		ResponsesImagePolicy:        g.ResponsesImagePolicy,
 		AllowMessagesDispatch:       g.AllowsClientProtocol(protocol.ProtocolAnthropicMessages),
-		AllowLive:                   g.AllowLive,
 		RequireOAuthOnly:            g.RequireOAuthOnly,
 		RequirePrivacySet:           g.RequirePrivacySet,
 		RPMLimit:                    g.RPMLimit,

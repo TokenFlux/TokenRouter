@@ -1207,18 +1207,6 @@ func (s *ConcurrencyService) EnterProviderWait(ctx context.Context, id int64, li
 	return result, nil
 }
 
-// LiveLeases returns the adapter's long-session lease capability or nil when
-// unavailable. Missing receiver, cache, or unsupported interface leaves
-// callers without this capability, while ordinary request admission remains a
-// separate service operation.
-func (s *ConcurrencyService) LiveLeases() LiveConcurrencyCache {
-	if s == nil || s.cache == nil {
-		return nil
-	}
-	cache, _ := s.cache.(LiveConcurrencyCache)
-	return cache
-}
-
 // AcquireProviderSlot admits a provider request under runtime tracking and
 // returns an idempotent cleanup handle. Nonpositive limits bypass physical
 // cache admission but still participate in runtime ownership. Cache failures

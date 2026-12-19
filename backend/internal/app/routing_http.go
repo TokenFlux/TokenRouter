@@ -11,15 +11,13 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	routinghttp "github.com/TokenFlux/TokenRouter/internal/routing/httpapi"
 	groupdto "github.com/TokenFlux/TokenRouter/internal/routing/httpapi/dto"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/openai/liveattestation"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
 // routing_http.go constructs group administration HTTP resources from capacity,
 // usage, rate, and Key readers. Group administration responses combine current
 // capacity with calendar-based usage summaries and Key display data. The HTTP
-// adapter narrows dashboard totals and Key/group DTOs while the Live capability
-// callback invokes the attestation provider's current availability check.
+// adapter narrows dashboard totals and Key/group DTOs.
 
 // provideGroupRateAdmin binds user-group multiplier administration and API-Key
 // invalidation.
@@ -44,9 +42,6 @@ func provideRoutingGroupHTTP(core *routing.GroupAdmin, capacity *routing.Capacit
 				out[i] = routinghttp.GroupUsageSummary{GroupID: value.GroupID, TodayCost: value.TodayCost, YesterdayCost: value.YesterdayCost, TotalCost: value.TotalCost}
 			}
 			return out, err
-		},
-		LiveCapability: func(ctx context.Context) error {
-			return liveattestation.NewProvider().Check(ctx)
 		},
 		Keys: func(ctx context.Context, id int64, page, size int) ([]keydto.APIKey[groupdto.Group], int64, error) {
 			values, total, err := keys.GetGroupAPIKeys(ctx, id, page, size)

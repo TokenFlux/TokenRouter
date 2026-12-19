@@ -643,14 +643,6 @@ const closeGroupActionMenu = () => {
   actionMenuPosition.value = null
 }
 
-// loadLiveCapability probes Live capability once on mount with conservative failure fallback.
-let liveCapabilityLoaded = false
-const loadLiveCapability = async () => {
-  if (liveCapabilityLoaded) return
-  liveCapabilityLoaded = true
-  await adminAPI.groups.getLiveCapability().catch(() => ({ supported: false }))
-}
-
 // loadGroups fetches the selected group page and cancels any superseded list request.
 const loadGroups = async () => {
   if (abortController) {
@@ -924,7 +916,6 @@ onMounted(async () => {
   }
   loadGroups()
   loadUnavailableFallbackGroups()
-  void loadLiveCapability()
   document.addEventListener('click', handleClickOutside)
 })
 

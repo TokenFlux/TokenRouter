@@ -21,7 +21,6 @@ const {
   getModelsListCandidates,
   getUsageSummary,
   getCapacitySummary,
-  getLiveCapability,
   showSuccess,
   showError,
 } = vi.hoisted(() => ({
@@ -32,7 +31,6 @@ const {
   getModelsListCandidates: vi.fn(),
   getUsageSummary: vi.fn(),
   getCapacitySummary: vi.fn(),
-  getLiveCapability: vi.fn(),
   showSuccess: vi.fn(),
   showError: vi.fn(),
 }))
@@ -45,7 +43,6 @@ vi.mock('@/api/admin', () => ({
       getModelsListCandidates,
       getUsageSummary,
       getCapacitySummary,
-      getLiveCapability,
       getAll,
       create: vi.fn(),
       update: updateGroup,
@@ -104,7 +101,6 @@ const sourceGroup: AdminGroup = {
   claude_code_only: false,
   fallback_group_id: null,
   allow_messages_dispatch: false,
-  allow_live: false,
   default_mapped_model: '',
   require_oauth_only: false,
   require_privacy_set: false,
@@ -190,7 +186,6 @@ describe('GroupsView duplicate action', () => {
       getModelsListCandidates,
       getUsageSummary,
       getCapacitySummary,
-      getLiveCapability,
       showSuccess,
       showError,
     ]) {
@@ -214,7 +209,6 @@ describe('GroupsView duplicate action', () => {
     getModelsListCandidates.mockResolvedValue([])
     getUsageSummary.mockResolvedValue([])
     getCapacitySummary.mockResolvedValue([])
-    getLiveCapability.mockResolvedValue({ supported: false, reason: 'test server unsupported' })
   })
 
   afterEach(() => {

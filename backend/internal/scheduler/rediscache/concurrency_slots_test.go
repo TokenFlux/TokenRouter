@@ -15,10 +15,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
-// Batch concurrency and load tests exercise ordinary and Live sorted-set
-// pruning cutoffs, command ordering, duplicate identities, and per-command
-// error propagation when an earlier wait key returns redis.Nil. An optional
-// Redis benchmark compares sorted-set counting with SCAN traversal.
+// Batch concurrency and load tests exercise sorted-set pruning cutoffs,
+// command ordering, duplicate identities, and per-command error propagation
+// when an earlier wait key returns redis.Nil. An optional Redis benchmark
+// compares sorted-set counting with SCAN traversal.
 
 // benchSlotTTLMinutes selects the ordinary activity window used to prune
 // seeded members during timed counts; extended runs can outlive those
@@ -32,11 +32,10 @@ var benchSlotTTL = time.Duration(benchSlotTTLMinutes) * time.Minute
 // concurrencyBatchEntry identifies a resource's batch-count entry point and keys.
 type concurrencyBatchEntry struct {
 	name string // resource subtest display name
-	// ordinaryPrefix, livePrefix and count select one resource's storage and
-	// batch entry point together, so both resource cases run the same observations
-	// against their own keys.
+	// ordinaryPrefix and count select one resource's storage and batch entry
+	// point together, so both resource cases run the same observations against
+	// their own keys.
 	ordinaryPrefix string // ordinary resource set prefix
-	livePrefix     string // Live resource set prefix
 	// count invokes this resource's batch count method.
 	count func(*concurrencyCache, context.Context, []int64) (map[int64]int, error)
 }
@@ -54,8 +53,8 @@ type concurrencyBatchCommandHook struct {
 	// countValues can still supply results for the redis.Nil case.
 	pipelineErr error
 	// countValues supplies cardinality replies in command order when populated.
-	// Each ordinary and Live ZCARD consumes one value, allowing repeated IDs to
-	// return different observations within a single batch.
+	// Each ZCARD consumes one value, allowing repeated IDs to return different
+	// observations within a single batch.
 	countValues []int64
 }
 
@@ -110,21 +109,18 @@ func concurrencyBatchEntries() []concurrencyBatchEntry {
 		{
 			name:           "provider",
 			ordinaryPrefix: providerSlotKeyPrefix,
-			livePrefix:     liveProviderSlotKeyPrefix,
 			count:          (*concurrencyCache).GetProviderConcurrencyBatch,
 		},
 		{
 			name:           "api_key",
 			ordinaryPrefix: apiKeySlotKeyPrefix,
-			livePrefix:     liveAPIKeySlotKeyPrefix,
 			count:          (*concurrencyCache).GetAPIKeyConcurrencyBatch,
 		},
 	}
 }
 
 // newConcurrencyBatchTestCache returns a cache with a two-minute ordinary window.
-// The fixture owns its client and Redis server; both close after the test,
-// while the shorter Live window remains the production sixty-second value.
+// The fixture owns its client and Redis server; both close after the test.
 func newConcurrencyBatchTestCache(t *testing.T) (*concurrencyCache, *miniredis.Miniredis) {
 	t.Helper()
 	server := miniredis.RunT(t)
@@ -142,10 +138,10 @@ func newConcurrencyBatchTestCache(t *testing.T) (*concurrencyCache, *miniredis.M
 	return cache, server
 }
 
-// TestConcurrencyBatchOrdinaryAndLiveCounts seeds members around both expiration
-// cutoffs for each resource. It checks inclusive pruning, signed and duplicate
-// identities, one Redis clock sample, command order and unchanged key lifetimes.
-func TestConcurrencyBatchOrdinaryAndLiveCounts(t *testing.T) {
+// TestConcurrencyBatchCounts seeds members around the expiration cutoff for
+// each resource. It checks inclusive pruning, signed and duplicate identities,
+// one Redis clock sample, command order and unchanged key lifetimes.
+func TestConcurrencyBatchCounts(t *testing.T) {
 	for _, entry := range concurrencyBatchEntries() {
 		t.Run(entry.name, func(t *testing.T) {
 			cache, server := newConcurrencyBatchTestCache(t)
@@ -153,57 +149,43 @@ func TestConcurrencyBatchOrdinaryAndLiveCounts(t *testing.T) {
 			now := time.Unix(1_700_000_000, 750_000_000)
 			server.SetTime(now)
 			ordinaryKey := entry.ordinaryPrefix + "10"
-			liveKey := entry.livePrefix + "10"
-			signedLiveKey := entry.livePrefix + "-20"
-			// Fixture cutoffs use the two-minute ordinary and sixty-second Live windows.
+			signedKey := entry.ordinaryPrefix + "-20"
+			// Fixture cutoff uses the two-minute ordinary window.
 			ordinaryCutoff := now.Unix() - 120
-			liveCutoff := now.Unix() - 60
 			require.NoError(t, cache.rdb.ZAdd(ctx, ordinaryKey,
 				redis.Z{Score: float64(ordinaryCutoff - 1), Member: "ordinary-expired"},
 				redis.Z{Score: float64(ordinaryCutoff), Member: "ordinary-cutoff"},
 				redis.Z{Score: float64(ordinaryCutoff + 1), Member: "ordinary-retained"},
 				redis.Z{Score: float64(now.Unix()), Member: "ordinary-current"},
 			).Err())
-			require.NoError(t, cache.rdb.ZAdd(ctx, liveKey,
-				redis.Z{Score: float64(liveCutoff - 1), Member: "live-expired"},
-				redis.Z{Score: float64(liveCutoff), Member: "live-cutoff"},
-				redis.Z{Score: float64(liveCutoff + 1), Member: "live-retained"},
-			).Err())
-			require.NoError(t, cache.rdb.ZAdd(ctx, signedLiveKey,
-				redis.Z{Score: float64(now.Unix()), Member: "signed-live-first"},
-				redis.Z{Score: float64(now.Unix()), Member: "signed-live-second"},
+			require.NoError(t, cache.rdb.ZAdd(ctx, signedKey,
+				redis.Z{Score: float64(now.Unix()), Member: "signed-first"},
+				redis.Z{Score: float64(now.Unix()), Member: "signed-second"},
 			).Err())
 			server.SetTTL(ordinaryKey, 40*time.Second)
-			server.SetTTL(liveKey, 45*time.Second)
-			server.SetTTL(signedLiveKey, 50*time.Second)
+			server.SetTTL(signedKey, 50*time.Second)
 			hook := &concurrencyBatchCommandHook{}
 			cache.rdb.AddHook(hook)
 
 			ids := []int64{10, -20, 0, 10}
 			counts, err := entry.count(cache, ctx, ids)
 			require.NoError(t, err)
-			require.Equal(t, map[int64]int{10: 3, -20: 2, 0: 0}, counts)
+			require.Equal(t, map[int64]int{10: 2, -20: 2, 0: 0}, counts)
 			require.Equal(t, 1, hook.pipelineCalls)
 			wantCommands := [][]any{{"time"}}
 			for _, id := range ids {
 				wantCommands = append(wantCommands,
 					[]any{"zremrangebyscore", fmt.Sprintf("%s%d", entry.ordinaryPrefix, id), "-inf", "1699999880"},
-					[]any{"zremrangebyscore", fmt.Sprintf("%s%d", entry.livePrefix, id), "-inf", "1699999940"},
 					[]any{"zcard", fmt.Sprintf("%s%d", entry.ordinaryPrefix, id)},
-					[]any{"zcard", fmt.Sprintf("%s%d", entry.livePrefix, id)},
 				)
 			}
 			require.Equal(t, wantCommands, hook.commands)
 			require.Equal(t, 40*time.Second, server.TTL(ordinaryKey))
-			require.Equal(t, 45*time.Second, server.TTL(liveKey))
-			require.Equal(t, 50*time.Second, server.TTL(signedLiveKey))
+			require.Equal(t, 50*time.Second, server.TTL(signedKey))
 			require.Equal(t, []int64{10, -20, 0, 10}, ids)
 			ordinaryMembers, err := cache.rdb.ZRange(ctx, ordinaryKey, 0, -1).Result()
 			require.NoError(t, err)
 			require.Equal(t, []string{"ordinary-retained", "ordinary-current"}, ordinaryMembers)
-			liveMembers, err := cache.rdb.ZRange(ctx, liveKey, 0, -1).Result()
-			require.NoError(t, err)
-			require.Equal(t, []string{"live-retained"}, liveMembers)
 		})
 	}
 }
@@ -230,7 +212,7 @@ func TestConcurrencyBatchEmptyIDs(t *testing.T) {
 }
 
 // TestConcurrencyBatchDuplicateIDs supplies different replies for repeated
-// identities within one pipeline. It checks that the last pair wins in the
+// identities within one pipeline. It checks that the last value wins in the
 // result map and redis.Nil still permits assembling the supplied counts.
 func TestConcurrencyBatchDuplicateIDs(t *testing.T) {
 	for _, entry := range concurrencyBatchEntries() {
@@ -238,15 +220,15 @@ func TestConcurrencyBatchDuplicateIDs(t *testing.T) {
 			for _, pipelineErr := range []error{nil, redis.Nil, fmt.Errorf("batch: %w", redis.Nil)} {
 				cache, _ := newConcurrencyBatchTestCache(t)
 				hook := &concurrencyBatchCommandHook{
-					countValues: []int64{1, 2, 3, 4, 5, 6},
+					countValues: []int64{1, 3, 5},
 					pipelineErr: pipelineErr,
 				}
 				cache.rdb.AddHook(hook)
 				counts, err := entry.count(cache, context.Background(), []int64{41, 52, 41})
 				require.NoError(t, err)
-				require.Equal(t, map[int64]int{41: 11, 52: 7}, counts)
+				require.Equal(t, map[int64]int{41: 5, 52: 3}, counts)
 				require.Equal(t, 1, hook.pipelineCalls)
-				require.Len(t, hook.commands, 13)
+				require.Len(t, hook.commands, 7)
 			}
 		})
 	}
@@ -441,7 +423,6 @@ func TestLoadBatchCommandErrorsPropagate(t *testing.T) {
 		server.SetTime(now)
 
 		require.NoError(t, cache.rdb.ZAdd(ctx, providerSlotKey(1), redis.Z{Score: float64(now.Unix()), Member: "req-1"}).Err())
-		require.NoError(t, cache.rdb.ZAdd(ctx, liveProviderSlotKey(1), redis.Z{Score: float64(now.Unix()), Member: "live-1"}).Err())
 		require.NoError(t, cache.rdb.Set(ctx, providerWaitKey(1), "1", time.Minute).Err())
 
 		providerLoads, err := cache.GetProvidersLoadBatch(ctx, []scheduler.ProviderWithConcurrency{
@@ -451,9 +432,9 @@ func TestLoadBatchCommandErrorsPropagate(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, &scheduler.ProviderLoadInfo{
 			ProviderID:         1,
-			CurrentConcurrency: 2,
+			CurrentConcurrency: 1,
 			WaitingCount:       1,
-			LoadRate:           75,
+			LoadRate:           50,
 		}, providerLoads[1])
 		require.Equal(t, &scheduler.ProviderLoadInfo{
 			ProviderID:         2,

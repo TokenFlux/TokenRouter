@@ -102,7 +102,6 @@ type GroupConfig struct {
 	// administration derives it from AllowedProtocols so complete protocol
 	// selections govern Messages admission.
 	AllowMessagesDispatch bool
-	AllowLive             bool // retained legacy Live permission
 	// ForceOpenAIFast represents the legacy priority request. Group administration
 	// derives it from OpenAIFastPolicy when saving the mutually exclusive
 	// acceleration policy.

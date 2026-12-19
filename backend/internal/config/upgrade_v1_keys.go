@@ -179,7 +179,6 @@ var v1Keys = []v1Key{
 	{Path: "gateway.image_stream_data_interval_timeout", Kind: kindInt, Env: []string{"GATEWAY_IMAGE_STREAM_DATA_INTERVAL_TIMEOUT"}},
 	{Path: "gateway.image_stream_keepalive_interval", Kind: kindInt, Env: []string{"GATEWAY_IMAGE_STREAM_KEEPALIVE_INTERVAL"}},
 	{Path: "gateway.inject_beta_for_apikey", Kind: kindBool, Env: []string{"GATEWAY_INJECT_BETA_FOR_APIKEY"}},
-	{Path: "gateway.live.max_session_duration_seconds", Kind: kindInt, Env: []string{"GATEWAY_LIVE_MAX_SESSION_DURATION_SECONDS"}},
 	{Path: "gateway.log_upstream_error_body", Kind: kindBool, Env: []string{"GATEWAY_LOG_UPSTREAM_ERROR_BODY"}},
 	{Path: "gateway.log_upstream_error_body_max_bytes", Kind: kindInt, Env: []string{"GATEWAY_LOG_UPSTREAM_ERROR_BODY_MAX_BYTES"}},
 	{Path: "gateway.max_body_size", Kind: kindInt, Env: []string{"GATEWAY_MAX_BODY_SIZE"}},

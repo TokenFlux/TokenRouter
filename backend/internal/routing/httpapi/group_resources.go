@@ -18,8 +18,7 @@ import (
 // billing overrides through HTTP handlers.
 // Group administration reads current capacity and linked API keys from their
 // owning services, while usage summaries use the injected calendar's start of
-// today. Live attestation availability is reported as capability data, and
-// per-user rate or RPM changes delegate to billing administration.
+// today. Per-user rate or RPM changes delegate to billing administration.
 
 // BatchSetGroupRateMultipliersRequest carries user-specific billing
 // multipliers for one group.
@@ -83,24 +82,6 @@ type GroupResources struct {
 	// yesterday, and retained totals using that instant.
 	UsageSummary func(context.Context, time.Time) ([]GroupUsageSummary, error) // calendar-based group usage reader
 	Today        func() time.Time                                              // server-calendar start-of-today clock
-	// LiveCapability returns nil when attestation is available; a returned error
-	// becomes supported=false and its text becomes the response reason.
-	LiveCapability func(context.Context) error // Live attestation readiness checker
-}
-
-// GetLiveCapability returns the server's current Live attestation readiness
-// as capability data. A checker error still produces HTTP success with
-// supported=false and its error text as reason; the successful check produces
-// supported=true.
-func (h *GroupHandler) GetLiveCapability(c *gin.Context) {
-	err := h.resources.LiveCapability(c.Request.Context())
-	result := gin.H{"supported": err == nil}
-	// A readiness failure is the capability query's answer, so include its
-	// reason in a successful response that clients can display.
-	if err != nil {
-		result["reason"] = err.Error()
-	}
-	response.Success(c, result)
 }
 
 // GetUsageSummary returns today, yesterday, and retained-total group charges

@@ -64,7 +64,7 @@ RequestLogger
 | `/v1/*` 及兼容裸路径别名 | TokenRouter API Key | `gateway`：Anthropic、OpenAI 兼容的消息、Responses、Chat、图片、视频、模型、用量、批任务及 `/v1/systemone` |
 | `/v1beta/*` | TokenRouter API Key | `gateway`：Gemini 原生模型 URL、生成、流式生成和 token 统计 |
 | `/antigravity/*` | TokenRouter API Key（强制平台） | `gateway`：Antigravity 专用 Claude 和 Gemini 入口及管理自省接口 |
-| `/backend-api/codex/*` | TokenRouter API Key | `gateway`：Codex Responses、Realtime 和 sideband 兼容入口 |
+| `/backend-api/codex/*` | TokenRouter API Key | `gateway`：Codex Responses 与 Alpha Search 兼容入口 |
 | `/api/v1/pages/*` 等页面路由 | 按页面类型使用用户或管理员 JWT（公开图片除外） | `site`：服务端生成或读取的站点页面、pricing、账单和管理页面数据 |
 
 ### 模块边界与通用约定
@@ -173,7 +173,7 @@ RequestLogger
 ### 分组协议、价格与路由策略
 
 - 分组协议：分组无 `platform`、`is_default` 及平台筛选；用 `allowed_protocols`、`protocol_fallbacks`（缺键=自动、空数组=仅原生、非空=有序目标）与 `responses_image_policy`，提供商用 `credentials.upstream_protocols`。
-- 兼容与能力查询：`allowed_client_protocols`、旧媒体/Live 开关与提供商文本路由仅作输入兼容，响应和导出统一用新结构。`GET /api/v1/admin/protocol-capabilities` 返回只读协议与转换目录，见[统一协议能力](protocol_capabilities.md)。
+- 兼容与能力查询：`allowed_client_protocols`、旧媒体开关与提供商文本路由仅作输入兼容，响应和导出统一用新结构。`GET /api/v1/admin/protocol-capabilities` 返回只读协议与转换目录，见[统一协议能力](protocol_capabilities.md)。
 - 路由策略与门禁：分组映射用 `routing_policy.model_mapping`（`Record<string,string>`），白名单用 `allowed_models`（`string[]`），均无平台层级。门禁拒绝返回协议 403，未实现入口返回 404。
 - 共享价格配置：`/api/v1/admin/pricing/configs` 及 `/:id` 维护共享价卡。共享价卡和提供商成本价卡均无 `platform`，模型规则统一查重，未知字段返回 400。
 - `reference_model` 规则：价格与属性规则可引用同配置另一具体模型的生效价格（成本条目禁用）；与覆盖字段并存、含通配符或命中映射来源时返回 `400 INVALID_MODEL_REFERENCE`（价格允许 `billing_mode=token` 占位，属性实际路线仍在 `target`）。
@@ -439,6 +439,9 @@ RequestLogger
 | `/v1/images/batches` 及其全部子路径（含无 `/v1` 前缀别名） | `404` | 同步生图使用 `/v1/images/generations`、`/v1/images/edits` 或 Gemini `:generateContent`；控制台异步生图使用创作台 `/api/v1/creative/*` |
 | 分组 `allow_batch_image_generation`、协议 `image_batches`、上游协议 `gemini_batch_generate_content` / `vertex_batch_prediction` | `400` | 无 |
 | 价格配置 `batch_image_discount_multiplier`、`batch_image_hold_multiplier` | `400` | 无 |
+| `POST /v1/live`、`GET /v1/live/:call_id`、`POST /backend-api/codex/realtime/calls`、`GET /backend-api/codex/:call_id` | `404` | 无（OpenAI Live 已移除；xAI Grok 实时语音仍保留 `GET /v1/realtime`） |
+| `GET /api/v1/admin/groups/live-capability` | 已从路由/OpenAPI/MCP 移除；命中 `/api/v1/admin/groups/:id` 按非法 ID 返回 `400` | 无 |
+| 分组 `allow_live`、协议 `openai_live` | `400` | 无（`tokenrouter-data` v2 归档导入会自动忽略 OpenAI OAuth 中的旧 `openai_live`） |
 
 <a id="product_name_compatibility"></a>
 ## 产品名称兼容

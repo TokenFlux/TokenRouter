@@ -197,3 +197,57 @@ func TestArchiveImportPrunesRetiredGeminiBatchProtocols(t *testing.T) {
 	fourth := &Record{Platform: records.created[3].Platform, Type: records.created[3].Type, Credentials: records.created[3].Credentials}
 	require.Error(t, NormalizeProviderProtocols(fourth))
 }
+
+// TestArchiveImportPrunesRetiredOpenAILiveProtocol imports a pre-350 OpenAI OAuth
+// entry with a single openai_live alongside API-key and duplicate entries. Only
+// the single OpenAI OAuth entry has openai_live stripped; others still fail.
+func TestArchiveImportPrunesRetiredOpenAILiveProtocol(t *testing.T) {
+	events := []string{}
+	records := &archiveProvidersFixture{events: &events}
+	archive := NewArchive(records, archiveProxiesFixture{events: &events}, ArchiveOptions{Now: time.Now})
+
+	oauthInput := map[string]any{
+		"access_token":       "fixture-token",
+		UpstreamProtocolsKey: []any{"openai_responses", "openai_live"},
+	}
+	oauthLiveOnly := map[string]any{
+		"access_token":       "fixture-token",
+		UpstreamProtocolsKey: []any{"openai_live"},
+	}
+	apiKeyInvalid := map[string]any{
+		"api_key":            "fixture-key",
+		UpstreamProtocolsKey: []any{"openai_responses", "openai_live"},
+	}
+	duplicateInvalid := map[string]any{
+		"access_token":       "fixture-token",
+		UpstreamProtocolsKey: []any{"openai_live", "openai_live"},
+	}
+
+	result, err := archive.Import(t.Context(), transfer.DataImportRequest{
+		Data: transfer.DataPayload{
+			Proxies: []transfer.DataProxy{},
+			Providers: []transfer.DataProvider{
+				{Name: "openai-oauth", Platform: PlatformOpenAI, Type: ProviderTypeOAuth, Credentials: oauthInput},
+				{Name: "openai-oauth-live-only", Platform: PlatformOpenAI, Type: ProviderTypeOAuth, Credentials: oauthLiveOnly},
+				{Name: "openai-key-invalid", Platform: PlatformOpenAI, Type: ProviderTypeAPIKey, Credentials: apiKeyInvalid},
+				{Name: "openai-oauth-dup", Platform: PlatformOpenAI, Type: ProviderTypeOAuth, Credentials: duplicateInvalid},
+			},
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, 4, result.ProviderCreated)
+
+	first := &Record{Platform: records.created[0].Platform, Type: records.created[0].Type, Credentials: records.created[0].Credentials}
+	require.NoError(t, NormalizeProviderProtocols(first))
+	require.Equal(t, []capability.ProtocolID{capability.ProtocolOpenAIResponses}, first.Credentials[UpstreamProtocolsKey])
+
+	second := &Record{Platform: records.created[1].Platform, Type: records.created[1].Type, Credentials: records.created[1].Credentials}
+	require.NoError(t, NormalizeProviderProtocols(second))
+	require.Equal(t, []capability.ProtocolID{}, second.Credentials[UpstreamProtocolsKey])
+
+	third := &Record{Platform: records.created[2].Platform, Type: records.created[2].Type, Credentials: records.created[2].Credentials}
+	require.Error(t, NormalizeProviderProtocols(third))
+
+	fourth := &Record{Platform: records.created[3].Platform, Type: records.created[3].Type, Credentials: records.created[3].Credentials}
+	require.Error(t, NormalizeProviderProtocols(fourth))
+}

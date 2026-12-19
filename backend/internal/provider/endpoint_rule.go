@@ -16,8 +16,8 @@ import (
 //
 // Responses operations require a usable Responses route, and native compaction
 // adds its independent administrator switch before inheriting text-generation
-// checks. Live eligibility narrows OAuth authentication types; Alpha Search and
-// Embeddings impose their own type and configured-protocol requirements.
+// checks. Alpha Search and Embeddings impose their own type and configured-protocol
+// requirements.
 // Workload defaults remain available when no capability set was saved, while an
 // explicit set determines the final eligibility result.
 
@@ -27,8 +27,6 @@ const (
 	OpenAIEndpointCapabilityTextGeneration OpenAIEndpointCapability = "text_generation" // compatible text-generation operation
 	OpenAIEndpointCapabilityEmbeddings     OpenAIEndpointCapability = "embeddings"      // API Key embeddings operation
 	OpenAIEndpointCapabilityAlphaSearch    OpenAIEndpointCapability = "alpha_search"    // compatible Alpha Search operation
-	// OpenAIEndpointCapabilityLive identifies Frameless Live support for eligible ChatGPT OAuth providers.
-	OpenAIEndpointCapabilityLive OpenAIEndpointCapability = "live"
 	// OpenAIEndpointCapabilityGrokMediaGeneration excludes disabled or billing-ineligible Grok providers.
 	// Video status queries do not require it so submitted tasks remain queryable.
 	OpenAIEndpointCapabilityGrokMediaGeneration OpenAIEndpointCapability = "grok_media_generation"
@@ -93,10 +91,6 @@ func (r *Record) SupportsOpenAIEndpointCapability(requested OpenAIEndpointCapabi
 			if !has(capability.ProtocolEmbeddings) {
 				return false
 			}
-		case OpenAIEndpointCapabilityLive:
-			if !has(capability.ProtocolLive) {
-				return false
-			}
 		case OpenAIEndpointCapabilityAlphaSearch:
 			// Personal access tokens use the Responses route for converted Alpha Search,
 			// so their native selection can qualify through Responses while ordinary
@@ -144,11 +138,6 @@ func (r *Record) SupportsOpenAIEndpointCapability(requested OpenAIEndpointCapabi
 	}
 	switch requested {
 	case OpenAIEndpointCapabilityTextGeneration:
-	case OpenAIEndpointCapabilityLive:
-		return r.Platform == PlatformOpenAI &&
-			r.Type == ProviderTypeOAuth &&
-			!r.IsOpenAIPersonalAccessToken() &&
-			!r.IsOpenAIAgentIdentity()
 	case OpenAIEndpointCapabilityRemoteCompactionV2:
 		if !r.AllowsOpenAINativeCompactionV2() {
 			return false

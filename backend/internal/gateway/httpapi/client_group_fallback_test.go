@@ -180,14 +180,14 @@ func TestClientGroupFallbackFailureKeepsOriginalRequestSnapshot(t *testing.T) {
 }
 
 // TestRouteGuardClientFallbackCoversNonMessageProtocols resolves a restricted group
-// at shared route guards across media, live, WS, and auxiliary entries.
+// at shared route guards across media, WS, and auxiliary entries.
 // Each allowed case must invoke the resolver and expose the target effective key
 // after the guard returns successfully.
 func TestRouteGuardClientFallbackCoversNonMessageProtocols(t *testing.T) {
 	for _, spec := range []struct {
 		method, path string // method: request verb; path: guarded endpoint
 	}{
-		{"POST", "/v1/web_search"}, {"POST", "/v1/x_search"}, {"POST", "/v1/images/generations"}, {"POST", "/v1/videos"}, {"POST", "/v1/tts"}, {"GET", "/v1/realtime"}, {"GET", "/v1/responses"}, {"POST", "/v1/live"}, {"POST", "/v1/systemone"}, {"POST", "/v1/embeddings"}, {"POST", "/v1/alpha/search"}, {"POST", "/v1/responses/input_tokens"},
+		{"POST", "/v1/web_search"}, {"POST", "/v1/x_search"}, {"POST", "/v1/images/generations"}, {"POST", "/v1/videos"}, {"POST", "/v1/tts"}, {"GET", "/v1/realtime"}, {"GET", "/v1/responses"}, {"POST", "/v1/systemone"}, {"POST", "/v1/embeddings"}, {"POST", "/v1/alpha/search"}, {"POST", "/v1/responses/input_tokens"},
 	} {
 		t.Run(spec.method+spec.path, func(t *testing.T) {
 			source := ExtendedRouteProtocol(spec.method, spec.path)

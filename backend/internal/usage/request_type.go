@@ -31,8 +31,9 @@ const (
 	RequestTypeStream       RequestType = 2 // streamed response request type
 	RequestTypeWSV2         RequestType = 3 // OpenAI WebSocket turn type
 	RequestTypeCyberBlocked RequestType = 4 // Upstream safety refusal forwarded after a cyber_policy match
-	// RequestTypeLive identifies ChatGPT Frameless Live requests recorded by
-	// session duration.
+	// RequestTypeLive is a retired, read-only historical category retained for
+	// previously stored ChatGPT Live rows so reads do not fall back to legacy
+	// transport flags. New requests no longer record this value.
 	RequestTypeLive RequestType = 5
 )
 

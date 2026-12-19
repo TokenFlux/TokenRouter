@@ -591,7 +591,6 @@ var (
 		{Name: "protocol_fallbacks", Type: field.TypeJSON, SchemaType: map[string]string{"postgres": "jsonb"}},
 		{Name: "responses_image_policy", Type: field.TypeString, Default: "inherit"},
 		{Name: "default_image_model", Type: field.TypeString, Default: ""},
-		{Name: "allow_live", Type: field.TypeBool, Default: false},
 		{Name: "openai_fast_policy", Type: field.TypeString, Default: "follow_request"},
 		{Name: "openai_fast_allowed_tiers", Type: field.TypeJSON, SchemaType: map[string]string{"postgres": "jsonb"}},
 		{Name: "openai_fast_disallowed_action", Type: field.TypeString, Size: 20, Default: "downgrade"},
@@ -642,7 +641,7 @@ var (
 			{
 				Name:    "group_session_isolation_enabled",
 				Unique:  false,
-				Columns: []*schema.Column{GroupsColumns[50]},
+				Columns: []*schema.Column{GroupsColumns[49]},
 			},
 			{
 				Name:    "idx_groups_duplicate_operation_id_active",

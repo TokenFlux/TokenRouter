@@ -22,7 +22,6 @@ export type ProtocolID =
   | 'grok_custom_voices'
   | 'grok_voice_realtime'
   | 'openai_responses_websocket'
-  | 'openai_live'
   | 'openai_responses_compact'
   | 'openai_alpha_search'
   | 'deepseek_search'

@@ -15,7 +15,6 @@ grok_stt	POST /v1/stt	recognition	multipart/JSON	voice retry budget	request: dur
 grok_custom_voices	/v1/custom-voices	voice-resource	resource/JSON,audio	resource permission	no inference units	TestVoiceExecuteLocalHTTP
 grok_voice_realtime	GET /v1/realtime (WebSocket)	realtime	WS/WS	before upgrade	session: elapsed if audio	TestRealtimeAdmissionKeepsUpstreamBeforeAcceptAndReleaseOrder
 openai_responses_websocket	GET /v1/responses (WebSocket)	responses-session	WS/WS	turn, before output	turn: tokens, warmup excluded	TestWSRuntimeAcrossTurns
-openai_live	POST /v1/live	live	HTTP/session	session lease	zero charge	TestLiveAssemblyKeepsPermissionAndStopBeforeRead
 openai_responses_compact	POST /v1/responses/compact	compact	JSON/JSON,SSE	same provider repair	request: reported tokens	TestRunHTTPNonStreamCompactRecoveryAndTerminalClassification
 openai_alpha_search	POST /v1/alpha/search	alpha-search	JSON/JSON	before output	request: search and fetch	TestAlphaSearchOutputFailureAndUnbillableResponse
 deepseek_search	POST /v1/tools/search	search	JSON/JSON	classified failure	request: nonempty results	TestCountToolBillableOperations
@@ -36,7 +35,6 @@ http_continuation	openai_responses	capability
 responses_image_tools	openai_responses	image_policy
 /models, /usage		local
 video status/content	grok_videos_generations	resource
-Live sideband	openai_live	session
 custom voice read/update/delete/audio	grok_custom_voices	protocol_and_resource
 
 # enabled target in isolation. Unlisted combinations must reject.
@@ -71,7 +69,6 @@ openai	oauth		openai_images_generations	generate	openai_responses	converted
 openai	oauth		openai_images_edits	edit	openai_responses	converted
 openai	oauth		openai_responses_websocket	responses-session	openai_responses	converted
 openai	oauth		openai_responses_websocket	responses-session	openai_responses_websocket	native
-openai	oauth		openai_live	live	openai_live	native
 openai	oauth		openai_responses_compact	compact	openai_responses_compact	native
 openai	oauth		openai_alpha_search	alpha-search	openai_alpha_search	native
 openai	oauth	personalAccessToken	anthropic_messages	conversation	openai_responses	converted

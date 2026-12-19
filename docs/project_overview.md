@@ -37,7 +37,7 @@ TokenRouter 是面向多平台的 AI API 网关与运营管理平台：客户端
 | `backend/cmd/server/` | 命令行入口、版本注入与进程退出 | 含 Wire 生成触发点 |
 | `backend/internal/app/` | 依赖图装配、数据库引导（`bootstrap`）与分阶段启停（`lifecycle`） | 业务模块禁止反向导入 `app`；改装配后重新执行 Wire 生成 |
 | `backend/internal/server/` | HTTP server、全局中间件链、可信代理 IP 与路由挂载 | 仅做传输接入，业务规则下沉至各领域模块 |
-| `backend/internal/gateway/` | 网关准入、选号切换循环、流控保活、WS/Live 与异步完成结算 | 单次上游报文交换委托给 `upstream`，纯转换委托给 `protocol` |
+| `backend/internal/gateway/` | 网关准入、选号切换循环、流控保活、WS 与异步完成结算 | 单次上游报文交换委托给 `upstream`，纯转换委托给 `protocol` |
 | `backend/internal/protocol/` | 协议报文结构、统一 IR、单协议编解码器（`codec/*`）与跨协议转换（`convert`） | 纯计算叶子包，受标准库白名单与确定性序列化约束 |
 | `backend/internal/upstream/` | 各上游平台 HTTP/WS 报文交换、认证刷新与用量查询适配 | 平台包之间互不导入；凭据持久化归 `provider` |
 | `backend/internal/<module>/` | 各领域核心用例及 `httpapi`/`postgres`/`rediscache`/`provider` 适配子包 | 完整包职责与静态依赖见[后端模块地图](architecture/backend_modules.md) |

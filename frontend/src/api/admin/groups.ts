@@ -19,15 +19,6 @@ import type { PaginatedResponse } from '@/api/common.types'
  */
 
 /**
- * LiveCapability reports server support for generating ChatGPT DeviceCheck
- * proofs and an optional explanatory reason.
- */
-export interface LiveCapability {
-  supported: boolean // Capability support flag.
-  reason?: string // Server-provided outcome reason.
-}
-
-/**
  * list lists all groups with pagination. Page defaults to 1, pageSize defaults
  * to 20; the caller may cancel through the supplied AbortSignal. The function
  * returns the data portion of the completed response.
@@ -74,15 +65,6 @@ export async function getAllIncludingInactive(): Promise<AdminGroup[]> {
   const { data } = await apiClient.get<AdminGroup[]>('/admin/groups/all', {
     params: { include_inactive: true },
   })
-  return data
-}
-
-/**
- * getLiveCapability retrieves the server's current Live runtime capability
- * report.
- */
-export async function getLiveCapability(): Promise<LiveCapability> {
-  const { data } = await apiClient.get<LiveCapability>('/admin/groups/live-capability')
   return data
 }
 
@@ -456,7 +438,6 @@ export const groupsAPI = {
   list,
   getAll,
   getAllIncludingInactive,
-  getLiveCapability,
   getModelsListCandidates,
   create,
   duplicate,

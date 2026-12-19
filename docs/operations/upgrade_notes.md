@@ -5,7 +5,7 @@
 ## 章节导航
 
 - [通用升级与回退规则](#通用升级与回退规则)：所有跨版本升级的共同步骤与停机边界。
-- [未发布与近期升级](#未发布与近期升级)：当前待发布变更及迁移 292 到 349 的详细步骤。
+- [未发布与近期升级](#未发布与近期升级)：当前待发布变更及迁移 292 到 350 的详细步骤。
 - [关键破坏性历史升级](#关键破坏性历史升级)：迁移 282 到 291 中涉及停机或结构大改的专题。
 - [更早历史迁移速查表](#更早历史迁移速查表)：迁移 234 到 281 的快速索引与已取代状态。
 
@@ -18,6 +18,14 @@
 
 ## 未发布与近期升级
 
+<a id="migration_350_remove_openai_live"></a>
+### 迁移 350：OpenAI Live 协议与子系统下线
+
+1. 按通用流程排空流量、停机并备份 PostgreSQL、Redis 与配置文件。OpenAI Live 网关入口移除并返回 404，分组 `allow_live` 返回 400，`GET /api/v1/admin/groups/live-capability` 移除后落入 `/groups/:id` 返回非法 ID 的 400（Grok 实时语音 `GET /v1/realtime` 保留）。
+2. `350_remove_openai_live_support.sql` 从 `groups` 与 `providers` 剥离 `openai_live` 并写入调度 outbox，清理 MCP 令牌和授权中的 `groups.live_capability.list`，最后删除 `groups.allow_live` 列。历史用量和错误日志的 `request_type=5` 保留为只读展示值。
+3. 配置版本维持 4：v1 升级丢弃 `gateway.live`，v2/v3 升至 v4 丢弃 `gateway.openai.live`，v4 保留 `gateway.openai.live` 时启动阶段在内存忽略并告警（不改写磁盘）；`GATEWAY_LIVE_MAX_SESSION_DURATION_SECONDS` 按已退役变量告警。
+4. 认证快照版本升至 `57`，旧 `live:call:*` 与 `concurrency:live:*` Redis 键自然过期。`tokenrouter-data` v2 导入会自动忽略 OpenAI OAuth 中的旧 `openai_live`。回退须同时恢复升级前数据库与配置备份。
+
 <a id="gateway_execution_cutover"></a>
 ### 全协议网关执行层
 
@@ -29,7 +37,7 @@
 ### 配置 v4 与分组回退退役（349）
 
 1. 停机并验证 PostgreSQL 与配置备份。迁移 349 删除分组的 `fallback_group_id_on_invalid_request`、对应外键及索引。管理接口和表单同时取消该字段。原先依赖 Antigravity Messages 提示词过长回退的调用方将直接收到请求错误。
-2. [配置升级](../interfaces/configuration.md#config_versioning)自动删除 `gateway.failover.max_provider_switches_gemini`、`scheduling.session_affinity.read_legacy_hash` 与 `scheduling.session_affinity.dual_write_legacy_hash`。只读挂载须先离线迁移。
+2. [配置升级](../interfaces/configuration.md#config_versioning)自动删除 `gateway.failover.max_provider_switches_gemini`、`gateway.openai.live`、`scheduling.session_affinity.read_legacy_hash` 与 `scheduling.session_affinity.dual_write_legacy_hash`。只读挂载须先离线迁移。
 3. 旧粘性键自然过期，不清空 Redis。Gemini 移除历史摘要匹配，未提供稳定会话身份的多轮请求可能重新选号。认证快照版本升级至 56。
 4. 核对客户端限制和分组不可用回退、换号次数、限流、首输出时间、签名连续性、会话命中率、槽位与结算次数。旧程序仍访问已删除列，回退必须同时恢复数据库和配置备份。
 

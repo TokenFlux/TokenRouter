@@ -147,8 +147,6 @@ export interface Group {
   // Deprecated OpenAI Messages compatibility switch; consumers use allowed_protocols when
   // deciding which protocols are enabled.
   allow_messages_dispatch?: boolean // Messages dispatch compatibility switch.
-  // OpenAI Live request switch.
-  allow_live: boolean // Live API admission switch.
   default_mapped_model?: string // Default mapped model identifier.
   availability_probe_config?: GroupAvailabilityProbeConfig // Group availability probe settings.
   require_oauth_only: boolean // OAuth credential admission requirement.
@@ -302,7 +300,6 @@ export interface CreateGroupRequest {
   responses_image_policy?: 'inherit' | 'enabled' | 'disabled' | 'block' // Responses image admission policy.
   allowed_protocols?: ProtocolID[] // Admitted client protocol identifiers.
   allow_messages_dispatch?: boolean // Messages dispatch compatibility switch.
-  allow_live?: boolean // Live API admission switch.
   default_mapped_model?: string // Default mapped model identifier.
   model_routing?: Record<string, number[]> | null // Provider assignments by model.
   model_routing_enabled?: boolean // Model-specific routing switch.
@@ -363,7 +360,6 @@ export interface UpdateGroupRequest {
   responses_image_policy?: 'inherit' | 'enabled' | 'disabled' | 'block' // Responses image admission policy.
   allowed_protocols?: ProtocolID[] // Admitted client protocol identifiers.
   allow_messages_dispatch?: boolean // Messages dispatch compatibility switch.
-  allow_live?: boolean // Live API admission switch.
   default_mapped_model?: string // Default mapped model identifier.
   model_routing?: Record<string, number[]> | null // Provider assignments by model.
   model_routing_enabled?: boolean // Model-specific routing switch.

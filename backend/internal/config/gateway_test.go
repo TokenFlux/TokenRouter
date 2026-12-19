@@ -566,7 +566,6 @@ func TestValidateGatewayFirstErrorAndMutationOrder(t *testing.T) {
 	cfg.Auth.JWT.AccessTokenTTLMinutes = 1500
 	cfg.Idempotency.CleanupBatchSize = 0
 	cfg.Gateway.MaxRequestBodyBytes = 0
-	cfg.Gateway.OpenAI.Live.MaxSessionDurationSeconds = -1
 	cfg.Gateway.Transport.ConnectionPoolIsolation = "invalid"
 	cfg.Gateway.Transport.IdleConnTimeoutSeconds = 181
 	cfg.Gateway.Transport.ClientCache.MaxClients = 0
@@ -587,57 +586,47 @@ func TestValidateGatewayFirstErrorAndMutationOrder(t *testing.T) {
 
 	steps := []struct {
 		wantError   string        // expected first validation error
-		wantLive    int           // retained Live duration seconds
 		wantWarning bool          // gateway idle warning emitted
 		repair      func(*Config) // correction exposing subsequent validation failure
 	}{
 		{
 			wantError: "idempotency.cleanup_batch_size must be positive",
-			wantLive:  3600,
 			repair:    func(c *Config) { c.Idempotency.CleanupBatchSize = 1 },
 		},
 		{
 			wantError: "gateway.max_request_body_bytes must be positive",
-			wantLive:  3600,
 			repair:    func(c *Config) { c.Gateway.MaxRequestBodyBytes = maxBodySize },
 		},
 		{
 			wantError: "gateway.transport.connection_pool_isolation must be one of: proxy/provider/provider_proxy",
-			wantLive:  3600,
 			repair:    func(c *Config) { c.Gateway.Transport.ConnectionPoolIsolation = ConnectionPoolIsolationProvider },
 		},
 		{
 			wantError:   "gateway.transport.client_cache.max_clients must be positive",
-			wantLive:    3600,
 			wantWarning: true,
 			repair:      func(c *Config) { c.Gateway.Transport.ClientCache.MaxClients = 1 },
 		},
 		{
 			wantError:   "gateway.openai.responses_ws.max_conns_per_provider must be positive",
-			wantLive:    3600,
 			wantWarning: true,
 			repair:      func(c *Config) { c.Gateway.OpenAI.ResponsesWS.MaxConnsPerProvider = maxConnsPerProvider },
 		},
 		{
 			wantError:   "scheduling.snapshot.outbox_lag_rebuild_seconds must be >= outbox_lag_warn_seconds",
-			wantLive:    3600,
 			wantWarning: true,
 			repair:      func(c *Config) { c.Scheduling.Snapshot.OutboxLagRebuildSeconds = 2 },
 		},
 		{
 			wantError:   "gateway.streaming.wait_ping_interval_seconds must be between 5-30 seconds",
-			wantLive:    3600,
 			wantWarning: true,
 			repair:      func(c *Config) { c.Gateway.Streaming.WaitPingIntervalSeconds = 5 },
 		},
 		{
 			wantError:   "scheduling.grok_free_quota.token_limit must be positive",
-			wantLive:    3600,
 			wantWarning: true,
 			repair:      func(c *Config) { c.Scheduling.GrokFreeQuota.TokenLimit = 1 },
 		},
 		{
-			wantLive:    3600,
 			wantWarning: true,
 		},
 	}
@@ -649,7 +638,6 @@ func TestValidateGatewayFirstErrorAndMutationOrder(t *testing.T) {
 		} else {
 			require.EqualError(t, err, step.wantError)
 		}
-		require.Equal(t, step.wantLive, cfg.Gateway.OpenAI.Live.MaxSessionDurationSeconds)
 		require.Equal(t, 1234, cfg.Scheduling.SessionAffinity.ResponseIDTTLSeconds)
 		require.Equal(t, 181, cfg.Gateway.Transport.IdleConnTimeoutSeconds)
 		wantMessages := []string{"auth.jwt.access_token_ttl_minutes is high; consider shorter expiration for security"}

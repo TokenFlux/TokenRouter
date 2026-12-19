@@ -739,7 +739,6 @@ func TestAdminServiceCreateGroupUsesUnifiedClientProtocolDefaults(t *testing.T) 
 	require.Equal(t, []protocol.ProtocolID{protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIResponses, protocol.ProtocolOpenAIChatCompletions}, group.AllowedProtocols)
 	require.Empty(t, group.ProtocolFallbacks)
 	require.False(t, group.AllowImageGeneration)
-	require.False(t, group.AllowLive)
 }
 
 // TestAdminServiceGroupAvailabilityProbeConfigReturnsBadRequest supplies more
@@ -1318,15 +1317,14 @@ func TestAdminServiceUpdateGroupPreservesReasoningPolicy(t *testing.T) {
 }
 
 // TestAdminServiceUpdateGroupPreservesMessagesDispatchPolicy renames a group
-// already admitting Messages and Live with a default mapped model. The
-// returned group retains both derived flags and that model.
+// already admitting Messages with a default mapped model. The returned group
+// retains the derived flag and that model.
 func TestAdminServiceUpdateGroupPreservesMessagesDispatchPolicy(t *testing.T) {
-	existing := &routing.Group{ID: 1, Name: "mixed", Status: billing.StatusActive, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages, protocol.ProtocolLive}, DefaultMappedModel: "gpt-test"}
+	existing := &routing.Group{ID: 1, Name: "mixed", Status: billing.StatusActive, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages}, DefaultMappedModel: "gpt-test"}
 	repo := &groupRepoStubForAdmin{getByID: existing}
 	group, err := newGroupAdminForTest(repo, nil, nil).UpdateGroup(context.Background(), 1, &routing.UpdateGroupInput{Name: "renamed"})
 	require.NoError(t, err)
 	require.True(t, group.AllowMessagesDispatch)
-	require.True(t, group.AllowLive)
 	require.Equal(t, "gpt-test", group.DefaultMappedModel)
 }
 

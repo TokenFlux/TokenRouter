@@ -28,7 +28,6 @@ function buildGroup(overrides: Partial<AdminGroup> = {}): AdminGroup {
     claude_code_only: false,
     fallback_group_id: null,
     unavailable_fallback_group_id: null,
-    allow_live: false,
     default_mapped_model: 'gpt-5.4-mini',
     model_routing: null,
     model_routing_enabled: false,

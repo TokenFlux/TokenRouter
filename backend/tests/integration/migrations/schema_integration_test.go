@@ -89,9 +89,9 @@ func TestMigrationsRunner_IsIdempotent_AndSchemaIsUpToDate(t *testing.T) {
 	requireColumn(t, tx, "providers", "session_window_status", "character varying", 20, true)
 	requireIndex(t, tx, "providers", "idx_providers_autopause_expiry_due")
 
-	// Live access belongs to groups; retired free-Fast columns remain absent
-	// from both groups and pricing_configs.
-	requireColumn(t, tx, "groups", "allow_live", "boolean", 0, false)
+	// Retired Live and free-Fast columns remain absent from groups and
+	// pricing_configs.
+	requireNoColumn(t, tx, "groups", "allow_live")
 	requireNoColumn(t, tx, "groups", "free_openai_fast")
 	requireNoColumn(t, tx, "pricing_configs", "free_openai_fast")
 

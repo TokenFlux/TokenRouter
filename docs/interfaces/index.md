@@ -20,7 +20,7 @@
 ### 网关协议、目录与通用契约
 
 - [上游提供商能力矩阵](upstream_provider_matrix.md)：十二个平台、七类认证类型与全部公开网关协议的支持等级（正式支持、兼容保留、不支持）及跨层硬约束。读取时机：新增平台或认证方式、修改提供商创建/导入校验或核对协议支持承诺时读取。
-- [统一协议能力](protocol_capabilities.md)：27 项协议目录、提供商 `upstream_protocols` 原生集合、分组 `allowed_protocols` 与 `protocol_fallbacks` 单步转换、客户端缓存用量口径与旧字段兼容。读取时机：修改协议目录、默认原生能力、单步转换矩阵或跨协议缓存 token 映射时读取。
+- [统一协议能力](protocol_capabilities.md)：26 项协议目录、提供商 `upstream_protocols` 原生集合、分组 `allowed_protocols` 与 `protocol_fallbacks` 单步转换、客户端缓存用量口径与旧字段兼容。读取时机：修改协议目录、默认原生能力、单步转换矩阵或跨协议缓存 token 映射时读取。
 - [模型目录与市场](model_catalog_and_marketplace.md)：可请求模型解析、`models.dev` v2 同步与原厂归属筛选、目录价格换算与本地补充、公开/个人模型广场报价、属性档案合并及分组可用性探针。读取时机：修改 `/v1/models`、模型目录同步、价格/属性配置、客户端配置导出、模型广场或分组探针时读取。
 - [网关错误响应策略](gateway_error_policy.md)：最终客户端错误匹配优先级、HTTP 状态码与消息改写、`skip_monitoring`/`skip_sla` 观测豁免及规则缓存同步。读取时机：修改错误透传规则、平台错误封装映射或错误监控跳过逻辑时读取。
 - [API Key 上游用量查询](upstream_usage.md)：第三方中转与国产平台余额/额度查询适配器、管理端单查与批查接口、归一化视图、前端会话缓存及低余额邮件告警。读取时机：修改 API Key 提供商用量查询、新增用量适配器或调整余额提醒监控时读取。

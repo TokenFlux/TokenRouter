@@ -31,7 +31,6 @@
 //     lookup.
 //   - isolation.go, http_response_owner.go compare stored session groups or
 //     response owners with the requesting identity.
-//   - live.go, codex_turn_origins.go define Live records and remember the latest
-//     provider for an HTTP key/session pair.
+//   - codex_turn_origins.go remembers the latest provider for an HTTP key/session pair.
 //   - stores.go defines the cache capabilities consumed by gateway session handling.
 package session

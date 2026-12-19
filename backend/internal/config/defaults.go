@@ -373,7 +373,6 @@ func defaultConfig() Config {
 	cfg.Gateway.OpenAI.Codex.ForceCLI = false
 	cfg.Gateway.OpenAI.Codex.ImageGenerationBridgeEnabled = false
 	cfg.Gateway.OpenAI.PassthroughAllowTimeoutHeaders = false
-	cfg.Gateway.OpenAI.Live.MaxSessionDurationSeconds = 3600
 	// OpenAI Responses WebSocket defaults.
 	cfg.Gateway.OpenAI.ResponsesWS.ClientFirstMessageTimeoutSeconds = DefaultOpenAIWSClientFirstMessageTimeoutSeconds
 	cfg.Gateway.OpenAI.ResponsesWS.IngressInterTurnIdleTimeoutSeconds = 300

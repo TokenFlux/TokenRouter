@@ -161,13 +161,6 @@
       "platforms": ["openai", "grok"]
     },
     {
-      "id": "openai_live",
-      "name": "OpenAI Live",
-      "endpoint": "POST /v1/live",
-      "upstream_only": false,
-      "platforms": ["openai"]
-    },
-    {
       "id": "openai_responses_compact",
       "name": "Responses Compact",
       "endpoint": "POST /v1/responses/compact",
@@ -288,7 +281,6 @@
       "protocols": [
         "openai_responses",
         "openai_responses_websocket",
-        "openai_live",
         "openai_responses_compact",
         "openai_alpha_search"
       ]
@@ -808,7 +800,6 @@
         "grok_custom_voices",
         "grok_voice_realtime",
         "openai_responses_websocket",
-        "openai_live",
         "openai_responses_compact",
         "openai_alpha_search",
         "deepseek_search",
@@ -859,7 +850,6 @@
         "openai_embeddings": [],
         "openai_images_edits": ["openai_responses", "gemini_generate_content"],
         "openai_images_generations": ["openai_responses", "gemini_generate_content"],
-        "openai_live": [],
         "openai_responses": [
           "openai_chat_completions",
           "anthropic_messages",
@@ -912,11 +902,6 @@
       "operation": "video status/content",
       "protocol": "grok_videos_generations",
       "authorization": "resource"
-    },
-    {
-      "operation": "Live sideband",
-      "protocol": "openai_live",
-      "authorization": "session"
     },
     {
       "operation": "custom voice read/update/delete/audio",

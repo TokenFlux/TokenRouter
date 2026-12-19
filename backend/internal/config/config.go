@@ -15,8 +15,8 @@ import (
 // decoding the expanded YAML AST onto typed defaults. Application construction
 // receives the resulting settings through typed module options.
 //
-// Normalize canonicalizes trimmed strings, slices, Live session defaults,
-// enabled WebAuthn origins, valid forwarded-IP header snapshots, and valid
+// Normalize canonicalizes trimmed strings, slices, enabled WebAuthn origins,
+// valid forwarded-IP header snapshots, and valid proxy-probe URLs upfront
 // proxy-probe URLs upfront before Validate runs read-only domain checks in
 // deterministic startup order. Bootstrap may defer JWT signing-key selection to
 // persistent storage before calling Validate again.
@@ -207,10 +207,10 @@ func loadFrom(path string, exists bool, env upgradeEnvironment, allowMissingJWTS
 	return &cfg, nil
 }
 
-// pruneRetiredConfigSections strips retired top-level sections from an
-// alias-expanded copy of doc so existing current-version configuration files keep
-// loading without failing unknown-key or unset-reference checks. When doc has
-// no retired sections, it returns doc unchanged without modifying the disk file.
+// pruneRetiredConfigSections strips retired sections from an alias-expanded copy
+// of doc so existing current-version configuration files keep loading without
+// failing unknown-key or unset-reference checks. When doc has no retired
+// sections, it returns doc unchanged without modifying the disk file.
 func pruneRetiredConfigSections(doc *yaml.Node, path string) (*yaml.Node, error) {
 	if doc == nil {
 		return nil, nil
@@ -223,18 +223,23 @@ func pruneRetiredConfigSections(doc *yaml.Node, path string) (*yaml.Node, error)
 		return doc, nil
 	}
 	root := expanded.Content[0]
-	// Prune retired batch_image trees before unknown-key and interpolation
-	// passes so legacy files with unset BATCH_IMAGE_* references still start.
-	if key, _ := removeConfigPath(root, "batch_image"); key != nil {
-		slog.Warn("configuration section batch_image is retired and was ignored", "path", path)
+	pruned := false
+	// Prune retired sections before unknown-key and interpolation passes so
+	// legacy files with unset retired-section references still start.
+	for _, section := range []string{"batch_image", "gateway.openai.live"} {
+		if key, _ := removeConfigPath(root, section); key != nil {
+			slog.Warn("configuration section is retired and was ignored", "section", section, "path", path)
+			pruned = true
+		}
+	}
+	if pruned {
 		return expanded, nil
 	}
 	return doc, nil
 }
 
-// Normalize canonicalizes strings, slice entries, directory fallbacks, Live
-// session duration defaults, enabled WebAuthn origins, and valid forwarded-IP
-// or proxy-probe lists in place. Invalid forwarded-IP headers or proxy-probe
+// Normalize canonicalizes strings, slice entries, directory fallbacks, enabled
+// WebAuthn origins, and valid forwarded-IP or proxy-probe lists in place. Invalid forwarded-IP headers or proxy-probe
 // entries remain untouched so subsequent validation reports their exact errors.
 func (c *Config) Normalize() {
 	if c == nil {

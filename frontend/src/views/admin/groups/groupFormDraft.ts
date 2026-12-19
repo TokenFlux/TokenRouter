@@ -57,7 +57,6 @@ import {
 // normalized away when building create and update API requests.
 export interface GroupFormDraft extends GroupSettingsDraft {
   allow_image_generation: boolean // Legacy image-capability compatibility flag.
-  allow_live: boolean // Legacy Live-protocol compatibility flag.
 }
 
 // GroupTranslationFn translates an i18n key with optional interpolation parameters.
@@ -191,7 +190,6 @@ export function createGroupFormDraft(): GroupFormDraft {
     claude_code_allowed_clients: [...ALL_CLAUDE_CODE_CLIENT_TYPES],
     fallback_group_id: null,
     unavailable_fallback_group_id: null,
-    allow_live: false,
     openai_fast_policy: 'follow_request',
     openai_fast_allowed_tiers: defaultGroupOpenAIFastAllowedTiers(),
     openai_fast_disallowed_action: 'downgrade',
@@ -282,7 +280,6 @@ export function hydrateGroupFormDraft(form: GroupFormDraft, group: AdminGroup) {
   form.protocol_fallbacks = sanitizeGroupProtocolFallbacks(group.protocol_fallbacks)
   form.default_image_model = group.default_image_model ?? ''
   form.responses_image_policy = group.responses_image_policy ?? 'inherit'
-  form.allow_live = group.allowed_protocols?.includes('openai_live') ?? false
   const fastPolicy = normalizeGroupOpenAIFastPolicy(
     group.openai_fast_policy ?? (group.force_openai_fast ? 'force_priority' : 'follow_request'),
   )
@@ -557,7 +554,6 @@ export function buildCreateGroupRequest(
     ...form,
     status: undefined,
     allow_image_generation: undefined,
-    allow_live: undefined,
     claude_code_allowed_clients: claudeCodeAllowedClients,
     allowed_protocols: effectiveGroupClientProtocols(form.allowed_protocols),
     protocol_fallbacks: sanitizeGroupProtocolFallbacks(form.protocol_fallbacks),
@@ -615,7 +611,6 @@ export function buildUpdateGroupRequest(
   const payload = {
     ...form,
     allow_image_generation: undefined,
-    allow_live: undefined,
     claude_code_allowed_clients: claudeCodeAllowedClients,
     allowed_protocols: effectiveGroupClientProtocols(form.allowed_protocols),
     protocol_fallbacks: sanitizeGroupProtocolFallbacks(form.protocol_fallbacks),

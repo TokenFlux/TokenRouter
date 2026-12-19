@@ -123,7 +123,6 @@ func AuxiliaryOperations() []AuxiliaryOperation {
 		{"responses_image_tools", protocol.ProtocolOpenAIResponses, "image_policy"},
 		{"/models, /usage", "", "local"},
 		{"video status/content", protocol.ProtocolVideosGenerations, "resource"},
-		{"Live sideband", protocol.ProtocolLive, "session"},
 		{"custom voice read/update/delete/audio", protocol.ProtocolCustomVoices, "protocol_and_resource"},
 	}
 }

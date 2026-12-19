@@ -151,7 +151,7 @@ Codex 自动审查请求与父线程的关联，仅在同时满足三项条件�
 | --- | --- | --- |
 | 调度快照与状态 | `sched:v7:` | 包含 buckets、outbox watermark、provider、meta、last_used、active、ready、ver、epoch、retired、group lifecycle lock、runtime_feedback（异步检查点预热） |
 | Bucket 重建锁 | `sched:v4:lock:` | 随机 owner token 校验释放，防止旧持有者误删继任者锁；key、类型和 TTL 跨版本不变 |
-| API Key 认证缓存 | 版本 `56`（`KeyApiKeyAuthSnapshotVersion`） | 含 Key 属性、归属身份、模型映射、分组路由、Claude Code 允许客户端形态列表、OpenAI 加速策略与允许档位，以及 Anthropic Fast Mode、1M 上下文与提示词缓存策略（分组价卡独立缓存），见[认证快照](#认证快照) |
+| API Key 认证缓存 | 版本 `57`（`KeyApiKeyAuthSnapshotVersion`） | 含 Key 属性、归属身份、模型映射、分组路由、Claude Code 允许客户端形态列表、OpenAI 加速策略与允许档位，以及 Anthropic Fast Mode、1M 上下文与提示词缓存策略（分组价卡独立缓存），见[认证快照](#认证快照) |
 
 ### 轻量快照与字段约束
 
@@ -232,7 +232,7 @@ Codex 自动审查请求与父线程的关联，仅在同时满足三项条件�
 | 请求租约（`Lease`） | 用户槽、API Key 统计、已确认拿到的等待计数 | 拿到即登记，重复释放幂等；等待计数递增失败照常放行且不递减，不确定计数靠 TTL 清理 |
 | 尝试租约（`AttemptLease`） | 提供商槽、串行锁、会话登记 | 补全完整提供商或协议复核失败立即回滚；`Finish` 按成功/可结算部分结果/失败决定是否保留会话（物理槽提前释放与逻辑失败分开处理） |
 
-- 独立资源边界：WS 入站与 Live 租约各自独立；图片本地限流与 Redis 提供商池分开计数；同步 `WaitObserver` 仅通知 HTTP 输出心跳，SSE 格式、Flush 和写失败处理归 HTTP 层。
+- 独立资源边界：WS 入站租约与普通请求槽位独立；图片本地限流与 Redis 提供商池分开计数；同步 `WaitObserver` 仅通知 HTTP 输出心跳，SSE 格式、Flush 和写失败处理归 HTTP 层。
 - Qoder 释放与重试归属：Qoder 已进入上游的流式请求采用完成后释放（客户端断开时停写下游，在预算内收集尾部 usage 后归还槽位）；等待中和非流式请求按各自取消规则处理。实际业务输出开始后的重试由网关执行层判定，scheduler 不维护 failover 循环。
 
 ## 失效与恢复

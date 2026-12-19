@@ -151,22 +151,6 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		BrowserPath: "/admin/groups",
 		Input:       adminapi.Arguments("/api/v1/admin/groups", []string{"is_exclusive", "page", "page_size", "search", "sort_by", "sort_order", "status"}, nil),
 	}),
-	"groups.live_capability.list": adminapi.Define(adminapi.Operation{
-		ID:      "groups.live_capability.list",
-		Module:  "groups",
-		Title:   "Get Live Capability",
-		TitleZH: "查询分组实时能力",
-		Description: "GetLiveCapability returns the server's current Live attestation readiness as capability " +
-			"data. A checker error still produces HTTP success with supported=false and its error text as " +
-			"reason; the successful check produces supported=true. This operation is available through " +
-			"read_operation.",
-		Method:      "GET",
-		Path:        "/api/v1/admin/groups/live-capability",
-		ReadOnly:    true,
-		Response:    "json",
-		BrowserPath: "/admin/groups",
-		Input:       adminapi.Arguments("/api/v1/admin/groups/live-capability", []string{}, nil),
-	}),
 	"groups.models_list_candidates.list": adminapi.Define(adminapi.Operation{
 		ID:      "groups.models_list_candidates.list",
 		Module:  "groups",

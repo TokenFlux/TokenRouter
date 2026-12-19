@@ -125,7 +125,6 @@ func executionContracts() map[protocol.ProtocolID]executionEvidence {
 		protocol.ProtocolCustomVoices:          {"voice-resource", "resource/JSON,audio", "resource permission", "no inference units", "TestVoiceExecuteLocalHTTP"},
 		protocol.ProtocolVoiceRealtime:         {"realtime", "WS/WS", "before upgrade", "session: elapsed if audio", "TestRealtimeAdmissionKeepsUpstreamBeforeAcceptAndReleaseOrder"},
 		protocol.ProtocolResponsesWebSocket:    {"responses-session", "WS/WS", "turn, before output", "turn: tokens, warmup excluded", "TestWSRuntimeAcrossTurns"},
-		protocol.ProtocolLive:                  {"live", "HTTP/session", "session lease", "zero charge", "TestLiveAssemblyKeepsPermissionAndStopBeforeRead"},
 		protocol.ProtocolResponsesCompact:      {"compact", "JSON/JSON,SSE", "same provider repair", "request: reported tokens", "TestRunHTTPNonStreamCompactRecoveryAndTerminalClassification"},
 		protocol.ProtocolAlphaSearch:           {"alpha-search", "JSON/JSON", "before output", "request: search and fetch", "TestAlphaSearchOutputFailureAndUnbillableResponse"},
 		protocol.ProtocolWebSearch:             {"web-search", "JSON/JSON", "before output", "request: searches", "TestGrokSearchExecutorPreservesRequestAndRelease"},

@@ -1601,23 +1601,18 @@ func TestGatewayRoutesModelsWithClientVersionUsesLocalList(t *testing.T) {
 }
 
 // TestGatewayRoutesCodexModelsManifestPathIsRemoved requests the retired Codex
-// model manifest and a valid sideband call path. It checks manifest NotFound,
-// sideband dispatch, retained Responses POST registration, and shared
-// model-route handler identities.
+// model manifest and former Live sideband path. It checks NotFound for both,
+// retained Responses POST registration, and shared model-route handler
+// identities.
 func TestGatewayRoutesCodexModelsManifestPathIsRemoved(t *testing.T) {
 	router := newGatewayRoutesTestRouter(capability.PlatformOpenAI)
 
-	req := httptest.NewRequest(http.MethodGet, "/backend-api/codex/models?client_version=0.144.0", nil)
-	recorder := httptest.NewRecorder()
-	router.ServeHTTP(recorder, req)
-	require.Equal(t, http.StatusNotFound, recorder.Code)
-
-	// This valid call-shaped path must avoid the removed-manifest NotFound
-	// result, distinguishing sideband dispatch from the retired fixed models endpoint.
-	req = httptest.NewRequest(http.MethodGet, "/backend-api/codex/call_test", nil)
-	recorder = httptest.NewRecorder()
-	router.ServeHTTP(recorder, req)
-	require.NotEqual(t, http.StatusNotFound, recorder.Code)
+	for _, path := range []string{"/backend-api/codex/models?client_version=0.144.0", "/backend-api/codex/call_test"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, req)
+		require.Equal(t, http.StatusNotFound, recorder.Code, path)
+	}
 
 	registered := make(map[string]string)
 	for _, route := range router.Routes() {

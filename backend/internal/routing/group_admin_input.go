@@ -100,10 +100,6 @@ type CreateGroupInput struct {
 	// stored flag from final protocol admission, including the default text
 	// selection when AllowedProtocols is omitted.
 	AllowMessagesDispatch bool // legacy Messages admission input
-	// AllowLive patches the Live entry for legacy protocol input. A complete
-	// supplied selection determines the saved mirror when compatibility patching
-	// is not requested.
-	AllowLive bool // legacy Live admission input
 	// ForceOpenAIFast selects priority when the named policy is omitted or blank.
 	// A supplied valid named policy takes precedence over this compatibility
 	// input.
@@ -277,10 +273,6 @@ type UpdateGroupInput struct {
 	// is omitted. Nil retains it, and a supplied authoritative protocol list takes
 	// precedence over this compatibility switch.
 	AllowMessagesDispatch *bool // legacy Messages admission input
-	// AllowLive is compatibility input for updates without a complete
-	// authoritative selection. Nil retains its entry, and a supplied boolean
-	// patches Live before derived fields are rebuilt.
-	AllowLive *bool // legacy Live admission input
 	// ForceOpenAIFast retains acceleration when neither acceleration input is
 	// supplied. A supplied false with no named policy resolves to follow_request,
 	// and named input takes precedence.

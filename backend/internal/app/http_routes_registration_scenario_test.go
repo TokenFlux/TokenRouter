@@ -120,7 +120,7 @@ func TestNativeRouteInventory(t *testing.T) {
 	require.ErrorContains(t, missingMetadata, "missing management operation")
 	sort.Strings(actual)
 	require.Equal(t, expected, actual)
-	for _, id := range []string{"settings.admin_api_key.list", "settings.admin_api_key.delete", "settings.admin_api_key.regenerate.create"} {
+	for _, id := range []string{"settings.admin_api_key.list", "settings.admin_api_key.delete", "settings.admin_api_key.regenerate.create", "groups.live_capability.list"} {
 		_, ok := catalog.Get(id)
 		require.False(t, ok, id)
 	}
@@ -143,12 +143,20 @@ func TestNativeRouteInventory(t *testing.T) {
 		{http.MethodGet, "/api/v1/admin/settings/admin-api-key"},
 		{http.MethodDelete, "/api/v1/admin/settings/admin-api-key"},
 		{http.MethodPost, "/api/v1/admin/settings/admin-api-key/regenerate"},
+		{http.MethodPost, "/v1/live"},
+		{http.MethodGet, "/v1/live/call_1"},
+		{http.MethodPost, "/backend-api/codex/realtime/calls"},
+		{http.MethodGet, "/backend-api/codex/call_1"},
 	} {
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, httptest.NewRequest(legacy.method, legacy.path, nil))
 		require.Equal(t, http.StatusNotFound, rec.Code, "%s %s", legacy.method, legacy.path)
 		require.NotContains(t, spec["paths"], legacy.path)
 	}
+	// GET /api/v1/admin/groups/live-capability is absent from routes and OpenAPI;
+	// live traffic now matches /api/v1/admin/groups/:id and fails numeric ID parsing with 400.
+	require.NotContains(t, actual, "GET /api/v1/admin/groups/live-capability")
+	require.NotContains(t, spec["paths"], "/api/v1/admin/groups/live-capability")
 }
 
 // inventoryJWT identifies the injected bearer-auth marker while allowing chain

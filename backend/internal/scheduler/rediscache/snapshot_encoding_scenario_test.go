@@ -332,15 +332,14 @@ func TestBuildSchedulerMetadataProvider_KeepsExplicitModelScopeForPassthrough(t 
 
 // TestSchedulerProtocolProjection supplies WebSocket protocol and
 // personal-access-token authentication metadata beside a secret token. It
-// checks retained protocol/authentication behavior, token filtering, Live
-// exclusion and an empty protocol list after replacement.
+// checks retained protocol/authentication behavior, token filtering, and an
+// empty protocol list after replacement.
 func TestSchedulerProtocolProjection(t *testing.T) {
 	provider := providercore.Record{ID: 72, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Credentials: map[string]any{"upstream_protocols": []string{"openai_responses_websocket"}, "auth_mode": "personalAccessToken", "access_token": "hidden"}}
 	metadata := buildSchedulerMetadataProvider(provider)
 	require.Equal(t, []protocol.ProtocolID{"openai_responses_websocket"}, metadata.UpstreamProtocols())
 	require.True(t, metadata.IsOpenAIPersonalAccessToken())
 	require.NotContains(t, metadata.Credentials, "access_token")
-	require.NotContains(t, metadata.NativeProtocolOptions(), protocol.ProtocolID("openai_live"))
 	provider.Credentials["upstream_protocols"] = []string{}
 	metadata = buildSchedulerMetadataProvider(provider)
 	require.Empty(t, metadata.UpstreamProtocols())

@@ -27,7 +27,7 @@
 //   - grok*.go, qoder*.go, and google*.go adapt platform attempts, media, and errors.
 //   - media*.go, openai_images*.go, and openai_auxiliary*.go handle images, video, audio, search, and counting.
 //   - count_tokens*.go prepares Messages counts, dispatches the selected platform, and releases failed sessions.
-//   - live*.go, openai_live*.go, and ws*.go manage realtime connections, frames, and closure.
+//   - ws*.go manages WebSocket connections, frames, and closure.
 //   - ops*.go, moderation.go, and cyber*.go handle observation, moderation, and policy blocking.
 //   - models*.go, search*.go, and runtime_settings.go expose model catalogs, search responses, and gateway settings.
 //   - wait.go, selected_provider_slot.go, and completion_submission.go manage concurrency waits, release, and completion submission.

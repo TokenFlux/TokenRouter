@@ -36,7 +36,7 @@
 | SystemOne `/v1/systemone` | JSON 读顶层 `model`，multipart 读首个 `request` 分段 JSON 的 `model`（见 [Jev 与 SystemOne](../interfaces/jev_upstream.md#systemone_execution)） |
 | Gemini 原生 `/v1beta` | 从路径 `/v1beta/models/<前缀>/<模型>:<动作>` 提取并剥离前缀 |
 | 无模型查询（`/v1/usage`、已有视频任务） | 校验 Key、用户/团队、IP 与资源归属，不重新选组扣费 |
-| 长连接与无模型工具（不支持） | `/v1/live`、Codex Realtime、Responses WS、sideband 及 `/v1/tools/*`（含裸 `/tools/*`）在选组前直接拒绝，返回 `400 COMPOSITE_KEY_ENDPOINT_UNSUPPORTED` |
+| 长连接与无模型工具（不支持） | Responses WS 及 `/v1/tools/*`（含裸 `/tools/*`）在选组前直接拒绝，返回 `400 COMPOSITE_KEY_ENDPOINT_UNSUPPORTED` |
 
 - 请求侧前缀错误：缺失、未知或非法前缀按入口协议格式返回 `400`（`COMPOSITE_KEY_MODEL_PREFIX_REQUIRED`、`COMPOSITE_KEY_PREFIX_NOT_FOUND`、`COMPOSITE_KEY_PREFIX_INVALID`、`COMPOSITE_KEY_ENDPOINT_UNSUPPORTED`）。
 - 配置侧映射错误：非法映射列表返回 `400`（`COMPOSITE_KEY_GROUPS_REQUIRED`、`COMPOSITE_KEY_TOO_MANY_GROUPS`、`COMPOSITE_KEY_GROUP_DUPLICATE`、`COMPOSITE_KEY_PREFIX_DUPLICATE`）。
@@ -49,7 +49,7 @@
 - **单跳匹配优先级**：每次请求仅匹配一次，输出不再递归匹配后续规则：
   1. 精确规则优先；
   2. 多个末尾 `*` 同时命中时，字面前缀更长的规则优先；
-  3. 未命中时保持原模型名（覆盖 JSON、multipart、Gemini URL、Responses 工具模型、异步媒体、WS 每轮模型及 Live `session.model`）。
+  3. 未命中时保持原模型名（覆盖 JSON、multipart、Gemini URL、Responses 工具模型、异步媒体及 WS 每轮模型）。
 
 <a id="model_list_projection"></a>
 ## 模型列表投影

@@ -117,7 +117,6 @@ export default {
       grok_custom_voices: '自定义声音',
       grok_voice_realtime: '实时语音',
       openai_responses_websocket: 'Responses WebSocket',
-      openai_live: 'Live',
       openai_responses_compact: 'Responses Compact',
       openai_alpha_search: 'Alpha Search',
       deepseek_search: 'DeepSeek 搜索',

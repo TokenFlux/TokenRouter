@@ -45,7 +45,6 @@ export const MARKETPLACE_PROTOCOLS: readonly MarketplaceProtocol[] = [
   { id: 'grok_custom_voices', brand: 'xai', endpoint: '/v1/custom-voices' },
   { id: 'grok_voice_realtime', brand: 'xai', endpoint: 'GET /v1/realtime (WebSocket)' },
   { id: 'openai_responses_websocket', brand: 'openai', endpoint: 'GET /v1/responses (WebSocket)' },
-  { id: 'openai_live', brand: 'openai', endpoint: 'POST /v1/live' },
   { id: 'openai_responses_compact', brand: 'openai', endpoint: 'POST /v1/responses/compact' },
   { id: 'openai_alpha_search', brand: 'openai', endpoint: 'POST /v1/alpha/search' },
   { id: 'deepseek_search', brand: 'deepseek', endpoint: 'POST /v1/tools/search' },

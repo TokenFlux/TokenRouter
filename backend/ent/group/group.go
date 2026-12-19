@@ -76,8 +76,6 @@ const (
 	FieldResponsesImagePolicy = "responses_image_policy"
 	// FieldDefaultImageModel holds the string denoting the default_image_model field in the database.
 	FieldDefaultImageModel = "default_image_model"
-	// FieldAllowLive holds the string denoting the allow_live field in the database.
-	FieldAllowLive = "allow_live"
 	// FieldOpenaiFastPolicy holds the string denoting the openai_fast_policy field in the database.
 	FieldOpenaiFastPolicy = "openai_fast_policy"
 	// FieldOpenaiFastAllowedTiers holds the string denoting the openai_fast_allowed_tiers field in the database.
@@ -229,7 +227,6 @@ var Columns = []string{
 	FieldProtocolFallbacks,
 	FieldResponsesImagePolicy,
 	FieldDefaultImageModel,
-	FieldAllowLive,
 	FieldOpenaiFastPolicy,
 	FieldOpenaiFastAllowedTiers,
 	FieldOpenaiFastDisallowedAction,
@@ -334,8 +331,6 @@ var (
 	DefaultResponsesImagePolicy string
 	// DefaultDefaultImageModel holds the default value on creation for the "default_image_model" field.
 	DefaultDefaultImageModel string
-	// DefaultAllowLive holds the default value on creation for the "allow_live" field.
-	DefaultAllowLive bool
 	// DefaultOpenaiFastPolicy holds the default value on creation for the "openai_fast_policy" field.
 	DefaultOpenaiFastPolicy string
 	// DefaultOpenaiFastAllowedTiers holds the default value on creation for the "openai_fast_allowed_tiers" field.
@@ -507,11 +502,6 @@ func ByResponsesImagePolicy(opts ...sql.OrderTermOption) OrderOption {
 // ByDefaultImageModel orders the results by the default_image_model field.
 func ByDefaultImageModel(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldDefaultImageModel, opts...).ToFunc()
-}
-
-// ByAllowLive orders the results by the allow_live field.
-func ByAllowLive(opts ...sql.OrderTermOption) OrderOption {
-	return sql.OrderByField(FieldAllowLive, opts...).ToFunc()
 }
 
 // ByOpenaiFastPolicy orders the results by the openai_fast_policy field.

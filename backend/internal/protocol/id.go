@@ -32,7 +32,6 @@ const (
 	ProtocolCustomVoices          ProtocolID = "grok_custom_voices"         // custom voice resources
 	ProtocolVoiceRealtime         ProtocolID = "grok_voice_realtime"        // realtime voice sessions
 	ProtocolResponsesWebSocket    ProtocolID = "openai_responses_websocket" // Responses WebSocket transport
-	ProtocolLive                  ProtocolID = "openai_live"                // OpenAI Live sessions
 	ProtocolResponsesCompact      ProtocolID = "openai_responses_compact"   // Responses history compaction
 	ProtocolAlphaSearch           ProtocolID = "openai_alpha_search"        // OpenAI and DeepSeek alpha search
 	ProtocolWebSearch             ProtocolID = "grok_web_search"            // standalone web search

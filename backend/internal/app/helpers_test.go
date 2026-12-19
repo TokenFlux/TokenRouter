@@ -727,10 +727,6 @@ type routeTestHandlers struct {
 	// text-related gateway receivers, allowing route tests to exercise
 	// admission with minimal execution dependencies.
 	TextEnabled bool
-	// LiveHTTP overrides the live gateway receiver; a nil receiver is
-	// constructed with minimal application dependencies when OpenAIEnabled
-	// is true.
-	LiveHTTP *gatewayhttp.LiveHandler
 	// MediaHTTP overrides OpenAI media entry points; a nil receiver is
 	// constructed from the shared media runtime when OpenAIEnabled is true.
 	MediaHTTP *gatewayhttp.MediaHandler
@@ -904,7 +900,6 @@ type labProvider struct {
 // newProtocolLabRouter.
 type labOptions struct {
 	SocketDialer openai.WSClientDialer
-	Live         *matrixLive
 
 	// LocalTarget forces all HTTP exchanges onto a disposable test server.
 	LocalTarget         string
@@ -3990,16 +3985,13 @@ func RegisterGatewayRoutes(
 	if modelsHTTP == nil && h.TextEnabled {
 		modelsHTTP = provideModelsHTTP(nil, nil, nil, nil, nil, nil)
 	}
-	mediaHTTP, auxiliaryHTTP, liveHTTP, searchHTTP := h.MediaHTTP, h.AuxiliaryHTTP, h.LiveHTTP, h.SearchHTTP
+	mediaHTTP, auxiliaryHTTP, searchHTTP := h.MediaHTTP, h.AuxiliaryHTTP, h.SearchHTTP
 	if h.OpenAIEnabled {
 		if mediaHTTP == nil {
 			mediaHTTP = provideMediaHTTP(mediaRuntime, activity)
 		}
 		if auxiliaryHTTP == nil {
 			auxiliaryHTTP = provideAuxiliaryHTTP(mediaRuntime, activity)
-		}
-		if liveHTTP == nil {
-			liveHTTP = provideLiveHTTP(nil, nil, nil, nil, nil)
 		}
 	}
 	if searchHTTP == nil && h.TextEnabled {
@@ -4016,7 +4008,7 @@ func RegisterGatewayRoutes(
 	if h.PublicUsage != nil {
 		publicUsage = h.PublicUsage.Usage
 	}
-	gatewayhttp.RegisterGatewayRoutes(r, gatewayhttp.RouteEndpoints{CountTokens: countTokensHTTP, Text: textHTTP, OpenAITokens: openAITokensHTTP, ResponsesWS: responsesWSHTTP.ResponsesWebSocket, Models: modelsHTTP, Media: mediaHTTP, Auxiliary: auxiliaryHTTP, Live: liveHTTP, Search: searchHTTP, PublicUsage: publicUsage}, legacyRouteMiddleware(apiKeyAuth, apiKeyService, subscriptionService, opsService, cfg))
+	gatewayhttp.RegisterGatewayRoutes(r, gatewayhttp.RouteEndpoints{CountTokens: countTokensHTTP, Text: textHTTP, OpenAITokens: openAITokensHTTP, ResponsesWS: responsesWSHTTP.ResponsesWebSocket, Models: modelsHTTP, Media: mediaHTTP, Auxiliary: auxiliaryHTTP, Search: searchHTTP, PublicUsage: publicUsage}, legacyRouteMiddleware(apiKeyAuth, apiKeyService, subscriptionService, opsService, cfg))
 }
 
 // CheckKey returns billing-service unavailability for every token-count fixture
@@ -5824,16 +5816,6 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	))
 	mediaHTTP := provideMediaHTTP(mediaRuntime, activity)
 	auxiliaryHTTP := provideAuxiliaryHTTP(mediaRuntime, activity)
-	liveHTTP := provideLiveHTTP(nil, nil, nil, nil, nil)
-	if opts.Live != nil {
-		group.AllowLive = true
-		live := &gatewayhttp.OpenAILiveExecutor{
-			Requests: source.Auxiliary.Requests, Selection: compatChoices, Routes: planner, Usage: recorders.OpenAI,
-			Store: opts.Live, Leases: opts.Live, Attestation: opts.Live, AttestationCipher: openai.NewLiveAttestationCipher("synthetic-secret"),
-			Background: opts.Live.schedule,
-		}
-		liveHTTP = provideLiveHTTP(live, funding, concurrency, nil, activity)
-	}
 	searchHTTP := ProvideGatewaySearchHTTP(&gatewayprovider.GrokSearchExecutor{Transport: transport}, compatChoices, funding, concurrency, keys, nil, nil, cfg, nil, activity, recorders)
 	publicUsage := usagehttp.NewPublicUsageHandler(nil, nil, nil, nil, usagehttp.PublicUsageContext{
 		Key: keyhttp.GetAPIKeyFromContext,
@@ -5907,7 +5889,6 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		Models:       modelsHTTP,
 		Media:        mediaHTTP,
 		Auxiliary:    auxiliaryHTTP,
-		Live:         liveHTTP,
 		Search:       searchHTTP,
 		PublicUsage:  publicUsage,
 	}, middleware)

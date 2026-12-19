@@ -291,7 +291,6 @@ func (s *GroupAdmin) CreateGroup(ctx context.Context, input *CreateGroupInput) (
 		ProtocolFallbacks:              input.ProtocolFallbacks,
 		ResponsesImagePolicy:           input.ResponsesImagePolicy,
 		DefaultImageModel:              input.DefaultImageModel,
-		AllowLive:                      input.AllowLive,
 		ForceOpenAIFast:                input.ForceOpenAIFast,
 		OpenAIFastPolicy:               fastPolicy,
 		OpenAIFastAllowedTiers:         fastAllowedTiers,
@@ -331,7 +330,7 @@ func (s *GroupAdmin) CreateGroup(ctx context.Context, input *CreateGroupInput) (
 	}
 	var legacy *LegacyGroupProtocolPatch
 	if input.AllowedProtocols == nil || input.LegacyProtocolInput {
-		legacy = &LegacyGroupProtocolPatch{Image: &group.AllowImageGeneration, Live: &group.AllowLive}
+		legacy = &LegacyGroupProtocolPatch{Image: &group.AllowImageGeneration}
 	}
 	if err := NormalizeGroupProtocolPolicy(group, legacy); err != nil {
 		return nil, err
@@ -604,9 +603,6 @@ func (s *GroupAdmin) UpdateGroup(ctx context.Context, id int64, input *UpdateGro
 		group.SupportedModelScopes = *input.SupportedModelScopes
 	}
 
-	if input.AllowLive != nil {
-		group.AllowLive = *input.AllowLive
-	}
 	if input.OpenAIFastPolicy != nil || input.ForceOpenAIFast != nil {
 		legacyForce := input.ForceOpenAIFast != nil && *input.ForceOpenAIFast
 		policy, err := ResolveGroupOpenAIFastPolicyInput(input.OpenAIFastPolicy, legacyForce)
@@ -739,7 +735,7 @@ func (s *GroupAdmin) UpdateGroup(ctx context.Context, id int64, input *UpdateGro
 	}
 	var legacy *LegacyGroupProtocolPatch
 	if input.AllowedProtocols == nil || input.LegacyProtocolInput {
-		legacy = &LegacyGroupProtocolPatch{Image: input.AllowImageGeneration, Live: input.AllowLive}
+		legacy = &LegacyGroupProtocolPatch{Image: input.AllowImageGeneration}
 		if input.AllowedProtocols == nil {
 			legacy.Messages = input.AllowMessagesDispatch
 		}

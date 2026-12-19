@@ -26,7 +26,7 @@
 //   - ws_events.go, ws_payload.go, ws_warmup.go: WebSocket events, request payloads, and warmup responses.
 //   - usage.go, forward_usage.go, image_output.go, visible_output.go: compatible usage normalization, sparse snapshots, image counting, and visible output detection.
 //   - codex_limits.go, quota.go, quota_credits.go: quota windows and reset credits.
-//   - oauth_values.go, live.go: authentication values and Live session requests.
+//   - oauth_values.go: authentication values.
 //   - responses_features.go, audio.go: native reasoning, media validation and duration estimates.
 //   - lenient_json.go, recorded_effort.go, service_tier_validation.go: JSON repair, reasoning effort, and service tier validation.
 package openai

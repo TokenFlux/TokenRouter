@@ -14,9 +14,9 @@
 // File groups:
 //   - basic_selection.go, scoring.go, generic_selection*.go,
 //     platform_selection*.go and platform_basic_selection.go order eligible metadata.
-//   - selection.go, selection_context.go, lease.go, runtime.go,
-//     bucket_lease.go, and live_lease.go own selection inputs, request
-//     resources, and worker lifetimes.
+//   - selection.go, selection_context.go, lease.go, runtime.go, and
+//     bucket_lease.go own selection inputs, request resources, and worker
+//     lifetimes.
 //   - snapshot*.go, bucket.go, and outbox.go manage snapshots, bucket identity,
 //     event consumption, and rebuilding.
 //   - concurrency.go, wait*.go, image_limiter.go, and message_queue*.go manage

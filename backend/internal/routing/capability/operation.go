@@ -18,7 +18,6 @@ const (
 	VoiceResource    Operation = "voice-resource"
 	RealtimeVoice    Operation = "realtime"
 	ResponsesSession Operation = "responses-session"
-	LiveSession      Operation = "live"
 	CompactHistory   Operation = "compact"
 	AlphaSearch      Operation = "alpha-search"
 	WebSearch        Operation = "web-search"
@@ -32,7 +31,6 @@ const (
 	// Follow-up operations use the original resource rather than a new job.
 	VideoStatus  Operation = "video-status"
 	VideoContent Operation = "video-content"
-	LiveSideband Operation = "live-sideband"
 
 	RequestLifecycle  Lifecycle = "request"
 	JobLifecycle      Lifecycle = "job"
@@ -92,8 +90,6 @@ func operationFor(source protocol.ProtocolID, intent protocol.ImageIntent) Opera
 		return RealtimeVoice
 	case protocol.ProtocolResponsesWebSocket:
 		return ResponsesSession
-	case protocol.ProtocolLive:
-		return LiveSession
 	case protocol.ProtocolResponsesCompact:
 		return CompactHistory
 	case protocol.ProtocolAlphaSearch:
@@ -122,9 +118,9 @@ func (o Operation) Lifecycle() Lifecycle {
 	switch o {
 	case GenerateVideo, EditVideo, ExtendVideo:
 		return JobLifecycle
-	case ResponsesSession, RealtimeVoice, LiveSession:
+	case ResponsesSession, RealtimeVoice:
 		return SessionLifecycle
-	case VideoStatus, VideoContent, VoiceResource, LiveSideband:
+	case VideoStatus, VideoContent, VoiceResource:
 		return ResourceLifecycle
 	case Conversation, GenerateImage, EditImage, SynthesizeSpeech, RecognizeSpeech,
 		CompactHistory, AlphaSearch, WebSearch, XSearch, Search, Fetch, OCR, Decision, Embedding:

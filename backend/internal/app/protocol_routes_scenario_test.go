@@ -849,7 +849,6 @@ func outOfScopeClientProtocols() []protocol.ProtocolID {
 		capability.ProtocolCustomVoices,
 		capability.ProtocolVoiceRealtime,
 		capability.ProtocolResponsesWebSocket,
-		capability.ProtocolLive,
 		capability.ProtocolResponsesCompact,
 		capability.ProtocolAlphaSearch,
 		capability.ProtocolDeepSeekSearch,

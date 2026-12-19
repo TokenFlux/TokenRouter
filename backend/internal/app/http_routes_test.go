@@ -825,8 +825,6 @@ func TestProtocolAllPublicRoutesDeniedBeforeUpstream(t *testing.T) {
 		{"openai", "GET", "/v1/responses"},
 		{"openai", "GET", "/responses"},
 		{"openai", "GET", "/backend-api/codex/responses"},
-		{"openai", "POST", "/v1/live"},
-		{"openai", "POST", "/backend-api/codex/realtime/calls"},
 		{"openai", "POST", "/v1/responses/compact"},
 		{"openai", "POST", "/responses/compact"},
 		{"openai", "POST", "/backend-api/codex/responses/compact"},
@@ -861,12 +859,11 @@ func TestProtocolAllPublicRoutesDeniedBeforeUpstream(t *testing.T) {
 	}
 }
 
-// TestProtocolAuxiliaryAndExistingJobs classifies existing job, model, usage,
-// and Live resource operations. It checks those paths have no extended
-// generation protocol, while custom-voice deletion retains its dedicated
-// protocol identity.
+// TestProtocolAuxiliaryAndExistingJobs classifies existing job, model, and
+// usage resource operations. It checks those paths have no extended generation
+// protocol, while custom-voice deletion retains its dedicated protocol identity.
 func TestProtocolAuxiliaryAndExistingJobs(t *testing.T) {
-	for _, path := range []string{"/v1/videos/id", "/v1/videos/id/content", "/v1/images/batches/id", "/v1/live/id", "/models", "/v1/usage"} {
+	for _, path := range []string{"/v1/videos/id", "/v1/videos/id/content", "/v1/images/batches/id", "/models", "/v1/usage"} {
 		require.Empty(t, extendedRouteProtocol(http.MethodGet, path), path)
 	}
 	require.Empty(t, extendedRouteProtocol(http.MethodPost, "/v1/images/batches"))
@@ -893,8 +890,6 @@ func TestProtocolRouteAliases(t *testing.T) {
 		{http.MethodPost, "/custom-voices", protocolcore.ProtocolCustomVoices},
 		{http.MethodGet, "/realtime", protocolcore.ProtocolVoiceRealtime},
 		{http.MethodGet, "/responses", protocolcore.ProtocolResponsesWebSocket},
-		{http.MethodPost, "/live", protocolcore.ProtocolLive},
-		{http.MethodPost, "/realtime/calls", protocolcore.ProtocolLive},
 		{http.MethodPost, "/responses/compact", protocolcore.ProtocolResponsesCompact},
 		{http.MethodPost, "/alpha/search", protocolcore.ProtocolAlphaSearch},
 		{http.MethodPost, "/web_search", protocolcore.ProtocolWebSearch},

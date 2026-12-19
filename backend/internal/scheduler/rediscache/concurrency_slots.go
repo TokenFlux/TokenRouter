@@ -14,27 +14,26 @@ import (
 // concurrency_slots.go admits ordinary provider and user request slots, tracks
 // API-key concurrency statistics, manages wait counters, and reads batch load.
 // Ordinary admission scripts prune expired members against Redis TIME and count
-// ordinary and Live sets together before recording or refreshing a request ID,
-// while Go updates active discovery indexes separately after confirmed writes.
+// the sorted set before recording or refreshing a request ID, while Go updates
+// active discovery indexes separately after confirmed writes.
 //
 // Batch concurrency and load readers share one Redis TIME observation across a
-// pipeline, pruning ordinary and sixty-second Live sets before reading ZCARD
-// and optional wait keys. Every command in the batch is checked for non-nil
-// errors other than redis.Nil so partial slot failures abort the observation
-// instead of reporting zero load.
+// pipeline, pruning expired slot members before reading ZCARD and optional wait
+// keys. Every command in the batch is checked for non-nil errors other than
+// redis.Nil so partial slot failures abort the observation instead of reporting
+// zero load.
 
 // Ordinary slot, statistics, and wait-queue Lua scripts couple capacity checks
 // to member or counter mutations under the shared Redis server clock.
 var (
-	// acquireScript prunes ordinary and Live scores, then admits a new request
-	// below their combined limit or refreshes an existing ordinary member. It
-	// returns admission and Redis seconds so Go can index confirmed writes.
+	// acquireScript prunes ordinary scores, then admits a new request below the
+	// configured limit or refreshes an existing ordinary member. It returns
+	// admission and Redis seconds so Go can index confirmed writes.
 	acquireScript = redis.NewScript(`
 		-- 兼容 3.2-4.x：脚本使用 TIME，需启用按效果复制，确保写入能同步到从库。
 		-- 5.0 及以上默认按效果复制；保留调用不改变行为。
 		redis.replicate_commands()
 		local key = KEYS[1]
-		local liveKey = KEYS[2]
 		local maxConcurrency = tonumber(ARGV[1])
 		local ttl = tonumber(ARGV[2])
 		local requestID = ARGV[3]
@@ -46,7 +45,6 @@ var (
 
 		-- 清理过期槽位
 		redis.call('ZREMRANGEBYSCORE', key, '-inf', expireBefore)
-		redis.call('ZREMRANGEBYSCORE', liveKey, '-inf', now - 60)
 
 		-- 检查是否已存在（支持重试场景刷新时间戳）
 		local exists = redis.call('ZSCORE', key, requestID)
@@ -57,7 +55,7 @@ var (
 		end
 
 		-- 检查是否达到并发上限
-		local count = redis.call('ZCARD', key) + redis.call('ZCARD', liveKey)
+		local count = redis.call('ZCARD', key)
 		if count < maxConcurrency then
 			redis.call('ZADD', key, now, requestID)
 			redis.call('EXPIRE', key, ttl)
@@ -67,15 +65,13 @@ var (
 		return {0, now}
 	`)
 
-	// getCountScript prunes ordinary members by the configured slot lifetime and
-	// Live members by sixty seconds, then returns their combined count for
-	// admission observations.
+	// getCountScript prunes ordinary members by the configured slot lifetime,
+	// then returns their count for admission observations.
 	getCountScript = redis.NewScript(`
 		-- 兼容 3.2-4.x：脚本使用 TIME，需启用按效果复制，确保写入能同步到从库。
 		-- 5.0 及以上默认按效果复制；保留调用不改变行为。
 		redis.replicate_commands()
 		local key = KEYS[1]
-		local liveKey = KEYS[2]
 		local ttl = tonumber(ARGV[1])
 
 		-- 使用 Redis 服务器时间
@@ -84,8 +80,7 @@ var (
 		local expireBefore = now - ttl
 
 		redis.call('ZREMRANGEBYSCORE', key, '-inf', expireBefore)
-		redis.call('ZREMRANGEBYSCORE', liveKey, '-inf', now - 60)
-		return redis.call('ZCARD', key) + redis.call('ZCARD', liveKey)
+		return redis.call('ZCARD', key)
 	`)
 
 	// trackSlotScript prunes and records an ordinary statistics member using
@@ -186,20 +181,19 @@ type loadBatchEntry struct {
 // provider or user entry from a shared Redis pipeline read.
 type loadBatchObservation struct {
 	id                 int64 // observed provider or user identity
-	currentConcurrency int   // combined ordinary and Live slot count
+	currentConcurrency int   // ordinary slot count
 	waitingCount       int   // parsed stored waiting count
 	loadRate           int   // integer load percentage including queue pressure
 }
 
 // Provider slot operations
 
-// AcquireProviderSlot admits a new ordinary request below combined
-// ordinary/Live capacity, or refreshes its existing member. Nonpositive
-// limits reject new IDs; callers release confirmed ownership using the same
-// request ID.
+// AcquireProviderSlot admits a new ordinary request below provider capacity,
+// or refreshes its existing member. Nonpositive limits reject new IDs; callers
+// release confirmed ownership using the same request ID.
 func (c *concurrencyCache) AcquireProviderSlot(ctx context.Context, providerID int64, maxConcurrency int, requestID string) (bool, error) {
 	key := providerSlotKey(providerID)
-	result, now, err := runScriptInt64Pair(ctx, c.rdb, acquireScript, []string{key, liveProviderSlotKey(providerID)}, maxConcurrency, c.slotTTLSeconds, requestID)
+	result, now, err := runScriptInt64Pair(ctx, c.rdb, acquireScript, []string{key}, maxConcurrency, c.slotTTLSeconds, requestID)
 	if err != nil {
 		return false, err
 	}
@@ -227,33 +221,33 @@ func (c *concurrencyCache) ReleaseProviderSlot(ctx context.Context, providerID i
 	return nil
 }
 
-// GetProviderConcurrency prunes ordinary and Live scores with their
-// respective activity lifetimes and returns the combined count. This
-// observation can change before the next atomic admission attempt.
+// GetProviderConcurrency prunes ordinary scores with their activity lifetime
+// and returns the count. This observation can change before the next atomic
+// admission attempt.
 func (c *concurrencyCache) GetProviderConcurrency(ctx context.Context, providerID int64) (int, error) {
 	key := providerSlotKey(providerID)
-	result, err := getCountScript.Run(ctx, c.rdb, []string{key, liveProviderSlotKey(providerID)}, c.slotTTLSeconds).Int()
+	result, err := getCountScript.Run(ctx, c.rdb, []string{key}, c.slotTTLSeconds).Int()
 	if err != nil {
 		return 0, err
 	}
 	return result, nil
 }
 
-// GetProviderConcurrencyBatch returns combined ordinary and Live counts keyed
-// by provider ID, with an allocated empty map for empty input. Duplicate IDs
-// share one result entry, using the last count observed for that provider.
+// GetProviderConcurrencyBatch returns ordinary counts keyed by provider ID,
+// with an allocated empty map for empty input. Duplicate IDs share one result
+// entry, using the last count observed for that provider.
 func (c *concurrencyCache) GetProviderConcurrencyBatch(ctx context.Context, providerIDs []int64) (map[int64]int, error) {
-	return c.getConcurrencyBatch(ctx, providerIDs, providerSlotKeyPrefix, liveProviderSlotKeyPrefix)
+	return c.getConcurrencyBatch(ctx, providerIDs, providerSlotKeyPrefix)
 }
 
 // User slot operations
 
-// AcquireUserSlot admits a new ordinary request below combined ordinary/Live
-// user capacity, or refreshes its existing member. Nonpositive limits reject
-// new IDs; callers release confirmed ownership using the same request ID.
+// AcquireUserSlot admits a new ordinary request below user capacity, or
+// refreshes its existing member. Nonpositive limits reject new IDs; callers
+// release confirmed ownership using the same request ID.
 func (c *concurrencyCache) AcquireUserSlot(ctx context.Context, userID int64, maxConcurrency int, requestID string) (bool, error) {
 	key := userSlotKey(userID)
-	result, now, err := runScriptInt64Pair(ctx, c.rdb, acquireScript, []string{key, liveUserSlotKey(userID)}, maxConcurrency, c.slotTTLSeconds, requestID)
+	result, now, err := runScriptInt64Pair(ctx, c.rdb, acquireScript, []string{key}, maxConcurrency, c.slotTTLSeconds, requestID)
 	if err != nil {
 		return false, err
 	}
@@ -281,12 +275,12 @@ func (c *concurrencyCache) ReleaseUserSlot(ctx context.Context, userID int64, re
 	return nil
 }
 
-// GetUserConcurrency prunes ordinary and Live scores with their respective
-// activity lifetimes and returns the combined user count. This observation
-// can change before the next atomic admission attempt.
+// GetUserConcurrency prunes ordinary scores with their activity lifetime and
+// returns the user count. This observation can change before the next atomic
+// admission attempt.
 func (c *concurrencyCache) GetUserConcurrency(ctx context.Context, userID int64) (int, error) {
 	key := userSlotKey(userID)
-	result, err := getCountScript.Run(ctx, c.rdb, []string{key, liveUserSlotKey(userID)}, c.slotTTLSeconds).Int()
+	result, err := getCountScript.Run(ctx, c.rdb, []string{key}, c.slotTTLSeconds).Int()
 	if err != nil {
 		return 0, err
 	}
@@ -310,23 +304,23 @@ func (c *concurrencyCache) ReleaseAPIKeySlot(ctx context.Context, apiKeyID int64
 	return c.rdb.ZRem(ctx, key, requestID).Err()
 }
 
-// GetAPIKeyConcurrencyBatch returns ordinary-plus-Live statistics counts
-// keyed by API-key ID, with an allocated empty map for empty input. Duplicate
-// IDs share one statistics entry, using the last count observed for that key.
+// GetAPIKeyConcurrencyBatch returns ordinary statistics counts keyed by
+// API-key ID, with an allocated empty map for empty input. Duplicate IDs share
+// one statistics entry, using the last count observed for that key.
 func (c *concurrencyCache) GetAPIKeyConcurrencyBatch(ctx context.Context, apiKeyIDs []int64) (map[int64]int, error) {
-	return c.getConcurrencyBatch(ctx, apiKeyIDs, apiKeySlotKeyPrefix, liveAPIKeySlotKeyPrefix)
+	return c.getConcurrencyBatch(ctx, apiKeyIDs, apiKeySlotKeyPrefix)
 }
 
-// getConcurrencyBatch returns counts for the ordinary and Live sets under the
-// supplied resource prefixes. Empty inputs return an allocated empty map before
-// Redis is called. Duplicate IDs each queue their own reads, and the last
-// observation for an ID supplies that map entry.
+// getConcurrencyBatch returns counts for the ordinary sets under the supplied
+// resource prefix. Empty inputs return an allocated empty map before Redis is
+// called. Duplicate IDs each queue their own reads, and the last observation for
+// an ID supplies that map entry.
 //
-// One Redis TIME sample supplies both pruning cutoffs. The pipeline queues both
-// removals before the two counts for each input ID, retaining the count commands
-// with that ID until results are assembled. Any command or pipeline error other
-// than redis.Nil discards the batch.
-func (c *concurrencyCache) getConcurrencyBatch(ctx context.Context, ids []int64, slotKeyPrefix, liveKeyPrefix string) (map[int64]int, error) {
+// One Redis TIME sample supplies the pruning cutoff. The pipeline queues each
+// removal before its count, retaining the count command with that ID until
+// results are assembled. Any command or pipeline error other than redis.Nil
+// discards the batch.
+func (c *concurrencyCache) getConcurrencyBatch(ctx context.Context, ids []int64, slotKeyPrefix string) (map[int64]int, error) {
 	if len(ids) == 0 {
 		return map[int64]int{}, nil
 	}
@@ -335,33 +329,21 @@ func (c *concurrencyCache) getConcurrencyBatch(ctx context.Context, ids []int64,
 	if err != nil {
 		return nil, fmt.Errorf("redis TIME: %w", err)
 	}
-	// Use one Redis clock observation with the ordinary lifetime; Live pruning
-	// below uses its shorter renewal window for the other counted set.
 	cutoffTime := now.Unix() - int64(c.slotTTLSeconds)
 
 	pipe := c.rdb.Pipeline()
-	// resourceCountCmd associates a resource identity with its queued count commands.
+	// resourceCountCmd associates a resource identity with its queued count command.
 	type resourceCountCmd struct {
-		// id, zcardCmd and liveCmd address the same resource; keeping their count
-		// commands together associates both ordinary and Live results with that ID
-		// during map assembly.
 		id       int64         // associated resource count identity
 		zcardCmd *redis.IntCmd // queued ordinary slot count
-		liveCmd  *redis.IntCmd // queued Live lease count
 	}
 	cmds := make([]resourceCountCmd, 0, len(ids))
 	for _, id := range ids {
 		slotKey := slotKeyPrefix + strconv.FormatInt(id, 10)
-		liveKey := liveKeyPrefix + strconv.FormatInt(id, 10)
-		// Prune both activity sets before queuing their counts so the result
-		// combines current ordinary and Live membership under their respective
-		// expiration windows.
 		pipe.ZRemRangeByScore(ctx, slotKey, "-inf", strconv.FormatInt(cutoffTime, 10))
-		pipe.ZRemRangeByScore(ctx, liveKey, "-inf", strconv.FormatInt(now.Unix()-liveLeaseTTLSeconds, 10))
 		cmds = append(cmds, resourceCountCmd{
 			id:       id,
 			zcardCmd: pipe.ZCard(ctx, slotKey),
-			liveCmd:  pipe.ZCard(ctx, liveKey),
 		})
 	}
 
@@ -373,7 +355,7 @@ func (c *concurrencyCache) getConcurrencyBatch(ctx context.Context, ids []int64,
 
 	result := make(map[int64]int, len(ids))
 	for _, cmd := range cmds {
-		result[cmd.id] = int(cmd.zcardCmd.Val() + cmd.liveCmd.Val())
+		result[cmd.id] = int(cmd.zcardCmd.Val())
 	}
 	return result, nil
 }
@@ -464,15 +446,14 @@ func (c *concurrencyCache) GetProviderWaitingCount(ctx context.Context, provider
 	return val, nil
 }
 
-// GetProvidersLoadBatch reports occupied ordinary/Live slots, stored waiter
+// GetProvidersLoadBatch reports occupied provider slots, stored waiter
 // counts and integer load percentages for the supplied provider capacities.
 // Empty input returns an empty map; nonpositive capacities produce a zero
 // percentage. For duplicate IDs, later input entries replace earlier result
 // entries and supply their own percentage denominator.
 //
-// One Redis clock sample drives the two score-pruning windows before
-// per-provider commands read both slot sets and wait counters. Missing or
-// unparsable waits contribute zero, while any command or pipeline error other
+// One Redis clock sample drives the score-pruning window before per-provider
+// commands read each slot set and wait counter. Missing or unparsable waits contribute zero, while any command or pipeline error other
 // than redis.Nil aborts the batch so failed slot reads cannot report zero load.
 func (c *concurrencyCache) GetProvidersLoadBatch(ctx context.Context, providers []scheduler.ProviderWithConcurrency) (map[int64]*scheduler.ProviderLoadInfo, error) {
 	if len(providers) == 0 {
@@ -482,7 +463,7 @@ func (c *concurrencyCache) GetProvidersLoadBatch(ctx context.Context, providers 
 	for i, acc := range providers {
 		entries[i] = loadBatchEntry{id: acc.ID, maxConcurrency: acc.MaxConcurrency}
 	}
-	observations, err := c.execLoadBatch(ctx, entries, providerSlotKeyPrefix, liveProviderSlotKeyPrefix, providerWaitKeyPrefix)
+	observations, err := c.execLoadBatch(ctx, entries, providerSlotKeyPrefix, providerWaitKeyPrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -498,14 +479,14 @@ func (c *concurrencyCache) GetProvidersLoadBatch(ctx context.Context, providers 
 	return loadMap, nil
 }
 
-// GetUsersLoadBatch reports occupied ordinary/Live user slots, stored waiter
-// counts and integer load percentages for supplied capacities. Empty input
-// returns an empty map; nonpositive capacities produce a zero percentage.
-// For duplicate IDs, later input entries replace earlier results and supply
-// their own percentage denominator.
+// GetUsersLoadBatch reports occupied user slots, stored waiter counts and
+// integer load percentages for supplied capacities. Empty input returns an
+// empty map; nonpositive capacities produce a zero percentage. For duplicate
+// IDs, later input entries replace earlier results and supply their own
+// percentage denominator.
 //
-// One Redis time sample provides ordinary-slot and short Live pruning cutoffs
-// before queued commands read each user's load. Missing or unparsable waits
+// One Redis time sample provides the slot pruning cutoff before queued
+// commands read each user's load. Missing or unparsable waits
 // contribute zero, while any command or pipeline error other than redis.Nil
 // aborts the batch so failed slot reads cannot report zero load.
 func (c *concurrencyCache) GetUsersLoadBatch(ctx context.Context, users []scheduler.UserWithConcurrency) (map[int64]*scheduler.UserLoadInfo, error) {
@@ -516,7 +497,7 @@ func (c *concurrencyCache) GetUsersLoadBatch(ctx context.Context, users []schedu
 	for i, u := range users {
 		entries[i] = loadBatchEntry{id: u.ID, maxConcurrency: u.MaxConcurrency}
 	}
-	observations, err := c.execLoadBatch(ctx, entries, userSlotKeyPrefix, liveUserSlotKeyPrefix, waitQueueKeyPrefix)
+	observations, err := c.execLoadBatch(ctx, entries, userSlotKeyPrefix, waitQueueKeyPrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -532,52 +513,40 @@ func (c *concurrencyCache) GetUsersLoadBatch(ctx context.Context, users []schedu
 	return loadMap, nil
 }
 
-// execLoadBatch prunes ordinary and Live sorted sets under one Redis TIME
-// sample, reads slot cardinalities and wait counters for entries in order, and
-// computes integer load percentages. Callers pass non-empty entries; any
-// command error other than redis.Nil aborts the batch.
+// execLoadBatch prunes ordinary sorted sets under one Redis TIME sample, reads
+// slot cardinalities and wait counters for entries in order, and computes
+// integer load percentages. Callers pass non-empty entries; any command error
+// other than redis.Nil aborts the batch.
 func (c *concurrencyCache) execLoadBatch(
 	ctx context.Context,
 	entries []loadBatchEntry,
-	slotKeyPrefix, liveKeyPrefix, waitKeyPrefix string,
+	slotKeyPrefix, waitKeyPrefix string,
 ) ([]loadBatchObservation, error) {
 	now, err := c.rdb.Time(ctx).Result()
 	if err != nil {
 		return nil, fmt.Errorf("redis TIME: %w", err)
 	}
-	// Use one Redis clock observation with the ordinary lifetime; Live pruning
-	// below uses its shorter renewal window for the other counted set.
 	cutoffTime := now.Unix() - int64(c.slotTTLSeconds)
-	liveCutoff := now.Unix() - liveLeaseTTLSeconds
 
 	pipe := c.rdb.Pipeline()
 	// entryCmds retains one identity's supplied capacity beside its queued
-	// ordinary-slot, Live-lease, and wait-counter commands.
+	// ordinary-slot and wait-counter commands.
 	type entryCmds struct {
-		// id, maxConcurrency, zcardCmd, liveCmd and getCmd describe one entity
-		// observation so result assembly applies its denominator to its own counts.
 		id             int64            // associated provider or user identity
 		maxConcurrency int              // supplied load percentage denominator
 		zcardCmd       *redis.IntCmd    // queued ordinary slot count
-		liveCmd        *redis.IntCmd    // queued Live lease count
 		getCmd         *redis.StringCmd // queued wait counter observation
 	}
 	cmds := make([]entryCmds, 0, len(entries))
 	for _, entry := range entries {
 		idStr := strconv.FormatInt(entry.id, 10)
 		slotKey := slotKeyPrefix + idStr
-		liveKey := liveKeyPrefix + idStr
 		waitKey := waitKeyPrefix + idStr
-		// Prune both activity sets before queuing their counts so the result
-		// combines current ordinary and Live membership under their respective
-		// expiration windows.
 		pipe.ZRemRangeByScore(ctx, slotKey, "-inf", strconv.FormatInt(cutoffTime, 10))
-		pipe.ZRemRangeByScore(ctx, liveKey, "-inf", strconv.FormatInt(liveCutoff, 10))
 		cmds = append(cmds, entryCmds{
 			id:             entry.id,
 			maxConcurrency: entry.maxConcurrency,
 			zcardCmd:       pipe.ZCard(ctx, slotKey),
-			liveCmd:        pipe.ZCard(ctx, liveKey),
 			getCmd:         pipe.Get(ctx, waitKey),
 		})
 	}
@@ -588,7 +557,7 @@ func (c *concurrencyCache) execLoadBatch(
 
 	observations := make([]loadBatchObservation, 0, len(cmds))
 	for _, ec := range cmds {
-		currentConcurrency := int(ec.zcardCmd.Val() + ec.liveCmd.Val())
+		currentConcurrency := int(ec.zcardCmd.Val())
 		waitingCount := 0
 		// Keep parsed waiting values as observed and use zero when the key is
 		// absent or unparsable, allowing successful slot counts to determine load.

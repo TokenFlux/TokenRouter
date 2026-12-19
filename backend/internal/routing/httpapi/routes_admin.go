@@ -43,7 +43,6 @@ func RegisterGroupRoutes(admin *gin.RouterGroup, endpoint *GroupHandler) {
 		adminapi.Register(groups, ManagementOperations["groups.all.list"], endpoint.GetAll)
 		adminapi.Register(groups, ManagementOperations["groups.usage_summary.list"], endpoint.GetUsageSummary)
 		adminapi.Register(groups, ManagementOperations["groups.capacity_summary.list"], endpoint.GetCapacitySummary)
-		adminapi.Register(groups, ManagementOperations["groups.live_capability.list"], endpoint.GetLiveCapability)
 		adminapi.Register(groups, ManagementOperations["groups.sort_order.update"], endpoint.UpdateSortOrder)
 		adminapi.Register(groups, ManagementOperations["groups.models_list_candidates.list"], endpoint.GetModelsListCandidates)
 		adminapi.Register(groups, ManagementOperations["groups.get"], endpoint.GetByID)

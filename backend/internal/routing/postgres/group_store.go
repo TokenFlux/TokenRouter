@@ -274,7 +274,6 @@ func createGroupRecord(ctx context.Context, client *dbent.Client, groupIn *routi
 		SetResponsesImagePolicy(groupIn.ResponsesImagePolicy).
 		SetDefaultImageModel(groupIn.DefaultImageModel).
 		SetAllowMessagesDispatch(groupIn.AllowMessagesDispatch).
-		SetAllowLive(groupIn.AllowLive).
 		SetForceOpenaiFast(groupIn.ForceOpenAIFast).
 		SetOpenaiFastPolicy(groupIn.EffectiveOpenAIFastPolicy()).
 		SetOpenaiFastAllowedTiers(groupIn.EffectiveOpenAIFastAllowedTiers()).
@@ -482,7 +481,6 @@ func (r *GroupStore) Update(ctx context.Context, groupIn *routing.Group) error {
 		SetResponsesImagePolicy(groupIn.ResponsesImagePolicy).
 		SetDefaultImageModel(groupIn.DefaultImageModel).
 		SetAllowMessagesDispatch(groupIn.AllowMessagesDispatch).
-		SetAllowLive(groupIn.AllowLive).
 		SetForceOpenaiFast(groupIn.ForceOpenAIFast).
 		SetOpenaiFastPolicy(groupIn.EffectiveOpenAIFastPolicy()).
 		SetOpenaiFastAllowedTiers(groupIn.EffectiveOpenAIFastAllowedTiers()).

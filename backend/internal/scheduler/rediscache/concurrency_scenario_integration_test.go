@@ -19,9 +19,8 @@ import (
 )
 
 // End-to-end Redis concurrency scenarios spanning concurrency_cache.go,
-// concurrency_slots.go, concurrency_ws_ingress.go, and
-// concurrency_live_leases.go. Discovery scores can be due while ordinary
-// members are still live, and unindexed primary sets can remain outside
+// concurrency_slots.go, and concurrency_ws_ingress.go. Discovery scores can be
+// due while ordinary members are still live, and unindexed primary sets can
 // maintenance queries; these fixtures seed both states alongside slot
 // admission, lease renewal, queue counters, and fail-open wait cleanup.
 
@@ -56,8 +55,8 @@ type apiKeyConcurrencyCacheForTest interface {
 	// identity. Missing members are harmless, while Redis failures return to the
 	// fixture so cleanup assertions can report them.
 	ReleaseAPIKeySlot(ctx context.Context, apiKeyID int64, requestID string) error
-	// GetAPIKeyConcurrencyBatch returns combined ordinary/Live statistics for
-	// the supplied API-key identities. Empty input produces an empty map, and
+	// GetAPIKeyConcurrencyBatch returns ordinary slot statistics for the
+	// supplied API-key identities. Empty input produces an empty map, and
 	// absent member sets contribute zero counts for requested IDs.
 	GetAPIKeyConcurrencyBatch(ctx context.Context, apiKeyIDs []int64) (map[int64]int, error)
 }
@@ -154,50 +153,9 @@ func (s *ConcurrencyCacheSuite) TestOpenAIWSIngressAPIKeySlot_ReapsCrashedLeaseW
 	require.Equal(s.T(), int64(2), count)
 }
 
-// TestLiveLease_CountsTowardRegularProviderAndUserLimits reserves one Live
-// lease at provider/user capacity one. It checks ordinary rejection on both
-// identities, successful renewal and provider admission after the Live
-// release.
-func (s *ConcurrencyCacheSuite) TestLiveLease_CountsTowardRegularProviderAndUserLimits() {
-	liveCache, ok := s.cache.(scheduler.LiveConcurrencyCache)
-	require.True(s.T(), ok)
-
-	providerID := int64(9101)
-	userID := int64(9102)
-	apiKeyID := int64(9103)
-	acquired, err := liveCache.AcquireLiveLease(
-		s.ctx,
-		providerID,
-		1,
-		userID,
-		1,
-		apiKeyID,
-		"live-integration",
-		false,
-	)
-	require.NoError(s.T(), err)
-	require.True(s.T(), acquired)
-
-	regularProvider, err := s.cache.AcquireProviderSlot(s.ctx, providerID, 1, "regular-provider")
-	require.NoError(s.T(), err)
-	require.False(s.T(), regularProvider)
-	regularUser, err := s.cache.AcquireUserSlot(s.ctx, userID, 1, "regular-user")
-	require.NoError(s.T(), err)
-	require.False(s.T(), regularUser)
-
-	refreshed, err := liveCache.RefreshLiveLease(s.ctx, providerID, userID, apiKeyID, "live-integration")
-	require.NoError(s.T(), err)
-	require.True(s.T(), refreshed)
-	require.NoError(s.T(), liveCache.ReleaseLiveLease(s.ctx, providerID, userID, apiKeyID, "live-integration"))
-	regularProvider, err = s.cache.AcquireProviderSlot(s.ctx, providerID, 1, "regular-provider")
-	require.NoError(s.T(), err)
-	require.True(s.T(), regularProvider)
-}
-
 // TestProviderSlot_AcquireAndRelease fills two ordinary provider slots and
-// attempts a third request. It checks release counts, then combines the
-// remaining ordinary member with Live membership and prunes both expiration
-// windows through the batch entry.
+// attempts a third request. It checks release counts, then prunes stale
+// ordinary membership through the batch entry.
 func (s *ConcurrencyCacheSuite) TestProviderSlot_AcquireAndRelease() {
 	providerID := int64(10)
 	reqID1, reqID2, reqID3 := "req1", "req2", "req3"
@@ -227,38 +185,24 @@ func (s *ConcurrencyCacheSuite) TestProviderSlot_AcquireAndRelease() {
 	now, err := s.rdb.Time(s.ctx).Result()
 	require.NoError(s.T(), err)
 	slotKey := providerSlotKey(providerID)
-	liveKey := liveProviderSlotKey(providerID)
-	// Leave ten seconds beyond each cutoff so later Redis clock samples keep
-	// the seeded stale members expired under their respective activity windows.
+	// Leave ten seconds beyond the cutoff so later Redis clock samples keep
+	// the seeded stale member expired under the ordinary activity window.
 	expiredOrdinary := float64(now.Unix() - int64(s.rawCache.slotTTLSeconds) - 10)
-	expiredLive := float64(now.Unix() - liveLeaseTTLSeconds - 10)
 	require.NoError(s.T(), s.rdb.ZAdd(s.ctx, slotKey,
 		redis.Z{Score: expiredOrdinary, Member: "expired-ordinary"},
 	).Err())
-	require.NoError(s.T(), s.rdb.ZAdd(s.ctx, liveKey,
-		redis.Z{Score: expiredLive, Member: "expired-live"},
-		redis.Z{Score: float64(now.Unix()), Member: "current-live"},
-	).Err())
-	// Give the seeded Live set its production lifetime in Redis seconds.
-	require.NoError(s.T(), s.rdb.Expire(s.ctx, liveKey, time.Duration(liveLeaseTTLSeconds)*time.Second).Err())
 
 	counts, err := s.cache.GetProviderConcurrencyBatch(s.ctx, []int64{providerID, providerID + 1, providerID})
 	require.NoError(s.T(), err)
-	require.Equal(s.T(), map[int64]int{providerID: 2, providerID + 1: 0}, counts)
+	require.Equal(s.T(), map[int64]int{providerID: 1, providerID + 1: 0}, counts)
 	ordinaryMembers, err := s.rdb.ZRange(s.ctx, slotKey, 0, -1).Result()
 	require.NoError(s.T(), err)
 	require.Equal(s.T(), []string{reqID2}, ordinaryMembers)
-	liveMembers, err := s.rdb.ZRange(s.ctx, liveKey, 0, -1).Result()
-	require.NoError(s.T(), err)
-	require.Equal(s.T(), []string{"current-live"}, liveMembers)
 
-	// Age the surviving memberships by score so the batch must prune each set
-	// while the fixture keys still exist under their storage TTLs.
+	// Age the surviving membership by score so the batch must prune the set
+	// while the fixture key still exists under its storage TTL.
 	require.NoError(s.T(), s.rdb.ZAdd(s.ctx, slotKey,
 		redis.Z{Score: expiredOrdinary, Member: reqID2},
-	).Err())
-	require.NoError(s.T(), s.rdb.ZAdd(s.ctx, liveKey,
-		redis.Z{Score: expiredLive, Member: "current-live"},
 	).Err())
 	counts, err = s.cache.GetProviderConcurrencyBatch(s.ctx, []int64{providerID})
 	require.NoError(s.T(), err)
@@ -445,9 +389,8 @@ func (s *ConcurrencyCacheSuite) TestUserSlot_TTL() {
 }
 
 // TestAPIKeySlot_TrackReleaseAndBatchCount tracks two request identities
-// beside an empty API-key set. It checks TTL and release counts, then combines
-// ordinary and Live membership while pruning their distinct expiration
-// windows.
+// beside an empty API-key set. It checks TTL and release counts, then prunes
+// stale ordinary membership under the configured expiration window.
 func (s *ConcurrencyCacheSuite) TestAPIKeySlot_TrackReleaseAndBatchCount() {
 	cache := s.apiKeyConcurrencyCache()
 	apiKeyID := int64(300)
@@ -477,40 +420,26 @@ func (s *ConcurrencyCacheSuite) TestAPIKeySlot_TrackReleaseAndBatchCount() {
 
 	now, err := s.rdb.Time(s.ctx).Result()
 	require.NoError(s.T(), err)
-	liveKey := liveAPIKeySlotKey(apiKeyID)
-	// Leave ten seconds beyond each cutoff so subsequent Redis clock samples
-	// classify both stale fixture members using the ordinary and Live windows.
+	// Leave ten seconds beyond the cutoff so subsequent Redis clock samples
+	// classify the stale fixture member using the ordinary window.
 	expiredOrdinary := float64(now.Unix() - int64(s.rawCache.slotTTLSeconds) - 10)
-	expiredLive := float64(now.Unix() - liveLeaseTTLSeconds - 10)
 	require.NoError(s.T(), s.rdb.ZAdd(s.ctx, slotKey,
 		redis.Z{Score: expiredOrdinary, Member: "expired-ordinary"},
 		redis.Z{Score: float64(now.Unix()), Member: "current-ordinary"},
 	).Err())
-	require.NoError(s.T(), s.rdb.ZAdd(s.ctx, liveKey,
-		redis.Z{Score: expiredLive, Member: "expired-live"},
-		redis.Z{Score: float64(now.Unix()), Member: "current-live"},
-	).Err())
 	require.NoError(s.T(), s.rdb.Expire(s.ctx, slotKey, testSlotTTL).Err())
-	// Give the seeded Live set its production lifetime in Redis seconds.
-	require.NoError(s.T(), s.rdb.Expire(s.ctx, liveKey, time.Duration(liveLeaseTTLSeconds)*time.Second).Err())
 
 	counts, err = cache.GetAPIKeyConcurrencyBatch(s.ctx, []int64{apiKeyID, emptyAPIKeyID, apiKeyID})
 	require.NoError(s.T(), err)
-	require.Equal(s.T(), map[int64]int{apiKeyID: 2, emptyAPIKeyID: 0}, counts)
+	require.Equal(s.T(), map[int64]int{apiKeyID: 1, emptyAPIKeyID: 0}, counts)
 	ordinaryMembers, err := s.rdb.ZRange(s.ctx, slotKey, 0, -1).Result()
 	require.NoError(s.T(), err)
 	require.Equal(s.T(), []string{"current-ordinary"}, ordinaryMembers)
-	liveMembers, err := s.rdb.ZRange(s.ctx, liveKey, 0, -1).Result()
-	require.NoError(s.T(), err)
-	require.Equal(s.T(), []string{"current-live"}, liveMembers)
 
-	// Age the surviving memberships by score so both expiration paths execute
-	// before storage TTL expiry could remove either fixture key instead.
+	// Age the surviving membership by score so expiration pruning executes
+	// before storage TTL expiry could remove the fixture key instead.
 	require.NoError(s.T(), s.rdb.ZAdd(s.ctx, slotKey,
 		redis.Z{Score: expiredOrdinary, Member: "current-ordinary"},
-	).Err())
-	require.NoError(s.T(), s.rdb.ZAdd(s.ctx, liveKey,
-		redis.Z{Score: expiredLive, Member: "current-live"},
 	).Err())
 	counts, err = cache.GetAPIKeyConcurrencyBatch(s.ctx, []int64{apiKeyID})
 	require.NoError(s.T(), err)

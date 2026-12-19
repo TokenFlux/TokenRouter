@@ -44,7 +44,7 @@ var (
 	// keeping historical transformations independent of the current application's schema.
 	upgradeSteps = []upgradeStep{{From: 1, Apply: upgradeV1ToV2}, {From: 2, Apply: upgradeV2ToV3}, {From: 3, Apply: upgradeV3ToV4}}
 
-	v4RetiredKeys = []string{"gateway.failover.max_provider_switches_gemini", "scheduling.session_affinity.read_legacy_hash", "scheduling.session_affinity.dual_write_legacy_hash"}
+	v4RetiredKeys = []string{"gateway.failover.max_provider_switches_gemini", "gateway.openai.live", "scheduling.session_affinity.read_legacy_hash", "scheduling.session_affinity.dual_write_legacy_hash"}
 )
 
 // upgradeEnvironment supplies external observations used by migration and loading.
@@ -459,8 +459,8 @@ func MigrateConfig(source, out string, stdout, stderr io.Writer) error {
 	return WriteConfigFile(out, raw)
 }
 
-// upgradeV3ToV4 retires old affinity hashes and the Gemini-only switch limit.
-// Expand merge keys before removing leaves so aliases cannot restore them.
+// upgradeV3ToV4 retires old affinity hashes, the Gemini-only switch limit, and
+// OpenAI Live settings. Expand merge keys before removing leaves so aliases cannot restore them.
 func upgradeV3ToV4(doc *yaml.Node, _ upgradeEnvironment) (upgradeReport, error) {
 	expanded, err := expandConfigAliases(doc, map[*yaml.Node]bool{})
 	if err != nil {

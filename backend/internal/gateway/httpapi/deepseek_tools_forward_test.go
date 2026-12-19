@@ -74,7 +74,7 @@ func TestDeepSeekToolsRouteAndCompositeGuards(t *testing.T) {
 		"/v1/tools/tts", "/tools/tts",
 		"/v1/tools/asr", "/tools/asr",
 	} {
-		require.True(t, IsCompositeKeyUnsupportedEndpoint(http.MethodPost, path, path))
+		require.True(t, IsCompositeKeyUnsupportedEndpoint(http.MethodPost, path))
 		require.True(t, IsOpenAICompositeEndpoint(path))
 	}
 }

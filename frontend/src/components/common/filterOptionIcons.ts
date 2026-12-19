@@ -43,7 +43,6 @@ export const BILLING_TYPE_ICONS: Record<string, IconName> = {
 // stopped by the cyber risk policy.
 export const REQUEST_TYPE_ICONS: Record<string, IconName> = {
   ws_v2: 'swap',
-  live: 'play',
   stream: 'moveRight',
   sync: 'document',
   cyber: 'shieldX',

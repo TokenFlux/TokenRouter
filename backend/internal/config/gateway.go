@@ -12,11 +12,10 @@ import (
 )
 
 // gateway.go defines AI gateway forwarding, transport pooling, OpenAI Responses
-// WebSocket/Live, provider refresh/cooldown, scheduler scoring, and completion
+// WebSocket, provider refresh/cooldown, scheduler scoring, and completion
 // record-queue configuration types, normalizers, and read-only validators.
 // Upfront normalization trims response-header lists and Codex template paths
-// and defaults nonpositive Live session caps to one hour before validation
-// checks coupled pool, timeout, EWMA, and autoscaling bounds.
+// before validation checks coupled pool, timeout, EWMA, and autoscaling bounds.
 
 const (
 	// These policy strings select how completion work handles failed queue admission.
@@ -182,7 +181,7 @@ type ImageConcurrencyConfig struct {
 	MaxWaitingRequests int `yaml:"max_waiting_requests"`
 }
 
-// GatewayOpenAIConfig groups OpenAI transport, timeout, Responses WebSocket, Live, and Codex settings.
+// GatewayOpenAIConfig groups OpenAI transport, timeout, Responses WebSocket, and Codex settings.
 type GatewayOpenAIConfig struct {
 	Codex CodexConfig `yaml:"codex"` // gateway openai codex settings
 	// CompactModel supplies the global model for explicit compact requests
@@ -199,7 +198,6 @@ type GatewayOpenAIConfig struct {
 	// high-effort first-output override seconds
 	HighEffortFirstOutputTimeoutSeconds int                      `yaml:"high_effort_first_output_timeout_seconds"`
 	HTTP2                               GatewayOpenAIHTTP2Config `yaml:"http2"` // gateway openai http2 settings
-	Live                                GatewayLiveConfig        `yaml:"live"`  // gateway openai live settings
 	// PassthroughAllowTimeoutHeaders permits client timeout headers in
 	// OpenAI passthrough mode.
 	// Disabled by default so headers such as x-stainless-timeout do not
@@ -252,15 +250,6 @@ type GatewayOpenAIHTTP2Config struct {
 	FallbackWindowSeconds int `yaml:"fallback_window_seconds"`
 	// HTTP/1.1 recovery lifetime seconds
 	FallbackTTLSeconds int `yaml:"fallback_ttl_seconds"`
-}
-
-// GatewayLiveConfig supplies the hard session duration used by Frameless Live
-// forwarding.
-type GatewayLiveConfig struct {
-	// MaxSessionDurationSeconds supplies the Live session cap in seconds. Validate
-	// replaces a nonpositive value with one hour before application construction
-	// passes it to Live forwarding.
-	MaxSessionDurationSeconds int `yaml:"max_session_duration_seconds"`
 }
 
 // GatewayOpenAIProxyStreamCircuitConfig configures bounded, process-local
@@ -766,15 +755,11 @@ func (c *UserMessageQueueConfig) WaitTimeout() time.Duration {
 	return time.Duration(c.WaitTimeoutMs) * time.Millisecond
 }
 
-// normalizeGateway trims response-header lists and Codex template path text and
-// supplies the one-hour default when Live session duration is nonpositive.
+// normalizeGateway trims response-header lists and Codex template path text.
 func (c *Config) normalizeGateway() {
 	c.Gateway.ResponseHeaders.AdditionalAllowed = normalizeStringSlice(c.Gateway.ResponseHeaders.AdditionalAllowed)
 	c.Gateway.ResponseHeaders.ForceRemove = normalizeStringSlice(c.Gateway.ResponseHeaders.ForceRemove)
 	c.Gateway.OpenAI.Codex.ForcedInstructionsTemplateFile = strings.TrimSpace(c.Gateway.OpenAI.Codex.ForcedInstructionsTemplateFile)
-	if c.Gateway.OpenAI.Live.MaxSessionDurationSeconds <= 0 {
-		c.Gateway.OpenAI.Live.MaxSessionDurationSeconds = 3600
-	}
 }
 
 // validateGatewayEarlyEnums checks Anthropic user-message-queue mode and

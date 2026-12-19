@@ -459,7 +459,6 @@ func TestProcessModes(t *testing.T) {
 			require.Less(t, strings.Index(logs, "stopped OpenAIQuotaActions"), strings.Index(logs, "stopped HTTPRequests"))
 			require.Less(t, strings.Index(logs, "stopped OpenAIQuotaActions"), strings.Index(logs, "stopped OpenAIQuotaService"))
 			require.Less(t, strings.Index(logs, "stopped QoderRequestsAndAttempts"), strings.Index(logs, "stopped QoderCredentialSessions"))
-			require.NotContains(t, logs, "[Lifecycle] started OpenAILiveObservers")
 			require.NotContains(t, logs, "[Lifecycle] started TLSFingerprintCollectorService")
 			// Count sessions by the child's PGAPPNAME while polling cleanup,
 			// leaving fixture connections out; read errors keep the poll unsatisfied.

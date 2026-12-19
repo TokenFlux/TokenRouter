@@ -66,7 +66,6 @@ backend/
 │   │   │   ├── mediaentry/                              图片、视频、音频、嵌入及搜索入口的请求适配
 │   │   │   └── textattempt/                             统一 HTTP 文本选号、资源管理、单次转发与完成快照
 │   │   ├── image/                                       生图意图、权限与成图判断
-│   │   ├── live/                                        Live 创建、会话身份、模型状态和观察者编排
 │   │   ├── modeldisplay/                                公开模型目录的展示数据和能力信息
 │   │   ├── modeltrace/                                  Key、分组、工具模型的变换追踪与响应恢复
 │   │   ├── moderationflow/                              网关审核主体、Cyber 标记与完成输入
@@ -204,7 +203,6 @@ backend/
 │   │   ├── ollama/                                      Ollama Cloud 会话用量与兼容请求
 │   │   ├── opencode/                                    OpenCode 认证、会话头和 Go 用量查询
 │   │   ├── openai/                                      OpenAI/Codex 认证、请求、媒体与连接资源
-│   │   │   ├── liveattestation/                         Darwin 本机认证，其他平台返回不支持
 │   │   │   └── ws/                                      Responses 握手、连接池与参数更新
 │   │   │       └── relay/                               WebSocket 双向帧转发与指标
 │   │   ├── qoder/                                       Qoder 站点、签名、模型、会话与 SSE
@@ -283,7 +281,7 @@ flowchart TB
 <a id="gateway_collaboration"></a>
 ## 网关协作
 
-[全协议执行边界](../decisions/gateway_execution.md)区分业务操作、客户端协议和实际目标。HTTP 文本由 `gateway/conversation` 编排。恢复策略位于 `gateway/failover`，提供商选择与准入、结果快照及协议输出由 `gateway/httpapi/textattempt` 绑定。模型列表可使用 Gemini 辅助选号，生成请求共用文本选号。媒体、WS 和 Live 自主管理生命周期。
+[全协议执行边界](../decisions/gateway_execution.md)区分业务操作、客户端协议和实际目标。HTTP 文本由 `gateway/conversation` 编排。恢复策略位于 `gateway/failover`，提供商选择与准入、结果快照及协议输出由 `gateway/httpapi/textattempt` 绑定。模型列表可使用 Gemini 辅助选号，生成请求共用文本选号。媒体与 WS 自主管理生命周期。
 
 以下三张图使用虚线箭头表示运行时调用或能力委托。跨模块能力由 `app` 注入或通过适配器桥接，业务根包之间未必存在直接 Go import。
 

@@ -480,10 +480,11 @@ func (h *Archive) enrichIdentity(item *transfer.DataProvider) {
 	FillArchiveIdentity(item, hints)
 }
 
-// pruneRetiredArchiveProtocols removes the single retired batch protocol that
-// pre-338 exports recorded on Gemini API-key and Vertex service-account
-// entries. Malformed arrays, duplicates, and cross-type or cross-platform
-// mismatches stay intact so NormalizeProviderProtocols still rejects them.
+// pruneRetiredArchiveProtocols removes the single retired protocol that
+// historical exports recorded on Gemini API-key, Vertex service-account
+// (pre-338), or OpenAI OAuth (pre-350) entries. Malformed arrays, duplicates,
+// and cross-type or cross-platform mismatches stay intact so
+// NormalizeProviderProtocols still rejects them.
 func pruneRetiredArchiveProtocols(item *transfer.DataProvider) {
 	if item == nil || len(item.Credentials) == 0 {
 		return
@@ -492,15 +493,16 @@ func pruneRetiredArchiveProtocols(item *transfer.DataProvider) {
 	if !exists {
 		return
 	}
-	if !strings.EqualFold(strings.TrimSpace(item.Platform), PlatformGemini) {
-		return
-	}
 	var retired capability.ProtocolID
-	switch strings.TrimSpace(item.Type) {
-	case ProviderTypeAPIKey:
+	platform := strings.TrimSpace(item.Platform)
+	providerType := strings.TrimSpace(item.Type)
+	switch {
+	case strings.EqualFold(platform, PlatformGemini) && providerType == ProviderTypeAPIKey:
 		retired = "gemini_batch_generate_content"
-	case ProviderTypeServiceAccount:
+	case strings.EqualFold(platform, PlatformGemini) && providerType == ProviderTypeServiceAccount:
 		retired = "vertex_batch_prediction"
+	case strings.EqualFold(platform, PlatformOpenAI) && providerType == ProviderTypeOAuth:
+		retired = "openai_live"
 	default:
 		return
 	}

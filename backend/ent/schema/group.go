@@ -211,12 +211,6 @@ func (Group) Fields() []ent.Field {
 		field.String("responses_image_policy").Default("inherit"),
 		// Empty inherits the runtime image model and never freezes a release default.
 		field.String("default_image_model").Default(""),
-		// allow_live mirrors the Live entry in allowed_protocols.
-		// NormalizeGroupProtocolPolicy writes this compatibility value alongside
-		// the other derived protocol permissions before repository persistence.
-		field.Bool("allow_live").
-			Default(false).
-			Comment("Allows Live access through this OpenAI group"),
 		// openai_fast_policy selects follow_request, force_priority, force_ultrafast,
 		// or force_off. EffectiveOpenAIFastPolicy prefers a nonempty named choice
 		// and consults force_openai_fast only when that choice is missing.

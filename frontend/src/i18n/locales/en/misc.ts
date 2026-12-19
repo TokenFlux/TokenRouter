@@ -121,7 +121,6 @@ export default {
       grok_custom_voices: 'Custom voices',
       grok_voice_realtime: 'Realtime voice',
       openai_responses_websocket: 'Responses WebSocket',
-      openai_live: 'Live',
       openai_responses_compact: 'Responses Compact',
       openai_alpha_search: 'Alpha Search',
       deepseek_search: 'DeepSeek Search',

@@ -18,7 +18,6 @@ const {
   getModelsListCandidates,
   getUsageSummary,
   getCapacitySummary,
-  getLiveCapability,
   listProviders,
   showError,
   showSuccess,
@@ -30,7 +29,6 @@ const {
   getModelsListCandidates: vi.fn(),
   getUsageSummary: vi.fn(),
   getCapacitySummary: vi.fn(),
-  getLiveCapability: vi.fn(),
   listProviders: vi.fn(),
   showError: vi.fn(),
   showSuccess: vi.fn(),
@@ -65,7 +63,6 @@ vi.mock('@/api/admin', () => ({
       getModelsListCandidates,
       getUsageSummary,
       getCapacitySummary,
-      getLiveCapability,
       create: vi.fn(),
       update: vi.fn(),
       delete: vi.fn(),
@@ -126,7 +123,6 @@ const createGroup = (overrides: Partial<AdminGroup> = {}): AdminGroup => ({
   fallback_group_id: null,
   unavailable_fallback_group_id: null,
   allow_messages_dispatch: false,
-  allow_live: false,
   default_mapped_model: '',
   availability_probe_config: undefined,
   require_oauth_only: false,
@@ -239,7 +235,6 @@ describe('admin GroupsView column settings', () => {
     getModelsListCandidates.mockReset()
     getUsageSummary.mockReset()
     getCapacitySummary.mockReset()
-    getLiveCapability.mockReset()
     listProviders.mockReset()
     showError.mockReset()
     showSuccess.mockReset()
@@ -257,22 +252,12 @@ describe('admin GroupsView column settings', () => {
     getModelsListCandidates.mockResolvedValue([])
     getUsageSummary.mockResolvedValue([])
     getCapacitySummary.mockResolvedValue([])
-    getLiveCapability.mockResolvedValue({ supported: false, reason: 'test server unsupported' })
     listProviders.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20, pages: 0 })
     isCurrentStep.mockReturnValue(false)
   })
 
   afterEach(() => {
     localStorage.clear()
-  })
-
-  // The groups page mounts with the Live capability endpoint mocked. Initialization requests
-  // that capability once so repeated consumers share the page's recorded result.
-  it('loads the Live capability once on mount', async () => {
-    const wrapper = await mountView()
-
-    expect(getLiveCapability).toHaveBeenCalledTimes(1)
-    wrapper.unmount()
   })
 
   // The group toolbar and initial list request are inspected together. Exclusive-group
