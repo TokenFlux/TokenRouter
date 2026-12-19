@@ -296,7 +296,7 @@ func encodeChatTools(tools []ir.Tool, maxNameBytes int, losses *[]ir.Loss) ([]js
 			name := t.Name
 			lowered := t.DeferLoading != nil
 			if t.Namespace != "" {
-				name = flattenChatToolName(t.Namespace, name, maxNameBytes)
+				name = ir.FlattenNamespaceToolName(t.Namespace, name, maxNameBytes)
 				if t.Namespace != "functions" {
 					lowered = true
 				}
@@ -328,7 +328,7 @@ func encodeChatTools(tools []ir.Tool, maxNameBytes int, losses *[]ir.Loss) ([]js
 			unknown := restoreOrDropExtra(t.Extra, tPath, losses)
 			name := t.Name
 			if t.Namespace != "" {
-				name = flattenChatToolName(t.Namespace, name, maxNameBytes)
+				name = ir.FlattenNamespaceToolName(t.Namespace, name, maxNameBytes)
 			}
 			*losses = append(*losses, ir.Loss{Kind: ir.LossToolLowered, Path: tPath})
 			rawTool, err := marshalDeterministic(wireTool{
@@ -485,7 +485,7 @@ func resolveChoiceToolName(ref ir.ToolRef, maxNameBytes int) string {
 		return toolSearchProxyName
 	}
 	if ref.Namespace != "" {
-		return flattenChatToolName(ref.Namespace, ref.Name, maxNameBytes)
+		return ir.FlattenNamespaceToolName(ref.Namespace, ref.Name, maxNameBytes)
 	}
 	return ref.Name
 }

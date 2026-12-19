@@ -413,7 +413,7 @@ func resolveResponseCallName(ref ir.ToolRef, path string, losses *[]ir.Loss) str
 		name = toolSearchProxyName
 	}
 	if ref.Namespace != "" {
-		name = flattenChatToolName(ref.Namespace, name, defaultChatToolNameMaxBytes)
+		name = ir.FlattenNamespaceToolName(ref.Namespace, name, defaultChatToolNameMaxBytes)
 	}
 	if isLoweredToolRef(ref) {
 		*losses = append(*losses, ir.Loss{

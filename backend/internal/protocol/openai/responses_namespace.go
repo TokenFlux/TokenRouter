@@ -2,9 +2,6 @@ package openai
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"strings"
@@ -12,6 +9,7 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
@@ -35,8 +33,8 @@ import (
 const (
 	// responsesDefaultToolNamespace and namespaceToolNameMaxLen govern bare
 	// default-scope naming and the 64-byte flattened function-name ceiling.
-	responsesDefaultToolNamespace = "functions" // Codex default function scope omitted on restoration
-	namespaceToolNameMaxLen       = 64          // maximum byte length for flattened namespace tool names
+	responsesDefaultToolNamespace = ir.DefaultFunctionsNamespace // Codex default function scope omitted on restoration
+	namespaceToolNameMaxLen       = ir.DefaultToolNameMaxBytes   // maximum byte length for flattened namespace tool names
 )
 
 // openAIResponsesToolCallItemTypes lists the four lowercase call-item types
@@ -119,7 +117,7 @@ func FlattenResponsesNamespacesWithReport(req map[string]any, preserved map[stri
 			if name == "" {
 				continue
 			}
-			flat := flattenNamespaceToolName(namespace, name)
+			flat := ir.FlattenNamespaceToolName(namespace, name, namespaceToolNameMaxLen)
 			entry := ResponsesNamespaceName{Namespace: namespace, Name: name}
 			if entry.Namespace == responsesDefaultToolNamespace {
 				entry.Namespace = ""
@@ -158,7 +156,7 @@ func FlattenResponsesNamespacesWithReport(req map[string]any, preserved map[stri
 				continue
 			}
 			name := strings.TrimSpace(stringValue(child["name"]))
-			flat := flattenNamespaceToolName(namespace, name)
+			flat := ir.FlattenNamespaceToolName(namespace, name, namespaceToolNameMaxLen)
 			if name == "" || seen[flat] {
 				continue
 			}
@@ -193,31 +191,26 @@ func FlattenResponsesNamespacesWithReport(req map[string]any, preserved map[stri
 // entries omit the namespace field; empty payloads, empty mappings, or payloads
 // with no matching function_call items return payload unchanged with false.
 //
-// Changed payloads are re-encoded with HTML escaping disabled. Because generic
-// encoding/json decoding uses float64 numbers, numeric literals in rewritten
-// payloads follow standard JSON float64 formatting; decode or encode errors
+// Changed payloads are re-encoded with HTML escaping disabled and json.Number
+// decoding so numeric literals retain exact precision; decode or encode errors
 // return payload alongside false and the error.
 func RestoreResponsesNamespaceCalls(payload []byte, names map[string]ResponsesNamespaceName) ([]byte, bool, error) {
 	if len(payload) == 0 || len(names) == 0 {
 		return payload, false, nil
 	}
 	var value any
-	if err := json.Unmarshal(payload, &value); err != nil {
+	if err := wirejson.DecodeUseNumber(payload, &value); err != nil {
 		return payload, false, err
 	}
 	changed := restoreResponsesNamespaceValue(value, names)
 	if !changed {
 		return payload, false, nil
 	}
-	var rebuilt bytes.Buffer
-	encoder := json.NewEncoder(&rebuilt)
-	// Disable HTML escaping so literal angle brackets and ampersands in message
-	// or argument strings are not rewritten when restoring call identities.
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(value); err != nil {
+	rebuilt, err := wirejson.Marshal(value)
+	if err != nil {
 		return payload, false, err
 	}
-	return bytes.TrimSuffix(rebuilt.Bytes(), []byte("\n")), true, nil
+	return rebuilt, true, nil
 }
 
 // StripOpenAIResponsesInputNamespaces deletes direct "namespace" fields from
@@ -341,7 +334,7 @@ func rewriteNamespaceQualifiedCall(item map[string]any, names map[string]Respons
 	if namespace == "" || name == "" {
 		return false
 	}
-	flat := flattenNamespaceToolName(namespace, name)
+	flat := ir.FlattenNamespaceToolName(namespace, name, namespaceToolNameMaxLen)
 	entry, ok := names[flat]
 	canonicalNamespace := namespace
 	if canonicalNamespace == responsesDefaultToolNamespace {
@@ -353,35 +346,6 @@ func rewriteNamespaceQualifiedCall(item map[string]any, names map[string]Respons
 	item["name"] = flat
 	delete(item, "namespace")
 	return true
-}
-
-// flattenNamespaceToolName returns name unchanged for empty or default
-// "functions" namespaces and otherwise joins namespace and name with "__"
-// within the 64-byte limit. Joined names exceeding 64 bytes keep a UTF-8
-// rune-aligned prefix followed by "__" and 8 hex digits of SHA-256(full).
-func flattenNamespaceToolName(namespace, name string) string {
-	if namespace == "" || namespace == responsesDefaultToolNamespace {
-		// Keep default "functions" scope declarations and historical calls on bare
-		// names so restored responses omit redundant default namespaces.
-		return name
-	}
-	full := namespace + "__" + name
-	if len(full) <= namespaceToolNameMaxLen {
-		return full
-	}
-	// Reserve 10 bytes for "__" plus 8 hex digits of SHA-256(full) and clip the
-	// prefix on a rune boundary so multi-byte UTF-8 sequences stay valid.
-	sum := sha256.Sum256([]byte(full))
-	suffix := "__" + hex.EncodeToString(sum[:4])
-	prefixLen := namespaceToolNameMaxLen - len(suffix)
-	var prefix strings.Builder
-	for _, ch := range full {
-		if prefix.Len()+len(string(ch)) > prefixLen {
-			break
-		}
-		_, _ = prefix.WriteRune(ch)
-	}
-	return prefix.String() + suffix
 }
 
 // restoreResponsesNamespaceValue recursively mutates decoded JSON maps and

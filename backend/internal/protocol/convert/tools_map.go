@@ -9,6 +9,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 )
 
 // tools_map.go defines the serializable ToolMap state and deterministic naming,
@@ -26,7 +28,7 @@ import (
 const (
 	// defaultFunctionsNamespace names Codex's default function scope whose
 	// children keep bare upstream identifiers and omit namespace on restoration.
-	defaultFunctionsNamespace = "functions" // implicit Codex bare-function namespace
+	defaultFunctionsNamespace = ir.DefaultFunctionsNamespace // implicit Codex bare-function namespace
 
 	// toolSearchProxyName and toolSearchProxyDescription define the synthetic
 	// function declaration emitted when lowering client tool_search declarations.
@@ -254,39 +256,6 @@ func (m *ToolMap) ResolveCallName(namespace, name string) (string, error) {
 	return "", fmt.Errorf("cannot convert tool call %q in namespace %q without declaration or inherited mapping", name, namespace)
 }
 
-// flattenNamespaceToolName joins namespace and name with "__" within a 64-byte
-// function identifier cap (or a stricter caller maxBytes), keeping empty and
-// default "functions" scopes bare and shortening oversized names at rune
-// boundaries with an eight-hex SHA-256 suffix.
-func flattenNamespaceToolName(namespace, name string, maxBytes int) string {
-	if maxBytes <= 0 || maxBytes > defaultOpenAIToolNameMaxBytes {
-		maxBytes = defaultOpenAIToolNameMaxBytes
-	}
-	if namespace == "" || namespace == defaultFunctionsNamespace {
-		return name
-	}
-	full := namespace + "__" + name
-	if len(full) <= maxBytes {
-		return full
-	}
-	// Reserve ten bytes for "__" plus eight SHA-256 hex digits so shortened
-	// names stay deterministic and rune-aligned within maxBytes.
-	sum := sha256.Sum256([]byte(full))
-	suffix := "__" + hex.EncodeToString(sum[:4])
-	if maxBytes <= len(suffix) {
-		return suffix[len(suffix)-maxBytes:]
-	}
-	prefixBudget := maxBytes - len(suffix)
-	var b strings.Builder
-	for _, r := range full {
-		if b.Len()+len(string(r)) > prefixBudget {
-			break
-		}
-		_, _ = b.WriteRune(r)
-	}
-	return b.String() + suffix
-}
-
 // sanitizeExecutableToolName replaces characters outside [a-zA-Z0-9_-] with '_'
 // and bounds the resulting identifier within maxBytes using a SHA-256 suffix.
 func sanitizeExecutableToolName(name string, maxBytes int) (string, bool) {
@@ -336,7 +305,7 @@ func sanitizeTargetToolName(name string, maxBytes int, requireAlphaUnderscoreSta
 // customToolAlias returns the namespace-prefixed custom spelling reserved when
 // allocating replay names for historical undeclared calls.
 func customToolAlias(namespace, name string, maxBytes int) string {
-	return flattenNamespaceToolName(namespace, name, maxBytes)
+	return ir.FlattenNamespaceToolName(namespace, name, maxBytes)
 }
 
 // retypeToolCallItemID swaps known fc_, ctc_, and tsc_ prefixes on id to match

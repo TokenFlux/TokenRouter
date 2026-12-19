@@ -2,8 +2,6 @@ package chat
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json/jsontext"
 	"fmt"
 	"maps"
@@ -37,7 +35,7 @@ const (
 
 	// defaultChatToolNameMaxBytes bounds flattened namespace function names to
 	// OpenAI Chat Completions' 64-byte function identifier limit.
-	defaultChatToolNameMaxBytes = 64
+	defaultChatToolNameMaxBytes = ir.DefaultToolNameMaxBytes
 )
 
 // partGroupOrder records a surviving part's original slice index and its wire
@@ -289,7 +287,7 @@ func prepareAssistantToolCall(
 		}
 		args = string(wrapped)
 		if call.Tool.Namespace != "" {
-			name = flattenChatToolName(call.Tool.Namespace, name, maxNameBytes)
+			name = ir.FlattenNamespaceToolName(call.Tool.Namespace, name, maxNameBytes)
 		}
 		lowered = true
 
@@ -302,7 +300,7 @@ func prepareAssistantToolCall(
 
 	case ir.ToolFunction:
 		if call.Tool.Namespace != "" {
-			name = flattenChatToolName(call.Tool.Namespace, name, maxNameBytes)
+			name = ir.FlattenNamespaceToolName(call.Tool.Namespace, name, maxNameBytes)
 			lowered = true
 		}
 	}
@@ -1235,36 +1233,6 @@ func recordPartMetadataLosses(p ir.Part, path string, checkID bool, losses *[]ir
 	if p.Token != nil {
 		*losses = append(*losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: path})
 	}
-}
-
-// flattenChatToolName flattens a scoped namespace/name pair into a bounded
-// function identifier. Default "" and "functions" namespaces return name
-// unchanged, while names exceeding maxBytes truncate on a UTF-8 rune boundary
-// and append a deterministic 8-hex SHA-256 suffix.
-func flattenChatToolName(namespace, name string, maxBytes int) string {
-	if namespace == "" || namespace == "functions" {
-		return name
-	}
-	full := namespace + "__" + name
-	if maxBytes <= 0 || len(full) <= maxBytes {
-		return full
-	}
-	sum := sha256.Sum256([]byte(full))
-	suffix := "__" + hex.EncodeToString(sum[:4])
-	if maxBytes <= len(suffix) {
-		return suffix[len(suffix)-maxBytes:]
-	}
-	prefixLimit := maxBytes - len(suffix)
-	var b strings.Builder
-	// Truncate on whole UTF-8 runes so multi-byte characters never split mid-sequence
-	// before appending the deterministic collision-avoidance hash suffix.
-	for _, ch := range full {
-		if b.Len()+len(string(ch)) > prefixLimit {
-			break
-		}
-		_, _ = b.WriteRune(ch)
-	}
-	return b.String() + suffix
 }
 
 // isLoweredToolRef reports whether ref represents a custom, client_search, or

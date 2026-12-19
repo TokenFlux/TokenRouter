@@ -1474,30 +1474,26 @@ func needsActiveToolLoopThinkingDowngrade(messages []wireOutMessage) bool {
 	return lastAsstIdx >= 0 && lastAsstIdx == len(messages)-2 && !lastAsstStartsWithThinking
 }
 
-// flattenMessagesToolName flattens a scoped namespace and bare tool name into a
-// deterministic Messages-compatible tool identifier bounded by maxBytes.
-// Default "functions" namespaces keep bare names when already within maxBytes.
+// flattenMessagesToolName flattens a scoped namespace and bare tool name via
+// ir.FlattenNamespaceToolName and sanitizes the result for Anthropic Messages'
+// character set and maxBytes ceiling. Nonpositive maxBytes defaults to 128.
 func flattenMessagesToolName(namespace, name string, maxBytes int) string {
 	if maxBytes <= 0 {
 		maxBytes = defaultMessagesToolNameMaxBytes
 	}
-	combined := name
-	if namespace != "" && namespace != "functions" {
-		combined = namespace + "__" + name
-	}
-	sanitized := sanitizeMessagesToolChars(combined)
+	flattened := ir.FlattenNamespaceToolName(namespace, name, maxBytes)
+	sanitized := sanitizeMessagesToolChars(flattened)
 	if len(sanitized) <= maxBytes {
 		return sanitized
 	}
-	// Append an 8-hex-digit SHA-256 suffix over namespace and name when truncating
-	// oversized tool names so distinct long names never collide after shortening.
-	sum := sha256.Sum256([]byte(namespace + "\x00" + name))
+	// Bare or default-scope names returned verbatim by FlattenNamespaceToolName
+	// (or empty names mapped to "tool" under tiny caps) can still exceed maxBytes.
+	sum := sha256.Sum256([]byte(flattened))
 	suffix := "__" + hex.EncodeToString(sum[:4])
 	if maxBytes <= len(suffix) {
-		return hex.EncodeToString(sum[:])[:maxBytes]
+		return suffix[len(suffix)-maxBytes:]
 	}
-	prefixLen := maxBytes - len(suffix)
-	return sanitized[:prefixLen] + suffix
+	return sanitized[:maxBytes-len(suffix)] + suffix
 }
 
 // sanitizeMessagesToolChars replaces bytes outside [a-zA-Z0-9_-] with '_' so

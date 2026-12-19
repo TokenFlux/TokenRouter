@@ -49,6 +49,8 @@ func TestSanitizeAndFlattenToolName(t *testing.T) {
 	ns := "enterprise_observability_telemetry_connector"
 	nameA := flattenNamespaceToolName(ns, "query_distributed_trace_spans_by_service_alpha", 64)
 	nameB := flattenNamespaceToolName(ns, "query_distributed_trace_spans_by_service_bravo", 64)
+	require.Equal(t, "wait", flattenNamespaceToolName("functions", "wait", 64))
+	require.Equal(t, ir.FlattenNamespaceToolName(ns, "query_distributed_trace_spans_by_service_alpha", 64), nameA)
 	require.LessOrEqual(t, len(nameA), 64)
 	require.LessOrEqual(t, len(nameB), 64)
 	require.NotEqual(t, nameA, nameB)

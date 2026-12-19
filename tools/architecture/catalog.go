@@ -344,7 +344,7 @@ internal/protocol/convert internal/protocol/ir internal/protocol/qoder internal/
 		"internal/protocol/google":               {Production: "internal/protocol/google", Tests: ""},
 		"internal/protocol/grok":                 {Production: "internal/protocol/grok", Tests: ""},
 		"internal/protocol/ir":                   {Production: "internal/protocol internal/protocol/ir", Tests: "internal/protocol/testkit"},
-		"internal/protocol/openai":               {Production: "internal/protocol internal/protocol/openai internal/protocol/wirejson", Tests: ""},
+		"internal/protocol/openai":               {Production: "internal/protocol internal/protocol/ir internal/protocol/openai internal/protocol/wirejson", Tests: ""},
 		"internal/protocol/qoder":                {Production: "internal/protocol internal/protocol/qoder", Tests: "internal/protocol/testkit"},
 		"internal/protocol/sse":                  {Production: "internal/protocol/sse", Tests: ""},
 		"internal/protocol/testkit":              {Production: "internal/protocol internal/protocol/ir internal/protocol/sse internal/protocol/testkit", Tests: ""},

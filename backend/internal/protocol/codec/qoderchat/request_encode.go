@@ -34,7 +34,7 @@ const (
 	standaloneCustomSchemaJSON   = `{"type":"object","properties":{"input":{"type":"string","description":"The raw input for this tool, passed through verbatim."}},"required":["input"]}`
 	standaloneSearchProxyName    = "tool_search"
 	standaloneSearchSchemaJSON   = `{"type":"object","properties":{"query":{"type":"string","description":"Search query for tools or connectors to load."},"limit":{"type":"integer","description":"Maximum number of tool groups to return."}},"required":["query"]}`
-	defaultQoderToolNameMaxBytes = 64
+	defaultQoderToolNameMaxBytes = ir.DefaultToolNameMaxBytes
 )
 
 // trackedReqPart pairs an IR Part with its original source coordinate path.
@@ -373,7 +373,7 @@ func encodeQoderTools(tools []ir.Tool, maxNameBytes int, losses *[]ir.Loss) ([]q
 			})
 
 		case ir.ToolFunction:
-			name := sanitizeQoderToolName(flattenToolNamespace(t.Namespace, t.Name, maxNameBytes), maxNameBytes)
+			name := sanitizeQoderToolName(ir.FlattenNamespaceToolName(t.Namespace, t.Name, maxNameBytes), maxNameBytes)
 			lowered := t.DeferLoading != nil || t.Namespace != "" || name != t.Name
 			if lowered {
 				*losses = append(*losses, ir.Loss{Kind: ir.LossToolLowered, Path: tPath})
@@ -408,7 +408,7 @@ func encodeQoderTools(tools []ir.Tool, maxNameBytes int, losses *[]ir.Loss) ([]q
 			})
 
 		case ir.ToolCustom:
-			name := sanitizeQoderToolName(flattenToolNamespace(t.Namespace, t.Name, maxNameBytes), maxNameBytes)
+			name := sanitizeQoderToolName(ir.FlattenNamespaceToolName(t.Namespace, t.Name, maxNameBytes), maxNameBytes)
 			*losses = append(*losses, ir.Loss{Kind: ir.LossToolLowered, Path: tPath})
 			declared[name] = true
 			out = append(out, qoder.Tool{
@@ -537,7 +537,7 @@ func encodeQoderToolChoice(
 func resolveQoderToolChoiceRef(ref ir.ToolRef, maxNameBytes int) (string, bool, bool) {
 	switch ref.Kind {
 	case ir.ToolFunction:
-		flat := flattenToolNamespace(ref.Namespace, ref.Name, maxNameBytes)
+		flat := ir.FlattenNamespaceToolName(ref.Namespace, ref.Name, maxNameBytes)
 		sanitized := sanitizeQoderToolName(flat, maxNameBytes)
 		if strings.TrimSpace(sanitized) == "" {
 			return "", false, false
@@ -545,7 +545,7 @@ func resolveQoderToolChoiceRef(ref ir.ToolRef, maxNameBytes int) (string, bool, 
 		changed := ref.Namespace != "" || sanitized != ref.Name
 		return sanitized, changed, true
 	case ir.ToolCustom:
-		flat := flattenToolNamespace(ref.Namespace, ref.Name, maxNameBytes)
+		flat := ir.FlattenNamespaceToolName(ref.Namespace, ref.Name, maxNameBytes)
 		sanitized := sanitizeQoderToolName(flat, maxNameBytes)
 		if strings.TrimSpace(sanitized) == "" {
 			return "", false, false
@@ -942,7 +942,7 @@ func prepareQoderCallCandidate(
 
 	switch call.Tool.Kind {
 	case ir.ToolFunction:
-		name = sanitizeQoderToolName(flattenToolNamespace(call.Tool.Namespace, call.Tool.Name, maxNameBytes), maxNameBytes)
+		name = sanitizeQoderToolName(ir.FlattenNamespaceToolName(call.Tool.Namespace, call.Tool.Name, maxNameBytes), maxNameBytes)
 		if call.Tool.Namespace != "" || name != call.Tool.Name {
 			lowered = true
 		}
@@ -960,7 +960,7 @@ func prepareQoderCallCandidate(
 		}
 
 	case ir.ToolCustom:
-		name = sanitizeQoderToolName(flattenToolNamespace(call.Tool.Namespace, call.Tool.Name, maxNameBytes), maxNameBytes)
+		name = sanitizeQoderToolName(ir.FlattenNamespaceToolName(call.Tool.Namespace, call.Tool.Name, maxNameBytes), maxNameBytes)
 		wrapped, _ := marshalDeterministic(map[string]string{"input": call.Arguments})
 		args = string(wrapped)
 		lowered = true
@@ -1329,14 +1329,14 @@ func resolveCorrelatedToolName(ref ir.ToolRef, partPath string, maxNameBytes int
 		if ref.Name == "" {
 			return ""
 		}
-		name := sanitizeQoderToolName(flattenToolNamespace(ref.Namespace, ref.Name, maxNameBytes), maxNameBytes)
+		name := sanitizeQoderToolName(ir.FlattenNamespaceToolName(ref.Namespace, ref.Name, maxNameBytes), maxNameBytes)
 		if ref.Namespace != "" || name != ref.Name {
 			*losses = append(*losses, ir.Loss{Kind: ir.LossToolLowered, Path: partPath})
 		}
 		return name
 	case ir.ToolCustom:
 		*losses = append(*losses, ir.Loss{Kind: ir.LossToolLowered, Path: partPath})
-		return sanitizeQoderToolName(flattenToolNamespace(ref.Namespace, ref.Name, maxNameBytes), maxNameBytes)
+		return sanitizeQoderToolName(ir.FlattenNamespaceToolName(ref.Namespace, ref.Name, maxNameBytes), maxNameBytes)
 	case ir.ToolClientSearch:
 		*losses = append(*losses, ir.Loss{Kind: ir.LossToolLowered, Path: partPath})
 		return standaloneSearchProxyName
@@ -1411,38 +1411,6 @@ func hasCrossedPartRanks(entries []partRankEntry) bool {
 		}
 	}
 	return false
-}
-
-// flattenToolNamespace joins namespace and name with "__" within maxBytes,
-// keeping empty and default "functions" scopes bare. Oversized flattened names
-// truncate on UTF-8 rune boundaries with an eight-hex SHA-256 suffix.
-func flattenToolNamespace(namespace, name string, maxBytes int) string {
-	if maxBytes <= 0 {
-		maxBytes = defaultQoderToolNameMaxBytes
-	}
-	if namespace == "" || namespace == "functions" {
-		return name
-	}
-	full := namespace + "__" + name
-	if len(full) <= maxBytes {
-		return full
-	}
-	// Reserve ten bytes for "__" plus an eight-hex SHA-256 digest so distinct
-	// long namespaced tools remain collision-free after UTF-8 rune truncation.
-	sum := sha256.Sum256([]byte(full))
-	suffix := "__" + hex.EncodeToString(sum[:4])
-	if maxBytes <= len(suffix) {
-		return suffix[len(suffix)-maxBytes:]
-	}
-	budget := maxBytes - len(suffix)
-	var b strings.Builder
-	for _, r := range full {
-		if b.Len()+len(string(r)) > budget {
-			break
-		}
-		_, _ = b.WriteRune(r)
-	}
-	return b.String() + suffix
 }
 
 // sanitizeQoderToolName replaces characters outside [a-zA-Z0-9_-] with '_' and

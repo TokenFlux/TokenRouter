@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 )
 
 // TestFlattenResponsesNamespacesDefaultScopeRoundTrip lowers a default function
@@ -199,7 +201,7 @@ func TestFlattenResponsesNamespaces_TruncatesOverlongNameWithHashSuffix(t *testi
 	var flat string
 	for k, v := range names {
 		flat = k
-		require.LessOrEqual(t, len(k), 64)
+		require.Equal(t, ir.FlattenNamespaceToolName(longNS, longChild, 64), k)
 		require.Equal(t, ResponsesNamespaceName{Namespace: longNS, Name: longChild}, v)
 	}
 
@@ -217,7 +219,7 @@ func TestFlattenResponsesNamespaces_TruncatesOverlongNameWithHashSuffix(t *testi
 // mapped function in a mixed output list. JSON equality checks other
 // calls/message data, and literal HTML characters remain unescaped.
 func TestRestoreResponsesNamespaceCalls_RewritesOnlyFunctionCalls(t *testing.T) {
-	payload := []byte(`{"type":"response.completed","response":{"output":[{"type":"function_call","name":"collaboration__spawn_agent","call_id":"call_1","arguments":"{}","extra":"keep"},{"type":"function_call","name":"plain","arguments":"{}"},{"type":"message","name":"collaboration__spawn_agent","content":"<tag>&value</tag>"}]}}`)
+	payload := []byte(`{"type":"response.completed","sequence":9007199254740993,"response":{"output":[{"type":"function_call","name":"collaboration__spawn_agent","call_id":"call_1","arguments":"{}","extra":"keep"},{"type":"function_call","name":"plain","arguments":"{}"},{"type":"message","name":"collaboration__spawn_agent","content":"<tag>&value</tag>"}]}}`)
 	names := map[string]ResponsesNamespaceName{
 		"collaboration__spawn_agent": {Namespace: "collaboration", Name: "spawn_agent"},
 	}
@@ -225,7 +227,8 @@ func TestRestoreResponsesNamespaceCalls_RewritesOnlyFunctionCalls(t *testing.T) 
 	got, changed, err := RestoreResponsesNamespaceCalls(payload, names)
 	require.NoError(t, err)
 	require.True(t, changed)
-	require.JSONEq(t, `{"type":"response.completed","response":{"output":[{"type":"function_call","name":"spawn_agent","namespace":"collaboration","call_id":"call_1","arguments":"{}","extra":"keep"},{"type":"function_call","name":"plain","arguments":"{}"},{"type":"message","name":"collaboration__spawn_agent","content":"<tag>&value</tag>"}]}}`, string(got))
+	require.JSONEq(t, `{"type":"response.completed","sequence":9007199254740993,"response":{"output":[{"type":"function_call","name":"spawn_agent","namespace":"collaboration","call_id":"call_1","arguments":"{}","extra":"keep"},{"type":"function_call","name":"plain","arguments":"{}"},{"type":"message","name":"collaboration__spawn_agent","content":"<tag>&value</tag>"}]}}`, string(got))
+	require.Equal(t, "9007199254740993", gjson.GetBytes(got, "sequence").Raw)
 	require.Contains(t, string(got), "<tag>&value</tag>")
 	require.NotContains(t, string(got), `\u003c`)
 }
