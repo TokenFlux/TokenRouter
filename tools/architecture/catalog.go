@@ -86,10 +86,10 @@ github.com/wechatpay-apiv3/wechatpay-go/services/payments/h5
 github.com/wechatpay-apiv3/wechatpay-go/services/payments/jsapi
 github.com/wechatpay-apiv3/wechatpay-go/services/payments/native
 github.com/wechatpay-apiv3/wechatpay-go/services/refunddomestic
-github.com/wechatpay-apiv3/wechatpay-go/utils go.uber.org/zap google.golang.org/api/idtoken`, Tests: `github.com/gin-gonic/gin github.com/stretchr/testify/assert github.com/stretchr/testify/require
+github.com/wechatpay-apiv3/wechatpay-go/utils go.uber.org/zap google.golang.org/api/idtoken
+google.golang.org/api/option`, Tests: `github.com/gin-gonic/gin github.com/stretchr/testify/assert github.com/stretchr/testify/require
 github.com/stretchr/testify/suite github.com/testcontainers/testcontainers-go/modules/redis
-golang.org/x/crypto/curve25519 golang.org/x/crypto/nacl/box golang.org/x/net/http2
-google.golang.org/api/option`},
+golang.org/x/crypto/curve25519 golang.org/x/crypto/nacl/box golang.org/x/net/http2`},
 		"pure": {Production: `golang.org/x/text/language github.com/tidwall/gjson github.com/tidwall/sjson golang.org/x/mod/semver
 golang.org/x/net/http/httpguts golang.org/x/sync/singleflight`, Tests: "github.com/stretchr/testify/assert github.com/stretchr/testify/require"},
 		"redis": {Production: "github.com/redis/go-redis/v9", Tests: `github.com/alicebob/miniredis/v2 github.com/stretchr/testify/assert
@@ -109,8 +109,8 @@ github.com/stretchr/testify/suite`},
 	}
 
 	moduleDependencies = map[string]dependencySet{
-		"internal/bstats": {Production: "internal/bstats/... internal/settings", Tests: ""},
-		"internal/plugin": {Production: `internal/plugin/... internal/pkg/apperror internal/server/... internal/identity/httpapi/authctx ent/... plugin-sdk/go/...`, Tests: `internal/testutil/postgrescontainer internal/infra/crypto internal/identity migrations`},
+		"internal/bstats": {Production: "internal/bstats/... internal/infra/httpclient/... internal/settings", Tests: ""},
+		"internal/plugin": {Production: `internal/plugin/... internal/egress/urlpolicy internal/infra/httpclient/... internal/pkg/apperror internal/server/... internal/identity/httpapi/authctx ent/... plugin-sdk/go/...`, Tests: `internal/testutil/postgrescontainer internal/infra/crypto internal/identity migrations`},
 		"internal/mcp": {Production: `internal/mcp/... internal/identity internal/identity/provider internal/identity/httpapi internal/identity/httpapi/authctx
 internal/audit internal/server/adminapi internal/server/httpx`, Tests: `ent ent/runtime internal/identity/postgres internal/infra/crypto internal/testutil/postgrescontainer migrations`},
 		"internal/requestlog": {Production: `internal/usage internal/requestlog/... internal/infra/telemetry/... internal/identity/httpapi/authctx internal/server/httpx`, Tests: `internal/testutil/postgrescontainer migrations`},
@@ -148,7 +148,7 @@ migrations`},
 		"internal/audit": {Production: `internal/server/adminapi internal/audit/... internal/identity/httpapi internal/identity/httpapi/authctx
 internal/infra/postgres/... internal/infra/telemetry/... internal/pkg/ internal/server/httpx
 internal/settings`, Tests: ""},
-		"internal/backup": {Production: `internal/server/adminapi internal/backup/... internal/identity/httpapi/authctx internal/infra/telemetry/... internal/pkg/
+		"internal/backup": {Production: `internal/server/adminapi internal/backup/... internal/egress/urlpolicy internal/identity/httpapi/authctx internal/infra/httpclient/... internal/infra/telemetry/... internal/pkg/
 internal/server/httpx`, Tests: "internal/identity internal/infra/postgres/..."},
 		"internal/billing": {Production: `internal/server/adminapi internal/modelcatalog internal/modelcatalog/provider ent/... internal/billing/... internal/egress internal/gateway/provider
 internal/gateway/provider/modelidentity internal/idempotency/httpapi internal/identity/contact
@@ -408,7 +408,7 @@ internal/upstream/internal/responsebody internal/upstream/openai/...`, Tests: "i
 		"internal/upstream/qoder": {Production: `internal/provider/modelrules internal/provider/qodermodel internal/modelcatalog internal/infra/httpclient/... internal/infra/telemetry/... internal/pkg/ internal/protocol
 internal/protocol/anthropic internal/protocol/convert internal/protocol/ir
 internal/protocol/openai internal/protocol/qoder internal/protocol/sse internal/protocol/wirejson internal/upstream
-internal/upstream/qoder/...`, Tests: "internal/protocol/testkit"},
+internal/upstream/internal/responsebody internal/upstream/qoder/...`, Tests: "internal/protocol/testkit"},
 		"internal/upstream/usageprovider": {Production: `internal/protocol/wirejson internal/upstream/internal/usageclient internal/upstream/usagecontract
 internal/upstream/usageprovider/... internal/upstream/usageview`, Tests: "internal/infra/httpclient/..."},
 		"internal/upstream/vertex": {Production: `internal/infra/httpclient/... internal/protocol/anthropic internal/protocol/google
