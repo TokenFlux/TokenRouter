@@ -1,6 +1,7 @@
 import { computed, type ComputedRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { IconName } from '@/components/icons/registry'
+import { resolveFeatureEnabled } from '@/router/featureFlags'
 import { useAdminSettingsStore, useAppStore } from '@/stores'
 import { usePluginsStore } from '@/stores/plugins'
 import type { PluginAudience } from '@/api/plugins.types'
@@ -45,18 +46,40 @@ export function useNavigationItems(): NavigationItems {
   const adminSettingsStore = useAdminSettingsStore()
   const pluginsStore = usePluginsStore()
 
+  // isPublicFeatureEnabled evaluates an optional public setting flag through the shared
+  // router predicate so unloaded and omitted fallbacks remain explicit per feature.
+  const isPublicFeatureEnabled = (flag: boolean | null | undefined, defaultWhenUnloaded: boolean) =>
+    resolveFeatureEnabled(flag, {
+      loaded: appStore.publicSettingsLoaded,
+      defaultWhenUnloaded,
+    })
+
   // flagCreativeStudioAccess permits creative navigation unless the public setting is
-  // false. An omitted setting leaves the entry visible; the creative page resolves its
-  // available models independently after navigation.
-  const flagCreativeStudioAccess = () => appStore.cachedPublicSettings?.creative_enabled !== false
+  // false. An unloaded or omitted setting leaves the entry visible; the creative page
+  // resolves its available models independently after navigation.
+  const flagCreativeStudioAccess = () =>
+    isPublicFeatureEnabled(appStore.cachedPublicSettings?.creative_enabled, true)
   // flagTeamAccess permits the team destination unless its public setting is false. An
-  // omitted setting keeps the entry visible; the administrator Teams entry uses the same
-  // predicate so both menus agree.
-  const flagTeamAccess = () => appStore.cachedPublicSettings?.team_enabled !== false
+  // unloaded or omitted setting keeps the entry visible; the administrator Teams entry
+  // uses the same predicate so both menus agree.
+  const flagTeamAccess = () =>
+    isPublicFeatureEnabled(appStore.cachedPublicSettings?.team_enabled, true)
   // flagUsageRankingAccess permits the usage-ranking destination unless its public setting
-  // is false. An omitted setting keeps the entry visible.
+  // is false. An unloaded or omitted setting keeps the entry visible.
   const flagUsageRankingAccess = () =>
-    appStore.cachedPublicSettings?.usage_ranking_enabled !== false
+    isPublicFeatureEnabled(appStore.cachedPublicSettings?.usage_ranking_enabled, true)
+  // flagPaymentAccess hides personal billing destinations until public settings explicitly
+  // enable payment, preventing unconfigured entries from flashing during bootstrap.
+  const flagPaymentAccess = () =>
+    isPublicFeatureEnabled(appStore.cachedPublicSettings?.payment_enabled, false)
+  // flagAffiliateAccess keeps affiliate navigation hidden unless public settings explicitly
+  // enable the affiliate program.
+  const flagAffiliateAccess = () =>
+    isPublicFeatureEnabled(appStore.cachedPublicSettings?.affiliate_enabled, false)
+  // flagRiskControlAccess keeps risk-control navigation hidden unless public settings
+  // explicitly enable risk control.
+  const flagRiskControlAccess = () =>
+    isPublicFeatureEnabled(appStore.cachedPublicSettings?.risk_control_enabled, false)
 
   /** pluginNavItems projects accepted menus into the existing sanitized sidebar renderer.
    * Audience filtering preserves administrator and personal sections. Ordering uses the
@@ -105,17 +128,13 @@ export function useNavigationItems(): NavigationItems {
       },
       { path: '/usage', label: t('nav.usage'), icon: 'chart' as const },
       { path: '/subscriptions', label: t('nav.mySubscriptions'), icon: 'creditCard' as const },
-      ...(appStore.cachedPublicSettings?.payment_enabled
+      ...(flagPaymentAccess()
         ? [
             {
               path: '/purchase',
               label: t('nav.buySubscription'),
               icon: 'recharge' as const,
             },
-          ]
-        : []),
-      ...(appStore.cachedPublicSettings?.payment_enabled
-        ? [
             {
               path: '/orders',
               label: t('nav.myOrders'),
@@ -124,7 +143,7 @@ export function useNavigationItems(): NavigationItems {
           ]
         : []),
       { path: '/redeem', label: t('nav.redeem'), icon: 'gift' as const },
-      ...(appStore.cachedPublicSettings?.affiliate_enabled === true
+      ...(flagAffiliateAccess()
         ? [
             {
               path: '/affiliate',
@@ -222,11 +241,11 @@ export function useNavigationItems(): NavigationItems {
         path: '/admin/risk-control',
         label: t('nav.riskControl'),
         icon: 'shieldCheck' as const,
-        featureFlag: () => appStore.cachedPublicSettings?.risk_control_enabled === true,
+        featureFlag: flagRiskControlAccess,
       },
       { path: '/admin/redeem', label: t('nav.redeemCodes'), icon: 'ticket' as const },
       { path: '/admin/promo-codes', label: t('nav.promoCodes'), icon: 'gift' as const },
-      ...(appStore.cachedPublicSettings?.affiliate_enabled === true
+      ...(flagAffiliateAccess()
         ? [
             {
               path: '/admin/affiliates',

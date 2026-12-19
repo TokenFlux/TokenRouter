@@ -15,11 +15,7 @@ import {
   usePaymentStore,
 } from '@/stores'
 import { getSetupStatus } from '@/api/setup'
-import {
-  protocolCatalog,
-  protocolCatalogError,
-  protocolCatalogLoading,
-} from '@/api/admin/protocolCapabilities'
+import { resetProtocolCapabilitiesCache } from '@/api/admin/protocolCapabilities'
 import { clearRuntimeMetricsCache } from '@/components/marketplace/modelRuntimeMetrics'
 import { sanitizeUrl } from '@/utils/url'
 import { updateFavicon } from '@/utils/branding'
@@ -133,9 +129,7 @@ function resetAuthenticatedCaches() {
   adminSettingsStore.reset()
   paymentStore.reset()
   appStore.resetVersionState()
-  protocolCatalog.value = null
-  protocolCatalogError.value = false
-  protocolCatalogLoading.value = false
+  resetProtocolCapabilitiesCache()
   clearRuntimeMetricsCache()
 }
 

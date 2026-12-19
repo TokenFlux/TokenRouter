@@ -52,6 +52,7 @@ const mocks = vi.hoisted(() => ({
     reset: vi.fn(),
   },
   getSetupStatus: vi.fn(),
+  resetProtocolCapabilitiesCache: vi.fn(),
 }))
 
 vi.mock('vue-router', () => ({
@@ -75,6 +76,11 @@ vi.mock('@/stores/plugins', () => ({ usePluginsStore: () => ({ plugins: [] }) })
 
 vi.mock('@/api/setup', () => ({
   getSetupStatus: (...args: unknown[]) => mocks.getSetupStatus(...args),
+}))
+
+vi.mock('@/api/admin/protocolCapabilities', () => ({
+  resetProtocolCapabilitiesCache: (...args: unknown[]) =>
+    mocks.resetProtocolCapabilitiesCache(...args),
 }))
 
 vi.mock('@/router/title', () => ({
@@ -178,6 +184,7 @@ describe('App announcement popup visibility', () => {
     expect(mocks.adminSettingsStore.reset).toHaveBeenCalledTimes(1)
     expect(mocks.paymentStore.reset).toHaveBeenCalledTimes(1)
     expect(mocks.appStore.resetVersionState).toHaveBeenCalledTimes(1)
+    expect(mocks.resetProtocolCapabilitiesCache).toHaveBeenCalledTimes(1)
 
     vi.advanceTimersByTime(3500)
     expect(mocks.announcementStore.fetchAnnouncements).not.toHaveBeenCalled()
@@ -198,6 +205,7 @@ describe('App announcement popup visibility', () => {
     expect(mocks.subscriptionStore.clear).toHaveBeenCalledTimes(1)
     expect(mocks.announcementStore.reset).toHaveBeenCalledTimes(1)
     expect(mocks.appStore.resetVersionState).toHaveBeenCalledTimes(1)
+    expect(mocks.resetProtocolCapabilitiesCache).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 })

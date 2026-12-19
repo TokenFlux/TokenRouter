@@ -31,6 +31,7 @@ const state = vi.hoisted(() => ({
   collapsed: false, // Sidebar width fixture switch.
   scrollTop: 0, // Remembered navigation scroll offset.
   settings: {} as Record<string, boolean>, // Public navigation feature flags.
+  publicSettingsLoaded: true, // Whether public settings snapshot is loaded.
   closeMobile: vi.fn(), // Shared mobile-drawer close observation.
 }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
@@ -41,6 +42,10 @@ vi.mock('@/stores', () => ({
     sidebarCollapsed: state.collapsed,
     mobileOpen: true,
     cachedPublicSettings: state.settings,
+    // publicSettingsLoaded reports whether the fixture public settings have finished loading.
+    get publicSettingsLoaded() {
+      return state.publicSettingsLoaded
+    },
     // sidebarScrollTop reads the remembered offset from the current navigation fixture.
     get sidebarScrollTop() {
       return state.scrollTop
@@ -67,6 +72,7 @@ beforeEach(() => {
   state.collapsed = false
   state.scrollTop = 0
   state.settings = {}
+  state.publicSettingsLoaded = true
   state.closeMobile.mockClear()
 })
 
@@ -291,6 +297,31 @@ describe('AppSidebar navigation', () => {
         .findAll('router-link-stub')
         .some((link) => link.attributes('to') === '/admin/risk-control'),
     ).toBe(enabled)
+  })
+
+  // Before public settings finish loading, resolveFeatureEnabled applies each flag's
+  // explicit default instead of reading unloaded snapshot values.
+  it('applies fail-open and fail-close defaults while public settings are unloaded', () => {
+    state.isAdmin = true
+    state.publicSettingsLoaded = false
+    state.settings = {
+      team_enabled: false,
+      creative_enabled: false,
+      usage_ranking_enabled: false,
+      payment_enabled: true,
+      affiliate_enabled: true,
+      risk_control_enabled: true,
+    }
+    const paths = mountSidebar()
+      .findAll('router-link-stub')
+      .map((link) => link.attributes('to'))
+    expect(paths).toContain('/team')
+    expect(paths).toContain('/creative')
+    expect(paths).toContain('/usage-ranking')
+    expect(paths).not.toContain('/purchase')
+    expect(paths).not.toContain('/orders')
+    expect(paths).not.toContain('/affiliate')
+    expect(paths).not.toContain('/admin/risk-control')
   })
 })
 

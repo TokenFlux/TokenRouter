@@ -6,11 +6,14 @@ import type { ProtocolID } from '@/api/protocols.types'
  * protocolCapabilities.ts loads the administrator protocol catalog and derives
  * provider protocol choices from its shared snapshot. The catalog describes
  * capability profiles independently of individual provider settings, so
- * consumers reuse one successful response for the lifetime of this module.
- * Loading and error refs let each consumer render the shared request state.
+ * consumers reuse one successful response until resetProtocolCapabilitiesCache
+ * clears it. Loading and error refs let each consumer render the shared request
+ * state.
  *
  * Concurrent loads share the pending promise, and settlement releases that
- * promise so a failed load can be retried. Exact authentication modes select one
+ * promise so a failed load can be retried. Resetting increments a generation
+ * counter so an in-flight request from an earlier session cannot repopulate
+ * state or clear a newer load. Exact authentication modes select one
  * matching profile after normalization. A wildcard mode intersects all matching
  * profiles, retaining only protocols usable across those modes and preserving
  * the first profile's order. Before a catalog is available, selectors return
@@ -72,7 +75,7 @@ export interface ProtocolCatalog {
 
 /**
  * protocolCatalog holds the last successful capability response shared by
- * administrator protocol selectors until this module is reloaded.
+ * administrator protocol selectors until reset or module reload.
  */
 export const protocolCatalog = shallowRef<ProtocolCatalog | null>(null)
 
@@ -90,20 +93,38 @@ export const protocolCatalogError = shallowRef(false)
 
 /**
  * pending shares the catalog fetch among concurrent callers and is released by
- * its finalizer after either result.
+ * its finalizer after either result. loadGeneration invalidates superseded
+ * requests after resetProtocolCapabilitiesCache runs.
  */
 let pending: Promise<ProtocolCatalog> | undefined
+let loadGeneration = 0
+
+/**
+ * resetProtocolCapabilitiesCache clears the cached catalog, status refs and any
+ * in-flight pending promise, invalidating older requests so logout or account
+ * switching cannot leave stale capability data or loading flags behind.
+ */
+export function resetProtocolCapabilitiesCache(): void {
+  loadGeneration += 1
+  pending = undefined
+  protocolCatalog.value = null
+  protocolCatalogError.value = false
+  protocolCatalogLoading.value = false
+}
+
 /**
  * loadProtocolCatalog returns the cached catalog or shares one pending fetch
  * across callers. Starting a fetch sets loading and clears the previous error;
  * success publishes its data, while failure marks the shared error state and
  * propagates rejection. The finalizer releases pending on either outcome so
- * later calls can retry a failure. The module retains successful data, and
- * callers observe the same catalog object rather than independent copies.
+ * later calls can retry a failure. The module retains successful data until
+ * resetProtocolCapabilitiesCache is called, and callers observe the same catalog
+ * object rather than independent copies.
  */
 export function loadProtocolCatalog(): Promise<ProtocolCatalog> {
   if (protocolCatalog.value) return Promise.resolve(protocolCatalog.value)
   if (!pending) {
+    const generation = ++loadGeneration
     protocolCatalogLoading.value = true
     protocolCatalogError.value = false
     /**
@@ -113,20 +134,26 @@ export function loadProtocolCatalog(): Promise<ProtocolCatalog> {
     pending = apiClient
       .get<ProtocolCatalog>('/admin/protocol-capabilities')
       .then(({ data }) => {
-        protocolCatalog.value = data
+        if (generation === loadGeneration) {
+          protocolCatalog.value = data
+        }
         return data
       })
       .catch((error: unknown) => {
-        protocolCatalogError.value = true
+        if (generation === loadGeneration) {
+          protocolCatalogError.value = true
+        }
         throw error
       })
       .finally(() => {
         /**
-         * Release the settled request on success or failure so an unsuccessful
-         * catalog load can be attempted again by a later caller.
+         * Release the settled request only when this load still owns the slot
+         * so a superseded request cannot clear a newer load's pending state.
          */
-        pending = undefined
-        protocolCatalogLoading.value = false
+        if (generation === loadGeneration) {
+          pending = undefined
+          protocolCatalogLoading.value = false
+        }
       })
   }
   return pending

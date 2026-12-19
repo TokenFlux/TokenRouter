@@ -5,6 +5,7 @@ import {
   protocolCatalog,
   protocolCatalogError,
   protocolCatalogLoading,
+  resetProtocolCapabilitiesCache,
 } from '../protocolCapabilities'
 import fixture from '@/__tests__/fixtures/protocol-catalog.json'
 
@@ -20,9 +21,7 @@ import fixture from '@/__tests__/fixtures/protocol-catalog.json'
  * bypass the request sharing and failure recovery exercised by each case.
  */
 beforeEach(() => {
-  protocolCatalog.value = null
-  protocolCatalogError.value = false
-  protocolCatalogLoading.value = false
+  resetProtocolCapabilitiesCache()
 })
 afterEach(() => vi.restoreAllMocks())
 
@@ -79,5 +78,66 @@ describe('协议目录加载', () => {
     await retry
     expect(protocolCatalog.value).toEqual(fixture)
     expect(request).toHaveBeenCalledTimes(2)
+  })
+
+  /**
+   * Resetting while a fetch is still in flight clears refs and drops the shared
+   * pending promise so a later session fetches fresh data and the stale request
+   * cannot overwrite the reset or newer state when it settles.
+   */
+  it('重置会清除在途请求并忽略过期响应', async () => {
+    let resolveFirst!: (value: { data: typeof fixture }) => void
+    let rejectFirst!: (error: unknown) => void
+    let resolveSecond!: (value: { data: typeof fixture }) => void
+    const request = vi
+      .spyOn(apiClient, 'get')
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectFirst = reject
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecond = resolve
+          }),
+      )
+
+    const staleSuccess = loadProtocolCatalog()
+    expect(protocolCatalogLoading.value).toBe(true)
+    resetProtocolCapabilitiesCache()
+    expect(protocolCatalogLoading.value).toBe(false)
+    expect(protocolCatalogError.value).toBe(false)
+    expect(protocolCatalog.value).toBeNull()
+
+    resolveFirst({ data: structuredClone(fixture) })
+    await staleSuccess
+    expect(protocolCatalog.value).toBeNull()
+    expect(protocolCatalogLoading.value).toBe(false)
+
+    const staleFailure = loadProtocolCatalog()
+    resetProtocolCapabilitiesCache()
+    const fresh = loadProtocolCatalog()
+    expect(fresh).not.toBe(staleFailure)
+    expect(request).toHaveBeenCalledTimes(3)
+    expect(protocolCatalogLoading.value).toBe(true)
+
+    rejectFirst(new Error('stale'))
+    await expect(staleFailure).rejects.toThrow('stale')
+    expect(protocolCatalogError.value).toBe(false)
+    expect(protocolCatalogLoading.value).toBe(true)
+
+    resolveSecond({ data: structuredClone(fixture) })
+    await fresh
+    expect(protocolCatalog.value).toEqual(fixture)
+    expect(protocolCatalogError.value).toBe(false)
+    expect(protocolCatalogLoading.value).toBe(false)
   })
 })

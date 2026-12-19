@@ -2,6 +2,7 @@ import axios, { AxiosInstance, AxiosError, InternalAxiosRequestConfig, AxiosResp
 import type { ApiResponse } from '@/api/common.types'
 import { getLocale } from '@/i18n'
 import { responseErrorMessage, localizedErrorMessage } from '@/i18n/errors'
+import { getBrowserTimezone } from '@/utils/timezone'
 import {
   ADMIN_UI_REQUEST_HEADER,
   USER_UI_REQUEST_HEADER,
@@ -108,23 +109,6 @@ export const apiClient: AxiosInstance = axios.create({
 })
 
 /**
- * getUserTimezone returns the browser's IANA timezone for GET query parameters.
- * If Intl timezone lookup throws, it returns UTC so request construction can
- * continue with a defined timezone value.
- */
-const getUserTimezone = (): string => {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone
-  } catch {
-    /**
-     * When Intl cannot resolve a timezone, UTC keeps GET date-range defaults
-     * defined and lets request construction continue.
-     */
-    return 'UTC'
-  }
-}
-
-/**
  * Read browser session and locale at dispatch time so replayed requests receive
  * the credentials and language currently selected.
  */
@@ -146,7 +130,7 @@ apiClient.interceptors.request.use(
       if (!config.params) {
         config.params = {}
       }
-      config.params.timezone ??= getUserTimezone()
+      config.params.timezone ??= getBrowserTimezone()
     }
 
     if (config.headers) {
