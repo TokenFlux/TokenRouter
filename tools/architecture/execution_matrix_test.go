@@ -12,16 +12,21 @@ import (
 	"testing"
 )
 
-// TestExecutionEvidence checks real declarations across unit and integration
+// execution_matrix_test.go checks real declarations across unit and integration
 // build sets. Route coverage is lost when an owning test is renamed or removed,
 // even if a snapshot still contains a plausible-looking test name.
+
 func TestExecutionEvidence(t *testing.T) {
 	root := filepath.Join("..", "..", "backend", "internal")
 	matrix, err := os.Open(filepath.Join(root, "app", "testdata", "golden", "execution_matrix.tsv"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer matrix.Close()
+	defer func() {
+		if err := matrix.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	required := map[string]string{}
 	aux := map[string]string{
 		"/messages/count_tokens":                "TestCountTokensAttemptBoundaries",

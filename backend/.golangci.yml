@@ -1,6 +1,6 @@
 version: "2"
 
-# 架构依赖由 make test-architecture 单独检查。
+# make lint-go runs tools/architecture before golangci-lint.
 
 linters:
   default: none

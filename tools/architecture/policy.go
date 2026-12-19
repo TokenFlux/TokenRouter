@@ -2,60 +2,54 @@ package architecture
 
 import (
 	"path"
-	"regexp"
 	"slices"
 	"strings"
-
-	"github.com/arch-go/arch-go/v2/api/configuration"
 )
 
-// policy.go builds import constraints from source-file ownership and adapter roles.
-// Registered modules receive only their declared collaborations, while technical
-// libraries follow the owning role and narrow exceptions remain file-specific.
-// Multiple rules apply together, so a permissive module relationship cannot
-// override an adapter boundary or a retired-package prohibition. Test files can
-// receive additional fixture dependencies without granting them to production code.
-//
-// The plugin SDK is a separate module under the same repository import prefix.
-// Its manifest, index, and generated protocol contracts can cross into core
-// logic, but process helpers, package filesystem code, and testing fixtures stay
-// outside production core imports. These explicit restrictions preserve that
-// boundary even though arch-go classifies the shared prefix as internal.
+// policy.go checks each source role against the imported package, before applying narrow grants.
 
-const modulePath = "github.com/TokenFlux/TokenRouter"
+const (
+	modulePath = "github.com/TokenFlux/TokenRouter"
 
-// Tests 只保存测试相对生产增加的依赖，避免重复维护两份相同清单。
+	retired = `internal/service/... internal/repository/... internal/handler/... internal/domain/... internal/model/...
+internal/platform/... internal/routes/... internal/app/legacybridge/... internal/gateway/forward/... internal/gateway/text/...
+internal/gateway/media/... internal/gateway/provider/openaiforward/... internal/gateway/provider/messageforward/...
+internal/gateway/provider/googleforward/... internal/gateway/provider/grokforward/... internal/gateway/provider/imageforward/...`
+)
+
+// Tests adds imports to Production without granting them to ordinary files.
 type dependencySet struct {
 	Production string
 	Tests      string
 }
 
-type filePermission struct {
-	Scope   string
-	Imports string
-	Files   string
-}
-
 type location struct {
-	dir      string
-	module   string
-	role     string
-	leaf     string
-	platform string
-	test     bool
+	file        string
+	dir         string
+	module      string
+	role        string
+	leaf        string
+	platform    string
+	test        bool
+	integration bool
 }
 
-type (
-	dependencyRule = configuration.DependenciesRule
-	dependencies   = configuration.Dependencies
-)
+func (d dependencySet) allows(target string, test bool) bool {
+	return matches(d.Production, target) || test && matches(d.Tests, target)
+}
 
-func (d dependencySet) paths(test bool) []string {
-	values := strings.Fields(d.Production)
-	if test {
-		values = append(values, strings.Fields(d.Tests)...)
+// A trailing slash selects descendants only. A trailing /... also selects the package itself.
+func matches(patterns, target string) bool {
+	for pattern := range strings.FieldsSeq(patterns) {
+		if root, tree := strings.CutSuffix(pattern, "/..."); tree {
+			if within(target, root) {
+				return true
+			}
+		} else if pattern == target || strings.HasSuffix(pattern, "/") && strings.HasPrefix(target, pattern) {
+			return true
+		}
 	}
-	return values
+	return false
 }
 
 func within(value, directory string) bool {
@@ -63,34 +57,65 @@ func within(value, directory string) bool {
 }
 
 func nearest(directory string, table map[string]dependencySet) string {
-	best := ""
-	for candidate := range table {
-		if within(directory, candidate) && len(candidate) > len(best) {
-			best = candidate
+	for dir := directory; dir != "." && dir != "/"; dir = path.Dir(dir) {
+		if _, ok := table[dir]; ok {
+			return dir
 		}
 	}
-	return best
+	return ""
 }
 
-// locate classifies a repository-relative Go filename into its owning module,
-// nearest leaf or platform entry, test flag, and architectural role. Unregistered
-// top-level modules and unregistered internal/upstream subdirectories keep an
-// empty role so rulesFor restricts them to the minimal closed standard-library set.
-//
-// Fixture directories match before pure directories and leaf entries so testkit
-// packages under pure modules such as internal/protocol/testkit receive fixture
-// standard-library access while retaining their leafDependencies internal-import boundary.
+func isBusiness(module string) bool {
+	name, ok := strings.CutPrefix(module, "internal/")
+	return ok && listed(businessModules, name)
+}
+
+func fixturePackage(dir string) bool {
+	parts := strings.Split(dir, "/")
+	return within(dir, "tests/integration") || within(dir, "internal/testutil") ||
+		len(parts) > 2 && parts[0] == "internal" && parts[2] == "testkit" ||
+		within(dir, "internal/gateway/httpapi/testkit") || within(dir, "internal/gateway/session/testkit") || within(dir, "internal/upstream/grok/testkit")
+}
+
+// Classify sources and targets by the same adapter roots. A nested
+// implementation such as gateway/ws/httpapi must be isolated in both directions.
+func adapterRole(dir string) string {
+	switch {
+	case within(dir, "internal/upstream/anthropic/rediscache"):
+		return "redis"
+	case within(dir, "internal/gateway/ws/httpapi"), within(dir, "internal/server"), within(dir, "internal/web"):
+		return "http"
+	case within(dir, "internal/config"), within(dir, "internal/notification/smtp"), within(dir, "internal/site/filesystem"):
+		return "provider"
+	}
+	parts := strings.SplitN(dir, "/", 4)
+	if len(parts) < 3 || parts[0] != "internal" || !listed(businessModules, parts[1]) {
+		return ""
+	}
+	switch parts[2] {
+	case "postgres", "provider":
+		return parts[2]
+	case "rediscache":
+		return "redis"
+	case "httpapi":
+		return "http"
+	}
+	return ""
+}
+
+// Match registered fixtures before pure packages: protocol/testkit needs
+// fixture libraries but must still obey its leaf's internal dependencies.
 func locate(filename string) location {
 	dir := path.Dir(filename)
 	parts := strings.Split(dir, "/")
-	l := location{dir: dir, module: parts[0], test: strings.HasSuffix(filename, "_test.go")}
+	l := location{file: filename, dir: dir, module: parts[0], test: strings.HasSuffix(filename, "_test.go")}
 	if parts[0] == "internal" && len(parts) > 1 {
 		l.module = strings.Join(parts[:2], "/")
 	}
 	l.leaf = nearest(dir, leafDependencies)
 	l.platform = nearest(dir, platformDependencies)
-	_, registered := moduleDependencies[l.module]
-	if !registered && l.module != "internal/app" && l.module != "cmd" && l.module != "tests" {
+	_, registered := technicalDependencies[l.module]
+	if !registered && !isBusiness(l.module) && l.module != "internal/app" && l.module != "cmd" && l.module != "tests" {
 		return l
 	}
 	if l.module == "internal/upstream" && dir != l.module && l.platform == "" && l.leaf == "" &&
@@ -98,9 +123,7 @@ func locate(filename string) location {
 		return l
 	}
 	switch {
-	case within(dir, "tests/integration"), within(dir, "internal/testutil"),
-		len(parts) > 2 && parts[2] == "testkit",
-		within(dir, "internal/gateway/httpapi/testkit"), within(dir, "internal/gateway/session/testkit"), within(dir, "internal/upstream/grok/testkit"):
+	case fixturePackage(dir):
 		l.role = "fixture"
 	case within(dir, "internal/pkg"), within(dir, "internal/protocol"),
 		strings.HasPrefix(dir, "internal/") && (slices.Contains(parts, "dto") || slices.Contains(parts, "contract")),
@@ -112,321 +135,201 @@ func locate(filename string) location {
 		l.role = "schema"
 	case l.module == "internal/infra":
 		l.role = "infra"
-	case len(parts) > 2 && parts[2] == "postgres":
-		l.role = "postgres"
-	case len(parts) > 2 && parts[2] == "rediscache", within(dir, "internal/upstream/anthropic/rediscache"):
-		l.role = "redis"
-	case within(dir, "internal/gateway/ws/httpapi"), len(parts) > 2 && parts[2] == "httpapi", l.module == "internal/server", l.module == "internal/web":
-		l.role = "http"
-	case len(parts) > 2 && parts[2] == "provider", l.module == "internal/config",
-		within(dir, "internal/notification/smtp"), within(dir, "internal/site/filesystem"):
-		l.role = "provider"
-	case l.module == "internal/upstream":
-		l.role = "upstream"
-	case parts[0] == "internal":
-		l.role = "core"
+	default:
+		l.role = adapterRole(dir)
+		if l.role == "" && parts[0] == "internal" {
+			l.role = "core"
+			if l.module == "internal/upstream" {
+				l.role = "upstream"
+			}
+		}
 	}
 	return l
 }
 
-// 使用带锚点且不含星号的正则，避免 arch-go 再次解释 glob 或把包名当作前缀。
-func expression(value string) string {
-	if strings.HasSuffix(value, "/...") {
-		return "^" + regexp.QuoteMeta(strings.TrimSuffix(value, "/...")) + "(/.+)?$"
-	}
-	if strings.HasSuffix(value, "/") {
-		return "^" + regexp.QuoteMeta(value) + ".+$"
-	}
-	return "^" + regexp.QuoteMeta(value) + "$"
-}
-
-func projectExpression(value string) string {
-	return expression(modulePath + "/" + value)
-}
-
-func expressions(values []string, project bool) []string {
-	result := make([]string, 0, len(values))
-	for _, value := range values {
-		if project {
-			result = append(result, projectExpression(value))
-		} else {
-			result = append(result, expression(value))
-		}
-	}
-	slices.Sort(result)
-	return slices.Compact(result)
-}
-
-// arch-go 将空许可视为不限范围，因此没有许可时必须明确使用不可能匹配的表达式。
-func closed(values []string) []string {
-	if len(values) == 0 {
-		return []string{"a^"}
-	}
-	return values
-}
-
-func allowProject(values []string) *dependencyRule {
-	return &dependencyRule{ShouldOnlyDependsOn: &dependencies{Internal: closed(expressions(values, true))}}
-}
-
-func denyProject(values []string) *dependencyRule {
-	return &dependencyRule{ShouldNotDependsOn: &dependencies{Internal: expressions(values, true)}}
-}
-
-// allowsGJSON reports whether location l may import github.com/tidwall/gjson,
-// confining raw byte-path JSON queries to wire modules and reviewed adapter directories.
-func allowsGJSON(l location) bool {
-	if l.module == "internal/gateway" || l.module == "internal/protocol" || l.module == "internal/upstream" {
-		return true
-	}
-	if l.test && l.module == "internal/app" {
-		return true
-	}
-	switch l.dir {
-	case "internal/infra/telemetry/timing", "internal/infra/httpclient",
-		"internal/moderation",
-		"internal/provider/provider", "internal/provider/httpapi",
-		"internal/routing/httpapi", "internal/server/middleware":
-		return true
-	default:
-		return false
-	}
-}
-
-// allowsSJSON reports whether location l may import github.com/tidwall/sjson
-// for byte-level JSON mutation in gateway, protocol, and upstream packages.
-func allowsSJSON(l location) bool {
-	return l.module == "internal/gateway" || l.module == "internal/protocol" || l.module == "internal/upstream"
-}
-
-// allowsReqV3 reports whether location l may import github.com/imroc/req/v3 for the
-// shared browser-impersonation pool or Cloudflare-protected upstream endpoints.
-func allowsReqV3(l location) bool {
-	if l.test && l.dir == "internal/provider/provider" {
-		return true
-	}
-	switch l.dir {
-	case "internal/app", "internal/infra/httpclient", "internal/upstream/openai", "internal/upstream/anthropic":
-		return true
-	default:
-		return false
-	}
-}
-
-// rulesFor combines module, role, leaf, platform, and global import restrictions.
-// An unregistered source receives a closed dependency set, while registered
-// sources receive only the libraries and collaborations declared for their owner.
-//
-// Rules remain conjunctive: allowing one module dependency cannot bypass a
-// storage boundary, a retired namespace, or a core implementation prohibition.
-// Standard-library restrictions separately include permitted golang.org/x imports
-// because arch-go classifies them as standard. Exact file exceptions are applied
-// only at their declared boundary and do not authorize neighboring source files.
 // @project-doc docs/operations/development_workflow.md#backend_dependency_rules
-func rulesFor(filename, standardLibrary string) []*dependencyRule {
-	l := locate(filename)
+func (l location) reject(imported string, standard bool) string {
 	if l.role == "" {
-		return []*dependencyRule{{ShouldOnlyDependsOn: &dependencies{
-			Internal: closed(nil), External: closed(nil),
-			Standard: expressions(strings.Fields("bytes context errors fmt strings testing"), false),
-		}}}
+		if matches("bytes context errors fmt strings testing", imported) {
+			return ""
+		}
+		return "未登记的模块或平台仅允许基础标准库"
 	}
+	if target, ok := strings.CutPrefix(imported, modulePath+"/"); ok {
+		return l.projectImport(target)
+	}
+	if imported == modulePath {
+		return l.projectImport("")
+	}
+	if !within(imported, "internal") && !within(imported, "ent") && l.exception(imported) {
+		return ""
+	}
+	if standard {
+		return l.standardImport(imported)
+	}
+	if l.allowsLibrary(imported) {
+		return ""
+	}
+	return "该第三方库未对 " + l.role + " 角色开放"
+}
 
-	// arch-go classifies golang.org/x as standard, so add only declared libraries instead of permitting every package under that namespace.
-	standard := []string{standardLibrary}
-	var external []string
-	for _, library := range roleLibraries[l.role].paths(l.test) {
-		if (library == "github.com/tidwall/gjson" && !allowsGJSON(l)) ||
-			(library == "github.com/tidwall/sjson" && !allowsSJSON(l)) ||
-			(library == "github.com/imroc/req/v3" && !allowsReqV3(l)) {
-			continue
-		}
-		if strings.HasPrefix(library, "golang.org/x") || library == "C" {
-			standard = append(standard, expression(library))
-		} else {
-			external = append(external, expression(library))
+// Exceptions have no wildcard syntax: a grant never covers a child import.
+func listed(names, target string) bool {
+	for name := range strings.FieldsSeq(names) {
+		if target == name {
+			return true
 		}
 	}
-	rules := []*dependencyRule{{ShouldOnlyDependsOn: &dependencies{
-		Internal: []string{"^" + regexp.QuoteMeta(modulePath) + "(/|$)"},
-		External: closed(external), Standard: standard,
-	}}}
-	if values, ok := moduleDependencies[l.module]; ok {
-		rules = append(rules, allowProject(values.paths(l.test)))
-	}
-	if l.leaf != "" {
-		rules = append(rules, allowProject(leafDependencies[l.leaf].paths(l.test)))
-	}
-	if l.platform != "" {
-		rules = append(rules, allowProject(platformDependencies[l.platform].paths(l.test)))
-	} else if l.module == "internal/upstream" {
-		var platforms []string
-		for platform := range platformDependencies {
-			platforms = append(platforms, platform+"/...")
-		}
-		rules = append(rules, denyProject(platforms))
-	}
+	return false
+}
 
-	retired := strings.Fields("internal/service internal/repository internal/handler internal/domain internal/model internal/platform internal/routes internal/app/legacybridge internal/gateway/forward internal/gateway/text internal/gateway/media internal/gateway/provider/openaiforward internal/gateway/provider/messageforward internal/gateway/provider/googleforward internal/gateway/provider/grokforward internal/gateway/provider/imageforward")
-	for i := range retired {
-		retired[i] += "/..."
-	}
-	rules = append(rules, denyProject(retired))
-	// Protocol adapters can consume the common provider services but must
-	// return to the caller to dispatch a different target.
-	if !l.test && within(l.dir, "internal/gateway/provider") {
-		const root = "internal/gateway/provider/"
-		var other []string
-		adapter := false
-		for _, name := range []string{"messages", "responses", "chat", "generatecontent", "images"} {
-			if within(l.dir, root+name) {
-				adapter = true
-			} else {
-				other = append(other, root+name+"/...")
-			}
+func (l location) exception(target string) bool {
+	return listed(filePermissions[l.file], target) ||
+		l.test && (listed(testImports[l.dir], target) || l.integration && listed(integrationImports[l.dir], target))
+}
+
+func (l location) allowsLibrary(target string) bool {
+	switch target {
+	case "github.com/tidwall/gjson", "github.com/tidwall/sjson":
+		if target == "github.com/tidwall/gjson" && l.test && l.module == "internal/app" {
+			return true
 		}
-		if adapter {
-			rules = append(rules, denyProject(other))
-		}
+		wire := listed("internal/gateway internal/protocol internal/upstream", l.module)
+		return wire && listed("core pure http provider upstream", l.role)
+	case "github.com/testcontainers/testcontainers-go", "github.com/testcontainers/testcontainers-go/wait":
+		return l.dir == "internal/testutil/rediscontainer"
 	}
-	if strings.HasPrefix(filename, "internal/") && l.module != "internal/app" && filename != "internal/setup/setup.go" {
-		rules = append(rules, denyProject([]string{"internal/app/..."}))
-	}
+	return roleLibraries[l.role].allows(target, l.test)
+}
+
+func (l location) standardImport(target string) string {
 	if l.role == "pure" {
-		allowed := strings.Fields(pureStandard)
-		allowed = append(allowed, strings.Fields(pureFileStandard[filename])...)
-		if within(l.dir, "internal/pkg/ipmatch") || within(l.dir, "internal/egress/urlpolicy") {
-			allowed = append(allowed, "net")
+		if matches(pureStandard, target) || target == "net" && (within(l.dir, "internal/pkg/ipmatch") || within(l.dir, "internal/egress/urlpolicy")) {
+			return ""
 		}
-		rules = append(rules, &dependencyRule{ShouldOnlyDependsOn: &dependencies{Standard: expressions(allowed, false)}})
+		return "纯计算包仅可使用指定标准库，文件与网络访问应留在适配层"
 	}
+	if !l.test && strings.HasPrefix(l.file, "internal/") && (target == "log" || within(target, "log/syslog")) {
+		return "生产日志请使用 log/slog 或共享日志实现"
+	}
+	if within(target, "database/sql") && (l.role == "core" || l.role == "redis" || l.role == "http") {
+		return "SQL 访问应留在 PostgreSQL 适配层"
+	}
+	if l.role == "core" && (within(target, "net/rpc") || !l.test && within(target, "net/http")) {
+		return "核心用例应通过接口使用网络能力"
+	}
+	if !l.test && (l.module == "internal/backup" && l.role == "core" || within(l.dir, "internal/ops/maintenance")) && matches("os/... net/http/... database/sql/...", target) {
+		return "维护用例的 I/O 应放在适配层"
+	}
+	return ""
+}
 
-	var blocked []string
+func protocolAdapter(dir string) string {
+	rest, ok := strings.CutPrefix(dir, "internal/gateway/provider/")
+	if !ok {
+		return ""
+	}
+	name, _, _ := strings.Cut(rest, "/")
+	switch name {
+	case "messages", "responses", "chat", "generatecontent", "images":
+		return name
+	}
+	return ""
+}
+
+func (l location) projectImport(target string) string {
+	if matches(retired, target) {
+		return "已移除的包不能重新引入"
+	}
+	if within(target, "internal/app") && strings.HasPrefix(l.file, "internal/") && l.module != "internal/app" {
+		if l.module == "internal/setup" && target == "internal/app/bootstrap" && l.exception(target) {
+			return ""
+		}
+		return "业务代码不能反向依赖应用装配层"
+	}
+	if !l.test && l.role != "fixture" {
+		if from, to := protocolAdapter(l.dir), protocolAdapter(target); from != "" && to != "" && from != to {
+			return "目标协议适配器之间不能相互调用"
+		}
+		if within(target, "tests/integration") || within(target, "internal/testutil") || slices.Contains(strings.Split(target, "/"), "testkit") {
+			return "生产代码不能导入测试夹具"
+		}
+	}
+	if reason := l.adapterBoundary(target); reason != "" {
+		return reason
+	}
+	if matches("internal/testutil/rediscontainer internal/testutil/postgrescontainer", target) && l.test && !l.integration {
+		return "容器夹具要求 integration 构建约束"
+	}
+	if l.module == "internal/upstream" {
+		if platform := nearest(target, platformDependencies); platform != "" && platform != l.platform {
+			return "上游平台不能依赖其他平台的实现"
+		}
+	}
+	if l.exception(target) {
+		return ""
+	}
+	switch {
+	case l.leaf != "":
+		if !leafDependencies[l.leaf].allows(target, l.test) {
+			return "超出 " + l.leaf + " 的专用依赖范围"
+		}
+	case l.platform != "":
+		if !platformDependencies[l.platform].allows(target, l.test) {
+			return "超出 " + l.platform + " 的平台边界"
+		}
+	case l.role == "pure":
+		return "尚未登记纯包的内部依赖"
+	case isBusiness(l.module):
+		if !l.businessImport(target) {
+			if l.role == "core" && isBusiness(target) {
+				return "业务核心依赖未登记，请核对 business.go 中的依赖方向"
+			}
+			return "未声明 " + l.dir + " 到该包的依赖"
+		}
+	case l.module == "internal/app", l.module == "cmd", l.module == "tests":
+		// The composition root and cross-module scenarios assemble all modules.
+	default:
+		if !technicalDependencies[l.module].allows(target, l.test) {
+			return "未声明 " + l.module + " 到该包的依赖"
+		}
+	}
+	return ""
+}
+
+func (l location) adapterBoundary(target string) string {
+	adapter := adapterRole(target)
+	pg := adapter == "postgres" || within(target, "ent") || within(target, "internal/infra/postgres")
+	redis := adapter == "redis" || within(target, "internal/infra/redis")
 	switch l.role {
 	case "core":
-		blocked = []string{"database/sql", "net/rpc"}
-		if !l.test {
-			if l.module == "internal/plugin" {
-				rules = append(rules, denyProject([]string{
-					"plugin-sdk/go/sdk/...", "plugin-sdk/go/pkgfmt/...",
-					"plugin-sdk/go/plugintest/...", "plugin-sdk/go/internal/...",
-				}))
+		if l.test {
+			if within(target, l.module) && adapter != "" && !l.exception(target) {
+				return "核心测试使用具体适配器需按测试包授权"
 			}
-			blocked = append(blocked, "net/http")
-			// Core modules may consume stable settings projections while HTTP implementations remain forbidden, preventing transport concerns from entering use cases.
-			forbidden := implementationPaths("httpapi", "postgres", "rediscache", "provider", "testkit")
-			forbidden = append(forbidden, "ent/...", "internal/app/...", "internal/config/...", "internal/infra/postgres/...", "internal/infra/redis/...", "internal/infra/httpclient/...")
-			for platform := range platformDependencies {
-				forbidden = append(forbidden, platform+"/...")
-			}
-			forbidden = append(forbidden, "internal/notification/smtp/...", "internal/site/filesystem/...", "internal/testutil/...", "internal/web/...")
-			forbidden = append(forbidden, serverImplementations()...)
-			rules = append(rules, denyProject(forbidden))
+			return ""
+		}
+		if l.module == "internal/plugin" && matches("plugin-sdk/go/sdk/... plugin-sdk/go/pkgfmt/... plugin-sdk/go/plugintest/... plugin-sdk/go/internal/...", target) {
+			return "插件核心只能使用 SDK 契约"
+		}
+		if target == "internal/server/runtimeconfig" {
+			return ""
+		}
+		if adapter != "" || pg || redis || within(target, "internal/infra/httpclient") || nearest(target, platformDependencies) != "" {
+			return "核心应依赖业务契约，具体实现由 app 注入"
 		}
 	case "http":
-		blocked = []string{"database/sql"}
-		if !l.test {
-			rules = append(rules, denyProject(append(implementationPaths("postgres", "rediscache"), "ent/...")))
+		if !l.test && (pg || redis) {
+			return "HTTP 层应通过业务用例访问存储"
 		}
 	case "redis":
-		blocked = []string{"database/sql"}
-		rules = append(rules, denyProject(append(implementationPaths("postgres"), "ent/...", "internal/infra/postgres/...")))
+		if pg {
+			return "Redis 适配层不能访问 PostgreSQL"
+		}
 	case "postgres":
-		rules = append(rules, denyProject(append(implementationPaths("rediscache"), "internal/infra/redis/...")))
-	}
-	if !l.test && (l.module == "internal/backup" && l.role == "core" || within(l.dir, "internal/ops/maintenance")) {
-		blocked = append(blocked, "os", "os/exec", "net/http", "database/sql")
-	}
-	if len(blocked) > 0 {
-		var patterns []string
-		for _, imp := range blocked {
-			if !slices.Contains(strings.Fields(ioFileExceptions[filename]), imp) {
-				patterns = append(patterns, expression(imp))
-			}
-			patterns = append(patterns, expression(imp+"/"))
-		}
-		rules = append(rules, &dependencyRule{ShouldNotDependsOn: &dependencies{Standard: patterns}})
-	}
-	if !l.test && strings.HasPrefix(filename, "internal/") && filename != "internal/infra/telemetry/logging/logger.go" {
-		// Exclude standard log separately from blocked prefixes so internal production packages retain access to log/slog structured logging.
-		rules = append(rules, &dependencyRule{ShouldNotDependsOn: &dependencies{
-			Standard: []string{expression("log"), expression("log/syslog"), expression("log/syslog/")},
-		}})
-	}
-	return rules
-}
-
-// server 的运行策略缓存是稳定投影；其余已声明入口和 HTTP 辅助实现不能被核心引用。
-func serverImplementations() []string {
-	result := []string{"internal/server"}
-	for _, table := range []map[string]dependencySet{moduleDependencies, leafDependencies} {
-		for _, entry := range table {
-			for _, target := range entry.paths(true) {
-				if !strings.HasPrefix(target, "internal/server/") {
-					continue
-				}
-				parts := strings.Split(target, "/")
-				if len(parts) > 2 && parts[2] != "..." && parts[2] != "runtimeconfig" {
-					result = append(result, strings.Join(parts[:3], "/")+"/...")
-				}
-			}
+		if redis {
+			return "PostgreSQL 适配层不能访问 Redis"
 		}
 	}
-	return result
-}
-
-// 所有业务模块都采用同一组 Adapter 目录，尚未创建的目录也不能形成反向依赖空洞。
-func implementationPaths(kinds ...string) []string {
-	var result []string
-	for module := range moduleDependencies {
-		if !strings.HasPrefix(module, "internal/") || slices.Contains([]string{"internal/infra", "internal/pkg", "internal/protocol", "internal/upstream", "internal/testutil"}, module) {
-			continue
-		}
-		for _, kind := range kinds {
-			result = append(result, module+"/"+kind+"/...")
-		}
-	}
-	if slices.Contains(kinds, "rediscache") {
-		result = append(result, "internal/upstream/anthropic/rediscache/...")
-	}
-	return result
-}
-
-func importName(value string) string {
-	if strings.HasPrefix(value, "internal/") || value == "ent" || strings.HasPrefix(value, "ent/") {
-		return modulePath + "/" + value
-	}
-	return value
-}
-
-// 文件级授权只补充依赖表的限制，不会越过模块、角色或标准库检查。
-func checkFilePermission(filename, imported string) bool {
-	for _, permission := range filePermissions {
-		if !within(path.Dir(filename), permission.Scope) {
-			continue
-		}
-		excluded := false
-		for _, child := range strings.Fields(permissionSubscopes[permission.Scope]) {
-			excluded = excluded || within(path.Dir(filename), child)
-		}
-		if excluded {
-			continue
-		}
-		for _, target := range strings.Fields(permission.Imports) {
-			target = importName(target)
-			if imported == target && !slices.Contains(strings.Fields(permission.Files), strings.TrimPrefix(filename, permission.Scope+"/")) {
-				return false
-			}
-			if strings.HasPrefix(imported, target+"/") {
-				allowed := false
-				for _, child := range strings.Fields(permissionChildImports[permission.Scope]) {
-					allowed = allowed || imported == importName(child)
-				}
-				if !allowed {
-					return false
-				}
-			}
-		}
-	}
-	return true
+	return ""
 }

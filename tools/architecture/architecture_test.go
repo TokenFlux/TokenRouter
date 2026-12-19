@@ -1,20 +1,28 @@
 package architecture
 
 import (
-	"path/filepath"
+	"sync"
 	"testing"
 )
 
-// TestArchitecture 是开发与 CI 的架构入口，检查所有构建集合的手写 import。
+// architecture_test.go shares one immutable backend snapshot across the
+// dependency, role coverage and grant-consumer checks in this test run.
+
+var scanBackend = sync.OnceValues(func() ([]source, error) {
+	return scan("../../backend")
+})
+
+func backendSources(t *testing.T) []source {
+	t.Helper()
+	files, err := scanBackend()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
 func TestArchitecture(t *testing.T) {
-	root, err := filepath.Abs(filepath.Join("..", "..", "backend"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	sources, err := scan(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	sources := backendSources(t)
 	violations, err := check(sources)
 	if err != nil {
 		t.Fatal(err)

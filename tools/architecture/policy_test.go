@@ -33,6 +33,13 @@ func TestDependencyBoundaries(t *testing.T) {
 		{"internal/provider/new.go", modulePath + "/internal/provider/provider", false},
 		{"internal/provider/new.go", modulePath + "/internal/server/httpx", false},
 		{"internal/provider/httpapi/new.go", modulePath + "/internal/provider/postgres", false},
+		{"internal/billing/httpapi/nested/new.go", modulePath + "/internal/infra/postgres", false},
+		{"internal/creative/httpapi/new.go", modulePath + "/internal/infra/redis/taskqueue", false},
+		{"internal/creative/httpapi/new.go", "database/sql/driver", false},
+		{"internal/creative/httpapi/new.go", modulePath + "/ent", false},
+		{"internal/usage/httpapi/admin/usage_handler_test.go", "database/sql", true},
+		{"internal/creative/postgres/new.go", modulePath + "/internal/infra/postgres", true},
+		{"internal/creative/rediscache/new.go", modulePath + "/internal/infra/redis", true},
 		{"internal/provider/rediscache/new.go", modulePath + "/ent", false},
 		{"internal/provider/postgres/new.go", modulePath + "/internal/provider/rediscache", false},
 		{"internal/provider/postgres/new.go", "database/sql", true},
@@ -43,6 +50,7 @@ func TestDependencyBoundaries(t *testing.T) {
 		{"internal/plugin/runtime.go", modulePath + "/plugin-sdk/go/pluginpb/v1", true},
 		{"internal/plugin/catalog.go", modulePath + "/plugin-sdk/go/index", true},
 		{"internal/plugin/service.go", modulePath + "/plugin-sdk/go/sdk", false},
+		{"internal/plugin/service.go", modulePath + "/plugin-sdk/go/sdktest", false},
 		{"internal/plugin/service.go", modulePath + "/plugin-sdk/go/pkgfmt", false},
 		{"internal/plugin/service.go", "github.com/hashicorp/go-plugin", false},
 		{"internal/plugin/provider/process.go", "github.com/hashicorp/go-plugin", true},
@@ -64,9 +72,9 @@ func TestDependencyBoundaries(t *testing.T) {
 		{"internal/protocol/systemone/references_test.go", "math/rand/v2", true},
 		{"internal/protocol/systemone/references_test.go", "runtime", true},
 		{"internal/protocol/systemone/references.go", "math/rand/v2", false},
-		{"internal/protocol/systemone/new_test.go", "runtime", false},
+		{"internal/protocol/systemone/new_test.go", "runtime", true},
 		{"internal/server/middleware/api_key_model_scenario_test.go", modulePath + "/internal/protocol/systemone", true},
-		{"internal/server/middleware/new_test.go", modulePath + "/internal/protocol/systemone", false},
+		{"internal/server/middleware/new_test.go", modulePath + "/internal/protocol/systemone", true},
 		{"internal/server/httpx/new_test.go", modulePath + "/internal/protocol/systemone", false},
 		{"internal/server/middleware/api_key_model_scenario.go", modulePath + "/internal/protocol/systemone", false},
 		{"internal/protocol/openai/new.go", modulePath + "/internal/protocol/bridge", false},
@@ -406,26 +414,40 @@ func TestDependencyBoundaries(t *testing.T) {
 		{"internal/newmodule/new.go", modulePath + "/internal/provider", false},
 		{"internal/provider/new.go", modulePath + "-other/internal/billing", false},
 	}
-	var sources []source
-	for _, c := range cases {
-		sources = append(sources, source{Path: c.file, Imports: []importRef{{Path: c.imported, Line: 7}}})
-	}
-	violations, err := check(sources)
+	roots, err := standardRoots()
 	if err != nil {
 		t.Fatal(err)
 	}
-	denied := map[string]bool{}
-	for _, v := range violations {
-		if v.Line != 7 {
-			t.Errorf("诊断没有保留 import 行号：%+v", v)
-		}
-		denied[v.File+"|"+v.Import] = true
-	}
 	for _, c := range cases {
-		if denied[c.file+"|"+c.imported] == c.allowed {
-			t.Errorf("%s 导入 %s：预期允许=%v", c.file, c.imported, c.allowed)
+		root, _, _ := strings.Cut(c.imported, "/")
+		reason := locate(c.file).reject(c.imported, roots[root])
+		if (reason == "") != c.allowed {
+			t.Errorf("%s -> %s: want allow=%v, reason=%q", c.file, c.imported, c.allowed, reason)
 		}
 	}
+}
+
+// Probe every HTTP directory independently of the module's storage grants.
+func TestHTTPStorageIsolation(t *testing.T) {
+	files := backendSources(t)
+	seen := map[string]bool{}
+	for _, file := range files {
+		l := locate(file.Path)
+		if l.test || l.role != "http" || seen[l.dir] {
+			continue
+		}
+		seen[l.dir] = true
+		handler := locate(l.dir + "/example.go")
+		for _, store := range []string{"internal/infra/postgres", "internal/infra/redis"} {
+			if handler.projectImport(store) == "" {
+				t.Errorf("%s can import %s", handler.file, store)
+			}
+		}
+	}
+	if len(seen) == 0 {
+		t.Fatal("no HTTP directories found")
+	}
+	t.Logf("checked %d HTTP directories", len(seen))
 }
 
 func TestScanIncludesBuildVariants(t *testing.T) {
@@ -477,35 +499,16 @@ func TestScanFailsClosed(t *testing.T) {
 	}
 }
 
-// 保留例外需要真实消费者；删除或迁移文件后，陈旧许可应及时退出。
-func TestFilePermissionsHaveConsumers(t *testing.T) {
-	sources, err := scan(filepath.Join("..", "..", "backend"))
-	if err != nil {
+func TestScanRejectsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "regular.go")
+	if err := os.WriteFile(real, []byte("package fixture\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	imports := map[string]map[string]bool{}
-	for _, s := range sources {
-		imports[s.Path] = map[string]bool{}
-		for _, imp := range s.Imports {
-			imports[s.Path][imp.Path] = true
-		}
+	if err := os.Symlink(real, filepath.Join(dir, "link.go")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
 	}
-	for _, permission := range filePermissions {
-		for _, file := range strings.Fields(permission.Files) {
-			for _, target := range strings.Fields(permission.Imports) {
-				if !imports[permission.Scope+"/"+file][importName(target)] {
-					t.Errorf("文件权限缺少实际消费者：%s/%s -> %s", permission.Scope, file, target)
-				}
-			}
-		}
-	}
-	for _, permissions := range []map[string]string{pureFileStandard, ioFileExceptions} {
-		for file, targets := range permissions {
-			for _, target := range strings.Fields(targets) {
-				if !imports[file][target] {
-					t.Errorf("标准库例外缺少实际消费者：%s -> %s", file, target)
-				}
-			}
-		}
+	if _, err := scan(dir); err == nil {
+		t.Fatal("symlinked Go source was silently accepted")
 	}
 }

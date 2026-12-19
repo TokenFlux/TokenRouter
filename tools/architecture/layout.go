@@ -13,6 +13,13 @@ import (
 	"strings"
 )
 
+// layout.go checks package documentation, filenames and the build constraints shared with the import policy.
+
+var (
+	layoutTestSuffixes = []string{"_external_integration_test.go", "_integration_test.go", "_external_test.go", "_test.go"}
+	layoutDocFile      = regexp.MustCompile(`[a-z0-9_]+\.go`)
+)
+
 // layoutViolation 记录一条文件组织规则及其定位。
 type layoutViolation struct{ Rule, Path, Reason string }
 
@@ -22,11 +29,6 @@ type layoutFile struct {
 	tree       *ast.File
 	generated  bool
 }
-
-var (
-	layoutTestSuffixes = []string{"_external_integration_test.go", "_integration_test.go", "_external_test.go", "_test.go"}
-	layoutDocFile      = regexp.MustCompile(`[a-z0-9_]+\.go`)
-)
 
 // scanLayout 检查所有构建集合的文件名、标签和包说明。
 func scanLayout(root string) ([]layoutViolation, error) {
@@ -94,14 +96,11 @@ func scanLayout(root string) ([]layoutViolation, error) {
 				if err != nil {
 					return nil, fmt.Errorf("%s: %w", file.path, err)
 				}
-				eval := func(integration bool) bool {
-					return layoutConstraintPossible(expr, map[string]bool{"integration": integration})
-				}
 				if strings.HasSuffix(file.name, "_integration_test.go") {
-					if eval(false) || !eval(true) {
+					if !requiresIntegration(expr) {
 						add("test-tag", file.path, "集成测试需要 integration 构建约束")
 					}
-				} else if !eval(false) {
+				} else if !layoutConstraintPossible(expr, map[string]bool{"integration": false}) {
 					add("test-tag", file.path, "单元测试需要在 integration=false 时参与构建")
 				}
 				if strings.Contains(file.name, "_external_") && !strings.HasSuffix(file.tree.Name.Name, "_test") {
@@ -116,8 +115,8 @@ func scanLayout(root string) ([]layoutViolation, error) {
 			stem := strings.TrimSuffix(file.name, ".go")
 			if test {
 				for _, suffix := range layoutTestSuffixes {
-					if strings.HasSuffix(file.name, suffix) {
-						stem = strings.TrimSuffix(file.name, suffix)
+					if base, ok := strings.CutSuffix(file.name, suffix); ok {
+						stem = base
 						break
 					}
 				}
@@ -164,6 +163,12 @@ func scanLayout(root string) ([]layoutViolation, error) {
 		return a.Rule+"\t"+a.Path < b.Rule+"\t"+b.Path
 	})
 	return violations, nil
+}
+
+// An unsatisfiable constraint must not qualify a file for integration-only imports.
+func requiresIntegration(expr constraint.Expr) bool {
+	return !layoutConstraintPossible(expr, map[string]bool{"integration": false}) &&
+		layoutConstraintPossible(expr, map[string]bool{"integration": true})
 }
 
 // layoutConstraintPossible 固定 integration 后查找可满足的构建标签组合。

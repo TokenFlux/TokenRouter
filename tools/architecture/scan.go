@@ -13,17 +13,19 @@ import (
 	"golang.org/x/mod/module"
 )
 
+// scan.go collects imports and test constraints without filtering for the host platform.
+
 type importRef struct {
 	Path string
 	Line int
 }
 
 type source struct {
-	Path    string
-	Imports []importRef
+	Path        string
+	Imports     []importRef
+	Integration bool
 }
 
-// 不按当前 GOOS 或构建标签裁剪，保证 unit、integration、wireinject 和平台文件全部入选。
 func scan(root string) ([]source, error) {
 	var result []source
 	err := filepath.WalkDir(root, func(filename string, entry fs.DirEntry, walkErr error) error {
@@ -49,6 +51,13 @@ func scan(root string) ([]source, error) {
 			return err
 		}
 		item := source{Path: filepath.ToSlash(relative)}
+		if strings.HasSuffix(item.Path, "_test.go") {
+			expr, err := layoutBuildConstraint(file)
+			if err != nil {
+				return fmt.Errorf("%s: %w", item.Path, err)
+			}
+			item.Integration = requiresIntegration(expr)
+		}
 		for _, spec := range file.Imports {
 			name, err := strconv.Unquote(spec.Path.Value)
 			if err != nil {

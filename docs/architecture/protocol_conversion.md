@@ -334,6 +334,6 @@ Chat 嵌套音频可转为 Responses 内联 data URL（保留同源 PCM 格式�
 1. 在 `backend/internal/protocol/codec/<name>/` 创建纯包（去掉重复包名前缀），在 `wire.go` 定义不导出的私有线结构体并挂载 `json:",embed"` 未知成员映射，不复用外部共享报文结构体。
 2. 实现请求、非流式响应、流式编解码文件（仅作上游的协议只实现 `upstreamCodec` 所需方法），流解码器须通过 `ir.ValidateStream` 七条不变量，用量经 `wirejson` 校验后合并为不相交 `ir.Usage`。
 3. 在 `protocol/convert/registry.go` 的 `clientCodecs` 或 `upstreamCodecs` 显式表登记适配器，并在 `dialect.go` 补充默认方言能力。
-4. 在 `tools/architecture/catalog.go` 的 `leafDependencies` 登记新包依赖（`Production` 包含自身包路径），保持编解码器之间互不导入，并更新[后端模块地图](backend_modules.md#package_map)。
+4. 在 `tools/architecture/catalog.go` 的 `leafDependencies` 登记新包依赖（`Production` 含自身包路径），同步允许 `protocol/convert` 导入新编解码器。保持编解码器之间互不导入，并更新[后端模块地图](backend_modules.md#package_map)。
 5. 在 `protocol/testkit` 补充不依赖该编解码器的独立严格请求校验器、流语法校验器和客户端模拟器，在 `testdata/wire/<protocol>/` 补齐规范场景夹具。
 6. 按[协议转换测试与缺陷回归](../operations/development_workflow.md#protocol_conversion_testing)跑通 T2 定律、解码器 10 分钟 fuzz，以及 `convert` 跨协议定律、普查快照与基准测试。

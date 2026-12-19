@@ -249,7 +249,7 @@ backend/
 <a id="static_dependencies"></a>
 ## 静态依赖
 
-实线箭头表示生产代码的 Go import（从导入方指向被依赖方）。下图选取代表性包展示分层关系，完整依赖边界由 `tools/architecture/` 的 arch-go 架构测试按包角色、模块白名单与纯叶子约束强制执行，`make lint-go` 会先跑架构测试再执行 `golangci-lint`。
+实线箭头表示生产代码的 Go import（从导入方指向被依赖方）。下图选取代表性包展示分层关系，`tools/architecture/` 按来源角色、核心依赖方向和共享契约检查导入。具体登记与验证方式见[依赖规则](../operations/development_workflow.md#backend_dependency_rules)。
 
 ```mermaid
 flowchart TB
@@ -274,7 +274,7 @@ flowchart TB
     net --> util["pkg 工具"]
 ```
 
-- 角色决定方向：同一顶层目录下的核心包与适配包角色不同。例如 `provider` 核心调用 `billing` 资金接口，`routing` 核心单向依赖 `billing/pricing` 与 `scheduler/policy` 纯规则包，反向导入被门禁禁止。
+- `provider` 核心可依赖 `billing`，反向依赖须独立判断。`routing` 核心可以复用 `billing/pricing` 和 `scheduler/policy` 共享契约。`routing/httpapi` 可直接导入 `billing` 根包，这一权限不会传给 `routing` 核心。
 - 图片协议依赖：网关读取 GenerateContent 路由提示，网关与上游适配器直接使用 Images 报文及事件解码器。纯协议包从 `wirejson` 借用未转义片段，网络读取、下载、图片容器校验与凭据留在传输层。见[图像转换](protocol_conversion.md#image_conversion)。
 - 纯协议边界：`protocol` 只处理协议值与报文转换；提供商资格、配置读取和资金操作归对应业务模块，供应商共享的 Google 认证与用量客户端放在 `upstream/internal`。
 
