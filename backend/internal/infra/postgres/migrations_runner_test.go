@@ -634,6 +634,51 @@ DROP INDEX CONCURRENTLY IF EXISTS idx_b;
 		require.True(t, nonTx)
 		require.NoError(t, err)
 	})
+
+	t.Run("rejects_goose_down_directive_in_new_migrations", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string // migration filename under test
+			content string // SQL text containing a Goose Down directive
+		}{
+			{name: "353_new.sql", content: "CREATE TABLE t(id INT);\n-- +goose Down\nDROP TABLE t;"},
+			{name: "353_new.sql", content: "SELECT 1;\n--+GOOSE   down\nSELECT 2;"},
+			{name: "353_new_notx.sql", content: "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_a ON t(a);\n-- +goose down"},
+		} {
+			_, err := validateMigrationExecutionMode(tc.name, tc.content)
+			require.Error(t, err, tc.name)
+		}
+	})
+
+	t.Run("allows_legacy_exempt_goose_down_migrations", func(t *testing.T) {
+		for name := range legacyGooseDownMigrations {
+			nonTx, err := validateMigrationExecutionMode(name, "SELECT 1;\n-- +goose Down\nSELECT 2;")
+			require.False(t, nonTx, name)
+			require.NoError(t, err, name)
+		}
+	})
+
+	t.Run("embedded_migrations_have_no_unexempt_goose_down_directives", func(t *testing.T) {
+		files, err := fs.Glob(migrations.FS, "*.sql")
+		require.NoError(t, err)
+		require.NotEmpty(t, files)
+
+		var foundRepair bool
+		for _, name := range files {
+			raw, readErr := fs.ReadFile(migrations.FS, name)
+			require.NoError(t, readErr, name)
+			content := strings.TrimSpace(string(raw))
+			if content == "" {
+				continue
+			}
+			_, validateErr := validateMigrationExecutionMode(name, content)
+			require.NoError(t, validateErr, "migration %s failed execution-mode validation", name)
+			if name == "351_repair_goose_down_migrations.sql" {
+				foundRepair = true
+				require.False(t, hasGooseDownDirective(content))
+			}
+		}
+		require.True(t, foundRepair, "expected 351_repair_goose_down_migrations.sql to be embedded")
+	})
 }
 
 // TestApplyMigrationsFS_NonTransactionalMigration applies one guarded
