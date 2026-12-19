@@ -67,6 +67,9 @@ func (h *TextHandler) prepareMessages(c *gin.Context, in *textIngress) {
 		h.anthropicErrorResponse(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return
 	}
+	// Release cached validation entries once ingress parsing finishes so
+	// streaming execution retains no admission memo state.
+	requeststate.ClearBodyValidationMemo(c.Request.Context())
 	apiKey, err = resolveClientGroupForRequest(c, h.backend, apiKey, protocol.ProtocolAnthropicMessages)
 	if err != nil {
 		writeClientGroupFallbackError(c, err, h.anthropicErrorResponse)

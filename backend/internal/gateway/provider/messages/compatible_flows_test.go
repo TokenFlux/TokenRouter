@@ -16,6 +16,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	billingcore "github.com/TokenFlux/TokenRouter/internal/billing"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -46,6 +47,7 @@ type nativeFlowTestPorts struct {
 	provider       *gatewayprovider.ExecutionProvider   // selected execution provider target
 	upstreamModel  string                               // mapped vendor model returned by UpstreamModel
 	streamResponse bool                                 // whether SendNative returns SSE instead of JSON
+	missingAPIKey  bool                                 // return empty api_key when true
 	replayFn       func([]byte, string) ([]byte, error) // optional native replay callback
 	builtBodies    [][]byte                             // captured request payloads passed to BuildNative
 	cacheModels    []string                             // captured model arguments passed to CacheTTL
@@ -155,7 +157,12 @@ func (p *nativeFlowTestPorts) CachePolicy(ctx context.Context, body []byte, mode
 func (*nativeFlowTestPorts) Log(string, ...any) {}
 
 // ProtocolAPIKey returns a nonblank test credential for native Anthropic exchange.
-func (*nativeFlowTestPorts) ProtocolAPIKey() string { return "sk-opencode-test" }
+func (p *nativeFlowTestPorts) ProtocolAPIKey() string {
+	if p.missingAPIKey {
+		return "   "
+	}
+	return "sk-opencode-test"
+}
 
 // TargetURL returns a deterministic OpenCode Messages endpoint URL for tests.
 func (*nativeFlowTestPorts) TargetURL() (string, error) {
@@ -238,7 +245,7 @@ func TestForwardNativeAnthropicFlows_RewritesExistingMessagesCacheControlWithout
 			Type:         capability.ProviderTypeAPIKey,
 		},
 	}
-	enabledCtx := gatewayprovider.WithAPIKeyForceClaude1hCache(context.Background(), true)
+	enabledCtx := apikey.WithForceClaude1hCache(context.Background(), true)
 
 	t.Run("messages_claude_versus_glm_and_disabled", func(t *testing.T) {
 		msgBody := []byte(`{
@@ -459,4 +466,25 @@ func TestForwardNativeMessages_EnforcesAnthropicFastPolicy(t *testing.T) {
 	_, err = ForwardNativeMessages(gatewayprovider.WithAPIKeyFastModePolicy(followCtx, apikey.APIKeyFastModePolicyForceOff), fastBody, "", forceOffPorts)
 	require.NoError(t, err)
 	require.False(t, gjson.GetBytes(forceOffPorts.builtBodies[0], "speed").Exists())
+}
+
+// TestForwardNativeMessages_MissingAPIKeyReturnsPreparationFailure checks that
+// a blank compatible provider API key returns a structured provider preparation
+// failover error rather than an untyped error string.
+func TestForwardNativeMessages_MissingAPIKeyReturnsPreparationFailure(t *testing.T) {
+	ports := &nativeFlowTestPorts{
+		sink: &cacheOutputSink{},
+		provider: gatewayprovider.NewExecutionProvider(&providercore.Record{
+			ID: 7, Platform: capability.PlatformOpenCode, Type: capability.ProviderTypeAPIKey,
+		}),
+		upstreamModel: "claude-sonnet-4-6",
+		missingAPIKey: true,
+	}
+	body := []byte(`{"model":"claude-sonnet-4-6","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}`)
+	_, err := ForwardNativeMessages(t.Context(), body, "", ports)
+	var fo *failover.UpstreamFailoverError
+	require.ErrorAs(t, err, &fo)
+	require.Equal(t, capability.PlatformOpenCode, fo.Platform)
+	require.True(t, fo.ProviderBlocked)
+	require.Equal(t, failover.GatewayFailureStageProviderAuth, fo.Stage)
 }

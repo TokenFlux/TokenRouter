@@ -31,11 +31,14 @@ type invalidJSONObservation struct {
 	// headers retains the upstream response map for health observation. Its caller
 	// keeps those values unchanged while InvalidJSON invokes the observation adapter.
 	headers http.Header
+	// blocked captures d.BlocksReuse() from Health so Failover passes the health
+	// reuse veto into PoolFailure.
+	blocked bool
 }
 
 // Log writes the invalid-JSON diagnostic through the gateway legacy logging
 // component.
-func (a invalidJSONObservation) Log(message string) {
+func (a *invalidJSONObservation) Log(message string) {
 	logging.LegacyPrintf("service.gateway", "%s", message)
 }
 
@@ -43,7 +46,7 @@ func (a invalidJSONObservation) Log(message string) {
 // records full health evidence. A configured observer plus provider enables
 // persistence; only the first supplied model is retained, including an
 // explicit empty value.
-func (a invalidJSONObservation) Health(ctx context.Context, status int, body []byte, models []string) failover.ErrorDecision {
+func (a *invalidJSONObservation) Health(ctx context.Context, status int, body []byte, models []string) failover.ErrorDecision {
 	// InvalidJSON also works without health storage, so begin with provider rules
 	// and replace that decision only when persisted observation dependencies exist.
 	d := providercore.ErrorDecisionWithoutPersistence(ExecutionErrorPolicy(a.provider), status)
@@ -54,15 +57,29 @@ func (a invalidJSONObservation) Health(ctx context.Context, status int, body []b
 			d = ApplyExecutionHealth(ctx, a.rateLimit, a.provider, gatewayhealth.FromContext(ctx, status, a.headers, body, nil))
 		}
 	}
+	a.blocked = d.BlocksReuse()
 	return failover.ErrorDecision{Generic: d.ShouldReturnGenericError(), RetrySameProvider: d.RetryableOnSameProvider(ExecutionErrorPolicy(a.provider), status)}
 }
 
 // Failover wraps response status, body, headers, and same-provider retry
-// eligibility for the provider loop. The error retains the supplied byte and
-// header storage, so callers keep those values stable while error consumers
-// read.
-func (a invalidJSONObservation) Failover(status int, headers map[string][]string, body []byte, retry bool) error {
-	return &failover.UpstreamFailoverError{StatusCode: status, ResponseBody: body, ResponseHeaders: headers, RetryableOnSameProvider: retry}
+// eligibility through PoolFailure when a provider is present, preserving
+// Platform, cloned headers, and the health reuse veto.
+func (a *invalidJSONObservation) Failover(status int, headers map[string][]string, body []byte, retry bool) error {
+	failure := failover.UpstreamFailoverError{
+		StatusCode:              status,
+		ResponseBody:            body,
+		ResponseHeaders:         headers,
+		RetryableOnSameProvider: retry,
+		ProviderBlocked:         a.blocked,
+	}
+	if a.provider != nil {
+		return PoolFailure(a.provider, failure)
+	}
+	failure.ResponseHeaders = http.Header(headers).Clone()
+	if failure.ProviderBlocked {
+		failure.RetryableOnSameProvider = false
+	}
+	return &failure
 }
 
 // NonJSONUpstreamFailure combines a nonnil HTTP response, parse error, body,
@@ -83,5 +100,5 @@ func NonJSONUpstreamFailure(
 		input.ProviderID = provider.Record.ID
 		input.ProviderName = provider.Record.Name
 	}
-	return failover.InvalidJSON(ctx, invalidJSONObservation{rateLimit: healthObserver, provider: provider, headers: resp.Header}, input)
+	return failover.InvalidJSON(ctx, &invalidJSONObservation{rateLimit: healthObserver, provider: provider, headers: resp.Header}, input)
 }

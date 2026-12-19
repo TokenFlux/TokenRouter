@@ -85,7 +85,7 @@ func (e *UnifiedTextExecutor) prepareNativeMessages(c *gin.Context, target *gate
 	var err error
 	// Reuse the already parsed request via CloneForBody when admission published
 	// one on Gin context so unchanged multi-megabyte bodies skip a second parse.
-	if rawParsed, ok := c.Get("parsed_request"); ok {
+	if rawParsed, ok := c.Get(parsedRequestContextKey); ok {
 		if existing, ok := rawParsed.(*requeststate.ParsedRequest); ok && existing != nil {
 			parsed, err = existing.CloneForBody(body)
 		}
@@ -199,6 +199,6 @@ func (e *UnifiedTextExecutor) prepareNativeMessages(c *gin.Context, target *gate
 			return nil, nil, false, err
 		}
 	}
-	c.Set("parsed_request", parsed)
+	c.Set(parsedRequestContextKey, parsed)
 	return parsed, cleanup, false, nil
 }

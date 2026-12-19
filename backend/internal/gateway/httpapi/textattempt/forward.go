@@ -13,7 +13,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
@@ -35,9 +34,6 @@ func (b *textSession) Forward() conversation.Outcome {
 	if b.repairs != nil {
 		ctx = b.repairs.Bind(ctx, b.provider.Record.ID)
 	}
-	if b.switchCount > 0 {
-		ctx = requeststate.WithProviderSwitchCount(ctx, b.switchCount)
-	}
 	out := func() conversation.Outcome {
 		defer b.Release()
 		if b.source == protocol.ProtocolGeminiGenerateContent {
@@ -45,11 +41,11 @@ func (b *textSession) Forward() conversation.Outcome {
 		}
 		return b.forwardConversation(ctx)
 	}()
-	if _, local := errors.AsType[*gatewayhttp.TextPreparationError](out.Err); local {
+	if prepErr, local := errors.AsType[*gatewayhttp.TextPreparationError](out.Err); local {
 		// Preserve a rejection already written by pricing or a capability gate.
 		// The HTTP adapter alone presents unhandled preparation errors.
 		if !gatewayhttp.IsResponseCommitted(b.c) && !gatewayhttp.TerminalSSEDelivered(b.c) && !gatewayhttp.HasOpsClientBusinessLimited(b.c) && (!b.c.Writer.Written() || gatewayhttp.CommittedSSE(b.c)) {
-			b.writeError(http.StatusInternalServerError, "api_error", "", "Failed to check model pricing")
+			b.writeError(http.StatusInternalServerError, "api_error", "", prepErr.ClientMessage())
 		}
 		out.Stop = true
 	}

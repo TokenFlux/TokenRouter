@@ -74,9 +74,13 @@ type UnifiedTextExecutor struct {
 	MessageQueueWait time.Duration // native message queue wait budget
 }
 
-// TextPreparationError retains local validation or pricing failures before
-// platform dispatch. The client response may already have been committed.
-type TextPreparationError struct{ Cause error }
+// TextPreparationError retains local validation, routing, or pricing failures
+// before platform dispatch, with an optional safe client-facing message. The
+// client response may already have been committed.
+type TextPreparationError struct {
+	Cause   error
+	Message string
+}
 
 // TextExchange describes one immutable, group-prepared client request.
 // Native Gemini actions borrow a request-local callback for signature replay
@@ -105,6 +109,15 @@ func (e *UnifiedTextExecutor) EnforceClient(ctx context.Context, c *gin.Context,
 func (e *TextPreparationError) Error() string { return e.Cause.Error() }
 func (e *TextPreparationError) Unwrap() error { return e.Cause }
 
+// ClientMessage returns the safe caller-facing failure message for this
+// preparation stage, falling back to a generic preparation error when unset.
+func (e *TextPreparationError) ClientMessage() string {
+	if e != nil && strings.TrimSpace(e.Message) != "" {
+		return e.Message
+	}
+	return "Failed to prepare request"
+}
+
 // Exchange owns target preparation, pricing, timing and context restoration.
 // An upstream failure must not leak a provider's endpoint or request changes
 // into the next selection. Counts have a separate, unpriced entry.
@@ -131,7 +144,7 @@ func (e *UnifiedTextExecutor) Exchange(ctx context.Context, c *gin.Context, targ
 	}
 	target, err := e.prepare(c, target, in.Body, in.Source)
 	if err != nil {
-		return nil, &TextPreparationError{Cause: err}
+		return nil, err
 	}
 	ctx = c.Request.Context()
 	if in.NativeGemini != nil {
@@ -171,7 +184,7 @@ func (e *UnifiedTextExecutor) Exchange(ctx context.Context, c *gin.Context, targ
 // route. Retries and conversions must not reapply the group's effort mapping.
 func (e *UnifiedTextExecutor) prepare(c *gin.Context, target *gatewayadapter.ExecutionProvider, body []byte, source protocol.ProtocolID) (*gatewayadapter.ExecutionProvider, error) {
 	if target == nil {
-		return nil, fmt.Errorf("provider is nil")
+		return nil, &TextPreparationError{Cause: fmt.Errorf("provider is nil"), Message: "Failed to prepare provider route"}
 	}
 	// Failover can move to a provider served by the other executor family.
 	// Clear both observation slots so a failed attempt cannot attribute its
@@ -181,11 +194,11 @@ func (e *UnifiedTextExecutor) prepare(c *gin.Context, target *gatewayadapter.Exe
 	SetOpsSelectedProvider(c, target.Record.RoutingSnapshot())
 	target, err := gatewayadapter.BindTextAttempt(c.Request.Context(), target)
 	if err != nil {
-		return nil, err
+		return nil, &TextPreparationError{Cause: err, Message: "Failed to prepare provider route"}
 	}
 	// @project-doc docs/domains/routing_and_billing.md#missing_model_pricing
 	if err := e.checkPricing(c, target, body, source); err != nil {
-		return nil, err
+		return nil, &TextPreparationError{Cause: err, Message: "Failed to check model pricing"}
 	}
 	return target, nil
 }

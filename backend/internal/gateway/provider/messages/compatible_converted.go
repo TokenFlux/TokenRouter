@@ -12,6 +12,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
@@ -248,7 +249,7 @@ func (p *compatibleMessages) Open(_ context.Context, in conversation.MessagesCon
 		zap.String("upstream_model", in.UpstreamModel), zap.Bool("client_stream", clientStream))
 	p.key = strings.TrimSpace(p.ProtocolAPIKey())
 	if p.key == "" {
-		return fmt.Errorf("provider %d missing api_key", p.profile.ID)
+		return failover.ProviderPreparationFailure(p.profile.Platform)
 	}
 	url, err := p.TargetURL()
 	if err != nil {

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -117,4 +118,44 @@ func TestClaudeCodeDetection_PropagatesSurfaceType(t *testing.T) {
 	c.Request = c.Request.WithContext(applyClaudeCodeDetection(c.Request.Context(), detected))
 	require.True(t, requeststate.IsClaudeCodeClient(c.Request.Context()))
 	require.Equal(t, protocol.ClaudeCodeClientDesktop, requeststate.GetClaudeCodeClientType(c.Request.Context()))
+}
+
+// TestPrepareMessageClientContext_PublishesParsedRequest verifies that an
+// uncoerced valid Messages body is stored under parsedRequestContextKey for
+// reuse, while coerced stream payloads and version-rejected requests do not
+// publish a cached parsed request.
+func TestPrepareMessageClientContext_PublishesParsedRequest(t *testing.T) {
+	t.Run("publishes_uncoerced_body", func(t *testing.T) {
+		c, _ := newClientContextFixture(http.MethodPost, "/v1/messages")
+		body := []byte(`{"model":"claude-sonnet-4-6","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+		require.NoError(t, PrepareMessageClientContext(c, body, nil))
+		raw, ok := c.Get(parsedRequestContextKey)
+		require.True(t, ok)
+		parsed, ok := raw.(*requeststate.ParsedRequest)
+		require.True(t, ok)
+		require.Equal(t, "claude-sonnet-4-6", parsed.Model)
+		require.True(t, parsed.Stream)
+	})
+
+	t.Run("skips_publish_when_stream_coerced", func(t *testing.T) {
+		c, _ := newClientContextFixture(http.MethodPost, "/v1/messages")
+		body := []byte(`{"model":"claude-sonnet-4-6","stream":"true","messages":[{"role":"user","content":"hi"}]}`)
+		require.NoError(t, PrepareMessageClientContext(c, body, nil))
+		_, ok := c.Get(parsedRequestContextKey)
+		require.False(t, ok)
+	})
+
+	t.Run("skips_publish_on_version_rejection", func(t *testing.T) {
+		c, _ := newClientContextFixture(http.MethodPost, "/v1/messages")
+		c.Request.Header.Set("User-Agent", "claude-cli/1.0.1")
+		c.Request.Header.Set("X-App", "claude-code")
+		c.Request.Header.Set("anthropic-beta", "message-batches-2024-09-24")
+		c.Request.Header.Set("anthropic-version", "2023-06-01")
+		err := PrepareMessageClientContext(c, validClaudeCodeBodyJSON(), func(context.Context) (string, string) {
+			return "2.0.0", ""
+		})
+		require.Error(t, err)
+		_, ok := c.Get(parsedRequestContextKey)
+		require.False(t, ok)
+	})
 }

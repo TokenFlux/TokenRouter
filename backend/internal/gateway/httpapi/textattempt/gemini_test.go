@@ -247,7 +247,7 @@ func TestNativeGeminiForwardRechecksProviderPricing(t *testing.T) {
 }
 
 // TestNativeGeminiForwardRouteErrorReleasesSlot selects unsupported Antigravity
-// API Key routing. It requires a safe server pricing-check error with the
+// API Key routing. It requires a safe server route-preparation error with the
 // original route cause, no forward or feedback, and returned provider
 // ownership.
 func TestNativeGeminiForwardRouteErrorReleasesSlot(t *testing.T) {
@@ -264,7 +264,7 @@ func TestNativeGeminiForwardRouteErrorReleasesSlot(t *testing.T) {
 	require.Zero(t, fixture.reports)
 	require.Equal(t, 1, fixture.releases)
 	require.Equal(t, http.StatusInternalServerError, fixture.response.Code)
-	require.Contains(t, fixture.response.Body.String(), "Failed to check model pricing")
+	require.Contains(t, fixture.response.Body.String(), "Failed to prepare provider route")
 	require.False(t, bridge.c.GetBool(gatewayhttp.OpsClientBusinessLimitedKey))
 }
 

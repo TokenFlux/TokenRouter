@@ -152,8 +152,8 @@ func (b *textSession) convertedPromptCacheKey() string {
 func (b *textSession) forwardGemini(requestCtx context.Context) conversation.Outcome {
 	attemptProvider, nativeRoute, routeErr := resolveGeminiAttemptTarget(requestCtx, b.provider, b.action)
 	if routeErr != nil {
-		b.reqLog.Error("gemini.pricing_check_failed", zap.Error(routeErr))
-		gatewayhttp.WriteGoogleError(b.c, http.StatusInternalServerError, "Failed to check model pricing")
+		b.reqLog.Error("gemini.route_resolution_failed", zap.Error(routeErr))
+		gatewayhttp.WriteGoogleError(b.c, http.StatusInternalServerError, "Failed to prepare provider route")
 		return conversation.Outcome{Err: routeErr, Stop: true}
 	}
 	if b.acquireImage != nil && attemptProvider.Route.Operation().IsImage() && !b.acquireImage() {

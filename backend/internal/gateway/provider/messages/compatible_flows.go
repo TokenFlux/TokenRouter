@@ -11,6 +11,7 @@ import (
 	"github.com/tidwall/sjson"
 
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -117,7 +118,7 @@ func ForwardNativeMessages(ctx context.Context, body []byte, defaultMappedModel 
 
 	apiKey := strings.TrimSpace(p.ProtocolAPIKey())
 	if apiKey == "" {
-		return nil, fmt.Errorf("provider %d missing api_key", profile.ID)
+		return nil, failover.ProviderPreparationFailure(profile.Platform)
 	}
 	targetURL, err := p.TargetURL()
 	if err != nil {
