@@ -800,6 +800,10 @@ import ProviderProtocolSelector from '../../../../components/provider/ProviderPr
 import ClaudeCodeClientTypesSelector from '@/components/admin/ClaudeCodeClientTypesSelector.vue'
 import { loadProtocolCatalog, nativeProtocolOptions } from '@/api/admin/protocolCapabilities'
 import {
+  supportsTLSFingerprint,
+  supportsTLSFingerprintCapability,
+} from '../form-model/providerFormDraft'
+import {
   ALL_CLAUDE_CODE_CLIENT_TYPES,
   normalizeClaudeCodeClientTypes,
   type ClaudeCodeClientType,
@@ -1078,43 +1082,29 @@ const allDeepSeekAPIKey = computed(() => {
 })
 
 /**
- * isTLSFingerprintCapableTarget identifies supported platform/authentication pairs for
- * fingerprint configuration in the bulk editor.
- */
-const isTLSFingerprintCapableTarget = (platform: ProviderPlatform, type: ProviderType) => {
-  // The bulk fingerprint control supports the listed authentication pairs; API-key OpenAI
-  // records remain outside this transport configuration selector.
-  return (
-    (platform === 'anthropic' && (type === 'oauth' || type === 'setup-token')) ||
-    (platform === 'openai' && type === 'oauth') ||
-    (platform === 'qoder' && type === 'cosy')
-  )
-}
-
-/**
- * TLS capability accepts supported single-platform combinations and the recognized mixed
- * Anthropic/OpenAI OAuth selection, excluding unsupported platform or type summaries.
+ * allTLSFingerprintCapable checks every concrete selected provider when the full
+ * selection is loaded so mixed compatible pairs (such as Qoder COSY with OpenAI OAuth)
+ * remain eligible while unsupported pairs (such as OpenAI setup-token with Anthropic
+ * OAuth) are rejected. For filtered or partially loaded targets it conservatively
+ * checks every summarized (platform, type) combination.
  */
 const allTLSFingerprintCapable = computed(() => {
+  if (
+    targetMode.value === 'selected' &&
+    props.selectedProviders &&
+    props.selectedProviders.length > 0 &&
+    (props.providerIds.length === 0 || props.selectedProviders.length >= props.providerIds.length)
+  ) {
+    return props.selectedProviders.every((provider) => supportsTLSFingerprint(provider))
+  }
   const platforms = targetSelectedPlatforms.value
   const types = targetSelectedTypes.value
-  if (platforms.length === 0 || types.length === 0) return false
-  if (
-    !platforms.every(
-      (platform) => platform === 'anthropic' || platform === 'openai' || platform === 'qoder',
-    )
-  )
-    return false
-  if (!types.every((type) => type === 'oauth' || type === 'setup-token' || type === 'cosy'))
-    return false
-  if (platforms.length === 1) {
-    return types.every((type) => isTLSFingerprintCapableTarget(platforms[0], type))
-  }
   return (
-    platforms.every((platform) => platform === 'anthropic' || platform === 'openai') &&
-    platforms.includes('openai') &&
-    platforms.includes('anthropic') &&
-    types.every((type) => type === 'oauth' || type === 'setup-token')
+    platforms.length > 0 &&
+    types.length > 0 &&
+    platforms.every((platform) =>
+      types.every((type) => supportsTLSFingerprintCapability(platform, type)),
+    )
   )
 })
 

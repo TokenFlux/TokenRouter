@@ -182,7 +182,6 @@ export function hydrateProviderFormDraft(
     upstreamUsageWalletUserId,
     geminiProviderType,
     geminiAIStudioTier,
-    editApiProtocol,
     editProviderMode,
     editZhipuOrganization,
     editZhipuProject,
@@ -724,19 +723,12 @@ export function hydrateProviderFormDraft(
     if (isCnProviderPlatform(newProvider.platform)) {
       const storedProtocol =
         apiCreds.upstream_protocols !== undefined ? 'adaptive' : apiCreds.api_protocol
-      editApiProtocol.value =
-        storedProtocol === 'adaptive' ||
-        storedProtocol === 'chat_completions' ||
-        storedProtocol === 'anthropic' ||
-        storedProtocol === 'responses'
-          ? storedProtocol
-          : 'chat_completions'
-      if (
-        !cnSupportsNativeResponses(newProvider.platform) &&
-        editApiProtocol.value === 'responses'
-      ) {
-        editApiProtocol.value = 'chat_completions'
-      }
+      const legacyProtocol: CnNativeApiProtocol =
+        storedProtocol === 'anthropic'
+          ? 'anthropic'
+          : storedProtocol === 'responses' && cnSupportsNativeResponses(newProvider.platform)
+            ? 'responses'
+            : 'chat_completions'
       const adaptiveDefaults = defaultCNAdaptiveBaseUrls(
         newProvider.platform,
         editProviderMode.value,
@@ -759,12 +751,6 @@ export function hydrateProviderFormDraft(
         anthropic: storedAnthropicBaseUrl || adaptiveDefaults.anthropic,
         responses: storedResponsesBaseUrl || adaptiveDefaults.responses,
       }
-      const legacyProtocol: CnNativeApiProtocol =
-        editApiProtocol.value === 'anthropic'
-          ? 'anthropic'
-          : editApiProtocol.value === 'responses'
-            ? 'responses'
-            : 'chat_completions'
       const storedLegacyBaseUrl =
         legacyProtocol === 'anthropic'
           ? storedAnthropicBaseUrl
@@ -783,12 +769,10 @@ export function hydrateProviderFormDraft(
       }
     }
     const platformDefaultUrl = isCnProviderPlatform(newProvider.platform)
-      ? defaultCNBaseUrl(newProvider.platform, editProviderMode.value, editApiProtocol.value)
+      ? defaultCNBaseUrl(newProvider.platform, editProviderMode.value, 'adaptive')
       : apiKeyPreset(newProvider.platform).defaultBaseUrl
     editBaseUrl.value =
-      isCnProviderPlatform(newProvider.platform) &&
-      newProvider.type === 'apikey' &&
-      editApiProtocol.value === 'adaptive'
+      isCnProviderPlatform(newProvider.platform) && newProvider.type === 'apikey'
         ? editAdaptiveBaseUrls.value.chat_completions
         : (apiCreds.base_url as string) || platformDefaultUrl
     const existingMappings = apiCreds.model_mapping as Record<string, string> | undefined

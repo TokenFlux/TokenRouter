@@ -97,6 +97,18 @@ export function applyUpstreamUsageCredentials(
   }
 }
 
+// stripRetiredProtocolFields deletes legacy protocol selector keys from mutable
+// credentials and optional extra payloads after writing upstream_protocols so
+// subsequent reads consult one unified source.
+export function stripRetiredProtocolFields(
+  credentials: Record<string, unknown>,
+  extra?: Record<string, unknown>,
+): void {
+  delete credentials.api_protocol
+  delete credentials.openai_workload_capabilities
+  if (extra) delete extra.openai_text_route_mode
+}
+
 // applyProviderProtocolPatch writes the editable protocol set into a prepared patch.
 // Callers invoke it after loading the native catalog with fallback options for the
 // provider; an undefined draft selects fallback options while an explicit empty
@@ -111,12 +123,8 @@ export function applyProviderProtocolPatch(
     ...(patch.credentials ?? provider.credentials ?? {}),
     upstream_protocols: selected ?? fallback,
   }
-  // Remove retired protocol selectors after writing the unified set so subsequent reads
-  // have one administrator-owned protocol source rather than conflicting fields.
-  delete credentials.api_protocol
-  delete credentials.openai_workload_capabilities
+  stripRetiredProtocolFields(credentials, patch.extra)
   patch.credentials = credentials
-  if (patch.extra) delete patch.extra.openai_text_route_mode
 }
 
 // applyEffortModelMapping writes effort-scoped model overrides and the optional

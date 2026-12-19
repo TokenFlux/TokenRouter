@@ -1,4 +1,5 @@
 import type { Provider } from '@/api/admin/providers.types'
+import { nativeProtocolOptions, protocolCatalog } from '@/api/admin/protocolCapabilities'
 import type { ProtocolID } from '@/api/protocols.types'
 
 /**
@@ -96,10 +97,19 @@ const ENABLED_PROTOCOL_PLATFORMS: Partial<Record<string, EnabledProtocolPlatform
   minimax: { legacy: legacyCNProtocols },
   opencode: {
     auto: option('native', 'Auto', 'OpenCode'),
-    legacy: () =>
-      ENABLED_PROTOCOLS.filter((item) => !isDeepSeekToolTestProtocol(item.value)).map(
+    legacy: (provider) => {
+      const catalogProtocols = protocolCatalog.value
+        ? nativeProtocolOptions(provider.platform, provider.type)
+        : []
+      if (catalogProtocols.length > 0) {
+        return ENABLED_PROTOCOLS.filter((item) => catalogProtocols.includes(item.id)).map(
+          (item) => item.value,
+        )
+      }
+      return ENABLED_PROTOCOLS.filter((item) => !isDeepSeekToolTestProtocol(item.value)).map(
         (item) => item.value,
-      ),
+      )
+    },
   },
 }
 
@@ -217,7 +227,13 @@ function enabledProtocols(provider: Provider): ProtocolID[] | null {
  */
 function legacyCNProtocols(provider: Provider): ProviderTestProtocol[] {
   const legacy = provider.credentials?.api_protocol
-  const nativeResponses = provider.platform !== 'zhipu'
+  const catalogProtocols = protocolCatalog.value
+    ? nativeProtocolOptions(provider.platform, provider.type)
+    : []
+  const nativeResponses =
+    catalogProtocols.length > 0
+      ? catalogProtocols.includes('openai_responses')
+      : provider.platform !== 'zhipu'
   if (legacy === 'adaptive') {
     return nativeResponses
       ? ['chat_completions', 'anthropic', 'responses']

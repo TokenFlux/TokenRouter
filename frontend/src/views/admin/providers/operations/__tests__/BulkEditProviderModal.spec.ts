@@ -1025,10 +1025,14 @@ describe('BulkEditProviderModal', () => {
   // OpenAI and Anthropic token accounts share a TLS fingerprint update.
   // Submission includes the enabled profile configuration without writing an
   // OpenAI-only router field across the mixed selection.
-  it('OpenAI OAuth 和 Anthropic OAuth 混选时可批量启用 TLS 指纹伪装', async () => {
+  it('OpenAI OAuth 和 Anthropic setup-token 混选时可批量启用 TLS 指纹伪装', async () => {
     const wrapper = mountModal({
       selectedPlatforms: ['openai', 'anthropic'],
       selectedTypes: ['oauth', 'setup-token'],
+      selectedProviders: [
+        { id: 1, platform: 'openai', type: 'oauth' },
+        { id: 2, platform: 'anthropic', type: 'setup-token' },
+      ],
     })
     await flushPromises()
 
@@ -1046,6 +1050,40 @@ describe('BulkEditProviderModal', () => {
         tls_fingerprint_profile_id: -1,
       },
     })
+  })
+
+  // Concrete provider pairs prevent Cartesian-product false positives and false negatives:
+  // OpenAI setup-token mixed with Anthropic OAuth is rejected, while Qoder COSY mixed with
+  // OpenAI OAuth is accepted. Without concrete rows, ambiguous summaries stay conservative.
+  it('evaluates TLS fingerprint capability per selected provider instead of set product', async () => {
+    const unsupportedMix = mountModal({
+      selectedPlatforms: ['openai', 'anthropic'],
+      selectedTypes: ['setup-token', 'oauth'],
+      selectedProviders: [
+        { id: 1, platform: 'openai', type: 'setup-token' },
+        { id: 2, platform: 'anthropic', type: 'oauth' },
+      ],
+    })
+    await flushPromises()
+    expect(unsupportedMix.find('#bulk-edit-tls-fingerprint-enabled').exists()).toBe(false)
+
+    const supportedQoderMix = mountModal({
+      selectedPlatforms: ['qoder', 'openai'],
+      selectedTypes: ['cosy', 'oauth'],
+      selectedProviders: [
+        { id: 1, platform: 'qoder', type: 'cosy' },
+        { id: 2, platform: 'openai', type: 'oauth' },
+      ],
+    })
+    await flushPromises()
+    expect(supportedQoderMix.find('#bulk-edit-tls-fingerprint-enabled').exists()).toBe(true)
+
+    const summaryOnlyAmbiguous = mountModal({
+      selectedPlatforms: ['openai', 'anthropic'],
+      selectedTypes: ['oauth', 'setup-token'],
+    })
+    await flushPromises()
+    expect(summaryOnlyAmbiguous.find('#bulk-edit-tls-fingerprint-enabled').exists()).toBe(false)
   })
 
   // Qoder COSY targets enable TLS fingerprinting with the random profile
