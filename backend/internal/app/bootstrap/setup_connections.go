@@ -7,9 +7,10 @@ import (
 	"fmt"
 	"time"
 
-	_ "github.com/lib/pq"
+	"github.com/lib/pq"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	ip "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
 	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
@@ -55,14 +56,29 @@ type SetupDatabaseConfig struct {
 	SSLMode  string `json:"sslmode" yaml:"sslmode"`   // libpq TLS mode
 }
 
-// BuildPostgresDSN interpolates setup connection fields into a libpq keyword
-// DSN using the supplied dbName. Values are inserted as supplied, so callers
-// provide text valid for that format; this helper performs no quoting or
-// validation.
+// BuildPostgresDSN formats setup connection fields into a libpq keyword DSN
+// using the supplied dbName. Values containing whitespace, quotes, or
+// backslashes are escaped via config.EscapeLibpqValue, and an empty password is
+// omitted.
 func BuildPostgresDSN(cfg *SetupDatabaseConfig, dbName string) string {
+	if cfg.Password == "" {
+		return fmt.Sprintf(
+			"host=%s port=%d user=%s dbname=%s sslmode=%s",
+			config.EscapeLibpqValue(cfg.Host),
+			cfg.Port,
+			config.EscapeLibpqValue(cfg.User),
+			config.EscapeLibpqValue(dbName),
+			config.EscapeLibpqValue(cfg.SSLMode),
+		)
+	}
 	return fmt.Sprintf(
 		"host=%s port=%d user=%s password=%s dbname=%s sslmode=%s",
-		cfg.Host, cfg.Port, cfg.User, cfg.Password, dbName, cfg.SSLMode,
+		config.EscapeLibpqValue(cfg.Host),
+		cfg.Port,
+		config.EscapeLibpqValue(cfg.User),
+		config.EscapeLibpqValue(cfg.Password),
+		config.EscapeLibpqValue(dbName),
+		config.EscapeLibpqValue(cfg.SSLMode),
 	)
 }
 
@@ -119,9 +135,9 @@ func TestSetupDatabaseConnection(cfg *SetupDatabaseConfig) error {
 	}
 
 	if !exists {
-		// CREATE interpolates the target identifier, so callers validate DBName
-		// before probing. HTTP and CLI setup do so; automatic setup supplies raw environment input.
-		_, err := db.ExecContext(ctx, fmt.Sprintf("CREATE DATABASE %s", cfg.DBName))
+		// Quote the identifier with pq.QuoteIdentifier in addition to upstream setup
+		// validation so DDL construction remains safe against arbitrary characters.
+		_, err := db.ExecContext(ctx, fmt.Sprintf("CREATE DATABASE %s", pq.QuoteIdentifier(cfg.DBName)))
 		if err != nil {
 			return fmt.Errorf("failed to create database '%s': %w", cfg.DBName, err)
 		}

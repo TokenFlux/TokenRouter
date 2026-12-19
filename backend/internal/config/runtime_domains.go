@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 )
@@ -368,25 +367,46 @@ func (d *DatabaseConfig) DSN() string {
 	)
 }
 
-// DSNWithTimezone formats the interpolated libpq settings with the supplied
+// EscapeLibpqValue formats value for a libpq keyword/value connection string.
+// Plain non-empty tokens without whitespace, single quotes, or backslashes are
+// returned unchanged; all other values are single-quoted with backslashes and
+// single quotes escaped per libpq rules.
+func EscapeLibpqValue(value string) string {
+	if value != "" && !strings.ContainsAny(value, " \t\n\r\f\v'\\") {
+		return value
+	}
+	escaped := strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(value)
+	return "'" + escaped + "'"
+}
+
+// DSNWithTimezone formats the libpq keyword settings with the supplied
 // timezone, using Asia/Shanghai for empty tz. Empty password is omitted, and
-// caller-supplied field text must be valid for unquoted keyword DSN input.
+// each field value is escaped via EscapeLibpqValue.
 func (d *DatabaseConfig) DSNWithTimezone(tz string) string {
 	if tz == "" {
 		tz = "Asia/Shanghai"
 	}
-	// Empty keyword password text would run into the next interpolated DSN field.
-	// Omit the parameter so libpq can parse the remaining unquoted connection
-	// values as intended.
+	// Omit empty password so libpq relies on its default authentication settings.
 	if d.Password == "" {
 		return fmt.Sprintf(
 			"host=%s port=%d user=%s dbname=%s sslmode=%s TimeZone=%s",
-			d.Host, d.Port, d.User, d.DBName, d.SSLMode, tz,
+			EscapeLibpqValue(d.Host),
+			d.Port,
+			EscapeLibpqValue(d.User),
+			EscapeLibpqValue(d.DBName),
+			EscapeLibpqValue(d.SSLMode),
+			EscapeLibpqValue(tz),
 		)
 	}
 	return fmt.Sprintf(
 		"host=%s port=%d user=%s password=%s dbname=%s sslmode=%s TimeZone=%s",
-		d.Host, d.Port, d.User, d.Password, d.DBName, d.SSLMode, tz,
+		EscapeLibpqValue(d.Host),
+		d.Port,
+		EscapeLibpqValue(d.User),
+		EscapeLibpqValue(d.Password),
+		EscapeLibpqValue(d.DBName),
+		EscapeLibpqValue(d.SSLMode),
+		EscapeLibpqValue(tz),
 	)
 }
 
@@ -403,14 +423,7 @@ func (r *RedisConfig) Address() string {
 func (e *UsageExportConfig) normalize(dataDir string) {
 	e.Dir = strings.TrimSpace(e.Dir)
 	if e.Dir == "" {
-		base := strings.TrimSpace(os.Getenv("DATA_DIR"))
-		if base == "" {
-			base = strings.TrimSpace(dataDir)
-		}
-		if base == "" {
-			base = "./data"
-		}
-		e.Dir = filepath.Join(base, "exports", "usage")
+		e.Dir = filepath.Join(ResolveDataDir(dataDir), "exports", "usage")
 	}
 }
 

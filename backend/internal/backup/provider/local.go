@@ -311,12 +311,11 @@ func DefaultBackupLocalPath() string {
 	return filepath.Join(resolveBackupDataDir(), "backups")
 }
 
-// resolveBackupDataDir selects DATA_DIR as supplied when it contains nonwhitespace
-// text, otherwise probes /app/data and finally returns the current-directory marker.
-// The environment override is not validated here; fallback probing attempts a
-// write and suppresses cleanup errors once that probe can be created.
+// resolveBackupDataDir selects trimmed DATA_DIR when nonwhitespace, otherwise
+// probes /app/data with a unique temporary file and finally returns ".".
+// This mirrors config.DataDir without crossing the backup->config import gate.
 func resolveBackupDataDir() string {
-	if dir := os.Getenv("DATA_DIR"); strings.TrimSpace(dir) != "" {
+	if dir := strings.TrimSpace(os.Getenv("DATA_DIR")); dir != "" {
 		return dir
 	}
 
@@ -324,12 +323,11 @@ func resolveBackupDataDir() string {
 	// Use the current directory when the container directory is missing, unusable,
 	// or fails its write probe, allowing local placement selection to return after those failures.
 	if info, err := os.Stat(dockerDataDir); err == nil && info.IsDir() {
-		testFile := filepath.Join(dockerDataDir, ".write_test")
-		if f, err := os.Create(testFile); err == nil {
-			// Successful probe creation selects the container data directory. Attempt
-			// cleanup before returning, while leaving creation failure to choose the current-directory default.
+		if f, err := os.CreateTemp(dockerDataDir, ".write-test-*"); err == nil {
+			// Remove only this probe so concurrent starts cannot remove one another's files.
+			name := f.Name()
 			_ = f.Close()
-			_ = os.Remove(testFile)
+			_ = os.Remove(name)
 			return dockerDataDir
 		}
 	}

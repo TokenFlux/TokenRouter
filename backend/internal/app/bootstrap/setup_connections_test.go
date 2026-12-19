@@ -36,3 +36,28 @@ func TestBuildDatabaseConnectionDSNsUsesPostgresForBootstrap(t *testing.T) {
 		t.Fatalf("target DSN = %q, want configured database", targetDSN)
 	}
 }
+
+// TestBuildPostgresDSNEscapesSpecialCharacters verifies libpq quoting for
+// passwords and values with spaces, single quotes, and backslashes, and ensures
+// an empty password omits the password parameter.
+func TestBuildPostgresDSNEscapesSpecialCharacters(t *testing.T) {
+	cfg := &SetupDatabaseConfig{
+		Host:     "db.internal",
+		Port:     5432,
+		User:     "app",
+		Password: `p@ss 'word\1`,
+		DBName:   "tokenrouter",
+		SSLMode:  "require",
+	}
+	got := BuildPostgresDSN(cfg, cfg.DBName)
+	want := `host=db.internal port=5432 user=app password='p@ss \'word\\1' dbname=tokenrouter sslmode=require`
+	if got != want {
+		t.Fatalf("BuildPostgresDSN() = %q, want %q", got, want)
+	}
+
+	cfg.Password = ""
+	gotEmpty := BuildPostgresDSN(cfg, cfg.DBName)
+	if strings.Contains(gotEmpty, "password=") {
+		t.Fatalf("BuildPostgresDSN() with empty password = %q, want password omitted", gotEmpty)
+	}
+}

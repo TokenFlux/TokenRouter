@@ -554,6 +554,28 @@ func TestDatabaseDSNWithTimezone_WithPassword(t *testing.T) {
 	}
 }
 
+// TestDatabaseDSNWithTimezone_EscapesSpecialCharacters verifies that libpq
+// special characters (spaces, quotes, backslashes) are single-quoted and
+// escaped while plain tokens remain unquoted.
+func TestDatabaseDSNWithTimezone_EscapesSpecialCharacters(t *testing.T) {
+	d := &DatabaseConfig{
+		Host:     "db.example",
+		Port:     5432,
+		User:     "app",
+		Password: `a b'c\d`,
+		DBName:   "router",
+		SSLMode:  "require",
+	}
+	got := d.DSNWithTimezone("America/New_York")
+	want := `host=db.example port=5432 user=app password='a b\'c\\d' dbname=router sslmode=require TimeZone=America/New_York`
+	if got != want {
+		t.Fatalf("DSNWithTimezone() = %q, want %q", got, want)
+	}
+	if got := EscapeLibpqValue(""); got != "''" {
+		t.Fatalf("EscapeLibpqValue(empty) = %q, want ''", got)
+	}
+}
+
 // TestValidateConfigErrors starts each case from loaded defaults and mutates
 // one field or a coupled setting relationship. Validation must return an error
 // containing the named field fragment for each supplied invalid configuration.

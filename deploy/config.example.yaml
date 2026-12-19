@@ -1017,7 +1017,7 @@ team:
 # Plugins run as trusted code in this single backend instance.
 plugins:
   enabled: true
-  # Empty derives DATA_DIR/plugins, otherwise pricing.data_dir/plugins.
+  # Empty derives DATA_DIR/plugins, otherwise storage.dir/plugins (or ./data/plugins).
   dir: ""
   official_index_url: "https://raw.githubusercontent.com/TokenFlux/tokenrouter-plugins/dist/v1/index.json"
   download_proxy: ""

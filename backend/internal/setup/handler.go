@@ -274,85 +274,6 @@ func installWithRestart(c *gin.Context, restarter RestartRequester) {
 		return
 	}
 
-	req.Admin.Email = strings.TrimSpace(req.Admin.Email)
-	req.Database.Host = strings.TrimSpace(req.Database.Host)
-	req.Database.User = strings.TrimSpace(req.Database.User)
-	req.Database.DBName = strings.TrimSpace(req.Database.DBName)
-	req.Redis.Host = strings.TrimSpace(req.Redis.Host)
-	req.Redis.Username = strings.TrimSpace(req.Redis.Username)
-
-	if !validateHostname(req.Database.Host) {
-		response.Error(c, http.StatusBadRequest, "Invalid database hostname")
-		return
-	}
-	if !validatePort(req.Database.Port) {
-		response.Error(c, http.StatusBadRequest, "Invalid database port")
-		return
-	}
-	if !validateUsername(req.Database.User) {
-		response.Error(c, http.StatusBadRequest, "Invalid database username")
-		return
-	}
-	if !validateDBName(req.Database.DBName) {
-		response.Error(c, http.StatusBadRequest, "Invalid database name")
-		return
-	}
-
-	if !validateHostname(req.Redis.Host) {
-		response.Error(c, http.StatusBadRequest, "Invalid Redis hostname")
-		return
-	}
-	if !validatePort(req.Redis.Port) {
-		response.Error(c, http.StatusBadRequest, "Invalid Redis port")
-		return
-	}
-	// Keep installation input within the database choices accepted by the probe route.
-	if req.Redis.DB < 0 || req.Redis.DB > 15 {
-		response.Error(c, http.StatusBadRequest, "Invalid Redis database number")
-		return
-	}
-	// Use the probe endpoint's byte limit for persisted Redis username input.
-	if len(req.Redis.Username) > 128 {
-		response.Error(c, http.StatusBadRequest, "Invalid Redis username")
-		return
-	}
-
-	if !validateEmail(req.Admin.Email) {
-		response.Error(c, http.StatusBadRequest, "Invalid admin email format")
-		return
-	}
-	if err := validatePassword(req.Admin.Password); err != nil {
-		response.Error(c, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	if req.Server.Port != 0 && !validatePort(req.Server.Port) {
-		response.Error(c, http.StatusBadRequest, "Invalid server port")
-		return
-	}
-
-	if req.Database.SSLMode == "" {
-		req.Database.SSLMode = "disable"
-	}
-	if !validateSSLMode(req.Database.SSLMode) {
-		response.Error(c, http.StatusBadRequest, "Invalid SSL mode")
-		return
-	}
-	if req.Server.Host == "" {
-		req.Server.Host = "0.0.0.0"
-	}
-	if req.Server.Port == 0 {
-		req.Server.Port = 8080
-	}
-	if req.Server.Mode == "" {
-		req.Server.Mode = "release"
-	}
-
-	if req.Server.Mode != "release" && req.Server.Mode != "debug" {
-		response.Error(c, http.StatusBadRequest, "Invalid server mode (must be 'release' or 'debug')")
-		return
-	}
-
 	cfg := &SetupConfig{
 		Database: req.Database,
 		Redis:    req.Redis,
@@ -361,6 +282,10 @@ func installWithRestart(c *gin.Context, restarter RestartRequester) {
 		JWT: JWTConfig{
 			ExpireHour: 24,
 		},
+	}
+	if err := validateSetupConfig(cfg); err != nil {
+		response.Error(c, http.StatusBadRequest, err.Error())
+		return
 	}
 
 	if err := Install(cfg); err != nil {

@@ -80,6 +80,19 @@ func DataDir() string {
 	return "."
 }
 
+// ResolveDataDir resolves the base data directory used during configuration
+// normalization without touching the filesystem. Trimmed DATA_DIR takes
+// precedence over configuredDir, falling back to "./data" when both are empty.
+func ResolveDataDir(configuredDir string) string {
+	if dir := strings.TrimSpace(os.Getenv("DATA_DIR")); dir != "" {
+		return dir
+	}
+	if dir := strings.TrimSpace(configuredDir); dir != "" {
+		return dir
+	}
+	return "./data"
+}
+
 // DefaultConfigFilePath returns the destination for newly installed configuration.
 // CONFIG_FILE takes precedence over DataDir, including a path that does not yet
 // exist; callers are responsible for preparing its parent directory.

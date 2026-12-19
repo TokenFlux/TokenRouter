@@ -3,7 +3,6 @@ package config
 import (
 	"fmt"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 )
@@ -57,14 +56,7 @@ func defaultPluginsConfig() PluginsConfig {
 func (p *PluginsConfig) normalize(dataDir string) {
 	p.Dir = strings.TrimSpace(p.Dir)
 	if p.Dir == "" {
-		base := strings.TrimSpace(os.Getenv("DATA_DIR"))
-		if base == "" {
-			base = strings.TrimSpace(dataDir)
-		}
-		if base == "" {
-			base = "./data"
-		}
-		p.Dir = filepath.Join(base, "plugins")
+		p.Dir = filepath.Join(ResolveDataDir(dataDir), "plugins")
 	}
 	p.OfficialIndexURL = strings.TrimSpace(p.OfficialIndexURL)
 	p.DownloadProxy = strings.TrimSpace(p.DownloadProxy)

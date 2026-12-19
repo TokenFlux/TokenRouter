@@ -141,16 +141,22 @@ func GetInstallLockPath() string {
 	return GetDataDir() + "/" + InstallLockFile
 }
 
-// skipSetupEnabled reports whether trimmed, case-insensitive SKIP_SETUP text
-// selects true, one, or yes. Missing and other values leave file-based setup
-// detection active so deployment startup can inspect installation evidence.
-func skipSetupEnabled() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("SKIP_SETUP"))) {
+// parseBoolEnv reports whether trimmed, case-insensitive text for key selects
+// true, one, or yes. Missing and all other values return false.
+func parseBoolEnv(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
 	case "true", "1", "yes":
 		return true
 	default:
 		return false
 	}
+}
+
+// skipSetupEnabled reports whether trimmed, case-insensitive SKIP_SETUP text
+// selects true, one, or yes. Missing and other values leave file-based setup
+// detection active so deployment startup can inspect installation evidence.
+func skipSetupEnabled() bool {
+	return parseBoolEnv("SKIP_SETUP")
 }
 
 // NeedsSetup reports whether ordinary installation is enabled and both
@@ -213,6 +219,9 @@ func Install(cfg *SetupConfig) error {
 	if !NeedsSetup() {
 		return fmt.Errorf("system is already installed, re-installation is not allowed")
 	}
+	if err := validateSetupConfig(cfg); err != nil {
+		return err
+	}
 
 	if cfg.JWT.Secret == "" {
 		secret, err := generateSecret(32)
@@ -223,33 +232,56 @@ func Install(cfg *SetupConfig) error {
 		logging.LegacyPrintf("setup", "%s", "Warning: JWT secret auto-generated. Consider setting a fixed secret for production.")
 	}
 
+	logging.LegacyPrintf("setup", "%s", "Testing database connection...")
 	if err := TestDatabaseConnection(&cfg.Database); err != nil {
 		return fmt.Errorf("database connection failed: %w", err)
 	}
+	logging.LegacyPrintf("setup", "%s", "Database connection successful")
 
+	logging.LegacyPrintf("setup", "%s", "Testing Redis connection...")
 	if err := TestRedisConnection(&cfg.Redis); err != nil {
 		return fmt.Errorf("redis connection failed: %w", err)
 	}
+	logging.LegacyPrintf("setup", "%s", "Redis connection successful")
 
+	logging.LegacyPrintf("setup", "%s", "Initializing database...")
 	if err := initializeDatabase(cfg); err != nil {
 		return fmt.Errorf("database initialization failed: %w", err)
 	}
+	logging.LegacyPrintf("setup", "%s", "Database initialized successfully")
 
 	// Migrations establish the schema before identity bootstrap counts existing users.
 	// Existing users skip administrator creation, retaining their stored passwords and roles.
-	if _, _, err := createAdminUser(cfg); err != nil {
+	logging.LegacyPrintf("setup", "%s", "Creating admin user...")
+	created, reason, err := createAdminUser(cfg)
+	if err != nil {
 		return fmt.Errorf("admin user creation failed: %w", err)
 	}
+	if created {
+		logging.LegacyPrintf("setup", "Admin user created: %s", cfg.Admin.Email)
+	} else {
+		switch reason {
+		case adminBootstrapReasonAdminExists:
+			logging.LegacyPrintf("setup", "%s", "Admin user already exists, skipping admin bootstrap")
+		case adminBootstrapReasonUsersExistWithoutAdmin:
+			logging.LegacyPrintf("setup", "%s", "Database already has user data; skipping auto admin bootstrap to avoid password overwrite")
+		default:
+			logging.LegacyPrintf("setup", "%s", "Admin bootstrap skipped")
+		}
+	}
 
+	logging.LegacyPrintf("setup", "%s", "Writing configuration file...")
 	if err := writeConfigFile(cfg); err != nil {
 		return fmt.Errorf("config file creation failed: %w", err)
 	}
+	logging.LegacyPrintf("setup", "%s", "Configuration file created")
 
 	// Configuration is already persisted before the marker is attempted. The marker
 	// independently keeps setup closed after configuration removal, and its failure leaves that configuration present.
 	if err := createInstallLock(); err != nil {
 		return fmt.Errorf("failed to create install lock: %w", err)
 	}
+	logging.LegacyPrintf("setup", "%s", "Installation lock created")
 
 	return nil
 }
@@ -436,12 +468,10 @@ func generateSecret(length int) (string, error) {
 	return hex.EncodeToString(bytes), nil
 }
 
-// AutoSetupEnabled reports whether AUTO_SETUP exactly equals true, one, or yes.
-// Unlike skipSetupEnabled, it performs no trimming or case folding, so other
-// spelling leaves the automatic startup path disabled.
+// AutoSetupEnabled reports whether trimmed, case-insensitive AUTO_SETUP text
+// selects true, one, or yes.
 func AutoSetupEnabled() bool {
-	val := os.Getenv("AUTO_SETUP")
-	return val == "true" || val == "1" || val == "yes"
+	return parseBoolEnv("AUTO_SETUP")
 }
 
 // getEnvOrDefault returns a nonempty environment value as supplied or
@@ -503,7 +533,7 @@ func AutoSetupFromEnv() error {
 			Username:  getEnvOrDefault("REDIS_USERNAME", ""),
 			Password:  getEnvOrDefault("REDIS_PASSWORD", ""),
 			DB:        getEnvIntOrDefault("REDIS_DB", 0),
-			EnableTLS: getEnvOrDefault("REDIS_ENABLE_TLS", "false") == "true",
+			EnableTLS: parseBoolEnv("REDIS_ENABLE_TLS"),
 		},
 		Admin: AdminConfig{
 			Email:    getEnvOrDefault("ADMIN_EMAIL", "admin@tokenrouter.local"),
@@ -522,66 +552,9 @@ func AutoSetupFromEnv() error {
 		MigrationTimeoutSeconds: getEnvIntOrDefault("SETUP_MIGRATION_TIMEOUT_SECONDS", 0),
 	}
 
-	if cfg.JWT.Secret == "" {
-		secret, err := generateSecret(32)
-		if err != nil {
-			return fmt.Errorf("failed to generate jwt secret: %w", err)
-		}
-		cfg.JWT.Secret = secret
-		logging.LegacyPrintf("setup", "%s", "Warning: JWT secret auto-generated. Consider setting a fixed secret for production.")
+	if err := Install(cfg); err != nil {
+		return err
 	}
-
-	logging.LegacyPrintf("setup", "%s", "Testing database connection...")
-	if err := TestDatabaseConnection(&cfg.Database); err != nil {
-		return fmt.Errorf("database connection failed: %w", err)
-	}
-	logging.LegacyPrintf("setup", "%s", "Database connection successful")
-
-	logging.LegacyPrintf("setup", "%s", "Testing Redis connection...")
-	if err := TestRedisConnection(&cfg.Redis); err != nil {
-		return fmt.Errorf("redis connection failed: %w", err)
-	}
-	logging.LegacyPrintf("setup", "%s", "Redis connection successful")
-
-	// Probe success precedes migration and administrator creation, and both database
-	// stages finish before configuration is written. Later failures retain earlier persistent effects.
-	logging.LegacyPrintf("setup", "%s", "Initializing database...")
-	if err := initializeDatabase(cfg); err != nil {
-		return fmt.Errorf("database initialization failed: %w", err)
-	}
-	logging.LegacyPrintf("setup", "%s", "Database initialized successfully")
-
-	logging.LegacyPrintf("setup", "%s", "Creating admin user...")
-	created, reason, err := createAdminUser(cfg)
-	if err != nil {
-		return fmt.Errorf("admin user creation failed: %w", err)
-	}
-	if created {
-		logging.LegacyPrintf("setup", "Admin user created: %s", cfg.Admin.Email)
-	} else {
-		switch reason {
-		case adminBootstrapReasonAdminExists:
-			logging.LegacyPrintf("setup", "%s", "Admin user already exists, skipping admin bootstrap")
-		case adminBootstrapReasonUsersExistWithoutAdmin:
-			logging.LegacyPrintf("setup", "%s", "Database already has user data; skipping auto admin bootstrap to avoid password overwrite")
-		default:
-			logging.LegacyPrintf("setup", "%s", "Admin bootstrap skipped")
-		}
-	}
-
-	logging.LegacyPrintf("setup", "%s", "Writing configuration file...")
-	if err := writeConfigFile(cfg); err != nil {
-		return fmt.Errorf("config file creation failed: %w", err)
-	}
-	logging.LegacyPrintf("setup", "%s", "Configuration file created")
-
-	// The written configuration already disables file-based setup detection. Attempt
-	// the separate marker afterward so either persisted path can keep installation closed.
-	if err := createInstallLock(); err != nil {
-		return fmt.Errorf("failed to create install lock: %w", err)
-	}
-	logging.LegacyPrintf("setup", "%s", "Installation lock created")
-
 	logging.LegacyPrintf("setup", "%s", "Auto setup completed successfully!")
 	return nil
 }
