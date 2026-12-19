@@ -18,7 +18,7 @@
 //   - request_details*.go, models.go, and user_error.go: request details, phase timings, and user error views.
 //   - settings*.go, admin_settings_read.go, composite_settings.go, and ignored_status.go: runtime settings and parsing.
 //   - system_log*.go and log_runtime.go: system log persistence, queries, and runtime logging configuration.
-//   - aggregation_service.go and query_mode.go: metric pre-aggregation and query source selection.
+//   - aggregation_service.go, lifecycle.go, and query_mode.go: metric pre-aggregation, shared loop lifecycle, and query source selection.
 //   - options.go, port.go, collector_ports.go, runtime_ports.go, and auth_health.go: dependencies, construction options, and auth health queries.
 //   - release_query.go: release information and rollback candidates.
 package ops

@@ -260,7 +260,7 @@ func TestReload_AfterStop_IsNoop(t *testing.T) {
 // successfully registered second-start check.
 func TestStart_IdempotentSecondCall(t *testing.T) {
 	svc := &OpsCleanupService{started: true}
-	svc.Start() // missing dependencies stop this fixture first
+	svc.Start(context.Background()) // missing dependencies stop this fixture first
 }
 
 // TestRefreshEffectiveBeforeRun_UpdatesSnapshot replaces saved retention after

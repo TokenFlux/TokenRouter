@@ -64,8 +64,8 @@
 
 ## 运维聚合
 
-- 表与粒度：`ops_metrics_hourly` 按全局、平台、平台+分组保存成功数、错误分类、Token、耗时和首 Token 延迟，无流量小时写入全局零值桶以区分「无流量」和「未聚合」；`ops_metrics_daily` 由小时表滚动生成（长窗口查询目前仍以小时表为主）。
-- 调度节奏：小时任务每 10 分钟重算减去 5 分钟安全延迟后的最近稳定 UTC 小时；日任务每小时生成最近闭合 UTC 日，不自动大范围回填更早历史。任务锁同样优先 Redis、回退 PG advisory lock，结果写入 `ops_job_heartbeats`。
+- 表与粒度：`ops_metrics_hourly` 按全局、平台、平台+分组保存成功数、错误分类、Token、耗时和首 Token 延迟，无流量小时写入全局零值桶以区分「无流量」和「未聚合」；`ops_metrics_daily` 已停止写入（无业务读取，暂保留物理表供清理与兼容）。
+- 调度节奏：小时任务每 10 分钟重算减去 5 分钟安全延迟后的最近稳定 UTC 小时，不自动大范围回填更早历史。任务锁同样优先 Redis、回退 PG advisory lock，结果写入 `ops_job_heartbeats`。
 - 状态 phase 为 `disabled`/`pending`/`idle`/`error`/`unavailable`；查询能否走聚合按目标小时逐桶检查覆盖。
 
 <a id="query_routing_and_fallback"></a>

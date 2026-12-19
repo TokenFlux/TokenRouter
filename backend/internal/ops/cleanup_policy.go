@@ -46,10 +46,10 @@ type opsCleanupTarget struct {
 // for one cleanup run.
 type opsCleanupDeletedCounts struct {
 	// errorLogs, ingressRejects, alertEvents, systemLogs, logAudits,
-	// systemMetrics, hourlyPreagg, and dailyPreagg retain backend counts for
-	// targets that returned successfully. Deletes use affected rows; truncations
-	// can use estimates, and an errored target result is not copied into these
-	// totals.
+	// systemMetrics, hourlyPreagg, dailyPreagg, and jobHeartbeats retain backend
+	// counts for targets that returned successfully. Deletes use affected rows;
+	// truncations can use estimates, and an errored target result is not copied
+	// into these totals.
 	errorLogs      int64 // returned error-log deletion count
 	ingressRejects int64 // returned ingress aggregate deletion count
 	alertEvents    int64 // returned alert-event deletion count
@@ -58,6 +58,7 @@ type opsCleanupDeletedCounts struct {
 	systemMetrics  int64 // returned system-metric deletion count
 	hourlyPreagg   int64 // returned hourly-summary deletion count
 	dailyPreagg    int64 // returned daily-summary deletion count
+	jobHeartbeats  int64 // returned job-heartbeat deletion count
 	// batches and throttled sum the backend batch counts and completed throttle
 	// waits for successful targets. A nonempty estimated truncation counts as one
 	// batch; failed targets can have already persisted work outside these totals.
@@ -71,7 +72,7 @@ func (c opsCleanupDeletedCounts) String() string {
 	// Heartbeat and log output express the accumulated throttle duration in
 	// integer milliseconds.
 	return fmt.Sprintf(
-		"error_logs=%d ingress_rejects=%d alert_events=%d system_logs=%d log_audits=%d system_metrics=%d hourly_preagg=%d daily_preagg=%d batches=%d throttled_ms=%d",
+		"error_logs=%d ingress_rejects=%d alert_events=%d system_logs=%d log_audits=%d system_metrics=%d hourly_preagg=%d daily_preagg=%d job_heartbeats=%d batches=%d throttled_ms=%d",
 		c.errorLogs,
 		c.ingressRejects,
 		c.alertEvents,
@@ -80,6 +81,7 @@ func (c opsCleanupDeletedCounts) String() string {
 		c.systemMetrics,
 		c.hourlyPreagg,
 		c.dailyPreagg,
+		c.jobHeartbeats,
 		c.batches,
 		c.throttled.Milliseconds(),
 	)

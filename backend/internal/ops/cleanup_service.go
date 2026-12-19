@@ -24,13 +24,14 @@ import (
 // comes separately from positive runtime logger retention.
 //
 // Reload retires the old cron before creating a replacement and keeps its
-// completion signal after a local wait times out. Stop waits for current and
-// retired cron jobs outside the settings lock; it does not cancel their
-// background run contexts. Every selected run refreshes retention, obtains
-// leader admission and then the common database-maintenance lock, and processes
-// trusted targets in order. Successful earlier targets remain committed when a
-// later target fails, and counters include only targets that returned
-// successfully rather than all partial persisted work.
+// completion signal after a local wait times out. Stop seals future scheduling,
+// cancels the service lifecycle context shared by active runs, and waits for
+// current and retired cron jobs up to the caller's shutdown context. Every selected
+// run refreshes retention, obtains leader admission and then the common
+// database-maintenance lock, and processes trusted targets in order. Successful
+// earlier targets remain committed when a later target fails, and counters
+// include only targets that returned successfully rather than all partial
+// persisted work.
 
 const (
 	// opsCleanupDefaultSchedule supplies the five-field schedule when effective
@@ -119,14 +120,22 @@ type OpsCleanupService struct {
 
 	instanceID string // Redis leader ownership identity
 
-	// mu protects cron, started, stopped, effective, and drainingCrons during
-	// replacement and refresh. Stop seals replacement before copying drains, then waits
-	// outside the lock so jobs can finish preference reads.
+	// cancelMu guards runCtx, runCancel, and canceling independently of mu so
+	// Stop can cancel active runs immediately even while Start, Reload, or
+	// preference refresh holds mu.
+	cancelMu  sync.Mutex         // protects runCtx, runCancel, and canceling
+	canceling bool               // Stop has requested cancellation
+	runCtx    context.Context    // lifecycle context inherited by scheduled runs
+	runCancel context.CancelFunc // cancels active scheduled runs on Stop
+
+	// mu protects cron, started, stopped, effective, stopDone, and drainingCrons
+	// during replacement and refresh.
 	mu        sync.Mutex     // schedule and effective-settings mutex
 	cron      *cron.Cron     // current scheduled cleanup runner
 	started   bool           // startup registration has occurred
 	stopped   bool           // schedule lifecycle permanently closed
 	effective CleanupOptions // current effective retention/pacing values
+	stopDone  chan struct{}  // closed once all captured draining crons exit
 
 	warnNoRedisOnce sync.Once // single Redis alternative diagnostic
 }
@@ -163,16 +172,12 @@ func NewOpsCleanupService(
 }
 
 // Start marks scheduling started once when hard Ops availability and required
-// persistence/backend permit construction. It holds mu through settings
-// computation and schedule replacement using a background context. Initial
-// schedule failure is reported but the started flag remains set.
-//
-// Repeated Start then does not retry that failed registration; Reload supplies
-// later retry while the service remains open. Stop permanently seals future
-// startup. The constructor is inert, and app calls Start before scheduled work
-// is expected; runtime monitoring soft-switch state is not consulted by this
-// cleanup lifecycle.
-func (s *OpsCleanupService) Start() {
+// persistence/backend permit construction. Nil ctx selects context.Background;
+// scheduled runs derive their timeout contexts from ctx so canceling ctx or
+// calling Stop interrupts in-flight cleanup. Initial schedule failure is
+// reported but the started flag remains set; Reload supplies later retry while
+// the service remains open, and Stop permanently seals future startup.
+func (s *OpsCleanupService) Start(ctx context.Context) {
 	if s == nil {
 		return
 	}
@@ -183,48 +188,98 @@ func (s *OpsCleanupService) Start() {
 		reportOptions(s.cfg, "[OpsCleanup] not started (missing deps)")
 		return
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.started || s.stopped {
 		return
 	}
+	s.cancelMu.Lock()
+	if s.canceling {
+		s.cancelMu.Unlock()
+		return
+	}
+	runCtx, runCancel := context.WithCancel(ctx)
+	s.runCtx = runCtx
+	s.runCancel = runCancel
+	s.cancelMu.Unlock()
 	// Keep started true before applying the schedule so one startup cannot
 	// register twice. A failed initial replacement then requires Reload rather
 	// than another Start call.
 	s.started = true
-	if err := s.applyScheduleLocked(context.Background()); err != nil {
+	if err := s.applyScheduleLocked(runCtx); err != nil {
 		reportOptions(s.cfg, "[OpsCleanup] not started: %v", err)
 	}
 }
 
-// Stop permanently seals schedule replacement, retires the current cron, and
-// waits for captured current/retired job completion outside mu. Repeated calls
-// can wait again on retained contexts. Jobs that needed mu for preference
-// refresh can proceed once the lock is released.
-//
-// The method supplies no caller deadline and does not cancel background run
-// contexts. Retired jobs from earlier Reload remain included after local
-// retirement waits timed out. Completion joins cron-owned callbacks, while
-// direct private calls to runScheduled have their own caller ownership; the
-// service cannot restart after this lifecycle closure.
-func (s *OpsCleanupService) Stop() {
+// Stop permanently seals schedule replacement, cancels the lifecycle context so
+// in-flight cleanup runs abort promptly, retires the current cron, and waits
+// for captured current/retired job completion or until ctx expires. Nil ctx
+// waits without a caller deadline. Repeated calls share one completion channel.
+func (s *OpsCleanupService) Stop(ctx context.Context) error {
 	if s == nil {
-		return
+		return nil
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	// Cancel before taking mu so any run or Reload currently blocked in a
+	// context-aware call while holding mu is unblocked immediately.
+	s.cancelMu.Lock()
+	s.canceling = true
+	cancel := s.runCancel
+	s.cancelMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+
 	s.mu.Lock()
 	s.stopped = true
 	if s.cron != nil {
 		s.drainingCrons = append(s.drainingCrons, s.cron.Stop())
 		s.cron = nil
 	}
-	// Copy every retained completion context before releasing mu, then join
-	// outside it so cron callbacks waiting for preference refresh can proceed.
-	pending := append([]context.Context(nil), s.drainingCrons...)
-	s.mu.Unlock()
-	for _, ctx := range pending {
-		<-ctx.Done()
+	if s.stopDone == nil {
+		// Copy every retained completion context before releasing mu, then join
+		// outside it so cron callbacks waiting for preference refresh can proceed.
+		pending := append([]context.Context(nil), s.drainingCrons...)
+		done := make(chan struct{})
+		s.stopDone = done
+		if len(pending) == 0 {
+			close(done)
+		} else {
+			go func() {
+				for _, drainCtx := range pending {
+					<-drainCtx.Done()
+				}
+				close(done)
+			}()
+		}
 	}
+	done := s.stopDone
+	s.mu.Unlock()
+
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// lifecycleContext returns the service lifecycle context, or context.Background
+// when invoked directly in an unstarted fixture.
+func (s *OpsCleanupService) lifecycleContext() context.Context {
+	s.cancelMu.Lock()
+	ctx := s.runCtx
+	s.cancelMu.Unlock()
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
 }
 
 // stopCronLocked retires the current cron and preserves its completion context
@@ -254,9 +309,12 @@ func (s *OpsCleanupService) stopCronLocked() {
 		}
 	}
 	s.drainingCrons = append(pending, ctx)
+	timer := time.NewTimer(opsCleanupCronStopTimeout)
+	defer timer.Stop()
 	select {
 	case <-ctx.Done():
-	case <-time.After(opsCleanupCronStopTimeout):
+	case <-s.lifecycleContext().Done():
+	case <-timer.C:
 		reportOptions(s.cfg, "[OpsCleanup] cron stop timed out")
 	}
 	s.cron = nil
@@ -463,10 +521,13 @@ func (s *OpsCleanupService) runScheduled() {
 		return
 	}
 
-	// Keep admitted cron work independent of scheduler retirement. Stop waits for
-	// callbacks while this run context budgets settings reads, lock attempts, and
-	// target operations.
-	ctx, cancel := context.WithTimeout(context.Background(), opsCleanupRunTimeout)
+	// Derive the run timeout from the service lifecycle context so Stop cancels
+	// settings reads, lock attempts, and in-flight target batches promptly.
+	parent := s.lifecycleContext()
+	if parent.Err() != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(parent, opsCleanupRunTimeout)
 	defer cancel()
 
 	s.refreshEffectiveBeforeRun(ctx)
@@ -547,6 +608,7 @@ func (s *OpsCleanupService) runCleanupOnce(ctx context.Context) (opsCleanupDelet
 		{effective.MinuteMetricsRetentionDays, "ops_system_metrics", "created_at", false, &out.systemMetrics},
 		{effective.HourlyMetricsRetentionDays, "ops_metrics_hourly", "bucket_start", false, &out.hourlyPreagg},
 		{effective.HourlyMetricsRetentionDays, "ops_metrics_daily", "bucket_date", true, &out.dailyPreagg},
+		{effective.ErrorLogRetentionDays, "ops_job_heartbeats", "updated_at", false, &out.jobHeartbeats},
 	}
 	batchSize := effective.BatchSize
 	if batchSize <= 0 {
@@ -612,10 +674,11 @@ func (s *OpsCleanupService) tryAcquireLeaderLock(ctx context.Context) (func(), b
 				return nil, false
 			}
 			return func() {
-				// Reuse the run context for owner-checked release and suppress its failure.
-				// A canceled or expired context can leave the lease until Redis TTL
-				// expiration.
-				_ = s.redisClient.Release(ctx, key, s.instanceID)
+				// Use a short detached context for owner-checked release so shutdown
+				// cancellation or run expiry does not leave the Redis lease stranded.
+				releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), opsCleanupHeartbeatTimeout)
+				defer cancel()
+				_ = s.redisClient.Release(releaseCtx, key, s.instanceID)
 			}, true
 		}
 		// A failed Redis claim attempts advisory leadership; report this alternative

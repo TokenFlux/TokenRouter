@@ -332,21 +332,9 @@ func (m *opsRepoMock) UpsertHourlyMetrics(ctx context.Context, startTime, endTim
 	return nil
 }
 
-// UpsertDailyMetrics accepts fixture daily aggregation requests without
-// retaining any rollup data.
-func (m *opsRepoMock) UpsertDailyMetrics(ctx context.Context, startTime, endTime time.Time) error {
-	return nil
-}
-
 // GetLatestHourlyBucketStart reports no recorded hourly bucket for default
 // aggregation fixtures.
 func (m *opsRepoMock) GetLatestHourlyBucketStart(ctx context.Context) (time.Time, bool, error) {
-	return time.Time{}, false, nil
-}
-
-// GetLatestDailyBucketDate reports no recorded daily bucket for default
-// aggregation fixtures.
-func (m *opsRepoMock) GetLatestDailyBucketDate(ctx context.Context) (time.Time, bool, error) {
 	return time.Time{}, false, nil
 }
 

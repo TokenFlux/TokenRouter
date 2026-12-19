@@ -58,12 +58,7 @@ type opsSchedulableProviderLoadRepository interface {
 // OpsMetricsCollector owns periodic system-metric collection and its permanent
 // shutdown state.
 type OpsMetricsCollector struct {
-	// lifecycleMu serializes lifecycleStopped and loopWG admission. Stop marks
-	// admission closed before waiting, so a later Start cannot add a loop to that
-	// wait.
-	lifecycleMu      sync.Mutex     // start and stop serialization
-	lifecycleStopped bool           // permanent stop admission flag
-	loopWG           sync.WaitGroup // started collection-loop join
+	lifecycle opsLifecycle // start, cancellation, and bounded shutdown join
 	// opsRepo receives metric rows and job heartbeats. collectOnce skips attempts
 	// when this dependency is absent.
 	opsRepo MetricsCollectorRepository // metric and heartbeat writer
@@ -92,13 +87,6 @@ type OpsMetricsCollector struct {
 	// requires a nonnil sampler whose returned system stats remain nonnil on
 	// error.
 	observer HostSampler // live host and dependency sampler
-
-	// stopCh is created inside startOnce and closed through stopOnce under
-	// lifecycleMu. These barriers prevent duplicate workers or repeated channel
-	// closes across Start and Stop.
-	stopCh    chan struct{} // collection-loop termination signal
-	startOnce sync.Once     // single loop start barrier
-	stopOnce  sync.Once     // single channel close barrier
 
 	// skipLogMu protects skipLogAt across skipped attempts. The last emitted
 	// diagnostic time decides whether another leadership failure can log within
@@ -135,87 +123,55 @@ func NewOpsMetricsCollector(
 	}
 }
 
-// Start admits one collection loop unless Stop has already closed lifecycle
-// admission. A nil receiver is ignored, and repeated calls reuse the first
-// start barrier.
-//
-// The lifecycle mutex covers the stopped check, channel creation, and WaitGroup
-// admission so Stop cannot begin waiting while another Start adds work. Once
-// admitted, the worker performs its initial collection before inspecting the
-// stop channel; an immediate Stop can therefore wait for that initial attempt.
+// Start admits one collection loop once unless Stop has already closed
+// lifecycle admission. A nil receiver is ignored; nil ctx selects
+// context.Background. Collection attempts derive their timeout from ctx.
 // @project-doc docs/operations/ops_monitoring_and_alerting.md#ops_signal_pipeline
-func (c *OpsMetricsCollector) Start() {
+func (c *OpsMetricsCollector) Start(ctx context.Context) {
 	if c == nil {
 		return
 	}
-	// Keep stopped-state inspection, channel setup, and loop admission in one
-	// critical section so Stop cannot wait before this Start registers its worker.
-	c.lifecycleMu.Lock()
-	defer c.lifecycleMu.Unlock()
-	if c.lifecycleStopped {
-		return
-	}
-
-	c.startOnce.Do(func() {
-		if c.stopCh == nil {
-			c.stopCh = make(chan struct{})
-		}
-		c.loopWG.Go(func() { ; c.run() })
+	c.lifecycle.start(ctx, func(runCtx context.Context, wg *sync.WaitGroup) {
+		wg.Go(func() { c.run(runCtx) })
 	})
 }
 
-// Stop permanently prevents another Start and waits for the admitted collection
-// loop to finish. A nil receiver is ignored, and repeated callers can wait on
-// the same loop.
-//
-// Closing stopCh wakes a loop waiting between attempts, but active collection
-// uses its own background-derived contexts. Stop does not cancel those calls.
-// The channel close occurs under lifecycleMu before the mutex is released for
-// waiting, allowing a concurrent Start to observe closed admission rather than
-// adding new work.
-func (c *OpsMetricsCollector) Stop() {
+// Stop permanently prevents another Start, cancels the collector lifecycle
+// context, and waits for the admitted collection loop to finish or for ctx to
+// expire. Nil receiver succeeds; nil ctx waits without a caller deadline.
+func (c *OpsMetricsCollector) Stop(ctx context.Context) error {
 	if c == nil {
-		return
+		return nil
 	}
-	// Close lifecycle admission before signaling the worker, then release the
-	// mutex before joining so concurrent Start observes a stopped collector.
-	c.lifecycleMu.Lock()
-	c.lifecycleStopped = true
-
-	c.stopOnce.Do(func() {
-		if c.stopCh != nil {
-			close(c.stopCh)
-		}
-	})
-	c.lifecycleMu.Unlock()
-	c.loopWG.Wait()
+	return c.lifecycle.stop(ctx)
 }
 
 // run performs an initial collection, then waits for the configured delay after
-// each completed attempt. Interval reads and collection duration therefore
-// contribute to the spacing between runs; collection is not scheduled at fixed
-// minute boundaries.
-//
-// The stop channel is observed during the timer wait. If the timer and stop
-// signal are both ready, select can choose another collection before exiting.
-// Stop joins this loop, including any active interval read or collection,
-// rather than canceling those dependency contexts.
-func (c *OpsMetricsCollector) run() {
-	// Perform the startup attempt before creating an interval timer so available
-	// dashboard metrics need not wait for the first configured delay.
+// each completed attempt until runCtx is canceled.
+func (c *OpsMetricsCollector) run(runCtx context.Context) {
+	if runCtx.Err() != nil {
+		return
+	}
 	c.collectOnce()
 
 	for {
+		if runCtx.Err() != nil {
+			return
+		}
 		interval := c.getInterval()
-		// Create a fresh delay after the preceding attempt; stopping discards this
-		// timer and joins any collection already selected.
+		if runCtx.Err() != nil {
+			return
+		}
 		timer := time.NewTimer(interval)
 		select {
-		case <-timer.C:
-			c.collectOnce()
-		case <-c.stopCh:
+		case <-runCtx.Done():
 			timer.Stop()
 			return
+		case <-timer.C:
+			if runCtx.Err() != nil {
+				return
+			}
+			c.collectOnce()
 		}
 	}
 }
@@ -235,9 +191,9 @@ func (c *OpsMetricsCollector) getInterval() time.Duration {
 		return interval
 	}
 
-	// Give the settings lookup its own short context because this loop reads the
-	// interval outside any metric-collection attempt.
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	// Derive the settings lookup from the collector lifecycle context so Stop
+	// cancels blocked reads promptly.
+	ctx, cancel := context.WithTimeout(c.lifecycle.context(), 2*time.Second)
 	defer cancel()
 
 	raw, err := c.settingRepo.GetValue(ctx, SettingKeyOpsMetricsIntervalSeconds)
@@ -294,9 +250,9 @@ func (c *OpsMetricsCollector) collectOnce() {
 		return
 	}
 
-	// Use a fresh attempt context so interval delays and prior attempts consume
-	// none of this run's collection budget.
-	ctx, cancel := context.WithTimeout(context.Background(), opsMetricsCollectorTimeout)
+	// Derive the attempt timeout from the collector lifecycle context so Stop
+	// cancels in-flight queries instead of waiting for the full budget.
+	ctx, cancel := context.WithTimeout(c.lifecycle.context(), opsMetricsCollectorTimeout)
 	defer cancel()
 
 	if !c.isMonitoringEnabled(ctx) {

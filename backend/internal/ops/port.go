@@ -237,22 +237,11 @@ type OpsRepository interface {
 	// These saved global markers support count-based coverage, while percentile
 	// columns retain request statistics for later approximate combination.
 	UpsertHourlyMetrics(ctx context.Context, startTime, endTime time.Time, ignoredStatusCodes []int) error
-	// UpsertDailyMetrics refreshes saved daily dimensions from hourly summaries in
-	// an aggregation-supplied whole-day UTC range. PostgreSQL sums counts, weights
-	// low latency percentiles/means, and selects high-percentile maxima rather
-	// than computing request-level quantiles; missing new dimensions are not
-	// deleted.
-	UpsertDailyMetrics(ctx context.Context, startTime, endTime time.Time) error
 	// GetLatestHourlyBucketStart returns the greatest saved hourly timestamp
 	// across dimensions plus whether a value exists. PostgreSQL uses false for
 	// empty storage; aggregation treats it as a start hint, separate from
 	// global-hour coverage verification.
 	GetLatestHourlyBucketStart(ctx context.Context) (time.Time, bool, error)
-	// GetLatestDailyBucketDate returns the greatest saved date across dimensions
-	// as UTC midnight plus existence. PostgreSQL returns false for empty storage;
-	// aggregation uses it as a recent-window start hint rather than continuous
-	// historical coverage.
-	GetLatestDailyBucketDate(ctx context.Context) (time.Time, bool, error)
 }
 
 // OpsInsertErrorLogInput carries one mutable request diagnostic before

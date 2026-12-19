@@ -90,15 +90,8 @@ type OpsScheduledReportService struct {
 	// does not suppress configured Redis claim failures in later cycles.
 	warnNoRedisOnce sync.Once // missing Redis diagnostic guard
 
-	// startOnce and stopOnce independently guard loop registration and
-	// cancellation through stopCtx and stop. wg joins registered work;
-	// callers serialize startup before shutdown because these fields have
-	// no shared lifecycle mutex.
-	startOnce sync.Once          // initial loop registration
-	stopOnce  sync.Once          // initial cancellation attempt
-	stopCtx   context.Context    // scheduler cancellation context
-	stop      context.CancelFunc // scheduler cancellation handle
-	wg        sync.WaitGroup     // registered loop completion
+	// lifecycle coordinates loop registration, cancellation, and bounded join.
+	lifecycle opsLifecycle // startup, cancellation, and shutdown join
 }
 
 // opsScheduledReport holds one configured report with its cron eligibility and
@@ -183,36 +176,15 @@ func NewOpsScheduledReportService(
 		instanceID:      uuid.NewString(),
 		loc:             loc,
 		warnNoRedisOnce: sync.Once{},
-		startOnce:       sync.Once{},
-		stopOnce:        sync.Once{},
-		stopCtx:         nil,
-		stop:            nil,
-		wg:              sync.WaitGroup{},
 	}
 }
 
-// Start registers the report loop using a background parent context through
-// StartWithContext. Call it before Stop under serialized lifecycle ownership;
-// successful registration is permanent and repeated starts cannot restart a
-// cancelled loop.
-func (s *OpsScheduledReportService) Start() {
-	s.StartWithContext(context.Background())
-}
-
-// StartWithContext registers one report loop when Ops is enabled and query and
-// mail dependencies are present. Nil context selects Background; the derived
-// context cancels scheduled queries when its parent or Stop is cancelled.
-//
-// Callers serialize registration before shutdown. Separate start and stop once
-// guards do not protect cancellation-handle publication or the first WaitGroup
-// increment against Stop. A Stop preceding registration consumes its
-// cancellation guard and cannot cancel a loop registered afterward.
-func (s *OpsScheduledReportService) StartWithContext(ctx context.Context) {
+// Start registers one report loop once when Ops is enabled and query and mail
+// dependencies are present. Nil ctx selects context.Background; the derived
+// context cancels scheduled queries when its parent or Stop is canceled.
+func (s *OpsScheduledReportService) Start(ctx context.Context) {
 	if s == nil {
 		return
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	if s.cfg != nil && !s.cfg.Ops.Enabled {
 		return
@@ -220,73 +192,47 @@ func (s *OpsScheduledReportService) StartWithContext(ctx context.Context) {
 	if s.opsService == nil || s.emailService == nil {
 		return
 	}
-
-	// Publish the cycle context and register its wait count before
-	// launching; the once guard combines repeated starts but does not
-	// serialize Stop.
-	s.startOnce.Do(func() {
-		s.stopCtx, s.stop = context.WithCancel(ctx)
-		s.wg.Add(1)
-		go s.run()
+	s.lifecycle.start(ctx, func(runCtx context.Context, wg *sync.WaitGroup) {
+		wg.Go(func() { s.run(runCtx) })
 	})
 }
 
-// Stop requests cancellation once and waits for registered scheduler work to
-// finish. It accepts a nil receiver; callers finish StartWithContext before
-// invoking it and keep lifecycle calls serialized.
-//
-// Cancellation reaches the cycle's queries and delivery context, while
-// heartbeat writes use detached budgets. The loop can select an already-ready
-// tick before observing cancellation. Calling Stop before registration consumes
-// stopOnce with no handle, so a later start remains outside that cancellation
-// attempt.
-func (s *OpsScheduledReportService) Stop() {
+// Stop permanently seals future starts, cancels the scheduler lifecycle context,
+// and waits for registered scheduler work to finish or for ctx to expire. Nil
+// receiver succeeds; nil ctx waits without a caller deadline.
+func (s *OpsScheduledReportService) Stop(ctx context.Context) error {
 	if s == nil {
+		return nil
+	}
+	return s.lifecycle.stop(ctx)
+}
+
+// run drives the registered scheduler and its minute ticker until runCtx is
+// canceled.
+func (s *OpsScheduledReportService) run(runCtx context.Context) {
+	if runCtx.Err() != nil {
 		return
 	}
-	// Consume the cancellation attempt even when no handle exists; joining
-	// the current wait count cannot register a future loop started after
-	// this call.
-	s.stopOnce.Do(func() {
-		if s.stop != nil {
-			s.stop()
-		}
-	})
-	s.wg.Wait()
-}
-
-// run owns the registered scheduler completion and its minute ticker.
-// StartWithContext establishes stopCtx and increments wg before launching this
-// method; direct invocation requires the same setup.
-//
-// The first cycle runs immediately, including when cancellation is already
-// visible, because it precedes the select. Later ticks and cancellation compete
-// through select, so a ready tick can admit another cycle. Each cycle uses
-// stopCtx for cancellation, and returning stops the ticker and releases the
-// registered wait count.
-func (s *OpsScheduledReportService) run() {
-	// Own both the wait-count release and ticker cleanup in this goroutine,
-	// so Stop can join it once the select exits.
-	defer s.wg.Done()
-
 	ticker := time.NewTicker(opsScheduledReportTickInterval)
 	defer ticker.Stop()
 
 	s.runOnce()
 	for {
 		select {
-		case <-ticker.C:
-			s.runOnce()
-		case <-s.stopCtx.Done():
+		case <-runCtx.Done():
 			return
+		case <-ticker.C:
+			if runCtx.Err() != nil {
+				return
+			}
+			s.runOnce()
 		}
 	}
 }
 
 // runOnce checks due reports under one sixty-second budget derived from the
-// started scheduler's stopCtx. Call it after StartWithContext has established
-// that context. Monitoring refusal, lost leadership, and an empty report list
-// return without a heartbeat.
+// scheduler's lifecycle context. Monitoring refusal, lost leadership, and an
+// empty report list return without a heartbeat.
 //
 // Eligible reports run in definition order over windows ending at the current
 // instant, expressed in the cron location for scheduling. A content-generation
@@ -305,7 +251,7 @@ func (s *OpsScheduledReportService) runOnce() {
 	// Use the published scheduler context so Stop cancels this cycle's
 	// query and mail work; heartbeat writers later receive independent
 	// budgets.
-	ctx, cancel := context.WithTimeout(s.stopCtx, 60*time.Second)
+	ctx, cancel := context.WithTimeout(s.lifecycle.context(), 60*time.Second)
 	defer cancel()
 
 	// Monitoring refusal exits before job status is written, so a retained
@@ -1144,11 +1090,12 @@ func (s *OpsScheduledReportService) tryAcquireLeaderLock(ctx context.Context) (f
 	if !ok {
 		return nil, false
 	}
-	// Reuse the admitted cycle context for owner-checked release; timeout
-	// or cancellation can prevent release, leaving expiry to clear the
-	// unrenewed lease.
+	// Use a short detached context for owner-checked release so shutdown
+	// cancellation or cycle expiry does not leave the Redis lease stranded.
 	return func() {
-		_ = s.redisClient.Release(ctx, key, s.instanceID)
+		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		_ = s.redisClient.Release(releaseCtx, key, s.instanceID)
 	}, true
 }
 

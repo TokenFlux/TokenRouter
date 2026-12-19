@@ -70,6 +70,31 @@ func TestDeleteOldRowsByCTIDBatchesAndThrottles(t *testing.T) {
 	}
 }
 
+// TestDeleteOldRowsByCTIDUsesJobNameForHeartbeats verifies ops_job_heartbeats
+// orders batches by updated_at and its job_name primary key rather than id.
+func TestDeleteOldRowsByCTIDUsesJobNameForHeartbeats(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("create sql mock: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	cutoff := time.Date(2026, 7, 15, 0, 0, 0, 0, time.UTC)
+	query := `(?s)WITH batch AS MATERIALIZED.*WHERE updated_at < \$1.*ORDER BY updated_at ASC, job_name ASC.*DELETE FROM ops_job_heartbeats AS target`
+	mock.ExpectExec(query).WithArgs(cutoff, 100).WillReturnResult(sqlmock.NewResult(0, 1))
+
+	result, err := deleteOldRowsByCTID(context.Background(), db, "ops_job_heartbeats", "updated_at", cutoff, 100, time.Millisecond, false)
+	if err != nil {
+		t.Fatalf("delete heartbeat rows: %v", err)
+	}
+	if result.Deleted != 1 || result.Batches != 1 {
+		t.Fatalf("result = %#v, want deleted=1 batches=1", result)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("sql expectations: %v", err)
+	}
+}
+
 // TestTruncateOpsTableUsesStatisticsInsteadOfFullCount supplies a pg_class
 // estimate followed by a successful TRUNCATE expectation. It checks the
 // returned accounting value uses that estimate rather than an exact row-count

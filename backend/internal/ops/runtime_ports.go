@@ -70,12 +70,6 @@ type AggregationRepository interface {
 	// UpsertHourlyMetrics aggregates raw observations within [startTime, endTime)
 	// using ignoredStatusCodes for SLA classification.
 	UpsertHourlyMetrics(ctx context.Context, startTime, endTime time.Time, ignoredStatusCodes []int) error
-	// GetLatestDailyBucketDate returns the latest persisted UTC daily metric date
-	// and whether at least one daily bucket exists.
-	GetLatestDailyBucketDate(ctx context.Context) (time.Time, bool, error)
-	// UpsertDailyMetrics rolls hourly buckets within [startDate, endDate) into
-	// persisted daily summaries.
-	UpsertDailyMetrics(ctx context.Context, startDate, endDate time.Time) error
 }
 
 // AlertEvaluatorRepository supplies alert rules, event state transitions, raw

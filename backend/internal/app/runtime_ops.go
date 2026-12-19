@@ -55,56 +55,56 @@ func provideOpsRuntime(
 ) *opsRuntimeReady {
 	manager.Register(lifecycle.Hook{Name: "OpsMetricsCollector", StartOrder: 980, StopOrder: shutdownStageProducers, Start: func(ctx context.Context) error {
 		if opsMetricsCollector != nil {
-			opsMetricsCollector.Start()
+			opsMetricsCollector.Start(ctx)
 		}
 		return nil
 	}, Stop: func(ctx context.Context) error {
 		if opsMetricsCollector != nil {
-			opsMetricsCollector.Stop()
+			return opsMetricsCollector.Stop(ctx)
 		}
 		return nil
 	}})
 	manager.Register(lifecycle.Hook{Name: "OpsAggregationService", StartOrder: 980, StopOrder: shutdownStageProducers, Start: func(ctx context.Context) error {
 		if opsAggregation != nil {
-			opsAggregation.Start()
+			opsAggregation.Start(ctx)
 		}
 		return nil
 	}, Stop: func(ctx context.Context) error {
 		if opsAggregation != nil {
-			opsAggregation.Stop()
+			return opsAggregation.Stop(ctx)
 		}
 		return nil
 	}})
 	manager.Register(lifecycle.Hook{Name: "OpsAlertEvaluatorService", StartOrder: 980, StopOrder: shutdownStageProducers, Start: func(ctx context.Context) error {
 		if opsAlertEvaluator != nil {
-			opsAlertEvaluator.Start()
+			opsAlertEvaluator.Start(ctx)
 		}
 		return nil
 	}, Stop: func(ctx context.Context) error {
 		if opsAlertEvaluator != nil {
-			opsAlertEvaluator.Stop()
+			return opsAlertEvaluator.Stop(ctx)
 		}
 		return nil
 	}})
 	manager.Register(lifecycle.Hook{Name: "OpsCleanupService", StartOrder: 980, StopOrder: shutdownStageProducers, Start: func(ctx context.Context) error {
 		if opsCleanup != nil {
-			opsCleanup.Start()
+			opsCleanup.Start(ctx)
 		}
 		return nil
 	}, Stop: func(ctx context.Context) error {
 		if opsCleanup != nil {
-			opsCleanup.Stop()
+			return opsCleanup.Stop(ctx)
 		}
 		return nil
 	}})
 	manager.Register(lifecycle.Hook{Name: "OpsScheduledReportService", StartOrder: 980, StopOrder: shutdownStageProducers, Start: func(ctx context.Context) error {
 		if opsScheduledReport != nil {
-			opsScheduledReport.Start()
+			opsScheduledReport.Start(ctx)
 		}
 		return nil
 	}, Stop: func(ctx context.Context) error {
 		if opsScheduledReport != nil {
-			opsScheduledReport.Stop()
+			return opsScheduledReport.Stop(ctx)
 		}
 		return nil
 	}})

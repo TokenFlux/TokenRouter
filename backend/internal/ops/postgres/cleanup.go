@@ -110,17 +110,23 @@ func deleteOldRowsByCTID(
 		where = fmt.Sprintf("%s < $1::date", timeColumn)
 	}
 
+	// ops_job_heartbeats is keyed by job_name instead of a serial id column.
+	orderKey := "id"
+	if table == "ops_job_heartbeats" {
+		orderKey = "job_name"
+	}
+
 	q := fmt.Sprintf(`
 WITH batch AS MATERIALIZED (
 	  SELECT ctid AS row_ctid FROM %s
 	  WHERE %s
-	  ORDER BY %s ASC, id ASC
+	  ORDER BY %s ASC, %s ASC
 	  LIMIT $2
 )
 DELETE FROM %s AS target
 USING batch
 WHERE target.ctid = batch.row_ctid
-`, table, where, timeColumn, table)
+`, table, where, timeColumn, orderKey, table)
 
 	// Commit each selected CTID batch independently through ExecContext; later
 	// errors cannot roll back completed batches already counted in this result.

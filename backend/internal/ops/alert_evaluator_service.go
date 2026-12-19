@@ -76,13 +76,9 @@ type OpsAlertEvaluatorService struct {
 	cfg        *Options // deployment evaluator options
 	instanceID string   // Redis lease owner
 
-	// stopCh, startOnce, stopOnce, and wg coordinate the one registered
-	// loop and its join. Callers serialize Start before Stop because
-	// independent once guards provide no common lifecycle barrier.
-	stopCh    chan struct{}  // loop termination signal
-	startOnce sync.Once      // first loop registration
-	stopOnce  sync.Once      // first signal closure
-	wg        sync.WaitGroup // registered loop completion
+	// lifecycle coordinates the single evaluator loop, cancellation, and bounded
+	// shutdown wait.
+	lifecycle opsLifecycle // startup, cancellation, and shutdown join
 
 	// mu protects ruleStates and the LastEvaluatedAt and
 	// ConsecutiveBreaches fields in its state objects. Removed rules lose state,
@@ -163,84 +159,51 @@ func NewOpsAlertEvaluatorService(
 	}
 }
 
-// Start registers one evaluator loop, accepting a nil receiver as a no-op. It
-// creates a stop channel when needed and registers the wait count before
-// launching work; dependency and deployment gates are checked by each cycle.
-//
-// Callers finish startup before invoking Stop and serialize lifecycle calls.
-// Separate once guards do not protect stop-channel publication or a first
-// WaitGroup increment against shutdown. Stopping before this registration
-// consumes the closure guard, so later startup can leave an open termination
-// channel.
-func (s *OpsAlertEvaluatorService) Start() {
+// Start registers one evaluator loop once unless Stop has permanently sealed
+// admission, accepting a nil receiver as a no-op. Nil ctx selects
+// context.Background; cycle queries derive their timeouts from ctx.
+func (s *OpsAlertEvaluatorService) Start(ctx context.Context) {
 	if s == nil {
 		return
 	}
-	// Publish the stop channel and register the wait count before launch;
-	// repeated starts share this guard, but Stop uses another guard.
-	s.startOnce.Do(func() {
-		if s.stopCh == nil {
-			s.stopCh = make(chan struct{})
-		}
-		s.wg.Add(1)
-		go s.run()
+	s.lifecycle.start(ctx, func(runCtx context.Context, wg *sync.WaitGroup) {
+		wg.Go(func() { s.run(runCtx) })
 	})
 }
 
-// Stop closes the published termination channel once and waits for registered
-// evaluator work. Call it after Start under serialized lifecycle ownership; it
-// accepts a nil receiver and repeated calls share the completed closure
-// attempt.
-//
-// Active queries use a background cycle timeout and are not cancelled by this
-// channel; accepted-mail marker updates use Background without that deadline. A
-// ready timer can also win the select before the closed channel is observed.
-// Stop before registration consumes stopOnce with no channel, leaving a later
-// loop outside this signal. Stop has no caller deadline.
-func (s *OpsAlertEvaluatorService) Stop() {
+// Stop permanently seals future Start calls, cancels the evaluator lifecycle
+// context, and waits for the registered loop or until ctx expires. Nil receiver
+// succeeds; nil ctx waits without a caller deadline.
+func (s *OpsAlertEvaluatorService) Stop(ctx context.Context) error {
 	if s == nil {
-		return
+		return nil
 	}
-	// Consume the first closure attempt even when registration has not
-	// published a channel; the subsequent wait joins only work already
-	// registered.
-	s.stopOnce.Do(func() {
-		if s.stopCh != nil {
-			close(s.stopCh)
-		}
-	})
-	s.wg.Wait()
+	return s.lifecycle.stop(ctx)
 }
 
-// run owns the registered loop's wait-count release and reusable timer. Start
-// establishes stopCh and increments wg before launch; direct calls require that
-// same setup.
-//
-// A zero-delay timer admits the first evaluation through select, where an
-// already-closed stop channel can compete with readiness. Every admitted cycle
-// reads its interval before evaluating and resets the timer after work
-// completes. Thus the delay follows completion, and shutdown waits for ongoing
-// background-budget evaluation before the loop can observe its signal.
-func (s *OpsAlertEvaluatorService) run() {
-	// Own both wait-count release and timer cleanup here; Stop's join
-	// completes after admitted evaluation and loop termination finish in
-	// this goroutine.
-	defer s.wg.Done()
-
+// run drives periodic alert evaluation with a reusable timer until runCtx is
+// canceled.
+func (s *OpsAlertEvaluatorService) run(runCtx context.Context) {
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 
 	for {
 		select {
+		case <-runCtx.Done():
+			return
 		case <-timer.C:
+			if runCtx.Err() != nil {
+				return
+			}
 			interval := s.getInterval()
+			if runCtx.Err() != nil {
+				return
+			}
 			s.evaluateOnce(interval)
 			// Schedule the next delay after evaluation returns, so
 			// a slow query increases the interval between cycle
 			// starts instead of overlapping local work.
 			timer.Reset(interval)
-		case <-s.stopCh:
-			return
 		}
 	}
 }
@@ -255,7 +218,7 @@ func (s *OpsAlertEvaluatorService) getInterval() time.Duration {
 	if s == nil || s.opsService == nil {
 		return interval
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(s.lifecycle.context(), 2*time.Second)
 	defer cancel()
 
 	// Read failure keeps the ordinary cadence for this cycle; the detached
@@ -307,9 +270,9 @@ func (s *OpsAlertEvaluatorService) evaluateOnce(interval time.Duration) {
 		return
 	}
 
-	// The cycle uses its own background budget, so a stop-channel closure
-	// waits for active query work instead of cancelling this context.
-	ctx, cancel := context.WithTimeout(context.Background(), opsAlertEvaluatorTimeout)
+	// Derive the cycle budget from the service lifecycle context so Stop
+	// cancels active query work promptly.
+	ctx, cancel := context.WithTimeout(s.lifecycle.context(), opsAlertEvaluatorTimeout)
 	defer cancel()
 
 	if s.opsService != nil && !s.opsService.IsMonitoringEnabled(ctx) {
@@ -1031,11 +994,12 @@ func (s *OpsAlertEvaluatorService) maybeSendAlertEmail(ctx context.Context, runt
 		anySent = true
 	}
 
-	// Mark the event after any accepted callback using Background with no
-	// method-specific timeout; ignored storage error leaves the true return
-	// independent of durable marking.
+	// Mark the event after any accepted callback using a bounded detached budget
+	// so shutdown cancellation does not lose the durable marker or hang forever.
 	if anySent {
-		_ = s.opsRepo.UpdateAlertEventEmailSent(context.Background(), event.ID, true)
+		markCtx, markCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer markCancel()
+		_ = s.opsRepo.UpdateAlertEventEmailSent(markCtx, event.ID, true)
 	}
 	return anySent
 }
