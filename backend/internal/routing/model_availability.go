@@ -62,7 +62,7 @@ type AvailabilityProvider struct {
 
 // AvailabilityReader supplies persistent candidate records for a group and
 // platform query.
-type AvailabilityReader func(context.Context, *int64, []string, bool) ([]AvailabilityProvider, error)
+type AvailabilityReader func(context.Context, *int64, []string) ([]AvailabilityProvider, error)
 
 // ModelAvailability diagnoses group model configuration through its injected
 // persistent reader and mapping helper.
@@ -167,7 +167,7 @@ func (s *ModelAvailability) DiagnoseCompatibleRouting(
 		return ModelAvailabilityDiagnosis{HasProvidersInPool: true, HasModelSupport: true}
 	}
 
-	providers, err := s.Read(ctx, groupID, availabilityPlatforms(platform), false)
+	providers, err := s.Read(ctx, groupID, availabilityPlatforms(platform))
 	if err != nil {
 		// A failed query supplies no proof of configured model absence. Return
 		// conservative support flags so the entry keeps its service-unavailable

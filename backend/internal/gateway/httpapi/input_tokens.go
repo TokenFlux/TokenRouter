@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,7 +13,9 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/counting"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	gatewaytelemetry "github.com/TokenFlux/TokenRouter/internal/gateway/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -179,5 +182,15 @@ func (h *OpenAITokensHandler) ResponsesInputTokens(c *gin.Context) {
 	}
 	requestPlatform := h.backend.Platform(apiKey)
 	sessionHash := h.backend.SessionHash(c, OpenAISelectionSession, body)
-	counting.RunInputTokens(h.backend.InputTokensExecution(c, InputTokensCall{Key: apiKey, Body: body, Model: reqModel, RoutingModel: routingModel, PreviousResponseID: previousResponseID, Platform: requestPlatform, SessionHash: sessionHash, Log: reqLog}), h.options.MaxSwitches)
+	observe := failover.Observe(gatewaytelemetry.Failover)
+	if observer, ok := h.backend.(interface {
+		FailoverObservation(context.Context, string, map[string]any)
+	}); ok {
+		observe = observer.FailoverObservation
+	}
+	counting.RunInputTokens(
+		h.backend.InputTokensExecution(c, InputTokensCall{Key: apiKey, Body: body, Model: reqModel, RoutingModel: routingModel, PreviousResponseID: previousResponseID, Platform: requestPlatform, SessionHash: sessionHash, Log: reqLog}),
+		h.options.MaxSwitches,
+		observe,
+	)
 }

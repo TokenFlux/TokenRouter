@@ -302,9 +302,14 @@ func (a *attempt) NormalizeDateline(ctx context.Context, body []byte) ([]byte, b
 }
 
 // PrepareNativeReplay unpacks matching trc1 continuity envelopes or strips
-// incompatible envelopes for native Messages forwarding.
+// incompatible envelopes for native Messages forwarding and marks the attempt
+// state so request builders do not repeat the scan.
 func (a *attempt) PrepareNativeReplay(ctx context.Context, body []byte, model string) ([]byte, error) {
-	return a.s.prepareNativeMessagesReplay(ctx, a.provider, model, body)
+	rewritten, err := a.s.prepareNativeMessagesReplay(ctx, a.provider, model, body)
+	if err == nil && a.state != nil {
+		a.state.NativeReplayPrepared = true
+	}
+	return rewritten, err
 }
 
 // PlatformModel returns the Anthropic wire identifier for the supplied mapped

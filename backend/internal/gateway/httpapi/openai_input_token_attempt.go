@@ -180,3 +180,23 @@ func (p *inputTokensAttemptBridge) Release() {
 		release()
 	}
 }
+
+// TempUnscheduleRetryableError forwards typed upstream failover errors to the
+// configured temporary-unscheduler callback or an execution implementation that
+// satisfies failover.TempUnscheduler[*failover.UpstreamFailoverError].
+func (p *inputTokensAttemptBridge) TempUnscheduleRetryableError(ctx context.Context, id int64, failure *failover.AttemptFailure) {
+	if failure == nil {
+		return
+	}
+	original, ok := errors.AsType[*failover.UpstreamFailoverError](failure.Cause)
+	if !ok {
+		return
+	}
+	if p.ports.TempUnschedule != nil {
+		p.ports.TempUnschedule(ctx, id, original)
+		return
+	}
+	if unscheduler, ok := p.ports.Execution.(failover.TempUnscheduler[*failover.UpstreamFailoverError]); ok {
+		unscheduler.TempUnscheduleRetryableError(ctx, id, original)
+	}
+}

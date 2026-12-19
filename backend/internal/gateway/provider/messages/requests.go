@@ -40,16 +40,21 @@ func (r *Runtime) buildRequest(ctx context.Context, output HTTPBoundary, state *
 	if err != nil {
 		return nil, nil, err
 	}
-	body, _, err = gatewayadapter.PrepareNativeReplayWithResolution(
-		ctx,
-		target,
-		attributes,
-		body,
-		protocol.ProtocolAnthropicMessages,
-		protocol.ProtocolAnthropicMessages,
-	)
-	if err != nil {
-		return nil, nil, err
+	if state == nil || !state.NativeReplayPrepared {
+		body, _, err = gatewayadapter.PrepareNativeReplayWithResolution(
+			ctx,
+			target,
+			attributes,
+			body,
+			protocol.ProtocolAnthropicMessages,
+			protocol.ProtocolAnthropicMessages,
+		)
+		if err != nil {
+			return nil, nil, err
+		}
+		if state != nil {
+			state.NativeReplayPrepared = true
+		}
 	}
 	body, err = gatewayadapter.ApplyModelAttributeParameters(body, attributes)
 	if err != nil {
@@ -131,16 +136,21 @@ func (r *Runtime) buildPassthroughRequest(ctx context.Context, output HTTPBounda
 	if err != nil {
 		return nil, nil, err
 	}
-	body, _, err = gatewayadapter.PrepareNativeReplayWithResolution(
-		ctx,
-		target,
-		attributes,
-		body,
-		protocol.ProtocolAnthropicMessages,
-		protocol.ProtocolAnthropicMessages,
-	)
-	if err != nil {
-		return nil, nil, err
+	if state == nil || !state.NativeReplayPrepared {
+		body, _, err = gatewayadapter.PrepareNativeReplayWithResolution(
+			ctx,
+			target,
+			attributes,
+			body,
+			protocol.ProtocolAnthropicMessages,
+			protocol.ProtocolAnthropicMessages,
+		)
+		if err != nil {
+			return nil, nil, err
+		}
+		if state != nil {
+			state.NativeReplayPrepared = true
+		}
 	}
 	body, err = gatewayadapter.ApplyModelAttributeParameters(body, attributes)
 	if err != nil {
@@ -211,9 +221,14 @@ func (r *Runtime) buildCountRequest(ctx context.Context, output HTTPBoundary, st
 		countModel = strings.Clone(strings.TrimSpace(wirejson.ParseView(body).Get("model").String()))
 	}
 	var err error
-	body, err = r.prepareNativeMessagesReplay(ctx, target, countModel, body)
-	if err != nil {
-		return nil, nil, err
+	if state == nil || !state.NativeReplayPrepared {
+		body, err = r.prepareNativeMessagesReplay(ctx, target, countModel, body)
+		if err != nil {
+			return nil, nil, err
+		}
+		if state != nil {
+			state.NativeReplayPrepared = true
+		}
 	}
 	// Apply group prompt-cache policy for API-key passthrough counting and
 	// direct builder callers without re-running it on ordinary CountTokens calls

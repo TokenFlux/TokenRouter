@@ -12,8 +12,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewaysession "github.com/TokenFlux/TokenRouter/internal/gateway/session"
+	gatewaytelemetry "github.com/TokenFlux/TokenRouter/internal/gateway/telemetry"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -100,6 +102,9 @@ type OpenAITokenPorts struct {
 	// operation is called.
 	MissingDependencies []string
 	Rules               ErrorRuleMatcher // terminal preflight error-rule matcher
+	// TempUnschedule optionally applies provider cooldowns after retryable
+	// input-token failures exhaust same-provider retries.
+	TempUnschedule func(context.Context, int64, *failover.UpstreamFailoverError)
 }
 
 // Access returns the effective key or a copy of the authenticated context key.
@@ -203,6 +208,12 @@ func (p OpenAITokenPorts) SessionHash(c *gin.Context, _ OpenAISessionInput, body
 // observations.
 func (OpenAITokenPorts) AuthLatency(c *gin.Context, ms int64) {
 	SetOpsLatencyMs(c, OpsAuthLatencyMsKey, ms)
+}
+
+// FailoverObservation forwards input-token failover events and fields to
+// gateway telemetry recording.
+func (OpenAITokenPorts) FailoverObservation(ctx context.Context, event string, values map[string]any) {
+	gatewaytelemetry.Failover(ctx, event, values)
 }
 
 // tokenSelectionError classifies counting selection using the effective key's

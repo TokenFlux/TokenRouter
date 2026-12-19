@@ -48,11 +48,11 @@ func NewModelAvailability(source AvailabilityProviders, groupPolicies *routing.P
 	if source == nil {
 		return result
 	}
-	result.Read = func(ctx context.Context, group *int64, platforms []string, grouped bool) ([]routing.AvailabilityProvider, error) {
+	result.Read = func(ctx context.Context, group *int64, platforms []string) ([]routing.AvailabilityProvider, error) {
 		if forced, ok := apikey.ForcePlatformFromContext(ctx); ok && strings.TrimSpace(forced) != "" {
 			platforms = []string{forced}
 		}
-		values, err := source.ListModelAvailabilityCandidates(ctx, group, platforms, grouped)
+		values, err := source.ListModelAvailabilityCandidates(ctx, group, platforms, false)
 		if err != nil {
 			return nil, err
 		}

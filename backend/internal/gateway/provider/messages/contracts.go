@@ -74,6 +74,10 @@ type AttemptState struct {
 	// prompt-cache breakpoint and TTL rules so buildRequest and
 	// buildPassthroughRequest skip duplicate rewrites.
 	CachePolicyApplied bool // prompt-cache policy already applied
+	// NativeReplayPrepared records that this attempt already unpacked or stripped
+	// token-path trc1 continuity envelopes so request builders skip rescanning
+	// the payload for literal "trc1:" occurrences.
+	NativeReplayPrepared bool // native replay continuity pass already applied
 	// MimicApplied and ClientHadCacheControl capture pre-mimic cache marker
 	// presence whenever OAuth mimicry runs so inject_if_missing and top_level
 	// rewrite preserve OAuth mimicry semantics accurately.

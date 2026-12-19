@@ -1434,3 +1434,33 @@ func TestConvertedAttemptBuild_EnforcesGroupBetaPoliciesOnBedrockVertexAndDirect
 	require.ErrorAs(t, err, &blocked)
 	require.Contains(t, blocked.Message, anthropic.BetaContext1M)
 }
+
+// TestAttemptPrepareNativeReplaySetsFlagAndBuildRequestSkipsSecondPass verifies
+// that attempt.PrepareNativeReplay records NativeReplayPrepared and that
+// buildRequest skips a redundant replay pass when that flag is already set.
+func TestAttemptPrepareNativeReplaySetsFlagAndBuildRequestSkipsSecondPass(t *testing.T) {
+	svc := NewRuntime(Dependencies{}, Options{})
+	target := newVertexServiceAccount(501)
+	state := &AttemptState{}
+	a := &attempt{s: svc, provider: target, state: state}
+
+	plain := []byte(`{"model":"claude-opus-4-6","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`)
+	out, err := a.PrepareNativeReplay(t.Context(), plain, "claude-opus-4-6")
+	require.NoError(t, err)
+	require.Equal(t, plain, out)
+	require.True(t, state.NativeReplayPrepared)
+
+	// A pre-marked state skips PrepareNativeReplayWithResolution even when the
+	// body contains an unparseable carrier-prefixed signature token.
+	carrierBody := []byte(`{"model":"claude-opus-4-6","max_tokens":16,"messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"t","signature":"` + ir.CarrierPrefix + `raw-not-valid-carrier"}]},{"role":"user","content":"hi"}]}`)
+	c := newVertexBetaTestContext(t, "")
+	_, prepared, err := svc.buildRequest(t.Context(), c, state, target, carrierBody, "vertex-tok", "service_account", "claude-opus-4-6", false, false)
+	require.NoError(t, err)
+	require.Contains(t, string(prepared), ir.CarrierPrefix+"raw-not-valid-carrier")
+
+	// A fresh state triggers the pass and sets NativeReplayPrepared on success.
+	fresh := &AttemptState{}
+	_, _, err = svc.buildRequest(t.Context(), c, fresh, target, plain, "vertex-tok", "service_account", "claude-opus-4-6", false, false)
+	require.NoError(t, err)
+	require.True(t, fresh.NativeReplayPrepared)
+}
