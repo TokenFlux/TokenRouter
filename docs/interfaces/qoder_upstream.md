@@ -76,7 +76,7 @@
 
 - 目录与协议模块：`provider/qodermodel` 维护单账号模型索引与原生能力约束（按最终路由键、客户端协议与 `qoder_chat` 匹配属性）；`protocol/qoder`、`protocol/codec/qoderchat` 与 `protocol/convert` 完成四类文本请求的 IR 归一化、能力拒绝与包裹式流解码。
 - 上游执行模块：`upstream/qoder` 实现桌面协议、签名、会话历史与合并响应读取器。
-- 本机凭据导入隔离：本机凭据读取隔离在 `upstream/qoder/localauth`（仅用于手动导入与 opt-in 测试，macOS 读站点 `auth.v1.dat`、`auth.machine-id` 与 Keychain 并校验版本与站点，旧 CLI 文件可显式导入；仅在内存中解密，正常服务不读本机登录资料）。
+- 本机凭据导入隔离：本机凭据读取隔离在 `upstream/qoder/localauth` 并以 `//go:build qoder_localauth` 门控（仅用于手动导入与 opt-in 测试，macOS 读站点 `auth.v1.dat`、`auth.machine-id` 与 Keychain 并校验版本与站点，旧 CLI 文件可显式导入；仅在内存中解密，正常服务不编译也不读本机登录资料）。
 - 无状态完整历史：四个文本入口（含带 `input` 的 Cursor Chat 与归一化后的旧式 Responses `messages`）均由客户端提交完整历史。
 - Responses 状态字段限制：仅接受省略 `store` 或 `store:false`；传入 `store:true`、`previous_response_id`、`conversation`、孤立或无 ID 工具结果或 `item_reference` 直接在本地返回 HTTP `400`。
 - 会话键与工具轮次：多轮工具调用须在当轮 `input` 中同时提交原始消息、函数调用与结果。响应 ID 标识当次输出与使用记录，Redis 粘性仅绑定实际请求会话键，网关归一化 `x-anthropic-billing-header` 中的易变 `cch` 指纹且只为原生会话匹配保留指纹与用量。

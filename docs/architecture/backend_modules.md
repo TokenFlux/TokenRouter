@@ -27,8 +27,7 @@ backend/
 │   ├── provider/                                        上游提供商、凭据、授权、健康和维护
 │   │   ├── modelrules/                                  内置提供商的路由身份、型号属性、执行约束和分组合并解析
 │   │   ├── qodermodel/                                  Qoder 账号模型别名、快照索引和原生约束
-│   │   ├── transfer/                                    提供商导入、导出与 CRS 同步的传输值
-│   │   └── usageview/                                   提供商用量展示及 Grok 快照副本
+│   │   └── transfer/                                    提供商导入、导出与 CRS 同步的传输值
 │   ├── apikey/                                          网关 Key、认证快照、访问策略和失效传播
 │   ├── app/                                             应用装配、依赖绑定和运行资源登记
 │   │   ├── bootstrap/                                   数据库与 Redis 引导、迁移、密钥、时区及初始数据
@@ -196,6 +195,7 @@ backend/
 │   │   ├── grok/                                        Grok/xAI 认证、聊天、媒体、搜索和配额
 │   │   ├── internal/                                    仅供 upstream 子包复用的实现；分类目录
 │   │   │   ├── googleauth/                              Google Service Account 认证
+│   │   │   ├── responsebody/                            上游响应体有界读取与错误体脱敏截断
 │   │   │   └── usageclient/                             供应商用量查询的共享 HTTP 客户端
 │   │   ├── jev/                                         Jev SystemOne 单次上游请求
 │   │   ├── kimi/                                        Kimi 模型、用量及错误识别
@@ -206,7 +206,7 @@ backend/
 │   │   │   └── ws/                                      Responses 握手、连接池与参数更新
 │   │   │       └── relay/                               WebSocket 双向帧转发与指标
 │   │   ├── qoder/                                       Qoder 站点、签名、模型、会话与 SSE
-│   │   │   └── localauth/                               Qoder 本机授权文件解析
+│   │   │   └── localauth/                               Qoder 本机授权文件解析（`qoder_localauth` 构建标签隔离）
 │   │   ├── usagecontract/                               供应商用量查询的请求格式
 │   │   ├── usageprovider/                               Sub2API、New API、Zivv 等用量适配
 │   │   ├── usageview/                                   用量、额度、订阅档位和归一化校验
