@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"strconv"
 
-	"entgo.io/ent/dialect"
-
 	dbent "github.com/TokenFlux/TokenRouter/ent"
 	"github.com/TokenFlux/TokenRouter/ent/paymentauditlog"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
@@ -25,9 +23,23 @@ import (
 // detail for a positive grant, then commits both participation and final audit
 // state together. Early errors retain rollback cleanup, while ordinary failure
 // observations use the separate callback and cannot replace that transaction
-// result. Claim SQL chooses dialect-specific placeholders and clock expression
-// but keeps values bound. Detail encoding errors are discarded by helpers, so
+// result. Claim SQL uses standard numbered parameters and CURRENT_TIMESTAMP
+// without dialect branching. Detail encoding errors are discarded by helpers, so
 // transaction callers provide encodable diagnostic values.
+
+// affiliateRebateAuditClaimSQL atomically inserts a provisional applied audit
+// row when no completed applied or skipped row exists for the order.
+const affiliateRebateAuditClaimSQL = `
+INSERT INTO payment_audit_logs (order_id, action, detail, operator, created_at)
+SELECT CAST($1 AS TEXT), 'AFFILIATE_REBATE_APPLIED', CAST($2 AS TEXT), 'system', CURRENT_TIMESTAMP
+WHERE NOT EXISTS (
+	SELECT 1
+	FROM payment_audit_logs
+	WHERE order_id = CAST($1 AS TEXT)
+	  AND action IN ('AFFILIATE_REBATE_APPLIED', 'AFFILIATE_REBATE_SKIPPED')
+)
+ON CONFLICT (order_id, action) DO NOTHING
+RETURNING id`
 
 // ApplyOrderRebate owns the transaction that claims an order audit action,
 // invokes promotion participation, and persists the applied/skipped result.
@@ -131,8 +143,7 @@ func (s *OrderStore) TryClaimAffiliateRebateAudit(ctx context.Context, client *d
 		"baseAmount": basePoints,
 		"status":     "reserved",
 	})
-	query, args := BuildAffiliateRebateAuditClaimQuery(client, oid, string(detail))
-	rows, err := client.QueryContext(ctx, query, args...)
+	rows, err := client.QueryContext(ctx, affiliateRebateAuditClaimSQL, oid, string(detail))
 	if err != nil {
 		return false, err
 	}
@@ -151,66 +162,6 @@ func (s *OrderStore) TryClaimAffiliateRebateAudit(ctx context.Context, client *d
 		return false, err
 	}
 	return true, nil
-}
-
-// BuildAffiliateRebateAuditClaimQuery returns the claim SQL and arguments for
-// the supplied client dialect. PostgreSQL uses numbered text-cast placeholders
-// and NOW; other dialects use positional placeholders with a repeated order
-// argument.
-//
-// Both forms avoid an existing applied/skipped record and ignore conflicts on
-// order/action before returning the new ID. The inserted action begins as
-// applied with reserved detail, and UpdateClaimedAffiliateRebateAudit sets its
-// final action/detail inside the caller's transaction. Query construction
-// performs no persistence and relies on the existing audit uniqueness rule for
-// its conflict handling.
-func BuildAffiliateRebateAuditClaimQuery(client *dbent.Client, orderID, detail string) (string, []any) {
-	nowExpr := PaymentAuditCurrentTimestampExpr(client)
-	if PaymentAuditDialect(client) == dialect.Postgres {
-		return fmt.Sprintf(`
-INSERT INTO payment_audit_logs (order_id, action, detail, operator, created_at)
-SELECT $1::text, 'AFFILIATE_REBATE_APPLIED', $2::text, 'system', %s
-WHERE NOT EXISTS (
-	SELECT 1
-	FROM payment_audit_logs
-	WHERE order_id = $1::text
-	  AND action IN ('AFFILIATE_REBATE_APPLIED', 'AFFILIATE_REBATE_SKIPPED')
-)
-ON CONFLICT (order_id, action) DO NOTHING
-RETURNING id`, nowExpr), []any{orderID, detail}
-	}
-	return fmt.Sprintf(`
-INSERT INTO payment_audit_logs (order_id, action, detail, operator, created_at)
-SELECT ?, 'AFFILIATE_REBATE_APPLIED', ?, 'system', %s
-WHERE NOT EXISTS (
-	SELECT 1
-	FROM payment_audit_logs
-	WHERE order_id = ?
-	  AND action IN ('AFFILIATE_REBATE_APPLIED', 'AFFILIATE_REBATE_SKIPPED')
-)
-ON CONFLICT (order_id, action) DO NOTHING
-RETURNING id`, nowExpr), []any{orderID, detail, orderID}
-}
-
-// PaymentAuditCurrentTimestampExpr returns NOW for PostgreSQL and
-// CURRENT_TIMESTAMP for other or unavailable client dialects. The claim query
-// embeds that trusted expression while keeping order and detail values as
-// bound arguments.
-func PaymentAuditCurrentTimestampExpr(client *dbent.Client) string {
-	if PaymentAuditDialect(client) == dialect.Postgres {
-		return "NOW()"
-	}
-	return "CURRENT_TIMESTAMP"
-}
-
-// PaymentAuditDialect returns the supplied client driver's dialect name, or
-// empty text when client/driver is absent. Query builders use that empty
-// result to select their non-PostgreSQL placeholder and timestamp form.
-func PaymentAuditDialect(client *dbent.Client) string {
-	if client == nil || client.Driver() == nil {
-		return ""
-	}
-	return client.Driver().Dialect()
 }
 
 // UpdateClaimedAffiliateRebateAudit updates the provisional applied action to

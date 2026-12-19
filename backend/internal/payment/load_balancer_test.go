@@ -512,10 +512,7 @@ func TestDecryptConfig_PlaintextAndLegacyCompat(t *testing.T) {
 
 	plaintextJSON := `{"appId":"app-123","secret":"sec-xyz"}`
 
-	legacyEncrypted, err := Encrypt(plaintextJSON, key)
-	if err != nil {
-		t.Fatalf("seed Encrypt: %v", err)
-	}
+	legacyEncrypted := encryptLegacyFixture(t, plaintextJSON, key)
 
 	tests := []struct {
 		name   string // parallel decoding scenario name

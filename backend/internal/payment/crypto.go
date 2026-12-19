@@ -3,17 +3,14 @@ package payment
 import (
 	"crypto/aes"
 	"crypto/cipher"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"strings"
 )
 
-// crypto.go encodes legacy provider ciphertext and reads both plaintext and
-// encrypted provider configuration.
+// crypto.go reads both plaintext and legacy encrypted provider configuration.
 // Persisted provider configuration can be plaintext JSON or the historical
 // three-part AES-GCM representation. JSON parsing is attempted first, so an
 // empty value or JSON null can be readable while producing a nil map for
@@ -22,81 +19,22 @@ import (
 //
 // Legacy ciphertext stores base64 nonce, authentication tag and encrypted
 // bytes in that order, whereas Go GCM seals encrypted bytes followed by the
-// tag. Encrypt splits that result and Decrypt rejoins it before
-// authentication. Decrypt checks key and field decoding but delegates
-// nonce-length handling to GCM.Open, which can panic for a decoded nonce of
-// the wrong size. Configuration callers therefore do not receive an error for
-// every malformed legacy value.
+// tag. Decrypt validates key length, base64 decoding, and GCM nonce size
+// before rejoining encrypted bytes and tag for authentication, returning an
+// error for any malformed legacy value instead of panicking in GCM.Open.
 
 // AES256KeySize is the byte length required for historical AES-256-GCM
 // configuration and signing key material.
 const AES256KeySize = 32
 
-// Encrypt produces the historical base64 iv:authTag:ciphertext representation
-// from plaintext and an exact 32-byte key. It uses a fresh cryptographic nonce
-// and no additional authenticated data; nonce generation or cipher
-// construction failure returns an error.
-//
-// Go GCM seals encrypted bytes followed by its authentication tag, so the
-// result is split before serialization to match the three-part stored format.
-// Plaintext bytes are supplied from the Go string, and each binary component
-// uses standard base64. The supplied key is read during the call.
-//
-// Deprecated: provider configuration is stored as plaintext JSON.
-// Encrypt remains available to create legacy ciphertext fixtures.
-func Encrypt(plaintext string, key []byte) (string, error) {
-	if len(key) != AES256KeySize {
-		return "", fmt.Errorf("encryption key must be %d bytes, got %d", AES256KeySize, len(key))
-	}
-
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return "", fmt.Errorf("create AES cipher: %w", err)
-	}
-
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", fmt.Errorf("create GCM: %w", err)
-	}
-
-	// Use GCM's nonce size for the serialized IV.
-	nonce := make([]byte, gcm.NonceSize())
-	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return "", fmt.Errorf("generate nonce: %w", err)
-	}
-
-	// GCM appends its tag to encrypted bytes with no additional authenticated
-	// data. The stored legacy format needs that tag separated before its base64
-	// serialization.
-	sealed := gcm.Seal(nil, nonce, []byte(plaintext), nil)
-
-	// Use GCM's reported overhead to separate the trailing authentication tag.
-	// Keeping encrypted bytes and tag distinct preserves the historical
-	// iv:tag:ciphertext field order.
-	tagSize := gcm.Overhead()
-	ciphertext := sealed[:len(sealed)-tagSize]
-	authTag := sealed[len(sealed)-tagSize:]
-
-	// Serialize each binary component separately using standard base64 before
-	// colon joining. Decrypt relies on nonce, tag and ciphertext occupying those
-	// three positions.
-	return fmt.Sprintf("%s:%s:%s",
-		base64.StdEncoding.EncodeToString(nonce),
-		base64.StdEncoding.EncodeToString(authTag),
-		base64.StdEncoding.EncodeToString(ciphertext),
-	), nil
-}
-
 // Decrypt authenticates the historical base64 iv:authTag:ciphertext
-// representation using an exact 32-byte key. It decodes the three fields and
-// rejoins encrypted bytes with the tag for Go GCM.Open, returning plaintext
-// after authentication.
+// representation using an exact 32-byte key. It decodes the three fields,
+// verifies the decoded nonce matches GCM's required size, and rejoins
+// encrypted bytes with the tag for Go GCM.Open, returning plaintext after
+// authentication.
 //
-// Key length, field count, base64 decoding and ordinary authentication
-// failures return errors. The decoded nonce must have GCM's required size:
-// this implementation does not check its length before Open, and the pinned Go
-// implementation panics for a wrong-size nonce. Callers must account for that
-// precondition when admitting legacy values.
+// Key length, field count, base64 decoding, nonce length, and authentication
+// failures all return errors.
 //
 // Deprecated: provider configuration is stored as plaintext JSON.
 // Decrypt reads legacy ciphertext until those records are saved again as JSON.
@@ -133,6 +71,10 @@ func Decrypt(ciphertext string, key []byte) (string, error) {
 	gcm, err := cipher.NewGCM(block)
 	if err != nil {
 		return "", fmt.Errorf("create GCM: %w", err)
+	}
+	// Reject wrong-size nonces explicitly before Open because Go's standard GCM panics on mismatch.
+	if len(nonce) != gcm.NonceSize() {
+		return "", fmt.Errorf("invalid IV length: expected %d bytes, got %d", gcm.NonceSize(), len(nonce))
 	}
 
 	// Restore Go's encrypted-bytes-then-tag input after decoding the stored
@@ -176,10 +118,9 @@ func ConfiguredEncryptionKey(raw string, configured bool) (EncryptionKey, string
 // writable empty configuration.
 //
 // A JSON decode failure permits a ciphertext attempt only with a 32-byte key.
-// Recoverable decrypt or JSON errors become nil,false for caller diagnostics,
-// while Decrypt's nonce precondition still applies. The successful result is a
-// newly decoded string map, and new provider writes use JSON through
-// ConfigService.
+// Decrypt or JSON errors (including wrong-size nonces) become nil,false for
+// caller diagnostics. The successful result is a newly decoded string map, and
+// new provider writes use JSON through ConfigService.
 func parseProviderConfig(stored string, encryptionKey []byte) (map[string]string, bool) {
 	if stored == "" {
 		return nil, true

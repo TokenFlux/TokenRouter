@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"entgo.io/ent/dialect"
 	"entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
 
@@ -28,7 +29,8 @@ import (
 // before accepting its state change.
 //
 // PostgreSQL row locks protect status/time comparisons and required audit
-// replacement, while SQLite scenario clients omit those locks. Repeated audit
+// replacement, while SQLite unit-test clients omit those locks because Ent
+// rejects FOR UPDATE on dialect.SQLite. Repeated audit
 // actions archive their prior detail, and missing or contradictory recovery
 // data returns manual-recovery errors. Pending records retain compatibility
 // rules for legacy deductions and empty local operation IDs. Each transaction
@@ -168,14 +170,11 @@ func refundAudit(ctx context.Context, client *dbent.Client, id int64, action str
 
 // lockedRefundOrder reads one order with FOR UPDATE for non-SQLite dialects.
 // Callers use a transaction and retain the row lock through their status/time
-// comparison and subsequent refund writes; SQLite scenario clients omit the
-// lock.
+// comparison and subsequent refund writes; Ent rejects FOR UPDATE on SQLite, so
+// untagged SQLite unit-test fixtures omit the clause.
 func lockedRefundOrder(ctx context.Context, client *dbent.Client, id int64) (*dbent.PaymentOrder, error) {
 	return client.PaymentOrder.Query().Where(paymentorder.IDEQ(id)).Where(func(q *sql.Selector) {
-		// SQLite scenario clients omit row locking; production dialects retain FOR
-		// UPDATE through the caller's transaction while refund state and audit are
-		// compared and written.
-		if q.Dialect() != "sqlite3" {
+		if q.Dialect() != dialect.SQLite {
 			q.ForUpdate()
 		}
 	}).Only(ctx)

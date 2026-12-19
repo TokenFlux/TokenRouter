@@ -2,15 +2,14 @@ package payment
 
 import (
 	"crypto/rand"
+	"encoding/base64"
+	"fmt"
 	"strings"
 	"testing"
 )
 
 // Historical configuration ciphertext needs round trips across text lengths
-// and Unicode while rejecting unusable keys and tested format errors. These
-// tests compare restored plaintext and three serialized fields, using fresh
-// random keys per test; wrong decoded nonce length is outside this fixture
-// set.
+// and Unicode while rejecting unusable keys, wrong-size nonces, and format errors.
 
 // makeKey returns a fresh thirty-two-byte cryptographic key for one test. The
 // returned bytes are independent storage used by Encrypt and Decrypt. An
@@ -44,10 +43,7 @@ func TestEncryptDecryptRoundTrip(t *testing.T) {
 
 	// Bound plaintext failure excerpts to thirty bytes for diagnostics.
 	for _, pt := range plaintexts {
-		encrypted, err := Encrypt(pt, key)
-		if err != nil {
-			t.Fatalf("Encrypt(%q) error: %v", pt[:min(len(pt), 30)], err)
-		}
+		encrypted := encryptLegacyFixture(t, pt, key)
 		decrypted, err := Decrypt(encrypted, key)
 		if err != nil {
 			t.Fatalf("Decrypt error for plaintext %q: %v", pt[:min(len(pt), 30)], err)
@@ -55,26 +51,6 @@ func TestEncryptDecryptRoundTrip(t *testing.T) {
 		if decrypted != pt {
 			t.Fatalf("round-trip failed: got %q, want %q", decrypted[:min(len(decrypted), 30)], pt[:min(len(pt), 30)])
 		}
-	}
-}
-
-// TestEncryptProducesDifferentCiphertexts encrypts the same plaintext twice
-// with one key. The serialized results must differ, exercising the fresh nonce
-// behavior for this pair of calls.
-func TestEncryptProducesDifferentCiphertexts(t *testing.T) {
-	t.Parallel()
-	key := makeKey(t)
-
-	ct1, err := Encrypt("same plaintext", key)
-	if err != nil {
-		t.Fatalf("first Encrypt error: %v", err)
-	}
-	ct2, err := Encrypt("same plaintext", key)
-	if err != nil {
-		t.Fatalf("second Encrypt error: %v", err)
-	}
-	if ct1 == ct2 {
-		t.Fatal("two encryptions of the same plaintext should produce different ciphertexts (random nonce)")
 	}
 }
 
@@ -86,35 +62,11 @@ func TestDecryptWithWrongKeyFails(t *testing.T) {
 	key1 := makeKey(t)
 	key2 := makeKey(t)
 
-	encrypted, err := Encrypt("secret data", key1)
-	if err != nil {
-		t.Fatalf("Encrypt error: %v", err)
-	}
+	encrypted := encryptLegacyFixture(t, "secret data", key1)
 
-	_, err = Decrypt(encrypted, key2)
+	_, err := Decrypt(encrypted, key2)
 	if err == nil {
 		t.Fatal("Decrypt with wrong key should fail, but got nil error")
-	}
-}
-
-// TestEncryptRejectsInvalidKeyLength supplies nil, empty and several
-// short/long key sizes. Every tested Encrypt call must return an error before
-// producing a usable historical ciphertext value.
-func TestEncryptRejectsInvalidKeyLength(t *testing.T) {
-	t.Parallel()
-	badKeys := [][]byte{
-		nil,
-		make([]byte, 0),
-		make([]byte, 16),
-		make([]byte, 31),
-		make([]byte, 33),
-		make([]byte, 64),
-	}
-	for _, key := range badKeys {
-		_, err := Encrypt("test", key)
-		if err == nil {
-			t.Fatalf("Encrypt should reject key of length %d", len(key))
-		}
 	}
 }
 
@@ -143,10 +95,7 @@ func TestEncryptEmptyPlaintext(t *testing.T) {
 	t.Parallel()
 	key := makeKey(t)
 
-	encrypted, err := Encrypt("", key)
-	if err != nil {
-		t.Fatalf("Encrypt empty plaintext error: %v", err)
-	}
+	encrypted := encryptLegacyFixture(t, "", key)
 	decrypted, err := Decrypt(encrypted, key)
 	if err != nil {
 		t.Fatalf("Decrypt empty plaintext error: %v", err)
@@ -164,10 +113,7 @@ func TestEncryptDecryptUnicodeJSON(t *testing.T) {
 	key := makeKey(t)
 
 	jsonContent := `{"name":"测试用户","email":"test@example.com","balance":100.50}`
-	encrypted, err := Encrypt(jsonContent, key)
-	if err != nil {
-		t.Fatalf("Encrypt JSON error: %v", err)
-	}
+	encrypted := encryptLegacyFixture(t, jsonContent, key)
 	decrypted, err := Decrypt(encrypted, key)
 	if err != nil {
 		t.Fatalf("Decrypt JSON error: %v", err)
@@ -198,6 +144,27 @@ func TestDecryptInvalidFormat(t *testing.T) {
 	}
 }
 
+// TestDecryptRejectsInvalidNonceLength supplies valid base64 nonces of lengths
+// other than 12 bytes. Decrypt must return an error instead of panicking inside
+// cipher.AEAD.Open, and parseProviderConfig must report nil,false.
+func TestDecryptRejectsInvalidNonceLength(t *testing.T) {
+	t.Parallel()
+	key := makeKey(t)
+	tag := base64.StdEncoding.EncodeToString(make([]byte, 16))
+	body := base64.StdEncoding.EncodeToString([]byte("cipher"))
+	for _, size := range []int{0, 1, 11, 13, 16, 24} {
+		t.Run(fmt.Sprintf("nonce_%d", size), func(t *testing.T) {
+			encoded := base64.StdEncoding.EncodeToString(make([]byte, size)) + ":" + tag + ":" + body
+			if _, err := Decrypt(encoded, key); err == nil {
+				t.Fatalf("Decrypt accepted nonce of length %d", size)
+			}
+			if cfg, ok := parseProviderConfig(encoded, key); ok || cfg != nil {
+				t.Fatalf("parseProviderConfig returned (%v, %v) for nonce length %d", cfg, ok, size)
+			}
+		})
+	}
+}
+
 // TestCiphertextFormat encrypts nonempty text and splits its serialized
 // representation into three fields. It requires three nonblank parts,
 // protecting nonce/tag/ciphertext transport structure for this input.
@@ -205,10 +172,7 @@ func TestCiphertextFormat(t *testing.T) {
 	t.Parallel()
 	key := makeKey(t)
 
-	encrypted, err := Encrypt("test", key)
-	if err != nil {
-		t.Fatalf("Encrypt error: %v", err)
-	}
+	encrypted := encryptLegacyFixture(t, "test", key)
 
 	parts := strings.SplitN(encrypted, ":", 3)
 	if len(parts) != 3 {

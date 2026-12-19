@@ -45,7 +45,7 @@ func (s *ProviderBindings) GetWebhookProviders(ctx context.Context, providerKey,
 		// successful pinned resolution retains its merchant errors.
 		order, err := s.store.OrderByTradeNumber(ctx, outTradeNo)
 		if err == nil {
-			if PsHasPinnedProviderInstance(order) {
+			if hasPinnedProviderInstance(order) {
 				prov, err := s.GetPinnedOrderProvider(ctx, order)
 				if err != nil {
 					return nil, err
@@ -63,36 +63,26 @@ func (s *ProviderBindings) GetWebhookProviders(ctx context.Context, providerKey,
 				}
 				return []Provider{prov}, nil
 			}
-			// Official WeChat decryption and Infini shared-account HMAC callbacks can
-			// require trying enabled merchant configurations when historical binding is
-			// absent, leaving HTTP verification to authenticate the matching account.
-			if webhookEnumeratesEnabledCandidates(providerKey) {
-				return s.GetEnabledWebhookProvidersByKey(ctx, providerKey)
-			}
-			if !s.WebhookRegistryFallbackAllowed(ctx, providerKey) {
-				return nil, fmt.Errorf("webhook provider fallback is ambiguous for %s", providerKey)
-			}
-			s.EnsureProviders(ctx)
-			prov, err := s.registry.GetProviderByKey(providerKey)
-			if err != nil {
-				return nil, err
-			}
-			return []Provider{prov}, nil
 		}
 	}
 
-	// With no usable exact order observation, official WeChat and Infini still
-	// enumerate enabled verification candidates so encrypted or non-order account
-	// events can be authenticated. Other keys proceed through the current
-	// enabled-count check before registry key lookup.
+	// With no bound instance or usable exact order observation, official WeChat
+	// and Infini enumerate enabled verification candidates so encrypted or
+	// non-order account events can be authenticated. Other keys proceed through
+	// the current enabled-count check before registry key lookup.
+	return s.resolveWebhookFallbackProviders(ctx, providerKey)
+}
+
+// resolveWebhookFallbackProviders enumerates enabled verification candidates
+// for providers that require trial verification, or resolves a single
+// unambiguous registry entry for all other provider keys.
+func (s *ProviderBindings) resolveWebhookFallbackProviders(ctx context.Context, providerKey string) ([]Provider, error) {
 	if webhookEnumeratesEnabledCandidates(providerKey) {
 		return s.GetEnabledWebhookProvidersByKey(ctx, providerKey)
 	}
-
 	if !s.WebhookRegistryFallbackAllowed(ctx, providerKey) {
 		return nil, fmt.Errorf("webhook provider fallback is ambiguous for %s", providerKey)
 	}
-
 	s.EnsureProviders(ctx)
 	prov, err := s.registry.GetProviderByKey(providerKey)
 	if err != nil {
@@ -150,12 +140,12 @@ func (s *ProviderBindings) WebhookRegistryFallbackAllowed(ctx context.Context, p
 	return count <= 1
 }
 
-// PsHasPinnedProviderInstance reports whether an order has a recognized
+// hasPinnedProviderInstance reports whether an order has a recognized
 // snapshot or nonblank instance column. A snapshot can be recognized by
 // version alone, so presence here does not validate completeness of its
 // merchant identity.
-func PsHasPinnedProviderInstance(order *Order) bool {
-	return order != nil && (PsOrderProviderSnapshot(order) != nil || (order.ProviderInstanceID != nil && strings.TrimSpace(*order.ProviderInstanceID) != ""))
+func hasPinnedProviderInstance(order *Order) bool {
+	return order != nil && (PsOrderProviderSnapshot(order) != nil || strings.TrimSpace(refundStringValue(order.ProviderInstanceID)) != "")
 }
 
 // GetEnabledWebhookProvidersByKey constructs current enabled candidates in
@@ -216,7 +206,7 @@ func (s *ProviderBindings) GetOrderProvider(ctx context.Context, o *Order) (Prov
 	if !PaymentOrderAllowsRegistryFallback(o) {
 		return nil, fmt.Errorf("order %d provider instance is unresolved", o.ID)
 	}
-	providerKey := PaymentOrderFallbackProviderKey(s.registry, o)
+	providerKey := paymentOrderFallbackProviderKey(s.registry, o)
 	if providerKey == "" {
 		return nil, fmt.Errorf("order %d provider fallback key is missing", o.ID)
 	}
@@ -247,11 +237,11 @@ func PaymentOrderAllowsRegistryFallback(order *Order) bool {
 	return true
 }
 
-// PaymentOrderFallbackProviderKey chooses a current registry method key before
+// paymentOrderFallbackProviderKey chooses a current registry method key before
 // deriving a base type from a nonnil order's trimmed method. Nil order returns
 // empty; the result feeds the enabled-count ambiguity check and is not
 // persisted as historical identity.
-func PaymentOrderFallbackProviderKey(registry *Registry, order *Order) string {
+func paymentOrderFallbackProviderKey(registry *Registry, order *Order) string {
 	if order == nil {
 		return ""
 	}
@@ -355,30 +345,7 @@ func (s *ProviderBindings) ResolveSnapshotOrderProviderInstance(ctx context.Cont
 // separately prevent an invalid saved binding from silently choosing an
 // unrelated current merchant.
 func (s *ProviderBindings) GetOrderProviderInstance(ctx context.Context, o *Order) (*ProviderInstance, error) {
-	if s == nil || s.store == nil || o == nil {
-		return nil, nil
-	}
-
-	if snapshot := PsOrderProviderSnapshot(o); snapshot != nil {
-		return s.ResolveSnapshotOrderProviderInstance(ctx, o, snapshot)
-	}
-
-	instIDStr := strings.TrimSpace(refundStringValue(o.ProviderInstanceID))
-	// A legacy order without an instance column can still identify one historical
-	// account through method/provider fields. Resolve uniqueness before
-	// considering any permitted registry compatibility path.
-	if instIDStr == "" {
-		return s.ResolveUniqueLegacyOrderProviderInstance(ctx, o)
-	}
-
-	instID, err := strconv.ParseInt(instIDStr, 10, 64)
-	// The legacy column parser exposes malformed identity as unresolved rather
-	// than propagating its parse error. GetOrderProvider separately rejects saved
-	// bindings before registry compatibility can be attempted.
-	if err != nil {
-		return nil, nil
-	}
-	return s.store.Instance(ctx, instID)
+	return s.resolveOrderProviderInstance(ctx, o, true, false)
 }
 
 // GetRefundOrderProviderInstance requires a snapshot or saved numeric instance
@@ -387,26 +354,37 @@ func (s *ProviderBindings) GetOrderProviderInstance(ctx context.Context, o *Orde
 // visible. It reads the historical row regardless of enabled state and does
 // not try legacy uniqueness or registry fallback.
 func (s *ProviderBindings) GetRefundOrderProviderInstance(ctx context.Context, o *Order) (*ProviderInstance, error) {
+	return s.resolveOrderProviderInstance(ctx, o, false, true)
+}
+
+// resolveOrderProviderInstance shares snapshot and column-ID resolution across
+// order lookup and refund paths. allowLegacy enables unique-match fallback for
+// unbound historical orders; strictRefundErrors surfaces malformed IDs and
+// missing instances with refund-specific diagnostics instead of nil or raw errors.
+func (s *ProviderBindings) resolveOrderProviderInstance(ctx context.Context, o *Order, allowLegacy, strictRefundErrors bool) (*ProviderInstance, error) {
 	if s == nil || s.store == nil || o == nil {
 		return nil, nil
 	}
-
 	if snapshot := PsOrderProviderSnapshot(o); snapshot != nil {
 		return s.ResolveSnapshotOrderProviderInstance(ctx, o, snapshot)
 	}
-
 	instIDStr := strings.TrimSpace(refundStringValue(o.ProviderInstanceID))
 	if instIDStr == "" {
+		if allowLegacy {
+			return s.resolveUniqueLegacyOrderProviderInstance(ctx, o)
+		}
 		return nil, nil
 	}
-
 	instID, err := strconv.ParseInt(instIDStr, 10, 64)
 	if err != nil {
-		return nil, fmt.Errorf("order %d refund provider instance id is invalid: %s", o.ID, instIDStr)
+		if strictRefundErrors {
+			return nil, fmt.Errorf("order %d refund provider instance id is invalid: %s", o.ID, instIDStr)
+		}
+		return nil, nil
 	}
 	inst, err := s.store.Instance(ctx, instID)
 	if err != nil {
-		if s.store.IsNotFound(err) {
+		if strictRefundErrors && s.store.IsNotFound(err) {
 			return nil, fmt.Errorf("order %d refund provider instance %s is missing", o.ID, instIDStr)
 		}
 		return nil, err
@@ -414,93 +392,49 @@ func (s *ProviderBindings) GetRefundOrderProviderInstance(ctx context.Context, o
 	return inst, nil
 }
 
-// ResolveUniqueLegacyOrderProviderInstance returns one uniquely matching
-// historical instance for a nonnil unbound order, or nil when none/multiple
-// match. A saved provider key narrows the store read; otherwise a nonempty
-// base method considers all instances.
-//
-// These reads include disabled rows because legacy orders may need the
-// merchant that handled them. Method matching excludes Stripe from non-Stripe
-// requests, then uses direct provider identity or normalized supported types.
-// No chosen instance is persisted by this read, and ambiguous results stay
-// unresolved for GetOrderProvider's stricter saved-key/fallback decisions.
-func (s *ProviderBindings) ResolveUniqueLegacyOrderProviderInstance(ctx context.Context, o *Order) (*ProviderInstance, error) {
+// resolveUniqueLegacyOrderProviderInstance returns the sole matching historical
+// instance (including disabled rows) for an unbound order, or nil when zero or
+// multiple instances match. A saved provider key narrows the store query;
+// otherwise a nonempty base payment type scans all instances.
+func (s *ProviderBindings) resolveUniqueLegacyOrderProviderInstance(ctx context.Context, o *Order) (*ProviderInstance, error) {
 	paymentType := GetBasePaymentType(strings.TrimSpace(o.PaymentType))
 	providerKey := strings.TrimSpace(refundStringValue(o.ProviderKey))
-	if providerKey != "" {
-		instances, err := s.store.ListInstances(ctx, InstanceFilter{ProviderKey: providerKey})
-		if err != nil {
-			return nil, err
-		}
-		matched := PsFilterLegacyOrderProviderInstances(paymentType, instances)
-		if len(matched) == 1 {
-			return matched[0], nil
-		}
+	if providerKey == "" && paymentType == "" {
 		return nil, nil
 	}
-
-	if paymentType == "" {
-		return nil, nil
-	}
-
-	instances, err := s.store.ListInstances(ctx, InstanceFilter{})
+	instances, err := s.store.ListInstances(ctx, InstanceFilter{ProviderKey: providerKey})
 	if err != nil {
 		return nil, err
 	}
-
-	matched := PsFilterLegacyOrderProviderInstances(paymentType, instances)
-	if len(matched) == 1 {
-		return matched[0], nil
-	}
-	return nil, nil
-}
-
-// PsFilterLegacyOrderProviderInstances returns historical method matches in
-// input order with shared row pointers. Empty input returns nil, while blank
-// method returns the original slice; enabled state is not filtered by this
-// compatibility helper.
-func PsFilterLegacyOrderProviderInstances(orderPaymentType string, instances []*ProviderInstance) []*ProviderInstance {
-	if len(instances) == 0 {
-		return nil
-	}
-	if strings.TrimSpace(orderPaymentType) == "" {
-		return instances
-	}
-	var matched []*ProviderInstance
+	var match *ProviderInstance
 	for _, inst := range instances {
-		if PsLegacyOrderMatchesInstance(orderPaymentType, inst) {
-			matched = append(matched, inst)
+		if paymentType != "" && !legacyOrderMatchesInstance(paymentType, inst) {
+			continue
 		}
+		if match != nil {
+			return nil, nil
+		}
+		match = inst
 	}
-	return matched
+	return match, nil
 }
 
-// PsLegacyOrderMatchesInstance reports whether a nonnil historical instance
-// matches the normalized order method. Stripe matches only Stripe provider
+// legacyOrderMatchesInstance reports whether a nonnil historical instance
+// matches the normalized base payment type. Stripe matches only Stripe provider
 // identity and is excluded from other methods; direct key equality or
-// InstanceSupportsType then accepts other provider/method combinations
-// regardless of enabled state.
-func PsLegacyOrderMatchesInstance(orderPaymentType string, inst *ProviderInstance) bool {
-	if inst == nil {
+// InstanceSupportsType accepts other combinations regardless of enabled state.
+func legacyOrderMatchesInstance(baseType string, inst *ProviderInstance) bool {
+	if inst == nil || baseType == "" {
 		return false
 	}
-
-	baseType := GetBasePaymentType(strings.TrimSpace(orderPaymentType))
 	instanceProviderKey := strings.TrimSpace(inst.ProviderKey)
-	if baseType == "" {
-		return false
-	}
-
 	if baseType == TypeStripe {
 		return instanceProviderKey == TypeStripe
 	}
 	if instanceProviderKey == TypeStripe {
 		return false
 	}
-	if instanceProviderKey == baseType {
-		return true
-	}
-	return InstanceSupportsType(inst.SupportedTypes, baseType)
+	return instanceProviderKey == baseType || InstanceSupportsType(inst.SupportedTypes, baseType)
 }
 
 // GetRefundProvider constructs the supplied nonnil order's saved refund
