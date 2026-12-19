@@ -365,6 +365,7 @@ internal/scheduler/policy`, Tests: "internal/billing internal/routing/capability
 internal/gateway/promptpolicy internal/identity internal/identity/httpapi/dto internal/ops
 internal/payment internal/settings/httpapi/dto internal/site/httpapi/dto`, Tests: ""},
 		"internal/site/httpapi/dto":               {Production: "internal/pkg/locale internal/site/content internal/site/httpapi/dto", Tests: ""},
+		"internal/upstream/internal/delivery":     {Production: "internal/protocol/convert internal/protocol/ir internal/protocol/sse internal/upstream internal/upstream/internal/delivery", Tests: "internal/protocol"},
 		"internal/upstream/internal/responsebody": {Production: "internal/pkg/logredact internal/upstream/internal/responsebody", Tests: ""},
 		"internal/upstream/usagecontract":         {Production: "internal/upstream/usagecontract internal/upstream/usageview", Tests: ""},
 		"internal/upstream/usageview":             {Production: "internal/pkg/apperror internal/upstream/usageview", Tests: ""},
@@ -378,20 +379,20 @@ internal/routing/httpapi/dto internal/usage internal/usage/httpapi/dto`, Tests: 
 		"internal/upstream/jev":      {Production: "internal/infra/httpclient/... internal/protocol internal/protocol/systemone internal/upstream internal/upstream/jev/...", Tests: ""},
 		"internal/upstream/anthropic": {Production: `internal/gateway/clientmeta internal/infra/httpclient/... internal/infra/telemetry/... internal/pkg/
 internal/protocol internal/protocol/anthropic internal/routing/capability internal/routing/modelmap
-internal/protocol/convert internal/protocol/ir internal/protocol/sse internal/protocol/wirejson
-internal/upstream internal/upstream/anthropic/... internal/upstream/internal/responsebody`, Tests: "internal/testutil/rediscontainer"},
+internal/protocol/convert internal/protocol/sse
+internal/upstream internal/upstream/anthropic/... internal/upstream/internal/delivery internal/upstream/internal/responsebody`, Tests: "internal/protocol/ir internal/testutil/rediscontainer"},
 		"internal/upstream/antigravity": {Production: `internal/provider/modelrules internal/modelcatalog internal/infra/httpclient/... internal/infra/telemetry/... internal/pkg/ internal/protocol
-internal/protocol/anthropic internal/protocol/convert internal/protocol/gemini
-internal/protocol/google internal/protocol/ir internal/protocol/openai internal/protocol/sse
-internal/protocol/wirejson internal/upstream internal/upstream/antigravity/... internal/upstream/internal/responsebody`, Tests: "internal/protocol/testkit"},
+internal/protocol/convert internal/protocol/gemini
+internal/protocol/google internal/protocol/ir internal/protocol/sse
+internal/protocol/wirejson internal/upstream internal/upstream/antigravity/... internal/upstream/internal/delivery internal/upstream/internal/responsebody`, Tests: "internal/protocol/testkit"},
 		"internal/upstream/bedrock": {Production: `internal/provider/modelrules internal/modelcatalog internal/infra/telemetry/... internal/protocol internal/protocol/anthropic internal/upstream
 internal/upstream/bedrock/...`, Tests: ""},
 		"internal/upstream/deepseek": {Production: `internal/infra/httpclient/... internal/protocol internal/protocol/wirejson internal/upstream
 internal/upstream/deepseek/... internal/upstream/internal/usageclient
 internal/upstream/usagecontract internal/upstream/usageview`, Tests: ""},
 		"internal/upstream/gemini": {Production: `internal/infra/httpclient/... internal/infra/telemetry/... internal/pkg/ internal/protocol
-internal/protocol/anthropic internal/protocol/wirejson internal/protocol/convert internal/protocol/gemini
-internal/protocol/google internal/protocol/ir internal/protocol/openai internal/protocol/sse internal/upstream internal/upstream/gemini/... internal/upstream/internal/responsebody`, Tests: "internal/protocol/testkit"},
+internal/protocol/wirejson internal/protocol/convert internal/protocol/gemini
+internal/protocol/google internal/protocol/ir internal/protocol/sse internal/upstream internal/upstream/gemini/... internal/upstream/internal/delivery internal/upstream/internal/responsebody`, Tests: "internal/protocol/testkit"},
 		"internal/upstream/grok": {Production: `internal/provider/modelrules internal/modelcatalog internal/egress/urlpolicy internal/infra/httpclient/... internal/pkg/ internal/protocol
 internal/protocol/codec/images internal/protocol/convert internal/protocol/grok internal/protocol/ir
 internal/protocol/openai internal/protocol/sse internal/protocol/wirejson
@@ -402,14 +403,14 @@ internal/upstream/usageview`, Tests: ""},
 internal/upstream/usageview`, Tests: ""},
 		"internal/upstream/ollama": {Production: "internal/provider/modelrules internal/modelcatalog internal/protocol/openai internal/upstream/internal/responsebody internal/upstream/ollama/... internal/upstream/usageview", Tests: ""},
 		"internal/upstream/openai": {Production: `internal/provider/modelrules internal/modelcatalog internal/egress/urlpolicy internal/gateway/clientmeta internal/infra/httpclient/...
-internal/infra/telemetry/... internal/pkg/ internal/protocol internal/protocol/anthropic
+internal/infra/telemetry/... internal/pkg/ internal/protocol
 internal/protocol/codec/images internal/protocol/convert internal/protocol/ir internal/protocol/openai
 internal/protocol/sse internal/protocol/wirejson internal/upstream
-internal/upstream/internal/responsebody internal/upstream/openai/...`, Tests: "internal/protocol/testkit internal/testutil/assertion"},
+internal/upstream/internal/delivery internal/upstream/internal/responsebody internal/upstream/openai/...`, Tests: "internal/protocol/testkit internal/testutil/assertion"},
 		"internal/upstream/qoder": {Production: `internal/provider/modelrules internal/provider/qodermodel internal/modelcatalog internal/infra/httpclient/... internal/infra/telemetry/... internal/pkg/ internal/protocol
 internal/protocol/anthropic internal/protocol/convert internal/protocol/ir
-internal/protocol/openai internal/protocol/qoder internal/protocol/sse internal/protocol/wirejson internal/upstream
-internal/upstream/internal/responsebody internal/upstream/qoder/...`, Tests: "internal/protocol/testkit"},
+internal/protocol/qoder internal/protocol/sse internal/upstream
+internal/upstream/internal/delivery internal/upstream/internal/responsebody internal/upstream/qoder/...`, Tests: "internal/protocol/testkit"},
 		"internal/upstream/usageprovider": {Production: `internal/protocol/wirejson internal/upstream/internal/usageclient internal/upstream/usagecontract
 internal/upstream/usageprovider/... internal/upstream/usageview`, Tests: "internal/infra/httpclient/..."},
 		"internal/upstream/vertex": {Production: `internal/infra/httpclient/... internal/protocol/anthropic internal/protocol/google internal/protocol/wirejson
@@ -433,6 +434,8 @@ internal/upstream/zhipu/...`, Tests: ""},
 		// 请求取消测试使用虚拟时钟检查截止时间和异步回调。
 		"internal/pkg/requestcontext/context_test.go":          "testing/synctest",
 		"internal/gateway/clientmeta/claude_validator_test.go": "net/http net/http/httptest os",
+		"internal/upstream/internal/delivery/delivery.go":      "net/http",
+		"internal/upstream/internal/delivery/delivery_test.go": "net/http",
 		"internal/upstream/usagecontract/request.go":           "net/http",
 	}
 
@@ -470,9 +473,9 @@ internal/upstream/zhipu/...`, Tests: ""},
 		{Scope: "internal/infra", Imports: "github.com/imroc/req/v3", Files: "httpclient/pool.go httpclient/req_pool.go httpclient/req_pool_test.go"},
 		{Scope: "internal/upstream/openai", Imports: "github.com/imroc/req/v3", Files: "privacy_client.go"},
 		// Only converted Messages readers need the IR exchange; stream.go also shares protocol/sse.
-		{Scope: "internal/upstream/anthropic", Imports: "internal/protocol/convert internal/protocol/ir", Files: "response_converted.go response_converted_test.go"},
+		{Scope: "internal/upstream/anthropic", Imports: "internal/protocol/convert", Files: "response_converted.go response_converted_test.go"},
+		{Scope: "internal/upstream/anthropic", Imports: "internal/protocol/ir", Files: "response_converted_test.go"},
 		{Scope: "internal/upstream/anthropic", Imports: "internal/protocol/sse", Files: "response_converted.go response_converted_test.go stream.go"},
-		{Scope: "internal/upstream/anthropic", Imports: "internal/protocol/wirejson", Files: "response_converted.go"},
 		{Scope: "internal/upstream/anthropic", Imports: "github.com/imroc/req/v3", Files: "oauth_client.go oauth_client_test.go"},
 		{Scope: "internal/provider/provider", Imports: "github.com/imroc/req/v3", Files: "crs_client_test.go openai_authorization_test.go privacy_test.go refresh_errors_test.go"},
 		// Catalogue readers and offline capability fixtures receive permissions only

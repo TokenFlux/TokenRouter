@@ -17,10 +17,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/internal/delivery"
 )
 
 // response_converted.go reads streaming SSE and buffered Antigravity v1internal
@@ -63,20 +63,9 @@ var (
 	}
 )
 
-// ConvertedStreamFailure carries either a pre-semantic failover or fallback
-// error or the resolved client error metadata from single-pass stream failure
-// classification.
-type ConvertedStreamFailure struct {
-	// Failover takes precedence over Status, Type, Code, and Message when
-	// non-nil so pre-semantic retryable or typed fallback errors return directly
-	// to the outer loop without touching the output sink.
-	Failover error  // pre-semantic failover or fallback error
-	Status   int    // intended HTTP status for uncommitted JSON or Ops diagnostics
-	Type     string // client-protocol error category
-	Code     string // optional machine-readable error code
-	Message  string // client-safe failure message
-	Err      error  // optional companion error joined onto the stream failure return
-}
+// ConvertedStreamFailure aliases delivery.Failure so gateway callers keep
+// their existing type name while sharing one failure contract across upstreams.
+type ConvertedStreamFailure = delivery.Failure
 
 // ConvertedOptions binds a convert.Exchange, single-pass failure policy, and
 // untimed SSE error writers for ReadConvertedStreaming and ReadConvertedBuffered.
@@ -175,14 +164,11 @@ func (s *ResponseAdapter) ReadConvertedBuffered(
 			_, _ = buf.Close(err)
 		}
 	}()
-	sawSemantic := false
-
 	observed, readErr := s.readGeminiStream(resp, unwrapV1InternalConvertedPayload, func(event upstream.GeminiStreamEvent) error {
 		if len(event.Data) == 0 {
 			return nil
 		}
 		s.observeRaw(event.Data)
-		sawSemantic = sawSemantic || gemini.ObservePayload(event.Data).Semantic
 		payload := event.Data
 		if s.Options.ReverseTools != nil {
 			payload = s.Options.ReverseTools(payload)
@@ -214,7 +200,7 @@ func (s *ResponseAdapter) ReadConvertedBuffered(
 	logAntigravityExchangeLossesDebug(conv.Exchange, conv.RequestID)
 
 	writeBufferedResponseHeaders(c, conv.RequestID)
-	c.NextEvent(sawSemantic, true)
+	c.NextEvent(buf.Summary().HasContent, true)
 	c.Data(http.StatusOK, "application/json; charset=utf-8", clientJSON)
 	return result, nil
 }
@@ -252,22 +238,6 @@ func (s *ResponseAdapter) ReadConvertedStreaming(
 		}
 	}
 
-	// Guard SSE header emission with sync.Once so staged preamble flushes, empty
-	// completions, and mid-stream error closers initialize HTTP 200 headers once.
-	var headersOnce sync.Once
-	writeStreamHeaders := func() {
-		headersOnce.Do(func() {
-			if conv.RequestID != "" {
-				c.Header("x-request-id", conv.RequestID)
-			}
-			c.Header("Content-Type", "text/event-stream")
-			c.Header("Cache-Control", "no-cache")
-			c.Header("Connection", "keep-alive")
-			c.Header("X-Accel-Buffering", "no")
-			c.Status(http.StatusOK)
-		})
-	}
-
 	stream := conv.Exchange.Stream()
 	defer func() {
 		snap := upstream.FinalizeExchangeConversion(ctx, conv.Exchange)
@@ -282,83 +252,31 @@ func (s *ResponseAdapter) ReadConvertedStreaming(
 			_, _ = stream.Close(err)
 		}
 	}()
-	var stagedFrames []sse.Frame
-	stagedHasSemantic := false
-	clientOutputStarted := false
-	clientDisconnected := false
-	completedKeepalive := false
 
-	isSSECommitted := func() bool {
-		return isConvertedSSECommitted(c, conv)
-	}
-
-	writeSingleClientFrame := func(f sse.Frame) bool {
-		if clientDisconnected {
-			return false
-		}
-		writeStreamHeaders()
-		raw := sse.Append(nil, f)
-		c.NextEvent(f.Semantic, f.Terminal)
-		if _, err := c.Writer.Write(raw); err != nil {
-			clientDisconnected = true
+	d := delivery.New(c, conv.Exchange, stream, delivery.Options{
+		DefaultErrorType: defaultConvertedAntigravityErrorType(conv.DefaultErrorType, http.StatusBadGateway),
+		PrepareHeaders: func() {
+			delivery.WriteStandardSSEHeaders(c, conv.RequestID, false, nil)
+		},
+		CommittedSSE:            conv.CommittedSSE,
+		WriteError:              conv.WriteError,
+		WriteLocalTerminalError: conv.WriteLocalTerminalError,
+		WriteRawTerminalSSE:     conv.WriteRawTerminalSSE,
+		OnDisconnect: func(error) {
 			logging.L().Info("antigravity converted stream: client disconnected, continuing to drain upstream for billing",
 				zap.String("request_id", conv.RequestID),
 			)
-			return false
-		}
-		clientOutputStarted = true
-		return true
-	}
-
-	flushStagedFrames := func() bool {
-		if clientDisconnected || len(stagedFrames) == 0 {
-			return !clientDisconnected
-		}
-		for _, f := range stagedFrames {
-			if !writeSingleClientFrame(f) {
-				stagedFrames = stagedFrames[:0]
-				stagedHasSemantic = false
-				return false
-			}
-		}
-		stagedFrames = stagedFrames[:0]
-		stagedHasSemantic = false
-		return true
-	}
-
-	stageOrWriteClientFrames := func(frames []sse.Frame) {
-		if len(frames) == 0 || clientDisconnected {
-			return
-		}
-		wroteDirectly := false
-		for _, f := range frames {
-			if !clientOutputStarted {
-				stagedFrames = append(stagedFrames, f)
-				if f.Semantic {
-					stagedHasSemantic = true
-				}
-				if stagedHasSemantic || f.Terminal {
-					if flushStagedFrames() {
-						wroteDirectly = true
-					}
-				}
-				continue
-			}
-			if writeSingleClientFrame(f) {
-				wroteDirectly = true
-			}
-		}
-		if wroteDirectly && !clientDisconnected {
-			c.Writer.Flush()
-		}
-	}
+		},
+		OnLosses: newAntigravityLossLogger(conv.RequestID),
+	})
+	completedKeepalive := false
 
 	observed, readErr := s.readGeminiStream(resp, unwrapV1InternalConvertedPayload, func(event upstream.GeminiStreamEvent) error {
 		if len(event.Data) > 0 {
 			s.observeRaw(event.Data)
 			// Keep draining ReadGeminiStream after client disconnect so billing usage
 			// and model observations complete without writing further client frames.
-			if !clientDisconnected && c.Err() == nil {
+			if !d.Disconnected() && c.Err() == nil {
 				payload := event.Data
 				if s.Options.ReverseTools != nil {
 					payload = s.Options.ReverseTools(payload)
@@ -367,26 +285,19 @@ func (s *ResponseAdapter) ReadConvertedStreaming(
 				if wErr != nil {
 					return newAntigravityDecodeStreamError("Failed to parse upstream stream", wErr)
 				}
-				stageOrWriteClientFrames(frames)
+				d.StageOrWrite(frames)
 			}
 		}
-		if event.Terminal && !completedKeepalive && !clientDisconnected && c.Err() == nil {
+		if event.Terminal && !completedKeepalive && !d.Disconnected() && c.Err() == nil {
 			// Commit SSE headers or flush staged preamble frames on a valid empty
 			// completion before c.Complete() flushes, stopping downstream keepalives
 			// cleanly while ReadGeminiStream collects trailing usage for up to 5s.
-			if !clientOutputStarted && !isSSECommitted() {
-				if len(stagedFrames) > 0 {
-					_ = flushStagedFrames()
-				} else {
-					writeStreamHeaders()
-					c.Writer.WriteHeaderNow()
-				}
-			}
+			d.CommitForKeepaliveStop()
 			c.Complete()
 			completedKeepalive = true
 		}
 		if c.Err() != nil {
-			clientDisconnected = true
+			d.MarkDisconnected()
 		}
 		return nil
 	})
@@ -396,180 +307,63 @@ func (s *ResponseAdapter) ReadConvertedStreaming(
 		billingUsage = &upstream.TokenUsage{}
 	}
 
-	if clientDisconnected || c.Err() != nil {
+	if d.Disconnected() || c.Err() != nil {
 		// Discard terminal error frames on a disconnected client while still closing
 		// the converter stream so conversion losses finalize cleanly.
 		_, _ = stream.Close(errors.New("client disconnected"))
-		logAntigravityExchangeLossesDebug(conv.Exchange, conv.RequestID)
+		d.LogLosses()
 		return &StreamResult{Usage: billingUsage, ClientDisconnect: true}, nil
 	}
 
 	if readErr != nil {
 		if ctx.Err() != nil || errors.Is(readErr, context.Canceled) {
-			if !clientDisconnected && clientOutputStarted {
-				// Close open client blocks and deliver an untimed terminal SSE error when
-				// execution context cancellation or deadline interrupts an active stream.
-				s.emitStartedConvertedAbortFrames(c, conv, stream, &ir.StreamError{
-					Type:    defaultConvertedAntigravityErrorType(conv.DefaultErrorType, http.StatusBadGateway),
-					Code:    "upstream_stream_error",
-					Message: "Stream interrupted before completion",
-					Status:  http.StatusBadGateway,
-				}, writeStreamHeaders)
-			} else {
-				// Finalize unstarted converter state on caller cancellation or execution
-				// timeout, emitting one untimed terminal SSE error when HTTP 200 SSE
-				// headers were already committed on an active client connection.
+			if !d.Started() {
 				_, _ = stream.Close(readErr)
-				logAntigravityExchangeLossesDebug(conv.Exchange, conv.RequestID)
-				if !clientDisconnected && isSSECommitted() && conv.WriteLocalTerminalError != nil {
-					conv.WriteLocalTerminalError(
-						http.StatusBadGateway,
-						defaultConvertedAntigravityErrorType(conv.DefaultErrorType, http.StatusBadGateway),
-						"upstream_stream_error",
-						"Stream interrupted before completion",
-					)
-				}
+				d.LogLosses()
 			}
+			d.DeliverInterruption(readErr, http.StatusBadGateway, "upstream_stream_error", "Stream interrupted before completion", false)
 			return &StreamResult{Usage: billingUsage}, readErr
 		}
-		streamErr := coerceAntigravityStreamError(readErr)
-		return &StreamResult{Usage: billingUsage}, s.deliverConvertedStreamFailure(
-			ctx,
-			c,
-			conv,
-			stream,
-			streamErr,
-			readErr,
-			clientOutputStarted,
-			isSSECommitted,
-			writeStreamHeaders,
-		)
+		return &StreamResult{Usage: billingUsage}, s.deliverConvertedStreamFailure(ctx, d, conv, stream, coerceAntigravityStreamError(readErr), readErr)
 	}
 
 	tailFrames, closeErr := stream.Close(nil)
 	if closeErr != nil {
 		synthErr := newAntigravityDecodeStreamError("Failed to finalize upstream stream", closeErr)
-		return &StreamResult{Usage: billingUsage}, s.deliverConvertedStreamFailure(
-			ctx,
-			c,
-			conv,
-			stream,
-			synthErr,
-			synthErr,
-			clientOutputStarted,
-			isSSECommitted,
-			writeStreamHeaders,
-		)
+		return &StreamResult{Usage: billingUsage}, s.deliverConvertedStreamFailure(ctx, d, conv, stream, synthErr, synthErr)
 	}
-	logAntigravityExchangeLossesDebug(conv.Exchange, conv.RequestID)
-	stageOrWriteClientFrames(tailFrames)
-	if !clientOutputStarted && len(stagedFrames) > 0 {
-		if flushStagedFrames() && !clientDisconnected {
-			c.Writer.Flush()
-		}
+	d.LogLosses()
+	d.StageOrWrite(tailFrames)
+	if !d.Started() && d.HasStaged() && d.FlushStaged() {
+		d.FlushWriter()
 	}
 	return &StreamResult{
 		Usage:            billingUsage,
-		ClientDisconnect: clientDisconnected || c.Err() != nil,
+		ClientDisconnect: d.Disconnected() || c.Err() != nil,
 	}, nil
 }
 
 // deliverConvertedStreamFailure classifies streamErr once and either returns a
 // pre-semantic failover error without touching c.Writer or writes the resolved
-// terminal error frame or uncommitted HTTP JSON error. Started streams close
-// open blocks via stream.Close(cause) and prefer WriteRawTerminalSSE for the
-// final error frame so sequence numbers and response IDs stay continuous.
+// terminal error frame or uncommitted HTTP JSON error via delivery.
 func (s *ResponseAdapter) deliverConvertedStreamFailure(
 	ctx context.Context,
-	c *upstream.OutputContext,
+	d *delivery.ConvertedDelivery,
 	conv ConvertedOptions,
 	stream *convert.Stream,
 	streamErr *upstream.GeminiStreamError,
 	rawErr error,
-	clientOutputStarted bool,
-	isSSECommitted func() bool,
-	writeStreamHeaders func(),
 ) error {
-	classified := s.classifyConvertedFailure(ctx, conv, streamErr, clientOutputStarted)
+	classified := s.classifyConvertedFailure(ctx, conv, streamErr, d.Started())
 	if classified.Failover != nil {
 		// Discard closing frames during pre-semantic failover so the sink remains
 		// uncommitted for the next candidate provider attempt.
 		_, _ = stream.Close(classified.Failover)
-		logAntigravityExchangeLossesDebug(conv.Exchange, conv.RequestID)
+		d.LogLosses()
 		return classified.Failover
 	}
-
-	cause := &ir.StreamError{
-		Type:    classified.Type,
-		Code:    classified.Code,
-		Message: classified.Message,
-		Status:  classified.Status,
-	}
-
-	if clientOutputStarted {
-		s.emitStartedConvertedAbortFrames(c, conv, stream, cause, writeStreamHeaders)
-		return errors.Join(rawErr, classified.Err)
-	}
-
-	// Finalize unstarted converter state without flushing staged frames so the
-	// response renders either one untimed SSE error or one HTTP JSON error.
-	_, _ = stream.Close(cause)
-	logAntigravityExchangeLossesDebug(conv.Exchange, conv.RequestID)
-	if isSSECommitted() && conv.WriteLocalTerminalError != nil {
-		conv.WriteLocalTerminalError(cause.Status, cause.Type, cause.Code, cause.Message)
-		return errors.Join(rawErr, classified.Err)
-	}
-	writeConvertedAntigravityUnstartedError(c, conv, cause.Status, cause.Type, cause.Code, cause.Message)
+	d.DeliverFailure(classified.Status, classified.Type, classified.Code, classified.Message)
 	return errors.Join(rawErr, classified.Err)
-}
-
-// emitStartedConvertedAbortFrames closes open blocks on stream with cause and
-// writes the resulting closing frames, routing any final terminal error frame
-// through conv.WriteRawTerminalSSE when available. Already-completed streams
-// return quietly, while empty or failed closes on unfinished streams fall back
-// to conv.WriteLocalTerminalError.
-func (s *ResponseAdapter) emitStartedConvertedAbortFrames(
-	c *upstream.OutputContext,
-	conv ConvertedOptions,
-	stream *convert.Stream,
-	cause *ir.StreamError,
-	writeStreamHeaders func(),
-) {
-	closingFrames, closeErr := stream.Close(cause)
-	logAntigravityExchangeLossesDebug(conv.Exchange, conv.RequestID)
-	// Suppress fallback terminal error frames when Stream.Close reports a clean
-	// prior finish without error so completed responses never append a second terminal.
-	if closeErr == nil && len(closingFrames) == 0 && stream.Summary().Finish.Reason != "" && stream.Summary().Err == nil {
-		return
-	}
-	// Fall back to WriteLocalTerminalError when Stream.Close was already consumed
-	// or failed on an unfinished stream so started client streams terminate cleanly.
-	if closeErr != nil || len(closingFrames) == 0 {
-		if conv.WriteLocalTerminalError != nil {
-			conv.WriteLocalTerminalError(cause.Status, cause.Type, cause.Code, cause.Message)
-		}
-		return
-	}
-	writeStreamHeaders()
-	for i, f := range closingFrames {
-		raw := sse.Append(nil, f)
-		isLastTerminal := i == len(closingFrames)-1 && f.Terminal
-		if isLastTerminal &&
-			conv.WriteRawTerminalSSE != nil &&
-			conv.WriteRawTerminalSSE(cause.Status, cause.Type, cause.Code, cause.Message, raw) {
-			continue
-		}
-		if c == nil || c.Writer == nil {
-			return
-		}
-		c.NextEvent(f.Semantic, f.Terminal)
-		if _, wErr := c.Writer.Write(raw); wErr != nil {
-			return
-		}
-	}
-	if c != nil && c.Writer != nil {
-		c.Writer.Flush()
-	}
 }
 
 // handleBufferedStreamFailure classifies readErr once for buffered Antigravity
@@ -617,10 +411,7 @@ func (s *ResponseAdapter) handleBufferedStreamFailure(
 // isConvertedSSECommitted reports whether downstream HTTP 200 SSE headers were
 // already committed via conv.CommittedSSE or direct OutputContext writer writes.
 func isConvertedSSECommitted(c *upstream.OutputContext, conv ConvertedOptions) bool {
-	if conv.CommittedSSE != nil && conv.CommittedSSE() {
-		return true
-	}
-	return c != nil && c.Writer != nil && c.Writer.Written()
+	return delivery.IsSSECommitted(c, conv.CommittedSSE)
 }
 
 // classifyConvertedFailure invokes conv.ClassifyStreamFailure when configured
@@ -1090,59 +881,28 @@ func defaultConvertedAntigravityErrorType(fallback string, status int) string {
 }
 
 // writeConvertedAntigravityUnstartedError delegates uncommitted client error
-// presentation to conv.WriteError or writes a minimal JSON error envelope via
-// encoding/json/v2 for standalone callers. Nil output contexts without
-// WriteError return safely without panicking.
+// presentation to delivery.WriteUnstartedError.
 func writeConvertedAntigravityUnstartedError(
 	c *upstream.OutputContext,
 	conv ConvertedOptions,
 	status int,
 	errType, errCode, message string,
 ) {
-	if conv.WriteError != nil {
-		conv.WriteError(status, errType, errCode, message)
-		return
+	delivery.WriteUnstartedError(c, conv.WriteError, status, errType, errCode, message, false)
+}
+
+// newAntigravityLossLogger builds a debug-level loss reporter for delivery.LogLosses.
+func newAntigravityLossLogger(requestID string) func(int, map[string]int) {
+	return func(total int, _ map[string]int) {
+		logging.L().Debug("antigravity converted response: recorded conversion losses",
+			zap.String("request_id", requestID),
+			zap.Int("loss_count", total),
+		)
 	}
-	if c == nil || c.Writer == nil {
-		return
-	}
-	// standaloneErrorBody formats fallback JSON error fields when WriteError is nil.
-	type standaloneErrorBody struct {
-		Type    string `json:"type"`          // client error category
-		Code    string `json:"code,omitzero"` // optional machine-readable code
-		Message string `json:"message"`       // client-safe error message
-	}
-	// standaloneErrorEnvelope wraps standaloneErrorBody under a top-level "error" key.
-	type standaloneErrorEnvelope struct {
-		Error standaloneErrorBody `json:"error"` // top-level error object
-	}
-	encoded, err := json.Marshal(standaloneErrorEnvelope{
-		Error: standaloneErrorBody{
-			Type:    errType,
-			Code:    errCode,
-			Message: message,
-		},
-	})
-	if err != nil {
-		encoded = []byte(`{"error":{"type":"upstream_error","message":"Upstream request failed"}}`)
-	}
-	c.Data(status, "application/json; charset=utf-8", encoded)
 }
 
 // logAntigravityExchangeLossesDebug records the total conversion Loss count
-// from exchange at debug level alongside requestID whenever at least one loss
-// occurred. Nil exchanges and lossless conversions return immediately without
-// emitting log entries.
+// from exchange at debug level alongside requestID whenever at least one loss occurred.
 func logAntigravityExchangeLossesDebug(exchange *convert.Exchange, requestID string) {
-	if exchange == nil {
-		return
-	}
-	losses := exchange.Losses()
-	if len(losses) == 0 {
-		return
-	}
-	logging.L().Debug("antigravity converted response: recorded conversion losses",
-		zap.String("request_id", requestID),
-		zap.Int("loss_count", len(losses)),
-	)
+	delivery.LogLosses(exchange, newAntigravityLossLogger(requestID))
 }

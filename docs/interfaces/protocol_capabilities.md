@@ -169,8 +169,9 @@ OpenAI API Key 图片流模式：
 | Messages | `model`、`message_start.message.model` |
 | Gemini / Bedrock / Vertex / Antigravity | Gemini `modelVersion`；Bedrock 在 EventStream 解码后读取；Vertex 复用对应原生协议；Antigravity 在内部响应解包后读取 |
 | SystemOne | 响应模型恢复之前采集顶层 `model`，缺失或非法用量仍可交付答案（见 [Jev 用量与价格](jev_upstream.md#systemone_usage)） |
+| Qoder | 解包外层 SSE `body` 后采集首个非空内层 `model` 字段（转换前读取） |
 
-Qoder 原始响应解析尚未确认模型声明位置，转换后生成的客户端模型名不算观测结果。Realtime、Embeddings、独立搜索、媒体和计数接口不在采集范围。模型声明只反映直接上游返回的身份，无法据此确定中转背后实际运行的模型。
+Qoder 已在解包外层 SSE `body` 后将首个非空内层 `model` 写入 `UpstreamResponseModel`，转换后生成的客户端模型名不算观测结果。Realtime、Embeddings、独立搜索、媒体和计数接口不在采集范围。模型声明只反映直接上游返回的身份，无法据此确定中转背后实际运行的模型。
 
 ## 旧字段输入与升级切换
 

@@ -8,10 +8,8 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"go.uber.org/zap"
@@ -20,14 +18,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/internal/delivery"
 )
-
-// errAnthropicStreamIdle distinguishes dispatch timeouts from a clean SSE end.
-var errAnthropicStreamIdle = errors.New("stream data interval timeout")
 
 // response_converted.go reads Anthropic Messages SSE streams (including
 // Vertex and EventStream-bridged Bedrock responses) through convert.Exchange for
@@ -44,17 +38,9 @@ var errAnthropicStreamIdle = errors.New("stream data interval timeout")
 // Response headers stay deferred via NewDeferredOutputContext, and committed
 // HTTP 200 SSE streams receive untimed terminal client error frames on failure.
 
-// ConvertedFailure describes either a pre-output failover error or the
-// client status, type, code, and message selected for a stream failure.
-type ConvertedFailure struct {
-	// Failover takes precedence over Status, Type, Code, and Message when non-nil
-	// so pre-semantic retryable upstream errors return to the outer provider loop.
-	Failover error
-	Status   int    // HTTP status used when no SSE framing has been committed
-	Type     string // client-protocol error category
-	Code     string // optional machine-readable error code
-	Message  string // sanitized client-facing failure description
-}
+// ConvertedFailure aliases delivery.Failure so gateway callers keep their
+// existing type name while sharing one failure contract across upstreams.
+type ConvertedFailure = delivery.Failure
 
 // ConvertedOutputOptions binds header copying, tool restoration,
 // single-pass failure classification, and untimed terminal SSE writers to one
@@ -95,22 +81,13 @@ type ConvertedOutputOptions struct {
 	Warn func(msg string, fields ...zap.Field)
 }
 
-// convertedAnthropicFrameInfo summarizes top-level type, stop_reason, and error
-// fields scanned from one Anthropic SSE frame via jsontext.
-type convertedAnthropicFrameInfo struct {
-	eventType     string // resolved event type from JSON "type" or SSE event header
-	errorType     string // nested error.type when eventType is "error"
-	errorMessage  string // nested error.message when eventType is "error"
-	sawStopReason bool   // true on message_stop or non-empty delta.stop_reason
-}
-
-// convertedAnthropicUsageCollector accumulates wirejson-guarded native billing
-// usage and raw pre-conversion vendor model declarations across SSE frames.
-type convertedAnthropicUsageCollector struct {
-	usage     upstream.TokenUsage            // normalized native token buckets
-	models    protocol.ResponseModelObserver // raw pre-conversion model observer
-	identity  upstream.AttemptResult         // static attempt metadata copied into built results
-	startTime time.Time                      // attempt start timestamp for Duration
+// anthropicAttemptMeta retains static attempt identity and optional
+// server-side tool counters (not represented on ir.Usage) for one conversion.
+type anthropicAttemptMeta struct {
+	identity      upstream.AttemptResult // static attempt metadata copied into built results
+	startTime     time.Time              // attempt start timestamp for Duration
+	fallbackModel string                 // raw model captured only when a message_start frame failed Decode
+	serverTools   protocol.ServerToolUse // server_tool_use counters excluded from ir.Usage
 }
 
 // ReadConvertedBuffered folds an upstream Anthropic Messages SSE
@@ -151,7 +128,7 @@ func ReadConvertedBuffered(
 
 	requestID := anthropicResponseRequestID(resp.Header)
 	errTypeDefault := defaultAnthropicConvertedErrorType(options.DefaultErrorType, exchange.Info())
-	collector := newConvertedAnthropicUsageCollector(resp, requestID, originalModel, upstreamModel, startTime, false)
+	meta := newAnthropicAttemptMeta(resp, requestID, originalModel, upstreamModel, startTime, false)
 	buf := exchange.Buffer()
 	defer func() {
 		snap := upstream.FinalizeExchangeConversion(ctx, exchange)
@@ -167,23 +144,18 @@ func ReadConvertedBuffered(
 		}
 	}()
 
-	sawMessageStart := false
 	sawStop := false
 	var immediateErr error
 	var immediateFailover bool
 
 	processFrame := func(frame sse.Frame) bool {
 		trimmed := bytes.TrimSpace(frame.Data)
-		info := inspectAnthropicSSEFrame(frame.Event, trimmed)
-
-		if len(trimmed) > 0 {
-			collector.models.ObserveAnthropic(trimmed)
-			if options.Observe != nil {
-				options.Observe(protocolanthropic.ObserveEvent(string(trimmed)))
-			}
+		if len(trimmed) > 0 && options.Observe != nil {
+			options.Observe(protocolanthropic.ObserveEvent(string(trimmed)))
 		}
 
-		if info.eventType != "error" && (len(trimmed) == 0 || info.eventType == "ping" || upstream.IsSSEHeartbeatEvent(frame.Event, string(trimmed))) {
+		isErr, errType, errMsg := parseAnthropicErrorFrame(frame.Event, trimmed)
+		if !isErr && isAnthropicIgnorableFrame(frame.Event, trimmed) {
 			return false
 		}
 
@@ -192,17 +164,15 @@ func ReadConvertedBuffered(
 			restoredPayload = options.RestoreToolNames(restoredPayload)
 		}
 
-		collector.Observe(frame.Event, restoredPayload)
-
-		if info.eventType == "error" {
-			msg := strings.TrimSpace(info.errorMessage)
+		if isErr {
+			msg := errMsg
 			if msg == "" {
 				msg = strings.TrimSpace(upstream.ExtractErrorMessage(restoredPayload))
 			}
 			if msg == "" {
 				msg = "Upstream stream error"
 			}
-			failure := classifyConvertedAnthropicStreamFailure(ctx, options, errTypeDefault, restoredPayload, info.errorType, msg, false)
+			failure := classifyConvertedAnthropicStreamFailure(ctx, options, errTypeDefault, restoredPayload, errType, msg, false)
 			if failure.Failover != nil {
 				immediateErr = failure.Failover
 				immediateFailover = true
@@ -214,31 +184,30 @@ func ReadConvertedBuffered(
 		}
 
 		if writeErr := buf.Write(sse.Frame{Event: frame.Event, Data: restoredPayload}); writeErr != nil {
+			meta.observeFallbackModel(trimmed)
 			warnConvertedAnthropic(options.Warn, "converted anthropic buffered: failed to fold event",
 				zap.Error(writeErr),
 				zap.String("request_id", requestID),
-				zap.String("event_type", info.eventType),
+				zap.String("event_type", strings.TrimSpace(frame.Event)),
 			)
 			return false
 		}
-		if info.eventType == "message_start" {
-			sawMessageStart = true
-		}
-		if info.sawStopReason {
+		meta.observeServerToolUse(frame.Event, restoredPayload)
+		if !sawStop && anthropicFrameHasStop(buf.Summary(), restoredPayload) {
 			sawStop = true
 		}
 		return false
 	}
 
-	scanErr := scanAnthropicSSEFrames(resp.Body, options.MaxFrameBytes, readAnthropicStreamInterval(options.StreamInterval), processFrame)
+	scanErr := delivery.ScanSSEFrames(resp.Body, options.MaxFrameBytes, readAnthropicStreamInterval(options.StreamInterval), processFrame)
 	if immediateErr != nil {
 		if immediateFailover {
 			return nil, immediateErr
 		}
-		return collector.PartialResult(), immediateErr
+		return meta.partialResult(buf.Summary()), immediateErr
 	}
 
-	if errors.Is(scanErr, errAnthropicStreamIdle) {
+	if errors.Is(scanErr, delivery.ErrStreamIdle) {
 		if options.HandleTimeout != nil {
 			options.HandleTimeout(ctx, upstreamModel)
 		}
@@ -247,9 +216,10 @@ func ReadConvertedBuffered(
 			zap.Duration("interval", readAnthropicStreamInterval(options.StreamInterval)),
 		)
 		writeConvertedAnthropicUnstartedError(c, options, http.StatusBadGateway, errTypeDefault, "server_error", "Upstream stream data interval timeout")
-		return collector.PartialResult(), scanErr
+		return meta.partialResult(buf.Summary()), scanErr
 	}
 
+	summary := buf.Summary()
 	if scanErr != nil {
 		if !errors.Is(scanErr, context.Canceled) && !errors.Is(scanErr, context.DeadlineExceeded) {
 			warnConvertedAnthropic(options.Warn, "converted anthropic buffered: read error",
@@ -259,18 +229,18 @@ func ReadConvertedBuffered(
 		}
 		// Retain a completed reply when stop_reason already arrived before a trailing
 		// transport error, unless a frame exceeded the configured size cap.
-		if !sawMessageStart || !sawStop || errors.Is(scanErr, sse.ErrFrameTooLarge) {
+		if !summary.Started || !sawStop || errors.Is(scanErr, sse.ErrFrameTooLarge) {
 			if !errors.Is(scanErr, context.Canceled) && !errors.Is(scanErr, context.DeadlineExceeded) && options.PreOutputReadFailure != nil {
 				if foErr := options.PreOutputReadFailure(scanErr); foErr != nil {
 					return nil, foErr
 				}
 			}
 			writeConvertedAnthropicUnstartedError(c, options, http.StatusBadGateway, errTypeDefault, "upstream_stream_error", "Upstream stream could not be read completely")
-			return collector.PartialResult(), scanErr
+			return meta.partialResult(summary), scanErr
 		}
 	}
 
-	if !sawMessageStart {
+	if !summary.Started {
 		if options.PreOutputReadFailure != nil {
 			emptyErr := errors.New("upstream stream ended without response")
 			if foErr := options.PreOutputReadFailure(emptyErr); foErr != nil {
@@ -290,10 +260,11 @@ func ReadConvertedBuffered(
 			}
 		}
 		writeConvertedAnthropicUnstartedError(c, options, http.StatusBadGateway, errTypeDefault, "upstream_stream_error", "Upstream stream could not be read completely")
+		partial := meta.partialResult(buf.Summary())
 		if scanErr != nil {
-			return collector.PartialResult(), scanErr
+			return partial, scanErr
 		}
-		return collector.PartialResult(), closeErr
+		return partial, closeErr
 	}
 
 	if c != nil && c.Writer != nil {
@@ -306,7 +277,7 @@ func ReadConvertedBuffered(
 		c.Data(http.StatusOK, "application/json; charset=utf-8", clientJSON)
 	}
 
-	return collector.Result(false), scanErr
+	return meta.result(buf.Summary(), false), scanErr
 }
 
 // ReadConvertedStreaming converts an upstream Anthropic Messages SSE
@@ -348,7 +319,7 @@ func ReadConvertedStreaming(
 
 	requestID := anthropicResponseRequestID(resp.Header)
 	errTypeDefault := defaultAnthropicConvertedErrorType(options.DefaultErrorType, exchange.Info())
-	collector := newConvertedAnthropicUsageCollector(resp, requestID, originalModel, upstreamModel, startTime, true)
+	meta := newAnthropicAttemptMeta(resp, requestID, originalModel, upstreamModel, startTime, true)
 	stream := exchange.Stream()
 	var scanErr error
 	defer func() {
@@ -371,240 +342,45 @@ func ReadConvertedStreaming(
 		_, _ = stream.Close(closeCause)
 	}()
 
-	headersPrepared := false
-	prepareStreamHeaders := func() {
-		if headersPrepared || c == nil || c.Writer == nil {
-			return
-		}
-		headersPrepared = true
-		if options.CopyHeaders != nil {
-			options.CopyHeaders(c.Writer.Header(), resp.Header)
-		}
-		c.Header("Content-Type", "text/event-stream")
-		if c.Writer.Header().Get("Cache-Control") == "" {
-			c.Header("Cache-Control", "no-cache")
-		}
-		if c.Writer.Header().Get("Connection") == "" {
-			c.Header("Connection", "keep-alive")
-		}
-		c.Header("X-Accel-Buffering", "no")
-		if requestID != "" && c.Writer.Header().Get("x-request-id") == "" {
-			c.Header("x-request-id", requestID)
-		}
-		c.Writer.WriteHeader(http.StatusOK)
-	}
-
-	var stagedFrames []sse.Frame
-	clientOutputStarted := false
-	clientDisconnected := false
-	var streamFailoverErr error
-	var streamNonFailoverErr error
-
-	isSSECommitted := func() bool {
-		if options.CommittedSSE != nil && options.CommittedSSE() {
-			return true
-		}
-		return c != nil && c.Writer != nil && c.Writer.Written()
-	}
-
-	isContentWritten := func() bool {
-		return clientOutputStarted || (c != nil && c.Writer != nil && c.Writer.ContentWritten())
-	}
-
-	writeSingleClientFrame := func(f sse.Frame) bool {
-		if clientDisconnected || c == nil || c.Writer == nil {
-			return false
-		}
-		prepareStreamHeaders()
-		raw := sse.Append(nil, f)
-		c.NextEvent(f.Semantic, f.Terminal)
-		if _, err := c.Writer.Write(raw); err != nil {
-			// Stop writing downstream after a socket failure while allowing the outer
-			// scanner loop to keep draining trailing message_delta token counts.
-			clientDisconnected = true
+	d := delivery.New(c, exchange, stream, delivery.Options{
+		DefaultErrorType:     errTypeDefault,
+		CheckWriterUnwritten: true,
+		PrepareHeaders: func() {
+			var copyFn func(http.Header)
+			if options.CopyHeaders != nil {
+				copyFn = func(dst http.Header) { options.CopyHeaders(dst, resp.Header) }
+			}
+			delivery.WriteStandardSSEHeaders(c, requestID, true, copyFn)
+		},
+		CommittedSSE:            options.CommittedSSE,
+		WriteError:              options.WriteError,
+		WriteLocalTerminalError: options.WriteLocalTerminalError,
+		WriteRawTerminalSSE:     delivery.WrapRawTerminalSSE(options.WriteRawTerminalSSE),
+		ShouldRelease: func(f sse.Frame, hasSemantic bool) bool {
+			return hasSemantic || (f.Terminal && stream.Summary().Err == nil)
+		},
+		OnDisconnect: func(writeErr error) {
 			logging.L().Debug("converted anthropic stream: client disconnected, continuing to drain upstream for billing",
-				zap.Error(err),
+				zap.Error(writeErr),
 				zap.String("request_id", requestID),
 				zap.Int64("provider_id", options.ProviderID),
 			)
-			return false
-		}
-		clientOutputStarted = true
-		return true
-	}
+		},
+		OnLosses: newAnthropicLossLogger(requestID),
+	})
 
-	flushStagedFrames := func() bool {
-		if clientDisconnected || len(stagedFrames) == 0 {
-			return !clientDisconnected
-		}
-		for _, f := range stagedFrames {
-			if !writeSingleClientFrame(f) {
-				stagedFrames = stagedFrames[:0]
-				return false
-			}
-		}
-		stagedFrames = stagedFrames[:0]
-		return true
-	}
-
-	stageOrWriteClientFrames := func(frames []sse.Frame) {
-		if len(frames) == 0 || clientDisconnected {
-			return
-		}
-		wroteAny := false
-		for _, f := range frames {
-			if !clientOutputStarted {
-				stagedFrames = append(stagedFrames, f)
-				if f.Semantic || (f.Terminal && stream.Summary().Err == nil) {
-					if flushStagedFrames() {
-						wroteAny = true
-					}
-				}
-				continue
-			}
-			if writeSingleClientFrame(f) {
-				wroteAny = true
-			}
-		}
-		if wroteAny && !clientDisconnected && c != nil && c.Writer != nil {
-			c.Writer.Flush()
-		}
-	}
-
-	writeClosingErrorFrames := func(closingFrames []sse.Frame, fallback *ir.StreamError) {
-		if clientDisconnected {
-			return
-		}
-		if len(closingFrames) == 0 {
-			if options.WriteLocalTerminalError != nil && fallback != nil {
-				options.WriteLocalTerminalError(fallback.Status, fallback.Type, fallback.Code, fallback.Message)
-			}
-			return
-		}
-		prepareStreamHeaders()
-		for i, f := range closingFrames {
-			raw := sse.Append(nil, f)
-			isLastTerminal := i == len(closingFrames)-1 && f.Terminal
-			// Route the final terminal error frame through WriteRawTerminalSSE so
-			// gateway-synthesized failures stay untimed while preserving sequence_number.
-			if isLastTerminal && options.WriteRawTerminalSSE != nil && options.WriteRawTerminalSSE(raw) {
-				clientOutputStarted = true
-				continue
-			}
-			if c == nil || c.Writer == nil {
-				return
-			}
-			c.NextEvent(f.Semantic, f.Terminal)
-			if _, err := c.Writer.Write(raw); err != nil {
-				clientDisconnected = true
-				return
-			}
-			clientOutputStarted = true
-		}
-		if !clientDisconnected && c != nil && c.Writer != nil {
-			c.Writer.Flush()
-		}
-	}
-
-	emitStartedAbortFrames := func(cause *ir.StreamError) {
-		if clientDisconnected {
-			return
-		}
-		closingFrames, closeErr := stream.Close(cause)
-		logAnthropicExchangeLossesDebug(exchange, requestID)
-		// Suppress fallback terminal error frames when stream.Close reports a
-		// clean prior finish without error so completed responses never append
-		// a duplicate response.failed or error chunk after [DONE].
-		if closeErr == nil && len(closingFrames) == 0 && stream.Summary().Finish.Reason != "" && stream.Summary().Err == nil {
-			return
-		}
-		// Fall back to WriteLocalTerminalError when stream.Close failed or emitted
-		// no frames on an unfinished stream so started clients receive one error frame.
-		if closeErr != nil || len(closingFrames) == 0 {
-			if options.WriteLocalTerminalError != nil {
-				options.WriteLocalTerminalError(cause.Status, cause.Type, cause.Code, cause.Message)
-			}
-			return
-		}
-		writeClosingErrorFrames(closingFrames, cause)
-	}
-
-	deliverFailure := func(status int, errType, errCode, errMsg string) {
-		if clientDisconnected {
-			return
-		}
-		if errType == "" {
-			errType = errTypeDefault
-		}
-		if status <= 0 {
-			status = http.StatusBadGateway
-		}
-		cause := &ir.StreamError{
-			Type:    errType,
-			Code:    errCode,
-			Message: errMsg,
-			Status:  status,
-		}
-		if clientOutputStarted {
-			emitStartedAbortFrames(cause)
-			return
-		}
-		stagedFrames = stagedFrames[:0]
-		_, _ = stream.Close(cause)
-		logAnthropicExchangeLossesDebug(exchange, requestID)
-		if isSSECommitted() && options.WriteLocalTerminalError != nil {
-			options.WriteLocalTerminalError(status, errType, errCode, errMsg)
-			clientOutputStarted = true
-			return
-		}
-		writeConvertedAnthropicUnstartedError(c, options, status, errType, errCode, errMsg)
-		clientOutputStarted = true
-	}
-
-	deliverDecoderCloseError := func(closingFrames []sse.Frame, sumErr *ir.StreamError) {
-		errType := errTypeDefault
-		if sumErr.Type != "" && sumErr.Type != "stream_error" {
-			errType = sumErr.Type
-		}
-		status := sumErr.Status
-		if status <= 0 {
-			status = http.StatusBadGateway
-		}
-		fallback := &ir.StreamError{
-			Type:    errType,
-			Code:    sumErr.Code,
-			Message: sumErr.Message,
-			Status:  status,
-		}
-		if clientOutputStarted {
-			writeClosingErrorFrames(closingFrames, fallback)
-			return
-		}
-		stagedFrames = stagedFrames[:0]
-		if isSSECommitted() && options.WriteLocalTerminalError != nil {
-			options.WriteLocalTerminalError(status, errType, sumErr.Code, sumErr.Message)
-			clientOutputStarted = true
-			return
-		}
-		writeConvertedAnthropicUnstartedError(c, options, status, errType, sumErr.Code, sumErr.Message)
-		clientOutputStarted = true
-	}
-
-	sawMessageStart := false
+	var streamFailoverErr error
+	var streamNonFailoverErr error
 	sawStop := false
 
 	processFrame := func(frame sse.Frame) bool {
 		trimmed := bytes.TrimSpace(frame.Data)
-		info := inspectAnthropicSSEFrame(frame.Event, trimmed)
-
-		if len(trimmed) > 0 {
-			collector.models.ObserveAnthropic(trimmed)
-			if options.Observe != nil {
-				options.Observe(protocolanthropic.ObserveEvent(string(trimmed)))
-			}
+		if len(trimmed) > 0 && options.Observe != nil {
+			options.Observe(protocolanthropic.ObserveEvent(string(trimmed)))
 		}
 
-		if info.eventType != "error" && (len(trimmed) == 0 || info.eventType == "ping" || upstream.IsSSEHeartbeatEvent(frame.Event, string(trimmed))) {
+		isErr, errType, errMsg := parseAnthropicErrorFrame(frame.Event, trimmed)
+		if !isErr && isAnthropicIgnorableFrame(frame.Event, trimmed) {
 			return false
 		}
 
@@ -613,66 +389,60 @@ func ReadConvertedStreaming(
 			restoredPayload = options.RestoreToolNames(restoredPayload)
 		}
 
-		collector.Observe(frame.Event, restoredPayload)
-
-		if info.eventType == "error" {
-			if clientDisconnected {
+		if isErr {
+			if d.Disconnected() {
 				// End post-disconnect usage draining quietly without attributing an
 				// upstream error penalty after the downstream client already left.
 				return true
 			}
-			msg := strings.TrimSpace(info.errorMessage)
+			msg := errMsg
 			if msg == "" {
 				msg = strings.TrimSpace(upstream.ExtractErrorMessage(restoredPayload))
 			}
 			if msg == "" {
 				msg = "Upstream stream error"
 			}
-			failure := classifyConvertedAnthropicStreamFailure(ctx, options, errTypeDefault, restoredPayload, info.errorType, msg, isContentWritten())
+			failure := classifyConvertedAnthropicStreamFailure(ctx, options, errTypeDefault, restoredPayload, errType, msg, d.IsContentWritten())
 			if failure.Failover != nil {
-				stagedFrames = stagedFrames[:0]
+				d.DiscardStaged()
 				streamFailoverErr = failure.Failover
 				return true
 			}
-			deliverFailure(failure.Status, failure.Type, failure.Code, failure.Message)
+			d.DeliverFailure(failure.Status, failure.Type, failure.Code, failure.Message)
 			streamNonFailoverErr = fmt.Errorf("upstream stream error: %s", failure.Message)
 			return true
 		}
 
 		clientFrames, convErr := stream.Write(sse.Frame{Event: frame.Event, Data: restoredPayload})
 		if convErr != nil {
+			meta.observeFallbackModel(trimmed)
 			warnConvertedAnthropic(options.Warn, "converted anthropic stream: failed to decode event",
 				zap.Error(convErr),
 				zap.String("request_id", requestID),
-				zap.String("event_type", info.eventType),
+				zap.String("event_type", strings.TrimSpace(frame.Event)),
 			)
 			return false
 		}
-		if info.eventType == "message_start" {
-			sawMessageStart = true
-		}
-		if info.sawStopReason {
+		meta.observeServerToolUse(frame.Event, restoredPayload)
+		if !sawStop && anthropicFrameHasStop(stream.Summary(), restoredPayload) {
 			sawStop = true
 		}
-		if clientDisconnected {
-			return false
-		}
-		stageOrWriteClientFrames(clientFrames)
+		d.StageOrWrite(clientFrames)
 		return false
 	}
 
-	scanErr = scanAnthropicSSEFrames(resp.Body, options.MaxFrameBytes, readAnthropicStreamInterval(options.StreamInterval), processFrame)
+	scanErr = delivery.ScanSSEFrames(resp.Body, options.MaxFrameBytes, readAnthropicStreamInterval(options.StreamInterval), processFrame)
 
 	if streamFailoverErr != nil {
 		return nil, streamFailoverErr
 	}
 	if streamNonFailoverErr != nil {
-		return collector.Result(clientDisconnected), streamNonFailoverErr
+		return meta.result(stream.Summary(), d.Disconnected()), streamNonFailoverErr
 	}
 
-	if errors.Is(scanErr, errAnthropicStreamIdle) {
-		if clientDisconnected {
-			return collector.Result(true), nil
+	if errors.Is(scanErr, delivery.ErrStreamIdle) {
+		if d.Disconnected() {
+			return meta.result(stream.Summary(), true), nil
 		}
 		if options.HandleTimeout != nil {
 			options.HandleTimeout(ctx, upstreamModel)
@@ -681,20 +451,20 @@ func ReadConvertedStreaming(
 			zap.String("request_id", requestID),
 			zap.Duration("interval", readAnthropicStreamInterval(options.StreamInterval)),
 		)
-		if !isContentWritten() && options.PreOutputReadFailure != nil {
+		if !d.IsContentWritten() && options.PreOutputReadFailure != nil {
 			if foErr := options.PreOutputReadFailure(scanErr); foErr != nil {
 				return nil, foErr
 			}
 		}
-		deliverFailure(http.StatusBadGateway, errTypeDefault, "upstream_stream_error", "Upstream stream data interval timeout")
-		return collector.Result(clientDisconnected), scanErr
+		d.DeliverFailure(http.StatusBadGateway, errTypeDefault, "upstream_stream_error", "Upstream stream data interval timeout")
+		return meta.result(stream.Summary(), d.Disconnected()), scanErr
 	}
 
 	if scanErr != nil {
-		if clientDisconnected {
+		if d.Disconnected() {
 			// A transport read error during post-disconnect usage draining finishes
 			// with already accumulated tokens rather than reporting an upstream error.
-			return collector.Result(true), nil
+			return meta.result(stream.Summary(), true), nil
 		}
 		if !errors.Is(scanErr, context.Canceled) && !errors.Is(scanErr, context.DeadlineExceeded) {
 			warnConvertedAnthropic(options.Warn, "converted anthropic stream: read error",
@@ -702,180 +472,78 @@ func ReadConvertedStreaming(
 				zap.String("request_id", requestID),
 			)
 		}
+		summary := stream.Summary()
 		// Retain a completed or stop_reason-finalized reply when a trailing socket
 		// error arrives before EOF, unless a frame exceeded the configured size cap.
-		if !sawMessageStart || !sawStop || errors.Is(scanErr, sse.ErrFrameTooLarge) {
+		if !summary.Started || !sawStop || errors.Is(scanErr, sse.ErrFrameTooLarge) {
 			if errors.Is(scanErr, context.Canceled) || errors.Is(scanErr, context.DeadlineExceeded) {
-				if clientOutputStarted {
-					emitStartedAbortFrames(&ir.StreamError{
-						Type:    errTypeDefault,
-						Code:    "upstream_stream_error",
-						Message: "Stream interrupted before completion",
-						Status:  http.StatusBadGateway,
-					})
-				} else if isSSECommitted() && options.WriteLocalTerminalError != nil {
-					_, _ = stream.Close(scanErr)
-					logAnthropicExchangeLossesDebug(exchange, requestID)
-					options.WriteLocalTerminalError(http.StatusBadGateway, errTypeDefault, "upstream_stream_error", "Stream interrupted before completion")
-				}
-				return collector.Result(clientDisconnected), scanErr
+				d.DeliverInterruption(scanErr, http.StatusBadGateway, "upstream_stream_error", "Stream interrupted before completion", true)
+				return meta.result(stream.Summary(), d.Disconnected()), scanErr
 			}
-			if !isContentWritten() && !errors.Is(scanErr, sse.ErrFrameTooLarge) && options.PreOutputReadFailure != nil {
+			if !d.IsContentWritten() && !errors.Is(scanErr, sse.ErrFrameTooLarge) && options.PreOutputReadFailure != nil {
 				if foErr := options.PreOutputReadFailure(scanErr); foErr != nil {
 					return nil, foErr
 				}
 			}
-			deliverFailure(http.StatusBadGateway, errTypeDefault, "upstream_stream_error", "Upstream stream could not be read completely")
-			return collector.Result(clientDisconnected), scanErr
+			d.DeliverFailure(http.StatusBadGateway, errTypeDefault, "upstream_stream_error", "Upstream stream could not be read completely")
+			return meta.result(stream.Summary(), d.Disconnected()), scanErr
 		}
 	}
 
 	closingFrames, closeErr := stream.Close(nil)
-	logAnthropicExchangeLossesDebug(exchange, requestID)
+	d.LogLosses()
 	if closeErr != nil {
 		warnConvertedAnthropic(options.Warn, "converted anthropic stream: close error",
 			zap.Error(closeErr),
 			zap.String("request_id", requestID),
 		)
 	}
-	if sumErr := stream.Summary().Err; sumErr != nil {
-		if clientDisconnected {
-			return collector.Result(true), nil
+	summary := stream.Summary()
+	if sumErr := summary.Err; sumErr != nil {
+		if d.Disconnected() {
+			return meta.result(summary, true), nil
 		}
 		truncErr := fmt.Errorf("upstream stream incomplete: %s", sumErr.Message)
-		if !isContentWritten() && options.PreOutputReadFailure != nil {
+		if !d.IsContentWritten() && options.PreOutputReadFailure != nil {
 			if foErr := options.PreOutputReadFailure(truncErr); foErr != nil {
 				return nil, foErr
 			}
 		}
-		deliverDecoderCloseError(closingFrames, sumErr)
-		return collector.Result(clientDisconnected), truncErr
+		d.DeliverDecoderError(closingFrames, sumErr)
+		return meta.result(summary, d.Disconnected()), truncErr
 	}
 
-	if !clientDisconnected {
-		if !clientOutputStarted {
-			stagedFrames = append(stagedFrames, closingFrames...)
-			if flushStagedFrames() && c != nil && c.Writer != nil {
-				c.Writer.Flush()
+	if !d.Disconnected() {
+		d.AppendStagedOrWrite(closingFrames)
+		if !d.Started() {
+			if d.FlushStaged() {
+				d.FlushWriter()
 			}
 		} else if len(closingFrames) > 0 {
-			wroteClosing := false
-			for _, f := range closingFrames {
-				if !writeSingleClientFrame(f) {
-					break
-				}
-				wroteClosing = true
-			}
-			if wroteClosing && !clientDisconnected && c != nil && c.Writer != nil {
-				c.Writer.Flush()
-			}
+			d.FlushWriter()
 		}
 	}
 
-	if clientDisconnected {
-		return collector.Result(true), nil
+	if d.Disconnected() {
+		return meta.result(summary, true), nil
 	}
-	return collector.Result(false), scanErr
+	return meta.result(summary, false), scanErr
 }
 
-// scanAnthropicSSEFrames scans body via sse.NewReaderLimit and invokes onFrame
-// for each complete SSE frame. Positive intervals spawn a reader goroutine and
-// close body on idle expiry so blocked network or EventStream reads wake promptly.
-func scanAnthropicSSEFrames(
-	body io.ReadCloser,
-	maxFrameBytes int,
-	interval time.Duration,
-	onFrame func(sse.Frame) bool,
-) error {
-	reader := sse.NewReaderLimit(body, maxFrameBytes)
-	// Scan synchronously when upstream idle polling is disabled to avoid
-	// allocating channels and spawning a goroutine on unpolled streams.
-	if interval <= 0 {
-		for reader.Scan() {
-			if onFrame(reader.Frame()) {
-				return nil
-			}
-		}
-		return reader.Err()
-	}
-
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-
-	// scannedSSEEvent pairs one complete SSE frame or terminal scanner error.
-	type scannedSSEEvent struct {
-		frame sse.Frame // complete scanned SSE frame
-		err   error     // non-EOF reader error when non-nil
-	}
-	events := make(chan scannedSSEEvent, 16)
-	done := make(chan struct{})
-	var lastReadAt atomic.Int64
-	lastReadAt.Store(time.Now().UnixNano())
-
-	sendEvent := func(ev scannedSSEEvent) bool {
-		select {
-		case events <- ev:
-			return true
-		case <-done:
-			return false
-		}
-	}
-
-	// Stamp lastReadAt when each upstream frame finishes scanning so slow
-	// downstream client writes never trigger a false upstream idle timeout.
-	go func() {
-		defer close(events)
-		for reader.Scan() {
-			lastReadAt.Store(time.Now().UnixNano())
-			if !sendEvent(scannedSSEEvent{frame: reader.Frame()}) {
-				return
-			}
-		}
-		if err := reader.Err(); err != nil {
-			_ = sendEvent(scannedSSEEvent{err: err})
-		}
-	}()
-	defer close(done)
-
-	for {
-		select {
-		case ev, ok := <-events:
-			if !ok {
-				return nil
-			}
-			if ev.err != nil {
-				return ev.err
-			}
-			if onFrame(ev.frame) {
-				return nil
-			}
-		case <-ticker.C:
-			lastRead := time.Unix(0, lastReadAt.Load())
-			if time.Since(lastRead) < interval {
-				continue
-			}
-			// Close the upstream body to unblock a goroutine waiting inside Read
-			// before returning the idle timeout sentinel to the caller.
-			_ = body.Close()
-			return errAnthropicStreamIdle
-		}
-	}
-}
-
-// newConvertedAnthropicUsageCollector initializes native usage and raw model
-// tracking for one converted Messages response attempt.
-func newConvertedAnthropicUsageCollector(
+// newAnthropicAttemptMeta initializes static attempt identity for one converted
+// Messages response attempt.
+func newAnthropicAttemptMeta(
 	resp *http.Response,
 	requestID string,
 	originalModel, upstreamModel string,
 	startTime time.Time,
 	stream bool,
-) *convertedAnthropicUsageCollector {
+) *anthropicAttemptMeta {
 	var headers http.Header
 	if resp != nil {
 		headers = resp.Header
 	}
-	return &convertedAnthropicUsageCollector{
+	return &anthropicAttemptMeta{
 		identity: upstream.AttemptResult{
 			RequestID:       requestID,
 			UpstreamHeaders: headers,
@@ -887,162 +555,136 @@ func newConvertedAnthropicUsageCollector(
 	}
 }
 
-// Observe validates payload with wirejson.ValidateUsageEnvelope and merges
-// normalized Anthropic token buckets into c.usage. Invalid JSON or ambiguous
-// duplicate usage keys leave c.usage unchanged.
-func (c *convertedAnthropicUsageCollector) Observe(
-	eventHeader string,
-	payload []byte,
-) {
-	if len(payload) == 0 {
+// observeFallbackModel captures a raw model string only when Decode failed on a
+// frame before EventResponseStart populated Summary.Model.
+func (m *anthropicAttemptMeta) observeFallbackModel(payload []byte) {
+	if m.fallbackModel != "" || !bytes.Contains(payload, []byte(`"model"`)) {
 		return
 	}
-	if wirejson.ValidateUsageEnvelope(payload) != nil {
-		c.identity.UsageState = max(c.identity.UsageState, protocol.UsageInvalid)
+	if model := protocol.NormalizeResponseModel(protocol.ResponseModelString(payload, "message.model", "model")); model != "" {
+		m.fallbackModel = model
+	}
+}
+
+// observeServerToolUse extracts server_tool_use counts excluded from ir.Usage
+// only when the literal marker appears on a successfully decoded frame.
+func (m *anthropicAttemptMeta) observeServerToolUse(eventHeader string, payload []byte) {
+	if !bytes.Contains(payload, []byte(`"server_tool_use"`)) {
 		return
 	}
 	var event protocolanthropic.AnthropicStreamEvent
-	if err := json.Unmarshal(payload, &event); err != nil {
-		c.identity.UsageState = max(c.identity.UsageState, protocol.UsageInvalid)
+	if json.Unmarshal(payload, &event) != nil {
 		return
 	}
 	if event.Type == "" {
 		event.Type = strings.TrimSpace(eventHeader)
 	}
-	state := protocolanthropic.NormalizeStreamUsage(payload, &event, &c.usage)
-	c.identity.UsageState = max(c.identity.UsageState, state)
+	tmp := protocol.TokenUsage{ServerToolUse: m.serverTools}
+	if protocolanthropic.NormalizeStreamUsage(payload, &event, &tmp) == protocol.UsageValid {
+		m.serverTools = tmp.ServerToolUse
+	}
 }
 
-// Result preserves disjoint native token buckets and the response model
-// before any downstream projection or billing identity selection.
-// Later collector updates do not mutate previously returned Result values.
-func (c *convertedAnthropicUsageCollector) Result(clientDisconnect bool) *upstream.AttemptResult {
-	out := c.identity
-	out.Usage = c.usage
-	out.HasUsage = out.UsageState == protocol.UsageValid
-	out.UpstreamResponseModel = c.models.Model()
-	out.Duration = time.Since(c.startTime)
+// result projects summary into a detached AttemptResult using Summary.Usage,
+// Summary.UsageState, and Summary.Model without re-parsing ordinary SSE frames.
+func (m *anthropicAttemptMeta) result(summary convert.Summary, clientDisconnect bool) *upstream.AttemptResult {
+	out := m.identity
+	out.Usage = summary.Usage.ToTokenUsage()
+	out.Usage.ServerToolUse = m.serverTools
+	out.UsageState = summary.UsageState
+	out.HasUsage = summary.UsageState == protocol.UsageValid
+	if model := protocol.NormalizeResponseModel(summary.Model); model != "" {
+		out.UpstreamResponseModel = model
+	} else {
+		out.UpstreamResponseModel = m.fallbackModel
+	}
+	out.Duration = time.Since(m.startTime)
 	out.ClientDisconnect = clientDisconnect
 	return &out
 }
 
-// PartialResult retains explicitly reported zero counts or a raw
-// upstream model declaration were observed prior to buffered failure. Absent
-// usage and model observations return nil so unstarted failures record nothing.
-func (c *convertedAnthropicUsageCollector) PartialResult() *upstream.AttemptResult {
-	if c.identity.UsageState != protocol.UsageValid && c.usage == (upstream.TokenUsage{}) && c.models.Model() == "" {
+// partialResult retains explicitly reported zero counts or a raw upstream model
+// declaration observed prior to buffered failure. Absent observations return nil.
+func (m *anthropicAttemptMeta) partialResult(summary convert.Summary) *upstream.AttemptResult {
+	out := m.result(summary, false)
+	if out.UsageState != protocol.UsageValid && out.Usage == (upstream.TokenUsage{}) && out.UpstreamResponseModel == "" {
 		return nil
-	}
-	return c.Result(false)
-}
-
-// inspectAnthropicSSEFrame scans eventHeader and raw JSON payload bytes via
-// jsontext to extract the effective event type, nested error details, and
-// stop_reason presence without map or gjson decoding. Empty or non-object
-// payloads retain the trimmed SSE eventHeader with empty error metadata.
-func inspectAnthropicSSEFrame(eventHeader string, payload []byte) convertedAnthropicFrameInfo {
-	out := convertedAnthropicFrameInfo{
-		eventType: strings.TrimSpace(eventHeader),
-	}
-	if len(payload) == 0 {
-		return out
-	}
-	dec := jsontext.NewDecoder(bytes.NewReader(payload), jsontext.AllowInvalidUTF8(true))
-	tok, err := dec.ReadToken()
-	if err != nil || tok.Kind() != '{' {
-		return out
-	}
-	for dec.PeekKind() != '}' {
-		kTok, kErr := dec.ReadToken()
-		if kErr != nil {
-			break
-		}
-		key := kTok.String()
-		val, vErr := dec.ReadValue()
-		if vErr != nil {
-			break
-		}
-		switch key {
-		case "type":
-			var typ string
-			if jsonv2.Unmarshal(val, &typ, jsontext.AllowInvalidUTF8(true)) == nil && strings.TrimSpace(typ) != "" {
-				out.eventType = strings.TrimSpace(typ)
-			}
-		case "error":
-			out.errorType, out.errorMessage = parseAnthropicNestedErrorObject(val)
-		case "delta":
-			if parseAnthropicDeltaHasStopReason(val) {
-				out.sawStopReason = true
-			}
-		}
-	}
-	if out.eventType == "message_stop" {
-		out.sawStopReason = true
 	}
 	return out
 }
 
-// parseAnthropicNestedErrorObject extracts trimmed type and message strings
-// from a raw Anthropic error JSON object via jsontext. Empty, non-object, or
-// malformed values return empty strings for any unread fields.
-func parseAnthropicNestedErrorObject(raw jsontext.Value) (string, string) {
-	if len(raw) == 0 || raw.Kind() != '{' {
-		return "", ""
+// isAnthropicIgnorableFrame reports whether a non-error SSE frame is empty, a
+// ping header/payload, or a gateway heartbeat event.
+func isAnthropicIgnorableFrame(eventHeader string, trimmed []byte) bool {
+	if len(trimmed) == 0 {
+		return true
 	}
-	dec := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowInvalidUTF8(true))
-	if tok, err := dec.ReadToken(); err != nil || tok.Kind() != '{' {
-		return "", ""
+	if strings.EqualFold(strings.TrimSpace(eventHeader), "ping") {
+		return true
 	}
-	var errType, errMsg string
-	for dec.PeekKind() != '}' {
-		kTok, kErr := dec.ReadToken()
-		if kErr != nil {
-			break
-		}
-		key := kTok.String()
-		val, vErr := dec.ReadValue()
-		if vErr != nil {
-			break
-		}
-		switch key {
-		case "type":
-			_ = jsonv2.Unmarshal(val, &errType, jsontext.AllowInvalidUTF8(true))
-		case "message":
-			_ = jsonv2.Unmarshal(val, &errMsg, jsontext.AllowInvalidUTF8(true))
-		}
+	if upstream.IsSSEHeartbeatEvent(eventHeader, string(trimmed)) {
+		return true
 	}
-	return strings.TrimSpace(errType), strings.TrimSpace(errMsg)
+	return bytes.Contains(trimmed, []byte(`"ping"`)) && bytes.Contains(trimmed, []byte(`"type"`)) && isAnthropicPingPayload(trimmed)
 }
 
-// parseAnthropicDeltaHasStopReason reports whether a raw message_delta.delta
-// JSON object contains a non-empty string stop_reason field. Empty slices,
-// non-object values, null stop reasons, or malformed tokens return false without error.
-func parseAnthropicDeltaHasStopReason(raw jsontext.Value) bool {
-	if len(raw) == 0 || raw.Kind() != '{' {
+// isAnthropicPingPayload confirms a top-level "type":"ping" JSON envelope.
+func isAnthropicPingPayload(trimmed []byte) bool {
+	var env struct {
+		Type string `json:"type"`
+	}
+	return jsonv2.Unmarshal(trimmed, &env, jsontext.AllowInvalidUTF8(true)) == nil && strings.TrimSpace(env.Type) == "ping"
+}
+
+// parseAnthropicErrorFrame detects an Anthropic SSE error frame and extracts
+// its trimmed nested error.type and error.message. Frames lacking both an
+// "error" event header and the literal "error" token skip JSON decoding.
+func parseAnthropicErrorFrame(eventHeader string, trimmed []byte) (bool, string, string) {
+	headerIsErr := strings.EqualFold(strings.TrimSpace(eventHeader), "error")
+	if !headerIsErr && !bytes.Contains(trimmed, []byte(`"error"`)) {
+		return false, "", ""
+	}
+	var env struct {
+		Type  string `json:"type"`
+		Error *struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if len(trimmed) > 0 && trimmed[0] == '{' {
+		_ = jsonv2.Unmarshal(trimmed, &env, jsontext.AllowInvalidUTF8(true))
+	}
+	evType := strings.TrimSpace(env.Type)
+	if evType == "" {
+		evType = strings.TrimSpace(eventHeader)
+	}
+	if evType != "error" {
+		return false, "", ""
+	}
+	if env.Error != nil {
+		return true, strings.TrimSpace(env.Error.Type), strings.TrimSpace(env.Error.Message)
+	}
+	return true, "", ""
+}
+
+// anthropicFrameHasStop reports whether summary already terminated cleanly or a
+// message_delta payload carries a non-empty delta.stop_reason string.
+func anthropicFrameHasStop(summary convert.Summary, payload []byte) bool {
+	if summary.Terminated && summary.Err == nil {
+		return true
+	}
+	if !bytes.Contains(payload, []byte(`"stop_reason"`)) {
 		return false
 	}
-	dec := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowInvalidUTF8(true))
-	if tok, err := dec.ReadToken(); err != nil || tok.Kind() != '{' {
+	var env struct {
+		Delta *struct {
+			StopReason *string `json:"stop_reason"`
+		} `json:"delta"`
+	}
+	if jsonv2.Unmarshal(payload, &env, jsontext.AllowInvalidUTF8(true)) != nil {
 		return false
 	}
-	for dec.PeekKind() != '}' {
-		kTok, kErr := dec.ReadToken()
-		if kErr != nil {
-			return false
-		}
-		key := kTok.String()
-		val, vErr := dec.ReadValue()
-		if vErr != nil {
-			return false
-		}
-		if key == "stop_reason" {
-			var reason string
-			if jsonv2.Unmarshal(val, &reason, jsontext.AllowInvalidUTF8(true)) == nil && strings.TrimSpace(reason) != "" {
-				return true
-			}
-		}
-	}
-	return false
+	return env.Delta != nil && env.Delta.StopReason != nil && strings.TrimSpace(*env.Delta.StopReason) != ""
 }
 
 // classifyConvertedAnthropicStreamFailure delegates to options.StreamFailure
@@ -1058,20 +700,8 @@ func classifyConvertedAnthropicStreamFailure(
 	clientOutputStarted bool,
 ) ConvertedFailure {
 	if options.StreamFailure != nil {
-		out := options.StreamFailure(ctx, payload, message, clientOutputStarted)
-		if out.Failover != nil {
-			return out
-		}
-		if out.Status <= 0 {
-			out.Status = http.StatusBadGateway
-		}
-		if out.Type == "" {
-			out.Type = defaultErrType
-		}
-		if out.Message == "" {
-			out.Message = message
-		}
-		return out
+		return options.StreamFailure(ctx, payload, message, clientOutputStarted).
+			Normalize(http.StatusBadGateway, defaultErrType, message)
 	}
 	errType := strings.TrimSpace(rawErrType)
 	if errType == "" {
@@ -1087,8 +717,7 @@ func classifyConvertedAnthropicStreamFailure(
 
 // writeConvertedAnthropicUnstartedError writes a client error before semantic
 // content starts, promoting to WriteLocalTerminalError when CommittedSSE is
-// true. When neither callback is installed on an unwritten writer, it encodes a
-// typed JSON error envelope directly via jsonv2.
+// true, and otherwise delegating to delivery.WriteUnstartedError.
 func writeConvertedAnthropicUnstartedError(
 	c *upstream.OutputContext,
 	options ConvertedOutputOptions,
@@ -1099,32 +728,7 @@ func writeConvertedAnthropicUnstartedError(
 		options.WriteLocalTerminalError(status, errType, errCode, errMsg)
 		return
 	}
-	if options.WriteError != nil {
-		options.WriteError(status, errType, errCode, errMsg)
-		return
-	}
-	if c != nil && c.Writer != nil && !c.Writer.Written() {
-		// fallbackErrorDetail serializes the inner OpenAI error object when no WriteError callback is installed.
-		type fallbackErrorDetail struct {
-			Type    string `json:"type"`          // error category string
-			Code    string `json:"code,omitzero"` // optional machine-readable error code
-			Message string `json:"message"`       // client-facing error message
-		}
-		// fallbackErrorEnvelope wraps fallbackErrorDetail under the top-level OpenAI JSON "error" key.
-		type fallbackErrorEnvelope struct {
-			Error fallbackErrorDetail `json:"error"` // top-level OpenAI error envelope
-		}
-		payload, err := jsonv2.Marshal(fallbackErrorEnvelope{
-			Error: fallbackErrorDetail{
-				Type:    errType,
-				Code:    errCode,
-				Message: errMsg,
-			},
-		})
-		if err == nil {
-			c.Data(status, "application/json; charset=utf-8", payload)
-		}
-	}
+	delivery.WriteUnstartedError(c, options.WriteError, status, errType, errCode, errMsg, true)
 }
 
 // anthropicResponseRequestID returns trimmed x-request-id from headers or falls
@@ -1174,24 +778,19 @@ func warnConvertedAnthropic(customWarn func(string, ...zap.Field), msg string, f
 	logging.L().Warn(msg, fields...)
 }
 
+// newAnthropicLossLogger builds a debug-level loss reporter for delivery.LogLosses.
+func newAnthropicLossLogger(requestID string) func(int, map[string]int) {
+	return func(total int, counts map[string]int) {
+		logging.L().Debug("anthropic protocol conversion losses recorded",
+			zap.String("request_id", requestID),
+			zap.Int("loss_count", total),
+			zap.Any("losses_by_kind", counts),
+		)
+	}
+}
+
 // logAnthropicExchangeLossesDebug logs total and per-kind IR conversion Loss
-// counts at debug level after response conversion completes. Nil exchanges or
-// zero recorded losses return immediately without allocating a summary map.
+// counts at debug level after response conversion completes.
 func logAnthropicExchangeLossesDebug(exchange *convert.Exchange, requestID string) {
-	if exchange == nil {
-		return
-	}
-	losses := exchange.Losses()
-	if len(losses) == 0 {
-		return
-	}
-	counts := make(map[string]int, 4)
-	for _, loss := range losses {
-		counts[string(loss.Kind)]++
-	}
-	logging.L().Debug("anthropic protocol conversion losses recorded",
-		zap.String("request_id", requestID),
-		zap.Int("loss_count", len(losses)),
-		zap.Any("losses_by_kind", counts),
-	)
+	delivery.LogLosses(exchange, newAnthropicLossLogger(requestID))
 }

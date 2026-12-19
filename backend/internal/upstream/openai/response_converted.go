@@ -2,6 +2,7 @@ package openai
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,6 +24,7 @@ import (
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/internal/delivery"
 )
 
 // response_converted.go reads streaming and buffered OpenAI Responses SSE
@@ -75,17 +77,9 @@ type CompatResponseResult struct {
 	SearchCount int // observed native search calls
 }
 
-// ConvertedFailure describes either a pre-output failover error or the client
-// status, type, code, and message selected for an unrecoverable stream failure.
-type ConvertedFailure struct {
-	// Failover takes precedence over Status, Type, Code, and Message when non-nil
-	// so pre-output retryable errors return directly to the provider loop.
-	Failover error
-	Status   int    // HTTP status used when no SSE framing has been committed
-	Type     string // client error category
-	Code     string // optional machine-readable error code
-	Message  string // client-safe failure message
-}
+// ConvertedFailure aliases delivery.Failure so gateway callers keep their
+// existing type name while sharing one failure contract across upstreams.
+type ConvertedFailure = delivery.Failure
 
 // ConvertedResponseOptions binds gateway failure policies, header filters,
 // search counters, and untimed SSE error writers around one Responses attempt.
@@ -168,12 +162,9 @@ func NewCompatStreamHeaderWriter(c *upstream.OutputContext, headers http.Header,
 		// Claim this serialized closure before filtering and committing headers,
 		// so later conversion chunks cannot repeat the first-output header side effects.
 		written = true
-		filter(c.Writer.Header(), headers)
-		c.Header("Content-Type", "text/event-stream")
-		c.Header("Cache-Control", "no-cache")
-		c.Header("Connection", "keep-alive")
-		c.Header("X-Accel-Buffering", "no")
-		c.Writer.WriteHeader(http.StatusOK)
+		delivery.WriteStandardSSEHeaders(c, "", false, func(dst http.Header) {
+			filter(dst, headers)
+		})
 	}
 }
 
@@ -304,7 +295,7 @@ func ReadConvertedBuffered(
 
 	resultWithUsage := func() *CompatResponseResult {
 		out := &CompatResponseResult{
-			UsageState:            usageAccumulator.State(),
+			UsageState:            max(usageAccumulator.State(), buf.Summary().UsageState),
 			RequestID:             requestID,
 			UpstreamHeaders:       resp.Header,
 			ResponseID:            responseID,
@@ -349,9 +340,11 @@ func ReadConvertedBuffered(
 			)
 			return false
 		}
-		wire.ParseSSEUsageBytesWithType(normalizedData, eventType, &usage)
-		if snapshot := usageAccumulator.ObserveResponsesEvent(normalizedData, &event); snapshot != nil {
-			usage = usageAccumulator.ForwardUsage()
+		if event.Usage != nil || (event.Response != nil && event.Response.Usage != nil) || hasASCIIFoldBytes(normalizedData, "usage") {
+			wire.ParseSSEUsageBytesWithType(normalizedData, eventType, &usage)
+			if snapshot := usageAccumulator.ObserveResponsesEvent(normalizedData, &event); snapshot != nil {
+				usage = usageAccumulator.ForwardUsage()
+			}
 		}
 		if event.Response != nil {
 			if id := strings.TrimSpace(event.Response.ID); id != "" {
@@ -606,11 +599,7 @@ func ReadConvertedStreaming(
 		refusalDetector = NewChatSilentRefusalDetector(options.RequestBodyLen)
 	}
 
-	var stagedFrames []sse.Frame
-	stagedHasSemantic := false
 	semanticOutputSeen := false
-	clientOutputStarted := false
-	clientDisconnected := false
 	responseID := ""
 	terminalEventType := ""
 	var finalResponse *wire.ResponsesResponse
@@ -621,10 +610,32 @@ func ReadConvertedStreaming(
 	var streamFailoverErr error
 	var streamNonFailoverErr error
 
+	d := delivery.New(c, exchange, stream, delivery.Options{
+		DefaultErrorType:        defaultConvertedErrorType(options.DefaultErrorType, exchange.Info()),
+		PrepareHeaders:          writeStreamHeaders,
+		CommittedSSE:            options.CommittedSSE,
+		WriteError:              options.WriteError,
+		WriteLocalTerminalError: options.WriteLocalTerminalError,
+		WriteRawTerminalSSE:     delivery.WrapRawTerminalSSE(options.WriteRawTerminalSSE),
+		OnSemantic: func() {
+			semanticOutputSeen = true
+			refusalDetector.MarkSemanticOutput()
+		},
+		ShouldRelease: func(_ sse.Frame, hasSemantic bool) bool {
+			return hasSemantic && refusalDetector.ShouldReleaseClientOutput()
+		},
+		OnDisconnect: func(error) {
+			logger.L().Info("openai converted stream: client disconnected, continuing to drain upstream for billing",
+				zap.String("request_id", requestID),
+			)
+		},
+		OnLosses: newOpenAILossLogger(requestID),
+	})
+
 	resultWithUsage := func() *CompatResponseResult {
-		summaryTier := stream.Summary().ServiceTier
+		summary := stream.Summary()
 		out := &CompatResponseResult{
-			UsageState:            usageAccumulator.State(),
+			UsageState:            max(usageAccumulator.State(), summary.UsageState),
 			RequestID:             requestID,
 			UpstreamHeaders:       resp.Header,
 			ResponseID:            responseID,
@@ -632,222 +643,15 @@ func ReadConvertedStreaming(
 			Model:                 originalModel,
 			UpstreamModel:         upstreamModel,
 			UpstreamResponseModel: modelTracker.Model(),
-			ServiceTier:           readConvertedServiceTier(options.ServiceTier, summaryTier),
+			ServiceTier:           readConvertedServiceTier(options.ServiceTier, summary.ServiceTier),
 			Stream:                true,
 			Duration:              time.Since(startTime),
-			ClientDisconnect:      clientDisconnected,
+			ClientDisconnect:      d.Disconnected(),
 		}
 		if searchCount > 0 {
 			out.SearchCount = searchCount
 		}
 		return out
-	}
-
-	isSSECommitted := func() bool {
-		if options.CommittedSSE != nil && options.CommittedSSE() {
-			return true
-		}
-		return c != nil && c.Writer != nil && c.Writer.Written()
-	}
-
-	isContentWritten := func() bool {
-		return clientOutputStarted || (c != nil && c.Writer != nil && c.Writer.ContentWritten())
-	}
-
-	writeSingleClientFrame := func(f sse.Frame) bool {
-		if clientDisconnected {
-			return false
-		}
-		writeStreamHeaders()
-		raw := sse.Append(nil, f)
-		c.NextEvent(f.Semantic, f.Terminal)
-		if _, err := c.Writer.Write(raw); err != nil {
-			clientDisconnected = true
-			logger.L().Info("openai converted stream: client disconnected, continuing to drain upstream for billing",
-				zap.String("request_id", requestID),
-			)
-			return false
-		}
-		clientOutputStarted = true
-		return true
-	}
-
-	flushStagedFrames := func() bool {
-		if clientDisconnected || len(stagedFrames) == 0 {
-			return !clientDisconnected
-		}
-		for _, f := range stagedFrames {
-			if !writeSingleClientFrame(f) {
-				stagedFrames = stagedFrames[:0]
-				stagedHasSemantic = false
-				return false
-			}
-		}
-		stagedFrames = stagedFrames[:0]
-		stagedHasSemantic = false
-		return true
-	}
-
-	emitStartedAbortFrames := func(cause *ir.StreamError) {
-		if clientDisconnected {
-			return
-		}
-		closingFrames, closeErr := stream.Close(cause)
-		logExchangeLossesDebug(exchange, requestID)
-		// Fall back to WriteLocalTerminalError when stream.Close was already
-		// consumed or failed so an active client stream still receives an error terminal.
-		if closeErr != nil || len(closingFrames) == 0 {
-			if options.WriteLocalTerminalError != nil {
-				options.WriteLocalTerminalError(cause.Status, cause.Type, cause.Code, cause.Message)
-			}
-			return
-		}
-		writeStreamHeaders()
-		for i, f := range closingFrames {
-			raw := sse.Append(nil, f)
-			isLastTerminal := i == len(closingFrames)-1 && f.Terminal
-			if isLastTerminal && options.WriteRawTerminalSSE != nil && options.WriteRawTerminalSSE(raw) {
-				clientOutputStarted = true
-				continue
-			}
-			c.NextEvent(f.Semantic, f.Terminal)
-			if _, err := c.Writer.Write(raw); err != nil {
-				clientDisconnected = true
-				return
-			}
-			clientOutputStarted = true
-		}
-		if !clientDisconnected {
-			c.Writer.Flush()
-		}
-	}
-
-	deliverFailure := func(status int, errType, errCode, errMsg string) {
-		if errType == "" {
-			errType = defaultConvertedErrorType(options.DefaultErrorType, exchange.Info())
-		}
-		if status <= 0 {
-			status = http.StatusBadGateway
-		}
-		streamErr := &ir.StreamError{
-			Type:    errType,
-			Code:    errCode,
-			Message: errMsg,
-			Status:  status,
-		}
-		if clientDisconnected {
-			// Finalize stream state without writing to the disconnected client so
-			// summary metadata and accumulated losses commit before resultWithUsage.
-			_, _ = stream.Close(streamErr)
-			logExchangeLossesDebug(exchange, requestID)
-			return
-		}
-		if clientOutputStarted {
-			emitStartedAbortFrames(streamErr)
-			return
-		}
-		_, _ = stream.Close(streamErr)
-		logExchangeLossesDebug(exchange, requestID)
-		if isSSECommitted() && options.WriteLocalTerminalError != nil {
-			options.WriteLocalTerminalError(status, errType, errCode, errMsg)
-			clientOutputStarted = true
-			return
-		}
-		writeConvertedUnstartedError(c, options, status, errType, errCode, errMsg)
-		clientOutputStarted = true
-	}
-
-	stageOrWriteClientFrames := func(frames []sse.Frame) {
-		if len(frames) == 0 || clientDisconnected {
-			return
-		}
-		wroteDirectly := false
-		for _, f := range frames {
-			if f.Semantic {
-				semanticOutputSeen = true
-				refusalDetector.MarkSemanticOutput()
-			}
-			if !clientOutputStarted {
-				stagedFrames = append(stagedFrames, f)
-				if f.Semantic {
-					stagedHasSemantic = true
-				}
-				if stagedHasSemantic && refusalDetector.ShouldReleaseClientOutput() {
-					if flushStagedFrames() {
-						wroteDirectly = true
-					}
-				}
-				continue
-			}
-			if writeSingleClientFrame(f) {
-				wroteDirectly = true
-			}
-		}
-		if wroteDirectly && !clientDisconnected {
-			c.Writer.Flush()
-		}
-	}
-
-	deliverCyberFailure := func(code, clientMsg string) {
-		if clientDisconnected {
-			return
-		}
-		if !clientOutputStarted && !isSSECommitted() {
-			// Commit HTTP 200 SSE headers explicitly on deferred writers before
-			// emitting cyber-policy rejection frames so unstarted streams stay SSE.
-			writeStreamHeaders()
-			c.Writer.WriteHeaderNow()
-		}
-		cause := &ir.StreamError{
-			Type:    "invalid_request_error",
-			Code:    code,
-			Message: clientMsg,
-			Status:  http.StatusBadRequest,
-		}
-		closingFrames, _ := stream.Close(cause)
-		logExchangeLossesDebug(exchange, requestID)
-
-		var terminalRaw []byte
-		for i, f := range closingFrames {
-			raw := sse.Append(nil, f)
-			if i == len(closingFrames)-1 && f.Terminal {
-				terminalRaw = raw
-				continue
-			}
-			if clientOutputStarted {
-				c.NextEvent(f.Semantic, false)
-				if _, err := c.Writer.Write(raw); err != nil {
-					clientDisconnected = true
-					return
-				}
-			}
-		}
-		if options.AppendDoneOnCyber {
-			if len(terminalRaw) == 0 {
-				terminalRaw = []byte("data: {\"error\":{\"type\":\"invalid_request_error\",\"message\":\"Request blocked by upstream cyber-security policy\"}}\n\n")
-			}
-			terminalRaw = append(terminalRaw, "data: [DONE]\n\n"...)
-			if options.WriteRawTerminalSSE == nil || !options.WriteRawTerminalSSE(terminalRaw) {
-				c.NextEvent(false, true)
-				_, _ = c.Writer.Write(terminalRaw)
-				c.Writer.Flush()
-			}
-			clientOutputStarted = true
-			return
-		}
-		if options.WriteLocalTerminalError != nil {
-			options.WriteLocalTerminalError(http.StatusBadRequest, "invalid_request_error", code, clientMsg)
-			clientOutputStarted = true
-			return
-		}
-		if len(terminalRaw) > 0 {
-			if options.WriteRawTerminalSSE == nil || !options.WriteRawTerminalSSE(terminalRaw) {
-				c.NextEvent(false, true)
-				_, _ = c.Writer.Write(terminalRaw)
-				c.Writer.Flush()
-			}
-		}
-		clientOutputStarted = true
 	}
 
 	processPayload := func(rawPayload []byte, frameEventType string) bool {
@@ -876,9 +680,11 @@ func ReadConvertedStreaming(
 			return false
 		}
 		refusalDetector.ObservePayload(normalizedData)
-		wire.ParseSSEUsageBytesWithType(normalizedData, eventType, &usage)
-		if snapshot := usageAccumulator.ObserveResponsesEvent(normalizedData, &event); snapshot != nil {
-			usage = usageAccumulator.ForwardUsage()
+		if event.Usage != nil || (event.Response != nil && event.Response.Usage != nil) || hasASCIIFoldBytes(normalizedData, "usage") {
+			wire.ParseSSEUsageBytesWithType(normalizedData, eventType, &usage)
+			if snapshot := usageAccumulator.ObserveResponsesEvent(normalizedData, &event); snapshot != nil {
+				usage = usageAccumulator.ForwardUsage()
+			}
 		}
 
 		isBareError := eventType == "error"
@@ -912,9 +718,9 @@ func ReadConvertedStreaming(
 				if clientMsg == "" {
 					clientMsg = "Request blocked by upstream cyber-security policy"
 				}
-				if !clientDisconnected {
-					deliverCyberFailure(code, clientMsg)
-					clientDisconnected = true
+				if !d.Disconnected() {
+					deliverOpenAICyberFailure(d, c, stream, options.WriteRawTerminalSSE, options.WriteLocalTerminalError, code, clientMsg, options.AppendDoneOnCyber, false)
+					d.MarkDisconnected()
 				}
 				if options.CyberForwarded != nil {
 					cyberPolicyErr = options.CyberForwarded
@@ -928,7 +734,7 @@ func ReadConvertedStreaming(
 			// non-retryable pre-output standalone error frames until response.completed
 			// recovers the turn or EOF synthesizes the terminal failure.
 			if options.CodexFailureTerminal && isBareError {
-				if !isContentWritten() && options.StreamFailure != nil {
+				if !d.IsContentWritten() && options.StreamFailure != nil {
 					probe := options.StreamFailure(normalizedData, failedMessage, false, true)
 					if probe.Failover != nil {
 						lifecycle.MarkEarlyFailure()
@@ -936,7 +742,7 @@ func ReadConvertedStreaming(
 						return true
 					}
 				}
-				lifecycle.RecordFailureSideEffects(eventType, isContentWritten(), false, func() {
+				lifecycle.RecordFailureSideEffects(eventType, d.IsContentWritten(), false, func() {
 					if options.TerminalSideEffects != nil {
 						options.TerminalSideEffects(normalizedData, failedMessage, resp.Header, upstreamModel)
 					}
@@ -946,14 +752,14 @@ func ReadConvertedStreaming(
 				return false
 			}
 
-			lifecycle.RecordFailureSideEffects(eventType, isContentWritten(), false, func() {
+			lifecycle.RecordFailureSideEffects(eventType, d.IsContentWritten(), false, func() {
 				if options.TerminalSideEffects != nil {
 					options.TerminalSideEffects(normalizedData, failedMessage, resp.Header, upstreamModel)
 				}
 			})
 			var failure ConvertedFailure
 			if options.StreamFailure != nil {
-				failure = options.StreamFailure(normalizedData, failedMessage, isContentWritten(), isBareError)
+				failure = options.StreamFailure(normalizedData, failedMessage, d.IsContentWritten(), isBareError)
 			} else {
 				failure = ConvertedFailure{
 					Status:  http.StatusBadGateway,
@@ -968,7 +774,7 @@ func ReadConvertedStreaming(
 				return true
 			}
 			lifecycle.CommitFailureEvent(eventType, normalizedData)
-			deliverFailure(failure.Status, failure.Type, failure.Code, failure.Message)
+			d.DeliverFailure(failure.Status, failure.Type, failure.Code, failure.Message)
 			streamNonFailoverErr = fmt.Errorf("upstream response failed: %s", failure.Message)
 			return true
 		}
@@ -980,7 +786,7 @@ func ReadConvertedStreaming(
 			(eventType == "response.completed" || eventType == "response.done") &&
 			!lifecycle.sawFailedEvent &&
 			!semanticOutputSeen &&
-			!isContentWritten() &&
+			!d.IsContentWritten() &&
 			wire.OpenAIResponsesCompletedEventIsEmpty(normalizedData, &usage) {
 			streamFailoverErr = options.EmptyCompleted(requestID)
 			return true
@@ -994,7 +800,7 @@ func ReadConvertedStreaming(
 			)
 			// Fail explicitly on unrecoverable stream-conversion conflicts rather than
 			// dropping frames and returning a silently truncated completion.
-			lifecycle.RecordFailureSideEffects(eventType, isContentWritten(), false, func() {
+			lifecycle.RecordFailureSideEffects(eventType, d.IsContentWritten(), false, func() {
 				if options.TerminalSideEffects != nil {
 					options.TerminalSideEffects(normalizedData, convErr.Error(), resp.Header, upstreamModel)
 				}
@@ -1006,8 +812,8 @@ func ReadConvertedStreaming(
 				Message: "Failed to convert upstream stream event",
 			}
 			if options.StreamFailure != nil {
-				classified := options.StreamFailure(normalizedData, convErr.Error(), isContentWritten(), false)
-				if !isContentWritten() && classified.Failover != nil {
+				classified := options.StreamFailure(normalizedData, convErr.Error(), d.IsContentWritten(), false)
+				if !d.IsContentWritten() && classified.Failover != nil {
 					lifecycle.MarkEarlyFailure()
 					streamFailoverErr = classified.Failover
 					return true
@@ -1022,15 +828,15 @@ func ReadConvertedStreaming(
 					failure.Code = classified.Code
 				}
 			}
-			deliverFailure(failure.Status, failure.Type, failure.Code, failure.Message)
+			d.DeliverFailure(failure.Status, failure.Type, failure.Code, failure.Message)
 			streamNonFailoverErr = fmt.Errorf("openai converted stream failed: %w", convErr)
 			return true
 		}
-		stageOrWriteClientFrames(clientFrames)
+		d.StageOrWrite(clientFrames)
 		if sumErr := stream.Summary().Err; sumErr != nil {
-			if !clientDisconnected && len(stagedFrames) > 0 {
-				if flushStagedFrames() {
-					c.Writer.Flush()
+			if !d.Disconnected() && d.HasStaged() {
+				if d.FlushStaged() {
+					d.FlushWriter()
 				}
 			}
 			streamNonFailoverErr = fmt.Errorf("upstream response failed: %s", sumErr.Message)
@@ -1044,7 +850,7 @@ func ReadConvertedStreaming(
 			return resultWithUsage(), cyberPolicyErr
 		}
 		if streamFailoverErr != nil {
-			if !isContentWritten() {
+			if !d.IsContentWritten() {
 				return nil, streamFailoverErr
 			}
 			return resultWithUsage(), streamFailoverErr
@@ -1061,7 +867,7 @@ func ReadConvertedStreaming(
 			})
 			var failure ConvertedFailure
 			if options.StreamFailure != nil {
-				failure = options.StreamFailure(lifecycle.bareErrorPayload, lifecycle.failedMessage, isContentWritten(), true)
+				failure = options.StreamFailure(lifecycle.bareErrorPayload, lifecycle.failedMessage, d.IsContentWritten(), true)
 			} else {
 				failure = ConvertedFailure{
 					Status:  http.StatusBadGateway,
@@ -1070,54 +876,44 @@ func ReadConvertedStreaming(
 				}
 			}
 			if failure.Failover != nil {
-				if !isContentWritten() {
+				if !d.IsContentWritten() {
 					return nil, failure.Failover
 				}
 				return resultWithUsage(), failure.Failover
 			}
 			lifecycle.MarkBareErrorSynthesized()
-			deliverFailure(failure.Status, failure.Type, failure.Code, failure.Message)
+			d.DeliverFailure(failure.Status, failure.Type, failure.Code, failure.Message)
 			return resultWithUsage(), fmt.Errorf("upstream response failed: %s", failure.Message)
 		}
 
 		closingFrames, closeErr := stream.Close(nil)
-		logExchangeLossesDebug(exchange, requestID)
+		d.LogLosses()
 		if closeErr != nil {
 			logger.L().Warn("openai converted stream: close error",
 				zap.Error(closeErr),
 				zap.String("request_id", requestID),
 			)
 		}
-		if len(closingFrames) > 0 && !clientDisconnected {
-			if !clientOutputStarted {
-				stagedFrames = append(stagedFrames, closingFrames...)
-			} else {
-				for _, f := range closingFrames {
-					if !writeSingleClientFrame(f) {
-						break
-					}
-				}
-			}
-		}
+		d.AppendStagedOrWrite(closingFrames)
 
 		// Evaluate large-request Chat silent refusal before flushing held non-semantic
 		// frames so an empty stop completion can still switch providers cleanly.
-		if !clientDisconnected && !isContentWritten() && !semanticOutputSeen && refusalDetector.IsSilentRefusal() && options.SilentRefusal != nil {
+		if !d.Disconnected() && !d.IsContentWritten() && !semanticOutputSeen && refusalDetector.IsSilentRefusal() && options.SilentRefusal != nil {
 			return nil, options.SilentRefusal()
 		}
 
-		if !clientDisconnected && len(stagedFrames) > 0 {
-			if flushStagedFrames() {
-				c.Writer.Flush()
+		if !d.Disconnected() && d.HasStaged() {
+			if d.FlushStaged() {
+				d.FlushWriter()
 			}
-		} else if !clientDisconnected && clientOutputStarted {
-			c.Writer.Flush()
+		} else if !d.Disconnected() && d.Started() {
+			d.FlushWriter()
 		}
 		if responseID == "" {
 			responseID = stream.Summary().ID
 		}
 		if options.ObserveTerminalUsage != nil {
-			_ = options.ObserveTerminalUsage(finalResponse, &usage, terminalEventType, clientDisconnected)
+			_ = options.ObserveTerminalUsage(finalResponse, &usage, terminalEventType, d.Disconnected())
 		}
 		return resultWithUsage(), nil
 	}
@@ -1129,21 +925,8 @@ func ReadConvertedStreaming(
 				zap.String("upstream_request_id", requestID),
 			)
 		}
-		if clientDisconnected || errors.Is(scanErr, context.Canceled) || errors.Is(scanErr, context.DeadlineExceeded) {
-			if clientOutputStarted && !clientDisconnected {
-				emitStartedAbortFrames(&ir.StreamError{
-					Type:    defaultConvertedErrorType(options.DefaultErrorType, exchange.Info()),
-					Message: "Stream interrupted before completion",
-					Status:  http.StatusBadGateway,
-				})
-			} else if !clientOutputStarted && isSSECommitted() && !clientDisconnected && options.WriteLocalTerminalError != nil {
-				options.WriteLocalTerminalError(
-					http.StatusBadGateway,
-					defaultConvertedErrorType(options.DefaultErrorType, exchange.Info()),
-					"",
-					"Stream interrupted before completion",
-				)
-			}
+		if d.Disconnected() || errors.Is(scanErr, context.Canceled) || errors.Is(scanErr, context.DeadlineExceeded) {
+			d.DeliverInterruption(scanErr, http.StatusBadGateway, "", "Stream interrupted before completion", false)
 			return resultWithUsage(), fmt.Errorf("stream usage incomplete: %w", scanErr)
 		}
 
@@ -1153,13 +936,13 @@ func ReadConvertedStreaming(
 		} else {
 			classified = NewUpstreamStreamReadError(scanErr)
 		}
-		if !isContentWritten() {
+		if !d.IsContentWritten() {
 			return nil, classified
 		}
 		if options.RecordMissingTerminal != nil {
 			options.RecordMissingTerminal("OpenAI converted stream read error after output started")
 		}
-		emitStartedAbortFrames(&ir.StreamError{
+		d.EmitStartedAbort(&ir.StreamError{
 			Type:    defaultConvertedErrorType(options.DefaultErrorType, exchange.Info()),
 			Message: "Upstream stream disconnected before completion",
 			Status:  http.StatusBadGateway,
@@ -1171,15 +954,15 @@ func ReadConvertedStreaming(
 		if lifecycle.HasUnresolvedBareError() {
 			return finalizeStream()
 		}
-		if clientDisconnected {
+		if d.Disconnected() {
 			return resultWithUsage(), fmt.Errorf("stream usage incomplete: missing terminal event")
 		}
 		message := "OpenAI converted stream ended before a terminal event"
-		if !isContentWritten() {
+		if !d.IsContentWritten() {
 			if options.MissingTerminal != nil {
 				return nil, options.MissingTerminal(message)
 			}
-			if isSSECommitted() && options.WriteLocalTerminalError != nil {
+			if d.IsSSECommitted() && options.WriteLocalTerminalError != nil {
 				options.WriteLocalTerminalError(
 					http.StatusBadGateway,
 					defaultConvertedErrorType(options.DefaultErrorType, exchange.Info()),
@@ -1192,7 +975,7 @@ func ReadConvertedStreaming(
 		if options.RecordMissingTerminal != nil {
 			options.RecordMissingTerminal(message)
 		}
-		emitStartedAbortFrames(&ir.StreamError{
+		d.EmitStartedAbort(&ir.StreamError{
 			Type:    defaultConvertedErrorType(options.DefaultErrorType, exchange.Info()),
 			Message: message,
 			Status:  http.StatusBadGateway,
@@ -1335,7 +1118,7 @@ func ReadConvertedStreaming(
 			if time.Since(lastRead) < streamInterval {
 				continue
 			}
-			if clientDisconnected {
+			if d.Disconnected() {
 				return resultWithUsage(), fmt.Errorf("stream usage incomplete after timeout")
 			}
 			logger.L().Warn("openai converted stream: data interval timeout",
@@ -1344,20 +1127,7 @@ func ReadConvertedStreaming(
 				zap.Duration("interval", streamInterval),
 			)
 			timeoutMsg := "Upstream stream timed out waiting for data"
-			if clientOutputStarted {
-				emitStartedAbortFrames(&ir.StreamError{
-					Type:    defaultConvertedErrorType(options.DefaultErrorType, exchange.Info()),
-					Message: timeoutMsg,
-					Status:  http.StatusGatewayTimeout,
-				})
-			} else if isSSECommitted() && options.WriteLocalTerminalError != nil {
-				options.WriteLocalTerminalError(
-					http.StatusGatewayTimeout,
-					defaultConvertedErrorType(options.DefaultErrorType, exchange.Info()),
-					"",
-					timeoutMsg,
-				)
-			}
+			d.DeliverInterruption(delivery.ErrStreamIdle, http.StatusGatewayTimeout, "", timeoutMsg, false)
 			return resultWithUsage(), fmt.Errorf("stream data interval timeout")
 		}
 	}
@@ -1371,7 +1141,7 @@ func ReadConvertedStreaming(
 // overrides any earlier non-terminal value, while conflicting non-terminal
 // models clear the candidate until a terminal frame settles it.
 func (m *convertedResponseModelTracker) Observe(payload []byte, eventType string) {
-	if m == nil || len(payload) == 0 {
+	if m == nil || len(payload) == 0 || !bytes.Contains(payload, []byte(`"model"`)) {
 		return
 	}
 	var envelope struct {
@@ -1509,54 +1279,147 @@ func defaultConvertedErrorType(configured string, _ convert.RequestInfo) string 
 	return "api_error"
 }
 
-// writeConvertedUnstartedError delegates unstarted error presentation to
-// options.WriteError when configured. When WriteError is nil, non-nil writers
-// receive a fallback JSON error envelope carrying status, errType, errCode, and message.
+// writeConvertedUnstartedError delegates uncommitted error presentation to
+// options.WriteError when configured, or emits a fallback JSON error envelope.
 func writeConvertedUnstartedError(
 	c *upstream.OutputContext,
 	options ConvertedResponseOptions,
 	status int,
 	errType, errCode, message string,
 ) {
-	if options.WriteError != nil {
-		options.WriteError(status, errType, errCode, message)
-		return
+	delivery.WriteUnstartedError(c, options.WriteError, status, errType, errCode, message, false)
+}
+
+// newOpenAILossLogger builds a delivery.LogLosses callback recording total
+// conversion losses for requestID at debug level.
+func newOpenAILossLogger(requestID string) func(int, map[string]int) {
+	return func(total int, _ map[string]int) {
+		logger.L().Debug("openai converted response: recorded conversion losses",
+			zap.String("request_id", requestID),
+			zap.Int("loss_count", total),
+		)
 	}
-	if c == nil || c.Writer == nil {
-		return
-	}
-	type jsonErrBody struct {
-		Type    string `json:"type"`           // client error category
-		Code    string `json:"code,omitempty"` // optional error code
-		Message string `json:"message"`        // client-safe error message
-	}
-	type jsonErrEnvelope struct {
-		Error jsonErrBody `json:"error"` // top-level error wrapper
-	}
-	c.JSON(status, jsonErrEnvelope{
-		Error: jsonErrBody{
-			Type:    errType,
-			Code:    errCode,
-			Message: message,
-		},
-	})
 }
 
 // logExchangeLossesDebug emits a debug log entry recording the total conversion
-// loss count accumulated on exchange for requestID. Nil exchanges and
-// zero-loss conversions skip debug logging without allocating slices.
+// loss count accumulated on exchange for requestID.
 func logExchangeLossesDebug(exchange *convert.Exchange, requestID string) {
-	if exchange == nil {
+	delivery.LogLosses(exchange, newOpenAILossLogger(requestID))
+}
+
+// hasASCIIFoldBytes reports whether data contains the lowercase ASCII needle
+// case-insensitively without allocating.
+func hasASCIIFoldBytes(data []byte, needle string) bool {
+	n := len(needle)
+	if n == 0 || len(data) < n {
+		return false
+	}
+	first := needle[0]
+	for i := 0; i <= len(data)-n; i++ {
+		b := data[i]
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		if b != first {
+			continue
+		}
+		matched := true
+		for j := 1; j < n; j++ {
+			cj := data[i+j]
+			if cj >= 'A' && cj <= 'Z' {
+				cj += 'a' - 'A'
+			}
+			if cj != needle[j] {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
+}
+
+// deliverOpenAICyberFailure closes stream with an invalid_request_error for
+// upstream cyber-policy rejections and emits the terminal SSE error frame while
+// preserving Chat [DONE] termination and optional started-stream raw framing.
+func deliverOpenAICyberFailure(
+	d *delivery.ConvertedDelivery,
+	c *upstream.OutputContext,
+	stream *convert.Stream,
+	writeRawTerminal func([]byte) bool,
+	writeLocalTerminal func(int, string, string, string),
+	code, clientMsg string,
+	appendDone, preferRawTerminalWhenStarted bool,
+) {
+	if d.Disconnected() {
 		return
 	}
-	losses := exchange.Losses()
-	if len(losses) == 0 {
+	wasStarted := d.Started()
+	if !wasStarted && !d.IsSSECommitted() {
+		// Commit HTTP 200 SSE headers explicitly on deferred writers before
+		// emitting cyber-policy rejection frames so unstarted streams stay SSE.
+		d.CommitHeadersNow()
+	}
+	cause := &ir.StreamError{
+		Type:    "invalid_request_error",
+		Code:    code,
+		Message: clientMsg,
+		Status:  http.StatusBadRequest,
+	}
+	closingFrames, _ := stream.Close(cause)
+	d.LogLosses()
+
+	var terminalRaw []byte
+	for i, f := range closingFrames {
+		raw := sse.Append(nil, f)
+		if i == len(closingFrames)-1 && f.Terminal {
+			terminalRaw = raw
+			continue
+		}
+		if wasStarted && c != nil && c.Writer != nil {
+			c.NextEvent(f.Semantic, false)
+			if _, err := c.Writer.Write(raw); err != nil {
+				d.MarkDisconnected()
+				return
+			}
+		}
+	}
+	emitRaw := func(raw []byte) {
+		if writeRawTerminal == nil || !writeRawTerminal(raw) {
+			if c != nil && c.Writer != nil {
+				c.NextEvent(false, true)
+				_, _ = c.Writer.Write(raw)
+				c.Writer.Flush()
+			}
+		}
+		d.MarkStarted()
+	}
+	if appendDone {
+		if len(terminalRaw) == 0 {
+			terminalRaw = []byte("data: {\"error\":{\"type\":\"invalid_request_error\",\"message\":\"Request blocked by upstream cyber-security policy\"}}\n\n")
+		}
+		terminalRaw = append(terminalRaw, "data: [DONE]\n\n"...)
+		emitRaw(terminalRaw)
 		return
 	}
-	logger.L().Debug("openai converted response: recorded conversion losses",
-		zap.String("request_id", requestID),
-		zap.Int("loss_count", len(losses)),
-	)
+	// Preserve stream.Close's terminal frame once downstream output has started
+	// when requested so Responses streams keep continuous sequence numbers.
+	if preferRawTerminalWhenStarted && wasStarted && len(terminalRaw) > 0 {
+		emitRaw(terminalRaw)
+		return
+	}
+	if writeLocalTerminal != nil {
+		writeLocalTerminal(http.StatusBadRequest, "invalid_request_error", code, clientMsg)
+		d.MarkStarted()
+		return
+	}
+	if len(terminalRaw) > 0 {
+		emitRaw(terminalRaw)
+		return
+	}
+	d.MarkStarted()
 }
 
 // convertedRequestContext prefers resp.Request.Context() when the dispatched

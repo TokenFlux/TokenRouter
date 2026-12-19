@@ -552,15 +552,26 @@ func BenchmarkMessagesFirstContent(b *testing.B) {
 
 // TestConvertedReportedZero preserves an explicit usage observation even without a declared model.
 func TestConvertedReportedZero(t *testing.T) {
-	c := newConvertedAnthropicUsageCollector(nil, "id", "client", "up", time.Now(), true)
-	c.Observe("", []byte(`{"type":"message_delta","usage":{"output_tokens":0}}`))
-	require.True(t, c.Result(false).HasUsage)
-	require.NotNil(t, c.PartialResult())
-	require.Equal(t, protocol.UsageValid, c.Result(false).UsageState)
-	c.Observe("", []byte(`{"type":"message_delta","usage":{"output_tokens":"broken"}}`))
-	require.Equal(t, protocol.UsageValid, c.Result(false).UsageState)
-	invalid := newConvertedAnthropicUsageCollector(nil, "id", "client", "up", time.Now(), false)
-	invalid.Observe("", []byte(`{"type":"message_delta","usage":{"output_tokens":"broken"}}`))
-	require.Equal(t, protocol.UsageInvalid, invalid.Result(false).UsageState)
-	require.False(t, invalid.Result(false).HasUsage)
+	meta := newAnthropicAttemptMeta(nil, "id", "client", "up", time.Now(), true)
+	ex := newTestResponsesToAnthropicExchange(t, []byte(`{"model":"gpt-5","input":"hi","stream":true}`))
+	stream := ex.Stream()
+
+	_, err := stream.Write(sse.Frame{Data: []byte(`{"type":"message_delta","usage":{"output_tokens":0}}`)})
+	require.NoError(t, err)
+	sum := stream.Summary()
+	require.Equal(t, protocol.UsageValid, sum.UsageState)
+	require.True(t, meta.result(sum, false).HasUsage)
+	require.NotNil(t, meta.partialResult(sum))
+	require.Equal(t, protocol.UsageValid, meta.result(sum, false).UsageState)
+
+	_, _ = stream.Write(sse.Frame{Data: []byte(`{"type":"message_delta","usage":{"output_tokens":"broken"}}`)})
+	require.Equal(t, protocol.UsageValid, stream.Summary().UsageState)
+
+	invalidEx := newTestResponsesToAnthropicExchange(t, []byte(`{"model":"gpt-5","input":"hi","stream":false}`))
+	invalidStream := invalidEx.Stream()
+	_, _ = invalidStream.Write(sse.Frame{Data: []byte(`{"type":"message_delta","usage":{"output_tokens":"broken"}}`)})
+	invalidMeta := newAnthropicAttemptMeta(nil, "id", "client", "up", time.Now(), false)
+	invalidSum := invalidStream.Summary()
+	require.Equal(t, protocol.UsageInvalid, invalidSum.UsageState)
+	require.False(t, invalidMeta.result(invalidSum, false).HasUsage)
 }

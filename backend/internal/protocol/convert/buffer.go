@@ -24,6 +24,7 @@ type Buffer struct {
 	raiser   *toolStreamRaiser    // stateful lowered tool identity restorer
 	sealer   *streamCarrierSealer // stateful trc1 continuity envelope sealer
 	acc      ir.Accumulator       // canonical event-to-Response accumulator
+	tracker  summaryTracker       // accumulated metadata, usage, usage state, and content flags
 	lateRevs []lateToolSignature  // late tool-call signatures applied before encoding
 	losses   []ir.Loss            // cumulative response-side Loss entries
 	closed   bool                 // whether Close has already been invoked
@@ -51,11 +52,14 @@ func (b *Buffer) Write(frame sse.Frame) error {
 	}
 	events, err := b.decoder.Decode(frame)
 	if err != nil {
+		b.tracker.observeFrame(b.exchange.route.Upstream, frame.Data, err, false)
 		return err
 	}
-	if err := b.foldEvents(events); err != nil {
+	emittedUsage, err := b.foldEvents(events)
+	if err != nil {
 		return err
 	}
+	b.tracker.observeFrame(b.exchange.route.Upstream, frame.Data, nil, emittedUsage)
 	b.drainDecoderRevisions()
 	return nil
 }
@@ -80,7 +84,7 @@ func (b *Buffer) Close(cause error) ([]byte, error) {
 	}()
 
 	tail := b.decoder.Close(cause)
-	if err := b.foldEvents(tail); err != nil {
+	if _, err := b.foldEvents(tail); err != nil {
 		return nil, err
 	}
 	b.drainDecoderRevisions()
@@ -104,6 +108,13 @@ func (b *Buffer) Close(cause error) ([]byte, error) {
 	return encoded, nil
 }
 
+// Summary returns a detached snapshot of response metadata, finish reason,
+// client-visible Usage, UsageState, and content flags observed so far on b.
+// Nested Usage and StreamError pointers are deep-cloned so callers can inspect them safely.
+func (b *Buffer) Summary() Summary {
+	return b.tracker.snapshot()
+}
+
 // Losses returns a detached slice of all response-side ir.Loss records emitted
 // so far on b. Mutating the returned slice never alters b's internal loss log.
 func (b *Buffer) Losses() []ir.Loss {
@@ -111,22 +122,29 @@ func (b *Buffer) Losses() []ir.Loss {
 }
 
 // foldEvents runs token tagging, optional upstream tool-name reverse mapping,
-// tool raising, carrier sealing, and Accumulator.Add across events in arrival
-// order. Empty slices return nil without mutating accumulator state, while
-// carrier losses append onto b.losses.
-func (b *Buffer) foldEvents(events []ir.Event) error {
+// tool raising, carrier sealing, summary observation, and Accumulator.Add across
+// events in arrival order. Empty slices return (false, nil) without mutating
+// accumulator state, while carrier losses append onto b.losses.
+func (b *Buffer) foldEvents(events []ir.Event) (bool, error) {
 	if len(events) == 0 {
-		return nil
+		return false, nil
 	}
 	tagUpstreamEventTokens(events, b.exchange.route.Dialect)
 	mapped := mapUpstreamEventToolNames(events, b.exchange.mapUpstreamToolName)
 	raised := b.raiser.Raise(mapped)
 	sealed, err := b.sealer.sealEvents(raised, &b.losses)
 	if err != nil {
-		return err
+		return false, err
+	}
+	emittedUsage := false
+	for _, ev := range sealed {
+		if ev.Kind == ir.EventUsage && ev.Usage != nil {
+			emittedUsage = true
+		}
+		b.tracker.recordEvent(ev, true)
 	}
 	b.acc.Add(sealed...)
-	return nil
+	return emittedUsage, nil
 }
 
 // drainDecoderRevisions refreshes b.sealer's CallMemory and appends late
